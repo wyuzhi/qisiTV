@@ -263,7 +263,8 @@ async function resolveImageThumbnailUrl(node: CanvasNodeData) {
 
 async function loadVideoThumbnail(node: CanvasNodeData) {
     const serverPoster = resolveServerVideoPosterUrl(node);
-    if (serverPoster) {
+    // A captured frame is ready when the server poster failed in the visible node.
+    if (serverPoster && !hasCachedCanvasVideoPreview(node)) {
         return rasterize(serverPoster);
     }
     const previewKey = node.metadata?.videoPreview?.storageKey || "";

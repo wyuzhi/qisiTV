@@ -25,9 +25,10 @@ mock.module("@/services/browser-project-folder", () => ({
     initializeProjectFolder: () => initialize(),
     persistProjectToFolder: async (project: CanvasProject, options?: { deleted?: boolean }) => { writes.push({ project, deleted: options?.deleted }); return write(project, options); },
     restoreFolderProjects: async () => [],
+    pickProjectRoot: async () => [],
 }));
 mock.module("@/stores/canvas/use-canvas-store", () => ({
-    useCanvasStore: { getState: state, setState: (updater: (current: ReturnType<typeof state>) => { projects: CanvasProject[] }) => { projects = updater(state()).projects; } },
+    useCanvasStore: { getState: state, setState: (updater: { projects: CanvasProject[] } | ((current: ReturnType<typeof state>) => { projects: CanvasProject[] })) => { projects = (typeof updater === "function" ? updater(state()) : updater).projects; } },
     flushCanvasStorePersistence: async () => { flushes++; await flush(); },
 }));
 mock.module("@/stores/canvas/use-canvas-history-store", () => ({ useCanvasHistoryStore: { getState: () => ({ recordDeletedProjects: (items: CanvasProject[]) => { history.push(...items); } }) } }));
@@ -44,6 +45,19 @@ beforeEach(() => {
     folder = { supported: false, ready: false, status: "unsupported", rootName: "", projectDirectories: {}, deletedProjectIds: [] };
     initialize = async () => folder;
     write = async () => ({ revision: 7, directoryName: "qisitv-test" });
+});
+
+
+test("selecting a directory confirms restored projects and migrates existing browser drafts through the save queue", async () => {
+    const { mergeBrowserFolderProjects } = await import("../src/services/browser-folder-workspace");
+    projects = [project("cached")];
+    await persistBrowserCanvas("cached");
+    expect(progress.get("browser-test\0cached")).toMatchObject({ storageTarget: "browser-cache" });
+    folder = { supported: true, ready: true, status: "ready", rootName: "projects", projectDirectories: { disk: "existing" }, deletedProjectIds: [] };
+    await mergeBrowserFolderProjects([project("disk")]);
+    expect(writes.map((item) => item.project.id)).toEqual(["cached"]);
+    expect(progress.get("browser-test\0cached")).toMatchObject({ phase: "done", storageTarget: "project-folder" });
+    expect(progress.get("browser-test\0disk")).toMatchObject({ phase: "done", storageTarget: "project-folder" });
 });
 
 test("a canvas is usable without directory support and reports only browser persistence", async () => {

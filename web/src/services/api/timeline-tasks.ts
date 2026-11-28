@@ -16,7 +16,7 @@ function transcriptionTransportError(error: unknown, submitting: boolean): unkno
     const timedOut = kind === "timeout";
     return new ApiError(submitting
         ? (timedOut ? "转写提交等待超时，任务可能已创建。请先到任务中心确认状态。" : "转写提交连接中断，任务状态尚未确认。请先到任务中心查看。")
-        : (timedOut ? "读取转写模型超时，请检查 BeefTV 连接后重试。" : "无法连接转写模型服务，请检查 BeefTV 连接后重试。"),
+        : (timedOut ? "读取转写模型超时，请检查本机引擎与模型服务的连接后重试。" : "无法连接转写模型服务，请检查本机引擎与模型服务的连接后重试。"),
         { cause, status: error instanceof ApiError ? error.status : undefined });
 }
 

@@ -77,7 +77,6 @@ export async function hydrateBrowserCanvases() {
     const { mergeBrowserFolderProjects } = await import("@/services/browser-folder-workspace");
     await mergeBrowserFolderProjects(projects, false);
     assertOwner(scope);
-    for (const project of projects) useSyncProgressStore.getState().setProjectProgress(project.id, { phase: "done", storageTarget: "project-folder", message: "已写入项目文件夹" }, scope);
     return true;
 }
 
