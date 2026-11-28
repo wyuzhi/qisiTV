@@ -5,7 +5,8 @@ import { compileAppGlobalsStyles } from "./helpers/app-styles";
 
 let browser: Browser;
 let page: Page;
-let script: string;
+let server: ReturnType<typeof Bun.serve>;
+let styles: string;
 
 beforeAll(async () => {
     const build = await Bun.build({
@@ -19,20 +20,23 @@ beforeAll(async () => {
         } }],
     });
     if (!build.success) throw new Error(build.logs.join("\n"));
-    script = await build.outputs[0].text();
+    const script = await build.outputs[0].text();
+    styles = await compileAppGlobalsStyles();
+    server = Bun.serve({ port: 0, fetch(request) {
+        if (new URL(request.url).pathname === "/app.js") return new Response(script, { headers: { "content-type": "text/javascript" } });
+        return new Response('<style>.canvas-node-shell{height:100%}</style><div id="root"></div><script type="module">import { mountNodeTitleHarness } from "/app.js"; const options = new URLSearchParams(location.search); mountNodeTitleHarness(document.getElementById("root"), {image: options.has("image"), maskEditActive: options.has("mask"), x: options.has("x") ? Number(options.get("x")) : undefined, scale: options.has("scale") ? Number(options.get("scale")) : undefined, selected: options.has("selected"), readOnly: options.has("readOnly"), locked: options.has("locked"), error: options.has("error")});</script>', { headers: { "content-type": "text/html" } });
+    } });
     const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((path): path is string => Boolean(path && existsSync(path)));
     browser = await chromium.launch({ headless: true, executablePath });
     page = await browser.newPage();
     page.on("pageerror", (error) => console.error(error.message));
-    await page.route("https://beeftv-title.test/**", (route) => route.fulfill(new URL(route.request().url()).pathname === "/app.js"
-        ? { contentType: "text/javascript", body: script }
-        : { contentType: "text/html", body: '<style>.canvas-node-shell{height:100%}</style><div id="root"></div><script type="module">import { mountNodeTitleHarness } from "/app.js"; const options = new URLSearchParams(location.search); mountNodeTitleHarness(document.getElementById("root"), {image: options.has("image"), maskEditActive: options.has("mask"), x: options.has("x") ? Number(options.get("x")) : undefined, scale: options.has("scale") ? Number(options.get("scale")) : undefined, selected: options.has("selected"), readOnly: options.has("readOnly"), locked: options.has("locked"), error: options.has("error")});</script>' }));
+
 }, 30_000);
 
-afterAll(async () => { await browser?.close(); });
+afterAll(async () => { await browser?.close(); server?.stop(true); });
 
 async function mount() {
-    await page.goto("https://beeftv-title.test/", { waitUntil: "domcontentloaded" });
+    await page.goto(server.url.href, { waitUntil: "domcontentloaded" });
     await page.getByRole("button", { name: "编辑节点名称：原名称", exact: true }).click({ timeout: 2000 });
 }
 
@@ -56,8 +60,8 @@ test("Escape cancels a rename without saving on the following outside click", as
 }, 15000);
 
 test("image titles expand in place on double click and stay editable on one line", async () => {
-    await page.goto("https://beeftv-title.test/?image");
-    await page.addStyleTag({ content: await compileAppGlobalsStyles() });
+    await page.goto(server.url.href + "?image");
+    await page.addStyleTag({ content: styles });
     const title = page.getByRole("button", { name: "编辑节点名称：原名称", exact: true });
     const editor = page.getByRole("textbox", { name: "节点名称", exact: true });
     await title.click();
@@ -98,8 +102,8 @@ test("image titles expand in place on double click and stay editable on one line
 test("image title editor clamps within the viewport right edge even with tight space and non-1 scale", async () => {
     await page.setViewportSize({ width: 1280, height: 720 });
     for (const query of ["?image&x=960", "?image&x=1200", "?image&x=2400&scale=0.5"]) {
-        await page.goto(`https://beeftv-title.test/${query}`);
-        await page.addStyleTag({ content: await compileAppGlobalsStyles() });
+        await page.goto(`${server.url}${query}`);
+        await page.addStyleTag({ content: styles });
         await page.getByRole("button", { name: "编辑节点名称：原名称", exact: true }).getByText("原名称").dblclick();
         const editor = page.getByRole("textbox", { name: "节点名称", exact: true });
         await editor.fill("Very Long Title Near Right Edge - ".repeat(6));
@@ -111,8 +115,8 @@ test("image title editor clamps within the viewport right edge even with tight s
 }, 20000);
 
 test("selected image exposes its pencil affordance without hovering the header", async () => {
-    await page.goto("https://beeftv-title.test/?image&selected");
-    await page.addStyleTag({ content: await compileAppGlobalsStyles() });
+    await page.goto(server.url.href + "?image&selected");
+    await page.addStyleTag({ content: styles });
     const pencil = page.locator(".canvas-node-title-edit-icon");
     await pencil.waitFor({ state: "visible" });
     await pencil.click();
@@ -120,14 +124,14 @@ test("selected image exposes its pencil affordance without hovering the header",
 }, 15000);
 
 test("error-state image bodies still rename when editable and preview when readOnly or locked", async () => {
-    await page.goto("https://beeftv-title.test/?image&error");
-    await page.addStyleTag({ content: await compileAppGlobalsStyles() });
+    await page.goto(server.url.href + "?image&error");
+    await page.addStyleTag({ content: styles });
     await page.locator(".canvas-node-shell").dblclick();
     expect(await page.getByRole("textbox", { name: "节点名称", exact: true }).inputValue()).toBe("原名称");
 
     for (const flag of ["readOnly", "locked"]) {
-        await page.goto(`https://beeftv-title.test/?image&error&${flag}`);
-        await page.addStyleTag({ content: await compileAppGlobalsStyles() });
+        await page.goto(`${server.url}?image&error&${flag}`);
+        await page.addStyleTag({ content: styles });
         await page.locator(".canvas-node-shell").dblclick();
         expect(await page.getByRole("textbox", { name: "节点名称", exact: true }).count()).toBe(0);
         expect(await page.getByTestId("previews").innerText()).toBe("1");
@@ -135,13 +139,13 @@ test("error-state image bodies still rename when editable and preview when readO
 }, 20000);
 
 test("header drag handle stays disabled for locked and readOnly nodes and starts drags when editable", async () => {
-    await page.goto("https://beeftv-title.test/?image&locked");
+    await page.goto(server.url.href + "?image&locked");
     expect(await page.getByRole("button", { name: "节点已锁定", exact: true }).isDisabled()).toBe(true);
 
-    await page.goto("https://beeftv-title.test/?image&readOnly");
+    await page.goto(server.url.href + "?image&readOnly");
     expect(await page.getByRole("button", { name: "拖动节点：原名称", exact: true }).isDisabled()).toBe(true);
 
-    await page.goto("https://beeftv-title.test/?image");
+    await page.goto(server.url.href + "?image");
     const dragButton = page.getByRole("button", { name: "拖动节点：原名称", exact: true });
     expect(await dragButton.isDisabled()).toBe(false);
     await dragButton.dispatchEvent("pointerdown", { button: 0, pointerId: 1 });
@@ -149,7 +153,7 @@ test("header drag handle stays disabled for locked and readOnly nodes and starts
 }, 15000);
 
 test("local repaint keeps the image title and rename editor clear of its controls", async () => {
-    await page.goto("https://beeftv-title.test/?image&mask");
+    await page.goto(server.url.href + "?image&mask");
     await page.locator(".canvas-node-shell").dblclick();
     expect(await page.locator(".canvas-node-external-header").count()).toBe(0);
     expect(await page.getByRole("textbox", { name: "节点名称", exact: true }).count()).toBe(0);

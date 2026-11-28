@@ -57,6 +57,9 @@ function Harness() {
         fixture.snapshot = () => ({ projectId, nodes, connections, running, ui: [...pageUi.getState().selectedNodeIds], calls: [...fixture.calls], persisted: fixture.persisted, bound: fixture.bound, done: fixture.done, error: fixture.error, requests: fixture.requests || [], angleNodeId: tools.angleNodeId, emotionNodeId: tools.emotionNodeId, lastResult: fixture.lastResult });
         fixture.openAngle = (id: string | null) => tools.setAngleNodeId(id);
         fixture.openEmotion = (id: string | null) => tools.setEmotionNodeId(id);
+        fixture.changeSource = (mode: string) => setNodes(current => mode === "delete"
+            ? current.filter(node => node.id !== "n0")
+            : current.map(node => node.id === "n0" ? { ...node, metadata: { ...node.metadata, storageKey: "replacement-source" } } : node));
         fixture.switchOwner = (mode: string) => {
             if (mode === "account") setActiveUserScope("media-owner-b");
             if (mode === "account-return") { setActiveUserScope("media-owner-b"); setActiveUserScope("media-owner-a"); }

@@ -1,3 +1,5 @@
+import { channelHasGenerationCredential, isBuiltinBeefTVChannel, type ModelChannel } from "@/stores/use-config-store";
+import { isOfficialLikeAI } from "@/lib/likeai-service";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
 import type { UpscaleMode, UpscaleParams } from "@/services/api/media-upscale";
 import { isRegenerateAllowed, readNodeTaskOutcome } from "@/lib/task-outcome";
@@ -20,6 +22,10 @@ export type CanvasUpscaleBatchItem = {
     params?: UpscaleParams;
 };
 export type CanvasUpscaleBatch = { id: string; createdAt: number; items: CanvasUpscaleBatchItem[] };
+export function isUpscaleChannel(channel: ModelChannel) {
+    return channel.enabled !== false && channelHasGenerationCredential(channel)
+        && (isBuiltinBeefTVChannel(channel) || channel.apiFormat === "likeai" && isOfficialLikeAI(channel.baseUrl));
+}
 export function createDefaultUpscaleSettings(channelId = "beeftv"): CanvasUpscaleSettings {
     return { channelId, scale: 2, image: { mode: "precision", model: "Standard V2", outputFormat: "png" }, video: { mode: "precision", model: "Proteus" } };
 }

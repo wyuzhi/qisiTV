@@ -37,7 +37,7 @@ beforeAll(async () => {
     const script = await build.outputs[0]!.text();
     server = Bun.serve({ port: 0, fetch: request => new URL(request.url).pathname === "/harness.js"
         ? new Response(script, { headers: { "Content-Type": "application/javascript" } })
-        : new Response('<!doctype html><meta charset="utf-8"><div id="root"></div><script src="/harness.js"></script>', { headers: { "Content-Type": "text/html; charset=utf-8" } }) });
+        : new Response('<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="/harness.js"></script>', { headers: { "Content-Type": "text/html; charset=utf-8" } }) });
     browser = await chromium.launch({ headless: true });
 });
 afterAll(async () => { await browser?.close(); server?.stop(true); });
@@ -197,6 +197,35 @@ test("generateAngleNode accepts storageKey-only nodes and angle/emotion editors 
         await page.waitForFunction(() => (window as any).__mediaTest.done);
     } finally { await page.close(); }
 });
+for (const replacement of ["delete", "replace"]) {
+    test(`extractAudioFromVideo: ${replacement} of its source prevents stale outputs`, async () => {
+        const page = await browser.newPage();
+        const errors: string[] = [];
+        page.on("pageerror", error => errors.push(error.message));
+        try {
+            await page.goto(server.url.toString());
+            try {
+                await page.waitForFunction(() => Boolean((window as any).__mediaTest?.start), undefined, { timeout: 3000 });
+            } catch (error) { throw new Error(`${error}\n${errors.join("\n")}`); }
+            await page.evaluate(() => (window as any).__mediaTest.start("extractAudioFromVideo"));
+            await page.waitForFunction(() => Boolean((window as any).__mediaTest.release));
+            await page.evaluate(mode => (window as any).__mediaTest.changeSource(mode), replacement);
+            await page.waitForFunction(mode => {
+                const source = (window as any).__mediaTest.snapshot().nodes.find((node: any) => node.id === "n0");
+                return mode === "delete" ? !source : source?.metadata?.storageKey === "replacement-source";
+            }, replacement);
+            const before = await page.evaluate(() => (window as any).__mediaTest.snapshot());
+            await page.evaluate(() => (window as any).__mediaTest.release());
+            await page.waitForFunction(() => (window as any).__mediaTest.done);
+            const after = await page.evaluate(() => (window as any).__mediaTest.snapshot());
+            expect(after.nodes).toEqual(before.nodes);
+            expect(after.calls).toEqual(before.calls);
+            expect(after.persisted).toBe(0);
+            expect(after.connections).toEqual([]);
+            expect(after.error).toBeNull();
+        } finally { await page.close(); }
+    });
+}
 for (const tool of tools) {
     test(`${tool}: same owner finishes and keeps the existing result path`, async () => {
         const page = await browser.newPage();

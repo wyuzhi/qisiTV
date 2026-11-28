@@ -8,7 +8,7 @@ import { type CanvasTheme } from "@/lib/canvas-theme";
 import { buildImageResolutionOptions, formatImageResolutionSize } from "@/lib/image-resolution-tiers";
 import { normalizeImageValue, type ImageCapabilityConfig } from "@/lib/model-capabilities";
 import { mergedImageCapabilityConfig } from "@/lib/model-selection";
-import { type AiConfig } from "@/stores/use-config-store";
+import { resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
 import { seedreamFamily, seedreamResolutionTiers } from "@/lib/seedream-image";
 import { isMidjourneyImageModel, type MidjourneySettingKey } from "@/lib/midjourney-image";
 import { SeedreamSizePicker } from "./seedream-size-picker";
@@ -64,6 +64,7 @@ type ImageSettingsPanelProps = {
 
 export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = true, showQuality = true, showTransparent = true, showSize = true, showCount = true, className = "w-[304px] space-y-3 rounded-2xl px-1 py-0.5", maxCount = 15, quickCount = 3 }: ImageSettingsPanelProps) {
     const activeModel = config.model || config.imageModel;
+    const allowProviderCustomSize = resolveModelChannel(config, activeModel).apiFormat === "likeai";
     const profile = mergedImageCapabilityConfig(config, activeModel);
     const seedream = seedreamFamily(activeModel);
     const isMidjourney = isMidjourneyImageModel(activeModel);
@@ -91,7 +92,7 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
                 {showTitle ? <div className="text-base font-semibold">图像设置</div> : null}
                 {showSize && (seedream && seedreamResolutionTiers(profile).length > 0
                     ? <SeedreamSizePicker key={config.model} profile={profile} size={activeSize} layers={config.seedreamMode === "layers"} onChange={value => onConfigChange("size", value)} />
-                    : <ImageSizePicker presetsOnly key={config.model} profile={profile} size={activeSize} quality={quality} onChange={(size, nextQuality) => applyImageSizeSelection(onConfigChange, size, nextQuality)} />)}
+                    : <ImageSizePicker presetsOnly={!allowProviderCustomSize} key={config.model} profile={profile} size={activeSize} quality={quality} onChange={(size, nextQuality) => applyImageSizeSelection(onConfigChange, size, nextQuality)} />)}
                 {showQuality && profile.quality.supported && !imageResolutionUsesQuality(profile) ? <div className="space-y-2">
                     <SettingTitle color={theme.node.muted}>{isGrokResolutionQuality(profile) ? "分辨率" : "质量"}</SettingTitle>
                     <div className="image-quality-grid">

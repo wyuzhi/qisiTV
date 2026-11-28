@@ -24,7 +24,7 @@ beforeAll(async () => {
         if (path === "/api/resources/missing/file") return new Response("missing original", { status: 500 });
         if (path === "/preview-ok.png") { previewReads++; return new Response(png, { headers: { "Content-Type": "image/png" } }); }
         if (path === "/preview.png") return new Response("preview must not be copied", { status: 500 });
-        return new Response('<!doctype html><meta charset="utf-8"><div id="root"></div><script src="/harness.js"></script>', { headers: { "Content-Type": "text/html; charset=utf-8" } });
+        return new Response('<!doctype html><meta charset="utf-8"><div id="root"></div><script type="module" src="/harness.js"></script>', { headers: { "Content-Type": "text/html; charset=utf-8" } });
     } });
     browser = await chromium.launch({ headless: true });
 });

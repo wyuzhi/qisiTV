@@ -55,7 +55,7 @@ export function AgentConnectPanel({ kind, onClose, onConfigured, verifiedClientI
             ) : (
                 <div className="agent-setup-permissions">
                     <h2 className="mb-2 flex items-center gap-2 text-sm font-medium"><ShieldCheck size={16} aria-hidden />连接权限</h2>
-                    <p className="m-0 text-sm leading-6 text-muted-foreground">连接后可使用 BeefTV 的全部创作工具。每次操作的审批由 {agentClientKindLabel(kind || "other")} 负责。</p>
+                    <p className="m-0 text-sm leading-6 text-muted-foreground">连接后可使用 qisiTV 的全部创作工具。每次操作的审批由 {agentClientKindLabel(kind || "other")} 负责。</p>
                 </div>
             )}
             <div className="mt-4 flex justify-end gap-2">

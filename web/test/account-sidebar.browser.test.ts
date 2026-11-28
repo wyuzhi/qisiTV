@@ -531,15 +531,11 @@ test("social links show matching tooltips above the icons without changing their
     try {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(new URL("?utility", server.url).toString());
-        await page.getByRole("button", { name: "联系我们" }).click();
-
-        const website = page.getByRole("link", { name: "打开 BeefTV 官网" });
-        const officialX = page.getByRole("link", { name: "打开官方X账号" });
-        const github = page.getByRole("link", { name: "打开 BeefTV GitHub 仓库" });
+        const website = page.getByRole("link", { name: "打开起司主页" });
+        const github = page.getByRole("link", { name: "打开 qisiTV GitHub 仓库" });
         for (const [link, label, href] of [
-            [website, "BeefTV 官网", "https://beeftv.cn/"],
-            [github, "点点 star", "https://github.com/glanderness/BeefTV"],
-            [officialX, "官方X账号", "https://x.com/beefnoode"],
+            [website, "起司主页", "https://cheeser.link/"],
+            [github, "qisiTV 源码", "https://github.com/wyuzhi/qisiTV"],
         ] as const) {
             expect(await link.getAttribute("href")).toBe(href);
             expect(await link.getAttribute("title")).toBeNull();
@@ -553,7 +549,7 @@ test("social links show matching tooltips above the icons without changing their
                 ), { label, linkTop: linkBounds.y }, { timeout: 5000 });
         }
         await website.focus();
-        await page.locator(".app-workspace-sidebar-tooltip").getByText("BeefTV 官网", { exact: true }).waitFor({ state: "visible" });
+        await page.locator(".app-workspace-sidebar-tooltip").getByText("起司主页", { exact: true }).waitFor({ state: "visible" });
     } finally {
         await page.close();
     }

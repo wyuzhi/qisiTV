@@ -375,3 +375,23 @@ test("CanvasTimelineDialog 空画布直达：上传图文音、9:16 预设、音
         await page.close();
     }
 }, 25_000);
+
+test("已提交的原生渲染断线后显示任务编号，并保留单次执行", async () => {
+    const page = await browser.newPage();
+    try {
+        await page.goto(`${server.url}?mode=canvas-empty-native`);
+        await page.locator('input[type="file"]').setInputFiles({
+            name: "shot.mp4", mimeType: "video/mp4", buffer: Buffer.from("fixture"),
+        });
+        await page.getByRole("button", { name: "导出成片", exact: true }).click();
+        await page.waitForFunction(() => (window as any).timelineFixture.receipt.remote.length === 1);
+        await page.evaluate(() => (window as any).timelineFixture.receipt.disconnectRemote());
+        await page.getByRole("status").filter({ hasText: "render-fixture-1 已提交" }).waitFor();
+        const final = await snapshot(page);
+        expect(final.remote).toHaveLength(1);
+        expect(final.local).toHaveLength(0);
+        expect(final.downloads).toBe(0);
+    } finally {
+        await page.close();
+    }
+}, 15_000);

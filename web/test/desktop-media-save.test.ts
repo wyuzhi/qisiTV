@@ -316,7 +316,7 @@ describe("native video export resource save", () => {
         Object.assign(globalThis, { window: { location: { protocol: "http:" } } });
         let requests = 0;
         apiClient.defaults.adapter = async () => { requests++; throw new Error("unexpected upload"); };
-        expect(await saveOwnedOrBrowserVideoBlob("clip.mp4", new Blob(["video"]))).toBe("saved");
+        expect(await saveOwnedOrBrowserVideoBlob("clip.mp4", new Blob(["video"]))).toBe("download-started");
         expect(requests).toBe(0);
     });
 

@@ -112,3 +112,9 @@
  .model-service-footer { padding:12px 28px; }
  .model-service-providers { padding-block:6px; gap:2px; }
 }
+
+@media (min-width:641px) {
+ .model-service-connection:has(.model-service-provider:nth-of-type(7)) { grid-template-columns:minmax(300px,32%) minmax(0,1fr); }
+ .model-service-providers:has(.model-service-provider:nth-of-type(7)) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .model-service-providers:has(.model-service-provider:nth-of-type(7)) > :is(.model-service-section-label,.model-service-vendors) { grid-column:1/-1; }
+}

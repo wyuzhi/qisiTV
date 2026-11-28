@@ -117,7 +117,7 @@ if (import.meta.main) {
         if (/\.browser\.test\.[jt]sx?$/.test(file)) return true;
         const source = readFileSync(join(root, file), "utf8");
         // Bun module replacements persist beyond mock.restore(); isolate their import graphs.
-        if (source.includes("mock.module(")) return true;
+        if (source.includes("mock.module(") || source.includes("apiClient.defaults.adapter") || source.includes("configureApiRuntime(")) return true;
         return source.includes("globalThis") && browserGlobalName.test(source);
     });
     const isolatedSet = new Set(isolatedAll);

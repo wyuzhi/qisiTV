@@ -5,7 +5,7 @@ import { mergeManagedBeefTVCatalog, shouldRefreshBeefTVCatalog } from "@/lib/man
 import { localWorkspaceConfig } from "@/lib/user-session";
 import { cancelBeefTVConnection, disconnectBeefTVConnection, getBeefTVConnection, getBeefTVConnectionEpoch, openBeefTVWallet, startBeefTVConnection, syncBeefTVConnection, type BeefTVConnectionSummary } from "@/services/api/beeftv-connection";
 import { getLocalModelConfig } from "@/services/api/workspace";
-import { acceptExternalModelConfig, getModelConfigPersistenceState, withoutModelConfigAutosave } from "@/services/model-config-repository";
+import { acceptExternalModelConfig, mutateModelConfig, getModelConfigPersistenceState, withoutModelConfigAutosave } from "@/services/model-config-repository";
 import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { isBuiltinBeefTVChannel, normalizeConfigSnapshot, useConfigStore } from "@/stores/use-config-store";
 
@@ -72,7 +72,7 @@ function useConnectionState() {
     const initialHydratedRevision = useRef<number>(getModelConfigPersistenceState().revision);
     const appliedCatalogRevision = useRef<number | null>(null);
     const desiredCatalogRevision = useRef<number>(0);
-    const catalogSync = useRef<{ state: string; targetRevision: number; selection: string; adopt: boolean; pending: boolean } | null>(null);
+    const catalogSync = useRef<{ state: string; targetRevision: number; userConnected: boolean; pending: boolean } | null>(null);
     const actionPending = useRef(false);
     const lifecycleSyncInFlight = useRef(false);
     const lastLifecycleSyncAt = useRef(0);
@@ -87,7 +87,7 @@ function useConnectionState() {
         setCatalogConfigRevision(next);
     };
 
-    const runCatalogReload = async (intent: { state: string; targetRevision: number; selection: string; adopt: boolean; pending: boolean }) => {
+    const runCatalogReload = async (intent: { state: string; targetRevision: number; userConnected: boolean; pending: boolean }) => {
         catalogSync.current = intent;
         intent.pending = true;
         setSyncing(true);
@@ -96,12 +96,20 @@ function useConnectionState() {
             if (catalogSync.current !== intent) return;
             const current = useConfigStore.getState().config;
             const nextConfig = localWorkspaceConfig(normalizeConfigSnapshot({
-                config: mergeManagedBeefTVCatalog(current, result.config, intent.adopt && current.assistantModel === intent.selection),
+                config: mergeManagedBeefTVCatalog(current, result.config),
             }).config);
             withoutModelConfigAutosave(() => {
                 useConfigStore.getState().replaceConfig(nextConfig);
             });
             acceptExternalModelConfig(nextConfig, result.revision);
+            if (intent.userConnected && nextConfig.assistantModel !== result.config.assistantModel) {
+                const serverSelection = result.config.assistantModel;
+                await mutateModelConfig(base => ({
+                    config: base.assistantModel === serverSelection ? { ...base, assistantModel: nextConfig.assistantModel } : base,
+                    result: undefined,
+                }));
+                if (catalogSync.current !== intent) return;
+            }
             recordCatalogConfigRevision(intent.targetRevision);
             catalogSync.current = null;
             setCatalogSyncFailed(false);
@@ -116,8 +124,7 @@ function useConnectionState() {
                 const followUp = {
                     state: latest.state,
                     targetRevision: desiredCatalogRevision.current,
-                    selection: useConfigStore.getState().config.assistantModel,
-                    adopt: false,
+                    userConnected: false,
                     pending: false,
                 };
                 void runCatalogReload(followUp);
@@ -155,8 +162,7 @@ function useConnectionState() {
         const intent = retry || {
             state: summary.state,
             targetRevision: nextRevision,
-            selection: useConfigStore.getState().config.assistantModel,
-            adopt: summary.state === "connected" && Boolean(previousState && previousState !== "connected"),
+            userConnected: summary.state === "connected" && Boolean(previousState && previousState !== "connected"),
             pending: false,
         };
         intent.targetRevision = Math.max(intent.targetRevision, nextRevision);

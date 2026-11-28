@@ -229,6 +229,7 @@ export function useCanvasProjectMediaAndSelection({
     const { startUpscaleBatch } = useCanvasUpscaleBatch({
         pageUi,
         projectId,
+        nodes,
         prepareResource: prepareUpscaleResource,
         nodesRef,
         connectionsRef,

@@ -26,7 +26,10 @@ beforeAll(async () => {
     server = Bun.serve({ port: 0, async fetch(request) {
         const path = new URL(request.url).pathname;
         if (path === "/harness.js") return new Response(script, { headers: { "Content-Type": "text/javascript" } });
-        if (path === "/api/media-upscale/capabilities") return Response.json({ code: 0, data: { cloudProcessing: true, maxVideoDurationMs: 300000, modes: [{ mediaType: "image", mode: "precision", models: ["Standard V2"], scales: [1, 2, 3, 4], outputFormats: ["png", "jpeg"] }] } });
+        if (path === "/api/media-upscale/capabilities") return Response.json({ code: 0, data: { cloudProcessing: true, maxVideoDurationMs: 300000, modes: [{ mediaType: "image", mode: "precision", models: ["Standard V2"], scales: [1, 2, 3, 4], outputFormats: ["png", "jpeg"] }, { mediaType: "image", mode: "likeai", provider: "likeai", models: ["huoshan_image_super_resolution"], scales: [1], outputFormats: [] }] } });
+        if (path === "/api/media-upscale/estimate" && (await request.json()).mode === "likeai") {
+            return Response.json({ code: 0, data: { mediaType: "image", source: { width: 100, height: 100 }, output: {}, currency: "CNY", reservation: 0, priceKnown: false, provider: "likeai", generationSubmitted: false, cloudProcessing: true } });
+        }
         if (path === "/api/media-upscale/estimate") return Response.json({ code: 0, data: { mediaType: "image", source: { width: 100, height: 100 }, output: { width: 200, height: 200 }, currency: "CNY", reservation: 1.25, generationSubmitted: false, cloudProcessing: true } });
         if (path.startsWith("/api/tasks/by-operation/")) return Response.json({ code: 404, msg: "not found" }, { status: 404 });
         if (path === "/api/media-upscale/tasks") {
@@ -68,3 +71,15 @@ test("confirmation submits one Topaz task and repeats only query the original", 
     expect(creates).toHaveLength(1);
     expect(JSON.parse(await page.locator("#snapshot").innerText()).error).toBe("");
 }, 15_000);
+
+test("LikeAI-only upscale accepts explicit provider billing and submits once to its configured channel", async () => {
+    await page.goto(new URL("?likeai", server.url).toString());
+    await page.getByRole("button", { name: "开始批量超分", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByText(/LikeAI 未提供预估费用接口/).waitFor();
+    expect(creates).toHaveLength(0);
+    await dialog.getByRole("button", { name: "确认超分", exact: true }).click();
+    await page.waitForFunction(() => JSON.parse(document.getElementById("snapshot")!.textContent!).observed === "original-task");
+    expect(creates).toHaveLength(1);
+    expect(creates[0]).toMatchObject({ channelId: "likeai-test", mode: "likeai", acceptProviderBilling: true });
+}, 15000);

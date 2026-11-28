@@ -380,7 +380,8 @@ test("节点模型栏随选中名称伸缩，长名保留完整提示", async ()
 
         await panel.getByRole("button", { name: "放大编辑提示词" }).click();
         const expanded = page.locator(".canvas-prompt-editor-modal[role=dialog]");
-        expect(await expanded.getByRole("button", { name: longName, exact: true }).evaluate(element => element.getBoundingClientRect().width)).toBe(200);
+        // The modal scales during its entrance animation. Measure the laid-out control.
+        expect(await expanded.getByRole("button", { name: longName, exact: true }).evaluate(element => (element as HTMLElement).offsetWidth)).toBe(200);
         await page.keyboard.press("Escape");
         await expanded.waitFor({ state: "hidden" });
         await page.setViewportSize({ width: 390, height: 720 });

@@ -47,7 +47,7 @@ export function canUseNativeTimelineRender(
     return allMediaClips.length > 0 && allMediaClips.every((clip) => clipHasBackendResource(clip, nodes));
 }
 
-/** 仅在本地执行器明确不可用或离线/浏览器单机模式下回退 ffmpeg.wasm，绝不吞掉真实校验/渲染错误。 */
+/** 仅在本地执行器明确拒绝渲染时回退 ffmpeg.wasm，绝不吞掉真实校验/渲染错误。 */
 export function shouldFallbackToBrowserWasm(error: unknown): boolean {
     if (isLocalExecutorSessionStop(error)) return false;
     if (error instanceof ApiError) {
@@ -55,7 +55,7 @@ export function shouldFallbackToBrowserWasm(error: unknown): boolean {
         if (error.status === 404 || error.status === 501) return true;
         if (error.status === 503 && (error.reason === "service_unavailable" || error.reason === "unavailable")) return true;
     }
-    return getTransportFailureKind(error) === "network";
+    return false;
 }
 
 function extensionForClipSource(clip: TimelineClip, sourceNode?: CanvasNodeData): string {
@@ -185,6 +185,12 @@ export async function executeTimelineRender(params: {
         } catch (error) {
             if (controller.signal.aborted || isLocalExecutorSessionStop(error)) {
                 throw new DOMException("导出已取消", "AbortError");
+            }
+            if (getTransportFailureKind(error)) {
+                const hint = createdTaskId
+                    ? `本机渲染任务 ${createdTaskId} 已提交，连接中断。请恢复连接后在任务中心查看结果。`
+                    : "未收到本机渲染的提交回执。请恢复连接，先到任务中心确认是否已有任务。";
+                throw new Error(hint, { cause: error });
             }
             if (createdTaskId || !shouldFallbackToBrowserWasm(error)) {
                 throw error;

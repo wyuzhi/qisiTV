@@ -34,7 +34,7 @@ beforeAll(async () => {
     if (!build.success) throw new Error(build.logs.join("\n"));
     const script = await build.outputs[0]!.text();
     const css = readStyleSheet("../src/styles/globals/canvas/canvas-zoom-and-video-trim.css");
-    const html = `<!doctype html><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,sans-serif}${css}</style><div id="root"></div><script src="/harness.js"></script>`;
+    const html = `<!doctype html><meta charset="utf-8"><style>*{box-sizing:border-box}body{margin:0;font-family:-apple-system,BlinkMacSystemFont,sans-serif}${css}</style><div id="root"></div><script type="module" src="/harness.js"></script>`;
     server = Bun.serve({
         port: 0,
         fetch: (request) => new URL(request.url).pathname === "/harness.js"

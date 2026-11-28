@@ -43,8 +43,6 @@ describe("task-outcome", () => {
         });
     });
 
-});
-
     it("keeps unconfirmed cancellation out of active work while requiring explicit confirmation to regenerate", () => {
         const outcome: TaskOutcome = { phase: "failed", regenerate: "confirm", reason: "cancelled_result_unconfirmed" };
         expect(isTaskOutcomeWorking(outcome)).toBe(false);

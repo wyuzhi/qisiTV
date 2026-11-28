@@ -39,8 +39,8 @@ python3 scripts/smoke-engine-macos.py \
 ```
 
 The Node source directory must contain the exact staged `bin/node` and its full
-`LICENSE`. Pi 1.5.0's npm packages omit their license file; the packager supplies
-the pinned official monorepo MIT notice for the shipped Pi packages.
+`LICENSE`. The packager includes the pinned official monorepo MIT notice for the
+shipped Pi packages.
 Other npm package notices remain beside their installed package files.
 
 The packager never overwrites an existing App or DMG. Ad-hoc signing is the

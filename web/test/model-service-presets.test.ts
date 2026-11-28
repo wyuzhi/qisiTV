@@ -1076,7 +1076,7 @@ test("dynamic partner hot-onboards without desktop rebuild, renders cached icon 
         expect(afterRefreshDraft.modelProfiles?.some((p) => p.model === "acme-custom-2")).toBe(true);
 
         expect(partnerServicePresets().map((item) => item.id)).toEqual(["ll2", "ysdui", "acme"]);
-        expect(standardServicePresets().map((item) => item.id)).toEqual(["compatible", "openai", "gemini", "ark"]);
+        expect(standardServicePresets().map((item) => item.id)).toEqual(["qisi-api", "likeai", "compatible", "openai", "gemini", "ark"]);
         expect(presetKeysUrl("acme")).toBe("https://acme-cloud.example/register?invite=beeftv");
         expect(presetPluginId("acme")).toBe("beeftv-plugin-acme");
         expect(presetPromoText("acme")).toBe("注册即送体验算力");

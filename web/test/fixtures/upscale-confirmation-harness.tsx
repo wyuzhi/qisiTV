@@ -9,6 +9,7 @@ import { CanvasNodeActionContext } from "@/components/canvas/canvas-node-action-
 import { useCanvasUpscaleBatch } from "../../src/pages/canvas/use-canvas-upscale-batch";
 import { createDefaultUpscaleSettings } from "../../src/lib/canvas/canvas-upscale";
 import { appQueryClient } from "../../src/lib/query-client";
+import { OFFICIAL_LIKEAI_BASE_URL } from "@/lib/likeai-service";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { setActiveUserScope } from "@/lib/user-scope";
 import { createModelChannel, useConfigStore } from "../../src/stores/use-config-store";
@@ -17,7 +18,9 @@ import { createCanvasPageUiStore } from "../../src/stores/canvas/use-canvas-page
 const pageUi = createCanvasPageUiStore();
 
 setActiveUserScope("upscale-confirmation-test");
-useConfigStore.setState(state => ({ config: { ...state.config, channels: [createModelChannel({ id: "beeftv", pinned: true, enabled: true, credentialRef: "beeftv", baseUrl: "https://beeftv.app", models: [] })] } }));
+useConfigStore.setState(state => ({ config: { ...state.config, channels: [new URLSearchParams(location.search).has("likeai")
+    ? createModelChannel({ id: "likeai-test", enabled: true, apiFormat: "likeai", apiKey: "fixture", baseUrl: OFFICIAL_LIKEAI_BASE_URL })
+    : createModelChannel({ id: "beeftv", pinned: true, enabled: true, credentialRef: "beeftv", baseUrl: "https://beeftv.app", models: [] })] } }));
 
 function Harness() {
     const query = new URLSearchParams(location.search);
@@ -36,7 +39,7 @@ function Harness() {
     const [observed, setObserved] = useState("");
     const nodesRef = useRef(nodes); nodesRef.current = nodes;
     const connectionsRef = useRef(connections); connectionsRef.current = connections;
-    const { startUpscaleBatch } = useCanvasUpscaleBatch({ pageUi, projectId: "upscale-canvas", nodes, nodesRef, connectionsRef, setNodes, setConnections, observeTask: (task, nodeId) => {
+    const { startUpscaleBatch } = useCanvasUpscaleBatch({ pageUi, projectId: "upscale-canvas", nodes, prepareResource: async source => source.id === "source" ? "owned-source" : "prepared-source", nodesRef, connectionsRef, setNodes, setConnections, observeTask: (task, nodeId) => {
         setObserved(task.id);
         if (task.status === "failed") setNodes(current => current.map(node => node.id === nodeId
             ? { ...node, metadata: { ...node.metadata, status: "error", taskStatus: task.status, taskOutcome: task.outcome } }
@@ -45,7 +48,7 @@ function Harness() {
     const processor = nodes.find(node => node.id === "processor")!;
     return <>
         <CanvasNodeGraphContext.Provider value={{ getUpstreamNodes: () => nodes.filter(node => node.id === "source" || node.id === "extra"), getNode: id => nodes.find(node => node.id === id) }}>
-            <CanvasNodeActionContext.Provider value={{ updateMetadata: (id, patch) => setNodes(current => current.map(node => node.id === id ? { ...node, metadata: { ...node.metadata, ...patch } } : node)), prepareUpscaleResource: async source => source.id === "source" ? "owned-source" : "prepared-source", startUpscaleBatch: async (node, quotes) => { try { await startUpscaleBatch(node, quotes); } catch (cause) { setError(String(cause)); throw cause; } } }}>
+            <CanvasNodeActionContext.Provider value={{ updateMetadata: (id, patch) => setNodes(current => current.map(node => node.id === id ? { ...node, metadata: { ...node.metadata, ...patch } } : node)), prepareUpscaleResource: async source => source.id === "source" ? "owned-source" : "prepared-source", startUpscaleBatch: async node => { try { await startUpscaleBatch(node); } catch (cause) { setError(String(cause)); throw cause; } } }}>
                 <style>{`[data-canvas-node-panel] { position: absolute; }`}</style>
                 <button type="button" onClick={() => setScale(0.5)}>测试缩放画布</button>
                 <button type="button" onClick={() => setNodes(current => current.filter(node => node.id === "source" || node.id === "processor" || node.id === "extra"))}>测试删除结果</button>

@@ -1,3 +1,4 @@
+import { AxiosError } from "axios";
 import type { CanonicalPlanOptions } from "../../src/lib/timeline/timeline-canonical-plan";
 import type { TimelineProject } from "../../src/types/timeline";
 import type { TimelineRenderSource } from "../../src/lib/timeline/timeline-to-ffmpeg";
@@ -9,7 +10,7 @@ export const receipt = {
     saved: [] as TimelineProject[],
     createdResources: [] as Array<{ resourceId: string; title: string; durationMs?: number; width?: number; height?: number }>,
     downloads: 0, created: 0, aborted: 0, cancelledTasks: [] as string[],
-    failLocal: () => {}, failRemote: () => {}, resolveRemote: (_resourceId?: string) => {},
+    failLocal: () => {}, disconnectRemote: () => {}, resolveRemote: (_resourceId?: string) => {},
 };
 
 export function exportTimelineToMp4(_project: TimelineProject, sources: TimelineRenderSource[], options: { signal?: AbortSignal }) {
@@ -64,12 +65,16 @@ export async function getTranscriptionModels() {
 export async function createGenerationTask() {
     throw new Error("渲染界面验收不应提交生成任务");
 }
+export async function queryGenerationTask(id: string) {
+    if (!receipt.remote.some((_, index) => id === "render-fixture-" + (index + 1))) return null;
+    return { id, type: "timeline_render", status: "running", progress: 45 };
+}
 export async function findGenerationTaskByOperation() {
     return null;
 }
 export function waitForGenerationTask(id: string, options?: { signal?: AbortSignal; onTaskUpdate?: (task: unknown) => void }) {
     return new Promise((resolve, reject) => {
-        receipt.failRemote = () => reject(new Error("服务端字幕字体缺失，渲染失败"));
+        receipt.disconnectRemote = () => reject(new AxiosError("连接中断", "ERR_NETWORK"));
         receipt.resolveRemote = (resourceId = "res-rendered-native-1") => {
             const done = {
                 id,

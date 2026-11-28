@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { AxiosError } from "axios";
 
 import {
     buildBrowserRenderSources,
@@ -149,6 +150,8 @@ describe("timeline output presets and native render eligibility", () => {
         expect(shouldFallbackToBrowserWasm(new ApiError("参数错误", { status: 400 }))).toBe(false);
         expect(shouldFallbackToBrowserWasm(new ApiError("无权限", { status: 403 }))).toBe(false);
         expect(shouldFallbackToBrowserWasm(new ApiError("素材未就绪", { status: 412 }))).toBe(false);
+        expect(shouldFallbackToBrowserWasm(new AxiosError("网络中断", "ERR_NETWORK"))).toBe(false);
+        expect(shouldFallbackToBrowserWasm(new AxiosError("等待回执超时", "ETIMEDOUT"))).toBe(false);
         expect(shouldFallbackToBrowserWasm(new Error("ffmpeg 渲染失败"))).toBe(false);
         expect(shouldFallbackToBrowserWasm(new DOMException("Aborted", "AbortError"))).toBe(false);
     });
