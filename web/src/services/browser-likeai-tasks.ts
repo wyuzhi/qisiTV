@@ -1,3 +1,4 @@
+import { deliveryPendingTaskOutcome, isTaskOutcomeWorking, providerTerminalFailureTaskOutcome, readTaskOutcome } from "@/lib/task-outcome";
 import localforage from "localforage";
 import { getActiveUserScope } from "@/lib/user-scope";
 import type { BackendGenerationResult } from "@/services/api/generation-task";
@@ -241,15 +242,23 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         async find(operationId: string, projectId: string) {
             return (await deps.store.all()).find((record) => record.task.clientOperationId === operationId && record.task.projectId === projectId)?.task;
         },
-        async list(limit: number, options?: { projectId?: string; activeOnly?: boolean }, signal?: AbortSignal) {
-            let records = (await deps.store.all()).filter((record) => record.task.stage !== "hidden" && (!options?.projectId || record.task.projectId === options.projectId) && (!options?.activeOnly || record.task.status === "queued" || record.task.status === "running")).sort((a, b) => b.task.updatedAt.localeCompare(a.task.updatedAt));
+        async list(limit: number, options?: { projectId?: string; activeOnly?: boolean; orderBy?: "createdAt" }, signal?: AbortSignal) {
+            const isActive = (record: BrowserLikeAITaskRecord) => isTaskOutcomeWorking(readTaskOutcome(record.task))
+                || (record.task.stage === "saving_result" && !record.downloaded);
+            const order = options?.orderBy ?? "updatedAt";
+            const newestFirst = (a: BrowserLikeAITaskRecord, b: BrowserLikeAITaskRecord) =>
+                b.task[order].localeCompare(a.task[order]) || b.task.id.localeCompare(a.task.id);
+            const records = (await deps.store.all())
+                .filter(record => record.task.stage !== "hidden" && (!options?.projectId || record.task.projectId === options.projectId))
+                .filter(record => !options?.activeOnly || isActive(record))
+                .sort(newestFirst);
             // Resume observations after refresh, never task creation. Keep terminal records for consumers.
-            records = await Promise.all(records.slice(0, limit).map(async (record) => {
+            const observed = await Promise.all(records.slice(0, limit).map(async (record) => {
                 if (record.task.status !== "running" && record.task.status !== "queued" && !(record.task.status === "succeeded" && !record.downloaded)) return record;
                 try { return { ...record, task: await query(record.task.id, signal) }; }
                 catch (error) { if (signal?.aborted) throw error; return record; }
             }));
-            return records.map((record) => record.task).filter((task) => !options?.activeOnly || task.status === "running" || task.status === "queued").slice(0, limit);
+            return observed.filter(record => !options?.activeOnly || isActive(record)).sort(newestFirst).map(record => record.task);
         },
         cancel: (taskId: string) => deps.lock(`task:${taskId}`, async () => {
             const record = await requireRecord(taskId);
@@ -478,4 +487,3 @@ async function checkedMediaBlob(response: Response, kind: "image" | "video" | "a
     if (!type) throw new Error("生成结果没有返回有效媒体文件");
     return new Blob([blob], { type });
 }
-import { deliveryPendingTaskOutcome, providerTerminalFailureTaskOutcome } from "@/lib/task-outcome";
