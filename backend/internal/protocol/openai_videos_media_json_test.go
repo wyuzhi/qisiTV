@@ -7,7 +7,7 @@ import (
 )
 
 func TestOpenAIVideosMediaJSONContract(t *testing.T) {
-	adapter := officialPackageAdapter(t, "openai-videos-media-json.beeftv-plugin", "openai-videos-media-json")
+	adapter := officialPackageAdapter(t, "openai-videos-media-json.qisitv-plugin", "openai-videos-media-json")
 
 	t.Run("text to video maps H3 ratios to pixel canvases without rejected fields", func(t *testing.T) {
 		for ratio, wantSize := range map[string]string{
@@ -149,7 +149,7 @@ func TestOpenAIVideosMediaJSONContract(t *testing.T) {
 	})
 
 	t.Run("standard openai-videos multipart contract remains unchanged", func(t *testing.T) {
-		legacy := officialPackageAdapter(t, "openai-videos.beeftv-plugin", "newapi")
+		legacy := officialPackageAdapter(t, "openai-videos.qisitv-plugin", "newapi")
 		create, err := legacy.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
 			Capability: CapabilityVideo,
 			Model:      "sora-2",

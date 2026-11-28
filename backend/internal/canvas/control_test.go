@@ -215,3 +215,18 @@ func TestCanvasOperationsRequireOwnedReadyMediaAsset(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAgentCanEditCanvasRestoredWithMissingMedia(t *testing.T) {
+	svc := controlTestCanvas(t)
+	raw := json.RawMessage(`{"id":"canvas","revision":1,"nodes":[{"id":"img","type":"image","title":"旧图片","position":{"x":0,"y":0},"width":360,"height":240,"metadata":{"storageKey":"resource:missing"}}],"connections":[]}`)
+	if _, err := svc.UpsertUserCanvasProject("owner", raw); err != nil {
+		t.Fatal(err)
+	}
+	move := controlRequest(t, `{"operations":[{"op":"update","nodeId":"img","patch":{"position":{"x":100,"y":100}}}]}`)
+	if _, err := svc.ApplyCanvasOperations("owner", "canvas", move); err != nil {
+		t.Fatal(err)
+	}
+	replace := controlRequest(t, `{"operations":[{"op":"update","nodeId":"img","patch":{"metadata":{"storageKey":"resource:next"}}}]}`)
+	_, err := svc.ApplyCanvasOperations("owner", "canvas", replace)
+	requireControlStatus(t, err, http.StatusBadRequest)
+}

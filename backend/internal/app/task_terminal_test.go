@@ -105,7 +105,7 @@ func TestTaskTerminalConflictDoesNotFinalize(t *testing.T) {
 
 func TestTaskTerminalPreservesImageAndVideoSubmissionUncertainty(t *testing.T) {
 	for name, cause := range map[string]error{
-		"image": imageRecoveryError{errors.New("receipt lost")},
+		"image": imageRecoveryError{Cause: errors.New("receipt lost")},
 		"video": providerSubmissionUnknownError{Cause: errors.New("receipt lost")},
 	} {
 		t.Run(name, func(t *testing.T) {

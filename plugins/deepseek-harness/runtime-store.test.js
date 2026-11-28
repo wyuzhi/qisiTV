@@ -141,6 +141,26 @@ async function startFixtureServer(context, handler) {
   return `http://127.0.0.1:${server.address().port}`
 }
 
+test('qisiTV requires an explicit signed feed and verifies each redirect before requesting it', async () => {
+  const feedURL = 'https://cheeser.link/qisitv/feed.json'
+  const publicKey = makeSigningKey().rawPublic
+  const calls = []
+  const fetchImpl = async (url, options) => {
+    assert.equal(options.redirect, 'manual')
+    assert.equal(options.credentials, 'omit')
+    calls.push(url)
+    return Response.redirect('https://updates.beefapi.com/beeftv/feed.json', 302)
+  }
+  const check = options => createRuntimeStore({ env: {}, fetchImpl, ...options }).checkUpdate({ currentVersion: 'v2.4.2' })
+  await assert.rejects(check({}), /尚未配置/)
+  await assert.rejects(check({ feedURL }), /尚未配置/)
+  await assert.rejects(check({ feedURL: 'https://updates.beefapi.com/beeftv/feed.json', publicKey }), /不受信任/)
+  assert.deepEqual(calls, [])
+  await assert.rejects(check({ feedURL, publicKey }), /重定向到了不受信任/)
+  assert.deepEqual(calls, [feedURL])
+  assert.throws(() => validateRedirectURL('https://user:pass@github.com/file', null), /凭据/)
+})
+
 test('verifyFeedEnvelope validates Ed25519 signature, schema, and trusted artifact hosts', () => {
   const { rawPublic, privateKey } = makeSigningKey()
   const other = makeSigningKey()
@@ -151,8 +171,8 @@ test('verifyFeedEnvelope validates Ed25519 signature, schema, and trusted artifa
     platforms: {
       'darwin-arm64': {
         urls: [
-          'https://cnb.cool/beeftv-downloads/desktop/-/releases/download/v2.4.2/BeefTV-v2.4.2-darwin-arm64.zip',
-          'https://updates.beefapi.com/beeftv/v2.4.2/BeefTV-v2.4.2-darwin-arm64.zip',
+          'https://cheeser.link/qisitv/releases/v2.4.2/qisiTV-v2.4.2-darwin-arm64.zip',
+          'https://github.com/wyuzhi/qisiTV/releases/download/v2.4.2/qisiTV-v2.4.2-darwin-arm64.zip',
         ],
         sha256: 'a'.repeat(64),
         size: 1024,
@@ -185,12 +205,12 @@ test('verifyFeedEnvelope validates Ed25519 signature, schema, and trusted artifa
   }, privateKey)
   assert.throws(() => verifyFeedEnvelope(evilHost, rawPublic), /不受信任的下载来源/)
 
-  // 伪造 cnb.cool 仓库路径拒绝
+  // 伪造 GitHub 仓库路径拒绝
   const evilPath = signFeed({
     ...basePayload,
     platforms: {
       'darwin-arm64': {
-        urls: ['https://cnb.cool/other-org/desktop/-/releases/download/v2.4.2/a.zip'],
+        urls: ['https://github.com/other-org/qisiTV/releases/download/v2.4.2/a.zip'],
         sha256: 'a'.repeat(64),
         size: 1024,
       },
@@ -198,12 +218,12 @@ test('verifyFeedEnvelope validates Ed25519 signature, schema, and trusted artifa
   }, privateKey)
   assert.throws(() => verifyFeedEnvelope(evilPath, rawPublic), /不受信任的下载来源/)
 
-  // 禁止带 query 参数和 COS 越界路径
+  // 禁止带 query 参数和主站越界路径
   const withQuery = signFeed({
     ...basePayload,
     platforms: {
       'darwin-arm64': {
-        urls: ['https://updates.beefapi.com/beeftv/v2.4.2/a.zip?token=1'],
+        urls: ['https://github.com/wyuzhi/qisiTV/releases/download/v2.4.2/a.zip?token=1'],
         sha256: 'a'.repeat(64),
         size: 1024,
       },
@@ -211,23 +231,23 @@ test('verifyFeedEnvelope validates Ed25519 signature, schema, and trusted artifa
   }, privateKey)
   assert.throws(() => verifyFeedEnvelope(withQuery, rawPublic), /查询参数/)
 
-  const badCosPath = signFeed({
+  const badSitePath = signFeed({
     ...basePayload,
     platforms: {
       'darwin-arm64': {
-        urls: ['https://beeftv-components-1481187348.cos.ap-guangzhou.myqcloud.com/other/a.zip'],
+        urls: ['https://cheeser.link/other/a.zip'],
         sha256: 'a'.repeat(64),
         size: 1024,
       },
     },
   }, privateKey)
-  assert.throws(() => verifyFeedEnvelope(badCosPath, rawPublic), /不受信任的下载来源/)
+  assert.throws(() => verifyFeedEnvelope(badSitePath, rawPublic), /不受信任的下载来源/)
 })
 
 test('orderCandidateURLs prioritizes domestic mirror in mainland China and official mirror overseas', () => {
   const urls = [
-    'https://updates.beefapi.com/beeftv/v2.4.2/a.zip',
-    'https://cnb.cool/beeftv-downloads/desktop/-/releases/download/v2.4.2/a.zip',
+    'https://github.com/wyuzhi/qisiTV/releases/download/v2.4.2/a.zip',
+    'https://cheeser.link/qisitv/releases/v2.4.2/a.zip',
   ]
   assert.equal(orderCandidateURLs(urls, true)[0], urls[1])
   assert.equal(orderCandidateURLs(urls, false)[0], urls[0])

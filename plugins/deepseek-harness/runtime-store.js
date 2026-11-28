@@ -16,6 +16,7 @@ import {
   orderCandidateURLs,
   preferDomesticMirror,
   readBoundedText,
+  validateDownloadURL,
   validateRedirectURL,
   verifyFeedEnvelope,
 } from './runtime-verify.js'
@@ -218,6 +219,20 @@ function formatAbortError(error) {
   return error
 }
 
+// Validate each Location before opening the next connection, as the desktop updater does.
+async function fetchUpdateResource(url, feedOrigin, fetchImpl, signal) {
+  let current = validateDownloadURL(url, feedOrigin)
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const response = await fetchImpl(current, { signal, redirect: 'manual', credentials: 'omit' })
+    if (![301, 302, 303, 307, 308].includes(response.status)) return response
+    const location = response.headers.get('location')
+    await response.body?.cancel()
+    if (!location) throw new Error('更新地址缺少重定向目标')
+    current = validateRedirectURL(new URL(location, current).href, feedOrigin)
+  }
+  throw new Error('更新地址重定向次数过多')
+}
+
 async function downloadWithVerification(url, destPath, { expectedSize, expectedSha256, feedOrigin, fetchImpl, signal, onProgress }) {
   const stallController = new AbortController()
   let stallTimer = null
@@ -232,11 +247,10 @@ async function downloadWithVerification(url, destPath, { expectedSize, expectedS
   let lastProgressAt = 0
   let stream = null
   try {
-    const response = await fetchImpl(url, { redirect: 'follow', signal: combinedSignal })
+    const response = await fetchUpdateResource(url, feedOrigin, fetchImpl, combinedSignal)
     if (!response.ok || !response.body) {
       throw new Error(`下载失败 (HTTP ${response.status})`)
     }
-    validateRedirectURL(response.url || url, feedOrigin)
     const headerTotal = Number(response.headers.get('content-length'))
     const total = expectedSize || (Number.isFinite(headerTotal) && headerTotal > 0 ? headerTotal : 0)
     stream = createWriteStream(destPath, { mode: 0o600 })
@@ -335,8 +349,8 @@ export function createRuntimeStore({
   platform = process.platform,
   arch = process.arch,
   env = process.env,
-  feedURL = env?.BEEFTV_HARNESS_FEED_URL || DEFAULT_FEED_URL,
-  publicKey = env?.BEEFTV_HARNESS_PUBLIC_KEY || DEFAULT_PUBLIC_KEY,
+  feedURL = env?.QISITV_HARNESS_FEED_URL || env?.BEEFTV_HARNESS_FEED_URL || DEFAULT_FEED_URL,
+  publicKey = env?.QISITV_HARNESS_PUBLIC_KEY || env?.BEEFTV_HARNESS_PUBLIC_KEY || DEFAULT_PUBLIC_KEY,
   fetchImpl = globalThis.fetch,
   extractImpl = extractZipArchive,
   inspectZipImpl = inspectZipSafety,
@@ -397,11 +411,12 @@ export function createRuntimeStore({
   }
 
   async function fetchVerifiedFeed(signal) {
+    if (!feedURL || !publicKey) throw new Error('尚未配置 qisiTV 签名更新源和公钥，可指定本机预装的运行包')
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(new Error('获取版本信息超时')), FEED_TIMEOUT_MS)
     const combined = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
     try {
-      const response = await fetchImpl(feedURL, { signal: combined })
+      const response = await fetchUpdateResource(feedURL, feedOrigin, fetchImpl, combined)
       if (!response.ok) throw new Error(`读取 BeefTV 版本清单失败 (HTTP ${response.status})`)
       const text = await readBoundedText(response, MAX_FEED_BYTES)
       return verifyFeedEnvelope(text, publicKey, { feedURL })

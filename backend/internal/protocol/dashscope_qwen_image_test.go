@@ -159,7 +159,7 @@ func TestDashscopeQwenImageSurfacesFailureMessage(t *testing.T) {
 }
 
 func TestDashscopeQwenImage21ProCompatAndTerminalUnknownStatus(t *testing.T) {
-	adapter := officialPackageAdapter(t, "dashscope-qwen-image.beeftv-plugin", "dashscope-qwen-image")
+	adapter := officialPackageAdapter(t, "dashscope-qwen-image.qisitv-plugin", "dashscope-qwen-image")
 
 	unknown, err := adapter.ParsePoll(context.Background(), PollContext{TaskID: "task-qwen-21"}, []byte(`{"output":{"task_id":"task-qwen-21","task_status":"UNKNOWN"},"request_id":"req-unknown"}`))
 	if err != nil {
@@ -190,7 +190,7 @@ func TestDashscopeQwenImage21ProCompatAndTerminalUnknownStatus(t *testing.T) {
 }
 
 func TestDashscopeQwenImageSyncUsesMultimodalEndpoint(t *testing.T) {
-	adapter := officialPackageAdapter(t, "dashscope-qwen-image-sync.beeftv-plugin", "dashscope-qwen-image-sync")
+	adapter := officialPackageAdapter(t, "dashscope-qwen-image-sync.qisitv-plugin", "dashscope-qwen-image-sync")
 	create, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
 		Model: "qwen-image-2.1-pro", Prompt: "赛博朋克人像", AspectRatio: "16:9", ImageCount: 1,
 	}})

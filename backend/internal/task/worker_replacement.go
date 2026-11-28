@@ -179,7 +179,9 @@ func (w replacementMedia) prepareReplacement(task *model.Task, ctx context.Conte
 		var file *os.File
 		padSeconds := max(2, (segment.ReferenceFrames+fps-1)/fps)
 		resource, e := w.resources.RecoverOwned(task.UserID, fmt.Sprintf("%s:segment:%d", task.ID, i), func() (localasset.RecoveredArtifact, error) {
-			filter := fmt.Sprintf("trim=start_frame=%d:end_frame=%d,setpts=PTS-STARTPTS,scale=%d:%d,tpad=stop_mode=clone:stop_duration=%d,trim=end_frame=%d", segment.ReferenceStartFrame, segment.ReferenceEndFrame, rw, rh, padSeconds, segment.ReferenceFrames)
+			// Give tpad the normalized frame rate after trim and scale so that
+			// cloned frames receive distinct timestamps across FFmpeg versions.
+			filter := fmt.Sprintf("trim=start_frame=%d:end_frame=%d,setpts=PTS-STARTPTS,scale=%d:%d,fps=%d,tpad=stop_mode=clone:stop_duration=%d,trim=end_frame=%d", segment.ReferenceStartFrame, segment.ReferenceEndFrame, rw, rh, fps, padSeconds, segment.ReferenceFrames)
 			args := []string{"-v", "error", "-nostdin", "-y", "-i", normalized, "-an", "-vf", filter}
 			args = append(args, encoder...)
 			args = append(args, "-movflags", "+faststart", path)
@@ -286,7 +288,9 @@ func (w replacementMedia) finishReplacement(task *model.Task, ctx context.Contex
 			return localasset.RecoveredArtifact{}, e
 		}
 		args = append(args, encoder...)
-		args = append(args, "-movflags", "+faststart", output)
+		// concat uses a microsecond time base. Supply the planned rate to the
+		// encoder/muxer so the final video sample has a full frame duration.
+		args = append(args, "-r", strconv.Itoa(p.FPS), "-movflags", "+faststart", output)
 		if _, e = replacementCommand(ctx, bin, args...); e != nil {
 			return localasset.RecoveredArtifact{}, e
 		}

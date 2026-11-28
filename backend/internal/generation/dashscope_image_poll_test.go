@@ -42,7 +42,7 @@ func loadOfficialProtocolAdapterForTest(t *testing.T, packageFile, providerID st
 // causes image generation to poll until context.DeadlineExceeded ("图片生成等待超时").
 func TestDashscopeQwenImageUnknownTaskStatusFailsFastInsteadOfTimingOut(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	adapter := loadOfficialProtocolAdapterForTest(t, "dashscope-qwen-image.beeftv-plugin", "dashscope-qwen-image")
+	adapter := loadOfficialProtocolAdapterForTest(t, "dashscope-qwen-image.qisitv-plugin", "dashscope-qwen-image")
 
 	polls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -92,7 +92,7 @@ func TestDashscopeQwenImageUnknownTaskStatusFailsFastInsteadOfTimingOut(t *testi
 // treat request_id as a pollable task_id and spin against /api/v1/tasks/{request_id}.
 func TestDashscopeCreateWithoutTaskIDDoesNotPollRequestID(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	adapter := loadOfficialProtocolAdapterForTest(t, "dashscope-qwen-image.beeftv-plugin", "dashscope-qwen-image")
+	adapter := loadOfficialProtocolAdapterForTest(t, "dashscope-qwen-image.qisitv-plugin", "dashscope-qwen-image")
 
 	polls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

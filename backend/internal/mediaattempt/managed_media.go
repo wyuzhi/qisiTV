@@ -221,7 +221,7 @@ func (s *Service) ManagedTaskQuery(ctx context.Context, task model.Task, row *mo
 		wire, err = s.ImageSubmissionWire(row)
 	}
 	if err != nil {
-		return Query{}, managed || row.QueryCipher != "", imageRecoveryError{errors.New("原任务查询信息暂不可用，尚未确认结果")}
+		return Query{}, managed || row.QueryCipher != "", imageRecoveryError{Cause: errors.New("原任务查询信息暂不可用，尚未确认结果")}
 	}
 	managed = managed || managedFrozenImage(task, wire)
 	if !managed {
@@ -241,7 +241,7 @@ func (s *Service) ManagedTaskQuery(ctx context.Context, task model.Task, row *mo
 	}
 	key := strings.TrimSpace(wire.Header.Get("Idempotency-Key"))
 	if key == "" {
-		return Query{}, true, imageRecoveryError{errors.New("历史媒体任务缺少原始查询编号")}
+		return Query{}, true, imageRecoveryError{Cause: errors.New("历史媒体任务缺少原始查询编号")}
 	}
 	base := wire.URL
 	for _, part := range []string{"/media/tasks", "/images/generations", "/images/edits"} {
@@ -292,7 +292,7 @@ func (s *Service) CollectManagedImage(ctx context.Context, task model.Task, row 
 	}
 	result, err := query.Client.Wait(ctx, query.Key, query.Kind, query.Legacy)
 	if err != nil {
-		return nil, true, imageRecoveryError{err}
+		return nil, true, imageRecoveryError{Cause: err}
 	}
 	return result, true, nil
 }
@@ -309,7 +309,7 @@ func (s *Service) RecoverManagedImage(ctx context.Context, task model.Task, row 
 		return nil, true, err
 	}
 	if err != nil {
-		return nil, true, imageRecoveryError{err}
+		return nil, true, imageRecoveryError{Cause: err}
 	}
 	return result, true, nil
 }

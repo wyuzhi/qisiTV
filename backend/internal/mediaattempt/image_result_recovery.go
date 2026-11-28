@@ -19,7 +19,7 @@ func (s *Service) RecoverAcceptedImage(task model.Task) (*model.Task, bool, erro
 	}
 	receipt, err := s.repo.ImageCreateReceipt(task.UserID, task.ID)
 	if err != nil {
-		return nil, true, imageRecoveryError{err}
+		return nil, true, imageRecoveryError{Cause: err}
 	}
 	result, handled, err := imageResultFromReceipt(receipt)
 	if !handled || err != nil {
@@ -47,14 +47,14 @@ func imageResultFromReceipt(receipt *model.ApiCallLog) ([]byte, bool, error) {
 
 func imageResultFromReceiptContext(ctx context.Context, receipt *model.ApiCallLog) ([]byte, bool, error) {
 	if receipt != nil && (receipt.StatusCode < 200 || (receipt.StatusCode >= 200 && receipt.StatusCode < 300 && (receipt.StatusCode != 200 || receipt.Status != model.ApiCallStatusSucceeded || receipt.APIFormat != "openai" || (!strings.HasSuffix(receipt.Path, "/images/generations") && !strings.HasSuffix(receipt.Path, "/images/edits"))))) {
-		return nil, true, imageRecoveryError{errors.New("创建请求结果未知")}
+		return nil, true, imageRecoveryError{Cause: errors.New("创建请求结果未知")}
 	}
 	if receipt == nil || receipt.StatusCode < 200 || receipt.StatusCode >= 300 {
 		return nil, false, nil
 	}
 	var payload map[string]any
 	if err := json.Unmarshal([]byte(receipt.ResponseBody), &payload); err != nil {
-		return nil, true, imageRecoveryError{err}
+		return nil, true, imageRecoveryError{Cause: err}
 	}
 	if _, _, failed := generation.PayloadBusinessFailure(payload); failed {
 		return nil, false, nil
@@ -66,7 +66,7 @@ func imageResultFromReceiptContext(ctx context.Context, receipt *model.ApiCallLo
 		} `json:"data"`
 	}
 	if err := json.Unmarshal([]byte(receipt.ResponseBody), &body); err != nil || len(body.Data) == 0 || (len(body.Error) > 0 && string(body.Error) != "null") {
-		return nil, true, imageRecoveryError{errors.New("成功回执缺少完整图片结果")}
+		return nil, true, imageRecoveryError{Cause: errors.New("成功回执缺少完整图片结果")}
 	}
 	images := make([]map[string]any, 0, len(body.Data))
 	for _, image := range body.Data {

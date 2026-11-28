@@ -1,12 +1,12 @@
-// BeefTV 托管运行包的安全边界与校验：Ed25519 验签、下载源与重定向白名单、流式上限读取、ZIP 预检。
+// qisiTV 托管运行包的安全边界与校验：Ed25519 验签、下载源与重定向白名单、流式上限读取、ZIP 预检。
 // 零第三方依赖；规则与 Go 侧 backend/internal/desktopupdate 保持一致。
 
 import { createPublicKey, verify as verifySignature } from 'node:crypto'
 import { open } from 'node:fs/promises'
 
-export const DEFAULT_FEED_URL = 'https://updates.beefapi.com/beeftv/desktop-update-v2.json'
-// 与 BeefTV 正式发布更新源（desktop-update-v2.json）一致的公开 Ed25519 验签公钥。
-export const DEFAULT_PUBLIC_KEY = 'Ehxax+TpPBDNNomS33+w1YiSemc0+GyaW+ePj9v+15Q='
+// qisiTV releases must provide their own signed feed and public key.
+export const DEFAULT_FEED_URL = ''
+export const DEFAULT_PUBLIC_KEY = ''
 
 const ED25519_SPKI_PREFIX = Buffer.from('302a300506032b6570032100', 'hex')
 export const MAX_FEED_BYTES = 1024 * 1024
@@ -21,11 +21,10 @@ export const KNOWN_PLATFORMS = new Set(['darwin-arm64', 'darwin-amd64', 'windows
 
 // 与 backend/internal/desktopupdate/envelope.go 的 isKnownArtifactURL 保持严格一致。
 const TRUSTED_DOWNLOAD_PATHS = new Map([
-  ['updates.beefapi.com', '/beeftv/'],
-  ['cnb.cool', '/beeftv-downloads/desktop/-/releases/download/'],
-  ['beeftv-components-1481187348.cos.ap-guangzhou.myqcloud.com', '/beeftv/'],
+  ['cheeser.link', '/qisitv/'],
+  ['github.com', '/wyuzhi/qisiTV/releases/download/'],
 ])
-const TRUSTED_REDIRECT_HOSTS = new Set([...TRUSTED_DOWNLOAD_PATHS.keys(), 'asset.cnb.cool'])
+const TRUSTED_REDIRECT_HOSTS = new Set([...TRUSTED_DOWNLOAD_PATHS.keys(), 'release-assets.githubusercontent.com'])
 
 export function isLoopbackHost(hostname) {
   const host = String(hostname || '').toLowerCase()
@@ -35,9 +34,7 @@ export function isLoopbackHost(hostname) {
 export function isDomesticURL(rawURL) {
   try {
     const host = new URL(rawURL).hostname.toLowerCase()
-    return host === 'cnb.cool'
-      || host === 'asset.cnb.cool'
-      || host === 'beeftv-components-1481187348.cos.ap-guangzhou.myqcloud.com'
+    return host === 'cheeser.link'
   } catch {
     return false
   }
@@ -52,7 +49,7 @@ export function validateDownloadURL(rawURL, feedOrigin) {
   }
   if (parsed.username || parsed.password) throw new Error('更新清单下载地址不允许包含凭据')
   if (parsed.search || parsed.hash) throw new Error('更新清单下载地址不允许包含查询参数或片段')
-  if (feedOrigin && parsed.origin === feedOrigin && isLoopbackHost(parsed.hostname)) {
+  if (feedOrigin && parsed.origin === feedOrigin && isLoopbackHost(parsed.hostname) && ['http:', 'https:'].includes(parsed.protocol)) {
     return parsed.href
   }
   if (parsed.protocol !== 'https:') throw new Error('更新清单下载地址必须使用 HTTPS')
@@ -71,7 +68,8 @@ export function validateRedirectURL(rawURL, feedOrigin) {
   } catch {
     throw new Error('下载地址重定向目标无效')
   }
-  if (feedOrigin && parsed.origin === feedOrigin && isLoopbackHost(parsed.hostname)) {
+  if (parsed.username || parsed.password) throw new Error('下载地址重定向目标不允许包含凭据')
+  if (feedOrigin && parsed.origin === feedOrigin && isLoopbackHost(parsed.hostname) && ['http:', 'https:'].includes(parsed.protocol)) {
     return parsed.href
   }
   if (parsed.protocol !== 'https:') {
@@ -86,7 +84,7 @@ export function validateRedirectURL(rawURL, feedOrigin) {
 
 function parseEd25519PublicKey(publicKeyBase64) {
   const raw = Buffer.from(String(publicKeyBase64 || '').trim(), 'base64')
-  if (raw.length !== 32) throw new Error('BeefTV 更新公钥格式无效')
+  if (raw.length !== 32) throw new Error('qisiTV 更新公钥格式无效')
   return createPublicKey({ key: Buffer.concat([ED25519_SPKI_PREFIX, raw]), format: 'der', type: 'spki' })
 }
 

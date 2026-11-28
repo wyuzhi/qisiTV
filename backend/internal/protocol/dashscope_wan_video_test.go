@@ -7,7 +7,7 @@ import (
 )
 
 func TestDashscopeWan30VideoUsesMediaArrayResolutionAndRatio(t *testing.T) {
-	adapter := officialPackageAdapter(t, "dashscope-wan-video.beeftv-plugin", "dashscope-wan-video")
+	adapter := officialPackageAdapter(t, "dashscope-wan-video.qisitv-plugin", "dashscope-wan-video")
 
 	t.Run("first and last frame", func(t *testing.T) {
 		create, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{

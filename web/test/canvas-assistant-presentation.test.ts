@@ -70,7 +70,8 @@ describe("助手不可用原因映射成一句用户语加一个出路", () => {
 
         const tokenRequired = assistantStatusNotice("desktop_token_required");
         expect(tokenRequired.text).not.toBe(ASSISTANT_UNAVAILABLE_FALLBACK);
-        expect(tokenRequired.text).toContain("桌面端连接已失效");
+        expect(tokenRequired.text).toContain("本机引擎的连接已失效");
+        expect(tokenRequired.text).toContain("重新连接");
         expect(tokenRequired.action).toBe("retry");
     });
 

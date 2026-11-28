@@ -1,13 +1,13 @@
 # BeefTV for DeepSeek Harness
 
-面向 AI 视频创作的 DSH 原生工作台，左侧复用 BeefTV 画布、项目、素材、技能、插件与模型设置，右侧常驻 DSH 原生 Agent。**在 DSH 插件市场安装插件后即可直接使用，无需单独安装 BeefTV 桌面客户端。**
+面向 AI 视频创作的 DSH 原生工作台，左侧复用 BeefTV 画布、项目、素材、技能、插件与模型设置，右侧常驻 DSH 原生 Agent。可复用本机应用或预装运行包。
 
 ## 运行方式（双模式）
 
 - **本机已有 BeefTV 桌面应用**：自动检测并优先连接本机 BeefTV（macOS / Linux 需 2.2.0+，Windows 需 2.4.3+），共用同一份画布、素材、配置与账号。若本机版本过低，会明确提示升级，不会强行拉起旧版应用。如使用自定义路径的便携版 BeefTV，可通过环境变量 `BEEFTV_LOCAL_APP_DIR` 指定目录。
 - **未安装 BeefTV 桌面应用（免安装独立运行）**：
   - 插件本身为纯 JS 跨平台轻量包，支持 macOS（Apple Silicon / Intel）、Windows x64 与 Linux x64。Linux 上需要系统已安装 `libgtk-3`、`libwebkit2gtk-4.1` 以及解压工具 `unzip`（若未安装 `unzip`，会自动尝试 `bsdtar` 或 `python3`）。
-  - 首次在 DSH 侧边栏点击「使用独立工作区」时，插件会自动从 BeefTV 官方签名更新源（国内镜像优先、海外官方源兜底）下载当前系统的运行包（解压后约 400–700 MB），完成 Ed25519 签名、SHA256 与压缩包安全校验后解压到插件私有目录（`~/.dsh/storages/beeftv/runtimes/`），启动健康校验通过后再切换当前指针，全程不会在系统应用目录或桌面新增独立应用。
+  - qisiTV 发行版默认关闭在线运行包下载。发布方提供独立签名源后，可通过环境变量 `QISITV_HARNESS_FEED_URL` 和 `QISITV_HARNESS_PUBLIC_KEY` 指定清单及其 Ed25519 公钥（原始 32 字节，Base64 编码）。首次点击「使用独立工作区」时，插件会根据签名清单从 cheeser.link/qisitv/ 或 wyuzhi/qisiTV 的 GitHub Releases 下载当前系统的运行包（解压后约 400–700 MB），完成 Ed25519 签名、SHA256 与压缩包安全校验后解压到插件私有目录（`~/.dsh/storages/beeftv/runtimes/`），启动健康校验通过后再切换当前指针，全程不会在系统应用目录或桌面新增独立应用。
   - 准备完成后，后续打开 BeefTV 面板将直接进入独立工作区；数据保存在 `~/.dsh/storages/beeftv/workspace`，并在顶部标明「独立工作区，和本机 BeefTV 不是同一份数据」。
   - 独立运行环境支持工作台内一键检查更新与升级：在无进行中的生成或工具调用时先后台下载并校验新版本，通过启动健康检查后再平滑切换并回收旧版；若新版本启动失败会自动回滚恢复原可用版本，画布与素材完整保留。
   - 如果之后又安装了本机 BeefTV 桌面端，插件会提示一次是否切换并共享本机数据；点「暂不」后不再重复打扰。
@@ -31,7 +31,7 @@
 
 ## 安装与开发调试
 
-直接安装轻量跨平台插件包（推荐，用户无需单独下载 BeefTV）：
+安装轻量跨平台插件包：
 
 ```sh
 "/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" plugin --profile desktop add dsh-beeftv

@@ -8,7 +8,7 @@ import (
 )
 
 func TestVLLMOmniVideosMultipartContract(t *testing.T) {
-	adapter := officialPackageAdapter(t, "vllm-omni-videos.beeftv-plugin", "vllm-omni-videos")
+	adapter := officialPackageAdapter(t, "vllm-omni-videos.qisitv-plugin", "vllm-omni-videos")
 
 	t.Run("text to video matches issue 386 multipart payload", func(t *testing.T) {
 		create, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{

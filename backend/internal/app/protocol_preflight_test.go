@@ -84,7 +84,7 @@ func TestMissingProtocolFailsBeforeGenerationDispatch(t *testing.T) {
 func TestProtocolPreflightDoesNotUnsealPriorSubmission(t *testing.T) {
 	local := generation.ProtocolPreparationError{Cause: errors.New("接口类型 fixture 未安装")}
 	for _, cause := range []error{
-		imageRecoveryError{local},
+		imageRecoveryError{Cause: local},
 		generation.SubmissionUnknownError{Cause: local},
 		errors.New("接口类型 fixture 未安装"), // Text from an unknown execution is not dispatch evidence.
 	} {

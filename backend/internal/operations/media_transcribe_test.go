@@ -230,14 +230,13 @@ func TestMediaTranscribePaidCloudWhisperMandateAndRaceEnforcement(t *testing.T) 
 	}
 
 	// 3. Even if args.Model == "", a workspace resolver forcing a paid cloud model MUST still hit the billing gate!
-	dForced := *d
-	dForced.forceModel = "whisper-large-v3"
-	forcedCtx := *assistantCtx
-	forcedCtx.Domain = &dForced
+	d.forceModel = "whisper-large-v3"
 	emptyModelParams, _ := json.Marshal(mediaTranscribeArgs{CanvasID: "canvas", NodeID: "node"})
-	if _, err := runMediaTranscribe(&forcedCtx, emptyModelParams); AsError(err) == nil || AsError(err).Reason != "approval_required" {
+	if _, err := runMediaTranscribe(assistantCtx, emptyModelParams); AsError(err) == nil || AsError(err).Reason != "approval_required" {
 		t.Fatalf("workspace-forced cloud model bypassed mandate gate: %v", err)
 	}
+
+	d.forceModel = ""
 
 	// 4. Create an active ProductionMandate allowing exactly 1 unquoted media_transcribe call.
 	mandate, err := CreateProductionMandateInTx(db, "owner", CreateProductionMandateInput{

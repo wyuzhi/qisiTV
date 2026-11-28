@@ -25,29 +25,34 @@
     "latest"
   ],
   "allowedDownloadURLs": [
-    "https://updates.beefapi.com/beeftv/releases/v2.4.2/BeefTV-v2.4.2-darwin-arm64.zip",
-    "https://cnb.cool/beeftv-downloads/desktop/-/releases/download/v2.4.2/BeefTV-v2.4.2-darwin-arm64.zip",
-    "https://beeftv-components-1481187348.cos.ap-guangzhou.myqcloud.com/beeftv/releases/v2.4.2/BeefTV-v2.4.2-windows-amd64.zip"
+    "https://cheeser.link/qisitv/releases/v2.4.2/qisiTV.zip",
+    "https://github.com/wyuzhi/qisiTV/releases/download/v2.4.2/qisiTV.zip"
   ],
   "rejectedDownloadURLs": [
-    "http://updates.beefapi.com/beeftv/releases/v2.4.2/BeefTV.zip",
-    "https://updates.beefapi.com/other/BeefTV.zip",
-    "https://cnb.cool/other-org/repo/-/releases/download/v2.4.2/BeefTV.zip",
-    "https://attacker.cos.ap-guangzhou.myqcloud.com/beeftv/BeefTV.zip",
-    "https://updates.beefapi.com/beeftv/BeefTV.zip?token=1",
-    "https://updates.beefapi.com/beeftv/BeefTV.zip#frag",
-    "https://user:pass@updates.beefapi.com/beeftv/BeefTV.zip",
-    "https://evil.example.com/beeftv/BeefTV.zip"
+    "https://updates.beefapi.com/beeftv/releases/v2.4.2/BeefTV-v2.4.2-darwin-arm64.zip",
+    "https://cnb.cool/beeftv-downloads/desktop/-/releases/download/v2.4.2/BeefTV-v2.4.2-darwin-arm64.zip",
+    "https://beeftv-components-1481187348.cos.ap-guangzhou.myqcloud.com/beeftv/releases/v2.4.2/BeefTV-v2.4.2-windows-amd64.zip",
+    "https://github.com/glanderness/BeefTV/releases/download/v2.4.2/BeefTV.zip",
+    "https://github.com/wyuzhi/other-project/releases/download/v2.4.2/qisiTV.zip",
+    "https://cheeser.link/other-app/releases/v2.4.2/qisiTV.zip",
+    "https://cheeser.link.example.org/qisitv/releases/v2.4.2/qisiTV.zip",
+    "http://cheeser.link/qisitv/releases/v2.4.2/qisiTV.zip",
+    "https://cheeser.link/qisitv/releases/v2.4.2/qisiTV.zip?token=1",
+    "https://cheeser.link/qisitv/releases/v2.4.2/qisiTV.zip#frag",
+    "https://user:pass@cheeser.link/qisitv/releases/v2.4.2/qisiTV.zip",
+    "https://release-assets.githubusercontent.com/github-production-release-asset/file.zip"
   ],
   "allowedRedirectURLs": [
-    "https://updates.beefapi.com/beeftv/releases/v2.4.2/BeefTV.zip",
-    "https://cnb.cool/beeftv-downloads/desktop/-/releases/download/v2.4.2/BeefTV.zip",
-    "https://asset.cnb.cool/signed/file.zip?sign=abc",
-    "https://beeftv-components-1481187348.cos.ap-guangzhou.myqcloud.com/beeftv/BeefTV.zip"
+    "https://cheeser.link/qisitv/releases/v2.4.2/qisiTV.zip",
+    "https://github.com/wyuzhi/qisiTV/releases/download/v2.4.2/qisiTV.zip",
+    "https://release-assets.githubusercontent.com/github-production-release-asset/file.zip?signature=test"
   ],
   "rejectedRedirectURLs": [
-    "http://asset.cnb.cool/file.zip",
-    "https://attacker-bucket-12345.cos.ap-guangzhou.myqcloud.com/evil.zip",
-    "https://evil.example.com/file.zip"
+    "https://updates.beefapi.com/beeftv/releases/v2.4.2/BeefTV-v2.4.2-darwin-arm64.zip",
+    "https://cnb.cool/beeftv-downloads/desktop/-/releases/download/v2.4.2/BeefTV-v2.4.2-darwin-arm64.zip",
+    "https://beeftv-components-1481187348.cos.ap-guangzhou.myqcloud.com/beeftv/releases/v2.4.2/BeefTV-v2.4.2-windows-amd64.zip",
+    "https://asset.cnb.cool/signed/file.zip",
+    "https://cdn.example.org/file.zip",
+    "http://release-assets.githubusercontent.com/github-production-release-asset/file.zip?signature=test"
   ]
 }

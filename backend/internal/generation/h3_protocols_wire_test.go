@@ -15,7 +15,7 @@ import (
 
 func TestVLLMOmniVideosEndToEndMultipartPollAndContentDownload(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	adapter := loadOfficialProtocolAdapterForTest(t, "vllm-omni-videos.beeftv-plugin", "vllm-omni-videos")
+	adapter := loadOfficialProtocolAdapterForTest(t, "vllm-omni-videos.qisitv-plugin", "vllm-omni-videos")
 
 	var gotForm map[string]string
 	var gotFiles []string
@@ -130,7 +130,7 @@ func TestVLLMOmniVideosEndToEndMultipartPollAndContentDownload(t *testing.T) {
 
 func TestOpenAIVideosMediaJSONEndToEndDirectURLAndContentFallback(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
-	adapter := loadOfficialProtocolAdapterForTest(t, "openai-videos-media-json.beeftv-plugin", "openai-videos-media-json")
+	adapter := loadOfficialProtocolAdapterForTest(t, "openai-videos-media-json.qisitv-plugin", "openai-videos-media-json")
 
 	for _, withDirectURL := range []bool{true, false} {
 		name := "content_fallback"
