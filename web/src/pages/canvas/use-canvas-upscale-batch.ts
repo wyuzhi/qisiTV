@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
 import { nanoid } from "nanoid";
 import { App } from "antd";
-import { channelHasGenerationCredential, isBuiltinBeefTVChannel, useConfigStore } from "@/stores/use-config-store";
-import { isOfficialLikeAI } from "@/lib/likeai-service";
+import { useConfigStore } from "@/stores/use-config-store";
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { CanvasNodeType, type CanvasNodeData, type CanvasConnection } from "@/types/canvas";
-import { createDefaultUpscaleSettings, deriveUpscaleBatchState, getUpscaleInputNodes, getUpscaleOutputPosition, upscaleParamsForNode, type CanvasUpscaleBatchItem } from "@/lib/canvas/canvas-upscale";
+import { createDefaultUpscaleSettings, deriveUpscaleBatchState, getUpscaleInputNodes, getUpscaleOutputPosition, upscaleParamsForNode, isUpscaleChannel, isUpscaleItemSettled, upscaleSourceKey, type CanvasUpscaleBatchItem } from "@/lib/canvas/canvas-upscale";
 import { fitNodeSize } from "@/lib/canvas/canvas-node-size";
 import { canCanvasNodeAcceptGenerationTask } from "@/lib/canvas/canvas-generation-task-identity";
-import { submissionUnknownTaskOutcome } from "@/lib/task-outcome";
+import { isRegenerateAllowed, submissionUnknownTaskOutcome } from "@/lib/task-outcome";
 import { mediaResultMetadata } from "@/lib/canvas/canvas-node-semantics";
 import { createUpscaleTask, estimateUpscale } from "@/services/api/media-upscale";
 import { findGenerationTaskByOperation, queryGenerationTask, type GenerationTask } from "@/services/api/task-center";
@@ -19,12 +19,13 @@ type Dependencies = {
     pageUi: CanvasPageUiStoreHook;
     projectId: string; nodesRef: { current: CanvasNodeData[] }; connectionsRef: { current: CanvasConnection[] };
     setNodes: Dispatch<SetStateAction<CanvasNodeData[]>>; setConnections: Dispatch<SetStateAction<CanvasConnection[]>>;
+    nodes?: CanvasNodeData[];
     prepareResource: (node: CanvasNodeData) => Promise<string>;
     observeTask: (task: GenerationTask, nodeId: string) => void;
     bindTask?: (task: GenerationTask, nodeId: string) => void;
 };
 
-export function useCanvasUpscaleBatch({pageUi,  projectId, nodesRef, connectionsRef, setNodes, setConnections, prepareResource, observeTask, bindTask }: Dependencies) {
+export function useCanvasUpscaleBatch({ pageUi, projectId, nodes, nodesRef, connectionsRef, setNodes, setConnections, prepareResource, observeTask, bindTask }: Dependencies) {
     const { modal } = App.useApp();
     const locks = useRef(new Set<string>());
     const mounted = useRef(true);
@@ -53,6 +54,7 @@ export function useCanvasUpscaleBatch({pageUi,  projectId, nodesRef, connections
         };
         // Store persistence emits ordinary canvas deltas; never race task.bind with a full snapshot sync.
         const save = async () => { assertCurrent(); await flushCanvasStorePersistence(); assertCurrent(); };
+        const reviewedSources = new Map<string, string>();
         const confirm = async (items: CanvasUpscaleBatchItem[]) => {
             const waiting = items.filter(item => item.status === "waiting");
             if (!waiting.length) throw new Error(items.find(item => item.error)?.error || "没有可提交的素材");
@@ -64,7 +66,14 @@ export function useCanvasUpscaleBatch({pageUi,  projectId, nodesRef, connections
                 okText: "确认超分", cancelText: "取消", onOk: () => resolve(true), onCancel: () => resolve(false),
             }));
             assertCurrent();
-            if (accepted) for (const item of waiting) if (item.params?.mode === "likeai") item.params.acceptProviderBilling = true;
+            if (accepted) {
+                const sources = getUpscaleInputNodes(processor.id, nodesRef.current, connectionsRef.current);
+                for (const item of waiting) {
+                    const source = sources.find(node => node.id === item.sourceNodeId);
+                    if (!source || upscaleSourceKey(source) !== reviewedSources.get(source.id)) throw new Error("素材已更改，请重新确认超分费用");
+                    if (item.params?.mode === "likeai") item.params.acceptProviderBilling = true;
+                }
+            }
             return accepted;
         };
         try {
@@ -74,10 +83,9 @@ export function useCanvasUpscaleBatch({pageUi,  projectId, nodesRef, connections
             let rejectedRetryBlocked = false;
             // Only retry proven pre-admission failures once every paid sibling
             // is terminal and delivered. This checkpoint cannot race an active bind.
-            if (batch?.items.some(i => i.status === "rejected") && batch.items.every(i => {
-                if (i.status === "rejected") return !i.taskId;
-                const output = nodesRef.current.find(n => n.id === i.outputNodeId)?.metadata;
-                return (output?.taskStatus === "succeeded" && Boolean(output.content || output.storageKey)) || output?.taskStatus === "failed" || output?.taskStatus === "cancelled";
+            if (batch?.items.some(i => i.status === "rejected" && !i.detachedResult) && batch.items.every(i => {
+                if (i.status === "rejected" && !i.detachedResult) return !i.taskId;
+                return isUpscaleItemSettled(i, nodesRef.current.find(n => n.id === i.outputNodeId)?.metadata);
             })) {
                 const defaults = createDefaultUpscaleSettings();
                 const settings = structuredClone({ ...defaults, ...current.metadata?.upscale, ...processor.metadata?.upscale,
@@ -86,7 +94,7 @@ export function useCanvasUpscaleBatch({pageUi,  projectId, nodesRef, connections
                 });
                 const retried = structuredClone(batch);
                 let foundReceipt = false;
-                for (const item of retried.items.filter(i => i.status === "rejected")) {
+                for (const item of retried.items.filter(i => i.status === "rejected" && !i.detachedResult)) {
                     const task = await findGenerationTaskByOperation(item.clientOperationId, projectId);
                     assertCurrent();
                     if (task) {
@@ -97,6 +105,7 @@ export function useCanvasUpscaleBatch({pageUi,  projectId, nodesRef, connections
                     const source = nodesRef.current.find(n => n.id === item.sourceNodeId);
                     if (!source || !settings.channelId) continue;
                     try {
+                        reviewedSources.set(source.id, upscaleSourceKey(source));
                         const params = upscaleParamsForNode(settings, structuredClone(source), await prepareResource(source));
                         assertCurrent(); const quote = await estimateUpscale(params); assertCurrent();
                         item.params = params; item.status = "waiting"; item.error = undefined; item.reservation = quote.reservation; item.priceKnown = quote.priceKnown; item.quotedAt = Date.now();
@@ -124,10 +133,10 @@ export function useCanvasUpscaleBatch({pageUi,  projectId, nodesRef, connections
                     await save();
                     return;
                 }
-            } else if (batch?.items.some(i => i.status === "rejected")) {
+            } else if (batch?.items.some(i => i.status === "rejected" && !i.detachedResult)) {
                 rejectedRetryBlocked = true;
             }
-            if (!batch || (batch.items.length > 0 && deriveUpscaleBatchState(batch, nodesRef.current).succeeded === batch.items.length)) {
+            if (!batch || deriveUpscaleBatchState(batch, nodesRef.current).canStartNewBatch) {
                 const inputs = structuredClone(getUpscaleInputNodes(processor.id, nodesRef.current, connectionsRef.current));
                 if (!inputs.length) throw new Error("请连接可读取的图片或视频");
                 const defaults = createDefaultUpscaleSettings();
@@ -138,12 +147,13 @@ export function useCanvasUpscaleBatch({pageUi,  projectId, nodesRef, connections
                     video: { ...defaults.video, ...stored?.video, ...passed?.video },
                 });
                 if (!settings.channelId) throw new Error("请选择超分渠道");
-                if (!useConfigStore.getState().config.channels.some(channel => channel.id === settings.channelId && channel.enabled !== false && (isBuiltinBeefTVChannel(channel) || channel.apiFormat === "likeai" && isOfficialLikeAI(channel.baseUrl)) && channelHasGenerationCredential(channel))) throw new Error("请先配置所选超清服务的凭据");
+                if (!useConfigStore.getState().config.channels.some(channel => channel.id === settings.channelId && isUpscaleChannel(channel))) throw new Error("请先配置所选超清服务的凭据");
                 const items: CanvasUpscaleBatchItem[] = [];
                 // Complete all resource and estimate checks before any paid request.
                 for (const source of inputs) {
                     const item: CanvasUpscaleBatchItem = { sourceNodeId: source.id, sourceTitle: source.title || "素材", mediaType: source.type === CanvasNodeType.Video ? "video" : "image", outputNodeId: nanoid(), clientOperationId: nanoid(), status: "waiting" };
                     try {
+                        reviewedSources.set(source.id, upscaleSourceKey(source));
                         item.params = upscaleParamsForNode(settings, source, await prepareResource(source));
                         assertCurrent(); const quote = await estimateUpscale(item.params); assertCurrent();
                         item.reservation = quote.reservation; item.priceKnown = quote.priceKnown; item.quotedAt = Date.now();
@@ -177,7 +187,7 @@ export function useCanvasUpscaleBatch({pageUi,  projectId, nodesRef, connections
             }
             // Retry a failed initial save only after verifying that no operation
             // has been admitted. Once any receipt exists, task.bind owns results.
-            if (batch.items.every(i => i.status === "waiting" || i.status === "rejected")) {
+            if (batch.items.every(i => i.status === "waiting" || i.status === "rejected" && !i.detachedResult)) {
                 const receipts = await Promise.all(batch.items.filter(i => i.status === "waiting").map(i => findGenerationTaskByOperation(i.clientOperationId, projectId)));
                 assertCurrent();
                 if (receipts.every(task => !task)) {
@@ -191,6 +201,7 @@ export function useCanvasUpscaleBatch({pageUi,  projectId, nodesRef, connections
                 patch(nodes => nodes.map(n => n.id === processor.id && n.metadata?.upscaleBatch?.id === batchId ? { ...n, metadata: { ...n.metadata, upscaleBatch: { ...n.metadata.upscaleBatch, items: n.metadata.upscaleBatch.items.map(i => i.outputNodeId === item.outputNodeId ? { ...i, ...values } : i) } } } : n));
             };
             for (const original of batch.items) {
+                if (original.detachedResult) continue;
                 const item = { ...original };
                 assertCurrent();
                 if (!nodesRef.current.some(n => n.id === item.outputNodeId)) continue;
@@ -239,8 +250,8 @@ export function useCanvasUpscaleBatch({pageUi,  projectId, nodesRef, connections
                     await save();
                     continue;
                 }
-                if (!useConfigStore.getState().config.channels.some(channel => channel.enabled !== false && isBuiltinBeefTVChannel(channel) && channelHasGenerationCredential(channel))) {
-                    update(item, { status: "rejected", error: "暂无可用超分模型，请连接 BeefTV 内置的官方算力" });
+                if (!useConfigStore.getState().config.channels.some(channel => channel.id === item.params?.channelId && isUpscaleChannel(channel))) {
+                    update(item, { status: "rejected", error: "所选超分服务已停用或缺少凭据，请重新配置" });
                     await save();
                     continue;
                 }
@@ -266,5 +277,54 @@ export function useCanvasUpscaleBatch({pageUi,  projectId, nodesRef, connections
             if (rejectedRetryBlocked) throw new Error("等待其他项完成后重试未提交项");
         } finally { locks.current.delete(processor.id); }
     }, [pageUi, projectId, nodesRef, connectionsRef, setNodes, setConnections, prepareResource, observeTask, bindTask, modal]);
+    const needsDetachedPolling = Boolean(nodes?.some(node => node.metadata?.upscaleBatch?.items.some(item =>
+        !item.detachedResult && !nodes.some(output => output.id === item.outputNodeId),
+    )));
+    useEffect(() => {
+        if (!needsDetachedPolling || isBrowserWorkspace()) return;
+        const controller = new AbortController();
+        const { signal } = controller;
+        let polling = false;
+        const poll = async () => {
+            if (polling) return;
+            polling = true;
+            try {
+                const live = nodesRef.current;
+                const nodeIds = new Set(live.map(node => node.id));
+                await Promise.all(live.flatMap(processor => {
+                    const batch = processor.metadata?.upscaleBatch;
+                    if (!batch || locks.current.has(processor.id)) return [];
+                    return batch.items.filter(item => !item.detachedResult && !nodeIds.has(item.outputNodeId)).map(async item => {
+                        try {
+                            const task = item.taskId ? await queryGenerationTask(item.taskId, { signal })
+                                : await findGenerationTaskByOperation(item.clientOperationId, projectId, signal);
+                            if (signal.aborted || liveProject.current !== projectId || locks.current.has(processor.id)) return;
+                            const current = nodesRef.current;
+                            if (current.some(node => node.id === item.outputNodeId)) return;
+                            const activeBatch = current.find(node => node.id === processor.id)?.metadata?.upscaleBatch;
+                            const latest = activeBatch?.items.find(entry => entry.clientOperationId === item.clientOperationId);
+                            if (activeBatch?.id !== batch.id || !latest || latest.detachedResult || latest.status !== item.status || latest.taskId !== item.taskId) return;
+                            let detachedResult: CanvasUpscaleBatchItem["detachedResult"];
+                            if (task?.status === "succeeded") detachedResult = "succeeded";
+                            else if ((task?.status === "failed" || task?.status === "cancelled") && task.outcome?.phase !== "retrievable") {
+                                detachedResult = isRegenerateAllowed(task.outcome) ? "restartable" : "failed";
+                            } else if (!task && (item.status === "waiting" || item.status === "rejected")) detachedResult = "skipped";
+                            if (!detachedResult && (!task || task.id === item.taskId)) return;
+                            const nextBatch = { ...activeBatch, items: activeBatch.items.map(entry => entry === latest
+                                ? { ...entry, ...(task ? { taskId: task.id, status: "accepted" as const } : {}), detachedResult } : entry) };
+                            const updated = current.map(node => node.id === processor.id
+                                ? { ...node, metadata: { ...node.metadata, upscaleBatch: nextBatch } } : node);
+                            nodesRef.current = updated;
+                            setNodes(updated);
+                            useCanvasStore.getState().updateProject(projectId, { nodes: updated, connections: connectionsRef.current });
+                        } catch { /* Keep the original operation pending until it can be queried again. */ }
+                    });
+                }));
+            } finally { polling = false; }
+        };
+        void poll();
+        const timer = setInterval(() => void poll(), 3000);
+        return () => { clearInterval(timer); controller.abort(); };
+    }, [needsDetachedPolling, projectId, nodesRef, connectionsRef, setNodes]);
     return { startUpscaleBatch, resumeUpscaleBatch: startUpscaleBatch };
 }

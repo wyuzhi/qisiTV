@@ -7,7 +7,8 @@ const panel = readFileSync(resolve(import.meta.dir, "../src/pages/canvas/canvas-
 describe("qisiTV native assistant panel contract", () => {
     test("new and historical conversations use the canvas controller and preserve its busy state", () => {
         expect(panel).toContain('aria-label="qisiTV 创作助手"');
-        expect(panel).toContain('aria-label="新对话" disabled={assistant.streaming || assistant.sessionBusy}');
+        expect(panel).toMatch(/aria-label="新对话"\s+disabled=\{sessionsDisabled\}/);
+        expect(panel).toContain('const sessionsDisabled = assistant.streaming || assistant.sessionBusy || assistant.compacting;');
         expect(panel).toContain('onClick={() => void assistant.startNewSession()}');
         expect(panel).toContain('onClick: () => void assistant.activateSession(item.sessionId)');
         expect(panel).toContain('selectedKeys: assistant.sessionId ? [assistant.sessionId] : []');

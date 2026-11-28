@@ -1,4 +1,4 @@
-// Durable 1.5.0 会话视图监听、回合恢复、停止围栏与结算：
+// Durable 1.6.0 会话视图监听、回合恢复、停止围栏与结算：
 // 使用官方 Conversation.watch 与 LiveDoc 驱动流式事件投影，保持与 durable-session-owner 解耦。
 import { BACKGROUND_CONTEXT, withAbortSignal } from '@earendil-works/chord/context';
 import { AssistantEntry, CompactionEntry, LiveDoc, ToolResultEntry, UserEntry } from '@earendil-works/pi-durable';
@@ -9,8 +9,10 @@ import {
   durableCompletion,
   durableReasoningSegments,
   durableTurnReplyText,
+  extractParkedToolMeta,
   publicDurableTurn,
 } from './durable-turn-projection.mjs';
+import { PARTIAL_OUTPUT_STREAM_INTERRUPTED } from './model-transport-error.mjs';
 import {
   createDurableDetachedReconciler,
   isTerminalSubmissionStatus,
@@ -119,11 +121,20 @@ export function createDurableTurnLifecycle({
       const partial = turnEntries.flatMap((item) => item.model || [])
         .filter((message) => message.role === 'assistant' && message.stopReason === 'aborted').at(-1);
       if (partial) assistant = partial;
+    } else if (!assistant && settled.status !== 'done') {
+      // Unanswered model errors have no settled.answer; read the failed assistant entry strictly within turnEntries.
+      const failedAssistant = turnEntries.flatMap((item) => item.model || [])
+        .filter((message) => message.role === 'assistant' && (message.stopReason === 'error' || message.stopReason === 'aborted')).at(-1);
+      if (failedAssistant) assistant = failedAssistant;
     }
     const skillFailure = entry.generation.skillContextFailure || active.skillContextFailure || null;
     const scopedEntries = turnEntries.length ? turnEntries : (answer ? [{ id: settled.answer ?? 0, ...answer }] : []);
     const replyText = durableTurnReplyText(scopedEntries)
-      || ((active.stopped || ['aborted', 'interrupted', 'restart_limit'].includes(settled.reason) || entry.generation.pendingInputError || skillFailure) && assistant
+      || ((active.stopped
+        || ['aborted', 'interrupted', 'restart_limit'].includes(settled.reason)
+        || assistant?.errorMessage === PARTIAL_OUTPUT_STREAM_INTERRUPTED
+        || entry.generation.pendingInputError
+        || skillFailure) && assistant
         ? durableTurnReplyText([{ id: settled.answer ?? 0, model: [assistant] }])
         : '');
     const preparationError = entry.generation.pendingInputError || skillFailure;
@@ -133,10 +144,25 @@ export function createDurableTurnLifecycle({
     const planView = entry.turn.plan || active.plan || null;
     // 思考是权威值：即使为空也要写进终态和历史，界面才能区分「没有思考」与「字段缺失」并清掉旧内容。
     const reasoning = durableReasoningSegments(turnEntries);
+    let lastEntryId = turnEntries.at(-1)?.id ?? settled.answer ?? settled.entry ?? null;
+    if (lastEntryId != null && viewEntries.length) {
+      // terminate: true 回合（如 canvas.generation.propose / skill.script.run）的 settled.answer 指向
+      // 助手 toolCall 条目，对应的 toolResult 条目紧跟其后；分叉点必须包含这些尾部 toolResult，避免悬空 toolCall。
+      const answerIdx = viewEntries.findIndex((item) => item.id === lastEntryId);
+      if (answerIdx >= 0) {
+        for (let i = answerIdx + 1; i < viewEntries.length; i += 1) {
+          const next = viewEntries[i];
+          const isToolResult = Array.isArray(next?.model) && next.model.length > 0 && next.model.every((m) => m?.role === 'toolResult');
+          if (!isToolResult) break;
+          lastEntryId = next.id;
+        }
+      }
+    }
     return { ...publicDurableTurn(active), ...completion, reasoning,
       toolCalls: [...entry.log], change: turnChange(entry.turn), proposals: [...entry.turn.proposals],
       scriptProposals: [...(entry.turn.scriptProposals || [])],
       ...(planView ? { plan: planView } : {}),
+      ...(lastEntryId != null ? { lastEntryId } : {}),
       status: settled.status, sessionId: entry.sessionId };
   }
 
@@ -400,6 +426,11 @@ export function createDurableTurnLifecycle({
     // Counted before the first await so a recovery read in the same tick sees the live owner.
     entry.waiters += 1;
     entry.detachedRunning = false;
+    entry.submissionWaiters ||= new Map();
+    const waitGate = Promise.withResolvers();
+    if (submission?.id != null && !entry.submissionWaiters.has(submission.id)) {
+      entry.submissionWaiters.set(submission.id, waitGate.promise);
+    }
     let settled = false;
     let detachedRunning = false;
     let detachedRequestId = '';
@@ -421,6 +452,10 @@ export function createDurableTurnLifecycle({
       if (detachedRunning) monitorDetachedSubmission(entry, submission, detachedRequestId);
       throw error;
     } finally {
+      if (submission?.id != null && entry.submissionWaiters?.get(submission.id) === waitGate.promise) {
+        entry.submissionWaiters.delete(submission.id);
+      }
+      waitGate.resolve();
       entry.waiters -= 1;
       // Exclude entry.running here because followDurable assigns entry.running to wait().finally(...);
       // keep busy if the official submission is still running in the background after observer failure.
@@ -462,16 +497,25 @@ export function createDurableTurnLifecycle({
         : null;
       const allInitialSlots = [...(initialLive.tools || []), ...(initialLive.nestedTools || [])];
       const startedTools = new Set(
-        allInitialSlots.filter((slot) => slot.status === 'running' || slot.status === 'done').map((slot) => slot.callId),
+        allInitialSlots
+          .filter((slot) => slot.status === 'running' || slot.status === 'sleeping' || slot.status === 'done')
+          .map((slot) => slot.callId),
       );
       const endedTools = new Set(
         allInitialSlots.filter((slot) => slot.status === 'done').map((slot) => slot.callId),
       );
       const startedSlotMeta = new Map(
         allInitialSlots
-          .filter((slot) => slot.status === 'running' || slot.status === 'done')
+          .filter((slot) => slot.status === 'running' || slot.status === 'sleeping' || slot.status === 'done')
           .map((slot) => [slot.callId, { name: slot.name, parentCallId: slot.parentCallId }]),
       );
+      const parkedTools = new Map();
+      for (const slot of allInitialSlots) {
+        if (slot.status === 'sleeping') {
+          const meta = extractParkedToolMeta(slot);
+          if (meta) parkedTools.set(slot.callId, JSON.stringify(meta));
+        }
+      }
       for (const item of initialEntries) {
         for (const msg of item.model || []) {
           if (msg?.role === 'toolResult' && msg.toolCallId) {
@@ -552,11 +596,17 @@ export function createDurableTurnLifecycle({
             : null;
           if (assistant) {
             if (assistant.stopReason === 'error') {
-              liveMessage = null;
-              if (!activeRetry && !live.generation?.retry && live.run !== undefined && !live.runFailure) {
-                const retryAttempt = Math.max(1, (live.generation?.attempt || 2) - 1);
-                events.push({ type: 'auto_retry_start', attempt: retryAttempt, at: Date.now(), errorMessage: assistant.errorMessage || '' });
-                events.push({ type: 'auto_retry_end', attempt: retryAttempt });
+              if (assistant.errorMessage === PARTIAL_OUTPUT_STREAM_INTERRUPTED) {
+                if (!liveMessage) events.push({ type: 'message_start', message: assistant });
+                events.push({ type: 'message_end', entry: item });
+                liveMessage = null;
+              } else {
+                liveMessage = null;
+                if (!activeRetry && !live.generation?.retry && live.run !== undefined && !live.runFailure) {
+                  const retryAttempt = Math.max(1, (live.generation?.attempt || 2) - 1);
+                  events.push({ type: 'auto_retry_start', attempt: retryAttempt, at: Date.now(), errorMessage: assistant.errorMessage || '' });
+                  events.push({ type: 'auto_retry_end', attempt: retryAttempt });
+                }
               }
             } else {
               if (!liveMessage) events.push({ type: 'message_start', message: assistant });
@@ -609,12 +659,28 @@ export function createDurableTurnLifecycle({
           liveMessage = null;
         }
 
-        for (const slot of [...(live.tools || []), ...(live.nestedTools || [])]) {
-          if ((slot.status === 'running' || slot.status === 'done') && !startedTools.has(slot.callId)) {
+        const allCurrentSlots = [...(live.tools || []), ...(live.nestedTools || [])];
+        const currentSleepingCallIds = new Set();
+        for (const slot of allCurrentSlots) {
+          if ((slot.status === 'running' || slot.status === 'sleeping' || slot.status === 'done') && !startedTools.has(slot.callId)) {
             startedTools.add(slot.callId);
             startedSlotMeta.set(slot.callId, { name: slot.name, parentCallId: slot.parentCallId });
             events.push({ type: 'tool_execution_start', toolCallId: slot.callId, toolName: slot.name, args: slot.arguments || {} });
           }
+          if (slot.status === 'sleeping') {
+            currentSleepingCallIds.add(slot.callId);
+            const meta = extractParkedToolMeta(slot);
+            if (meta) {
+              const serialized = JSON.stringify(meta);
+              if (parkedTools.get(slot.callId) !== serialized) {
+                parkedTools.set(slot.callId, serialized);
+                events.push({ type: 'tool_parked', ...meta });
+              }
+            }
+          }
+        }
+        for (const callId of [...parkedTools.keys()]) {
+          if (!currentSleepingCallIds.has(callId)) parkedTools.delete(callId);
         }
         for (const slot of [...(live.nestedTools || []), ...(live.tools || [])]) {
           if (slot.details !== undefined) {

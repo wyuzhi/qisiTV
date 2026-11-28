@@ -235,6 +235,9 @@ func fetchManifest(ctx context.Context, rawURL string, signed bool, public ed255
 			lastErr = fmt.Errorf("深度组件清单返回 HTTP %d", response.StatusCode)
 			_ = response.Body.Close()
 			cancel()
+			if response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusGone {
+				break
+			}
 			continue
 		}
 		var decodeErr error
@@ -385,8 +388,7 @@ func componentProgress(report func(string, Progress), component string) func(Pro
 	return func(progress Progress) { report(component, progress) }
 }
 
-func fileMatches(path string, artifact Artifact) bool { return verifyFile(path, artifact) == nil }
-func pathExists(path string) bool                     { _, err := os.Stat(path); return err == nil }
+func pathExists(path string) bool { _, err := os.Stat(path); return err == nil }
 func pathExecutable(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0

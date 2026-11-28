@@ -77,11 +77,10 @@ export async function hydrateBrowserCanvases() {
     const { mergeBrowserFolderProjects } = await import("@/services/browser-folder-workspace");
     await mergeBrowserFolderProjects(projects, false);
     assertOwner(scope);
-    for (const project of projects) useSyncProgressStore.getState().setProjectProgress(project.id, { phase: "done", storageTarget: "project-folder", message: "已写入项目文件夹" }, scope);
     return true;
 }
 
-export async function deleteBrowserCanvases(ids: readonly string[]) {
+export async function deleteBrowserCanvases(ids: readonly string[], recordHistory = true) {
     const scope = getActiveUserScope();
     const removed: CanvasProject[] = [];
     for (const id of new Set(ids)) {
@@ -109,7 +108,7 @@ export async function deleteBrowserCanvases(ids: readonly string[]) {
                 throw error;
             }
             assertOwner(scope);
-            useCanvasHistoryStore.getState().recordDeletedProjects([project]);
+            if (recordHistory) useCanvasHistoryStore.getState().recordDeletedProjects([project]);
             useSyncProgressStore.getState().setProjectProgress(id, null, scope);
             removed.push(project);
         } finally { deleting.delete(key); }

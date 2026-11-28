@@ -13,7 +13,7 @@ beforeAll(async () => {
             builder.onResolve({ filter: /^@\/services\/image-storage$/ }, () => ({ path: "images", namespace: "preview-test" }));
             builder.onResolve({ filter: /^@\/lib\/canvas\/canvas-drawing-storage$/ }, () => ({ path: "drawings", namespace: "preview-test" }));
             builder.onResolve({ filter: /^@\/services\/canvas-video-preview$/ }, () => ({ path: "videos", namespace: "preview-test" }));
-            builder.onLoad({ filter: /.*/, namespace: "preview-test" }, ({ path }) => ({ loader: "js", contents: path === "drawings" ? "export const loadCanvasDrawingPreview = async () => null;" : path === "videos" ? "export const acquireCanvasVideoPreview = () => { throw Error('unexpected video preview'); }; export const canvasDerivedPreviewSourceKey = () => '';" : `
+            builder.onLoad({ filter: /.*/, namespace: "preview-test" }, ({ path }) => ({ loader: "js", contents: path === "drawings" ? "export const loadCanvasDrawingPreview = async () => null;" : path === "videos" ? "export const resolveServerVideoPosterUrl = () => undefined; export const acquireCanvasVideoPreview = () => { throw Error('unexpected video preview'); }; export const canvasDerivedPreviewSourceKey = () => '';" : `
                 window.previewCalls = [];
                 window.finishSlow = () => {};
                 window.retryAvailable = false;

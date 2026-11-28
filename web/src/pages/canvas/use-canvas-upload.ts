@@ -13,6 +13,7 @@ import {
     createFileUploadAttemptId,
     createFileUploadPlaceholder,
     restoreFailedUploadNode,
+    uploadNodeTitle,
     uploadNodeType,
     uploadPercent,
 } from "@/lib/canvas/canvas-file-upload";
@@ -43,6 +44,7 @@ import type { TimelineDirectMedia } from "@/types/timeline";
 
 import { runOwnedCanvasCreatedNodes, useCanvasOwnerLifetime } from "./canvas-owner-epoch";
 import type { CanvasUploadStatus } from "./canvas-project-feedback";
+import { createCanvasVideoNodeFromBlob, createCanvasVideoNodeFromResource, uploadTimelineLocalMediaFiles } from "./canvas-timeline-media-upload";
 import { buildCanvasAssetPayloadNode, buildCanvasAssetPayloadNodes } from "./canvas-upload-asset-payload";
 import { createOwnedCanvasUploadGuard, persistOwnedCanvasUploadNode, shouldSuppressOwnedCanvasCallback } from "./canvas-upload-ownership";
 import { useCanvasUploadDnd, type CanvasUploadTarget } from "./use-canvas-upload-dnd";
@@ -481,7 +483,6 @@ export function useCanvasUpload({
         setUploadModalOpen(true);
     }, []);
 
-    // 时间线专用：把本地音视频文件上传为直连媒体（仅时间线作用域，不创建画布节点），返回媒体描述数组。
     const uploadTimelineMedia = useCallback(async (files: File[]): Promise<TimelineDirectMedia[]> => {
         const guard = createOwnedCanvasUploadGuard({
             lifetime,
@@ -489,62 +490,29 @@ export function useCanvasUpload({
             getLiveCanvasId: () => canvasIdRef.current,
             mounted: () => mountedRef.current,
         });
-        const supportedFiles = files.filter((file) => file.type.startsWith("video/") || isAudioFile(file));
-        if (!supportedFiles.length) {
-            message.warning("请选择视频、MP3 或 WAV 文件");
-            return [];
-        }
-        const created: TimelineDirectMedia[] = [];
-        for (const file of supportedFiles) {
-            if (!guard.alive()) return [];
-            try {
-                if (isAudioFile(file)) {
-                    const audio = await uploadMediaFile(file, "audio");
-                    if (!guard.alive()) return [];
-                    const media: TimelineDirectMedia = {
-                        id: `audio-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                        kind: "audio",
-                        title: file.name,
-                        storageKey: audio.storageKey,
-                        url: audio.url,
-                        durationMs: audio.durationMs,
-                        bytes: audio.bytes,
-                        mimeType: audio.mimeType,
-                    };
-                    media.assetId = await persistTimelineMedia(media, guard.signal);
-                    if (!guard.alive()) return [];
-                    created.push(media);
-                } else {
-                    const video = await uploadMediaFile(file, "video");
-                    if (!guard.alive()) return [];
-                    const media: TimelineDirectMedia = {
-                        id: `video-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                        kind: "video",
-                        title: file.name,
-                        storageKey: video.storageKey,
-                        url: video.url,
-                        width: video.width,
-                        height: video.height,
-                        durationMs: video.durationMs,
-                        bytes: video.bytes,
-                        mimeType: video.mimeType,
-                    };
-                    media.assetId = await persistTimelineMedia(media, guard.signal);
-                    if (!guard.alive()) return [];
-                    created.push(media);
-                }
-            } catch (error) {
-                if (guard.suppress(error)) return [];
-                message.error(error instanceof Error ? `素材上传失败：${error.message}` : "素材上传失败");
-            }
-        }
-        if (!guard.alive()) return [];
-        if (created.length) message.success(`已上传 ${created.length} 个素材到时间线`);
-        return created;
+        return uploadTimelineLocalMediaFiles({ files, guard, message, persistTimelineMedia });
     }, [canvasId, lifetime, message, mountedRef, persistTimelineMedia]);
 
-    // 组装能力闭环：把时间线合成结果（MP4 Blob）上传并创建为新的视频节点放回画布，
-    // 复用上传/持久化/选中逻辑，新节点可继续编辑字幕与样式。
+    const createVideoNodeFromResource = useCallback(async (input: {
+        resourceId: string;
+        title: string;
+        durationMs?: number;
+        width?: number;
+        height?: number;
+        size?: number;
+        mimeType?: string;
+    }): Promise<CanvasNodeData | null> => {
+        const guard = createOwnedCanvasUploadGuard({
+            lifetime,
+            canvasId,
+            getLiveCanvasId: () => canvasIdRef.current,
+            mounted: () => mountedRef.current,
+        });
+        return createCanvasVideoNodeFromResource({
+            input, guard, domainProjectId, getCanvasCenter, setNodes, selectInsertedNode, persistMediaNode, startUploadStatus, message,
+        });
+    }, [canvasId, domainProjectId, getCanvasCenter, lifetime, message, mountedRef, persistMediaNode, selectInsertedNode, setNodes, startUploadStatus]);
+
     const createVideoNodeFromBlob = useCallback(async (blob: Blob, title: string): Promise<CanvasNodeData | null> => {
         const guard = createOwnedCanvasUploadGuard({
             lifetime,
@@ -552,39 +520,9 @@ export function useCanvasUpload({
             getLiveCanvasId: () => canvasIdRef.current,
             mounted: () => mountedRef.current,
         });
-        const progress = startUploadStatus("合成视频片段", "上传合成结果", domainProjectId ? 4 : 3);
-        try {
-            const localRuntime = isLocalRuntimeMode();
-            progress.update(localRuntime ? "保存合成结果到本地资源目录" : "上传到服务器并同步资源", 2);
-            const video = await uploadMediaFile(blob, "video");
-            if (!guard.alive()) return null;
-            progress.update("更新画布节点", 3);
-            const size = fitNodeSize(video.width || 1280, video.height || 720, VIDEO_NODE_MAX_SIZE.width, VIDEO_NODE_MAX_SIZE.height);
-            const center = getCanvasCenter();
-            const id = `video-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-            const node = {
-                id,
-                type: CanvasNodeType.Video,
-                title,
-                position: { x: center.x - size.width / 2, y: center.y - size.height / 2 },
-                width: size.width,
-                height: size.height,
-                metadata: { ...videoMetadata(video), status: NODE_STATUS_SUCCESS },
-            } satisfies CanvasNodeData;
-            setNodes((current) => [...current, node]);
-            selectInsertedNode(id, "preserve");
-            if (domainProjectId) progress.update("写入项目资产", 4);
-            const persisted = await persistMediaNode(node, guard.signal);
-            if (!guard.alive()) return null;
-            progress.done(persisted ? "已生成新视频片段并加入项目资产" : "已生成新视频片段，项目资产待重试");
-            return node;
-        } catch (error) {
-            if (guard.suppress(error)) return null;
-            const details = error instanceof Error ? error.message : "合成视频片段失败";
-            progress.fail(details);
-            message.error(details);
-            return null;
-        }
+        return createCanvasVideoNodeFromBlob({
+            blob, title, guard, domainProjectId, getCanvasCenter, setNodes, selectInsertedNode, persistMediaNode, startUploadStatus, message,
+        });
     }, [canvasId, domainProjectId, getCanvasCenter, lifetime, message, mountedRef, persistMediaNode, selectInsertedNode, setNodes, startUploadStatus]);
 
     const openAssetsAtPosition = useCallback((position?: Position) => {
@@ -691,6 +629,7 @@ export function useCanvasUpload({
         handleImportUrl: dnd.handleImportUrl,
         closeAssetPicker,
         createVideoNodeFromBlob,
+        createVideoNodeFromResource,
         createAssetPayloadNode,
         createAssetPayloadNodes,
         createImageAssetNode,

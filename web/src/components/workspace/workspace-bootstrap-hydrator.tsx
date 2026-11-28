@@ -6,8 +6,10 @@ import { WorkspaceStartupError } from "@/components/workspace/workspace-startup-
 import { appPathname } from "@/lib/app-routing";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
+import { hasBuiltinChannelProfileUpgrade } from "@/lib/builtin-service-presets";
 import { applyUserSession, localWorkspaceConfig } from "@/lib/user-session";
 import { getWorkspaceBootstrap, type WorkspaceBootstrapPayload } from "@/services/api/workspace";
+import { getCanvasHydrationHealth } from "@/services/canvas-hydration-health";
 import { hydrateLocalCanvasProjectsFromBackend } from "@/services/local-workspace-repository";
 import { commitModelConfig, flushModelConfig, hydrateModelConfig } from "@/services/model-config-repository";
 import {
@@ -54,7 +56,9 @@ export function WorkspaceBootstrapHydrator({ children }: { children: ReactNode }
                 loadWorkspace,
                 applySession: async (payload) => {
                     await applyUserSession(payload);
-                    if (isEmbeddedRuntime()) await hydrateLocalCanvasProjectsFromBackend();
+                    if (shouldHydrateCanvasProjects({ embedded: isEmbeddedRuntime(), isRetry })) {
+                        await hydrateLocalCanvasProjectsFromBackend();
+                    }
                 },
                 restoreModelConfig: hydrateLocalModelConfig,
             });
@@ -155,6 +159,12 @@ export async function initializeWorkspaceState<T>({
     }
 }
 
+export function shouldHydrateCanvasProjects({ embedded, isRetry }: { embedded: boolean; isRetry: boolean }) {
+    if (!isRetry) return embedded;
+    const health = getCanvasHydrationHealth();
+    return health.loading || Boolean(health.error);
+}
+
 export function shouldSaveLocalModelConfig({ subscriptionReady, modelConfigReady, channelCount }: { subscriptionReady: boolean; modelConfigReady: boolean; channelCount: number }) {
     return subscriptionReady && modelConfigReady && channelCount > 0;
 }
@@ -165,6 +175,7 @@ export async function hydrateLocalModelConfig() {
     const result = await hydrateModelConfig();
     // 还有没保存的设置修改：界面保留它，等它保存，不用读回的旧快照覆盖。
     if (result.supersededByLocalEdit) return;
+    const profilesMigrated = hasBuiltinChannelProfileUpgrade(result.config?.channels);
     const normalizedConfig = localWorkspaceConfig(normalizeConfigSnapshot({ config: result.config }).config);
     applyingHydratedModelConfig = true;
     try {
@@ -172,7 +183,7 @@ export async function hydrateLocalModelConfig() {
     } finally {
         applyingHydratedModelConfig = false;
     }
-    if (shouldPersistHydratedModelConfig(result.health)) await commitModelConfig(normalizedConfig);
+    if (shouldPersistHydratedModelConfig(result.health) || profilesMigrated) await commitModelConfig(normalizedConfig);
 }
 
 export function shouldPersistHydratedModelConfig(health: string) {

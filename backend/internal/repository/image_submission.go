@@ -59,7 +59,7 @@ func (r *Repository) MarkImageSubmissionAccepted(row *model.ImageSubmission) err
 func (r *Repository) ClaimImageSubmissionSend(row *model.ImageSubmission, owner string, maxSends int) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		var count int64
-		if err := imageSubmissionTaskWriter(tx, row, owner, maxSends).Count(&count).Error; err != nil {
+		if err := r.imageSubmissionTaskWriter(tx, row, owner, maxSends).Count(&count).Error; err != nil {
 			return err
 		}
 		if count != 1 {
@@ -79,4 +79,9 @@ func (r *Repository) ClaimImageSubmissionSend(row *model.ImageSubmission, owner 
 		row.SendCount++
 		return nil
 	})
+}
+
+func (r *Repository) RecordMediaSettlement(attemptID string, task model.Task, quota int64) error {
+	return r.db.Model(&model.ImageSubmission{}).Where("attempt_id = ? AND task_id = ? AND user_id = ?", attemptID, task.ID, task.UserID).
+		UpdateColumn("settled_quota", quota).Error
 }

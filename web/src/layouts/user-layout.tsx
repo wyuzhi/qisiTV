@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { Button, ConfigProvider } from "antd";
 
@@ -10,17 +10,23 @@ import { addWorkspaceNotice } from "@/lib/workspace-notices";
 import { hydrateLocalModelConfig } from "@/components/workspace/workspace-bootstrap-hydrator";
 import { cn } from "@/lib/utils";
 import { appPathname } from "@/lib/app-routing";
+import { subscribeWorkspaceResume } from "@/lib/workspace-resume";
 import { isEmbeddedRuntime, publishEmbeddedContext } from "@/lib/embedded-runtime";
 import { createEmbeddedCanvasNoticeGate, createEmbeddedWorkspaceSyncHandler } from "@/lib/embedded-workspace-sync";
 import { useEmbeddedAskResult } from "@/hooks/use-embedded-ask-result";
-import { isSpatialWorkbenchPath } from "@/lib/workspace-routes";
+import { isCanvasEditorPath, isSpatialWorkbenchPath, shouldHydrateCanvasLibraryOnResume } from "@/lib/workspace-routes";
 import { getWorkspaceAntThemeConfig } from "@/lib/app-theme";
 import { useWorkspaceButtonFeedback } from "@/hooks/use-workspace-button-feedback";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { notifyExternalCanvasEvent } from "@/services/canvas-external-writes";
 import { hydrateLocalCanvasProjectsFromBackend, openLocalCanvasProjectFromBackend, refreshLocalCanvasProjectIfChanged } from "@/services/local-workspace-repository";
-import { syncPluginsFromBackend } from "@/services/plugin-sync";
-import { isLocalWorkspaceMode } from "@/services/workspace-mode";
+import {
+    getBuiltinPresetsVersion,
+    nextActivePartnerWindowDelayMs,
+    notifyPartnerWindowBoundaryCrossed,
+    subscribeBuiltinPresets,
+} from "@/lib/builtin-service-presets";
+import { syncPartnerCatalogFromBackend, syncPluginsFromBackend } from "@/services/plugin-sync";
 import "@/styles/workspace-product.css";
 
 const workspaceTheme = getWorkspaceAntThemeConfig();
@@ -41,30 +47,62 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         return () => clearTimeout(timer);
     }, [dismissWorkspaceNotice, workspaceNotices]);
     const spatialWorkbench = isSpatialWorkbenchPath(pathname);
-    const productWorkspace = !/^\/canvas\/[^/]+(?:\/|$)/.test(pathname);
+    const productWorkspace = !isCanvasEditorPath(pathname);
     useWorkspaceButtonFeedback(productWorkspace);
 
     useLayoutEffect(() => {
         publishEmbeddedContext({ route: pathname, selectedNodeIds: [] });
     }, [pathname]);
 
+    const partnerPresetsRev = useSyncExternalStore(subscribeBuiltinPresets, getBuiltinPresetsVersion, getBuiltinPresetsVersion);
+
     useEffect(() => {
-        // A failed read keeps the plugins remembered in this browser.
-        void syncPluginsFromBackend().catch(() => undefined);
+        let lastSyncedAt = Date.now();
+        const runFullSync = () => {
+            lastSyncedAt = Date.now();
+            // A failed read keeps the plugins remembered in this browser.
+            void syncPluginsFromBackend().catch(() => undefined);
+            void syncPartnerCatalogFromBackend().catch(() => undefined);
+        };
+        const runPartnerSync = () => {
+            lastSyncedAt = Date.now();
+            void syncPartnerCatalogFromBackend().catch(() => undefined);
+        };
+        runFullSync();
+        const initialUpdateTimer = window.setTimeout(runFullSync, 75_000);
+        const partnerPeriodicTimer = window.setInterval(runPartnerSync, 15 * 60_000);
+        const periodicTimer = window.setInterval(runFullSync, 6 * 60 * 60_000);
+        const onVisibleOrFocus = () => {
+            if (document.hidden || Date.now() - lastSyncedAt < 60_000) return;
+            runFullSync();
+        };
+        const unsubscribeResume = subscribeWorkspaceResume(onVisibleOrFocus);
+        return () => {
+            window.clearTimeout(initialUpdateTimer);
+            window.clearInterval(partnerPeriodicTimer);
+            window.clearInterval(periodicTimer);
+            unsubscribeResume();
+        };
     }, []);
 
     useEffect(() => {
-        if (!isLocalWorkspaceMode()) return;
+        const boundaryDelay = nextActivePartnerWindowDelayMs();
+        if (boundaryDelay === null) return;
+        const timer = window.setTimeout(() => {
+            notifyPartnerWindowBoundaryCrossed();
+            void syncPartnerCatalogFromBackend().catch(() => undefined);
+        }, boundaryDelay);
+        return () => window.clearTimeout(timer);
+    }, [partnerPresetsRev]);
+
+    useEffect(() => {
         const refreshProjects = () => {
-            if (document.hidden) return;
+            // The mounted canvas owns its revision stream and refresh. Reading
+            // every project here competes with the first drag after activation.
+            if (!shouldHydrateCanvasLibraryOnResume(appPathname(), document.hidden)) return;
             void hydrateLocalCanvasProjectsFromBackend();
         };
-        window.addEventListener("focus", refreshProjects);
-        document.addEventListener("visibilitychange", refreshProjects);
-        return () => {
-            window.removeEventListener("focus", refreshProjects);
-            document.removeEventListener("visibilitychange", refreshProjects);
-        };
+        return subscribeWorkspaceResume(refreshProjects);
     }, []);
 
     useEffect(() => {

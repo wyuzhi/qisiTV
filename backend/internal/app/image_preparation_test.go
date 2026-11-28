@@ -29,11 +29,11 @@ func TestImagePreparationFailureIsNotUnknownSubmission(t *testing.T) {
 	if failure.Uncertain || failure.Category == generation.CategorySubmissionUncertain || !strings.Contains(failure.Reason, "尚未提交") {
 		t.Fatalf("misclassified local failure: %#v", failure)
 	}
-	unknown := classifyTaskFailure(imageRecoveryError{context.DeadlineExceeded})
+	unknown := classifyTaskFailure(imageRecoveryError{Cause: context.DeadlineExceeded})
 	if !unknown.Uncertain || unknown.Category != generation.CategorySubmissionUncertain {
 		t.Fatalf("lost-response safety changed: %#v", unknown)
 	}
-	sealed := classifyTaskFailure(imageRecoveryError{imagePreparationError{errors.New("database is locked")}})
+	sealed := classifyTaskFailure(imageRecoveryError{Cause: imagePreparationError{Cause: errors.New("database is locked")}})
 	if !sealed.Uncertain || sealed.Category != generation.CategorySubmissionUncertain || strings.Contains(sealed.Reason, "尚未提交") {
 		t.Fatalf("a sealed prior attempt was described as unsubmitted: %#v", sealed)
 	}

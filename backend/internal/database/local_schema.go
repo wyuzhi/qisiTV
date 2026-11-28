@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 29
+const CurrentSchemaVersion int64 = 33
 
 type localSchemaMigration struct {
 	Version   int64 `gorm:"primaryKey;autoIncrement:false"`
@@ -58,7 +58,8 @@ func LocalModels() []any {
 		&model.Shot{}, &model.ShotRevision{}, &model.ShotArtifact{}, &model.ShotAssetReference{},
 		&model.WorkflowTemplateVersion{}, &model.WorkflowInstance{}, &model.WorkflowStepInstance{}, &model.WorkflowStepTask{}, &model.ProductionTaskLink{},
 		&model.CanvasProject{}, &model.CanvasSnapshot{}, &model.CanvasSnapshotResource{}, &model.AgentOpRecord{},
-		&model.AssistantTurn{},
+		&model.AssistantTurn{}, &model.MCPCall{}, &model.TaskEffect{},
+		&model.AssistantProductionMandate{}, &model.AssistantMandateReservation{},
 		&model.AssistantContinuation{},
 		&model.AssistantSkillContext{}, &model.AssistantSkillContextMutation{},
 		&model.CreationConversation{},
@@ -146,6 +147,68 @@ func canonicalLocalMigrations() []localMigration {
 		{version: 29, name: "task-failure-category", apply: func(tx *gorm.DB) error {
 			return ensureSQLiteColumn(tx, "tasks", "error_code", "TEXT")
 		}},
+		{version: 30, name: "mcp-call-history", apply: func(tx *gorm.DB) error {
+			if err := tx.AutoMigrate(&model.MCPCall{}); err != nil {
+				return err
+			}
+			return ensureSQLiteColumn(tx, "image_submissions", "settled_quota", "INTEGER")
+		}},
+		{version: 31, name: "task-effects-outbox", apply: func(tx *gorm.DB) error {
+			if err := tx.AutoMigrate(&model.TaskEffect{}); err != nil {
+				return err
+			}
+			// Backfill settled baseline ONLY for historical succeeded tasks that
+			// finished well before upgrade (older than 1h), are not downloading/
+			// paused/timed out, and do not carry an active canvas_bind refusal
+			// waiting for a future canvas revision. This avoids an upgrade replay
+			// storm without swallowing active retries or revision-watched binds.
+			cutoff := time.Now().Add(-1 * time.Hour)
+			bindMarkerPattern := model.CanvasBindRecoveryPrefix + "%"
+			if err := tx.Exec(`INSERT OR IGNORE INTO task_effects (
+				id, user_id, task_id, kind, canvas_id, node_id, output_index,
+				conversation_id, message_id, status, reason, refused_revision,
+				attempts, next_attempt_at, last_error, created_at, updated_at
+			)
+			SELECT
+				'v31-del-' || id, user_id, id, ?, COALESCE(project_id, ''), '', 0,
+				'', '', ?, 'v31_migration_baseline', 0,
+				0, CURRENT_TIMESTAMP, '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+			FROM tasks
+			WHERE status = ?
+			  AND COALESCE(completed_at, updated_at, created_at) IS NOT NULL
+			  AND COALESCE(completed_at, updated_at, created_at) < ?
+			  AND COALESCE(stage, '') NOT IN (?, ?, ?)
+			  AND COALESCE(recovery_outcome, '') NOT LIKE ?`,
+				model.TaskEffectKindDeliverySettled, model.TaskEffectStatusSettled,
+				model.TaskStatusSucceeded, cutoff,
+				model.TaskStageFetchingResult, model.TaskStageDeliveryPaused, model.TaskStageDeliveryTimedOut,
+				bindMarkerPattern,
+			).Error; err != nil {
+				return err
+			}
+			return tx.Exec(`INSERT OR IGNORE INTO task_effects (
+				id, user_id, task_id, kind, canvas_id, node_id, output_index,
+				conversation_id, message_id, status, reason, refused_revision,
+				attempts, next_attempt_at, last_error, created_at, updated_at
+			)
+			SELECT
+				'v31-bind-' || id, user_id, id, ?, COALESCE(project_id, ''), '', 0,
+				'', '', ?, 'v31_migration_baseline', 0,
+				0, CURRENT_TIMESTAMP, '', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+			FROM tasks
+			WHERE status = ?
+			  AND COALESCE(completed_at, updated_at, created_at) IS NOT NULL
+			  AND COALESCE(completed_at, updated_at, created_at) < ?
+			  AND COALESCE(stage, '') NOT IN (?, ?, ?)
+			  AND COALESCE(recovery_outcome, '') NOT LIKE ?`,
+				model.TaskEffectKindTaskBindSettled, model.TaskEffectStatusSettled,
+				model.TaskStatusSucceeded, cutoff,
+				model.TaskStageFetchingResult, model.TaskStageDeliveryPaused, model.TaskStageDeliveryTimedOut,
+				bindMarkerPattern,
+			).Error
+		}},
+		{version: 32, name: "assistant-referenced-resources", apply: migrateAssistantReferencedResources},
+		{version: 33, name: "assistant-production-mandates", apply: migrateAssistantProductionMandates},
 	}
 }
 
@@ -460,6 +523,9 @@ func RequireLocalSchema(db *gorm.DB) error {
 	if version >= 13 && !db.Migrator().HasTable(&model.UserUploadReservation{}) {
 		return fmt.Errorf("本地工作区数据库结构缺失，请启用自动迁移")
 	}
+	if version >= 31 && !db.Migrator().HasTable(&model.TaskEffect{}) {
+		return fmt.Errorf("本地工作区数据库结构缺失，请启用自动迁移")
+	}
 	if version != CurrentSchemaVersion {
 		return fmt.Errorf("本地工作区数据库版本为 %d，期望 %d，请启用自动迁移", version, CurrentSchemaVersion)
 	}
@@ -502,12 +568,26 @@ func requireReconciledSchema(db *gorm.DB) error {
 	if !hasTurnID {
 		return fmt.Errorf("本地 Agent 幂等或回合归属结构缺失")
 	}
-	for _, value := range []any{&model.ImageSubmission{}, &model.AgentOpRecord{}} {
+	version, err := currentSchemaVersion(db)
+	if err != nil {
+		return err
+	}
+	models := []any{&model.ImageSubmission{}, &model.AgentOpRecord{}}
+	if version >= 30 {
+		models = append(models, &model.MCPCall{})
+	}
+	if version >= 31 {
+		models = append(models, &model.TaskEffect{})
+	}
+	for _, value := range models {
 		stmt := &gorm.Statement{DB: db}
 		if err := stmt.Parse(value); err != nil {
 			return err
 		}
 		for _, column := range stmt.Schema.DBNames {
+			if version < 30 && stmt.Schema.Table == "image_submissions" && column == "settled_quota" {
+				continue
+			}
 			has, err := sqliteHasColumn(db, stmt.Schema.Table, column)
 			if err != nil {
 				return err
@@ -529,10 +609,7 @@ func requireReconciledSchema(db *gorm.DB) error {
 			return fmt.Errorf("本地数据库索引 %s 定义不完整", index.name)
 		}
 	}
-	version, err := currentSchemaVersion(db)
-	if err != nil {
-		return err
-	}
+
 	if version >= 10 {
 		if err := requireAssistantTurnsSchema(db); err != nil {
 			return err
@@ -592,6 +669,33 @@ func requireReconciledSchema(db *gorm.DB) error {
 	if version >= 24 {
 		if !db.Migrator().HasTable(&model.CanvasWorkflowRevision{}) || !db.Migrator().HasColumn(&model.CanvasWorkflow{}, "revision") || !db.Migrator().HasColumn(&model.CanvasWorkflowRun{}, "template_revision") {
 			return fmt.Errorf("本地工作流版本结构缺失，请启用自动迁移")
+		}
+	}
+	if version >= 31 {
+		if !db.Migrator().HasTable(&model.TaskEffect{}) {
+			return fmt.Errorf("本地任务副作用表缺失，请启用自动迁移")
+		}
+		validIdentity, err := matchesSQLiteIndex(db, sqliteIndexContract{
+			table:   "task_effects",
+			name:    "idx_task_effects_identity",
+			columns: []string{"task_id", "kind", "node_id", "output_index", "conversation_id", "message_id"},
+			unique:  true,
+		})
+		if err != nil {
+			return err
+		}
+		if !validIdentity {
+			return fmt.Errorf("本地任务副作用唯一索引 idx_task_effects_identity 缺失或定义不完整")
+		}
+	}
+	if version >= 32 {
+		if err := requireAssistantReferencedResources(db); err != nil {
+			return err
+		}
+	}
+	if version >= 33 {
+		if err := requireAssistantProductionMandatesSchema(db); err != nil {
+			return err
 		}
 	}
 	return nil

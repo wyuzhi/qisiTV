@@ -21,6 +21,7 @@ const (
 	BalanceUnknown       = "unknown"
 	BalanceZero          = "zero"
 	BalanceAvailable     = "available"
+	CatalogETagHeader    = "X-BeefTV-Catalog-ETag"
 	connectionSchema     = 1
 	connectionStoreFile  = "beeftv-connection.json"
 )
@@ -45,10 +46,14 @@ type Summary struct {
 	Balance         string   `json:"balance,omitempty"`
 	BalanceCNY      string   `json:"balanceCny,omitempty"`
 	CatalogFailed   bool     `json:"catalogFailed,omitempty"`
-	ErrorReason     string   `json:"errorReason,omitempty"`
-	ConnectedAt     string   `json:"connectedAt,omitempty"`
-	CredentialRef   string   `json:"credentialRef,omitempty"`
-	HasCredential   bool     `json:"hasCredential"`
+	// CatalogConfigRevision shares the monotonic revision space of local-model-config.json
+	// (advanced only when a managed catalog write changes config); do not add a parallel counter.
+	CatalogConfigRevision int64  `json:"catalogConfigRevision,omitempty"`
+	CatalogSyncing        bool   `json:"catalogSyncing,omitempty"`
+	ErrorReason           string `json:"errorReason,omitempty"`
+	ConnectedAt           string `json:"connectedAt,omitempty"`
+	CredentialRef         string `json:"credentialRef,omitempty"`
+	HasCredential         bool   `json:"hasCredential"`
 }
 
 type Credential struct {
@@ -64,6 +69,7 @@ type CatalogModel struct {
 	DisplayName              string          `json:"displayName,omitempty"`
 	ModelType                string          `json:"modelType,omitempty"`
 	SupportedEndpointTypes   []string        `json:"supportedEndpointTypes,omitempty"`
+	InputModalities          []string        `json:"inputModalities,omitempty"`
 	ImageCapabilities        json.RawMessage `json:"imageCapabilities,omitempty"`
 	ImageCapabilitiesVersion string          `json:"imageCapabilitiesVersion,omitempty"`
 	VideoCapabilities        json.RawMessage `json:"videoCapabilities,omitempty"`
@@ -85,6 +91,7 @@ type persistedDevice struct {
 }
 
 type persistedState struct {
+	QuotaPerUnit            int64            `json:"quotaPerUnit,omitempty"`
 	AuthorizationOrigin     string           `json:"authorizationOrigin,omitempty"`
 	SchemaVersion           int              `json:"schemaVersion"`
 	Status                  string           `json:"status"`
@@ -98,6 +105,10 @@ type persistedState struct {
 	TokenID                 string           `json:"tokenId,omitempty"`
 	Acked                   bool             `json:"acked"`
 	CatalogOK               bool             `json:"catalogOk"`
+	CatalogConfigRevision   int64            `json:"catalogConfigRevision,omitempty"`
+	CatalogETag             string           `json:"catalogEtag,omitempty"`
+	CatalogSyncedAt         string           `json:"catalogSyncedAt,omitempty"`
+	CatalogClientVersion    string           `json:"catalogClientVersion,omitempty"`
 	AssistantDefaultPending bool             `json:"assistantDefaultPending,omitempty"`
 	Balance                 string           `json:"balance,omitempty"`
 	BalanceCNY              string           `json:"balanceCny,omitempty"`

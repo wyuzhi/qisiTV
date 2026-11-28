@@ -8,17 +8,17 @@ import { readCanvasLibraryCover } from "@/lib/canvas/canvas-library-cover";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { flushCanvasStorePersistence, useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import type { CanvasLibrarySummary } from "@/services/api/workspace-data";
-import { hasRemoteUserDataSyncSession, loadCanvasProjectForEditing, saveRemoteUserDataNow } from "@/services/local-workspace-sync";
+import { loadCanvasProjectForEditing } from "@/services/local-workspace-sync";
 import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 import { cn } from "@/lib/utils";
 import { readProjectCover } from "@/lib/canvas/project-cover-storage";
 
 type CanvasFolderCardProps = {
     project: CanvasLibrarySummary;
-    projectName?: string;
     folders?: Array<{ id: string; name: string }>;
     onMoveToFolder?: (folderId?: string) => void;
     onDuplicate?: () => Promise<void>;
+    onDownloadMedia?: () => void | Promise<void>;
     onExport?: () => void | Promise<void>;
     onDelete?: () => void;
     onClick: () => void;
@@ -28,7 +28,7 @@ type CanvasFolderCardProps = {
 };
 
 /** 画布库中的文件夹封面：单一卡片表面承载预览和信息，避免相邻卡片互相侵入。 */
-export function CanvasFolderCard({ project, projectName, folders = [], onMoveToFolder, onDuplicate, onExport, onDelete, onClick, onCoverError, onPrefetch, opening = false }: CanvasFolderCardProps) {
+export function CanvasFolderCard({ project, folders = [], onMoveToFolder, onDuplicate, onDownloadMedia, onExport, onDelete, onClick, onCoverError, onPrefetch, opening = false }: CanvasFolderCardProps) {
     const { message } = App.useApp();
     const renameProject = useCanvasStore((state) => state.renameProject);
     const selectedIds = useCanvasUiStore((state) => state.selectedProjectIds);
@@ -112,7 +112,6 @@ export function CanvasFolderCard({ project, projectName, folders = [], onMoveToF
             await loadCanvasProjectForEditing(project.id);
             renameProject(project.id, editingTitle);
             await flushCanvasStorePersistence();
-            if (hasRemoteUserDataSyncSession()) await saveRemoteUserDataNow();
         } catch (error) { message.error(error instanceof Error ? error.message : "重命名失败"); }
     };
 
@@ -170,6 +169,7 @@ export function CanvasFolderCard({ project, projectName, folders = [], onMoveToF
                             { key: "rename", label: "重命名", onClick: () => startEditing(project.id, project.title) },
                             { key: "cover", label: "修改封面", onClick: () => coverInputRef.current?.click() },
                             { key: "duplicate", label: "创建副本", onClick: () => void onDuplicate?.() },
+                            ...(onDownloadMedia ? [{ key: "download-media", label: "下载全部素材", onClick: () => void onDownloadMedia() }] : []),
                             ...(onExport ? [{ key: "export", label: "导出项目", onClick: () => void onExport() }] : []),
                             { key: "move", label: "移动至文件夹", children: [{ key: "root", label: "未分类", onClick: () => onMoveToFolder?.(undefined) }, ...folders.map((folder) => ({ key: folder.id, label: folder.name, onClick: () => onMoveToFolder?.(folder.id) }))] },
                             { type: "divider" },

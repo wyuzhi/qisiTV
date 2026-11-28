@@ -86,9 +86,9 @@ const defaultImageSizes = [
     "1664x2496",
     "1792x2240",
     "2240x1792",
-    "3136x1344",
-    "2752x1536",
-    "1536x2752",
+    "3024x1296",
+    "2560x1440",
+    "1440x2560",
     "2880x2880",
     "3264x2448",
     "2448x3264",
@@ -101,29 +101,6 @@ const defaultImageSizes = [
     "2160x3840",
 ];
 
-function isMossImageModel(model: string) {
-    const name = String(model ?? "").trim().toLowerCase().split("/").pop() || "";
-    return name.startsWith("moss-image");
-}
-
-function mossImageCapability(): ImageCapabilityConfig {
-    return {
-        references: { promptMaxChars: 4000, maxImages: 0, maxImageBytes: 0, maskSupported: false },
-        size: {
-            parameter: "size",
-            values: ["1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "9:16", "1024x1024", "1024x768", "768x1024", "1360x1024", "1024x1360", "1280x720", "720x1280", "1536x1024", "1024x1536", "1824x1024", "1024x1824", "2048x2048"],
-            default: "1:1",
-            allowCustom: true,
-        },
-        quality: { supported: false, values: [], default: "auto" },
-        transparentBackground: { supported: false, default: false },
-        sequentialGeneration: { supported: false, default: false },
-        responseFormat: { supported: true, value: "url" },
-        outputFormat: { supported: false },
-        maxOutputs: 1,
-    };
-}
-
 function isExtendedGPTImageModel(protocol: ModelProtocol | undefined, model: string): boolean {
     const normalized = model.trim().toLowerCase();
     if (protocol !== "openai-image" || !normalized.startsWith("gpt-image-")) return false;
@@ -132,7 +109,6 @@ function isExtendedGPTImageModel(protocol: ModelProtocol | undefined, model: str
 }
 
 export function upgradeGPTImageCapability(profile: ImageCapabilityConfig, protocol: ModelProtocol | undefined, model: string): ImageCapabilityConfig {
-    if (isMossImageModel(model)) return mossImageCapability();
     const seedream = seedreamImageCapability(model);
     if (seedream && protocol !== "likeai-image") return seedream;
     if (protocol !== "openai-image" || (model.trim().toLowerCase() !== "gpt-image-2" && !isExtendedGPTImageModel(protocol, model))) return profile;
@@ -147,7 +123,6 @@ export function upgradeGPTImageCapability(profile: ImageCapabilityConfig, protoc
 }
 
 export function defaultImageCapabilityConfig(protocol?: ModelProtocol, model = ""): ImageCapabilityConfig {
-    if (isMossImageModel(model)) return mossImageCapability();
     const seedream = seedreamImageCapability(model);
     if (seedream && protocol !== "likeai-image") return seedream;
     const image: ImageCapabilityConfig = {
@@ -170,7 +145,7 @@ export function defaultImageCapabilityConfig(protocol?: ModelProtocol, model = "
         const presets = "presets" in contract ? contract.presets as ImageResolutionOption[] : undefined;
         return {
             references: { promptMaxChars: contract.promptMaxChars, maxImages: contract.maxImages, maxImageBytes: contract.maxImageBytes, maskSupported: false },
-            size: { parameter: "size", values: [...new Set([...Object.keys(contract.sizes), ...(contract.fixedOutputs ? Object.values(contract.sizes) : []), ...(presets?.flatMap((preset) => [preset.ratio, preset.size]) || [])])], default: "1:1", allowCustom: contract.minSide !== contract.maxSide, ...(presets ? { presets } : {}) },
+            size: { parameter: "size", values: [...new Set([...Object.keys(contract.sizes), ...(contract.fixedOutputs ? Object.values(contract.sizes) : []), ...(presets?.flatMap((preset) => [preset.ratio, preset.size]) || [])])], default: "1:1", allowCustom: !presets?.length && contract.minSide !== contract.maxSide, ...(presets ? { presets } : {}) },
             quality: { supported: false, values: [], default: "auto" },
             transparentBackground: { supported: false, default: false },
             responseFormat: { supported: Boolean(contract.fixedOutputs) }, outputFormat: { supported: false }, maxOutputs: contract.fixedOutputs || 1, fixedOutputs: contract.fixedOutputs, generationOutputs: "generationOutputs" in contract ? contract.generationOutputs as number[] : undefined,

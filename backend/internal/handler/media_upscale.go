@@ -3,9 +3,10 @@ package handler
 import (
 	"context"
 	"github.com/gin-gonic/gin"
+	"net/http"
+	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/model"
 	"qisitv/backend/internal/topaz"
-	"net/http"
 	"time"
 )
 
@@ -36,11 +37,13 @@ func registerMediaUpscaleRoutes(r *gin.RouterGroup, svc mediaUpscaleService) {
 		ok(c, task)
 	})
 	r.GET("/media-upscale/capabilities", func(c *gin.Context) {
-		if _, e := currentUser(c, svc); e != nil {
+		user, e := currentUser(c, svc)
+		if e != nil {
 			failService(c, e)
 			return
 		}
-		ok(c, svc.MediaUpscaleCapabilities(c.Request.Context()))
+		ctx := generation.WithCallMeta(c.Request.Context(), generation.CallMeta{UserID: user.ID})
+		ok(c, svc.MediaUpscaleCapabilities(ctx))
 	})
 	for _, path := range []string{"estimate", "tasks"} {
 		action := path
@@ -54,7 +57,7 @@ func registerMediaUpscaleRoutes(r *gin.RouterGroup, svc mediaUpscaleService) {
 				return
 			}
 			policy, available := loadRuntimePolicy(c, svc)
-			if !available || !enforceRateLimit(c, "media-upscale:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+			if !available || !enforcePolicyRateLimit(c, policy, "media-upscale:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
 				return
 			}
 			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 1<<20)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"gorm.io/gorm"
+	"net/http"
 	"qisitv/backend/internal/beeftv"
 	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/kernel"
@@ -12,7 +13,6 @@ import (
 	"qisitv/backend/internal/outbound"
 	"qisitv/backend/internal/repository"
 	localtask "qisitv/backend/internal/task"
-	"net/http"
 	"strings"
 	"time"
 )
@@ -115,7 +115,7 @@ func (s *Service) RecoverFailedImage(ctx context.Context, candidate model.Task) 
 		return err
 	}
 	recheck := s.ManagedImageNeedsRecheck(*task)
-	if task.LeaseOwner != owner || task.Status != model.TaskStatusFailed || (!ImageRecoveryNeedsPolling(*task) && !recheck) {
+	if task.LeaseOwner != owner || task.Status != model.TaskStatusFailed || (!localtask.ManualRecovery(ctx) && task.Stage == model.TaskStageRecoveryStopped) || (!ImageRecoveryNeedsPolling(*task) && !recheck) {
 		return nil
 	}
 	var outcome string
@@ -294,7 +294,7 @@ func (s *Service) FailedImageResultWith(ctx context.Context, task model.Task, se
 	evidence := all[task.ID]
 	attempt, submission := evidence.Attempt, evidence.Submission
 	if (ManagedTaskConnection(task) || (attempt != nil && attempt.ChannelID == beeftv.ChannelID)) && (attempt == nil || submission == nil || attempt.RouteRun != task.RouteRun) {
-		return nil, "", imageRecoveryError{errors.New("原任务查询信息暂不可用，尚未确认结果")}
+		return nil, "", imageRecoveryError{Cause: errors.New("原任务查询信息暂不可用，尚未确认结果")}
 	}
 	if attempt != nil && submission != nil && attempt.RouteRun == task.RouteRun {
 		row, loadErr := s.repo.ImageSubmission(attempt.ID, task.ID, task.UserID)
@@ -313,11 +313,11 @@ func (s *Service) FailedImageResultWith(ctx context.Context, task model.Task, se
 					case outcome != "":
 						return nil, outcome, nil
 					case resubmitted:
-						return nil, "", imageRecoveryError{ErrManagedResubmitted}
+						return nil, "", imageRecoveryError{Cause: ErrManagedResubmitted}
 					case resolveErr != nil:
 						return nil, "", resolveErr
 					}
-					return nil, "", imageRecoveryError{collectErr}
+					return nil, "", imageRecoveryError{Cause: collectErr}
 				}
 				if beeftv.IsTerminalMediaTaskError(collectErr) {
 					return nil, localtask.RecoveryNoResult, nil

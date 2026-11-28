@@ -28,6 +28,8 @@ mock.module("antd", () => ({
 mock.module("@/components/canvas/canvas-timeline-tracks", () => ({
     CanvasTimelineToolbar: () => null,
     CanvasTimelineTrackArea: () => null,
+}));
+mock.module("@/components/canvas/canvas-timeline-inspector", () => ({
     CanvasTimelineInspector: (props: Record<string, unknown>) => {
         inspectorCalls.push(props);
         return null;
@@ -170,6 +172,7 @@ describe("canvas timeline persistence", () => {
         );
 
         expect(html).toContain("多轨时间线");
+        expect(html).toContain("返回");
         expect(html).not.toContain("第二期 ·");
         expect(modalCalls).toHaveLength(1);
         expect(inspectorCalls).toHaveLength(1);

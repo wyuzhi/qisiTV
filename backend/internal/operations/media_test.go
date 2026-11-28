@@ -520,12 +520,21 @@ func TestMediaDiscoveryExplainsEvidenceAndInspectionModes(t *testing.T) {
 		if err := json.Unmarshal(descriptor.Params, &schema); err != nil {
 			t.Fatal(err)
 		}
+		if descriptor.ID == "media.transcribe" {
+			if slices.Contains(schema.Required, "expectedVersion") || descriptor.Replay != "unsafe" {
+				t.Fatal("transcribe discovery contract mismatch")
+			}
+			continue
+		}
 		if slices.Contains(schema.Required, "expectedVersion") != (descriptor.ID != "media.overview") {
 			t.Fatalf("%s discovery does not match the required media version", descriptor.ID)
 		}
+		if _, hasExpectedVersion := schema.Properties["expectedVersion"]; hasExpectedVersion != (descriptor.ID != "media.overview") {
+			t.Fatalf("%s properties expectedVersion=%v, want %v", descriptor.ID, hasExpectedVersion, descriptor.ID != "media.overview")
+		}
 		if descriptor.ID == "media.review" {
-			if !slices.Contains(schema.Required, "question") || descriptor.Replay != "unsafe" {
-				t.Fatal("review must require a question and avoid replaying external charges")
+			if !slices.Contains(schema.Required, "question") || descriptor.Replay != "unsafe" || !slices.Contains(schema.Properties["mode"].Enum, "image") {
+				t.Fatal("review must require a question, support image mode, and avoid replaying external charges")
 			}
 			continue
 		}
@@ -553,7 +562,26 @@ func TestMediaDiscoveryExplainsEvidenceAndInspectionModes(t *testing.T) {
 			}
 		}
 	}
-	if len(seen) != 4 {
+	if len(seen) != 5 {
 		t.Fatal("incomplete media discovery")
+	}
+}
+
+func TestMediaOverviewIgnoresStaleExpectedVersion(t *testing.T) {
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 16, 16))); err != nil {
+		t.Fatal(err)
+	}
+	d := &mediaDomain{owner: "owner", data: encoded.Bytes(), mimeType: "image/png"}
+	overview, err := mediaTestCall(t, d, "media.overview", mediaArgs{
+		CanvasID:        "canvas",
+		NodeID:          "node",
+		ExpectedVersion: "stale-or-guessed-version-token",
+	})
+	if err != nil {
+		t.Fatalf("media.overview should ignore guessed expectedVersion instead of failing with stale_media_version: %v", err)
+	}
+	if overview.Source.Version == "" {
+		t.Fatal("media.overview must return current version")
 	}
 }

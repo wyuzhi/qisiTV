@@ -1,7 +1,7 @@
 import { nanoid } from "nanoid";
 
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
-import { getGenerationCount, resetGenerationTaskMetadata, runCanvasGenerationTaskToConsumer } from "@/lib/canvas/canvas-project-generation";
+import { CANVAS_TEXT_GENERATION_TIMEOUT_MS, getGenerationCount, resetGenerationTaskMetadata, runCanvasGenerationTaskToConsumer } from "@/lib/canvas/canvas-project-generation";
 import { canvasGenerationPromptMetadata } from "@/lib/canvas/canvas-generation-submission";
 import { projectCanvasGenerationSubmission } from "@/lib/canvas/canvas-generation-live-target";
 import { planTextGenerationTargets } from "@/lib/canvas/canvas-generation-layout";
@@ -23,6 +23,7 @@ export async function executeTextGeneration({
     controller,
     editingTextNode,
     projectId,
+    isActiveProject,
     setNodes,
     setConnections,
     startGenerationRequest,
@@ -87,12 +88,15 @@ export async function executeTextGeneration({
         ];
         const nextConnections = [...(project?.connections || canvasConnections), ...childIds.map((childId) => ({ id: nanoid(), fromNodeId: nodeId, toNodeId: childId }))];
         if (project) useCanvasStore.getState().updateProject(projectId, { nodes: nextNodes, connections: nextConnections });
-        nodesRef.current = nextNodes;
-        setNodes(nextNodes);
-        setConnections(nextConnections);
+        if (!isActiveProject || isActiveProject()) {
+            nodesRef.current = nextNodes;
+            setNodes(nextNodes);
+            setConnections(nextConnections);
+        }
     }
 
     textTargetIds.forEach((targetNodeId) => startGenerationRequest(targetNodeId, nodeId, nodeId, controller));
+    const isCurrent = () => !controller.signal.aborted && (!isActiveProject || isActiveProject());
     const answers = await Promise.all(
         textTargetIds.map((targetNodeId) =>
             runCanvasGenerationTaskToConsumer(
@@ -107,10 +111,30 @@ export async function executeTextGeneration({
                     referenceImages: generationContext.referenceImages,
                     referenceVideos: generationContext.referenceVideos,
                     signal: controller.signal,
+                    useTextEvents: true,
+                    timeoutMs: CANVAS_TEXT_GENERATION_TIMEOUT_MS,
+                    onTextDelta: (text) => {
+                        if (!isCurrent()) return;
+                        setNodes((current) => {
+                            let changed = false;
+                            const mapped = current.map((node) => {
+                                if (node.id !== targetNodeId || node.metadata?.status !== NODE_STATUS_LOADING) return node;
+                                if (node.metadata.content === text) return node;
+                                changed = true;
+                                return { ...node, metadata: { ...node.metadata, content: text } };
+                            });
+                            if (changed) nodesRef.current = mapped;
+                            return changed ? mapped : current;
+                        });
+                    },
                     metadata: { sourceNodeId: nodeId, ...taskContext, resolvedCharacterVersions: generationContext.resolvedCharacterVersions, ...skillMetadata },
                 },
                 {
-                    onSubmission: (metadata) => projectCanvasGenerationSubmission(nodesRef, setNodes, [targetNodeId], metadata),
+                    isCurrent,
+                    onSubmission: (metadata) => {
+                        if (!isCurrent()) return;
+                        projectCanvasGenerationSubmission(nodesRef, setNodes, [targetNodeId], metadata);
+                    },
                     bindTask: (task) => bindGenerationTask(targetNodeId, task),
                     consumeTask: (task) => applyGenerationTaskResult(targetNodeId, task),
                 },
@@ -119,9 +143,9 @@ export async function executeTextGeneration({
                 .finally(() => finishGenerationRequest(targetNodeId, controller)),
         ),
     );
-    if (controller.signal.aborted) return;
+    if (!isCurrent()) return;
     void answers;
     if (isConfigNode) {
-        setNodes((current) => current.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_SUCCESS, errorDetails: undefined, generationErrorCode: undefined, taskOutcome: undefined, failedPromptFingerprint: undefined } } : node)));
+        setNodes((current) => isCurrent() ? current.map((node) => (node.id === nodeId ? { ...node, metadata: { ...node.metadata, status: NODE_STATUS_SUCCESS, errorDetails: undefined, generationErrorCode: undefined, taskOutcome: undefined, failedPromptFingerprint: undefined } } : node)) : current);
     }
 }

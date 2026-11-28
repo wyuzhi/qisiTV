@@ -14,7 +14,6 @@ import (
 const (
 	taskWaitDefaultTimeout = 25 * time.Second
 	taskWaitMaxTimeout     = 25 * time.Second
-	taskWaitMaxTasks       = 8
 )
 
 // taskWaitPollInterval 是任务状态的轮询间隔。等待必须发生在服务端，调用方只发一次请求；
@@ -25,15 +24,14 @@ var errTaskWaitCanvasUnreadable = errors.New("画布内容不可读")
 
 func registerTaskWaitOp(r *Registry) {
 	r.Register(Op{
-		ID:       "task.wait",
-		Summary:  "等待生成任务完成；超时返回 pending 和原 taskId，不返回错误",
-		ReadOnly: true,
-		Scope:    ScopeWorkspaceRead,
-		// 外部客户端先用；内置宿主迁移到 task.wait 前，不把等待工具暴露给内置模型。
-		ExternalOnly: true,
+		ID:              "task.wait",
+		Summary:         "等待生成任务完成；超时返回 pending 和原 taskId，不返回错误",
+		ReadOnly:        true,
+		Scope:           ScopeWorkspaceRead,
+		AssistantCanvas: true,
 		Params: json.RawMessage(`{"type":"object","properties":{` +
 			`"taskId":{"type":"string","description":"单个任务 ID"},` +
-			`"taskIds":{"type":"array","items":{"type":"string"},"maxItems":8,"description":"最多 8 个任务 ID"},` +
+			`"taskIds":{"type":"array","items":{"type":"string"},"description":"要等待的任务 ID 列表"},` +
 			`"canvasId":{"type":"string","description":"可选：和 nodeId 一起检查产物是否已绑定到该节点"},` +
 			`"nodeId":{"type":"string","description":"可选：和 canvasId 一起检查产物是否已绑定到该节点"},` +
 			`"timeoutMs":{"type":"integer","minimum":0,"maximum":25000,"description":"最多等 25000 毫秒，默认 25000"}}}`),
@@ -57,9 +55,6 @@ func opTaskWait(ctx *Context, params json.RawMessage) (any, error) {
 	ids := taskWaitIDs(args)
 	if len(ids) == 0 {
 		return nil, InvalidArg("invalid_params", "taskId 或 taskIds 必填")
-	}
-	if len(ids) > taskWaitMaxTasks {
-		return nil, InvalidArg("invalid_batch", "一次最多等待 8 个任务")
 	}
 	timeout := taskWaitDefaultTimeout
 	if args.TimeoutMs != nil {
@@ -183,6 +178,37 @@ const (
 type taskWaitState struct {
 	State  string
 	Reason string
+}
+
+// TaskWaitSignalEvaluation summarizes whether a business task has reached a
+// terminal wait state (saved/no_outputs or failed/cancelled/materialization_failed)
+// along with the normalized signal payload for agent-host ToolPark wakeup.
+type TaskWaitSignalEvaluation struct {
+	Settled bool
+	Payload map[string]any
+}
+
+// EvaluateTaskWaitSignal reuses taskWaitStateOf as the single source of truth so
+// signal wakeups and synchronous task.wait never drift on saving/downloading rules.
+func EvaluateTaskWaitSignal(task model.Task) TaskWaitSignalEvaluation {
+	state := taskWaitStateOf(task)
+	if state.State != taskWaitCompleted && state.State != taskWaitFailed {
+		return TaskWaitSignalEvaluation{}
+	}
+	payload := map[string]any{
+		"taskId":      task.ID,
+		"status":      string(task.Status),
+		"state":       state.State,
+		"reason":      state.Reason,
+		"resultState": task.ResultState,
+	}
+	if strings.TrimSpace(task.Error) != "" {
+		payload["error"] = task.Error
+	}
+	return TaskWaitSignalEvaluation{
+		Settled: true,
+		Payload: payload,
+	}
 }
 
 func taskWaitStateOf(task model.Task) taskWaitState {
@@ -313,14 +339,26 @@ func awaitTaskIDs(ctx context.Context, domain Domain, userID string, ids []strin
 	}
 	deadline := time.Now().Add(timeout)
 	firstPass := true
+	var lastComplete *taskWaitObservation
 	for {
 		observation := readTaskWaitObservation(ctx, domain, userID, ids, deadline, firstPass)
 		firstPass = false
-		if observation.cancelled {
-			observation.pending = true
+		if len(observation.missing) > 0 {
 			return observation
 		}
-		if len(observation.missing) > 0 {
+		if !observation.cancelled && !observation.deadlineReached && len(observation.views) == len(ids) {
+			copied := observation
+			copied.views = append([]taskWaitTaskView(nil), observation.views...)
+			copied.failedTaskIDs = append([]string(nil), observation.failedTaskIDs...)
+			lastComplete = &copied
+		}
+		if observation.cancelled {
+			if len(observation.views) < len(ids) && lastComplete != nil {
+				observation.views = append([]taskWaitTaskView(nil), lastComplete.views...)
+				observation.failedTaskIDs = append([]string(nil), lastComplete.failedTaskIDs...)
+				observation.observationFailed = lastComplete.observationFailed
+			}
+			observation.pending = true
 			return observation
 		}
 		if observation.settled(len(ids)) {
@@ -329,6 +367,11 @@ func awaitTaskIDs(ctx context.Context, domain Domain, userID string, ids []strin
 			return observation
 		}
 		if observation.deadlineReached || !time.Now().Before(deadline) {
+			if len(observation.views) < len(ids) && lastComplete != nil {
+				observation.views = append([]taskWaitTaskView(nil), lastComplete.views...)
+				observation.failedTaskIDs = append([]string(nil), lastComplete.failedTaskIDs...)
+				observation.observationFailed = lastComplete.observationFailed
+			}
 			observation.pending = true
 			observation.timedOut = true
 			return observation

@@ -25,14 +25,36 @@ const (
 	ResourceURLTTL                   = 4 * time.Hour
 )
 
+// StreamReadIdleTimeout bounds how long a streaming HTTP response body may
+// remain silent between chunks after response headers arrive.
+var StreamReadIdleTimeout = 90 * time.Second
+
 var ErrVideoJSONRequestTooLarge = errors.New("video request body exceeds the 64 MiB request limit; use public media URLs instead of inline base64")
+
+var errUpstreamReadIdle = errors.New("upstream_stream_idle_timeout")
+
+type UpstreamStreamIdleTimeoutError struct {
+	IdleTimeout time.Duration
+}
+
+func (e UpstreamStreamIdleTimeoutError) Error() string {
+	return fmt.Sprintf("upstream_stream_idle_timeout: 上游流式响应超过 %s 未返回数据", e.IdleTimeout.Round(time.Millisecond))
+}
+
+func (e UpstreamStreamIdleTimeoutError) Unwrap() error {
+	return errUpstreamReadIdle
+}
 
 type submissionKeyContext struct{}
 type binaryNoRedirectContext struct{}
 type providerDownloadContext struct{}
+type streamReadIdleTimeoutContext struct{}
 
-func doBinaryWithoutRedirect(req *http.Request) ([]byte, string, error) {
-	return DoBinary(req.WithContext(context.WithValue(req.Context(), binaryNoRedirectContext{}, true)))
+func streamReadIdleTimeout(ctx context.Context) time.Duration {
+	if timeout, ok := ctx.Value(streamReadIdleTimeoutContext{}).(time.Duration); ok && timeout > 0 {
+		return timeout
+	}
+	return StreamReadIdleTimeout
 }
 
 func WithSubmissionKey(ctx context.Context, key string) context.Context {
@@ -98,26 +120,6 @@ func PostForm(ctx context.Context, config Config, path string, contentType strin
 	return DoJSON(req, target)
 }
 
-func PostBinary(ctx context.Context, config Config, path string, body interface{}) ([]byte, string, error) {
-	req, err := newJSONRequest(ctx, http.MethodPost, APIURL(config.BaseURL, path), config, body)
-	if err != nil {
-		return nil, "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+config.APIKey)
-	outbound.ApplyOutboundHeaders(req, config.Headers)
-	return DoBinary(req)
-}
-
-func GetBinary(ctx context.Context, config Config, path string) ([]byte, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, APIURL(config.BaseURL, path), nil)
-	if err != nil {
-		return nil, "", err
-	}
-	req.Header.Set("Authorization", "Bearer "+config.APIKey)
-	outbound.ApplyOutboundHeaders(req, config.Headers)
-	return DoBinary(req)
-}
-
 func GetExternalBinary(ctx context.Context, rawURL string) ([]byte, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
@@ -126,24 +128,50 @@ func GetExternalBinary(ctx context.Context, rawURL string) ([]byte, string, erro
 	return DoBinary(req)
 }
 
-func GetProviderExternalBinary(ctx context.Context, config Config, rawURL string) ([]byte, string, error) {
+func newProviderExternalRequest(ctx context.Context, config Config, rawURL string) (*http.Request, error) {
 	ctx = context.WithValue(ctx, providerDownloadContext{}, true)
 	downloadURL := ProviderDownloadURL(config.BaseURL, rawURL)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	if SameProviderOrigin(config.BaseURL, downloadURL) {
 		if auth, ok := ctx.Value(videoProtocolAuthContext{}).(protocol.ManifestAuth); ok {
 			if err := ApplyProtocolAuth(req, config, auth); err != nil {
-				return nil, "", err
+				return nil, err
 			}
 		} else {
 			ApplyAuth(req, config)
 		}
 		outbound.ApplyOutboundHeaders(req, config.Headers)
 	}
+	return req, nil
+}
+
+func GetProviderExternalBinary(ctx context.Context, config Config, rawURL string) ([]byte, string, error) {
+	req, err := newProviderExternalRequest(ctx, config, rawURL)
+	if err != nil {
+		return nil, "", err
+	}
 	return DoBinary(req)
+}
+
+// GetExternalVideoFile streams a remote video URL directly to a local file via
+// outbound's resumable download cache when bound to ctx.
+func GetExternalVideoFile(ctx context.Context, rawURL string) (string, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return "", "", err
+	}
+	return executeVideoRequestToFile(req)
+}
+
+func getProviderExternalVideoFile(ctx context.Context, config Config, rawURL string) (string, string, error) {
+	req, err := newProviderExternalRequest(ctx, config, rawURL)
+	if err != nil {
+		return "", "", err
+	}
+	return executeVideoRequestToFile(req)
 }
 
 func PostStreamingBinary(ctx context.Context, config Config, path string, body interface{}, onChunk func(string, []byte)) ([]byte, string, error) {
@@ -173,16 +201,6 @@ func GetGeminiJSON(ctx context.Context, config Config, path string, target inter
 	req.Header.Set("x-goog-api-key", config.APIKey)
 	outbound.ApplyOutboundHeaders(req, config.Headers)
 	return DoJSON(req, target)
-}
-
-func GetGeminiBinary(ctx context.Context, config Config, rawURL string) ([]byte, string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, "", err
-	}
-	req.Header.Set("x-goog-api-key", config.APIKey)
-	outbound.ApplyOutboundHeaders(req, config.Headers)
-	return DoBinary(req)
 }
 
 func newJSONRequest(ctx context.Context, method, rawURL string, config Config, body interface{}) (*http.Request, error) {
@@ -274,9 +292,6 @@ func DoBinary(req *http.Request) ([]byte, string, error) {
 }
 
 func DoBinaryWithConsumer(req *http.Request, onChunk func(string, []byte)) ([]byte, string, error) {
-	if partial, _ := req.Context().Value(videoDownloadPartialContext{}).(string); partial != "" && req.Method == http.MethodGet && onChunk == nil {
-		return getResumableVideoBinary(req, partial)
-	}
 	return doBinaryWithAdmission(req, onChunk, nil)
 }
 
@@ -340,19 +355,12 @@ func doBinaryWithAdmission(req *http.Request, onChunk func(string, []byte), admi
 		}
 		defer release()
 	}
-	videoIdleTimeout, _ := req.Context().Value(videoDeliveryRequestContext{}).(time.Duration)
-	credentials, _ := req.Context().Value(videoCredentialContext{}).(videoProviderCredentials)
-	if videoIdleTimeout > 0 && !SameProviderOrigin(credentials.Origin, req.URL.String()) {
-		stripVideoCredentialQuery(req.URL, credentials.Values)
-	}
 	if _, err := outbound.ValidateOutboundURLContext(req.Context(), req.URL.String()); err != nil {
 		return nil, "", err
 	}
 	outbound.ApplyDefaultOutboundHeaders(req)
 	client := outbound.OutboundHTTPClient(requestTimeout)
-	if videoIdleTimeout > 0 {
-		client = videoDownloadHTTPClient(req, requestTimeout)
-	} else if download, _ := req.Context().Value(providerDownloadContext{}).(bool); download {
+	if download, _ := req.Context().Value(providerDownloadContext{}).(bool); download {
 		checkRedirect := client.CheckRedirect
 		leftOrigin := false
 		client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
@@ -382,27 +390,16 @@ func doBinaryWithAdmission(req *http.Request, onChunk func(string, []byte), admi
 			return nil, "", err
 		}
 	}
-	var videoIdleTimer *time.Timer
-	if videoIdleTimeout > 0 {
-		// Start after slot admission: local queueing is not a stalled transfer.
-		parentCtx := req.Context()
-		downloadCtx, cancel := context.WithCancelCause(parentCtx)
-		videoIdleTimer = time.AfterFunc(videoIdleTimeout, func() { cancel(context.DeadlineExceeded) })
-		req = req.WithContext(downloadCtx)
-		defer func() {
-			videoIdleTimer.Stop()
-			if resultErr != nil && errors.Is(context.Cause(downloadCtx), context.DeadlineExceeded) && parentCtx.Err() == nil {
-				resultErr = context.DeadlineExceeded
-			}
-			cancel(nil)
-		}()
-	}
+	parentCtx := req.Context()
+	readCtx, cancelRead := context.WithCancelCause(parentCtx)
+	defer cancelRead(nil)
+	req = req.WithContext(readCtx)
 	observation.TransportRoute = outbound.RequestNetworkRoute(req, client.Transport)
 	resp, err := client.Do(req)
 	observation.Dispatched, observation.TransportPhase = trace.result(err)
 	if err != nil {
 		if usesGenerationCircuit {
-			_ = runtime.Limits.RecordChannelResult(req.Context(), channelID, !errors.Is(err, context.Canceled))
+			_ = runtime.Limits.RecordChannelResult(parentCtx, channelID, !errors.Is(err, context.Canceled))
 		}
 		if !observation.Dispatched && resp == nil && (req.Method == http.MethodPost || req.Method == http.MethodPut || req.Method == http.MethodPatch) {
 			return nil, "", RequestNotSentError{Cause: err}
@@ -410,6 +407,17 @@ func doBinaryWithAdmission(req *http.Request, onChunk func(string, []byte), admi
 		return nil, "", err
 	}
 	defer resp.Body.Close()
+	var idleTimer *time.Timer
+	var idleTimeout time.Duration
+	if onChunk != nil {
+		idleTimeout = streamReadIdleTimeout(parentCtx)
+		if idleTimeout > 0 {
+			idleTimer = time.AfterFunc(idleTimeout, func() {
+				cancelRead(errUpstreamReadIdle)
+			})
+			defer idleTimer.Stop()
+		}
+	}
 	observation.Headers = resp.Header.Clone()
 	observation.HTTPStatus = resp.StatusCode
 	observation.StatusCode = resp.StatusCode
@@ -433,8 +441,8 @@ func doBinaryWithAdmission(req *http.Request, onChunk func(string, []byte), admi
 		readCount, readErr := reader.Read(chunk)
 		observation.ReceivedBytes += int64(readCount)
 		if readCount > 0 {
-			if videoIdleTimer != nil && resp.StatusCode >= 200 && resp.StatusCode < 300 {
-				videoIdleTimer.Reset(videoIdleTimeout)
+			if idleTimer != nil {
+				idleTimer.Reset(idleTimeout)
 			}
 			if int64(buffered.Len()+readCount) > responseLimit {
 				observation.Outcome = "response_limit"
@@ -449,6 +457,12 @@ func doBinaryWithAdmission(req *http.Request, onChunk func(string, []byte), admi
 			break
 		}
 		if readErr != nil {
+			if errors.Is(context.Cause(readCtx), errUpstreamReadIdle) {
+				if usesGenerationCircuit {
+					_ = runtime.Limits.RecordChannelResult(parentCtx, channelID, true)
+				}
+				return nil, "", UpstreamStreamIdleTimeoutError{IdleTimeout: idleTimeout}
+			}
 			return nil, "", readErr
 		}
 	}
@@ -459,7 +473,7 @@ func doBinaryWithAdmission(req *http.Request, onChunk func(string, []byte), admi
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		if usesGenerationCircuit {
-			_ = runtime.Limits.RecordChannelResult(req.Context(), channelID, resp.StatusCode >= 500)
+			_ = runtime.Limits.RecordChannelResult(parentCtx, channelID, resp.StatusCode >= 500)
 		}
 		httpErr := HTTPError{
 			RequestID:           observation.RequestID,
@@ -473,14 +487,11 @@ func doBinaryWithAdmission(req *http.Request, onChunk func(string, []byte), admi
 		if gatewayReferenceNotSubmitted(req, resp, data) {
 			return nil, "", RequestPreparationError{Cause: httpErr}
 		}
-		if videoIdleTimeout > 0 && !SameProviderOrigin(req.URL.String(), resp.Request.URL.String()) && (resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden) {
-			return nil, "", videoBackupLinkExpiredError{cause: httpErr}
-		}
 		return nil, "", httpErr
 	}
 	observation.StatusCode = resp.StatusCode
 	if usesGenerationCircuit {
-		_ = runtime.Limits.RecordChannelResult(req.Context(), channelID, false)
+		_ = runtime.Limits.RecordChannelResult(parentCtx, channelID, false)
 	}
 	return data, mimeType, nil
 }

@@ -334,7 +334,7 @@ func PostStreamingTextResult(ctx context.Context, config Config, path string, bo
 		return ProviderTextResult{}, err
 	}
 	result := ProviderTextResult{Text: stringField(parsed, "text"), Reasoning: stringField(parsed, "reasoning")}
-	if result.Text == "" {
+	if strings.TrimSpace(result.Text) == "" {
 		return ProviderTextResult{}, errors.New("流式文本接口没有返回内容")
 	}
 	return result, nil
@@ -412,7 +412,7 @@ func ParseTextEventStream(data []byte, protocol string) (string, error) {
 	if err := flush(); err != nil {
 		return "", err
 	}
-	if text.Len() == 0 {
+	if strings.TrimSpace(text.String()) == "" {
 		return "", errors.New("流式文本接口没有返回内容")
 	}
 	return text.String(), nil
@@ -432,93 +432,4 @@ func StreamContentText(value interface{}) string {
 		result.WriteString(stringField(record, "text"))
 	}
 	return result.String()
-}
-
-type StreamingTextDeltaParser struct {
-	protocol string
-	buffer   string
-	emit     func(string)
-}
-
-func NewStreamingTextDeltaParser(protocol string, emit func(string)) *StreamingTextDeltaParser {
-	return &StreamingTextDeltaParser{protocol: protocol, emit: emit}
-}
-
-func (p *StreamingTextDeltaParser) Consume(mimeType string, chunk []byte) {
-	if p == nil || p.emit == nil || !strings.Contains(strings.ToLower(mimeType), "event-stream") || len(chunk) == 0 {
-		return
-	}
-	p.buffer += string(chunk)
-	p.consumeFrames(false)
-}
-
-func (p *StreamingTextDeltaParser) Flush() {
-	if p == nil || p.emit == nil {
-		return
-	}
-	p.consumeFrames(true)
-}
-
-func (p *StreamingTextDeltaParser) consumeFrames(flush bool) {
-	for {
-		match := sseFrameBoundaryPattern.FindStringIndex(p.buffer)
-		if match == nil {
-			break
-		}
-		p.consumeFrame(p.buffer[:match[0]])
-		p.buffer = p.buffer[match[1]:]
-	}
-	if flush && strings.TrimSpace(p.buffer) != "" {
-		p.consumeFrame(p.buffer)
-		p.buffer = ""
-	}
-}
-
-func (p *StreamingTextDeltaParser) consumeFrame(frame string) {
-	var eventName string
-	var dataLines []string
-	for _, line := range strings.Split(strings.ReplaceAll(frame, "\r\n", "\n"), "\n") {
-		switch {
-		case strings.HasPrefix(line, "event:"):
-			eventName = strings.TrimSpace(strings.TrimPrefix(line, "event:"))
-		case strings.HasPrefix(line, "data:"):
-			dataLines = append(dataLines, strings.TrimSpace(strings.TrimPrefix(line, "data:")))
-		}
-	}
-	raw := strings.TrimSpace(strings.Join(dataLines, "\n"))
-	if raw == "" || raw == "[DONE]" {
-		return
-	}
-	var payload map[string]interface{}
-	if json.Unmarshal([]byte(raw), &payload) != nil {
-		return
-	}
-	if delta := StreamingTextDelta(p.protocol, eventName, payload); delta != "" {
-		p.emit(delta)
-	}
-}
-
-func StreamingTextDelta(protocol string, eventName string, payload map[string]interface{}) string {
-	if protocol == "responses" {
-		eventType := firstNonEmpty(strings.TrimSpace(eventName), stringField(payload, "type"))
-		if eventType == "response.output_text.delta" || eventType == "output_text.delta" || eventType == "" || eventType == "message" {
-			return stringField(payload, "delta")
-		}
-		return ""
-	}
-	if protocol == "claude-api" {
-		delta, _ := payload["delta"].(map[string]interface{})
-		if stringField(delta, "type") == "text_delta" {
-			return stringField(delta, "text")
-		}
-		return ""
-	}
-	choices, _ := payload["choices"].([]interface{})
-	var text strings.Builder
-	for _, choice := range choices {
-		record, _ := choice.(map[string]interface{})
-		delta, _ := record["delta"].(map[string]interface{})
-		text.WriteString(StreamContentText(delta["content"]))
-	}
-	return text.String()
 }

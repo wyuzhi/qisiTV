@@ -1,13 +1,17 @@
 import { sameCanvasContent } from "@/lib/canvas/canvas-content";
 import { flushCanvasStorePersistence, useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
-import { getProjectFolderState, persistProjectToFolder, pickProjectRoot } from "@/services/browser-project-folder";
+import { getProjectFolderState, pickProjectRoot } from "@/services/browser-project-folder";
 import { assertBrowserManifestWritable } from "@/services/browser-engine-migration";
+import { getActiveUserScope } from "@/lib/user-scope";
+import { persistBrowserCanvas } from "@/services/browser-canvas-repository";
+import { useSyncProgressStore } from "@/stores/use-sync-progress-store";
 import { isBrowserWorkspace } from "@/services/browser-workspace";
 
 /** Compatibility for the old browser-only workspace. Never writes engine data
  * or changes authority when a local engine is disconnected. */
 export async function mergeBrowserFolderProjects(projects: CanvasProject[], migrateCached = true) {
     if (!isBrowserWorkspace()) throw new Error("项目已使用本机引擎，请在引擎中管理项目文件夹。");
+    const scope = getActiveUserScope();
     projects.forEach(assertBrowserManifestWritable);
     const cached = [...useCanvasStore.getState().projects];
     cached.forEach(assertBrowserManifestWritable);
@@ -25,13 +29,18 @@ export async function mergeBrowserFolderProjects(projects: CanvasProject[], migr
     projects.forEach((project) => { if (!cached.some((item) => item.id === project.id)) next.push(project); });
     useCanvasStore.setState({ projects: next });
     await flushCanvasStorePersistence();
+    if (!isBrowserWorkspace() || getActiveUserScope() !== scope) throw new DOMException("网页工作区已改变，请重新操作", "AbortError");
+    // Report only the exact snapshot restored from the selected directory.
+    for (const project of projects) {
+        if (useCanvasStore.getState().projects.find((current) => current.id === project.id) === project) {
+            useSyncProgressStore.getState().setProjectProgress(project.id, { phase: "done", storageTarget: "project-folder", message: "已写入项目文件夹" }, scope);
+        }
+    }
     if (migrateCached) {
         const bound = getProjectFolderState().projectDirectories;
         for (const project of cached) if (!bound[project.id] && !deleted.has(project.id)) {
-            const saved = await persistProjectToFolder(project);
-            useCanvasStore.setState((state) => ({ projects: state.projects.map((current) => current.id === project.id ? { ...current, revision: saved.revision } : current) }));
+            await persistBrowserCanvas(project.id);
         }
-        await flushCanvasStorePersistence();
     }
     return projects;
 }

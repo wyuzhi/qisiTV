@@ -2,9 +2,11 @@ import { App } from "antd";
 import { useMemo } from "react";
 
 import { CanvasNodeContextMenu } from "@/components/canvas/canvas-context-menu";
-import { batchDownloadCanvasMediaNodes, collectDownloadableMediaNodes } from "@/lib/canvas/canvas-batch-download";
+import { collectCanvasStoryboardTargets } from "@/components/canvas/canvas-context-menu-storyboard";
+import { collectDownloadableMediaNodes, runCanvasBatchDownloadWithFeedback } from "@/lib/canvas/canvas-batch-download";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
-import { CanvasNodeType, type CanvasNodeData, type CanvasNodeTypeId, type CanvasWorkspaceMode, type ContextMenuState, type Position } from "@/types/canvas";
+import { applyAssetsToStoryboardRows, collectSelectedBindableAssetNodes } from "@/lib/canvas/canvas-storyboard-assets";
+import { CanvasNodeType, type CanvasNodeData, type CanvasNodeTypeId, type CanvasWorkspaceMode, type ContextMenuState, type Position, type StoryboardRow } from "@/types/canvas";
 
 type CanvasAssetCategory = NonNullable<NonNullable<CanvasNodeData["metadata"]>["assetCategory"]>;
 
@@ -55,9 +57,12 @@ type CanvasProjectContextMenuProps = {
     onCopySelection: () => void;
     onDeleteSelection: () => void;
     onBatchDownloadSelection?: () => void;
+    onBindStoryboardRows?: (scriptNodeId: string, updater: (rows: StoryboardRow[]) => StoryboardRow[]) => void;
     extractingAudio?: boolean;
+    extractingAudioNode?: boolean;
     trimmingVideo?: boolean;
     onExtractAudioFromVideo?: (node: CanvasNodeData) => void;
+    onExtractAudioNodeFromVideo?: (node: CanvasNodeData) => void;
 };
 
 export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props }: CanvasProjectContextMenuProps) {
@@ -66,22 +71,20 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
         () => (props.nodes && props.selectedNodeIds ? collectDownloadableMediaNodes(props.nodes, props.selectedNodeIds) : []),
         [props.nodes, props.selectedNodeIds],
     );
+    const bindableNodes = useMemo(() => {
+        if (!props.nodes) return [];
+        const selected = props.selectedNodeIds ? Array.from(props.selectedNodeIds) : [];
+        const targetIds = selected.length > 0 ? selected : node ? [node.id] : [];
+        return collectSelectedBindableAssetNodes(props.nodes, targetIds);
+    }, [node, props.nodes, props.selectedNodeIds]);
+    const storyboardTargets = useMemo(
+        () => (props.nodes ? collectCanvasStoryboardTargets(props.nodes) : []),
+        [props.nodes],
+    );
     if (!menu) return null;
     const downloadableSelectionCount = props.downloadableSelectionCount ?? downloadableNodes.length;
     const handleBatchDownloadSelection = props.onBatchDownloadSelection ?? (() => {
-        if (!downloadableNodes.length) {
-            message.warning("所选节点中没有可下载的媒体素材");
-            return;
-        }
-        void batchDownloadCanvasMediaNodes(downloadableNodes).then(({ downloaded, failed }) => {
-            if (failed === 0) {
-                message.success(`已批量下载 ${downloaded} 个素材`);
-            } else if (downloaded > 0) {
-                message.warning(`已下载 ${downloaded} 个素材，${failed} 个下载失败`);
-            } else {
-                message.warning("素材下载失败，请稍后重试");
-            }
-        });
+        void runCanvasBatchDownloadWithFeedback(downloadableNodes, message);
     });
     const menuPosition = () => menu.type === "canvas" ? menu.position : screenToCanvas(menu.x, menu.y);
     return (
@@ -167,12 +170,38 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
             onCopySelection={props.onCopySelection}
             onDeleteSelection={props.onDeleteSelection}
             onBatchDownloadSelection={handleBatchDownloadSelection}
+            bindableAssetCount={bindableNodes.length}
+            storyboardTargets={storyboardTargets}
+            onBindAssetsToStoryboardShots={
+                props.onBindStoryboardRows
+                    ? (scriptNodeId, rowIds) => {
+                          if (!bindableNodes.length || !rowIds.length) return;
+                          const targetScript = storyboardTargets.find((item) => item.scriptNodeId === scriptNodeId);
+                          const rowSet = new Set(rowIds);
+                          const matchedShots = (targetScript?.shots || []).filter((shot) => rowSet.has(shot.rowId));
+                          props.onBindStoryboardRows?.(scriptNodeId, (rows) => applyAssetsToStoryboardRows(rows, rowIds, bindableNodes).rows);
+                          if (matchedShots.length === 1) {
+                              message.success(`已将 ${bindableNodes.length} 个素材关联到第 ${matchedShots[0].shotNumber} 镜`);
+                          } else {
+                              message.success(`已将 ${bindableNodes.length} 个素材关联到 ${matchedShots.length || rowIds.length} 个镜头`);
+                          }
+                      }
+                    : undefined
+            }
             extractingAudio={props.extractingAudio}
+            extractingAudioNode={props.extractingAudioNode}
             trimmingVideo={props.trimmingVideo}
             onExtractAudio={
                 props.onExtractAudioFromVideo
                     ? () => {
                           if (node?.type === CanvasNodeType.Video) props.onExtractAudioFromVideo?.(node);
+                      }
+                    : undefined
+            }
+            onExtractAudioNode={
+                props.onExtractAudioNodeFromVideo
+                    ? () => {
+                          if (node?.type === CanvasNodeType.Video) props.onExtractAudioNodeFromVideo?.(node);
                       }
                     : undefined
             }

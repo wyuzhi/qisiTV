@@ -5,30 +5,36 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"qisitv/backend/internal/channelurl"
 	"strings"
 
 	"qisitv/backend/internal/brand"
 )
 
 const (
-	ProductionOrigin = "https://beeftv.app"
-	PreviewLocalHost = "enterprise.localhost"
-	ClientID         = "beeftv-enterprise-v1"
-	ClientScope      = "inference"
-	CredentialRef    = "beeftv"
-	ChannelID        = "beeftv"
-	TestOriginEnv    = "QISITV_ENTERPRISE_TEST_ORIGIN"
-	WalletPath       = "/console/topup"
+	ProductionOrigin       = channelurl.BeefTVProductionOrigin
+	LegacyProductionOrigin = channelurl.BeefTVLegacyOrigin
+	PreviewLocalHost       = "enterprise.localhost"
+	ClientID               = "beeftv-enterprise-v1"
+	ClientScope            = "inference"
+	CredentialRef          = "beeftv"
+	ChannelID              = "beeftv"
+	TestOriginEnv          = "QISITV_ENTERPRISE_TEST_ORIGIN"
+	WalletPath             = "/console/topup"
 )
 
-// CanonicalOrigin defaults to BeefTV and only accepts an explicit loopback test origin.
+// CanonicalOrigin defaults to BeefTV (beeftv.cn), accepts the legacy beeftv.app
+// production origin for existing connections, or an explicit loopback test origin.
 func CanonicalOrigin(explicit string) (string, error) {
 	candidate := strings.TrimRight(strings.TrimSpace(explicit), "/")
 	if candidate == "" {
 		candidate = strings.TrimRight(strings.TrimSpace(brand.Getenv(TestOriginEnv)), "/")
 	}
-	if candidate == "" || strings.EqualFold(candidate, ProductionOrigin) {
+	if candidate == "" {
 		return ProductionOrigin, nil
+	}
+	if official, ok := channelurl.CanonicalBeefTVOrigin(candidate); ok {
+		return official, nil
 	}
 	origin, err := parseSafeTestOrigin(candidate)
 	if err != nil {
@@ -140,4 +146,33 @@ func IsManagedTaskInput(inputJSON string) bool {
 	}
 	return json.Unmarshal([]byte(inputJSON), &input) == nil &&
 		IsManagedChannel(input.Config.ChannelID, input.Config.CredentialRef, "")
+}
+
+// IsManagedBaseURL reports whether baseURL targets BeefTV's official managed
+// host (beeftv.cn / *.beeftv.cn, legacy beeftv.app / *.beeftv.app, preview
+// localhost, or configured test origin).
+func IsManagedBaseURL(baseURL string) bool {
+	trimmed := strings.TrimSpace(baseURL)
+	if trimmed == "" {
+		return false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.Host == "" {
+		return false
+	}
+	host := strings.ToLower(strings.TrimSpace(parsed.Hostname()))
+	if host == "" {
+		return false
+	}
+	if channelurl.IsBeefTVManagedDomain(host) || host == PreviewLocalHost {
+		return true
+	}
+	if rawTestOrigin := strings.TrimSpace(brand.Getenv(TestOriginEnv)); rawTestOrigin != "" {
+		if testOrigin, err := parseSafeTestOrigin(rawTestOrigin); err == nil {
+			if testParsed, err := url.Parse(testOrigin); err == nil && strings.EqualFold(parsed.Scheme+"://"+parsed.Host, testParsed.Scheme+"://"+testParsed.Host) {
+				return true
+			}
+		}
+	}
+	return false
 }

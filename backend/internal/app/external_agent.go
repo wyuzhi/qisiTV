@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+
+	"qisitv/backend/internal/modelcatalog"
 )
 
 // ExternalAgentModels preserves the legacy read-only catalog. Native clients
@@ -14,11 +16,15 @@ func (s *Service) ExternalAgentModels() ([]map[string]any, error) {
 		return nil, NewAppError(http.StatusNotFound, "外部 Agent 接口仅用于本地工作区")
 	}
 	items := []map[string]any{}
-	for _, item := range s.localChannelModels() {
+	body, err := s.ReadLocalModelConfig()
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range modelcatalog.ParseLocalChannelModels(body) {
 		if !item.Enabled {
 			continue
 		}
-		kind := normalizeCapability(item.Capability)
+		kind := modelcatalog.NormalizeCapability(item.Capability)
 		if kind == "" {
 			for _, candidate := range []string{"image", "video", "text", "audio"} {
 				if strings.HasSuffix(item.Protocol, "-"+candidate) {

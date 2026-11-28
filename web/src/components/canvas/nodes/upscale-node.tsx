@@ -2,11 +2,11 @@ import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Button, InputNumber, Select, Segmented } from "antd";
 import { Image as ImageIcon, Video, LoaderCircle } from "lucide-react";
 import type { CanvasTheme } from "@/lib/canvas-theme";
-import { createDefaultUpscaleSettings, deriveUpscaleBatchState, upscaleParamsForNode, type CanvasUpscaleSettings } from "@/lib/canvas/canvas-upscale";
+import { isUpscaleChannel, createDefaultUpscaleSettings, deriveUpscaleBatchState, upscaleParamsForNode, type CanvasUpscaleSettings } from "@/lib/canvas/canvas-upscale";
 import { canRecoverUpscaleNode } from "@/lib/canvas/canvas-ai-upscale-task";
-import { isOfficialLikeAI } from "@/lib/likeai-service";
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
-import { channelHasGenerationCredential, isBuiltinBeefTVChannel, useEffectiveConfig } from "@/stores/use-config-store";
+import { useEffectiveConfig } from "@/stores/use-config-store";
 import { ownedResourceIdFromMediaRef } from "@/services/api/resources";
 import {
     availableUpscaleModesForMedia,
@@ -25,7 +25,7 @@ import { CanvasNodeGraphContext, useUpstreamNodes } from "../canvas-node-graph-c
 const modeLabels: Partial<Record<UpscaleMode, string>> = { precision: "保真增强", generative: "细节重建", likeai: "AI 超清" };
 const batchLabels = { waiting: "等待提交", submitting: "提交中", accepted: "已提交", rejected: "提交失败", unknown: "待确认" };
 
-export function UpscaleNodeContent({ node, theme }: { node: CanvasNodeData; theme: CanvasTheme }) {
+export function UpscaleNodePanel({ node, theme, readOnly = false }: { node: CanvasNodeData; theme: CanvasTheme; readOnly?: boolean }) {
     const actions = useCanvasNodeActions();
     const { getNode } = useContext(CanvasNodeGraphContext);
     const upstream = useUpstreamNodes(node.id);
@@ -33,7 +33,7 @@ export function UpscaleNodeContent({ node, theme }: { node: CanvasNodeData; them
     const imageCount = inputs.filter(item => item.type === CanvasNodeType.Image).length;
     const videoCount = inputs.length - imageCount;
     const config = useEffectiveConfig();
-    const channels = config.channels.filter(channel => channel.enabled !== false && (isBuiltinBeefTVChannel(channel) || channel.apiFormat === "likeai" && isOfficialLikeAI(channel.baseUrl)) && channelHasGenerationCredential(channel));
+    const channels = config.channels.filter(isUpscaleChannel);
     const savedSettings = node.metadata?.upscale || createDefaultUpscaleSettings();
     const channel = channels.find(channel => channel.id === savedSettings.channelId) || channels[0];
     const channelId = channel?.id || "";
@@ -61,15 +61,16 @@ export function UpscaleNodeContent({ node, theme }: { node: CanvasNodeData; them
     const batchState = deriveUpscaleBatchState(batch, (batch?.items || []).flatMap(item => { const output = getNode?.(item.outputNodeId); return output ? [output] : []; }));
     const batchButtonLabel = !batch?.items.length ? "开始批量超分"
         : batchState.running ? "继续 / 查询批次"
-        : batchState.succeeded === batchState.total ? "开始新批次"
+        : batchState.canStartNewBatch ? "开始新批次"
         : batch.items.some(item => item.status === "rejected" && !item.taskId) ? "重试未提交项"
         : "查询原批次";
-    const patch = (change: Partial<typeof settings>) => actions.updateMetadata?.(node.id, { upscale: { ...settings, channelId, ...change } });
+    const patch = (change: Partial<typeof settings>) => { if (!readOnly) actions.updateMetadata?.(node.id, { upscale: { ...settings, channelId, ...change } }); };
     useEffect(() => {
+        if (readOnly || isBrowserWorkspace()) return;
         const controller = new AbortController();
         void getUpscaleCapabilities(controller.signal).then(value => { if (!controller.signal.aborted) setCapabilities(value); }).catch(cause => { if (!controller.signal.aborted) setNotice(cause instanceof Error ? cause.message : "读取超分能力失败"); });
         return () => { controller.abort(); };
-    }, []);
+    }, [readOnly]);
     const resolveCapabilityModel = (mediaType: "image" | "video", mode: UpscaleMode, desired: string) =>
         resolveUpscaleCapabilityModel(capabilities, mediaType, mode, desired);
     const hasImageInput = imageCount > 0;
@@ -119,7 +120,7 @@ export function UpscaleNodeContent({ node, theme }: { node: CanvasNodeData; them
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [capabilities, imageCount, inputs.length, settings, videoCount]);
     const run = async (result?: CanvasNodeData) => {
-        if (busyRef.current) return;
+        if (readOnly || busyRef.current) return;
         busyRef.current = true; setBusy(true); setNotice("");
         try {
             if (result) await actions.recoverUpscaleResult?.(result);
@@ -154,7 +155,8 @@ export function UpscaleNodeContent({ node, theme }: { node: CanvasNodeData; them
             {selected.mode === "generative" ? <p style={{ color: theme.node.muted }}>细节重建可能改变纹理与面部细节。</p> : null}
         </div>;
     };
-    return <div className="relative flex h-full w-full min-h-0 min-w-0 flex-col gap-3 p-3 text-[var(--fs-tiny)]" style={{ color: theme.node.text }}>
+    if (isBrowserWorkspace()) return <p className="p-3 text-sm">AI 超分使用本机引擎处理素材。<a className="underline" href="#/engine">设置本机引擎</a></p>;
+    return <div inert={readOnly} className="relative flex h-full w-full min-h-0 min-w-0 flex-col gap-3 p-3 text-[var(--fs-tiny)]" style={{ color: theme.node.text }}>
         <div className="flex min-h-0 flex-1 flex-col gap-3">
             <div className="flex items-center gap-3" style={{ color: theme.node.muted }}><ImageIcon className="size-4" /><span>{imageCount} 张图片</span><Video className="ml-2 size-4" /><span>{videoCount} 个视频</span></div>
             {!inputs.length && !batch?.items.length ? <div className="flex flex-1 items-center justify-center text-center" style={{ color: theme.node.muted }}>从左侧连接图片或视频<br />可一次处理多个素材</div> : <div className="thin-scrollbar min-h-0 flex-1 space-y-2 overflow-y-auto" data-canvas-no-drag data-canvas-no-zoom onWheel={event => event.stopPropagation()}>{[
@@ -168,7 +170,7 @@ export function UpscaleNodeContent({ node, theme }: { node: CanvasNodeData; them
                     <span className="shrink-0" style={{ color: theme.node.muted }}>{row.type === CanvasNodeType.Video ? <Video className="size-4" /> : <ImageIcon className="size-4" />}</span>
                     <span className="min-w-0 flex-1 truncate" title={row.title}>{row.title}</span>
                     {label ? <span className="w-16 shrink-0 whitespace-nowrap text-right" title={row.item?.error || result?.metadata?.errorDetails} style={{ color: theme.node.muted }}>{label}</span> : null}
-                    {result && canRecoverUpscaleNode(result) ? <Button className="shrink-0" size="small" type="text" disabled={busy} onClick={() => void run(result)}>取回结果</Button> : null}
+                    {result && canRecoverUpscaleNode(result) ? <Button className="shrink-0" size="small" type="text" disabled={readOnly || busy} onClick={() => void run(result)}>取回结果</Button> : null}
                 </div>;
             })}</div>}
 
@@ -187,7 +189,7 @@ export function UpscaleNodeContent({ node, theme }: { node: CanvasNodeData; them
                 {!channels.length ? <p role="status" style={{ color: theme.node.muted }}>请配置官方 LikeAI，或连接可提供 Topaz 的算力渠道。<a href="#/settings?section=channels" className="ml-1 underline">配置服务</a></p> : null}
             </div>
             {notice ? <p role="alert" className="break-words" style={{ color: "var(--status-error)" }}>{notice}</p> : null}
-            <Button type="primary" block loading={busy} disabled={!inputs.length || !channelId || !hasAvailableMode || !actions.startUpscaleBatch} onClick={() => void run()}>{batchButtonLabel}</Button>
+            <Button type="primary" block loading={busy} disabled={readOnly || !inputs.length || !channelId || !hasAvailableMode || !actions.startUpscaleBatch} onClick={() => void run()}>{batchButtonLabel}</Button>
         </div>
     </div>;
 }

@@ -3,8 +3,8 @@ package handler
 import (
 	"fmt"
 	"github.com/gin-gonic/gin"
-	cw "qisitv/backend/internal/canvasworkflow"
 	"net/http"
+	cw "qisitv/backend/internal/canvasworkflow"
 	"strconv"
 	"time"
 )
@@ -39,7 +39,7 @@ func registerCanvasWorkflowRoutes(r *gin.RouterGroup, svc canvasWorkflowService)
 		}
 		if write {
 			policy, available := loadRuntimePolicy(c, svc)
-			if !available || !enforceRateLimit(c, "canvas-workflow:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
+			if !available || !enforcePolicyRateLimit(c, policy, "canvas-workflow:"+user.ID, policy.Request.TaskCreatePerMinute, time.Minute) {
 				return ""
 			}
 		}

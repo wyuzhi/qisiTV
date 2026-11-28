@@ -16,6 +16,39 @@ func videoDurationSupported(value *VideoCapabilityConfig) bool {
 	return value == nil || value.DurationSupported == nil || *value.DurationSupported
 }
 
+func dashscopeWanModelBase(modelName string) string {
+	base := strings.ToLower(strings.TrimSpace(modelName))
+	if idx := strings.LastIndex(base, "/"); idx >= 0 {
+		base = base[idx+1:]
+	}
+	return base
+}
+
+func dashscopeWanHasModeToken(base string, tokens ...string) bool {
+	parts := strings.FieldsFunc(base, func(r rune) bool { return r == '-' || r == '_' })
+	for _, part := range parts {
+		for _, token := range tokens {
+			if part == token {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isDashscopeWan3Model(modelName string) bool {
+	base := dashscopeWanModelBase(modelName)
+	return base == "wan3" || base == "wan3.0" || strings.HasPrefix(base, "wan3.0-") || strings.HasPrefix(base, "wan3-")
+}
+
+func isDashscopeWanMediaArrayModel(modelName string) bool {
+	if isDashscopeWan3Model(modelName) {
+		return true
+	}
+	base := dashscopeWanModelBase(modelName)
+	return base == "wan2.7" || strings.HasPrefix(base, "wan2.7-")
+}
+
 func defaultVideoCapabilityConfig(protocol string, modelName string) *VideoCapabilityConfig {
 	video := &VideoCapabilityConfig{
 		References:        VideoReferenceConfig{PromptMaxChars: DefaultVideoPromptMaxChars, MinImages: 0, MaxImages: 9, MaxImageBytes: 30 * 1024 * 1024, MaxVideos: 0, MaxVideoBytes: 0, MaxVideoDuration: 0, MaxAudios: 0, MaxAudioBytes: 0, MaxAudioDuration: 0},
@@ -117,6 +150,65 @@ func defaultVideoCapabilityConfig(protocol string, modelName string) *VideoCapab
 		video.References.MaxAudioBytes = 15 * 1024 * 1024
 		video.References.MaxAudioDuration = 15
 		video.Operations = []string{"text_to_video", "image_to_video", "reference_to_video"}
+	case "vllm-omni-videos":
+		video.References.MaxVideos = 3
+		video.References.MaxVideoBytes = 200 * 1024 * 1024
+		video.References.MaxVideoDuration = 15
+		video.References.MaxAudios = 3
+		video.References.MaxAudioBytes = 15 * 1024 * 1024
+		video.References.MaxAudioDuration = 15
+		video.Duration = VideoDurationConfig{Selection: "range", Min: 1, Max: 15, Step: 1, Default: 5}
+		video.Resolutions = []string{"480p", "720p", "768p", "1080p", "1440p"}
+		video.DefaultResolution = "768p"
+		video.Operations = []string{"text_to_video", "image_to_video", "reference_to_video"}
+	case "openai-videos-media-json":
+		video.References.MaxVideos = 3
+		video.References.MaxVideoBytes = 200 * 1024 * 1024
+		video.References.MaxVideoDuration = 15
+		video.References.MaxAudios = 3
+		video.References.MaxAudioBytes = 15 * 1024 * 1024
+		video.References.MaxAudioDuration = 15
+		video.Duration = VideoDurationConfig{Selection: "range", Min: 1, Max: 15, Step: 1, Default: 5}
+		video.Resolutions = []string{"768P"}
+		video.DefaultResolution = "768P"
+		video.Operations = []string{"text_to_video", "image_to_video", "reference_to_video"}
+	case "dashscope-wan-video":
+		base := dashscopeWanModelBase(modelName)
+		isWan3 := isDashscopeWan3Model(modelName)
+		isMediaArray := isDashscopeWanMediaArrayModel(modelName)
+		isR2V := dashscopeWanHasModeToken(base, "r2v")
+		isT2V := dashscopeWanHasModeToken(base, "t2v", "text2video")
+		isI2V := dashscopeWanHasModeToken(base, "i2v", "kf2v", "it2v")
+
+		video.Duration = VideoDurationConfig{Selection: "range", Min: 1, Max: 15, Step: 1, Default: 5}
+		video.Resolutions = []string{"480p", "720p", "1080p"}
+		video.DefaultResolution = "720p"
+		video.Watermark = VideoBooleanConfig{Supported: true, Default: false}
+		if isMediaArray {
+			video.Ratios = []string{"adaptive", "16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}
+			video.DefaultRatio = "16:9"
+			video.GenerateAudio = VideoBooleanConfig{Supported: true, Default: false}
+		}
+		if isWan3 {
+			video.Duration = VideoDurationConfig{Selection: "range", Min: 2, Max: 30, Step: 1, Default: 5}
+		}
+		switch {
+		case isT2V:
+			video.References.MaxImages = 0
+			video.GenerateAudio = VideoBooleanConfig{Supported: false, Default: false}
+			video.Operations = []string{"text_to_video"}
+		case isR2V || (isMediaArray && !isI2V):
+			video.References.MaxVideos = 3
+			video.References.MaxVideoBytes = 200 * 1024 * 1024
+			video.References.MaxVideoDuration = 15
+			video.References.MaxAudios = 3
+			video.References.MaxAudioBytes = 15 * 1024 * 1024
+			video.References.MaxAudioDuration = 15
+			video.GenerateAudio = VideoBooleanConfig{Supported: true, Default: false}
+			video.Operations = []string{"text_to_video", "image_to_video", "reference_to_video"}
+		default:
+			video.Operations = []string{"text_to_video", "image_to_video"}
+		}
 	}
 	if protocol == "video-generations-json" {
 		video.Duration.Default = 5
@@ -367,6 +459,22 @@ func validateVideoCapabilityConfig(value *VideoCapabilityConfig) error {
 			return kernel.BadAuthRequest("最少图片引用数不能超过最大图片引用数")
 		}
 	}
+	if value.Controls != nil {
+		for _, mode := range value.Controls.PromptExpansionModes {
+			switch strings.TrimSpace(mode) {
+			case "disabled", "fast", "balanced", "quality":
+			default:
+				return kernel.BadAuthRequest("提示词增强模式配置无效")
+			}
+		}
+		for _, level := range value.Controls.DamageLevels {
+			switch strings.TrimSpace(level) {
+			case "light", "medium", "heavy":
+			default:
+				return kernel.BadAuthRequest("磁带磨损等级配置无效")
+			}
+		}
+	}
 	return nil
 }
 
@@ -468,8 +576,8 @@ func validateVideoTaskParameters(profile *VideoCapabilityConfig, input TaskInput
 			return kernel.BadAuthRequest("高清成片需要关联已完成的有声样片任务 ID")
 		}
 		res := normalizeResolution(input.Config.VQuality)
-		if res != "720p" && res != "1080p" {
-			return kernel.BadAuthRequest("样片转高清成片仅支持 720p 或 1080p 分辨率")
+		if res != "1080p" {
+			return kernel.BadAuthRequest("样片转高清成片需要 1080P，请从原样片发起")
 		}
 		if len(profile.Resolutions) > 0 && videoResolutionNameRequest(profile, input.Config.VQuality) == "" {
 			return kernel.BadAuthRequest("输出分辨率不在当前模型支持范围内")
@@ -502,9 +610,9 @@ func validateVideoTaskParameters(profile *VideoCapabilityConfig, input TaskInput
 		return kernel.BadAuthRequest("当前视频模型不支持该生成模式")
 	}
 	if len(profile.OperationReferences) > 0 {
-		return validateVideoReferenceCounts(videoReferencesForOperation(profile, metadataString(input.Metadata, "videoEditOperation")), input)
+		return validateVideoReferenceCounts(videoReferencesForOperation(profile, operation), input)
 	}
-	return nil
+	return validateVideoReferenceCounts(profile.References, input)
 }
 
 func videoDurationAllowed(value VideoDurationConfig, seconds int) bool {

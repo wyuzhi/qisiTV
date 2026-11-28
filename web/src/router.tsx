@@ -58,8 +58,7 @@ function WorkspaceLayout() {
 
 function LocalAwareProjectRoute() {
     const { projectId } = useParams();
-    const localMode = isLocalWorkspaceMode();
-    if (localMode && projectId) return <Navigate to={`/canvas/${projectId}`} replace />;
+    if (projectId) return <Navigate to={`/canvas/${projectId}`} replace />;
     return deferred(<ProjectDetailPage />);
 }
 

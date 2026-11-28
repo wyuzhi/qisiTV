@@ -2,7 +2,90 @@
 // 生成任务和内置助手都从这里得出请求地址，同一个渠道在两处不能拼出不同的版本前缀。
 package channelurl
 
-import "strings"
+import (
+	"net/url"
+	"strings"
+)
+
+const (
+	BeefTVProductionHost   = "beeftv.cn"
+	BeefTVLegacyHost       = "beeftv.app"
+	BeefTVProductionOrigin = "https://" + BeefTVProductionHost
+	BeefTVLegacyOrigin     = "https://" + BeefTVLegacyHost
+	skillHubAPIPath        = "/api/beeftv/skillhub/v1"
+)
+
+// IsBeefTVHost reports whether host is an official BeefTV production host
+// (primary beeftv.cn or legacy compatibility beeftv.app).
+func IsBeefTVHost(host string) bool {
+	normalized := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return normalized == BeefTVProductionHost || normalized == BeefTVLegacyHost
+}
+
+// IsBeefTVManagedDomain reports whether host is an official BeefTV host or subdomain.
+func IsBeefTVManagedDomain(host string) bool {
+	normalized := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	return normalized == BeefTVProductionHost || strings.HasSuffix(normalized, "."+BeefTVProductionHost) ||
+		normalized == BeefTVLegacyHost || strings.HasSuffix(normalized, "."+BeefTVLegacyHost)
+}
+
+// CanonicalBeefTVOrigin validates and normalizes an exact official BeefTV HTTPS
+// origin (beeftv.cn or legacy beeftv.app), allowing an explicit default :443
+// port and rejecting userinfo, non-HTTPS schemes, custom ports, paths, queries,
+// or fragments.
+func CanonicalBeefTVOrigin(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "", false
+	}
+	parsed, err := url.Parse(trimmed)
+	if err != nil || parsed.User != nil || parsed.Opaque != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return "", false
+	}
+	if !strings.EqualFold(parsed.Scheme, "https") {
+		return "", false
+	}
+	if strings.Trim(parsed.Path, "/") != "" {
+		return "", false
+	}
+	if port := parsed.Port(); port != "" && port != "443" {
+		return "", false
+	}
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(parsed.Hostname()), "."))
+	switch host {
+	case BeefTVProductionHost:
+		return BeefTVProductionOrigin, true
+	case BeefTVLegacyHost:
+		return BeefTVLegacyOrigin, true
+	default:
+		return "", false
+	}
+}
+
+// IsOfficialSkillHubEndpoint reports whether raw targets the official BeefTV
+// SkillHub v1 API on either beeftv.cn or legacy beeftv.app.
+func IsOfficialSkillHubEndpoint(raw string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.User != nil || parsed.Opaque != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+	if !strings.EqualFold(parsed.Scheme, "https") {
+		return false
+	}
+	if port := parsed.Port(); port != "" && port != "443" {
+		return false
+	}
+	if !IsBeefTVHost(parsed.Hostname()) {
+		return false
+	}
+	return strings.TrimRight(parsed.Path, "/") == skillHubAPIPath
+}
+
+// SameOfficialSkillHubEndpoint reports whether two SkillHub endpoints both
+// belong to the official BeefTV SkillHub market (beeftv.cn / beeftv.app).
+func SameOfficialSkillHubEndpoint(a, b string) bool {
+	return IsOfficialSkillHubEndpoint(a) && IsOfficialSkillHubEndpoint(b)
+}
 
 // Fixed LikeAI service connections use distinct credentials. Saved HTTPS channels
 // retain their original destination when a new installation uses the HTTP service.

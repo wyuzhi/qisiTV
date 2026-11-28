@@ -3,7 +3,7 @@ import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { getDesktopBootSnapshot } from "@/services/workspace-startup-state";
 
 export type EnvironmentCheck = { id: string; title: string; status: "pass" | "warning" | "error" | "repaired" | "skipped" | "unknown"; detail: string; cases: string[] };
-export type EnvironmentReport = { checkedAt: string; os: string; arch: string; catalog: { repository: string; revision: string; cases: { id: string; title: string; status: string }[] }; checks: EnvironmentCheck[] };
+export type EnvironmentReport = { checkedAt: string; os: string; osVersion?: string; arch: string; catalog: { repository: string; revision: string; cases: { id: string; title: string; status: string }[] }; checks: EnvironmentCheck[] };
 
 export { browserChecks, browserCapabilities } from "./browser-environment";
 

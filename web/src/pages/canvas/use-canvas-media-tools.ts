@@ -15,8 +15,10 @@ import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
 import { canCanvasNodeAcceptGenerationTask } from "@/lib/canvas/canvas-generation-task-identity";
 import { imageMetadata } from "@/lib/canvas/canvas-generation-task-sync";
 import { fitNodeSize, VIDEO_NODE_MAX_SIZE } from "@/lib/canvas/canvas-node-size";
+import { createCachedUpscaleResourcePreparer } from "@/lib/canvas/canvas-upscale";
 import { mediaResultMetadata } from "@/lib/canvas/canvas-node-semantics";
 import { persistOwnedCanvasMediaNodes } from "@/lib/canvas/canvas-media-persist";
+import { extractVideoAudioToCanvasNode } from "@/lib/canvas/extract-video-audio";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { getMediaBlob, resolveMediaUrl } from "@/services/file-storage";
 import { ensureCanvasNodeAsset } from "@/services/project-asset-sync";
@@ -25,7 +27,7 @@ import { syncLocalCanvasSnapshot } from "@/services/local-workspace-sync";
 import { openLocalCanvasProjectFromBackend } from "@/services/local-workspace-repository";
 import { http } from "@/services/api/request";
 import { flushCanvasStorePersistence, useCanvasStore } from "@/stores/canvas/use-canvas-store";
-import { isLocalExecutorSessionStop } from "@/lib/plugins/builtin/editor/local-executor-session";
+import { isLocalExecutorSessionStop } from "@/services/local-executor-session";
 import { useCanvasOwnerLifetime } from "./canvas-owner-epoch";
 import { createCanvasMediaOperation } from "./canvas-media-operation";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
@@ -72,8 +74,11 @@ export function useCanvasMediaTools({
     const [panoramaConfigNodeId, setPanoramaConfigNodeId] = useState<string | null>(null);
     const [subtitleEraseNodeId, setSubtitleEraseNodeId] = useState<string | null>(null);
     const [subtitleEraseInitialType, setSubtitleEraseInitialType] = useState<SmartEraseType>("subtitle");
+    const [extractingAudioNodeId, setExtractingAudioNodeId] = useState<string | null>(null);
+    const extractingAudioNodeRef = useRef(false);
     const projectIdRef = useRef(projectId);
     const depthObserversRef = useRef(new Set<AbortController>());
+    const upscaleResourcePreparerRef = useRef<ReturnType<typeof createCachedUpscaleResourcePreparer> | null>(null);
     projectIdRef.current = projectId;
     const { lifetime, mountedRef } = useCanvasOwnerLifetime(projectId);
     const beginMediaOperation = useCallback(() => createCanvasMediaOperation(lifetime, projectId, () => projectIdRef.current, () => mountedRef.current), [lifetime, mountedRef, projectId]);
@@ -81,6 +86,9 @@ export function useCanvasMediaTools({
     useEffect(() => {
         setPanoramaConfigNodeId(null);
         setSubtitleEraseNodeId(null);
+        extractingAudioNodeRef.current = false;
+        setExtractingAudioNodeId(null);
+        upscaleResourcePreparerRef.current?.clear();
     }, [projectId]);
 
     useEffect(() => () => {
@@ -137,18 +145,21 @@ export function useCanvasMediaTools({
     const prepareUpscaleResource = useCallback(async (node: CanvasNodeData) => {
         const existing = ownedResourceIdFromMediaRef(node.metadata?.storageKey, node.metadata?.content);
         if (existing) return existing;
-        const key = node.metadata?.storageKey || "";
-        const video = node.type === CanvasNodeType.Video;
-        let blob = key ? await (video ? getMediaBlob(key) : getImageBlob(key)) : null;
-        if (!blob) {
-            const url = video ? await resolveMediaUrl(key, node.metadata?.content) : await resolveImageUrl(key, node.metadata?.content);
-            if (!url) throw new Error("无法读取原素材");
-            const response = await fetch(url);
-            if (!response.ok) throw new Error("读取原素材失败");
-            blob = await response.blob();
-        }
-        const resource = await uploadResourceFile(blob, video ? "video" : "image", { width: node.metadata?.naturalWidth, height: node.metadata?.naturalHeight });
-        return resource.id;
+        upscaleResourcePreparerRef.current ??= createCachedUpscaleResourcePreparer(async (target) => {
+            const key = target.metadata?.storageKey || "";
+            const video = target.type === CanvasNodeType.Video;
+            let blob = key ? await (video ? getMediaBlob(key) : getImageBlob(key)) : null;
+            if (!blob) {
+                const url = video ? await resolveMediaUrl(key, target.metadata?.content) : await resolveImageUrl(key, target.metadata?.content);
+                if (!url) throw new Error("无法读取原素材");
+                const response = await fetch(url);
+                if (!response.ok) throw new Error("读取原素材失败");
+                blob = await response.blob();
+            }
+            const resource = await uploadResourceFile(blob, video ? "video" : "image", { width: target.metadata?.naturalWidth, height: target.metadata?.naturalHeight });
+            return resource.id;
+        });
+        return upscaleResourcePreparerRef.current.prepare(node);
     }, []);
 
     const observeAIUpscale = useCallback((task: GenerationTask, targetNodeId: string) => {
@@ -537,6 +548,53 @@ export function useCanvasMediaTools({
         }
     }, [beginMediaOperation, connectionsRef, message, persistMediaNodes, setConnections, setNodes]);
 
+    const extractPureAudioNodeFromVideo = useCallback(async (node: CanvasNodeData) => {
+        const operation = beginMediaOperation();
+        if (!operation.isCurrent() || extractingAudioNodeRef.current) return;
+        if (!node.metadata?.content && !node.metadata?.storageKey) {
+            message.warning("视频节点为空，无法提取音频");
+            return;
+        }
+        extractingAudioNodeRef.current = true;
+        setExtractingAudioNodeId(node.id);
+        pageUi.getState().setHoveredNodeId(null);
+        pageUi.getState().setToolbarNodeId(null);
+        const progress = startUploadStatus("提取音频为节点", "解码视频音轨并保存 WAV", 3);
+        try {
+            const { audioNode, connection, durationMs } = await operation.wait(
+                extractVideoAudioToCanvasNode(node, nodesRef.current, { signal: operation.signal }),
+            );
+            operation.run(() => progress.update("写入画布音频节点", 2));
+            const updatedCurrent = durationMs > 0 && !node.metadata?.durationMs
+                ? nodesRef.current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, durationMs } } : item))
+                : nodesRef.current;
+            const nextNodes = [...updatedCurrent, audioNode];
+            const nextConnections = [...connectionsRef.current, connection];
+            const selection = new Set([audioNode.id]);
+            nodesRef.current = nextNodes;
+            connectionsRef.current = nextConnections;
+            selectedNodeIdsRef.current = selection;
+            setNodes(nextNodes);
+            setConnections(nextConnections);
+            pageUi.getState().setSelectedNodeIds(selection);
+            pageUi.getState().setSelectedConnectionId(null);
+            await operation.wait(persistMediaNodes([audioNode], [connection], { signal: operation.signal }));
+            operation.run(() => progress.done("已提取独立音频节点"));
+            message.success("已提取纯音频节点，引用声音时不会带入原视频画面");
+        } catch (error) {
+            if (!operation.isCurrent()) return;
+            const details = error instanceof Error ? error.message : "音频提取失败";
+            operation.run(() => progress.fail(details));
+            message.error(details);
+        } finally {
+            operation.dispose();
+            if (operation.isCurrent()) {
+                extractingAudioNodeRef.current = false;
+                setExtractingAudioNodeId(null);
+            }
+        }
+    }, [beginMediaOperation, connectionsRef, message, nodesRef, pageUi, persistMediaNodes, selectedNodeIdsRef, setConnections, setNodes, startUploadStatus]);
+
     const { clearDeletedVideoNodes, ...videoTools } = useCanvasVideoTools({
         pageUi,
         projectId,
@@ -596,6 +654,8 @@ export function useCanvasMediaTools({
         addPanoramaCaptureNode,
         panoramaConfigNodeId,
         setPanoramaConfigNodeId,
+        extractingAudioNodeId,
+        extractPureAudioNodeFromVideo,
         ...imageTools,
         ...videoTools,
     };

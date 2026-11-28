@@ -1,18 +1,10 @@
-import type { Dispatch, SetStateAction } from "react";
-import { assetResourceId, bindCanvasNodeResourceAsset, canvasNodeResourceId, extractOwnedResourceId } from "@/lib/canvas/canvas-resource-id";
+import { bindCanvasNodeResourceAsset, canvasNodeResourceId } from "@/lib/canvas/canvas-resource-id";
 import { persistCanvasDocument } from "@/services/local-workspace-repository";
-import type { ensureCanvasNodeAsset } from "@/services/project-asset-sync";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
-import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
-import type { TimelineDirectMedia } from "@/types/timeline";
+import type { CanvasNodeData } from "@/types/canvas";
 import { CanvasGenerationTargetSaveError } from "./canvas-generation-errors";
 import { isBrowserWorkspace } from "./browser-workspace";
-
-export function isCanvasMediaAssetGuardError(error: unknown) {
-    const message = error instanceof Error ? error.message : error && typeof error === "object" && "message" in error && typeof (error as { message?: unknown }).message === "string" ? (error as { message: string }).message : "";
-    return message.includes("画布媒体尚未进入素材库") || message.includes("画布媒体与素材库记录不一致");
-}
 
 function propagateBatchRootAssetIds(nodes: CanvasNodeData[]) {
     const byId = new Map(nodes.map((node) => [node.id, node]));
@@ -51,249 +43,16 @@ export function syncInMemoryCanvasProjectMediaAssets(project: CanvasProject): bo
     return changed;
 }
 
-function timelineDirectMediaToNode(media: TimelineDirectMedia): CanvasNodeData {
-    const type = media.kind === "audio" ? CanvasNodeType.Audio : media.kind === "video" ? CanvasNodeType.Video : CanvasNodeType.Image;
-    return {
-        id: media.id,
-        type,
-        title: media.title,
-        position: { x: 0, y: 0 },
-        width: media.width || 320,
-        height: media.height || (type === CanvasNodeType.Audio ? 120 : 240),
-        metadata: {
-            assetId: media.assetId,
-            content: media.url || media.dataUrl || media.content || "",
-            storageKey: media.storageKey,
-            naturalWidth: media.width,
-            naturalHeight: media.height,
-            durationMs: media.durationMs,
-            bytes: media.bytes,
-            mimeType: media.mimeType,
-        },
-    };
-}
-
-export type HealCanvasProjectMediaAssetsResult = {
-    healed: boolean;
-    current: boolean;
-    nodes: CanvasNodeData[];
-    timeline?: CanvasProject["timeline"];
-};
-
-export async function healCanvasProjectMediaAssets(
-    project: CanvasProject,
-    options: {
-        ensureNodeAsset?: typeof ensureCanvasNodeAsset;
-        signal?: AbortSignal;
-        isCurrent?: () => boolean;
-        nodesRef?: { current: CanvasNodeData[] };
-        setNodes?: Dispatch<SetStateAction<CanvasNodeData[]>>;
-    },
-): Promise<HealCanvasProjectMediaAssetsResult> {
-    const assertScopeActive = () => {
-        if (options.signal?.aborted) throw new DOMException("The operation was aborted", "AbortError");
-    };
-    const isScopeCurrent = () => (options.isCurrent ? options.isCurrent() : true);
-
-    assertScopeActive();
-    if (!isScopeCurrent()) {
-        return { healed: false, current: false, nodes: project.nodes, timeline: project.timeline };
-    }
-    const latest = useCanvasStore.getState().openProject(project.id);
-    if (!latest) {
-        return { healed: false, current: false, nodes: project.nodes, timeline: project.timeline };
-    }
-    project = latest;
-    const originalNodes = new Map(project.nodes.map((node) => [node.id, node]));
-    const originalPageNodes = options.nodesRef ? new Map(options.nodesRef.current.map((node) => [node.id, node])) : originalNodes;
-    const originalClips = new Map(project.timeline?.clips.map((clip) => [clip.id, clip]) ?? []);
-
-    const ensure = options.ensureNodeAsset ?? (await import("@/services/project-asset-sync")).ensureCanvasNodeAsset;
-    const assets = useAssetStore.getState().assets;
-
-    const clearedNodeIds = new Set<string>();
-    const normalizedNodes = project.nodes.map((node) => {
-        const resId = canvasNodeResourceId(node);
-        if (!resId || !node.metadata?.assetId) return node;
-        const declared = assets.find((item) => item.id === node.metadata?.assetId);
-        const declaredResId = declared ? assetResourceId(declared) : "";
-        if (declared && declaredResId && declaredResId !== resId) {
-            clearedNodeIds.add(node.id);
-            return { ...node, metadata: { ...node.metadata, assetId: undefined } };
-        }
-        return node;
-    });
-
-    const normalizedById = new Map(normalizedNodes.map((node) => [node.id, node]));
-    const ensuredAssetIdByKey = new Map<string, string>();
-    const ensuredAssetIdByNodeId = new Map<string, string>();
-    const fallbackAssetIdByResource = new Map<string, string>();
-
-    for (const node of normalizedNodes) {
-        if (node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Audio) continue;
-        const resId = canvasNodeResourceId(node);
-        if (!resId) continue;
-        if (node.metadata?.isBatchRoot && node.metadata.primaryImageId && !node.metadata.assetId) {
-            const primary = normalizedById.get(node.metadata.primaryImageId);
-            if (primary && canvasNodeResourceId(primary) === resId) continue;
-        }
-        assertScopeActive();
-        const declaredAssetId = node.metadata?.assetId || "";
-        const ensureKey = `${resId}::${declaredAssetId}`;
-        let assetId = ensuredAssetIdByKey.get(ensureKey);
-        if (!assetId) {
-            if (!isScopeCurrent()) {
-                return { healed: false, current: false, nodes: project.nodes, timeline: project.timeline };
-            }
-            const result = await ensure({
-                canvasId: project.id,
-                domainProjectId: project.projectId,
-                node,
-                source: "canvas-manual",
-                signal: options.signal,
-            });
-            assertScopeActive();
-            if (result.assetId) {
-                assetId = result.assetId;
-                ensuredAssetIdByKey.set(ensureKey, assetId);
-                if (!fallbackAssetIdByResource.has(resId)) {
-                    fallbackAssetIdByResource.set(resId, assetId);
-                }
-            }
-        }
-        if (assetId) {
-            ensuredAssetIdByNodeId.set(node.id, assetId);
-        }
-        if (!isScopeCurrent()) {
-            return { healed: false, current: false, nodes: project.nodes, timeline: project.timeline };
-        }
-    }
-
-    let nodesChanged = clearedNodeIds.size > 0;
-    const stampedNodes = normalizedNodes.map((node) => {
-        const assetId = ensuredAssetIdByNodeId.get(node.id);
-        if (!assetId || node.metadata?.assetId === assetId) return node;
-        nodesChanged = true;
-        return { ...node, metadata: { ...node.metadata, assetId } };
-    });
-    const batchPass = propagateBatchRootAssetIds(stampedNodes);
-    if (batchPass.changed) nodesChanged = true;
-    const healedNodes = batchPass.nodes;
-
-    let timelineChanged = false;
-    let healedTimeline = project.timeline;
-    if (project.timeline?.clips?.length) {
-        const nextClips = [...project.timeline.clips];
-        for (let index = 0; index < nextClips.length; index += 1) {
-            const clip = nextClips[index];
-            const media = clip.directMedia;
-            if (!media || media.kind === "text") continue;
-            const resId = extractOwnedResourceId(media.storageKey, media.url || media.dataUrl || media.content);
-            if (!resId) continue;
-            const declaredClipAsset = media.assetId ? assets.find((item) => item.id === media.assetId) : undefined;
-            const declaredClipResId = declaredClipAsset ? assetResourceId(declaredClipAsset) : "";
-            const declaredClipMismatch = Boolean(declaredClipResId && declaredClipResId !== resId);
-            const effectiveClipAssetId = declaredClipMismatch ? undefined : media.assetId;
-            const ensureKey = `${resId}::${effectiveClipAssetId || ""}`;
-            let assetId = ensuredAssetIdByKey.get(ensureKey) || (!effectiveClipAssetId ? fallbackAssetIdByResource.get(resId) : undefined);
-            if (!assetId) {
-                if (!isScopeCurrent()) {
-                    return { healed: false, current: false, nodes: project.nodes, timeline: project.timeline };
-                }
-                assertScopeActive();
-                const result = await ensure({
-                    canvasId: project.id,
-                    domainProjectId: project.projectId,
-                    node: timelineDirectMediaToNode({ ...media, assetId: effectiveClipAssetId }),
-                    source: "canvas-manual",
-                    signal: options.signal,
-                });
-                assertScopeActive();
-                if (result.assetId) {
-                    assetId = result.assetId;
-                    ensuredAssetIdByKey.set(ensureKey, assetId);
-                    if (!fallbackAssetIdByResource.has(resId)) {
-                        fallbackAssetIdByResource.set(resId, assetId);
-                    }
-                }
-                if (!isScopeCurrent()) {
-                    return { healed: false, current: false, nodes: project.nodes, timeline: project.timeline };
-                }
-            }
-            const nextAssetId = assetId || effectiveClipAssetId;
-            if (media.assetId !== nextAssetId) {
-                timelineChanged = true;
-                nextClips[index] = { ...clip, directMedia: { ...media, assetId: nextAssetId } };
-            }
-        }
-        if (timelineChanged) {
-            healedTimeline = { ...project.timeline, clips: nextClips };
-        }
-    }
-
-    if (!isScopeCurrent()) {
-        return { healed: false, current: false, nodes: project.nodes, timeline: project.timeline };
-    }
-
-    assertScopeActive();
-    const current = useCanvasStore.getState().openProject(project.id);
-    if (!current) return { healed: false, current: false, nodes: [], timeline: undefined };
-
-    // Only apply the binding that was ensured. Media, graph and timeline edits
-    // made while awaiting asset registration belong to the current document.
-    const healedById = new Map(healedNodes.map((node) => [node.id, node]));
-    const stampNodes = (nodes: CanvasNodeData[], originals = originalNodes) =>
-        nodes.map((node) => {
-            const original = originals.get(node.id);
-            const healed = healedById.get(node.id);
-            if (!original || !healed || node.type !== original.type || node.type !== healed.type ||
-                canvasNodeResourceId(node) !== canvasNodeResourceId(original) || canvasNodeResourceId(node) !== canvasNodeResourceId(healed) ||
-                node.metadata?.assetId !== original.metadata?.assetId) return node;
-            // A page can lag the synchronous store binding, or already have its
-            // own explicit selection that has not reached the store yet.
-            if (original.metadata?.assetId && original.metadata.assetId !== originalNodes.get(node.id)?.metadata?.assetId) return node;
-            const assetId = healed.metadata?.assetId;
-            return node.metadata?.assetId === assetId ? node : { ...node, metadata: { ...node.metadata, assetId } };
-        });
-    const mergedNodes = stampNodes(current.nodes);
-    const healedClips = new Map(healedTimeline?.clips.map((clip) => [clip.id, clip]) ?? []);
-    const mergedTimeline = timelineChanged && current.timeline ? {
-        ...current.timeline,
-        clips: current.timeline.clips.map((clip) => {
-            const original = originalClips.get(clip.id)?.directMedia;
-            const media = clip.directMedia;
-            const healed = healedClips.get(clip.id)?.directMedia;
-            if (!original || !media || !healed || media.id !== original.id || media.kind !== original.kind || media.assetId !== original.assetId ||
-                extractOwnedResourceId(media.storageKey, media.url || media.dataUrl || media.content) !== extractOwnedResourceId(original.storageKey, original.url || original.dataUrl || original.content)) return clip;
-            return media.assetId === healed.assetId ? clip : { ...clip, directMedia: { ...media, assetId: healed.assetId } };
-        }),
-    } : current.timeline;
-    useCanvasStore.getState().updateProject(project.id, { nodes: mergedNodes, ...(mergedTimeline ? { timeline: mergedTimeline } : {}) });
-    if (options.nodesRef) options.nodesRef.current = stampNodes(options.nodesRef.current, originalPageNodes);
-    options.setNodes?.((nodes) => stampNodes(nodes, originalPageNodes));
-
-    return {
-        healed: nodesChanged || timelineChanged,
-        current: true,
-        nodes: mergedNodes,
-        timeline: mergedTimeline,
-    };
-}
-
 export async function persistCanvasGenerationTarget(input: {
     projectId: string;
     nodeId: string;
     clientOperationId?: string;
     signal?: AbortSignal;
-    ensureNodeAsset?: typeof ensureCanvasNodeAsset;
     isCurrent?: () => boolean;
 }, persist: typeof persistCanvasDocument = persistCanvasDocument) {
     const assertCurrent = () => {
         if (input.signal?.aborted) throw new DOMException("The operation was aborted", "AbortError");
         if (input.isCurrent && !input.isCurrent()) throw new DOMException("The canvas operation was abandoned", "AbortError");
-    };
-    const rethrowIfControlError = (error: unknown) => {
-        if (error instanceof Error && error.name === "AbortError") throw error;
     };
     assertCurrent();
     const project = useCanvasStore.getState().openProject(input.projectId);
@@ -306,33 +65,8 @@ export async function persistCanvasGenerationTarget(input: {
     try {
         await persist(input.projectId, { nodes: project.nodes, connections: project.connections });
     } catch (error) {
-        rethrowIfControlError(error);
-        if (isCanvasMediaAssetGuardError(error)) {
-            try {
-                const healed = await healCanvasProjectMediaAssets(project, {
-                    ensureNodeAsset: input.ensureNodeAsset,
-                    signal: input.signal,
-                    isCurrent: input.isCurrent,
-                });
-                if (!healed.current) throw new DOMException("The canvas operation was abandoned", "AbortError");
-                assertCurrent();
-                const current = useCanvasStore.getState().openProject(input.projectId);
-                if (!current) throw new CanvasGenerationTargetSaveError(undefined, "生成节点已不存在，未开始生成");
-                await persist(
-                    input.projectId,
-                    {
-                        nodes: current.nodes,
-                        connections: current.connections,
-                        ...(current.timeline ? { timeline: current.timeline } : {}),
-                    },
-                );
-            } catch (retryError) {
-                rethrowIfControlError(retryError);
-                throw new CanvasGenerationTargetSaveError(retryError);
-            }
-        } else {
-            throw new CanvasGenerationTargetSaveError(error);
-        }
+        if (error instanceof Error && error.name === "AbortError") throw error;
+        throw new CanvasGenerationTargetSaveError(error);
     }
     assertCurrent();
     const current = useCanvasStore.getState().openProject(input.projectId);

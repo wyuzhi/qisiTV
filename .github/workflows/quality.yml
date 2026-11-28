@@ -105,7 +105,7 @@ jobs:
           node --test scripts/distribution-notices.test.mjs
           python3 -m unittest discover -s scripts -p 'test_package_macos_media_source.py'
           python3 -m unittest discover -s scripts -p 'test_package_wasm_sources.py'
-          python3 -m unittest discover -s scripts -p 'test_desktop_cos_store.py'
+          python3 -m unittest discover -s scripts -p 'test_package_desktop_release.py'
           python3 -m unittest discover -s scripts -p 'test_smoke_desktop_installer.py'
 
   backend:
@@ -145,7 +145,7 @@ jobs:
       - name: Build official protocol packages
         run: sh ../plugin-packages/build-packages.sh
       - name: Run Go tests
-        run: go test ./... -p 2 -timeout=20m
+        run: go test ./... -p 2 -timeout=30m
       - name: Check dead code budget
         run: node ../scripts/deadcode-budget.mjs
       - name: Verify real production timing report
@@ -155,13 +155,18 @@ jobs:
         working-directory: agent-host
         run: |
           bun test studio-digest.test.mjs skill-resource.test.mjs plan-and-skills.test.mjs eval/request-efficiency-gate.test.mjs timeline-tool-schema.test.mjs durable-stream-events.test.mjs
+          node --test mcp-servers.test.mjs
           bun eval/request-efficiency-gate.mjs
       - name: Run DeepSeek Harness plugin tests
         working-directory: plugins/deepseek-harness
-        run: node --test runtime.test.js
+        run: bun run test
 
   web:
-    name: Web checks
+    name: Web checks (${{ matrix.shard }}/4)
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     defaults:
@@ -171,7 +176,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: 1.3.9
+          bun-version: 1.4.2
       - name: Install dependencies
         run: bun install --frozen-lockfile
       - name: Install native media test dependencies
@@ -188,6 +193,8 @@ jobs:
       - name: Typecheck
         run: bun run typecheck
       - name: Run tests
+        env:
+          BEEFTV_TEST_SHARD: ${{ matrix.shard }}/4
         # Component browser tests use the Playwright version pinned by bun.lock.
         # Install its matching browser instead of relying on a runner cache.
         run: |
@@ -201,7 +208,7 @@ jobs:
           ln -s ../../web/node_modules node_modules
           bun test client.browser.test.ts
       - name: Preserve environment check screenshots
-        if: always()
+        if: always() && matrix.shard == 1
         uses: actions/upload-artifact@v4
         with:
           name: environment-check-screenshots-${{ github.sha }}

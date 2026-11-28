@@ -22,40 +22,49 @@ var (
 )
 
 type Options struct {
-	DataDir       string
-	Origin        string
-	HTTPClient    *http.Client
-	OpenURL       func(string) error
-	Now           func() time.Time
-	Sleep         func(time.Duration)
-	Provider      *workspace.ProviderConfig
-	ClientVersion string
-	Hostname      string
-	FetchCatalog  func(apiKey, baseURL string) ([]CatalogModel, error)
-	Persist       func(persistedState) error
+	DataDir             string
+	Origin              string
+	HTTPClient          *http.Client
+	OpenURL             func(string) error
+	Now                 func() time.Time
+	Sleep               func(time.Duration)
+	Provider            *workspace.ProviderConfig
+	ClientVersion       string
+	Hostname            string
+	FetchCatalog        func(apiKey, baseURL string) ([]CatalogModel, error)
+	Persist             func(persistedState) error
+	CatalogSyncInterval time.Duration
 }
 
 type Service struct {
-	dataDir       string
-	origin        string
-	httpClient    *http.Client
-	openURL       func(string) error
-	now           func() time.Time
-	sleep         func(time.Duration)
-	provider      *workspace.ProviderConfig
-	clientVersion string
-	hostname      string
-	fetchCatalog  func(apiKey, baseURL string) ([]CatalogModel, error)
-	persistFn     func(persistedState) error
+	dataDir             string
+	origin              string
+	httpClient          *http.Client
+	openURL             func(string) error
+	now                 func() time.Time
+	sleep               func(time.Duration)
+	provider            *workspace.ProviderConfig
+	clientVersion       string
+	hostname            string
+	fetchCatalog        func(apiKey, baseURL string) ([]CatalogModel, error)
+	persistFn           func(persistedState) error
+	catalogSyncInterval time.Duration
 
-	mu         sync.Mutex
-	state      persistedState
-	balanceSeq uint64
-	pollCancel context.CancelFunc
-	closed     bool
-	lifecycle  context.Context
-	shutdown   context.CancelFunc
-	workers    sync.WaitGroup
+	mu                   sync.Mutex
+	state                persistedState
+	balanceSeq           uint64
+	lastCatalogCheckAt   time.Time
+	lastCatalogAttemptAt time.Time
+	catalogFailures      int
+	pendingCatalogETag   string
+	catalogInFlight      *catalogRefreshCall
+	catalogSyncStarted   bool
+	startupVerifyPending bool
+	pollCancel           context.CancelFunc
+	closed               bool
+	lifecycle            context.Context
+	shutdown             context.CancelFunc
+	workers              sync.WaitGroup
 }
 
 func New(opts Options) (*Service, error) {
@@ -95,12 +104,17 @@ func New(opts Options) (*Service, error) {
 	if err != nil {
 		state = persistedState{SchemaVersion: connectionSchema, Status: StateStoreError, LastError: "读取已保存的连接失败", Balance: BalanceUnknown}
 	}
+	syncInterval := opts.CatalogSyncInterval
+	if syncInterval == 0 {
+		syncInterval = DefaultCatalogSyncInterval
+	}
 	lifecycle, shutdown := context.WithCancel(context.Background())
 	svc := &Service{
 		dataDir: dataDir, origin: origin, httpClient: httpClient, openURL: openURL,
 		now: now, sleep: sleep, provider: opts.Provider, clientVersion: clientVersion,
-		hostname: hostname, fetchCatalog: opts.FetchCatalog, persistFn: opts.Persist, state: state,
-		lifecycle: lifecycle, shutdown: shutdown,
+		hostname: hostname, fetchCatalog: opts.FetchCatalog, persistFn: opts.Persist,
+		catalogSyncInterval: syncInterval,
+		state:               state, lifecycle: lifecycle, shutdown: shutdown,
 	}
 	if svc.httpClient == nil {
 		svc.httpClient = defaultHTTPClient(func() {
@@ -173,14 +187,15 @@ func (s *Service) Origin() string {
 }
 
 // Existing encrypted credentials and pending grants remain bound to their issuer.
-// Only the production origin or this explicitly configured test origin may be restored.
+// Only official production origins (beeftv.cn or legacy beeftv.app) or this
+// explicitly configured test origin may be restored.
 func savedOrigin(state persistedState, fallback string) (string, error) {
 	candidate := state.AuthorizationOrigin
 	if candidate == "" {
 		candidate = state.ProviderBaseURL
 	}
 	if candidate == "" && state.Device != nil {
-		for _, origin := range []string{ProductionOrigin, fallback} {
+		for _, origin := range []string{ProductionOrigin, LegacyProductionOrigin, fallback} {
 			if _, err := ValidateVerificationURL(origin, state.Device.VerificationURI); err == nil {
 				candidate = origin
 				break
@@ -196,7 +211,7 @@ func savedOrigin(state persistedState, fallback string) (string, error) {
 	if candidate == "" {
 		candidate = fallback
 	}
-	if candidate != ProductionOrigin && candidate != fallback {
+	if candidate != ProductionOrigin && candidate != LegacyProductionOrigin && candidate != fallback {
 		return "", errStore
 	}
 	if state.ProviderBaseURL != "" && state.ProviderBaseURL != candidate {
@@ -444,13 +459,23 @@ func (s *Service) Disconnect(ctx context.Context) (Summary, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Catalog removal and credential invalidation must be atomic to refreshes.
-	if err := clearBeefTVModels(s.provider); err != nil {
+	rev, _, err := clearBeefTVModels(s.provider)
+	if err != nil {
 		s.state.Status = StateStoreError
 		s.state.LastError = "保存连接失败，请重试"
 		return s.summaryLocked(), errStore
 	}
 	s.balanceSeq++
-	s.state = persistedState{SchemaVersion: connectionSchema, Status: StateDisconnected, Balance: BalanceUnknown}
+	s.pendingCatalogETag = ""
+	s.lastCatalogCheckAt = time.Time{}
+	s.lastCatalogAttemptAt = time.Time{}
+	s.catalogFailures = 0
+	s.state = persistedState{
+		SchemaVersion:         connectionSchema,
+		Status:                StateDisconnected,
+		Balance:               BalanceUnknown,
+		CatalogConfigRevision: rev,
+	}
 	if err := s.persistState(s.state); err != nil {
 		s.state.Status = StateStoreError
 		s.state.LastError = "保存连接失败，请重试"
@@ -460,7 +485,7 @@ func (s *Service) Disconnect(ctx context.Context) (Summary, error) {
 }
 
 func (s *Service) OpenWallet() error {
-	return s.openTrusted(WalletURL(s.origin))
+	return s.openTrusted(WalletURL(s.Origin()))
 }
 
 func (s *Service) Recover(ctx context.Context) error {
@@ -497,10 +522,12 @@ func (s *Service) Recover(ctx context.Context) error {
 	if state.Status == StateConnected && state.hasCredential() {
 		s.mu.Lock()
 		if !s.closed {
+			s.startupVerifyPending = true
 			s.workers.Add(1)
 			go func() { defer s.workers.Done(); s.verifyRemote() }()
 		}
 		s.mu.Unlock()
+		s.startCatalogSyncLoop()
 	}
 	return nil
 }
@@ -523,346 +550,15 @@ func (s *Service) PreserveWrite(incoming, existing map[string]any) {
 	PreserveManagedChannel(incoming, existing, s.HasManagedCredential())
 }
 
-func (s *Service) pollLoop(ctx context.Context, deviceCode string, interval time.Duration, expiresAt time.Time) {
-	if interval < time.Second {
-		interval = 5 * time.Second
-	}
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		default:
-		}
-		if !expiresAt.IsZero() && s.now().After(expiresAt) {
-			s.setError(StateExpired, "授权已过期，请重新连接")
-			return
-		}
-		token, code, err := s.pollToken(deviceCode)
-		if ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			s.updatePollMessage(deviceCode, "连接中断，正在重试")
-			if !s.pause(ctx, interval) {
-				return
-			}
-			continue
-		}
-		switch code {
-		case "", "success":
-			if strings.TrimSpace(token.APIKey) == "" {
-				if !s.pause(ctx, interval) {
-					return
-				}
-				continue
-			}
-			if err := s.acceptToken(ctx, deviceCode, token); err != nil {
-				return
-			}
-			return
-		case "authorization_pending":
-			s.updatePollMessage(deviceCode, "")
-			if !s.pause(ctx, interval) {
-				return
-			}
-		case "slow_down":
-			interval += 5 * time.Second
-			if !s.pause(ctx, interval) {
-				return
-			}
-		case "expired_token", "expired":
-			s.setError(StateExpired, "授权已过期，请重新连接")
-			return
-		case "access_denied", "denied", "rejected":
-			s.setError(StateRejected, "授权被拒绝")
-			return
-		default:
-			s.updatePollMessage(deviceCode, "授权状态读取失败，正在重试")
-			if !s.pause(ctx, interval) {
-				return
-			}
-		}
-	}
-}
-
-func (s *Service) updatePollMessage(deviceCode, message string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if !s.closed && s.state.Status == StatePending && s.state.Device != nil && s.state.Device.DeviceCode == deviceCode {
-		s.state.LastError = message
-	}
-}
-
-const ackRetryLimit = 5
-
-func (s *Service) acceptToken(ctx context.Context, deviceCode string, token tokenSuccess) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	origin := s.Origin()
-	accountID, tokenID, err := validateTokenSuccess(origin, token)
-	if err != nil {
-		s.setError(StateRejected, err.Error())
-		return err
-	}
-	encrypted, err := encryptSecret(s.dataDir, token.APIKey)
-	if err != nil {
-		s.setError(StateStoreError, "保存连接失败，请重试")
-		return errStore
-	}
-	s.mu.Lock()
-	previousAccount := ""
-	if s.state.Account != nil {
-		previousAccount = s.state.Account.ID.String()
-	}
-	previousEncrypted := s.state.EncryptedAPIKey
-	account := token.Account
-	account.ID = wireID(accountID)
-	if s.state.Device == nil {
-		s.state.Device = &persistedDevice{}
-	}
-	s.state.Device.DeviceCode = deviceCode
-	s.state.EncryptedAPIKey = encrypted
-	s.state.ProviderBaseURL = ProviderBaseURL(origin)
-	s.state.Market = "enterprise"
-	s.state.Group = "enterprise"
-	s.state.Account = &account
-	s.state.KeyName = token.KeyName
-	s.state.TokenID = tokenID
-	s.state.Acked = false
-	s.state.CatalogOK = false
-	s.state.AssistantDefaultPending = true
-	s.state.Status = StatePending
-	s.balanceSeq++
-	s.state.Balance, s.state.BalanceCNY = normalizeRemoteBalance(token.BalanceCNY, token.Quota, BalanceUnknown, "")
-	s.state.LastError = ""
-	if err := s.persistState(s.state); err != nil {
-		s.state.Status = StateStoreError
-		s.state.LastError = "保存连接失败，请重试"
-		s.mu.Unlock()
-		return errStore
-	}
-	s.mu.Unlock()
-	if previousEncrypted != "" && previousAccount != "" && previousAccount != accountID {
-		if oldKey, decryptErr := decryptSecret(s.dataDir, previousEncrypted); decryptErr == nil && oldKey != "" && oldKey != token.APIKey {
-			_ = s.revokeRemote(oldKey)
-		}
-	}
-	return s.finalizeSavedCredential(ctx, previousAccount)
-}
-
-func (s *Service) finalizeSavedCredential(ctx context.Context, previousAccountID string) error {
-	if s.lifecycle.Err() != nil {
-		return s.lifecycle.Err()
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	s.mu.Lock()
-	state := s.state
-	deviceCode := ""
-	if state.Device != nil {
-		deviceCode = state.Device.DeviceCode
-	}
-	previousAccount := strings.TrimSpace(previousAccountID)
-	s.mu.Unlock()
-	if !state.hasCredential() {
-		return errNotConnected
-	}
-	if !state.Acked {
-		if strings.TrimSpace(deviceCode) == "" {
-			s.markDoomedCredential(StateExpired, "授权已过期，请重新连接")
-			return errAckExpired
-		}
-		s.mu.Lock()
-		s.state.Status = StatePending
-		s.state.LastError = "正在完成连接确认"
-		s.mu.Unlock()
-		if err := s.acknowledgeWithRetry(deviceCode); err != nil {
-			if s.lifecycle.Err() != nil {
-				return s.lifecycle.Err()
-			}
-			s.noteAckFailure(err)
-			return err
-		}
-		s.mu.Lock()
-		previousDevice := s.state.Device
-		s.state.Acked = true
-		s.state.LastError = ""
-		s.state.Device = nil
-		if err := s.persistState(s.state); err != nil {
-			s.state.Acked = false
-			s.state.Device = previousDevice
-			s.state.Status = StateStoreError
-			s.state.LastError = "保存连接失败，请重试"
-			s.mu.Unlock()
-			return errStore
-		}
-		s.mu.Unlock()
-	}
-	apiKey, err := decryptSecret(s.dataDir, state.EncryptedAPIKey)
-	if err != nil {
-		s.setError(StateStoreError, "保存连接失败，请重试")
-		return errStore
-	}
-	models, err := s.fetchModels(apiKey)
-	if s.lifecycle.Err() != nil {
-		return s.lifecycle.Err()
-	}
-	if err != nil {
-		if errors.Is(err, errRevoked) {
-			s.MarkRevoked()
-			return errRevoked
-		}
-		s.mu.Lock()
-		s.state.Status = StateCatalogFailed
-		s.state.CatalogOK = false
-		s.state.LastError = "模型列表读取失败，请重试"
-		if persistErr := s.persistState(s.state); persistErr != nil {
-			s.state.Status = StateStoreError
-			s.state.LastError = "保存连接失败，请重试"
-			s.mu.Unlock()
-			return errStore
-		}
-		s.mu.Unlock()
-		return err
-	}
-	nextAccount := previousAccount
-	s.mu.Lock()
-	if s.state.Account != nil {
-		nextAccount = s.state.Account.ID.String()
-	}
-	s.mu.Unlock()
-	authorizationID := ""
-	if state.AssistantDefaultPending {
-		authorizationID = state.TokenID
-	}
-	if err := applyCatalog(s.provider, models, previousAccount, nextAccount, authorizationID); err != nil {
-		s.mu.Lock()
-		s.state.Status = StateCatalogFailed
-		s.state.CatalogOK = false
-		s.state.LastError = "模型列表读取失败，请重试"
-		if persistErr := s.persistState(s.state); persistErr != nil {
-			s.state.Status = StateStoreError
-			s.state.LastError = "保存连接失败，请重试"
-			s.mu.Unlock()
-			return errStore
-		}
-		s.mu.Unlock()
-		return err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.state.CatalogOK = true
-	s.state.AssistantDefaultPending = false
-	s.state.Status = StateConnected
-	s.state.LastError = ""
-	s.state.Device = nil
-	if s.state.ConnectedAt == "" {
-		s.state.ConnectedAt = s.now().UTC().Format(time.RFC3339Nano)
-	}
-	if err := s.persistState(s.state); err != nil {
-		s.state.CatalogOK = false
-		s.state.Status = StateStoreError
-		s.state.LastError = "保存连接失败，请重试"
-		return errStore
-	}
-	return nil
-}
-
-func (s *Service) acknowledgeWithRetry(deviceCode string) error {
-	var last error
-	for attempt := 0; attempt < ackRetryLimit; attempt++ {
-		if s.lifecycle.Err() != nil {
-			return s.lifecycle.Err()
-		}
-		if attempt > 0 {
-			if !s.pause(s.lifecycle, time.Second) {
-				return s.lifecycle.Err()
-			}
-		}
-		last = s.acknowledge(deviceCode)
-		if last == nil {
-			return nil
-		}
-		if isPermanentAck(last) {
-			return last
-		}
-	}
-	if last == nil {
-		last = errAckTransient
-	}
-	return last
-}
-
-func (s *Service) noteAckFailure(err error) {
-	switch {
-	case errors.Is(err, errAckExpired):
-		s.markDoomedCredential(StateExpired, "授权已过期，请重新连接")
-	case errors.Is(err, errAckRejected):
-		s.markDoomedCredential(StateRejected, "授权被拒绝")
-	default:
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		s.state.Status = StateConnectionError
-		s.state.Acked = false
-		s.state.CatalogOK = false
-		s.state.LastError = "连接确认失败，请重试"
-		if persistErr := s.persistState(s.state); persistErr != nil {
-			s.state.Status = StateStoreError
-			s.state.LastError = "保存连接失败，请重试"
-		}
-	}
-}
-
-func (s *Service) markDoomedCredential(status, message string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.state.Status = status
-	s.state.LastError = message
-	s.state.EncryptedAPIKey = ""
-	s.state.Acked = false
-	s.state.CatalogOK = false
-	s.state.Device = nil
-	s.state.TokenID = ""
-	s.state.Account = nil
-	if persistErr := s.persistState(s.state); persistErr != nil {
-		s.state.Status = StateStoreError
-		s.state.LastError = "保存连接失败，请重试"
-	}
-}
-
-func (s *Service) verifyRemote() {
-	seq := s.currentBalanceSeq()
-	cred, err := s.Resolve()
-	if err != nil {
-		return
-	}
-	view, status, err := s.remoteConnection(cred.APIKey)
-	if s.lifecycle.Err() != nil {
-		return
-	}
-	if err != nil {
-		return
-	}
-	if status == http.StatusUnauthorized || status == http.StatusForbidden {
-		s.MarkRevoked()
-		return
-	}
-	if status >= 200 && status < 300 {
-		s.applyRemoteConnectionViewIfCurrent(seq, view)
-		_, _ = s.RefreshCatalog(s.lifecycle)
-	}
-}
-
 func (s *Service) openTrusted(raw string) error {
+	activeOrigin := s.Origin()
 	target := strings.TrimSpace(raw)
 	if target == "" {
-		target = WalletURL(s.origin)
+		target = WalletURL(activeOrigin)
 	}
-	parsed, err := ValidateWalletURL(s.origin, target)
+	parsed, err := ValidateWalletURL(activeOrigin, target)
 	if err != nil {
-		if parsed, err = ValidateVerificationURL(s.Origin(), target); err != nil {
+		if parsed, err = ValidateVerificationURL(activeOrigin, target); err != nil {
 			return err
 		}
 	}
@@ -888,19 +584,25 @@ func (s *Service) setError(status, message string) {
 
 func (s *Service) summaryLocked() Summary {
 	summary := Summary{
-		State:         s.state.Status,
-		Market:        s.state.Market,
-		KeyName:       s.state.KeyName,
-		TokenID:       s.state.TokenID,
-		Balance:       s.state.Balance,
-		ErrorReason:   s.state.LastError,
-		ConnectedAt:   s.state.ConnectedAt,
-		HasCredential: s.state.hasCredential(),
-		CatalogFailed: s.state.Status == StateCatalogFailed || (s.state.hasCredential() && !s.state.CatalogOK && s.state.Status != StatePending),
+		State:                 s.state.Status,
+		Market:                s.state.Market,
+		KeyName:               s.state.KeyName,
+		TokenID:               s.state.TokenID,
+		Balance:               s.state.Balance,
+		ErrorReason:           s.state.LastError,
+		ConnectedAt:           s.state.ConnectedAt,
+		HasCredential:         s.state.hasCredential(),
+		CatalogFailed:         s.state.Status == StateCatalogFailed || (s.state.hasCredential() && !s.state.CatalogOK && s.state.Status != StatePending),
+		CatalogConfigRevision: s.state.CatalogConfigRevision,
+		CatalogSyncing:        s.startupVerifyPending || s.catalogInFlight != nil,
 	}
 	if s.state.hasCredential() {
+		walletOrigin := s.state.AuthorizationOrigin
+		if walletOrigin == "" {
+			walletOrigin = s.origin
+		}
 		summary.CredentialRef = CredentialRef
-		summary.WalletURL = WalletURL(s.origin)
+		summary.WalletURL = WalletURL(walletOrigin)
 		summary.BalanceCNY = s.state.BalanceCNY
 		if s.state.Account != nil {
 			account := *s.state.Account

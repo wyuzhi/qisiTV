@@ -3,7 +3,7 @@ import test from "node:test";
 
 // Bun 直接执行 TypeScript 测试时需要保留扩展名；生产 tsconfig 不包含 test/。
 import { DEFAULT_VIDEO_PROMPT_MAX_CHARS, defaultModelCapabilityConfig, modelCapabilityConfigFor, normalizeVideoValue, videoDurationAllowed, videoSupportsTaskTypeConstraints } from "../src/lib/model-capabilities.ts";
-import { initialMaskEditConfig, modelCompatibilityError, normalizeMaskEditQuality, normalizeMaskEditSize, resolveMaskEditModel } from "../src/lib/model-selection.ts";
+import { initialMaskEditConfig, modelCompatibilityError, normalizeMaskEditQuality, normalizeMaskEditSize, resolveMaskEditModel, resolvePreferredMaskEditModel } from "../src/lib/model-selection.ts";
 import type { AiConfig } from "../src/stores/use-config-store.ts";
 import { seedanceTaskOptions, seedanceOmniTaskType } from "../src/lib/seedance-task-constraints.ts";
 
@@ -112,6 +112,8 @@ test("video prompt defaults do not invent local ceilings", () => {
     for (const [protocol, model] of [
         ["minimax-video", "MiniMax-H3"],
         ["minimax-video", "MiniMax-Hailuo-2.3"],
+        ["vllm-omni-videos", "minimax-h3-fl2va"],
+        ["openai-videos-media-json", "minimax/h3"],
         ["dashscope-wan-video", "wan2.1-t2v-turbo"],
         ["dashscope-wan-video", "wan2.6-i2v"],
         ["dashscope-wan-video", "wan2.7-r2v"],
@@ -208,15 +210,55 @@ test("wan3.0-video on newapi-channel-2 restricts operations to image_to_video an
     assert.equal(kling.references.maxAudios, 3);
 });
 
-test("moss-image-sft-1.0 uses URL response format and disables unsupported OpenAI image parameters", () => {
-    const profile = defaultModelCapabilityConfig("openai-image", "moss-image-sft-1.0").image!;
-    assert.equal(profile.responseFormat.supported, true);
-    assert.equal(profile.responseFormat.value, "url");
-    assert.equal(profile.quality.supported, false);
-    assert.equal(profile.outputFormat.supported, false);
-    assert.equal(profile.maxOutputs, 1);
-    assert.equal(profile.references.maxImages, 0);
-    assert.equal(profile.references.maskSupported, false);
+test("moss-image models preserve server/channel-declared capability profiles without client hardcode override", () => {
+    const serverMossProfile = {
+        references: { promptMaxChars: 8000, maxImages: 4, maxImageBytes: 10 * 1024 * 1024, maskSupported: true },
+        size: { parameter: "size" as const, values: ["1:1", "16:9", "2048x2048"], default: "16:9", allowCustom: false },
+        quality: { supported: true, values: ["standard", "hd"], default: "hd" },
+        transparentBackground: { supported: true, default: true },
+        responseFormat: { supported: true, value: "b64_json" as const },
+        outputFormat: { supported: true },
+        maxOutputs: 4,
+    };
+    const config = {
+        imageModel: "ch::moss-image-sft-1.0",
+        imageModels: ["ch::moss-image-sft-1.0"],
+        channels: [{
+            id: "ch",
+            name: "Managed",
+            baseUrl: "https://api.example.com",
+            apiKey: "key",
+            apiFormat: "openai",
+            interfaceType: "openai-image",
+            models: ["moss-image-sft-1.0"],
+            modelProfiles: [{
+                model: "moss-image-sft-1.0",
+                protocol: "openai-image",
+                capabilityConfig: { version: 1, image: serverMossProfile },
+            }],
+        }],
+    } as AiConfig;
+    const resolved = modelCapabilityConfigFor(config, "ch::moss-image-sft-1.0").image!;
+    assert.equal(resolved.references.maxImages, 4);
+    assert.equal(resolved.references.maskSupported, true);
+    assert.equal(resolved.maxOutputs, 4);
+    assert.equal(resolved.responseFormat.value, "b64_json");
+    assert.equal(resolved.quality.supported, true);
+    assert.equal(resolved.quality.default, "hd");
+    assert.equal(resolved.size.default, "16:9");
+
+    // Without server profile, default fallback uses generic openai-image capability rather than a MOSS model-name hardcode.
+    const genericDefault = defaultModelCapabilityConfig("openai-image", "moss-image-sft-1.0").image!;
+    assert.equal(genericDefault.references.maxImages, 16);
+    assert.equal(genericDefault.maxOutputs, 15);
+});
+
+test("mask edit preserves Seedream 5.5 even when native-mask GPT models are available", () => {
+    const model = "dola-seedream-5-5-261028";
+    const config = { imageModel: `ch::${model}`, imageModels: [`ch::${model}`, "ch::gpt-image-2"], channels: [{ id: "ch", models: [model, "gpt-image-2"], interfaceType: "openai-image" }] } as AiConfig;
+    assert.equal(modelCapabilityConfigFor(config, `ch::${model}`).image!.references.maskSupported, false);
+    assert.equal(resolveMaskEditModel(config, `ch::${model}`), `ch::${model}`);
+    assert.equal(initialMaskEditConfig(config).imageModel, `ch::${model}`);
 });
 
 test("mask edit model selection ignores text models and normalizes quality/size aliases across models", () => {
@@ -236,14 +278,15 @@ test("mask edit model selection ignores text models and normalizes quality/size 
             models: ["gpt-5.4", "doubao-seedream-5-0-260128", "gpt-image-2"],
         }],
     } as AiConfig;
-    assert.equal(resolveMaskEditModel(config), "ch::gpt-image-2");
-    const initialized = initialMaskEditConfig(config);
+    assert.equal(resolveMaskEditModel(config), "ch::doubao-seedream-5-0-260128");
+    assert.equal(resolveMaskEditModel(config, "ch::doubao-seedream-5-0-260128"), "ch::doubao-seedream-5-0-260128");
+    const initialized = initialMaskEditConfig({ ...config, imageModel: "ch::gpt-image-2" });
     assert.equal(initialized.model, "ch::gpt-image-2");
     assert.equal(initialized.imageModel, "ch::gpt-image-2");
     assert.equal(initialized.quality, "medium");
     assert.equal(initialized.size, "1:1");
 
-    const customSizeInitialized = initialMaskEditConfig({ ...config, size: "1440x1440" });
+    const customSizeInitialized = initialMaskEditConfig({ ...config, imageModel: "ch::gpt-image-2", size: "1440x1440" });
     assert.equal(customSizeInitialized.size, "1440x1440");
 
     const noMaskConfig = {
@@ -281,4 +324,58 @@ test("mask edit model selection ignores text models and normalizes quality/size 
     assert.equal(normalizeMaskEditQuality("medium", "1024x1024", ["1k", "2k", "4k"], "1k"), "2k");
     assert.equal(normalizeMaskEditSize("1440x1440", ["1:1", "1024x1024"], "1:1", true), "1440x1440");
     assert.equal(normalizeMaskEditSize("1440x1440", ["1:1", "1024x1024"], "1:1", false), "1:1");
+});
+
+test("mask edit uses valid remembered model preference and falls back when unavailable or incompatible", () => {
+    const config = {
+        model: "ch::gpt-image-2",
+        imageModel: "ch::gpt-image-2",
+        size: "1:1",
+        quality: "low",
+        count: "1",
+        models: ["ch::gpt-image-2", "ch::doubao-seedream-5-0-260128", "ch::moss-image-sft"],
+        imageModels: ["ch::gpt-image-2", "ch::doubao-seedream-5-0-260128", "ch::moss-image-sft"],
+        channels: [{
+            id: "ch",
+            name: "Custom",
+            baseUrl: "https://api.example.com",
+            apiKey: "key",
+            apiFormat: "openai",
+            interfaceType: "openai-image",
+            models: ["gpt-image-2", "doubao-seedream-5-0-260128", "moss-image-sft"],
+            modelProfiles: [{
+                model: "moss-image-sft",
+                protocol: "openai-image",
+                capabilityConfig: {
+                    version: 1,
+                    image: {
+                        references: { promptMaxChars: 4000, maxImages: 0, maxImageBytes: 0, maskSupported: false },
+                        size: { parameter: "size", values: ["1:1", "1024x1024"], default: "1:1", allowCustom: true },
+                        quality: { supported: false, values: [], default: "auto" },
+                        transparentBackground: { supported: false, default: false },
+                        responseFormat: { supported: true, value: "url" },
+                        outputFormat: { supported: false },
+                        maxOutputs: 1,
+                    },
+                },
+            }],
+        }],
+    } as AiConfig;
+
+    // Remembered valid image-edit model overrides node model
+    assert.equal(resolvePreferredMaskEditModel(config, "ch::doubao-seedream-5-0-260128"), "ch::doubao-seedream-5-0-260128");
+    const preferred = initialMaskEditConfig(config, "ch::doubao-seedream-5-0-260128");
+    assert.equal(preferred.model, "ch::doubao-seedream-5-0-260128");
+    assert.equal(preferred.imageModel, "ch::doubao-seedream-5-0-260128");
+
+    // Removed/unavailable remembered model falls back cleanly to node/default model
+    assert.equal(resolvePreferredMaskEditModel(config, "removed::seedream"), "");
+    const fallbackUnavailable = initialMaskEditConfig(config, "removed::seedream");
+    assert.equal(fallbackUnavailable.model, "ch::gpt-image-2");
+    assert.equal(fallbackUnavailable.imageModel, "ch::gpt-image-2");
+
+    // Text-only remembered model (maxImages === 0) falls back cleanly to node/default model
+    assert.equal(resolvePreferredMaskEditModel(config, "ch::moss-image-sft"), "");
+    const fallbackIncompatible = initialMaskEditConfig(config, "ch::moss-image-sft");
+    assert.equal(fallbackIncompatible.model, "ch::gpt-image-2");
 });

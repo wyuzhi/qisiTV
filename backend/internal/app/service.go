@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"qisitv/backend/internal/appearance"
 	localasset "qisitv/backend/internal/asset"
 	"qisitv/backend/internal/assistantturns"
@@ -27,7 +28,6 @@ import (
 	localtask "qisitv/backend/internal/task"
 	"qisitv/backend/internal/taskdelivery"
 	"qisitv/backend/internal/textreplay"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -36,82 +36,82 @@ import (
 )
 
 type Service struct {
-	canvasWorkflowMu         sync.Mutex
-	canvasWorkflowLoop       bool
-	repo                     *repository.Repository
-	dataDir                  string
-	mode                     serviceMode
-	cancelMu                 sync.Mutex
-	storageMu                sync.Mutex
-	workerRuntimeMu          sync.Mutex
-	characterTaskMu          sync.Mutex
-	activeCancels            map[string]context.CancelFunc
-	fileQuotaService         *localasset.FileQuota
-	fileQuotaOnce            sync.Once
-	coordinator              *platform.Coordinator
-	platform                 *platform.Service
-	platformOnce             sync.Once
-	taskTerminalCoordinator  *taskTerminalCoordinator
-	taskRouteExecutor        *taskRouteExecutor
-	taskWorkerCoordinator    *taskWorkerCoordinator
-	taskLifecycleCoordinator *taskLifecycleCoordinator
-	runtimeErr               error
-	localResourceStorage     bool
-	pluginRuntime            *pluginRuntime
-	pluginRuntimeErr         error
-	workerID                 string
-	routerMu                 sync.Mutex
-	router                   *modelcatalog.Router
-	routeCatalogTTL          time.Duration
-	routeCatalogMaxStale     time.Duration
-	workers                  *platform.Worker
-	readCachesOnce           sync.Once
-	concurrencyReadCache     *platform.BoundedReadCache[string, platform.RuntimeTaskPolicy]
-	textReplay               *textreplay.Service
-	textReplayOnce           sync.Once
-	routeVersionReadCache    *platform.BoundedReadCache[string, int64]
-	skills                   *skills.Service
-	prompts                  *prompts.Service
-	projects                 *localproject.Service
-	canvas                   *canvas.Service
-	assistantTurns           *assistantturns.Service
-	continuationBackground   assistantContinuationBackground
-	assets                   *localasset.Service
-	assetsOnce               sync.Once
-	appearance               *appearance.Service
-	appearanceOnce           sync.Once
-	diagnostics              *diagnostics.Service
-	diagnosticsOnce          sync.Once
-	supportTraceOnce         sync.Once
-	supportTraceRecorder     *supporttrace.Recorder
-	supportTraceErr          error
-	supportTraceClosed       atomic.Bool
-	playback                 *playback.Service
-	playbackOnce             sync.Once
-	depthCapture             *depthcapture.Service
-	depthCaptureOnce         sync.Once
-	beefTV                   *beeftv.Service
-	generationDeliveryMedia  taskdelivery.Media
-	generationDelivery       *taskdelivery.Deliverer
-	deliveryMu               sync.Mutex
-	deliveryProgress         *deliveryProgressRegistry
-	deliveryProgressOnce     sync.Once
-	referenceProgress        sync.Map
-	deliveryControlMu        sync.Mutex
-	deliveryCancels          map[string]context.CancelFunc
-	deliveryDeadlines        map[string]time.Time
-	deliveryClosed           bool
-	tasks                    *localtask.Service
-	tasksOnce                sync.Once
-	workspaceOps             *operations.Registry
-	workspaceOpsMu           sync.Mutex
-	mediaAttemptService      *mediaattempt.Service
-	mediaAttemptOnce         sync.Once
-	videoRecoveryActive      atomic.Bool
-	videoRecoveryAfterID     string
-	bindAfterID              string
-	bindCursorMu             sync.Mutex
-	canvasFailures           localtask.CanvasFailureScan
+	canvasWorkflowMu        sync.Mutex
+	canvasWorkflowLoop      bool
+	repo                    *repository.Repository
+	dataDir                 string
+	mode                    serviceMode
+	cancelMu                sync.Mutex
+	storageMu               sync.Mutex
+	workerRuntimeMu         sync.Mutex
+	characterTaskMu         sync.Mutex
+	activeCancels           map[string]context.CancelFunc
+	fileQuotaService        *localasset.FileQuota
+	fileQuotaOnce           sync.Once
+	coordinator             *platform.Coordinator
+	platform                *platform.Service
+	platformOnce            sync.Once
+	taskTerminalCoordinator *taskTerminalCoordinator
+	taskRouteExecutor       *taskRouteExecutor
+	taskWorkerCoordinator   *taskWorkerCoordinator
+	runtimeErr              error
+	localResourceStorage    bool
+	pluginRuntime           *pluginRuntime
+	pluginRuntimeErr        error
+	workerID                string
+	routerMu                sync.Mutex
+	router                  *modelcatalog.Router
+	routeCatalogTTL         time.Duration
+	routeCatalogMaxStale    time.Duration
+	workers                 *platform.Worker
+	readCachesOnce          sync.Once
+	concurrencyReadCache    *platform.BoundedReadCache[string, platform.RuntimeTaskPolicy]
+	textReplay              *textreplay.Service
+	textReplayOnce          sync.Once
+	routeVersionReadCache   *platform.BoundedReadCache[string, int64]
+	skills                  *skills.Service
+	prompts                 *prompts.Service
+	projects                *localproject.Service
+	canvas                  *canvas.Service
+	assistantTurns          *assistantturns.Service
+	continuationBackground  assistantContinuationBackground
+	assets                  *localasset.Service
+	assetsOnce              sync.Once
+	appearance              *appearance.Service
+	appearanceOnce          sync.Once
+	diagnostics             *diagnostics.Service
+	diagnosticsOnce         sync.Once
+	supportTraceOnce        sync.Once
+	supportTraceRecorder    *supporttrace.Recorder
+	supportTraceErr         error
+	supportTraceClosed      atomic.Bool
+	playback                *playback.Service
+	playbackOnce            sync.Once
+	depthCapture            *depthcapture.Service
+	depthCaptureOnce        sync.Once
+	beefTV                  *beeftv.Service
+	generationDeliveryMedia taskdelivery.Media
+	generationDelivery      *taskdelivery.Deliverer
+	deliveryMu              sync.Mutex
+	deliveryWakeup          taskdelivery.RecoveryWakeup
+	deliveryProgress        *deliveryProgressRegistry
+	deliveryProgressOnce    sync.Once
+	referenceProgress       sync.Map
+	deliveryControlMu       sync.Mutex
+	deliveryCancels         map[string]context.CancelFunc
+	deliveryDeadlines       map[string]time.Time
+	deliveryClosed          bool
+	tasks                   *localtask.Service
+	tasksOnce               sync.Once
+	workspaceOps            *operations.Registry
+	workspaceOpsMu          sync.Mutex
+	mediaAttemptService     *mediaattempt.Service
+	mediaAttemptOnce        sync.Once
+	videoRecoveryActive     atomic.Bool
+	videoRecoveryAfterID    string
+	bindAfterID             string
+	bindCursorMu            sync.Mutex
+	canvasFailures          localtask.CanvasFailureScan
 }
 
 const taskWorkerConcurrency = 3
@@ -177,7 +177,6 @@ func newService(repo *repository.Repository, dataDir string, options serviceOpti
 	service.taskTerminalCoordinator = newTaskTerminalCoordinator(service)
 	service.taskRouteExecutor = newTaskRouteExecutor(service)
 	service.taskWorkerCoordinator = newTaskWorkerCoordinator(service)
-	service.taskLifecycleCoordinator = newTaskLifecycleCoordinator(service)
 	service.skills = skills.New(service.repo, service.dataDir, service.runWorkerLoop)
 	service.prompts = prompts.New(service.repo)
 	service.projects = localproject.New(repo, localproject.Dependencies{})
@@ -324,7 +323,7 @@ func (s *Service) RetryTask(userID string, id string) (*model.Task, error) {
 
 func (s *Service) CancelTask(ctx context.Context, userID string, id string) (*model.Task, error) {
 	if task, err := s.repo.TaskForUser(userID, id); err == nil && task.Status == model.TaskStatusSucceeded {
-		return s.pauseGenerationDownload(*task, "delivery_paused")
+		return s.pauseGenerationDownload(*task, model.TaskStageDeliveryPaused)
 	}
 	return s.taskDomain().Cancel(ctx, userID, id)
 }

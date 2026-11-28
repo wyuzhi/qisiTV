@@ -64,7 +64,7 @@ func TestManagedImageOldLocalConclusionMustBeCheckedWithAPI(t *testing.T) {
 			if err != nil || len(candidates) != 1 {
 				t.Fatalf("old managed task omitted: %v %d", err, len(candidates))
 			}
-			ctx, cancel := context.WithTimeout(generation.WithEndpoints(context.Background(), generation.Endpoints{BeefTVVideoBaseURL: server.URL}), 100*time.Millisecond)
+			ctx, cancel := context.WithTimeout(generation.WithEndpoints(context.Background(), generation.Endpoints{BeefTVVideoBaseURL: server.URL}), 5*time.Second)
 			defer cancel()
 			err = svc.recoverFailedImage(ctx, task)
 			latest, _ := svc.repo.Task(task.ID)

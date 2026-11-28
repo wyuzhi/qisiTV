@@ -64,14 +64,14 @@ func (s *Service) collectAssistantEvidence(userID string, c *collection) {
 		}
 		c.AssistantEvidence = append(c.AssistantEvidence, AssistantRuntimeEvidence{
 			ID: sanitizeIdentifier(record.ID), SessionID: turn.SessionID, TurnID: turn.ID, CanvasID: turn.CanvasID, Kind: record.Kind,
-			Name: sanitizeIdentifier(record.Name), Status: sanitizeIdentifier(record.Status), Reason: sanitizeIdentifier(record.Reason), FailureReason: sanitizeAssistantFailureReason(record.FailureReason), OperationID: sanitizeOperationID(record.OperationID),
+			Name: sanitizeIdentifier(record.Name), Status: sanitizeIdentifier(record.Status), Reason: sanitizeIdentifier(record.Reason), FailureReason: sanitizeAssistantFailureReason(record.FailureReason), RawStopReason: SanitizeRawStopReason(record.RawStopReason), OperationID: sanitizeOperationID(record.OperationID),
 			RequestID: sanitizeIdentifier(record.RequestID), Model: redactText(record.Model, 160), Timestamp: record.Timestamp, DurationMs: boundedInt64(record.DurationMs, 0, 86400000),
 		})
 	}
 	c.setCoverage("assistantRuntime", len(c.AssistantEvidence), 2000, nil)
 	coverage := c.Collectors["assistantRuntime"]
 	if len(c.AssistantEvidence) > 2000 {
-		c.AssistantEvidence = c.AssistantEvidence[:2000]
+		c.AssistantEvidence = c.AssistantEvidence[len(c.AssistantEvidence)-2000:]
 	}
 	if snapshot.Coverage.Status != "complete" && coverage.Status != "truncated" {
 		coverage.Status, coverage.Reason = "partial", sanitizeIdentifier(snapshot.Coverage.Reason)

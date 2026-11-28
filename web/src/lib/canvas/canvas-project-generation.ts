@@ -1,6 +1,6 @@
 import { type GenerationTask } from "@/services/api/task-center";
 import { createClientId } from "@/lib/client-id";
-import { backendProviderConfig, logicalModelIDForConfig, runBackendGenerationTask, type GenerationTaskDependencies } from "@/services/api/generation-task";
+import { backendProviderConfig, runBackendGenerationTask, type GenerationTaskDependencies } from "@/services/api/generation-task";
 import { type AiConfig } from "@/stores/use-config-store";
 import type { CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
 import { type CanvasNodeMetadata } from "@/types/canvas";
@@ -14,6 +14,8 @@ import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 
 export * from "./canvas-project-generation-metadata";
 export * from "./canvas-project-generation-recovery";
+
+export const CANVAS_TEXT_GENERATION_TIMEOUT_MS = 6 * 60 * 1000;
 
 export async function runBackendCanvasGenerationTask(
     {
@@ -29,6 +31,9 @@ export async function runBackendCanvasGenerationTask(
         signal,
         metadata,
         onTaskCreated,
+        onTextDelta,
+        useTextEvents,
+        timeoutMs,
         clientOperationId,
         retryOf,
         attemptGroupId,
@@ -46,6 +51,9 @@ export async function runBackendCanvasGenerationTask(
         signal?: AbortSignal;
         metadata?: Record<string, unknown>;
         onTaskCreated?: (task: GenerationTask) => void;
+        onTextDelta?: (text: string) => void;
+        useTextEvents?: boolean;
+        timeoutMs?: number;
         clientOperationId?: string;
         retryOf?: string;
         attemptGroupId?: string;
@@ -53,6 +61,8 @@ export async function runBackendCanvasGenerationTask(
     },
     dependencies?: GenerationTaskDependencies,
 ) {
+    const effectiveUseTextEvents = useTextEvents ?? (mode === "text" ? true : undefined);
+    const effectiveTimeoutMs = timeoutMs ?? (mode === "text" ? CANVAS_TEXT_GENERATION_TIMEOUT_MS : undefined);
     return runBackendGenerationTask(
         {
             projectId,
@@ -66,6 +76,9 @@ export async function runBackendCanvasGenerationTask(
             signal,
             metadata: { nodeId, ...(mode === "video" && !metadata?.videoEditOperation ? { videoEditOperation: "image_to_video" } : {}), ...metadata },
             onTaskUpdate: onTaskCreated,
+            onTextDelta,
+            useTextEvents: effectiveUseTextEvents,
+            timeoutMs: effectiveTimeoutMs,
             clientOperationId,
             retryOf,
             attemptGroupId,
@@ -76,8 +89,6 @@ export async function runBackendCanvasGenerationTask(
 }
 
 export { backendProviderConfig };
-// 兼容故事板执行器的旧导入路径。
-export { logicalModelIDForConfig };
 
 const generationOperationLocks = new Map<string, Promise<unknown>>();
 

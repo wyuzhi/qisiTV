@@ -15,6 +15,7 @@ import (
 func runningVideoTaskFixture(t *testing.T) (*Service, model.Task) {
 	t.Helper()
 	s, db := newTimelineTaskTestService(t)
+	s.dataDir = t.TempDir()
 	s.coordinator = platform.NewLocalCoordinator()
 	expires := time.Now().Add(time.Hour)
 	task := model.Task{

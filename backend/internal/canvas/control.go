@@ -85,6 +85,7 @@ func (s *Service) ApplyCanvasOperations(userID, canvasID string, req CanvasOpera
 	if connections == nil {
 		connections = []any{}
 	}
+	originalMedia := controlMediaBindings(nodes)
 	for index, op := range req.Operations {
 		if err = applyControlOperation(document, &nodes, &connections, op); err != nil {
 			return nil, fmt.Errorf("操作 %d: %w", index+1, err)
@@ -92,6 +93,9 @@ func (s *Service) ApplyCanvasOperations(userID, canvasID string, req CanvasOpera
 	}
 	document["nodes"], document["connections"] = nodes, connections
 	if err = validateControlGraph(nodes, connections); err != nil {
+		return nil, err
+	}
+	if err := s.validateNewControlMedia(userID, originalMedia, nodes); err != nil {
 		return nil, err
 	}
 	raw, err = json.Marshal(document)

@@ -19,6 +19,61 @@ export type CanvasDocumentCommitResult = {
     updatedAt?: string;
 };
 
+export type CanvasDocumentPatchPayload = {
+    canvasId: string;
+    baseRevision: number;
+    upsertNodes?: unknown[];
+    deleteNodeIds?: string[];
+    upsertConnections?: unknown[];
+    deleteConnectionIds?: string[];
+    upsertChatSessions?: unknown[];
+    deleteChatSessionIds?: string[];
+    fields?: Record<string, unknown>;
+    expectedNodes?: Record<string, unknown>;
+    expectedConnections?: Record<string, unknown>;
+    expectedChatSessions?: Record<string, unknown>;
+    expectedFields?: Record<string, unknown>;
+    forceHistorySnapshot?: boolean;
+};
+
+export type CanvasDocumentPatchInput = CanvasDocumentPatchPayload & {
+    operationId: string;
+};
+
+export type CanvasDocumentPatchResult = {
+    canvasId: string;
+    revision: number;
+    title?: string;
+    updatedAt?: string;
+    serverAdvanced?: boolean;
+    mediaPreserved?: boolean;
+    snapshotCaptured?: boolean;
+    mergedFromRevision?: number;
+    document?: Record<string, unknown>;
+};
+
+export async function patchCanvasDocument(input: CanvasDocumentPatchInput, signal?: AbortSignal) {
+    return executeWorkspaceOperation<CanvasDocumentPatchResult>("canvas.document.patch", {
+        opId: input.operationId,
+        params: {
+            canvasId: input.canvasId,
+            baseRevision: input.baseRevision,
+            ...(input.upsertNodes?.length ? { upsertNodes: input.upsertNodes } : {}),
+            ...(input.deleteNodeIds?.length ? { deleteNodeIds: input.deleteNodeIds } : {}),
+            ...(input.upsertConnections?.length ? { upsertConnections: input.upsertConnections } : {}),
+            ...(input.deleteConnectionIds?.length ? { deleteConnectionIds: input.deleteConnectionIds } : {}),
+            ...(input.upsertChatSessions?.length ? { upsertChatSessions: input.upsertChatSessions } : {}),
+            ...(input.deleteChatSessionIds?.length ? { deleteChatSessionIds: input.deleteChatSessionIds } : {}),
+            ...(input.fields && Object.keys(input.fields).length ? { fields: input.fields } : {}),
+            ...(input.expectedNodes && Object.keys(input.expectedNodes).length ? { expectedNodes: input.expectedNodes } : {}),
+            ...(input.expectedConnections && Object.keys(input.expectedConnections).length ? { expectedConnections: input.expectedConnections } : {}),
+            ...(input.expectedChatSessions && Object.keys(input.expectedChatSessions).length ? { expectedChatSessions: input.expectedChatSessions } : {}),
+            ...(input.expectedFields && Object.keys(input.expectedFields).length ? { expectedFields: input.expectedFields } : {}),
+            ...(input.forceHistorySnapshot ? { forceHistorySnapshot: true } : {}),
+        },
+    }, signal);
+}
+
 export async function executeWorkspaceOperation<T>(
     op: string,
     body: { opId?: string; params: unknown },
@@ -33,7 +88,7 @@ export async function commitCanvasDocument(input: {
     canvasId: string;
     expectedRevision: number;
     document: Record<string, unknown>;
-}) {
+}, signal?: AbortSignal) {
     return executeWorkspaceOperation<CanvasDocumentCommitResult>("canvas.document.commit", {
         opId: input.operationId,
         params: {
@@ -41,7 +96,7 @@ export async function commitCanvasDocument(input: {
             expectedRevision: input.expectedRevision,
             document: input.document,
         },
-    });
+    }, signal);
 }
 
 export type CanvasTaskBindReceipt = {

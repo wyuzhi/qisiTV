@@ -39,6 +39,8 @@ type catalogPayloadItem struct {
 	DisplayName              string                   `json:"display_name"`
 	ModelType                string                   `json:"model_type"`
 	SupportedEndpointTypes   []string                 `json:"supported_endpoint_types"`
+	InputModalities          []string                 `json:"input_modalities"`
+	InputModalitiesCamel     []string                 `json:"inputModalities"`
 	DefaultParameters        catalogPayloadParameters `json:"default_parameters"`
 	Options                  catalogPayloadOptions    `json:"options"`
 	SupportsImages           *bool                    `json:"supports_images"`
@@ -49,6 +51,7 @@ type catalogPayloadItem struct {
 	VideoCapabilities        json.RawMessage          `json:"video_capabilities"`
 	VideoCapabilitiesVersion string                   `json:"video_capabilities_version"`
 	VideoPricing             json.RawMessage          `json:"video_pricing"`
+	Pricing                  json.RawMessage          `json:"pricing"`
 	MediaCapabilities        json.RawMessage          `json:"media_capabilities"`
 	MediaCapabilitiesVersion string                   `json:"media_capabilities_version"`
 }
@@ -191,6 +194,7 @@ func ParseChannelModelCatalog(data []byte, apiFormat string) ([]ChannelModelCata
 			DisplayName:            strings.TrimSpace(item.DisplayName),
 			ModelType:              NormalizeCatalogModelType(item.ModelType),
 			SupportedEndpointTypes: NormalizeCatalogEndpointTypes(item.SupportedEndpointTypes),
+			InputModalities:        NormalizeCatalogInputModalities(item.InputModalities, item.InputModalitiesCamel),
 			DefaultParameters: ChannelModelCatalogDefaultParameters{
 				AspectRatio:     strings.TrimSpace(item.DefaultParameters.AspectRatio),
 				DurationSeconds: strings.TrimSpace(item.DefaultParameters.DurationSeconds),
@@ -207,6 +211,7 @@ func ParseChannelModelCatalog(data []byte, apiFormat string) ([]ChannelModelCata
 			ImageCapabilities: item.ImageCapabilities,
 			VideoCapabilities: item.VideoCapabilities,
 			VideoPricing:      item.VideoPricing,
+			Pricing:           item.Pricing,
 			MediaCapabilities: item.MediaCapabilities,
 		}
 		if version := strings.TrimSpace(item.ImageCapabilitiesVersion); version != "" || len(item.ImageCapabilities) > 0 {

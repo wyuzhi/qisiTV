@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -212,5 +213,234 @@ func TestBeefTVTopUpAndRefreshErrorStatusMapping(t *testing.T) {
 		if errEnv.Reason != tc.wantReason {
 			t.Fatalf("%s %s reason = %q, want %q", tc.method, tc.path, errEnv.Reason, tc.wantReason)
 		}
+	}
+
+	syncRec := httptest.NewRecorder()
+	router.ServeHTTP(syncRec, httptest.NewRequest(http.MethodPost, "/api/beeftv/connection/sync", nil))
+	if syncRec.Code != http.StatusOK {
+		t.Fatalf("sync status = %d body=%s", syncRec.Code, syncRec.Body.String())
+	}
+	var syncEnv struct {
+		Code int `json:"code"`
+		Data struct {
+			State                 string `json:"state"`
+			CatalogConfigRevision int64  `json:"catalogConfigRevision"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(syncRec.Body.Bytes(), &syncEnv); err != nil {
+		t.Fatalf("unmarshal sync response: %v", err)
+	}
+	if syncEnv.Code != 0 || syncEnv.Data.State != beeftv.StateConnected || syncEnv.Data.CatalogConfigRevision == 0 {
+		t.Fatalf("unexpected sync summary: %+v", syncEnv)
+	}
+}
+
+func TestBeefTVManualModelsRefreshDoesNotBlockSubsequentCatalogConfigRevisionAdvance(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	var mu sync.Mutex
+	etag := `"beeftv-cat-v1"`
+	includeNewModel := false
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		origin := "http://" + r.Host
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/oauth/device/code":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"device_code":               "dev-sync",
+				"user_code":                 "SYNC-1234",
+				"verification_uri":          origin + "/desktop-auth",
+				"verification_uri_complete": origin + "/desktop-auth?user_code=SYNC-1234",
+				"expires_in":                60,
+				"interval":                  1,
+			})
+		case "/api/oauth/device/token":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"api_key":  "ent-sync-key",
+				"base_url": origin + "/v1",
+				"key_name": "BeefTV",
+				"token_id": 202,
+				"market":   "enterprise",
+				"group":    "enterprise",
+				"account":  map[string]any{"id": 8, "username": "creator", "display_name": "测试账号"},
+			})
+		case "/api/oauth/device/complete":
+			_ = json.NewEncoder(w).Encode(map[string]any{"success": true})
+		case "/v1/models":
+			mu.Lock()
+			curETag := etag
+			withNew := includeNewModel
+			mu.Unlock()
+			w.Header().Set("ETag", curETag)
+			w.Header().Set(beeftv.CatalogETagHeader, curETag)
+			if r.Header.Get("If-None-Match") == curETag {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+			models := []map[string]any{
+				{
+					"id": "hy-image-v3", "model_type": "image", "supported_endpoint_types": []string{"image-generation"},
+					"pricing": map[string]any{"model_name": "hy-image-v3", "mode": "per_request", "per_request_cny": 0.2, "display_kind": "image"},
+				},
+			}
+			if withNew {
+				models = append(models, map[string]any{
+					"id": "gpt-image-2.5", "model_type": "image", "supported_endpoint_types": []string{"image-generation"},
+					"pricing": map[string]any{"model_name": "gpt-image-2.5", "mode": "per_request", "per_request_cny": 0.35, "display_kind": "image"},
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"data": models})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	dir := t.TempDir()
+	store, err := workspace.NewProviderConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed repeated user edits so local-model-config revision starts well above 1.
+	for i := 0; i < 6; i++ {
+		body := `{"channels":[{"id":"custom-ch","name":"MyCustom","baseUrl":"https://example.com/v1","apiFormat":"openai","models":["custom-` + string(rune('a'+i)) + `"]}]}`
+		if err := store.SaveLocalModelConfig([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	now := time.Now()
+	connection, err := beeftv.New(beeftv.Options{
+		DataDir:             dir,
+		Origin:              upstream.URL,
+		Provider:            store,
+		ClientVersion:       "test",
+		Hostname:            "test",
+		HTTPClient:          upstream.Client(),
+		OpenURL:             func(string) error { return nil },
+		Sleep:               func(time.Duration) {},
+		Now:                 func() time.Time { mu.Lock(); defer mu.Unlock(); return now },
+		CatalogSyncInterval: -1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(connection.Close)
+
+	service := app.NewLocal(nil, dir)
+	service.SetBeefTV(connection)
+	router := gin.New()
+	router.Use(WorkspaceMiddleware(workspace.Context{ID: "local", DataDir: dir}))
+	router.Use(RuntimeDependenciesMiddleware(RuntimeDependencies{
+		RequestCoordinator: &stubRequestCoordinator{allowed: true},
+		ProviderConfig:     store,
+		BeefTV:             connection,
+	}))
+	RegisterWorkspaceRoutes(router.Group("/api"), service)
+	RegisterBeefTVConnectionRoutes(router.Group("/api"), service)
+
+	startRec := httptest.NewRecorder()
+	router.ServeHTTP(startRec, httptest.NewRequest(http.MethodPost, "/api/beeftv/connection/start", nil))
+	if startRec.Code != http.StatusOK {
+		t.Fatalf("start status = %d body=%s", startRec.Code, startRec.Body.String())
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for connection.Status().State != beeftv.StateConnected && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := connection.Status().State; got != beeftv.StateConnected {
+		t.Fatalf("expected connected state, got %q", got)
+	}
+
+	// 1. Manual refresh of all channels: POST /beeftv/connection/models + GET /workspace/model-config + custom channel PUT.
+	refreshRec := httptest.NewRecorder()
+	router.ServeHTTP(refreshRec, httptest.NewRequest(http.MethodPost, "/api/beeftv/connection/models", nil))
+	if refreshRec.Code != http.StatusOK {
+		t.Fatalf("manual refresh status = %d body=%s", refreshRec.Code, refreshRec.Body.String())
+	}
+
+	cfgRec := httptest.NewRecorder()
+	router.ServeHTTP(cfgRec, httptest.NewRequest(http.MethodGet, "/api/workspace/model-config", nil))
+	if cfgRec.Code != http.StatusOK {
+		t.Fatalf("get model-config status = %d body=%s", cfgRec.Code, cfgRec.Body.String())
+	}
+	var cfgEnv struct {
+		Code int `json:"code"`
+		Data struct {
+			Config   map[string]any `json:"config"`
+			Revision int64          `json:"revision"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(cfgRec.Body.Bytes(), &cfgEnv); err != nil {
+		t.Fatalf("unmarshal model-config: %v", err)
+	}
+	manualConfigRev := cfgEnv.Data.Revision
+
+	// Simulate refreshing a custom channel in the same "refresh all" action (bumping file revision via PUT).
+	cfgEnv.Data.Config["textModel"] = "custom-ch::custom-f"
+	putPayload, err := json.Marshal(map[string]any{
+		"config":           cfgEnv.Data.Config,
+		"expectedRevision": manualConfigRev,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	putRec := httptest.NewRecorder()
+	putReq := httptest.NewRequest(http.MethodPut, "/api/workspace/model-config", strings.NewReader(string(putPayload)))
+	putReq.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(putRec, putReq)
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("put model-config status = %d body=%s", putRec.Code, putRec.Body.String())
+	}
+	var putEnv struct {
+		Code int `json:"code"`
+		Data struct {
+			Revision int64 `json:"revision"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(putRec.Body.Bytes(), &putEnv); err != nil {
+		t.Fatalf("unmarshal put model-config: %v", err)
+	}
+	afterManualAllRev := putEnv.Data.Revision
+	if afterManualAllRev <= manualConfigRev {
+		t.Fatalf("expected custom channel PUT to advance revision: %d <= %d", afterManualAllRev, manualConfigRev)
+	}
+
+	// 2. Official catalog publishes a new model and rotates ETag; advance clock past focus cooldown and sync.
+	mu.Lock()
+	etag = `"beeftv-cat-v2"`
+	includeNewModel = true
+	now = now.Add(beeftv.DefaultFocusSyncCooldown + time.Second)
+	mu.Unlock()
+
+	syncRec := httptest.NewRecorder()
+	router.ServeHTTP(syncRec, httptest.NewRequest(http.MethodPost, "/api/beeftv/connection/sync", nil))
+	if syncRec.Code != http.StatusOK {
+		t.Fatalf("sync status = %d body=%s", syncRec.Code, syncRec.Body.String())
+	}
+	var syncEnv struct {
+		Code int `json:"code"`
+		Data struct {
+			State                 string `json:"state"`
+			CatalogConfigRevision int64  `json:"catalogConfigRevision"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(syncRec.Body.Bytes(), &syncEnv); err != nil {
+		t.Fatalf("unmarshal sync summary: %v", err)
+	}
+	if syncEnv.Code != 0 || syncEnv.Data.State != beeftv.StateConnected {
+		t.Fatalf("unexpected sync summary: %+v", syncEnv)
+	}
+	if syncEnv.Data.CatalogConfigRevision <= afterManualAllRev {
+		t.Fatalf("CatalogConfigRevision %d must strictly exceed manual-refresh config revision %d (and %d)", syncEnv.Data.CatalogConfigRevision, afterManualAllRev, manualConfigRev)
+	}
+	// Verify new model persisted alongside the user's custom channel.
+	effective, _, err := store.LoadEffectiveModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawEffective, _ := json.Marshal(effective.Config)
+	if !strings.Contains(string(rawEffective), `"gpt-image-2.5"`) || !strings.Contains(string(rawEffective), `"custom-ch"`) {
+		t.Fatalf("expected updated official model and preserved custom channel, got %s", string(rawEffective))
 	}
 }

@@ -2,21 +2,52 @@
 // 与模型请求前后的钩子装配进官方 Durable Registry。
 import crypto from 'node:crypto';
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
-import { createModels } from '@earendil-works/pi-ai/models';
 import { defineExtension, defineTool, GenerationTask, hook } from '@earendil-works/pi-durable';
+import { createToolSearchExtension } from '@earendil-works/pi-durable/tool-search';
+import { createCodemodeExtension } from '@earendil-works/pi-durable/codemode';
 import { officialNativeHistory } from './native-history.mjs';
 import { downgradeUnpinnedAssistantMessages } from './media-content.mjs';
+import { adaptProviderPromptCache } from './prompt-cache.mjs';
 import { SYSTEM_PROMPT } from './system-prompt.mjs';
 import { SKILL_LOAD_PARAMETERS, createSkillCatalogSection, expandSkillContent, loadPinnedSkills, loadedSkillRecord,
   normalizeSkillCatalog, sameSkillPin, skillsToLoad, activeSkillProjection, guardSkillModelRequests } from './skill-resource.mjs';
 import { missingSkillResources, restoredSkillMessage } from './active-skills.mjs';
 import { PLAN_UPDATE_PARAMETERS, applyPlanUpdate, emptyPlan, planContinuation, publicPlan, renderPlanSection } from './plan.mjs';
-import { withCurrentStudio } from './studio-digest.mjs';
-import { normalizeModelTransportError } from './model-transport-error.mjs';
+import { buildUnboundMediaReminder, syncMonotoneMediaCutoff, withCurrentStudio } from './studio-digest.mjs';
+import { isToolPark } from './await-business-tasks.mjs';
+import { mutateTurnContinuation, readTurnContinuation } from './durable-signals.mjs';
+import { createCreativeCompactionExtension } from './durable-compaction.mjs';
+import { createDurableApprovalExtension, createSharedFitImagesExtension } from './durable-approval.mjs';
+import {
+  createPartialOutputRetryGuard,
+  normalizeModelTransportError,
+  recordModelResponseDiagnostics,
+} from './model-transport-error.mjs';
 
 const CTX = BACKGROUND_CONTEXT;
 const fail = (reason) => Object.assign(new Error(reason), { reason });
 const requestSignature = (messages) => crypto.createHash('sha256').update(JSON.stringify(messages)).digest('hex');
+
+// 低频/扩展工具按需经官方 tool_search 或 codemode 发现，保持默认对话提示词精简与高缓存命中。
+const DEFERRED_HOST_TOOL_LABELS = new Set([
+  'business.list',
+  'business.call',
+  'media.transcribe',
+  'project.bible.get',
+  'project.bible.update',
+  'skill.market.search',
+  'skill.market.get',
+  'skill.market.file',
+  'skill.publish.prepare',
+  'skill.publish.status',
+  'skill.draft',
+]);
+// 需要用户确认卡或控制本轮终止的工具只由模型直接调用，避免被 codemode 脚本文本吞掉。
+const MODEL_ONLY_HOST_TOOL_LABELS = new Set([
+  'canvas.generation.propose',
+  'skill.script.run',
+  'plan.update',
+]);
 
 export const supplementMarker = (id) => `[BEEFTV_INPUT:${id}]`;
 
@@ -53,10 +84,10 @@ export function createDurableSkillController({ skills, state, update, lock, offi
     return context;
   }
 
-  async function resolveActiveSkills(entry, signal) {
-    const context = await readSkillContext(entry);
+  async function resolveActiveSkills(entry, signal, turnId = entry.turn.turnId) {
+    const context = await readSkillContext(entry, turnId);
     return activeSkillProjection({ context, signal,
-      readVersion: (pin, readSignal) => skills.readVersion(entry, pin, readSignal, entry.turn.turnId) });
+      readVersion: (pin, readSignal) => skills.readVersion(entry, pin, readSignal, turnId) });
   }
 
   async function resetPendingScope(entry, context) {
@@ -155,7 +186,7 @@ export function createDurableSkillController({ skills, state, update, lock, offi
 
   async function changeSkillContext(entry, change) {
     return lock(entry.canvasId, async () => {
-      if (entry.busy || (await state(entry)).active) throw fail('session_busy');
+      if (entry.busy || entry.compacting || (await state(entry)).active) throw fail('session_busy');
       await flushPendingSkillRollback(entry);
       await resetPendingScope(entry, await readSkillContext(entry, ''));
       await skills.changeContext(entry, change, '');
@@ -197,6 +228,14 @@ export async function installDurableExtensions({
   runWithBudget,
   getModels,
   extensions,
+  codemodeSandbox = null,
+  dispatchDiagnostics = null,
+  ensureRunTurnHandoff = null,
+  opsRequest = null,
+  precheckTool = null,
+  enableImageFitting = true,
+  maxInlineImageChars = undefined,
+  nativePartStore = null,
 }) {
   const { readSkillContext, resolveActiveSkills, prepareSkillContext } = skillController;
   const skillHashPattern = /^[a-f0-9]{64}$/;
@@ -252,7 +291,7 @@ export async function installDurableExtensions({
             if (doc.active) doc.active.plan = publicPlan(nextPlan);
           });
           entry.turn.plan = publicPlan(nextPlan);
-          entry.generation.planTouchedInTurn = true;
+          await mutateTurnContinuation(entry, (doc) => { doc.planTouchedInTurn = true; }, CTX);
           entry.log.push({ toolCallId: toolCallId || null, tool: 'plan.update', args: args || {}, isError: false, ms: Date.now() - started });
           return { content: [{ type: 'text', text: renderPlanSection(nextPlan) || '当前制作计划已清空。' }] };
         } catch (error) {
@@ -283,54 +322,91 @@ export async function installDurableExtensions({
     return items;
   }
 
-  const baseHostTools = [...buildTools(canvasId, entry.log, entry.generation, entry.turn, sessionId), ...hostTools()];
-  entry.readOnlyToolNames = new Set(
-    baseHostTools.filter((tool) => tool.readOnly === true && tool.label !== 'canvas.generation.propose' && tool.label !== 'skill.script.run').map((tool) => tool.name),
-  );
-  const tools = baseHostTools.map((tool) => defineTool({
-    name: tool.name, description: tool.description + (tool.label === 'canvas.generation.propose'
-      ? '。成功提案会结束本轮；plan_update 与本调用同一次响应发出。'
-      : tool.label === 'skill.script.run'
-        ? '。首次运行需用户确认并结束本轮；plan_update 可与本调用同一次响应发出。'
-        : ''), parameters: tool.parameters,
-    replay: durableToolReplay(tool), executionMode: 'sequential',
-    ...(['media.overview', 'media.inspect', 'media.check', 'media.review'].includes(tool.label)
-      ? { outputLimits: { maxBytes: 64 * 1024 * 1024, maxLines: 100000 } }
-      : ['skill.load', 'skill.file'].includes(tool.label)
-        ? { outputLimits: { maxBytes: 128 * 1024, maxLines: 4000 } }
-        : {}),
-    execute: async (args, api, context) => {
-      if (entry.generation.aborted) throw fail('aborted');
-      if (entry.generation.pendingInputError) throw fail(entry.generation.pendingInputError.reason);
-      if (entry.generation.pendingInput?.state === 'pending') throw fail('supplement_preparation_pending');
-      await authorization(entry, entry.turn.turnId);
-      try {
-        const proposalCount = entry.turn.proposals.length;
-        const pendingScriptProposalCount = (entry.turn.scriptProposals || []).filter((item) => item?.status === 'pending').length;
-        const resolvedArgs = await resolveSkillToolArgs(tool.label, args, String(api.taskId), context.abortSignal);
-        // Bridge tools return {content}; Durable's ToolExecutionResult names it output.
-        const { content, ...result } = await runWithBudget(entry, () => tool.execute(String(api.taskId), resolvedArgs, context.abortSignal,
-          { executeTool: (name, params, options) => api.executeTool(name, params, context, options),
-            reportProgress: (progress) => api.details({ beeftvProgress: progress }, context) }));
-        entry.generation.toolCalledSinceYield = true;
-        if (!tool.readOnly && typeof readCanvas === 'function') {
-          await refreshStudioDigest(entry, entry.turn.turnId, { selectedNodeIds: entry.input?.selectedNodeIds || [], computeDiff: false, signal: context.abortSignal });
-        }
-        // Official Durable ends only when every call in this response requests
-        // termination. Mixed/failed rounds keep their normal model continuation.
-        // 提方案失败时它自己不请求结束，整轮仍按官方规则继续，所以同批计划更新请求结束是安全的。
-        const proposed = tool.label === 'canvas.generation.propose' && result.isError !== true && entry.turn.proposals.length > proposalCount;
-        const scriptProposed = tool.label === 'skill.script.run' && result.isError !== true &&
-          (entry.turn.scriptProposals || []).filter((item) => item?.status === 'pending').length > pendingScriptProposalCount;
-        const planWithProposal = tool.label === 'plan.update' && result.isError !== true && (await state(entry))?.roundProposes === true;
-        return { ...result, output: content, ...(proposed || scriptProposed || planWithProposal ? { control: { ...result.control, terminate: true } } : {}) };
-      } finally { await persistEffects(entry); }
-    },
-  }));
-  let selectedHostTools = tools;
+  const wrappedHostTools = new Map();
+  function wrapHostTool(tool) {
+    let wrapped = wrappedHostTools.get(tool.name);
+    if (!wrapped) {
+      wrapped = defineTool({
+        name: tool.name, description: tool.description + (tool.label === 'canvas.generation.propose'
+          ? '。成功提案会结束本轮；plan_update 与本调用同一次响应发出。'
+          : tool.label === 'skill.script.run'
+            ? '。首次运行需用户确认并结束本轮；plan_update 可与本调用同一次响应发出。'
+            : ''), parameters: tool.parameters,
+        replay: durableToolReplay(tool),
+        executionMode: tool.readOnly === true && tool.label !== 'canvas.generation.propose' && tool.label !== 'skill.script.run' ? 'parallel' : 'sequential',
+        ...(DEFERRED_HOST_TOOL_LABELS.has(tool.label) ? { deferred: true } : {}),
+        ...(MODEL_ONLY_HOST_TOOL_LABELS.has(tool.label) ? { callers: ['model'] } : {}),
+        ...(['media.overview', 'media.inspect', 'media.check', 'media.review', 'media.transcribe'].includes(tool.label)
+          ? { outputLimits: { maxBytes: 64 * 1024 * 1024, maxLines: 100000 } }
+          : tool.label === 'file.read'
+            ? { outputLimits: { maxBytes: 16 * 1024 * 1024, maxLines: 4000 } }
+            : ['skill.load', 'skill.file'].includes(tool.label)
+              ? { outputLimits: { maxBytes: 128 * 1024, maxLines: 4000 } }
+              : {}),
+        ...(typeof tool.cancel === 'function' ? { cancel: (args, api, context) => tool.cancel(args, api, context) } : {}),
+        execute: async (args, api, context) => {
+          try {
+            const proposalCount = entry.turn.proposals.length;
+            const pendingScriptProposalCount = (entry.turn.scriptProposals || []).filter((item) => item?.status === 'pending').length;
+            const resolvedArgs = await resolveSkillToolArgs(tool.label, args, String(api.taskId), context.abortSignal);
+            // Bridge tools return {content} or a pure Pi ToolPark ({sleep}/{wait}); never mix result fields into a park.
+            const rawResult = await runWithBudget(entry, () => tool.execute(String(api.taskId), resolvedArgs, context.abortSignal,
+              { executeTool: (name, params, options) => api.executeTool(name, params, context, options),
+                reportProgress: (progress) => api.details({ beeftvProgress: progress }, context),
+                durableApi: api,
+                durableContext: context }));
+            if (isToolPark(rawResult)) return rawResult;
+            const { content, ...result } = rawResult;
+            await mutateTurnContinuation(entry, (doc) => { doc.toolCalledSinceYield = true; }, context);
+            if (!tool.readOnly && typeof readCanvas === 'function') {
+              await refreshStudioDigest(entry, entry.turn.turnId, { selectedNodeIds: entry.input?.selectedNodeIds || [], computeDiff: false, signal: context.abortSignal });
+            }
+            // Official Durable ends only when every call in this response requests termination.
+            // 同批 plan_update 的终止控制已收归 ToolHooks.afterTool，不再依赖 doc.roundProposes。
+            const proposed = tool.label === 'canvas.generation.propose' && result.isError !== true && entry.turn.proposals.length > proposalCount;
+            const scriptProposed = tool.label === 'skill.script.run' && result.isError !== true &&
+              (entry.turn.scriptProposals || []).filter((item) => item?.status === 'pending').length > pendingScriptProposalCount;
+            return { ...result, output: content, ...(proposed || scriptProposed ? { control: { ...result.control, terminate: true } } : {}) };
+          } finally { await persistEffects(entry); }
+        },
+      });
+      wrappedHostTools.set(tool.name, wrapped);
+    }
+    return wrapped;
+  }
+
+  entry.pluginReadOnlyToolNames = new Set();
+
+  function projectHostTools(mode) {
+    entry.permissionMode = mode;
+    entry.generation.permissionMode = mode;
+    const projected = [...buildTools(canvasId, entry.log, entry.generation, entry.turn, sessionId), ...hostTools()];
+    entry.readOnlyToolNames = new Set([
+      ...projected
+        .filter((tool) => tool.readOnly === true && tool.label !== 'canvas.generation.propose' && tool.label !== 'skill.script.run')
+        .map((tool) => tool.name),
+      ...(entry.pluginReadOnlyToolNames || []),
+    ]);
+    return projected.map((tool) => ({
+      ...wrapHostTool(tool),
+      parameters: tool.parameters,
+    }));
+  }
+
+  let selectedHostTools = projectHostTools(entry.generation.permissionMode || 'full-access');
+  let hostToolSignature = selectedHostTools.map((tool) => tool.name).join('\0');
+  const toolSearchExt = createToolSearchExtension();
+  const codemodeExt = codemodeSandbox
+    ? createCodemodeExtension({ sandbox: codemodeSandbox, models: false, inlineBudget: 0 })
+    : null;
+  const builtinExtensionTools = [
+    ...(toolSearchExt.tools || []),
+    ...(codemodeExt?.tools || []),
+  ];
   entry.pluginExtensions = [];
   entry.pluginTools = [];
-  entry.toolNames = tools.map((tool) => tool.name);
+  entry.pendingHostToolsRefresh = false;
+  entry.toolNames = [...selectedHostTools, ...builtinExtensionTools].map((tool) => tool.name);
 
   function wrapPluginExtensionForEntry(rawExtension) {
     if (!rawExtension || typeof rawExtension !== 'object') return null;
@@ -344,29 +420,15 @@ export async function installDurableExtensions({
       parameters: pluginTool.parameters || { type: 'object', properties: {} },
       replay: durableToolReplay(pluginTool),
       executionMode: pluginTool.executionMode || 'sequential',
+      ...(pluginTool.deferred === true ? { deferred: true } : {}),
+      ...(Array.isArray(pluginTool.callers) && pluginTool.callers.length > 0 ? { callers: pluginTool.callers } : {}),
+      ...(pluginTool.structuredOutputSchema ? { structuredOutputSchema: pluginTool.structuredOutputSchema } : {}),
       execute: async (args, api, context) => {
-        if (entry.generation.aborted) throw fail('aborted');
-        if (entry.generation.pendingInputError) throw fail(entry.generation.pendingInputError.reason);
-        if (entry.generation.pendingInput?.state === 'pending') throw fail('supplement_preparation_pending');
-        if (entry.turn?.turnId) await authorization(entry, entry.turn.turnId);
         const started = Date.now();
-        // Plugin tools reach business operations only through this nested call,
-        // so the turn's permission mode is enforced here, once, for every plugin.
-        const wrappedApi = {
-          ...api,
-          executeTool: async (toolName, toolParams, callContext = context, options = {}) => {
-            const currentMode = entry.permissionMode || entry.generation?.permissionMode || 'canvas';
-            if (currentMode === 'read-only' && !entry.readOnlyToolNames?.has(toolName)) {
-              const err = new Error(`scope_denied: 本轮助手只能读取（禁止调用 ${toolName}）`);
-              err.reason = 'scope_denied';
-              throw err;
-            }
-            return api.executeTool(toolName, toolParams, callContext, options);
-          },
-        };
         try {
-          const rawResult = await runWithBudget(entry, () => pluginTool.execute(args, wrappedApi, context));
-          entry.generation.toolCalledSinceYield = true;
+          const rawResult = await runWithBudget(entry, () => pluginTool.execute(args, api, context));
+          if (isToolPark(rawResult)) return rawResult;
+          await mutateTurnContinuation(entry, (doc) => { doc.toolCalledSinceYield = true; }, context);
           const output = rawResult?.output ?? rawResult?.content ?? [];
           const isError = rawResult?.isError === true;
           entry.log.push({
@@ -377,7 +439,11 @@ export async function installDurableExtensions({
             isError,
             ms: Date.now() - started,
           });
-          return { ...rawResult, output };
+          return {
+            ...rawResult,
+            output,
+            ...(rawResult?.structuredOutput !== undefined ? { structuredOutput: rawResult.structuredOutput } : {}),
+          };
         } catch (error) {
           entry.log.push({
             toolCallId: String(api?.callId || api?.taskId || '') || null,
@@ -400,6 +466,13 @@ export async function installDurableExtensions({
     });
   }
 
+  const creativeCompactionExt = createCreativeCompactionExtension({
+    entry,
+    state,
+    skills,
+    resolveActiveSkills,
+  });
+
   function applyPluginExtensionsToRegistry(rawExtensions) {
     const nextWrapped = (Array.isArray(rawExtensions) ? rawExtensions : [])
       .map((ext) => wrapPluginExtensionForEntry(ext))
@@ -412,29 +485,56 @@ export async function installDurableExtensions({
     for (const ext of nextWrapped) {
       registry.install(ext);
     }
+    // 始终把默认创作态压缩钩子放在自定义扩展之后，允许插件/测试显式覆盖 beforeCompact。
+    registry.uninstall(creativeCompactionExt);
+    registry.install(creativeCompactionExt);
     entry.pluginExtensions = nextWrapped;
     entry.pluginTools = nextWrapped.flatMap((ext) => ext.tools || []);
-    entry.toolNames = [...selectedHostTools, ...entry.pluginTools].map((tool) => tool.name);
+    const prevPluginReadOnly = entry.pluginReadOnlyToolNames || new Set();
+    for (const prevName of prevPluginReadOnly) {
+      entry.readOnlyToolNames?.delete(prevName);
+    }
+    const nextPluginReadOnly = new Set();
+    for (const rawExt of Array.isArray(rawExtensions) ? rawExtensions : []) {
+      for (const t of rawExt?.tools || []) {
+        if (t?.readOnly === true && t?.name) nextPluginReadOnly.add(t.name);
+      }
+    }
+    entry.pluginReadOnlyToolNames = nextPluginReadOnly;
+    for (const name of nextPluginReadOnly) {
+      entry.readOnlyToolNames?.add(name);
+    }
+    entry.toolNames = [...selectedHostTools, ...builtinExtensionTools, ...entry.pluginTools].map((tool) => tool.name);
   }
 
   const operationExtension = defineExtension({
     name: 'beeftv.operations.v1',
-    tools,
+    tools: selectedHostTools,
     hooks: [hook(GenerationTask, {
+      beforeProviderRequest: ({ model, payload }) => {
+        const adapted = adaptProviderPromptCache(payload, model?.api);
+        return adapted === payload ? undefined : { payload: adapted };
+      },
       afterResponse: async (message, ...rest) => {
-        normalizeModelTransportError(message, ...rest);
-        // 本次响应是否带提方案调用：同批的 plan_update 也要请求结束本轮，否则官方 Durable 因为
-        // 「不是所有调用都请求结束」而多发一轮只为总结的请求。写进 Durable 文档而不是内存，
-        // 重启后从工具阶段接着跑时（不会再触发本钩子）仍然生效；每次响应都会重新写。
-        const proposes = Array.isArray(message?.content)
-          && message.content.some((part) => part?.type === 'toolCall' && (part.name === 'canvas_generation_propose' || part.name === 'skill_script_run'));
-        if (((await state(entry))?.roundProposes === true) !== proposes) await update(entry, (doc) => { doc.roundProposes = proposes; });
+        if (message?.stopReason === 'error' && entry.budget?.failure?.reason) {
+          // Budget refusal thrown inside fetch can be wrapped by SDKs as a retryable "Connection error."
+          // Surface the terminal machine code so Pi Durable never wastes retries after budget exhaustion.
+          message.errorMessage = entry.budget.failure.reason;
+        }
+        const normalized = normalizeModelTransportError(message, ...rest);
+        recordModelResponseDiagnostics(dispatchDiagnostics, entry, message, normalized);
       },
       beforeRequest: async (request, _runtime, context) => {
+        if (entry.budget?.failure?.reason || (entry.budget?.maxRequests > 0 && entry.budget.requests >= entry.budget.maxRequests)) {
+          return;
+        }
         for (;;) {
           if (entry.generation.pendingInputError) throw fail(entry.generation.pendingInputError.reason);
           if (entry.generation.pendingInput?.state === 'pending') await entry.generation.pendingInput.promise;
           if (entry.generation.aborted) throw fail('aborted');
+          if (typeof ensureRunTurnHandoff === 'function') {
+            await ensureRunTurnHandoff(_runtime, context);
+          }
           await authorization(entry, entry.turn.turnId);
           let studioDiff = '';
           if (typeof readCanvas === 'function') {
@@ -455,11 +555,18 @@ export async function installDurableExtensions({
           // inputs through the official request hook; the queue still owns their
           // transcript placement. This prevents replaying a stale prepared intent.
           let baseMessages = request.messages;
+          const contextView = await _runtime.context(_runtime.conversationId, context);
+          const messageEntryId = new Map();
+          for (let index = 0; index < (contextView?.entries || []).length; index += 1) {
+            const item = contextView.entries[index];
+            for (const msg of contextView.contributions?.[index] || item.model || []) {
+              if (msg && typeof msg === 'object') messageEntryId.set(msg, item.id);
+            }
+          }
           // 新会话的条目从固定渠道亲和性之后开始，签名与 cache_control 可以原样复用；
           // 升级前未固定的旧条目签名来自随机上游节点，继续重发会触发 Invalid signature。
           const affinityMinEntryId = typeof nativeDoc?.affinityMinEntryId === 'number' ? nativeDoc.affinityMinEntryId : Infinity;
           if (affinityMinEntryId > 1) {
-            const contextView = await _runtime.context(_runtime.conversationId, context);
             const unpinnedAssistants = new Set();
             const unpinnedSignatures = new Set();
             for (let index = 0; index < contextView.entries.length; index += 1) {
@@ -485,6 +592,10 @@ export async function installDurableExtensions({
               baseMessages = [...baseMessages, { role: 'user', content: supplementContent(input.requestId, input.content), timestamp: Date.now() }];
             }
           }
+          const cutoffEval = await syncMonotoneMediaCutoff(_runtime, context, baseMessages, messageEntryId, {
+            maxInlineImageChars,
+            nativePartStore,
+          });
           let restoredSkillsText = '';
           if (skills) {
             const agent = await _runtime.agent(context);
@@ -513,6 +624,9 @@ export async function installDurableExtensions({
             includeStudio: typeof readCanvas === 'function',
             planText: renderPlanSection(nativeDoc?.plan) || '',
             restoredSkillsText,
+            mediaCutoffEntryId: cutoffEval.cutoffEntryId,
+            mediaCutoffMessageIndex: cutoffEval.cutoffMessageIndex,
+            messageEntryId,
           });
           entry.generation.modelEpoch = active?.intentEpoch || 0;
           await persistEffects(entry);
@@ -527,98 +641,102 @@ export async function installDurableExtensions({
           return;
         }
       },
-      onYield: async () => {
+      onYield: async (message, _runtime, context) => {
+        if (message?.stopReason === 'length') return;
         if (entry.generation.aborted || entry.generation.pendingInput?.state === 'pending' || entry.generation.pendingInputError) return;
         if (entry.turn.proposals?.length || (entry.turn.scriptProposals || []).some((item) => item?.status === 'pending')) return;
         const doc = await state(entry);
         if (doc?.active?.stopped || (doc?.active?.supplementIds?.length || 0) > 0) return;
-        if (!entry.generation.unboundReminderSent && entry.turn.createdNodeIds?.length > 0 && typeof readCanvas === 'function') {
+        const cont = await readTurnContinuation(entry, context);
+        if (!cont.unboundReminderSent && entry.turn.createdNodeIds?.length > 0 && typeof readCanvas === 'function') {
           const canvas = await readCanvas(entry, undefined, entry.turn.turnId).catch(() => null);
-          const nodes = Array.isArray(canvas?.nodes) ? canvas.nodes : [];
-          const connections = Array.isArray(canvas?.connections) ? canvas.connections : [];
-          const byId = new Map(nodes.map((n) => [n.id, n]));
-          const scriptNodes = nodes.filter((n) => n.type === 'script' && (n.metadata?.storyboard?.rows?.length || 0) > 0);
-          if (scriptNodes.length > 0) {
-            const boundIds = new Set();
-            for (const s of scriptNodes) {
-              for (const r of s.metadata?.storyboard?.rows || []) {
-                if (r.imageNodeId) boundIds.add(r.imageNodeId);
-                if (r.videoNodeId) boundIds.add(r.videoNodeId);
-              }
-            }
-            const createdSet = new Set(entry.turn.createdNodeIds);
-            const unboundMedia = nodes.filter(
-              (n) => createdSet.has(n.id) && (n.type === 'image' || n.type === 'video') && !boundIds.has(n.id),
-            );
-            const createdImages = nodes.filter((n) => createdSet.has(n.id) && n.type === 'image');
-            const unlinkedVideos = createdImages.length > 0
-              ? nodes.filter(
-                  (n) =>
-                    createdSet.has(n.id) &&
-                    n.type === 'video' &&
-                    !connections.some((e) => e.toNodeId === n.id && byId.get(e.fromNodeId)?.type === 'image'),
-                )
-              : [];
-            if (unboundMedia.length > 0 || unlinkedVideos.length > 0) {
-              entry.generation.unboundReminderSent = true;
-              const hints = [];
-              if (unboundMedia.length > 0) {
-                const list = unboundMedia.map((n) => `${n.id}「${n.title || n.type}」`).join('、');
-                hints.push(`本轮新建的媒体节点（${list}）尚未通过 canvas_script_row_update 的 imageNodeId/videoNodeId 写回对应分镜行`);
-              }
-              if (unlinkedVideos.length > 0) {
-                const vList = unlinkedVideos.map((n) => `${n.id}「${n.title || n.type}」`).join('、');
-                hints.push(`本轮新建的视频节点（${vList}）尚未通过 canvas_edge_create 连接对应的首帧图节点`);
-              }
-              return {
-                continue: `[制作现场检查] ${hints.join('；')}（当前画布 expectedRevision=${canvas.revision}）。请先补齐上述绑定/连线后再回复用户。`,
-              };
-            }
+          const reminder = buildUnboundMediaReminder(canvas, entry.turn.createdNodeIds);
+          if (reminder) {
+            await mutateTurnContinuation(entry, (draft) => { draft.unboundReminderSent = true; }, context);
+            return { continue: reminder };
           }
         }
-        if (!entry.generation.planTouchedInTurn || !entry.generation.toolCalledSinceYield) return;
+        if (!cont.planTouchedInTurn || !cont.toolCalledSinceYield) return;
         const prompt = planContinuation(doc?.plan, {
-          continuations: entry.generation.planContinuations || 0,
+          continuations: cont.planContinuations || 0,
           maxContinuations: maxPlanContinuations,
         });
         if (!prompt) return;
-        entry.generation.planContinuations = (entry.generation.planContinuations || 0) + 1;
-        entry.generation.toolCalledSinceYield = false;
+        await mutateTurnContinuation(entry, (draft) => {
+          draft.planContinuations = (draft.planContinuations || 0) + 1;
+          draft.toolCalledSinceYield = false;
+        }, context);
         return { continue: prompt };
       },
     })],
   });
 
+  const approvalExtension = createDurableApprovalExtension({
+    entry,
+    opsRequest,
+    precheckTool,
+    authorization,
+  });
+
   registry.install(operationExtension);
-  entry.configurePermission = async (mode) => {
-    entry.generation.permissionMode = mode;
-    const projected = [...buildTools(canvasId, entry.log, entry.generation, entry.turn, sessionId), ...hostTools()];
-    const byName = new Map(projected.map((t) => [t.name, t]));
-    selectedHostTools = tools.filter((t) => byName.has(t.name)).map((t) => ({ ...t, parameters: byName.get(t.name).parameters }));
-    const activeTools = [...selectedHostTools, ...entry.pluginTools];
-    entry.toolNames = activeTools.map((tool) => tool.name);
-    registry.install(defineExtension({ ...operationExtension, tools: selectedHostTools }));
-    if (entry.root) {
-      await entry.root.configure({
-        tools: activeTools,
-        instructions: SYSTEM_PROMPT,
-      }, CTX);
+  registry.install(approvalExtension);
+  if (enableImageFitting) {
+    try {
+      registry.install(await createSharedFitImagesExtension());
+    } catch (error) {
+      console.error(`agent-host: Photon 图片预压缩扩展初始化失败（退回原图传递）：${error?.message || error}`);
     }
+  }
+  registry.install(toolSearchExt);
+  if (codemodeExt) registry.install(codemodeExt);
+  let configureQueue = Promise.resolve();
+  function syncActiveTools() {
+    const activeTools = [...selectedHostTools, ...builtinExtensionTools, ...entry.pluginTools];
+    entry.toolNames = activeTools.map((tool) => tool.name);
+    const next = configureQueue.catch(() => {}).then(async () => {
+      const latestTools = [...selectedHostTools, ...builtinExtensionTools, ...entry.pluginTools];
+      entry.toolNames = latestTools.map((tool) => tool.name);
+      if (entry.root) {
+        await entry.root.configure({
+          tools: latestTools,
+          instructions: SYSTEM_PROMPT,
+        }, CTX);
+      }
+    });
+    configureQueue = next;
+    return next;
+  }
+
+  entry.hasHostToolsDrift = (mode = entry.permissionMode || entry.generation.permissionMode || 'full-access') => {
+    const probeGeneration = { ...entry.generation, permissionMode: mode };
+    const projected = [...buildTools(canvasId, entry.log, probeGeneration, entry.turn, sessionId), ...hostTools()];
+    return projected.map((tool) => tool.name).join('\0') !== hostToolSignature;
+  };
+  entry.configurePermission = async (mode) => {
+    selectedHostTools = projectHostTools(mode);
+    hostToolSignature = selectedHostTools.map((tool) => tool.name).join('\0');
+    entry.pendingHostToolsRefresh = false;
+    registry.install(defineExtension({ ...operationExtension, tools: selectedHostTools }));
+    await syncActiveTools();
+  };
+  entry.refreshHostTools = async () => {
+    if (entry.readOnlyHandle) return;
+    const mode = entry.permissionMode || entry.generation.permissionMode || 'full-access';
+    if (!entry.pendingHostToolsRefresh && !entry.hasHostToolsDrift(mode)) return;
+    if (entry.busy || entry.compacting) {
+      entry.pendingHostToolsRefresh = true;
+      return;
+    }
+    await entry.configurePermission(mode);
   };
   entry.reloadPluginExtensions = async (newExtensions) => {
-    if (entry.busy) {
+    if (entry.busy || entry.compacting) {
       entry.pendingPluginExtensions = Array.isArray(newExtensions) ? [...newExtensions] : [];
       return;
     }
     entry.pendingPluginExtensions = null;
     applyPluginExtensionsToRegistry(newExtensions);
-    const activeTools = [...selectedHostTools, ...entry.pluginTools];
-    if (entry.root) {
-      await entry.root.configure({
-        tools: activeTools,
-        instructions: SYSTEM_PROMPT,
-      }, CTX);
-    }
+    await syncActiveTools();
   };
 
   if (skills) {
@@ -632,40 +750,10 @@ export async function installDurableExtensions({
   applyPluginExtensionsToRegistry(await extensions(entry));
 
   let models = await getModels(entry);
-  // 渠道缓存亲和性：把 Durable 会话 ID 作为上游缓存路由键。
-  // Anthropic 走 metadata.user_id；OpenAI 兼容网关走 prompt_cache_key（仅在模型 compat 开启时）。
-  if (models && typeof models.getProviders === 'function') {
-    const bound = createModels();
-    for (const provider of models.getProviders()) {
-      const wrap = (fn) => (model, context, options) => {
-        const callerOnPayload = options?.onPayload;
-        const nextOptions = {
-          ...options,
-          sessionId: entry.sessionId,
-          ...(model?.api === 'anthropic-messages' ? { metadata: { ...options?.metadata, user_id: entry.sessionId } } : {}),
-          onPayload: async (payload, currentModel) => {
-            let next = callerOnPayload ? (await callerOnPayload(payload, currentModel)) ?? payload : payload;
-            if (
-              (currentModel || model)?.api === 'openai-completions' &&
-              (currentModel || model)?.compat?.promptCacheKeyMode === 'enabled' &&
-              options?.cacheRetention !== 'none' &&
-              next &&
-              typeof next === 'object' &&
-              !next.prompt_cache_key
-            ) {
-              next = { ...next, prompt_cache_key: entry.sessionId };
-            }
-            return next;
-          },
-        };
-        return fn.call(provider, model, context, nextOptions);
-      };
-      bound.setProvider({ ...provider, stream: wrap(provider.stream), streamSimple: wrap(provider.streamSimple) });
-    }
-    models = bound;
-  }
   if (skills) {
     models = guardSkillModelRequests(models, async (model, request, signal) => {
+      // 空闲手动压缩或后台压缩只做历史摘要，不处于任何 Go 对话回合内，不校验已结束回合授权与技能上下文。
+      if ((entry.compacting || entry.compactingHookCount > 0) && !entry.busy) return;
       await authorization(entry, entry.turn.turnId);
       const projection = await resolveActiveSkills(entry, signal);
       if (entry.generation.preparedRequests?.has(requestSignature(request.messages))) {
@@ -679,5 +767,7 @@ export async function installDurableExtensions({
     });
   }
 
-  return { tools: [...selectedHostTools, ...entry.pluginTools], models };
+  models = createPartialOutputRetryGuard({ entry, models, ctx: CTX });
+
+  return { tools: [...selectedHostTools, ...builtinExtensionTools, ...entry.pluginTools], models };
 }

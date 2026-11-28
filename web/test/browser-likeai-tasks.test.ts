@@ -360,12 +360,14 @@ describe("browser persisted LikeAI lifecycle", () => {
         expect(failedDownload.outcome).toMatchObject({ phase: "retrievable", regenerate: "blocked" });
         expect(failedDownload.previewUrl).toBe("https://media.example/result.mp4");
         f.allowDownloads();
-        await f.reopen().list(20);
+        expect((await f.reopen().list(20, { projectId: "canvas-1", activeOnly: true })).map(task => task.id)).toEqual([pending.id]);
+        expect(await f.reopen().list(20, { projectId: "other", activeOnly: true })).toEqual([]);
         await f.reopen().query(pending.id);
         expect(f.calls).toHaveLength(3);
         const recovered = await f.reopen().query(pending.id, undefined, "recover");
         expect(recovered.stage).toBe("completed");
         expect(recovered.outcome?.phase).not.toBe("retrievable");
+        expect(await f.reopen().list(20, { activeOnly: true })).toEqual([]);
         expect(f.calls).toEqual(["/task/create_task", "/task/query_task/provider-1", "download", "/task/query_task/provider-1", "download"]);
     });
 

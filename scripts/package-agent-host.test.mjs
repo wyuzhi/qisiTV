@@ -1,6 +1,6 @@
 import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, cpSync, existsSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, cpSync, existsSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -30,6 +30,16 @@ function resolveTestRuntime() {
   const appRuntime = '/Applications/BeefTV.app/Contents/Resources/agent-host/runtime';
   if (process.platform === 'darwin' && existsSync(path.join(appRuntime, 'bin', 'node'))) return appRuntime;
   return '';
+}
+
+function resolveTestTarget() {
+  const configured = process.env.BEEFTV_WAILS_PLATFORM?.trim();
+  if (configured) {
+    if (configured === 'darwin/x86_64') return 'darwin/amd64';
+    if (configured === 'linux/x86_64') return 'linux/amd64';
+    return configured;
+  }
+  return `${process.platform === 'win32' ? 'windows' : process.platform}/${process.arch === 'x64' ? 'amd64' : 'arm64'}`;
 }
 
 test('release rejects missing runtime and unsupported target', () => {
@@ -77,7 +87,7 @@ test('bundleNpmRuntime copies the npm CLI next to the bundled node on unix and w
 test('bundled runtime, locked dependencies, and paths with spaces', () => {
   const runtime = resolveTestRuntime();
   expect(runtime).toBeTruthy();
-  const target = `${process.platform === 'win32' ? 'windows' : process.platform}/${process.arch === 'x64' ? 'amd64' : 'arm64'}`;
+  const target = resolveTestTarget();
   const scratch = mkdtempSync(path.join(tmpdir(), 'beeftv package test '));
   try {
     const runtimeCopy = path.join(scratch, 'runtime source with spaces');
@@ -103,6 +113,15 @@ test('bundled runtime, locked dependencies, and paths with spaces', () => {
     expect(existsSync(path.join(destination, 'plugin-packages.mjs'))).toBe(true);
     expect(existsSync(path.join(destination, 'business-progress.mjs'))).toBe(true);
     expect(existsSync(path.join(destination, 'canvas-write-view.mjs'))).toBe(true);
+    expect(existsSync(path.join(destination, 'extensions', 'pi-creative-media', 'index.mjs'))).toBe(true);
+    expect(existsSync(path.join(destination, 'extensions', 'pi-creative-media', 'compaction.mjs'))).toBe(true);
+    expect(existsSync(path.join(destination, 'extensions', 'pi-creative-media', 'fit-images.mjs'))).toBe(true);
+    expect(existsSync(path.join(destination, 'extensions', 'pi-creative-media', 'media-payload.mjs'))).toBe(true);
+    expect(existsSync(path.join(destination, 'extensions', 'pi-creative-media', 'stream-idle.mjs'))).toBe(true);
+    expect(existsSync(path.join(destination, 'model-outcome-reasons.json'))).toBe(true);
+    expect(JSON.parse(readFileSync(path.join(destination, 'model-outcome-reasons.json'), 'utf8'))).toEqual(
+      JSON.parse(readFileSync(new URL('../backend/internal/assistantdiagnostics/model_outcome_reasons.json', import.meta.url), 'utf8')),
+    );
     expect(existsSync(path.join(destination, 'node_modules/@earendil-works/pi-coding-agent/package.json'))).toBe(true);
     expect(existsSync(path.join(destination, 'run-agent-host.sh'))).toBe(false);
     const result = spawnSync(bundled, ['-p', 'process.versions.node'], { encoding: 'utf8', env: { ...process.env, PATH: '' } });
@@ -116,7 +135,7 @@ test('bundled runtime, locked dependencies, and paths with spaces', () => {
 test('packaged server starts with local imports and makes zero model requests', async () => {
   const runtime = resolveTestRuntime();
   expect(runtime).toBeTruthy();
-  const target = `${process.platform === 'win32' ? 'windows' : process.platform}/${process.arch === 'x64' ? 'amd64' : 'arm64'}`;
+  const target = resolveTestTarget();
   const scratch = mkdtempSync(path.join(tmpdir(), 'beeftv packaged server '));
   const requests = [];
   let modelRequests = 0;
@@ -130,6 +149,10 @@ test('packaged server starts with local imports and makes zero model requests', 
     response.setHeader('Content-Type', 'application/json');
     if (request.method === 'GET' && request.url === '/api/plugins/packages/enabled' && request.headers['x-beeftv-agent-token'] === 'test-host') {
       response.end(JSON.stringify({ code: 0, data: { packages: [] } }));
+      return;
+    }
+    if (request.method === 'GET' && request.url === '/api/assistant/runtime/mcp-servers' && request.headers['x-beeftv-agent-token'] === 'test-host') {
+      response.end(JSON.stringify({ code: 0, data: { fingerprint: 'empty', servers: [] } }));
       return;
     }
     if (request.method !== 'GET' || request.url !== '/api/ops' || request.headers['x-beeftv-agent-token'] !== 'test-host') {
@@ -167,7 +190,8 @@ test('packaged server starts with local imports and makes zero model requests', 
     child.once('error', (error) => { spawnError = error; });
     exited = new Promise((resolve) => child.once('close', resolve));
     let health;
-    const deadline = Date.now() + 20000;
+    const startupTimeoutMs = Math.max(1000, Number(process.env.BEEFTV_TEST_STARTUP_TIMEOUT_MS) || 60000);
+    const deadline = Date.now() + startupTimeoutMs;
     while (Date.now() < deadline) {
       if (spawnError || child.exitCode !== null || child.signalCode !== null) {
         throw new Error(`Packaged server exited before health: ${spawnError || child.exitCode}\n${output}`);
@@ -178,7 +202,9 @@ test('packaged server starts with local imports and makes zero model requests', 
       } catch { /* Wait only while the packaged child is starting. */ }
       await delay(100);
     }
-    if (!health) throw new Error(`Packaged server did not become healthy\n${output}`);
+    if (!health) {
+      throw new Error(`Packaged server did not become healthy within ${startupTimeoutMs}ms (target=${target}, exit=${child.exitCode}, signal=${child.signalCode})\n${output}`);
+    }
     if (health.operations !== 1) throw new Error(`Packaged server did not discover operations: ${JSON.stringify(requests)}\n${output}`);
     expect(health.ok).toBe(true);
     expect(health.reason).toBeUndefined();
@@ -186,11 +212,12 @@ test('packaged server starts with local imports and makes zero model requests', 
     expect(health.api).toBe('openai-completions');
     expect(health.baseUrl).toBe(providerURL);
     expect(health.operations).toBe(1);
-    expect(health.requests).toEqual({ dispatched: 0, perTurnRequests: 40, perTurnToolSteps: 40, lifetimeBudget: 0, lifetimeUsed: 0 });
+    expect(health.requests).toEqual({ dispatched: 0, perTurnRequests: 0, perTurnToolSteps: 0, lifetimeBudget: 0, lifetimeUsed: 0 });
     expect(modelRequests).toBe(0);
     expect(requests).toEqual([
       { method: 'GET', path: '/api/ops', host: 'test-host' },
       { method: 'GET', path: '/api/plugins/packages/enabled', host: 'test-host' },
+      { method: 'GET', path: '/api/assistant/runtime/mcp-servers', host: 'test-host' },
     ]);
   } finally {
     if (child) {

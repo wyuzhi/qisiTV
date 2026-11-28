@@ -1,415 +1,157 @@
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
-import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData } from "@/types/canvas";
 import { normalizeAssetCategory } from "@/lib/asset-category";
-import { normalizeCanvasProjectGraph, sameCanvasContent } from "@/lib/canvas/canvas-content";
-
-export type CanvasStorageTombstones = {
-    projects: Record<string, number>;
-    nodes: Record<string, Record<string, number>>;
-    connections: Record<string, Record<string, number>>;
-    sessions: Record<string, Record<string, number>>;
-    messages: Record<string, Record<string, Record<string, number>>>;
-};
+import { normalizeCanvasProjectGraph, sameCanvasDocument } from "@/lib/canvas/canvas-content";
 
 export type CanvasStorageDocument = {
     state: { projects: CanvasProject[] };
     version: number;
     storageRevision: number;
-    tombstones: CanvasStorageTombstones;
+    deletedProjectIds?: Record<string, number>;
 };
 
-export type CanvasStorageConflict = {
-    kind: "project" | "node" | "connection" | "session" | "message";
-    id: string;
-    projectId?: string;
-    sessionId?: string;
-    reason?: "concurrent-update";
-};
-
-const emptyTombstones = (): CanvasStorageTombstones => ({
-    projects: {},
-    nodes: {},
-    connections: {},
-    sessions: {},
-    messages: {},
-});
-
-function recordOfNumbers(value: unknown) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-    return Object.fromEntries(Object.entries(value).filter((entry): entry is [string, number] => typeof entry[1] === "number" && Number.isFinite(entry[1])));
+function parseDeletedProjectIds(raw: unknown): Record<string, number> {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const result: Record<string, number> = {};
+    for (const [id, revision] of Object.entries(raw as Record<string, unknown>)) {
+        if (typeof revision === "number" && Number.isFinite(revision) && revision > 0) {
+            result[id] = revision;
+        }
+    }
+    return result;
 }
 
-function nestedRecords(value: unknown) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-    return Object.fromEntries(Object.entries(value).map(([key, nested]) => [key, recordOfNumbers(nested)]));
-}
-
-function messageRecords(value: unknown) {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
-    return Object.fromEntries(Object.entries(value).map(([projectId, sessions]) => [projectId, nestedRecords(sessions)]));
-}
-
-function normalizeTombstones(value: unknown): CanvasStorageTombstones {
-    const source = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-    return {
-        projects: recordOfNumbers(source.projects),
-        nodes: nestedRecords(source.nodes),
-        connections: nestedRecords(source.connections),
-        sessions: nestedRecords(source.sessions),
-        messages: messageRecords(source.messages),
-    };
+function normalizeStoredProject(rawProject: CanvasProject): CanvasProject {
+    const project = normalizeCanvasProjectGraph(rawProject);
+    const sessions = Array.isArray(project.chatSessions) ? project.chatSessions : [];
+    let changed = project !== rawProject || sessions !== project.chatSessions;
+    const nodes = project.nodes.map((node) => {
+        const category = node.metadata?.assetCategory;
+        if (!category) return node;
+        const normalized = normalizeAssetCategory(category);
+        if (normalized === category) return node;
+        changed = true;
+        return { ...node, metadata: { ...node.metadata, assetCategory: normalized } };
+    });
+    const chatSessions = sessions.map((session) => {
+        if (Array.isArray(session.messages)) return session;
+        changed = true;
+        return { ...session, messages: [] };
+    });
+    return changed ? { ...project, nodes, chatSessions } : rawProject;
 }
 
 export function parseCanvasStorageDocument(value: string | null, fallback: CanvasProject[] = []): CanvasStorageDocument {
     if (!value) {
         return {
-            state: { projects: normalizeProjectAssetCategories(fallback) },
+            state: { projects: fallback.filter((project) => !project.summaryOnly).map(normalizeStoredProject) },
             version: 0,
             storageRevision: 0,
-            tombstones: emptyTombstones(),
+            deletedProjectIds: {},
         };
     }
     const parsed = JSON.parse(value) as {
         state?: { projects?: unknown };
         version?: unknown;
         storageRevision?: unknown;
-        tombstones?: unknown;
+        deletedProjectIds?: unknown;
+        tombstones?: { projects?: unknown };
     };
     if (!Array.isArray(parsed.state?.projects)) throw new Error("画布持久状态无效");
     return {
-        state: { projects: normalizeProjectAssetCategories(parsed.state.projects as CanvasProject[]) },
+        state: { projects: (parsed.state.projects as CanvasProject[]).filter((project) => !project?.summaryOnly).map(normalizeStoredProject) },
         version: typeof parsed.version === "number" ? parsed.version : 0,
         storageRevision: typeof parsed.storageRevision === "number" && Number.isFinite(parsed.storageRevision) ? parsed.storageRevision : 0,
-        tombstones: normalizeTombstones(parsed.tombstones),
+        deletedProjectIds: parseDeletedProjectIds(parsed.deletedProjectIds ?? parsed.tombstones?.projects),
     };
 }
 
-function normalizeProjectAssetCategories(projects: CanvasProject[]) {
-    return projects.map((rawProject) => {
-        const project = normalizeProjectGraphArrays(rawProject);
-        let changed = project !== rawProject;
-        const nodes = project.nodes.map((node) => {
-            const category = node.metadata?.assetCategory;
-            if (!category) return node;
-            const normalized = normalizeAssetCategory(category);
-            if (normalized === category) return node;
-            changed = true;
-            return { ...node, metadata: { ...node.metadata, assetCategory: normalized } };
-        });
-        return changed ? { ...project, nodes } : rawProject;
-    });
+function viewPreferencesChanged(local: CanvasProject, base: CanvasProject) {
+    return JSON.stringify(local.viewport) !== JSON.stringify(base.viewport)
+        || JSON.stringify(local.appearance) !== JSON.stringify(base.appearance)
+        || local.backgroundMode !== base.backgroundMode
+        || local.showImageInfo !== base.showImageInfo;
 }
 
 /**
- * 补齐画布文档的图结构数组。
- *
- * 外部写入（内置助手、CLI/MCP 操作层）只写它需要的字段，产出的文档常常没有
- * chatSessions，会话也可能没有 messages；本地合并按「缺失即空集合」处理，
- * 否则一次外部改动就会让本地持久化整批失败。
+ * Project-level cross-tab merge for non-desktop browser IndexedDB cache writes:
+ * - Preserves concurrent edits made to other canvases in another tab.
+ * - Preserves another tab's document edits on the same canvas when this tab only changed view preferences.
+ * - Preserves canvases newly created in another tab.
+ * - Prevents stale tabs from resurrecting canvases deleted in another tab.
  */
-function normalizeProjectGraphArrays(rawProject: CanvasProject): CanvasProject {
-    const project = normalizeCanvasProjectGraph(rawProject);
-    const sessions = Array.isArray(project.chatSessions) ? project.chatSessions : [];
-    let changed = project !== rawProject || sessions !== project.chatSessions;
-    const chatSessions = sessions.map((session) => {
-        if (Array.isArray(session.messages)) return session;
-        changed = true;
-        return { ...session, messages: [] };
-    });
-    return changed ? { ...project, chatSessions } : rawProject;
+export function mergeCanvasStorageProjects(input: {
+    durable: CanvasStorageDocument;
+    baseProjects: CanvasProject[];
+    localProjects: CanvasProject[];
+    baseRevision: number;
+    ignoredDeletedIds?: ReadonlySet<string>;
+}): { document: CanvasStorageDocument; droppedDeletedIds: string[] } {
+    const nextRevision = Math.max(input.durable.storageRevision, input.baseRevision) + 1;
+    const deletedProjectIds: Record<string, number> = { ...(input.durable.deletedProjectIds ?? {}) };
+    const baseById = new Map(input.baseProjects.map((project) => [project.id, project]));
+    const localById = new Map(input.localProjects.map((project) => [project.id, project]));
+    const durableById = new Map(input.durable.state.projects.map((project) => [project.id, project]));
+
+    for (const id of baseById.keys()) {
+        if (!localById.has(id)) {
+            deletedProjectIds[id] = nextRevision;
+        }
+    }
+    for (const id of localById.keys()) {
+        if (!baseById.has(id) && !input.ignoredDeletedIds?.has(id)) {
+            delete deletedProjectIds[id];
+        }
+    }
+
+    const projects: CanvasProject[] = [];
+    const seen = new Set<string>();
+    const droppedDeletedIds: string[] = [];
+    for (const local of input.localProjects) {
+        const base = baseById.get(local.id);
+        const durable = durableById.get(local.id);
+        const deletedAt = deletedProjectIds[local.id] ?? 0;
+        if (deletedAt > 0 && (input.ignoredDeletedIds?.has(local.id) || (base && deletedAt > input.baseRevision))) {
+            droppedDeletedIds.push(local.id);
+            continue;
+        }
+        seen.add(local.id);
+        if (local.summaryOnly) {
+            if (durable && !durable.summaryOnly) {
+                projects.push(durable);
+            }
+            continue;
+        }
+        if (base && durable && sameCanvasDocument(local, base)) {
+            projects.push(viewPreferencesChanged(local, base)
+                ? {
+                    ...durable,
+                    viewport: local.viewport,
+                    appearance: local.appearance,
+                    backgroundMode: local.backgroundMode,
+                    showImageInfo: local.showImageInfo,
+                }
+                : durable);
+            continue;
+        }
+        projects.push(local);
+    }
+    for (const durable of input.durable.state.projects) {
+        if (seen.has(durable.id) || baseById.has(durable.id)) continue;
+        if ((deletedProjectIds[durable.id] ?? 0) >= nextRevision) continue;
+        projects.push(durable);
+    }
+
+    return {
+        document: {
+            state: { projects },
+            version: input.durable.version,
+            storageRevision: nextRevision,
+            deletedProjectIds,
+        },
+        droppedDeletedIds,
+    };
 }
 
 export function serializeCanvasStorageDocument(document: CanvasStorageDocument) {
     return JSON.stringify(document);
-}
-
-function deepEqual(left: unknown, right: unknown) {
-    if (Object.is(left, right)) return true;
-    return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-    return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function mergeValue(base: unknown, local: unknown, durable: unknown, key?: string, onConflict?: () => void): unknown {
-    if (deepEqual(local, base)) return durable;
-    if (deepEqual(durable, base)) return local;
-    if (deepEqual(local, durable)) return local;
-    if (key === "updatedAt") return durable;
-    if (key === "generationEffectKeys" && Array.isArray(local) && Array.isArray(durable)) {
-        return [...new Set([...durable, ...local])];
-    }
-    if (isRecord(base) && isRecord(local) && isRecord(durable)) return mergeRecord(base, local, durable, new Set(), onConflict);
-    if (!isRecord(base) && isRecord(local) && isRecord(durable)) return mergeRecord({}, local, durable, new Set(), onConflict);
-    onConflict?.();
-    return durable;
-}
-
-function mergeRecord(base: Record<string, unknown>, local: Record<string, unknown>, durable: Record<string, unknown>, excluded = new Set<string>(), onConflict?: () => void) {
-    const merged: Record<string, unknown> = {};
-    for (const key of new Set([...Object.keys(base), ...Object.keys(local), ...Object.keys(durable)])) {
-        if (excluded.has(key)) continue;
-        const baseHas = Object.prototype.hasOwnProperty.call(base, key);
-        const localHas = Object.prototype.hasOwnProperty.call(local, key);
-        const durableHas = Object.prototype.hasOwnProperty.call(durable, key);
-        if (!localHas && baseHas) {
-            if (durableHas && !deepEqual(durable[key], base[key])) {
-                onConflict?.();
-                merged[key] = durable[key];
-            }
-            continue;
-        }
-        if (!localHas) {
-            if (durableHas) merged[key] = durable[key];
-            continue;
-        }
-        if (!baseHas) {
-            if (!durableHas) merged[key] = local[key];
-            else merged[key] = mergeValue(undefined, local[key], durable[key], key, onConflict);
-            continue;
-        }
-        if (!durableHas) {
-            if (!deepEqual(local[key], base[key])) {
-                onConflict?.();
-                merged[key] = local[key];
-            }
-            continue;
-        }
-        merged[key] = mergeValue(base[key], local[key], durable[key], key, onConflict);
-    }
-    return merged;
-}
-
-function concurrentConflictRecorder(conflicts: CanvasStorageConflict[], conflict: Omit<CanvasStorageConflict, "reason">) {
-    let recorded = false;
-    return () => {
-        if (recorded) return;
-        recorded = true;
-        conflicts.push({ ...conflict, reason: "concurrent-update" });
-    };
-}
-
-function nestedTombstones(parent: Record<string, Record<string, number>>, id: string) {
-    return (parent[id] ||= {});
-}
-
-function nestedMessageTombstones(parent: CanvasStorageTombstones["messages"], projectId: string, sessionId: string) {
-    const sessions = (parent[projectId] ||= {});
-    return (sessions[sessionId] ||= {});
-}
-
-function mergeEntities<T extends { id: string }>(input: {
-    base: T[];
-    local: T[];
-    durable: T[];
-    tombstones: Record<string, number>;
-    baseRevision: number;
-    nextRevision: number;
-    merge: (base: T | undefined, local: T, durable: T) => T;
-    conflict: (id: string) => CanvasStorageConflict;
-    conflicts: CanvasStorageConflict[];
-}) {
-    // 外部写入（内置助手、CLI/MCP）产生的画布文档可能完全没有这些数组字段。
-    // 缺失等价于空集合，不能让它把整次本地持久化打挂。
-    const base = input.base ?? [];
-    const local = input.local ?? [];
-    const durable = input.durable ?? [];
-    const baseById = new Map(base.map((item) => [item.id, item]));
-    const localById = new Map(local.map((item) => [item.id, item]));
-    const durableById = new Map(durable.map((item) => [item.id, item]));
-    const result = [...durable];
-    const resultPositions = new Map(result.map((item, index) => [item.id, index]));
-
-    const remove = (id: string) => {
-        const index = resultPositions.get(id);
-        if (index === undefined) return;
-        result.splice(index, 1);
-        resultPositions.clear();
-        result.forEach((item, position) => resultPositions.set(item.id, position));
-    };
-    const set = (item: T) => {
-        const index = resultPositions.get(item.id);
-        if (index === undefined) {
-            resultPositions.set(item.id, result.length);
-            result.push(item);
-        } else {
-            result[index] = item;
-        }
-    };
-
-    for (const id of new Set([...baseById.keys(), ...localById.keys()])) {
-        const baseItem = baseById.get(id);
-        const localItem = localById.get(id);
-        const durableItem = durableById.get(id);
-
-        if (baseItem && !localItem) {
-            remove(id);
-            input.tombstones[id] = input.nextRevision;
-            continue;
-        }
-        if (!localItem || (baseItem && deepEqual(baseItem, localItem))) continue;
-
-        if (!durableItem) {
-            if (baseItem || (input.tombstones[id] ?? 0) > input.baseRevision) {
-                input.conflicts.push(input.conflict(id));
-                continue;
-            }
-            delete input.tombstones[id];
-            set(localItem);
-            continue;
-        }
-
-        delete input.tombstones[id];
-        set(input.merge(baseItem, localItem, durableItem));
-    }
-
-    return result;
-}
-
-function mergeMessages(input: {
-    projectId: string;
-    sessionId: string;
-    base: CanvasAssistantSession["messages"];
-    local: CanvasAssistantSession["messages"];
-    durable: CanvasAssistantSession["messages"];
-    tombstones: CanvasStorageTombstones;
-    baseRevision: number;
-    nextRevision: number;
-    conflicts: CanvasStorageConflict[];
-}) {
-    return mergeEntities({
-        ...input,
-        tombstones: nestedMessageTombstones(input.tombstones.messages, input.projectId, input.sessionId),
-        merge: (base, local, durable) =>
-            mergeRecord(
-                (base || {}) as Record<string, unknown>,
-                local as unknown as Record<string, unknown>,
-                durable as unknown as Record<string, unknown>,
-                new Set(),
-                concurrentConflictRecorder(input.conflicts, { kind: "message", id: local.id, projectId: input.projectId, sessionId: input.sessionId }),
-            ) as CanvasAssistantSession["messages"][number],
-        conflict: (id) => ({ kind: "message", id, projectId: input.projectId, sessionId: input.sessionId }),
-    });
-}
-
-function mergeSessions(input: {
-    projectId: string;
-    base: CanvasAssistantSession[];
-    local: CanvasAssistantSession[];
-    durable: CanvasAssistantSession[];
-    tombstones: CanvasStorageTombstones;
-    baseRevision: number;
-    nextRevision: number;
-    conflicts: CanvasStorageConflict[];
-}) {
-    return mergeEntities({
-        ...input,
-        tombstones: nestedTombstones(input.tombstones.sessions, input.projectId),
-        merge: (base, local, durable) => {
-            const merged = mergeRecord(
-                (base || {}) as unknown as Record<string, unknown>,
-                local as unknown as Record<string, unknown>,
-                durable as unknown as Record<string, unknown>,
-                new Set(["messages"]),
-                concurrentConflictRecorder(input.conflicts, { kind: "session", id: local.id, projectId: input.projectId }),
-            ) as unknown as CanvasAssistantSession;
-            merged.messages = mergeMessages({
-                ...input,
-                sessionId: local.id,
-                base: base?.messages || [],
-                // 会话可能由外部写入创建，没有 messages 字段；缺失等价于空列表。
-                local: local.messages || [],
-                durable: durable.messages || [],
-            });
-            return merged;
-        },
-        conflict: (id) => ({ kind: "session", id, projectId: input.projectId }),
-    });
-}
-
-function mergeProject(base: CanvasProject | undefined, local: CanvasProject, durable: CanvasProject, document: CanvasStorageDocument, baseRevision: number, nextRevision: number, conflicts: CanvasStorageConflict[]) {
-    if (local.revision !== durable.revision) {
-        // Never attach another tab's newer server revision to this tab's stale edits.
-        // Preserve the whole edited branch; the server will reject its stale revision.
-        if (local.revision === base?.revision && sameCanvasContent(base, local)) return { ...durable, viewport: local.viewport };
-        return local;
-    }
-    const common = {
-        projectId: local.id,
-        tombstones: document.tombstones,
-        baseRevision,
-        nextRevision,
-        conflicts,
-    };
-    const merged = mergeRecord(
-        (base || {}) as unknown as Record<string, unknown>,
-        local as unknown as Record<string, unknown>,
-        durable as unknown as Record<string, unknown>,
-        new Set(["nodes", "connections", "chatSessions"]),
-        concurrentConflictRecorder(conflicts, { kind: "project", id: local.id }),
-    ) as unknown as CanvasProject;
-    merged.nodes = mergeEntities<CanvasNodeData>({
-        ...common,
-        base: base?.nodes || [],
-        local: local.nodes || [],
-        durable: durable.nodes || [],
-        tombstones: nestedTombstones(document.tombstones.nodes, local.id),
-        merge: (baseNode, localNode, durableNode) => {
-            let conflictRecorded = false;
-            return mergeRecord((baseNode || {}) as unknown as Record<string, unknown>, localNode as unknown as Record<string, unknown>, durableNode as unknown as Record<string, unknown>, new Set(), () => {
-                if (conflictRecorded) return;
-                conflictRecorded = true;
-                conflicts.push({ kind: "node", id: localNode.id, projectId: local.id, reason: "concurrent-update" });
-            }) as unknown as CanvasNodeData;
-        },
-        conflict: (id) => ({ kind: "node", id, projectId: local.id }),
-    });
-    merged.connections = mergeEntities<CanvasConnection>({
-        ...common,
-        base: base?.connections || [],
-        local: local.connections || [],
-        durable: durable.connections || [],
-        tombstones: nestedTombstones(document.tombstones.connections, local.id),
-        merge: (baseConnection, localConnection, durableConnection) =>
-            mergeRecord(
-                (baseConnection || {}) as unknown as Record<string, unknown>,
-                localConnection as unknown as Record<string, unknown>,
-                durableConnection as unknown as Record<string, unknown>,
-                new Set(),
-                concurrentConflictRecorder(conflicts, { kind: "connection", id: localConnection.id, projectId: local.id }),
-            ) as unknown as CanvasConnection,
-        conflict: (id) => ({ kind: "connection", id, projectId: local.id }),
-    });
-    merged.chatSessions = mergeSessions({
-        ...common,
-        base: base?.chatSessions || [],
-        local: local.chatSessions || [],
-        durable: durable.chatSessions || [],
-    });
-    return merged;
-}
-
-export function rebaseCanvasProjects(input: { document: CanvasStorageDocument; baseProjects: CanvasProject[]; localProjects: CanvasProject[]; baseRevision: number }) {
-    const document: CanvasStorageDocument = {
-        ...input.document,
-        state: { projects: input.document.state.projects },
-        storageRevision: input.document.storageRevision,
-        tombstones: normalizeTombstones(input.document.tombstones),
-    };
-    const nextRevision = document.storageRevision + 1;
-    const conflicts: CanvasStorageConflict[] = [];
-    document.state.projects = mergeEntities<CanvasProject>({
-        base: input.baseProjects,
-        local: input.localProjects,
-        durable: document.state.projects,
-        tombstones: document.tombstones.projects,
-        baseRevision: input.baseRevision,
-        nextRevision,
-        merge: (base, local, durable) => mergeProject(base, local, durable, document, input.baseRevision, nextRevision, conflicts),
-        conflict: (id) => ({ kind: "project", id }),
-        conflicts,
-    }).map(normalizeProjectGraphArrays);
-    document.storageRevision = nextRevision;
-    return { document, conflicts };
 }

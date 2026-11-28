@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+	"qisitv/backend/internal/channelurl"
 	"qisitv/backend/internal/skillhub"
 )
 
@@ -25,6 +26,8 @@ func skillLinkRoute(raw string) (string, error) {
 	return "/skills?" + url.Values{"skillId": {q.Get("id")}, "releaseId": {q.Get("version")}}.Encode(), nil
 }
 
+const skillLinkEventName = "desktop:skill-link"
+
 func (a *DesktopApp) queueSkillLink(raw string) {
 	route, err := skillLinkRoute(raw)
 	if err != nil {
@@ -37,6 +40,9 @@ func (a *DesktopApp) queueSkillLink(raw string) {
 	if ctx != nil {
 		wailsruntime.WindowUnminimise(ctx)
 		wailsruntime.Show(ctx)
+		if ctx.Value("frontend") != nil {
+			wailsruntime.EventsEmit(ctx, skillLinkEventName, route)
+		}
 	}
 }
 
@@ -58,7 +64,7 @@ func validSkillWebsite(raw string) bool {
 	if err != nil || u.User != nil || u.Fragment != "" || len(raw) > 2048 || strings.Contains(u.Path, "\\") || path.Clean(u.Path) != u.Path || (u.Path != "/skills" && !strings.HasPrefix(u.Path, "/skills/")) {
 		return false
 	}
-	if u.Scheme == "https" && u.Host == "beeftv.app" {
+	if u.Scheme == "https" && channelurl.IsBeefTVHost(u.Host) {
 		return true
 	}
 	// Loopback is the existing SkillHub integration fixture transport.

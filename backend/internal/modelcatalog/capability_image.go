@@ -64,7 +64,7 @@ func DefaultImageCapabilityConfig(protocol string, modelName string) *ImageCapab
 		}
 		return &ImageCapabilityConfig{
 			References: ImageReferenceConfig{PromptMaxChars: contract.PromptMaxChars, MaxImages: contract.MaxImages, MaxImageBytes: contract.MaxImageBytes},
-			Size:       ImageSizeConfig{Parameter: "size", Values: values, Default: "1:1", AllowCustom: contract.MinSide != contract.MaxSide, Presets: presets},
+			Size:       ImageSizeConfig{Parameter: "size", Values: values, Default: "1:1", AllowCustom: len(presets) == 0 && contract.MinSide != contract.MaxSide, Presets: presets},
 			Quality:    ImageQualityConfig{Default: "auto"}, MaxOutputs: max(1, contract.FixedOutputs), FixedOutputs: contract.FixedOutputs, GenerationOutputs: contract.GenerationOutputs,
 			ResponseFormat: ImageResponseFormat{Supported: contract.FixedOutputs > 0},
 		}
@@ -168,7 +168,7 @@ func defaultImageSizeValues() []string {
 	return []string{
 		"auto", "1:1", "3:2", "2:3", "4:3", "3:4", "16:9", "21:9", "9:16",
 		"1024x1024", "1360x1024", "1024x1360", "1536x1024", "1024x1536", "1024x1280", "1280x1024", "2048x880", "1824x1024", "1024x1824",
-		"2048x2048", "2304x1728", "1728x2304", "2496x1664", "1664x2496", "1792x2240", "2240x1792", "3136x1344", "2752x1536", "1536x2752",
+		"2048x2048", "2304x1728", "1728x2304", "2496x1664", "1664x2496", "1792x2240", "2240x1792", "3024x1296", "2560x1440", "1440x2560",
 		"2880x2880", "3264x2448", "2448x3264", "3504x2336", "2336x3504", "2560x3200", "3200x2560", "3808x1632", "3840x2160", "2160x3840",
 	}
 }
@@ -365,8 +365,14 @@ func isExtendedGPTImageModel(protocol, modelName string) bool {
 
 // Upgrade only the old built-in GPT image choices; keep other stored limits.
 func applyModelSpecificImageCapability(profile *ImageCapabilityConfig, protocol string, modelName string, _ string) *ImageCapabilityConfig {
-	if providerpreset.SeedreamFamily(modelName) != "" || isMossImageModel(modelName) {
+	if providerpreset.SeedreamFamily(modelName) != "" {
 		return DefaultImageCapabilityConfig(protocol, modelName)
+	}
+	if isMossImageModel(modelName) {
+		if profile == nil {
+			return DefaultImageCapabilityConfig(protocol, modelName)
+		}
+		return profile
 	}
 	name := strings.ToLower(strings.TrimSpace(modelName))
 	if profile == nil || protocol != "openai-image" || (name != "gpt-image-2" && !isExtendedGPTImageModel(protocol, name)) {
@@ -425,6 +431,9 @@ func validateImageTask(profile *ImageCapabilityConfig, input TaskInput) error {
 	}
 	modelName := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(input.Config.Model)), "models/")
 	if len(input.ReferenceImages) > profile.References.MaxImages {
+		if profile.References.MaxImages == 0 {
+			return kernel.BadAuthRequest("当前图片模型仅支持文生图，不支持图片重绘")
+		}
 		return kernel.BadAuthRequest(fmt.Sprintf("当前图片模型最多支持 %d 张参考图", profile.References.MaxImages))
 	}
 	for _, media := range input.ReferenceImages {
@@ -432,7 +441,11 @@ func validateImageTask(profile *ImageCapabilityConfig, input TaskInput) error {
 			return kernel.BadAuthRequest("参考图片文件超过当前模型大小限制")
 		}
 	}
-	if input.Mask != nil && !profile.References.MaskSupported {
+	localComposite := metadataString(input.Metadata, "maskEditMode") == "local-composite"
+	if localComposite && (input.Mask == nil || len(input.ReferenceImages) != 1) {
+		return kernel.BadAuthRequest("局部融合需要一张原图和一张蒙版")
+	}
+	if input.Mask != nil && !profile.References.MaskSupported && !localComposite {
 		return kernel.BadAuthRequest("当前图片模型不支持蒙版编辑")
 	}
 	if profile.Size.Parameter != "none" && !profile.Size.AllowCustom && strings.TrimSpace(input.Config.Size) != "" && !containsCapabilityString(profile.Size.Values, input.Config.Size) {

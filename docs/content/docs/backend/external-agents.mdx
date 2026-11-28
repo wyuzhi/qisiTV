@@ -10,11 +10,11 @@ description: 通过 BeefTV MCP 将 Codex、Claude Code、Claude Desktop、Cursor
 ## 1. 在桌面版接入 Claude Code 和 Codex
 
 1. 打开 BeefTV 桌面版并保持运行，点击左侧边栏的 **「BeefTV MCP」**。
-2. 确认本机已经安装对应 Agent 的 **命令行**，并且能在终端直接运行 `claude` / `codex`。BeefTV 会调用它们自己的命令行写入用户级配置，并把一份 BeefTV 画布使用说明放进对应的技能目录；页面显示 **「已接入」**。连接凭据保存在 BeefTV 自己的数据目录里，只有当前用户能读，不会出现在启动命令里。
+2. 确认本机已经安装对应 Agent 的 **命令行**，并且能在终端直接运行 `claude` / `codex`。在对应客户端点 **「连接」→「接入」**。BeefTV 会调用它们自己的命令行写入用户级配置，并把一份 BeefTV 画布使用说明放进对应的技能目录；页面显示 **「已接入」**。连接凭据保存在 BeefTV 自己的数据目录里，只有当前用户能读，不会出现在启动命令里。
 3. 打开或重新打开对应的 Agent，就能读取和修改当前画布。
-4. 需要停止接入时点 **「断开」**。BeefTV 会先停止自己对它的访问，再尝试移除对方里的 BeefTV 条目；如果对方条目没能自动移除，页面会说明可以在对方那边手动删除。
+4. 需要停止接入时点 **「管理」→「桌面接入」→「断开」**。BeefTV 会先停止自己对它的访问，再尝试移除对方里的 BeefTV 条目；如果对方条目没能自动移除，页面会说明可以在对方那边手动删除。
 
-如果页面显示 **「未检测到」**，说明 BeefTV 没有找到可用的 `claude` 或 `codex` 命令行。安装对应 Agent 并打开一次，或确认命令行在 PATH 中，再回到这里；也可以使用「手动连接」粘贴配置，不需要命令行。
+如果页面显示 **「未检测到」**，说明 BeefTV 没有找到可用的 `claude` 或 `codex` 命令行。安装对应 Agent 并打开一次，或确认命令行在 PATH 中，再回到这里；也可以在该客户端的侧栏中选择「手动连接」下的「新增连接」，不需要命令行。
 
 接入时安装的是一份 BeefTV 画布工作说明：先读最窄范围、写操作带幂等键与版本、只做被要求的事、付费生成先提案再确认、写操作返回即最新状态（只有缺少字段或改动牵连其他节点时才读回）、媒体检查按类型选择、报错按类型处理。这份说明也可以随时通过 `agent.guide` 读取。Claude Code 写入 `~/.claude/skills/beeftv-canvas`，Codex 写入 `~/.codex/skills/beeftv-canvas` 和 `~/.agents/skills/beeftv-canvas`。如果同名技能目录已存在且不是 BeefTV 装的，BeefTV 不会覆盖或删除它；断开时也只移除自己装的那一份。
 
@@ -31,14 +31,14 @@ Claude Desktop、Cursor 和其他 MCP 客户端仍在同一页手动配置：
 
 - **手动配置的凭证只展示一次**：服务端只保存 token 哈希，关闭配置面板后无法再次查看明文 token；需要重新配置时，在该客户端的「管理」中点击「断开」或「新增连接」重新生成。一键接入的凭据由 BeefTV 保存在本机数据目录，只把文件路径交给对应 Agent，不经过页面展示。
 - **保持 BeefTV 开启**：外部 Agent 通过本地回环接口访问正在运行的桌面工作区；关闭 BeefTV 后，已接入的 Agent 无法读取或修改画布。
-- **随时断开**：一键接入在对应行点「断开」；手动连接在该客户端的「管理」→「断开」。断开后该客户端无法再读取或修改画布；如果 BeefTV 条目没能从对方那边自动移除，页面会说明可以手动删除。
+- **随时断开**：一键接入在该客户端的「管理」→「桌面接入」中点「断开」；手动连接在该客户端的「管理」→「断开」。断开后该客户端无法再读取或修改画布；如果 BeefTV 条目没能从对方那边自动移除，页面会说明可以手动删除。
 
 ## 2. 默认提供的工具与 `--all-business-tools`
 
-`beeftv mcp serve` 默认采用精简工具集（共 52 个工具），避免把上百个底层路由一次性塞满外部 Agent 的上下文窗口：
+`beeftv mcp serve` 默认采用精简工具集（共 53 个工具），避免把上百个底层路由一次性塞满外部 Agent 的上下文窗口：
 
-- **创作业务操作（48 个）**：与内置创作助手共用高频操作面（默认省去面向桌面面板的 `conversation.*`、`skill.publish.*` 与 `skill.script.run`）；其中 `task.cancel`、`canvas.generation.orders`、`canvas.external.write.list`、`canvas.external.write.undo` 只给外部客户端，内置助手看不到。这些操作直接覆盖画布创建与读写（`canvas.create`、`canvas.get`、`canvas.nodes.create` 等 `canvas.*`）、素材查询与整理（`asset.*`）、媒体检查（`media.*`）、任务与生成单（`task.get`、`task.cancel`、`canvas.generation.orders`）与技能查询（`skill.*`）。
-- **等待生成任务（1 个）**：`task.wait` 在服务端等待任务结果，供外部客户端使用；内置助手迁移前不开放给内置模型。
+- **创作业务操作（49 个）**：与内置创作助手共用高频操作面（默认省去面向桌面面板的 `conversation.*`、`skill.publish.*` 与 `skill.script.run`）；其中 `canvas.generation.orders`、`canvas.external.write.list`、`canvas.external.write.undo` 只给外部客户端，内置助手看不到。内置助手在画布模式已可使用 `file.read`（分页读取 UTF-8/UTF-16 文本及 DOCX/XLSX/PPTX/PDF，支持超长单行 `byteOffset` 续读）、`task.cancel` 与 `canvas.generation.regenerate`（需明确确认），在完全访问模式还可使用 `canvas.create` 与内置 `business.list`/`business.call`。这些操作直接覆盖画布创建与读写（`canvas.create`、`canvas.get`、`canvas.nodes.create` 等 `canvas.*`）、文档分页读取（`file.read`）、素材查询与整理（`asset.*`）、媒体检查（`media.*`）、任务与生成单（`task.get`、`task.cancel`、`canvas.generation.orders`）与技能查询（`skill.*`）。
+- **等待生成任务（1 个）**：`task.wait` 在服务端批量等待任务结果，供外部客户端及内置助手宿主调度使用（不对内置模型直接暴露为工具，避免模型自行轮询）。
 - **使用说明（1 个）**：`agent.guide` 返回当前版本的外部 Agent 使用说明，与一键接入装进技能目录的 `beeftv-canvas` 是同一份，外部客户端可以直接读取，不必重复抄写规则。
 - **底层业务接口的两个统一入口（2 个）**：
   - `business.list`：按关键字（`query`，匹配接口 ID、说明或路径，例如 `assets`、`folders`、`timeline`）和读写属性（`readOnly`）检索本地工作区的底层业务接口，返回接口 ID、说明、HTTP 方法、路径和参数结构。
@@ -48,7 +48,7 @@ Claude Desktop、Cursor 和其他 MCP 客户端仍在同一页手动配置：
 
 画布、素材、媒体、任务与技能优先使用专门的业务操作工具；专门工具未覆盖的底层能力（如文件夹、项目、时间线、设置等），先用 `business.list` 查找接口 ID，再用 `business.call` 调用。
 
-提交生成后需要等结果时，用 `task.wait` 等待任务完成，不要自己反复查询。一次最多等 25 秒，默认也是 25 秒；传 `taskIds`（最多 8 个）或单个 `taskId`，还可以带 `canvasId` 与 `nodeId` 让服务端同时检查产物是否已经绑定到这个节点。
+提交生成后需要等结果时，用 `task.wait` 等待任务完成，不要自己反复查询。一次最多等 25 秒，默认也是 25 秒；传 `taskIds` 或单个 `taskId`，还可以带 `canvasId` 与 `nodeId` 让服务端同时检查产物是否已经绑定到这个节点。
 
 响应里的 `taskIds` 回显请求的任务 ID。超时或被取消时返回 `pending: true`，分别带 `timedOut: true` 或 `cancelled: true`，不是错误；拿到 `pending` 就继续等原任务，不要重新提交。只有请求的任务都已观测且产物已保存才返回 `completed: true`；仍有任务在跑时 `failed` 保持 `false`，全部结束且至少一个失败时才为 `true`；`failedTaskIds` 是当前响应里已失败的任务子集，即使 `failed` 为 `false` 也可能非空（还有任务在跑）。任务读取失败时 `observationFailed: true`，不能当成完成。任务不存在返回 `task_not_found`，不存在的 ID 在 `details.taskIds` 里。每个任务的 `state` 说明排队、运行、下载、保存、完成或失败，`reason` 给出具体原因；任务成功但产物还在下载或保存时也算未完成。带 `canvasId` 与 `nodeId` 时，`bound` 表示节点是否已绑定本次任务；画布读不到时 `bindingObservationFailed: true`，不要把 `bound: false` 当成确定未绑定。
 
@@ -69,7 +69,7 @@ beeftv mcp serve --all-business-tools
 
 ## 4. 写操作 `operationId` 与提交生成防重复扣费
 
-配置视频节点前，先从 `model.catalog` 读取该模型的画幅比例、分辨率与时长能力，再调用 `canvas.node.configure`。`patch.size` 表示视频画幅比例，例如 `16:9`，`patch.vquality` 表示视频分辨率，例如 `480p`，`patch.seconds` 以字符串表示输出秒数。一轮里要改多个媒体节点时改用 `canvas.nodes.configure`：一次传 1–20 个 `{ nodeId, kind, patch }`，共用同一个 `expectedRevision`，全部校验通过才写入，画布版本只增加一次；任何一个节点不合法会整批拒绝，错误里写明第几个节点和哪个 `nodeId`。只想读回指定节点时用 `canvas.nodes.get`，一次传 1–50 个 `nodeIds`，返回这些节点和 `missingNodeIds`，不返回整张画布。配置返回里已经包含写入后的节点、参数和版本，直接使用；只有返回缺少字段或改动牵连其他节点时才按节点读回。然后调用 `canvas.generation.propose` 冻结生成单。提交前核对生成单的 `targets.parameters` 与 `estimate`，发现参数或报价与计划有差异时，先修正节点并重新提出生成单。
+配置视频节点前，先从 `model.catalog` 读取该模型的画幅比例、分辨率与时长能力，再调用 `canvas.node.configure`。`patch.size` 表示视频画幅比例，例如 `16:9`，`patch.vquality` 表示视频分辨率，例如 `480p`，`patch.seconds` 以字符串表示输出秒数。一轮里要改多个媒体节点时改用 `canvas.nodes.configure`：一次传入多个 `{ nodeId, kind, patch }`，共用同一个 `expectedRevision`，全部校验通过才写入，画布版本只增加一次；任何一个节点不合法会整批拒绝，错误里写明第几个节点和哪个 `nodeId`。只想读回指定节点时用 `canvas.nodes.get`，按需传入多个 `nodeIds`，返回这些节点和 `missingNodeIds`，不返回整张画布。配置返回里已经包含写入后的节点、参数和版本，直接使用；只有返回缺少字段或改动牵连其他节点时才按节点读回。然后调用 `canvas.generation.propose` 冻结生成单。提交前核对生成单的 `targets.parameters` 与 `estimate`，发现参数或报价与计划有差异时，先修正节点并重新提出生成单。
 
 MCP 写调用与命令行生成提交都要求提供幂等键，按调用路径区分如下：
 
@@ -93,3 +93,7 @@ beeftv: missing_operation_id: 提交生成会扣费，必须用 --operation-id �
 
 1. **启动命令加 `--read-only`**：在 MCP 配置或启动命令中使用 `beeftv mcp serve --read-only`。此时 MCP 服务只暴露只读业务操作，`business.list` 只返回只读接口，`business.call` 也只允许调用只读接口。
 2. **登记只读凭据（`read-only`）**：历史「旧版只读连接」或通过 owner 凭据显式登记的只读客户端（`beeftv client register --label "只读客户端" --kind other --mode read-only`），其权限由服务端强制限定为只读。使用只读凭据调用任何写操作都会被服务端拒绝（退出码 6），客户端无法通过本地参数自行提权。
+
+### 近期调用记录
+
+MCP 客户端列表下方显示最近十次到达工作区的工具调用，按调用时间倒序排列。客户端名称来自已验证的连接类型。握手、启动发现和普通 CLI 操作不计入。模型和任务费用属于 BeefTV 侧，客户端自身的对话模型与订阅费用不在记录范围内。关联生成收到完整结算回执后显示人民币金额，外部渠道或尚无回执时显示“暂无账单”。

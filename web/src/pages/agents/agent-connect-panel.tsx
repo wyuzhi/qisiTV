@@ -1,5 +1,5 @@
 import { App, Button } from "antd";
-import { Copy } from "lucide-react";
+import { Copy, ShieldCheck } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useCopyText } from "@/hooks/use-copy-text";
@@ -46,19 +46,20 @@ export function AgentConnectPanel({ kind, onClose, onConfigured, verifiedClientI
                     <p className="text-xs leading-5 text-foreground/60">{setup.instruction}</p>
                     <pre className="max-h-64 overflow-auto rounded-md bg-surface-active px-3.5 py-3 text-[12px] leading-5 font-mono whitespace-pre-wrap break-all text-foreground/85">{setup.text}</pre>
                     <div className="flex items-center justify-between gap-3">
-                        <p className="min-w-0 text-xs leading-5 text-foreground/50">这段内容只显示一次，关掉后需要重新连接。</p>
+                        <p className="min-w-0 text-xs leading-5 text-muted-foreground">这段内容只显示一次，关掉后需要重新连接。</p>
                         <Button size="small" icon={<Copy className="size-3.5" />} onClick={() => copyText(setup.text)}>复制</Button>
                     </div>
                 </div>
             ) : registration ? (
-                <p className="py-2 text-xs leading-5 text-foreground/60">没有拿到接入内容，请断开后重新连接。</p>
+                <p className="py-2 text-xs leading-5 text-muted-foreground">没有拿到接入内容，请断开后重新连接。</p>
             ) : (
-                <div className="flex flex-col gap-3 py-1">
-                    <p className="text-xs leading-5 text-foreground/60">连接后可使用 qisiTV 的全部创作工具。每次操作的审批由 {agentClientKindLabel(kind || "other")} 负责。</p>
+                <div className="agent-setup-permissions">
+                    <h2 className="mb-2 flex items-center gap-2 text-sm font-medium"><ShieldCheck size={16} aria-hidden />连接权限</h2>
+                    <p className="m-0 text-sm leading-6 text-muted-foreground">连接后可使用 qisiTV 的全部创作工具。每次操作的审批由 {agentClientKindLabel(kind || "other")} 负责。</p>
                 </div>
             )}
             <div className="mt-4 flex justify-end gap-2">
-                <Button disabled={submitting} onClick={onClose}>{registration ? "收起" : "取消"}</Button>
+                <Button autoInsertSpace={false} disabled={submitting} onClick={onClose}>{registration ? "完成" : "取消"}</Button>
                 {!registration && <Button type="primary" loading={submitting} onClick={() => void connect()}>生成连接配置</Button>}
             </div>
         </div>

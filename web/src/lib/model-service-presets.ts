@@ -1,26 +1,142 @@
 import type { AiConfig, ModelChannel, ModelCapability } from "@/stores/use-config-store";
 import { buildApiUrl, createModelChannel } from "@/stores/use-config-store";
 import { defaultModelCapabilityConfig, hasUserModelCapability, hasVersionedModelCapability } from "@/lib/model-capabilities";
-import { inferProtocolCapabilityFromModel, modelProtocolDefinition, modelProtocolDefinitionFor, type ModelProtocolDefinition } from "@/lib/model-protocols";
+import { inferProtocolCapabilityFromModel, modelProtocolDefinition, modelProtocolDefinitionFor, protocolForEndpointHint, type ModelProtocolDefinition } from "@/lib/model-protocols";
 import { modelCapabilityDefaultsForService, isOfficialLikeAI, isQisiAPI, likeAIEndpointError, normalizeServiceBaseUrl, QISI_API_BASE_URL, OFFICIAL_LIKEAI_BASE_URL } from "@/lib/likeai-service";
 import { cleanChannelBaseUrl, isRawChannelBaseUrl } from "@/lib/channel-url";
 import { catalogEndpointCapability, type ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
 import { serviceCredentialGuide } from "@/lib/service-credentials";
-import { BUILTIN_PRESETS, COMPATIBLE_CANDIDATES, builtinPreset, builtinProtocolsAvailable, upgradeBuiltinModelProfile } from "@/lib/builtin-service-presets";
-import { DEFAULT_BASE_URL as LL2_DEFAULT_BASE_URL, LL2_CHANNEL_ID, LL2_CHANNEL_NAME } from "../../../plugin-packages/beeftv-plugin-ll2/client/index.js";
-import { DEFAULT_BASE_URL as YSDUI_DEFAULT_BASE_URL, YSDUI_CHANNEL_ICON, YSDUI_CHANNEL_ID, YSDUI_CHANNEL_NAME } from "../../../plugin-packages/beeftv-plugin-ysdui/client/index.js";
+import {
+    BUILTIN_PRESETS,
+    COMPATIBLE_CANDIDATES,
+    LL2_CHANNEL_ID,
+    YSDUI_CHANNEL_ID,
+    allKnownBuiltinPresets,
+    builtinPreset,
+    builtinProtocolsAvailable,
+    isBuiltinPartnerLiveAt,
+    subscribeBuiltinPresets,
+    upgradeBuiltinModelProfile,
+} from "@/lib/builtin-service-presets";
 
-export const MODEL_SERVICE_PRESETS = [
+export type ModelServicePresetId = "compatible" | "openai" | "gemini" | "ark" | typeof LL2_CHANNEL_ID | typeof YSDUI_CHANNEL_ID | (string & {});
+
+export type ModelServicePresetItem = {
+    id: ModelServicePresetId;
+    readonly name: string;
+    readonly subtitle: string;
+    readonly icon: string;
+    readonly baseUrl: string;
+    readonly website?: string;
+    apiFormat: "openai" | "gemini" | "likeai";
+};
+
+const QISI_SERVICE_PRESETS: readonly ModelServicePresetItem[] = [
     { id: "qisi-api", name: "qisi API", subtitle: "图片 · Seedance 视频", icon: "OpenAI", baseUrl: QISI_API_BASE_URL, apiFormat: "likeai" },
     { id: "likeai", name: "LikeAI", subtitle: "图片 · 视频 · 音频 · AI 超清", icon: "OpenAI", baseUrl: OFFICIAL_LIKEAI_BASE_URL, apiFormat: "likeai" },
-    { id: "compatible", name: "第三方模型服务", subtitle: "OpenAI 兼容 API · 中转服务", icon: "OpenAI", baseUrl: "", apiFormat: "openai" },
-    { id: LL2_CHANNEL_ID, name: LL2_CHANNEL_NAME, subtitle: "文本 · 多款主流视频 · 视频超分", icon: "OpenAI", baseUrl: LL2_DEFAULT_BASE_URL, apiFormat: "openai" },
-    { id: YSDUI_CHANNEL_ID, name: YSDUI_CHANNEL_NAME, subtitle: "文本 · 多款主流图片 · 多款主流视频", icon: YSDUI_CHANNEL_ICON, baseUrl: YSDUI_DEFAULT_BASE_URL, apiFormat: "openai" },
+];
+
+const COMPATIBLE_PRESET: ModelServicePresetItem = {
+    id: "compatible",
+    name: "第三方模型服务",
+    subtitle: "OpenAI 兼容 API · 中转服务",
+    icon: "OpenAI",
+    baseUrl: "",
+    apiFormat: "openai",
+};
+
+const DIRECT_SERVICE_PRESETS: readonly ModelServicePresetItem[] = [
     { id: "openai", name: "OpenAI", subtitle: "文本 · 图片（Sora 已停用）", icon: "OpenAI", baseUrl: "https://api.openai.com/v1", apiFormat: "openai" },
     { id: "gemini", name: "Google Gemini", subtitle: "文本 · 图片（Veo 已停用）", icon: "Gemini", baseUrl: "https://generativelanguage.googleapis.com", apiFormat: "gemini" },
     { id: "ark", name: "火山方舟", subtitle: "文本 · 即梦图片 · Seedance 视频", icon: "Volcengine", baseUrl: "https://ark.cn-beijing.volces.com/api/v3", apiFormat: "openai" },
-] as const;
-export type ModelServicePresetId = typeof MODEL_SERVICE_PRESETS[number]["id"];
+];
+
+function makeBuiltinPresetEntry(id: string): ModelServicePresetItem {
+    return {
+        id,
+        get name() {
+            return builtinPreset(id)?.name ?? id;
+        },
+        get subtitle() {
+            return builtinPreset(id)?.subtitle ?? "多模态算力服务";
+        },
+        get icon() {
+            const raw = builtinPreset(id)?.icon;
+            if (id === LL2_CHANNEL_ID && (!raw || raw === "OpenAI")) return "LL2";
+            return raw ?? "OpenAI";
+        },
+        get baseUrl() {
+            return builtinPreset(id)?.baseUrl ?? "";
+        },
+        get website() {
+            const entry = builtinPreset(id);
+            return entry?.keysUrl ?? entry?.websiteUrl;
+        },
+        apiFormat: "openai",
+    };
+}
+
+function orderedBuiltinPresetIds(): string[] {
+    return Object.entries(BUILTIN_PRESETS)
+        .sort((a, b) => (a[1].order ?? 999) - (b[1].order ?? 999))
+        .map(([id]) => id);
+}
+
+function orderedAllKnownPresetIds(): string[] {
+    return allKnownBuiltinPresets()
+        .sort((a, b) => (a[1].order ?? 999) - (b[1].order ?? 999))
+        .map(([id]) => id);
+}
+
+export const MODEL_SERVICE_PRESETS: ModelServicePresetItem[] = [];
+
+function syncModelServicePresetsArray() {
+    MODEL_SERVICE_PRESETS.splice(
+        0,
+        MODEL_SERVICE_PRESETS.length,
+        ...QISI_SERVICE_PRESETS,
+        COMPATIBLE_PRESET,
+        ...orderedAllKnownPresetIds().map((id) => makeBuiltinPresetEntry(id)),
+        ...DIRECT_SERVICE_PRESETS,
+    );
+}
+syncModelServicePresetsArray();
+subscribeBuiltinPresets(syncModelServicePresetsArray);
+
+/** 返回左侧「合作伙伴」分区展示的在期合作商列表；编辑已存渠道时保留该渠道所属的已到期或已下线合作商。 */
+export function partnerServicePresets(includePresetId?: ModelServicePresetId, nowMs = Date.now()): ModelServicePresetItem[] {
+    const items = orderedBuiltinPresetIds()
+        .filter((id) => {
+            const plugin = BUILTIN_PRESETS[id];
+            if (!plugin || plugin.partner === false) return false;
+            return isBuiltinPartnerLiveAt(plugin, nowMs) || id === includePresetId;
+        })
+        .map((id) => makeBuiltinPresetEntry(id));
+    if (includePresetId && !items.some((item) => item.id === includePresetId)) {
+        const retired = builtinPreset(includePresetId);
+        if (retired && retired.partner !== false) {
+            items.push(makeBuiltinPresetEntry(includePresetId));
+        }
+    }
+    return items;
+}
+
+export function standardServicePresets(): ModelServicePresetItem[] {
+    return [...QISI_SERVICE_PRESETS, COMPATIBLE_PRESET, ...DIRECT_SERVICE_PRESETS];
+}
+
+export function presetKeysUrl(id: ModelServicePresetId): string | undefined {
+    return builtinPreset(id)?.keysUrl;
+}
+
+export function presetPluginId(id: ModelServicePresetId): string | undefined {
+    return builtinPreset(id)?.pluginId;
+}
+
+export function presetPromoText(id: ModelServicePresetId): string | undefined {
+    return builtinPreset(id)?.promoText;
+}
+
 export const CAPABILITY_LABELS: Record<ModelCapability, string> = { text: "文本", image: "图片", video: "视频", audio: "音频" };
 
 /** 预设自带的模型数量；用于设置页说明文案，不再从渠道对象上读。 */
@@ -60,7 +176,7 @@ export function servicePresetFor(channel: ModelChannel): ModelServicePresetId {
     if (builtinPreset(channel.id)) return channel.id as ModelServicePresetId;
     try {
         const host = new URL(channel.baseUrl).hostname;
-        for (const [id, plugin] of Object.entries(BUILTIN_PRESETS)) {
+        for (const [id, plugin] of allKnownBuiltinPresets()) {
             if (plugin.hosts.includes(host) || plugin.hostSuffixes.some((suffix) => host.endsWith(suffix))) return id as ModelServicePresetId;
         }
         if (host === "api.openai.com") return "openai";
@@ -122,7 +238,7 @@ export function ysduiProtocolsAvailable(protocols: ModelProtocolDefinition[]): b
 }
 
 export function createServicePresetChannel(id: ModelServicePresetId, channelId: string, protocols?: ModelProtocolDefinition[]): ModelChannel {
-    const preset = MODEL_SERVICE_PRESETS.find((item) => item.id === id)!;
+    const preset = MODEL_SERVICE_PRESETS.find((item) => item.id === id) ?? COMPATIBLE_PRESET;
     const plugin = builtinPreset(id);
     if (plugin) {
         // 新建预设渠道时还没有旧渠道；已有渠道的自定义模型由插件自己的同步流程合并。
@@ -156,7 +272,7 @@ export function serviceModelProfile(channel: ModelChannel, item: ChannelModelCat
     const preset = channel.apiFormat === "gemini" ? "gemini" : servicePresetFor(channel);
     const plugin = builtinPreset(preset);
     const rawExisting = channel.modelProfiles?.find((profile) => profile.model === item.id);
-    const existing = rawExisting ? upgradeBuiltinModelProfile(rawExisting) : rawExisting;
+    const existing = rawExisting ? upgradeBuiltinModelProfile(rawExisting, channel) : rawExisting;
     if (existing?.protocol && !explicitCapability) {
         const matching = protocols.filter((p) => p.value === existing.protocol && p.enabled !== false);
         if (matching.some((p) => p.module)) {
@@ -170,11 +286,13 @@ export function serviceModelProfile(channel: ModelChannel, item: ChannelModelCat
                 : (nextCapability === "image" || nextCapability === "video") && usable
                   ? defaultModelCapabilityConfig(usable.value, item.id, protocols)
                   : undefined;
+            const inputModalities = item.inputModalities?.length ? item.inputModalities : existing.inputModalities;
             return {
                 ...existing,
                 displayName: item.displayName || existing.displayName,
                 capability: nextCapability,
                 protocol: usable?.value ?? existing.protocol,
+                ...(inputModalities?.length ? { inputModalities } : {}),
                 authType: usable ? usable.authType : existing.authType,
                 capabilitySource: keepUser ? "user" : undefined,
                 capabilityConfig: nextConfig,
@@ -191,13 +309,17 @@ export function serviceModelProfile(channel: ModelChannel, item: ChannelModelCat
             projectedWorkflowConfig && JSON.stringify(projectedWorkflowConfig) !== JSON.stringify(existing.capabilityConfig)
                 ? projectedWorkflowConfig
                 : existing.capabilityConfig;
+        const nextInputModalities = item.inputModalities?.length ? item.inputModalities : existing.inputModalities;
+        const inputModalitiesChanged = JSON.stringify(nextInputModalities || []) !== JSON.stringify(existing.inputModalities || []);
         // 旧 ID 落盘时换成现在的 ID，下次打开就是新 ID。
-        if (usable && (usable.value !== existing.protocol || usable.authType !== existing.authType || repairedCapabilityConfig !== existing.capabilityConfig)) {
-            return { ...existing, protocol: usable.value, authType: usable.authType, capabilityConfig: repairedCapabilityConfig };
+        if (usable && (usable.value !== existing.protocol || usable.authType !== existing.authType || repairedCapabilityConfig !== existing.capabilityConfig || inputModalitiesChanged)) {
+            return { ...existing, protocol: usable.value, authType: usable.authType, capabilityConfig: repairedCapabilityConfig, ...(nextInputModalities?.length ? { inputModalities: nextInputModalities } : {}) };
         }
         const currentProtocol = existing.protocol;
         const fromBuiltin = plugin?.protocolPrefixes.some((prefix) => currentProtocol.startsWith(prefix)) ?? false;
-        if (usable || !fromBuiltin) return existing;
+        if (usable || !fromBuiltin) {
+            return inputModalitiesChanged ? { ...existing, ...(nextInputModalities?.length ? { inputModalities: nextInputModalities } : {}) } : existing;
+        }
     }
     const presetModel = plugin?.models.find((presetItem) => presetItem.model === item.id);
     if (presetModel && (!explicitCapability || explicitCapability === presetModel.capability)) {
@@ -226,8 +348,10 @@ export function serviceModelProfile(channel: ModelChannel, item: ChannelModelCat
         ark: { text: "chat-completion", image: "volcengine-ark-image", video: "volcengine-ark-video" },
     };
     const candidates = plugin?.candidates ?? baseCandidates[preset] ?? {};
-    const endpoints: Record<string, string> = { "responses": "openai-response", "openai-responses": "openai-response", "chat.completions": "chat-completion", "chat-completions": "chat-completion", "images.generations": "openai-image", "image-generation": "openai-image", "audio.speech": "openai-audio", "openai-video": "newapi", "openai-videos": "newapi", "video-generations-json": "video-generations-json", "volcengine-ark-video": "volcengine-ark-video" };
-    const endpoint = item.supportedEndpointTypes?.map((value) => endpoints[value.trim().toLowerCase()]).find((id) => protocols.some((p) => p.value === id && p.capability === capability && p.enabled !== false));
+    const presetEndpointOverrides: Record<string, string> = { "openai-video": "newapi", "openai-videos": "newapi", "video-generations-json": "video-generations-json", "volcengine-ark-video": "volcengine-ark-video" };
+    const endpoint = item.supportedEndpointTypes
+        ?.map((value) => protocolForEndpointHint([value], presetEndpointOverrides))
+        .find((id) => Boolean(id) && protocols.some((p) => p.value === id && p.capability === capability && p.enabled !== false));
     const inherited = modelProtocolDefinitionFor(channel.interfaceType, capability, protocols)?.value;
     let proposed = inherited || endpoint || candidates[capability];
     // Model names identify a family, not a provider's wire protocol. Ask the
@@ -235,7 +359,8 @@ export function serviceModelProfile(channel: ModelChannel, item: ChannelModelCat
     if (fullvideoFull && capability === "video" && !inherited) proposed = item.supportedEndpointTypes?.includes("full-video") ? "full-video" : undefined;
     const definition = protocols.find((p) => p.value === proposed && p.capability === capability && p.enabled !== false);
     const protocol = definition?.value;
-    return { ...existing, model: item.id, displayName: existing?.displayName || item.displayName, capability, protocol, authType: definition ? definition.authType : existing?.authType, capabilitySource: existing?.capability === capability ? existing.capabilitySource : undefined, capabilityConfig: existing?.capability === capability && existing.capabilityConfig ? existing.capabilityConfig : (capability === "image" || capability === "video") && protocol ? modelCapabilityDefaultsForService(protocol, item.id, channel.baseUrl, protocols) : undefined };
+    const inputModalities = item.inputModalities?.length ? item.inputModalities : existing?.inputModalities;
+    return { ...existing, model: item.id, displayName: existing?.displayName || item.displayName, capability, protocol, ...(inputModalities?.length ? { inputModalities } : {}), authType: definition ? definition.authType : existing?.authType, capabilitySource: existing?.capability === capability ? existing.capabilitySource : undefined, capabilityConfig: existing?.capability === capability && existing.capabilityConfig ? existing.capabilityConfig : (capability === "image" || capability === "video") && protocol ? modelCapabilityDefaultsForService(protocol, item.id, channel.baseUrl, protocols) : undefined };
 }
 
 export function channelAllowsEmptyAPIKey(channel: Pick<ModelChannel, "models" | "modelProfiles" | "interfaceType">, protocols?: ModelProtocolDefinition[]) {

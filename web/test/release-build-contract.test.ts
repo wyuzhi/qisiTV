@@ -17,7 +17,7 @@ describe("website and headless engine release contract", () => {
             writeFileSync(resolve(fixture, "test/isolated.test.ts"), '// globalThis document\nimport {test, expect} from "bun:test"; test("fixture pass", () => expect(1).toBe(1));');
             for (const concurrency of ["1", "2"]) {
                 const result = Bun.spawnSync([process.execPath, "scripts/run-test-suite.mjs"], {
-                    cwd: fixture, env: { ...process.env, QISITV_TEST_CONCURRENCY: concurrency },
+                    cwd: fixture, env: { ...process.env, BEEFTV_TEST_SHARD: "", QISITV_TEST_CONCURRENCY: concurrency },
                     stdout: "pipe", stderr: "pipe",
                 });
                 expect(result.exitCode).not.toBe(0);

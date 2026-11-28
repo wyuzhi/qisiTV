@@ -244,10 +244,7 @@ test("personal library filters history on server before paging and avoids raw JS
     await page.goto("about:blank");
     personalPaginationFixture = true;
     personalPageRequests = 0;
-    await page.goto(server.url.toString());
-    await page.getByRole("dialog").waitFor();
-    await page.keyboard.press("Escape");
-    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    await page.goto(`${server.url}?picker=0`);
     await page.getByRole("button", { name: "查看素材：personal-1", exact: true }).waitFor();
     // Check that filtering happens on the server before pagination. A repeated
     // fetch of the same first page does not constitute scanning a later page.

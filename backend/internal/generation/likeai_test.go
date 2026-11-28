@@ -89,7 +89,7 @@ func TestLikeAIUpscaleExecutesUploadSubmitPollDownloadAndResumesOriginal(t *test
 			})
 			runtime := taskRuntime(func(runtime *Runtime) {
 				runtime.Images = port
-				runtime.Resources = upscaleResources{data: payload, kind: kind}
+				runtime.Resources = newLocalUpscaleResources(t, kind, payload)
 			})
 			input := Input{Mode: kind, Prompt: "AI 超清", Config: Config{BaseURL: LikeAIBaseURL, APIKey: "synthetic-upscale", Model: model, InterfaceType: "likeai-" + kind}, Upscale: &UpscaleOptions{Factor: 1}}
 			if kind == "image" {
