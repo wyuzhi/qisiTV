@@ -154,7 +154,8 @@ test("header drag handle stays disabled for locked and readOnly nodes and starts
 
 test("local repaint keeps the image title and rename editor clear of its controls", async () => {
     await page.goto(server.url.href + "?image&mask");
-    await page.locator(".canvas-node-shell").dblclick();
+    await page.addStyleTag({ content: styles });
+    await page.locator(".canvas-node-shell").dblclick({ position: { x: 40, y: 40 } });
     expect(await page.locator(".canvas-node-external-header").count()).toBe(0);
     expect(await page.getByRole("textbox", { name: "节点名称", exact: true }).count()).toBe(0);
 }, 15000);
