@@ -245,7 +245,10 @@ func TestCanvasDeleteRetainsDrawingTombstoneAcrossRecreate(t *testing.T) {
 	if err := svc.DeleteUserCanvasProject("owner", "canvas"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.UpsertUserCanvasProject("owner", json.RawMessage(`{"id":"canvas","revision":0,"title":"new","nodes":[]}`)); err != nil {
+	if _, err := svc.UpsertUserCanvasProject("owner", json.RawMessage(`{"id":"canvas","revision":0,"title":"late-zombie","nodes":[]}`)); err == nil {
+		t.Fatal("expected late revision=0 upsert after delete to be rejected by durable deletion tombstone")
+	}
+	if _, err := svc.RestoreDeletedUserCanvasProject("owner", json.RawMessage(`{"id":"canvas","revision":0,"title":"new","nodes":[]}`)); err != nil {
 		t.Fatal(err)
 	}
 	_, err := svc.UpsertUserCanvasDrawing("owner", "canvas", "sketch", raw)
@@ -584,7 +587,7 @@ type quotaAdmit struct {
 	delta    int64
 }
 
-func (h *recordingQuotaHost) AdmitStructuredQuota(_ repository.UserStorageUsage, kind string, creating bool, deltaBytes int64) error {
+func (h *recordingQuotaHost) AdmitStructuredQuota(_ func() (repository.UserStorageUsage, error), kind string, creating bool, deltaBytes int64) error {
 	h.admits = append(h.admits, quotaAdmit{kind: kind, creating: creating, delta: deltaBytes})
 	return nil
 }
@@ -594,7 +597,11 @@ type limitedQuotaHost struct {
 	limit int64
 }
 
-func (h *limitedQuotaHost) AdmitStructuredQuota(usage repository.UserStorageUsage, _ string, _ bool, deltaBytes int64) error {
+func (h *limitedQuotaHost) AdmitStructuredQuota(loadUsage func() (repository.UserStorageUsage, error), _ string, _ bool, deltaBytes int64) error {
+	usage, err := loadUsage()
+	if err != nil {
+		return err
+	}
 	if usage.AssetBytes+usage.CanvasBytes+deltaBytes > h.limit {
 		mb := h.limit >> 20
 		if mb < 1 {

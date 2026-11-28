@@ -75,7 +75,7 @@ func TestWorkflowMigratedMediaProbesBeforeMergeAndDurationBinding(t *testing.T) 
 			if err := db.First(&stored, "id = ?", resource.ID).Error; err != nil || stored.DurationMs != 400 || stored.Width != 32 || stored.Height != 24 {
 				t.Fatalf("trusted facts not persisted: %+v %v", stored, err)
 			}
-			if _, err := svc.workflowResource("other", resource.ID, "video"); err == nil {
+			if _, err := cw.ReadyResource(svc.repo, "other", resource.ID, "video", svc.EnsureResourceMediaMetadata); err == nil {
 				t.Fatal("foreign resource reached probe")
 			}
 		})

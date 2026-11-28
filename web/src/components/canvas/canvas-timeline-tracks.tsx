@@ -1,19 +1,55 @@
-import { Button, Dropdown, Input, InputNumber, Progress } from "antd";
+import { Button, Dropdown } from "antd";
 import { Tooltip } from "@/components/ui/base/tooltip";
-import { Captions, Clapperboard, FolderOpen, Library, Lock, LockOpen, Maximize2, MoreHorizontal, Music2, Plus, Scissors, Trash2, Upload, Video, Wand2, ZoomIn, ZoomOut } from "lucide-react";
-import type { PointerEvent as ReactPointerEvent, RefObject } from "react";
+import {
+    Eye,
+    EyeOff,
+    FolderOpen,
+    Image as ImageIcon,
+    Library,
+    Lock,
+    LockOpen,
+    Maximize2,
+    MoreHorizontal,
+    Music2,
+    Plus,
+    Redo2,
+    Scissors,
+    Trash2,
+    Undo2,
+    Upload,
+    Video,
+    Volume2,
+    VolumeX,
+    ZoomIn,
+    ZoomOut,
+} from "lucide-react";
+import { useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 
 import { CanvasTimelineRuler } from "./canvas-timeline-ruler";
 import type { CanvasTheme } from "@/lib/canvas-theme";
-import { MIN_CLIP_DURATION_MS, formatTimelineTime } from "@/lib/timeline/timeline-view";
+import { formatTimelineTime } from "@/lib/timeline/timeline-view";
 import type { CanvasNodeData } from "@/types/canvas";
-import type { TimelineClip, TimelineProject } from "@/types/timeline";
+import type { TimelineProject, TimelineTrack } from "@/types/timeline";
+
+export { CanvasTimelineInspector } from "./canvas-timeline-inspector";
 
 export const TRACK_ROW_HEIGHT = 52;
+export const TIMELINE_UPLOAD_ACCEPT = ".mp4,.mov,.m4v,.mkv,.webm,.avi,.mp3,.wav,.m4a,.aac,.flac,.ogg,.opus,.png,.jpg,.jpeg,.webp";
+
+function nodeMenuIcon(type: CanvasNodeData["type"]) {
+    if (type === "video") return <Video className="size-3.5 shrink-0" />;
+    if (type === "image") return <ImageIcon className="size-3.5 shrink-0" />;
+    return <Music2 className="size-3.5 shrink-0" />;
+}
 
 type CanvasTimelineToolbarProps = {
     theme: CanvasTheme;
     playheadMs: number;
+    onResetPlayhead?: () => void;
+    canUndo: boolean;
+    canRedo: boolean;
+    onUndo: () => void;
+    onRedo: () => void;
     snapEnabled: boolean;
     onToggleSnap: () => void;
     onZoomOut: () => void;
@@ -37,6 +73,11 @@ type CanvasTimelineToolbarProps = {
 export function CanvasTimelineToolbar({
     theme,
     playheadMs,
+    onResetPlayhead,
+    canUndo,
+    canRedo,
+    onUndo,
+    onRedo,
     snapEnabled,
     onToggleSnap,
     onZoomOut,
@@ -57,12 +98,25 @@ export function CanvasTimelineToolbar({
     uploadInputRef,
 }: CanvasTimelineToolbarProps) {
     return (
-        <div ref={toolbarRef} className="canvas-timeline-toolbar media-editor-toolbar flex flex-wrap items-center gap-2" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
-            <span className="min-w-24 rounded-md border px-2 py-1 text-xs font-semibold tabular-nums" style={{ borderColor: theme.toolbar.border, background: theme.node.fill, color: theme.accent.primary }}>
+        <div ref={toolbarRef} className="canvas-timeline-toolbar media-editor-toolbar flex shrink-0 flex-wrap items-center gap-2" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
+            <button
+                type="button"
+                title="回到时间线起点"
+                aria-label={`当前播放头 ${formatTimelineTime(playheadMs)}，点击回到起点`}
+                onClick={onResetPlayhead}
+                className="min-w-24 rounded-md border px-2 py-1 text-left text-xs font-medium tabular-nums transition hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+                style={{ borderColor: theme.toolbar.border, background: theme.node.fill, color: theme.accent.primary }}
+            >
                 {formatTimelineTime(playheadMs)}
-            </span>
+            </button>
+            <Tooltip title="撤销（⌘/Ctrl + Z）">
+                <Button size="small" aria-label="撤销" disabled={!canUndo} icon={<Undo2 className="size-3.5" />} onClick={onUndo} />
+            </Tooltip>
+            <Tooltip title="重做（⇧ + ⌘/Ctrl + Z）">
+                <Button size="small" aria-label="重做" disabled={!canRedo} icon={<Redo2 className="size-3.5" />} onClick={onRedo} />
+            </Tooltip>
             <Tooltip title={snapEnabled ? "关闭吸附" : "开启吸附"}>
-                <Button size="small" icon={<Scissors className="size-3.5" />} onClick={onToggleSnap}>
+                <Button size="small" icon={<Scissors className="size-3.5" />} aria-pressed={snapEnabled} onClick={onToggleSnap}>
                     {snapEnabled ? "吸附开" : "吸附关"}
                 </Button>
             </Tooltip>
@@ -87,7 +141,7 @@ export function CanvasTimelineToolbar({
                                               key: item.id,
                                               label: (
                                                   <span className="inline-flex max-w-56 items-center gap-2 truncate">
-                                                      {item.type === "video" ? <Video className="size-3.5" /> : <Music2 className="size-3.5" />}
+                                                      {nodeMenuIcon(item.type)}
                                                       {item.title || "未命名素材"}
                                                   </span>
                                               ),
@@ -119,7 +173,7 @@ export function CanvasTimelineToolbar({
                                 key: item.id,
                                 label: (
                                     <span className="inline-flex max-w-56 items-center gap-2 truncate">
-                                        {item.type === "video" ? <Video className="size-3.5" /> : <Music2 className="size-3.5" />}
+                                        {nodeMenuIcon(item.type)}
                                         {item.title || "未命名素材"}
                                     </span>
                                 ),
@@ -161,7 +215,7 @@ export function CanvasTimelineToolbar({
             <input
                 ref={uploadInputRef}
                 type="file"
-                accept="video/*,audio/mpeg,audio/wav,audio/x-wav,.mp3,.wav"
+                accept={TIMELINE_UPLOAD_ACCEPT}
                 multiple
                 className="hidden"
                 onChange={(event) => {
@@ -193,6 +247,10 @@ type CanvasTimelineTrackAreaProps = {
     onClipPointerDown: (event: ReactPointerEvent<HTMLDivElement>, clipId: string, mode: "move" | "trim-start" | "trim-end") => void;
     onClipPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
     onClipPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
+    onToggleTrackMute: (trackId: string) => void;
+    onToggleTrackVisibility: (trackId: string) => void;
+    onUploadFiles: (files: FileList | null) => void;
+    onTriggerUpload: () => void;
 };
 
 export function CanvasTimelineTrackArea({
@@ -209,12 +267,47 @@ export function CanvasTimelineTrackArea({
     onClipPointerDown,
     onClipPointerMove,
     onClipPointerUp,
+    onToggleTrackMute,
+    onToggleTrackVisibility,
+    onUploadFiles,
+    onTriggerUpload,
 }: CanvasTimelineTrackAreaProps) {
+    const [dragOver, setDragOver] = useState(false);
     const trackLabel = (trackId: string) => draft.tracks.find((track) => track.id === trackId)?.label || trackId;
-    const renderTrackRow = (trackId: string, label: string) => {
-        const clips = draft.clips.filter((clip) => clip.trackId === trackId).sort((a, b) => a.startMs - b.startMs);
+    const isEmpty = draft.clips.length === 0;
+
+    const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+        if (!event.dataTransfer?.types?.includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = "copy";
+        if (!dragOver) setDragOver(true);
+    };
+
+    const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        setDragOver(false);
+    };
+
+    const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+        event.preventDefault();
+        setDragOver(false);
+        if (event.dataTransfer.files?.length) {
+            onUploadFiles(event.dataTransfer.files);
+        }
+    };
+
+    const renderTrackRow = (track: TimelineTrack) => {
+        const clips = draft.clips.filter((clip) => clip.trackId === track.id).sort((a, b) => a.startMs - b.startMs);
+        const hidden = track.visible === false;
         return (
-            <div key={trackId} className="relative border-b" style={{ height: TRACK_ROW_HEIGHT, borderColor: theme.timeline.trackBorder, background: theme.timeline.trackFill }}>
+            <div
+                key={track.id}
+                data-timeline-track-row={track.id}
+                data-track-hidden={hidden ? "true" : "false"}
+                data-track-muted={track.muted ? "true" : "false"}
+                className={`relative border-b transition-opacity ${hidden ? "opacity-40" : ""}`}
+                style={{ height: TRACK_ROW_HEIGHT, borderColor: theme.timeline.trackBorder, background: theme.timeline.trackFill }}
+            >
                 {clips.map((clip) => {
                     const isSelected = clip.id === selectedClipId;
                     const left = Math.round(clip.startMs * pxPerMs);
@@ -228,7 +321,7 @@ export function CanvasTimelineTrackArea({
                             data-timeline-clip-kind={clip.kind}
                             data-selected={isSelected}
                             data-timeline-clip-node-id={clip.nodeId}
-                            className={`absolute top-1 flex h-[calc(100%-8px)] cursor-grab touch-none select-none items-center overflow-hidden rounded-md border text-xs leading-none active:cursor-grabbing`}
+                            className="absolute top-1 flex h-[calc(100%-8px)] cursor-grab touch-none select-none items-center overflow-hidden rounded-md border text-xs leading-none active:cursor-grabbing"
                             style={{
                                 left,
                                 width,
@@ -241,18 +334,25 @@ export function CanvasTimelineTrackArea({
                             onPointerUp={onClipPointerUp}
                             onPointerCancel={onClipPointerUp}
                             onClick={(event) => event.stopPropagation()}
-                            title={`${clip.title || label} · ${formatTimelineTime(clip.startMs)}~${formatTimelineTime(clip.startMs + clip.durationMs)}`}
+                            title={`${clip.title || track.label} · ${formatTimelineTime(clip.startMs)}~${formatTimelineTime(clip.startMs + clip.durationMs)}`}
                         >
                             {!isSubtitle ? (
                                 <div
-                                    className="absolute bottom-0 left-0 top-0 w-2 cursor-ew-resize opacity-0 hover:opacity-100"
+                                    className="absolute bottom-0 left-0 top-0 w-2 cursor-ew-resize touch-none opacity-0 hover:opacity-100"
                                     style={{ background: theme.timeline.handle }}
                                     onPointerDown={(event) => onClipPointerDown(event, clip.id, "trim-start")}
                                 />
                             ) : null}
-                            <span className="pointer-events-none min-w-0 flex-1 truncate px-2">{clip.title || trackLabel(clip.trackId)}</span>
+                            <span className="pointer-events-none flex min-w-0 flex-1 items-center gap-1 truncate px-2">
+                                {clip.kind === "image" ? <ImageIcon className="size-3 shrink-0 opacity-75" aria-hidden="true" /> : null}
+                                <span className="truncate">{clip.title || trackLabel(clip.trackId)}</span>
+                            </span>
                             {!isSubtitle ? (
-                                <div className="absolute bottom-0 right-0 top-0 w-2 cursor-ew-resize opacity-0 hover:opacity-100" style={{ background: theme.timeline.handle }} onPointerDown={(event) => onClipPointerDown(event, clip.id, "trim-end")} />
+                                <div
+                                    className="absolute bottom-0 right-0 top-0 w-2 cursor-ew-resize touch-none opacity-0 hover:opacity-100"
+                                    style={{ background: theme.timeline.handle }}
+                                    onPointerDown={(event) => onClipPointerDown(event, clip.id, "trim-end")}
+                                />
                             ) : null}
                         </div>
                     );
@@ -264,196 +364,91 @@ export function CanvasTimelineTrackArea({
 
     const sortedTracks = draft.tracks.slice().sort((a, b) => a.order - b.order);
     return (
-        <div className="timeline-editor-tracks flex min-h-0 flex-1">
-            <div className="flex w-44 shrink-0 flex-col border-r" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
+        <div
+            className="timeline-editor-tracks relative flex min-h-44 flex-1"
+            onDragOver={handleDragOver}
+            onDragLeave={handleDragLeave}
+            onDrop={handleDrop}
+        >
+            <div className="flex w-24 shrink-0 flex-col border-r sm:w-52" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
                 <div className="shrink-0 border-b" style={{ height: 32, borderColor: theme.toolbar.border }} />
-                {sortedTracks.map((track) => (
-                    <div key={track.id} className="flex items-center gap-2 border-b px-3" style={{ height: TRACK_ROW_HEIGHT, borderColor: theme.toolbar.border }}>
-                        <span className="grid size-6 shrink-0 place-items-center rounded-md text-xs font-semibold" style={{ background: theme.accent.primarySoft, color: theme.accent.primary }}>
-                            {track.kind === "video" ? "V" : track.kind === "audio" ? "A" : "S"}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-xs">{track.label}</span>
-                        {track.locked ? <Lock className="size-3 opacity-40" /> : <LockOpen className="size-3 opacity-40" />}
-                    </div>
-                ))}
+                {sortedTracks.map((track) => {
+                    const hidden = track.visible === false;
+                    const muted = Boolean(track.muted);
+                    const canMute = track.kind === "video" || track.kind === "audio";
+                    return (
+                        <div key={track.id} className="flex items-center gap-1.5 border-b px-2 sm:px-2.5" style={{ height: TRACK_ROW_HEIGHT, borderColor: theme.toolbar.border }}>
+                            <span className="grid size-6 shrink-0 place-items-center rounded-md text-xs font-medium" style={{ background: theme.accent.primarySoft, color: theme.accent.primary }}>
+                                {track.kind === "video" ? "V" : track.kind === "audio" ? "A" : track.kind === "image" ? "I" : "S"}
+                            </span>
+                            <span className={`min-w-0 flex-1 truncate text-xs leading-[18px] ${hidden ? "opacity-45" : ""}`}>{track.label}</span>
+                            {canMute ? (
+                                <button
+                                    type="button"
+                                    data-track-mute-toggle={track.id}
+                                    aria-label={muted ? `取消静音 ${track.label}` : `静音轨道 ${track.label}`}
+                                    aria-pressed={muted}
+                                    title={muted ? "取消静音" : "静音轨道"}
+                                    onClick={() => onToggleTrackMute(track.id)}
+                                    className="grid size-6 shrink-0 place-items-center rounded transition hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+                                    style={{
+                                        color: muted ? theme.accent.primary : theme.node.muted,
+                                        background: muted ? theme.accent.primarySoft : "transparent",
+                                    }}
+                                >
+                                    {muted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}
+                                </button>
+                            ) : null}
+                            <button
+                                type="button"
+                                data-track-visibility-toggle={track.id}
+                                aria-label={hidden ? `显示轨道 ${track.label}` : `隐藏轨道 ${track.label}`}
+                                aria-pressed={hidden}
+                                title={hidden ? "显示轨道" : "隐藏轨道"}
+                                onClick={() => onToggleTrackVisibility(track.id)}
+                                className="grid size-6 shrink-0 place-items-center rounded transition hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)]"
+                                style={{
+                                    color: hidden ? theme.accent.primary : theme.node.muted,
+                                    background: hidden ? theme.accent.primarySoft : "transparent",
+                                }}
+                            >
+                                {hidden ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
+                            </button>
+                            {track.locked ? <Lock className="size-3 shrink-0 opacity-45" aria-hidden="true" /> : <LockOpen className="size-3 shrink-0 opacity-30" aria-hidden="true" />}
+                        </div>
+                    );
+                })}
             </div>
 
-            <div ref={trackAreaRef} className="thin-scrollbar min-w-0 flex-1 overflow-auto" data-canvas-no-zoom>
+            <div ref={trackAreaRef} className="thin-scrollbar relative min-w-0 flex-1 overflow-auto" data-canvas-no-zoom>
                 <div ref={scrollRef} style={{ width: trackWidth }} className="min-h-full">
-                    <CanvasTimelineRuler pxPerMs={pxPerMs} durationMs={durationMs} playheadMs={playheadMs} width={trackWidth} theme={theme} onSeek={onSeek} />
-                    {sortedTracks.map((track) => renderTrackRow(track.id, track.label))}
+                    <CanvasTimelineRuler pxPerMs={pxPerMs} durationMs={durationMs} playheadMs={playheadMs} width={trackWidth} theme={theme} scrollContainerRef={trackAreaRef} onSeek={onSeek} />
+                    {sortedTracks.map((track) => renderTrackRow(track))}
                 </div>
-            </div>
-        </div>
-    );
-}
-
-type CanvasTimelineInspectorProps = {
-    draft: TimelineProject;
-    theme: CanvasTheme;
-    durationMs: number;
-    exporting: boolean;
-    exportPercent: number;
-    exportDetail: string;
-    finalizingExport: boolean;
-    saving: boolean;
-    hasVideoClips: boolean;
-    selectedSubtitleClip: TimelineClip | null;
-    selectedMediaClip: TimelineClip | null;
-    onOpenSubtitleDialog?: (nodeId: string) => void;
-    onUpdateClip: (clipId: string, patch: Partial<TimelineClip>) => void;
-    onUpdateSelectedMediaNumbers: (patch: Partial<TimelineClip>) => void;
-    onSplitClipAtPlayhead: () => void;
-    onAbortExport: () => void;
-    onExport: () => void;
-    onCreateAssembledNode: () => void;
-    onClose: () => void;
-    onSave: () => void;
-};
-
-export function CanvasTimelineInspector({
-    draft,
-    theme,
-    durationMs,
-    exporting,
-    exportPercent,
-    exportDetail,
-    finalizingExport,
-    saving,
-    hasVideoClips,
-    selectedSubtitleClip,
-    selectedMediaClip,
-    onOpenSubtitleDialog,
-    onUpdateClip,
-    onUpdateSelectedMediaNumbers,
-    onSplitClipAtPlayhead,
-    onAbortExport,
-    onExport,
-    onCreateAssembledNode,
-    onClose,
-    onSave,
-}: CanvasTimelineInspectorProps) {
-    const trackLabel = (trackId: string) => draft.tracks.find((track) => track.id === trackId)?.label || trackId;
-    const selectedMediaRightEdgeMs = selectedMediaClip ? selectedMediaClip.startMs + selectedMediaClip.durationMs : 0;
-    const selectedMediaMinStartMs = selectedMediaClip ? (selectedMediaClip.sourceStartMs ? Math.max(0, selectedMediaClip.startMs - selectedMediaClip.sourceStartMs) : 0) : 0;
-    const selectedMediaMaxStartMs = selectedMediaClip ? Math.max(selectedMediaMinStartMs, selectedMediaRightEdgeMs - MIN_CLIP_DURATION_MS) : 0;
-    const selectedMediaSourceDurationMs = selectedMediaClip?.sourceDurationMs;
-    const selectedMediaMaxDurationMs = selectedMediaSourceDurationMs !== undefined ? Math.max(MIN_CLIP_DURATION_MS, selectedMediaSourceDurationMs) : 3_600_000;
-    const selectedMediaMaxSourceStartMs = selectedMediaSourceDurationMs !== undefined ? Math.max(0, selectedMediaSourceDurationMs - (selectedMediaClip?.durationMs || 0)) : 3_600_000;
-
-    return (
-        <>
-            {exporting ? (
-                <div className="border-t px-4 py-2" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
-                    <Progress percent={exportPercent} size="small" format={() => exportDetail} />
-                    <Button size="small" disabled={finalizingExport} onClick={onAbortExport}>
-                        取消导出
-                    </Button>
-                </div>
-            ) : null}
-
-            {selectedSubtitleClip ? (
-                <div className="border-t px-4 py-2.5" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
-                    <div className="mb-1.5 flex items-center gap-2 text-xs">
-                        <span className="font-semibold" style={{ color: theme.accent.primary }}>
-                            字幕编辑
-                        </span>
-                        <span className="opacity-45">保存后更新工程字幕</span>
-                        {onOpenSubtitleDialog && selectedSubtitleClip.nodeId ? (
-                            <Button size="small" className="ml-auto" icon={<Captions className="size-3.5" />} onClick={() => onOpenSubtitleDialog(selectedSubtitleClip.nodeId)}>
-                                精细编辑（SRT/高亮/样式）
+                {isEmpty ? (
+                    <div
+                        data-timeline-empty-state
+                        className="pointer-events-none absolute inset-x-0 bottom-0 top-8 flex items-center justify-center px-4"
+                    >
+                        <div
+                            className="pointer-events-auto flex flex-col items-center gap-2 rounded-xl border border-dashed px-5 py-4 text-center"
+                            style={{
+                                borderColor: dragOver ? theme.accent.primary : theme.toolbar.border,
+                                background: theme.toolbar.panel,
+                                color: theme.node.text,
+                            }}
+                        >
+                            <div className="text-[13px] font-medium leading-5">拖入或上传本地视频、音频、图片开始剪辑</div>
+                            <div className="text-xs leading-[18px]" style={{ color: theme.node.muted }}>
+                                支持 MP4 / MOV / MKV / WebM、MP3 / WAV / M4A / FLAC 与 PNG / JPG / WebP
+                            </div>
+                            <Button size="small" type="primary" icon={<Upload className="size-3.5" />} onClick={onTriggerUpload}>
+                                上传本地素材
                             </Button>
-                        ) : null}
-                    </div>
-                    <div className="flex items-start gap-3">
-                        <Input.TextArea autoSize={{ minRows: 1, maxRows: 3 }} value={selectedSubtitleClip.text || ""} placeholder="字幕文本" className="flex-1" onChange={(event) => onUpdateClip(selectedSubtitleClip.id, { text: event.target.value })} />
-                        <div className="flex shrink-0 items-center gap-1.5 text-xs">
-                            <InputNumber size="small" min={0} step={100} value={selectedSubtitleClip.startMs} onChange={(startMs) => onUpdateClip(selectedSubtitleClip.id, { startMs: startMs ?? 0 })} className="w-28" />
-                            <span className="opacity-40">→</span>
-                            <InputNumber
-                                size="small"
-                                min={0}
-                                step={100}
-                                value={selectedSubtitleClip.startMs + selectedSubtitleClip.durationMs}
-                                onChange={(endMs) => onUpdateClip(selectedSubtitleClip.id, { durationMs: Math.max(MIN_CLIP_DURATION_MS, (endMs ?? 0) - selectedSubtitleClip.startMs) })}
-                                className="w-28"
-                            />
-                            <span className="opacity-40">毫秒</span>
                         </div>
                     </div>
-                </div>
-            ) : null}
-
-            {selectedMediaClip ? (
-                <div className="border-t px-4 py-2.5" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
-                    <div className="mb-1.5 flex items-center gap-2 text-xs">
-                        <span className="font-semibold" style={{ color: theme.accent.primary }}>
-                            片段编辑
-                        </span>
-                        <span className="min-w-0 flex-1 truncate opacity-45">{selectedMediaClip.title || trackLabel(selectedMediaClip.trackId)}</span>
-                        <Button size="small" icon={<Scissors className="size-3.5" />} onClick={onSplitClipAtPlayhead}>
-                            在播放头分割
-                        </Button>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs">
-                        <span className="opacity-50">起点</span>
-                        <InputNumber
-                            size="small"
-                            min={selectedMediaMinStartMs}
-                            max={selectedMediaMaxStartMs}
-                            step={100}
-                            className="w-28"
-                            value={selectedMediaClip.startMs}
-                            onChange={(value) => onUpdateSelectedMediaNumbers({ startMs: Math.max(selectedMediaMinStartMs, Math.min(selectedMediaMaxStartMs, value ?? selectedMediaClip.startMs)) })}
-                        />
-                        <span className="opacity-50">时长</span>
-                        <InputNumber
-                            size="small"
-                            min={MIN_CLIP_DURATION_MS}
-                            max={selectedMediaMaxDurationMs}
-                            step={100}
-                            className="w-28"
-                            value={selectedMediaClip.durationMs}
-                            onChange={(value) => onUpdateSelectedMediaNumbers({ durationMs: Math.max(MIN_CLIP_DURATION_MS, Math.min(selectedMediaMaxDurationMs, value ?? selectedMediaClip.durationMs)) })}
-                        />
-                        <span className="opacity-50">源内起点</span>
-                        <InputNumber
-                            size="small"
-                            min={0}
-                            max={selectedMediaMaxSourceStartMs}
-                            step={100}
-                            className="w-28"
-                            value={selectedMediaClip.sourceStartMs ?? 0}
-                            onChange={(value) => onUpdateSelectedMediaNumbers({ sourceStartMs: Math.max(0, Math.min(selectedMediaMaxSourceStartMs, value ?? (selectedMediaClip.sourceStartMs || 0))) })}
-                        />
-                        <span className="opacity-50">源内结束</span>
-                        <span className="tabular-nums" style={{ color: theme.accent.primary }}>
-                            {formatTimelineTime((selectedMediaClip.sourceStartMs || 0) + selectedMediaClip.durationMs)}
-                        </span>
-                        <span className="ml-auto hidden opacity-45 sm:inline">数值微调精确裁剪，播放头处可分割；拖拽手柄快速裁剪</span>
-                    </div>
-                </div>
-            ) : null}
-
-            <div className="media-editor-footer flex flex-wrap items-center gap-3" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
-                <span className="text-xs opacity-60">
-                    总时长 {formatTimelineTime(durationMs)} · {draft.clips.length} 个片段 · {draft.tracks.length} 条轨道
-                </span>
-                <div className="ml-auto flex items-center gap-2">
-                    <Button size="small" type="primary" icon={<Clapperboard className="size-3.5" />} loading={exporting} disabled={!hasVideoClips} onClick={onExport}>
-                        导出成片
-                    </Button>
-                    <Button size="small" icon={<Wand2 className="size-3.5" />} loading={exporting} disabled={!hasVideoClips} onClick={onCreateAssembledNode}>
-                        生成新片段
-                    </Button>
-                    <Button size="small" disabled={saving || finalizingExport} onClick={onClose}>
-                        取消
-                    </Button>
-                    <Button size="small" type="primary" loading={saving} disabled={saving || exporting || !draft.clips.length} onClick={onSave}>
-                        保存
-                    </Button>
-                </div>
+                ) : null}
             </div>
-        </>
+        </div>
     );
 }

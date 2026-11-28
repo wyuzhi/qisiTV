@@ -6,12 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"gorm.io/gorm"
+	"log"
+	"net/http"
 	"qisitv/backend/internal/beeftv"
 	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/model"
 	"qisitv/backend/internal/outbound"
 	localtask "qisitv/backend/internal/task"
-	"net/http"
 	"strings"
 	"time"
 )
@@ -43,6 +44,12 @@ func (p managedMediaPort) Project(ctx context.Context, projection beeftv.MediaTa
 	task, ok := ctx.Value(TaskContext{}).(model.Task)
 	if !ok || p.service == nil {
 		return
+	}
+	if attempt, _ := ctx.Value(AttemptContext{}).(string); attempt != "" && projection.BillingState != nil && projection.ChargedQuota != nil &&
+		(*projection.BillingState == "settled" || *projection.BillingState == "refunded") && *projection.ChargedQuota >= 0 {
+		if err := p.service.repo.RecordMediaSettlement(attempt, task, *projection.ChargedQuota); err != nil {
+			log.Printf("record media settlement: %v", err)
+		}
 	}
 	if projection.TaskID != "" {
 		_ = p.service.repo.UpdateTaskImageJobID(task.ID, projection.TaskID)
@@ -246,7 +253,10 @@ func (s *Service) ManagedTaskQuery(ctx context.Context, task model.Task, row *mo
 	client := &beeftv.MediaClient{BaseURL: base, APIKey: strings.TrimPrefix(wire.Header.Get("Authorization"), "Bearer "), Headers: wire.Header.Clone()}
 	runtime, _ := generation.RuntimeFromContext(ctx)
 	client.AllowHTTPTest = runtime.Endpoints.BeefTVVideoBaseURL != ""
-	client.Project = managedMediaPort{service: s}.Project
+	client.Project = func(ctx context.Context, receipt beeftv.MediaTask) {
+		ctx = context.WithValue(ctx, AttemptContext{}, row.AttemptID)
+		managedMediaPort{service: s}.Project(context.WithValue(ctx, TaskContext{}, task), receipt)
+	}
 	client.Observe = func(req *http.Request, resp *http.Response, body []byte, startedAt time.Time, callErr error) {
 		if runtime.Receipts == nil {
 			return
@@ -329,23 +339,6 @@ const (
 	videoRecoveryRetentionWindow = 24 * time.Hour
 	managedVideoUnreportedAge    = 7 * 24 * time.Hour
 )
-
-func ManagedFailureInfo(err error) (statusCode int, explicitRejection, terminalFailure bool) {
-	var managedHTTP *beeftv.MediaHTTPError
-	if errors.As(err, &managedHTTP) {
-		statusCode = managedHTTP.StatusCode
-		explicitRejection = beeftv.IsDefiniteMediaRejection(err)
-	}
-	var managedTask *beeftv.MediaTaskError
-	if errors.As(err, &managedTask) && !managedTask.Pending() {
-		if managedTask.Code == "media_submission_rejected" && strings.TrimSpace(managedTask.TaskID) == "" {
-			explicitRejection = true
-		} else {
-			terminalFailure = true
-		}
-	}
-	return statusCode, explicitRejection, terminalFailure
-}
 
 func ClassifyFailedVideoQueryOutcome(task model.Task, providerStatus string, err error, now time.Time) string {
 	if mediaErr := (*beeftv.MediaTaskError)(nil); (errors.As(err, &mediaErr) && mediaErr.Code == "media_submission_rejected") || isUnreportedManagedInvalidQuery(task, providerStatus, err) {

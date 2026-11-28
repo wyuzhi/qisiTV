@@ -8,9 +8,9 @@ import { collectTurnEffects, extendWriteChain, rebaseOntoWriteChain } from './ca
 import { toolOperationId } from './session-identity.mjs';
 import { budgetError, spendToolStep } from './request-budget.mjs';
 import { mediaToolResult, mediaFacts, mediaEvidence } from './media-content.mjs';
-import { canvasReadView, CANVAS_READ_VIEW_SCHEMA } from './canvas-read-view.mjs';
+import { canvasReadView, canvasNodesGetView, CANVAS_READ_VIEW_SCHEMA } from './canvas-read-view.mjs';
 import { canvasWriteView, canvasWriteViewDescription } from './canvas-write-view.mjs';
-import { awaitBusinessTasks } from './await-business-tasks.mjs';
+import { awaitBusinessTasks, cancelBusinessTaskWait, isToolPark } from './await-business-tasks.mjs';
 import { timelineDeliveryTool } from './timeline-delivery.mjs';
 import { SKILL_PAGE_MAX_LINES, renderSkillPage } from './skill-resource.mjs';
 
@@ -23,6 +23,7 @@ const REBASABLE_WRITES = new Set([
   'canvas.edge.create',
   CANVAS_NODE_UPDATE,
   'canvas.node.configure',
+  'canvas.nodes.configure',
   'canvas.node.move',
   'canvas.script.rows.append',
   'canvas.script.row.update',
@@ -36,9 +37,27 @@ const SKILL_SCRIPT_REQUEST_TIMEOUT_MS = (SKILL_SCRIPT_MAX_TIMEOUT_SEC + 15) * 10
 const canvasMutation = descriptor => descriptor.id.startsWith('canvas.') &&
   (!descriptor.readOnly || descriptor.id === 'canvas.generation.propose');
 
-function assertToolGeneration(generation, descriptor, signal, turn) {
+function readCaseInsensitiveArgString(obj, key) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return '';
+  const target = key.toLowerCase();
+  for (const [k, v] of Object.entries(obj)) {
+    if (k.toLowerCase() === target && typeof v === 'string' && v.trim() !== '') {
+      return v.trim();
+    }
+  }
+  return '';
+}
+
+function assertToolGeneration(generation, descriptor, signal, turn, { resumingParked = false, args = null } = {}) {
   if (generation.aborted || signal?.aborted) throw new Error('aborted');
-  if (generation.permissionMode === 'read-only' && (!descriptor.readOnly || descriptor.id === 'canvas.generation.propose' || descriptor.id === 'skill.script.run')) throw new Error('scope_denied: 本轮助手只能读取');
+  const paidCloudTranscribe = descriptor.id === 'media.transcribe' && readCaseInsensitiveArgString(args, 'model') !== '';
+  if (generation.permissionMode === 'read-only' && (!descriptor.readOnly || descriptor.id === 'canvas.generation.propose' || descriptor.id === 'skill.script.run' || paidCloudTranscribe)) throw new Error('scope_denied: 本轮助手只能读取');
+  if (resumingParked) {
+    if (generation.pendingInputError) {
+      throw new Error('turn_intent_changed: 已收到新的要求，先读取新要求再修改');
+    }
+    return;
+  }
   if (canvasMutation(descriptor)) {
     if (turn.studioReadAvailable === false) throw new Error('canvas_snapshot_unavailable: 无法读取当前画布，已暂停写入，请先恢复现场读取');
     if (turn.canvasContextChanged) throw new Error('canvas_context_changed: 画布已变化，同批剩余写入已暂停；先依据最新现场重新决策，不要重放旧操作');
@@ -118,12 +137,20 @@ export function createOperationBridge({
   turnBudgetContext,
   mediaModel = { api: '', modelId: '' },
   nativePartStore,
+  reconcileIntervalMs = Number(process.env.BEEFTV_AGENT_TASK_RECONCILE_MS || 0) || undefined,
+  bindingRetryMs = Number(process.env.BEEFTV_AGENT_BINDING_RETRY_MS || 0) || undefined,
 }) {
   const descriptors = new Map();
   const resolvedOpsPipe = String(opsPipe || '').trim();
 
   async function opsRequest(method, apiPath, body, signal, turnId) {
-    const timeoutMs = apiPath === '/ops/skill.script.run' ? SKILL_SCRIPT_REQUEST_TIMEOUT_MS : apiPath.startsWith('/ops/media.') ? 95000 : 30000;
+    const timeoutMs = apiPath === '/ops/skill.script.run'
+      ? SKILL_SCRIPT_REQUEST_TIMEOUT_MS
+      : apiPath === '/ops/media.transcribe'
+        ? 600000
+        : apiPath.startsWith('/ops/media.')
+          ? 95000
+          : 30000;
     const combinedSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
     const headers = {
       'Content-Type': 'application/json',
@@ -140,13 +167,23 @@ export function createOperationBridge({
     let envelope = null;
     try { envelope = JSON.parse(text); } catch { /* 非 JSON */ }
     if (!response.ok || !envelope || envelope.code !== 0) {
-      const error = new Error(`${envelope?.reason || `http_${response.status}`}: ${envelope?.msg || text.slice(0, 200)}`);
-      error.reason = envelope?.reason || `http_${response.status}`;
+      const reason = envelope?.reason || `http_${response.status}`;
+      const baseMsg = envelope?.msg || text.slice(0, 200);
+      const currentVersion = reason === 'stale_media_version' && typeof envelope?.details?.currentVersion === 'string'
+        ? envelope.details.currentVersion.trim()
+        : '';
+      const msg = currentVersion && !baseMsg.includes(currentVersion)
+        ? `${baseMsg}（currentVersion=${currentVersion}）`
+        : baseMsg;
+      const error = new Error(`${reason}: ${msg}`);
+      error.reason = reason;
       error.details = envelope?.details || null;
       throw error;
     }
     return envelope.data;
   }
+
+  let descriptorLoadPromise = null;
 
   async function loadDescriptors() {
     const data = await opsRequest('GET', '/ops');
@@ -156,32 +193,62 @@ export function createOperationBridge({
     return descriptors.size;
   }
 
+  async function ensureDescriptorsLoaded() {
+    if (descriptors.size > 0) return descriptors.size;
+    if (!descriptorLoadPromise) {
+      descriptorLoadPromise = loadDescriptors().finally(() => {
+        descriptorLoadPromise = null;
+      });
+    }
+    return descriptorLoadPromise;
+  }
+
   function buildTools(canvasId, log, generation, turn, identityPrefix) {
     const mode = generation.permissionMode || 'canvas';
+    const PARKABLE_TASK_OPS = new Set(['canvas.generation.submit', 'canvas.generation.regenerate', 'canvas.timeline.render']);
     const tools = [...descriptors.entries()].filter(([,d]) =>
       d.id !== 'skill.get' &&
+      d.id !== 'task.wait' &&
       Array.isArray(d.assistantModes) &&
       d.assistantModes.includes(mode)
     ).map(([toolName, descriptor]) => ({
       name: toolName,
       label: descriptor.id,
       readOnly: descriptor.readOnly === true,
+      noTurnCanvas: descriptor.noTurnCanvas === true,
       replay: descriptor.replay === 'safe' ? 'safe' : 'unsafe',
       description: descriptor.summary + canvasWriteViewDescription(descriptor.id),
-      parameters: scopedSchema(descriptor.params, mode !== 'canvas' || descriptor.id === 'canvas.get', descriptor.id),
+      parameters: scopedSchema(descriptor.params, mode !== 'canvas' || descriptor.id === 'canvas.get' || descriptor.id === 'canvas.nodes.get', descriptor.id),
       ...(descriptor.readOnly ? {} : { executionMode: 'sequential' }),
+      ...(PARKABLE_TASK_OPS.has(descriptor.id)
+        ? {
+            cancel: async (_args, cancelApi, cancelContext) => {
+              await cancelBusinessTaskWait(cancelApi?.checkpoint, {
+                opsRequest,
+                turnId: turn.turnId,
+                canvasId,
+                sessionId: identityPrefix,
+                signal: cancelContext?.abortSignal,
+              });
+            },
+          }
+        : {}),
       execute: async (toolCallId, args, signal, api = {}) => {
-        try { assertToolGeneration(generation, descriptor, signal, turn); }
+        const parkedWait = PARKABLE_TASK_OPS.has(descriptor.id) ? api.durableApi?.checkpoint?.businessTaskWait : null;
+        const resumingParked = Boolean(parkedWait);
+        try { assertToolGeneration(generation, descriptor, signal, turn, { resumingParked, args }); }
         catch (error) {
           log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: args || {}, isError: true, error: error.message });
           throw error;
         }
-        const budget = turnBudgetContext.getStore();
-        const step = spendToolStep(budget);
-        if (!step.allowed) {
-          if (budget) budget.failure = step;
-          log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: args || {}, isError: true, error: step.message });
-          throw budgetError(step);
+        if (!parkedWait) {
+          const budget = turnBudgetContext.getStore();
+          const step = spendToolStep(budget);
+          if (!step.allowed) {
+            if (budget) budget.failure = step;
+            log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: args || {}, isError: true, error: step.message });
+            throw budgetError(step);
+          }
         }
         const params = { ...(args || {}) };
         const readView = descriptor.id === 'canvas.get' ? params.readView : undefined;
@@ -211,8 +278,11 @@ export function createOperationBridge({
             params.canvasId = params.projectId;
             delete params.projectId;
           }
+        } else if (descriptor.id === 'canvas.create') {
+          // canvas.create accepts an optional custom canvasId for the newly created
+          // canvas; never inject the current session canvasId here.
         } else if (Object.hasOwn(descriptor.params?.properties || {}, 'canvasId')) {
-          if ((generation.permissionMode || 'canvas') === 'canvas' && descriptor.id !== 'canvas.get' && params.canvasId !== undefined && params.canvasId !== canvasId) {
+          if ((generation.permissionMode || 'canvas') === 'canvas' && descriptor.id !== 'canvas.get' && descriptor.id !== 'canvas.nodes.get' && params.canvasId !== undefined && params.canvasId !== canvasId) {
             throw new Error(`scope_denied: 画布参数与当前会话不一致（${params.canvasId} ≠ ${canvasId}）`);
           }
           if (params.canvasId === undefined) params.canvasId = canvasId;
@@ -257,8 +327,10 @@ export function createOperationBridge({
           // Persist the first wire revision before Go can commit. A resumed
           // tool must reuse that revision, even after this turn's chain advances.
           if (chainWrite && generation.persistEffects) await generation.persistEffects();
-          assertToolGeneration(generation, descriptor, signal, turn);
-          let data = await opsRequest('POST', `/ops/${descriptor.id}`, { opId, params }, signal, turn.turnId);
+          assertToolGeneration(generation, descriptor, signal, turn, { resumingParked, args: params });
+          let data = parkedWait?.submittedData
+            ? parkedWait.submittedData
+            : await opsRequest('POST', `/ops/${descriptor.id}`, { opId, params }, signal, turn.turnId);
           if (descriptor.id === 'skill.file' && typeof data?.result?.content === 'string') {
             const paged = renderSkillPage(data.result.content, {
               pagination: data.result.pagination,
@@ -286,9 +358,38 @@ export function createOperationBridge({
               },
             };
           }
-          if (descriptor.id === 'canvas.generation.submit' || descriptor.id === 'canvas.timeline.render') {
-            data = await awaitBusinessTasks(data, { opsRequest, turnId: turn.turnId, signal, canvasId: params.canvasId,
-              rendering: descriptor.id === 'canvas.timeline.render', onProgress: api.reportProgress });
+          if (descriptor.id === 'file.read' && data?.result?.pagination && typeof data.result.content === 'string') {
+            const p = data.result.pagination;
+            if (p.truncated) {
+              const nextLine = p.firstLineExceedsLimit ? (p.startLine + 1) : (p.endLine + 1);
+              let footer;
+              if (p.nextByteOffset > 0) {
+                const nextLineHint = p.startLine < p.totalLines ? `；或跳过本行传 offset=${nextLine} 读后续行` : '';
+                footer = `\n\n[第 ${p.startLine} 行共 ${p.firstLineBytes} 字节，已按单页上限截断；文件共 ${p.totalLines} 行。如需继续阅读本行剩余内容，请传 offset=${p.startLine}, byteOffset=${p.nextByteOffset} 调用 file_read（resourceId="${params.resourceId}"）${nextLineHint}。]`;
+              } else if (p.firstLineExceedsLimit) {
+                footer = `\n\n[第 ${p.startLine} 行共 ${p.firstLineBytes} 字节，已按单页上限截断；文件共 ${p.totalLines} 行。${p.startLine < p.totalLines ? `如需继续阅读，请传 offset=${nextLine} 调用 file_read（resourceId="${params.resourceId}"）。` : ''}]`;
+              } else {
+                footer = `\n\n[当前显示第 ${p.startLine}-${p.endLine} 行（共 ${p.totalLines} 行）。如需继续阅读后续内容，请传 offset=${nextLine} 调用 file_read（resourceId="${params.resourceId}"）。]`;
+              }
+              data = { ...data, result: { ...data.result, content: data.result.content + footer } };
+            }
+          }
+          if (PARKABLE_TASK_OPS.has(descriptor.id)) {
+            data = await awaitBusinessTasks(data, {
+              opsRequest,
+              turnId: turn.turnId,
+              signal,
+              canvasId: params.canvasId,
+              sessionId: identityPrefix,
+              rendering: descriptor.id === 'canvas.timeline.render',
+              onProgress: api.reportProgress,
+              useTaskWait: descriptors.has('task_wait'),
+              ...(reconcileIntervalMs ? { reconcileIntervalMs } : {}),
+              ...(bindingRetryMs ? { bindingRetryMs } : {}),
+              durableApi: api.durableApi || null,
+              durableContext: api.durableContext || null,
+            });
+            if (isToolPark(data)) return data;
           }
           // A replay can recover the receipt lost between business commit and
           // the durable checkpoint. Only our persisted request may advance
@@ -308,10 +409,37 @@ export function createOperationBridge({
           }
           // A binding replay projects the current canvas, not a write by this turn.
           if (descriptor.id !== 'canvas.task.bind' || !data?.replayed) {
-            collectTurnEffects(turn, descriptor.id, data?.result, opId);
+            collectTurnEffects(turn, descriptor.id, data?.result, opId, { noTurnCanvas: descriptor.noTurnCanvas === true });
           }
-          const converted = mediaToolResult(descriptor.id === 'canvas.get' ? canvasReadView(data, readView) : canvasWriteView(data, descriptor.id, params), descriptor.id, { ...mediaModel, originTurnId:turn.turnId,
-            ...(generation.durable ? {nativePartStore} : {}) });
+          let scannedPdfImageParts = [];
+          if (descriptor.id === 'file.read' && Array.isArray(data?.result?.images) && data.result.images.length > 0) {
+            scannedPdfImageParts = data.result.images
+              .filter((img) => img && typeof img.data === 'string' && img.data.length > 0 && typeof img.mimeType === 'string')
+              .map((img) => ({ type: 'image', data: img.data, mimeType: img.mimeType }));
+            const { images: rawImages, ...restResult } = data.result;
+            data = {
+              ...data,
+              result: {
+                ...restResult,
+                imagePages: rawImages.map((img) => ({ page: img.page, width: img.width, height: img.height })),
+              },
+            };
+          }
+          const projected = descriptor.id === 'canvas.get'
+            ? canvasReadView(data, readView)
+            : descriptor.id === 'canvas.nodes.get'
+              ? canvasNodesGetView(data)
+              : canvasWriteView(data, descriptor.id, params);
+          const converted = mediaToolResult(projected, descriptor.id, {
+            ...mediaModel,
+            originTurnId: turn.turnId,
+            canvasId,
+            sessionId: identityPrefix,
+            ...(generation.durable ? { nativePartStore } : {}),
+          });
+          if (scannedPdfImageParts.length > 0 && Array.isArray(converted?.content)) {
+            converted.content = [...converted.content, ...scannedPdfImageParts];
+          }
           const evidence = mediaEvidence(data?.result, descriptor.id);
           const facts = evidence ? undefined : mediaFacts(data?.result, descriptor.id);
           log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: params, isError: false, ms: Date.now() - started, replayed: !!data?.replayed, ...rebaseNote,
@@ -340,7 +468,7 @@ export function createOperationBridge({
     return delivery ? [...tools, delivery] : tools;
   }
 
-  return { descriptors, opsRequest, loadDescriptors, buildTools };
+  return { descriptors, opsRequest, loadDescriptors, ensureDescriptorsLoaded, buildTools };
 }
 
 export function scopedSchema(params, allowReferencedCanvasRead = false, descriptorId = '') {

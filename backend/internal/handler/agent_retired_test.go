@@ -12,6 +12,7 @@ import (
 	"qisitv/backend/internal/app"
 	"qisitv/backend/internal/database"
 	"qisitv/backend/internal/model"
+	"qisitv/backend/internal/modelcatalog"
 	"qisitv/backend/internal/repository"
 	"qisitv/backend/internal/workspace"
 
@@ -183,7 +184,7 @@ func TestManualCanvasTaskCreationStillReachesTaskAdmission(t *testing.T) {
 
 func seedSystemTextChannel(t *testing.T, db *gorm.DB) {
 	t.Helper()
-	capabilityConfig, err := json.Marshal(app.DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceChatCompletion), "text-test"))
+	capabilityConfig, err := json.Marshal(modelcatalog.DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceChatCompletion), "text-test"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,12 +2,11 @@ import { type GenerationTask } from "@/services/api/task-center";
 import { resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
 import { resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { resolveMediaUrl } from "@/services/file-storage";
-import { resourceIdFromStorageKey } from "@/services/api/resources";
-import { isH3MaxFamilyModel, isH3Model, h3ResolvedReferenceOrder } from "@/lib/h3-video";
+import { ownedResourceStorageKey, resourceIdFromStorageKey } from "@/services/api/resources";
 import { isSeedanceVideoConfig } from "@/lib/seedance-video";
-import { modelCapabilityConfigFor, type VideoCapabilityConfig } from "@/lib/model-capabilities";
+import { modelCapabilityConfigFor, normalizeVideoGenerationControls, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { declaredOrOmniVideoCapability, hasDeclaredModelCapability, isBeefTVModelRoute, resolveVideoOperation } from "@/lib/model-selection";
-import { resolveVideoReferenceCapabilities } from "@/lib/canvas/video-reference-mode";
+import { resolveVideoReferenceCapabilities, resolveVideoReferenceOrder } from "@/lib/canvas/video-reference-mode";
 import { imageMetadata } from "@/lib/canvas/canvas-generation-task-sync";
 import { CanvasNodeType, type CanvasAssistantSession, type CanvasImageGenerationType, type CanvasNodeData, type CanvasNodeMetadata, type CanvasVideoEditOperation } from "@/types/canvas";
 import type { ReferenceImage } from "@/types/image";
@@ -46,6 +45,7 @@ export function generationTaskMetadata(task: GenerationTask): CanvasNodeMetadata
         taskErrorCode: task.errorCode,
         taskFailureDiagnostics: task.failureDiagnostics,
         taskProviderRequestId: inFlight ? undefined : task.providerRequestId,
+        taskProviderCancelStatus: inFlight ? undefined : task.providerCancelStatus,
         taskOfficialStatus: inFlight ? undefined : task.officialStatus,
         taskReceiptRecorded: inFlight ? undefined : task.receiptRecorded,
         taskCreatedAt: task.createdAt || task.created_at,
@@ -85,6 +85,7 @@ export function resetGenerationTaskMetadata(metadata: CanvasNodeMetadata | undef
     delete next.taskErrorCode;
     delete next.taskFailureDiagnostics;
     delete next.taskProviderRequestId;
+    delete next.taskProviderCancelStatus;
     delete next.taskOfficialStatus;
     delete next.taskReceiptRecorded;
     delete next.taskCreatedAt;
@@ -143,6 +144,12 @@ export function buildImageGenerationMetadata(type: CanvasImageGenerationType, co
         seedreamOutputFormat: config.seedreamOutputFormat,
         seedreamOptimize: config.seedreamOptimize,
         seedreamWatermark: config.seedreamWatermark,
+        mjRaw: config.mjRaw,
+        mjQuality: config.mjQuality,
+        mjStylize: config.mjStylize,
+        mjChaos: config.mjChaos,
+        mjNo: config.mjNo,
+        mjStyleCode: config.mjStyleCode,
         count,
         references: references.map(referenceUrl).filter((url): url is string => Boolean(url)),
     };
@@ -163,12 +170,13 @@ export function nodeReferenceImage(node: CanvasNodeData): ReferenceImage | null 
         };
     }
     if (node.type !== CanvasNodeType.Image || (!node.metadata?.content && !node.metadata?.storageKey)) return null;
+    const normalizedStorageKey = ownedResourceStorageKey(node.metadata.storageKey, node.metadata.content) || node.metadata.storageKey;
     return {
         id: node.id,
         name: `reference-${node.id}.png`,
         type: node.metadata.mimeType || "image/png",
         dataUrl: node.metadata.content || "",
-        storageKey: node.metadata.storageKey,
+        storageKey: normalizedStorageKey,
     };
 }
 
@@ -238,9 +246,7 @@ function resolveVideoEditOperation(
         referenceAudios: ReferenceAudio[];
         characterReferences?: Array<unknown>;
     } | undefined,
-    effectiveModel: string,
     videoProfile?: VideoCapabilityConfig | null,
-    isBeefTVRoute?: boolean,
 ): CanvasVideoEditOperation {
     const storedOperation = node?.metadata?.videoEditOperation;
     const referenceImages = context?.referenceImages || [];
@@ -253,7 +259,12 @@ function resolveVideoEditOperation(
         audioCount: context?.referenceAudios.length || 0,
         characterCount,
     };
-    return resolveVideoOperation(input, storedOperation, videoProfile, effectiveModel, isBeefTVRoute) as CanvasVideoEditOperation;
+    const hasExplicitFrame = Boolean(
+        node?.metadata?.videoStartFrameNodeId ||
+            node?.metadata?.videoEndFrameNodeId ||
+            node?.metadata?.videoMiddleFrameNodeId,
+    );
+    return resolveVideoOperation(input, storedOperation, videoProfile, { hasExplicitFrame }) as CanvasVideoEditOperation;
 }
 
 export function resolveVideoGenerationEditOperation(
@@ -277,7 +288,7 @@ export function resolveVideoGenerationEditOperation(
     const videoProfile = declaredOrOmniVideoCapability(config, effectiveModel);
     const { middleFrameSupport } = resolveVideoReferenceCapabilities(effectiveModel, fullVideoProfile, declared, isBeefTVRoute);
     const hasMiddleFrame = middleFrameSupport === "supported" && Boolean(metadata?.videoMiddleFrameNodeId);
-    const resolvedOperation = resolveVideoEditOperation(node, context, effectiveModel, videoProfile, isBeefTVRoute);
+    const resolvedOperation = resolveVideoEditOperation(node, context, videoProfile);
     return hasMiddleFrame && Boolean(videoProfile?.operations.includes("reference_to_video"))
         ? "reference_to_video"
         : resolvedOperation;
@@ -302,7 +313,7 @@ export function buildVideoGenerationMetadata(
     const declared = safeConfig ? hasDeclaredModelCapability(safeConfig, effectiveModel, "video") : false;
     const fullVideoProfile = safeConfig && effectiveModel ? modelCapabilityConfigFor(safeConfig, effectiveModel).video : undefined;
     const videoProfile = declaredOrOmniVideoCapability(config, effectiveModel);
-    const { maxFrameImages, endFrameSupported, maxFrameAudios, middleFrameSupport } = resolveVideoReferenceCapabilities(effectiveModel, fullVideoProfile, declared, isBeefTVRoute);
+    const { maxFrameImages, endFrameSupported, maxFrameAudios, middleFrameSupport, referenceOrderSupport, controlsSupport } = resolveVideoReferenceCapabilities(effectiveModel, fullVideoProfile, declared, isBeefTVRoute);
     const videoEditOperation = resolveVideoGenerationEditOperation(node, context, config);
     const storedOperation = metadata?.videoEditOperation;
     // 非中间帧能力声明模型的全模态参考生成不消费首尾帧/中间帧槽位；未知的自定义渠道仅在模式被自动提升时清理残留帧槽位。
@@ -312,17 +323,17 @@ export function buildVideoGenerationMetadata(
             (middleFrameSupport === "unsupported" || (middleFrameSupport === "opaque" && storedOperation !== "reference_to_video")));
     const clearMiddleFrame = ignoreFrameSelection || middleFrameSupport === "unsupported";
     const connectedImages = context?.referenceImages || [];
-    const h3 = isH3Model(effectiveModel);
+    const allowsMixedKeyframes = middleFrameSupport === "supported";
     const allDirectImageNodes =
         connectedImages.length > 0 &&
         connectedImages.length <= maxFrameImages &&
         connectedImages.every((image) => !isIndirectReferenceImage(image));
     const supportsReferenceVideo = !videoProfile || videoProfile.operations.includes("reference_to_video");
-    const nonFrameMediaAttached = !h3 && supportsReferenceVideo && ((context?.referenceVideos.length || 0) > 0 || (context?.referenceAudios.length || 0) > maxFrameAudios || connectedImages.some(isIndirectReferenceImage));
-    const storedStartFrame = !h3 && (nonFrameMediaAttached || (metadata?.videoStartFrameNodeId && !referenceImageIds.has(metadata.videoStartFrameNodeId)))
+    const nonFrameMediaAttached = !allowsMixedKeyframes && supportsReferenceVideo && ((context?.referenceVideos.length || 0) > 0 || (context?.referenceAudios.length || 0) > maxFrameAudios || connectedImages.some(isIndirectReferenceImage));
+    const storedStartFrame = nonFrameMediaAttached || (metadata?.videoStartFrameNodeId && !referenceImageIds.has(metadata.videoStartFrameNodeId))
         ? undefined
         : metadata?.videoStartFrameNodeId;
-    const storedEndFrame = !endFrameSupported || (!h3 && (nonFrameMediaAttached || (metadata?.videoEndFrameNodeId && !referenceImageIds.has(metadata.videoEndFrameNodeId))))
+    const storedEndFrame = !endFrameSupported || nonFrameMediaAttached || (metadata?.videoEndFrameNodeId && !referenceImageIds.has(metadata.videoEndFrameNodeId))
         ? undefined
         : metadata?.videoEndFrameNodeId;
     const defaultFrames =
@@ -355,9 +366,13 @@ export function buildVideoGenerationMetadata(
         videoEndFrameNodeId: endFrame,
         videoMiddleFrameNodeId: middleFrame,
         videoMiddleFrameTime: clearMiddleFrame ? undefined : metadata?.videoMiddleFrameTime,
-        videoH3Options: h3 ? metadata?.videoH3Options : undefined,
-        videoReferenceOrder: isH3MaxFamilyModel(effectiveModel)
-            ? h3ResolvedReferenceOrder(metadata?.videoReferenceOrder, [...(context?.referenceImages || []), ...(context?.referenceVideos || []), ...(context?.referenceAudios || [])])
+        videoH3Options: controlsSupport === "supported"
+            ? normalizeVideoGenerationControls(fullVideoProfile?.controls, metadata?.videoH3Options)
+            : controlsSupport === "opaque"
+              ? metadata?.videoH3Options
+              : undefined,
+        videoReferenceOrder: referenceOrderSupport !== "unsupported"
+            ? resolveVideoReferenceOrder(metadata?.videoReferenceOrder, [...(context?.referenceImages || []), ...(context?.referenceVideos || []), ...(context?.referenceAudios || [])])
             : undefined,
     };
 }

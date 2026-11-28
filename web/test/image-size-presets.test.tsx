@@ -8,7 +8,6 @@ import { defaultImageCapabilityConfig, normalizeImageValue, normalizeModelCapabi
 import { IMAGE_RATIOS, IMAGE_RESOLUTIONS, imagePresetForRatio, imagePresetValue, imageQualityForSelection, imageQualityForTier, imageSizeConfigWithPresets, imageSizePresets, imageTierAvailable } from "../src/lib/image-size-presets";
 import { buildImageResolutionOptions } from "../src/lib/image-resolution-tiers";
 import { resolveImageRequestSize, validateImageSize } from "../src/services/api/image-validation";
-import { buildGeminiImageGenerationConfig } from "../src/lib/gemini-image";
 
 describe("统一图片分辨率与宽高比", () => {
     test("默认 Gemini 质量枚举不能把未启用的 1K 显示出来", () => {
@@ -50,7 +49,6 @@ describe("统一图片分辨率与宽高比", () => {
         expect(imageTierAvailable(profile, "2k")).toBe(false);
         expect(imageQualityForSelection(profile, "4k")).toBe("4k");
         expect(normalizeImageValue(profile, { size: "16:9", quality: "4k" }).quality).toBe("4k");
-        expect(buildGeminiImageGenerationConfig("16:9", "4k").imageConfig).toEqual({ aspectRatio: "16:9", imageSize: "4K" });
         const picker = renderToStaticMarkup(<ImageSizePicker profile={profile} size="16:9" onChange={() => {}} />);
         expect(picker).toMatch(/<button[^>]*>1K/);
         expect(picker).toMatch(/<button[^>]*>4K/);
@@ -99,11 +97,17 @@ describe("统一图片分辨率与宽高比", () => {
         expect(imagePresetForRatio("2k", "34:22").ratio).toBe("17:11");
     });
 
-    test("三档预设与任意合理比例都满足像素范围", () => {
+    test("三档预设与任意合理比例都满足像素范围，且 2K 预设不超过 2048x2048 像素", () => {
+        expect(imagePresetForRatio("2k", "16:9").size).toBe("2560x1440");
+        expect(imagePresetForRatio("2k", "9:16").size).toBe("1440x2560");
+        expect(imagePresetForRatio("2k", "21:9").size).toBe("3024x1296");
         for (const tier of IMAGE_RESOLUTIONS)
             for (const ratio of [...IMAGE_RATIOS, "17:11", "21:8", "42:18", "3:1", "1:3", "99999:99998"]) {
                 const preset = imagePresetForRatio(tier, ratio);
                 expect(() => validateImageSize(preset.width, preset.height, true)).not.toThrow();
+                if (tier === "2k") {
+                    expect(preset.width * preset.height).toBeLessThanOrEqual(2048 * 2048);
+                }
             }
         for (const ratio of ["0:9", "4:1", "1:4", "NaN:1", "1.5:1", "999999999:1"]) {
             expect(() => imagePresetForRatio("1k", ratio)).toThrow();
@@ -150,7 +154,8 @@ describe("统一图片分辨率与宽高比", () => {
         expect(imageSizePresets(grok).some((preset) => preset.tier === "4k")).toBe(false);
         const gemini = defaultImageCapabilityConfig("gemini-image", "test");
         const preset = imagePresetForRatio("4k", "16:9");
-        expect(buildGeminiImageGenerationConfig(imagePresetValue(gemini, preset), imageQualityForTier(gemini, "4k")).imageConfig).toEqual({ aspectRatio: "16:9", imageSize: "4K" });
+        expect(imagePresetValue(gemini, preset)).toBe("16:9");
+        expect(imageQualityForTier(gemini, "4k")).toBe("high");
         gemini.size.allowCustom = true;
         const reopened = renderToStaticMarkup(<ImageSizePicker profile={gemini} size="17:11" quality="high" onChange={() => {}} />);
         expect(reopened).toMatch(/aria-pressed="true"[^>]*>4K/);
@@ -243,8 +248,12 @@ describe("统一图片分辨率与宽高比", () => {
     });
 });
 
-test("Midjourney exposes only priced native tiers and preserves declared aspect ratio", () => {
- const profile = defaultImageCapabilityConfig("openai-image","midjourney-v8.2");
- expect(imageSizeLabel("1456x816",profile)).toBe("16:9 · 1K");
- expect(profile.size.presets?.some((preset) => preset.tier === "2k")).toBe(false);
+test("Midjourney exposes priced 1K and 2K native tiers (no 4K) and preserves declared aspect ratio", () => {
+    const profile = defaultImageCapabilityConfig("openai-image", "midjourney-v8.2");
+    expect(imageSizeLabel("1456x816", profile)).toBe("16:9 · 1K");
+    expect(imageSizeLabel("2944x1648", profile)).toBe("16:9 · 2K");
+    expect(imageSizeLabel("1680x720", profile)).toBe("21:9 · 1K");
+    expect(profile.size.presets?.some((preset) => preset.tier === "2k")).toBe(true);
+    expect(profile.size.presets?.some((preset) => preset.tier === "4k")).toBe(false);
+    expect(profile.size.allowCustom).toBe(false);
 });

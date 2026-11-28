@@ -1,26 +1,28 @@
-import { useEffect, useRef, useState } from "react";
+import { isBrowserWorkspace, isEngineWebsite } from "@/services/browser-workspace";
+import { likeAITransportHelp } from "@/lib/likeai-service";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Alert, Button, Checkbox, Form, Input, Segmented, Select, Spin } from "antd";
-import { ArrowLeft, Check, ChevronDown, KeyRound, Pencil, Search, Settings2, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, ExternalLink, KeyRound, Pencil, Search, Settings2, ShieldCheck, Trash2 } from "lucide-react";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { ModelLogo } from "@/components/model-logo";
 import { ChannelHeadersEditor, validateChannelHeaders } from "@/components/channel-headers-editor";
 import { fetchChannelModels, type ChannelModelFetchResult } from "@/services/api/image-models";
 import { fetchPluginProviderCatalog } from "@/services/api/plugin-catalog";
+import { getDesktopAppBinding } from "@/services/desktop-runtime";
+import { syncPartnerCatalogFromBackend } from "@/services/plugin-sync";
+import { isDesktopShellOrigin } from "@/lib/desktop-shell";
 import { mergeFetchedChannelModelProfiles, type ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
 import { normalizeChannelBaseUrl } from "@/lib/channel-url";
-import { builtinProtocolsAvailable } from "@/lib/builtin-service-presets";
-import { CAPABILITY_LABELS, MODEL_SERVICE_PRESETS, createPluginServiceChannel, createServicePresetChannel, createVendorPresetChannel, isBuiltinPresetService, isTopazUpscaleChannel, pluginServices, presetCatalogFor, presetModelCount, builtinPresetDescription, builtinPresetIntro, patchModelServiceConnection, serviceConnectionError, serviceModelProfile, servicePresetFor, vendorPresetFor, vendorPresets, type ModelServicePresetId, type VendorPreset } from "@/lib/model-service-presets";
+import { builtinProtocolsAvailable, getBuiltinPresetsVersion, livePartnerSyncIssues, markPartnersNoticed, subscribeBuiltinPresets } from "@/lib/builtin-service-presets";
+import { CAPABILITY_LABELS, MODEL_SERVICE_PRESETS, createPluginServiceChannel, createServicePresetChannel, createVendorPresetChannel, isBuiltinPresetService, isTopazUpscaleChannel, partnerServicePresets, pluginServices, presetCatalogFor, presetKeysUrl, presetModelCount, presetPluginId, presetPromoText, builtinPresetDescription, builtinPresetIntro, patchModelServiceConnection, serviceConnectionError, serviceModelProfile, servicePresetFor, standardServicePresets, vendorPresetFor, vendorPresets, type ModelServicePresetId, type VendorPreset } from "@/lib/model-service-presets";
 import { capabilityForAssignedProtocol, hasUserModelCapability } from "@/lib/model-capabilities";
 import { serviceCredentialGuide } from "@/lib/service-credentials";
 import type { ModelProtocolDefinition } from "@/lib/model-protocols";
-import { seedancePortraitLabel } from "@/lib/seedance-portrait";
 import { createModelChannel, type ModelCapability, type ModelChannel } from "@/stores/use-config-store";
 import { ChannelModelSettings } from "./channel-model-settings";
 import { ChannelRequestAddressBlocks } from "./channel-request-addresses";
 import { currentModelConnectionReceipt, useModelConnectionTests } from "@/stores/use-model-connection-tests";
 import "./model-service-editor.css";
-import { isBrowserWorkspace, isEngineWebsite } from "@/services/browser-workspace";
-import { likeAITransportHelp } from "@/lib/likeai-service";
 import { getTransportFailureKind } from "@/services/api/request";
 
 export function removeManualModelEntry(channel: ModelChannel, catalog: ChannelModelCatalogItem[], id: string) {
@@ -77,6 +79,27 @@ export function updateManualModelEntry(options: {
     };
 }
 
+export function refreshNewBuiltinDraftProfiles(current: ModelChannel, protocols: ModelProtocolDefinition[]): ModelChannel {
+    const preset = servicePresetFor(current);
+    if (!isBuiltinPresetService(preset)) return current;
+    const presetItems = presetCatalogFor(preset);
+    const presetIds = new Set(presetItems.map((item) => item.id));
+    const existingByModel = new Map((current.modelProfiles || []).map((item) => [item.model, item]));
+    const refreshed = presetItems.map((item) => {
+        const previous = existingByModel.get(item.id);
+        if (previous && previous.protocol && (hasUserModelCapability(previous) || previous.defaultOptions)) {
+            return previous;
+        }
+        return serviceModelProfile(current, item, protocols);
+    });
+    const extras = (current.modelProfiles || []).filter((item) => !presetIds.has(item.model));
+    const nextProfiles = [...refreshed, ...extras];
+    if (JSON.stringify(current.modelProfiles || []) === JSON.stringify(nextProfiles)) {
+        return current;
+    }
+    return { ...current, modelProfiles: nextProfiles };
+}
+
 export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: ModelChannel; onClose: () => void; onSave: (channel: ModelChannel) => Promise<void> }) {
     const browser = isBrowserWorkspace();
     const [draft, setDraft] = useState<ModelChannel>(() => initial ? structuredClone(initial) : browser ? createServicePresetChannel("qisi-api", createModelChannel().id) : { ...createModelChannel(), name: "", baseUrl: "" });
@@ -113,34 +136,42 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
     const [editingCapabilities, setEditingCapabilities] = useState(false);
     const [focusModel, setFocusModel] = useState<{ model: string; token: number } | null>(null);
     const alive = useRef(true);
+    const builtinPresetsRev = useSyncExternalStore(subscribeBuiltinPresets, getBuiltinPresetsVersion, getBuiltinPresetsVersion);
     const receipts = useModelConnectionTests((state) => state.receipts);
     // 凭证字段名跟着模型实际使用的协议走：AK/SK 签名和 Agent Plan 专属 Key
     // 都不能沿用「API Key」这一个名字。
     const credential = serviceCredentialGuide(draft, protocols);
 
     useEffect(() => {
+        if (initial && !isBuiltinPresetService(servicePresetFor(initial))) return;
+        void syncPartnerCatalogFromBackend({ retryFailed: true }).catch(() => undefined);
+    }, []);
+
+    useEffect(() => {
         alive.current = true;
+        return () => { alive.current = false; catalogRequest.current?.abort(); };
+    }, []);
+
+    useEffect(() => {
+        let cancelled = false;
         if (initial && isTopazUpscaleChannel(initial)) {
             setProtocolLoading(false);
-            return () => { alive.current = false; };
+            return () => { cancelled = true; };
         }
         void fetchPluginProviderCatalog("user.custom-channel")
             .then((items) => {
-                if (!alive.current) return;
+                if (cancelled || !alive.current) return;
                 setProtocols(items);
                 if (!initial) {
-                    setDraft((current) => {
-                        const preset = servicePresetFor(current);
-                        return isBuiltinPresetService(preset)
-                            ? { ...current, modelProfiles: presetCatalogFor(preset).map((item) => serviceModelProfile(current, item, items)) }
-                            : current;
-                    });
+                    setDraft((current) => refreshNewBuiltinDraftProfiles(current, items));
+                } else if (pluginServices(items).some((item) => item.value === initial.interfaceType) || (servicePresetFor(initial) === "compatible" && Boolean(vendorPresetFor(initial, vendorPresets(items))))) {
+                    setMoreVendors(true);
                 }
             })
-            .catch(() => { if (alive.current) setError("无法读取模型能力，请关闭后重试"); })
-            .finally(() => { if (alive.current) setProtocolLoading(false); });
-        return () => { alive.current = false; catalogRequest.current?.abort(); };
-    }, []);
+            .catch(() => { if (!cancelled && alive.current) setError("无法读取模型能力，请关闭后重试"); })
+            .finally(() => { if (!cancelled && alive.current) setProtocolLoading(false); });
+        return () => { cancelled = true; };
+    }, [builtinPresetsRev]);
     // 需要两个密钥时，把已有的高级设置展开，否则用户只填了 AK 就点了保存。
     useEffect(() => {
         if (credential.secretKeyRequired) setAdvanced(true);
@@ -353,7 +384,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
     };
     const visibleModels = catalog.filter((item) => {
         const profile = serviceModelProfile(draft, item, protocols);
-        return `${item.id} ${seedancePortraitLabel(item.id) || item.displayName || ""}`.toLowerCase().includes(query.toLowerCase()) && (filter === "all" || profile.capability === filter);
+        return `${item.id} ${item.displayName || ""}`.toLowerCase().includes(query.toLowerCase()) && (filter === "all" || profile.capability === filter);
     });
     if (isTopazUpscaleChannel(draft)) return <AppModal open centered width={520} title="fal · Topaz 专用超分" footer={null} closable={!saving} keyboard={!saving} mask={{ closable: false }} onCancel={onClose}>
         <Form layout="vertical" requiredMark={false} disabled={saving} className="pt-2" onFinish={() => void save()}>
@@ -366,18 +397,54 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
             <div className="flex justify-end gap-2"><Button onClick={onClose}>取消</Button><Button type="primary" htmlType="submit" loading={saving}>保存</Button></div>
         </Form>
     </AppModal>;
-    const selectedPreset = MODEL_SERVICE_PRESETS.find((item) => item.id === presetId)!;
+    const initialPresetId = initial ? servicePresetFor(initial) : undefined;
+    const partnerList = browser ? [] : partnerServicePresets(initialPresetId);
+    const standardList = standardServicePresets().filter(item => !browser || item.apiFormat === "likeai");
+    const selectedPreset = MODEL_SERVICE_PRESETS.find((item) => item.id === presetId) ?? standardList[0];
+    const presetWebsite = selectedPreset.website;
     const pluginServiceList = pluginServices(protocols);
     const pluginService = pluginServiceList.find((item) => item.value === draft.interfaceType);
     const vendorList = vendorPresets(protocols);
     const vendor = !pluginService && presetId === "compatible" ? vendorPresetFor(draft, vendorList) : undefined;
-    const vendorsOpen = moreVendors || Boolean(vendor);
     const builtinReady = !isBuiltinPresetService(presetId) || builtinProtocolsAvailable(presetId, protocols);
     const builtinPluginWarning = isBuiltinPresetService(presetId) && !protocolLoading && !builtinReady
         ? `请先在左侧「插件」中心启用 ${selectedPreset.name} 插件，再使用预置模型与协议。`
         : "";
+    const partnerSyncIssues = !initial ? livePartnerSyncIssues() : [];
+    const partnerSyncWarning = partnerSyncIssues.length > 0
+        ? partnerSyncIssues.map((item) => `${item.name}：${item.error}`).join("；")
+        : "";
+    const activeKeysUrl = !pluginService && !vendor ? presetKeysUrl(presetId) : undefined;
+    const activePromoText = !pluginService && !vendor ? presetPromoText(presetId) : undefined;
+    const activePartnerIdsKey = partnerList.map((item) => item.id).join(",");
 
-    return <AppModal open centered width={1000} flush footer={null} title={null} closable={!saving} keyboard={!saving} mask={{ closable: false }} onCancel={() => { catalogRequest.current?.abort(); onClose(); }} rootClassName="model-service-modal">
+    useEffect(() => {
+        if (!initial && activePartnerIdsKey) {
+            markPartnersNoticed(activePartnerIdsKey.split(","));
+        }
+    }, [initial, activePartnerIdsKey]);
+
+    const openPartnerKeysPage = (event: React.MouseEvent<HTMLAnchorElement>) => {
+        const targetUrl = event.currentTarget.href;
+        const desktopOpen = isDesktopShellOrigin() ? getDesktopAppBinding()?.OpenPartnerKeysURL : undefined;
+        if (desktopOpen) {
+            event.preventDefault();
+            void desktopOpen(presetPluginId(presetId) || presetId).catch(() => {
+                if (window.runtime?.BrowserOpenURL && targetUrl) {
+                    window.runtime.BrowserOpenURL(targetUrl);
+                } else if (targetUrl) {
+                    window.open(targetUrl, "_blank", "noopener,noreferrer");
+                }
+            });
+            return;
+        }
+        if (window.runtime?.BrowserOpenURL && targetUrl) {
+            event.preventDefault();
+            window.runtime.BrowserOpenURL(targetUrl);
+        }
+    };
+
+    return <AppModal open centered width={1000} flush footer={null} title={null} closable={!saving} keyboard={!saving} mask={{ closable: false }} onCancel={() => { catalogRequest.current?.abort(); onClose(); }} rootClassName={step === 0 ? "model-service-modal model-service-connection-modal" : "model-service-modal"}>
         <div className="model-service-header">
             <h2>{initial ? `管理 ${initial.name}` : "连接你的模型服务"}</h2>
             <ol className="model-service-steps" aria-label="接入步骤">
@@ -388,42 +455,57 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
         <div className="model-service-body" aria-busy={busy} inert={busy}>
             {step === 0 ? <div className="model-service-connection">
                 <aside className="model-service-providers" aria-label="选择服务商">
-                    <p className="model-service-label">选择服务商</p>
-                    {MODEL_SERVICE_PRESETS.filter(preset => !browser || preset.apiFormat === "likeai").map((preset) => {
+                    {partnerList.length > 0 && <>
+                        <p className="model-service-section-label">合作伙伴</p>
+                        {partnerList.map((preset) => {
+                            const selected = !pluginService && !vendor && presetId === preset.id;
+                            return <button key={preset.id} type="button" disabled={busy || Boolean(initial)} aria-pressed={selected} className="model-service-provider" onClick={() => choosePreset(preset.id)}>
+                                <ModelLogo icon={preset.icon} size={24} />
+                                <span>{preset.name}</span>
+                                {selected && <Check className="model-service-provider-check" size={15} aria-hidden />}
+                            </button>;
+                        })}
+                    </>}
+                    <p className="model-service-section-label">{partnerList.length > 0 ? "通用与直连" : "选择服务商"}</p>
+                    {standardList.map((preset) => {
                         const selected = !pluginService && !vendor && presetId === preset.id;
                         return <button key={preset.id} type="button" disabled={busy || Boolean(initial)} aria-pressed={selected} className="model-service-provider" onClick={() => choosePreset(preset.id)}>
                             <ModelLogo icon={preset.icon} size={24} />
-                            <span><strong>{preset.name}</strong><small>{preset.subtitle}</small></span>
-                            {selected && <Check size={15} />}
+                            <span>{preset.name}</span>
+                            {selected && <Check className="model-service-provider-check" size={15} aria-hidden />}
                         </button>;
                     })}
-                    {pluginServiceList.map((service) => {
-                        const selected = pluginService?.value === service.value;
-                        return <button key={service.value} type="button" disabled={busy || Boolean(initial)} aria-pressed={selected} className="model-service-provider" onClick={() => choosePluginService(service)}>
-                            <ModelLogo size={24} />
-                            <span><strong>{service.label}</strong><small>插件提供</small></span>
-                            {selected && <Check size={15} />}
-                        </button>;
-                    })}
-                    {vendorList.length > 0 && <div className="model-service-vendors">
-                        <button type="button" className="model-service-more" aria-expanded={vendorsOpen} disabled={Boolean(initial) && !vendor} onClick={() => setMoreVendors(!vendorsOpen)}>更多服务商<ChevronDown size={14} /></button>
-                        {vendorsOpen && <div className="model-service-vendor-list">
+                    {!browser && (vendorList.length > 0 || pluginServiceList.length > 0) && <div className="model-service-vendors" role="group" aria-label="其他服务商">
+                        <button type="button" className="model-service-more" aria-expanded={moreVendors} onClick={() => setMoreVendors(!moreVendors)}>更多服务商<ChevronDown size={14} /></button>
+                        {moreVendors && <div className="model-service-vendor-list">
                             {vendorList.map((preset) => {
                                 const selected = vendor?.id === preset.id;
                                 return <button key={preset.id} type="button" disabled={busy || Boolean(initial)} aria-pressed={selected} className="model-service-vendor" onClick={() => chooseVendor(preset)}>
                                     <span>{preset.label}</span>{selected && <Check size={14} />}
                                 </button>;
                             })}
+                            {pluginServiceList.map((service) => {
+                                const selected = pluginService?.value === service.value;
+                                return <button key={service.value} type="button" disabled={busy || Boolean(initial)} aria-pressed={selected} className="model-service-vendor" onClick={() => choosePluginService(service)}>
+                                    <span>{service.label}</span>{selected && <Check size={14} />}
+                                </button>;
+                            })}
                         </div>}
                     </div>}
-                    <div className="model-service-note"><ShieldCheck size={16} /><p>密钥保存在这台设备上。<br />生成费用由服务商结算。</p></div>
                 </aside>
                 <Form layout="vertical" requiredMark={false} className="model-service-fields" disabled={busy} onFinish={() => void fetchModels()}>
-                    <div className="model-service-form-title">{vendor ? <><ModelLogo size={28} /><div><h3>{vendor.label}</h3><p>填写 API Key 后读取模型。</p></div></> : pluginService ? <><ModelLogo size={28} /><div><h3>{pluginService.label}</h3><p>由插件接入。填好连接信息后，读取或手动添加这个服务能用的模型。</p></div></> : <><ModelLogo icon={selectedPreset.icon} size={28} /><div><h3>{selectedPreset.name}</h3>{presetId === "compatible" && <p>用户可以自行添加第三方模型服务，请选择该服务实际支持的接口格式</p>}{builtinPresetIntro(presetId) && <p>{builtinPresetIntro(presetId)}</p>}{isBuiltinPresetService(presetId) && <p>已预置 {presetModelCount(presetId)} 款{builtinPresetDescription(presetId)}模型及协议，填写 API Key 后可直接「一键保存并启用」，或点「读取模型」拉取在线目录</p>}</div></>}</div>
+                    <div className="model-service-form-title">{vendor ? <><ModelLogo size={28} /><div><h3>{vendor.label}</h3><p>填写 API Key 后读取模型。</p></div></> : pluginService ? <><ModelLogo size={28} /><div><h3>{pluginService.label}</h3><p>由插件接入。填好连接信息后，读取或手动添加这个服务能用的模型。</p></div></> : <><ModelLogo key={selectedPreset.icon} icon={selectedPreset.icon} size={28} /><div><h3>
+                        {presetWebsite ? <a
+                            className="model-service-provider-website"
+                            href={presetWebsite}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={openPartnerKeysPage}
+                        >{selectedPreset.name}</a> : selectedPreset.name}
+                    </h3>{presetId === "compatible" && <p>用户可以自行添加第三方模型服务，但是 qisiTV 无法确保所有第三方模型服务的兼容性</p>}{builtinPresetIntro(presetId) && <p>{builtinPresetIntro(presetId)}</p>}{activePromoText && <p>{activePromoText}</p>}{isBuiltinPresetService(presetId) && <p>已预置 {presetModelCount(presetId)} 款{builtinPresetDescription(presetId)}模型及协议，填写 API Key 后可直接「一键保存并启用」，或点「读取模型」拉取在线目录</p>}</div></>}</div>
                     <Form.Item label="连接名称"><Input aria-label="连接名称" placeholder="例如：我的创作账号" value={draft.name} onChange={(event) => patch({ name: event.target.value })} /></Form.Item>
-                    <Form.Item label={credential.apiKeyLabel} help={likeAITransportHelp(draft.baseUrl, isEngineWebsite()) || credential.apiKeyHelp}><Input.Password prefix={<KeyRound size={15} />} aria-label={credential.apiKeyLabel} autoComplete="new-password" placeholder={credential.apiKeyPlaceholder} value={draft.apiKey} onChange={(event) => patch({ apiKey: event.target.value })} /></Form.Item>
+                    <Form.Item className={activeKeysUrl ? "model-service-key-item" : undefined} label={activeKeysUrl ? <span className="model-service-key-label"><span>{credential.apiKeyLabel}</span><a href={activeKeysUrl} target="_blank" rel="noopener noreferrer" className="model-service-key-link" onClick={openPartnerKeysPage}>获取 API Key<ExternalLink size={12} aria-hidden /></a></span> : credential.apiKeyLabel} help={likeAITransportHelp(draft.baseUrl, isEngineWebsite()) || credential.apiKeyHelp}><Input.Password prefix={<KeyRound size={15} />} aria-label={credential.apiKeyLabel} autoComplete="new-password" placeholder={credential.apiKeyPlaceholder} value={draft.apiKey} onChange={(event) => patch({ apiKey: event.target.value })} /></Form.Item>
                     <Form.Item label="服务地址"><Input aria-label="服务地址" inputMode="url" placeholder="https://api.example.com/v1" value={draft.baseUrl} onChange={(event) => patch({ baseUrl: event.target.value })} /></Form.Item>
-                    {!pluginService && <ChannelRequestAddressBlocks channel={draft} />}
                     <button type="button" className="model-service-advanced" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}><Settings2 size={15} />高级设置<ChevronDown size={14} /></button>
                     {advanced && <div className="model-service-advanced-fields">
                         <Form.Item label="素材服务地址（可选）" help="公网素材域名使用 HTTPS。本机、局域网或 CGNAT 可填写 HTTP，并可带端口。留空时只接受与 API 同主机的素材。"><Input aria-label="素材服务地址" inputMode="url" placeholder="https://assets.example.com" value={draft.referenceAssetOrigin || ""} onChange={(event) => patch({ referenceAssetOrigin: event.target.value })} /></Form.Item>
@@ -431,6 +513,8 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                         <Form.Item label={credential.secretKeyRequired ? `${credential.secretKeyLabel} · 必填` : "Secret Key（按需填写）"} help={credential.secretKeyHelp}><Input.Password aria-label={credential.secretKeyLabel} autoComplete="new-password" placeholder={credential.secretKeyRequired ? "粘贴 Secret Key" : ""} value={draft.secretKey} onChange={(event) => patch({ secretKey: event.target.value })} /></Form.Item>
                         <ChannelHeadersEditor value={draft.headers} onChange={(headers) => patch({ headers })} />
                     </div>}
+                    {!pluginService && <ChannelRequestAddressBlocks channel={draft} />}
+                    <div className="model-service-note"><ShieldCheck size={16} aria-hidden /><p>密钥保存在这台设备上。生成费用由服务商结算。</p></div>
                 </Form>
             </div> : <div className="model-service-models">
                 <div className="model-service-catalog-header"><div><h3>选择你要使用的模型</h3><p>{draft.name || "我的模型服务"} · {catalogRead ? "目录已读取" : "支持手动添加模型"}</p></div><Button icon={<Search size={14} />} loading={busy} disabled={protocolLoading} onClick={() => void fetchModels()}>读取模型</Button></div>
@@ -440,7 +524,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                     {protocolLoading ? <Spin /> : visibleModels.length ? visibleModels.map((item) => {
                         const profile = serviceModelProfile(draft, item, protocols);
                         const receipt = currentModelConnectionReceipt(receipts, draft, item.id);
-                        const displayName = seedancePortraitLabel(item.id) || item.displayName || item.id;
+                        const displayName = item.displayName || item.id;
                         const isManualItem = !sourceCatalogIds.has(item.id);
                         return <label key={item.id} className="model-service-model"><Checkbox disabled={busy} checked={draft.models.includes(item.id)} onChange={(event) => toggleModel(item.id, event.target.checked)} /><span><strong>{displayName}</strong>{displayName !== item.id && <small>{item.id}</small>}</span><span className="model-service-kind-wrap" onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}><Select aria-label={`${displayName} 模型类型`} className="model-service-kind" size="small" variant="borderless" popupMatchSelectWidth={false} classNames={{ popup: { root: "model-service-type-select-popup" } }} disabled={busy} value={profile.capability} options={Object.entries(CAPABILITY_LABELS).map(([value, label]) => ({ value, label }))} onChange={(nextCapability) => changeModelCapability(item.id, nextCapability)} /></span><small title={receipt?.detail}>{receipt ? receipt.success ? "测试通过" : "测试失败" : "未测试"}</small>{isManualItem && <span className="model-service-row-actions" onClick={(event) => { event.preventDefault(); event.stopPropagation(); }}><button type="button" className="model-service-icon-btn" aria-label={`修改模型 ${item.id}`} title="修改模型 ID" disabled={busy} onClick={() => startEditManual(item.id)}><Pencil size={13} /></button><button type="button" className="model-service-icon-btn is-danger" aria-label={`删除模型 ${item.id}`} title="删除模型" disabled={busy} onClick={() => removeManualModel(item.id)}><Trash2 size={13} /></button></span>}</label>;
                     }) : <div className="model-service-empty"><Search size={23} /><strong>{query ? "没有找到匹配的模型" : "添加你的第一个模型"}</strong><p>{query ? "换个关键词，或在下方手动添加。" : "读取服务商的模型目录，或填写准确的模型 ID。"}</p></div>}
@@ -450,10 +534,11 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
             </div>}
         </div>
         {/* 提示放在滚动区外面：表单长的时候，滚到底部才看到的错误等于没提示。 */}
-        {(error || notice || credential.conflict || builtinPluginWarning) && <div className="model-service-feedback">
+        {(error || notice || credential.conflict || builtinPluginWarning || partnerSyncWarning) && <div className="model-service-feedback">
             {/* 凭证混用不等到点按钮才说：选完模型就应该看到要拆连接。 */}
             {(error || credential.conflict) && <Alert type="error" showIcon title={error || credential.conflict} />}
             {builtinPluginWarning && <Alert type="warning" showIcon title={builtinPluginWarning} />}
+            {partnerSyncWarning && <Alert type="warning" showIcon title={partnerSyncWarning} />}
             {notice && <Alert type="info" showIcon title={notice} />}
         </div>}
         <div className="model-service-footer">{step === 1 && <span>保存后，可在创作页选择这些模型</span>}<div>

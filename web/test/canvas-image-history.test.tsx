@@ -322,7 +322,8 @@ describe("canvas image node history stack & viewer workbench", () => {
         expect(history).toHaveLength(MAX_CANVAS_IMAGE_HISTORY);
         expect(history.some((item) => item.id === "task-0:0")).toBe(true);
         expect(history.every((item) => !item.content?.startsWith("data:"))).toBe(true);
-        expect(history[0]?.content).toBe("/api/resources/res-0/file");
+        expect(history[0]?.storageKey).toBe("resource:res-0");
+        expect(new URL(history[0]!.content!, "http://localhost").pathname).toBe("/api/resources/res-0/file");
     });
 
     test("guards primary switching against loading, retrievable, and unbound resource assets", () => {
@@ -657,9 +658,11 @@ describe("canvas image node history stack & viewer workbench", () => {
         expect(resolveNodeToolbarPlacement(generationInfoTool, toolCtx).group).toBe("utility");
         expect(resolveNodeToolbarPlacement(nodeInfoTool, toolCtx).group).toBe("more");
         generationInfoTool.run(toolCtx);
+        expect(openedViewerNode).toBeNull();
+        expect(openedInspectorNode).toBe(node);
+        openedInspectorNode = null;
         nodeInfoTool.run(toolCtx);
-        expect(openedViewerNode?.id).toBe(node.id);
-        expect(openedInspectorNode?.id).toBe(node.id);
+        expect(openedInspectorNode).toBe(node);
 
         const shelfHtml = renderToStaticMarkup(
             <ConnectedReferenceShelf

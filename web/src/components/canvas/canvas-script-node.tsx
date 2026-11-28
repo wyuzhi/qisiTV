@@ -71,6 +71,8 @@ export function CanvasScriptNodeContent({
     onComposerHeightChange,
     onConnectStart,
     onScrollTopChange,
+    selectedCanvasNodeIds,
+    readOnly = false,
     workspaceMode = "professional",
 }: {
     node: CanvasNodeData;
@@ -101,6 +103,8 @@ export function CanvasScriptNodeContent({
     onComposerHeightChange: (height: number) => void;
     onConnectStart: (event: ReactPointerEvent, rowId: string, handleType: "source" | "target") => void;
     onScrollTopChange: (scrollTop: number) => void;
+    selectedCanvasNodeIds?: Iterable<string>;
+    readOnly?: boolean;
     workspaceMode?: CanvasWorkspaceMode;
 }) {
     const theme = canvasThemes[useActiveTheme()];
@@ -286,11 +290,9 @@ export function CanvasScriptNodeContent({
                         style={{ "--tw-ring-color": theme.node.muted } as CSSProperties}
                         onMouseDown={(event) => event.stopPropagation()}
                         onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            setMoreMenuOpen(true);
-                        }}
+                        onClick={(event) => event.stopPropagation()}
                         aria-label="更多操作"
+                        aria-expanded={moreMenuOpen}
                     >
                         <MoreHorizontal className="size-3.5" />
                     </button>
@@ -368,7 +370,13 @@ export function CanvasScriptNodeContent({
                             <CompactInput value={row[contentColumn]} placeholder={contentColumn === "videoMotionPrompt" ? "描述视频运动、镜头和动作" : contentColumn === "imageGenerationPrompt" ? "描述首帧画面" : "描述这一镜发生的事"} onChange={(value) => onUpdateRow(row.id, { [contentColumn]: value })} borderColor={theme.node.stroke} />
                             <CompactInput value={row.dialogue} placeholder="台词或旁白" onChange={(value) => onUpdateRow(row.id, { dialogue: value })} borderColor={theme.node.stroke} />
                             <div className="flex h-full min-w-0 items-center px-3">
-                                <StoryboardAssetsCell bindings={row.assetBindings || []} nodes={nodes} />
+                                <StoryboardAssetsCell
+                                    bindings={row.assetBindings || []}
+                                    nodes={nodes}
+                                    selectedCanvasNodeIds={selectedCanvasNodeIds}
+                                    limit={2}
+                                    onChange={readOnly ? undefined : (assetBindings) => onUpdateRow(row.id, { assetBindings })}
+                                />
                             </div>
                         </div>
                     ))
@@ -445,7 +453,7 @@ export function CanvasScriptNodeContent({
                 <div className="flex min-w-0 items-center justify-end gap-2" onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
                     <Tooltip title="脚本生成需要文本理解与结构化输出能力，仅展示文本模型；视频/图片模型无法生成分镜表" placement="topLeft">
                         <div className="mr-auto min-w-36 max-w-56 flex-1">
-                            <ModelPicker
+                            <ModelPicker variant="canvas"
                                 className="!h-7 !w-full !min-w-0 !text-[var(--fs-tiny)] !font-normal [&_img]:!size-3 [&_.lucide]:!size-3"
                                 fullWidth
                                 config={generationConfig}

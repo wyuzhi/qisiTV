@@ -130,6 +130,14 @@ test("browser draft deletion records local history without contacting a native r
     expect(flushes).toBe(1);
 });
 
+test("rolling back a failed project copy removes its draft without a recycle bin entry", async () => {
+    projects = [project("duplicate")];
+    await deleteBrowserCanvases(["duplicate"], false);
+    expect(projects).toHaveLength(0);
+    expect(history).toHaveLength(0);
+    expect(flushes).toBe(1);
+});
+
 test("failed directory tombstones leave the live canvas intact", async () => {
     projects = [project("delete-failed")];
     folder = { ...folder, supported: true, ready: true, status: "ready", rootName: "Projects" };

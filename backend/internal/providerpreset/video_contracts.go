@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"net/url"
+	"qisitv/backend/internal/channelurl"
 	"strings"
 )
 
@@ -14,23 +15,19 @@ import (
 var videoContractJSON []byte
 
 type VideoContract struct {
-	Models                 []string                  `json:"models"`
-	AllowSuffix            bool                      `json:"allowSuffix"`
-	Protocol               string                    `json:"protocol"`
-	InlineMedia            bool                      `json:"inlineMedia"`
-	RequiresHTTPReferences bool                      `json:"requiresHTTPReferences,omitempty"`
-	MaxReferences          map[string]int            `json:"maxReferences,omitempty"`
-	OperationReferences    map[string]map[string]int `json:"operationReferences,omitempty"`
-	Operations             []string                  `json:"operations,omitempty"`
-	Resolutions            []string                  `json:"resolutions,omitempty"`
-	ReferenceResolution    string                    `json:"referenceResolution,omitempty"`
-	Ratios                 []string                  `json:"ratios,omitempty"`
-	Duration               *VideoContractDuration    `json:"duration,omitempty"`
-	MaxImageDuration       int                       `json:"maxImageDuration,omitempty"`
-	GenerateAudio          bool                      `json:"generateAudio,omitempty"`
-	MiddleFrame            bool                      `json:"middleFrame,omitempty"`
-	ReferenceOrder         bool                      `json:"referenceOrder,omitempty"`
-	H3Options              bool                      `json:"h3Options,omitempty"`
+	Models                 []string               `json:"models"`
+	AllowSuffix            bool                   `json:"allowSuffix"`
+	Protocol               string                 `json:"protocol"`
+	InlineMedia            bool                   `json:"inlineMedia"`
+	RequiresHTTPReferences bool                   `json:"requiresHTTPReferences,omitempty"`
+	MaxReferences          map[string]int         `json:"maxReferences,omitempty"`
+	Operations             []string               `json:"operations,omitempty"`
+	Resolutions            []string               `json:"resolutions,omitempty"`
+	ReferenceResolution    string                 `json:"referenceResolution,omitempty"`
+	Ratios                 []string               `json:"ratios,omitempty"`
+	Duration               *VideoContractDuration `json:"duration,omitempty"`
+	MaxImageDuration       int                    `json:"maxImageDuration,omitempty"`
+	GenerateAudio          bool                   `json:"generateAudio,omitempty"`
 }
 
 type VideoContractDuration struct {
@@ -49,7 +46,7 @@ var videoContracts = func() []VideoContract {
 
 func IsBeefTVEndpoint(baseURL string) bool {
 	u, err := url.Parse(strings.TrimSpace(baseURL))
-	return err == nil && u.Scheme == "https" && strings.EqualFold(u.Hostname(), "beeftv.app") && u.User == nil && (u.Port() == "" || u.Port() == "443")
+	return err == nil && u.Scheme == "https" && channelurl.IsBeefTVHost(u.Hostname()) && u.User == nil && (u.Port() == "" || u.Port() == "443")
 }
 
 func BeefTVVideoContract(model string) (VideoContract, bool) {
@@ -65,7 +62,7 @@ func BeefTVVideoContract(model string) (VideoContract, bool) {
 }
 
 // HostedBeefTVVideoProfile overlays the official video route onto a stored
-// profile only when the channel talks to beeftv.app. Custom
+// profile only when the channel talks to an official BeefTV origin (beeftv.cn or legacy beeftv.app). Custom
 // gateways keep their configured capability even if the model name matches.
 func HostedBeefTVVideoProfile(baseURL, model string) (capability, protocol string, ok bool) {
 	if !IsBeefTVEndpoint(baseURL) {

@@ -26,6 +26,8 @@ import {
     defaultVideoCapabilityConfig,
     isSeedance25Model,
     isSeedance2Family,
+    isVideoReferenceMode,
+    normalizeVideoGenerationControls,
     normalizeVideoValue,
     resolveVideoRatioValue,
     resolveVideoResolutionValue,
@@ -35,10 +37,18 @@ import {
     videoDurationAllowed,
     videoDurationOptions,
     videoDurationRequirement,
+    videoPrefersReferenceMode,
     videoReferencesForOperation,
     videoResolutionRequest,
+    videoSupportsAdvancedControls,
+    videoSupportsMiddleFrame,
+    videoSupportsReferenceOrder,
     videoSupportsTaskTypeConstraints,
     type VideoCapabilityConfig,
+    type VideoDamageLevel,
+    type VideoGenerationControls,
+    type VideoGenerationControlsCapability,
+    type VideoPromptExpansionMode,
 } from "./model-capabilities-video";
 
 export {
@@ -48,9 +58,11 @@ export {
     imageSizeRequest,
     isSeedance25Model,
     isSeedance2Family,
+    isVideoReferenceMode,
     normalizeCapabilityString,
     normalizeImageSizeSetting,
     normalizeImageValue,
+    normalizeVideoGenerationControls,
     normalizeVideoValue,
     resolveImageResponseFormat,
     resolveVideoRatioValue,
@@ -64,14 +76,22 @@ export {
     videoDurationAllowed,
     videoDurationOptions,
     videoDurationRequirement,
+    videoPrefersReferenceMode,
     videoReferencesForOperation,
     videoResolutionRequest,
+    videoSupportsAdvancedControls,
+    videoSupportsMiddleFrame,
+    videoSupportsReferenceOrder,
     videoSupportsTaskTypeConstraints,
     type ImageCapabilityConfig,
     type ImageResponseFormat,
     type ImageResponseFormatConfig,
     type ImageSizeParameter,
     type VideoCapabilityConfig,
+    type VideoDamageLevel,
+    type VideoGenerationControls,
+    type VideoGenerationControlsCapability,
+    type VideoPromptExpansionMode,
 };
 
 export type ModelCapabilityConfig = {
@@ -94,6 +114,8 @@ export type TextCapabilityConfig = {
         maxImageBytes: number;
         maxVideos: number;
         maxVideoBytes: number;
+        maxAudios?: number;
+        maxAudioBytes?: number;
     };
 };
 
@@ -332,7 +354,7 @@ export function defaultModelCapabilityConfig(protocol?: ModelProtocol, model = "
     const text: TextCapabilityConfig = {
         streaming: protocol !== "likeai-text",
         // 文本模型的视觉能力必须由管理员明确开启，不能根据模型名猜测。
-        references: { promptMaxChars: 32000, maxImages: 0, maxImageBytes: 0, maxVideos: 0, maxVideoBytes: 0 },
+        references: { promptMaxChars: 32000, maxImages: 0, maxImageBytes: 0, maxVideos: 0, maxVideoBytes: 0, maxAudios: 0, maxAudioBytes: 0 },
     };
     const video = defaultVideoCapabilityConfig(protocol, model);
     const separator = model.lastIndexOf("::");

@@ -15,103 +15,274 @@ type ModelConfigRepositoryDependencies = {
     write: (config: AiConfig, expectedRevision: number) => Promise<{ saved: boolean; revision: number }>;
 };
 
+type PendingMutation<T = unknown> = {
+    mutator: (base: AiConfig) => { config: AiConfig; result: T };
+    resolve: (value: { config: AiConfig; result: T }) => void;
+    reject: (error: Error) => void;
+};
+
 export function createModelConfigRepository(dependencies: ModelConfigRepositoryDependencies) {
     let state: ModelConfigPersistenceState = { status: "idle", revision: 0, dirty: false, error: "" };
-    let hydrated = false;
-    let latestConfig: AiConfig | null = null;
+    let canonicalReady = false;
+    let hasFailedHydration = false;
+    let canonicalConfig: AiConfig | null = null;
+    let pendingReplace: AiConfig | null = null;
+    const pendingMutations: PendingMutation[] = [];
     let generation = 0;
+    let draining = false;
     let drainPromise: Promise<void> | null = null;
-    let resolveHydration: (() => void) | null = null;
-    const hydrationBarrier = new Promise<void>((resolve) => {
-        resolveHydration = resolve;
+    let inFlightHydration: Promise<void> | null = null;
+    let resolveHydrationWaiters: (() => void) | null = null;
+    let hydrationWait = new Promise<void>((resolve) => {
+        resolveHydrationWaiters = resolve;
     });
     const listeners = new Set<(next: ModelConfigPersistenceState) => void>();
+
+    const hasPendingWork = () => pendingReplace !== null || pendingMutations.length > 0;
 
     const publish = (patch: Partial<ModelConfigPersistenceState>) => {
         state = { ...state, ...patch };
         listeners.forEach((listener) => listener(state));
     };
 
+    const wakeHydrationWaiters = (resetCycle: boolean) => {
+        const wake = resolveHydrationWaiters;
+        if (resetCycle) {
+            hydrationWait = new Promise<void>((resolve) => {
+                resolveHydrationWaiters = resolve;
+            });
+        } else {
+            resolveHydrationWaiters = null;
+        }
+        wake?.();
+    };
+
     const hydrate = async (): Promise<LocalModelConfigPayload & { supersededByLocalEdit: boolean }> => {
         // 先等正在进行的保存结束，读取和保存不交错改写状态。
         if (drainPromise) await drainPromise.catch(() => undefined);
-        const pendingDirty = state.dirty;
+        const pendingReplaceBeforeRead = pendingReplace !== null;
         const startGeneration = generation;
+        let finishInFlight!: () => void;
+        const currentHydration = new Promise<void>((resolve) => {
+            finishInFlight = resolve;
+        });
+        inFlightHydration = currentHydration;
         publish({ status: "hydrating", error: "" });
         try {
             const result = await dependencies.read();
-            // 还有没保存的修改（刷新前保存失败的，或读取期间新改的）：保留并继续保存，读回的快照已经过时。
+            // 全量快照 commit（刷新前保存失败的，或读取期间新改的）优先保留本地快照；
+            // 纯增量 mutate 在读取期间入队尚未执行，应叠加在最新读回的 result.config 之上避免丢服务端新增渠道。
             const editedDuringRead = generation !== startGeneration;
-            if (!pendingDirty && !editedDuringRead) latestConfig = null;
-            const unsaved = (pendingDirty || editedDuringRead) && Boolean(latestConfig);
+            if (pendingReplace === null) {
+                canonicalConfig = result.config;
+            } else if (canonicalConfig === null) {
+                canonicalConfig = result.config;
+            }
+            const unsaved = hasPendingWork();
             state = { status: "idle", revision: result.revision, dirty: unsaved, error: "" };
-            return { ...result, supersededByLocalEdit: unsaved };
+            canonicalReady = true;
+            hasFailedHydration = false;
+            wakeHydrationWaiters(false);
+            return { ...result, supersededByLocalEdit: pendingReplaceBeforeRead || editedDuringRead };
         } catch (error) {
-            publish({ status: "error", error: error instanceof Error ? error.message : "读取模型配置失败" });
+            const message = error instanceof Error ? error.message : "读取模型配置失败";
+            canonicalReady = false;
+            hasFailedHydration = true;
+            if (!resolveHydrationWaiters) {
+                hydrationWait = new Promise<void>((resolve) => {
+                    resolveHydrationWaiters = resolve;
+                });
+            }
+            const orphaned = pendingMutations.splice(0, pendingMutations.length);
+            publish({ status: "error", dirty: hasPendingWork(), error: message });
+            wakeHydrationWaiters(true);
+            for (const entry of orphaned) {
+                entry.reject(new Error(message));
+            }
             throw error;
         } finally {
-            hydrated = true;
-            resolveHydration?.();
-            resolveHydration = null;
-            if (state.dirty && latestConfig) void scheduleDrain();
+            if (inFlightHydration === currentHydration) {
+                inFlightHydration = null;
+            }
+            finishInFlight();
+            if (canonicalReady && hasPendingWork()) void scheduleDrain();
         }
     };
 
     const runDrain = async () => {
-        const write = async (config: AiConfig, revision: number) => {
+        const writeOnce = async (config: AiConfig, revision: number) => {
             const result = await dependencies.write(config, revision);
             if (!result.saved || !Number.isSafeInteger(result.revision) || result.revision < revision) {
                 throw new Error("模型配置保存未得到确认，请重试");
             }
             return result;
         };
-        while (hydrated && latestConfig && state.dirty) {
-            const config = latestConfig;
+
+        while (canonicalReady && hasPendingWork()) {
+            const replaceAtStart = pendingReplace;
+            const mutationsAtStart = pendingMutations.slice();
+            let working = replaceAtStart ?? canonicalConfig;
+            if (!working) break;
+
+            const appliedMutations: Array<{ entry: PendingMutation; result: unknown }> = [];
+            let syncFailed = false;
+            for (const entry of mutationsAtStart) {
+                try {
+                    const out = entry.mutator(working);
+                    working = out.config;
+                    appliedMutations.push({ entry, result: out.result });
+                } catch (err) {
+                    const idx = pendingMutations.indexOf(entry);
+                    if (idx >= 0) pendingMutations.splice(idx, 1);
+                    entry.reject(err instanceof Error ? err : new Error(String(err)));
+                    syncFailed = true;
+                }
+            }
+            if (syncFailed && !hasPendingWork()) {
+                state = { ...state, dirty: false };
+                draining = false;
+                drainPromise = null;
+                break;
+            }
+            if (replaceAtStart === null && appliedMutations.length === 0) {
+                continue;
+            }
+
             const savingGeneration = generation;
-            publish({ status: "saving", error: "" });
+            publish({ status: "saving", dirty: true, error: "" });
             try {
-                const result = await write(config, state.revision);
-                state = { status: "saved", revision: result.revision, dirty: generation !== savingGeneration, error: "" };
-            } catch (error) {
-                if (isRevisionConflict(error)) {
+                const res = await writeOnce(working, state.revision);
+                const replaceChangedDuringWrite = pendingReplace !== replaceAtStart && pendingReplace !== null;
+                if (replaceChangedDuringWrite) {
+                    // A full-snapshot commit arrived while appliedMutations were in-flight (its snapshot
+                    // predates appliedMutations resolving). Advance revision and re-apply appliedMutations
+                    // on top of the new pendingReplace in the next loop iteration so neither side is lost.
+                    state = { status: "saving", revision: res.revision, dirty: true, error: "" };
+                    canonicalConfig = working;
+                    continue;
+                }
+                if (pendingReplace === replaceAtStart) {
+                    pendingReplace = null;
+                }
+                for (const { entry } of appliedMutations) {
+                    const idx = pendingMutations.indexOf(entry);
+                    if (idx >= 0) pendingMutations.splice(idx, 1);
+                }
+                canonicalConfig = working;
+                const moreWork = hasPendingWork();
+                const stillDirty = generation !== savingGeneration || moreWork;
+                state = { status: "saved", revision: res.revision, dirty: stillDirty, error: "" };
+                if (!moreWork) {
+                    draining = false;
+                    drainPromise = null;
+                }
+                for (const { entry, result } of appliedMutations) {
+                    entry.resolve({ config: working, result });
+                }
+            } catch (err) {
+                if (isRevisionConflict(err)) {
                     try {
                         const current = await dependencies.read();
                         state = { ...state, revision: current.revision, status: "saving", dirty: true, error: "" };
-                        const retried = await write(config, state.revision);
-                        state = { status: "saved", revision: retried.revision, dirty: generation !== savingGeneration, error: "" };
+                        if (pendingReplace === null) {
+                            canonicalConfig = current.config;
+                        }
                         continue;
                     } catch (retryError) {
-                        error = retryError;
+                        err = retryError;
                     }
                 }
-                publish({ status: "error", dirty: true, error: error instanceof Error ? error.message : "保存模型配置失败" });
+                const message = err instanceof Error ? err.message : "保存模型配置失败";
+                const toReject = pendingMutations.splice(0, pendingMutations.length);
+                const keepDirty = hasPendingWork();
+                draining = false;
+                drainPromise = null;
+                publish({ status: "error", dirty: keepDirty, error: message });
+                for (const entry of toReject) {
+                    entry.reject(new Error(message));
+                }
                 return;
             }
         }
+        draining = false;
+        drainPromise = null;
         listeners.forEach((listener) => listener(state));
     };
 
     const scheduleDrain = (): Promise<void> => {
-        if (!hydrated) return hydrationBarrier.then(scheduleDrain);
-        if (!drainPromise) {
-            drainPromise = runDrain().finally(() => {
-                drainPromise = null;
+        if (!canonicalReady) return hydrationWait.then(scheduleDrain);
+        if (inFlightHydration) return inFlightHydration.then(scheduleDrain);
+        if (!draining) {
+            draining = true;
+            const current = runDrain().finally(() => {
+                if (drainPromise === current) {
+                    draining = false;
+                    drainPromise = null;
+                }
+                if (canonicalReady && !inFlightHydration && pendingMutations.length > 0) {
+                    void scheduleDrain();
+                }
             });
+            if (draining) {
+                drainPromise = current;
+            }
+            return current;
         }
-        return drainPromise;
+        return drainPromise ?? Promise.resolve();
     };
 
     const commit = (config: AiConfig) => {
-        latestConfig = config;
+        pendingReplace = config;
+        canonicalConfig = config;
         generation += 1;
         publish({ dirty: true });
         return scheduleDrain();
     };
 
+    const mutate = async <T>(
+        mutator: (base: AiConfig) => { config: AiConfig; result: T },
+    ): Promise<{ config: AiConfig; result: T }> => {
+        if (!canonicalReady) {
+            if (inFlightHydration) {
+                await inFlightHydration;
+            } else if (!hasFailedHydration) {
+                await hydrationWait;
+            }
+        }
+        if (!canonicalReady || (!canonicalConfig && !pendingReplace)) {
+            throw new Error(state.error || "读取模型配置失败");
+        }
+        return new Promise<{ config: AiConfig; result: T }>((resolve, reject) => {
+            pendingMutations.push({
+                mutator: mutator as (base: AiConfig) => { config: AiConfig; result: unknown },
+                resolve: resolve as (value: { config: AiConfig; result: unknown }) => void,
+                reject,
+            });
+            generation += 1;
+            publish({ dirty: true });
+            void scheduleDrain();
+        });
+    };
+
+    const acceptExternalSnapshot = (config: AiConfig, revision: number) => {
+        if (!Number.isSafeInteger(revision) || revision < 0) return;
+        const nextRevision = Math.max(state.revision, revision);
+        if (pendingReplace === null) {
+            canonicalConfig = config;
+        }
+        canonicalReady = true;
+        if (nextRevision !== state.revision) {
+            publish({ revision: nextRevision });
+        }
+    };
+
     return {
         hydrate,
         commit,
+        mutate,
+        acceptExternalSnapshot,
         flush: scheduleDrain,
+        getCanonicalConfig: () => (canonicalReady ? (pendingReplace ?? canonicalConfig) : null),
         getState: () => state,
         subscribe: (listener: (next: ModelConfigPersistenceState) => void) => {
             listeners.add(listener);
@@ -144,8 +315,29 @@ const repository = createModelConfigRepository({
         : saveLocalModelConfig(omitManagedBeefTVSecrets(config), expectedRevision),
 });
 
+let externalModelConfigUpdateDepth = 0;
+
+export function isApplyingExternalModelConfig() {
+    return externalModelConfigUpdateDepth > 0;
+}
+
+export function withoutModelConfigAutosave<T>(run: () => T): T {
+    externalModelConfigUpdateDepth += 1;
+    try {
+        return run();
+    } finally {
+        externalModelConfigUpdateDepth -= 1;
+    }
+}
+
 export const hydrateModelConfig = repository.hydrate;
-export const commitModelConfig = repository.commit;
+export function commitModelConfig(config: AiConfig): Promise<void> {
+    if (externalModelConfigUpdateDepth > 0) return Promise.resolve();
+    return repository.commit(config);
+}
+export const mutateModelConfig = repository.mutate;
+export const acceptExternalModelConfig = repository.acceptExternalSnapshot;
+export const getCanonicalModelConfig = repository.getCanonicalConfig;
 export const flushModelConfig = repository.flush;
 export const getModelConfigPersistenceState = repository.getState;
 export const subscribeModelConfigPersistence = repository.subscribe;

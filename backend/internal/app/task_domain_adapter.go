@@ -43,6 +43,7 @@ func (s *Service) taskDependencies() localtask.Dependencies {
 		Logs:                   taskLogAdapter{s},
 		Activity:               taskActivityAdapter{s},
 		OwnedMedia:             taskOwnedMediaAdapter{s},
+		TimelineSources:        localtask.NewRepositoryTimelineSources(s.repo, s.CanvasService()),
 		Features:               taskFeaturesAdapter{s},
 		NewID:                  newID,
 	}
@@ -65,10 +66,7 @@ func (a taskCatalogAdapter) Select(userID string, req localtask.SelectRequest) (
 }
 
 func (a taskCatalogAdapter) PrepareRetry(task *model.Task, input map[string]any) error {
-	if err := a.s.prepareLogicalTaskRetry(task, input); err != nil {
-		return err
-	}
-	return a.s.validatePortraitTaskQuote(input)
+	return a.s.prepareLogicalTaskRetry(task, input)
 }
 
 func (a taskCatalogAdapter) RequireCustomChannels(input map[string]any) error {
@@ -76,7 +74,7 @@ func (a taskCatalogAdapter) RequireCustomChannels(input map[string]any) error {
 }
 
 func (a taskCatalogAdapter) ValidateCapability(input map[string]any) error {
-	return localtask.ValidateCatalogCapability(input, a.s.ValidateTaskCapability, a.s.validatePortraitTaskQuote)
+	return localtask.ValidateCatalogCapability(input, a.s.ValidateTaskCapability)
 }
 
 func (taskCatalogAdapter) HasExecutableVideoConfig(input map[string]any) bool {
@@ -216,9 +214,6 @@ func (a taskActivityAdapter) Record(userID, kind string, n int) {
 
 func clientOperationHash(req CreateTaskRequest) (string, error) {
 	return localtask.ClientOperationHash(toTaskCreateRequest(req))
-}
-func clientOperationID(input map[string]any) (string, error) {
-	return localtask.ClientOperationID(input)
 }
 func normalizeTaskInput(input map[string]any) (map[string]any, error) {
 	return localtask.NormalizeInput(input)

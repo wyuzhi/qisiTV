@@ -5,6 +5,7 @@ import { resetTurnAccumulator } from './canvas-turn.mjs';
 import { skillsToLoad } from './skill-resource.mjs';
 import { publicPlan } from './plan.mjs';
 import { prependStudioChanges, supplementContent } from './durable-extensions.mjs';
+import { resetTurnContinuation } from './durable-signals.mjs';
 import { isTerminalSubmissionStatus, rollbackSupplementsInDoc } from './durable-detached-reconciler.mjs';
 import {
   hasLiveLocalOwner,
@@ -52,7 +53,7 @@ export function createDurableTurnAdmission({
     flushPendingSkillRollback,
   } = skillController;
 
-  const isEntryBusy = (entry) => Boolean(entry?.busy || isEntryActiveOrDetached(entry));
+  const isEntryBusy = (entry) => Boolean(entry?.busy || entry?.compacting || isEntryActiveOrDetached(entry));
 
   async function refreshCanvasBusy(canvasId) {
     const entry = sessions.get(canvasId);
@@ -74,12 +75,13 @@ export function createDurableTurnAdmission({
     }
     const runningForSteer = Boolean(
       busy &&
+      !entry.compacting &&
       !entry.completing &&
       !entry.pendingCompleteRetry &&
       !entry.generation.aborted &&
       !entry.recovering,
     );
-    const stoppable = Boolean(busy && !entry.pendingCompleteRetry);
+    const stoppable = Boolean(busy && !entry.compacting && !entry.pendingCompleteRetry);
     return { entry, busy, runningForSteer, stoppable };
   }
 
@@ -115,6 +117,7 @@ export function createDurableTurnAdmission({
 
   async function submit(entry, input, { fromRecovery = false, onSubmitted = null } = {}) {
     if (input.continuationId && sessions.get(entry.canvasId) !== entry) throw fail('session_not_current');
+    if (!fromRecovery && entry.compacting) throw fail('session_busy');
     if (!fromRecovery && !input.continuationId && entry.recovering) {
       await entry.recovering.catch(() => null);
     }
@@ -124,6 +127,7 @@ export function createDurableTurnAdmission({
     }
     return lock(entry.canvasId, async () => {
       if (input.continuationId && sessions.get(entry.canvasId) !== entry) throw fail('session_not_current');
+      if (entry.compacting) throw fail('session_busy');
       const existing = await state(entry);
       if (!requestId || !input.turnId || !input.content) throw fail('invalid_request');
       if (fromRecovery && (!existing.active || existing.active.requestId !== requestId)) {
@@ -177,11 +181,8 @@ export function createDurableTurnAdmission({
             pendingInputError: null,
             skillContextFailure: null,
             preparedRequests: new Set(),
-            planTouchedInTurn: false,
-            toolCalledSinceYield: false,
-            planContinuations: 0,
-            unboundReminderSent: false,
           });
+          await resetTurnContinuation(entry, admittedInput.turnId, CTX);
           entry.submittedRequest = null;
           entry.lifecycle = null;
           entry.turnProjection = null;
@@ -204,6 +205,7 @@ export function createDurableTurnAdmission({
               ...(publicPlan(doc.plan) ? { plan: publicPlan(doc.plan) } : {}),
               ...((expansion.records.length || studioDiff) ? { submittedContent } : {}),
             };
+            doc.lastPermissionMode = admittedInput.permissionMode;
             if (expansion.records.length) doc.loadedSkills = [...(doc.loadedSkills || []), ...expansion.records];
           });
         }

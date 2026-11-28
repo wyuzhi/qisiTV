@@ -4,6 +4,11 @@ Changes to qisiTV and its inherited release history are documented in this file.
 
 ## Unreleased
 
+## v2.6.0-web-beta.1
+
+- 同步上游 v2.6.0 主分支，包括时间线入口、精确裁剪、字幕编辑、任务取回状态和画布增量保存。
+- 网页保留本机文件夹、浏览器草稿、qisi API / LikeAI 和多客户端 MCP。原生 FFmpeg 合成和助手通过按需连接的本机引擎运行。
+
 ## v2.2.5-web-beta.2
 
 - 同步 BeefTV 主分支 `7205e22b` 的 26 个提交；上游最新正式版仍为 v2.2.5，本版为网页测试版。

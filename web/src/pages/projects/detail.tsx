@@ -1,10 +1,11 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, App } from "antd";
-import { ArrowLeft, Plus } from "lucide-react";
+import { Alert, App, Button } from "antd";
+import { ArrowLeft, BookOpen, Plus } from "lucide-react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 
-import { getProjectCore, getProjectOverview, getProjectUnitWorkspace, linkCanvasUnit, listProjectUnits } from "@/services/api/projects";
+import { CreativeBibleDrawer } from "@/components/project/creative-bible-drawer";
+import { getProjectCore, getProjectOverview, getProjectUnitWorkspace, listProjectUnits } from "@/services/api/projects";
 import { WorkspacePage } from "@/components/layout/workspace-page";
 import { WorkspaceErrorState, WorkspaceLoadingState } from "@/components/layout/workspace-state";
 import type { ProjectDetail } from "@/services/api/projects";
@@ -12,7 +13,6 @@ import type { ProjectDetail } from "@/services/api/projects";
 import { WorkflowChapterNavigator } from "./detail/workflow-chapter-navigator";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { createLocalCanvasProject } from "@/services/local-workspace-repository";
-import { isLocalWorkspaceMode } from "@/services/workspace-mode";
 
 const ProjectAssetsView = lazy(() => import("./detail/assets"));
 const ProjectCanvasesView = lazy(() => import("./detail/canvases"));
@@ -20,16 +20,14 @@ const ProjectChaptersView = lazy(() => import("./detail/chapters"));
 const ProjectOverviewView = lazy(() => import("./detail/overview"));
 const ProjectSettingsView = lazy(() => import("./detail/settings"));
 const ProjectWorkflowView = lazy(() => import("./detail/workflow"));
-const ProjectEditorView = lazy(() => import("./detail/editor"));
 
-type DetailView = "overview" | "chapters" | "workflow" | "canvases" | "editor" | "assets" | "settings";
+type DetailView = "overview" | "chapters" | "workflow" | "canvases" | "assets" | "settings";
 
 const views: Array<{ key: DetailView; label: string }> = [
     { key: "overview", label: "制作概览" },
     { key: "chapters", label: "剧情章节" },
     { key: "workflow", label: "分镜制作" },
     { key: "canvases", label: "项目画布" },
-    { key: "editor", label: "剪辑成片" },
     { key: "assets", label: "角色与资产" },
     { key: "settings", label: "项目设置" },
 ];
@@ -39,6 +37,7 @@ export default function ProjectDetailPage() {
     const navigate = useNavigate();
     const queryClient = useQueryClient();
     const { message } = App.useApp();
+    const [bibleOpen, setBibleOpen] = useState(false);
     const pluginViews = usePluginSlot("project.view");
     const activePluginView = pluginViews.find((entry) => entry.payload.id === view);
     const activeView: DetailView = unitId || view === "workflow" ? "workflow" : chapterId ? "chapters" : views.some((item) => item.key === view) ? view as DetailView : "overview";
@@ -87,41 +86,12 @@ export default function ProjectDetailPage() {
             : undefined;
         const shots = unit ? detail?.shots.filter((shot) => shot.unitId === unit.id) || [] : [];
         try {
-            const [{ createCanvasProjectWithRemoteSync }, storyboard] = await Promise.all([
-                import("@/services/local-workspace-sync"),
-                unit && shots.length ? import("@/lib/canvas/project-chapter-storyboard") : Promise.resolve(null),
-            ]);
+            const storyboard = unit && shots.length ? await import("@/lib/canvas/project-chapter-storyboard") : null;
             const seed = unit && shots.length ? storyboard?.upsertProjectChapterStoryboard([], [], { unit, shots }) : undefined;
             const initialContent = seed ? { nodes: seed.nodes, connections: seed.connections } : undefined;
             const title = unit ? `${unit.title} · ${shots.length ? "分镜画布" : "画布"}` : `${detail?.project.name || "项目"} · 新画布`;
-            // 本地 qisiTV 项目库不建立云端项目关联；章节/项目 API 仍可供
-            // 显式 hosted build 使用，但默认创建路径只写入本地画布存储。
-            // Use the central workspace capability boundary so a local
-            // session remains local even when the build also supports hosted
-            // mode or is still finishing session hydration.
-            if (isLocalWorkspaceMode()) {
-                const { id } = await createLocalCanvasProject(title, projectId, initialContent);
-                message.success(unit && shots.length ? `已创建本地章节画布并导入 ${shots.length} 个分镜` : "本地画布已创建");
-                navigate(`/canvas/${id}`);
-                return;
-            }
-            const { id, syncError } = await createCanvasProjectWithRemoteSync(title, projectId, initialContent);
-            if (syncError) {
-                message.warning(syncError instanceof Error ? `画布已保存在本地，项目关联稍后重试：${syncError.message}` : "画布已保存在本地，项目关联稍后重试");
-                navigate(`/canvas/${id}`);
-                return;
-            }
-            if (unit) {
-                try {
-                    await linkCanvasUnit(projectId, { canvasId: id, unitId: unit.id, role: "storyboard" });
-                } catch (error) {
-                    refreshProject();
-                    message.error(error instanceof Error ? `画布已创建，但章节关联失败：${error.message}` : "画布已创建，但章节关联失败");
-                    return;
-                }
-            }
-            refreshProject();
-            message.success(unit && shots.length ? `已创建章节画布并导入 ${shots.length} 个分镜` : unit ? "章节画布已创建并关联" : "项目画布已创建");
+            const { id } = await createLocalCanvasProject(title, projectId, initialContent);
+            message.success(unit && shots.length ? `已创建本地章节画布并导入 ${shots.length} 个分镜` : "本地画布已创建");
             navigate(`/canvas/${id}`);
         } catch (error) {
             message.error(error instanceof Error ? error.message : "画布创建失败");
@@ -148,12 +118,14 @@ export default function ProjectDetailPage() {
                     chapterHref={chapterHref}
                     workflowHref={workflowHref}
                     onCreateCanvas={createCanvas}
+                    onOpenBible={() => setBibleOpen(true)}
                 />
+                <CreativeBibleDrawer open={bibleOpen} onClose={() => setBibleOpen(false)} projectId={projectId} />
                 {detail.project.status === "archived" ? <Alert type="warning" showIcon banner message="项目已归档，恢复后才能创建画布和生成任务" className="!border-x-0 !border-t-0" /> : null}
                 <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-                    <div className={!activePluginView && (activeView === "chapters" || activeView === "workflow" || activeView === "editor") ? "min-h-0 flex-1" : "thin-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-5 sm:px-5 lg:px-8 lg:py-7"}>
+                    <div className={!activePluginView && (activeView === "chapters" || activeView === "workflow") ? "min-h-0 flex-1" : "thin-scrollbar min-h-0 flex-1 overflow-y-auto px-3 py-5 sm:px-5 lg:px-8 lg:py-7"}>
                         <Suspense fallback={<WorkspaceLoadingState label="正在准备当前项目视图" detail="只加载当前使用的工作区模块" />}>
-                            <div className={!activePluginView && (activeView === "chapters" || activeView === "workflow" || activeView === "editor") ? "h-full w-full" : "w-full"}>
+                            <div className={!activePluginView && (activeView === "chapters" || activeView === "workflow") ? "h-full w-full" : "w-full"}>
                                 {ActivePluginViewComp ? <ActivePluginViewComp projectId={projectId} /> : null}
                                 {!ActivePluginViewComp && activeView === "overview" ? overviewQuery.isLoading ? <WorkspaceLoadingState label="正在统计制作进度" detail="只读取聚合数据，不加载全部镜头历史" /> : overviewQuery.data ? <ProjectOverviewView detail={detail} overview={overviewQuery.data} refreshProject={refreshProject} onCreateCanvas={createCanvas} /> : <WorkspaceErrorState title="制作概览读取失败" description="请稍后重试。" onRetry={() => void overviewQuery.refetch()} /> : null}
                                 {!ActivePluginViewComp && activeView === "chapters" ? workspaceQuery.isLoading ? <WorkspaceLoadingState label="正在读取当前章节" detail="正文与制作数据按章节加载" /> : workspaceQuery.isError ? <WorkspaceErrorState title="章节读取失败" description="当前章节可能已被删除，或服务暂时不可用。" onRetry={() => void workspaceQuery.refetch()} /> : <ProjectChaptersView detail={detail} refreshProject={refreshProject} onCreateCanvas={createCanvas} /> : null}
@@ -161,7 +133,6 @@ export default function ProjectDetailPage() {
                                 {!ActivePluginViewComp && activeView === "canvases" ? <ProjectCanvasesView detail={detail} refreshProject={refreshProject} onCreateCanvas={createCanvas} /> : null}
                                 {!ActivePluginViewComp && activeView === "assets" ? <ProjectAssetsView detail={detail} refreshProject={refreshProject} onCreateCanvas={createCanvas} /> : null}
                                 {!ActivePluginViewComp && activeView === "settings" ? <ProjectSettingsView detail={detail} refreshProject={refreshProject} onCreateCanvas={createCanvas} /> : null}
-                                {!ActivePluginViewComp && activeView === "editor" ? <ProjectEditorView detail={detail} /> : null}
                             </div>
                         </Suspense>
                     </div>
@@ -171,7 +142,7 @@ export default function ProjectDetailPage() {
     );
 }
 
-function ProjectWorkspaceHeader({ detail, projectId, activeView, unitId, stage, chapterHref, workflowHref, onCreateCanvas }: { detail: ProjectDetail; projectId: string; activeView: string; unitId?: string; stage?: string; chapterHref: string; workflowHref: string; onCreateCanvas: () => void }) {
+function ProjectWorkspaceHeader({ detail, projectId, activeView, unitId, stage, chapterHref, workflowHref, onCreateCanvas, onOpenBible }: { detail: ProjectDetail; projectId: string; activeView: string; unitId?: string; stage?: string; chapterHref: string; workflowHref: string; onCreateCanvas: () => void; onOpenBible: () => void }) {
     const archived = detail.project.status === "archived";
     const pluginViews = usePluginSlot("project.view");
     const createCanvasLabel = activeView === "chapters" && detail.units.length ? "新建当前章节画布" : "新建项目画布";
@@ -217,6 +188,9 @@ function ProjectWorkspaceHeader({ detail, projectId, activeView, unitId, stage, 
                 })}
             </nav>
             <div className="project-workspace-actions">
+                <Button size="small" icon={<BookOpen size={14} />} onClick={onOpenBible}>
+                    设定集
+                </Button>
                 {activeView === "workflow" ? (
                     <WorkflowChapterNavigator projectId={projectId} units={detail.units} unitId={unitId} stage={stage} />
                 ) : (

@@ -8,7 +8,6 @@ import (
 
 	localasset "qisitv/backend/internal/asset"
 	"qisitv/backend/internal/assets"
-	"qisitv/backend/internal/kernel"
 	"qisitv/backend/internal/model"
 	"qisitv/backend/internal/resource"
 )
@@ -100,6 +99,4 @@ func intValue(value any) int { return resource.IntValue(value) }
 func resourceFileExtension(fileName, mimeType, kind string) string {
 	return localasset.FileExtension(fileName, mimeType, kind)
 }
-func imageDimensions(data []byte) (int, int)       { return resource.ImageDimensions(data) }
 func normalizeSingleByteRange(value string) string { return localasset.NormalizeSingleByteRange(value) }
-func firstNonEmpty(values ...string) string        { return kernel.FirstNonEmpty(values...) }

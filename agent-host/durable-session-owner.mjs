@@ -1,6 +1,7 @@
 // New conversations have one official Durable owner. Legacy JSONL sessions are
 // deliberately never imported or run here. Go remains the business authority.
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { CodemodeSandbox } from '@earendil-works/pi-codemode';
 import { defineDoc } from '@earendil-works/pi-durable';
 import { emptyPlan } from './plan.mjs';
 import { buildStudioDigest, describeChangesSince } from './studio-digest.mjs';
@@ -23,6 +24,8 @@ import {
 } from './durable-extensions.mjs';
 import { createDurableSessionRepository } from './durable-session-repository.mjs';
 import { createDurableTurnAdmission } from './durable-turn-admission.mjs';
+import { deliverDurableSignal, resolveSignalToken } from './durable-signals.mjs';
+import { enqueueFollowUpEvent, resolvePreservedPermissionMode } from './durable-followup.mjs';
 
 export {
   durableCompletion,
@@ -75,20 +78,32 @@ export function createDurableSessionStore({
   getModelRef,
   buildTools,
   authorizeTurn,
+  openTurn = null,
+  onFollowUpStarted = null,
   authorizeContinuation = null,
   completeTurn = async () => {},
   runWithBudget = (_entry, fn) => fn(),
   extensions = () => [],
+  codemodeSandbox = undefined,
   settings = {},
+  telemetry = undefined,
+  dispatchDiagnostics = null,
   skills = null,
   readCanvas = null,
   legacy = null,
   maxPlanContinuations = 6,
   thinkingLevel = agentThinkingLevel(),
+  opsRequest = null,
+  precheckTool = null,
+  enableImageFitting = true,
+  maxInlineImageChars = undefined,
+  nativePartStore = null,
 }) {
   if (!THINKING_LEVELS.includes(thinkingLevel)) throw fail('invalid_thinking_level');
   if (typeof authorizeTurn !== 'function') throw fail('durable_authorizer_required');
   const sessions = new Map();
+  const detachedEntries = new Map();
+  const detachedKeyOf = (canvasId, sessionId) => `${canvasId}\0${sessionId}`;
   const locks = new Map();
   const STOP_INTENT_LIMIT = 64;
   const stopIntents = new Map();
@@ -137,7 +152,7 @@ export function createDurableSessionStore({
     const mode = result?.permissionMode || 'canvas';
     if (!['read-only', 'canvas', 'full-access'].includes(mode)) throw fail('invalid_permission_mode');
     if (entry.input?.turnId === turnId && (entry.input.permissionMode || 'canvas') !== mode) throw fail('permission_mode_frozen');
-    if (!entry.readOnlyHandle && entry.permissionMode !== mode) {
+    if (!entry.readOnlyHandle && (entry.permissionMode !== mode || entry.pendingHostToolsRefresh || entry.hasHostToolsDrift?.(mode))) {
       entry.permissionMode = mode;
       entry.generation.permissionMode = mode;
       if (entry.configurePermission) await entry.configurePermission(mode);
@@ -183,12 +198,18 @@ export function createDurableSessionStore({
     if (active) {
       if (agent.model?.provider !== modelRef.provider || agent.model?.modelId !== modelRef.modelId) throw fail('turn_model_frozen');
     } else {
+      if (entry.pendingHostToolsRefresh && typeof entry.refreshHostTools === 'function') {
+        await entry.refreshHostTools();
+      }
       if (entry.pendingPluginExtensions && typeof entry.reloadPluginExtensions === 'function') {
         const pending = entry.pendingPluginExtensions;
         entry.pendingPluginExtensions = null;
         await entry.reloadPluginExtensions(pending);
       }
-      await entry.root.configure({ model: modelRef, thinkingLevel }, CTX);
+      const savedThinking = (await state(entry))?.thinkingLevel;
+      const requestedThinking = THINKING_LEVELS.includes(entry.input?.thinkingLevel) ? entry.input.thinkingLevel : '';
+      const effectiveThinking = requestedThinking || (THINKING_LEVELS.includes(savedThinking) ? savedThinking : '') || thinkingLevel;
+      await entry.root.configure({ model: modelRef, thinkingLevel: effectiveThinking }, CTX);
     }
     return modelRef;
   }
@@ -198,7 +219,8 @@ export function createDurableSessionStore({
     Object.assign(entry.turn, active.effects ? JSON.parse(JSON.stringify(active.effects)) : {});
     entry.turn.turnId = active.turnId;
     entry.input = active;
-    entry.generation.permissionMode = active.permissionMode || 'canvas';
+    entry.permissionMode = active.permissionMode || 'canvas';
+    entry.generation.permissionMode = entry.permissionMode;
     entry.generation.aborted ||= Boolean(active.stopped);
     entry.generation.intentEpoch = active.intentEpoch || 0;
     entry.generation.modelEpoch = active.modelEpoch || 0;
@@ -230,17 +252,27 @@ export function createDurableSessionStore({
   });
   const { undoUnsubmittedSkills, flushPendingSkillRollback, skillContext, changeSkillContext } = skillController;
 
+  const ownedCodemodeSandbox = codemodeSandbox === undefined
+    ? new CodemodeSandbox({ timeoutMs: 60_000, memoryLimitBytes: 256 * 1024 * 1024 })
+    : codemodeSandbox;
+  let settleTurnWithConfirmationRef = null;
   const repository = createDurableSessionRepository({
     durableVersion: DURABLE_VERSION,
     sessionRoot,
     workspaceRoot,
     sessions,
+    detachedEntries,
     lock,
     state,
     update,
     hydrate,
     persistEffects,
     authorization,
+    getRunHandoffDeps: () => ({
+      openTurn,
+      settleTurnWithConfirmation: settleTurnWithConfirmationRef,
+      onFollowUpStarted,
+    }),
     refreshStudioDigest,
     getModels,
     getModelRef,
@@ -251,10 +283,18 @@ export function createDurableSessionStore({
     maxPlanContinuations,
     runWithBudget,
     extensions,
+    codemodeSandbox: ownedCodemodeSandbox,
     settings,
+    telemetry,
+    dispatchDiagnostics,
     thinkingLevel,
     isDurableSessionId,
     fail,
+    opsRequest,
+    precheckTool,
+    enableImageFitting,
+    maxInlineImageChars,
+    nativePartStore,
   });
   const {
     currentPath,
@@ -266,6 +306,7 @@ export function createDurableSessionStore({
     handoffSessionId,
     hasSession,
     prepareSession,
+    sessionContextSnapshot,
     historyOf,
     history,
     status,
@@ -332,6 +373,7 @@ export function createDurableSessionStore({
     forgetStop,
     completeTurn,
   });
+  settleTurnWithConfirmationRef = settleTurnWithConfirmation;
 
   admission = createDurableTurnAdmission({
     sessions,
@@ -402,6 +444,12 @@ export function createDurableSessionStore({
         return previous;
       }
       if (isEntryBusy(previous)) throw fail('session_busy');
+      const dKey = detachedKeyOf(canvasId, sessionId);
+      const detached = detachedEntries.get(dKey);
+      if (detached) {
+        detachedEntries.delete(dKey);
+        return install(detached, { publishPointer });
+      }
       const entry = await open(canvasId, sessionId);
       return install(entry, { publishPointer });
     });
@@ -452,11 +500,201 @@ export function createDurableSessionStore({
       }
       const pointer = readSafeCurrentPointer(canvasId);
       if (!sessionId || pointer !== sessionId) throw fail('session_not_current');
+      const dKey = detachedKeyOf(canvasId, sessionId);
+      const detached = detachedEntries.get(dKey);
+      if (detached) {
+        detachedEntries.delete(dKey);
+        return install(detached);
+      }
       return install(await open(canvasId, sessionId));
     });
   }
   const deleteSession = (canvasId, sessionId) => repository.deleteSession(canvasId, sessionId, { refreshCanvasBusy, isEntryBusy, readSafeCurrentPointer });
+  const forkSession = (canvasId, opts) => repository.forkSession(canvasId, opts, { refreshCanvasBusy, isEntryBusy });
   const recordEvent = (canvasId, payload) => repository.recordEvent(canvasId, payload, { ensureSession, readSafeCurrentPointer });
+
+  async function resolvedPermissionMode(entry, explicitMode = '') {
+    const doc = entry ? await state(entry).catch(() => null) : null;
+    return resolvePreservedPermissionMode(entry, doc, explicitMode);
+  }
+
+  async function submitFollowUpEvent(entry, payload) {
+    return enqueueFollowUpEvent({
+      entry,
+      lock,
+      state,
+      update,
+      ...payload,
+      onFollowUpStarted,
+    });
+  }
+
+  async function deliverSignal(canvasId, sessionId, { durableTaskId, signal, key, value }, { onWoken = null } = {}) {
+    const cleanCanvasId = String(canvasId || '').trim();
+    const cleanSessionId = String(sessionId || '').trim();
+    if (!cleanCanvasId || !cleanSessionId || !isDurableSessionId(cleanSessionId)) {
+      return { ok: false, status: 400, error: 'invalid_request', reason: 'invalid_request' };
+    }
+    if (!resolveSignalToken(signal)) {
+      return { ok: false, status: 400, error: 'unknown_signal', reason: 'unknown_signal' };
+    }
+    if (!hasSession(cleanCanvasId, cleanSessionId)) {
+      return { ok: false, status: 404, error: 'session_not_found', reason: 'session_not_found' };
+    }
+
+    const dKey = detachedKeyOf(cleanCanvasId, cleanSessionId);
+    return lock(cleanCanvasId, async () => {
+      let entry = null;
+      let ownership = 'mounted';
+      const mounted = sessions.get(cleanCanvasId);
+      if (mounted?.sessionId === cleanSessionId) {
+        entry = mounted;
+        ownership = 'mounted';
+      } else if (detachedEntries.has(dKey)) {
+        entry = detachedEntries.get(dKey);
+        entry.pendingDetachedClose = false;
+        ownership = 'detached';
+      } else if (!mounted) {
+        entry = await open(cleanCanvasId, cleanSessionId, { readOnly: false });
+        await install(entry, { publishPointer: false });
+        ownership = 'mounted-cold';
+      } else {
+        entry = await open(cleanCanvasId, cleanSessionId, { readOnly: false });
+        detachedEntries.set(dKey, entry);
+        ownership = 'detached-cold';
+      }
+
+      const delivery = await deliverDurableSignal(entry.harness, { durableTaskId, signal, key, value }, CTX);
+      if (!delivery.ok) {
+        if (ownership === 'mounted-cold' && sessions.get(cleanCanvasId) === entry) {
+          sessions.delete(cleanCanvasId);
+          entry.disposed = true;
+          await entry.harness.close(CTX).catch(() => {});
+        } else if (ownership === 'detached-cold' && detachedEntries.get(dKey) === entry) {
+          detachedEntries.delete(dKey);
+          entry.disposed = true;
+          await entry.harness.close(CTX).catch(() => {});
+        }
+        return delivery;
+      }
+
+      const doc = await state(entry).catch(() => null);
+      const active = doc?.active || null;
+      let submission = null;
+      if (active) {
+        submission = active.submissionId != null
+          ? await entry.harness.submission(active.submissionId, CTX).catch(() => null)
+          : await officialSubmission(entry, active.requestId).catch(() => null);
+      }
+
+      if (ownership === 'mounted' || ownership === 'mounted-cold') {
+        if (submission && !entry.running && !entry.submissionWaiters?.has(submission.id)) {
+          if (typeof onWoken === 'function') {
+            onWoken(entry, submission);
+          } else {
+            void wait(entry, submission).catch(() => {});
+          }
+        }
+      } else if (!entry.detachedSignalDrain) {
+        entry.pendingDetachedClose = false;
+        entry.detachedSignalDrain = (async () => {
+          try {
+            if (submission && !entry.submissionWaiters?.has(submission.id)) {
+              await wait(entry, submission);
+            } else {
+              await entry.harness.waitForIdle(CTX);
+            }
+          } catch {
+            // Detached background wake settles best-effort; SQLite retains authoritative state.
+          } finally {
+            await lock(cleanCanvasId, async () => {
+              entry.detachedSignalDrain = null;
+              if (
+                detachedEntries.get(dKey) === entry &&
+                sessions.get(cleanCanvasId) !== entry &&
+                !entry.running &&
+                !(entry.waiters > 0) &&
+                !(entry.submissionWaiters?.size > 0)
+              ) {
+                if ((entry.borrowedCount || 0) > 0) {
+                  entry.pendingDetachedClose = true;
+                  return;
+                }
+                detachedEntries.delete(dKey);
+                entry.disposed = true;
+                await entry.harness.close(CTX).catch(() => {});
+              }
+            }).catch(() => {});
+          }
+        })();
+      }
+      return delivery;
+    });
+  }
+  async function configureSession(canvasId, { sessionId = '', thinkingLevel: nextThinking } = {}) {
+    const cleanLevel = String(nextThinking || '').trim().toLowerCase();
+    if (!THINKING_LEVELS.includes(cleanLevel)) throw fail('invalid_thinking_level');
+    if (await refreshCanvasBusy(canvasId)) throw fail('session_busy');
+    const entry = await ensureSession(canvasId, sessionId, { handoffLegacy: false });
+    return lock(canvasId, async () => {
+      if (isEntryBusy(entry)) throw fail('session_busy');
+      await entry.root.configure({ thinkingLevel: cleanLevel }, CTX);
+      await update(entry, (doc) => { doc.thinkingLevel = cleanLevel; });
+      const meta = await sessionContextSnapshot(entry);
+      return {
+        sessionId: entry.sessionId,
+        thinkingLevel: cleanLevel,
+        ...(meta?.contextUsage ? { contextUsage: meta.contextUsage } : {}),
+      };
+    });
+  }
+  async function compactSession(canvasId, { sessionId = '', instructions = '' } = {}) {
+    if (await refreshCanvasBusy(canvasId)) throw fail('session_busy');
+    const entry = await ensureSession(canvasId, sessionId, { handoffLegacy: false });
+    const preservation = [
+      '压缩较早的对话记录时，请保留：画布 ID、分镜/镜头计划、已确认或引用过的 resourceId 与角色/场景/风格资产、用户约束与画幅台词偏好、在途任务 ID、已激活技能指针及精确错误信息。',
+      String(instructions || '').trim(),
+    ].filter(Boolean).join('\n');
+    // 仅在持锁窗口内检查空闲、标记 compacting 并提交压缩任务；
+    // 随后立即释放画布锁再等待摘要完成，避免并发请求阻塞至代理超时，同时通过 isEntryBusy 立刻拒绝并发写与误重启。
+    const taskId = await lock(canvasId, async () => {
+      if (isEntryBusy(entry)) throw fail('session_busy');
+      const modelRef = await turnModel(entry, null);
+      if (!modelRef?.provider || !modelRef?.modelId) throw fail('model_not_configured');
+      entry.compacting = true;
+      try {
+        return await entry.root.compact(preservation, CTX);
+      } catch (error) {
+        entry.compacting = false;
+        throw error;
+      }
+    });
+    try {
+      const settled = await entry.harness.waitForTask(taskId, CTX);
+      const outcome = settled?.state?.outcome;
+      if (!outcome || outcome.status !== 'completed') {
+        throw Object.assign(new Error(outcome?.error?.message || '压缩上下文失败'), {
+          reason: 'compaction_failed',
+          detailReason: outcome?.error?.detail?.reason || '',
+        });
+      }
+      const compacted = Boolean(outcome.result?.entryId || outcome.result?.submissionId);
+      const meta = await sessionContextSnapshot(entry);
+      return {
+        sessionId: entry.sessionId,
+        compacted,
+        entryId: outcome.result?.entryId ?? null,
+        ...(meta ? { thinkingLevel: meta.thinkingLevel, contextUsage: meta.contextUsage } : {}),
+      };
+    } finally {
+      entry.compacting = false;
+    }
+  }
+  async function refreshHostTools() {
+    for (const entry of sessions.values()) {
+      if (typeof entry.refreshHostTools === 'function') await entry.refreshHostTools();
+    }
+  }
   async function reloadPluginExtensions(newExtensions) {
     for (const entry of sessions.values()) {
       if (typeof entry.reloadPluginExtensions === 'function') await entry.reloadPluginExtensions(newExtensions);
@@ -465,11 +703,15 @@ export function createDurableSessionStore({
   async function disposeAll() {
     closed = true;
     await Promise.allSettled([...locks.values()]);
-    const entries = [...sessions.values()];
+    const entries = [...sessions.values(), ...detachedEntries.values()];
     sessions.clear();
+    detachedEntries.clear();
     for (const entry of entries) {
       entry.disposed = true;
       await entry.harness.close(CTX);
+    }
+    if (codemodeSandbox === undefined && typeof ownedCodemodeSandbox?.close === 'function') {
+      await ownedCodemodeSandbox.close().catch(() => {});
     }
     return entries.length;
   }
@@ -487,8 +729,12 @@ export function createDurableSessionStore({
     resolveCurrentSession,
     ensureSession,
     ensureCurrentSession,
+    forkSession,
     deleteSession,
     submit,
+    submitFollowUpEvent,
+    resolvedPermissionMode,
+    deliverSignal,
     recover,
     recoverForRead,
     inspectReadOnlyEntry,
@@ -507,6 +753,9 @@ export function createDurableSessionStore({
     status,
     recordEvent,
     listCanvasSessions,
+    configureSession,
+    compactSession,
+    refreshHostTools,
     reloadPluginExtensions,
     disposeAll,
     skillContext,

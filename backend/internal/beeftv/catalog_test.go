@@ -13,6 +13,38 @@ import (
 	"qisitv/backend/internal/workspace"
 )
 
+func applyCatalog(store *workspace.ProviderConfig, models []CatalogModel, previousAccountID, nextAccountID string, authorizationID string) error {
+	_, _, err := applyCatalogSnapshot(store, models, previousAccountID, nextAccountID, authorizationID)
+	return err
+}
+
+func (s *Service) fetchModels(apiKey string) ([]CatalogModel, error) {
+	res, err := s.fetchModelsConditional(s.lifecycle, apiKey, "")
+	if err != nil {
+		return nil, err
+	}
+	return res.Models, nil
+}
+
+func channelModelIDs(raw any) []string {
+	var ids []string
+	switch items := raw.(type) {
+	case []any:
+		for _, item := range items {
+			if id, ok := item.(string); ok && id != "" {
+				ids = append(ids, id)
+			}
+		}
+	case []string:
+		for _, id := range items {
+			if id != "" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
 func TestGeminiAppliedCatalogResolvesBundledProvider(t *testing.T) {
 	// Connect only to the existing loopback fixture. Its catalog runs through
 	// finalizeSavedCredential -> applyCatalog, then both stores are reopened.
@@ -357,5 +389,45 @@ func catalogNumber(value any) float64 {
 		return number
 	default:
 		return -1
+	}
+}
+
+func TestApplyCatalogSnapshotPropagatesInputModalitiesAndOfficialDefaults(t *testing.T) {
+	store, err := workspace.NewProviderConfig(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	models := []CatalogModel{
+		{ID: "omni-review-2", ModelType: "text", SupportedEndpointTypes: []string{"openai"}, InputModalities: []string{"text", "image", "video", "audio"}},
+		{ID: "wand-vega-vl-1.0-flash", ModelType: "text", SupportedEndpointTypes: []string{"openai"}},
+		{ID: "plain-chat", ModelType: "text", SupportedEndpointTypes: []string{"openai"}},
+	}
+	if _, _, err := applyCatalogSnapshot(store, models, "", "42", ""); err != nil {
+		t.Fatal(err)
+	}
+	omni, ok := lookupCatalogProfile(t, store, "omni-review-2")
+	if !ok {
+		t.Fatal("missing omni-review-2 profile")
+	}
+	wantOmni, _ := json.Marshal([]string{"text", "image", "video", "audio"})
+	gotOmni, _ := json.Marshal(omni["inputModalities"])
+	if string(gotOmni) != string(wantOmni) {
+		t.Fatalf("omni inputModalities=%s want=%s", gotOmni, wantOmni)
+	}
+	official, ok := lookupCatalogProfile(t, store, "wand-vega-vl-1.0-flash")
+	if !ok {
+		t.Fatal("missing wand-vega-vl-1.0-flash profile")
+	}
+	wantOfficial, _ := json.Marshal([]string{"image", "video", "audio"})
+	gotOfficial, _ := json.Marshal(official["inputModalities"])
+	if string(gotOfficial) != string(wantOfficial) {
+		t.Fatalf("official fallback inputModalities=%s want=%s", gotOfficial, wantOfficial)
+	}
+	plain, ok := lookupCatalogProfile(t, store, "plain-chat")
+	if !ok {
+		t.Fatal("missing plain-chat profile")
+	}
+	if plain["inputModalities"] != nil {
+		t.Fatalf("plain text model must not gain review inputModalities: %#v", plain["inputModalities"])
 	}
 }

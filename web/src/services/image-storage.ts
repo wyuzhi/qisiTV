@@ -2,6 +2,7 @@ import { nanoid } from "nanoid";
 import { LocalImageUnavailableError } from "@/lib/local-image-unavailable";
 import { readImageMeta } from "@/lib/image-utils";
 import { IMAGE_FILES_STORE_NAME, localForageInstance } from "@/lib/localforage-storage";
+import { bumpMediaReferenceEpoch, withMediaKeyLock } from "@/lib/media-gc-epoch";
 import { isLocalRuntimeMode } from "@/lib/runtime-mode";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { importResourceFromUrl, isResourceUrl, ownedResourceStorageKey, renderableMediaUrl, resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey, resolveResourceUrl, ResourceUploadError, uploadResourceFile } from "@/services/api/resources";
@@ -68,7 +69,8 @@ export async function uploadImage(input: string | Blob, onProgress?: (uploadedBy
         const meta = await readImageMeta(previewUrl);
         if (usesBrowserLocalResourceStore()) {
             const progress = startOperation(input instanceof File ? input.name : "保存图片", { totalBytes: blob.size, detail: "正在保存图片到本机" });
-            try { await store.setItem(storageKey, blob); progress.done("图片已保存到本机"); }
+            bumpMediaReferenceEpoch();
+            try { await withMediaKeyLock(storageKey, async () => { await store.setItem(storageKey, blob); }); progress.done("图片已保存到本机"); }
             catch (error) { progress.fail("图片保存未完成，请检查本机存储空间"); throw error; }
             objectUrls.set(storageKey, previewUrl);
             return { url: previewUrl, storageKey, width: meta.width, height: meta.height, bytes: blob.size, mimeType: blob.type || meta.mimeType };
@@ -99,7 +101,8 @@ export async function uploadImage(input: string | Blob, onProgress?: (uploadedBy
             remoteUploadError = error instanceof Error ? error.message : "图片直传失败";
         }
         // 本地服务暂时不可用时退回浏览器本地缓存，确保当前创作不中断。
-        await store.setItem(storageKey, blob);
+        bumpMediaReferenceEpoch();
+        await withMediaKeyLock(storageKey, async () => { await store.setItem(storageKey, blob); });
         const url = previewUrl;
         objectUrls.set(storageKey, url);
         return { url, storageKey, width: meta.width, height: meta.height, bytes: blob.size, mimeType: blob.type || meta.mimeType, pendingRemoteUpload: true, remoteUploadError };
@@ -161,7 +164,8 @@ export async function getImageBlob(storageKey: string) {
 
 export async function setImageBlob(storageKey: string, blob: Blob) {
     if (resourceIdFromStorageKey(storageKey)) return primeResourceBlobCache(storageKey, blob);
-    await store.setItem(storageKey, blob);
+    bumpMediaReferenceEpoch();
+    await withMediaKeyLock(storageKey, async () => { await store.setItem(storageKey, blob); });
     const url = URL.createObjectURL(blob);
     objectUrls.set(storageKey, url);
     return url;
@@ -206,14 +210,27 @@ export async function deleteStoredImages(keys: Iterable<string>) {
     );
 }
 
-export async function cleanupUnusedImages(usedData: unknown, scope = getActiveUserScope()) {
+export async function cleanupUnusedImages(
+    usedData: unknown,
+    scope = getActiveUserScope(),
+    options?: { shouldAbort?: () => boolean },
+): Promise<boolean> {
     const usedKeys = collectImageStorageKeys(usedData);
     const currentPrefixes = [`image:${scope}:`, `generation-image:${scope}:`];
     const unused: string[] = [];
     await store.iterate((_value, key) => {
         if (currentPrefixes.some((prefix) => key.startsWith(prefix)) && !usedKeys.has(key)) unused.push(key);
     });
-    await deleteStoredImages(unused);
+    for (const key of unused) {
+        if (options?.shouldAbort?.()) return false;
+        const deleted = await withMediaKeyLock(key, async () => {
+            if (options?.shouldAbort?.()) return false;
+            await deleteStoredImages([key]);
+            return true;
+        });
+        if (!deleted) return false;
+    }
+    return true;
 }
 
 export function collectImageStorageKeys(value: unknown, keys = new Set<string>()) {

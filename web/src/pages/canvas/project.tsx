@@ -24,6 +24,7 @@ import { useUserStore } from "@/stores/use-user-store";
 import { CanvasNodeType, type CanvasNodeData, type CanvasWorkspaceMode } from "@/types/canvas";
 import { highlightAssistantNodes } from "./canvas-assistant-highlight";
 import { CanvasAssistantSidebar } from "./canvas-assistant-sidebar";
+import { useExternalMcpActivityToast } from "@/hooks/use-external-mcp-activity-toast";
 import { CanvasProjectEditorDialogs } from "./canvas-project-editor-dialogs";
 import { CanvasProjectStage } from "./canvas-project-stage";
 import { CanvasTopBar } from "./canvas-project-top-bar";
@@ -168,7 +169,8 @@ function InfiniteCanvasPage() {
     const [shortcutRequestNonce, setShortcutRequestNonce] = useState(0);
     const [workspaceView, setWorkspaceView] = useState<"workflow" | "storyboard">("workflow");
 
-    const { tasks: activeTasks } = useCanvasActiveTasks(projectId, projectLoaded);
+    const activeTaskQuery = useCanvasActiveTasks(projectId, projectLoaded);
+    const activeTasks = activeTaskQuery.tasks;
     const selectedNodeIdsRef = useRef(selectedNodeIds);
 
     const { adoptExternalSnapshot, getHistoryCleanupContext, historyPausedRef, historyState, redoCanvas, resetHistory, undoCanvas } = useCanvasHistory({
@@ -198,7 +200,7 @@ function InfiniteCanvasPage() {
         [cleanupAssetImages, getHistoryCleanupContext],
     );
 
-    const { loadError, retryLoad, addedSkills, clearCanvasFiles, createAndOpenCanvas, currentProject, deleteCurrentProject, renameCurrentProject, reloadLatestCanvasProject, restoreCanvasProjectVersion, saveCanvasProject, forceSaveCanvasProject, updateProject } = useCanvasProjectLifecycle({
+    const { loadError, retryLoad, addedSkills, clearCanvasFiles, createAndOpenCanvas, currentProject, deleteCurrentProject, renameCurrentProject, restoreCanvasProjectVersion, saveCanvasProject, forceSaveCanvasProject, updateProject } = useCanvasProjectLifecycle({
         adoptNodes,
         projectId,
         projectLoaded,
@@ -295,11 +297,11 @@ function InfiniteCanvasPage() {
         versions.close();
         assistant.setOpen(true);
     }, [assistant, exitFocusMode, versions]);
-    // 修复素材关联仍遵守当前画布版本，不能替用户确认覆盖云端的新内容。
+    // 修复素材关联并重新核对画布媒体绑定。
     const confirmForceSaveCanvas = useCallback(() => {
         modal.confirm({
             title: "修复素材关联并保存？",
-            content: "核对画布媒体与素材库的关联，补齐缺失素材后保存。若云端已有新版本，会保留本地草稿并提示加载最新版。",
+            content: "核对画布媒体与素材库的关联，补齐缺失素材并保存到本地工作区。",
             okText: "修复并保存",
             cancelText: "取消",
             onOk: () => forceSaveCanvasProject(),
@@ -368,7 +370,7 @@ function InfiniteCanvasPage() {
         connectionsRef,
         setConnections,
         getCanvasCenter,
-        persist: () => saveCanvasProject({ requireRemote: false }),
+        persist: () => saveCanvasProject(),
         focusNode: (node) => {
             const k = Math.min(1, (size.width - 96) / node.width, (size.height - 160) / node.height);
             const next = { x: size.width / 2 - (node.position.x + node.width / 2) * k, y: size.height / 2 - (node.position.y + node.height / 2) * k, k };
@@ -416,6 +418,7 @@ function InfiniteCanvasPage() {
     });
 
     const assistantContinuation = useCanvasAssistantContinuation(assistant, !readOnly && internalAssistantEnabled);
+    useExternalMcpActivityToast(!readOnly);
     const { runAssistantProposal, assistantProposalFeedback, runningProposalIds } = useCanvasAssistantProposal({
         projectId,
         addedSkills,
@@ -426,6 +429,10 @@ function InfiniteCanvasPage() {
         continuationSessionId: assistant.sessionId,
         continuePlan: Boolean(assistant.plan?.items.some((item) => item.status !== "done")),
         onContinuationArmed: assistantContinuation.refresh,
+        onMandateUpdated: (mandate) => {
+            if (mandate !== undefined) assistant.applyActiveMandate(mandate);
+            else void assistant.refreshMandate();
+        },
         handleGenerateNode: generation.handleGenerateNode,
     });
 
@@ -447,7 +454,6 @@ function InfiniteCanvasPage() {
         projectId,
         linkedProjectId,
         readOnly,
-        canvasTitle: currentProject?.title || "未命名画布",
         directorScenes: currentProject?.directorScenes,
         addedSkills,
         projectLoaded,
@@ -591,11 +597,13 @@ function InfiniteCanvasPage() {
                                             setScriptEditorNodeId(null);
                                         }
                                     }}
-                                    syncStatus={<CanvasSyncStatus projectId={projectId} onLoadLatest={reloadLatestCanvasProject} onOpenVersions={openVersions} />}
+                                    syncStatus={<CanvasSyncStatus projectId={projectId} onOpenVersions={openVersions} />}
                                     readOnly={readOnly}
                                     onDuplicateProject={projectMenu.duplicateCurrentProject}
                                     versionsOpen={versions.open}
                                     onToggleVersions={toggleVersions}
+                                    onOpenTimeline={readOnly ? undefined : () => { dialogs.setTimelineNodeId(null); dialogs.setTimelineOpen(true); }}
+                                    timelineOpen={Boolean(dialogs.timelineOpen || dialogs.timelineNodeId)}
                                     onOpenWorkflows={readOnly ? undefined : () => workflowsRef.current?.toggleLibrary()}
                                     workflowsOpen={workflowLibraryOpen}
                                     assistantOpen={rightPanel === "assistant"}
@@ -664,11 +672,10 @@ function InfiniteCanvasPage() {
                                 pageUi={pageUi}
                                 workflowsRef={workflowsRef}
                                 versions={versions}
-                                activeTasks={activeTasks}
+                                activeTaskQuery={activeTaskQuery}
                                 historyState={historyState}
                                 undoCanvas={undoCanvas}
                                 redoCanvas={redoCanvas}
-                                reloadLatestCanvasProject={reloadLatestCanvasProject}
                                 openVersions={openVersions}
                                 toggleVersions={toggleVersions}
                                 nodeGraphContext={nodeGraphContext}
@@ -732,6 +739,7 @@ function InfiniteCanvasPage() {
                                     addNodeToTimelineRef: timelineAssetInsert.timelineAddNodeRef,
                                     addMediaToTimelineRef: timelineAssetInsert.timelineMediaAddRef,
                                     onCreateAssembledNode: uploads.createVideoNodeFromBlob,
+                                    onCreateAssembledNodeFromResource: uploads.createVideoNodeFromResource,
                                 }}
                                 directorOnboardingScope={directorOnboardingScope}
                                 onDeleteNodes={deleteNodes}

@@ -25,7 +25,7 @@ import { CanvasNodeGraphContext, useUpstreamNodes } from "../canvas-node-graph-c
 const modeLabels: Partial<Record<UpscaleMode, string>> = { precision: "保真增强", generative: "细节重建", likeai: "AI 超清" };
 const batchLabels = { waiting: "等待提交", submitting: "提交中", accepted: "已提交", rejected: "提交失败", unknown: "待确认" };
 
-export function UpscaleNodeContent({ node, theme }: { node: CanvasNodeData; theme: CanvasTheme }) {
+export function UpscaleNodePanel({ node, theme, readOnly = false }: { node: CanvasNodeData; theme: CanvasTheme; readOnly?: boolean }) {
     const actions = useCanvasNodeActions();
     const { getNode } = useContext(CanvasNodeGraphContext);
     const upstream = useUpstreamNodes(node.id);
@@ -168,7 +168,7 @@ export function UpscaleNodeContent({ node, theme }: { node: CanvasNodeData; them
                     <span className="shrink-0" style={{ color: theme.node.muted }}>{row.type === CanvasNodeType.Video ? <Video className="size-4" /> : <ImageIcon className="size-4" />}</span>
                     <span className="min-w-0 flex-1 truncate" title={row.title}>{row.title}</span>
                     {label ? <span className="w-16 shrink-0 whitespace-nowrap text-right" title={row.item?.error || result?.metadata?.errorDetails} style={{ color: theme.node.muted }}>{label}</span> : null}
-                    {result && canRecoverUpscaleNode(result) ? <Button className="shrink-0" size="small" type="text" disabled={busy} onClick={() => void run(result)}>取回结果</Button> : null}
+                    {result && canRecoverUpscaleNode(result) ? <Button className="shrink-0" size="small" type="text" disabled={readOnly || busy} onClick={() => void run(result)}>取回结果</Button> : null}
                 </div>;
             })}</div>}
 
@@ -187,7 +187,7 @@ export function UpscaleNodeContent({ node, theme }: { node: CanvasNodeData; them
                 {!channels.length ? <p role="status" style={{ color: theme.node.muted }}>请配置官方 LikeAI，或连接可提供 Topaz 的算力渠道。<a href="#/settings?section=channels" className="ml-1 underline">配置服务</a></p> : null}
             </div>
             {notice ? <p role="alert" className="break-words" style={{ color: "var(--status-error)" }}>{notice}</p> : null}
-            <Button type="primary" block loading={busy} disabled={!inputs.length || !channelId || !hasAvailableMode || !actions.startUpscaleBatch} onClick={() => void run()}>{batchButtonLabel}</Button>
+            <Button type="primary" block loading={busy} disabled={readOnly || !inputs.length || !channelId || !hasAvailableMode || !actions.startUpscaleBatch} onClick={() => void run()}>{batchButtonLabel}</Button>
         </div>
     </div>;
 }

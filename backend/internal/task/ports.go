@@ -6,6 +6,7 @@ import (
 
 	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/model"
+	"qisitv/backend/internal/timelinesources"
 )
 
 // Store is the durable task ledger. Callers pass user identity on every read
@@ -17,6 +18,7 @@ type Store interface {
 	CreateWithLimit(task *model.Task, limit int) error
 	Retry(userID string, prepared *model.Task, limit int) (*model.Task, error)
 	CancelIfStatus(userID, id string, expected model.TaskStatus, now time.Time) (bool, error)
+	StopRecoveryIfFailed(userID, id string, now time.Time) (bool, error)
 	List(userID string, limit int, projectID string, activeOnly bool) ([]model.Task, error)
 	Logs(userID, id string) ([]model.TaskLog, error)
 	LatestProviderRequestID(taskID string) (string, error)
@@ -84,6 +86,14 @@ type Projects interface {
 // Task never imports asset/app to rebuild authorization itself.
 type OwnedMedia interface {
 	Resource(userID, id string) (*model.Resource, error)
+}
+
+// TimelineSources loads owner-scoped canvas documents, ready resources, and
+// assets so timeline render admission shares one resolver with canvas ops.
+type TimelineSources interface {
+	timelinesources.CanvasDocumentLoader
+	timelinesources.OwnedReadyResourceLookup
+	timelinesources.OwnedAssetLookup
 }
 
 // Features is the workspace capability gate used by local transcription.
@@ -192,6 +202,7 @@ type Dependencies struct {
 	Logs                   Logger
 	Activity               Activity
 	OwnedMedia             OwnedMedia
+	TimelineSources        TimelineSources
 	Features               Features
 	NewID                  func() string
 	Now                    func() time.Time

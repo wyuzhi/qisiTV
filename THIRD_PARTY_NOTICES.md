@@ -61,7 +61,7 @@ do not resolve the separate question of combination compatibility.
 
 The direct dependencies declared in `agent-host/package.json` are
 `@earendil-works/pi-coding-agent`, `@earendil-works/pi-durable`,
-`@earendil-works/pi-ai`, and `@earendil-works/chord`, pinned to 1.5.0. Their
+`@earendil-works/pi-ai`, and `@earendil-works/chord`, pinned to 1.6.0. Their
 package metadata declares MIT. Retain
 their original notices and the licenses of their transitive dependencies
 when distributing that runtime. The frontend dependency-name audit does not
@@ -75,7 +75,7 @@ Versions are locked by `backend/go.sum`. The engine includes esbuild v0.28.2 to 
 | --- | --- |
 | Apache-2.0 | `github.com/aws/aws-sdk-go-v2`, `github.com/volcengine/volc-sdk-golang`, `go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/sdk`, `go.opentelemetry.io/otel/trace` |
 | MIT / Apache-2.0 | `github.com/modelcontextprotocol/go-sdk` |
-| BSD-3-Clause | `github.com/google/uuid`, `github.com/gorilla/websocket`, `golang.org/x/image`, `golang.org/x/net`, `golang.org/x/sync`, `golang.org/x/sys` |
+| BSD-3-Clause | `github.com/google/uuid`, `github.com/gorilla/websocket`, `golang.org/x/image`, `golang.org/x/net`, `golang.org/x/sync`, `golang.org/x/sys`, `golang.org/x/text` |
 | BSD-2-Clause | `github.com/pkg/browser` |
 | MIT | `github.com/evanw/esbuild`, `github.com/gin-gonic/gin`, `github.com/goccy/go-yaml`, `github.com/google/jsonschema-go`, `github.com/mattn/go-sqlite3`, `github.com/wailsapp/wails/v2`, `gorm.io/driver/sqlite`, `gorm.io/gorm` |
 

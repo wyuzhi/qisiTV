@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, webkit, type Browser, type Page } from "playwright";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 
@@ -16,22 +16,52 @@ beforeAll(async () => {
         } }],
     });
     if (!build.success) throw new Error(build.logs.join("\n"));
-    const script = await build.outputs[0].text();
+    const jsOut = build.outputs.find((item) => item.path.endsWith(".js")) ?? build.outputs[0];
+    const cssOut = build.outputs.find((item) => item.path.endsWith(".css"));
+    const script = await jsOut.text();
+    const css = cssOut ? await cssOut.text() : "";
     // 夹具不加载 Tailwind：拖动用例需要片段按 style.left 真正绝对定位（否则片段只是竖直堆叠，
     // 指针一旦离开片段盒或 DOM 顺序翻转就会落到别的片段上），这里按需补上这几个工具类。
     const dragStyles = '<style>.relative{position:relative}.absolute{position:absolute}.top-1{top:.25rem}.top-0{top:0}.bottom-0{bottom:0}.left-0{left:0}.right-0{right:0}.w-2{width:.5rem}.opacity-0{opacity:0}.pointer-events-none{pointer-events:none}.h-\\[calc\\(100%-8px\\)\\]{height:calc(100% - 8px)}</style>';
+    const mobileStyles = `${dragStyles}<link rel="stylesheet" href="/harness.css"><style>body{margin:0}.flex{display:flex}.inline-flex{display:inline-flex}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.items-center{align-items:center}.min-h-0{min-height:0}.min-h-44{min-height:11rem}.min-w-0{min-width:0}.w-24{width:6rem}.ml-auto{margin-left:auto}.overflow-hidden{overflow:hidden}.overflow-y-auto{overflow-y:auto}.overflow-auto{overflow:auto}.touch-none{touch-action:none}.select-none{user-select:none}.hidden{display:none}.invisible{visibility:hidden}</style>`;
     server = Bun.serve({ port: 0, fetch(request) {
         const url = new URL(request.url);
-        return url.pathname === "/harness.js"
-            ? new Response(script, { headers: { "Content-Type": "text/javascript" } })
-            : new Response(`<!doctype html><meta charset="UTF-8">${url.searchParams.get("mode") === "canvas-drag" ? dragStyles : ""}<div id="root"></div><script type="module" src="/harness.js"></script>`, { headers: { "Content-Type": "text/html" } });
+        if (url.pathname === "/harness.js") return new Response(script, { headers: { "Content-Type": "text/javascript" } });
+        if (url.pathname === "/harness.css") return new Response(css, { headers: { "Content-Type": "text/css" } });
+        const mode = url.searchParams.get("mode");
+        const extraHead = mode === "canvas-layout" || mode === "canvas-mobile" || mode === "subtitle-theme" || mode === "canvas-empty-native" ? mobileStyles : mode === "canvas-drag" ? dragStyles : "";
+        return new Response(`<!doctype html><meta charset="UTF-8">${extraHead}<div id="root"></div><script type="module" src="/harness.js"></script>`, { headers: { "Content-Type": "text/html" } });
     } });
     const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((path): path is string => Boolean(path && existsSync(path)));
-    browser = await chromium.launch({ executablePath, headless: true });
+    browser = process.env.BEEFTV_TEST_BROWSER === "webkit"
+        ? await webkit.launch({ headless: true })
+        : await chromium.launch({ executablePath, headless: true });
 }, 60_000);
 afterAll(async () => { await browser?.close(); server?.stop(true); });
 
 const snapshot = (page: Page) => page.evaluate(() => (window as any).timelineFixture.receipt);
+
+test("CanvasTimelineDialog 桌面端预览和轨道可交互，能定位播放头并分割片段", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 800 } });
+    try {
+        await page.goto(`${server.url}?mode=canvas-layout`);
+        const preview = page.getByRole("button", { name: "播放预览" });
+        await preview.click({ trial: true, timeout: 3000 });
+        const clip = page.locator('[data-timeline-clip-id="clip-first"]');
+        await clip.click({ position: { x: 100, y: 15 }, timeout: 3000 });
+        expect(await clip.getAttribute("data-selected")).toBe("true");
+        await page.locator("[data-timeline-ruler]").click({ position: { x: 192, y: 12 } });
+        await page.getByRole("button", { name: "分割", exact: true }).click();
+        expect(await page.locator('[data-timeline-clip-kind="video"]').count()).toBe(3);
+        await page.getByRole("button", { name: /^保\s*存$/ }).click();
+        await page.waitForFunction(() => (window as any).timelineFixture.receipt.saved.length === 1);
+        const { saved } = await snapshot(page);
+        const right = saved[0].clips.find((item: { sourceStartMs?: number }) => item.sourceStartMs === 2000);
+        expect(right).toMatchObject({ startMs: 2000, durationMs: 2000, sourceDurationMs: 4000 });
+    } finally {
+        await page.close();
+    }
+}, 15_000);
 const clipLefts = async (page: Page) => page.evaluate(() => {
     const lefts: Record<string, number> = {};
     document.querySelectorAll("[data-timeline-clip-id]").forEach((element) => {
@@ -61,46 +91,42 @@ async function clickTwice(page: Page, name: string) {
     await page.getByRole("button", { name, exact: true }).evaluate((button) => { (button as HTMLElement).click(); (button as HTMLElement).click(); });
 }
 
-for (const mode of ["editor", "canvas"] as const) {
-    test(`${mode}: audio sources survive the UI entry, duplicate clicks submit once, subtitle failure never saves`, async () => {
-        const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
-        try {
-            await page.goto(`${server.url}?mode=${mode}`);
-            const name = mode === "editor" ? "本地导出（ffmpeg.wasm）" : "生成新片段";
-            await clickTwice(page, name);
-            await page.getByRole("button", { name: "取消导出", exact: true }).waitFor();
-            const pending = await snapshot(page);
-            expect(pending.local).toHaveLength(1);
-            expect(pending.local[0].map((source: any) => source.nodeId)).toEqual(["video", "voice", "bgm"]);
-            expect(pending.local[0].every((source: any) => source.url?.startsWith("data:"))).toBe(true);
-            await page.evaluate(() => (window as any).timelineFixture.receipt.failLocal());
-            await page.getByText("字幕烧录失败，未导出无字幕成片", { exact: true }).waitFor();
-            expect((await snapshot(page)).downloads).toBe(0);
-            expect((await snapshot(page)).created).toBe(0);
-            expect(await page.getByText(/导出完成|已生成新视频片段/).count()).toBe(0);
-        } finally { await page.close(); }
-    }, 15_000);
+test("canvas: audio sources survive the UI entry, duplicate clicks submit once, subtitle failure never saves", async () => {
+    const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
+    try {
+        await page.goto(`${server.url}?mode=canvas`);
+        await clickTwice(page, "生成新片段");
+        await page.getByRole("button", { name: "取消导出", exact: true }).waitFor();
+        const pending = await snapshot(page);
+        expect(pending.local).toHaveLength(1);
+        expect(pending.local[0].map((source: any) => source.nodeId)).toEqual(["video", "voice", "bgm"]);
+        expect(pending.local[0].every((source: any) => source.url?.startsWith("data:"))).toBe(true);
+        await page.evaluate(() => (window as any).timelineFixture.receipt.failLocal());
+        await page.getByText("字幕烧录失败，未导出无字幕成片", { exact: true }).waitFor();
+        expect((await snapshot(page)).downloads).toBe(0);
+        expect((await snapshot(page)).created).toBe(0);
+        expect(await page.getByText(/导出完成|已生成新视频片段/).count()).toBe(0);
+    } finally { await page.close(); }
+}, 15_000);
 
-    test(`${mode}: cancel and unmount abort work without downloading or creating a node`, async () => {
-        const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
-        try {
-            await page.goto(`${server.url}?mode=${mode}`);
-            const name = mode === "editor" ? "本地导出（ffmpeg.wasm）" : "导出成片";
-            await page.getByRole("button", { name, exact: true }).click();
-            await page.getByRole("button", { name: "取消导出", exact: true }).click();
-            await page.getByRole("button", { name: "取消导出", exact: true }).waitFor({ state: "hidden" });
-            expect((await snapshot(page)).aborted).toBe(1);
-            await page.getByRole("button", { name, exact: true }).click();
-            await page.getByRole("button", { name: "取消导出", exact: true }).waitFor();
-            await page.evaluate(() => (window as any).timelineFixture.unmount());
-            const final = await snapshot(page);
-            expect(final.aborted).toBe(2);
-            expect(final.local).toHaveLength(2);
-            expect(final.downloads).toBe(0);
-            expect(final.created).toBe(0);
-        } finally { await page.close(); }
-    }, 15_000);
-}
+test("canvas: cancel and unmount abort work without downloading or creating a node", async () => {
+    const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
+    try {
+        await page.goto(`${server.url}?mode=canvas`);
+        await page.getByRole("button", { name: "导出成片", exact: true }).click();
+        await page.getByRole("button", { name: "取消导出", exact: true }).click();
+        await page.getByRole("button", { name: "取消导出", exact: true }).waitFor({ state: "hidden" });
+        expect((await snapshot(page)).aborted).toBe(1);
+        await page.getByRole("button", { name: "导出成片", exact: true }).click();
+        await page.getByRole("button", { name: "取消导出", exact: true }).waitFor();
+        await page.evaluate(() => (window as any).timelineFixture.unmount());
+        const final = await snapshot(page);
+        expect(final.aborted).toBe(2);
+        expect(final.local).toHaveLength(2);
+        expect(final.downloads).toBe(0);
+        expect(final.created).toBe(0);
+    } finally { await page.close(); }
+}, 15_000);
 
 test("CanvasTimelineDialog 首个片段右侧紧贴下一段时仍可拖动，相邻片段顺次让位", async () => {
     const page = await browser.newPage({ viewport: { width: 1600, height: 1100 } });
@@ -136,18 +162,216 @@ test("CanvasTimelineDialog 首个片段右侧紧贴下一段时仍可拖动，�
     } finally { await page.close(); }
 }, 30_000);
 
-test("EditorExport default server route preserves all media, submits once and displays rendering failure", async () => {
-    const page = await browser.newPage();
+test("CanvasTimelineDialog 窄屏视口保持返回与底部按钮可见，标尺和片段回拖到 0 或中断后不卡死", async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 660 } });
     try {
-        await page.goto(server.url.toString());
-        await clickTwice(page, "渲染成片（服务端）");
-        await page.getByRole("button", { name: "渲染中…", exact: true }).waitFor();
-        const pending = await snapshot(page);
-        expect(pending.remote).toHaveLength(1);
-        expect(pending.remote[0].clips.map((clip: any) => clip.kind)).toEqual(["video", "audio", "audio"]);
-        await page.evaluate(() => (window as any).timelineFixture.receipt.failRemote());
-        await page.getByText("服务端字幕字体缺失，渲染失败", { exact: true }).waitFor();
-        expect(await page.locator("video, a[download]").count()).toBe(0);
-        expect((await snapshot(page)).downloads).toBe(0);
-    } finally { await page.close(); }
-}, 15_000);
+        await page.goto(`${server.url}?mode=canvas-mobile`);
+        await page.locator('[data-timeline-clip-id="clip-first"]').waitFor();
+        await page.waitForTimeout(400);
+
+        const backButton = page.getByRole("button", { name: "返回", exact: true });
+        const saveButton = page.getByRole("button", { name: /^保\s*存$/ });
+        await backButton.waitFor();
+        await saveButton.waitFor();
+        const backBox = (await backButton.boundingBox())!;
+        const saveBox = (await saveButton.boundingBox())!;
+        expect(backBox.y).toBeGreaterThanOrEqual(0);
+        expect(backBox.y + backBox.height).toBeLessThanOrEqual(660);
+        expect(saveBox.y).toBeGreaterThanOrEqual(0);
+        expect(saveBox.y + saveBox.height).toBeLessThanOrEqual(660);
+
+        // 标尺拖动：先向右拖并触发 pointercancel，验证不会残留 scrubbing 状态，再向回拖到 0
+        const ruler = page.locator("[data-timeline-ruler]");
+        const rulerBox = (await ruler.boundingBox())!;
+        await page.mouse.move(rulerBox.x + 120, rulerBox.y + 12);
+        await page.mouse.down();
+        expect(await ruler.getAttribute("data-scrubbing")).toBe("true");
+        await ruler.dispatchEvent("pointercancel", { pointerId: 1, bubbles: true });
+        await page.mouse.up();
+        expect(await ruler.getAttribute("data-scrubbing")).toBeNull();
+
+        const playheadReadout = page.locator("button[title='回到时间线起点']");
+        const afterCancelTime = await playheadReadout.textContent();
+        expect(afterCancelTime).not.toBe("00:00.0");
+        // 未按下时移动鼠标不会继续篡改播放头
+        await page.mouse.move(rulerBox.x + 180, rulerBox.y + 12);
+        expect(await playheadReadout.textContent()).toBe(afterCancelTime);
+
+        // 将轨道向右滚动后，在标尺可见区域向回拖到左缘并停留，可把滚动条与播放头一路拉回 00:00.0
+        const scroller = page.locator(".timeline-editor-tracks [data-canvas-no-zoom]");
+        await scroller.evaluate((el) => {
+            el.scrollLeft = 240;
+        });
+        const scrollerBox = (await scroller.boundingBox())!;
+        await page.mouse.move(scrollerBox.x + 120, rulerBox.y + 12);
+        await page.mouse.down();
+        await page.mouse.move(scrollerBox.x - 4, rulerBox.y + 12, { steps: 6 });
+        await page.waitForTimeout(220);
+        await page.mouse.up();
+        expect(await playheadReadout.textContent()).toBe("00:00.0");
+        expect(await scroller.evaluate((el) => el.scrollLeft)).toBe(0);
+
+        // 片段向右拖开后再一路拖回最左侧越过 0，片段停在 0 且不卡死后续拖动
+        await dragClip(page, "clip-first", 96);
+        expect((await clipLefts(page))["clip-first"]).toBe(96);
+        await dragClip(page, "clip-first", -240);
+        expect((await clipLefts(page))["clip-first"]).toBe(0);
+
+        // 点击头部返回按钮关闭时间线弹窗
+        await backButton.click();
+        await page.waitForFunction(() => document.querySelectorAll(".canvas-timeline-dialog").length === 0);
+    } finally {
+        await page.close();
+    }
+}, 30_000);
+
+test("CanvasSubtitleDialog 跟随画布深浅主题切换，浅色下保持暗底字幕样例与可读文字", async () => {
+    const page = await browser.newPage({ viewport: { width: 1360, height: 860 } });
+    try {
+        await page.goto(`${server.url}?mode=subtitle-theme`);
+        await page.waitForSelector(".canvas-subtitle-dialog .ant-modal-container");
+        const readThemeState = () => page.evaluate(() => {
+            const modal = document.querySelector(".canvas-subtitle-dialog")!;
+            return {
+                bg: getComputedStyle(modal.querySelector(".ant-modal-container")!).backgroundColor,
+                paneBg: getComputedStyle(modal.querySelector(".media-editor-pane")!).backgroundColor,
+                bodyColor: getComputedStyle(modal.querySelector(".media-editor-body")!).color,
+                sampleBg: getComputedStyle(modal.querySelector(".subtitle-style-sample")!).backgroundColor,
+                textareaBg: getComputedStyle(modal.querySelector("textarea")!).backgroundColor,
+            };
+        });
+        await page.evaluate(() => (window as any).timelineFixture.setTheme("dark"));
+        await page.waitForFunction(() => getComputedStyle(document.querySelector(".canvas-subtitle-dialog .ant-modal-container")!).backgroundColor === "rgb(16, 17, 18)");
+        expect(await readThemeState()).toMatchObject({
+            bg: "rgb(16, 17, 18)",
+            paneBg: "rgb(25, 26, 28)",
+            bodyColor: "rgb(236, 238, 239)",
+            sampleBg: "rgb(16, 17, 18)",
+        });
+
+        await page.evaluate(() => (window as any).timelineFixture.setTheme("light"));
+        await page.waitForFunction(() => {
+            const modal = document.querySelector(".canvas-subtitle-dialog");
+            if (!modal) return false;
+            return getComputedStyle(modal.querySelector(".ant-modal-container")!).backgroundColor === "rgb(255, 255, 255)"
+                && getComputedStyle(modal.querySelector("textarea")!).backgroundColor === "rgb(255, 255, 255)";
+        });
+        expect(await readThemeState()).toEqual({
+            bg: "rgb(255, 255, 255)",
+            paneBg: "rgb(246, 248, 251)",
+            bodyColor: "rgb(17, 24, 39)",
+            sampleBg: "rgb(16, 17, 18)",
+            textareaBg: "rgb(255, 255, 255)",
+        });
+    } finally {
+        await page.close();
+    }
+}, 20_000);
+
+test("CanvasTimelineDialog 空画布直达：上传图文音、9:16 预设、音量淡入淡出、轨道静音隐藏、撤销重做与原生渲染直绑 resourceId", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    try {
+        await page.goto(`${server.url}?mode=canvas-empty-native`);
+        await page.locator("[data-timeline-empty-state]").waitFor();
+        await page.locator("[data-canvas-keyboard-scope]").waitFor();
+
+        // 空画布入口：导出/生成新片段初始禁用，文件上传 accept 覆盖视频/音频/图片格式
+        expect(await page.getByRole("button", { name: "导出成片", exact: true }).isDisabled()).toBe(true);
+        expect(await page.getByRole("button", { name: "生成新片段", exact: true }).isDisabled()).toBe(true);
+        const accept = await page.locator('input[type="file"]').getAttribute("accept");
+        for (const ext of [".mp4", ".mov", ".m4a", ".flac", ".ogg", ".opus", ".png", ".jpg", ".jpeg", ".webp"]) {
+            expect(accept).toContain(ext);
+        }
+
+        // 上传图片 + 音频 + 视频
+        await page.locator('input[type="file"]').setInputFiles([
+            { name: "poster.png", mimeType: "image/png", buffer: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) },
+            { name: "bgm.m4a", mimeType: "audio/mp4", buffer: Buffer.from("fake-m4a") },
+            { name: "shot.mp4", mimeType: "video/mp4", buffer: Buffer.from("fake-mp4") },
+        ]);
+        await page.locator('[data-timeline-clip-kind="image"]').waitFor();
+        await page.locator('[data-timeline-clip-kind="audio"]').waitFor();
+        await page.locator('[data-timeline-clip-kind="video"]').waitFor();
+        expect(await page.locator("[data-timeline-empty-state]").count()).toBe(0);
+        expect(await page.getByRole("button", { name: "生成新片段", exact: true }).isDisabled()).toBe(false);
+
+        // 切换输出预设为 9:16 竖屏 (1080x1920)、24 fps、关闭烧录字幕
+        await page.locator('[aria-label="输出画幅"]').click();
+        await page.getByText("9:16 竖屏 (1080×1920)").click();
+        await page.locator('[aria-label="输出帧率"]').click();
+        await page.getByText("24 fps").click();
+        await page.getByRole("switch", { name: "烧录字幕" }).click();
+
+        // 选中音频片段并调整音量 150%、淡入 400ms、淡出 600ms
+        await page.locator('[data-timeline-clip-kind="audio"]').click();
+        const volumeInput = page.locator('input[aria-label="片段音量"]');
+        await volumeInput.fill("150");
+        await volumeInput.press("Enter");
+        const fadeInInput = page.locator('input[aria-label="淡入时长"]');
+        await fadeInInput.fill("400");
+        await fadeInInput.press("Enter");
+        const fadeOutInput = page.locator('input[aria-label="淡出时长"]');
+        await fadeOutInput.fill("600");
+        await fadeOutInput.press("Enter");
+
+        // 选中图片片段并调整静帧时长为 5000ms
+        await page.locator('[data-timeline-clip-kind="image"]').click();
+        const durationInput = page.locator('input[aria-label="片段时长"]');
+        await durationInput.fill("5000");
+        await durationInput.press("Enter");
+
+        // 轨道静音与隐藏切换
+        const audioMuteBtn = page.locator('[data-track-mute-toggle="audio-1"]');
+        await audioMuteBtn.click();
+        expect(await audioMuteBtn.getAttribute("aria-pressed")).toBe("true");
+        const videoHideBtn = page.locator('[data-track-visibility-toggle="video-1"]');
+        await videoHideBtn.click();
+        expect(await videoHideBtn.getAttribute("aria-pressed")).toBe("true");
+        expect(await page.locator('[data-timeline-track-row="video-1"]').getAttribute("data-track-hidden")).toBe("true");
+
+        // 弹窗内局部撤销/重做（聚焦音量滑块时 Cmd/Ctrl+Z 仍应撤销隐藏轨道，工具栏重做与再次撤销）
+        await page.locator('[data-timeline-clip-kind="audio"]').click();
+        await page.locator('input[type="range"][aria-label="片段音量滑块"]').focus();
+        const undoModifier = process.platform === "darwin" ? "Meta+z" : "Control+z";
+        await page.keyboard.press(undoModifier);
+        expect(await videoHideBtn.getAttribute("aria-pressed")).toBe("false");
+        await page.getByRole("button", { name: "重做", exact: true }).click();
+        expect(await videoHideBtn.getAttribute("aria-pressed")).toBe("true");
+        await page.getByRole("button", { name: "撤销", exact: true }).click();
+        expect(await videoHideBtn.getAttribute("aria-pressed")).toBe("false");
+
+        // 点击「生成新片段」：优先走 Go 原生 runOwnedTimelineRender，透传 9:16/24fps/burnSubtitles=false，直绑 resourceId 不回退 wasm/Blob 上传
+        await page.getByRole("button", { name: "生成新片段", exact: true }).click();
+        await page.waitForFunction(() => (window as any).timelineFixture.receipt.remote.length === 1);
+        const submitted = await snapshot(page);
+        expect(submitted.local).toHaveLength(0);
+        expect(submitted.remote[0].projectId).toBe("canvas-empty-1");
+        expect(submitted.remote[0].options).toEqual({ width: 1080, height: 1920, fps: 24, burnSubtitles: false });
+
+        await page.evaluate(() => (window as any).timelineFixture.receipt.resolveRemote("res-rendered-9x16"));
+        await page.waitForFunction(() => (window as any).timelineFixture.receipt.createdResources.length === 1);
+        const completed = await snapshot(page);
+        expect(completed.created).toBe(0);
+        expect(completed.createdResources[0]).toMatchObject({
+            resourceId: "res-rendered-9x16",
+            title: "成片-新片段",
+            width: 1080,
+            height: 1920,
+        });
+
+        // 保存并核对完整草稿字段
+        await page.getByRole("button", { name: /^保\s*存$/ }).click();
+        await page.waitForFunction(() => (window as any).timelineFixture.receipt.saved.length === 1);
+        const saved = (await snapshot(page)).saved[0];
+        expect(saved.output).toMatchObject({ width: 1080, height: 1920, fps: 24, burnSubtitles: false });
+        expect(saved.tracks.find((t: { id: string }) => t.id === "audio-1")?.muted).toBe(true);
+        const audioClip = saved.clips.find((c: { kind: string }) => c.kind === "audio");
+        expect(audioClip).toMatchObject({ volume: 1.5, fadeInMs: 400, fadeOutMs: 600 });
+        const imageClip = saved.clips.find((c: { kind: string }) => c.kind === "image");
+        expect(imageClip?.durationMs).toBe(5000);
+        const videoClip = saved.clips.find((c: { kind: string }) => c.kind === "video");
+        expect(videoClip?.startMs).toBe(5000);
+    } finally {
+        await page.close();
+    }
+}, 25_000);

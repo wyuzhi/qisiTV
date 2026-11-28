@@ -1,44 +1,58 @@
 package desktopupdate
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
+
+	"qisitv/backend/internal/kernel"
 )
 
-const helperRequestSchema = 1
+const (
+	helperRequestSchema = 1
+	atomicTempPrefix    = ".result-"
+	atomicTempSuffix    = ".tmp"
+	abortedMarkerName   = "aborted"
+)
+
+var (
+	acquireParentExitWait = openParentExitWait
+	errInstallLockBusy    = errors.New("已有更新正在安装")
+	preparedMarkerContent = []byte("ok\n")
+)
 
 type HelperRequest struct {
 	DataDir           string `json:"dataDir,omitempty"`
 	WebViewProfileDir string `json:"webViewProfileDir,omitempty"`
+	TargetVersion     string `json:"targetVersion,omitempty"`
 	Schema            int    `json:"schema"`
-	ParentPID      int    `json:"parentPid"`
-	Platform       string `json:"platform"`
-	TargetPath     string `json:"targetPath"`
-	StagedPath     string `json:"stagedPath"`
-	BackupPath     string `json:"backupPath"`
-	PreparedPath   string `json:"preparedPath"`
-	ResultPath     string `json:"resultPath"`
-	WaitTimeoutSec int    `json:"waitTimeoutSec"`
+	ParentPID         int    `json:"parentPid"`
+	Platform          string `json:"platform"`
+	TargetPath        string `json:"targetPath"`
+	StagedPath        string `json:"stagedPath"`
+	BackupPath        string `json:"backupPath"`
+	PreparedPath      string `json:"preparedPath"`
+	ResultPath        string `json:"resultPath"`
+	WaitTimeoutSec    int    `json:"waitTimeoutSec"`
 }
 
 type RecoveryState struct {
-	Status       string `json:"status"`
-	Phase        string `json:"phase"`
-	Error        string `json:"error,omitempty"`
-	BackupPath   string `json:"backupPath,omitempty"`
-	Restored     bool   `json:"restored"`
-	Launched     bool   `json:"launched"`
-	ParentExited bool   `json:"parentExited"`
+	Status        string                     `json:"status"`
+	Phase         string                     `json:"phase"`
+	FailureStep   string                     `json:"failureStep,omitempty"`
+	FailureReason kernel.UpdateFailureReason `json:"failureReason,omitempty"`
+	Error         string                     `json:"error,omitempty"`
+	ErrorCode     uint32                     `json:"errorCode,omitempty"`
+	BackupPath    string                     `json:"backupPath,omitempty"`
+	Restored      bool                       `json:"restored"`
+	Launched      bool                       `json:"launched"`
+	ParentExited  bool                       `json:"parentExited"`
 }
 
 func HandleHelperCommand(args []string) (bool, error) {
@@ -47,7 +61,7 @@ func HandleHelperCommand(args []string) (bool, error) {
 		return false, nil
 	}
 	if requestPath == "" {
-		return true, fmt.Errorf("缺少更新请求文件")
+		return true, wrapPrepError(prepStepWriteRequest, fmt.Errorf("缺少更新请求文件"))
 	}
 	return true, RunHelperRequestFile(requestPath)
 }
@@ -67,27 +81,63 @@ func helperRequestArg(args []string) (string, bool) {
 func RunHelperRequestFile(requestPath string) error {
 	data, err := os.ReadFile(requestPath)
 	if err != nil {
-		return fmt.Errorf("读取更新请求失败: %w", err)
+		return wrapPrepError(prepStepWriteRequest, fmt.Errorf("读取更新请求失败: %w", err))
 	}
 	var req HelperRequest
 	if err := json.Unmarshal(data, &req); err != nil {
-		return fmt.Errorf("更新请求无效")
+		return wrapPrepError(prepStepWriteRequest, fmt.Errorf("更新请求无效"))
 	}
 	return RunHelperRequest(req)
 }
 
+func writeAtomicFile(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, atomicTempPrefix+"*"+atomicTempSuffix)
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if runtime.GOOS != "windows" {
+		_ = os.Chmod(tmpPath, perm)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
+	}
+	cleanupTmp = false
+	return nil
+}
+
 func RunHelperRequest(req HelperRequest) error {
 	result := RecoveryState{Status: "failed", Phase: "validate", BackupPath: req.BackupPath}
-	writeRecovery := func() {
+	writeRecovery := func() error {
 		if req.ResultPath == "" {
-			return
+			return nil
 		}
-		_ = os.MkdirAll(filepath.Dir(req.ResultPath), 0o700)
 		data, err := json.Marshal(result)
 		if err != nil {
-			return
+			return err
 		}
-		_ = os.WriteFile(req.ResultPath, data, 0o600)
+		return writeAtomicFile(req.ResultPath, data, 0o600)
 	}
 	var releaseLock func()
 	defer func() {
@@ -95,64 +145,118 @@ func RunHelperRequest(req HelperRequest) error {
 			result.Status = "failed"
 		}
 		// Startup cleanup must see the final record before it can take the lock.
-		writeRecovery()
+		_ = writeRecovery()
 		if releaseLock != nil {
 			releaseLock()
 		}
 	}()
 
+	fail := func(step string, err error) error {
+		var pe *prepError
+		if errors.As(err, &pe) {
+			if pe.step != "" {
+				result.FailureStep = pe.step
+			} else {
+				result.FailureStep = step
+			}
+			result.FailureReason = pe.reason
+			if pe.hasErrno {
+				result.ErrorCode = pe.errno
+			}
+			if pe.err != nil {
+				result.Error = pe.err.Error()
+			} else {
+				result.Error = pe.Error()
+			}
+			return err
+		}
+		wrapped := wrapPrepError(step, err)
+		if errors.As(wrapped, &pe) {
+			result.FailureStep = pe.step
+			result.FailureReason = pe.reason
+			if pe.hasErrno {
+				result.ErrorCode = pe.errno
+			}
+		} else {
+			result.FailureStep = step
+		}
+		if errors.Is(err, errInstallLockBusy) {
+			result.Error = errInstallLockBusy.Error()
+		} else {
+			result.Error = err.Error()
+		}
+		return wrapped
+	}
+
 	if err := validateHelperRequest(req); err != nil {
-		result.Error = err.Error()
-		return err
+		return fail(prepStepWriteRequest, err)
 	}
 	unlock, err := lockInstall(filepath.Join(filepath.Dir(req.TargetPath), ".qisitv.update.lock"))
 	if err != nil {
-		result.Error = "已有更新正在安装"
-		return err
+		return fail(prepStepStage, err)
 	}
 	releaseLock = unlock
-	if req.PreparedPath != "" {
-		if err := os.WriteFile(req.PreparedPath, []byte("ok\n"), 0o600); err != nil {
-			result.Error = err.Error()
-			return err
-		}
+	// Acquire/probe parent exit observation before writing the prepared marker so
+	// OpenProcess / signal failures abort preparation before the parent quits.
+	waitParent, closeParentWait, err := acquireParentExitWait(req.ParentPID)
+	if err != nil {
+		return fail(prepStepWaitPrepared, err)
 	}
+	defer closeParentWait()
 	result.Status = "prepared"
 	result.Phase = "wait_parent"
-	writeRecovery()
+	if err := writeRecovery(); err != nil {
+		return fail(prepStepWriteRequest, err)
+	}
+	if isHelperAborted(req) {
+		return fail(prepStepWaitPrepared, fmt.Errorf("更新准备已取消"))
+	}
+	if req.PreparedPath != "" {
+		if err := writeAtomicFile(req.PreparedPath, preparedMarkerContent, 0o600); err != nil {
+			_ = os.Remove(req.PreparedPath)
+			return fail(prepStepWriteRequest, err)
+		}
+	}
 
 	timeout := time.Duration(req.WaitTimeoutSec) * time.Second
 	if timeout <= 0 {
 		timeout = 2 * time.Minute
 	}
-	if err := waitForPID(req.ParentPID, timeout); err != nil {
-		result.Error = err.Error()
-		return err
+	if err := waitParent(timeout); err != nil {
+		return fail(prepStepWaitPrepared, err)
 	}
 	waitPlatformWebViewReleased(req.WebViewProfileDir)
+	if isHelperAborted(req) {
+		return fail(prepStepWaitPrepared, fmt.Errorf("更新准备已取消"))
+	}
 	result.ParentExited = true
 	result.Phase = "replace"
-	writeRecovery()
+	_ = writeRecovery()
 
 	if err := SwapInstall(req); err != nil {
-		result.Error = err.Error()
+		wrapped := fail(prepStepStage, err)
 		if restoreErr := RestoreBackup(req); restoreErr == nil && pathExists(req.TargetPath) {
 			result.Restored = true
 			result.Status = "rolled_back"
 			result.Launched = relaunchInstall(req) == nil
 		}
-		return err
+		return wrapped
 	}
 	result.Phase = "launch"
-	writeRecovery()
+	_ = writeRecovery()
 	if err := relaunchInstall(req); err != nil {
-		result.Error = err.Error()
+		wrapped := fail(prepStepStartHelper, err)
 		if restoreErr := RestoreBackup(req); restoreErr == nil && pathExists(req.TargetPath) {
 			result.Restored = true
 			result.Status = "rolled_back"
 			_ = relaunchInstall(req)
 		}
-		return err
+		return wrapped
+	}
+	if strings.HasPrefix(req.Platform, "windows") {
+		if version := normalizeWindowsDisplayVersion(req.TargetVersion); version != "" {
+			_ = syncWindowsUninstallRegistryVersion(filepath.Dir(req.TargetPath), version)
+		}
 	}
 	result.Launched = true
 	result.Status = "launched"
@@ -163,32 +267,32 @@ func RunHelperRequest(req HelperRequest) error {
 
 func validateHelperRequest(req HelperRequest) error {
 	if req.Schema != helperRequestSchema {
-		return fmt.Errorf("更新请求版本不支持")
+		return wrapPrepError(prepStepWriteRequest, fmt.Errorf("更新请求版本不支持"))
 	}
 	if req.ParentPID <= 0 {
-		return fmt.Errorf("更新请求缺少进程信息")
+		return wrapPrepError(prepStepWriteRequest, fmt.Errorf("更新请求缺少进程信息"))
 	}
 	if !filepath.IsAbs(req.TargetPath) || !filepath.IsAbs(req.StagedPath) || !filepath.IsAbs(req.BackupPath) {
-		return fmt.Errorf("更新路径无效")
+		return wrapPrepError(prepStepWriteRequest, fmt.Errorf("更新路径无效"))
 	}
 	if err := validateExtractedLayout(req.StagedPath, req.Platform); err != nil {
-		return err
+		return wrapPrepError(prepStepValidateLayout, err)
 	}
 	switch {
 	case strings.HasPrefix(req.Platform, "darwin"):
 		if filepath.Base(req.TargetPath) != appBundleName {
-			return fmt.Errorf("当前应用包名称不支持自动更新")
+			return wrapPrepError(prepStepWriteRequest, fmt.Errorf("当前应用包名称不支持自动更新"))
 		}
 	case strings.HasPrefix(req.Platform, "windows"):
 		if filepath.Base(req.TargetPath) != windowsExeName {
-			return fmt.Errorf("当前应用名称不支持自动更新")
+			return wrapPrepError(prepStepWriteRequest, fmt.Errorf("当前应用名称不支持自动更新"))
 		}
 	case req.Platform == "linux-amd64":
 		if filepath.Base(req.TargetPath) != linuxBundleName {
-			return fmt.Errorf("当前应用包名称不支持自动更新")
+			return wrapPrepError(prepStepWriteRequest, fmt.Errorf("当前应用包名称不支持自动更新"))
 		}
 	default:
-		return ErrUnsupported
+		return wrapPrepError(prepStepWriteRequest, ErrUnsupported)
 	}
 	return nil
 }
@@ -198,220 +302,12 @@ func pathExists(path string) bool {
 	return err == nil
 }
 
-func (e *Engine) prepareAndStartHelper(ctx context.Context, staged *stagedUpdate) error {
-	started := time.Now()
-	defer func() { e.logf("install preparation elapsed=%s", time.Since(started).Round(time.Millisecond)) }()
-	e.setPhase("verifying")
-	target, err := e.locate()
-	if err != nil {
-		return err
-	}
-	if e.dataDir != "" {
-		dataDir, err := physicalPath(e.dataDir)
-		if err != nil {
-			return err
-		}
-		installRoot := target.Path
-		if strings.HasPrefix(target.Platform, "windows") || strings.HasPrefix(staged.platform, "windows") {
-			installRoot = filepath.Dir(target.Path)
-		}
-		installRoot, err = physicalPath(installRoot)
-		if err != nil {
-			return err
-		}
-		if withinRoot(installRoot, dataDir) || withinRoot(dataDir, installRoot) {
-			return fmt.Errorf("数据目录与程序目录重叠，请先将数据移到独立目录")
-		}
-	}
-	parentPID := e.parentPID
-	if parentPID <= 0 {
-		parentPID = os.Getpid()
-	}
-	// Prepare on the target volume before exit, so denied access or disk-full
-	// cannot leave a closed application with half-copied replacement files.
-	workDir, err := os.MkdirTemp(filepath.Dir(target.Path), ".qisitv-update-*")
-	if err != nil {
-		return err
-	}
-	prepared := false
-	defer func() {
-		if !prepared {
-			_ = os.RemoveAll(workDir)
-		}
-	}()
-	archive, err := os.Open(staged.archive)
-	if err != nil {
-		return err
-	}
-	hash := sha256.New()
-	n, copyErr := io.Copy(hash, io.LimitReader(contextReader{ctx, archive}, staged.artifact.Size+1))
-	_ = archive.Close()
-	if ctx.Err() != nil {
-		return ErrPreparationTimeout
-	}
-	if copyErr != nil || n != staged.artifact.Size || !strings.EqualFold(hex.EncodeToString(hash.Sum(nil)), staged.artifact.SHA256) {
-		return ErrTampered
-	}
-	payloadPath := filepath.Join(workDir, "payload")
-	e.setPhase("extracting")
-	progressFn := func(completed, total int) {
-		e.set(func(state *UpdateState) { state.CompletedFiles, state.TotalFiles = completed, total })
-	}
-	if staged.isDelta {
-		if err := applyDeltaZipWithProgress(ctx, staged.archive, target.Path, staged.platform, payloadPath, defaultExtractLimits(), progressFn); err != nil {
-			if ctx.Err() != nil {
-				return ErrPreparationTimeout
-			}
-			_ = os.RemoveAll(payloadPath)
-			if fallbackErr := e.fallbackExtractFullArchive(ctx, staged, payloadPath, progressFn); fallbackErr != nil {
-				if ctx.Err() != nil {
-					return ErrPreparationTimeout
-				}
-				e.logf("delta apply failed (%v) and full archive fallback failed: %v", err, fallbackErr)
-				return fallbackErr
-			}
-		}
-	} else if err := extractSecureZipWithProgress(ctx, staged.archive, payloadPath, defaultExtractLimits(), progressFn); err != nil {
-		if ctx.Err() != nil {
-			return ErrPreparationTimeout
-		}
-		return err
-	}
-	e.setPhase("preparing")
-	if err := validateExtractedLayout(payloadPath, staged.platform); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidArchive, err)
-	}
-	if ctx.Err() != nil {
-		return ErrPreparationTimeout
-	}
-	exe, exeErr := os.Executable()
-	webViewProfileDir := ""
-	if exeErr == nil && sameInstalledExecutable(exe, target.Path) {
-		webViewProfileDir = resolvePlatformWebViewProfileDir(target.Path, e.dataDir)
-	}
-	req := HelperRequest{
-		DataDir:           e.dataDir,
-		WebViewProfileDir: webViewProfileDir,
-		Schema:            helperRequestSchema,
-		ParentPID:         parentPID,
-		Platform:          staged.platform,
-		TargetPath:        target.Path,
-		StagedPath:        payloadPath,
-		BackupPath:        filepath.Join(workDir, "backup"),
-		PreparedPath:      filepath.Join(workDir, "prepared"),
-		ResultPath:        filepath.Join(workDir, "result.json"),
-		WaitTimeoutSec:    120,
-	}
-	if e.helper != nil {
-		go func() { _ = e.helper(req) }()
-		err := waitForPrepared(ctx, req.PreparedPath, 5*time.Second)
-		prepared = err == nil
-		return err
-	}
-	requestPath := filepath.Join(workDir, "request.json")
-	data, err := json.Marshal(req)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(requestPath, data, 0o600); err != nil {
-		return err
-	}
-	helperPath := filepath.Join(workDir, helperFileName())
-	if exeErr != nil {
-		return exeErr
-	}
-	if err := copyFile(exe, helperPath); err != nil {
-		return err
-	}
-	if err := os.Chmod(helperPath, 0o755); err != nil && runtime.GOOS != "windows" {
-		return err
-	}
-	cmd := exec.Command(helperPath, helperFlag, requestPath)
-	cmd.Dir = workDir
-	cmd.SysProcAttr = detachedSysProcAttr()
-	logFile, err := os.OpenFile(filepath.Join(workDir, "helper.log"), os.O_CREATE|os.O_WRONLY, 0o600)
-	if err == nil {
-		defer logFile.Close()
-		cmd.Stdout = logFile
-		cmd.Stderr = logFile
-	}
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	if err := waitForPrepared(ctx, req.PreparedPath, 15*time.Second); err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return err
-	}
-	e.mu.Lock()
-	e.helperProc = cmd.Process
-	done := make(chan error, 1)
-	e.helperDone = done
-	e.mu.Unlock()
-	go func() { done <- cmd.Wait() }()
-	prepared = true
-	return nil
-}
-
-// Resolve existing ancestors too: a not-yet-created data directory may sit
-// under a symlink (notably /var on macOS).
-func physicalPath(path string) (string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	resolved, err := filepath.EvalSymlinks(abs)
-	if err == nil {
-		return resolved, nil
-	}
-	if !os.IsNotExist(err) {
-		return "", err
-	}
-	parent := filepath.Dir(abs)
-	if parent == abs {
-		return "", err
-	}
-	resolved, err = physicalPath(parent)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(resolved, filepath.Base(abs)), nil
-}
-
-func helperFileName() string {
-	if runtime.GOOS == "windows" {
-		return "qisiTV-update-helper.exe"
-	}
-	return "qisiTV-update-helper"
-}
-
-func sameInstalledExecutable(runningExe, targetPath string) bool {
-	if strings.TrimSpace(runningExe) == "" || strings.TrimSpace(targetPath) == "" {
+func isHelperAborted(req HelperRequest) bool {
+	if req.ResultPath == "" {
 		return false
 	}
-	p1, err1 := physicalPath(runningExe)
-	p2, err2 := physicalPath(targetPath)
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(p1, p2)
-	}
-	return p1 == p2
-}
-
-func waitForPrepared(ctx context.Context, path string, timeout time.Duration) error {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		if _, err := os.Stat(path); err == nil {
-			return nil
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	return fmt.Errorf("安装准备超时")
+	info, err := os.Lstat(filepath.Join(filepath.Dir(req.ResultPath), abortedMarkerName))
+	return err == nil && info.Mode().IsRegular()
 }
 
 func copyFile(src, dst string) error {
@@ -442,19 +338,4 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	return out.Close()
-}
-
-func (e *Engine) fallbackExtractFullArchive(ctx context.Context, staged *stagedUpdate, payloadPath string, progress func(int, int)) error {
-	e.mu.Lock()
-	verified := e.verified
-	e.mu.Unlock()
-	if verified == nil || verified.payload.Version != staged.version || len(verified.artifact.CandidateURLs()) == 0 {
-		return fmt.Errorf("no full archive fallback available")
-	}
-	e.logf("delta apply failed during install; downloading full archive for %s", staged.version)
-	fullZip := filepath.Join(filepath.Dir(staged.archive), "update.zip")
-	if err := e.downloadArchive(ctx, verified.artifact, fullZip); err != nil {
-		return err
-	}
-	return extractSecureZipWithProgress(ctx, fullZip, payloadPath, defaultExtractLimits(), progress)
 }

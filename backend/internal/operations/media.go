@@ -17,9 +17,9 @@ import (
 	"strings"
 	"time"
 
-	"qisitv/backend/internal/assets"
 	"qisitv/backend/internal/editing"
 	"qisitv/backend/internal/mediatools"
+	"qisitv/backend/internal/timelinesources"
 )
 
 // MediaSourceOpener is optional: domain implementations must open only owned,
@@ -114,6 +114,7 @@ func ValidateMediaReference(domain Domain, userID, canvasID, nodeID, assetID, re
 
 func registerMediaOps(r *Registry) {
 	registerMediaReview(r)
+	registerMediaTranscribe(r)
 	summaries := map[string]string{
 		"media.overview": "获取媒体版本、时长与概览（可选15秒内 evidence）；概览不能替代连续影音审查",
 		"media.inspect":  "读取媒体片段（每次最多 15 秒；图片可用 imageCrop 分区查看）",
@@ -122,8 +123,10 @@ func registerMediaOps(r *Registry) {
 	for _, id := range []string{"media.overview", "media.inspect", "media.check"} {
 		operation := id
 		required := `["canvasId"]`
+		versionProp := ""
 		if operation != "media.overview" {
 			required = `["canvasId","expectedVersion"]`
+			versionProp = `,"expectedVersion":{"type":"string","minLength":1}`
 		}
 		properties := ""
 		if operation == "media.overview" {
@@ -132,7 +135,7 @@ func registerMediaOps(r *Registry) {
 			properties = `,"imageCrop":` + mediaImageCropSchema
 		}
 		r.Register(Op{AssistantCanvas: true, ID: operation, Summary: summaries[operation], ReadOnly: true, Scope: ScopeCanvas,
-			Params:  json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"canvasId":{"type":"string"},"nodeId":{"type":"string"},"assetId":{"type":"string"},"resourceId":{"type":"string"},"expectedVersion":{"type":"string","minLength":1},"startMs":{"type":"integer"},"endMs":{"type":"integer"},"mode":{"type":"string","description":"frames静态截图（不能判断连续运动或声音）；video连续；audio声音","enum":["frames","video","audio"]}%s},"required":%s}`, properties, required)),
+			Params:  json.RawMessage(fmt.Sprintf(`{"type":"object","properties":{"canvasId":{"type":"string"},"nodeId":{"type":"string"},"assetId":{"type":"string"},"resourceId":{"type":"string"}%s,"startMs":{"type":"integer"},"endMs":{"type":"integer"},"mode":{"type":"string","description":"frames静态截图（不能判断连续运动或声音）；video连续；audio声音","enum":["frames","video","audio"]}%s},"required":%s}`, versionProp, properties, required)),
 			Handler: func(ctx *Context, raw json.RawMessage) (any, error) { return runMedia(ctx, operation, raw) }})
 	}
 }
@@ -192,28 +195,7 @@ func resolveMediaResource(ctx *Context, args mediaArgs) (string, error) {
 }
 
 func collectMediaResourceIDs(value any, ids map[string]bool) {
-	switch v := value.(type) {
-	case map[string]any:
-		for key, item := range v {
-			if key == "resourceId" {
-				if id, ok := item.(string); ok && strings.TrimSpace(id) != "" {
-					ids[id] = true
-				}
-			}
-			if key == "storageKey" || key == "content" {
-				if value, ok := item.(string); ok {
-					if id := assets.ResourceID(value); id != "" {
-						ids[id] = true
-					}
-				}
-			}
-			collectMediaResourceIDs(item, ids)
-		}
-	case []any:
-		for _, item := range v {
-			collectMediaResourceIDs(item, ids)
-		}
-	}
+	timelinesources.CollectMediaResourceIDs(value, ids)
 }
 
 // ReferencedMediaResourceIDs extracts canonical references from an already owned
@@ -346,7 +328,7 @@ func runMedia(opCtx *Context, operation string, raw json.RawMessage) (any, error
 	if operation != "media.overview" && args.ExpectedVersion == "" {
 		return nil, InvalidArg("media_version_required", "先读取 overview，再提供 expectedVersion")
 	}
-	if args.ExpectedVersion != "" && args.ExpectedVersion != version {
+	if operation != "media.overview" && args.ExpectedVersion != "" && args.ExpectedVersion != version {
 		return nil, Conflict("stale_media_version", "素材内容已变化，请重新读取 overview", map[string]any{"currentVersion": version})
 	}
 	facts, err := probeMediaFacts(ctx, input, isImage)
@@ -469,41 +451,7 @@ func (p preparedMedia) read(ctx context.Context, operation string, args mediaArg
 		return result, nil
 	}
 	if mode == "frames" {
-		if !facts.HasVideo {
-			return MediaResult{}, InvalidArg("media_no_video", "这个素材没有画面")
-		}
-		count := 4
-		if operation == "media.overview" {
-			count = 3
-		}
-		for i := 0; i < count; i++ {
-			at := args.StartMs + (args.EndMs-args.StartMs)*int64(2*i+1)/int64(2*count)
-			output := filepath.Join(dir, fmt.Sprintf("frame-%d.jpg", i))
-			command := []string{"-nostdin", "-v", "error", "-i", input}
-			if !image {
-				command = append(command, "-ss", mediaSeconds(at))
-			}
-			command = append(command, "-frames:v", "1", "-vf", "scale=640:640:force_original_aspect_ratio=decrease", "-y", output)
-			if _, err := mediaCommand(ctx, bin, command...); err != nil {
-				return MediaResult{}, err
-			}
-			part, err := mediaFilePart(output, "image", "image/jpeg", result.Source)
-			if err != nil {
-				return MediaResult{}, err
-			}
-			part.Source.StartMs = at
-			part.Source.EndMs = at
-			part.Source.TimestampKind = "requested_seek"
-			result.Content = append(result.Content, part)
-			var total int
-			for _, item := range result.Content {
-				total += base64.StdEncoding.DecodedLen(len(item.Data))
-			}
-			if int64(total) > maxMediaPartBytes {
-				return MediaResult{}, PreconditionFailed("media_part_too_large", "媒体预览过大，请缩小检查区间", nil)
-			}
-		}
-		return result, nil
+		return p.extractVideoFrames(ctx, bin, operation, args, result, maxMediaPartBytes)
 	}
 	if mode != "video" && mode != "audio" {
 		return MediaResult{}, InvalidArg("invalid_media_mode", "mode 必须是 frames、video 或 audio")
@@ -520,7 +468,12 @@ func (p preparedMedia) read(ctx context.Context, operation string, args mediaArg
 		mime, output = "audio/wav", filepath.Join(dir, "clip.wav")
 		command = append(command, "-vn", "-ac", "1", "-ar", "24000", "-c:a", "pcm_s16le")
 	} else {
-		command = append(command, "-vf", "scale=640:-2", "-c:v", "libx264", "-preset", "fast", "-crf", "27", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart")
+		if !mediatools.SupportsH264Encode(bin) {
+			return MediaResult{}, PreconditionFailed("media_tool_unavailable", "本机媒体编码器缺少 H.264 视频编码支持", nil)
+		}
+		command = append(command, "-vf", "scale=640:-2")
+		command = append(command, mediatools.PreferredH264VideoArgs(bin, "fast", "27", "1500k", "2500k")...)
+		command = append(command, "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart")
 	}
 	if _, err := mediaCommand(ctx, bin, append(command, "-fs", strconv.FormatInt(maxMediaPartBytes+1, 10), "-y", output)...); err != nil {
 		return MediaResult{}, err
@@ -547,7 +500,14 @@ func (b *limitedMediaLog) Write(p []byte) (int, error) {
 }
 
 func mediaCommand(ctx context.Context, bin string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, bin, args...)
+	safeArgs := make([]string, 0, len(args)+4)
+	for i := 0; i < len(args); i++ {
+		if args[i] == "-i" && (i < 2 || args[i-2] != "-protocol_whitelist") {
+			safeArgs = append(safeArgs, "-protocol_whitelist", "file,pipe")
+		}
+		safeArgs = append(safeArgs, args[i])
+	}
+	cmd := exec.CommandContext(ctx, bin, safeArgs...)
 	mediatools.HideConsole(cmd)
 	var log limitedMediaLog
 	cmd.Stdout = &log

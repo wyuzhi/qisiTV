@@ -54,23 +54,25 @@ func UpscaleConfig(name string, lookupCred func() (string, string, string, strin
 	return Config{BaseURL: base, APIKey: key, CredentialRef: beeftv.CredentialRef, Model: name, InterfaceType: "newapi"}, nil
 }
 
-func fetchUpstreamUpscaleModes(ctx context.Context, lookupCred func() (string, string, string, string, error), bindRuntime func(context.Context, CallMeta) context.Context) ([]topaz.Mode, int) {
+func fetchUpstreamUpscaleModes(ctx context.Context, user string, lookupCred func() (string, string, string, string, error), bindRuntime func(context.Context, CallMeta) context.Context) ([]topaz.Mode, int, int64) {
+	// Default safely to 200 MiB whenever upstream capabilities cannot be verified.
+	// Higher tool limits (up to 1 GiB) require explicit server advertisement.
 	if lookupCred == nil {
-		return topaz.Modes(), 300000
+		return topaz.Modes(), 300000, BeefTVSeedanceVideoMaxBytes
 	}
 	cfg, err := UpscaleConfig("", lookupCred)
 	if err != nil {
-		return topaz.Modes(), 300000
+		return topaz.Modes(), 300000, BeefTVSeedanceVideoMaxBytes
 	}
 	qctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
 	defer cancel()
 	if bindRuntime != nil {
-		qctx = bindRuntime(qctx, CallMeta{RequestKind: "capabilities"})
+		qctx = bindRuntime(qctx, CallMeta{UserID: user, RequestKind: "capabilities"})
 	}
 	qctx = WithRequestKind(qctx, "capabilities")
 	upstream, err := managedMediaClient(qctx, cfg).GetUpscaleCapabilities(qctx)
 	if err != nil || len(upstream.SupportedModels) == 0 {
-		return topaz.Modes(), 300000
+		return topaz.Modes(), 300000, BeefTVSeedanceVideoMaxBytes
 	}
 	items := make([]topaz.UpstreamModel, 0, len(upstream.SupportedModels))
 	for _, m := range upstream.SupportedModels {
@@ -80,12 +82,13 @@ func fetchUpstreamUpscaleModes(ctx context.Context, lookupCred func() (string, s
 	if upstream.MaxVideoSeconds > 0 && upstream.MaxVideoSeconds*1000 < maxDurationMs {
 		maxDurationMs = upstream.MaxVideoSeconds * 1000
 	}
-	return topaz.ModesFromUpstream(items), maxDurationMs
+	maxVideoBytes := NormalizeToolVideoLimit(upstream.MaxVideoBytes)
+	return topaz.ModesFromUpstream(items), maxDurationMs, maxVideoBytes
 }
 
 func LiveUpscaleCapabilities(ctx context.Context, lookupCred func() (string, string, string, string, error), bindRuntime func(context.Context, CallMeta) context.Context, extraModes ...topaz.Mode) map[string]any {
-	modes, maxVideoDurationMs := fetchUpstreamUpscaleModes(ctx, lookupCred, bindRuntime)
-	return map[string]any{"modes": append(modes, extraModes...), "cloudProcessing": true, "maxVideoDurationMs": maxVideoDurationMs}
+	modes, maxVideoDurationMs, maxVideoBytes := fetchUpstreamUpscaleModes(ctx, CanonicalCallMeta(ctx).UserID, lookupCred, bindRuntime)
+	return map[string]any{"modes": append(modes, extraModes...), "cloudProcessing": true, "maxVideoDurationMs": maxVideoDurationMs, "maxVideoBytes": maxVideoBytes}
 }
 
 func UpscaleInput(ctx context.Context, user string, request topaz.Request, ensureMetadata func(context.Context, string, string) (*model.Resource, error), lookupCred func() (string, string, string, string, error), bindRuntime func(context.Context, CallMeta) context.Context, likeAIConfig ...func(string, string) (Config, error)) (Input, *model.Resource, error) {
@@ -96,6 +99,7 @@ func UpscaleInput(ctx context.Context, user string, request topaz.Request, ensur
 	}
 	kind := localasset.NormalizeKind(resource.Kind, resource.MimeType)
 	var config Config
+	var maxVideoBytes int64
 	if request.Mode == "likeai" {
 		if err := topaz.Validate(request, kind); err != nil {
 			return input, nil, BadAuthRequest(err.Error())
@@ -105,7 +109,8 @@ func UpscaleInput(ctx context.Context, user string, request topaz.Request, ensur
 		}
 		config, err = likeAIConfig[0](request.ChannelID, request.Model)
 	} else {
-		modes, _ := fetchUpstreamUpscaleModes(ctx, lookupCred, bindRuntime)
+		var modes []topaz.Mode
+		modes, _, maxVideoBytes = fetchUpstreamUpscaleModes(ctx, user, lookupCred, bindRuntime)
 		resolved, e := topaz.ResolveModelID(request, kind, modes)
 		if e != nil {
 			return input, nil, BadAuthRequest(e.Error())
@@ -119,7 +124,7 @@ func UpscaleInput(ctx context.Context, user string, request topaz.Request, ensur
 	if kind == "video" {
 		format = ""
 	}
-	input = Input{Mode: kind, Config: config, Upscale: &UpscaleOptions{Factor: int(request.Scale), OutputFormat: format, Resolution: request.Resolution, ModelQuality: request.ModelQuality}}
+	input = Input{Mode: kind, Config: config, Upscale: &UpscaleOptions{Factor: request.Scale, TargetShortEdge: request.TargetShortEdge, MaxVideoBytes: maxVideoBytes, OutputFormat: format, Resolution: request.Resolution, ModelQuality: request.ModelQuality}}
 	if request.Mode == "likeai" && kind == "image" && input.Upscale.ModelQuality == "" {
 		input.Upscale.ModelQuality = "MQ"
 	}
@@ -147,14 +152,25 @@ func EstimateMediaUpscale(ctx context.Context, user string, request topaz.Reques
 	if bindRuntime != nil {
 		ctx = bindRuntime(ctx, CallMeta{UserID: user, RequestKind: "estimate"})
 	}
-	estimate, err := EstimateUpscale(ctx, input)
+	estimate, facts, err := EstimateUpscale(ctx, input)
 	if err != nil {
 		return nil, BadAuthRequest(ClassifyError(err).UserMessage())
 	}
+	srcWidth, srcHeight, srcDurationMs := resource.Width, resource.Height, resource.DurationMs
+	if facts.Width > 0 && facts.Height > 0 {
+		srcWidth, srcHeight = facts.Width, facts.Height
+	}
+	if facts.DurationMs > 0 {
+		srcDurationMs = facts.DurationMs
+	}
+	outputScale := input.Upscale.Factor
+	if facts.EffectiveFactor > 0 {
+		outputScale = facts.EffectiveFactor
+	}
 	return map[string]any{
 		"mediaType":           input.Mode,
-		"source":              map[string]any{"width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs},
-		"output":              map[string]any{"width": int(math.Round(float64(resource.Width) * request.Scale)), "height": int(math.Round(float64(resource.Height) * request.Scale)), "durationMs": resource.DurationMs},
+		"source":              map[string]any{"width": srcWidth, "height": srcHeight, "durationMs": srcDurationMs},
+		"output":              map[string]any{"width": int(math.Round(float64(srcWidth) * outputScale)), "height": int(math.Round(float64(srcHeight) * outputScale)), "durationMs": srcDurationMs},
 		"reservation":         estimate.Reservation,
 		"currency":            estimate.Currency,
 		"billingMode":         estimate.BillingMode,

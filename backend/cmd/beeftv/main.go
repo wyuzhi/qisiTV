@@ -5,8 +5,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -23,6 +21,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"qisitv/backend/internal/buildinfo"
 	"qisitv/backend/internal/localipc"
 	"qisitv/backend/internal/runtimeinfo"
 )
@@ -78,6 +77,7 @@ func (e *cliError) machineError() map[string]any {
 
 type client struct {
 	mu           sync.Mutex
+	servingMCP   bool
 	fixedBaseURL bool
 	baseURL      string
 	clientID     string
@@ -203,6 +203,9 @@ func (c *client) do(ctx context.Context, method, path string, body any) (json.Ra
 		return nil, &cliError{code: exitUsage, reason: "bad_request", msg: err.Error()}
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if c.servingMCP {
+		req.Header.Set("X-BeefTV-MCP", "1")
+	}
 	if c.clientID != "" {
 		req.Header.Set("X-Beeftv-Client", c.clientID)
 		req.Header.Set("Authorization", "Bearer "+c.token)
@@ -373,6 +376,10 @@ func run(args []string) error {
 	// 顶层 --help/-h 与各子命令一致：打印用法后正常退出。
 	if args[0] == "--help" || args[0] == "-h" || args[0] == "help" {
 		usage()
+		return nil
+	}
+	if args[0] == "--version" || args[0] == "version" {
+		fmt.Println(buildinfo.Current().Version)
 		return nil
 	}
 	if args[0] == "skills" {
@@ -1030,11 +1037,12 @@ func runMCP(c *client, args []string) error {
 	}
 	_, baseSource := resolveBaseURL()
 	fmt.Fprintf(os.Stderr, "beeftv mcp serve: %d 个工具，base=%s（%s），client=%s\n", registeredTools, c.currentBaseURL(), baseSource, orNone(c.clientID))
+	c.servingMCP = true
 	return server.Run(ctx, &mcp.StdioTransport{})
 }
 
 func isDefaultMCPOperation(id string) bool {
-	return !strings.HasPrefix(id, "conversation.") && !strings.HasPrefix(id, "skill.publish.") && id != "skill.script.run"
+	return !strings.HasPrefix(id, "conversation.") && !strings.HasPrefix(id, "skill.publish.") && id != "skill.script.run" && id != "canvas.document.patch"
 }
 
 func orNone(value string) string {
@@ -1077,14 +1085,6 @@ func mustJSON(value any) json.RawMessage {
 		return json.RawMessage("{}")
 	}
 	return encoded
-}
-
-func newRequestID() string {
-	buf := make([]byte, 8)
-	if _, err := rand.Read(buf); err != nil {
-		return fmt.Sprintf("cli-%d", time.Now().UnixNano())
-	}
-	return "cli-" + hex.EncodeToString(buf)
 }
 
 type stringList []string

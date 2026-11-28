@@ -1,26 +1,34 @@
 package generation
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
 
+	"qisitv/backend/internal/assets"
 	"qisitv/backend/internal/beeftv"
+	"qisitv/backend/internal/mediatools"
+	"qisitv/backend/internal/outbound"
+	"qisitv/backend/internal/playback"
 
 	_ "golang.org/x/image/webp"
 )
 
 type UpscaleOptions struct {
-	Factor       int    `json:"factor"`
-	OutputFormat string `json:"outputFormat,omitempty"`
-	ModelQuality string `json:"modelQuality,omitempty"`
-	Resolution   string `json:"resolution,omitempty"`
+	Factor          float64 `json:"factor"`
+	TargetShortEdge int     `json:"targetShortEdge,omitempty"`
+	OutputFormat    string  `json:"outputFormat,omitempty"`
+	MaxVideoBytes   int64   `json:"maxVideoBytes,omitempty"`
+	ModelQuality    string  `json:"modelQuality,omitempty"`
+	Resolution      string  `json:"resolution,omitempty"`
 }
 
 func UpscaleMediaType(model string) string {
@@ -40,29 +48,43 @@ func ValidateUpscaleInput(input Input) error {
 	}
 	kind := input.Mode
 	if (kind != "image" && kind != "video") || input.Config.Model == "" || input.Upscale == nil {
-		return errors.New("超分模型、素材类型或参数无效")
+		return PreparationUserError{Category: CategoryInvalidParams, Reason: "超分模型、素材类型或参数无效", Action: "请重新选择超分模型和素材后重试"}
 	}
-	if input.Upscale.Factor < 1 || input.Upscale.Factor > 4 {
-		return errors.New("放大倍数须为 1 至 4 的整数")
+	factor := input.Upscale.Factor
+	if math.IsNaN(factor) || factor < 1 || factor > 4 {
+		return PreparationUserError{Category: CategoryInvalidParams, Reason: "放大倍数须为 1 至 4", Action: "请调整放大倍数后重试"}
+	}
+	if kind == "image" && (factor != math.Trunc(factor) || input.Upscale.TargetShortEdge != 0) {
+		return PreparationUserError{Category: CategoryInvalidParams, Reason: "图片放大倍数须为 1 至 4 的整数", Action: "请调整放大倍数后重试"}
 	}
 	if kind == "image" && (len(input.ReferenceImages) != 1 || len(input.ReferenceVideos) != 0) || kind == "video" && (len(input.ReferenceVideos) != 1 || len(input.ReferenceImages) != 0) || len(input.ReferenceAudios) != 0 || input.Mask != nil {
-		return errors.New("每个超分任务需要一个同类型素材")
+		return PreparationUserError{Category: CategoryInvalidParams, Reason: "每个超分任务需要一个同类型素材", Action: "请连接单个对应类型的图片或视频素材后重试"}
 	}
 	source := input.ReferenceImages
 	if kind == "video" {
 		source = input.ReferenceVideos
 	}
 	if !upscaleOwnedSource.MatchString(source[0].StorageKey) || source[0].URL != "" || source[0].DataURL != "" {
-		return errors.New("超分只能使用当前素材库中的图片或视频")
+		return PreparationUserError{Category: CategoryInvalidParams, Reason: "超分只能使用当前素材库中的图片或视频", Action: "请先将素材导入素材库后重试"}
 	}
 	format := input.Upscale.OutputFormat
 	if format != "" && format != "png" && format != "jpeg" {
-		return errors.New("图片输出格式须为 PNG 或 JPEG")
+		return PreparationUserError{Category: CategoryInvalidParams, Reason: "图片输出格式须为 PNG 或 JPEG", Action: "请调整输出格式后重试"}
 	}
 	return nil
 }
 
 var upscaleOwnedSource = regexp.MustCompile(`^resource:[A-Za-z0-9_-]{1,128}$`)
+
+type UpscaleSourceFacts struct {
+	Bytes           int64
+	MIME            string
+	Width           int
+	Height          int
+	DurationMs      int64
+	FrameRate       float64
+	EffectiveFactor float64
+}
 
 // Preparation uses the existing owner-scoped media reader and gateway upload.
 // Resuming an accepted task never uploads again or calls the create endpoint.
@@ -71,79 +93,159 @@ func PrepareUpscale(ctx context.Context, input Input) (Input, error) {
 	if err != nil {
 		return input, err
 	}
-	runtime, _ := RuntimeFromContext(ctx)
-	if err := PrepareBeefTVVideoReferences(ctx, input.Config, &input, ownedSeedanceMediaReader(ctx, runtime.Call.UserID)); err != nil {
+	if err := PrepareBeefTVVideoReferences(ctx, input.Config, &input, nil); err != nil {
 		return input, err
 	}
 	return input, nil
 }
 
-func prepareOwnedUpscaleSource(ctx context.Context, input Input) (Input, error) {
+func hydrateOwnedUpscaleInput(ctx context.Context, input Input) (Input, *Media, int64, error) {
 	input.ReferenceImages = append([]Media(nil), input.ReferenceImages...)
 	input.ReferenceVideos = append([]Media(nil), input.ReferenceVideos...)
 	if err := ValidateUpscaleInput(input); err != nil {
-		return input, err
+		return input, nil, 0, err
 	}
 	if !managedConnection(input.Config) && !IsBeefTVVideoConfig(ctx, input.Config) {
-		return input, errors.New("AI 超分需要连接官方算力账号")
+		return input, nil, 0, PreparationUserError{Category: CategoryAuth, Reason: "AI 超分需要连接官方算力账号", Action: "请先在设置中连接官方算力账号后重试"}
 	}
 	runtime, _ := RuntimeFromContext(ctx)
 	if err := HydrateMedia(ctx, runtime.Call.UserID, &input, MediaHydrationPolicy{KeepLocal: true}); err != nil {
-		return input, err
+		return input, nil, 0, err
 	}
-	kind := input.Mode
-	media := input.ReferenceImages
-	if kind == "video" {
-		media = input.ReferenceVideos
+	var media *Media
+	if input.Mode == "video" {
+		media = &input.ReferenceVideos[0]
+	} else {
+		media = &input.ReferenceImages[0]
 	}
-	if media[0].StorageKey == "" {
-		return input, errors.New("请先将素材导入素材库，再开始超分")
-	}
-	data, mime, skip, err := ownedSeedanceMediaReader(ctx, runtime.Call.UserID)(kind, media[0])
-	if err != nil {
-		return input, err
-	}
-	if skip {
-		return input, errors.New("超分素材未通过素材库归属校验")
+	if media.StorageKey == "" {
+		return input, nil, 0, PreparationUserError{Category: CategoryInputInaccessible, Reason: "请先将素材导入素材库，再开始超分"}
 	}
 	deliveryLimit, err := GeneratedFileLimit(ctx)
 	if err != nil {
-		return input, err
+		return input, nil, 0, err
 	}
-	factor := int64(input.Upscale.Factor)
-	estimatedBytes := int64(len(data))*factor*factor*2 + 1<<20
-	limit := 30 << 20
-	if kind == "video" {
-		limit = 200 << 20
-	}
-	if len(data) == 0 || len(data) > limit {
-		return input, errors.New("素材为空或超过超分文件大小限制")
-	}
-	if kind == "image" {
-		if mime != "image/png" && mime != "image/jpeg" && mime != "image/webp" {
-			return input, errors.New("图片仅支持 PNG、JPEG 或 WebP")
-		}
-		meta, err := upscaleImageConfig(data)
-		if err != nil {
-			return input, err
-		}
-		// Estimate common 8-bit PNG/JPEG output; actual bytes remain quota checked.
-		estimatedBytes = int64(meta.Width)*int64(meta.Height)*factor*factor*4 + 1<<20
-	} else if err := ValidateUpscaleVideoSource(ctx, data); err != nil {
-		return input, err
-	}
-	if estimatedBytes > deliveryLimit {
-		return input, fmt.Errorf("预计超分结果可能超过本机单个生成资源上限 %s，请降低放大倍数或调高资源上限后重试", formatStorageLimit(deliveryLimit))
-	}
-	return input, nil
+	return input, media, deliveryLimit, nil
 }
 
-func upscaleImageConfig(data []byte) (image.Config, error) {
-	meta, _, err := image.DecodeConfig(bytes.NewReader(data))
-	if err != nil || meta.Width <= 0 || meta.Height <= 0 || int64(meta.Width)*int64(meta.Height) > 32<<20 {
-		return meta, errors.New("图片无法读取或超过 3200 万像素")
+// prepareUpscaleMetadata resolves and validates local upscale source facts
+// directly on disk via ownedLocalFile (*os.File), shared by EstimateUpscale
+// and submit preflight without buffering media into RAM or uploading to storage.
+func prepareUpscaleMetadata(ctx context.Context, input Input) (Input, UpscaleSourceFacts, error) {
+	input, media, deliveryLimit, err := hydrateOwnedUpscaleInput(ctx, input)
+	if err != nil {
+		return input, UpscaleSourceFacts{}, err
 	}
-	return meta, nil
+	runtime, _ := RuntimeFromContext(ctx)
+	if runtime.Resources == nil {
+		return input, UpscaleSourceFacts{}, PreparationUserError{Category: CategoryInputInaccessible, Reason: "本地素材服务暂不可用", Action: "请稍后重试"}
+	}
+	resourceID := strings.TrimPrefix(media.StorageKey, "resource:")
+	_, rc, openErr := runtime.Resources.Open(runtime.Call.UserID, resourceID)
+	if openErr != nil {
+		return input, UpscaleSourceFacts{}, localMediaOpenError(openErr)
+	}
+	file, ok := rc.(ownedLocalFile)
+	if !ok {
+		_ = rc.Close()
+		return input, UpscaleSourceFacts{}, PreparationUserError{Category: CategoryInputInaccessible, Reason: "本地素材文件无法读取", Action: "请重新导入素材后重试"}
+	}
+	facts, err := validateLocalUpscaleFile(ctx, input.Mode, media, rc, file, int64(input.Upscale.Factor), mediaToolVideoMaxBytes(ctx, &input), deliveryLimit)
+	if err != nil {
+		return input, UpscaleSourceFacts{}, err
+	}
+	if input.Upscale.TargetShortEdge != 0 {
+		factor, err := upscaleFactorForTarget(min(facts.Width, facts.Height), input.Upscale.TargetShortEdge)
+		if err != nil {
+			return input, UpscaleSourceFacts{}, err
+		}
+		options := *input.Upscale
+		options.Factor = factor
+		input.Upscale = &options
+	}
+	facts.EffectiveFactor = input.Upscale.Factor
+	return input, facts, nil
+}
+
+func prepareOwnedUpscaleSource(ctx context.Context, input Input) (Input, error) {
+	prepared, _, err := prepareUpscaleMetadata(ctx, input)
+	return prepared, err
+}
+
+func validateLocalUpscaleFile(ctx context.Context, kind string, media *Media, rc io.ReadCloser, file ownedLocalFile, factor, videoLimit, deliveryLimit int64) (UpscaleSourceFacts, error) {
+	defer rc.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return UpscaleSourceFacts{}, localMediaOpenError(err)
+	}
+	if !info.Mode().IsRegular() {
+		return UpscaleSourceFacts{}, PreparationUserError{Category: CategoryInputInaccessible, Reason: "本地素材文件无法读取", Action: "请重新导入素材后重试"}
+	}
+	if err := ValidateBeefTVMediaToolSize(kind, info.Size(), videoLimit); err != nil {
+		return UpscaleSourceFacts{}, err
+	}
+	media.Bytes = info.Size()
+	if kind == "image" {
+		w, h, mime, cfgErr := probeImageHeader(rc)
+		if cfgErr != nil || w <= 0 || h <= 0 {
+			return UpscaleSourceFacts{}, PreparationUserError{Category: CategoryInvalidParams, Reason: "图片无法读取或格式不受支持", Action: "请使用 PNG、JPEG 或 WebP 图片后重试"}
+		}
+		media.Width, media.Height, media.MimeType = w, h, mime
+		if err := validateUpscaleImagePreflight(mime, w, h, factor, deliveryLimit); err != nil {
+			return UpscaleSourceFacts{}, err
+		}
+		return UpscaleSourceFacts{Bytes: info.Size(), MIME: mime, Width: w, Height: h}, nil
+	}
+	if info.Size() > deliveryLimit {
+		return UpscaleSourceFacts{}, videoDeliveryLimitError(deliveryLimit)
+	}
+	localPath := file.Name()
+	_ = rc.Close()
+	facts, err := mediatools.ProbeLocal(ctx, localPath)
+	if err != nil {
+		return UpscaleSourceFacts{}, err
+	}
+	if err := validateUpscaleVideoFacts(facts); err != nil {
+		return UpscaleSourceFacts{}, err
+	}
+	if w, h := facts.DisplayDimensions(); w > 0 && h > 0 {
+		media.Width, media.Height = w, h
+	}
+	media.DurationMs = facts.DurationMs
+	if media.Width <= 0 || media.Height <= 0 || media.DurationMs <= 0 {
+		return UpscaleSourceFacts{}, PreparationUserError{Category: CategoryInvalidParams, Reason: "无法读取超分视频的尺寸或时长", Action: "请确认视频完整后重新导入重试"}
+	}
+	return UpscaleSourceFacts{
+		Bytes:      info.Size(),
+		MIME:       normalizedLowerMIME(media.MimeType),
+		Width:      media.Width,
+		Height:     media.Height,
+		DurationMs: media.DurationMs,
+		FrameRate:  facts.FPS,
+	}, nil
+}
+
+func normalizedLowerMIME(raw string) string {
+	return strings.ToLower(strings.TrimSpace(strings.Split(raw, ";")[0]))
+}
+
+func validateUpscaleImagePreflight(mime string, width, height int, factor, deliveryLimit int64) error {
+	mime = normalizedLowerMIME(mime)
+	if mime != "image/png" && mime != "image/jpeg" && mime != "image/webp" {
+		return PreparationUserError{Category: CategoryInvalidParams, Reason: "图片仅支持 PNG、JPEG 或 WebP", Action: "请转换图片格式后重试"}
+	}
+	if width <= 0 || height <= 0 {
+		return nil
+	}
+	if int64(width)*int64(height) > 32<<20 {
+		return PreparationUserError{Category: CategoryInvalidParams, Reason: "图片无法读取或超过 3200 万像素", Action: "请压缩图片分辨率后重试"}
+	}
+	// Estimate common 8-bit PNG/JPEG output; actual bytes remain quota checked.
+	estimatedBytes := int64(width)*int64(height)*factor*factor*4 + 1<<20
+	if estimatedBytes > deliveryLimit {
+		return PreparationUserError{Category: CategoryInputTooLarge, Reason: fmt.Sprintf("预计超分结果可能超过本机单个生成资源上限 %s", formatStorageLimit(deliveryLimit)), Action: "请降低放大倍数或调高资源上限后重试"}
+	}
+	return nil
 }
 
 func legacyUpscaleInput(input Input) beeftv.LegacyUpscaleInput {
@@ -156,32 +258,30 @@ func legacyUpscaleInput(input Input) beeftv.LegacyUpscaleInput {
 	}
 	return request
 }
-func upscaleBody(input Input) map[string]any {
-	return beeftv.LegacyUpscaleBody(legacyUpscaleInput(input))
-}
 
 type UpscaleEstimate = beeftv.UpscaleEstimate
 
-func EstimateUpscale(ctx context.Context, input Input) (UpscaleEstimate, error) {
+func EstimateUpscale(ctx context.Context, input Input) (UpscaleEstimate, UpscaleSourceFacts, error) {
 	var estimate UpscaleEstimate
-	prepared, err := PrepareUpscale(ctx, input)
+	prepared, facts, err := prepareUpscaleMetadata(ctx, input)
 	if err != nil {
-		return estimate, RequestPreparationError{Cause: err}
+		return estimate, UpscaleSourceFacts{}, RequestPreparationError{Cause: err}
 	}
 	queryCtx := WithRequestKind(ctx, "estimate")
 	req := legacyUpscaleInput(prepared)
 	req.EstimateOnly = true
-	if prepared.Mode == "video" && len(prepared.ReferenceVideos) > 0 {
-		v := prepared.ReferenceVideos[0]
-		req.Width, req.Height = v.Width, v.Height
-		if v.DurationMs > 0 {
-			req.DurationSeconds = float64(v.DurationMs) / 1000.0
+	req.Width, req.Height = facts.Width, facts.Height
+	if prepared.Mode == "video" {
+		if facts.DurationMs > 0 {
+			req.DurationSeconds = float64(facts.DurationMs) / 1000.0
+		}
+		if facts.FrameRate > 0 {
+			req.FrameRate = facts.FrameRate
 		}
 	}
-	return managedMediaClient(queryCtx, prepared.Config).EstimateLegacyUpscale(queryCtx, req)
+	estimate, err = managedMediaClient(queryCtx, prepared.Config).EstimateLegacyUpscale(queryCtx, req)
+	return estimate, facts, err
 }
-
-func upscaleTaskPath(id string) (string, error) { return beeftv.LegacyUpscaleTaskPath(id) }
 
 func RunUpscaleTask(ctx context.Context, input Input) (map[string]any, error) {
 	if IsLikeAIUpscaleModel(input.Config.Model) {
@@ -191,7 +291,7 @@ func RunUpscaleTask(ctx context.Context, input Input) (map[string]any, error) {
 		return nil, RequestPreparationError{Cause: err}
 	}
 	if !managedConnection(input.Config) && !IsBeefTVVideoConfig(ctx, input.Config) {
-		return nil, RequestPreparationError{Cause: errors.New("AI 超分需要连接官方算力账号")}
+		return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryAuth, Reason: "AI 超分需要连接官方算力账号", Action: "请先在设置中连接官方算力账号后重试"}}
 	}
 	client, unified, err := useManagedMediaEnvelope(ctx, input.Config, "upscale")
 	if err != nil {
@@ -249,9 +349,11 @@ func runManagedUpscaleTask(ctx context.Context, client *beeftv.MediaClient, inpu
 	}
 	ref := managedReference(media[0], "source")
 	ref.Kind = input.Mode
-	ref.MaxBytes = 30 << 20
 	if input.Mode == "video" {
-		ref.MaxBytes = 200 << 20
+		ref.MaxBytes = mediaToolVideoMaxBytes(ctx, &input)
+		ref.Purpose = beeftv.UploadPurposeMediaTool
+	} else {
+		ref.MaxBytes = BeefTVSeedanceKindMaxBytes(input.Mode)
 	}
 	options := map[string]any{"upscale_factor": input.Upscale.Factor}
 	if input.Mode == "image" {
@@ -329,48 +431,213 @@ func QueryUpscaleResult(ctx context.Context, input Input, id string) (map[string
 		return nil, status, StatePendingError{TaskID: id, Cause: fmt.Errorf("unknown upscale status")}
 	}
 	ctx = WithRequestKind(ctx, "download")
-	data, mime, err := RunVideoDownload(ctx, id, DefaultVideoPollPolicy(), func(ctx context.Context) ([]byte, string, error) {
-		limit, limitErr := GeneratedFileLimit(ctx)
-		if limitErr != nil {
-			return nil, "", limitErr
-		}
-		return managedMediaClient(ctx, input.Config).LegacyUpscaleContent(ctx, id, limit)
-	})
-	if err != nil {
-		return nil, status, VideoDownloadError{TaskID: id, Cause: err}
-	}
-	mime = NormalizedMediaMIMEType(mime, data)
 	if input.Mode == "image" {
+		data, mime, err := RunVideoDownload(ctx, id, DefaultVideoPollPolicy(), func(ctx context.Context) ([]byte, string, error) {
+			limit, limitErr := GeneratedFileLimit(ctx)
+			if limitErr != nil {
+				return nil, "", limitErr
+			}
+			return managedMediaClient(ctx, input.Config).LegacyUpscaleContent(ctx, id, limit)
+		})
+		if err != nil {
+			return nil, status, VideoDownloadError{TaskID: id, Cause: err}
+		}
+		mime = NormalizedMediaMIMEType(mime, data)
 		if err := ValidateImageArtifact(data, mime); err != nil {
 			return nil, status, VideoDownloadError{TaskID: id, Cause: err}
 		}
 		return map[string]any{"mode": "image", "images": []map[string]any{{"dataUrl": DataURL(mime, data), "mimeType": mime}}}, status, nil
 	}
-	if !strings.HasPrefix(mime, "video/") {
-		return nil, status, VideoDownloadError{TaskID: id, Cause: errors.New("超分结果不是有效视频")}
-	}
-	data, err = RestoreUpscaleSourceAudio(ctx, input, data)
+	out, err := downloadAndFinalizeLegacyToolVideo(ctx, input, id, "超分", func(dlCtx context.Context, destDir string, limit int64) (string, string, error) {
+		path, mime, _, dlErr := managedMediaClient(dlCtx, input.Config).LegacyUpscaleContentToFile(dlCtx, id, destDir, limit)
+		return path, mime, dlErr
+	}, RestoreUpscaleSourceAudioFile)
 	if err != nil {
+		var persistErr VideoPersistError
+		if errors.As(err, &persistErr) {
+			return nil, status, err
+		}
 		return nil, status, VideoDownloadError{TaskID: id, Cause: err}
 	}
-	return map[string]any{"mode": "video", "video": map[string]any{"dataUrl": DataURL("video/mp4", data), "mimeType": "video/mp4"}}, status, nil
+	return out, status, nil
 }
 
-func RestoreUpscaleSourceAudio(ctx context.Context, input Input, data []byte) ([]byte, error) {
-	if input.Upscale == nil || input.Mode != "video" {
-		return data, nil
-	}
-	if len(input.ReferenceVideos) != 1 {
-		return nil, errors.New("缺少原视频，无法检查音轨")
-	}
+// downloadAndFinalizeLegacyToolVideo streams a legacy/recovery tool video
+// directly to disk, validates its header, remuxes original source audio on
+// disk, probes dimensions/duration with bounded Range reads, and persists the
+// finalized file directly into workspace resources via GeneratedVideoFileStore
+// so 1-2 GiB videos never enter RAM or ResultJSON base64 data URLs.
+func downloadAndFinalizeLegacyToolVideo(
+	ctx context.Context,
+	input Input,
+	id, label string,
+	fetchToFile func(ctx context.Context, destDir string, limit int64) (string, string, error),
+	restoreAudioFile func(ctx context.Context, input Input, outputPath string) (string, func(), error),
+) (map[string]any, error) {
 	runtime, _ := RuntimeFromContext(ctx)
-	source, _, skip, err := ownedSeedanceMediaReader(ctx, runtime.Call.UserID)("video", Media{StorageKey: input.ReferenceVideos[0].StorageKey})
-	if err != nil || skip {
-		return nil, errors.New("原视频无法读取，暂时不能保留音轨")
+	destDir := ""
+	if runtime.DownloadCache != nil {
+		if partial := strings.TrimSpace(runtime.DownloadCache.PartialPath()); partial != "" {
+			destDir = filepath.Dir(partial)
+		}
 	}
-	return PreserveUpscaleAudio(ctx, source, data)
+	downloadedPath, mime, err := RunVideoDownloadFile(ctx, id, DefaultVideoPollPolicy(), func(attemptCtx context.Context) (string, string, error) {
+		limit, limitErr := GeneratedFileLimit(attemptCtx)
+		if limitErr != nil {
+			return "", "", limitErr
+		}
+		return fetchToFile(attemptCtx, destDir, limit)
+	})
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(downloadedPath)
+
+	head, err := outbound.ReadFilePrefix(downloadedPath, 4<<10)
+	if err != nil {
+		return nil, err
+	}
+	mime = NormalizedMediaMIMEType(mime, head)
+	if !strings.HasPrefix(mime, "video/") {
+		return nil, fmt.Errorf("%s结果不是有效视频", label)
+	}
+	finalPath, cleanup, err := restoreAudioFile(ctx, input, downloadedPath)
+	if cleanup != nil {
+		defer cleanup()
+	}
+	if err != nil {
+		return nil, err
+	}
+	outHead := head
+	if finalPath != downloadedPath {
+		if sniff, sniffErr := outbound.ReadFilePrefix(finalPath, 4<<10); sniffErr == nil {
+			outHead = sniff
+		}
+	}
+	outMime := NormalizedMediaMIMEType("", outHead)
+	if !strings.HasPrefix(outMime, "video/") {
+		outMime = mime
+	}
+	videoMap, err := persistDownloadedVideoFile(ctx, finalPath, outMime, "video")
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"mode": "video", "video": videoMap}, nil
+}
+
+// persistDownloadedVideoFile probes dimensions/duration with bounded Range reads
+// and streams finalPath directly into workspace resources via GeneratedVideoFileStore
+// (zero RAM buffering, zero base64 DataURL in ResultJSON). Falls back to bounded
+// DataURL only for standalone unit tests without GeneratedVideoFileStore.
+func persistDownloadedVideoFile(ctx context.Context, finalPath, outMime, identitySuffix string) (map[string]any, error) {
+	head, err := outbound.ReadFilePrefix(finalPath, 4<<10)
+	if err != nil {
+		return nil, err
+	}
+	outMime = NormalizedMediaMIMEType(outMime, head)
+	f, err := os.Open(finalPath)
+	if err != nil {
+		return nil, err
+	}
+	info, statErr := f.Stat()
+	if statErr != nil {
+		_ = f.Close()
+		return nil, statErr
+	}
+	if info.Size() <= 0 {
+		_ = f.Close()
+		return nil, errors.New("视频结果内容为空")
+	}
+	width, height, durationMs := playback.ProbeVideoReader(f, info.Size())
+	_ = f.Close()
+
+	runtime, _ := RuntimeFromContext(ctx)
+	if store, ok := runtime.Resources.(GeneratedVideoFileStore); ok && strings.TrimSpace(runtime.Call.UserID) != "" && strings.TrimSpace(runtime.Call.TaskID) != "" {
+		identity := runtime.Call.TaskID + ":" + identitySuffix
+		saved, saveErr := store.PersistGeneratedVideoFile(runtime.Call.UserID, identity, outMime, finalPath, width, height, durationMs)
+		if saveErr != nil {
+			return nil, VideoPersistError{TaskID: runtime.Call.TaskID, Cause: saveErr}
+		}
+		videoMap := map[string]any{
+			"url":        assets.FileURL(saved.ID),
+			"storageKey": "resource:" + saved.ID,
+			"resourceId": saved.ID,
+			"bytes":      saved.Size,
+			"mimeType":   saved.MimeType,
+			"width":      saved.Width,
+			"height":     saved.Height,
+		}
+		if saved.DurationMs > 0 {
+			videoMap["durationMs"] = saved.DurationMs
+		}
+		return videoMap, nil
+	}
+	if info.Size() > assets.MaxInlineMediaBytes {
+		return nil, errors.New("视频结果过大，缺少本地资源写入端口")
+	}
+	data, err := os.ReadFile(finalPath)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"dataUrl": DataURL(outMime, data), "mimeType": outMime}, nil
+}
+
+// RestoreUpscaleSourceAudioFile preserves the original upscale source video's
+// audio track onto outputPath entirely on disk without loading either video
+// into memory.
+func RestoreUpscaleSourceAudioFile(ctx context.Context, input Input, outputPath string) (string, func(), error) {
+	noop := func() {}
+	if input.Upscale == nil || input.Mode != "video" {
+		return outputPath, noop, nil
+	}
+	return restoreMediaSourceAudioFile(ctx, input, outputPath)
+}
+
+func restoreMediaSourceAudioFile(ctx context.Context, input Input, outputPath string) (string, func(), error) {
+	noop := func() {}
+	if len(input.ReferenceVideos) != 1 || !strings.HasPrefix(input.ReferenceVideos[0].StorageKey, "resource:") {
+		return "", noop, errors.New("缺少原视频，无法检查音轨")
+	}
+	runtime, ok := RuntimeFromContext(ctx)
+	if !ok || runtime.Resources == nil {
+		return "", noop, errors.New("原视频无法读取，暂时不能保留音轨")
+	}
+	resourceID := strings.TrimPrefix(input.ReferenceVideos[0].StorageKey, "resource:")
+	_, rc, err := runtime.Resources.Open(runtime.Call.UserID, resourceID)
+	if err != nil {
+		return "", noop, errors.New("原视频无法读取，暂时不能保留音轨")
+	}
+	file, isLocal := rc.(ownedLocalFile)
+	if !isLocal {
+		_ = rc.Close()
+		return "", noop, errors.New("原视频无法读取，暂时不能保留音轨")
+	}
+	localPath := file.Name()
+	_ = rc.Close()
+	return PreserveUpscaleAudioFile(ctx, localPath, outputPath)
 }
 
 func CancelUpscale(ctx context.Context, config Config, id string) error {
 	return managedMediaClient(ctx, config).CancelLegacyUpscale(ctx, id)
+}
+
+// The MPS API selects the smallest output tier covering the requested short
+// edge. Send an in-range factor that lands in the selected tier.
+func upscaleFactorForTarget(source, target int) (float64, error) {
+	var lower int
+	switch target {
+	case 720:
+	case 1080:
+		lower = 720
+	case 1440:
+		lower = 1080
+	case 2160:
+		lower = 1440
+	default:
+		return 0, PreparationUserError{Category: CategoryInvalidParams, Reason: "不支持该视频输出清晰度", Action: "请选择可用的输出档位后重试"}
+	}
+	if source <= 0 || source > target || float64(source)*4 <= float64(lower) {
+		return 0, PreparationUserError{Category: CategoryInvalidParams, Reason: "所选清晰度不适用于原片", Action: "请更换输出档位后重试"}
+	}
+	return min(4, float64(target)/float64(source)), nil
 }

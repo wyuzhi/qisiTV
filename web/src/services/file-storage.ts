@@ -4,8 +4,10 @@ import { getActiveUserScope } from "@/lib/user-scope";
 import { captureVideoPoster, detectVideoAudioTrackFromBlob } from "@/lib/video-poster";
 import { ownedResourceStorageKey, renderableMediaUrl, resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey, resolveResourceUrl, ResourceUploadError, uploadResourceFile } from "@/services/api/resources";
 import { resolveEmbeddedAssetUrl } from "@/lib/embedded-runtime";
+import { canUseLoopbackMediaTicket, resolveResourceMediaStream } from "@/services/media-asset-url";
 import { uploadImage, type UploadedImage } from "@/services/image-storage";
 import { createChannelTransport } from "@/services/api/channel-transport";
+import { isManagedGatewayEndpoint } from "@/lib/channel-url";
 import { useConfigStore } from "@/stores/use-config-store";
 import { cacheResourceObjectUrl, getCachedResourceBlob, getCachedResourceObjectUrl, primeResourceBlobCache } from "@/services/resource-blob-cache";
 import { cleanupLocalMedia, deleteLocalMedia, getLocalMediaBlob, resolveLocalMediaUrl, saveLocalMedia, setLocalMediaBlob } from "@/services/local-media-repository";
@@ -154,10 +156,15 @@ export async function resolveMediaUrl(storageKey?: string, fallback = "", option
     }
     const resourceId = resourceIdFromStorageKey(effectiveStorageKey);
     if (resourceId) {
+        if (options?.renderable && canUseLoopbackMediaTicket()) {
+            try {
+                const stream = await resolveResourceMediaStream(resourceId, "original");
+                if (stream?.url) return stream.url;
+            } catch {
+                // Fall back to budgeted memory blob if media-ticket is unavailable.
+            }
+        }
         const cached = await getCachedResourceObjectUrl(effectiveStorageKey).catch(() => "");
-        // A native <video> cannot attach the desktop launch token. If the
-        // resource is not already cached, eagerly fetch it through the
-        // authenticated client and hand the player a Blob URL.
         if (cached) return cached;
         const hydrated = await cacheResourceObjectUrl(effectiveStorageKey).catch(() => "");
         return hydrated || (options?.renderable ? safeFallback : resourceFileUrl(resourceId));
@@ -171,7 +178,7 @@ export async function resolveMediaUrl(storageKey?: string, fallback = "", option
 // resulting local/blob resource. This also makes old canvases self-healing.
 const externalMediaInflight = new Map<string, Promise<string>>();
 async function materializeExternalMedia(url: string) {
-    if (!/^https?:\/\//i.test(url) || !/beeftv\.app/i.test(url)) return url;
+    if (!/^https:\/\//i.test(url) || !isManagedGatewayEndpoint(url)) return url;
     const existing = externalMediaInflight.get(url);
     if (existing) return existing;
     const pending = (async () => {
@@ -231,10 +238,14 @@ export async function deleteStoredMedia(keys: Iterable<string>) {
     await deleteLocalMedia(Array.from(keys).filter((key) => !resourceIdFromStorageKey(key)));
 }
 
-export async function cleanupUnusedMedia(usedData: unknown, scope = getActiveUserScope()) {
+export async function cleanupUnusedMedia(
+    usedData: unknown,
+    scope = getActiveUserScope(),
+    options?: { shouldAbort?: () => boolean },
+): Promise<boolean> {
     const usedKeys = collectMediaStorageKeys(usedData);
     const currentScope = scope;
-    await cleanupLocalMedia(usedKeys, currentScope);
+    return cleanupLocalMedia(usedKeys, currentScope, options);
 }
 
 export function collectMediaStorageKeys(value: unknown, keys = new Set<string>()) {

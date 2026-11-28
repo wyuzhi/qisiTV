@@ -7,7 +7,7 @@ export type ModelProtocolWorkflow = { id: string; label: string; providerId: str
 // presets：说同一种接口的服务商（名字和默认地址），在「选择服务商」里一键带出。
 // aliases：旧版本里这个接口用过的 ID，已保存的模型可能还写着它们。
 export type ModelProtocolPreset = { id: string; label: string; baseUrl: string };
-export type ModelProtocolDefinition = { value: ModelProtocol; label: string; vendor?: string; capability: ProtocolCapability; create: string; contentType: string; poll?: string; media: string; enabled?: boolean; baseUrl?: string; authType?: string; workflows?: ModelProtocolWorkflow[]; module?: boolean; aliases?: string[]; presets?: ModelProtocolPreset[] };
+export type ModelProtocolDefinition = { value: ModelProtocol; label: string; vendor?: string; description?: string; capability: ProtocolCapability; create: string; contentType: string; poll?: string; media: string; enabled?: boolean; baseUrl?: string; authType?: string; workflows?: ModelProtocolWorkflow[]; module?: boolean; aliases?: string[]; presets?: ModelProtocolPreset[] };
 
 export function protocolGroups(protocols: ModelProtocolDefinition[]) {
     return (["text", "image", "video", "audio"] as ProtocolCapability[]).map((capability) => ({ label: { text: "文本", image: "图片", video: "视频", audio: "音频" }[capability], options: protocols.filter((item) => item.capability === capability && item.enabled !== false).map((item) => ({ label: `${item.label} · ${item.create.replace(/^POST /, "")}`, value: item.value })) }));
@@ -46,6 +46,8 @@ const BUILTIN_PROTOCOL_CAPABILITIES: Record<ModelProtocol, ProtocolCapability> =
     "newapi-channel-1": "video",
     "newapi-channel-2": "video",
     "video-generations-json": "video",
+    "openai-videos-media-json": "video",
+    "vllm-omni-videos": "video",
     "xai-video": "video",
     "volcengine-ark-video": "video",
     "volcengine-ark-agent-plan-video": "video",
@@ -59,9 +61,10 @@ const BUILTIN_PROTOCOL_CAPABILITIES: Record<ModelProtocol, ProtocolCapability> =
     "async-audio": "audio",
 };
 export function modelProtocolCapability(value: string | undefined, definitions: ModelProtocolDefinition[] = []) {
-    const definition = modelProtocolDefinition(value, definitions);
+    const normalized = normalizeModelProtocol(value);
+    const definition = modelProtocolDefinition(normalized, definitions);
     if (definition) return definition.capability;
-    return value ? BUILTIN_PROTOCOL_CAPABILITIES[value] : undefined;
+    return normalized ? BUILTIN_PROTOCOL_CAPABILITIES[normalized] : undefined;
 }
 export function isVolcengineArkImageProtocol(protocol?: string) {
     return protocol === "volcengine-ark-image" || protocol === "volcengine-ark-agent-plan-image";
@@ -74,28 +77,55 @@ export function protocolForModelCatalog(_endpointTypes: string[] = []): ModelPro
     // plugin or an explicit model configuration must supply it.
     return undefined;
 }
+const EXPLICIT_ENDPOINT_PROTOCOLS: Record<string, ModelProtocol> = {
+    "image-generation": "openai-image",
+    images: "openai-image",
+    "images.generations": "openai-image",
+    "openai-video": "openai-videos",
+    "openai-videos": "openai-videos",
+    videos: "openai-videos",
+    "videos.generations": "openai-videos",
+    "audio.speech": "openai-audio",
+    "audio-speech": "openai-audio",
+    "openai-response": "openai-response",
+    "openai-responses": "openai-response",
+    "openai-response-compact": "openai-response",
+    responses: "openai-response",
+    anthropic: "claude-api",
+    "anthropic-messages": "claude-api",
+    "claude-messages": "claude-api",
+    messages: "claude-api",
+    gemini: "gemini-generate-content",
+    "gemini-generate-content": "gemini-generate-content",
+    "chat.completions": "chat-completion",
+    "chat-completions": "chat-completion",
+};
+export function protocolForEndpointHint(endpointTypes: string[] = [], overrides?: Record<string, ModelProtocol>): ModelProtocol | undefined {
+    for (const raw of endpointTypes) {
+        const key = raw.trim().toLowerCase();
+        const mapped = overrides?.[key] ?? EXPLICIT_ENDPOINT_PROTOCOLS[key];
+        if (mapped) return mapped;
+    }
+    return undefined;
+}
 export function protocolForBeefTVCatalog(endpointTypes: string[] = []): ModelProtocol | undefined {
     // Only explicit wire contracts map to host protocol IDs; generic "openai"
     // metadata cannot replace a user's configured protocol.
-    const endpoints = endpointTypes.map((value) => value.trim().toLowerCase());
-    const mappings: Array<[string, string[]]> = [
-        ["openai-image", ["image-generation", "images", "images.generations"]],
-        ["openai-videos", ["openai-video", "videos", "videos.generations"]],
-        ["openai-audio", ["audio.speech", "audio-speech"]],
-        ["openai-response", ["openai-response", "openai-response-compact", "responses"]],
-        ["claude-api", ["anthropic", "messages"]],
-        ["gemini-generate-content", ["gemini"]],
-        ["chat-completion", ["chat.completions", "chat-completions"]],
-    ];
-    return mappings.find(([, aliases]) => aliases.some((alias) => endpoints.includes(alias)))?.[0];
+    return protocolForEndpointHint(endpointTypes);
 }
 export function modelProtocolSummary(value: string | undefined, definitions: ModelProtocolDefinition[] = []) { const protocol = modelProtocolDefinition(value, definitions); return protocol ? [protocol.create, protocol.contentType, protocol.poll, protocol.media].filter(Boolean).join(" · ") : "还没选接口格式，或这个接口已不可用。"; }
+const PROTOCOL_ALIASES: Record<string, ModelProtocol> = {
+    "google-gemini-generate-content": "gemini-generate-content",
+    "anthropic-messages": "claude-api",
+    "claude-messages": "claude-api",
+    "openai-responses": "openai-response",
+};
 export function normalizeModelProtocol(value: unknown): ModelProtocol | undefined {
     const protocol = typeof value === "string" && value.trim() ? value.trim() : undefined;
-    return protocol === "google-gemini-generate-content" ? "gemini-generate-content" : protocol;
+    return protocol ? (PROTOCOL_ALIASES[protocol] ?? protocol) : undefined;
 }
 
-const STANDARD_PROTOCOLS: Record<ProtocolCapability, ModelProtocol[]> = {
+export const STANDARD_PROTOCOLS: Record<ProtocolCapability, ModelProtocol[]> = {
     text: ["chat-completion", "openai-response"],
     image: ["openai-image"],
     video: ["newapi-channel-2", "newapi"],
@@ -108,6 +138,10 @@ const FALLBACK_PROTOCOLS: Record<ProtocolCapability, ModelProtocol> = {
     video: "newapi-channel-2",
     audio: "openai-audio",
 };
+
+export function isMiniMaxVideoModelName(model: string): boolean {
+    return /minimax[-/](?:video|h3)/i.test(model);
+}
 
 export function inferProtocolCapabilityFromModel(model: string): ProtocolCapability {
     const lower = model.toLowerCase();
@@ -142,7 +176,7 @@ export function inferProtocolCapabilityFromModel(model: string): ProtocolCapabil
         lower.includes("veo") ||
         lower.includes("kling") ||
         lower.includes("seedance") ||
-        /minimax-(?:video|h3)/.test(lower) ||
+        isMiniMaxVideoModelName(lower) ||
         lower.includes("hailuo") ||
         lower.includes("pika") ||
         lower.includes("runway") ||

@@ -8,45 +8,49 @@ import (
 	"strings"
 
 	"qisitv/backend/internal/beeftv"
+	"qisitv/backend/internal/kernel"
+	"qisitv/backend/internal/mediatools"
 	"qisitv/backend/internal/outbound"
+	"qisitv/backend/internal/protocol"
 )
 
 // FailureCategory 是生成失败的稳定机器可读类目。HTTP 状态只作兜底，不能单独当原因。
 type FailureCategory string
 
 const (
-	CategoryAuth                FailureCategory = "auth"
-	CategoryPermission          FailureCategory = "permission"
-	CategoryQuotaUser           FailureCategory = "quota_user"
-	CategoryQuotaUpstream       FailureCategory = "quota_upstream"
-	CategoryQuotaUnknown        FailureCategory = "quota_unknown"
-	CategoryQuotaLimit          FailureCategory = "quota_limit"
-	CategoryModerationInput     FailureCategory = "moderation_input"
-	CategoryModerationReference FailureCategory = "moderation_reference"
-	CategoryModerationOutput    FailureCategory = "moderation_output"
-	CategoryInvalidParams       FailureCategory = "invalid_params"
-	CategoryLocalStorage        FailureCategory = "local_storage"
-	CategoryLocalDiskFull       FailureCategory = "local_disk_full"
-	CategoryLocalCredential     FailureCategory = "local_credential"
-	CategoryContextTooLong      FailureCategory = "context_too_long"
-	CategoryInputInaccessible   FailureCategory = "input_inaccessible"
-	CategoryInputTooLarge       FailureCategory = "input_too_large"
-	CategoryModelMissing        FailureCategory = "model_missing"
-	CategoryThrottled           FailureCategory = "throttled"
-	CategoryConcurrency         FailureCategory = "concurrency"
-	CategoryProviderUnavailable FailureCategory = "provider_unavailable"
-	CategoryNetwork             FailureCategory = "network"
-	CategoryRequestNotSent      FailureCategory = "request_not_sent"
-	CategoryTimeout             FailureCategory = "timeout"
-	CategorySubmissionUncertain FailureCategory = "submission_uncertain"
-	CategoryAsyncFailed         FailureCategory = "async_failed"
-	CategoryCancelled           FailureCategory = "cancelled"
-	CategoryPartialSuccess      FailureCategory = "partial_success"
-	CategoryDownloadFailed      FailureCategory = "download_failed"
-	CategoryDeliveryFailed      FailureCategory = "delivery_failed"
-	CategoryResultsMissing      FailureCategory = "results_missing"
-	CategoryMalformedResponse   FailureCategory = "malformed_response"
-	CategoryUnknown             FailureCategory = "unknown"
+	CategoryAuth                  FailureCategory = "auth"
+	CategoryPermission            FailureCategory = "permission"
+	CategoryQuotaUser             FailureCategory = "quota_user"
+	CategoryQuotaUpstream         FailureCategory = "quota_upstream"
+	CategoryQuotaUnknown          FailureCategory = "quota_unknown"
+	CategoryQuotaLimit            FailureCategory = "quota_limit"
+	CategoryModerationInput       FailureCategory = "moderation_input"
+	CategoryModerationReference   FailureCategory = "moderation_reference"
+	CategoryModerationOutput      FailureCategory = "moderation_output"
+	CategoryInvalidParams         FailureCategory = "invalid_params"
+	CategoryLocalStorage          FailureCategory = "local_storage"
+	CategoryLocalDiskFull         FailureCategory = "local_disk_full"
+	CategoryLocalCredential       FailureCategory = "local_credential"
+	CategoryContextTooLong        FailureCategory = "context_too_long"
+	CategoryInputInaccessible     FailureCategory = "input_inaccessible"
+	CategoryInputTooLarge         FailureCategory = "input_too_large"
+	CategoryModelMissing          FailureCategory = "model_missing"
+	CategoryThrottled             FailureCategory = "throttled"
+	CategoryConcurrency           FailureCategory = "concurrency"
+	CategoryProviderUnavailable   FailureCategory = "provider_unavailable"
+	CategoryReferenceUploadFailed FailureCategory = "reference_upload_failed"
+	CategoryNetwork               FailureCategory = "network"
+	CategoryRequestNotSent        FailureCategory = "request_not_sent"
+	CategoryTimeout               FailureCategory = "timeout"
+	CategorySubmissionUncertain   FailureCategory = "submission_uncertain"
+	CategoryAsyncFailed           FailureCategory = "async_failed"
+	CategoryCancelled             FailureCategory = "cancelled"
+	CategoryPartialSuccess        FailureCategory = "partial_success"
+	CategoryDownloadFailed        FailureCategory = "download_failed"
+	CategoryDeliveryFailed        FailureCategory = "delivery_failed"
+	CategoryResultsMissing        FailureCategory = "results_missing"
+	CategoryMalformedResponse     FailureCategory = "malformed_response"
+	CategoryUnknown               FailureCategory = "unknown"
 )
 
 // Failure 是归类后的可行动失败。UserMessage 给用户看；ErrorCode 给机器判断。
@@ -67,46 +71,6 @@ type Failure struct {
 	// ServerMessage 是托管服务端给出的、已脱敏的具体用户文案（错误合同 user_message）。
 	// 有值时它就是用户可见正文，不再用本地类目文案改写或补动作。
 	ServerMessage string
-}
-
-type categoryCopy struct {
-	Reason string
-	Action string
-}
-
-var categoryCopies = map[FailureCategory]categoryCopy{
-	CategoryLocalDiskFull:       {Reason: "本地磁盘空间不足，无法保存数据", Action: "请清理 BeefTV 数据目录所在磁盘；已有生成结果请优先取回原任务，不要重复生成"},
-	CategoryLocalCredential:     {Reason: "本地算力凭据读取失败", Action: "请检查工作区数据目录并重新连接算力账号；不要删除工作区密钥"},
-	CategoryAuth:                {Reason: "模型服务鉴权失败", Action: "请检查 API Key 后重试"},
-	CategoryPermission:          {Reason: "当前渠道没有使用该模型的权限", Action: "请更换模型或检查渠道权限"},
-	CategoryQuotaUser:           {Reason: "当前账号可用额度不足", Action: "请检查账号余额，补充额度或调整令牌、套餐额度后重试"},
-	CategoryQuotaUpstream:       {Reason: "模型供应商拒绝了计费或额度相关请求", Action: "请到供应商核对账单与额度后，再决定是否重试"},
-	CategoryQuotaUnknown:        {Reason: "模型服务拒绝了计费或额度相关请求", Action: "请到当前渠道或模型供应商核对账单与额度后，再决定是否重试"},
-	CategoryQuotaLimit:          {Reason: "模型调用已达到设置的用量上限", Action: "请检查当前渠道的用量或预算限制，调整后再试"},
-	CategoryModerationInput:     {Reason: "提示词或参考素材未通过内容安全审核", Action: "请调整提示词或参考素材后重新生成"},
-	CategoryModerationReference: {Reason: "参考素材未通过内容安全审核", Action: "请检查并更换参考素材后重新生成"},
-	CategoryModerationOutput:    {Reason: "生成结果未通过内容安全审核", Action: "请调整提示词或参考素材后重新生成"},
-	CategoryInvalidParams:       {Reason: "模型不接受当前参数", Action: "请检查模型、尺寸、时长、格式或数量后重试"},
-	CategoryLocalStorage:        {Reason: "本地数据库无法读写", Action: "请重启应用；若仍失败，请保留排查信息并联系支持，不要重复生成"},
-	CategoryContextTooLong:      {Reason: "输入内容超出模型长度限制", Action: "请缩短提示词或减少参考内容后重试"},
-	CategoryInputInaccessible:   {Reason: "参考素材无法读取", Action: "请检查素材后重试"},
-	CategoryInputTooLarge:       {Reason: "参考素材过大", Action: "请压缩或更换素材后重试"},
-	CategoryModelMissing:        {Reason: "当前模型或接口不可用", Action: "请检查模型名称和渠道配置"},
-	CategoryThrottled:           {Reason: "请求过于频繁", Action: "请稍后再试"},
-	CategoryConcurrency:         {Reason: "同时进行的生成过多", Action: "请等待已有任务完成后再试"},
-	CategoryProviderUnavailable: {Reason: "模型服务暂时不可用", Action: "请稍后重试"},
-	CategoryNetwork:             {Reason: "网络连接失败", Action: "请检查网络并核对原任务状态后，再决定是否重新生成"},
-	CategoryRequestNotSent:      {Reason: "未能连接服务，本次请求尚未提交", Action: "请检查网络或代理后重试"},
-	CategoryTimeout:             {Reason: "模型服务响应超时", Action: "请稍后查询原任务，不要立即重新提交"},
-	CategorySubmissionUncertain: {Reason: "提交结果尚未确认，上游任务可能仍在执行", Action: "请先查询原任务状态，不要立即重新提交"},
-	CategoryAsyncFailed:         {Reason: "生成任务没有完成", Action: "请查看详情后决定是否重试"},
-	CategoryCancelled:           {Reason: "任务已取消", Action: "可按原输入重新提交"},
-	CategoryPartialSuccess:      {Reason: "部分结果已生成，其余失败", Action: "请查看已有结果后再决定是否补做"},
-	CategoryDownloadFailed:      {Reason: "生成结果下载失败", Action: "请稍后重新加载，不要立即重新提交"},
-	CategoryDeliveryFailed:      {Reason: "视频已生成，但暂时无法取回", Action: "请联系支持恢复成片，恢复后点击「取回结果」；无需重新付费生成"},
-	CategoryResultsMissing:      {Reason: "任务结束但没有可用结果", Action: "请查看详情后再决定是否重试"},
-	CategoryMalformedResponse:   {Reason: "模型服务返回了无法解析的内容", Action: "请查看详情并核对原任务状态后，再决定是否重新生成"},
-	CategoryUnknown:             {Reason: "生成失败", Action: "请查看详情后再决定是否重试"},
 }
 
 func (f Failure) ErrorCode() string {
@@ -145,8 +109,7 @@ func (f Failure) IsModeration() bool {
 }
 
 func (f Failure) BlocksAutomaticRetry() bool {
-	_, preparation := referencePreparationCopies[f.ProviderCode]
-	if f.Uncertain || preparation {
+	if f.Uncertain {
 		return true
 	}
 	switch f.Category {
@@ -157,48 +120,13 @@ func (f Failure) BlocksAutomaticRetry() bool {
 	}
 }
 
-func (f Failure) displayCopy() (string, string) {
-	if strings.TrimSpace(f.Reason) != "" {
-		return strings.TrimSpace(f.Reason), strings.TrimSpace(f.Action)
+// Manual retry is a deliberate new submission; pre-submission reference upload
+// failures never authorize the automatic loop to resend, but allow manual retry.
+func (f Failure) BlocksManualRetry() bool {
+	if !f.Uncertain && f.Category == CategoryReferenceUploadFailed {
+		return false
 	}
-	copyText := categoryCopies[f.Category]
-	if copyText.Reason == "" {
-		copyText = categoryCopies[CategoryUnknown]
-	}
-	return copyText.Reason, copyText.Action
-}
-
-func (f Failure) debugIDLine() string {
-	parts := make([]string, 0, 2)
-	if id := sanitizeDebugID(f.TaskID); id != "" {
-		parts = append(parts, "任务 "+id)
-	}
-	if id := sanitizeDebugID(f.RequestID); id != "" {
-		parts = append(parts, "请求 "+id)
-	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return "排查编号：" + strings.Join(parts, " · ")
-}
-
-func joinSentences(parts ...string) string {
-	out := make([]string, 0, len(parts))
-	for _, part := range parts {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		part = strings.TrimRight(part, "。.;；")
-		out = append(out, part)
-	}
-	if len(out) == 0 {
-		return categoryCopies[CategoryUnknown].Reason + "。" + categoryCopies[CategoryUnknown].Action + "。"
-	}
-	if len(out) == 1 {
-		return out[0]
-	}
-	return strings.Join(out, "。") + "。"
+	return f.BlocksAutomaticRetry()
 }
 
 func (e HTTPError) Error() string {
@@ -214,7 +142,7 @@ func (e PayloadError) Error() string {
 
 func ClassifyHTTP(status int, statusText string, body string) Failure {
 	fields := extractProviderFields(body)
-	if _, persisted := persistedReferencePreparationFailure(firstNonEmpty(fields.Message, body)); persisted {
+	if strings.Contains(firstNonEmpty(fields.Message, body), unsentPreparationMarker) {
 		// Only the typed transport boundary may attest an unsent request. A
 		// provider response cannot grant that proof by echoing our saved copy.
 		return normalizeFailure(Failure{Category: CategorySubmissionUncertain, HTTPStatus: status, ProviderCode: sanitizeProviderCode(fields.Code)})
@@ -255,8 +183,8 @@ func ClassifyHTTP(status int, statusText string, body string) Failure {
 	if status == 524 && (failure.Category == CategoryUnknown || failure.Category == CategoryTimeout || failure.Category == CategoryProviderUnavailable || failure.Category == CategoryMalformedResponse) {
 		failure.Category = CategoryTimeout
 		failure.Uncertain = true
-		failure.Reason = "模型服务响应超时，请求可能仍在服务端执行"
-		failure.Action = "请先查询原任务或到供应商核对状态，不要立即重新提交"
+		failure.Reason = "上游网关响应超时（HTTP 524），请求可能仍在服务端执行"
+		failure.Action = "请先到供应商或中转后台核对状态，不要立即重新提交；若频繁超时，请检查中转网关超时或连接保活（keep-alive）配置，确认未出图后再重新生成"
 	}
 	_ = statusText
 	return normalizeFailure(failure)
@@ -328,6 +256,9 @@ func ClassifyError(err error) Failure {
 	if errors.As(err, &protocolPreparation) {
 		return normalizeFailure(Failure{Category: CategoryModelMissing, Reason: protocolPreparation.Error(), Action: "本次请求尚未提交，请检查所选模型的插件是否已安装、启用并支持该生成类型"})
 	}
+	if errors.Is(err, errUpstreamReadIdle) {
+		return normalizeFailure(Failure{Category: CategoryTimeout, Retryable: true, Reason: "模型流式响应长时间无数据返回，已超时中止"})
+	}
 	if errors.Is(err, context.Canceled) {
 		return normalizeFailure(Failure{Category: CategoryCancelled})
 	}
@@ -349,9 +280,14 @@ func ClassifyError(err error) Failure {
 			}
 			return failure
 		}
-		copy := referencePreparationCopies["reference_preupload_failed"]
-		failure := normalizeFailure(Failure{Category: CategoryProviderUnavailable, ProviderCode: "reference_preupload_failed",
-			Reason: copy.reason, Action: copy.action, HTTPStatus: referenceUpload.HTTPStatus, RequestID: referenceUpload.RequestID})
+		failure := normalizeFailure(Failure{
+			Category:     CategoryReferenceUploadFailed,
+			ProviderCode: "reference_preupload_failed",
+			Reason:       "参考素材上传失败，" + unsentPreparationMarker,
+			Action:       "请检查网络或稍后重试",
+			HTTPStatus:   referenceUpload.HTTPStatus,
+			RequestID:    referenceUpload.RequestID,
+		})
 		failure.Retryable = false
 		return failure
 	}
@@ -363,23 +299,37 @@ func ClassifyError(err error) Failure {
 	if errors.As(err, &preparation) {
 		var storage ReferenceStoragePreparationError
 		if errors.As(preparation.Cause, &storage) {
-			failure := normalizeFailure(Failure{Category: CategoryProviderUnavailable, ProviderCode: "reference_media_upload_failed", Reason: "参考素材上传失败，本次尚未开始生成", Action: "请检查对象存储配置和公开读取权限后重试"})
+			reason := "参考素材上传失败，" + unsentPreparationMarker
+			action := "请检查对象存储配置和公开读取权限后重试"
+			var safeStorage interface{ SafeStorageFailure() (string, string) }
+			if errors.As(storage.Cause, &safeStorage) {
+				if safeReason, safeAction := safeStorage.SafeStorageFailure(); strings.TrimSpace(safeReason) != "" {
+					reason = strings.TrimSpace(safeReason)
+					if strings.TrimSpace(safeAction) != "" {
+						action = strings.TrimSpace(safeAction)
+					}
+				}
+			}
+			failure := normalizeFailure(Failure{Category: CategoryReferenceUploadFailed, ProviderCode: "reference_media_upload_failed", Reason: reason, Action: action})
 			failure.Retryable = false
 			return failure
 		}
 		failure := classifyHTTPErrorCause(preparation.Cause)
 		if failure.ProviderCode == "image_reference_upload_failed" {
-			failure.Category = CategoryProviderUnavailable
+			failure.Category = CategoryReferenceUploadFailed
 			failure.Uncertain = false
-			failure.Reason = "参考图片上传失败，本次尚未开始生成"
+			failure.Reason = "参考图片上传失败，" + unsentPreparationMarker
 			failure.Action = "请稍后重试"
 			failure = normalizeFailure(failure)
 			failure.Retryable = false
 			return failure
 		}
+		if classified, ok := classifyPreparationCause(preparation.Cause); ok {
+			return classified
+		}
 		return normalizeFailure(Failure{Category: CategoryInputInaccessible, Reason: "本次请求在准备时失败，未发送到模型服务", Action: "请检查参考素材和生成参数后重试"})
 	}
-	if _, echoed := persistedReferencePreparationFailure(err.Error()); echoed {
+	if strings.Contains(err.Error(), unsentPreparationMarker) {
 		return normalizeFailure(Failure{Category: CategorySubmissionUncertain})
 	}
 	if errors.Is(err, context.DeadlineExceeded) {
@@ -427,7 +377,7 @@ func ClassifyError(err error) Failure {
 	if errors.As(err, &payload) {
 		raw := firstNonEmpty(payload.raw, payload.message)
 		fields := extractProviderFields(raw)
-		if _, echoed := persistedReferencePreparationFailure(firstNonEmpty(fields.Message, raw)); echoed {
+		if strings.Contains(firstNonEmpty(fields.Message, raw), unsentPreparationMarker) {
 			return normalizeFailure(Failure{Category: CategorySubmissionUncertain})
 		}
 		failure := ClassifyText(raw)
@@ -470,9 +420,6 @@ func managedFailureCategory(managed *beeftv.MediaTaskError) FailureCategory {
 }
 
 func ClassifyText(raw string) Failure {
-	if failure, ok := persistedReferencePreparationFailure(raw); ok {
-		return failure
-	}
 	if copy, ok := persistedTaskConstraintCopy(raw); ok {
 		requestID, taskID := persistedReferenceIDs(raw)
 		return normalizeFailure(Failure{Category: CategoryInvalidParams, Reason: copy.Reason, Action: copy.Action, RequestID: requestID, TaskID: taskID, FromCode: true})
@@ -745,4 +692,62 @@ func normalizeFailure(failure Failure) Failure {
 	failure.Reason = reason
 	failure.Action = action
 	return failure
+}
+
+func classifyPreparationCause(cause error) (Failure, bool) {
+	var userPrep PreparationUserError
+	if errors.As(cause, &userPrep) && strings.TrimSpace(userPrep.Reason) != "" {
+		category := userPrep.Category
+		if category == "" {
+			category = CategoryInputInaccessible
+		}
+		failure := normalizeFailure(Failure{Category: category, Reason: userPrep.Reason, Action: userPrep.Action})
+		failure.Uncertain = false
+		failure.Retryable = false
+		return failure, true
+	}
+	var manifestValidation protocol.ValidationError
+	if errors.As(cause, &manifestValidation) && strings.TrimSpace(manifestValidation.Message) != "" {
+		failure := normalizeFailure(Failure{Category: CategoryInvalidParams, Reason: strings.TrimSpace(manifestValidation.Message)})
+		failure.Uncertain = false
+		failure.Retryable = false
+		return failure, true
+	}
+	var appErr *kernel.AppError
+	if errors.As(cause, &appErr) && strings.TrimSpace(appErr.Message) != "" {
+		var category FailureCategory
+		switch appErr.Status {
+		case http.StatusUnauthorized, http.StatusForbidden:
+			category = CategoryAuth
+		case http.StatusRequestEntityTooLarge:
+			category = CategoryInputTooLarge
+		case http.StatusBadRequest, http.StatusUnprocessableEntity:
+			category = CategoryInvalidParams
+		case http.StatusNotFound:
+			category = CategoryInputInaccessible
+		default:
+			// Do not flatten 5xx internal/config errors into user input_inaccessible.
+			return Failure{}, false
+		}
+		failure := normalizeFailure(Failure{Category: category, Reason: strings.TrimSpace(appErr.Message)})
+		failure.Uncertain = false
+		failure.Retryable = false
+		return failure, true
+	}
+	switch {
+	case errors.Is(cause, mediatools.ErrToolUnavailable):
+		failure := normalizeFailure(Failure{Category: CategoryInputInaccessible, Reason: "视频处理工具不可用", Action: "请重新安装官方安装包后重试"})
+		failure.Uncertain, failure.Retryable = false, false
+		return failure, true
+	case errors.Is(cause, mediatools.ErrInvalidMedia):
+		failure := normalizeFailure(Failure{Category: CategoryInputInaccessible, Reason: "无法检查媒体文件", Action: "请确认素材完整且格式受支持后重试"})
+		failure.Uncertain, failure.Retryable = false, false
+		return failure, true
+	case errors.Is(cause, mediatools.ErrMediaProcessFailed):
+		failure := normalizeFailure(Failure{Category: CategoryInputInaccessible, Reason: "本地媒体处理失败", Action: "请确认素材完整后重试"})
+		failure.Uncertain, failure.Retryable = false, false
+		return failure, true
+	default:
+		return Failure{}, false
+	}
 }

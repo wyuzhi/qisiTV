@@ -102,12 +102,7 @@ func seedanceMaterialLibraryHost(baseURL string) bool {
 	if err != nil {
 		return false
 	}
-	switch strings.ToLower(u.Hostname()) {
-	case "beeftv.app", "www.whatstoken.ai", "whatstoken.ai":
-		return true
-	default:
-		return false
-	}
+	return channelurl.IsBeefTVHost(u.Hostname())
 }
 
 // 输出时长下限官方是 4 秒：2.0 为 4~15，2.5 为 4~30。
@@ -287,9 +282,10 @@ func validateVideoReferenceMedia(profile *VideoCapabilityConfig, input TaskInput
 		return nil
 	}
 	profile = tightenedVideoCapability(input.Config, profile)
-	refs := videoReferencesForOperation(profile, metadataString(input.Metadata, "videoEditOperation"))
+	operation := videoTaskOperation(profile, input)
+	refs := videoReferencesForOperation(profile, operation)
 	applySeedanceDocumentedVideoPixelFloor(input.Config, &refs)
-	if !hasServerVideoCapability(input.Config) && isNativeDreaminaSeedance(input.Config.InterfaceType, input.Config.Model) && isSeedance25Model(input.Config.Model) && metadataString(input.Metadata, "videoEditOperation") == "inpaint" && refs.MinVideoDuration < 4 {
+	if !hasServerVideoCapability(input.Config) && isNativeDreaminaSeedance(input.Config.InterfaceType, input.Config.Model) && isSeedance25Model(input.Config.Model) && operation == "inpaint" && refs.MinVideoDuration < 4 {
 		refs.MinVideoDuration = 4
 	}
 
@@ -445,10 +441,6 @@ func IsSeedance2Family(protocol, modelName string) bool {
 
 func IsSeedance25Model(modelName string) bool {
 	return isSeedance25Model(modelName)
-}
-
-func OverlayOfficialSeedance2References(base VideoReferenceConfig, is25 bool) VideoReferenceConfig {
-	return overlayOfficialSeedance2References(base, is25)
 }
 
 func ApplySeedanceDocumentedVideoPixelFloor(config TaskConfig, refs *VideoReferenceConfig) {

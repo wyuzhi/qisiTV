@@ -3,15 +3,20 @@ import {
     type AgentChatReference,
     type AgentHostStatus,
     type AssistantAttachment,
+    type AssistantContextUsage,
     type AssistantHistory,
+    type AssistantPendingApproval,
     type AssistantPermissionMode,
     type AssistantPlan,
+    type AssistantProductionMandate,
     type AssistantReasoningSegment,
     type AssistantSessionSummary,
     type AssistantSkillSelection,
+    type AssistantThinkingLevel,
     type AssistantTurn,
     type AssistantUndoFailure,
 } from "@/services/api/agent-assistant";
+import { ApiError } from "@/services/api/request";
 import { scopedLocalStorage } from "@/lib/user-scope";
 
 export type PendingAssistantRecovery = {
@@ -35,6 +40,8 @@ export type CanvasRun = {
     sessions: AssistantSessionSummary[];
     turns: AssistantTurn[];
     plan: AssistantPlan | null;
+    activeMandate: AssistantProductionMandate | null;
+    pendingApprovals: AssistantPendingApproval[];
     historyLoaded: boolean;
     historyInFlight: number;
     historyNeedsReload: boolean;
@@ -43,6 +50,10 @@ export type CanvasRun = {
     historyRequest: number;
     pausedTurnReason: string | null;
     pausedStatusKey: string | null;
+    thinkingLevel: AssistantThinkingLevel | null;
+    contextUsage: AssistantContextUsage | null;
+    compacting: boolean;
+    compactNotice: string | null;
     sessionBusy: boolean;
     dispatched: boolean;
     backgroundActive: boolean;
@@ -85,6 +96,7 @@ export function markStoppedBeforeSend(run: CanvasRun, text = ASSISTANT_STOPPED_B
     run.reasoning = [];
     delete run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY];
     run.lifecycleNotice = null;
+    run.pendingApprovals = [];
     run.recovery = null;
     run.error = text;
 }
@@ -95,6 +107,8 @@ export const createCanvasRun = (): CanvasRun => ({
     sessions: [],
     turns: [],
     plan: null,
+    activeMandate: null,
+    pendingApprovals: [],
     historyLoaded: false,
     historyInFlight: 0,
     historyNeedsReload: false,
@@ -103,6 +117,10 @@ export const createCanvasRun = (): CanvasRun => ({
     historyRequest: 0,
     pausedTurnReason: null,
     pausedStatusKey: null,
+    thinkingLevel: null,
+    contextUsage: null,
+    compacting: false,
+    compactNotice: null,
     sessionBusy: false,
     dispatched: false,
     backgroundActive: false,
@@ -140,13 +158,52 @@ export function isAssistantProviderUnreadyReason(reason: string | undefined): bo
     return reason === "model_not_configured" || reason === "model_protocol_unsupported" || reason === "credential_missing";
 }
 
+export function isAssistantTransientReason(reason: string | undefined): boolean {
+    return reason === "host_starting" || reason === "host_busy";
+}
+
+export function resolveAssistantRestartError(error: unknown): AgentHostStatus {
+    const reason = error instanceof ApiError && error.reason
+        ? error.reason
+        : "host_start_failed";
+    return { available: false, reason };
+}
+
+export function resolveAssistantStatusPollError(
+    prev: AgentHostStatus | null,
+    reason: AgentHostStatus["reason"],
+    consecutiveErrors: number,
+): AgentHostStatus {
+    if (!reason && consecutiveErrors < 2) {
+        if (prev === null) {
+            return { available: false, reason: "host_starting" };
+        }
+        if (prev.available || isAssistantTransientReason(prev.reason)) {
+            return prev;
+        }
+    }
+    return { available: false, ...(reason ? { reason } : {}) };
+}
+
 export function shouldAutoLoadHistory(run: CanvasRun, currentStatus: AgentHostStatus | null): boolean {
     if (run.streaming || run.sessionBusy) return false;
-    const hostCanServeHistory = Boolean(currentStatus?.available) || isAssistantProviderUnreadyReason(currentStatus?.reason);
+    // 宿主还在初始状态探查或启动中时暂不抢发 /history 与 /sessions，避免冷启动期产生 503 host_unreachable 噪音。
+    if (currentStatus === null || currentStatus.reason === "host_starting") return false;
+    const hostCanServeHistory = Boolean(currentStatus.available) || isAssistantProviderUnreadyReason(currentStatus.reason) || currentStatus.reason === "host_busy";
     if (!run.historyLoaded) {
         return !run.historyError || hostCanServeHistory;
     }
     return shouldReloadPausedAssistantTurn(run.pausedTurnReason, run.pausedStatusKey, currentStatus);
+}
+
+export function shouldSuppressAssistantHistoryError(status: AgentHostStatus | null, run: CanvasRun): boolean {
+    return (status === null || isAssistantTransientReason(status.reason) || isAssistantProviderUnreadyReason(status.reason))
+        && run.historyHostUnavailable
+        && !run.turns.length
+        && !run.pendingUserText
+        && !run.pendingAttachments.length
+        && !run.streamed
+        && !run.reasoning.length;
 }
 
 export function applyHistoryActiveTurn(run: CanvasRun, history: AssistantHistory, nextSession: string | null) {
@@ -163,6 +220,14 @@ export function applyHistoryActiveTurn(run: CanvasRun, history: AssistantHistory
     run.pendingPermissionMode = assistantPermissionMode(active.permissionMode);
     if (!run.controller && typeof active.streamed === "string") run.streamed = active.streamed;
     if (!run.controller && Array.isArray(active.reasoning)) run.reasoning = active.reasoning;
+    const recoveredApprovals = Array.isArray(history.pendingApprovals) && history.pendingApprovals.length > 0
+        ? history.pendingApprovals
+        : Array.isArray(active.pendingApprovals)
+            ? active.pendingApprovals
+            : [];
+    if (!run.controller || recoveredApprovals.length > 0) {
+        run.pendingApprovals = recoveredApprovals;
+    }
     run.supplements = active.supplementInputs?.length ? active.supplementInputs.map(input => ({ text: input.message, attachments: input.attachments, skills: input.skills, status: "accepted" })) : (active.supplements || []).map(text => ({ text, status: "accepted" }));
     run.recovery = { sessionId: nextSession, turnId: active.turnId, knownTurnIds: history.turns.map(turn => turn.turnId), text: active.userText, selectedNodeIds: active.selectedNodeIds || [] };
     run.requestId = active.requestId ?? null;
@@ -179,6 +244,19 @@ export function clearRunPendingDraft(run: CanvasRun) {
     run.streamed = "";
     run.reasoning = [];
     run.lifecycleNotice = null;
+    run.pendingApprovals = [];
+}
+
+export function upsertPendingApproval(
+    current: AssistantPendingApproval[],
+    incoming: AssistantPendingApproval,
+): AssistantPendingApproval[] {
+    if (!incoming?.proposalId) return current;
+    const idx = current.findIndex((item) => item.proposalId === incoming.proposalId);
+    if (idx < 0) return [...current, incoming];
+    const next = current.slice();
+    next[idx] = { ...next[idx], ...incoming };
+    return next;
 }
 
 export function assistantStatusResumeKey(status: AgentHostStatus | null | undefined): string {

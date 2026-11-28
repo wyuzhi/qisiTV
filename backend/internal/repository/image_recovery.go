@@ -22,6 +22,29 @@ type ImageRecoveryEvidence struct {
 	HasReceipt bool
 }
 
+// EvidenceReadable probes the exact tables, joins, and columns required by
+// ImageRecoveryEvidence. When healthy, activeOnly queries can safely exclude
+// terminal rows in SQL; when unreadable (missing table or column), callers fall
+// back to an active-first fail-closed read.
+func (r *Repository) EvidenceReadable() bool {
+	if r == nil || r.db == nil {
+		return false
+	}
+	// Run the exact route_attempts (including attempt_number ordering) and
+	// api_call_logs JOIN tasks (including api_call_logs.user_id) queries on a
+	// sentinel task ID so probe columns can never drift from ImageRecoveryEvidence.
+	if _, err := r.ImageRecoveryEvidence([]string{"__evidence_health_probe__"}); err != nil {
+		return false
+	}
+	// ImageRecoveryEvidence skips image_submissions when no attempt matches the
+	// sentinel ID, so probe its exact columns directly as well.
+	var submissions []ImageSubmissionEvidence
+	if err := r.db.Model(&model.ImageSubmission{}).Select("attempt_id", "task_id", "user_id", "response_accepted").Limit(1).Find(&submissions).Error; err != nil {
+		return false
+	}
+	return true
+}
+
 // 固定次数批量读取，不为列表中的每个任务逐一查库。
 func (r *Repository) ImageRecoveryEvidence(taskIDs []string) (map[string]ImageRecoveryEvidence, error) {
 	facts := make(map[string]ImageRecoveryEvidence, len(taskIDs))
@@ -72,7 +95,7 @@ func (r *Repository) FailedImagesForRecovery(afterID string, limit int) ([]model
 	var tasks []model.Task
 	// The credential field only broadens the old-conclusion candidate scan.
 	// The service verifies the exact managed identity before any API query.
-	err := r.db.Where("tasks.id > ? AND tasks.type = ? AND tasks.status = ?", afterID, "canvas_image", model.TaskStatusFailed).
+	err := r.db.Where("tasks.id > ? AND tasks.type = ? AND tasks.status = ? AND tasks.stage <> ?", afterID, "canvas_image", model.TaskStatusFailed, model.TaskStageRecoveryStopped).
 		Where("NOT "+upscaleTaskPredicate).
 		Where(`((recovery_outcome IS NULL OR recovery_outcome = '') OR LOWER(TRIM(beef_usage_state)) IN ? OR LOWER(TRIM(beef_billing_state)) IN ? OR (recovery_outcome = 'unrecoverable' AND (input_json LIKE '%"credentialRef"%' OR EXISTS (SELECT 1 FROM route_attempts a WHERE a.task_id = tasks.id AND a.route_run = tasks.route_run AND a.channel_id = 'beeftv') OR EXISTS (SELECT 1 FROM image_submissions s WHERE s.task_id = tasks.id AND s.query_cipher <> '')))) AND (next_poll_at IS NULL OR next_poll_at <= ?)`, model.PendingMediaUsageStates(), model.PendingMediaBillingStates(), time.Now()).
 		Where(`image_job_id <> '' OR stage = 'submission_unknown' OR EXISTS (SELECT 1 FROM api_call_logs l WHERE l.task_id = tasks.id AND l.user_id = tasks.user_id AND l.capability = 'image' AND l.request_kind = 'create' AND l.method = 'POST') OR (SELECT a.dispatch_state FROM route_attempts a WHERE a.task_id = tasks.id AND a.route_run = tasks.route_run ORDER BY a.attempt_number DESC, a.id ASC LIMIT 1) IN ('accepted', 'submission_unknown')`).
@@ -98,7 +121,7 @@ func (r *Repository) FinishFailedImageRecovery(task model.Task, outcome *string,
 	} else if task.BeefBillingState != nil && strings.TrimSpace(*task.BeefBillingState) != "" {
 		updates["beef_reconcile_deadline"] = nil
 	}
-	result := taskLeaseWriter(r.db.Model(&model.Task{}), task.LeaseOwner).
+	result := r.taskLeaseWriter(r.db.Model(&model.Task{}), task.LeaseOwner).
 		Where("id = ? AND user_id = ? AND status = ? AND route_run = ?", task.ID, task.UserID, model.TaskStatusFailed, task.RouteRun).
 		Updates(updates)
 	if result.Error != nil {
@@ -107,6 +130,7 @@ func (r *Repository) FinishFailedImageRecovery(task model.Task, outcome *string,
 	if result.RowsAffected != 1 {
 		return ErrTaskStateConflict
 	}
+	r.notifyTaskChanged(task.ID)
 	return nil
 }
 
@@ -143,12 +167,16 @@ func (r *Repository) UpdateTaskBeefImageSettlement(taskID string, billingState *
 			updates["beef_reconcile_deadline"] = trimmed
 		}
 	}
-	return r.db.Model(&model.Task{}).Where("id = ?", taskID).Updates(updates).Error
+	if err := r.db.Model(&model.Task{}).Where("id = ?", taskID).Updates(updates).Error; err != nil {
+		return err
+	}
+	r.notifyTaskChanged(taskID)
+	return nil
 }
 
 // 仅持有失败任务恢复租约的同键重放可以跳过旧 worker 的 12 次限制。
-func imageSubmissionTaskWriter(tx *gorm.DB, row *model.ImageSubmission, owner string, maxSends int) *gorm.DB {
-	query := taskLeaseWriter(tx.Model(&model.Task{}), owner).Where("id = ? AND user_id = ?", row.TaskID, row.UserID)
+func (r *Repository) imageSubmissionTaskWriter(tx *gorm.DB, row *model.ImageSubmission, owner string, maxSends int) *gorm.DB {
+	query := r.taskLeaseWriter(tx.Model(&model.Task{}), owner).Where("id = ? AND user_id = ?", row.TaskID, row.UserID)
 	if maxSends > 0 {
 		return query.Where("status = ?", model.TaskStatusRunning)
 	}

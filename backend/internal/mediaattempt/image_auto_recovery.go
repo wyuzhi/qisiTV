@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"gorm.io/gorm"
+	"net/http"
 	"qisitv/backend/internal/beeftv"
 	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/kernel"
@@ -12,7 +13,6 @@ import (
 	"qisitv/backend/internal/outbound"
 	"qisitv/backend/internal/repository"
 	localtask "qisitv/backend/internal/task"
-	"net/http"
 	"strings"
 	"time"
 )
@@ -115,7 +115,7 @@ func (s *Service) RecoverFailedImage(ctx context.Context, candidate model.Task) 
 		return err
 	}
 	recheck := s.ManagedImageNeedsRecheck(*task)
-	if task.LeaseOwner != owner || task.Status != model.TaskStatusFailed || (!ImageRecoveryNeedsPolling(*task) && !recheck) {
+	if task.LeaseOwner != owner || task.Status != model.TaskStatusFailed || (!localtask.ManualRecovery(ctx) && task.Stage == model.TaskStageRecoveryStopped) || (!ImageRecoveryNeedsPolling(*task) && !recheck) {
 		return nil
 	}
 	var outcome string

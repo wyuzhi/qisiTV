@@ -16,7 +16,6 @@ security:
   - sessionCookie: []
 tags:
   - name: meta
-  - name: auth
   - name: projects
   - name: canvas
   - name: resources
@@ -79,20 +78,10 @@ paths:
     get:
       tags: [creation-conversations]
       summary: 列出当前工作区未删除的创作对话
-      description: 返回已提交对话文档与墓碑 ID。IndexedDB 不是提交事实。
+      description: 返回已提交对话文档与墓碑 ID。本地 SQLite 是唯一持久化来源。
       responses:
         "200":
           description: 信封 data 为 conversations 与 deletedIds
-  /creation-conversations/import:
-    post:
-      tags: [creation-conversations]
-      summary: 按稳定操作标识导入本地历史对话
-      description: 仅在没有后端记录或墓碑时导入；同一 operationId 与哈希可重放。
-      responses:
-        "200":
-          description: 信封 data 含 imported 与对话记录
-        "409":
-          description: 同一操作标识对应不同内容
   /creation-conversations/{id}:
     get:
       tags: [creation-conversations]
@@ -168,6 +157,14 @@ paths:
       responses:
         "200":
           description: 信封 data.models 为已保存的上游目录项
+  /beeftv/connection/sync:
+    post:
+      tags: [beeftv]
+      summary: 按冷却时间与 ETag 静默检查并同步官方模型目录
+      description: 用于桌面切回前台或恢复联网时的轻量后台核对；未变更或冷却期内直接返回当前连接摘要。
+      responses:
+        "200":
+          description: 信封 data 为最新连接摘要（含 catalogConfigRevision 与 catalogSyncing）
   /beeftv/connection/cancel:
     post:
       tags: [beeftv]
@@ -617,53 +614,6 @@ paths:
             application/yaml:
               schema:
                 type: string
-  /admin/channels/{id}/duplicate:
-    post:
-      tags: [admin]
-      summary: 复制系统渠道
-      parameters:
-        - in: path
-          name: id
-          required: true
-          schema: { type: string }
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-        "401":
-          $ref: "#/components/responses/Error"
-        "403":
-          $ref: "#/components/responses/Error"
-        "404":
-          $ref: "#/components/responses/Error"
-  /auth/session:
-    get:
-      tags: [auth]
-      summary: 当前登录会话
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-        "401":
-          $ref: "#/components/responses/Error"
-  /auth/login:
-    post:
-      tags: [auth]
-      security: []
-      summary: 登录并设置会话 Cookie
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [username, password]
-              properties:
-                username: { type: string }
-                password: { type: string }
-      responses:
-        "200":
-          $ref: "#/components/responses/Envelope"
-        "401":
-          $ref: "#/components/responses/Error"
   /projects:
     get:
       tags: [projects]

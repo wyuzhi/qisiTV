@@ -45,11 +45,10 @@ export type CanvasProjectStageProps = {
     pageUi: ReturnType<typeof createCanvasPageUiStore>;
     workflowsRef: RefObject<CanvasWorkflowsHandle | null>;
     versions: ReturnType<typeof useCanvasVersionHistory>;
-    activeTasks: ReturnType<typeof useCanvasActiveTasks>["tasks"];
+    activeTaskQuery: ReturnType<typeof useCanvasActiveTasks>;
     historyState: ReturnType<typeof useCanvasHistory>["historyState"];
     undoCanvas: () => void;
     redoCanvas: () => void;
-    reloadLatestCanvasProject: () => Promise<void>;
     openVersions: () => void;
     toggleVersions: () => void;
     nodeGraphContext: CanvasNodeGraphContextValue;
@@ -77,11 +76,10 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
         shortcutRequestNonce,
         pageUi,
         versions,
-        activeTasks,
+        activeTaskQuery,
         historyState,
         undoCanvas,
         redoCanvas,
-        reloadLatestCanvasProject,
         openVersions,
         toggleVersions,
         nodeGraphContext,
@@ -246,7 +244,6 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
         handleLodNodePointerDown,
         mediaShareActions,
         openCanvasNodeVersions,
-        openFrameAnalysisOrCreate,
         pasteAtPosition,
         renderCanvasNodeContent,
         retryCanvasNode,
@@ -388,7 +385,7 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                                     onCancelAnnotation={cancelAnnotation}
                                     onConfirmAnnotation={saveAnnotatedImageNode}
                                     maskEditNodeId={maskEditNodeId}
-                                    maskEditConfig={maskEditNode ? { ...effectiveConfig, model: maskEditNode.metadata?.model || effectiveConfig.model, imageModel: maskEditNode.metadata?.model || effectiveConfig.imageModel, size: maskEditNode.metadata?.size || effectiveConfig.size, quality: maskEditNode.metadata?.quality || effectiveConfig.quality, count: String(maskEditNode.metadata?.count || effectiveConfig.count) } : effectiveConfig}
+                                    maskEditConfig={maskEditNode ? { ...effectiveConfig, model: maskEditNode.metadata?.model || effectiveConfig.imageModel || effectiveConfig.model, imageModel: maskEditNode.metadata?.model || effectiveConfig.imageModel, size: maskEditNode.metadata?.size || effectiveConfig.size, quality: maskEditNode.metadata?.quality || effectiveConfig.quality, count: String(maskEditNode.metadata?.count || effectiveConfig.count) } : effectiveConfig}
                                     onCancelMaskEdit={cancelMaskEdit}
                                     onConfirmMaskEdit={maskEditImageNode}
                                     videoCropNodeId={videoCropNodeId}
@@ -399,11 +396,20 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                         </CanvasNodeActionContext.Provider>
                     </InfiniteCanvas>
 
-                    <CanvasActiveTaskPanel tasks={activeTasks} onCancelTask={generation.cancelCanvasTask} topInset={focusMode ? "var(--space-3)" : "var(--canvas-topbar-offset)"} />
+                    <CanvasActiveTaskPanel
+                        tasks={activeTaskQuery.tasks}
+                        refreshFailed={activeTaskQuery.refreshFailed}
+                        refreshing={activeTaskQuery.refreshing}
+                        onRefresh={() => void activeTaskQuery.refetch()}
+                        nodes={nodes}
+                        onLocateNode={(nodeId) => mediaSelection.locateCanvasNode(nodeId, { openPromptPanel: false, openToolbar: false })}
+                        onCancelTask={readOnly ? undefined : generation.cancelCanvasTask}
+                        topInset={focusMode ? "var(--space-3)" : "var(--canvas-topbar-offset)"}
+                    />
 
                     {focusMode ? (
                         <CanvasFocusModeBar
-                            syncStatus={<CanvasSyncStatus projectId={projectId} onLoadLatest={reloadLatestCanvasProject} onOpenVersions={openVersions} />}
+                            syncStatus={<CanvasSyncStatus projectId={projectId} onOpenVersions={openVersions} />}
                             versionsOpen={versions.open}
                             onToggleVersions={toggleVersions}
                             dockRevealed={focusDockRevealed}
@@ -439,7 +445,6 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                             onAddText={() => createNode(CanvasNodeType.Text)}
                             onChooseStyle={() => setStylePickerOpen(true)}
                             onAddScript={() => createNode(CanvasNodeType.Script)}
-                            onAddFrame={openFrameAnalysisOrCreate}
                             onAddFolder={createFolder}
                             onAddDrawing={() => createNode(CanvasNodeType.Drawing)}
                             onAddExtensionNode={(type) => createNode(type)}
@@ -471,6 +476,7 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
             </div>
 
             <CanvasProjectStageOverlays
+                nodeGraphContext={nodeGraphContext}
                 currentProject={currentProject}
                 workspaceMode={workspaceMode}
                 readOnly={readOnly}
@@ -535,9 +541,12 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                 onPackSelectionToFolder={packSelectedIntoFolder}
                 onCopySelection={copySelectedNodes}
                 onDeleteSelection={() => deleteNodes(selectedNodeIds)}
+                onBindStoryboardRows={readOnly ? undefined : generation.updateScriptRows}
                 extractingAudio={segmentRunningMode === "audio"}
+                extractingAudioNode={Boolean(mediaTools.extractingAudioNodeId)}
                 trimmingVideo={inlineTrimRunning}
                 onExtractAudioFromVideo={(node) => void extractAudioFromVideo(node)}
+                onExtractAudioNodeFromVideo={readOnly ? undefined : (node) => void mediaTools.extractPureAudioNodeFromVideo(node)}
             />
         </>
     );

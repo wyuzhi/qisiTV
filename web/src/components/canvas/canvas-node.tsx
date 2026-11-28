@@ -1,22 +1,25 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { AlertCircle, BookOpenCheck, CheckCircle2, ChevronRight, Clapperboard, Copy, Download, FileText, GripVertical, Image as ImageIcon, Lock, Maximize2, Move3d, Music2, Pencil, RefreshCw, ScanSearch, Settings2, Star, Trash2, Video, WandSparkles } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronRight, Clock3, Copy, Download, Lock, Maximize2, RefreshCw, ScanSearch, Star, Trash2, WandSparkles } from "lucide-react";
 
 import { useCanvasNodeActions } from "./canvas-node-action-context";
 import { CanvasHistoryStackBadge } from "./canvas-node-history-stack";
 import { resolveCanvasNodeImageHistory, stepCanvasNodeImageHistory } from "@/lib/canvas/canvas-image-history";
 import { canvasNodeFailureView } from "@/lib/canvas/canvas-node-failure-view";
+import { nodeBadgeFromOutcome, taskStopActionKind, type CanvasNodeStatusBadge } from "@/lib/task-outcome";
 import { useAssetStore } from "@/stores/use-asset-store";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { canvasConnectionTilt } from "@/lib/canvas/canvas-connection-tilt";
 import { usesCanvasCustomNodeContent } from "@/lib/canvas/canvas-node-content-policy";
+import { mediaNodeMinSizeForRatio } from "@/lib/canvas/canvas-node-size";
 import { storyboardMinNodeHeight } from "@/lib/canvas/canvas-storyboard-layout";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
-import { CanvasNodeType, type CanvasNodeData, type CanvasNodeTypeId, type Position } from "@/types/canvas";
+import { CanvasNodeType, type CanvasNodeData, type Position } from "@/types/canvas";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { canNodeAcceptInputConnection, canNodeOutputConnection, getNodeMinSize, shouldKeepAspectRatio } from "@/lib/canvas/node-registry";
 import { CanvasNodeContent } from "./canvas-node-content";
+import { NodeExternalHeader } from "./node-external-header";
 import { CanvasVideoCropEditor, type CanvasVideoCropRect } from "./canvas-video-crop-dialog";
 import { CanvasImageCropEditor, type CanvasImageCropRect } from "./canvas-node-crop-dialog";
 import { CanvasImageAnnotationEditor } from "./canvas-node-annotation-dialog";
@@ -82,7 +85,7 @@ type CanvasNodeProps = {
     maskEditActive?: boolean;
     maskEditConfig?: AiConfig;
     onCancelMaskEdit?: () => void;
-    onConfirmMaskEdit?: (node: CanvasNodeData, payload: CanvasImageMaskEditPayload) => void | Promise<void>;
+    onConfirmMaskEdit?: (node: CanvasNodeData, payload: CanvasImageMaskEditPayload) => void | Promise<unknown>;
     videoCropActive?: boolean;
     onCancelVideoCrop?: () => void;
     onConfirmVideoCrop?: (node: CanvasNodeData, crop: CanvasVideoCropRect, sourceDimensions: { width: number; height: number }) => void | Promise<void>;
@@ -149,9 +152,17 @@ export const CanvasNode = React.memo(function CanvasNode({
 }: CanvasNodeProps) {
     const theme = canvasThemes[useActiveTheme()];
     const [hovered, setHovered] = useState(false);
+    const pointerInsideRef = useRef(false);
+    const deferredHoverObserverRef = useRef<MutationObserver | null>(null);
+    useEffect(() => () => {
+        deferredHoverObserverRef.current?.disconnect();
+        deferredHoverObserverRef.current = null;
+    }, []);
     const [isEditingContent, setIsEditingContent] = useState(false);
     const [isEditingTitle, setIsEditingTitle] = useState(false);
     const [titleDraft, setTitleDraft] = useState(data.title);
+    const imageToolActive = data.type === CanvasNodeType.Image && (imageCropActive || annotationActive || maskEditActive);
+    const canEditTitle = !readOnly && !data.metadata?.locked && !data.metadata?.reusableWorkflow && Boolean(onTitleChange);
     const { download: downloadNode, duplicate: duplicateNode, deleteNode, updateNode, stepImageHistory } = useCanvasNodeActions();
     const hasImageContent = data.type === CanvasNodeType.Image && Boolean(data.metadata?.content);
     const hasVideoContent = data.type === CanvasNodeType.Video && Boolean(data.metadata?.content);
@@ -163,6 +174,18 @@ export const CanvasNode = React.memo(function CanvasNode({
     const resolvedImageHistory = data.type === CanvasNodeType.Image && !isBatchRoot ? resolveCanvasNodeImageHistory(data) : [];
     const hasImageHistory = resolvedImageHistory.length > 1 || (resolvedImageHistory.length === 1 && !hasImageContent && !Boolean(data.metadata?.storageKey));
     const failureView = canvasNodeFailureView(data);
+    const statusBadge = data.type !== CanvasNodeType.Frame && data.metadata?.status !== "success"
+        ? nodeBadgeFromOutcome(failureView.outcome, data.metadata?.status, {
+              stage: data.metadata?.taskStage,
+              resultPending: failureView.canReload,
+          })
+        : null;
+    const taskCancellable = (data.metadata?.status === "loading" || data.metadata?.status === "error") &&
+        taskStopActionKind({
+            outcome: failureView.outcome,
+            status: data.metadata?.taskStatus,
+            stage: data.metadata?.taskStage,
+        }) !== null;
     const showStatusTrack = Boolean(data.metadata?.locked || isBatchRoot || hasImageHistory || (isBatchChild && !readOnly));
     const isActive = isConnectionTarget || isSelected || isFocusRelated;
     const nodeState = isFocusRelated ? "focus" : isConnectionTarget ? "target" : isSelected ? "selected" : isRelated && !isBatchChild ? "related" : "idle";
@@ -200,8 +223,9 @@ export const CanvasNode = React.memo(function CanvasNode({
     }, [isEditingContent]);
 
     useEffect(() => {
-        if (!isEditingTitle) setTitleDraft(data.title);
-    }, [data.title, isEditingTitle]);
+        if (imageToolActive || !canEditTitle) setIsEditingTitle(false);
+        if (!isEditingTitle || imageToolActive || !canEditTitle) setTitleDraft(data.title);
+    }, [canEditTitle, data.title, imageToolActive, isEditingTitle]);
 
     useEffect(() => {
         if (!isEditingContent) return;
@@ -224,7 +248,8 @@ export const CanvasNode = React.memo(function CanvasNode({
 
             const dx = (event.clientX - resizeRef.current.startX) / scale;
             const dy = (event.clientY - resizeRef.current.startY) / scale;
-            const minSize = getNodeMinSize(data.type);
+            const isMediaResize = data.type === CanvasNodeType.Image || data.type === CanvasNodeType.Video;
+            const minSize = isMediaResize ? mediaNodeMinSizeForRatio(resizeRef.current.ratio) : getNodeMinSize(data.type);
             const minWidth = minSize.width;
             // 分镜脚本的高度由表格内容动态撑开，覆盖注册表里的静态下限。
             const minHeight = scriptMinHeight || minSize.height;
@@ -318,7 +343,7 @@ export const CanvasNode = React.memo(function CanvasNode({
             data-result-origin={canvasMediaNodeOrigin(data) || undefined}
             data-task-status={data.metadata?.taskStatus || undefined}
             data-task-id={data.metadata?.taskId || undefined}
-            data-task-cancellable={data.metadata?.status === "loading" && (data.metadata?.taskStatus === "queued" || data.metadata?.taskStatus === "running") ? "true" : "false"}
+            data-task-cancellable={taskCancellable ? "true" : "false"}
             data-task-stage={data.metadata?.taskStage || undefined}
             data-task-progress={typeof data.metadata?.taskProgress === "number" ? String(data.metadata.taskProgress) : undefined}
             data-subtitle-count={data.metadata?.subtitleEntries?.length ? String(data.metadata.subtitleEntries.length) : undefined}
@@ -342,6 +367,7 @@ export const CanvasNode = React.memo(function CanvasNode({
             data-media-operation-error={data.metadata?.mediaOperationError || undefined}
             data-node-hovered={hovered ? "true" : undefined}
             data-node-lod-pinned={lodPinned ? "true" : undefined}
+            data-reduce-media-effects={reduceMediaEffects ? "true" : undefined}
             data-asset-category={data.metadata?.assetCategory || undefined}
             className={`node-element absolute flex select-none flex-col ${dragOffset ? "cursor-grabbing" : data.type === CanvasNodeType.Drawing ? "cursor-pointer" : "cursor-default"} ${isSelected ? "z-[var(--z-node-toolbar)]" : isFocusRelated || isConnectionTarget ? "z-[var(--z-node-active)]" : "z-[var(--z-node)]"}`}
             style={{
@@ -350,23 +376,54 @@ export const CanvasNode = React.memo(function CanvasNode({
                 height: data.height,
                 contain: "layout style",
             }}
-            onMouseEnter={() => {
+            onMouseEnter={(event) => {
+                pointerInsideRef.current = true;
+                const el = event.currentTarget;
+                const interactingHost = el.closest('[data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]');
+                if (interactingHost) {
+                    deferredHoverObserverRef.current?.disconnect();
+                    if (typeof MutationObserver !== "undefined") {
+                        const observer = new MutationObserver(() => {
+                            if (!pointerInsideRef.current || !el.isConnected) {
+                                observer.disconnect();
+                                deferredHoverObserverRef.current = null;
+                                return;
+                            }
+                            if (!el.closest('[data-canvas-viewport-interacting="true"], [data-canvas-node-dragging="true"]')) {
+                                observer.disconnect();
+                                deferredHoverObserverRef.current = null;
+                                setHovered(true);
+                                onHoverStart(data.id);
+                            }
+                        });
+                        observer.observe(interactingHost, {
+                            attributes: true,
+                            attributeFilter: ["data-canvas-viewport-interacting", "data-canvas-node-dragging"],
+                        });
+                        deferredHoverObserverRef.current = observer;
+                    }
+                    return;
+                }
                 setHovered(true);
                 onHoverStart(data.id);
             }}
             onMouseLeave={() => {
+                pointerInsideRef.current = false;
+                deferredHoverObserverRef.current?.disconnect();
+                deferredHoverObserverRef.current = null;
+                if (!hovered) return;
                 setHovered(false);
                 onHoverEnd(data.id);
             }}
             onContextMenu={(event) => onContextMenu(event, data.id)}
         >
-            {!data.metadata?.reusableWorkflow ? <NodeExternalHeader
+            {data.type !== CanvasNodeType.Upscale && !data.metadata?.reusableWorkflow && !imageToolActive ? <NodeExternalHeader
                 node={data}
                 scale={scale}
                 dimensionLabel={null}
                 active={isSelected || isFocusRelated || hovered || Boolean(lodPinned)}
-                editable={!readOnly && !data.metadata?.locked && Boolean(onTitleChange)}
-                editing={isEditingTitle}
+                editable={canEditTitle}
+                editing={isEditingTitle && canEditTitle}
                 draft={titleDraft}
                 theme={theme}
                 onDraftChange={setTitleDraft}
@@ -392,15 +449,24 @@ export const CanvasNode = React.memo(function CanvasNode({
                 } as React.CSSProperties}
                 onMouseDown={(event) => onMouseDown(event, data.id)}
                 onDoubleClick={(event) => {
+                    if (imageToolActive) return;
                     if (isBatchRoot) {
                         event.stopPropagation();
                         onToggleBatch?.(data.id);
                         return;
                     }
-                    if (data.type === CanvasNodeType.Image && (hasImageContent || hasImageHistory)) {
-                        event.stopPropagation();
-                        onViewImage?.(data);
-                        return;
+                    if (data.type === CanvasNodeType.Image) {
+                        if ((event.target as Element).closest("button, a, input, textarea, select, [contenteditable='true']")) return;
+                        if (canEditTitle) {
+                            event.stopPropagation();
+                            setIsEditingTitle(true);
+                            return;
+                        }
+                        if (hasImageContent || hasImageHistory) {
+                            event.stopPropagation();
+                            onViewImage?.(data);
+                            return;
+                        }
                     }
                     if (data.metadata?.directorSceneId) {
                         event.stopPropagation();
@@ -422,7 +488,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                 }}
             >
                 <div
-                    className={`relative flex h-full w-full items-center justify-center rounded-[inherit] ${annotationActive || maskEditActive || (imageCropActive && hasImageContent) || (videoCropActive && hasVideoContent) || isBatchRoot || hasImageHistory || data.type === CanvasNodeType.Script || data.type === CanvasNodeType.BatchTable || data.type === CanvasNodeType.Upscale || isComposerNode ? "overflow-visible" : "overflow-hidden"}`}
+                    className={`relative flex h-full w-full items-center justify-center rounded-[inherit] ${annotationActive || maskEditActive || (imageCropActive && hasImageContent) || (videoCropActive && hasVideoContent) || isBatchRoot || hasImageHistory || data.type === CanvasNodeType.Script || data.type === CanvasNodeType.BatchTable || isComposerNode ? "overflow-visible" : "overflow-hidden"}`}
                     style={
                         {
                             background: hasImageContent || hasVideoContent || hasAudioContent || isDirectorNode ? "transparent" : theme.node.fill,
@@ -435,9 +501,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                     }
                 >
                     {/* 仅在执行中或异常时显示状态；成功来源由内部元数据保留，不占用卡片视觉层。 */}
-                    {data.metadata?.status && data.metadata.status !== "idle" && data.metadata.status !== "success" && data.type !== CanvasNodeType.Frame ? (
-                        <NodeStatusBadge status={data.metadata.status} resultPending={failureView.canReload} />
-                    ) : null}
+                    {statusBadge ? <NodeStatusBadge badge={statusBadge} theme={theme} /> : null}
                     <CanvasNodeContent
                         node={data}
                         theme={theme}
@@ -587,7 +651,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                         <BatchChildActionButton theme={theme} label="下载主图" icon={<Download className="size-3.5" />} onClick={() => downloadNode?.(data)} />
                     </div>
                 ) : null}
-                {!readOnly && !data.metadata?.locked && (isSelected || hovered) ? <>
+                {!readOnly && data.type !== CanvasNodeType.Upscale && !data.metadata?.locked && (isSelected || hovered) ? <>
                     <ResizeHandle corner="top-left" onMouseDown={handleResizeMouseDown} />
                     <ResizeHandle corner="top-right" onMouseDown={handleResizeMouseDown} />
                     <ResizeHandle corner="bottom-left" onMouseDown={handleResizeMouseDown} />
@@ -714,150 +778,44 @@ function ResizeHandle({ corner, onMouseDown }: { corner: ResizeCorner; onMouseDo
     return <div className={`absolute z-[var(--node-z-handle)] size-7 ${positionClass}`} onMouseDown={(event) => onMouseDown(event, corner)} />;
 }
 
-function NodeExternalHeader({ node, scale, dimensionLabel, active, editable, editing, draft, theme, onDragStart, onDraftChange, onEdit, onCommit, onCancel }: {
-    node: CanvasNodeData;
-    scale: number;
-    dimensionLabel: string | null;
-    active: boolean;
-    editable: boolean;
-    editing: boolean;
-    draft: string;
-    theme: CanvasTheme;
-    onDraftChange: (value: string) => void;
-    onDragStart?: (event: React.MouseEvent) => void;
-    onEdit: () => void;
-    onCommit: () => void;
-    onCancel: () => void;
-}) {
-    const titleInputRef = useRef<HTMLInputElement>(null);
-    useEffect(() => {
-        if (!editing) return;
-        const commitOutsideInput = (event: PointerEvent) => {
-            const input = titleInputRef.current;
-            if (!input || !(event.target instanceof Node) || input.contains(event.target)) return;
-            // 画布手势可能阻止鼠标默认失焦，主动触发同一条 onBlur 保存路径。
-            input.blur();
-        };
-        window.addEventListener("pointerdown", commitOutsideInput, true);
-        return () => window.removeEventListener("pointerdown", commitOutsideInput, true);
-    }, [editing]);
-    const inverseScale = 1 / Math.max(scale, 0.05);
-    const isDirectorNode = node.type === CanvasNodeType.Director || Boolean(node.metadata?.directorSceneId);
-    const Icon = isDirectorNode ? Move3d : nodeTypeIcon(node.type);
-
-    return (
-        <div
-            className="canvas-node-external-header absolute bottom-full left-0 z-[var(--node-z-overlay)] flex min-h-6 items-center gap-1"
-            data-canvas-live-scale
-            data-expanded={active || editing ? "true" : undefined}
-            data-editing={editing ? "true" : undefined}
-            style={{
-                "--canvas-node-width": `${node.width}px`,
-                "--canvas-node-header-width": `min(240px, max(112px, calc(var(--canvas-node-width) * var(--canvas-live-scale, ${scale}))))`,
-                borderRadius: "var(--r-sm)",
-                color: active ? theme.node.text : theme.node.label,
-                transform: `scale(var(--canvas-live-inverse-scale, ${inverseScale}))`,
-                transformOrigin: "left bottom",
-            } as React.CSSProperties}
-            onMouseDown={(event) => {
-                // LibTV 的节点标题图标区域同时承担拖拽入口；名称按钮仍保留独立的重命名点击。
-                // 只在非交互子控件上把事件交给画布选择控制器，避免点击标题时误触发移动。
-                if (event.button !== 0) return;
-                if ((event.target as HTMLElement).closest("button, input")) return;
-                onDragStart?.(event);
-            }}
-            onPointerDown={(event) => {
-                if (event.button !== 0) return;
-                if ((event.target as HTMLElement).closest("button, input")) return;
-                event.stopPropagation();
-            }}
-        >
-            <div className="flex min-w-0 flex-1 items-center gap-1">
-                <button
-                    type="button"
-                    // LibTV 标题行只展示节点类型图标；保留无障碍拖动按钮，但不额外绘制抓手，
-                    // 节点主体仍支持拖动，避免标题前出现一组原版没有的竖向点。
-                    className="flex size-0 shrink-0 touch-none items-center justify-center overflow-hidden rounded p-0 opacity-0 cursor-grab active:cursor-grabbing disabled:cursor-not-allowed focus-visible:outline focus-visible:outline-1"
-                    aria-label={node.metadata?.locked ? "节点已锁定" : `拖动节点：${node.title}`}
-                    title={node.metadata?.locked ? "节点已锁定，请先解锁" : "拖动此处移动节点；点击名称可重命名"}
-                    disabled={!onDragStart || Boolean(node.metadata?.locked)}
-                    onPointerDown={(event) => {
-                        if (event.button !== 0) return;
-                        // HTML / SVG 正文在跨源沙箱中；捕获指针，避免经过 iframe 后丢失 move / up。
-                        event.preventDefault();
-                        event.stopPropagation();
-                        event.currentTarget.setPointerCapture(event.pointerId);
-                        onDragStart?.(event);
-                    }}
-                >
-                    {node.metadata?.locked ? <Lock className="size-3" /> : <GripVertical className="size-3" strokeWidth={1.8} />}
-                </button>
-                <Icon className="canvas-node-title-type-icon size-3 shrink-0" strokeWidth={1.8} data-node-header-icon={isDirectorNode ? "director" : undefined} />
-                {editing ? (
-                    <input
-                        ref={titleInputRef}
-                        autoFocus
-                        value={draft}
-                        className="h-6 min-w-20 max-w-[190px] flex-1 truncate rounded bg-transparent px-1.5 text-xs font-medium outline-none"
-                        style={{ background: "transparent", color: theme.node.text }}
-                        onChange={(event) => onDraftChange(event.target.value)}
-                        onFocus={(event) => event.currentTarget.select()}
-                        onBlur={onCommit}
-                        onKeyDown={(event) => {
-                            if (event.key === "Enter") event.currentTarget.blur();
-                            if (event.key === "Escape") onCancel();
-                        }}
-                        aria-label="节点名称"
-                    />
-                ) : editable ? (
-                    <button type="button" className="group flex min-w-0 flex-1 items-center gap-1 rounded px-0.5 text-left text-xs font-medium outline-none transition-opacity hover:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1" style={{ opacity: active ? 1 : 0.78, outlineColor: theme.node.muted }} onClick={onEdit} title={node.title} aria-label={`编辑节点名称：${node.title}`}>
-                        <span className="canvas-node-title-text min-w-0 truncate">{node.title}</span>
-                        <Pencil className="canvas-node-title-edit-icon size-2.5 shrink-0 opacity-55 transition-opacity group-hover:opacity-100" />
-                    </button>
-                ) : (
-                    <span className="canvas-node-title-text min-w-0 flex-1 truncate text-xs font-medium" title={node.title} style={{ opacity: active ? 1 : 0.78 }}>{node.title}</span>
-                )}
-            </div>
-            {dimensionLabel ? <span className="ml-auto shrink-0 whitespace-nowrap text-[var(--fs-micro)] font-medium leading-none tabular-nums" style={{ color: theme.node.muted }}>{dimensionLabel}</span> : null}
-        </div>
-    );
-}
-
-function nodeTypeIcon(type: CanvasNodeTypeId) {
-    if (type === CanvasNodeType.Image) return ImageIcon;
-    if (type === CanvasNodeType.Video) return Video;
-    if (type === CanvasNodeType.Audio) return Music2;
-    if (type === CanvasNodeType.Drawing) return Pencil;
-    if (type === CanvasNodeType.Script) return Clapperboard;
-    if (type === CanvasNodeType.Config) return Settings2;
-    if (type === CanvasNodeType.Skill) return BookOpenCheck;
-    return FileText;
-}
-
-// 节点状态徽章（对应 #97 决策2：左上角状态指示，loading/success/error）
-function NodeStatusBadge({ status, resultPending }: { status: "loading" | "success" | "error"; resultPending?: boolean }) {
-    if (status === "loading") return null;
-    if (status === "error") {
+// 节点状态徽章（对应 #97 决策2 & #297：统一从 TaskOutcome 派生，待取回/取回中用中性徽章）
+function NodeStatusBadge({ badge, theme }: { badge: CanvasNodeStatusBadge; theme: CanvasTheme }) {
+    if (badge.tone === "neutral") {
         return (
             <div
+                data-node-status-badge="neutral"
+                className="pointer-events-none absolute left-2 top-2 z-20 flex items-center gap-1 rounded-full border px-2 py-0.5 backdrop-blur-sm"
+                style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}
+                aria-label={badge.ariaLabel}
+            >
+                <Clock3 className="size-3" strokeWidth={2} />
+                <span className="text-[var(--fs-micro)] font-medium leading-none">{badge.label}</span>
+            </div>
+        );
+    }
+    if (badge.tone === "error") {
+        return (
+            <div
+                data-node-status-badge="error"
                 className="pointer-events-none absolute left-2 top-2 z-20 flex items-center gap-1 rounded-full px-2 py-0.5 backdrop-blur-sm"
                 style={{ background: "color-mix(in oklch, var(--status-error) 20%, transparent)", color: "var(--status-error)" }}
-                aria-label={resultPending ? "结果待放入画布" : "生成失败"}
+                aria-label={badge.ariaLabel}
             >
                 <AlertCircle className="size-3" strokeWidth={2} />
-                <span className="text-[var(--fs-micro)] font-medium leading-none">{resultPending ? "待放入画布" : "失败"}</span>
+                <span className="text-[var(--fs-micro)] font-medium leading-none">{badge.label}</span>
             </div>
         );
     }
     // success：短暂闪现后淡出（由 CSS animation 控制，2s 后消失）
     return (
         <div
+            data-node-status-badge="success"
             className="pointer-events-none absolute left-2 top-2 z-20 flex items-center gap-1 rounded-full px-2 py-0.5 backdrop-blur-sm"
             style={{ background: "color-mix(in oklch, var(--status-success) 20%, transparent)", color: "var(--status-success)", animation: "canvas-status-success-fade 2s ease-out forwards" }}
-            aria-label="生成完成"
+            aria-label={badge.ariaLabel}
         >
             <CheckCircle2 className="size-3" strokeWidth={2} />
-            <span className="text-[var(--fs-micro)] font-medium leading-none">完成</span>
+            <span className="text-[var(--fs-micro)] font-medium leading-none">{badge.label}</span>
         </div>
     );
 }

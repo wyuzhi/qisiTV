@@ -382,14 +382,14 @@ export function browserLikeAITasks() {
 
 async function downloadBrowserLikeAIResult(result: BackendGenerationResult, scope: string, taskId: string, providerId: string, apiKey: string, signal?: AbortSignal, baseUrl = OFFICIAL_LIKEAI_BASE_URL, assertOwner = () => {}): Promise<BackendGenerationResult> {
     const next = structuredClone(result);
-    const save = async (item: { dataUrl: string; url?: string; storageKey?: string; bytes?: number; mimeType?: string }, kind: "image" | "video" | "audio", index: number) => {
+    const save = async (item: { dataUrl?: string; url?: string; storageKey?: string; bytes?: number; mimeType?: string }, kind: "image" | "video" | "audio", index: number) => {
         const storageKey = browserTaskMediaKey(kind, scope, taskId, index);
         const imageStore = kind === "image" ? await import("@/services/image-storage") : null;
         const mediaStore = kind !== "image" ? await import("@/services/file-storage") : null;
         assertOwner();
         let blob = imageStore ? await imageStore.getImageBlob(storageKey) : await mediaStore!.getMediaBlob(storageKey);
         if (!blob) {
-            const downloaded = await fetchBrowserLikeAIArtifact({ url: item.url || item.dataUrl, providerId, kind, index, apiKey, signal, baseUrl });
+            const downloaded = await fetchBrowserLikeAIArtifact({ url: item.url || item.dataUrl || "", providerId, kind, index, apiKey, signal, baseUrl });
             await withGenerationArtifactCommitLock(scope, async () => {
                 assertOwner();
                 if (imageStore) await imageStore.setImageBlob(storageKey, downloaded);

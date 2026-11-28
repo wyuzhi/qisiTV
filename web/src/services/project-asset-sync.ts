@@ -1,3 +1,4 @@
+import { lookupWorkspaceAssetsByIds } from "@/services/api/workspace-assets";
 import { assetResourceId, canvasNodeResourceId, canvasNodeToAsset, declaredCanvasNodeAssetCategory, findCanvasNodeAsset, type CanvasAssetSource } from "@/lib/canvas/canvas-node-asset";
 import { canvasVideoAssetPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { readImageMeta } from "@/lib/image-utils";
@@ -5,13 +6,13 @@ import { parseAssetRecord } from "@/lib/asset-record";
 import { parseBackendGenerationResult, type BackendGenerationResult } from "@/services/api/generation-task";
 import { ApiError, http } from "@/services/api/request";
 import { resourceIdFromStorageKey, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
+import { parseWorkspaceAssetPayloads } from "@/lib/workspace-asset-normalize";
 import { getWorkspaceAsset } from "@/services/api/workspace-data";
 import { isLocalWorkspaceMode } from "@/services/workspace-mode";
-import type { GenerationTask, GenerationTaskOutput } from "@/services/api/task-center";
+import { queryGenerationTask, type GenerationTask, type GenerationTaskOutput } from "@/services/api/task-center";
 import { getMediaBlob, resolveMediaUrl, setMediaBlob } from "@/services/file-storage";
 import { createGenerationTaskMaterializer, createIdempotentMaterializeOutput, materializeEffectKey, type MaterializeGenerationTaskOutput } from "@/services/generation-task-materializer";
 import { withGenerationArtifactCommitLock } from "@/services/generation-asset-repository";
-import { uploadGeneratedAssetToConfiguredSources } from "@/services/external-asset-sources";
 import { getImageBlob, resolveImageUrl, setImageBlob } from "@/services/image-storage";
 import { generationArtifactStorageKey, loadOrStoreGenerationArtifact } from "@/services/generation-artifact-sink";
 import { createProviderNeutralGenerationTaskEffectStore } from "@/services/provider-neutral-generation-effects";
@@ -19,9 +20,21 @@ import { getActiveUserScope } from "@/lib/user-scope";
 import { isBrowserWorkspace, isEngineWebsite } from "@/services/browser-workspace";
 import { captureEngineSessionGuard } from "@/services/engine-session";
 import { runGenerationConsumer } from "@/services/generation-consumer-lifecycle";
-import { flushAssetStorePersistence, restoreBrowserTaskAsset, useAssetStore, type Asset, type AssetCategory, type NewAsset } from "@/stores/use-asset-store";
+import { recordDeletedGenerationAssetIds } from "@/stores/asset-store-drafts";
+import {
+    flushAssetStorePersistence, restoreBrowserTaskAsset,
+    generationAssetId,
+    hydrateAssetStoreDrafts,
+    isDeletedGenerationAsset,
+    runAssetStoreProjection,
+    useAssetStore,
+    type Asset,
+    type AssetCategory,
+    type NewAsset,
+} from "@/stores/use-asset-store";
 import type { CanvasNodeData } from "@/types/canvas";
 import { persistWorkspaceAssetLink } from "@/services/workspace-asset-repository";
+import { usesWorkspaceAssetLibraryApi } from "@/services/workspace-asset-read";
 import { usesBrowserLocalResourceStore, workspaceAssetHasCanonicalMediaPersist } from "@/services/workspace-resource-storage";
 import { bindBackendConversationMessageResult, type BindBackendConversationMessageRuntime } from "@/services/conversation-generation-consumer";
 import type { StoredCreationConversation } from "@/services/creation-conversation-store";
@@ -137,10 +150,130 @@ export function ensureCanvasNodeAsset(options: EnsureCanvasNodeAssetOptions) {
     return request;
 }
 
+type CanonicalGenerationIdentity = {
+    generationTaskId?: string;
+    outputIndex: number;
+    canonicalId?: string;
+};
+
+async function resolveCanonicalGenerationIdentity(options: EnsureCanvasNodeAssetOptions): Promise<CanonicalGenerationIdentity> {
+    const generationTaskId = (options.taskId || options.node.metadata?.taskId)?.trim() || undefined;
+    const outputIndex = Math.max(0, Math.trunc(options.node.metadata?.taskOutputIndex ?? 0));
+    const canonicalId =
+        generationTaskId && typeof crypto !== "undefined" && crypto.subtle
+            ? await generationAssetId(materializeEffectKey(generationTaskId, outputIndex))
+            : undefined;
+    return { generationTaskId, outputIndex, canonicalId };
+}
+
+async function lookupBackendCanvasAssetsByIds(
+    ids: string[],
+    options: EnsureCanvasNodeAssetOptions,
+): Promise<Asset | undefined> {
+    if (!ids.length) return undefined;
+    try {
+        const result = await lookupWorkspaceAssetsByIds(ids, { signal: options.signal });
+        throwIfAborted(options.signal);
+        const remoteAssets = parseWorkspaceAssetPayloads(result.assets);
+        if (!remoteAssets.length) return undefined;
+        const matched = findCanvasNodeAsset(remoteAssets, options.node, options.canvasId, options.taskId);
+        if (!matched) return undefined;
+        runAssetStoreProjection(() => {
+            useAssetStore.setState((state) => {
+                if (state.assets.some((item) => item.id === matched.id)) return state;
+                return { assets: [matched, ...state.assets] };
+            });
+        });
+        return matched;
+    } catch (error) {
+        if (error instanceof ApiError && (error.status === 404 || error.code === 404)) return undefined;
+        throw error;
+    }
+}
+
+async function lookupExistingBackendCanvasAsset(
+    options: EnsureCanvasNodeAssetOptions,
+    identity: CanonicalGenerationIdentity,
+): Promise<Asset | undefined> {
+    if (!usesWorkspaceAssetLibraryApi()) return undefined;
+    const candidateIds: string[] = [];
+    const explicitId = options.node.metadata?.assetId?.trim();
+    if (explicitId) candidateIds.push(explicitId);
+    if (identity.canonicalId && !candidateIds.includes(identity.canonicalId)) {
+        candidateIds.push(identity.canonicalId);
+    }
+    return lookupBackendCanvasAssetsByIds(candidateIds, options);
+}
+
+type BackendGenerationAssetAvailability =
+    | { state: "found"; asset: Asset }
+    | { state: "deleted" | "delivering" | "missing_task" };
+
+async function checkBackendGenerationAssetAvailability(
+    options: EnsureCanvasNodeAssetOptions,
+    identity: CanonicalGenerationIdentity,
+    scope: string,
+): Promise<BackendGenerationAssetAvailability> {
+    if (!identity.generationTaskId) return { state: "missing_task" };
+    let task: GenerationTask;
+    try {
+        task = await queryGenerationTask(identity.generationTaskId, { signal: options.signal });
+        throwIfAborted(options.signal);
+    } catch (error) {
+        if (error instanceof ApiError && (error.status === 404 || error.code === 404)) {
+            return { state: "missing_task" };
+        }
+        throw error;
+    }
+    if (!task || !task.id) return { state: "missing_task" };
+    const output = task.outputs?.find((item) => item.outputIndex === identity.outputIndex);
+    const materializedId = output?.materializedAssetId?.trim();
+    if (materializedId) {
+        const matched = await lookupBackendCanvasAssetsByIds([materializedId], options);
+        return matched ? { state: "found", asset: matched } : { state: "deleted" };
+    }
+    if (output?.materializationErrorCode === "asset_deleted" || task.resultState === "FAILED_PERMANENT") {
+        if (identity.canonicalId) recordDeletedGenerationAssetIds(scope, [identity.canonicalId]);
+        return { state: "deleted" };
+    }
+    if (
+        task.status === "queued" ||
+        task.status === "running" ||
+        (task.status === "succeeded" && (task.resultState !== "READY" || Boolean(task.outputs?.length)))
+    ) {
+        return { state: "delivering" };
+    }
+    return { state: "missing_task" };
+}
+
 async function persistCanvasNodeAsset(options: EnsureCanvasNodeAssetOptions): Promise<CanvasNodeAssetResult> {
     throwIfAborted(options.signal);
+    const scope = getActiveUserScope();
+    const explicitId = options.node.metadata?.assetId?.trim();
+    const identity = await resolveCanonicalGenerationIdentity(options);
+    if (options.source !== "canvas-manual" && (identity.canonicalId || explicitId)) {
+        await hydrateAssetStoreDrafts(scope);
+        throwIfAborted(options.signal);
+        if (
+            (identity.canonicalId && isDeletedGenerationAsset(scope, identity.canonicalId)) ||
+            (explicitId && isDeletedGenerationAsset(scope, explicitId))
+        ) {
+            return { assetId: "", created: false, linkedToProject: false, confirmed: false };
+        }
+    }
     const store = useAssetStore.getState();
     let asset = findCanvasNodeAsset(store.assets, options.node, options.canvasId, options.taskId);
+    if (!asset) {
+        asset = await lookupExistingBackendCanvasAsset(options, identity);
+    }
+    if (!asset && options.source !== "canvas-manual" && usesWorkspaceAssetLibraryApi() && identity.generationTaskId) {
+        const availability = await checkBackendGenerationAssetAvailability(options, identity, scope);
+        if (availability.state === "found") {
+            asset = availability.asset;
+        } else if (availability.state === "deleted" || availability.state === "delivering") {
+            return { assetId: "", created: false, linkedToProject: false, confirmed: false };
+        }
+    }
     const declaredCategory = options.category || declaredCanvasNodeAssetCategory(options.node);
     let created = false;
     if (!asset) {
@@ -442,9 +575,11 @@ async function generationOutputAsset(input: Parameters<MaterializeGenerationTask
     if (input.output.mediaType === "video") {
         const video = result.video;
         if (!video) throw new Error("生成任务缺少视频输出");
+        const videoSource = video.dataUrl || video.url || "";
+        if (!video.storageKey && !videoSource) throw new Error("生成任务缺少视频输出");
         const stored = video.storageKey
             ? {
-                  url: await resolveMediaUrl(video.storageKey, video.dataUrl),
+                  url: await resolveMediaUrl(video.storageKey, videoSource),
                   storageKey: video.storageKey,
                   width: video.width || 0,
                   height: video.height || 0,
@@ -453,7 +588,7 @@ async function generationOutputAsset(input: Parameters<MaterializeGenerationTask
                   mimeType: video.mimeType || "video/mp4",
               }
             : await storedGenerationMedia(
-                  video.dataUrl,
+                  videoSource,
                   input.effectKey,
                   "video",
                   {
@@ -543,32 +678,14 @@ const materializeGenerationOutput: MaterializeGenerationTaskOutput = createIdemp
             },
             { requireCrossRealmLock: true },
         );
-        const storedAsset = useAssetStore.getState().assets.find((candidate) => candidate.id === assetId);
-        if (storedAsset) {
-            const syncResult = await uploadGeneratedAssetToConfiguredSources(storedAsset, input.signal);
-            throwIfAborted(input.signal);
-            if (syncResult.records.length) {
-                const currentAsset = useAssetStore.getState().assets.find((candidate) => candidate.id === assetId) || storedAsset;
-                useAssetStore.getState().updateAsset(assetId, {
-                    metadata: { ...currentAsset.metadata, externalSync: syncResult.records },
-                });
-            }
-        }
         return assetId;
     },
 });
 
-function remoteGenerationTaskMaterializer() {
-    return createGenerationTaskMaterializer({
-        // 每个页面实例持有自己的租约；共享浏览器 storage + Web Lock 提供跨标签原子权威。
-        effects: createProviderNeutralGenerationTaskEffectStore(),
-        materializeOutput: materializeGenerationOutput,
-    });
-}
-
-function generationTaskMaterializer(task: GenerationTask) {
-    return remoteGenerationTaskMaterializer();
-}
+const defaultGenerationTaskMaterializer = createGenerationTaskMaterializer({
+    effects: createProviderNeutralGenerationTaskEffectStore(),
+    materializeOutput: materializeGenerationOutput,
+});
 
 export async function materializeGenerationTaskAssets(task: GenerationTask, signal?: AbortSignal): Promise<GenerationTask> {
     const browserReceipt = isBrowserWorkspace() && task.id.startsWith("browser-");
@@ -577,7 +694,7 @@ export async function materializeGenerationTaskAssets(task: GenerationTask, sign
         throwIfAborted(signal);
         return task;
     }
-    const materialized = await generationTaskMaterializer(task).materialize(projectGenerationTaskResult(task), signal);
+    const materialized = await defaultGenerationTaskMaterializer.materialize(projectGenerationTaskResult(task), signal);
     if (browserReceipt) {
         // Another tab may have committed the asset without publishing it into this tab's memory.
         for (const output of materialized.outputs || []) {
@@ -591,46 +708,12 @@ export async function materializeGenerationTaskAssets(task: GenerationTask, sign
     return materialized;
 }
 
-export function attachGenerationTaskNode(task: GenerationTask, nodeId: string, outputIndex: number, consumer: Parameters<ReturnType<typeof generationTaskMaterializer>["attachNode"]>[3], signal?: AbortSignal) {
-    return generationTaskMaterializer(task).attachNode(task, nodeId, outputIndex, consumer, signal);
+export function attachGenerationTaskMessage(task: GenerationTask, messageId: string, outputIndex: number, consumer: Parameters<typeof defaultGenerationTaskMaterializer.attachMessage>[3], signal?: AbortSignal) {
+    return defaultGenerationTaskMaterializer.attachMessage(task, messageId, outputIndex, consumer, signal);
 }
 
-export function attachGenerationTaskMessage(task: GenerationTask, messageId: string, outputIndex: number, consumer: Parameters<ReturnType<typeof generationTaskMaterializer>["attachMessage"]>[3], signal?: AbortSignal) {
-    return generationTaskMaterializer(task).attachMessage(task, messageId, outputIndex, consumer, signal);
-}
-
-export function resumeGenerationTaskAgent(task: GenerationTask, continuationId: string, consumer: Parameters<ReturnType<typeof generationTaskMaterializer>["resumeAgent"]>[2], signal?: AbortSignal) {
-    return generationTaskMaterializer(task).resumeAgent(task, continuationId, consumer, signal);
-}
-
-export async function consumeGenerationTaskNode(
-    task: GenerationTask,
-    nodeId: string,
-    outputIndex: number,
-    consumer: (input: { task: GenerationTask; output: GenerationTaskOutput; effectKey: string; signal?: AbortSignal }) => Promise<void> | void,
-    dependencies: {
-        signal?: AbortSignal;
-        managed?: true;
-        materialize?: typeof materializeGenerationTaskAssets;
-        attachNode?: typeof attachGenerationTaskNode;
-    } = {},
-): Promise<GenerationTask> {
-    if (!dependencies.managed) {
-        return runGenerationConsumer(dependencies.signal, (signal) => consumeGenerationTaskNode(task, nodeId, outputIndex, consumer, { ...dependencies, signal, managed: true }));
-    }
-    const materialized = await (dependencies.materialize ?? materializeGenerationTaskAssets)(task, dependencies.signal);
-    const output = materialized.outputs?.find((candidate) => candidate.outputIndex === outputIndex);
-    if (!output?.materializedAssetId) throw new Error("生成任务输出尚未物化");
-    await (dependencies.attachNode ?? attachGenerationTaskNode)(
-        materialized,
-        nodeId,
-        outputIndex,
-        async ({ effectKey, signal }) => {
-            await consumer({ task: materialized, output, effectKey, signal });
-        },
-        dependencies.signal,
-    );
-    return materialized;
+export function resumeGenerationTaskAgent(task: GenerationTask, continuationId: string, consumer: Parameters<typeof defaultGenerationTaskMaterializer.resumeAgent>[2], signal?: AbortSignal) {
+    return defaultGenerationTaskMaterializer.resumeAgent(task, continuationId, consumer, signal);
 }
 
 export async function consumeGenerationTaskAgent(

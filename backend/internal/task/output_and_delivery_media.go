@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"qisitv/backend/internal/assets"
+	"qisitv/backend/internal/channelurl"
 	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/kernel"
 	"qisitv/backend/internal/model"
@@ -28,6 +29,7 @@ func SummariesForOutput(tasks []model.Task) []Summary {
 
 func SummaryForOutput(task model.Task) Summary {
 	task = CorrectPersistedVODParameterFailure(task)
+	task = CorrectPersistedGatewayTimeoutFailure(task)
 	errorText, errorCode := PersistedFailureView(task.Error, task.Stage, task.ErrorCode)
 	previewURL, previewKind, previewPosterURL := MediaPreviewWithPoster(task.ResultJSON, task.Type)
 	return Summary{
@@ -217,6 +219,7 @@ func findTaskMediaPreview(value any, hint string) (string, string) {
 
 func TaskForOutput(task model.Task) *model.Task {
 	task = CorrectPersistedVODParameterFailure(task)
+	task = CorrectPersistedGatewayTimeoutFailure(task)
 	task.FailureDiagnostics = generation.SanitizeTaskDiagnostics(task.FailureDiagnostics)
 	task.InputJSON = PublicTaskInputJSON(task.InputJSON)
 	task.LogicalModelRevisionID = ""
@@ -226,10 +229,16 @@ func TaskForOutput(task model.Task) *model.Task {
 	return &task
 }
 
+func isUnconfirmedSubmissionStage(stage string) bool {
+	return stage == "submission_unknown" || stage == model.TaskStageRecoveryStopped
+}
+
 // PersistedFailureView 是任务失败对外的文案与类目：优先使用失败当时保存的类目与脱敏文案。
 // 旧任务没有该类目时才按文案重新归类；未确认/未发出两个阶段保持按阶段给出的固定文案。
 func PersistedFailureView(message, stage, errorCode string) (string, string) {
-	if strings.TrimSpace(errorCode) != "" && strings.TrimSpace(message) != "" && stage != "submission_unknown" && stage != taskruntime.StageRequestNotSent {
+	unconfirmed := isUnconfirmedSubmissionStage(stage)
+	preserveTimeout := unconfirmed && strings.TrimSpace(errorCode) == string(generation.CategoryTimeout)
+	if strings.TrimSpace(errorCode) != "" && strings.TrimSpace(message) != "" && ((!unconfirmed && stage != taskruntime.StageRequestNotSent) || preserveTimeout) {
 		// A saved unknown is a conclusion too; the API keeps reporting it as no category.
 		if category := generation.PersistedFailure(message, errorCode).Category; category != generation.CategoryUnknown {
 			return message, string(category)
@@ -250,7 +259,7 @@ func SafePersistedFailureMessage(message, stage string) string {
 	if strings.TrimSpace(message) == "" {
 		return ""
 	}
-	if stage == "submission_unknown" {
+	if isUnconfirmedSubmissionStage(stage) {
 		return (generation.Failure{Category: generation.CategorySubmissionUncertain}).UserMessage()
 	}
 	return generation.ClassifyText(message).UserMessage()
@@ -280,7 +289,7 @@ func PublicTaskInputJSON(raw string) string {
 		if u != nil {
 			host = strings.ToLower(u.Hostname())
 		}
-		parameters["affectedChannel"] = config["credentialRef"] == "beeftv" || host == "beeftv.app" || host == "whatstoken.ai" || host == "www.whatstoken.ai"
+		parameters["affectedChannel"] = config["credentialRef"] == "beeftv" || channelurl.IsBeefTVHost(host)
 		public["videoParameters"] = parameters
 	}
 	for _, key := range []string{"mode", "metadata", "workflowStepId", "domainProjectId", "assetVersionId", "resourceId", "mediaType", "role"} {
@@ -312,6 +321,22 @@ func CorrectPersistedVODParameterFailure(task model.Task) model.Task {
 	task.FailureDiagnostics = generation.SanitizeTaskDiagnostics(d)
 	task.FailureDiagnostics.Summary = failure.UserMessage()
 	task.FailureDiagnostics.Stage = task.Stage
+	return task
+}
+
+func CorrectPersistedGatewayTimeoutFailure(task model.Task) model.Task {
+	d := task.FailureDiagnostics
+	if task.Status != model.TaskStatusFailed || task.Stage != "submission_unknown" || d == nil || d.HTTPStatus != 524 {
+		return task
+	}
+	if strings.TrimSpace(task.ErrorCode) == string(generation.CategoryTimeout) && strings.Contains(task.Error, "524") {
+		return task
+	}
+	failure := generation.ClassifyHTTP(524, "", "")
+	task.Error = failure.UserMessage()
+	task.ErrorCode = failure.ErrorCode()
+	task.FailureDiagnostics = generation.SanitizeTaskDiagnostics(d)
+	task.FailureDiagnostics.Summary = failure.UserMessage()
 	return task
 }
 

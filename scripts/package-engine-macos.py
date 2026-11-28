@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PI_VERSION = "1.5.0"
+PI_VERSION = json.loads((ROOT / "agent-host/package.json").read_text())["dependencies"]["@earendil-works/pi-coding-agent"]
 PI_LICENSE_SHA256 = "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48"
 MINIMUM_MACOS = "13.5"
 

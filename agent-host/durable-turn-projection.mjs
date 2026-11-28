@@ -1,6 +1,11 @@
 // 这一回合唯一的展示投影：可见正文与可读思考都从同一份官方事件里出。
 // 实时、终态与重开历史共用这里的形状，界面不另建只会拼字符串的 reasoning reducer。
 import { businessLifecycle } from './business-progress.mjs';
+import {
+  PARTIAL_OUTPUT_STREAM_INTERRUPTED,
+  classifyModelFailureReason,
+  sanitizeRawStopReason,
+} from './model-transport-error.mjs';
 
 const COMPACTION_ENTRY_KIND = 'pi.compaction';
 const isUserInputEntry = (entry) => Boolean(
@@ -8,7 +13,12 @@ const isUserInputEntry = (entry) => Boolean(
   && (entry.role === 'user' || (entry.model || []).some((message) => message?.role === 'user')),
 );
 
-const visibleTextOf = (message) => message?.role === 'assistant' && message.stopReason !== 'error'
+const isPreservedPartialError = (message) =>
+  message?.role === 'assistant'
+  && message.stopReason === 'error'
+  && message.errorMessage === PARTIAL_OUTPUT_STREAM_INTERRUPTED;
+
+const visibleTextOf = (message) => message?.role === 'assistant' && (message.stopReason !== 'error' || isPreservedPartialError(message))
   ? (message.content || []).filter((block) => block?.type === 'text').map((block) => block.text || '').join('') : '';
 
 // 只留展示需要的字段：签名、redacted 载荷、工具参数与上游错误都不进投影。
@@ -20,7 +30,12 @@ function projectBlock(block) {
 
 function projectMessage(message) {
   return message?.role === 'assistant'
-    ? { role: 'assistant', ...(message.stopReason !== undefined ? { stopReason: message.stopReason } : {}), content: (message.content || []).map(projectBlock) }
+    ? {
+      role: 'assistant',
+      ...(message.stopReason !== undefined ? { stopReason: message.stopReason } : {}),
+      ...(message.errorMessage === PARTIAL_OUTPUT_STREAM_INTERRUPTED ? { errorMessage: PARTIAL_OUTPUT_STREAM_INTERRUPTED } : {}),
+      content: (message.content || []).map(projectBlock),
+    }
     : null;
 }
 
@@ -178,6 +193,22 @@ export function createDurableTurnProjection() {
   };
 }
 
+const PUBLIC_TURN_ERROR_TEXT = {
+  model_error: '模型没有完成回复。已经完成的操作会保留，请检查结果后再继续。',
+  provider_error: '模型没有完成回复。已经完成的操作会保留，请检查结果后再继续。',
+  model_network_error: '无法连接模型服务。若开启了系统代理，可在「通用设置 → 网络代理」切为不使用代理后重试；已完成的改动会保留。',
+  turn_interrupted: '上一轮执行中断，请核对已落地的改动。',
+  partial_output_stream_interrupted: '模型输出中途中断，已保留已生成内容，可点击继续处理。',
+  model_output_truncated: '回复达到长度上限被截断，已保留现有内容，可点击继续处理。',
+  model_content_filtered: '上游模型触发了安全审核拦截，请调整措辞后重试。',
+  stream_ended_without_finish_reason: '模型回复中途异常结束，未返回完成标记。已完成的改动会保留，可点击继续处理。',
+  upstream_eof_before_first_byte: '模型服务连接在返回首字节前中断。已完成的改动会保留，可点击继续处理。',
+  stream_idle_timeout: '模型输出长时间无响应，连接已超时中断。已完成的改动会保留，可点击继续处理。',
+  provider_rate_limited: '模型服务当前请求较多（触发限流），请稍后点击继续处理。',
+  provider_unavailable: '模型服务暂时繁忙或不可用，已完成的改动会保留，请稍后点击继续处理。',
+  provider_quota_exhausted: '模型服务额度或余额不足，请检查账户余额后再试。',
+};
+
 export function publicDurableTurn(active, running = false) {
   if (!active) return null;
   // Go canonicalizes continuationId from a claimed receipt before forwarding.
@@ -185,39 +216,80 @@ export function publicDurableTurn(active, running = false) {
   // provider block; history and turn_end must both carry it or the panel would show
   // thinking while streaming and lose it on reload.
   const keys = ['permissionMode', 'turnId', 'requestId', 'submissionId', 'continuationId', 'userText', 'selectedNodeIds', 'attachments', 'skills',
-    'references', 'supplements', 'supplementInputs', 'createdAt', 'reply', 'toolCalls', 'change', 'proposals', 'scriptProposals', 'plan',
-    'reasoning', 'cancelled', 'error', 'errorReason', 'sessionId', 'status'];
+    'references', 'supplements', 'supplementInputs', 'createdAt', 'reply', 'toolCalls', 'change', 'proposals', 'proposalsInvalidated', 'scriptProposals', 'plan',
+    'reasoning', 'cancelled', 'error', 'errorReason', 'rawStopReason', 'sessionId', 'status'];
   const result = Object.fromEntries(keys.filter((key) => active[key] !== undefined).map((key) => [key, active[key]]));
+  if ('rawStopReason' in result) {
+    const safeStop = sanitizeRawStopReason(result.rawStopReason);
+    if (safeStop) result.rawStopReason = safeStop;
+    else delete result.rawStopReason;
+  }
   // Keep provider detail in the internal record; streams and old history share
   // the same public projection so an upstream body cannot become UI copy.
-  if (result.error && ['model_error', 'provider_error'].includes(result.errorReason)) {
-    result.error = '模型没有完成回复。已经完成的操作会保留，请检查结果后再继续。';
-  } else if (result.error && result.errorReason === 'turn_interrupted') {
-    result.error = '上一轮执行中断，请核对已落地的改动。';
+  if (result.error && PUBLIC_TURN_ERROR_TEXT[result.errorReason]) {
+    result.error = PUBLIC_TURN_ERROR_TEXT[result.errorReason];
   }
   if (running) { delete result.toolCalls; result.status = 'running'; }
   return result;
 }
 
+const extractAssistantText = (assistant) =>
+  (assistant?.content || []).filter((block) => block?.type === 'text').map((block) => block.text || '').join('');
+
 export function durableCompletion(settled, assistant, budgetFailure, stopped = false, replyText = undefined) {
   const cancelled = Boolean(stopped || settled.reason === 'aborted');
-  const fallbackText = assistant?.stopReason === 'error' ? '' : (assistant?.content?.filter((block) => block.type === 'text').map((block) => block.text).join('') || '');
+  const rawStopReason = sanitizeRawStopReason(assistant?.rawStopReason, assistant?.stopReason);
+  const withRawStop = (value, effectiveStop = rawStopReason) => (effectiveStop ? { ...value, rawStopReason: effectiveStop } : value);
+  const fallbackText = assistant?.stopReason === 'error' && assistant?.errorMessage !== PARTIAL_OUTPUT_STREAM_INTERRUPTED
+    ? ''
+    : extractAssistantText(assistant);
   const text = replyText !== undefined ? replyText : fallbackText;
-  if (cancelled) return { reply: text, cancelled, error: null, errorReason: null };
+  if (cancelled) return withRawStop({ reply: text, cancelled, error: null, errorReason: null });
   if (settled.status !== 'done') {
     const interrupted = !budgetFailure && ['interrupted', 'restart_limit'].includes(settled.reason);
     const interruptedReply = replyText !== undefined ? replyText : (assistant?.stopReason === 'aborted' ? fallbackText : '');
-    return {
-      reply: interrupted ? interruptedReply : '',
+    const baseReason = budgetFailure?.reason || (interrupted ? 'turn_interrupted' : settled.reason) || 'agent_run_failed';
+    const detail = String(budgetFailure?.message || settled.detail || (interrupted ? '上一轮执行中断，请核对已落地的改动。' : settled.reason) || 'agent_run_failed');
+    const classified = !budgetFailure && !interrupted && (baseReason === 'model_error' || baseReason === 'provider_error')
+      ? classifyModelFailureReason(detail, assistant)
+      : null;
+    const errorReason = classified || baseReason;
+    const preservePartial = interrupted || errorReason === PARTIAL_OUTPUT_STREAM_INTERRUPTED;
+    const partialReply = interrupted
+      ? interruptedReply
+      : (replyText !== undefined ? replyText : extractAssistantText(assistant));
+    return withRawStop({
+      reply: preservePartial ? partialReply : '',
       cancelled: false,
-      error: String(budgetFailure?.message || settled.detail || (interrupted ? '上一轮执行中断，请核对已落地的改动。' : settled.reason) || 'agent_run_failed'),
-      errorReason: budgetFailure?.reason || (interrupted ? 'turn_interrupted' : settled.reason) || 'agent_run_failed',
-    };
+      error: detail,
+      errorReason,
+    });
   }
-  if (!assistant || ['error', 'aborted'].includes(assistant.stopReason)) return { reply: '', cancelled: false,
-    error: assistant?.errorMessage || 'agent_answer_missing', errorReason: 'provider_error' };
-  return { reply: text,
-    cancelled: false, error: null, errorReason: null };
+  if (assistant?.stopReason === 'length') {
+    return withRawStop({
+      reply: text,
+      cancelled: false,
+      error: 'model_output_truncated',
+      errorReason: 'model_output_truncated',
+    }, rawStopReason || 'length');
+  }
+  if (!assistant || ['error', 'aborted'].includes(assistant.stopReason)) {
+    const detail = assistant?.errorMessage || 'agent_answer_missing';
+    const errorReason = classifyModelFailureReason(detail, assistant) || 'provider_error';
+    const preservePartial = errorReason === PARTIAL_OUTPUT_STREAM_INTERRUPTED;
+    return withRawStop({
+      reply: preservePartial ? (replyText !== undefined ? replyText : extractAssistantText(assistant)) : '',
+      cancelled: false,
+      error: detail,
+      errorReason,
+    });
+  }
+  return withRawStop({
+    reply: text,
+    cancelled: false,
+    error: null,
+    errorReason: null,
+  });
 }
 
 // Official retry text can carry upstream bodies. The panel only receives one of these reasons.
@@ -235,20 +307,111 @@ export function durableRetryReason(message) {
 
 const retryLifecycle = (attempt, error) => ({ type: 'lifecycle', phase: 'retry', attempt, reason: durableRetryReason(error) });
 
+export function extractParkedToolMeta(slot) {
+  if (!slot || typeof slot !== 'object') return null;
+  const progress = slot.details?.beeftvProgress;
+  const approval = slot.details?.beeftvApproval && typeof slot.details.beeftvApproval === 'object'
+    ? slot.details.beeftvApproval
+    : null;
+  const taskIds = Array.isArray(progress?.taskIds)
+    ? progress.taskIds.filter((id) => typeof id === 'string' && id.trim().length > 0)
+    : [];
+  const meta = {
+    toolCallId: slot.callId,
+    toolName: slot.name,
+    ...(Number.isSafeInteger(slot.taskId) ? { durableTaskId: slot.taskId } : {}),
+    taskIds,
+  };
+  if (typeof progress?.stage === 'string' && progress.stage) meta.stage = progress.stage;
+  if (Number.isSafeInteger(progress?.saved) && progress.saved >= 0) meta.saved = progress.saved;
+  if (Number.isSafeInteger(progress?.total) && progress.total > 0) meta.total = progress.total;
+  if (approval) meta.approval = approval;
+  return meta;
+}
+
+export function extractParkedToolsFromLive(live) {
+  if (!live || typeof live !== 'object') return [];
+  const slots = [...(live.nestedTools || []), ...(live.tools || [])];
+  const out = [];
+  for (const slot of slots) {
+    if (slot?.status !== 'sleeping') continue;
+    const meta = extractParkedToolMeta(slot);
+    if (meta) out.push(meta);
+  }
+  return out;
+}
+
+function parkedToolEvent(meta) {
+  return {
+    type: 'tool_parked',
+    toolCallId: meta.toolCallId,
+    toolName: meta.toolName,
+    ...(meta.durableTaskId !== undefined ? { durableTaskId: meta.durableTaskId } : {}),
+    taskIds: Array.isArray(meta.taskIds) ? meta.taskIds : [],
+    ...(meta.stage ? { stage: meta.stage } : {}),
+    ...(meta.saved !== undefined ? { saved: meta.saved } : {}),
+    ...(meta.total !== undefined ? { total: meta.total } : {}),
+    ...(meta.approval ? { approval: meta.approval } : {}),
+  };
+}
+
+function approvalRequiredEvent(meta) {
+  if (!meta?.approval || typeof meta.approval !== 'object') return null;
+  return {
+    type: 'approval_required',
+    ...meta.approval,
+    toolCallId: meta.toolCallId,
+    toolName: meta.toolName,
+    ...(meta.durableTaskId !== undefined ? { durableTaskId: meta.durableTaskId } : {}),
+  };
+}
+
+function parkedLifecycleFromEvent(event) {
+  if (event?.approval) {
+    return {
+      type: 'lifecycle',
+      phase: 'approval',
+      toolName: event.toolName,
+      proposalId: event.approval.proposalId,
+      parked: true,
+    };
+  }
+  const details = event?.stage ? { beeftvProgress: { stage: event.stage, saved: event.saved, total: event.total } } : null;
+  const business = details ? businessLifecycle(event.toolName, details) : null;
+  if (business) return { ...business, parked: true };
+  return { type: 'lifecycle', phase: 'tool', toolName: event.toolName, parked: true };
+}
+
 function snapshotLifecycle(event) {
   const live = event.docs?.['pi.live'] || event;
   const compaction = (live.compactions || []).find((item) => item.blocking);
   if (compaction) return { type: 'lifecycle', phase: 'compaction', taskId: compaction.taskId };
   if (live.generation?.retry) return retryLifecycle(live.generation.attempt, live.generation.retry.error);
   for (const slot of [...(live.nestedTools || []), ...(live.tools || [])]) {
-    if (slot.status !== 'running') continue;
+    if (slot.status !== 'running' && slot.status !== 'sleeping') continue;
+    if (slot.status === 'sleeping' && slot.details?.beeftvApproval) {
+      return {
+        type: 'lifecycle',
+        phase: 'approval',
+        toolName: slot.name,
+        proposalId: slot.details.beeftvApproval.proposalId,
+        parked: true,
+      };
+    }
     const progress = businessLifecycle(slot.name, slot.details);
-    if (progress) return progress;
+    if (progress) return slot.status === 'sleeping' ? { ...progress, parked: true } : progress;
   }
-  const nestedTool = (live.nestedTools || []).find((slot) => slot.status === 'running');
-  if (nestedTool) return { type: 'lifecycle', phase: 'tool', toolName: nestedTool.name };
-  const tool = (live.tools || []).find((slot) => slot.status === 'running');
-  return tool ? { type: 'lifecycle', phase: 'tool', toolName: tool.name } : null;
+  const nestedTool = (live.nestedTools || []).find((slot) => slot.status === 'running' || slot.status === 'sleeping');
+  if (nestedTool) {
+    return nestedTool.status === 'sleeping'
+      ? { type: 'lifecycle', phase: 'tool', toolName: nestedTool.name, parked: true }
+      : { type: 'lifecycle', phase: 'tool', toolName: nestedTool.name };
+  }
+  const tool = (live.tools || []).find((slot) => slot.status === 'running' || slot.status === 'sleeping');
+  if (!tool) return null;
+  return tool.status === 'sleeping'
+    ? { type: 'lifecycle', phase: 'tool', toolName: tool.name, parked: true }
+    : { type: 'lifecycle', phase: 'tool', toolName: tool.name };
 }
 
 // Official Durable events -> host lifecycle/plan lines. Visible text is projected separately.
@@ -256,6 +419,10 @@ export function durableStreamEvents(event, current = null) {
   switch (event?.type) {
     case 'plan': return [{ type: 'plan', plan: event.plan }];
     case 'tool_execution_start': return [{ type: 'lifecycle', phase: 'tool', toolName: event.toolName }];
+    case 'tool_parked': {
+      const approvalEv = approvalRequiredEvent(event);
+      return approvalEv ? [parkedToolEvent(event), approvalEv] : [parkedToolEvent(event)];
+    }
     case 'tool_execution_update': {
       const progress = businessLifecycle(event.toolName, event.details);
       return progress ? [progress] : [];
@@ -271,7 +438,16 @@ export function durableStreamEvents(event, current = null) {
       ? [{ type: 'lifecycle', phase: 'compaction_end', success: !event.error }] : [];
     case 'auto_retry_start': return [retryLifecycle(event.attempt, event.errorMessage)];
     case 'auto_retry_end': return [{ type: 'lifecycle', phase: 'retry_end', attempt: event.attempt }];
-    case 'snapshot': { const progress = snapshotLifecycle(event); return progress ? [progress] : []; }
+    case 'snapshot': {
+      const live = event.docs?.['pi.live'] || event;
+      const progress = snapshotLifecycle(event);
+      const parkedMetas = extractParkedToolsFromLive(live);
+      const parked = parkedMetas.flatMap((meta) => {
+        const approvalEv = approvalRequiredEvent(meta);
+        return approvalEv ? [parkedToolEvent(meta), approvalEv] : [parkedToolEvent(meta)];
+      });
+      return [...(progress ? [progress] : []), ...parked];
+    }
     default: return [];
   }
 }
@@ -281,6 +457,7 @@ export function durableLifecycleState(current, event) {
   switch (event?.type) {
     case 'snapshot': return snapshotLifecycle(event);
     case 'auto_retry_start': case 'tool_execution_start': return durableStreamEvents(event)[0];
+    case 'tool_parked': return parkedLifecycleFromEvent(event);
     case 'tool_execution_update': return durableStreamEvents(event)[0] || current;
     case 'compaction_start': return durableStreamEvents(event, current)[0] || current;
     case 'compaction_end': return durableStreamEvents(event, current).length ? null : current;

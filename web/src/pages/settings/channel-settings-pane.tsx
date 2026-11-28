@@ -1,7 +1,7 @@
 import { isBrowserWorkspace, isEngineWebsite } from "@/services/browser-workspace";
 import { likeAIEndpointError, likeAITransportHelp } from "@/lib/likeai-service";
 import { Alert, App, Button, Form, Input, Popconfirm, Segmented, Select } from "antd";
-import { Bug, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { Bug, ChevronDown, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { ModelEditorModal } from "@/components/model-editor-modal";
@@ -19,11 +19,12 @@ import { ChannelRequestAddressLines } from "./channel-request-addresses";
 import { currentModelConnectionReceipt, useModelConnectionTests } from "@/stores/use-model-connection-tests";
 import { ModelLogo } from "@/components/model-logo";
 import beefTVAppIcon from "../../../../assets/app-icon.png";
+import { getBuiltinPresetsVersion, getPartnerIndicatorVersion, livePartnerSyncIssues, subscribeBuiltinPresets, subscribePartnerIndicator, unnoticedLivePartners } from "@/lib/builtin-service-presets";
 import { patchModelServiceConnection, MODEL_SERVICE_PRESETS, isTopazUpscaleChannel, channelAllowsEmptyAPIKey, mergeSavedServiceChannel, pluginServices, servicePresetFor } from "@/lib/model-service-presets";
 import { workspaceCapabilities } from "@/services/workspace-mode";
 import { localWorkspaceConfig } from "@/lib/user-session";
 import { getLocalModelConfig } from "@/services/api/workspace";
-import { commitModelConfig, flushModelConfig, getModelConfigPersistenceState, subscribeModelConfigPersistence, type ModelConfigPersistenceState } from "@/services/model-config-repository";
+import { acceptExternalModelConfig, commitModelConfig, flushModelConfig, getModelConfigPersistenceState, subscribeModelConfigPersistence, withoutModelConfigAutosave, type ModelConfigPersistenceState } from "@/services/model-config-repository";
 import { createChannelCatalogRequests } from "@/services/channel-catalog-requests";
 import { getTransportFailureKind } from "@/services/api/request";
 import { fetchPluginProviderCatalog } from "@/services/api/plugin-catalog";
@@ -34,6 +35,8 @@ export { BeefTVConnectionActions } from "@/components/beeftv-connection-actions"
 import { mergeManagedBeefTVCatalog, withChannels } from "@/lib/managed-beeftv-catalog";
 export { mergeManagedBeefTVCatalog, shouldRefreshBeefTVCatalog, withChannels } from "@/lib/managed-beeftv-catalog";
 import { recordChannelDelete, recordChannelDeleteConfirmOpen } from "./model-settings-diagnostics";
+
+import "./channel-settings-editor.css";
 
 type UserChannelConnection = "openai" | "gemini" | "likeai";
 type ChannelSettingsPaneProps = {
@@ -52,7 +55,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
     const [newChannelId, setNewChannelId] = useState<string | null>(null);
     const [serviceEditor, setServiceEditor] = useState<ModelChannel | null | undefined>(undefined);
     const [pluginServiceIds, setPluginServiceIds] = useState<ReadonlySet<string>>(() => new Set());
-    const { connection: beefConnection, busy: beefBusy, catalogSyncFailed, connect, cancel, disconnect, retryCatalog } = useBeefTVConnection();
+    const { connection: beefConnection, busy: beefBusy, catalogSyncFailed, connect, cancel, disconnect, retryCatalog, noteCatalogConfigRevision } = useBeefTVConnection();
     const requests = useRef(createChannelCatalogRequests());
     const deleting = useRef(new Set<string>());
     const [deleteFailures, setDeleteFailures] = useState<Record<string, string>>({});
@@ -63,6 +66,14 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
     };
 
     const userChannels = config.channels.filter((channel) => channel.scope !== "system");
+    useSyncExternalStore(subscribePartnerIndicator, getPartnerIndicatorVersion, getPartnerIndicatorVersion);
+    useSyncExternalStore(subscribeBuiltinPresets, getBuiltinPresetsVersion, getBuiltinPresetsVersion);
+    const newPartners = unnoticedLivePartners(userChannels);
+    const newPartnerTitle = newPartners.length > 0 ? `合作伙伴新增：${newPartners.map((item) => item.name).join("、")}` : undefined;
+    const partnerSyncIssues = livePartnerSyncIssues();
+    const partnerSyncWarning = partnerSyncIssues.length > 0
+        ? partnerSyncIssues.map((item) => `${item.name}：${item.error}`).join("；")
+        : "";
     useEffect(() => {
         if (isBrowserWorkspace()) return;
         let cancelled = false;
@@ -185,16 +196,21 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                 const server = await getLocalModelConfig();
                 if (!requests.current.current(channel.id, request)) return;
                 const current = useConfigStore.getState().config;
-                replaceConfig(localWorkspaceConfig(normalizeConfigSnapshot({
+                const nextConfig = localWorkspaceConfig(normalizeConfigSnapshot({
                     config: mergeManagedBeefTVCatalog(current, server.config),
-                }).config));
+                }).config);
+                withoutModelConfigAutosave(() => {
+                    replaceConfig(nextConfig);
+                });
+                acceptExternalModelConfig(nextConfig, server.revision);
+                noteCatalogConfigRevision(server.revision);
             } else {
                 updateChannels(
                     latestConfig.channels.map((item) => (item.id === channel.id ? applyFetchedChannelModelCatalog(item, result) : item)),
                     latestConfig,
                 );
+                await flushModelConfig();
             }
-            await flushModelConfig();
             message.success(`${latestChannel.name || "当前渠道"}模型列表已更新`);
         } catch (error) {
             if (requests.current.current(channel.id, request)) message.error(channelModelFetchErrorMessage(error));
@@ -251,10 +267,26 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                     return fetched ? applyFetchedChannelModelCatalog(channel, fetched) : channel;
                 });
                 const updated = withChannels(current, nextChannels);
-                replaceConfig(server ? localWorkspaceConfig(normalizeConfigSnapshot({
-                    config: mergeManagedBeefTVCatalog(updated, server.config),
-                }).config) : updated);
-                await flushModelConfig();
+                if (server) {
+                    const nextConfig = localWorkspaceConfig(normalizeConfigSnapshot({
+                        config: mergeManagedBeefTVCatalog(updated, server.config),
+                    }).config);
+                    const onlyManagedRefreshed = successful.every((item) => isBuiltinBeefTVChannel(item.channel));
+                    if (onlyManagedRefreshed) {
+                        withoutModelConfigAutosave(() => {
+                            replaceConfig(nextConfig);
+                        });
+                        acceptExternalModelConfig(nextConfig, server.revision);
+                    } else {
+                        acceptExternalModelConfig(nextConfig, server.revision);
+                        replaceConfig(nextConfig);
+                        await flushModelConfig();
+                    }
+                    noteCatalogConfigRevision(server.revision);
+                } else {
+                    replaceConfig(updated);
+                    await flushModelConfig();
+                }
                 message.success(`已更新 ${successful.length} 个渠道的模型`);
             }
             const warnings = [
@@ -282,8 +314,9 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                     <Button className="h-10 flex-1 sm:h-8 sm:flex-none" icon={<RefreshCw className="size-4" />} loading={loadingChannelIds.includes("all")} disabled={loadingChannelIds.some((id) => id !== "all") || !userChannels.some(channel => !isTopazUpscaleChannel(channel))} onClick={() => void refreshAllModels()}>
                         拉取全部渠道模型
                     </Button>
-                    <Button type="primary" className="h-10 flex-1 sm:h-8 sm:flex-none" icon={<Plus className="size-4" />} onClick={addChannel}>
+                    <Button type="primary" className="relative h-10 flex-1 sm:h-8 sm:flex-none" icon={<Plus className="size-4" />} title={newPartnerTitle} onClick={addChannel}>
                         添加模型服务
+                        {newPartners.length > 0 ? <span className="settings-partner-new-dot" aria-hidden="true" /> : null}
                     </Button>
                     </div>
                 )}
@@ -298,6 +331,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                     {beefConnection?.state === "pending" && beefConnection.verificationUri ? <a className="text-xs underline" href={beefConnection.verificationUri} target="_blank" rel="noopener noreferrer">打开服务商授权页</a> : null}
                 </div>
             </details> : null}
+            {!isBrowserWorkspace() && partnerSyncWarning ? <Alert className="mb-3" type="warning" showIcon title={partnerSyncWarning} /> : null}
             {userChannels.length ? (
                 <div className="settings-channel-list space-y-2">
                     {userChannels.map((channel) => {
@@ -382,27 +416,29 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                                 {editing && (
                                     <ModelEditorModal
                                         open
-                                        title={channel.id === newChannelId ? "新增自定义渠道" : "编辑自定义渠道"}
+                                        rootClassName="channel-settings-editor"
+                                        title={builtinBeefTV ? "编辑官方渠道" : channel.id === newChannelId ? "新增自定义渠道" : "编辑自定义渠道"}
                                         subtitle={channel.name}
                                         onClose={closeChannelEditor}
                                         footer={
                                             <div className="model-editor-footer">
-                                                <span className="text-xs text-foreground/50">{localMode ? "更改实时保存到本地工作区" : "更改实时保存到云端渠道配置"}</span>
+                                                <span className="text-xs text-foreground/50">{localMode ? "自动保存到本地" : "自动保存到云端"}</span>
                                                 <div className="model-editor-footer-actions">
                                                     <Button loading={loadingChannelIds.includes(channel.id)} onClick={() => void refreshChannelModels(channel)}>
                                                         拉取模型
                                                     </Button>
-                                                    <Button onClick={closeChannelEditor}>完成</Button>
+                                                    <Button type="primary" onClick={closeChannelEditor}>完成</Button>
                                                 </div>
                                             </div>
                                         }
                                     >
-                                        <div className="model-editor-panel">
-                                            <section className="model-editor-section">
-                                                <div>
-                                                    <h2>连接信息</h2>
-                                                    <p className="mt-1 text-xs text-foreground/50">用于拉取模型目录并向当前渠道发起请求。</p>
-                                                </div>
+                                        <div className="model-editor-panel channel-editor-panel">
+                                            <details className="channel-editor-disclosure" open={!builtinBeefTV || undefined}>
+                                                <summary>
+                                                    <span>连接信息</span>
+                                                    {builtinBeefTV && <small>应用内置适配</small>}
+                                                    <ChevronDown size={14} aria-hidden />
+                                                </summary>
                                                 <div className="model-editor-connection-fields grid gap-3 sm:grid-cols-2">
                                                     <Form.Item label="渠道名称" htmlFor={`channel-${channel.id}-name`} className="mb-0 sm:col-span-1">
                                                         <Input
@@ -414,7 +450,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                                                             onBlur={(event) => updateChannel(channel.id, { name: event.target.value.trim() || "未命名渠道" })}
                                                         />
                                                     </Form.Item>
-                                                    <Form.Item label="目录连接类型" className="mb-0 sm:col-span-1" extra={builtinBeefTV ? "应用内置适配" : "仅影响模型目录拉取。"}>
+                                                    <Form.Item label="目录连接类型" className="mb-0 sm:col-span-1" extra={builtinBeefTV ? undefined : "仅影响模型目录拉取。"}>
                                                         <Segmented<UserChannelConnection>
                                                             block
                                                             disabled={builtinBeefTV}
@@ -471,12 +507,13 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                                                         <ChannelHeadersEditor value={channel.headers} onChange={(headers) => updateChannel(channel.id, { headers })} />
                                                     </div>
                                                 </div>
-                                            </section>
-                                            <section className="model-editor-section">
-                                                <div>
-                                                    <h2>模型与能力</h2>
-                                                    <p className="mt-1 text-xs text-foreground/50">维护渠道模型，并在单个模型中配置能力、接口格式和定价。</p>
-                                                </div>
+                                            </details>
+                                            <details className="channel-editor-disclosure" open={!channel.models.length || undefined}>
+                                                <summary>
+                                                    <span>管理模型列表</span>
+                                                    <small>{channel.models.length} 个模型</small>
+                                                    <ChevronDown size={14} aria-hidden />
+                                                </summary>
                                                 <Form.Item label="模型列表" htmlFor={`channel-${channel.id}-models`} className="mb-0">
                                                     <Select
                                                         id={`channel-${channel.id}-models`}
@@ -490,8 +527,8 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                                                         onChange={(models) => updateChannel(channel.id, { models: uniqueModels(models) })}
                                                     />
                                                 </Form.Item>
-                                                <ChannelModelSettings channel={channel} onChange={(modelProfiles) => updateChannel(channel.id, { modelProfiles })} />
-                                            </section>
+                                            </details>
+                                            <ChannelModelSettings compact channel={channel} onChange={(modelProfiles) => updateChannel(channel.id, { modelProfiles })} />
                                         </div>
                                     </ModelEditorModal>
                                 )}
@@ -505,8 +542,9 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                     compact
                     title="连接你的第一个模型服务"
                     action={
-                        <Button icon={<Plus className="size-4" />} onClick={addChannel}>
+                        <Button className="relative" icon={<Plus className="size-4" />} title={newPartnerTitle} onClick={addChannel}>
                             添加模型服务
+                            {newPartners.length > 0 ? <span className="settings-partner-new-dot" aria-hidden="true" /> : null}
                         </Button>
                     }
                 />
@@ -561,8 +599,8 @@ export function modelConfigChannelStatusLabel(channel: ModelChannel, persistence
     if (!channelHasGenerationCredential(channel) && !channelAllowsEmptyAPIKey(channel)) return "待配置";
     if (persistence.status === "saving") return "保存中";
     if (persistence.status === "error") return "保存失败";
-    if (persistence.status === "saved") return "已保存 · 尚未测试";
-    return "尚未测试";
+    if (persistence.status === "saved") return "已保存 · 可直接使用（未测连通）";
+    return "可直接使用（未测连通）";
 }
 
 
