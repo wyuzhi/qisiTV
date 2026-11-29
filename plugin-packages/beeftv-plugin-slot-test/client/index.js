@@ -1,16 +1,5 @@
-// 全插槽演示插件：挂载全部 27 个界面扩展位（含剪辑工作台 8 个子插槽），
+// 全插槽演示插件：挂载全部 19 个在役界面扩展位，
 // 并订阅全部 5 类宿主事件。插件停用或卸载时由宿主自动撤销全部挂载。
-
-const EDITOR_SLOTS = [
-  { slot: "editor.timeline-panel", label: "时间线面板扩展" },
-  { slot: "editor.preview-renderer", label: "预览渲染扩展" },
-  { slot: "editor.inspector", label: "属性检查器扩展" },
-  { slot: "editor.asset-ingest", label: "素材导入扩展" },
-  { slot: "editor.subtitle-tool", label: "字幕工具扩展" },
-  { slot: "editor.transcription-provider", label: "转写服务扩展" },
-  { slot: "editor.export-renderer", label: "导出渲染扩展" },
-  { slot: "editor.ai-assistant", label: "剪辑 AI 助手扩展" },
-];
 
 const HOST_EVENTS = [
   "generation.submitted",
@@ -217,26 +206,7 @@ export function activate(host) {
     transform: () => undefined,
   });
 
-  // 11. editor.* — 剪辑工作台全部 8 个插槽
-  for (const item of EDITOR_SLOTS) {
-    host.contribute(item.slot, {
-      id: `slot-test-${item.slot}`,
-      label: item.label,
-      title: item.label,
-      priority: 10,
-      render: () =>
-        h(
-          "div",
-          {
-            "data-testid": `slot-test-${item.slot}`,
-            style: { padding: 8, fontSize: 12 },
-          },
-          `[全插槽演示] ${item.label}`,
-        ),
-    });
-  }
-
-  // 12. assets.source — 外部素材来源
+  // 11. assets.source — 外部素材来源
   host.contribute("assets.source", {
     id: "slot-test-assets-source",
     label: "演示素材源",
@@ -251,7 +221,7 @@ export function activate(host) {
       ),
   });
 
-  // 13. assets.itemActions — 素材卡片与详情操作
+  // 12. assets.itemActions — 素材卡片与详情操作
   host.contribute("assets.itemActions", {
     id: "slot-test-asset-action",
     label: "发送至插槽测试",
@@ -261,7 +231,7 @@ export function activate(host) {
     },
   });
 
-  // 14. app.page — 独立插件页面（/p/beeftv-plugin-slot-test）
+  // 13. app.page — 独立插件页面（/p/beeftv-plugin-slot-test）
   host.contribute("app.page", {
     id: "slot-test-page",
     path: "/p/beeftv-plugin-slot-test",
@@ -283,7 +253,7 @@ export function activate(host) {
       ),
   });
 
-  // 15. app.sidebar — 全局侧栏导航入口
+  // 14. app.sidebar — 全局侧栏导航入口
   host.contribute("app.sidebar", {
     id: "slot-test-sidebar",
     label: "插槽演示",
@@ -291,7 +261,7 @@ export function activate(host) {
     order: 95,
   });
 
-  // 16. app.command — 全局命令面板命令
+  // 15. app.command — 全局命令面板命令
   host.contribute("app.command", {
     id: "slot-test-command",
     label: "运行全插槽演示自检",
@@ -301,7 +271,7 @@ export function activate(host) {
     run: () => host.ui?.notify?.("全插槽演示插件自检通过", "success"),
   });
 
-  // 17. app.settings — 插件中心自定义设置面板
+  // 16. app.settings — 插件中心自定义设置面板
   host.contribute("app.settings", {
     id: "slot-test-settings",
     title: "全插槽演示插件设置",
@@ -329,11 +299,11 @@ export function activate(host) {
       ),
   });
 
-  // 18. pluginCenter.section — 插件中心左侧分区栏
+  // 17. pluginCenter.section — 插件中心左侧分区栏
   host.contribute("pluginCenter.section", {
     id: "slot-test-section",
     label: "插槽诊断",
-    description: "查看 27 个扩展插槽与 5 类宿主事件的挂载状态",
+    description: "查看 19 个扩展插槽与 5 类宿主事件的挂载状态",
     order: 95,
     render: () =>
       h(
@@ -342,11 +312,11 @@ export function activate(host) {
           "data-testid": "slot-test-plugin-center-section",
           style: { padding: 16, fontSize: 13 },
         },
-        "全部 27 个界面扩展位与 5 类事件监听均已激活。",
+        "全部 19 个界面扩展位与 5 类事件监听均已激活。",
       ),
   });
 
-  // 19. project.view — 项目详情分页视图
+  // 18. project.view — 项目详情分页视图
   host.contribute("project.view", {
     id: "slot-test-project-view",
     label: "插槽视图",
@@ -363,7 +333,7 @@ export function activate(host) {
       ),
   });
 
-  // 20. assistant.toolCard — 助手面板工具调用结果卡片
+  // 19. assistant.toolCard — 助手面板工具调用结果卡片
   host.contribute("assistant.toolCard", {
     id: "slot-test-tool-card",
     toolName: "slot_test_ping",

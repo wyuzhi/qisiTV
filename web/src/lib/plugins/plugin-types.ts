@@ -293,7 +293,7 @@ export type PluginInstallation = {
     lastError?: string;
 };
 
-// ── Section 5.2: 27 Frontend UI Extension Slots ──────────────────────────────
+// ── Section 5.2: 19 Frontend UI Extension Slots ──────────────────────────────
 
 export type PluginCanvasNodeProps = {
     node: CanvasNodeData;
