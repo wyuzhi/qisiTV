@@ -30,11 +30,11 @@ func TestStoreResourceObjectDelegatesToAtomicLocalStore(t *testing.T) {
 		MimeType:  "image/png",
 		ObjectKey: "workspaces/local/image/resource-atomic.png",
 	}
-	if _, err := svc.storeResourceObject(resource, "asset.png", strings.NewReader("original")); err != nil {
+	if _, err := svc.resourceDomain().WriteObject(resource, "asset.png", strings.NewReader("original")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.storeResourceObject(resource, "asset.png", &resourceFailingReader{}); err == nil {
-		t.Fatal("storeResourceObject() error = nil for failing reader")
+	if _, err := svc.resourceDomain().WriteObject(resource, "asset.png", &resourceFailingReader{}); err == nil {
+		t.Fatal("WriteObject() error = nil for failing reader")
 	}
 	body, err := os.ReadFile(filepath.Join(dataDir, "resources", filepath.FromSlash(resource.ObjectKey)))
 	if err != nil {

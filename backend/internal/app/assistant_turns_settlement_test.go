@@ -10,6 +10,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
+	"infinite-canvas/backend/internal/assistantturns"
 	"infinite-canvas/backend/internal/database"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/repository"
@@ -69,7 +70,7 @@ func TestFinalizeKeepsSnapshotWhenReceiptQueryFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := NewLocal(repository.New(reopenedDB), dir)
-	record, readErr := reopened.loadAssistantTurn(turnID)
+	record, readErr := reopened.AssistantTurns().Load(turnID)
 	if readErr != nil {
 		t.Fatalf("轮记录必须保留: %v", readErr)
 	}
@@ -90,7 +91,7 @@ func TestFinalizeKeepsSnapshotWithoutReceiptDatabase(t *testing.T) {
 	if _, err := service.BeginAssistantTurn("local", canvasID, turnID, AssistantTurnInput{}); err != nil {
 		t.Fatal(err)
 	}
-	record, err := service.loadAssistantTurn(turnID)
+	record, err := service.AssistantTurns().Load(turnID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,11 +100,11 @@ func TestFinalizeKeepsSnapshotWithoutReceiptDatabase(t *testing.T) {
 	if err := withoutRepository.FinalizeAssistantTurn(turnID); err == nil {
 		t.Fatal("missing receipt database must fail settlement")
 	}
-	record, err = service.loadAssistantTurn(turnID)
+	record, err = service.AssistantTurns().Load(turnID)
 	if err != nil || record.State != assistantTurnStateOpen || len(record.Document) == 0 {
 		t.Fatalf("unavailable receipts must preserve open snapshot: %+v, %v", record, err)
 	}
-	if _, err := service.assistantTurnChangeFromReceipts(assistantTurnRecord{}); err == nil {
+	if _, err := service.AssistantTurns().ChangeFromReceipts(assistantTurnRecord{}); err == nil {
 		t.Fatal("missing turn identity must fail receipt lookup")
 	}
 }
@@ -119,7 +120,7 @@ func TestFinalizeIsIdempotentAndPreservesEvidence(t *testing.T) {
 		map[string]any{"canvasId": canvasID, "revision": after, "created": []any{map[string]any{"id": "n2", "title": "n2"}}})
 	settleTurn(t, service, turnID)
 
-	first, err := service.loadAssistantTurn(turnID)
+	first, err := service.AssistantTurns().Load(turnID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +129,7 @@ func TestFinalizeIsIdempotentAndPreservesEvidence(t *testing.T) {
 	}
 	// 重复结算必须幂等：不能把已经确认的变更摘要或轮前文档清掉。
 	settleTurn(t, service, turnID)
-	second, err := service.loadAssistantTurn(turnID)
+	second, err := service.AssistantTurns().Load(turnID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +142,7 @@ func TestFinalizeIsIdempotentAndPreservesEvidence(t *testing.T) {
 	}
 	// 撤销之后再结算一次也不能抹掉「已撤销」这件事。
 	settleTurn(t, service, turnID)
-	third, err := service.loadAssistantTurn(turnID)
+	third, err := service.AssistantTurns().Load(turnID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -161,7 +162,7 @@ func TestFinalizeIgnoresIdempotentWriteThatDidNotAdvanceRevision(t *testing.T) {
 		map[string]any{"canvasId": canvasID, "revision": before, "created": false, "edgeId": "e-existing"})
 	settleTurn(t, service, turnID)
 
-	record, err := service.loadAssistantTurn(turnID)
+	record, err := service.AssistantTurns().Load(turnID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +193,7 @@ func TestFinalizeDeduplicatesIdempotentReplayOnSameRevision(t *testing.T) {
 		map[string]any{"canvasId": canvasID, "revision": second, "created": false, "edgeId": "e-existing"})
 	settleTurn(t, service, turnID)
 
-	record, err := service.loadAssistantTurn(turnID)
+	record, err := service.AssistantTurns().Load(turnID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,7 +277,7 @@ func TestCanvasAssociatedReferencesUseExistingParsers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	assets, tasks := canvasAssociatedReferences(raw)
+	assets, tasks := assistantturns.AssociatedReferences(raw)
 	if !containsAll(assets, "asset-1") {
 		t.Fatalf("素材关联应复用媒体引用解析: %v", assets)
 	}

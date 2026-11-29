@@ -2,6 +2,7 @@ package app
 
 import (
 	"errors"
+	localasset "infinite-canvas/backend/internal/asset"
 	"infinite-canvas/backend/internal/model"
 	"os"
 	"path/filepath"
@@ -42,12 +43,12 @@ func TestCanvasHistoryProtectsMediaAndDeletionWorker(t *testing.T) {
 		t.Fatalf("history media must survive asset delete: asset=%d resource=%d", assetCount, resourceCount)
 	}
 	// A previously queued physical deletion must also honor a later history reference.
-	job := resourceDeletionJobs("user-1", map[string]*model.Resource{key: &resource})[0]
+	job := localasset.DeletionJobs("user-1", map[string]*model.Resource{key: &resource})[0]
 	job.ResourceID = "deleted-resource-alias"
 	if err := db.Create(&job).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc.drainResourceDeletionJobs(1)
+	svc.resourceDomain().DrainDeletionJobs(1)
 	if _, err := os.Stat(file); err != nil {
 		t.Fatalf("history media removed: %v", err)
 	}
@@ -70,7 +71,7 @@ func TestCanvasHistoryProtectsMediaAndDeletionWorker(t *testing.T) {
 	if err := db.Model(&pending).Update("next_attempt_at", time.Now().Add(-time.Minute)).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc.drainResourceDeletionJobs(1)
+	svc.resourceDomain().DrainDeletionJobs(1)
 	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("unreferenced media not cleaned: %v", err)
 	}

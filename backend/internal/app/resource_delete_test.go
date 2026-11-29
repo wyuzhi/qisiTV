@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	localasset "infinite-canvas/backend/internal/asset"
+	"infinite-canvas/backend/internal/assets"
 	"infinite-canvas/backend/internal/database"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/repository"
@@ -21,7 +23,7 @@ func TestCollectOwnedAssetDocumentReferences(t *testing.T) {
 		"data":{"storageKey":"resource:resource-1","url":"/api/resources/resource-2/file"},
 		"metadata":{"taskId":"task-1","referenceResourceIds":["resource-3"],"errorDetails":"failed near /api/resources/not-a-reference/file"}
 	}`
-	if err := collectOwnedAssetDocumentReferences(raw, resources); err != nil {
+	if err := assets.CollectOwnedDocumentReferences(raw, resources); err != nil {
 		t.Fatal(err)
 	}
 	for _, resourceID := range []string{"resource-1", "resource-2", "resource-3"} {
@@ -44,7 +46,7 @@ func TestResourceReferenceFieldsUseExplicitSchema(t *testing.T) {
 		"referenceResourceIds":["explicit-id"],
 		"providerArtifactRef":"resource:explicit-artifact"
 	}`
-	if err := collectOwnedAssetDocumentReferences(raw, resources); err != nil {
+	if err := assets.CollectOwnedDocumentReferences(raw, resources); err != nil {
 		t.Fatal(err)
 	}
 	for _, resourceID := range []string{"explicit-id", "explicit-artifact"} {
@@ -58,7 +60,7 @@ func TestResourceReferenceFieldsUseExplicitSchema(t *testing.T) {
 		}
 	}
 	arrayResources := map[string]struct{}{}
-	if err := collectOwnedAssetDocumentReferences(`{"artifacts":["resource:array-text"]}`, arrayResources); err != nil {
+	if err := assets.CollectOwnedDocumentReferences(`{"artifacts":["resource:array-text"]}`, arrayResources); err != nil {
 		t.Fatal(err)
 	}
 	if _, exists := arrayResources["array-text"]; exists {
@@ -68,22 +70,22 @@ func TestResourceReferenceFieldsUseExplicitSchema(t *testing.T) {
 
 func TestDocumentReferencesResourcesUsesExactResourceID(t *testing.T) {
 	candidates := map[string]struct{}{"resource-1": {}}
-	if documentReferencesResources(`{"storageKey":"resource:resource-10"}`, candidates) {
+	if assets.DocumentReferences(`{"storageKey":"resource:resource-10"}`, candidates) {
 		t.Fatal("resource-1 must not match resource-10")
 	}
-	if !documentReferencesResources(`{"storageKey":"resource:resource-1"}`, candidates) {
+	if !assets.DocumentReferences(`{"storageKey":"resource:resource-1"}`, candidates) {
 		t.Fatal("exact resource ID should match")
 	}
-	if documentReferencesResources(`generation failed for resource-1`, candidates) {
+	if assets.DocumentReferences(`generation failed for resource-1`, candidates) {
 		t.Fatal("free-form diagnostic text must not be treated as a resource reference")
 	}
-	if !documentReferencesResources(`/api/resources/resource-1/file`, candidates) {
+	if !assets.DocumentReferences(`/api/resources/resource-1/file`, candidates) {
 		t.Fatal("a direct resource locator should match")
 	}
 }
 
 func TestResourceOccupiedMessageNamesBusinessRecord(t *testing.T) {
-	message := resourceOccupiedMessage([]resourceUsage{
+	message := localasset.OccupiedMessage([]localasset.ResourceUsage{
 		{Kind: "画布", ID: "canvas-1", Title: "广告分镜"},
 		{Kind: "画布", ID: "canvas-1", Title: "广告分镜"},
 	})
@@ -102,7 +104,7 @@ func TestDeleteLocalResourceObjectRemovesOnlyResourceDirectoryFile(t *testing.T)
 		t.Fatal(err)
 	}
 	service := &Service{dataDir: dataDir}
-	if err := service.deleteLocalResourceObject("users/user-1/image/asset.png"); err != nil {
+	if err := service.resourceDomain().DeleteLocalObject("users/user-1/image/asset.png"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(resourcePath); !os.IsNotExist(err) {
@@ -113,7 +115,7 @@ func TestDeleteLocalResourceObjectRemovesOnlyResourceDirectoryFile(t *testing.T)
 	if err := os.WriteFile(outsidePath, []byte("keep"), 0o640); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.deleteLocalResourceObject("../outside.txt"); err == nil {
+	if err := service.resourceDomain().DeleteLocalObject("../outside.txt"); err == nil {
 		t.Fatal("path traversal should be rejected")
 	}
 	if _, err := os.Stat(outsidePath); err != nil {
@@ -263,7 +265,7 @@ func TestDeleteGeneratedAssetTaskReferences(t *testing.T) {
 				}
 			}
 			// 自动孤儿清理仍须保留生成历史中的产物，不能扩大为自动删除。
-			if err := svc.cleanupDetachedUserResources("user-1", []model.Resource{resource}); err != nil {
+			if err := svc.resourceDomain().CleanupDetachedUserResources("user-1", []model.Resource{resource}); err != nil {
 				t.Fatal(err)
 			}
 			remaining, err := svc.repo.ResourcesForUserIDs("user-1", []string{resource.ID})
@@ -316,7 +318,7 @@ func TestResourceDeletionWorkerRemovesObjectAndCompletesOutbox(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc.drainResourceDeletionJobs(1)
+	svc.resourceDomain().DrainDeletionJobs(1)
 	if _, err := os.Stat(resourcePath); !os.IsNotExist(err) {
 		t.Fatalf("queued physical object was not deleted: %v", err)
 	}
@@ -351,7 +353,7 @@ func TestExpiredArchivedAssetCleanupRetainsCanvasMedia(t *testing.T) {
 		}
 	}
 
-	svc.cleanupExpiredArchivedAssets()
+	svc.resourceDomain().CleanupExpiredArchivedAssets()
 	var assetCount, resourceCount, jobCount int64
 	if err := db.Model(&model.Asset{}).Where("id = ?", asset.ID).Count(&assetCount).Error; err != nil {
 		t.Fatal(err)
@@ -369,7 +371,7 @@ func TestExpiredArchivedAssetCleanupRetainsCanvasMedia(t *testing.T) {
 	if err := db.Delete(&model.CanvasProject{}, "id = ? AND user_id = ?", canvas.ID, canvas.UserID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.cleanupDetachedUserResources("user-1", []model.Resource{resource}); err != nil {
+	if err := svc.resourceDomain().CleanupDetachedUserResources("user-1", []model.Resource{resource}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Model(&model.Asset{}).Where("id = ?", asset.ID).Count(&assetCount).Error; err != nil {
@@ -409,8 +411,8 @@ func TestDetachedResourceCleanupRemovesOrphanAndKeepsAssetBackedResource(t *test
 		}
 	}
 
-	if err := svc.cleanupDetachedUserResources("user-1", []model.Resource{orphan, backed}); err != nil {
-		t.Fatalf("cleanupDetachedUserResources() error = %v", err)
+	if err := svc.resourceDomain().CleanupDetachedUserResources("user-1", []model.Resource{orphan, backed}); err != nil {
+		t.Fatalf("CleanupDetachedUserResources() error = %v", err)
 	}
 
 	var orphanCount, backedCount int64
@@ -442,7 +444,7 @@ func TestDetachedResourceCleanupKeepsAppearanceAssets(t *testing.T) {
 			}
 			resources = append(resources, resource)
 		}
-		if err := svc.cleanupDetachedUserResources("admin", resources); err != nil {
+		if err := svc.resourceDomain().CleanupDetachedUserResources("admin", resources); err != nil {
 			t.Fatal(err)
 		}
 		var count, jobs int64
@@ -492,7 +494,7 @@ func TestDetachedFailedResourceWithoutObjectKeyNeedsNoDeletionJob(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	if err := svc.cleanupDetachedUserResources(resource.UserID, []model.Resource{resource}); err != nil {
+	if err := svc.resourceDomain().CleanupDetachedUserResources(resource.UserID, []model.Resource{resource}); err != nil {
 		t.Fatal(err)
 	}
 	var resourceCount, jobCount int64

@@ -16,8 +16,10 @@ import (
 	"testing/iotest"
 	"time"
 
+	localasset "infinite-canvas/backend/internal/asset"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/repository"
+	"infinite-canvas/backend/internal/resource"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -33,8 +35,8 @@ func TestNormalizeSingleByteRange(t *testing.T) {
 		"bytes=invalid-1024": "",
 	}
 	for input, expected := range tests {
-		if actual := normalizeSingleByteRange(input); actual != expected {
-			t.Fatalf("normalizeSingleByteRange(%q) = %q, want %q", input, actual, expected)
+		if actual := localasset.NormalizeSingleByteRange(input); actual != expected {
+			t.Fatalf("NormalizeSingleByteRange(%q) = %q, want %q", input, actual, expected)
 		}
 	}
 }
@@ -313,15 +315,15 @@ func TestNewServiceResourceDomainKeepsWiredPointer(t *testing.T) {
 
 func TestStoreResourceReusesReadyUploadIdentity(t *testing.T) {
 	svc := newResourceTestService(t)
-	uploadKey := normalizedResourceUploadKey([]string{"image:user-1:logical-upload"})
-	first, stored, err := svc.storeResource("user-1", "image", "first.png", "image/png", 7, 1, 1, 0, bytes.NewReader([]byte("payload")), uploadKey, false)
+	uploadKey := localasset.NormalizedUploadKey([]string{"image:user-1:logical-upload"})
+	first, stored, err := svc.resourceDomain().Store("user-1", "image", "first.png", "image/png", 7, 1, 1, 0, bytes.NewReader([]byte("payload")), uploadKey)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !stored {
 		t.Fatal("first upload was not stored")
 	}
-	second, stored, err := svc.storeResource("user-1", "image", "second.png", "image/png", 7, 1, 1, 0, bytes.NewReader([]byte("payload")), uploadKey, false)
+	second, stored, err := svc.resourceDomain().Store("user-1", "image", "second.png", "image/png", 7, 1, 1, 0, bytes.NewReader([]byte("payload")), uploadKey)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,7 +341,7 @@ func TestStoreResourceReusesReadyUploadIdentity(t *testing.T) {
 
 func TestRetryStoredResourceKeepsOriginalObjectKey(t *testing.T) {
 	svc := newResourceTestService(t)
-	uploadKey := normalizedResourceUploadKey([]string{"image:user-1:retry-upload"})
+	uploadKey := localasset.NormalizedUploadKey([]string{"image:user-1:retry-upload"})
 	failed := &model.Resource{
 		ID: "resource-failed", UserID: "user-1", Kind: "image", Status: model.ResourceStatusFailed,
 		Provider: "local", ObjectKey: "users/user-1/image/fixed.png", MimeType: "image/png", Size: 7,
@@ -348,7 +350,7 @@ func TestRetryStoredResourceKeepsOriginalObjectKey(t *testing.T) {
 	if err := svc.repo.CreateResource(failed); err != nil {
 		t.Fatal(err)
 	}
-	retried, err := svc.retryStoredResource("user-1", failed, "image", "image/png", 7, bytes.NewReader([]byte("payload")))
+	retried, err := resource.RetryOwnedItem(svc.resourceDomain(), "user-1", failed, "image", "image/png", 7, bytes.NewReader([]byte("payload")))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +376,7 @@ func TestRetryStoredResourceKeepsOriginalObjectKey(t *testing.T) {
 
 func TestRetryStoredResourceReleasesDailyQuotaAfterFailure(t *testing.T) {
 	svc := newResourceTestService(t)
-	uploadKey := normalizedResourceUploadKey([]string{"image:user-1:failed-retry"})
+	uploadKey := localasset.NormalizedUploadKey([]string{"image:user-1:failed-retry"})
 	failed := &model.Resource{
 		ID: "resource-failed-retry", UserID: "user-1", Kind: "image", Status: model.ResourceStatusFailed,
 		Provider: "local", ObjectKey: "users/user-1/image/failed.png", MimeType: "image/png", Size: 7,
@@ -383,9 +385,9 @@ func TestRetryStoredResourceReleasesDailyQuotaAfterFailure(t *testing.T) {
 	if err := svc.repo.CreateResource(failed); err != nil {
 		t.Fatal(err)
 	}
-	_, err := svc.retryStoredResource("user-1", failed, "image", "image/png", 7, iotest.ErrReader(errors.New("write failed")))
+	_, err := resource.RetryOwnedItem(svc.resourceDomain(), "user-1", failed, "image", "image/png", 7, iotest.ErrReader(errors.New("write failed")))
 	if err == nil || !strings.Contains(err.Error(), "write failed") {
-		t.Fatalf("retryStoredResource() error = %v", err)
+		t.Fatalf("RetryOwnedItem() error = %v", err)
 	}
 	day := time.Now().UTC().Format("2006-01-02")
 	usage, usageErr := svc.repo.DailyUploadBytes("user-1", day)
@@ -501,26 +503,26 @@ func TestPersistGeneratedVideoRepairsMissingDimensionsAndDuration(t *testing.T) 
 	if !ok {
 		t.Fatalf("video = %#v", result["video"])
 	}
-	if intValue(video["width"]) != 1280 || intValue(video["height"]) != 720 {
+	if resource.IntValue(video["width"]) != 1280 || resource.IntValue(video["height"]) != 720 {
 		t.Fatalf("result dimensions = %#v", video)
 	}
-	if int64(intValue(video["durationMs"])) != 5042 {
+	if int64(resource.IntValue(video["durationMs"])) != 5042 {
 		t.Fatalf("result durationMs = %#v, want 5042", video["durationMs"])
 	}
 	resourceID := strings.TrimPrefix(stringField(video, "storageKey"), "resource:")
-	resource, err := svc.repo.ResourceForUser("user-1", resourceID)
+	item, err := svc.repo.ResourceForUser("user-1", resourceID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resource.Width != 1280 || resource.Height != 720 || resource.DurationMs != 5042 {
-		t.Fatalf("resource media = %#v", resource)
+	if item.Width != 1280 || item.Height != 720 || item.DurationMs != 5042 {
+		t.Fatalf("resource media = %#v", item)
 	}
 }
 
 func TestResourceFileExtensionMapsWaveMIMEAliasesToWav(t *testing.T) {
 	for _, mimeType := range []string{"audio/wave", "audio/wav", "audio/x-wav", "audio/vnd.wave"} {
-		if got := resourceFileExtension("", mimeType, "audio"); got != ".wav" {
-			t.Fatalf("resourceFileExtension(%q) = %q, want .wav", mimeType, got)
+		if got := localasset.FileExtension("", mimeType, "audio"); got != ".wav" {
+			t.Fatalf("FileExtension(%q) = %q, want .wav", mimeType, got)
 		}
 	}
 }

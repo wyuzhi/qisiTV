@@ -13,6 +13,7 @@ import (
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/repository"
 	localtask "infinite-canvas/backend/internal/task"
+	"infinite-canvas/backend/internal/taskdelivery"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -1200,7 +1201,10 @@ func generationOutputsByIndex(t *testing.T, svc *Service, taskID string) map[int
 
 func generationArtifactPresent(t *testing.T, svc *Service, resource *model.Resource) bool {
 	t.Helper()
-	return svc.generationLocalArtifactPresent(resource)
+	if svc == nil {
+		return false
+	}
+	return taskdelivery.GenerationLocalArtifactPresent(svc.dataDir, resource)
 }
 
 func seedLeftoverGenerationArtifact(t *testing.T, svc *Service, resourceID, userID, identity string, status model.ResourceStatus, artifactURL string) *model.Resource {

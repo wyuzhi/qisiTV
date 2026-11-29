@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"infinite-canvas/backend/internal/model"
+	"infinite-canvas/backend/internal/modelcatalog"
 	"infinite-canvas/backend/internal/repository"
 
 	"gorm.io/driver/sqlite"
@@ -35,19 +36,17 @@ func mustEncodeModelCapabilityConfig(t *testing.T, config *ModelCapabilityConfig
 }
 
 func TestSanitizeChannelModelRejectsCorruptCapabilityConfig(t *testing.T) {
-	svc := &Service{}
-	_, err := svc.sanitizeChannelModel(&model.ChannelModel{
+	_, err := modelcatalog.SanitizeChannelModel(&model.ChannelModel{
 		ID:                   "broken-image-model",
 		Capability:           "image",
 		CapabilityConfigJSON: `{`,
 	})
 	if err == nil {
-		t.Fatal("sanitizeChannelModel() should reject corrupt capability JSON")
+		t.Fatal("SanitizeChannelModel() should reject corrupt capability JSON")
 	}
 }
 
 func TestSanitizeChannelModelAvailabilityIsIndependentOfVariants(t *testing.T) {
-	svc := &Service{}
 	channelModel := &model.ChannelModel{
 		ID:                   "image-model",
 		ModelKey:             "image-model",
@@ -57,7 +56,7 @@ func TestSanitizeChannelModelAvailabilityIsIndependentOfVariants(t *testing.T) {
 		Enabled:              true,
 	}
 
-	public, err := svc.sanitizeChannelModel(channelModel)
+	public, err := modelcatalog.SanitizeChannelModel(channelModel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +68,7 @@ func TestSanitizeChannelModelAvailabilityIsIndependentOfVariants(t *testing.T) {
 		ID:      "tier-1",
 		Enabled: true,
 	}}
-	public, err = svc.sanitizeChannelModel(channelModel)
+	public, err = modelcatalog.SanitizeChannelModel(channelModel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +78,6 @@ func TestSanitizeChannelModelAvailabilityIsIndependentOfVariants(t *testing.T) {
 }
 
 func TestChannelModelMatchesIntentUsesPersistedCapabilityContract(t *testing.T) {
-	svc := &Service{}
 	profile := DefaultModelCapabilityConfigForModel(string(model.ChannelInterfaceOpenAIImage), "image-model")
 	profile.Image.References.MaxImages = 1
 	channelModel := &model.ChannelModel{
@@ -90,7 +88,7 @@ func TestChannelModelMatchesIntentUsesPersistedCapabilityContract(t *testing.T) 
 		CapabilityConfigJSON: mustEncodeModelCapabilityConfig(t, profile),
 	}
 
-	matched, err := svc.channelModelMatchesIntent(channelModel, &ModelRequestIntent{
+	matched, err := modelcatalog.ChannelModelMatchesIntent(channelModel, &ModelRequestIntent{
 		Capability: "image",
 		Inputs:     map[string]int{"image": 2},
 	})
@@ -102,7 +100,7 @@ func TestChannelModelMatchesIntentUsesPersistedCapabilityContract(t *testing.T) 
 	}
 
 	channelModel.CapabilityConfigJSON = `{`
-	if _, err := svc.channelModelMatchesIntent(channelModel, &ModelRequestIntent{Capability: "image"}); err == nil {
+	if _, err := modelcatalog.ChannelModelMatchesIntent(channelModel, &ModelRequestIntent{Capability: "image"}); err == nil {
 		t.Fatal("corrupt persisted capability config should fail closed")
 	}
 }

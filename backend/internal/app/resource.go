@@ -76,9 +76,6 @@ func (s *Service) CompleteChunkedResourceUpload(u, uploadID string) (*model.Reso
 func (s *Service) ImportResourceURL(u, rawURL, kind string, w, ht int, dur int64, id ...string) (*model.Resource, error) {
 	return resource.ImportURLWithPolicy(s.resourceDomain(), s.IsLocalMode(), s.RuntimePolicy, u, rawURL, kind, w, ht, dur, id...)
 }
-func normalizedResourceUploadKey(values []string) *string {
-	return localasset.NormalizedUploadKey(values)
-}
 func resourceUploadInProgress() *AppError { return resource.UploadInProgress() }
 func (s *Service) OpenResource(u, id string) (*model.Resource, io.ReadCloser, error) {
 	return s.resourceDomain().Open(u, id)
@@ -86,17 +83,3 @@ func (s *Service) OpenResource(u, id string) (*model.Resource, io.ReadCloser, er
 func (s *Service) openResourceRange(u string, item *model.Resource, rng string) (*ResourceStream, error) {
 	return s.resourceDomain().OpenOwnedRange(u, item, rng)
 }
-func (s *Service) storeResource(u, kind, name, mime string, sz int64, w, ht int, dur int64, body io.Reader, key *string, _ bool) (*model.Resource, bool, error) {
-	return s.resourceDomain().Store(u, kind, name, mime, sz, w, ht, dur, body, key)
-}
-func (s *Service) storeResourceObject(item *model.Resource, name string, body io.Reader) (string, error) {
-	return s.resourceDomain().WriteObject(item, name, body)
-}
-func (s *Service) retryStoredResource(u string, item *model.Resource, kind, mime string, sz int64, body io.Reader, _ ...bool) (*model.Resource, error) {
-	return resource.RetryOwnedItem(s.resourceDomain(), u, item, kind, mime, sz, body)
-}
-func intValue(value any) int { return resource.IntValue(value) }
-func resourceFileExtension(fileName, mimeType, kind string) string {
-	return localasset.FileExtension(fileName, mimeType, kind)
-}
-func normalizeSingleByteRange(value string) string { return localasset.NormalizeSingleByteRange(value) }

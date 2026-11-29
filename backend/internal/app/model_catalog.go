@@ -1,9 +1,6 @@
 package app
 
-import (
-	"infinite-canvas/backend/internal/model"
-	"infinite-canvas/backend/internal/modelcatalog"
-)
+import "infinite-canvas/backend/internal/modelcatalog"
 
 type ModelCatalogSource = modelcatalog.CatalogSource
 type ModelCatalogResponse = modelcatalog.CatalogResponse
@@ -23,12 +20,4 @@ func (s *Service) ModelCatalog(intent *ModelRequestIntent) (*ModelCatalogRespons
 
 func (s *Service) publicSystemChannelCatalog(intent *ModelRequestIntent) ([]PublicChannelCatalog, error) {
 	return modelcatalog.PublicSystemChannelCatalogFromRepo(s.repo, intent)
-}
-
-func (s *Service) sanitizeChannelModel(cm *model.ChannelModel) (PublicChannelModel, error) {
-	return modelcatalog.SanitizeChannelModel(cm)
-}
-
-func (s *Service) channelModelMatchesIntent(cm *model.ChannelModel, intent *ModelRequestIntent) (bool, error) {
-	return modelcatalog.ChannelModelMatchesIntent(cm, intent)
 }
