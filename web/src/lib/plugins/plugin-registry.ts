@@ -1,19 +1,7 @@
-import type { EditorSlotKind, PluginManifest, PluginManifestV2, RegisteredPlugin } from "./plugin-types";
-import { unregisterPluginSlots } from "./editor-slot-registry";
+import type { PluginManifest, PluginManifestV2, RegisteredPlugin } from "./plugin-types";
 import { registerPluginCanvasNodes, unregisterNodeDefinitions } from "@/lib/canvas/node-registry";
 
 const registeredPlugins = new Map<string, RegisteredPlugin>();
-
-const EDITOR_SLOT_KINDS: EditorSlotKind[] = [
-    "timeline-panel",
-    "preview-renderer",
-    "inspector",
-    "asset-ingest",
-    "subtitle-tool",
-    "transcription-provider",
-    "export-renderer",
-    "ai-assistant",
-];
 
 function assertManifest(manifest: PluginManifest | PluginManifestV2) {
     if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(manifest.id)) throw new Error("插件 ID 必须使用 kebab-case");
@@ -23,18 +11,6 @@ function assertManifest(manifest: PluginManifest | PluginManifestV2) {
         throw new Error(`不支持的插件 API 版本：${apiVersion}`);
     }
     if (new Set(manifest.permissions).size !== manifest.permissions.length) throw new Error("插件权限不能重复");
-    if (manifest.apiVersion !== "beeftv.plugin/v1") assertManifestV2(manifest);
-}
-
-function assertManifestV2(manifest: PluginManifestV2) {
-    if (manifest.contributes.editorSlots?.length) {
-        for (const slot of manifest.contributes.editorSlots) {
-            if (!EDITOR_SLOT_KINDS.includes(slot.slot)) throw new Error(`未知的编辑器插槽类型：${slot.slot}`);
-            if (slot.priority !== undefined && (typeof slot.priority !== "number" || Number.isNaN(slot.priority))) {
-                throw new Error(`编辑器插槽 ${slot.slot} 的 priority 必须是数字`);
-            }
-        }
-    }
 }
 
 export function registerPlugin(plugin: RegisteredPlugin) {
@@ -48,10 +24,6 @@ export function registerPlugin(plugin: RegisteredPlugin) {
     if (existing && existing.manifest.version !== plugin.manifest.version) {
         throw new Error(`插件 ${plugin.manifest.id} 已注册其他版本`);
     }
-    if (plugin.manifest.apiVersion !== "beeftv.plugin/v1") {
-        // v2：编辑器插槽声明由注册器提取存储；UI 渲染函数由插件 activate() 阶段经 registerEditorSlot 提供。
-        plugin.editorSlots = plugin.manifest.contributes.editorSlots ?? [];
-    }
     if (plugin.manifest.contributes.canvasNodes?.length) {
         registerPluginCanvasNodes(plugin.manifest.id, plugin.manifest.contributes.canvasNodes);
     }
@@ -60,7 +32,6 @@ export function registerPlugin(plugin: RegisteredPlugin) {
 
 export function unregisterPlugin(pluginId: string) {
     unregisterNodeDefinitions(pluginId);
-    unregisterPluginSlots(pluginId);
     registeredPlugins.delete(pluginId);
 }
 

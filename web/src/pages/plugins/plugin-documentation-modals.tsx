@@ -112,7 +112,6 @@ export function PluginDetailsModal({ plugin, management, restoreFocus, onClose }
         contributions?.providers?.length ? "模型渠道" : "",
         contributions?.canvasNodes?.length ? "画布节点" : "",
         contributions?.workflows?.length ? "工作流" : "",
-        contributions && "editorSlots" in contributions && contributions.editorSlots?.length ? "编辑器扩展" : "",
     ].filter(Boolean);
     return (
         <AppModal

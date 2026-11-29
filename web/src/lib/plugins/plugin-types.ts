@@ -6,26 +6,9 @@ export const PLUGIN_API_VERSION = "beeftv.plugin/v1" as const;
 export const PLUGIN_API_VERSION_V2 = "beeftv.plugin/v2" as const;
 export const PLUGIN_API_VERSION_V3 = "beeftv.plugin/v3" as const;
 
-export type EditorSlotKind =
-    | "timeline-panel"
-    | "preview-renderer"
-    | "inspector"
-    | "asset-ingest"
-    | "subtitle-tool"
-    | "transcription-provider"
-    | "export-renderer"
-    | "ai-assistant";
-
-export type EditorSlotContribution = {
-    slot: EditorSlotKind;
-    priority?: number;
-};
-
 export type EditorPluginPermission = "timeline.read" | "timeline.write" | "timeline.command" | "export.run";
 
-export type PluginContributionsV2 = PluginContributions & {
-    editorSlots?: EditorSlotContribution[];
-};
+export type PluginContributionsV2 = PluginContributions;
 
 // 注意：必须把 permissions 一并 Omit 掉再完全替换，否则数组交叉类型会被归约为 v1 的 PluginPermission[]，v2 权限字面量无法赋值。
 export type PluginManifestV2 = Omit<PluginManifest, "apiVersion" | "contributes" | "permissions"> & {
@@ -295,13 +278,10 @@ export type RegisteredPlugin = {
     agentActions?: PluginAgentAction[];
     /** Pure, bounded projection: never return embedded media or provider credentials. */
     readAgentNode?: (node: import("@/types/canvas").CanvasNodeData, snapshot: import("@/lib/canvas/canvas-operation-contract").CanvasSnapshot) => Record<string, unknown>;
-    /** v1 或 v2 插件清单；v2 清单结构为 v1 超集（含 editorSlots 声明）。 */
+    /** v1、v2 或 v3 插件清单。 */
     manifest: PluginManifest | PluginManifestV2;
     source?: "bundled" | "uploaded" | string;
     setup?: (host: BeefTVPluginHost) => Promise<(() => void) | void> | (() => void) | void;
-    /** v2 插件由注册器从 manifest 提取的编辑器插槽声明（v1 插件无此字段）。 */
-    editorSlots?: EditorSlotContribution[];
-    /** v2 插件 UI 插槽的实际渲染函数由插件 activate() 阶段经 registerEditorSlot 提供。 */
 };
 
 export type PluginInstallation = {
@@ -534,13 +514,6 @@ export type PluginAssetItemActionContribution = {
     onSelect: (ctx: PluginAssetItemActionContext) => void | Promise<void>;
 };
 
-export type PluginEditorSlotContribution = {
-    id: string;
-    title: string;
-    order?: number;
-    render: (context: { projectId: string; currentTimeMs: number }) => ReactNode;
-};
-
 export type PluginAppPageProps = {
     pluginId: string;
     subpath: string;
@@ -644,22 +617,6 @@ export type PluginSlotMap = {
     "assistant.toolCard": PluginAssistantToolCardContribution;
     "assets.source": PluginAssetSourceContribution;
     "assets.itemActions": PluginAssetItemActionContribution;
-    "editor.leftSidebar.panels": PluginEditorSlotContribution;
-    "editor.rightInspector.sections": PluginEditorSlotContribution;
-    "editor.bottomDock.tabs": PluginEditorSlotContribution;
-    "editor.previewOverlay": PluginEditorSlotContribution;
-    "editor.timeline.trackHeaders": PluginEditorSlotContribution;
-    "editor.timeline.clipOverlays": PluginEditorSlotContribution;
-    "editor.toolbar.actions": PluginEditorSlotContribution;
-    "editor.contextMenu.items": PluginEditorSlotContribution;
-    "editor.timeline-panel": PluginEditorSlotContribution;
-    "editor.preview-renderer": PluginEditorSlotContribution;
-    "editor.inspector": PluginEditorSlotContribution;
-    "editor.asset-ingest": PluginEditorSlotContribution;
-    "editor.subtitle-tool": PluginEditorSlotContribution;
-    "editor.transcription-provider": PluginEditorSlotContribution;
-    "editor.export-renderer": PluginEditorSlotContribution;
-    "editor.ai-assistant": PluginEditorSlotContribution;
     "app.page": PluginAppPageContribution;
     "app.sidebar": PluginAppSidebarContribution;
     "app.command": PluginAppCommandContribution;

@@ -11,12 +11,10 @@ import {
     registerToolbarTools,
     type ToolbarId,
 } from "@/lib/canvas/tool-registry";
-import { registerEditorSlot, unregisterPluginSlots } from "@/lib/plugins/editor-slot-registry";
 import { disposePluginEvents } from "@/lib/plugins/plugin-events";
 import { getRegisteredPlugin } from "@/lib/plugins/plugin-registry";
 import { usePluginStore } from "@/stores/use-plugin-store";
 import type {
-    EditorSlotKind,
     GenerationSubmitContext,
     GenerationSubmitPatch,
     PluginCanvasNodeSlotContribution,
@@ -45,43 +43,6 @@ const canvasNodeRenderersByType = new Map<
 const canvasNodeOwnerByType = new Map<string, string>();
 const listeners = new Set<() => void>();
 let nextEntrySeq = 1;
-
-const EDITOR_SLOT_MAP: Record<
-    | "editor.leftSidebar.panels"
-    | "editor.rightInspector.sections"
-    | "editor.bottomDock.tabs"
-    | "editor.previewOverlay"
-    | "editor.timeline.trackHeaders"
-    | "editor.timeline.clipOverlays"
-    | "editor.toolbar.actions"
-    | "editor.contextMenu.items"
-    | "editor.timeline-panel"
-    | "editor.preview-renderer"
-    | "editor.inspector"
-    | "editor.asset-ingest"
-    | "editor.subtitle-tool"
-    | "editor.transcription-provider"
-    | "editor.export-renderer"
-    | "editor.ai-assistant",
-    EditorSlotKind
-> = {
-    "editor.leftSidebar.panels": "asset-ingest",
-    "editor.rightInspector.sections": "inspector",
-    "editor.bottomDock.tabs": "timeline-panel",
-    "editor.previewOverlay": "preview-renderer",
-    "editor.timeline.trackHeaders": "subtitle-tool",
-    "editor.timeline.clipOverlays": "transcription-provider",
-    "editor.toolbar.actions": "export-renderer",
-    "editor.contextMenu.items": "ai-assistant",
-    "editor.timeline-panel": "timeline-panel",
-    "editor.preview-renderer": "preview-renderer",
-    "editor.inspector": "inspector",
-    "editor.asset-ingest": "asset-ingest",
-    "editor.subtitle-tool": "subtitle-tool",
-    "editor.transcription-provider": "transcription-provider",
-    "editor.export-renderer": "export-renderer",
-    "editor.ai-assistant": "ai-assistant",
-};
 
 function notifyListeners(): void {
     for (const listener of listeners) {
@@ -284,16 +245,6 @@ export function contributeSlot<K extends PluginSlotName>(
                 },
             },
         ]);
-    } else if (slot in EDITOR_SLOT_MAP) {
-        const editorPayload = payload as PluginSlotMap["editor.leftSidebar.panels"];
-        const mappedKind = EDITOR_SLOT_MAP[slot as keyof typeof EDITOR_SLOT_MAP];
-        const disposeEditor = registerEditorSlot({
-            pluginId,
-            slot: mappedKind,
-            priority: -(editorPayload.order ?? 0),
-            render: () => editorPayload.render({ projectId: "", currentTimeMs: 0 }),
-        });
-        bridgeDisposers.push(disposeEditor);
     }
 
     const cleanup = () => {
@@ -342,7 +293,6 @@ export function disposePluginContributions(pluginId: string): void {
         fn();
     }
     syncPluginCanvasNodeDefinitions(pluginId);
-    unregisterPluginSlots(pluginId);
     disposePluginEvents(pluginId);
 }
 
