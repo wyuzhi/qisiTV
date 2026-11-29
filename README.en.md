@@ -43,11 +43,11 @@
 
 ## Recent updates
 
+- **[v2.6.2](https://github.com/glanderness/BeefTV/releases/tag/v2.6.2)** — Added built-in assistant web search and web page reading (out of the box with BeefTV official compute, or configurable under Settings → General → Web Search with local and proxy support); also lets the assistant set up third-party channels, plugins, and skills from your API key and docs, and keeps user-installed plugins working across upgrades and storage folder changes.
 - **[v2.6.1](https://github.com/glanderness/BeefTV/releases/tag/v2.6.1)** — Fixed an issue on Mac where external agent edits stopped refreshing the canvas after switching canvases, keeping canvas and asset library changes synced in real time, and fixed storyboard link mismatches; streamlined built-in assistant and external MCP tools with 5 official skills, plus assistant support for media upscaling, smart erase, and focusing canvas nodes or timeline playback.
 - **[v2.6.0](https://github.com/glanderness/BeefTV/releases/tag/v2.6.0)** — Promoted Canvas Timeline to the top bar with fast native local rendering and manual time entry for video trimming; upgraded the built-in assistant with per-canvas budget mandates, in-chat approval cards, multimodal media review, and audio transcription, and fixed text streaming, stop-retrieval, and canvas deletion issues.
 - **[v2.5.1](https://github.com/glanderness/BeefTV/releases/tag/v2.5.1)** — Added Midjourney v8.2 style controls with 1K/2K presets and prompt size sync; adjusted default 2K sizes to avoid 4K billing, improved mask-edit, workflow panning, storyboard linking, and project/assistant/Windows update stability.
 - **[v2.5.0](https://github.com/glanderness/BeefTV/releases/tag/v2.5.0)** — Redesigned built-in assistant with document/scanned PDF reading, file export, Creative Bible, session fork, multi-model confirm, and external MCP; added auto local project downloads, in-app proxy, and new model protocols.
-- **[v2.4.5](https://github.com/glanderness/BeefTV/releases/tag/v2.4.5)** — Improved built-in assistant reliability, and added automatic model and pricing sync for official compute, reference audio connections and direct upload, and automatic fallback playback for videos with sound but no picture.
 
 [All releases and detailed notes](https://github.com/glanderness/BeefTV/releases)
 

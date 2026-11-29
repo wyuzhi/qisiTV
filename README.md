@@ -43,11 +43,11 @@
 
 ## 最近更新
 
+- **[v2.6.2](https://github.com/glanderness/BeefTV/releases/tag/v2.6.2)** — 新增内置助手联网搜索与网页文档读取能力：使用 BeefTV 官方算力开箱可用，自带 Key 用户可在「账号设置 → 通用设置 → 联网搜索」配置 DeepSeek、Tavily、Exa 或自定义搜索服务，并兼容本机与代理环境；同时支持把第三方 API Key 和接口文档直接交给助手完成模型渠道配置、安装插件与技能，并修复切换存储目录后已装用户插件失效的问题。
 - **[v2.6.1](https://github.com/glanderness/BeefTV/releases/tag/v2.6.1)** — 修复 Mac 切换画布后外部 Agent 操作画布不刷新或界面卡顿的问题，外部写入与素材库实时同步，并修复分镜连线资产不同步导致的提示词报红拦截；升级内置助手与外部 MCP 精简工具入口、自带 5 个官方创作技能，并支持助手调用画质超分、视频智能擦除与直接聚焦画布和时间线。
 - **[v2.6.0](https://github.com/glanderness/BeefTV/releases/tag/v2.6.0)** — 画布顶栏新增「时间线」入口，支持本机原生快速拼片导出与视频裁剪手动输入精确时间；内置创作助手升级本片预算包与对话内原地审批、多模型影音审片与音视频转写、回复中断不再重复扣费，并修复文本节点流式输出、停止自动取回与删画布卡死问题。
 - **[v2.5.1](https://github.com/glanderness/BeefTV/releases/tag/v2.5.1)** — 新增 Midjourney v8.2 风格参数面板与 1K/2K 预设；调整默认 2K 出图尺寸避免第三方误计 4K，优化局部重绘模型切换、工作流画布平移、分镜素材关联与插件卡片排版，并提升项目列表加载、内置助手启动与 Windows 自动更新稳定性。
 - **[v2.5.0](https://github.com/glanderness/BeefTV/releases/tag/v2.5.0)** — 内置创作助手全面升级并改版侧栏界面，支持文档与扫描 PDF 读取、文件导出、创作设定集、对话分叉、多模型合并确认与外部 MCP 接入；新增项目素材自动保存本地、应用内网络代理、视频快捷裁剪及更多模型协议支持。
-- **[v2.4.5](https://github.com/glanderness/BeefTV/releases/tag/v2.4.5)** — 内置创作助手更稳定，支持官方模型与价格自动刷新、参考音频连线与本地直传，以及有声无画视频自动兼容播放。
 
 [查看全部版本与详细说明](https://github.com/glanderness/BeefTV/releases)
 
