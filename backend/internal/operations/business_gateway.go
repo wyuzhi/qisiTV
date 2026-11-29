@@ -39,6 +39,7 @@ const (
 // available to full-access built-in assistants through business.list/call.
 type BusinessCatalogItem struct {
 	ID                string         `json:"id"`
+	Category          string         `json:"category,omitempty"`
 	Summary           string         `json:"summary"`
 	Method            string         `json:"method"`
 	Path              string         `json:"path"`
@@ -68,19 +69,21 @@ type BusinessCallRequest struct {
 // BusinessGateway bridges the operation registry to the mounted local business
 // catalog in-process without loopback hops or bypassing paid generation approval.
 type BusinessGateway interface {
-	ListBusinessTools(query, method string, readOnlyOnly bool, offset, limit int) (items []BusinessCatalogItem, total int)
+	ListBusinessTools(category, query, method string, readOnlyOnly bool, offset, limit int) (items []BusinessCatalogItem, total int)
 	CallBusinessTool(ctx context.Context, userID string, req BusinessCallRequest) (any, error)
 }
 
 func registerBusinessGatewayOps(r *Registry) {
 	r.Register(Op{
 		ID:             "business.list",
-		Summary:        "列出当前工作区可调用的底层业务接口（仅完全访问模式，支持关键词/方法筛选与分页）",
+		Category:       "workspace",
+		Summary:        "按能力分类或关键词列出当前工作区可调用的底层业务接口（仅完全访问模式，支持分类/方法筛选与分页）",
 		ReadOnly:       true,
 		AssistantOnly:  true,
 		FullAccessOnly: true,
 		Scope:          ScopeWorkspaceRead,
 		Params: json.RawMessage(`{"type":"object","properties":{` +
+			`"category":{"type":"string","enum":["canvas","storyboard","generate","media","timeline","library","workspace"],"description":"按能力命名空间筛选"},` +
 			`"query":{"type":"string","description":"按接口名、路径或说明筛选"},` +
 			`"method":{"type":"string","enum":["GET","POST","PUT","PATCH","DELETE"],"description":"按 HTTP 方法筛选"},` +
 			`"readOnly":{"type":"boolean","description":"只列只读接口"},` +
@@ -91,6 +94,7 @@ func registerBusinessGatewayOps(r *Registry) {
 	})
 	r.Register(Op{
 		ID:             "business.call",
+		Category:       "workspace",
 		Summary:        "调用 business_list 列出的工作区底层业务接口（仅完全访问模式；提交计费生成须走 canvas_generation_propose）",
 		ReadOnly:       false,
 		AssistantOnly:  true,
@@ -113,6 +117,7 @@ func opBusinessList(ctx *Context, raw json.RawMessage) (any, error) {
 		return nil, Unsupported("business_gateway_unavailable", "当前运行环境不支持底层工作区接口发现")
 	}
 	var args struct {
+		Category string `json:"category"`
 		Query    string `json:"query"`
 		Method   string `json:"method"`
 		ReadOnly bool   `json:"readOnly"`
@@ -122,7 +127,7 @@ func opBusinessList(ctx *Context, raw json.RawMessage) (any, error) {
 	if err := decodeParams(raw, &args); err != nil {
 		return nil, err
 	}
-	if args.Offset < 0 || args.Limit < 0 || len(args.Query) > 200 {
+	if args.Offset < 0 || args.Limit < 0 || len(args.Query) > 200 || len(args.Category) > 64 {
 		return nil, InvalidArg("invalid_params", "底层接口查询参数无效")
 	}
 	limit := args.Limit
@@ -132,7 +137,7 @@ func opBusinessList(ctx *Context, raw json.RawMessage) (any, error) {
 	if limit > businessListMaxLimit {
 		limit = businessListMaxLimit
 	}
-	items, total := ctx.BusinessGateway.ListBusinessTools(strings.TrimSpace(args.Query), strings.ToUpper(strings.TrimSpace(args.Method)), args.ReadOnly, args.Offset, limit)
+	items, total := ctx.BusinessGateway.ListBusinessTools(strings.ToLower(strings.TrimSpace(args.Category)), strings.TrimSpace(args.Query), strings.ToUpper(strings.TrimSpace(args.Method)), args.ReadOnly, args.Offset, limit)
 	if items == nil {
 		items = []BusinessCatalogItem{}
 	}

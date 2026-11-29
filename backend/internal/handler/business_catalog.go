@@ -7,12 +7,14 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"infinite-canvas/backend/internal/operations"
 )
 
 // BusinessCatalog describes only mounted business handlers. It never grants
 // desktop trust or accepts a model-supplied URL or header map.
 type BusinessTool struct {
 	ID                string         `json:"id"`
+	Category          string         `json:"category,omitempty"`
 	Summary           string         `json:"summary"`
 	Method            string         `json:"method"`
 	Path              string         `json:"path"`
@@ -55,12 +57,19 @@ func businessRouteAllowed(method, p string) bool {
 			return false
 		}
 	}
-	for _, prefix := range []string{"/assets", "/asset-folders", "/resources", "/canvas-projects", "/canvas-folders", "/projects", "/project-folders", "/voice-profiles", "/style-profiles", "/tasks", "/timeline", "/depth-captures", "/creation-runs", "/creation-conversations", "/skills", "/plugins", "/settings/prompt-templates"} {
+	for _, prefix := range []string{"/assets", "/asset-folders", "/resources", "/canvas-projects", "/canvas-folders", "/canvas-workflows", "/canvas-workflow-runs", "/canvas-workflow-operations", "/projects", "/project-folders", "/voice-profiles", "/style-profiles", "/tasks", "/timeline", "/depth-captures", "/creation-runs", "/creation-conversations", "/skills", "/plugins", "/settings/prompt-templates"} {
 		if p == prefix || strings.HasPrefix(p, prefix+"/") {
 			return true
 		}
 	}
+	if method == http.MethodGet && (p == "/media-upscale/capabilities" || p == "/video-subtitle-erase/capabilities") {
+		return true
+	}
 	return p == "/workspace/model-config" || p == "/workspace/bootstrap" || p == "/ai/models"
+}
+
+func businessToolCategory(p string) string {
+	return operations.CategoryForBusinessPath(p)
 }
 
 func NewBusinessCatalog(routes gin.RoutesInfo) *BusinessCatalog {
@@ -86,13 +95,14 @@ func NewBusinessCatalog(routes gin.RoutesInfo) *BusinessCatalog {
 			properties["file"] = map[string]any{"type": "object", "properties": map[string]any{"name": map[string]any{"type": "string"}, "mimeType": map[string]any{"type": "string"}, "data": map[string]any{"type": "string", "description": "Base64 file bytes"}}, "required": []string{"name", "data"}, "additionalProperties": false}
 		}
 		id := "business_" + strings.ToLower(route.Method) + "_" + strings.NewReplacer("/", "_", ":", "", "-", "_").Replace(strings.TrimPrefix(p, "/"))
-		c.Tools = append(c.Tools, BusinessTool{ID: id, Summary: route.Method + " " + p, Method: route.Method, Path: p, ReadOnly: readOnly, Params: map[string]any{"type": "object", "properties": properties, "additionalProperties": false}})
+		c.Tools = append(c.Tools, BusinessTool{ID: id, Category: businessToolCategory(p), Summary: route.Method + " " + p, Method: route.Method, Path: p, ReadOnly: readOnly, Params: map[string]any{"type": "object", "properties": properties, "additionalProperties": false}})
 	}
 	sort.Slice(c.Tools, func(i, j int) bool { return c.Tools[i].ID < c.Tools[j].ID })
 	enrichBusinessSchemas(c)
 	for i := range c.Tools {
 		t := &c.Tools[i]
-		if t.Method == "POST" && (t.Path == "/tasks" || t.Path == "/tasks/:id/retry" || t.Path == "/creation-runs/:id/execute") {
+		if t.Method == "POST" && (t.Path == "/tasks" || t.Path == "/tasks/:id/retry" || t.Path == "/creation-runs/:id/execute" ||
+			t.Path == "/canvas-workflows/:id/runs" || t.Path == "/canvas-workflow-runs/:id/retry" || t.Path == "/canvas-workflow-runs/:id/select-image") {
 			t.SubmitsGeneration = true
 			t.Cost = "selected-channel"
 			t.Summary += "；提交生成，按所选渠道计费，由外部调用方审批"

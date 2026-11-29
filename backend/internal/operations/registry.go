@@ -32,6 +32,7 @@ type Context struct {
 	Binder          DomainBinder
 	TaskControl     TaskController
 	BusinessGateway BusinessGateway
+	MediaDeriver    MediaDeriver
 }
 
 // DB returns the active transaction DB when executing inside a write operation,
@@ -58,6 +59,7 @@ type ReplayProjection func(ctx *Context, params json.RawMessage, stored any) (an
 // Op 是操作的唯一定义，手工 UI、CLI、MCP 与内置助手都由它派生。
 type Op struct {
 	ID                string
+	Category          string
 	Summary           string
 	ReadOnly          bool
 	Scope             Scope
@@ -78,6 +80,7 @@ type Op struct {
 // Descriptor 是给客户端做能力发现用的稳定描述。
 type Descriptor struct {
 	ID                string          `json:"id"`
+	Category          string          `json:"category,omitempty"`
 	Summary           string          `json:"summary"`
 	ReadOnly          bool            `json:"readOnly"`
 	Scope             Scope           `json:"scope"`
@@ -94,6 +97,7 @@ type Registry struct {
 	store           *Store
 	ops             map[string]*Op
 	businessGateway BusinessGateway
+	mediaDeriver    MediaDeriver
 }
 
 func NewRegistry(binder DomainBinder, store *Store) *Registry {
@@ -103,6 +107,12 @@ func NewRegistry(binder DomainBinder, store *Store) *Registry {
 func (r *Registry) SetBusinessGateway(gateway BusinessGateway) {
 	if r != nil {
 		r.businessGateway = gateway
+	}
+}
+
+func (r *Registry) SetMediaDeriver(deriver MediaDeriver) {
+	if r != nil {
+		r.mediaDeriver = deriver
 	}
 }
 
@@ -157,7 +167,11 @@ func (op *Op) Descriptor() Descriptor {
 	if (op.ReadOnly || op.ReplaySafe) && !op.ReplayUnsafe {
 		replay = "safe"
 	}
-	return Descriptor{ID: op.ID, Summary: op.Summary, ReadOnly: op.ReadOnly, Scope: op.Scope, Params: op.writeAwareParams(), AssistantModes: op.assistantModes(), Replay: replay, SubmitsGeneration: op.SubmitsGeneration, NoTurnCanvas: op.NoTurnCanvas}
+	category := strings.TrimSpace(op.Category)
+	if category == "" {
+		category = CategoryForOp(op.ID)
+	}
+	return Descriptor{ID: op.ID, Category: category, Summary: op.Summary, ReadOnly: op.ReadOnly, Scope: op.Scope, Params: op.writeAwareParams(), AssistantModes: op.assistantModes(), Replay: replay, SubmitsGeneration: op.SubmitsGeneration, NoTurnCanvas: op.NoTurnCanvas}
 }
 
 func (op *Op) assistantModes() []string {
@@ -373,7 +387,7 @@ func (r *Registry) Execute(req Request) (Result, error) {
 		if trackCanvasWrite {
 			beforeCanvasRaw, _ = domain.UserCanvasProject(req.UserID, target.CanvasID)
 		}
-		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway}
+		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway, MediaDeriver: r.mediaDeriver}
 		if controller, ok := r.binder.(TaskController); ok {
 			execCtx.TaskControl = controller
 		}

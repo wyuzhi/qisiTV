@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"infinite-canvas/backend/internal/agentguide"
 	"infinite-canvas/backend/internal/agentops"
 	"infinite-canvas/backend/internal/buildinfo"
 )
@@ -18,12 +19,12 @@ const (
 
 var errSkillNotOwned = errors.New("skill directory is not managed by BeefTV")
 
-func markerContent() []byte {
+func markerContent(skillName string) []byte {
 	version := strings.TrimSpace(buildinfo.Version)
 	if version == "" {
 		version = "dev"
 	}
-	return []byte("source: " + skillSource + "\nversion: " + version + "\nskill: " + SkillName + "\n")
+	return []byte("source: " + skillSource + "\nversion: " + version + "\nskill: " + skillName + "\n")
 }
 
 // writeFileAtomic replaces a file without leaving a half-written skill.
@@ -57,12 +58,14 @@ func (m *Manager) skillDirs(kind agentops.ClientKind) []string {
 
 func (m *Manager) skillInstalled(kind agentops.ClientKind) bool {
 	dirs := m.skillDirs(kind)
-	if len(dirs) == 0 {
+	if len(dirs) == 0 || len(managedSkills) == 0 {
 		return false
 	}
 	for _, dir := range dirs {
-		if !managedSkillReady(filepath.Join(dir, SkillName)) {
-			return false
+		for _, skill := range managedSkills {
+			if !managedSkillReady(filepath.Join(dir, skill.Name)) {
+				return false
+			}
 		}
 	}
 	return true
@@ -98,20 +101,25 @@ func (m *Manager) installSkill(kind agentops.ClientKind) error {
 	if len(dirs) == 0 {
 		return ErrUnsupported
 	}
-	if len(canvasSkill) == 0 {
+	if len(managedSkills) == 0 {
 		return errors.New("内置技能为空")
 	}
 	var lastErr error
 	for _, dir := range dirs {
-		if err := installManagedSkill(dir); err != nil {
-			lastErr = err
+		for _, skill := range managedSkills {
+			if err := installManagedSkill(dir, skill); err != nil {
+				lastErr = err
+			}
 		}
 	}
 	return lastErr
 }
 
-func installManagedSkill(skillsDir string) error {
-	target := filepath.Join(skillsDir, SkillName)
+func installManagedSkill(skillsDir string, skill agentguide.ManagedSkill) error {
+	if len(skill.Content) == 0 {
+		return errors.New("内置技能为空")
+	}
+	target := filepath.Join(skillsDir, skill.Name)
 	info, err := os.Lstat(target)
 	switch {
 	case err == nil:
@@ -126,10 +134,10 @@ func installManagedSkill(skillsDir string) error {
 	default:
 		return fmt.Errorf("写入使用说明失败：%w", err)
 	}
-	if err := writeFileAtomic(filepath.Join(target, skillMarkerName), markerContent(), 0o644); err != nil {
+	if err := writeFileAtomic(filepath.Join(target, skillMarkerName), markerContent(skill.Name), 0o644); err != nil {
 		return fmt.Errorf("写入使用说明失败：%w", err)
 	}
-	if err := writeFileAtomic(filepath.Join(target, "SKILL.md"), canvasSkill, 0o644); err != nil {
+	if err := writeFileAtomic(filepath.Join(target, "SKILL.md"), skill.Content, 0o644); err != nil {
 		return fmt.Errorf("写入使用说明失败：%w", err)
 	}
 	return nil
@@ -142,21 +150,23 @@ func (m *Manager) removeSkill(kind agentops.ClientKind) error {
 	}
 	var lastErr error
 	for _, dir := range dirs {
-		target := filepath.Join(dir, SkillName)
-		// Only remove the directory this manager created and marked.
-		info, err := os.Lstat(target)
-		if err != nil {
-			if os.IsNotExist(err) {
+		for _, skill := range managedSkills {
+			target := filepath.Join(dir, skill.Name)
+			// Only remove the directory this manager created and marked.
+			info, err := os.Lstat(target)
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				lastErr = err
 				continue
 			}
-			lastErr = err
-			continue
-		}
-		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !markerOwned(target) {
-			continue
-		}
-		if err := os.RemoveAll(target); err != nil {
-			lastErr = fmt.Errorf("移除使用说明失败：%w", err)
+			if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 || !markerOwned(target) {
+				continue
+			}
+			if err := os.RemoveAll(target); err != nil {
+				lastErr = fmt.Errorf("移除使用说明失败：%w", err)
+			}
 		}
 	}
 	return lastErr

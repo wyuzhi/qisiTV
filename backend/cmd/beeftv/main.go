@@ -23,6 +23,7 @@ import (
 
 	"infinite-canvas/backend/internal/buildinfo"
 	"infinite-canvas/backend/internal/localipc"
+	"infinite-canvas/backend/internal/operations"
 	"infinite-canvas/backend/internal/runtimeinfo"
 )
 
@@ -89,6 +90,7 @@ type client struct {
 
 type opDescriptor struct {
 	ID                string          `json:"id"`
+	Category          string          `json:"category,omitempty"`
 	Summary           string          `json:"summary"`
 	ReadOnly          bool            `json:"readOnly"`
 	Scope             string          `json:"scope"`
@@ -472,18 +474,18 @@ func usage() {
   beeftv writes [--canvas <id>] [--json]
   beeftv undo <opId|latest> [--canvas <id>] [--json]
   beeftv client register --label <label> [--kind codex|claude|cursor|other] [--mode read-only|read-write] [--approval ask|caller|auto]
-  beeftv mcp serve [--read-only] [--all-business-tools]
+  beeftv mcp serve [--read-only] [--all-ops] [--all-business-tools]
 
 连接哪个工作区：不设 BEEFTV_BASE_URL 时自动连正在运行的 BeefTV 桌面应用，端口是动态的。
 BEEFTV_DATA_DIR 可以指向非默认数据目录。Windows 从用户目录下 .beeftv/runtime 读取对应
 工作区的运行信息，其他平台读取数据目录里的 runtime.json。升级后请重新打开 BeefTV。
 
-凭据：在 BeefTV 的设置里新建一个客户端，把它给出的 BEEFTV_CLIENT_ID 与 BEEFTV_CLIENT_TOKEN
+凭据：在侧栏「BeefTV MCP」页新建连接，把它给出的 BEEFTV_CLIENT_ID 与 BEEFTV_CLIENT_TOKEN
 填进环境变量即可，不需要桌面令牌。一键接入改用 BEEFTV_CLIENT_TOKEN_FILE 指向 BeefTV 数据目录里的
 凭据文件，令牌不会出现在进程参数里；两者都给时以文件为准，文件不存在或为空按未授权处理。
 新连接默认开放全部业务工具，操作审批由外部 Agent 管理。
-MCP 默认只列出画布、素材、媒体与技能操作，底层业务接口通过 business.list 查找、business.call 调用；
-需要把每个底层接口单独列成工具时加 --all-business-tools（或设 BEEFTV_MCP_ALL_BUSINESS_TOOLS=1）。
+MCP 默认只直接暴露 15 个高频核心操作，外加 beeftv.discover 与 beeftv.call 两个统一分类入口（按 7 个能力域发现并调用其余操作与全部底层业务接口）；
+需要平铺列出全部工作区操作时加 --all-ops（或设 BEEFTV_MCP_ALL_OPS=1），需要把每个底层接口单独列成工具时加 --all-business-tools（或设 BEEFTV_MCP_ALL_BUSINESS_TOOLS=1）。
 历史只读凭据继续保持只读；CLI 仍支持显式签发只读凭据。
 
 写操作必须带幂等键（CLI 的 --op-id / --operation-id，MCP 工具参数里的 operationId）：重试同一操作要复用同一个值。
@@ -956,7 +958,8 @@ func runMCP(c *client, args []string) error {
 	}
 	fs := flag.NewFlagSet("mcp serve", flag.ContinueOnError)
 	readOnly := fs.Bool("read-only", false, "只暴露只读工具")
-	allBusiness := fs.Bool("all-business-tools", os.Getenv("BEEFTV_MCP_ALL_BUSINESS_TOOLS") == "1", "把每个底层业务接口注册成单独的工具（默认只给 business.list / business.call 两个入口）")
+	allOps := fs.Bool("all-ops", os.Getenv("BEEFTV_MCP_ALL_OPS") == "1", "把全部工作区操作平铺为独立工具（默认只直接暴露高频核心工具，其余经 beeftv.discover / beeftv.call 按 7 个能力标签发现与调用）")
+	allBusiness := fs.Bool("all-business-tools", os.Getenv("BEEFTV_MCP_ALL_BUSINESS_TOOLS") == "1", "把每个底层业务接口注册成单独的工具（默认经 beeftv.discover / beeftv.call 发现与调用）")
 	if err := fs.Parse(args[1:]); err != nil {
 		return flagError(err)
 	}
@@ -979,25 +982,38 @@ func runMCP(c *client, args []string) error {
 			filteredOps = append(filteredOps, op)
 		}
 	}
-	ops = filteredOps
-	registeredTools := len(ops)
+	directOps := make([]opDescriptor, 0, len(filteredOps))
+	deferredOps := make([]opDescriptor, 0, len(filteredOps))
+	for _, op := range filteredOps {
+		if *allOps || operations.IsCoreDirectMCPOp(op.ID) {
+			directOps = append(directOps, op)
+		} else {
+			deferredOps = append(deferredOps, op)
+		}
+	}
+	registeredTools := len(directOps)
 	business, businessErr := c.businessTools(ctx)
 	if businessErr != nil {
 		var unavailable *cliError
 		if !errors.As(businessErr, &unavailable) || unavailable.code != exitNotFound {
 			return businessErr
 		}
-	} else if *allBusiness {
+		business = nil
+	}
+	if *allBusiness && len(business) > 0 {
 		registerBusinessMCP(server, c, business, *readOnly)
 		for _, tool := range business {
 			if !*readOnly || tool.ReadOnly {
 				registeredTools++
 			}
 		}
+		if len(deferredOps) > 0 {
+			registeredTools += registerUnifiedMCPGateway(server, c, deferredOps, filteredOps, nil, *readOnly)
+		}
 	} else {
-		registeredTools += registerBusinessGateway(server, c, business, *readOnly)
+		registeredTools += registerUnifiedMCPGateway(server, c, deferredOps, filteredOps, business, *readOnly)
 	}
-	for _, op := range ops {
+	for _, op := range directOps {
 		descriptor := op
 		server.AddTool(&mcp.Tool{Name: descriptor.ID, Description: descriptor.Summary, InputSchema: descriptor.Params,
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: descriptor.ReadOnly}},

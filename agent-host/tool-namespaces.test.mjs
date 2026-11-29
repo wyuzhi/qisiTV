@@ -1,0 +1,198 @@
+import { describe, expect, test } from 'bun:test';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createServer } from 'node:http';
+import { ModelRuntime } from '@earendil-works/pi-coding-agent';
+import { createModels } from '@earendil-works/pi-ai/models';
+import { createDurableSessionStore } from './durable-session-owner.mjs';
+import {
+  DEFAULT_BEEFTV_NAMESPACES,
+  DEFERRED_HOST_TOOL_LABELS,
+  buildHostNamespaceExtensions,
+  resolveHostToolCategory,
+} from './tool-namespaces.mjs';
+
+const descriptors = JSON.parse(
+  fs.readFileSync(new URL('./operation-descriptors.fixture.json', import.meta.url), 'utf8'),
+);
+
+describe('Pi native 7-namespace host tool organization', () => {
+  test('every fixture descriptor resolves to one of the 7 canonical namespaces', () => {
+    const valid = new Set(DEFAULT_BEEFTV_NAMESPACES.map((ns) => ns.name));
+    expect(valid.size).toBe(7);
+    for (const d of descriptors) {
+      const cat = resolveHostToolCategory({ label: d.id, category: d.category });
+      expect(valid.has(cat)).toBe(true);
+    }
+  });
+
+  test('buildHostNamespaceExtensions groups tools into 7 named Pi extensions with descriptions', () => {
+    const tools = descriptors.map((d) => ({
+      name: d.id.replace(/\./g, '_'),
+      label: d.id,
+      category: d.category,
+      description: d.summary,
+      parameters: d.params,
+      deferred: DEFERRED_HOST_TOOL_LABELS.has(d.id),
+      execute: async () => ({ output: [] }),
+    }));
+    const exts = buildHostNamespaceExtensions({ tools });
+    expect(exts).toHaveLength(7);
+    const byNs = new Map(exts.map((ext) => [ext.namespace?.name, ext]));
+    for (const ns of DEFAULT_BEEFTV_NAMESPACES) {
+      const ext = byNs.get(ns.name);
+      expect(ext).toBeDefined();
+      expect(ext.namespace.description.length).toBeGreaterThan(5);
+      expect(ext.tools.length).toBeGreaterThan(0);
+    }
+    const mediaToolNames = byNs.get('media').tools.map((t) => t.name);
+    expect(mediaToolNames).toContain('canvas_video_extract_frames');
+    expect(mediaToolNames).toContain('canvas_video_separate_audio');
+    expect(mediaToolNames).toContain('media_inspect');
+
+    const canvasToolNames = byNs.get('canvas').tools.map((t) => t.name);
+    expect(canvasToolNames).toContain('canvas_digest');
+  });
+
+  test('deferred set keeps core high-frequency tools direct and defers long-tail ops', () => {
+    for (const directCore of [
+      'canvas.get',
+      'canvas.nodes.create',
+      'canvas.node.configure',
+      'canvas.nodes.configure',
+      'canvas.edge.create',
+      'canvas.script.prepare',
+      'model.catalog',
+      'canvas.generation.propose',
+      'canvas.generation.submit',
+      'media.overview',
+      'media.inspect',
+      'asset.list',
+      'file.read',
+    ]) {
+      expect(DEFERRED_HOST_TOOL_LABELS.has(directCore)).toBe(false);
+    }
+    for (const deferredOp of [
+      'canvas.video.extract_frames',
+      'canvas.video.separate_audio',
+      'canvas.digest',
+      'media.check',
+      'media.review',
+      'canvas.timeline.update',
+      'canvas.timeline.render',
+      'business.list',
+      'business.call',
+    ]) {
+      expect(DEFERRED_HOST_TOOL_LABELS.has(deferredOp)).toBe(true);
+    }
+  });
+
+  test('Pi Durable E2E: exposes 7 BeefTV namespaces in codemode and discovers deferred media tools via tool_search', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beeftv-ns-e2e-'));
+    const seen = [];
+    let callIdx = 0;
+    const server = createServer(async (req, res) => {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const body = JSON.parse(raw);
+      seen.push(body);
+      callIdx += 1;
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      const frame = (delta, finish_reason = null) =>
+        res.write('data: ' + JSON.stringify({ id: 'c', object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }] }) + '\n\n');
+      if (callIdx === 1) {
+        frame({
+          role: 'assistant',
+          tool_calls: [{ index: 0, id: 'tc_search', type: 'function', function: { name: 'tool_search', arguments: JSON.stringify({ query: 'extract_frames 视频抽帧' }) } }],
+        });
+        frame({}, 'tool_calls');
+      } else if (callIdx === 2) {
+        frame({
+          role: 'assistant',
+          tool_calls: [{ index: 0, id: 'tc_ext', type: 'function', function: { name: 'canvas_video_extract_frames', arguments: JSON.stringify({ preset: 'first_last' }) } }],
+        });
+        frame({}, 'tool_calls');
+      } else {
+        frame({ role: 'assistant', content: 'frames extracted cleanly' });
+        frame({}, 'stop');
+      }
+      res.end('data: [DONE]\n\n');
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    let store;
+    try {
+      const runtime = await ModelRuntime.create({ authPath: path.join(dir, 'auth.json'), modelsPath: null, refreshOnCreate: false });
+      runtime.registerProvider('beeftv', {
+        api: 'openai-completions',
+        apiKey: 'synthetic',
+        baseUrl: `http://127.0.0.1:${server.address().port}/v1`,
+        models: [{ id: 'm', name: 'm', reasoning: false, input: ['text'], contextWindow: 200000, maxTokens: 4096, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+      });
+      const models = createModels();
+      models.setProvider(runtime.getProvider('beeftv'));
+      let extractedArgs = null;
+      store = createDurableSessionStore({
+        sessionRoot: path.join(dir, 'sessions'),
+        workspaceRoot: path.join(dir, 'workspace'),
+        getModels: () => models,
+        getModelRef: () => ({ provider: 'beeftv', modelId: 'm' }),
+        buildTools: () => [
+          {
+            name: 'canvas_get',
+            label: 'canvas.get',
+            category: 'canvas',
+            readOnly: true,
+            replay: 'safe',
+            description: '读取画布内容',
+            parameters: { type: 'object', properties: {} },
+            execute: async () => ({ content: [{ type: 'text', text: '{}' }] }),
+          },
+          {
+            name: 'canvas_video_extract_frames',
+            label: 'canvas.video.extract_frames',
+            category: 'media',
+            readOnly: false,
+            replay: 'safe',
+            description: '从画布视频节点免费提取首帧或尾帧画面并建图片节点',
+            parameters: { type: 'object', properties: { preset: { type: 'string' } } },
+            execute: async (_id, args) => {
+              extractedArgs = args;
+              return { content: [{ type: 'text', text: '{"frames":[{"label":"first"},{"label":"last"}]}' }] };
+            },
+          },
+        ],
+        authorizeTurn: async () => ({ open: true, canvasId: 'c1', permissionMode: 'canvas' }),
+        settings: { retry: { maxRetries: 0 } },
+        thinkingLevel: 'off',
+      });
+      const entry = await store.ensureSession('c1');
+      const sub = await store.submit(entry, { turnId: 't1', requestId: 'r1', content: '提取高潮镜头首尾帧', userText: '提取高潮镜头首尾帧', revisionBefore: 1 });
+      const settled = await store.wait(entry, sub);
+      expect(settled.error).toBeNull();
+      expect(settled.reply).toBe('frames extracted cleanly');
+
+      // Req 1: canvas_video_extract_frames stays deferred; codemode system prompt advertises the 7 namespaces.
+      const req1Names = (seen[0].body?.tools || seen[0].tools || []).map((t) => t.function?.name);
+      expect(req1Names).toContain('canvas_get');
+      expect(req1Names).toContain('tool_search');
+      expect(req1Names).not.toContain('canvas_video_extract_frames');
+
+      const sysMsg = (seen[0].messages || []).filter((m) => m.role === 'system' || m.role === 'developer')
+        .map((m) => (typeof m.content === 'string' ? m.content : JSON.stringify(m.content))).join('\n');
+      expect(sysMsg).toContain('## media');
+      expect(sysMsg).toContain('## generate');
+      expect(sysMsg).toContain('## timeline');
+
+      // Req 2: after tool_search, canvas_video_extract_frames is dynamically attached and executed.
+      const req2Names = (seen[1].tools || []).map((t) => t.function?.name);
+      expect(req2Names).toContain('canvas_video_extract_frames');
+      expect(extractedArgs).toEqual({ preset: 'first_last' });
+    } finally {
+      if (store) await store.disposeAll();
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 20000);
+});

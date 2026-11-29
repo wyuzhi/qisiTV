@@ -114,6 +114,9 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 	if svc != nil {
 		if db := svc.Database(); db != nil {
 			opsRegistry := RegisterAgentOpsRoutes(api, svc, agentops.NewStore(db), clients)
+			if resourceDomain != nil {
+				opsRegistry.SetMediaDeriver(resourceDomain)
+			}
 			if dependencies.OnAgentOpsRegistry != nil {
 				dependencies.OnAgentOpsRegistry(opsRegistry)
 			}

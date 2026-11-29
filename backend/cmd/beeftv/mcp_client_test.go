@@ -64,33 +64,22 @@ func TestMCPClientLoop(t *testing.T) {
 	}
 	var expected []operations.Descriptor
 	for _, op := range registry.List(operations.ManualCaller(false)) {
-		if !excluded[op.ID] {
+		if !excluded[op.ID] && operations.IsCoreDirectMCPOp(op.ID) {
 			expected = append(expected, op)
 		}
 	}
-	if len(expected) != 55 {
-		t.Fatalf("expected 55 default MCP operations, got %d", len(expected))
+	if len(expected) != 15 {
+		t.Fatalf("expected 15 core direct MCP operations, got %d", len(expected))
 	}
 	for _, tool := range tools.Tools {
 		if excluded[tool.Name] {
 			t.Fatalf("excluded operation %s leaked into default MCP tools", tool.Name)
 		}
 	}
-	apiClient, clientErr := newClient()
-	if clientErr != nil {
-		t.Fatal(clientErr)
-	}
-	business, discoveryErr := apiClient.businessTools(ctx)
-	if discoveryErr != nil {
-		t.Fatal(discoveryErr)
-	}
-	// 底层业务接口默认只通过 business.list / business.call 两个入口暴露。
-	gateway := 0
-	if len(business) > 0 {
-		gateway = 2
-	}
+	// 其余工作区操作与底层业务接口统一经 beeftv.discover / beeftv.call 两个分类网关入口暴露。
+	gateway := 2
 	if len(tools.Tools) != len(expected)+gateway {
-		t.Fatalf("MCP tools = %d, workspace operations = %d, business gateway = %d", len(tools.Tools), len(expected), gateway)
+		t.Fatalf("MCP tools = %d, core direct operations = %d, unified gateway = %d", len(tools.Tools), len(expected), gateway)
 	}
 	for _, operation := range expected {
 		found := false

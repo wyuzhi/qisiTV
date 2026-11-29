@@ -23,25 +23,12 @@ import {
   normalizeModelTransportError,
   recordModelResponseDiagnostics,
 } from './model-transport-error.mjs';
+import { DEFERRED_HOST_TOOL_LABELS, buildHostNamespaceExtensions } from './tool-namespaces.mjs';
 
 const CTX = BACKGROUND_CONTEXT;
 const fail = (reason) => Object.assign(new Error(reason), { reason });
 const requestSignature = (messages) => crypto.createHash('sha256').update(JSON.stringify(messages)).digest('hex');
 
-// 低频/扩展工具按需经官方 tool_search 或 codemode 发现，保持默认对话提示词精简与高缓存命中。
-const DEFERRED_HOST_TOOL_LABELS = new Set([
-  'business.list',
-  'business.call',
-  'media.transcribe',
-  'project.bible.get',
-  'project.bible.update',
-  'skill.market.search',
-  'skill.market.get',
-  'skill.market.file',
-  'skill.publish.prepare',
-  'skill.publish.status',
-  'skill.draft',
-]);
 // 需要用户确认卡或控制本轮终止的工具只由模型直接调用，避免被 codemode 脚本文本吞掉。
 const MODEL_ONLY_HOST_TOOL_LABELS = new Set([
   'canvas.generation.propose',
@@ -216,6 +203,7 @@ export async function installDurableExtensions({
   canvasId,
   sessionId,
   buildTools,
+  getNamespaces = () => [],
   skills,
   skillController,
   readCanvas,
@@ -389,6 +377,8 @@ export async function installDurableExtensions({
     ]);
     return projected.map((tool) => ({
       ...wrapHostTool(tool),
+      label: tool.label,
+      category: tool.category || '',
       parameters: tool.parameters,
     }));
   }
@@ -509,7 +499,6 @@ export async function installDurableExtensions({
 
   const operationExtension = defineExtension({
     name: 'beeftv.operations.v1',
-    tools: selectedHostTools,
     hooks: [hook(GenerationTask, {
       beforeProviderRequest: ({ model, payload }) => {
         const adapted = adaptProviderPromptCache(payload, model?.api);
@@ -678,7 +667,16 @@ export async function installDurableExtensions({
     authorization,
   });
 
+  function installHostNamespaceExtensions(tools) {
+    const nsExts = buildHostNamespaceExtensions({ tools, namespaces: getNamespaces() });
+    for (const ext of nsExts) {
+      registry.install(ext);
+    }
+    return nsExts;
+  }
+
   registry.install(operationExtension);
+  installHostNamespaceExtensions(selectedHostTools);
   registry.install(approvalExtension);
   if (enableImageFitting) {
     try {
@@ -716,7 +714,7 @@ export async function installDurableExtensions({
     selectedHostTools = projectHostTools(mode);
     hostToolSignature = selectedHostTools.map((tool) => tool.name).join('\0');
     entry.pendingHostToolsRefresh = false;
-    registry.install(defineExtension({ ...operationExtension, tools: selectedHostTools }));
+    installHostNamespaceExtensions(selectedHostTools);
     await syncActiveTools();
   };
   entry.refreshHostTools = async () => {

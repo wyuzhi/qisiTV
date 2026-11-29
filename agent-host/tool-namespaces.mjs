@@ -1,0 +1,164 @@
+// BeefTV 7 个能力命名空间的 Pi 原生映射：
+// 与 Go backend/internal/operations/namespaces.go 保持同一份领域分类，
+// 直接利用 Pi 1.6.0 原生 Extension namespace + deferred + tool_search + codemode 能力，
+// 不在 BeefTV 侧自建平行工具路由或标签状态机。
+import { defineExtension } from '@earendil-works/pi-durable';
+
+export const DEFAULT_BEEFTV_NAMESPACES = [
+  {
+    name: 'canvas',
+    aliases: ['画布', '节点', '连线'],
+    description: '画布摘要、节点连线、定位与素材绑定',
+    instructions: '先依据现场摘要或按需读指定节点（canvas_nodes_get / canvas_digest），仅在需要长正文或完整结构时读 canvas_get。',
+  },
+  {
+    name: 'storyboard',
+    aliases: ['分镜', '剧本'],
+    description: '分镜表准备、首帧/视频草稿与按行增删改',
+    instructions: '新短片优先一次 canvas_script_prepare 提交分镜与首帧/视频草稿；增删改行用 canvas_script_rows_append / row_update / row_remove。',
+  },
+  {
+    name: 'generate',
+    aliases: ['生成', '模型', '任务', '首尾帧'],
+    description: '模型目录、参数/首尾帧配置、提案提交与任务管理',
+    instructions: '先查 model_catalog，再用 canvas_node_configure / canvas_nodes_configure 配参数（支持 videoStartFrameNodeId / videoEndFrameNodeId / videoMiddleFrameNodeId 显式指定首尾帧或单尾帧 L2V），再经 canvas_generation_propose 提案确认。',
+  },
+  {
+    name: 'media',
+    aliases: ['媒体', '审片', '抽帧', '音画分离', '超分', '去字幕'],
+    description: '抽首尾帧建图节点、音画分离与媒体审片检测',
+    instructions: '高潮镜双向接镜用 canvas_video_extract_frames(preset="first_last") 一步出首尾帧图片节点；审片先 media_overview 取 version，再按需用 media_inspect / media_check / media_review。',
+  },
+  {
+    name: 'timeline',
+    aliases: ['时间线', '剪辑', '导出', '成片'],
+    description: '时间线编排、局部刷新、本地渲染与一键成片交付',
+    instructions: '优先一次 canvas_timeline_deliver 完成时间线保存、本地渲染与成片绑定；只重做单镜且剪辑不变时传 refreshNodeIds。',
+  },
+  {
+    name: 'library',
+    aliases: ['素材库', '项目', '角色', '风格', '文件'],
+    description: '素材/项目检索、创作设定集与本地文档读写导出',
+    instructions: '复用项目已有素材与设定，长文档用 file_read 分页读取，结构化文本交付物用 file_export 保存下载卡。',
+  },
+  {
+    name: 'workspace',
+    aliases: ['工作区', '技能', '插件', '工作流', '底层接口'],
+    description: '技能与市场检索、画布工作流、插件与底层业务接口',
+    instructions: '专用工具未覆盖的工作区能力（风格库、角色库、历史快照、画布工作流、插件与模型渠道）通过 business_list(category/query) + business_call 调用。',
+  },
+];
+
+// 低频/专项工具默认标为 deferred，平时不塞进模型工具声明，由 Pi 原生 tool_search 或 codemode 按命名空间按需加载。
+export const DEFERRED_HOST_TOOL_LABELS = new Set([
+  // canvas 低频操作（canvas.node.move 保持直露以兼容既有跨画布移动回归）
+  'canvas.digest',
+  'canvas.create',
+  'canvas.node.delete',
+  'canvas.edge.delete',
+  'canvas.node.bind_asset',
+  'canvas.task.bind',
+  'canvas.document.commit',
+  // generate 低频操作
+  'generation.estimate',
+  'task.get',
+  'task.cancel',
+  // media 加工与专项检测
+  'canvas.video.extract_frames',
+  'canvas.video.separate_audio',
+  'media.check',
+  'media.review',
+  'media.transcribe',
+  // timeline 剪辑与渲染（canvas_timeline_deliver 与恢复导出 canvas_project_export 保持直露）
+  'canvas.timeline.update',
+  'canvas.timeline.render',
+  // library 检索与设定集（asset.get 保持直露以兼容既有探针与单素材速查）
+  'project.media.search',
+  'project.canvas.search',
+  'project.bible.get',
+  'project.bible.update',
+  'file.export',
+  // workspace 技能市场、投稿与底层网关
+  'skill.catalog',
+  'skill.market.search',
+  'skill.market.get',
+  'skill.market.file',
+  'skill.publish.prepare',
+  'skill.publish.status',
+  'skill.draft',
+  'business.list',
+  'business.call',
+]);
+
+export function resolveHostToolCategory(tool) {
+  const explicit = String(tool?.category || '').trim().toLowerCase();
+  if (explicit && DEFAULT_BEEFTV_NAMESPACES.some((ns) => ns.name === explicit)) {
+    return explicit;
+  }
+  const id = String(tool?.label || tool?.name || '').replace(/_/g, '.');
+  if (id === 'canvas.script.prepare' || id.startsWith('canvas.script.')) return 'storyboard';
+  if (
+    id === 'canvas.node.configure' ||
+    id === 'canvas.nodes.configure' ||
+    id === 'model.catalog' ||
+    id === 'generation.estimate' ||
+    id.startsWith('canvas.generation.') ||
+    id.startsWith('task.')
+  ) {
+    return 'generate';
+  }
+  if (
+    id === 'canvas.video.extract.frames' ||
+    id === 'canvas.video.extract_frames' ||
+    id === 'canvas.video.separate.audio' ||
+    id === 'canvas.video.separate_audio' ||
+    id.startsWith('media.')
+  ) {
+    return 'media';
+  }
+  if (id.startsWith('canvas.timeline.') || id === 'canvas.project.export') return 'timeline';
+  if (id.startsWith('asset.') || id.startsWith('project.') || id.startsWith('file.')) return 'library';
+  if (id.startsWith('skill.') || id.startsWith('business.') || id.startsWith('plan.') || id.startsWith('conversation.')) {
+    return 'workspace';
+  }
+  if (id.startsWith('canvas.') || id === 'agent.guide') return 'canvas';
+  return 'workspace';
+}
+
+export function normalizeNamespaces(customNamespaces = []) {
+  const byName = new Map();
+  for (const item of DEFAULT_BEEFTV_NAMESPACES) {
+    byName.set(item.name, item);
+  }
+  for (const item of Array.isArray(customNamespaces) ? customNamespaces : []) {
+    const name = String(item?.name || '').trim().toLowerCase();
+    if (!name) continue;
+    byName.set(name, {
+      name,
+      aliases: Array.isArray(item.aliases) ? item.aliases.filter(Boolean) : [],
+      description: String(item.description || '').trim() || name,
+      ...(item.instructions ? { instructions: String(item.instructions).trim() } : {}),
+    });
+  }
+  return [...byName.values()];
+}
+
+// 把宿主的业务工具按 7 个能力域拆成 Pi 原生带 namespace 的 Extension 列表。
+export function buildHostNamespaceExtensions({ tools = [], namespaces = [], wrapTool }) {
+  const specs = normalizeNamespaces(namespaces);
+  const grouped = new Map(specs.map((spec) => [spec.name, []]));
+  for (const tool of tools) {
+    const category = resolveHostToolCategory(tool);
+    const bucket = grouped.get(category) || grouped.get('workspace');
+    bucket.push(typeof wrapTool === 'function' ? wrapTool(tool) : tool);
+  }
+  return specs.map((spec) => defineExtension({
+    name: `beeftv.ns.${spec.name}.v1`,
+    namespace: {
+      name: spec.name,
+      description: spec.description,
+      ...(spec.instructions ? { instructions: spec.instructions } : {}),
+    },
+    tools: grouped.get(spec.name) || [],
+  }));
+}

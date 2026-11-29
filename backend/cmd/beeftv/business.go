@@ -21,6 +21,7 @@ import (
 
 type businessTool struct {
 	ID                string         `json:"id"`
+	Category          string         `json:"category,omitempty"`
 	Summary           string         `json:"summary"`
 	Method            string         `json:"method"`
 	Path              string         `json:"path"`
@@ -366,112 +367,6 @@ func businessToolContent(data json.RawMessage) []mcp.Content {
 		block = &mcp.AudioContent{Data: decoded, MIMEType: file.MimeType}
 	}
 	return []mcp.Content{&mcp.TextContent{Text: string(facts)}, block}
-}
-
-// registerBusinessGateway exposes the auto-generated business handlers through
-// two tools instead of one tool per route. One tool per route listed ~170 tools
-// whose descriptions were mostly "METHOD /path", which filled external agents'
-// context and made them pick the wrong tool. The handlers and their permission
-// checks are unchanged; business.call dispatches to the same callBusiness.
-// It returns how many tools were registered (0 when no handler is discovered).
-func registerBusinessGateway(server *mcp.Server, c *client, tools []businessTool, readOnly bool) int {
-	byID := map[string]businessTool{}
-	for _, tool := range tools {
-		if readOnly && !tool.ReadOnly {
-			continue
-		}
-		byID[tool.ID] = tool
-	}
-	if len(byID) == 0 {
-		return 0
-	}
-	listSchema := map[string]any{"type": "object", "properties": map[string]any{
-		"query":    map[string]any{"type": "string", "description": "按 ID、说明或路径里的关键字筛选，例如 assets、folders、timeline"},
-		"readOnly": map[string]any{"type": "boolean", "description": "true 只列只读接口，false 只列写接口；不填列全部"},
-	}, "additionalProperties": false}
-	server.AddTool(&mcp.Tool{Name: "business.list", Description: "列出 BeefTV 本地工作区的底层业务接口（素材库、文件夹、项目、任务、时间线、设置等），返回接口 ID、说明、方法、路径和参数结构。画布、素材、媒体、技能操作已有专门工具，覆盖不到时再用这里找接口，然后用 business.call 调用。", InputSchema: listSchema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
-		func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			var filter struct {
-				Query    string `json:"query"`
-				ReadOnly *bool  `json:"readOnly"`
-			}
-			if request != nil && request.Params != nil && request.Params.Arguments != nil {
-				if raw, err := json.Marshal(request.Params.Arguments); err == nil {
-					_ = json.Unmarshal(raw, &filter)
-				}
-			}
-			query := strings.ToLower(strings.TrimSpace(filter.Query))
-			available, err := c.businessTools(ctx)
-			if err != nil {
-				return toolError(err), nil
-			}
-			matched := make([]businessTool, 0, len(byID))
-			for _, tool := range available {
-				if _, ok := byID[tool.ID]; !ok {
-					continue
-				}
-				if filter.ReadOnly != nil && tool.ReadOnly != *filter.ReadOnly {
-					continue
-				}
-				if query != "" && !strings.Contains(strings.ToLower(tool.ID+" "+tool.Summary+" "+tool.Path), query) {
-					continue
-				}
-				matched = append(matched, tool)
-			}
-			encoded, err := json.Marshal(map[string]any{"tools": matched, "count": len(matched)})
-			if err != nil {
-				return toolError(err), nil
-			}
-			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(encoded)}}}, nil
-		})
-	callSchema := map[string]any{"type": "object", "properties": map[string]any{
-		"tool":     map[string]any{"type": "string", "description": "business.list 返回的接口 ID"},
-		"path":     map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "路径参数，如 {\"id\": \"...\"}"},
-		"query":    map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}},
-		"body":     map[string]any{"description": "JSON 请求体"},
-		"filePath": map[string]any{"type": "string", "description": "上传接口要读的本机文件，由本命令行读取，受外部 Agent 的文件权限约束"},
-		"file": map[string]any{"type": "object", "description": "直接传文件内容（base64），与 filePath 二选一", "properties": map[string]any{
-			"name": map[string]any{"type": "string"}, "mimeType": map[string]any{"type": "string"}, "data": map[string]any{"type": "string", "description": "base64 编码的文件内容"},
-		}, "required": []string{"name", "data"}},
-		"operationId": map[string]any{"type": "string", "description": "写接口必填的稳定幂等键（8–128 位字母、数字或 :_-），重试同一操作时复用同一个值；提交生成任务时同时作为任务的 clientOperationId"},
-	}, "required": []string{"tool"}, "additionalProperties": false}
-	description := "调用 business.list 找到的底层业务接口。写接口必须带 operationId；写接口会真实修改工作区，提交生成的接口按所选渠道计费，执行前由你（外部调用方）向用户确认。"
-	if readOnly {
-		description = "调用 business.list 找到的只读底层业务接口。"
-	}
-	server.AddTool(&mcp.Tool{Name: "business.call", Description: description, InputSchema: callSchema, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly}},
-		func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			if request == nil || request.Params == nil {
-				return toolError(fmt.Errorf("missing tool arguments")), nil
-			}
-			raw, err := json.Marshal(request.Params.Arguments)
-			if err != nil {
-				return toolError(err), nil
-			}
-			var call struct {
-				Tool string `json:"tool"`
-			}
-			var args businessArgs
-			if err = json.Unmarshal(raw, &call); err == nil {
-				err = json.Unmarshal(raw, &args)
-			}
-			if err != nil {
-				return toolError(err), nil
-			}
-			tool, ok := byID[strings.TrimSpace(call.Tool)]
-			if !ok {
-				return toolError(&cliError{code: exitNotFound, reason: "unknown_business_tool", msg: "没有这个底层接口，请先用 business.list 查找：" + call.Tool}), nil
-			}
-			if err := requireBusinessOperationID(tool, args); err != nil {
-				return toolError(err), nil
-			}
-			data, err := c.callBusiness(ctx, tool, args)
-			if err != nil {
-				return toolError(err), nil
-			}
-			return &mcp.CallToolResult{Content: businessToolContent(data)}, nil
-		})
-	return 2
 }
 
 // withTaskClientOperationID copies a caller's operationId into the field task

@@ -25,6 +25,8 @@ const REBASABLE_WRITES = new Set([
   'canvas.node.configure',
   'canvas.nodes.configure',
   'canvas.node.move',
+  'canvas.video.extract_frames',
+  'canvas.video.separate_audio',
   'canvas.script.rows.append',
   'canvas.script.row.update',
   'canvas.script.row.remove',
@@ -148,9 +150,11 @@ export function createOperationBridge({
       ? SKILL_SCRIPT_REQUEST_TIMEOUT_MS
       : apiPath === '/ops/media.transcribe'
         ? 600000
-        : apiPath.startsWith('/ops/media.')
-          ? 95000
-          : 30000;
+        : apiPath.startsWith('/ops/canvas.video.')
+          ? 185000
+          : apiPath.startsWith('/ops/media.')
+            ? 95000
+            : 30000;
     const combinedSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
     const headers = {
       'Content-Type': 'application/json',
@@ -184,10 +188,12 @@ export function createOperationBridge({
   }
 
   let descriptorLoadPromise = null;
+  let loadedNamespaces = [];
 
   async function loadDescriptors() {
     const data = await opsRequest('GET', '/ops');
     const ops = (data.ops || []).filter((descriptor) => !readOnly || descriptor.readOnly);
+    loadedNamespaces = Array.isArray(data.namespaces) ? data.namespaces : [];
     descriptors.clear();
     for (const descriptor of ops) descriptors.set(descriptor.id.replace(/\./g, '_'), descriptor);
     return descriptors.size;
@@ -214,11 +220,12 @@ export function createOperationBridge({
     ).map(([toolName, descriptor]) => ({
       name: toolName,
       label: descriptor.id,
+      category: descriptor.category || '',
       readOnly: descriptor.readOnly === true,
       noTurnCanvas: descriptor.noTurnCanvas === true,
       replay: descriptor.replay === 'safe' ? 'safe' : 'unsafe',
       description: descriptor.summary + canvasWriteViewDescription(descriptor.id),
-      parameters: scopedSchema(descriptor.params, mode !== 'canvas' || descriptor.id === 'canvas.get' || descriptor.id === 'canvas.nodes.get', descriptor.id),
+      parameters: scopedSchema(descriptor.params, mode !== 'canvas' || descriptor.id === 'canvas.get' || descriptor.id === 'canvas.nodes.get' || descriptor.id === 'canvas.digest', descriptor.id),
       ...(descriptor.readOnly ? {} : { executionMode: 'sequential' }),
       ...(PARKABLE_TASK_OPS.has(descriptor.id)
         ? {
@@ -282,7 +289,7 @@ export function createOperationBridge({
           // canvas.create accepts an optional custom canvasId for the newly created
           // canvas; never inject the current session canvasId here.
         } else if (Object.hasOwn(descriptor.params?.properties || {}, 'canvasId')) {
-          if ((generation.permissionMode || 'canvas') === 'canvas' && descriptor.id !== 'canvas.get' && descriptor.id !== 'canvas.nodes.get' && params.canvasId !== undefined && params.canvasId !== canvasId) {
+          if ((generation.permissionMode || 'canvas') === 'canvas' && descriptor.id !== 'canvas.get' && descriptor.id !== 'canvas.nodes.get' && descriptor.id !== 'canvas.digest' && params.canvasId !== undefined && params.canvasId !== canvasId) {
             throw new Error(`scope_denied: 画布参数与当前会话不一致（${params.canvasId} ≠ ${canvasId}）`);
           }
           if (params.canvasId === undefined) params.canvasId = canvasId;
@@ -468,7 +475,7 @@ export function createOperationBridge({
     return delivery ? [...tools, delivery] : tools;
   }
 
-  return { descriptors, opsRequest, loadDescriptors, ensureDescriptorsLoaded, buildTools };
+  return { descriptors, getNamespaces: () => loadedNamespaces, opsRequest, loadDescriptors, ensureDescriptorsLoaded, buildTools };
 }
 
 export function scopedSchema(params, allowReferencedCanvasRead = false, descriptorId = '') {

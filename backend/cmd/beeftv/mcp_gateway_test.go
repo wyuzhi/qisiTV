@@ -92,17 +92,18 @@ func businessFixture(t *testing.T) (*httptest.Server, func() []string) {
 		switch {
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/ops"):
 			_, _ = w.Write([]byte(`{"code":0,"data":{"ops":[
-				{"id":"canvas.get","summary":"读画布","readOnly":true,"params":{"type":"object"}},
-				{"id":"conversation.search","summary":"搜对话","readOnly":true,"params":{"type":"object"}},
-				{"id":"skill.publish.prepare","summary":"发技能","readOnly":true,"params":{"type":"object"}}
+				{"id":"canvas.get","category":"canvas","summary":"读画布","readOnly":true,"params":{"type":"object"}},
+				{"id":"canvas.video.extract_frames","category":"media","summary":"视频抽首尾帧","readOnly":false,"params":{"type":"object","properties":{"canvasId":{"type":"string"},"nodeId":{"type":"string"},"preset":{"type":"string"}}}},
+				{"id":"conversation.search","category":"workspace","summary":"搜对话","readOnly":true,"params":{"type":"object"}},
+				{"id":"skill.publish.prepare","category":"workspace","summary":"发技能","readOnly":true,"params":{"type":"object"}}
 			]}}`))
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/business/tools"):
 			_, _ = w.Write([]byte(`{"code":0,"data":{"tools":[
-				{"id":"business_get_assets","summary":"GET /assets","method":"GET","path":"/assets","readOnly":true,"params":{"type":"object","properties":{}}},
-				{"id":"business_get_asset_folders","summary":"GET /asset-folders","method":"GET","path":"/asset-folders","readOnly":true,"params":{"type":"object","properties":{}}},
-				{"id":"business_delete_assets_id","summary":"删除无业务引用的素材 (DELETE /assets/:id)","method":"DELETE","path":"/assets/:id","readOnly":false,"params":{"type":"object","properties":{}}},
-				{"id":"business_post_tasks","summary":"POST /tasks","method":"POST","path":"/tasks","readOnly":false,"submitsGeneration":true,"params":{"type":"object","properties":{}}},
-				{"id":"business_get_resources_id_file","summary":"GET /resources/:id/file","method":"GET","path":"/resources/:id/file","readOnly":true,"params":{"type":"object","properties":{}}}
+				{"id":"business_get_assets","category":"library","summary":"GET /assets","method":"GET","path":"/assets","readOnly":true,"params":{"type":"object","properties":{}}},
+				{"id":"business_get_asset_folders","category":"library","summary":"GET /asset-folders","method":"GET","path":"/asset-folders","readOnly":true,"params":{"type":"object","properties":{}}},
+				{"id":"business_delete_assets_id","category":"library","summary":"删除无业务引用的素材 (DELETE /assets/:id)","method":"DELETE","path":"/assets/:id","readOnly":false,"params":{"type":"object","properties":{}}},
+				{"id":"business_post_tasks","category":"generate","summary":"POST /tasks","method":"POST","path":"/tasks","readOnly":false,"submitsGeneration":true,"params":{"type":"object","properties":{}}},
+				{"id":"business_get_resources_id_file","category":"library","summary":"GET /resources/:id/file","method":"GET","path":"/resources/:id/file","readOnly":true,"params":{"type":"object","properties":{}}}
 			]}}`))
 		case strings.HasSuffix(r.URL.Path, "/file"):
 			w.Header().Set("Content-Type", "image/png")
@@ -157,26 +158,56 @@ func TestMCPListsBusinessGatewayInsteadOfEveryHandler(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	session := connectFixtureMCP(t, ctx, server.URL)
-	if got := strings.Join(toolNames(t, ctx, session), ","); got != "business.call,business.list,canvas.get" {
+	if got := strings.Join(toolNames(t, ctx, session), ","); got != "beeftv.call,beeftv.discover,canvas.get" {
 		t.Fatalf("default MCP tools = %s", got)
 	}
-	listed, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "business.list", Arguments: map[string]any{"query": "folder"}})
+	// No-arg discover returns the 7-namespace compact summary.
+	summary, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.discover", Arguments: map[string]any{}})
+	if err != nil || summary.IsError {
+		t.Fatalf("beeftv.discover summary failed: %v %#v", err, summary)
+	}
+	if text := toolText(summary); !strings.Contains(text, `"mode":"summary"`) || !strings.Contains(text, `"canvas.video.extract_frames"`) {
+		t.Fatalf("beeftv.discover summary wrong: %s", text)
+	}
+	// Category discover returns full details for deferred ops in that namespace.
+	mediaTools, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.discover", Arguments: map[string]any{"category": "media"}})
+	if err != nil || mediaTools.IsError {
+		t.Fatalf("beeftv.discover(media) failed: %v %#v", err, mediaTools)
+	}
+	if text := toolText(mediaTools); !strings.Contains(text, `"canvas.video.extract_frames"`) || strings.Contains(text, "business_get_assets") {
+		t.Fatalf("beeftv.discover(media) filter wrong: %s", text)
+	}
+	// Query discover matches Chinese namespace aliases too (e.g. "抽帧").
+	byAlias, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.discover", Arguments: map[string]any{"query": "抽帧"}})
+	if err != nil || byAlias.IsError {
+		t.Fatalf("beeftv.discover(抽帧) failed: %v %#v", err, byAlias)
+	}
+	if text := toolText(byAlias); !strings.Contains(text, `"canvas.video.extract_frames"`) {
+		t.Fatalf("beeftv.discover(抽帧) did not match media alias: %s", text)
+	}
+	// Query discover filters business tools cleanly.
+	listed, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.discover", Arguments: map[string]any{"query": "folder"}})
 	if err != nil || listed.IsError {
-		t.Fatalf("business.list failed: %v %#v", err, listed)
+		t.Fatalf("beeftv.discover(folder) failed: %v %#v", err, listed)
 	}
-	if text := listed.Content[0].(*mcp.TextContent).Text; !strings.Contains(text, "business_get_asset_folders") || strings.Contains(text, "business_get_assets\"") {
-		t.Fatalf("business.list filter wrong: %s", text)
+	if text := toolText(listed); !strings.Contains(text, "business_get_asset_folders") || strings.Contains(text, "business_get_assets\"") {
+		t.Fatalf("beeftv.discover(folder) filter wrong: %s", text)
 	}
-	called, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "business.call", Arguments: map[string]any{"tool": "business_delete_assets_id", "path": map[string]any{"id": "asset-1"}, "operationId": "op-1"}})
+	// beeftv.call dispatches deferred ops and business tools alike.
+	opCalled, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.call", Arguments: map[string]any{"tool": "canvas.video.extract_frames", "args": map[string]any{"canvasId": "c1", "nodeId": "v1", "preset": "first_last"}, "operationId": "op-ext-1"}})
+	if err != nil || opCalled.IsError {
+		t.Fatalf("beeftv.call deferred op failed: %v %#v", err, opCalled)
+	}
+	called, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.call", Arguments: map[string]any{"tool": "business_delete_assets_id", "path": map[string]any{"id": "asset-1"}, "operationId": "op-1"}})
 	if err != nil || called.IsError {
-		t.Fatalf("business.call failed: %v %#v", err, called)
+		t.Fatalf("beeftv.call business tool failed: %v %#v", err, called)
 	}
-	unknown, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "business.call", Arguments: map[string]any{"tool": "business_nope"}})
+	unknown, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.call", Arguments: map[string]any{"tool": "business_nope"}})
 	if err != nil || !unknown.IsError {
-		t.Fatalf("unknown business tool must be a tool error: %v %#v", err, unknown)
+		t.Fatalf("unknown tool must be a tool error: %v %#v", err, unknown)
 	}
-	if got := strings.Join(reached(), ","); got != "DELETE /assets/asset-1" {
-		t.Fatalf("business.call reached %q", got)
+	if got := strings.Join(reached(), ","); got != "POST /ops/canvas.video.extract_frames,DELETE /assets/asset-1" {
+		t.Fatalf("beeftv.call reached %q", got)
 	}
 }
 
@@ -195,9 +226,13 @@ func TestMCPReadOnlyGatewayRefusesWriteHandlers(t *testing.T) {
 			t.Fatalf("read-only MCP advertised writable tool %s", tool.Name)
 		}
 	}
-	refused, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "business.call", Arguments: map[string]any{"tool": "business_delete_assets_id", "path": map[string]any{"id": "asset-1"}}})
+	refused, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.call", Arguments: map[string]any{"tool": "business_delete_assets_id", "path": map[string]any{"id": "asset-1"}}})
 	if err != nil || !refused.IsError {
 		t.Fatalf("read-only gateway must refuse a write handler: %v %#v", err, refused)
+	}
+	refusedOp, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.call", Arguments: map[string]any{"tool": "canvas.video.extract_frames", "args": map[string]any{"canvasId": "c1"}, "operationId": "op-ro-1"}})
+	if err != nil || !refusedOp.IsError {
+		t.Fatalf("read-only gateway must refuse a write op: %v %#v", err, refusedOp)
 	}
 	if len(reached()) != 0 {
 		t.Fatalf("refused call reached the workspace: %v", reached())
@@ -209,9 +244,9 @@ func TestMCPAllBusinessToolsFlagKeepsPerHandlerTools(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	session := connectFixtureMCP(t, ctx, server.URL, "--all-business-tools")
-	if got := strings.Join(toolNames(t, ctx, session), ","); got != "business_delete_assets_id,business_get_asset_folders,business_get_assets,business_get_resources_id_file,business_post_tasks,canvas.get" {
-		t.Fatalf("--all-business-tools MCP tools = %s", got)
+	session := connectFixtureMCP(t, ctx, server.URL, "--all-ops", "--all-business-tools")
+	if got := strings.Join(toolNames(t, ctx, session), ","); got != "business_delete_assets_id,business_get_asset_folders,business_get_assets,business_get_resources_id_file,business_post_tasks,canvas.get,canvas.video.extract_frames" {
+		t.Fatalf("--all-ops --all-business-tools MCP tools = %s", got)
 	}
 }
 
@@ -221,20 +256,20 @@ func TestMCPBusinessWritesRequireAndForwardOperationID(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	session := connectFixtureMCP(t, ctx, server.URL)
-	missing, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "business.call", Arguments: map[string]any{"tool": "business_delete_assets_id", "path": map[string]any{"id": "asset-9"}}})
+	missing, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.call", Arguments: map[string]any{"tool": "business_delete_assets_id", "path": map[string]any{"id": "asset-9"}}})
 	if err != nil || !missing.IsError || !strings.Contains(toolText(missing), "missing_operation_id") {
 		t.Fatalf("write without operationId must be refused: %v %s", err, toolText(missing))
 	}
 	if len(reached()) != 0 {
 		t.Fatalf("refused write reached the workspace: %v", reached())
 	}
-	if _, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "business.call", Arguments: map[string]any{"tool": "business_delete_assets_id", "path": map[string]any{"id": "asset-9"}, "operationId": "op-delete-1"}}); err != nil {
+	if _, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.call", Arguments: map[string]any{"tool": "business_delete_assets_id", "path": map[string]any{"id": "asset-9"}, "operationId": "op-delete-1"}}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := fixtureRequests.Load("DELETE /assets/asset-9"); got == nil || got.(fixtureRequest).key != "op-delete-1" {
 		t.Fatalf("X-Idempotency-Key not forwarded: %#v", got)
 	}
-	submitted, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "business.call", Arguments: map[string]any{"tool": "business_post_tasks", "operationId": "op-task-0001",
+	submitted, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.call", Arguments: map[string]any{"tool": "business_post_tasks", "operationId": "op-task-0001",
 		"body": map[string]any{"type": "image", "prompt": "猫", "input": map[string]any{"metadata": map[string]any{"source": "mcp"}}}}})
 	if err != nil || submitted.IsError {
 		t.Fatalf("task submit failed: %v %s", err, toolText(submitted))
@@ -248,7 +283,7 @@ func TestMCPBusinessWritesRequireAndForwardOperationID(t *testing.T) {
 	if got == nil || json.Unmarshal([]byte(got.(fixtureRequest).body), &body) != nil || body.Input.Metadata["clientOperationId"] != "op-task-0001" || body.Input.Metadata["source"] != "mcp" {
 		t.Fatalf("task body must carry operationId as clientOperationId and keep other metadata: %#v", got)
 	}
-	conflict, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "business.call", Arguments: map[string]any{"tool": "business_post_tasks", "operationId": "op-task-0002",
+	conflict, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.call", Arguments: map[string]any{"tool": "business_post_tasks", "operationId": "op-task-0002",
 		"body": map[string]any{"input": map[string]any{"metadata": map[string]any{"clientOperationId": "op-other-0003"}}}}})
 	if err != nil || !conflict.IsError || !strings.Contains(toolText(conflict), "operation_id_conflict") {
 		t.Fatalf("conflicting idempotency keys must be refused: %v %s", err, toolText(conflict))
@@ -266,21 +301,21 @@ func TestMCPBusinessGatewaySchemaAndFileResponses(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tool := range listed.Tools {
-		if tool.Name != "business.call" {
+		if tool.Name != "beeftv.call" {
 			continue
 		}
 		schema, _ := json.Marshal(tool.InputSchema)
-		for _, field := range []string{`"file"`, `"filePath"`, `"operationId"`} {
+		for _, field := range []string{`"args"`, `"file"`, `"filePath"`, `"operationId"`} {
 			if !strings.Contains(string(schema), field) {
-				t.Fatalf("business.call schema lacks %s: %s", field, schema)
+				t.Fatalf("beeftv.call schema lacks %s: %s", field, schema)
 			}
 		}
 	}
-	writes, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "business.list", Arguments: map[string]any{"readOnly": false}})
+	writes, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.discover", Arguments: map[string]any{"readOnly": false}})
 	if err != nil || strings.Contains(toolText(writes), "business_get_assets") || !strings.Contains(toolText(writes), "business_post_tasks") {
 		t.Fatalf("readOnly=false must list only writes: %v %s", err, toolText(writes))
 	}
-	file, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "business.call", Arguments: map[string]any{"tool": "business_get_resources_id_file", "path": map[string]any{"id": "res-1"}}})
+	file, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.call", Arguments: map[string]any{"tool": "business_get_resources_id_file", "path": map[string]any{"id": "res-1"}}})
 	if err != nil || file.IsError || len(file.Content) != 2 {
 		t.Fatalf("image file response must be facts + image block: %v %#v", err, file)
 	}
@@ -333,7 +368,7 @@ func TestTaskSubmitBodyNullOrMalformedIsAToolErrorNotACrash(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	session := connectFixtureMCP(t, ctx, server.URL)
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "business.call", Arguments: map[string]any{"tool": "business_post_tasks", "operationId": "op-task-0010", "body": nil}})
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.call", Arguments: map[string]any{"tool": "business_post_tasks", "operationId": "op-task-0010", "body": nil}})
 	if err != nil || result.IsError {
 		t.Fatalf("null body must still submit with the key: %v %s", err, toolText(result))
 	}

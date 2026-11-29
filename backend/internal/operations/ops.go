@@ -21,7 +21,9 @@ type CanvasProjectCreator interface {
 // 内置助手的付费生成先提议、由界面确认；外部客户端负责自身执行审批。
 // 未经参数与费用风险验收的能力明确不注册，而不是提供 stub 伪成功。
 func RegisterDefaultOps(r *Registry) {
+	registerCanvasDigestOp(r)
 	registerCanvasEditOps(r)
+	registerCanvasVideoDeriveOps(r)
 	registerCanvasNodeBindAsset(r)
 	registerAgentGuideOp(r)
 	registerModelCatalogOp(r)

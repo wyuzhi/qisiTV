@@ -46,7 +46,7 @@ func TestMCPTimelineUpdateSchemaHasNoRootCombinator(t *testing.T) {
 	defer server.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	session := connectFixtureMCP(t, ctx, server.URL)
+	session := connectFixtureMCP(t, ctx, server.URL, "--all-ops")
 	listed, err := session.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)

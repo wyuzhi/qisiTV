@@ -107,7 +107,7 @@ func TestExternalCLIAndMCPRealBusinessUpload(t *testing.T) {
 		return strings.Contains(name, "agent_clients") || strings.Contains(name, "assistant_host")
 	}
 
-	// Default: workspace operations plus the business gateway, not one tool per route.
+	// Default: 15 core workspace operations plus the unified beeftv.discover / beeftv.call gateway, not one tool per route.
 	session := connect()
 	tools, err := session.ListTools(ctx, nil)
 	if err != nil {
@@ -120,23 +120,23 @@ func TestExternalCLIAndMCPRealBusinessUpload(t *testing.T) {
 			t.Fatal("sensitive MCP tool exposed", tool.Name)
 		}
 	}
-	if !names["business.list"] || !names["business.call"] || names["business_post_resources"] || len(tools.Tools) >= 100 {
-		t.Fatalf("default MCP must expose the business gateway instead of every route: %d tools", len(tools.Tools))
+	if !names["beeftv.discover"] || !names["beeftv.call"] || names["business_post_resources"] || len(tools.Tools) >= 100 {
+		t.Fatalf("default MCP must expose the unified gateway instead of every route: %d tools", len(tools.Tools))
 	}
-	catalog, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "business.list", Arguments: map[string]any{}})
+	catalog, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.discover", Arguments: map[string]any{"query": "resources"}})
 	if err != nil || catalog.IsError || !strings.Contains(toolText(catalog), "business_post_resources") {
-		t.Fatalf("business.list must find the resource upload: %v %s", err, toolText(catalog))
+		t.Fatalf("beeftv.discover must find the resource upload: %v %s", err, toolText(catalog))
 	}
 	if sensitive(toolText(catalog)) {
-		t.Fatal("sensitive handler listed by business.list")
+		t.Fatal("sensitive handler listed by beeftv.discover")
 	}
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "business.call", Arguments: map[string]any{"tool": "business_post_resources", "filePath": pngPath, "body": map[string]any{"kind": "image"}, "operationId": "mcp-gateway-upload-1"}})
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "beeftv.call", Arguments: map[string]any{"tool": "business_post_resources", "filePath": pngPath, "body": map[string]any{"kind": "image"}, "operationId": "mcp-gateway-upload-1"}})
 	if err != nil || result.IsError || !strings.Contains(toolText(result), "resource") {
-		t.Fatalf("official MCP real upload through business.call err=%v result=%s", err, toolText(result))
+		t.Fatalf("official MCP real upload through beeftv.call err=%v result=%s", err, toolText(result))
 	}
 
-	// Opt-in: every business route as its own tool, as before.
-	all := connect("--all-business-tools")
+	// Opt-in: every business route and workspace op as its own tool, without the gateway.
+	all := connect("--all-ops", "--all-business-tools")
 	listed, err := all.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -150,8 +150,8 @@ func TestExternalCLIAndMCPRealBusinessUpload(t *testing.T) {
 		if sensitive(tool.Name) {
 			t.Fatal("sensitive MCP tool exposed", tool.Name)
 		}
-		if tool.Name == "business.list" || tool.Name == "business.call" {
-			t.Fatal("--all-business-tools must not also register the gateway", tool.Name)
+		if tool.Name == "beeftv.discover" || tool.Name == "beeftv.call" || tool.Name == "business.list" || tool.Name == "business.call" {
+			t.Fatal("--all-ops --all-business-tools must not also register the gateway", tool.Name)
 		}
 	}
 	if !found {

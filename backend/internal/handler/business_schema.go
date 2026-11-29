@@ -3,6 +3,7 @@ package handler
 import (
 	"fmt"
 	"github.com/goccy/go-yaml"
+	"infinite-canvas/backend/internal/asset"
 	"infinite-canvas/backend/internal/task"
 	"reflect"
 	"strings"
@@ -106,6 +107,7 @@ func enrichBusinessSchemas(catalog *BusinessCatalog) {
 	for i := range catalog.Tools {
 		t := &catalog.Tools[i]
 		enrichBusinessQueries(t)
+		enrichBuiltinBusinessSummaries(t)
 		var request any
 		switch t.Method + " " + t.Path {
 		case "POST /tasks":
@@ -116,6 +118,8 @@ func enrichBusinessSchemas(catalog *BusinessCatalog) {
 			request = task.TimelineTranscriptionCreateRequest{}
 		case "POST /depth-captures":
 			request = task.DepthCaptureCreateRequest{}
+		case "POST /resources/:id/frames":
+			request = asset.ExtractVideoFramesRequest{}
 		case "PUT /workspace/model-config":
 			request = struct {
 				Config           map[string]any `json:"config"`
@@ -133,6 +137,37 @@ func enrichBusinessSchemas(catalog *BusinessCatalog) {
 			properties, _ := t.Params["properties"].(map[string]any)
 			properties["body"] = businessGoSchema(reflect.TypeOf(request), 0)
 		}
+	}
+}
+
+func enrichBuiltinBusinessSummaries(t *BusinessTool) {
+	if t == nil || t.Summary != t.Method+" "+t.Path {
+		return
+	}
+	summaries := map[string]string{
+		"POST /resources/:id/frames":          "从视频资源提取首帧、尾帧或指定毫秒画面帧（免费本地 FFmpeg）",
+		"POST /resources/:id/separate-audio":  "将视频资源分离为独立音频与静音视频（免费本地 FFmpeg）",
+		"GET /media-upscale/capabilities":     "查询当前可用的图片与视频超分模型能力",
+		"GET /video-subtitle-erase/capabilities": "查询当前可用的视频智能去字幕能力",
+		"GET /style-profiles":                 "列出工作区保存的风格档案",
+		"POST /style-profiles":                "创建新的风格档案",
+		"PATCH /style-profiles/:id":           "更新风格档案",
+		"DELETE /style-profiles/:id":          "删除风格档案",
+		"GET /canvas-workflows":               "列出画布工作流模板",
+		"POST /canvas-workflows":              "新建画布工作流",
+		"GET /canvas-workflows/:id":           "读取画布工作流详情",
+		"PUT /canvas-workflows/:id":           "更新画布工作流",
+		"DELETE /canvas-workflows/:id":        "删除画布工作流",
+		"POST /canvas-workflows/:id/runs":     "启动画布工作流执行",
+		"GET /canvas-workflow-runs/:id":       "查询画布工作流执行状态",
+		"GET /canvas-projects/:id/history":    "查看画布历史快照列表",
+		"POST /canvas-projects/:id/history/:snapshotId/restore": "恢复画布到指定历史快照",
+		"POST /projects/:id/characters":       "在项目中创建角色档案",
+		"GET /projects/:id/characters/:assetId": "读取项目角色档案详情",
+		"PATCH /projects/:id/characters/:assetId": "更新项目角色档案",
+	}
+	if desc, ok := summaries[t.Method+" "+t.Path]; ok {
+		t.Summary = desc + " (" + t.Method + " " + t.Path + ")"
 	}
 }
 

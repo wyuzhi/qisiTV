@@ -186,7 +186,7 @@ func (s *Store) Run(ctx context.Context, req RunRequest, fn func(tx *gorm.DB) ([
 // 事务实现，不能套在外层写事务里，否则同一 SQLite 连接会重入加锁。
 func runsOutsideOperationTx(op string) bool {
 	switch op {
-	case "task.cancel", "canvas.external.write.undo", "business.call":
+	case "task.cancel", "canvas.external.write.undo", "business.call", "canvas.video.extract_frames", "canvas.video.separate_audio":
 		return true
 	default:
 		return false
@@ -197,10 +197,14 @@ func runsOutsideOperationTx(op string) bool {
 // 退出，超过租约后同一 operationId 允许重新执行，而不是永久卡在 operation_in_progress。
 // 脚本最长可跑 30 分钟，租约必须留出脚本执行完和回执落定的余量。
 func runningReceiptLease(op string) time.Duration {
-	if op == "skill.script.run" {
+	switch op {
+	case "skill.script.run":
 		return 45 * time.Minute
+	case "canvas.video.extract_frames", "canvas.video.separate_audio":
+		return 4 * time.Minute
+	default:
+		return 2 * time.Minute
 	}
-	return 2 * time.Minute
 }
 
 func (s *Store) runOutOfTx(db *gorm.DB, req RunRequest, fn func(tx *gorm.DB) ([]byte, error)) (RunOutcome, error) {
@@ -288,20 +292,37 @@ func (s *Store) runOutOfTx(db *gorm.DB, req RunRequest, fn func(tx *gorm.DB) ([]
 	}()
 	out, runErr := fn(db)
 	if runErr != nil {
+		if req.OnErrorInTx != nil {
+			runErr = req.OnErrorInTx(s.db, runErr)
+		}
 		var opErr *Error
 		if errors.As(runErr, &opErr) {
 			return RunOutcome{}, opErr
 		}
 		return RunOutcome{}, AsError(runErr)
 	}
-	update := s.db.Model(&model.AgentOpRecord{}).
-		Where("user_id = ? AND op_id = ? AND status = ? AND created_at = ?", req.UserID, req.OpID, "running", executionToken).
-		Updates(map[string]any{"status": "succeeded", "result_json": string(out), "turn_id": strings.TrimSpace(req.TurnID)})
-	if update.Error != nil {
-		return RunOutcome{}, AsError(update.Error)
-	}
-	if update.RowsAffected != 1 {
-		return RunOutcome{}, Conflict("operation_superseded", "该操作已被新的执行接管，本次结果没有写入回执", nil)
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		update := tx.Model(&model.AgentOpRecord{}).
+			Where("user_id = ? AND op_id = ? AND status = ? AND created_at = ?", req.UserID, req.OpID, "running", executionToken).
+			Updates(map[string]any{"status": "succeeded", "result_json": string(out), "turn_id": strings.TrimSpace(req.TurnID)})
+		if update.Error != nil {
+			return AsError(update.Error)
+		}
+		if update.RowsAffected != 1 {
+			return Conflict("operation_superseded", "该操作已被新的执行接管，本次结果没有写入回执", nil)
+		}
+		if req.AfterCommitInTx != nil {
+			if err := req.AfterCommitInTx(tx); err != nil {
+				return AsError(err)
+			}
+		}
+		return nil
+	}); err != nil {
+		var opErr *Error
+		if errors.As(err, &opErr) {
+			return RunOutcome{}, opErr
+		}
+		return RunOutcome{}, AsError(err)
 	}
 	finalized = true
 	return RunOutcome{Result: out}, nil

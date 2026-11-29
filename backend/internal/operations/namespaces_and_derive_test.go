@@ -1,0 +1,268 @@
+package operations
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+
+	localasset "infinite-canvas/backend/internal/asset"
+	"infinite-canvas/backend/internal/canvas"
+	"infinite-canvas/backend/internal/model"
+)
+
+type fakeMediaDeriver struct {
+	extractCalls  []localasset.ExtractVideoFramesRequest
+	separateCalls []string
+}
+
+func (f *fakeMediaDeriver) ExtractVideoFrames(_ context.Context, _ string, _ string, req localasset.ExtractVideoFramesRequest, _ string) (*localasset.ExtractVideoFramesResult, error) {
+	f.extractCalls = append(f.extractCalls, req)
+	switch req.Preset {
+	case "first":
+		return &localasset.ExtractVideoFramesResult{
+			DurationMs: 5000,
+			Frames: []localasset.ExtractedFrameResource{{
+				TimeMs: 0,
+				Resource: model.Resource{
+					ID: "res-frame-first", MimeType: "image/png", Size: 1024, Width: 1280, Height: 720,
+				},
+			}},
+		}, nil
+	case "last":
+		return &localasset.ExtractVideoFramesResult{
+			DurationMs: 5000,
+			Frames: []localasset.ExtractedFrameResource{{
+				TimeMs: 4999,
+				Resource: model.Resource{
+					ID: "res-frame-last", MimeType: "image/png", Size: 1088, Width: 1280, Height: 720,
+				},
+			}},
+		}, nil
+	default:
+		out := make([]localasset.ExtractedFrameResource, 0, len(req.TimesMs))
+		for _, ms := range req.TimesMs {
+			out = append(out, localasset.ExtractedFrameResource{
+				TimeMs: ms,
+				Resource: model.Resource{
+					ID: "res-frame-custom", MimeType: "image/png", Size: 900, Width: 1280, Height: 720,
+				},
+			})
+		}
+		return &localasset.ExtractVideoFramesResult{DurationMs: 5000, Frames: out}, nil
+	}
+}
+
+func (f *fakeMediaDeriver) SeparateVideoAudio(_ context.Context, _ string, resourceID string, _ string) (*localasset.SeparateVideoAudioResult, error) {
+	f.separateCalls = append(f.separateCalls, resourceID)
+	return &localasset.SeparateVideoAudioResult{
+		DurationMs: 5000,
+		Audio:      model.Resource{ID: "res-sep-audio", MimeType: "audio/wav", Size: 4096, DurationMs: 5000},
+		MutedVideo: model.Resource{ID: "res-sep-video", MimeType: "video/mp4", Size: 8192, Width: 1280, Height: 720, DurationMs: 5000},
+	}, nil
+}
+
+type deriveTestDomain struct {
+	Domain
+	doc       map[string]any
+	revision  int64
+	resources map[string]*model.Resource
+}
+
+func (d *deriveTestDomain) UserCanvasProject(_ string, _ string) (json.RawMessage, error) {
+	d.doc["revision"] = d.revision
+	raw, err := json.Marshal(d.doc)
+	return raw, err
+}
+
+func (d *deriveTestDomain) OwnedReadyResource(_ string, id string) (*model.Resource, error) {
+	if res, ok := d.resources[id]; ok {
+		return res, nil
+	}
+	return nil, NotFound("resource_not_found", "resource not found")
+}
+
+func (d *deriveTestDomain) CommitUserCanvasDocument(_ string, id string, expectedRevision int64, raw json.RawMessage) (canvas.UserDataSummary, json.RawMessage, error) {
+	if expectedRevision != d.revision {
+		return canvas.UserDataSummary{}, nil, Conflict("revision_conflict", "revision mismatch", nil)
+	}
+	var next map[string]any
+	if err := json.Unmarshal(raw, &next); err != nil {
+		return canvas.UserDataSummary{}, nil, err
+	}
+	d.revision++
+	next["revision"] = d.revision
+	d.doc = next
+	encoded, _ := json.Marshal(next)
+	return canvas.UserDataSummary{ID: id, Revision: d.revision}, encoded, nil
+}
+
+func TestDefaultNamespacesCoverAllRegisteredOps(t *testing.T) {
+	reg := NewRegistry(nil, nil)
+	RegisterDefaultOps(reg)
+
+	known := map[string]bool{}
+	for _, ns := range DefaultNamespaces() {
+		if ns.Name == "" || ns.Description == "" {
+			t.Fatalf("invalid namespace entry: %+v", ns)
+		}
+		known[ns.Name] = true
+	}
+	if len(known) != 7 {
+		t.Fatalf("expected 7 canonical namespaces, got %d", len(known))
+	}
+
+	listed := reg.List(ManualCaller(false))
+	if len(listed) == 0 {
+		t.Fatal("expected registered ops")
+	}
+	for _, desc := range listed {
+		if !known[desc.Category] {
+			t.Fatalf("op %s has unknown category %q", desc.ID, desc.Category)
+		}
+	}
+}
+
+func TestCanvasDigestAndVideoDeriveOperations(t *testing.T) {
+	domain := &deriveTestDomain{
+		revision: 3,
+		resources: map[string]*model.Resource{
+			"res-climax-vid": {ID: "res-climax-vid", MimeType: "video/mp4", Size: 2048, Width: 1280, Height: 720, DurationMs: 5000},
+		},
+		doc: map[string]any{
+			"id":    "canvas-1",
+			"title": "圣诞咪短片",
+			"nodes": []any{
+				map[string]any{
+					"id":       "vid-climax",
+					"type":     "video",
+					"title":    "高潮镜头",
+					"position": map[string]any{"x": 600.0, "y": 200.0},
+					"width":    720.0,
+					"height":   405.0,
+					"metadata": map[string]any{
+						"resourceId":      "res-climax-vid",
+						"storageKey":      "resource:res-climax-vid",
+						"posterKey":       "resource:res-old-poster",
+						"status":          "success",
+						"durationMs":      5000,
+						"composerContent": "A fluffy ginger cat leaps onto a glowing Christmas tree branch",
+					},
+				},
+				map[string]any{
+					"id":    "script-1",
+					"type":  "script",
+					"title": "分镜表",
+					"metadata": map[string]any{
+						"storyboard": map[string]any{
+							"rows": []any{
+								map[string]any{"id": "row-1"},
+								map[string]any{"id": "row-2"},
+								map[string]any{"id": "row-3"},
+							},
+						},
+					},
+				},
+			},
+			"connections": []any{},
+			"timeline": map[string]any{
+				"version":    2,
+				"durationMs": 15000,
+				"tracks": []any{
+					map[string]any{"id": "v1", "kind": "video"},
+					map[string]any{"id": "s1", "kind": "subtitle"},
+				},
+				"clips": []any{
+					map[string]any{"id": "c1", "kind": "video", "trackId": "v1", "startMs": 0, "durationMs": 5000},
+					map[string]any{"id": "sub1", "kind": "subtitle", "trackId": "s1", "startMs": 0, "durationMs": 4000, "text": "圣诞咪"},
+					map[string]any{"id": "sub2", "kind": "subtitle", "trackId": "s1", "startMs": 5000, "durationMs": 4000, "text": "点亮星星"},
+				},
+			},
+		},
+	}
+	deriver := &fakeMediaDeriver{}
+	ctx := &Context{
+		Context:      context.Background(),
+		UserID:       "local",
+		OperationID:  "op-derive-1",
+		Domain:       domain,
+		MediaDeriver: deriver,
+	}
+
+	// 1. canvas.digest returns compact summary with real storyboard row count & v2 timeline subtitle count
+	digestRaw, err := opCanvasDigest(ctx, json.RawMessage(`{"canvasId":"canvas-1"}`))
+	if err != nil {
+		t.Fatalf("opCanvasDigest: %v", err)
+	}
+	digest := digestRaw.(map[string]any)
+	if digest["nodeCount"].(int) != 2 || digest["revision"].(int64) != 3 {
+		t.Fatalf("unexpected digest: %+v", digest)
+	}
+	digestNodes := digest["nodes"].([]map[string]any)
+	if digestNodes[1]["storyboardRowCount"] != 3 {
+		t.Fatalf("expected storyboardRowCount=3 from meta.storyboard.rows, got %+v", digestNodes[1])
+	}
+	tlSummary := digest["timeline"].(map[string]any)
+	if tlSummary["clipCount"] != 3 || tlSummary["subtitleCount"] != 2 {
+		t.Fatalf("expected clipCount=3 subtitleCount=2 for v2 timeline, got %+v", tlSummary)
+	}
+
+	// 2. canvas.video.extract_frames(first_last) extracts both frames on a multi-resource video node,
+	// sets valid width/height/timestamps, and places them without overlapping the source node.
+	extRaw, err := opCanvasVideoExtractFrames(ctx, json.RawMessage(`{"canvasId":"canvas-1","nodeId":"vid-climax","expectedRevision":3,"preset":"first_last"}`))
+	if err != nil {
+		t.Fatalf("opCanvasVideoExtractFrames: %v", err)
+	}
+	ext := extRaw.(map[string]any)
+	frames := ext["frames"].([]map[string]any)
+	if len(frames) != 2 || frames[0]["label"] != "first" || frames[1]["label"] != "last" {
+		t.Fatalf("unexpected extracted frames: %+v", frames)
+	}
+	if ext["revision"].(int64) != 4 {
+		t.Fatalf("expected revision 4, got %v", ext["revision"])
+	}
+	if len(deriver.extractCalls) != 2 {
+		t.Fatalf("expected 2 extract calls for first_last, got %d", len(deriver.extractCalls))
+	}
+	firstFrameNodeID := frames[0]["nodeId"].(string)
+	lastFrameNodeID := frames[1]["nodeId"].(string)
+	firstNode := findDocNode(domain.doc, firstFrameNodeID)
+	lastNode := findDocNode(domain.doc, lastFrameNodeID)
+	for _, derived := range []map[string]any{firstNode, lastNode} {
+		w, _ := derived["width"].(float64)
+		h, _ := derived["height"].(float64)
+		if w <= 0 || h <= 0 || derived["createdAt"] == "" || derived["updatedAt"] == "" {
+			t.Fatalf("derived node missing geometry/timestamps: %+v", derived)
+		}
+	}
+	firstPos := firstNode["position"].(map[string]any)
+	lastPos := lastNode["position"].(map[string]any)
+	if firstPos["x"].(float64)+firstNode["width"].(float64) > 600.0 || lastPos["x"].(float64) < 600.0+720.0 {
+		t.Fatalf("derived frame nodes overlap source video node: first=%+v last=%+v", firstNode, lastNode)
+	}
+
+	// 3. validateVideoFrameNodeBindings allows binding extracted image node as videoEndFrameNodeId (L2V) and rejects non-image nodes
+	patch := map[string]any{"videoEndFrameNodeId": firstFrameNodeID}
+	if err := validateVideoFrameNodeBindings(domain.doc, "vid-prev", patch); err != nil {
+		t.Fatalf("valid L2V binding rejected: %v", err)
+	}
+	if err := validateVideoFrameNodeBindings(domain.doc, "vid-prev", map[string]any{"videoEndFrameNodeId": "vid-climax"}); err == nil {
+		t.Fatal("expected video node as frame target to be rejected")
+	}
+	if err := validateVideoFrameNodeBindings(domain.doc, "vid-prev", map[string]any{"videoStartFrameNodeId": "missing-id"}); err == nil {
+		t.Fatal("expected missing frame node to be rejected")
+	}
+
+	// 4. canvas.video.separate_audio creates audio + muted video nodes cleanly
+	sepRaw, err := opCanvasVideoSeparateAudio(ctx, json.RawMessage(`{"canvasId":"canvas-1","nodeId":"vid-climax","expectedRevision":4}`))
+	if err != nil {
+		t.Fatalf("opCanvasVideoSeparateAudio: %v", err)
+	}
+	sep := sepRaw.(map[string]any)
+	if !strings.HasPrefix(sep["audioNodeId"].(string), "node-audio-") || !strings.HasPrefix(sep["mutedVideoNodeId"].(string), "node-muted-") {
+		t.Fatalf("unexpected separate_audio output: %+v", sep)
+	}
+	if sep["revision"].(int64) != 5 {
+		t.Fatalf("expected revision 5, got %v", sep["revision"])
+	}
+}

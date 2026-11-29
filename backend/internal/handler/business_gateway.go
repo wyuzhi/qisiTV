@@ -40,7 +40,8 @@ func NewBusinessGateway(h http.Handler, catalog *BusinessCatalog) operations.Bus
 	return &localBusinessGateway{handler: h, catalog: catalog}
 }
 
-func (g *localBusinessGateway) ListBusinessTools(query, method string, readOnlyOnly bool, offset, limit int) ([]operations.BusinessCatalogItem, int) {
+func (g *localBusinessGateway) ListBusinessTools(category, query, method string, readOnlyOnly bool, offset, limit int) ([]operations.BusinessCatalogItem, int) {
+	cat := strings.ToLower(strings.TrimSpace(category))
 	q := strings.ToLower(strings.TrimSpace(query))
 	m := strings.ToUpper(strings.TrimSpace(method))
 	matched := make([]operations.BusinessCatalogItem, 0, len(g.catalog.Tools))
@@ -48,11 +49,14 @@ func (g *localBusinessGateway) ListBusinessTools(query, method string, readOnlyO
 		if readOnlyOnly && !tool.ReadOnly {
 			continue
 		}
+		if cat != "" && !strings.EqualFold(tool.Category, cat) {
+			continue
+		}
 		if m != "" && !strings.EqualFold(tool.Method, m) {
 			continue
 		}
 		if q != "" {
-			haystack := strings.ToLower(tool.ID + " " + tool.Method + " " + tool.Path + " " + tool.Summary)
+			haystack := strings.ToLower(tool.Category + " " + tool.ID + " " + tool.Method + " " + tool.Path + " " + tool.Summary)
 			if !strings.Contains(haystack, q) {
 				continue
 			}
@@ -63,6 +67,7 @@ func (g *localBusinessGateway) ListBusinessTools(query, method string, readOnlyO
 		}
 		matched = append(matched, operations.BusinessCatalogItem{
 			ID:                tool.ID,
+			Category:          tool.Category,
 			Summary:           summary,
 			Method:            tool.Method,
 			Path:              tool.Path,

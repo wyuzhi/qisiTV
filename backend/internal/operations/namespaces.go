@@ -1,0 +1,135 @@
+package operations
+
+import "strings"
+
+// Namespace 描述一组相关能力的统一命名空间，同时供给内置 Pi 扩展命名空间与外部 MCP 分类发现。
+type Namespace struct {
+	Name         string   `json:"name"`
+	Aliases      []string `json:"aliases,omitempty"`
+	Description  string   `json:"description"`
+	Instructions string   `json:"instructions,omitempty"`
+}
+
+// DefaultNamespaces 返回 BeefTV 统一操作层的 7 个稳定能力命名空间（单一真相来源）。
+func DefaultNamespaces() []Namespace {
+	return []Namespace{
+		{
+			Name:         "canvas",
+			Aliases:      []string{"画布", "节点", "连线"},
+			Description:  "画布摘要、节点连线、定位与素材绑定",
+			Instructions: "先读 canvas.digest 或已知节点 canvas.nodes.get，仅在需要长正文/完整结构时读 canvas.get；每次写操作携带预期 revision，外部客户端必须提供稳定 operationId。",
+		},
+		{
+			Name:         "storyboard",
+			Aliases:      []string{"分镜", "剧本"},
+			Description:  "分镜表准备、首帧/视频草稿与按行增删改",
+			Instructions: "新短片优先一次调用 canvas.script.prepare 提交 script 与可选首帧/视频草稿模板；单镜改动用 canvas.script.row.update 自动同步未手改草稿。",
+		},
+		{
+			Name:         "generate",
+			Aliases:      []string{"生成", "模型", "任务", "首尾帧"},
+			Description:  "模型目录、参数/首尾帧配置、提案提交与任务管理",
+			Instructions: "生成前先用 model.catalog 查可用能力，用 canvas.node.configure / canvas.nodes.configure 写参数（支持 videoStartFrameNodeId/videoEndFrameNodeId/videoMiddleFrameNodeId 显式绑定首尾帧或单尾帧 L2V），再经 canvas.generation.propose 冻结报价后提交。",
+		},
+		{
+			Name:         "media",
+			Aliases:      []string{"媒体", "审片", "抽帧", "音画分离", "超分", "去字幕"},
+			Description:  "抽首尾帧建图节点、音画分离与媒体审片检测",
+			Instructions: "做高潮镜双向接镜时用 canvas.video.extract_frames(preset=\"first_last\") 一步提取首尾帧图片节点；审片先查 media.overview 取 version，再按需选 frames/audio/video 或 media.review。",
+		},
+		{
+			Name:         "timeline",
+			Aliases:      []string{"时间线", "剪辑", "导出", "成片"},
+			Description:  "时间线编排、局部刷新、本地渲染与一键成片交付",
+			Instructions: "优先一次 canvas.timeline.deliver 保存时间线、发起免费本地渲染并建好自动绑定的成片节点；只重做了单镜且剪辑不变时用 refreshNodeIds 局部刷新。",
+		},
+		{
+			Name:         "library",
+			Aliases:      []string{"素材库", "项目", "角色", "风格", "文件"},
+			Description:  "素材/项目检索、创作设定集与本地文档读写导出",
+			Instructions: "优先复用已有素材与角色设定，通过 asset.list/asset.get 核对后再绑定到参考节点；长文档用 file.read 分页读取，结构化文字产物可用 file.export 保存下载卡。",
+		},
+		{
+			Name:         "workspace",
+			Aliases:      []string{"工作区", "技能", "插件", "工作流", "底层接口"},
+			Description:  "技能与市场检索、画布工作流、插件与底层业务接口",
+			Instructions: "专用操作未覆盖的后台功能（文件夹、角色库、风格库、历史快照、画布工作流、插件与渠道配置）统一走底层业务接口发现与调用。",
+		},
+	}
+}
+
+// CategoryForOp 按操作 ID 归入 7 个能力命名空间之一。
+func CategoryForOp(id string) string {
+	switch {
+	case id == "canvas.script.prepare" || strings.HasPrefix(id, "canvas.script."):
+		return "storyboard"
+	case id == "canvas.node.configure" || id == "canvas.nodes.configure" ||
+		id == "model.catalog" || id == "generation.estimate" ||
+		strings.HasPrefix(id, "canvas.generation.") || strings.HasPrefix(id, "task."):
+		return "generate"
+	case id == "canvas.video.extract_frames" || id == "canvas.video.separate_audio" ||
+		strings.HasPrefix(id, "media."):
+		return "media"
+	case strings.HasPrefix(id, "canvas.timeline.") || id == "canvas.project.export":
+		return "timeline"
+	case strings.HasPrefix(id, "asset.") || strings.HasPrefix(id, "project.") ||
+		strings.HasPrefix(id, "file."):
+		return "library"
+	case strings.HasPrefix(id, "skill.") || strings.HasPrefix(id, "business.") ||
+		strings.HasPrefix(id, "conversation."):
+		return "workspace"
+	case strings.HasPrefix(id, "canvas.") || id == "agent.guide":
+		return "canvas"
+	default:
+		return "workspace"
+	}
+}
+
+// CategoryForBusinessPath 按底层业务 REST 路径归入 7 个能力命名空间之一（唯一分类来源）。
+func CategoryForBusinessPath(p string) string {
+	switch {
+	case strings.HasPrefix(p, "/resources/") && (strings.HasSuffix(p, "/frames") || strings.HasSuffix(p, "/separate-audio")):
+		return "media"
+	case strings.HasPrefix(p, "/media-upscale") || strings.HasPrefix(p, "/video-subtitle-erase") || strings.HasPrefix(p, "/depth-captures"):
+		return "media"
+	case strings.HasPrefix(p, "/timeline"):
+		return "timeline"
+	case strings.HasPrefix(p, "/tasks") || strings.HasPrefix(p, "/creation-runs") || p == "/ai/models":
+		return "generate"
+	case strings.HasPrefix(p, "/canvas-workflows") || strings.HasPrefix(p, "/canvas-workflow-"):
+		return "workspace"
+	case strings.HasPrefix(p, "/canvas-projects") || strings.HasPrefix(p, "/canvas-folders"):
+		return "canvas"
+	case strings.HasPrefix(p, "/assets") || strings.HasPrefix(p, "/asset-folders") || strings.HasPrefix(p, "/resources") ||
+		strings.HasPrefix(p, "/projects") || strings.HasPrefix(p, "/project-folders") ||
+		strings.HasPrefix(p, "/voice-profiles") || strings.HasPrefix(p, "/style-profiles") ||
+		strings.HasPrefix(p, "/creation-conversations"):
+		return "library"
+	default:
+		return "workspace"
+	}
+}
+
+// IsCoreDirectMCPOp 标出外部 MCP 默认直接暴露的高频核心工具；其余操作与底层业务接口统一经分类发现网关按需调用。
+func IsCoreDirectMCPOp(id string) bool {
+	switch id {
+	case "canvas.digest",
+		"canvas.get",
+		"canvas.nodes.get",
+		"canvas.nodes.create",
+		"canvas.node.update",
+		"canvas.nodes.configure",
+		"canvas.edge.create",
+		"canvas.script.prepare",
+		"model.catalog",
+		"canvas.generation.propose",
+		"canvas.generation.submit",
+		"task.wait",
+		"media.overview",
+		"media.inspect",
+		"agent.guide":
+		return true
+	default:
+		return false
+	}
+}

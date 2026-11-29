@@ -150,19 +150,21 @@ func TestConnectUsesClaudeCLIAndInstallsManagedSkill(t *testing.T) {
 	if !manager.SkillInstalled(agentops.ClientKindClaude) {
 		t.Fatal("skill was not installed")
 	}
-	marker, err := os.ReadFile(filepath.Join(manager.Home, ".claude", "skills", SkillName, skillMarkerName))
-	if err != nil {
-		t.Fatalf("marker: %v", err)
-	}
-	if !strings.Contains(string(marker), "source: "+skillSource+"\n") || !strings.Contains(string(marker), "version: ") {
-		t.Fatalf("marker = %q", marker)
-	}
-	skill, err := os.ReadFile(filepath.Join(manager.Home, ".claude", "skills", SkillName, "SKILL.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(skill) != string(canvasSkill) {
-		t.Fatal("installed skill differs from the embedded skill")
+	for _, item := range managedSkills {
+		marker, err := os.ReadFile(filepath.Join(manager.Home, ".claude", "skills", item.Name, skillMarkerName))
+		if err != nil {
+			t.Fatalf("marker(%s): %v", item.Name, err)
+		}
+		if !strings.Contains(string(marker), "source: "+skillSource+"\n") || !strings.Contains(string(marker), "version: ") || !strings.Contains(string(marker), "skill: "+item.Name+"\n") {
+			t.Fatalf("marker(%s) = %q", item.Name, marker)
+		}
+		skill, err := os.ReadFile(filepath.Join(manager.Home, ".claude", "skills", item.Name, "SKILL.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(skill) != string(item.Content) {
+			t.Fatalf("installed skill %s differs from the embedded skill", item.Name)
+		}
 	}
 }
 
@@ -466,8 +468,10 @@ func TestRemoveSkillRemovesOnlyManagedSkill(t *testing.T) {
 	if err := manager.RemoveSkill(agentops.ClientKindClaude); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(manager.Home, ".claude", "skills", SkillName)); !os.IsNotExist(err) {
-		t.Fatalf("managed skill directory should be removed, err = %v", err)
+	for _, item := range managedSkills {
+		if _, err := os.Stat(filepath.Join(manager.Home, ".claude", "skills", item.Name)); !os.IsNotExist(err) {
+			t.Fatalf("managed skill directory %s should be removed, err = %v", item.Name, err)
+		}
 	}
 }
 
@@ -620,14 +624,22 @@ func TestRetryStaleOneClickCredentialsSkipsCorruptState(t *testing.T) {
 }
 
 func TestEmbeddedCanvasSkillMatchesCanonicalPluginSource(t *testing.T) {
-	canonical, err := os.ReadFile(filepath.Join("..", "..", "..", "plugins", "beeftv-skills", "skills", SkillName, "SKILL.md"))
-	if err != nil {
-		t.Fatalf("read canonical skill: %v", err)
+	if len(managedSkills) != 5 {
+		t.Fatalf("managedSkills count = %d, want 5", len(managedSkills))
 	}
-	if string(canonical) != string(canvasSkill) {
-		t.Fatal("embedded skill is stale; run scripts/sync-agent-skill.mjs")
+	for _, item := range managedSkills {
+		canonical, err := os.ReadFile(filepath.Join("..", "..", "..", "plugins", "beeftv-skills", "skills", item.Name, "SKILL.md"))
+		if err != nil {
+			t.Fatalf("read canonical skill %s: %v", item.Name, err)
+		}
+		if string(canonical) != string(item.Content) {
+			t.Fatalf("embedded skill %s is stale; run scripts/sync-agent-skill.mjs", item.Name)
+		}
+		if !strings.HasPrefix(string(item.Content), "---\nname: "+item.Name+"\n") {
+			t.Fatalf("skill %s frontmatter is missing or has the wrong name", item.Name)
+		}
 	}
-	if !strings.HasPrefix(string(canvasSkill), "---\nname: "+SkillName+"\n") {
-		t.Fatal("skill frontmatter is missing or has the wrong name")
+	if string(canvasSkill) != string(managedSkills[0].Content) {
+		t.Fatal("canvasSkill out of sync with managedSkills[0]")
 	}
 }

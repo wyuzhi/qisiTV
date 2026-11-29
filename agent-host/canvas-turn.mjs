@@ -331,6 +331,15 @@ export function collectTurnEffects(turn, opID, result, operationId, { noTurnCanv
         turn.createdEdgeIds.push(...asStringList(result.createdEdgeIds));
       }
       break;
+    case 'canvas.video.extract_frames':
+      for (const frame of Array.isArray(result.frames) ? result.frames : []) {
+        if (frame && frame.nodeId) turn.createdNodeIds.push(String(frame.nodeId));
+      }
+      break;
+    case 'canvas.video.separate_audio':
+      if (result.audioNodeId) turn.createdNodeIds.push(String(result.audioNodeId));
+      if (result.mutedVideoNodeId) turn.createdNodeIds.push(String(result.mutedVideoNodeId));
+      break;
     case 'canvas.nodes.configure':
       for (const item of Array.isArray(result.nodes) ? result.nodes : []) {
         if (item && item.nodeId) turn.updatedNodeIds.push(String(item.nodeId));
