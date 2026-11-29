@@ -223,7 +223,7 @@ async function commitLiveCanvasDocumentUnlocked(id: string, signal?: AbortSignal
     if (signal?.aborted || canvasDeleting.has(saveKey(scope, id))) {
         throw new CanvasBackendSubmitPausedError("画布正在删除，未提交");
     }
-    await replayPendingCanvasProjection(id, scope, { throwOnFailure: true });
+    await replayPendingCanvasProjection(id, scope, { throwOnFailure: true, onApplied: notifyCanvasRefresh });
     const journal = await loadCanvasOperationJournal(id, scope);
     let retriesLeft = MAX_COMMIT_REBASE_ATTEMPTS;
     let sent = false;
@@ -620,7 +620,7 @@ export async function refreshLocalCanvasProjectIfChanged(id: string) {
     try {
         try {
             await loadCanvasOperationJournal(id, scope);
-            await replayPendingCanvasProjection(id, scope);
+            await replayPendingCanvasProjection(id, scope, { throwOnFailure: false, onApplied: notifyCanvasRefresh });
         } catch (error) {
             if (!(error instanceof CanvasJournalError)) throw error;
             return undefined;

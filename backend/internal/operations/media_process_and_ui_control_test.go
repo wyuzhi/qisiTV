@@ -606,10 +606,12 @@ func TestCanvasUIControlValidationAndLiveBridge(t *testing.T) {
 	}
 
 	// 2. Active subscriber receives command; other user does not.
-	ch, cancel := bridge.Subscribe("u1", "c-mp")
-	defer cancel()
-	otherCh, cancelOther := bridge.Subscribe("u2", "c-mp")
-	defer cancelOther()
+	sub1 := bridge.SubscribeStream("u1", "c-mp", "")
+	defer sub1.Cancel()
+	ch := sub1.Commands
+	subOther := bridge.SubscribeStream("u2", "c-mp", "")
+	defer subOther.Cancel()
+	otherCh := subOther.Commands
 
 	res, err = reg.Execute(Request{
 		Op:     "canvas.ui.control",
@@ -665,5 +667,67 @@ func TestCanvasUIControlValidationAndLiveBridge(t *testing.T) {
 	})
 	if err == nil || AsError(err).Reason != "invalid_params" {
 		t.Fatalf("expected invalid_params for out-of-range zoom, got %v", err)
+	}
+}
+
+func TestOperationsWritePublishesCanvasRevisionPostCommitAndSkipsReplay(t *testing.T) {
+	reg, _, _, bridge, _ := setupMediaProcessTestEnv(t)
+
+	sub := bridge.SubscribeStream("u1", "c-mp", "desktop-win-a")
+	defer sub.Cancel()
+
+	params := json.RawMessage(`{"canvasId":"c-mp","expectedRevision":3,"document":{"title":"MCP 即时推送画布"}}`)
+	res, err := reg.Execute(Request{
+		Op:     "canvas.document.commit",
+		OpID:   "doc-publish-1",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal},
+		Params: params,
+	})
+	if err != nil {
+		t.Fatalf("canvas.document.commit failed: %v", err)
+	}
+	if res.Revision != 4 {
+		t.Fatalf("expected revision 4, got %d", res.Revision)
+	}
+	select {
+	case <-sub.Revisions:
+		if got := sub.LatestRev(); got != 4 {
+			t.Fatalf("expected published revision 4, got %d", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for post-commit revision publish")
+	}
+
+	// Replaying the same opId must NOT emit a duplicate notification.
+	replay, err := reg.Execute(Request{
+		Op:     "canvas.document.commit",
+		OpID:   "doc-publish-1",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal},
+		Params: params,
+	})
+	if err != nil || !replay.Replayed {
+		t.Fatalf("expected idempotent replay, got replay=%+v err=%v", replay, err)
+	}
+	select {
+	case <-sub.Revisions:
+		t.Fatal("idempotent replay must not re-publish revision notification")
+	default:
+	}
+
+	// A new subscription with the same clientID supersedes the old one cleanly.
+	sub2 := bridge.SubscribeStream("u1", "c-other", "desktop-win-a")
+	defer sub2.Cancel()
+	select {
+	case <-sub.Superseded:
+	case <-time.After(time.Second):
+		t.Fatal("expected previous subscription for desktop-win-a to be superseded")
+	}
+	if delivered := bridge.PublishRevision("u1", "c-mp", 5); delivered != 0 {
+		t.Fatalf("expected superseded c-mp subscription to be removed, delivered=%d", delivered)
+	}
+	if delivered := bridge.PublishRevision("u1", "c-other", 1); delivered != 1 {
+		t.Fatalf("expected replacement c-other subscription active, delivered=%d", delivered)
 	}
 }

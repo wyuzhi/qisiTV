@@ -9,6 +9,8 @@ import (
 	"io"
 	"sort"
 	"time"
+
+	"infinite-canvas/backend/internal/supporttrace"
 )
 
 // AnalyzeBundle reads only exported evidence. It needs no application process,
@@ -203,6 +205,16 @@ func analyze(c *collection) []Finding {
 			add("confirmed", "workspace_bootstrap", reason, "客户端记录确认工作区初始化失败，界面已阻止降级写入临时本地作用域。", []string{recordRef("client/events.jsonl", event.ID)}, nil)
 		}
 	}
+	if refs := detectLoopbackTimeoutBurst(c.ClientEvents, c.BackendEvents); len(refs) > 0 {
+		add(
+			"confirmed",
+			"desktop_transport",
+			"client_loopback_timeout_while_backend_alive",
+			"客户端在同一时间窗内连续出现本地接口请求超时，但本地后端同期仍在正常响应其他通道请求；常见于 WebView 本地回环连接被占满或通道阻塞。",
+			refs,
+			nil,
+		)
+	}
 	for _, event := range c.BackendEvents {
 		if event.Phase == "start" && event.SpanID != "" {
 			ended := false
@@ -330,4 +342,62 @@ func eventAfter(after, before string) bool {
 	a, e1 := time.Parse(time.RFC3339Nano, after)
 	b, e2 := time.Parse(time.RFC3339Nano, before)
 	return e1 == nil && e2 == nil && !a.Before(b)
+}
+
+func detectLoopbackTimeoutBurst(clientEvents []clientEventRecord, backendEvents []supporttrace.Event) []string {
+	type timedClientTimeout struct {
+		id string
+		ts time.Time
+	}
+	timeouts := make([]timedClientTimeout, 0)
+	httpResponses := make([]time.Time, 0)
+	for _, event := range clientEvents {
+		if event.Category != "request" {
+			continue
+		}
+		ts, err := time.Parse(time.RFC3339Nano, event.Timestamp)
+		if err != nil {
+			continue
+		}
+		if event.HTTPStatus > 0 {
+			httpResponses = append(httpResponses, ts)
+			continue
+		}
+		if event.Code == "NETWORK_ERROR" && event.DurationMs >= 3500 {
+			timeouts = append(timeouts, timedClientTimeout{id: event.ID, ts: ts})
+		}
+	}
+	if len(timeouts) < 5 {
+		return nil
+	}
+	sort.Slice(timeouts, func(i, j int) bool { return timeouts[i].ts.Before(timeouts[j].ts) })
+	sort.Slice(httpResponses, func(i, j int) bool { return httpResponses[i].Before(httpResponses[j]) })
+
+	hasInterveningHTTPResponse := func(after, before time.Time) bool {
+		idx := sort.Search(len(httpResponses), func(i int) bool { return httpResponses[i].After(after) })
+		return idx < len(httpResponses) && httpResponses[idx].Before(before)
+	}
+
+	for start := 0; start < len(timeouts); {
+		end := start
+		for end+1 < len(timeouts) && timeouts[end+1].ts.Sub(timeouts[end].ts) <= 60*time.Second && !hasInterveningHTTPResponse(timeouts[end].ts, timeouts[end+1].ts) {
+			end++
+		}
+		count := end - start + 1
+		winStart := timeouts[start].ts
+		winEnd := timeouts[end].ts
+		if count >= 5 && winEnd.Sub(winStart) >= 10*time.Second && !hasInterveningHTTPResponse(winStart, winEnd) {
+			for _, be := range backendEvents {
+				if be.Name == "http.request" && be.Phase == "end" && be.Status == "ok" && !be.Timestamp.Before(winStart) && !be.Timestamp.After(winEnd) {
+					return []string{
+						recordRef("client/events.jsonl", timeouts[start].id),
+						recordRef("client/events.jsonl", timeouts[end].id),
+						recordRef("backend/events.jsonl", be.ID),
+					}
+				}
+			}
+		}
+		start = end + 1
+	}
+	return nil
 }

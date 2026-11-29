@@ -242,6 +242,15 @@ function isDesktopRuntimeConfig(value: unknown): value is DesktopRuntimeConfig {
     return /^http:\/\/127\.0\.0\.1:\d+\/api$/u.test(candidate.baseURL ?? "") && Boolean(candidate.launchToken);
 }
 
+function resolveAbsoluteRequestUrl(input: RequestInfo | URL): string | null {
+    const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    try {
+        return new URL(raw).href;
+    } catch {
+        return null;
+    }
+}
+
 export function configureDesktopRuntime(config: DesktopRuntimeConfig) {
     stopLoopbackUpgradeProbe();
     const baseURL = config.baseURL.replace(/\/+$/u, "");
@@ -251,13 +260,17 @@ export function configureDesktopRuntime(config: DesktopRuntimeConfig) {
         if (typeof input === "string" && input.startsWith("/") && !input.startsWith("//")) {
             return baseFetch(input, init);
         }
-        const request = new Request(input, init);
-        if (request.url === baseURL || request.url.startsWith(`${baseURL}/`)) {
-            const headers = new Headers(request.headers);
+        const resolvedUrl = resolveAbsoluteRequestUrl(input);
+        if (resolvedUrl === baseURL || resolvedUrl?.startsWith(`${baseURL}/`)) {
+            const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
             headers.set("X-Desktop-Token", config.launchToken);
-            return baseFetch(new Request(request, { headers }));
+            // Pass (input, { ...init, headers }) directly instead of chaining
+            // `new Request(new Request(input, init), { headers })`: in macOS
+            // WKWebView, GC'ing an unreferenced intermediate Request silently
+            // severs AbortSignal propagation and leaks long-lived SSE sockets.
+            return baseFetch(input, { ...init, headers });
         }
-        return baseFetch(request);
+        return baseFetch(input, init);
     }) as typeof fetch;
     globalThis.fetch = wrappedFetch;
     updateDesktopBootSnapshot({
@@ -303,6 +316,20 @@ function startLoopbackUpgradeProbe(config: DesktopRuntimeConfig, probeTimeoutMs:
     upgradeProbeTimer = timer;
 }
 
+function resolveSameOriginApiRequest(input: RequestInfo | URL): boolean {
+    const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const base = typeof location !== "undefined" && location.origin && location.origin !== "null"
+        ? location.origin
+        : "http://wails.localhost";
+    try {
+        const parsed = new URL(raw, base);
+        if (parsed.origin !== new URL(base).origin) return false;
+        return parsed.pathname === "/api" || parsed.pathname.startsWith("/api/");
+    } catch {
+        return false;
+    }
+}
+
 export function configureSameOriginDesktopFallback(
     upgradeCandidate?: DesktopRuntimeConfig,
     options?: { probeTimeoutMs?: number; upgradeProbeIntervalMs?: number },
@@ -313,17 +340,12 @@ export function configureSameOriginDesktopFallback(
     if (upgradeCandidate?.launchToken) {
         const baseFetch = getUnderlyingFetch();
         wrappedFetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-            const rawUrl = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-            const isSameOriginApi = rawUrl === "/api" || rawUrl.startsWith("/api/") || (typeof location !== "undefined" && rawUrl.startsWith(`${location.origin}/api`));
-            if (!isSameOriginApi) {
-                return typeof input === "string" ? baseFetch(input, init) : baseFetch(new Request(input, init));
+            if (!resolveSameOriginApiRequest(input)) {
+                return baseFetch(input, init);
             }
-            const headers = new Headers(init?.headers || (input instanceof Request ? input.headers : undefined));
+            const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
             headers.set("X-Desktop-Token", upgradeCandidate.launchToken);
-            if (typeof input === "string" || input instanceof URL) {
-                return baseFetch(input, { ...init, headers });
-            }
-            return baseFetch(new Request(input, { ...init, headers }));
+            return baseFetch(input, { ...init, headers });
         }) as typeof fetch;
         globalThis.fetch = wrappedFetch;
     }

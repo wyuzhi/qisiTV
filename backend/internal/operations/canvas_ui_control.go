@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -32,44 +33,145 @@ type canvasUIKey struct {
 	canvasID string
 }
 
-// CanvasUIBridge 维护按 (userID, canvasID) 隔离的内存 SSE 订阅表，将 canvas.ui.control 指令实时送达桌面画布界面。
+type canvasClientKey struct {
+	userID   string
+	clientID string
+}
+
+const maxCanvasStreamClientIDLen = 128
+
+// CanvasStreamSubscription 封装单条画布 SSE 订阅所需的命令、版本通知与替换退出信号。
+type CanvasStreamSubscription struct {
+	Commands   <-chan CanvasUICommand
+	Revisions  <-chan struct{}
+	Superseded <-chan struct{}
+	LatestRev  func() int64
+	Cancel     func()
+}
+
+type canvasStreamSub struct {
+	key         canvasUIKey
+	clientKey   canvasClientKey
+	cmdCh       chan CanvasUICommand
+	revNotify   chan struct{}
+	maxRevision atomic.Int64
+	superseded  chan struct{}
+	supersede   sync.Once
+}
+
+func (s *canvasStreamSub) markSuperseded() {
+	s.supersede.Do(func() {
+		close(s.superseded)
+	})
+}
+
+func (s *canvasStreamSub) publishRevision(revision int64) {
+	if revision <= 0 {
+		return
+	}
+	for {
+		cur := s.maxRevision.Load()
+		if revision <= cur {
+			return
+		}
+		if s.maxRevision.CompareAndSwap(cur, revision) {
+			break
+		}
+	}
+	select {
+	case s.revNotify <- struct{}{}:
+	default:
+	}
+}
+
+// CanvasUIBridge 维护按 (userID, canvasID) 隔离的内存 SSE 订阅表，将 canvas.ui.control 指令与
+// 画布版本变更实时送达桌面画布界面，并支持按窗口 clientID 替换旧流防止泄漏占满连接池。
 type CanvasUIBridge struct {
-	mu   sync.RWMutex
-	subs map[canvasUIKey]map[chan CanvasUICommand]struct{}
+	mu       sync.RWMutex
+	subs     map[canvasUIKey]map[*canvasStreamSub]struct{}
+	byClient map[canvasClientKey]*canvasStreamSub
 }
 
 func NewCanvasUIBridge() *CanvasUIBridge {
-	return &CanvasUIBridge{subs: map[canvasUIKey]map[chan CanvasUICommand]struct{}{}}
+	return &CanvasUIBridge{
+		subs:     map[canvasUIKey]map[*canvasStreamSub]struct{}{},
+		byClient: map[canvasClientKey]*canvasStreamSub{},
+	}
 }
 
-// Subscribe 注册一个画布界面的事件通道；调用方退出 SSE 时必须调用返回的 cancel 函数。
-func (b *CanvasUIBridge) Subscribe(userID, canvasID string) (<-chan CanvasUICommand, func()) {
+// SubscribeStream 注册一条画布 SSE 流；若提供了非空 clientID，会立即关闭该客户端此前未释放的旧流。
+func (b *CanvasUIBridge) SubscribeStream(userID, canvasID, clientID string) CanvasStreamSubscription {
 	if b == nil {
-		return nil, func() {}
+		return CanvasStreamSubscription{
+			LatestRev: func() int64 { return 0 },
+			Cancel:    func() {},
+		}
 	}
-	key := canvasUIKey{userID: strings.TrimSpace(userID), canvasID: strings.TrimSpace(canvasID)}
-	ch := make(chan CanvasUICommand, 16)
+	trimmedUser := strings.TrimSpace(userID)
+	trimmedCanvas := strings.TrimSpace(canvasID)
+	trimmedClient := strings.TrimSpace(clientID)
+	if len(trimmedClient) > maxCanvasStreamClientIDLen {
+		trimmedClient = ""
+	}
+	key := canvasUIKey{userID: trimmedUser, canvasID: trimmedCanvas}
+	var clientKey canvasClientKey
+	if trimmedClient != "" {
+		clientKey = canvasClientKey{userID: trimmedUser, clientID: trimmedClient}
+	}
+	sub := &canvasStreamSub{
+		key:        key,
+		clientKey:  clientKey,
+		cmdCh:      make(chan CanvasUICommand, 16),
+		revNotify:  make(chan struct{}, 1),
+		superseded: make(chan struct{}),
+	}
+
 	b.mu.Lock()
-	if b.subs[key] == nil {
-		b.subs[key] = map[chan CanvasUICommand]struct{}{}
+	var prev *canvasStreamSub
+	if trimmedClient != "" {
+		if existing := b.byClient[clientKey]; existing != nil {
+			prev = existing
+			b.removeLocked(existing)
+		}
+		b.byClient[clientKey] = sub
 	}
-	b.subs[key][ch] = struct{}{}
+	if b.subs[key] == nil {
+		b.subs[key] = map[*canvasStreamSub]struct{}{}
+	}
+	b.subs[key][sub] = struct{}{}
 	b.mu.Unlock()
+
+	if prev != nil {
+		prev.markSuperseded()
+	}
 
 	var once sync.Once
 	cancel := func() {
 		once.Do(func() {
 			b.mu.Lock()
-			if set := b.subs[key]; set != nil {
-				delete(set, ch)
-				if len(set) == 0 {
-					delete(b.subs, key)
-				}
+			b.removeLocked(sub)
+			if trimmedClient != "" && b.byClient[clientKey] == sub {
+				delete(b.byClient, clientKey)
 			}
 			b.mu.Unlock()
 		})
 	}
-	return ch, cancel
+	return CanvasStreamSubscription{
+		Commands:   sub.cmdCh,
+		Revisions:  sub.revNotify,
+		Superseded: sub.superseded,
+		LatestRev:  sub.maxRevision.Load,
+		Cancel:     cancel,
+	}
+}
+
+func (b *CanvasUIBridge) removeLocked(sub *canvasStreamSub) {
+	if set := b.subs[sub.key]; set != nil {
+		delete(set, sub)
+		if len(set) == 0 {
+			delete(b.subs, sub.key)
+		}
+	}
 }
 
 // Publish 向当前打开该画布的全部桌面界面推送一条指令，返回当前活跃订阅窗口数（绝不阻塞）。
@@ -80,26 +182,46 @@ func (b *CanvasUIBridge) Publish(userID, canvasID string, cmd CanvasUICommand) i
 	key := canvasUIKey{userID: strings.TrimSpace(userID), canvasID: strings.TrimSpace(canvasID)}
 	b.mu.RLock()
 	set := b.subs[key]
-	targets := make([]chan CanvasUICommand, 0, len(set))
-	for ch := range set {
-		targets = append(targets, ch)
+	targets := make([]*canvasStreamSub, 0, len(set))
+	for sub := range set {
+		targets = append(targets, sub)
 	}
 	b.mu.RUnlock()
 
-	for _, ch := range targets {
+	for _, sub := range targets {
 		select {
-		case ch <- cmd:
+		case sub.cmdCh <- cmd:
 		default:
 			// 丢弃最旧一条积压指令，确保慢消费者不会阻塞后端调用。
 			select {
-			case <-ch:
+			case <-sub.cmdCh:
 			default:
 			}
 			select {
-			case ch <- cmd:
+			case sub.cmdCh <- cmd:
 			default:
 			}
 		}
+	}
+	return len(targets)
+}
+
+// PublishRevision 在画布文档成功提交后即时唤醒正在订阅该画布的 SSE 流（绝不阻塞）。
+func (b *CanvasUIBridge) PublishRevision(userID, canvasID string, revision int64) int {
+	if b == nil || revision <= 0 {
+		return 0
+	}
+	key := canvasUIKey{userID: strings.TrimSpace(userID), canvasID: strings.TrimSpace(canvasID)}
+	b.mu.RLock()
+	set := b.subs[key]
+	targets := make([]*canvasStreamSub, 0, len(set))
+	for sub := range set {
+		targets = append(targets, sub)
+	}
+	b.mu.RUnlock()
+
+	for _, sub := range targets {
+		sub.publishRevision(revision)
 	}
 	return len(targets)
 }

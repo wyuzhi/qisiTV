@@ -72,7 +72,69 @@ describe("桌面端实时画布 SSE 与外部改动记录", () => {
         expect(capturedUrl).toBe("http://127.0.0.1:18090/api/canvas-projects/canvas-wails-1/events");
         expect(capturedHeaders["X-Desktop-Token"]).toBe("desktop-secret-token");
         expect(capturedHeaders.Accept).toBe("text/event-stream");
+        expect(capturedHeaders["X-Canvas-Stream-Client"]).toBeTruthy();
         expect(updates).toBe(1);
+    });
+
+    test("桌面流式 SSE 转发 ready 版本并在退订时显式 cancel reader 与 abort signal", async () => {
+        configureApiRuntime("http://127.0.0.1:18090/api", "desktop-secret-token");
+        globalThis.window = {
+            location: { protocol: "wails:" },
+        } as unknown as Window & typeof globalThis;
+
+        let capturedSignal: AbortSignal | null | undefined;
+        let streamCancelled = false;
+        const encoder = new TextEncoder();
+
+        globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+            capturedSignal = init?.signal;
+            const stream = new ReadableStream<Uint8Array>({
+                start(controller) {
+                    controller.enqueue(encoder.encode("event: ready\ndata: {\"revision\":7}\n\n"));
+                },
+                cancel() {
+                    streamCancelled = true;
+                },
+            });
+            return new Response(stream, { status: 200 });
+        }) as typeof fetch;
+
+        const revisions: Array<number | undefined> = [];
+        const unsubscribe = subscribeCanvasEventsStream("canvas-wails-ready", (rev) => {
+            revisions.push(rev);
+        });
+
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        expect(revisions).toEqual([7]);
+        expect(streamCancelled).toBe(false);
+
+        unsubscribe();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(capturedSignal?.aborted).toBe(true);
+        expect(streamCancelled).toBe(true);
+    });
+
+    test("浏览器原生 EventSource 在收到 ready 事件时也转发远端 revision", () => {
+        configureApiRuntime("/api");
+        globalThis.window = { location: { protocol: "http:" } } as Window & typeof globalThis;
+        const listeners = new Map<string, Array<(event: MessageEvent<string>) => void>>();
+        globalThis.EventSource = class {
+            addEventListener(type: string, fn: (event: MessageEvent<string>) => void) {
+                listeners.set(type, [...(listeners.get(type) ?? []), fn]);
+            }
+            removeEventListener() {}
+            close() {}
+        } as unknown as typeof EventSource;
+
+        const revisions: Array<number | undefined> = [];
+        const unsubscribe = subscribeCanvasEventsStream("canvas-browser-ready", (rev) => {
+            revisions.push(rev);
+        });
+        for (const fn of listeners.get("ready") ?? []) {
+            fn({ data: "{\"revision\":12}" } as MessageEvent<string>);
+        }
+        unsubscribe();
+        expect(revisions).toEqual([12]);
     });
 
     test("读取外部改动列表与按写入记录撤销", async () => {

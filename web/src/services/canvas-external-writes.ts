@@ -195,6 +195,13 @@ export function subscribeCanvasEventsStream(
     };
 }
 
+const canvasStreamClientId = (() => {
+    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+        return crypto.randomUUID();
+    }
+    return `win-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+})();
+
 function openCanvasEventsStream(
     projectId: string,
     onUpdate: (revision?: number) => void,
@@ -207,6 +214,11 @@ function openCanvasEventsStream(
         const source = new EventSource(`${apiBaseURL.replace(/\/+$/u, "")}/canvas-projects/${encodeURIComponent(projectId)}/events`, { withCredentials: true });
         const handleOpen = () => options?.onConnectionChange?.(true);
         const handleError = () => options?.onConnectionChange?.(false);
+        const handleReady = (event: MessageEvent<string>) => {
+            options?.onConnectionChange?.(true);
+            const rev = parseRevisionFromEventData(typeof event.data === "string" ? event.data : "");
+            if (rev !== undefined) onUpdate(rev);
+        };
         const handleUpdate = (event: MessageEvent<string>) => {
             options?.onConnectionChange?.(true);
             onUpdate(parseRevisionFromEventData(typeof event.data === "string" ? event.data : ""));
@@ -218,11 +230,13 @@ function openCanvasEventsStream(
         };
         source.addEventListener("open", handleOpen);
         source.addEventListener("error", handleError);
+        source.addEventListener("ready", handleReady as EventListener);
         source.addEventListener("canvas.updated", handleUpdate as EventListener);
         source.addEventListener("canvas.ui_command", handleUiCommand as EventListener);
         return () => {
             source.removeEventListener("open", handleOpen);
             source.removeEventListener("error", handleError);
+            source.removeEventListener("ready", handleReady as EventListener);
             source.removeEventListener("canvas.updated", handleUpdate as EventListener);
             source.removeEventListener("canvas.ui_command", handleUiCommand as EventListener);
             source.close();
@@ -232,36 +246,61 @@ function openCanvasEventsStream(
     if (typeof globalThis.fetch !== "function") return () => {};
     let disposed = false;
     let controller: AbortController | null = null;
+    let activeReader: ReadableStreamDefaultReader<Uint8Array> | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let attempts = 0;
 
+    const releaseActiveStream = () => {
+        const reader = activeReader;
+        activeReader = null;
+        if (reader) {
+            void reader.cancel().catch(() => undefined);
+        }
+        const currentController = controller;
+        controller = null;
+        currentController?.abort();
+    };
+
     const connect = async () => {
         if (disposed || !isDesktopStreamingAvailable()) return;
-        controller = new AbortController();
+        releaseActiveStream();
+        const currentController = new AbortController();
+        controller = currentController;
         const currentToken = apiClient.defaults.headers.common["X-Desktop-Token"];
         const base = (apiBaseURL || "/api").replace(/\/+$/, "");
         const url = `${base}/canvas-projects/${encodeURIComponent(projectId)}/events`;
-        const headers: Record<string, string> = { Accept: "text/event-stream" };
+        const headers: Record<string, string> = {
+            Accept: "text/event-stream",
+            "X-Canvas-Stream-Client": canvasStreamClientId,
+        };
         if (typeof currentToken === "string" && currentToken.trim().length > 0) {
             headers["X-Desktop-Token"] = currentToken;
         }
+        let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
         try {
             const response = await globalThis.fetch(url, {
                 method: "GET",
                 headers,
-                signal: controller.signal,
+                signal: currentController.signal,
                 credentials: "include",
             });
+            if (disposed) {
+                if (response.body) void response.body.cancel().catch(() => undefined);
+                return;
+            }
             if (response.status === 401 || response.status === 403) {
+                if (response.body) void response.body.cancel().catch(() => undefined);
                 options?.onConnectionChange?.(false);
                 return;
             }
             if (!response.ok || !response.body) {
+                if (response.body) void response.body.cancel().catch(() => undefined);
                 throw new Error(`SSE status ${response.status}`);
             }
             attempts = 0;
             options?.onConnectionChange?.(true);
-            const reader = response.body.getReader();
+            reader = response.body.getReader();
+            activeReader = reader;
             const decoder = new TextDecoder();
             let buffer = "";
             while (!disposed) {
@@ -277,7 +316,10 @@ function openCanvasEventsStream(
                         .filter((line) => line.startsWith("data:"))
                         .map((line) => line.slice(5).trim())
                         .join("\n");
-                    if (lines.some((line) => line.trim() === "event: canvas.updated")) {
+                    if (lines.some((line) => line.trim() === "event: ready")) {
+                        const readyRevision = parseRevisionFromEventData(dataPayload);
+                        if (readyRevision !== undefined) onUpdate(readyRevision);
+                    } else if (lines.some((line) => line.trim() === "event: canvas.updated")) {
                         onUpdate(parseRevisionFromEventData(dataPayload));
                     } else if (lines.some((line) => line.trim() === "event: canvas.ui_command")) {
                         const cmd = parseUiCommandFromEventData(dataPayload);
@@ -288,6 +330,14 @@ function openCanvasEventsStream(
             }
         } catch {
             // Reconnect below unless disposed.
+        } finally {
+            if (reader) {
+                if (activeReader === reader) activeReader = null;
+                void reader.cancel().catch(() => undefined);
+            }
+            if (controller === currentController) {
+                controller = null;
+            }
         }
         options?.onConnectionChange?.(false);
         if (!disposed && isDesktopStreamingAvailable()) {
@@ -303,7 +353,10 @@ function openCanvasEventsStream(
 
     return () => {
         disposed = true;
-        if (reconnectTimer !== null) clearTimeout(reconnectTimer);
-        controller?.abort();
+        if (reconnectTimer !== null) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+        }
+        releaseActiveStream();
     };
 }

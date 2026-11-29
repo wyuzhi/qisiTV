@@ -132,6 +132,14 @@ func (r *Registry) SetCanvasUIBridge(bridge *CanvasUIBridge) {
 	}
 }
 
+// PublishCanvasRevision 在事务提交后通知当前订阅该画布的 SSE 流。
+func (r *Registry) PublishCanvasRevision(userID, canvasID string, revision int64) {
+	if r == nil || r.canvasUIBridge == nil {
+		return
+	}
+	r.canvasUIBridge.PublishRevision(userID, canvasID, revision)
+}
+
 func (r *Registry) Register(op Op) {
 	if r.ops == nil {
 		r.ops = map[string]*Op{}
@@ -464,12 +472,35 @@ func (r *Registry) Execute(req Request) (Result, error) {
 			}
 		}
 	}
+	rev := revisionFromResult(decoded)
+	if !op.ReadOnly && !outcome.Replayed && r.canvasUIBridge != nil {
+		notifyCanvasID := strings.TrimSpace(target.CanvasID)
+		notifyRev := rev
+		if pendingWrite != nil {
+			if notifyCanvasID == "" {
+				notifyCanvasID = strings.TrimSpace(pendingWrite.CanvasID)
+			}
+			if notifyRev <= 0 {
+				notifyRev = pendingWrite.RevisionAfter
+			}
+		}
+		if notifyCanvasID == "" {
+			if resMap, ok := decoded.(map[string]any); ok {
+				if id, ok := resMap["canvasId"].(string); ok {
+					notifyCanvasID = strings.TrimSpace(id)
+				}
+			}
+		}
+		if notifyCanvasID != "" && notifyRev > 0 {
+			r.canvasUIBridge.PublishRevision(req.UserID, notifyCanvasID, notifyRev)
+		}
+	}
 	return Result{
 		Op:       op.ID,
 		OpID:     opID,
 		Replayed: outcome.Replayed,
 		Result:   decoded,
-		Revision: revisionFromResult(decoded),
+		Revision: rev,
 		Caller:   caller.Kind,
 	}, nil
 }

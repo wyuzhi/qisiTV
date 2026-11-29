@@ -144,6 +144,7 @@ func (r *Repository) SaveCanvasWithSnapshot(project *model.CanvasProject, snapsh
 	})
 	if err == nil {
 		*project = next
+		r.recordOrNotifyCanvasChanged(project.UserID, project.ID, project.Revision)
 	}
 	return err
 }
@@ -164,6 +165,7 @@ func (r *Repository) SaveAssetsAndCanvasWithSnapshot(items []model.Asset, projec
 	})
 	if err == nil {
 		*project = next
+		r.recordOrNotifyCanvasChanged(project.UserID, project.ID, project.Revision)
 	}
 	return err
 }

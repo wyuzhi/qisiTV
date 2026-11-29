@@ -69,7 +69,14 @@ export async function persistProjectedCanvas(id: string, scope: string, identity
     }
 }
 
-export async function replayPendingCanvasProjection(id: string, scope: string, options: { throwOnFailure: boolean } = { throwOnFailure: false }) {
+export async function replayPendingCanvasProjection(
+    id: string,
+    scope: string,
+    options: {
+        throwOnFailure: boolean;
+        onApplied?: (project: CanvasProject, previous: CanvasProject | undefined) => void;
+    } = { throwOnFailure: false },
+) {
     const journal = peekCanvasOperationJournal(id, scope) ?? await loadCanvasOperationJournal(id, scope);
     const pending = journal.pendingProjection;
     if (!pending) return openLocalCanvasProject(id) ?? undefined;
@@ -82,6 +89,7 @@ export async function replayPendingCanvasProjection(id: string, scope: string, o
         remote: pending.remote,
         base: pending.base,
         hadLive: true,
+        onApplied: options.onApplied,
     });
     await persistProjectedCanvas(id, scope, pending.identity, options);
     return openLocalCanvasProject(id) ?? undefined;
@@ -155,10 +163,11 @@ export async function applyBackendCanvasRead(
     local: CanvasProject | null | undefined,
     backend: CanvasProject,
     hadLiveAtStart = Boolean(local),
+    options?: { onApplied?: (project: CanvasProject, previous: CanvasProject | undefined) => void },
 ) {
     const scope = getActiveUserScope();
     return withCanvasProjection(scope, backend.id, async () => {
-        await replayPendingCanvasProjection(backend.id, scope);
+        await replayPendingCanvasProjection(backend.id, scope, { throwOnFailure: false, onApplied: options?.onApplied });
         const liveNow = openLocalCanvasProject(backend.id);
         let currentLocal = liveNow ?? local;
         const hadLive = Boolean(liveNow) || hadLiveAtStart;
@@ -181,6 +190,7 @@ export async function applyBackendCanvasRead(
             } catch {
                 if (!currentLocal || currentLocal.summaryOnly) {
                     applyLiveCanvasProject(backend.id, backend, false);
+                    invokeProjectionListener(options?.onApplied, backend, currentLocal ?? undefined);
                     return backend;
                 }
                 return openLocalCanvasProject(backend.id) ?? currentLocal ?? backend;
@@ -192,6 +202,7 @@ export async function applyBackendCanvasRead(
                         ? confirmed.confirmedSnapshot
                         : backend;
                     applyLiveCanvasProject(backend.id, fullFallback, true);
+                    invokeProjectionListener(options?.onApplied, fullFallback, live ?? undefined);
                     return fullFallback;
                 }
                 return live;
@@ -202,6 +213,7 @@ export async function applyBackendCanvasRead(
                 remote: backend,
                 base,
                 hadLive,
+                onApplied: options?.onApplied,
             });
             await persistProjectedCanvas(backend.id, scope, confirmed.pendingProjection?.identity, { throwOnFailure: false });
             if (hadLive && !openLocalCanvasProject(backend.id)) {
@@ -214,7 +226,12 @@ export async function applyBackendCanvasRead(
             || (backend.revision ?? 0) !== recorded.revision
             || !sameCanvasDocument(backend, recorded.snapshot);
         if (serverMoved) {
-            const outcome = await reconcileRemoteCanvasUnlocked({ id: backend.id, remote: backend, hadLive });
+            const outcome = await reconcileRemoteCanvasUnlocked({
+                id: backend.id,
+                remote: backend,
+                hadLive,
+                onApplied: options?.onApplied,
+            });
             if (outcome.kind === "applied") return outcome.project ?? openLocalCanvasProject(backend.id) ?? currentLocal;
         }
         const unsettled = openLocalCanvasProject(backend.id) ?? currentLocal;
@@ -223,7 +240,10 @@ export async function applyBackendCanvasRead(
             local: unsettled,
             remote: backend,
         });
-        if (settled !== unsettled) applyLiveCanvasProject(backend.id, settled, false);
+        if (settled !== unsettled) {
+            applyLiveCanvasProject(backend.id, settled, false);
+            invokeProjectionListener(options?.onApplied, settled, unsettled);
+        }
         return settled;
     });
 }

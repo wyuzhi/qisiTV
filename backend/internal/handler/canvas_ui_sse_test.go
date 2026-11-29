@@ -101,3 +101,155 @@ func TestCanvasEventsSSEStreamsUICommandInstantly(t *testing.T) {
 		t.Fatalf("unexpected SSE command payload: %#v", got)
 	}
 }
+
+func readSSEFrame(t *testing.T, reader *bufio.Reader) (string, string, error) {
+	t.Helper()
+	var eventName, dataLine string
+	for {
+		line, err := reader.ReadString('\n')
+		if err != nil {
+			return eventName, dataLine, err
+		}
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			return eventName, dataLine, nil
+		}
+		if strings.HasPrefix(trimmed, "event:") {
+			eventName = strings.TrimSpace(strings.TrimPrefix(trimmed, "event:"))
+		} else if strings.HasPrefix(trimmed, "data:") {
+			dataLine = strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+		}
+	}
+}
+
+func TestCanvasEventsSSEInstantRevisionPushAndClientSupersede(t *testing.T) {
+	env := newAssistantTestEnv(t, nil)
+	owner, err := env.service.LocalWorkspaceOwner()
+	if err != nil {
+		t.Fatalf("resolve owner: %v", err)
+	}
+	bridge := operations.NewCanvasUIBridge()
+	env.service.SetOnCanvasChanged(func(userID, canvasID string, revision int64) {
+		bridge.PublishRevision(userID, canvasID, revision)
+	})
+	api := env.router.Group("/api")
+	RegisterDesktopUserDataRoutes(
+		api,
+		env.service,
+		env.service.CanvasService(),
+		env.service.PromptService(),
+		env.service.AssetLibraryService(),
+		env.service.ResourceService(),
+		env.service.PlaybackService(),
+		env.service,
+		env.service,
+		env.service,
+		bridge,
+	)
+
+	server := httptest.NewServer(env.router)
+	defer server.Close()
+
+	openStream := func(clientID string) (*http.Response, *bufio.Reader, context.CancelFunc) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		req, reqErr := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/api/canvas-projects/"+env.canvasID+"/events", nil)
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		if clientID != "" {
+			req.Header.Set("X-Canvas-Stream-Client", clientID)
+		}
+		resp, doErr := http.DefaultClient.Do(req)
+		if doErr != nil {
+			t.Fatalf("connect SSE: %v", doErr)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("expected 200 for SSE, got %d", resp.StatusCode)
+		}
+		reader := bufio.NewReader(resp.Body)
+		ev, _, frameErr := readSSEFrame(t, reader)
+		if frameErr != nil || ev != "ready" {
+			t.Fatalf("expected initial ready event, got %q err=%v", ev, frameErr)
+		}
+		return resp, reader, cancel
+	}
+
+	// 1. Open stream for window-1 and confirm a real document commit pushes canvas.updated
+	// immediately (< 500ms, well below the 5s safety-net ticker).
+	resp1, reader1, cancel1 := openStream("win-1")
+	defer cancel1()
+	defer resp1.Body.Close()
+
+	beforeRev, err := env.service.CanvasService().UserCanvasProjectRevision(owner.ID, env.canvasID)
+	if err != nil {
+		t.Fatalf("read initial revision: %v", err)
+	}
+	started := time.Now()
+	summary, _, err := env.service.CanvasService().CommitUserCanvasDocument(owner.ID, env.canvasID, beforeRev, json.RawMessage(`{"title":"即时推送测试"}`))
+	if err != nil {
+		t.Fatalf("commit canvas: %v", err)
+	}
+	ev, data, err := readSSEFrame(t, reader1)
+	if err != nil {
+		t.Fatalf("read pushed canvas.updated frame: %v", err)
+	}
+	elapsed := time.Since(started)
+	if ev != "canvas.updated" {
+		t.Fatalf("expected canvas.updated, got %q (%s)", ev, data)
+	}
+	if elapsed > 1500*time.Millisecond {
+		t.Fatalf("expected instant push (<1.5s), took %v", elapsed)
+	}
+	var payload struct {
+		Revision int64 `json:"revision"`
+	}
+	if err := json.Unmarshal([]byte(data), &payload); err != nil || payload.Revision != summary.Revision {
+		t.Fatalf("expected revision %d, got data=%q err=%v", summary.Revision, data, err)
+	}
+
+	// 2. A 404 request with the same client ID must NOT supersede the active stream.
+	badReq, _ := http.NewRequest(http.MethodGet, server.URL+"/api/canvas-projects/does-not-exist/events", nil)
+	badReq.Header.Set("X-Canvas-Stream-Client", "win-1")
+	badResp, err := http.DefaultClient.Do(badReq)
+	if err != nil {
+		t.Fatalf("404 request failed: %v", err)
+	}
+	_ = badResp.Body.Close()
+	if badResp.StatusCode == http.StatusOK {
+		t.Fatalf("expected non-200 for missing canvas")
+	}
+	if got := bridge.PublishRevision(owner.ID, env.canvasID, summary.Revision); got != 1 {
+		t.Fatalf("404 request must not drop active stream, got delivered=%d", got)
+	}
+
+	// 3. A second window (win-2) coexists independently without dropping win-1.
+	resp2, _, cancel2 := openStream("win-2")
+	defer cancel2()
+	defer resp2.Body.Close()
+	if got := bridge.PublishRevision(owner.ID, env.canvasID, summary.Revision); got != 2 {
+		t.Fatalf("expected 2 independent windows, got delivered=%d", got)
+	}
+
+	// 4. Reconnecting with win-1 immediately supersedes and closes stream 1 so leaked
+	// connections from the same desktop window can never accumulate.
+	resp1Next, _, cancel1Next := openStream("win-1")
+	defer cancel1Next()
+	defer resp1Next.Body.Close()
+
+	doneOld := make(chan error, 1)
+	go func() {
+		_, _, readErr := readSSEFrame(t, reader1)
+		doneOld <- readErr
+	}()
+	select {
+	case readErr := <-doneOld:
+		if readErr == nil {
+			t.Fatalf("expected superseded stream 1 to close with EOF")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatalf("superseded stream 1 did not close promptly")
+	}
+	if got := bridge.PublishRevision(owner.ID, env.canvasID, summary.Revision); got != 2 {
+		t.Fatalf("expected active streams to stay 2 (win-1 replacement + win-2), got delivered=%d", got)
+	}
+}

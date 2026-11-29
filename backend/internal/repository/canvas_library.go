@@ -297,6 +297,7 @@ func (r *Repository) UpsertCanvasProject(project *model.CanvasProject) error {
 			return ErrCanvasRevisionConflict
 		}
 		project.Revision = 1
+		r.recordOrNotifyCanvasChanged(project.UserID, project.ID, project.Revision)
 		return nil
 	}
 	// The revision predicate and increment must be in the same SQL statement.
@@ -311,6 +312,7 @@ func (r *Repository) UpsertCanvasProject(project *model.CanvasProject) error {
 		return ErrCanvasRevisionConflict
 	}
 	project.Revision = expected + 1
+	r.recordOrNotifyCanvasChanged(project.UserID, project.ID, project.Revision)
 	return nil
 }
 

@@ -576,68 +576,7 @@ func registerUserDataRoutes(r *gin.RouterGroup, owners workspaceOwners, canvasDa
 		}
 		ok(c, gin.H{"project": project})
 	})
-	r.GET("/canvas-projects/:id/events", func(c *gin.Context) {
-		user, err := currentUser(c, owners)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		revision, err := canvasData.UserCanvasProjectRevision(user.ID, c.Param("id"))
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		c.Header("Content-Type", "text/event-stream")
-		c.Header("Cache-Control", "no-cache")
-		c.Header("Connection", "keep-alive")
-		c.Header("X-Accel-Buffering", "no")
-		flusher, ok := c.Writer.(http.Flusher)
-		if !ok {
-			return
-		}
-		var uiCh <-chan operations.CanvasUICommand
-		if uiBridge != nil {
-			var cancelUI func()
-			uiCh, cancelUI = uiBridge.Subscribe(user.ID, c.Param("id"))
-			defer cancelUI()
-		}
-		_, _ = fmt.Fprintf(c.Writer, "event: ready\ndata: {\"revision\":%d}\n\n", revision)
-		flusher.Flush()
-		last := revision
-		ticker := time.NewTicker(1 * time.Second)
-		defer ticker.Stop()
-		heartbeat := time.NewTicker(15 * time.Second)
-		defer heartbeat.Stop()
-		for {
-			select {
-			case <-c.Request.Context().Done():
-				return
-			case cmd, ok := <-uiCh:
-				if !ok {
-					uiCh = nil
-					continue
-				}
-				if encoded, encErr := json.Marshal(cmd); encErr == nil {
-					_, _ = fmt.Fprintf(c.Writer, "event: canvas.ui_command\ndata: %s\n\n", encoded)
-					flusher.Flush()
-				}
-			case <-heartbeat.C:
-				_, _ = fmt.Fprint(c.Writer, ": keepalive\n\n")
-				flusher.Flush()
-			case <-ticker.C:
-				latest, readErr := canvasData.UserCanvasProjectRevision(user.ID, c.Param("id"))
-				if readErr != nil {
-					return
-				}
-				if latest <= last {
-					continue
-				}
-				last = latest
-				_, _ = fmt.Fprintf(c.Writer, "event: canvas.updated\ndata: {\"revision\":%d}\n\n", last)
-				flusher.Flush()
-			}
-		}
-	})
+	r.GET("/canvas-projects/:id/events", canvasEventsSSEHandler(owners, canvasData, uiBridge))
 	r.GET("/canvas-projects/:id/history", func(c *gin.Context) {
 		user, err := currentUser(c, owners)
 		if err != nil {

@@ -92,6 +92,7 @@ mock.module("@/services/api/resources", () => ({
 
 const {
     hydrateLocalCanvasProjectsFromBackend,
+    openLocalCanvasProjectFromBackend,
     refreshLocalCanvasProjectIfChanged,
     resetLocalCanvasBackendSaveState,
     syncLocalCanvasProjectToBackend,
@@ -240,4 +241,47 @@ test("后台刷新多个画布时保留先刷新画布刚刚写入的同版本�
     await syncLocalCanvasProjectToBackend("c1");
     expect(server.posts.at(-1)?.baseRevision ?? server.posts.at(-1)?.expectedRevision).toBe(first.revision);
     expect((server.document?.nodes as CanvasNodeData[])[0]?.title).toBe("刷新期间的新标题");
+});
+
+test("后台 hydrate 拉回已打开画布的新版本时必须通知正在挂载的编辑器刷新", async () => {
+    await confirmedAssistantCanvas();
+    const editor = mountEditor(assistantNodes.map(stamp));
+    const mcpAddedNode: CanvasNodeData = {
+        ...assistantNodes[0],
+        id: "mcp-node",
+        title: "MCP 新增节点",
+        position: { x: 420, y: 0 },
+    };
+    const nextRemote = canvas(2, [...assistantNodes, mcpAddedNode]) as CanvasProject;
+    server.document = nextRemote as never;
+    library = [nextRemote];
+
+    expect(await hydrateLocalCanvasProjectsFromBackend()).toBe(true);
+
+    expect(useCanvasStore.getState().openProject("c1")?.revision).toBe(2);
+    expect(editor.nodes.map((node) => node.id)).toEqual(["a1", "a2", "mcp-node"]);
+});
+
+test("openLocalCanvasProjectFromBackend 默认不抢先触发 notifyCanvasRefresh，显式 notifyRefresh 时才通知编辑器", async () => {
+    await confirmedAssistantCanvas();
+    const editor = mountEditor(assistantNodes.map(stamp));
+    let refreshCount = 0;
+    const countListener: RefreshListener = () => { refreshCount += 1; };
+    refreshListeners.add(countListener);
+    try {
+        const nextRemote = canvas(2, [...assistantNodes, { ...assistantNodes[0], id: "opened-node", title: "新节点" }]) as CanvasProject;
+        server.document = nextRemote as never;
+
+        await openLocalCanvasProjectFromBackend("c1");
+        expect(refreshCount).toBe(0);
+        expect(editor.nodes.map((node) => node.id)).toEqual(["a1", "a2"]);
+
+        const nextRemote3 = canvas(3, [...assistantNodes, { ...assistantNodes[0], id: "opened-node-3", title: "新节点3" }]) as CanvasProject;
+        server.document = nextRemote3 as never;
+        await openLocalCanvasProjectFromBackend("c1", { notifyRefresh: true });
+        expect(refreshCount).toBe(1);
+        expect(editor.nodes.map((node) => node.id)).toEqual(["a1", "a2", "opened-node-3"]);
+    } finally {
+        refreshListeners.delete(countListener);
+    }
 });

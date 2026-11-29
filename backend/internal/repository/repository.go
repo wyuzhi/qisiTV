@@ -47,10 +47,63 @@ type taskChangeHub struct {
 	fn func(taskID string)
 }
 
+type canvasChangeEvent struct {
+	userID   string
+	canvasID string
+	revision int64
+}
+
+type canvasChangeHub struct {
+	mu sync.RWMutex
+	fn func(userID, canvasID string, revision int64)
+}
+
 type Repository struct {
-	db            *gorm.DB
-	singleProcess bool
-	taskHooks     *taskChangeHub
+	db             *gorm.DB
+	singleProcess  bool
+	taskHooks      *taskChangeHub
+	canvasHooks    *canvasChangeHub
+	txCanvasEvents *[]canvasChangeEvent
+}
+
+func (r *Repository) SetOnCanvasChanged(fn func(userID, canvasID string, revision int64)) {
+	if r == nil || r.canvasHooks == nil {
+		return
+	}
+	r.canvasHooks.mu.Lock()
+	r.canvasHooks.fn = fn
+	r.canvasHooks.mu.Unlock()
+}
+
+func (r *Repository) notifyCanvasChanged(userID, canvasID string, revision int64) {
+	if r == nil || r.canvasHooks == nil || revision <= 0 {
+		return
+	}
+	userID = strings.TrimSpace(userID)
+	canvasID = strings.TrimSpace(canvasID)
+	if userID == "" || canvasID == "" {
+		return
+	}
+	r.canvasHooks.mu.RLock()
+	fn := r.canvasHooks.fn
+	r.canvasHooks.mu.RUnlock()
+	if fn != nil {
+		fn(userID, canvasID, revision)
+	}
+}
+
+func (r *Repository) recordOrNotifyCanvasChanged(userID, canvasID string, revision int64) {
+	if r == nil || revision <= 0 {
+		return
+	}
+	if r.txCanvasEvents != nil {
+		*r.txCanvasEvents = append(*r.txCanvasEvents, canvasChangeEvent{userID: userID, canvasID: canvasID, revision: revision})
+		return
+	}
+	if r.HoldsTransaction() {
+		return
+	}
+	r.notifyCanvasChanged(userID, canvasID, revision)
 }
 
 func (r *Repository) SetOnTaskChanged(fn func(taskID string)) {
@@ -99,7 +152,12 @@ func (r *Repository) DB() *gorm.DB {
 // WithTx 返回绑定到同一事务的仓储，使领域写入与操作记录一起提交。
 // 这是操作层幂等能成立的前提：不做内存去重，也不用第二个数据库假装满足。
 func (r *Repository) WithTx(tx *gorm.DB) *Repository {
-	return &Repository{db: tx, singleProcess: r.SingleProcess()}
+	return &Repository{
+		db:             tx,
+		singleProcess:  r.SingleProcess(),
+		canvasHooks:    r.canvasHooks,
+		txCanvasEvents: r.txCanvasEvents,
+	}
 }
 
 // HoldsTransaction reports that this repository is already bound to a GORM
@@ -124,20 +182,39 @@ type UserStorageUsage struct {
 }
 
 func New(db *gorm.DB) *Repository {
-	return &Repository{db: db, taskHooks: &taskChangeHub{}}
+	return &Repository{db: db, taskHooks: &taskChangeHub{}, canvasHooks: &canvasChangeHub{}}
 }
 
 func (r *Repository) WithContext(ctx context.Context) *Repository {
-	return &Repository{db: r.db.WithContext(ctx), singleProcess: r.SingleProcess(), taskHooks: r.taskHooks}
+	return &Repository{
+		db:             r.db.WithContext(ctx),
+		singleProcess:  r.SingleProcess(),
+		taskHooks:      r.taskHooks,
+		canvasHooks:    r.canvasHooks,
+		txCanvasEvents: r.txCanvasEvents,
+	}
 }
 
 func (r *Repository) Transaction(fn func(*Repository) error) error {
 	if r == nil || r.db == nil {
 		return errors.New("repository is not initialized")
 	}
-	return r.db.Transaction(func(tx *gorm.DB) error {
-		return fn(r.WithTx(tx))
+	var buffered []canvasChangeEvent
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		txRepo := &Repository{
+			db:             tx,
+			singleProcess:  r.SingleProcess(),
+			canvasHooks:    r.canvasHooks,
+			txCanvasEvents: &buffered,
+		}
+		return fn(txRepo)
 	})
+	if err == nil {
+		for _, ev := range buffered {
+			r.recordOrNotifyCanvasChanged(ev.userID, ev.canvasID, ev.revision)
+		}
+	}
+	return err
 }
 
 func (r *Repository) Dialect() string {

@@ -8,6 +8,7 @@ import { CanvasJournalError, loadCanvasOperationJournal, peekCanvasOperationJour
 import { getActiveUserScope } from "@/lib/user-scope";
 import { normalizeCanvasProjectGraph } from "@/lib/canvas/canvas-content";
 import { DEFAULT_CANVAS_BACKGROUND_MODE } from "@/lib/canvas/canvas-appearance";
+import { notifyCanvasRefresh } from "@/services/local-workspace-sync";
 import { applyBackendCanvasRead, replayPendingCanvasProjection } from "./local-workspace-reconcile";
 import {
     applyLiveCanvasProject,
@@ -219,7 +220,7 @@ export async function hydrateLocalCanvasProjectsFromBackend() {
             }
             try {
                 await loadCanvasOperationJournal(project.id, scope);
-                await replayPendingCanvasProjection(project.id, scope);
+                await replayPendingCanvasProjection(project.id, scope, { throwOnFailure: false, onApplied: notifyCanvasRefresh });
             } catch (error) {
                 if (!(error instanceof CanvasJournalError) && !(error instanceof CanvasProjectionError)) throw error;
             }
@@ -228,7 +229,7 @@ export async function hydrateLocalCanvasProjectsFromBackend() {
             // Each read reconciles against the live canvas under its projection lock.
             // Replaying those snapshots at the end of the list would discard edits
             // made while later canvases were loading, even at the same revision.
-            const applied = await applyBackendCanvasRead(local, project);
+            const applied = await applyBackendCanvasRead(local, project, Boolean(local), { onApplied: notifyCanvasRefresh });
             if (!local && !openLocalCanvasProject(project.id) && !canvasDeleting.has(saveKey(scope, project.id))) {
                 // A failed journal write can return the readable document without
                 // publishing it. Keep the library entry available for first open.
@@ -253,7 +254,7 @@ export async function hydrateLocalCanvasProjectsFromBackend() {
                 const remote = await readLocalCanvasProjectFromBackend(candidateId);
                 const local = openLocalCanvasProject(candidateId);
                 if (local && !canvasDeleting.has(saveKey(scope, candidateId))) {
-                    await applyBackendCanvasRead(local, remote);
+                    await applyBackendCanvasRead(local, remote, true, { onApplied: notifyCanvasRefresh });
                 }
             } catch (error) {
                 if (isNotFoundApiError(error)) {
@@ -281,19 +282,20 @@ export async function readLocalCanvasProjectFromBackend(id: string, signal?: Abo
     return normalizeCanvasProjectGraph(response.project);
 }
 
-export async function openLocalCanvasProjectFromBackend(id: string) {
+export async function openLocalCanvasProjectFromBackend(id: string, options?: { notifyRefresh?: boolean }) {
     const scope = getActiveUserScope();
     const existed = Boolean(openLocalCanvasProject(id));
+    const onApplied = options?.notifyRefresh ? notifyCanvasRefresh : undefined;
     try {
         try {
             await loadCanvasOperationJournal(id, scope);
-            await replayPendingCanvasProjection(id, scope);
+            await replayPendingCanvasProjection(id, scope, { throwOnFailure: false, onApplied });
         } catch (error) {
             if (!(error instanceof CanvasJournalError) && !(error instanceof CanvasProjectionError)) throw error;
         }
         const backendProject = await readLocalCanvasProjectFromBackend(id);
         if (!backendProject) return openLocalCanvasProject(id);
-        const project = await applyBackendCanvasRead(openLocalCanvasProject(id), backendProject, existed);
+        const project = await applyBackendCanvasRead(openLocalCanvasProject(id), backendProject, existed, { onApplied });
         if (existed && !openLocalCanvasProject(id)) return openLocalCanvasProject(id);
         // 读取结果已在投影锁内落到本地，这里只补上缺失的画布，不再整份覆盖：
         // 等待期间编辑器可能已经把新的编辑并进本地文档，整份覆盖会把它们冲掉。

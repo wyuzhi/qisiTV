@@ -240,6 +240,9 @@ func RegisterAgentOpsRoutes(r gin.IRouter, svc agentOpsService, store *agentops.
 			})
 			return
 		}
+		if result != nil && result.Undone && result.CanvasID != "" && result.Revision > 0 {
+			registry.PublishCanvasRevision(user.ID, result.CanvasID, result.Revision)
+		}
 		ok(c, result)
 	})
 

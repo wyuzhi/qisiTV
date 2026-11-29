@@ -106,6 +106,13 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 		dataDir = svc.DataDir()
 	}
 	uiBridge := operations.NewCanvasUIBridge()
+	if notifier, ok := any(svc).(interface {
+		SetOnCanvasChanged(func(userID, canvasID string, revision int64))
+	}); ok {
+		notifier.SetOnCanvasChanged(func(userID, canvasID string, revision int64) {
+			uiBridge.PublishRevision(userID, canvasID, revision)
+		})
+	}
 	RegisterDesktopSkillRoutes(api, svc, skillsDomain)
 	RegisterDesktopUserDataRoutes(api, svc, canvasDomain, promptDomain, assetLibrary, resourceDomain, playbackDomain, svc, svc, svc, uiBridge)
 	RegisterCreativeBibleRoutes(api, svc)
