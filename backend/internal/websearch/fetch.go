@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -35,11 +38,50 @@ type FetchResult struct {
 	NextOffset int    `json:"nextOffset,omitempty"`
 }
 
-func (s *Service) localClient(timeout time.Duration) *http.Client {
-	if s != nil && s.localHTTPClient != nil {
-		return s.localHTTPClient
+var (
+	fetchLiteralCGNATPrefix     = netip.MustParsePrefix("100.64.0.0/10")
+	fetchLiteralBenchmarkPrefix = netip.MustParsePrefix("198.18.0.0/15")
+	fetchLiteralThisNetPrefix   = netip.MustParsePrefix("0.0.0.0/8")
+)
+
+func validateFetchURLSyntax(raw string) (*url.URL, error) {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) == 0 || len(trimmed) > 8192 {
+		return nil, newSearchError(http.StatusBadRequest, "invalid_fetch_url", "网页地址无效或过长")
 	}
-	return outbound.StrictPublicWebClient(timeout)
+	parsed, err := url.Parse(trimmed)
+	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Hostname() == "" || parsed.User != nil {
+		return nil, newSearchError(http.StatusBadRequest, "invalid_fetch_url", "网页地址必须是有效的 http/https 链接，且不能包含账号密码")
+	}
+	// Reject link-local/cloud-metadata/unspecified/multicast literals immediately
+	// without DNS resolution so they are never forwarded to remote fetch endpoints.
+	if addr, err := netip.ParseAddr(strings.TrimSuffix(parsed.Hostname(), ".")); err == nil {
+		addr = addr.Unmap()
+		if addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() || addr.IsMulticast() {
+			return nil, newSearchError(http.StatusBadRequest, "invalid_fetch_url", "不允许访问链路本地、未指定或组播地址")
+		}
+	}
+	return parsed, nil
+}
+
+// isLiteralLocalFetchHost identifies literal loopback/LAN/CGNAT/Fake-IP hosts
+// purely by hostname syntax (no DNS lookup) so local docs stay local instead of
+// being forwarded to a remote /v1/tools/fetch endpoint.
+func isLiteralLocalFetchHost(host string) bool {
+	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(h)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	return addr.IsLoopback() ||
+		addr.IsPrivate() ||
+		fetchLiteralCGNATPrefix.Contains(addr) ||
+		fetchLiteralBenchmarkPrefix.Contains(addr) ||
+		fetchLiteralThisNetPrefix.Contains(addr)
 }
 
 func (s *Service) Fetch(ctx context.Context, req FetchRequest) (FetchResult, error) {
@@ -47,12 +89,11 @@ func (s *Service) Fetch(ctx context.Context, req FetchRequest) (FetchResult, err
 	if rawURL == "" {
 		return FetchResult{}, newSearchError(http.StatusBadRequest, "empty_url", "网页地址不能为空")
 	}
-	// Always validate URL format and public IP policy before either remote or local fetch
-	// unless tests inject a custom local client (still rejects invalid URLs & credentials).
-	if s == nil || s.localHTTPClient == nil {
-		if _, err := outbound.ValidateStrictPublicWebURLContext(ctx, rawURL); err != nil {
-			return FetchResult{}, newSearchError(http.StatusBadRequest, "invalid_fetch_url", err.Error())
-		}
+	// Check URL syntax only (no local DNS lookup) before dispatch so desktop users
+	// behind TUN/Fake-IP proxies or reading local/LAN docs are not blocked.
+	parsed, err := validateFetchURLSyntax(rawURL)
+	if err != nil {
+		return FetchResult{}, err
 	}
 	offset := req.Offset
 	if offset < 0 {
@@ -66,26 +107,31 @@ func (s *Service) Fetch(ctx context.Context, req FetchRequest) (FetchResult, err
 		maxChars = maxFetchMaxChars
 	}
 
-	// Prefer remote /v1/tools/fetch (clean Markdown extraction) when managed or DeepSeek-compatible API is configured.
-	if cfg, err := s.LoadResolved(); err == nil && cfg.Mode != ModeOff {
-		if cfg.Mode == ModeAuto && s.managedReady() {
-			if baseURL, token, credErr := s.managed.ManagedSearchCredential(); credErr == nil && baseURL != "" && token != "" {
-				if title, content, ok := s.tryRemoteFetch(ctx, baseURL, token, rawURL); ok {
-					return paginateFetch(rawURL, rawURL, title, content, "managed", offset, maxChars), nil
+	// Prefer remote /v1/tools/fetch (clean Markdown extraction) for public URLs
+	// when managed or DeepSeek-compatible API is configured. Skip remote fetch for
+	// literal local/LAN URLs so private endpoints are read locally (or blocked under
+	// CANVAS_ALLOW_PRIVATE_UPSTREAMS=false) without leaking URLs to remote services.
+	if !isLiteralLocalFetchHost(parsed.Hostname()) {
+		if cfg, err := s.LoadResolved(); err == nil && cfg.Mode != ModeOff {
+			if cfg.Mode == ModeAuto && s.managedReady() {
+				if baseURL, token, credErr := s.managed.ManagedSearchCredential(); credErr == nil && baseURL != "" && token != "" {
+					if title, content, ok := s.tryRemoteFetch(ctx, baseURL, token, rawURL); ok {
+						return paginateFetch(rawURL, rawURL, title, content, "managed", offset, maxChars), nil
+					}
 				}
 			}
-		}
-		if (cfg.Provider == ProviderDeepSeek || cfg.Provider == ProviderCustom) && customConfigReady(cfg.Provider, cfg.BaseURL, cfg.APIKey != "") {
-			baseURL := EffectiveBaseURL(cfg.Provider, cfg.BaseURL)
-			if baseURL != "" {
-				if title, content, ok := s.tryRemoteFetch(ctx, baseURL, cfg.APIKey, rawURL); ok {
-					return paginateFetch(rawURL, rawURL, title, content, "custom", offset, maxChars), nil
+			if (cfg.Provider == ProviderDeepSeek || cfg.Provider == ProviderCustom) && customConfigReady(cfg.Provider, cfg.BaseURL, cfg.APIKey != "") {
+				baseURL := EffectiveBaseURL(cfg.Provider, cfg.BaseURL)
+				if baseURL != "" {
+					if title, content, ok := s.tryRemoteFetch(ctx, baseURL, cfg.APIKey, rawURL); ok {
+						return paginateFetch(rawURL, rawURL, title, content, "custom", offset, maxChars), nil
+					}
 				}
 			}
 		}
 	}
 
-	// Zero-config fallback: local SSRF-safe HTTP fetch + clean text/Markdown extraction.
+	// Zero-config fallback: local HTTP fetch following desktop outbound policy + clean Markdown extraction.
 	finalURL, title, content, err := s.fetchLocally(ctx, rawURL)
 	if err != nil {
 		return FetchResult{}, err
@@ -121,6 +167,13 @@ func (s *Service) tryRemoteFetch(ctx context.Context, baseURL, apiKey, targetURL
 }
 
 func (s *Service) fetchLocally(ctx context.Context, rawURL string) (string, string, string, error) {
+	if _, err := outbound.ValidateOutboundURLContext(ctx, rawURL); err != nil {
+		var badReq *outbound.BadRequestError
+		if errors.As(err, &badReq) {
+			return "", "", "", newSearchError(http.StatusBadRequest, "invalid_fetch_url", badReq.Error())
+		}
+		return "", "", "", newSearchError(http.StatusBadGateway, "fetch_unreachable", err.Error())
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return "", "", "", newSearchError(http.StatusBadRequest, "invalid_fetch_url", "网页地址格式无效")
@@ -128,9 +181,13 @@ func (s *Service) fetchLocally(ctx context.Context, rawURL string) (string, stri
 	httpReq.Header.Set("User-Agent", outbound.DefaultOutboundUserAgent)
 	httpReq.Header.Set("Accept", "text/markdown, text/plain, text/html, application/json, application/yaml;q=0.9, */*;q=0.5")
 
-	resp, err := s.localClient(20 * time.Second).Do(httpReq)
+	resp, err := outbound.OutboundHTTPClient(20 * time.Second).Do(httpReq)
 	if err != nil {
-		return "", "", "", newSearchError(http.StatusBadGateway, "fetch_unreachable", "无法读取目标网页，请确认链接可公开访问或直接粘贴文档内容")
+		var badReq *outbound.BadRequestError
+		if errors.As(err, &badReq) {
+			return "", "", "", newSearchError(http.StatusBadRequest, "invalid_fetch_url", badReq.Error())
+		}
+		return "", "", "", newSearchError(http.StatusBadGateway, "fetch_unreachable", "无法读取目标网页，请确认链接可访问或直接粘贴文档内容")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {

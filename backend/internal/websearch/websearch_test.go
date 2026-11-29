@@ -110,9 +110,9 @@ func TestSearchManagedFallbackAndCustomProviders(t *testing.T) {
 		t.Fatalf("unexpected auth header: %q", seenAuth)
 	}
 
-	// Fetch uses remote /v1/tools/fetch when configured.
-	svc.localHTTPClient = customSrv.Client()
-	fetched, err := svc.Fetch(context.Background(), FetchRequest{URL: "https://api-docs.deepseek.com"})
+	// Fetch uses remote /v1/tools/fetch without local DNS pre-check (so TUN/Fake-IP
+	// or local DNS issues cannot block managed/custom remote fetch).
+	fetched, err := svc.Fetch(context.Background(), FetchRequest{URL: "https://docs.nonexistent.invalid/guide"})
 	if err != nil {
 		t.Fatalf("Fetch remote failed: %v", err)
 	}
@@ -121,31 +121,72 @@ func TestSearchManagedFallbackAndCustomProviders(t *testing.T) {
 	}
 }
 
-func TestFetchLocalFallbackExtractsCleanHTMLAndBlocksPrivateIPs(t *testing.T) {
+func TestFetchLocalFallbackFollowsDesktopOutboundPolicy(t *testing.T) {
 	docSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect-meta" {
+			http.Redirect(w, r, "http://169.254.169.254/latest/meta-data", http.StatusFound)
+			return
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(`<html><head><title>Acme API Guide</title><script>alert(1)</script><style>.x{}</style></head><body><h1>Auth</h1><p>Use Bearer token.</p><pre>POST /v1/gen</pre></body></html>`))
 	}))
 	defer docSrv.Close()
 
-	// Strict default client must reject loopback/private URLs (SSRF defense).
-	strictSvc := NewService(t.TempDir(), nil)
-	if _, err := strictSvc.Fetch(context.Background(), FetchRequest{URL: docSrv.URL}); err == nil {
-		t.Fatalf("expected strict SSRF check to block loopback URL %s", docSrv.URL)
-	}
+	var remoteFetchHits int
+	remoteSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		remoteFetchHits++
+		_ = json.NewEncoder(w).Encode(map[string]any{"title": "Remote", "content": "should not be used for local URL"})
+	}))
+	defer remoteSrv.Close()
 
-	// With injected client (simulating public host), local HTML extraction returns clean Markdown.
-	svc := NewService(t.TempDir(), nil)
-	svc.localHTTPClient = docSrv.Client()
+	// Even with managed compute active, literal loopback docs stay local and link-local
+	// metadata is rejected before hitting the remote endpoint.
+	svc := NewService(t.TempDir(), fakeManagedCred{ready: true, baseURL: remoteSrv.URL + "/v1", apiKey: "managed-tok"})
+
 	res, err := svc.Fetch(context.Background(), FetchRequest{URL: docSrv.URL})
 	if err != nil {
-		t.Fatalf("local Fetch failed: %v", err)
+		t.Fatalf("default desktop local Fetch failed: %v", err)
 	}
 	if res.Source != "local" || res.Title != "Acme API Guide" {
 		t.Fatalf("unexpected fetch metadata: %+v", res)
 	}
 	if !strings.Contains(res.Content, "# Auth") || !strings.Contains(res.Content, "POST /v1/gen") || strings.Contains(res.Content, "alert(1)") {
 		t.Fatalf("unexpected extracted HTML content: %q", res.Content)
+	}
+	if remoteFetchHits != 0 {
+		t.Fatalf("expected literal local URL to skip remote fetch, got %d remote hits", remoteFetchHits)
+	}
+
+	// Syntax, link-local cloud metadata, and redirects to link-local metadata remain rejected.
+	for _, bad := range []string{
+		"file:///etc/passwd",
+		"http://user:pass@example.com/doc",
+		"http://169.254.169.254/latest/meta-data",
+		docSrv.URL + "/redirect-meta",
+	} {
+		_, err := svc.Fetch(context.Background(), FetchRequest{URL: bad})
+		wsErr := AsError(err)
+		if wsErr == nil || wsErr.Status != http.StatusBadRequest || wsErr.Reason != "invalid_fetch_url" {
+			t.Fatalf("expected 400 invalid_fetch_url for %q, got err=%v", bad, err)
+		}
+	}
+	if remoteFetchHits != 0 {
+		t.Fatalf("expected blocked URLs to never reach remote fetch, got %d remote hits", remoteFetchHits)
+	}
+
+	// Multi-tenant deployments explicitly opting into CANVAS_ALLOW_PRIVATE_UPSTREAMS=false
+	// still block loopback, CGNAT/Alibaba metadata (100.100.100.200), and benchmark/Fake-IP ranges.
+	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "false")
+	for _, blocked := range []string{
+		docSrv.URL,
+		"http://100.100.100.200/latest/meta-data",
+		"http://198.18.0.1/",
+	} {
+		_, err = svc.Fetch(context.Background(), FetchRequest{URL: blocked})
+		wsErr := AsError(err)
+		if wsErr == nil || wsErr.Status != http.StatusBadRequest || wsErr.Reason != "invalid_fetch_url" {
+			t.Fatalf("expected 400 invalid_fetch_url when CANVAS_ALLOW_PRIVATE_UPSTREAMS=false for %q, got err=%v", blocked, err)
+		}
 	}
 }
 

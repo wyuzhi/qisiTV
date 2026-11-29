@@ -1,6 +1,6 @@
 // Package websearch owns encrypted workspace web-search settings, pluggable
 // web search providers (BeefTV managed compute, DeepSeek Search API, Tavily,
-// Exa, or compatible endpoints), and SSRF-safe public web document fetching.
+// Exa, or compatible endpoints), and readable web document fetching.
 package websearch
 
 import (
@@ -89,11 +89,10 @@ type UpdateInput struct {
 }
 
 type Service struct {
-	dataDir         string
-	mu              *sync.Mutex
-	managed         ManagedCredentialProvider
-	apiHTTPClient   *http.Client
-	localHTTPClient *http.Client
+	dataDir       string
+	mu            *sync.Mutex
+	managed       ManagedCredentialProvider
+	apiHTTPClient *http.Client
 }
 
 var storeGuards sync.Map // canonical dataDir -> *sync.Mutex

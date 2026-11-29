@@ -26,19 +26,7 @@ func requiresPublicHTTPS(ctx context.Context) bool {
 
 func resolvePublicHost(ctx context.Context, host string) ([]net.IP, error) {
 	host = normalizeOutboundHost(host)
-	allowPrivateHost := allowPrivateUpstreams() || AllowedPrivateUpstreamHost(host)
-	addresses, err := resolveOutboundHostWithPolicy(ctx, host, allowPrivateHost)
-	if err != nil {
-		return nil, err
-	}
-	if !allowPrivateHost {
-		for _, ip := range addresses {
-			if blockedCustomRelayIP(ip) {
-				return nil, BadAuthRequest("媒体地址不允许访问内网或保留地址")
-			}
-		}
-	}
-	return addresses, nil
+	return resolveOutboundHostWithPolicy(ctx, host, allowPrivateUpstreams() || AllowedPrivateUpstreamHost(host))
 }
 
 func ValidatePublicHTTPSURLContext(ctx context.Context, raw string) (*url.URL, error) {
@@ -133,17 +121,7 @@ func (outboundPolicyTransport) RoundTrip(req *http.Request) (*http.Response, err
 }
 
 func resolveStrictPublicHost(ctx context.Context, host string) ([]net.IP, error) {
-	host = normalizeOutboundHost(host)
-	addresses, err := resolveOutboundHostWithPolicy(ctx, host, false)
-	if err != nil {
-		return nil, err
-	}
-	for _, ip := range addresses {
-		if blockedCustomRelayIP(ip) {
-			return nil, BadAuthRequest("外部资源地址不允许访问内网或保留地址")
-		}
-	}
-	return addresses, nil
+	return resolveOutboundHostWithPolicy(ctx, normalizeOutboundHost(host), false)
 }
 
 // ValidateStrictPublicHTTPSURLContext 始终要求公网 HTTPS 地址（不受本机私网开关放行影响），拒绝内网、回环、CGNAT 与保留网段。
@@ -173,42 +151,6 @@ func StrictPublicHTTPSClient(timeout time.Duration) *http.Client {
 				return BadAuthRequest("外部资源重定向次数过多")
 			}
 			_, err := ValidateStrictPublicHTTPSURLContext(req.Context(), req.URL.String())
-			return err
-		},
-	}
-}
-
-// ValidateStrictPublicWebURLContext 校验只读公网文档/网页抓取地址（允许公网 http/https，
-// 但不受私网开关放行影响，始终拒绝回环、私网、CGNAT、链路本地与保留网段）。
-func ValidateStrictPublicWebURLContext(ctx context.Context, raw string) (*url.URL, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	trimmed := strings.TrimSpace(raw)
-	if len(trimmed) == 0 || len(trimmed) > 8192 {
-		return nil, BadAuthRequest("网页地址无效或过长")
-	}
-	parsed, err := url.Parse(trimmed)
-	if err != nil || (parsed.Scheme != "https" && parsed.Scheme != "http") || parsed.Hostname() == "" || parsed.User != nil {
-		return nil, BadAuthRequest("网页地址必须是有效的 http/https 链接，且不能包含账号密码")
-	}
-	if _, err := resolveStrictPublicHost(ctx, parsed.Hostname()); err != nil {
-		return nil, err
-	}
-	return parsed, nil
-}
-
-// StrictPublicWebClient 返回用于只读网页文档抓取的客户端：允许公网 http/https，
-// 每跳及重定向均强制只拨号已校验公网 IP，绝不访问本机端口或内网地址。
-func StrictPublicWebClient(timeout time.Duration) *http.Client {
-	return &http.Client{
-		Transport: strictPublicHTTPSTransport,
-		Timeout:   timeout,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxOutboundRedirects {
-				return BadAuthRequest("网页重定向次数过多")
-			}
-			_, err := ValidateStrictPublicWebURLContext(req.Context(), req.URL.String())
 			return err
 		},
 	}
