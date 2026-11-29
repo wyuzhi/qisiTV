@@ -41,7 +41,7 @@ Claude Desktop、Cursor 和其他 MCP 客户端仍在同一页手动配置：
   - 画布与分镜：`canvas.digest`（轻量画布摘要）、`canvas.get`、`canvas.nodes.get`、`canvas.nodes.create`、`canvas.node.update`、`canvas.nodes.configure`（支持 `videoStartFrameNodeId` / `videoEndFrameNodeId` / `videoMiddleFrameNodeId` 首尾帧与单尾帧 L2V 配置）、`canvas.edge.create`、`canvas.script.prepare`。
   - 生成、任务与审片：`model.catalog`、`canvas.generation.propose`、`canvas.generation.submit`、`task.wait`、`media.overview`、`media.inspect`、`agent.guide`。
 - **统一分类发现与调用网关（2 个）**：
-  - `beeftv.discover`：无参调用返回 7 个能力命名空间的摘要与代表工具；传 `category`（如 `media`、`timeline`、`library`、`workspace`）、`query` 关键字或 `readOnly` 筛选后，返回延迟工作区操作（如 `canvas.video.extract_frames`、`canvas.video.separate_audio`、`canvas.timeline.deliver`、`canvas.generation.regenerate`、`media.check`、`media.review`、`asset.list` 等）和底层业务接口的完整参数结构。
+  - `beeftv.discover`：无参调用返回 7 个能力命名空间的摘要与代表工具；传 `category`（如 `canvas`、`media`、`timeline`、`library`、`workspace`）、`query` 关键字或 `readOnly` 筛选后，返回延迟工作区操作（如 `canvas.ui.control`、`canvas.video.extract_frames`、`canvas.video.separate_audio`、`canvas.media.upscale`、`canvas.video.smart_erase`、`canvas.timeline.deliver`、`canvas.generation.regenerate`、`media.check`、`media.review`、`asset.list` 等）和底层业务接口的完整参数结构。
   - `beeftv.call`：按 `beeftv.discover` 查到的 `tool` 名称统一调用——工作区操作通过 `args` 传参（自动支持原生 `ImageContent` / `AudioContent` 多模态返回），底层业务接口通过 `path`、`query`、`body`、`filePath`（本地文件上传，单文件上限 64 MiB）或 `file`（base64）传参；写操作须提供 `operationId`。
 
 `task.cancel` 用来取消排队中或进行中的任务。回执会说明取消前的状态，并明确上游已经受理的任务可能已经计费、这里不承诺退款；生成已完成但产物还在取回时，取消会停止继续取回，产物已经取回的不能取消。`canvas.generation.orders` 只读，可按 `canvasId`、`status` 过滤并分页，用来在外部 Agent 重连后找到之前提交的生成单。`canvas.external.write.list` 列出外部客户端最近的改动，`canvas.external.write.undo` 撤销其中一次；外部客户端只能撤销自己发起的改动，画布在那次改动后又被修改时，撤销会返回冲突并说明当前版本，不覆盖别人的修改。

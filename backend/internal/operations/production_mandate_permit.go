@@ -378,6 +378,146 @@ func acquirePaidSyncPermit(ctx *Context, canvasID, kind, opName, targetDigest st
 	return permit, nil
 }
 
+// paidAsyncPermit tracks an atomically reserved mandate slot for an async paid
+// media processing task (upscale / smart_erase). Calling BindTask links the
+// reservation to the created model.Task for lifecycle settlement; calling
+// Release immediately restores mandate balance on pre-admission failure.
+type paidAsyncPermit struct {
+	db            *gorm.DB
+	userID        string
+	reservationID string
+	mandateID     string
+}
+
+func (p *paidAsyncPermit) BindTask(taskID string) error {
+	if p == nil || p.db == nil || p.reservationID == "" || strings.TrimSpace(taskID) == "" {
+		return nil
+	}
+	tid := strings.TrimSpace(taskID)
+	var lastErr error
+	for attempt := 0; attempt < 3; attempt++ {
+		now := time.Now().UTC()
+		err := p.db.Transaction(func(tx *gorm.DB) error {
+			if err := BindMandateReservationTaskInTx(tx, p.reservationID, tid); err != nil {
+				return err
+			}
+			var res model.AssistantMandateReservation
+			if err := tx.Where("id = ?", p.reservationID).First(&res).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					return nil
+				}
+				return err
+			}
+			var task model.Task
+			taskPtr := &task
+			if err := tx.Where("id = ?", tid).First(&task).Error; err != nil {
+				if errors.Is(err, gorm.ErrRecordNotFound) {
+					taskPtr = nil
+				} else {
+					return err
+				}
+			}
+			return ReconcileTaskReservationInTx(tx, res, taskPtr, now)
+		})
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		time.Sleep(time.Duration(attempt+1) * 20 * time.Millisecond)
+	}
+	return lastErr
+}
+
+func (p *paidAsyncPermit) Release() error {
+	if p == nil || p.db == nil || p.reservationID == "" {
+		return nil
+	}
+	return p.db.Transaction(func(tx *gorm.DB) error {
+		return ReleaseReservationInTx(tx, p.reservationID, time.Now().UTC())
+	})
+}
+
+// acquirePaidAsyncMediaPermit enforces fail-closed owner approval or active
+// ProductionMandate reservation for built-in assistant async media processing.
+func acquirePaidAsyncMediaPermit(
+	ctx *Context,
+	canvasID, kind, opName, sourceNodeID, targetDigest string,
+	quotedCNY float64,
+) (*paidAsyncPermit, error) {
+	if ctx == nil || ctx.Caller.Kind != CallerAssistant {
+		return nil, nil
+	}
+	db := ctx.DB()
+	if db == nil {
+		return nil, PreconditionFailed("approval_required", "该付费操作需要用户批准或有效制作预算包授权", map[string]any{
+			"kind":   kind,
+			"reason": "no_database",
+		})
+	}
+	sessionID := ""
+	if strings.TrimSpace(ctx.TurnID) != "" {
+		sessionID = lookupTurnSessionID(db, ctx.UserID, ctx.TurnID)
+	}
+	callID := strings.TrimSpace(ctx.OperationID)
+	reserveCallID := callID
+	if reserveCallID == "" {
+		reserveCallID = kind + ":" + newMandateID("call")
+	}
+	var nodeIDs []string
+	if strings.TrimSpace(sourceNodeID) != "" {
+		nodeIDs = []string{strings.TrimSpace(sourceNodeID)}
+	}
+	item := MandateReserveItem{
+		CallID:    reserveCallID,
+		Kind:      kind,
+		AmountCNY: roundCNY(quotedCNY),
+		Unquoted:  roundCNY(quotedCNY) <= 0,
+	}
+	var permit *paidAsyncPermit
+	err := db.Transaction(func(tx *gorm.DB) error {
+		now := time.Now().UTC()
+		approved, err := LookupApprovedToolApprovalForCallInTx(tx, ctx.UserID, canvasID, ctx.TurnID, callID, opName, nodeIDs, targetDigest)
+		if err != nil {
+			return err
+		}
+		if approved != nil {
+			if err := ConsumeToolApprovalAtomicInTx(tx, ctx.UserID, approved); err != nil {
+				return err
+			}
+			if mID := strings.TrimSpace(approved.MandateID); mID != "" {
+				res, _, rErr := ReserveMandateInTx(tx, ctx.UserID, mID, item, now)
+				if rErr != nil {
+					return rErr
+				}
+				permit = &paidAsyncPermit{db: db, userID: ctx.UserID, reservationID: res.ID, mandateID: mID}
+				return nil
+			}
+			permit = &paidAsyncPermit{db: db, userID: ctx.UserID}
+			return nil
+		}
+		mandate, err := FindActiveMandateInTx(tx, ctx.UserID, canvasID, sessionID, now)
+		if err != nil {
+			return err
+		}
+		if mandate == nil {
+			return PreconditionFailed("approval_required", "该付费操作需要用户批准或有效制作预算包授权", map[string]any{
+				"kind":   kind,
+				"reason": "no_active_mandate",
+			})
+		}
+		res, _, err := ReserveMandateInTx(tx, ctx.UserID, mandate.ID, item, now)
+		if err != nil {
+			return err
+		}
+		permit = &paidAsyncPermit{db: db, userID: ctx.UserID, reservationID: res.ID, mandateID: mandate.ID}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return permit, nil
+}
+
 // ReconcileTaskReservationInTx aligns a single reserved row against its owning task's
 // canonical ComputeOutcome state.
 // Hard #297 invariant: NEVER release failed+retrievable, settlement-pending,
@@ -477,6 +617,23 @@ func ReconcileOrphanedMandateReservations(db *gorm.DB) error {
 		}
 		for _, res := range rows {
 			if strings.TrimSpace(res.TaskID) == "" {
+				// Before releasing an unbound media processing reservation on startup,
+				// check whether the task was already admitted under its deterministic
+				// clientOperationId right before a crash.
+				if opName := mediaProcessOpNameForMandateKind(res.Kind); opName != "" && strings.TrimSpace(res.CallID) != "" {
+					clientOpID := mediaProcessTaskKey(opName, res.CallID)
+					var existing model.Task
+					if err := tx.Where("user_id = ? AND client_operation_id = ?", res.UserID, clientOpID).First(&existing).Error; err == nil && strings.TrimSpace(existing.ID) != "" {
+						if bindErr := BindMandateReservationTaskInTx(tx, res.ID, existing.ID); bindErr != nil {
+							return bindErr
+						}
+						res.TaskID = existing.ID
+						if recErr := ReconcileTaskReservationInTx(tx, res, &existing, now); recErr != nil {
+							return recErr
+						}
+						continue
+					}
+				}
 				if err := ReleaseReservationInTx(tx, res.ID, now); err != nil {
 					return err
 				}

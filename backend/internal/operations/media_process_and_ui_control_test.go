@@ -1,0 +1,669 @@
+package operations
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"gorm.io/gorm"
+
+	"infinite-canvas/backend/internal/canvas"
+	"infinite-canvas/backend/internal/generation"
+	"infinite-canvas/backend/internal/model"
+	localtask "infinite-canvas/backend/internal/task"
+	"infinite-canvas/backend/internal/topaz"
+)
+
+type stubMediaProcessor struct {
+	upscaleEstimate    map[string]any
+	upscaleEstimateErr error
+	upscaleEstimateHit int
+	upscaleCapUserID   string
+	upscaleTask        *model.Task
+	upscaleCreateErr   error
+	lastUpscaleReq     topaz.Request
+	seedTaskDB         *gorm.DB
+
+	eraseEstimate    map[string]any
+	eraseEstimateErr error
+	eraseTask        *model.Task
+	eraseCreateErr   error
+	lastEraseReq     generation.SubtitleEraseRequest
+}
+
+func (s *stubMediaProcessor) MediaUpscaleCapabilities(ctx context.Context) map[string]any {
+	s.upscaleCapUserID = generation.CanonicalCallMeta(ctx).UserID
+	// 返回真实 []topaz.Mode（与 generation.LiveUpscaleCapabilities 一致，绝不伪造 []any）。
+	return map[string]any{
+		"cloudProcessing": true,
+		"modes":           topaz.Modes(),
+	}
+}
+
+func (s *stubMediaProcessor) resolveKind(resourceID string) string {
+	if strings.Contains(resourceID, "img") {
+		return "image"
+	}
+	return "video"
+}
+
+func (s *stubMediaProcessor) EstimateMediaUpscale(_ context.Context, _ string, req topaz.Request) (map[string]any, error) {
+	s.upscaleEstimateHit++
+	s.lastUpscaleReq = req
+	if _, err := topaz.ResolveModelID(req, s.resolveKind(req.ResourceID), topaz.Modes()); err != nil {
+		return nil, InvalidArg("invalid_upscale_request", err.Error())
+	}
+	if s.upscaleEstimateErr != nil {
+		return nil, s.upscaleEstimateErr
+	}
+	if s.upscaleEstimate != nil {
+		return s.upscaleEstimate, nil
+	}
+	return map[string]any{
+		"mediaType":   s.resolveKind(req.ResourceID),
+		"reservation": 1.50,
+		"currency":    "CNY",
+	}, nil
+}
+
+func (s *stubMediaProcessor) CreateMediaUpscale(_ context.Context, userID string, req topaz.Request) (*model.Task, error) {
+	s.lastUpscaleReq = req
+	if _, err := topaz.ResolveModelID(req, s.resolveKind(req.ResourceID), topaz.Modes()); err != nil {
+		return nil, InvalidArg("invalid_upscale_request", err.Error())
+	}
+	if req.ClientOperationID != "" {
+		if _, err := localtask.ClientOperationID(map[string]any{"metadata": map[string]any{"clientOperationId": req.ClientOperationID}}); err != nil {
+			return nil, InvalidArg("invalid_client_operation_id", err.Error())
+		}
+	}
+	if s.upscaleCreateErr != nil {
+		return nil, s.upscaleCreateErr
+	}
+	task := s.upscaleTask
+	if task == nil {
+		opID := req.ClientOperationID
+		task = &model.Task{
+			ID:                "task-upscale-1",
+			UserID:            userID,
+			ProjectID:         req.ProjectID,
+			Type:              "canvas_" + s.resolveKind(req.ResourceID),
+			Operation:         "media.upscale.topaz",
+			Status:            model.TaskStatusQueued,
+			ClientOperationID: &opID,
+		}
+	}
+	if s.seedTaskDB != nil {
+		_ = s.seedTaskDB.Save(task).Error
+	}
+	return task, nil
+}
+
+func (s *stubMediaProcessor) VideoSubtitleEraseCapabilities(context.Context) map[string]any {
+	return map[string]any{
+		"cloudProcessing":     true,
+		"availableModels":     []string{generation.SubtitleEraseModelName, generation.WatermarkEraseModelName, generation.PrivacyProtectModelName},
+		"supportedEraseTypes": []string{"subtitle", "watermark", "privacy"},
+	}
+}
+
+func (s *stubMediaProcessor) EstimateVideoSubtitleErase(_ context.Context, _ string, req generation.SubtitleEraseRequest) (map[string]any, error) {
+	s.lastEraseReq = req
+	if s.eraseEstimateErr != nil {
+		return nil, s.eraseEstimateErr
+	}
+	if s.eraseEstimate != nil {
+		return s.eraseEstimate, nil
+	}
+	return map[string]any{
+		"mediaType":   "video",
+		"reservation": 0.85,
+		"currency":    "CNY",
+	}, nil
+}
+
+func (s *stubMediaProcessor) CreateVideoSubtitleErase(_ context.Context, userID string, req generation.SubtitleEraseRequest) (*model.Task, error) {
+	s.lastEraseReq = req
+	if req.ClientOperationID != "" {
+		if _, err := localtask.ClientOperationID(map[string]any{"metadata": map[string]any{"clientOperationId": req.ClientOperationID}}); err != nil {
+			return nil, InvalidArg("invalid_client_operation_id", err.Error())
+		}
+	}
+	if s.eraseCreateErr != nil {
+		return nil, s.eraseCreateErr
+	}
+	if s.eraseTask != nil {
+		return s.eraseTask, nil
+	}
+	opID := req.ClientOperationID
+	task := &model.Task{
+		ID:                "task-erase-1",
+		UserID:            userID,
+		ProjectID:         req.ProjectID,
+		Type:              "canvas_video",
+		Operation:         "media.video.subtitle_erase",
+		Status:            model.TaskStatusQueued,
+		ClientOperationID: &opID,
+	}
+	if s.seedTaskDB != nil {
+		_ = s.seedTaskDB.Save(task).Error
+	}
+	return task, nil
+}
+
+type mediaProcessTestBinder struct {
+	*deriveTestDomain
+	conflictCommitOnce bool
+}
+
+func (b *mediaProcessTestBinder) BindDomain(_ *gorm.DB) Domain { return b }
+
+func (b *mediaProcessTestBinder) CommitUserCanvasDocument(userID, id string, expectedRevision int64, raw json.RawMessage) (canvas.UserDataSummary, json.RawMessage, error) {
+	if b.conflictCommitOnce {
+		b.conflictCommitOnce = false
+		return canvas.UserDataSummary{}, nil, Conflict("revision_conflict", "simulated concurrent edit", nil)
+	}
+	return b.deriveTestDomain.CommitUserCanvasDocument(userID, id, expectedRevision, raw)
+}
+
+func (b *mediaProcessTestBinder) VerifyOpenAssistantTurnInTx(tx *gorm.DB, userID, turnID, canvasID string) error {
+	var row model.AssistantTurn
+	if err := tx.First(&row, "turn_id = ? AND user_id = ? AND canvas_id = ?", turnID, userID, canvasID).Error; err != nil {
+		return PreconditionFailed("turn_not_open", "回合未打开", nil)
+	}
+	if row.State != "open" {
+		return PreconditionFailed("turn_not_open", "回合已结束", nil)
+	}
+	return nil
+}
+
+func setupMediaProcessTestEnv(t *testing.T) (*Registry, *mediaProcessTestBinder, *stubMediaProcessor, *CanvasUIBridge, *gorm.DB) {
+	t.Helper()
+	db := openMandateTestDB(t)
+	doc := map[string]any{
+		"id":       "c-mp",
+		"title":    "圣诞咪",
+		"revision": 3,
+		"nodes": []any{
+			map[string]any{
+				"id":       "vid-1",
+				"type":     "video",
+				"title":    "高潮镜",
+				"position": map[string]any{"x": 100.0, "y": 200.0},
+				"width":    720.0,
+				"height":   405.0,
+				"metadata": map[string]any{
+					"storageKey": "resource:res-vid-1",
+					"content":    "/api/resources/res-vid-1/file",
+					"status":     "success",
+					"durationMs": 5000,
+				},
+			},
+			map[string]any{
+				"id":       "img-1",
+				"type":     "image",
+				"title":    "首帧图",
+				"position": map[string]any{"x": 100.0, "y": 700.0},
+				"width":    512.0,
+				"height":   288.0,
+				"metadata": map[string]any{
+					"storageKey": "resource:res-img-1",
+					"content":    "/api/resources/res-img-1/file",
+					"status":     "success",
+				},
+			},
+		},
+		"connections": []any{},
+	}
+	dom := &deriveTestDomain{
+		doc:      doc,
+		revision: 3,
+		resources: map[string]*model.Resource{
+			"res-vid-1": {ID: "res-vid-1", UserID: "u1", Kind: "video", MimeType: "video/mp4", Status: model.ResourceStatusReady, Width: 1344, Height: 768, DurationMs: 5000},
+			"res-img-1": {ID: "res-img-1", UserID: "u1", Kind: "image", MimeType: "image/png", Status: model.ResourceStatusReady, Width: 1344, Height: 768},
+		},
+	}
+	binder := &mediaProcessTestBinder{deriveTestDomain: dom}
+	proc := &stubMediaProcessor{seedTaskDB: db}
+	bridge := NewCanvasUIBridge()
+	reg := NewRegistry(binder, NewStore(db))
+	RegisterDefaultOps(reg)
+	reg.SetMediaProcessor(proc)
+	reg.SetCanvasUIBridge(bridge)
+	return reg, binder, proc, bridge, db
+}
+
+func TestCanvasMediaUpscaleRealTopazContractAndApprovalFlow(t *testing.T) {
+	reg, binder, proc, _, db := setupMediaProcessTestEnv(t)
+
+	if err := db.Create(&model.AssistantTurn{
+		TurnID: "turn-1", UserID: "u1", CanvasID: "c-mp", DurableSessionID: "sess-1", State: "open",
+	}).Error; err != nil {
+		t.Fatalf("seed turn: %v", err)
+	}
+
+	// 1. Free estimateOnly works for ALL 4 real Topaz modes (image/video x precision/generative) and binds UserID CallMeta.
+	matrix := []struct {
+		name      string
+		nodeID    string
+		mode      string
+		wantModel string
+	}{
+		{"video_precision", "vid-1", "precision", "topaz-proteus"},
+		{"video_generative", "vid-1", "generative", "topaz-starlight-fast-2"},
+		{"image_precision", "img-1", "precision", "topaz-standard-v2"},
+		{"image_generative", "img-1", "generative", "topaz-wonder-3.5"},
+	}
+	for i, tc := range matrix {
+		params, _ := json.Marshal(map[string]any{
+			"canvasId":     "c-mp",
+			"nodeId":       tc.nodeID,
+			"mode":         tc.mode,
+			"estimateOnly": true,
+			"scale":        2,
+		})
+		estRes, err := reg.Execute(Request{
+			Op:     "canvas.media.upscale",
+			OpID:   "op-up-est-" + tc.name + "-" + string(rune('a'+i)),
+			UserID: "u1",
+			Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}},
+			Params: params,
+		})
+		if err != nil {
+			t.Fatalf("%s estimateOnly failed: %v", tc.name, err)
+		}
+		estMap := estRes.Result.(map[string]any)
+		if estMap["model"] != tc.wantModel || estMap["estimatedCny"] != 1.5 {
+			t.Fatalf("%s unexpected estimate result: %#v", tc.name, estMap)
+		}
+		if proc.upscaleCapUserID != "u1" {
+			t.Fatalf("expected CallMeta UserID=u1 on MediaUpscaleCapabilities, got %q", proc.upscaleCapUserID)
+		}
+	}
+
+	// 2. Assistant submit WITHOUT approval fails closed; precheck without prefetch also fails closed.
+	_, err := reg.Execute(Request{
+		Op:     "canvas.media.upscale",
+		OpID:   "op-up-unapproved",
+		UserID: "u1",
+		TurnID: "turn-1",
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}},
+		Params: json.RawMessage(`{"canvasId":"c-mp","nodeId":"vid-1","expectedRevision":3,"scale":2}`),
+	})
+	if err == nil || AsError(err).Reason != "approval_required" {
+		t.Fatalf("expected fail-closed approval_required, got %v", err)
+	}
+	missingPrefetchRes, err := EvaluatePaidToolPrecheckInTx(db, binder, "u1", ToolPrecheckRequest{
+		CanvasID: "c-mp", SessionID: "sess-1", TurnID: "turn-1", OpName: "canvas.media.upscale", CallID: "op-no-prefetch",
+		Params: json.RawMessage(`{"canvasId":"c-mp","nodeId":"vid-1","expectedRevision":3,"scale":2}`),
+	})
+	if err != nil || missingPrefetchRes.Decision != "deny" || missingPrefetchRes.Reason != "media_quote_unavailable" {
+		t.Fatalf("expected fail-closed media_quote_unavailable without prefetch, got %#v err=%v", missingPrefetchRes, err)
+	}
+
+	// 3. PrefetchPaidToolQuote + EvaluatePaidToolPrecheckInTx parks with exact CNY quote.
+	params := json.RawMessage(`{"canvasId":"c-mp","nodeId":"vid-1","expectedRevision":3,"scale":2}`)
+	preReq := ToolPrecheckRequest{
+		CanvasID:  "c-mp",
+		SessionID: "sess-1",
+		TurnID:    "turn-1",
+		ToolName:  "canvas_media_upscale",
+		OpName:    "canvas.media.upscale",
+		CallID:    "op-up-approved-1",
+		Params:    params,
+	}
+	PrefetchPaidToolQuote(context.Background(), db, binder, proc, "u1", &preReq)
+	if preReq.PrefetchedQuote == nil || preReq.PrefetchedQuote.QuotedCNY != 1.5 {
+		t.Fatalf("expected prefetched quote 1.5, got %#v", preReq.PrefetchedQuote)
+	}
+	preRes, err := EvaluatePaidToolPrecheckInTx(db, binder, "u1", preReq)
+	if err != nil || preRes.Decision != "approval_required" || preRes.EstimatedCNY == nil || *preRes.EstimatedCNY != 1.5 {
+		t.Fatalf("unexpected precheck: %#v err=%v", preRes, err)
+	}
+
+	// 4. Owner approves with budget mandate -> repeat prefetch skips slow HTTP estimate!
+	_, mandate, err := DecideToolApprovalInTx(db, "u1", preRes.ProposalID, "approve", "ui", "", &CreateProductionMandateInput{
+		CanvasID:     "c-mp",
+		SessionID:    "sess-1",
+		MaxAmountCNY: 10,
+	})
+	if err != nil || mandate == nil {
+		t.Fatalf("decide approval with mandate failed: %v", err)
+	}
+	hitsBefore := proc.upscaleEstimateHit
+	preReqRepeat := preReq
+	preReqRepeat.PrefetchedQuote = nil
+	PrefetchPaidToolQuote(context.Background(), db, binder, proc, "u1", &preReqRepeat)
+	if proc.upscaleEstimateHit != hitsBefore {
+		t.Fatalf("expected prefetch to skip HTTP estimate when matching approval already exists (%d -> %d)", hitsBefore, proc.upscaleEstimateHit)
+	}
+
+	// 5. Submit executes with UI recovery metadata, nodeIds, and binds TaskID even across 1 CAS conflict on bind!
+	execRes, err := reg.Execute(Request{
+		Op:     "canvas.media.upscale",
+		OpID:   "op-up-approved-1",
+		UserID: "u1",
+		TurnID: "turn-1",
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}},
+		Params: params,
+	})
+	if err != nil {
+		t.Fatalf("approved upscale failed: %v", err)
+	}
+	resMap := execRes.Result.(map[string]any)
+	nodeID := resMap["nodeId"].(string)
+	if resMap["taskId"] != "task-upscale-1" || nodeID == "" || resMap["edgeId"] == "" {
+		t.Fatalf("unexpected execute result: %#v", resMap)
+	}
+	// Verify commitMediaProcessTaskBind retries transparently across revision_conflict.
+	binder.conflictCommitOnce = true
+	if revAfterRetry, retryErr := commitMediaProcessTaskBind(&Context{UserID: "u1", Domain: binder}, "c-mp", nodeID, "task-upscale-1", "running"); retryErr != nil || revAfterRetry <= 0 {
+		t.Fatalf("expected CAS retry on commitMediaProcessTaskBind to succeed, rev=%d err=%v", revAfterRetry, retryErr)
+	}
+	resMap["revision"] = float64(binder.revision)
+	nodeIDs, _ := resMap["nodeIds"].([]any)
+	if len(nodeIDs) != 1 || nodeIDs[0] != nodeID {
+		t.Fatalf("expected nodeIds=[%s] for ToolPark binding wait, got %#v", nodeID, resMap["nodeIds"])
+	}
+	createdNode := findDocNode(binder.doc, nodeID)
+	meta := createdNode["metadata"].(map[string]any)
+	wfOp, _ := meta["workflowOperation"].(map[string]any)
+	if wfOp["id"] != "video.ai-upscale" || meta["generatedFromNodeId"] != "vid-1" || meta["generationMode"] != "video" || meta["taskId"] != "task-upscale-1" {
+		t.Fatalf("missing UI recovery metadata on upscale node: %#v", meta)
+	}
+
+	// 6. Fast-succeeded task is reconciled immediately inside BindTask (never stuck reserved!).
+	proc.upscaleTask = &model.Task{
+		ID:        "task-upscale-fast-done",
+		UserID:    "u1",
+		ProjectID: "c-mp",
+		Type:      "canvas_image",
+		Operation: "media.upscale.topaz",
+		Status:    model.TaskStatusSucceeded,
+	}
+	currentRev := int64(resMap["revision"].(float64))
+	fastParams, _ := json.Marshal(map[string]any{"canvasId": "c-mp", "nodeId": "img-1", "expectedRevision": currentRev, "scale": 2})
+	fastRes, err := reg.Execute(Request{
+		Op:     "canvas.media.upscale",
+		OpID:   "op-up-fast-done",
+		UserID: "u1",
+		TurnID: "turn-1",
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}},
+		Params: fastParams,
+	})
+	if err != nil {
+		t.Fatalf("fast-done upscale failed: %v", err)
+	}
+	var settled model.AssistantMandateReservation
+	if err := db.Where("mandate_id = ? AND task_id = ?", mandate.ID, "task-upscale-fast-done").First(&settled).Error; err != nil {
+		t.Fatalf("expected reservation row: %v", err)
+	}
+	if settled.Status != model.MandateReservationStatusSpent {
+		t.Fatalf("expected immediate settlement on already-succeeded task in BindTask, got %s", settled.Status)
+	}
+
+	// 7. Pre-admission error releases reservation and cleans up placeholder node (even across CAS retry!).
+	proc.upscaleTask = nil
+	proc.upscaleCreateErr = errors.New("upstream busy")
+	currentRev = int64(fastRes.Result.(map[string]any)["revision"].(float64))
+	failParams, _ := json.Marshal(map[string]any{"canvasId": "c-mp", "nodeId": "img-1", "expectedRevision": currentRev, "scale": 2})
+	_, err = reg.Execute(Request{
+		Op:     "canvas.media.upscale",
+		OpID:   "op-up-fail-cleanup",
+		UserID: "u1",
+		TurnID: "turn-1",
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}},
+		Params: failParams,
+	})
+	if err == nil {
+		t.Fatal("expected create failure")
+	}
+	var released model.AssistantMandateReservation
+	if err := db.Where("mandate_id = ? AND call_id = ?", mandate.ID, "op-up-fail-cleanup").First(&released).Error; err != nil {
+		t.Fatalf("expected reservation row: %v", err)
+	}
+	if released.Status != model.MandateReservationStatusReleased {
+		t.Fatalf("expected released reservation on create failure, got %s", released.Status)
+	}
+	if len(canvasNodes(binder.doc)) != 4 {
+		t.Fatalf("expected placeholder node cleaned up (4 nodes), got %d", len(canvasNodes(binder.doc)))
+	}
+
+	// 8. Quote failure fails closed in both PrefetchPaidToolQuote and executePaidMediaProcess (never falls back to unquoted).
+	proc.upscaleCreateErr = nil
+	proc.upscaleEstimateErr = errors.New("upstream quote timeout")
+	quoteFailReq := ToolPrecheckRequest{
+		CanvasID: "c-mp", SessionID: "sess-1", TurnID: "turn-1",
+		OpName: "canvas.media.upscale", CallID: "op-up-quote-fail",
+		Params: failParams,
+	}
+	PrefetchPaidToolQuote(context.Background(), db, binder, proc, "u1", &quoteFailReq)
+	if quoteFailReq.PrefetchedQuote == nil || quoteFailReq.PrefetchedQuote.DenyReason == "" {
+		t.Fatalf("expected prefetch quote error to fail closed with DenyReason, got %#v", quoteFailReq.PrefetchedQuote)
+	}
+	if _, err := reg.Execute(Request{
+		Op: "canvas.media.upscale", OpID: "op-up-quote-fail-exec", UserID: "u1", TurnID: "turn-1",
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}}, Params: failParams,
+	}); err == nil {
+		t.Fatal("expected executePaidMediaProcess to fail closed on quote error")
+	}
+
+	// 9. Turn closed before submit is rejected without creating a task or consuming mandate.
+	proc.upscaleEstimateErr = nil
+	if err := db.Model(&model.AssistantTurn{}).Where("turn_id = ?", "turn-1").Update("state", "completed").Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Execute(Request{
+		Op: "canvas.media.upscale", OpID: "op-up-closed-turn", UserID: "u1", TurnID: "turn-1",
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}}, Params: failParams,
+	}); err == nil || AsError(err).Reason != "turn_not_open" {
+		t.Fatalf("expected turn_not_open for closed turn, got %v", err)
+	}
+}
+
+func TestExternalMediaProcessGuardrailClientOpIDAndOrphanReconcile(t *testing.T) {
+	reg, binder, proc, _, db := setupMediaProcessTestEnv(t)
+
+	// 1. ApprovalModeAsk blocks external direct submit.
+	_, err := reg.Execute(Request{
+		Op:     "canvas.video.smart_erase",
+		OpID:   "op.ext.ask.blocked/v1",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal, ApprovalMode: ApprovalModeAsk},
+		Params: json.RawMessage(`{"canvasId":"c-mp","nodeId":"vid-1","expectedRevision":3,"eraseType":"subtitle"}`),
+	})
+	if err == nil || AsError(err).Reason != "generation_approval_required" {
+		t.Fatalf("expected generation_approval_required for ApprovalModeAsk, got %v", err)
+	}
+
+	// 2. ExternalGuardrailModePropose blocks external direct submit.
+	if _, err := SetExternalGenerationGuardrail(db, ExternalGenerationGuardrail{Mode: ExternalGuardrailModePropose}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = reg.Execute(Request{
+		Op:     "canvas.video.smart_erase",
+		OpID:   "op.ext.propose.only",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal, ApprovalMode: ApprovalModeCaller},
+		Params: json.RawMessage(`{"canvasId":"c-mp","nodeId":"vid-1","expectedRevision":3,"eraseType":"subtitle"}`),
+	})
+	if err == nil || AsError(err).Reason != "external_generation_propose_only" {
+		t.Fatalf("expected external_generation_propose_only, got %v", err)
+	}
+
+	// 3. Per-call & daily budget caps enforce against live quote & TodayExternalEstimatedSpendCNY.
+	if _, err := SetExternalGenerationGuardrail(db, ExternalGenerationGuardrail{
+		Mode:           ExternalGuardrailModeAllow,
+		MaxPerCallCNY:  1.00,
+		DailyBudgetCNY: 1.50,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Upscale costs ¥1.50 > ¥1.00 per-call cap -> blocked!
+	_, err = reg.Execute(Request{
+		Op:     "canvas.media.upscale",
+		OpID:   "op.ext.over.percall",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal, ApprovalMode: ApprovalModeCaller},
+		Params: json.RawMessage(`{"canvasId":"c-mp","nodeId":"vid-1","expectedRevision":3,"scale":2}`),
+	})
+	if err == nil || AsError(err).Reason != "external_per_call_budget_exceeded" {
+		t.Fatalf("expected external_per_call_budget_exceeded, got %v", err)
+	}
+
+	// Smart erase costs ¥0.85 <= ¥1.00 -> succeeds even with dots/slashes in operationId!
+	longOpID := "ext.smart/erase@shot1." + strings.Repeat("a", 120)
+	res, err := reg.Execute(Request{
+		Op:     "canvas.video.smart_erase",
+		OpID:   longOpID,
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal, ApprovalMode: ApprovalModeCaller},
+		Params: json.RawMessage(`{"canvasId":"c-mp","nodeId":"vid-1","expectedRevision":3,"eraseType":"subtitle"}`),
+	})
+	if err != nil {
+		t.Fatalf("external smart_erase with special/long opId failed: %v", err)
+	}
+	resMap := res.Result.(map[string]any)
+	if resMap["estimatedCny"] != 0.85 || proc.lastEraseReq.EraseMethod != "" {
+		t.Fatalf("unexpected erase result/req: res=%#v req=%#v", resMap, proc.lastEraseReq)
+	}
+	createdNode := findDocNode(binder.doc, resMap["nodeId"].(string))
+	meta := createdNode["metadata"].(map[string]any)
+	if meta["videoSubtitleEraseSourceNodeId"] != "vid-1" || meta["videoSmartEraseType"] != "subtitle" {
+		t.Fatalf("missing UI recovery metadata on smart_erase node: %#v", meta)
+	}
+
+	// Second ¥0.85 call pushes today spend to ¥1.70 > ¥1.50 daily cap -> blocked!
+	nextRev := int64(resMap["revision"].(float64))
+	p2, _ := json.Marshal(map[string]any{"canvasId": "c-mp", "nodeId": "vid-1", "expectedRevision": nextRev, "eraseType": "watermark"})
+	_, err = reg.Execute(Request{
+		Op:     "canvas.video.smart_erase",
+		OpID:   "op-ext-second-over-daily",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal, ApprovalMode: ApprovalModeCaller},
+		Params: p2,
+	})
+	if err == nil || AsError(err).Reason != "external_daily_budget_exceeded" {
+		t.Fatalf("expected external_daily_budget_exceeded, got %v", err)
+	}
+
+	// 4. Orphan reservation reconciliation recovers already-admitted task by deterministic clientOperationId!
+	mandate, err := CreateProductionMandateInTx(db, "u1", CreateProductionMandateInput{
+		CanvasID: "c-mp", SessionID: "sess-orphan", MaxAmountCNY: 10, ApprovedBy: "ui",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphanCallID := "op-crash-before-bind"
+	orphanRes, _, err := ReserveMandateInTx(db, "u1", mandate.ID, MandateReserveItem{
+		CallID: orphanCallID, Kind: model.MandateKindMediaUpscale, AmountCNY: 1.5,
+	}, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	clientOpKey := mediaProcessTaskKey("canvas.media.upscale", orphanCallID)
+	if err := db.Create(&model.Task{
+		ID:                "task-orphan-succeeded",
+		UserID:            "u1",
+		ProjectID:         "c-mp",
+		Type:              "canvas_video",
+		Operation:         "media.upscale.topaz",
+		Status:            model.TaskStatusSucceeded,
+		ClientOperationID: &clientOpKey,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := ReconcileOrphanedMandateReservations(db); err != nil {
+		t.Fatal(err)
+	}
+	var reconciled model.AssistantMandateReservation
+	if err := db.First(&reconciled, "id = ?", orphanRes.ID).Error; err != nil {
+		t.Fatal(err)
+	}
+	if reconciled.TaskID != "task-orphan-succeeded" || reconciled.Status != model.MandateReservationStatusSpent {
+		t.Fatalf("expected orphan reservation bound & settled to existing task, got %#v", reconciled)
+	}
+}
+
+func TestCanvasUIControlValidationAndLiveBridge(t *testing.T) {
+	reg, _, _, bridge, _ := setupMediaProcessTestEnv(t)
+
+	// 1. No active frontend subscriber -> published: false.
+	res, err := reg.Execute(Request{
+		Op:     "canvas.ui.control",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}},
+		Params: json.RawMessage(`{"canvasId":"c-mp","action":"fit_view","scope":"all"}`),
+	})
+	if err != nil {
+		t.Fatalf("fit_view failed: %v", err)
+	}
+	resMap := res.Result.(map[string]any)
+	if resMap["published"] != false || resMap["activeClients"] != float64(0) {
+		t.Fatalf("expected published=false when no subscriber: %#v", resMap)
+	}
+
+	// 2. Active subscriber receives command; other user does not.
+	ch, cancel := bridge.Subscribe("u1", "c-mp")
+	defer cancel()
+	otherCh, cancelOther := bridge.Subscribe("u2", "c-mp")
+	defer cancelOther()
+
+	res, err = reg.Execute(Request{
+		Op:     "canvas.ui.control",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}},
+		Params: json.RawMessage(`{"canvasId":"c-mp","action":"seek_timeline","timeMs":7200,"play":true}`),
+	})
+	if err != nil {
+		t.Fatalf("seek_timeline failed: %v", err)
+	}
+	resMap = res.Result.(map[string]any)
+	if resMap["published"] != true || resMap["activeClients"] != float64(1) {
+		t.Fatalf("expected published=true activeClients=1: %#v", resMap)
+	}
+	select {
+	case cmd := <-ch:
+		if cmd.Action != "seek_timeline" || cmd.TimeMs == nil || *cmd.TimeMs != 7200 || cmd.Play == nil || !*cmd.Play {
+			t.Fatalf("unexpected UI command payload: %#v", cmd)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for UI command")
+	}
+	select {
+	case leaked := <-otherCh:
+		t.Fatalf("cross-user command leak: %#v", leaked)
+	default:
+	}
+
+	// 3. Rejects missing node, invalid zoom, open_panel("all"), and video-only panels on image nodes.
+	_, err = reg.Execute(Request{
+		Op:     "canvas.ui.control",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal},
+		Params: json.RawMessage(`{"canvasId":"c-mp","action":"open_panel","panel":"all"}`),
+	})
+	if err == nil || AsError(err).Reason != "invalid_params" {
+		t.Fatalf("expected invalid_params for open_panel(all), got %v", err)
+	}
+	_, err = reg.Execute(Request{
+		Op:     "canvas.ui.control",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal},
+		Params: json.RawMessage(`{"canvasId":"c-mp","action":"open_panel","panel":"subtitle_erase","nodeId":"img-1"}`),
+	})
+	if err == nil || AsError(err).Reason != "invalid_node_type" {
+		t.Fatalf("expected invalid_node_type for subtitle_erase on image node, got %v", err)
+	}
+	_, err = reg.Execute(Request{
+		Op:     "canvas.ui.control",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal},
+		Params: json.RawMessage(`{"canvasId":"c-mp","action":"set_zoom","scale":9.5}`),
+	})
+	if err == nil || AsError(err).Reason != "invalid_params" {
+		t.Fatalf("expected invalid_params for out-of-range zoom, got %v", err)
+	}
+}

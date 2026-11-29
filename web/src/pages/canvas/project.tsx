@@ -51,6 +51,7 @@ import { useCanvasProjectMediaAndSelection } from "./use-canvas-project-media-an
 import { useCanvasProjectMenu } from "./use-canvas-project-menu";
 import { useCanvasSelectionContext } from "./use-canvas-selection-context";
 import { useCanvasUpload } from "./use-canvas-upload";
+import { useCanvasUiCommandBridge } from "./use-canvas-ui-command-bridge";
 import { useCanvasViewportController } from "./use-canvas-viewport-controller";
 import { useCanvasDockedViewport, useCanvasViewportState } from "./use-canvas-viewport-state";
 import { useCanvasWorkflowInstances } from "./use-canvas-workflow-instances";
@@ -539,6 +540,7 @@ function InfiniteCanvasPage() {
     const { deleteNodes, setPrimaryVersion } = nodeOperations;
     const { nodeById, toolbarNode } = renderModel;
     const { activateShortDramaStep, shortDramaGuide, skipShortDramaGuide, clearCanvas, locateAssistantNodes, locateProjectStyleNode, styles, director, addDirectorReferenceToCanvas } = actions;
+    const { timelineSeekRequest, consumeTimelineSeekRequest } = useCanvasUiCommandBridge(projectId, { readOnly, nodesRef, selectedNodeIdsRef, pageUi, viewportController, dialogs, mediaTools, openAssistant, closeAssistant: () => assistant.setOpen(false), workflowsRef });
 
     if (!projectLoaded && loadError)
         return (
@@ -738,6 +740,8 @@ function InfiniteCanvasPage() {
                                     addMediaToTimelineRef: timelineAssetInsert.timelineMediaAddRef,
                                     onCreateAssembledNode: uploads.createVideoNodeFromBlob,
                                     onCreateAssembledNodeFromResource: uploads.createVideoNodeFromResource,
+                                    externalSeekRequest: timelineSeekRequest,
+                                    onConsumeExternalSeek: consumeTimelineSeekRequest,
                                 }}
                                 directorOnboardingScope={directorOnboardingScope}
                                 onDeleteNodes={deleteNodes}

@@ -27,6 +27,8 @@ const REBASABLE_WRITES = new Set([
   'canvas.node.move',
   'canvas.video.extract_frames',
   'canvas.video.separate_audio',
+  'canvas.media.upscale',
+  'canvas.video.smart_erase',
   'canvas.script.rows.append',
   'canvas.script.row.update',
   'canvas.script.row.remove',
@@ -150,11 +152,13 @@ export function createOperationBridge({
       ? SKILL_SCRIPT_REQUEST_TIMEOUT_MS
       : apiPath === '/ops/media.transcribe'
         ? 600000
-        : apiPath.startsWith('/ops/canvas.video.')
+        : apiPath.startsWith('/ops/canvas.video.') || apiPath.startsWith('/ops/canvas.media.')
           ? 185000
           : apiPath.startsWith('/ops/media.')
             ? 95000
-            : 30000;
+            : apiPath === '/assistant/runtime/tool-precheck'
+              ? 45000
+              : 30000;
     const combinedSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
     const headers = {
       'Content-Type': 'application/json',
@@ -211,7 +215,13 @@ export function createOperationBridge({
 
   function buildTools(canvasId, log, generation, turn, identityPrefix) {
     const mode = generation.permissionMode || 'canvas';
-    const PARKABLE_TASK_OPS = new Set(['canvas.generation.submit', 'canvas.generation.regenerate', 'canvas.timeline.render']);
+    const PARKABLE_TASK_OPS = new Set([
+      'canvas.generation.submit',
+      'canvas.generation.regenerate',
+      'canvas.timeline.render',
+      'canvas.media.upscale',
+      'canvas.video.smart_erase',
+    ]);
     const tools = [...descriptors.entries()].filter(([,d]) =>
       d.id !== 'skill.get' &&
       d.id !== 'task.wait' &&

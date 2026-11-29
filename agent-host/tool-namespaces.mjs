@@ -7,9 +7,9 @@ import { defineExtension } from '@earendil-works/pi-durable';
 export const DEFAULT_BEEFTV_NAMESPACES = [
   {
     name: 'canvas',
-    aliases: ['画布', '节点', '连线'],
-    description: '画布摘要、节点连线、定位与素材绑定',
-    instructions: '先依据现场摘要或按需读指定节点（canvas_nodes_get / canvas_digest），仅在需要长正文或完整结构时读 canvas_get。',
+    aliases: ['画布', '节点', '连线', '视图', '聚焦'],
+    description: '画布摘要、节点连线与界面控制',
+    instructions: '按需读节点（canvas_nodes_get / canvas_digest），需长正文再读 canvas_get；界面定位用 canvas_ui_control。',
   },
   {
     name: 'storyboard',
@@ -25,9 +25,9 @@ export const DEFAULT_BEEFTV_NAMESPACES = [
   },
   {
     name: 'media',
-    aliases: ['媒体', '审片', '抽帧', '音画分离', '超分', '去字幕'],
-    description: '抽首尾帧建图节点、音画分离与媒体审片检测',
-    instructions: '高潮镜双向接镜用 canvas_video_extract_frames(preset="first_last") 一步出首尾帧图片节点；审片先 media_overview 取 version，再按需用 media_inspect / media_check / media_review。',
+    aliases: ['媒体', '审片', '抽帧', '音画分离', '超分', '擦除'],
+    description: '抽帧、音画分离、AI 超分、智能擦除与审片',
+    instructions: '抽帧用 canvas_video_extract_frames；提清用 canvas_media_upscale；去字幕/水印用 canvas_video_smart_erase；审片先 media_overview。',
   },
   {
     name: 'timeline',
@@ -53,6 +53,7 @@ export const DEFAULT_BEEFTV_NAMESPACES = [
 export const DEFERRED_HOST_TOOL_LABELS = new Set([
   // canvas 低频操作（canvas.node.move 保持直露以兼容既有跨画布移动回归）
   'canvas.digest',
+  'canvas.ui.control',
   'canvas.create',
   'canvas.node.delete',
   'canvas.edge.delete',
@@ -66,6 +67,8 @@ export const DEFERRED_HOST_TOOL_LABELS = new Set([
   // media 加工与专项检测
   'canvas.video.extract_frames',
   'canvas.video.separate_audio',
+  'canvas.media.upscale',
+  'canvas.video.smart_erase',
   'media.check',
   'media.review',
   'media.transcribe',
@@ -112,6 +115,9 @@ export function resolveHostToolCategory(tool) {
     id === 'canvas.video.extract_frames' ||
     id === 'canvas.video.separate.audio' ||
     id === 'canvas.video.separate_audio' ||
+    id === 'canvas.media.upscale' ||
+    id === 'canvas.video.smart.erase' ||
+    id === 'canvas.video.smart_erase' ||
     id.startsWith('media.')
   ) {
     return 'media';

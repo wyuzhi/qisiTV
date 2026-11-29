@@ -46,6 +46,72 @@ export type ExternalCanvasWriteUndoResult = {
 
 const externalCanvasEventListeners = new Set<(canvasId: string) => void>();
 
+export type CanvasUiCommandAction =
+    | "focus_node"
+    | "fit_view"
+    | "select_nodes"
+    | "set_zoom"
+    | "open_timeline"
+    | "seek_timeline"
+    | "close_timeline"
+    | "open_panel"
+    | "close_panel";
+
+export type CanvasUiCommand = {
+    id: string;
+    canvasId: string;
+    action: CanvasUiCommandAction;
+    nodeId?: string;
+    nodeIds?: string[];
+    scope?: "all" | "selection";
+    scale?: number;
+    timeMs?: number;
+    play?: boolean;
+    panel?: string;
+    openPromptPanel?: boolean;
+    openToolbar?: boolean;
+    issuedAt?: string;
+};
+
+const canvasUiCommandListeners = new Map<string, Set<(command: CanvasUiCommand) => void>>();
+
+export function notifyCanvasUiCommand(canvasId: string, command: CanvasUiCommand) {
+    if (!canvasId || !command?.action) return;
+    const listeners = canvasUiCommandListeners.get(canvasId);
+    if (!listeners || listeners.size === 0) return;
+    for (const listener of listeners) {
+        listener(command);
+    }
+}
+
+export function subscribeCanvasUiCommand(canvasId: string, listener: (command: CanvasUiCommand) => void) {
+    if (!canvasId) return () => {};
+    let listeners = canvasUiCommandListeners.get(canvasId);
+    if (!listeners) {
+        listeners = new Set();
+        canvasUiCommandListeners.set(canvasId, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+        const current = canvasUiCommandListeners.get(canvasId);
+        if (!current) return;
+        current.delete(listener);
+        if (current.size === 0) canvasUiCommandListeners.delete(canvasId);
+    };
+}
+
+function parseUiCommandFromEventData(raw: string): CanvasUiCommand | null {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+        const parsed = JSON.parse(trimmed) as Partial<CanvasUiCommand>;
+        if (!parsed || typeof parsed.action !== "string" || typeof parsed.canvasId !== "string") return null;
+        return parsed as CanvasUiCommand;
+    } catch {
+        return null;
+    }
+}
+
 export function notifyExternalCanvasEvent(canvasId: string) {
     if (!canvasId) return;
     for (const listener of externalCanvasEventListeners) {
@@ -145,13 +211,20 @@ function openCanvasEventsStream(
             options?.onConnectionChange?.(true);
             onUpdate(parseRevisionFromEventData(typeof event.data === "string" ? event.data : ""));
         };
+        const handleUiCommand = (event: MessageEvent<string>) => {
+            options?.onConnectionChange?.(true);
+            const cmd = parseUiCommandFromEventData(typeof event.data === "string" ? event.data : "");
+            if (cmd && cmd.canvasId === projectId) notifyCanvasUiCommand(projectId, cmd);
+        };
         source.addEventListener("open", handleOpen);
         source.addEventListener("error", handleError);
         source.addEventListener("canvas.updated", handleUpdate as EventListener);
+        source.addEventListener("canvas.ui_command", handleUiCommand as EventListener);
         return () => {
             source.removeEventListener("open", handleOpen);
             source.removeEventListener("error", handleError);
             source.removeEventListener("canvas.updated", handleUpdate as EventListener);
+            source.removeEventListener("canvas.ui_command", handleUiCommand as EventListener);
             source.close();
         };
     }
@@ -200,12 +273,15 @@ function openCanvasEventsStream(
                     const frame = buffer.slice(0, boundary);
                     buffer = buffer.slice(boundary + 2);
                     const lines = frame.split("\n");
+                    const dataPayload = lines
+                        .filter((line) => line.startsWith("data:"))
+                        .map((line) => line.slice(5).trim())
+                        .join("\n");
                     if (lines.some((line) => line.trim() === "event: canvas.updated")) {
-                        const dataPayload = lines
-                            .filter((line) => line.startsWith("data:"))
-                            .map((line) => line.slice(5).trim())
-                            .join("\n");
                         onUpdate(parseRevisionFromEventData(dataPayload));
+                    } else if (lines.some((line) => line.trim() === "event: canvas.ui_command")) {
+                        const cmd = parseUiCommandFromEventData(dataPayload);
+                        if (cmd && cmd.canvasId === projectId) notifyCanvasUiCommand(projectId, cmd);
                     }
                     boundary = buffer.indexOf("\n\n");
                 }

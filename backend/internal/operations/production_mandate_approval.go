@@ -58,17 +58,32 @@ type ToolApprovalRecord struct {
 	UpdatedAt       string         `json:"updatedAt"`
 }
 
+// ToolPrecheckQuote carries out-of-transaction pricing/validation results computed
+// before opening the SQLite precheck transaction.
+type ToolPrecheckQuote struct {
+	CanvasID         string
+	NodeIDs          []string
+	TargetDigest     string
+	Summary          string
+	QuotedCNY        float64
+	UnquotedCount    int
+	FreeEstimateOnly bool
+	DenyReason       string
+	DenyMessage      string
+}
+
 // ToolPrecheckRequest is sent by agent-host's central ToolHooks.beforeTool gate
 // to Go before executing a paid operation.
 type ToolPrecheckRequest struct {
-	CanvasID      string          `json:"canvasId"`
-	SessionID     string          `json:"sessionId"`
-	TurnID        string          `json:"turnId"`
-	DurableTaskID int64           `json:"durableTaskId"`
-	ToolName      string          `json:"toolName"`
-	OpName        string          `json:"opName"`
-	CallID        string          `json:"callId"`
-	Params        json.RawMessage `json:"params"`
+	CanvasID        string             `json:"canvasId"`
+	SessionID       string             `json:"sessionId"`
+	TurnID          string             `json:"turnId"`
+	DurableTaskID   int64              `json:"durableTaskId"`
+	ToolName        string             `json:"toolName"`
+	OpName          string             `json:"opName"`
+	CallID          string             `json:"callId"`
+	Params          json.RawMessage    `json:"params"`
+	PrefetchedQuote *ToolPrecheckQuote `json:"-"`
 }
 
 // ToolPrecheckResult tells beforeTool whether to proceed, sleep for owner

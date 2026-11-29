@@ -340,6 +340,11 @@ export function collectTurnEffects(turn, opID, result, operationId, { noTurnCanv
       if (result.audioNodeId) turn.createdNodeIds.push(String(result.audioNodeId));
       if (result.mutedVideoNodeId) turn.createdNodeIds.push(String(result.mutedVideoNodeId));
       break;
+    case 'canvas.media.upscale':
+    case 'canvas.video.smart_erase':
+      if (result.nodeId) turn.createdNodeIds.push(String(result.nodeId));
+      if (result.edgeId) turn.createdEdgeIds.push(String(result.edgeId));
+      break;
     case 'canvas.nodes.configure':
       for (const item of Array.isArray(result.nodes) ? result.nodes : []) {
         if (item && item.nodeId) turn.updatedNodeIds.push(String(item.nodeId));

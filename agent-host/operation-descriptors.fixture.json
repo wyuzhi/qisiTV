@@ -731,6 +731,86 @@
     "replay": "safe"
   },
   {
+    "id": "canvas.media.upscale",
+    "category": "media",
+    "summary": "对画布上的图片或视频节点执行官方 AI 画质超分（支持 estimateOnly: true 免费询价预览；正式提交走统一花费确认与预算包，创建并绑定新结果节点）",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "enhancementStrength": {
+          "description": "增强强度（可选，按所选模型支持项填写）",
+          "type": "string"
+        },
+        "estimateOnly": {
+          "description": "为 true 时仅免费询价与预览输出分辨率，不修改画布、不扣费",
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "description": "提交创建超分结果节点时必填的当前画布 revision（estimateOnly:true 时可省略）",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mode": {
+          "description": "超分模式：图片与视频均默认 precision（精准保真），可选 generative（生成增强）",
+          "enum": [
+            "precision",
+            "generative"
+          ],
+          "type": "string"
+        },
+        "model": {
+          "description": "可选模型 ID（省略时自动从当前可用能力目录选择默认模型）",
+          "type": "string"
+        },
+        "nodeId": {
+          "description": "源图片或视频节点 ID",
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "outputFormat": {
+          "description": "可选输出格式（图片 png/jpeg，视频 mp4）",
+          "type": "string"
+        },
+        "scale": {
+          "description": "放大倍率（1–4 整数倍率，默认 2）",
+          "maximum": 4,
+          "minimum": 1,
+          "type": "number"
+        },
+        "targetShortEdge": {
+          "description": "可选目标短边像素（仅支持按清晰度档位计费的视频超分模型）",
+          "maximum": 4320,
+          "minimum": 480,
+          "type": "integer"
+        },
+        "title": {
+          "description": "可选新结果节点标题",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canvasId",
+        "nodeId",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "submitsGeneration": true
+  },
+  {
     "id": "canvas.node.bind_asset",
     "category": "canvas",
     "summary": "把素材库素材绑定到同类型节点",
@@ -2138,6 +2218,110 @@
     "replay": "safe"
   },
   {
+    "id": "canvas.ui.control",
+    "category": "canvas",
+    "summary": "控制当前打开的画布界面视图：聚焦/选中节点、缩放适配画布、打开或跳转时间线播放头、打开节点预览与编辑面板（仅操控界面视角，不修改画布数据）",
+    "readOnly": true,
+    "scope": "canvas",
+    "params": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "focus_node",
+            "fit_view",
+            "select_nodes",
+            "set_zoom",
+            "open_timeline",
+            "seek_timeline",
+            "close_timeline",
+            "open_panel",
+            "close_panel"
+          ],
+          "description": "界面控制动作"
+        },
+        "nodeId": {
+          "type": "string",
+          "description": "目标节点 ID（focus_node / open_timeline / 节点面板可用）"
+        },
+        "nodeIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "多节点 ID 列表（focus_node 聚焦多节点或 select_nodes 选中节点，空数组清空选中）"
+        },
+        "scope": {
+          "type": "string",
+          "enum": [
+            "all",
+            "selection"
+          ],
+          "description": "fit_view 适配范围：all 全画布（默认）或 selection 仅选中节点"
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0.15,
+          "maximum": 3,
+          "description": "set_zoom 目标缩放比例（0.15–3.0）"
+        },
+        "timeMs": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "open_timeline / seek_timeline 目标时间点（毫秒）"
+        },
+        "play": {
+          "type": "boolean",
+          "description": "open_timeline / seek_timeline 跳转后是否开始（true）或暂停（false）预览播放"
+        },
+        "panel": {
+          "type": "string",
+          "enum": [
+            "preview",
+            "info",
+            "subtitle",
+            "subtitle_erase",
+            "frames",
+            "text_editor",
+            "script_editor",
+            "director",
+            "drawing",
+            "history",
+            "style_picker",
+            "node_search",
+            "assistant",
+            "workflows",
+            "all"
+          ],
+          "description": "open_panel / close_panel 目标面板（all 仅用于 close_panel）"
+        },
+        "openPromptPanel": {
+          "type": "boolean",
+          "description": "focus_node 时是否打开节点提示词面板（默认按前端默认行为）"
+        },
+        "openToolbar": {
+          "type": "boolean",
+          "description": "focus_node 时是否显示节点悬浮工具条"
+        }
+      },
+      "required": [
+        "canvasId",
+        "action"
+      ]
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
     "id": "canvas.video.extract_frames",
     "category": "media",
     "summary": "从画布视频节点免费抽帧（首帧、尾帧或指定时间点画面），并自动在画布上创建就绪图片节点（供首尾帧或反向接镜使用）",
@@ -2248,6 +2432,143 @@
       "canvas"
     ],
     "replay": "safe"
+  },
+  {
+    "id": "canvas.video.smart_erase",
+    "category": "media",
+    "summary": "对画布上的视频节点执行云端智能擦除：去字幕（subtitle）、去水印（watermark）或隐私打码（privacy），支持 estimateOnly: true 免费询价；正式提交走统一花费确认与预算包",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "eraseMethod": {
+          "description": "区域模式：auto 自动识别或 custom 自定义归一化矩形区域（省略时按服务端能力默认选择）",
+          "enum": [
+            "auto",
+            "custom"
+          ],
+          "type": "string"
+        },
+        "eraseType": {
+          "description": "擦除模式：subtitle 去字幕（默认）、watermark 去水印、privacy 隐私打码",
+          "enum": [
+            "subtitle",
+            "watermark",
+            "privacy"
+          ],
+          "type": "string"
+        },
+        "estimateOnly": {
+          "description": "为 true 时仅免费询价，不修改画布、不扣费",
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "description": "提交创建擦除结果节点时必填的当前画布 revision（estimateOnly:true 时可省略）",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nodeId": {
+          "description": "源视频节点 ID",
+          "type": "string"
+        },
+        "ocrExtract": {
+          "description": "去字幕时是否同步 OCR 提取字幕文件",
+          "type": "boolean"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "privacyModel": {
+          "description": "可选隐私保护模型",
+          "type": "string"
+        },
+        "privacyTargets": {
+          "description": "隐私打码目标列表（如 face、plate）",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "region": {
+          "additionalProperties": false,
+          "description": "eraseMethod 为 custom 时的归一化擦除框（0–1，含 x/y/width/height）",
+          "properties": {
+            "height": {
+              "maximum": 1,
+              "minimum": 0.01,
+              "type": "number"
+            },
+            "width": {
+              "maximum": 1,
+              "minimum": 0.01,
+              "type": "number"
+            },
+            "x": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            "y": {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            }
+          },
+          "required": [
+            "x",
+            "y",
+            "width",
+            "height"
+          ],
+          "type": "object"
+        },
+        "subtitleFormat": {
+          "description": "可选字幕导出格式（如 srt）",
+          "type": "string"
+        },
+        "subtitleLang": {
+          "description": "可选字幕源语言",
+          "type": "string"
+        },
+        "subtitleModel": {
+          "description": "可选去字幕模型",
+          "type": "string"
+        },
+        "title": {
+          "description": "可选新结果节点标题",
+          "type": "string"
+        },
+        "translate": {
+          "description": "是否顺带翻译提取的字幕",
+          "type": "boolean"
+        },
+        "translateDstLang": {
+          "description": "翻译目标语言",
+          "type": "string"
+        },
+        "watermarkModel": {
+          "description": "可选去水印模型",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canvasId",
+        "nodeId",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "submitsGeneration": true
   },
   {
     "id": "conversation.message.attach",

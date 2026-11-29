@@ -19,6 +19,7 @@ import (
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/localapp"
 	"infinite-canvas/backend/internal/model"
+	"infinite-canvas/backend/internal/operations"
 	localplayback "infinite-canvas/backend/internal/playback"
 	"infinite-canvas/backend/internal/prompts"
 
@@ -41,11 +42,15 @@ type userDataWorkflows interface {
 
 // RegisterDesktopUserDataRoutes keeps hosted object-storage controls out of
 // the native app while retaining local resource and workspace CRUD.
-func RegisterDesktopUserDataRoutes(r *gin.RouterGroup, owners workspaceOwners, canvasData *canvas.Service, promptsDomain *prompts.Service, library *asset.Library, resources *asset.Service, playbackRuntime *localplayback.Service, usage userDataUsage, canvasWrites canvasLibraryWrites, workflows userDataWorkflows) {
-	registerUserDataRoutes(r, owners, canvasData, promptsDomain, library, resources, playbackRuntime, usage, canvasWrites, workflows)
+func RegisterDesktopUserDataRoutes(r *gin.RouterGroup, owners workspaceOwners, canvasData *canvas.Service, promptsDomain *prompts.Service, library *asset.Library, resources *asset.Service, playbackRuntime *localplayback.Service, usage userDataUsage, canvasWrites canvasLibraryWrites, workflows userDataWorkflows, uiBridges ...*operations.CanvasUIBridge) {
+	var uiBridge *operations.CanvasUIBridge
+	if len(uiBridges) > 0 {
+		uiBridge = uiBridges[0]
+	}
+	registerUserDataRoutes(r, owners, canvasData, promptsDomain, library, resources, playbackRuntime, usage, canvasWrites, workflows, uiBridge)
 }
 
-func registerUserDataRoutes(r *gin.RouterGroup, owners workspaceOwners, canvasData *canvas.Service, promptDomain *prompts.Service, library *asset.Library, resources *asset.Service, playback *localplayback.Service, usage userDataUsage, canvasWrites canvasLibraryWrites, workflows userDataWorkflows) {
+func registerUserDataRoutes(r *gin.RouterGroup, owners workspaceOwners, canvasData *canvas.Service, promptDomain *prompts.Service, library *asset.Library, resources *asset.Service, playback *localplayback.Service, usage userDataUsage, canvasWrites canvasLibraryWrites, workflows userDataWorkflows, uiBridge *operations.CanvasUIBridge) {
 	registerCanvasLibraryRoutes(r, owners, canvasData, canvasWrites)
 	registerCanvasWorkflowRoutes(r, workflows)
 	r.POST("/assets/batch", func(c *gin.Context) {
@@ -590,6 +595,12 @@ func registerUserDataRoutes(r *gin.RouterGroup, owners workspaceOwners, canvasDa
 		if !ok {
 			return
 		}
+		var uiCh <-chan operations.CanvasUICommand
+		if uiBridge != nil {
+			var cancelUI func()
+			uiCh, cancelUI = uiBridge.Subscribe(user.ID, c.Param("id"))
+			defer cancelUI()
+		}
 		_, _ = fmt.Fprintf(c.Writer, "event: ready\ndata: {\"revision\":%d}\n\n", revision)
 		flusher.Flush()
 		last := revision
@@ -601,6 +612,15 @@ func registerUserDataRoutes(r *gin.RouterGroup, owners workspaceOwners, canvasDa
 			select {
 			case <-c.Request.Context().Done():
 				return
+			case cmd, ok := <-uiCh:
+				if !ok {
+					uiCh = nil
+					continue
+				}
+				if encoded, encErr := json.Marshal(cmd); encErr == nil {
+					_, _ = fmt.Fprintf(c.Writer, "event: canvas.ui_command\ndata: %s\n\n", encoded)
+					flusher.Flush()
+				}
 			case <-heartbeat.C:
 				_, _ = fmt.Fprint(c.Writer, ": keepalive\n\n")
 				flusher.Flush()

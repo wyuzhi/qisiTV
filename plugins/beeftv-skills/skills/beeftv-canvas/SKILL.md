@@ -11,10 +11,10 @@ BeefTV 画布是一份可编辑的节点图。你通过本地工具读写用户�
 
 BeefTV 将全部能力统一归入 7 个命名空间，避免一次性把上百个底层接口塞满上下文：
 
-1. `canvas`：画布摘要（`canvas.digest`）、节点与连线读写、定位移动、素材绑定与外部改动撤销。
+1. `canvas`：画布摘要（`canvas.digest`）、节点与连线读写、定位移动、界面视图引导（`canvas.ui.control`：聚焦/选中节点、缩放适配、打开或跳转时间线播放头、打开节点预览与面板）、素材绑定与外部改动撤销。
 2. `storyboard`：分镜脚本准备（`canvas.script.prepare`）与按行增删改。
 3. `generate`：模型目录（`model.catalog`）、节点参数与首尾帧绑定配置（`canvas.node.configure` / `canvas.nodes.configure`）、生成提案/提交/原地重做与任务等待。
-4. `media`：视频抽首尾帧建画布图片节点（`canvas.video.extract_frames`）、音画分离（`canvas.video.separate_audio`）、媒体概览/抽帧看图/黑场静音检测/连续审片与转写。
+4. `media`：视频抽首尾帧建画布图片节点（`canvas.video.extract_frames`）、音画分离（`canvas.video.separate_audio`）、AI 画质超分（`canvas.media.upscale`）、视频智能擦除/去字幕/去水印/隐私打码（`canvas.video.smart_erase`）、媒体概览/抽帧看图/黑场静音检测/连续审片与转写。
 5. `timeline`：时间线编排、局部刷新重做镜头、免费本地渲染、一键成片交付（`canvas.timeline.deliver`）与可编辑工程 ZIP 导出。
 6. `library`：素材库与项目检索、创作设定集（Creative Bible）、本地文档分页读取与文件导出。
 7. `workspace`：已安装技能与市场检索、画布工作流、插件与模型渠道等底层业务接口。
@@ -50,6 +50,8 @@ BeefTV 将全部能力统一归入 7 个命名空间，避免一次性把上百�
 
 - 新短片一次调用 `canvas.script.prepare` 提交分镜与可选首帧/视频草稿模板；单镜修改用 `canvas.script.row.update` 同步未手改草稿。
 - 需要从已生成视频里取首帧/尾帧做前后接镜时，调 `canvas.video.extract_frames`（本地免费 FFmpeg，支持 `preset: "first" | "last" | "first_last"` 或 `timesMs`），会在画布上直接建好就绪图片节点；需要分离人声/伴奏或拆出静音画面时调 `canvas.video.separate_audio`。
+- 需要对成图/成片做 AI 画质超分（`canvas.media.upscale`）或视频去字幕/去水印/隐私打码（`canvas.video.smart_erase`）时，可先传 `estimateOnly: true` 免费询价，再走正式提交（内置助手自动走统一花费审批，外置 MCP 携带稳定 `operationId` 后用 `task.wait` 等待）。
+- 需要带用户直接看某个节点、定位时间线播放头到指定时间点或打开预览/编辑面板时，调 `canvas.ui.control`（只读操控当前桌面画布视图，不修改画布数据）。
 - 付费生成前先查 `model.catalog` 核对支持的比例、时长、分辨率、音频与参考图能力，再用 `canvas.generation.propose` 冻结生成单和报价；核对 `targets.parameters` 与 `estimate`，只报这里给出的报价。
 - 整片在 `productionNodeIds` 列出全部计划素材节点，`nodeIds` 只列依赖已就绪的首批；空草稿不能作下游参考。
 - 已结束且可重做的镜头，原地重做用 `canvas.generation.regenerate`（旧结果留在素材库）；任务仍在跑时用 `task.wait` 等待原任务，不因超时或断线重复提交。

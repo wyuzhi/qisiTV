@@ -186,7 +186,9 @@ func (s *Store) Run(ctx context.Context, req RunRequest, fn func(tx *gorm.DB) ([
 // 事务实现，不能套在外层写事务里，否则同一 SQLite 连接会重入加锁。
 func runsOutsideOperationTx(op string) bool {
 	switch op {
-	case "task.cancel", "canvas.external.write.undo", "business.call", "canvas.video.extract_frames", "canvas.video.separate_audio":
+	case "task.cancel", "canvas.external.write.undo", "business.call",
+		"canvas.video.extract_frames", "canvas.video.separate_audio",
+		"canvas.media.upscale", "canvas.video.smart_erase":
 		return true
 	default:
 		return false
@@ -200,7 +202,8 @@ func runningReceiptLease(op string) time.Duration {
 	switch op {
 	case "skill.script.run":
 		return 45 * time.Minute
-	case "canvas.video.extract_frames", "canvas.video.separate_audio":
+	case "canvas.video.extract_frames", "canvas.video.separate_audio",
+		"canvas.media.upscale", "canvas.video.smart_erase":
 		return 4 * time.Minute
 	default:
 		return 2 * time.Minute

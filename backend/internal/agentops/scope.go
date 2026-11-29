@@ -66,6 +66,12 @@ func (s *AssistantScope) Allows(op *operations.Op, params json.RawMessage) error
 	if op.ID == "media.transcribe" && strings.TrimSpace(args.Model) != "" && assistantturns.Mode(s.PermissionMode) == assistantturns.PermissionReadOnly {
 		return denied("本轮助手只能读取，不能调用云端付费转写")
 	}
+	if op.ID == "canvas.ui.control" {
+		if assistantturns.Mode(s.PermissionMode) == assistantturns.PermissionFullAccess || args.CanvasID == s.CanvasID {
+			return nil
+		}
+		return denied("只能控制当前画布的界面视图")
+	}
 	// Broad modes rely on each shared domain handler's current ownership check.
 	// Skills remain pinned rather than discovering filesystem instructions.
 	if assistantturns.Mode(s.PermissionMode) != assistantturns.PermissionCanvas && op.ID != "skill.get" && op.ID != "skill.file" && op.ID != "skill.catalog" && op.ID != "skill.script.run" {

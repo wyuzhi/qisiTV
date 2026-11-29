@@ -15,9 +15,9 @@ func DefaultNamespaces() []Namespace {
 	return []Namespace{
 		{
 			Name:         "canvas",
-			Aliases:      []string{"画布", "节点", "连线"},
-			Description:  "画布摘要、节点连线、定位与素材绑定",
-			Instructions: "先读 canvas.digest 或已知节点 canvas.nodes.get，仅在需要长正文/完整结构时读 canvas.get；每次写操作携带预期 revision，外部客户端必须提供稳定 operationId。",
+			Aliases:      []string{"画布", "节点", "连线", "视图", "聚焦"},
+			Description:  "画布摘要、节点连线、界面视图控制与素材绑定",
+			Instructions: "先读 canvas.digest 或已知节点 canvas.nodes.get，仅在需要长正文/完整结构时读 canvas.get；需引导用户看特定节点、跳转时间线播放头或打开面板时用 canvas.ui.control；每次写操作携带预期 revision，外部客户端必须提供稳定 operationId。",
 		},
 		{
 			Name:         "storyboard",
@@ -33,9 +33,9 @@ func DefaultNamespaces() []Namespace {
 		},
 		{
 			Name:         "media",
-			Aliases:      []string{"媒体", "审片", "抽帧", "音画分离", "超分", "去字幕"},
-			Description:  "抽首尾帧建图节点、音画分离与媒体审片检测",
-			Instructions: "做高潮镜双向接镜时用 canvas.video.extract_frames(preset=\"first_last\") 一步提取首尾帧图片节点；审片先查 media.overview 取 version，再按需选 frames/audio/video 或 media.review。",
+			Aliases:      []string{"媒体", "审片", "抽帧", "音画分离", "超分", "去字幕", "去水印", "擦除"},
+			Description:  "抽首尾帧建图节点、音画分离、超分/智能擦除与媒体审片检测",
+			Instructions: "做高潮镜双向接镜时用 canvas.video.extract_frames(preset=\"first_last\") 一步提取首尾帧图片节点；审片先查 media.overview 取 version，再按需选 frames/audio/video 或 media.review；画质超分用 canvas.media.upscale，去字幕/去水印/隐私打码用 canvas.video.smart_erase（可先传 estimateOnly:true 免费估价）。",
 		},
 		{
 			Name:         "timeline",
@@ -68,6 +68,7 @@ func CategoryForOp(id string) string {
 		strings.HasPrefix(id, "canvas.generation.") || strings.HasPrefix(id, "task."):
 		return "generate"
 	case id == "canvas.video.extract_frames" || id == "canvas.video.separate_audio" ||
+		id == "canvas.media.upscale" || id == "canvas.video.smart_erase" ||
 		strings.HasPrefix(id, "media."):
 		return "media"
 	case strings.HasPrefix(id, "canvas.timeline.") || id == "canvas.project.export":

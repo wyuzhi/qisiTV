@@ -10,6 +10,7 @@ import (
 	"infinite-canvas/backend/internal/asset"
 	"infinite-canvas/backend/internal/canvas"
 	"infinite-canvas/backend/internal/diagnostics"
+	"infinite-canvas/backend/internal/operations"
 	localplayback "infinite-canvas/backend/internal/playback"
 	localproject "infinite-canvas/backend/internal/project"
 	"infinite-canvas/backend/internal/prompts"
@@ -104,8 +105,9 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 		playbackDomain = svc.PlaybackService()
 		dataDir = svc.DataDir()
 	}
+	uiBridge := operations.NewCanvasUIBridge()
 	RegisterDesktopSkillRoutes(api, svc, skillsDomain)
-	RegisterDesktopUserDataRoutes(api, svc, canvasDomain, promptDomain, assetLibrary, resourceDomain, playbackDomain, svc, svc, svc)
+	RegisterDesktopUserDataRoutes(api, svc, canvasDomain, promptDomain, assetLibrary, resourceDomain, playbackDomain, svc, svc, svc, uiBridge)
 	RegisterCreativeBibleRoutes(api, svc)
 	// 登记表在进程内单实例（避免每请求新建导致并发丢记录）。
 	// 凭据管理属于组合根职责：路由注册不产生文件副作用。
@@ -117,6 +119,10 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 			if resourceDomain != nil {
 				opsRegistry.SetMediaDeriver(resourceDomain)
 			}
+			if processor, ok := any(svc).(operations.MediaProcessor); ok {
+				opsRegistry.SetMediaProcessor(processor)
+			}
+			opsRegistry.SetCanvasUIBridge(uiBridge)
 			if dependencies.OnAgentOpsRegistry != nil {
 				dependencies.OnAgentOpsRegistry(opsRegistry)
 			}

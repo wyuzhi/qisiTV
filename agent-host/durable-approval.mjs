@@ -178,6 +178,12 @@ export function resolvePaidOpForTool(call) {
   if (name === 'canvas_generation_submit') return 'canvas.generation.submit';
   if (name === 'canvas_generation_regenerate') return 'canvas.generation.regenerate';
   if (name === 'media_review') return 'media.review';
+  if (name === 'canvas_media_upscale') {
+    return call?.arguments?.estimateOnly === true ? '' : 'canvas.media.upscale';
+  }
+  if (name === 'canvas_video_smart_erase') {
+    return call?.arguments?.estimateOnly === true ? '' : 'canvas.video.smart_erase';
+  }
   if (name === 'media_transcribe') {
     return readCaseInsensitiveString(call?.arguments, 'model') !== '' ? 'media.transcribe' : '';
   }

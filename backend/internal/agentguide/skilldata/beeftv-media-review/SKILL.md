@@ -35,4 +35,8 @@ description: 当需要验收 BeefTV 画布上生成的图片、视频、音频�
    - 提示词或帧角色绑定写错 → 先用 `canvas.node.configure` 修正 `prompt`、`size`、`videoStartFrameNodeId` / `videoEndFrameNodeId` 等根因字段。
 2. **原地重做单镜**：先核对费用提案（`canvas.generation.propose`），再调用 `canvas.generation.regenerate` 原地替换该节点的新版本（旧结果自动留在素材库可找回）。任务仍在跑时先等原任务，不重复提交。
 3. **局部刷新成片**：若时间线剪辑结构不变、仅替换了个别镜头，直接调用 `canvas.timeline.deliver` 传 `refreshNodeIds: [<重做节点ID>]`，保留原有字幕、音轨与转场设置并重新免费本地渲染。
-4. **复验交付**：重新渲染后对**新生成的成片节点**再做一次针对性复查，确认旧问题已消失且未引入新问题；未检查的维度如实告知用户。
+4. **超分提清与智能擦除（无需重生成原镜）**：
+   - 画面动作与构图已满意但清晰度不够时，调用 `canvas.media.upscale`（可先传 `estimateOnly: true` 免费估价，提交后自动建结果节点并进入统一花费审批）。
+   - 视频带残留硬字幕、水印或需要人脸/车牌隐私打码时，调用 `canvas.video.smart_erase`（`eraseType: "subtitle" | "watermark" | "privacy"`，支持 `estimateOnly: true` 免费估价）。
+5. **引导用户核看问题点**：需要让用户直接在画布界面确认某个缺陷或切点时，可调用 `canvas.ui.control`（如 `focus_node` 聚焦该镜头、`open_panel(panel="preview")` 打开大图预览，或 `seek_timeline(timeMs=...)` 把时间线播放头跳到对应毫秒位置）。
+6. **复验交付**：重新渲染后对**新生成的成片节点**再做一次针对性复查，确认旧问题已消失且未引入新问题；未检查的维度如实告知用户。

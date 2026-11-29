@@ -28,6 +28,8 @@ var validMandateKinds = map[string]bool{
 	model.MandateKindAudio:           true,
 	model.MandateKindMediaReview:     true,
 	model.MandateKindMediaTranscribe: true,
+	model.MandateKindMediaUpscale:    true,
+	model.MandateKindMediaErase:      true,
 }
 
 func defaultMandateKinds() []string {
@@ -37,6 +39,8 @@ func defaultMandateKinds() []string {
 		model.MandateKindAudio,
 		model.MandateKindMediaReview,
 		model.MandateKindMediaTranscribe,
+		model.MandateKindMediaUpscale,
+		model.MandateKindMediaErase,
 	}
 }
 

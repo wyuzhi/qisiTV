@@ -33,6 +33,8 @@ type Context struct {
 	TaskControl     TaskController
 	BusinessGateway BusinessGateway
 	MediaDeriver    MediaDeriver
+	MediaProcessor  MediaProcessor
+	CanvasUIBridge  *CanvasUIBridge
 }
 
 // DB returns the active transaction DB when executing inside a write operation,
@@ -98,6 +100,8 @@ type Registry struct {
 	ops             map[string]*Op
 	businessGateway BusinessGateway
 	mediaDeriver    MediaDeriver
+	mediaProcessor  MediaProcessor
+	canvasUIBridge  *CanvasUIBridge
 }
 
 func NewRegistry(binder DomainBinder, store *Store) *Registry {
@@ -113,6 +117,18 @@ func (r *Registry) SetBusinessGateway(gateway BusinessGateway) {
 func (r *Registry) SetMediaDeriver(deriver MediaDeriver) {
 	if r != nil {
 		r.mediaDeriver = deriver
+	}
+}
+
+func (r *Registry) SetMediaProcessor(processor MediaProcessor) {
+	if r != nil {
+		r.mediaProcessor = processor
+	}
+}
+
+func (r *Registry) SetCanvasUIBridge(bridge *CanvasUIBridge) {
+	if r != nil {
+		r.canvasUIBridge = bridge
 	}
 }
 
@@ -387,7 +403,7 @@ func (r *Registry) Execute(req Request) (Result, error) {
 		if trackCanvasWrite {
 			beforeCanvasRaw, _ = domain.UserCanvasProject(req.UserID, target.CanvasID)
 		}
-		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway, MediaDeriver: r.mediaDeriver}
+		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway, MediaDeriver: r.mediaDeriver, MediaProcessor: r.mediaProcessor, CanvasUIBridge: r.canvasUIBridge}
 		if controller, ok := r.binder.(TaskController); ok {
 			execCtx.TaskControl = controller
 		}

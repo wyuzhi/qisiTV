@@ -36,12 +36,20 @@ export type AssembledResourceNodeInput = {
     mimeType?: string;
 };
 
+export type ExternalTimelineSeekRequest = {
+    seq: number;
+    timeMs: number;
+    play?: boolean;
+};
+
 type CanvasTimelineDialogProps = {
     projectId?: string;
     node?: CanvasNodeData | null;
     open: boolean;
     nodes: CanvasNodeData[];
     timeline: TimelineProject | null;
+    externalSeekRequest?: ExternalTimelineSeekRequest | null;
+    onConsumeExternalSeek?: (seq: number) => void;
     onClose: () => void;
     onOpenSubtitleDialog?: (nodeId: string) => void;
     onSave: (timeline: TimelineProject) => void | Promise<void>;
@@ -71,6 +79,8 @@ export function CanvasTimelineDialog({
     open,
     nodes,
     timeline,
+    externalSeekRequest = null,
+    onConsumeExternalSeek,
     onClose,
     onOpenSubtitleDialog,
     onSave,
@@ -122,10 +132,12 @@ export function CanvasTimelineDialog({
     const addGroupProbeRef = useRef<HTMLDivElement>(null);
     const moreBtnRef = useRef<HTMLSpanElement>(null);
     const initializedRef = useRef(false);
+    const [draftHydrated, setDraftHydrated] = useState(false);
 
     useEffect(() => {
         if (!open) {
             initializedRef.current = false;
+            setDraftHydrated(false);
             return;
         }
         if (initializedRef.current) return;
@@ -139,6 +151,7 @@ export function CanvasTimelineDialog({
         setPreviewPlaying(false);
         const triggerClip = node?.id ? next.clips.find((clip) => clip.nodeId === node.id) : null;
         if (triggerClip) setPlayheadMs(triggerClip.startMs);
+        setDraftHydrated(true);
     }, [open, node?.id, nodes, timeline, resetDraft]);
 
     const pxPerMs = (BASE_PX_PER_SECOND / 1_000) * zoomLevel;
@@ -148,9 +161,21 @@ export function CanvasTimelineDialog({
     const clampPlayheadMs = useCallback((ms: number) => Math.min(durationMs, Math.max(0, Math.round(ms))), [durationMs]);
 
     useEffect(() => {
+        if (!draftHydrated) return;
         if (playheadMs > durationMs) setPlayheadMs(durationMs);
         else if (playheadMs < 0) setPlayheadMs(0);
-    }, [durationMs, playheadMs]);
+    }, [draftHydrated, durationMs, playheadMs]);
+
+    const lastExternalSeekSeqRef = useRef<number>(0);
+    useEffect(() => {
+        if (!open || !draftHydrated || !externalSeekRequest || externalSeekRequest.seq === lastExternalSeekSeqRef.current) return;
+        lastExternalSeekSeqRef.current = externalSeekRequest.seq;
+        setPlayheadMs(clampPlayheadMs(externalSeekRequest.timeMs));
+        if (typeof externalSeekRequest.play === "boolean") {
+            setPreviewPlaying(externalSeekRequest.play);
+        }
+        onConsumeExternalSeek?.(externalSeekRequest.seq);
+    }, [open, draftHydrated, externalSeekRequest, clampPlayheadMs, onConsumeExternalSeek]);
 
     useEffect(() => {
         if (!open) return;

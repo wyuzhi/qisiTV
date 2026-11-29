@@ -13,6 +13,8 @@ const KIND_LABELS: Record<string, string> = {
     audio: "配音/音频",
     media_review: "媒体审片",
     media_transcribe: "云端转写",
+    media_upscale: "画质超分",
+    media_erase: "视频智能擦除",
 };
 
 export function formatMandateCny(amount: number): string {
