@@ -42,6 +42,7 @@ jobs:
       - name: Run structure and public documentation gates
         run: |
           node --test scripts/structure-budget.test.mjs
+          node --test scripts/repo-hygiene-scan.test.mjs
           node scripts/structure-budget.mjs
           sh scripts/audit-public-docs.sh
 
