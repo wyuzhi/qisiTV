@@ -101,7 +101,7 @@ jobs:
           emit web '^(web/|plugins/deepseek-harness/|plugin-packages/|scripts/(public-release-(export|audit)|audit-public-docs|verify-beeftv-local-release|build-beeftv-release)\.sh$|(backend/)?Dockerfile$|docker-compose.*\.yml$|\.github/workflows/(quality|publish-images)\.yml$)'
           emit agent_host '^(agent-host/|plugins/deepseek-harness/|backend/internal/assistant|scripts/package-agent-host|\.github/workflows/quality\.yml$)'
           emit windows_storage '^(agent-host/|plugins/deepseek-harness/|backend/cmd/(desktop|beeftv)/|backend/internal/(desktopstorage|desktopupdate|environment|database|diagnostics|localipc|webviewlock|assistantruntime|supporttrace|assistantdiagnostics)/|scripts/.*windows|scripts/installers/|\.github/workflows/quality\.yml$)'
-          emit release_scripts '^(\.github/workflows/|scripts/|licenses/|VERSION$|CHANGELOG\.md$|NOTICE$|THIRD_PARTY_NOTICES\.md$)'
+          emit release_scripts '(^(\.github/workflows/|scripts/|licenses/|web/public/canvas/models/|web/public/mediapipe/wasm/|web/public/three/basis/|VERSION$|CHANGELOG\.md$|NOTICE$|THIRD_PARTY_NOTICES\.md$|web/package\.json$|agent-host/package\.json$|backend/go\.mod$|backend/internal/skills/seed/skills\.json$|web/public/welcome/credits\.html$|web/src/lib/canvas/camera-prompt-library\.ts$|plugin-packages/[^/]+/(manifest\.json|README\.md)$)|(^|/)LICENSE(\.[^/]+)?$)'
           emit docker '^((backend/)?Dockerfile$|docker-compose.*\.yml$|\.github/workflows/publish-images\.yml$)'
 
   release-scripts:
@@ -112,8 +112,13 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
       - name: Test release scripts and notices
         run: |
+          node --test scripts/audit-third-party-notices.test.mjs
           node --test scripts/configure-ubuntu-apt.test.mjs
           node --test scripts/distribution-notices.test.mjs
           python3 -m unittest discover -s scripts -p 'test_publish_desktop_r2.py'

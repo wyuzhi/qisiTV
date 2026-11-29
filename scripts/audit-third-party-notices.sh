@@ -158,9 +158,12 @@ walkLicenses(root);
 // Audit declarative protocol packages under plugin-packages/*/manifest.json.
 const beeftvOnlyProtocols = new Set([
   "autodl-comfyui",
+  "dashscope-qwen-image-sync",
   "full-video",
   "gemini-openai-compat",
+  "openai-videos-media-json",
   "video-generations-json",
+  "vllm-omni-videos",
 ]);
 const pluginPkgsDir = path.join(root, "plugin-packages");
 if (fs.existsSync(pluginPkgsDir)) {
