@@ -17,17 +17,18 @@ BeefTV 将全部能力统一归入 7 个命名空间，避免一次性把上百�
 4. `media`：视频抽首尾帧建画布图片节点（`canvas.video.extract_frames`）、音画分离（`canvas.video.separate_audio`）、AI 画质超分（`canvas.media.upscale`）、视频智能擦除/去字幕/去水印/隐私打码（`canvas.video.smart_erase`）、媒体概览/抽帧看图/黑场静音检测/连续审片与转写。
 5. `timeline`：时间线编排、局部刷新重做镜头、免费本地渲染、一键成片交付（`canvas.timeline.deliver`）与可编辑工程 ZIP 导出。
 6. `library`：素材库与项目检索、创作设定集（Creative Bible）、本地文档分页读取与文件导出。
-7. `workspace`：已安装技能与市场检索、画布工作流、插件与模型渠道等底层业务接口。
+7. `workspace`：联网搜索与公开网页读取（`web.search` / `web.fetch`）、第三方 API 渠道与声明式协议插件配置、已安装技能与市场/GitHub 安装、社区插件安装、画布工作流及底层业务接口。
 
 如何查找不在默认列表里的工具：
 - **外部 MCP 客户端**：默认直接提供 15 个高频核心工具，外加 `beeftv.discover` 与 `beeftv.call`。先调 `beeftv.discover`（无参看 7 个分类概览；按 `category` / `query` / `readOnly` 查参数结构），再用 `beeftv.call` 调用具体操作（传 `args`）或底层接口（传 `path` / `query` / `body` / `filePath`）。
-- **内置创作助手**：高频工具直接可用（名称用下划线，如 `canvas_nodes_configure`）；其余延迟工具通过 `tool_search` 或 `codemode` 按命名空间按需加载。
+- **内置创作助手**：高频工具（含 `web_search` 与 `web_fetch`）直接可用（名称用下划线，如 `canvas_nodes_configure`）；其余延迟工具通过 `tool_search` 或 `codemode` 按命名空间按需加载。
 
 配套官方创作技能（按场景按需加载，不必全部预读）：
 - `beeftv-h3-prompt`：MiniMax H3 / H3 Max 英文结构化音视频提示词与五种生成模式配法。
 - `beeftv-climax-first`：高潮镜先行、免费抽首尾帧、再用 L2V/FL2V 倒推铺垫与 I2V 顺接结尾的双向接镜流程。
 - `beeftv-media-review`：最低必要媒体取证、先事实后结论审片与单镜原地修复。
 - `beeftv-timeline-deliver`：按实际时长排轨、旁白静音精剪、多行字幕与一键成片交付。
+- `beeftv-ecosystem`：根据 API Key 与第三方文档配置模型渠道、离线试跑并热安装自定义声明式协议插件、配置联网搜索、安装市场/GitHub 技能与社区插件。
 
 ## 先读最窄范围
 

@@ -98,6 +98,12 @@ func (s *AssistantScope) Allows(op *operations.Op, params json.RawMessage) error
 		return denied("只能读取当前画布所属项目的创作设定集")
 	case "skill.catalog", "skill.market.search", "skill.market.get", "skill.market.file":
 		return nil
+	case "web.search", "web.fetch",
+		"workspace.channel.list", "workspace.channel.probe", "workspace.channel.upsert",
+		"workspace.web_search.configure",
+		"plugin.catalog", "plugin.market.search", "plugin.protocol.validate", "plugin.protocol.try", "plugin.protocol.install", "plugin.install",
+		"skill.market.install", "skill.github.install":
+		return nil
 	case "skill.publish.status":
 		if args.CanvasID == s.CanvasID {
 			return nil

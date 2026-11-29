@@ -17,7 +17,11 @@ import { buildUnboundMediaReminder, syncMonotoneMediaCutoff, withCurrentStudio }
 import { isToolPark } from './await-business-tasks.mjs';
 import { mutateTurnContinuation, readTurnContinuation } from './durable-signals.mjs';
 import { createCreativeCompactionExtension } from './durable-compaction.mjs';
-import { createDurableApprovalExtension, createSharedFitImagesExtension } from './durable-approval.mjs';
+import {
+  createDurableApprovalExtension,
+  createSharedFitImagesExtension,
+  redactSensitiveToolArgs,
+} from './durable-approval.mjs';
 import {
   createPartialOutputRetryGuard,
   normalizeModelTransportError,
@@ -34,6 +38,12 @@ const MODEL_ONLY_HOST_TOOL_LABELS = new Set([
   'canvas.generation.propose',
   'skill.script.run',
   'plan.update',
+  'workspace.channel.upsert',
+  'workspace.web_search.configure',
+  'plugin.protocol.install',
+  'plugin.install',
+  'skill.market.install',
+  'skill.github.install',
 ]);
 
 export const supplementMarker = (id) => `[BEEFTV_INPUT:${id}]`;
@@ -425,7 +435,7 @@ export async function installDurableExtensions({
             toolCallId: String(api?.callId || api?.taskId || '') || null,
             tool: pluginTool.name,
             label: pluginTool.label || pluginTool.name,
-            args: args || {},
+            args: redactSensitiveToolArgs(args || {}),
             isError,
             ms: Date.now() - started,
           });
@@ -439,7 +449,7 @@ export async function installDurableExtensions({
             toolCallId: String(api?.callId || api?.taskId || '') || null,
             tool: pluginTool.name,
             label: pluginTool.label || pluginTool.name,
-            args: args || {},
+            args: redactSensitiveToolArgs(args || {}),
             isError: true,
             error: error.message,
             ms: Date.now() - started,

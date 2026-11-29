@@ -2,6 +2,7 @@ package handler
 
 import (
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -91,6 +92,26 @@ func TestBusinessCatalogMarketReadsCannotReachPublishingConfirmation(t *testing.
 			if _, ok := c.Match(r.method, prefix+strings.ReplaceAll(r.path, ":id", "forged-plan")); ok {
 				t.Fatalf("private route callable: %s %s%s", r.method, prefix, r.path)
 			}
+		}
+	}
+
+	// Built-in assistant must NOT bypass confirmation cards via business.call on ecosystem writes.
+	for _, item := range []BusinessTool{
+		{Method: http.MethodPut, Path: "/workspace/model-config"},
+		{Method: http.MethodPost, Path: "/plugins/install"},
+		{Method: http.MethodPost, Path: "/plugins/upload"},
+		{Method: http.MethodDelete, Path: "/plugins/:id"},
+		{Method: http.MethodPost, Path: "/skills/market/install"},
+		{Method: http.MethodPost, Path: "/skills/market/fork"},
+		{Method: http.MethodPost, Path: "/skills/install/github"},
+		{Method: http.MethodPost, Path: "/skills/install"},
+		{Method: http.MethodPost, Path: "/skills/:id/sync"},
+		{Method: http.MethodDelete, Path: "/skills/:id"},
+		{Method: http.MethodPost, Path: "/skills"},
+		{Method: http.MethodPut, Path: "/skills/:id"},
+	} {
+		if _, reason, _, blocked := item.AssistantBlockPolicy(); !blocked || reason != "use_ecosystem_operation" {
+			t.Fatalf("expected AssistantBlockPolicy to block %s %s, got blocked=%v reason=%q", item.Method, item.Path, blocked, reason)
 		}
 	}
 }

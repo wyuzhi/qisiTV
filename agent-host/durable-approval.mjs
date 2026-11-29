@@ -173,8 +173,45 @@ function readCaseInsensitiveString(obj, key) {
   return '';
 }
 
+export const ECOSYSTEM_APPROVAL_OPS = {
+  workspace_channel_upsert: 'workspace.channel.upsert',
+  workspace_web_search_configure: 'workspace.web_search.configure',
+  plugin_protocol_install: 'plugin.protocol.install',
+  plugin_install: 'plugin.install',
+  skill_market_install: 'skill.market.install',
+  skill_github_install: 'skill.github.install',
+};
+
+export function redactSensitiveToolArgs(args, depth = 0) {
+  if (!args || typeof args !== 'object' || depth > 4) return args;
+  if (Array.isArray(args)) {
+    return args.map((item) => redactSensitiveToolArgs(item, depth + 1));
+  }
+  const out = {};
+  for (const [k, v] of Object.entries(args)) {
+    const lower = k.toLowerCase();
+    if (
+      lower.includes('apikey')
+      || lower.includes('api_key')
+      || lower.includes('secret')
+      || lower === 'customheaders'
+      || lower === 'headers'
+      || lower === 'authorization'
+      || lower === 'token'
+    ) {
+      out[k] = '[redacted]';
+    } else if (v && typeof v === 'object') {
+      out[k] = redactSensitiveToolArgs(v, depth + 1);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
 export function resolvePaidOpForTool(call) {
   const name = String(call?.name || '').trim();
+  if (ECOSYSTEM_APPROVAL_OPS[name]) return ECOSYSTEM_APPROVAL_OPS[name];
   if (name === 'canvas_generation_submit') return 'canvas.generation.submit';
   if (name === 'canvas_generation_regenerate') return 'canvas.generation.regenerate';
   if (name === 'media_review') return 'media.review';
@@ -264,7 +301,7 @@ export function createDurableApprovalExtension({
           // 任何异常、拒绝或不确定状态一律显式返回 { block: reason }（fail-closed）。
           const blockCall = (reason) => {
             if (Array.isArray(entry?.log)) {
-              entry.log.push({ tool: call.name, args: call.arguments, isError: true, error: reason });
+              entry.log.push({ tool: call.name, args: redactSensitiveToolArgs(call.arguments), isError: true, error: reason });
             }
             return { block: reason };
           };

@@ -1,8 +1,8 @@
 {
   "minAdjacentPrefixCoverageRatio": 0.95,
   "maxHeaderChars": 3376,
-  "maxToolsChars": 20322,
-  "maxHeaderPlusToolsChars": 23698,
+  "maxToolsChars": 21070,
+  "maxHeaderPlusToolsChars": 24443,
   "toolChars": {
     "asset_get": 176,
     "asset_list": 377,
@@ -29,6 +29,8 @@
     "model_catalog": 304,
     "skill_file": 378,
     "skill_script_run": 677,
+    "web_fetch": 390,
+    "web_search": 356,
     "canvas_timeline_deliver": 1848,
     "plan_update": 487,
     "skill_load": 229,
@@ -76,6 +78,11 @@
       "reason": "保留 canvas_node_move 直露以兼容既有跨画布移动探针（工具定义仍较基线净缩减约 4800 字）",
       "maxToolsChars": 20322,
       "maxHeaderPlusToolsChars": 23698
+    },
+    {
+      "reason": "新增内置联网搜索 web.search 与公开网页读取 web.fetch 两个直露基础工具",
+      "maxToolsChars": 21070,
+      "maxHeaderPlusToolsChars": 24443
     }
   ]
 }

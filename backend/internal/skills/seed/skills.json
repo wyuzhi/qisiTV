@@ -271,5 +271,30 @@
     "added_count": 0,
     "extra_info": "",
     "default_added": true
+  },
+  {
+    "skill_id": "beeftv-ecosystem",
+    "skill_name": "第三方 API 与插件技能配置",
+    "description": "根据用户提供的 API Key 与第三方文档（文本、文件或网址）自动配置模型渠道、离线试跑并热安装自定义协议插件、配置联网搜索以及安装社区插件与技能。",
+    "instruction": "# BeefTV 开放生态与第三方接入工作法\n\n这份技能指导内置创作助手与外部 MCP Agent 安全、准确地完成第三方模型接入、协议插件编写、联网搜索配置以及插件/技能生态管理。所有配置与用户安装的插件/技能均保存在工作区独立数据目录中，客户端升级和存储目录迁移后自动保留。\n\n## 1. 用户丢 API Key + 第三方文档：一键配好模型渠道\n\n按以下顺序执行，不凭猜测填地址或模型名：\n\n1. **读完整文档**：\n   - 用户直接粘贴了文档：提取 Base URL、鉴权方式、接口路径、模型 ID 与支持能力（`text` / `image` / `video` / `audio`）。\n   - 用户附带了 PDF / Word / Markdown / TXT 文件：先用 `file.read` 分页读完。\n   - 用户提供了文档网址（URL）：直接调 `web.fetch` 读取公开文档（无需额外搜索 Key，超长文档按 `nextOffset` 翻页）；需要查找最新官方文档时用 `web.search`。\n2. **先查现有渠道与内置 50+ 协议**：\n   - 调 `workspace.channel.list` 查看已有渠道和全部可用协议（OpenAI 兼容、Anthropic、Gemini、火山、腾讯、Kling、Fal、MiniMax、xAI 等）。\n   - 若第三方兼容现有协议：\n     - 调 `workspace.channel.probe` 校验请求地址并尝试拉取上游 `/models` 列表（不写入磁盘，不回显密钥）。\n     - 调 `workspace.channel.upsert` 增量新增或更新该渠道（自动保留其他渠道与未改动密钥；按需通过 `setAsDefault` 设为默认文本/生图/生视频/音频模型）。\n   - **重要安全原则**：回复和总结中绝不复述用户提供的明文 API Key。内置助手调用 `workspace.channel.upsert` 时会自动弹出本地确认卡片，等用户点击「确认执行」后立即生效。\n\n## 2. 第三方是全新私有协议：现场编写声明式协议插件并热加载\n\n当现有 50+ 协议无法匹配第三方文档时，按三步离线验证后再安装：\n\n1. **编写 `beeftv.plugin/v2` 清单**：\n   - 插件 ID 与 provider ID 必须使用 `custom-` 前缀（仅小写字母、数字和连字符，例如 `custom-acme-video`），确保永远不与未来官方内置插件冲突。\n   - 最小合法同步生图模板：\n     ```json\n     {\n       \"apiVersion\": \"beeftv.plugin/v2\",\n       \"id\": \"custom-vendor-image\",\n       \"name\": \"Vendor Image API\",\n       \"version\": \"1.0.0\",\n       \"description\": \"第三方声明式生图协议插件\",\n       \"permissions\": [\"generation.run\"],\n       \"configuration\": {\n         \"fields\": [\n           { \"name\": \"apiKey\", \"type\": \"secret\", \"label\": \"API Key\", \"required\": true }\n         ]\n       },\n       \"contributes\": {\n         \"providers\": [\n           {\n             \"id\": \"custom-vendor-image\",\n             \"label\": \"Vendor Image\",\n             \"capabilities\": [\"image\"],\n             \"scopes\": [\"user.custom-channel\", \"canvas\", \"creation\", \"agent\"],\n             \"baseUrl\": \"https://api.vendor.example/v1\",\n             \"auth\": { \"type\": \"bearer\", \"field\": \"apiKey\" },\n             \"create\": {\n               \"method\": \"POST\",\n               \"path\": \"/images/generate\",\n               \"body\": {\n                 \"model\": { \"$ref\": \"request.model\" },\n                 \"prompt\": { \"$ref\": \"request.prompt\" }\n               }\n             },\n             \"response\": {\n               \"images\": { \"$ref\": \"response.data.0.url\" }\n             }\n           }\n         ]\n       }\n     }\n     ```\n   - 异步轮询任务只需在 provider 中补充 `poll: { \"method\": \"GET\", \"path\": \"/tasks/{{taskId}}\" }` 以及 `response.taskId`、`response.status`、`response.videos` / `response.images` / `response.audios` 映射表达式（可参考 `plugin.catalog` 查看现有官方协议的写法）。\n2. **离线校验与试跑（必须先过）**：\n   - 调 `plugin.protocol.validate` 校验清单语法与字段完整性。\n   - 调 `plugin.protocol.try` 传入测试 `model`、`prompt`、`baseUrl`、`options`，逐项核对生成的 `method`、`url`、`headers`、`body`、`auth` 是否与第三方文档完全一致（离线执行，不发网络请求也不消耗额度）。\n3. **热安装并配好渠道**：\n   - 调 `plugin.protocol.install`（用户确认后打包为 `.beeftv-plugin` 装入工作区并立即生效，无需重启，升级保留）。\n   - 随后调 `workspace.channel.upsert` 将新渠道与模型（在 `modelProfiles` 中指定 `protocol: \"custom-...\"`）配置完成。\n\n## 3. 联网搜索配置\n\n- 需要实时查资料时先用 `web.search`；已知公开网页链接时直接用 `web.fetch`。\n- 若用户丢来 DeepSeek 官方搜索 Key、Tavily、Exa 或兼容 `/v1/tools/search` 接口配置，调 `workspace.web_search.configure`（可选 `test: true` 保存后立即测通；DeepSeek 官方搜索接口地址留空默认 `https://api.deepseek.com/v1`）。\n\n## 4. 社区插件与技能生态\n\n- **查找并安装插件**：先调 `plugin.catalog` 看已装插件，或 `plugin.market.search` 搜精选社区插件，再调 `plugin.install`（支持市场插件 ID、npm 包名、`github:owner/repo` 或 `.tgz` 地址）。\n- **查找并安装技能**：调 `skill.market.search` / `skill.market.get` 后用 `skill.market.install` 安装市场技能；或直接用 `skill.github.install` 从 GitHub 仓库安装。\n- **编写或更新私人技能**：调 `skill.draft` 创建新技能（或传 `skillId` 更新已有私人技能），可通过 `files` 附带 `references/*.md`、`scripts/*` 等多文件；如需公开投稿，再走 `skill.publish.prepare` 由用户在桌面界面确认上传。",
+    "status": 1,
+    "markdown_url": "",
+    "create_time": 1795880004000,
+    "update_time": 1795880004000,
+    "source": 3,
+    "tag": "others",
+    "sort_weight": 91,
+    "is_private": false,
+    "like_count": 0,
+    "owner_uid": "beeftv-official",
+    "effective_user": {
+      "name": "BeefTV 官方",
+      "avatar_url": "",
+      "uid": "beeftv-official"
+    },
+    "showcase_media": [],
+    "added_count": 0,
+    "extra_info": "",
+    "default_added": true
   }
 ]

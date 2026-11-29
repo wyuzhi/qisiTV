@@ -141,6 +141,8 @@ type Request struct {
 	Params   json.RawMessage
 	// TurnID 是写入发生时所属的助手回合；只有内置助手宿主会提供，其他入口留空。
 	TurnID string
+	// TurnCanvasID 是内置助手当前回合绑定的画布 ID（由后端作用域注入，不信任模型入参）。
+	TurnCanvasID string
 }
 
 func (r Request) resolvedCaller() Caller {

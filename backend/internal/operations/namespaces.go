@@ -51,9 +51,9 @@ func DefaultNamespaces() []Namespace {
 		},
 		{
 			Name:         "workspace",
-			Aliases:      []string{"工作区", "技能", "插件", "工作流", "底层接口"},
-			Description:  "技能与市场检索、画布工作流、插件与底层业务接口",
-			Instructions: "专用操作未覆盖的后台功能（文件夹、角色库、风格库、历史快照、画布工作流、插件与渠道配置）统一走底层业务接口发现与调用。",
+			Aliases:      []string{"工作区", "技能", "插件", "渠道", "联网搜索", "网页", "工作流", "底层接口"},
+			Description:  "联网搜索与网页读取、第三方 API 渠道与协议插件配置、技能与插件市场及底层业务接口",
+			Instructions: "联网检索用 web.search，读取公开文档链接用 web.fetch；配置第三方 API 先读文档并查 workspace.channel.list / workspace.channel.probe，再用 workspace.channel.upsert；全新私有协议先用 plugin.protocol.validate / plugin.protocol.try 离线试跑再调用 plugin.protocol.install；装市场/GitHub 技能与插件调用 skill.market.install / skill.github.install / plugin.install。",
 		},
 	}
 }
@@ -77,7 +77,8 @@ func CategoryForOp(id string) string {
 		strings.HasPrefix(id, "file."):
 		return "library"
 	case strings.HasPrefix(id, "skill.") || strings.HasPrefix(id, "business.") ||
-		strings.HasPrefix(id, "conversation."):
+		strings.HasPrefix(id, "conversation.") || strings.HasPrefix(id, "web.") ||
+		strings.HasPrefix(id, "workspace.") || strings.HasPrefix(id, "plugin."):
 		return "workspace"
 	case strings.HasPrefix(id, "canvas.") || id == "agent.guide":
 		return "canvas"

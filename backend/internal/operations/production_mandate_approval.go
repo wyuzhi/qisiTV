@@ -494,6 +494,9 @@ func DecideToolApprovalInTx(
 	}
 	var createdMandate *model.AssistantProductionMandate
 	if decision == "approve" && createMandate != nil {
+		if IsEcosystemApprovalOp(rec.OpName) {
+			return nil, nil, InvalidArg("mandate_not_supported", "工作区配置与插件/技能安装需逐次确认，不支持纳入预算包")
+		}
 		in := *createMandate
 		if strings.TrimSpace(in.CanvasID) == "" {
 			in.CanvasID = rec.CanvasID

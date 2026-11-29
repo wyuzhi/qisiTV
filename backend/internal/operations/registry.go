@@ -20,12 +20,13 @@ const (
 
 // Context 是一次操作执行时可用的上下文。Domain 已经绑在当前事务上。
 type Context struct {
-	OperationID string
-	TurnID      string
-	Context     context.Context
-	UserID      string
-	Caller      Caller
-	Domain      Domain
+	OperationID  string
+	TurnID       string
+	TurnCanvasID string
+	Context      context.Context
+	UserID       string
+	Caller       Caller
+	Domain       Domain
 	// Store、Tx、Binder、TaskControl 和 BusinessGateway 供复用操作记录、任务域或底层工作区接口的操作使用；业务数据仍走 Domain。
 	Store           *Store
 	Tx              *gorm.DB
@@ -35,6 +36,8 @@ type Context struct {
 	MediaDeriver    MediaDeriver
 	MediaProcessor  MediaProcessor
 	CanvasUIBridge  *CanvasUIBridge
+	Ecosystem       EcosystemHost
+	WebSearch       WebSearchHost
 }
 
 // DB returns the active transaction DB when executing inside a write operation,
@@ -102,6 +105,8 @@ type Registry struct {
 	mediaDeriver    MediaDeriver
 	mediaProcessor  MediaProcessor
 	canvasUIBridge  *CanvasUIBridge
+	ecosystem       EcosystemHost
+	webSearch       WebSearchHost
 }
 
 func NewRegistry(binder DomainBinder, store *Store) *Registry {
@@ -129,6 +134,18 @@ func (r *Registry) SetMediaProcessor(processor MediaProcessor) {
 func (r *Registry) SetCanvasUIBridge(bridge *CanvasUIBridge) {
 	if r != nil {
 		r.canvasUIBridge = bridge
+	}
+}
+
+func (r *Registry) SetEcosystemHost(host EcosystemHost) {
+	if r != nil {
+		r.ecosystem = host
+	}
+}
+
+func (r *Registry) SetWebSearchHost(host WebSearchHost) {
+	if r != nil {
+		r.webSearch = host
 	}
 }
 
@@ -411,7 +428,7 @@ func (r *Registry) Execute(req Request) (Result, error) {
 		if trackCanvasWrite {
 			beforeCanvasRaw, _ = domain.UserCanvasProject(req.UserID, target.CanvasID)
 		}
-		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway, MediaDeriver: r.mediaDeriver, MediaProcessor: r.mediaProcessor, CanvasUIBridge: r.canvasUIBridge}
+		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, TurnCanvasID: req.TurnCanvasID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway, MediaDeriver: r.mediaDeriver, MediaProcessor: r.mediaProcessor, CanvasUIBridge: r.canvasUIBridge, Ecosystem: r.ecosystem, WebSearch: r.webSearch}
 		if controller, ok := r.binder.(TaskController); ok {
 			execCtx.TaskControl = controller
 		}

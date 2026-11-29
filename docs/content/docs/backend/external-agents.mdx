@@ -16,7 +16,7 @@ description: 通过 BeefTV MCP 将 Codex、Claude Code、Claude Desktop、Cursor
 
 如果页面显示 **「未检测到」**，说明 BeefTV 没有找到可用的 `claude` 或 `codex` 命令行。安装对应 Agent 并打开一次，或确认命令行在 PATH 中，再回到这里；也可以在该客户端的侧栏中选择「手动连接」下的「新增连接」，不需要命令行。
 
-接入时安装的是 5 份官方 BeefTV 技能：`beeftv-canvas`（画布工作方法与 7 个能力域发现）、`beeftv-h3-prompt`（H3 英文音视频提示词与五种模式配法）、`beeftv-climax-first`（高潮优先与双向接镜）、`beeftv-media-review`（媒体审片与单镜修复）以及 `beeftv-timeline-deliver`（时间线剪辑与一键交付）；画布主说明也可随时通过 `agent.guide` 读取。Claude Code 写入 `~/.claude/skills/beeftv-*`，Codex 写入 `~/.codex/skills/beeftv-*` 和 `~/.agents/skills/beeftv-*`。如果同名技能目录已存在且不是 BeefTV 装的，BeefTV 不会覆盖或删除它；断开时也只移除自己装的那一份。
+接入时安装的是 6 份官方 BeefTV 技能：`beeftv-canvas`（画布工作方法与 7 个能力域发现）、`beeftv-h3-prompt`（H3 英文音视频提示词与五种模式配法）、`beeftv-climax-first`（高潮优先与双向接镜）、`beeftv-media-review`（媒体审片与单镜修复）、`beeftv-timeline-deliver`（时间线剪辑与一键交付）以及 `beeftv-ecosystem`（第三方渠道配置、自定义协议插件、技能与联网搜索）；画布主说明也可随时通过 `agent.guide` 读取。Claude Code 写入 `~/.claude/skills/beeftv-*`，Codex 写入 `~/.codex/skills/beeftv-*` 和 `~/.agents/skills/beeftv-*`。如果同名技能目录已存在且不是 BeefTV 装的，BeefTV 不会覆盖或删除它；断开时也只移除自己装的那一份。
 
 凭据文件在 macOS / Linux 上是 BeefTV 数据目录里的 `agent-clients/claude.token` 或 `agent-clients/codex.token`，权限为仅当前用户可读写（0600）。Windows 上同样放在当前用户的数据目录里，权限沿用该用户目录的访问控制，不额外授予其他用户。
 

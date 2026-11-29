@@ -205,11 +205,25 @@ func verifyHotUpdatedBuiltinDir(dataDir, id, recordedDir, expectedSHA string) (p
 	}
 	realRecorded, err := filepath.EvalSymlinks(recordedDir)
 	if err != nil {
-		return protocol.PluginPackage{}, false
+		realRecorded = ""
 	}
-	rel, err := filepath.Rel(realBlobRoot, realRecorded)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return protocol.PluginPackage{}, false
+	rel, relErr := "", error(nil)
+	if realRecorded != "" {
+		rel, relErr = filepath.Rel(realBlobRoot, realRecorded)
+	}
+	if realRecorded == "" || relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+		// 存储目录迁移后旧路径失效，回退到当前 dataDir 下按期望 SHA-256 校验的规范目录。
+		relocated := ""
+		for _, candidate := range []string{filepath.Join(realBlobRoot, "node_modules", id), realBlobRoot} {
+			if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
+				relocated = candidate
+				break
+			}
+		}
+		if relocated == "" {
+			return protocol.PluginPackage{}, false
+		}
+		realRecorded = relocated
 	}
 	if treeContainsSymlink(realBlobRoot) {
 		return protocol.PluginPackage{}, false

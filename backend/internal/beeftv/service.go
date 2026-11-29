@@ -232,6 +232,16 @@ func (s *Service) HasManagedCredential() bool {
 	return s.state.hasCredential()
 }
 
+// ManagedSearchCredential exposes the connected BeefTV official compute base URL
+// and bearer token to the websearch package without coupling websearch to beeftv.
+func (s *Service) ManagedSearchCredential() (string, string, error) {
+	cred, err := s.Resolve()
+	if err != nil {
+		return "", "", err
+	}
+	return TokenBaseURL(cred.BaseURL), cred.APIKey, nil
+}
+
 func (s *Service) Resolve() (Credential, error) {
 	s.mu.Lock()
 	state := s.state

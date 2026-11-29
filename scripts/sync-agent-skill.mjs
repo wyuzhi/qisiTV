@@ -14,6 +14,7 @@ const MANAGED_SKILLS = [
     "beeftv-climax-first",
     "beeftv-media-review",
     "beeftv-timeline-deliver",
+    "beeftv-ecosystem",
 ];
 
 // Builtin official creation skills synced from plugins/beeftv-skills/skills/<id>/SKILL.md
@@ -55,6 +56,15 @@ const BUILTIN_OFFICIAL_SKILLS = [
         sort_weight: 92,
         create_time: 1795880003000,
         update_time: 1795880003000,
+    },
+    {
+        skill_id: "beeftv-ecosystem",
+        skill_name: "第三方 API 与插件技能配置",
+        description: "根据用户提供的 API Key 与第三方文档（文本、文件或网址）自动配置模型渠道、离线试跑并热安装自定义协议插件、配置联网搜索以及安装社区插件与技能。",
+        tag: "others",
+        sort_weight: 91,
+        create_time: 1795880004000,
+        update_time: 1795880004000,
     },
 ];
 

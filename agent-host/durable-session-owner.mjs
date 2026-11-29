@@ -26,6 +26,7 @@ import { createDurableSessionRepository } from './durable-session-repository.mjs
 import { createDurableTurnAdmission } from './durable-turn-admission.mjs';
 import { deliverDurableSignal, resolveSignalToken } from './durable-signals.mjs';
 import { enqueueFollowUpEvent, resolvePreservedPermissionMode } from './durable-followup.mjs';
+import { redactSensitiveToolArgs } from './durable-approval.mjs';
 
 export {
   durableCompletion,
@@ -232,7 +233,11 @@ export function createDurableSessionStore({
     await update(entry, (doc) => {
       if (doc.active && doc.active.turnId === entry.turn.turnId) {
         doc.active.effects = JSON.parse(JSON.stringify(entry.turn));
-        doc.active.log = [...entry.log];
+        doc.active.log = entry.log.map((item) =>
+          item && typeof item === 'object' && item.args !== undefined
+            ? { ...item, args: redactSensitiveToolArgs(item.args) }
+            : item
+        );
         doc.active.modelEpoch = entry.generation.modelEpoch;
         if (entry.generation.skillContextFailure) {
           doc.active.skillContextFailure = entry.generation.skillContextFailure;

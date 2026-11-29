@@ -43,9 +43,9 @@ export const DEFAULT_BEEFTV_NAMESPACES = [
   },
   {
     name: 'workspace',
-    aliases: ['工作区', '技能', '插件', '工作流', '底层接口'],
-    description: '技能与市场检索、画布工作流、插件与底层业务接口',
-    instructions: '专用工具未覆盖的工作区能力（风格库、角色库、历史快照、画布工作流、插件与模型渠道）通过 business_list(category/query) + business_call 调用。',
+    aliases: ['工作区', '技能', '插件', '渠道', '联网', '网页', '底层接口'],
+    description: '联网搜索、渠道与协议插件、技能与底层业务接口',
+    instructions: '联网用 web_search / web_fetch；配渠道先 workspace_channel_list / probe 再 upsert；私有协议先 validate / try 再 install；装插件/技能见 workspace 域。',
   },
 ];
 
@@ -81,14 +81,26 @@ export const DEFERRED_HOST_TOOL_LABELS = new Set([
   'project.bible.get',
   'project.bible.update',
   'file.export',
-  // workspace 技能市场、投稿与底层网关
+  // workspace 技能市场、投稿、生态配置与底层网关（web.search / web.fetch 保持直露）
   'skill.catalog',
   'skill.market.search',
   'skill.market.get',
   'skill.market.file',
+  'skill.market.install',
+  'skill.github.install',
   'skill.publish.prepare',
   'skill.publish.status',
   'skill.draft',
+  'workspace.channel.list',
+  'workspace.channel.probe',
+  'workspace.channel.upsert',
+  'workspace.web_search.configure',
+  'plugin.catalog',
+  'plugin.market.search',
+  'plugin.protocol.validate',
+  'plugin.protocol.try',
+  'plugin.protocol.install',
+  'plugin.install',
   'business.list',
   'business.call',
 ]);
@@ -124,7 +136,15 @@ export function resolveHostToolCategory(tool) {
   }
   if (id.startsWith('canvas.timeline.') || id === 'canvas.project.export') return 'timeline';
   if (id.startsWith('asset.') || id.startsWith('project.') || id.startsWith('file.')) return 'library';
-  if (id.startsWith('skill.') || id.startsWith('business.') || id.startsWith('plan.') || id.startsWith('conversation.')) {
+  if (
+    id.startsWith('skill.') ||
+    id.startsWith('business.') ||
+    id.startsWith('plan.') ||
+    id.startsWith('conversation.') ||
+    id.startsWith('web.') ||
+    id.startsWith('workspace.') ||
+    id.startsWith('plugin.')
+  ) {
     return 'workspace';
   }
   if (id.startsWith('canvas.') || id === 'agent.guide') return 'canvas';

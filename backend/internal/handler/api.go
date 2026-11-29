@@ -15,6 +15,7 @@ import (
 	localproject "infinite-canvas/backend/internal/project"
 	"infinite-canvas/backend/internal/prompts"
 	"infinite-canvas/backend/internal/skills"
+	"infinite-canvas/backend/internal/websearch"
 
 	"github.com/gin-gonic/gin"
 )
@@ -105,6 +106,15 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 		playbackDomain = svc.PlaybackService()
 		dataDir = svc.DataDir()
 	}
+	webSearchSvc := dependencies.WebSearch
+	if webSearchSvc == nil && dataDir != "" {
+		var managed websearch.ManagedCredentialProvider
+		if dependencies.BeefTV != nil {
+			managed = dependencies.BeefTV
+		}
+		webSearchSvc = websearch.NewService(dataDir, managed)
+	}
+	RegisterWebSearchRoutes(api, svc, webSearchSvc)
 	uiBridge := operations.NewCanvasUIBridge()
 	if notifier, ok := any(svc).(interface {
 		SetOnCanvasChanged(func(userID, canvasID string, revision int64))
@@ -130,6 +140,10 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 				opsRegistry.SetMediaProcessor(processor)
 			}
 			opsRegistry.SetCanvasUIBridge(uiBridge)
+			if webSearchSvc != nil {
+				opsRegistry.SetWebSearchHost(webSearchSvc)
+			}
+			opsRegistry.SetEcosystemHost(newEcosystemHostAdapter(svc, dependencies))
 			if dependencies.OnAgentOpsRegistry != nil {
 				dependencies.OnAgentOpsRegistry(opsRegistry)
 			}

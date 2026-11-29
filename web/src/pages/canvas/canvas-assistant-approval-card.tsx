@@ -15,7 +15,12 @@ const KIND_LABELS: Record<string, string> = {
     media_transcribe: "云端转写",
     media_upscale: "画质超分",
     media_erase: "视频智能擦除",
+    workspace_config: "工作区配置",
+    plugin_install: "安装插件",
+    skill_install: "安装技能",
 };
+
+const WORKSPACE_APPROVAL_KINDS = new Set(["workspace_config", "plugin_install", "skill_install"]);
 
 export function formatMandateCny(amount: number): string {
     if (!Number.isFinite(amount) || amount <= 0) return "¥0";
@@ -72,10 +77,19 @@ export function CanvasAssistantApprovalCard({
         : unquotedCount > 0
             ? `${unquotedCount} 项无报价`
             : null;
-    const kindLabels = (approval.kinds || (approval.kind ? [approval.kind] : []))
+    const rawKinds = approval.kinds || (approval.kind ? [approval.kind] : []);
+    const isWorkspaceChange =
+        !hasQuotedAmount &&
+        unquotedCount === 0 &&
+        rawKinds.length > 0 &&
+        rawKinds.every((k) => WORKSPACE_APPROVAL_KINDS.has(k));
+    const kindLabels = rawKinds
         .map((k) => KIND_LABELS[k] || k)
         .filter(Boolean);
-    const summaryLine = approval.summary?.trim() || approval.message?.trim() || "助手请求执行一项付费操作，请确认是否放行。";
+    const summaryLine =
+        approval.summary?.trim() ||
+        approval.message?.trim() ||
+        (isWorkspaceChange ? "助手请求执行一项工作区变更，请确认是否继续。" : "助手请求执行一项付费操作，请确认是否放行。");
 
     const handleApproveMandate = () => {
         onApproveMandate(approval.proposalId, {
@@ -85,45 +99,49 @@ export function CanvasAssistantApprovalCard({
     };
 
     return (
-        <div className="canvas-assistant-card" role="region" aria-label="待批准付费操作">
+        <div className="canvas-assistant-card" role="region" aria-label={isWorkspaceChange ? "待批准工作区变更" : "待批准付费操作"}>
             <div className="canvas-assistant-proposal-head">
                 <span className="canvas-assistant-proposal-status-row">
                     <span className="canvas-assistant-status-dot" data-tone="pending" aria-hidden="true" />
-                    <span>待批准 · 付费操作</span>
+                    <span>{isWorkspaceChange ? "待批准 · 工作区变更" : "待批准 · 付费操作"}</span>
                 </span>
                 {badgeText ? <span className="canvas-assistant-status-pill">{badgeText}</span> : null}
             </div>
             <div className="canvas-assistant-proposal-lines">
                 <div>{summaryLine}</div>
                 {kindLabels.length > 0 ? (
-                    <div className="canvas-assistant-meta">涉及能力：{kindLabels.join(" · ")}</div>
+                    <div className="canvas-assistant-meta">{isWorkspaceChange ? `操作类型：${kindLabels.join(" · ")}` : `涉及能力：${kindLabels.join(" · ")}`}</div>
                 ) : null}
             </div>
-            <div className="canvas-assistant-mandate-caps" role="group" aria-label="预算包上限">
-                <span className="canvas-assistant-meta">预算上限：</span>
-                {capOptions.map((cap) => (
-                    <button
-                        key={cap}
-                        type="button"
-                        className="canvas-assistant-cap-chip"
-                        data-active={selectedCap === cap ? "true" : undefined}
-                        aria-pressed={selectedCap === cap}
-                        disabled={busy || disabled}
-                        onClick={() => setSelectedCap(cap)}
-                    >
-                        {formatMandateCny(cap)}
-                    </button>
-                ))}
-            </div>
-            <label className="canvas-assistant-meta inline-flex items-center gap-1.5 cursor-pointer select-none">
-                <input
-                    type="checkbox"
-                    checked={allowUnquoted}
-                    disabled={busy || disabled}
-                    onChange={(event) => setAllowUnquoted(event.target.checked)}
-                />
-                <span>{`同时允许无报价/自带 Key 调用（限 ${optedInUnquotedLimit} 次，独立于 ¥ 上限计数）`}</span>
-            </label>
+            {!isWorkspaceChange ? (
+                <>
+                    <div className="canvas-assistant-mandate-caps" role="group" aria-label="预算包上限">
+                        <span className="canvas-assistant-meta">预算上限：</span>
+                        {capOptions.map((cap) => (
+                            <button
+                                key={cap}
+                                type="button"
+                                className="canvas-assistant-cap-chip"
+                                data-active={selectedCap === cap ? "true" : undefined}
+                                aria-pressed={selectedCap === cap}
+                                disabled={busy || disabled}
+                                onClick={() => setSelectedCap(cap)}
+                            >
+                                {formatMandateCny(cap)}
+                            </button>
+                        ))}
+                    </div>
+                    <label className="canvas-assistant-meta inline-flex items-center gap-1.5 cursor-pointer select-none">
+                        <input
+                            type="checkbox"
+                            checked={allowUnquoted}
+                            disabled={busy || disabled}
+                            onChange={(event) => setAllowUnquoted(event.target.checked)}
+                        />
+                        <span>{`同时允许无报价/自带 Key 调用（限 ${optedInUnquotedLimit} 次，独立于 ¥ 上限计数）`}</span>
+                    </label>
+                </>
+            ) : null}
             {feedback ? (
                 <span className="canvas-assistant-meta canvas-assistant-failed" role="status">
                     {feedback}
@@ -138,17 +156,19 @@ export function CanvasAssistantApprovalCard({
                     disabled={disabled}
                     onClick={() => onApproveOnce(approval.proposalId)}
                 >
-                    批准本次
+                    {isWorkspaceChange ? "确认执行" : "批准本次"}
                 </Button>
-                <Button
-                    size="small"
-                    autoInsertSpace={false}
-                    loading={busy}
-                    disabled={disabled || (unquotedCount > 0 && !allowUnquoted)}
-                    onClick={handleApproveMandate}
-                >
-                    {`批准本片预算包（上限 ${formatMandateCny(selectedCap)}）`}
-                </Button>
+                {!isWorkspaceChange ? (
+                    <Button
+                        size="small"
+                        autoInsertSpace={false}
+                        loading={busy}
+                        disabled={disabled || (unquotedCount > 0 && !allowUnquoted)}
+                        onClick={handleApproveMandate}
+                    >
+                        {`批准本片预算包（上限 ${formatMandateCny(selectedCap)}）`}
+                    </Button>
+                ) : null}
                 <Button
                     size="small"
                     autoInsertSpace={false}

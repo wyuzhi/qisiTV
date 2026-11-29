@@ -183,6 +183,18 @@ func EvaluatePaidToolPrecheckInTx(
 	if sessionID == "" && turnID != "" && tx != nil {
 		sessionID = lookupTurnSessionID(tx, userID, turnID)
 	}
+	if ecoRes, handled, ecoErr := evaluateEcosystemPrecheckInTx(tx, userID, ToolPrecheckRequest{
+		CanvasID:      canvasID,
+		SessionID:     sessionID,
+		TurnID:        turnID,
+		DurableTaskID: req.DurableTaskID,
+		ToolName:      req.ToolName,
+		OpName:        opName,
+		CallID:        callID,
+		Params:        req.Params,
+	}); handled {
+		return ecoRes, ecoErr
+	}
 	now := time.Now().UTC()
 
 	var kinds []string

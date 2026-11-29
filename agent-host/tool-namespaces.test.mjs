@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { createDurableSessionStore } from './durable-session-owner.mjs';
-import { resolvePaidOpForTool } from './durable-approval.mjs';
+import { redactSensitiveToolArgs, resolvePaidOpForTool } from './durable-approval.mjs';
 import { collectTurnEffects, newTurnAccumulator } from './canvas-turn.mjs';
 import {
   DEFAULT_BEEFTV_NAMESPACES,
@@ -73,6 +73,57 @@ describe('Pi native 7-namespace host tool organization', () => {
     collectTurnEffects(turn, 'canvas.video.smart_erase', { canvasId: 'c1', revision: 5, nodeId: 'n-er', edgeId: 'e-er' }, 'op-2');
     expect(turn.createdNodeIds).toEqual(['n-up', 'n-er']);
     expect(turn.createdEdgeIds).toEqual(['e-up', 'e-er']);
+  });
+
+  test('open ecosystem write tools require approval, keep web search/fetch direct, and redact secrets in logs', () => {
+    for (const [toolName, expectedOp] of [
+      ['workspace_channel_upsert', 'workspace.channel.upsert'],
+      ['workspace_web_search_configure', 'workspace.web_search.configure'],
+      ['plugin_protocol_install', 'plugin.protocol.install'],
+      ['plugin_install', 'plugin.install'],
+      ['skill_market_install', 'skill.market.install'],
+      ['skill_github_install', 'skill.github.install'],
+    ]) {
+      expect(resolvePaidOpForTool({ name: toolName, arguments: {} })).toBe(expectedOp);
+      expect(DEFERRED_HOST_TOOL_LABELS.has(expectedOp)).toBe(true);
+      expect(resolveHostToolCategory({ label: expectedOp })).toBe('workspace');
+    }
+
+    for (const directWeb of ['web.search', 'web.fetch']) {
+      expect(DEFERRED_HOST_TOOL_LABELS.has(directWeb)).toBe(false);
+      expect(resolveHostToolCategory({ label: directWeb })).toBe('workspace');
+      expect(resolvePaidOpForTool({ name: directWeb.replace(/\./g, '_'), arguments: {} })).toBe('');
+    }
+
+    for (const readOnlyEco of [
+      'workspace.channel.list',
+      'workspace.channel.probe',
+      'plugin.catalog',
+      'plugin.market.search',
+      'plugin.protocol.validate',
+      'plugin.protocol.try',
+    ]) {
+      expect(DEFERRED_HOST_TOOL_LABELS.has(readOnlyEco)).toBe(true);
+      expect(resolveHostToolCategory({ label: readOnlyEco })).toBe('workspace');
+      expect(resolvePaidOpForTool({ name: readOnlyEco.replace(/\./g, '_'), arguments: {} })).toBe('');
+    }
+
+    const redacted = redactSensitiveToolArgs({
+      name: 'DeepSeek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      apiKey: 'sk-live-secret',
+      secretKey: 'sk-secret-2',
+      customHeaders: { 'X-Api-Key': 'raw-header' },
+      nested: { authorization: 'Bearer abc', safe: 'ok' },
+    });
+    expect(redacted).toEqual({
+      name: 'DeepSeek',
+      baseUrl: 'https://api.deepseek.com/v1',
+      apiKey: '[redacted]',
+      secretKey: '[redacted]',
+      customHeaders: '[redacted]',
+      nested: { authorization: '[redacted]', safe: 'ok' },
+    });
   });
 
   test('deferred set keeps core high-frequency tools direct and defers long-tail ops', () => {

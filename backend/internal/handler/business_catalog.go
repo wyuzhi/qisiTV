@@ -44,9 +44,12 @@ func businessRouteAllowed(method, p string) bool {
 	if p == "/resources/:id/media-ticket" || p == "/resources/:id/asset" || strings.HasPrefix(p, "/resources/:id/asset/") {
 		return false
 	}
-	// Public market reads are ordinary discovery. Publishing grants, private
-	// drafts and the two confirmation actions remain on the desktop UI path.
+	// Public market reads & local installs/forks are ordinary workspace capabilities.
+	// Publishing grants, private drafts and the two confirmation actions remain on the desktop UI path.
 	if p == "/skills/market" || strings.HasPrefix(p, "/skills/market/") {
+		if method == http.MethodPost && (p == "/skills/market/install" || p == "/skills/market/fork") {
+			return true
+		}
 		if method != http.MethodGet {
 			return false
 		}
@@ -65,7 +68,7 @@ func businessRouteAllowed(method, p string) bool {
 	if method == http.MethodGet && (p == "/media-upscale/capabilities" || p == "/video-subtitle-erase/capabilities") {
 		return true
 	}
-	return p == "/workspace/model-config" || p == "/workspace/bootstrap" || p == "/ai/models"
+	return p == "/workspace/model-config" || p == "/workspace/model-config/capability" || p == "/workspace/bootstrap" || p == "/ai/models" || p == "/ai/request-urls"
 }
 
 func businessToolCategory(p string) string {
@@ -164,6 +167,18 @@ func (t BusinessTool) AssistantBlockPolicy() (kind, reason, msg string, blocked 
 	if t.Method != http.MethodGet && (t.Path == "/canvas-projects" || strings.HasPrefix(t.Path, "/canvas-projects/") || t.Path == "/creation-runs/:id/canvas" || t.Path == "/creation-runs/:id/canvas-commit") {
 		return "permission", "use_canvas_operation",
 			"新建、修改或删除画布请使用专用的 canvas.create / canvas.* 工具，以保留回合快照、版本校验与撤销记录", true
+	}
+	if t.Method != http.MethodGet && t.Path == "/workspace/model-config" {
+		return "permission", "use_ecosystem_operation",
+			"修改模型渠道配置请使用专用的 workspace.channel.upsert 工具（需用户单次确认），内置助手不能通过 business.call 绕过确认直接覆盖整份配置", true
+	}
+	if t.Method != http.MethodGet && (t.Path == "/plugins" || strings.HasPrefix(t.Path, "/plugins/")) {
+		return "permission", "use_ecosystem_operation",
+			"安装或修改插件请使用专用的 plugin.install / plugin.protocol.install 工具（需用户单次确认），内置助手不能通过 business.call 绕过确认", true
+	}
+	if t.Method != http.MethodGet && (t.Path == "/skills" || strings.HasPrefix(t.Path, "/skills/")) {
+		return "permission", "use_ecosystem_operation",
+			"新增、修改或安装技能请使用专用的 skill.draft / skill.market.install / skill.github.install 工具，内置助手不能通过 business.call 绕过确认", true
 	}
 	if t.Method == http.MethodGet && (t.Path == "/canvas-projects/:id/events" || t.Path == "/tasks/:id/text-events") {
 		return "invalid", "streaming_route_unsupported",

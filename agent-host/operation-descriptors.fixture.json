@@ -3109,6 +3109,199 @@
     "replay": "safe"
   },
   {
+    "id": "plugin.catalog",
+    "category": "workspace",
+    "summary": "查看已安装的协议插件与扩展插件包",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string",
+          "description": "按 ID、名称或描述过滤"
+        }
+      },
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "plugin.install",
+    "category": "workspace",
+    "summary": "从 BeefTV 插件市场、npm 包名或 github:owner/repo 安装社区插件包（升级保留；内置助手需用户确认）",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "registry": {
+          "description": "可选 npm 源（默认 npmmirror）",
+          "type": "string"
+        },
+        "source": {
+          "description": "市场插件 ID、npm 包名、github:owner/repo 或远程 .tgz 地址",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "plugin.market.search",
+    "category": "workspace",
+    "summary": "搜索 BeefTV 插件市场与精选社区插件包",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string",
+          "description": "搜索关键词"
+        },
+        "registry": {
+          "type": "string",
+          "description": "可选下载源（默认 npmmirror）"
+        }
+      },
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "plugin.protocol.install",
+    "category": "workspace",
+    "summary": "将已校验的自定义声明式协议插件打包安装到工作区并立即热加载生效（要求 ID 以 custom- 开头，升级保留；内置助手需用户确认）",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "fileName": {
+          "description": "可选包文件名（默认 \u003cid\u003e.beeftv-plugin）",
+          "type": "string"
+        },
+        "manifest": {
+          "description": "已通过 plugin.protocol.validate/try 校验的 beeftv.plugin/v2 manifest JSON 对象或字符串"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "readme": {
+          "description": "可选 README.md 说明文档",
+          "type": "string"
+        }
+      },
+      "required": [
+        "manifest",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "plugin.protocol.try",
+    "category": "workspace",
+    "summary": "离线试跑声明式协议插件，预览最终构造出的 HTTP Method/URL/Headers/Body/Auth，核对是否与第三方 API 文档一致",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {
+        "manifest": {
+          "description": "beeftv.plugin/v2 manifest JSON 对象或字符串"
+        },
+        "interfaceId": {
+          "type": "string",
+          "description": "多接口插件时指定 providers[].id"
+        },
+        "model": {
+          "type": "string",
+          "description": "测试模型 ID，默认 test-model"
+        },
+        "prompt": {
+          "type": "string",
+          "description": "测试提示词"
+        },
+        "baseUrl": {
+          "type": "string",
+          "description": "可选覆盖 baseUrl"
+        },
+        "options": {
+          "type": "object",
+          "description": "可选 providerOptions 参数对象"
+        }
+      },
+      "required": [
+        "manifest"
+      ],
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "plugin.protocol.validate",
+    "category": "workspace",
+    "summary": "离线校验声明式协议插件 manifest.json（beeftv.plugin/v2），不发请求不落盘",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {
+        "manifest": {
+          "description": "beeftv.plugin/v2 manifest JSON 对象或字符串"
+        }
+      },
+      "required": [
+        "manifest"
+      ],
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
     "id": "project.bible.get",
     "category": "library",
     "summary": "读取当前项目或画布共享的创作设定集（角色外观、画风、色彩、场景、镜头规范与创作禁忌）",
@@ -3365,7 +3558,7 @@
   {
     "id": "skill.draft",
     "category": "workspace",
-    "summary": "保存私人技能草稿（不上传）",
+    "summary": "创建或更新私人技能草稿（支持附带 references/、scripts/ 等多文件，不上传市场）",
     "readOnly": false,
     "scope": "canvas",
     "params": {
@@ -3377,7 +3570,15 @@
         "description": {
           "type": "string"
         },
+        "files": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "可选辅助文件（相对路径 -\u003e UTF-8 文本），例如 {\"references/guide.md\":\"...\",\"scripts/helper.py\":\"...\"}",
+          "type": "object"
+        },
         "instruction": {
+          "description": "SKILL.md 正文内容",
           "type": "string"
         },
         "name": {
@@ -3385,6 +3586,21 @@
         },
         "operationId": {
           "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "skillId": {
+          "description": "可选：提供则更新已有私人技能，否则创建新技能",
+          "type": "string"
+        },
+        "tag": {
+          "description": "技能分类，默认 others",
+          "enum": [
+            "drama",
+            "ecommerce",
+            "creative",
+            "social",
+            "others"
+          ],
           "type": "string"
         }
       },
@@ -3496,6 +3712,53 @@
     "replay": "safe"
   },
   {
+    "id": "skill.github.install",
+    "category": "workspace",
+    "summary": "从 GitHub 仓库安装技能到当前工作区（升级保留；内置助手需用户确认）",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "autoUpdate": {
+          "description": "是否自动同步更新",
+          "type": "boolean"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "ref": {
+          "description": "可选分支或 tag",
+          "type": "string"
+        },
+        "subdir": {
+          "description": "可选子目录路径",
+          "type": "string"
+        },
+        "tag": {
+          "description": "可选技能分类标签",
+          "type": "string"
+        },
+        "url": {
+          "description": "GitHub 仓库或子目录链接",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
     "id": "skill.market.file",
     "category": "workspace",
     "summary": "读取公共技能指定版本的文件",
@@ -3560,6 +3823,42 @@
       "canvas"
     ],
     "replay": "safe"
+  },
+  {
+    "id": "skill.market.install",
+    "category": "workspace",
+    "summary": "从 BeefTV 技能市场安装指定版本技能到当前工作区（升级保留；内置助手需用户确认）",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "releaseId": {
+          "description": "发布版本 ID",
+          "type": "string"
+        },
+        "skillId": {
+          "description": "技能市场 ID",
+          "type": "string"
+        }
+      },
+      "required": [
+        "skillId",
+        "releaseId",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
   },
   {
     "id": "skill.market.search",
@@ -3859,5 +4158,298 @@
       "canvas"
     ],
     "replay": "safe"
+  },
+  {
+    "id": "web.fetch",
+    "category": "workspace",
+    "summary": "读取公开网页或API文档正文（零配置可用）",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "公开http/https链接"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "分页字符偏移"
+        },
+        "maxChars": {
+          "type": "integer",
+          "minimum": 500,
+          "maximum": 32000,
+          "description": "单页上限，默认16000"
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "web.search",
+    "category": "workspace",
+    "summary": "联网搜索公开网页与文档",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "搜索关键词"
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20,
+          "description": "条数，默认8"
+        },
+        "needContent": {
+          "type": "boolean",
+          "description": "是否附正文摘要"
+        }
+      },
+      "required": [
+        "query"
+      ],
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "workspace.channel.list",
+    "category": "workspace",
+    "summary": "查看已配置模型渠道（已脱敏）、默认模型、可用协议插件列表及联网搜索状态",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "workspace.channel.probe",
+    "category": "workspace",
+    "summary": "按协议计算请求地址并探测第三方模型渠道的可用模型列表（不写入配置、不回显密钥）",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {
+        "channelId": {
+          "type": "string",
+          "description": "可选：探测已有渠道时可填 channelId 以同源复用已存密钥（此时 baseUrl 可省略）"
+        },
+        "baseUrl": {
+          "type": "string",
+          "description": "第三方服务 Base URL（传 channelId 时可省略）"
+        },
+        "apiFormat": {
+          "type": "string",
+          "description": "渠道协议格式（如 openai / anthropic / gemini，默认 openai）"
+        },
+        "apiKey": {
+          "type": "string",
+          "description": "可选 API Key（不会写入磁盘也不回显）"
+        },
+        "fetchModels": {
+          "type": "boolean",
+          "description": "是否实际请求上游 /models 接口探测可用模型，默认 true"
+        }
+      },
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "workspace.channel.upsert",
+    "category": "workspace",
+    "summary": "增量新增或更新单个第三方模型渠道（自动保留其他渠道与已有密钥，绝不回显明文密钥；内置助手需用户确认）",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "apiFormat": {
+          "description": "基础格式：openai / anthropic / gemini，默认 openai",
+          "type": "string"
+        },
+        "apiKey": {
+          "description": "API Key（更新已有渠道时留空则保留原密钥）",
+          "type": "string"
+        },
+        "baseUrl": {
+          "description": "第三方服务 Base URL",
+          "type": "string"
+        },
+        "customHeaders": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "可选自定义请求头",
+          "type": "object"
+        },
+        "enabled": {
+          "description": "是否启用，默认 true",
+          "type": "boolean"
+        },
+        "id": {
+          "description": "渠道 ID（留空则按名称或域名自动生成）",
+          "type": "string"
+        },
+        "modelProfiles": {
+          "description": "可选：逐模型能力与协议映射 [{model, capability, protocol, displayName}]",
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "models": {
+          "description": "模型 ID 列表",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "name": {
+          "description": "展示名称，如 DeepSeek 官方",
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "secretKey": {
+          "description": "可选 Secret Key（如火山/腾讯 AK+SK 协议）",
+          "type": "string"
+        },
+        "setAsDefault": {
+          "additionalProperties": false,
+          "properties": {
+            "assistant": {
+              "description": "设为默认内置创作助手模型的模型 ID",
+              "type": "string"
+            },
+            "audio": {
+              "description": "设为默认配音/音频模型的模型 ID",
+              "type": "string"
+            },
+            "image": {
+              "description": "设为默认生图模型的模型 ID",
+              "type": "string"
+            },
+            "text": {
+              "description": "设为默认文本/脚本模型的模型 ID",
+              "type": "string"
+            },
+            "video": {
+              "description": "设为默认生视频模型的模型 ID",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "baseUrl",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.web_search.configure",
+    "category": "workspace",
+    "summary": "配置工作区联网搜索模式、服务商、接口地址与 API Key（加密保存且升级保留，内置助手调用前需用户确认）",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "apiKey": {
+          "description": "搜索 API Key（留空保留已保存密钥；绝不回显明文）",
+          "type": "string"
+        },
+        "baseUrl": {
+          "description": "接口地址；deepseek 留空默认 https://api.deepseek.com/v1",
+          "type": "string"
+        },
+        "clearApiKey": {
+          "description": "是否清除已保存的搜索 API Key",
+          "type": "boolean"
+        },
+        "mode": {
+          "description": "auto=官方算力优先，custom=仅用自定义搜索，off=关闭",
+          "enum": [
+            "auto",
+            "custom",
+            "off"
+          ],
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "provider": {
+          "description": "自定义搜索服务类型，默认 deepseek",
+          "enum": [
+            "deepseek",
+            "tavily",
+            "exa",
+            "custom"
+          ],
+          "type": "string"
+        },
+        "test": {
+          "description": "保存后是否立即发起一次连通性测试",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
   }
 ]

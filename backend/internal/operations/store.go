@@ -188,7 +188,10 @@ func runsOutsideOperationTx(op string) bool {
 	switch op {
 	case "task.cancel", "canvas.external.write.undo", "business.call",
 		"canvas.video.extract_frames", "canvas.video.separate_audio",
-		"canvas.media.upscale", "canvas.video.smart_erase":
+		"canvas.media.upscale", "canvas.video.smart_erase",
+		"workspace.channel.upsert", "workspace.web_search.configure",
+		"plugin.protocol.install", "plugin.install",
+		"skill.market.install", "skill.github.install", "skill.draft":
 		return true
 	default:
 		return false

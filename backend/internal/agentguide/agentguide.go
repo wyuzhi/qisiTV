@@ -24,6 +24,7 @@ var managedSkillNames = []string{
 	"beeftv-climax-first",
 	"beeftv-media-review",
 	"beeftv-timeline-deliver",
+	"beeftv-ecosystem",
 }
 
 //go:embed all:skilldata

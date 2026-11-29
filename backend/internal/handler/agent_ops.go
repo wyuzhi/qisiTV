@@ -301,10 +301,14 @@ func RegisterAgentOpsRoutes(r gin.IRouter, svc agentOpsService, store *agentops.
 			return
 		}
 		caller = withRequestScope(caller, scope)
+		turnCanvasID := ""
+		if scope != nil {
+			turnCanvasID = strings.TrimSpace(scope.CanvasID)
+		}
 		result, execErr := registry.Execute(agentops.Request{
 			Context: c.Request.Context(),
 			OpID:    req.OpID, Op: c.Param("op"), UserID: user.ID, Caller: caller, Params: req.Params,
-			TurnID: turnID,
+			TurnID: turnID, TurnCanvasID: turnCanvasID,
 		})
 		if execErr != nil {
 			opErr := agentops.AsError(execErr)

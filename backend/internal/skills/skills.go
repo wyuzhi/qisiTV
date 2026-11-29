@@ -113,6 +113,7 @@ type SkillMutationRequest struct {
 	SkillName     string               `json:"skillName"`
 	Description   string               `json:"description"`
 	Instruction   string               `json:"instruction"`
+	Files         map[string]string    `json:"files,omitempty"`
 	Tag           string               `json:"tag"`
 	IsPrivate     bool                 `json:"isPrivate"`
 	MarkdownURL   string               `json:"markdownUrl"`
