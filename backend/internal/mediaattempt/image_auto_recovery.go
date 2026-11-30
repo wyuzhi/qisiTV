@@ -120,14 +120,19 @@ func (s *Service) RecoverFailedImage(ctx context.Context, candidate model.Task) 
 	}
 	var outcome string
 	var recoveryErr error
+	managedMissing := false
 	if task.RecoveryOutcome != nil && *task.RecoveryOutcome != "" && !recheck {
 		outcome = *task.RecoveryOutcome
 	} else {
 		var result []byte
-		result, outcome, recoveryErr = s.FailedImageResult(ctx, *task)
-		if task.ImageJobID == "" {
-			if latest, loadErr := s.repo.Task(task.ID); loadErr == nil && latest != nil && latest.ImageJobID != "" {
+		result, outcome, managedMissing, recoveryErr = s.failedImageResult(ctx, *task)
+		if latest, loadErr := s.repo.Task(task.ID); loadErr == nil && latest != nil {
+			if task.ImageJobID == "" && latest.ImageJobID != "" {
 				task.ImageJobID = latest.ImageJobID
+			}
+			if latest.BeefBillingState != nil {
+				task.BeefBillingState = latest.BeefBillingState
+				task.BeefReconcileDeadline = latest.BeefReconcileDeadline
 			}
 		}
 		if len(result) > 0 && recoveryErr == nil {
@@ -139,7 +144,11 @@ func (s *Service) RecoverFailedImage(ctx context.Context, candidate model.Task) 
 			}
 		}
 	}
-	settlementErr := s.SyncFailedImageBeefSettlement(ctx, task)
+	var settlementErr error
+	// 托管查询刚返回 404 且未补交时，同轮不再紧接着发第二次 /v1/media/tasks 结算查询。
+	if !managedMissing {
+		settlementErr = s.SyncFailedImageBeefSettlement(ctx, task)
+	}
 	if recoveryErr == nil && settlementErr != nil {
 		recoveryErr = settlementErr
 	}
@@ -156,6 +165,9 @@ func (s *Service) RecoverFailedImage(ctx context.Context, candidate model.Task) 
 		} else if a, loadErr := s.repo.LatestRouteAttempt(task.ID); loadErr == nil {
 			if row, loadErr := s.repo.ImageSubmission(a.ID, task.ID, task.UserID); loadErr == nil {
 				delay = min(15*time.Minute, 30*time.Second*time.Duration(1<<min(row.SendCount, 5)))
+				if (managedMissing || beeftv.IsMediaTaskNotFound(recoveryErr)) && !row.CreatedAt.IsZero() {
+					delay = max(delay, missingMediaRecoveryBackoff(time.Since(row.CreatedAt)))
+				}
 			}
 		}
 		at := time.Now().Add(delay)
@@ -173,6 +185,19 @@ func (s *Service) RecoverFailedImage(ctx context.Context, candidate model.Task) 
 		return err
 	}
 	return recoveryErr
+}
+
+func missingMediaRecoveryBackoff(age time.Duration) time.Duration {
+	switch {
+	case age >= 2*time.Hour:
+		return 15 * time.Minute
+	case age >= 30*time.Minute:
+		return 5 * time.Minute
+	case age >= 5*time.Minute:
+		return 2 * time.Minute
+	default:
+		return 30 * time.Second
+	}
 }
 
 func (s *Service) ResolveImageRecoveryConfig(task model.Task) (generation.Config, bool) {
@@ -281,25 +306,35 @@ func (s *Service) SyncFailedImageBeefSettlement(ctx context.Context, task *model
 }
 
 func (s *Service) FailedImageResult(ctx context.Context, task model.Task) ([]byte, string, error) {
-	return s.FailedImageResultWith(ctx, task, func(req *http.Request, admit func() error) ([]byte, string, error) {
+	result, outcome, _, err := s.failedImageResult(ctx, task)
+	return result, outcome, err
+}
+
+func (s *Service) failedImageResult(ctx context.Context, task model.Task) ([]byte, string, bool, error) {
+	return s.failedImageResultWith(ctx, task, func(req *http.Request, admit func() error) ([]byte, string, error) {
 		return generation.DoBinaryWithDispatchAdmission(req.WithContext(s.runtime.Receipts(req.Context())), admit)
 	})
 }
 
 func (s *Service) FailedImageResultWith(ctx context.Context, task model.Task, send func(*http.Request, func() error) ([]byte, string, error)) ([]byte, string, error) {
+	result, outcome, _, err := s.failedImageResultWith(ctx, task, send)
+	return result, outcome, err
+}
+
+func (s *Service) failedImageResultWith(ctx context.Context, task model.Task, send func(*http.Request, func() error) ([]byte, string, error)) ([]byte, string, bool, error) {
 	all, err := s.repo.ImageRecoveryEvidence([]string{task.ID})
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	evidence := all[task.ID]
 	attempt, submission := evidence.Attempt, evidence.Submission
 	if (ManagedTaskConnection(task) || (attempt != nil && attempt.ChannelID == beeftv.ChannelID)) && (attempt == nil || submission == nil || attempt.RouteRun != task.RouteRun) {
-		return nil, "", imageRecoveryError{errors.New("原任务查询信息暂不可用，尚未确认结果")}
+		return nil, "", false, imageRecoveryError{errors.New("原任务查询信息暂不可用，尚未确认结果")}
 	}
 	if attempt != nil && submission != nil && attempt.RouteRun == task.RouteRun {
 		row, loadErr := s.repo.ImageSubmission(attempt.ID, task.ID, task.UserID)
 		if loadErr != nil {
-			return nil, "", loadErr
+			return nil, "", false, loadErr
 		}
 		queryCtx := context.WithValue(s.runtime.ForTask(ctx, task), TaskContext{}, task)
 		// 原任务仍在生成时会一直等；手动取回的请求不能因此一直挂着，到时照常返回「还在确认中」，后台接着跟进。
@@ -311,28 +346,28 @@ func (s *Service) FailedImageResultWith(ctx context.Context, task model.Task, se
 					outcome, resubmitted, resolveErr := s.ResolveMissingManagedSubmission(queryCtx, task)
 					switch {
 					case outcome != "":
-						return nil, outcome, nil
+						return nil, outcome, true, nil
 					case resubmitted:
-						return nil, "", imageRecoveryError{ErrManagedResubmitted}
+						return nil, "", false, imageRecoveryError{ErrManagedResubmitted}
 					case resolveErr != nil:
-						return nil, "", resolveErr
+						return nil, "", true, resolveErr
 					}
-					return nil, "", imageRecoveryError{collectErr}
+					return nil, "", true, imageRecoveryError{collectErr}
 				}
 				if beeftv.IsTerminalMediaTaskError(collectErr) {
-					return nil, localtask.RecoveryNoResult, nil
+					return nil, localtask.RecoveryNoResult, false, nil
 				}
-				return nil, "", collectErr
+				return nil, "", false, collectErr
 			}
 			body, marshalErr := json.Marshal(recovered)
-			return body, "", marshalErr
+			return body, "", false, marshalErr
 		}
 	}
 	receipt, err := s.repo.ImageCreateReceipt(task.UserID, task.ID)
 	// 同键恢复也会追加创建日志。历史日志有歧义时不能挑一个旧成功结果，
 	// 但仍可由当前轮次的冻结请求及原键向网关取回确切回执。
 	if err != nil && !errors.Is(err, repository.ErrAmbiguousImageCreateReceipts) {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	if receipt != nil && attempt != nil {
 		started := receipt.StartedAt
@@ -346,51 +381,51 @@ func (s *Service) FailedImageResultWith(ctx context.Context, task model.Task, se
 	result, _, receiptErr := imageResultFromReceiptContext(ctx, receipt)
 	var dns *outbound.DNSResolutionError
 	if errors.As(receiptErr, &dns) || errors.Is(receiptErr, context.Canceled) || errors.Is(receiptErr, context.DeadlineExceeded) {
-		return nil, "", receiptErr
+		return nil, "", false, receiptErr
 	}
 	if len(result) > 0 && receiptErr == nil {
-		return result, "", nil
+		return result, "", false, nil
 	}
 
 	if attempt != nil && attempt.RouteRun == task.RouteRun && attempt.DispatchState == "rejected_no_job" && (submission == nil || !submission.ResponseAccepted) {
-		return nil, localtask.RecoveryNoResult, nil
+		return nil, localtask.RecoveryNoResult, false, nil
 	}
 	if receipt != nil {
 		if conclusion := ImageReceiptConclusion(receipt.StatusCode, receipt.ResponseBody); conclusion != "" {
-			return nil, conclusion, nil
+			return nil, conclusion, false, nil
 		}
 	}
 	if submission == nil || attempt == nil || attempt.RouteRun != task.RouteRun || (attempt.DispatchState != "accepted" && attempt.DispatchState != "submission_unknown") {
-		return nil, localtask.RecoveryUnrecoverable, nil
+		return nil, localtask.RecoveryUnrecoverable, false, nil
 	}
 	// 仅实际恢复需要读取完整冻结请求，读投影始终只查询小字段。
 	row, err := s.repo.ImageSubmission(attempt.ID, task.ID, task.UserID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, localtask.RecoveryUnrecoverable, nil
+		return nil, localtask.RecoveryUnrecoverable, false, nil
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	if FrozenRequestExpired(row) {
-		return nil, localtask.RecoveryUnrecoverable, nil
+		return nil, localtask.RecoveryUnrecoverable, false, nil
 	}
 	safe, err := s.SafeFrozenImageReplay(task, attempt, row)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	if !safe {
-		return nil, localtask.RecoveryUnrecoverable, nil
+		return nil, localtask.RecoveryUnrecoverable, false, nil
 	}
 	wire, err := s.ImageSubmissionWire(row)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	available, err := s.ImageRecoveryChannelAvailable(attempt, wire)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	if !available {
-		return nil, localtask.RecoveryUnrecoverable, nil
+		return nil, localtask.RecoveryUnrecoverable, false, nil
 	}
 	ctx = s.runtime.ForTask(ctx, task)
 	metadata := callMeta(ctx)
@@ -401,37 +436,37 @@ func (s *Service) FailedImageResultWith(ctx context.Context, task model.Task, se
 	data, _, sendErr := s.SendImageSubmissionWithMode(bounded, task, row, send, generation.SleepContext, true)
 	if sendErr != nil {
 		if errors.Is(sendErr, ErrIdentityUnavailable) {
-			return nil, localtask.RecoveryUnrecoverable, nil
+			return nil, localtask.RecoveryUnrecoverable, false, nil
 		}
 		var upstream generation.HTTPError
 		if errors.As(sendErr, &upstream) {
 			if upstream.StatusCode == http.StatusUnauthorized || upstream.StatusCode == http.StatusForbidden {
-				return nil, localtask.RecoveryUnrecoverable, nil
+				return nil, localtask.RecoveryUnrecoverable, false, nil
 			}
 			switch imageReceiptErrorCode(upstream.Body) {
 			case "image_result_unknown", "image_result_expired", "idempotency_conflict":
-				return nil, localtask.RecoveryUnrecoverable, nil
+				return nil, localtask.RecoveryUnrecoverable, false, nil
 			}
 			// 原键的明确终态失败并不代表未计费。
 			if upstream.IdempotencyReplayed && upstream.StatusCode >= 400 && upstream.StatusCode < 500 && upstream.StatusCode != 408 && upstream.StatusCode != 409 && upstream.StatusCode != 429 {
-				return nil, localtask.RecoveryNoResult, nil
+				return nil, localtask.RecoveryNoResult, false, nil
 			}
 		}
-		return nil, "", sendErr
+		return nil, "", false, sendErr
 	}
 	if conclusion := ImageReceiptConclusion(http.StatusOK, string(data)); conclusion != "" {
-		return nil, conclusion, nil
+		return nil, conclusion, false, nil
 	}
 	var payload generation.ImageResponse
 	if err := json.Unmarshal(data, &payload); err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	images, err := generation.ImageDataURLs(payload)
 	if err != nil {
-		return nil, "", err
+		return nil, "", false, err
 	}
 	result, err = json.Marshal(map[string]any{"mode": "image", "images": images})
-	return result, "", err
+	return result, "", false, err
 }
 
 func ImageReceiptConclusion(statusCode int, body string) string {

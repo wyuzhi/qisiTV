@@ -571,19 +571,51 @@ func (c *MediaClient) Collect(ctx context.Context, ref, kind string, legacy bool
 	return c.wait(ctx, ref, kind, legacy, true)
 }
 
+var (
+	mediaPollInterval          = 2500 * time.Millisecond
+	mediaWaitMaxBackoff        = 30 * time.Second
+	mediaWaitMaxNotFoundMisses = 6
+)
+
+func mediaWaitDelay(consecutiveMissing, consecutiveErrors int) time.Duration {
+	base := mediaPollInterval
+	if base <= 0 {
+		base = 2500 * time.Millisecond
+	}
+	misses := max(consecutiveMissing, consecutiveErrors)
+	if misses <= 1 {
+		return base
+	}
+	delay := base * time.Duration(1<<min(misses-1, 4))
+	if mediaWaitMaxBackoff > 0 && delay > mediaWaitMaxBackoff {
+		return mediaWaitMaxBackoff
+	}
+	return delay
+}
+
 func (c *MediaClient) wait(ctx context.Context, ref, kind string, legacy, stopWhenMissing bool) (map[string]any, error) {
+	consecutiveMissing := 0
+	consecutiveErrors := 0
 	for {
 		task, err := c.Query(ctx, ref, kind)
-		if stopWhenMissing && IsMediaTaskNotFound(err) {
-			return nil, err
-		}
 		if err == nil {
+			consecutiveMissing = 0
+			consecutiveErrors = 0
 			switch task.Status {
 			case "completed":
 				return c.Result(ctx, task, legacy)
 			case "failed":
 				return nil, task.failure()
 			}
+		} else if IsMediaTaskNotFound(err) {
+			consecutiveMissing++
+			consecutiveErrors = 0
+			if stopWhenMissing || (mediaWaitMaxNotFoundMisses > 0 && consecutiveMissing >= mediaWaitMaxNotFoundMisses) {
+				return nil, err
+			}
+		} else {
+			consecutiveErrors++
+			consecutiveMissing = 0
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -593,7 +625,7 @@ func (c *MediaClient) wait(ctx context.Context, ref, kind string, legacy, stopWh
 				return nil, err
 			}
 		} else {
-			timer := time.NewTimer(2500 * time.Millisecond)
+			timer := time.NewTimer(mediaWaitDelay(consecutiveMissing, consecutiveErrors))
 			select {
 			case <-ctx.Done():
 				timer.Stop()

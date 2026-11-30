@@ -189,7 +189,9 @@ func (s *Service) ShouldDeferImageRecovery(task model.Task, taskErr error, provi
 	}
 	row, err := s.repo.ImageSubmission(attempt.ID, task.ID, task.UserID)
 	if err == nil && s.isManagedImageSubmission(task, attempt, row) {
-		return true
+		// 连续 404 说明原编号在服务端查不到，退回 failed(submission_unknown) 交由后台低频复查
+		// 与用户「继续取回」按原编号安全补交，不再留在 running 里高频重进 Wait。
+		return !beeftv.IsMediaTaskNotFound(taskErr)
 	}
 	if err != nil || FrozenRequestExpired(row) {
 		return false
@@ -229,6 +231,13 @@ func (s *Service) DeferImageRecovery(task model.Task) error {
 	if row.ResponseAccepted {
 		stage = "图片已生成，保存失败，将稍后重试"
 		delay = min(15*time.Minute, time.Minute*time.Duration(1<<min(max(row.SendCount-1, 0), 4)))
+	} else if !row.CreatedAt.IsZero() {
+		switch age := time.Since(row.CreatedAt); {
+		case age >= time.Hour:
+			delay = 2 * time.Minute
+		case age >= 10*time.Minute:
+			delay = 30 * time.Second
+		}
 	}
 	if task.FailureDiagnostics != nil {
 		task.FailureDiagnostics.ExecutionResult = "pending"
