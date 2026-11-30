@@ -418,7 +418,11 @@ func effectiveOrigin(provider Provider, baseURL string) string {
 	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
 		return ""
 	}
-	return strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
+	scheme, host := strings.ToLower(parsed.Scheme), strings.ToLower(parsed.Host)
+	if port := parsed.Port(); (scheme == "https" && port == "443") || (scheme == "http" && port == "80") {
+		host = strings.TrimSuffix(host, ":"+port)
+	}
+	return scheme + "://" + host
 }
 
 // EffectiveBaseURL resolves the concrete endpoint root for a provider.

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
     defaultWebSearchBaseUrl,
+    hasSavedWebSearchKey,
     webSearchStatusDescription,
     type WebSearchConfig,
 } from "../src/services/api/web-search";
@@ -11,6 +12,17 @@ describe("web-search settings helpers", () => {
         expect(defaultWebSearchBaseUrl("tavily")).toBe("https://api.tavily.com");
         expect(defaultWebSearchBaseUrl("exa")).toBe("https://api.exa.ai");
         expect(defaultWebSearchBaseUrl("custom")).toBe("");
+    });
+
+    test("only the saved provider and effective origin may reuse a stored key", () => {
+        const saved: WebSearchConfig = { provider: "deepseek", baseUrl: "", defaultBaseUrl: defaultWebSearchBaseUrl("deepseek"), hasApiKey: true, mode: "custom", managedReady: false, effectiveSource: "custom" };
+        expect(hasSavedWebSearchKey(saved, "deepseek", "https://API.DEEPSEEK.COM/v2/")).toBe(true);
+        expect(hasSavedWebSearchKey(saved, "deepseek", "https://api.deepseek.com:443/v1")).toBe(true);
+        for (const base of ["http://api.deepseek.com/v1", "https://api.deepseek.com:18182/v1", "https://other.example/v1", "/v1"]) {
+            expect(hasSavedWebSearchKey(saved, "deepseek", base)).toBe(false);
+        }
+        expect(hasSavedWebSearchKey(saved, "tavily", saved.defaultBaseUrl)).toBe(false);
+        expect(hasSavedWebSearchKey({ ...saved, hasApiKey: false }, "deepseek", "")).toBe(false);
     });
 
     test("renders clear plain-language status copy across modes", () => {

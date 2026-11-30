@@ -3,6 +3,7 @@ package websearch
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -199,6 +200,17 @@ func TestWebSearchProviderOriginChangeClearsKeyAndSanitizesErrors(t *testing.T) 
 		t.Fatalf("expected sanitized 400 error without raw upstream secret, got %v", err)
 	}
 
+	// Changing providers without a new URL drops the previous provider override for a test run, just as saving does.
+	if _, err := svc.Save(UpdateInput{Provider: &provDS, BaseURL: &baseCustom}); err != nil {
+		t.Fatal(err)
+	}
+	customProvider := "custom"
+	hitsBeforeSwitch := customHits
+	_, err = svc.Test(context.Background(), TestInput{Provider: &customProvider, APIKey: &testKey})
+	if err == nil || customHits != hitsBeforeSwitch {
+		t.Fatal("provider test reused the previous provider's endpoint")
+	}
+
 	// Deeply nested HTML (>150 levels) and many text nodes must extract cleanly without stack/O(n^2) issues.
 	var sb strings.Builder
 	sb.WriteString("<html><head><title>Deep</title></head><body>")
@@ -216,5 +228,77 @@ func TestWebSearchProviderOriginChangeClearsKeyAndSanitizesErrors(t *testing.T) 
 	title, extracted := extractReadableHTML([]byte(sb.String()))
 	if title != "Deep" || !strings.Contains(extracted, "word") {
 		t.Fatalf("unexpected HTML extraction: title=%q len=%d", title, len(extracted))
+	}
+}
+
+type searchTestTransport func(*http.Request) (*http.Response, error)
+
+func (f searchTestTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestSearchEffectiveOriginMatchesBrowser(t *testing.T) {
+	for _, pair := range [][2]string{
+		{"https://EXAMPLE.com:443/v1", "https://example.com"},
+		{"http://[::1]:80/path", "http://[::1]"},
+		{"http://127.0.0.1:18081/v1", "http://127.0.0.1:18081"},
+		{"", effectiveOrigin(ProviderDeepSeek, DefaultDeepSeekBase)},
+	} {
+		if got := effectiveOrigin(ProviderDeepSeek, pair[0]); got != pair[1] {
+			t.Errorf("effectiveOrigin(%q) = %q, want %q", pair[0], got, pair[1])
+		}
+	}
+}
+
+func TestSearchSaveAndTestBindCredentialsToProviderAndOrigin(t *testing.T) {
+	mode, deepseek, tavily := "custom", "deepseek", "tavily"
+	originalURL, sameOrigin, differentOrigin := "http://127.0.0.1:18081/v1", "http://127.0.0.1:18081/other", "http://127.0.0.1:18082/v1"
+	originalKey, replacementKey := "original-test-value", "replacement-test-value"
+	for _, tc := range []struct {
+		name                   string
+		provider, base, newKey *string
+		wantBase, wantKey      string
+	}{
+		{"unchanged endpoint", nil, nil, nil, originalURL, originalKey},
+		{"same origin path", nil, &sameOrigin, nil, sameOrigin, originalKey},
+		{"new origin without key", nil, &differentOrigin, nil, differentOrigin, ""},
+		{"new origin with key", nil, &differentOrigin, &replacementKey, differentOrigin, replacementKey},
+		{"new provider at same origin", &tavily, &sameOrigin, nil, sameOrigin, ""},
+		{"new provider and key", &tavily, &differentOrigin, &replacementKey, differentOrigin, replacementKey},
+		{"new provider uses its default", &tavily, nil, nil, DefaultTavilyBase, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := NewService(t.TempDir(), nil)
+			if _, err := svc.Save(UpdateInput{Mode: &mode, Provider: &deepseek, BaseURL: &originalURL, APIKey: &originalKey}); err != nil {
+				t.Fatal(err)
+			}
+			requests := 0
+			svc.apiHTTPClient = &http.Client{Transport: searchTestTransport(func(r *http.Request) (*http.Response, error) {
+				requests++
+				if !strings.HasPrefix(r.URL.String(), strings.TrimSuffix(tc.wantBase, "/")+"/") || r.Header.Get("Authorization") != "Bearer "+tc.wantKey {
+					t.Error("test request used an unexpected endpoint or credential")
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"results":[]}`)), Header: http.Header{}}, nil
+			})}
+			_, err := svc.Test(context.Background(), TestInput{Provider: tc.provider, BaseURL: tc.base, APIKey: tc.newKey})
+			if tc.wantKey == "" {
+				if err == nil || requests != 0 {
+					t.Fatal("expected an unconfigured provider, without a test request")
+				}
+			} else if err != nil || requests != 1 {
+				t.Fatalf("expected one successful test: %v", err)
+			}
+			unchanged, err := svc.LoadResolved()
+			if err != nil || unchanged.APIKey != originalKey || unchanged.BaseURL != originalURL || unchanged.Provider != ProviderDeepSeek {
+				t.Fatal("test modified saved configuration")
+			}
+			if _, err := svc.Save(UpdateInput{Provider: tc.provider, BaseURL: tc.base, APIKey: tc.newKey}); err != nil {
+				t.Fatal(err)
+			}
+			after, err := svc.LoadResolved()
+			if err != nil || after.APIKey != tc.wantKey || EffectiveBaseURL(after.Provider, after.BaseURL) != tc.wantBase {
+				t.Fatal("saved settings chose an unexpected endpoint or credential")
+			}
+		})
 	}
 }

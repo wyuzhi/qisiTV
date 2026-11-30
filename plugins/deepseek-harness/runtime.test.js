@@ -1375,11 +1375,17 @@ test('turning auto-continue off withdraws a completion already injected', async 
 
 test('a wait past its deadline moves the tasks to the away list', async context => {
   const dir = await fsPromises.mkdtemp(join(tmpdir(), 'beeftv-await-'))
-  context.after(() => fsPromises.rm(dir, { recursive: true, force: true }))
   const runtime = { operations: [], baseURL: 'http://127.0.0.1:1/api', clientId: 'client', clientToken: 'token' }
   const runner = createAwaitRunner({
     awaitingPath: join(dir, 'awaiting.json'), runtimeOf: () => runtime,
     awaitMaximumMs: 80, taskGetIntervalMs: 10,
+  })
+  context.after(async () => {
+    try {
+      await runner.stopPlugin()
+    } finally {
+      await fsPromises.rm(dir, { recursive: true, force: true })
+    }
   })
   runner.dispatch({ type: 'workspaceConnected', workspaceId: 'w1' })
   runner.dispatch({ type: 'tasksSubmitted', sessionId: 's1', workspaceId: 'w1', taskIds: ['timeout-1'], agentStatus: 'idle' })

@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { useWebSearchSetting } from "@/hooks/use-web-search-setting";
 import {
     defaultWebSearchBaseUrl,
+    hasSavedWebSearchKey,
     WEB_SEARCH_MODE_OPTIONS,
     WEB_SEARCH_PROVIDER_OPTIONS,
     webSearchStatusDescription,
@@ -110,7 +111,8 @@ export function AccountWebSearchRow({ enabled }: { enabled: boolean }) {
     };
 
     const defaultPlaceholder = defaultWebSearchBaseUrl(provider);
-    const providerSwitched = Boolean(config && provider !== config.provider);
+    const hasSavedKey = hasSavedWebSearchKey(config, provider, baseUrl);
+    const busy = saving || testing;
     const shouldRenderForm =
         Boolean(config) &&
         effectiveMode !== "off" &&
@@ -132,7 +134,7 @@ export function AccountWebSearchRow({ enabled }: { enabled: boolean }) {
                         className="account-proxy-control"
                         aria-label="联网搜索模式"
                         value={effectiveMode}
-                        disabled={loading || saving || !config}
+                        disabled={loading || busy || !config}
                         options={WEB_SEARCH_MODE_OPTIONS}
                         onChange={(value) => void handleModeChange(value as WebSearchMode)}
                     />
@@ -151,6 +153,7 @@ export function AccountWebSearchRow({ enabled }: { enabled: boolean }) {
                             <span>搜索服务</span>
                             <Select
                                 value={provider}
+                                disabled={busy}
                                 options={WEB_SEARCH_PROVIDER_OPTIONS.map(({ label, value }) => ({ label, value }))}
                                 onChange={(val) => {
                                     setProvider(val);
@@ -164,8 +167,13 @@ export function AccountWebSearchRow({ enabled }: { enabled: boolean }) {
                             <span>接口地址（URL）</span>
                             <Input
                                 value={baseUrl}
+                                disabled={busy}
                                 placeholder={defaultPlaceholder ? `留空默认 ${defaultPlaceholder}` : "例如 https://search.example.com/v1"}
-                                onChange={(e) => setBaseUrl(e.target.value)}
+                                onChange={(e) => {
+                                    setBaseUrl(e.target.value);
+                                    setApiKey("");
+                                    setTestNote("");
+                                }}
                             />
                         </label>
                     </div>
@@ -173,9 +181,10 @@ export function AccountWebSearchRow({ enabled }: { enabled: boolean }) {
                         <span>API Key</span>
                         <Input.Password
                             value={apiKey}
+                            disabled={busy}
                             autoComplete="off"
                             placeholder={
-                                config?.hasApiKey && !providerSwitched
+                                hasSavedKey
                                     ? "已加密保存密钥，留空保持不变"
                                     : "填入搜索服务 API Key（加密保存，升级保留）"
                             }
@@ -183,14 +192,14 @@ export function AccountWebSearchRow({ enabled }: { enabled: boolean }) {
                         />
                     </label>
                     <div className="account-web-search-actions">
-                        <Button type="primary" size="small" loading={saving} onClick={() => void handleSaveCustom()}>
+                        <Button type="primary" size="small" loading={saving} disabled={testing} onClick={() => void handleSaveCustom()}>
                             保存搜索配置
                         </Button>
-                        <Button size="small" loading={testing} onClick={() => void handleTest(true)}>
+                        <Button size="small" loading={testing} disabled={saving} onClick={() => void handleTest(true)}>
                             测试搜索
                         </Button>
-                        {config?.hasApiKey ? (
-                            <Button size="small" disabled={saving} onClick={() => void handleClearKey()}>
+                        {hasSavedKey ? (
+                            <Button size="small" disabled={busy} onClick={() => void handleClearKey()}>
                                 清除密钥
                             </Button>
                         ) : null}

@@ -52,6 +52,24 @@ export function defaultWebSearchBaseUrl(provider: WebSearchProvider): string {
     return WEB_SEARCH_PROVIDER_OPTIONS.find((item) => item.value === provider)?.defaultUrl ?? "";
 }
 
+function searchCredentialOrigin(provider: WebSearchProvider, baseUrl: string): string | undefined {
+    const value = baseUrl.trim() || defaultWebSearchBaseUrl(provider);
+    if (!/^https?:\/\//i.test(value) || /[\\?#]/.test(value)) return undefined;
+    try {
+        const parsed = new URL(value);
+        if (parsed.username || parsed.password) return undefined;
+        return parsed.origin;
+    } catch {
+        return undefined;
+    }
+}
+
+export function hasSavedWebSearchKey(config: WebSearchConfig | null, provider: WebSearchProvider, baseUrl: string): boolean {
+    if (!config?.hasApiKey || config.provider !== provider) return false;
+    const origin = searchCredentialOrigin(provider, baseUrl);
+    return origin !== undefined && origin === searchCredentialOrigin(config.provider, config.baseUrl);
+}
+
 function normalizeWebSearchConfig(raw: unknown): WebSearchConfig {
     if (!raw || typeof raw !== "object") {
         throw new Error("联网搜索配置格式无效");

@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { App, ConfigProvider } from "antd";
 import { getAntThemeConfig } from "../../src/lib/app-theme";
 import { ModelServiceEditor } from "../../src/pages/settings/model-service-editor";
+import { AccountWebSearchRow } from "../../src/components/account-settings/account-web-search-row";
 import { createModelChannel, useConfigStore, type ModelChannel } from "../../src/stores/use-config-store";
 
 // 场景用 query 切换，避免为每种凭证类型重复一份构建。
@@ -98,7 +99,7 @@ const saved: Array<{ apiKey: string; secretKey?: string; models: string[]; profi
 createRoot(document.getElementById("root")!).render(
     <ConfigProvider theme={getAntThemeConfig(dark)}>
         <App>
-            <ModelServiceEditor initial={scenario === "new-service" ? undefined : channel} onClose={() => {}} onSave={async (savedChannel) => { saved.push({ apiKey: savedChannel.apiKey, secretKey: savedChannel.secretKey, models: savedChannel.models, profiles: (savedChannel.modelProfiles || []).map((profile) => ({ model: profile.model, capability: profile.capability })) }); }} />
+            {scenario === "search" ? <AccountWebSearchRow enabled /> : <ModelServiceEditor initial={scenario === "new-service" ? undefined : channel} onClose={() => {}} onSave={async (savedChannel) => { saved.push({ apiKey: savedChannel.apiKey, secretKey: savedChannel.secretKey, models: savedChannel.models, profiles: (savedChannel.modelProfiles || []).map((profile) => ({ model: profile.model, capability: profile.capability })) }); }} />}
         </App>
     </ConfigProvider>,
 );

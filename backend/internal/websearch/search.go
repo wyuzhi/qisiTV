@@ -126,6 +126,9 @@ func (s *Service) Test(ctx context.Context, input TestInput) (TestResult, error)
 		if !ok {
 			return TestResult{}, newSearchError(http.StatusBadRequest, "invalid_provider", "联网搜索服务类型无效")
 		}
+		if provider != cfg.Provider && input.BaseURL == nil {
+			cfg.BaseURL = ""
+		}
 		cfg.Provider = provider
 	}
 	if input.BaseURL != nil {
@@ -170,7 +173,7 @@ func (s *Service) Test(ctx context.Context, input TestInput) (TestResult, error)
 
 func (s *Service) searchWithConfig(ctx context.Context, cfg ResolvedConfig, req SearchRequest) (SearchResult, error) {
 	if cfg.Mode == ModeOff {
-		return SearchResult{}, newSearchError(http.StatusPreconditionFailed, "web_search_disabled", "已在「账号设置 → 通用设置」中关闭联网搜索")
+		return SearchResult{}, newSearchError(http.StatusPreconditionFailed, "web_search_disabled", "已在设置中关闭联网搜索")
 	}
 	customAvailable := customConfigReady(cfg.Provider, cfg.BaseURL, cfg.APIKey != "")
 
@@ -187,7 +190,7 @@ func (s *Service) searchWithConfig(ctx context.Context, cfg ResolvedConfig, req 
 			}
 			if status == http.StatusNotFound || status == http.StatusNotImplemented || status == http.StatusMethodNotAllowed {
 				return SearchResult{}, newSearchError(http.StatusPreconditionFailed, "managed_search_unavailable",
-					"BeefTV 官方算力联网搜索服务尚未开放，可在「账号设置 → 通用设置 → 联网搜索」配置自定义搜索 API（支持 DeepSeek / Tavily / Exa）")
+					"当前模型服务未提供联网搜索，可在设置的「联网搜索」中配置 DeepSeek、Tavily 或 Exa")
 			}
 			return SearchResult{}, callErr
 		}
@@ -195,7 +198,7 @@ func (s *Service) searchWithConfig(ctx context.Context, cfg ResolvedConfig, req 
 
 	if !customAvailable {
 		return SearchResult{}, newSearchError(http.StatusPreconditionFailed, "web_search_unconfigured",
-			"尚未配置联网搜索服务。请连接 BeefTV 官方算力，或在「账号设置 → 通用设置 → 联网搜索」填写搜索接口与 API Key")
+			"尚未配置联网搜索服务。请在设置的「联网搜索」中填写搜索接口与 API Key")
 	}
 	return s.callCustomProviderSearch(ctx, cfg, req)
 }
