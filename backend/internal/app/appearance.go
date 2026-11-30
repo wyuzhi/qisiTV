@@ -31,10 +31,6 @@ type (
 	AppearanceSkinComponentTokens = appearance.AppearanceSkinComponentTokens
 )
 
-func validateAppearanceUpload(slot string, h *multipart.FileHeader) (string, error) {
-	return appearance.ValidateUpload(slot, h)
-}
-func defaultAppearanceSetting() AppearanceSetting { return appearance.DefaultSetting() }
 func (s *Service) AppearanceDomain() *appearance.Service {
 	if s == nil {
 		return appearance.New(appearance.Dependencies{})

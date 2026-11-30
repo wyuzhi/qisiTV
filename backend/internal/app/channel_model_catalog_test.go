@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"infinite-canvas/backend/internal/beeftv"
+	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/model"
 )
 
@@ -21,14 +22,14 @@ func TestChannelCatalogErrorsHaveStableReasons(t *testing.T) {
 		{http.StatusNotFound, "catalog_unsupported"},
 		{http.StatusTooManyRequests, "catalog_rate_limited"},
 	} {
-		err := channelModelsUpstreamError(providerHTTPError{StatusCode: item.status})
+		err := generation.ChannelModelsUpstreamError(providerHTTPError{StatusCode: item.status})
 		var classified *AppError
 		if !errors.As(err, &classified) || string(classified.Reason) != item.reason {
 			t.Fatalf("status %d: %#v", item.status, err)
 		}
 	}
 	var timeout *AppError
-	if !errors.As(channelModelsUpstreamError(context.DeadlineExceeded), &timeout) || timeout.Reason != "catalog_timeout" {
+	if !errors.As(generation.ChannelModelsUpstreamError(context.DeadlineExceeded), &timeout) || timeout.Reason != "catalog_timeout" {
 		t.Fatal("timeout not classified")
 	}
 }

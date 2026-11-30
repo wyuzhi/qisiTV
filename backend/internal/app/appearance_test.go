@@ -222,7 +222,7 @@ func TestOpenAppearanceAssetOnlyServesConfiguredSlot(t *testing.T) {
 
 func TestAppearanceFallsBackWhenConfiguredLogoResourceIsMissing(t *testing.T) {
 	svc, db, _, _ := newAppearanceTestService(t)
-	value := defaultAppearanceSetting()
+	value := appearance.DefaultSetting()
 	value.BrandName = "HIMA Studio"
 	value.BrandSlug = "hima-studio"
 	value.LogoResourceID = "missing-logo"
@@ -249,7 +249,7 @@ func TestAppearanceFallsBackWhenLocalLogoFileIsMissing(t *testing.T) {
 	if err := db.Create(&resource).Error; err != nil {
 		t.Fatal(err)
 	}
-	value := defaultAppearanceSetting()
+	value := appearance.DefaultSetting()
 	value.LogoResourceID = resource.ID
 	encoded, err := json.Marshal(value)
 	if err != nil {
@@ -325,24 +325,24 @@ func TestAppearanceSkinLibraryProjectsCustomActiveSkin(t *testing.T) {
 
 func TestValidateAppearanceUploadSniffsBytesInsteadOfDeclaredMIME(t *testing.T) {
 	pngHeader := multipartFileHeader(t, "logo.png", "text/plain", append([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}, bytes.Repeat([]byte{0}, 32)...))
-	if mimeType, err := validateAppearanceUpload(AppearanceAssetLogo, pngHeader); err != nil || mimeType != "image/png" {
+	if mimeType, err := appearance.ValidateUpload(AppearanceAssetLogo, pngHeader); err != nil || mimeType != "image/png" {
 		t.Fatalf("validateAppearanceUpload(png) = %q, %v", mimeType, err)
 	}
 	darkPNGHeader := multipartFileHeader(t, "logo-dark.png", "text/plain", append([]byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a}, bytes.Repeat([]byte{0}, 32)...))
-	if mimeType, err := validateAppearanceUpload(AppearanceAssetDarkLogo, darkPNGHeader); err != nil || mimeType != "image/png" {
+	if mimeType, err := appearance.ValidateUpload(AppearanceAssetDarkLogo, darkPNGHeader); err != nil || mimeType != "image/png" {
 		t.Fatalf("validateAppearanceUpload(dark png) = %q, %v", mimeType, err)
 	}
 	fakeImage := multipartFileHeader(t, "fake.png", "image/png", []byte("not an image"))
-	if _, err := validateAppearanceUpload(AppearanceAssetLogo, fakeImage); err == nil {
+	if _, err := appearance.ValidateUpload(AppearanceAssetLogo, fakeImage); err == nil {
 		t.Fatal("declared image MIME accepted non-image bytes")
 	}
 	mp4Bytes := append([]byte{0x00, 0x00, 0x00, 0x14}, []byte("ftypisom\x00\x00\x00\x00isom")...)
 	mp4Header := multipartFileHeader(t, "hero.mp4", "application/octet-stream", mp4Bytes)
-	if mimeType, err := validateAppearanceUpload(AppearanceAssetVideo, mp4Header); err != nil || mimeType != "video/mp4" {
+	if mimeType, err := appearance.ValidateUpload(AppearanceAssetVideo, mp4Header); err != nil || mimeType != "video/mp4" {
 		t.Fatalf("validateAppearanceUpload(mp4) = %q, %v", mimeType, err)
 	}
 	fakeMP4 := multipartFileHeader(t, "fake.mp4", "video/mp4", append([]byte{0x00, 0x00, 0x10, 0x00}, []byte("ftypisom")...))
-	if _, err := validateAppearanceUpload(AppearanceAssetVideo, fakeMP4); err == nil {
+	if _, err := appearance.ValidateUpload(AppearanceAssetVideo, fakeMP4); err == nil {
 		t.Fatal("invalid MP4 box size accepted")
 	}
 }

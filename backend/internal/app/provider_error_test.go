@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"infinite-canvas/backend/internal/generation"
 )
 
 func TestNumericProviderErrorRetainsSemanticStatus(t *testing.T) {
@@ -26,17 +28,17 @@ func TestBusinessErrorEnvelopesDoNotBecomeSuccessfulMedia(t *testing.T) {
 		{"success": false, "message": "generation failed"},
 		{"error": map[string]any{"code": "prompt_blocked"}},
 	} {
-		if _, _, failed := providerPayloadBusinessFailure(payload); !failed {
+		if _, _, failed := generation.PayloadBusinessFailure(payload); !failed {
 			t.Fatalf("business error treated as success: %#v", payload)
 		}
 	}
-	if _, _, failed := providerPayloadBusinessFailure(map[string]any{"code": 200, "data": map[string]any{"task_id": "task-123"}}); failed {
+	if _, _, failed := generation.PayloadBusinessFailure(map[string]any{"code": 200, "data": map[string]any{"task_id": "task-123"}}); failed {
 		t.Fatal("successful 200 envelope rejected")
 	}
 }
 
 func TestProviderFailureDetailsReadsTopLevelModerationError(t *testing.T) {
-	code, message := providerFailureDetails(map[string]any{
+	code, message := generation.FailureDetails(map[string]any{
 		"code":    contentModerationErrorCode,
 		"message": "prompt rejected",
 	})
@@ -49,7 +51,7 @@ func TestProviderFailureDetailsReadsTopLevelModerationError(t *testing.T) {
 }
 
 func TestProviderFailureDetailsReadsNestedError(t *testing.T) {
-	code, message := providerFailureDetails(map[string]any{
+	code, message := generation.FailureDetails(map[string]any{
 		"error": map[string]any{"code": "invalid_request", "message": "invalid size"},
 	})
 	if code != "invalid_request" || message != "invalid size" {
@@ -58,7 +60,7 @@ func TestProviderFailureDetailsReadsNestedError(t *testing.T) {
 }
 
 func TestProviderFailureDetailsPrefersNestedBusinessCode(t *testing.T) {
-	code, message := providerFailureDetails(map[string]any{
+	code, message := generation.FailureDetails(map[string]any{
 		"code": float64(400),
 		"data": map[string]any{"code": contentModerationErrorCode, "message": "prompt rejected"},
 	})
@@ -77,7 +79,7 @@ func TestContentModerationFailureRequiresExactProviderCode(t *testing.T) {
 }
 
 func TestProviderPayloadBusinessFailureRecognizesStringErrorCode(t *testing.T) {
-	code, message, failed := providerPayloadBusinessFailure(map[string]any{
+	code, message, failed := generation.PayloadBusinessFailure(map[string]any{
 		"code": "RequestParameterIsWrong",
 		"data": nil,
 		"msg":  "参数: prompt 的长度: 23142 大于最大长度 10000",
@@ -88,7 +90,7 @@ func TestProviderPayloadBusinessFailureRecognizesStringErrorCode(t *testing.T) {
 }
 
 func TestProviderPayloadBusinessFailureAcceptsStringSuccessCode(t *testing.T) {
-	if code, message, failed := providerPayloadBusinessFailure(map[string]any{"code": "Success", "data": map[string]any{"task_id": "task-1"}}); failed {
+	if code, message, failed := generation.PayloadBusinessFailure(map[string]any{"code": "Success", "data": map[string]any{"task_id": "task-1"}}); failed {
 		t.Fatalf("success payload was marked failed: (%q, %q)", code, message)
 	}
 }

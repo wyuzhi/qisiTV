@@ -85,7 +85,7 @@ func loadQAGrokImagineVideo(t *testing.T) []byte {
 
 func TestProbeGeneratedVideoMediaReadsQAGrokImagineFile(t *testing.T) {
 	data := loadQAGrokImagineVideo(t)
-	width, height, durationMs := probeGeneratedVideoMedia(data)
+	width, height, durationMs := playback.ProbeGeneratedVideoMedia(data)
 	if width != 720 || height != 720 {
 		t.Fatalf("QA clip dimensions = %dx%d, want 720x720", width, height)
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"infinite-canvas/backend/internal/generation"
+	"infinite-canvas/backend/internal/playback"
 )
 
 func TestReferenceVideoEncodingRealClip(t *testing.T) {
@@ -32,17 +33,17 @@ func TestReferenceVideoEncodingFragmented(t *testing.T) {
 
 func TestReferenceVideoEncodingMixedSamples(t *testing.T) {
 	data := loadQAGrokImagineVideo(t)
-	moov := firstMP4Payload(data, 0, len(data), "moov")
+	moov := playback.FirstPayload(data, 0, len(data), "moov")
 	var video []byte
-	for _, track := range mp4Payloads(moov, "trak") {
-		if trakHandlerType(track) == "vide" {
+	for _, track := range playback.Payloads(moov, "trak") {
+		if playback.TrackHandler(track) == "vide" {
 			video = track
 			break
 		}
 	}
-	tkhd := firstMP4Payload(video, 0, len(video), "tkhd")
-	mdia := firstMP4Payload(video, 0, len(video), "mdia")
-	mdhd := firstMP4Payload(mdia, 0, len(mdia), "mdhd")
+	tkhd := playback.FirstPayload(video, 0, len(video), "tkhd")
+	mdia := playback.FirstPayload(video, 0, len(video), "mdia")
+	mdhd := playback.FirstPayload(mdia, 0, len(mdia), "mdhd")
 	scale := binary.BigEndian.Uint32(mdhd[12:16])
 	duration := float64(binary.BigEndian.Uint32(mdhd[16:20])) / float64(scale)
 	tfhd := make([]byte, 12)
