@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { getNodeDefinition } from "../src/lib/canvas/node-registry";
 import { readProjectCover } from "../src/lib/canvas/project-cover-storage";
 import { DEFAULT_PUBLIC_APPEARANCE, normalizePublicAppearance } from "../src/stores/use-appearance-store";
 import { getRegisteredPlugin, registerPlugin, unregisterPlugin } from "../src/lib/plugins/plugin-registry";
@@ -51,19 +52,22 @@ test("old built-in Q logos migrate while custom remote logos keep their original
     expect(custom.logoConfigured).toBe(true);
 });
 
-test.each(["beeftv.plugin/v2", "beeftv.plugin/v3", "qisitv.plugin/v2", "qisitv.plugin/v3"])("plugin %s keeps its editor slots in the qisiTV registry", (apiVersion) => {
+test.each(["beeftv.plugin/v2", "beeftv.plugin/v3", "qisitv.plugin/v2", "qisitv.plugin/v3"])("plugin %s retains its legacy manifest and registers supported canvas nodes", (apiVersion) => {
+    const node = { id: "legacy-preview-node", label: "Preview", defaultTitle: "Preview", defaultSize: { width: 200, height: 140 }, schema: {} };
+    const contributes = { editorSlots: [{ slot: "preview-renderer" }], canvasNodes: [node] };
     const plugin = {
         manifest: {
             apiVersion, id: "brand-migration-plugin", name: "Existing plugin", version: "1.0.0",
             description: "Existing plugin", author: "Third party", surfaces: ["fullscreen"], permissions: ["timeline.read"],
             trusted: false, runtime: { backend: "trusted-backend", web: "declarative" },
-            contributes: { editorSlots: [{ slot: "preview-renderer" }] },
+            contributes,
         },
     } as unknown as RegisteredPlugin;
     try {
         registerPlugin(plugin);
         expect(getRegisteredPlugin(plugin.manifest.id)?.manifest.apiVersion).toBe(apiVersion.replace("beeftv.", "qisitv."));
-        expect(getRegisteredPlugin(plugin.manifest.id)?.editorSlots).toEqual([{ slot: "preview-renderer" }]);
+        expect(getRegisteredPlugin(plugin.manifest.id)?.manifest.contributes).toEqual(contributes);
+        expect(getNodeDefinition(node.id)?.type).toBe(node.id);
         expect(plugin.manifest.apiVersion as string).toBe(apiVersion);
     } finally {
         unregisterPlugin(plugin.manifest.id);
