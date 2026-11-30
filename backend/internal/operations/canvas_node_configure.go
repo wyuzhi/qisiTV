@@ -2,6 +2,7 @@ package operations
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
 	"strconv"
 	"strings"
@@ -45,6 +46,12 @@ func canvasNodeConfigurePatchProperties() map[string]any {
 				property["description"] = "视频输出分辨率。从 model.catalog 的 capabilityConfig.video.resolutions 选择，例如 480p、768p、1080p"
 			case "seconds":
 				property["description"] = "视频输出时长，单位秒。从 model.catalog 的 capabilityConfig.video.duration 选择，以字符串传入"
+			case "videoStartFrameNodeId":
+				property["description"] = "显式指定首帧参考图片节点 ID（传空字符串清除；与该图片节点连线后生效）"
+			case "videoEndFrameNodeId":
+				property["description"] = "显式指定尾帧参考图片节点 ID（仅设尾帧可触发 L2V 反向接镜，同时设首尾帧触发 FL2V；传空字符串清除）"
+			case "videoMiddleFrameNodeId":
+				property["description"] = "显式指定中间关键帧参考图片节点 ID（仅支持中间帧的模型生效；传空字符串清除）"
 			}
 			properties[name] = property
 		}
@@ -110,6 +117,11 @@ func prepareCanvasNodeConfigure(ctx *Context, doc map[string]any, nodeID, kind s
 	patch, err := resolveGenerationDraft(ctx, kind, raw, base)
 	if err != nil {
 		return nil, err
+	}
+	if kind == "video" {
+		if err := validateVideoFrameNodeBindings(doc, nodeID, patch); err != nil {
+			return nil, err
+		}
 	}
 	if _, hasModel := patch["model"]; !hasModel {
 		// 只改尺寸这类参数时 patch 里没有 model，用节点当前模型补上再校验，
@@ -273,6 +285,32 @@ func validateDraftValue(name, value string) error {
 	case "size", "quality", "vquality", "audioVoice":
 		if strings.TrimSpace(value) == "" {
 			return invalid()
+		}
+	}
+	return nil
+}
+
+func validateVideoFrameNodeBindings(doc map[string]any, selfNodeID string, patch map[string]any) error {
+	for _, key := range []string{"videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
+		rawVal, exists := patch[key]
+		if !exists {
+			continue
+		}
+		refID := strings.TrimSpace(fmt.Sprint(rawVal))
+		patch[key] = refID
+		if refID == "" {
+			continue
+		}
+		if refID == selfNodeID {
+			return InvalidArg("invalid_frame_node", key+" 不能指向视频节点自身")
+		}
+		refNode := findDocNode(doc, refID)
+		if refNode == nil {
+			return NotFound("frame_node_not_found", key+" 指向的参考节点不在当前画布: "+refID)
+		}
+		refType, _ := refNode["type"].(string)
+		if refType != "image" && refType != "drawing" {
+			return InvalidArg("frame_node_kind_mismatch", key+" 只能绑定图片或绘图节点")
 		}
 	}
 	return nil

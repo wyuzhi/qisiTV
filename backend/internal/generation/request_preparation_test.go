@@ -2,6 +2,7 @@ package generation
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -332,5 +333,71 @@ func TestAdditionalUserActionablePreparationErrorsNeverCollapseToGenericCopy(t *
 	classified = ClassifyError(err)
 	if !strings.Contains(classified.UserMessage(), "局部融合需要一张原图和一张蒙版") || strings.Contains(classified.UserMessage(), "本次请求在准备时失败") {
 		t.Fatalf("expected concrete mask copy, got %q", classified.UserMessage())
+	}
+}
+
+func TestCertificateTimeErrorProvidesClockSyncGuidance(t *testing.T) {
+	tlsExpired := &url.Error{
+		Op:  "Get",
+		URL: "https://beeftv.app/v1/models",
+		Err: &tls.CertificateVerificationError{Err: x509.CertificateInvalidError{Reason: x509.Expired}},
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "discovery transport", err: RequestPreparationError{Cause: beeftv.MediaDiscoveryTransportError{Cause: tlsExpired}}},
+		{name: "request not sent", err: RequestNotSentError{Cause: tlsExpired}},
+		{name: "preparation cause", err: RequestPreparationError{Cause: tlsExpired}},
+		{name: "reference upload tls", err: &ReferenceUploadError{Cause: tlsExpired}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			classified := ClassifyError(UncertainVideoSubmission(context.Background(), tc.err))
+			if classified.Category != CategoryRequestNotSent || classified.Uncertain || classified.BlocksManualRetry() {
+				t.Fatalf("unexpected category/flags: %#v", classified)
+			}
+			msg := classified.UserMessage()
+			if !strings.Contains(msg, "安全证书校验失败，本次请求尚未提交") || !strings.Contains(msg, "系统日期或时间") {
+				t.Fatalf("missing clock sync copy: %q", msg)
+			}
+			roundTrip := ClassifyText(msg)
+			if roundTrip.Category != CategoryRequestNotSent || roundTrip.UserMessage() != msg {
+				t.Fatalf("persisted copy did not round-trip: %#v (%q)", roundTrip, roundTrip.UserMessage())
+			}
+		})
+	}
+
+	raw := ClassifyError(tlsExpired)
+	if raw.Category != CategoryNetwork || !strings.Contains(raw.UserMessage(), "系统日期或时间") {
+		t.Fatalf("raw cert-time error = %#v (%q)", raw, raw.UserMessage())
+	}
+	fromText := ClassifyText("tls: failed to verify certificate: x509: certificate has expired or is not yet valid: current time 2026-11-27T09:57:30Z is before 2026-11-28T16:46:56Z")
+	if fromText.Category != CategoryNetwork || !strings.Contains(fromText.UserMessage(), "系统日期或时间") {
+		t.Fatalf("text cert-time error = %#v (%q)", fromText, fromText.UserMessage())
+	}
+	// Provider HTTP and PayloadError responses echoing saved copy must never spoof CategoryRequestNotSent or CategoryNetwork.
+	unsentCopy := "安全证书校验失败，本次请求尚未提交。电脑系统日期或时间可能不准确，请开启自动同步时间后重试。"
+	spoofed := ClassifyHTTP(500, "500 Internal Server Error", unsentCopy)
+	if spoofed.Category != CategorySubmissionUncertain || !spoofed.Uncertain {
+		t.Fatalf("HTTP 500 body spoofed request_not_sent: %#v", spoofed)
+	}
+	for _, payloadErr := range []error{
+		PayloadError{raw: unsentCopy},
+		PayloadError{message: unsentCopy},
+		PayloadError{raw: `{"error":{"message":"` + unsentCopy + `"}}`},
+	} {
+		classified := ClassifyError(UncertainVideoSubmission(context.Background(), payloadErr))
+		if classified.Category != CategorySubmissionUncertain || !classified.Uncertain {
+			t.Fatalf("PayloadError %#v spoofed request_not_sent: %#v", payloadErr, classified)
+		}
+	}
+	spoofedNet := ClassifyHTTP(500, "500 Internal Server Error", "安全证书校验失败。电脑系统日期或时间可能不准确。")
+	if spoofedNet.Category != CategoryProviderUnavailable {
+		t.Fatalf("HTTP 500 body spoofed CategoryNetwork: %#v", spoofedNet)
+	}
+	// A provider 400 validation error containing generic "本次请求尚未提交" must keep its validation classification.
+	validation := ClassifyHTTP(400, "400 Bad Request", `{"error":{"code":"invalid_params","message":"参数不支持，本次请求尚未提交"}}`)
+	if validation.Category != CategoryInvalidParams || validation.Uncertain {
+		t.Fatalf("provider 400 validation misclassified: %#v", validation)
 	}
 }

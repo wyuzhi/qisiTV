@@ -104,6 +104,9 @@ func TestEngineProxyKeepsBodyRangeAndStripsAuthority(t *testing.T) {
 				t.Errorf("authority header forwarded: %s", name)
 			}
 		}
+		if r.Header.Get("X-Canvas-Stream-Client") != "canvas-window-1" {
+			t.Error("stream client header lost")
+		}
 		if r.Header.Get("X-Beeftv-Ui-Session") != "scoped-ui-session" {
 			t.Error("UI session lost")
 		}
@@ -122,6 +125,7 @@ func TestEngineProxyKeepsBodyRangeAndStripsAuthority(t *testing.T) {
 	req.Header.Set("Content-Type", "multipart/form-data; boundary=unchanged")
 	req.Header.Set("Range", "bytes=1-3")
 	req.Header.Set("X-Beeftv-Ui-Session", "scoped-ui-session")
+	req.Header.Set("X-Canvas-Stream-Client", "canvas-window-1")
 	for _, name := range []string{"Authorization", "Cookie", "X-Beeftv-Owner", "X-Beeftv-Agent-Token", "X-Beeftv-Client", "X-Forwarded-Host"} {
 		req.Header.Set(name, "forged")
 	}
@@ -201,5 +205,19 @@ func TestEngineStatusContainsNoRuntimeSecretsAndFolderGate(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != 409 {
 		t.Fatal("unconfigured folder allowed task submission")
+	}
+	for _, request := range []struct{ method, path string }{
+		{http.MethodGet, "/workspace/web-search-config"},
+		{http.MethodPut, "/workspace/web-search-config"},
+		{http.MethodPost, "/workspace/web-search-config/test"},
+	} {
+		res, err := http.DefaultClient.Do(engineRequest(t, server, request.method, "/engine/api"+request.path, token, testOrigin, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != http.StatusNoContent {
+			t.Fatalf("search settings require a project folder: %s %s returned %d", request.method, request.path, res.StatusCode)
+		}
 	}
 }

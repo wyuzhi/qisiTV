@@ -1,3 +1,6 @@
+import type { MediaCapability } from "@/lib/media-capabilities";
+import type { AudioCapabilityConfig } from "@/lib/model-capabilities";
+
 export const audioVoiceOptions = [
     { value: "alloy", label: "Alloy" },
     { value: "ash", label: "Ash" },
@@ -93,10 +96,11 @@ export function audioSpeechKind(model: string): AudioSpeechKind {
     return "openai";
 }
 
-export function audioSpeechProfile(model = ""): AudioSpeechProfile {
+export function audioSpeechProfile(model = "", declaredMedia?: MediaCapability | null, customAudio?: AudioCapabilityConfig | null): AudioSpeechProfile {
     const kind = audioSpeechKind(model);
+    let base: AudioSpeechProfile;
     if (kind === "seed-audio") {
-        return {
+        base = {
             kind,
             voices: seedAudioVoiceOptions,
             formats: audioFormatOptions.filter((item) => item.value === "mp3"),
@@ -111,9 +115,8 @@ export function audioSpeechProfile(model = ""): AudioSpeechProfile {
             showVolume: true,
             showInstructions: true,
         };
-    }
-    if (kind === "minimax-speech") {
-        return {
+    } else if (kind === "minimax-speech") {
+        base = {
             kind,
             voices: minimaxSpeechVoiceOptions,
             formats: minimaxAudioFormatOptions,
@@ -128,9 +131,8 @@ export function audioSpeechProfile(model = ""): AudioSpeechProfile {
             showVolume: false,
             showInstructions: false,
         };
-    }
-    if (kind === "minimax-music") {
-        return {
+    } else if (kind === "minimax-music") {
+        base = {
             kind,
             voices: [],
             formats: audioFormatOptions.filter((item) => item.value === "mp3"),
@@ -145,26 +147,89 @@ export function audioSpeechProfile(model = ""): AudioSpeechProfile {
             showVolume: false,
             showInstructions: false,
         };
+    } else {
+        base = {
+            kind,
+            voices: audioVoiceOptions,
+            formats: audioFormatOptions,
+            defaultVoice: "alloy",
+            defaultFormat: "mp3",
+            speedMin: 0.25,
+            speedMax: 4,
+            speedOptions: ["0.75", "1", "1.25", "1.5"],
+            showVoice: true,
+            showSpeed: true,
+            showPitch: false,
+            showVolume: false,
+            showInstructions: true,
+        };
     }
-    return {
-        kind,
-        voices: audioVoiceOptions,
-        formats: audioFormatOptions,
-        defaultVoice: "alloy",
-        defaultFormat: "mp3",
-        speedMin: 0.25,
-        speedMax: 4,
-        speedOptions: ["0.75", "1", "1.25", "1.5"],
-        showVoice: true,
-        showSpeed: true,
-        showPitch: false,
-        showVolume: false,
-        showInstructions: true,
-    };
+    const knownVoiceLabels = new Map([...audioVoiceOptions, ...minimaxSpeechVoiceOptions, ...seedAudioVoiceOptions].map((item) => [item.value, item.label]));
+    const knownFormatLabels = new Map(audioFormatOptions.map((item) => [item.value, item.label]));
+    if (declaredMedia) {
+        const opts = new Set(declaredMedia.options || []);
+        const controls = declaredMedia.controls || {};
+        const voiceCtrl = controls.voice;
+        if (voiceCtrl?.enum?.length) {
+            base = {
+                ...base,
+                showVoice: true,
+                voices: voiceCtrl.enum.map((v) => ({ value: String(v), label: knownVoiceLabels.get(String(v)) || String(v) })),
+                defaultVoice: voiceCtrl.default ? String(voiceCtrl.default) : String(voiceCtrl.enum[0]),
+            };
+        } else if (declaredMedia.operations?.includes("generate") && !declaredMedia.operations?.includes("synthesize")) {
+            base = { ...base, showVoice: false, showSpeed: false, showPitch: false, showVolume: false, showInstructions: false };
+        }
+        const formatCtrl = controls.output_format || controls.format;
+        if (formatCtrl?.enum?.length) {
+            base = {
+                ...base,
+                formats: formatCtrl.enum.map((v) => ({ value: String(v), label: knownFormatLabels.get(String(v)) || String(v).toUpperCase() })),
+                defaultFormat: formatCtrl.default ? String(formatCtrl.default) : String(formatCtrl.enum[0]),
+            };
+        }
+        if (controls.speed) {
+            base = {
+                ...base,
+                showSpeed: true,
+                speedMin: typeof controls.speed.min === "number" ? controls.speed.min : base.speedMin,
+                speedMax: typeof controls.speed.max === "number" ? controls.speed.max : base.speedMax,
+            };
+        }
+        if (opts.has("pitch") || Boolean(controls.pitch)) base = { ...base, showPitch: true };
+        if (opts.has("volume") || Boolean(controls.volume)) base = { ...base, showVolume: true };
+        if (opts.has("instructions") || Boolean(controls.instructions)) base = { ...base, showInstructions: true };
+    }
+    if (customAudio) {
+        const isMusicOnly = Boolean(customAudio.operations?.includes("generate") && !customAudio.operations?.includes("synthesize"));
+        const voices = customAudio.voices?.length
+            ? customAudio.voices.map((v) => ({ value: v, label: knownVoiceLabels.get(v) || v }))
+            : isMusicOnly
+              ? []
+              : base.voices;
+        const formats = customAudio.formats?.length
+            ? customAudio.formats.map((v) => ({ value: v, label: knownFormatLabels.get(v) || v.toUpperCase() }))
+            : base.formats;
+        base = {
+            ...base,
+            voices,
+            formats,
+            defaultVoice: customAudio.defaultVoice || voices[0]?.value || "",
+            defaultFormat: customAudio.defaultFormat || formats[0]?.value || "mp3",
+            speedMin: customAudio.speedMin || base.speedMin,
+            speedMax: customAudio.speedMax || base.speedMax,
+            showVoice: !isMusicOnly && voices.length > 0,
+            showSpeed: !isMusicOnly,
+            showPitch: Boolean(customAudio.supportsPitch),
+            showVolume: Boolean(customAudio.supportsVolume),
+            showInstructions: Boolean(customAudio.supportsInstructions),
+        };
+    }
+    return base;
 }
 
-export function normalizeAudioVoiceValue(value: string, model?: string) {
-    const profile = audioSpeechProfile(model);
+export function normalizeAudioVoiceValue(value: string, model?: string, profileOverride?: AudioSpeechProfile) {
+    const profile = profileOverride || audioSpeechProfile(model);
     if (!profile.showVoice) return "";
     const trimmed = String(value || "").trim();
     if (profile.voices.some((item) => item.value === trimmed)) return trimmed;
@@ -179,16 +244,16 @@ export function normalizeAudioVoiceValue(value: string, model?: string) {
     return OPENAI_SPEECH_VOICES.has(trimmed) ? trimmed : profile.defaultVoice;
 }
 
-export function normalizeAudioFormatValue(value: string, model?: string) {
-    const profile = audioSpeechProfile(model);
+export function normalizeAudioFormatValue(value: string, model?: string, profileOverride?: AudioSpeechProfile) {
+    const profile = profileOverride || audioSpeechProfile(model);
     const trimmed = String(value || "")
         .trim()
         .toLowerCase();
     return profile.formats.some((item) => item.value === trimmed) ? trimmed : profile.defaultFormat;
 }
 
-export function normalizeAudioSpeedValue(value: string, model?: string) {
-    const profile = audioSpeechProfile(model);
+export function normalizeAudioSpeedValue(value: string, model?: string, profileOverride?: AudioSpeechProfile) {
+    const profile = profileOverride || audioSpeechProfile(model);
     if (!String(value ?? "").trim()) return "1";
     const speed = Number(value);
     if (!Number.isFinite(speed) || speed <= 0) return "1";
@@ -208,20 +273,20 @@ export function normalizeAudioVolumeValue(value: string) {
     return String(Math.max(0.5, Math.min(2, Number(volume.toFixed(2)))));
 }
 
-export function audioVoiceLabel(value: string, model?: string) {
-    const profile = audioSpeechProfile(model);
-    const voice = normalizeAudioVoiceValue(value, model);
+export function audioVoiceLabel(value: string, model?: string, profileOverride?: AudioSpeechProfile) {
+    const profile = profileOverride || audioSpeechProfile(model);
+    const voice = normalizeAudioVoiceValue(value, model, profile);
     return profile.voices.find((item) => item.value === voice)?.label || voice;
 }
 
-export function audioFormatLabel(value: string, model?: string) {
-    const format = normalizeAudioFormatValue(value, model);
-    const profile = audioSpeechProfile(model);
+export function audioFormatLabel(value: string, model?: string, profileOverride?: AudioSpeechProfile) {
+    const profile = profileOverride || audioSpeechProfile(model);
+    const format = normalizeAudioFormatValue(value, model, profile);
     return profile.formats.find((item) => item.value === format)?.label || format;
 }
 
-export function audioSpeedLabel(value: string, model?: string) {
-    return `${normalizeAudioSpeedValue(value, model)}x`;
+export function audioSpeedLabel(value: string, model?: string, profileOverride?: AudioSpeechProfile) {
+    return `${normalizeAudioSpeedValue(value, model, profileOverride)}x`;
 }
 
 export function audioPitchLabel(value: string) {
@@ -243,26 +308,30 @@ export function resolveAudioSpeechSettings(
         audioVolume?: string;
         audioInstructions?: string;
     },
+    profileOverride?: AudioSpeechProfile,
 ) {
-    const profile = audioSpeechProfile(model);
+    const profile = profileOverride || audioSpeechProfile(model);
     return {
-        audioVoice: normalizeAudioVoiceValue(values.audioVoice || "", model),
-        audioFormat: normalizeAudioFormatValue(values.audioFormat || "", model),
-        audioSpeed: normalizeAudioSpeedValue(values.audioSpeed || "", model),
+        audioVoice: normalizeAudioVoiceValue(values.audioVoice || "", model, profile),
+        audioFormat: normalizeAudioFormatValue(values.audioFormat || "", model, profile),
+        audioSpeed: normalizeAudioSpeedValue(values.audioSpeed || "", model, profile),
         audioPitch: profile.showPitch ? normalizeAudioPitchValue(values.audioPitch || "") : "0",
         audioVolume: profile.showVolume ? normalizeAudioVolumeValue(values.audioVolume || "") : "1",
         audioInstructions: profile.showInstructions ? String(values.audioInstructions || "") : "",
     };
 }
 
-export function audioSettingsSummary(config: { model?: string; audioVoice?: string; audioFormat?: string; audioSpeed?: string; audioPitch?: string; audioVolume?: string }) {
+export function audioSettingsSummary(
+    config: { model?: string; audioVoice?: string; audioFormat?: string; audioSpeed?: string; audioPitch?: string; audioVolume?: string },
+    profileOverride?: AudioSpeechProfile,
+) {
     const model = config.model || "";
-    const profile = audioSpeechProfile(model);
+    const profile = profileOverride || audioSpeechProfile(model);
     const parts: string[] = [];
-    if (profile.showVoice) parts.push(audioVoiceLabel(config.audioVoice || "", model));
-    parts.push(audioFormatLabel(config.audioFormat || "", model));
+    if (profile.showVoice) parts.push(audioVoiceLabel(config.audioVoice || "", model, profile));
+    parts.push(audioFormatLabel(config.audioFormat || "", model, profile));
     if (profile.kind === "minimax-music") parts.push("256 kbps");
-    if (profile.showSpeed) parts.push(audioSpeedLabel(config.audioSpeed || "", model));
+    if (profile.showSpeed) parts.push(audioSpeedLabel(config.audioSpeed || "", model, profile));
     if (profile.showPitch && Number(normalizeAudioPitchValue(config.audioPitch || "")) !== 0) parts.push(`音调${audioPitchLabel(config.audioPitch || "")}`);
     if (profile.showVolume && Number(normalizeAudioVolumeValue(config.audioVolume || "")) !== 1) parts.push(`音量${audioVolumeLabel(config.audioVolume || "")}`);
     return parts.join(" · ");

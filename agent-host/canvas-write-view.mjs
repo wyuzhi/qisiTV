@@ -203,6 +203,7 @@ export function canvasWriteView(data, operation, params = {}) {
     };
     const baseTool = (tool) => ({
       id: tool?.id,
+      ...(tool?.category ? { category: tool.category } : {}),
       method: tool?.method,
       path: tool?.path,
       readOnly: tool?.readOnly,

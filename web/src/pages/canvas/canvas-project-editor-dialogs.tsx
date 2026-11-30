@@ -81,6 +81,8 @@ export type CanvasProjectEditorDialogsProps = {
         addMediaToTimelineRef: MutableRefObject<((media: TimelineDirectMedia) => void) | null>;
         onCreateAssembledNode: (blob: Blob, title: string) => Promise<CanvasNodeData | null>;
         onCreateAssembledNodeFromResource?: (input: { resourceId: string; title: string; durationMs?: number; width?: number; height?: number; size?: number; mimeType?: string }) => Promise<CanvasNodeData | null>;
+        externalSeekRequest?: { seq: number; timeMs: number; play?: boolean } | null;
+        onConsumeExternalSeek?: (seq: number) => void;
     };
     directorOnboardingScope: string;
     onDeleteNodes: (nodeIds: Set<string>) => void;
@@ -212,7 +214,12 @@ export function CanvasProjectEditorDialogs({
                         open
                         nodes={nodes}
                         timeline={timeline.project}
+                        externalSeekRequest={timeline.externalSeekRequest}
+                        onConsumeExternalSeek={timeline.onConsumeExternalSeek}
                         onClose={() => {
+                            if (timeline.externalSeekRequest) {
+                                timeline.onConsumeExternalSeek?.(timeline.externalSeekRequest.seq);
+                            }
                             dialogs.setTimelineOpen?.(false);
                             dialogs.setTimelineNodeId(null);
                         }}

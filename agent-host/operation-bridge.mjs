@@ -13,6 +13,7 @@ import { canvasWriteView, canvasWriteViewDescription } from './canvas-write-view
 import { awaitBusinessTasks, cancelBusinessTaskWait, isToolPark } from './await-business-tasks.mjs';
 import { timelineDeliveryTool } from './timeline-delivery.mjs';
 import { SKILL_PAGE_MAX_LINES, renderSkillPage } from './skill-resource.mjs';
+import { redactSensitiveToolArgs } from './durable-approval.mjs';
 
 const CANVAS_NODE_UPDATE = 'canvas.node.update';
 
@@ -25,6 +26,10 @@ const REBASABLE_WRITES = new Set([
   'canvas.node.configure',
   'canvas.nodes.configure',
   'canvas.node.move',
+  'canvas.video.extract_frames',
+  'canvas.video.separate_audio',
+  'canvas.media.upscale',
+  'canvas.video.smart_erase',
   'canvas.script.rows.append',
   'canvas.script.row.update',
   'canvas.script.row.remove',
@@ -148,9 +153,13 @@ export function createOperationBridge({
       ? SKILL_SCRIPT_REQUEST_TIMEOUT_MS
       : apiPath === '/ops/media.transcribe'
         ? 600000
-        : apiPath.startsWith('/ops/media.')
-          ? 95000
-          : 30000;
+        : apiPath.startsWith('/ops/canvas.video.') || apiPath.startsWith('/ops/canvas.media.')
+          ? 185000
+          : apiPath.startsWith('/ops/media.')
+            ? 95000
+            : apiPath === '/assistant/runtime/tool-precheck'
+              ? 45000
+              : 30000;
     const combinedSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
     const headers = {
       'Content-Type': 'application/json',
@@ -184,10 +193,12 @@ export function createOperationBridge({
   }
 
   let descriptorLoadPromise = null;
+  let loadedNamespaces = [];
 
   async function loadDescriptors() {
     const data = await opsRequest('GET', '/ops');
     const ops = (data.ops || []).filter((descriptor) => !readOnly || descriptor.readOnly);
+    loadedNamespaces = Array.isArray(data.namespaces) ? data.namespaces : [];
     descriptors.clear();
     for (const descriptor of ops) descriptors.set(descriptor.id.replace(/\./g, '_'), descriptor);
     return descriptors.size;
@@ -205,7 +216,13 @@ export function createOperationBridge({
 
   function buildTools(canvasId, log, generation, turn, identityPrefix) {
     const mode = generation.permissionMode || 'canvas';
-    const PARKABLE_TASK_OPS = new Set(['canvas.generation.submit', 'canvas.generation.regenerate', 'canvas.timeline.render']);
+    const PARKABLE_TASK_OPS = new Set([
+      'canvas.generation.submit',
+      'canvas.generation.regenerate',
+      'canvas.timeline.render',
+      'canvas.media.upscale',
+      'canvas.video.smart_erase',
+    ]);
     const tools = [...descriptors.entries()].filter(([,d]) =>
       d.id !== 'skill.get' &&
       d.id !== 'task.wait' &&
@@ -214,11 +231,12 @@ export function createOperationBridge({
     ).map(([toolName, descriptor]) => ({
       name: toolName,
       label: descriptor.id,
+      category: descriptor.category || '',
       readOnly: descriptor.readOnly === true,
       noTurnCanvas: descriptor.noTurnCanvas === true,
       replay: descriptor.replay === 'safe' ? 'safe' : 'unsafe',
       description: descriptor.summary + canvasWriteViewDescription(descriptor.id),
-      parameters: scopedSchema(descriptor.params, mode !== 'canvas' || descriptor.id === 'canvas.get' || descriptor.id === 'canvas.nodes.get', descriptor.id),
+      parameters: scopedSchema(descriptor.params, mode !== 'canvas' || descriptor.id === 'canvas.get' || descriptor.id === 'canvas.nodes.get' || descriptor.id === 'canvas.digest', descriptor.id),
       ...(descriptor.readOnly ? {} : { executionMode: 'sequential' }),
       ...(PARKABLE_TASK_OPS.has(descriptor.id)
         ? {
@@ -238,7 +256,7 @@ export function createOperationBridge({
         const resumingParked = Boolean(parkedWait);
         try { assertToolGeneration(generation, descriptor, signal, turn, { resumingParked, args }); }
         catch (error) {
-          log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: args || {}, isError: true, error: error.message });
+          log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: redactSensitiveToolArgs(args || {}), isError: true, error: error.message });
           throw error;
         }
         if (!parkedWait) {
@@ -246,7 +264,7 @@ export function createOperationBridge({
           const step = spendToolStep(budget);
           if (!step.allowed) {
             if (budget) budget.failure = step;
-            log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: args || {}, isError: true, error: step.message });
+            log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: redactSensitiveToolArgs(args || {}), isError: true, error: step.message });
             throw budgetError(step);
           }
         }
@@ -282,7 +300,7 @@ export function createOperationBridge({
           // canvas.create accepts an optional custom canvasId for the newly created
           // canvas; never inject the current session canvasId here.
         } else if (Object.hasOwn(descriptor.params?.properties || {}, 'canvasId')) {
-          if ((generation.permissionMode || 'canvas') === 'canvas' && descriptor.id !== 'canvas.get' && descriptor.id !== 'canvas.nodes.get' && params.canvasId !== undefined && params.canvasId !== canvasId) {
+          if ((generation.permissionMode || 'canvas') === 'canvas' && descriptor.id !== 'canvas.get' && descriptor.id !== 'canvas.nodes.get' && descriptor.id !== 'canvas.digest' && params.canvasId !== undefined && params.canvasId !== canvasId) {
             throw new Error(`scope_denied: 画布参数与当前会话不一致（${params.canvasId} ≠ ${canvasId}）`);
           }
           if (params.canvasId === undefined) params.canvasId = canvasId;
@@ -442,11 +460,11 @@ export function createOperationBridge({
           }
           const evidence = mediaEvidence(data?.result, descriptor.id);
           const facts = evidence ? undefined : mediaFacts(data?.result, descriptor.id);
-          log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: params, isError: false, ms: Date.now() - started, replayed: !!data?.replayed, ...rebaseNote,
+          log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: redactSensitiveToolArgs(params), isError: false, ms: Date.now() - started, replayed: !!data?.replayed, ...rebaseNote,
             ...(facts ? { mediaFacts: facts } : {}), ...(evidence ? { mediaEvidence: evidence } : {}) });
           return converted;
         } catch (error) {
-          log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: params, isError: true, error: error.message, ms: Date.now() - started, ...rebaseNote });
+          log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: redactSensitiveToolArgs(params), isError: true, error: error.message, ms: Date.now() - started, ...rebaseNote });
           if (canvasMutation(descriptor) && typeof params.canvasId === 'string' && ['stale_revision', 'revision_conflict'].includes(error.reason)) {
             turn.canvasContextChanged = true;
             const content = [{ type: 'text', text: `${error.reason}: 本次写入明确被拒绝，没有提交成功。画布已变化，同批剩余写入已暂停。请核对最新内容与已有结果，再决定下一步；不要只替换版本号重放旧操作。` }];
@@ -468,7 +486,7 @@ export function createOperationBridge({
     return delivery ? [...tools, delivery] : tools;
   }
 
-  return { descriptors, opsRequest, loadDescriptors, ensureDescriptorsLoaded, buildTools };
+  return { descriptors, getNamespaces: () => loadedNamespaces, opsRequest, loadDescriptors, ensureDescriptorsLoaded, buildTools };
 }
 
 export function scopedSchema(params, allowReferencedCanvasRead = false, descriptorId = '') {

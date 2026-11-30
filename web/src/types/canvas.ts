@@ -322,6 +322,8 @@ export type CanvasNodeMetadata = {
     size?: string;
     quality?: string;
     transparentBackground?: string;
+    outputFormat?: string;
+    imageControls?: Record<string, string | number | boolean>;
     imageLayer?: Record<string, unknown>;
     seedreamMode?: string;
     seedreamMaxImages?: string;
@@ -341,6 +343,7 @@ export type CanvasNodeMetadata = {
     generateAudio?: string;
     watermark?: string;
     draft?: string;
+    videoWebSearch?: string;
     audioVoice?: string;
     audioFormat?: string;
     audioSpeed?: string;

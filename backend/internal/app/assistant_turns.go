@@ -96,20 +96,8 @@ func (s *Service) VerifyOpenAssistantTurnInTx(tx *gorm.DB, userID, turnID, canva
 	return err
 }
 
-func canvasAssociatedReferences(raw json.RawMessage) ([]string, []string) {
-	return assistantturns.AssociatedReferences(raw)
-}
-
 func assistantDocRevision(doc map[string]any) int64 {
 	return assistantturns.DocumentRevision(doc)
-}
-
-func (s *Service) assistantTurnChangeFromReceipts(record assistantTurnRecord) (*AssistantTurnChange, error) {
-	return s.assistantTurnsOrInit().ChangeFromReceipts(record)
-}
-
-func (s *Service) loadAssistantTurn(turnID string) (assistantTurnRecord, error) {
-	return s.assistantTurnsOrInit().Load(turnID)
 }
 
 type assistantCanvasFactory struct{ service *Service }

@@ -369,3 +369,40 @@ func TestDeleteDetachedResourcesInspectsQueuedAndCompletedTasks(t *testing.T) {
 		t.Fatalf("orphan remained count=%d err=%v", leftover, err)
 	}
 }
+
+func TestRetryTaskResetsAttemptsForNewRouteRun(t *testing.T) {
+	repo, db := newAdmissionRepo(t)
+	task := &model.Task{
+		ID: "task-retry-attempts", UserID: "user-1", Type: "canvas_video",
+		Status: model.TaskStatusFailed, Attempts: 1, RouteRun: 1, InputJSON: `{"mode":"video"}`,
+	}
+	if err := db.Create(task).Error; err != nil {
+		t.Fatal(err)
+	}
+	retried, err := repo.RetryTask("user-1", task, 8)
+	if err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if retried.Status != model.TaskStatusQueued || retried.RouteRun != 2 || retried.Attempts != 0 {
+		t.Fatalf("retried task = status:%s routeRun:%d attempts:%d", retried.Status, retried.RouteRun, retried.Attempts)
+	}
+	claimed, err := repo.ClaimNextTask("worker-1", time.Minute)
+	if err != nil || claimed == nil {
+		t.Fatalf("claim retried task: %#v err=%v", claimed, err)
+	}
+	if claimed.Attempts != 1 || claimed.RouteRun != 2 {
+		t.Fatalf("claimed retried task = attempts:%d routeRun:%d", claimed.Attempts, claimed.RouteRun)
+	}
+	// Lease expiry without manual retry must still increment attempts for duplicate-dispatch protection.
+	expired := time.Now().Add(-time.Minute)
+	if err := db.Model(&model.Task{}).Where("id = ?", task.ID).Update("lease_expires_at", &expired).Error; err != nil {
+		t.Fatal(err)
+	}
+	reclaimed, err := repo.ClaimNextTask("worker-2", time.Minute)
+	if err != nil || reclaimed == nil {
+		t.Fatalf("reclaim expired task: %#v err=%v", reclaimed, err)
+	}
+	if reclaimed.Attempts != 2 || reclaimed.RouteRun != 2 {
+		t.Fatalf("reclaimed task = attempts:%d routeRun:%d", reclaimed.Attempts, reclaimed.RouteRun)
+	}
+}

@@ -114,7 +114,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
                 void syncPluginsFromBackend().catch(() => undefined);
                 void hydrateLocalModelConfig().catch(() => undefined);
             },
-            openCanvas: async (canvasId) => { await openLocalCanvasProjectFromBackend(canvasId); },
+            openCanvas: async (canvasId) => { await openLocalCanvasProjectFromBackend(canvasId, { notifyRefresh: true }); },
             refreshCanvas: async (canvasId) => { await refreshLocalCanvasProjectIfChanged(canvasId); },
             markExternalChange: notifyExternalCanvasEvent,
             findCanvasTitle: (canvasId) => useCanvasStore.getState().projects.find((project) => project.id === canvasId)?.title,

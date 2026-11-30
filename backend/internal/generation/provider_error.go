@@ -142,7 +142,7 @@ func (e PayloadError) Error() string {
 
 func ClassifyHTTP(status int, statusText string, body string) Failure {
 	fields := extractProviderFields(body)
-	if strings.Contains(firstNonEmpty(fields.Message, body), unsentPreparationMarker) {
+	if containsUnsentCopyMarker(firstNonEmpty(fields.Message, body)) {
 		// Only the typed transport boundary may attest an unsent request. A
 		// provider response cannot grant that proof by echoing our saved copy.
 		return normalizeFailure(Failure{Category: CategorySubmissionUncertain, HTTPStatus: status, ProviderCode: sanitizeProviderCode(fields.Code)})
@@ -264,6 +264,9 @@ func ClassifyError(err error) Failure {
 	}
 	var referenceUpload *ReferenceUploadError
 	if errors.As(err, &referenceUpload) {
+		if referenceUpload.HTTPStatus == 0 && beeftv.IsCertificateTimeError(referenceUpload.Cause) {
+			return certificateTimeFailureFromError(CategoryRequestNotSent)
+		}
 		if referenceUpload.Meta.Stage != "put" && (referenceUpload.HTTPStatus == 400 || referenceUpload.HTTPStatus == 401 || referenceUpload.HTTPStatus == 402 || referenceUpload.HTTPStatus == 403) {
 			failure := ClassifyError(referenceUpload.Cause)
 			failure.RequestID = firstNonEmpty(referenceUpload.RequestID, failure.RequestID)
@@ -293,6 +296,9 @@ func ClassifyError(err error) Failure {
 	}
 	var notSent RequestNotSentError
 	if errors.As(err, &notSent) || beeftv.IsDiscoveryTransportError(err) {
+		if beeftv.IsCertificateTimeError(err) {
+			return certificateTimeFailureFromError(CategoryRequestNotSent)
+		}
 		return normalizeFailure(Failure{Category: CategoryRequestNotSent})
 	}
 	var preparation RequestPreparationError
@@ -323,6 +329,9 @@ func ClassifyError(err error) Failure {
 			failure = normalizeFailure(failure)
 			failure.Retryable = false
 			return failure
+		}
+		if beeftv.IsCertificateTimeError(preparation.Cause) {
+			return certificateTimeFailureFromError(CategoryRequestNotSent)
 		}
 		if classified, ok := classifyPreparationCause(preparation.Cause); ok {
 			return classified
@@ -377,7 +386,7 @@ func ClassifyError(err error) Failure {
 	if errors.As(err, &payload) {
 		raw := firstNonEmpty(payload.raw, payload.message)
 		fields := extractProviderFields(raw)
-		if strings.Contains(firstNonEmpty(fields.Message, raw), unsentPreparationMarker) {
+		if containsUnsentCopyMarker(firstNonEmpty(fields.Message, raw)) || containsUnsentCopyMarker(payload.message) {
 			return normalizeFailure(Failure{Category: CategorySubmissionUncertain})
 		}
 		failure := ClassifyText(raw)
@@ -385,6 +394,9 @@ func ClassifyError(err error) Failure {
 			return ClassifyText(payload.message)
 		}
 		return failure
+	}
+	if beeftv.IsCertificateTimeError(err) {
+		return certificateTimeFailureFromError(CategoryNetwork)
 	}
 	return ClassifyText(err.Error())
 }
@@ -541,6 +553,9 @@ func ClassifyText(raw string) Failure {
 		return normalizeFailure(Failure{Category: CategoryNetwork, Reason: copy.Reason, Action: copy.Action,
 			Structured: true, RequestID: requestID, TaskID: taskID, HTTPStatus: extractExplicitHTTPStatus(text)})
 	}
+	if certFailure, ok := persistedCertificateTimeFailure(text); ok {
+		return certFailure
+	}
 	if matched := matchPersistedCategory(text); matched != CategoryUnknown {
 		failure.Category = matched
 		failure.FromCode = true
@@ -571,6 +586,9 @@ func ClassifyText(raw string) Failure {
 			failure.HTTPStatus = status
 		}
 		return normalizeFailure(failure)
+	}
+	if beeftv.IsCertificateTimeText(text) {
+		return certificateTimeFailureFromError(CategoryNetwork)
 	}
 	if isNetworkText(text) {
 		failure.Category = CategoryNetwork

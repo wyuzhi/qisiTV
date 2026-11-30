@@ -20,18 +20,24 @@ const (
 
 // Context 是一次操作执行时可用的上下文。Domain 已经绑在当前事务上。
 type Context struct {
-	OperationID string
-	TurnID      string
-	Context     context.Context
-	UserID      string
-	Caller      Caller
-	Domain      Domain
+	OperationID  string
+	TurnID       string
+	TurnCanvasID string
+	Context      context.Context
+	UserID       string
+	Caller       Caller
+	Domain       Domain
 	// Store、Tx、Binder、TaskControl 和 BusinessGateway 供复用操作记录、任务域或底层工作区接口的操作使用；业务数据仍走 Domain。
 	Store           *Store
 	Tx              *gorm.DB
 	Binder          DomainBinder
 	TaskControl     TaskController
 	BusinessGateway BusinessGateway
+	MediaDeriver    MediaDeriver
+	MediaProcessor  MediaProcessor
+	CanvasUIBridge  *CanvasUIBridge
+	Ecosystem       EcosystemHost
+	WebSearch       WebSearchHost
 }
 
 // DB returns the active transaction DB when executing inside a write operation,
@@ -58,6 +64,7 @@ type ReplayProjection func(ctx *Context, params json.RawMessage, stored any) (an
 // Op 是操作的唯一定义，手工 UI、CLI、MCP 与内置助手都由它派生。
 type Op struct {
 	ID                string
+	Category          string
 	Summary           string
 	ReadOnly          bool
 	Scope             Scope
@@ -78,6 +85,7 @@ type Op struct {
 // Descriptor 是给客户端做能力发现用的稳定描述。
 type Descriptor struct {
 	ID                string          `json:"id"`
+	Category          string          `json:"category,omitempty"`
 	Summary           string          `json:"summary"`
 	ReadOnly          bool            `json:"readOnly"`
 	Scope             Scope           `json:"scope"`
@@ -94,6 +102,11 @@ type Registry struct {
 	store           *Store
 	ops             map[string]*Op
 	businessGateway BusinessGateway
+	mediaDeriver    MediaDeriver
+	mediaProcessor  MediaProcessor
+	canvasUIBridge  *CanvasUIBridge
+	ecosystem       EcosystemHost
+	webSearch       WebSearchHost
 }
 
 func NewRegistry(binder DomainBinder, store *Store) *Registry {
@@ -104,6 +117,44 @@ func (r *Registry) SetBusinessGateway(gateway BusinessGateway) {
 	if r != nil {
 		r.businessGateway = gateway
 	}
+}
+
+func (r *Registry) SetMediaDeriver(deriver MediaDeriver) {
+	if r != nil {
+		r.mediaDeriver = deriver
+	}
+}
+
+func (r *Registry) SetMediaProcessor(processor MediaProcessor) {
+	if r != nil {
+		r.mediaProcessor = processor
+	}
+}
+
+func (r *Registry) SetCanvasUIBridge(bridge *CanvasUIBridge) {
+	if r != nil {
+		r.canvasUIBridge = bridge
+	}
+}
+
+func (r *Registry) SetEcosystemHost(host EcosystemHost) {
+	if r != nil {
+		r.ecosystem = host
+	}
+}
+
+func (r *Registry) SetWebSearchHost(host WebSearchHost) {
+	if r != nil {
+		r.webSearch = host
+	}
+}
+
+// PublishCanvasRevision 在事务提交后通知当前订阅该画布的 SSE 流。
+func (r *Registry) PublishCanvasRevision(userID, canvasID string, revision int64) {
+	if r == nil || r.canvasUIBridge == nil {
+		return
+	}
+	r.canvasUIBridge.PublishRevision(userID, canvasID, revision)
 }
 
 func (r *Registry) Register(op Op) {
@@ -157,7 +208,11 @@ func (op *Op) Descriptor() Descriptor {
 	if (op.ReadOnly || op.ReplaySafe) && !op.ReplayUnsafe {
 		replay = "safe"
 	}
-	return Descriptor{ID: op.ID, Summary: op.Summary, ReadOnly: op.ReadOnly, Scope: op.Scope, Params: op.writeAwareParams(), AssistantModes: op.assistantModes(), Replay: replay, SubmitsGeneration: op.SubmitsGeneration, NoTurnCanvas: op.NoTurnCanvas}
+	category := strings.TrimSpace(op.Category)
+	if category == "" {
+		category = CategoryForOp(op.ID)
+	}
+	return Descriptor{ID: op.ID, Category: category, Summary: op.Summary, ReadOnly: op.ReadOnly, Scope: op.Scope, Params: op.writeAwareParams(), AssistantModes: op.assistantModes(), Replay: replay, SubmitsGeneration: op.SubmitsGeneration, NoTurnCanvas: op.NoTurnCanvas}
 }
 
 func (op *Op) assistantModes() []string {
@@ -373,7 +428,7 @@ func (r *Registry) Execute(req Request) (Result, error) {
 		if trackCanvasWrite {
 			beforeCanvasRaw, _ = domain.UserCanvasProject(req.UserID, target.CanvasID)
 		}
-		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway}
+		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, TurnCanvasID: req.TurnCanvasID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway, MediaDeriver: r.mediaDeriver, MediaProcessor: r.mediaProcessor, CanvasUIBridge: r.canvasUIBridge, Ecosystem: r.ecosystem, WebSearch: r.webSearch}
 		if controller, ok := r.binder.(TaskController); ok {
 			execCtx.TaskControl = controller
 		}
@@ -434,12 +489,35 @@ func (r *Registry) Execute(req Request) (Result, error) {
 			}
 		}
 	}
+	rev := revisionFromResult(decoded)
+	if !op.ReadOnly && !outcome.Replayed && r.canvasUIBridge != nil {
+		notifyCanvasID := strings.TrimSpace(target.CanvasID)
+		notifyRev := rev
+		if pendingWrite != nil {
+			if notifyCanvasID == "" {
+				notifyCanvasID = strings.TrimSpace(pendingWrite.CanvasID)
+			}
+			if notifyRev <= 0 {
+				notifyRev = pendingWrite.RevisionAfter
+			}
+		}
+		if notifyCanvasID == "" {
+			if resMap, ok := decoded.(map[string]any); ok {
+				if id, ok := resMap["canvasId"].(string); ok {
+					notifyCanvasID = strings.TrimSpace(id)
+				}
+			}
+		}
+		if notifyCanvasID != "" && notifyRev > 0 {
+			r.canvasUIBridge.PublishRevision(req.UserID, notifyCanvasID, notifyRev)
+		}
+	}
 	return Result{
 		Op:       op.ID,
 		OpID:     opID,
 		Replayed: outcome.Replayed,
 		Result:   decoded,
-		Revision: revisionFromResult(decoded),
+		Revision: rev,
 		Caller:   caller.Kind,
 	}, nil
 }

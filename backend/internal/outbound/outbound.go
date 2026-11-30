@@ -361,19 +361,7 @@ func resolveOutboundHost(ctx context.Context, host string) ([]net.IP, error) {
 
 func resolveCustomRelayHost(ctx context.Context, host string) ([]net.IP, error) {
 	host = normalizeOutboundHost(host)
-	allowPrivateHost := allowPrivateUpstreams() || AllowedPrivateUpstreamHost(host)
-	addresses, err := resolveOutboundHostWithPolicy(ctx, host, allowPrivateHost)
-	if err != nil {
-		return nil, err
-	}
-	if !allowPrivateHost {
-		for _, ip := range addresses {
-			if blockedCustomRelayIP(ip) {
-				return nil, BadAuthRequest("不允许访问保留地址或特殊用途地址")
-			}
-		}
-	}
-	return addresses, nil
+	return resolveOutboundHostWithPolicy(ctx, host, allowPrivateUpstreams() || AllowedPrivateUpstreamHost(host))
 }
 
 func resolveOutboundHostWithPolicy(ctx context.Context, host string, allowPrivateHost bool) ([]net.IP, error) {
@@ -405,8 +393,13 @@ func resolveOutboundHostWithPolicy(ctx context.Context, host string, allowPrivat
 		if blockedLinkLocalOrSpecialIP(ip) {
 			return nil, BadAuthRequest("不允许访问链路本地、未指定或组播地址")
 		}
-		if !allowPrivateHost && blockedOutboundIP(ip) {
-			return nil, BadAuthRequest("不允许访问本机、内网或链路本地地址")
+		if !allowPrivateHost {
+			if blockedOutboundIP(ip) {
+				return nil, BadAuthRequest("不允许访问本机、内网或链路本地地址")
+			}
+			if blockedCustomRelayIP(ip) {
+				return nil, BadAuthRequest("不允许访问保留地址或特殊用途地址")
+			}
 		}
 	}
 	return addresses, nil

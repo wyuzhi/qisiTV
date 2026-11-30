@@ -21,21 +21,24 @@ export function modelMenuSurface(theme: CanvasTheme): CSSProperties {
     };
 }
 
-export function ModelProviderMenu({ groups, current, capability, preferenceKey = capability, searchable, theme, renderOption }: {
+export function ModelProviderMenu({ groups, pinnedModels = [], current, capability, preferenceKey = capability, searchable, theme, renderOption }: {
     groups: ModelProviderGroup[];
+    pinnedModels?: DisplayModelGroup[];
     capability: ModelCapability;
     preferenceKey?: ModelCapability | "transcription";
     searchable?: boolean;
     current: string;
     theme: CanvasTheme;
-    renderOption: (model: DisplayModelGroup) => ReactNode;
+    renderOption: (model: DisplayModelGroup, scope?: "pinned" | "provider") => ReactNode;
 }) {
     const preferred = useCreationPreferencesStore(state => state.preferences.providers?.[preferenceKey]);
     const provider = groups.find(group => group.key === preferred)
         ?? groups.find(group => group.models.some(model => model.models.includes(current)))
         ?? groups[0]!;
     const [query, setQuery] = useState("");
-    const filteredModels = provider.models.filter(model => !query || model.label.toLowerCase().includes(query.trim().toLowerCase()));
+    const normalizedQuery = query.trim().toLowerCase();
+    const filteredPinned = pinnedModels.filter(model => !normalizedQuery || model.label.toLowerCase().includes(normalizedQuery));
+    const filteredModels = provider.models.filter(model => !normalizedQuery || model.label.toLowerCase().includes(normalizedQuery));
     const [open, setOpen] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
     const menu = useRef<HTMLDivElement>(null);
@@ -91,8 +94,16 @@ export function ModelProviderMenu({ groups, current, capability, preferenceKey =
             </Popover>
             {searchable && <input type="search" aria-label="搜索模型" placeholder="搜索模型" className="mt-1 w-full px-2 py-1" value={query} onChange={event => setQuery(event.target.value)} />}
             <div key={provider.key} role="listbox" aria-label={`${provider.label} ${modelLabels[capability]}`} className="provider-model-options">
-                {filteredModels.map(renderOption)}
-                {!filteredModels.length && <span role="status" className="px-2 py-1" style={{ color: theme.node.muted }}>没有匹配的模型</span>}
+                {filteredPinned.length > 0 ? (
+                    <>
+                        <div className="provider-model-section-label">常用模型</div>
+                        {filteredPinned.map((model) => renderOption(model, "pinned"))}
+                        <div className="provider-model-section-divider" aria-hidden="true" />
+                        <div className="provider-model-section-label">全部模型</div>
+                    </>
+                ) : null}
+                {filteredModels.map((model) => renderOption(model, "provider"))}
+                {!filteredModels.length && !filteredPinned.length && <span role="status" className="px-2 py-1" style={{ color: theme.node.muted }}>没有匹配的模型</span>}
             </div>
         </div>
     );

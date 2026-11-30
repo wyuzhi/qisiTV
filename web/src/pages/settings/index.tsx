@@ -11,6 +11,8 @@ import DiagnosticsPanel from "./diagnostics-panel";
 import { PromptPreferencesPane } from "./prompt-preferences-pane";
 import { StorageSettingsPane } from "./storage-settings-pane";
 import { PageHeader } from "@/components/layout/workspace-page";
+import { AccountWebSearchRow } from "@/components/account-settings/account-web-search-row";
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 
 type ConfigSectionKey = "channels" | "models" | "prompts" | "storage" | "diagnostics";
 
@@ -76,6 +78,11 @@ export default function SettingsPage() {
                     </div>
                     <ModelDefaultGrid config={effectiveConfig} onChange={(key, model) => updateConfig(key, model)} />
                 </div>
+                {!isBrowserWorkspace() && (
+                    <div className="settings-section">
+                        <AccountWebSearchRow enabled />
+                    </div>
+                )}
             </SettingsPane>
         ),
         prompts: (

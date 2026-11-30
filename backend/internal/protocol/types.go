@@ -379,12 +379,13 @@ type ManifestVariable struct {
 }
 
 type ManifestWorkflow struct {
-	ID         string         `json:"id"`
-	Label      string         `json:"label"`
-	ProviderID string         `json:"providerId"`
-	Capability Capability     `json:"capability"`
-	Parameters []Parameter    `json:"parameters"`
-	Defaults   map[string]any `json:"defaults,omitempty"`
+	ID                string         `json:"id"`
+	Label             string         `json:"label"`
+	ProviderID        string         `json:"providerId"`
+	Capability        Capability     `json:"capability"`
+	Parameters        []Parameter    `json:"parameters"`
+	Defaults          map[string]any `json:"defaults,omitempty"`
+	CapabilityProfile map[string]any `json:"capabilityProfile,omitempty"`
 }
 
 type ManifestCanvasNode struct {

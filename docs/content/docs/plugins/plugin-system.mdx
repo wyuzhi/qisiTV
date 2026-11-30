@@ -61,7 +61,7 @@ JS 生成服务不放进助手进程：助手进程要配好助手模型才启�
 
 ## 信任
 
-BeefTV 不使用 JS 沙箱隔离第三方脚本（`pi.extensions` 与本机进程同权，`module` 能读取本服务配置密钥），因此只应安装可信插件；同时宿主接口（`host.ai`、`host.api`、`host.assets`、`host.media`、`host.ops.call`、`host.channels`）与剪辑挂点会按声明的 `permissions` 裁剪并校验调用权限。安装与手动更新应用插件时会展示来源、版本与风险并要求用户确认；精选列表里由 BeefTV 维护、安装时未指定版本的插件会在后台自动更新；从本地目录「重新加载」自己的代码不弹确认，见下面的「更新」。
+BeefTV 不使用 JS 沙箱隔离第三方脚本（`pi.extensions` 与本机进程同权，`module` 能读取本服务配置密钥），因此只应安装可信插件；同时宿主接口（`host.ai`、`host.api`、`host.assets`、`host.media`、`host.ops.call`、`host.channels`）会按声明的 `permissions` 裁剪并校验调用权限。安装与手动更新应用插件时会展示来源、版本与风险并要求用户确认；精选列表里由 BeefTV 维护、安装时未指定版本的插件会在后台自动更新；从本地目录「重新加载」自己的代码不弹确认，见下面的「更新」。
 
 精选列表公开在 `Sunnyender-org/beeftv-plugins`。插件市场固定提示收录不代表担保。
 

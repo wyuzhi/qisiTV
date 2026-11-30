@@ -8,6 +8,7 @@ export type PluginPermission =
   | "generation.run"
   | "ai.text"
   | "media.read"
+  | "skill.write"
   | "usage.read"
   | "external.open"
   | "ui.slot"
@@ -15,6 +16,7 @@ export type PluginPermission =
 
 export type EditorPluginPermission =
   | "timeline.read"
+  | "timeline.write"
   | "timeline.command"
   | "export.run";
 
@@ -397,14 +399,6 @@ export type GenerationBeforeSubmitSlotContribution = {
   }) => GenerationBeforeSubmitPatch | null | undefined | Promise<GenerationBeforeSubmitPatch | null | undefined>;
 };
 
-export type EditorSlotRenderContribution = {
-  id?: string;
-  label?: string;
-  title?: string;
-  priority?: number;
-  render: (context: { pluginId: string; slot?: string }) => unknown;
-};
-
 export type AssetsSourceSlotContribution = {
   id: string;
   label: string;
@@ -507,14 +501,6 @@ export interface BeefTVSlotMap {
   "canvas.promptActions": CanvasPromptActionsSlotContribution;
   "canvas.sidePanel": CanvasSidePanelSlotContribution;
   "generation.beforeSubmit": GenerationBeforeSubmitSlotContribution;
-  "editor.timeline-panel": EditorSlotRenderContribution;
-  "editor.preview-renderer": EditorSlotRenderContribution;
-  "editor.inspector": EditorSlotRenderContribution;
-  "editor.asset-ingest": EditorSlotRenderContribution;
-  "editor.subtitle-tool": EditorSlotRenderContribution;
-  "editor.transcription-provider": EditorSlotRenderContribution;
-  "editor.export-renderer": EditorSlotRenderContribution;
-  "editor.ai-assistant": EditorSlotRenderContribution;
   "assets.source": AssetsSourceSlotContribution;
   "assets.itemActions": AssetsItemActionsSlotContribution;
   "app.page": AppPageSlotContribution;

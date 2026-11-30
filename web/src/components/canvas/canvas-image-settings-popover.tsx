@@ -4,6 +4,7 @@ import { Settings2 } from "lucide-react";
 import { Button } from "antd";
 
 import { ImageSettingsPanel, imageCountDisplay, imageQualityLabel, imageSizeLabel } from "@/components/image-settings-panel";
+import { imageDeclaredSummaryParts } from "@/components/image-declared-controls";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { canvasPopoverLayer, notifyCanvasPopoverOpen, subscribeCanvasPopoverOpen } from "@/lib/canvas/canvas-popover-layer";
 import { normalizeImageValue } from "@/lib/model-capabilities";
@@ -16,6 +17,7 @@ import { isMidjourneyImageModel, midjourneySettingsSummary } from "@/lib/midjour
 type CanvasImageSettingsPopoverProps = {
     config: AiConfig;
     onConfigChange: (key: keyof AiConfig, value: string) => void;
+    onImageControlsChange?: (controls: Record<string, string | number | boolean>) => void;
     onMissingConfig?: () => void;
     onOpenChange?: (open: boolean) => void;
     buttonClassName?: string;
@@ -26,7 +28,7 @@ type CanvasImageSettingsPopoverProps = {
     summaryOverride?: string;
 };
 
-export function CanvasImageSettingsPopover({ config, onConfigChange, onOpenChange, buttonClassName, placement = "topLeft", showCount = true, summaryOverride }: CanvasImageSettingsPopoverProps) {
+export function CanvasImageSettingsPopover({ config, onConfigChange, onImageControlsChange, onOpenChange, buttonClassName, placement = "topLeft", showCount = true, summaryOverride }: CanvasImageSettingsPopoverProps) {
     const theme = canvasThemes[useActiveTheme()];
     const popoverId = useId();
     const buttonRef = useRef<HTMLSpanElement>(null);
@@ -42,6 +44,7 @@ export function CanvasImageSettingsPopover({ config, onConfigChange, onOpenChang
     const layers = config.seedreamMode === "layers";
     const sizeLabel = (seedream && seedreamSizeLabel(profile, normalized.size, layers)) || imageSizeLabel(normalized.size, profile);
     const countDisplay = imageCountDisplay(config, profile, seedream);
+    const declaredSummary = imageDeclaredSummaryParts(profile, config, seedream);
     const summaryParts = [
         ...(seedream && layers ? ["图层拆分"] : []),
         ...(profile.size.parameter !== "none" ? [sizeLabel] : []),
@@ -49,10 +52,17 @@ export function CanvasImageSettingsPopover({ config, onConfigChange, onOpenChang
         ...(showCount && profile.maxOutputs > 1 ? [`${normalized.count} ${countDisplay.unit}`] : []),
         ...(countDisplay.groupLimit ? [`每组最多 ${countDisplay.groupLimit} 张`] : []),
         ...(profile.transparentBackground.supported && normalized.transparentBackground === "true" ? ["透明"] : []),
+        ...declaredSummary,
         ...(isMidjourney ? midjourneySettingsSummary(config) : []),
     ];
     const summary = summaryOverride || summaryParts.join(" · ");
-    const hasSettings = profile.size.parameter !== "none" || profile.quality.supported || profile.transparentBackground.supported || (showCount && profile.maxOutputs > 1);
+    const hasSettings =
+        profile.size.parameter !== "none" ||
+        profile.quality.supported ||
+        profile.transparentBackground.supported ||
+        (profile.outputFormat.supported && (profile.outputFormat.values?.length || 0) > 1) ||
+        Boolean(profile.controls && Object.keys(profile.controls).length) ||
+        (showCount && profile.maxOutputs > 1);
     const updateOpen = (nextOpen: boolean) => {
         if (nextOpen) notifyCanvasPopoverOpen(popoverId);
         // Keep the anchor in place while editing. Between sessions its width follows the summary.
@@ -88,7 +98,7 @@ export function CanvasImageSettingsPopover({ config, onConfigChange, onOpenChang
         };
     }, [open, popoverId]);
 
-    const panel = open && buttonRect ? <ImageSettingsPortal layer={canvasPopoverLayer(buttonRef.current)} buttonRect={buttonRect} panelRef={panelRef} placement={placement} theme={theme} config={config} showCount={showCount} onConfigChange={onConfigChange} /> : null;
+    const panel = open && buttonRect ? <ImageSettingsPortal layer={canvasPopoverLayer(buttonRef.current)} buttonRect={buttonRect} panelRef={panelRef} placement={placement} theme={theme} config={config} showCount={showCount} onConfigChange={onConfigChange} onImageControlsChange={onImageControlsChange} /> : null;
 
     if (!hasSettings) return null;
 
@@ -113,6 +123,7 @@ function ImageSettingsPortal({
     config,
     showCount,
     onConfigChange,
+    onImageControlsChange,
 }: {
     layer: number | string;
     buttonRect: DOMRect;
@@ -122,6 +133,7 @@ function ImageSettingsPortal({
     config: AiConfig;
     showCount: boolean;
     onConfigChange: (key: keyof AiConfig, value: string) => void;
+    onImageControlsChange?: (controls: Record<string, string | number | boolean>) => void;
 }) {
     const gap = 8;
     const margin = 12;
@@ -158,7 +170,7 @@ function ImageSettingsPortal({
             onMouseDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
         >
-            <ImageSettingsPanel showTitle={false} config={config} onConfigChange={(key, value) => onConfigChange(key, value)} theme={theme} showCount={showCount} quickCount={3} className="space-y-3" />
+            <ImageSettingsPanel showTitle={false} config={config} onConfigChange={(key, value) => onConfigChange(key, value)} onImageControlsChange={onImageControlsChange} theme={theme} showCount={showCount} quickCount={3} className="space-y-3" />
 
         </div>,
         document.body,

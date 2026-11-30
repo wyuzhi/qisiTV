@@ -94,6 +94,10 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 		if VideoRequestsReturnLastFrame(input) && VideoCapabilitySupportsReturnLastFrame(input) {
 			request.Extra["return_last_frame"] = true
 		}
+		if videoRequestsWebSearch(input) {
+			request.Extra["webSearch"] = true
+			request.Extra["tools"] = []map[string]any{{"type": "web_search"}}
+		}
 		if input.VideoCapability != nil && input.VideoCapability.TaskTypeConstraints {
 			request.Extra["taskTypeConstraints"] = true
 		}
@@ -122,12 +126,28 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 		Watermark: request.Watermark, Format: input.Config.AudioFormat,
 	}
 	if input.Mode == "image" {
+		imageFormat := resolvedImageOutputFormat(input.ImageCapability, input.Config, false)
+		if imageFormat != "" {
+			request.Output.Format = imageFormat
+		}
 		// Project saved UI options without interpreting provider/model rules.
 		// Only the selected plugin decides which fields it accepts and sends.
 		request.Output.Options = map[string]any{
-			"mode": input.Config.SeedreamMode, "format": input.Config.SeedreamOutputFormat,
+			"mode": input.Config.SeedreamMode, "format": firstNonEmpty(imageFormat, input.Config.SeedreamOutputFormat),
 			"watermark": input.Config.SeedreamWatermark, "optimize": input.Config.SeedreamOptimize,
 			"maxImages": input.Config.SeedreamMaxImages, "transparent": input.Config.TransparentBackground,
+		}
+		if imageFormat != "" {
+			request.Output.Options["output_format"] = imageFormat
+		}
+		declaredControls := map[string]any{}
+		if imageFormat != "" {
+			declaredControls["output_format"] = imageFormat
+		}
+		applyDeclaredImageControls(input.ImageCapability, input.Config, declaredControls)
+		delete(declaredControls, "output_format")
+		if len(declaredControls) > 0 {
+			request.Extra["imageControls"] = declaredControls
 		}
 	}
 	if instructions := strings.TrimSpace(input.Config.AudioInstructions); instructions != "" {
@@ -142,6 +162,7 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 		}
 	}
 	applyImageResponseFormatOption(&request, input)
+	applyImageProtocolOptions(&request, input)
 	if input.Mode == "video" {
 		if usesSeedanceTaskOptions(input.Config) || (input.VideoCapability != nil && input.VideoCapability.TaskTypeConstraints) {
 			request = protocol.NormalizeSeedanceTaskOptions(request)
@@ -177,6 +198,36 @@ func applyImageResponseFormatOption(request *protocol.GenerationRequest, input I
 		options[key] = value
 	}
 	options["response_format"] = ImageResponseFormatValue(profile)
+	request.ProviderOptions[namespace] = options
+}
+
+func applyImageProtocolOptions(request *protocol.GenerationRequest, input Input) {
+	if input.Mode != "image" || request == nil {
+		return
+	}
+	if strings.TrimSpace(input.Config.InterfaceType) != string(model.ChannelInterfaceOpenAIImage) {
+		return
+	}
+	namespace := string(model.ChannelInterfaceOpenAIImage)
+	imageFormat := resolvedImageOutputFormat(input.ImageCapability, input.Config, false)
+	declaredControls, _ := request.Extra["imageControls"].(map[string]any)
+	if imageFormat == "" && len(declaredControls) == 0 {
+		return
+	}
+	options := make(map[string]any, len(request.ProviderOptions[namespace])+len(declaredControls)+1)
+	for key, value := range request.ProviderOptions[namespace] {
+		options[key] = value
+	}
+	if imageFormat != "" {
+		if _, exists := options["output_format"]; !exists {
+			options["output_format"] = imageFormat
+		}
+	}
+	for key, value := range declaredControls {
+		if _, exists := options[key]; !exists {
+			options[key] = value
+		}
+	}
 	request.ProviderOptions[namespace] = options
 }
 

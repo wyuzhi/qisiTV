@@ -38,7 +38,13 @@ export function mergeManagedBeefTVCatalog(current: AiConfig, server: AiConfig, a
             modelProfiles: (serverBeef.modelProfiles || []).map((item) => ({ ...item })),
         });
     }
-    return withChannels(adoptAuthorizedAssistant ? { ...current, assistantModel: server.assistantModel } : current, channels);
+    const mergedPreferences = current.userModelPreferences || server.userModelPreferences;
+    const base = {
+        ...current,
+        ...(adoptAuthorizedAssistant ? { assistantModel: server.assistantModel } : {}),
+        ...(mergedPreferences ? { userModelPreferences: mergedPreferences } : {}),
+    };
+    return withChannels(base, channels);
 }
 
 export function withChannels(config: AiConfig, channels: ModelChannel[]): AiConfig {

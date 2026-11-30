@@ -111,6 +111,9 @@ func (s *Service) requestDeviceCode() (deviceCodeResponse, error) {
 		Hostname:      s.hostname,
 	}, nil)
 	if err != nil {
+		if IsCertificateTimeError(err) {
+			return deviceCodeResponse{}, fmt.Errorf("%s", CertificateTimeHint)
+		}
 		return deviceCodeResponse{}, fmt.Errorf("无法连接 BeefTV 服务，请检查网络后重试")
 	}
 	if response.StatusCode >= 300 {
@@ -295,6 +298,9 @@ func (s *Service) fetchModelsConditional(ctx context.Context, apiKey, ifNoneMatc
 	}
 	response, err := s.httpClient.Do(request)
 	if err != nil {
+		if IsCertificateTimeError(err) {
+			return catalogFetchResult{}, fmt.Errorf("%s: %w", CertificateTimeHint, err)
+		}
 		return catalogFetchResult{}, fmt.Errorf("读取模型列表失败")
 	}
 	defer response.Body.Close()

@@ -292,9 +292,12 @@ export async function awaitBusinessTasks(data, {
     });
     preferTaskWait = fetched.preferTaskWait;
 
+    const targetNodeIds = Array.isArray(result.nodeIds) && result.nodeIds.length
+      ? result.nodeIds
+      : (result.nodeId ? [result.nodeId] : []);
     const evaluated = evaluateTaskBatch(ids, fetched.tasks, observedById, fetched.waitResult, {
       rendering,
-      nodeIds: result.nodeIds,
+      nodeIds: targetNodeIds,
     });
     if (evaluated.saved > lastSavedCount) {
       lastSavedCount = evaluated.saved;
@@ -329,11 +332,11 @@ export async function awaitBusinessTasks(data, {
     if (evaluated.ready) {
       await cleanupRegistration();
       let boundRevision;
-      if (result.nodeIds?.length) {
+      if (targetNodeIds.length) {
         const response = await opsRequest('POST', '/ops/canvas.get', { params: { canvasId: resolvedCanvasId } }, signal, turnId);
         const canvas = response?.result?.canvas;
         if (!canvas || typeof canvas !== 'object') throw new Error('canvas_observation_unavailable');
-        if (!isCanvasBound(canvas, result.nodeIds, ids)) {
+        if (!isCanvasBound(canvas, targetNodeIds, ids)) {
           if (now >= deadline) {
             return { ...data, result: { ...result, status: 'pending', note: '原任务仍在处理中，保留任务ID；请查询原任务，不能重复提交' } };
           }
@@ -366,7 +369,7 @@ export async function awaitBusinessTasks(data, {
         }
         if (Number.isSafeInteger(canvas.revision) && canvas.revision > 0) boundRevision = canvas.revision;
       }
-      await emitProgress(result.nodeIds?.length ? 'binding' : 'saved', evaluated.saved);
+      await emitProgress(targetNodeIds.length ? 'binding' : 'saved', evaluated.saved);
       const revision = boundRevision === undefined ? {} : { revision: boundRevision };
       return { ...data, ...revision, result: { ...result, ...revision, status: 'succeeded', tasks: evaluated.progressTasks } };
     }

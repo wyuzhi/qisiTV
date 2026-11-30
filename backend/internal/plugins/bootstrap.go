@@ -240,10 +240,10 @@ func (c *Runtime) reconcileBuiltIns(stored []RegistryRecord) ([]RegistryRecord, 
 				if _, keep := retained[record.ID]; !keep {
 					continue
 				}
-				record = reconcileStoredRecordOnStartup(record)
+				record = c.reconcileStoredRecordOnStartup(record)
 			}
 		} else {
-			record = reconcileStoredRecordOnStartup(record)
+			record = c.reconcileStoredRecordOnStartup(record)
 		}
 		result = append(result, record)
 	}
@@ -293,27 +293,31 @@ func enableMergeTargets(byID map[string]RegistryRecord, targets []string) {
 	}
 }
 
-func reconcileStoredRecordOnStartup(record RegistryRecord) RegistryRecord {
+func (c *Runtime) reconcileStoredRecordOnStartup(record RegistryRecord) RegistryRecord {
 	now := time.Now().UTC()
-	if record.Source == OriginPackage && strings.TrimSpace(record.PackageDir) != "" {
-		if pkg, err := protocol.ParsePluginPackageDir(record.PackageDir); err == nil && pkg.Manifest.Metadata.ID == record.ID {
-			manifest := pkg.Manifest
-			if len(record.Raw) > 0 {
-				var previous protocol.Manifest
-				if json.Unmarshal(record.Raw, &previous) == nil {
-					manifest.Metadata.Enabled = previous.Metadata.Enabled
+	if record.Source == OriginPackage {
+		parseDir := c.resolveInstalledPackageDir(record.ID, record.PackageDir)
+		if parseDir != "" {
+			if pkg, err := protocol.ParsePluginPackageDir(parseDir); err == nil && pkg.Manifest.Metadata.ID == record.ID {
+				manifest := pkg.Manifest
+				if len(record.Raw) > 0 {
+					var previous protocol.Manifest
+					if json.Unmarshal(record.Raw, &previous) == nil {
+						manifest.Metadata.Enabled = previous.Metadata.Enabled
+					}
 				}
-			}
-			if manifestData, err := json.Marshal(manifest); err == nil {
-				updated := record
-				updated.Raw = manifestData
-				updated.PackageSHA256 = pkg.SHA256
-				updated.SkillDirs = pkg.SkillDirs
-				updated.LoadError, updated.LoadErrorStage = retainedLoadError(record, updated)
-				if registryRecordContentChanged(record, updated) {
-					updated.UpdatedAt = now
+				if manifestData, err := json.Marshal(manifest); err == nil {
+					updated := record
+					updated.Raw = manifestData
+					updated.PackageDir = pkg.RootDir
+					updated.PackageSHA256 = pkg.SHA256
+					updated.SkillDirs = pkg.SkillDirs
+					updated.LoadError, updated.LoadErrorStage = retainedLoadError(record, updated)
+					if registryRecordContentChanged(record, updated) {
+						updated.UpdatedAt = now
+					}
+					return updated
 				}
-				return updated
 			}
 		}
 	}
@@ -323,6 +327,45 @@ func reconcileStoredRecordOnStartup(record RegistryRecord) RegistryRecord {
 		record.UpdatedAt = now
 	}
 	return record
+}
+
+// resolveInstalledPackageDir 在存储目录迁移后自动把绝对路径重定位到当前 dataDir/plugins/<id>，
+// 防止用户迁移并清理原数据目录后已安装的第三方插件及其自带技能失联。
+func (c *Runtime) resolveInstalledPackageDir(id, recordedDir string) string {
+	recordedDir = strings.TrimSpace(recordedDir)
+	id = strings.TrimSpace(id)
+	if c != nil && strings.TrimSpace(c.dataDir) != "" && id != "" {
+		pluginsRoot := filepath.Join(c.dataDir, "plugins")
+		if recordedDir != "" && dirWithinRoot(pluginsRoot, recordedDir) {
+			if info, err := os.Stat(recordedDir); err == nil && info.IsDir() {
+				return recordedDir
+			}
+		}
+		relocated := filepath.Join(pluginsRoot, id)
+		if info, err := os.Stat(relocated); err == nil && info.IsDir() {
+			return relocated
+		}
+	}
+	return recordedDir
+}
+
+func dirWithinRoot(root, candidate string) bool {
+	absRoot, err := filepath.Abs(strings.TrimSpace(root))
+	if err != nil {
+		return false
+	}
+	absCandidate, err := filepath.Abs(strings.TrimSpace(candidate))
+	if err != nil {
+		return false
+	}
+	if realRoot, err := filepath.EvalSymlinks(absRoot); err == nil {
+		absRoot = realRoot
+	}
+	if realCandidate, err := filepath.EvalSymlinks(absCandidate); err == nil {
+		absCandidate = realCandidate
+	}
+	rel, err := filepath.Rel(absRoot, absCandidate)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
 func retainedLoadError(prev, next RegistryRecord) (string, string) {

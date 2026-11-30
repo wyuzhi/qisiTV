@@ -21,6 +21,7 @@ import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useThemeStore } from "@/stores/use-theme-store";
 import { AccountBuiltinPlugins } from "./account-builtin-plugins";
 import { AccountBalancePane } from "./account-balance-pane";
+import { AccountWebSearchRow } from "./account-web-search-row";
 import "./account-settings.css";
 
 const sections = [
@@ -108,6 +109,7 @@ export function AccountSettingsModal({ open, onClose }: { open: boolean; onClose
                             />
                         )}
                     </div>
+                    <AccountWebSearchRow enabled={open && active === "general"} />
                     <div className="account-setting-row"><div><h3>提示词与反推指令</h3><p>自定义图片反推、视频反推默认指令及平台提示词模板</p></div><Button onClick={() => goTo("/settings?section=prompts")}>打开</Button></div>
                     <div className="account-setting-row"><div><h3>存储设置</h3><p>管理素材、缓存与本地存储位置</p></div><Button onClick={() => goTo("/settings?section=storage")}>打开</Button></div>
                     <div className="account-setting-row"><div><h3>版本与更新日志</h3><p>{installedVersion ? `当前版本 ${installedVersion}，查看版本记录与第三方许可` : "查看版本记录与第三方许可"}</p></div><AppChangelogButton appearance="button" version={installedVersion} label="查看" /></div>

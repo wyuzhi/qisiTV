@@ -18,6 +18,7 @@ import (
 	"qisitv/backend/internal/modelcatalog"
 	localtask "qisitv/backend/internal/task"
 	"qisitv/backend/internal/textreplay"
+	"qisitv/backend/internal/websearch"
 	"qisitv/backend/internal/workspace"
 
 	"github.com/gin-gonic/gin"
@@ -53,6 +54,7 @@ type RuntimeDependencies struct {
 	// TextReplay is the archive owned by the runtime; legacy callers use its app facade.
 	TextReplay  textreplay.API
 	BeefTV      *beeftv.Service
+	WebSearch   *websearch.Service
 	Eagle       *eagle.Client
 	Diagnostics *diagnostics.Service
 	Appearance  *appearance.Service

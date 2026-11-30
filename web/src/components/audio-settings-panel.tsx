@@ -2,10 +2,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Square, Volume2 } from "lucide-react";
 
 import { ImageSettingsTheme } from "@/components/image-settings-panel";
-import { audioPitchLabel, audioSpeedLabel, audioSpeechProfile, audioVolumeLabel, normalizeAudioFormatValue, normalizeAudioPitchValue, normalizeAudioSpeedValue, normalizeAudioVolumeValue, normalizeAudioVoiceValue } from "@/lib/audio-generation";
+import { audioPitchLabel, audioSpeedLabel, audioVolumeLabel, normalizeAudioFormatValue, normalizeAudioPitchValue, normalizeAudioSpeedValue, normalizeAudioVolumeValue, normalizeAudioVoiceValue } from "@/lib/audio-generation";
 import { type CanvasTheme } from "@/lib/canvas-theme";
+import { resolvedAudioSpeechProfile } from "@/lib/model-selection";
 import { getPlayingAudioVoiceId, previewAudioVoice, stopAudioVoicePreview } from "@/lib/voice-preview-player";
 import type { AiConfig } from "@/stores/use-config-store";
+
+export { resolvedAudioSpeechProfile };
 
 type AudioSettingKey = "audioVoice" | "audioFormat" | "audioSpeed" | "audioPitch" | "audioVolume" | "audioInstructions";
 
@@ -19,10 +22,10 @@ type AudioSettingsPanelProps = {
 
 export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[var(--panel-width-compact)] space-y-4 rounded-2xl px-1 py-0.5" }: AudioSettingsPanelProps) {
     const model = config.model || config.audioModel;
-    const profile = audioSpeechProfile(model);
-    const voice = normalizeAudioVoiceValue(config.audioVoice, model);
-    const format = normalizeAudioFormatValue(config.audioFormat, model);
-    const speed = normalizeAudioSpeedValue(config.audioSpeed, model);
+    const profile = resolvedAudioSpeechProfile(config, model);
+    const voice = normalizeAudioVoiceValue(config.audioVoice, model, profile);
+    const format = normalizeAudioFormatValue(config.audioFormat, model, profile);
+    const speed = normalizeAudioSpeedValue(config.audioSpeed, model, profile);
     const pitch = normalizeAudioPitchValue(config.audioPitch);
     const volume = normalizeAudioVolumeValue(config.audioVolume);
     const [playingVoice, setPlayingVoice] = useState<string | null>(() => getPlayingAudioVoiceId());
@@ -77,11 +80,12 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
                         <div className="grid grid-cols-4 gap-2.5">
                             {profile.speedOptions.map((value) => (
                                 <OptionPill key={value} selected={speed === value} theme={theme} onClick={() => onConfigChange("audioSpeed", value)}>
-                                    {audioSpeedLabel(value, model)}
+                                    {audioSpeedLabel(value, model, profile)}
                                 </OptionPill>
                             ))}
                         </div>
                         <input
+                            data-canvas-keyboard-scope
                             type="number"
                             min={profile.speedMin}
                             max={profile.speedMax}
@@ -89,8 +93,9 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
                             className="h-9 w-full rounded-full border bg-transparent px-3 text-center text-sm outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                             style={{ borderColor: theme.node.stroke, color: theme.node.text, WebkitTextFillColor: theme.node.text }}
                             value={config.audioSpeed || "1"}
+                            onKeyDown={(event) => event.stopPropagation()}
                             onChange={(event) => onConfigChange("audioSpeed", event.target.value)}
-                            onBlur={(event) => onConfigChange("audioSpeed", normalizeAudioSpeedValue(event.target.value, model))}
+                            onBlur={(event) => onConfigChange("audioSpeed", normalizeAudioSpeedValue(event.target.value, model, profile))}
                             onMouseDown={(event) => event.stopPropagation()}
                         />
                     </SettingGroup>
@@ -114,10 +119,12 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
                 {profile.showInstructions ? (
                     <SettingGroup title="声音指令" color={theme.node.muted}>
                         <textarea
+                            data-canvas-keyboard-scope
                             value={config.audioInstructions || ""}
                             placeholder={profile.kind === "seed-audio" ? "可选：补充音色或情绪（如：温柔甜美少女音）。也可直接在节点提示词中写多人对话、@音频1~3、音效与配乐，或连接参考图生音色。" : "例如：自然、温暖、适合旁白。"}
                             className="thin-scrollbar h-20 w-full resize-none rounded-xl border bg-transparent px-3 py-2 text-sm leading-5 outline-none"
                             style={{ borderColor: theme.node.stroke, color: theme.node.text }}
+                            onKeyDown={(event) => event.stopPropagation()}
                             onChange={(event) => onConfigChange("audioInstructions", event.target.value)}
                             onMouseDown={(event) => event.stopPropagation()}
                         />

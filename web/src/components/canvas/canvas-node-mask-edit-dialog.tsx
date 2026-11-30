@@ -14,7 +14,7 @@ import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-s
 export type CanvasImageMaskEditPayload = {
     prompt: string;
     maskDataUrl: string;
-    generationConfig?: Partial<Pick<AiConfig, "model" | "imageModel" | "size" | "quality" | "count" | "transparentBackground">>;
+    generationConfig?: Partial<Pick<AiConfig, "model" | "imageModel" | "size" | "quality" | "count" | "transparentBackground" | "outputFormat" | "imageControls">>;
 };
 
 const editRequirements = { capability: "image" as const, input: { textCount: 0, imageCount: 1, videoCount: 0, audioCount: 0, characterCount: 0 } };
@@ -92,7 +92,7 @@ export function CanvasImageMaskEditor({ imageDimensions, scale, config, onCancel
         if (isSubmitting) return;
         setIsSubmitting(true);
         try {
-            await onConfirm({ prompt: nextPrompt, maskDataUrl: buildEditMask(canvas), generationConfig: { model: generationConfig.model, imageModel: generationConfig.imageModel, size: generationConfig.size, quality: generationConfig.quality, count: generationConfig.count, transparentBackground: generationConfig.transparentBackground } });
+            await onConfirm({ prompt: nextPrompt, maskDataUrl: buildEditMask(canvas), generationConfig: { model: generationConfig.model, imageModel: generationConfig.imageModel, size: generationConfig.size, quality: generationConfig.quality, count: generationConfig.count, transparentBackground: generationConfig.transparentBackground, outputFormat: generationConfig.outputFormat, imageControls: generationConfig.imageControls } });
         } finally { setIsSubmitting(false); }
     };
     const inverseScale = 1 / Math.max(scale, 0.01);
@@ -128,7 +128,7 @@ export function CanvasImageMaskEditor({ imageDimensions, scale, config, onCancel
             <div className="relative">
                 <button type="button" aria-label="局部重绘设置" title="局部重绘设置" onClick={() => setSettingsOpen((value) => !value)} className="grid size-9 place-items-center rounded-xl transition hover:opacity-85" style={{ background: settingsOpen ? theme.toolbar.activeBg : "transparent", color: settingsOpen ? theme.toolbar.activeText : theme.toolbar.item }}><Settings2 className="size-4" /></button>
                 {settingsOpen ? <div className="absolute bottom-11 right-0 w-80 space-y-3 rounded-2xl border p-3 shadow-2xl" style={{ background: theme.spatial.elevated, borderColor: theme.toolbar.border, color: theme.node.text }} onPointerDown={(event) => event.stopPropagation()}>
-                    <ImageSettingsPanel config={generationConfig} showTitle={false} showCount={false} className="space-y-3" theme={theme} onConfigChange={(key, value) => setGenerationConfig((current) => ({ ...current, [key]: value }))} />
+                    <ImageSettingsPanel config={generationConfig} showTitle={false} showCount={false} className="space-y-3" theme={theme} onConfigChange={(key, value) => setGenerationConfig((current) => ({ ...current, [key]: value }))} onImageControlsChange={(imageControls) => setGenerationConfig((current) => ({ ...current, imageControls }))} />
                     {fixedOutputs ? <div className="text-xs" style={{ color: theme.node.muted }}>每次生成 {fixedOutputs} 张</div> : null}
                 </div> : null}
             </div>

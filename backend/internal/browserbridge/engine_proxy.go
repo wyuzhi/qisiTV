@@ -159,11 +159,15 @@ func (s *Server) serveEngine(w http.ResponseWriter, r *http.Request) {
 		engineError(w, 403, "runtime_private", "该接口仅供本机运行宿主使用")
 		return
 	}
-	if s.engine.config.WorkspaceConfigured != nil && !s.engine.config.WorkspaceConfigured() && r.Method != http.MethodGet && r.Method != http.MethodHead && apiPath != "/workspace/model-config" && apiPath != "/assistant/ui-session" {
+	projectWrite := r.Method != http.MethodGet && r.Method != http.MethodHead &&
+		apiPath != "/workspace/model-config" && apiPath != "/assistant/ui-session" &&
+		!(r.Method == http.MethodPut && apiPath == "/workspace/web-search-config") &&
+		!(r.Method == http.MethodPost && apiPath == "/workspace/web-search-config/test")
+	if projectWrite && s.engine.config.WorkspaceConfigured != nil && !s.engine.config.WorkspaceConfigured() {
 		engineError(w, 409, "folder_required", "请先选择并确认本机项目文件夹")
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead && s.engine.config.CheckWritable != nil && apiPath != "/workspace/model-config" && apiPath != "/assistant/ui-session" {
+	if projectWrite && s.engine.config.CheckWritable != nil {
 		if err := s.engine.config.CheckWritable(r.Context()); err != nil {
 			engineError(w, 409, "project_folder_conflict", "项目文件夹已改变或不可写；请检查项目存储状态后继续")
 			return

@@ -672,3 +672,59 @@ test("workspace startup API calls allow 15s timeout beyond the 4s default and su
         apiClient.defaults.adapter = previousAdapter;
     }
 });
+
+test("desktop runtime fetch wrapper preserves caller AbortSignal directly and blocks dot-segment token leakage", async () => {
+    const calls: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({ input, init });
+        return new Response(null, { status: 204 });
+    }) as typeof fetch;
+
+    configureDesktopRuntime({ baseURL: "http://127.0.0.1:43129/api", launchToken: "loopback-secret" });
+
+    const sseController = new AbortController();
+    await fetch("http://127.0.0.1:43129/api/canvas-projects/c1/events", {
+        method: "GET",
+        headers: { Accept: "text/event-stream" },
+        signal: sseController.signal,
+    });
+
+    const traversalController = new AbortController();
+    await fetch("http://127.0.0.1:43129/api/../other", {
+        method: "GET",
+        signal: traversalController.signal,
+    });
+
+    const externalController = new AbortController();
+    await fetch("https://example.com/resource", {
+        method: "GET",
+        signal: externalController.signal,
+    });
+
+    const reqController = new AbortController();
+    const requestInput = new Request("http://127.0.0.1:43129/api/tasks", {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: reqController.signal,
+    });
+    await fetch(requestInput);
+
+    expect(calls).toHaveLength(4);
+    // Must pass the raw URL and original AbortSignal directly (never chaining intermediate Request objects).
+    expect(calls[0].input).toBe("http://127.0.0.1:43129/api/canvas-projects/c1/events");
+    expect(calls[0].init?.signal).toBe(sseController.signal);
+    expect(new Headers(calls[0].init?.headers).get("X-Desktop-Token")).toBe("loopback-secret");
+    expect(new Headers(calls[0].init?.headers).get("Accept")).toBe("text/event-stream");
+
+    expect(calls[1].input).toBe("http://127.0.0.1:43129/api/../other");
+    expect(calls[1].init?.signal).toBe(traversalController.signal);
+    expect(new Headers(calls[1].init?.headers).get("X-Desktop-Token")).toBeNull();
+
+    expect(calls[2].input).toBe("https://example.com/resource");
+    expect(calls[2].init?.signal).toBe(externalController.signal);
+    expect(new Headers(calls[2].init?.headers).get("X-Desktop-Token")).toBeNull();
+
+    expect(calls[3].input).toBe(requestInput);
+    expect(new Headers(calls[3].init?.headers).get("X-Desktop-Token")).toBe("loopback-secret");
+    expect(new Headers(calls[3].init?.headers).get("Accept")).toBe("application/json");
+});

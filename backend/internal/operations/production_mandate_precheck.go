@@ -183,6 +183,18 @@ func EvaluatePaidToolPrecheckInTx(
 	if sessionID == "" && turnID != "" && tx != nil {
 		sessionID = lookupTurnSessionID(tx, userID, turnID)
 	}
+	if ecoRes, handled, ecoErr := evaluateEcosystemPrecheckInTx(tx, userID, ToolPrecheckRequest{
+		CanvasID:      canvasID,
+		SessionID:     sessionID,
+		TurnID:        turnID,
+		DurableTaskID: req.DurableTaskID,
+		ToolName:      req.ToolName,
+		OpName:        opName,
+		CallID:        callID,
+		Params:        req.Params,
+	}); handled {
+		return ecoRes, ecoErr
+	}
 	now := time.Now().UTC()
 
 	var kinds []string
@@ -316,6 +328,64 @@ func EvaluatePaidToolPrecheckInTx(
 		unquotedCount = 1
 		targetDigest = mediaTranscribeTargetDigest(canvasID, args.NodeID, args.AssetID, resolvedResourceID, args.ExpectedVersion, modelName)
 		summary = "调用云端语音转写服务"
+
+	case "canvas.media.upscale":
+		var args canvasMediaUpscaleArgs
+		_ = json.Unmarshal(req.Params, &args)
+		if args.EstimateOnly || (req.PrefetchedQuote != nil && req.PrefetchedQuote.FreeEstimateOnly) {
+			return ToolPrecheckResult{Decision: "allow", Reason: "estimate_only_free"}, nil
+		}
+		if req.PrefetchedQuote == nil {
+			return ToolPrecheckResult{
+				Decision: "deny",
+				Reason:   "media_quote_unavailable",
+				Message:  "无法获取画质超分的目标校验与报价信息，已阻止直接执行",
+			}, nil
+		}
+		if req.PrefetchedQuote.DenyReason != "" {
+			return ToolPrecheckResult{Decision: "deny", Reason: req.PrefetchedQuote.DenyReason, Message: req.PrefetchedQuote.DenyMessage}, nil
+		}
+		if strings.TrimSpace(args.CanvasID) != "" {
+			canvasID = strings.TrimSpace(args.CanvasID)
+		}
+		kinds = []string{model.MandateKindMediaUpscale}
+		if req.PrefetchedQuote.CanvasID != "" {
+			canvasID = req.PrefetchedQuote.CanvasID
+		}
+		nodeIDs = req.PrefetchedQuote.NodeIDs
+		targetDigest = req.PrefetchedQuote.TargetDigest
+		quotedCNY = req.PrefetchedQuote.QuotedCNY
+		unquotedCount = req.PrefetchedQuote.UnquotedCount
+		summary = req.PrefetchedQuote.Summary
+
+	case "canvas.video.smart_erase":
+		var args canvasVideoSmartEraseArgs
+		_ = json.Unmarshal(req.Params, &args)
+		if args.EstimateOnly || (req.PrefetchedQuote != nil && req.PrefetchedQuote.FreeEstimateOnly) {
+			return ToolPrecheckResult{Decision: "allow", Reason: "estimate_only_free"}, nil
+		}
+		if req.PrefetchedQuote == nil {
+			return ToolPrecheckResult{
+				Decision: "deny",
+				Reason:   "media_quote_unavailable",
+				Message:  "无法获取视频智能擦除的目标校验与报价信息，已阻止直接执行",
+			}, nil
+		}
+		if req.PrefetchedQuote.DenyReason != "" {
+			return ToolPrecheckResult{Decision: "deny", Reason: req.PrefetchedQuote.DenyReason, Message: req.PrefetchedQuote.DenyMessage}, nil
+		}
+		if strings.TrimSpace(args.CanvasID) != "" {
+			canvasID = strings.TrimSpace(args.CanvasID)
+		}
+		kinds = []string{model.MandateKindMediaErase}
+		if req.PrefetchedQuote.CanvasID != "" {
+			canvasID = req.PrefetchedQuote.CanvasID
+		}
+		nodeIDs = req.PrefetchedQuote.NodeIDs
+		targetDigest = req.PrefetchedQuote.TargetDigest
+		quotedCNY = req.PrefetchedQuote.QuotedCNY
+		unquotedCount = req.PrefetchedQuote.UnquotedCount
+		summary = req.PrefetchedQuote.Summary
 
 	case "business.call":
 		var args struct {

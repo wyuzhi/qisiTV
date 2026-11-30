@@ -83,6 +83,40 @@ async function shot(page: Page, name: string) {
     await page.screenshot({ path: `${shotDirectory}/${name}.png` });
 }
 
+test("changing a search endpoint or provider clears draft credentials for both test and save", async () => {
+    const page = await browser.newPage();
+    try {
+        const config = { mode: "custom", provider: "deepseek", baseUrl: "", hasApiKey: true, effectiveSource: "custom" };
+        const path = "/api/workspace/web-search-config";
+        await page.route("**" + path, (route) => route.fulfill({ json: { code: 0, data: config } }));
+        await page.route("**" + path + "/test", (route) => route.fulfill({ json: { code: 0, data: { ok: true, provider: "deepseek", resultCount: 0, latencyMs: 2 } } }));
+        await page.goto(server.url.toString() + "?scenario=search");
+        const address = page.getByLabel("接口地址（URL）");
+        const key = page.getByLabel("API Key", { exact: true });
+        const clear = page.getByRole("button", { name: "清除密钥" });
+        await clear.waitFor();
+        await address.fill("https://api.deepseek.com/v2/");
+        expect(await key.getAttribute("placeholder")).toContain("已加密保存");
+        await key.fill("draft-for-the-previous-address");
+        await address.fill("https://alternative.example/v2");
+        expect(await key.inputValue()).toBe("");
+        expect(await key.getAttribute("placeholder")).not.toContain("已加密保存");
+        expect(await clear.count()).toBe(0);
+        const testRequest = page.waitForRequest((req) => req.method() === "POST" && new URL(req.url()).pathname === path + "/test");
+        await page.getByRole("button", { name: "测试搜索" }).click();
+        expect((await testRequest).postDataJSON()).toEqual({ mode: "custom", provider: "deepseek", baseUrl: "https://alternative.example/v2" });
+        await key.fill("draft-for-the-previous-provider");
+        await page.getByRole("combobox").click();
+        await page.locator(".ant-select-item-option").filter({ hasText: "Tavily" }).click();
+        expect(await key.inputValue()).toBe("");
+        expect(await address.inputValue()).toBe("");
+        expect(await clear.count()).toBe(0);
+        const saveRequest = page.waitForRequest((req) => req.method() === "PUT" && new URL(req.url()).pathname === path);
+        await page.getByRole("button", { name: "保存搜索配置" }).click();
+        expect((await saveRequest).postDataJSON()).toEqual({ mode: "custom", provider: "tavily", baseUrl: "" });
+    } finally { await page.close(); }
+}, 30000);
+
 test("vendor shortcuts are discoverable and async address details do not shift the connection dialog", async () => {
     const page = await browser.newPage({ viewport: { width: 1120, height: 900 }, reducedMotion: "reduce" });
     try {

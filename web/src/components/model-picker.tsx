@@ -1,12 +1,13 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
-import { AlertCircle, Check, ChevronDown } from "lucide-react";
+import { AlertCircle, Check, ChevronDown, Star } from "lucide-react";
 import { Popover } from "antd";
 
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { notifyCanvasPopoverOpen, subscribeCanvasPopoverOpen } from "@/lib/canvas/canvas-popover-layer";
 import { compatibleModelInGroup, configuredModelDisplayName, groupModelsByDisplayName, modelCompatibilityError, modelCompatibilityIssue, resolveCompatibleModel, type DisplayModelGroup, type ModelRequirements } from "@/lib/model-selection";
+import { filterVisibleModels, isModelPinned, normalizeUserModelPreferences, withToggledPinnedModel } from "@/lib/user-model-preferences";
 import { cn } from "@/lib/utils";
-import { modelDisplayName, modelIcon, modelOptionName, resolveModelChannel, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
+import { modelDisplayName, modelIcon, modelOptionName, resolveModelChannel, selectableModelsByCapability, useConfigStore, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { ModelProviderMenu, modelMenuSurface } from "@/components/model-provider-menu";
 import { ModelLogo } from "@/components/model-logo";
@@ -54,7 +55,9 @@ export function ModelPicker({
     const [triggerWidth, setTriggerWidth] = useState<number | null>(null);
     const menuRef = useRef<HTMLDivElement>(null);
     const triggerRef = useRef<HTMLButtonElement>(null);
-    const options = useMemo(() => Array.from(new Set(selectableModelsByCapability(config, capability).filter(Boolean))), [capability, config]);
+    const storedCurrent = value?.trim() || "";
+    const allOptions = useMemo(() => Array.from(new Set(selectableModelsByCapability(config, capability).filter(Boolean))), [capability, config]);
+    const options = useMemo(() => filterVisibleModels(config, allOptions, storedCurrent), [allOptions, config, storedCurrent]);
     const optionGroups = useMemo(() => {
         const channelGroups = config.channels
             .map((channel) => {
@@ -70,7 +73,17 @@ export function ModelPicker({
         // 不再显示“其他模型 / 未指定渠道”这种不可用入口。
         return channelGroups;
     }, [config, options]);
-    const storedCurrent = value?.trim() || "";
+    const pinnedModelGroups = useMemo(() => {
+        const pinned: DisplayModelGroup[] = [];
+        for (const group of optionGroups) {
+            for (const modelGroup of group.models) {
+                if (modelGroup.models.some((modelKey) => isModelPinned(config, modelKey))) {
+                    pinned.push(modelGroup);
+                }
+            }
+        }
+        return pinned;
+    }, [config, optionGroups]);
     // 参数档位会在选中模型后由调用方归一到其能力配置，不能因为旧模型留下的参数而禁止切换。
     const selectionRequirements = requirements ? { ...requirements, videoSeconds: undefined, imageSize: undefined, options: undefined } : undefined;
     const resolvedCurrent = resolveCompatibleModel(config, storedCurrent, selectionRequirements) || storedCurrent;
@@ -183,7 +196,19 @@ export function ModelPicker({
         setActiveGroupKey(group.key);
         setPreviewedModel(groupCurrent?.models[0] || group.models[0]?.models[0] || "");
     };
-    const renderModelOption = (modelGroup: DisplayModelGroup) => {
+    const togglePinnedGroup = (modelGroup: DisplayModelGroup, primaryModel: string) => {
+        const store = useConfigStore.getState();
+        const currentPrefs = normalizeUserModelPreferences(store.config.userModelPreferences ?? config.userModelPreferences);
+        const alreadyPinned = modelGroup.models.some((item) => currentPrefs.pinnedModels?.includes(item));
+        const nextPrefs = alreadyPinned
+            ? normalizeUserModelPreferences({
+                  ...currentPrefs,
+                  pinnedModels: (currentPrefs.pinnedModels || []).filter((item) => !modelGroup.models.includes(item)),
+              })
+            : withToggledPinnedModel(currentPrefs, primaryModel);
+        store.replaceConfig({ ...store.config, userModelPreferences: nextPrefs });
+    };
+    const renderModelOption = (modelGroup: DisplayModelGroup, scope: "pinned" | "provider" = "provider") => {
         const selected = modelGroup.models.includes(current);
         const model = compatibleModelInGroup(config, modelGroup.models, selectionRequirements, selected ? current : undefined);
         const displayModel = model || (selected ? current : modelGroup.models[0]);
@@ -191,9 +216,10 @@ export function ModelPicker({
         const disabledReason = model ? "" : issue?.reason || "当前输入不符合该模型能力";
         const shortDisabledReason = model ? "" : issue?.shortReason || disabledReason;
         const disabledColor = theme.node.label;
-        return (
+        const pinned = modelGroup.models.some((item) => isModelPinned(config, item));
+        const optionButton = (
             <button
-                key={modelGroup.key}
+                key={`${scope}:${modelGroup.key}`}
                 type="button"
                 role="option"
                 aria-selected={selected}
@@ -233,10 +259,29 @@ export function ModelPicker({
                 {selected ? <Check className="canvas-model-picker-option-check ml-1 shrink-0" style={{ color: theme.node.activeStroke }} /> : null}
             </button>
         );
+        if (!providerMenu) return optionButton;
+        return (
+            <div key={`${scope}:${modelGroup.key}`} className="provider-model-row-shell">
+                {optionButton}
+                <button
+                    type="button"
+                    className="provider-model-pin-btn"
+                    aria-label={pinned ? `取消置顶 ${modelGroup.label}` : `置顶 ${modelGroup.label} 到常用`}
+                    aria-pressed={pinned}
+                    title={pinned ? "取消置顶常用" : "置顶到常用"}
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        togglePinnedGroup(modelGroup, displayModel);
+                    }}
+                >
+                    <Star fill={pinned ? "currentColor" : "none"} aria-hidden="true" />
+                </button>
+            </div>
+        );
     };
     const content = providerMenu && capability ? (
         <div ref={menuRef} onKeyDown={handleMenuKeyDown} data-canvas-no-zoom onPointerDown={event => event.stopPropagation()} onMouseDown={event => event.stopPropagation()}>
-            {optionGroups.length ? <ModelProviderMenu groups={optionGroups} current={current} capability={capability} theme={theme} renderOption={renderModelOption} /> : <div role="listbox" aria-label={placeholder} className="canvas-model-picker-empty provider-model-empty">{emptyModelLabel(config, capability)}</div>}
+            {optionGroups.length ? <ModelProviderMenu groups={optionGroups} pinnedModels={pinnedModelGroups} current={current} capability={capability} theme={theme} renderOption={renderModelOption} /> : <div role="listbox" aria-label={placeholder} className="canvas-model-picker-empty provider-model-empty">{emptyModelLabel(config, capability)}</div>}
         </div>
     ) : (
         <div
@@ -262,6 +307,16 @@ export function ModelPicker({
             {optionGroups.length ? (
                 activeGroupKey === null ? (
                     <div className="canvas-model-picker-brands" aria-label="选择模型品牌">
+                        {pinnedModelGroups.length > 0 ? (
+                            <section className="canvas-model-picker-group mb-1 pb-1" style={{ borderBottom: `1px solid ${theme.toolbar.border}` }}>
+                                <div className="canvas-model-picker-subheading">
+                                    <span>常用模型</span>
+                                </div>
+                                <div className="canvas-model-picker-options grid min-w-0 gap-1">
+                                    {pinnedModelGroups.map((group) => renderModelOption(group, "pinned"))}
+                                </div>
+                            </section>
+                        ) : null}
                         {optionGroups.map((group) => {
                             return <button key={group.key} type="button" className="canvas-model-picker-brand" aria-expanded={false} onClick={() => toggleGroup(group)}>
                                 <span className="canvas-model-picker-brand-copy"><strong>{group.label}</strong></span>
@@ -280,7 +335,7 @@ export function ModelPicker({
                     </div>
                     {optionGroups.filter((group) => group.key === activeGroupKey).map((group) => <section key={group.key} className="canvas-model-picker-group canvas-model-picker-model-pane min-w-0 overflow-hidden">
                         <div className="canvas-model-picker-options grid min-w-0 gap-1">
-                            {group.models.map(renderModelOption)}
+                            {group.models.map((modelGroup) => renderModelOption(modelGroup, "provider"))}
                         </div>
                     </section>)}
                 </div>

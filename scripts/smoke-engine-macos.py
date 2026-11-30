@@ -2,6 +2,7 @@
 """Exercise a copied engine App outside the checkout, using only temporary data."""
 import argparse
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -125,34 +126,80 @@ def smoke(source):
         assert json.loads((legacy / "project.qisitv.json").read_text())["engineAuthority"]["canvasId"] == "legacy-smoke"
         report["checks"].append("injected post-commit migration failure fences both writers and same-source retry adopts real original folder")
 
-        client = request("POST", "/engine/api/agent-clients", {"kind": "codex", "mode": "read-only", "label": "isolated package smoke"})
-        cli_env = dict(env, BEEFTV_DATA_DIR=str(data), BEEFTV_CLIENT_ID=client["client"]["id"], BEEFTV_CLIENT_TOKEN=client["token"])
-        ops = json.loads(run([mac / "qisitv", "ops", "--read-only", "--json"], variables=cli_env))
+        def client_env(mode):
+            client = request("POST", "/engine/api/agent-clients", {"kind": "codex", "mode": mode, "label": "isolated package smoke"})
+            return dict(env, BEEFTV_DATA_DIR=str(data), BEEFTV_CLIENT_ID=client["client"]["id"], BEEFTV_CLIENT_TOKEN=client["token"])
+
+        @contextmanager
+        def mcp_session(credentials, *flags):
+            mcp = subprocess.Popen([str(mac / "qisitv"), "mcp", "serve", *flags], cwd=work, env=credentials,
+                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+            def rpc(method, params=None, request_id=None):
+                message = {"jsonrpc": "2.0", "method": method}
+                if params is not None:
+                    message["params"] = params
+                if request_id is not None:
+                    message["id"] = request_id
+                mcp.stdin.write(json.dumps(message) + "\n")
+                mcp.stdin.flush()
+                if request_id is None:
+                    return
+                deadline = time.monotonic() + 15
+                while time.monotonic() < deadline:
+                    if select.select([mcp.stdout], [], [], 1)[0]:
+                        line = mcp.stdout.readline()
+                        if not line:
+                            raise RuntimeError("MCP exited before replying")
+                        reply = json.loads(line)
+                        if reply.get("id") == request_id:
+                            assert "error" not in reply, reply
+                            return reply["result"]
+                raise RuntimeError("MCP reply timed out")
+
+            try:
+                info = rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
+                                         "clientInfo": {"name": "package-smoke", "version": "1"}}, 1)
+                assert info["serverInfo"]["name"] == "qisitv", info
+                rpc("notifications/initialized")
+                yield rpc
+            finally:
+                mcp.stdin.close()
+                try:
+                    mcp.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    mcp.terminate()
+                    mcp.wait(timeout=5)
+
+        def read_tool(rpc, tool, arguments, request_id):
+            result = rpc("tools/call", {"name": tool, "arguments": arguments}, request_id)
+            assert not result.get("isError"), result
+            return json.loads(result["content"][0]["text"])
+
+        read_only = client_env("read-only")
+        ops = json.loads(run([mac / "qisitv", "ops", "--read-only", "--json"], variables=read_only))
         assert len(ops) > 10
-        mcp = subprocess.Popen([str(mac / "qisitv"), "mcp", "serve", "--read-only"], cwd=work, env=cli_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        def rpc(value, response_id=None):
-            mcp.stdin.write(json.dumps(value) + "\n"); mcp.stdin.flush()
-            if response_id is None: return None
-            deadline = time.monotonic() + 15
-            while time.monotonic() < deadline:
-                if select.select([mcp.stdout], [], [], 1)[0]:
-                    line = mcp.stdout.readline()
-                    if not line: raise RuntimeError("MCP exited before replying")
-                    reply = json.loads(line)
-                    if reply.get("id") == response_id:
-                        assert "error" not in reply
-                        return reply["result"]
-            raise RuntimeError("MCP reply timed out")
-        try:
-            rpc({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05", "capabilities": {}, "clientInfo": {"name": "package-smoke", "version": "1"}}}, 1)
-            rpc({"jsonrpc": "2.0", "method": "notifications/initialized"})
-            result = rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}, 2)
-            assert len(result["tools"]) > 10
-        finally:
-            mcp.stdin.close()
-            try: mcp.wait(timeout=5)
-            except subprocess.TimeoutExpired: mcp.terminate(); mcp.wait(timeout=5)
-        report["checks"].append("issued native client, authenticated CLI discovery, real MCP initialize and tools/list")
+        with mcp_session(read_only, "--read-only") as rpc:
+            tools = rpc("tools/list", {}, 2)["tools"]
+            names = {tool["name"] for tool in tools}
+            assert {"canvas.get", "qisitv.discover", "qisitv.call"} <= names and "canvas.nodes.create" not in names
+            assert all(tool.get("annotations", {}).get("readOnlyHint") for tool in tools)
+            summary = read_tool(rpc, "qisitv.discover", {}, 3)
+            assert len(summary["namespaces"]) == 7
+            result = read_tool(rpc, "qisitv.call", {"tool": "canvas.get", "args": {"canvasId": "package-smoke"}}, 4)
+            assert result["result"]["canvas"]["id"] == "package-smoke"
+            report["readOnlyMcpToolCount"] = len(names)
+        with mcp_session(client_env("read-write")) as rpc:
+            tools = rpc("tools/list", {}, 2)["tools"]
+            names = {tool["name"] for tool in tools}
+            assert len(names) == 17, names
+            assert {"canvas.nodes.create", "canvas.generation.submit", "qisitv.discover", "qisitv.call"} <= names
+            report["defaultMcpToolCount"] = len(names)
+        with mcp_session(read_only, "--read-only", "--all-ops", "--all-business-tools") as rpc:
+            names = {tool["name"] for tool in rpc("tools/list", {}, 2)["tools"]}
+            assert {"canvas.search", "business_get_assets"} <= names and "canvas.nodes.create" not in names
+            report["flatReadOnlyMcpToolCount"] = len(names)
+        report["checks"].append("paired CLI and MCP: read-only gateway retrieves a canvas, 17 default tools, legacy flat catalog")
 
         host = resources / "agent-host"
         run([host / "runtime/bin/node", "--input-type=module", "--eval", "await import('./durable-session-owner.mjs'); await import('./session-owner.mjs'); await import('@earendil-works/pi-tui'); console.log('bundled runtime imports ready')"], cwd=host)

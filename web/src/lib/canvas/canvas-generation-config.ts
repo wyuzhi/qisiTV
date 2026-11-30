@@ -2,7 +2,7 @@ import { configuredModelMatchesCapability, defaultConfig, normalizeModelOptionVa
 import { resolveAudioSpeechSettings } from "@/lib/audio-generation";
 import { normalizeVideoDuration, normalizeVideoResolution } from "@/lib/video-generation-options";
 import { modelCapabilityConfigFor, videoPrefersReferenceMode } from "@/lib/model-capabilities";
-import { declaredOrOmniVideoCapability, modelRequestOptions, resolveCompatibleModel, resolveModelGenerationDefaults, resolveModelVideoBooleanOptions, type ModelGenerationDefaults, type ModelInputSummary, type ModelRequirements } from "@/lib/model-selection";
+import { declaredOrOmniVideoCapability, modelRequestOptions, resolveCompatibleModel, resolvedAudioSpeechProfile, resolveModelGenerationDefaults, resolveModelVideoBooleanOptions, type ModelGenerationDefaults, type ModelInputSummary, type ModelRequirements } from "@/lib/model-selection";
 import { mediaGeneratorMetadata } from "@/lib/canvas/canvas-node-semantics";
 import { savedVideoSettings, useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
 import { CanvasNodeType, type CanvasGenerationMode, type CanvasNodeData, type CanvasNodeMetadata, type CanvasVideoReferenceMode } from "@/types/canvas";
@@ -73,6 +73,8 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
         quality: node?.metadata?.quality ?? config.quality ?? defaultConfig.quality,
         size: node?.metadata?.size ?? config.size ?? defaultConfig.size,
         transparentBackground: node?.metadata?.transparentBackground ?? config.transparentBackground ?? defaultConfig.transparentBackground,
+        outputFormat: node?.metadata?.outputFormat ?? config.outputFormat,
+        imageControls: node?.metadata?.imageControls ?? config.imageControls,
         seedreamMode: node?.metadata?.seedreamMode ?? config.seedreamMode,
         seedreamMaxImages: node?.metadata?.seedreamMaxImages ?? config.seedreamMaxImages,
         seedreamOutputFormat: node?.metadata?.seedreamOutputFormat ?? config.seedreamOutputFormat,
@@ -92,15 +94,20 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
         videoWatermark: node?.metadata?.watermark ?? config.videoWatermark ?? defaultConfig.videoWatermark,
         videoDraft: node?.metadata?.draft ?? config.videoDraft ?? defaultConfig.videoDraft,
         videoReturnLastFrame: node?.metadata?.returnLastFrame ?? config.videoReturnLastFrame ?? defaultConfig.videoReturnLastFrame,
+        videoWebSearch: node?.metadata?.videoWebSearch ?? config.videoWebSearch ?? "false",
         videoArkPrivateAssetUpload: node?.metadata?.arkPrivateAssetUpload ?? config.videoArkPrivateAssetUpload ?? defaultConfig.videoArkPrivateAssetUpload,
-        ...resolveAudioSpeechSettings(preferredModel, {
-            audioVoice: node?.metadata?.audioVoice ?? config.audioVoice,
-            audioFormat: node?.metadata?.audioFormat ?? config.audioFormat,
-            audioSpeed: node?.metadata?.audioSpeed ?? config.audioSpeed,
-            audioPitch: node?.metadata?.audioPitch ?? config.audioPitch,
-            audioVolume: node?.metadata?.audioVolume ?? config.audioVolume,
-            audioInstructions: node?.metadata?.audioInstructions ?? config.audioInstructions,
-        }),
+        ...resolveAudioSpeechSettings(
+            preferredModel,
+            {
+                audioVoice: node?.metadata?.audioVoice ?? config.audioVoice,
+                audioFormat: node?.metadata?.audioFormat ?? config.audioFormat,
+                audioSpeed: node?.metadata?.audioSpeed ?? config.audioSpeed,
+                audioPitch: node?.metadata?.audioPitch ?? config.audioPitch,
+                audioVolume: node?.metadata?.audioVolume ?? config.audioVolume,
+                audioInstructions: node?.metadata?.audioInstructions ?? config.audioInstructions,
+            },
+            resolvedAudioSpeechProfile(config, preferredModel),
+        ),
         count: String(node?.metadata?.count ?? (mode === "image" ? config.canvasImageCount || config.count || defaultConfig.count : config.count || defaultConfig.count)),
     };
     const imageSize = mode === "image" ? requestedConfig.size : undefined;
@@ -139,8 +146,24 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
         },
     );
     const resolvedVquality = generationDefaults.vquality ?? requestedConfig.vquality;
+    const resolvedAudio =
+        mode === "audio" && model !== preferredModel
+            ? resolveAudioSpeechSettings(
+                  model,
+                  {
+                      audioVoice: node?.metadata?.audioVoice ?? config.audioVoice,
+                      audioFormat: node?.metadata?.audioFormat ?? config.audioFormat,
+                      audioSpeed: node?.metadata?.audioSpeed ?? config.audioSpeed,
+                      audioPitch: node?.metadata?.audioPitch ?? config.audioPitch,
+                      audioVolume: node?.metadata?.audioVolume ?? config.audioVolume,
+                      audioInstructions: node?.metadata?.audioInstructions ?? config.audioInstructions,
+                  },
+                  resolvedAudioSpeechProfile(config, model),
+              )
+            : {};
     return {
         ...requestedConfig,
+        ...resolvedAudio,
         model,
         quality: generationDefaults.quality || requestedConfig.quality,
         size: generationDefaults.size ?? requestedConfig.size,
@@ -247,6 +270,7 @@ export function videoModelSelectionPatch(config: AiConfig, model: string): Parti
         model, size: settings.size, seconds: settings.seconds, vquality: settings.vquality,
         generateAudio: settings.generateAudio, watermark: settings.watermark,
         draft: settings.draft, returnLastFrame: settings.returnLastFrame,
+        videoWebSearch: "false",
         videoH3Options: settings.videoH3Options, arkPrivateAssetUpload: settings.arkPrivateAssetUpload,
     };
 }

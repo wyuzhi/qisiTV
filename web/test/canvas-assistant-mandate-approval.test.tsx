@@ -61,6 +61,31 @@ describe("PR-5 Canvas Assistant ProductionMandate & Approval Card UI", () => {
         expect(html).toContain("拒绝");
     });
 
+    test("CanvasAssistantApprovalCard 对工作区变更/插件/技能安装只展示单次确认与拒绝，不出现预算包按钮", () => {
+        const approval: AssistantPendingApproval = {
+            proposalId: "ap-eco-1",
+            toolName: "workspace_channel_upsert",
+            opName: "workspace.channel.upsert",
+            summary: "配置模型渠道「DeepSeek 官方」（https://api.deepseek.com/v1，协议 openai）",
+            kinds: ["workspace_config"],
+        };
+        const html = renderToStaticMarkup(
+            <CanvasAssistantApprovalCard
+                approval={approval}
+                onApproveOnce={() => {}}
+                onApproveMandate={() => {}}
+                onReject={() => {}}
+            />,
+        );
+        expect(html).toContain("待批准 · 工作区变更");
+        expect(html).toContain("工作区配置");
+        expect(html).toContain("配置模型渠道「DeepSeek 官方」");
+        expect(html).toContain("确认执行");
+        expect(html).toContain("拒绝");
+        expect(html).not.toContain("批准本片预算包");
+        expect(html).not.toContain("无报价/自带 Key");
+    });
+
     test("CanvasAssistantMandateBar 展示剩余/已用/预留额度与撤销按钮；非 active 状态自动隐藏", () => {
         const activeMandate: AssistantProductionMandate = {
             id: "pm-1",

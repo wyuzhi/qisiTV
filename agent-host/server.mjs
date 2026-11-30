@@ -249,7 +249,7 @@ async function ensureDescriptorsLoaded() {
 const hostTelemetry = await openHostTelemetry(DATA_DIR);
 
 const durable = createDurableSessionStore({
-  sessionRoot: SESSION_ROOT, workspaceRoot: WORKSPACE_ROOT, buildTools: ops.buildTools,
+  sessionRoot: SESSION_ROOT, workspaceRoot: WORKSPACE_ROOT, buildTools: ops.buildTools, getNamespaces: ops.getNamespaces,
   opsRequest: ops.opsRequest,
   nativePartStore,
   legacy,

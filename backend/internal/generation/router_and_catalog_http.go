@@ -445,6 +445,8 @@ func FetchChannelModelCatalogBytes(ctx context.Context, baseURL, apiFormat, apiK
 	} else {
 		request.Header.Set("Authorization", "Bearer "+apiKey)
 	}
+	// Never forward channel credentials (Authorization, x-goog-api-key, custom headers) across redirects.
+	request = request.WithContext(context.WithValue(request.Context(), binaryNoRedirectContext{}, true))
 	data, _, err := DoBinary(request)
 	if err != nil {
 		var httpErr HTTPError

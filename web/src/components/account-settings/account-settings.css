@@ -111,6 +111,13 @@
 .account-settings-content .account-setting-error { color: var(--destructive); }
 .account-appearance-control.ant-segmented,
 .account-proxy-control.ant-segmented { font-size: var(--fs-body); font-weight: 500; }
+.account-web-search-block { padding-bottom: 4px; }
+.account-web-search-toggle { display: flex; flex-wrap: wrap; gap: 8px; margin-top: -8px; padding-bottom: 12px; }
+.account-web-search-panel { display: flex; flex-direction: column; gap: 12px; margin-top: -4px; margin-bottom: 12px; padding: 14px 16px; background: var(--surface-hover); border-radius: var(--r-md); }
+.account-web-search-grid { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 12px; }
+.account-web-search-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.account-web-search-field > span { font-size: 12px; font-weight: 500; line-height: 18px; color: var(--muted-foreground); }
+.account-web-search-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 2px; }
 .account-model-connection { padding-top: 0; padding-bottom: 24px; }
 .account-settings-content .model-default-setting-row { gap: 16px; }
 .account-settings-content .model-default-setting-control { width: 52%; }
@@ -142,6 +149,7 @@
     .account-checkout-modal .account-checkout-actions > .ant-btn { flex: 1 1 auto; padding-inline: 12px; }
     .account-settings-content .model-default-setting-row { flex-direction: column; align-items: stretch; gap: 12px; }
     .account-settings-content .model-default-setting-control { width: 100%; }
+    .account-web-search-grid { grid-template-columns: minmax(0, 1fr); }
     .account-plugins-toolbar { align-items: stretch; flex-wrap: wrap; }
     .account-plugins-toolbar .ant-input-affix-wrapper { flex: 1 1 160px; }
 }
