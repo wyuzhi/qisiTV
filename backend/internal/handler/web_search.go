@@ -3,6 +3,8 @@ package handler
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -93,7 +95,10 @@ func RegisterWebSearchRoutes(r *gin.RouterGroup, svc webSearchRouteService, ws *
 		}
 		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16<<10)
 		var input websearch.TestInput
-		_ = c.ShouldBindJSON(&input)
+		if err := c.ShouldBindJSON(&input); err != nil && !errors.Is(err, io.EOF) {
+			fail(c, http.StatusBadRequest, kernel.BadAuthRequest("联网搜索测试参数格式无效"))
+			return
+		}
 		res, err := ws.Test(c.Request.Context(), input)
 		if err != nil {
 			if wsErr := websearch.AsError(err); wsErr != nil {

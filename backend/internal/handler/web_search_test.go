@@ -127,6 +127,13 @@ func TestWebSearchConfigRoutesLifecycleAndGuards(t *testing.T) {
 		t.Fatalf("non-loopback status = %d, want 403", rec.Code)
 	}
 
+	req = newLoopbackReq(http.MethodPost, "/api/workspace/web-search-config/test", bytes.NewReader([]byte("{")))
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("malformed search test should fail before provider dispatch, got %d", rec.Code)
+	}
+
 	// 5. POST /test works against a mock DeepSeek-compatible endpoint.
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1/tools/search" {
