@@ -260,6 +260,20 @@ export function CanvasNodePromptFooterControls({
     })();
 
     const videoCapabilities = mode === "video" ? modelCapabilityConfigFor(config, config.model).video : undefined;
+    const videoEditOperations = (
+        [
+            { value: "extend", label: "视频续写" },
+            { value: "inpaint", label: "视频局部修改" },
+            { value: "replace_element", label: "元素替换" },
+            { value: "style_transfer", label: "风格迁移" },
+        ] as const
+    ).filter((item) => videoCapabilities?.operations.includes(item.value));
+    const hasVideoReferenceMedia = Boolean(
+        (requirements.input?.imageCount || 0) +
+            (requirements.input?.characterCount || 0) +
+            (requirements.input?.videoCount || 0) +
+            (requirements.input?.audioCount || 0),
+    );
 
     const settingsControl = simpleMode ? null : mode === "text" ? (
         <Tooltip title="文本生成份数（默认 1，可在生成配置中调整）">
@@ -282,12 +296,14 @@ export function CanvasNodePromptFooterControls({
                 rememberImageSettings(imagePreferencePatch(key, value));
                 onConfigChange(node.id, key === "count" ? { count: Number(value) || 1 } : { [key]: value });
             }}
+            onImageControlsChange={(imageControls) => onConfigChange(node.id, { imageControls })}
             onMissingConfig={() => navigateToSettings({ continueCreation: true })}
             onOpenChange={expanded ? undefined : onImageSettingsOpenChange}
         />
     ) : mode === "video" ? (
         <CanvasVideoSettingsPopover
             config={config}
+            hasReferenceMedia={hasVideoReferenceMedia}
             taskConstraints={videoSettingsConstraints(config, {
                 imageCount: requirements.input?.imageCount,
                 characterCount: requirements.input?.characterCount,
@@ -305,17 +321,15 @@ export function CanvasNodePromptFooterControls({
                     durationConfig={videoCapabilities?.duration}
                     value={node.metadata?.videoH3Options}
                     onChange={(videoH3Options) => onConfigChange(node.id, { videoH3Options })}
+                    duration={config.videoSeconds}
+                    onDurationChange={(seconds) => onConfigChange(node.id, { seconds })}
                 />
             ) : null}
-            {(requirements.input?.videoCount || 0) > 0 && (videoCapabilities?.operations.includes("extend") || videoCapabilities?.operations.includes("inpaint")) ? (
+            {(requirements.input?.videoCount || 0) > 0 && videoEditOperations.length > 0 ? (
                 <div className="space-y-1.5 border-t pt-2.5" style={{ borderColor: theme.toolbar.border }}>
                     <div style={{ color: theme.node.muted }}>参考视频模式</div>
                     <div className="grid grid-cols-3 gap-1.5">
-                        {([
-                            { value: undefined, label: "参考生成" },
-                            { value: "extend", label: "视频续写" },
-                            { value: "inpaint", label: "视频局部修改" },
-                        ] as const).map((item) => {
+                        {([{ value: undefined, label: "参考生成" }, ...videoEditOperations] as const).map((item) => {
                             const active = (node.metadata?.videoEditOperation || undefined) === item.value;
                             return (
                                 <button
@@ -445,6 +459,7 @@ function videoConfigPatch(key: keyof AiConfig, value: string) {
     if (key === "videoWatermark") return { watermark: value };
     if (key === "videoDraft") return { draft: value };
     if (key === "videoReturnLastFrame") return { returnLastFrame: value };
+    if (key === "videoWebSearch") return { videoWebSearch: value };
     if (key === "videoArkPrivateAssetUpload") return { arkPrivateAssetUpload: value };
     return { [key]: value };
 }

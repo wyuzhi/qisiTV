@@ -2,6 +2,7 @@ package generation
 
 import (
 	"context"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -184,8 +185,8 @@ func ImageDimensionGCD(left int, right int) int {
 }
 
 func NormalizePixelSize(value string) string {
-	value = strings.TrimSpace(value)
-	if value == "" || value == "auto" {
+	value = strings.TrimSpace(strings.ReplaceAll(value, "×", "x"))
+	if value == "" || strings.EqualFold(value, "auto") {
 		return ""
 	}
 	// 画布按比例保存常用预设；图片接口只接受像素尺寸，必须在请求边界完成转换。
@@ -200,15 +201,40 @@ func NormalizePixelSize(value string) string {
 		return "1360x1024"
 	case "3:4":
 		return "1024x1360"
+	case "4:5":
+		return "1024x1280"
+	case "5:4":
+		return "1280x1024"
 	case "16:9":
 		return "1824x1024"
 	case "9:16":
 		return "1024x1824"
 	case "21:9":
 		return "2352x1008"
+	case "9:21":
+		return "1008x2352"
+	case "2:1":
+		return "1536x768"
+	case "1:2":
+		return "768x1536"
+	case "4:1":
+		return "2048x512"
+	case "1:4":
+		return "512x2048"
+	case "8:1":
+		return "3072x384"
+	case "1:8":
+		return "384x3072"
 	}
 	if strings.Contains(value, "x") {
 		return value
+	}
+	if w, h, ok := parseImageRatio(value); ok {
+		area := 1024.0 * 1024.0
+		ratio := float64(w) / float64(h)
+		width := roundToSixteen(math.Sqrt(area * ratio))
+		height := roundToSixteen(math.Sqrt(area / ratio))
+		return strconv.Itoa(width) + "x" + strconv.Itoa(height)
 	}
 	return ""
 }

@@ -14,6 +14,7 @@ import { isMidjourneyImageModel, type MidjourneySettingKey } from "@/lib/midjour
 import { SeedreamSizePicker } from "./seedream-size-picker";
 import { SeedreamSettings } from "./seedream-settings";
 import { MidjourneySettings } from "./midjourney-settings";
+import { ImageDeclaredControls } from "./image-declared-controls";
 
 const qualityOptions = [
     { value: "auto", label: "自动" },
@@ -50,7 +51,8 @@ const aspectOptions: AspectOption[] = [
 
 type ImageSettingsPanelProps = {
     config: AiConfig;
-    onConfigChange: (key: "quality" | "size" | "transparentBackground" | "count" | "seedreamMode" | "seedreamMaxImages" | "seedreamOutputFormat" | "seedreamOptimize" | "seedreamWatermark" | MidjourneySettingKey, value: string) => void;
+    onConfigChange: (key: "quality" | "size" | "transparentBackground" | "count" | "outputFormat" | "seedreamMode" | "seedreamMaxImages" | "seedreamOutputFormat" | "seedreamOptimize" | "seedreamWatermark" | MidjourneySettingKey, value: string) => void;
+    onImageControlsChange?: (controls: Record<string, string | number | boolean>) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
     showQuality?: boolean;
@@ -62,7 +64,7 @@ type ImageSettingsPanelProps = {
     quickCount?: number;
 };
 
-export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = true, showQuality = true, showTransparent = true, showSize = true, showCount = true, className = "w-[304px] space-y-3 rounded-2xl px-1 py-0.5", maxCount = 15, quickCount = 3 }: ImageSettingsPanelProps) {
+export function ImageSettingsPanel({ config, onConfigChange, onImageControlsChange, theme, showTitle = true, showQuality = true, showTransparent = true, showSize = true, showCount = true, className = "w-[304px] space-y-3 rounded-2xl px-1 py-0.5", maxCount = 15, quickCount = 3 }: ImageSettingsPanelProps) {
     const activeModel = config.model || config.imageModel;
     const profile = mergedImageCapabilityConfig(config, activeModel);
     const seedream = seedreamFamily(activeModel);
@@ -76,6 +78,7 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
     const count = Math.max(1, Math.min(effectiveMaxCount, Number(normalized.count)));
     const activeSize = normalized.size;
     const activeQualityOptions = profile.quality.values.map((value) => qualityOptions.find((item) => item.value === value) || { value, label: value });
+    const hasDeclaredFormatOrControls = Boolean((!seedream && profile.outputFormat.supported && (profile.outputFormat.values?.length || 0) > 1) || (profile.controls && Object.keys(profile.controls).length > 0));
 
     return (
         <ImageSettingsTheme theme={theme}>
@@ -91,7 +94,7 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
                 {showTitle ? <div className="text-base font-semibold">图像设置</div> : null}
                 {showSize && (seedream && seedreamResolutionTiers(profile).length > 0
                     ? <SeedreamSizePicker key={config.model} profile={profile} size={activeSize} layers={config.seedreamMode === "layers"} onChange={value => onConfigChange("size", value)} />
-                    : <ImageSizePicker presetsOnly key={config.model} profile={profile} size={activeSize} quality={quality} onChange={(size, nextQuality) => applyImageSizeSelection(onConfigChange, size, nextQuality)} />)}
+                    : <ImageSizePicker compact key={config.model} profile={profile} size={activeSize} quality={quality} onChange={(size, nextQuality) => applyImageSizeSelection(onConfigChange, size, nextQuality)} />)}
                 {showQuality && profile.quality.supported && !imageResolutionUsesQuality(profile) ? <div className="space-y-2">
                     <SettingTitle color={theme.node.muted}>{isGrokResolutionQuality(profile) ? "分辨率" : "质量"}</SettingTitle>
                     <div className="image-quality-grid">
@@ -141,18 +144,30 @@ export function ImageSettingsPanel({ config, onConfigChange, theme, showTitle = 
                         </div>
                     </div>
                 ) : null}
-                {(seedream || (showTransparent && profile.transparentBackground.supported)) && <section className="space-y-1.5">
+                {(seedream || (showTransparent && profile.transparentBackground.supported) || hasDeclaredFormatOrControls) && <section className="space-y-1.5">
                     <SettingTitle color={theme.node.muted}>输出</SettingTitle>
                     {showTransparent && profile.transparentBackground.supported && !(seedream && config.seedreamMode === "layers") && <>
                         <div className="image-output-row"><span>透明背景</span>
                             <Switch size="sm" aria-label="透明背景" checked={transparentBackground} onChange={checked => {
                                 onConfigChange("transparentBackground", String(checked));
                                 if (checked && seedream) onConfigChange("seedreamOutputFormat", "png");
+                                else if (checked && !seedream && profile.outputFormat.values?.length && ["jpeg", "jpg", "svg"].includes((config.outputFormat || "").toLowerCase())) {
+                                    onConfigChange("outputFormat", "png");
+                                }
                             }} />
                         </div>
                         {transparentBackground && seedream && seedream !== "5.5" && <p className="image-size-hint">需要连接一张带透明区域的参考图。</p>}
                     </>}
                     {seedream && <SeedreamSettings family={seedream} profile={profile} config={config} onChange={onConfigChange} />}
+                    {hasDeclaredFormatOrControls && (
+                        <ImageDeclaredControls
+                            profile={profile}
+                            config={config}
+                            seedream={seedream}
+                            onOutputFormatChange={(format) => onConfigChange("outputFormat", format)}
+                            onControlsChange={(controls) => onImageControlsChange?.(controls)}
+                        />
+                    )}
                 </section>}
                 {isMidjourney ? <MidjourneySettings config={config} onChange={onConfigChange} /> : null}
             </div>

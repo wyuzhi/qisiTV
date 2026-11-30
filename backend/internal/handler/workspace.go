@@ -171,6 +171,7 @@ func RegisterWorkspaceRoutes(r *gin.RouterGroup, bootstrap workspaceBootstrap) {
 			"text":             normalized.Text,
 			"image":            normalized.Image,
 			"video":            normalized.Video,
+			"audio":            normalized.Audio,
 			"capabilityConfig": normalized,
 		})
 	})

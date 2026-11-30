@@ -1,21 +1,36 @@
 import { ImageRatioGrid } from "./image-ratio-grid";
+import { ImageCustomDimensionsControl } from "./image-declared-controls";
 import { useState } from "react";
 import "./image-size-picker.css";
 import { Input, Button } from "antd";
 import type { ImageCapabilityConfig } from "@/lib/model-capabilities";
-import { IMAGE_RESOLUTIONS, imagePresetForRatio, imagePresetValue, imageQualityForSelection, imageQualityForTier, imageResolutionUsesQuality, imageSizePresets, imageTierAvailable } from "@/lib/image-size-presets";
+import { ALL_IMAGE_RESOLUTIONS, imagePresetForRatio, imagePresetFromPixels, imagePresetValue, imageQualityForSelection, imageQualityForTier, imageResolutionUsesQuality, imageSizePresets, imageTierAvailable } from "@/lib/image-size-presets";
 import { buildImageResolutionOptions, type ImageResolutionOption, type ImageResolutionTier } from "@/lib/image-resolution-tiers";
 
-import { resolveImageRequestSize, validateImageSize } from "@/services/api/image-validation";
+import { resolveImageRequestSize, validateDeclaredImageSize, validateImageSize } from "@/services/api/image-validation";
 
-export function ImageSizePicker({ profile, size, quality, onChange, presetsOnly = false }: { presetsOnly?: boolean; profile: ImageCapabilityConfig; size: string; quality?: string; onChange: (size: string, quality?: string) => void }) {
+export function ImageSizePicker({
+    profile,
+    size,
+    quality,
+    onChange,
+    presetsOnly = false,
+    compact = false,
+}: {
+    presetsOnly?: boolean;
+    compact?: boolean;
+    profile: ImageCapabilityConfig;
+    size: string;
+    quality?: string;
+    onChange: (size: string, quality?: string) => void;
+}) {
     const presets = imageSizePresets(profile).filter((preset) => imageTierAvailable(profile, preset.tier));
-    const visibleTiers = IMAGE_RESOLUTIONS.filter((value) => presets.some((preset) => preset.tier === value));
+    const visibleTiers = ALL_IMAGE_RESOLUTIONS.filter((value) => presets.some((preset) => preset.tier === value));
     const [chosenTier, setChosenTier] = useState<ImageResolutionTier>("1k");
     const [customPreset, setCustomPreset] = useState<ImageResolutionOption>();
     const [custom, setCustom] = useState("");
     const [error, setError] = useState("");
-    const qualityTier = IMAGE_RESOLUTIONS.find((value) => value === (quality || "").toLowerCase());
+    const qualityTier = ALL_IMAGE_RESOLUTIONS.find((value) => value === (quality || "").toLowerCase());
     const matches = (preset: ImageResolutionOption) => {
         if (imagePresetValue(profile, preset) !== size) return false;
         if (profile.size.parameter !== "aspect_ratio") return true;
@@ -36,9 +51,9 @@ export function ImageSizePicker({ profile, size, quality, onChange, presetsOnly 
             if (profile.size.parameter === "size") restoredCustom = buildImageResolutionOptions([resolvedLegacySize || size])[0];
             else if (profile.size.parameter === "aspect_ratio") {
                 const restoredTier = imageResolutionUsesQuality(profile)
-                    ? IMAGE_RESOLUTIONS.find((value) => imageQualityForTier(profile, value) === (quality || profile.quality.default)) || "1k"
+                    ? ALL_IMAGE_RESOLUTIONS.find((value) => imageQualityForTier(profile, value) === (quality || profile.quality.default)) || "1k"
                     : (qualityTier && visibleTiers.includes(qualityTier) ? qualityTier : visibleTiers[0]) || "1k";
-                restoredCustom = imagePresetForRatio(restoredTier, size);
+                restoredCustom = imagePresetForRatio(restoredTier, size, 16);
             }
         } catch {
             /* 无效配置不伪装成已选中的有效预设，交由请求校验处理。 */
@@ -89,6 +104,23 @@ export function ImageSizePicker({ profile, size, quality, onChange, presetsOnly 
             setError(reason instanceof Error ? reason.message : "尺寸格式无效");
         }
     };
+    const applyPixelDimensions = (width: number, height: number) => {
+        try {
+            if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) {
+                throw new Error("请输入正整数像素宽高");
+            }
+            if (profile.size.parameter === "aspect_ratio") {
+                select(makeCustom(tier, `${width}:${height}`));
+                return;
+            }
+            const value = `${width}x${height}`;
+            validateDeclaredImageSize(width, height);
+            const preset = presets.find((item) => item.size === value) || imagePresetFromPixels(tier, width, height);
+            select(preset);
+        } catch (reason) {
+            setError(reason instanceof Error ? reason.message : "尺寸格式无效");
+        }
+    };
     const applyCustom = () => {
         try {
             if (custom.includes(":") || custom.includes("：")) {
@@ -97,26 +129,13 @@ export function ImageSizePicker({ profile, size, quality, onChange, presetsOnly 
             }
             const match = custom.trim().match(/^(\d+)\s*[x×]\s*(\d+)$/i);
             if (!match) throw new Error("输入比例 16:9，或像素 1824x1024");
-            const width = Number(match[1]),
-                height = Number(match[2]);
-            if (profile.size.parameter === "aspect_ratio") {
-                select(makeCustom(tier, `${width}:${height}`));
-                return;
-            }
-            const value = `${width}x${height}`;
-            validateImageSize(width, height, !profile.size.values.includes(value));
-            const preset = presets.find((item) => item.size === value) || {
-                ...imagePresetForRatio(width * height <= 2_000_000 ? "1k" : width * height <= 4_300_000 ? "2k" : "4k", `${width}:${height}`),
-                width,
-                height,
-                size: value,
-            };
-            select(preset);
+            applyPixelDimensions(Number(match[1]), Number(match[2]));
         } catch (reason) {
             setError(reason instanceof Error ? reason.message : "尺寸格式无效");
         }
     };
     if (profile.size.parameter === "none") return null;
+    const dimensionsBadge = size === "auto" ? "自动" : active ? `${active.width} × ${active.height} px` : size.replace("x", " × ");
     return (
         <div className="image-size-picker">
             {visibleTiers.length ? (
@@ -144,14 +163,38 @@ export function ImageSizePicker({ profile, size, quality, onChange, presetsOnly 
                     自动尺寸
                 </button>
             ) : null}
-            {choices.length ? <div className="image-size-label">宽高比</div> : null}
-            <ImageRatioGrid choices={choices} selectedSize={size !== "auto" && active?.tier === tier ? active.size : undefined} onSelect={select} />
+            {choices.length ? (
+                compact ? (
+                    <div className="image-size-header">
+                        <div className="image-size-label">宽高比</div>
+                        <span className="image-size-dims-badge">{dimensionsBadge}</span>
+                    </div>
+                ) : (
+                    <div className="image-size-label">宽高比</div>
+                )
+            ) : null}
+            <ImageRatioGrid
+                choices={choices}
+                selectedSize={size !== "auto" && active?.tier === tier ? active.size : undefined}
+                onSelect={select}
+                compactExpandable={compact}
+            />
             {!choices.length ? <p className="image-size-hint">未配置预设尺寸{!presetsOnly && profile.size.allowCustom ? "，可输入自定义比例或尺寸" : ""}</p> : null}
-            {!presetsOnly && <output aria-live="polite" className="image-size-output">
-                {size === "auto" ? "尺寸由模型决定" : active ? `${active.ratio} · ${active.width} × ${active.height} px` : size.replace("x", " × ")}
-            </output>}
-            {!presetsOnly && profile.size.parameter === "aspect_ratio" ? <p className="image-size-hint">尺寸为换算参考，实际像素由模型决定{!imageResolutionUsesQuality(profile) && visibleTiers.length <= 1 ? "；当前协议未配置独立分辨率" : ""}。</p> : null}
-            {!presetsOnly && profile.size.allowCustom ? (
+            {compact && !presetsOnly && profile.size.allowCustom && profile.size.parameter === "size" ? (
+                <ImageCustomDimensionsControl
+                    activeWidth={active?.width}
+                    activeHeight={active?.height}
+                    error={error}
+                    onApply={applyPixelDimensions}
+                />
+            ) : null}
+            {!compact && !presetsOnly && (
+                <output aria-live="polite" className="image-size-output">
+                    {size === "auto" ? "尺寸由模型决定" : active ? `${active.ratio} · ${active.width} × ${active.height} px` : size.replace("x", " × ")}
+                </output>
+            )}
+            {!compact && !presetsOnly && profile.size.parameter === "aspect_ratio" ? <p className="image-size-hint">尺寸为换算参考，实际像素由模型决定{!imageResolutionUsesQuality(profile) && visibleTiers.length <= 1 ? "；当前协议未配置独立分辨率" : ""}。</p> : null}
+            {!compact && !presetsOnly && profile.size.allowCustom ? (
                 <details className="image-size-custom">
                     <summary>自定义比例或尺寸</summary>
                     <div className="image-size-custom-input">
@@ -160,7 +203,7 @@ export function ImageSizePicker({ profile, size, quality, onChange, presetsOnly 
                     </div>
                 </details>
             ) : null}
-            {error ? (
+            {!compact && error ? (
                 <p role="alert" className="image-size-error">
                     {error}
                 </p>

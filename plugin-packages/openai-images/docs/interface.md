@@ -417,6 +417,41 @@
               "$omitEmpty": {
                 "$ref": "request.providerOptions.openai-image.user"
               }
+            },
+            "complexity": {
+              "$omitEmpty": {
+                "$ref": "request.providerOptions.openai-image.complexity"
+              }
+            },
+            "frame_count": {
+              "$omitEmpty": {
+                "$ref": "request.providerOptions.openai-image.frame_count"
+              }
+            },
+            "frame_duration_ms": {
+              "$omitEmpty": {
+                "$ref": "request.providerOptions.openai-image.frame_duration_ms"
+              }
+            },
+            "svg": {
+              "$omitEmpty": {
+                "$ref": "request.providerOptions.openai-image.svg"
+              }
+            },
+            "revise": {
+              "$omitEmpty": {
+                "$ref": "request.providerOptions.openai-image.revise"
+              }
+            },
+            "footnote": {
+              "$omitEmpty": {
+                "$ref": "request.providerOptions.openai-image.footnote"
+              }
+            },
+            "seed": {
+              "$omitEmpty": {
+                "$ref": "request.providerOptions.openai-image.seed"
+              }
             }
           },
           "files": [

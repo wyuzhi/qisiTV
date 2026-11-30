@@ -5,6 +5,8 @@ package generation
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"mime/multipart"
@@ -93,7 +95,9 @@ func RunImageTask(ctx context.Context, input Input) (map[string]interface{}, err
 			writeField(writer, "response_format", ImageResponseFormatValue(input.ImageCapability))
 		}
 		if ImageParameterSupported(input.ImageCapability, "output_format") {
-			writeField(writer, "output_format", "png")
+			if format := resolvedImageOutputFormat(input.ImageCapability, input.Config, true); format != "" {
+				writeField(writer, "output_format", format)
+			}
 		}
 		if ImageTransparentBackgroundSupported(input.ImageCapability) && input.Config.TransparentBackground == "true" {
 			writeField(writer, "background", "transparent")
@@ -103,6 +107,30 @@ func RunImageTask(ctx context.Context, input Input) (map[string]interface{}, err
 		}
 		if key, value := ImageSizeParameter(input.ImageCapability, input.Config.Size); value != "" {
 			writeField(writer, key, value)
+		}
+		if input.ImageCapability != nil && len(input.ImageCapability.Controls) > 0 && len(input.Config.ImageControls) > 0 {
+			extra := map[string]any{}
+			if format := resolvedImageOutputFormat(input.ImageCapability, input.Config, true); format != "" {
+				extra["output_format"] = format
+			}
+			applyDeclaredImageControls(input.ImageCapability, input.Config, extra)
+			delete(extra, "output_format")
+			for key, val := range extra {
+				switch typed := val.(type) {
+				case string:
+					writeField(writer, key, typed)
+				case bool:
+					writeField(writer, key, strconv.FormatBool(typed))
+				case int64:
+					writeField(writer, key, strconv.FormatInt(typed, 10))
+				case float64:
+					writeField(writer, key, strconv.FormatFloat(typed, 'f', -1, 64))
+				default:
+					if encoded, err := json.Marshal(typed); err == nil {
+						writeField(writer, key, string(encoded))
+					}
+				}
+			}
 		}
 		if input.ImageCapability != nil && input.ImageCapability.SequentialGeneration.Supported {
 			if maxImages := sequentialMaxImagesForInput(input); maxImages > 1 {
@@ -136,7 +164,9 @@ func RunImageTask(ctx context.Context, input Input) (map[string]interface{}, err
 			body["response_format"] = ImageResponseFormatValue(input.ImageCapability)
 		}
 		if ImageParameterSupported(input.ImageCapability, "output_format") {
-			body["output_format"] = "png"
+			if format := resolvedImageOutputFormat(input.ImageCapability, input.Config, true); format != "" {
+				body["output_format"] = format
+			}
 		}
 		if ImageTransparentBackgroundSupported(input.ImageCapability) && input.Config.TransparentBackground == "true" {
 			body["background"] = "transparent"
@@ -147,6 +177,7 @@ func RunImageTask(ctx context.Context, input Input) (map[string]interface{}, err
 		if key, value := ImageSizeParameter(input.ImageCapability, input.Config.Size); value != "" {
 			body[key] = value
 		}
+		applyDeclaredImageControls(input.ImageCapability, input.Config, body)
 		if input.ImageCapability != nil && input.ImageCapability.SequentialGeneration.Supported {
 			if maxImages := sequentialMaxImagesForInput(input); maxImages > 1 {
 				body["sequential_image_generation"] = "auto"
@@ -175,7 +206,13 @@ func ImageDataURLs(payload ImageResponse) ([]map[string]string, error) {
 	images := make([]map[string]string, 0, len(payload.Data))
 	for _, item := range payload.Data {
 		if b64, ok := item["b64_json"].(string); ok && b64 != "" {
-			images = append(images, map[string]string{"dataUrl": "data:image/png;base64," + b64})
+			mimeType := "image/png"
+			if decoded, err := base64.StdEncoding.DecodeString(b64); err == nil && len(decoded) > 0 {
+				if detected := NormalizedMediaMIMEType("", decoded); strings.HasPrefix(strings.ToLower(detected), "image/") {
+					mimeType = detected
+				}
+			}
+			images = append(images, map[string]string{"dataUrl": "data:" + mimeType + ";base64," + b64})
 			continue
 		}
 		if url, ok := item["url"].(string); ok && url != "" {

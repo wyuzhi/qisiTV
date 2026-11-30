@@ -501,6 +501,11 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                                                     <small>{channel.models.length} 个模型</small>
                                                     <ChevronDown size={14} aria-hidden />
                                                 </summary>
+                                                {builtinBeefTV ? (
+                                                    <p className="mb-2 text-xs leading-5 text-foreground/58">
+                                                        官方模型列表会随服务端同步更新；不需要展示的模型建议在下方「模型与能力」中点击隐藏，刷新或重启后仍保持隐藏。
+                                                    </p>
+                                                ) : null}
                                                 <Form.Item label="模型列表" htmlFor={`channel-${channel.id}-models`} className="mb-0">
                                                     <Select
                                                         id={`channel-${channel.id}-models`}

@@ -165,7 +165,8 @@
         "providerId": { "$ref": "#/$defs/identifier" },
         "capability": { "$ref": "#/$defs/capability" },
         "parameters": { "type": "array", "items": { "$ref": "#/$defs/parameter" } },
-        "defaults": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] } }
+        "defaults": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] } },
+        "capabilityProfile": { "type": "object" }
       },
       "additionalProperties": false
     }

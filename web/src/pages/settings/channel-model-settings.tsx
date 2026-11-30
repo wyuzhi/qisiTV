@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, App, Button, Input, Popconfirm, Segmented, Tag, Tooltip } from "antd";
 import { ReferenceMediaTransportFields } from "./reference-media-transport-fields";
-import { ChevronRight, FlaskConical, Search, Settings2 } from "lucide-react";
+import { ChevronRight, Eye, EyeOff, FlaskConical, Search, Settings2, Star } from "lucide-react";
 
+import { AudioCapabilityEditor } from "@/components/audio-capability-editor";
+import { ModelCapabilityTemplateBar } from "@/components/model-capability-template-bar";
 import { ModelEditorModal } from "@/components/model-editor-modal";
 import { ModelProtocolBrowser } from "@/components/model-protocol-browser";
 import { builtinPresetForProtocol } from "@/lib/builtin-service-presets";
@@ -12,13 +14,15 @@ import { type ModelCapabilityChoice } from "@/components/model-protocol-picker";
 import { capabilityForAssignedProtocol, defaultModelCapabilityConfig, hasUserModelCapability } from "@/lib/model-capabilities";
 import { canonicalModelProtocol, modelProtocolDefinitionFor, defaultProtocolForCapability, defaultProtocolForModel, inferProtocolCapabilityFromModel, modelProtocolCapability, modelProtocolDefinition, type ModelProtocol, type ModelProtocolDefinition } from "@/lib/model-protocols";
 import { signatureCredentialHint } from "@/lib/service-credentials";
+import { isModelHidden, isModelPinned, normalizeUserModelPreferences, withToggledHiddenModel, withToggledPinnedModel } from "@/lib/user-model-preferences";
 import { fetchPluginProviderCatalog } from "@/services/api/plugin-catalog";
 import { normalizeModelCapabilityDraft } from "@/services/api/workspace";
-import { isBuiltinBeefTVChannel, modelOptionName, type ModelChannel } from "@/stores/use-config-store";
+import { encodeChannelModel, isBuiltinBeefTVChannel, modelOptionName, useConfigStore, type ModelChannel } from "@/stores/use-config-store";
 import { channelTextProtocols, effectiveTextProtocol, useChannelRequestUrls } from "./use-channel-request-urls";
 import { UrlText } from "./channel-request-addresses";
 import { TextProtocolDetection } from "./text-protocol-detection";
 import { currentModelConnectionReceipt, useModelConnectionTests } from "@/stores/use-model-connection-tests";
+import "./channel-settings-editor.css";
 
 type ModelProfile = NonNullable<ModelChannel["modelProfiles"]>[number];
 
@@ -47,9 +51,31 @@ export function ChannelModelSettings({
     const [interfaceOpen, setInterfaceOpen] = useState(false);
     const [availableProtocols, setAvailableProtocols] = useState<ModelProtocolDefinition[]>([]);
     const { receipts, record } = useModelConnectionTests();
+    const userModelPreferences = useConfigStore((state) => state.config.userModelPreferences);
     const testResult = activeModel ? currentModelConnectionReceipt(receipts, channel, activeModel) : undefined;
     const channelRef = useRef(channel);
     channelRef.current = channel;
+    const isOfficialChannel = channel.scope === "system" || isBuiltinBeefTVChannel(channel);
+
+    const toggleModelPreference = (model: string, kind: "pin" | "hide") => {
+        const modelKey = encodeChannelModel(channel.id, model);
+        const latest = useConfigStore.getState().config;
+        const nextPrefs = kind === "pin"
+            ? withToggledPinnedModel(latest.userModelPreferences, modelKey)
+            : withToggledHiddenModel(latest.userModelPreferences, modelKey);
+        useConfigStore.getState().replaceConfig({ ...latest, userModelPreferences: nextPrefs });
+    };
+
+    const restoreHiddenInChannel = () => {
+        const latest = useConfigStore.getState().config;
+        const currentPrefs = normalizeUserModelPreferences(latest.userModelPreferences);
+        const prefix = `${channel.id}::`;
+        const remaining = (currentPrefs.hiddenModels || []).filter((item) => !item.startsWith(prefix));
+        useConfigStore.getState().replaceConfig({
+            ...latest,
+            userModelPreferences: normalizeUserModelPreferences({ ...currentPrefs, hiddenModels: remaining }),
+        });
+    };
 
     useEffect(() => {
         let active = true;
@@ -202,6 +228,7 @@ export function ChannelModelSettings({
     const visibleRows = compact && query
         ? rows.filter(({ model, displayName, capability }) => [model, displayName, capabilityLabel(capability)].some(value => value.toLowerCase().includes(query)))
         : rows;
+    const hiddenCount = rows.filter(({ model }) => isModelHidden({ userModelPreferences }, encodeChannelModel(channel.id, model))).length;
 
     return (
         <div className={compact ? "channel-editor-model-settings" : "mt-4"}>
@@ -216,11 +243,27 @@ export function ChannelModelSettings({
                 </div>
                 <span className="text-[var(--fs-tiny)] text-foreground/35">{channel.models.length} 个模型</span>
             </div>}
+            {!draft && (isOfficialChannel || hiddenCount > 0) ? (
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/50 px-3 py-1.5 text-[var(--fs-tiny)] text-foreground/60">
+                    <span>
+                        {isOfficialChannel ? "置顶或隐藏仅影响创作选择器，刷新模型列表与重启后保持不变。" : "已隐藏的模型不会出现在创作选择器中。"}
+                        {hiddenCount > 0 ? ` 当前已隐藏 ${hiddenCount} 个。` : ""}
+                    </span>
+                    {hiddenCount > 0 ? (
+                        <Button type="link" size="small" className="h-auto p-0 text-xs" onClick={restoreHiddenInChannel}>
+                            全部恢复显示
+                        </Button>
+                    ) : null}
+                </div>
+            ) : null}
             <div className={compact ? "channel-editor-model-rows" : "space-y-2"}>
                 {visibleRows.map(({ model, protocol, capability, displayName }) => {
                     const requestPath = (capability === "text" ? textRequestUrl(model) : undefined) || modelProtocolDefinition(protocol, availableProtocols)?.create;
+                    const modelKey = encodeChannelModel(channel.id, model);
+                    const pinned = isModelPinned({ userModelPreferences }, modelKey);
+                    const hidden = isModelHidden({ userModelPreferences }, modelKey);
                     return (
-                        <div key={model} className={compact ? "channel-editor-model-row" : "flex min-w-0 items-center gap-3 rounded-md bg-surface-active px-3 py-2.5 transition-colors hover:bg-surface-hover"}>
+                        <div key={model} className={compact ? "channel-editor-model-row" : "flex min-w-0 items-center gap-3 rounded-md bg-surface-active px-3 py-2.5 transition-colors hover:bg-surface-hover"} style={hidden ? { opacity: 0.58 } : undefined}>
                             {!compact && <span className="grid size-8 shrink-0 place-items-center rounded-md bg-foreground/[.045] text-foreground/65">
                                 <Settings2 className="size-4" />
                             </span>}
@@ -233,14 +276,42 @@ export function ChannelModelSettings({
                                     <Tag className="mr-0 text-[var(--fs-tiny)]" bordered={false}>
                                         {capabilityLabel(capability)}
                                     </Tag>
+                                    {pinned ? <Tag className="mr-0 text-[var(--fs-tiny)]" bordered={false}>常用</Tag> : null}
+                                    {hidden ? <Tag className="mr-0 text-[var(--fs-tiny)]" bordered={false}>已隐藏</Tag> : null}
                                     <span className="truncate font-mono text-[var(--fs-tiny)] text-foreground/40" title={requestPath}>
                                         {requestPath || "还没选接口格式"}
                                     </span>
                                 </div>
                             </div>
-                            <Button type={compact ? "default" : "text"} size="small" aria-label={compact ? `配置模型 ${model}` : undefined} icon={<ChevronRight className="size-4" />} iconPosition="end" onClick={() => { setEditorTab("protocol"); setInterfaceOpen(false); setActiveModel(model); }}>
-                                {compact ? "配置" : "配置使用"}
-                            </Button>
+                            <div className="flex shrink-0 items-center gap-1">
+                                {!draft ? (
+                                    <>
+                                        <Tooltip title={pinned ? "取消置顶常用" : "置顶到常用模型"}>
+                                            <Button
+                                                type="text"
+                                                size="small"
+                                                aria-label={pinned ? `取消置顶 ${model}` : `置顶 ${model}`}
+                                                aria-pressed={pinned}
+                                                icon={<Star className="size-3.5" fill={pinned ? "currentColor" : "none"} />}
+                                                onClick={() => toggleModelPreference(model, "pin")}
+                                            />
+                                        </Tooltip>
+                                        <Tooltip title={hidden ? "在选择器中恢复显示" : "在选择器中隐藏此模型"}>
+                                            <Button
+                                                type="text"
+                                                size="small"
+                                                aria-label={hidden ? `恢复显示 ${model}` : `隐藏模型 ${model}`}
+                                                aria-pressed={hidden}
+                                                icon={hidden ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
+                                                onClick={() => toggleModelPreference(model, "hide")}
+                                            />
+                                        </Tooltip>
+                                    </>
+                                ) : null}
+                                <Button type={compact ? "default" : "text"} size="small" aria-label={compact ? `配置模型 ${model}` : undefined} icon={<ChevronRight className="size-4" />} iconPlacement="end" onClick={() => { setEditorTab("protocol"); setInterfaceOpen(false); setActiveModel(model); }}>
+                                    {compact ? "配置" : "配置使用"}
+                                </Button>
+                            </div>
                         </div>
                     );
                 })}
@@ -364,15 +435,39 @@ export function ChannelModelSettings({
                         key: "capabilities",
                         label: "能力与参数",
                         children: <div inert={Boolean(testingModel)}>
-                            {activeCapability === "image" || activeCapability === "video" ? (
+                            {isOfficialChannel ? (
+                                <Alert
+                                    type="info"
+                                    showIcon
+                                    className="mb-3"
+                                    title="官方模型参数由服务端同步维护；如需精简常用列表，请在外部模型列表中点选「置顶」或「隐藏」，刷新与重启后不会重置。"
+                                />
+                            ) : (
+                                <ModelCapabilityTemplateBar
+                                    capability={activeCapability}
+                                    model={activeModel}
+                                    onApply={(capabilityConfig) => {
+                                        updateProfile(activeModel, { capabilityConfig, capabilitySource: "user" });
+                                        message.success("已套用能力模板，可继续微调各项参数");
+                                    }}
+                                />
+                            )}
+                            {activeCapability === "audio" ? (
+                                <AudioCapabilityEditor
+                                    value={activeModelProfile?.capabilityConfig}
+                                    disabled={isOfficialChannel}
+                                    onChange={(capabilityConfig) => updateProfile(activeModel, { capabilityConfig, capabilitySource: "user" })}
+                                />
+                            ) : (
                                 <ModelCapabilityEditor
                                     capability={activeCapability}
                                     model={activeModel}
+                                    disabled={isOfficialChannel}
                                     value={activeModelProfile?.capabilityConfig || defaultModelCapabilityConfig(activeProtocol, activeModel, availableProtocols)}
                                     protocol={activeProtocol}
                                     onChange={(capabilityConfig) => updateProfile(activeModel, { capabilityConfig, capabilitySource: "user" })}
                                 />
-                            ) : <p className="text-xs text-foreground/50">当前模型类型无需额外配置引用与参数。</p>}
+                            )}
                         </div>,
                     },
                 ] : []}

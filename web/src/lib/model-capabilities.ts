@@ -16,6 +16,8 @@ import {
     STANDARD_IMAGE_SIZE_VALUES,
     upgradeGPTImageCapability,
     type ImageCapabilityConfig,
+    type ImageControlSpec,
+    type ImageOutputFormatConfig,
     type ImageResponseFormat,
     type ImageResponseFormatConfig,
     type ImageSizeParameter,
@@ -84,6 +86,8 @@ export {
     videoSupportsReferenceOrder,
     videoSupportsTaskTypeConstraints,
     type ImageCapabilityConfig,
+    type ImageControlSpec,
+    type ImageOutputFormatConfig,
     type ImageResponseFormat,
     type ImageResponseFormatConfig,
     type ImageSizeParameter,
@@ -94,11 +98,25 @@ export {
     type VideoPromptExpansionMode,
 };
 
+export type AudioCapabilityConfig = {
+    operations?: string[];
+    voices?: string[];
+    defaultVoice?: string;
+    formats?: string[];
+    defaultFormat?: string;
+    speedMin?: number;
+    speedMax?: number;
+    supportsPitch?: boolean;
+    supportsVolume?: boolean;
+    supportsInstructions?: boolean;
+};
+
 export type ModelCapabilityConfig = {
     version: number;
     text?: TextCapabilityConfig;
     image?: ImageCapabilityConfig;
     video?: VideoCapabilityConfig;
+    audio?: AudioCapabilityConfig;
     /** Local display state; never a supplier capability or request option. */
 };
 

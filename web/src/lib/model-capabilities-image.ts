@@ -13,6 +13,24 @@ export type ImageResponseFormat = "b64_json" | "url";
  */
 export type ImageResponseFormatConfig = { supported: boolean; value?: ImageResponseFormat };
 
+export type ImageControlSpec = {
+    type?: "string" | "integer" | "number" | "boolean";
+    enum?: Array<string | number | boolean>;
+    min?: number;
+    max?: number;
+    step?: number;
+    max_chars?: number;
+    default?: string | number | boolean;
+    required?: boolean;
+    visible_when?: Record<string, string | number | boolean>;
+};
+
+export type ImageOutputFormatConfig = {
+    supported: boolean;
+    values?: string[];
+    default?: string;
+};
+
 export type ImageCapabilityConfig = {
     references: {
         promptMaxChars: number;
@@ -35,7 +53,8 @@ export type ImageCapabilityConfig = {
     transparentBackground: { supported: boolean; default: boolean };
     sequentialGeneration?: { supported: boolean; default: boolean };
     responseFormat: ImageResponseFormatConfig;
-    outputFormat: { supported: boolean };
+    outputFormat: ImageOutputFormatConfig;
+    controls?: Record<string, ImageControlSpec>;
     maxOutputs: number;
     fixedOutputs?: number;
     /** Total outputs orchestrated across native fixed-size requests. */
@@ -110,7 +129,13 @@ function isExtendedGPTImageModel(protocol: ModelProtocol | undefined, model: str
 
 export function upgradeGPTImageCapability(profile: ImageCapabilityConfig, protocol: ModelProtocol | undefined, model: string): ImageCapabilityConfig {
     const seedream = seedreamImageCapability(model);
-    if (seedream) return seedream;
+    if (seedream) {
+        // Preserve server-declared presets/controls or user-configured profiles; only backfill legacy defaults.
+        if (profile && (profile.size?.presets?.length || profile.controls || profile.outputFormat?.values?.length)) {
+            return profile;
+        }
+        return profile ? { ...seedream, ...profile, size: { ...seedream.size, ...profile.size } } : seedream;
+    }
     if (protocol !== "openai-image" || (model.trim().toLowerCase() !== "gpt-image-2" && !isExtendedGPTImageModel(protocol, model))) return profile;
     if (!Array.isArray(profile.quality?.values) || !Array.isArray(profile.size?.values)) return profile;
     const defaults = defaultImageCapabilityConfig(protocol, model);
@@ -142,10 +167,20 @@ export function defaultImageCapabilityConfig(protocol?: ModelProtocol, model = "
     }
     const contract = protocol === "openai-image" ? beefTVImageContract(model) : undefined;
     if (contract) {
-        const presets = "presets" in contract ? contract.presets as ImageResolutionOption[] : undefined;
+        const explicitPresets = "presets" in contract ? (contract.presets as ImageResolutionOption[]) : undefined;
+        const derivedPresets =
+            explicitPresets ||
+            Object.entries(contract.sizes)
+                .map(([ratio, sizeValue]) => {
+                    const match = sizeValue.match(/^(\d+)x(\d+)$/i);
+                    if (!match) return null;
+                    return { tier: "1k" as ImageResolutionTier, ratio, size: sizeValue, width: Number(match[1]), height: Number(match[2]) };
+                })
+                .filter((item): item is ImageResolutionOption => Boolean(item));
+        const presets = derivedPresets.length ? derivedPresets : undefined;
         return {
             references: { promptMaxChars: contract.promptMaxChars, maxImages: contract.maxImages, maxImageBytes: contract.maxImageBytes, maskSupported: false },
-            size: { parameter: "size", values: [...new Set([...Object.keys(contract.sizes), ...(contract.fixedOutputs ? Object.values(contract.sizes) : []), ...(presets?.flatMap((preset) => [preset.ratio, preset.size]) || [])])], default: "1:1", allowCustom: !presets?.length && contract.minSide !== contract.maxSide, ...(presets ? { presets } : {}) },
+            size: { parameter: "size", values: [...new Set([...Object.keys(contract.sizes), ...(contract.fixedOutputs ? Object.values(contract.sizes) : []), ...(explicitPresets?.flatMap((preset) => [preset.ratio, preset.size]) || [])])], default: "1:1", allowCustom: !explicitPresets?.length && contract.minSide !== contract.maxSide, ...(presets ? { presets } : {}) },
             quality: { supported: false, values: [], default: "auto" },
             transparentBackground: { supported: false, default: false },
             responseFormat: { supported: Boolean(contract.fixedOutputs) }, outputFormat: { supported: false }, maxOutputs: contract.fixedOutputs || 1, fixedOutputs: contract.fixedOutputs, generationOutputs: "generationOutputs" in contract ? contract.generationOutputs as number[] : undefined,
@@ -288,7 +323,63 @@ export function sanitizeServerImageCapability(value: unknown): ImageCapabilityCo
     if (!["none", "size", "aspect_ratio"].includes(image.size.parameter) || !Array.isArray(image.size.values) || !Array.isArray(image.quality.values)) return null;
     if (image.size.parameter !== "none" && (!image.size.default || (!image.size.allowCustom && !image.size.values.includes(image.size.default)))) return null;
     if (image.quality.supported && !image.quality.values.includes(image.quality.default)) return null;
-    return structuredClone(image);
+    const cloned = structuredClone(image);
+    if (cloned.outputFormat.values !== undefined) {
+        if (!Array.isArray(cloned.outputFormat.values)) {
+            delete cloned.outputFormat.values;
+        } else {
+            cloned.outputFormat.values = cloned.outputFormat.values
+                .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+                .map((item) => item.trim().toLowerCase());
+        }
+    }
+    if (cloned.outputFormat.default !== undefined && typeof cloned.outputFormat.default !== "string") {
+        delete cloned.outputFormat.default;
+    }
+    if (cloned.controls !== undefined) {
+        const sanitized = sanitizeImageControls(cloned.controls);
+        if (sanitized) cloned.controls = sanitized;
+        else delete cloned.controls;
+    }
+    return cloned;
+}
+
+function isControlPrimitive(value: unknown): value is string | number | boolean {
+    if (typeof value === "string" || typeof value === "boolean") return true;
+    return typeof value === "number" && Number.isFinite(value);
+}
+
+function sanitizeImageControls(value: unknown): Record<string, ImageControlSpec> | undefined {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+    const out: Record<string, ImageControlSpec> = {};
+    for (const [key, raw] of Object.entries(value as Record<string, unknown>)) {
+        const cleanKey = key.trim();
+        if (!cleanKey || !raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+        const record = raw as Record<string, unknown>;
+        const spec: ImageControlSpec = {};
+        if (record.type === "string" || record.type === "integer" || record.type === "number" || record.type === "boolean") {
+            spec.type = record.type;
+        }
+        if (Array.isArray(record.enum)) {
+            const cleanedEnum = record.enum.filter(isControlPrimitive);
+            if (cleanedEnum.length) spec.enum = cleanedEnum;
+        }
+        if (typeof record.min === "number" && Number.isFinite(record.min)) spec.min = record.min;
+        if (typeof record.max === "number" && Number.isFinite(record.max)) spec.max = record.max;
+        if (typeof record.step === "number" && Number.isFinite(record.step) && record.step > 0) spec.step = record.step;
+        if (typeof record.max_chars === "number" && Number.isInteger(record.max_chars) && record.max_chars > 0) spec.max_chars = record.max_chars;
+        if (isControlPrimitive(record.default)) spec.default = record.default;
+        if (typeof record.required === "boolean") spec.required = record.required;
+        if (record.visible_when && typeof record.visible_when === "object" && !Array.isArray(record.visible_when)) {
+            const visibleWhen: Record<string, string | number | boolean> = {};
+            for (const [depKey, depVal] of Object.entries(record.visible_when as Record<string, unknown>)) {
+                if (depKey.trim() && isControlPrimitive(depVal)) visibleWhen[depKey.trim()] = depVal;
+            }
+            if (Object.keys(visibleWhen).length) spec.visible_when = visibleWhen;
+        }
+        out[cleanKey] = spec;
+    }
+    return Object.keys(out).length ? out : undefined;
 }
 
 export function normalizeImageValue(profile: ImageCapabilityConfig, value: { size?: string; quality?: string; count?: string; transparentBackground?: string }) {
@@ -306,7 +397,7 @@ export function normalizeImageValue(profile: ImageCapabilityConfig, value: { siz
             : value.quality && profile.quality.values.includes(value.quality)
               ? value.quality
               : profile.quality.default || "auto"
-        : requestedQuality === "1k" || requestedQuality === "2k" || requestedQuality === "4k"
+        : ["0.5k", "1k", "1.5k", "2k", "3k", "4k"].includes(requestedQuality)
           ? requestedQuality
           : presetTier || profile.quality.default || "auto";
     const requestedCount = Math.floor(Math.abs(Number(value.count)) || 1);

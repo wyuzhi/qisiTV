@@ -1,6 +1,7 @@
 package beeftv
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -256,8 +257,11 @@ func (c *MediaClient) Result(ctx context.Context, task MediaTask, legacy bool) (
 				return nil, errors.New("历史图片结果编码无效")
 			}
 			mime := strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0])
+			if isSVGImageBytes(data) {
+				mime = "image/svg+xml"
+			}
 			switch mime {
-			case "image/png", "image/jpeg", "image/webp", "image/gif":
+			case "image/png", "image/jpeg", "image/webp", "image/gif", "image/svg+xml":
 			default:
 				return nil, errors.New("历史图片结果不是可识别的图片")
 			}
@@ -347,4 +351,21 @@ func (c *MediaClient) singleMediaResult(ctx context.Context, task MediaTask) (ma
 		result["usage"] = usage
 	}
 	return result, nil
+}
+
+func isSVGImageBytes(data []byte) bool {
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}))
+	if len(trimmed) < 4 {
+		return false
+	}
+	headLen := len(trimmed)
+	if headLen > 1024 {
+		headLen = 1024
+	}
+	head := strings.ToLower(string(trimmed[:headLen]))
+	if strings.Contains(head, "<!doctype html") || strings.Contains(head, "<html") {
+		return false
+	}
+	return strings.HasPrefix(head, "<svg") ||
+		((strings.HasPrefix(head, "<?xml") || strings.HasPrefix(head, "<!doctype svg") || strings.HasPrefix(head, "<!--")) && strings.Contains(head, "<svg"))
 }

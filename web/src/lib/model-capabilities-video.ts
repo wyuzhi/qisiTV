@@ -79,6 +79,7 @@ export type VideoCapabilityConfig = {
     watermark: { supported: boolean; default: boolean };
     draft?: { supported: boolean; default: boolean };
     returnLastFrame?: { supported: boolean; default: boolean };
+    webSearch?: { supported: boolean; default: boolean };
     operations: string[];
     defaultOperation: string;
     operationReferences?: Record<string, Partial<Pick<VideoCapabilityConfig["references"], "minImages" | "maxImages" | "maxVideos" | "maxAudios">>>;
@@ -329,6 +330,11 @@ export function sanitizeServerVideoCapability(value: unknown): VideoCapabilityCo
         const returnLastFrame = catalogBooleanConfig(object.returnLastFrame);
         if (!returnLastFrame) return null;
         video.returnLastFrame = returnLastFrame;
+    }
+    if ("webSearch" in object) {
+        const webSearch = catalogBooleanConfig(object.webSearch);
+        if (!webSearch) return null;
+        video.webSearch = webSearch;
     }
     return video;
 }

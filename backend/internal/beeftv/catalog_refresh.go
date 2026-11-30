@@ -358,18 +358,13 @@ func (s *Service) executeCatalogRefresh(ctx context.Context, req catalogSyncRequ
 		s.markCatalogFreshLocked(now, s.state.CatalogETag, true)
 		return nil, nil
 	}
-	for _, model := range res.Models {
+	for index := range res.Models {
+		model := &res.Models[index]
 		if len(model.ImageCapabilities) > 0 && string(model.ImageCapabilities) != "null" {
 			if _, valid := NormalizeCatalogImageCapability(model.ImageCapabilities); !valid || model.ImageCapabilitiesVersion == "" {
-				s.mu.Lock()
-				defer s.mu.Unlock()
-				if req.persistFailureState {
-					return nil, s.persistCatalogFailureLocked(errors.New("读取模型能力失败，请重试"))
-				}
-				if s.sameCredentialLocked(state) {
-					s.noteCatalogFailureLocked()
-				}
-				return nil, errors.New("读取模型能力失败，请重试")
+				// Isolate malformed capability payloads to the single model so other models still refresh cleanly.
+				model.ImageCapabilities = nil
+				model.ImageCapabilitiesVersion = ""
 			}
 		}
 	}

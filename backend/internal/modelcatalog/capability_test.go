@@ -35,6 +35,69 @@ func TestServerImageCapabilitiesOwnFileLimitWithoutModelOrHostExceptions(t *test
 	}
 }
 
+func TestExtendedTiersCustomSeedreamBYOKWebSearchAndAudioCapabilities(t *testing.T) {
+	// Extended tiers (0.5k, 1.5k, 3k), 4096x4096, and 1:8 / 8:1 validate cleanly.
+	profile := DefaultImageCapabilityConfig("openai-image", "custom-model")
+	profile.Size = ImageSizeConfig{
+		Parameter:   "size",
+		Values:      []string{"1K", "1.5K", "2K", "3K", "4K"},
+		Default:     "2K",
+		AllowCustom: true,
+		Presets: []ImageSizePreset{
+			{Tier: "0.5k", Ratio: "1:1", Size: "512x512", Width: 512, Height: 512},
+			{Tier: "1.5k", Ratio: "16:9", Size: "2048x1152", Width: 2048, Height: 1152},
+			{Tier: "3k", Ratio: "1:1", Size: "3072x3072", Width: 3072, Height: 3072},
+			{Tier: "4k", Ratio: "1:1", Size: "4096x4096", Width: 4096, Height: 4096},
+			{Tier: "1k", Ratio: "1:8", Size: "384x3072", Width: 384, Height: 3072},
+		},
+	}
+	if err := validateImageCapabilityConfig(profile); err != nil {
+		t.Fatalf("extended tiers/ratios rejected: %v", err)
+	}
+
+	// BYOK Seedream user-edited profile must not be overwritten by defaults.
+	customSeedream := DefaultImageCapabilityConfig("openai-image", "dola-seedream-5-5-261028")
+	customSeedream.References.MaxImages = 4
+	customSeedream.MaxOutputs = 2
+	normalized, err := NormalizeModelCapabilityConfigForModel("image", "openai-image", "dola-seedream-5-5-261028", &ModelCapabilityConfig{Version: 1, Image: customSeedream})
+	if err != nil {
+		t.Fatalf("NormalizeModelCapabilityConfigForModel failed: %v", err)
+	}
+	if normalized.Image.References.MaxImages != 4 || normalized.Image.MaxOutputs != 2 {
+		t.Fatalf("Seedream BYOK edits were overwritten: %+v", normalized.Image)
+	}
+
+	// Video webSearch is preserved through catalog normalization.
+	rawVideo := json.RawMessage(`{"references":{"promptMaxChars":0,"minImages":0,"maxImages":9,"maxVideos":3,"maxAudios":3},"duration":{"selection":"range","min":4,"max":15,"step":1,"default":5},"ratios":["16:9"],"defaultRatio":"16:9","resolutions":["720p"],"defaultResolution":"720p","generateAudio":{"supported":true,"default":false},"watermark":{"supported":true,"default":false},"webSearch":{"supported":true,"default":false},"operations":["text_to_video"],"defaultOperation":"text_to_video"}`)
+	video, ok := NormalizeCatalogVideoCapability(rawVideo)
+	if !ok {
+		t.Fatal("NormalizeCatalogVideoCapability rejected webSearch payload")
+	}
+	ws, _ := video["webSearch"].(map[string]any)
+	if ws["supported"] != true {
+		t.Fatalf("webSearch not preserved: %#v", video)
+	}
+
+	// Audio capability draft normalizes cleanly.
+	audioDraft, err := NormalizeModelCapabilityDraft(ModelCapabilityDraft{
+		Capability: "audio",
+		Protocol:   "openai-audio",
+		Model:      "custom-tts-v2",
+		CapabilityConfig: &ModelCapabilityConfig{
+			Version: 1,
+			Audio: &AudioCapabilityConfig{
+				Operations:    []string{"synthesize"},
+				Voices:        []string{"voice-a", "voice-b"},
+				Formats:       []string{"mp3", "wav"},
+				SupportsPitch: true,
+			},
+		},
+	})
+	if err != nil || audioDraft.Audio == nil || audioDraft.Audio.DefaultVoice != "voice-a" || !audioDraft.Audio.SupportsPitch {
+		t.Fatalf("audio draft normalization failed: %+v err=%v", audioDraft, err)
+	}
+}
+
 func TestDefaultPixelPresetsSatisfyImageGenerationConstraints(t *testing.T) {
 	count := 0
 	twoKCount := 0

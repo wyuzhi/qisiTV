@@ -96,8 +96,15 @@ func NormalizeModelCapabilityConfig(capability string, protocol string, input *M
 }
 
 func NormalizeModelCapabilityConfigForModel(capability string, protocol string, modelName string, input *ModelCapabilityConfig) (*ModelCapabilityConfig, error) {
-	if capability != "text" && capability != "image" && capability != "video" {
+	if capability != "text" && capability != "image" && capability != "video" && capability != "audio" {
 		return nil, nil
+	}
+	if capability == "audio" {
+		if input == nil || input.Audio == nil {
+			return &ModelCapabilityConfig{Version: 1, Audio: defaultAudioCapabilityConfig(protocol, modelName)}, nil
+		}
+		audio := normalizeAudioCapabilityConfig(*input.Audio)
+		return &ModelCapabilityConfig{Version: 1, Audio: &audio}, nil
 	}
 	if capability == "text" {
 		if input == nil || input.Text == nil {
@@ -206,6 +213,21 @@ func NormalizeModelCapabilityDraft(draft ModelCapabilityDraft, workflow ...Workf
 			applyProtocolWorkflowVideoCapability(result.Video, workflow)
 		}
 	}
+	if workflowLookup != nil && capability == "image" && result.Image != nil {
+		if workflow, ok := workflowLookup(protocol, protocolPkg.CapabilityImage, modelName); ok {
+			applyProtocolWorkflowImageCapability(result.Image, workflow)
+		}
+	}
+	if capability == "audio" {
+		if result.Audio == nil {
+			result.Audio = defaultAudioCapabilityConfig(protocol, modelName)
+		}
+		if workflowLookup != nil {
+			if workflow, ok := workflowLookup(protocol, protocolPkg.CapabilityAudio, modelName); ok {
+				applyProtocolWorkflowAudioCapability(result.Audio, workflow)
+			}
+		}
+	}
 	localItem := LocalChannelModel{
 		ChannelID:                channelID,
 		BaseURL:                  baseURL,
@@ -269,6 +291,12 @@ func NormalizeModelCapabilityDraft(draft ModelCapabilityDraft, workflow ...Workf
 		result = ApplyLocalVideoContract(localItem, result)
 	}
 
+	if input != nil && input.Audio != nil {
+		audio := normalizeAudioCapabilityConfig(*input.Audio)
+		result.Audio = &audio
+	} else if capability == "audio" && result.Audio == nil {
+		result.Audio = defaultAudioCapabilityConfig(protocol, modelName)
+	}
 	if result.Video != nil {
 		taskCfg := TaskConfig{
 			ChannelID:        channelID,
@@ -406,6 +434,52 @@ func addInputConstraint(inputs map[string]InputConstraint, name string, min int,
 		return
 	}
 	inputs[name] = InputConstraint{Min: min, Max: max}
+}
+
+func defaultAudioCapabilityConfig(protocol, modelName string) *AudioCapabilityConfig {
+	name := strings.ToLower(strings.TrimSpace(modelName))
+	if strings.Contains(name, "music") {
+		return &AudioCapabilityConfig{
+			Operations:    []string{"generate"},
+			Formats:       []string{"mp3"},
+			DefaultFormat: "mp3",
+			SpeedMin:      1,
+			SpeedMax:      1,
+		}
+	}
+	return &AudioCapabilityConfig{
+		Operations:           []string{"synthesize"},
+		Voices:               []string{"alloy", "ash", "ballad", "coral", "echo", "fable", "nova", "onyx", "sage", "shimmer", "verse", "marin", "cedar"},
+		DefaultVoice:         "alloy",
+		Formats:              []string{"mp3", "wav", "opus", "aac", "flac", "pcm"},
+		DefaultFormat:        "mp3",
+		SpeedMin:             0.25,
+		SpeedMax:             4,
+		SupportsInstructions: true,
+	}
+}
+
+func normalizeAudioCapabilityConfig(raw AudioCapabilityConfig) AudioCapabilityConfig {
+	out := raw
+	if len(out.Operations) == 0 {
+		out.Operations = []string{"synthesize"}
+	}
+	if len(out.Formats) == 0 {
+		out.Formats = []string{"mp3"}
+	}
+	if strings.TrimSpace(out.DefaultFormat) == "" {
+		out.DefaultFormat = out.Formats[0]
+	}
+	if out.SpeedMin <= 0 {
+		out.SpeedMin = 0.25
+	}
+	if out.SpeedMax < out.SpeedMin {
+		out.SpeedMax = max(out.SpeedMin, 4.0)
+	}
+	if len(out.Voices) > 0 && strings.TrimSpace(out.DefaultVoice) == "" {
+		out.DefaultVoice = out.Voices[0]
+	}
+	return out
 }
 
 func validateTextCapabilityConfig(value *TextCapabilityConfig) error {

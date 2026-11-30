@@ -11,6 +11,20 @@ type ModelCapabilityConfig struct {
 	Text    *TextCapabilityConfig  `json:"text,omitempty"`
 	Image   *ImageCapabilityConfig `json:"image,omitempty"`
 	Video   *VideoCapabilityConfig `json:"video,omitempty"`
+	Audio   *AudioCapabilityConfig `json:"audio,omitempty"`
+}
+
+type AudioCapabilityConfig struct {
+	Operations           []string `json:"operations,omitempty"`
+	Voices               []string `json:"voices,omitempty"`
+	DefaultVoice         string   `json:"defaultVoice,omitempty"`
+	Formats              []string `json:"formats,omitempty"`
+	DefaultFormat        string   `json:"defaultFormat,omitempty"`
+	SpeedMin             float64  `json:"speedMin,omitempty"`
+	SpeedMax             float64  `json:"speedMax,omitempty"`
+	SupportsPitch        bool     `json:"supportsPitch,omitempty"`
+	SupportsVolume       bool     `json:"supportsVolume,omitempty"`
+	SupportsInstructions bool     `json:"supportsInstructions,omitempty"`
 }
 
 type TextCapabilityConfig struct {
@@ -31,17 +45,30 @@ type TextReferenceConfig struct {
 	MaxAudioBytes  int64 `json:"maxAudioBytes,omitempty"`
 }
 
+type ImageControlSpec struct {
+	Type        string         `json:"type,omitempty"`
+	Enum        []any          `json:"enum,omitempty"`
+	Min         *float64       `json:"min,omitempty"`
+	Max         *float64       `json:"max,omitempty"`
+	Step        *float64       `json:"step,omitempty"`
+	MaxChars    int            `json:"max_chars,omitempty"`
+	Default     any            `json:"default,omitempty"`
+	Required    bool           `json:"required,omitempty"`
+	VisibleWhen map[string]any `json:"visible_when,omitempty"`
+}
+
 type ImageCapabilityConfig struct {
-	References            ImageReferenceConfig `json:"references"`
-	Size                  ImageSizeConfig      `json:"size"`
-	Quality               ImageQualityConfig   `json:"quality"`
-	TransparentBackground VideoBooleanConfig   `json:"transparentBackground"`
-	SequentialGeneration  VideoBooleanConfig   `json:"sequentialGeneration"`
-	ResponseFormat        ImageResponseFormat  `json:"responseFormat"`
-	OutputFormat          ParameterSupport     `json:"outputFormat"`
-	MaxOutputs            int                  `json:"maxOutputs"`
-	GenerationOutputs     []int                `json:"generationOutputs,omitempty"`
-	FixedOutputs          int                  `json:"fixedOutputs,omitempty"`
+	References            ImageReferenceConfig        `json:"references"`
+	Size                  ImageSizeConfig             `json:"size"`
+	Quality               ImageQualityConfig          `json:"quality"`
+	TransparentBackground VideoBooleanConfig          `json:"transparentBackground"`
+	SequentialGeneration  VideoBooleanConfig          `json:"sequentialGeneration"`
+	ResponseFormat        ImageResponseFormat         `json:"responseFormat"`
+	OutputFormat          ParameterSupport            `json:"outputFormat"`
+	Controls              map[string]ImageControlSpec `json:"controls,omitempty"`
+	MaxOutputs            int                         `json:"maxOutputs"`
+	GenerationOutputs     []int                       `json:"generationOutputs,omitempty"`
+	FixedOutputs          int                         `json:"fixedOutputs,omitempty"`
 }
 
 type ImageReferenceConfig struct {
@@ -74,7 +101,9 @@ type ImageQualityConfig struct {
 }
 
 type ParameterSupport struct {
-	Supported bool `json:"supported"`
+	Supported bool     `json:"supported"`
+	Values    []string `json:"values,omitempty"`
+	Default   string   `json:"default,omitempty"`
 }
 
 // ImageResponseFormat 是图片接口 response_format 的开关与取值。
@@ -118,6 +147,7 @@ type VideoCapabilityConfig struct {
 	Watermark           VideoBooleanConfig                  `json:"watermark"`
 	Draft               VideoBooleanConfig                  `json:"draft"`
 	ReturnLastFrame     VideoBooleanConfig                  `json:"returnLastFrame"`
+	WebSearch           VideoBooleanConfig                  `json:"webSearch,omitempty"`
 	Operations          []string                            `json:"operations"`
 	DefaultOperation    string                              `json:"defaultOperation"`
 	TaskTypeConstraints bool                                `json:"taskTypeConstraints,omitempty"`

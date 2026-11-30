@@ -228,10 +228,15 @@ func RunSeedanceAgentPlanVideoTask(ctx context.Context, input Input, pollPolicy 
 			body.GenerateAudio = nil
 			body.Draft = nil
 			body.OmniReferenceTaskType = ""
-		} else if ParseBool(input.Config.VideoDraft, false) && VideoCapabilitySupportsDraft(input) {
-			value := true
-			body.Draft = &value
-			body.Resolution = "480p"
+		} else {
+			if ParseBool(input.Config.VideoDraft, false) && VideoCapabilitySupportsDraft(input) {
+				value := true
+				body.Draft = &value
+				body.Resolution = "480p"
+			}
+			if videoRequestsWebSearch(input) {
+				body.Tools = []map[string]any{{"type": "web_search"}}
+			}
 		}
 		if err := PostJSON(ctx, input.Config, "/contents/generations/tasks", body, &created); err != nil {
 			return nil, err
@@ -364,6 +369,9 @@ func SeedanceVideosRequestBody(input Input) (SeedanceVideosRequest, error) {
 		value := true
 		body.ReturnLastFrame = &value
 	}
+	if videoRequestsWebSearch(input) {
+		body.Tools = []map[string]any{{"type": "web_search"}}
+	}
 	imageURLs := make([]string, 0, len(input.ReferenceImages))
 	for _, image := range input.ReferenceImages {
 		url, err := openAIImageInputURL(image)
@@ -413,6 +421,15 @@ func SeedanceVideosRequestBody(input Input) (SeedanceVideosRequest, error) {
 
 func SeedancePromptText(input Input) string {
 	return strings.TrimSpace(input.Prompt)
+}
+
+func videoRequestsWebSearch(input Input) bool {
+	return ParseBool(input.Config.VideoWebSearch, false) &&
+		input.VideoCapability != nil &&
+		input.VideoCapability.WebSearch.Supported &&
+		len(input.ReferenceImages) == 0 &&
+		len(input.ReferenceVideos) == 0 &&
+		len(input.ReferenceAudios) == 0
 }
 
 func SeedanceVideosPromptText(input Input) string {

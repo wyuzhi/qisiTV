@@ -210,6 +210,13 @@ func NormalizeCatalogVideoCapability(raw json.RawMessage) (map[string]any, bool)
 		}
 		video["returnLastFrame"] = returnLastFrame
 	}
+	if _, present := object["webSearch"]; present {
+		webSearch, ok := catalogBooleanConfig(object, "webSearch")
+		if !ok {
+			return nil, false
+		}
+		video["webSearch"] = webSearch
+	}
 	return video, true
 }
 
@@ -219,6 +226,13 @@ func normalizeCatalogVideoControls(raw any) (map[string]any, bool) {
 		return nil, false
 	}
 	controls := map[string]any{}
+	for key, value := range object {
+		switch key {
+		case "seed", "promptExpansionModes", "damageLevels":
+		default:
+			controls[key] = value
+		}
+	}
 	if value, present := object["seed"]; present {
 		enabled, ok := value.(bool)
 		if !ok {
@@ -339,6 +353,34 @@ func NormalizeCatalogImageCapability(raw json.RawMessage) (map[string]any, bool)
 			return nil, false
 		}
 	}
+	if outputFormat, ok := catalogObject(value, "outputFormat"); ok {
+		var values []string
+		if rawValues, present := outputFormat["values"]; present && rawValues != nil {
+			parsedValues, valid := catalogStringList(rawValues, true)
+			if !valid {
+				return nil, false
+			}
+			values = parsedValues
+			outputFormat["values"] = values
+		}
+		if rawDefault, present := outputFormat["default"]; present && rawDefault != nil {
+			def, valid := catalogString(rawDefault)
+			if !valid {
+				return nil, false
+			}
+			if len(values) > 0 && def != "" && !containsCatalogString(values, def) {
+				return nil, false
+			}
+			outputFormat["default"] = def
+		}
+	}
+	if rawControls, present := value["controls"]; present && rawControls != nil {
+		controls, ok := normalizeCatalogImageControls(rawControls)
+		if !ok {
+			return nil, false
+		}
+		value["controls"] = controls
+	}
 	if _, present := value["sequentialGeneration"]; present {
 		seq, ok := catalogBooleanConfig(value, "sequentialGeneration")
 		if !ok {
@@ -347,6 +389,37 @@ func NormalizeCatalogImageCapability(raw json.RawMessage) (map[string]any, bool)
 		value["sequentialGeneration"] = seq
 	}
 	return value, true
+}
+
+func normalizeCatalogImageControls(raw any) (map[string]any, bool) {
+	items, ok := raw.(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	data, err := json.Marshal(items)
+	if err != nil {
+		return nil, false
+	}
+	var parsed map[string]ImageControlSpec
+	if err := json.Unmarshal(data, &parsed); err != nil {
+		return nil, false
+	}
+	if err := validateImageControlSpecs(parsed); err != nil {
+		return nil, false
+	}
+	normalized := make(map[string]any, len(parsed))
+	for key, spec := range parsed {
+		specData, err := json.Marshal(spec)
+		if err != nil {
+			return nil, false
+		}
+		var specMap map[string]any
+		if err := json.Unmarshal(specData, &specMap); err != nil {
+			return nil, false
+		}
+		normalized[strings.TrimSpace(key)] = specMap
+	}
+	return normalized, true
 }
 
 const maxVideoPricingDisplayLines = 20

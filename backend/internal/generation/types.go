@@ -93,6 +93,8 @@ type Config struct {
 	Size                     string                    `json:"size"`
 	Quality                  string                    `json:"quality"`
 	TransparentBackground    string                    `json:"transparentBackground"`
+	OutputFormat             string                    `json:"outputFormat,omitempty"`
+	ImageControls            map[string]any            `json:"imageControls,omitempty"`
 	SeedreamMode             string                    `json:"seedreamMode,omitempty"`
 	SeedreamMaxImages        string                    `json:"seedreamMaxImages,omitempty"`
 	SeedreamOutputFormat     string                    `json:"seedreamOutputFormat,omitempty"`
@@ -105,6 +107,7 @@ type Config struct {
 	VideoWatermark           string                    `json:"videoWatermark"`
 	VideoDraft               string                    `json:"videoDraft"`
 	VideoReturnLastFrame     string                    `json:"videoReturnLastFrame,omitempty"`
+	VideoWebSearch           string                    `json:"videoWebSearch,omitempty"`
 	ArkPrivateAssetUpload    string                    `json:"videoArkPrivateAssetUpload"`
 	AudioVoice               string                    `json:"audioVoice"`
 	AudioFormat              string                    `json:"audioFormat"`

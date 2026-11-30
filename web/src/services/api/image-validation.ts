@@ -19,6 +19,10 @@ const IMAGE_MIN_PIXELS = 655360;
 const IMAGE_MAX_PIXELS = 8294400;
 const IMAGE_MAX_EDGE = 3840;
 const IMAGE_MAX_RATIO = 3;
+const DECLARED_IMAGE_MIN_PIXELS = 65536;
+const DECLARED_IMAGE_MAX_PIXELS = 16777216;
+const DECLARED_IMAGE_MAX_EDGE = 65536;
+const DECLARED_IMAGE_MAX_RATIO = 16;
 const VOLCENGINE_ARK_IMAGE_MAX_PIXELS = 4624220;
 
 export function normalizeQuality(quality: string) {
@@ -86,6 +90,14 @@ export function validateImageSize(width: number, height: number, requireStepAlig
     if (pixels < IMAGE_MIN_PIXELS || pixels > IMAGE_MAX_PIXELS) throw new Error("图像总像素需在 655360 到 8294400 之间，请调整尺寸");
 }
 
+export function validateDeclaredImageSize(width: number, height: number) {
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) throw new Error("图像尺寸必须是正整数，例如 1024x1024");
+    if (Math.max(width, height) > DECLARED_IMAGE_MAX_EDGE) throw new Error("图像尺寸最长边不能超过 65536px，请调整尺寸");
+    if (Math.max(width, height) / Math.min(width, height) > DECLARED_IMAGE_MAX_RATIO) throw new Error("图像宽高比不能超过 16:1，请调整尺寸");
+    const pixels = width * height;
+    if (pixels < DECLARED_IMAGE_MIN_PIXELS || pixels > DECLARED_IMAGE_MAX_PIXELS) throw new Error("图像总像素需在 65536 到 16777216 之间，请调整尺寸");
+}
+
 export function resolveRequestSize(quality: string | undefined, size: string) {
     const value = size.trim();
     if (!value || value.toLowerCase() === "auto") return undefined;
@@ -116,16 +128,29 @@ export function resolveImageRequestSize(profile: ImageCapabilityConfig, quality:
     const request = imageSizeRequest(profile, size);
     if (!request) return undefined;
     if (request.parameter === "aspect_ratio" && !profile.size.allowCustom && profile.size.presets?.length) {
-        const normalized = normalizeQuality(quality || profile.quality.default);
-        const tier = normalized === "low" ? "1k" : normalized === "medium" ? "2k" : normalized === "high" ? "4k" : undefined;
+        const rawQuality = (quality || profile.quality.default || "").trim().toLowerCase();
+        const normalized = normalizeQuality(rawQuality);
+        const tier =
+            rawQuality === "0.5k" || rawQuality === "1.5k" || rawQuality === "3k"
+                ? rawQuality
+                : normalized === "low"
+                  ? "1k"
+                  : normalized === "medium"
+                    ? "2k"
+                    : normalized === "high"
+                      ? "4k"
+                      : undefined;
         if (tier && !profile.size.presets.some((preset) => preset.tier === tier && preset.ratio === request.value)) {
             throw new Error("当前分辨率不支持所选图片宽高比");
         }
     }
     const dimensions = parseImageDimensions(request.value);
-    // 模型声明的精确预设（如 1920x1080）不应被自定义尺寸的 16 像素对齐规则拒绝。
-    if (request.parameter === "size" && dimensions && profile.size.values.includes(request.value)) {
-        validateImageSize(dimensions.width, dimensions.height, false);
+    const isDeclaredPreset =
+        Boolean(dimensions) &&
+        (profile.size.values.includes(request.value) || Boolean(profile.size.presets?.some((preset) => preset.size === request.value)));
+    // 模型声明的精确预设（含 0.5K/1.5K/3K/4K 及超宽比例）使用声明尺寸包络校验，不被旧 GPT-2 的 3:1 / 8.29MP 限制误拒。
+    if (request.parameter === "size" && dimensions && isDeclaredPreset) {
+        validateDeclaredImageSize(dimensions.width, dimensions.height);
         return request;
     }
     const value = request.parameter === "size" ? resolveRequestSize(quality, request.value) : resolveAspectRatio(request.value);

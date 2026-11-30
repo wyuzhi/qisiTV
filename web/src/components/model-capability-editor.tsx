@@ -93,6 +93,7 @@ export function ModelCapabilityEditor({ value, onChange, protocol, capability = 
                         <BooleanField label="水印" value={profile.watermark} disabled={disabled} onChange={(watermark) => update({ watermark })} />
                         <BooleanField label="样片预览 (480P)" value={profile.draft || { supported: false, default: false }} disabled={disabled} onChange={updateDraft} />
                         <BooleanField label="返回无损尾帧" value={profile.returnLastFrame || { supported: false, default: false }} disabled={disabled} onChange={(returnLastFrame) => update({ returnLastFrame })} />
+                        <BooleanField label="联网搜索" value={profile.webSearch || { supported: false, default: false }} disabled={disabled} onChange={(webSearch) => update({ webSearch })} />
                     </ReferenceCard>
                 </div>
             </div>
@@ -163,10 +164,11 @@ export function ModelCapabilityEditor({ value, onChange, protocol, capability = 
                         <div className="admin-capability-spec-grid">
                             <Field label="支持比例">
                                 <Select
-                                    mode="multiple"
+                                    mode="tags"
                                     className="w-full"
                                     disabled={disabled}
                                     value={profile.ratios}
+                                    tokenSeparators={[","]}
                                     options={ratioOptions.map((item) => ({ label: ratioOptionLabel(item), value: item }))}
                                     onChange={(ratios) => update({ ratios, defaultRatio: ratios.includes(profile.defaultRatio) ? profile.defaultRatio : ratios[0] || "16:9" })}
                                 />
@@ -275,10 +277,11 @@ export function ModelCapabilityEditor({ value, onChange, protocol, capability = 
                     <div className="grid gap-3 sm:grid-cols-2">
                         <Field label="画面比例">
                             <Select
-                                mode="multiple"
+                                mode="tags"
                                 className="w-full"
                                 disabled={disabled}
                                 value={profile.ratios}
+                                tokenSeparators={[","]}
                                 options={ratioOptions.map((item) => ({ label: ratioOptionLabel(item), value: item }))}
                                 onChange={(ratios) => update({ ratios, defaultRatio: ratios.includes(profile.defaultRatio) ? profile.defaultRatio : ratios[0] || "16:9" })}
                             />
@@ -354,6 +357,7 @@ export function ModelCapabilityEditor({ value, onChange, protocol, capability = 
                             <BooleanField label="水印" value={profile.watermark} disabled={disabled} onChange={(watermark) => update({ watermark })} />
                             <BooleanField label="样片预览 (480P)" value={profile.draft || { supported: false, default: false }} disabled={disabled} onChange={updateDraft} />
                             <BooleanField label="返回无损尾帧" value={profile.returnLastFrame || { supported: false, default: false }} disabled={disabled} onChange={(returnLastFrame) => update({ returnLastFrame })} />
+                            <BooleanField label="联网搜索" value={profile.webSearch || { supported: false, default: false }} disabled={disabled} onChange={(webSearch) => update({ webSearch })} />
                         </div>
                     </CapabilityGroup>
                 </>
@@ -616,8 +620,49 @@ function ImageCapabilityEditor({ value, onChange, protocol, model, disabled, sec
                 <BooleanField label="关联组图" value={profile.sequentialGeneration || { supported: false, default: false }} disabled={disabled} onChange={(sequentialGeneration) => update({ sequentialGeneration })} />
                 <div className="grid gap-3 sm:grid-cols-2">
                     <ResponseFormatField label="response_format" value={profile.responseFormat} disabled={disabled} selectable={responseFormatSelectable} onChange={(patch) => update({ responseFormat: { ...profile.responseFormat, ...patch } })} />
-                    <ParameterField label="output_format" description="发送 PNG 输出格式" supported={profile.outputFormat.supported} disabled={disabled} onChange={(supported) => update({ outputFormat: { supported } })} />
+                    <ParameterField
+                        label="output_format"
+                        description="发送图片输出格式（默认 PNG，可配置多格式）"
+                        supported={profile.outputFormat.supported}
+                        disabled={disabled}
+                        onChange={(supported) => {
+                            const existingValues = profile.outputFormat.values?.length ? profile.outputFormat.values : ["png"];
+                            const existingDefault = profile.outputFormat.default || existingValues[0] || "png";
+                            update({
+                                outputFormat: supported
+                                    ? { supported: true, values: existingValues, default: existingDefault }
+                                    : { ...profile.outputFormat, supported: false },
+                            });
+                        }}
+                    />
                 </div>
+                {profile.outputFormat.supported ? (
+                    <div className="grid gap-3 sm:grid-cols-2">
+                        <Field label="输出格式可选值">
+                            <Select
+                                mode="tags"
+                                className="admin-capability-tags w-full"
+                                disabled={disabled}
+                                value={profile.outputFormat.values || ["png"]}
+                                tokenSeparators={[","]}
+                                options={["png", "jpeg", "webp", "gif", "svg"].map((item) => ({ label: item.toUpperCase(), value: item }))}
+                                onChange={(values) => {
+                                    const cleaned = values.map((item) => item.trim().toLowerCase()).filter(Boolean);
+                                    update({ outputFormat: { supported: true, values: cleaned, default: cleaned.includes(profile.outputFormat.default || "") ? profile.outputFormat.default : cleaned[0] || "png" } });
+                                }}
+                            />
+                        </Field>
+                        <Field label="默认输出格式">
+                            <Select
+                                className="w-full"
+                                disabled={disabled}
+                                value={profile.outputFormat.default || profile.outputFormat.values?.[0] || "png"}
+                                options={(profile.outputFormat.values || ["png"]).map((item) => ({ label: item.toUpperCase(), value: item }))}
+                                onChange={(defaultValue) => update({ outputFormat: { ...profile.outputFormat, supported: true, default: defaultValue } })}
+                            />
+                        </Field>
+                    </div>
+                ) : null}
             </CapabilityGroup>
 
             <CapabilityGroup title="通用限制" description="所有图片请求共用的基础约束">
@@ -777,7 +822,7 @@ function parseIntegerList(value: string) {
             value
                 .split(",")
                 .map((item) => Number(item.trim()))
-                .filter((item) => Number.isInteger(item) && item > 0),
+                .filter((item) => Number.isInteger(item) && (item === -1 || item > 0)),
         ),
     ).sort((left, right) => left - right);
 }

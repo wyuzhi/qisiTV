@@ -159,6 +159,9 @@ func runManagedVideoTask(ctx context.Context, client *beeftv.MediaClient, input 
 	if value, exists := input.Metadata["videoMiddleFrameTime"]; exists {
 		options["middle_frame_time"] = value
 	}
+	if ParseBool(input.Config.VideoWebSearch, false) && len(refs) == 0 && (input.VideoCapability == nil || input.VideoCapability.WebSearch.Supported) {
+		options["web_search"] = true
+	}
 	applyManagedVideoTaskTypeConstraints(input.VideoCapability, operation, refs, options)
 	request := beeftv.MediaRequest{TaskRef: SubmissionKeyFromContext(ctx), MediaType: "video", Model: input.Config.Model, Operation: operation, Options: options}
 	request.Input.Prompt = intent.Prompt

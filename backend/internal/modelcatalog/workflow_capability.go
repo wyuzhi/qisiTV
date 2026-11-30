@@ -1,6 +1,7 @@
 package modelcatalog
 
 import (
+	"encoding/json"
 	"math"
 	"strconv"
 	"strings"
@@ -11,9 +12,262 @@ import (
 // WorkflowLookup resolves a protocol plugin's workflow declaration for a given provider, capability, and model ID.
 type WorkflowLookup func(providerID string, capability protocol.Capability, modelID string) (protocol.ManifestWorkflow, bool)
 
+func hasProfileKey(profile map[string]any, key string) bool {
+	_, ok := profile[key]
+	return ok
+}
+
+func nestedProfileMap(profile map[string]any, key string) map[string]any {
+	value, _ := profile[key].(map[string]any)
+	return value
+}
+
+func applyProtocolWorkflowImageCapability(image *ImageCapabilityConfig, workflow protocol.ManifestWorkflow) {
+	if image == nil || len(workflow.CapabilityProfile) == 0 {
+		return
+	}
+	raw, err := json.Marshal(workflow.CapabilityProfile)
+	if err != nil {
+		return
+	}
+	var declared ImageCapabilityConfig
+	if json.Unmarshal(raw, &declared) != nil {
+		return
+	}
+	candidate := *image
+	if hasProfileKey(workflow.CapabilityProfile, "size") {
+		if sub := nestedProfileMap(workflow.CapabilityProfile, "size"); len(sub) > 0 {
+			if hasProfileKey(sub, "parameter") {
+				candidate.Size.Parameter = declared.Size.Parameter
+			}
+			if hasProfileKey(sub, "values") {
+				candidate.Size.Values = declared.Size.Values
+			}
+			if hasProfileKey(sub, "default") {
+				candidate.Size.Default = declared.Size.Default
+			}
+			if hasProfileKey(sub, "allowCustom") {
+				candidate.Size.AllowCustom = declared.Size.AllowCustom
+			}
+			if hasProfileKey(sub, "presets") {
+				candidate.Size.Presets = declared.Size.Presets
+			}
+		}
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "maxOutputs") {
+		candidate.MaxOutputs = declared.MaxOutputs
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "fixedOutputs") {
+		candidate.FixedOutputs = declared.FixedOutputs
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "generationOutputs") {
+		candidate.GenerationOutputs = declared.GenerationOutputs
+	}
+	if sub := nestedProfileMap(workflow.CapabilityProfile, "references"); len(sub) > 0 {
+		if hasProfileKey(sub, "promptMaxChars") {
+			candidate.References.PromptMaxChars = declared.References.PromptMaxChars
+		}
+		if hasProfileKey(sub, "maxImages") {
+			candidate.References.MaxImages = declared.References.MaxImages
+		}
+		if hasProfileKey(sub, "maxImageBytes") {
+			candidate.References.MaxImageBytes = declared.References.MaxImageBytes
+		}
+		if hasProfileKey(sub, "maskSupported") {
+			candidate.References.MaskSupported = declared.References.MaskSupported
+		}
+	}
+	if sub := nestedProfileMap(workflow.CapabilityProfile, "quality"); len(sub) > 0 {
+		if hasProfileKey(sub, "supported") {
+			candidate.Quality.Supported = declared.Quality.Supported
+		}
+		if hasProfileKey(sub, "values") {
+			candidate.Quality.Values = declared.Quality.Values
+		}
+		if hasProfileKey(sub, "default") {
+			candidate.Quality.Default = declared.Quality.Default
+		}
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "transparentBackground") {
+		candidate.TransparentBackground = declared.TransparentBackground
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "sequentialGeneration") {
+		candidate.SequentialGeneration = declared.SequentialGeneration
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "responseFormat") {
+		candidate.ResponseFormat = declared.ResponseFormat
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "outputFormat") {
+		candidate.OutputFormat = declared.OutputFormat
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "controls") {
+		candidate.Controls = declared.Controls
+	}
+	if err := validateImageCapabilityConfig(&candidate); err != nil {
+		return
+	}
+	*image = candidate
+}
+
+func applyProtocolWorkflowAudioCapability(audio *AudioCapabilityConfig, workflow protocol.ManifestWorkflow) {
+	if audio == nil || len(workflow.CapabilityProfile) == 0 {
+		return
+	}
+	raw, err := json.Marshal(workflow.CapabilityProfile)
+	if err != nil {
+		return
+	}
+	var declared AudioCapabilityConfig
+	if json.Unmarshal(raw, &declared) != nil {
+		return
+	}
+	candidate := *audio
+	if hasProfileKey(workflow.CapabilityProfile, "operations") {
+		candidate.Operations = declared.Operations
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "voices") {
+		candidate.Voices = declared.Voices
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "defaultVoice") {
+		candidate.DefaultVoice = declared.DefaultVoice
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "formats") {
+		candidate.Formats = declared.Formats
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "defaultFormat") {
+		candidate.DefaultFormat = declared.DefaultFormat
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "speedMin") {
+		candidate.SpeedMin = declared.SpeedMin
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "speedMax") {
+		candidate.SpeedMax = declared.SpeedMax
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "supportsPitch") {
+		candidate.SupportsPitch = declared.SupportsPitch
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "supportsVolume") {
+		candidate.SupportsVolume = declared.SupportsVolume
+	}
+	if hasProfileKey(workflow.CapabilityProfile, "supportsInstructions") {
+		candidate.SupportsInstructions = declared.SupportsInstructions
+	}
+	*audio = normalizeAudioCapabilityConfig(candidate)
+}
+
 func applyProtocolWorkflowVideoCapability(video *VideoCapabilityConfig, workflow protocol.ManifestWorkflow) {
 	if video == nil {
 		return
+	}
+	profileDeclaredRatios := false
+	if len(workflow.CapabilityProfile) > 0 {
+		if raw, err := json.Marshal(workflow.CapabilityProfile); err == nil {
+			var declared VideoCapabilityConfig
+			if json.Unmarshal(raw, &declared) == nil {
+				if hasProfileKey(workflow.CapabilityProfile, "ratios") {
+					video.Ratios = declared.Ratios
+					profileDeclaredRatios = true
+					if hasProfileKey(workflow.CapabilityProfile, "defaultRatio") {
+						video.DefaultRatio = declared.DefaultRatio
+					} else if len(video.Ratios) > 0 && !containsCapabilityString(video.Ratios, video.DefaultRatio) {
+						video.DefaultRatio = video.Ratios[0]
+					}
+				} else if hasProfileKey(workflow.CapabilityProfile, "defaultRatio") {
+					video.DefaultRatio = declared.DefaultRatio
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "resolutions") {
+					video.Resolutions = declared.Resolutions
+					if hasProfileKey(workflow.CapabilityProfile, "defaultResolution") {
+						video.DefaultResolution = declared.DefaultResolution
+					} else if len(video.Resolutions) > 0 && !containsCapabilityString(video.Resolutions, video.DefaultResolution) {
+						video.DefaultResolution = video.Resolutions[0]
+					}
+				} else if hasProfileKey(workflow.CapabilityProfile, "defaultResolution") {
+					video.DefaultResolution = declared.DefaultResolution
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "duration") {
+					video.Duration = declared.Duration
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "durationSupported") {
+					video.DurationSupported = declared.DurationSupported
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "operations") {
+					video.Operations = declared.Operations
+					if hasProfileKey(workflow.CapabilityProfile, "defaultOperation") {
+						video.DefaultOperation = declared.DefaultOperation
+					} else if len(video.Operations) > 0 && !containsCapabilityString(video.Operations, video.DefaultOperation) {
+						video.DefaultOperation = video.Operations[0]
+					}
+				} else if hasProfileKey(workflow.CapabilityProfile, "defaultOperation") {
+					video.DefaultOperation = declared.DefaultOperation
+				}
+				if sub := nestedProfileMap(workflow.CapabilityProfile, "references"); len(sub) > 0 {
+					if hasProfileKey(sub, "promptMaxChars") {
+						video.References.PromptMaxChars = declared.References.PromptMaxChars
+					}
+					if hasProfileKey(sub, "minImages") {
+						video.References.MinImages = declared.References.MinImages
+					}
+					if hasProfileKey(sub, "maxImages") {
+						video.References.MaxImages = declared.References.MaxImages
+					}
+					if hasProfileKey(sub, "maxImageBytes") {
+						video.References.MaxImageBytes = declared.References.MaxImageBytes
+					}
+					if hasProfileKey(sub, "maxVideos") {
+						video.References.MaxVideos = declared.References.MaxVideos
+					}
+					if hasProfileKey(sub, "maxVideoBytes") {
+						video.References.MaxVideoBytes = declared.References.MaxVideoBytes
+					}
+					if hasProfileKey(sub, "maxVideoDuration") {
+						video.References.MaxVideoDuration = declared.References.MaxVideoDuration
+					}
+					if hasProfileKey(sub, "maxAudios") {
+						video.References.MaxAudios = declared.References.MaxAudios
+					}
+					if hasProfileKey(sub, "maxAudioBytes") {
+						video.References.MaxAudioBytes = declared.References.MaxAudioBytes
+					}
+					if hasProfileKey(sub, "maxAudioDuration") {
+						video.References.MaxAudioDuration = declared.References.MaxAudioDuration
+					}
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "operationReferences") {
+					video.OperationReferences = declared.OperationReferences
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "generateAudio") {
+					video.GenerateAudio = declared.GenerateAudio
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "watermark") {
+					video.Watermark = declared.Watermark
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "draft") {
+					video.Draft = declared.Draft
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "returnLastFrame") {
+					video.ReturnLastFrame = declared.ReturnLastFrame
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "webSearch") {
+					video.WebSearch = declared.WebSearch
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "taskTypeConstraints") {
+					video.TaskTypeConstraints = declared.TaskTypeConstraints
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "middleFrame") {
+					video.MiddleFrame = declared.MiddleFrame
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "referenceOrder") {
+					video.ReferenceOrder = declared.ReferenceOrder
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "preferReferenceMode") {
+					video.PreferReferenceMode = declared.PreferReferenceMode
+				}
+				if hasProfileKey(workflow.CapabilityProfile, "controls") {
+					video.Controls = declared.Controls
+				}
+			}
+		}
 	}
 	findParam := func(names ...string) *protocol.Parameter {
 		for _, target := range names {
@@ -51,7 +305,7 @@ func applyProtocolWorkflowVideoCapability(video *VideoCapabilityConfig, workflow
 		} else {
 			video.DefaultRatio = video.Ratios[0]
 		}
-	} else if len(resolutions) > 0 {
+	} else if len(resolutions) > 0 && !profileDeclaredRatios {
 		video.Ratios = []string{}
 		video.DefaultRatio = ""
 	}

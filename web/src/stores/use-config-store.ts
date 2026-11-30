@@ -12,6 +12,7 @@ import { normalizeVideoBoolean, normalizeVideoDuration, normalizeVideoResolution
 import { defaultModelCapabilityConfig, upgradeGPTImageCapability, type ModelCapabilityConfig } from "@/lib/model-capabilities";
 import { useUserStore } from "@/stores/use-user-store";
 import type { VideoPriceQuote } from "@/lib/video-pricing";
+import type { UserModelPreferences } from "@/lib/user-model-preferences";
 import { upgradeBuiltinModelProfile } from "@/lib/builtin-service-presets";
 export { buildApiUrl, isSystemProxyBaseUrl, resolveBackendApiUrl, systemProxyChannelId } from "@/lib/channel-url";
 
@@ -96,7 +97,7 @@ export type AiConfig = {
     vquality: string;
     videoGenerateAudio: string;
     videoWatermark: string;
-    videoArkPrivateAssetUpload: string; videoDraft: string; videoReturnLastFrame?: string;
+    videoArkPrivateAssetUpload: string; videoDraft: string; videoReturnLastFrame?: string; videoWebSearch?: string;
     systemPrompt: string;
     models: string[];
     imageModels: string[];
@@ -106,6 +107,8 @@ export type AiConfig = {
     quality: string;
     size: string;
     transparentBackground: string;
+    outputFormat?: string;
+    imageControls?: Record<string, string | number | boolean>;
     seedreamMode?: string;
     seedreamMaxImages?: string;
     seedreamOutputFormat?: string;
@@ -119,6 +122,7 @@ export type AiConfig = {
     mjStyleCode?: string;
     count: string;
     canvasImageCount: string;
+    userModelPreferences?: UserModelPreferences;
 };
 
 export const CONFIG_STORE_KEY = "open_ai_canvas:ai_config_store";
