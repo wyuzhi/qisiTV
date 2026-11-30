@@ -90,10 +90,24 @@ func (s *Service) noteCatalogFailureLocked() {
 	s.catalogFailures++
 }
 
+func (s *Service) activeOriginLocked() string {
+	if s.state.ProviderBaseURL != "" {
+		return s.state.ProviderBaseURL
+	}
+	if s.state.AuthorizationOrigin != "" {
+		return s.state.AuthorizationOrigin
+	}
+	return s.origin
+}
+
 func (s *Service) persistCatalogFailureLocked(err error) error {
 	s.state.Status = StateCatalogFailed
 	s.state.CatalogOK = false
-	s.state.LastError = "模型列表读取失败，请重试"
+	if IsCertificateTimeError(err) {
+		s.state.LastError = CertificateTimeHint
+	} else {
+		s.state.LastError = "模型列表读取失败，请重试"
+	}
 	s.noteCatalogFailureLocked()
 	if persistErr := s.persistState(s.state); persistErr != nil {
 		s.state.Status = StateStoreError
@@ -318,6 +332,9 @@ func (s *Service) executeCatalogRefresh(ctx context.Context, req catalogSyncRequ
 		if s.sameCredentialLocked(state) {
 			s.noteCatalogFailureLocked()
 		}
+		if IsCertificateTimeError(err) {
+			return nil, errors.New(CertificateTimeHint)
+		}
 		return nil, errors.New("读取模型列表失败，请重试")
 	}
 	if err := ctx.Err(); err != nil {
@@ -328,6 +345,9 @@ func (s *Service) executeCatalogRefresh(ctx context.Context, req catalogSyncRequ
 		defer s.mu.Unlock()
 		if !s.sameCredentialLocked(state) {
 			return nil, errors.New("企业连接已改变，请重新读取模型")
+		}
+		if rev, changed, syncErr := syncBeefTVBaseURL(s.provider, s.activeOriginLocked()); syncErr == nil && rev > 0 && changed {
+			s.state.CatalogConfigRevision = rev
 		}
 		now := s.now()
 		s.lastCatalogAttemptAt = now
@@ -370,7 +390,7 @@ func (s *Service) executeCatalogRefresh(ctx context.Context, req catalogSyncRequ
 	if s.state.AssistantDefaultPending {
 		authorizationID = s.state.TokenID
 	}
-	rev, changed, err := applyCatalogSnapshot(s.provider, res.Models, prevAccount, nextAccount, authorizationID)
+	rev, changed, err := applyCatalogSnapshot(s.provider, s.activeOriginLocked(), res.Models, prevAccount, nextAccount, authorizationID)
 	if err != nil {
 		if req.persistFailureState {
 			return nil, s.persistCatalogFailureLocked(err)
@@ -449,6 +469,9 @@ func (s *Service) verifyRemote() {
 		s.mu.Lock()
 		matches := s.catalogETagFreshLocked(remoteETag)
 		if matches {
+			if rev, changed, syncErr := syncBeefTVBaseURL(s.provider, s.activeOriginLocked()); syncErr == nil && rev > 0 && changed {
+				s.state.CatalogConfigRevision = rev
+			}
 			now := s.now()
 			s.lastCatalogAttemptAt = now
 			s.markCatalogFreshLocked(now, remoteETag, true)

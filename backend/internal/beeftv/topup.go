@@ -214,6 +214,9 @@ func mapResolveError(err error) error {
 }
 
 func mapTransportError(err error, fallback string) error {
+	if IsCertificateTimeError(err) {
+		return kernel.WrapAppError(http.StatusBadGateway, CertificateTimeHint, err)
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return kernel.WrapAppError(http.StatusGatewayTimeout, "连接充值服务超时，请稍后重试", err)
 	}

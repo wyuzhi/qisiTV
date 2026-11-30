@@ -2,11 +2,16 @@ package beeftv
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"testing"
+
+	"infinite-canvas/backend/internal/workspace"
 )
 
 type brandTransport func(*http.Request) (*http.Response, error)
@@ -104,4 +109,196 @@ func TestSavedOriginsRejectCrossOriginAndRestoreLegacyPending(t *testing.T) {
 	if _, err := savedOrigin(persistedState{AuthorizationOrigin: ProductionOrigin, ProviderBaseURL: "https://evil.test"}, ProductionOrigin); err == nil {
 		t.Fatal("accepted mismatched provider")
 	}
+}
+
+func TestDisconnectAndCatalogSyncUpdatePersistedBaseURL(t *testing.T) {
+	t.Setenv(TestOriginEnv, "")
+	dir := t.TempDir()
+	store, err := workspace.NewProviderConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveLocalModelConfig([]byte(`{"channels":[{"id":"beeftv","name":"BeefTV","baseUrl":"https://beeftv.app","apiKey":"","credentialRef":"beeftv","enabled":true,"models":["seedance-2.0-fast"]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := encryptSecret(dir, "legacy-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveState(dir, persistedState{
+		Status: StateConnected, EncryptedAPIKey: encrypted,
+		AuthorizationOrigin: LegacyProductionOrigin, ProviderBaseURL: LegacyProductionOrigin,
+		Acked: true, CatalogOK: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(Options{
+		DataDir:  dir,
+		Provider: store,
+		HTTPClient: &http.Client{Transport: brandTransport(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	readBeefBaseURL := func() string {
+		t.Helper()
+		raw, readErr := store.ReadLocalModelConfig()
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		var cfg map[string]any
+		if unmarshalErr := json.Unmarshal(raw, &cfg); unmarshalErr != nil {
+			t.Fatal(unmarshalErr)
+		}
+		channels, _ := cfg["channels"].([]any)
+		ch := findChannel(channels, ChannelID)
+		if ch == nil {
+			t.Fatalf("missing beeftv channel in %s", raw)
+		}
+		base, _ := ch["baseUrl"].(string)
+		return base
+	}
+
+	if _, err := svc.Disconnect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := readBeefBaseURL(); got != ProductionOrigin {
+		t.Fatalf("baseUrl after disconnect = %q, want %q", got, ProductionOrigin)
+	}
+
+	if _, _, err := applyCatalogSnapshot(store, LegacyProductionOrigin, []CatalogModel{{ID: "seedance-2.0-fast"}}, "", "42", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := readBeefBaseURL(); got != LegacyProductionOrigin {
+		t.Fatalf("baseUrl after legacy sync = %q, want %q", got, LegacyProductionOrigin)
+	}
+
+	if _, _, err := applyCatalogSnapshot(store, ProductionOrigin, []CatalogModel{{ID: "seedance-2.0-fast"}}, "42", "42", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := readBeefBaseURL(); got != ProductionOrigin {
+		t.Fatalf("baseUrl after production sync = %q, want %q", got, ProductionOrigin)
+	}
+}
+
+func TestNotModifiedCatalogSyncRepairsPersistedLegacyBaseURL(t *testing.T) {
+	t.Setenv(TestOriginEnv, "")
+	dir := t.TempDir()
+	store, err := workspace.NewProviderConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveLocalModelConfig([]byte(`{"channels":[{"id":"beeftv","name":"BeefTV","baseUrl":"https://beeftv.app","apiKey":"","credentialRef":"beeftv","enabled":true,"models":["seedance-2.0-fast"]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := encryptSecret(dir, "cn-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveState(dir, persistedState{
+		Status: StateConnected, EncryptedAPIKey: encrypted,
+		AuthorizationOrigin: ProductionOrigin, ProviderBaseURL: ProductionOrigin,
+		Acked: true, CatalogOK: true, CatalogETag: `"etag-v1"`, CatalogClientVersion: "v2.6.2",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(Options{
+		DataDir:       dir,
+		Provider:      store,
+		ClientVersion: "v2.6.2",
+		HTTPClient: &http.Client{Transport: brandTransport(func(r *http.Request) (*http.Response, error) {
+			if r.Header.Get("If-None-Match") != `"etag-v1"` {
+				t.Fatalf("expected ETag header, got %q", r.Header.Get("If-None-Match"))
+			}
+			h := make(http.Header)
+			h.Set("ETag", `"etag-v1"`)
+			return &http.Response{StatusCode: http.StatusNotModified, Body: io.NopCloser(strings.NewReader("")), Header: h}, nil
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+
+	summary1, err := svc.SyncCatalogIfNeeded(context.Background(), CatalogSyncOptions{Force: true})
+	if err != nil {
+		t.Fatalf("304 sync failed: %v", err)
+	}
+	raw, err := store.ReadLocalModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	ch := findChannel(cfg["channels"].([]any), ChannelID)
+	if ch == nil || ch["baseUrl"] != ProductionOrigin {
+		t.Fatalf("304 sync left stale baseUrl: %#v", ch)
+	}
+	summary2, err := svc.SyncCatalogIfNeeded(context.Background(), CatalogSyncOptions{Force: true})
+	if err != nil {
+		t.Fatalf("second 304 sync failed: %v", err)
+	}
+	if summary2.CatalogConfigRevision != summary1.CatalogConfigRevision {
+		t.Fatalf("second 304 bumped catalogConfigRevision: %d -> %d", summary1.CatalogConfigRevision, summary2.CatalogConfigRevision)
+	}
+}
+
+func TestBeefTVClientSurfacesCertificateTimeHint(t *testing.T) {
+	t.Setenv(TestOriginEnv, "")
+	tlsExpired := &url.Error{
+		Op:  "Get",
+		URL: "https://beeftv.cn/v1/models",
+		Err: &tls.CertificateVerificationError{Err: x509.CertificateInvalidError{Reason: x509.Expired}},
+	}
+	failingClient := &http.Client{Transport: brandTransport(func(*http.Request) (*http.Response, error) {
+		return nil, tlsExpired
+	})}
+
+	t.Run("device code start", func(t *testing.T) {
+		svc, err := New(Options{DataDir: t.TempDir(), HTTPClient: failingClient})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer svc.Close()
+		summary, err := svc.Start(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "系统日期或时间") || !strings.Contains(summary.ErrorReason, "系统日期或时间") {
+			t.Fatalf("Start() = summary:%+v err:%v", summary, err)
+		}
+	})
+
+	t.Run("catalog and balance refresh", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := workspace.NewProviderConfig(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		encrypted, err := encryptSecret(dir, "secret")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := saveState(dir, persistedState{
+			Status: StateConnected, EncryptedAPIKey: encrypted,
+			AuthorizationOrigin: ProductionOrigin, ProviderBaseURL: ProductionOrigin,
+			Acked: true, CatalogOK: true,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		svc, err := New(Options{DataDir: dir, Provider: store, HTTPClient: failingClient})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer svc.Close()
+		if _, err := svc.RefreshCatalog(context.Background()); err == nil || !strings.Contains(err.Error(), "系统日期或时间") {
+			t.Fatalf("RefreshCatalog() err = %v", err)
+		}
+		if _, err := svc.RefreshBalance(context.Background()); err == nil || !strings.Contains(err.Error(), "系统日期或时间") {
+			t.Fatalf("RefreshBalance() err = %v", err)
+		}
+	})
 }

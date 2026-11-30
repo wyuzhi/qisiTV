@@ -2,16 +2,35 @@ package beeftv
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"infinite-canvas/backend/internal/desktopnet"
 )
+
+const CertificateTimeHint = "安全证书校验失败，电脑系统日期或时间可能不准确，请开启自动同步时间后重试"
+
+func IsCertificateTimeText(value string) bool {
+	return strings.Contains(strings.ToLower(value), "certificate has expired or is not yet valid")
+}
+
+func IsCertificateTimeError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var invalid x509.CertificateInvalidError
+	if errors.As(err, &invalid) && invalid.Reason == x509.Expired {
+		return true
+	}
+	return IsCertificateTimeText(err.Error())
+}
 
 type authorizationProxyKey struct{}
 

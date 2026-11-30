@@ -469,7 +469,7 @@ func (s *Service) Disconnect(ctx context.Context) (Summary, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Catalog removal and credential invalidation must be atomic to refreshes.
-	rev, _, err := clearBeefTVModels(s.provider)
+	rev, _, err := clearBeefTVModels(s.provider, s.origin)
 	if err != nil {
 		s.state.Status = StateStoreError
 		s.state.LastError = "保存连接失败，请重试"

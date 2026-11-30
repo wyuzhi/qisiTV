@@ -2,6 +2,8 @@ package task
 
 import (
 	"encoding/json"
+	"strings"
+
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 )
@@ -14,8 +16,32 @@ type credentialRetryStore interface {
 	RetryWithExpectedInput(userID string, prepared *model.Task, limit int, expectedInputJSON string) (*model.Task, error)
 }
 
+func unacceptedTaskForRetry(task *model.Task, stage string) bool {
+	return task != nil && task.ProviderRequestID == "" && task.PollStage == "" && task.NextPollAt == nil &&
+		stage != "submission_unknown" && stage != model.TaskStageRecoveryStopped
+}
+
+func stripManagedSecretsForRetry(input map[string]any) {
+	config, _ := input["config"].(map[string]any)
+	if config == nil {
+		return
+	}
+	delete(config, "apiKey")
+	delete(config, "managedAccountId")
+	delete(config, "managedTokenId")
+}
+
+func hasResolvedAPIKey(input map[string]any) bool {
+	config, _ := input["config"].(map[string]any)
+	if config == nil {
+		return false
+	}
+	key, _ := config["apiKey"].(string)
+	return strings.TrimSpace(key) != ""
+}
+
 func (s *Service) validateRetryCredentialRefresh(task *model.Task, refresh retryCredentialRefresh) error {
-	if task.InputJSON != refresh.expectedInputJSON || task.ProviderRequestID != "" || task.PollStage != "" || task.NextPollAt != nil || task.Stage == "submission_unknown" || task.Stage == model.TaskStageRecoveryStopped {
+	if task.InputJSON != refresh.expectedInputJSON || !unacceptedTaskForRetry(task, task.Stage) {
 		return kernel.BadAuthRequest("原任务已被接纳或状态发生变化，请先查询原任务，避免重复生成")
 	}
 	previous, err := s.deps.Secrets.DecryptInputJSON(task.InputJSON)

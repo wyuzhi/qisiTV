@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"infinite-canvas/backend/internal/beeftv"
 	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
@@ -97,6 +98,23 @@ func (s *Service) retry(userID, id string, refresh *retryCredentialRefresh) (*mo
 	if err := json.Unmarshal([]byte(decryptedInput), &taskInput); err != nil {
 		return nil, err
 	}
+	managedRefreshed := false
+	if refresh == nil && task.LogicalModelID == "" && unacceptedTaskForRetry(task, effectiveStage) && beeftv.IsManagedTaskInput(decryptedInput) {
+		beforeManaged, _ := json.Marshal(taskInput)
+		stripManagedSecretsForRetry(taskInput)
+		resolvedInput, resolveErr := s.deps.Secrets.ResolveManaged(taskInput)
+		if resolveErr != nil {
+			return nil, resolveErr
+		}
+		if resolvedInput != nil {
+			taskInput = resolvedInput
+		}
+		if !hasResolvedAPIKey(taskInput) {
+			return nil, kernel.BadAuthRequest("BeefTV 连接已断开，请先在设置中重新连接")
+		}
+		afterManaged, _ := json.Marshal(taskInput)
+		managedRefreshed = string(beforeManaged) != string(afterManaged)
+	}
 	if err := s.deps.Catalog.PrepareRetry(task, taskInput); err != nil {
 		return nil, err
 	}
@@ -117,7 +135,7 @@ func (s *Service) retry(userID, id string, refresh *retryCredentialRefresh) (*mo
 	if err := s.deps.Projects.EnsureActive(userID, task.ProjectID); err != nil {
 		return nil, err
 	}
-	if refresh != nil {
+	if refresh != nil || managedRefreshed {
 		if err := s.deps.Secrets.Protect(taskInput); err != nil {
 			return nil, err
 		}
