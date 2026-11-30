@@ -78,6 +78,12 @@ func (s *Service) Database() *gorm.DB {
 	}
 	return s.repo.DB()
 }
+func (s *Service) SetOnCanvasChanged(fn func(userID, canvasID string, revision int64)) {
+	if s == nil || s.repo == nil {
+		return
+	}
+	s.repo.SetOnCanvasChanged(fn)
+}
 func (s *Service) DataDir() string {
 	if s == nil {
 		return ""

@@ -15,21 +15,22 @@ func RequestAsMap(value interface{}) (map[string]interface{}, error) {
 }
 
 type SeedanceVideosRequest struct {
-	OmniReferenceTaskType string   `json:"omni_reference_task_type,omitempty"`
-	Model                 string   `json:"model"`
-	Prompt                string   `json:"prompt,omitempty"`
-	AspectRatio           string   `json:"aspect_ratio,omitempty"`
-	Resolution            string   `json:"resolution,omitempty"`
-	Duration              int      `json:"duration,omitempty"`
-	GenerateAudio         *bool    `json:"generate_audio,omitempty"`
-	Draft                 *bool    `json:"draft,omitempty"`
-	DraftTaskID           string   `json:"draft_task_id,omitempty"`
-	ReturnLastFrame       *bool    `json:"return_last_frame,omitempty"`
-	ImageURL              string   `json:"image_url,omitempty"`
-	ReferenceImageURLs    []string `json:"reference_image_urls,omitempty"`
-	ImageURLs             []string `json:"image_urls,omitempty"`
-	ReferenceVideos       []string `json:"reference_videos,omitempty"`
-	ReferenceAudios       []string `json:"reference_audios,omitempty"`
+	OmniReferenceTaskType string           `json:"omni_reference_task_type,omitempty"`
+	Model                 string           `json:"model"`
+	Prompt                string           `json:"prompt,omitempty"`
+	AspectRatio           string           `json:"aspect_ratio,omitempty"`
+	Resolution            string           `json:"resolution,omitempty"`
+	Duration              int              `json:"duration,omitempty"`
+	GenerateAudio         *bool            `json:"generate_audio,omitempty"`
+	Draft                 *bool            `json:"draft,omitempty"`
+	DraftTaskID           string           `json:"draft_task_id,omitempty"`
+	ReturnLastFrame       *bool            `json:"return_last_frame,omitempty"`
+	Tools                 []map[string]any `json:"tools,omitempty"`
+	ImageURL              string           `json:"image_url,omitempty"`
+	ReferenceImageURLs    []string         `json:"reference_image_urls,omitempty"`
+	ImageURLs             []string         `json:"image_urls,omitempty"`
+	ReferenceVideos       []string         `json:"reference_videos,omitempty"`
+	ReferenceAudios       []string         `json:"reference_audios,omitempty"`
 }
 
 type GeminiImageRequest struct {
@@ -74,4 +75,5 @@ type SeedanceAgentPlanRequest struct {
 	Watermark             *bool                    `json:"watermark,omitempty"`
 	Draft                 *bool                    `json:"draft,omitempty"`
 	ReturnLastFrame       *bool                    `json:"return_last_frame,omitempty"`
+	Tools                 []map[string]any         `json:"tools,omitempty"`
 }

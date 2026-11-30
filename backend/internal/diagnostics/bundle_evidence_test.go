@@ -343,3 +343,103 @@ func TestAssistantQueryUsesExactTaskMembershipOwnerAndWindow(t *testing.T) {
 		t.Fatalf("turn scope = %+v, %v", turns, err)
 	}
 }
+
+func TestAnalyzeBundleFlagsClientLoopbackTimeoutBurstWhileBackendAlive(t *testing.T) {
+	db := evidenceDB(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	trace := traceFixture{events: []supporttrace.Event{
+		{ID: "ext-mcp-ok", Fields: supporttrace.Fields{UserID: "owner"}, Name: "http.request", Phase: "end", Status: "ok", DurationMs: 12, Timestamp: now.Add(15 * time.Second)},
+	}}
+	svc := New(Dependencies{
+		Store:       repository.New(db),
+		TraceSource: trace,
+		Now:         func() time.Time { return now.Add(2 * time.Minute) },
+	})
+	clientEvents := []ClientEvent{
+		{ID: "fast-cancel", Timestamp: now.Add(-5 * time.Second).Format(time.RFC3339), Level: "error", Category: "request", Code: "NETWORK_ERROR", DurationMs: 13, Message: "canceled"},
+		{ID: "to-1", Timestamp: now.Format(time.RFC3339), Level: "error", Category: "request", Code: "NETWORK_ERROR", DurationMs: 4005, Message: "GET /assets 请求失败"},
+		{ID: "to-2", Timestamp: now.Add(5 * time.Second).Format(time.RFC3339), Level: "error", Category: "request", Code: "NETWORK_ERROR", DurationMs: 4003, Message: "POST /beeftv/connection/sync 请求失败"},
+		{ID: "to-3", Timestamp: now.Add(12 * time.Second).Format(time.RFC3339), Level: "error", Category: "request", Code: "NETWORK_ERROR", DurationMs: 30098, Message: "GET /canvas-projects/c1 请求失败"},
+		{ID: "to-4", Timestamp: now.Add(20 * time.Second).Format(time.RFC3339), Level: "error", Category: "request", Code: "NETWORK_ERROR", DurationMs: 4002, Message: "GET /tasks 请求失败"},
+		{ID: "to-5", Timestamp: now.Add(30 * time.Second).Format(time.RFC3339), Level: "error", Category: "request", Code: "NETWORK_ERROR", DurationMs: 30101, Message: "GET /canvas-projects/c1 请求失败"},
+	}
+	bundle, err := svc.Export("owner", ExportRequest{
+		From:           now.Add(-time.Minute).Format(time.RFC3339),
+		To:             now.Add(2 * time.Minute).Format(time.RFC3339),
+		ClientCoverage: &ClientCoverage{Status: "available", Persisted: true},
+		ClientEvents:   clientEvents,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := readTestZIP(t, bundle.Data)
+	findings, err := AnalyzeBundle(bundle.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var matched *Finding
+	for i := range findings {
+		if findings[i].Reason == "client_loopback_timeout_while_backend_alive" {
+			matched = &findings[i]
+			break
+		}
+	}
+	if matched == nil || matched.Status != "confirmed" || matched.Stage != "desktop_transport" {
+		t.Fatalf("expected confirmed client_loopback_timeout_while_backend_alive finding, got %+v", findings)
+	}
+	if len(matched.EvidenceRefs) != 3 {
+		t.Fatalf("expected 3 evidence refs (first timeout, last timeout, backend ok), got %+v", matched.EvidenceRefs)
+	}
+	assertFindingReferences(t, files, findings)
+
+	// Short canceled requests without sustained timeouts must NOT trigger the finding.
+	shortBundle, err := svc.Export("owner", ExportRequest{
+		From:           now.Add(-time.Minute).Format(time.RFC3339),
+		To:             now.Add(2 * time.Minute).Format(time.RFC3339),
+		ClientCoverage: &ClientCoverage{Status: "available", Persisted: true},
+		ClientEvents: []ClientEvent{
+			{ID: "cancel-1", Timestamp: now.Format(time.RFC3339), Level: "error", Category: "request", Code: "NETWORK_ERROR", DurationMs: 12},
+			{ID: "cancel-2", Timestamp: now.Add(15 * time.Second).Format(time.RFC3339), Level: "error", Category: "request", Code: "NETWORK_ERROR", DurationMs: 14},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shortFindings, err := AnalyzeBundle(shortBundle.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range shortFindings {
+		if f.Reason == "client_loopback_timeout_while_backend_alive" {
+			t.Fatalf("unexpected loopback finding for short canceled requests: %+v", f)
+		}
+	}
+
+	// Interleaved healthy client HTTP responses prove loopback is NOT starved
+	// (e.g. only upstream-backed endpoints timed out), so must NOT emit confirmed finding.
+	interleavedBundle, err := svc.Export("owner", ExportRequest{
+		From:           now.Add(-time.Minute).Format(time.RFC3339),
+		To:             now.Add(2 * time.Minute).Format(time.RFC3339),
+		ClientCoverage: &ClientCoverage{Status: "available", Persisted: true},
+		ClientEvents: []ClientEvent{
+			{ID: "up-1", Timestamp: now.Format(time.RFC3339), Level: "error", Category: "request", Code: "NETWORK_ERROR", DurationMs: 4005},
+			{ID: "up-2", Timestamp: now.Add(4 * time.Second).Format(time.RFC3339), Level: "error", Category: "request", Code: "NETWORK_ERROR", DurationMs: 4004},
+			{ID: "ok-local", Timestamp: now.Add(8 * time.Second).Format(time.RFC3339), Level: "info", Category: "request", HTTPStatus: 200, DurationMs: 9},
+			{ID: "up-3", Timestamp: now.Add(12 * time.Second).Format(time.RFC3339), Level: "error", Category: "request", Code: "NETWORK_ERROR", DurationMs: 4003},
+			{ID: "up-4", Timestamp: now.Add(16 * time.Second).Format(time.RFC3339), Level: "error", Category: "request", Code: "NETWORK_ERROR", DurationMs: 4002},
+			{ID: "up-5", Timestamp: now.Add(20 * time.Second).Format(time.RFC3339), Level: "error", Category: "request", Code: "NETWORK_ERROR", DurationMs: 4001},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	interleavedFindings, err := AnalyzeBundle(interleavedBundle.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range interleavedFindings {
+		if f.Reason == "client_loopback_timeout_while_backend_alive" {
+			t.Fatalf("unexpected loopback finding when client HTTP 200 succeeded inside window: %+v", f)
+		}
+	}
+}

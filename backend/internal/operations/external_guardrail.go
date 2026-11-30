@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -128,7 +129,7 @@ func TodayExternalEstimatedSpendCNY(db *gorm.DB, userID string, now time.Time) f
 	var rows []model.AgentOpRecord
 	err := db.Select("result_json").
 		Where("user_id = ? AND caller_kind = ? AND op IN ? AND status = ? AND created_at >= ?",
-			userID, string(CallerExternal), []string{"canvas.generation.submit", "canvas.generation.regenerate"}, "succeeded", startOfDay).
+			userID, string(CallerExternal), []string{"canvas.generation.submit", "canvas.generation.regenerate", "canvas.media.upscale", "canvas.video.smart_erase"}, "succeeded", startOfDay).
 		Find(&rows).Error
 	if err != nil {
 		return 0
@@ -231,6 +232,100 @@ func CheckExternalGenerationGuardrail(
 		}
 	}
 	return &amount, nil
+}
+
+var (
+	externalInFlightSpendMu  sync.Mutex
+	externalInFlightSpendCNY = map[string]float64{}
+)
+
+// ReserveExternalQuotedPaidGuardrail enforces both external client approval mode
+// (fail-closed for ApprovalModeAsk) and workspace external spending guardrails
+// (propose_only / per-call cap / daily cap) for single-call paid media ops
+// (canvas.media.upscale / canvas.video.smart_erase). While an external out-of-tx
+// paid media submission is in flight, its estimated amount is tracked in-process
+// so concurrent external calls cannot race past DailyBudgetCNY.
+func ReserveExternalQuotedPaidGuardrail(
+	db *gorm.DB,
+	userID string,
+	caller Caller,
+	quotedCNY float64,
+	now time.Time,
+) (*float64, func(), error) {
+	if caller.EffectiveApprovalMode() == ApprovalModeAsk {
+		return nil, nil, PermissionDenied(
+			"generation_approval_required",
+			"当前凭据设为「每次问我」，禁止外部 Agent 直接发起付费超分或智能擦除；可先用 estimateOnly: true 免费询价，或在「BeefTV MCP」页调整连接审批策略",
+		)
+	}
+	cfg := GetExternalGenerationGuardrail(db)
+	if cfg.Mode == ExternalGuardrailModePropose {
+		return nil, nil, PermissionDenied(
+			"external_generation_propose_only",
+			"当前工作区已限制外部 Agent 直接发起付费生成或云端媒体处理；可先用 estimateOnly: true 免费询价，或在「BeefTV MCP」页调整护栏设置",
+		)
+	}
+	amount := roundCNY(quotedCNY)
+	hasQuote := !math.IsNaN(amount) && !math.IsInf(amount, 0) && amount > 0
+	if cfg.MaxPerCallCNY <= 0 && cfg.DailyBudgetCNY <= 0 {
+		if hasQuote {
+			return &amount, nil, nil
+		}
+		return nil, nil, nil
+	}
+	if !hasQuote {
+		return nil, nil, PreconditionFailed(
+			"external_budget_price_unknown",
+			"当前启用了外部 Agent 付费额度上限，但当前媒体处理暂未获取到有效报价，已阻止直接提交；请在「BeefTV MCP」页调整上限或稍后重试",
+			map[string]any{
+				"maxPerCallCny":  cfg.MaxPerCallCNY,
+				"dailyBudgetCny": cfg.DailyBudgetCNY,
+			},
+		)
+	}
+	if cfg.MaxPerCallCNY > 0 && amount > cfg.MaxPerCallCNY {
+		return nil, nil, PreconditionFailed(
+			"external_per_call_budget_exceeded",
+			fmt.Sprintf("本次外部媒体处理预估 ¥%.2f，超过单次上限 ¥%.2f；请在「BeefTV MCP」页调高单次上限", amount, cfg.MaxPerCallCNY),
+			map[string]any{
+				"estimatedCny":  amount,
+				"maxPerCallCny": cfg.MaxPerCallCNY,
+			},
+		)
+	}
+	if cfg.DailyBudgetCNY > 0 {
+		externalInFlightSpendMu.Lock()
+		spent := roundCNY(TodayExternalEstimatedSpendCNY(db, userID, now) + externalInFlightSpendCNY[userID])
+		if roundCNY(spent+amount) > cfg.DailyBudgetCNY {
+			externalInFlightSpendMu.Unlock()
+			return nil, nil, PreconditionFailed(
+				"external_daily_budget_exceeded",
+				fmt.Sprintf("今日外部生成与媒体处理已预估消耗 ¥%.2f，加上本次 ¥%.2f 将超过每日上限 ¥%.2f；请在「BeefTV MCP」页调高每日上限", spent, amount, cfg.DailyBudgetCNY),
+				map[string]any{
+					"estimatedCny":   amount,
+					"todaySpentCny":  spent,
+					"dailyBudgetCny": cfg.DailyBudgetCNY,
+				},
+			)
+		}
+		externalInFlightSpendCNY[userID] = roundCNY(externalInFlightSpendCNY[userID] + amount)
+		externalInFlightSpendMu.Unlock()
+		var once sync.Once
+		release := func() {
+			once.Do(func() {
+				externalInFlightSpendMu.Lock()
+				next := roundCNY(externalInFlightSpendCNY[userID] - amount)
+				if next <= 0 {
+					delete(externalInFlightSpendCNY, userID)
+				} else {
+					externalInFlightSpendCNY[userID] = next
+				}
+				externalInFlightSpendMu.Unlock()
+			})
+		}
+		return &amount, release, nil
+	}
+	return &amount, nil, nil
 }
 
 // CheckExternalBusinessPaidGuardrail enforces the same external paid-generation guardrail

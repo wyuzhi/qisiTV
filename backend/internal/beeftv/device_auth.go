@@ -126,6 +126,9 @@ func (s *Service) acceptToken(ctx context.Context, deviceCode string, token toke
 	s.state.QuotaPerUnit = token.QuotaPerUnit
 	s.state.Balance, s.state.BalanceCNY = normalizeRemoteBalance(token.BalanceCNY, token.Quota, BalanceUnknown, "")
 	s.state.LastError = ""
+	if rev, changed, syncErr := syncBeefTVBaseURL(s.provider, s.state.ProviderBaseURL); syncErr == nil && rev > 0 && changed {
+		s.state.CatalogConfigRevision = rev
+	}
 	if err := s.persistState(s.state); err != nil {
 		s.state.Status = StateStoreError
 		s.state.LastError = "保存连接失败，请重试"

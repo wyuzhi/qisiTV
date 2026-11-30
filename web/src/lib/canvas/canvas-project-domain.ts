@@ -2,7 +2,8 @@ import { NODE_DEFAULT_SIZE, getNodeSpec } from "@/constant/canvas";
 import { PromptTemplateOperation } from "@/lib/prompts";
 import { STORYBOARD_HEADER_HEIGHT, STORYBOARD_ROW_HEIGHT, storyboardTableHeight } from "@/lib/canvas/canvas-storyboard-layout";
 import { normalizeStoryboardAssetBindings } from "@/lib/canvas/canvas-storyboard-assets";
-import { bindingForConnectedNode, storyboardComposerContent, storyboardRowReferenceNodeIds } from "@/lib/canvas/canvas-storyboard-materializer";
+import { bindingForConnectedNode, reconcileStoryboardTargetConnections, storyboardComposerContent, storyboardRowReferenceNodeIds, syncBoundStoryboardTargetsForRows } from "@/lib/canvas/canvas-storyboard-materializer";
+import { canvasNodeHasCommittedContent } from "@/lib/canvas/canvas-node-prompt";
 import type { CanvasImageAngleParams } from "@/components/canvas/canvas-node-angle-dialog";
 import type { NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
@@ -250,43 +251,126 @@ export function normalizeConnection(firstNodeId: string, secondNodeId: string, n
     return { fromNodeId: first.id, toNodeId: second.id };
 }
 
-export function attachNodeToStoryboardRow(nodes: CanvasNodeData[], connection: Pick<CanvasConnection, "fromNodeId" | "toNodeId" | "fromHandleId" | "toHandleId">) {
-    const fromStoryboardHandle = connection.fromHandleId?.startsWith("row:") || connection.fromHandleId === "storyboard:context";
-    const toStoryboardHandle = connection.toHandleId?.startsWith("row:") || connection.toHandleId === "storyboard:context";
-    const scriptNodeId = fromStoryboardHandle ? connection.fromNodeId : toStoryboardHandle ? connection.toNodeId : null;
-    const handleId = connection.fromHandleId || connection.toHandleId;
-    const rowId = handleId?.startsWith("row:") ? handleId.slice(4) : null;
-    const linkedNodeId = scriptNodeId === connection.fromNodeId ? connection.toNodeId : connection.fromNodeId;
-    const linkedNode = nodes.find((node) => node.id === linkedNodeId);
-    const scriptNode = nodes.find((node) => node.id === scriptNodeId && node.type === CanvasNodeType.Script);
-    if (!scriptNodeId || !linkedNode || !scriptNode) return nodes;
-    const row = rowId ? scriptNode.metadata?.storyboard?.rows.find((item) => item.id === rowId) : undefined;
-    const videoPrompt = row ? (row.videoMotionPrompt || row.plotDescription).trim() : "";
-    const videoComposerContent = row ? storyboardComposerContent(videoPrompt, storyboardRowReferenceNodeIds(scriptNode, row, nodes, [], false), nodes) : "";
+export function attachStoryboardConnections(
+    nodes: CanvasNodeData[],
+    connections: CanvasConnection[],
+    addedConnections: CanvasConnection[],
+): { nodes: CanvasNodeData[]; connections: CanvasConnection[] } {
+    let nextNodes = nodes;
+    let nextConnections = connections;
 
-    return nodes.map((node) => {
-        if (row && node.id === linkedNode.id && scriptNodeId === connection.fromNodeId && node.type === CanvasNodeType.Video) {
-            return { ...node, title: `镜头 ${row.shotNumber} · 视频`, metadata: { ...node.metadata, prompt: videoPrompt, composerContent: videoComposerContent, ...storyboardPromptTemplateMetadata(row, "video"), workflowKind: "shot" as const, workflowTitle: `镜头 ${row.shotNumber} 视频`, shotIndex: row.shotNumber, generationMode: "video" as const, videoEditOperation: node.metadata?.videoEditOperation || "text_to_video", seconds: String(row.durationSeconds) } };
+    for (const connection of addedConnections) {
+        const connectionsBeforeAdd = nextConnections;
+        if (!nextConnections.some((item) => item.id === connection.id)) {
+            nextConnections = [...nextConnections, connection];
         }
-        if (node.id !== scriptNodeId || node.type !== CanvasNodeType.Script) return node;
-        const storyboard = node.metadata?.storyboard;
-        const binding = bindingForConnectedNode(linkedNode);
-        return {
-            ...node,
-            metadata: {
-                ...node.metadata,
-                storyboard: {
-                    rows: (storyboard?.rows || []).map((item) => item.id !== rowId ? item : scriptNodeId === connection.fromNodeId
-                        ? { ...item, imageNodeId: linkedNode.type === CanvasNodeType.Image ? linkedNode.id : item.imageNodeId, videoNodeId: linkedNode.type === CanvasNodeType.Video ? linkedNode.id : item.videoNodeId }
-                        : binding && !(item.assetBindings || []).some((candidate) => candidate.nodeId === linkedNode.id)
-                          ? { ...item, assetBindings: [...(item.assetBindings || []), binding] }
-                          : item),
-                    visibleColumns: storyboard?.visibleColumns || ["shotNumber", "durationSeconds", "videoMotionPrompt", "dialogue", "assets"],
-                    referenceNodeIds: handleId === "storyboard:context" ? Array.from(new Set([...(storyboard?.referenceNodeIds || []), linkedNode.id])) : storyboard?.referenceNodeIds || [],
+        const fromStoryboardHandle = connection.fromHandleId?.startsWith("row:") || connection.fromHandleId === "storyboard:context";
+        const toStoryboardHandle = connection.toHandleId?.startsWith("row:") || connection.toHandleId === "storyboard:context";
+        const scriptNodeId = fromStoryboardHandle ? connection.fromNodeId : toStoryboardHandle ? connection.toNodeId : null;
+        const handleId = fromStoryboardHandle ? connection.fromHandleId : toStoryboardHandle ? connection.toHandleId : undefined;
+        const rowId = handleId?.startsWith("row:") ? handleId.slice(4) : null;
+        const linkedNodeId = scriptNodeId === connection.fromNodeId ? connection.toNodeId : connection.fromNodeId;
+        const linkedNode = nextNodes.find((node) => node.id === linkedNodeId);
+        const scriptNode = nextNodes.find((node) => node.id === scriptNodeId && node.type === CanvasNodeType.Script);
+        if (!scriptNodeId || !linkedNode || !scriptNode) continue;
+
+        const storyboard = scriptNode.metadata?.storyboard;
+        const rows = storyboard?.rows || [];
+        const row = rowId ? rows.find((item) => item.id === rowId) : undefined;
+
+        if (row && scriptNodeId === connection.fromNodeId) {
+            if (linkedNode.type !== CanvasNodeType.Video && linkedNode.type !== CanvasNodeType.Image) continue;
+            const isVideo = linkedNode.type === CanvasNodeType.Video;
+            const includeFirstFrame = isVideo && Boolean(linkedNode.metadata?.videoStartFrameNodeId || linkedNode.metadata?.videoEditOperation === "image_to_video");
+            const referenceIds = storyboardRowReferenceNodeIds(scriptNode, row, nextNodes, nextConnections, includeFirstFrame, linkedNode.id, linkedNode.type);
+            const rawPrompt = (isVideo ? row.videoMotionPrompt || row.plotDescription : row.imageGenerationPrompt || row.plotDescription).trim();
+            const composerContent = storyboardComposerContent(rawPrompt, referenceIds, nextNodes);
+            const hasCommittedContent = canvasNodeHasCommittedContent(linkedNode);
+            const updatedRow: StoryboardRow = {
+                ...row,
+                imageNodeId: !isVideo ? linkedNode.id : row.imageNodeId,
+                videoNodeId: isVideo ? linkedNode.id : row.videoNodeId,
+            };
+            const updatedScriptNode: CanvasNodeData = {
+                ...scriptNode,
+                metadata: {
+                    ...scriptNode.metadata,
+                    storyboard: {
+                        rows: rows.map((item) => (item.id === row.id ? updatedRow : item)),
+                        visibleColumns: storyboard?.visibleColumns || ["shotNumber", "durationSeconds", "videoMotionPrompt", "dialogue", "assets"],
+                        referenceNodeIds: storyboard?.referenceNodeIds || [],
+                    },
                 },
-            },
-        };
-    });
+            };
+            nextNodes = nextNodes.map((node) => {
+                if (node.id === scriptNode.id) return updatedScriptNode;
+                if (node.id !== linkedNode.id) return node;
+                if (isVideo) {
+                    return {
+                        ...node,
+                        title: hasCommittedContent && node.title?.trim() ? node.title : `镜头 ${row.shotNumber} · 视频`,
+                        metadata: {
+                            ...node.metadata,
+                            ...(hasCommittedContent ? {} : { prompt: rawPrompt }),
+                            composerContent,
+                            ...storyboardPromptTemplateMetadata(row, "video"),
+                            workflowKind: "shot" as const,
+                            workflowTitle: `镜头 ${row.shotNumber} 视频`,
+                            shotIndex: row.shotNumber,
+                            generationMode: "video" as const,
+                            videoEditOperation: node.metadata?.videoEditOperation || "text_to_video",
+                            seconds: String(row.durationSeconds),
+                        },
+                    };
+                }
+                return {
+                    ...node,
+                    title: hasCommittedContent && node.title?.trim() ? node.title : `镜头 ${row.shotNumber} · 分镜图`,
+                    metadata: {
+                        ...node.metadata,
+                        ...(hasCommittedContent ? {} : { prompt: rawPrompt }),
+                        composerContent,
+                        ...storyboardPromptTemplateMetadata(row, "image"),
+                        workflowKind: "shot" as const,
+                        workflowTitle: `镜头 ${row.shotNumber} 分镜图`,
+                        shotIndex: row.shotNumber,
+                    },
+                };
+            });
+            nextConnections = reconcileStoryboardTargetConnections(nextConnections, updatedScriptNode, updatedRow, linkedNode.id, referenceIds);
+            continue;
+        }
+
+        if (row && scriptNodeId === connection.toNodeId) {
+            const binding = bindingForConnectedNode(linkedNode);
+            const hasBinding = Boolean(binding && (row.assetBindings || []).some((candidate) => candidate.nodeId === linkedNode.id));
+            const nextRows = binding && !hasBinding
+                ? rows.map((item) => (item.id === row.id ? { ...item, assetBindings: [...(item.assetBindings || []), binding] } : item))
+                : rows;
+            const synced = syncBoundStoryboardTargetsForRows(scriptNode, rows, nextRows, nextNodes, nextConnections, connectionsBeforeAdd);
+            nextNodes = synced.nodes;
+            nextConnections = synced.connections;
+            continue;
+        }
+
+        if (handleId === "storyboard:context") {
+            const existingRefIds = storyboard?.referenceNodeIds || [];
+            if (existingRefIds.includes(linkedNode.id)) continue;
+            nextNodes = nextNodes.map((node) => (node.id !== scriptNode.id ? node : {
+                ...node,
+                metadata: {
+                    ...node.metadata,
+                    storyboard: {
+                        rows,
+                        visibleColumns: storyboard?.visibleColumns || ["shotNumber", "durationSeconds", "videoMotionPrompt", "dialogue", "assets"],
+                        referenceNodeIds: [...existingRefIds, linkedNode.id],
+                    },
+                },
+            }));
+        }
+    }
+
+    return { nodes: nextNodes, connections: nextConnections };
 }
 
 export function storyboardRowFromHandle(nodes: CanvasNodeData[], nodeId: string, handleId?: string) {

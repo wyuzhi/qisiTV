@@ -381,6 +381,11 @@
               "$omitEmpty": {
                 "$ref": "request.providerOptions.volcengine-ark-video.camera_fixed"
               }
+            },
+            "tools": {
+              "$omitEmpty": {
+                "$ref": "request.extra.tools"
+              }
             }
           }
         },

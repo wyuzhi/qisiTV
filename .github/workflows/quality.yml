@@ -84,7 +84,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Structure numbers may only shrink
         run: |
-          node --test scripts/structure-budget.test.mjs
+          node --test scripts/structure-budget.test.mjs scripts/repo-hygiene-scan.test.mjs
           node scripts/structure-budget.mjs
 
   release-publisher:
@@ -95,9 +95,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          cache: false
       - name: Test immutable publication and activation
         run: |
           sh scripts/audit-public-docs.sh
+          node --test scripts/audit-third-party-notices.test.mjs
+          sh scripts/audit-third-party-notices.sh
           node --test scripts/configure-ubuntu-apt.test.mjs
           node --test scripts/verify-real-generation-release.test.mjs
           python3 -m unittest discover -s scripts -p 'test_publish_desktop_r2.py'

@@ -4,56 +4,63 @@ title: 本地后端代码地图
 
 # 本地后端代码地图
 
-BeefTV 是单用户、本地优先的桌面应用。项目、画布、素材和任务落到本地 SQLite 与工作区目录；模型生成仍可通过 Provider/Protocol 适配器访问外部 API。旧内置 Agent 已从产品运行面退场，其历史运行/偏好/记忆数据仍保留在本地数据库。
+BeefTV 是单用户、本地优先的桌面应用。项目、画布、素材、任务与内置助手会话落到本地 SQLite 与工作区目录；模型生成仍可通过 Provider/Protocol 适配器访问外部 API。旧 `/agent/*` 路径已从产品运行面退场（历史数据只读保留），当前统一采用 `agent-host/` 钉选的官方 Pi SDK 1.6.0 Durable 运行时，由 Go 本地后端掌握所有写操作、回合授权与任务状态权威。
 
 ## 运行链路
 
-模型服务设置由 `web/src/pages/settings/model-service-editor.tsx` 管理添加和编辑草稿；`model-service-presets.ts` 依据内置接口填写初始配置，并把接口目录里的 `presets` 列成「更多服务商」。`model-connection-test.ts` 通过正常后端生成任务验证结果。`internal/workspace/provider_config.go` 持有配置版本、保存冲突和文件读写，`internal/localcrypto` 统一工作区凭据加解密格式。
+模型服务设置由 `web/src/pages/settings/model-service-editor.tsx` 管理添加和编辑草稿；`web/src/lib/model-service-presets.ts` 依据内置接口填写初始配置，并把接口目录里的 `presets` 列成「更多服务商」。`web/src/lib/model-connection-test.ts` 通过正常后端生成任务验证结果。`internal/workspace/provider_config.go` 持有配置版本、保存冲突和文件读写，`internal/localcrypto` 统一工作区凭据加解密格式。
 
 ```text
-Wails / local dev
-  -> internal/bootstrap        组合根、数据库、HTTP 生命周期
-  -> internal/localapp        本地能力端口
-  -> internal/{task,asset,project,workspace}
-  -> internal/app             跨域编排与尚未拆分的核心实现
+Wails / local dev / external MCP clients
+  -> internal/bootstrap        组合根、数据库、HTTP 与子进程生命周期
+  -> internal/handler          本地 /api、/api/ops 与 /api/assistant/* 路由
+  -> internal/assistantruntime 驱动内置 agent-host/（Pi 1.6.0 Durable 宿主，经 /api/ops 回呼）
+  -> internal/localapp         本地能力窄端口
+  -> internal/operations       统一 7 能力域工作区操作层（内置助手与外置 MCP 共用）
+  -> internal/{task,asset,project,workspace,editing,assistantturns}
+  -> internal/app              跨域编排与尚未拆分的核心实现
   -> internal/{generation,provider,protocol,outbound}
   -> external model APIs
 ```
 
 ## 主要目录
 
-| 边界 | 位置 | 职责 |
+| 区域 | 位置 | 职责 |
 | --- | --- | --- |
-| 组合根 | `backend/internal/bootstrap` | 打开本地数据、组合窄服务、启停 HTTP 与 worker |
-| 桌面宿主与实例锁 | `backend/cmd/desktop`、`backend/internal/runtimeinfo`、`backend/internal/localipc`、`backend/internal/webviewlock` | 非阻塞桌面启动状态机（`StartupState` / `RetryStartup`）、进程创建时间级实例锁核验、Windows 孤儿 WebView2 锁回收、Windows 本机命名管道（CLI/MCP 与内置助手宿主免 TCP 回环端口通道）、窗口内 `/api/*` 同源回退代理与启动失败离线诊断导出 |
-| 本地应用 | `backend/internal/localapp` | 定义 workspace/project/asset/task/generation/provider-config 端口（旧 Agent 空端口已移除） |
+| 组合根 | `backend/internal/bootstrap` | 打开本地数据、组合窄服务、启停 HTTP、worker 与内置助手宿主 |
+| 桌面宿主、网络与存储 | `backend/cmd/desktop`、`backend/internal/runtimeinfo`、`backend/internal/localipc`、`backend/internal/webviewlock`、`backend/internal/desktopstorage`、`backend/internal/desktopnet` | 非阻塞桌面启动状态机（`StartupState` / `RetryStartup`）、应用内网络代理直连、数据目录迁移与回滚、进程创建时间级实例锁、Windows 孤儿 WebView2 锁回收、Windows 本机命名管道（CLI/MCP 与内置助手宿主免 TCP 回环端口通道）、窗口内 `/api/*` 同源回退代理与启动失败离线诊断导出 |
+| 桌面更新与深度运行包 | `backend/cmd/update-release`、`backend/internal/desktopupdate`、`backend/internal/depthruntime` | 生成更新密钥、打包与签署 `desktop-update-v2.json`、对接独立更新源 `updates.beeftv.app` 与深度捕捉运行包校验 |
+| 本地应用 | `backend/internal/localapp` | 定义 workspace/project/asset/task/generation/provider-config 窄端口 |
 | 工作区 | `backend/internal/workspace` | 本地身份、模型配置快照；ZIP 导入导出不在此包 |
-| 任务域 | `backend/internal/task` | 本地任务命令、列表读模型、生命周期，以及本机 ffmpeg/转写/深度捕捉的准入 |
-| 生成结果交付 | `backend/internal/taskdelivery` | 第一段把生成 dataURL/字节写入本地资源并改写 ResultJSON；第二段在任务成功后物化素材。不发起新的上游生成。远端产物经 `outbound.DownloadResumable` 断点续传下载：无总超时，只有头部与空闲超时，半成品在 `<data>/cache/artifact-downloads` 下按身份复用 |
+| 统一工作区操作层 | `backend/internal/operations`、`backend/internal/agentops` | 7 个统一能力域（`canvas`、`storyboard`、`generate`、`media`、`timeline`、`library`、`workspace`，见 `namespaces.go`），提供轻量画布摘要 `canvas.digest`、免费本地抽帧与音画分离（`canvas_video_derive.go`）、本片预算授权包 `ProductionMandate`（`production_mandate.go`，编排见 `internal/app/assistant_production.go`）、付费超分与视频智能擦除、实时画布界面控制桥及幂等操作回执 |
+| 内置创作助手（Go 控制面） | `backend/internal/assistantruntime`、`backend/internal/assistantturns`、`backend/internal/assistantmcp`、`backend/internal/creativebible` | 管理 `agent-host/` 生命周期、回合开闭与撤销快照、外部 MCP 服务器配置、创作设定集摘要与技能上下文 |
+| 内置创作助手（Durable 宿主） | `agent-host/`（`server.mjs`、`durable-session-owner.mjs`、`tool-namespaces.mjs`、`mcp-servers.mjs`、`extensions/pi-creative-media/`） | 钉选 `@earendil-works/pi-*` 1.6.0 Durable SQLite 单一执行运行时，原生复用 `ToolPark` 信号唤醒、`followUp` 交接、创作态自动压缩、`tool_search` / `codemode` 按需工具发现、对话分叉与中立影音理解扩展；所有写操作回流 Go `/api/ops` |
+| 任务域 | `backend/internal/task`、`backend/internal/taskruntime` | 本地任务命令、列表读模型、生命周期与并发控制，以及本机 FFmpeg/转写/深度捕捉准入 |
+| 生成结果交付 | `backend/internal/taskdelivery` | 第一段把生成 dataURL/字节写入本地资源并改写 ResultJSON；第二段在任务成功后物化素材。不发起新的上游生成。远端产物经 `outbound.DownloadResumableToFile` 断点续传下载：无总超时，只有头部与空闲超时，半成品在 `<data>/cache/artifact-downloads` 下按身份复用 |
 | 生成结果绑定 | `backend/internal/taskbinding` | 将已交付产物绑定到原先指定的画布节点；多张图片按创建前记录的 `outputNodeIds` 与输出序号逐项核对，不新建上游任务 |
 | 生成域 | `backend/internal/generation` | 统一生成输入、引用、能力、registry 协议调度、云端超分与视频去字幕任务执行及失败归类 |
-| Seedream 图片结果 | `backend/internal/generation/image_seedream.go` | 专用协议请求 URL，保留原来的组图、图层和透明 PNG 参数；BeefTV 官方算力可经 CF 转存到 COS。返回的 URL 下载成原始图片后交给本地资源保存，仍接受旧 Base64 响应。媒体下载只在同 origin 携带供应商请求头，跨 origin 重定向后清除且不恢复；Agent Plan 插件与通用图片协议不受此默认值影响 |
+| Seedream 图片预设与结果 | `plugin-packages/volcengine-ark-seedream/`、`plugin-packages/volcengine-ark-agent-plan-seedream/`、`backend/internal/providerpreset/seedream.go`、`backend/internal/generation/image_beeftv.go`、`image_delivery.go`、`backend/internal/task/seedream_outputs.go` | Seedream 协议由随包插件提供，预设与多图输出拆在 Go 域包；保留组图、图层与透明 PNG 参数，BeefTV 官方算力可经边缘节点转存到对象存储。返回的 URL 下载成原始图片后交给本地资源保存，仍接受旧 Base64 响应；媒体下载只在同 origin 携带供应商请求头，跨 origin 重定向后清除且不恢复 |
 | 视频结果取回 | `backend/internal/generation/video_delivery.go` | 所有视频入口共用下载重试、10 秒无进展检测和原任务结果刷新；BeefTV 官方算力取备用存储，自接供应商只查询自己的原任务。认证由所选协议提供，跨域媒体请求清除供应商凭据 |
-| 供应商适配 | `backend/internal/provider`, `protocol`, `outbound` | 外部模型 API、自定义渠道和插件协议 |
+| 供应商适配 | `backend/internal/provider`、`protocol`、`outbound` | 外部模型 API、自定义渠道和插件协议 |
 | 渠道地址拼接 | `backend/internal/channelurl` | 渠道 Base URL 与接口路径的唯一拼接规则：识别已写明的版本前缀，没写时才补默认前缀。生成任务和内置助手共用，同一渠道在两处打到同一个地址 |
-| 费用估算 | `backend/internal/pricing`、`backend/internal/operations/generation_estimate.go` | 解析 BeefTV 官方算力公开价格目录的单行价格，按生成参数估算费用；只信任官方渠道写入的价格，算不出的项写明原因，不按 0 计入合计 |
-| 模型目录 | `backend/internal/modelcatalog` | 能力合同、渠道目录校验/解析/合并与 BeefTV 官方算力视频合同合并；出站 HTTP 仍走 outbound |
+| 费用估算 | `backend/internal/pricing`、`backend/internal/operations/generation_estimate.go` | 解析 BeefTV 官方算力公开价格目录的单行价格，按生成参数（含参考视频合并计费与保底规则）估算费用；只信任官方渠道写入的价格，算不出的项写明原因，不按 0 计入合计 |
+| 模型目录 | `backend/internal/modelcatalog` | 能力合同、渠道目录校验/解析/合并与 BeefTV 官方算力视频合同合并；出站 HTTP 仍走 outbound（ETag/304 热更新在 `backend/internal/beeftv/catalog_refresh.go`） |
 | 插件注册与能力 | `backend/internal/plugins`、`agent-host/plugin-packages.mjs` | 唯一插件登记表（`plugin_registry`：含 `OriginPackage` `"package"`、`PackageDir`、`PackageSpec`）、安装/启停、静态文件隔离、随包插件目录解析（桌面包优先读 `agent-host/bundled-plugins/`，Docker 与开发回退 `plugin-packages/`）、provider 能力目录，以及把已启用插件的 `canvasNodes` 注入共享的 `capability.BuiltinRegistry()`；宿主侧经 `agent-host/plugin-packages.mjs` 复用 pi 官方 `DefaultPackageManager` 与 `discoverAndLoadExtensions` 加载插件工具 |
-| Seedance 参考素材预上传 | `backend/internal/app/beeftv_seedance_preupload.go` | 仅BeefTV 官方算力 Seedance：本机后端把参考图片/视频/音频换成短期 HTTPS 链接后再提交 `/v1/videos`；本机文件在上传完成前保持本地引用 |
-| 数据 | `backend/internal/database`, `repository` | SQLite schema、迁移和持久化 |
+| Seedance 参考素材预上传 | `backend/internal/generation/media_upload.go`、`seedance_upload_transport.go`、`media_policy.go`、`video_options.go` | 仅 BeefTV 官方算力 Seedance：本机后端把参考图片/视频/音频换成短期 HTTPS 链接后再提交 `/v1/videos`；本机文件在上传完成前保持本地引用 |
+| 数据 | `backend/internal/database`、`repository` | SQLite schema、迁移和持久化 |
 | 支持诊断 | `backend/internal/diagnostics`、`supporttrace`、`assistantdiagnostics` | schema 3 脱敏 ZIP（含桌面启动阶段 `desktop/boot.jsonl` 与数据库未就绪时的离线启动快照）、各来源完整性、本地 OTel 记录、只读官方助手元数据及离线阶段分析；不参与生成、重试或恢复决策 |
-| 剪辑语义计划 | `backend/internal/editing` | 版本化时间线渲染计划：选择、顺序、空隙、裁剪、音量、字幕与输出宽高/帧率/采样率。不依赖 `internal/app`，不接受本地路径或 ffmpeg 参数 |
+| 时间线与本地 FFmpeg 渲染 | `backend/internal/editing`、`backend/internal/timelinesources`、`backend/internal/transcription` | 版本化时间线渲染计划（选择、顺序、空隙、裁剪、音量、多行字幕与输出宽高/帧率/采样率）、默认 Go 原生 FFmpeg 渲染与本地语音转写接入，不依赖 `internal/app` |
 | 视频预览与工具 | `backend/internal/playback`、`backend/internal/mediatools` | 按需 H.264 预览、单任务转码、用户预览缓存清理；播放和剪辑共用随包 FFmpeg 解析，显式路径优先于随包工具，最后查 PATH |
-| HTTP | `backend/internal/handler` | 本地 `/api` 合同、输入限制和响应封装 |
-| 企业连接 | `backend/internal/beeftv` | 设备授权、本机密钥和连接状态 |
-| 本机 MCP | `backend/cmd/beeftv` | `beeftv mcp serve` 使用官方 MCP SDK，经 `/api/ops` 访问本机工作区；底层业务接口默认经 `business.list` / `business.call` 两个入口调用（`business.go`），媒体读取结果按 MCP 图片、音频内容返回（`mcp_content.go`） |
-| 外部 Agent 一键接入 | `backend/internal/agentconnect`、`backend/internal/agentguide`、`backend/internal/handler/agent_integrations.go` | 桌面形态调用 Claude Code / Codex 官方命令行写入用户级 MCP 配置；token 存在数据目录的 `agent-clients/<kind>.token`，仅把路径交给 CLI；凭据文件（含 owner、宿主凭据和客户端登记）都经 `backend/internal/securefile` 收紧到只有当前用户可读；凭据登记是界面状态唯一来源，接入记录只存 token 路径与时间，技能目录带归属标记。共用画布说明只有一份原文（`plugins/beeftv-skills`），`agentguide` 的嵌入副本由同步脚本生成，一键接入安装和 `agent.guide` 读取的是同一份字节 |
+| HTTP | `backend/internal/handler` | 本地 `/api` 合同、输入限制、SSE 事件推送与响应封装 |
+| 官方算力连接 | `backend/internal/beeftv` | 设备授权、本机密钥、ETag 价格/目录热更新和连接状态 |
+| 本机 MCP 网关 | `backend/cmd/beeftv`（`mcp_gateway.go`、`business.go`、`mcp_content.go`） | `beeftv mcp serve` 使用官方 MCP SDK，经 `/api/ops` 访问本机工作区；默认收敛为 17 工具网关（15 个高频核心操作 + `beeftv.discover` + `beeftv.call`，保留 `--all-ops` 与 `--all-business-tools` 兼容），媒体读取结果按 MCP 图片/音频内容返回 |
+| 外部 Agent 一键接入与官方 Skill | `backend/internal/agentconnect`、`backend/internal/agentguide`、`backend/internal/handler/agent_integrations.go`、`plugins/beeftv-skills/skills/` | 桌面形态调用 Claude Code / Codex 官方命令行写入用户级 MCP 配置；token 存在数据目录的 `agent-clients/<kind>.token`，仅把路径交给 CLI；凭据文件均经 `backend/internal/securefile` 收紧到仅当前用户可读。7 个 MIT 原创官方 Skill（5 个创作与画布核心技能 + `find-beeftv-skill` / `publish-beeftv-skill` 市场工作流技能）统一维护在 `plugins/beeftv-skills/skills/`，由 `scripts/sync-agent-skill.mjs` 单源分发（5 个核心技能同步至外置安装器 `agentguide`，其中不含 `beeftv-canvas` 的 4 个同步至内置种子 `backend/internal/skills/seed/skills.json`） |
 | 远程 Skill 市场 | `backend/internal/skillhub`、`skillhubcli` | `beeftv skills` 直接访问统一市场，不发现或连接本地运行时；共享版本清单、完整性校验与专用投稿授权 |
 | 内置 Skill 接入 | `backend/internal/skills/market*.go`、`operations/skill*.go`、`assistantturns/skill_context.go` | Go 管理本地安装、确切版本、活动上下文和投稿确认；模型只获得查询、草稿和准备操作 |
-| 桌面更新发布 | `backend/cmd/update-release` | 生成更新密钥、打包 zip、签署 `desktop-update.json` |
-| 前端 | `web/src` | React 画布、项目、素材、模型配置与插件 UI |
+| 前端工作区 | `web/src` | React 19 + Vite 画布（含一等时间线入口与实时 SSE 同步）、项目、素材、模型配置、内置助手与插件 UI |
+| 质量与结构门禁 | `scripts/structure-budget.mjs`、`scripts/deadcode-budget.mjs`、`scripts/repo-hygiene-scan.mjs`、`scripts/check-dsh-sync.mjs` | 守住 `internal/app` 非测试行数、超大文件、三端死代码基线与样式红线，提供只读仓库卫生扫描与 DSH 单源同步核验 |
 
-## 硬边界
+## 硬约束
 
 - 不提供登录、注册、计费、支付、公开分享或云存储路由。
 - BeefTV 官方算力密钥保存在本机加密连接存储中；其他手动渠道密钥仍在本地模型配置中。密钥不进入画布快照或日志响应。

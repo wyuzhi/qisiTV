@@ -96,7 +96,7 @@ func TestQuoteLeavesUndeterminedPricesUnknown(t *testing.T) {
 		target Target
 		basis  string
 	}{
-		{"token video with reference video", "seedance-2.0", Target{Kind: "video", Resolution: "720p", Seconds: 5, ReferenceVideos: 1}, "含参考视频，按实际视频 Token 结算（720p ¥28/百万 Token）"},
+		{"token video with reference video", "seedance-2.0", Target{Kind: "video", Resolution: "720p", Seconds: 5, ReferenceVideos: 1}, "含参考视频，生成与参考视频合并按实际视频 Token 结算（720p ¥28/百万 Token）；参考视频较短时按最低时长保底，总价不低于无参考视频"},
 		{"token video without per-second conversion", "seedance-2.0-portrait", Target{Kind: "video", Resolution: "720p", Seconds: 5}, "720p 按实际视频 Token 结算（¥47.4698/百万 Token）"},
 		{"reference video seconds are billed", "wan3.0-video", Target{Kind: "video", Resolution: "720p", Seconds: 5, ReferenceVideos: 1}, "含参考视频，按生成和参考视频的实际秒数结算（720p ¥0.81/秒）"},
 		{"unlisted resolution", "kling-video-v3", Target{Kind: "video", Resolution: "1080p", Seconds: 5}, "1080p 暂无价格"},

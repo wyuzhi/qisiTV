@@ -38,7 +38,7 @@ export function storyboardCostTargets(
         // 动作板只从分镜脚本连入，不带镜头参考；其余路径按提交前写回的参考连线计。
         const references = flow === "action_board"
             ? connections.filter((connection) => existing && connection.toNodeId === existing.id).map((connection) => connection.fromNodeId)
-            : storyboardRowReferenceNodeIds(scriptNode, row, nodes, connections, flow === "image_to_video", existing?.id);
+            : storyboardRowReferenceNodeIds(scriptNode, row, nodes, connections, flow === "image_to_video", existing?.id, kind === "image" ? CanvasNodeType.Image : CanvasNodeType.Video);
         const types = references.map((id) => byId.get(id)?.type);
         const parameters = kind === "image"
             ? { size: generation.size, quality: generation.quality, count: generation.count, seedreamMode: generation.seedreamMode, seedreamMaxImages: generation.seedreamMaxImages }

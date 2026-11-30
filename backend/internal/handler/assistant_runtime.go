@@ -286,6 +286,10 @@ func registerAssistantRuntimeRoutes(r gin.IRouter, svc assistantRuntimeRouteServ
 			fail(c, http.StatusServiceUnavailable, app.BadAuthRequest("数据库未就绪"))
 			return
 		}
+		if hasBinder {
+			processor, _ := svc.(operations.MediaProcessor)
+			operations.PrefetchPaidToolQuote(c.Request.Context(), dbProvider.Database(), binder.BindDomain(dbProvider.Database()), processor, user.ID, &req)
+		}
 		var precheck operations.ToolPrecheckResult
 		if err := dbProvider.Database().Transaction(func(tx *gorm.DB) error {
 			var domain operations.Domain

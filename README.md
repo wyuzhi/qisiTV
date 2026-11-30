@@ -22,6 +22,8 @@
 
 qisiTV 基于开源项目 [BeefTV](https://github.com/glanderness/BeefTV) 二次开发，项目、画布、素材和任务默认保存在本机。
 
+本次网页版同步了 BeefTV v2.6.2。连接本机引擎后，可让 Agent 聚焦节点、整理分镜参考素材或编排时间线。
+
 ## 产品演示
 
 ![qisiTV 本地 Agent 画布](assets/readme/qisitv-workspace.png)

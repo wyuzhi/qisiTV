@@ -214,7 +214,11 @@ func (s *Service) ScopeForHost(userID, turnID string) (Scope, bool, error) {
 		return Scope{}, false, err
 	}
 	for _, receipt := range receipts {
-		if receipt.Op != "canvas.timeline.render" && receipt.Op != "canvas.generation.submit" && receipt.Op != "canvas.generation.regenerate" {
+		if receipt.Op != "canvas.timeline.render" &&
+			receipt.Op != "canvas.generation.submit" &&
+			receipt.Op != "canvas.generation.regenerate" &&
+			receipt.Op != "canvas.media.upscale" &&
+			receipt.Op != "canvas.video.smart_erase" {
 			continue
 		}
 		var result struct {

@@ -21,14 +21,15 @@ const sizeOptions = [
 
 type VideoSettingsPanelProps = {
     taskConstraints?: VideoSettingsConstraints;
+    hasReferenceMedia?: boolean;
     config: AiConfig;
-    onConfigChange: (key: "vquality" | "size" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoDraft" | "videoReturnLastFrame" | "videoArkPrivateAssetUpload", value: string) => void;
+    onConfigChange: (key: "vquality" | "size" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoDraft" | "videoReturnLastFrame" | "videoWebSearch" | "videoArkPrivateAssetUpload", value: string) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
     className?: string;
 };
 
-export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[292px] space-y-3", taskConstraints }: VideoSettingsPanelProps) {
+export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[292px] space-y-3", taskConstraints, hasReferenceMedia = false }: VideoSettingsPanelProps) {
     const capabilityConfig = modelCapabilityConfigFor(config, config.model);
     const profile = capabilityConfig.video!;
     const serverOwned = Boolean(resolveModelChannel(config, config.model).modelProfiles?.find((item) => item.model === modelOptionName(config.model))?.videoCapabilitiesVersion?.trim());
@@ -36,7 +37,7 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
         return <JiMengVideoSettingsPanel config={config} profile={profile} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} />;
     }
     if (!serverOwned && isSeedanceVideoConfig(config)) {
-        return <SeedanceVideoSettingsPanel config={config} profile={profile} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} taskConstraints={taskConstraints} />;
+        return <SeedanceVideoSettingsPanel config={config} profile={profile} onConfigChange={onConfigChange} theme={theme} showTitle={showTitle} className={className} taskConstraints={taskConstraints} hasReferenceMedia={hasReferenceMedia} />;
     }
 
     const seconds = normalizeVideoValue(profile, { seconds: config.videoSeconds }).seconds;
@@ -50,6 +51,8 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
     const draft = draftSupported && boolConfig(config.videoDraft, profile.draft?.default ?? false) && (!resolution || isVideoResolutionMatch(resolution, "480p"));
     const returnLastFrameSupported = Boolean(profile.returnLastFrame?.supported);
     const returnLastFrame = returnLastFrameSupported && boolConfig(config.videoReturnLastFrame, profile.returnLastFrame?.default ?? false);
+    const webSearchSupported = Boolean(profile.webSearch?.supported);
+    const webSearch = webSearchSupported && boolConfig(config.videoWebSearch, profile.webSearch?.default ?? false);
 
     return (
         <ImageSettingsTheme theme={theme}>
@@ -97,9 +100,9 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
                     </SettingGroup>
                 ) : null}
                 {profile.durationSupported !== false ? <VideoDurationControl profile={profile} value={Number(seconds)} locked={taskConstraints?.durationLocked} theme={theme} onChange={(value) => onConfigChange("videoSeconds", String(value))} /> : null}
-                {profile.generateAudio.supported || profile.watermark.supported || draftSupported || returnLastFrameSupported ? (
+                {profile.generateAudio.supported || profile.watermark.supported || draftSupported || returnLastFrameSupported || webSearchSupported ? (
                     <SettingGroup title="输出" color={theme.node.muted}>
-                        <div className="grid grid-cols-2 gap-3 rounded-md px-2" style={{ background: theme.toolbar.itemHover }}>
+                        <div className="flex flex-col gap-0.5 rounded-md px-2.5 py-1" style={{ background: theme.toolbar.itemHover }}>
                             {profile.generateAudio.supported ? <SwitchRow label="生成声音" checked={generateAudio} theme={theme} onChange={(checked) => onConfigChange("videoGenerateAudio", String(checked))} /> : null}
                             {profile.watermark.supported ? <SwitchRow label="添加水印" checked={watermark} theme={theme} onChange={(checked) => onConfigChange("videoWatermark", String(checked))} /> : null}
                             {draftSupported ? <SwitchRow label="样片预览 (480P)" checked={draft} theme={theme} onChange={(checked) => {
@@ -107,7 +110,13 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
                                 if (checked && !isVideoResolutionMatch(resolution, "480p")) onConfigChange("vquality", "480p");
                             }} /> : null}
                             {returnLastFrameSupported ? <SwitchRow label="返回无损尾帧" checked={returnLastFrame} theme={theme} onChange={(checked) => onConfigChange("videoReturnLastFrame", String(checked))} /> : null}
+                            {webSearchSupported ? <SwitchRow label="联网搜索" checked={webSearch} theme={theme} onChange={(checked) => onConfigChange("videoWebSearch", String(checked))} /> : null}
                         </div>
+                        {webSearchSupported && webSearch && hasReferenceMedia ? (
+                            <p className="leading-relaxed" style={{ color: theme.node.muted }}>
+                                联网搜索仅在纯文生视频时生效，当前已连接参考素材将自动忽略。
+                            </p>
+                        ) : null}
                     </SettingGroup>
                 ) : null}
             </div>
@@ -136,7 +145,7 @@ function JiMengVideoSettingsPanel({ config, profile, onConfigChange, theme, show
     );
 }
 
-function SeedanceVideoSettingsPanel({ config, profile, onConfigChange, theme, showTitle, className, taskConstraints }: VideoSettingsPanelProps & { profile: VideoCapabilityConfig }) {
+function SeedanceVideoSettingsPanel({ config, profile, onConfigChange, theme, showTitle, className, taskConstraints, hasReferenceMedia = false }: VideoSettingsPanelProps & { profile: VideoCapabilityConfig }) {
     const model = modelOptionName(config.model || config.videoModel);
     const resolution = normalizeSeedanceResolution(config.vquality, model);
     const ratio = taskConstraints?.ratioLabel ? "adaptive" : normalizeSeedanceRatio(config.size);
@@ -147,6 +156,8 @@ function SeedanceVideoSettingsPanel({ config, profile, onConfigChange, theme, sh
     const draft = draftSupported && boolConfig(config.videoDraft, profile.draft?.default ?? false) && (!resolution || isVideoResolutionMatch(resolution, "480p"));
     const returnLastFrameSupported = Boolean(profile.returnLastFrame?.supported);
     const returnLastFrame = returnLastFrameSupported && boolConfig(config.videoReturnLastFrame, profile.returnLastFrame?.default ?? false);
+    const webSearchSupported = Boolean(profile.webSearch?.supported);
+    const webSearch = webSearchSupported && boolConfig(config.videoWebSearch, profile.webSearch?.default ?? false);
     const useArkPrivateAssets = boolConfig(config.videoArkPrivateAssetUpload, true);
     const isArkSeedance = isVolcengineArkVideoProtocol(resolveModelRequestConfig(config, config.model).interfaceType);
 
@@ -199,7 +210,7 @@ function SeedanceVideoSettingsPanel({ config, profile, onConfigChange, theme, sh
                 </SettingGroup>
                 {profile.durationSupported !== false ? <VideoDurationControl profile={profile} value={duration} locked={taskConstraints?.durationLocked} theme={theme} onChange={(value) => onConfigChange("videoSeconds", String(value))} /> : null}
                 <SettingGroup title="输出" color={theme.node.muted}>
-                    <div className="grid grid-cols-2 gap-3 rounded-md px-2" style={{ background: theme.toolbar.itemHover }}>
+                    <div className="flex flex-col gap-0.5 rounded-md px-2.5 py-1" style={{ background: theme.toolbar.itemHover }}>
                         {profile.generateAudio.supported ? <SwitchRow label="生成声音" checked={generateAudio} theme={theme} onChange={(checked) => onConfigChange("videoGenerateAudio", String(checked))} /> : null}
                         {profile.watermark.supported ? <SwitchRow label="添加水印" checked={watermark} theme={theme} onChange={(checked) => onConfigChange("videoWatermark", String(checked))} /> : null}
                         {draftSupported ? <SwitchRow label="样片预览 (480P)" checked={draft} theme={theme} onChange={(checked) => {
@@ -207,7 +218,13 @@ function SeedanceVideoSettingsPanel({ config, profile, onConfigChange, theme, sh
                             if (checked && !isVideoResolutionMatch(resolution, "480p")) onConfigChange("vquality", "480p");
                         }} /> : null}
                         {returnLastFrameSupported ? <SwitchRow label="返回无损尾帧" checked={returnLastFrame} theme={theme} onChange={(checked) => onConfigChange("videoReturnLastFrame", String(checked))} /> : null}
+                        {webSearchSupported ? <SwitchRow label="联网搜索" checked={webSearch} theme={theme} onChange={(checked) => onConfigChange("videoWebSearch", String(checked))} /> : null}
                     </div>
+                    {webSearchSupported && webSearch && hasReferenceMedia ? (
+                        <p className="leading-relaxed" style={{ color: theme.node.muted }}>
+                            联网搜索仅在纯文生视频时生效，当前已连接参考素材将自动忽略。
+                        </p>
+                    ) : null}
                 </SettingGroup>
                 {isArkSeedance ? (
                     <SettingGroup title="参考图" color={theme.node.muted}>
@@ -226,10 +243,9 @@ export function videoResolutionLabel(value: string) {
 }
 
 export function videoSizeLabel(value: string) {
-    const ratio = normalizeSeedanceRatio(value);
     if (value === "adaptive" || value === "auto") return "自适应";
-    // The compact summary must mirror the selected value (for example 16:9),
-    // while the settings panel can still use semantic labels such as 横屏.
+    if (/^\d+:\d+$/.test(value.trim())) return value.trim();
+    const ratio = normalizeSeedanceRatio(value);
     if (ratio === value) return ratio;
     const size = normalizeVideoSizeValue(value);
     return sizeOptions.find((item) => item.value === size)?.label || size;
@@ -333,18 +349,19 @@ function VideoDurationControl({ profile, value, locked, theme, onChange }: { pro
 function SizePreview({ width, height, color }: { width: number; height: number; color: string }) {
     if (!width || !height) return null;
     const longSide = Math.max(width, height);
-    const previewWidth = Math.max(7, Math.round((width / longSide) * 16));
-    const previewHeight = Math.max(7, Math.round((height / longSide) * 16));
+    const previewWidth = Math.max(4, Math.round((width / longSide) * 16));
+    const previewHeight = Math.max(4, Math.round((height / longSide) * 16));
     return <span className="shrink-0 rounded-[2px] border" style={{ width: previewWidth, height: previewHeight, borderColor: color }} />;
 }
 
 function ratioPreview(ratio: string) {
-    if (ratio === "9:16") return { width: 9, height: 16 };
-    if (ratio === "1:1") return { width: 1, height: 1 };
-    if (ratio === "4:3") return { width: 4, height: 3 };
-    if (ratio === "3:4") return { width: 3, height: 4 };
-    if (ratio === "21:9") return { width: 21, height: 9 };
     if (ratio === "adaptive" || ratio === "auto") return { width: 0, height: 0 };
+    const match = ratio.trim().match(/^(\d+):(\d+)$/);
+    if (match) {
+        const w = Number(match[1]);
+        const h = Number(match[2]);
+        if (w > 0 && h > 0) return { width: w, height: h };
+    }
     return { width: 16, height: 9 };
 }
 

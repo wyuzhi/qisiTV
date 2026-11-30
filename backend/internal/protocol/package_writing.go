@@ -33,7 +33,7 @@ var (
 		"skills":      "技能写在 package.json 的 pi.skills",
 		"extensions":  "助手扩展写在 package.json 的 pi.extensions",
 		"slots":       "界面挂点在 client 代码里用 host.contribute 注册",
-		"editorSlots": "界面挂点在 client 代码里用 host.contribute 注册",
+		"editorSlots": "旧剪辑工作台挂点已退场，请删掉这一项；其他界面挂点在 client 代码里用 host.contribute 注册",
 	}
 	packageCanvasNodeKeys = map[string]string{
 		"id": "", "label": "", "defaultTitle": "", "defaultSize": "", "schema": "", "renderer": "", "fields": "",

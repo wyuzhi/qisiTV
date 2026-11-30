@@ -9,7 +9,6 @@ import { createCanvasNode } from "../src/lib/canvas/canvas-project-domain";
 import { getNodeDefinition, getNodeMinSize } from "../src/lib/canvas/node-registry";
 import { getAddNodeMenuCommands, getToolbarTools, resolveAddNodeMenuCommands, resolveToolbarTools, type AddNodeMenuContext } from "../src/lib/canvas/tool-registry";
 import { CanvasNodeType } from "../src/types/canvas";
-import { getEditorSlots } from "../src/lib/plugins/editor-slot-registry";
 import {
     activateClientPluginModule,
     deactivateAllClientPlugins,
@@ -173,13 +172,13 @@ describe("plugin host slots, events, and lifecycle", () => {
         expect(getPluginSlotEntries("app.sidebar").some((e) => e.pluginId === pluginId)).toBe(true);
     });
 
-    test("supports all 27 UI slots and bridges canvas/editor registries with automatic disposal", () => {
+    test("supports all 19 UI slots and bridges canvas registries with automatic disposal", () => {
         const pluginId = "slot-probe-plugin";
         usePluginStore.getState().ensurePlugin({
             id: pluginId,
             name: "挂点测试插件",
             version: "1.0.0",
-            description: "测试全部 27 个挂点",
+            description: "测试全部 19 个挂点",
             permissions: [],
             contributes: {},
         });
@@ -248,28 +247,7 @@ describe("plugin host slots, events, and lifecycle", () => {
         });
         host.contribute("assets.itemActions", { id: "probe-asset-act", label: "素材动作", onSelect: () => {} });
 
-        // 14. All 8 editor slots
-        const editorSlotMappings = [
-            ["editor.leftSidebar.panels", "asset-ingest"],
-            ["editor.rightInspector.sections", "inspector"],
-            ["editor.bottomDock.tabs", "timeline-panel"],
-            ["editor.previewOverlay", "preview-renderer"],
-            ["editor.timeline.trackHeaders", "subtitle-tool"],
-            ["editor.timeline.clipOverlays", "transcription-provider"],
-            ["editor.toolbar.actions", "export-renderer"],
-            ["editor.contextMenu.items", "ai-assistant"],
-        ] as const;
-
-        for (const [slotName, mappedKind] of editorSlotMappings) {
-            host.contribute(slotName, {
-                id: `probe-${slotName}`,
-                title: `测试 ${slotName}`,
-                render: () => null,
-            });
-            expect(getEditorSlots(mappedKind).some((entry) => entry.pluginId === pluginId)).toBe(true);
-        }
-
-        // 15-21. app.page, app.sidebar, app.command, app.settings, project.view, pluginCenter.section
+        // 14-19. app.page, app.sidebar, app.command, app.settings, project.view, pluginCenter.section
         host.contribute("app.page", { title: "测试页面", component: DummyComponent });
         host.contribute("app.sidebar", { id: "probe-nav", label: "测试导航", path: "/p/slot-probe-plugin" });
         host.contribute("app.command", { id: "probe-cmd", title: "测试命令", handler: () => {} });
@@ -300,9 +278,6 @@ describe("plugin host slots, events, and lifecycle", () => {
                 (t) => t.id === `plugin:${pluginId}:main:probe-tb-main`,
             ),
         ).toBe(false);
-        for (const [, mappedKind] of editorSlotMappings) {
-            expect(getEditorSlots(mappedKind).some((entry) => entry.pluginId === pluginId)).toBe(false);
-        }
         expect(getPluginSlotEntries("canvas.contextMenu").some((e) => e.pluginId === pluginId)).toBe(false);
         expect(getPluginSlotEntries("project.view").some((e) => e.pluginId === pluginId)).toBe(false);
         expect(getPluginSlotEntries("pluginCenter.section").some((e) => e.pluginId === pluginId)).toBe(false);

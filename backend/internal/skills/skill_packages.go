@@ -329,7 +329,11 @@ func (s *Service) syncGitHubSkillWithContext(ctx context.Context, skill *model.S
 }
 
 func (s *Service) createSingleMarkdownSkill(userID string, req SkillMutationRequest) (*SkillItem, error) {
-	archive, err := archiveFromMarkdown([]byte(req.Instruction), req.SkillName, req.Description)
+	extraFiles, err := normalizeBuiltinSkillFiles(req.Files)
+	if err != nil {
+		return nil, kernel.BadAuthRequest(err.Error())
+	}
+	archive, err := archiveFromMarkdownWithFiles([]byte(req.Instruction), req.SkillName, req.Description, extraFiles)
 	if err != nil {
 		return nil, err
 	}
@@ -337,10 +341,18 @@ func (s *Service) createSingleMarkdownSkill(userID string, req SkillMutationRequ
 }
 
 func (s *Service) updateSingleMarkdownSkill(skill *model.Skill, req SkillMutationRequest) error {
-	if strings.TrimSpace(req.Instruction) == "" {
+	if strings.TrimSpace(req.Instruction) == "" && len(req.Files) == 0 {
 		return s.repo.SaveSkill(skill)
 	}
-	archive, err := archiveFromMarkdown([]byte(req.Instruction), req.SkillName, req.Description)
+	instruction := req.Instruction
+	if strings.TrimSpace(instruction) == "" {
+		instruction = skill.Instruction
+	}
+	extraFiles, err := normalizeBuiltinSkillFiles(req.Files)
+	if err != nil {
+		return kernel.BadAuthRequest(err.Error())
+	}
+	archive, err := archiveFromMarkdown([]byte(instruction), req.SkillName, req.Description)
 	if err != nil {
 		return err
 	}
@@ -361,12 +373,17 @@ func (s *Service) updateSingleMarkdownSkill(skill *model.Skill, req SkillMutatio
 			archive.Files[f.Path] = b
 		}
 		archive.Metadata.MarketRelease = bundle.MarketRelease
+	}
+	for filePath, data := range extraFiles {
+		archive.Files[filePath] = data
+	}
+	if skill.CurrentVersionID != "" || len(extraFiles) > 0 {
 		archive, err = finalizeSkillArchive(archive.Files, archive.Metadata)
 		if err != nil {
 			return err
 		}
 	}
-	skill.Instruction = req.Instruction
+	skill.Instruction = instruction
 	return s.addSkillArchiveVersion(skill, archive, "markdown", req.MarkdownURL, "", "", "", false)
 }
 

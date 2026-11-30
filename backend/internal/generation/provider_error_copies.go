@@ -2,7 +2,16 @@ package generation
 
 import "strings"
 
-const unsentPreparationMarker = "本次尚未开始生成"
+const (
+	unsentPreparationMarker = "本次尚未开始生成"
+	unsentRequestMarker     = "本次请求尚未提交"
+)
+
+func containsUnsentCopyMarker(value string) bool {
+	return strings.Contains(value, unsentPreparationMarker) ||
+		strings.Contains(value, categoryCopies[CategoryRequestNotSent].Reason) ||
+		strings.Contains(value, certificateTimeRequestNotSentCopy.Reason)
+}
 
 type categoryCopy struct {
 	Reason string
@@ -87,4 +96,47 @@ func joinSentences(parts ...string) string {
 		return out[0]
 	}
 	return strings.Join(out, "。") + "。"
+}
+
+var (
+	certificateTimeRequestNotSentCopy = categoryCopy{
+		Reason: "安全证书校验失败，" + unsentRequestMarker,
+		Action: "电脑系统日期或时间可能不准确，请开启自动同步时间后重试",
+	}
+	certificateTimeNetworkCopy = categoryCopy{
+		Reason: "安全证书校验失败",
+		Action: "电脑系统日期或时间可能不准确，请开启自动同步时间并核对原任务状态后，再决定是否重新生成",
+	}
+)
+
+func certificateTimeFailureFromError(category FailureCategory) Failure {
+	copyText := certificateTimeNetworkCopy
+	if category == CategoryRequestNotSent {
+		copyText = certificateTimeRequestNotSentCopy
+	}
+	return normalizeFailure(Failure{Category: category, Reason: copyText.Reason, Action: copyText.Action})
+}
+
+func persistedCertificateTimeFailure(text string) (Failure, bool) {
+	requestID, taskID := persistedReferenceIDs(text)
+	switch {
+	case strings.HasPrefix(text, certificateTimeRequestNotSentCopy.Reason):
+		return normalizeFailure(Failure{
+			Category:  CategoryRequestNotSent,
+			Reason:    certificateTimeRequestNotSentCopy.Reason,
+			Action:    certificateTimeRequestNotSentCopy.Action,
+			RequestID: requestID,
+			TaskID:    taskID,
+		}), true
+	case strings.HasPrefix(text, certificateTimeNetworkCopy.Reason):
+		return normalizeFailure(Failure{
+			Category:  CategoryNetwork,
+			Reason:    certificateTimeNetworkCopy.Reason,
+			Action:    certificateTimeNetworkCopy.Action,
+			RequestID: requestID,
+			TaskID:    taskID,
+		}), true
+	default:
+		return Failure{}, false
+	}
 }

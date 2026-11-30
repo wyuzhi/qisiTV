@@ -132,19 +132,15 @@ func managedImageOptions(input Input) map[string]any {
 	if n, err := strconv.Atoi(config.Count); err == nil && n > 0 {
 		options["n"] = n
 	}
-	if config.TransparentBackground == "true" {
-		options["background"] = "transparent"
-		options["output_format"] = "png"
-	}
 	family := providerpreset.SeedreamFamily(config.Model)
-	if config.SeedreamOutputFormat != "" {
-		format := config.SeedreamOutputFormat
+	if format := resolvedImageOutputFormat(input.ImageCapability, config, false); format != "" {
 		if family != "" && strings.EqualFold(format, "webp") {
 			format = "png"
 		}
 		options["output_format"] = format
 	}
 	if config.TransparentBackground == "true" {
+		options["background"] = "transparent"
 		options["output_format"] = "png"
 	}
 	if config.SeedreamMode == "layers" {
@@ -166,6 +162,7 @@ func managedImageOptions(input Input) map[string]any {
 	if family != "" {
 		options["watermark"] = config.SeedreamWatermark == "true"
 	}
+	applyDeclaredImageControls(input.ImageCapability, config, options)
 	return options
 }
 

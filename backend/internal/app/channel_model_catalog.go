@@ -37,5 +37,3 @@ func (s *Service) catalogExtraSource() modelcatalog.CatalogExtraSource {
 	}
 	return extraChannelModelCatalogItems
 }
-
-func channelModelsUpstreamError(err error) error { return generation.ChannelModelsUpstreamError(err) }

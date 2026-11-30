@@ -30,9 +30,15 @@ type MediaDiscovery struct {
 }
 
 type MediaTaskControl struct {
-	Type     string `json:"type,omitempty"`
-	Required bool   `json:"required,omitempty"`
-	MaxChars int    `json:"max_chars,omitempty"`
+	Type        string         `json:"type,omitempty"`
+	Enum        []any          `json:"enum,omitempty"`
+	Min         *float64       `json:"min,omitempty"`
+	Max         *float64       `json:"max,omitempty"`
+	Step        *float64       `json:"step,omitempty"`
+	Required    bool           `json:"required,omitempty"`
+	MaxChars    int            `json:"max_chars,omitempty"`
+	Default     any            `json:"default,omitempty"`
+	VisibleWhen map[string]any `json:"visible_when,omitempty"`
 }
 
 type MediaCapability struct {

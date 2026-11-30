@@ -5,6 +5,7 @@ import { AssistantEntry, CompactionEntry, LiveDoc, ToolResultEntry, UserEntry } 
 import { turnChange } from './canvas-turn.mjs';
 import { publicPlan } from './plan.mjs';
 import { supplementContent } from './durable-extensions.mjs';
+import { redactSensitiveToolArgs } from './durable-approval.mjs';
 import {
   durableCompletion,
   durableReasoningSegments,
@@ -665,7 +666,7 @@ export function createDurableTurnLifecycle({
           if ((slot.status === 'running' || slot.status === 'sleeping' || slot.status === 'done') && !startedTools.has(slot.callId)) {
             startedTools.add(slot.callId);
             startedSlotMeta.set(slot.callId, { name: slot.name, parentCallId: slot.parentCallId });
-            events.push({ type: 'tool_execution_start', toolCallId: slot.callId, toolName: slot.name, args: slot.arguments || {} });
+            events.push({ type: 'tool_execution_start', toolCallId: slot.callId, toolName: slot.name, args: redactSensitiveToolArgs(slot.arguments || {}) });
           }
           if (slot.status === 'sleeping') {
             currentSleepingCallIds.add(slot.callId);

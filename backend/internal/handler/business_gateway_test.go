@@ -40,7 +40,7 @@ func TestBusinessGatewayListsCallsAndBlocksPaidGeneration(t *testing.T) {
 		t.Fatal("expected non-nil business gateway")
 	}
 
-	items, total := gw.ListBusinessTools("asset", "", false, 0, 10)
+	items, total := gw.ListBusinessTools("", "asset", "", false, 0, 10)
 	if total < 2 || len(items) < 2 {
 		t.Fatalf("expected asset tools in catalog, got total=%d items=%+v", total, items)
 	}
@@ -130,6 +130,15 @@ func TestBusinessGatewayBlocksPaidApprovalCanvasMutationsSSEAndCapsMemory(t *tes
 		func() {
 			api.GET("/tasks/:id/text-events", func(c *gin.Context) { t.Fatal("task sse must be blocked") })
 		},
+		func() {
+			api.POST("/canvas-workflows/:id/runs", func(c *gin.Context) { t.Fatal("workflow run must be blocked for assistant") })
+		},
+		func() {
+			api.POST("/canvas-workflow-runs/:id/retry", func(c *gin.Context) { t.Fatal("workflow retry must be blocked for assistant") })
+		},
+		func() {
+			api.POST("/canvas-workflow-runs/:id/select-image", func(c *gin.Context) { t.Fatal("workflow select-image must be blocked for assistant") })
+		},
 	} {
 		fn()
 	}
@@ -158,6 +167,9 @@ func TestBusinessGatewayBlocksPaidApprovalCanvasMutationsSSEAndCapsMemory(t *tes
 	}{
 		{"business_post_timeline_transcriptions", nil, "generation_approval_required"},
 		{"business_post_creation_runs_id_submissions_approve", map[string]string{"id": "run-1"}, "generation_approval_required"},
+		{"business_post_canvas_workflows_id_runs", map[string]string{"id": "wf-1"}, "generation_approval_required"},
+		{"business_post_canvas_workflow_runs_id_retry", map[string]string{"id": "run-1"}, "generation_approval_required"},
+		{"business_post_canvas_workflow_runs_id_select_image", map[string]string{"id": "run-1"}, "generation_approval_required"},
 		{"business_post_creation_runs_id_proposal_approve", map[string]string{"id": "run-1"}, "generation_approval_required"},
 		{"business_post_creation_runs_id_canvas", map[string]string{"id": "run-1"}, "use_canvas_operation"},
 		{"business_post_creation_runs_id_canvas_commit", map[string]string{"id": "run-1"}, "use_canvas_operation"},

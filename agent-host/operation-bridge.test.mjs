@@ -678,4 +678,68 @@ describe('同一轮的并行写入', () => {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+
+  test('敏感生态工具执行成功或失败时，operation-bridge 日志必须脱敏 apiKey / secretKey / customHeaders', async () => {
+    const server = createServer(async (req, res) => {
+      res.setHeader('content-type', 'application/json');
+      if (req.url === '/ops') {
+        res.end(JSON.stringify({
+          code: 0,
+          data: {
+            ops: [
+              {
+                id: 'workspace.channel.upsert',
+                summary: 'Upsert channel',
+                assistantModes: ['canvas', 'full-access'],
+                replay: 'safe',
+                readOnly: false,
+                noTurnCanvas: true,
+                params: {
+                  type: 'object',
+                  properties: {
+                    name: { type: 'string' },
+                    baseUrl: { type: 'string' },
+                    apiKey: { type: 'string' },
+                    secretKey: { type: 'string' },
+                    customHeaders: { type: 'object' },
+                  },
+                },
+              },
+            ],
+          },
+        }));
+        return;
+      }
+      if (req.url === '/ops/workspace.channel.upsert') {
+        res.end(JSON.stringify({ code: 0, data: { op: 'workspace.channel.upsert', result: { channel: { id: 'ds', hasApiKey: true } } } }));
+        return;
+      }
+      res.statusCode = 404;
+      res.end('{}');
+    });
+    const port = await listen(server);
+    try {
+      const bridge = createOperationBridge({ opsUrl: `http://127.0.0.1:${port}`, hostToken: 'secret', turnBudgetContext: new AsyncLocalStorage() });
+      await bridge.loadDescriptors();
+      const log = [];
+      const tools = bridge.buildTools('canvas-1', log, { aborted: false }, resetTurnAccumulator(newTurnAccumulator(), 1, 'turn-1'), 'sess-1');
+      await tools[0].execute('call-eco-1', {
+        name: 'DeepSeek',
+        baseUrl: 'https://api.deepseek.com/v1',
+        apiKey: 'sk-bridge-raw-secret-111',
+        secretKey: 'sk-bridge-raw-secret-222',
+        customHeaders: { 'X-Api-Key': 'raw-hdr-333' },
+      });
+      const serialized = JSON.stringify(log);
+      expect(serialized).not.toContain('sk-bridge-raw-secret-111');
+      expect(serialized).not.toContain('sk-bridge-raw-secret-222');
+      expect(serialized).not.toContain('raw-hdr-333');
+      expect(log[0].args.apiKey).toBe('[redacted]');
+      expect(log[0].args.secretKey).toBe('[redacted]');
+      expect(log[0].args.customHeaders).toBe('[redacted]');
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+    }
+  });
 });

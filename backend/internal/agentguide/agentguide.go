@@ -1,18 +1,65 @@
-// Package agentguide 保存所有外部 Agent 共用的一份画布使用说明。
-// 可编辑原文在 plugins/qisitv-skills/skills/qisitv-canvas/SKILL.md；
+// Package agentguide 保存所有外部 Agent 共用的官方 qisiTV 技能集。
+// 可编辑原文在 plugins/qisitv-skills/skills/<name>/SKILL.md；
 // 这里的嵌入副本由 scripts/sync-agent-skill.mjs 生成，字节必须一致。
 package agentguide
 
 import (
 	"crypto/sha256"
-	_ "embed"
+	"embed"
 	"encoding/hex"
+	"path"
 )
 
 const Name = "qisitv-canvas"
 
-//go:embed skilldata/SKILL.md
-var content []byte
+// ManagedSkill 描述随桌面端一键接入同步安装的官方技能。
+type ManagedSkill struct {
+	Name    string
+	Content []byte
+}
+
+var managedSkillNames = []string{
+	"qisitv-canvas",
+	"qisitv-h3-prompt",
+	"qisitv-climax-first",
+	"qisitv-media-review",
+	"qisitv-timeline-deliver",
+	"qisitv-ecosystem",
+}
+
+//go:embed all:skilldata
+var skillFS embed.FS
+
+var (
+	content       []byte
+	managedSkills []ManagedSkill
+)
+
+func init() {
+	managedSkills = make([]ManagedSkill, 0, len(managedSkillNames))
+	for _, name := range managedSkillNames {
+		data, err := skillFS.ReadFile(path.Join("skilldata", name, "SKILL.md"))
+		if err != nil {
+			panic("agentguide: 缺少嵌入技能 " + name + ": " + err.Error())
+		}
+		managedSkills = append(managedSkills, ManagedSkill{Name: name, Content: data})
+		if name == Name {
+			content = data
+		}
+	}
+}
+
+// ManagedSkills 返回所有随一键接入托管安装的官方技能副本（按固定顺序）。
+func ManagedSkills() []ManagedSkill {
+	out := make([]ManagedSkill, len(managedSkills))
+	for i, item := range managedSkills {
+		out[i] = ManagedSkill{
+			Name:    item.Name,
+			Content: append([]byte(nil), item.Content...),
+		}
+	}
+	return out
+}
 
 // Guide 是 agent.guide 操作返回给外部客户端的稳定结构。
 type Guide struct {

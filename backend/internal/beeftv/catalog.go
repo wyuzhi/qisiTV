@@ -5,16 +5,18 @@ import (
 	"strings"
 	"unicode"
 
+	"qisitv/backend/internal/channelurl"
 	"qisitv/backend/internal/modelcatalog"
 	"qisitv/backend/internal/pricing"
 	"qisitv/backend/internal/providerpreset"
 	"qisitv/backend/internal/workspace"
 )
 
-func applyCatalogSnapshot(store *workspace.ProviderConfig, models []CatalogModel, previousAccountID, nextAccountID, authorizationID string) (int64, bool, error) {
+func applyCatalogSnapshot(store *workspace.ProviderConfig, baseURL string, models []CatalogModel, previousAccountID, nextAccountID, authorizationID string) (int64, bool, error) {
 	if store == nil {
 		return 0, false, nil
 	}
+	canonicalBase, hasCanonicalBase := channelurl.CanonicalBeefTVOrigin(baseURL)
 	return store.UpdateCatalog(authorizationID, func(config map[string]any) (string, error) {
 		// Reconnecting replaces the official channel saved under the pre-rename ID.
 		channels := withoutLegacyOfficialChannel(config["channels"])
@@ -126,25 +128,33 @@ func applyCatalogSnapshot(store *workspace.ProviderConfig, models []CatalogModel
 			}
 			channel["apiKey"] = ""
 			channel["credentialRef"] = CredentialRef
+			if hasCanonicalBase {
+				channel["baseUrl"] = canonicalBase
+			}
 			channels[index] = channel
 			replaced = true
 			break
 		}
 		if !replaced {
-			channels = append([]any{map[string]any{
+			entry := map[string]any{
 				"id": ChannelID, "models": nextModels, "modelProfiles": nextProfiles,
 				"apiKey": "", "credentialRef": CredentialRef, "enabled": true,
-			}}, channels...)
+			}
+			if hasCanonicalBase {
+				entry["baseUrl"] = canonicalBase
+			}
+			channels = append([]any{entry}, channels...)
 		}
 		config["channels"] = channels
 		return "", nil
 	})
 }
 
-func clearBeefTVModels(store *workspace.ProviderConfig) (int64, bool, error) {
+func clearBeefTVModels(store *workspace.ProviderConfig, baseURL string) (int64, bool, error) {
 	if store == nil {
 		return 0, false, nil
 	}
+	canonicalBase, hasCanonicalBase := channelurl.CanonicalBeefTVOrigin(baseURL)
 	return store.UpdateCatalog("", func(config map[string]any) (string, error) {
 		channels, _ := config["channels"].([]any)
 		for index, raw := range channels {
@@ -155,8 +165,37 @@ func clearBeefTVModels(store *workspace.ProviderConfig) (int64, bool, error) {
 			channel["models"] = []any{}
 			channel["modelProfiles"] = []any{}
 			channel["apiKey"] = ""
+			if hasCanonicalBase {
+				channel["baseUrl"] = canonicalBase
+			}
 			delete(channel, "credentialRef")
 			channels[index] = channel
+		}
+		config["channels"] = channels
+		return "", nil
+	})
+}
+
+func syncBeefTVBaseURL(store *workspace.ProviderConfig, baseURL string) (int64, bool, error) {
+	if store == nil {
+		return 0, false, nil
+	}
+	canonicalBase, ok := channelurl.CanonicalBeefTVOrigin(baseURL)
+	if !ok {
+		return 0, false, nil
+	}
+	return store.UpdateCatalog("", func(config map[string]any) (string, error) {
+		channels, _ := config["channels"].([]any)
+		for index, raw := range channels {
+			channel, ok := raw.(map[string]any)
+			if !ok || channel["id"] != ChannelID {
+				continue
+			}
+			if current, _ := channel["baseUrl"].(string); current != canonicalBase {
+				channel["baseUrl"] = canonicalBase
+				channels[index] = channel
+			}
+			break
 		}
 		config["channels"] = channels
 		return "", nil

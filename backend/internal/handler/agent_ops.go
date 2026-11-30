@@ -62,7 +62,7 @@ func RegisterAgentOpsRoutes(r gin.IRouter, svc agentOpsService, store *agentops.
 			return
 		}
 		caller = withRequestScope(caller, scope)
-		ok(c, gin.H{"ops": registry.List(caller), "readOnly": caller.ReadOnly, "client": clientLabel, "caller": caller.Kind, "approvalMode": caller.EffectiveApprovalMode()})
+		ok(c, gin.H{"ops": registry.List(caller), "namespaces": operations.DefaultNamespaces(), "readOnly": caller.ReadOnly, "client": clientLabel, "caller": caller.Kind, "approvalMode": caller.EffectiveApprovalMode()})
 	})
 
 	r.POST("/ops/clients", func(c *gin.Context) {
@@ -240,6 +240,9 @@ func RegisterAgentOpsRoutes(r gin.IRouter, svc agentOpsService, store *agentops.
 			})
 			return
 		}
+		if result != nil && result.Undone && result.CanvasID != "" && result.Revision > 0 {
+			registry.PublishCanvasRevision(user.ID, result.CanvasID, result.Revision)
+		}
 		ok(c, result)
 	})
 
@@ -298,10 +301,14 @@ func RegisterAgentOpsRoutes(r gin.IRouter, svc agentOpsService, store *agentops.
 			return
 		}
 		caller = withRequestScope(caller, scope)
+		turnCanvasID := ""
+		if scope != nil {
+			turnCanvasID = strings.TrimSpace(scope.CanvasID)
+		}
 		result, execErr := registry.Execute(agentops.Request{
 			Context: c.Request.Context(),
 			OpID:    req.OpID, Op: c.Param("op"), UserID: user.ID, Caller: caller, Params: req.Params,
-			TurnID: turnID,
+			TurnID: turnID, TurnCanvasID: turnCanvasID,
 		})
 		if execErr != nil {
 			opErr := agentops.AsError(execErr)

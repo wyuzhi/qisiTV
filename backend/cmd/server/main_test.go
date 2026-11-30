@@ -122,7 +122,7 @@ func TestCORSPreflightTraceHeadersRespectConfiguredOrigins(t *testing.T) {
 			if got := response.Header().Get("Access-Control-Allow-Origin"); got != tc.origin {
 				t.Fatalf("allowed origin = %q, want %q", got, tc.origin)
 			}
-			for _, requested := range []string{"traceparent", "x-canvas-trace-id"} {
+			for _, requested := range []string{"traceparent", "x-canvas-trace-id", "x-canvas-stream-client"} {
 				found := false
 				for _, allowed := range strings.Split(response.Header().Get("Access-Control-Allow-Headers"), ",") {
 					if strings.EqualFold(strings.TrimSpace(allowed), requested) {

@@ -28,7 +28,6 @@ const TasksPage = lazy(() => import("@/pages/tasks"));
 const EnginePage = lazy(() => import("@/pages/engine"));
 const LocalSetupPage = lazy(() => import("@/pages/local-setup"));
 const SkillsPage = lazy(() => import("@/pages/skills/marketplace"));
-const TestVoiceRecording = lazy(() => import("@/pages/test-voice-recording"));
 const UserLayout = lazy(() => import("@/layouts/user-layout"));
 const RequireFeature = lazy(() => import("@/components/workspace/require-feature").then((module) => ({ default: module.RequireFeature })));
 
@@ -147,7 +146,6 @@ export const router = createWorkspaceRouter([
             { path: "/engine", element: deferred(<EnginePage />) },
             { path: "/local", element: isEngineWebsite() ? <Navigate to="/engine" replace /> : deferred(<LocalSetupPage />) },
             { path: "/agents", element: isBrowserWorkspace() ? deferred(<LocalSetupPage />) : deferred(<AgentsPage />) },
-            { path: "/test-voice-recording", element: deferred(<TestVoiceRecording />) },
             {
                 path: "/projects",
                 element: deferred(<CanvasPage />),

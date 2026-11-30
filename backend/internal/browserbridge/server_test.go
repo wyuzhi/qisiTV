@@ -126,8 +126,12 @@ func TestHostValidationAndPrivateNetworkPreflight(t *testing.T) {
 	r.RemoteAddr = "127.0.0.1:10000"
 	r.Header.Set("Origin", testOrigin)
 	r.Header.Set("Access-Control-Request-Private-Network", "true")
+	r.Header.Set("Access-Control-Request-Headers", "X-Canvas-Stream-Client, X-QisiTV-Session")
 	w = httptest.NewRecorder()
 	bridge.ServeHTTP(w, r)
+	if !strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), "X-Canvas-Stream-Client") {
+		t.Fatal("canvas event stream header missing from preflight")
+	}
 	if w.Code != 204 || w.Header().Get("Access-Control-Allow-Private-Network") != "true" || w.Header().Get("Access-Control-Allow-Origin") != testOrigin {
 		t.Fatalf("preflight failed: %+v", w)
 	}

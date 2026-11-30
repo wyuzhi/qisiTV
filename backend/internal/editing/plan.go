@@ -73,14 +73,20 @@ type Clip struct {
 	SubtitleEntryIndex *int         `json:"subtitleEntryIndex,omitempty"`
 }
 
-// Volume 缺省为 1；显式的 0 必须保留为静音。
+// Volume 缺省为 1；显式的 0 必须保留为静音；字幕支持 lines 字符串数组自动拼成多行 text。
 func (clip *Clip) UnmarshalJSON(data []byte) error {
 	type plain Clip
-	value := plain{Volume: 1}
-	if err := json.Unmarshal(data, &value); err != nil {
+	aux := struct {
+		plain
+		Lines []string `json:"lines"`
+	}{plain: plain{Volume: 1}}
+	if err := json.Unmarshal(data, &aux); err != nil {
 		return err
 	}
-	*clip = Clip(value)
+	*clip = Clip(aux.plain)
+	if len(aux.Lines) > 0 && strings.TrimSpace(clip.Text) == "" {
+		clip.Text = strings.Join(aux.Lines, "\n")
+	}
 	return nil
 }
 

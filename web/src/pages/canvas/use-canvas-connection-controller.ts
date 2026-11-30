@@ -9,7 +9,7 @@ import { batchSourceRestriction, buildBatchConnectionCreateRequest, hasBatchConn
 import { batchReferenceHandleAtY } from "@/lib/canvas/canvas-batch-table";
 import { connectedNodeCenterFromEdgeDrop } from "@/lib/canvas/canvas-connected-node-placement";
 import { canvasConnectionError } from "@/lib/canvas/canvas-connection-policy";
-import { attachNodeToStoryboardRow, createCanvasNode, getConnectionTargetAnchor, isHiddenBatchChild, normalizeConnection, storyboardHandleAtY, storyboardPromptTemplateMetadata, storyboardRowFromHandle } from "@/lib/canvas/canvas-project-domain";
+import { attachStoryboardConnections, createCanvasNode, getConnectionTargetAnchor, isHiddenBatchChild, normalizeConnection, storyboardHandleAtY, storyboardRowFromHandle } from "@/lib/canvas/canvas-project-domain";
 import { createCanvasDrawingFromImage } from "@/lib/canvas/canvas-drawing-storage";
 import type { CanvasDrawingEngine } from "@/lib/canvas/canvas-drawing-engine";
 import { isFrameNode, isNodeHiddenByCollapsedFrame } from "@/lib/canvas/canvas-frame";
@@ -333,8 +333,10 @@ export function useCanvasConnectionController({
             message.warning(reason);
             return plan;
         }
-        setNodes((currentNodes) => plan.connections.reduce((current, connection) => attachNodeToStoryboardRow(current, connection), currentNodes));
-        setConnections((currentConnections) => [...currentConnections, ...plan.connections]);
+        const attached = attachStoryboardConnections(nodesRef.current, connectionsRef.current, plan.connections);
+        connectionsRef.current = attached.connections;
+        setConnections(attached.connections);
+        if (attached.nodes !== nodesRef.current) setNodes(attached.nodes);
         pageUi.getState().setContextMenu(null);
         const skippedCount = plan.skipped.length;
         const duplicateCount = plan.duplicates.length;
@@ -363,10 +365,14 @@ export function useCanvasConnectionController({
         }
         const exists = connectionsRef.current.find((item) => item.fromNodeId === fromNodeId && item.toNodeId === toNodeId && item.fromHandleId === fromHandleId && item.toHandleId === toHandleId);
         if (exists) {
-            setConnections((currentConnections) => currentConnections.map((item) => item.id === exists.id ? { ...item, fromAnchorRatio, toAnchorRatio } : item));
+            const nextConnections = connectionsRef.current.map((item) => item.id === exists.id ? { ...item, fromAnchorRatio, toAnchorRatio } : item);
+            connectionsRef.current = nextConnections;
+            setConnections(nextConnections);
         } else {
-            setConnections((currentConnections) => [...currentConnections, { id: `conn-${Date.now()}`, fromNodeId, toNodeId, fromHandleId, toHandleId, fromAnchorRatio, toAnchorRatio }]);
-            setNodes((currentNodes) => attachNodeToStoryboardRow(currentNodes, { fromNodeId, toNodeId, fromHandleId, toHandleId }));
+            const attached = attachStoryboardConnections(nodesRef.current, connectionsRef.current, [{ id: nanoid(), fromNodeId, toNodeId, fromHandleId, toHandleId, fromAnchorRatio, toAnchorRatio }]);
+            connectionsRef.current = attached.connections;
+            setConnections(attached.connections);
+            if (attached.nodes !== nodesRef.current) setNodes(attached.nodes);
         }
         pageUi.getState().setContextMenu(null);
     }, [pageUi, projectId, config, connectionsRef, message, nodesRef, setConnections, setNodes]);
@@ -377,8 +383,9 @@ export function useCanvasConnectionController({
         const batchSourceNodes = batchSourceNodeIds
             .map((nodeId) => nodesRef.current.find((node) => node.id === nodeId))
             .filter((node): node is CanvasNodeData => Boolean(node));
-        const storyboardRow = batchSourceNodeIds.length ? undefined : nodeType === CanvasNodeType.Video ? storyboardRowFromHandle(nodesRef.current, pending.connection.nodeId, pending.connection.handleId) : undefined;
-        const videoPrompt = storyboardRow ? (storyboardRow.videoMotionPrompt || storyboardRow.plotDescription).trim() : "";
+        const storyboardRow = !batchSourceNodeIds.length && pending.connection.handleType === "source" && (nodeType === CanvasNodeType.Video || nodeType === CanvasNodeType.Image)
+            ? storyboardRowFromHandle(nodesRef.current, pending.connection.nodeId, pending.connection.handleId)
+            : undefined;
         const sourceNode = pending.connection.handleType === "source" ? nodesRef.current.find((node) => node.id === pending.connection.nodeId) : undefined;
         const batchScriptPrompt = batchSourceNodes
             .filter((node) => node.type === CanvasNodeType.Text)
@@ -399,7 +406,9 @@ export function useCanvasConnectionController({
             : nodeType === CanvasNodeType.Script && scriptPrompt
               ? { prompt: scriptPrompt, composerContent: scriptPrompt }
             : nodeType === CanvasNodeType.Video && storyboardRow
-              ? preferredMediaGeneratorMetadata(config, "video", { prompt: videoPrompt, composerContent: videoPrompt, ...storyboardPromptTemplateMetadata(storyboardRow, "video"), generationMode: "video" as const, videoEditOperation: "text_to_video" as const, workflowKind: "shot" as const, workflowTitle: `镜头 ${storyboardRow.shotNumber} 视频`, shotIndex: storyboardRow.shotNumber, seconds: String(storyboardRow.durationSeconds), status: NODE_STATUS_IDLE })
+              ? preferredMediaGeneratorMetadata(config, "video", { generationMode: "video" as const, videoEditOperation: "text_to_video" as const, seconds: String(storyboardRow.durationSeconds), status: NODE_STATUS_IDLE })
+            : nodeType === CanvasNodeType.Image && storyboardRow
+              ? preferredMediaGeneratorMetadata(config, "image", { status: NODE_STATUS_IDLE })
             : nodeType === CanvasNodeType.Image || nodeType === CanvasNodeType.Video || nodeType === CanvasNodeType.Audio
               ? preferredMediaGeneratorMetadata(config, nodeType === CanvasNodeType.Image ? "image" : nodeType === CanvasNodeType.Video ? "video" : "audio")
               : undefined;
@@ -420,7 +429,6 @@ export function useCanvasConnectionController({
               ? pending.position
               : connectedNodeCenterFromEdgeDrop(pending.position, spec, pending.connection.handleType);
         const newNode = createCanvasNode(nodeType, position, metadata);
-        if (storyboardRow) newNode.title = `镜头 ${storyboardRow.shotNumber} · 视频`;
         if (batchSourceNodeIds.length && nodeType === CanvasNodeType.Drawing) {
             message.error("批量连接暂不支持创建绘图，请先连接到普通节点");
             closeConnectionCreateMenu();
@@ -438,13 +446,12 @@ export function useCanvasConnectionController({
                 setConnecting(null);
                 return;
             }
-            const nextConnections = [...connectionsRef.current, ...batchPlan.connections];
-            const nextNodes = batchPlan.connections.reduce((currentNodes, connection) => attachNodeToStoryboardRow(currentNodes, connection), [...nodesRef.current, newNode]);
-            onConnectedNodeCreated?.(newNode, pending.connection.nodeId);
-            nodesRef.current = nextNodes;
-            connectionsRef.current = nextConnections;
-            setNodes(nextNodes);
-            setConnections(nextConnections);
+            const attached = attachStoryboardConnections([...nodesRef.current, newNode], connectionsRef.current, batchPlan.connections);
+            const createdNode = attached.nodes.find((node) => node.id === newNode.id) || newNode;
+            onConnectedNodeCreated?.(createdNode, pending.connection.nodeId);
+            connectionsRef.current = attached.connections;
+            setNodes(attached.nodes);
+            setConnections(attached.connections);
             pageUi.getState().setSelectedNodeIds(new Set([newNode.id]));
             pageUi.getState().setSelectedConnectionId(null);
             pageUi.getState().setDialogNodeId(nodeType !== CanvasNodeType.Text && nodeType !== CanvasNodeType.BatchTable && canOpenCanvasNodePromptPanel(newNode) ? newNode.id : null);
@@ -507,10 +514,13 @@ export function useCanvasConnectionController({
         const toHandleId = connection.toNodeId === pending.connection.nodeId ? pending.connection.handleId : undefined;
         const fromAnchorRatio = connection.fromNodeId === pending.connection.nodeId ? pending.connection.anchorRatio : 0.5;
         const toAnchorRatio = connection.toNodeId === pending.connection.nodeId ? pending.connection.anchorRatio : 0.5;
-        const connected = { ...connection, fromHandleId, toHandleId, fromAnchorRatio, toAnchorRatio };
-        onConnectedNodeCreated?.(newNode, pending.connection.nodeId);
-        setNodes((currentNodes) => attachNodeToStoryboardRow([...currentNodes, newNode], connected));
-        setConnections((currentConnections) => [...currentConnections, { id: nanoid(), ...connected }]);
+        const connected = { id: nanoid(), ...connection, fromHandleId, toHandleId, fromAnchorRatio, toAnchorRatio };
+        const attached = attachStoryboardConnections([...nodesRef.current, newNode], connectionsRef.current, [connected]);
+        const createdNode = attached.nodes.find((node) => node.id === newNode.id) || newNode;
+        onConnectedNodeCreated?.(createdNode, pending.connection.nodeId);
+        connectionsRef.current = attached.connections;
+        setNodes(attached.nodes);
+        setConnections(attached.connections);
         pageUi.getState().setSelectedNodeIds(new Set([newNode.id]));
         pageUi.getState().setSelectedConnectionId(null);
         if (nodeType === CanvasNodeType.Drawing) setDrawingNodeId(newNode.id);

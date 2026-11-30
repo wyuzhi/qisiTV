@@ -4,8 +4,9 @@ import { Check, Plus } from "lucide-react";
 import { Switch } from "@/components/ui/base/switch";
 import "./image-size-picker.css";
 import type { ImageCapabilityConfig } from "@/lib/model-capabilities";
-import { IMAGE_RATIOS, IMAGE_RESOLUTIONS, imagePresetForRatio, imageResolutionUsesQuality, imageSizeConfigWithPresets, imageSizePresets, imageTierAvailable } from "@/lib/image-size-presets";
+import { ALL_IMAGE_RESOLUTIONS, IMAGE_RATIOS, IMAGE_RESOLUTIONS, imagePresetForRatio, imagePresetFromPixels, imageResolutionUsesQuality, imageSizeConfigWithPresets, imageSizePresets, imageTierAvailable } from "@/lib/image-size-presets";
 import type { ImageResolutionTier } from "@/lib/image-resolution-tiers";
+import { validateDeclaredImageSize } from "@/services/api/image-validation";
 
 export function ImageSizePresetsEditor({ profile, disabled, onChange }: { profile: ImageCapabilityConfig; disabled?: boolean; onChange: (size: ImageCapabilityConfig["size"]) => void }) {
     const presets = imageSizePresets(profile);
@@ -16,14 +17,22 @@ export function ImageSizePresetsEditor({ profile, disabled, onChange }: { profil
         if (disabled) return;
         update(tier, enabled ? ratios : []);
     };
-    const update = (tier: ImageResolutionTier, ratios: string[]) => {
+    const update = (tier: ImageResolutionTier, entries: string[]) => {
         if (disabled) return false;
         try {
             const next = [
                 ...new Map(
-                    ratios.map((ratio) => {
-                        const normalized = imagePresetForRatio(tier, ratio);
-                        const preset = presets.find((preset) => preset.tier === tier && preset.ratio === normalized.ratio) || normalized;
+                    entries.map((entry) => {
+                        const pixelMatch = entry.trim().match(/^(\d+)\s*[x×]\s*(\d+)$/i);
+                        if (pixelMatch) {
+                            const width = Number(pixelMatch[1]);
+                            const height = Number(pixelMatch[2]);
+                            validateDeclaredImageSize(width, height);
+                            const preset = imagePresetFromPixels(tier, width, height);
+                            return [preset.ratio, preset] as const;
+                        }
+                        const normalized = imagePresetForRatio(tier, entry);
+                        const preset = presets.find((item) => item.tier === tier && item.ratio === normalized.ratio) || normalized;
                         return [preset.ratio, preset] as const;
                     }),
                 ).values(),
@@ -32,24 +41,30 @@ export function ImageSizePresetsEditor({ profile, disabled, onChange }: { profil
             setErrors((current) => ({ ...current, [tier]: "" }));
             return true;
         } catch (reason) {
-            setErrors((current) => ({ ...current, [tier]: reason instanceof Error ? reason.message : "比例格式无效" }));
+            setErrors((current) => ({ ...current, [tier]: reason instanceof Error ? reason.message : "比例或尺寸格式无效" }));
             return false;
         }
     };
     const addRatio = (tier: ImageResolutionTier) => {
-        const ratios = (drafts[tier] || "")
+        const entries = (drafts[tier] || "")
             .split(/[,，\n]/)
             .map((value) => value.trim())
             .filter(Boolean);
-        if (!ratios.length) return;
-        if (update(tier, [...presets.filter((preset) => preset.tier === tier).map((preset) => preset.ratio), ...ratios])) {
+        if (!entries.length) return;
+        const existingEntries = presets
+            .filter((preset) => preset.tier === tier)
+            .map((preset) => (profile.size.parameter === "size" ? preset.size : preset.ratio));
+        if (update(tier, [...existingEntries, ...entries])) {
             setDrafts((current) => ({ ...current, [tier]: "" }));
         }
     };
+    const visibleEditorTiers = ALL_IMAGE_RESOLUTIONS.filter(
+        (tier) => (IMAGE_RESOLUTIONS as readonly string[]).includes(tier) || presets.some((preset) => preset.tier === tier),
+    );
     return (
         <div className="image-size-presets-editor">
             <p className="image-size-editor-intro">点选支持的比例，再次点击可移除。尺寸自动换算，已有精确尺寸保持不变。</p>
-            {IMAGE_RESOLUTIONS.map((tier) => {
+            {visibleEditorTiers.map((tier) => {
                 const items = presets.filter((preset) => preset.tier === tier);
                 const ratios = [...new Set([...IMAGE_RATIOS, ...items.map((item) => item.ratio)])];
                 return (
@@ -95,7 +110,7 @@ export function ImageSizePresetsEditor({ profile, disabled, onChange }: { profil
                                     aria-invalid={Boolean(errors[tier])}
                                     aria-describedby={errors[tier] ? `${id}-${tier}-error` : undefined}
                                     disabled={disabled}
-                                    placeholder="其他比例，如 17:11"
+                                    placeholder="比例或像素，如 17:11 或 1920x1080"
                                     value={drafts[tier] || ""}
                                     onChange={(event) => {
                                         setDrafts((current) => ({ ...current, [tier]: event.target.value }));

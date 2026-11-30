@@ -69,8 +69,7 @@ description: 插件的 package.json 字段、权限、界面挂点、宿主事�
 BeefTV 不在独立 JS 沙箱里隔离插件代码（插件运行在同一页面和本机环境，因此仍应只安装信任来源的插件），但宿主对能力接口会按 `package.json` 声明的 `permissions` 做实际校验：
 
 - 缺少对应能力权限时，`host.ai`、`host.assets`、`host.media`、`host.api`、`host.ops.call` 和 `host.channels` 会按权限裁剪或直接拒绝调用。
-- 缺少剪辑权限时，对应 `editor.*` 挂点不会展示。
-- 仅 `host.contribute` 的非剪辑画布/页面 UI 挂点（例如菜单项、设置页、侧栏）不做额外运行时权限拦截。
+- 仅 `host.contribute` 的画布/页面 UI 挂点（例如菜单项、设置页、侧栏）不做额外运行时权限拦截。
 
 | 权限 | 含义 |
 | --- | --- |
@@ -88,9 +87,8 @@ BeefTV 不在独立 JS 沙箱里隔离插件代码（插件运行在同一页面
 | `external.open` | 打开外部详情 |
 | `ui.slot` | 挂载界面扩展位 |
 | `settings.write` | 读写本插件创建的自有命名空间模型渠道及探测在线模型目录（脱敏已保存密钥与请求头，不允许覆盖官方、历史官方标识、内置预设、系统内置、受管凭证或非本插件创建的渠道） |
-| `timeline.read` | 读取时间线（`editor.preview-renderer`、`editor.ai-assistant` 需要） |
-| `timeline.command`、`timeline.write` | 修改时间线（`editor.timeline-panel`、`editor.inspector`、`editor.asset-ingest`、`editor.subtitle-tool`、`editor.transcription-provider` 需要） |
-| `export.run` | 导出（`editor.export-renderer` 需要） |
+| `timeline.command`、`timeline.write` | 调用画布时间线操作（`canvas.timeline.*`；持有 `canvas.write` 时也一并允许） |
+| `timeline.read`、`export.run` | 兼容保留的时间线只读与导出声明（不单独解锁额外宿主操作） |
 
 ## 使用位置
 
@@ -121,14 +119,6 @@ BeefTV 不在独立 JS 沙箱里隔离插件代码（插件运行在同一页面
 | 画布 | `canvas.promptActions` | `id`、`label`、`onClick` 或 `render` | 提示词输入框旁的按钮 |
 | 画布 | `canvas.sidePanel` | `id`、`label`、`render` | 画布右侧面板，和创作助手并列 |
 | 生成 | `generation.beforeSubmit` | `id`、`label`、`transform` | 提交生成前改写提示词。BeefTV 会告诉用户是哪个插件改的，模型参数保持用户的设置 |
-| 剪辑 | `editor.timeline-panel` | `render` | 时间线面板 |
-| 剪辑 | `editor.preview-renderer` | `render` | 预览渲染 |
-| 剪辑 | `editor.inspector` | `render` | 属性面板 |
-| 剪辑 | `editor.asset-ingest` | `render` | 素材导入 |
-| 剪辑 | `editor.subtitle-tool` | `render` | 字幕工具 |
-| 剪辑 | `editor.transcription-provider` | `render` | 语音转写 |
-| 剪辑 | `editor.export-renderer` | `render` | 导出 |
-| 剪辑 | `editor.ai-assistant` | `render` | AI 助手面板 |
 | 素材 | `assets.source` | `id`、`label`、`listFolders`、`list`、`importAsset`、`render` | 外部素材库 |
 | 素材 | `assets.itemActions` | `id`、`label`、`applicable`、`onSelect` | 素材卡片和详情上的操作 |
 | 全局 | `app.page` | `id`、`path`、`title`、`render` | 独立页面，地址是 `/p/<插件 ID>/...` |

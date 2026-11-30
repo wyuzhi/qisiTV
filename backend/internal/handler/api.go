@@ -10,10 +10,12 @@ import (
 	"qisitv/backend/internal/asset"
 	"qisitv/backend/internal/canvas"
 	"qisitv/backend/internal/diagnostics"
+	"qisitv/backend/internal/operations"
 	localplayback "qisitv/backend/internal/playback"
 	localproject "qisitv/backend/internal/project"
 	"qisitv/backend/internal/prompts"
 	"qisitv/backend/internal/skills"
+	"qisitv/backend/internal/websearch"
 
 	"github.com/gin-gonic/gin"
 )
@@ -104,8 +106,25 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 		playbackDomain = svc.PlaybackService()
 		dataDir = svc.DataDir()
 	}
+	webSearchSvc := dependencies.WebSearch
+	if webSearchSvc == nil && dataDir != "" {
+		var managed websearch.ManagedCredentialProvider
+		if dependencies.BeefTV != nil {
+			managed = dependencies.BeefTV
+		}
+		webSearchSvc = websearch.NewService(dataDir, managed)
+	}
+	RegisterWebSearchRoutes(api, svc, webSearchSvc)
+	uiBridge := operations.NewCanvasUIBridge()
+	if notifier, ok := any(svc).(interface {
+		SetOnCanvasChanged(func(userID, canvasID string, revision int64))
+	}); ok {
+		notifier.SetOnCanvasChanged(func(userID, canvasID string, revision int64) {
+			uiBridge.PublishRevision(userID, canvasID, revision)
+		})
+	}
 	RegisterDesktopSkillRoutes(api, svc, skillsDomain)
-	RegisterDesktopUserDataRoutes(api, svc, canvasDomain, promptDomain, assetLibrary, resourceDomain, playbackDomain, svc, svc, svc)
+	RegisterDesktopUserDataRoutes(api, svc, canvasDomain, promptDomain, assetLibrary, resourceDomain, playbackDomain, svc, svc, svc, uiBridge)
 	RegisterCreativeBibleRoutes(api, svc)
 	// 登记表在进程内单实例（避免每请求新建导致并发丢记录）。
 	// 凭据管理属于组合根职责：路由注册不产生文件副作用。
@@ -114,6 +133,17 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 	if svc != nil {
 		if db := svc.Database(); db != nil {
 			opsRegistry := RegisterAgentOpsRoutes(api, svc, agentops.NewStore(db), clients)
+			if resourceDomain != nil {
+				opsRegistry.SetMediaDeriver(resourceDomain)
+			}
+			if processor, ok := any(svc).(operations.MediaProcessor); ok {
+				opsRegistry.SetMediaProcessor(processor)
+			}
+			opsRegistry.SetCanvasUIBridge(uiBridge)
+			if webSearchSvc != nil {
+				opsRegistry.SetWebSearchHost(webSearchSvc)
+			}
+			opsRegistry.SetEcosystemHost(newEcosystemHostAdapter(svc, dependencies))
 			if dependencies.OnAgentOpsRegistry != nil {
 				dependencies.OnAgentOpsRegistry(opsRegistry)
 			}

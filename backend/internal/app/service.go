@@ -406,10 +406,6 @@ func (s *Service) cancelActiveTask(id string) {
 	s.deliveryControlMu.Unlock()
 }
 
-func ptr[T any](value T) *T {
-	return kernel.Ptr(value)
-}
-
 func defaultString(value string, fallback string) string {
 	return kernel.DefaultString(value, fallback)
 }

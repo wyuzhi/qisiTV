@@ -15,6 +15,7 @@ import type { VideoSettingsConstraints } from "@/lib/video-settings-constraints"
 type CanvasVideoSettingsPopoverProps = {
     children?: ReactNode;
     taskConstraints?: VideoSettingsConstraints;
+    hasReferenceMedia?: boolean;
     config: AiConfig;
     onConfigChange: (key: keyof AiConfig, value: string) => void;
     buttonClassName?: string;
@@ -22,7 +23,7 @@ type CanvasVideoSettingsPopoverProps = {
     summaryOverride?: string;
 };
 
-export function CanvasVideoSettingsPopover({ config, onConfigChange, buttonClassName, placement = "topLeft", summaryOverride, taskConstraints, children }: CanvasVideoSettingsPopoverProps) {
+export function CanvasVideoSettingsPopover({ config, onConfigChange, buttonClassName, placement = "topLeft", summaryOverride, taskConstraints, hasReferenceMedia = false, children }: CanvasVideoSettingsPopoverProps) {
     const theme = canvasThemes[useActiveTheme()];
     const popoverId = useId();
     const buttonRef = useRef<HTMLSpanElement>(null);
@@ -36,9 +37,11 @@ export function CanvasVideoSettingsPopover({ config, onConfigChange, buttonClass
     const resolution = videoProfile ? resolveVideoResolutionValue(videoProfile, config.vquality) : "";
     const size = videoProfile ? resolveVideoRatioValue(videoProfile, config.size) : "";
     const draftActive = Boolean(videoProfile?.draft?.supported && config.videoDraft === "true" && (!resolution || isVideoResolutionMatch(resolution, "480p")));
+    const webSearchActive = Boolean(videoProfile?.webSearch?.supported && config.videoWebSearch === "true" && !hasReferenceMedia);
     const summary = [
         ...(resolutionSupported ? [videoResolutionLabel(resolution)] : []),
         ...(draftActive ? ["样片"] : []),
+        ...(webSearchActive ? ["联网"] : []),
         ...(sizeSupported ? [taskConstraints?.ratioLabel || videoSizeLabel(size)] : []),
         taskConstraints?.durationLocked ? "随原视频时长" : videoSecondsLabel(config.videoSeconds, videoProfile),
     ].join(" · ");
@@ -68,7 +71,7 @@ export function CanvasVideoSettingsPopover({ config, onConfigChange, buttonClass
         };
     }, [open, popoverId]);
 
-    const panel = open && buttonRect ? <VideoSettingsPortal layer={canvasPopoverLayer(buttonRef.current)} buttonRect={buttonRect} panelRef={panelRef} placement={placement} theme={theme} config={config} onConfigChange={onConfigChange} taskConstraints={taskConstraints}>{children}</VideoSettingsPortal> : null;
+    const panel = open && buttonRect ? <VideoSettingsPortal layer={canvasPopoverLayer(buttonRef.current)} buttonRect={buttonRect} panelRef={panelRef} placement={placement} theme={theme} config={config} onConfigChange={onConfigChange} taskConstraints={taskConstraints} hasReferenceMedia={hasReferenceMedia}>{children}</VideoSettingsPortal> : null;
 
     return (
         <>
@@ -95,11 +98,13 @@ function VideoSettingsPortal({
     config,
     onConfigChange,
     taskConstraints,
+    hasReferenceMedia,
     children,
 }: {
     layer: number | string;
     children?: ReactNode;
     taskConstraints?: VideoSettingsConstraints;
+    hasReferenceMedia?: boolean;
     buttonRect: DOMRect;
     panelRef: RefObject<HTMLDivElement | null>;
     placement: CanvasVideoSettingsPopoverProps["placement"];
@@ -143,7 +148,7 @@ function VideoSettingsPortal({
             onMouseDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
         >
-            <VideoSettingsPanel config={config} onConfigChange={(key, value) => onConfigChange(key, value)} theme={theme} showTitle={false} className="space-y-3" taskConstraints={taskConstraints} />
+            <VideoSettingsPanel config={config} onConfigChange={(key, value) => onConfigChange(key, value)} theme={theme} showTitle={false} className="space-y-3" taskConstraints={taskConstraints} hasReferenceMedia={hasReferenceMedia} />
             {children ? <div className="mt-3">{children}</div> : null}
         </div>,
         document.body,

@@ -14,7 +14,7 @@ import (
 )
 
 func applyCatalog(store *workspace.ProviderConfig, models []CatalogModel, previousAccountID, nextAccountID string, authorizationID string) error {
-	_, _, err := applyCatalogSnapshot(store, models, previousAccountID, nextAccountID, authorizationID)
+	_, _, err := applyCatalogSnapshot(store, "", models, previousAccountID, nextAccountID, authorizationID)
 	return err
 }
 
@@ -402,7 +402,7 @@ func TestApplyCatalogSnapshotPropagatesInputModalitiesAndOfficialDefaults(t *tes
 		{ID: "wand-vega-vl-1.0-flash", ModelType: "text", SupportedEndpointTypes: []string{"openai"}},
 		{ID: "plain-chat", ModelType: "text", SupportedEndpointTypes: []string{"openai"}},
 	}
-	if _, _, err := applyCatalogSnapshot(store, models, "", "42", ""); err != nil {
+	if _, _, err := applyCatalogSnapshot(store, ProductionOrigin, models, "", "42", ""); err != nil {
 		t.Fatal(err)
 	}
 	omni, ok := lookupCatalogProfile(t, store, "omni-review-2")

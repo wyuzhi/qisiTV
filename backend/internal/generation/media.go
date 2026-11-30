@@ -1,6 +1,7 @@
 package generation
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -188,12 +189,37 @@ func MediaBytes(media Media) ([]byte, string, error) {
 	return raw, NormalizedMediaMIMEType(defaultString(mimeType, media.Type), raw), nil
 }
 
+func IsSVGImageBytes(data []byte) bool {
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(data, []byte{0xEF, 0xBB, 0xBF}))
+	if len(trimmed) < 4 {
+		return false
+	}
+	headLen := len(trimmed)
+	if headLen > 1024 {
+		headLen = 1024
+	}
+	head := strings.ToLower(string(trimmed[:headLen]))
+	if strings.Contains(head, "<!doctype html") || strings.Contains(head, "<html") {
+		return false
+	}
+	return strings.HasPrefix(head, "<svg") ||
+		((strings.HasPrefix(head, "<?xml") || strings.HasPrefix(head, "<!doctype svg") || strings.HasPrefix(head, "<!--")) && strings.Contains(head, "<svg"))
+}
+
 func NormalizedMediaMIMEType(declared string, data []byte) string {
 	declared = strings.TrimSpace(strings.Split(declared, ";")[0])
+	if IsSVGImageBytes(data) {
+		return "image/svg+xml"
+	}
+	detected := strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0])
+	// Some upstream or plugin adapters hardcode image/png for base64 outputs even when
+	// output_format is jpeg/gif/webp. Prefer unambiguous image magic bytes over a stale image/png label.
+	if strings.EqualFold(declared, "image/png") && (detected == "image/jpeg" || detected == "image/gif" || detected == "image/webp") {
+		return detected
+	}
 	if declared != "" && declared != "application/octet-stream" {
 		return declared
 	}
-	detected := strings.TrimSpace(strings.Split(http.DetectContentType(data), ";")[0])
 	if (detected == "" || detected == "application/octet-stream") && len(data) >= 12 && string(data[4:8]) == "ftyp" {
 		if string(data[8:10]) == "qt" {
 			return "video/quicktime"

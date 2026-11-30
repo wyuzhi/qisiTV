@@ -66,14 +66,18 @@ func runManagedAudioTask(ctx context.Context, client *beeftv.MediaClient, input 
 		request.Operation = capability.Operations[0]
 	}
 	request.Input.Prompt = WithSystemPrompt(input.Config, input.Prompt)
-	if input.Config.AudioFormat != "" && input.Config.AudioFormat != "mp3" {
-		return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "当前模型不支持所选音频格式", Action: "请选择 MP3 格式后重试"}}
+	formatKey, formatValue, formatErr := resolveManagedAudioFormat(capability, input.Config.AudioFormat)
+	if formatErr != nil {
+		return nil, formatErr
 	}
 	instructions := strings.TrimSpace(input.Config.AudioInstructions)
 	if instructions != "" && !slices.Contains(capability.Options, "instructions") {
 		return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "当前音频模型不支持配音指令", Action: "请清空配音指令后重试"}}
 	}
 	request.Options = map[string]any{}
+	if formatKey != "" && formatValue != "" {
+		request.Options[formatKey] = formatValue
+	}
 	switch request.Operation {
 	case "synthesize":
 		voice := strings.TrimSpace(input.Config.AudioVoice)
@@ -126,4 +130,60 @@ func runManagedAudioTask(ctx context.Context, client *beeftv.MediaClient, input 
 		return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "请选择当前音频模型支持的操作", Action: "请检查音频生成模式后重试"}}
 	}
 	return executeManagedMedia(ctx, client, request, refs)
+}
+
+func resolveManagedAudioFormat(capability beeftv.MediaCapability, rawFormat string) (string, string, error) {
+	requested := strings.ToLower(strings.TrimSpace(rawFormat))
+	var formatKey string
+	var control beeftv.MediaTaskControl
+	hasControl := false
+	for _, candidateKey := range []string{"output_format", "format"} {
+		if spec, ok := capability.Controls[candidateKey]; ok {
+			formatKey = candidateKey
+			control = spec
+			hasControl = true
+			break
+		}
+	}
+	if !hasControl {
+		for _, candidateKey := range []string{"output_format", "format"} {
+			if slices.Contains(capability.Options, candidateKey) {
+				formatKey = candidateKey
+				break
+			}
+		}
+	}
+	if hasControl && len(control.Enum) > 0 {
+		allowed := make([]string, 0, len(control.Enum))
+		for _, item := range control.Enum {
+			if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+				allowed = append(allowed, strings.ToLower(strings.TrimSpace(s)))
+			}
+		}
+		if len(allowed) > 0 {
+			if requested == "" {
+				return "", "", nil
+			}
+			for _, value := range allowed {
+				if strings.EqualFold(value, requested) {
+					return formatKey, value, nil
+				}
+			}
+			return "", "", RequestPreparationError{Cause: PreparationUserError{
+				Category: CategoryInvalidParams,
+				Reason:   "当前模型不支持所选音频格式",
+				Action:   "请选择模型支持的音频格式后重试",
+			}}
+		}
+	}
+	if formatKey != "" {
+		if requested == "" {
+			return "", "", nil
+		}
+		return formatKey, requested, nil
+	}
+	if requested != "" && requested != "mp3" {
+		return "", "", RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "当前模型不支持所选音频格式", Action: "请选择 MP3 格式后重试"}}
+	}
+	return "", "", nil
 }

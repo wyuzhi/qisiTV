@@ -7,7 +7,7 @@ import { canvasNodeHasCommittedContent, writeCanvasNodePrompt } from "./canvas-n
 // @ts-expect-error -- Node 原生 TypeScript 测试运行器需要保留扩展名。
 import { createStoryboardRow } from "./canvas-project-domain.ts";
 // @ts-expect-error -- Node 原生 TypeScript 测试运行器需要保留扩展名。
-import { syncBoundStoryboardNodesForRows } from "./canvas-storyboard-materializer.ts";
+import { syncBoundStoryboardTargetsForRows } from "./canvas-storyboard-materializer.ts";
 // @ts-expect-error -- Node 原生 TypeScript 测试运行器需要保留扩展名。
 import { CanvasNodeType, type CanvasNodeData, type StoryboardRow } from "../../types/canvas.ts";
 
@@ -136,7 +136,7 @@ test("分镜行更新时自动同步未手动偏离的绑定节点草稿，并�
         id: "vid-1",
     };
 
-    const synced = syncBoundStoryboardNodesForRows(
+    const { nodes: synced } = syncBoundStoryboardTargetsForRows(
         scriptNode,
         [prevRow],
         [nextRow],

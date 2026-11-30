@@ -4,6 +4,12 @@ Changes to qisiTV and its inherited release history are documented in this file.
 
 ## Unreleased
 
+## v2.6.2-web-beta.1
+
+- 同步 BeefTV v2.6.2 及其后四个主分支提交。已配对的本机引擎提供按七个分类发现的 MCP 工具、创作技能、网页资料读取和画布视图控制。
+- 画布切换后可继续接收 Agent 写入。分镜行增删参考素材时同步维护图片和视频节点的连线。
+- 浏览器基础画布直接打开。本机引擎支持的处理和渲染操作按需启用，收费操作沿用项目的授权与报价流程。
+
 ## v2.6.0-web-beta.1
 
 - 同步上游 v2.6.0 主分支，包括时间线入口、精确裁剪、字幕编辑、任务取回状态和画布增量保存。

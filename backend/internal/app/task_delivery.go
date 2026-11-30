@@ -140,10 +140,3 @@ func (a generationDeliveryMediaAdapter) managedArtifact(userID, identity string)
 func (a generationDeliveryMediaAdapter) artifactDownloadPartialPath(userID, identity string) string {
 	return localtask.ArtifactDownloadPartialPath(a.service.dataDir, userID, identity)
 }
-
-func (s *Service) generationLocalArtifactPresent(resource *model.Resource) bool {
-	if s == nil {
-		return false
-	}
-	return taskdelivery.GenerationLocalArtifactPresent(s.dataDir, resource)
-}
