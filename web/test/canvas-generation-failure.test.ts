@@ -3,7 +3,6 @@ import { buildNodeGenerationContext } from "../src/components/canvas/canvas-node
 import { generationTaskStatusLabel } from "../src/lib/generation-task-display";
 import { canvasGenerationFailureMetadata, canvasTaskFailureMetadata, canvasGenerationTaskNodes, textReplayRecoveryErrorMessage } from "../src/pages/canvas/canvas-generation-failure";
 import { canReloadCanvasNodeResource, canvasNodeHasPendingOutcomeResult, isNodeRegenerateBlocked, isNodeRegenerateConfirm, isTaskRegenerateBlocked, readNodeTaskOutcome, readTaskOutcome, taskOutcomeCopy } from "../src/lib/task-outcome";
-import { computeTaskCenterStats, isTaskBadgeActive, isTaskFailed, isTaskSucceeded, matchesTaskCenterStatusFilter, shouldFastPollTaskCenter, statusDotClassName, taskAttentionReason } from "../src/pages/tasks/task-shared";
 import { resolveMetadataReferences, generationTaskMetadata, resetGenerationTaskMetadata } from "../src/lib/canvas/canvas-project-generation";
 import { ApiError } from "../src/services/api/request";
 import { explainGenerationError, formatGenerationDiagnostics, unchangedModeratedPrompt } from "../src/lib/generation-error";
@@ -109,12 +108,10 @@ describe("canvas generation failure consumers", () => {
         expect(resetGenerationTaskMetadata(metadata).taskFailureDiagnostics).toBeUndefined();
         expect(resetGenerationTaskMetadata(metadata).generationErrorSummary).toBeUndefined();
     });
-    test("task cards and restored canvas retain specific moderation guidance", () => {
+    test("restored canvas retains specific moderation guidance", () => {
         for (const fixture of moderationFixtures) {
             const error = `${fixture.reason}。${fixture.action}。排查编号：请求 req_moderation_123。`;
             const failedTask = { ...task, error, errorCode: fixture.category };
-            expect(taskAttentionReason(failedTask)).toContain(fixture.reason);
-            expect(taskAttentionReason(failedTask)).toContain(fixture.action);
             expect(canvasTaskFailureMetadata(failedTask).errorDetails).toBe(error);
             expect(readTaskOutcome(failedTask)?.regenerate).toBe("confirm");
         }
@@ -182,19 +179,7 @@ describe("canvas generation failure consumers", () => {
         expect(restored.failedInputFingerprint).toBe(failure.failedInputFingerprint);
     });
 
-    test("task cards never expose raw nested JSON in the visible reason or tooltip", () => {
-        const raw = { ...task, error: '{"error":{"code":"400","message":"Height must be between 300px and 6000px"}}', errorCode: "invalid_params" };
-        const reason = taskAttentionReason(raw);
-        expect(reason).not.toContain("{");
-        // 后端只下发整理过的文案；收到原始 JSON 时只显示类别文案，不外露 JSON。
-        expect(reason).toContain("模型不接受当前参数");
-        const backend = taskAttentionReason({ ...task, error: "参考素材高度不符合模型要求。请将高度调整为 300–6000 像素后重新提交。", errorCode: "invalid_params" });
-        expect(backend).toContain("高度");
-        expect(backend).toContain("300–6000");
-    });
-
-    test("task cards preserve a machine-readable failure code alongside an opaque message", () => {
-        expect(taskAttentionReason({ ...task, error: undefined, errorCode: "moderation_reference" })).toContain("参考素材");
+    test("failure outcome preserves a machine-readable failure code alongside an opaque message", () => {
         expect(isTaskRegenerateBlocked({ ...task, errorCode: "download_failed" })).toBe(true);
         expect(readTaskOutcome({ ...task, errorCode: "invalid_params" })?.regenerate).toBe("confirm");
         expect(isTaskRegenerateBlocked({ ...task, errorCode: "throttled" })).toBe(false);
@@ -375,26 +360,10 @@ test("text_replay display, fallback outcome, and canvas recovery honor server-au
     expect(generationTaskStatusLabel(withRetrievable)).toBe(taskOutcomeCopy(retrievableOutcome).badge);
     expect(generationTaskStatusLabel(withoutOutcome)).toBe("失败");
 
-    expect(isTaskFailed(withOutcome)).toBe(true);
-    expect(isTaskFailed(withRetrievable)).toBe(false);
-    expect(isTaskFailed(withoutOutcome)).toBe(true);
-
-    expect(isTaskBadgeActive(withOutcome)).toBe(false);
-    expect(isTaskBadgeActive(withRetrievable)).toBe(true);
-    expect(isTaskBadgeActive(withoutOutcome)).toBe(false);
-
-    expect(statusDotClassName(withOutcome)).toBe("task-record-dot is-failed");
-    expect(statusDotClassName(withRetrievable)).toBe("task-record-dot is-active is-pulsing");
-    expect(statusDotClassName(withoutOutcome)).toBe("task-record-dot is-failed");
-
     expect(readTaskOutcome(withoutOutcome)).toEqual(confirmOutcome);
     expect(readNodeTaskOutcome({ taskStatus: "text_replay" })).toEqual(confirmOutcome);
 
     const confirmCopy = taskOutcomeCopy(confirmOutcome).message;
-    expect(taskAttentionReason(withOutcome)).toBe(confirmCopy);
-    expect(taskAttentionReason(withoutOutcome)).toBe(confirmCopy);
-    expect(taskAttentionReason(withRetrievable)).toBe(taskOutcomeCopy(retrievableOutcome).message);
-
     const confirmError = new Error(textReplayRecoveryErrorMessage(withOutcome));
     const failureMeta = canvasTaskFailureMetadata(withOutcome, { prompt: "Write outline", taskId: withOutcome.id }, confirmError);
     expect(confirmError.message).toBe(confirmCopy);
@@ -408,7 +377,7 @@ test("text_replay display, fallback outcome, and canvas recovery honor server-au
     expect(legacyFailureMeta.errorDetails).toBe(confirmCopy);
 });
 
-test("task-center filters, stats, fast polling, and activeOnly discovery classify by authoritative outcome", async () => {
+test("listGenerationTasks activeOnly classifies by authoritative outcome", async () => {
     const mk = (id: string, status: GenerationTask["status"], outcome?: GenerationTask["outcome"]): GenerationTask => ({
         id,
         type: "canvas_image",
@@ -427,46 +396,15 @@ test("task-center filters, stats, fast polling, and activeOnly discovery classif
     const succeededReady = mk("succeeded-ready", "succeeded", { phase: "ready", regenerate: "allowed", reason: "result_ready" });
     const items = [succeededRetrievable, succeededFailed, replayFailed, replayRetrievable, succeededReady];
 
-    expect(items.filter((item) => matchesTaskCenterStatusFilter(item, "active")).map((item) => item.id)).toEqual(["succeeded-retrievable", "replay-retrievable"]);
-    expect(items.filter((item) => matchesTaskCenterStatusFilter(item, "failed")).map((item) => item.id)).toEqual(["succeeded-failed", "replay-failed"]);
-    expect(items.filter((item) => matchesTaskCenterStatusFilter(item, "succeeded")).map((item) => item.id)).toEqual(["succeeded-ready"]);
-    expect(isTaskSucceeded(succeededRetrievable)).toBe(false);
-    expect(isTaskSucceeded(succeededFailed)).toBe(false);
-    expect(isTaskSucceeded(succeededReady)).toBe(true);
-
-    expect(computeTaskCenterStats(items, new Date("2026-10-01T12:00:00Z"))).toEqual({
-        total: 5,
-        today: 5,
-        active: 2,
-        succeeded: 1,
-        failed: 2,
-    });
-
-    expect(shouldFastPollTaskCenter([succeededFailed, replayFailed, succeededReady])).toBe(false);
-    expect(shouldFastPollTaskCenter([succeededReady, succeededRetrievable])).toBe(true);
-    expect(shouldFastPollTaskCenter([succeededReady, replayRetrievable])).toBe(true);
-
     const activeDiscovered = await listGenerationTasks(50, { activeOnly: true }, { listBackend: async () => items });
     expect(activeDiscovered.map((item) => item.id).sort()).toEqual(["replay-retrievable", "succeeded-retrievable"]);
 
-    const { discoverBackendTasks } = await import("../src/pages/tasks/task-discovery");
+    // Also exercise the default apiClient wire path (params.pageSize / params.activeOnly) and failed/cancelled retrievable rows.
     const { isActiveGenerationTask } = await import("../src/services/api/task-center");
     const { apiClient } = await import("../src/services/api/request");
-    const failedRetrievable = {
-        ...mk("failed-retrievable", "failed", { phase: "retrievable", regenerate: "blocked", reason: "provider_result_pending" }),
-        updatedAt: "2026-10-01T07:00:00Z",
-    };
-    const cancelledRetrievable = {
-        ...mk("cancelled-retrievable", "cancelled", { phase: "retrievable", regenerate: "blocked", reason: "provider_result_pending" }),
-        updatedAt: "2026-10-01T07:00:00Z",
-    };
-    const oldSucceededRetrievable = { ...succeededRetrievable, updatedAt: "2026-10-01T07:00:01Z" };
-    const oldReplayRetrievable = { ...replayRetrievable, updatedAt: "2026-10-01T07:00:02Z" };
-    const recentReady = Array.from({ length: 105 }, (_, index) => ({
-        ...mk(`ready-${index}`, "succeeded", { phase: "ready", regenerate: "allowed", reason: "result_ready" }),
-        updatedAt: `2026-10-01T09:${String(Math.floor(index / 60)).padStart(2, "0")}:${String(index % 60).padStart(2, "0")}Z`,
-    }));
-    const fullLedger = [...recentReady, oldReplayRetrievable, oldSucceededRetrievable, failedRetrievable, cancelledRetrievable, succeededFailed, replayFailed];
+    const failedRetrievable = mk("failed-retrievable", "failed", { phase: "retrievable", regenerate: "blocked", reason: "provider_result_pending" });
+    const cancelledRetrievable = mk("cancelled-retrievable", "cancelled", { phase: "retrievable", regenerate: "blocked", reason: "provider_result_pending" });
+    const fullLedger = [...items, failedRetrievable, cancelledRetrievable];
     const originalAdapter = apiClient.defaults.adapter;
     const wireRequests: Array<{ activeOnly?: unknown; pageSize?: unknown }> = [];
     apiClient.defaults.adapter = async (config) => {
@@ -474,18 +412,18 @@ test("task-center filters, stats, fast polling, and activeOnly discovery classif
         wireRequests.push({ activeOnly: params.activeOnly, pageSize: params.pageSize });
         const limit = Number(params.pageSize) || 50;
         const activeOnly = params.activeOnly === true || params.activeOnly === "true" || params.activeOnly === "1";
-        const data = (activeOnly ? fullLedger.filter((task) => isActiveGenerationTask(task)) : fullLedger).slice(0, limit);
+        const data = (activeOnly ? fullLedger.filter((entry) => isActiveGenerationTask(entry)) : fullLedger).slice(0, limit);
         return { config, status: 200, statusText: "OK", headers: {}, data: { code: 0, msg: "", data } };
     };
     try {
-        const discovered = await discoverBackendTasks((limit, options) => listGenerationTasks(limit, options), []);
-        expect(wireRequests.map((entry) => Boolean(entry.activeOnly)).sort()).toEqual([false, true]);
-        expect(discovered.incomplete).toBe(false);
-        expect(discovered.tasks.some((item) => item.id === "succeeded-retrievable")).toBe(true);
-        expect(discovered.tasks.some((item) => item.id === "failed-retrievable")).toBe(true);
-        expect(discovered.tasks.some((item) => item.id === "cancelled-retrievable")).toBe(true);
-        expect(discovered.tasks.some((item) => item.id === "replay-retrievable")).toBe(true);
-        expect(discovered.tasks.some((item) => item.id === "succeeded-failed")).toBe(false);
+        const wireActive = await listGenerationTasks(50, { activeOnly: true });
+        expect(wireRequests).toEqual([{ activeOnly: true, pageSize: 50 }]);
+        expect(wireActive.map((item) => item.id).sort()).toEqual([
+            "cancelled-retrievable",
+            "failed-retrievable",
+            "replay-retrievable",
+            "succeeded-retrievable",
+        ]);
     } finally {
         apiClient.defaults.adapter = originalAdapter;
     }

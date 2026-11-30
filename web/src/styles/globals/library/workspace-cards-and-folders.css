@@ -412,23 +412,16 @@
     }
 
     .app-user-workspace .library-page .canvas-library-frame,
-    .app-user-workspace .library-page .assets-library-frame,
-    .app-user-workspace .library-page .task-library-frame {
+    .app-user-workspace .library-page .assets-library-frame {
         border-radius: var(--r-xl);
     }
 
-    .app-user-workspace .library-page .library-card,
-    .app-user-workspace .library-page .task-record-row,
-    .app-user-workspace .library-page .task-grid-card {
+    .app-user-workspace .library-page .library-card {
         transition: transform var(--motion-state) var(--motion-ease-out), background-color var(--motion-state) ease-out, box-shadow var(--motion-state) ease-out;
     }
 
     .app-user-workspace .library-page .library-card:hover,
-    .app-user-workspace .library-page .library-card:focus-within,
-    .app-user-workspace .library-page .task-record-row:hover,
-    .app-user-workspace .library-page .task-record-row:focus-within,
-    .app-user-workspace .library-page .task-grid-card:hover,
-    .app-user-workspace .library-page .task-grid-card:focus-within {
+    .app-user-workspace .library-page .library-card:focus-within {
         box-shadow: 0 12px 32px color-mix(in srgb, var(--foreground) 5%, transparent);
     }
 
@@ -454,9 +447,7 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-        .app-user-workspace .library-page .library-card,
-        .app-user-workspace .library-page .task-record-row,
-        .app-user-workspace .library-page .task-grid-card {
+        .app-user-workspace .library-page .library-card {
             transition: none;
         }
     }
@@ -512,8 +503,7 @@
         padding: 0;
     }
 
-    .assets-library-page .assets-library-frame,
-    .task-library-page .task-library-frame {
+    .assets-library-page .assets-library-frame {
         min-height: 0;
     }
 

@@ -141,22 +141,18 @@
 
 /* Shared library surfaces: no dark-mode geometry fork, only token changes. */
 .app-user-workspace .library-page > .app-section-page-content,
-.app-user-workspace .task-library-frame,
 .app-user-workspace .settings-library-frame,
 .app-user-workspace .assets-library-page .canvas-library-frame,
 .app-user-workspace .project-library-card,
-.app-user-workspace .task-grid-card,
 .app-user-workspace .skill-library-card {
     color: var(--user-ink) !important;
 }
-.app-user-workspace .task-library-frame,
 .app-user-workspace .settings-library-frame,
 .app-user-workspace .assets-library-page .canvas-library-frame {
     border-color: var(--user-border) !important;
     background: var(--user-surface) !important;
     box-shadow: var(--user-shadow-card) !important;
 }
-.dark .app-user-workspace .task-library-frame,
 .dark .app-user-workspace .settings-library-frame,
 .dark .app-user-workspace .assets-library-page .canvas-library-frame { background: var(--user-surface) !important; }
 
@@ -221,8 +217,6 @@
 .app-user-workspace .project-library-page {
     color: var(--user-ink) !important;
 }
-.app-user-workspace .task-record-row,
-.app-user-workspace .task-grid-card,
 .app-user-workspace .project-library-card,
 .app-user-workspace .skill-library-card,
 .app-user-workspace .assets-library-page .canvas-library-frame,
@@ -235,10 +229,6 @@
     color: var(--user-ink) !important;
     box-shadow: var(--user-shadow-card) !important;
 }
-.app-user-workspace .task-record-row:hover,
-.app-user-workspace .task-record-row:focus-within,
-.app-user-workspace .task-grid-card:hover,
-.app-user-workspace .task-grid-card:focus-within,
 .app-user-workspace .project-library-card:hover,
 .app-user-workspace .project-library-card:focus-within,
 .app-user-workspace .skill-library-card:hover,

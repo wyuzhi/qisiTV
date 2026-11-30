@@ -523,8 +523,7 @@
 .app-user-workspace .app-table-surface,
 .app-user-workspace .canvas-library-frame,
 .app-user-workspace .project-library-card,
-.app-user-workspace .asset-library-card,
-.app-user-workspace .task-library-frame {
+.app-user-workspace .asset-library-card {
     border-color: var(--user-border);
     background: var(--user-surface);
     box-shadow: 0 7px 22px rgba(25, 25, 30, .035);
@@ -569,44 +568,6 @@
 
 .app-user-workspace .skill-library-card {
     min-height: 268px;
-}
-
-.app-user-workspace .task-library-frame {
-    overflow: hidden;
-    border: 1px solid var(--user-border);
-    border-radius: 16px;
-    background: var(--user-surface);
-}
-
-.app-user-workspace .task-record-row {
-    min-height: 88px;
-    border-bottom: 1px solid rgba(25, 25, 30, .07);
-    border-radius: 0;
-    background: var(--user-surface);
-    color: var(--user-ink);
-}
-
-.app-user-workspace .task-record-row:last-child {
-    border-bottom: 0;
-}
-
-.app-user-workspace .task-record-row:hover,
-.app-user-workspace .task-record-row:focus-within {
-    background: var(--user-surface-hover);
-}
-
-.app-user-workspace .task-grid-card {
-    border: 1px solid var(--user-border);
-    border-radius: 16px;
-    background: var(--user-surface);
-    box-shadow: 0 5px 16px rgba(25, 25, 30, .025);
-}
-
-.app-user-workspace .task-grid-card:hover,
-.app-user-workspace .task-grid-card:focus-within {
-    background: var(--user-surface);
-    border-color: var(--user-border-strong);
-    box-shadow: 0 12px 26px rgba(25, 25, 30, .08);
 }
 
 .app-user-workspace .project-library-grid {

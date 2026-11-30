@@ -89,10 +89,8 @@
     .app-product-overlays .model-channel-delete-confirm { transition-property: opacity !important; transform: none !important; }
     .app-product-workspace .product-collection-card:hover,
     .app-product-workspace .library-card:hover,
-    .app-product-workspace .task-grid-card:hover,
     .app-product-workspace .plugin-card:hover,
-    .app-product-workspace .skill-library-card:hover,
-    .app-product-workspace .task-record-row:hover { transform: none !important; }
+    .app-product-workspace .skill-library-card:hover { transform: none !important; }
     .app-user-workspace .app-workspace-nav-link,
     .app-user-workspace .app-workspace-nav-icon,
     .app-user-workspace .app-workspace-nav-icon svg { animation: none !important; transform: none !important; }

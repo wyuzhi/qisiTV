@@ -377,8 +377,6 @@
     .library-loading-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 26px 18px; margin-top: 20px; }
     /* 画布骨架屏 - 使用新token */
     .library-skeleton { aspect-ratio: 16 / 10; border-radius: var(--r-xl); background: var(--skeleton-surface); animation: library-pulse 1.8s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
-    .task-library-page .library-loading-grid { grid-template-columns: 1fr; gap: 2px; }
-    .task-library-page .library-loading-grid .library-skeleton { height: 92px; aspect-ratio: auto; border-radius: var(--r-lg); }
     @keyframes library-pulse { 0%, 100% { opacity: 0.5; } 50% { opacity: 0.8; } }
     @media (prefers-reduced-motion: reduce) { .library-skeleton { animation: none; } }
 
@@ -412,20 +410,6 @@
     @media (max-width: 639px) {
         .project-library-grid, .project-assets-grid, .assets-library-grid, .skill-library-grid, .library-loading-grid { grid-template-columns: 1fr; gap: 22px; }
         .library-create-title, .project-library-heading strong, .skill-library-card h3 { font-size: var(--fs-body); }
-        .task-record-row { grid-template-columns: 60px minmax(0, 1fr) 36px; align-items: start; gap: 10px; min-height: 0; padding: 12px 8px; }
-        .task-record-row > .task-record-thumb { width: 60px; height: 44px; }
-        .task-record-heading { flex-wrap: wrap; gap: 6px 8px; }
-        .task-record-title { max-width: none; flex: 1 1 100%; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-        .task-record-date { display: none; }
-        .task-record-actions { opacity: 1; transform: none; }
-        .task-record-actions { justify-content: flex-end; }
-        .task-record-actions .ant-btn { width: 30px; height: 30px; }
-        .task-record-meta { flex-wrap: wrap; white-space: normal; }
-    }
-
-    @media (prefers-reduced-motion: reduce) {
-        .task-grid-progress b,
-        .task-record-progress b { transition: none; }
     }
 
     @media (max-width: 639px) {
@@ -477,14 +461,6 @@
 
     .app-data-table .ant-table-thead > tr > th {
         white-space: nowrap;
-    }
-
-    .task-media-preview-modal .ant-modal-body {
-        display: grid;
-        min-height: 240px;
-        place-items: center;
-        padding: 0 !important;
-        background: #000;
     }
 
     .wallet-ledger-table .ant-table-cell:nth-last-child(-n + 2) {
