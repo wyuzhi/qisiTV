@@ -5,36 +5,38 @@ import { AppModal } from "@/components/ui/product/app-modal";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type MutableRefObject } from "react";
 import { ArrowLeft, Clapperboard } from "lucide-react";
 
-import { downloadOwnedOrBrowserMedia, saveOwnedOrBrowserVideoBlob } from "@/services/desktop-media-save";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { buildTimelineFromNodes, isNodeInTimeline, syncTimelineSubtitleClips } from "@/lib/timeline/timeline-build";
 import { findNearestAvailablePlacement } from "@/lib/timeline/timeline-placement";
+import {
+    closeTrackGaps,
+    deleteClipsFromProject,
+    findActiveClipAtPlayhead,
+    resolveFrameStepMs,
+    rippleTrimClipEnd,
+    rippleTrimClipStart,
+} from "@/lib/timeline/timeline-ripple";
 import { DEFAULT_AUDIO_TRACK_ID, DEFAULT_VIDEO_TRACK_ID, getVisualTracks, normalizeTimelineProject } from "@/lib/timeline/timeline-tracks";
 import { MIN_CLIP_DURATION_MS, getFitTimelineZoom, getTimelineTrackWidth, zoomIn, zoomOut } from "@/lib/timeline/timeline-view";
 import { getVisibleMediaClips } from "@/lib/timeline/timeline-to-ffmpeg";
 import type { CanvasNodeData } from "@/types/canvas";
-import type { SrtEntry, TimelineClip, TimelineDirectMedia, TimelineProject } from "@/types/timeline";
+import type { SrtEntry, TimelineClip, TimelineDirectMedia, TimelineProject, TimelineSubtitleOutputStyle } from "@/types/timeline";
 
-import { executeTimelineRender, type TimelineRenderOutcome } from "./canvas-timeline-export";
+import { CanvasTimelineAutoSubtitlePopover, CanvasTimelineShortcutsPopover } from "./canvas-timeline-auto-subtitle-popover";
 import { CanvasTimelineInspector } from "./canvas-timeline-inspector";
 import { CanvasTimelinePreview } from "./canvas-timeline-preview";
 import { CanvasTimelineToolbar, CanvasTimelineTrackArea } from "./canvas-timeline-tracks";
+import { useTimelineAutoSubtitle } from "./use-timeline-auto-subtitle";
 import { useTimelineClipDrag } from "./use-timeline-clip-drag";
 import { useTimelineDraftHistory } from "./use-timeline-draft-history";
+import { useTimelineExportActions, type AssembledResourceNodeInput } from "./use-timeline-export-actions";
+import { useTimelineKeyboard } from "./use-timeline-keyboard";
+
+export type { AssembledResourceNodeInput };
 
 const BASE_PX_PER_SECOND = 96;
 const DEFAULT_IMAGE_CLIP_DURATION_MS = 3_000;
-
-export type AssembledResourceNodeInput = {
-    resourceId: string;
-    title: string;
-    durationMs?: number;
-    width?: number;
-    height?: number;
-    size?: number;
-    mimeType?: string;
-};
 
 export type ExternalTimelineSeekRequest = {
     seq: number;
@@ -109,22 +111,43 @@ export function CanvasTimelineDialog({
 
     const [playheadMs, setPlayheadMs] = useState(0);
     const [zoomLevel, setZoomLevel] = useState(1);
-    const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
+    const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
+    const [primaryClipId, setPrimaryClipId] = useState<string | null>(null);
     const [snapEnabled, setSnapEnabled] = useState(true);
+    const [rippleEnabled, setRippleEnabled] = useState(true);
     const [previewPlaying, setPreviewPlaying] = useState(false);
-    const [exporting, setExporting] = useState(false);
-    const [finalizingExport, setFinalizingExport] = useState(false);
-    const finalizingExportRef = useRef(false);
-    const exportControllerRef = useRef<AbortController | null>(null);
-    useEffect(() => {
-        if (!open) exportControllerRef.current?.abort();
-        return () => exportControllerRef.current?.abort();
-    }, [open]);
-
+    const authoredSubtitleNodeIdsRef = useRef<Set<string>>(new Set());
+    const selectedClipId = primaryClipId;
+    const selectedClipIdSet = useMemo(() => new Set(selectedClipIds), [selectedClipIds]);
+    const selectClips = useCallback((ids: string[], primary: string | null) => {
+        const unique = Array.from(new Set(ids));
+        setSelectedClipIds(unique);
+        setPrimaryClipId(primary && unique.includes(primary) ? primary : (unique[unique.length - 1] ?? null));
+    }, []);
     const [saving, setSaving] = useState(false);
-    const [exportPercent, setExportPercent] = useState(0);
-    const [exportDetail, setExportDetail] = useState("");
     const gestureSnapshotRef = useRef<TimelineProject | null>(null);
+    const defaultBaseTitle = node?.title?.trim() || "成片";
+    const {
+        exporting,
+        finalizingExport,
+        exportPercent,
+        exportDetail,
+        isExportBusy,
+        isFinalizingExport,
+        abortExport,
+        handleExport,
+        handleExportFcpxml,
+        handleCreateAssembledNode,
+    } = useTimelineExportActions({
+        open,
+        projectId,
+        draft,
+        nodes,
+        defaultBaseTitle,
+        message,
+        onCreateAssembledNode,
+        onCreateAssembledNodeFromResource,
+    });
     const scrollRef = useRef<HTMLDivElement>(null);
     const trackAreaRef = useRef<HTMLDivElement>(null);
     const uploadInputRef = useRef<HTMLInputElement>(null);
@@ -137,17 +160,19 @@ export function CanvasTimelineDialog({
     useEffect(() => {
         if (!open) {
             initializedRef.current = false;
+            authoredSubtitleNodeIdsRef.current.clear();
             setDraftHydrated(false);
             return;
         }
         if (initializedRef.current) return;
         initializedRef.current = true;
+        authoredSubtitleNodeIdsRef.current.clear();
         const base = timeline ? normalizeTimelineProject(timeline) : buildTimelineFromNodes(nodes);
         const next = timeline ? syncTimelineSubtitleClips(base, nodes) : base;
         resetDraft(next);
         setPlayheadMs(0);
         setZoomLevel(1);
-        setSelectedClipId(null);
+        selectClips([], null);
         setPreviewPlaying(false);
         const triggerClip = node?.id ? next.clips.find((clip) => clip.nodeId === node.id) : null;
         if (triggerClip) setPlayheadMs(triggerClip.startMs);
@@ -291,26 +316,120 @@ export function CanvasTimelineDialog({
         }));
     };
 
+    const updateSubtitleStyle = useCallback((patch: Partial<TimelineSubtitleOutputStyle>) => {
+        commitDraft((current) => ({
+            ...current,
+            output: {
+                ...(current.output || {}),
+                burnSubtitles: true,
+                subtitleStyle: { ...(current.output?.subtitleStyle || {}), ...patch },
+            },
+        }));
+    }, [commitDraft]);
+
     const { handleClipPointerDown, handleClipPointerMove, handleClipPointerUp } = useTimelineClipDrag({
         open,
         draft,
         playheadMs,
         pxPerMs,
         snapEnabled,
+        rippleEnabled,
+        selectedClipIds,
+        primaryClipId,
         trackAreaRef,
-        onSelectClip: setSelectedClipId,
+        onSelectClips: selectClips,
         replaceDraft,
         recordSnapshot,
     });
 
-    const deleteSelectedClip = () => {
-        if (!selectedClipId) {
+    const deleteSelectedClip = useCallback(() => {
+        if (!selectedClipIds.length) {
             message.info("请先点击选中一个片段");
             return;
         }
-        commitDraft((current) => ({ ...current, clips: current.clips.filter((clip) => clip.id !== selectedClipId) }));
-        setSelectedClipId(null);
-    };
+        const targets = selectedClipIds.slice();
+        commitDraft((current) => deleteClipsFromProject(current, targets, { ripple: rippleEnabled }));
+        selectClips([], null);
+    }, [commitDraft, message, rippleEnabled, selectClips, selectedClipIds]);
+
+    const handleCloseGaps = useCallback(() => {
+        const next = closeTrackGaps(draft);
+        if (next === draft) {
+            message.info("当前轨道暂无多余空隙");
+            return;
+        }
+        commitDraft((current) => closeTrackGaps(current));
+        message.success("已收紧轨道空隙");
+    }, [commitDraft, draft, message]);
+
+    const trimLeftAtPlayhead = useCallback(() => {
+        const clip = findActiveClipAtPlayhead(draft.clips, playheadMs, selectedClipIds);
+        if (!clip) {
+            message.info("请先将播放头移动到片段内部再向左裁剪（Q）");
+            return;
+        }
+        const outcome = rippleTrimClipStart(draft, clip.id, playheadMs, { ripple: rippleEnabled });
+        if (!outcome.ok) {
+            message.warning("裁剪点太靠近片段边缘");
+            return;
+        }
+        commitDraft(() => outcome.project);
+        setPlayheadMs(clampPlayheadMs(outcome.nextPlayheadMs));
+        selectClips([clip.id], clip.id);
+    }, [clampPlayheadMs, commitDraft, draft, message, playheadMs, rippleEnabled, selectClips, selectedClipIds]);
+
+    const trimRightAtPlayhead = useCallback(() => {
+        const clip = findActiveClipAtPlayhead(draft.clips, playheadMs, selectedClipIds);
+        if (!clip) {
+            message.info("请先将播放头移动到片段内部再向右裁剪（W）");
+            return;
+        }
+        const outcome = rippleTrimClipEnd(draft, clip.id, playheadMs, { ripple: rippleEnabled });
+        if (!outcome.ok) {
+            message.warning("裁剪点太靠近片段边缘");
+            return;
+        }
+        commitDraft(() => outcome.project);
+        setPlayheadMs(clampPlayheadMs(outcome.nextPlayheadMs));
+        selectClips([clip.id], clip.id);
+    }, [clampPlayheadMs, commitDraft, draft, message, playheadMs, rippleEnabled, selectClips, selectedClipIds]);
+
+    const stepPlayheadFrame = useCallback((direction: -1 | 1, largeStep: boolean) => {
+        setPreviewPlaying(false);
+        const stepMs = largeStep ? 1_000 : resolveFrameStepMs(draft.output?.fps);
+        setPlayheadMs((current) => clampPlayheadMs(current + direction * stepMs));
+    }, [clampPlayheadMs, draft.output?.fps]);
+
+    const handleWheelZoom = useCallback((direction: "in" | "out", anchorClientX: number) => {
+        const container = trackAreaRef.current;
+        const rect = container?.getBoundingClientRect();
+        const offsetX = rect ? Math.max(0, anchorClientX - rect.left) : 0;
+        const oldScrollLeft = container?.scrollLeft ?? 0;
+        const oldPxPerMs = (BASE_PX_PER_SECOND / 1_000) * zoomLevel;
+        const anchorMs = (oldScrollLeft + offsetX) / Math.max(oldPxPerMs, 1e-6);
+        const nextZoom = direction === "in" ? zoomIn(zoomLevel) : zoomOut(zoomLevel);
+        if (nextZoom === zoomLevel) return;
+        setZoomLevel(nextZoom);
+        if (container) {
+            const nextPxPerMs = (BASE_PX_PER_SECOND / 1_000) * nextZoom;
+            requestAnimationFrame(() => {
+                container.scrollLeft = Math.max(0, Math.round(anchorMs * nextPxPerMs - offsetX));
+            });
+        }
+    }, [zoomLevel]);
+
+    const autoSubtitle = useTimelineAutoSubtitle({
+        open,
+        projectId,
+        draft,
+        nodes,
+        selectedClipIds,
+        commitDraft,
+        onMarkSubtitleNodesAuthored: (nodeIds) => {
+            nodeIds.forEach((id) => authoredSubtitleNodeIdsRef.current.add(id));
+        },
+        onDone: (count) => message.success(`已自动识别并添加 ${count} 条字幕`),
+    });
 
     const resolveTargetTrackFrom = (tracks: TimelineProject["tracks"], kind: "video" | "audio" | "image") => {
         if (kind === "audio") {
@@ -356,7 +475,7 @@ export function CanvasTimelineDialog({
             };
             return { ...current, clips: [...current.clips, clip] };
         });
-        setSelectedClipId(clipId);
+        selectClips([clipId], clipId);
         message.success(`已添加「${clipTitle}」到时间线`);
     };
 
@@ -413,7 +532,7 @@ export function CanvasTimelineDialog({
             });
             return added > 0 ? { ...current, clips: nextClips } : current;
         });
-        setSelectedClipId(lastClipId);
+        selectClips([lastClipId], lastClipId);
         if (supported.length === 1 && lastTitle) message.success(`已添加「${lastTitle}」到时间线`);
         else if (supported.length > 1) message.success(`已添加 ${supported.length} 个素材到时间线`);
     };
@@ -426,8 +545,8 @@ export function CanvasTimelineDialog({
         return () => { addMediaToTimelineRef.current = null; };
     }, [addDirectMediaToTimeline, addMediaToTimelineRef]);
 
-    const splitClipAtPlayhead = () => {
-        const clip = draft.clips.find((item) => (item.kind === "video" || item.kind === "audio" || item.kind === "image") && playheadMs > item.startMs && playheadMs < item.startMs + item.durationMs);
+    const splitClipAtPlayhead = useCallback(() => {
+        const clip = findActiveClipAtPlayhead(draft.clips, playheadMs, selectedClipIds);
         if (!clip) {
             message.info("请先将播放头移动到片段内部，再执行分割");
             return;
@@ -446,9 +565,25 @@ export function CanvasTimelineDialog({
             ...(clip.kind === "image" ? {} : { sourceStartMs: (clip.sourceStartMs || 0) + Math.round(cutMs) }),
         };
         commitDraft((current) => ({ ...current, clips: [...current.clips.filter((item) => item.id !== clip.id), left, right] }));
-        setSelectedClipId(left.id);
+        selectClips([left.id], left.id);
         message.success("已在播放头处分割片段");
-    };
+    }, [commitDraft, draft.clips, message, playheadMs, selectClips, selectedClipIds]);
+
+    useTimelineKeyboard({
+        open,
+        trackAreaRef,
+        onTogglePlay: () => setPreviewPlaying((value) => !value),
+        onDeleteSelected: deleteSelectedClip,
+        onSplitAtPlayhead: splitClipAtPlayhead,
+        onTrimLeftAtPlayhead: trimLeftAtPlayhead,
+        onTrimRightAtPlayhead: trimRightAtPlayhead,
+        onStepFrame: stepPlayheadFrame,
+        onSelectAll: () => {
+            const ids = draft.clips.map((clip) => clip.id);
+            selectClips(ids, ids[ids.length - 1] ?? null);
+        },
+        onWheelZoom: handleWheelZoom,
+    });
 
     const handleLocalUpload = async (files: FileList | null) => {
         const list = files ? Array.from(files) : [];
@@ -458,14 +593,15 @@ export function CanvasTimelineDialog({
     };
 
     const handleClose = () => {
-        if (saving || finalizingExportRef.current) return;
-        exportControllerRef.current?.abort();
+        if (saving || isFinalizingExport()) return;
+        abortExport();
         onClose();
     };
 
     const buildSubtitleEntriesForNode = (subNodeId: string, source: TimelineProject = draft): SrtEntry[] => {
         const currentNode = nodes.find((item) => item.id === subNodeId);
-        if ((currentNode?.metadata?.subtitleEntries?.length ?? 0) === 0) return [];
+        const authoredInTimeline = authoredSubtitleNodeIdsRef.current.has(subNodeId);
+        if (!authoredInTimeline && (currentNode?.metadata?.subtitleEntries?.length ?? 0) === 0) return [];
         const videoClip = source.clips.find((clip) => clip.nodeId === subNodeId && clip.kind === "video");
         const baseMs = videoClip?.startMs ?? 0;
         return source.clips
@@ -480,8 +616,12 @@ export function CanvasTimelineDialog({
     };
 
     const handleSave = async () => {
-        if (saving || exportControllerRef.current) return;
-        const clearedSubtitleNodeIds = new Set(nodes.filter((item) => (item.metadata?.subtitleEntries?.length ?? 0) === 0).map((item) => item.id));
+        if (saving || isExportBusy()) return;
+        const clearedSubtitleNodeIds = new Set(
+            nodes
+                .filter((item) => !authoredSubtitleNodeIdsRef.current.has(item.id) && (item.metadata?.subtitleEntries?.length ?? 0) === 0)
+                .map((item) => item.id),
+        );
         const base = normalizeTimelineProject({ ...draft, updatedAt: new Date().toISOString() });
         const reconciledClips = clearedSubtitleNodeIds.size ? base.clips.filter((clip) => !(clip.kind === "subtitle" && clearedSubtitleNodeIds.has(clip.nodeId))) : base.clips;
         const normalized = normalizeTimelineProject({ ...base, clips: reconciledClips });
@@ -497,89 +637,6 @@ export function CanvasTimelineDialog({
         }, onClose);
         if (error) message.error(error instanceof Error ? error.message : "时间线保存失败，请重试");
         setSaving(false);
-    };
-
-    const runRender = async (): Promise<TimelineRenderOutcome> => {
-        if (exportControllerRef.current) throw new Error("正在导出，请等待当前操作完成");
-        setExporting(true);
-        const controller = new AbortController();
-        exportControllerRef.current = controller;
-        setExportPercent(0);
-        setExportDetail("准备导出");
-        return executeTimelineRender({
-            projectId,
-            draft,
-            nodes,
-            controller,
-            onProgress: (percent, detail) => {
-                setExportPercent(percent);
-                setExportDetail(detail);
-            },
-        });
-    };
-
-    const finishExport = () => {
-        exportControllerRef.current = null;
-        finalizingExportRef.current = false;
-        setExporting(false);
-        setFinalizingExport(false);
-        setExportPercent(0);
-        setExportDetail("");
-    };
-
-    const defaultBaseTitle = node?.title?.trim() || "成片";
-
-    const handleExport = async () => {
-        if (exportControllerRef.current) return;
-        try {
-            const outcome = await runRender();
-            finalizingExportRef.current = true;
-            setFinalizingExport(true);
-            setExportDetail("正在保存成片");
-            const fileName = `${defaultBaseTitle}.mp4`;
-            const saved = outcome.mode === "native"
-                ? await downloadOwnedOrBrowserMedia({ fileName, resourceId: outcome.resourceId })
-                : await saveOwnedOrBrowserVideoBlob(fileName, outcome.blob);
-            if (saved === "saved") message.success("成片导出完成");
-        } catch (error) {
-            if (!(error instanceof DOMException && error.name === "AbortError")) {
-                message.error(error instanceof Error ? error.message : "导出失败");
-            }
-        } finally {
-            finishExport();
-        }
-    };
-
-    const handleCreateAssembledNode = async () => {
-        if (exportControllerRef.current) return;
-        try {
-            const outcome = await runRender();
-            finalizingExportRef.current = true;
-            setFinalizingExport(true);
-            setExportDetail("正在保存新片段");
-            const nextTitle = `${defaultBaseTitle}-新片段`;
-            let created: CanvasNodeData | null = null;
-            if (outcome.mode === "native") {
-                if (!onCreateAssembledNodeFromResource) throw new Error("当前视图不支持直接绑定渲染结果");
-                created = await onCreateAssembledNodeFromResource({
-                    resourceId: outcome.resourceId,
-                    title: nextTitle,
-                    durationMs: outcome.durationMs,
-                    width: outcome.width,
-                    height: outcome.height,
-                    size: outcome.size,
-                });
-            } else {
-                created = await onCreateAssembledNode(outcome.blob, nextTitle);
-            }
-            if (created) message.success("已生成新视频片段并放到画布，可继续编辑字幕与样式");
-        } catch (error) {
-            if (!(error instanceof DOMException && error.name === "AbortError")) {
-                message.error(error instanceof Error ? error.message : "生成新片段失败");
-            }
-        } finally {
-            finishExport();
-        }
     };
 
     const addableNodes = nodes.filter((item) => (item.type === "video" || item.type === "audio" || item.type === "image") && Boolean(item.metadata?.content || item.metadata?.storageKey) && !isNodeInTimeline(item.id, draft));
@@ -657,6 +714,9 @@ export function CanvasTimelineDialog({
                     onRedo={redo}
                     snapEnabled={snapEnabled}
                     onToggleSnap={() => setSnapEnabled((value) => !value)}
+                    rippleEnabled={rippleEnabled}
+                    onToggleRipple={() => setRippleEnabled((value) => !value)}
+                    onCloseGaps={handleCloseGaps}
                     onZoomOut={() => setZoomLevel((value) => zoomOut(value))}
                     onZoomIn={() => setZoomLevel((value) => zoomIn(value))}
                     onFitZoom={() => setZoomLevel(getFitTimelineZoom(durationMs, viewportWidth))}
@@ -667,8 +727,27 @@ export function CanvasTimelineDialog({
                     onOpenProjectAssets={onOpenProjectAssets}
                     onUploadFiles={(files) => void handleLocalUpload(files)}
                     onSplitClipAtPlayhead={splitClipAtPlayhead}
-                    selectedClipId={selectedClipId}
+                    selectedCount={selectedClipIds.length}
                     onDeleteSelectedClip={deleteSelectedClip}
+                    autoSubtitleTrigger={
+                        <CanvasTimelineAutoSubtitlePopover
+                            theme={theme}
+                            models={autoSubtitle.models}
+                            model={autoSubtitle.model}
+                            onModelChange={autoSubtitle.setModel}
+                            loadingModels={autoSubtitle.loadingModels}
+                            onRefreshModels={() => void autoSubtitle.refreshModels()}
+                            running={autoSubtitle.running}
+                            status={autoSubtitle.status}
+                            targetsCount={autoSubtitle.targetsCount}
+                            fromSelection={autoSubtitle.fromSelection}
+                            onRun={() => void autoSubtitle.run()}
+                            onCancel={autoSubtitle.cancel}
+                            subtitleStyle={draft.output?.subtitleStyle}
+                            onChangeSubtitleStyle={updateSubtitleStyle}
+                        />
+                    }
+                    shortcutsTrigger={<CanvasTimelineShortcutsPopover theme={theme} />}
                     toolbarRef={toolbarRef}
                     moreBtnRef={moreBtnRef}
                     addGroupProbeRef={addGroupProbeRef}
@@ -686,7 +765,7 @@ export function CanvasTimelineDialog({
                         theme={theme}
                         onTogglePlay={() => setPreviewPlaying((value) => !value)}
                         onRequestPause={() => setPreviewPlaying(false)}
-                        onPlayheadChange={clampPlayheadMs}
+                        onPlayheadChange={(ms) => setPlayheadMs(clampPlayheadMs(ms))}
                         onUpdateOutput={updateOutputOptions}
                     />
 
@@ -697,13 +776,14 @@ export function CanvasTimelineDialog({
                         durationMs={durationMs}
                         playheadMs={playheadMs}
                         trackWidth={trackWidth}
-                        selectedClipId={selectedClipId}
+                        selectedClipIds={selectedClipIdSet}
                         trackAreaRef={trackAreaRef}
                         scrollRef={scrollRef}
                         onSeek={(ms) => {
                             setPreviewPlaying(false);
                             setPlayheadMs(clampPlayheadMs(ms));
                         }}
+                        onSelectClips={selectClips}
                         onClipPointerDown={handleClipPointerDown}
                         onClipPointerMove={handleClipPointerMove}
                         onClipPointerUp={handleClipPointerUp}
@@ -725,18 +805,23 @@ export function CanvasTimelineDialog({
                     saving={saving}
                     hasRenderableMedia={hasRenderableMedia}
                     hasSubtitleTargetNode={hasSubtitleTargetNode}
+                    selectedCount={selectedClipIds.length}
                     selectedSubtitleClip={selectedSubtitleClip}
                     selectedMediaClip={selectedMediaClip}
+                    subtitleStyle={draft.output?.subtitleStyle}
+                    onChangeSubtitleStyle={updateSubtitleStyle}
                     onOpenSubtitleDialog={onOpenSubtitleDialog}
                     onUpdateClip={(clipId, patch) => updateClip(clipId, patch)}
                     onUpdateSelectedMediaNumbers={updateSelectedMediaNumbers}
                     onPreviewSelectedMediaNumbers={previewSelectedMediaNumbers}
                     onCommitMediaNumberGesture={commitMediaNumberGesture}
                     onSplitClipAtPlayhead={splitClipAtPlayhead}
-                    onAbortExport={() => {
-                        if (!finalizingExportRef.current) exportControllerRef.current?.abort();
-                    }}
+                    onDeleteSelected={deleteSelectedClip}
+                    onCloseGaps={handleCloseGaps}
+                    onClearSelection={() => selectClips([], null)}
+                    onAbortExport={abortExport}
                     onExport={() => void handleExport()}
+                    onExportFcpxml={() => void handleExportFcpxml()}
                     onCreateAssembledNode={() => void handleCreateAssembledNode()}
                     onClose={handleClose}
                     onSave={() => void handleSave()}

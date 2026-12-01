@@ -1,5 +1,7 @@
 /** Versioned semantic timeline plan compiled by Go internal/editing. */
 
+import type { TimelineSubtitleOutputStyle } from "@/types/timeline";
+
 export const CANONICAL_PLAN_VERSION = 1;
 
 export type CanonicalPlanOutput = {
@@ -8,6 +10,7 @@ export type CanonicalPlanOutput = {
     fps: number;
     sampleRate: number;
     burnSubtitles: boolean;
+    subtitleStyle?: TimelineSubtitleOutputStyle;
 };
 
 export type CanonicalSegment = {
@@ -67,6 +70,7 @@ export type CanonicalPlanOptions = {
     fps?: number;
     sampleRate?: number;
     burnSubtitles?: boolean;
+    subtitleStyle?: TimelineSubtitleOutputStyle;
 };
 
 export const DURATION_TOLERANCE_MS = 100;

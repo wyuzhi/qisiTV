@@ -80,6 +80,7 @@ export async function exportTimelineToMp4(timeline: TimelineProject, sources: Ti
             fps: context?.fps,
             sampleRate: context?.sampleRate,
             burnSubtitles: context?.burnSubtitles,
+            subtitleStyle: timeline.output?.subtitleStyle,
         },
     }, signal);
     signal?.throwIfAborted();
@@ -128,10 +129,11 @@ export async function exportTimelineToMp4(timeline: TimelineProject, sources: Ti
 
         const subtitleImages: string[] = [];
         if (canonical.output.burnSubtitles !== false) {
+            const effectiveStyle = canonical.output.subtitleStyle || timeline.output?.subtitleStyle;
             for (const clip of canonical.subtitles || []) {
                 signal?.throwIfAborted();
                 const name = `subtitle-${subtitleImages.length}.png`;
-                const bytes = await rasterizeTimelineSubtitle(clip.text, width, height);
+                const bytes = await rasterizeTimelineSubtitle(clip.text, width, height, effectiveStyle);
                 signal?.throwIfAborted();
                 writtenFiles.add(name);
                 await ffmpeg.writeFile(name, bytes);

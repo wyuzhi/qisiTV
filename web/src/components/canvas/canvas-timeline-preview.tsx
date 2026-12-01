@@ -10,13 +10,17 @@ import {
     resolveEffectiveOutputOptions,
     type TimelineOutputPresetKey,
 } from "@/lib/timeline/timeline-output-presets";
+import {
+    TIMELINE_SUBTITLE_PRESETS,
+    resolveTimelineSubtitleStyle,
+} from "@/lib/timeline/timeline-subtitle-presets";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { acquireCanvasVideoSource } from "@/services/canvas-video-source";
 import { resolveImageUrl } from "@/services/image-storage";
 import { formatTimelineTime, getTimelineClipTitle, getTimelinePreviewPlaceholder } from "@/lib/timeline/timeline-view";
 import { rasterizeTimelineSubtitle } from "@/lib/timeline/timeline-subtitle-image";
 import { useTimelinePreviewPlayback } from "@/hooks/use-timeline-preview-playback";
-import type { TimelineClip, TimelineProject, TimelineTrack } from "@/types/timeline";
+import type { TimelineClip, TimelineProject, TimelineSubtitlePresetId, TimelineTrack } from "@/types/timeline";
 import type { CanvasNodeData } from "@/types/canvas";
 
 type CanvasTheme = (typeof canvasThemes)[keyof typeof canvasThemes];
@@ -89,13 +93,15 @@ export function CanvasTimelinePreview({
     const videoUrl = activeVideoClip && resolvedVideo.key === visualSourceKey ? resolvedVideo.url : "";
     const imageUrl = activeImageClip && resolvedImage.key === visualSourceKey ? resolvedImage.url : "";
     const subtitleText = output?.burnSubtitles === false ? "" : activeSubtitleClip?.text || "";
-    const subtitleKey = JSON.stringify([subtitleText, outputWidth, outputHeight]);
+    const resolvedSubtitleStyle = useMemo(() => resolveTimelineSubtitleStyle(output?.subtitleStyle), [output?.subtitleStyle]);
+    const subtitleStyleKey = `${resolvedSubtitleStyle.preset}|${resolvedSubtitleStyle.position}|${resolvedSubtitleStyle.scale}`;
+    const subtitleKey = JSON.stringify([subtitleText, outputWidth, outputHeight, subtitleStyleKey]);
 
     useEffect(() => {
         if (!subtitleText) return;
         let cancelled = false;
         let url: string | undefined;
-        void rasterizeTimelineSubtitle(subtitleText, outputWidth, outputHeight).then((bytes) => {
+        void rasterizeTimelineSubtitle(subtitleText, outputWidth, outputHeight, output?.subtitleStyle).then((bytes) => {
             if (cancelled) return;
             url = URL.createObjectURL(new Blob([new Uint8Array(bytes).buffer], { type: "image/png" }));
             setSubtitleImage({ key: subtitleKey, url });
@@ -106,7 +112,7 @@ export function CanvasTimelinePreview({
             cancelled = true;
             if (url) URL.revokeObjectURL(url);
         };
-    }, [subtitleText, subtitleKey, outputWidth, outputHeight]);
+    }, [subtitleText, subtitleKey, outputWidth, outputHeight, output?.subtitleStyle]);
 
     const currentSubtitleImage = subtitleText && subtitleImage?.key === subtitleKey ? subtitleImage : null;
     const previewPlaceholder = getTimelinePreviewPlaceholder({
@@ -267,6 +273,24 @@ export function CanvasTimelinePreview({
                             />
                             <span className="font-medium" style={{ color: theme.node.muted }}>烧录字幕</span>
                         </label>
+                        {burnSubtitles ? (
+                            <span className="inline-flex items-center gap-1.5">
+                                <span className="font-medium" style={{ color: theme.node.muted }}>字幕样式</span>
+                                <Select
+                                    size="small"
+                                    aria-label="字幕样式"
+                                    className="w-28"
+                                    value={resolvedSubtitleStyle.preset}
+                                    options={TIMELINE_SUBTITLE_PRESETS.map((item) => ({ value: item.id, label: item.label }))}
+                                    onChange={(preset: TimelineSubtitlePresetId) =>
+                                        onUpdateOutput({
+                                            ...(output || {}),
+                                            subtitleStyle: { ...(output?.subtitleStyle || {}), preset },
+                                        })
+                                    }
+                                />
+                            </span>
+                        ) : null}
                     </div>
                 ) : null}
                 {currentSubtitleImage?.error ? <div role="alert" className="text-xs">{currentSubtitleImage.error}</div> : null}

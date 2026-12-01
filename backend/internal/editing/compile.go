@@ -28,6 +28,9 @@ func Compile(project Project, sources []SourceMeta, opts Options) (*Plan, error)
 		if opts.BurnSubtitles == nil {
 			opts.BurnSubtitles = project.Output.BurnSubtitles
 		}
+		if opts.SubtitleStyle == nil {
+			opts.SubtitleStyle = project.Output.SubtitleStyle
+		}
 	}
 	opts, err := NormalizeOptions(opts)
 	if err != nil {
@@ -55,6 +58,7 @@ func Compile(project Project, sources []SourceMeta, opts Options) (*Plan, error)
 			FPS:           opts.FPS,
 			SampleRate:    opts.SampleRate,
 			BurnSubtitles: *opts.BurnSubtitles,
+			SubtitleStyle: normalizeSubtitleStyleOptions(opts.SubtitleStyle),
 		},
 	}
 

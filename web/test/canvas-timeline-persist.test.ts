@@ -18,12 +18,18 @@ mock.module("@/components/ui/product/app-modal", () => ({
     },
 }));
 mock.module("antd", () => ({
-    App: { useApp: () => ({ message: { success: () => {}, error: () => {}, warning: () => {} } }) },
+    App: { useApp: () => ({ message: { success: () => {}, error: () => {}, warning: () => {}, info: () => {} } }) },
     Button: (props: Record<string, unknown> & { children?: ReactNode }) =>
         createElement("button", { disabled: Boolean(props.disabled), "data-loading": String(Boolean(props.loading)) }, props.children),
+    Dropdown: (props: Record<string, unknown> & { children?: ReactNode }) => createElement("div", null, props.children),
     Input: { TextArea: () => null },
     InputNumber: () => null,
+    Popover: (props: Record<string, unknown> & { children?: ReactNode }) => createElement("div", null, props.children),
     Progress: () => null,
+    Segmented: () => null,
+    Select: () => null,
+    Switch: () => null,
+    Tooltip: (props: Record<string, unknown> & { children?: ReactNode }) => createElement("div", null, props.children),
 }));
 mock.module("@/components/canvas/canvas-timeline-tracks", () => ({
     CanvasTimelineToolbar: () => null,

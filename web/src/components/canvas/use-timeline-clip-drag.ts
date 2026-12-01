@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 
 import { useTimelineEdgeAutoScroll } from "@/components/canvas/use-timeline-edge-auto-scroll";
 import { canPlaceAt, clampClipDurationByNeighbors, planClipMove, resolveLeftClampedClipMove } from "@/lib/timeline/timeline-placement";
+import { closeGapAfterEdgeTrim, planMultiClipMove, selectTrackRangeClips } from "@/lib/timeline/timeline-ripple";
 import { computeSnap } from "@/lib/timeline/timeline-snap";
 import { MIN_CLIP_DURATION_MS } from "@/lib/timeline/timeline-view";
 import type { TimelineClip, TimelineProject } from "@/types/timeline";
@@ -12,6 +13,7 @@ export type ClipDragMode = "move" | "trim-start" | "trim-end";
 
 type DragState =
     | { mode: "move"; pointerId: number; startScrollLeft: number; captureElement: HTMLElement | null; clipId: string; startClientX: number; originalStartMs: number; clips: TimelineClip[]; beforeDraft: TimelineProject }
+    | { mode: "multi-move"; pointerId: number; startScrollLeft: number; captureElement: HTMLElement | null; clipIds: string[]; anchorClipId: string; startClientX: number; moved: boolean; clips: TimelineClip[]; beforeDraft: TimelineProject }
     | { mode: "trim-start"; pointerId: number; startScrollLeft: number; captureElement: HTMLElement | null; clipId: string; startClientX: number; originalStartMs: number; originalDurationMs: number; originalSourceStartMs: number; beforeDraft: TimelineProject }
     | { mode: "trim-end"; pointerId: number; startScrollLeft: number; captureElement: HTMLElement | null; clipId: string; startClientX: number; originalStartMs: number; originalDurationMs: number; beforeDraft: TimelineProject }
     | null;
@@ -22,26 +24,36 @@ type UseTimelineClipDragOptions = {
     playheadMs: number;
     pxPerMs: number;
     snapEnabled: boolean;
+    rippleEnabled: boolean;
+    selectedClipIds: string[];
+    primaryClipId: string | null;
     trackAreaRef: RefObject<HTMLDivElement | null>;
-    onSelectClip: (clipId: string) => void;
+    onSelectClips: (clipIds: string[], primaryId: string | null) => void;
     replaceDraft: (updater: (current: TimelineProject) => TimelineProject) => void;
     recordSnapshot: (beforeGesture: TimelineProject) => void;
 };
 
-/** 管理时间线片段拖动移动与左右边缘裁剪，拖动期间免入历史，松手时整体提交单步撤销快照。 */
+/** 管理时间线片段单选/多选拖动移动与左右边缘裁剪，拖动期间免入历史，松手时整体提交单步撤销快照。 */
 export function useTimelineClipDrag({
     open,
     draft,
     playheadMs,
     pxPerMs,
     snapEnabled,
+    rippleEnabled,
+    selectedClipIds,
+    primaryClipId,
     trackAreaRef,
-    onSelectClip,
+    onSelectClips,
     replaceDraft,
     recordSnapshot,
 }: UseTimelineClipDragOptions) {
     const [clipDragging, setClipDragging] = useState(false);
     const dragRef = useRef<DragState>(null);
+    const draftRef = useRef(draft);
+    draftRef.current = draft;
+    const rippleEnabledRef = useRef(rippleEnabled);
+    rippleEnabledRef.current = rippleEnabled;
     const { updateEdgeAutoScroll, stopEdgeAutoScroll } = useTimelineEdgeAutoScroll(trackAreaRef);
 
     const updateClipTransient = (clipId: string, patch: Partial<TimelineClip>) => {
@@ -75,8 +87,23 @@ export function useTimelineClipDrag({
         }));
     };
 
+    const moveMultipleClips = (clipIds: string[], deltaMs: number, snapshot: TimelineClip[]) => {
+        const placement = planMultiClipMove({ clipIds, deltaMs, clips: snapshot });
+        if (!placement) return;
+        const snapshotStarts = new Map(snapshot.map((item) => [item.id, item.startMs]));
+        replaceDraft((current) => ({
+            ...current,
+            clips: current.clips.map((item) => {
+                const baselineStartMs = snapshotStarts.get(item.id);
+                if (baselineStartMs === undefined) return item;
+                return { ...item, startMs: placement.get(item.id) ?? baselineStartMs };
+            }),
+        }));
+    };
+
     const trimClipStart = (clipId: string, deltaMs: number, original: { startMs: number; durationMs: number; sourceStartMs: number }) => {
-        const clip = draft.clips.find((item) => item.id === clipId);
+        const currentClips = draftRef.current.clips;
+        const clip = currentClips.find((item) => item.id === clipId);
         if (!clip) return;
         const rightEdgeMs = original.startMs + original.durationMs;
         const isImage = clip.kind === "image";
@@ -88,7 +115,7 @@ export function useTimelineClipDrag({
         if (sourceDurationMs !== undefined) {
             sourceStartMs = Math.max(0, Math.min(Math.max(0, sourceDurationMs - newDurationMs), sourceStartMs));
         }
-        const collision = canPlaceAt({ trackId: clip.trackId, startMs: newStartMs, durationMs: newDurationMs, excludeClipId: clipId, clips: draft.clips });
+        const collision = canPlaceAt({ trackId: clip.trackId, startMs: newStartMs, durationMs: newDurationMs, excludeClipId: clipId, clips: currentClips });
         if (!collision.ok) return;
         updateClipTransient(clipId, {
             startMs: Math.round(newStartMs),
@@ -98,7 +125,8 @@ export function useTimelineClipDrag({
     };
 
     const trimClipEnd = (clipId: string, deltaMs: number, original: { startMs: number; durationMs: number }) => {
-        const clip = draft.clips.find((item) => item.id === clipId);
+        const currentClips = draftRef.current.clips;
+        const clip = currentClips.find((item) => item.id === clipId);
         if (!clip) return;
         const isImage = clip.kind === "image";
         const maxDurationMs = !isImage && clip.sourceDurationMs !== undefined && clip.sourceStartMs !== undefined
@@ -109,7 +137,7 @@ export function useTimelineClipDrag({
             startMs: original.startMs,
             requestedDurationMs: original.durationMs + deltaMs,
             trackId: clip.trackId,
-            clips: draft.clips,
+            clips: currentClips,
             maxDurationMs,
         });
         updateClipTransient(clipId, { durationMs: Math.round(Math.max(MIN_CLIP_DURATION_MS, maxDuration)) });
@@ -124,6 +152,12 @@ export function useTimelineClipDrag({
         dragRef.current = null;
         stopEdgeAutoScroll();
         setClipDragging(false);
+        if (drag.mode === "multi-move" && !drag.moved) {
+            onSelectClips([drag.anchorClipId], drag.anchorClipId);
+        }
+        if (rippleEnabledRef.current && (drag.mode === "trim-start" || drag.mode === "trim-end")) {
+            replaceDraft((current) => closeGapAfterEdgeTrim(drag.beforeDraft, current, drag.clipId, drag.mode));
+        }
         recordSnapshot(drag.beforeDraft);
         const captureEl = drag.captureElement;
         if (captureEl?.hasPointerCapture?.(drag.pointerId)) {
@@ -133,7 +167,7 @@ export function useTimelineClipDrag({
                 // 指针已释放或未捕获时忽略
             }
         }
-    }, [recordSnapshot, stopEdgeAutoScroll]);
+    }, [onSelectClips, recordSnapshot, replaceDraft, stopEdgeAutoScroll]);
 
     useEffect(() => {
         if (!clipDragging) return;
@@ -162,6 +196,20 @@ export function useTimelineClipDrag({
         if (!clip) return;
         event.preventDefault();
         event.stopPropagation();
+
+        if (mode === "move" && (event.metaKey || event.ctrlKey)) {
+            const exists = selectedClipIds.includes(clipId);
+            const nextIds = exists ? selectedClipIds.filter((id) => id !== clipId) : [...selectedClipIds, clipId];
+            onSelectClips(nextIds, exists ? (nextIds[nextIds.length - 1] ?? null) : clipId);
+            return;
+        }
+
+        if (mode === "move" && event.shiftKey && primaryClipId) {
+            const rangeIds = selectTrackRangeClips(draft.clips, primaryClipId, clipId);
+            onSelectClips(rangeIds, clipId);
+            return;
+        }
+
         const targetEl = event.currentTarget as HTMLElement;
         const captureElement = targetEl.closest<HTMLElement>("[data-timeline-clip-id]") ?? targetEl;
         try {
@@ -170,7 +218,27 @@ export function useTimelineClipDrag({
             // 合成指针环境不支持捕获时忽略
         }
         const startScrollLeft = trackAreaRef.current?.scrollLeft ?? 0;
-        onSelectClip(clipId);
+
+        const isMultiMove = mode === "move" && selectedClipIds.length > 1 && selectedClipIds.includes(clipId);
+        if (isMultiMove) {
+            onSelectClips(selectedClipIds, clipId);
+            setClipDragging(true);
+            dragRef.current = {
+                mode: "multi-move",
+                pointerId: event.pointerId,
+                startScrollLeft,
+                captureElement,
+                clipIds: selectedClipIds.slice(),
+                anchorClipId: clipId,
+                startClientX: event.clientX,
+                moved: false,
+                clips: draft.clips,
+                beforeDraft: draft,
+            };
+            return;
+        }
+
+        onSelectClips([clipId], clipId);
         setClipDragging(true);
         if (mode === "move") {
             dragRef.current = { mode, pointerId: event.pointerId, startScrollLeft, captureElement, clipId, startClientX: event.clientX, originalStartMs: clip.startMs, clips: draft.clips, beforeDraft: draft };
@@ -191,6 +259,12 @@ export function useTimelineClipDrag({
         const scrollDeltaPx = (container?.scrollLeft ?? 0) - drag.startScrollLeft;
         const deltaMs = Math.round((clientX - drag.startClientX + scrollDeltaPx) / Math.max(pxPerMs, 1e-6));
         if (drag.mode === "move") moveClip(drag.clipId, drag.originalStartMs + deltaMs, drag.clips);
+        else if (drag.mode === "multi-move") {
+            if (Math.abs(clientX - drag.startClientX + scrollDeltaPx) >= 3) {
+                drag.moved = true;
+            }
+            if (drag.moved) moveMultipleClips(drag.clipIds, deltaMs, drag.clips);
+        }
         else if (drag.mode === "trim-start") trimClipStart(drag.clipId, deltaMs, { startMs: drag.originalStartMs, durationMs: drag.originalDurationMs, sourceStartMs: drag.originalSourceStartMs });
         else trimClipEnd(drag.clipId, deltaMs, { startMs: drag.originalStartMs, durationMs: drag.originalDurationMs });
     };

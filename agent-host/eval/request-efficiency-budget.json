@@ -1,8 +1,8 @@
 {
   "minAdjacentPrefixCoverageRatio": 0.95,
   "maxHeaderChars": 3376,
-  "maxToolsChars": 21070,
-  "maxHeaderPlusToolsChars": 24443,
+  "maxToolsChars": 21612,
+  "maxHeaderPlusToolsChars": 24985,
   "toolChars": {
     "asset_get": 176,
     "asset_list": 377,
@@ -31,7 +31,7 @@
     "skill_script_run": 677,
     "web_fetch": 390,
     "web_search": 356,
-    "canvas_timeline_deliver": 1848,
+    "canvas_timeline_deliver": 2390,
     "plan_update": 487,
     "skill_load": 229,
     "tool_search": 646,
@@ -83,6 +83,11 @@
       "reason": "新增内置联网搜索 web.search 与公开网页读取 web.fetch 两个直露基础工具",
       "maxToolsChars": 21070,
       "maxHeaderPlusToolsChars": 24443
+    },
+    {
+      "reason": "时间线保存与本地渲染新增 subtitleStyle 字幕预设样式（preset/position/scale）参数",
+      "maxToolsChars": 21612,
+      "maxHeaderPlusToolsChars": 24985
     }
   ]
 }

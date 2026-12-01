@@ -375,3 +375,80 @@ test("CanvasTimelineDialog 空画布直达：上传图文音、9:16 预设、音
         await page.close();
     }
 }, 25_000);
+
+test("CanvasTimelineDialog 快捷键（Del 自动左移、Q/W 裁剪、Ctrl/Cmd+B 分割、方向键逐帧）、多选、自动字幕样式与剪辑工程入口", async () => {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 860 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+        await page.goto(`${server.url}?mode=canvas-layout`);
+        await page.locator('[data-timeline-clip-id="clip-first"]').waitFor();
+        await page.locator('[data-timeline-clip-id="clip-second"]').waitFor();
+
+        // 1. 选中第一段按 Delete：自动左移把第二段吸到 0ms，再按 Undo 恢复
+        await page.locator('[data-timeline-clip-id="clip-first"]').click({ position: { x: 80, y: 16 } });
+        await page.keyboard.press("Delete");
+        expect(await page.locator('[data-timeline-clip-id="clip-first"]').count()).toBe(0);
+        const secondLeftAfterDelete = await page.locator('[data-timeline-clip-id="clip-second"]').evaluate((el) => parseInt(getComputedStyle(el).left, 10));
+        expect(secondLeftAfterDelete).toBe(0);
+
+        const mod = process.platform === "darwin" ? "Meta" : "Control";
+        await page.keyboard.press(`${mod}+z`);
+        await page.locator('[data-timeline-clip-id="clip-first"]').waitFor();
+        expect(await page.locator('[data-timeline-clip-id="clip-second"]').count()).toBe(1);
+
+        // 1.5 关闭自动左移后删除第一段留下空隙，点击「收紧空隙」应将第二段吸回 0ms 并弹成功提示
+        await page.getByRole("button", { name: "自动左移开" }).click();
+        await page.locator('[data-timeline-clip-id="clip-first"]').click({ position: { x: 80, y: 16 } });
+        await page.keyboard.press("Delete");
+        const secondLeftGapped = await page.locator('[data-timeline-clip-id="clip-second"]').evaluate((el) => parseInt(getComputedStyle(el).left, 10));
+        expect(secondLeftGapped).toBeGreaterThan(300);
+        await page.getByRole("button", { name: "收紧空隙" }).click();
+        await page.getByText("已收紧轨道空隙").waitFor();
+        const secondLeftClosed = await page.locator('[data-timeline-clip-id="clip-second"]').evaluate((el) => parseInt(getComputedStyle(el).left, 10));
+        expect(secondLeftClosed).toBe(0);
+        await page.keyboard.press(`${mod}+z`); // 撤销收紧
+        await page.keyboard.press(`${mod}+z`); // 撤销删除
+        await page.getByRole("button", { name: "自动左移关" }).click(); // 恢复开启
+
+        // 2. Shift+点击多选两段，底部显示多选提示栏
+        await page.locator('[data-timeline-clip-id="clip-first"]').click({ position: { x: 80, y: 16 } });
+        await page.locator('[data-timeline-clip-id="clip-second"]').click({ position: { x: 80, y: 16 }, modifiers: ["Shift"] });
+        await page.getByText("已选中 2 个片段").waitFor();
+        expect(await page.locator('[data-timeline-clip-id="clip-first"]').getAttribute("data-selected")).toBe("true");
+        expect(await page.locator('[data-timeline-clip-id="clip-second"]').getAttribute("data-selected")).toBe("true");
+
+        // 2.5 聚焦音量滑块时按左右方向键应调整音量而非被时间线逐帧快捷键劫持
+        await page.locator('[data-timeline-clip-id="clip-first"]').click({ position: { x: 80, y: 16 } });
+        const volumeSlider = page.locator('input[type="range"][aria-label="片段音量滑块"]');
+        await volumeSlider.focus();
+        const beforeVolume = await volumeSlider.inputValue();
+        await page.keyboard.press("ArrowRight");
+        expect(Number(await volumeSlider.inputValue())).toBeGreaterThan(Number(beforeVolume));
+        await page.locator('[data-timeline-clip-id="clip-first"]').click({ position: { x: 80, y: 16 } });
+
+        // 3. 移动播放头并用方向键微调，再用 Q/W 裁剪及 Ctrl/Cmd+B 分割
+        await page.locator("[data-timeline-ruler]").click({ position: { x: 96, y: 12 } }); // ~1000ms
+        await page.keyboard.press("ArrowRight");
+        await page.keyboard.press("q");
+        await page.locator("[data-timeline-ruler]").click({ position: { x: 144, y: 12 } }); // ~1500ms
+        await page.keyboard.press(`${mod}+b`);
+        expect(await page.locator('[data-timeline-clip-kind="video"]').count()).toBe(3);
+
+        // 4. 打开自动字幕弹层切换「电影黄字」预设并核对快捷键弹层、导出剪辑工程按钮
+        await page.getByRole("button", { name: "自动字幕" }).click();
+        await page.getByRole("radio", { name: /电影黄字/ }).click();
+        await page.getByRole("button", { name: "查看快捷键" }).click();
+        await page.getByText("向左裁剪（裁掉播放头左侧）").waitFor();
+        expect(await page.getByRole("button", { name: "导出剪辑工程" }).isVisible()).toBe(true);
+
+        // 5. 保存并核对 subtitleStyle 持久化
+        await page.getByRole("button", { name: /^保\s*存$/ }).click();
+        await page.waitForFunction(() => (window as any).timelineFixture.receipt.saved.length === 1);
+        const saved = (await snapshot(page)).saved[0];
+        expect(saved.output?.subtitleStyle?.preset).toBe("cinema-yellow");
+        expect(errors).toEqual([]);
+    } finally {
+        await page.close();
+    }
+}, 25_000);

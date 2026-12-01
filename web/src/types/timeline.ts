@@ -110,6 +110,14 @@ export type TimelineClip = {
     directMedia?: TimelineDirectMedia;
 };
 
+export type TimelineSubtitlePresetId = "classic-white" | "cinema-yellow" | "dark-box" | "warm-orange" | "minimal-shadow";
+export type TimelineSubtitleScale = "sm" | "md" | "lg";
+export type TimelineSubtitleOutputStyle = {
+    preset?: TimelineSubtitlePresetId;
+    position?: SubtitlePosition;
+    scale?: TimelineSubtitleScale;
+};
+
 export type TimelineProject = {
     version: 2;
     tracks: TimelineTrack[];
@@ -124,5 +132,6 @@ export type TimelineProject = {
         fps?: number;
         sampleRate?: number;
         burnSubtitles?: boolean;
+        subtitleStyle?: TimelineSubtitleOutputStyle;
     };
 };

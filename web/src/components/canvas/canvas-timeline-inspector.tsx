@@ -1,9 +1,11 @@
-import { Button, Input, InputNumber, Progress } from "antd";
-import { Captions, Clapperboard, Scissors, Volume2, Wand2 } from "lucide-react";
+import { Button, Input, InputNumber, Progress, Select } from "antd";
+import { Tooltip } from "@/components/ui/base/tooltip";
+import { ArrowLeftToLine, Captions, Clapperboard, FolderArchive, Scissors, Trash2, Volume2, Wand2 } from "lucide-react";
 
 import type { CanvasTheme } from "@/lib/canvas-theme";
+import { TIMELINE_SUBTITLE_PRESETS, resolveTimelineSubtitleStyle } from "@/lib/timeline/timeline-subtitle-presets";
 import { MIN_CLIP_DURATION_MS, formatTimelineTime } from "@/lib/timeline/timeline-view";
-import type { TimelineClip, TimelineProject } from "@/types/timeline";
+import type { TimelineClip, TimelineProject, TimelineSubtitleOutputStyle, TimelineSubtitlePresetId } from "@/types/timeline";
 
 export type CanvasTimelineInspectorProps = {
     draft: TimelineProject;
@@ -16,16 +18,23 @@ export type CanvasTimelineInspectorProps = {
     saving: boolean;
     hasRenderableMedia: boolean;
     hasSubtitleTargetNode: boolean;
+    selectedCount?: number;
     selectedSubtitleClip: TimelineClip | null;
     selectedMediaClip: TimelineClip | null;
+    subtitleStyle?: TimelineSubtitleOutputStyle;
+    onChangeSubtitleStyle?: (patch: Partial<TimelineSubtitleOutputStyle>) => void;
     onOpenSubtitleDialog?: (nodeId: string) => void;
     onUpdateClip: (clipId: string, patch: Partial<TimelineClip>) => void;
     onUpdateSelectedMediaNumbers: (patch: Partial<TimelineClip>) => void;
     onPreviewSelectedMediaNumbers: (patch: Partial<TimelineClip>) => void;
     onCommitMediaNumberGesture: () => void;
     onSplitClipAtPlayhead: () => void;
+    onDeleteSelected?: () => void;
+    onCloseGaps?: () => void;
+    onClearSelection?: () => void;
     onAbortExport: () => void;
     onExport: () => void;
+    onExportFcpxml?: () => void;
     onCreateAssembledNode: () => void;
     onClose: () => void;
     onSave: () => void;
@@ -42,20 +51,29 @@ export function CanvasTimelineInspector({
     saving,
     hasRenderableMedia,
     hasSubtitleTargetNode,
+    selectedCount = 0,
     selectedSubtitleClip,
     selectedMediaClip,
+    subtitleStyle,
+    onChangeSubtitleStyle,
     onOpenSubtitleDialog,
     onUpdateClip,
     onUpdateSelectedMediaNumbers,
     onPreviewSelectedMediaNumbers,
     onCommitMediaNumberGesture,
     onSplitClipAtPlayhead,
+    onDeleteSelected,
+    onCloseGaps,
+    onClearSelection,
     onAbortExport,
     onExport,
+    onExportFcpxml,
     onCreateAssembledNode,
     onClose,
     onSave,
 }: CanvasTimelineInspectorProps) {
+    const resolvedSubtitleStyle = resolveTimelineSubtitleStyle(subtitleStyle);
+    const isMultiSelected = selectedCount > 1;
     const trackLabel = (trackId: string) => draft.tracks.find((track) => track.id === trackId)?.label || trackId;
     const isImageClip = selectedMediaClip?.kind === "image";
     const supportsAudioControls = selectedMediaClip?.kind === "video" || selectedMediaClip?.kind === "audio";
@@ -92,13 +110,49 @@ export function CanvasTimelineInspector({
                 </div>
             ) : null}
 
-            {selectedSubtitleClip ? (
+            {isMultiSelected ? (
+                <div className="flex flex-wrap items-center gap-2 border-t px-4 py-2 text-xs leading-[18px]" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
+                    <span className="font-medium tabular-nums" style={{ color: theme.accent.primary }}>
+                        已选中 {selectedCount} 个片段
+                    </span>
+                    <span style={{ color: theme.node.muted }}>拖动任意选中片段可整体平移，按 Delete / Backspace 批量删除</span>
+                    <div className="ml-auto flex items-center gap-1.5">
+                        {onCloseGaps ? (
+                            <Button size="small" icon={<ArrowLeftToLine className="size-3.5" />} onClick={onCloseGaps}>
+                                收紧空隙
+                            </Button>
+                        ) : null}
+                        {onDeleteSelected ? (
+                            <Button size="small" danger icon={<Trash2 className="size-3.5" />} onClick={onDeleteSelected}>
+                                批量删除
+                            </Button>
+                        ) : null}
+                        {onClearSelection ? (
+                            <Button size="small" onClick={onClearSelection}>
+                                取消选中
+                            </Button>
+                        ) : null}
+                    </div>
+                </div>
+            ) : null}
+
+            {!isMultiSelected && selectedSubtitleClip ? (
                 <div className="border-t px-4 py-2" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
-                    <div className="mb-1.5 flex items-center gap-2 text-xs leading-[18px]">
+                    <div className="mb-1.5 flex flex-wrap items-center gap-2 text-xs leading-[18px]">
                         <span className="font-medium" style={{ color: theme.accent.primary }}>
                             字幕编辑
                         </span>
                         <span style={{ color: theme.node.muted }}>保存后更新工程字幕</span>
+                        {onChangeSubtitleStyle ? (
+                            <Select
+                                size="small"
+                                aria-label="字幕预设样式"
+                                className="w-28"
+                                value={resolvedSubtitleStyle.preset}
+                                options={TIMELINE_SUBTITLE_PRESETS.map((item) => ({ value: item.id, label: item.label }))}
+                                onChange={(preset: TimelineSubtitlePresetId) => onChangeSubtitleStyle({ preset })}
+                            />
+                        ) : null}
                         {onOpenSubtitleDialog && selectedSubtitleClip.nodeId && hasSubtitleTargetNode ? (
                             <Button size="small" className="ml-auto" icon={<Captions className="size-3.5" />} onClick={() => onOpenSubtitleDialog(selectedSubtitleClip.nodeId)}>
                                 精细编辑（SRT/高亮/样式）
@@ -139,7 +193,7 @@ export function CanvasTimelineInspector({
                 </div>
             ) : null}
 
-            {selectedMediaClip ? (
+            {!isMultiSelected && selectedMediaClip ? (
                 <div className="border-t px-4 py-1.5" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
                     <div className="mb-1 flex items-center gap-2 text-xs leading-[18px]">
                         <span className="font-medium" style={{ color: theme.accent.primary }}>
@@ -266,6 +320,13 @@ export function CanvasTimelineInspector({
                     <Button size="small" type="primary" icon={<Clapperboard className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onExport}>
                         导出成片
                     </Button>
+                    {onExportFcpxml ? (
+                        <Tooltip title="导出 FCPXML 工程 + 有序素材 + SRT 字幕包，可直接导入达芬奇 / Final Cut Pro / Premiere 精剪">
+                            <Button size="small" icon={<FolderArchive className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onExportFcpxml}>
+                                导出剪辑工程
+                            </Button>
+                        </Tooltip>
+                    ) : null}
                     <Button size="small" icon={<Wand2 className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onCreateAssembledNode}>
                         生成新片段
                     </Button>

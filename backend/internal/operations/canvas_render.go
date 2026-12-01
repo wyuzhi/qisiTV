@@ -16,7 +16,9 @@ type TimelineRenderAdmission interface {
 
 // timelineRenderOptionsSchema is shared by every entry point that starts a
 // local render, so request options cannot drift between them.
-const timelineRenderOptionsSchema = `{"type":"object","properties":{"width":{"type":"integer"},"height":{"type":"integer"},"fps":{"type":"integer"},"sampleRate":{"type":"integer"},"burnSubtitles":{"type":"boolean"}}}`
+const timelineSubtitleStyleSchema = `{"type":"object","properties":{"preset":{"type":"string","enum":["classic-white","cinema-yellow","dark-box","warm-orange","minimal-shadow"]},"position":{"type":"string","enum":["bottom","center","top"]},"scale":{"type":"string","enum":["sm","md","lg"]}}}`
+
+const timelineRenderOptionsSchema = `{"type":"object","properties":{"width":{"type":"integer"},"height":{"type":"integer"},"fps":{"type":"integer"},"sampleRate":{"type":"integer"},"burnSubtitles":{"type":"boolean"},"subtitleStyle":` + timelineSubtitleStyleSchema + `}}`
 
 func registerCanvasRenderOps(r *Registry) {
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.timeline.render", Summary: "免费本地渲染已保存的时间线", Scope: ScopeCanvas,
