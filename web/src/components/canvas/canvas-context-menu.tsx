@@ -225,9 +225,15 @@ export function CanvasNodeContextMenu({
         selectedNodes: node ? [node] : [],
         position: { x: menu.x, y: menu.y },
     };
-    const visiblePluginMenuItems = pluginContextMenuEntries.filter((entry) =>
-        entry.payload.when ? entry.payload.when(pluginContextMenuCtx) : true,
-    );
+    const visiblePluginMenuItems = pluginContextMenuEntries.filter((entry) => {
+        const declaredTarget = entry.payload.target;
+        if (declaredTarget && declaredTarget !== "both") {
+            if (declaredTarget === "canvas" && menu.type !== "canvas") return false;
+            if (declaredTarget === "node" && menu.type !== "node") return false;
+        }
+        const predicate = entry.payload.applicable ?? entry.payload.when;
+        return predicate ? predicate(pluginContextMenuCtx) : true;
+    });
 
     return (
         <>

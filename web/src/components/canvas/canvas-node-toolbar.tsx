@@ -10,6 +10,7 @@ import { draftToFinalCostTarget, formatInlineCostEstimate } from "@/lib/generati
 import { resolveNodeToolbarPlacement, resolveToolbarTools, type NodeToolbarGroup, type ToolContext, type ToolbarHandlers } from "@/lib/canvas/tool-registry";
 import { subscribeCanvasGraphicsViewportPreview } from "@/lib/canvas/canvas-live-viewport";
 import { canQuickReferenceCanvasMediaNode } from "@/lib/canvas/canvas-node-semantics";
+import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import type { ImageSplitParams } from "@/lib/canvas/canvas-image-data";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
@@ -118,6 +119,7 @@ export function CanvasNodeToolbar({
     onQuickReference,
     workspaceMode = "professional",
 }: CanvasNodeToolbarProps) {
+    usePluginSlot("canvas.toolbar.nodeHover");
     const [openMenuId, setOpenMenuId] = useState<string | null>(null);
     const [containerWidth, setContainerWidth] = useState(1000);
     const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null);

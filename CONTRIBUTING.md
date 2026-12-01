@@ -20,6 +20,14 @@
 
 Pull Request 应包含改动摘要、风险、验证方式和必要截图。
 
+## 开发插件与技能
+
+若你的需求适合作为独立插件或创作技能发布，可直接使用脚手架与文档，无需改动宿主内核：
+
+- 脚手架与校验：`beeftv plugin init <name> --template timeline|canvas-node|provider` 与 `beeftv plugin validate <dir>`
+- 插件文档：[开发一个插件](docs/content/docs/plugins/plugin-development.mdx)、[插件参考](docs/content/docs/plugins/plugin-reference.mdx)、[`@beeftv/plugin-sdk`](packages/plugin-sdk/README.md)
+- 技能文档：[技能编写与投稿](docs/content/docs/plugins/skills.mdx)，完整索引见 [文档目录](docs/index.md)
+
 ## 贡献许可
 
 自引入新许可的提交起，首次提交的新增原创内容默认按 [`LICENSE` 的 Part A（BeefTV Source Available License 1.0）](LICENSE)贡献。你应有权授予这些权限，保留已有署名和许可证通知，并标明第三方或历史 MIT 材料的来源与适用条款。不要将他人的代码、素材或雇主所有的成果作为无权授权的原创贡献提交。

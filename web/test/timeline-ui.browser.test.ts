@@ -29,7 +29,7 @@ beforeAll(async () => {
         if (url.pathname === "/harness.js") return new Response(script, { headers: { "Content-Type": "text/javascript" } });
         if (url.pathname === "/harness.css") return new Response(css, { headers: { "Content-Type": "text/css" } });
         const mode = url.searchParams.get("mode");
-        const extraHead = mode === "canvas-layout" || mode === "canvas-mobile" || mode === "subtitle-theme" || mode === "canvas-empty-native" ? mobileStyles : mode === "canvas-drag" ? dragStyles : "";
+        const extraHead = mode === "canvas-layout" || mode === "canvas-mobile" || mode === "subtitle-theme" || mode === "canvas-empty-native" || mode === "timeline-plugins" ? mobileStyles : mode === "canvas-drag" ? dragStyles : "";
         return new Response(`<!doctype html><meta charset="UTF-8">${extraHead}<div id="root"></div><script type="module" src="/harness.js"></script>`, { headers: { "Content-Type": "text/html" } });
     } });
     const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((path): path is string => Boolean(path && existsSync(path)));
@@ -447,6 +447,45 @@ test("CanvasTimelineDialog 快捷键（Del 自动左移、Q/W 裁剪、Ctrl/Cmd+
         await page.waitForFunction(() => (window as any).timelineFixture.receipt.saved.length === 1);
         const saved = (await snapshot(page)).saved[0];
         expect(saved.output?.subtitleStyle?.preset).toBe("cinema-yellow");
+        expect(errors).toEqual([]);
+    } finally {
+        await page.close();
+    }
+}, 25_000);
+
+test("CanvasTimelineDialog 开放 timeline.toolbar 与 timeline.export 挂点：加载官方零耦合字幕插件可批处理、撤销并导出 VTT", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+        await page.goto(`${server.url}?mode=timeline-plugins`);
+        await page.locator('[data-timeline-clip-kind="subtitle"]').first().waitFor();
+        expect(await page.locator('[data-timeline-clip-kind="subtitle"]').count()).toBe(1);
+
+        // 1. 点击插件注册的「字幕一键排版」按钮：长字幕拆成多段并去掉行尾句号
+        const pluginBtn = page.locator('[data-timeline-plugin-action="beeftv-plugin-timeline-subtitle-tools:tidy-subtitles"]');
+        await pluginBtn.waitFor();
+        await pluginBtn.click();
+        await page.waitForFunction(() => document.querySelectorAll('[data-timeline-clip-kind="subtitle"]').length >= 2);
+        const splitCount = await page.locator('[data-timeline-clip-kind="subtitle"]').count();
+        expect(splitCount).toBeGreaterThanOrEqual(2);
+
+        // 2. Ctrl/Cmd+Z 应能完整撤销插件提交的改动，再按 Shift+Ctrl/Cmd+Z 重做
+        const mod = process.platform === "darwin" ? "Meta" : "Control";
+        await page.keyboard.press(`${mod}+z`);
+        await page.waitForFunction(() => document.querySelectorAll('[data-timeline-clip-kind="subtitle"]').length === 1);
+        await page.keyboard.press(`${mod}+Shift+z`);
+        await page.waitForFunction(() => document.querySelectorAll('[data-timeline-clip-kind="subtitle"]').length >= 2);
+
+        // 3. 点击「导出剪辑工程」弹出包含内置 FCPXML 与插件扩展项的菜单，点击导出 WebVTT
+        await page.locator('[data-timeline-export-menu="true"]').click();
+        await page.getByText("FCPXML 剪辑工程包 (.zip)").waitFor();
+        await page.getByText("导出 WebVTT 字幕 (.vtt)").click();
+        await page.waitForFunction(() => ((window as any).timelineFixture.pluginExportedFiles || []).length === 1);
+        const exported = await page.evaluate(() => (window as any).timelineFixture.pluginExportedFiles[0]);
+        expect(exported.fileName).toBe("首个素材.vtt");
+        expect(exported.text).toContain("WEBVTT");
+        expect(exported.text).toContain("00:00:00.000 -->");
         expect(errors).toEqual([]);
     } finally {
         await page.close();

@@ -74,3 +74,51 @@ func TestPluginValidateAcceptsEveryShippedInterface(t *testing.T) {
 		}
 	}
 }
+
+func TestPluginValidateRejectsInvalidPackageJsonWriting(t *testing.T) {
+	dir := t.TempDir()
+	pkg := `{"name":"beeftv-plugin-bad-keys","version":"0.1.0","beeftv":{"id":"duplicate-id","apiVersion":"beeftv.plugin/v2","client":"./client.js"}}`
+	if err := os.WriteFile(filepath.Join(dir, "package.json"), []byte(pkg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "client.js"), []byte("export function activate(){}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := capturePluginCommand(t, "validate", dir)
+	if err == nil || !strings.Contains(err.Error(), "beeftv.id") {
+		t.Fatalf("expected package.json writing error naming beeftv.id, got %v", err)
+	}
+}
+
+func TestPluginInitTemplatesPassValidate(t *testing.T) {
+	for _, tpl := range []string{"timeline", "canvas-node", "provider"} {
+		t.Run(tpl, func(t *testing.T) {
+			outDir := filepath.Join(t.TempDir(), "scaffold-"+tpl)
+			out, err := capturePluginCommand(t, "init", "demo-"+tpl, "--template", tpl, "--dir", outDir)
+			if err != nil {
+				t.Fatalf("plugin init %s failed: %v", tpl, err)
+			}
+			if out["ok"] != true || out["name"] != "beeftv-plugin-demo-"+tpl {
+				t.Fatalf("unexpected init output: %#v", out)
+			}
+			val, err := capturePluginCommand(t, "validate", outDir)
+			if err != nil {
+				t.Fatalf("plugin validate failed on %s scaffold: %v", tpl, err)
+			}
+			if val["ok"] != true {
+				t.Fatalf("expected validate ok=true, got %#v", val)
+			}
+		})
+	}
+}
+
+func TestPluginValidateAcceptsReferenceTimelinePlugin(t *testing.T) {
+	refDir := filepath.Join("..", "..", "..", "plugin-packages", "beeftv-plugin-timeline-subtitle-tools")
+	val, err := capturePluginCommand(t, "validate", refDir)
+	if err != nil {
+		t.Fatalf("reference plugin failed validate: %v", err)
+	}
+	if val["ok"] != true || val["id"] != "beeftv-plugin-timeline-subtitle-tools" {
+		t.Fatalf("unexpected validate output: %#v", val)
+	}
+}

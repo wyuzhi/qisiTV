@@ -138,11 +138,12 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
                     <div key={`${call.toolCallId || call.tool}:${idx}`} className="canvas-assistant-card">
                         <CardComp
                             toolName={call.tool}
-                            status={call.isError ? "failed" : "completed"}
+                            status={call.isError ? "error" : "completed"}
+                            isError={Boolean(call.isError)}
                             input={call.args}
                             args={call.args}
-                            output={call.mediaFacts}
-                            result={call.mediaFacts ?? call.error}
+                            output={call.mediaFacts ?? call.mediaEvidence}
+                            result={call.mediaFacts ?? call.mediaEvidence ?? (call.isError ? { error: call.error } : undefined)}
                             error={call.error}
                         />
                     </div>

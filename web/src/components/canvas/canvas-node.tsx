@@ -505,6 +505,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                     <CanvasNodeContent
                         node={data}
                         theme={theme}
+                        selected={isSelected}
                         isEditingContent={isEditingContent}
                         textareaRef={textareaRef}
                         isBatchRoot={isBatchRoot}

@@ -2,6 +2,7 @@ import type { ComponentType, MouseEventHandler, ReactNode } from "react";
 import type { ProviderExternalAssetRef } from "@/lib/provider-external-assets";
 import type { Asset } from "@/stores/use-asset-store";
 import type { CanvasNodeData } from "@/types/canvas";
+import type { TimelineProject } from "@/types/timeline";
 
 export const PLUGIN_API_VERSION = "beeftv.plugin/v1" as const;
 export const PLUGIN_API_VERSION_V2 = "beeftv.plugin/v2" as const;
@@ -307,6 +308,7 @@ export type PluginCanvasNodeProps = {
     selected: boolean;
     theme: "light" | "dark";
     canvasTheme?: unknown;
+    host?: BeefTVPluginHost;
     data: Record<string, unknown>;
     upstreamNodes?: CanvasNodeData[];
     updateData: (patch: Record<string, unknown>) => void;
@@ -318,7 +320,8 @@ export type PluginCanvasNodeProps = {
 };
 
 export type PluginCanvasNodeSlotContribution = {
-    type: string;
+    type?: string;
+    id?: string;
     label: string;
     defaultTitle?: string;
     icon?: ReactNode;
@@ -326,6 +329,7 @@ export type PluginCanvasNodeSlotContribution = {
     minSize?: { width: number; height: number };
     ports?: { inputs?: string[]; outputs?: string[] };
     component?: ComponentType<PluginCanvasNodeProps>;
+    render?: ComponentType<PluginCanvasNodeProps>;
     schema?: Record<string, unknown>;
     category?: "creation" | "source" | "annotation" | "plugin";
     allowCreateFromMenu?: boolean;
@@ -387,9 +391,15 @@ export type CanvasToolDescriptor = {
     label: string;
     icon?: ReactNode;
     order?: number;
+    defaultOrder?: number;
+    defaultVisible?: boolean;
     shortcut?: string;
     when?: (ctx: CanvasToolContext) => boolean;
+    applicable?: (ctx: CanvasToolContext) => boolean;
+    disabled?: (ctx: CanvasToolContext) => boolean;
+    active?: (ctx: CanvasToolContext) => boolean;
     onClick?: (ctx: CanvasToolContext) => void | Promise<void>;
+    run?: (ctx: CanvasToolContext) => void | Promise<void>;
     render?: ComponentType<CanvasToolContext>;
 };
 
@@ -407,10 +417,13 @@ export type PluginCanvasContextMenuContribution = {
     id: string;
     label: string;
     icon?: ReactNode;
+    target?: "canvas" | "node" | "both";
     shortcut?: string;
     order?: number;
     when?: (ctx: PluginCanvasContextMenuContext) => boolean;
+    applicable?: (ctx: PluginCanvasContextMenuContext) => boolean;
     onSelect: (ctx: PluginCanvasContextMenuContext) => void | Promise<void>;
+    run?: (ctx: PluginCanvasContextMenuContext) => void | Promise<void>;
 };
 
 export type PluginCanvasNodePanelProps = {
@@ -489,6 +502,9 @@ export type PluginGenerationBeforeSubmitContribution = {
 export type PluginAssistantToolCardProps = {
     toolName: string;
     status: string;
+    isError?: boolean;
+    args?: Record<string, unknown>;
+    result?: unknown;
     input?: Record<string, unknown>;
     output?: unknown;
     error?: string;
@@ -523,8 +539,41 @@ export type PluginAssetItemActionContribution = {
     label: string;
     icon?: ReactNode;
     order?: number;
+    applicable?: (asset: Asset) => boolean;
     when?: (ctx: PluginAssetItemActionContext) => boolean;
-    onSelect: (ctx: PluginAssetItemActionContext) => void | Promise<void>;
+    onSelect: (asset: Asset) => void | Promise<void>;
+};
+
+export type PluginTimelineContext = {
+    projectId: string;
+    projectTitle?: string;
+    timeline: TimelineProject;
+    nodes: CanvasNodeData[];
+    selectedClipIds: string[];
+    playheadMs: number;
+    commitTimeline: (next: TimelineProject, options?: { label?: string }) => void;
+};
+
+export type PluginTimelineToolbarContribution = {
+    id: string;
+    label: string;
+    title?: string;
+    icon?: ReactNode;
+    order?: number;
+    disabled?: (ctx: PluginTimelineContext) => boolean;
+    active?: (ctx: PluginTimelineContext) => boolean;
+    onClick?: (ctx: PluginTimelineContext) => void | Promise<void>;
+    render?: (ctx: PluginTimelineContext) => ReactNode;
+};
+
+export type PluginTimelineExportContribution = {
+    id: string;
+    label: string;
+    description?: string;
+    icon?: ReactNode;
+    order?: number;
+    disabled?: (ctx: PluginTimelineContext) => boolean;
+    onExport: (ctx: PluginTimelineContext) => void | Promise<void>;
 };
 
 export type PluginAppPageProps = {
@@ -636,6 +685,8 @@ export type PluginSlotMap = {
     "app.settings": PluginAppSettingsContribution;
     "project.view": PluginProjectViewContribution;
     "pluginCenter.section": PluginCenterSectionContribution;
+    "timeline.toolbar": PluginTimelineToolbarContribution;
+    "timeline.export": PluginTimelineExportContribution;
 };
 
 export type PluginSlotName = keyof PluginSlotMap;

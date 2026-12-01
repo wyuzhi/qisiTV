@@ -54,6 +54,8 @@ BEEFTV_GO_DIR=/path/to/go ./scripts/verify-beeftv-local-release.sh
 
 在侧栏的「BeefTV MCP」页选一个工具并「生成连接配置」，配置里已经包含 `BEEFTV_DATA_DIR`、`BEEFTV_CLIENT_ID` 与 `BEEFTV_CLIENT_TOKEN`，把它们抽出来放进环境变量即可；只读凭据只能读。纯命令行批量跑不需要启动 MCP。完整用法见 [beeftv 命令行基础使用](docs/content/docs/backend/beeftv-cli.mdx)。
 
+如果要开发插件，可直接运行 `beeftv plugin init <name>` 生成骨架、`beeftv plugin validate <dir>` 校验清单，详见[开发一个插件](docs/content/docs/plugins/plugin-development.mdx)与[插件参考](docs/content/docs/plugins/plugin-reference.mdx)。
+
 ## 数据位置与备份
 
 桌面运行时会在本地工作区保存 SQLite 数据库、资源文件、模型配置和迁移备份。升级迁移前会自动创建数据库备份；如需迁移或恢复，请先退出 BeefTV 并完整复制工作区数据目录。

@@ -13,12 +13,13 @@ import { SkillInstallModal } from "./skill-install-modal";
 import { SkillDetailModal } from "./skill-detail-drawer";
 import { SkillMarketInstallConfirmModal, isOfficialBuiltinMarketSkill, type SkillMarketInstallConfirmRequest } from "./skill-market-install-confirm-modal";
 import { SkillPublishingPanel } from "./publishing-panel";
-import { MarketFilePreview } from "./market-file-preview";
+import { MarketFilePreview, SkillReleaseMarkdown } from "./market-file-preview";
 import { SkillFileDetails } from "./skill-file-details";
 import { skillFailureMessage } from "./skill-feedback";
 import { canInstallMarketRelease, isPublicMarketSkillInstalled, marketInstallationState, releaseUnsupportedReasons, requirementLabel } from "./market-copy";
-import { ExternalLink, MoreHorizontal, RefreshCw } from "lucide-react";
+import { BookOpen, ExternalLink, MoreHorizontal, RefreshCw } from "lucide-react";
 import { Switch } from "@/components/ui/base/switch";
+import skillsGuidePage from "../../../../docs/content/docs/plugins/skills.mdx?raw";
 import { fallbackSkillCategories, formatSkillCount, skillOrigin } from "./skill-catalog";
 import "./marketplace.css";
 
@@ -50,6 +51,7 @@ export default function SkillMarketplace() {
     const [detail, setDetail] = useState<Skill | null>(null);
     const [edit, setEdit] = useState<Skill | null>(null);
     const [editorOpen, setEditorOpen] = useState(false);
+    const [guideOpen, setGuideOpen] = useState(false);
     const [installOpen, setInstallOpen] = useState(false);
     const [pendingInstall, setPendingInstall] = useState<{ request: SkillMarketInstallConfirmRequest; onRun: () => void } | null>(null);
     const [versions, setVersions] = useState<{ skill: Skill; items: InstalledVersion[] } | null>(null);
@@ -274,7 +276,12 @@ export default function SkillMarketplace() {
             <CollectionHeader
                 {...headerProps}
                 search={{ value: query, placeholder: "搜索技能", onChange: (value) => { setQuery(value); setPage(1); } }}
-                actions={<button type="button" className="assets-header-compact-button" aria-label="刷新技能" title="刷新技能" disabled={loading} aria-busy={loading} onClick={reload}><RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} /></button>}
+                actions={(
+                    <>
+                        <button type="button" className="assets-header-compact-button" aria-label="技能编写指南" title="技能编写指南" onClick={() => setGuideOpen(true)}><BookOpen className="size-4" /></button>
+                        <button type="button" className="assets-header-compact-button" aria-label="刷新技能" title="刷新技能" disabled={loading} aria-busy={loading} onClick={reload}><RefreshCw className={loading ? "size-4 animate-spin" : "size-4"} /></button>
+                    </>
+                )}
                 createItems={[
                     { key: "create", label: "创建技能", onClick: () => openEditor() },
                     { key: "import", label: "导入文件", onClick: () => setInstallOpen(true) },
@@ -422,6 +429,11 @@ export default function SkillMarketplace() {
                 setDetail(res.skill);
             }, "已同步最新 GitHub 提交", "GitHub 技能同步失败")}
         />
+        <AppModal flush scrollBody open={guideOpen} title="技能编写指南" width="min(820px, calc(100vw - 32px))" footer={null} destroyOnHidden onCancel={() => setGuideOpen(false)}>
+            <div className="px-6 py-4" tabIndex={0} aria-label="技能编写指南">
+                <SkillReleaseMarkdown content={skillsGuidePage} />
+            </div>
+        </AppModal>
         <SkillEditorDrawer open={editorOpen} skill={edit} onClose={() => setEditorOpen(false)} onSaved={() => { setEditorOpen(false); changeTab("mine"); reload(); }} />
         <SkillInstallModal open={installOpen} onClose={() => setInstallOpen(false)} onManualCreate={() => { setInstallOpen(false); openEditor(); }} onInstalled={() => { setInstallOpen(false); changeTab("mine"); reload(); }} />
         <SkillMarketInstallConfirmModal

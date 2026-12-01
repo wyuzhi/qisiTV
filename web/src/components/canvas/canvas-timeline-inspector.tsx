@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { Button, Input, InputNumber, Progress, Select } from "antd";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { ArrowLeftToLine, Captions, Clapperboard, FolderArchive, Scissors, Trash2, Volume2, Wand2 } from "lucide-react";
@@ -35,6 +36,7 @@ export type CanvasTimelineInspectorProps = {
     onAbortExport: () => void;
     onExport: () => void;
     onExportFcpxml?: () => void;
+    projectExportAction?: ReactNode;
     onCreateAssembledNode: () => void;
     onClose: () => void;
     onSave: () => void;
@@ -68,6 +70,7 @@ export function CanvasTimelineInspector({
     onAbortExport,
     onExport,
     onExportFcpxml,
+    projectExportAction,
     onCreateAssembledNode,
     onClose,
     onSave,
@@ -320,7 +323,9 @@ export function CanvasTimelineInspector({
                     <Button size="small" type="primary" icon={<Clapperboard className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onExport}>
                         导出成片
                     </Button>
-                    {onExportFcpxml ? (
+                    {projectExportAction !== undefined ? (
+                        projectExportAction
+                    ) : onExportFcpxml ? (
                         <Tooltip title="导出 FCPXML 工程 + 有序素材 + SRT 字幕包，可直接导入达芬奇 / Final Cut Pro / Premiere 精剪">
                             <Button size="small" icon={<FolderArchive className="size-3.5" />} loading={exporting} disabled={!hasRenderableMedia} onClick={onExportFcpxml}>
                                 导出剪辑工程

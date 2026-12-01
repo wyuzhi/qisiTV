@@ -114,6 +114,8 @@ export type ToolbarHandlers = {
 export type ToolContext = {
     selectedCount: number;
     selectedNodeTypes: Set<CanvasNodeTypeId>;
+    selectedNodeIds?: string[];
+    selectedNodes?: CanvasNodeData[];
     selectedVideoCount: number;
     canvasTool: CanvasToolMode;
     workspaceMode: CanvasWorkspaceMode;

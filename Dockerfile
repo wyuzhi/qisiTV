@@ -16,8 +16,10 @@ COPY scripts/distribution-notices.mjs /app/scripts/distribution-notices.mjs
 COPY assets /app/assets
 COPY backend/internal/providerpreset/image_contracts.json /app/backend/internal/providerpreset/image_contracts.json
 COPY backend/internal/providerpreset/video_contracts.json /app/backend/internal/providerpreset/video_contracts.json
-# The plugin center renders the developer guide straight from the docs site page.
+# The plugin and skill pages render the developer guides straight from the docs pages.
 COPY docs/content/docs/plugins/plugin-development.mdx /app/docs/content/docs/plugins/plugin-development.mdx
+COPY docs/content/docs/plugins/plugin-reference.mdx /app/docs/content/docs/plugins/plugin-reference.mdx
+COPY docs/content/docs/plugins/skills.mdx /app/docs/content/docs/plugins/skills.mdx
 COPY plugin-packages/beeftv-plugin-ll2/client /app/plugin-packages/beeftv-plugin-ll2/client
 COPY plugin-packages/beeftv-plugin-ysdui/client /app/plugin-packages/beeftv-plugin-ysdui/client
 COPY web ./

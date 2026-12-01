@@ -2,7 +2,7 @@ import { CollectionHeader } from "@/components/layout/collection-header";
 import { WorkspacePage } from "@/components/layout/workspace-page";
 import { App, Button, Modal, Select, Typography } from "antd";
 import { Switch } from "@/components/ui/base/switch";
-import { Cable, PlugZap, RefreshCw, Settings2, SlidersHorizontal, Trash2 } from "lucide-react";
+import { BookOpen, Cable, PlugZap, RefreshCw, Settings2, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { EmptyState } from "@/components/ui/product/empty-state";
@@ -32,7 +32,7 @@ import { isLocalRuntimeMode } from "@/lib/runtime-mode";
 import { workspaceCapabilities } from "@/services/workspace-mode";
 
 import { PLUGIN_PERMISSION_LABELS, PLUGIN_ORIGIN_LABELS, pluginOrigin } from "./plugin-documentation";
-import { PluginDetailsModal } from "./plugin-documentation-modals";
+import { PluginDetailsModal, PluginDevelopmentGuideModal } from "./plugin-documentation-modals";
 import { isLocalFolderSource, PluginInstallConfirmModal, pluginUpdateRequest } from "./plugin-install-confirm-modal";
 import { PluginFieldsConfigForm } from "./plugin-fields-config-form";
 import { PluginUpdateButton } from "./plugin-update-button";
@@ -79,6 +79,7 @@ export default function PluginsPage() {
     const [settingsPluginId, setSettingsPluginId] = useState<string | null>(null);
     const [detailsPluginId, setDetailsPluginId] = useState<string | null>(null);
     const [detailsRestoreFocus, setDetailsRestoreFocus] = useState(false);
+    const [guideModalOpen, setGuideModalOpen] = useState(false);
     const [installModalOpen, setInstallModalOpen] = useState(false);
     const [installPendingRequest, setInstallPendingRequest] = useState<PluginInstallConfirmRequest | null>(null);
     const [installing, setInstalling] = useState(false);
@@ -325,7 +326,12 @@ export default function PluginsPage() {
                             ...pluginCenterSections.map(entry => ({ value: `slot:${entry.pluginId}:${entry.payload.id}`, label: entry.payload.label })),
                         ]}
                         search={activeCustomSection ? undefined : { value: search, onChange: setSearch, placeholder: "搜索插件名称、描述或作者" }}
-                        actions={<button type="button" className="assets-header-compact-button" aria-label="刷新插件" title="刷新插件" disabled={backendPluginsLoading} onClick={() => void reloadBackendPlugins()}><RefreshCw className={backendPluginsLoading ? "size-4 animate-spin" : "size-4"} /></button>}
+                        actions={(
+                            <>
+                                <button type="button" className="assets-header-compact-button" aria-label="插件开发文档" title="插件开发文档" onClick={() => setGuideModalOpen(true)}><BookOpen className="size-4" /></button>
+                                <button type="button" className="assets-header-compact-button" aria-label="刷新插件" title="刷新插件" disabled={backendPluginsLoading} onClick={() => void reloadBackendPlugins()}><RefreshCw className={backendPluginsLoading ? "size-4 animate-spin" : "size-4"} /></button>
+                            </>
+                        )}
                         primaryAction={<button type="button" className="collection-header-create" onClick={() => { setInstallPendingRequest(null); setInstallModalOpen(true); }}>安装</button>}
                         trailing={activeCustomSection ? null : <div className="plugins-header-filters">
                             <Select value={statusFilter} options={[{ value: "all", label: "全部状态" }, { value: "enabled", label: "已启用" }, { value: "disabled", label: "已停用" }]} onChange={setStatusFilter} aria-label="按状态筛选" />
@@ -539,6 +545,7 @@ export default function PluginsPage() {
                             ) : null}
                         </Modal>
                         <PluginDetailsModal plugin={detailsPlugin} management={detailsPluginId ? backendPluginById.get(detailsPluginId)?.management : undefined} restoreFocus={detailsRestoreFocus} onClose={() => setDetailsPluginId(null)} />
+                        <PluginDevelopmentGuideModal open={guideModalOpen} onClose={() => setGuideModalOpen(false)} />
                         <PluginInstallConfirmModal
                             open={installModalOpen}
                             initialRequest={installPendingRequest}

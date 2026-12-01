@@ -21,6 +21,8 @@ func runPlugin(args []string) error {
 		return &cliError{code: exitUsage, reason: "invalid_plugin_command", msg: pluginUsage}
 	}
 	switch args[0] {
+	case "init":
+		return runPluginInit(args[1:])
 	case "validate":
 		return runPluginValidate(args[1:])
 	case "try":
@@ -31,6 +33,7 @@ func runPlugin(args []string) error {
 }
 
 const pluginUsage = `用法：
+  beeftv plugin init <插件名> [--template timeline|canvas-node|provider] [--dir <目标目录>]
   beeftv plugin validate <插件目录|manifest.json|.beeftv-plugin>
   beeftv plugin try <插件目录|manifest.json|.beeftv-plugin> --interface <接口 ID> [--model m] [--prompt p] [--base-url u] [--options '{"key":1}']`
 
@@ -162,6 +165,10 @@ func loadPluginForDev(path string) (protocol.Manifest, []protocol.Adapter, error
 	switch {
 	case info.IsDir():
 		if _, statErr := os.Stat(filepath.Join(path, "package.json")); statErr == nil {
+			if writeErr := protocol.CheckPackageManifestWriting(path); writeErr != nil {
+				parseErr = writeErr
+				break
+			}
 			pkg, err := protocol.ParsePluginPackageDir(path)
 			raw, parseErr = pkg.ManifestRaw, err
 		} else {

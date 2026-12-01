@@ -22,9 +22,11 @@ import { MIN_CLIP_DURATION_MS, getFitTimelineZoom, getTimelineTrackWidth, zoomIn
 import { getVisibleMediaClips } from "@/lib/timeline/timeline-to-ffmpeg";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { SrtEntry, TimelineClip, TimelineDirectMedia, TimelineProject, TimelineSubtitleOutputStyle } from "@/types/timeline";
+import type { PluginTimelineContext } from "@/lib/plugins/plugin-types";
 
 import { CanvasTimelineAutoSubtitlePopover, CanvasTimelineShortcutsPopover } from "./canvas-timeline-auto-subtitle-popover";
 import { CanvasTimelineInspector } from "./canvas-timeline-inspector";
+import { CanvasTimelinePluginToolbarActions, CanvasTimelineProjectExportAction } from "./canvas-timeline-plugin-slots";
 import { CanvasTimelinePreview } from "./canvas-timeline-preview";
 import { CanvasTimelineToolbar, CanvasTimelineTrackArea } from "./canvas-timeline-tracks";
 import { useTimelineAutoSubtitle } from "./use-timeline-auto-subtitle";
@@ -651,6 +653,24 @@ export function CanvasTimelineDialog({
         if (trackAreaRef.current) trackAreaRef.current.scrollLeft = 0;
     }, []);
 
+    const pluginTimelineContext = useMemo<PluginTimelineContext>(() => ({
+        projectId: projectId ?? "",
+        projectTitle: node?.title || undefined,
+        timeline: draft,
+        nodes,
+        selectedClipIds,
+        playheadMs,
+        commitTimeline: (next) => {
+            const normalized = normalizeTimelineProject(next);
+            normalized.clips.forEach((clip) => {
+                if (clip.kind === "subtitle" && clip.nodeId) {
+                    authoredSubtitleNodeIdsRef.current.add(clip.nodeId);
+                }
+            });
+            commitDraft(() => normalized);
+        },
+    }), [commitDraft, draft, node?.title, nodes, playheadMs, projectId, selectedClipIds]);
+
     const title = (
         <div className="flex min-w-0 items-center gap-2.5 pr-10">
             <button
@@ -747,6 +767,7 @@ export function CanvasTimelineDialog({
                             onChangeSubtitleStyle={updateSubtitleStyle}
                         />
                     }
+                    pluginToolbarActions={<CanvasTimelinePluginToolbarActions context={pluginTimelineContext} />}
                     shortcutsTrigger={<CanvasTimelineShortcutsPopover theme={theme} />}
                     toolbarRef={toolbarRef}
                     moreBtnRef={moreBtnRef}
@@ -822,6 +843,14 @@ export function CanvasTimelineDialog({
                     onAbortExport={abortExport}
                     onExport={() => void handleExport()}
                     onExportFcpxml={() => void handleExportFcpxml()}
+                    projectExportAction={(
+                        <CanvasTimelineProjectExportAction
+                            context={pluginTimelineContext}
+                            exporting={exporting}
+                            hasRenderableMedia={hasRenderableMedia}
+                            onExportFcpxml={() => void handleExportFcpxml()}
+                        />
+                    )}
                     onCreateAssembledNode={() => void handleCreateAssembledNode()}
                     onClose={handleClose}
                     onSave={() => void handleSave()}

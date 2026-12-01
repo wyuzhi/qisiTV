@@ -70,6 +70,7 @@ type CanvasTimelineToolbarProps = {
     selectedCount: number;
     onDeleteSelectedClip: () => void;
     autoSubtitleTrigger?: ReactNode;
+    pluginToolbarActions?: ReactNode;
     shortcutsTrigger?: ReactNode;
     toolbarRef: RefObject<HTMLDivElement | null>;
     moreBtnRef: RefObject<HTMLSpanElement | null>;
@@ -103,6 +104,7 @@ export function CanvasTimelineToolbar({
     selectedCount,
     onDeleteSelectedClip,
     autoSubtitleTrigger,
+    pluginToolbarActions,
     shortcutsTrigger,
     toolbarRef,
     moreBtnRef,
@@ -261,6 +263,7 @@ export function CanvasTimelineToolbar({
                 </Button>
             </Tooltip>
             {autoSubtitleTrigger}
+            {pluginToolbarActions}
             {shortcutsTrigger}
         </div>
     );

@@ -191,6 +191,14 @@ BeefTV 同时提供项目库、个人资产库、异步任务、模型渠道与�
 - 项目、画布、素材与任务由统一工作区管理，数据可以本地保存和迁移。
 - 桌面端基于 React、Go 与 Wails，模型协议和工作台能力可继续自定义或者扩展。
 
+### 开发插件与技能
+
+想给 BeefTV 加自定义模型渠道、画布节点、多轨时间线工具/导出格式（如字幕批处理、自定义剪辑工程导出），或者把创作流程沉淀成可复用的助手技能：
+
+- **一键起步**：用自带命令行 `beeftv plugin init <name> --template timeline|canvas-node|provider` 生成插件骨架，再用 `beeftv plugin validate <dir>` 校验，在应用内「插件 → 安装 → 本地目录」实时加载调试。
+- **插件文档与 SDK**：[五分钟开发第一个插件](docs/content/docs/plugins/plugin-development.mdx) · [插件挂点与宿主接口参考](docs/content/docs/plugins/plugin-reference.mdx) · [接入生成服务](docs/content/docs/plugins/plugin-generation.mdx) · [`@beeftv/plugin-sdk`](packages/plugin-sdk/README.md) · [时间线插件参考示例](plugin-packages/beeftv-plugin-timeline-subtitle-tools/README.md)。
+- **创作技能（Skills）**：[技能编写与投稿指南](docs/content/docs/plugins/skills.mdx) · [完整文档目录](docs/index.md) · [插件市场目录仓库](https://github.com/Sunnyender-org/beeftv-plugins)。
+
 ## 开始使用
 
 1. [下载桌面版](https://github.com/glanderness/BeefTV/releases/latest)，按[首次打开说明](QUICKSTART.md#下载与首次打开)进入本地工作区，无需注册。

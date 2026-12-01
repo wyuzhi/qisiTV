@@ -1,0 +1,58 @@
+name: Publish @beeftv/plugin-sdk
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Dry run npm publish without uploading"
+        type: boolean
+        default: true
+  push:
+    tags:
+      - "plugin-sdk-v*"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.4.2"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Verify tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/plugin-sdk-v')
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#plugin-sdk-v}"
+          PKG_VER="$(node -p "require('./packages/plugin-sdk/package.json').version")"
+          if [ "$TAG_VER" != "$PKG_VER" ]; then
+            echo "Tag version ($TAG_VER) does not match packages/plugin-sdk/package.json ($PKG_VER)" >&2
+            exit 1
+          fi
+
+      - name: Verify SDK contract against web runtime
+        working-directory: web
+        run: |
+          bun install --frozen-lockfile
+          bun test test/plugin-sdk-contract.test.ts
+
+      - name: Publish @beeftv/plugin-sdk
+        working-directory: packages/plugin-sdk
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.dry_run }}" = "true" ]; then
+            npm publish --dry-run --access public
+          else
+            npm publish --provenance --access public
+          fi

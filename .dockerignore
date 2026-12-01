@@ -12,6 +12,8 @@
 **/.DS_Store
 docs
 !docs/content/docs/plugins/plugin-development.mdx
+!docs/content/docs/plugins/plugin-reference.mdx
+!docs/content/docs/plugins/skills.mdx
 docs2
 data
 backend/data

@@ -1,5 +1,5 @@
 import { hasBuiltinChannelProfileUpgrade, subscribeBuiltinPresets, syncBuiltinPresetFromModule } from "@/lib/builtin-service-presets";
-import { createBeefTVPluginHost } from "@/lib/plugins/plugin-host-runtime";
+import { clearActivePluginHost, createBeefTVPluginHost } from "@/lib/plugins/plugin-host-runtime";
 import { getRegisteredPlugin, listRegisteredPlugins } from "@/lib/plugins/plugin-registry";
 import type { BeefTVPluginHost, PluginManifest, PluginManifestV2 } from "@/lib/plugins/plugin-types";
 import { disposePluginContributions } from "@/lib/plugins/slot-registry";
@@ -37,6 +37,7 @@ function markClientPluginInvalid(
     reportBackend: boolean,
 ): void {
     disposePluginContributions(pluginId);
+    clearActivePluginHost(pluginId);
     activeCleanups.delete(pluginId);
     loadedEntries.delete(pluginId);
     const store = usePluginStore.getState();
@@ -281,6 +282,7 @@ export function deactivateClientPlugin(pluginId: string): void {
     const cleanup = activeCleanups.get(pluginId);
     activeCleanups.delete(pluginId);
     loadedEntries.delete(pluginId);
+    clearActivePluginHost(pluginId);
     if (cleanup) {
         cleanup();
     } else {

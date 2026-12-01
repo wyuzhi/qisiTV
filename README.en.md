@@ -191,6 +191,14 @@ BeefTV also includes project and personal asset libraries, asynchronous tasks, m
 - Manage projects, canvases, assets, and tasks in one workspace, with data that can be saved and migrated locally.
 - Built for desktop with React, Go, and Wails, with extensible model protocols and workspace capabilities.
 
+### Building plugins and skills
+
+Extend BeefTV with custom model providers, canvas nodes, timeline toolbar actions and export formats (such as subtitle batch processing or external NLE draft exporters), or reusable creative assistant skills:
+
+- **Scaffold in one command:** Run `beeftv plugin init <name> --template timeline|canvas-node|provider`, validate with `beeftv plugin validate <dir>`, and load locally in BeefTV via Plugins → Install → Local Folder.
+- **Plugin docs & SDK:** [Build your first plugin](docs/content/docs/plugins/plugin-development.mdx) · [Plugin slots & host API reference](docs/content/docs/plugins/plugin-reference.mdx) · [Integrate a generation provider](docs/content/docs/plugins/plugin-generation.mdx) · [`@beeftv/plugin-sdk`](packages/plugin-sdk/README.md) · [Timeline plugin reference example](plugin-packages/beeftv-plugin-timeline-subtitle-tools/README.md).
+- **Skills & ecosystem:** [Skill authoring & publishing guide](docs/content/docs/plugins/skills.mdx) · [Full documentation index](docs/index.md) · [Plugin marketplace registry](https://github.com/Sunnyender-org/beeftv-plugins).
+
 ## Get started
 
 1. [Download the desktop app](https://github.com/glanderness/BeefTV/releases/latest) and follow the [first-launch instructions](QUICKSTART.md#下载与首次打开). Enter your local workspace without signing up.

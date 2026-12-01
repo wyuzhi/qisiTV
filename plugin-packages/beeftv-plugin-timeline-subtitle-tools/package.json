@@ -1,0 +1,31 @@
+{
+  "name": "beeftv-plugin-timeline-subtitle-tools",
+  "version": "0.1.0",
+  "description": "BeefTV 官方开源示例插件（零宿主耦合）：基于公开 @beeftv/plugin-sdk 扩展时间线工具栏（字幕一键断行整理）与导出菜单（WebVTT 字幕 / 纯文本口播稿）。",
+  "author": "BeefTV",
+  "license": "Apache-2.0",
+  "type": "module",
+  "keywords": [
+    "beeftv-plugin",
+    "timeline",
+    "subtitle",
+    "export"
+  ],
+  "devDependencies": {
+    "@beeftv/plugin-sdk": "^0.2.0"
+  },
+  "beeftv": {
+    "name": "时间线字幕整理与导出",
+    "client": "./client/index.js",
+    "surfaces": [
+      "fullscreen"
+    ],
+    "permissions": [
+      "ui.slot",
+      "timeline.read",
+      "timeline.write",
+      "export.run",
+      "media.read"
+    ]
+  }
+}

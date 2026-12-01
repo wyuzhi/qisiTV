@@ -29,7 +29,7 @@ import { acquireCanvasVideoPreview, canvasDerivedPreviewSourceKey, canvasVideoPr
 import { acquireCanvasVideoSource } from "@/services/canvas-video-source";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { getNodeDefinition } from "@/lib/canvas/node-registry";
-import { navigatePluginHost } from "@/lib/plugins/plugin-host-runtime";
+import { getActivePluginHost, navigatePluginHost } from "@/lib/plugins/plugin-host-runtime";
 import { getRegisteredPlugin } from "@/lib/plugins/plugin-registry";
 import { getKnownExternalCanvasNodePlugin, getPluginCanvasNodeOwner, getPluginCanvasNodeRenderer, usePluginSlot } from "@/lib/plugins/slot-registry";
 import { usePluginStore, isPluginEffectivelyEnabled } from "@/stores/use-plugin-store";
@@ -90,6 +90,7 @@ class PluginCanvasNodeErrorBoundary extends Component<
 export type CanvasNodeContentProps = {
     node: CanvasNodeData;
     theme: CanvasTheme;
+    selected?: boolean;
     isEditingContent: boolean;
     textareaRef: RefObject<HTMLTextAreaElement | null>;
     isBatchRoot: boolean;
@@ -162,9 +163,10 @@ export function CanvasNodeContent(props: CanvasNodeContentProps) {
                         node={props.node}
                         nodeId={props.node.id}
                         projectId={props.projectId}
-                        selected={false}
+                        selected={Boolean(props.selected)}
                         theme={props.theme.canvas.background === "#f0f0f0" ? "light" : "dark"}
                         canvasTheme={props.theme}
+                        host={getActivePluginHost(ownerPluginId)}
                         data={props.node.metadata?.pluginData ?? {}}
                         upstreamNodes={upstreamNodes}
                         updateData={handleUpdatePluginData}

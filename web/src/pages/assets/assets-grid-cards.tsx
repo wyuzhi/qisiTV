@@ -21,7 +21,7 @@ export function buildAssetCardMenuItems({
 }: {
     asset: LibraryAsset;
     folderOptions: Array<{ label: string; value: string }>;
-    pluginItemActions: Array<{ entryId: string; payload: { icon?: React.ReactNode; label: string; onSelect: (input: { asset: Asset }) => unknown } }>;
+    pluginItemActions: Array<{ entryId: string; payload: { icon?: React.ReactNode; label: string; onSelect: (asset: Asset) => unknown } }>;
     onStartRename: () => void;
     onCopy: (asset: LibraryAsset) => void;
     onDownload: (asset: LibraryAsset) => void;
@@ -33,7 +33,7 @@ export function buildAssetCardMenuItems({
         ...(asset.kind === "text" ? [{ key: "copy", icon: <Copy className="size-3.5" />, label: "复制文本", onClick: () => void onCopy(asset) }] : []),
         ...(asset.kind === "image" || asset.kind === "video" || asset.kind === "audio" || asset.kind === "model" ? [{ key: "download", icon: <Download className="size-3.5" />, label: "下载", onClick: () => onDownload(asset) }] : []),
         { key: "move", icon: <FolderOpen className="size-3.5" />, label: "移动到分类", children: folderOptions.map((folder) => ({ key: folder.value || "uncategorized", label: folder.label, onClick: () => onMoveToFolder(folder.value) })) },
-        ...pluginItemActions.map((entry) => ({ key: `plugin:${entry.entryId}`, icon: entry.payload.icon, label: entry.payload.label, onClick: () => void entry.payload.onSelect({ asset: asset as Asset }) })),
+        ...pluginItemActions.map((entry) => ({ key: `plugin:${entry.entryId}`, icon: entry.payload.icon, label: entry.payload.label, onClick: () => void entry.payload.onSelect(asset as Asset) })),
         { type: "divider" as const },
         {
             key: "delete",
@@ -89,7 +89,11 @@ export function AssetCard({
         finally { renameInFlight.current = false; }
     };
     const deleteConfirmRequested = useRef(false);
-    const pluginItemActions = usePluginSlot("assets.itemActions").filter((entry) => entry.payload.when ? entry.payload.when({ asset: asset as Asset }) : true);
+    const pluginItemActions = usePluginSlot("assets.itemActions").filter((entry) => {
+        if (typeof entry.payload.applicable === "function") return entry.payload.applicable(asset as Asset);
+        if (typeof entry.payload.when === "function") return entry.payload.when({ asset: asset as Asset });
+        return true;
+    });
     const openDeleteConfirm = () => { deleteConfirmRequested.current = true; setMenuOpen(true); onDelete(); };
     const closeDeleteConfirm = () => { if (deletePending) return; deleteConfirmRequested.current = false; onCancelDelete(); };
     const menuItems: MenuProps["items"] = buildAssetCardMenuItems({
