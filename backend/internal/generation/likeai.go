@@ -20,14 +20,28 @@ func IsLikeAIProtocol(id string) bool {
 }
 
 func LikeAIAuth(baseURL string) (protocol.ManifestAuth, error) {
+	if channelurl.IsPlaintextLikeAI(baseURL) {
+		return protocol.ManifestAuth{}, channelurl.ErrLikeAIPlaintext
+	}
 	switch strings.TrimRight(strings.TrimSpace(baseURL), "/") {
-	case LikeAIBaseURL, channelurl.LegacyLikeAIBaseURL:
+	case channelurl.LegacyLikeAIBaseURL:
 		return protocol.ManifestAuth{Type: "header", Header: "X-API-Key", Field: "apiKey"}, nil
 	case QisiAPIBaseURL:
 		return protocol.ManifestAuth{Type: "bearer", Field: "apiKey"}, nil
 	default:
 		return protocol.ManifestAuth{}, fmt.Errorf("LikeAI 协议仅允许官方 LikeAI 或 qisi API 地址")
 	}
+}
+
+// A paused query for a known receipt is distinct from a fresh request that never left this device.
+func checkLikeAITransport(ctx context.Context, baseURL string) error {
+	if !channelurl.IsPlaintextLikeAI(baseURL) {
+		return nil
+	}
+	if id := ResumedProviderRequestID(ctx); id != "" {
+		return StatePendingError{TaskID: id, Cause: channelurl.ErrLikeAIPlaintext}
+	}
+	return RequestPreparationError{Cause: channelurl.ErrLikeAIPlaintext}
 }
 
 // Hydration already checks ownership. Upload only on a fresh submission, never

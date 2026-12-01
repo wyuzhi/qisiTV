@@ -327,6 +327,9 @@ func ExecuteProtocolBinaryRequest(ctx context.Context, config Config, spec proto
 }
 
 func buildProtocolHTTPRequest(ctx context.Context, config Config, spec protocol.RequestSpec) (*http.Request, error) {
+	if err := checkLikeAITransport(ctx, config.BaseURL); err != nil {
+		return nil, err
+	}
 	if IsLikeAIProtocol(config.InterfaceType) {
 		auth, err := LikeAIAuth(config.BaseURL)
 		if err != nil {

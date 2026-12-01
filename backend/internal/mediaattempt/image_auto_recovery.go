@@ -4,17 +4,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"gorm.io/gorm"
 	"net/http"
+	"strings"
+	"time"
+
 	"qisitv/backend/internal/beeftv"
+	"qisitv/backend/internal/channelurl"
 	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/kernel"
 	"qisitv/backend/internal/model"
 	"qisitv/backend/internal/outbound"
 	"qisitv/backend/internal/repository"
 	localtask "qisitv/backend/internal/task"
-	"strings"
-	"time"
+
+	"gorm.io/gorm"
 )
 
 const imageRecoveryBatch = 8
@@ -101,7 +104,7 @@ func (s *Service) ManagedImageNeedsRecheck(task model.Task) bool {
 }
 
 func (s *Service) RecoverFailedImage(ctx context.Context, candidate model.Task) error {
-	if candidate.IsUpscale() {
+	if candidate.IsUpscale() || (!localtask.ManualRecovery(ctx) && localtask.PausedLikeAIReceipt(candidate.InputJSON)) {
 		return nil
 	}
 	owner := "manual-recovery:" + kernel.NewID()
@@ -113,6 +116,9 @@ func (s *Service) RecoverFailedImage(ctx context.Context, candidate model.Task) 
 	task, err := s.repo.TaskForUser(candidate.UserID, candidate.ID)
 	if err != nil {
 		return err
+	}
+	if localtask.PausedLikeAIReceipt(task.InputJSON) {
+		return kernel.BadAuthRequest(channelurl.ErrLikeAIPlaintext.Error())
 	}
 	recheck := s.ManagedImageNeedsRecheck(*task)
 	if task.LeaseOwner != owner || task.Status != model.TaskStatusFailed || (!localtask.ManualRecovery(ctx) && task.Stage == model.TaskStageRecoveryStopped) || (!ImageRecoveryNeedsPolling(*task) && !recheck) {

@@ -300,6 +300,13 @@ func ExecuteClaimedTask(deps WorkerExecuteDeps, session taskruntime.Session) tas
 		return SpecialTaskOutcome(session, deps.RunCanvasMedia)
 	}
 
+	if PausedLikeAIReceipt(task.InputJSON) {
+		// Keep work from older engines attached to its original channel and receipt.
+		// Stop before a route attempt can substitute another provider or expire it.
+		err := deps.Repo.DeferRunningTaskForProviderPoll(task.ID, task.LeaseOwner, "等待 LikeAI 安全连接", 6*time.Hour)
+		return taskruntime.Outcome{Kind: taskruntime.KindSuspended, Err: err, Applied: err == nil, ProviderAccepted: strings.TrimSpace(task.ProviderRequestID) != ""}
+	}
+
 	task.Stage = "调用生成模型"
 	task.Progress = 35
 	if TaskUsesUpstreamReportedProgress(task.Type) {

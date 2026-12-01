@@ -5,9 +5,11 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"qisitv/backend/internal/desktopnet"
 	"strings"
 	"time"
+
+	"qisitv/backend/internal/channelurl"
+	"qisitv/backend/internal/desktopnet"
 )
 
 type publicHTTPSContextKey struct{}
@@ -98,6 +100,9 @@ func RequestNetworkRoute(req *http.Request, transport http.RoundTripper) string 
 }
 
 func (outboundPolicyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if channelurl.IsPlaintextLikeAI(req.URL.String()) {
+		return nil, channelurl.ErrLikeAIPlaintext
+	}
 	fresh := requiresFreshConnection(req.Context())
 	if fresh && !req.Close {
 		req = req.Clone(req.Context())

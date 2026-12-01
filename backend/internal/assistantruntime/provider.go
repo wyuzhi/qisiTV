@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"qisitv/backend/internal/assistant"
+	"qisitv/backend/internal/channelurl"
 )
 
 // ProviderService 是宿主解析模型/凭据时需要的窄端口；*app.Service 满足该接口。
@@ -32,6 +33,9 @@ func ResolveProvider(resolve func() (assistant.Provider, error)) (assistant.Prov
 		override.ChannelID = "env"
 		override.ChannelName = "环境变量"
 		override.ModelKey = override.Model
+		if channelurl.IsPlaintextLikeAI(override.BaseURL) {
+			return assistant.Provider{}, assistant.ReasonModelNotConfigured
+		}
 		return override, ""
 	}
 	if resolve == nil {
@@ -43,6 +47,9 @@ func ResolveProvider(resolve func() (assistant.Provider, error)) (assistant.Prov
 		if errors.As(err, &unavailable) {
 			return assistant.Provider{}, unavailable.Reason
 		}
+		return assistant.Provider{}, assistant.ReasonModelNotConfigured
+	}
+	if channelurl.IsPlaintextLikeAI(provider.BaseURL) {
 		return assistant.Provider{}, assistant.ReasonModelNotConfigured
 	}
 	return provider, ""

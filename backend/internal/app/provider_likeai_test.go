@@ -11,6 +11,7 @@ import (
 	"os"
 	"testing"
 
+	"qisitv/backend/internal/channelurl"
 	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/modelcatalog"
 	"qisitv/backend/internal/protocol"
@@ -79,7 +80,7 @@ func TestLikeAIRequestMappingAndResponseStates(t *testing.T) {
 type likeAIFixtureTransport struct{ target string }
 
 func (f likeAIFixtureTransport) Intercept(request *http.Request) (bool, []byte, string, error) {
-	if request.URL.Scheme+"://"+request.URL.Host+"/api" != generation.LikeAIBaseURL {
+	if request.URL.Scheme+"://"+request.URL.Host+"/task-api" != channelurl.LegacyLikeAIBaseURL {
 		return false, nil, "", nil
 	}
 	target, _ := url.Parse(f.target)
@@ -104,9 +105,9 @@ func TestLikeAIMockCatalogUploadGenerationAndRecovery(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
-		case "/api/task/models":
+		case "/task-api/task/models":
 			io.WriteString(w, `{"code":200,"data":{"models":[{"api_name":"new_image_model","type":"image"},{"api_name":"new_chat_model","type":"chat"},{"api_name":"doubao_seedance_2_5","type":"video"}]}}`)
-		case "/api/files":
+		case "/task-api/files":
 			uploads++
 			file, _, err := r.FormFile("file")
 			if err != nil {
@@ -115,7 +116,7 @@ func TestLikeAIMockCatalogUploadGenerationAndRecovery(t *testing.T) {
 				file.Close()
 			}
 			io.WriteString(w, `{"url":"https://media.example/upload.png"}`)
-		case "/api/task/create_task":
+		case "/task-api/task/create_task":
 			creates++
 			var body map[string]any
 			json.NewDecoder(r.Body).Decode(&body)
@@ -123,7 +124,7 @@ func TestLikeAIMockCatalogUploadGenerationAndRecovery(t *testing.T) {
 				t.Errorf("payload %#v", body)
 			}
 			io.WriteString(w, `{"code":200,"data":{"task_id":"mock-task"}}`)
-		case "/api/task/query_task/mock-task":
+		case "/task-api/task/query_task/mock-task":
 			polls++
 			json.NewEncoder(w).Encode(map[string]any{"code": 200, "data": map[string]any{"status": "completed", "result": map[string]any{"videos": []string{server.URL + "/result.mp4"}}}})
 		case "/result.mp4":
@@ -138,7 +139,7 @@ func TestLikeAIMockCatalogUploadGenerationAndRecovery(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	base := generation.LikeAIBaseURL
+	base := channelurl.LegacyLikeAIBaseURL
 	fixtureCtx := generation.WithRuntime(context.Background(), generation.Runtime{Images: likeAIFixtureTransport{target: server.URL}})
 	bytes, err := generation.ExecuteProtocolRequest(fixtureCtx, generation.Config{BaseURL: base, APIKey: "test-secret", InterfaceType: "likeai-video"}, protocol.RequestSpec{Method: "GET", Path: "/task/models"})
 	if err != nil {

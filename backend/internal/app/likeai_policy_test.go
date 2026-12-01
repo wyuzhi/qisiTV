@@ -16,12 +16,12 @@ func TestLikeAIPolicyPreservesIndependentAssistantChannels(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, base := range []string{"https://task.likeai.pro.attacker.example/task-api", "http://task.likeai.pro/task-api", "https://task.likeai.pro:8443/task-api", "https://task.likeai.pro/task-api?x=1"} {
+	for _, base := range []string{likeAIBaseURL, "https://task.likeai.pro.attacker.example/task-api", "http://task.likeai.pro/task-api", "https://task.likeai.pro:8443/task-api", "https://task.likeai.pro/task-api?x=1"} {
 		if err := s.requireActiveProvider("likeai-image", base); err == nil {
 			t.Fatal("untrusted LikeAI origin accepted")
 		}
 	}
-	for _, base := range []string{likeAIBaseURL, channelurl.LegacyLikeAIBaseURL, channelurl.QisiAPIBaseURL} {
+	for _, base := range []string{channelurl.LegacyLikeAIBaseURL, channelurl.QisiAPIBaseURL} {
 		if err := s.requireActiveProvider("likeai-video", base); err != nil {
 			t.Fatal(err)
 		}

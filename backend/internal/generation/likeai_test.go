@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -43,7 +44,7 @@ func TestLikeAIUpscaleExecutesUploadSubmitPollDownloadAndResumesOriginal(t *test
 			}))
 			defer server.Close()
 			port := likeAITestRequestPort(func(req *http.Request) (bool, []byte, string, error) {
-				if req.URL.Scheme+"://"+req.URL.Host+"/api" != LikeAIBaseURL {
+				if req.URL.Scheme+"://"+req.URL.Host+"/task-api" != channelurl.LegacyLikeAIBaseURL {
 					return false, nil, "", nil
 				}
 				if req.Header.Get("X-API-Key") != "synthetic-upscale" || req.Header.Get("Authorization") != "" {
@@ -51,7 +52,7 @@ func TestLikeAIUpscaleExecutesUploadSubmitPollDownloadAndResumesOriginal(t *test
 				}
 				response := ""
 				switch req.URL.Path {
-				case "/api/files":
+				case "/task-api/files":
 					uploads++
 					file, _, err := req.FormFile("file")
 					if err != nil {
@@ -63,7 +64,7 @@ func TestLikeAIUpscaleExecutesUploadSubmitPollDownloadAndResumesOriginal(t *test
 						t.Fatal("owned input bytes changed")
 					}
 					response = `{"url":"https://media.example/source"}`
-				case "/api/task/create_task":
+				case "/task-api/task/create_task":
 					creates++
 					var body map[string]any
 					if err := json.NewDecoder(req.Body).Decode(&body); err != nil {
@@ -79,7 +80,7 @@ func TestLikeAIUpscaleExecutesUploadSubmitPollDownloadAndResumesOriginal(t *test
 						t.Fatal("missing video resolution")
 					}
 					response = `{"code":200,"data":{"task_id":"original-upscale"}}`
-				case "/api/task/query_task/original-upscale":
+				case "/task-api/task/query_task/original-upscale":
 					polls++
 					response = fmt.Sprintf(`{"code":200,"data":{"status":"completed","result":{"%ss":[%q]}}}`, kind, server.URL+"/result")
 				default:
@@ -91,7 +92,7 @@ func TestLikeAIUpscaleExecutesUploadSubmitPollDownloadAndResumesOriginal(t *test
 				runtime.Images = port
 				runtime.Resources = newLocalUpscaleResources(t, kind, payload)
 			})
-			input := Input{Mode: kind, Prompt: "AI 超清", Config: Config{BaseURL: LikeAIBaseURL, APIKey: "synthetic-upscale", Model: model, InterfaceType: "likeai-" + kind}, Upscale: &UpscaleOptions{Factor: 1}}
+			input := Input{Mode: kind, Prompt: "AI 超清", Config: Config{BaseURL: channelurl.LegacyLikeAIBaseURL, APIKey: "synthetic-upscale", Model: model, InterfaceType: "likeai-" + kind}, Upscale: &UpscaleOptions{Factor: 1}}
 			if kind == "image" {
 				input.Upscale.ModelQuality = "MQ"
 				input.ReferenceImages = []Media{{StorageKey: "resource:source"}}
@@ -134,7 +135,7 @@ func (p *likeAICapturePort) Intercept(req *http.Request) (bool, []byte, string, 
 }
 
 func TestLikeAICredentialsStayWithConfiguredService(t *testing.T) {
-	for _, test := range []struct{ base, header, value string }{{LikeAIBaseURL, "X-API-Key", "fixture"}, {channelurl.LegacyLikeAIBaseURL, "X-API-Key", "fixture"}, {QisiAPIBaseURL, "Authorization", "Bearer fixture"}} {
+	for _, test := range []struct{ base, header, value string }{{channelurl.LegacyLikeAIBaseURL, "X-API-Key", "fixture"}, {QisiAPIBaseURL, "Authorization", "Bearer fixture"}} {
 		capture := &likeAICapturePort{}
 		ctx := WithRuntime(context.Background(), Runtime{Images: capture})
 		_, err := ExecuteProtocolRequest(ctx, Config{BaseURL: test.base, APIKey: "fixture", InterfaceType: "likeai-video"}, protocol.RequestSpec{Method: "GET", Path: "/task/models", Headers: map[string]string{"X-API-Key": "wrong", "Authorization": "wrong"}})
@@ -155,7 +156,7 @@ func TestLikeAICredentialsStayWithConfiguredService(t *testing.T) {
 			t.Fatal("credential header crossed service boundary")
 		}
 	}
-	for _, base := range []string{LikeAIBaseURL + "/api", LikeAIBaseURL + "?test=1", "http://119.91.105.101:18182", "http://119.91.105.101:18282", "http://119.91.105.101:18182/api", "http://119.91.105.101.attacker.invalid:18282/api", "http://127.0.0.1:18282/api", "https://task.likeai.pro.evil.example/task-api", "https://cheeser.link/api-service/likeai?x=1", "http://task.likeai.pro/task-api"} {
+	for _, base := range []string{LikeAIBaseURL, LikeAIBaseURL + "/api", LikeAIBaseURL + "?test=1", "http://119.91.105.101:18182", "http://119.91.105.101:18282", "http://119.91.105.101:18182/api", "http://119.91.105.101.attacker.invalid:18282/api", "http://127.0.0.1:18282/api", "https://task.likeai.pro.evil.example/task-api", "https://cheeser.link/api-service/likeai?x=1", "http://task.likeai.pro/task-api"} {
 		capture := &likeAICapturePort{}
 		_, err := ExecuteProtocolRequest(WithRuntime(context.Background(), Runtime{Images: capture}), Config{BaseURL: base, APIKey: "fixture", InterfaceType: "likeai-image"}, protocol.RequestSpec{Method: "GET", Path: "/task/models"})
 		if err == nil || capture.request != nil {
@@ -188,7 +189,7 @@ func TestLikeAIUpscaleUsesDocumentedFieldsOnly(t *testing.T) {
 }
 
 func TestLikeAIUpscaleRequiresOwnedResourceAndActualProvider(t *testing.T) {
-	input := Input{Mode: "image", Config: Config{Model: "huoshan_image_super_resolution", BaseURL: LikeAIBaseURL, InterfaceType: "likeai-image"}, Upscale: &UpscaleOptions{Factor: 1, ModelQuality: "MQ"}, ReferenceImages: []Media{{StorageKey: "resource:owned"}}}
+	input := Input{Mode: "image", Config: Config{Model: "huoshan_image_super_resolution", BaseURL: channelurl.LegacyLikeAIBaseURL, InterfaceType: "likeai-image"}, Upscale: &UpscaleOptions{Factor: 1, ModelQuality: "MQ"}, ReferenceImages: []Media{{StorageKey: "resource:owned"}}}
 	if err := ValidateUpscaleInput(input); err != nil {
 		t.Fatal(err)
 	}
@@ -196,7 +197,7 @@ func TestLikeAIUpscaleRequiresOwnedResourceAndActualProvider(t *testing.T) {
 	if err := ValidateUpscaleInput(input); err == nil {
 		t.Fatal("qisi does not offer these upscale models")
 	}
-	input.Config.BaseURL = LikeAIBaseURL
+	input.Config.BaseURL = channelurl.LegacyLikeAIBaseURL
 	input.ReferenceImages[0].URL = "https://media.example/not-owned.png"
 	if err := ValidateUpscaleInput(input); err == nil {
 		t.Fatal("ownership bypass accepted")
@@ -205,5 +206,44 @@ func TestLikeAIUpscaleRequiresOwnedResourceAndActualProvider(t *testing.T) {
 	input.Upscale.Factor = 4
 	if err := ValidateUpscaleInput(input); err == nil {
 		t.Fatal("invented scale parameter accepted")
+	}
+}
+
+func TestLikeAIPlaintextStopsBeforeDispatchAndPreservesAcceptedReceipt(t *testing.T) {
+	capture := &likeAICapturePort{}
+	ctx := WithRuntime(context.Background(), Runtime{Images: capture})
+	cfg := Config{BaseURL: LikeAIBaseURL, InterfaceType: "likeai-image", APIKey: "fixture-value"}
+	input := Input{Mode: "image", Prompt: "fixture", Config: cfg}
+	testCases := []struct{ method, path string }{
+		{http.MethodGet, "/task/models"}, {http.MethodPost, "/files"},
+		{http.MethodPost, "/task/create_task"}, {http.MethodGet, "/task/query_task/original-id"},
+	}
+	for _, tc := range testCases {
+		_, err := ExecuteProtocolRequest(ctx, cfg, protocol.RequestSpec{Method: tc.method, Path: tc.path})
+		var prep RequestPreparationError
+		if !errors.Is(err, channelurl.ErrLikeAIPlaintext) || !errors.As(err, &prep) || capture.request != nil {
+			t.Fatalf("%s %s should stop before dispatch: %v", tc.method, tc.path, err)
+		}
+	}
+	if _, err := ListModuleProviderModels(ctx, protocol.ModuleProvider{}, cfg.BaseURL, cfg.APIKey); !errors.Is(err, channelurl.ErrLikeAIPlaintext) {
+		t.Fatalf("module received the configuration: %v", err)
+	}
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, LikeAIBaseURL+"/raw", nil)
+	if _, _, err := DoBinary(req); !errors.Is(err, channelurl.ErrLikeAIPlaintext) || capture.request != nil {
+		t.Fatalf("raw request reached the image submission port: %v", err)
+	}
+	admitted := false
+	if _, _, err := DoBinaryWithDispatchAdmission(req, func() error { admitted = true; return nil }); !errors.Is(err, channelurl.ErrLikeAIPlaintext) || admitted {
+		t.Fatalf("blocked request recorded dispatch: %v", err)
+	}
+	_, _, queryErr := QueryProtocolAdapterVideoTask(ctx, input, nil, "original-id")
+	var pending StatePendingError
+	if !errors.As(queryErr, &pending) || pending.TaskID != "original-id" || !errors.Is(queryErr, channelurl.ErrLikeAIPlaintext) {
+		t.Fatalf("lost receipt in direct plugin recovery: %v", queryErr)
+	}
+	resume := WithCallMeta(ctx, CallMeta{ProviderRequestID: "original-id"})
+	_, err := Execute(resume, input)
+	if !errors.As(err, &pending) || pending.TaskID != "original-id" || !errors.Is(err, channelurl.ErrLikeAIPlaintext) || capture.request != nil {
+		t.Fatalf("lost original receipt while paused: %v", err)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"qisitv/backend/internal/beeftv"
+	"qisitv/backend/internal/channelurl"
 	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/kernel"
 	"qisitv/backend/internal/model"
@@ -48,6 +49,9 @@ func (s *Service) retry(userID, id string, refresh *retryCredentialRefresh) (*mo
 	}
 	if task.Status != model.TaskStatusFailed && task.Status != model.TaskStatusCancelled {
 		return nil, errors.New(RetryOnlyFailedOrCancelled)
+	}
+	if PausedLikeAIReceipt(task.InputJSON) {
+		return nil, kernel.BadAuthRequest(channelurl.ErrLikeAIPlaintext.Error())
 	}
 	if err := s.deps.Images.ValidateRetry(task); err != nil {
 		return nil, err

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"qisitv/backend/internal/beeftv"
+	"qisitv/backend/internal/channelurl"
 	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/kernel"
 	"qisitv/backend/internal/model"
@@ -203,6 +204,12 @@ func RecoverFailedVideo(
 		return err
 	}
 	if task.Status != model.TaskStatusFailed || (!ManualRecovery(ctx) && task.Stage == model.TaskStageRecoveryStopped) || !VideoRecoveryNeedsPolling(*task) {
+		return nil
+	}
+	if PausedLikeAIReceipt(task.InputJSON) {
+		if ManualRecovery(ctx) {
+			return kernel.BadAuthRequest(channelurl.ErrLikeAIPlaintext.Error())
+		}
 		return nil
 	}
 	hydrateReqID(task)
@@ -408,6 +415,9 @@ func QueryFailedVideoTaskWithDeps(ctx context.Context, deps VideoTaskRecoveryDep
 	}
 	if task.Status != model.TaskStatusFailed {
 		return nil, kernel.BadAuthRequest("只能人工查询状态为失败的任务")
+	}
+	if PausedLikeAIReceipt(task.InputJSON) {
+		return nil, kernel.BadAuthRequest(channelurl.ErrLikeAIPlaintext.Error())
 	}
 	unified, managedKind, execManaged, queryErr := deps.ManagedQuery(ctx, task)
 	if queryErr != nil {
