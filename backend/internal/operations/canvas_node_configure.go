@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -36,8 +37,30 @@ func canvasNodeConfigurePatchProperties() map[string]any {
 			case "count":
 				property["type"] = "integer"
 				property["description"] = "图片生成数量"
-			case "generateAudio", "watermark", "transparentBackground":
+			case "generateAudio", "watermark", "transparentBackground", "returnLastFrame", "videoWebSearch", "seedreamWatermark":
 				property["enum"] = []string{"true", "false"}
+			case "promptExpansionMode":
+				property["type"] = []string{"string", "null"}
+				property["enum"] = []any{"balanced", "quality", "fast", "disabled", nil}
+				property["description"] = "视频提示词增强（null 清除）"
+			case "damageLevel":
+				property["type"] = []string{"string", "null"}
+				property["enum"] = []any{"light", "medium", "heavy", nil}
+				property["description"] = "视频磁带磨损（null 清除）"
+			case "seed":
+				property["type"] = []string{"integer", "null"}
+				property["description"] = "视频随机种子（null 恢复随机）"
+			case "videoMiddleFrameTime":
+				property["type"] = []string{"number", "null"}
+				property["minimum"] = 0
+				property["maximum"] = 600
+				property["description"] = "中间帧时间秒数（null 清除）"
+			case "seedreamOptimize":
+				property["enum"] = []string{"standard", "fast"}
+				property["description"] = "Seedream 提示词优化"
+			case "seedreamOutputFormat":
+				property["enum"] = []string{"png", "jpeg", "webp"}
+				property["description"] = "Seedream 图片格式"
 			case "model":
 				property["description"] = "从 model.catalog 选择的完整模型键 channelId::modelKey"
 			case "size":
@@ -129,6 +152,11 @@ func prepareCanvasNodeConfigure(ctx *Context, doc map[string]any, nodeID, kind s
 		if err := validateModelGenerationParameters(ctx.Domain, kind, nodeSelectedModel(node), mergeParameters(base, stringParameters(patch))); err != nil {
 			return nil, err
 		}
+		if kind == "video" {
+			if err := validateVideoControlsForModel(ctx.Domain, nodeSelectedModel(node), patch); err != nil {
+				return nil, err
+			}
+		}
 	}
 	return patch, nil
 }
@@ -143,6 +171,11 @@ func resolveGenerationDraft(ctx *Context, kind string, raw map[string]json.RawMe
 		if !ok || name == "title" || name == "content" {
 			return nil, InvalidArg("unsupported_field", "该类型不支持参数 "+name)
 		}
+		trimmedRaw := strings.TrimSpace(string(value))
+		if trimmedRaw == "null" && field.Clearable {
+			patch[name] = nil
+			continue
+		}
 		if name == "count" {
 			var count int
 			if err := json.Unmarshal(value, &count); err != nil || count < 1 || count > 8 {
@@ -151,9 +184,29 @@ func resolveGenerationDraft(ctx *Context, kind string, raw map[string]json.RawMe
 			patch[name] = float64(count)
 			continue
 		}
+		if name == "seed" {
+			var seed float64
+			if err := json.Unmarshal(value, &seed); err != nil || math.IsNaN(seed) || math.IsInf(seed, 0) || math.Trunc(seed) != seed || math.Abs(seed) > 9007199254740991 {
+				return nil, InvalidArg("invalid_parameter", "seed 必须是有效整数或 null")
+			}
+			patch[name] = seed
+			continue
+		}
+		if name == "videoMiddleFrameTime" {
+			var sec float64
+			if err := json.Unmarshal(value, &sec); err != nil || math.IsNaN(sec) || math.IsInf(sec, 0) || sec < 0 || sec > 600 {
+				return nil, InvalidArg("invalid_parameter", "videoMiddleFrameTime 必须是 0..600 的数字或 null")
+			}
+			patch[name] = sec
+			continue
+		}
 		var text string
-		if string(value) == "null" || json.Unmarshal(value, &text) != nil || len([]rune(text)) > field.MaxRunes {
+		if trimmedRaw == "null" || json.Unmarshal(value, &text) != nil || len([]rune(text)) > field.MaxRunes {
 			return nil, InvalidArg("invalid_parameter", name+" 必须是长度有限的字符串")
+		}
+		if text == "" && field.Clearable && (name == "promptExpansionMode" || name == "damageLevel") {
+			patch[name] = nil
+			continue
 		}
 		if err := validateDraftValue(name, text); err != nil {
 			return nil, err
@@ -174,6 +227,11 @@ func resolveGenerationDraft(ctx *Context, kind string, raw map[string]json.RawMe
 		patch["model"] = choice.ModelKey
 		if err := validateModelGenerationParameters(ctx.Domain, kind, choice.ModelKey, mergeParameters(base, stringParameters(patch))); err != nil {
 			return nil, err
+		}
+		if kind == "video" {
+			if err := validateVideoControlsForModel(ctx.Domain, choice.ModelKey, patch); err != nil {
+				return nil, err
+			}
 		}
 	}
 	return patch, nil
@@ -235,6 +293,57 @@ func validateVideoResolutionParameter(domain Domain, modelKey, value string) err
 	return InvalidArg("invalid_parameter", "当前模型不支持 "+value+" 分辨率，可选 "+strings.Join(capability.Video.Resolutions, "、"))
 }
 
+// validateVideoControlsForModel 按同一份模型目录校验 H3 提示词增强、随机种子、磁带磨损与中间帧时间。
+func validateVideoControlsForModel(domain Domain, modelKey string, patch map[string]any) error {
+	if strings.TrimSpace(modelKey) == "" || len(patch) == 0 {
+		return nil
+	}
+	reader, ok := domain.(ModelCatalogReader)
+	if !ok || reader == nil {
+		return nil
+	}
+	catalog, err := reader.AgentModelCatalog()
+	if err != nil || catalog == nil {
+		return nil
+	}
+	_, model, found := findEstimateModel(catalog, modelKey)
+	if !found {
+		return nil
+	}
+	capCfg := estimateCapability(model.CapabilityConfig)
+	if capCfg == nil || capCfg.Video == nil {
+		return nil
+	}
+	videoCap := capCfg.Video
+	if mode, ok := patch["promptExpansionMode"].(string); ok && mode != "" && videoCap.Controls != nil {
+		if len(videoCap.Controls.PromptExpansionModes) == 0 {
+			return InvalidArg("invalid_parameter", "当前视频模型不支持提示词增强设置")
+		}
+		if !slices.Contains(videoCap.Controls.PromptExpansionModes, mode) {
+			return InvalidArg("invalid_parameter", "当前模型不支持提示词增强档位 "+mode+"，可选 "+strings.Join(videoCap.Controls.PromptExpansionModes, "、"))
+		}
+	}
+	if level, ok := patch["damageLevel"].(string); ok && level != "" && videoCap.Controls != nil {
+		if len(videoCap.Controls.DamageLevels) == 0 {
+			return InvalidArg("invalid_parameter", "当前视频模型不支持磁带磨损设置")
+		}
+		if !slices.Contains(videoCap.Controls.DamageLevels, level) {
+			return InvalidArg("invalid_parameter", "当前模型不支持磁带磨损档位 "+level+"，可选 "+strings.Join(videoCap.Controls.DamageLevels, "、"))
+		}
+	}
+	if seedVal, exists := patch["seed"]; exists && seedVal != nil && videoCap.Controls != nil {
+		if videoCap.Controls.Seed == nil || !*videoCap.Controls.Seed {
+			return InvalidArg("invalid_parameter", "当前视频模型不支持随机种子设置")
+		}
+	}
+	if midTime, exists := patch["videoMiddleFrameTime"]; exists && midTime != nil {
+		if videoCap.MiddleFrame != nil && !*videoCap.MiddleFrame {
+			return InvalidArg("invalid_parameter", "当前视频模型不支持中间关键帧")
+		}
+	}
+	return nil
+}
+
 func stringParameters(values map[string]any) map[string]string {
 	params := map[string]string{}
 	for key, value := range values {
@@ -261,8 +370,24 @@ func mergeParameters(base, patch map[string]string) map[string]string {
 func validateDraftValue(name, value string) error {
 	invalid := func() error { return InvalidArg("invalid_parameter", name+" 的值无效") }
 	switch name {
-	case "generateAudio", "watermark", "transparentBackground":
+	case "generateAudio", "watermark", "transparentBackground", "returnLastFrame", "videoWebSearch", "seedreamWatermark":
 		if value != "true" && value != "false" {
+			return invalid()
+		}
+	case "promptExpansionMode":
+		if !strings.Contains("|balanced|quality|fast|disabled|", "|"+value+"|") {
+			return invalid()
+		}
+	case "damageLevel":
+		if !strings.Contains("|light|medium|heavy|", "|"+value+"|") {
+			return invalid()
+		}
+	case "seedreamOptimize":
+		if value != "standard" && value != "fast" {
+			return invalid()
+		}
+	case "seedreamOutputFormat":
+		if !strings.Contains("|png|jpeg|webp|", "|"+value+"|") {
 			return invalid()
 		}
 	case "seconds", "audioSpeed", "audioPitch", "audioVolume":

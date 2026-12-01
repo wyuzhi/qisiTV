@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -249,10 +250,24 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 			prompt = dependencyString(meta, "prompt")
 		}
 		paramsMap := map[string]string{}
-		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "audioVoice", "audioFormat", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
+		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seedreamOptimize", "seedreamOutputFormat", "seedreamWatermark", "seconds", "vquality", "generateAudio", "watermark", "returnLastFrame", "videoWebSearch", "audioVoice", "audioFormat", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
 			if v, ok := meta[key]; ok && v != nil && fmt.Sprint(v) != "" {
 				paramsMap[key] = fmt.Sprint(v)
 			}
+		}
+		if h3, ok := meta["videoH3Options"].(map[string]any); ok {
+			if mode := dependencyString(h3, "prompt_expansion_mode"); mode != "" {
+				paramsMap["promptExpansionMode"] = mode
+			}
+			if level := dependencyString(h3, "damage_level"); level != "" {
+				paramsMap["damageLevel"] = level
+			}
+			if seed, ok := digestInt64(h3, "seed"); ok {
+				paramsMap["seed"] = strconv.FormatInt(seed, 10)
+			}
+		}
+		if midTime, ok := digestFloat64(meta, "videoMiddleFrameTime"); ok {
+			paramsMap["videoMiddleFrameTime"] = strconv.FormatFloat(midTime, 'f', -1, 64)
 		}
 		refs := uniqueTargetIDs(graph.references(id, item.kind))
 		if refs == nil {

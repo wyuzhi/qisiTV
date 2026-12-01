@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useMemo, type RefObject } from "react";
 
 import { CanvasActiveTaskPanel } from "@/components/canvas/canvas-active-task-panel";
 import { CanvasFileDropOverlay } from "@/components/canvas/canvas-file-drop-overlay";
@@ -9,11 +9,13 @@ import { CanvasNodeActionContext } from "@/components/canvas/canvas-node-action-
 import { CanvasNodeGraphContext, type CanvasNodeGraphContextValue } from "@/components/canvas/canvas-node-graph-context";
 import { CanvasToolbar } from "@/components/canvas/canvas-toolbar";
 import { InfiniteCanvas } from "@/components/canvas/infinite-canvas";
+import { resolveRenderedCanvasConnections } from "@/lib/canvas/canvas-connection-policy";
 import type { createCanvasPageUiStore } from "@/stores/canvas/use-canvas-page-ui-store";
 import type { Asset } from "@/stores/use-asset-store";
 import type { AiConfig } from "@/stores/use-config-store";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { CanvasNodeType, type CanvasWorkspaceMode } from "@/types/canvas";
+import type { AgentStageSpotlight } from "./canvas-agent-choreography";
 import { CanvasProjectContextMenu } from "./canvas-project-context-menu";
 import { CanvasProjectStageOverlays } from "./canvas-project-overlays";
 import { CanvasProjectWorldLayers } from "./canvas-project-world-layers";
@@ -62,6 +64,8 @@ export type CanvasProjectStageProps = {
     mediaSelection: ReturnType<typeof useCanvasProjectMediaAndSelection>;
     actions: ReturnType<typeof useCanvasProjectActions>;
     askSelectedNodes: () => void;
+    agentSpotlightEdgeIds?: Set<string>;
+    agentSpotlight?: AgentStageSpotlight | null;
 };
 
 export function CanvasProjectStage(props: CanvasProjectStageProps) {
@@ -92,11 +96,14 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
         uploads,
         mediaSelection,
         actions,
+        agentSpotlightEdgeIds,
+        agentSpotlight,
     } = props;
     const { containerRef, viewport } = viewportState;
     const { fitCanvasContent, handleCanvasDoubleClick, handleViewportChange, handleViewportPreviewChange, screenToCanvas, zoomCanvasIn, zoomCanvasOut } = viewportController;
-    const { nodes } = document;
+    const { nodes, connections: allConnections } = document;
     const selectedNodeIds = pageUi((state) => state.selectedNodeIds);
+    const dialogNodeId = pageUi((state) => state.dialogNodeId);
     const selectedConnectionId = pageUi((state) => state.selectedConnectionId);
     const activeMediaNodeId = pageUi((state) => state.activeMediaNodeId);
     const setActiveMediaNodeId = pageUi((state) => state.setActiveMediaNodeId);
@@ -250,6 +257,27 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
         viewCanvasNodeImage,
     } = actions;
 
+    const effectiveRelatedConnectionIds = useMemo(() => {
+        if (!agentSpotlightEdgeIds || agentSpotlightEdgeIds.size === 0) return relatedHighlight.connectionIds;
+        if (relatedHighlight.connectionIds.size === 0) return agentSpotlightEdgeIds;
+        const merged = new Set(relatedHighlight.connectionIds);
+        for (const id of agentSpotlightEdgeIds) merged.add(id);
+        return merged;
+    }, [agentSpotlightEdgeIds, relatedHighlight.connectionIds]);
+
+    const effectiveRenderedConnections = useMemo(() => {
+        if (showConnections || !agentSpotlightEdgeIds || agentSpotlightEdgeIds.size === 0) {
+            return renderedConnections;
+        }
+        return resolveRenderedCanvasConnections(
+            renderModel.displayConnections,
+            false,
+            selectedNodeIds,
+            selectedConnectionId,
+            agentSpotlightEdgeIds,
+        );
+    }, [agentSpotlightEdgeIds, renderModel.displayConnections, renderedConnections, selectedConnectionId, selectedNodeIds, showConnections]);
+
     return (
         <>
             <div className="relative flex min-h-0 min-w-0 flex-1">
@@ -316,10 +344,16 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                                     projectId={projectId}
                                     readOnly={readOnly}
                                     viewportScale={viewport.k}
-                                    displayConnections={renderedConnections}
+                                    displayConnections={effectiveRenderedConnections}
                                     spotlightConnections={!showConnections}
                                     selectedConnectionId={selectedConnectionId}
-                                    relatedConnectionIds={relatedHighlight.connectionIds}
+                                    relatedConnectionIds={effectiveRelatedConnectionIds}
+                                    agentSpotlightEdgeIds={agentSpotlightEdgeIds}
+                                    agentSpotlight={agentSpotlight}
+                                    allConnections={allConnections}
+                                    lodActive={lodActive}
+                                    effectiveConfig={effectiveConfig}
+                                    suppressedPromptNodeId={dialogNodeId}
                                     scriptScrollTopById={scriptScrollTopById}
                                     connectingParams={connectingParams}
                                     mouseWorld={mouseWorld}

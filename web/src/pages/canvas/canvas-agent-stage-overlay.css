@@ -1,0 +1,267 @@
+/* 导演聚焦特写时压暗画布上的无关节点，切到全景或用户接管后柔和恢复。 */
+[data-canvas-viewport] [data-node-id] {
+    transition: opacity 260ms ease;
+}
+
+[data-canvas-viewport][data-agent-spotlight="active"] [data-node-id]:not([data-agent-spotlight-focus="true"]):not([data-node-selected="true"]):not(.canvas-assistant-live) {
+    opacity: 0.42;
+}
+
+/* 虚拟协作者光标（外层仅做世界坐标平滑移动，内层借用画布原生 --canvas-live-inverse-scale 实时稳住 1:1 屏幕尺寸） */
+.canvas-agent-cursor {
+    position: absolute;
+    left: 0;
+    top: 0;
+    pointer-events: none;
+    user-select: none;
+    transform-origin: 0 0;
+    z-index: var(--z-panel-floating);
+    transition:
+        transform 600ms cubic-bezier(0.22, 1, 0.36, 1),
+        opacity 220ms ease;
+    will-change: transform, opacity;
+}
+
+.canvas-agent-cursor-scale {
+    position: relative;
+    transform-origin: 0 0;
+    will-change: transform;
+}
+
+.canvas-agent-cursor-pointer {
+    display: block;
+    width: 20px;
+    height: 22px;
+    filter: drop-shadow(0 3px 8px rgba(0, 0, 0, 0.34));
+}
+
+.canvas-agent-cursor-ripple {
+    position: absolute;
+    left: -10px;
+    top: -10px;
+    width: 24px;
+    height: 24px;
+    border-radius: var(--r-full);
+    border: 1.5px solid var(--cn-active-stroke, var(--ring));
+    opacity: 0;
+    animation: canvas-agent-cursor-ripple-pulse 760ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.canvas-agent-cursor-pill {
+    position: absolute;
+    left: 16px;
+    top: 15px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px 3px 7px;
+    border-radius: var(--r-full);
+    border: 1px solid color-mix(in srgb, var(--cn-active-stroke, var(--ring)) 42%, var(--border));
+    background: color-mix(in srgb, var(--bg-secondary) 90%, transparent);
+    color: var(--user-ink);
+    box-shadow: 0 6px 18px color-mix(in srgb, var(--user-ink) 12%, transparent);
+    backdrop-filter: blur(14px);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 15px;
+    white-space: nowrap;
+}
+
+.dark .canvas-agent-cursor-pill {
+    background: color-mix(in srgb, var(--card) 92%, transparent);
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.44);
+}
+
+.canvas-agent-cursor-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: var(--r-full);
+    background: var(--cn-active-stroke, var(--ring));
+    flex-shrink: 0;
+}
+
+/* 双态随镜提示词预览：空草稿卡片内部呈现 + 已有图/视频卡片下方悬浮玻璃条 */
+.canvas-agent-prompt-inline {
+    position: absolute;
+    pointer-events: none;
+    user-select: none;
+    z-index: var(--z-panel-floating);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-sizing: border-box;
+    padding: 16px;
+    overflow: hidden;
+    animation: canvas-agent-prompt-enter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.canvas-agent-prompt-inline-card {
+    width: 100%;
+    max-height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px 14px;
+    border-radius: var(--r-lg);
+    border: 1px solid color-mix(in srgb, var(--cn-active-stroke, var(--ring)) 30%, var(--border));
+    background: color-mix(in srgb, var(--bg-secondary) 82%, transparent);
+    color: var(--user-ink);
+    backdrop-filter: blur(16px);
+    box-shadow: 0 10px 28px color-mix(in srgb, var(--user-ink) 8%, transparent);
+    overflow: hidden;
+}
+
+.dark .canvas-agent-prompt-inline-card {
+    background: color-mix(in srgb, var(--card) 84%, transparent);
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.42);
+}
+
+.canvas-agent-prompt-ribbon-anchor {
+    position: absolute;
+    pointer-events: none;
+    user-select: none;
+    z-index: var(--z-panel-floating);
+    transform-origin: top center;
+}
+
+.canvas-agent-prompt-ribbon {
+    width: 420px;
+    max-width: 460px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 11px 14px;
+    border-radius: var(--r-xl);
+    border: 1px solid color-mix(in srgb, var(--cn-active-stroke, var(--ring)) 34%, var(--border));
+    background: color-mix(in srgb, var(--bg-secondary) 90%, transparent);
+    color: var(--user-ink);
+    backdrop-filter: blur(20px);
+    box-shadow: 0 14px 34px color-mix(in srgb, var(--user-ink) 14%, transparent);
+    animation: canvas-agent-ribbon-slide 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.dark .canvas-agent-prompt-ribbon {
+    background: color-mix(in srgb, var(--card) 90%, transparent);
+    box-shadow: 0 16px 38px rgba(0, 0, 0, 0.5);
+}
+
+.canvas-agent-prompt-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+}
+
+.canvas-agent-prompt-eyebrow {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 16px;
+    color: var(--user-ink);
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+}
+
+.canvas-agent-prompt-chips {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 4px;
+    min-width: 0;
+}
+
+.canvas-agent-prompt-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: var(--r-full);
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface-hover) 80%, transparent);
+    color: var(--user-ink-muted);
+    font-size: var(--fs-label);
+    font-weight: 500;
+    line-height: 16px;
+    white-space: nowrap;
+}
+
+.canvas-agent-prompt-body {
+    margin: 0;
+    font-size: 12.5px;
+    line-height: 1.58;
+    color: color-mix(in srgb, var(--user-ink) 90%, transparent);
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    animation: canvas-agent-prompt-sweep 520ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.canvas-agent-prompt-body[data-lines="3"] {
+    -webkit-line-clamp: 3;
+}
+
+.canvas-agent-prompt-body[data-lines="5"] {
+    -webkit-line-clamp: 5;
+}
+
+@keyframes canvas-agent-cursor-ripple-pulse {
+    0% {
+        opacity: 0.72;
+        transform: scale(0.45);
+    }
+    100% {
+        opacity: 0;
+        transform: scale(1.75);
+    }
+}
+
+@keyframes canvas-agent-prompt-enter {
+    0% {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+    100% {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+@keyframes canvas-agent-ribbon-slide {
+    0% {
+        opacity: 0;
+        transform: translateY(-6px) scale(0.97);
+    }
+    100% {
+        opacity: 1;
+        transform: translateY(0) scale(1);
+    }
+}
+
+@keyframes canvas-agent-prompt-sweep {
+    0% {
+        opacity: 0.25;
+        clip-path: inset(0 38% 0 0);
+    }
+    100% {
+        opacity: 1;
+        clip-path: inset(0 0 0 0);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    [data-canvas-viewport] [data-node-id],
+    .canvas-agent-cursor {
+        transition: none;
+    }
+    .canvas-agent-cursor-ripple,
+    .canvas-agent-prompt-inline,
+    .canvas-agent-prompt-ribbon,
+    .canvas-agent-prompt-body {
+        animation: none;
+        clip-path: none;
+    }
+}

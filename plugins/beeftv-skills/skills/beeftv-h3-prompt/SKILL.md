@@ -26,9 +26,9 @@ description: 使用 MiniMax H3 / H3 Max 等音视频同出模型在 BeefTV 创�
    - **Foley & Ambience（拟音与环境声）**：与画面动作逐一对应的物理声响（脚步、纸张摩擦、铃铛轻响、壁炉柴火噼啪声）。
    - **Score（配乐）**：简述乐器与情绪（如 `gentle celesta and plucked acoustic strings`）；不需要背景音乐时明确写 `no background music, natural room tone only`。
 
-## 3. 五种生成模式在 BeefTV 中的配法
+## 3. 五种生成模式与高级参数在 BeefTV 中的配法
 
-用 `canvas.node.configure` / `canvas.nodes.configure` 配置视频节点参数，并保持画布连线与帧角色一致：
+用 `canvas.node.configure` / `canvas.nodes.configure` 配置视频节点参数，并保持画布连线与帧角色一致；需要控制 H3 高级参数时可直接传 `promptExpansionMode`（`balanced` 均衡 / `quality` 高质量 / `fast` 快速 / `disabled` 关闭）、`seed`（整数随机种子，传 `null` 恢复随机）、`damageLevel`（`light` / `medium` / `heavy`）以及中间帧时间 `videoMiddleFrameTime`（秒）：
 
 | 模式 | 适用场景 | 画布连线与配置要点 |
 | --- | --- | --- |

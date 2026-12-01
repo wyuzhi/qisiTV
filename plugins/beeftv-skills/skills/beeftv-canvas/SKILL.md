@@ -24,6 +24,7 @@ BeefTV 将全部能力统一归入 7 个命名空间，避免一次性把上百�
 - **内置创作助手**：高频工具（含 `web_search` 与 `web_fetch`）直接可用（名称用下划线，如 `canvas_nodes_configure`）；其余延迟工具通过 `tool_search` 或 `codemode` 按命名空间按需加载。
 
 配套官方创作技能（按场景按需加载，不必全部预读）：
+- `beeftv-canvas-guide`：BeefTV 画布快捷键、界面入口、提示词增强开关、常见排障与界面面板带路说明。
 - `beeftv-h3-prompt`：MiniMax H3 / H3 Max 英文结构化音视频提示词与五种生成模式配法。
 - `beeftv-climax-first`：高潮镜先行、免费抽首尾帧、再用 L2V/FL2V 倒推铺垫与 I2V 顺接结尾的双向接镜流程。
 - `beeftv-media-review`：最低必要媒体取证、先事实后结论审片与单镜原地修复。
@@ -47,8 +48,9 @@ BeefTV 将全部能力统一归入 7 个命名空间，避免一次性把上百�
 - 提示词里引用上游节点素材用 `@[node:id]`，并确保存在对应画布连线，依赖图必须无环。
 - 用户给的数量、画幅和风格是硬约束；「完善」「细化」只改写现有条目，不擅自增删。
 
-## 分镜、抽帧与付费生成
+## 分镜、视觉定妆、抽帧与付费生成
 
+- 制作含跨镜主角、核心产品或主场景的多镜头短片时，内置助手优先调用 `skill_load(id="14811816970252")` 读取「剧本资产视频一条龙创作」技能（外部 MCP 按同样原则执行）：先在画布左侧建并验收「角色定妆三视图 / 场景画风锚点图」，连线锁定全部首帧并逐张质检修瑕，过关后再生成视频、统一音色旁白与情绪匹配 BGM，避免人物漂移或瑕疵流入昂贵视频。
 - 新短片一次调用 `canvas.script.prepare` 提交分镜与可选首帧/视频草稿模板；单镜修改用 `canvas.script.row.update` 同步未手改草稿。
 - 需要从已生成视频里取首帧/尾帧做前后接镜时，调 `canvas.video.extract_frames`（本地免费 FFmpeg，支持 `preset: "first" | "last" | "first_last"` 或 `timesMs`），会在画布上直接建好就绪图片节点；需要分离人声/伴奏或拆出静音画面时调 `canvas.video.separate_audio`。
 - 需要对成图/成片做 AI 画质超分（`canvas.media.upscale`）或视频去字幕/去水印/隐私打码（`canvas.video.smart_erase`）时，可先传 `estimateOnly: true` 免费询价，再走正式提交（内置助手自动走统一花费审批，外置 MCP 携带稳定 `operationId` 后用 `task.wait` 等待）。

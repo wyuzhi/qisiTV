@@ -307,8 +307,15 @@ export function canvasWriteView(data, operation, params = {}) {
   };
   const node = { id: source.id, type: source.type, title: field(source.title, '/title') };
   const metadata = {};
+  const H3_OPTION_FIELDS = new Set(['promptExpansionMode', 'damageLevel', 'seed']);
   for (const name of Object.keys(params.patch || {})) {
     if (name === 'title') continue;
+    if (H3_OPTION_FIELDS.has(name)) {
+      if (Object.hasOwn(source.metadata || {}, 'videoH3Options')) {
+        metadata.videoH3Options = source.metadata.videoH3Options;
+      }
+      continue;
+    }
     const key = ((operation === 'canvas.node.update' && name === 'content') ||
       (operation === 'canvas.node.configure' && name === 'prompt')) && MEDIA_KINDS.has(source.type)
       ? 'composerContent' : name;

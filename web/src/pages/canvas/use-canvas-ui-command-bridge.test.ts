@@ -28,6 +28,15 @@ function createTestTarget(readOnly = false) {
             height: 240,
             metadata: {},
         },
+        {
+            id: "node-image-1",
+            type: CanvasNodeType.Image,
+            title: "镜1首帧",
+            position: { x: 1320, y: 120 },
+            width: 720,
+            height: 405,
+            metadata: {},
+        },
     ];
     const nodesRef = { current: nodes };
     const selectedNodeIdsRef = { current: new Set<string>() };
@@ -75,6 +84,13 @@ function createTestTarget(readOnly = false) {
             setSubtitleEraseNodeId: (id) => record("setSubtitleEraseNodeId", id),
             setFrameDialogNodeId: (id) => record("setFrameDialogNodeId", id),
             closeFrameDialog: () => record("closeFrameDialog"),
+            setMaskEditNodeId: (id) => record("setMaskEditNodeId", id),
+            setCropNodeId: (id) => record("setCropNodeId", id),
+            setAnnotationNodeId: (id) => record("setAnnotationNodeId", id),
+            setAngleNodeId: (id) => record("setAngleNodeId", id),
+            setLightingNodeId: (id) => record("setLightingNodeId", id),
+            setEmotionNodeId: (id) => record("setEmotionNodeId", id),
+            setUpscaleNodeId: (id) => record("setUpscaleNodeId", id),
         },
         openAssistant: () => record("openAssistant"),
         closeAssistant: () => record("closeAssistant"),
@@ -134,8 +150,17 @@ test("opens, seeks, and closes timeline editor and node panels", () => {
     assert.equal(executeCanvasUiCommand({ id: "10b", canvasId: "c1", action: "open_panel", panel: "workflows" }, target), true);
     assert.equal(callsOf("openLibrary").length, 1);
 
+    assert.equal(executeCanvasUiCommand({ id: "10c", canvasId: "c1", action: "open_panel", panel: "mask_edit", nodeId: "node-image-1" }, target), true);
+    assert.deepEqual(callsOf("setMaskEditNodeId"), [["node-image-1"]]);
+    assert.equal(executeCanvasUiCommand({ id: "10d", canvasId: "c1", action: "open_panel", panel: "angle", nodeId: "node-image-1" }, target), true);
+    assert.deepEqual(callsOf("setAngleNodeId"), [["node-image-1"]]);
+    assert.equal(executeCanvasUiCommand({ id: "10e", canvasId: "c1", action: "open_panel", panel: "crop", nodeId: "node-video-1" }, target), false);
+    assert.equal(callsOf("setCropNodeId").length, 0);
+
     assert.equal(executeCanvasUiCommand({ id: "11", canvasId: "c1", action: "close_panel", panel: "all" }, target), true);
     assert.deepEqual(callsOf("setPreviewNodeId"), [["node-video-1"], [null]]);
+    assert.deepEqual(callsOf("setMaskEditNodeId"), [["node-image-1"], [null]]);
+    assert.deepEqual(callsOf("setAngleNodeId"), [["node-image-1"], [null]]);
     assert.deepEqual(callsOf("setTimelineOpen"), [[true], [true], [false]]);
     assert.equal(callsOf("closeLibrary").length, 1);
     assert.equal(callsOf("closeAssistant").length, 1);

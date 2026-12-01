@@ -28,6 +28,27 @@ type CanvasUICommand struct {
 	IssuedAt        string   `json:"issuedAt"`
 }
 
+// CanvasAgentActivity 描述内置助手或外部 Agent 在画布上刚执行的一步动作，
+// 经画布 SSE 实时推送给桌面界面，用于画布镜头自动跟随、节点脉冲高亮与状态提示。
+type CanvasAgentActivity struct {
+	ID              string   `json:"id"`
+	CanvasID        string   `json:"canvasId"`
+	Op              string   `json:"op"`
+	Phase           string   `json:"phase"`
+	CallerKind      string   `json:"callerKind"`
+	ClientLabel     string   `json:"clientLabel"`
+	TurnID          string   `json:"turnId,omitempty"`
+	Revision        int64    `json:"revision,omitempty"`
+	Summary         string   `json:"summary"`
+	FocusNodeIDs    []string `json:"focusNodeIds,omitempty"`
+	CreatedNodeIDs  []string `json:"createdNodeIds,omitempty"`
+	UpdatedNodeIDs  []string `json:"updatedNodeIds,omitempty"`
+	DeletedNodeIDs  []string `json:"deletedNodeIds,omitempty"`
+	CreatedEdgeIDs  []string `json:"createdEdgeIds,omitempty"`
+	TimelineUpdated bool     `json:"timelineUpdated,omitempty"`
+	IssuedAt        string   `json:"issuedAt"`
+}
+
 type canvasUIKey struct {
 	userID   string
 	canvasID string
@@ -40,9 +61,10 @@ type canvasClientKey struct {
 
 const maxCanvasStreamClientIDLen = 128
 
-// CanvasStreamSubscription 封装单条画布 SSE 订阅所需的命令、版本通知与替换退出信号。
+// CanvasStreamSubscription 封装单条画布 SSE 订阅所需的命令、实时活动、版本通知与替换退出信号。
 type CanvasStreamSubscription struct {
 	Commands   <-chan CanvasUICommand
+	Activities <-chan CanvasAgentActivity
 	Revisions  <-chan struct{}
 	Superseded <-chan struct{}
 	LatestRev  func() int64
@@ -53,6 +75,7 @@ type canvasStreamSub struct {
 	key         canvasUIKey
 	clientKey   canvasClientKey
 	cmdCh       chan CanvasUICommand
+	activityCh  chan CanvasAgentActivity
 	revNotify   chan struct{}
 	maxRevision atomic.Int64
 	superseded  chan struct{}
@@ -122,6 +145,7 @@ func (b *CanvasUIBridge) SubscribeStream(userID, canvasID, clientID string) Canv
 		key:        key,
 		clientKey:  clientKey,
 		cmdCh:      make(chan CanvasUICommand, 16),
+		activityCh: make(chan CanvasAgentActivity, 24),
 		revNotify:  make(chan struct{}, 1),
 		superseded: make(chan struct{}),
 	}
@@ -158,6 +182,7 @@ func (b *CanvasUIBridge) SubscribeStream(userID, canvasID, clientID string) Canv
 	}
 	return CanvasStreamSubscription{
 		Commands:   sub.cmdCh,
+		Activities: sub.activityCh,
 		Revisions:  sub.revNotify,
 		Superseded: sub.superseded,
 		LatestRev:  sub.maxRevision.Load,
@@ -206,6 +231,209 @@ func (b *CanvasUIBridge) Publish(userID, canvasID string, cmd CanvasUICommand) i
 	return len(targets)
 }
 
+// PublishActivity 向当前打开该画布的桌面界面推送助手实时工作状态（绝不阻塞）。
+func (b *CanvasUIBridge) PublishActivity(userID, canvasID string, activity CanvasAgentActivity) int {
+	if b == nil {
+		return 0
+	}
+	trimmedCanvas := strings.TrimSpace(canvasID)
+	if trimmedCanvas == "" {
+		return 0
+	}
+	if strings.TrimSpace(activity.ID) == "" {
+		activity.ID = newCanvasUICommandID()
+	}
+	if strings.TrimSpace(activity.CanvasID) == "" {
+		activity.CanvasID = trimmedCanvas
+	}
+	if strings.TrimSpace(activity.IssuedAt) == "" {
+		activity.IssuedAt = time.Now().UTC().Format(time.RFC3339)
+	}
+	key := canvasUIKey{userID: strings.TrimSpace(userID), canvasID: trimmedCanvas}
+	b.mu.RLock()
+	set := b.subs[key]
+	targets := make([]*canvasStreamSub, 0, len(set))
+	for sub := range set {
+		targets = append(targets, sub)
+	}
+	b.mu.RUnlock()
+
+	for _, sub := range targets {
+		select {
+		case sub.activityCh <- activity:
+		default:
+			select {
+			case <-sub.activityCh:
+			default:
+			}
+			select {
+			case sub.activityCh <- activity:
+			default:
+			}
+		}
+	}
+	return len(targets)
+}
+
+func agentActivityClientLabel(caller Caller) string {
+	if caller.Kind == CallerAssistant {
+		return "创作助手"
+	}
+	label := strings.TrimSpace(caller.ClientLabel)
+	if label != "" && !strings.EqualFold(label, string(CallerAssistant)) && !strings.EqualFold(label, string(CallerExternal)) && !strings.EqualFold(label, "assistant-host") {
+		return label
+	}
+	if id := strings.TrimSpace(caller.ClientID); id != "" {
+		return id
+	}
+	return "外部 Agent"
+}
+
+func dedupeNonEmptyStrings(lists ...[]string) []string {
+	out := make([]string, 0)
+	seen := map[string]bool{}
+	for _, list := range lists {
+		for _, raw := range list {
+			id := strings.TrimSpace(raw)
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
+func friendlyActivityWriteSummary(opName, rawSummary string) string {
+	trimmed := strings.TrimSpace(rawSummary)
+	if trimmed != "" && !strings.HasPrefix(trimmed, "更新画布 (") {
+		return trimmed
+	}
+	switch opName {
+	case "canvas.nodes.create":
+		return "新建画布节点"
+	case "canvas.node.update":
+		return "修改节点内容"
+	case "canvas.node.configure", "canvas.nodes.configure":
+		return "配置节点生成参数"
+	case "canvas.edge.create":
+		return "连接画布节点"
+	case "canvas.edge.delete":
+		return "移除节点连线"
+	case "canvas.node.move":
+		return "调整节点位置"
+	case "canvas.node.delete":
+		return "删除画布节点"
+	case "canvas.script.prepare", "canvas.script.rows.append", "canvas.script.row.update", "canvas.script.row.remove":
+		return "更新分镜脚本"
+	case "canvas.timeline.update", "canvas.timeline.deliver":
+		return "编排画布时间线"
+	case "canvas.video.extract_frames":
+		return "提取视频关键帧"
+	case "canvas.video.separate_audio":
+		return "分离视频音频"
+	case "canvas.media.upscale":
+		return "发起画质超分"
+	case "canvas.video.smart_erase":
+		return "发起视频智能擦除"
+	default:
+		return "更新画布内容"
+	}
+}
+
+func buildWriteAgentActivity(opName, canvasID, turnID string, caller Caller, write *ExternalCanvasWrite, params json.RawMessage, revision int64) (CanvasAgentActivity, bool) {
+	if caller.Kind != CallerAssistant && caller.Kind != CallerExternal {
+		return CanvasAgentActivity{}, false
+	}
+	if strings.TrimSpace(canvasID) == "" || opName == "canvas.external.write.undo" || opName == "canvas.task.bind" {
+		return CanvasAgentActivity{}, false
+	}
+	activity := CanvasAgentActivity{
+		ID:          newCanvasUICommandID(),
+		CanvasID:    strings.TrimSpace(canvasID),
+		Op:          opName,
+		Phase:       "write",
+		CallerKind:  string(caller.Kind),
+		ClientLabel: agentActivityClientLabel(caller),
+		TurnID:      strings.TrimSpace(turnID),
+		Revision:    revision,
+		IssuedAt:    time.Now().UTC().Format(time.RFC3339),
+	}
+	if write != nil {
+		activity.Revision = write.RevisionAfter
+		activity.CreatedNodeIDs = append([]string(nil), write.CreatedNodeIDs...)
+		activity.UpdatedNodeIDs = append([]string(nil), write.UpdatedNodeIDs...)
+		activity.DeletedNodeIDs = append([]string(nil), write.DeletedNodeIDs...)
+		activity.CreatedEdgeIDs = append([]string(nil), write.CreatedEdgeIDs...)
+		activity.TimelineUpdated = write.TimelineUpdated
+		activity.FocusNodeIDs = dedupeNonEmptyStrings(write.CreatedNodeIDs, write.UpdatedNodeIDs)
+		activity.Summary = friendlyActivityWriteSummary(opName, write.Summary)
+	} else {
+		activity.Summary = friendlyActivityWriteSummary(opName, "")
+	}
+	if len(activity.FocusNodeIDs) == 0 && len(activity.DeletedNodeIDs) == 0 && len(params) > 0 {
+		var target struct {
+			NodeID     string   `json:"nodeId"`
+			NodeIDs    []string `json:"nodeIds"`
+			FromNodeID string   `json:"fromNodeId"`
+			ToNodeID   string   `json:"toNodeId"`
+		}
+		if json.Unmarshal(params, &target) == nil {
+			activity.FocusNodeIDs = dedupeNonEmptyStrings([]string{target.NodeID, target.FromNodeID, target.ToNodeID}, target.NodeIDs)
+		}
+	}
+	return activity, true
+}
+
+func buildReadAgentActivity(opName, turnID string, caller Caller, params json.RawMessage) (CanvasAgentActivity, bool) {
+	if caller.Kind != CallerAssistant && caller.Kind != CallerExternal {
+		return CanvasAgentActivity{}, false
+	}
+	phase := "inspect"
+	var summary string
+	switch opName {
+	case "canvas.nodes.get":
+		summary = "查看节点详情"
+	case "canvas.generation.propose":
+		phase = "propose"
+		summary = "准备生成方案与报价"
+	case "media.overview", "media.inspect":
+		summary = "查看媒体画面"
+	case "media.check", "media.review":
+		summary = "检查画面与声音"
+	case "media.transcribe":
+		summary = "转写音视频内容"
+	default:
+		return CanvasAgentActivity{}, false
+	}
+	var target struct {
+		CanvasID string   `json:"canvasId"`
+		NodeID   string   `json:"nodeId"`
+		NodeIDs  []string `json:"nodeIds"`
+	}
+	if json.Unmarshal(params, &target) != nil {
+		return CanvasAgentActivity{}, false
+	}
+	canvasID := strings.TrimSpace(target.CanvasID)
+	focusIDs := dedupeNonEmptyStrings([]string{target.NodeID}, target.NodeIDs)
+	if canvasID == "" || len(focusIDs) == 0 {
+		return CanvasAgentActivity{}, false
+	}
+	return CanvasAgentActivity{
+		ID:           newCanvasUICommandID(),
+		CanvasID:     canvasID,
+		Op:           opName,
+		Phase:        phase,
+		CallerKind:   string(caller.Kind),
+		ClientLabel:  agentActivityClientLabel(caller),
+		TurnID:       strings.TrimSpace(turnID),
+		Summary:      summary,
+		FocusNodeIDs: focusIDs,
+		IssuedAt:     time.Now().UTC().Format(time.RFC3339),
+	}, true
+}
+
 // PublishRevision 在画布文档成功提交后即时唤醒正在订阅该画布的 SSE 流（绝不阻塞）。
 func (b *CanvasUIBridge) PublishRevision(userID, canvasID string, revision int64) int {
 	if b == nil || revision <= 0 {
@@ -238,6 +466,13 @@ var validCanvasUIPanels = map[string]bool{
 	"subtitle":       true,
 	"subtitle_erase": true,
 	"frames":         true,
+	"mask_edit":      true,
+	"crop":           true,
+	"annotation":     true,
+	"angle":          true,
+	"lighting":       true,
+	"emotion":        true,
+	"image_resize":   true,
 	"text_editor":    true,
 	"script_editor":  true,
 	"director":       true,
@@ -255,6 +490,13 @@ var nodeBoundCanvasUIPanels = map[string]bool{
 	"subtitle":       true,
 	"subtitle_erase": true,
 	"frames":         true,
+	"mask_edit":      true,
+	"crop":           true,
+	"annotation":     true,
+	"angle":          true,
+	"lighting":       true,
+	"emotion":        true,
+	"image_resize":   true,
 	"text_editor":    true,
 	"script_editor":  true,
 	"director":       true,
@@ -265,6 +507,13 @@ var panelRequiredNodeType = map[string]string{
 	"subtitle":       "video",
 	"subtitle_erase": "video",
 	"frames":         "video",
+	"mask_edit":      "image",
+	"crop":           "image",
+	"annotation":     "image",
+	"angle":          "image",
+	"lighting":       "image",
+	"emotion":        "image",
+	"image_resize":   "image",
 	"text_editor":    "text",
 	"script_editor":  "script",
 	"drawing":        "drawing",
@@ -287,7 +536,7 @@ func registerCanvasUIControlOp(r *Registry) {
 			`"scale":{"type":"number","minimum":0.15,"maximum":3,"description":"set_zoom 目标缩放比例（0.15–3.0）"},` +
 			`"timeMs":{"type":"integer","minimum":0,"description":"open_timeline / seek_timeline 目标时间点（毫秒）"},` +
 			`"play":{"type":"boolean","description":"open_timeline / seek_timeline 跳转后是否开始（true）或暂停（false）预览播放"},` +
-			`"panel":{"type":"string","enum":["preview","info","subtitle","subtitle_erase","frames","text_editor","script_editor","director","drawing","history","style_picker","node_search","assistant","workflows","all"],"description":"open_panel / close_panel 目标面板（all 仅用于 close_panel）"},` +
+			`"panel":{"type":"string","enum":["preview","info","subtitle","subtitle_erase","frames","mask_edit","crop","annotation","angle","lighting","emotion","image_resize","text_editor","script_editor","director","drawing","history","style_picker","node_search","assistant","workflows","all"],"description":"open_panel / close_panel 目标面板（all 仅用于 close_panel）"},` +
 			`"openPromptPanel":{"type":"boolean","description":"focus_node 时是否打开节点提示词面板（默认按前端默认行为）"},` +
 			`"openToolbar":{"type":"boolean","description":"focus_node 时是否显示节点悬浮工具条"}` +
 			`},"required":["canvasId","action"]}`),

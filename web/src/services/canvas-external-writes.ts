@@ -73,7 +73,29 @@ export type CanvasUiCommand = {
     issuedAt?: string;
 };
 
+export type CanvasAgentActivityPhase = "inspect" | "write" | "propose";
+
+export type CanvasAgentActivity = {
+    id: string;
+    canvasId: string;
+    op: string;
+    phase: CanvasAgentActivityPhase;
+    callerKind: string;
+    clientLabel: string;
+    turnId?: string;
+    revision?: number;
+    summary: string;
+    focusNodeIds?: string[];
+    createdNodeIds?: string[];
+    updatedNodeIds?: string[];
+    deletedNodeIds?: string[];
+    createdEdgeIds?: string[];
+    timelineUpdated?: boolean;
+    issuedAt?: string;
+};
+
 const canvasUiCommandListeners = new Map<string, Set<(command: CanvasUiCommand) => void>>();
+const canvasAgentActivityListeners = new Map<string, Set<(activity: CanvasAgentActivity) => void>>();
 
 export function notifyCanvasUiCommand(canvasId: string, command: CanvasUiCommand) {
     if (!canvasId || !command?.action) return;
@@ -98,6 +120,43 @@ export function subscribeCanvasUiCommand(canvasId: string, listener: (command: C
         current.delete(listener);
         if (current.size === 0) canvasUiCommandListeners.delete(canvasId);
     };
+}
+
+export function notifyCanvasAgentActivity(canvasId: string, activity: CanvasAgentActivity) {
+    if (!canvasId || !activity?.op) return;
+    const listeners = canvasAgentActivityListeners.get(canvasId);
+    if (!listeners || listeners.size === 0) return;
+    for (const listener of listeners) {
+        listener(activity);
+    }
+}
+
+export function subscribeCanvasAgentActivity(canvasId: string, listener: (activity: CanvasAgentActivity) => void) {
+    if (!canvasId) return () => {};
+    let listeners = canvasAgentActivityListeners.get(canvasId);
+    if (!listeners) {
+        listeners = new Set();
+        canvasAgentActivityListeners.set(canvasId, listeners);
+    }
+    listeners.add(listener);
+    return () => {
+        const current = canvasAgentActivityListeners.get(canvasId);
+        if (!current) return;
+        current.delete(listener);
+        if (current.size === 0) canvasAgentActivityListeners.delete(canvasId);
+    };
+}
+
+function parseAgentActivityFromEventData(raw: string): CanvasAgentActivity | null {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+    try {
+        const parsed = JSON.parse(trimmed) as Partial<CanvasAgentActivity>;
+        if (!parsed || typeof parsed.op !== "string" || typeof parsed.canvasId !== "string") return null;
+        return parsed as CanvasAgentActivity;
+    } catch {
+        return null;
+    }
 }
 
 function parseUiCommandFromEventData(raw: string): CanvasUiCommand | null {
@@ -228,17 +287,24 @@ function openCanvasEventsStream(
             const cmd = parseUiCommandFromEventData(typeof event.data === "string" ? event.data : "");
             if (cmd && cmd.canvasId === projectId) notifyCanvasUiCommand(projectId, cmd);
         };
+        const handleAgentActivity = (event: MessageEvent<string>) => {
+            options?.onConnectionChange?.(true);
+            const activity = parseAgentActivityFromEventData(typeof event.data === "string" ? event.data : "");
+            if (activity && activity.canvasId === projectId) notifyCanvasAgentActivity(projectId, activity);
+        };
         source.addEventListener("open", handleOpen);
         source.addEventListener("error", handleError);
         source.addEventListener("ready", handleReady as EventListener);
         source.addEventListener("canvas.updated", handleUpdate as EventListener);
         source.addEventListener("canvas.ui_command", handleUiCommand as EventListener);
+        source.addEventListener("canvas.agent_activity", handleAgentActivity as EventListener);
         return () => {
             source.removeEventListener("open", handleOpen);
             source.removeEventListener("error", handleError);
             source.removeEventListener("ready", handleReady as EventListener);
             source.removeEventListener("canvas.updated", handleUpdate as EventListener);
             source.removeEventListener("canvas.ui_command", handleUiCommand as EventListener);
+            source.removeEventListener("canvas.agent_activity", handleAgentActivity as EventListener);
             source.close();
         };
     }
@@ -324,6 +390,9 @@ function openCanvasEventsStream(
                     } else if (lines.some((line) => line.trim() === "event: canvas.ui_command")) {
                         const cmd = parseUiCommandFromEventData(dataPayload);
                         if (cmd && cmd.canvasId === projectId) notifyCanvasUiCommand(projectId, cmd);
+                    } else if (lines.some((line) => line.trim() === "event: canvas.agent_activity")) {
+                        const activity = parseAgentActivityFromEventData(dataPayload);
+                        if (activity && activity.canvasId === projectId) notifyCanvasAgentActivity(projectId, activity);
                     }
                     boundary = buffer.indexOf("\n\n");
                 }

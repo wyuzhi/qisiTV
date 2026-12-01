@@ -38,7 +38,16 @@ export type CanvasUiCommandBridgeTarget = {
     >;
     mediaTools: Pick<
         ReturnType<typeof useCanvasMediaTools>,
-        "setSubtitleEraseNodeId" | "setFrameDialogNodeId" | "closeFrameDialog"
+        | "setSubtitleEraseNodeId"
+        | "setFrameDialogNodeId"
+        | "closeFrameDialog"
+        | "setMaskEditNodeId"
+        | "setCropNodeId"
+        | "setAnnotationNodeId"
+        | "setAngleNodeId"
+        | "setLightingNodeId"
+        | "setEmotionNodeId"
+        | "setUpscaleNodeId"
     >;
     openAssistant?: () => void;
     closeAssistant?: () => void;
@@ -62,6 +71,13 @@ function closeAllOverlayPanels(target: CanvasUiCommandBridgeTarget) {
     dialogs.setNodeSearchOpen(false);
     mediaTools.setSubtitleEraseNodeId(null);
     mediaTools.closeFrameDialog();
+    mediaTools.setMaskEditNodeId(null);
+    mediaTools.setCropNodeId(null);
+    mediaTools.setAnnotationNodeId(null);
+    mediaTools.setAngleNodeId(null);
+    mediaTools.setLightingNodeId(null);
+    mediaTools.setEmotionNodeId(null);
+    mediaTools.setUpscaleNodeId(null);
     pageUi.getState().setDialogNodeId(null);
     pageUi.getState().setContextMenu(null);
 }
@@ -161,6 +177,41 @@ export function executeCanvasUiCommand(command: CanvasUiCommand, target: CanvasU
                     if (!node || target.readOnly || node.type !== CanvasNodeType.Video) return false;
                     target.mediaTools.setFrameDialogNodeId(node.id);
                     return true;
+                case "mask_edit":
+                    if (!node || target.readOnly || node.type !== CanvasNodeType.Image) return false;
+                    target.viewportController.focusCanvasNode(node.id, { openPromptPanel: false, openToolbar: false });
+                    target.mediaTools.setMaskEditNodeId(node.id);
+                    return true;
+                case "crop":
+                    if (!node || target.readOnly || node.type !== CanvasNodeType.Image) return false;
+                    target.viewportController.focusCanvasNode(node.id, { openPromptPanel: false, openToolbar: false });
+                    target.mediaTools.setCropNodeId(node.id);
+                    return true;
+                case "annotation":
+                    if (!node || target.readOnly || node.type !== CanvasNodeType.Image) return false;
+                    target.viewportController.focusCanvasNode(node.id, { openPromptPanel: false, openToolbar: false });
+                    target.mediaTools.setAnnotationNodeId(node.id);
+                    return true;
+                case "angle":
+                    if (!node || target.readOnly || node.type !== CanvasNodeType.Image) return false;
+                    target.viewportController.focusCanvasNode(node.id, { openPromptPanel: false, openToolbar: false });
+                    target.mediaTools.setAngleNodeId(node.id);
+                    return true;
+                case "lighting":
+                    if (!node || target.readOnly || node.type !== CanvasNodeType.Image) return false;
+                    target.viewportController.focusCanvasNode(node.id, { openPromptPanel: false, openToolbar: false });
+                    target.mediaTools.setLightingNodeId(node.id);
+                    return true;
+                case "emotion":
+                    if (!node || target.readOnly || node.type !== CanvasNodeType.Image) return false;
+                    target.viewportController.focusCanvasNode(node.id, { openPromptPanel: false, openToolbar: false });
+                    target.mediaTools.setEmotionNodeId(node.id);
+                    return true;
+                case "image_resize":
+                    if (!node || target.readOnly || node.type !== CanvasNodeType.Image) return false;
+                    target.viewportController.focusCanvasNode(node.id, { openPromptPanel: false, openToolbar: false });
+                    target.mediaTools.setUpscaleNodeId(node.id);
+                    return true;
                 case "text_editor":
                     if (!node || target.readOnly || node.type !== CanvasNodeType.Text) return false;
                     target.dialogs.openTextNodeEditor(node);
@@ -223,6 +274,27 @@ export function executeCanvasUiCommand(command: CanvasUiCommand, target: CanvasU
                     return true;
                 case "frames":
                     target.mediaTools.closeFrameDialog();
+                    return true;
+                case "mask_edit":
+                    target.mediaTools.setMaskEditNodeId(null);
+                    return true;
+                case "crop":
+                    target.mediaTools.setCropNodeId(null);
+                    return true;
+                case "annotation":
+                    target.mediaTools.setAnnotationNodeId(null);
+                    return true;
+                case "angle":
+                    target.mediaTools.setAngleNodeId(null);
+                    return true;
+                case "lighting":
+                    target.mediaTools.setLightingNodeId(null);
+                    return true;
+                case "emotion":
+                    target.mediaTools.setEmotionNodeId(null);
+                    return true;
+                case "image_resize":
+                    target.mediaTools.setUpscaleNodeId(null);
                     return true;
                 case "text_editor":
                     target.dialogs.setTextEditorNodeId(null);

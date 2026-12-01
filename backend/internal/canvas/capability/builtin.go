@@ -146,10 +146,26 @@ func generatedDraftFields(kind string) map[string]PatchField {
 	names := []string{"model"}
 	switch kind {
 	case "image":
-		names = append(names, "size", "quality", "transparentBackground")
+		names = append(names, "size", "quality", "transparentBackground", "seedreamOptimize", "seedreamOutputFormat", "seedreamWatermark")
 		fields["count"] = PatchField{Path: "metadata.count", Kind: patchKindNumber, Label: "生成数量", Order: 30}
 	case "video":
-		names = append(names, "size", "seconds", "vquality", "generateAudio", "watermark", "videoEditOperation", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId")
+		names = append(names, "size", "seconds", "vquality", "generateAudio", "watermark", "returnLastFrame", "videoWebSearch", "videoEditOperation", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId")
+		fields["promptExpansionMode"] = PatchField{
+			Path: "metadata.videoH3Options.prompt_expansion_mode", Kind: patchKindString, Label: "提示词增强", Order: 70,
+			Description: "视频提示词增强模式", MaxRunes: 32, Clearable: true,
+		}
+		fields["damageLevel"] = PatchField{
+			Path: "metadata.videoH3Options.damage_level", Kind: patchKindString, Label: "磁带磨损", Order: 71,
+			Description: "视频磁带磨损程度", MaxRunes: 32, Clearable: true,
+		}
+		fields["seed"] = PatchField{
+			Path: "metadata.videoH3Options.seed", Kind: patchKindNumber, Label: "随机种子", Order: 72,
+			Description: "视频生成随机种子", Clearable: true,
+		}
+		fields["videoMiddleFrameTime"] = PatchField{
+			Path: "metadata.videoMiddleFrameTime", Kind: patchKindNumber, Label: "中间帧时间", Order: 73,
+			Description: "中间关键帧时间点（秒）", Clearable: true,
+		}
 	case "audio":
 		names = append(names, "audioVoice", "audioFormat", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions")
 	}

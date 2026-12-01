@@ -37,6 +37,7 @@ func canvasEventsSSEHandler(owners workspaceOwners, canvasData *canvas.Service, 
 		clientID := strings.TrimSpace(c.GetHeader("X-Canvas-Stream-Client"))
 		var (
 			uiCh         <-chan operations.CanvasUICommand
+			activityCh   <-chan operations.CanvasAgentActivity
 			revCh        <-chan struct{}
 			supersededCh <-chan struct{}
 			latestRev    func() int64
@@ -45,6 +46,7 @@ func canvasEventsSSEHandler(owners workspaceOwners, canvasData *canvas.Service, 
 			sub := uiBridge.SubscribeStream(user.ID, canvasID, clientID)
 			defer sub.Cancel()
 			uiCh = sub.Commands
+			activityCh = sub.Activities
 			revCh = sub.Revisions
 			supersededCh = sub.Superseded
 			latestRev = sub.LatestRev
@@ -85,6 +87,15 @@ func canvasEventsSSEHandler(owners workspaceOwners, canvasData *canvas.Service, 
 				}
 				if encoded, encErr := json.Marshal(cmd); encErr == nil {
 					_, _ = fmt.Fprintf(c.Writer, "event: canvas.ui_command\ndata: %s\n\n", encoded)
+					flusher.Flush()
+				}
+			case activity, ok := <-activityCh:
+				if !ok {
+					activityCh = nil
+					continue
+				}
+				if encoded, encErr := json.Marshal(activity); encErr == nil {
+					_, _ = fmt.Fprintf(c.Writer, "event: canvas.agent_activity\ndata: %s\n\n", encoded)
 					flusher.Flush()
 				}
 			case <-heartbeat.C:

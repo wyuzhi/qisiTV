@@ -105,6 +105,29 @@ func opCanvasDigest(ctx *Context, raw json.RawMessage) (any, error) {
 		if midID := digestString(meta, "videoMiddleFrameNodeId"); midID != "" {
 			entry["videoMiddleFrameNodeId"] = midID
 		}
+		if midTime, ok := digestFloat64(meta, "videoMiddleFrameTime"); ok && midTime >= 0 {
+			entry["videoMiddleFrameTime"] = midTime
+		}
+		if h3, ok := meta["videoH3Options"].(map[string]any); ok && len(h3) > 0 {
+			if mode := digestString(h3, "prompt_expansion_mode"); mode != "" {
+				entry["promptExpansionMode"] = mode
+			}
+			if level := digestString(h3, "damage_level"); level != "" {
+				entry["damageLevel"] = level
+			}
+			if seed, ok := digestInt64(h3, "seed"); ok {
+				entry["seed"] = seed
+			}
+		}
+		if opt := digestString(meta, "seedreamOptimize"); opt != "" {
+			entry["seedreamOptimize"] = opt
+		}
+		if retLast := digestString(meta, "returnLastFrame"); retLast != "" {
+			entry["returnLastFrame"] = retLast
+		}
+		if webSearch := digestString(meta, "videoWebSearch"); webSearch != "" {
+			entry["videoWebSearch"] = webSearch
+		}
 		if storageKey := digestString(meta, "storageKey"); storageKey != "" {
 			entry["hasMedia"] = true
 			if strings.HasPrefix(storageKey, "resource:") {
@@ -231,6 +254,25 @@ func digestInt64(m map[string]any, key string) (int64, bool) {
 		return int64(v), true
 	case json.Number:
 		if parsed, err := v.Int64(); err == nil {
+			return parsed, true
+		}
+	}
+	return 0, false
+}
+
+func digestFloat64(m map[string]any, key string) (float64, bool) {
+	if m == nil {
+		return 0, false
+	}
+	switch v := m[key].(type) {
+	case float64:
+		return v, true
+	case int64:
+		return float64(v), true
+	case int:
+		return float64(v), true
+	case json.Number:
+		if parsed, err := v.Float64(); err == nil {
 			return parsed, true
 		}
 	}

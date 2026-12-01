@@ -1,43 +1,56 @@
 import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 
-import { interpolateViewport } from "@/lib/canvas/canvas-viewport";
+import { interpolateViewport, interpolateViewportFlyTo, type CanvasViewportSize } from "@/lib/canvas/canvas-viewport";
 import type { ViewportTransform } from "@/types/canvas";
+
+export type ViewportTransitionOptions = {
+    durationMs?: number;
+    arc?: boolean;
+    viewportSize?: CanvasViewportSize;
+    onComplete?: () => void;
+};
 
 export function useCanvasViewportTransition(viewportRef: MutableRefObject<ViewportTransform>, onPreview: (viewport: ViewportTransform) => void, onCommit: (viewport: ViewportTransform) => void) {
     const frameRef = useRef<number | null>(null);
 
-    const cancel = useCallback(() => {
-        if (frameRef.current === null) return;
+    const cancel = useCallback((): boolean => {
+        if (frameRef.current === null) return false;
         cancelAnimationFrame(frameRef.current);
         frameRef.current = null;
+        return true;
     }, []);
 
-    useEffect(() => cancel, [cancel]);
+    useEffect(() => () => {
+        cancel();
+    }, [cancel]);
 
     const transitionTo = useCallback(
-        (target: ViewportTransform) => {
+        (target: ViewportTransform, options?: ViewportTransitionOptions) => {
             cancel();
             const from = viewportRef.current;
             const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
             if (reducedMotion) {
-                viewportRef.current = target;
                 onPreview(target);
                 onCommit(target);
+                options?.onComplete?.();
                 return;
             }
 
             const startedAt = performance.now();
-            const duration = 220;
+            const duration = Math.max(120, options?.durationMs ?? 220);
+            const useFlyTo = Boolean(options?.viewportSize && (options.arc || options.durationMs));
             // 新导航指令会取消上一段动画，避免快捷键、滚轮和双击争夺视口。
             const step = (now: number) => {
-                const next = interpolateViewport(from, target, (now - startedAt) / duration);
-                viewportRef.current = next;
+                const progress = (now - startedAt) / duration;
+                const next = useFlyTo && options?.viewportSize
+                    ? interpolateViewportFlyTo(from, target, progress, options.viewportSize, { arc: options.arc })
+                    : interpolateViewport(from, target, progress);
                 onPreview(next);
                 if (now - startedAt >= duration) {
                     frameRef.current = null;
-                    viewportRef.current = target;
                     onPreview(target);
                     onCommit(target);
+                    options?.onComplete?.();
                     return;
                 }
                 frameRef.current = requestAnimationFrame(step);

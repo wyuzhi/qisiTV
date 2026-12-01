@@ -451,6 +451,7 @@ function fnv(text) {
 function contentFingerprint(node) {
   const meta = node?.metadata || {};
   return fnv(JSON.stringify([node?.title, meta.content, meta.composerContent, meta.prompt, meta.model, meta.seconds, meta.size, meta.quality,
+    meta.vquality, meta.generateAudio, meta.videoH3Options, meta.videoMiddleFrameTime, meta.seedreamOptimize,
     meta.count, meta.assetId, meta.storyboard?.rows]));
 }
 

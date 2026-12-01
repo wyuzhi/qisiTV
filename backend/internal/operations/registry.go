@@ -510,6 +510,13 @@ func (r *Registry) Execute(req Request) (Result, error) {
 		}
 		if notifyCanvasID != "" && notifyRev > 0 {
 			r.canvasUIBridge.PublishRevision(req.UserID, notifyCanvasID, notifyRev)
+			if activity, ok := buildWriteAgentActivity(op.ID, notifyCanvasID, req.TurnID, caller, pendingWrite, params, notifyRev); ok {
+				r.canvasUIBridge.PublishActivity(req.UserID, notifyCanvasID, activity)
+			}
+		}
+	} else if op.ReadOnly && r.canvasUIBridge != nil {
+		if activity, ok := buildReadAgentActivity(op.ID, req.TurnID, caller, params); ok {
+			r.canvasUIBridge.PublishActivity(req.UserID, activity.CanvasID, activity)
 		}
 	}
 	return Result{

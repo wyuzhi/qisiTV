@@ -23,6 +23,8 @@ import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { CanvasNodeType, type CanvasNodeData, type CanvasWorkspaceMode } from "@/types/canvas";
 import { highlightAssistantNodes } from "./canvas-assistant-highlight";
+import { CanvasAgentFollowHud } from "./canvas-agent-follow-hud";
+import { useCanvasAgentFollow } from "./use-canvas-agent-follow";
 import { CanvasAssistantSidebar } from "./canvas-assistant-sidebar";
 import { useExternalMcpActivityToast } from "@/hooks/use-external-mcp-activity-toast";
 import { CanvasProjectEditorDialogs } from "./canvas-project-editor-dialogs";
@@ -269,12 +271,16 @@ function InfiniteCanvasPage() {
 
     const versions = useCanvasVersionHistory(projectId, restoreCanvasProjectVersion, currentProject);
     const internalAssistantEnabled = !isEmbeddedRuntime();
+    const liveFollowActiveRef = useRef(false);
     // 画布右侧只有一个栏位：助手和版本记录互斥，谁被打开另一个就让位。
     const assistant = useCanvasAssistant({
         canvasId: projectId,
         onCanvasChanged: (canvasId, changedNodeIds) => {
             if (canvasId !== projectId) return;
-            void refreshLocalCanvasProjectIfChanged(canvasId).then(() => highlightAssistantNodes(containerRef.current, changedNodeIds));
+            void refreshLocalCanvasProjectIfChanged(canvasId).then(() => {
+                if (liveFollowActiveRef.current) return;
+                highlightAssistantNodes(containerRef.current, changedNodeIds, { preserveLive: true });
+            });
         },
     });
     const canvasMainRef = useRef<HTMLElement>(null);
@@ -541,6 +547,18 @@ function InfiniteCanvasPage() {
     const { nodeById, toolbarNode } = renderModel;
     const { activateShortDramaStep, shortDramaGuide, skipShortDramaGuide, clearCanvas, locateAssistantNodes, locateProjectStyleNode, styles, director, addDirectorReferenceToCanvas } = actions;
     const { timelineSeekRequest, consumeTimelineSeekRequest } = useCanvasUiCommandBridge(projectId, { readOnly, nodesRef, selectedNodeIdsRef, pageUi, viewportController, dialogs, mediaTools, openAssistant, closeAssistant: () => assistant.setOpen(false), workflowsRef });
+    const agentFollow = useCanvasAgentFollow({
+        projectId,
+        projectLoaded,
+        containerRef,
+        nodes,
+        nodesRef,
+        connections,
+        assistantStreaming: assistant.streaming,
+        followCanvasNodes: viewportController.followCanvasNodes,
+        cancelViewportTransition: viewportController.cancelViewportTransition,
+    });
+    liveFollowActiveRef.current = agentFollow.visible;
 
     if (!projectLoaded && loadError)
         return (
@@ -659,6 +677,17 @@ function InfiniteCanvasPage() {
                                 <CanvasShortDramaGuide progress={shortDramaGuide.progress} collapsed={shortDramaGuide.collapsed} onToggle={shortDramaGuide.onToggle} onSkip={skipShortDramaGuide} onStepClick={activateShortDramaStep} />
                             ) : null}
 
+                            <CanvasAgentFollowHud
+                                visible={agentFollow.visible}
+                                working={agentFollow.working}
+                                followEnabled={agentFollow.followEnabled}
+                                pausedByUser={agentFollow.pausedByUser}
+                                statusText={agentFollow.statusText}
+                                hasTargetNodes={agentFollow.hasTargetNodes}
+                                onJumpToActive={agentFollow.jumpToActive}
+                                onToggleFollow={agentFollow.toggleFollow}
+                            />
+
                             <CanvasProjectStage
                                 projectId={projectId}
                                 currentProject={currentProject}
@@ -689,6 +718,8 @@ function InfiniteCanvasPage() {
                                 mediaSelection={mediaSelection}
                                 actions={actions}
                                 askSelectedNodes={askSelectedNodes}
+                                agentSpotlightEdgeIds={agentFollow.activeEdgeIds}
+                                agentSpotlight={agentFollow.stageSpotlight}
                             />
 
                             <CanvasUploadModal open={uploads.uploadModalOpen} onClose={uploads.closeUploadModal} onUpload={uploads.handleUploadFiles} onImportUrl={uploads.handleImportUrl} />

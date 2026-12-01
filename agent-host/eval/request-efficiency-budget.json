@@ -1,8 +1,8 @@
 {
   "minAdjacentPrefixCoverageRatio": 0.95,
   "maxHeaderChars": 3376,
-  "maxToolsChars": 21612,
-  "maxHeaderPlusToolsChars": 24985,
+  "maxToolsChars": 23340,
+  "maxHeaderPlusToolsChars": 26713,
   "toolChars": {
     "asset_get": 176,
     "asset_list": 377,
@@ -11,10 +11,10 @@
     "canvas_generation_regenerate": 474,
     "canvas_generation_submit": 470,
     "canvas_get": 653,
-    "canvas_node_configure": 2006,
+    "canvas_node_configure": 2870,
     "canvas_node_move": 353,
     "canvas_node_update": 423,
-    "canvas_nodes_configure": 2151,
+    "canvas_nodes_configure": 3015,
     "canvas_nodes_create": 382,
     "canvas_nodes_get": 281,
     "canvas_project_export": 221,
@@ -88,6 +88,11 @@
       "reason": "时间线保存与本地渲染新增 subtitleStyle 字幕预设样式（preset/position/scale）参数",
       "maxToolsChars": 21612,
       "maxHeaderPlusToolsChars": 24985
+    },
+    {
+      "reason": "补齐画布节点配置的视频高级参数（promptExpansionMode、damageLevel、seed、videoMiddleFrameTime、returnLastFrame、videoWebSearch）与 Seedream 提示词优化参数，与 UI 参数表对齐",
+      "maxToolsChars": 23340,
+      "maxHeaderPlusToolsChars": 26713
     }
   ]
 }

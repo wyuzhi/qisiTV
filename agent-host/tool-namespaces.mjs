@@ -9,7 +9,7 @@ export const DEFAULT_BEEFTV_NAMESPACES = [
     name: 'canvas',
     aliases: ['画布', '节点', '连线', '视图', '聚焦'],
     description: '画布摘要、节点连线与界面控制',
-    instructions: '按需读节点（canvas_nodes_get / canvas_digest），需长正文再读 canvas_get；界面定位用 canvas_ui_control。',
+    instructions: '按需读节点（canvas_nodes_get / canvas_digest），需长正文再读 canvas_get；带用户看节点、跳时间线或打开编辑面板用 canvas_ui_control。',
   },
   {
     name: 'storyboard',

@@ -171,6 +171,12 @@ const PROPOSAL_PARAMETER_LABELS: Record<string, string> = {
     vquality: "分辨率",
     seconds: "时长（秒）",
     generateAudio: "生成声音",
+    promptExpansionMode: "提示词增强",
+    damageLevel: "磨损程度",
+    seed: "随机种子",
+    videoMiddleFrameTime: "中间帧时间",
+    returnLastFrame: "返回尾帧",
+    videoWebSearch: "联网搜索",
     audioVoice: "音色",
     audioSpeed: "语速",
     audioFormat: "音频格式",
@@ -203,7 +209,10 @@ function formatProposalTargetLine(
     const parameters = target.parameters || {};
     const params = Object.entries(parameters).filter(([key]) => PROPOSAL_PARAMETER_LABELS[key]).map(([key, value]) => {
         const display = key === "seedreamOptimize" ? (value === "standard" ? "标准" : value === "fast" ? "快速" : value)
-            : key === "seedreamWatermark" ? (value === "true" ? "开启" : "关闭")
+            : key === "promptExpansionMode" ? ({ balanced: "均衡", quality: "高质量", fast: "快速", disabled: "关闭" }[value] ?? value)
+            : key === "damageLevel" ? ({ light: "轻度", medium: "中度", heavy: "重度" }[value] ?? value)
+            : key === "videoMiddleFrameTime" ? `${value}s`
+            : key === "seedreamWatermark" || key === "returnLastFrame" || key === "videoWebSearch" ? (value === "true" ? "开启" : "关闭")
             : key === "seedreamOutputFormat" ? value.toUpperCase() : value;
         return `${PROPOSAL_PARAMETER_LABELS[key]}：${display}`;
     }).join(" · ");

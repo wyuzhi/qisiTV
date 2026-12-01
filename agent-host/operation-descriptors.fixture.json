@@ -918,6 +918,19 @@
               "description": "图片生成数量",
               "type": "integer"
             },
+            "damageLevel": {
+              "description": "视频磁带磨损（null 清除）",
+              "enum": [
+                "light",
+                "medium",
+                "heavy",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "generateAudio": {
               "description": "草稿参数",
               "enum": [
@@ -934,12 +947,66 @@
               "description": "下次生成提示词草稿，不覆盖现有成品",
               "type": "string"
             },
+            "promptExpansionMode": {
+              "description": "视频提示词增强（null 清除）",
+              "enum": [
+                "balanced",
+                "quality",
+                "fast",
+                "disabled",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "quality": {
               "description": "草稿参数",
               "type": "string"
             },
+            "returnLastFrame": {
+              "description": "草稿参数",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            },
             "seconds": {
               "description": "视频输出时长，单位秒。从 model.catalog 的 capabilityConfig.video.duration 选择，以字符串传入",
+              "type": "string"
+            },
+            "seed": {
+              "description": "视频随机种子（null 恢复随机）",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "seedreamOptimize": {
+              "description": "Seedream 提示词优化",
+              "enum": [
+                "standard",
+                "fast"
+              ],
+              "type": "string"
+            },
+            "seedreamOutputFormat": {
+              "description": "Seedream 图片格式",
+              "enum": [
+                "png",
+                "jpeg",
+                "webp"
+              ],
+              "type": "string"
+            },
+            "seedreamWatermark": {
+              "description": "草稿参数",
+              "enum": [
+                "true",
+                "false"
+              ],
               "type": "string"
             },
             "size": {
@@ -966,8 +1033,25 @@
               "description": "显式指定中间关键帧参考图片节点 ID（仅支持中间帧的模型生效；传空字符串清除）",
               "type": "string"
             },
+            "videoMiddleFrameTime": {
+              "description": "中间帧时间秒数（null 清除）",
+              "maximum": 600,
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
             "videoStartFrameNodeId": {
               "description": "显式指定首帧参考图片节点 ID（传空字符串清除；与该图片节点连线后生效）",
+              "type": "string"
+            },
+            "videoWebSearch": {
+              "description": "草稿参数",
+              "enum": [
+                "true",
+                "false"
+              ],
               "type": "string"
             },
             "vquality": {
@@ -1206,6 +1290,19 @@
                     "description": "图片生成数量",
                     "type": "integer"
                   },
+                  "damageLevel": {
+                    "description": "视频磁带磨损（null 清除）",
+                    "enum": [
+                      "light",
+                      "medium",
+                      "heavy",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "generateAudio": {
                     "description": "草稿参数",
                     "enum": [
@@ -1222,12 +1319,66 @@
                     "description": "下次生成提示词草稿，不覆盖现有成品",
                     "type": "string"
                   },
+                  "promptExpansionMode": {
+                    "description": "视频提示词增强（null 清除）",
+                    "enum": [
+                      "balanced",
+                      "quality",
+                      "fast",
+                      "disabled",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "quality": {
                     "description": "草稿参数",
                     "type": "string"
                   },
+                  "returnLastFrame": {
+                    "description": "草稿参数",
+                    "enum": [
+                      "true",
+                      "false"
+                    ],
+                    "type": "string"
+                  },
                   "seconds": {
                     "description": "视频输出时长，单位秒。从 model.catalog 的 capabilityConfig.video.duration 选择，以字符串传入",
+                    "type": "string"
+                  },
+                  "seed": {
+                    "description": "视频随机种子（null 恢复随机）",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "seedreamOptimize": {
+                    "description": "Seedream 提示词优化",
+                    "enum": [
+                      "standard",
+                      "fast"
+                    ],
+                    "type": "string"
+                  },
+                  "seedreamOutputFormat": {
+                    "description": "Seedream 图片格式",
+                    "enum": [
+                      "png",
+                      "jpeg",
+                      "webp"
+                    ],
+                    "type": "string"
+                  },
+                  "seedreamWatermark": {
+                    "description": "草稿参数",
+                    "enum": [
+                      "true",
+                      "false"
+                    ],
                     "type": "string"
                   },
                   "size": {
@@ -1254,8 +1405,25 @@
                     "description": "显式指定中间关键帧参考图片节点 ID（仅支持中间帧的模型生效；传空字符串清除）",
                     "type": "string"
                   },
+                  "videoMiddleFrameTime": {
+                    "description": "中间帧时间秒数（null 清除）",
+                    "maximum": 600,
+                    "minimum": 0,
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
                   "videoStartFrameNodeId": {
                     "description": "显式指定首帧参考图片节点 ID（传空字符串清除；与该图片节点连线后生效）",
+                    "type": "string"
+                  },
+                  "videoWebSearch": {
+                    "description": "草稿参数",
+                    "enum": [
+                      "true",
+                      "false"
+                    ],
                     "type": "string"
                   },
                   "vquality": {
@@ -2411,6 +2579,13 @@
             "subtitle",
             "subtitle_erase",
             "frames",
+            "mask_edit",
+            "crop",
+            "annotation",
+            "angle",
+            "lighting",
+            "emotion",
+            "image_resize",
             "text_editor",
             "script_editor",
             "director",

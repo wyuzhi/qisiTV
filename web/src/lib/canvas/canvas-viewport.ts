@@ -68,6 +68,54 @@ export function interpolateViewport(from: ViewportTransform, to: ViewportTransfo
     };
 }
 
+/**
+ * 导演跟拍镜头专用插值：在世界坐标中心与对数缩放空间做平滑 easeInOutCubic 过渡；
+ * 跨区域远距离移动时叠加轻微抛物线拉远弧线（Fly-To Arc），让连线与节点拓扑自然掠过视野。
+ */
+export function interpolateViewportFlyTo(
+    from: ViewportTransform,
+    to: ViewportTransform,
+    progress: number,
+    viewportSize: CanvasViewportSize,
+    options: { arc?: boolean } = {},
+): ViewportTransform {
+    const clamped = Math.min(1, Math.max(0, progress));
+    if (clamped <= 0) return from;
+    if (clamped >= 1) return to;
+
+    const e = clamped < 0.5 ? 4 * clamped * clamped * clamped : 1 - Math.pow(-2 * clamped + 2, 3) / 2;
+    const width = Math.max(1, viewportSize.width);
+    const height = Math.max(1, viewportSize.height);
+    const fromK = Math.max(0.05, from.k);
+    const toK = Math.max(0.05, to.k);
+    const fromCenterX = (width / 2 - from.x) / fromK;
+    const fromCenterY = (height / 2 - from.y) / fromK;
+    const toCenterX = (width / 2 - to.x) / toK;
+    const toCenterY = (height / 2 - to.y) / toK;
+
+    const cx = fromCenterX + (toCenterX - fromCenterX) * e;
+    const cy = fromCenterY + (toCenterY - fromCenterY) * e;
+    const logK = Math.log(fromK) + (Math.log(toK) - Math.log(fromK)) * e;
+    let k = Math.exp(logK);
+
+    if (options.arc) {
+        const minK = Math.min(fromK, toK);
+        const travelScreenPx = Math.hypot((toCenterX - fromCenterX) * minK, (toCenterY - fromCenterY) * minK);
+        const thresholdPx = Math.min(width, height) * 0.36;
+        if (travelScreenPx > thresholdPx) {
+            const normalized = (travelScreenPx - thresholdPx) / Math.max(width, height);
+            const dip = Math.min(0.36, normalized * 0.28);
+            k = Math.max(0.05, k * Math.exp(-dip * Math.sin(Math.PI * e)));
+        }
+    }
+
+    return {
+        x: width / 2 - cx * k,
+        y: height / 2 - cy * k,
+        k,
+    };
+}
+
 export const CANVAS_MAIN_DOCK_CLEARANCE = 80;
 
 function constrainNodePanelPosition(left: number, top: number, viewportSize: { width: number; height: number }, panelWidth: number, panelHeight: number, preferredTop: number, keepBelowNode = false, avoidBottomDock = false) {

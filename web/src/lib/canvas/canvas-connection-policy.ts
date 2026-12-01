@@ -15,11 +15,14 @@ export function resolveRenderedCanvasConnections(
     showConnections: boolean,
     selectedNodeIds: ReadonlySet<string>,
     selectedConnectionId: string | null,
+    spotlightConnectionIds?: ReadonlySet<string>,
 ): CanvasDisplayConnection[] {
     if (showConnections) return displayConnections;
-    if (selectedNodeIds.size === 0 && !selectedConnectionId) return [];
+    const hasSpotlight = Boolean(spotlightConnectionIds && spotlightConnectionIds.size > 0);
+    if (selectedNodeIds.size === 0 && !selectedConnectionId && !hasSpotlight) return [];
     return displayConnections.filter(({ connection, from, to }) => (
         connection.id === selectedConnectionId
+        || Boolean(spotlightConnectionIds?.has(connection.id))
         || selectedNodeIds.has(connection.fromNodeId)
         || selectedNodeIds.has(connection.toNodeId)
         || selectedNodeIds.has(from.id)

@@ -14,7 +14,9 @@ import type { CanvasBatchConnectionPreview } from "@/lib/canvas/canvas-batch-con
 import { sortCanvasNodesByStackOrder, type CanvasNodeStackOrder } from "@/lib/canvas/canvas-node-stack-order";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
-import type { CanvasDisplayConnection, CanvasFolderStyle, CanvasFolderTheme, CanvasNodeData, ConnectionHandle, Position, SelectionBox } from "@/types/canvas";
+import type { CanvasConnection, CanvasDisplayConnection, CanvasFolderStyle, CanvasFolderTheme, CanvasNodeData, ConnectionHandle, Position, SelectionBox } from "@/types/canvas";
+import type { AgentStageSpotlight } from "./canvas-agent-choreography";
+import { CanvasAgentStageOverlay } from "./canvas-agent-stage-overlay";
 
 type DragPreview = { x: number; y: number; nodeIds: Set<string> } | null;
 type NodeBounds = { left: number; top: number; width: number; height: number; count: number } | null;
@@ -28,6 +30,12 @@ type CanvasProjectWorldLayersProps = {
     spotlightConnections?: boolean;
     selectedConnectionId: string | null;
     relatedConnectionIds: Set<string>;
+    agentSpotlightEdgeIds?: Set<string>;
+    agentSpotlight?: AgentStageSpotlight | null;
+    allConnections?: CanvasConnection[];
+    lodActive?: boolean;
+    effectiveConfig?: AiConfig;
+    suppressedPromptNodeId?: string | null;
     scriptScrollTopById: Record<string, number>;
     connectingParams: ConnectionHandle | null;
     mouseWorld: Position;
@@ -105,6 +113,7 @@ type CanvasProjectWorldLayersProps = {
 
 const EMPTY_RESOURCE_REFERENCES: CanvasResourceReference[] = [];
 const EMPTY_CANVAS_NODES: CanvasNodeData[] = [];
+const EMPTY_CANVAS_CONNECTIONS: CanvasConnection[] = [];
 
 export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(props: CanvasProjectWorldLayersProps) {
     const { viewportScale } = props;
@@ -226,7 +235,11 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
                         fromScrollTop={props.scriptScrollTopById[from.id] || 0}
                         toScrollTop={props.scriptScrollTopById[to.id] || 0}
                         active={props.selectedConnectionId === connection.id || props.relatedConnectionIds.has(connection.id)}
-                        spotlight={Boolean(props.spotlightConnections && props.selectedConnectionId !== connection.id)}
+                        spotlight={Boolean(
+                            props.spotlightConnections &&
+                            props.selectedConnectionId !== connection.id &&
+                            !props.agentSpotlightEdgeIds?.has(connection.id),
+                        )}
                         visualMode="full"
                         onSelect={props.onConnectionSelect}
                         onContextMenu={props.onConnectionContextMenu}
@@ -341,6 +354,17 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
                     ) : null}
                 </div>
             ) : null}
+            <CanvasAgentStageOverlay
+                containerRef={props.containerRef}
+                spotlight={props.agentSpotlight ?? null}
+                nodeById={props.nodeById}
+                visibleNodes={props.visibleNodes}
+                connections={props.allConnections ?? EMPTY_CANVAS_CONNECTIONS}
+                viewportScale={viewportScale}
+                lodActive={props.lodActive}
+                effectiveConfig={props.effectiveConfig}
+                suppressedPromptNodeId={props.suppressedPromptNodeId}
+            />
         </>
     );
 });

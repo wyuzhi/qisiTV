@@ -293,8 +293,8 @@ func TestBuiltinSeedSkillsIncludeLuckyPlusOnePackagesAndAuxiliaryFiles(t *testin
 	if err != nil {
 		t.Fatalf("AddedSkills: %v", err)
 	}
-	if len(addedByDefault) != 12 {
-		t.Fatalf("AddedSkills count = %d, want 12 default-added skills (3 lucky加一 + 9 official BeefTV)", len(addedByDefault))
+	if len(addedByDefault) != 13 {
+		t.Fatalf("AddedSkills count = %d, want 13 default-added skills (3 lucky加一 + 10 official BeefTV)", len(addedByDefault))
 	}
 
 	expected := []struct {
