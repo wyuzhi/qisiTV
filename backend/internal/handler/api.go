@@ -36,7 +36,6 @@ type CanvasAPIService interface {
 	agentProxyService
 	chunkedUploadService
 	pluginCenter
-	canvasProductionService
 	projectReads
 	userDataUsage
 	canvasLibraryWrites
@@ -167,18 +166,12 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 
 // registerShortDramaRoutes groups the routes gated by the short-drama feature.
 func registerShortDramaRoutes(r *gin.RouterGroup, svc CanvasAPIService) {
-	var (
-		promptDomain  *prompts.Service
-		projectDomain *localproject.Service
-	)
+	var projectDomain *localproject.Service
 	if isNilService(svc) {
 		svc = nil
 	} else {
-		promptDomain = svc.PromptService()
 		projectDomain = svc.ProjectService()
 	}
-	RegisterStyleProfileRoutes(r, svc, promptDomain)
-	registerCanvasProductionRoutes(r, svc)
 	RegisterProjectRoutes(r, svc, projectDomain, svc)
 }
 

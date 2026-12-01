@@ -14,11 +14,8 @@ test("settings page focuses on channel and model configuration", () => {
     expect(source).toContain("ModelDefaultGrid");
 });
 
-test("wallet tabs and preference blocks keep a visible gap from neighboring surfaces", () => {
+test("preference blocks keep a visible gap from neighboring surfaces", () => {
     const css = readStyleSheet("../src/styles/globals.css");
-    expect(css).toContain(".workspace-wallet-tabs {");
-    expect(css).toContain("margin: 12px 24px 0;");
-    expect(css).toContain("margin: 16px 24px 24px;");
     expect(css).toContain(".settings-preference-heading { margin-bottom: var(--space-5); }");
     expect(css).toContain(".app-user-workspace.settings-page .settings-preference-block {\n    padding: 20px 20px 12px;");
 });

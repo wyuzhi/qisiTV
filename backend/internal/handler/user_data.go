@@ -466,19 +466,6 @@ func registerUserDataRoutes(r *gin.RouterGroup, owners workspaceOwners, canvasDa
 		}
 		ok(c, gin.H{"assetIds": req.AssetIDs, "folderId": req.FolderID})
 	})
-	r.GET("/user-data/snapshot", func(c *gin.Context) {
-		user, err := currentUser(c, owners)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		snapshot, err := canvasData.UserDataSnapshot(user.ID)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, snapshot)
-	})
 	r.GET("/assets/:id", func(c *gin.Context) {
 		user, err := currentUser(c, owners)
 		if err != nil {

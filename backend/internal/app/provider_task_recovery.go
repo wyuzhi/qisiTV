@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"infinite-canvas/backend/internal/beeftv"
-	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/model"
 	localtask "infinite-canvas/backend/internal/task"
 )
@@ -97,15 +96,6 @@ func (s *Service) queryFailedVideoTask(ctx context.Context, task *model.Task, cl
 		AttachRecovered:       s.attachRecoveredProviderTask,
 		Log:                   s.log,
 	}, task, claimUserID)
-}
-
-func queryBeefTVVideoResult(ctx context.Context, input canvasGenerationInput, id string) (map[string]interface{}, string, error) {
-	result, status, _, err := queryBeefTVVideoResultWithSettlement(ctx, input, id)
-	return result, status, err
-}
-
-func queryBeefTVVideoResultWithSettlement(ctx context.Context, input canvasGenerationInput, id string) (map[string]interface{}, string, generation.BeefTVVideoSettlement, error) {
-	return generation.QueryManagedLegacyVideo(ctx, input, id)
 }
 
 func providerTaskRecoveryContext(parent context.Context) (context.Context, context.CancelFunc) {

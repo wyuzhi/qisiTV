@@ -7,7 +7,7 @@ import { syncActiveClientPlugins } from "@/lib/plugins/plugin-client-loader";
 import { setPluginHostNavigator } from "@/lib/plugins/plugin-host-runtime";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { FullScreenLoader, WorkspaceRouteLoader } from "@/components/ui/aceternity/full-screen-loader";
-import { loadAgentsPage, loadAssetsPage, loadCanvasPage, loadCanvasProjectPage, loadCreatePage, loadHomePage, loadProjectDetailPage } from "@/lib/workspace-route-modules";
+import { loadAgentsPage, loadAssetsPage, loadCanvasPage, loadCanvasProjectPage, loadCreatePage, loadHomePage } from "@/lib/workspace-route-modules";
 import { CanvasRefreshShell } from "@/pages/canvas/canvas-refresh-shell";
 import RouteErrorPage from "@/pages/route-error";
 
@@ -19,7 +19,6 @@ const CanvasProjectPage = lazy(loadCanvasProjectPage);
 const CreatePage = lazy(loadCreatePage);
 const NotFound = lazy(() => import("@/pages/not-found"));
 const PluginsPage = lazy(() => import("@/pages/plugins"));
-const ProjectDetailPage = lazy(loadProjectDetailPage);
 const SettingsPage = lazy(() => import("@/pages/settings"));
 const SkillsPage = lazy(() => import("@/pages/skills/marketplace"));
 const UserLayout = lazy(() => import("@/layouts/user-layout"));
@@ -49,15 +48,9 @@ function WorkspaceLayout() {
     return <Suspense fallback={fallback}><UserLayout><Outlet /></UserLayout></Suspense>;
 }
 
-function LocalAwareProjectRoute() {
+function LegacyProjectRedirectRoute() {
     const { projectId } = useParams();
-    if (projectId) return <Navigate to={`/canvas/${projectId}`} replace />;
-    return deferred(<ProjectDetailPage />);
-}
-
-function LegacyProjectAliasRoute() {
-    const { projectId, "*": rest } = useParams();
-    return <Navigate to={`/projects/${projectId}${rest ? `/${rest}` : ""}`} replace />;
+    return <Navigate to={projectId ? `/canvas/${projectId}` : "/canvas"} replace />;
 }
 
 function PluginHostPageRoute() {
@@ -149,24 +142,10 @@ export const router = createWorkspaceRouter([
                 path: "/project",
                 element: deferred(<CanvasPage />),
             },
-            {
-                path: "/projects/:projectId",
-                element: <LocalAwareProjectRoute />,
-            },
-            { path: "/project/:projectId", element: <LegacyProjectAliasRoute /> },
-            { path: "/project/:projectId/*", element: <LegacyProjectAliasRoute /> },
-            {
-                path: "/projects/:projectId/:view",
-                element: <LocalAwareProjectRoute />,
-            },
-            {
-                path: "/projects/:projectId/chapters/:chapterId",
-                element: <LocalAwareProjectRoute />,
-            },
-            {
-                path: "/projects/:projectId/workflow/:unitId/:stage",
-                element: <LocalAwareProjectRoute />,
-            },
+            { path: "/projects/:projectId", element: <LegacyProjectRedirectRoute /> },
+            { path: "/projects/:projectId/*", element: <LegacyProjectRedirectRoute /> },
+            { path: "/project/:projectId", element: <LegacyProjectRedirectRoute /> },
+            { path: "/project/:projectId/*", element: <LegacyProjectRedirectRoute /> },
             { path: "/canvas", element: deferred(<CanvasPage />) },
             { path: "/canvas/:id", element: <CanvasProjectPage /> },
         ],

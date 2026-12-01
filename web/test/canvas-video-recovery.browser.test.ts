@@ -241,7 +241,7 @@ test.skipIf(!enabled)("所有视频入口按需准备预览，失败可重试，
 test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事件、videoWidth=0），各播放入口自动切兼容 H.264 副本且兼容仍无画面时停音报错", async () => {
     const env = await startVideoHarnessEnv(0.8);
     try {
-        for (const surface of ["canvas", "viewer", "creation", "workflow", "storyboard", "projectAsset", "assistantOutput", "attachment", "drawer", "thumbnail"]) {
+        for (const surface of ["canvas", "viewer", "creation", "storyboard", "assistantOutput", "attachment", "drawer", "thumbnail"]) {
             env.state.mode = "audio-only-video";
             env.state.prepares = 0;
             env.state.status = "none";
@@ -251,9 +251,7 @@ test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事
             const pageErrors: string[] = [];
             page.on("pageerror", (error) => { pageErrors.push(error.message); console.error(error.stack); });
             await page.goto(`${env.server.url}?surface=${surface}`);
-            if (surface === "workflow") {
-                await page.getByRole("button", { name: "点击播放镜头视频", exact: true }).click();
-            } else if (surface === "assistantOutput") {
+            if (surface === "assistantOutput") {
                 await page.getByRole("button", { name: "播放成片", exact: true }).click();
             }
             if (surface === "thumbnail") {
@@ -319,9 +317,7 @@ test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事
             ["canvas", "重新加载"],
             ["viewer", "重试"],
             ["creation", "重新加载"],
-            ["workflow", "重新加载"],
             ["storyboard", "重新加载"],
-            ["projectAsset", "重新加载"],
             ["drawer", /重\s*试/],
             ["attachment", "重读预览"],
         ] as const) {
@@ -333,9 +329,6 @@ test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事
             const pageErrors: string[] = [];
             page.on("pageerror", (error) => { pageErrors.push(error.message); console.error(error.stack); });
             await page.goto(`${env.server.url}?surface=${surface}`);
-            if (surface === "workflow") {
-                await page.getByRole("button", { name: "点击播放镜头视频", exact: true }).click();
-            }
             await page.getByRole("button", { name: retryLabel, exact: true }).waitFor({ timeout: 10000 });
             expect(env.state.prepares).toBe(1);
             expect(await page.evaluate(() => {

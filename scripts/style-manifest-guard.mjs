@@ -1,7 +1,7 @@
 // 零依赖样式护栏与样式清单校验器（随 structure-budget.mjs 在 CI 安装依赖前纯 Node 运行）。
 // 1. findLockCssFiles: 禁阻 *-lock.css / *-final.css 样式补丁文件。
 // 2. countCssImportant / countTailwindImportant: 分别统计手写 CSS `!important` 与 TS/TSX `!` 修饰符数量（只降不升；Tailwind 检测器由 ./tailwind-important-detector.mjs 提供并在此重导出）。
-// 3. findStyleManifestIssues: 守卫 globals.css（3 条包引入 + 40 条本地 @import + @source/@custom-variant dark）
+// 3. findStyleManifestIssues: 守卫 globals.css（3 条包引入 + 39 条本地 @import + @source/@custom-variant dark）
 //    与 workspace-product.css（3 条）的加载顺序、@import 置顶约束、无孤立拆分文件，以及各拆分模块 <=750 行与显式 @layer 级联归属。
 
 export {
@@ -56,7 +56,6 @@ export const GLOBALS_LOCAL_IMPORTS = [
     "./globals/workspace/workspace-alignment-sidebar.css",
     "./globals/workspace/workspace-alignment-pages.css",
     "./globals/home/featured-works-and-model-picker.css",
-    "./globals/home/wallet-modal.css",
     "./globals/workspace/workspace-account-and-library.css",
     "./globals/workspace/workspace-launchpad-and-settings.css",
     "./globals/workspace/workspace-responsive-and-model-picker.css",
@@ -108,7 +107,6 @@ export const MODULE_LAYER_MODE = {
     "./globals/workspace/workspace-alignment-sidebar.css": "unlayered",
     "./globals/workspace/workspace-alignment-pages.css": "unlayered",
     "./globals/home/featured-works-and-model-picker.css": "unlayered",
-    "./globals/home/wallet-modal.css": "unlayered",
     "./globals/workspace/workspace-account-and-library.css": "unlayered",
     "./globals/workspace/workspace-launchpad-and-settings.css": "unlayered",
     "./globals/workspace/workspace-responsive-and-model-picker.css": "mixed:utilities",

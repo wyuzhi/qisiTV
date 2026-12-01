@@ -329,7 +329,7 @@ func (s *Service) failedImageResultWith(ctx context.Context, task model.Task, se
 	evidence := all[task.ID]
 	attempt, submission := evidence.Attempt, evidence.Submission
 	if (ManagedTaskConnection(task) || (attempt != nil && attempt.ChannelID == beeftv.ChannelID)) && (attempt == nil || submission == nil || attempt.RouteRun != task.RouteRun) {
-		return nil, "", false, imageRecoveryError{errors.New("原任务查询信息暂不可用，尚未确认结果")}
+		return nil, "", false, imageRecoveryError{Cause: errors.New("原任务查询信息暂不可用，尚未确认结果")}
 	}
 	if attempt != nil && submission != nil && attempt.RouteRun == task.RouteRun {
 		row, loadErr := s.repo.ImageSubmission(attempt.ID, task.ID, task.UserID)
@@ -348,11 +348,11 @@ func (s *Service) failedImageResultWith(ctx context.Context, task model.Task, se
 					case outcome != "":
 						return nil, outcome, true, nil
 					case resubmitted:
-						return nil, "", false, imageRecoveryError{ErrManagedResubmitted}
+						return nil, "", false, imageRecoveryError{Cause: ErrManagedResubmitted}
 					case resolveErr != nil:
 						return nil, "", true, resolveErr
 					}
-					return nil, "", true, imageRecoveryError{collectErr}
+					return nil, "", true, imageRecoveryError{Cause: collectErr}
 				}
 				if beeftv.IsTerminalMediaTaskError(collectErr) {
 					return nil, localtask.RecoveryNoResult, false, nil

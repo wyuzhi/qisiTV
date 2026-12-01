@@ -384,17 +384,17 @@ func (s *Service) SendImageSubmissionWithMode(ctx context.Context, task model.Ta
 		maxSends = 0
 	}
 	if row.TaskID != task.ID || row.UserID != task.UserID {
-		return nil, "", imageRecoveryError{errors.New("图片任务归属不一致")}
+		return nil, "", imageRecoveryError{Cause: errors.New("图片任务归属不一致")}
 	}
 	if FrozenRequestExpired(row) || (!singleReplay && !row.ResponseAccepted && row.SendCount >= MaxSends) {
-		return nil, "", imageRecoveryError{errors.New("图片结果恢复等待已结束")}
+		return nil, "", imageRecoveryError{Cause: errors.New("图片结果恢复等待已结束")}
 	}
 	wire, err := s.ImageSubmissionWire(row)
 	if err != nil {
-		return nil, "", imageRecoveryError{err}
+		return nil, "", imageRecoveryError{Cause: err}
 	}
 	if managedFrozenImage(task, wire) {
-		return nil, "", imageRecoveryError{errors.New("BeefTV 图片任务只能按原编号查询")}
+		return nil, "", imageRecoveryError{Cause: errors.New("BeefTV 图片任务只能按原编号查询")}
 	}
 	deadline := time.Now().Add(RecoveryWait)
 	if expires := row.CreatedAt.Add(RecoveryLifetime); expires.Before(deadline) {
@@ -405,11 +405,11 @@ func (s *Service) SendImageSubmissionWithMode(ctx context.Context, task model.Ta
 	initialSendCount := row.SendCount
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, "", imageRecoveryError{err}
+			return nil, "", imageRecoveryError{Cause: err}
 		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, wire.URL, bytes.NewReader(wire.Body))
 		if err != nil {
-			return nil, "", imageRecoveryError{err}
+			return nil, "", imageRecoveryError{Cause: err}
 		}
 		req.Header = wire.Header.Clone()
 		if wire.ReplayProtocol == generation.ImageReplayProtocol {
@@ -417,34 +417,34 @@ func (s *Service) SendImageSubmissionWithMode(ctx context.Context, task model.Ta
 		} else {
 			req, err = generation.NegotiateImageReplay(req)
 			if err != nil {
-				return nil, "", imageRecoveryError{err}
+				return nil, "", imageRecoveryError{Cause: err}
 			}
 		}
 		if !RecoverableImageEndpoint(req) || req.Header.Get("Idempotency-Key") == "" {
-			return nil, "", imageRecoveryError{errors.New("图片恢复记录无效")}
+			return nil, "", imageRecoveryError{Cause: errors.New("图片恢复记录无效")}
 		}
 		data, mime, sendErr := send(req, func() error {
 			if err := ctx.Err(); err != nil {
-				return imageRecoveryError{err}
+				return imageRecoveryError{Cause: err}
 			}
 			if singleReplay || row.SendCount > 0 || row.ResponseAccepted {
 				attempt, err := s.repo.LatestRouteAttempt(task.ID)
 				if err != nil {
-					return imageRecoveryError{err}
+					return imageRecoveryError{Cause: err}
 				}
 				if attempt.ID != row.AttemptID || attempt.RouteRun != task.RouteRun {
-					return imageRecoveryError{repository.ErrTaskStateConflict}
+					return imageRecoveryError{Cause: repository.ErrTaskStateConflict}
 				}
 				available, err := s.ImageRecoveryChannelAvailable(attempt, wire)
 				if err != nil {
-					return imageRecoveryError{err}
+					return imageRecoveryError{Cause: err}
 				}
 				if !available {
-					return imageRecoveryError{ErrIdentityUnavailable}
+					return imageRecoveryError{Cause: ErrIdentityUnavailable}
 				}
 			}
 			if err := s.repo.ClaimImageSubmissionSend(row, task.LeaseOwner, maxSends); err != nil {
-				return imageRecoveryError{err}
+				return imageRecoveryError{Cause: err}
 			}
 			return nil
 		})
@@ -455,17 +455,17 @@ func (s *Service) SendImageSubmissionWithMode(ctx context.Context, task model.Ta
 				}
 			}
 			if err := s.repo.MarkImageSubmissionAccepted(row); err != nil {
-				return nil, "", imageRecoveryError{err}
+				return nil, "", imageRecoveryError{Cause: err}
 			}
 			if singleReplay {
 				return data, mime, nil
 			} // 自动扫描还需区分 2xx 正文中的业务失败。
 			var payload generation.ImageResponse
 			if err := json.Unmarshal(data, &payload); err != nil {
-				return nil, "", imageRecoveryError{err}
+				return nil, "", imageRecoveryError{Cause: err}
 			}
 			if _, err := generation.ImageDataURLs(payload); err != nil {
-				return nil, "", imageRecoveryError{err}
+				return nil, "", imageRecoveryError{Cause: err}
 			}
 			return data, mime, nil
 		}
@@ -478,10 +478,10 @@ func (s *Service) SendImageSubmissionWithMode(ctx context.Context, task model.Ta
 			}
 		}
 		if singleReplay {
-			return nil, "", imageRecoveryError{sendErr}
+			return nil, "", imageRecoveryError{Cause: sendErr}
 		}
 		if DefiniteImageInputRejection(sendErr) && (row.ResponseAccepted || row.SendCount > 1) {
-			return nil, "", imageRecoveryError{sendErr}
+			return nil, "", imageRecoveryError{Cause: sendErr}
 		}
 		if !row.ResponseAccepted && DefiniteMidjourneyCountRejection(sendErr) {
 			return nil, "", sendErr
@@ -493,12 +493,12 @@ func (s *Service) SendImageSubmissionWithMode(ctx context.Context, task model.Ta
 			}
 			var upstream generation.HTTPError
 			if errors.As(sendErr, &upstream) && (upstream.StatusCode == 409 || upstream.StatusCode == 410 || upstream.StatusCode >= 500) {
-				return nil, "", imageRecoveryError{sendErr}
+				return nil, "", imageRecoveryError{Cause: sendErr}
 			}
 			return nil, "", sendErr
 		}
 		if (!row.ResponseAccepted && row.SendCount >= MaxSends) || (row.ResponseAccepted && row.SendCount-initialSendCount >= 3) {
-			return nil, "", imageRecoveryError{sendErr}
+			return nil, "", imageRecoveryError{Cause: sendErr}
 		}
 		delay := time.Second * time.Duration(1<<min(row.SendCount, 5))
 		var upstream generation.HTTPError
@@ -506,10 +506,10 @@ func (s *Service) SendImageSubmissionWithMode(ctx context.Context, task model.Ta
 			delay = upstream.RetryAfter
 		}
 		if err := s.repo.UpdateTaskProgressForLease(task.ID, task.LeaseOwner, "正在恢复图片结果", 0); err != nil {
-			return nil, "", imageRecoveryError{err}
+			return nil, "", imageRecoveryError{Cause: err}
 		}
 		if err := wait(ctx, delay); err != nil {
-			return nil, "", imageRecoveryError{err}
+			return nil, "", imageRecoveryError{Cause: err}
 		}
 	}
 }
@@ -565,7 +565,7 @@ func (s *Service) RecoverImageSubmission(ctx context.Context, task model.Task) (
 		return nil, false, nil
 	}
 	if err != nil {
-		return nil, true, imageRecoveryError{err}
+		return nil, true, imageRecoveryError{Cause: err}
 	}
 	if result, managed, collectErr := s.CollectManagedImage(ctx, task, row); managed {
 		return result, true, collectErr
@@ -579,11 +579,11 @@ func (s *Service) RecoverImageSubmission(ctx context.Context, task model.Task) (
 	}
 	var payload generation.ImageResponse
 	if err := json.Unmarshal(data, &payload); err != nil {
-		return nil, true, imageRecoveryError{err}
+		return nil, true, imageRecoveryError{Cause: err}
 	}
 	images, err := generation.ImageDataURLs(payload)
 	if err != nil {
-		return nil, true, imageRecoveryError{fmt.Errorf("恢复图片响应: %w", err)}
+		return nil, true, imageRecoveryError{Cause: fmt.Errorf("恢复图片响应: %w", err)}
 	}
 	return map[string]interface{}{"mode": "image", "images": images}, true, nil
 }

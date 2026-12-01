@@ -99,15 +99,6 @@ func applySeedance2VideoProbe(config providerConfig, index int, media *providerM
 	return generation.ApplySeedance2VideoProbe(config, index, media, data)
 }
 
-func (s *Service) hydrateGenerationMedia(userID string, input *canvasGenerationInput, policy providerMediaHydrationPolicy) error {
-	return s.hydrateGenerationMediaWithContext(context.Background(), userID, input, policy)
-}
-
-func (s *Service) hydrateGenerationMediaWithContext(ctx context.Context, userID string, input *canvasGenerationInput, policy providerMediaHydrationPolicy) error {
-	ctx = s.enrichGenerationRuntime(ctx, generation.CallMeta{UserID: userID})
-	return generation.HydrateMedia(ctx, userID, input, policy)
-}
-
 func (s *Service) hydrateProviderMedia(userID string, media *providerMedia, policy providerMediaHydrationPolicy) error {
 	ctx := s.enrichGenerationRuntime(context.Background(), generation.CallMeta{UserID: userID})
 	return generation.HydrateOne(ctx, userID, media, policy)
@@ -130,12 +121,4 @@ func systemChannelIDFromBaseURL(baseURL string) string {
 
 func dataURL(mimeType string, data []byte) string {
 	return generation.DataURL(mimeType, data)
-}
-
-func stringField(payload map[string]interface{}, key string) string {
-	value, err := optionalJSONString(payload, key)
-	if err != nil {
-		return ""
-	}
-	return value
 }

@@ -10,8 +10,6 @@ type (
 	UserPromptCustomizationRequest = prompts.UserPromptCustomizationRequest
 	UserPromptPreference           = prompts.UserPromptPreference
 	CompiledPrompt                 = prompts.CompiledPrompt
-	StyleProfileRequest            = prompts.StyleProfileRequest
-	StyleProfileFavoriteRequest    = prompts.StyleProfileFavoriteRequest
 )
 
 const (

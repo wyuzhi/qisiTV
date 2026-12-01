@@ -655,7 +655,7 @@ func TestImageSubmissionWorkerTimeoutAndLocalSaveFailureDeferSameAttempt(t *test
 	if err := s.repo.ClaimImageSubmissionSend(row, task.LeaseOwner, imageRecoveryMaxSends); err != nil {
 		t.Fatal(err)
 	}
-	if !s.shouldDeferImageRecovery(task, imageRecoveryError{context.DeadlineExceeded}, false) {
+	if !s.shouldDeferImageRecovery(task, imageRecoveryError{Cause: context.DeadlineExceeded}, false) {
 		t.Fatal("timeout lost resumable request")
 	}
 	if err := s.repo.MarkImageSubmissionAccepted(row); err != nil {
@@ -664,7 +664,7 @@ func TestImageSubmissionWorkerTimeoutAndLocalSaveFailureDeferSameAttempt(t *test
 	if !s.shouldDeferImageRecovery(task, errors.New("disk full"), true) {
 		t.Fatal("local save failure lost accepted request")
 	}
-	if s.shouldDeferImageRecovery(task, imageRecoveryError{context.Canceled}, false) {
+	if s.shouldDeferImageRecovery(task, imageRecoveryError{Cause: context.Canceled}, false) {
 		t.Fatal("cancel resumed")
 	}
 	if err := s.repo.DeferRunningTaskForProviderPoll(task.ID, task.LeaseOwner, "正在恢复图片结果", 0); err != nil {
@@ -687,7 +687,7 @@ func TestImageSubmissionWorkerTimeoutAndLocalSaveFailureDeferSameAttempt(t *test
 	if err := db.Model(row).Update("response_accepted", false).Error; err != nil {
 		t.Fatal(err)
 	}
-	if s.shouldDeferImageRecovery(*claimed, imageRecoveryError{context.DeadlineExceeded}, false) {
+	if s.shouldDeferImageRecovery(*claimed, imageRecoveryError{Cause: context.DeadlineExceeded}, false) {
 		t.Fatal("uncertain budget deferred forever")
 	}
 }

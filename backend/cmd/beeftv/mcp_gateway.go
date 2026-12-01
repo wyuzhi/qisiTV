@@ -179,7 +179,7 @@ func registerUnifiedMCPGateway(
 	callSchema := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"tool": map[string]any{"type": "string", "description": "beeftv.discover 返回的工具 ID（工作区操作如 canvas.video.extract_frames，或底层接口如 business_get_style_profiles）"},
+			"tool": map[string]any{"type": "string", "description": "beeftv.discover 返回的工具 ID（工作区操作如 canvas.video.extract_frames，或底层接口如 business_get_projects）"},
 			"args": map[string]any{"type": "object", "additionalProperties": true, "description": "调用工作区操作（kind=op）时的参数对象"},
 			"path": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "调用底层接口（kind=business）时的路径参数，如 {\"id\": \"...\"}"},
 			"query": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "调用底层接口时的查询参数"},

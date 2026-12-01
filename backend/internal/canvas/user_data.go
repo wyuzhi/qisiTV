@@ -169,23 +169,6 @@ func ensureCanvasGraphArrays(payload map[string]json.RawMessage) {
 	}
 }
 
-type UserDataSnapshot struct {
-	Assets   []json.RawMessage `json:"assets"`
-	Projects []json.RawMessage `json:"projects"`
-}
-
-func (s *Service) UserDataSnapshot(userID string) (UserDataSnapshot, error) {
-	items, err := s.UserAssets(userID)
-	if err != nil {
-		return UserDataSnapshot{}, err
-	}
-	projects, err := s.UserCanvasProjects(userID)
-	if err != nil {
-		return UserDataSnapshot{}, err
-	}
-	return UserDataSnapshot{Assets: items, Projects: projects}, nil
-}
-
 func (s *Service) UserAssetSummaries(userID string) ([]UserDataSummary, error) {
 	items, err := s.Library().UserAssetSummaries(userID)
 	if err != nil {

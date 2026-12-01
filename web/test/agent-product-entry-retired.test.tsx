@@ -131,8 +131,6 @@ describe("旧内置 Agent 页面入口退场", () => {
         // 真实浏览器验收在实施报告中记录（.local/browser-check/check.mjs）。
         const sidebar = readFileSync(resolve(root, "src/components/layout/workspace-sidebar-nav.tsx"), "utf8");
         expect(sidebar).not.toContain("BeefTV Agent");
-        const projectsPage = readFileSync(resolve(root, "src/pages/projects/index.tsx"), "utf8");
-        expect(projectsPage).not.toContain("短剧 Agent");
     });
 
     test("短剧起步引导不再提供「交给 Agent」路径", () => {

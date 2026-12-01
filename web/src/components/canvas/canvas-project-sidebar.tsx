@@ -1,7 +1,7 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ArrowUpRight, BookOpenText, ChevronLeft, ChevronRight, Crosshair, FolderKanban, GripVertical, Images, LocateFixed, LoaderCircle, Palette, Plus, Search, Settings2, X } from "lucide-react";
+import { BookOpenText, ChevronLeft, ChevronRight, Crosshair, FolderKanban, GripVertical, Images, LocateFixed, LoaderCircle, Palette, Plus, Search, X } from "lucide-react";
 import { Link } from "react-router";
 
 import { resolveProjectCanvasStyle } from "@/lib/canvas/canvas-style-catalog";
@@ -106,7 +106,7 @@ export function CanvasProjectSidebar({ projectId, detail, onAddChapter, onLocate
                 <button type="button" className="grid size-7 place-items-center rounded-md text-foreground/55 hover:bg-surface-hover" title="展开项目侧栏" aria-label="展开项目侧栏" onClick={() => setCollapsed(false)}>
                     <ChevronRight className="size-4" />
                 </button>
-                <Link to={`/projects/${projectId}/canvases`} className="canvas-project-sidebar-back-link mt-2 grid size-7 place-items-center rounded-md text-foreground/55 hover:bg-surface-hover" title="返回项目画布列表">
+                <Link to="/canvas" className="canvas-project-sidebar-back-link mt-2 grid size-7 place-items-center rounded-md text-foreground/55 hover:bg-surface-hover" title="返回全部项目">
                     <FolderKanban className="size-4" />
                 </Link>
             </aside>
@@ -116,7 +116,7 @@ export function CanvasProjectSidebar({ projectId, detail, onAddChapter, onLocate
     return (
         <aside className="canvas-project-sidebar relative z-[var(--z-panel)] hidden w-[var(--canvas-sidebar-width)] shrink-0 flex-col border-r border-border bg-background/94 backdrop-blur-xl lg:flex">
             <header className="canvas-project-sidebar-header flex h-12 shrink-0 items-center justify-between gap-2 border-b border-border px-2.5">
-                <Link to={`/projects/${projectId}/canvases`} className="flex min-w-0 items-center gap-2 text-xs font-semibold" title="返回项目画布列表">
+                <Link to="/canvas" className="flex min-w-0 items-center gap-2 text-xs font-semibold" title="返回全部项目">
                     <FolderKanban className="size-3.5 shrink-0" />
                     <span className="truncate">{projectDetail?.project.name || "项目空间"}</span>
                 </Link>
@@ -131,9 +131,6 @@ export function CanvasProjectSidebar({ projectId, detail, onAddChapter, onLocate
                         <Palette className="size-3.5" />
                         项目画风
                     </span>
-                    <Link to={`/projects/${projectId}/settings`} className="grid size-6 place-items-center rounded text-foreground/35 hover:bg-surface-hover hover:text-foreground" title="编辑项目画风" aria-label="编辑项目画风">
-                        <Settings2 className="size-3.5" />
-                    </Link>
                 </div>
                 <button
                     type="button"
@@ -151,7 +148,7 @@ export function CanvasProjectSidebar({ projectId, detail, onAddChapter, onLocate
                     )}
                     <span className="min-w-0 flex-1">
                         <span className="block truncate text-xs font-medium">{style?.title || "尚未设置画风"}</span>
-                        <span className="mt-0.5 block truncate text-[var(--fs-micro)] text-foreground/38">{style ? "随项目设置自动同步" : "前往项目设置选择"}</span>
+                        <span className="mt-0.5 block truncate text-[var(--fs-micro)] text-foreground/38">{style ? "随项目设置自动同步" : "在画布中添加风格节点"}</span>
                     </span>
                     {style ? <LocateFixed className="size-3.5 shrink-0 text-foreground/25 group-hover:text-[var(--workspace-accent)]" /> : null}
                 </button>
@@ -251,7 +248,6 @@ export function CanvasProjectSidebar({ projectId, detail, onAddChapter, onLocate
 
             {selectedUnit ? (
                 <ChapterPreview
-                    projectId={projectId}
                     unit={selectedUnitQuery.data?.unit || selectedUnit}
                     chapterNumber={orderedUnits.findIndex((unit) => unit.id === selectedUnit.id) + 1}
                     loading={selectedUnitQuery.isLoading}
@@ -266,7 +262,6 @@ export function CanvasProjectSidebar({ projectId, detail, onAddChapter, onLocate
 }
 
 function ChapterPreview({
-    projectId,
     unit,
     chapterNumber,
     loading,
@@ -275,7 +270,6 @@ function ChapterPreview({
     onAdd,
     onClose,
 }: {
-    projectId: string;
     unit: ProjectUnit;
     chapterNumber: number;
     loading: boolean;
@@ -312,10 +306,6 @@ function ChapterPreview({
                 >
                     {adding ? <LoaderCircle className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}添加到画布
                 </button>
-                <Link to={`/projects/${projectId}/chapters/${unit.id}`} className="inline-flex h-8 items-center gap-1.5 rounded-md px-2.5 text-xs text-foreground/62 hover:bg-surface-hover hover:text-foreground">
-                    打开编辑器
-                    <ArrowUpRight className="size-3.5" />
-                </Link>
             </footer>
         </section>
     );

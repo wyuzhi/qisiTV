@@ -26,7 +26,6 @@ type taskRouteService interface {
 	Task(userID string, id string) (*model.Task, error)
 	TextReplay() *textreplay.Service
 	RetryTask(userID string, id string) (*model.Task, error)
-	QueryFailedVideoTask(ctx context.Context, userID string, taskID string) (*app.ProviderTaskQueryResult, error)
 	CancelTask(ctx context.Context, userID string, id string) (*model.Task, error)
 	TaskLogs(userID string, id string) ([]model.TaskLog, error)
 }
@@ -258,19 +257,6 @@ func RegisterTaskRoutes(r *gin.RouterGroup, svc taskRouteService, hostedProfile 
 			return
 		}
 		ok(c, task)
-	})
-	r.POST("/tasks/:id/query-provider", func(c *gin.Context) {
-		user, err := currentUser(c, svc)
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		result, err := svc.QueryFailedVideoTask(c.Request.Context(), user.ID, c.Param("id"))
-		if err != nil {
-			failService(c, err)
-			return
-		}
-		ok(c, result)
 	})
 	r.POST("/tasks/:id/cancel", func(c *gin.Context) {
 		user, err := currentUser(c, svc)

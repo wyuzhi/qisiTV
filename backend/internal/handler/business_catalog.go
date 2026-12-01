@@ -60,7 +60,7 @@ func businessRouteAllowed(method, p string) bool {
 			return false
 		}
 	}
-	for _, prefix := range []string{"/assets", "/asset-folders", "/resources", "/canvas-projects", "/canvas-folders", "/canvas-workflows", "/canvas-workflow-runs", "/canvas-workflow-operations", "/projects", "/project-folders", "/voice-profiles", "/style-profiles", "/tasks", "/timeline", "/depth-captures", "/creation-runs", "/creation-conversations", "/skills", "/plugins", "/settings/prompt-templates"} {
+	for _, prefix := range []string{"/assets", "/asset-folders", "/resources", "/canvas-projects", "/canvas-folders", "/canvas-workflows", "/canvas-workflow-runs", "/canvas-workflow-operations", "/projects", "/project-folders", "/voice-profiles", "/tasks", "/timeline", "/depth-captures", "/creation-runs", "/creation-conversations", "/skills", "/plugins", "/settings/prompt-templates"} {
 		if p == prefix || strings.HasPrefix(p, prefix+"/") {
 			return true
 		}

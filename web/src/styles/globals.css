@@ -18,7 +18,7 @@
    - globals/library/    : workspace project/library cards, style-center, story/skill modals & assets drawer
    - globals/canvas/     : canvas controls, zoom/trim, folders, nodes, prompt optimizer & mentions
    - globals/director/   : director workbench, actor controls, sequencer & pose inspectors
-   - globals/home/       : home dashboard, featured works & wallet modal
+   - globals/home/       : home dashboard & featured works
    - globals/workspace/  : workspace alignment, account menus, launchpad, settings & responsive rules
    Import order below is load-bearing for CSS cascade specificity.
    ========================================================================= */
@@ -66,7 +66,6 @@
 
 /* --- Feature Surfaces --- */
 @import "./globals/home/featured-works-and-model-picker.css";
-@import "./globals/home/wallet-modal.css";
 
 /* --- Workspace Alignment & Overlays --- */
 @import "./globals/workspace/workspace-account-and-library.css";

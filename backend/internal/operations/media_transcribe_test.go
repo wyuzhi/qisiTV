@@ -230,10 +230,15 @@ func TestMediaTranscribePaidCloudWhisperMandateAndRaceEnforcement(t *testing.T) 
 	}
 
 	// 3. Even if args.Model == "", a workspace resolver forcing a paid cloud model MUST still hit the billing gate!
-	dForced := *d
-	dForced.forceModel = "whisper-large-v3"
+	dForced := &transcribeTestDomain{
+		mediaDomain:  d.mediaDomain,
+		localBaseURL: d.localBaseURL,
+		cloudBaseURL: d.cloudBaseURL,
+		cloudAPIKey:  d.cloudAPIKey,
+		forceModel:   "whisper-large-v3",
+	}
 	forcedCtx := *assistantCtx
-	forcedCtx.Domain = &dForced
+	forcedCtx.Domain = dForced
 	emptyModelParams, _ := json.Marshal(mediaTranscribeArgs{CanvasID: "canvas", NodeID: "node"})
 	if _, err := runMediaTranscribe(&forcedCtx, emptyModelParams); AsError(err) == nil || AsError(err).Reason != "approval_required" {
 		t.Fatalf("workspace-forced cloud model bypassed mandate gate: %v", err)

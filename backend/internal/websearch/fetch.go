@@ -261,9 +261,10 @@ func (w *htmlTextBuilder) WriteString(s string) {
 	w.lastByte = s[len(s)-1]
 }
 
-func (w *htmlTextBuilder) WriteByte(c byte) {
-	w.b.WriteByte(c)
+func (w *htmlTextBuilder) WriteByte(c byte) error {
+	err := w.b.WriteByte(c)
 	w.lastByte = c
+	return err
 }
 
 func (w *htmlTextBuilder) Len() int       { return w.b.Len() }

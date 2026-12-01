@@ -12,8 +12,6 @@ import { AssetVideoPreview } from "../../src/pages/assets";
 import { CreationMediaPreviewModal } from "../../src/pages/create/creation-workspace";
 import { CanvasAssistantAttachments } from "../../src/pages/canvas/canvas-assistant-attachments";
 import { CanvasAssistantOutputs } from "../../src/pages/canvas/canvas-assistant-outputs";
-import { ProjectAssetVideoPlayer } from "../../src/pages/projects/detail/assets";
-import { VideoArtifactPreview } from "../../src/pages/projects/detail/workflow-production-workbench";
 
 function Harness() {
     const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -24,9 +22,7 @@ function Harness() {
     const withSubtitles = params.get("subtitles") === "1";
     if (surface === "viewer") return <App><CanvasVideoViewer node={{ id: "video", title: "视频预览", type: CanvasNodeType.Video, width: 320, height: 240, position: { x: 0, y: 0 }, metadata: { content: "/api/resources/video/file", storageKey: "resource:video", status: "success", mimeType: "video/mp4" } }} onClose={() => {}} /></App>;
     if (surface === "creation") return <App><CreationMediaPreviewModal url="/api/resources/video/file" type="video" storageKey="resource:video" onClose={() => {}} /></App>;
-    if (surface === "workflow") return <App><VideoArtifactPreview resourceId="video" src="/api/resources/video/file" title="镜头视频" /></App>;
     if (surface === "storyboard") return <App><AssetPreviewModal node={{ id: "video", title: "视频预览", type: CanvasNodeType.Video, width: 320, height: 240, position: { x: 0, y: 0 }, metadata: { content: "/api/resources/video/file", status: "success", mimeType: "video/mp4" } }} onClose={() => {}} /></App>;
-    if (surface === "projectAsset") return <App><ProjectAssetVideoPlayer url="/api/resources/video/file" className="" /></App>;
     if (surface === "assistantOutput") return <App><CanvasAssistantOutputs outputs={[{ taskId: "video-task", kind: "video", sourceRevision: 1 }]} /></App>;
     if (surface === "attachment") return <CanvasAssistantAttachments attachments={[{ resourceId: "video", kind: "video", name: "视频", mimeType: "video/mp4", bytes: 100, purpose: "analysis" }]} />;
     if (surface === "drawer") return <AssetVideoPreview storageKey="resource:video" url="/api/resources/video/file" title="视频" className="" />;

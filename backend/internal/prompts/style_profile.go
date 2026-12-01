@@ -3,22 +3,8 @@ package prompts
 import (
 	"encoding/json"
 	"errors"
-	"infinite-canvas/backend/internal/kernel"
 	"strings"
-	"time"
-
-	"infinite-canvas/backend/internal/model"
 )
-
-const maxUserStyleProfiles = 200
-
-type StyleProfileRequest struct {
-	ProfileJSON string `json:"profileJson"`
-}
-
-type StyleProfileFavoriteRequest struct {
-	Favorite bool `json:"favorite"`
-}
 
 type StyleProfileDocument struct {
 	SchemaVersion   int                 `json:"schemaVersion"`
@@ -70,74 +56,6 @@ type StyleProfileAssetLicense struct {
 	Note       string `json:"note,omitempty"`
 	Source     string `json:"source,omitempty"`
 	CapturedAt string `json:"capturedAt,omitempty"`
-}
-
-func (s *Service) ListStyleProfiles(userID string) ([]model.StyleProfile, error) {
-	return s.repo.StyleProfiles(userID)
-}
-
-func (s *Service) CreateStyleProfile(userID string, req StyleProfileRequest) (model.StyleProfile, error) {
-	count, err := s.repo.StyleProfileCount(userID)
-	if err != nil {
-		return model.StyleProfile{}, err
-	}
-	if count >= maxUserStyleProfiles {
-		return model.StyleProfile{}, kernel.BadAuthRequest("我的风格最多保存 200 个")
-	}
-	normalized, document, err := normalizeUserStyleProfileJSON(req.ProfileJSON, "", 1)
-	if err != nil {
-		return model.StyleProfile{}, kernel.BadAuthRequest(err.Error())
-	}
-	now := time.Now()
-	profile := model.StyleProfile{
-		ID: kernel.NewID(), UserID: userID, Name: strings.TrimSpace(document.Title), Description: strings.TrimSpace(document.Description),
-		CoverURL: strings.TrimSpace(document.CoverURL), TagsJSON: MustStyleProfileJSON(document.Tags), Favorite: false,
-		Revision: 1, CreatedAt: now, UpdatedAt: now,
-	}
-	normalized, document, err = normalizeUserStyleProfileJSON(normalized, profile.ID, profile.Revision)
-	if err != nil {
-		return model.StyleProfile{}, kernel.BadAuthRequest(err.Error())
-	}
-	profile.ProfileJSON = normalized
-	profile.Name = document.Title
-	if err := s.repo.CreateStyleProfile(&profile); err != nil {
-		return model.StyleProfile{}, err
-	}
-	return profile, nil
-}
-
-func (s *Service) UpdateStyleProfile(userID string, id string, req StyleProfileRequest) (model.StyleProfile, error) {
-	profile, err := s.repo.StyleProfileForUser(userID, id)
-	if err != nil {
-		return model.StyleProfile{}, err
-	}
-	normalized, document, err := normalizeUserStyleProfileJSON(req.ProfileJSON, profile.ID, profile.Revision+1)
-	if err != nil {
-		return model.StyleProfile{}, kernel.BadAuthRequest(err.Error())
-	}
-	profile.Name = document.Title
-	profile.Description = document.Description
-	profile.CoverURL = document.CoverURL
-	profile.TagsJSON = MustStyleProfileJSON(document.Tags)
-	profile.ProfileJSON = normalized
-	profile.Revision++
-	profile.UpdatedAt = time.Now()
-	if err := s.repo.UpdateStyleProfile(profile); err != nil {
-		return model.StyleProfile{}, err
-	}
-	return *profile, nil
-}
-
-func (s *Service) SetStyleProfileFavorite(userID string, id string, favorite bool) error {
-	return s.repo.SetStyleProfileFavorite(userID, id, favorite)
-}
-
-func (s *Service) TouchStyleProfile(userID string, id string) error {
-	return s.repo.TouchStyleProfile(userID, id, time.Now())
-}
-
-func (s *Service) DeleteStyleProfile(userID string, id string) error {
-	return s.repo.DeleteStyleProfile(userID, id)
 }
 
 func ValidateStyleProfileJSON(value string) (string, error) {
@@ -221,51 +139,6 @@ func ValidateStyleProfileJSON(value string) (string, error) {
 	return trimmed, nil
 }
 
-func normalizeUserStyleProfileJSON(value string, presetID string, revision int64) (string, StyleProfileDocument, error) {
-	validated, err := ValidateStyleProfileJSON(value)
-	if err != nil {
-		return "", StyleProfileDocument{}, err
-	}
-	var document StyleProfileDocument
-	if err := json.Unmarshal([]byte(validated), &document); err != nil {
-		return "", StyleProfileDocument{}, errors.New("用户风格配置解析失败")
-	}
-	if len([]rune(strings.TrimSpace(document.Title))) > 80 {
-		return "", StyleProfileDocument{}, errors.New("风格名称最多 80 个字")
-	}
-	if len([]rune(strings.TrimSpace(document.Description))) > 500 {
-		return "", StyleProfileDocument{}, errors.New("风格简介最多 500 个字")
-	}
-	if len(document.Tags) > 20 {
-		return "", StyleProfileDocument{}, errors.New("风格标签最多 20 个")
-	}
-	if len([]byte(document.CoverURL)) > 4096 || len([]byte(document.NegativePrompt)) > 64*1024 {
-		return "", StyleProfileDocument{}, errors.New("风格封面或负面 Prompt 过大")
-	}
-	if coverURL := strings.ToLower(strings.TrimSpace(document.CoverURL)); coverURL != "" && !strings.HasPrefix(coverURL, "http://") && !strings.HasPrefix(coverURL, "https://") && !strings.HasPrefix(coverURL, "/") && !strings.HasPrefix(coverURL, "data:image/") {
-		return "", StyleProfileDocument{}, errors.New("风格封面只支持 http(s)、站内路径或图片 Data URL")
-	}
-	if strings.TrimSpace(presetID) != "" {
-		document.PresetID = strings.TrimSpace(presetID)
-	}
-	document.SourceProfileID = document.PresetID
-	document.Source = "user"
-	document.Revision = int(revision)
-	document.Title = strings.TrimSpace(document.Title)
-	document.Description = strings.TrimSpace(document.Description)
-	document.CoverURL = strings.TrimSpace(document.CoverURL)
-	document.NegativePrompt = strings.TrimSpace(document.NegativePrompt)
-	document.Tags = NonEmptyStyleProfileStrings(document.Tags)
-	encoded, err := json.Marshal(document)
-	if err != nil {
-		return "", StyleProfileDocument{}, errors.New("用户风格配置序列化失败")
-	}
-	if len(encoded) > 256*1024 {
-		return "", StyleProfileDocument{}, errors.New("用户风格配置过大")
-	}
-	return string(encoded), document, nil
-}
-
 func ValidateStyleProfilePreset(presetID string, profileJSON string) error {
 	if strings.TrimSpace(profileJSON) == "" {
 		return nil
@@ -278,11 +151,6 @@ func ValidateStyleProfilePreset(presetID string, profileJSON string) error {
 		return errors.New("项目画风预设与结构化快照不一致")
 	}
 	return nil
-}
-
-func MustStyleProfileJSON(value any) string {
-	encoded, _ := json.Marshal(value)
-	return string(encoded)
 }
 
 func NonEmptyStyleProfileStrings(values []string) []string {

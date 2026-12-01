@@ -18,7 +18,6 @@ type (
 	AssetsSyncRequest    = canvas.AssetsSyncRequest
 	CanvasHistoryList    = canvas.CanvasHistoryList
 	UserDataSummary      = canvas.UserDataSummary
-	UserDataSnapshot     = canvas.UserDataSnapshot
 	CanvasLibrarySummary = canvas.CanvasLibrarySummary
 	CanvasLibraryPage    = canvas.CanvasLibraryPage
 	UserAssetPage        = canvas.UserAssetPage

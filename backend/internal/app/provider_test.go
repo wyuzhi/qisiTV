@@ -18,7 +18,6 @@ import (
 
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/modelcatalog"
-	"infinite-canvas/backend/internal/prompts"
 	"infinite-canvas/backend/internal/protocol"
 )
 
@@ -2941,12 +2940,16 @@ func TestApplyGenerationStyleProfileRebuildsStaleClientPlanForResolvedModel(t *t
 		}},
 	}
 	clientPrompt, clientStatus, _ := resolveGenerationStyleExecution(profile, "client-model", "openai-image")
+	profileJSON, err := json.Marshal(profile)
+	if err != nil {
+		t.Fatalf("marshal profile: %v", err)
+	}
 	input := canvasGenerationInput{
 		Mode:   "image",
 		Prompt: "portrait\n\n【项目画风执行规范】\n" + clientPrompt,
 		Config: providerConfig{Model: "resolved-model", InterfaceType: "openai-image"},
 		Metadata: map[string]interface{}{
-			"styleProfileJson": prompts.MustStyleProfileJSON(profile),
+			"styleProfileJson": string(profileJSON),
 			"styleExecutionPlan": styleExecutionPlanDocument{
 				SchemaVersion: 1, ProfilePresetID: profile.PresetID, ProfileRevision: profile.Revision, Mode: "image",
 				Model: "client-model", InterfaceType: "openai-image", Status: clientStatus, Prompt: clientPrompt,

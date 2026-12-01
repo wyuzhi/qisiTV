@@ -240,10 +240,6 @@ func ReconcileProviderCancellation(ctx context.Context, repo *repository.Reposit
 	return nil
 }
 
-func ProviderCancellationUncertainMessage(base string) string {
-	return providerCancellationUncertainMessage(base)
-}
-
 func providerCancellationUncertainMessage(base string) string {
 	return base + "，取消状态待确认"
 }

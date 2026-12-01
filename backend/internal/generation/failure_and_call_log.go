@@ -438,48 +438,6 @@ func ProviderRequestKind(method string, path string) string {
 	return "create"
 }
 
-func PrepareBeefTVSeedanceReferencesForUser(ctx context.Context, userID string, input *Input, openResource func(userID, resourceID string) (*model.Resource, io.ReadCloser, error)) error {
-	if input == nil || input.Mode != "video" || !IsBeefTVSeedancePreuploadConfig(ctx, input.Config) {
-		return nil
-	}
-	return PrepareBeefTVVideoReferences(ctx, input.Config, input, func(kind string, media Media) ([]byte, string, bool, error) {
-		return ReadBeefTVSeedanceMedia(userID, kind, media, openResource)
-	})
-}
-
-func ReadBeefTVSeedanceMedia(userID string, kind string, media Media, openResource func(userID, resourceID string) (*model.Resource, io.ReadCloser, error)) ([]byte, string, bool, error) {
-	if SkipBeefTVSeedanceMedia(media) {
-		return nil, "", true, nil
-	}
-	if raw := firstNonEmpty(media.DataURL, media.URL); strings.HasPrefix(strings.TrimSpace(raw), "data:") {
-		mimeType, data, err := DecodeProviderDataURL(raw)
-		if err != nil {
-			return nil, "", false, err
-		}
-		return data, firstNonEmpty(media.MimeType, mimeType), false, nil
-	}
-	if !strings.HasPrefix(media.StorageKey, "resource:") {
-		return nil, "", true, nil
-	}
-	if media.Bytes > 0 {
-		if err := ValidateBeefTVSeedanceMediaSize(kind, media.Bytes); err != nil {
-			return nil, "", false, err
-		}
-	}
-	resourceID := strings.TrimPrefix(media.StorageKey, "resource:")
-	resource, body, err := openResource(userID, resourceID)
-	if err != nil {
-		return nil, "", false, fmt.Errorf("读取任务参考资源失败：%w", err)
-	}
-	defer body.Close()
-	limit := BeefTVSeedanceKindMaxBytes(kind)
-	data, err := io.ReadAll(io.LimitReader(body, limit+1))
-	if err != nil {
-		return nil, "", false, fmt.Errorf("读取任务参考资源失败：%w", err)
-	}
-	return data, firstNonEmpty(media.MimeType, resource.MimeType), false, nil
-}
-
 type localReferenceStoragePort struct {
 	localMode    func() bool
 	dataDir      string

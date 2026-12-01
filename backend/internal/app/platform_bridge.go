@@ -99,13 +99,7 @@ func (s *Service) ValidateRuntime() error {
 func ChannelSlotFailureDetails(err error) (string, string) {
 	return platform.ChannelSlotFailureDetails(err)
 }
-func optionalJSONString(p map[string]any, key string) (string, error) {
-	return platform.OptionalJSONString(p, key)
-}
 func megabytes(value int64) int64                { return kernel.Megabytes(value) }
 func gigabytes(value int64) int64                { return kernel.Gigabytes(value) }
 func selfUseRuntimePolicy() RuntimePolicySetting { return platform.SelfUseRuntimePolicy() }
-func validateRuntimePolicy(value RuntimePolicySetting) error {
-	return platform.ValidateRuntimePolicy(value)
-}
 func defaultRuntimePolicy() RuntimePolicySetting { return platform.DefaultRuntimePolicy() }

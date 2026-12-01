@@ -90,18 +90,6 @@ describe("asset upload entry points", () => {
 
 describe("project card actions", () => {
     test("project cards expose the LibTV-style overflow actions", () => {
-        const page = readFileSync(resolve(import.meta.dir, "../src/pages/projects/index.tsx"), "utf8");
-        expect(page).toContain('aria-label={`${row.project.name} 更多操作`}');
-        expect(page).toContain('label: "打开"');
-        expect(page).toContain('label: "重命名"');
-        expect(page).toContain('label: "修改封面"');
-        expect(page).toContain('label: "创建副本"');
-        expect(page).toContain('label: "移动至文件夹"');
-        expect(page).toContain("duplicateProject");
-        expect(page).toContain("moveProjectToFolder");
-        expect(page).toContain('label: row.project.status === "archived" ? "恢复项目" : "归档项目"');
-        expect(page).toContain('label: "删除项目"');
-        expect(page).toContain("updateProject");
         const canvasCard = readFileSync(resolve(import.meta.dir, "../src/components/canvas/canvas-folder-card.tsx"), "utf8");
         expect(canvasCard).toContain('label: "打开"');
         expect(canvasCard).toContain('label: "重命名"');
@@ -174,7 +162,6 @@ describe("project card actions", () => {
         const globalStyles = readStyleSheet("../src/styles/globals.css");
         expect(globalStyles).toContain("min-height: 230.8px");
         expect(globalStyles).toContain("height: 34.8px !important");
-        expect(page).toContain('label: "打开"');
     });
 });
 

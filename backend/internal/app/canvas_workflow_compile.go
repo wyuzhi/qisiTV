@@ -33,9 +33,6 @@ func (s *Service) compileHost() cw.CompileHost {
 		FailureBlocksRetry: persistedFailureBlocksRetry,
 	})
 }
-func (s *Service) compileCanvasWorkflow(user string, d cw.Definition, existing ...model.CanvasWorkflow) (workflowRecipes, map[string]bool, error) {
-	return cw.CompileRecipes(s.compileHost(), user, d, existing...)
-}
 func (s *Service) materializeCanvasWorkflowRequest(user, op string, recipe workflowRecipe, nodes map[string]cw.Node, steps map[string]*cw.Step) (CreateTaskRequest, error) {
 	req, err := cw.Materialize(s.compileHost(), user, op, recipe, nodes, steps)
 	return createTaskRequestFromRecipe(req), err

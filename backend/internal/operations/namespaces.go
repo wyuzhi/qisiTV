@@ -104,7 +104,7 @@ func CategoryForBusinessPath(p string) string {
 		return "canvas"
 	case strings.HasPrefix(p, "/assets") || strings.HasPrefix(p, "/asset-folders") || strings.HasPrefix(p, "/resources") ||
 		strings.HasPrefix(p, "/projects") || strings.HasPrefix(p, "/project-folders") ||
-		strings.HasPrefix(p, "/voice-profiles") || strings.HasPrefix(p, "/style-profiles") ||
+		strings.HasPrefix(p, "/voice-profiles") ||
 		strings.HasPrefix(p, "/creation-conversations"):
 		return "library"
 	default:

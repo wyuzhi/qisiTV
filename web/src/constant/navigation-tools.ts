@@ -1,28 +1,10 @@
-import { Blocks, CircleDollarSign, Clapperboard, Images, LibraryBig, ListTodo, PanelsTopLeft, Settings, WandSparkles } from "lucide-react";
+import { Blocks, Images, LibraryBig, PanelsTopLeft, Settings } from "lucide-react";
 
 export const navigationTools = [
-    {
-        slug: "create",
-        label: "创作",
-        icon: WandSparkles,
-        section: "创作空间",
-    },
-    {
-        slug: "projects",
-        label: "短剧创作",
-        icon: Clapperboard,
-        section: "创作空间",
-    },
     {
         slug: "canvas",
         label: "画布",
         icon: PanelsTopLeft,
-        section: "创作空间",
-    },
-    {
-        slug: "tasks",
-        label: "任务",
-        icon: ListTodo,
         section: "创作空间",
     },
     {
@@ -41,12 +23,6 @@ export const navigationTools = [
         slug: "plugins",
         label: "插件",
         icon: Blocks,
-        section: "工作台管理",
-    },
-    {
-        slug: "wallet",
-        label: "积分中心",
-        icon: CircleDollarSign,
         section: "工作台管理",
     },
     {

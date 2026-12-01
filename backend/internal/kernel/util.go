@@ -50,11 +50,6 @@ func DefaultString(value string, fallback string) string {
 	return value
 }
 
-// Ptr 返回值的指针。
-func Ptr[T any](value T) *T {
-	return &value
-}
-
 // StringValue 从任意值提取字符串。
 func StringValue(value any) string {
 	if value == nil {

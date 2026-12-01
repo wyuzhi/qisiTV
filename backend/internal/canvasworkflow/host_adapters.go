@@ -135,18 +135,6 @@ func ImageCreateAccepted(repo *repository.Repository, user, taskID string) (bool
 	return receipt != nil && receipt.StatusCode < 300, nil
 }
 
-func CompileRecipes(host CompileHost, user string, d Definition, existing ...model.CanvasWorkflow) (RecipesByNode, map[string]bool, error) {
-	var saved *model.CanvasWorkflow
-	if len(existing) > 0 {
-		saved = &existing[0]
-	}
-	compiled, err := Compile(host, user, d, saved)
-	if err != nil {
-		return nil, nil, err
-	}
-	return compiled.Recipes, compiled.References, nil
-}
-
 type CompileHostConfig struct {
 	Repo               *repository.Repository
 	DataDir            string

@@ -18,7 +18,7 @@ func TestCompleteHTTPRejectionEvidence(t *testing.T) {
 		{"invalid-params", providerHTTPError{StatusCode: 400, Body: `{"error":{"message":"invalid size"}}`}, true},
 		{"unprocessable-input", providerHTTPError{StatusCode: 422, Body: `{"error":{"code":"invalid_request"}}`}, true},
 		{"response-lost", generation.SubmissionUnknownError{Cause: providerHTTPError{StatusCode: 400}}, false},
-		{"recovery", imageRecoveryError{providerHTTPError{StatusCode: 400}}, false},
+		{"recovery", imageRecoveryError{Cause: providerHTTPError{StatusCode: 400}}, false},
 		{"transport-text", errors.New("HTTP 400"), false},
 		{"pending", providerHTTPError{StatusCode: 400, Body: `{"error":{"code":"image_submission_pending"}}`}, false},
 		{"task-created", providerHTTPError{StatusCode: 400, Body: `{"task_id":"existing-task","error":{"code":"invalid_request"}}`}, false},

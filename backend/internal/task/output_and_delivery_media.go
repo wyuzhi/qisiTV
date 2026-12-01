@@ -124,11 +124,6 @@ func ClientContextFromInput(raw string) *ClientContext {
 	return ctx
 }
 
-func MediaPreview(raw string, taskType string) (string, string) {
-	previewURL, previewKind, _ := MediaPreviewWithPoster(raw, taskType)
-	return previewURL, previewKind
-}
-
 func MediaPreviewWithPoster(raw string, taskType string) (string, string, string) {
 	if strings.TrimSpace(raw) == "" {
 		return "", "", ""
