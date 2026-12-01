@@ -4,7 +4,7 @@ import { chromium, type Browser, type BrowserContext } from "playwright";
 let browser: Browser;
 let server: ReturnType<typeof Bun.serve>;
 let script = "";
-let engineVersion = "2.2.1-web-beta.1";
+let engineVersion = "2.6.2-web-beta.2";
 let failBootstrap = false;
 const requests: string[] = [];
 const session = { token: "optional-engine-fixture-token-not-a-real-secret", sessionId: "optional-engine-fixture", expiresAt: new Date(Date.now() + 600_000).toISOString() };
@@ -14,13 +14,13 @@ beforeAll(async () => {
         const path = new URL(request.url).pathname;
         if (path === "/pair" || path.startsWith("/engine/") || path.includes("/downloads/")) requests.push(path);
         if (path === "/pair") return Response.json(session);
-        if (path === "/engine/status") return Response.json({ ready: true, version: engineVersion, workspaceConfigured: true });
+        if (path === "/engine/status") return Response.json({ ready: true, version: engineVersion, workspaceConfigured: true, secureLikeAITransport: true });
         if (path === "/engine/api/workspace/bootstrap") return failBootstrap ? Response.json({ message: "fixture bootstrap unavailable" }, { status: 503 }) : Response.json({ code: 0, data: { workspace: { id: "engine-fixture-id" } } });
         if (path === "/harness.js") return new Response(script, { headers: { "content-type": "text/javascript" } });
         return new Response('<div id="root"></div><script type="module" src="/harness.js"></script>', { headers: { "content-type": "text/html" } });
     } });
     const built = await Bun.build({ entrypoints: [import.meta.dir + "/fixtures/optional-engine-startup.ts"], target: "browser", format: "esm", define: {
-        "import.meta.env": JSON.stringify({ VITE_QISITV_ENGINE: "1", VITE_QISITV_BROWSER_ONLY: "0", VITE_QISITV_ENGINE_PORT: String(server.port), BASE_URL: "/", VITE_APP_VERSION: "2.2.1-web-beta.1" }),
+        "import.meta.env": JSON.stringify({ VITE_QISITV_ENGINE: "1", VITE_QISITV_BROWSER_ONLY: "0", VITE_QISITV_ENGINE_PORT: String(server.port), BASE_URL: "/", VITE_APP_VERSION: "2.6.2-web-beta.2" }),
     }, plugins: [{ name: "minimal-application", setup(builder) {
         builder.onResolve({ filter: /^@fontsource-variable\// }, () => ({ path: "font", namespace: "empty-font" }));
         builder.onLoad({ filter: /.*/, namespace: "empty-font" }, () => ({ contents: "export {};", loader: "js" }));

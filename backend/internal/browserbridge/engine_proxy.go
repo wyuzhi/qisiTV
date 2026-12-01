@@ -134,7 +134,7 @@ func (s *Server) serveEngine(w http.ResponseWriter, r *http.Request) {
 		if s.engine.config.ProjectDirectory != nil {
 			directory = s.engine.config.ProjectDirectory()
 		}
-		writeJSON(w, 200, map[string]any{"code": 0, "data": map[string]any{"ready": ready, "version": s.engine.config.Version, "apiPath": "/engine/api", "shellPath": "/engine/shell", "storage": "local", "sessionId": entry.ID, "expiresAt": entry.Expires, "workspaceConfigured": configured, "projectDirectory": directory}, "msg": ""})
+		writeJSON(w, 200, map[string]any{"code": 0, "data": map[string]any{"ready": ready, "version": s.engine.config.Version, "apiPath": "/engine/api", "shellPath": "/engine/shell", "storage": "local", "sessionId": entry.ID, "expiresAt": entry.Expires, "workspaceConfigured": configured, "projectDirectory": directory, "secureLikeAITransport": true}, "msg": ""})
 		return
 	}
 	if strings.HasPrefix(r.URL.Path, "/engine/shell/") {

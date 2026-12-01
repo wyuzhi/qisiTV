@@ -360,6 +360,14 @@ function InfiniteCanvasPage() {
         lodEnterScaleRef,
     });
     const { focusCanvasNode, getCanvasCenter, screenToCanvas } = viewportController;
+    useEffect(() => {
+        const nodeId = searchParams.get("focusNode");
+        if (!projectLoaded || !nodeId || !size.width || !size.height) return;
+        if (nodes.some((node) => node.id === nodeId)) focusCanvasNode(nodeId);
+        const next = new URLSearchParams(searchParams);
+        next.delete("focusNode");
+        setSearchParams(next, { replace: true });
+    }, [projectLoaded, nodes, size.width, size.height, searchParams, setSearchParams, focusCanvasNode]);
 
     const workflowInstances = useCanvasWorkflowInstances({
         canvasId: projectId,

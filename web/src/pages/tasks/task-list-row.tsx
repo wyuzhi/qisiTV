@@ -1,12 +1,10 @@
-import { Button } from "antd";
-import { IconButton } from "@/components/ui/base/buttons";
-import { Tooltip } from "@/components/ui/base/tooltip";
-import { Eye, FileText, FolderKanban, Image as ImageIcon, Play, RotateCcw, Video } from "lucide-react";
+import { TaskRecordActions, type TaskRecordActionsProps } from "./task-record-actions";
+import { Eye, FileText, FolderKanban, Image as ImageIcon, Play, Video } from "lucide-react";
 import { useState } from "react";
 
 import { MediaPreview } from "@/components/media-preview";
 import { formatTaskKind, generationTaskStatusLabel } from "@/lib/generation-task-display";
-import { isTaskOutcomeRetrievable, isTaskRegenerateBlocked, normalizeTaskOutcome } from "@/lib/task-outcome";
+import { isTaskOutcomeRetrievable, normalizeTaskOutcome } from "@/lib/task-outcome";
 import type { GenerationTask } from "@/services/api/task-center";
 import type { AiConfig } from "@/stores/use-config-store";
 import { formatModelName, getTaskCanvasContext, isTaskBadgeActive, isTaskFailed, statusDotClassName, taskAttentionReason, TaskDate } from "./task-shared";
@@ -17,18 +15,12 @@ export function TaskListRow({
     canvasById,
     projectNameById,
     effectiveConfig,
-    actingId,
-    onOpen,
-    onRetry,
     onPreview,
-}: {
-    task: GenerationTask;
+    ...actions
+}: TaskRecordActionsProps & {
     canvasById: Map<string, { title: string; projectId?: string }>;
     projectNameById: Map<string, string>;
     effectiveConfig: AiConfig;
-    actingId: string;
-    onOpen: () => void;
-    onRetry: () => void;
     onPreview: () => void;
 }) {
     const context = getTaskCanvasContext(task, canvasById, projectNameById);
@@ -36,7 +28,6 @@ export function TaskListRow({
     const isBadgeActive = isTaskBadgeActive(task);
     const isFailed = isTaskFailed(task);
     const isRetrievable = isTaskOutcomeRetrievable(normalizeTaskOutcome(task.outcome));
-    const retryDisabled = isTaskRegenerateBlocked(task);
     return (
         <article className={`product-collection-card task-record-row group${isFailed ? " is-attention" : ""}`}>
             <TaskPreviewThumbnail task={task} onOpen={onPreview} />
@@ -46,7 +37,7 @@ export function TaskListRow({
                         <i className={statusDotClassName(task)} />
                         {generationTaskStatusLabel(task)}
                     </span>
-                    <button type="button" className="task-record-title" title={task.prompt} onClick={onOpen}>
+                    <button type="button" className="task-record-title" title={task.prompt} onClick={actions.onOpen}>
                         {task.prompt || "未命名任务"}
                     </button>
                 </div>
@@ -79,22 +70,7 @@ export function TaskListRow({
                 <TaskDate value={task.createdAt} />
             </div>
             <div className="task-record-actions">
-                <Tooltip title="查看详情">
-                    <IconButton size="sm" variant="ghost" icon={Eye} aria-label="查看详情" onClick={onOpen} />
-                </Tooltip>
-                {isFailed ? (
-                    <Tooltip title={retryDisabled ? "请先查看原因，不要立即重新提交" : "重试任务"}>
-                        <Button
-                            type="text"
-                            size="small"
-                            icon={<RotateCcw className="size-3.5" />}
-                            aria-label="重试任务"
-                            loading={actingId === task.id}
-                            disabled={retryDisabled}
-                            onClick={onRetry}
-                        />
-                    </Tooltip>
-                ) : null}
+                <TaskRecordActions {...actions} task={task} />
             </div>
         </article>
     );

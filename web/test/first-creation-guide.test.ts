@@ -61,3 +61,7 @@ test("restarting clears lesson bindings without deleting real projects or assets
     expect(state.assetId).toBeUndefined();
     expect(state.visitedLibrary).toBe(false);
 });
+
+test("a first-time creator reaches the canvas and adds a node before configuring a paid model", () => {
+    expect(onboardingSteps.slice(0, 4)).toEqual(["project", "node", "official", "generate"]);
+});

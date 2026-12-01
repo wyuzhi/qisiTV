@@ -28,8 +28,8 @@ describe("qisi API browser channel", () => {
     test("the current preset uses a dedicated key and displays its HTTP transport before connecting", () => {
         const current = createServicePresetChannel("likeai", "new-likeai");
         expect(current.baseUrl).toBe("http://119.91.105.101:18282/api");
-        expect(likeAITransportHelp(current.baseUrl, false)).toContain("明文");
-        expect(likeAITransportHelp(current.baseUrl, true)).toContain("2.2.1-web-beta.2");
+        expect(likeAITransportHelp(current.baseUrl, false)).toContain("安全中转");
+        expect(likeAITransportHelp(current.baseUrl, true)).toContain("暂停此渠道");
         expect(likeAITransportHelp(LEGACY_LIKEAI_BASE_URL, false)).toBeUndefined();
         for (const previous of [QISI_API_BASE_URL, LEGACY_LIKEAI_BASE_URL, "https://other.example"]) {
             const channel = { ...current, baseUrl: previous, apiKey: "saved-key", secretKey: "saved-secret", hasApiKey: true, hasSecretKey: true, headers: [{ name: "X-Test", value: "saved-header" }], credentialRef: "server-key" };
@@ -205,6 +205,21 @@ describe("qisi API browser channel", () => {
                 return new Response(media, { headers: { "Content-Type": mime } });
             }) as typeof fetch;
             expect((await fetchBrowserLikeAIArtifact({ url: "https://media.example/result", providerId: "qisi-task-id", kind, index, apiKey: "customer-key", baseUrl: QISI_API_BASE_URL, fetchImpl: fake })).type).toBe(mime);
+        }
+    });
+
+    test("a secure relay refusal proves non-submission, a generic 503 does not", async () => {
+        for (const blockedAtRelay of [true, false]) {
+            const headers = new Headers();
+            if (blockedAtRelay) headers.set("X-QisiTV-Relay-Status", "secure_upstream_unavailable");
+            const fake = (async () => new Response("", { status: 503, headers })) as typeof fetch;
+            try {
+                await browserLikeAIRequest("/task/create_task", "fixture", {}, fake, OFFICIAL_LIKEAI_BASE_URL);
+                throw new Error("expected rejection");
+            } catch (error) {
+                expect(error).toBeInstanceOf(LikeAIRequestError);
+                expect((error as LikeAIRequestError).rejected).toBe(blockedAtRelay);
+            }
         }
     });
 

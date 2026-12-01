@@ -1,3 +1,5 @@
+import { isBrowserWorkspace } from "@/services/browser-workspace";
+
 const workspaceRouteLoaders = {
     agents: () => import("@/pages/agents"),
     home: () => import("@/pages/home"),
@@ -18,12 +20,13 @@ export const loadProjectDetailPage = workspaceRouteLoaders.projectDetail;
 export const loadProjectsPage = workspaceRouteLoaders.projects;
 
 export function preloadWorkspaceRoute(pathnameOrSlug: string) {
-    const segments = pathnameOrSlug.replace(/^\//, "").split("/").filter(Boolean);
+    const segments = pathnameOrSlug.split(/[?#]/, 1)[0].split("/").filter(Boolean);
     const slug = segments[0] || "home";
-    if (slug === "projects" && segments.length > 1) {
-        void workspaceRouteLoaders.projectDetail();
-        return;
-    }
-    const load = workspaceRouteLoaders[slug as keyof typeof workspaceRouteLoaders];
-    if (load) void load();
+    let load: (() => Promise<unknown>) | undefined = workspaceRouteLoaders[slug as keyof typeof workspaceRouteLoaders];
+    if (slug === "canvas" && segments.length > 1) load = loadCanvasProjectPage;
+    if (slug === "project" || slug === "projects") load = segments.length > 1 ? undefined : loadCanvasPage;
+    // The router chooses the MCP page by workspace mode. Hovering a link in the
+    // browser workspace must not download the native engine's management page.
+    if (slug === "agents") load = isBrowserWorkspace() ? () => import("@/pages/local-setup") : loadAgentsPage;
+    if (load) void load().catch(() => { /* The route retries normally when opened. */ });
 }

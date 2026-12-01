@@ -21,13 +21,21 @@ type ProjectFileHandle = {
 export type ProjectFolderState = {
     supported: boolean;
     ready: boolean;
-    status: "unsupported" | "unselected" | "permission-required" | "ready" | "error";
+    status: "unsupported" | "unselected" | "permission-required" | "scanning" | "ready" | "error";
     rootName: string;
     error?: string;
+    selectionVersion?: number;
+    skippedDirectories?: { directory: string; reason: string }[];
     projectDirectories: Record<string, string>;
     deletedProjectIds: string[];
 };
 type MediaEntry = { path: string; mimeType: string; bytes: number; sha256: string; kind: "image" | "video" | "audio" | "file" };
+type ProjectBinding = {
+    directory: ProjectDirectoryHandle;
+    revision: number;
+    deleted?: boolean;
+    previews?: Map<string, { url: string; hash: string }>;
+};
 type DrawingBundle = { document: CanvasDrawingSnapshot; preview?: Blob | null; render?: CanvasDrawingRender | null };
 type SavedDrawing = { document: CanvasDrawingSnapshot; previewKey?: string; render?: Omit<CanvasDrawingRender, "blob"> & { blobKey: string } };
 export type ProjectFolderManifest = {
@@ -49,6 +57,8 @@ type FolderDependencies = {
     readLocalUrl: (url: string) => Promise<Blob>;
     readDrawing?: (projectId: string, drawingId: string) => Promise<DrawingBundle | null>;
     cacheDrawing?: (projectId: string, drawingId: string, drawing: DrawingBundle) => Promise<void>;
+    restoreReceipts?: (project: CanvasProject, directory: ProjectDirectoryHandle) => Promise<void>;
+    copyDraftReceipts?: (projectId: string, directory: ProjectDirectoryHandle) => Promise<void>;
     lock: <T>(name: string, action: () => Promise<T>) => Promise<T>;
 };
 const MANIFEST = "project.qisitv.json";
@@ -112,7 +122,10 @@ async function readManifest(directory: ProjectDirectoryHandle): Promise<ProjectF
     // writer aborts. It has never contained a committed project revision.
     if (file.size === 0) return null;
     if (file.size > 64 * 1024 * 1024) throw new Error("项目文档过大，已停止读取");
-    const data = JSON.parse(await file.text()) as ProjectFolderManifest;
+    const text = await file.text();
+    let data: ProjectFolderManifest;
+    try { data = JSON.parse(text) as ProjectFolderManifest; }
+    catch { throw new Error("项目文档格式有误，请检查 project.qisitv.json 或从备份恢复。"); }
     assertBrowserManifestWritable(data);
     if (data.format !== "qisitv-project" || data.formatVersion !== 1 || !Number.isSafeInteger(data.revision) || data.revision < 1 || !data.project || typeof data.project.id !== "string" || !data.project.id || !Array.isArray(data.project.nodes) || !Array.isArray(data.project.connections) || !data.media || typeof data.media !== "object") throw new Error(`无法识别 ${directory.name} 中的项目文档`);
     for (const media of Object.values(data.media)) {
@@ -125,91 +138,181 @@ async function readManifest(directory: ProjectDirectoryHandle): Promise<ProjectF
 /** The file system is authoritative; IndexedDB is only a handle/media cache. */
 export function createProjectFolderStorage(deps: FolderDependencies) {
     let root: ProjectDirectoryHandle | null = null;
-    const bindings = new Map<string, { directory: ProjectDirectoryHandle; revision: number; deleted?: boolean }>();
+    let initializing: Promise<void> | undefined;
+    let initialProjects: CanvasProject[] | undefined;
+    let scan: { root: ProjectDirectoryHandle; result: Promise<CanvasProject[]> } | undefined;
+    const bindings = new Map<string, ProjectBinding>();
     const listeners = new Set<() => void>();
     let state: ProjectFolderState = { supported: deps.supported(), ready: false, status: deps.supported() ? "unselected" : "unsupported", rootName: "", projectDirectories: {}, deletedProjectIds: [] };
     const update = (patch: Partial<ProjectFolderState>) => {
         state = { ...state, ...patch, projectDirectories: Object.fromEntries(Array.from(bindings, ([id, value]) => [id, value.directory.name])), deletedProjectIds: Array.from(bindings).filter(([, value]) => value.deleted).map(([id]) => id) };
         listeners.forEach((listener) => listener());
     };
-    const ensureReady = async () => {
+    const assertRoot = (selected: ProjectDirectoryHandle) => {
+        if (root !== selected) throw new DOMException("项目根目录已切换，请重新打开项目", "AbortError");
+    };
+    const requireAccess = async () => {
         if (!deps.supported()) throw new Error("请使用桌面 Chrome 或 Edge 打开起司 TV，以保存到本机文件夹");
         if (!root) throw new Error("请先选择项目保存文件夹");
-        if (await root.queryPermission({ mode: "readwrite" }) !== "granted") {
+        const selected = root;
+        const permission = await selected.queryPermission({ mode: "readwrite" });
+        assertRoot(selected);
+        if (permission !== "granted") {
             update({ ready: false, status: "permission-required" });
             throw new Error("项目文件夹权限已失效，请点击重新授权后再保存");
         }
-        update({ ready: true, status: "ready", error: undefined });
-        return root;
+        return selected;
     };
-    const initialize = async () => {
-        if (!deps.supported() || root) return state;
-        root = await deps.readHandle();
-        if (root) {
-            const ready = await root.queryPermission({ mode: "readwrite" }) === "granted";
-            update({ ready, status: ready ? "ready" : "permission-required", rootName: root.name });
+    const restoreProject = async (entry: ProjectDirectoryHandle, manifest: ProjectFolderManifest) => {
+        // Validate every referenced file before replacing any live document.
+        const blobs: Array<{ key: string; media: MediaEntry; blob: Blob }> = [];
+        for (const [key, media] of Object.entries(manifest.media)) {
+            const [parent, name] = safeMediaPath(media.path);
+            const file = await (await (await entry.getDirectoryHandle(parent)).getFileHandle(name)).getFile();
+            if (file.size !== media.bytes || await digest(file) !== media.sha256) throw new Error(`项目素材缺失或被修改：${entry.name}/${media.path}`);
+            blobs.push({ key, media, blob: file.slice(0, file.size, media.mimeType) });
         }
-        return state;
+        const urls = new Map<string, string>();
+        for (const { key, media, blob } of blobs) urls.set(media.path, await deps.cacheBlob(key, blob, media.kind));
+        for (const [drawingId, drawing] of Object.entries(manifest.drawings || {})) {
+            const hydrated = replaceStrings(drawing, urls) as SavedDrawing;
+            const preview = hydrated.previewKey ? blobs.find((blob) => blob.key === hydrated.previewKey)?.blob : undefined;
+            const rendered = hydrated.render ? blobs.find((blob) => blob.key === hydrated.render!.blobKey)?.blob : undefined;
+            if ((hydrated.previewKey && !preview) || (hydrated.render && !rendered)) throw new Error("绘图媒体记录缺失");
+            if (deps.cacheDrawing) await deps.cacheDrawing(manifest.project.id, drawingId, { document: hydrated.document, preview, render: hydrated.render && rendered ? { ...hydrated.render, blob: rendered } : undefined });
+        }
+        const project = { ...replaceStrings(withoutSecrets(manifest.project), urls) as CanvasProject, revision: manifest.revision };
+        const previews: NonNullable<ProjectBinding["previews"]> = new Map();
+        for (const { key, media } of blobs) {
+            const url = urls.get(media.path);
+            if (url?.startsWith("blob:")) previews.set(key, { url, hash: media.sha256 });
+        }
+        return { project, previews };
     };
-    const restore = async (): Promise<CanvasProject[]> => {
-        const selected = await ensureReady();
+    const readRoot = async (selected: ProjectDirectoryHandle): Promise<CanvasProject[]> => {
+        update({ status: "scanning", ready: false, error: undefined, skippedDirectories: [] });
         const projects: CanvasProject[] = [];
-        const nextBindings = new Map<string, { directory: ProjectDirectoryHandle; revision: number; deleted?: boolean }>();
+        const nextBindings = new Map<string, ProjectBinding>();
+        const skippedDirectories: NonNullable<ProjectFolderState["skippedDirectories"]> = [];
+        const candidates = new Map<string, { entry: ProjectDirectoryHandle; manifest: ProjectFolderManifest }[]>();
+        const unavailableIds = new Set<string>();
+        const skip = (directory: string, error: unknown) => {
+            skippedDirectories.push({ directory, reason: error instanceof Error ? error.message : "无法读取项目，请检查文件和权限。" });
+        };
         for await (const entry of selected.values()) {
             if (entry.kind !== "directory") continue;
-            const manifest = await readManifest(entry);
-            if (!manifest) continue;
-            if (nextBindings.has(manifest.project.id)) throw new Error("目录中存在相同 ID 的两个项目，请先移走重复副本");
-            nextBindings.set(manifest.project.id, { directory: entry, revision: manifest.revision, deleted: Boolean(manifest.deletedAt) });
-            if (manifest.deletedAt) continue;
-            // Validate every referenced file before replacing any live document.
-            const blobs: Array<{ key: string; media: MediaEntry; blob: Blob }> = [];
-            for (const [key, media] of Object.entries(manifest.media)) {
-                const [parent, name] = safeMediaPath(media.path);
-                const file = await (await (await entry.getDirectoryHandle(parent)).getFileHandle(name)).getFile();
-                if (file.size !== media.bytes || await digest(file) !== media.sha256) throw new Error(`项目素材缺失或被修改：${entry.name}/${media.path}`);
-                blobs.push({ key, media, blob: file.slice(0, file.size, media.mimeType) });
+            try {
+                const manifest = await readManifest(entry);
+                if (!manifest) continue;
+                const matches = candidates.get(manifest.project.id) || [];
+                matches.push({ entry, manifest });
+                candidates.set(manifest.project.id, matches);
+            } catch (error) {
+                skip(entry.name, error);
+                // A second v1 copy sharing an engine-owned ID is also ambiguous.
+                // Read identity only; the failed directory is never a write binding.
+                try {
+                    const file = await (await entry.getFileHandle(MANIFEST)).getFile();
+                    if (file.size <= 64 * 1024 * 1024) {
+                        const id: unknown = JSON.parse(await file.text())?.project?.id;
+                        if (typeof id === "string") unavailableIds.add(id);
+                    }
+                } catch { /* Unreadable manifests have no usable identity. */ }
             }
-            const urls = new Map<string, string>();
-            for (const { key, media, blob } of blobs) urls.set(media.path, await deps.cacheBlob(key, blob, media.kind));
-            for (const [drawingId, drawing] of Object.entries(manifest.drawings || {})) {
-                const hydrated = replaceStrings(drawing, urls) as SavedDrawing;
-                const preview = hydrated.previewKey ? blobs.find((blob) => blob.key === hydrated.previewKey)?.blob : undefined;
-                const rendered = hydrated.render ? blobs.find((blob) => blob.key === hydrated.render!.blobKey)?.blob : undefined;
-                if ((hydrated.previewKey && !preview) || (hydrated.render && !rendered)) throw new Error("绘图媒体记录缺失");
-                if (deps.cacheDrawing) await deps.cacheDrawing(manifest.project.id, drawingId, { document: hydrated.document, preview, render: hydrated.render && rendered ? { ...hydrated.render, blob: rendered } : undefined });
-            }
-            projects.push({ ...replaceStrings(withoutSecrets(manifest.project), urls) as CanvasProject, revision: manifest.revision });
         }
+        for (const [id, matches] of candidates) {
+            assertRoot(selected);
+            if (matches.length > 1 || unavailableIds.has(id)) {
+                for (const { entry } of matches) skip(entry.name, new Error("有两个或更多文件夹包含相同的项目 ID，请移走重复副本后重新打开目录。"));
+                continue;
+            }
+            const { entry, manifest } = matches[0];
+            try {
+                const binding: ProjectBinding = { directory: entry, revision: manifest.revision, deleted: Boolean(manifest.deletedAt) };
+                if (!manifest.deletedAt) {
+                    const { project, previews } = await restoreProject(entry, manifest);
+                    binding.previews = previews;
+                    projects.push(project);
+                    try { await deps.restoreReceipts?.(project, entry); }
+                    catch (error) { skip(entry.name, new Error(`画布已打开，生成任务记录未完整恢复。${error instanceof Error ? error.message : ""}`)); }
+                }
+                nextBindings.set(id, binding);
+            } catch (error) { skip(entry.name, error); }
+        }
+        assertRoot(selected);
         bindings.clear();
         nextBindings.forEach((value, key) => bindings.set(key, value));
-        update({ status: "ready", ready: true, error: undefined });
+        update({ status: "ready", ready: true, error: undefined, skippedDirectories });
         return projects;
+    };
+    const restore = async () => {
+        const selected = await requireAccess();
+        if (scan?.root === selected) return scan.result;
+        const result = readRoot(selected).catch((error) => {
+            if (root === selected) update({ ready: false, status: "error", error: error instanceof Error ? error.message : "无法读取项目目录" });
+            throw error;
+        });
+        scan = { root: selected, result };
+        try { return await result; }
+        finally { if (scan?.result === result) scan = undefined; }
+    };
+    const initialize = async () => {
+        if (!deps.supported()) return state;
+        if (!root && !initializing) {
+            initializing = (async () => {
+                const remembered = await deps.readHandle();
+                if (!remembered || root) return;
+                root = remembered;
+                update({ rootName: root.name, ready: false, status: "scanning" });
+                if (await remembered.queryPermission({ mode: "readwrite" }) !== "granted") {
+                    if (root === remembered) update({ status: "permission-required" });
+                    return;
+                }
+                assertRoot(remembered);
+                const projects = await restore();
+                if (root === remembered) initialProjects = projects;
+            })().finally(() => { initializing = undefined; });
+        }
+        await initializing;
+        return state;
+    };
+    const ensureReady = async () => {
+        const selected = await requireAccess();
+        if (scan?.root === selected) await scan.result;
+        assertRoot(selected);
+        if (!state.ready) throw new Error(state.error || "请重新打开项目文件夹并等待扫描完成");
+        return selected;
     };
     const pick = async () => {
         if (!deps.supported()) await ensureReady();
         const selected = await deps.pick();
         if (await selected.queryPermission({ mode: "readwrite" }) !== "granted" && await selected.requestPermission({ mode: "readwrite" }) !== "granted") throw new Error("未获得文件夹读写权限");
+        // Finish hydration of the previous directory before replacing its media cache.
+        await initializing?.catch(() => undefined);
+        await scan?.result.catch(() => undefined);
         // A failed IndexedDB cache write must not make a chosen root appear ready.
         await deps.rememberHandle(selected);
+        initialProjects = undefined;
         root = selected;
         bindings.clear();
-        update({ rootName: root.name, ready: true, status: "ready", error: undefined });
+        update({ rootName: root.name, selectionVersion: (state.selectionVersion ?? 0) + 1, ready: false, status: "scanning", error: undefined, skippedDirectories: [] });
         return restore();
     };
     const reauthorize = async () => {
         await initialize();
         if (!root) return pick();
         if (await root.requestPermission({ mode: "readwrite" }) !== "granted") throw new Error("未获得文件夹读写权限");
-        update({ ready: true, status: "ready", error: undefined });
         return restore();
     };
-    const persist = async (project: CanvasProject, options: { deleted?: boolean } = {}) => {
+    const persist = async (project: CanvasProject, options: { deleted?: boolean; bindDraft?: boolean } = {}) => {
         const snapshot = withoutSecrets(structuredClone(project)) as CanvasProject;
         const selected = await ensureReady();
         return deps.lock(`qisitv:project-folder:${project.id}`, async () => {
+            assertRoot(selected);
+            initialProjects = undefined;
             let binding = bindings.get(project.id);
             if (!binding) {
+                if ((project.revision ?? 0) > 0) conflict("此项目不在当前目录中，请重新打开其原项目目录。");
                 const slug = project.title.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "-").replace(/^\.+|\.+$/g, "").trim().slice(0, 60) || "项目";
                 const suffix = project.id.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24);
                 if (!suffix) throw new Error("项目 ID 无效");
@@ -264,8 +367,17 @@ export function createProjectFolderStorage(deps: FolderDependencies) {
             }
             scan(drawings);
             for (const dir of PROJECT_DIRS) await binding.directory.getDirectoryHandle(dir, { create: true });
-            const materialize = async (key: string, blob: Blob, sourceUrls: Iterable<string>) => {
-                const hash = await digest(blob);
+            const previews: NonNullable<ProjectBinding["previews"]> = new Map();
+            const recordMedia = (key: string, item: MediaEntry, sourceUrls: Iterable<string>) => {
+                media[key] = item;
+                for (const url of sourceUrls) {
+                    urls.set(url, item.path);
+                    localUrls.delete(url);
+                    if (url.startsWith("blob:")) previews.set(key, { url, hash: item.sha256 });
+                }
+            };
+            const materialize = async (key: string, blob: Blob, sourceUrls: Iterable<string>, hash = "") => {
+                hash ||= await digest(blob);
                 const kind = mediaKind(blob);
                 const generated = /generation|generated|external|:likeai:/.test(key);
                 const folder = generated ? ({ image: "images", video: "videos", audio: "audio", file: "references" } as const)[kind] : "references";
@@ -278,17 +390,31 @@ export function createProjectFolderStorage(deps: FolderDependencies) {
                     present = saved.size === blob.size && await digest(saved) === hash;
                 } catch (error) { if (!notFound(error)) throw error; }
                 if (!present) await writeFile(parent, path.split("/")[1], blob);
-                media[key] = item;
-                for (const url of sourceUrls) { urls.set(url, path); localUrls.delete(url); }
+                recordMedia(key, item, sourceUrls);
             };
             for (const [key, sourceUrls] of references) {
-                let blob = drawingBlobs.get(key) || await deps.readBlob(key);
                 const old = previous?.media[key];
+                const preview = binding.previews?.get(key);
+                // A single unchanged object URL identifies the immutable bytes displayed on the canvas.
+                // Verify the durable file once; a replaced preview must read its new source.
+                const samePreview = old && preview?.hash === old.sha256 && sourceUrls.size === 1 && sourceUrls.has(preview.url) && !drawingBlobs.has(key);
+                if (samePreview) {
+                    try {
+                        const [folder, file] = safeMediaPath(old.path);
+                        const saved = await (await (await binding.directory.getDirectoryHandle(folder)).getFileHandle(file)).getFile();
+                        if (saved.size === old.bytes && await digest(saved) === old.sha256) {
+                            recordMedia(key, old, sourceUrls);
+                            continue;
+                        }
+                    } catch (error) { if (!notFound(error)) throw error; }
+                }
+                const blob = drawingBlobs.get(key) || await deps.readBlob(key);
                 if (!blob && old) {
                     const [folder, file] = safeMediaPath(old.path);
                     const stored = await (await (await binding.directory.getDirectoryHandle(folder)).getFileHandle(file)).getFile();
                     if (stored.size !== old.bytes || await digest(stored) !== old.sha256) throw new Error(`项目媒体损坏：${old.path}`);
-                    blob = stored.slice(0, stored.size, old.mimeType);
+                    recordMedia(key, old, sourceUrls);
+                    continue;
                 }
                 if (!blob) throw new Error(`素材尚未完整保存，请先恢复或重新导入：${key}`);
                 await materialize(key, blob, sourceUrls);
@@ -296,29 +422,32 @@ export function createProjectFolderStorage(deps: FolderDependencies) {
             for (const [key, blob] of drawingBlobs) if (!media[key]) await materialize(key, blob, []);
             for (const url of localUrls) {
                 const blob = await deps.readLocalUrl(url);
-                const key = `folder-media:${await digest(blob)}`;
-                await materialize(key, blob, [url]);
+                const hash = await digest(blob);
+                await materialize(`folder-media:${hash}`, blob, [url], hash);
             }
             const savedProject = replaceStrings(snapshot, urls) as CanvasProject;
             const revision = (previous?.revision ?? 0) + 1;
             const manifest: ProjectFolderManifest = { format: "qisitv-project", formatVersion: 1, revision, project: { ...savedProject, revision }, media, drawings: replaceStrings(drawings, urls) as Record<string, SavedDrawing>, ...(options.deleted ? { deletedAt: new Date().toISOString() } : {}) };
             // Immutable assets first, history second, atomic-close manifest last.
             if (previous) await writeFile(await binding.directory.getDirectoryHandle(".qisitv"), `revision-${previous.revision}.json`, JSON.stringify(previous, null, 2));
+            if (!previous && options.bindDraft) await deps.copyDraftReceipts?.(project.id, binding.directory);
             await writeFile(binding.directory, MANIFEST, JSON.stringify(manifest, null, 2));
-            bindings.set(project.id, { directory: binding.directory, revision, deleted: options.deleted });
+            assertRoot(selected);
+            bindings.set(project.id, { directory: binding.directory, revision, deleted: options.deleted, previews });
             update({ ready: true, status: "ready", error: undefined });
             return { revision, directoryName: binding.directory.name };
-        }).catch((error) => { update({ error: error instanceof Error ? error.message : "文件夹保存失败" }); throw error; });
+        }).catch((error) => { if (root === selected) update({ error: error instanceof Error ? error.message : "文件夹保存失败" }); throw error; });
     };
     const exportFile = async (id: string, fileName: string, blob: Blob) => {
-        await ensureReady();
+        const selected = await ensureReady();
+        assertRoot(selected);
         const binding = bindings.get(id);
         if (!binding) throw new Error("项目尚未保存到所选文件夹");
         await readManifest(binding.directory);
         safeSegment(fileName);
         const name = `${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${fileName}`;
         await writeFile(await binding.directory.getDirectoryHandle("exports", { create: true }), name, blob);
-        return `${root?.name}/${binding.directory.name}/exports/${name}`;
+        return `${selected.name}/${binding.directory.name}/exports/${name}`;
     };
     const assertWritable = async (id: string) => {
         await ensureReady();
@@ -327,7 +456,13 @@ export function createProjectFolderStorage(deps: FolderDependencies) {
         const latest = await readManifest(binding.directory);
         if (!latest || latest.deletedAt) throw new Error("当前项目已删除或原文件丢失，请先恢复项目");
     };
-    return { getState: () => state, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, initialize, pick, reauthorize, restore, ensureReady, persist, exportFile, assertWritable, location: (id: string) => bindings.has(id) ? `${root?.name}/${bindings.get(id)!.directory.name}` : undefined };
+    const restoreForHydration = async () => {
+        const projects = initialProjects;
+        initialProjects = undefined;
+        return projects ?? restore();
+    };
+    const boundDirectory = (id: string) => state.ready && !bindings.get(id)?.deleted ? bindings.get(id)?.directory : undefined;
+    return { getState: () => state, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, initialize, pick, reauthorize, restore, restoreForHydration, ensureReady, persist, exportFile, assertWritable, boundDirectory, location: (id: string) => bindings.has(id) ? `${root?.name}/${bindings.get(id)!.directory.name}` : undefined };
 }
 
 const handles = localforage.createInstance({ name: "qisitv-folder-handles", storeName: "handles", driver: localforage.INDEXEDDB });
@@ -349,6 +484,8 @@ const folderStorage = createProjectFolderStorage({
         return document ? { document, preview: await storage.loadCanvasDrawingPreview(projectId, drawingId), render: await storage.loadCanvasDrawingRender(projectId, drawingId) } : null;
     },
     cacheDrawing: async (projectId, drawingId, drawing) => (await import("@/lib/canvas/canvas-drawing-storage")).restoreCanvasDrawing(projectId, drawingId, drawing.document, drawing.preview, drawing.render),
+    copyDraftReceipts: async (id, directory) => (await import("@/services/browser-likeai-tasks")).syncBrowserTaskReceiptsToFolder(id, directory),
+    restoreReceipts: async (project, directory) => (await import("@/services/browser-likeai-tasks")).restoreBrowserTaskReceiptsFromFolder(project, directory),
     lock: (name, action) => { if (!navigator.locks) throw new Error("当前浏览器不支持跨标签页保存锁，请使用 Chrome 或 Edge"); return navigator.locks.request(name, action); },
 });
 export const getProjectFolderState = folderStorage.getState;
@@ -356,18 +493,20 @@ export const subscribeProjectFolderState = folderStorage.subscribe;
 export const initializeProjectFolder = folderStorage.initialize;
 export const pickProjectRoot = folderStorage.pick;
 export const reauthorizeProjectRoot = folderStorage.reauthorize;
-export const restoreFolderProjects = folderStorage.restore;
+export const restoreFolderProjects = folderStorage.restoreForHydration;
+export const getBoundProjectDirectory = folderStorage.boundDirectory;
+export { readManifest as readBrowserProjectManifest };
 export const ensureFolderReady = folderStorage.ensureReady;
 export const persistProjectToFolder = folderStorage.persist;
 export const getProjectFolderLocation = folderStorage.location;
 export const saveProjectExport = folderStorage.exportFile;
-export async function assertBrowserProjectWritable(id: string) {
+export async function assertBrowserProjectWritable(id: string, options: { allowBrowserDraft?: boolean } = {}) {
     const { useCanvasStore, flushCanvasStorePersistence } = await import("@/stores/canvas/use-canvas-store");
     const project = useCanvasStore.getState().openProject(id);
     if (!project) throw new Error("网页画布不存在");
     assertBrowserManifestWritable(project);
     await folderStorage.initialize();
-    if (!folderStorage.getState().rootName) {
+    if (!folderStorage.getState().rootName || (options.allowBrowserDraft && project.browserDraftOnly && !folderStorage.getState().projectDirectories[id])) {
         // Browser-only drafts are usable before directory selection. A bound
         // directory must still pass the original permission/migration fence.
         await flushCanvasStorePersistence();

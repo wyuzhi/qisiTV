@@ -155,6 +155,9 @@ export async function browserLikeAIRequest(path: string, apiKey: string, init: R
     const response = await fetchImpl(`${service.prefix}${path}`, { ...init, headers, credentials: "omit", cache: "no-store", redirect: "error" });
     if (!response.ok) {
         await response.body?.cancel();
+        if (service.prefix === BROWSER_LIKEAI_PREFIX && response.status === 503 && response.headers.get("X-QisiTV-Relay-Status") === "secure_upstream_unavailable") {
+            throw new LikeAIRequestError("新版 LikeAI 安全线路尚未就绪，请稍后再试。已有任务可保留并继续取回。", true);
+        }
         const message = response.status === 401 ? "API Key 无效或已过期，请在模型配置中检查" : response.status === 402 ? "qisi API 余额或密钥额度不足，请先充值或调整密钥额度" : response.status === 429 ? "请求过于频繁，请稍后再操作" : `${service.name} 请求失败（HTTP ${response.status}）`;
         throw new LikeAIRequestError(message, service.bearer && [400, 401, 402, 403, 404, 413, 415, 422, 429].includes(response.status));
     }

@@ -48,6 +48,7 @@ class MemoryDirectory implements ProjectDirectoryHandle {
 const project = (id = "p-001"): CanvasProject => ({ id, title: "起司广告", createdAt: "2026-01-01", updatedAt: "2026-01-01", nodes: [], connections: [], chatSessions: [], activeChatId: null, backgroundMode: "dots", showImageInfo: false, viewport: { x: 0, y: 0, k: 1 }, directorScenes: [] } as CanvasProject);
 function fixture() {
     const root = new MemoryDirectory("qisiTV 项目");
+    let selected: ProjectDirectoryHandle = root;
     const blobs = new Map<string, Blob>();
     const drawingBundles = new Map<string, any>();
     const restoredDrawings = new Map<string, any>();
@@ -56,7 +57,7 @@ function fixture() {
     const locks: string[] = [];
     const dependencies = {
         supported: () => true,
-        pick: async () => root,
+        pick: async () => selected,
         readHandle: async () => remembered,
         rememberHandle: async (handle: ProjectDirectoryHandle) => { remembered = handle; },
         readBlob: async (key: string) => blobs.get(key) || null,
@@ -71,7 +72,7 @@ function fixture() {
             return result;
         },
     };
-    return { root, blobs, drawingBundles, restoredDrawings, locks, create: () => createProjectFolderStorage(dependencies) };
+    return { root, blobs, drawingBundles, restoredDrawings, locks, select: (directory: MemoryDirectory) => { selected = directory; }, create: () => createProjectFolderStorage(dependencies) };
 }
 async function manifest(root: MemoryDirectory, name: string) {
     return JSON.parse(await (await (await root.getDirectoryHandle(name)).getFileHandle("project.qisitv.json")).blob.text()) as ProjectFolderManifest;
@@ -91,7 +92,8 @@ test("an engine-adopted folder refuses browser saving, export, and restored cach
     await expect(storage.persist({ ...p, revision: saved.revision, title: "stale browser edit" })).rejects.toThrow("引擎接管");
     await expect(storage.exportFile(p.id, "export.png", new Blob(["bytes"]))).rejects.toThrow("引擎接管");
     await expect(storage.assertWritable(p.id)).rejects.toThrow("引擎接管");
-    await expect(storage.restore()).rejects.toThrow("引擎接管");
+    expect(await storage.restore()).toEqual([]);
+    expect(storage.getState().skippedDirectories?.[0]?.reason).toContain("引擎接管");
     expect(await file.blob.text()).toBe(before);
 });
 
@@ -111,10 +113,12 @@ test("a migration fence blocks the legacy writer even when the original v1 manif
     await expect(storage.persist({ ...p, revision: saved.revision, title: "stale edit" })).rejects.toThrow("开始迁移");
     await expect(storage.assertWritable(p.id)).rejects.toThrow("开始迁移");
     await expect(storage.exportFile(p.id, "result.png", new Blob(["bytes"]))).rejects.toThrow("开始迁移");
-    await expect(storage.restore()).rejects.toThrow("开始迁移");
+    expect(await storage.restore()).toEqual([]);
+    expect(storage.getState().skippedDirectories?.[0]?.reason).toContain("开始迁移");
     const restarted = f.create();
     await restarted.initialize();
-    await expect(restarted.restore()).rejects.toThrow("开始迁移");
+    expect(await restarted.restore()).toEqual([]);
+    expect(restarted.getState().skippedDirectories?.[0]?.reason).toContain("开始迁移");
     expect(await file.blob.text()).toBe(original);
 });
 
@@ -178,6 +182,27 @@ test("LikeAI output keys use their generated media directories", async () => {
     expect(keys.map((key) => document.media[key].path.split("/")[0])).toEqual(["images", "videos", "audio"]);
 });
 
+test("title edits reuse a verified immutable preview and a replaced preview saves its new bytes", async () => {
+    const f = fixture();
+    const storage = f.create();
+    await storage.pick();
+    const key = "video:local:one";
+    const make = (revision: number, content: string) => ({ ...project(), revision, title: `标题 ${revision}`, nodes: [{ id: "n", type: "video", metadata: { storageKey: key, content } }] } as CanvasProject);
+    f.blobs.set(key, new Blob(["original"], { type: "video/mp4" }));
+    const first = await storage.persist(make(0, "blob:original"));
+    const original = (await manifest(f.root, first.directoryName)).media[key];
+    const reads: string[] = [];
+    const getBlob = f.blobs.get.bind(f.blobs);
+    f.blobs.get = (id) => { reads.push(id); return getBlob(id); };
+    await storage.persist(make(1, "blob:original"));
+    expect(reads).toEqual([]);
+    f.blobs.set(key, new Blob(["replaced"], { type: "video/mp4" }));
+    await storage.persist(make(2, "blob:replaced"));
+    expect(reads).toEqual([key]);
+    const updated = (await manifest(f.root, first.directoryName)).media[key];
+    expect(updated.sha256).not.toBe(original.sha256);
+});
+
 test("an interrupted first manifest creation remains retryable without losing media", async () => {
     const f = fixture();
     const storage = f.create();
@@ -217,12 +242,53 @@ test("unsafe restored paths are rejected, and changed or missing media cannot si
     const originalPath = disk.media["image:x"].path;
     disk.media["image:x"].path = "../secret";
     file.blob = new Blob([JSON.stringify(disk)]);
-    await expect(storage.restore()).rejects.toThrow("项目媒体路径");
+    expect(await storage.restore()).toEqual([]);
+    expect(storage.getState().skippedDirectories?.[0]?.reason).toContain("项目媒体路径");
     disk.media["image:x"].path = originalPath;
     file.blob = new Blob([JSON.stringify(disk)]);
     const [folder, name] = originalPath.split("/");
     (await (await directory.getDirectoryHandle(folder)).getFileHandle(name)).blob = new Blob(["edited"]);
-    await expect(storage.restore()).rejects.toThrow("缺失或被修改");
+    expect(await storage.restore()).toEqual([]);
+    expect(storage.getState().skippedDirectories?.[0]?.reason).toContain("缺失或被修改");
+});
+
+test("one reserved and one corrupted project leave a healthy sibling editable", async () => {
+    const f = fixture();
+    const storage = f.create();
+    await storage.pick();
+    const healthy = await storage.persist(project("healthy"));
+    const reserved = await storage.persist(project("reserved"));
+    const broken = await storage.persist(project("broken"));
+    const metadata = await (await f.root.getDirectoryHandle(reserved.directoryName)).getDirectoryHandle(".qisitv");
+    await metadata.getFileHandle("migration-pending.json", { create: true });
+    (await (await f.root.getDirectoryHandle(broken.directoryName)).getFileHandle("project.qisitv.json")).blob = new Blob(["bad"]);
+    const reboot = f.create();
+    await reboot.initialize();
+    const restored = await reboot.restoreForHydration();
+    expect(restored.map((item) => item.id)).toEqual(["healthy"]);
+    expect(reboot.getState().skippedDirectories?.map((issue) => issue.directory).sort()).toEqual([broken.directoryName, reserved.directoryName].sort());
+    expect(reboot.getState().projectDirectories).toEqual({ healthy: healthy.directoryName });
+    expect((await reboot.persist({ ...restored[0], title: "Edited" })).revision).toBe(2);
+});
+
+test("fresh and delayed saves from another root cannot recreate an unbound disk project", async () => {
+    const f = fixture();
+    const a = f.create();
+    await a.pick();
+    const saved = await a.persist(project());
+    const other = new MemoryDirectory(f.root.name);
+    f.select(other);
+    await a.pick();
+    const stale = { ...project(), revision: saved.revision, title: "新标题" };
+    await expect(a.persist(stale)).rejects.toThrow("不在当前目录");
+    const b = f.create();
+    await b.initialize();
+    await expect(b.persist(stale)).rejects.toThrow("不在当前目录");
+    expect(other.children.size).toBe(0);
+    await b.persist(project("new-project"));
+    expect(Object.keys(b.getState().projectDirectories)).toEqual(["new-project"]);
+    f.select(f.root);
+    expect((await a.pick()).map((item) => item.id)).toEqual([project().id]);
 });
 
 test("permission revocation stops writes and soft deletion preserves the project directory", async () => {

@@ -55,36 +55,13 @@
         transform: translateY(-1px) rotate(-8deg);
     }
 
-    /* 原版顶栏正常同步只显示轻量图标；保存失败时露出文字提示，方便用户按报错指引点击处理。 */
-    .canvas-topbar [aria-label^="画布保存状态"]:not(.ant-btn-dangerous) .canvas-sync-status-label,
+    .canvas-topbar [aria-label^="画布保存状态"]:not(.ant-btn-dangerous):not(.canvas-website-save-status) .canvas-sync-status-label,
     .canvas-topbar [data-canvas-external-write-op] .canvas-sync-status-label { display: none; }
-    .canvas-topbar [aria-label^="画布保存状态"]:not(.ant-btn-dangerous) { width: 28px; min-width: 28px; padding-inline: 0; opacity: 0.72; }
-    .canvas-topbar [aria-label^="画布保存状态"].ant-btn-dangerous { width: auto; padding-inline: 8px; opacity: 1; }
-
-    .canvas-topbar .canvas-engine-folder-status .canvas-sync-status-label {
-        display: inline;
-    }
-
-    .canvas-topbar .canvas-folder-save-status [aria-label^="画布保存状态"] {
-        width: auto;
-        padding-inline: 8px;
-        opacity: 1;
-    }
-
-    @media (max-width: 650px) {
-        .canvas-folder-save-label { display: none; }
-    }
-
-
-    .canvas-topbar .canvas-engine-folder-status[aria-label^="画布保存状态"] {
-        width: auto;
-        flex-shrink: 0;
-        padding-inline: 8px;
-        opacity: 1;
-    }
-
-    @media (max-width: 650px) {
-        .canvas-topbar .canvas-engine-folder-status .canvas-sync-status-label { display: none; }
+    .canvas-topbar [aria-label^="画布保存状态"]:not(.ant-btn-dangerous):not(.canvas-website-save-status) { width: 28px; min-width: 28px; padding-inline: 0; opacity: 0.72; }
+    .canvas-topbar [aria-label^="画布保存状态"].ant-btn-dangerous,
+    .canvas-topbar .canvas-website-save-status { width: auto; min-width: 0; padding-inline: 8px; }
+    .canvas-topbar .canvas-website-save-status .canvas-sync-status-label {
+        display: block; max-width: min(160px, 27vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     }
 
     .canvas-topbar-project-cluster {

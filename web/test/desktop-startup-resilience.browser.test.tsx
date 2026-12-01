@@ -36,7 +36,7 @@ beforeAll(async () => {
         "@/services/model-config-repository": `export const commitModelConfig = async () => {};
             export const flushModelConfig = async () => {};
             export const hydrateModelConfig = async () => ({ config: { channels: [{ id: "ch-1" }] }, health: "ready" });`,
-        "@/lib/app-routing": 'export const appPathname = () => "/"; export const appPathnameFrom = (url) => String(url || "/"); export const appHref = (to) => String(to || "/");',
+        "@/lib/app-routing": 'export const appPathname = () => "/"; export const appSearch = () => ""; export const appPathnameFrom = (url) => String(url || "/"); export const appHref = (to) => String(to || "/");',
         "@/lib/workspace-route-modules": "export const preloadWorkspaceRoute = () => {};",
         "./application": `import { App } from "antd";
             import { createRoot } from "react-dom/client";

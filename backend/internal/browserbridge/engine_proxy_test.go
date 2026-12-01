@@ -86,7 +86,7 @@ func TestEngineRefusesLegacyCanvasToolsBeforeBrowserDispatch(t *testing.T) {
 	for _, operation := range []string{"canvas_current","canvas_apply","task_submit","asset_import"} {
 		_,err:=bridge.Call(context.Background(),operation,map[string]any{})
 		rpc,ok:=err.(*RPCError)
-		if !ok || rpc.Code!="NATIVE_AGENT_SETUP_REQUIRED" || !strings.Contains(rpc.Message,"/#/agents") {t.Fatalf("legacy %s did not fail closed: %v",operation,err)}
+		if !ok || rpc.Code!="NATIVE_AGENT_SETUP_REQUIRED" || !strings.Contains(rpc.Message,"/#/agents?workspace=engine") {t.Fatalf("legacy %s did not fail closed: %v",operation,err)}
 	}
 	if _,err:=bridge.Call(context.Background(),"canvas_list_sessions",nil);err!=nil {t.Fatal("pairing session discovery unavailable",err)}
 }

@@ -1,4 +1,4 @@
-import { isBrowserWorkspace, isEngineWebsite } from "@/services/browser-workspace";
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { likeAIEndpointError, likeAITransportHelp } from "@/lib/likeai-service";
 import { Alert, App, Button, Form, Input, Popconfirm, Segmented, Select } from "antd";
 import { Bug, ChevronDown, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
@@ -481,7 +481,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                                                         </Form.Item>
                                                     ) : (
                                                         <>
-                                                            <Form.Item label="API Key" extra={likeAITransportHelp(channel.baseUrl, isEngineWebsite())} htmlFor={`channel-${channel.id}-api-key`} className="mb-0 sm:col-span-1">
+                                                            <Form.Item label="API Key" extra={likeAITransportHelp(channel.baseUrl, !isBrowserWorkspace())} htmlFor={`channel-${channel.id}-api-key`} className="mb-0 sm:col-span-1">
                                                                 <Input.Password
                                                                     id={`channel-${channel.id}-api-key`}
                                                                     autoComplete="new-password"

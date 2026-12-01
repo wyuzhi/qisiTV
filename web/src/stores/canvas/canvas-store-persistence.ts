@@ -16,6 +16,8 @@ import type { TimelineProject } from "@/types/timeline";
 export type CanvasProject = {
     id: string;
     revision?: number;
+    /** A pre-existing browser draft awaits explicit inclusion in a disk directory. */
+    browserDraftOnly?: true;
     remoteContentHash?: string;
     /** Stable owner for the 1:N workspace-project -> canvases relationship. */
     workspaceProjectId?: string;
