@@ -13,10 +13,25 @@ type Segment struct {
 	Text    string `json:"text"`
 }
 
+type TranscriptWord struct {
+	Word    string `json:"word"`
+	StartMs int64  `json:"startMs"`
+	EndMs   int64  `json:"endMs"`
+}
+
+type Transcript struct {
+	Segments                []Segment
+	Words                   []TranscriptWord
+	WordTimestampsAvailable bool
+	Language                string
+}
+
 type Result struct {
-	Segments []Segment `json:"segments"`
-	SRT      string    `json:"srt"`
-	Language string    `json:"language"`
+	Segments                []Segment        `json:"segments"`
+	Words                   []TranscriptWord `json:"words,omitempty"`
+	WordTimestampsAvailable bool             `json:"wordTimestampsAvailable,omitempty"`
+	SRT                     string           `json:"srt"`
+	Language                string           `json:"language"`
 }
 
 type Media struct {

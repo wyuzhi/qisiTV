@@ -293,8 +293,8 @@ func TestBuiltinSeedSkillsIncludeLuckyPlusOnePackagesAndAuxiliaryFiles(t *testin
 	if err != nil {
 		t.Fatalf("AddedSkills: %v", err)
 	}
-	if len(addedByDefault) != 9 {
-		t.Fatalf("AddedSkills count = %d, want 9 default-added skills (3 lucky加一 + 6 official BeefTV)", len(addedByDefault))
+	if len(addedByDefault) != 12 {
+		t.Fatalf("AddedSkills count = %d, want 12 default-added skills (3 lucky加一 + 9 official BeefTV)", len(addedByDefault))
 	}
 
 	expected := []struct {
@@ -697,5 +697,73 @@ func TestEnsureBuiltinSkillsRetiresRemovedSeedSkillsWithoutTouchingUserSkills(t 
 	}
 	if _, err := svc.SkillDetail("owner", userPin.SkillID); err != nil {
 		t.Fatalf("user-installed skill was unexpectedly affected: %v", err)
+	}
+}
+
+func TestBuiltinSeedCommercialH3SkillsLoadAndValidateCleanly(t *testing.T) {
+	svc, db := agentSkillFixture(t)
+	if err := db.AutoMigrate(&model.Workspace{}); err != nil {
+		t.Fatalf("AutoMigrate Workspace: %v", err)
+	}
+	if err := db.Create(&model.Workspace{ID: "creator", Name: "创作工作区"}).Error; err != nil {
+		t.Fatalf("Create Workspace: %v", err)
+	}
+	if err := svc.EnsureBuiltinSkills(); err != nil {
+		t.Fatalf("EnsureBuiltinSkills: %v", err)
+	}
+	if err := svc.EnsureSkillPackages(); err != nil {
+		t.Fatalf("EnsureSkillPackages: %v", err)
+	}
+
+	cases := []struct {
+		id       string
+		name     string
+		tag      string
+		contains []string
+	}{
+		{
+			id:       "viral-video-clone",
+			name:     "爆款视频复刻",
+			tag:      "social",
+			contains: []string{"detectScenes", "sceneCutsMs", "media.transcribe", "media.review", "canvas.video.extract_frames", "480p", "768p"},
+		},
+		{
+			id:       "product-multilingual-ugc",
+			name:     "产品图多语种 UGC 带货",
+			tag:      "ecommerce",
+			contains: []string{"media.overview", "media.inspect", "generateAudio", "reference_to_video", "480p", "768p", "burnSubtitles"},
+		},
+		{
+			id:       "talking-head-auto-edit",
+			name:     "口播视频自动精剪包装",
+			tag:      "social",
+			contains: []string{"silenceNoiseDb", "silenceMinMs", "wordTimestamps", "canvas.video.separate_audio", "canvas.timeline.update", "file.export"},
+		},
+	}
+
+	for _, tc := range cases {
+		detail, err := svc.SkillDetail("creator", tc.id)
+		if err != nil {
+			t.Fatalf("SkillDetail(%s): %v", tc.id, err)
+		}
+		if detail.SkillName != tc.name || detail.Tag != tc.tag {
+			t.Fatalf("%s metadata = (name=%q, tag=%q), want (%q, %q)", tc.id, detail.SkillName, detail.Tag, tc.name, tc.tag)
+		}
+		if !detail.IsAdded || detail.IsPrivate || detail.OwnerUID != "beeftv-official" || detail.VersionID == "" || detail.ContentHash == "" {
+			t.Fatalf("%s unexpected state: %+v", tc.id, detail)
+		}
+		resource, err := svc.AgentVersion("creator", Pin{
+			SkillID:     detail.SkillID,
+			VersionID:   detail.VersionID,
+			ContentHash: detail.ContentHash,
+		})
+		if err != nil {
+			t.Fatalf("AgentVersion(%s): %v", tc.id, err)
+		}
+		for _, token := range tc.contains {
+			if !strings.Contains(resource.Instruction, token) {
+				t.Fatalf("%s instruction missing %q", tc.id, token)
+			}
+		}
 	}
 }

@@ -15,22 +15,33 @@ import (
 	"time"
 )
 
-type whisperSegment struct {
+const maxTranscriptWords = 4000
+
+type whisperWord struct {
+	Word  string  `json:"word"`
 	Start float64 `json:"start"`
 	End   float64 `json:"end"`
-	Text  string  `json:"text"`
+}
+
+type whisperSegment struct {
+	Start float64       `json:"start"`
+	End   float64       `json:"end"`
+	Text  string        `json:"text"`
+	Words []whisperWord `json:"words,omitempty"`
 }
 
 type whisperVerboseJSON struct {
 	Segments []whisperSegment `json:"segments"`
+	Words    []whisperWord    `json:"words,omitempty"`
 	Language string           `json:"language"`
 }
 
 type Client struct {
-	BaseURL string
-	HTTP    *http.Client
-	Model   string
-	APIKey  string
+	BaseURL        string
+	HTTP           *http.Client
+	Model          string
+	APIKey         string
+	WordTimestamps bool
 }
 
 func NewClient(baseURL string) *Client {
@@ -40,10 +51,27 @@ func NewClient(baseURL string) *Client {
 	}
 }
 
-func (c *Client) Transcribe(ctx context.Context, wavPath string, language string) ([]Segment, string, error) {
+func (c *Client) Transcribe(ctx context.Context, wavPath string, language string) (Transcript, error) {
 	if c == nil || c.BaseURL == "" {
-		return nil, "", fmt.Errorf("本地转写服务未配置：请设置 %s", BaseURLEnv)
+		return Transcript{}, fmt.Errorf("本地转写服务未配置：请设置 %s", BaseURLEnv)
 	}
+	wantCloudWordGranularity := c.WordTimestamps && c.Model != ""
+	transcript, status, errHint, err := c.doTranscribe(ctx, wavPath, language, wantCloudWordGranularity)
+	if err != nil && wantCloudWordGranularity && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity) && strings.Contains(errHint, "timestamp_granularities") {
+		// Upstream rejected timestamp_granularities[]; fall back cleanly without word timestamps.
+		transcript, _, _, err = c.doTranscribe(ctx, wavPath, language, false)
+	}
+	if err != nil {
+		return Transcript{}, err
+	}
+	if !c.WordTimestamps {
+		transcript.Words = nil
+		transcript.WordTimestampsAvailable = false
+	}
+	return transcript, nil
+}
+
+func (c *Client) doTranscribe(ctx context.Context, wavPath string, language string, requestWordGranularity bool) (Transcript, int, string, error) {
 	httpClient := c.HTTP
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: 20 * time.Minute}
@@ -52,38 +80,46 @@ func (c *Client) Transcribe(ctx context.Context, wavPath string, language string
 	writer := multipart.NewWriter(&body)
 	audio, err := os.Open(wavPath)
 	if err != nil {
-		return nil, "", fmt.Errorf("读取待转写音频失败: %w", err)
+		return Transcript{}, 0, "", fmt.Errorf("读取待转写音频失败: %w", err)
 	}
 	defer audio.Close()
 	if c.Model != "" {
 		info, err := audio.Stat()
 		if err != nil {
-			return nil, "", fmt.Errorf("读取音频大小失败")
+			return Transcript{}, 0, "", fmt.Errorf("读取音频大小失败")
 		}
 		if info.Size() > 25<<20 {
-			return nil, "", fmt.Errorf("云端转写音频超过 25 MB，请缩短素材后重试")
+			return Transcript{}, 0, "", fmt.Errorf("云端转写音频超过 25 MB，请缩短素材后重试")
 		}
 		if err := writer.WriteField("model", c.Model); err != nil {
-			return nil, "", err
+			return Transcript{}, 0, "", err
 		}
 	}
 	part, err := writer.CreateFormFile("file", filepath.Base(wavPath))
 	if err != nil {
-		return nil, "", err
+		return Transcript{}, 0, "", err
 	}
 	if _, err := io.Copy(part, audio); err != nil {
-		return nil, "", fmt.Errorf("上传音频失败: %w", err)
+		return Transcript{}, 0, "", fmt.Errorf("上传音频失败: %w", err)
 	}
 	if err := writer.WriteField("response_format", "verbose_json"); err != nil {
-		return nil, "", err
+		return Transcript{}, 0, "", err
+	}
+	if requestWordGranularity {
+		if err := writer.WriteField("timestamp_granularities[]", "segment"); err != nil {
+			return Transcript{}, 0, "", err
+		}
+		if err := writer.WriteField("timestamp_granularities[]", "word"); err != nil {
+			return Transcript{}, 0, "", err
+		}
 	}
 	if strings.TrimSpace(language) != "" {
 		if err := writer.WriteField("language", strings.TrimSpace(language)); err != nil {
-			return nil, "", err
+			return Transcript{}, 0, "", err
 		}
 	}
 	if err := writer.Close(); err != nil {
-		return nil, "", err
+		return Transcript{}, 0, "", err
 	}
 
 	endpoint := c.BaseURL + "/inference"
@@ -92,7 +128,7 @@ func (c *Client) Transcribe(ctx context.Context, wavPath string, language string
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &body)
 	if err != nil {
-		return nil, "", err
+		return Transcript{}, 0, "", err
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	if c.Model != "" {
@@ -104,39 +140,40 @@ func (c *Client) Transcribe(ctx context.Context, wavPath string, language string
 	resp, err := client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, "", ctx.Err()
+			return Transcript{}, 0, "", ctx.Err()
 		}
-		return nil, "", fmt.Errorf("无法连接转写服务，请检查连接后重试")
+		return Transcript{}, 0, "", fmt.Errorf("无法连接转写服务，请检查连接后重试")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		if c.Model != "" {
-			return nil, "", fmt.Errorf("云端转写失败（HTTP %d），请检查连接、余额或素材后重试", resp.StatusCode)
-		}
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 2048))
-		return nil, "", fmt.Errorf("本地转写服务返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+		hint := strings.ToLower(string(msg))
+		if c.Model != "" {
+			return Transcript{}, resp.StatusCode, hint, fmt.Errorf("云端转写失败（HTTP %d），请检查连接、余额或素材后重试", resp.StatusCode)
+		}
+		return Transcript{}, resp.StatusCode, hint, fmt.Errorf("本地转写服务返回 %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
 	payload, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
-		return nil, "", fmt.Errorf("读取转写结果失败: %w", err)
+		return Transcript{}, resp.StatusCode, "", fmt.Errorf("读取转写结果失败: %w", err)
 	}
-	segments, languageOut, err := DecodeVerboseJSON(payload)
+	transcript, err := DecodeVerboseJSON(payload)
 	if err != nil {
-		return nil, "", err
+		return Transcript{}, resp.StatusCode, "", err
 	}
-	if len(segments) == 0 {
+	if len(transcript.Segments) == 0 {
 		if c.Model == "" {
-			return nil, "", fmt.Errorf("本地转写服务未识别出语音内容")
+			return Transcript{}, resp.StatusCode, "", fmt.Errorf("本地转写服务未识别出语音内容")
 		}
-		return nil, "", fmt.Errorf("转写服务未返回带时间的字幕，请检查素材是否包含语音")
+		return Transcript{}, resp.StatusCode, "", fmt.Errorf("转写服务未返回带时间的字幕，请检查素材是否包含语音")
 	}
-	return segments, languageOut, nil
+	return transcript, resp.StatusCode, "", nil
 }
 
-func DecodeVerboseJSON(payload []byte) ([]Segment, string, error) {
+func DecodeVerboseJSON(payload []byte) (Transcript, error) {
 	var parsed whisperVerboseJSON
 	if err := json.Unmarshal(payload, &parsed); err != nil {
-		return nil, "", fmt.Errorf("转写结果解析失败: %w", err)
+		return Transcript{}, fmt.Errorf("转写结果解析失败: %w", err)
 	}
 	segments := make([]Segment, 0, len(parsed.Segments))
 	for _, seg := range parsed.Segments {
@@ -149,5 +186,39 @@ func DecodeVerboseJSON(payload []byte) ([]Segment, string, error) {
 			Text:    strings.TrimSpace(seg.Text),
 		})
 	}
-	return segments, parsed.Language, nil
+	rawWords := parsed.Words
+	if len(rawWords) == 0 {
+		for _, seg := range parsed.Segments {
+			if len(seg.Words) > 0 {
+				rawWords = append(rawWords, seg.Words...)
+			}
+		}
+	}
+	var words []TranscriptWord
+	if len(rawWords) > 0 {
+		limit := min(len(rawWords), maxTranscriptWords)
+		words = make([]TranscriptWord, 0, limit)
+		for _, item := range rawWords {
+			if len(words) >= maxTranscriptWords {
+				break
+			}
+			token := strings.TrimSpace(item.Word)
+			if token == "" || math.IsNaN(item.Start) || math.IsInf(item.Start, 0) || math.IsNaN(item.End) || math.IsInf(item.End, 0) {
+				continue
+			}
+			startMs := max(int64(0), int64(math.Round(item.Start*1000)))
+			endMs := max(startMs, int64(math.Round(item.End*1000)))
+			words = append(words, TranscriptWord{
+				Word:    token,
+				StartMs: startMs,
+				EndMs:   endMs,
+			})
+		}
+	}
+	return Transcript{
+		Segments:                segments,
+		Words:                   words,
+		WordTimestampsAvailable: len(words) > 0,
+		Language:                parsed.Language,
+	}, nil
 }

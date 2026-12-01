@@ -27,6 +27,7 @@ type mediaTranscribeArgs struct {
 	ExpectedVersion string `json:"expectedVersion,omitempty"`
 	Language        string `json:"language,omitempty"`
 	Model           string `json:"model,omitempty"`
+	WordTimestamps  bool   `json:"wordTimestamps,omitempty"`
 }
 
 type mediaTranscribeOpener struct {
@@ -58,7 +59,8 @@ func registerMediaTranscribe(r *Registry) {
 			`"resourceId":{"type":"string"},` +
 			`"expectedVersion":{"type":"string"},` +
 			`"language":{"type":"string","description":"可选 ISO 语言码，如 zh、en；省略自动识别"},` +
-			`"model":{"type":"string","description":"可选云端转写模型；省略使用本地免费 whisper.cpp，指定则走付费云端转写"}` +
+			`"model":{"type":"string","description":"可选云端转写模型；省略使用本地免费 whisper.cpp，指定则走付费云端转写"},` +
+			`"wordTimestamps":{"type":"boolean","description":"可选，为 true 时在云端转写请求词级时间戳（timestamp_granularities[]=word）；若上游或本地不支持则优雅降级仅返回 segments 且 wordTimestampsAvailable=false"}` +
 			`},"required":["canvasId"]}`),
 		Handler: runMediaTranscribe,
 	})
@@ -181,9 +183,11 @@ func runMediaTranscribe(ctx *Context, raw json.RawMessage) (any, error) {
 		}
 	}
 
+	clientCopy := *client
+	clientCopy.WordTimestamps = args.WordTimestamps
 	executor := &transcription.Executor{
 		Media:  mediaTranscribeOpener{opener: opener, userID: ctx.UserID, mimeType: resource.MimeType},
-		Client: client,
+		Client: &clientCopy,
 	}
 	result, runErr := executor.Run(ctx.Context, resourceID, args.Language, nil)
 	if runErr != nil {
@@ -208,10 +212,14 @@ func runMediaTranscribe(ctx *Context, raw json.RawMessage) (any, error) {
 			ResourceID: resourceID,
 			Version:    version,
 		},
-		"mode":     mode,
-		"segments": result.Segments,
-		"srt":      result.SRT,
-		"language": result.Language,
+		"mode":                    mode,
+		"segments":                result.Segments,
+		"srt":                     result.SRT,
+		"language":                result.Language,
+		"wordTimestampsAvailable": result.WordTimestampsAvailable,
+	}
+	if args.WordTimestamps && len(result.Words) > 0 {
+		out["words"] = result.Words
 	}
 	if effectiveModel != "" {
 		out["model"] = effectiveModel

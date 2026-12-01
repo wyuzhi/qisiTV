@@ -524,6 +524,9 @@ func TestMediaDiscoveryExplainsEvidenceAndInspectionModes(t *testing.T) {
 			if slices.Contains(schema.Required, "expectedVersion") || descriptor.Replay != "unsafe" {
 				t.Fatal("transcribe discovery contract mismatch")
 			}
+			if _, ok := schema.Properties["wordTimestamps"]; !ok {
+				t.Fatal("media.transcribe schema missing wordTimestamps")
+			}
 			continue
 		}
 		if slices.Contains(schema.Required, "expectedVersion") != (descriptor.ID != "media.overview") {
@@ -560,6 +563,11 @@ func TestMediaDiscoveryExplainsEvidenceAndInspectionModes(t *testing.T) {
 			if !strings.Contains(descriptor.Summary, "不能判断") {
 				t.Fatal("measurements imply sound understanding")
 			}
+			for _, prop := range []string{"detectScenes", "sceneThreshold", "silenceNoiseDb", "silenceMinMs"} {
+				if _, ok := schema.Properties[prop]; !ok {
+					t.Fatalf("media.check schema missing %s", prop)
+				}
+			}
 		}
 	}
 	if len(seen) != 5 {
@@ -583,5 +591,223 @@ func TestMediaOverviewIgnoresStaleExpectedVersion(t *testing.T) {
 	}
 	if overview.Source.Version == "" {
 		t.Fatal("media.overview must return current version")
+	}
+}
+
+func TestNativeMediaCheckSceneCutsDetectionAndBounds(t *testing.T) {
+	bin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg unavailable")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe unavailable")
+	}
+	path := filepath.Join(t.TempDir(), "scenes.mp4")
+	cmd := exec.Command(bin, "-nostdin", "-v", "error", "-y",
+		"-f", "lavfi", "-i", "color=c=black:s=160x120:r=24:d=1",
+		"-f", "lavfi", "-i", "color=c=white:s=160x120:r=24:d=1",
+		"-f", "lavfi", "-i", "color=c=black:s=160x120:r=24:d=1",
+		"-f", "lavfi", "-i", "color=c=white:s=160x120:r=24:d=1",
+		"-filter_complex", "[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0[v]",
+		"-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", path,
+	)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fixture: %v %s", err, out)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &mediaDomain{owner: "owner", data: data, mimeType: "video/mp4"}
+	overview, err := mediaTestCall(t, d, "media.overview", mediaArgs{CanvasID: "canvas", NodeID: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Default detectScenes=false leaves sceneCutsMs & sceneDetection omitted.
+	baseCheck, err := mediaTestCall(t, d, "media.check", mediaArgs{
+		CanvasID:        "canvas",
+		NodeID:          "node",
+		ExpectedVersion: overview.Source.Version,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(baseCheck.SceneCutsMs) != 0 || baseCheck.SceneDetection != nil {
+		t.Fatalf("default check should skip scene detection: cuts=%v meta=%+v", baseCheck.SceneCutsMs, baseCheck.SceneDetection)
+	}
+
+	// Full-range scene detection finds cuts at ~1000ms, ~2000ms, ~3000ms.
+	fullCheck, err := mediaTestCall(t, d, "media.check", mediaArgs{
+		CanvasID:        "canvas",
+		NodeID:          "node",
+		ExpectedVersion: overview.Source.Version,
+		DetectScenes:    true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fullCheck.SceneDetection == nil || fullCheck.SceneDetection.Threshold != 0.35 || fullCheck.SceneDetection.TimestampKind != "source_time" {
+		t.Fatalf("unexpected scene detection meta: %+v", fullCheck.SceneDetection)
+	}
+	wantFull := []int64{1000, 2000, 3000}
+	if len(fullCheck.SceneCutsMs) != len(wantFull) {
+		t.Fatalf("full sceneCutsMs = %v, want near %v", fullCheck.SceneCutsMs, wantFull)
+	}
+	for i, want := range wantFull {
+		if fullCheck.SceneCutsMs[i] < want-60 || fullCheck.SceneCutsMs[i] > want+60 {
+			t.Fatalf("cut[%d] = %d, want near %d (all=%v)", i, fullCheck.SceneCutsMs[i], want, fullCheck.SceneCutsMs)
+		}
+	}
+
+	// Bounded sub-range [500, 2500] reports source timestamps only inside [500, 2500].
+	thresh := 0.3
+	boundedCheck, err := mediaTestCall(t, d, "media.check", mediaArgs{
+		CanvasID:        "canvas",
+		NodeID:          "node",
+		ExpectedVersion: overview.Source.Version,
+		StartMs:         500,
+		EndMs:           2500,
+		DetectScenes:    true,
+		SceneThreshold:  &thresh,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if boundedCheck.SceneDetection == nil || boundedCheck.SceneDetection.Threshold != 0.3 {
+		t.Fatalf("custom threshold not echoed: %+v", boundedCheck.SceneDetection)
+	}
+	wantBounded := []int64{1000, 2000}
+	if len(boundedCheck.SceneCutsMs) != len(wantBounded) {
+		t.Fatalf("bounded sceneCutsMs = %v, want near %v", boundedCheck.SceneCutsMs, wantBounded)
+	}
+	for i, want := range wantBounded {
+		if boundedCheck.SceneCutsMs[i] < 500 || boundedCheck.SceneCutsMs[i] > 2500 || boundedCheck.SceneCutsMs[i] < want-60 || boundedCheck.SceneCutsMs[i] > want+60 {
+			t.Fatalf("bounded cut[%d] = %d, want near %d", i, boundedCheck.SceneCutsMs[i], want)
+		}
+	}
+
+	// Static single-color clip with detectScenes=true succeeds cleanly with 0 cuts.
+	staticDomain := &mediaDomain{owner: "owner", data: nativeMediaFixture(t, false, false), mimeType: "video/mp4"}
+	staticOverview, err := mediaTestCall(t, staticDomain, "media.overview", mediaArgs{CanvasID: "canvas", NodeID: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	highThresh := 0.9
+	staticCheck, err := mediaTestCall(t, staticDomain, "media.check", mediaArgs{
+		CanvasID:        "canvas",
+		NodeID:          "node",
+		ExpectedVersion: staticOverview.Source.Version,
+		DetectScenes:    true,
+		SceneThreshold:  &highThresh,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(staticCheck.SceneCutsMs) != 0 || staticCheck.SceneDetection == nil || staticCheck.SceneDetection.Threshold != 0.9 {
+		t.Fatalf("static check = cuts:%v meta:%+v", staticCheck.SceneCutsMs, staticCheck.SceneDetection)
+	}
+}
+
+func TestNativeMediaCheckCustomSilenceThresholds(t *testing.T) {
+	bin, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg unavailable")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe unavailable")
+	}
+	// Audio (3.0s):
+	//   [0.0, 0.6]: loud speech tone (~-6 dB)
+	//   [0.6, 1.3]: noisy room-tone pause (700ms at amplitude 0.04 ≈ -28 dB)
+	//   [1.3, 2.0]: loud speech tone (~-6 dB)
+	//   [2.0, 2.25]: dead silence (250ms at amplitude 0)
+	//   [2.25, 3.0]: loud speech tone (~-6 dB)
+	expr := "if(between(t,0.6,1.3),0.04*sin(2*PI*220*t),if(between(t,2.0,2.25),0,0.5*sin(2*PI*440*t)))"
+	output := filepath.Join(t.TempDir(), "noisy_pause.wav")
+	cmd := exec.Command(bin, "-nostdin", "-v", "error", "-f", "lavfi", "-i", "aevalsrc='"+expr+"':s=24000:d=3.0", "-c:a", "pcm_s16le", output)
+	if raw, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fixture: %v %s", err, raw)
+	}
+	data, err := os.ReadFile(output)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := &mediaDomain{owner: "owner", data: data, mimeType: "audio/wav"}
+	overview, err := mediaTestCall(t, d, "media.overview", mediaArgs{CanvasID: "canvas", NodeID: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Default (-35dB, 120ms): ignores -28dB noisy pause, catches 250ms dead silence.
+	defCheck, err := mediaTestCall(t, d, "media.check", mediaArgs{
+		CanvasID:        "canvas",
+		NodeID:          "node",
+		ExpectedVersion: overview.Source.Version,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(defCheck.SilenceIntervals) != 1 || defCheck.SilenceIntervals[0].StartMs < 1950 || defCheck.SilenceIntervals[0].EndMs > 2300 {
+		t.Fatalf("default check intervals = %+v, want single interval near [2000,2250]", defCheck.SilenceIntervals)
+	}
+
+	// Custom (-20dB, 400ms): catches 700ms noisy pause [600,1300], ignores 250ms gap (< 400ms).
+	noiseDB := -20.0
+	minMs := 400
+	tunedCheck, err := mediaTestCall(t, d, "media.check", mediaArgs{
+		CanvasID:        "canvas",
+		NodeID:          "node",
+		ExpectedVersion: overview.Source.Version,
+		SilenceNoiseDB:  &noiseDB,
+		SilenceMinMs:    &minMs,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tunedCheck.SilenceDetection == nil || tunedCheck.SilenceDetection.NoiseDB != -20 || tunedCheck.SilenceDetection.MinimumDurationMs != 400 {
+		t.Fatalf("tuned silence detection meta = %+v", tunedCheck.SilenceDetection)
+	}
+	if len(tunedCheck.SilenceIntervals) != 1 || tunedCheck.SilenceIntervals[0].StartMs < 550 || tunedCheck.SilenceIntervals[0].StartMs > 650 || tunedCheck.SilenceIntervals[0].EndMs < 1250 || tunedCheck.SilenceIntervals[0].EndMs > 1350 {
+		t.Fatalf("tuned check intervals = %+v, want single interval near [600,1300]", tunedCheck.SilenceIntervals)
+	}
+}
+
+func TestMediaCheckOptionValidationAndSceneParserBounds(t *testing.T) {
+	d := &mediaDomain{owner: "owner"}
+	for _, tc := range []struct {
+		op  string
+		raw string
+	}{
+		{"media.overview", `{"canvasId":"canvas","nodeId":"node","detectScenes":true}`},
+		{"media.inspect", `{"canvasId":"canvas","nodeId":"node","expectedVersion":"v","silenceNoiseDb":-30}`},
+		{"media.check", `{"canvasId":"canvas","nodeId":"node","expectedVersion":"v","sceneThreshold":0.05}`},
+		{"media.check", `{"canvasId":"canvas","nodeId":"node","expectedVersion":"v","sceneThreshold":0.95}`},
+		{"media.check", `{"canvasId":"canvas","nodeId":"node","expectedVersion":"v","silenceNoiseDb":-65}`},
+		{"media.check", `{"canvasId":"canvas","nodeId":"node","expectedVersion":"v","silenceNoiseDb":0}`},
+		{"media.check", `{"canvasId":"canvas","nodeId":"node","expectedVersion":"v","silenceMinMs":50}`},
+		{"media.check", `{"canvasId":"canvas","nodeId":"node","expectedVersion":"v","silenceMinMs":6000}`},
+	} {
+		if _, err := runMedia(&Context{Context: context.Background(), UserID: "owner", Domain: d}, tc.op, json.RawMessage(tc.raw)); AsError(err) == nil || AsError(err).Reason != "invalid_media_check" {
+			t.Fatalf("%s %s: got %v, want invalid_media_check", tc.op, tc.raw, err)
+		}
+	}
+	if d.opens != 0 {
+		t.Fatalf("invalid media.check options opened source %d times", d.opens)
+	}
+
+	log := strings.Join([]string{
+		"[Parsed_showinfo_3 @ 0x1] n:0 pts:1 pts_time:-0.1",
+		"[Parsed_showinfo_3 @ 0x1] n:1 pts:2 pts_time:2.5",
+		"[Parsed_showinfo_3 @ 0x1] n:2 pts:3 pts_time:1.0",
+		"[Parsed_showinfo_3 @ 0x1] n:3 pts:4 pts_time:1.0",
+		"[Parsed_showinfo_3 @ 0x1] n:4 pts:5 pts_time:1.75",
+		"[Parsed_showinfo_3 @ 0x1] n:5 pts:6 pts_time:9.0",
+		"unrelated pts_time:0.5",
+	}, "\n")
+	got := parseMediaSceneCuts(log, 1000, 4000, 2)
+	want := []int64{2000, 2750}
+	if !slices.Equal(got, want) {
+		t.Fatalf("parseMediaSceneCuts = %v, want %v", got, want)
 	}
 }

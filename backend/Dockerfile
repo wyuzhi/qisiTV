@@ -37,7 +37,9 @@ COPY agent-host ./
 
 FROM node:24.22.1-alpine
 
-RUN apk add --no-cache ca-certificates tzdata wget ffmpeg fontconfig font-noto-cjk \
+RUN apk add --no-cache ca-certificates tzdata wget ffmpeg fontconfig \
+        font-noto font-noto-cjk font-noto-arabic font-noto-thai font-noto-devanagari \
+    && fc-cache -f \
     && addgroup -S app \
     && adduser -S app -G app
 

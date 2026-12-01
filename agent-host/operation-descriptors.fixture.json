@@ -2760,7 +2760,7 @@
   {
     "id": "media.check",
     "category": "media",
-    "summary": "客观测量黑屏、音量与静音停顿；不能判断声音内容，不能替代实际听看",
+    "summary": "客观测量黑屏、音量、静音停顿与可选切点（detectScenes）；不能判断声音内容，不能替代实际听看",
     "readOnly": true,
     "scope": "canvas",
     "params": {
@@ -2796,6 +2796,28 @@
             "video",
             "audio"
           ]
+        },
+        "detectScenes": {
+          "type": "boolean",
+          "description": "是否运行画面切点检测（默认 false，零额外开销）"
+        },
+        "sceneThreshold": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 0.9,
+          "description": "切点检测敏感度阈值（0.1–0.9，默认 0.35）"
+        },
+        "silenceNoiseDb": {
+          "type": "number",
+          "minimum": -60,
+          "maximum": -10,
+          "description": "静音检测噪声阈值（-60 到 -10 dB，默认 -35）"
+        },
+        "silenceMinMs": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 5000,
+          "description": "静音最短持续毫秒数（100–5000，默认 120）"
         }
       },
       "required": [
@@ -3056,6 +3078,10 @@
         "model": {
           "type": "string",
           "description": "可选云端转写模型；省略使用本地免费 whisper.cpp，指定则走付费云端转写"
+        },
+        "wordTimestamps": {
+          "type": "boolean",
+          "description": "可选，为 true 时在云端转写请求词级时间戳（timestamp_granularities[]=word）；若上游或本地不支持则优雅降级仅返回 segments 且 wordTimestampsAvailable=false"
         }
       },
       "required": [

@@ -296,5 +296,80 @@
     "added_count": 0,
     "extra_info": "",
     "default_added": true
+  },
+  {
+    "skill_id": "viral-video-clone",
+    "skill_name": "爆款视频复刻",
+    "description": "将画布上的爆款参考视频拆解为切点节奏、逐字台词与镜头结构，替换为新选题、新人设或新产品，先用 480p 试样验收开头钩子与高潮镜，确认后再批量升 768p 生成并交付成片。",
+    "instruction": "# 爆款视频复刻工作流\n\n本技能把画布上已有的爆款参考视频拆解为可执行的节奏骨架（切点、台词、景别与情绪起伏），替换为用户的目标选题、人设或产品，并用「480p 试样过钩子与高潮 → 768p 批量出全片」的策略把生成预算花在确定能转化的版本上。\n\n## 1. 核对参考视频与模型目录\n\n1. 确认参考视频已位于当前画布节点（或已从素材库绑定到视频节点）；调用 `media.overview` 读取真实的 `version` 与 `durationMs`。\n2. 调用 `model.catalog` 查看当前工作区可用的 H3 系列视频模型（优先选用支持 `480p` / `768p`、`5–15` 秒与原生音画同出的 `minimax-h3-beeftv` 或目录内可用 H3 模型），核对分辨率、时长、画幅与参考上限。\n\n## 2. 拆解原片结构（优先免费工具：切点 + 逐字稿 + 关键帧 + 按需审片）\n\n在动手写新脚本前，先用真实工具把原片拆透，不靠猜：\n\n1. **切点与节奏测量（`media.check`，免费）**：传入 `expectedVersion` 与 `detectScenes: true`（可按原片剪辑节奏微调 `sceneThreshold`，默认 `0.35`），拿回 `sceneCutsMs` 镜头切点时间表，以及 `silenceIntervals`、`blackIntervals` 与 `meanDb`。\n2. **逐字台词提取（`media.transcribe`，本地默认免费）**：获取完整 `segments` 时间轴与 `srt`，标出前 3 秒钩子句、痛点展开段、高潮展示段和结尾行动号召（CTA）的时长占比。\n3. **关键帧抽图（`canvas.video.extract_frames`，免费）**：根据 `sceneCutsMs` 取各镜头代表时间点传入 `timesMs`（本地 FFmpeg 免费执行），把关键构图直接抽成画布图片节点；仅在需要清除原片硬字幕/水印作为纯净参考时，按需调用付费的 `canvas.video.smart_erase`（可先 `estimateOnly: true` 免费询价）。\n4. **静态抽帧与按需动作审片（优先免费 `media.inspect`，按需付费 `media.review`）**：先用免费 `media.inspect` 核对构图与转场帧；仅在需要判断钩子段/高潮段连续运镜、表演节奏或配音情绪时（单次 ≤15 秒），再按需调用付费 `media.review`。\n\n## 3. 替换选题 / 人设 / 产品并固化分镜\n\n1. 与用户确认本次要替换的核心元素（新产品、新人设、新行业、目标画幅 `9:16` / `16:9` 与目标语种），同时保留原片已验证的节奏骨架（前 3 秒强抓手、切镜频率与情绪拐点）。\n2. 调用 `project.bible.update` 锁定主角外貌、产品外观锚点、场景光影与声音风格；调用 `canvas.script.prepare` / `canvas.script.rows.append` 写入逐镜复刻脚本（包含每镜目标秒数、景别、动作节拍与对白）。\n\n## 4. 480p 低成本试样验收（3 秒钩子 + 核心高潮）\n\n**先用低分辨率验证最关键的两镜，未通过试样前绝不批量生成全片：**\n\n1. 在画布上优先创建并配置 **2 个关键试样视频节点**：① **开场钩子镜**（5 秒内呈现前 3 秒核心钩子），② **核心高潮 / 卖点特写镜**。\n2. 结合 `beeftv-h3-prompt` 用简洁英文书写景别、运镜、物理动作与声景设计，将原语言口播台词写在引号中；用 `canvas.nodes.create`、`canvas.edge.create` 与 `canvas.nodes.configure` 配置 `vquality: \"480p\"`、`generateAudio: \"true\"`（如模型支持）及参考图连线。\n3. 调用 `generation.estimate` 向用户展示试样预估费用，再经 `canvas.generation.propose` / `canvas.generation.submit` 提交并用 `task.wait` 等待落盘。\n4. 对试样调用 `media.overview`（带 `evidence`）或 `media.inspect` 实检并请用户确认；局部不满意只原地 `canvas.generation.regenerate` 调整。\n\n## 5. 批量升 768p 出片与时间线交付\n\n1. 试样通过后，补齐其余全部镜头节点，并用 `canvas.nodes.configure` 将全片镜头统一设为 `vquality: \"768p\"`；相邻镜头需高连贯衔接时，用 `canvas.video.extract_frames(preset=\"first_last\")` 免费抽首尾帧作为参考连线。\n2. 调用 `generation.estimate` 核对整批费用后经 `canvas.generation.propose` / `canvas.generation.submit` 批量提交并 `task.wait`；按 `beeftv-media-review` 原则逐镜快速排查穿帮与音频异常，只对异常单镜 `canvas.generation.regenerate`。\n3. 全部镜头就绪后，严格按各节点真实 `metadata.durationMs` 与 `beeftv-timeline-deliver` 规范编排时间线，配置多行 `lines` 字幕（`burnSubtitles: true`）与平滑混音淡变，调用 `canvas.timeline.deliver`（或 `canvas.timeline.update` + `canvas.timeline.render`）免费本地渲染并将 MP4 成片绑定到画布节点；按需用 `canvas.project.export` 导出可编辑工程 ZIP，或用 `file.export` 导出 `.srt` 字幕与文字脚本。",
+    "status": 1,
+    "markdown_url": "",
+    "create_time": 1796080000000,
+    "update_time": 1796080000000,
+    "source": 3,
+    "tag": "social",
+    "sort_weight": 99,
+    "is_private": false,
+    "like_count": 0,
+    "owner_uid": "beeftv-official",
+    "effective_user": {
+      "name": "BeefTV 官方",
+      "avatar_url": "",
+      "uid": "beeftv-official"
+    },
+    "showcase_media": [],
+    "added_count": 0,
+    "extra_info": "",
+    "default_added": true
+  },
+  {
+    "skill_id": "product-multilingual-ugc",
+    "skill_name": "产品图多语种 UGC 带货",
+    "description": "基于 1–3 张商品实拍图（可选参考商品链接）生成真人手持定妆首帧，用 H3 480p 并行跑 3 版 5 秒开头钩子 A/B 试样，选中优胜版后升 768p 并扩展多语种原生口播带货矩阵。",
+    "instruction": "# 产品图多语种 UGC 带货工作流\n\n本技能面向出海电商与品牌投流场景：基于用户提供的 1–3 张商品实拍图（可选补充商品页链接或卖点说明），先锁商品外观生成真人手持定妆首帧，再用 H3 `480p` 并行跑 3 版 5 秒开头钩子 A/B 试样，选中优胜方向后升 `768p` 并扩展多语种原生口播带货矩阵。\n\n## 1. 读图锁定产品锚点与模型能力\n\n1. 对画布上的 1–3 张商品图调用 `media.overview` 与 `media.inspect`（需要核对包装文字、Logo 或接口细节时使用 `imageCrop` 局部放大），如实记录产品外形、配色、材质、比例与印刷文字，绝不脑补图片中不存在的外观。\n2. 若用户提供了商品页链接或竞品信息，先调用 `web.fetch` / `web.search` 提炼核心卖点、痛点场景与信任背书。\n3. 调用 `model.catalog` 确认当前可用的 H3 系列视频模型（优先选用支持 `reference_to_video` 多参考、`480p` / `768p`、`5–15` 秒与原生音频的 `minimax-h3-beeftv` 或目录内可用 H3 模型）及生图模型键。\n4. 明确首发语种、待扩展的出海语种矩阵（如英文、西语、日语、泰语、阿拉伯语等）、目标画幅（短视频默认 `9:16`）与目标主播画像，调用 `project.bible.update` 锁定商品外观与主播风格。\n\n## 2. 制作真人手持定妆首帧（保证商品不走形）\n\n1. 在画布创建 1–2 个图片节点，用 `canvas.edge.create` 把用户上传的商品实拍图连入生图节点，生成贴近真实 TikTok / Reels 手机自拍质感的「真人手持产品定妆图」（自然室内光、清晰露出产品正面与手部握持比例，避免硬广棚拍感）。\n2. 生图完成后调用 `media.overview` / `media.inspect` 核对商品外形、颜色与标识是否和原图一致；有变形先原地 `canvas.generation.regenerate` 修准，再进入视频阶段。\n\n## 3. 480p 三版 5 秒开头钩子 A/B 试样（H3 Ref2VA 原生口播）\n\n1. 设计 **3 个不同转化角度的 5 秒开头钩子脚本**：\n   - **版本 A（痛点直击）**：前 2 秒抛出高频烦恼并立刻举出产品给出解法；\n   - **版本 B（实测反差 / 开箱演示）**：近景动手展示产品核心功能或质感细节；\n   - **版本 C（场景共鸣 / 口碑种草）**：以第一人称朋友安利口吻快速建立信任。\n2. 在画布并排创建 3 个视频节点，用 `canvas.edge.create` 同时连入商品原图与真人手持定妆图（走 H3 全能参考 `reference_to_video` / Ref2VA 锁商品与人物一致）。\n3. 调用 `canvas.nodes.configure` 统一设置：`vquality: \"480p\"`、`seconds: \"5\"`、`size: \"9:16\"`（按目标平台）、`generateAudio: \"true\"`。按 `beeftv-h3-prompt` 规范用简洁英文写清手机手持微抖、眼神交流、手部展示动作与真实室内声底，将首发语种口播台词写在引号中并标明自然语速与语气（5 秒内留出起止气口）。\n4. 调用 `generation.estimate` 向用户展示 3 版 480p 试样费用，经 `canvas.generation.propose` / `canvas.generation.submit` 并行提交并 `task.wait`。\n5. 试样完成后用 `media.overview`（带 `evidence`）逐条核对商品保真度、口型自然度与语音清晰度，呈报给用户选出优胜钩子。\n\n## 4. 优胜版升 768p + 多语种原生口播矩阵扩产\n\n1. 将用户选中的优胜版本（可按需扩展至 10–15 秒完整「钩子 + 卖点演示 + CTA」结构）用 `canvas.nodes.configure` 升至 `vquality: \"768p\"`。\n2. 为目标多语种矩阵创建并行视频节点，**复用同一组商品原图与定妆图参考连线**，仅把提示词中的口播台词、口音与本地消费习惯本土化改写，继续以 `generateAudio: \"true\"` 直接用 H3 原生音画同出生成各语种成片（口型与语气原生匹配，无需外接换嘴型步骤）。\n3. 调用 `generation.estimate` 确认批量费用后提交并 `task.wait`；如某语种需要单独压低环境声或叠加品牌背景音，可用 `canvas.video.separate_audio` 拆轨微调。\n\n## 5. 多语种字幕烧录与分语种成片交付\n\n1. 按 `beeftv-timeline-deliver` 规范读取每个语种视频节点的真实 `metadata.durationMs`，通过 `canvas.timeline.update` / `canvas.timeline.deliver` 为各语种分别编排时间线并开启 `burnSubtitles: true`，字幕用 `lines` 字符串数组控制合理断行，避开竖屏底部按钮区与产品展示区。\n2. 对每个语种成片调用 `media.overview` 与 `media.check` 确认无黑帧、字幕显示完整无乱码方框、人声电平清晰平衡，成片已直接绑定到画布节点；按需用 `canvas.project.export` 导出可编辑工程 ZIP，或用 `file.export` 导出多语种 `.srt` 字幕与带货文案。",
+    "status": 1,
+    "markdown_url": "",
+    "create_time": 1796080000000,
+    "update_time": 1796080000000,
+    "source": 3,
+    "tag": "ecommerce",
+    "sort_weight": 98,
+    "is_private": false,
+    "like_count": 0,
+    "owner_uid": "beeftv-official",
+    "effective_user": {
+      "name": "BeefTV 官方",
+      "avatar_url": "",
+      "uid": "beeftv-official"
+    },
+    "showcase_media": [],
+    "added_count": 0,
+    "extra_info": "",
+    "default_added": true
+  },
+  {
+    "skill_id": "talking-head-auto-edit",
+    "skill_name": "口播视频自动精剪包装",
+    "description": "针对 1–5 分钟口播原片，免费完成可调阈值静音去气口、词级转写与多行字幕烧录并导出；同时诊断 4–6 段画面单调区间，按需生成约 25 秒无声 H3 B-Roll 以 L-cut 覆盖升级质感。",
+    "instruction": "# 口播视频自动精剪包装工作流\n\n本技能针对 1–5 分钟干口播原片，采用「先免费完成去气口精剪 + 字幕烧录导出，再按需用无声 H3 B-Roll 升级视觉节奏」的两段式策略：先零成本交付一条节奏利落的可发成片，再把有限算力精准用在最能拉高完播率的 4–6 段枯燥口播上。\n\n## 1. 原片体检、可调阈值静音检测与词级转写（免费阶段）\n\n1. 确认 1–5 分钟口播视频已位于当前画布节点，先调用 `media.overview` 取得真实 `version` 与 `durationMs`。\n2. 调用 `media.check`（传 `expectedVersion`）检测响度与气口静音：\n   - 口播去停顿推荐显式传 `silenceMinMs: 350`（范围 `100–5000`，过滤正常句内换气、只抓明显停顿与卡壳空白）；\n   - 先观察返回的 `meanDb` / `peakDb` 与 `silenceIntervals`：若原片存在环境底噪导致静音漏检，可把 `silenceNoiseDb` 上调至 `-28` 到 `-22` dB 复测；若原片人声较轻被误判，可下调至 `-42` 到 `-38` dB（允许范围 `-60` 到 `-10` dB）。\n3. 调用 `media.transcribe` 并传 `wordTimestamps: true` 获取逐字稿、`segments` 与 `srt`：\n   - 当返回 `wordTimestampsAvailable: true` 时，结合 `words` 词级时间戳与 `silenceIntervals` 精确定位口误、重复起句和无效语气词；\n   - 当本地或上游不支持词级时间戳（`wordTimestampsAvailable: false`）时，正常使用返回的 `segments` 与 `silenceIntervals` 同样可完成高质量精剪，关键切口用 `media.inspect(mode=\"audio\")` 听取确认。\n\n## 2. 免费跳剪排轨、多行字幕烧录与初版导出\n\n1. 剔除长静音空白与明显口误段落，生成干净的保留片段列表（相邻发言段之间保留约 `120–200ms` 自然呼吸留白，避免切得过紧发硬）。\n2. 调用 `canvas.timeline.update` 构建时间线 v2（毫秒单位）：\n   - 按保留段依次排布 `video` 片段（精确填写 `sourceStartMs` 与 `durationMs`），首尾加 `fadeInMs: 120` / `fadeOutMs: 250` 防止切口爆音；\n   - 按跳剪后的新时间轴对齐口播逐字字幕，将短句按 `lines` 字符串数组写入 `subtitle` 轨（中文每行控制在 14–16 字内、英文适中），`output.burnSubtitles` 设为 `true`。\n3. 调用 `canvas.timeline.deliver`（或 `canvas.timeline.render` + `canvas.task.bind`）发起**免费本地 FFmpeg 渲染**并 `task.wait` 等待将 MP4 成片绑定到画布节点；按需用 `canvas.project.export` 导出可编辑工程 ZIP，或用 `file.export` 导出 `.srt` 字幕与文字精剪脚本。\n4. 对初版成片调用 `media.check` 与关键点 `media.inspect` 核对无黑帧、切口无爆音、字幕同步清晰，先向用户交付这条免费精剪成片。\n\n## 3. 诊断 4–6 段枯燥口播并提出无声 H3 B-Roll 升级方案\n\n免费初版交付后，结合逐字稿与画面节奏，主动挑出 **4–6 个画面单一、最适合插空镜或示意画面的口播区间**（如讲述抽象概念、列举生活场景、对比前后效果或提到具体物件，每段 4–5 秒，总计约 **20–25 秒**）：\n\n1. 向用户列出清晰的 B-Roll 提案表：精确成片时间点、对应口播金句、建议插入的画面内容。\n2. 调用 `model.catalog`（优先 `minimax-h3-beeftv` 等 H3 系列模型）与 `generation.estimate` 给出 `480p`（试样）或 `768p`（正式）的透明预估费用，**等待用户明确确认后再启动生成**。\n\n## 4. 生成无声 B-Roll 并以 Timeline v2 标准 L-cut 无缝叠入\n\n1. 用户批准后，为确认的 4–6 个段落创建视频节点，用 `canvas.nodes.configure` 配置 H3 模型、匹配口播画幅、`seconds: \"5\"` 与目标 `vquality`；按 `beeftv-h3-prompt` 写出高质感纯视觉空镜/演示动作提示词。若当前模型支持关闭声音则设 `generateAudio: \"false\"`；若线路默认带声，后续在时间线将 B-Roll 片段静音处理，绝不干扰原口播人声。提交生成并用 `task.wait` 等待，经 `media.overview` 逐段验收画面。\n2. **标准无重叠 L-cut 排轨（严守 Timeline v2 可见画面不可重叠规则）**：\n   - 先对原口播视频节点调用 `canvas.video.separate_audio` 免费拆出「独立音频节点」与「静音视频节点」；\n   - 在 `audio` 轨上连续保留全部跳剪后的原口播人声片段（人声流畅不中断）；\n   - 在 `video` 轨上，于每个 B-Roll 覆盖时间段将静音口播画面切开并**替换为对应的 B-Roll 视频片段**（同时将 B-Roll 片段 `volume` 设为 `0`，保证同一时间点只有一层可见画面），完整保留字幕轨。\n3. 调用 `canvas.timeline.deliver`（或 `canvas.timeline.update` + `canvas.timeline.render`）重新免费渲染并将最终包装 MP4 成片绑定到画布节点，经 `media.overview` / `media.check` 核对人声连贯、B-Roll 切入自然与字幕清晰后交付；按需用 `canvas.project.export` 导出工程 ZIP，或用 `file.export` 导出最终 `.srt` 字幕与口播文稿。",
+    "status": 1,
+    "markdown_url": "",
+    "create_time": 1796080000000,
+    "update_time": 1796080000000,
+    "source": 3,
+    "tag": "social",
+    "sort_weight": 97,
+    "is_private": false,
+    "like_count": 0,
+    "owner_uid": "beeftv-official",
+    "effective_user": {
+      "name": "BeefTV 官方",
+      "avatar_url": "",
+      "uid": "beeftv-official"
+    },
+    "showcase_media": [],
+    "added_count": 0,
+    "extra_info": "",
+    "default_added": true
   }
 ]
