@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { browserLikeAIRequest, buildLikeAICreateBody, likeAIInput, parseLikeAIResponse } from "../src/services/browser-likeai-client";
+import { LikeAIRequestError, browserLikeAIRequest, buildLikeAICreateBody, likeAIInput, parseLikeAIResponse } from "../src/services/browser-likeai-client";
 import { createBrowserLikeAITaskService, fetchBrowserLikeAIArtifact, restoreBrowserTaskReceiptsFromFolder, type BrowserLikeAITaskRecord, type BrowserLikeAITaskStore } from "../src/services/browser-likeai-tasks";
 import { readFolderTaskReceipts, writeFolderTaskReceipt } from "../src/services/browser-task-folder-receipts";
 import type { ProjectDirectoryHandle } from "../src/services/browser-project-folder";
+import { LIKEAI_SECURE_TRANSPORT_PAUSED, LIKEAI_SECURE_TRANSPORT_MESSAGE, OFFICIAL_LIKEAI_BASE_URL } from "../src/lib/likeai-service";
 import type { CanvasProject } from "../src/stores/canvas/use-canvas-store";
 import { BROWSER_REFERENCE_UPLOAD_LIMIT, inspectBrowserLikeAIReferences } from "../src/services/browser-likeai-references";
 import type { CreateTaskInput } from "../src/services/api/task-center";
@@ -412,6 +413,32 @@ describe("browser persisted LikeAI lifecycle", () => {
         expect(recovered[0].resultState).toBe("READY");
         expect(recovered[0].outputs?.[0].materializedAssetId).toBe("asset-before-repair");
         expect(f.calls).toEqual(["/task/create_task", "/task/query_task/provider-1", "download", "download"]);
+    });
+
+    test("pauses observation of an original receipt during a secure transport outage and manually resumes only its original ID", async () => {
+        const { directory } = receiptDirectory();
+        let offline = true;
+        const f = fixture({ request: async path => {
+            if (path === "/task/create_task") return { code: 200, data: { task_id: "paid-original", status: "queued" } };
+            expect(path).toBe("/task/query_task/paid-original");
+            if (offline) throw new LikeAIRequestError(LIKEAI_SECURE_TRANSPORT_MESSAGE, true, LIKEAI_SECURE_TRANSPORT_PAUSED);
+            return { code: 200, data: { task_id: "paid-original", status: "completed", result: { videos: ["https://media.example/result.mp4"] } } };
+        } });
+        const created = await f.service.create(request({ config: { channelId: "likeai", apiFormat: "likeai", interfaceType: "likeai-video", model: "example", baseUrl: OFFICIAL_LIKEAI_BASE_URL } }));
+        const paused = await f.service.query(created.id);
+        expect(paused.outcome?.phase).toBe("retrievable");
+        expect(paused.providerRequestId).toBe("paid-original");
+        await writeFolderTaskReceipt(directory, f.records.get(created.id)!);
+        const [restored] = await readFolderTaskReceipts(directory, "canvas-1");
+        expect(restored.task.errorCode).toBe(LIKEAI_SECURE_TRANSPORT_PAUSED);
+        expect(restored.task.outcome?.regenerate).toBe("blocked");
+        await f.reopen().list(20);
+        expect(f.calls).toEqual(["/task/create_task", "/task/query_task/paid-original"]);
+        offline = false;
+        const recovered = await f.reopen().query(created.id, undefined, "recover");
+        expect(recovered.status).toBe("succeeded");
+        expect(recovered.errorCode).toBeUndefined();
+        expect(f.calls).toEqual(["/task/create_task", "/task/query_task/paid-original", "/task/query_task/paid-original", "download"]);
     });
 
     test("does not make a paid request when persistence is unavailable", async () => {

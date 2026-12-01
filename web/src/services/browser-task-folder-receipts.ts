@@ -1,4 +1,4 @@
-import { isOfficialLikeAI, isQisiAPI, LEGACY_LIKEAI_BASE_URL } from "@/lib/likeai-service";
+import { LIKEAI_SECURE_TRANSPORT_PAUSED, LIKEAI_SECURE_TRANSPORT_MESSAGE, isOfficialLikeAI, isQisiAPI, LEGACY_LIKEAI_BASE_URL } from "@/lib/likeai-service";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import type { BrowserLikeAITaskRecord } from "./browser-likeai-tasks";
 import type { ProjectDirectoryHandle } from "./browser-project-folder";
@@ -42,6 +42,7 @@ export function reconcileFolderTaskReceipt(current: BrowserLikeAITaskRecord, inc
         needsChannelSelection: current.needsChannelSelection && incoming.needsChannelSelection,
         task: { ...a, providerRequestId: a.providerRequestId || b.providerRequestId, receiptRecorded: Boolean(a.providerRequestId || b.providerRequestId),
             clientOperationId: a.clientOperationId || b.clientOperationId, clientContext: a.clientContext || b.clientContext,
+            ...(a.stage === LIKEAI_SECURE_TRANSPORT_PAUSED || state.stage === LIKEAI_SECURE_TRANSPORT_PAUSED ? { errorCode: state.errorCode, error: state.error } : {}),
             status: state.status, stage: state.stage, resultState: allBound ? "READY" : state.resultState, outcome: state.outcome, updatedAt: state.updatedAt,
             outputs: outputs.size ? [...outputs.values()].sort((left, right) => left.outputIndex - right.outputIndex) : undefined } };
 }
@@ -102,7 +103,8 @@ export async function readFolderTaskReceipts(directory: ProjectDirectoryHandle, 
                 stage: typeof value.stage === "string" ? value.stage : undefined,
                 resultState: ["READY", "FAILED_RETRYABLE", "PENDING_MATERIALIZATION"].includes(value.resultState) ? value.resultState : undefined,
                 providerRequestId: value.providerRequestId, receiptRecorded: Boolean(value.providerRequestId),
-                outcome: !value.baseUrl && value.providerRequestId && value.resultState !== "READY" && value.status !== "failed" ? deliveryPendingTaskOutcome() : undefined,
+                outcome: (!value.baseUrl || value.stage === LIKEAI_SECURE_TRANSPORT_PAUSED) && value.providerRequestId && value.resultState !== "READY" && value.status !== "failed" ? deliveryPendingTaskOutcome() : undefined,
+                ...(value.stage === LIKEAI_SECURE_TRANSPORT_PAUSED ? { errorCode: LIKEAI_SECURE_TRANSPORT_PAUSED, error: LIKEAI_SECURE_TRANSPORT_MESSAGE } : {}),
                 clientOperationId: typeof value.clientOperationId === "string" ? value.clientOperationId : undefined,
                 clientContext: typeof value.nodeId === "string" ? { nodeId: value.nodeId } : undefined, createdAt: value.createdAt, updatedAt: value.updatedAt,
             },

@@ -4,7 +4,7 @@ import { getActiveUserScope } from "@/lib/user-scope";
 import type { BackendGenerationResult } from "@/services/api/generation-task";
 import type { CreateTaskInput, GenerationTask, GenerationTaskOutput } from "@/services/api/task-center";
 import { browserLikeAIRequest, buildLikeAICreateBody, likeAIInput, LikeAIRequestError, objectRecord, parseLikeAIResponse, validateLikeAIReferences, type LikeAIMode, type LikeAIReference } from "@/services/browser-likeai-client";
-import { isQisiAPI, likeAIService, normalizeServiceBaseUrl, LEGACY_LIKEAI_BASE_URL, OFFICIAL_LIKEAI_BASE_URL } from "@/lib/likeai-service";
+import { LIKEAI_SECURE_TRANSPORT_PAUSED, isQisiAPI, likeAIService, normalizeServiceBaseUrl, LEGACY_LIKEAI_BASE_URL, OFFICIAL_LIKEAI_BASE_URL } from "@/lib/likeai-service";
 import { withGenerationArtifactCommitLock } from "@/services/generation-asset-repository";
 import { inspectBrowserLikeAIReferences, prepareBrowserLikeAIReference } from "@/services/browser-likeai-references";
 import { isBrowserWorkspace } from "@/services/browser-workspace";
@@ -66,6 +66,10 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         if (parsed.taskId) {
             if (task.providerRequestId && task.providerRequestId !== parsed.taskId) throw new Error("LikeAI 返回了不同的任务标识");
             task.providerRequestId = parsed.taskId;
+        }
+        if (task.stage === LIKEAI_SECURE_TRANSPORT_PAUSED) {
+            task.error = undefined;
+            task.errorCode = undefined;
         }
         task.updatedAt = now();
         task.officialStatus = parsed.status === "succeeded" ? "completed" : parsed.status === "running" ? "processing" : parsed.status === "queued" ? "pending" : parsed.status;
@@ -137,7 +141,7 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         const task = record.task;
         if (mode === "observe" && record.fromFolder && task.resultState === "READY") return task;
         if (mode !== "refresh" && record.downloaded) return task;
-        if (mode === "observe" && (task.stage === "download_pending" || task.status === "failed" || task.status === "cancelled")) return task;
+        if (mode === "observe" && (task.stage === LIKEAI_SECURE_TRANSPORT_PAUSED || task.stage === "download_pending" || task.status === "failed" || task.status === "cancelled")) return task;
         if (!task.providerRequestId) {
             task.status = "failed";
             task.stage = "submission_uncertain";
@@ -157,7 +161,23 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         const baseUrl = record.serviceBaseUrl ?? LEGACY_LIKEAI_BASE_URL;
         const apiKey = await deps.credential(record.channelId, baseUrl);
         if (!record.remoteResult || mode !== "observe") {
-            const response = await deps.request(`/task/query_task/${task.providerRequestId}`, apiKey, { signal }, undefined, baseUrl);
+            let response: Record<string, unknown>;
+            try {
+                response = await deps.request(`/task/query_task/${task.providerRequestId}`, apiKey, { signal }, undefined, baseUrl);
+            } catch (error) {
+                if (!(error instanceof LikeAIRequestError) || error.reason !== LIKEAI_SECURE_TRANSPORT_PAUSED
+                    || (task.status !== "queued" && task.status !== "running")) throw error;
+                if (task.stage !== LIKEAI_SECURE_TRANSPORT_PAUSED) {
+                    task.stage = LIKEAI_SECURE_TRANSPORT_PAUSED;
+                    task.errorCode = error.reason;
+                    task.error = error.message;
+                    task.outcome = deliveryPendingTaskOutcome();
+                    task.updatedAt = now();
+                    await save(record);
+                }
+                if (mode !== "observe") throw error;
+                return task;
+            }
             record.needsChannelSelection = false;
             await recordResponse(record, response);
         }
@@ -336,6 +356,7 @@ function resultOutputs(result: BackendGenerationResult): GenerationTaskOutput[] 
 }
 
 function safePreparationError(error: unknown) {
+    if (error instanceof LikeAIRequestError && error.reason === LIKEAI_SECURE_TRANSPORT_PAUSED) return error.message;
     if (error instanceof Error && /参考素材|参考图片|参考视频|4 MB|本地素材/.test(error.message)) return error.message;
     return "准备参考素材失败，请检查本地素材和 LikeAI 配置后重新操作。";
 }

@@ -1,6 +1,6 @@
 import type { ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
 import type { BackendGenerationResult } from "@/services/api/generation-task";
-import { isOfficialLikeAI, isQisiAPI, likeAIService, OFFICIAL_LIKEAI_BASE_URL } from "@/lib/likeai-service";
+import { LIKEAI_SECURE_TRANSPORT_MESSAGE, LIKEAI_SECURE_TRANSPORT_PAUSED, isOfficialLikeAI, isQisiAPI, likeAIService, OFFICIAL_LIKEAI_BASE_URL } from "@/lib/likeai-service";
 
 export const BROWSER_LIKEAI_PREFIX = likeAIService().prefix;
 export type LikeAIMode = "image" | "video" | "audio" | "text";
@@ -141,7 +141,7 @@ function requiredMediaURL(image: LikeAIReference) {
 }
 
 export class LikeAIRequestError extends Error {
-    constructor(message: string, public readonly rejected: boolean) { super(message); }
+    constructor(message: string, public readonly rejected: boolean, public readonly reason?: string) { super(message); }
 }
 
 export async function browserLikeAIRequest(path: string, apiKey: string, init: RequestInit = {}, fetchImpl: typeof fetch = globalThis.fetch, baseUrl = OFFICIAL_LIKEAI_BASE_URL): Promise<Record<string, unknown>> {
@@ -155,8 +155,8 @@ export async function browserLikeAIRequest(path: string, apiKey: string, init: R
     const response = await fetchImpl(`${service.prefix}${path}`, { ...init, headers, credentials: "omit", cache: "no-store", redirect: "error" });
     if (!response.ok) {
         await response.body?.cancel();
-        if (service.prefix === BROWSER_LIKEAI_PREFIX && response.status === 503 && response.headers.get("X-QisiTV-Relay-Status") === "secure_upstream_unavailable") {
-            throw new LikeAIRequestError("新版 LikeAI 安全线路尚未就绪，请稍后再试。已有任务可保留并继续取回。", true);
+        if (service.prefix === BROWSER_LIKEAI_PREFIX && response.status === 503 && response.headers.get("X-QisiTV-Relay-Status") === LIKEAI_SECURE_TRANSPORT_PAUSED) {
+            throw new LikeAIRequestError(LIKEAI_SECURE_TRANSPORT_MESSAGE, true, LIKEAI_SECURE_TRANSPORT_PAUSED);
         }
         const message = response.status === 401 ? "API Key 无效或已过期，请在模型配置中检查" : response.status === 402 ? "qisi API 余额或密钥额度不足，请先充值或调整密钥额度" : response.status === 429 ? "请求过于频繁，请稍后再操作" : `${service.name} 请求失败（HTTP ${response.status}）`;
         throw new LikeAIRequestError(message, service.bearer && [400, 401, 402, 403, 404, 413, 415, 422, 429].includes(response.status));
