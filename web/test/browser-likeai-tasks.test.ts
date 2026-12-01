@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { browserLikeAIRequest, buildLikeAICreateBody, likeAIInput, parseLikeAIResponse } from "../src/services/browser-likeai-client";
-import { createBrowserLikeAITaskService, fetchBrowserLikeAIArtifact, type BrowserLikeAITaskRecord, type BrowserLikeAITaskStore } from "../src/services/browser-likeai-tasks";
+import { LikeAIRequestError, browserLikeAIRequest, buildLikeAICreateBody, likeAIInput, parseLikeAIResponse } from "../src/services/browser-likeai-client";
+import { createBrowserLikeAITaskService, fetchBrowserLikeAIArtifact, restoreBrowserTaskReceiptsFromFolder, type BrowserLikeAITaskRecord, type BrowserLikeAITaskStore } from "../src/services/browser-likeai-tasks";
+import { readFolderTaskReceipts, writeFolderTaskReceipt } from "../src/services/browser-task-folder-receipts";
+import type { ProjectDirectoryHandle } from "../src/services/browser-project-folder";
+import { LIKEAI_SECURE_TRANSPORT_PAUSED, LIKEAI_SECURE_TRANSPORT_MESSAGE, OFFICIAL_LIKEAI_BASE_URL } from "../src/lib/likeai-service";
+import type { CanvasProject } from "../src/stores/canvas/use-canvas-store";
 import { BROWSER_REFERENCE_UPLOAD_LIMIT, inspectBrowserLikeAIReferences } from "../src/services/browser-likeai-references";
 import type { CreateTaskInput } from "../src/services/api/task-center";
 import { prepareBackendGenerationTask, backendProviderConfig } from "../src/services/api/generation-task";
@@ -12,6 +16,19 @@ function request(overrides: Record<string, unknown> = {}): CreateTaskInput {
         metadata: { nodeId: "node-1", clientOperationId: "operation-1", batchIndex: 0, apiKey: "must-not-persist", providerOptions: { "likeai-video": { body: { private_field: "must-not-persist" } } } },
         ...overrides,
     } };
+}
+
+function receiptDirectory() {
+    const files = new Map<string, string>();
+    const file = (name: string) => ({
+        kind: "file" as const, name, getFile: async () => new File([files.get(name) ?? ""], name),
+        createWritable: async () => ({ write: async (body: Blob | string) => { files.set(name, typeof body === "string" ? body : await body.text()); }, close: async () => {}, abort: async () => {} }),
+    });
+    const directory: ProjectDirectoryHandle = {
+        kind: "directory", name: "temporary", getDirectoryHandle: async () => directory, getFileHandle: async (name) => file(name),
+        values: async function* () { for (const name of files.keys()) yield file(name); }, queryPermission: async () => "granted", requestPermission: async () => "granted",
+    };
+    return { directory, files };
 }
 
 function fixture(options: { request?: (path: string, init?: RequestInit) => Promise<Record<string, unknown>>; downloadFails?: boolean; storeFails?: boolean; withProjectWriteLock?: Parameters<typeof createBrowserLikeAITaskService>[0]["withProjectWriteLock"]; reference?: Parameters<typeof createBrowserLikeAITaskService>[0]["reference"]; stored?: (record: BrowserLikeAITaskRecord) => void; assertOwner?: () => void } = {}) {
@@ -48,10 +65,11 @@ function fixture(options: { request?: (path: string, init?: RequestInit) => Prom
             return path === "/task/create_task" ? { code: 200, data: { task_id: "provider-1", status: "queued" } }
                 : { code: 200, data: { task_id: "provider-1", status: "completed", result: { videos: ["https://media.example/result.mp4"] } } };
         },
-        download: async (result: { mode?: string; video?: { dataUrl: string } }) => {
+        download: async (result: { mode?: string; video?: { dataUrl: string }; images?: Array<{ dataUrl: string }> }) => {
             calls.push("download");
             if (downloadFails) throw new Error("CORS / quota");
             artifactPresent = true;
+            if (result.images) return { ...result, images: result.images.map((image, index) => ({ ...image, storageKey: "image:local:" + index })) } as never;
             return { ...result, video: { ...result.video!, storageKey: "video:local:result", mimeType: "video/mp4", bytes: 100 } } as never;
         },
     };
@@ -168,15 +186,16 @@ describe("browser persisted LikeAI lifecycle", () => {
         expect([...f.records.values()][0]?.task.errorCode).toBe("preparation_failed");
     });
 
-    test("abort after submission retains the uncertain receipt and never resubmits on reopening", async () => {
+    test("leaving the canvas after dispatch still records the final provider response once", async () => {
         const controller = new AbortController();
         const f = fixture({ request: async (_path, init) => {
-            expect(init?.signal).toBe(controller.signal);
+            expect(init?.signal).not.toBe(controller.signal);
             controller.abort();
-            throw new DOMException("Aborted", "AbortError");
+            expect(init?.signal?.aborted).toBe(false);
+            return { code: 200, data: { task_id: "provider-final", status: "failed" } };
         } });
         await expect(f.service.create(request(), controller.signal)).rejects.toMatchObject({ name: "AbortError" });
-        expect([...f.records.values()][0]?.task.errorCode).toBe("submission_uncertain");
+        expect([...f.records.values()][0]?.task).toMatchObject({ providerRequestId: "provider-final", status: "failed", stage: "failed" });
         await f.reopen().create(request());
         expect(f.calls).toEqual(["/task/create_task"]);
     });
@@ -188,6 +207,20 @@ describe("browser persisted LikeAI lifecycle", () => {
         expect(project).toBe("canvas-1");
         expect(f.calls).toEqual([]);
         expect(f.records.size).toBe(0);
+    });
+    test("the project directory lock is released while a provider request is pending", async () => {
+        let inLock = false;
+        const f = fixture({
+            withProjectWriteLock: async (_id, work) => {
+                expect(inLock).toBe(false); inLock = true;
+                try { return await work(); } finally { inLock = false; }
+            },
+            request: async () => {
+                expect(inLock).toBe(false);
+                return { code: 200, data: { task_id: "accepted-once", status: "queued" } };
+            },
+        });
+        expect((await f.service.create(request())).providerRequestId).toBe("accepted-once");
     });
     test("legacy receipts retain their own channel identity independently of engine provider config", async () => {
         const previousFlag = process.env.VITE_QISITV_BROWSER_ONLY;
@@ -260,6 +293,54 @@ describe("browser persisted LikeAI lifecycle", () => {
         expect(f.calls).toHaveLength(3);
     });
 
+    test("a clean browser restores an accepted task and its operation from its project folder without creating another task", async () => {
+        const saved = fixture();
+        const accepted = await saved.service.create(request());
+        const { directory, files } = receiptDirectory();
+        const record = saved.records.get(accepted.id)!;
+        record.remoteResult = { mode: "video", video: { url: "https://example.org/signed-url" } } as never;
+        record.task.inputJson = '{"apiKey":"test-only-secret"}';
+        await writeFolderTaskReceipt(directory, record);
+        expect([...files.values()].join("")).not.toMatch(/signed-url|test-only-secret|apiKey/i);
+        const fresh = fixture();
+        await restoreBrowserTaskReceiptsFromFolder({ id: "canvas-1", nodes: [] } as unknown as CanvasProject, directory, fresh.store);
+        expect((await fresh.service.find("operation-1", "canvas-1"))?.id).toBe(accepted.id);
+        expect((await fresh.service.query(accepted.id, undefined, "recover")).stage).toBe("completed");
+        expect((await fresh.service.create(request())).id).toBe(accepted.id);
+        expect(fresh.calls).toEqual(["/task/query_task/provider-1", "download"]);
+    });
+
+    test("stale profiles cannot erase the provider ID, terminal state or independently acknowledged outputs", async () => {
+        const f = fixture();
+        const accepted = await f.service.create(request());
+        const record = f.records.get(accepted.id)!;
+        const { directory } = receiptDirectory();
+        const project = { id: "canvas-1", nodes: [] } as unknown as CanvasProject;
+        const fresh = fixture();
+        const stale = structuredClone(record);
+        delete stale.task.providerRequestId;
+        stale.task.stage = "submitting";
+        await writeFolderTaskReceipt(directory, stale);
+        await restoreBrowserTaskReceiptsFromFolder(project, directory, fresh.store);
+        await writeFolderTaskReceipt(directory, record);
+        await restoreBrowserTaskReceiptsFromFolder(project, directory, fresh.store);
+        expect(fresh.records.get(accepted.id)?.task.providerRequestId).toBe("provider-1");
+        record.task.status = "succeeded";
+        record.task.resultState = "PENDING_MATERIALIZATION";
+        const outputs = [0, 1].map(outputIndex => ({ outputIndex, mediaType: "image" as const, providerArtifactRef: "image:local:" + outputIndex }));
+        for (const index of [0, 1]) {
+            record.task.outputs = outputs.map(item => item.outputIndex === index ? { ...item, materializedAssetId: "asset-" + index } : item);
+            await writeFolderTaskReceipt(directory, record);
+        }
+        stale.task.updatedAt = "2099-01-01";
+        await writeFolderTaskReceipt(directory, stale);
+        const [saved] = await readFolderTaskReceipts(directory, project.id);
+        expect(saved.task).toMatchObject({ providerRequestId: "provider-1", status: "succeeded", resultState: "READY" });
+        expect(saved.task.outputs?.map(output => output.materializedAssetId)).toEqual(["asset-0", "asset-1"]);
+        await restoreBrowserTaskReceiptsFromFolder(project, directory, fresh.store);
+        expect(fresh.records.get(accepted.id)?.task.resultState).toBe("READY");
+    });
+
     test("an explicit provider failure ends retrieval and is not resubmitted on reopen", async () => {
         const f = fixture({ request: async (path) => ({ code: 200, data: { task_id: "provider-1", status: path === "/task/create_task" ? "queued" : "failed" } }) });
         const original = await f.service.create(request());
@@ -326,15 +407,61 @@ describe("browser persisted LikeAI lifecycle", () => {
         await f.service.ensureDownloaded(accepted.id);
         expect(f.calls).toHaveLength(3);
         f.evictArtifact();
+        await f.service.confirmMaterializedOutputs(accepted.id, [{ outputIndex: 0, mediaType: "video", providerArtifactRef: "video:local:result", materializedAssetId: "asset-before-repair" }]);
         const recovered = await Promise.all([f.reopen().ensureDownloaded(accepted.id), f.service.ensureDownloaded(accepted.id)]);
         expect(recovered.map(task => task.stage)).toEqual(["completed", "completed"]);
+        expect(recovered[0].resultState).toBe("READY");
+        expect(recovered[0].outputs?.[0].materializedAssetId).toBe("asset-before-repair");
         expect(f.calls).toEqual(["/task/create_task", "/task/query_task/provider-1", "download", "download"]);
+    });
+
+    test("pauses observation of an original receipt during a secure transport outage and manually resumes only its original ID", async () => {
+        const { directory } = receiptDirectory();
+        let offline = true;
+        const f = fixture({ request: async path => {
+            if (path === "/task/create_task") return { code: 200, data: { task_id: "paid-original", status: "queued" } };
+            expect(path).toBe("/task/query_task/paid-original");
+            if (offline) throw new LikeAIRequestError(LIKEAI_SECURE_TRANSPORT_MESSAGE, true, LIKEAI_SECURE_TRANSPORT_PAUSED);
+            return { code: 200, data: { task_id: "paid-original", status: "completed", result: { videos: ["https://media.example/result.mp4"] } } };
+        } });
+        const created = await f.service.create(request({ config: { channelId: "likeai", apiFormat: "likeai", interfaceType: "likeai-video", model: "example", baseUrl: OFFICIAL_LIKEAI_BASE_URL } }));
+        const paused = await f.service.query(created.id);
+        expect(paused.outcome?.phase).toBe("retrievable");
+        expect(paused.providerRequestId).toBe("paid-original");
+        await writeFolderTaskReceipt(directory, f.records.get(created.id)!);
+        const [restored] = await readFolderTaskReceipts(directory, "canvas-1");
+        expect(restored.task.errorCode).toBe(LIKEAI_SECURE_TRANSPORT_PAUSED);
+        expect(restored.task.outcome?.regenerate).toBe("blocked");
+        await f.reopen().list(20);
+        expect(f.calls).toEqual(["/task/create_task", "/task/query_task/paid-original"]);
+        offline = false;
+        const recovered = await f.reopen().query(created.id, undefined, "recover");
+        expect(recovered.status).toBe("succeeded");
+        expect(recovered.errorCode).toBeUndefined();
+        expect(f.calls).toEqual(["/task/create_task", "/task/query_task/paid-original", "/task/query_task/paid-original", "download"]);
     });
 
     test("does not make a paid request when persistence is unavailable", async () => {
         const f = fixture({ storeFails: true });
         await expect(f.service.create(request())).rejects.toThrow("storage unavailable");
         expect(f.calls).toEqual([]);
+    });
+
+    test("repairing a missing image preserves its sibling's previous canvas binding", async () => {
+        const f = fixture({ request: async path => ({ code: 200, data: { task_id: "two-images",
+            ...(path === "/task/create_task" ? { status: "queued" } : { status: "completed", result: { images: ["https://example.test/a.png", "https://example.test/b.png"] } }),
+        } }) });
+        const input = request({ mode: "image", config: { ...request().input!.config as Record<string, unknown>, interfaceType: "likeai-image", model: "image-model" } });
+        const accepted = await f.service.create(input);
+        const completed = await f.service.query(accepted.id);
+        const [first, second] = completed.outputs!;
+        await f.service.confirmMaterializedOutputs(accepted.id, [{ ...first, materializedAssetId: "kept-first" }]);
+        f.evictArtifact();
+        const repaired = await f.service.ensureDownloaded(accepted.id);
+        expect(repaired.outputs?.[0].materializedAssetId).toBe("kept-first");
+        const bound = await f.service.confirmMaterializedOutputs(accepted.id, [{ ...second, materializedAssetId: "new-second" }]);
+        expect(bound.resultState).toBe("READY");
+        expect(f.calls.filter(path => path === "/task/create_task")).toHaveLength(1);
     });
 
     test("stops local waiting without claiming provider cancellation or resubmitting", async () => {
@@ -411,6 +538,29 @@ describe("LikeAI browser artifact downloads", () => {
         }) as typeof fetch;
         expect((await fetchBrowserLikeAIArtifact({ ...options, fetchImpl })).type).toBe("video/mp4");
         expect(count).toBe(1);
+    });
+
+    test("a timed-out direct attempt leaves a fresh relay deadline, while user cancellation stops both", async () => {
+        const attempt = new AbortController();
+        const original = AbortSignal.timeout;
+        const signals: AbortSignal[] = [];
+        let deadlines = 0;
+        AbortSignal.timeout = () => ++deadlines === 1 ? attempt.signal : new AbortController().signal;
+        try {
+            const fetchImpl = (async (_url: unknown, init?: RequestInit) => {
+                signals.push(init!.signal!);
+                if (signals.length === 1) { attempt.abort(); throw new DOMException("Timed out", "TimeoutError"); }
+                expect(init!.signal!.aborted).toBe(false);
+                return new Response(mp4);
+            }) as typeof fetch;
+            expect((await fetchBrowserLikeAIArtifact({ ...options, fetchImpl })).type).toBe("video/mp4");
+            expect(signals).toHaveLength(2);
+            const cancelled = new AbortController();
+            let count = 0;
+            const stopping = (async () => { count++; cancelled.abort(); throw new DOMException("Stopped", "AbortError"); }) as typeof fetch;
+            await expect(fetchBrowserLikeAIArtifact({ ...options, signal: cancelled.signal, fetchImpl: stopping })).rejects.toMatchObject({ name: "AbortError" });
+            expect(count).toBe(1);
+        } finally { AbortSignal.timeout = original; }
     });
 
     test("rejects incomplete downloads and HTML disguised as a video", async () => {

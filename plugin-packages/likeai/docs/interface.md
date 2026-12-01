@@ -1,6 +1,8 @@
 # LikeAI 接口与参数
 
-新渠道使用 FrameSkill 测试环境 `http://119.91.105.101:18282/api`，通过 `X-API-Key` 请求头发送为该地址填写的 `apiKey`。已保存的 `https://task.likeai.pro/task-api` 渠道继续使用原地址与原密钥。目录为免费 `GET /task/models`；创建为 `POST /task/create_task`；查询为 `GET /task/query_task/{task_id}`。
+FrameSkill 测试服务当前仅提供 HTTP。在原服务提供经过核实的 HTTPS 地址前，qisiTV 会暂停读取该渠道的模型目录、上传参考素材、创建任务和查询进度。已有测试服务任务保留原始回执与任务编号。已保存的 `https://task.likeai.pro/task-api` 渠道仍使用自己的地址与密钥，两个服务的回执与密钥分别保存。
+
+已启用的 HTTPS 渠道通过 `X-API-Key` 提交凭据。免费目录使用 `GET /task/models`，创建任务使用 `POST /task/create_task`，查询任务使用 `GET /task/query_task/{task_id}`。
 
 `model` 映射到 `api_name`；`prompt`、图片比例、视频时长/分辨率沿用画布字段。图片质量档位映射到 LikeAI `resolution`。首尾帧分别映射 `first_image_url`、`last_image_url`，普通参考图/视频/音频分别映射 `image_urls`、`video_urls`、`audio_urls`。本地素材只有实际提交时才通过 `/files` 临时上传；恢复查询不会重复上传或重复创建任务。
 

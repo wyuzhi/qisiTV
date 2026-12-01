@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"qisitv/backend/internal/channelurl"
 	"qisitv/backend/internal/desktopnet"
 )
 
@@ -54,6 +55,9 @@ func ValidateOutboundURL(rawURL string) (*url.URL, error) {
 // ValidateOutboundURLContext keeps DNS safety checks inside the caller's
 // cancellation/deadline, including reference-upload recovery budgets.
 func ValidateOutboundURLContext(ctx context.Context, rawURL string) (*url.URL, error) {
+	if channelurl.IsPlaintextLikeAI(rawURL) {
+		return nil, BadAuthRequest(channelurl.ErrLikeAIPlaintext.Error())
+	}
 	if requiresPublicHTTPS(ctx) {
 		return ValidatePublicHTTPSURLContext(ctx, rawURL)
 	}
@@ -82,6 +86,9 @@ func ValidateOutboundURLContext(ctx context.Context, rawURL string) (*url.URL, e
 // 用户自定义渠道不接受 URL 凭据；默认允许本机与局域网 HTTP/HTTPS 模型服务，
 // 当部署显式关闭私网出站（CANVAS_ALLOW_PRIVATE_UPSTREAMS=false）时仅允许白名单主机使用 HTTP。
 func ValidateCustomRelayURL(rawURL string) (*url.URL, error) {
+	if channelurl.IsPlaintextLikeAI(rawURL) {
+		return nil, BadAuthRequest(channelurl.ErrLikeAIPlaintext.Error())
+	}
 	if len(strings.TrimSpace(rawURL)) > 4096 {
 		return nil, BadAuthRequest("自定义渠道地址过长")
 	}
@@ -124,12 +131,21 @@ func OutboundHTTPClient(timeout time.Duration) *http.Client {
 
 func CustomRelayHTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
-		Transport: customRelayTransport,
+		Transport: relayPolicyTransport{},
 		Timeout:   timeout,
 		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
 			return errors.New("自定义渠道中转不允许重定向")
 		},
 	}
+}
+
+type relayPolicyTransport struct{}
+
+func (relayPolicyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if channelurl.IsPlaintextLikeAI(req.URL.String()) {
+		return nil, channelurl.ErrLikeAIPlaintext
+	}
+	return customRelayTransport.RoundTrip(req)
 }
 
 // ApplyDefaultOutboundHeaders 为所有服务端出网请求提供可识别的产品标识，

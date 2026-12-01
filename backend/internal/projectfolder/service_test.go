@@ -225,7 +225,7 @@ func TestConflictNeverOverwritesExternalManifestAndRejectsWrites(t *testing.T) {
 }
 
 func TestImportRejectsCorruptionEscapeAndIncompleteReceipts(t *testing.T) {
-	for _, which := range []string{"hash", "escape", "symlink", "missing-receipt", "running-receipt"} {
+	for _, which := range []string{"hash", "escape", "symlink", "missing-receipt", "running-receipt", "pending-download"} {
 		t.Run(which, func(t *testing.T) {
 			f := setup(t)
 			req := f.source(t, "canvas-one", true)
@@ -247,6 +247,8 @@ func TestImportRejectsCorruptionEscapeAndIncompleteReceipts(t *testing.T) {
 				req.Receipts = nil
 			case "running-receipt":
 				req.Receipts[0] = json.RawMessage(strings.Replace(string(req.Receipts[0]), "succeeded", "running", 1))
+			case "pending-download":
+				req.Receipts[0] = json.RawMessage(strings.Replace(string(req.Receipts[0]), `"status":"succeeded"`, `"status":"succeeded","stage":"download_pending","resultState":"FAILED_RETRYABLE"`, 1))
 			}
 			if _, err := f.service.Import(context.Background(), "owner", req); err == nil {
 				t.Fatal("invalid import succeeded")

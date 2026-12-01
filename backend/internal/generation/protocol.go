@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"qisitv/backend/internal/channelurl"
 	"qisitv/backend/internal/model"
 	"qisitv/backend/internal/protocol"
 
@@ -53,6 +54,9 @@ func DeclarativeProtocolPollPolicy(mode string) VideoPollPolicy {
 }
 
 func RunProtocolAdapterTaskWithPolicy(ctx context.Context, input Input, adapter protocol.Adapter, policy VideoPollPolicy) (map[string]interface{}, error) {
+	if err := checkLikeAITransport(ctx, input.Config.BaseURL); err != nil {
+		return nil, err
+	}
 	if input.Mode == "video" {
 		policy = videoPollPolicyForConfig(ctx, input.Config, policy)
 	}
@@ -271,6 +275,9 @@ func extractExplicitProviderJobID(body []byte) (string, error) {
 // queryProtocolAdapterVideoTask 只读取一次已有的声明式 Provider 任务。
 // 人工恢复走此路径，因此检查本地失败任务时绝不会创建第二个上游任务。
 func QueryProtocolAdapterVideoTask(ctx context.Context, input Input, adapter protocol.Adapter, taskID string) (map[string]interface{}, string, error) {
+	if channelurl.IsPlaintextLikeAI(input.Config.BaseURL) {
+		return nil, "", StatePendingError{TaskID: taskID, Cause: channelurl.ErrLikeAIPlaintext}
+	}
 	if provider, ok := adapter.(protocol.ModuleProvider); ok {
 		return queryModuleProviderOnce(ctx, input, provider, taskID)
 	}

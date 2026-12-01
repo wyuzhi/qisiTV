@@ -8,14 +8,14 @@ import { channelHasGenerationCredential, filterModelsByCapability, modelOptionsF
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import "./first-creation-guide.css";
 
-const lessons = [
-    { title: "连接算力", description: "在模型配置中为 qisi API 或 LikeAI 填入密钥，然后读取图片模型。" },
-    { title: "新建项目", description: "点击侧栏「新建项目」，打开一张新画布。" },
-    { title: "添加图片", description: "点击添加按钮，选择「图片」。" },
-    { title: "生成图片", description: "选中图片节点，输入描述并生成。" },
-    { title: "查看生成历史", description: "刚生成的图片会保存在这里。" },
-    { title: "继续创作", description: "打开刚才的项目，继续编辑。" },
-];
+const lessons = {
+    project: { title: "新建项目", description: "点击「新建项目」，打开画布。选择本机文件夹后，项目和素材会自动写入。" },
+    node: { title: "添加图片", description: "点击画布上的添加按钮，选择「图片」。" },
+    official: { title: "连接模型服务", description: "需要生成图片时，可配置 qisi API 或 LikeAI。你也可以跳过并继续编辑画布。" },
+    generate: { title: "生成图片", description: "选中图片节点，输入描述并生成。" },
+    assets: { title: "查看生成历史", description: "刚生成的图片会保存在这里。" },
+    return: { title: "继续创作", description: "打开刚才的项目，继续编辑。" },
+};
 const sample = "一只穿着黄色雨衣的小狗，站在雨后的街道上，温暖的插画风格。";
 
 export function OnboardingEntry({ compact = false }: { compact?: boolean }) {
@@ -78,12 +78,6 @@ export function FirstCreationGuide() {
         }
         if (step === "return" && !guide.visitedLibrary && ["/project", "/canvas", "/projects"].includes(pathname)) guide.bind({ visitedLibrary: true });
     }, [guide.status, step, pathname, search, projects, project, guide.projectId, guide.nodeId]);
-    useEffect(() => {
-        if (guide.status !== "active" || step !== "node" || !node?.createdAt || nodeStepStartedAt.current === null) return;
-        if (Date.parse(node.createdAt) < nodeStepStartedAt.current) return;
-        setHighlight(null);
-        guide.advance();
-    }, [guide.status, step, node, guide.advance]);
     useEffect(() => { setNotice(""); setHighlight(null); setCollapsed(false); }, [guide.step, guide.status]);
     useEffect(() => { const reset = () => setPosition(null); window.addEventListener("resize", reset); return () => window.removeEventListener("resize", reset); }, []);
     useEffect(() => {
@@ -178,8 +172,8 @@ export function FirstCreationGuide() {
             <div className="first-creation-actions"><Button onClick={dismiss}>稍后</Button><Button type="primary" onClick={() => { guide.restart(); goToLesson(onboardingSteps[0]); setWelcome(false); setCollapsed(false); }}>开始</Button></div>
         </AppModal>
         {guide.status === "active" && !welcome && <aside className={`first-creation-guide${/^\/canvas\/[^/]+/.test(pathname) ? " is-canvas" : ""}${collapsed ? " is-collapsed" : ""}`} style={position ? { left: position.x, top: position.y, right: "auto", bottom: "auto" } : undefined} aria-label="新手引导" data-step={step} data-canvas-no-zoom onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
-            <div className="first-creation-heading"><button type="button" className="first-creation-move" aria-label="移动引导卡，可拖动或使用方向键" title="拖动以移动引导" onPointerDown={(event) => { const bounds = event.currentTarget.closest("aside")!.getBoundingClientRect(); setDrag({ x: event.clientX, y: event.clientY, left: bounds.left, top: bounds.top }); event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={(event) => { if (!drag) return; const bounds = event.currentTarget.closest("aside")!.getBoundingClientRect(); setPosition({ x: Math.max(8, Math.min(window.innerWidth - bounds.width - 8, drag.left + event.clientX - drag.x)), y: Math.max(8, Math.min(window.innerHeight - bounds.height - 8, drag.top + event.clientY - drag.y)) }); }} onPointerUp={() => setDrag(null)} onPointerCancel={() => setDrag(null)} onKeyDown={(event) => { const delta: Record<string, [number, number]> = { ArrowUp: [0, -20], ArrowDown: [0, 20], ArrowLeft: [-20, 0], ArrowRight: [20, 0] }; if (!delta[event.key]) return; event.preventDefault(); const bounds = event.currentTarget.closest("aside")!.getBoundingClientRect(); setPosition({ x: Math.max(8, Math.min(window.innerWidth - bounds.width - 8, bounds.left + delta[event.key][0])), y: Math.max(8, Math.min(window.innerHeight - bounds.height - 8, bounds.top + delta[event.key][1])) }); }}><GripVertical size={15} /></button><button type="button" className="first-creation-expand" onClick={() => setCollapsed(!collapsed)} aria-expanded={!collapsed}><span>{collapsed ? lessons[guide.step].title : `新手引导 · ${guide.step + 1} / ${lessons.length}`}</span><ChevronDown size={15} /></button><button type="button" className="first-creation-close" aria-label="关闭引导" title="关闭引导" onClick={() => guide.pause()}><X size={17} /></button></div>
-            {!collapsed && <><h2>{lessons[guide.step].title}{ready && <Check size={16} className="first-creation-check" aria-label="已完成" />}</h2><p>{step === "official" && connected ? "已连接，选择你要使用的默认模型。" : step === "project" && project ? "点击项目名称，为它起个名字。" : lessons[guide.step].description}</p>
+            <div className="first-creation-heading"><button type="button" className="first-creation-move" aria-label="移动引导卡，可拖动或使用方向键" title="拖动以移动引导" onPointerDown={(event) => { const bounds = event.currentTarget.closest("aside")!.getBoundingClientRect(); setDrag({ x: event.clientX, y: event.clientY, left: bounds.left, top: bounds.top }); event.currentTarget.setPointerCapture(event.pointerId); }} onPointerMove={(event) => { if (!drag) return; const bounds = event.currentTarget.closest("aside")!.getBoundingClientRect(); setPosition({ x: Math.max(8, Math.min(window.innerWidth - bounds.width - 8, drag.left + event.clientX - drag.x)), y: Math.max(8, Math.min(window.innerHeight - bounds.height - 8, drag.top + event.clientY - drag.y)) }); }} onPointerUp={() => setDrag(null)} onPointerCancel={() => setDrag(null)} onKeyDown={(event) => { const delta: Record<string, [number, number]> = { ArrowUp: [0, -20], ArrowDown: [0, 20], ArrowLeft: [-20, 0], ArrowRight: [20, 0] }; if (!delta[event.key]) return; event.preventDefault(); const bounds = event.currentTarget.closest("aside")!.getBoundingClientRect(); setPosition({ x: Math.max(8, Math.min(window.innerWidth - bounds.width - 8, bounds.left + delta[event.key][0])), y: Math.max(8, Math.min(window.innerHeight - bounds.height - 8, bounds.top + delta[event.key][1])) }); }}><GripVertical size={15} /></button><button type="button" className="first-creation-expand" onClick={() => setCollapsed(!collapsed)} aria-expanded={!collapsed}><span>{collapsed ? lessons[step].title : `新手引导 · ${guide.step + 1} / ${onboardingSteps.length}`}</span><ChevronDown size={15} /></button><button type="button" className="first-creation-close" aria-label="关闭引导" title="关闭引导" onClick={() => guide.pause()}><X size={17} /></button></div>
+            {!collapsed && <><h2>{lessons[step].title}{ready && <Check size={16} className="first-creation-check" aria-label="已完成" />}</h2><p>{step === "official" && connected ? "已连接，选择你要使用的默认模型。" : step === "project" && project ? "点击项目名称，为它起个名字。" : lessons[step].description}</p>
                 {notice && <p role="status">{notice}</p>}
                 <div className="first-creation-footer"><div className="first-creation-secondary">
                     {step === "generate" && <button type="button" className="first-creation-copy" title={sample} onClick={() => { void navigator.clipboard.writeText(sample).then(() => setNotice("已复制，粘贴到提示词输入框。")).catch(() => setNotice("复制失败，请手动输入描述。")); }}><Copy size={13} />示例提示词</button>}

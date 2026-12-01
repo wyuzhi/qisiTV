@@ -103,6 +103,9 @@ func queryModuleProviderOnce(ctx context.Context, input Input, provider protocol
 
 // ListModuleProviderModels 让插件列出渠道能用的模型，给「读取模型」用。插件没写 models 时提示手动添加。
 func ListModuleProviderModels(ctx context.Context, provider protocol.ModuleProvider, baseURL, apiKey string) ([]modelcatalog.ChannelModelCatalogItem, error) {
+	if err := checkLikeAITransport(ctx, baseURL); err != nil {
+		return nil, err
+	}
 	call, err := moduleHostCall(provider, "models", map[string]any{"config": moduleConfig(baseURL, apiKey)})
 	if err != nil {
 		return nil, err
@@ -160,6 +163,9 @@ func moduleConfig(baseURL, apiKey string) map[string]any {
 }
 
 func callModuleProvider(ctx context.Context, input Input, provider protocol.ModuleProvider, method string, request protocol.GenerationRequest, taskID string, out any) error {
+	if err := checkLikeAITransport(ctx, input.Config.BaseURL); err != nil {
+		return err
+	}
 	args := map[string]any{"request": request, "config": moduleConfig(input.Config.BaseURL, input.Config.APIKey)}
 	if taskID != "" {
 		args["taskId"] = taskID

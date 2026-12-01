@@ -10,7 +10,7 @@
 
 此目录是网站转发函数及测试的规范源。发布前把 `api/` 和 `test/` 复制到 Astro 静态网站根目录，并把 `vercel.fragment.json` 的 rewrite 合并到网站 `vercel.json`（不要覆盖网站其他配置）。函数采用 Vercel Node.js Web Handler，不需要数据库、账户、平台密钥或新运行时依赖；开发类型检查使用 `@types/node`。
 
-网站从当前请求的 `X-API-Key` 读取 LikeAI 密钥，并发送到该连接对应的固定服务。新连接使用 `http://119.91.105.101:18282/api`，从转发服务器到 LikeAI 的一段使用明文 HTTP。旧连接和旧任务继续访问 `https://task.likeai.pro/task-api`。转发期间仅在内存中处理密钥、请求和素材。
+网站从当前请求的 `X-API-Key` 读取 LikeAI 密钥，并发送到该连接对应的固定服务。新版渠道由部署环境变量 `QISITV_LIKEAI_CURRENT_HTTPS_BASE_URL` 指向供应商为同一账户及任务库提供的公共 HTTPS API 基址（标准 443 端口）。部署前核对该地址与新版渠道的 Key、历史任务属于同一服务；不应填入旧服或其他模型平台地址。未配置安全线路时，该渠道返回 503，保留原有任务记录，不发送密钥或素材。旧连接和旧任务继续访问 `https://task.likeai.pro/task-api`。转发期间仅在内存中处理密钥、请求和素材。
 
 ## 浏览器合同
 

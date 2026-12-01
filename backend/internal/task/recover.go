@@ -2,9 +2,11 @@ package task
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 
+	"qisitv/backend/internal/channelurl"
 	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/kernel"
 	"qisitv/backend/internal/model"
@@ -29,6 +31,17 @@ func WithManualRecovery(ctx context.Context) context.Context {
 func ManualRecovery(ctx context.Context) bool {
 	manual, _ := ctx.Value(manualRecoveryKey{}).(bool)
 	return manual
+}
+
+// PausedLikeAIReceipt checks the saved task destination before looking up a current
+// channel or aging a receipt out. API keys are encrypted separately from the URL.
+func PausedLikeAIReceipt(rawInput string) bool {
+	var input struct {
+		Config struct {
+			BaseURL string `json:"baseUrl"`
+		} `json:"config"`
+	}
+	return json.Unmarshal([]byte(rawInput), &input) == nil && channelurl.IsPlaintextLikeAI(input.Config.BaseURL)
 }
 
 // RecoverTask performs a recovery pass (delivery resume, accepted image
@@ -77,6 +90,9 @@ func (s *Service) RecoverTask(ctx context.Context, userID, id string) (*model.Ta
 		}
 		return presentTask(s.deps.Present, *recovered)
 	case model.TaskStatusFailed:
+		if PausedLikeAIReceipt(task.InputJSON) {
+			return nil, kernel.BadAuthRequest(channelurl.ErrLikeAIPlaintext.Error())
+		}
 		if err := s.deps.Recovery.ResetBackoff(userID, task.ID); err != nil {
 			return nil, err
 		}

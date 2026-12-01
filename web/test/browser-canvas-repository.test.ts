@@ -48,16 +48,30 @@ beforeEach(() => {
 });
 
 
-test("selecting a directory confirms restored projects and migrates existing browser drafts through the save queue", async () => {
+test("opening a directory leaves browser drafts local until one is explicitly selected", async () => {
     const { mergeBrowserFolderProjects } = await import("../src/services/browser-folder-workspace");
     projects = [project("cached")];
     await persistBrowserCanvas("cached");
     expect(progress.get("browser-test\0cached")).toMatchObject({ storageTarget: "browser-cache" });
     folder = { supported: true, ready: true, status: "ready", rootName: "projects", projectDirectories: { disk: "existing" }, deletedProjectIds: [] };
     await mergeBrowserFolderProjects([project("disk")]);
+    expect(writes).toEqual([]);
+    expect(readBrowserCanvas("cached")?.browserDraftOnly).toBe(true);
+    await persistBrowserCanvas("cached");
+    expect(writes).toEqual([]);
+    await persistBrowserCanvas("cached", { bindDraft: true });
     expect(writes.map((item) => item.project.id)).toEqual(["cached"]);
+    expect(writes[0].project.browserDraftOnly).toBeUndefined();
     expect(progress.get("browser-test\0cached")).toMatchObject({ phase: "done", storageTarget: "project-folder" });
     expect(progress.get("browser-test\0disk")).toMatchObject({ phase: "done", storageTarget: "project-folder" });
+});
+
+test("a queued save cannot cross a directory switch during cache persistence", async () => {
+    projects = [project("cached")];
+    folder = { ...folder, ready: true, rootName: "A", status: "ready", selectionVersion: 1 };
+    flush = async () => { folder = { ...folder, rootName: "B", selectionVersion: 2 }; };
+    await expect(persistBrowserCanvas("cached")).rejects.toThrow("项目根目录已切换");
+    expect(writes).toEqual([]);
 });
 
 test("a canvas is usable without directory support and reports only browser persistence", async () => {

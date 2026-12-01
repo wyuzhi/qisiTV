@@ -44,10 +44,10 @@ export function generationTaskMetadata(task: GenerationTask): CanvasNodeMetadata
               : undefined,
         taskErrorCode: task.errorCode,
         taskFailureDiagnostics: task.failureDiagnostics,
-        taskProviderRequestId: inFlight ? undefined : task.providerRequestId,
+        taskProviderRequestId: !inFlight || task.id.startsWith("browser-") ? task.providerRequestId : undefined,
         taskProviderCancelStatus: inFlight ? undefined : task.providerCancelStatus,
         taskOfficialStatus: inFlight ? undefined : task.officialStatus,
-        taskReceiptRecorded: inFlight ? undefined : task.receiptRecorded,
+        taskReceiptRecorded: !inFlight || task.id.startsWith("browser-") ? task.receiptRecorded : undefined,
         taskCreatedAt: task.createdAt || task.created_at,
         taskUpdatedAt: inFlight ? undefined : (task.updatedAt || task.updated_at),
     };

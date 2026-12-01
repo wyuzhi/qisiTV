@@ -230,6 +230,13 @@ func validateReceipts(raws []json.RawMessage, project map[string]any, userID, ca
 		if status := stringValue(task, "status"); status == "queued" || status == "running" {
 			return nil, fmt.Errorf("browser task %s is still running; finish or stop local waiting before migration", id)
 		}
+		if stringValue(task, "status") == "succeeded" && stringValue(task, "stage") != "hidden" {
+			stage, state := stringValue(task, "stage"), stringValue(task, "resultState")
+			downloaded, marked := value["downloaded"].(bool)
+			if stage == "download_pending" || stage == "saving_result" || state == "FAILED_RETRYABLE" || state == "MATERIALIZING" || state == "PENDING_MATERIALIZATION" || (marked && !downloaded && state != "READY") {
+				return nil, fmt.Errorf("browser task %s still has a pending result; retrieve and save it before migration", id)
+			}
+		}
 		// inputJson/resultJson are JSON strings and must not bypass key redaction.
 		for _, field := range []string{"inputJson", "resultJson"} {
 			if encoded := stringValue(task, field); encoded != "" {

@@ -30,6 +30,9 @@ func likeAIUpscaleBody(model string, body map[string]any) (map[string]any, error
 }
 
 func ValidateLikeAIUpscaleInput(input Input) error {
+	if channelurl.IsPlaintextLikeAI(input.Config.BaseURL) {
+		return channelurl.ErrLikeAIPlaintext
+	}
 	kind := UpscaleMediaType(input.Config.Model)
 	if !IsLikeAIUpscaleModel(input.Config.Model) || input.Mode != kind || !channelurl.IsDirectLikeAI(input.Config.BaseURL) || input.Config.InterfaceType != "likeai-"+kind || input.Upscale == nil || input.Upscale.Factor != 1 || input.Upscale.OutputFormat != "" {
 		return errors.New("LikeAI 超清模型、渠道或参数无效")

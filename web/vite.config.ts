@@ -170,7 +170,7 @@ export default defineConfig({
                             test: /node_modules[\\/](?:antd|@ant-design|@rc-component|rc-[^\\/]+|dayjs)[\\/]/,
                             priority: 10,
                             entriesAware: true,
-                            entriesAwareMergeThreshold: 80 * 1024,
+                            entriesAwareMergeThreshold: 16 * 1024,
                         },
                     ],
                 },

@@ -14,6 +14,9 @@ import (
 // capability, hydration, workflow resume, placeholder resolution, then the
 // mode-specific upstream call. Config, secrets and style stay on typed ports.
 func Execute(ctx context.Context, input Input) (map[string]any, error) {
+	if err := checkLikeAITransport(ctx, input.Config.BaseURL); err != nil {
+		return nil, err
+	}
 	runtime, _ := RuntimeFromContext(ctx)
 	userID := strings.TrimSpace(runtime.Call.UserID)
 	if strings.TrimSpace(input.Mode) == "" && (runtime.Call.TaskType == "canvas_video" || strings.HasPrefix(runtime.Call.TaskType, "video_")) {
@@ -41,6 +44,9 @@ func Execute(ctx context.Context, input Input) (map[string]any, error) {
 	if runtime.Config != nil {
 		config, err := runtime.Config.Resolve(input.Config)
 		if err != nil {
+			return nil, err
+		}
+		if err := checkLikeAITransport(ctx, config.BaseURL); err != nil {
 			return nil, err
 		}
 		input.Config = config

@@ -297,7 +297,7 @@ export function CanvasNodePromptFooterControls({
                 onConfigChange(node.id, key === "count" ? { count: Number(value) || 1 } : { [key]: value });
             }}
             onImageControlsChange={(imageControls) => onConfigChange(node.id, { imageControls })}
-            onMissingConfig={() => navigateToSettings({ continueCreation: true })}
+            onMissingConfig={() => navigateToSettings({ continueCreation: true, returnNodeId: node.id })}
             onOpenChange={expanded ? undefined : onImageSettingsOpenChange}
         />
     ) : mode === "video" ? (
@@ -423,7 +423,7 @@ export function CanvasNodePromptFooterControls({
                         }}
                         capability={mode}
                         requirements={resolvedRequirements}
-                        onMissingConfig={() => navigateToSettings({ section: "channels", continueCreation: true })}
+                        onMissingConfig={() => navigateToSettings({ section: "channels", continueCreation: true, returnNodeId: node.id })}
                         variant="canvas"
                         showConfiguredModelName
                         showVideoPriceDetails={false}
@@ -432,11 +432,11 @@ export function CanvasNodePromptFooterControls({
                     <button
                         type="button"
                         className="canvas-composer-model-picker flex !h-7 min-w-0 items-center px-2 text-left !font-normal"
-                        aria-label="暂无模型可用，连接内置算力"
-                        title="暂无模型可用，连接内置算力"
-                        onClick={() => navigateToSettings({ section: "channels", continueCreation: true })}
+                        aria-label="连接模型服务"
+                        title="连接模型服务"
+                        onClick={() => navigateToSettings({ section: "channels", continueCreation: true, returnNodeId: node.id })}
                     >
-                        <span className="truncate">暂无模型可用，连接内置算力</span>
+                        <span className="truncate">连接模型服务</span>
                     </button>
                 )}
             </div>

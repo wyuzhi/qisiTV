@@ -1,6 +1,8 @@
 import localforage from "localforage";
 import { getActiveUserScope } from "@/lib/user-scope";
 import type { ProjectDirectoryHandle } from "@/services/browser-project-folder";
+import { readFolderTaskReceipts, reconcileFolderTaskReceipt } from "./browser-task-folder-receipts";
+import type { BrowserLikeAITaskRecord } from "./browser-likeai-tasks";
 
 const MANIFEST = "project.qisitv.json";
 const MAX_MANIFEST = 64 * 1024 * 1024;
@@ -20,7 +22,7 @@ export type BrowserFolderMigrationInput = {
 };
 type Dependencies = {
     root: () => Promise<ProjectDirectoryHandle | null>;
-    receipts: (scope: string, canvasId: string) => Promise<unknown[]>;
+    receipts: (scope: string, canvasId: string, directory: ProjectDirectoryHandle) => Promise<unknown[]>;
     lock: <T>(name: string, action: () => Promise<T>) => Promise<T>;
 };
 type Document = { format: string; formatVersion: number; revision: number; project: { id: string; title?: string }; engineAuthority?: { kind: string; canvasId: string; workspaceId: string }; deletedAt?: string };
@@ -47,6 +49,11 @@ function sanitizeReceipts(values: unknown[], canvasId: string): unknown[] {
         const task = record(record(value).task);
         if (typeof task.id !== "string" || !/^[A-Za-z0-9_-]{1,160}$/.test(task.id) || ids.has(task.id) || task.projectId !== canvasId) throw new Error("浏览器任务身份不完整，已停止迁移并保留原项目。");
         if (task.status === "running" || task.status === "queued") throw new Error("此项目仍有生成任务，请完成生成或停止本地等待后再迁移；迁移不会重发生成请求。");
+        if (task.status === "succeeded" && task.stage !== "hidden" && (task.stage === "download_pending" || task.stage === "saving_result"
+            || ["FAILED_RETRYABLE", "PENDING_MATERIALIZATION", "MATERIALIZING"].includes(String(task.resultState))
+            || (record(value).downloaded === false && task.resultState !== "READY"))) {
+            throw new Error("此项目仍有未写入画布的生成结果。请先在浏览器中取回原结果并保存项目，再接入引擎。");
+        }
         ids.add(task.id);
         return sanitize(value);
     });
@@ -84,7 +91,7 @@ export function createBrowserFolderMigration(deps: Dependencies) {
             if (before.document.project.id !== input.canvasId || before.document.deletedAt) throw new Error("原目录不属于当前项目，或项目已删除。");
             assertBrowserManifestWritable(before.document);
             if (before.document.formatVersion !== 1) throw new Error("当前项目格式不支持从浏览器迁移。");
-            const receipts = sanitizeReceipts(await deps.receipts(input.scope, input.canvasId), input.canvasId);
+            const receipts = sanitizeReceipts(await deps.receipts(input.scope, input.canvasId, directory), input.canvasId);
             const response = await input.send({ directory: input.directoryName, expectedManifestSha256: before.sha256, expectedWorkspaceId, receiptsComplete: true, receipts });
             if (response.canvasId !== input.canvasId || response.directory !== input.directoryName || response.pending || response.state !== "ready" || response.exportedRevision < before.document.revision) throw new Error(response.error || "引擎尚未确认项目落盘，请检查本机引擎状态；原记录已保留。");
             const after = await readDocument(directory);
@@ -99,15 +106,19 @@ const handles = localforage.createInstance({ name: "qisitv-folder-handles", stor
 const tasks = localforage.createInstance({ name: "qisitv-browser", storeName: "likeai_tasks" });
 export const migrateBrowserProjectFolder = createBrowserFolderMigration({
     root: () => handles.getItem<ProjectDirectoryHandle>("project-root"),
-    receipts: async (scope, canvasId) => {
-        const result: unknown[] = [];
+    receipts: async (scope, canvasId, directory) => {
+        const result = new Map<string, BrowserLikeAITaskRecord>();
         let otherScope = false;
-        await tasks.iterate<unknown, void>((value, key) => {
-            if (record(record(value).task).projectId !== canvasId) return;
-            if (key.startsWith(`${scope}:`)) result.push(value); else otherScope = true;
+        await tasks.iterate<BrowserLikeAITaskRecord, void>((value, key) => {
+            if (value?.task?.projectId !== canvasId) return;
+            if (key.startsWith(`${scope}:`)) result.set(value.task.id, value); else otherScope = true;
         });
-        if (!result.length && otherScope) throw new Error("此项目的任务记录位于另一个浏览器工作区，请从原工作区重新开始迁移；未将空记录视为迁移完成。");
-        return result;
+        if (otherScope) throw new Error("此项目的任务记录位于另一个浏览器工作区，请从原工作区重新开始迁移。");
+        for (const receipt of await readFolderTaskReceipts(directory, canvasId)) {
+            const local = result.get(receipt.task.id);
+            result.set(receipt.task.id, local ? reconcileFolderTaskReceipt(local, receipt) : receipt);
+        }
+        return [...result.values()];
     },
     lock: (name, action) => {
         if (!globalThis.navigator?.locks) throw new Error("当前浏览器不支持安全迁移，请使用最新版 Chrome 或 Edge。");

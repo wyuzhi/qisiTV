@@ -24,8 +24,11 @@ import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { resolveModelRequestConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { listProjects, type ProjectSummary } from "@/services/api/projects";
+import { isEngineWebsite } from "@/services/browser-workspace";
+import { MigratedTaskReceipts } from "./migrated-task-receipts";
 import { TaskGridCard } from "./task-grid-card";
 import { TaskGroupHeader, type TaskGroup } from "./task-group-header";
+import { DetailBlock, InfoItem, TaskParameters, formatTaskJson, formatTaskDuration, formatDate } from "./task-detail-fields";
 import { TaskListRow } from "./task-list-row";
 import { canBatchRetryTaskInTaskCenter, canQueryProviderTask, checkTaskCanvasAvailability, computeTaskCenterStats, formatModelName, getTaskCanvasContext, isTaskFailed, matchesTaskCenterStatusFilter, providerCancelStatusLabel, resolveTaskCenterNewSubmissionRoute, shouldFastPollTaskCenter, taskCenterRetryRequiresNewSubmission, taskMediaKind, taskOutcomeCopyForTask } from "./task-shared";
 import { TaskStatusFilterBar, type TaskStatusFilter } from "./task-status-filter";
@@ -104,6 +107,7 @@ export default function TasksPage() {
     const [detailLoading, setDetailLoading] = useState(false);
     const [taskLogs, setTaskLogs] = useState<TaskLog[]>([]);
     const [logsLoading, setLogsLoading] = useState(false);
+    const [recoveryFeedback, setRecoveryFeedback] = useState<{ type: "error" | "info" | "success"; text: string } | null>(null);
     const [detailIncomplete, setDetailIncomplete] = useState(false);
     const [extraProjectOption, setExtraProjectOption] = useState<{ label: string; value: string } | null>(null);
     const [mediaPreview, setMediaPreview] = useState<{ url: string; kind: "image" | "video"; title: string } | null>(null);
@@ -164,6 +168,24 @@ export default function TasksPage() {
         }
     };
 
+    const taskCanvasPath = (task: GenerationTask) => {
+        const canvas = task.projectId ? canvasById.get(task.projectId) : undefined;
+        if (!canvas) return;
+        const node = canvas.nodes.find((node) => node.id === task.clientContext?.nodeId || node.metadata?.taskId === task.id || `local:${canvas.id}:${node.id}` === task.id);
+        return `/canvas/${encodeURIComponent(canvas.id)}${node ? `?focusNode=${encodeURIComponent(node.id)}` : ""}`;
+    };
+    const detailCanvasPath = detailTask ? taskCanvasPath(detailTask) : undefined;
+    const actionsFor = (task: GenerationTask) => {
+        const canvasPath = localMode ? taskCanvasPath(task) : undefined;
+        return {
+            canvasPath,
+            onCanvas: canvasPath ? () => navigate(canvasPath) : undefined,
+            onOpen: () => void openTaskDetail(task),
+            onRecover: !task.id.startsWith("local:") && canQueryProviderTask(task) ? () => void queryProviderTask(task) : undefined,
+            onRetry: localMode ? undefined : () => void runAction(task.id),
+        };
+    };
+
     const renderTaskRow = (task: GenerationTask) => (
         <TaskListRow
             key={task.id}
@@ -172,8 +194,7 @@ export default function TasksPage() {
             projectNameById={domainProjectNameById}
             effectiveConfig={effectiveConfig}
             actingId={actingId}
-            onOpen={() => void openTaskDetail(task)}
-            onRetry={() => void runAction(task.id)}
+            {...actionsFor(task)}
             onPreview={() => task.previewUrl && setMediaPreview({ url: task.previewUrl, kind: task.previewKind === "video" ? "video" : "image", title: task.prompt || formatTaskKind(task) })}
         />
     );
@@ -183,8 +204,7 @@ export default function TasksPage() {
             key={task.id}
             task={task}
             actingId={actingId}
-            onOpen={() => void openTaskDetail(task)}
-            onRetry={() => void runAction(task.id)}
+            {...actionsFor(task)}
         />
     );
 
@@ -264,6 +284,7 @@ export default function TasksPage() {
             const request = ++detailRequestRef.current;
             recoverAbortRef.current?.abort();
             setDetailTask(task);
+            setRecoveryFeedback(null);
             setTaskLogs([]);
             setDetailIncomplete(false);
             if (task.id.startsWith("local:")) {
@@ -416,35 +437,39 @@ export default function TasksPage() {
     };
 
     const queryProviderTask = async (task: GenerationTask) => {
-        const request = detailRequestRef.current;
+        const request = ++detailRequestRef.current;
         recoverAbortRef.current?.abort();
+        setDetailTask(task);
+        setRecoveryFeedback(null);
+        setTaskLogs([]);
+        setDetailIncomplete(false);
+        setDetailLoading(false);
+        setLogsLoading(false);
         const controller = new AbortController();
         recoverAbortRef.current = controller;
         setActingId(task.id);
         try {
             const recoveredTask = await recoverTask(task.id, { signal: controller.signal });
             const outcome = readTaskOutcome(recoveredTask);
-            if (outcome?.phase !== "ready" && recoveredTask.status !== "succeeded") {
-                if (request === detailRequestRef.current) setDetailTask(recoveredTask);
-                setTasks((items) => items.map((item) => (item.id === task.id ? { ...item, ...recoveredTask } : item)));
-                const logs = await listTaskLogs(task.id);
+            if (request === detailRequestRef.current) setDetailTask(recoveredTask);
+            setTasks((items) => items.map((item) => (item.id === task.id ? { ...item, ...recoveredTask } : item)));
+            if (recoveredTask.status !== "succeeded" || recoveredTask.stage === "download_pending") {
+                const logs = await listTaskLogs(task.id).catch(() => undefined);
                 if (request === detailRequestRef.current) {
-                    setTaskLogs(logs);
-                    message.info("原任务仍在处理中，请稍后再取回结果");
+                    if (logs) setTaskLogs(logs);
+                    setRecoveryFeedback({ type: "info", text: taskOutcomeCopyForTask(recoveredTask, outcome).message });
                 }
                 return;
             }
-            if (request === detailRequestRef.current) setDetailTask(recoveredTask);
-            setTasks((items) => items.map((item) => (item.id === task.id ? { ...item, ...recoveredTask } : item)));
             await syncGenerationTaskToCanvasStore(recoveredTask);
             const logs = await listTaskLogs(task.id).catch(() => undefined);
             if (logs && request === detailRequestRef.current) setTaskLogs(logs);
             if (!localMode) window.dispatchEvent(new CustomEvent("wallet:updated"));
             void loadTasks(false);
-            if (request === detailRequestRef.current) message.success("生成结果已取回，未重新生成");
+            if (request === detailRequestRef.current) setRecoveryFeedback({ type: "success", text: "已取回原任务的生成结果。" });
         } catch (error) {
             if (!controller.signal.aborted && request === detailRequestRef.current) {
-                message.error(error instanceof Error ? error.message : "查询上游任务失败");
+                setRecoveryFeedback({ type: "error", text: error instanceof Error ? error.message : "查询上游任务失败" });
             }
         } finally {
             if (recoverAbortRef.current === controller) {
@@ -507,11 +532,12 @@ export default function TasksPage() {
                         title="创作历史"
                         description="查看文本、图片和视频生成任务，跟踪进度并处理失败任务。"
                         meta={<span className="app-projects-header-meta">{taskStats.total} 个任务</span>}
-                        actions={
+                        actions={<>
+                            {isEngineWebsite() ? <MigratedTaskReceipts projects={projects} initialProject={projectFilter === "all" ? undefined : projectFilter} /> : null}
                             <Button type="primary" icon={<Plus className="size-3.5" />} onClick={() => localMode ? navigate("/create") : setCreateOpen(true)}>
                                 {localMode ? "开始创作" : "新建任务"}
                             </Button>
-                        }
+                        </>}
                     />
                     <CollectionToolbar
                         active={Boolean(keyword || projectFilter !== "all" || kindFilter !== "all" || modelFilter !== "all" || statusFilter !== "all")}
@@ -561,7 +587,7 @@ export default function TasksPage() {
                                 <div className="task-group-list">
                                     {visibleTaskGroups.map((group) => (
                                         <section key={group.key} className="task-group">
-                                            <TaskGroupHeader group={group} retrying={retryingGroup === group.key} onRetryFailed={() => void retryGroupTasks(group.key, group.tasks)} />
+                                            <TaskGroupHeader group={group} retrying={retryingGroup === group.key} onRetryFailed={localMode ? undefined : () => void retryGroupTasks(group.key, group.tasks)} />
                                             <div className="task-record-list">
                                                 {group.tasks.map(renderTaskRow)}
                                             </div>
@@ -602,12 +628,14 @@ export default function TasksPage() {
             <Drawer className="library-drawer" title="任务详情" open={Boolean(detailTask)} onClose={() => { detailRequestRef.current += 1; recoverAbortRef.current?.abort(); setDetailTask(null); }} size="large" destroyOnHidden>
                 {detailTask ? (
                     <div className="space-y-5">
+                        {recoveryFeedback ? <Alert showIcon type={recoveryFeedback.type} title={recoveryFeedback.text} /> : null}
                         {detailIncomplete ? <Alert type="warning" showIcon title="部分详情或日志读取失败" description="保留已读取的记录，当前状态可能未更新。请关闭详情后重新打开重试。" /> : null}
                         <div className="task-detail-facts grid text-sm sm:grid-cols-2">
                             <InfoItem label="状态" value={generationTaskStatusLabel(detailTask)} />
                             <InfoItem label="画布名称" value={getTaskCanvasContext(detailTask, canvasById, domainProjectNameById).canvasName} />
                             <InfoItem label="任务类型" value={formatTaskKind(detailTask)} />
                             <InfoItem label="模型" value={formatModelName(effectiveConfig, detailTask)} />
+                            {detailTask.providerRequestId ? <InfoItem label="供应商任务 ID" value={detailTask.providerRequestId} wrap /> : null}
                             <InfoItem label="尝试次数" value={`第 ${detailTask.attempts || 1} 次`} />
                             <InfoItem label="创建时间" value={formatDate(detailTask.createdAt)} />
                             <InfoItem label="开始时间" value={formatDate(detailTask.startedAt)} />
@@ -617,7 +645,8 @@ export default function TasksPage() {
                             {detailTask.providerCancelRequestedAt ? <InfoItem label="请求取消时间" value={formatDate(detailTask.providerCancelRequestedAt)} /> : null}
                         </div>
                         <div className="flex flex-wrap justify-end gap-2">
-                            {canQueryProviderTask(detailTask) ? <Button icon={<RefreshCw className="size-4" />} loading={actingId === detailTask.id} onClick={() => void queryProviderTask(detailTask)}>取回结果</Button> : null}
+                            {detailCanvasPath ? <Button onClick={() => navigate(detailCanvasPath)}>{detailCanvasPath.includes("?") ? "回到此节点" : "打开所属画布"}</Button> : null}
+                            {!detailTask.id.startsWith("local:") && canQueryProviderTask(detailTask) ? <Button icon={<RefreshCw className="size-4" />} loading={actingId === detailTask.id} onClick={() => void queryProviderTask(detailTask)}>取回结果</Button> : null}
                             {isTaskFailed(detailTask) ? <Button icon={<Bug className="size-4" />} onClick={() => navigate(`/settings?section=diagnostics&taskId=${encodeURIComponent(detailTask.id)}${detailTask.projectId ? `&projectId=${encodeURIComponent(detailTask.projectId)}` : ""}`)}>导出诊断包</Button> : null}
                         </div>
                         {detailTask.error || isTaskFailed(detailTask) ? (
@@ -740,135 +769,4 @@ function taskEmptyState(status: TaskStatusFilter) {
     if (status === "active") return { title: "没有运行中的任务", description: "新提交的生成会在这里显示排队状态和实时进度。" };
     if (status === "succeeded") return { title: "还没有已完成任务", description: "生成成功后，结果预览和执行记录会保留在这里。" };
     return { title: "没有失败或取消的任务", description: "失败或取消的生成会出现在这里，并提供原因和可用操作。" };
-}
-
-function formatDate(value?: string) {
-    if (!value) return "-";
-    const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? "-" : date.toLocaleString();
-}
-
-function formatTaskDuration(task: GenerationTask) {
-    if (!task.createdAt) return "-";
-    const start = new Date(task.startedAt || task.createdAt).getTime();
-    const end = task.completedAt ? new Date(task.completedAt).getTime() : task.status === "queued" || task.status === "running" ? Date.now() : Number.NaN;
-    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return "-";
-    const totalSeconds = Math.max(0, Math.floor((end - start) / 1000));
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return minutes ? `${minutes}分 ${seconds}秒` : `${seconds}秒`;
-}
-
-function InfoItem({ label, value, wrap = false }: { label: string; value: string; wrap?: boolean }) {
-    return (
-        <div className="task-detail-fact min-w-0 px-3 py-2.5">
-            <Typography.Text type="secondary" className="block text-xs">
-                {label}
-            </Typography.Text>
-            <Typography.Text className={`block text-sm ${wrap ? "whitespace-pre-wrap break-words" : "truncate"}`} title={value}>
-                {value}
-            </Typography.Text>
-        </div>
-    );
-}
-
-function DetailBlock({ title, value, tall = false }: { title: string; value: string; tall?: boolean }) {
-    return (
-        <div>
-            <Typography.Text strong>{title}</Typography.Text>
-            <pre className={`mt-2 overflow-auto rounded-md bg-slate-950 p-3 text-xs leading-5 text-slate-100 ${tall ? "h-40 whitespace-pre-wrap break-words" : "max-h-60"}`}>{value}</pre>
-        </div>
-    );
-}
-
-function TaskParameters({ inputJson }: { inputJson?: string }) {
-    const fields = taskParameterFields(inputJson);
-    return (
-        <div>
-            <Typography.Text strong>参数</Typography.Text>
-            {fields.length ? (
-                <div className="task-detail-facts mt-2 grid text-sm sm:grid-cols-2">
-                    {fields.map((field) => <InfoItem key={field.label} label={field.label} value={field.value} wrap />)}
-                </div>
-            ) : (
-                <div className="mt-2 rounded-md bg-foreground/[.04] px-3 py-3 text-sm text-foreground/50">暂无参数记录</div>
-            )}
-        </div>
-    );
-}
-
-function taskParameterFields(inputJson?: string) {
-    const input = parseTaskInput(inputJson);
-    if (!input) return [];
-    const config = asRecord(input.config);
-    const fields: Array<{ label: string; value: string }> = [];
-    const add = (label: string, value: unknown) => {
-        const text = formatParameterValue(value);
-        if (text) fields.push({ label, value: text });
-    };
-
-    add("模式", input.mode);
-    add("尺寸 / 比例", config.size);
-    add("分辨率", config.vquality || config.quality);
-    add("时长", config.videoSeconds === undefined ? undefined : `${config.videoSeconds} 秒`);
-    add("生成数量", config.count);
-    add("生成声音", booleanParameter(config.videoGenerateAudio));
-    add("水印", booleanParameter(config.videoWatermark));
-    add("音色", config.audioVoice);
-    add("音频格式", config.audioFormat);
-    add("音频速度", config.audioSpeed);
-
-    add("参考图片", formatReferenceList(input.referenceImages, "图片"));
-    add("参考视频", formatReferenceList(input.referenceVideos, "视频"));
-    add("参考音频", formatReferenceList(input.referenceAudios, "音频"));
-    add("遮罩图片", formatReferenceList(input.mask ? [input.mask] : [], "遮罩"));
-    return fields;
-}
-
-function parseTaskInput(value?: string): Record<string, unknown> | null {
-    if (!value) return null;
-    try {
-        const parsed: unknown = JSON.parse(value);
-        return asRecord(parsed);
-    } catch {
-        return null;
-    }
-}
-
-function asRecord(value: unknown): Record<string, unknown> {
-    return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-function formatParameterValue(value: unknown) {
-    if (value === undefined || value === null || value === "") return "";
-    if (typeof value === "string") return value;
-    if (typeof value === "number" || typeof value === "boolean") return String(value);
-    return "";
-}
-
-function booleanParameter(value: unknown) {
-    if (value === true || value === "true") return "是";
-    if (value === false || value === "false") return "否";
-    return undefined;
-}
-
-function formatReferenceList(value: unknown, kind: string) {
-    if (!Array.isArray(value) || !value.length) return "无";
-    return value.map((item, index) => {
-        const reference = asRecord(item);
-        const name = typeof reference.name === "string" && reference.name.trim() && !/^https?:|^data:|^blob:/i.test(reference.name) ? reference.name.trim() : `${kind}${index + 1}`;
-        const dimensions = typeof reference.width === "number" && typeof reference.height === "number" ? `${reference.width}×${reference.height}` : "";
-        const duration = typeof reference.durationMs === "number" && reference.durationMs > 0 ? `${Math.round(reference.durationMs / 100) / 10}s` : "";
-        const details = [dimensions, duration].filter(Boolean).join("，");
-        return details ? `${name}（${details}）` : name;
-    }).join("、");
-}
-
-function formatTaskJson(value?: string) {
-    if (!value) return "无";
-    try {
-        return JSON.stringify(JSON.parse(value), null, 2);
-    } catch {
-        return value;
-    }
 }

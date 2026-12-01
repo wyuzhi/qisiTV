@@ -1,7 +1,7 @@
 import { create } from "zustand";
 import { scopedLocalStorage, onStorageNamespaceChange } from "@/lib/user-scope";
 
-export const onboardingSteps = ["official", "project", "node", "generate", "assets", "return"] as const;
+export const onboardingSteps = ["project", "node", "official", "generate", "assets", "return"] as const;
 export type OnboardingStep = typeof onboardingSteps[number];
 type Progress = {
     status: "new" | "active" | "paused" | "finished";

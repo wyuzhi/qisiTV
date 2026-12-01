@@ -6,9 +6,19 @@ import (
 	"fmt"
 	"strings"
 
+	"qisitv/backend/internal/channelurl"
 	"qisitv/backend/internal/kernel"
 	"qisitv/backend/internal/model"
 )
+
+func checkLikeAITaskDestination(input map[string]any) error {
+	config, _ := input["config"].(map[string]any)
+	baseURL, _ := config["baseUrl"].(string)
+	if channelurl.IsPlaintextLikeAI(baseURL) {
+		return kernel.BadAuthRequest(channelurl.ErrLikeAIPlaintext.Error())
+	}
+	return nil
+}
 
 func (s *Service) admit(userID string, req CreateRequest) (*model.Task, error) {
 	operationKey, err := ClientOperationID(req.Input)
@@ -58,6 +68,9 @@ func (s *Service) admit(userID string, req CreateRequest) (*model.Task, error) {
 	if err := s.validateRetryType(userID, taskType, normalizedInput); err != nil {
 		return nil, err
 	}
+	if err := checkLikeAITaskDestination(normalizedInput); err != nil {
+		return nil, err
+	}
 	normalizedInput, err = s.deps.Secrets.ResolveManaged(normalizedInput)
 	if err != nil {
 		return nil, err
@@ -74,6 +87,9 @@ func (s *Service) admit(userID string, req CreateRequest) (*model.Task, error) {
 	}
 	if selected.Input != nil {
 		normalizedInput = selected.Input
+	}
+	if err := checkLikeAITaskDestination(normalizedInput); err != nil {
+		return nil, err
 	}
 	if strings.HasPrefix(taskType, "video_") {
 		if !s.deps.Catalog.HasExecutableVideoConfig(normalizedInput) {

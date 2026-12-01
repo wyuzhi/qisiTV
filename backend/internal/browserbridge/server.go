@@ -426,7 +426,7 @@ func (s *Server) Call(ctx context.Context, operation string, args map[string]any
 		return map[string]any{"sessions": s.Sessions()}, nil
 	}
 	if s.engine != nil {
-		return nil, &RPCError{Code: "NATIVE_AGENT_SETUP_REQUIRED", Message: "This workspace now uses the qisiTV native engine. Open https://cheeser.link/qisitv/#/agents and add the qisitv MCP configuration for your Agent. qisitv-web remains the startup/pairing helper; its legacy canvas tools cannot write the engine workspace. Read the current canvas with the newly configured qisitv tools before editing."}
+		return nil, &RPCError{Code: "NATIVE_AGENT_SETUP_REQUIRED", Message: "This workspace now uses the qisiTV native engine. Open https://cheeser.link/qisitv/#/agents?workspace=engine and add the qisitv MCP configuration for your Agent. qisitv-web remains the startup/pairing helper; its legacy canvas tools cannot write the engine workspace. Read the current canvas with the newly configured qisitv tools before editing."}
 	}
 	if err := validateWireArgs(operation, args); err != nil {
 		return nil, &RPCError{Code: "INVALID_ARGUMENTS", Message: err.Error()}

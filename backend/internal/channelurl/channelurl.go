@@ -3,6 +3,8 @@
 package channelurl
 
 import (
+	"errors"
+	"net/netip"
 	"net/url"
 	"strings"
 )
@@ -94,6 +96,26 @@ const (
 	LegacyLikeAIBaseURL = "https://task.likeai.pro/task-api"
 	QisiAPIBaseURL      = "https://cheeser.link/api-service/likeai"
 )
+
+// A historical receipt may still point here. Keep that identity and reject dispatch
+// until the service has a verified encrypted endpoint for its own credentials.
+var ErrLikeAIPlaintext = errors.New("LikeAI 测试服务尚未提供 HTTPS，已暂停发送密钥与素材。已有任务回执保留，请等待原服务恢复安全连接")
+
+func IsPlaintextLikeAI(raw string) bool {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme != "http" {
+		return false
+	}
+	ip, err := netip.ParseAddr(strings.TrimSuffix(u.Hostname(), "."))
+	if err != nil || ip.Unmap().String() != "119.91.105.101" {
+		return false
+	}
+	switch strings.TrimLeft(u.Port(), "0") {
+	case "18181", "18182", "18282":
+		return true
+	}
+	return false
+}
 
 // ChangedHTTPService reports when an edit crosses the FrameSkill HTTP service's
 // credential boundary in either direction. An empty previous address is valid

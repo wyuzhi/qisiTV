@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"qisitv/backend/internal/channelurl"
 	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/kernel"
 	"qisitv/backend/internal/model"
@@ -993,4 +994,26 @@ func TestTextReplayInlineMediaRejected(t *testing.T) {
 func isStatus(err error, status int) bool {
 	var appErr *kernel.AppError
 	return errors.As(err, &appErr) && appErr.Status == status
+}
+
+func TestLikeAIPlaintextAdmissionAndManualRecoveryKeepOriginalReceipt(t *testing.T) {
+	store := newMemStore()
+	spy := &spyRecoveryPort{}
+	svc := domainService(store, func(d *Dependencies) { d.Recovery = spy })
+	req := imageReq("fixture", "paused-op")
+	req.Input["config"] = map[string]any{"baseUrl": channelurl.LikeAIBaseURL, "apiKey": "fixture-value"}
+	if _, err := svc.CreateTask("owner", req); err == nil || len(store.tasks) != 0 || len(store.byOp) != 0 {
+		t.Fatal("blocked task was admitted")
+	}
+	nextPoll := time.Now().Add(time.Hour)
+	frozen := `{"config":{"baseUrl":"` + channelurl.LikeAIBaseURL + `","interfaceType":"likeai-video"}}`
+	original := model.Task{ID: "original", UserID: "owner", Type: "canvas_video", Status: model.TaskStatusFailed, InputJSON: frozen, ProviderRequestID: "upstream-receipt", NextPollAt: &nextPoll}
+	store.tasks[original.ID] = original
+	if _, err := svc.RecoverTask(WithManualRecovery(context.Background()), "owner", original.ID); err == nil {
+		t.Fatal("plaintext recovery was not paused")
+	}
+	current := store.tasks[original.ID]
+	if len(spy.resetBackoffCalls)+len(spy.videoCalls) != 0 || current.ProviderRequestID != original.ProviderRequestID || current.InputJSON != frozen || current.NextPollAt != original.NextPollAt {
+		t.Fatal("paused task receipt or retry state changed")
+	}
 }

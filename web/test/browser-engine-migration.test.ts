@@ -67,6 +67,15 @@ test("already adopted project never falls back to old browser writer", async () 
     expect(f.request()).toBeUndefined();
 });
 
+test("a completed paid task must be retrieved and bound before engine adoption", async () => {
+    const f = fixture();
+    for (const [stage, resultState, downloaded] of [["download_pending", "FAILED_RETRYABLE", false], ["completed", "PENDING_MATERIALIZATION", true]]) {
+        f.setReceipts([{ task: { id: "browser-receipt", projectId: "canvas-one", providerRequestId: "accepted", status: "succeeded", stage, resultState }, downloaded }]);
+        await expect(f.migrate(f.input)).rejects.toThrow("取回原结果");
+        expect(f.request()).toBeUndefined();
+    }
+});
+
 test("lost engine response leaves browser source intact and is never treated as saved", async () => {
     const f = fixture();
     await expect(f.migrate({ ...f.input, send: async () => { throw new Error("connection interrupted"); } })).rejects.toThrow("connection interrupted");

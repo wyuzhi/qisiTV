@@ -1,21 +1,17 @@
-import { Button } from "antd";
-import { IconButton } from "@/components/ui/base/buttons";
-import { Tooltip } from "@/components/ui/base/tooltip";
-import { Eye, FileText, Image as ImageIcon, RotateCcw, Video } from "lucide-react";
+import { TaskRecordActions, type TaskRecordActionsProps } from "./task-record-actions";
+import { FileText, Image as ImageIcon, Video } from "lucide-react";
 
 import { MediaPreview } from "@/components/media-preview";
 import { generationTaskStatusLabel } from "@/lib/generation-task-display";
-import { isTaskOutcomeRetrievable, isTaskRegenerateBlocked, normalizeTaskOutcome } from "@/lib/task-outcome";
-import type { GenerationTask } from "@/services/api/task-center";
+import { isTaskOutcomeRetrievable, normalizeTaskOutcome } from "@/lib/task-outcome";
 import { isTaskBadgeActive, isTaskFailed, statusDotClassName, taskAttentionReason, TaskDate } from "./task-shared";
 import { TaskVideoThumbnail } from "./task-video-thumbnail";
 
-export function TaskGridCard({ task, actingId, onOpen, onRetry }: { task: GenerationTask; actingId: string; onOpen: () => void; onRetry: () => void }) {
+export function TaskGridCard({ task, ...actions }: TaskRecordActionsProps) {
     const isActive = task.status === "queued" || task.status === "running";
     const isBadgeActive = isTaskBadgeActive(task);
     const isFailed = isTaskFailed(task);
     const isRetrievable = isTaskOutcomeRetrievable(normalizeTaskOutcome(task.outcome));
-    const retryDisabled = isTaskRegenerateBlocked(task);
     const isVideo = task.previewKind === "video";
     const thumbnailUrl = isVideo ? task.previewPosterUrl : task.previewUrl;
     const fallbackVideo = task.type.includes("video");
@@ -31,26 +27,11 @@ export function TaskGridCard({ task, actingId, onOpen, onRetry }: { task: Genera
                     <Icon />
                 )}
                 <div className="task-grid-overlay">
-                    <Tooltip title="查看详情">
-                        <IconButton size="sm" variant="ghost" icon={Eye} aria-label="查看详情" onClick={onOpen} />
-                    </Tooltip>
-                    {isFailed ? (
-                        <Tooltip title={retryDisabled ? "请先查看原因，不要立即重新提交" : "重试任务"}>
-                            <Button
-                                type="text"
-                                size="small"
-                                icon={<RotateCcw className="size-3.5" />}
-                                aria-label="重试任务"
-                                loading={actingId === task.id}
-                                disabled={retryDisabled}
-                                onClick={onRetry}
-                            />
-                        </Tooltip>
-                    ) : null}
+                    <TaskRecordActions {...actions} task={task} />
                 </div>
             </div>
             <div className="task-grid-body">
-                <button type="button" className="task-grid-title" title={task.prompt} onClick={onOpen}>
+                <button type="button" className="task-grid-title" title={task.prompt} onClick={actions.onOpen}>
                     {task.prompt || "未命名任务"}
                 </button>
                 <div className="task-grid-meta">

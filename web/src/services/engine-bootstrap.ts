@@ -19,7 +19,7 @@ export async function requireEngineConnection(): Promise<void> {
     if (!invitation && restoreEngineSession()) {
         try {
             const status = await engineRequest<EngineStatus>("/engine/status");
-            compatibilityMessage = engineCompatibilityError(status.version);
+            compatibilityMessage = engineCompatibilityError(status.version, status.secureLikeAITransport);
             if (!compatibilityMessage && status.ready && status.workspaceConfigured) return;
         } catch { /* Keep drafts untouched and present an explicit reconnection screen. */ }
     }
@@ -79,14 +79,22 @@ async function showConnectionGate(invitation: string, compatibilityMessage?: str
         const finish = () => { root.replaceChildren(); resolve(); };
         const check = async () => {
             const status = await engineRequest<EngineStatus>("/engine/status");
-            const incompatible = engineCompatibilityError(status.version);
+            const incompatible = engineCompatibilityError(status.version, status.secureLikeAITransport);
             if (incompatible) { folderBox.hidden = true; throw new Error(incompatible); }
             if (!status.ready) throw new Error("本机引擎正在准备，请稍后再连接");
             if (status.workspaceConfigured) { finish(); return; }
             folderBox.hidden = false; directory.value = status.projectDirectory || "";
             feedback.textContent = "已连接本机，请选择项目文件夹。";
         };
-        connect.onclick = () => { void run(async () => { if (code.value.trim()) await pairEngine(code.value); await check(); }); };
+        connect.onclick = () => {
+            void run(async () => {
+                if (code.value.trim()) {
+                    await pairEngine(code.value);
+                    code.value = "";
+                }
+                await check();
+            });
+        };
         choose.onclick = () => { void run(async () => {
             const result = await engineRequest<{ path: string }>("/engine/shell/project-folders/choose", { method: "POST", signal: AbortSignal.timeout(5 * 60_000) });
             if (result.path) directory.value = result.path;

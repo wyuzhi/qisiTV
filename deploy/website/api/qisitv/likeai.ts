@@ -1,5 +1,4 @@
 import { lookup } from 'node:dns/promises';
-import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { BlockList, isIP } from 'node:net';
 import { Readable } from 'node:stream';
@@ -7,7 +6,6 @@ import { Readable } from 'node:stream';
 export const config = { maxDuration: 180, supportsResponseStreaming: true };
 export const LIMITS = { upload: 4_200_000, json: 2_000_000, artifact: 128 * 1024 * 1024, timeoutMs: 120_000 };
 const PREFIX = '/api/qisitv/likeai';
-const CURRENT_UPSTREAM = 'http://119.91.105.101:18282/api';
 const LEGACY_UPSTREAM = 'https://task.likeai.pro/task-api';
 const TASK_ID = '[A-Za-z0-9_-]{1,160}';
 const HEADERS = {
@@ -67,13 +65,9 @@ type Transport = (url: string, options: OutboundOptions) => Promise<UpstreamResp
 // DNS is checked once per hop and pinned to that address for the TLS connection.
 // User headers, cookies and credentials are never reused for artifact requests.
 const sendRequest: Transport = async (raw, options) => {
-  const url = new URL(raw);
-  // Only a credentialed API call constructed by likeAIJSON may use the fixed HTTP origin.
-  const currentAPI = raw.startsWith(CURRENT_UPSTREAM + '/') && Boolean(options.headers?.['X-API-Key']);
-  const target = currentAPI ? { url, address: url.hostname, family: 4 } : await resolvePublicTarget(raw);
-  const send = currentAPI ? httpRequest : httpsRequest;
+  const target = await resolvePublicTarget(raw);
   return new Promise((resolve, reject) => {
-    const request = send(target.url, {
+    const request = httpsRequest(target.url, {
       method: options.method || 'GET',
       headers: options.headers,
       signal: options.signal,
@@ -123,7 +117,7 @@ function checkRequest(request: Request) {
   const key = request.headers.get('x-api-key') || '';
   if (!key || key.length > 512 || /[\s\x00-\x1f\x7f]/.test(key)) throw new RelayError(401, 'api_key_required', '请填写自己的 LikeAI API Key');
   const current = path.startsWith('/current/');
-  return { path: current ? path.slice('/current'.length) : path, key, upstream: current ? CURRENT_UPSTREAM : LEGACY_UPSTREAM };
+  return { path: current ? path.slice('/current'.length) : path, key, current };
 }
 
 async function readLimited(body: ReadableStream<Uint8Array> | null, limit: number): Promise<Uint8Array> {
@@ -215,18 +209,29 @@ async function artifactResponse(transport: Transport, upstream: string, task: st
   throw new RelayError(502, 'artifact_redirect', '生成结果跳转次数过多');
 }
 
-export function createHandler(transport: Transport = sendRequest) {
+function currentTLSUpstream(configured: string) {
+  let url: URL | undefined;
+  try { url = new URL(configured); } catch { /* Missing or invalid deployment setting. */ }
+  if (!url || url.protocol !== 'https:' || url.username || url.password || url.port || url.search || url.hash) {
+    throw new RelayError(503, 'secure_upstream_unavailable', '新版 LikeAI 安全线路尚未就绪，本次请求未转发。请保留原任务，稍后取回。');
+  }
+  return url.href.replace(/\/+$/, '');
+}
+
+export function createHandler(transport: Transport = sendRequest, currentUpstream = process.env.QISITV_LIKEAI_CURRENT_HTTPS_BASE_URL || '') {
   return async (request: Request): Promise<Response> => {
     try {
-      const { path, key, upstream } = checkRequest(request);
+      const { path, key, current } = checkRequest(request);
       const signal = AbortSignal.any([request.signal, AbortSignal.timeout(LIMITS.timeoutMs)]);
       const artifact = new RegExp(`^/task/artifact/(${TASK_ID})/(image|video|audio)/(0|[1-9][0-9]{0,2})$`).exec(path);
-      if (request.method === 'GET' && artifact) return await artifactResponse(transport, upstream, artifact[1], artifact[2], Number(artifact[3]), key, signal);
+      const getArtifact = request.method === 'GET' && artifact;
       const catalog = request.method === 'GET' && path === '/task/models';
       const query = request.method === 'GET' && new RegExp(`^/task/query_task/${TASK_ID}$`).test(path);
       const create = request.method === 'POST' && path === '/task/create_task';
       const upload = request.method === 'POST' && path === '/files';
-      if (!catalog && !query && !create && !upload) throw new RelayError(404, 'unsupported_route', '接口不存在；取消只停止本地等待');
+      if (!getArtifact && !catalog && !query && !create && !upload) throw new RelayError(404, 'unsupported_route', '接口不存在；取消只停止本地等待');
+      const upstream = current ? currentTLSUpstream(currentUpstream) : LEGACY_UPSTREAM;
+      if (getArtifact) return await artifactResponse(transport, upstream, getArtifact[1], getArtifact[2], Number(getArtifact[3]), key, signal);
       let body: Uint8Array | undefined;
       const contentType = request.headers.get('content-type') || '';
       if (create || upload) {
@@ -243,8 +248,10 @@ export function createHandler(transport: Transport = sendRequest) {
       const result = await likeAIJSON(transport, upstream, path, key, signal, request.method, body, body ? contentType : undefined);
       return Response.json(result.payload, { status: result.status, headers: HEADERS });
     } catch (error) {
-      const known = error instanceof RelayError;
-      return Response.json({ code: known ? error.status : 502, reason: known ? error.reason : 'relay_failed', msg: known ? error.message : '请求未能完成，请先查询任务状态，避免重复提交' }, { status: known ? error.status : 502, headers: HEADERS });
+      const failure = error instanceof RelayError ? error : new RelayError(502, 'relay_failed', '请求未能完成，请先查询任务状态，避免重复提交');
+      const headers = new Headers(HEADERS);
+      if (failure.reason === 'secure_upstream_unavailable') headers.set('X-QisiTV-Relay-Status', failure.reason);
+      return Response.json({ code: failure.status, reason: failure.reason, msg: failure.message }, { status: failure.status, headers });
     }
   };
 }

@@ -63,6 +63,7 @@ afterAll(async () => { await browser?.close(); server?.stop(true); });
 
 test("desktop filters discover running and failed tasks without loaded canvases and deduplicate IDs", async () => {
     expect(await page.locator(".task-record-row").count()).toBe(2);
+    expect(await page.getByRole("button", { name: "重试任务" }).count()).toBe(0);
     expect(await page.getByText("未加载或已移除的画布 · unloaded-a", { exact: true }).isVisible()).toBe(true);
     await page.getByRole("radio", { name: /运行中/ }).click();
     await page.getByRole("button", { name: "跨画布失败任务", exact: true }).waitFor({ state: "hidden" });
@@ -124,5 +125,27 @@ test("failed list reads display an unconfirmed state instead of a successful emp
     await page.getByText("暂时无法确认任务状态", { exact: true }).waitFor();
     expect(await page.getByText("任务状态未完整同步", { exact: true }).isVisible()).toBe(true);
     expect(await page.getByText("还没有任务", { exact: true }).count()).toBe(0);
+    expect(browserErrors).toEqual([]);
+});
+
+
+test("migrated receipts read the original provider ID on demand after the node is gone", async () => {
+    const requests: string[] = [];
+    await page.route("http://127.0.0.1:17372/engine/**", async route => {
+        const req = route.request();
+        requests.push(`${req.method()} ${new URL(req.url()).pathname}${new URL(req.url()).search}`);
+        await route.fulfill({ json: [{ task: { id: "old-task", projectId: "canvas-one", providerRequestId: "original-provider-id", status: "failed" } }] });
+    });
+    await page.evaluate(() => sessionStorage.setItem("qisitv.engine.session.v1", JSON.stringify({
+        token: "r".repeat(40), sessionId: "receipt-fixture", expiresAt: new Date(Date.now() + 60_000).toISOString(),
+    })));
+    await page.goto(`${server.url}?receipts`);
+    const open = page.getByRole("button", { name: "迁移回执" });
+    await open.waitFor();
+    expect(requests).toEqual([]);
+    await open.click();
+    await page.getByText("original-provider-id", { exact: true }).waitFor();
+    expect(await page.getByRole("button", { name: /重试任务|取回原结果/ }).count()).toBe(0);
+    expect(requests).toEqual(["GET /engine/shell/project-folders/receipts?canvasId=canvas-one"]);
     expect(browserErrors).toEqual([]);
 });

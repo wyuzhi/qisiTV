@@ -11,6 +11,7 @@ export type EngineStatus = {
     version: string;
     apiPath?: string;
     workspaceConfigured: boolean;
+    secureLikeAITransport?: boolean;
     projectDirectory?: string;
 };
 

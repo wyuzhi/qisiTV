@@ -5,10 +5,11 @@ export const OFFICIAL_LIKEAI_BASE_URL = "http://119.91.105.101:18282/api";
 export const LEGACY_LIKEAI_BASE_URL = "https://task.likeai.pro/task-api";
 export const QISI_API_BASE_URL = "https://cheeser.link/api-service/likeai";
 export const QISI_API_CONSOLE_URL = "https://cheeser.link/api-service/";
-export function likeAITransportHelp(baseUrl: unknown, engineMode: boolean) {
+export const LIKEAI_SECURE_TRANSPORT_PAUSED = "secure_upstream_unavailable";
+export const LIKEAI_SECURE_TRANSPORT_MESSAGE = "新版 LikeAI 安全线路暂未开通。已有任务编号已保留，线路恢复后可点击「取回原结果」。";
+export function likeAITransportHelp(baseUrl: unknown, directConnection: boolean) {
     if (normalizeServiceBaseUrl(baseUrl) !== OFFICIAL_LIKEAI_BASE_URL) return;
-    const transport = "该地址使用 HTTP，密钥与本次提交的素材会以明文传输到 LikeAI 服务。";
-    return engineMode ? transport + " 使用此地址需将本机引擎更新至 2.2.1-web-beta.2 或更高版本。" : transport;
+    return directConnection ? "当前测试服只提供 HTTP，本机引擎已暂停此渠道，旧任务编号会保留。" : "网页通过安全中转连接此渠道。安全线路未就绪时，请稍后再试。";
 }
 
 export function normalizeServiceBaseUrl(baseUrl: unknown) {

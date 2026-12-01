@@ -2,8 +2,10 @@ import { ArrowRight, Plus } from "lucide-react";
 import { Link, useNavigate } from "react-router";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
 import type { CanvasLibrarySummary } from "@/services/api/workspace-data";
-import { ProjectPreview } from "@/components/canvas/canvas-project-card";
+import { lazy, Suspense } from "react";
 import { beefTVCapabilityItems } from "./home-data";
+const ProjectPreview = lazy(() => import("@/components/canvas/canvas-project-card").then(module => ({ default: module.ProjectPreview })));
+
 function formatDate(value: string) {
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return "刚刚更新";
@@ -45,7 +47,7 @@ export function HomeDashboard({ projects, loading }: { projects: CanvasLibrarySu
                 <div className="beeftv-recent-grid">
                     {loading ? Array.from({ length: 4 }, (_, index) => <div className="beeftv-recent-card is-loading" key={index} />) : projects.length ? projects.map((project) => {
                         return <Link to={`/canvas/${project.id}`} className="beeftv-recent-card" key={project.id}>
-                            <span className="beeftv-recent-preview"><ProjectPreview project={{ id: project.id, nodes: project.previewNodes }} emptyVariant="libtv" /></span>
+                            <span className="beeftv-recent-preview"><Suspense fallback={null}><ProjectPreview project={{ id: project.id, nodes: project.previewNodes }} emptyVariant="libtv" /></Suspense></span>
                             <span className="beeftv-recent-copy"><strong>{project.title || "未命名"}</strong><small>{formatDate(project.updatedAt)}</small></span>
                             <ArrowRight className="beeftv-recent-arrow" />
                         </Link>;

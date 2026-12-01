@@ -16,6 +16,7 @@ import { applyAppearanceMetadata, useAppearanceStore } from "@/stores/use-appear
 import { useUserStore } from "@/stores/use-user-store";
 import { watchSystemTheme } from "@/stores/use-theme-store";
 import { BeefTVConnectionProvider } from "@/components/layout/beeftv-connection-provider";
+import { TaskRecoveryChannelPicker } from "@/components/layout/task-recovery-channel-picker";
 
 const ClientRootInit = lazy(() => import("@/components/layout/client-root-init").then((module) => ({ default: module.ClientRootInit })));
 
@@ -46,6 +47,7 @@ export function AppProviders({ children }: { children: ReactNode }) {
     return (
         <ConfigProvider locale={zhCN} theme={getAntThemeConfig(dark, appearance.activeSkin)} modal={{ centered: true }}>
             <App message={{ duration: 3, maxCount: 3 }} notification={{ duration: 4.5, maxCount: 3, placement: "topRight" }}>
+                <TaskRecoveryChannelPicker />
                 <QueryClientProvider client={appQueryClient}>
                     {isolateDevRepro ? (
                         children

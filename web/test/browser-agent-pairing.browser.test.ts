@@ -36,6 +36,9 @@ test("连接链接需确认与目录授权；刷新/断线自动恢复，撤销�
             await route.fulfill({ status: path === "/resume" ? resumeStatus : 200, contentType: "application/json", body: JSON.stringify({ token: "browser-test-token-abcdefghijklmnopqrstuvwxyz", expiresAt: new Date(Date.now() + 3600_000).toISOString(), resumable: true }) });
         });
         await page.routeWebSocket("ws://127.0.0.1:17372/ws", (route) => { sockets.push(route); });
+        await page.goto(`${server.url}#/local?pair=bad&next=new`);
+        await page.getByRole("alert").filter({ hasText: "连接链接无效" }).waitFor({ state: "visible" });
+        expect(page.url()).not.toContain("pair=");
         await page.goto(`${server.url}#/local?pair=TESTCODE&next=new`);
         await page.getByText("已收到 Agent 的连接请求", { exact: true }).waitFor();
         expect(page.url()).not.toContain("pair=");

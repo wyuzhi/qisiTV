@@ -266,6 +266,9 @@ func DoJSON(req *http.Request, target interface{}) error {
 }
 
 func DoBinary(req *http.Request) ([]byte, string, error) {
+	if err := checkLikeAITransport(req.Context(), req.URL.String()); err != nil {
+		return nil, "", err
+	}
 	var protocolErr error
 	req, protocolErr = NegotiateImageReplay(req)
 	if protocolErr != nil {
@@ -304,6 +307,9 @@ func DoBinaryWithDispatchAdmission(req *http.Request, admit func() error) ([]byt
 }
 
 func doBinaryWithAdmission(req *http.Request, onChunk func(string, []byte), admit func() error) (responseData []byte, responseMime string, resultErr error) {
+	if err := checkLikeAITransport(req.Context(), req.URL.String()); err != nil {
+		return nil, "", err
+	}
 	startedAt := time.Now()
 	trace := &transportTrace{}
 	req = trace.attach(req)

@@ -120,12 +120,13 @@ export function CanvasFreeformEmptyState({ commands, onOpenAssistant }: { comman
                 {onOpenAssistant ? (
                     <button
                         type="button"
-                        className="mt-1.5 rounded-md px-2.5 py-1 text-xs opacity-70 transition-opacity hover:opacity-100"
+                        data-canvas-no-zoom
+                        className="pointer-events-auto mt-1.5 rounded-md px-2.5 py-1 text-xs opacity-70 transition-opacity hover:opacity-100"
                         style={{ color: theme.node.muted }}
                         onDoubleClick={(event) => event.stopPropagation()}
                         onClick={onOpenAssistant}
                     >
-                        或让助手搭个草案 <span className="ml-1 opacity-70">⌘J</span>
+                        或让助手搭个草案 <span className="ml-1 opacity-70 [@media(pointer:coarse)]:hidden">⌘J</span>
                     </button>
                 ) : null}
                 {showQuickStarts ? <div className="mt-6 grid w-full max-w-[984px] grid-cols-2 gap-2 sm:grid-cols-4">

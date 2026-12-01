@@ -4,26 +4,33 @@ import { getActiveUserScope } from "@/lib/user-scope";
 import type { BackendGenerationResult } from "@/services/api/generation-task";
 import type { CreateTaskInput, GenerationTask, GenerationTaskOutput } from "@/services/api/task-center";
 import { browserLikeAIRequest, buildLikeAICreateBody, likeAIInput, LikeAIRequestError, objectRecord, parseLikeAIResponse, validateLikeAIReferences, type LikeAIMode, type LikeAIReference } from "@/services/browser-likeai-client";
-import { isQisiAPI, likeAIService, normalizeServiceBaseUrl, LEGACY_LIKEAI_BASE_URL, OFFICIAL_LIKEAI_BASE_URL } from "@/lib/likeai-service";
+import { LIKEAI_SECURE_TRANSPORT_PAUSED, isQisiAPI, likeAIService, normalizeServiceBaseUrl, LEGACY_LIKEAI_BASE_URL, OFFICIAL_LIKEAI_BASE_URL } from "@/lib/likeai-service";
 import { withGenerationArtifactCommitLock } from "@/services/generation-asset-repository";
 import { inspectBrowserLikeAIReferences, prepareBrowserLikeAIReference } from "@/services/browser-likeai-references";
 import { isBrowserWorkspace } from "@/services/browser-workspace";
+import type { ProjectDirectoryHandle } from "./browser-project-folder";
+import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
+import { readFolderTaskReceipts, writeFolderTaskReceipt, legacyNodeTaskReceipts, reconcileFolderTaskReceipt } from "./browser-task-folder-receipts";
 
 export { prepareBrowserLikeAIReference } from "@/services/browser-likeai-references";
 
-export type BrowserLikeAITaskRecord = { task: GenerationTask; channelId: string; serviceBaseUrl?: string; mode: LikeAIMode; remoteResult?: BackendGenerationResult; downloaded: boolean };
+export type BrowserLikeAITaskRecord = { task: GenerationTask; channelId: string; serviceBaseUrl?: string; mode: LikeAIMode; remoteResult?: BackendGenerationResult; downloaded: boolean; fromFolder?: boolean; needsChannelSelection?: boolean };
 export type BrowserLikeAITaskStore = {
     get(id: string): Promise<BrowserLikeAITaskRecord | null>;
     put(record: BrowserLikeAITaskRecord): Promise<void>;
+    restore?(record: BrowserLikeAITaskRecord): Promise<BrowserLikeAITaskRecord>;
     all(): Promise<BrowserLikeAITaskRecord[]>;
     remove(id: string): Promise<void>;
 };
 type Dependencies = {
     store: BrowserLikeAITaskStore;
     lock<T>(name: string, action: () => Promise<T>): Promise<T>;
-    withProjectWriteLock?<T>(projectId: string, action: () => Promise<T>): Promise<T>;
+    withProjectWriteLock?(projectId: string, action: () => Promise<void>, record: BrowserLikeAITaskRecord): Promise<void>;
     request: typeof browserLikeAIRequest;
     credential(channelId: string, baseUrl: string): Promise<string>;
+    channelExists?(channelId: string, baseUrl: string): Promise<boolean>;
+    selectOriginalChannel?(record: BrowserLikeAITaskRecord, signal?: AbortSignal): Promise<{ id: string; baseUrl: string }>;
+    refreshMissingReceipt?(record: BrowserLikeAITaskRecord): Promise<BrowserLikeAITaskRecord>;
     hasArtifact(output: GenerationTaskOutput): Promise<boolean>;
     inspectReferences?: typeof inspectBrowserLikeAIReferences;
     reference(ref: LikeAIReference, kind: "image" | "video" | "audio", apiKey: string, baseUrl?: string, signal?: AbortSignal, inspected?: Blob): Promise<LikeAIReference>;
@@ -41,10 +48,16 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
         deps.assertOwner?.();
     };
-    const save = async (record: BrowserLikeAITaskRecord) => { await deps.store.put(record); return record.task; };
+    const save = async (record: BrowserLikeAITaskRecord) => {
+        const put = () => deps.store.put(record);
+        if (deps.withProjectWriteLock && record.task.projectId) await deps.withProjectWriteLock(record.task.projectId, put, record);
+        else await put();
+        return record.task;
+    };
     const requireRecord = async (taskId: string) => {
         const record = await deps.store.get(taskId);
         if (!record) throw new Error("本机找不到该生成任务");
+        if (record.fromFolder && !record.task.providerRequestId && deps.refreshMissingReceipt) return deps.refreshMissingReceipt(record);
         return record;
     };
     const recordResponse = async (record: BrowserLikeAITaskRecord, response: Record<string, unknown>) => {
@@ -53,6 +66,10 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         if (parsed.taskId) {
             if (task.providerRequestId && task.providerRequestId !== parsed.taskId) throw new Error("LikeAI 返回了不同的任务标识");
             task.providerRequestId = parsed.taskId;
+        }
+        if (task.stage === LIKEAI_SECURE_TRANSPORT_PAUSED) {
+            task.error = undefined;
+            task.errorCode = undefined;
         }
         task.updatedAt = now();
         task.officialStatus = parsed.status === "succeeded" ? "completed" : parsed.status === "running" ? "processing" : parsed.status === "queued" ? "pending" : parsed.status;
@@ -99,9 +116,14 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         try {
             const result = await deps.download(record.remoteResult, record.task.id, record.task.providerRequestId, apiKey, signal, record.serviceBaseUrl ?? LEGACY_LIKEAI_BASE_URL);
             record.task.resultJson = JSON.stringify(result);
-            record.task.outputs = resultOutputs(result);
+            const previous = record.task.outputs || [];
+            record.task.outputs = resultOutputs(result).map(output => {
+                const confirmed = previous.find(item => item.outputIndex === output.outputIndex && item.mediaType === output.mediaType
+                    && item.providerArtifactRef === output.providerArtifactRef && item.materializedAssetId);
+                return confirmed ? { ...output, materializedAssetId: confirmed.materializedAssetId } : output;
+            });
             record.task.stage = "completed";
-            record.task.resultState = record.task.outputs.length ? "PENDING_MATERIALIZATION" : "READY";
+            record.task.resultState = record.task.outputs.every(output => output.materializedAssetId) ? "READY" : "PENDING_MATERIALIZATION";
             record.task.outcome = undefined;
             record.task.error = undefined;
             record.task.errorCode = undefined;
@@ -117,8 +139,9 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
         const record = await requireRecord(taskId);
         const task = record.task;
+        if (mode === "observe" && record.fromFolder && task.resultState === "READY") return task;
         if (mode !== "refresh" && record.downloaded) return task;
-        if (mode === "observe" && (task.stage === "download_pending" || task.status === "failed" || task.status === "cancelled")) return task;
+        if (mode === "observe" && (task.stage === LIKEAI_SECURE_TRANSPORT_PAUSED || task.stage === "download_pending" || task.status === "failed" || task.status === "cancelled")) return task;
         if (!task.providerRequestId) {
             task.status = "failed";
             task.stage = "submission_uncertain";
@@ -126,15 +149,44 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
             task.error = `上次提交中断，尚未取得任务编号；请先在 ${isQisiAPI(record.serviceBaseUrl) ? "qisi API 账户" : "LikeAI 后台"}核对，系统不会自动重新提交。`;
             return save(record);
         }
+        const missingOriginalChannel = record.fromFolder && deps.channelExists
+            && !await deps.channelExists(record.channelId, record.serviceBaseUrl ?? LEGACY_LIKEAI_BASE_URL);
+        if (record.needsChannelSelection || missingOriginalChannel) {
+            if (mode === "observe") return { ...task, outcome: deliveryPendingTaskOutcome(), recoveryLastError: "请点击取回原结果并选择任务创建时使用的账号和渠道。" };
+            if (!deps.selectOriginalChannel) throw new Error("请先选择原任务使用的模型渠道");
+            const channel = await deps.selectOriginalChannel(record, signal);
+            record.channelId = channel.id;
+            record.serviceBaseUrl = channel.baseUrl;
+        }
         const baseUrl = record.serviceBaseUrl ?? LEGACY_LIKEAI_BASE_URL;
         const apiKey = await deps.credential(record.channelId, baseUrl);
-        if (!record.remoteResult || mode !== "observe") await recordResponse(record, await deps.request(`/task/query_task/${task.providerRequestId}`, apiKey, { signal }, undefined, baseUrl));
+        if (!record.remoteResult || mode !== "observe") {
+            let response: Record<string, unknown>;
+            try {
+                response = await deps.request(`/task/query_task/${task.providerRequestId}`, apiKey, { signal }, undefined, baseUrl);
+            } catch (error) {
+                if (!(error instanceof LikeAIRequestError) || error.reason !== LIKEAI_SECURE_TRANSPORT_PAUSED
+                    || (task.status !== "queued" && task.status !== "running")) throw error;
+                if (task.stage !== LIKEAI_SECURE_TRANSPORT_PAUSED) {
+                    task.stage = LIKEAI_SECURE_TRANSPORT_PAUSED;
+                    task.errorCode = error.reason;
+                    task.error = error.message;
+                    task.outcome = deliveryPendingTaskOutcome();
+                    task.updatedAt = now();
+                    await save(record);
+                }
+                if (mode !== "observe") throw error;
+                return task;
+            }
+            record.needsChannelSelection = false;
+            await recordResponse(record, response);
+        }
         return download(record, apiKey, signal);
     });
     return {
         async create(request: CreateTaskInput, signal?: AbortSignal): Promise<GenerationTask> {
-            const execute = async () => {
             assertActive(signal);
+            if (!request.projectId) throw new Error("生成前需要有效的本机项目");
             const input = likeAIInput(request.input);
             validateLikeAIReferences(input);
             const channelId = String(input.config.channelId || "");
@@ -146,7 +198,10 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
                 assertActive(signal);
                 const previous = (await deps.store.all()).find((record) => record.task.clientOperationId === operationId);
                 assertActive(signal);
-                if (previous) return previous.task;
+                if (previous) {
+                    if (previous.task.projectId && previous.task.projectId !== request.projectId) throw new Error("生成操作已属于另一项目");
+                    return previous.task;
+                }
                 // A queued request may still contain an old key. Use only the current credential bound to this channel and endpoint.
                 const apiKey = await deps.credential(channelId, baseUrl);
                 if (!apiKey) throw new Error("请先填写 LikeAI API Key");
@@ -180,7 +235,8 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
                         await save(record);
                         assertActive(signal);
                         submitted = true;
-                        const response = await deps.request("/task/create_task", apiKey, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal }, undefined, baseUrl);
+                        // Once dispatched, record the provider receipt even if its originating canvas unmounts.
+                        const response = await deps.request("/task/create_task", apiKey, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(180_000) }, undefined, baseUrl);
                         // Save the receipt before parsing outputs or downloading anything.
                         const providerId = objectRecord(response.data).task_id;
                         if (typeof providerId !== "string" || !/^[A-Za-z0-9_-]+$/.test(providerId)) throw new Error("LikeAI 未返回任务编号");
@@ -191,9 +247,9 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
                         assertActive(signal);
                         return download(record, apiKey, signal);
                     } catch (error) {
-                        if (record.remoteResult && record.task.providerRequestId) throw error;
+                        if (record.task.providerRequestId) throw error;
                         const rejected = submitted && error instanceof LikeAIRequestError && error.rejected && !record.task.providerRequestId;
-                        record.task.status = record.task.providerRequestId ? "running" : "failed";
+                        record.task.status = "failed";
                         record.task.stage = rejected ? "submission_rejected" : submitted ? "submission_uncertain" : "preparation_failed";
                         record.task.errorCode = record.task.stage;
                         record.task.error = rejected ? error.message : submitted ? "提交结果待核对；已取得的任务编号会继续查询，没有任务编号时不会自动重新提交。" : safePreparationError(error);
@@ -203,22 +259,25 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
                     }
                 });
             });
-            };
-            return deps.withProjectWriteLock ? deps.withProjectWriteLock(request.projectId || "", execute) : execute();
         },
         query,
         ensureDownloaded: (taskId: string, signal?: AbortSignal) => deps.lock(`task:${taskId}`, async () => {
             assertActive(signal);
             const record = await requireRecord(taskId);
             const outputs = record.task.outputs || [];
+            if (!record.downloaded && record.task.status === "succeeded" && record.task.stage === "saving_result" && record.remoteResult) {
+                const apiKey = await deps.credential(record.channelId, record.serviceBaseUrl ?? LEGACY_LIKEAI_BASE_URL);
+                assertActive(signal);
+                return download(record, apiKey, signal);
+            }
             if (!record.downloaded || !outputs.length) return record.task;
             if ((await Promise.all(outputs.map(deps.hasArtifact))).every(Boolean)) return record.task;
             assertActive(signal);
             // Older versions could evict unbound blobs during startup. Restore the original
             // provider receipt and reuse any surviving files in a multi-output task.
-            await pauseDownload(record);
             const apiKey = await deps.credential(record.channelId, record.serviceBaseUrl ?? LEGACY_LIKEAI_BASE_URL);
             assertActive(signal);
+            await pauseDownload(record);
             return download(record, apiKey, signal);
         }),
         confirmMaterializedOutputs: (taskId: string, outputs: GenerationTaskOutput[]) => deps.lock(`task:${taskId}`, async () => {
@@ -275,7 +334,6 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
             const record = await requireRecord(taskId);
             if (record.task.status === "queued" || record.task.status === "running") throw new Error("请先停止本地等待，再删除任务记录");
             // Keep the idempotency receipt even if the task is removed from the visible history.
-            record.task.projectId = undefined;
             record.task.stage = "hidden";
             await save(record);
         }),
@@ -298,6 +356,7 @@ function resultOutputs(result: BackendGenerationResult): GenerationTaskOutput[] 
 }
 
 function safePreparationError(error: unknown) {
+    if (error instanceof LikeAIRequestError && error.reason === LIKEAI_SECURE_TRANSPORT_PAUSED) return error.message;
     if (error instanceof Error && /参考素材|参考图片|参考视频|4 MB|本地素材/.test(error.message)) return error.message;
     return "准备参考素材失败，请检查本地素材和 LikeAI 配置后重新操作。";
 }
@@ -308,9 +367,16 @@ function taskStore(scope: string): BrowserLikeAITaskStore {
     if (!repository) {
         const store = localforage.createInstance({ name: "qisitv-browser", storeName: "likeai_tasks" });
         const prefix = `${scope}:`;
+        const cacheWrite = <T>(id: string, write: () => Promise<T>) => globalThis.navigator?.locks
+            ? navigator.locks.request(`qisitv:${scope}:receipt-cache:${id}`, write) : write();
         repository = {
             get: (id) => store.getItem<BrowserLikeAITaskRecord>(prefix + id),
-            put: async (record) => { await store.setItem(prefix + record.task.id, record); },
+            put: async (record) => { await cacheWrite(record.task.id, () => store.setItem(prefix + record.task.id, record)); },
+            restore: record => cacheWrite(record.task.id, async () => {
+                const current = await store.getItem<BrowserLikeAITaskRecord>(prefix + record.task.id);
+                const next = current ? reconcileFolderTaskReceipt(current, record) : record;
+                return store.setItem(prefix + record.task.id, next);
+            }),
             all: async () => { const records: BrowserLikeAITaskRecord[] = []; await store.iterate<BrowserLikeAITaskRecord, void>((value, key) => { if (key.startsWith(prefix)) records.push(value); }); return records; },
             remove: (id) => store.removeItem(prefix + id),
         };
@@ -340,6 +406,21 @@ function browserTaskMediaKey(kind: "image" | "video" | "audio", scope: string, t
 }
 
 const services = new Map<string, ReturnType<typeof createBrowserLikeAITaskService>>();
+export async function syncBrowserTaskReceiptsToFolder(projectId: string, directory: ProjectDirectoryHandle) {
+    for (const record of await taskStore(getActiveUserScope()).all()) {
+        if (record.task.projectId === projectId) await writeFolderTaskReceipt(directory, record);
+    }
+}
+
+export async function restoreBrowserTaskReceiptsFromFolder(project: CanvasProject, directory: ProjectDirectoryHandle, store = taskStore(getActiveUserScope())) {
+    const receipts = await readFolderTaskReceipts(directory, project.id);
+    for (const record of [...receipts, ...legacyNodeTaskReceipts(project)]) {
+        if (store.restore) { await store.restore(record); continue; }
+        const current = await store.get(record.task.id);
+        await store.put(current ? reconcileFolderTaskReceipt(current, record) : record);
+    }
+}
+
 export function browserLikeAITasks() {
     const scope = getActiveUserScope();
     let service = services.get(scope);
@@ -347,9 +428,24 @@ export function browserLikeAITasks() {
         const assertOwner = () => {
             if (!isBrowserWorkspace() || getActiveUserScope() !== scope) throw new DOMException("网页工作区已改变，请重新操作", "AbortError");
         };
+        const directories = new WeakMap<BrowserLikeAITaskRecord, ProjectDirectoryHandle>();
+        const configuredChannels = async () => {
+            const { useConfigStore } = await import("@/stores/use-config-store");
+            assertOwner();
+            return useConfigStore.getState().config.channels.filter(channel => channel.apiFormat === "likeai" && channel.enabled !== false);
+        };
         service = createBrowserLikeAITaskService({
             assertOwner,
             store: taskStore(scope),
+            refreshMissingReceipt: async record => {
+                const projectId = record.task.projectId;
+                if (!projectId) return record;
+                const { getBoundProjectDirectory } = await import("./browser-project-folder");
+                const folder = getBoundProjectDirectory(projectId);
+                if (!folder) return record;
+                const found = (await readFolderTaskReceipts(folder, projectId, record.task.id))[0];
+                return found?.task.providerRequestId ? taskStore(scope).restore!(found) : record;
+            },
             hasArtifact: async ({ mediaType, providerArtifactRef }) => {
                 if (!providerArtifactRef) return false;
                 const blob = mediaType === "image"
@@ -361,24 +457,41 @@ export function browserLikeAITasks() {
                 if (!globalThis.navigator?.locks) throw new Error("当前浏览器不支持安全的生成任务互斥，请使用最新 Chrome、Edge 或 Safari");
                 return navigator.locks.request(`qisitv:${scope}:${name}`, action);
             },
-            withProjectWriteLock: (projectId, action) => {
+            withProjectWriteLock: (projectId, action, record) => {
                 if (!projectId || !globalThis.navigator?.locks) throw new Error("生成前需要有效的本机项目和浏览器保存锁。");
                 return navigator.locks.request(`qisitv:project-folder:${projectId}`, async () => {
+                    // An accepted provider ID belongs to the original scoped cache even if its folder permission just expired.
+                    const cached = record.task.providerRequestId ? (await Promise.allSettled([action()]))[0] : undefined;
                     assertOwner();
-                    const { assertBrowserProjectWritable } = await import("@/services/browser-project-folder");
-                    await assertBrowserProjectWritable(projectId);
+                    const { assertBrowserProjectWritable, getBoundProjectDirectory, readBrowserProjectManifest } = await import("@/services/browser-project-folder");
+                    const directory = directories.get(record) || getBoundProjectDirectory(projectId);
+                    if (directory) {
+                        const manifest = await readBrowserProjectManifest(directory);
+                        if (!manifest || manifest.project.id !== projectId || manifest.deletedAt) throw new Error("原项目文件夹已改变");
+                        directories.set(record, directory);
+                    } else if (record.task.stage === "preparing_references" || record.task.stage === "submitting") {
+                        await assertBrowserProjectWritable(projectId, { allowBrowserDraft: true });
+                    }
                     assertOwner();
-                    return action();
+                    if (!cached) await action();
+                    if (directory) await writeFolderTaskReceipt(directory, record);
+                    if (cached?.status === "rejected") throw cached.reason;
                 });
             },
             request: (...args) => { assertOwner(); return browserLikeAIRequest(...args); },
+            channelExists: async (channelId, baseUrl) => (await configuredChannels()).some(channel =>
+                channel.id === channelId && normalizeServiceBaseUrl(channel.baseUrl) === normalizeServiceBaseUrl(baseUrl)),
             credential: async (channelId, baseUrl) => {
-                const { useConfigStore } = await import("@/stores/use-config-store");
-                assertOwner();
-                const channel = useConfigStore.getState().config.channels.find((candidate) => candidate.id === channelId && candidate.apiFormat === "likeai");
+                const channel = (await configuredChannels()).find(candidate => candidate.id === channelId);
                 if (!channel || normalizeServiceBaseUrl(channel.baseUrl) !== normalizeServiceBaseUrl(baseUrl)) throw new Error("任务使用的模型服务已改变，请恢复原渠道配置后查询");
                 if (!channel?.apiKey.trim()) throw new Error("请在模型配置中恢复该任务使用的 API Key");
                 return channel.apiKey.trim();
+            },
+            selectOriginalChannel: async (record, signal) => {
+                const channels = (await configuredChannels()).filter(channel => channel.apiKey.trim() &&
+                    (record.needsChannelSelection || normalizeServiceBaseUrl(channel.baseUrl) === normalizeServiceBaseUrl(record.serviceBaseUrl)));
+                const { chooseTaskRecoveryChannel } = await import("@/lib/task-recovery-channel");
+                return chooseTaskRecoveryChannel(channels.map(({ id, name, baseUrl }) => ({ id, name, baseUrl })), record.task.providerRequestId!, signal);
             },
             inspectReferences: inspectBrowserLikeAIReferences,
             reference: (...args) => { assertOwner(); return prepareBrowserLikeAIReference(...args); },
@@ -428,16 +541,17 @@ export async function fetchBrowserLikeAIArtifact({ url, providerId, kind, index,
     baseUrl?: string;
 }): Promise<Blob> {
     if (!/^https:\/\//i.test(url) || !/^[A-Za-z0-9_-]+$/.test(providerId) || !Number.isSafeInteger(index) || index < 0) throw new Error("生成结果标识无效");
-    const boundedSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(120_000)]) : AbortSignal.timeout(120_000);
+    const boundedSignal = () => signal ? AbortSignal.any([signal, AbortSignal.timeout(120_000)]) : AbortSignal.timeout(120_000);
     try {
         // CORS-enabled CDNs can stream directly without routing large media through the website.
-        const direct = await fetchImpl(url, { credentials: "omit", referrerPolicy: "no-referrer", signal: boundedSignal });
+        const direct = await fetchImpl(url, { credentials: "omit", referrerPolicy: "no-referrer", signal: boundedSignal() });
         if (direct.ok) return await checkedMediaBlob(direct, kind);
         await direct.body?.cancel();
-    } catch (error) { if (boundedSignal.aborted) throw error; }
+    } catch (error) { if (signal?.aborted) throw error; }
+    signal?.throwIfAborted();
     const service = likeAIService(baseUrl);
     const artifactKind = isQisiAPI(baseUrl) ? `${kind}s` : kind;
-    const response = await fetchImpl(`${service.prefix}/task/artifact/${encodeURIComponent(providerId)}/${artifactKind}/${index}`, { headers: { [service.header]: service.bearer ? `Bearer ${apiKey}` : apiKey }, credentials: "omit", cache: "no-store", redirect: "error", signal: boundedSignal });
+    const response = await fetchImpl(`${service.prefix}/task/artifact/${encodeURIComponent(providerId)}/${artifactKind}/${index}`, { headers: { [service.header]: service.bearer ? `Bearer ${apiKey}` : apiKey }, credentials: "omit", cache: "no-store", redirect: "error", signal: boundedSignal() });
     if (!response.ok) {
         await response.body?.cancel();
         throw new Error(response.status === 413 ? "生成结果超出网站转发大小限制，可从原结果链接下载。" : "生成结果下载失败");

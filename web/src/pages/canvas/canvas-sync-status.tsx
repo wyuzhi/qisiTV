@@ -1,5 +1,5 @@
 import { App, Button, Popover } from "antd";
-import { CheckCircle2, CircleAlert, LoaderCircle, Undo2 } from "lucide-react";
+import { CheckCircle2, CircleAlert, Monitor, LoaderCircle, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router";
@@ -25,6 +25,7 @@ export type CanvasSyncStatusView = {
     note?: string;
     tone: "saved" | "saving" | "failed";
     action?: "retry-save";
+    diskFolder?: string;
 };
 
 /** 顶栏保存状态的文案与可用操作：只说这份画布现在是否已保存、失败时支持重试。 */
@@ -45,14 +46,14 @@ export function engineFolderSyncView(view: CanvasSyncStatusView, folder?: Engine
     if (error) return { label: "文件夹状态未确认", tone: "failed", detail: error, note: "请保持本机引擎运行，打开本机项目与引擎查看保存状态。" };
     if (folder?.state === "conflict" || folder?.state === "error") return { label: "项目文件夹未保存", tone: "failed", detail: folder.error || "文件夹写入未完成。", note: "引擎保留了修改，最后确认的项目文件不会被覆盖。" };
     if (!folder || folder.pending || folder.state !== "ready" || folder.revision !== folder.exportedRevision) return { label: "正在写入项目文件夹", tone: "saving", detail: "正在核对项目与素材是否完整写入本机文件夹。" };
-    return { label: "已写入项目文件夹", tone: "saved", detail: folder.directory, note: "项目与素材已确认落盘。助手会话及完整工作区备份还需保留引擎数据目录。" };
+    return { label: "已写入项目文件夹", tone: "saved", diskFolder: folder.directory, detail: folder.directory, note: "项目与素材已确认落盘。助手会话及完整工作区备份还需保留引擎数据目录。" };
 }
 
 export function browserFolderSyncView(view: CanvasSyncStatusView, progress: Pick<SyncProjectProgress, "phase" | "message" | "storageTarget"> | undefined, folder: ProjectFolderState, projectId: string): CanvasSyncStatusView {
     if (progress?.phase === "error" && progress.message) return { ...view, detail: progress.message };
     if (view.tone === "failed" || view.tone === "saving") return view;
     if (folder.ready && folder.projectDirectories[projectId] && progress?.phase === "done" && progress.storageTarget === "project-folder") {
-        return { label: "已写入项目文件夹", tone: "saved", detail: `${folder.rootName}/${folder.projectDirectories[projectId]}`, note: "项目与素材已保存到你授权的本机文件夹。" };
+        return { label: "已写入项目文件夹", tone: "saved", diskFolder: folder.projectDirectories[projectId], detail: `${folder.rootName}/${folder.projectDirectories[projectId]}`, note: "项目与素材已保存到你授权的本机文件夹。" };
     }
     if (progress?.phase === "done" && progress.storageTarget === "browser-cache") {
         return { label: "仅保存在此浏览器", tone: "saved", detail: "当前内容已暂存在此浏览器，尚未写入项目文件夹。", note: "清理网站数据可能移除此暂存。可随时选择本机文件夹，将项目和素材长期保存。" };
@@ -164,7 +165,7 @@ export function CanvasSyncStatus({ projectId, onOpenVersions }: { projectId: str
             setUndoingOpId(null);
         }
     };
-    const label = view.label;
+    const label = view.diskFolder ? `${view.label} · ${view.diskFolder}` : view.label;
     const run = async (operation: () => Promise<unknown>) => {
         setBusy(true);
         try {
@@ -317,10 +318,11 @@ export function CanvasSyncStatus({ projectId, onOpenVersions }: { projectId: str
                 <Button
                     type="text"
                     size="small"
-                    className={engine ? "canvas-engine-folder-status" : undefined}
+                    className={browser || engine ? "canvas-website-save-status" : undefined}
+                    title={label}
                     danger={view.tone === "failed"}
                     aria-label={`画布保存状态：${label}`}
-                    icon={syncStatusIcon(view.tone)}
+                    icon={browser && view.tone === "saved" && !view.diskFolder ? <Monitor className="size-3.5" /> : syncStatusIcon(view.tone)}
                 >
                     <span className="canvas-sync-status-label text-xs">{label}</span>
                 </Button>

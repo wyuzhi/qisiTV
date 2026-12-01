@@ -16,14 +16,14 @@ function request(path, init = {}) {
 const completed = (url) => ({ code: 200, data: { status: 'completed', result: { videos: [url] } } });
 
 test('explicit current connection uses its fixed upstream for every API call and its task receipts', async () => {
-  const current = 'http://119.91.105.101:18282/api';
+  const current = 'https://current.example/api';
   const calls = [];
   const handler = createHandler(async (url, options) => {
     calls.push([url, options.headers]);
     if (url.endsWith('/task/query_task/id')) return response(completed('https://cdn.example/result.mp4'));
     if (url === 'https://cdn.example/result.mp4') return response('video', 200, { 'Content-Type': 'video/mp4' });
     return response({ code: 200 });
-  });
+  }, current);
   const form = new FormData();
   form.set('file', new Blob(['abc']), 'a.png');
   for (const [path, init] of [
@@ -39,6 +39,19 @@ test('explicit current connection uses its fixed upstream for every API call and
   assert.equal((await handler(request('/current/task/models?__route=task/models'))).status, 400);
   assert.equal((await handler(request('/current/current/task/models'))).status, 404);
   assert.equal(calls.length, 6);
+});
+
+test('a missing or insecure current endpoint never receives credentials and old receipts keep their destination', async () => {
+  for (const target of ['', 'http://provider.example/api', 'https://provider.example/api?url=elsewhere', 'https://name@provider.example/api']) {
+    const sent = [];
+    const handler = createHandler(async url => { sent.push(url); return response({ code: 200 }); }, target);
+    const blocked = await handler(request('/current/task/create_task', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }));
+    assert.equal(blocked.status, 503);
+    assert.equal(blocked.headers.get('x-qisitv-relay-status'), 'secure_upstream_unavailable');
+    assert.deepEqual(sent, []);
+    assert.equal((await handler(request('/task/query_task/older-id'))).status, 200);
+    assert.deepEqual(sent, ['https://task.likeai.pro/task-api/task/query_task/older-id']);
+  }
 });
 
 test('only the documented methods and fixed paths are forwarded; no caller headers leak', async () => {

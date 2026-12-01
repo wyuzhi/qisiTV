@@ -65,7 +65,7 @@ export function RecycleBinDialog({ open, onClose }: { open: boolean; onClose: ()
                     await initializeProjectFolder();
                     // Commit removal of the disk tombstone before changing the
                     // active collection or removing its recovery record.
-                    if (getProjectFolderState().rootName) {
+                    if (getProjectFolderState().rootName && !item.project.browserDraftOnly) {
                         const saved = await persistProjectToFolder(item.project);
                         restoreProject({ ...item.project, revision: saved.revision });
                     } else restoreProject(item.project);
