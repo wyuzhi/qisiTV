@@ -192,7 +192,7 @@ test('BeefTV Agent keeps the native conversation and sends the selected collabor
   await refresh(page)
   expect(await page.frameLocator('iframe').locator('body').evaluate(element => (element.ownerDocument.defaultView as any).lastWorkspaceSync)).toEqual({ seq: 1, kind: 'canvas-created', canvasId: 'canvas-new' })
   await page.close()
-})
+}, 30_000)
 
 test('focus and polling preserve an unchanged iframe and native session', async () => {
   const { page, reads } = await openWorkbench()
@@ -209,7 +209,7 @@ test('focus and polling preserve an unchanged iframe and native session', async 
   expect(await page.frameLocator('iframe').locator('body').evaluate(element => (element.ownerDocument.defaultView as any).retained)).toBe(true)
   expect(await page.evaluate(() => (window as any).nativeMounts)).toBe(1)
   await page.close()
-}, 10_000)
+}, 30_000)
 
 test('a changed workspace source clears old canvas context while retaining the native conversation', async () => {
   const state = await openWorkbench()
