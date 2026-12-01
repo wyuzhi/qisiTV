@@ -196,7 +196,7 @@ beforeEach(() => {
 
 test("real Sidebar handles file, paste, drop, attachment-only, purpose/range, draft restore and busy supplement", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } }); await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled);
+    await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled === false);
     await page.locator('input[type="file"]').setInputFiles({ name: "portrait.jpg", mimeType: "image/jpeg", buffer: jpeg });
     await page.getByRole("combobox", { name: "portrait.jpg 的用途" }).waitFor();
     await page.getByText("正在读取预览…", { exact: true }).waitFor({ timeout: 3000 }).catch(async error => { throw new Error(error.message + " BODY " + await page.locator("body").innerText() + " MEDIA " + JSON.stringify(mediaRequests)); });
@@ -261,7 +261,7 @@ test("real Sidebar handles file, paste, drop, attachment-only, purpose/range, dr
 test("asset registration failure remains unsent; explicit upload retry keeps its idempotency key and invalid range blocks send", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
     await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled);
+    await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled === false);
     const before = chats.length, firstKey = uploadKeys.length;
     failNextAsset = true;
     await page.locator('input[type="file"]').setInputFiles({ name: "retry.png", mimeType: "image/png", buffer: png });
@@ -306,7 +306,7 @@ test("asset registration failure remains unsent; explicit upload retry keeps its
 test("native-local Sidebar publishes accepted uploads for immediate @ reuse, and removal preserves ownership", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
     await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled);
+    await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled === false);
     expect(await page.evaluate(() => (window as any).assistantInputFixture.nativeLocal())).toBe(true);
     await page.locator('input[type="file"]').setInputFiles({ name: "reuse.jpg", mimeType: "image/jpeg", buffer: jpeg });
     await page.getByRole("combobox", { name: "reuse.jpg 的用途" }).waitFor();
@@ -337,7 +337,7 @@ test("native-local Sidebar publishes accepted uploads for immediate @ reuse, and
 test("missing resource duration is recovered from a real twelve-second WAV for registration, draft and range validation", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
     await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled);
+    await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled === false);
     await page.locator('input[type="file"]').setInputFiles({ name: "twelve-seconds.wav", mimeType: "audio/wav", buffer: longWav });
     await page.getByRole("combobox", { name: "twelve-seconds.wav 的用途" }).waitFor();
     await page.waitForFunction(async () => (await (window as any).assistantInputFixture.draft())?.attachments.some((item: any) => item.name === "twelve-seconds.wav" && item.durationMs === 12000));
@@ -359,7 +359,7 @@ test("permission choices persist; trusted active mode locks the turn and supplem
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
     await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
     const selector = page.getByRole("combobox", { name: "助手权限" });
-    await page.waitForFunction(() => !document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled);
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled === false);
     const selectedText = () => selector.locator('xpath=ancestor::div[contains(@class,"ant-select")][1]').innerText();
     expect(await selectedText()).toBe("画布");
     await selector.click();
@@ -369,7 +369,7 @@ test("permission choices persist; trusted active mode locks the turn and supplem
     await page.getByRole("button", { name: "发送", exact: true }).click(); await sent;
     expect(chats.at(-1)?.permissionMode).toBe("full-access");
     await page.reload();
-    await page.waitForFunction(() => !document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled);
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled === false);
     expect(await selectedText()).toBe("全部");
     activePermissionMode = "read-only"; running = true;
     await page.reload(); await page.getByRole("button", { name: "停止", exact: true }).waitFor();
@@ -387,7 +387,7 @@ test("permission choices persist; trusted active mode locks the turn and supplem
     expect(await selector.isDisabled()).toBe(true);
     running = false;
     await page.reload();
-    await page.waitForFunction(() => !document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled);
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled === false);
     expect(await selectedText()).toBe("全部");
     // 助手侧栏有 220ms 的进场位移动画，动画期间页面会短暂比视口宽；这里等它出现并停稳，
     // 断言的是稳定后的布局，不会因为恰好取到动画中间一帧而失败。
@@ -419,7 +419,7 @@ test("cross-canvas receipts report every target and one atomic undo refreshes al
     running = false;
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-    await page.waitForFunction(() => !document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled);
+    await page.waitForFunction(() => document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled === false);
     await page.getByRole("combobox", { name: "助手权限" }).click();
     await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').getByText("完全访问", { exact: true }).click();
     await page.getByRole("textbox", { name: "给助手的消息" }).fill("改两个画布");
@@ -654,7 +654,7 @@ test("real Sidebar attaches arbitrary document files without polluting asset lib
         req.onsuccess = req.onerror = req.onblocked = () => resolve();
     }));
     await page.reload();
-    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled);
+    await page.waitForFunction(() => document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled === false);
     const beforeMediaRequests = mediaRequests.length;
     const mdBytes = Buffer.from("# 广告分镜脚本\n\n第 1 镜：清晨咖啡店窗边特写。\n", "utf-8");
     const docxBytes = Buffer.from("PK\x03\x04fake-docx-payload-for-upload-test", "binary");
