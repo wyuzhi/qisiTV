@@ -83,6 +83,33 @@ func uploadOneProtocolMedia(
 	rawInline := strings.TrimSpace(firstNonEmpty(media.DataURL, media.URL))
 	if !strings.HasPrefix(media.StorageKey, "resource:") && !strings.HasPrefix(rawInline, "data:") {
 		rawURL := strings.TrimSpace(media.URL)
+		if scheme := protocol.CustomMediaURIScheme(rawURL); scheme != "" {
+			if !stringSliceContainsFold(meta.PassthroughMediaSchemes, scheme) {
+				return RequestPreparationError{Cause: PreparationUserError{
+					Category: CategoryInvalidParams,
+					Reason:   fmt.Sprintf("%s使用了外部素材标识（%s://），当前模型渠道不支持该来源", referenceMediaLabel(kind, index), scheme),
+					Action:   "请切回对应渠道的模型，或改用本地素材后重试",
+				}}
+			}
+			if !protocol.MatchesPassthroughMediaURI(rawURL, meta.PassthroughMediaSchemes) {
+				return RequestPreparationError{Cause: PreparationUserError{
+					Category: CategoryInvalidParams,
+					Reason:   fmt.Sprintf("%s的外部素材标识格式无效", referenceMediaLabel(kind, index)),
+					Action:   "请重新从素材库选择素材后重试",
+				}}
+			}
+			if bindingErr := validateProviderAssetBinding(media.ProviderAsset, config.InterfaceType, config.Model); bindingErr != "" {
+				return RequestPreparationError{Cause: PreparationUserError{
+					Category: CategoryInvalidParams,
+					Reason:   fmt.Sprintf("%s%s", referenceMediaLabel(kind, index), bindingErr),
+					Action:   "请切回对应渠道的兼容模型，或改用本地素材后重试",
+				}}
+			}
+			media.URL = rawURL
+			media.DataURL = ""
+			media.StorageKey = ""
+			return nil
+		}
 		if IsPublicMediaURL(rawURL) {
 			if _, err := outbound.ValidateOutboundURL(rawURL); err != nil {
 				return RequestPreparationError{Cause: PreparationUserError{

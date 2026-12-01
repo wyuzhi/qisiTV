@@ -121,18 +121,27 @@ type Config struct {
 	VideoCapabilitiesVersion *string                   `json:"videoCapabilitiesVersion,omitempty"`
 }
 
+type ProviderAssetRef struct {
+	URI        string   `json:"uri,omitempty"`
+	Protocols  []string `json:"protocols,omitempty"`
+	Models     []string `json:"models,omitempty"`
+	SourceID   string   `json:"sourceId,omitempty"`
+	SourceName string   `json:"sourceName,omitempty"`
+}
+
 type Media struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Type       string `json:"type"`
-	DataURL    string `json:"dataUrl"`
-	URL        string `json:"url"`
-	StorageKey string `json:"storageKey"`
-	MimeType   string `json:"mimeType"`
-	Bytes      int64  `json:"bytes"`
-	Width      int    `json:"width"`
-	Height     int    `json:"height"`
-	DurationMs int64  `json:"durationMs"`
+	ID            string            `json:"id"`
+	Name          string            `json:"name"`
+	Type          string            `json:"type"`
+	DataURL       string            `json:"dataUrl"`
+	URL           string            `json:"url"`
+	StorageKey    string            `json:"storageKey"`
+	MimeType      string            `json:"mimeType"`
+	Bytes         int64             `json:"bytes"`
+	Width         int               `json:"width"`
+	Height        int               `json:"height"`
+	DurationMs    int64             `json:"durationMs"`
+	ProviderAsset *ProviderAssetRef `json:"providerAsset,omitempty"`
 }
 
 type MediaHydrationPolicy struct {

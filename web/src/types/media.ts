@@ -1,3 +1,5 @@
+import type { ProviderExternalAssetRef } from "@/lib/provider-external-assets";
+
 export type ReferenceVideo = {
     id: string;
     name: string;
@@ -8,6 +10,7 @@ export type ReferenceVideo = {
     width?: number;
     height?: number;
     durationMs?: number;
+    providerAsset?: ProviderExternalAssetRef;
 };
 
 export type ReferenceAudio = {
@@ -19,4 +22,5 @@ export type ReferenceAudio = {
     storageKey?: string;
     bytes?: number;
     durationMs?: number;
+    providerAsset?: ProviderExternalAssetRef;
 };

@@ -9,6 +9,8 @@ import { CanvasH3ReferenceOrder } from "./canvas-h3-reference-order";
 import { CanvasPortraitTexturePopover } from "./canvas-portrait-texture-popover";
 import { CanvasPromptFontControl } from "./canvas-prompt-font-control";
 import { CanvasResourceMentionTextarea } from "./canvas-resource-mention-textarea";
+import { getExternalAssetSnapshot, rememberExternalAssetSnapshot } from "@/hooks/use-external-asset-sources";
+import type { ProviderExternalAssetSnapshot } from "@/lib/provider-external-assets";
 import { CanvasReferenceFeedback, type useCanvasReferenceCheck } from "./canvas-reference-feedback";
 import { CanvasNodePromptWarnings } from "./canvas-node-prompt-panel-controls";
 import { MidjourneyPromptNotice } from "@/components/midjourney-settings";
@@ -319,6 +321,7 @@ export function CanvasNodePromptEditorSection({
                     value={prompt}
                     references={resolvedMentionReferences}
                     selectedAssetReferences={referenceCheck.selectedReferences}
+                    persistedExternalReferences={node.metadata?.externalAssetReferences}
                     referenceIssues={referenceCheck.issues}
                     referenceAction={expanded === expandedPromptOpen ? referenceAction : null}
                     onReferenceActionHandled={() => onReferenceActionChange(null)}
@@ -328,7 +331,27 @@ export function CanvasNodePromptEditorSection({
                         setCanvasNodePromptSelection(node.id, range);
                     }}
                     onSelectReference={onAddReference ? (reference) => onAddReference(node.id, reference) : undefined}
+                    onSelectExternalReference={(reference) => {
+                        if (!reference.externalAssetId) return;
+                        const existing = getExternalAssetSnapshot(reference.externalAssetId);
+                        const kind = reference.kind === "video" || reference.kind === "audio" ? reference.kind : "image";
+                        const snapshot: ProviderExternalAssetSnapshot = existing || {
+                            id: reference.externalAssetId,
+                            title: reference.title,
+                            kind,
+                            previewUrl: reference.previewUrl,
+                            providerAsset: reference.providerAsset,
+                        };
+                        rememberExternalAssetSnapshot(snapshot);
+                        onConfigChange(node.id, {
+                            externalAssetReferences: {
+                                ...(node.metadata?.externalAssetReferences || {}),
+                                [reference.externalAssetId]: snapshot,
+                            },
+                        });
+                    }}
                     includeAssetLibrary
+                    includeExternalAssets
                     onChange={onUpdatePrompt}
                     autoLinkEnabled={autoLinkEnabled}
                     onReferenceFilesDrop={onReplaceReferenceFiles ? (reference, files) => onReplaceReferenceFiles(node.id, reference, files) : undefined}

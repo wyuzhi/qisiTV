@@ -9,8 +9,11 @@ import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { isArkPlanBaseUrl } from "@/lib/seedance-video";
 import { seedreamFamily } from "@/lib/seedream-image";
 import { composeMidjourneyPrompt, isMidjourneyImageModel } from "@/lib/midjourney-image";
-import { declaredOrOmniVideoCapability, resolveVideoOperation } from "@/lib/model-selection";
+import { declaredOrOmniVideoCapability, isBeefTVModelRoute, resolveVideoOperation } from "@/lib/model-selection";
+import type { PluginInstallation } from "@/lib/plugins/plugin-types";
+import { evaluateProviderExternalAssetCompatibility, parseExternalAssetScheme } from "@/lib/provider-external-assets";
 import { modelOptionName, resolveModelChannel, resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
+import { usePluginStore } from "@/stores/use-plugin-store";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 import { buildBackendToolRequests, type ResponseFunctionTool, type ResponseInputMessage, type ToolChoice, type ToolResponseResult } from "@/services/api/image";
@@ -258,12 +261,19 @@ async function prepareGenerationReferences({
     referenceAudios = [],
     mask,
 }: Pick<BackendGenerationTaskOptions, "config" | "mode" | "referenceImages" | "referenceVideos" | "referenceAudios" | "mask">): Promise<PreparedGenerationReferences> {
+    const requestConfig = resolveModelRequestConfig(config, config.model);
+    const externalTarget = {
+        interfaceType: requestConfig.interfaceType,
+        model: requestConfig.model,
+        isManagedBeefTV: Boolean(requestConfig.credentialRef) || isBeefTVModelRoute(config.model, config),
+    };
+    const installations = usePluginStore.getState().installations;
     // asset:// 仅视频生成可用；Agent Plan Seedream 与 Seedance 共用 /api/plan/v3，不能按 BaseURL 误判。
     const preferArkAssetUrl = mode === "video" && usesArkVideoAssetReference(config);
-    const preparedImages = await Promise.all(referenceImages.map((image) => prepareBackendImageReference(image, preferArkAssetUrl)));
-    const preparedVideos = await Promise.all(referenceVideos.map(prepareBackendMediaReference));
-    const preparedAudios = await Promise.all(referenceAudios.map(prepareBackendMediaReference));
-    const preparedMask = mask ? await prepareBackendImageReference(mask, false) : undefined;
+    const preparedImages = await Promise.all(referenceImages.map((image) => prepareBackendImageReference(image, preferArkAssetUrl, externalTarget, installations)));
+    const preparedVideos = await Promise.all(referenceVideos.map((video) => prepareBackendMediaReference(video, externalTarget, installations)));
+    const preparedAudios = await Promise.all(referenceAudios.map((audio) => prepareBackendMediaReference(audio, externalTarget, installations)));
+    const preparedMask = mask ? await prepareBackendImageReference(mask, false, externalTarget, installations) : undefined;
     return { referenceImages: preparedImages, referenceVideos: preparedVideos, referenceAudios: preparedAudios, mask: preparedMask };
 }
 
@@ -314,9 +324,9 @@ async function createBackendGenerationTask(options: BackendGenerationTaskOptions
         const needsURL = (kind: string, index: number, mask = false) => !Array.isArray(required) || required.some((item) => item && typeof item === "object" && item.kind === kind && item.index === index && Boolean(item.mask) === mask);
         groups.forEach((group, kind) => prepared[group].forEach((media, index) => {
             const mediaKind = (["image", "video", "audio"] as const)[kind];
-            if (needsURL(mediaKind, index) && (media.storageKey || !isReferenceHTTPSLink(media.url || ""))) references.push({ key: `${group}:${index}`, label: `${labels[kind]} ${index + 1}`, name: media.name, resourceID: resourceIdFromStorageKey(media.storageKey) || undefined, upload: transport?.[mediaKind] !== "link" });
+            if (needsURL(mediaKind, index) && !parseExternalAssetScheme(media.url) && (media.storageKey || !isReferenceHTTPSLink(media.url || ""))) references.push({ key: `${group}:${index}`, label: `${labels[kind]} ${index + 1}`, name: media.name, resourceID: resourceIdFromStorageKey(media.storageKey) || undefined, upload: transport?.[mediaKind] !== "link" });
         }));
-        if (prepared.mask && needsURL("image", 0, true) && (prepared.mask.storageKey || !isReferenceHTTPSLink(prepared.mask.url || ""))) references.push({ key: "mask:0", label: "遮罩", name: prepared.mask.name, resourceID: resourceIdFromStorageKey(prepared.mask.storageKey) || undefined, upload: transport?.image !== "link" });
+        if (prepared.mask && needsURL("image", 0, true) && !parseExternalAssetScheme(prepared.mask.url) && (prepared.mask.storageKey || !isReferenceHTTPSLink(prepared.mask.url || ""))) references.push({ key: "mask:0", label: "遮罩", name: prepared.mask.name, resourceID: resourceIdFromStorageKey(prepared.mask.storageKey) || undefined, upload: transport?.image !== "link" });
         if (!references.length) throw error;
         const nodeId = options.metadata?.nodeId;
         const target = options.projectId && typeof nodeId === "string" && nodeId ? { projectId: options.projectId, nodeId } : undefined;
@@ -404,7 +414,16 @@ async function fetchReferenceBlob(url: string, label: string) {
     return response.blob();
 }
 
-async function prepareBackendMediaReference(media: ReferenceVideo | ReferenceAudio) {
+async function prepareBackendMediaReference(
+    media: ReferenceVideo | ReferenceAudio,
+    externalTarget: { interfaceType?: string; model?: string; isManagedBeefTV?: boolean },
+    installations: ReadonlyArray<PluginInstallation>,
+) {
+    if (media.providerAsset) {
+        const compat = evaluateProviderExternalAssetCompatibility(media.providerAsset, externalTarget, installations, media.name);
+        if (!compat.ok) throw new Error(compat.message);
+        return backendMediaReference(media, { url: compat.uri, storageKey: undefined, providerAsset: media.providerAsset });
+    }
     media = await resolveReferenceMediaDuration(media);
     const url = media.url || "";
     const ownedStorageKey = ownedResourceStorageKey(media.storageKey, url);
@@ -423,7 +442,17 @@ async function prepareBackendMediaReference(media: ReferenceVideo | ReferenceAud
     }
 }
 
-async function prepareBackendImageReference(image: ReferenceImage, preferArkAssetUrl = false) {
+async function prepareBackendImageReference(
+    image: ReferenceImage,
+    preferArkAssetUrl = false,
+    externalTarget?: { interfaceType?: string; model?: string; isManagedBeefTV?: boolean },
+    installations: ReadonlyArray<PluginInstallation> = [],
+) {
+    if (image.providerAsset) {
+        const compat = evaluateProviderExternalAssetCompatibility(image.providerAsset, externalTarget || {}, installations, image.name);
+        if (!compat.ok) throw new Error(compat.message);
+        return backendImageReference(image, { url: compat.uri, storageKey: undefined, providerAsset: image.providerAsset });
+    }
     if (preferArkAssetUrl && image.arkAssetId) return backendImageReference(image, { url: `asset://${image.arkAssetId}` });
     const sourceUrl = image.url || image.dataUrl;
     const ownedStorageKey = ownedResourceStorageKey(image.storageKey, sourceUrl);
@@ -451,6 +480,7 @@ function backendImageReference(image: ReferenceImage, override: Partial<Referenc
         ...(image.bytes ? { bytes: image.bytes } : {}),
         ...(image.width ? { width: image.width } : {}),
         ...(image.height ? { height: image.height } : {}),
+        ...(override.providerAsset ? { providerAsset: override.providerAsset } : {}),
     };
 }
 
@@ -465,6 +495,7 @@ function backendMediaReference<T extends ReferenceVideo | ReferenceAudio>(media:
         ...("width" in media && media.width ? { width: media.width } : {}),
         ...("height" in media && media.height ? { height: media.height } : {}),
         ...(media.durationMs ? { durationMs: media.durationMs } : {}),
+        ...(override.providerAsset ? { providerAsset: override.providerAsset } : {}),
     } as T;
 }
 

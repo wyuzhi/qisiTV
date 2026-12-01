@@ -106,6 +106,15 @@
           },
           "additionalProperties": false
         },
+        "passthroughMediaSchemes": {
+          "type": "array",
+          "uniqueItems": true,
+          "description": "允许直接透传给上游的外部素材自定义协议前缀列表（如 asset、qasset），命中时跳过本地上传和公网 HTTPS 校验；需 beeftv.plugin/v3，禁止 http/https/file/data/resource 等保留协议。",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9+.-]{1,23}$"
+          }
+        },
         "auth": {
           "type": "object",
           "properties": {

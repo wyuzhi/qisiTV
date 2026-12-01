@@ -24,8 +24,8 @@ export async function hydrateNodeGenerationContext(
 ) {
     if (mode === "video") {
         const [referenceVideos, referenceAudios] = await Promise.all([
-            Promise.all(context.referenceVideos.map(resolveReferenceMediaDuration)),
-            Promise.all(context.referenceAudios.map(resolveReferenceMediaDuration)),
+            Promise.all(context.referenceVideos.map((video) => (video.providerAsset ? video : resolveReferenceMediaDuration(video)))),
+            Promise.all(context.referenceAudios.map((audio) => (audio.providerAsset ? audio : resolveReferenceMediaDuration(audio)))),
         ]);
         context = { ...context, referenceVideos, referenceAudios };
     }
@@ -35,7 +35,7 @@ export async function hydrateNodeGenerationContext(
             if (image.source?.kind === "colorgrade") return resolveCanvasColorGradeReference(image);
             // Backend task preparation consumes these references directly. Reading
             // their preview blob here would make submission wait for the UI cache.
-            if (resourceIdFromStorageKey(image.storageKey) || /^https?:\/\//i.test(image.url || image.dataUrl)) return image;
+            if (image.providerAsset || resourceIdFromStorageKey(image.storageKey) || /^https?:\/\//i.test(image.url || image.dataUrl)) return image;
             const { imageToDataUrl } = await import("@/services/image-storage");
             return { ...image, dataUrl: await imageToDataUrl(image) };
         }),

@@ -96,6 +96,7 @@ export function CanvasProjectAssetModal({
             initialCategory={initialCategory}
             initialFolderId={initialFolderId}
             folders={pickerFolders}
+            externalLoading={externalAssetSources.loading}
             folderActionSource="local"
             title="项目资产"
             confirmLabel={(count) => `引入已选资产${count ? `（${count}）` : ""}`}

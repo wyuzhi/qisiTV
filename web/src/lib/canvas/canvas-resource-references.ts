@@ -3,6 +3,7 @@ import { canvasNodeVideoPreviewUrl, canvasVideoAssetPreviewUrl } from "@/lib/can
 import { writeCanvasNodePrompt } from "@/lib/canvas/canvas-node-prompt";
 import { getNodeResourceKind } from "@/lib/canvas/node-registry";
 import { seedanceReferenceLabel } from "@/lib/seedance-video";
+import type { ProviderExternalAssetRef } from "@/lib/provider-external-assets";
 import type { Skill } from "@/services/api/skills";
 import type { Asset, AssetCategory } from "@/stores/use-asset-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeTypeId } from "@/types/canvas";
@@ -31,6 +32,10 @@ export type CanvasResourceReference = {
     sourceType?: CanvasNodeTypeId;
     skill?: Skill;
     assetId?: string;
+    externalAssetId?: string;
+    externalSourceId?: string;
+    externalSourceName?: string;
+    providerAsset?: ProviderExternalAssetRef;
     category?: AssetCategory;
     mentionToken?: string;
 };
@@ -65,9 +70,14 @@ export function canvasNodeMentionToken(nodeId: string) {
     return `@[node:${nodeId}]`;
 }
 
+export function canvasExternalAssetMentionToken(externalAssetId: string) {
+    return `@[external:${externalAssetId}]`;
+}
+
 export function canvasResourceMentionToken(reference: CanvasResourceReference) {
     if (reference.mentionToken) return reference.mentionToken;
     if (reference.kind === "skill" && reference.skill?.skillId) return canvasSkillMentionToken(reference.skill.skillId);
+    if (reference.externalAssetId) return canvasExternalAssetMentionToken(reference.externalAssetId);
     if (reference.assetId) return `@[asset:${reference.assetId}]`;
     if (reference.nodeId) return canvasNodeMentionToken(reference.nodeId);
     return `@${reference.label}`;
@@ -81,6 +91,10 @@ export function canvasResourceMentionToken(reference: CanvasResourceReference) {
  */
 export function referencedAssetIdsInPrompt(prompt: string): string[] {
     return [...new Set(Array.from(prompt.matchAll(/@\[asset:([^\]\s]+)\]/g), (match) => match[1]))];
+}
+
+export function referencedExternalAssetIdsInPrompt(prompt: string): string[] {
+    return [...new Set(Array.from(prompt.matchAll(/@\[external:([^\]\s]+)\]/g), (match) => match[1]))];
 }
 
 export function canonicalizeCanvasMediaSlotKind(rawKind: string): string {
@@ -129,7 +143,7 @@ const CANVAS_MENTION_BOUNDARY_CHAR = /[\s,.!?;:，。！？；：、()[\]{}【�
 
 /** The editor and submission checks recognize the same explicit reference syntax. */
 export function canvasGenerationMentionMatches(prompt: string) {
-    return [...prompt.matchAll(new RegExp(`@\\[(node|asset):([^\\]]+)\\]|${CANVAS_SLOT_MENTION_SOURCE}`, "gu"))]
+    return [...prompt.matchAll(new RegExp(`@\\[(node|asset|external):([^\\]]+)\\]|${CANVAS_SLOT_MENTION_SOURCE}`, "gu"))]
         .filter((match) => !match[3] || hasCanvasMentionBoundary(prompt, (match.index || 0) + match[0].length));
 }
 
@@ -240,7 +254,7 @@ function buildCanvasAutoMentionIndex(references: CanvasResourceReference[], incl
     const exact = new Map<string, CanvasResourceReference | null>();
     const bySlot = new Map<string, CanvasResourceReference | null>();
     references
-        .filter((reference) => reference.active && !reference.assetId && reference.kind !== "skill")
+        .filter((reference) => reference.active && !reference.assetId && !reference.externalAssetId && reference.kind !== "skill")
         .forEach((reference, index) => {
             [reference.label.trim(), reference.title.trim()]
                 .filter((name) => name && (includeBareNumber || !/^\d+$/u.test(name)))
@@ -628,6 +642,7 @@ function labelResourceNodes(nodes: CanvasNodeData[], active: boolean) {
                 text: node.metadata?.workflowKind === "character" ? node.metadata.characterPrompt : node.type === CanvasNodeType.Text ? node.metadata?.content || node.metadata?.prompt : node.type === CanvasNodeType.Skill ? skillResourceText(node) : undefined,
                 active,
                 sourceType: node.type,
+                ...(node.metadata?.providerAsset ? { providerAsset: node.metadata.providerAsset } : {}),
             },
         ];
     });

@@ -189,6 +189,7 @@ type Metadata struct {
 	RequiresPublicMediaURLs bool                 `json:"-"`
 	MediaTransport          map[string]string    `json:"-"`
 	MediaUpload             *ManifestMediaUpload `json:"-"`
+	PassthroughMediaSchemes []string             `json:"-"`
 	UnavailableReason       string               `json:"-"`
 }
 
@@ -332,6 +333,7 @@ type ManifestProvider struct {
 	RequiresPublicMediaURLs bool                   `json:"requiresPublicMediaUrls,omitempty"`
 	MediaTransport          map[string]string      `json:"mediaTransport,omitempty"`
 	MediaUpload             *ManifestMediaUpload   `json:"mediaUpload,omitempty"`
+	PassthroughMediaSchemes []string               `json:"passthroughMediaSchemes,omitempty"`
 	Auth                    ManifestAuth           `json:"auth,omitempty"`
 	Parameters              []Parameter            `json:"parameters,omitempty"`
 	Validations             []ManifestValidation   `json:"validations,omitempty"`

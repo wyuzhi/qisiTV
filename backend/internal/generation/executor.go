@@ -116,7 +116,7 @@ func executeConfigured(ctx context.Context, input Input) (map[string]any, error)
 	preparing := !resumed && hasReferenceMedia(input)
 	if !resumed {
 		if err := ValidateMediaTransport(ctx, input); err != nil {
-			return nil, err
+			return nil, RequestPreparationError{Cause: err}
 		}
 		if preparing {
 			if err := setExecutionStage(ctx, runtime, "正在准备参考素材"); err != nil {

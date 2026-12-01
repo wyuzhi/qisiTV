@@ -3,9 +3,11 @@ import type { CSSProperties, ClipboardEvent, DragEvent, FocusEvent, KeyboardEven
 import { createPortal } from "react-dom";
 
 import { canvasThemes } from "@/lib/canvas-theme";
+import { getExternalAssetSnapshot, stripExternalAssetPrefix, useExternalAssetSources } from "@/hooks/use-external-asset-sources";
 import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
-import { buildAssetMentionReferences, canvasResourceDisplayName, canvasResourceMentionToken, canvasResourceReferenceInsertText, findCanvasResourceAutoLinkMatch, referencedAssetIdsInPrompt, type CanvasResourceAutoLinkMatch, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
+import { buildAssetMentionReferences, canvasExternalAssetMentionToken, canvasResourceDisplayName, canvasResourceMentionToken, canvasResourceReferenceInsertText, findCanvasResourceAutoLinkMatch, referencedAssetIdsInPrompt, referencedExternalAssetIdsInPrompt, type CanvasResourceAutoLinkMatch, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
+import type { ProviderExternalAssetSnapshot } from "@/lib/provider-external-assets";
 import { replaceCanvasReferenceToken, type CanvasReferenceAction, type CanvasReferenceIssue } from "@/lib/canvas/canvas-reference-issues";
 import {
     clamp,
@@ -26,7 +28,7 @@ import {
     shouldPreventEditorStartBackspace,
     syncInlineMentionPreviews,
 } from "./canvas-mention-editable-dom";
-import { InlineReferencePreview, MentionMenu } from "./canvas-resource-mention-menu";
+import { InlineReferencePreview, MentionMenu, type MentionExternalSourceGroup } from "./canvas-resource-mention-menu";
 import { useResolvedCanvasResourceReferences } from "./use-resolved-canvas-resource-references";
 
 export * from "./canvas-mention-editable-dom";
@@ -42,6 +44,7 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "onChange" | "val
     value: string;
     references: CanvasResourceReference[];
     onSelectReference?: (reference: CanvasResourceReference) => CanvasResourceReference | undefined;
+    onSelectExternalReference?: (reference: CanvasResourceReference) => void;
     onChange: (value: string) => void;
     onSubmit?: () => void;
     containerClassName?: string;
@@ -50,12 +53,14 @@ type Props = Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "onChange" | "val
     sendOnEnter?: boolean;
     onContentSizeChange?: (height: number) => void;
     includeAssetLibrary?: boolean;
+    includeExternalAssets?: boolean;
     activeDropReferenceId?: string | null;
     onReferenceFilesDrop?: (reference: CanvasResourceReference, files: File[]) => void;
     autoLinkEnabled?: boolean;
     nodeSectionLabel?: string;
     referenceIssues?: CanvasReferenceIssue[];
     selectedAssetReferences?: CanvasResourceReference[];
+    persistedExternalReferences?: Record<string, ProviderExternalAssetSnapshot>;
     referenceAction?: CanvasReferenceAction | null;
     onReferenceActionHandled?: () => void;
     onSelectionRangeChange?: (range: { start: number; end: number }) => void;
@@ -66,7 +71,7 @@ const EMPTY_ISSUES: CanvasReferenceIssue[] = [];
 const EMPTY_REFERENCES: CanvasResourceReference[] = [];
 
 export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Props>(function CanvasResourceMentionTextarea(
-    { value, references, onSelectReference, onChange, onSubmit, onKeyDown, className, containerClassName, style, highlightLabels = true, mentionMenuWidth = 320, sendOnEnter = true, onContentSizeChange, includeAssetLibrary = false, activeDropReferenceId, onReferenceFilesDrop, autoLinkEnabled = false, nodeSectionLabel = "画布节点", referenceIssues = EMPTY_ISSUES, selectedAssetReferences = EMPTY_REFERENCES, referenceAction, onReferenceActionHandled, onSelectionRangeChange, caretRequest, ...props },
+    { value, references, onSelectReference, onSelectExternalReference, onChange, onSubmit, onKeyDown, className, containerClassName, style, highlightLabels = true, mentionMenuWidth = 320, sendOnEnter = true, onContentSizeChange, includeAssetLibrary = false, includeExternalAssets = false, activeDropReferenceId, onReferenceFilesDrop, autoLinkEnabled = false, nodeSectionLabel = "画布节点", referenceIssues = EMPTY_ISSUES, selectedAssetReferences = EMPTY_REFERENCES, persistedExternalReferences, referenceAction, onReferenceActionHandled, onSelectionRangeChange, caretRequest, ...props },
     forwardedRef,
 ) {
     const rawTheme = useActiveTheme();
@@ -95,6 +100,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
     const [autoLinkPosition, setAutoLinkPosition] = useState<{ left: number; top: number } | null>(null);
     const [nativeDropReferenceId, setNativeDropReferenceId] = useState<string | null>(null);
     const [previewReference, setPreviewReference] = useState<CanvasResourceReference | null>(null);
+    const externalSources = useExternalAssetSources(includeExternalAssets && Boolean(mention));
 
     useLayoutEffect(() => {
         const handleGlobalPointerDown = (event: globalThis.PointerEvent) => {
@@ -142,18 +148,88 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
             .map((item) => ({ ...item, active: Boolean(item.assetId && activeIds.has(item.assetId)) }));
     }, [activeAssetIdsKey, assets, includeAssetLibrary, selectedAssetReferences]);
     const assetReferences = useResolvedCanvasResourceReferences(rawAssetReferences);
+    const activeExternalIdsKey = includeExternalAssets && highlightLabels ? referencedExternalAssetIdsInPrompt(value).join("\x00") : "";
+    const loadedExternalMentionReferences = useMemo<CanvasResourceReference[]>(() => {
+        if (!includeExternalAssets) return EMPTY_REFERENCES;
+        const activeIds = new Set(activeExternalIdsKey ? activeExternalIdsKey.split("\x00") : []);
+        const list: CanvasResourceReference[] = [];
+        for (const item of externalSources.items) {
+            if (!item.external) continue;
+            const kind = item.mediaKind === "video" || item.mediaKind === "audio" ? item.mediaKind : "image";
+            const refId = stripExternalAssetPrefix(item.id);
+            list.push({
+                id: item.id,
+                nodeId: "",
+                kind,
+                label: item.title,
+                title: item.title,
+                previewUrl: item.imageUrl,
+                text: item.external.item.providerAsset?.uri || item.external.sourceName,
+                active: activeIds.has(refId),
+                externalAssetId: refId,
+                externalSourceId: item.external.sourceId,
+                externalSourceName: item.external.sourceName,
+                providerAsset: item.external.item.providerAsset,
+                mentionToken: canvasExternalAssetMentionToken(refId),
+            });
+        }
+        return list;
+    }, [activeExternalIdsKey, externalSources.items, includeExternalAssets]);
+    const externalMentionReferences = useMemo<CanvasResourceReference[]>(() => {
+        if (!includeExternalAssets) return EMPTY_REFERENCES;
+        const activeIds = new Set(activeExternalIdsKey ? activeExternalIdsKey.split("\x00") : []);
+        const byRefId = new Map<string, CanvasResourceReference>();
+        for (const ref of loadedExternalMentionReferences) {
+            if (ref.externalAssetId) byRefId.set(ref.externalAssetId, ref);
+        }
+        for (const id of activeIds) {
+            if (byRefId.has(id)) continue;
+            const snapshot = persistedExternalReferences?.[id] || getExternalAssetSnapshot(id);
+            if (!snapshot) continue;
+            byRefId.set(id, {
+                id: `external:${id}`,
+                nodeId: "",
+                kind: snapshot.kind,
+                label: snapshot.title,
+                title: snapshot.title,
+                previewUrl: snapshot.previewUrl,
+                text: snapshot.providerAsset?.uri || snapshot.providerAsset?.sourceName,
+                active: true,
+                externalAssetId: id,
+                externalSourceId: snapshot.providerAsset?.sourceId,
+                externalSourceName: snapshot.providerAsset?.sourceName,
+                providerAsset: snapshot.providerAsset,
+                mentionToken: canvasExternalAssetMentionToken(id),
+            });
+        }
+        return [...byRefId.values()];
+    }, [activeExternalIdsKey, includeExternalAssets, loadedExternalMentionReferences, persistedExternalReferences]);
+    const externalSourceGroups = useMemo<MentionExternalSourceGroup[]>(() => {
+        if (!includeExternalAssets || !externalSources.sources.length) return [];
+        return externalSources.sources.map((source) => ({
+            id: source.id,
+            name: source.name,
+            loading: externalSources.loading,
+            error: source.error,
+            references: loadedExternalMentionReferences.filter((item) => item.externalSourceId === source.id),
+        }));
+    }, [externalSources.loading, externalSources.sources, includeExternalAssets, loadedExternalMentionReferences]);
     const activeCanvasReferences = useMemo(() => canvasReferences.filter((item) => item.active), [canvasReferences]);
-    const availableReferences = useMemo(() => [...(onSelectReference ? canvasReferences : activeCanvasReferences), ...assetReferences], [onSelectReference, canvasReferences, activeCanvasReferences, assetReferences]);
+    const availableReferences = useMemo(() => [...(onSelectReference ? canvasReferences : activeCanvasReferences), ...assetReferences, ...externalMentionReferences], [onSelectReference, canvasReferences, activeCanvasReferences, assetReferences, externalMentionReferences]);
     const candidates = useMemo(() => {
         if (!mention) return [];
         const query = mention.query.trim().toLowerCase();
         if (!query) return onSelectReference ? canvasReferences : activeCanvasReferences;
-        return availableReferences.filter((item) => `${item.label} ${item.title} ${item.kind} ${item.category || ""} ${item.text || ""}`.toLowerCase().includes(query));
+        return availableReferences.filter((item) => `${item.label} ${item.title} ${item.kind} ${item.category || ""} ${item.externalSourceName || ""} ${item.text || ""}`.toLowerCase().includes(query));
     }, [onSelectReference, canvasReferences, activeCanvasReferences, availableReferences, mention]);
     const activeReferences = useMemo(() => {
         if (!highlightLabels) return [];
-        return [...activeCanvasReferences, ...assetReferences.filter((item) => value.includes(canvasResourceMentionToken(item)))];
-    }, [activeCanvasReferences, assetReferences, highlightLabels, value]);
+        return [
+            ...activeCanvasReferences,
+            ...assetReferences.filter((item) => value.includes(canvasResourceMentionToken(item))),
+            ...externalMentionReferences.filter((item) => value.includes(canvasResourceMentionToken(item))),
+        ];
+    }, [activeCanvasReferences, assetReferences, externalMentionReferences, highlightLabels, value]);
     // Keep the same editing surface when the first/last mention changes.
     // Replacing textarea/contenteditable loses focus and leaks subsequent keys to the canvas.
     const useRichEditor = highlightLabels;
@@ -284,7 +360,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         setAutoLinkCursor(cursor);
         const prefix = nextValue.slice(0, cursor);
         const match = /@([^\s@,.;:!?，。；：！？、)\]}】）]*)$/.exec(prefix);
-        if (!match || !availableReferences.length) {
+        if (!match || (!availableReferences.length && externalSourceGroups.length === 0)) {
             closeMention();
             return;
         }
@@ -298,7 +374,12 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
 
     const insertReference = (reference: CanvasResourceReference) => {
         if (!mention) return;
-        const selected = onSelectReference ? onSelectReference(reference) : reference;
+        let selected: CanvasResourceReference | undefined = reference;
+        if (reference.externalAssetId) {
+            onSelectExternalReference?.(reference);
+        } else if (onSelectReference) {
+            selected = onSelectReference(reference);
+        }
         if (!selected) return;
         const replacement = replacingTokenRef.current;
         // 替换失效引用只更新绑定；普通插入保留提示词中完整写出的名称。
@@ -475,6 +556,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
             anchor={menuAnchor}
             connectedReferences={activeCanvasReferences}
             assetReferences={assetReferences}
+            externalSources={externalSourceGroups}
             filteredReferences={candidates}
             query={mention.query}
             cursorOffset={mention.end}

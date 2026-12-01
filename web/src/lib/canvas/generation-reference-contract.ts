@@ -26,7 +26,7 @@ type ReferenceContext = {
 
 function prepareBoundMediaReferences<T extends ReferenceContext>(context: T, strict: boolean) {
     const bindings = new Map((context.boundMediaMentions || []).map((binding) => [binding.token, binding]));
-    const occurrences = Array.from(context.prompt.matchAll(/@\[(?:node|asset):[^\]]+\]/gu));
+    const occurrences = Array.from(context.prompt.matchAll(/@\[(?:node|asset|external):[^\]]+\]/gu));
     const mentions = occurrences.flatMap((match) => {
         const binding = bindings.get(match[0]);
         if (!binding) {
@@ -74,7 +74,7 @@ export function compileBoundMediaReferences<T extends ReferenceContext>(context:
     assertCanvasImageReferenceTable(context.prompt, tableReferences, boundImageSlots);
     return {
         ...context,
-        prompt: context.prompt.replace(/@\[(?:node|asset):[^\]]+\]/gu, (token) => labels.get(token)!),
+        prompt: context.prompt.replace(/@\[(?:node|asset|external):[^\]]+\]/gu, (token) => labels.get(token)!),
         referenceImages,
         referenceVideos,
         referenceAudios,

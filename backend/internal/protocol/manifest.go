@@ -197,18 +197,21 @@ func ValidateManifest(manifest Manifest) error {
 		if err := validateProviderSurface(provider); err != nil {
 			return err
 		}
+		if _, err := validatePassthroughMediaSchemes(provider.PassthroughMediaSchemes); err != nil {
+			return fmt.Errorf("provider %q: %w", provider.ID, err)
+		}
 		if strings.TrimSpace(provider.Module) != "" {
 			if err := validateModuleProvider(provider); err != nil {
 				return fmt.Errorf("provider %q: %w", provider.ID, err)
 			}
 			continue
 		}
-		requiresV3 := len(provider.Variables) > 0 || provider.Response.Stream != nil || provider.Response.DetectImageMIME || provider.MediaUpload != nil
+		requiresV3 := len(provider.Variables) > 0 || provider.Response.Stream != nil || provider.Response.DetectImageMIME || provider.MediaUpload != nil || len(provider.PassthroughMediaSchemes) > 0
 		for _, operation := range []*ManifestOperation{&provider.Create, provider.Poll, provider.Cancel, provider.Result, provider.Agent} {
 			requiresV3 = requiresV3 || (operation != nil && operation.DefaultPathPrefix != "")
 		}
 		if strings.TrimSpace(manifest.APIVersion) != "beeftv.plugin/v3" && requiresV3 {
-			return fmt.Errorf("provider %q requires beeftv.plugin/v3 for variables, defaultPathPrefix or image response extensions", provider.ID)
+			return fmt.Errorf("provider %q requires beeftv.plugin/v3 for variables, defaultPathPrefix, mediaUpload, passthroughMediaSchemes or image response extensions", provider.ID)
 		}
 		if provider.MediaUpload != nil {
 			if err := validateManifestMediaUpload(*provider.MediaUpload, provider.BaseURL); err != nil {
@@ -322,6 +325,11 @@ func normalizeManifestForProvider(manifest *Manifest, index int) error {
 	}
 	manifest.Metadata.MediaTransport = provider.MediaTransport
 	manifest.Metadata.MediaUpload = provider.MediaUpload
+	if schemes, err := validatePassthroughMediaSchemes(provider.PassthroughMediaSchemes); err != nil {
+		return err
+	} else {
+		manifest.Metadata.PassthroughMediaSchemes = schemes
+	}
 	manifest.Metadata.Execution = manifest.Runtime.Backend
 	manifest.Create = provider.Create
 	manifest.Agent = provider.Agent

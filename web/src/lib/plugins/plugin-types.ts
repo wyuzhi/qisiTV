@@ -1,4 +1,5 @@
 import type { ComponentType, MouseEventHandler, ReactNode } from "react";
+import type { ProviderExternalAssetRef } from "@/lib/provider-external-assets";
 import type { Asset } from "@/stores/use-asset-store";
 import type { CanvasNodeData } from "@/types/canvas";
 
@@ -50,9 +51,11 @@ export type PluginProviderOperation = {
 export type PluginProviderContribution = {
     id: string;
     label: string;
+    legacyAliases?: string[];
     capabilities: ProtocolCapability[];
     scopes: ProtocolScope[];
     baseUrl?: string;
+    passthroughMediaSchemes?: string[];
     auth?: { type: "bearer" | "api-key" | "custom"; field: string; header?: string };
     parameters?: PluginParameter[];
     create: PluginProviderOperation;
@@ -246,6 +249,8 @@ export type ExternalAssetItem = {
     folderIds?: string[];
     folderPath?: string[];
     description?: string;
+    /** 外部供应商素材库绑定的原生引用（如 asset://...）；命中兼容渠道时跳过上传直接透传。 */
+    providerAsset?: ProviderExternalAssetRef;
     metadata?: Record<string, unknown>;
 };
 
@@ -496,9 +501,17 @@ export type PluginAssistantToolCardContribution = {
 
 export type PluginAssetSourceContribution = {
     id: string;
-    name: string;
+    name?: string;
+    label?: string;
     description?: string;
-    provider: AssetSourceProvider;
+    /** 可选：该素材源下所有带 providerAsset 条目的默认允许协议列表（如 ["ysdui-video"]）。 */
+    protocols?: string[];
+    provider?: AssetSourceProvider;
+    /** 兼容直接在贡献对象上声明 provider 方法的插件写法。 */
+    listFolders?: AssetSourceProvider["listFolders"];
+    list?: AssetSourceProvider["list"];
+    importAsset?: AssetSourceProvider["importAsset"];
+    uploadFile?: AssetSourceProvider["uploadFile"];
 };
 
 export type PluginAssetItemActionContext = {

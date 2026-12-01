@@ -13,15 +13,18 @@ import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import {
     configuredModelDisplayName,
     defaultImageParamsForModel,
+    isBeefTVModelRoute,
     modelCompatibilityError,
     modelRequestOptions,
     type ModelRequirements,
 } from "@/lib/model-selection";
+import { evaluateProviderExternalAssetCompatibility } from "@/lib/provider-external-assets";
 import { navigateToSettings } from "@/lib/settings-navigation";
 import { videoSettingsConstraints } from "@/lib/video-settings-constraints";
 import type { Asset } from "@/stores/use-asset-store";
-import { resolveModelChannel, selectableModelsByCapability, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
+import { resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
+import { usePluginStore } from "@/stores/use-plugin-store";
 import type { CanvasConnection, CanvasGenerationMode, CanvasNodeData, CanvasNodeMetadata } from "@/types/canvas";
 import { CanvasAudioSettingsPopover, type CanvasAudioSettingKey } from "./canvas-audio-settings-popover";
 import { CanvasCameraControlPopover } from "./canvas-camera-control-popover";
@@ -65,10 +68,11 @@ export function useCanvasNodeGenerationPreview({
     simpleMode: boolean;
     isRunning: boolean;
 }): CanvasNodeGenerationPanelPreview {
-    const { inputSummary, preflightError: livePreflightError } = useMemo(
+    const { inputSummary, preflightError: baseLivePreflightError, providerExternalReferences } = useMemo(
         () => resolveCanvasNodeGenerationPreview(node, mode, prompt, referenceNodes, referenceConnections, assets),
         [assets, mode, node, prompt, referenceConnections, referenceNodes],
     );
+    const installations = usePluginStore((state) => state.installations);
     const preferredReferenceMode = useCreationPreferencesStore((state) => state.preferences.videoReferenceMode ?? "all");
     const requirements = buildCanvasGenerationRequirements(globalConfig, node, mode, inputSummary, preferredReferenceMode);
     const config = buildNodeConfig(globalConfig, node, mode, requirements);
@@ -81,6 +85,22 @@ export function useCanvasNodeGenerationPreview({
     const currentModelCompatibilityError = !simpleMode && availableModels.length && config.model
         ? modelCompatibilityError(config, config.model, { ...requirements, videoSeconds: undefined, imageSize: undefined, options: undefined })
         : "";
+    const externalAssetCompatibilityError = useMemo(() => {
+        if (!providerExternalReferences.length || !config.model) return "";
+        const requestConfig = resolveModelRequestConfig(config, config.model);
+        const isManagedBeefTV = Boolean(requestConfig.credentialRef) || isBeefTVModelRoute(config.model, config);
+        for (const item of providerExternalReferences) {
+            const result = evaluateProviderExternalAssetCompatibility(
+                item.providerAsset,
+                { interfaceType: requestConfig.interfaceType, model: requestConfig.model, isManagedBeefTV },
+                installations,
+                item.label,
+            );
+            if (!result.ok) return result.message;
+        }
+        return "";
+    }, [config, installations, providerExternalReferences]);
+    const livePreflightError = baseLivePreflightError || externalAssetCompatibilityError;
     const priceChannel = resolveModelChannel(config, config.model);
     const costTarget = useMemo(
         () => canvasNodeCostTarget({

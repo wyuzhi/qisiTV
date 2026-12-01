@@ -1,12 +1,15 @@
+import { message } from "antd";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { ChevronDown, CircleUserRound, Crosshair, ImageIcon, Images, Plus, Search, X } from "lucide-react";
+import { ChevronDown, CircleUserRound, Crosshair, ImageIcon, Images, LoaderCircle, Plus, RefreshCw, Search, X } from "lucide-react";
 
 import { FloatingDock, type FloatingDockEntry } from "@/components/ui/aceternity/floating-dock";
 import { AssetMediaPreview } from "@/components/asset-media-preview";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { useCanvasOverlayLayer } from "@/components/canvas/canvas-overlay-layer";
+import { parseExternalAssetFolderId, useExternalAssetSources } from "@/hooks/use-external-asset-sources";
 import { aceternityMotion } from "@/lib/aceternity-motion";
+import { externalAssetToInsertPayload, type InsertAssetPayload } from "@/lib/canvas/asset-insert-payload";
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { cn } from "@/lib/utils";
@@ -16,7 +19,7 @@ import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 export const CANVAS_IMAGE_ASSET_DND_TYPE = "application/x-infinite-canvas-image-asset";
 
-type TrayTab = "library" | "canvas";
+type TrayTab = "library" | "external" | "canvas";
 
 const TRAY_DEFAULT_HEIGHT = 520;
 const TRAY_MIN_HEIGHT = 400;
@@ -49,11 +52,12 @@ type CanvasAssetTrayProps = {
     showLibrary?: boolean;
     activeNodeId?: string | null;
     onInsertAsset: (asset: TrayAsset) => void;
+    onInsertExternalAsset?: (payload: InsertAssetPayload) => void;
     onFocusCanvasImage: (nodeId: string) => void;
     libtvReadonlyDense?: boolean;
 };
 
-export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = true, activeNodeId, onInsertAsset, onFocusCanvasImage, libtvReadonlyDense = false }: CanvasAssetTrayProps) {
+export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = true, activeNodeId, onInsertAsset, onInsertExternalAsset, onFocusCanvasImage, libtvReadonlyDense = false }: CanvasAssetTrayProps) {
     const theme = canvasThemes[useActiveTheme()];
     const reducedMotion = useReducedMotion();
     const { bringToFront, zIndex } = useCanvasOverlayLayer("asset-tray", "var(--z-panel)");
@@ -61,14 +65,34 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
     const [open, setOpen] = useState(false);
     const [desktopDockLabels, setDesktopDockLabels] = useState(() => typeof window !== "undefined" && window.innerWidth >= 1024);
     const [tab, setTab] = useState<TrayTab>(() => showLibrary ? "library" : "canvas");
+    const [selectedExternalSourceId, setSelectedExternalSourceId] = useState<string>("");
+    const [selectedExternalFolderId, setSelectedExternalFolderId] = useState<string>("all");
     const [keyword, setKeyword] = useState("");
     const [trayHeight, setTrayHeight] = useState(() => clampTrayHeight(TRAY_DEFAULT_HEIGHT));
     const panelRef = useRef<HTMLElement>(null);
     const resizeRef = useRef<ResizeSession | null>(null);
     const resizeCleanupRef = useRef<(() => void) | null>(null);
     const resizeHandleRef = useRef<{ element: HTMLButtonElement; pointerId: number } | null>(null);
+    const externalSources = useExternalAssetSources(open);
+    const hasExternalSources = externalSources.sources.length > 0 && Boolean(onInsertExternalAsset);
+    const activeExternalSource = useMemo(
+        () => externalSources.sources.find((item) => item.id === selectedExternalSourceId) || externalSources.sources[0],
+        [externalSources.sources, selectedExternalSourceId],
+    );
+    const externalFolders = useMemo(() => {
+        if (!activeExternalSource) return [];
+        return externalSources.folders.filter((folder) => parseExternalAssetFolderId(folder.id)?.sourceId === activeExternalSource.id);
+    }, [activeExternalSource, externalSources.folders]);
     const query = keyword.trim().toLowerCase();
     const filteredAssets = useMemo(() => libraryAssets.filter((asset) => !query || [asset.title, ...(asset.tags || [])].join(" ").toLowerCase().includes(query)), [libraryAssets, query]);
+    const filteredExternalItems = useMemo(() => {
+        if (!activeExternalSource) return [];
+        return externalSources.items.filter((item) => {
+            if (item.external?.sourceId !== activeExternalSource.id) return false;
+            if (selectedExternalFolderId !== "all" && item.folderId !== selectedExternalFolderId) return false;
+            return !query || [item.title, item.description || "", item.searchText || ""].join(" ").toLowerCase().includes(query);
+        });
+    }, [activeExternalSource, externalSources.items, query, selectedExternalFolderId]);
     const filteredNodes = useMemo(() => canvasImages.filter((node) => {
         if (!query) return true;
         // Generated nodes can expose their useful search text through workflowTitle
@@ -162,8 +186,23 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
     }, []);
 
     useEffect(() => {
-        if (!showLibrary && tab === "library") setTab("canvas");
-    }, [showLibrary, tab]);
+        if (!showLibrary && tab === "library") setTab(hasExternalSources ? "external" : "canvas");
+        if (!hasExternalSources && tab === "external") setTab(showLibrary ? "library" : "canvas");
+    }, [hasExternalSources, showLibrary, tab]);
+
+    useEffect(() => {
+        if (!activeExternalSource) return;
+        setSelectedExternalSourceId((current) =>
+            externalSources.sources.some((source) => source.id === current) ? current : activeExternalSource.id,
+        );
+    }, [activeExternalSource, externalSources.sources]);
+
+    useEffect(() => {
+        if (selectedExternalFolderId === "all") return;
+        if (!externalFolders.some((folder) => folder.id === selectedExternalFolderId)) {
+            setSelectedExternalFolderId("all");
+        }
+    }, [externalFolders, selectedExternalFolderId]);
 
     useEffect(() => {
         if (!open) return;
@@ -214,8 +253,23 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
                             </motion.button>
                         </div>
 
-                        <div className={cn("relative grid gap-1 rounded-[var(--r-lg)] p-0.5", showLibrary ? "grid-cols-2" : "grid-cols-1")} style={{ background: theme.spatial.surface }}>
+                        <div
+                            className={cn(
+                                "relative grid gap-1 rounded-[var(--r-lg)] p-0.5",
+                                showLibrary && hasExternalSources ? "grid-cols-3" : showLibrary || hasExternalSources ? "grid-cols-2" : "grid-cols-1",
+                            )}
+                            style={{ background: theme.spatial.surface }}
+                        >
                             {showLibrary ? <TrayTabButton active={tab === "library"} label={`个人资产库 ${libraryAssets.length}`} theme={theme} onClick={() => setTab("library")} /> : null}
+                            {hasExternalSources ? (
+                                <TrayTabButton
+                                    active={tab === "external"}
+                                    label={`外部素材 ${externalSources.items.length}`}
+                                    title={externalSources.sources.map((source) => source.name).join("、")}
+                                    theme={theme}
+                                    onClick={() => setTab("external")}
+                                />
+                            ) : null}
                             <TrayTabButton active={tab === "canvas"} label={`当前画布 ${canvasImages.length}`} theme={theme} onClick={() => setTab("canvas")} />
                         </div>
 
@@ -223,7 +277,59 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
                             <Search className="size-3.5 shrink-0" style={{ color: theme.node.muted }} />
                             <input type="search" value={keyword} onChange={(event) => setKeyword(event.target.value)} placeholder="搜索资产..." className="min-w-0 flex-1 bg-transparent text-[var(--fs-tiny)] outline-none placeholder:opacity-55" aria-label="搜索资产" />
                             {keyword ? <button type="button" className="grid size-6 shrink-0 place-items-center rounded-full opacity-55 hover:opacity-100" onClick={() => setKeyword("")} aria-label="清空搜索"><X className="size-3" /></button> : null}
+                            {tab === "external" && hasExternalSources ? (
+                                <button type="button" className="grid size-6 shrink-0 place-items-center rounded-full opacity-60 hover:opacity-100" onClick={externalSources.refresh} aria-label="刷新插件素材" title="刷新插件素材">
+                                    <RefreshCw className={cn("size-3", externalSources.loading && "animate-spin")} />
+                                </button>
+                            ) : null}
                         </label>
+
+                        {tab === "external" && hasExternalSources ? (
+                            <div className="mt-2 space-y-1.5">
+                                <div className="thin-scrollbar flex gap-1 overflow-x-auto pb-0.5">
+                                    {externalSources.sources.map((source) => (
+                                        <button
+                                            key={source.id}
+                                            type="button"
+                                            aria-pressed={activeExternalSource?.id === source.id}
+                                            className={cn("shrink-0 rounded-md px-2 py-1 text-[var(--fs-label)] font-medium transition-colors", activeExternalSource?.id === source.id ? "" : "opacity-60 hover:opacity-90")}
+                                            style={{ background: activeExternalSource?.id === source.id ? theme.node.panel : theme.spatial.surface, color: theme.node.text }}
+                                            onClick={() => {
+                                                setSelectedExternalSourceId(source.id);
+                                                setSelectedExternalFolderId("all");
+                                            }}
+                                        >
+                                            {source.name}
+                                        </button>
+                                    ))}
+                                </div>
+                                {externalFolders.length > 0 ? (
+                                    <div className="thin-scrollbar flex gap-1 overflow-x-auto pb-0.5">
+                                        <button
+                                            type="button"
+                                            aria-pressed={selectedExternalFolderId === "all"}
+                                            className={cn("shrink-0 rounded-md px-2 py-0.5 text-[var(--fs-label)] transition-colors", selectedExternalFolderId === "all" ? "font-semibold" : "opacity-60 hover:opacity-90")}
+                                            style={{ background: selectedExternalFolderId === "all" ? theme.accent.primarySoft : theme.spatial.surface, color: theme.node.text }}
+                                            onClick={() => setSelectedExternalFolderId("all")}
+                                        >
+                                            全部
+                                        </button>
+                                        {externalFolders.map((folder) => (
+                                            <button
+                                                key={folder.id}
+                                                type="button"
+                                                aria-pressed={selectedExternalFolderId === folder.id}
+                                                className={cn("shrink-0 rounded-md px-2 py-0.5 text-[var(--fs-label)] transition-colors", selectedExternalFolderId === folder.id ? "font-semibold" : "opacity-60 hover:opacity-90")}
+                                                style={{ background: selectedExternalFolderId === folder.id ? theme.accent.primarySoft : theme.spatial.surface, color: theme.node.text }}
+                                                onClick={() => setSelectedExternalFolderId(folder.id)}
+                                            >
+                                                {folder.name}
+                                            </button>
+                                        ))}
+                                    </div>
+                                ) : null}
+                            </div>
+                        ) : null}
 
                         <div className="thin-scrollbar mt-2.5 min-h-0 flex-1 overflow-x-hidden overflow-y-auto pr-1">
                             {showLibrary && tab === "library" ? (
@@ -235,6 +341,38 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
                                     </div>
                                 ) : (
                                     <TrayEmpty text="没有匹配的资产" theme={theme} />
+                                )
+                            ) : hasExternalSources && tab === "external" ? (
+                                externalSources.loading && !filteredExternalItems.length ? (
+                                    <div className="grid h-full min-h-[200px] place-items-center rounded-[var(--dock-radius)] text-center" style={{ background: theme.spatial.surface, color: theme.node.muted }}>
+                                        <span><LoaderCircle className="mx-auto size-5 animate-spin opacity-60" /><span className="mt-2 block text-xs opacity-65">正在读取外部素材库…</span></span>
+                                    </div>
+                                ) : activeExternalSource?.error ? (
+                                    <TrayEmpty text={activeExternalSource.error} theme={theme} />
+                                ) : filteredExternalItems.length ? (
+                                    <div className="space-y-1.5">
+                                        {filteredExternalItems.map((item) => (
+                                            <AssetTrayRow
+                                                key={item.id}
+                                                title={item.title}
+                                                subtitle={item.external?.item.providerAsset?.uri || item.kindLabel}
+                                                imageUrl={item.imageUrl || ""}
+                                                insertable
+                                                motionEnabled={motionEnabled}
+                                                onClick={() => {
+                                                    if (!item.external || !onInsertExternalAsset) return;
+                                                    try {
+                                                        onInsertExternalAsset(externalAssetToInsertPayload(item.external));
+                                                    } catch (error) {
+                                                        message.error(error instanceof Error ? error.message : "外部素材暂不可用");
+                                                    }
+                                                }}
+                                                icon={<Plus className="size-3.5" />}
+                                            />
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <TrayEmpty text="该素材源暂无匹配素材" theme={theme} />
                                 )
                             ) : filteredNodes.length ? (
                                 <div className="space-y-1.5">
@@ -271,16 +409,16 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
 
 type CanvasTheme = (typeof canvasThemes)[keyof typeof canvasThemes];
 
-function TrayTabButton({ active, label, theme, onClick }: { active: boolean; label: string; theme: CanvasTheme; onClick: () => void }) {
+function TrayTabButton({ active, label, title, theme, onClick }: { active: boolean; label: string; title?: string; theme: CanvasTheme; onClick: () => void }) {
     return (
-        <button type="button" className={cn("relative z-10 h-7 rounded-[var(--dock-item-radius)] px-2 text-[var(--fs-tiny)] font-semibold outline-none transition-colors focus-visible:ring-2", active ? "" : "opacity-55 hover:opacity-90")} style={{ color: active ? theme.node.text : theme.node.muted }} onClick={onClick}>
+        <button type="button" title={title || label} className={cn("relative z-10 h-7 min-w-0 overflow-hidden truncate rounded-[var(--dock-item-radius)] px-1.5 text-[var(--fs-tiny)] font-semibold outline-none transition-colors focus-visible:ring-2", active ? "" : "opacity-55 hover:opacity-90")} style={{ color: active ? theme.node.text : theme.node.muted }} onClick={onClick}>
             {active ? <motion.span layoutId="canvas-asset-tray-active-tab" className="absolute inset-0 -z-10 rounded-[var(--dock-item-radius)]" style={{ background: theme.node.panel, boxShadow: `0 6px 16px ${theme.spatial.shadow}` }} transition={aceternityMotion.spring.dock} /> : null}
-            {label}
+            <span className="block truncate">{label}</span>
         </button>
     );
 }
 
-function AssetTrayRow({ title, imageUrl, storageKey, asset, insertable = false, icon, active = false, draggable = false, motionEnabled, onClick, onDragStart }: { title: string; imageUrl: string; storageKey?: string; asset?: Asset; insertable?: boolean; icon: ReactNode; active?: boolean; draggable?: boolean; motionEnabled: boolean; onClick: () => void; onDragStart?: (event: DragEvent<HTMLElement>) => void }) {
+function AssetTrayRow({ title, subtitle, imageUrl, storageKey, asset, insertable = false, icon, active = false, draggable = false, motionEnabled, onClick, onDragStart }: { title: string; subtitle?: string; imageUrl: string; storageKey?: string; asset?: Asset; insertable?: boolean; icon: ReactNode; active?: boolean; draggable?: boolean; motionEnabled: boolean; onClick: () => void; onDragStart?: (event: DragEvent<HTMLElement>) => void }) {
     const theme = canvasThemes[useActiveTheme()];
     return (
         <motion.button
@@ -301,6 +439,7 @@ function AssetTrayRow({ title, imageUrl, storageKey, asset, insertable = false, 
             </span>
             <span className="min-w-0">
                 <span className="block truncate text-[var(--fs-tiny)] font-semibold">{title}</span>
+                {subtitle ? <span className="block truncate font-mono text-[var(--fs-label)] opacity-60">{subtitle}</span> : null}
             </span>
             <span className="grid size-6 place-items-center rounded-full opacity-45 transition-opacity group-hover:opacity-90" style={{ background: theme.node.panel }}>{icon}</span>
         </motion.button>

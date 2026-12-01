@@ -394,6 +394,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                         showLibrary={!currentProject?.projectId}
                         activeNodeId={selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null}
                         onInsertAsset={(asset) => void uploads.handleAssetsInsert([localAssetToInsertPayload(asset)])}
+                        onInsertExternalAsset={(payload) => void uploads.handleAssetsInsert([payload])}
                         onFocusCanvasImage={viewportController.focusCanvasImageNode}
                     />
                     <CanvasZoomControls

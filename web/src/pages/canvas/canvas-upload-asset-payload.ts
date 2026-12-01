@@ -76,6 +76,7 @@ export async function buildCanvasAssetPayloadNode(payload: InsertAssetPayload, c
                 bytes: payload.bytes,
                 mimeType: payload.mimeType || "audio/mpeg",
                 assetId: payload.assetId,
+                ...(payload.providerAsset ? { providerAsset: payload.providerAsset } : {}),
                 status: NODE_STATUS_SUCCESS,
             }),
         } satisfies CanvasNodeData;
@@ -102,16 +103,19 @@ export async function buildCanvasAssetPayloadNode(payload: InsertAssetPayload, c
                 bytes: payload.bytes,
                 mimeType: payload.mimeType || "video/mp4",
                 assetId: payload.assetId,
+                ...(payload.providerAsset ? { providerAsset: payload.providerAsset } : {}),
             }),
         } satisfies CanvasNodeData;
     }
-    const uploadedFreshResource = !payload.url && !payload.storageKey;
-    const storedImage = payload.url
-        ? { url: payload.url, storageKey: undefined, width: payload.width || 1, height: payload.height || 1, bytes: payload.bytes || 0, mimeType: payload.mimeType || "image/png" }
+    const uploadedFreshResource = !payload.url && !payload.storageKey && !payload.providerAsset;
+    const storedImage = payload.url || payload.providerAsset
+        ? { url: payload.url || "", storageKey: undefined, width: payload.width || 512, height: payload.height || 512, bytes: payload.bytes || 0, mimeType: payload.mimeType || "image/png" }
         : payload.storageKey
             ? { url: payload.dataUrl, storageKey: payload.storageKey, width: payload.width || 1, height: payload.height || 1, bytes: payload.bytes || 0, mimeType: payload.mimeType || "image/png" }
             : await uploadImage(payload.dataUrl);
-    const meta = !payload.storageKey && (!payload.width || !payload.height) ? await readImageMeta(storedImage.url) : storedImage;
+    const meta = !payload.storageKey && storedImage.url && (!payload.width || !payload.height)
+        ? await readImageMeta(storedImage.url).catch(() => storedImage)
+        : storedImage;
     let resolvedAssetId = payload.assetId;
     if (uploadedFreshResource && resourceIdFromStorageKey(storedImage.storageKey)) {
         const existingAsset = resolvedAssetId
@@ -146,7 +150,12 @@ export async function buildCanvasAssetPayloadNode(payload: InsertAssetPayload, c
         position: { x: center.x - size.width / 2, y: center.y - size.height / 2 },
         width: size.width,
         height: size.height,
-        metadata: mediaResultMetadata("library", { ...metadata, prompt: payload.title, assetId: resolvedAssetId }),
+        metadata: mediaResultMetadata("library", {
+            ...metadata,
+            prompt: payload.title,
+            assetId: resolvedAssetId,
+            ...(payload.providerAsset ? { providerAsset: payload.providerAsset } : {}),
+        }),
     } satisfies CanvasNodeData;
 }
 

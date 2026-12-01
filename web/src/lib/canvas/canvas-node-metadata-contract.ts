@@ -127,6 +127,7 @@ export const UPLOAD_REPLACEMENT_RESET_KEYS = [
     "workflowProvider",
     "textCount",
     "arkPrivateAssetUpload",
+    "providerAsset",
     ...NODE_MODEL_GENERATION_PARAMS,
     "references",
     "generationMode",

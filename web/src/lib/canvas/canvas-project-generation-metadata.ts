@@ -8,6 +8,7 @@ import { modelCapabilityConfigFor, normalizeVideoGenerationControls, type VideoC
 import { declaredOrOmniVideoCapability, hasDeclaredModelCapability, isBeefTVModelRoute, resolveVideoOperation } from "@/lib/model-selection";
 import { resolveVideoReferenceCapabilities, resolveVideoReferenceOrder } from "@/lib/canvas/video-reference-mode";
 import { imageMetadata } from "@/lib/canvas/canvas-generation-task-sync";
+import { parseExternalAssetScheme } from "@/lib/provider-external-assets";
 import { CanvasNodeType, type CanvasAssistantSession, type CanvasImageGenerationType, type CanvasNodeData, type CanvasNodeMetadata, type CanvasVideoEditOperation } from "@/types/canvas";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
@@ -171,14 +172,15 @@ export function nodeReferenceImage(node: CanvasNodeData): ReferenceImage | null 
             storageKey,
         };
     }
-    if (node.type !== CanvasNodeType.Image || (!node.metadata?.content && !node.metadata?.storageKey)) return null;
+    if (node.type !== CanvasNodeType.Image || (!node.metadata?.content && !node.metadata?.storageKey && !node.metadata?.providerAsset)) return null;
     const normalizedStorageKey = ownedResourceStorageKey(node.metadata.storageKey, node.metadata.content) || node.metadata.storageKey;
     return {
         id: node.id,
-        name: `reference-${node.id}.png`,
+        name: node.metadata.providerAsset ? (node.title || `reference-${node.id}.png`) : `reference-${node.id}.png`,
         type: node.metadata.mimeType || "image/png",
         dataUrl: node.metadata.content || "",
         storageKey: normalizedStorageKey,
+        ...(node.metadata.providerAsset ? { providerAsset: node.metadata.providerAsset } : {}),
     };
 }
 
@@ -196,11 +198,13 @@ export function buildAudioGenerationMetadata(config: AiConfig): CanvasNodeMetada
 }
 
 function referenceUrl(image: ReferenceImage) {
-    return image.storageKey || image.url || (!image.dataUrl.startsWith("data:") ? image.dataUrl : undefined);
+    return image.providerAsset?.uri || image.storageKey || image.url || (!image.dataUrl.startsWith("data:") ? image.dataUrl : undefined);
 }
 
 export async function resolveStoredReferenceImages(references?: string[]) {
     if (!references?.length) return [];
+    // 包含渠道专属外部素材 URI 时不能仅凭字符串列表静默丢弃后继续重试。
+    if (references.some((item) => Boolean(parseExternalAssetScheme(item)))) return null;
     const imageReferences = references.filter(isStoredImageReference);
     const images = await Promise.all(
         imageReferences.map(async (url, index) => {
@@ -228,16 +232,20 @@ function imageMimeType(url: string) {
     return url.match(/^data:(image\/[^;,]+)/)?.[1] || "image/png";
 }
 
-export function generationReferenceUrls(context: { referenceImages: ReferenceImage[]; referenceVideos: Array<{ storageKey?: string; url?: string }>; referenceAudios?: Array<{ storageKey?: string; url?: string }> }) {
+export function generationReferenceUrls(context: {
+    referenceImages: ReferenceImage[];
+    referenceVideos: Array<{ storageKey?: string; url?: string; providerAsset?: { uri: string } }>;
+    referenceAudios?: Array<{ storageKey?: string; url?: string; providerAsset?: { uri: string } }>;
+}) {
     return [
         ...context.referenceImages.map(referenceUrl).filter((url): url is string => Boolean(url)),
-        ...context.referenceVideos.map((video) => video.storageKey || video.url).filter((url): url is string => Boolean(url)),
-        ...(context.referenceAudios || []).map((audio) => audio.storageKey || audio.url).filter((url): url is string => Boolean(url)),
+        ...context.referenceVideos.map((video) => video.providerAsset?.uri || video.storageKey || video.url).filter((url): url is string => Boolean(url)),
+        ...(context.referenceAudios || []).map((audio) => audio.providerAsset?.uri || audio.storageKey || audio.url).filter((url): url is string => Boolean(url)),
     ];
 }
 
 function isIndirectReferenceImage(image: ReferenceImage) {
-    return Boolean(image.sourceNodeId) || image.id.startsWith("character-reference-") || image.id.startsWith("asset:");
+    return Boolean(image.sourceNodeId) || image.id.startsWith("character-reference-") || image.id.startsWith("asset:") || image.id.startsWith("external:");
 }
 
 function resolveVideoEditOperation(

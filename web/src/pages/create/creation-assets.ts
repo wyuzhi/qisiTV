@@ -2,6 +2,7 @@ import type { UploadedFile } from "@/services/file-storage";
 import type { UploadedImage } from "@/services/image-storage";
 import { canvasVideoAssetPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { resolveResourceUrl } from "@/services/api/resources";
+import { externalAssetCanonicalId, normalizeProviderExternalAssetRef } from "@/lib/provider-external-assets";
 import type { ExternalAssetPickerReference } from "@/lib/plugins/plugin-types";
 import type { Asset, AudioAsset, ImageAsset, NewAsset } from "@/stores/use-asset-store";
 import type { ReferenceImage } from "@/types/image";
@@ -211,21 +212,30 @@ export function creationAttachmentFromAudioAsset(asset: AudioAsset): CreationAtt
 
 export function creationAttachmentFromExternalAsset(reference: ExternalAssetPickerReference): CreationAttachment {
     const item = reference.item;
-    const url = item.fileUrl || "";
-    if (!url) throw new Error("“" + item.title + "”暂时无法读取，请先在 Eagle 中确认文件可用");
-    const id = "external:" + reference.sourceId + ":" + item.id;
+    const providerAsset = normalizeProviderExternalAssetRef(item.providerAsset, {
+        sourceId: reference.sourceId,
+        sourceName: reference.sourceName,
+    });
+    const fileUrl = item.fileUrl?.trim() || "";
+    const previewUrl = item.thumbnailUrl?.trim() || fileUrl;
+    if (!providerAsset && !fileUrl) {
+        throw new Error(`“${item.title}”缺少可用原文件地址，请先在${reference.sourceName || "外部素材库"}中确认素材可用`);
+    }
+    const mediaUrl = providerAsset ? "" : fileUrl;
+    const id = externalAssetCanonicalId(reference.sourceId, item.id);
     const type = item.mimeType || (item.kind === "image" ? "image/png" : item.kind === "video" ? "video/mp4" : "audio/mpeg");
     if (item.kind === "image") {
         return {
             id,
             name: item.title || "素材图片",
             type,
-            dataUrl: url,
-            url,
+            dataUrl: mediaUrl,
+            url: mediaUrl || undefined,
             bytes: item.bytes,
             width: item.width,
             height: item.height,
-            previewUrl: item.thumbnailUrl || url,
+            previewUrl,
+            ...(providerAsset ? { providerAsset } : {}),
         };
     }
     if (item.kind === "video") {
@@ -233,11 +243,12 @@ export function creationAttachmentFromExternalAsset(reference: ExternalAssetPick
             id,
             name: item.title || "素材视频",
             type,
-            url,
+            url: mediaUrl,
             bytes: item.bytes,
             width: item.width,
             height: item.height,
-            previewUrl: item.thumbnailUrl || url,
+            previewUrl,
+            ...(providerAsset ? { providerAsset } : {}),
         };
     }
     if (item.kind === "audio") {
@@ -245,9 +256,10 @@ export function creationAttachmentFromExternalAsset(reference: ExternalAssetPick
             id,
             name: item.title || "素材音频",
             type,
-            url,
+            url: mediaUrl,
             bytes: item.bytes,
-            previewUrl: item.thumbnailUrl || url,
+            previewUrl,
+            ...(providerAsset ? { providerAsset } : {}),
         };
     }
     throw new Error("“" + item.title + "”不是可用于创作参考的媒体文件");

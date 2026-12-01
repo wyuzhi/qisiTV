@@ -8,11 +8,123 @@ import (
 
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
+	"infinite-canvas/backend/internal/protocol"
 )
+
+func protocolPassthroughSchemesFor(ctx context.Context, cfg Config) []string {
+	if managedConnection(cfg) {
+		return nil
+	}
+	iface := model.ChannelInterfaceType(strings.TrimSpace(cfg.InterfaceType))
+	if model.IsVolcengineArkVideoProtocol(iface) || iface == "seedance-videos-compatible" {
+		return []string{"asset"}
+	}
+	if adapter, ok := ProtocolAdapterForContext(EnsureOfficialProtocolAdapter(ctx, cfg.InterfaceType), cfg.InterfaceType); ok {
+		meta := adapter.Metadata()
+		if !meta.Enabled || strings.TrimSpace(meta.UnavailableReason) != "" {
+			return nil
+		}
+		return meta.PassthroughMediaSchemes
+	}
+	return nil
+}
+
+func stringSliceContainsFold(values []string, target string) bool {
+	want := strings.TrimSpace(target)
+	if want == "" {
+		return false
+	}
+	for _, value := range values {
+		if strings.EqualFold(strings.TrimSpace(value), want) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateProviderAssetBinding(ref *ProviderAssetRef, iface string, modelName string) string {
+	if ref == nil {
+		return ""
+	}
+	if len(ref.Protocols) > 0 && !stringSliceContainsFold(ref.Protocols, iface) {
+		return "仅支持在对应渠道的兼容模型下使用，请切回对应模型或改用本地素材"
+	}
+	if len(ref.Models) > 0 && !stringSliceContainsFold(ref.Models, modelName) {
+		return "不支持当前所选模型，请切回对应渠道的兼容模型或改用本地素材"
+	}
+	return ""
+}
+
+func protocolAllowsPassthroughMedia(ctx context.Context, input Input, media Media) bool {
+	rawURL := strings.TrimSpace(media.URL)
+	schemes := protocolPassthroughSchemesFor(ctx, input.Config)
+	if !protocol.MatchesPassthroughMediaURI(rawURL, schemes) {
+		return false
+	}
+	return validateProviderAssetBinding(media.ProviderAsset, input.Config.InterfaceType, input.Config.Model) == ""
+}
+
+func validateCustomExternalMediaURIs(ctx context.Context, input Input) error {
+	groups := []struct {
+		label string
+		items []Media
+	}{
+		{"参考图片", input.ReferenceImages},
+		{"参考视频", input.ReferenceVideos},
+		{"参考音频", input.ReferenceAudios},
+	}
+	if input.Mask != nil {
+		groups = append(groups, struct {
+			label string
+			items []Media
+		}{"遮罩", []Media{*input.Mask}})
+	}
+	allowedSchemes := protocolPassthroughSchemesFor(ctx, input.Config)
+	for _, group := range groups {
+		for i, media := range group.items {
+			if strings.HasPrefix(media.StorageKey, "resource:") {
+				continue
+			}
+			rawURL := strings.TrimSpace(media.URL)
+			scheme := protocol.CustomMediaURIScheme(rawURL)
+			if scheme == "" {
+				continue
+			}
+			if !stringSliceContainsFold(allowedSchemes, scheme) {
+				return &kernel.AppError{
+					Status:  400,
+					Code:    400,
+					Reason:  "unsupported_external_asset_uri",
+					Message: fmt.Sprintf("%s %d 使用了外部素材标识（%s://），当前模型渠道不支持该来源，请切回对应渠道或改用本地素材", group.label, i+1, scheme),
+				}
+			}
+			if !protocol.MatchesPassthroughMediaURI(rawURL, allowedSchemes) {
+				return &kernel.AppError{
+					Status:  400,
+					Code:    400,
+					Reason:  "invalid_external_asset_uri",
+					Message: fmt.Sprintf("%s %d 的外部素材标识格式无效，请重新从素材库选择", group.label, i+1),
+				}
+			}
+			if bindingErr := validateProviderAssetBinding(media.ProviderAsset, input.Config.InterfaceType, input.Config.Model); bindingErr != "" {
+				return &kernel.AppError{
+					Status:  400,
+					Code:    400,
+					Reason:  "unsupported_external_asset_uri",
+					Message: fmt.Sprintf("%s %d %s", group.label, i+1, bindingErr),
+				}
+			}
+		}
+	}
+	return nil
+}
 
 // ValidateMediaTransport uses the same installed contract as execution, without
 // reading file bytes, uploading anything, or creating a provider task.
 func ValidateMediaTransport(ctx context.Context, input Input) error {
+	if err := validateCustomExternalMediaURIs(ctx, input); err != nil {
+		return err
+	}
 	if managedConnection(input.Config) {
 		return nil
 	}
@@ -53,6 +165,9 @@ func ValidateMediaTransport(ctx context.Context, input Input) error {
 			continue
 		}
 		for i, media := range group.items {
+			if !strings.HasPrefix(media.StorageKey, "resource:") && protocolAllowsPassthroughMedia(ctx, input, media) {
+				continue
+			}
 			if group.kind == "video" && isBytePlusVideoInput(input) && !strings.HasPrefix(media.StorageKey, "resource:") {
 				continue // The BytePlus check also accepts asset:// identifiers.
 			}

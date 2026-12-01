@@ -3,12 +3,11 @@ import { useMemo } from "react";
 import { AssetLibraryPickerModal, type AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
 import { useExternalAssetSources } from "@/hooks/use-external-asset-sources";
 import { ASSET_CATEGORY_LABELS, normalizeAssetCategory } from "@/lib/asset-category";
-import { localAssetToInsertPayload, type InsertAssetPayload, type InsertableAsset } from "@/lib/canvas/asset-insert-payload";
-import type { ExternalAssetPickerReference } from "@/lib/plugins/plugin-types";
+import { externalAssetToInsertPayload, localAssetToInsertPayload, type InsertAssetPayload, type InsertableAsset } from "@/lib/canvas/asset-insert-payload";
 import { isWorkspacePersonalLibraryAsset } from "@/services/workspace-asset-read";
 import { useAssetStore } from "@/stores/use-asset-store";
 
-export { localAssetToInsertPayload, type InsertAssetPayload };
+export { externalAssetToInsertPayload, localAssetToInsertPayload, type InsertAssetPayload };
 
 type Props = {
     open: boolean;
@@ -58,6 +57,7 @@ export function AssetPickerModal({ open, multiple = true, onInsert, onClose }: P
             items={items}
             categoryLabels={{ ...categoryLabels, ...externalAssetSources.categoryLabels }}
             folders={externalAssetSources.folders}
+            externalLoading={externalAssetSources.loading}
             footerNote={externalAssetSources.error || undefined}
             multiple={multiple}
             confirmLabel={(count) => `插入已选素材${count ? `（${count}）` : ""}`}
@@ -83,15 +83,4 @@ export function assetPickerItemsToInsertPayloads(ids: string[], items: AssetLibr
         }
         return localAssetToInsertPayload(asset);
     });
-}
-
-export function externalAssetToInsertPayload(reference: ExternalAssetPickerReference): InsertAssetPayload {
-    const item = reference.item;
-    const url = item.fileUrl || "";
-    if (!url) throw new Error(`“${item.title}”暂时无法读取，请先在 Eagle 中确认文件可用`);
-    const assetId = `external:${reference.sourceId}:${item.id}`;
-    if (item.kind === "image") return { kind: "image", dataUrl: url, url, title: item.title || "素材图片", width: item.width, height: item.height, bytes: item.bytes, mimeType: item.mimeType, assetId };
-    if (item.kind === "video") return { kind: "video", url, title: item.title, width: item.width, height: item.height, bytes: item.bytes, mimeType: item.mimeType, assetId };
-    if (item.kind === "audio") return { kind: "audio", url, title: item.title, bytes: item.bytes, mimeType: item.mimeType, assetId };
-    throw new Error(`“${item.title}”不是可插入画布的媒体文件`);
 }

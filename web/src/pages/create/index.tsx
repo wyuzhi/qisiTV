@@ -124,8 +124,24 @@ export function CreatePageView({ controller }: { controller: CreatePageControlle
             items={libraryItems}
             categoryLabels={{ ...creationAssetCategoryLabels, ...externalAssetSources.categoryLabels }}
             folders={externalAssetSources.folders}
+            externalLoading={externalAssetSources.loading}
+            footerNote={externalAssetSources.error || undefined}
             initialSelectedIds={attachments.flatMap((item) => item.id.startsWith("asset:") ? [item.id.slice(6)] : item.id.startsWith("external:") ? [item.id] : [])}
-            upload={{ accept: creationUploadAccept(mode), description: mode === "text" ? "支持图片、视频、音频和常用文档；媒体会保存到素材库" : `支持图片${mode === "video" ? "、视频和音频" : ""}，上传后保存到素材库`, onUpload: uploadLibraryAssets, external: { accept: "image/*", description: "写入当前 Eagle 文件夹；Eagle 当前支持图片文件", onUpload: (files, folderId) => externalAssetSources.uploadExternalFiles(files, folderId) } }}
+            upload={{
+                accept: creationUploadAccept(mode),
+                description: mode === "text" ? "支持图片、视频、音频和常用文档；媒体会保存到素材库" : `支持图片${mode === "video" ? "、视频和音频" : ""}，上传后保存到素材库`,
+                onUpload: uploadLibraryAssets,
+                ...(externalAssetSources.sources.some((source) => source.canUpload)
+                    ? {
+                          external: {
+                              accept: "image/*",
+                              description: "写入支持上传的外部素材源",
+                              canUploadSourceIds: externalAssetSources.sources.filter((source) => source.canUpload).map((source) => source.id),
+                              onUpload: (files: FileList | File[], folderId?: string, sourceId?: string) => externalAssetSources.uploadExternalFiles(files, folderId, sourceId),
+                          },
+                      }
+                    : {}),
+            }}
             onClose={() => setLibraryOpen(false)}
             onConfirm={handleLibrarySelect}
         /></Suspense> : null}

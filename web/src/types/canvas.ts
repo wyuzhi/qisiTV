@@ -469,6 +469,10 @@ export type CanvasNodeMetadata = {
     videoMergeSourceNodeIds?: string[];
     depthSourceNodeId?: string;
     arkPrivateAssetUpload?: string;
+    /** 外部供应商素材库原生引用（如 asset://...）；仅发往兼容渠道。 */
+    providerAsset?: import("@/lib/provider-external-assets").ProviderExternalAssetRef;
+    /** 提示词中通过 @ 直接引用的外部素材快照，保证刷新画布后仍能解析展示与提交。 */
+    externalAssetReferences?: Record<string, import("@/lib/provider-external-assets").ProviderExternalAssetSnapshot>;
     videoCameraMoveId?: string;
     videoCameraMovePrompt?: string;
     videoStartFrameNodeId?: string;
