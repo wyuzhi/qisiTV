@@ -1,10 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { App, Dropdown, Tooltip } from "antd";
 import type { MenuProps } from "antd";
 import { Camera, ChevronDown, ChevronRight, Clapperboard, Images, Maximize2, Scissors, Settings2, SlidersHorizontal, Sparkles, UserRound, WandSparkles } from "lucide-react";
 
+import { useGenerationCostEstimateState } from "@/components/generation/generation-cost-badge";
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { draftToFinalCostTarget, formatInlineCostEstimate } from "@/lib/generation-cost-estimate";
 import { resolveNodeToolbarPlacement, resolveToolbarTools, type NodeToolbarGroup, type ToolContext, type ToolbarHandlers } from "@/lib/canvas/tool-registry";
 import { subscribeCanvasGraphicsViewportPreview } from "@/lib/canvas/canvas-live-viewport";
 import { canQuickReferenceCanvasMediaNode } from "@/lib/canvas/canvas-node-semantics";
@@ -205,6 +207,16 @@ export function CanvasNodeToolbar({
             window.removeEventListener("resize", measure);
         };
     }, [anchor === null, containerRef, node, viewport.k, viewport.x, viewport.y]);
+
+    const draftToFinalTarget = useMemo(
+        () => (node && anchor && onDraftToFinal && !node.metadata?.directorSceneId ? draftToFinalCostTarget(node) : null),
+        [anchor, node, onDraftToFinal],
+    );
+    const { estimate: draftToFinalEstimate } = useGenerationCostEstimateState(draftToFinalTarget);
+    const draftToFinalCostDisplay = useMemo(
+        () => formatInlineCostEstimate(draftToFinalEstimate),
+        [draftToFinalEstimate],
+    );
 
     if (!node || !anchor || node.type === CanvasNodeType.Director || node.type === CanvasNodeType.Upscale || node.metadata?.directorSceneId) return null;
 
@@ -417,14 +429,19 @@ export function CanvasNodeToolbar({
                 {isVideo ? (
                     <>
                         {canDraftToFinal && onDraftToFinal ? (
-                            <NodeDockToolButton tool={{
-                                id: "draft-to-final",
-                                label: "转 1080P 成片",
-                                icon: <UpscaleToolbarIcon />,
-                                group: "process",
-                                order: 0,
-                                onClick: () => onDraftToFinal(node),
-                            }} showTooltip={false} />
+                            <NodeDockToolButton
+                                tool={{
+                                    id: "draft-to-final",
+                                    label: "转 1080P 成片",
+                                    description: draftToFinalCostDisplay?.tooltip || "样片精修仅支持输出 1080P，点击后先确认费用再开始生成",
+                                    icon: <UpscaleToolbarIcon />,
+                                    group: "process",
+                                    order: 0,
+                                    onClick: () => onDraftToFinal(node),
+                                }}
+                                badge={draftToFinalCostDisplay?.label}
+                                showTooltip
+                            />
                         ) : null}
                         <NodeDockToolButton tool={qualityEnhancementTool} showTooltip={false} />
                         {videoSections.inlineKeyframeTools.length ? (
@@ -540,18 +557,23 @@ function UpscaleToolbarIcon() {
     </svg>;
 }
 
-function NodeDockToolButton({ tool, iconOnly = false, showTooltip = true }: { tool: ToolbarTool; iconOnly?: boolean; showTooltip?: boolean }) {
+function NodeDockToolButton({ tool, iconOnly = false, showTooltip = true, badge }: { tool: ToolbarTool; iconOnly?: boolean; showTooltip?: boolean; badge?: string }) {
     const button = (
         <button
             type="button"
             className={`aceternity-dock-command is-labeled pointer-events-auto inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[var(--dock-item-radius)] px-2.5 outline-none ${tool.active ? "is-active" : ""} ${tool.danger ? "is-danger" : ""}`}
-            aria-label={tool.label}
+            aria-label={badge ? `${tool.label}（${badge}）` : tool.label}
             aria-pressed={tool.active}
             disabled={tool.disabled}
             onClick={tool.onClick}
         >
             <span className="grid size-3.5 shrink-0 place-items-center">{tool.icon}</span>
             {!iconOnly ? <span className="inline-flex h-4 items-center whitespace-nowrap text-[var(--fs-label)] font-medium leading-none">{tool.label}</span> : null}
+            {!iconOnly && badge ? (
+                <span data-testid={`${tool.id}-cost`} className="inline-flex h-4 items-center whitespace-nowrap text-[var(--fs-label)] font-normal leading-none tabular-nums text-[var(--user-ink-muted)]">
+                    {badge}
+                </span>
+            ) : null}
         </button>
     );
     return showTooltip ? <Tooltip title={tool.description ? `${tool.label}：${tool.description}` : tool.label}>{button}</Tooltip> : button;

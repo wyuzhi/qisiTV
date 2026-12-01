@@ -18,7 +18,7 @@ export type ToolbarTool = {
 // Conservative horizontal footprint (including 20px outer margin) for the core
 // video dock items (AI超分 + 关键帧截取 + 视频二创 + 视频处理 + 视频后期 + 视频设置 + 3 utility icons).
 export const VIDEO_TOOLBAR_BASE_WIDTH = 796;
-const DRAFT_TO_FINAL_BUTTON_WIDTH = 112;
+const DRAFT_TO_FINAL_BUTTON_WIDTH = 176;
 
 export type VideoToolbarInput = {
     containerWidth: number;
