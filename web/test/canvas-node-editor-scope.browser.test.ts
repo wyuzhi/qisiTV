@@ -149,9 +149,9 @@ test("unconfirmed save keeps a recoverable draft and does not claim saved", asyn
     unconfirmed = true;
     await page.getByRole("button", { name: "save-asset" }).click();
     await page.getByTestId("node-asset").filter({ hasText: "asset-1" }).waitFor({ timeout: 8_000 });
+    await page.getByText("文件目前只在这台设备上", { exact: true }).waitFor({ timeout: 8_000 });
     const harness = await harnessState();
     expect((harness?.writes ?? []).filter((item) => item === "invalidate")).toEqual([]);
-    expect((harness?.toasts ?? []).join("\n")).toContain("文件目前只在这台设备上");
     expect((harness?.toasts ?? []).join("\n")).not.toContain("已加入项目资产");
     expect((harness?.toasts ?? []).join("\n")).not.toContain("已加入我的素材");
 }, 15_000);
@@ -159,9 +159,9 @@ test("unconfirmed save keeps a recoverable draft and does not claim saved", asyn
 test("owned category update writes assetId and keeps current valid copy", async () => {
     await page.getByRole("button", { name: "set-category" }).click();
     await page.getByTestId("node-asset").filter({ hasText: "asset-1" }).waitFor({ timeout: 8_000 });
+    await page.getByText("资产分类已更新", { exact: true }).waitFor({ timeout: 8_000 });
     const harness = await harnessState();
     expect(await page.getByTestId("node-category").textContent()).toBe("character");
-    expect((harness?.toasts ?? []).join("\n")).toContain("资产分类已更新");
     expect(harness?.ensureCalls[0]).toMatchObject({
         source: "canvas-manual",
         category: "character",
@@ -173,23 +173,21 @@ test("owned category update writes assetId and keeps current valid copy", async 
 test("owned save success toasts 已加入项目资产", async () => {
     await page.getByRole("button", { name: "save-asset" }).click();
     await page.getByTestId("node-asset").filter({ hasText: "asset-1" }).waitFor({ timeout: 8_000 });
-    expect((await harnessState())?.toasts.join("\n") ?? "").toContain("已加入项目资产");
+    await page.getByText("已加入项目资产", { exact: true }).waitFor({ timeout: 8_000 });
 }, 15_000);
 
 test("owned personal save success toasts 已加入我的素材", async () => {
     personalOnly = true;
     await page.getByRole("button", { name: "save-asset" }).click();
     await page.getByTestId("node-asset").filter({ hasText: "asset-1" }).waitFor({ timeout: 8_000 });
-    expect((await harnessState())?.toasts.join("\n") ?? "").toContain("已加入我的素材");
+    await page.getByText("已加入我的素材", { exact: true }).waitFor({ timeout: 8_000 });
 }, 15_000);
 
 test("owned ordinary save error still toasts the current canvas", async () => {
     failEnsure = true;
     await page.getByRole("button", { name: "save-asset" }).click();
-    await page.waitForTimeout(800);
-    const harness = await harnessState();
+    await page.getByText("网络中断", { exact: true }).waitFor({ timeout: 8_000 });
     expect(await page.getByTestId("node-asset").textContent()).toBe("none");
-    expect((harness?.toasts ?? []).join("\n")).toContain("网络中断");
 }, 15_000);
 
 test("delayed save success after canvas switch does not overlay the live canvas", async () => {
