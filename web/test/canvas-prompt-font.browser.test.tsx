@@ -541,12 +541,17 @@ test("常规与放大生成框都把规格放在摄像机和生成按钮之间",
                 footer.getByRole("button", { name: /^高级设置/ }),
                 footer.getByRole("button", { name: "生成", exact: true }),
             ];
-            const bounds = await Promise.all(controls.map(control => control.boundingBox()));
-            expect(bounds.every(Boolean)).toBe(true);
+            const buttons = await Promise.all(controls.map(control => control.elementHandle()));
+            // The modal scales into view. Measure the whole row in the same animation frame.
+            const bounds = await page.evaluate(elements => elements.map(button => {
+                const { x, y, width, height } = button.getBoundingClientRect();
+                return { x, y, width, height };
+            }), buttons);
+            expect(bounds.every(box => box.width > 0 && box.height > 0)).toBe(true);
             for (const [index, box] of bounds.slice(0, -1).entries()) {
-                expect(box!.x + box!.width).toBeLessThanOrEqual(bounds[index + 1]!.x);
+                expect(box.x + box.width).toBeLessThanOrEqual(bounds[index + 1].x);
             }
-            expect(Math.max(...bounds.map(box => box!.y)) - Math.min(...bounds.map(box => box!.y))).toBeLessThan(5);
+            expect(Math.max(...bounds.map(box => box.y)) - Math.min(...bounds.map(box => box.y))).toBeLessThan(5);
         };
 
         await verifyOrder(panel);
