@@ -35,6 +35,7 @@
     "host.js",
     "client.js",
     "runtime.js",
+    "tool-policy.js",
     "platform-app.js",
     "runtime-store.js",
     "runtime-verify.js",

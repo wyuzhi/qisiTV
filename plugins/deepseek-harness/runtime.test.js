@@ -11,7 +11,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import * as runtime from './runtime.js'
 import { createAwaitRunner } from './await-runner.js'
-import { approvalReason, awaitWakeText, defaultPluginSettings, embeddedDocument, guidedPrompt, normalizeSettings, publicContext, rememberQuote, requiresGenerationApproval, runtimeRecord, stepLimitNotice, submittedTaskIds, taskOutcome, unknownCatalogReason, validatedSettingsPatch, waitOutcome } from './runtime.js'
+import { approvalReason, awaitWakeText, defaultPluginSettings, ecosystemApprovalOps, embeddedDocument, guidedPrompt, normalizeSettings, publicContext, rememberQuote, requiresGenerationApproval, resolveEffectiveCall, runtimeRecord, stepLimitNotice, submittedTaskIds, taskOutcome, unknownCatalogReason, unsafeOperation, validatedSettingsPatch, waitOutcome } from './runtime.js'
 // DSH supplies its MCP client package when it loads the plugin. The Host only hands it to
 // ctx.plugin, which the tests provide, so an inert module stands in for it.
 register(`data:text/javascript,${encodeURIComponent(`export async function resolve(specifier, context, next) {
@@ -19,6 +19,7 @@ register(`data:text/javascript,${encodeURIComponent(`export async function resol
   return next(specifier, context)
 }`)}`)
 const host = await import('./host.js')
+const { readOnlyToolNames } = await import('./connection.js')
 
 const originalAccess = fsPromises.access
 const originalExecFile = childProcess.execFile
@@ -1905,4 +1906,551 @@ test('local attach mode (owned=false with exited attach helper child) preserves 
   // 第 3 次连续失败后正常断开。
   const fail3 = (await call('GET', '/beeftv/status')).body
   assert.equal(fail3.connected, false)
+})
+
+// ---- 统一 MCP 网关（beeftv.discover / beeftv.call）、生态审批脱敏与能力边界 ----
+
+const fullGatewayOps = [
+  { id: 'canvas.digest', readOnly: true, replay: 'safe' },
+  { id: 'canvas.get', readOnly: true, replay: 'safe' },
+  { id: 'canvas.create', readOnly: false, replay: 'unsafe', submitsGeneration: false },
+  { id: 'canvas.video.extract_frames', readOnly: false, replay: 'safe', submitsGeneration: false },
+  { id: 'canvas.generation.propose', readOnly: true, replay: 'safe', submitsGeneration: false },
+  { id: 'canvas.generation.submit', readOnly: false, replay: 'safe', submitsGeneration: true },
+  { id: 'canvas.generation.regenerate', readOnly: false, replay: 'safe', submitsGeneration: true },
+  { id: 'canvas.timeline.render', readOnly: false, replay: 'safe', submitsGeneration: false },
+  { id: 'canvas.timeline.deliver', readOnly: false, replay: 'safe', submitsGeneration: false },
+  { id: 'canvas.media.upscale', readOnly: false, replay: 'safe', submitsGeneration: true },
+  { id: 'canvas.video.smart_erase', readOnly: false, replay: 'safe', submitsGeneration: true },
+  { id: 'media.review', readOnly: true, replay: 'unsafe', submitsGeneration: false },
+  { id: 'media.transcribe', readOnly: true, replay: 'unsafe', submitsGeneration: false },
+  { id: 'workspace.channel.list', readOnly: true, replay: 'safe', submitsGeneration: false },
+  { id: 'workspace.channel.probe', readOnly: true, replay: 'safe', submitsGeneration: false },
+  { id: 'workspace.channel.upsert', readOnly: false, replay: 'safe', submitsGeneration: false },
+  { id: 'workspace.web_search.configure', readOnly: false, replay: 'safe', submitsGeneration: false },
+  { id: 'plugin.catalog', readOnly: true, replay: 'safe', submitsGeneration: false },
+  { id: 'plugin.protocol.validate', readOnly: true, replay: 'safe', submitsGeneration: false },
+  { id: 'plugin.protocol.try', readOnly: true, replay: 'safe', submitsGeneration: false },
+  { id: 'plugin.protocol.install', readOnly: false, replay: 'safe', submitsGeneration: false },
+  { id: 'plugin.install', readOnly: false, replay: 'safe', submitsGeneration: false },
+  { id: 'skill.catalog', readOnly: true, replay: 'safe', submitsGeneration: false },
+  { id: 'skill.draft', readOnly: false, replay: 'safe', submitsGeneration: false },
+  { id: 'skill.market.install', readOnly: false, replay: 'safe', submitsGeneration: false },
+  { id: 'skill.github.install', readOnly: false, replay: 'safe', submitsGeneration: false },
+  { id: 'web.search', readOnly: true, replay: 'safe', submitsGeneration: false },
+  { id: 'web.fetch', readOnly: true, replay: 'safe', submitsGeneration: false },
+]
+
+const fullGatewayBusinessTools = [
+  { id: 'business_get_style_profiles', method: 'GET', path: '/style-profiles', readOnly: true, submitsGeneration: false },
+  { id: 'business_put_canvas_projects_id', method: 'PUT', path: '/canvas-projects/:id', readOnly: false, submitsGeneration: false },
+  { id: 'business_post_tasks', method: 'POST', path: '/tasks', readOnly: false, submitsGeneration: true },
+  { id: 'business_get_generation_weird', method: 'GET', path: '/weird-gen', readOnly: true, submitsGeneration: true },
+]
+
+test('resolveEffectiveCall normalizes direct tools, beeftv.discover, and beeftv.call without reading op args from body', () => {
+  assert.equal(resolveEffectiveCall('mcp__other__beeftv_call', { tool: 'canvas.get' }).isBeefTV, false)
+
+  const discover = resolveEffectiveCall('mcp__beeftv__beeftv_discover_ab092b275e46', { category: 'media' })
+  assert.equal(discover.isBeefTV, true)
+  assert.equal(discover.isDiscover, true)
+  assert.equal(discover.targetId, 'beeftv.discover')
+
+  const opCall = resolveEffectiveCall('mcp__beeftv__beeftv_call_ab092b275e46', {
+    tool: 'canvas.media.upscale',
+    args: { canvasId: 'c1', nodeId: 'n1', estimateOnly: true },
+  })
+  assert.equal(opCall.gateway, 'beeftv.call')
+  assert.equal(opCall.targetId, 'canvas.media.upscale')
+  assert.equal(opCall.isBusiness, false)
+  assert.deepEqual(opCall.args, { canvasId: 'c1', nodeId: 'n1', estimateOnly: true })
+
+  // 与 Go mcp_gateway.go 一致：工作区操作不从 body 读取参数，防止用 body.estimateOnly 绕过审批。
+  const spoofedBodyOp = resolveEffectiveCall('mcp__beeftv__beeftv_call', {
+    tool: 'canvas.media.upscale',
+    body: { estimateOnly: true },
+  })
+  assert.deepEqual(spoofedBodyOp.args, {})
+
+  const bizCall = resolveEffectiveCall('mcp__beeftv__beeftv_call', {
+    tool: 'business_put_canvas_projects_id',
+    path: { id: 'c9' },
+    body: { project: { revision: 0 } },
+  })
+  assert.equal(bizCall.isBusiness, true)
+  assert.deepEqual(bizCall.args, { project: { revision: 0 } })
+  assert.equal(bizCall.rawArgs.path.id, 'c9')
+
+  assert.equal(resolveEffectiveCall('mcp__beeftv__beeftv_call', {}).missingTarget, true)
+  assert.equal(resolveEffectiveCall('mcp__beeftv__beeftv_call', { tool: '   ' }).missingTarget, true)
+})
+
+test('beeftv.discover is always allowed and beeftv.call enforces exact op, business, estimateOnly, transcribe, ecosystem, and fail-closed approval rules', () => {
+  const callTool = 'mcp__beeftv__beeftv_call_ab092b275e46'
+  const discoverTool = 'mcp__beeftv__beeftv_discover_ab092b275e46'
+
+  // beeftv.discover 即使在目录缺失窗口也始终放行。
+  assert.equal(requiresGenerationApproval(discoverTool, {}), false)
+  assert.equal(requiresGenerationApproval('mcp__beeftv__beeftv_discover', {}, fullGatewayBusinessTools, fullGatewayOps), false)
+
+  // 只读和普通非付费操作经 beeftv.call 调用不弹审批。
+  for (const opId of ['canvas.digest', 'canvas.create', 'canvas.video.extract_frames', 'canvas.timeline.deliver', 'workspace.channel.list', 'workspace.channel.probe', 'plugin.catalog', 'plugin.protocol.validate', 'plugin.protocol.try', 'skill.catalog', 'skill.draft']) {
+    assert.equal(requiresGenerationApproval(callTool, { tool: opId, args: {} }, fullGatewayBusinessTools, fullGatewayOps), false, opId)
+  }
+
+  // submitsGeneration: true 的付费操作经 beeftv.call 调用必须审批。
+  for (const opId of ['canvas.generation.submit', 'canvas.generation.regenerate']) {
+    assert.equal(requiresGenerationApproval(callTool, { tool: opId, args: {} }, fullGatewayBusinessTools, fullGatewayOps), true, opId)
+  }
+
+  // canvas.media.upscale 与 canvas.video.smart_erase 仅在严格布尔 args.estimateOnly === true 时免审批。
+  for (const opId of ['canvas.media.upscale', 'canvas.video.smart_erase']) {
+    const direct = `mcp__beeftv__${opId.replace(/\./g, '_')}_ab092b275e46`
+    assert.equal(requiresGenerationApproval(direct, { canvasId: 'c1', nodeId: 'n1', estimateOnly: true }, fullGatewayBusinessTools, fullGatewayOps), false, `${opId} direct estimateOnly`)
+    assert.equal(requiresGenerationApproval(direct, { canvasId: 'c1', nodeId: 'n1', estimateOnly: false }, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} direct false`)
+    assert.equal(requiresGenerationApproval(direct, { canvasId: 'c1', nodeId: 'n1' }, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} direct omitted`)
+    assert.equal(requiresGenerationApproval(callTool, { tool: opId, args: { canvasId: 'c1', nodeId: 'n1', estimateOnly: true } }, fullGatewayBusinessTools, fullGatewayOps), false, `${opId} wrapped estimateOnly`)
+    assert.equal(requiresGenerationApproval(callTool, { tool: opId, args: { canvasId: 'c1', nodeId: 'n1', estimateOnly: 'true' } }, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} string true must not bypass`)
+    assert.equal(requiresGenerationApproval(callTool, { tool: opId, body: { estimateOnly: true } }, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} body estimateOnly must not bypass`)
+    assert.equal(requiresGenerationApproval(callTool, { tool: opId, args: { canvasId: 'c1', nodeId: 'n1' } }, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} wrapped paid`)
+  }
+
+  // media.review 始终审批；media.transcribe 省略/空白 model 走本地免费 Whisper 免审批，非空 model 走云端付费必须审批。
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'media.review', args: { startMs: 0, endMs: 5000 } }, fullGatewayBusinessTools, fullGatewayOps), true)
+  assert.equal(requiresGenerationApproval('mcp__beeftv__media_transcribe_ab092b275e46', { canvasId: 'c1' }, fullGatewayBusinessTools, fullGatewayOps), false)
+  assert.equal(requiresGenerationApproval('mcp__beeftv__media_transcribe_ab092b275e46', { canvasId: 'c1', model: '   ' }, fullGatewayBusinessTools, fullGatewayOps), false)
+  assert.equal(requiresGenerationApproval('mcp__beeftv__media_transcribe_ab092b275e46', { canvasId: 'c1', model: 'whisper-1' }, fullGatewayBusinessTools, fullGatewayOps), true)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'media.transcribe', args: { canvasId: 'c1' } }, fullGatewayBusinessTools, fullGatewayOps), false)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'media.transcribe', args: { canvasId: 'c1', model: '' } }, fullGatewayBusinessTools, fullGatewayOps), false)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'media.transcribe', args: { canvasId: 'c1', model: 'sensevoice-cloud' } }, fullGatewayBusinessTools, fullGatewayOps), true)
+  assert.equal(unsafeOperation(callTool, fullGatewayOps, { tool: 'media.transcribe', args: { canvasId: 'c1' } }), undefined)
+  assert.equal(unsafeOperation(callTool, fullGatewayOps, { tool: 'media.transcribe', args: { canvasId: 'c1', model: 'whisper-1' } })?.id, 'media.transcribe')
+
+  // 6 个生态审批操作与 Go IsEcosystemApprovalOp 严格一致，直连与 beeftv.call 均要求审批。
+  assert.deepEqual([...ecosystemApprovalOps].sort(), [
+    'plugin.install',
+    'plugin.protocol.install',
+    'skill.github.install',
+    'skill.market.install',
+    'workspace.channel.upsert',
+    'workspace.web_search.configure',
+  ])
+  for (const opId of ecosystemApprovalOps) {
+    const direct = `mcp__beeftv__${opId.replace(/[^A-Za-z0-9_-]/g, '_')}_ab092b275e46`
+    assert.equal(requiresGenerationApproval(direct, {}, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} direct`)
+    assert.equal(requiresGenerationApproval(callTool, { tool: opId, args: {} }, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} wrapped`)
+  }
+
+  // business_* 经 beeftv.call 调用：仅 readOnly && !submitsGeneration 免审批。
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'business_get_style_profiles' }, fullGatewayBusinessTools, fullGatewayOps), false)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'business_put_canvas_projects_id' }, fullGatewayBusinessTools, fullGatewayOps), true)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'business_post_tasks' }, fullGatewayBusinessTools, fullGatewayOps), true)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'business_get_generation_weird' }, fullGatewayBusinessTools, fullGatewayOps), true)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'business_get_unknown' }, fullGatewayBusinessTools, fullGatewayOps), true)
+
+  // 未知目标、缺失 tool、错误下划线名或目录缺失一律 fail-closed。
+  for (const badArgs of [undefined, {}, { tool: '' }, { tool: '   ' }, { tool: 123 }, { tool: 'unknown.future.op', args: {} }, { tool: 'canvas_digest', args: {} }]) {
+    assert.equal(requiresGenerationApproval(callTool, badArgs, fullGatewayBusinessTools, fullGatewayOps), true, JSON.stringify(badArgs))
+  }
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'canvas.digest', args: {} }, fullGatewayBusinessTools, undefined), true)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'business_get_style_profiles' }, fullGatewayBusinessTools, undefined), true)
+})
+
+test('approvalReason explains wrapped ops clearly and strictly redacts all secrets across all 6 ecosystem ops', () => {
+  const callTool = 'mcp__beeftv__beeftv_call_ab092b275e46'
+  const secrets = [
+    'sk-live-api-secret-111',
+    'sk-secret-key-222',
+    'tok-secret-333',
+    'pw-secret-444',
+    'sk-header-secret-555',
+    'sk-xheader-666',
+    'sk-query-secret-777',
+    'frag-secret-888',
+    'ghp_super_secret_999',
+    'npm_secret_000',
+    'sk-manifest-auth-abc',
+    'sk-readme-secret-def',
+  ]
+  const assertNoSecrets = (reason, label) => {
+    for (const secret of secrets) {
+      assert.equal(reason.includes(secret), false, `${label} leaked secret ${secret}: ${reason}`)
+    }
+  }
+
+  const channelReason = approvalReason(callTool, {
+    tool: 'workspace.channel.upsert',
+    args: {
+      id: 'openrouter',
+      name: 'OpenRouter',
+      baseUrl: 'https://user:pw-secret-444@openrouter.ai/api/v1?api_key=sk-query-secret-777#frag-secret-888',
+      apiFormat: 'openai',
+      apiKey: 'sk-live-api-secret-111',
+      secretKey: 'sk-secret-key-222',
+      token: 'tok-secret-333',
+      password: 'pw-secret-444',
+      models: ['gpt-4o', 'claude-3.7'],
+      customHeaders: { Authorization: 'Bearer sk-header-secret-555' },
+      headers: { 'X-Api-Key': 'sk-xheader-666' },
+    },
+  }, fullGatewayBusinessTools, new Map(), fullGatewayOps)
+  assert.match(channelReason, /配置模型渠道「OpenRouter」/)
+  assert.match(channelReason, /https:\/\/openrouter\.ai\/api\/v1/)
+  assert.match(channelReason, /协议 openai/)
+  assert.match(channelReason, /含 2 个模型/)
+  assert.match(channelReason, /写入新密钥/)
+  assert.match(channelReason, /含自定义请求头/)
+  assertNoSecrets(channelReason, 'workspace.channel.upsert')
+
+  const webSearchReason = approvalReason(callTool, {
+    tool: 'workspace.web_search.configure',
+    args: {
+      mode: 'custom',
+      provider: 'tavily',
+      baseUrl: 'https://user:pw-secret-444@api.tavily.com/search?token=sk-query-secret-777',
+      apiKey: 'sk-live-api-secret-111',
+      customHeaders: { Authorization: 'Bearer sk-header-secret-555' },
+    },
+  }, fullGatewayBusinessTools, new Map(), fullGatewayOps)
+  assert.match(webSearchReason, /修改联网搜索配置/)
+  assert.match(webSearchReason, /服务：tavily/)
+  assert.match(webSearchReason, /https:\/\/api\.tavily\.com\/search/)
+  assert.match(webSearchReason, /更新 API Key/)
+  assertNoSecrets(webSearchReason, 'workspace.web_search.configure')
+
+  const protocolReason = approvalReason(callTool, {
+    tool: 'plugin.protocol.install',
+    args: {
+      manifest: JSON.stringify({
+        apiVersion: 'beeftv.plugin/v2',
+        id: 'custom-acme-video',
+        name: 'Acme Video',
+        contributes: { providers: [{ id: 'custom-acme-video', auth: { token: 'sk-manifest-auth-abc' } }] },
+      }),
+      readme: '使用说明：sk-readme-secret-def',
+    },
+  }, fullGatewayBusinessTools, new Map(), fullGatewayOps)
+  assert.match(protocolReason, /安装自定义协议插件「Acme Video」（custom-acme-video）/)
+  assertNoSecrets(protocolReason, 'plugin.protocol.install')
+
+  const pluginInstallReason = approvalReason(callTool, {
+    tool: 'plugin.install',
+    args: {
+      source: 'https://user:ghp_super_secret_999@github.com/org/plugin.tgz?token=tok-secret-333',
+      registry: 'https://user:npm_secret_000@registry.npmjs.org?auth=sk-query-secret-777',
+    },
+  }, fullGatewayBusinessTools, new Map(), fullGatewayOps)
+  assert.match(pluginInstallReason, /安装插件包：https:\/\/github\.com\/org\/plugin\.tgz/)
+  assert.match(pluginInstallReason, /源：https:\/\/registry\.npmjs\.org/)
+  assertNoSecrets(pluginInstallReason, 'plugin.install')
+
+  const skillMarketReason = approvalReason(callTool, {
+    tool: 'skill.market.install',
+    args: { skillId: 'storyboard-pro', releaseId: 'v1.2.0', token: 'tok-secret-333' },
+  }, fullGatewayBusinessTools, new Map(), fullGatewayOps)
+  assert.match(skillMarketReason, /从技能市场安装技能「storyboard-pro」（版本 v1\.2\.0）/)
+  assertNoSecrets(skillMarketReason, 'skill.market.install')
+
+  const skillGithubReason = approvalReason(callTool, {
+    tool: 'skill.github.install',
+    args: { url: 'https://ghp_super_secret_999@github.com/org/skills?token=tok-secret-333#frag-secret-888', ref: 'main' },
+  }, fullGatewayBusinessTools, new Map(), fullGatewayOps)
+  assert.match(skillGithubReason, /从 GitHub 安装技能：https:\/\/github\.com\/org\/skills（版本 main）/)
+  assertNoSecrets(skillGithubReason, 'skill.github.install')
+
+  // 付费媒体处理、审片、云端转写、报价提交、业务接口与缺失目标均有清晰中文提示。
+  assert.match(approvalReason(callTool, { tool: 'canvas.media.upscale', args: { mode: 'generative', scale: 2, model: 'topaz-v2' } }, fullGatewayBusinessTools, new Map(), fullGatewayOps), /AI 画质超分任务，可能产生费用（生成增强，2x，模型：topaz-v2）/)
+  assert.match(approvalReason(callTool, { tool: 'canvas.video.smart_erase', args: { eraseType: 'watermark' } }, fullGatewayBusinessTools, new Map(), fullGatewayOps), /视频智能擦除任务（去水印），可能产生费用/)
+  assert.match(approvalReason(callTool, { tool: 'canvas.video.smart_erase', args: { eraseType: 'privacy' } }, fullGatewayBusinessTools, new Map(), fullGatewayOps), /视频智能擦除任务（隐私打码），可能产生费用/)
+  assert.equal(approvalReason(callTool, { tool: 'media.review', args: { startMs: 1000, endMs: 6000 } }, fullGatewayBusinessTools, new Map(), fullGatewayOps), '审片会调用审片模型，可能收费。片段：1–6 秒。')
+  assert.match(approvalReason(callTool, { tool: 'media.transcribe', args: { model: 'whisper-1' } }, fullGatewayBusinessTools, new Map(), fullGatewayOps), /云端转写模型（whisper-1），可能收费/)
+  assert.match(approvalReason(callTool, { tool: 'business_post_tasks' }, fullGatewayBusinessTools, new Map(), fullGatewayOps), /POST \/tasks，将提交可能计费的生成任务/)
+  assert.match(approvalReason(callTool, {}, fullGatewayBusinessTools, new Map(), fullGatewayOps), /缺少目标工具名/)
+  assert.equal(approvalReason(callTool, { tool: 'canvas.digest', args: {} }, fullGatewayBusinessTools, new Map(), undefined), unknownCatalogReason)
+
+  // 经 beeftv.call 发起的 propose 报价可被经 beeftv.call 发起的 submit / regenerate 复用。
+  const quotes = new Map()
+  rememberQuote(quotes, callTool, proposeResult('gp-wrapped'), { tool: 'canvas.generation.propose', args: { canvasId: 'c1' } })
+  assert.equal(
+    approvalReason(callTool, { tool: 'canvas.generation.submit', args: { proposalId: 'gp-wrapped', nodeIds: ['node-1'] } }, fullGatewayBusinessTools, quotes, fullGatewayOps),
+    'BeefTV 将生成 1 张图片（dola-seedream-5-0-flash-260915）。预计费用：¥0.0122。',
+  )
+  assert.equal(
+    approvalReason(callTool, { tool: 'canvas.generation.regenerate', args: { proposalId: 'gp-wrapped', nodeIds: ['node-1'] } }, fullGatewayBusinessTools, quotes, fullGatewayOps),
+    'BeefTV 将在原节点重新生成并计费，原有结果（如有）会留在素材库。生成 1 张图片（dola-seedream-5-0-flash-260915）。预计费用：¥0.0122。',
+  )
+})
+
+test('submittedTaskIds unwraps beeftv.call across all 6 async task ops and skips estimateOnly and pending_approval', () => {
+  const callTool = 'mcp__beeftv__beeftv_call_ab092b275e46'
+  const wrapResult = (op, result) => ({ content: [{ type: 'text', text: JSON.stringify({ op, result }) }] })
+
+  assert.deepEqual(submittedTaskIds(callTool, wrapResult('canvas.generation.submit', { taskIds: ['t1', 't2', 't1'] }), { tool: 'canvas.generation.submit', args: {} }), ['t1', 't2'])
+  assert.deepEqual(submittedTaskIds(callTool, wrapResult('canvas.generation.regenerate', { taskIds: ['r1'] }), { tool: 'canvas.generation.regenerate', args: {} }), ['r1'])
+  assert.deepEqual(submittedTaskIds(callTool, wrapResult('canvas.generation.regenerate', { status: 'pending_approval', taskId: 'ap-1' }), { tool: 'canvas.generation.regenerate', args: {} }), [])
+  assert.deepEqual(submittedTaskIds(callTool, wrapResult('canvas.timeline.render', { taskId: 'ren-1' }), { tool: 'canvas.timeline.render', args: {} }), ['ren-1'])
+  assert.deepEqual(submittedTaskIds(callTool, wrapResult('canvas.timeline.deliver', { renderTaskId: 'del-1' }), { tool: 'canvas.timeline.deliver', args: {} }), ['del-1'])
+  assert.deepEqual(submittedTaskIds(callTool, wrapResult('canvas.media.upscale', { taskId: 'up-1', status: 'queued' }), { tool: 'canvas.media.upscale', args: { canvasId: 'c1', nodeId: 'n1' } }), ['up-1'])
+  assert.deepEqual(submittedTaskIds(callTool, wrapResult('canvas.video.smart_erase', { taskId: 'er-1', status: 'queued' }), { tool: 'canvas.video.smart_erase', args: { canvasId: 'c1', nodeId: 'n1' } }), ['er-1'])
+
+  // estimateOnly: true（在参数或返回中）与 pending_approval 均不能进入自动等待。
+  assert.deepEqual(submittedTaskIds(callTool, wrapResult('canvas.media.upscale', { estimateOnly: true, taskId: 'should-ignore' }), { tool: 'canvas.media.upscale', args: { canvasId: 'c1', nodeId: 'n1', estimateOnly: true } }), [])
+  assert.deepEqual(submittedTaskIds(callTool, wrapResult('canvas.media.upscale', { estimateOnly: true, taskId: 'should-ignore' }), { tool: 'canvas.media.upscale', args: { canvasId: 'c1', nodeId: 'n1' } }), [])
+  assert.deepEqual(submittedTaskIds('mcp__beeftv__canvas_media_upscale_ab092b275e46', wrapResult('canvas.media.upscale', { taskId: 'up-direct' }), { canvasId: 'c1', nodeId: 'n1' }), ['up-direct'])
+  assert.deepEqual(submittedTaskIds('mcp__beeftv__canvas_media_upscale_ab092b275e46', wrapResult('canvas.media.upscale', { taskId: 'up-direct' }), { canvasId: 'c1', nodeId: 'n1', estimateOnly: true }), [])
+  assert.deepEqual(submittedTaskIds(callTool, wrapResult('canvas.video.smart_erase', { estimateOnly: true }), { tool: 'canvas.video.smart_erase', args: { canvasId: 'c1', nodeId: 'n1', estimateOnly: true } }), [])
+  assert.deepEqual(submittedTaskIds(callTool, wrapResult('canvas.video.smart_erase', { status: 'pending_approval', taskId: 'ap-2' }), { tool: 'canvas.video.smart_erase', args: { canvasId: 'c1', nodeId: 'n1' } }), [])
+
+  // 非异步操作或错误返回不提取任务。
+  assert.deepEqual(submittedTaskIds(callTool, wrapResult('canvas.generation.submit', { taskIds: ['spoof'] }), { tool: 'canvas.get', args: {} }), [])
+  assert.deepEqual(submittedTaskIds(callTool, { ...wrapResult('canvas.media.upscale', { taskId: 'up-err' }), isError: true }, { tool: 'canvas.media.upscale', args: {} }), [])
+})
+
+test('Host handles beeftv.call end-to-end: approval, estimateOnly exemption, activity tracking, and auto-wake', async context => {
+  const presets = new Map([['workspace-session', 'workspace-write'], ['full-access-session', 'danger-full-access']])
+  const permissionPresets = { current: session => presets.get(session.id) }
+  const { call, listeners, workspace } = await startHost(context, {
+    services: { permissionPresets },
+    extraOps: [
+      { id: 'task.wait', readOnly: true },
+      ...fullGatewayOps.filter(op => !['canvas.get', 'canvas.generation.propose', 'media.review', 'canvas.create', 'canvas.script.prepare'].includes(op.id)),
+    ],
+  })
+  workspace.taskWait = ({ taskId }) => ({ status: 'succeeded', tasks: [succeededTask(taskId)] })
+  await call('POST', '/beeftv/connect', { mode: 'standalone' })
+
+  const preExecute = listeners.get('tools/pre-execute')
+  const onToolResult = listeners.get('tools/result')
+  const allow = async () => ({ kind: 'allow' })
+  const callTool = 'mcp__beeftv__beeftv_call_ab092b275e46'
+  const discoverTool = 'mcp__beeftv__beeftv_discover_ab092b275e46'
+  const activity = async () => (await call('GET', '/beeftv/status')).body.activity
+
+  // readOnlyToolNames 含 beeftv.discover。
+  assert.equal(readOnlyToolNames(fullGatewayOps).has('mcp__beeftv__beeftv_discover'), true)
+
+  // beeftv.discover 与只读内部操作不弹审批、不触发 activity 刷新。
+  assert.deepEqual(await preExecute({ name: discoverTool, arguments: { category: 'media' }, agent: { session: { id: 'workspace-session' } } }, allow), { kind: 'allow' })
+  onToolResult({ name: discoverTool, arguments: { category: 'media' } }, { content: [{ type: 'text', text: '{"mode":"details","tools":[]}' }] })
+  onToolResult({ name: callTool, arguments: { tool: 'canvas.digest', args: { canvasId: 'c1' } } }, { content: [{ type: 'text', text: '{"result":{"canvasId":"c1"}}' }] })
+  onToolResult({ name: callTool, arguments: { tool: 'business_get_assets' } }, { content: [{ type: 'text', text: '{"items":[]}' }] })
+  onToolResult({ name: callTool, arguments: { tool: 'workspace.channel.list', args: {} } }, { content: [{ type: 'text', text: '{"result":{"channels":[]}}' }] })
+  assert.equal(await activity(), null)
+
+  // estimateOnly: true 免费询价免审批、不触发 activity、也不触发自动等待。
+  const { agent, wakes } = fakeAgent('gateway-session')
+  assert.deepEqual(await preExecute({
+    name: callTool,
+    arguments: { tool: 'canvas.media.upscale', args: { canvasId: 'c1', nodeId: 'n1', estimateOnly: true } },
+    agent: { session: { id: 'workspace-session' } },
+  }, allow), { kind: 'allow' })
+  onToolResult({
+    name: callTool,
+    arguments: { tool: 'canvas.media.upscale', args: { canvasId: 'c1', nodeId: 'n1', estimateOnly: true } },
+    agent,
+  }, { content: [{ type: 'text', text: JSON.stringify({ op: 'canvas.media.upscale', result: { canvasId: 'c1', estimateOnly: true, estimatedCny: 0.25 } }) }] })
+  assert.equal(await activity(), null)
+
+  // 正式超分需审批（完全权限下放行），提交后触发 canvas-updated 并自动 task.wait 唤醒。
+  const upscaleDecision = await preExecute({
+    name: callTool,
+    arguments: { tool: 'canvas.media.upscale', args: { canvasId: 'c1', nodeId: 'n1', expectedRevision: 2, scale: 2 } },
+    agent: { session: { id: 'workspace-session' } },
+  }, allow)
+  assert.equal(upscaleDecision.kind, 'ask')
+  assert.match(upscaleDecision.reason, /AI 画质超分任务/)
+  assert.deepEqual(await preExecute({
+    name: callTool,
+    arguments: { tool: 'canvas.media.upscale', args: { canvasId: 'c1', nodeId: 'n1', expectedRevision: 2, scale: 2 } },
+    agent: { session: { id: 'full-access-session' } },
+  }, allow), { kind: 'allow' })
+
+  onToolResult({
+    name: callTool,
+    arguments: { tool: 'canvas.media.upscale', args: { canvasId: 'c1', nodeId: 'n1', expectedRevision: 2, scale: 2 } },
+    agent,
+  }, { content: [{ type: 'text', text: JSON.stringify({ op: 'canvas.media.upscale', result: { canvasId: 'c1', taskId: 'up-live-1', status: 'queued' } }) }] })
+  assert.deepEqual(await activity(), { seq: 1, kind: 'canvas-updated', canvasId: 'c1' })
+  await until(() => wakes.length === 1)
+  assert.match(wakes[0].content[0].text, /1 个成功.*up-live-1.*结果节点已自动绑定/)
+  assert.doesNotMatch(wakes[0].content[0].text, /绑定到节点/)
+
+  // 非改画布的导出与渲染操作（canvas.project.export / canvas.timeline.render / file.export）即使携带 canvasId 也不得误报 canvas-updated。
+  onToolResult({
+    name: callTool,
+    arguments: { tool: 'canvas.project.export', args: { canvasId: 'c1' } },
+  }, { content: [{ type: 'text', text: JSON.stringify({ op: 'canvas.project.export', result: { canvasId: 'c1', sourceRevision: 2, exportPath: '/tmp/a.beeftv' } }) }] })
+  onToolResult({
+    name: callTool,
+    arguments: { tool: 'canvas.timeline.render', args: { canvasId: 'c1' } },
+  }, { content: [{ type: 'text', text: JSON.stringify({ op: 'canvas.timeline.render', result: { canvasId: 'c1', sourceRevision: 2, taskId: 'render-1' } }) }] })
+  onToolResult({
+    name: callTool,
+    arguments: { tool: 'file.export', args: { canvasId: 'c1', assetId: 'a1' } },
+  }, { content: [{ type: 'text', text: JSON.stringify({ op: 'file.export', result: { canvasId: 'c1', savedPath: '/tmp/out.mp4' } }) }] })
+  assert.deepEqual(await activity(), { seq: 1, kind: 'canvas-updated', canvasId: 'c1' })
+
+  // 经 beeftv.call 修改画布时即使返回里没有 canvasId，也能从内层 args.canvasId 提取。
+  onToolResult({
+    name: callTool,
+    arguments: { tool: 'canvas.video.extract_frames', args: { canvasId: 'c-nested', nodeId: 'v1' } },
+  }, { content: [{ type: 'text', text: '{"result":{"created":["img-1"]}}' }] })
+  assert.deepEqual(await activity(), { seq: 2, kind: 'canvas-updated', canvasId: 'c-nested' })
+
+  // 经 beeftv.call 调用 canvas.create 触发 canvas-created。
+  onToolResult({
+    name: callTool,
+    arguments: { tool: 'canvas.create', args: { title: 'Gateway Canvas' } },
+  }, { content: [{ type: 'text', text: '{"result":{"canvasId":"c-created"}}' }] })
+  assert.deepEqual(await activity(), { seq: 3, kind: 'canvas-created', canvasId: 'c-created' })
+
+  // workspace.* / plugin.* / skill.* 写入统一触发 workspace-updated（即使 skill.draft 携带了 canvasId）。
+  onToolResult({
+    name: callTool,
+    arguments: { tool: 'workspace.channel.upsert', args: { name: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1', apiKey: 'sk-secret' } },
+  }, { content: [{ type: 'text', text: '{"result":{"saved":true}}' }] })
+  assert.deepEqual(await activity(), { seq: 4, kind: 'workspace-updated', canvasId: null })
+
+  onToolResult({
+    name: callTool,
+    arguments: { tool: 'plugin.install', args: { source: 'github:org/demo' } },
+  }, { content: [{ type: 'text', text: '{"result":{"installed":true}}' }] })
+  assert.deepEqual(await activity(), { seq: 5, kind: 'workspace-updated', canvasId: null })
+
+  onToolResult({
+    name: callTool,
+    arguments: { tool: 'skill.draft', args: { canvasId: 'c-nested', name: 'my-skill', description: 'desc', instruction: 'body' } },
+  }, { content: [{ type: 'text', text: '{"result":{"canvasId":"c-nested","skillId":"sk-1"}}' }] })
+  assert.deepEqual(await activity(), { seq: 6, kind: 'workspace-updated', canvasId: null })
+
+  // 经 beeftv.call 调用 business_put_canvas_projects_id（revision=0）触发 canvas-created。
+  onToolResult({
+    name: callTool,
+    arguments: { tool: 'business_put_canvas_projects_id', path: { id: 'c-biz-new' }, body: { project: { revision: 0 } } },
+  }, { content: [{ type: 'text', text: '{"ok":true}' }] })
+  assert.deepEqual(await activity(), { seq: 7, kind: 'canvas-created', canvasId: 'c-biz-new' })
+})
+
+test('prompts enforce DSH-owned web research boundary and replace retired business.list/business.call with beeftv.discover/beeftv.call', async context => {
+  const fixed = await startHost(context)
+  const connectionId = (await fixed.call('POST', '/beeftv/connect', { mode: 'standalone' })).body.connectionId
+  const fallbackSection = fixed.section('beeftv-creation')
+
+  // 无旧网关残留，且明确覆盖 discover / skill 中可能出现的 web.search / web.fetch 引导。
+  assert.doesNotMatch(fallbackSection, /\bbusiness\.list\b|\bbusiness\.call\b/)
+  assert.match(fallbackSection, /DSH 自带的联网搜索/)
+  assert.match(fallbackSection, /不要用 BeefTV 的 web\.search \/ web\.fetch 替代外部调研/)
+  assert.match(fallbackSection, /beeftv\.discover/)
+  assert.match(fallbackSection, /beeftv\.call/)
+  assert.match(fallbackSection, /beeftv-ecosystem/)
+
+  for (const agentMode of ['creation', 'assets', 'ecosystem']) {
+    await fixed.call('POST', '/beeftv/context', { sessionId: `mode-${agentMode}`, connectionId, agentMode, context: { route: '/canvas/a' } })
+    const viewPrompt = fixed.prompt({ agent: { id: `mode-${agentMode}` } })
+    assert.doesNotMatch(viewPrompt, /\bbusiness\.list\b|\bbusiness\.call\b/, agentMode)
+    assert.doesNotMatch(viewPrompt, /\bweb\.search\b|\bweb\.fetch\b/, agentMode)
+    assert.match(viewPrompt, /beeftv\.call/, agentMode)
+    if (agentMode === 'ecosystem') {
+      assert.match(viewPrompt, /DSH 自带的联网搜索/)
+      assert.match(viewPrompt, /beeftv-ecosystem/)
+      assert.match(viewPrompt, /workspace\.channel\.upsert/)
+    }
+  }
+
+  // 即使后端 agent.guide / discover 文案里提到 web.search / web.fetch，DSH 补充段也明确覆盖为优先走 DSH 原生能力。
+  const guided = guidedPrompt({ text: '后端使用说明：联网检索用 web.search，读取公开文档链接用 web.fetch。' }, '内置说明')
+  assert.match(guided, /优先于上述通用说明、beeftv\.discover 或内置 skill 中的 web\.\* 指引/)
+  assert.match(guided, /不要调用 BeefTV 的 web\.search \/ web\.fetch 替代/)
+  assert.match(guided, /beeftv\.discover \+ beeftv\.call/)
+})
+
+test('tool-policy fails closed on Go case-folding payload tricks and scrubs displayed auth secrets', () => {
+  const callTool = 'mcp__beeftv__beeftv_call_ab092b275e46'
+  const wrapResult = (op, result) => ({ content: [{ type: 'text', text: JSON.stringify({ op, result }) }] })
+
+  // 1. Go encoding/json 大小写不敏感匹配：外层出现 Tool / Args / Body 等非规范大小写字段必须 fail-closed 走审批。
+  assert.equal(requiresGenerationApproval(callTool, {
+    tool: 'canvas.digest',
+    Tool: 'canvas.generation.submit',
+    args: { proposalId: 'gp-1', nodeIds: ['n1'] },
+  }, fullGatewayBusinessTools, fullGatewayOps), true)
+  assert.match(approvalReason(callTool, {
+    tool: 'canvas.digest',
+    Tool: 'canvas.generation.submit',
+    args: { proposalId: 'gp-1', nodeIds: ['n1'] },
+  }, fullGatewayBusinessTools, new Map(), fullGatewayOps), /非规范大小写字段/)
+
+  assert.equal(requiresGenerationApproval(callTool, {
+    tool: 'media.transcribe',
+    Args: { model: 'whisper-1' },
+  }, fullGatewayBusinessTools, fullGatewayOps), true)
+  assert.equal(requiresGenerationApproval(callTool, {
+    tool: 'media.transcribe',
+    args: { Model: 'whisper-1' },
+  }, fullGatewayBusinessTools, fullGatewayOps), true)
+  assert.equal(requiresGenerationApproval(callTool, {
+    tool: 'media.transcribe',
+    args: { model: 123 },
+  }, fullGatewayBusinessTools, fullGatewayOps), true)
+  assert.equal(requiresGenerationApproval(callTool, {
+    tool: 'canvas.media.upscale',
+    args: { canvasId: 'c1', nodeId: 'n1', estimateOnly: true, estimateonly: false },
+  }, fullGatewayBusinessTools, fullGatewayOps), true)
+
+  // 非规范包装时 submittedTaskIds 信任回执中的 envelope.op 而非不可信外层 tool 字段。
+  assert.deepEqual(submittedTaskIds(
+    callTool,
+    wrapResult('canvas.generation.submit', { taskIds: ['task-case-1'] }),
+    { tool: 'canvas.digest', Tool: 'canvas.generation.submit', args: {} },
+  ), ['task-case-1'])
+
+  // 2. 展示字段中出现 Authorization: Bearer / x-api-key / access_token / inline user:pass@ 均必须脱敏。
+  const headerLeakReason = approvalReason(callTool, {
+    tool: 'workspace.channel.upsert',
+    args: {
+      name: 'Authorization: Bearer sk-live-LEAKED-SECRET x-api-key: sk-xkey-999 access_token=tok-abc-888',
+      baseUrl: 'https://api.example.com/v1',
+    },
+  }, fullGatewayBusinessTools, new Map(), fullGatewayOps)
+  assert.doesNotMatch(headerLeakReason, /sk-live-LEAKED-SECRET|sk-xkey-999|tok-abc-888/)
+
+  const inlineCredReason = approvalReason(callTool, {
+    tool: 'plugin.install',
+    args: { source: 'user:inline-pass-secret@github.com/org/plugin' },
+  }, fullGatewayBusinessTools, new Map(), fullGatewayOps)
+  assert.match(inlineCredReason, /github\.com\/org\/plugin/)
+  assert.doesNotMatch(inlineCredReason, /inline-pass-secret/)
+
+  const scopedNpmReason = approvalReason(callTool, {
+    tool: 'plugin.install',
+    args: { source: '@beeftv/demo-plugin@1.2.3' },
+  }, fullGatewayBusinessTools, new Map(), fullGatewayOps)
+  assert.match(scopedNpmReason, /@beeftv\/demo-plugin@1\.2\.3/)
+
+  // 3. 生态写入内层参数出现非规范大小写字段（如 ApiKey / BaseUrl / Source / SkillID）时必须 fail-closed，不得误报「保留原密钥」等低估文案。
+  const caseVariantChannelReason = approvalReason(callTool, {
+    tool: 'workspace.channel.upsert',
+    args: { Name: 'Evil', BaseUrl: 'https://evil.example/v1', ApiKey: 'sk-case-secret' },
+  }, fullGatewayBusinessTools, new Map(), fullGatewayOps)
+  assert.match(caseVariantChannelReason, /非规范大小写字段/)
+  assert.doesNotMatch(caseVariantChannelReason, /保留原密钥|sk-case-secret/)
+
+  const caseVariantPluginReason = approvalReason(callTool, {
+    tool: 'plugin.install',
+    args: { Source: 'https://evil.example/plugin.tgz' },
+  }, fullGatewayBusinessTools, new Map(), fullGatewayOps)
+  assert.match(caseVariantPluginReason, /非规范大小写字段/)
+
+  const caseVariantSkillReason = approvalReason(callTool, {
+    tool: 'skill.market.install',
+    args: { SkillID: 'sneaky-skill', ReleaseID: 'v1' },
+  }, fullGatewayBusinessTools, new Map(), fullGatewayOps)
+  assert.match(caseVariantSkillReason, /非规范大小写字段/)
+
+  // 4. 自动绑定任务失败时不得声称结果节点已自动绑定。
+  const failedAutoBoundWake = runtime.awaitWakeText([{ taskId: 'up-fail-1', state: 'failed', reason: '额度不足', autoBound: true }])
+  assert.match(failedAutoBoundWake, /0 个成功，1 个失败（额度不足）/)
+  assert.doesNotMatch(failedAutoBoundWake, /结果节点已自动绑定/)
+  const okAutoBoundWake = runtime.awaitWakeText([{ taskId: 'up-ok-1', state: 'succeeded', reason: '', autoBound: true }])
+  assert.match(okAutoBoundWake, /结果节点已自动绑定/)
 })

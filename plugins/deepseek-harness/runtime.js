@@ -11,160 +11,26 @@ const root = fileURLToPath(new URL('.', import.meta.url))
 export const bundledRuntimeDir = join(root, 'runtime')
 export { localAppStatus }
 
-const mcpOperationName = id => `mcp__beeftv__${id.replace(/[^A-Za-z0-9_-]/g, '_')}`
-const mcpToolBase = name => typeof name === 'string' ? name.replace(/_[a-f0-9]{12}$/, '') : ''
-const mediaReviewTool = mcpOperationName('media.review')
-const submitToolPattern = /^mcp__beeftv__canvas_generation_submit(?:_[a-f0-9]{12})?$/
-const regenerateToolPattern = /^mcp__beeftv__canvas_generation_regenerate(?:_[a-f0-9]{12})?$/
-// submit / regenerate 会创建付费生成任务，canvas.timeline.render / deliver 会创建异步渲染任务；
-// 提交成功后都要等结果并唤醒。
-const asyncTaskSubmissionPattern = /^mcp__beeftv__(?:canvas_generation_(?:submit|regenerate)|canvas_timeline_(?:render|deliver))(?:_[a-f0-9]{12})?$/
-
-// 连接时从操作目录收集「执行即创建付费生成任务」的工具名。
-// 已知的 submit / regenerate 另有按名兜底，目录缺失或漏标时也不会漏审批。
-// 目录读不到时返回 null：调用方据此区分「目录为空」和「根本没有目录」。
-export function generationToolSet(operations) {
-  if (!Array.isArray(operations)) return null
-  const names = new Set()
-  for (const operation of operations) {
-    if (operation?.submitsGeneration === true && typeof operation?.id === 'string' && operation.id) {
-      names.add(mcpOperationName(operation.id))
-    }
-  }
-  return { names }
-}
-
-// 拿不到操作目录时仍能确定不产生费用、不修改画布的工具：CLI 自己的发现工具和只返回报价的 propose。
-const freeWithoutCatalogTool = /^mcp__beeftv__(?:business_list|canvas_generation_propose)(?:_[a-f0-9]{12})?$/
-
-// 目录不可用时无法判断一个工具是否收费，审批卡只能如实说明，不能承诺免费。
-export const unknownCatalogReason = '暂时无法确认这次操作是否产生费用或修改画布，请核对后再允许。'
-
-// The catalog describes reads that still cost money (replay: unsafe). A catalog entry for the
-// known paid review, or a missing entry, must never silently skip approval.
-export function unsafeOperation(name, operations = []) {
-  const tool = mcpToolBase(name)
-  if (tool === mediaReviewTool) return { id: 'media.review', readOnly: true, replay: 'unsafe' }
-  const catalog = Array.isArray(operations) ? operations : []
-  const matched = catalog.find(operation => mcpOperationName(String(operation?.id || '')) === tool)
-  return matched?.readOnly === true && matched.replay === 'unsafe' ? matched : undefined
-}
-
-function secondsLabel(milliseconds) {
-  const value = Number(milliseconds)
-  if (!Number.isFinite(value) || value < 0) return null
-  return String(Math.round(value / 100) / 10)
-}
-
-// Names what the review will inspect. The review has no quote, so no amount appears.
-export function reviewApprovalReason(args = {}) {
-  const start = secondsLabel(args?.startMs)
-  const end = secondsLabel(args?.endMs)
-  const segment = start === null || end === null || Number(end) <= Number(start) ? '' : `片段：${start}–${end} 秒。`
-  const model = typeof args?.model === 'string' ? args.model.trim().slice(0, 80) : ''
-  return `审片会调用审片模型，可能收费。${segment}${model ? `模型：${model}。` : ''}`
-}
-
-export function requiresGenerationApproval(name, args, businessTools = [], operations, generationTools = generationToolSet(operations)) {
-  const tool = mcpToolBase(name)
-  if (!tool.startsWith('mcp__beeftv__')) return false
-  // 已知付费生成操作按名兜底：目录缺失、切换窗口 current 为空或条目漏标时也不能放行。
-  // 旧后端没有 submitsGeneration 字段时，submit 也照旧按工具名审批。
-  if (submitToolPattern.test(name) || regenerateToolPattern.test(name)) return true
-  if (unsafeOperation(name, operations)) return true
-  // 拿不到操作目录（切换或释放窗口）时，未知工具不能当免审批：除了确定不收费的读取，一律先请求审批。
-  // 完全权限由 Host 在审批判断之后放行，这里不做例外。
-  if (generationTools === null) return !freeWithoutCatalogTool.test(tool)
-  // 命中目录里 submitsGeneration 的操作（含带哈希后缀的工具名）一律审批，未来新增的付费操作也覆盖。
-  if (generationTools?.names?.has(tool)) return true
-  if (!/^mcp__beeftv__business_call(?:_[a-f0-9]{12})?$/.test(name)) return false
-  const businessTool = businessTools.find(item => item.id === args?.tool)
-  return !(businessTool?.readOnly === true && businessTool?.submitsGeneration === false)
-}
-
-const proposeToolName = /^mcp__beeftv__canvas_generation_propose(?:_[a-f0-9]{12})?$/
-const generationUnits = { image: ['张', '图片'], video: ['段', '视频'], audio: ['段', '音频'] }
-
-// Keeps BeefTV's own quote for each proposal, so the approval card can say what the user pays for.
-export function rememberQuote(quotes, name, result) {
-  if (result?.isError || !proposeToolName.test(name)) return
-  const text = Array.isArray(result?.content) ? result.content.find(item => item?.type === 'text' && typeof item.text === 'string')?.text : undefined
-  let quote
-  try {
-    quote = JSON.parse(text)?.result
-  } catch {
-    return
-  }
-  if (typeof quote?.proposalId !== 'string' || !quote.proposalId) return
-  quotes.delete(quote.proposalId)
-  quotes.set(quote.proposalId, quote)
-  // Bounded so a long session does not keep every quote it ever saw.
-  while (quotes.size > 50) quotes.delete(quotes.keys().next().value)
-}
-
-// 报价里只认这次提交的节点：一张生成单可以只重提其中一部分（例如只重试失败节点）。
-function quotedSubmission(args, quotes) {
-  const quote = quotes.get(args?.proposalId)
-  const submitted = Array.isArray(args?.nodeIds) ? args.nodeIds : []
-  const quoted = Array.isArray(quote?.targets) ? quote.targets : []
-  const targets = quoted.filter(target => submitted.includes(target?.nodeId))
-  if (!quote || !submitted.length || targets.length !== new Set(submitted).size) return null
-  return { quote, targets }
-}
-
-function generationDetail(targets) {
-  const kinds = [...new Set(targets.map(target => target.kind))]
-  const [unit, label] = kinds.length === 1 ? generationUnits[kinds[0]] || ['项', '生成'] : ['项', '生成']
-  const amount = targets.reduce((sum, target) => sum + (target.kind === 'image' ? Number(target.parameters?.count) || 1 : 1), 0)
-  const models = [...new Set(targets.map(target => target.model).filter(model => typeof model === 'string' && model))]
-  return `生成 ${amount} ${unit}${label}${models.length ? `（${models.join('、')}）` : ''}`
-}
-
-// 有整单报价时用 BeefTV 的金额文案；只有部分节点有报价时说明其余按渠道计费。
-function generationCost(quote, targets) {
-  const quoted = Array.isArray(quote?.targets) ? quote.targets : []
-  const priced = targets.filter(target => Number.isFinite(target.estimate?.amount))
-  if (targets.length === quoted.length && typeof quote.estimate?.text === 'string' && quote.estimate.text) {
-    return quote.estimate.text.replace(/[。.]+$/, '')
-  }
-  if (priced.length === targets.length) {
-    return `预计费用：¥${Number(priced.reduce((sum, target) => sum + target.estimate.amount, 0).toFixed(4))}`
-  }
-  return priced.length ? '部分费用按所选渠道实际计费' : '费用按所选渠道实际计费'
-}
-
-// 原地重做替换节点上的当前显示，旧结果仍留在素材库；没有报价时不写金额，也不说已经扣费。
-function regenerateApprovalReason(args, quotes) {
-  const matched = quotedSubmission(args, quotes)
-  const detail = matched ? `${generationDetail(matched.targets)}。` : ''
-  const cost = matched ? generationCost(matched.quote, matched.targets) : '费用按所选渠道实际计费'
-  return `BeefTV 将在原节点重新生成并计费，原有结果（如有）会留在素材库。${detail}${cost}。`
-}
-
-// Text for the DSH approval card. It names only the nodes this submission sends: a proposal can be
-// submitted again for a subset, such as retrying failed nodes. Prices are BeefTV's per-node quotes.
-export function approvalReason(name, args, businessTools = [], quotes = new Map(), operations) {
-  const unsafe = unsafeOperation(name, operations)
-  if (unsafe) {
-    return unsafe.id === 'media.review'
-      ? reviewApprovalReason(args)
-      : `BeefTV 将执行只读操作 ${unsafe.id}，可能调用外部模型并产生费用。请核对本次操作。`
-  }
-  if (regenerateToolPattern.test(name)) return regenerateApprovalReason(args, quotes)
-  if (!submitToolPattern.test(name)) {
-    // 目录不可用时没有依据判断费用和影响，不能沿用「未识别」文案暗示可能免费。
-    if (generationToolSet(operations) === null) return unknownCatalogReason
-    const business = businessTools.find(tool => tool.id === args?.tool)
-    return business
-      ? `BeefTV 请求执行 ${business.method} ${business.path}${business.submitsGeneration ? '，将提交可能计费的生成任务' : '，将修改工作区'}。请核对本次操作。`
-      : 'BeefTV 将提交生成或未识别的业务操作，可能修改工作区或产生费用，请核对本次操作。'
-  }
-  const matched = quotedSubmission(args, quotes)
-  if (!matched) {
-    return 'BeefTV 将提交付费生成，但这次提交和已有报价对不上，无法显示费用。可以先拒绝，让 Agent 重新报价后再提交。'
-  }
-  return `BeefTV 将${generationDetail(matched.targets)}。${generationCost(matched.quote, matched.targets)}。`
-}
+export {
+  approvalReason,
+  autoBoundAsyncTaskOps,
+  ecosystemApprovalOps,
+  generationToolSet,
+  isEstimateOnlyExempt,
+  isWorkspaceScopedOp,
+  mcpOperationName,
+  mcpToolBase,
+  nonCanvasMutatingOps,
+  rememberQuote,
+  requiresGenerationApproval,
+  resolveCatalogEntry,
+  resolveEffectiveCall,
+  reviewApprovalReason,
+  submittedTaskIds,
+  submittedTaskSubmission,
+  unknownCatalogReason,
+  unsafeOperation,
+} from './tool-policy.js'
 
 // ---- 生成完接着做：设置、任务判定与唤醒文案 ----
 
@@ -205,33 +71,6 @@ export function validatedSettingsPatch(value) {
   }
   if (!Object.keys(patch).length) throw new Error('没有需要保存的改动。')
   return patch
-}
-
-function resultPayload(result) {
-  const text = Array.isArray(result?.content) ? result.content.find(item => item?.type === 'text' && typeof item.text === 'string')?.text : undefined
-  if (!text) return null
-  try {
-    const parsed = JSON.parse(text)
-    return parsed?.result && typeof parsed.result === 'object' ? parsed.result : parsed
-  } catch {
-    return null
-  }
-}
-
-// 成功提交的返回里可能有 taskIds（整批）、taskId（单个，含 canvas.timeline.render）或 renderTaskId（canvas.timeline.deliver）。
-// 重复提交复用同一任务时也只认一次；「每次问我」返回 pending_approval 时还没生成、没扣费，不能进入等待或唤醒。
-export function submittedTaskIds(name, result) {
-  if (!asyncTaskSubmissionPattern.test(name) || result?.isError) return []
-  const payload = resultPayload(result)
-  if (payload?.status === 'pending_approval') return []
-  const values = Array.isArray(payload?.taskIds)
-    ? payload.taskIds
-    : payload?.taskId
-      ? [payload.taskId]
-      : payload?.renderTaskId
-        ? [payload.renderTaskId]
-        : []
-  return [...new Set(values.filter(id => typeof id === 'string' && id))]
 }
 
 const pendingWaitStates = new Set(['downloading', 'retrying', 'waiting', 'saving', 'fetching', 'running', 'pending', 'queued'])
@@ -423,6 +262,13 @@ export function awaitWakeText(outcomes) {
     parts.push(`${incomplete.length} 个结果未保存（${reason}）`)
   }
   const detail = parts.length ? `，${parts.join('，')}` : ''
+  const allAutoBound = outcomes.length > 0 && outcomes.every(outcome => outcome?.autoBound === true)
+  if (allAutoBound) {
+    if (failed.length === 0 && incomplete.length === 0) {
+      return `生成已结束：${succeeded} 个成功${detail}。任务：${taskIds.join('、')}。结果节点已自动绑定，请直接查看或验收结果并继续，不要重新提交。`
+    }
+    return `生成已结束：${succeeded} 个成功${detail}。任务：${taskIds.join('、')}。请查看任务失败或未保存原因后再决定后续处理，不要盲目重复提交。`
+  }
   return `生成已结束：${succeeded} 个成功${detail}。任务：${taskIds.join('、')}。请只查询结果、绑定到节点并继续，不要重新提交。`
 }
 
@@ -441,7 +287,7 @@ export function guidedPrompt(guide, fallback) {
   const text = typeof guide?.text === 'string' ? guide.text.trim() : ''
   // 异常超长的说明会挤掉工具定义和对话空间，宁可用插件内置的那份。
   if (!text || text.length > maximumGuideChars) return fallback
-  return `${text}\n在 DeepSeek Harness 中，BeefTV 工具名带 mcp__beeftv__ 前缀。付费生成是否需要用户确认由 DSH 的访问模式决定：弹出审批时等用户确认，完全权限下直接执行，不要另外追问。`
+  return `${text}\n在 DeepSeek Harness 中，BeefTV 工具名带 mcp__beeftv__ 前缀。能力边界（优先于上述通用说明、beeftv.discover 或内置 skill 中的 web.* 指引）：通用联网搜索、网页抓取与第三方 API 文档调研一律使用 DSH 自带的联网搜索/网页读取能力，不要调用 BeefTV 的 web.search / web.fetch 替代；BeefTV MCP（核心工具以及 beeftv.discover + beeftv.call）专用于 BeefTV 画布、分镜、生成、媒体处理/审片、时间线、素材库及工作区配置（workspace.channel.*、plugin.*、skill.* 等），仅当用户明确要求配置或验证 BeefTV 自身联网搜索设置时才调用 workspace.web_search.configure。付费生成、审片、云端转写与工作区配置/插件/技能安装是否需要用户确认由 DSH 的访问模式决定：弹出审批时等用户确认，完全权限下直接执行，不要另外追问。`
 }
 
 export function runtimeRecord(value) {

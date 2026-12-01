@@ -51,6 +51,6 @@
 
 Host 通过本机私有 IPC（macOS/Linux 使用 0600 权限 Unix Domain Socket + 对端 UID 校验；Windows 使用当前用户 SID 独占的 Named Pipe）获取运行时能力，账号与模型密钥留在 BeefTV 原有存储中。浏览器只得到当前连接生命周期内的临时画布访问地址。切换连接会撤销旧 MCP 客户端，后端只会关闭由插件启动的实例。
 
-Agent 通过现有 BeefTV MCP 访问工作区。生成提交、业务目录中标记为写入、生成或无法识别的网关调用，以及会调用付费模型的只读操作（如审片），由 DSH 请求批准；选择完全权限时不弹出审批，直接执行。其余明确标记为只读且不提交生成的调用可直接读取。批准后使用 BeefTV 的 `caller` 模式核对版本与提交任务。画布视图上下文仅包含路由、画布标识与已选节点。
+Agent 通过现有 BeefTV MCP（核心工具与 `beeftv.discover` / `beeftv.call` 统一网关）访问工作区。生成提交、画质超分/智能擦除正式提交、工作区生态写入（`workspace.channel.upsert`、`workspace.web_search.configure`、`plugin.protocol.install`、`plugin.install`、`skill.market.install`、`skill.github.install`）、业务目录中标记为写入、生成或无法识别的网关调用，以及会调用付费模型的只读操作（如审片与云端转写），均由 DSH 请求批准；选择完全权限时不弹出审批，直接执行。其余明确标记为只读且不提交生成的调用可直接读取。批准后使用 BeefTV 的 `caller` 模式核对版本与提交任务。画布视图上下文仅包含路由、画布标识与已选节点。
 
 托管运行包与随包运行包均遵循 BeefTV LICENSE 与 NOTICE，第三方资源保留各自许可。
