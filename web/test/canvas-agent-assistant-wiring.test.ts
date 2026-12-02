@@ -67,7 +67,11 @@ describe("助手前端接线", () => {
 
     test("回合落地后画布立刻拉取最新内容，并点亮改动过的节点", () => {
         expect(hook).toContain("onCanvasChanged");
-        expect(project).toContain("refreshLocalCanvasProjectIfChanged(canvasId).then(() => highlightAssistantNodes(");
+        expect(project).toMatch(
+            /refreshLocalCanvasProjectIfChanged\(canvasId\)\.then\(\(\) => \{\s*if \(liveFollowActiveRef\.current\) return;\s*highlightAssistantNodes\(containerRef\.current, changedNodeIds, \{ preserveLive: true \}\);\s*\}\)/,
+        );
+        expect(project).toContain("useCanvasAgentFollow(");
+        expect(project).toContain("liveFollowActiveRef.current = agentFollow.visible;");
     });
 
     test("发送时冻结选中对象快照，不随后续选择变化", () => {
