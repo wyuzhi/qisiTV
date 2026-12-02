@@ -94,7 +94,7 @@ export function VideoPlayer({
     onVideoMetadata,
     onFirstFramePresented,
 }: VideoPlayerProps) {
-    const { noAudio, probeVideoAudio } = useVideoAudioTrack(src, hasAudio);
+    const { detectedHasAudio, noAudio, probeVideoAudio } = useVideoAudioTrack(src, hasAudio);
     const autoPlayAttemptedRef = useRef(false);
     const mediaPlayerRef = useRef<MediaPlayerInstance>(null);
     const firstFrameRequestedRef = useRef(false);
@@ -233,7 +233,20 @@ export function VideoPlayer({
                     media?.pause();
                     return;
                 }
+                if (detectedHasAudio === undefined) probeVideoAudio(media, { elementOnly: true });
                 onPlay?.(event);
+            }}
+            onPlaying={(event) => {
+                if (detectedHasAudio !== undefined) return;
+                const provider = event.target.provider;
+                const media = isVideoProvider(provider) ? (provider.media as HTMLVideoElement) : undefined;
+                probeVideoAudio(media, { elementOnly: true });
+            }}
+            onTimeUpdate={(_detail, event) => {
+                if (detectedHasAudio !== undefined) return;
+                const provider = event.target.provider;
+                const media = isVideoProvider(provider) ? (provider.media as HTMLVideoElement) : undefined;
+                probeVideoAudio(media, { elementOnly: true });
             }}
             onError={reportError}
             onLoadedMetadata={(event) => {

@@ -123,8 +123,19 @@ export function CanvasNodeVideoPlayer({
     const [isFullscreen, setIsFullscreen] = useState(false);
 
     const normalizedType = normalizeVideoPlayerMimeType(mimeType);
-    const { noAudio, probeVideoAudio } = useVideoAudioTrack(src, hasAudio);
+    const { detectedHasAudio, noAudio, probeVideoAudio } = useVideoAudioTrack(src, hasAudio);
     const effectiveMuted = noAudio || userMuted;
+
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!video) return;
+        if (!effectiveMuted && video.volume === 0) {
+            video.volume = 1;
+        }
+        if (video.muted !== effectiveMuted) {
+            video.muted = effectiveMuted;
+        }
+    }, [effectiveMuted, src, normalizedType]);
 
     const tryInitialAutoPlay = (video: HTMLVideoElement) => {
         if (!autoPlay || autoPlayAttemptedRef.current) return;
@@ -348,9 +359,29 @@ export function CanvasNodeVideoPlayer({
                     setPlaying(true);
                     callbacksRef.current.onPlay?.();
                 }}
+                onPlaying={(event) => {
+                    if (detectedHasAudio === undefined) {
+                        probeVideoAudio(event.currentTarget, { elementOnly: true });
+                    }
+                }}
                 onPause={() => setPlaying(false)}
                 onEnded={() => setPlaying(false)}
-                onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+                onTimeUpdate={(event) => {
+                    const video = event.currentTarget;
+                    setCurrentTime(video.currentTime);
+                    if (detectedHasAudio === undefined) {
+                        probeVideoAudio(video, { elementOnly: true });
+                    }
+                }}
+                onVolumeChange={(event) => {
+                    const video = event.currentTarget;
+                    if (noAudio) {
+                        if (!video.muted) video.muted = true;
+                        return;
+                    }
+                    const domMuted = video.muted || video.volume === 0;
+                    setUserMuted((prev) => (prev === domMuted ? prev : domMuted));
+                }}
                 onDurationChange={(event) => {
                     const next = event.currentTarget.duration;
                     if (Number.isFinite(next) && next > 0) setDuration(next);
@@ -422,7 +453,13 @@ export function CanvasNodeVideoPlayer({
                     className="grid size-7 shrink-0 place-items-center rounded-full text-white/90 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
                     onClick={() => {
                         if (noAudio) return;
-                        setUserMuted((prev) => !prev);
+                        const nextMuted = !userMuted;
+                        const video = videoRef.current;
+                        if (video) {
+                            if (!nextMuted && video.volume === 0) video.volume = 1;
+                            video.muted = nextMuted;
+                        }
+                        setUserMuted(nextMuted);
                     }}
                 >
                     {effectiveMuted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}

@@ -19,6 +19,7 @@ import { CanvasFreeformEmptyState, CanvasLinkedProjectEmptyState, CanvasShortDra
 import { canvasNodeFailureView } from "@/lib/canvas/canvas-node-failure-view";
 import { canRecoverManagedToolNode, isVideoSubtitleEraseNode } from "@/lib/canvas/canvas-ai-upscale-task";
 import { removeCanvasDrawing } from "@/lib/canvas/canvas-drawing-storage";
+import { resolveCanvasNodeImageHistory } from "@/lib/canvas/canvas-image-history";
 import { resolveCanvasEmptyStateKind } from "@/lib/canvas/canvas-starter";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { queryGenerationTask } from "@/services/api/task-center";
@@ -181,7 +182,7 @@ export function useCanvasProjectActions({
     } = nodeOperations;
     const { cancelSelectionBox, deselectCanvas, handleNodeMouseDown, nodeDropTargetId } = selectionController;
     const { recoverAIUpscale, retryDepthCaptureNode, setAnnotationNodeId, setCropNodeId, setMaskEditNodeId } = mediaTools;
-    const { handleConfigNodeChange, handleFrameToggle } = nodeEditor;
+    const { handleConfigNodeChange, handleFrameToggle, toggleBatchExpanded } = nodeEditor;
 
     const styles = useCanvasStyleWorkflow({
         pageUi,
@@ -484,9 +485,18 @@ export function useCanvasProjectActions({
         contextMenuHandlers.handleNodeContextMenu(event as unknown as ReactMouseEvent, nodeId);
     }, [contextMenuHandlers]);
     const handleLodNodeDoubleClick = useCallback((node: CanvasNodeData) => {
-        if (!readOnly && node.type === CanvasNodeType.Frame && node.metadata?.frame?.collapsed && node.metadata?.folder) handleFrameToggle(node.id);
-        else if (node.type === CanvasNodeType.Image && node.metadata?.content) viewCanvasNodeImage(node);
-    }, [handleFrameToggle, readOnly, viewCanvasNodeImage]);
+        if (!readOnly && node.type === CanvasNodeType.Frame && node.metadata?.frame?.collapsed && node.metadata?.folder) {
+            handleFrameToggle(node.id);
+            return;
+        }
+        if (node.type === CanvasNodeType.Image && node.metadata?.isBatchRoot && nodesRef.current.some((item) => item.metadata?.batchRootId === node.id)) {
+            toggleBatchExpanded(node.id);
+            return;
+        }
+        if (node.type === CanvasNodeType.Image && (Boolean(node.metadata?.content) || resolveCanvasNodeImageHistory(node).length > 0)) {
+            viewCanvasNodeImage(node);
+        }
+    }, [handleFrameToggle, nodesRef, readOnly, toggleBatchExpanded, viewCanvasNodeImage]);
     const locateProjectStyleNode = useCallback(() => {
         const styleNode = nodesRef.current.find((node) => node.type === CanvasNodeType.Text && node.metadata?.workflowKind === "styleboard");
         if (!styleNode) {

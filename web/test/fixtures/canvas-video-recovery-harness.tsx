@@ -20,6 +20,8 @@ function Harness() {
     const initialInteracting = params.get("interacting") === "1";
     const initialZooming = params.get("zooming") === "1";
     const withSubtitles = params.get("subtitles") === "1";
+    const staleSilent = params.get("staleSilent") === "1";
+    const src = params.get("silentVideo") === "1" ? "/api/resources/silent-video/file" : "/api/resources/video/file";
     if (surface === "viewer") return <App><CanvasVideoViewer node={{ id: "video", title: "视频预览", type: CanvasNodeType.Video, width: 320, height: 240, position: { x: 0, y: 0 }, metadata: { content: "/api/resources/video/file", storageKey: "resource:video", status: "success", mimeType: "video/mp4" } }} onClose={() => {}} /></App>;
     if (surface === "creation") return <App><CreationMediaPreviewModal url="/api/resources/video/file" type="video" storageKey="resource:video" onClose={() => {}} /></App>;
     if (surface === "storyboard") return <App><AssetPreviewModal node={{ id: "video", title: "视频预览", type: CanvasNodeType.Video, width: 320, height: 240, position: { x: 0, y: 0 }, metadata: { content: "/api/resources/video/file", status: "success", mimeType: "video/mp4" } }} onClose={() => {}} /></App>;
@@ -28,7 +30,7 @@ function Harness() {
     if (surface === "drawer") return <AssetVideoPreview storageKey="resource:video" url="/api/resources/video/file" title="视频" className="" />;
     if (surface === "thumbnail") return <AssetMediaPreview alt="视频" asset={{ id: "video", kind: "video", title: "视频", coverUrl: "", tags: [], createdAt: "", updatedAt: "", data: { storageKey: "resource:video", url: "/api/resources/video/file", width: 64, height: 48, bytes: 100, mimeType: "video/mp4" } }} />;
     return <div data-canvas-viewport data-canvas-viewport-interacting={initialInteracting ? "true" : undefined} data-canvas-viewport-zooming={initialZooming ? "true" : undefined} style={{ width: 320, height: 240 }}><CanvasNodeContent
-        node={{ id: "video", title: "视频预览", type: CanvasNodeType.Video, width: 320, height: 240, position: { x: 0, y: 0 }, metadata: { content: "/api/resources/video/file", storageKey: "resource:video", status: "success", mimeType: "video/mp4", ...(withSubtitles ? { subtitleEntries: [{ index: 1, startMs: 0, endMs: 10000, text: "第一句台词" }] } : {}) } }}
+        node={{ id: "video", title: "视频预览", type: CanvasNodeType.Video, width: 320, height: 240, position: { x: 0, y: 0 }, metadata: { content: src, storageKey: src.includes("silent-video") ? "resource:silent-video" : "resource:video", status: "success", mimeType: "video/mp4", ...(staleSilent ? { generateAudio: "false" } : {}), ...(withSubtitles ? { subtitleEntries: [{ index: 1, startMs: 0, endMs: 10000, text: "第一句台词" }] } : {}) } }}
         theme={canvasThemes.light} mediaActive isEditingContent={false} textareaRef={textareaRef} isBatchRoot={false} batchCount={0} batchExpanded={false} batchOpening={false} batchRecovering={false} onContentChange={() => {}} onStopEditing={() => {}} mentionReferences={[]}
     /></div>;
 }

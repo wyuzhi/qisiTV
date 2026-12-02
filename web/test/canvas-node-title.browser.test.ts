@@ -26,7 +26,7 @@ beforeAll(async () => {
     page.on("pageerror", (error) => console.error(error.message));
     await page.route("https://beeftv-title.test/**", (route) => route.fulfill(new URL(route.request().url()).pathname === "/app.js"
         ? { contentType: "text/javascript", body: script }
-        : { contentType: "text/html", body: '<style>.canvas-node-shell{height:100%}</style><div id="root"></div><script type="module">import { mountNodeTitleHarness } from "/app.js"; const options = new URLSearchParams(location.search); mountNodeTitleHarness(document.getElementById("root"), {image: options.has("image"), maskEditActive: options.has("mask"), x: options.has("x") ? Number(options.get("x")) : undefined, scale: options.has("scale") ? Number(options.get("scale")) : undefined, selected: options.has("selected"), readOnly: options.has("readOnly"), locked: options.has("locked"), error: options.has("error")});</script>' }));
+        : { contentType: "text/html", body: '<style>.canvas-node-shell{height:100%}</style><div id="root"></div><script type="module">import { mountNodeTitleHarness } from "/app.js"; const options = new URLSearchParams(location.search); mountNodeTitleHarness(document.getElementById("root"), {image: options.has("image"), withImageContent: options.has("content"), maskEditActive: options.has("mask"), x: options.has("x") ? Number(options.get("x")) : undefined, scale: options.has("scale") ? Number(options.get("scale")) : undefined, selected: options.has("selected"), readOnly: options.has("readOnly"), locked: options.has("locked"), error: options.has("error")});</script>' }));
 }, 30_000);
 
 afterAll(async () => { await browser?.close(); });
@@ -154,3 +154,18 @@ test("local repaint keeps the image title and rename editor clear of its control
     expect(await page.locator(".canvas-node-external-header").count()).toBe(0);
     expect(await page.getByRole("textbox", { name: "节点名称", exact: true }).count()).toBe(0);
 }, 15000);
+
+test("populated image nodes preview on body double-click at both normal and zoomed-out scales while title double-click still renames", async () => {
+    for (const query of ["?image&content", "?image&content&scale=0.25"]) {
+        await page.goto(`https://beeftv-title.test/${query}`);
+        await page.addStyleTag({ content: await compileAppGlobalsStyles() });
+        await page.locator(".canvas-node-shell").dblclick();
+        expect(await page.getByTestId("previews").innerText()).toBe("1");
+        expect(await page.getByRole("textbox", { name: "节点名称", exact: true }).count()).toBe(0);
+
+        await page.getByRole("button", { name: "编辑节点名称：原名称", exact: true }).dblclick();
+        const editor = page.getByRole("textbox", { name: "节点名称", exact: true });
+        expect(await editor.inputValue()).toBe("原名称");
+        await editor.press("Escape");
+    }
+}, 20000);

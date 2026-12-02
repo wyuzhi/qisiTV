@@ -33,6 +33,7 @@ type DesktopApp struct {
 	workspaceLockMu         sync.Mutex
 	batchSaveMu             sync.Mutex
 	autoDownloadMu          sync.Mutex
+	modelImportMu           sync.Mutex
 	mediaClipboardMu        sync.Mutex
 	mediaClipboardPath      string
 	writeMediaClipboard     func(context.Context, string) error
@@ -59,6 +60,8 @@ type DesktopApp struct {
 	chooseSavePath          func(ctx context.Context, fileName string) (string, error)
 	chooseSaveDir           func(ctx context.Context) (string, error)
 	chooseAutoDownloadDir   func(ctx context.Context) (string, error)
+	chooseOpenModelPath     func(ctx context.Context) (string, error)
+	importLocalModelFn      func(sourcePath string) (bootstrap.ImportedLocalModel, error)
 	resolveDownloadsDir     func() string
 	revealFile              func(path string) error
 	openDirectory           func(path string) error

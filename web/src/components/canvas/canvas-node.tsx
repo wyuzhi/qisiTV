@@ -457,6 +457,11 @@ export const CanvasNode = React.memo(function CanvasNode({
                     }
                     if (data.type === CanvasNodeType.Image) {
                         if ((event.target as Element).closest("button, a, input, textarea, select, [contenteditable='true']")) return;
+                        if ((hasImageContent || hasImageHistory) && data.metadata?.status !== "error") {
+                            event.stopPropagation();
+                            onViewImage?.(data);
+                            return;
+                        }
                         if (canEditTitle) {
                             event.stopPropagation();
                             setIsEditingTitle(true);

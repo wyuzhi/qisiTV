@@ -266,9 +266,23 @@ describe("video canvas controls", () => {
         expect(detectVideoAudioTrack({ readyState: 4, webkitAudioDecodedByteCount: 128 } as unknown as HTMLMediaElement)).toBe(true);
     });
 
-    test("does not treat an unsupported empty capture stream as proof of silence", () => {
+    test("does not treat an unsupported empty capture stream as proof of silence and stops probed tracks", () => {
         const media = { readyState: 4, captureStream: () => ({ getAudioTracks: () => [] }) } as unknown as HTMLMediaElement;
         expect(detectVideoAudioTrack(media)).toBeUndefined();
+
+        let stopped = 0;
+        const audioTrack = { stop: () => { stopped += 1; } };
+        const liveMedia = {
+            readyState: 4,
+            captureStream: () => ({
+                getAudioTracks: () => [audioTrack],
+                getTracks: () => [audioTrack],
+            }),
+        } as unknown as HTMLMediaElement;
+        expect(detectVideoAudioTrack(liveMedia, { allowCaptureStream: false })).toBeUndefined();
+        expect(stopped).toBe(0);
+        expect(detectVideoAudioTrack(liveMedia)).toBe(true);
+        expect(stopped).toBe(1);
     });
 
     test("falls back to the MP4 track handler when browser audio APIs are unavailable", async () => {

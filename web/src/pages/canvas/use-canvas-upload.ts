@@ -34,9 +34,10 @@ import { isLocalRuntimeMode } from "@/lib/runtime-mode";
 import { getProjectUnit } from "@/services/api/projects";
 import { http } from "@/services/api/request";
 import { ownedResourceStorageKey, resourceIdFromStorageKey } from "@/services/api/resources";
-import { uploadMediaFile } from "@/services/file-storage";
-import { resolveImageUrl, uploadImage } from "@/services/image-storage";
+import { deleteStoredMedia, uploadMediaFile } from "@/services/file-storage";
+import { deleteStoredImages, resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { ensureCanvasNodeAsset } from "@/services/project-asset-sync";
+import { usesNativeLocalResourceStore } from "@/services/workspace-resource-storage";
 import type { CanvasPageUiStoreHook } from "@/stores/canvas/use-canvas-page-ui-store";
 import type { ImageAsset } from "@/stores/use-asset-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type Position } from "@/types/canvas";
@@ -272,18 +273,35 @@ export function useCanvasUpload({
                 progress.update(percent === 100 ? "文件已传输，正在保存与处理" : `已上传 ${percent}%`, 2);
             };
             const localRuntime = isLocalRuntimeMode();
+            const nativeLocalStore = usesNativeLocalResourceStore();
             progress.update(localRuntime ? "保存文件到本地资源目录" : "上传文件并同步资源", 2);
+            const ensureCanonicalDesktopResource = async <T extends { url: string; storageKey: string; pendingRemoteUpload?: boolean; remoteUploadError?: string }>(
+                uploaded: T,
+                cleanup: (key: string) => Promise<void>,
+            ): Promise<T> => {
+                if (!nativeLocalStore) return uploaded;
+                const canonicalResource = Boolean(resourceIdFromStorageKey(uploaded.storageKey)) && !uploaded.url.startsWith("blob:");
+                if (!uploaded.pendingRemoteUpload && canonicalResource) return uploaded;
+                if (uploaded.storageKey && !resourceIdFromStorageKey(uploaded.storageKey)) {
+                    await cleanup(uploaded.storageKey).catch(() => undefined);
+                }
+                throw new Error(uploaded.remoteUploadError?.trim() || "文件保存到本地资源目录失败，请重试");
+            };
             let metadata: CanvasNodeData["metadata"];
             if (placeholder.type === CanvasNodeType.Image) {
-                metadata = imageMetadata(await uploadImage(file, onProgress));
+                const uploaded = await uploadImage(file, onProgress);
+                await ensureCanonicalDesktopResource(uploaded, (key) => deleteStoredImages([key]));
+                metadata = imageMetadata(uploaded);
             } else if (placeholder.type === CanvasNodeType.Text) {
                 const { title: docTitle, content } = await extractScriptDocumentText(file);
                 if (!guard.alive()) return null;
                 if (docTitle) placeholder.title = docTitle;
                 const uploaded = await uploadMediaFile(file, "file", onProgress);
+                await ensureCanonicalDesktopResource(uploaded, (key) => deleteStoredMedia([key]));
                 metadata = { content, prompt: content, storageKey: uploaded.storageKey, mimeType: uploaded.mimeType || file.type || "text/plain", bytes: uploaded.bytes, status: "success" };
             } else {
                 const media = await uploadMediaFile(file, placeholder.type === CanvasNodeType.Video ? "video" : "audio", onProgress);
+                await ensureCanonicalDesktopResource(media, (key) => deleteStoredMedia([key]));
                 metadata = placeholder.type === CanvasNodeType.Video ? videoMetadata(media) : audioMetadata(media);
             }
             if (!guard.alive()) return null;

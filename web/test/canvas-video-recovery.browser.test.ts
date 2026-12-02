@@ -29,6 +29,14 @@ async function startVideoHarnessEnv(durationSeconds = 0.4) {
     ]);
     if (audioOnlyResult.error) throw new Error(`ffmpeg unavailable: ${audioOnlyResult.error.message}`);
     if (audioOnlyResult.status !== 0) throw new Error(audioOnlyResult.stderr?.toString() || `ffmpeg exited with status ${audioOnlyResult.status}`);
+    const silentFile = join(dir, "silent.mp4");
+    const silentResult = spawnSync("ffmpeg", [
+        "-nostdin", "-v", "error", "-y",
+        "-f", "lavfi", "-i", `color=c=green:s=64x48:r=5:d=${durationSeconds}`,
+        "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", silentFile,
+    ]);
+    if (silentResult.error) throw new Error(`ffmpeg unavailable: ${silentResult.error.message}`);
+    if (silentResult.status !== 0) throw new Error(silentResult.stderr?.toString() || `ffmpeg exited with status ${silentResult.status}`);
     const dist = join(dir, "dist");
     await build({ configFile: false, root: join(import.meta.dir, ".."), publicDir: false, logLevel: "error",
         define: { __APP_VERSION__: '"test"', __APP_CHANGELOG__: '""', __BEEFTV_HEAVY_MEDIA_ENABLED__: "false", "import.meta.env.VITE_CANVAS_LOCAL_MODE": '"false"', "import.meta.env.VITE_CANVAS_BACKEND_URL": '"/api"' },
@@ -45,6 +53,12 @@ async function startVideoHarnessEnv(durationSeconds = 0.4) {
             if (state.prepareDelayMs > 0) await Bun.sleep(state.prepareDelayMs);
             state.prepares++;
             state.status = state.mode === "retry" && state.prepares === 1 ? "failed" : "ready";
+        }
+        if (url.pathname === "/api/resources/silent-video" || url.pathname === "/api/resources/silent-video/playback") {
+            return Response.json({ code: 0, data: { resource: { id: "silent-video", provider: "local", kind: "video", playbackStatus: "ready" } } });
+        }
+        if (url.pathname === "/api/resources/silent-video/file") {
+            return new Response(Bun.file(silentFile), { headers: { "Content-Type": "video/mp4", ETag: '"silent-video"' } });
         }
         if (url.pathname === "/api/resources/video" || url.pathname.endsWith("/playback")) return Response.json({ code: 0, data: { resource: { id: "video", provider: "local", kind: "video", playbackStatus: state.status } } });
         if (url.pathname === "/api/resources/video/file") {
@@ -361,3 +375,52 @@ test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事
         await env.cleanup();
     }
 }, 240000);
+
+test.skipIf(!hasFfmpeg)("画布视频播放器在陈旧 generateAudio=false 下自动解锁真实音轨且声音开关立即生效，无音轨视频保持静音", async () => {
+    const env = await startVideoHarnessEnv(1.5);
+    try {
+        const context = await env.browser.newContext();
+        const page = await context.newPage();
+        const pageErrors: string[] = [];
+        page.on("pageerror", (error) => { pageErrors.push(error.message); console.error(error.stack); });
+
+        // 1. 含真实 AAC 音轨但元数据带陈旧 generateAudio="false" 的视频：无需点击进度条即可自动解锁声音并可切换静音。
+        await page.goto(`${env.server.url}?surface=canvas&staleSilent=1`);
+        await page.waitForFunction(() => {
+            const surface = document.querySelector('[data-canvas-video-surface="native"]');
+            const video = document.querySelector("video");
+            return Boolean(surface && video && surface.getAttribute("data-no-audio") !== "true" && video.readyState >= 2);
+        }, undefined, { timeout: 10000 });
+
+        const surface = page.locator('[data-canvas-video-surface="native"]');
+        await surface.hover();
+        const muteButton = page.getByRole("button", { name: "静音", exact: true });
+        await muteButton.waitFor({ state: "visible", timeout: 5000 });
+        expect(await muteButton.isDisabled()).toBe(false);
+        expect(await page.evaluate(() => document.querySelector("video")?.muted)).toBe(false);
+
+        await muteButton.click();
+        const unmuteButton = page.getByRole("button", { name: "取消静音", exact: true });
+        await unmuteButton.waitFor({ state: "visible", timeout: 5000 });
+        expect(await page.evaluate(() => document.querySelector("video")?.muted)).toBe(true);
+
+        await unmuteButton.click();
+        await page.getByRole("button", { name: "静音", exact: true }).waitFor({ state: "visible", timeout: 5000 });
+        expect(await page.evaluate(() => document.querySelector("video")?.muted)).toBe(false);
+
+        // 2. 真正无音轨的视频：保持静音状态且静音按钮禁用。
+        await page.goto(`${env.server.url}?surface=canvas&staleSilent=1&silentVideo=1`);
+        await page.waitForFunction(() => {
+            const video = document.querySelector("video");
+            return Boolean(video && video.readyState >= 2 && video.videoWidth === 64);
+        }, undefined, { timeout: 10000 });
+        await page.waitForTimeout(300);
+        expect(await page.locator('[data-canvas-video-surface="native"]').getAttribute("data-no-audio")).toBe("true");
+        expect(await page.getByRole("button", { name: "取消静音", exact: true }).isDisabled()).toBe(true);
+        expect(await page.evaluate(() => document.querySelector("video")?.muted)).toBe(true);
+        expect(pageErrors).toEqual([]);
+        await context.close();
+    } finally {
+        await env.cleanup();
+    }
+}, 120000);
