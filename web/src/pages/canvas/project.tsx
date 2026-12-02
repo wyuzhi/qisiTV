@@ -26,6 +26,7 @@ import { highlightAssistantNodes } from "./canvas-assistant-highlight";
 import { CanvasAgentFollowHud } from "./canvas-agent-follow-hud";
 import { useCanvasAgentFollow } from "./use-canvas-agent-follow";
 import { CanvasAssistantSidebar } from "./canvas-assistant-sidebar";
+import type { AssistantComposerRequest } from "./canvas-assistant-director-actions";
 import { useExternalMcpActivityToast } from "@/hooks/use-external-mcp-activity-toast";
 import { CanvasProjectEditorDialogs } from "./canvas-project-editor-dialogs";
 import { CanvasProjectStage } from "./canvas-project-stage";
@@ -297,12 +298,30 @@ function InfiniteCanvasPage() {
         if (next) { workflowsRef.current?.closeLibrary(); versions.close(); }
         assistant.setOpen(next);
     }, [assistant, versions]);
+    const { setOpen: setAssistantOpen } = assistant;
+    const { close: closeVersions } = versions;
     const openAssistant = useCallback(() => {
         exitFocusMode();
         workflowsRef.current?.closeLibrary();
-        versions.close();
-        assistant.setOpen(true);
-    }, [assistant, exitFocusMode, versions]);
+        closeVersions();
+        setAssistantOpen(true);
+    }, [closeVersions, exitFocusMode, setAssistantOpen]);
+    const composerRequestSeqRef = useRef(0);
+    const [pendingComposerRequest, setPendingComposerRequest] = useState<AssistantComposerRequest | null>(null);
+    useEffect(() => { setPendingComposerRequest(null); }, [projectId]);
+    const requestAssistantDraft = useCallback((text: string, nodeIds?: string[]) => {
+        if (nodeIds?.length) {
+            const selection = new Set(nodeIds);
+            selectedNodeIdsRef.current = selection;
+            setSelectedNodeIds(selection);
+            setSelectedConnectionId(null);
+        }
+        openAssistant();
+        setPendingComposerRequest({ id: ++composerRequestSeqRef.current, text, nodeIds });
+    }, [openAssistant, selectedNodeIdsRef, setSelectedConnectionId, setSelectedNodeIds]);
+    const consumePendingComposerRequest = useCallback((requestId: number) => {
+        setPendingComposerRequest((current) => (current?.id === requestId ? null : current));
+    }, []);
     // 修复素材关联并重新核对画布媒体绑定。
     const confirmForceSaveCanvas = useCallback(() => {
         modal.confirm({
@@ -494,6 +513,7 @@ function InfiniteCanvasPage() {
         keepConnectedNodeVisible,
         cleanupCanvasFiles,
         message,
+        onRequestAssistantDraft: readOnly || !internalAssistantEnabled ? undefined : requestAssistantDraft,
     });
     editGenerationInputRef.current = mediaSelection.canvasNodeActions.editGenerationInput;
 
@@ -813,6 +833,8 @@ function InfiniteCanvasPage() {
                         onLocateNodes={locateAssistantNodes}
                         onRunProposal={runAssistantProposal}
                         onOpenModelSettings={() => navigate("/settings?section=channels")}
+                        pendingComposerRequest={pendingComposerRequest}
+                        onConsumeComposerRequest={consumePendingComposerRequest}
                     />
                 ) : null}
                 <CanvasVersionHistory history={versions} />

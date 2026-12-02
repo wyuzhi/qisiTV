@@ -8,6 +8,7 @@ import remarkGfm from "remark-gfm";
 import { ASSISTANT_PROPOSAL_INVALIDATED_TEXT, ASSISTANT_PROPOSAL_UNDONE_TEXT, agentAssistantFailureText, type AgentToolCall, type AssistantGenerationProposal, type AssistantScriptProposal, type AssistantTurn, type CreateAssistantMandateInput } from "@/services/api/agent-assistant";
 import { formatMandateCny } from "./canvas-assistant-approval-card";
 import { ASSISTANT_UNDONE_INCOMPLETE_TEXT, assistantChangeSummary, assistantSkillLabel, assistantChangedNodeIds, assistantOrderTargetLines, assistantProductionProposalParts, assistantProposalConfirmLabel, assistantProposalText, assistantProposalProgress, assistantScriptProposalLines, assistantScriptResultStatusText, assistantTurnCanContinue, assistantUnresolvedFailures, assistantUndoFailureText, assistantVisibleReply } from "./canvas-assistant-copy";
+import { resolveProposalLowResSampleAction, type ProposalLowResSampleAction } from "./canvas-assistant-director-actions";
 import type { CanvasNodeData } from "@/types/canvas";
 import { dismissedProposalKey, type AssistantTurnStatus } from "./use-canvas-assistant";
 import { modelOptionName, resolveModelChannel, useEffectiveConfig } from "@/stores/use-config-store";
@@ -34,6 +35,7 @@ type Props = {
     onUndo: (turnId: string) => void;
     onFork?: (turnId: string) => void;
     onRunProposal: (proposal: AssistantGenerationProposal, turnId: string, createMandate?: CreateAssistantMandateInput) => void;
+    onRequestLowResSample?: (action: ProposalLowResSampleAction) => void;
     onRunScriptProposal?: (proposal: AssistantScriptProposal, turnId: string, alwaysAllowSession: boolean) => void;
     runningScriptProposalIds?: ReadonlySet<string>;
     scriptProposalFeedback?: Record<string, string>;
@@ -75,7 +77,7 @@ export function CanvasAssistantUserMessage({ text, selectedCount, continuationId
     );
 }
 
-export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, handledProposals, proposalFeedback, runningProposalIds, generationDisabled, hasActiveMandate, onLocate, onUndo, onFork, onRunProposal, onRunScriptProposal, runningScriptProposalIds, scriptProposalFeedback, onDismissProposal, onContinue, nodes, onCheckResults, reasoningOpen, onReasoningOpenChange }: Props) {
+export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, handledProposals, proposalFeedback, runningProposalIds, generationDisabled, hasActiveMandate, onLocate, onUndo, onFork, onRunProposal, onRequestLowResSample, onRunScriptProposal, runningScriptProposalIds, scriptProposalFeedback, onDismissProposal, onContinue, nodes, onCheckResults, reasoningOpen, onReasoningOpenChange }: Props) {
     const { message } = App.useApp();
     const [copiedReply, setCopiedReply] = useState(false);
     const copyTimerRef = useRef<number | null>(null);
@@ -238,6 +240,9 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
                 const estimateBadge = awaitingConfirmation && estimateUnknown === 0 && typeof estimateAmount === "number" && Number.isFinite(estimateAmount) && estimateAmount > 0
                     ? `约 ¥${estimateAmount < 0.1 ? Number(estimateAmount.toFixed(4)).toString() : estimateAmount.toFixed(2)}`
                     : null;
+                const lowResSampleAction = awaitingConfirmation && onRequestLowResSample
+                    ? resolveProposalLowResSampleAction(proposal, config, nodes)
+                    : null;
                 return (
                     <div key={proposal.proposalId} className={`canvas-assistant-card${inactiveProposal ? " canvas-assistant-card-inactive" : ""}`}>
                         <div className="canvas-assistant-proposal-head">
@@ -314,6 +319,16 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
                                 <Button size="small" type="primary" autoInsertSpace={false} loading={running} disabled={generationDisabled} onClick={() => onRunProposal(proposal, turn.turnId)}>
                                     {assistantProposalConfirmLabel(proposal)}
                                 </Button>
+                                {lowResSampleAction && onRequestLowResSample ? (
+                                    <Button
+                                        size="small"
+                                        autoInsertSpace={false}
+                                        disabled={generationDisabled || running}
+                                        onClick={() => onRequestLowResSample(lowResSampleAction)}
+                                    >
+                                        {lowResSampleAction.label}
+                                    </Button>
+                                ) : null}
                                 {!proposal.regenerate && !hasActiveMandate && estimateUnknown === 0 ? (() => {
                                     const suggestedCap = typeof proposal.suggestedCapCny === "number" && Number.isFinite(proposal.suggestedCapCny) && proposal.suggestedCapCny > 0
                                         ? Math.ceil(proposal.suggestedCapCny)

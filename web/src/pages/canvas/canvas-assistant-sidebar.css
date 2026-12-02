@@ -462,6 +462,22 @@
 .canvas-assistant-starter-desc { font-size: 12px; line-height: 17px; color: var(--muted-foreground); }
 .canvas-assistant-starter-arrow { color: var(--muted-foreground); flex-shrink: 0; transition: transform 140ms ease, color 140ms ease; }
 .canvas-assistant-starter:hover .canvas-assistant-starter-arrow { transform: translate(2px, -2px); color: var(--foreground); }
+.canvas-assistant-style-pack-block { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.canvas-assistant-style-pack-label { font-size: 12px; line-height: 18px; font-weight: 500; color: var(--muted-foreground); letter-spacing: 0; }
+.canvas-assistant-style-pack-grid { display: flex; flex-wrap: wrap; gap: 6px; }
+.canvas-assistant-style-pack-chip {
+    padding: 4px 9px;
+    border-radius: var(--r-full, 999px);
+    border: 1px solid var(--border);
+    background: var(--bg-secondary);
+    color: var(--foreground);
+    font-size: 12px;
+    line-height: 18px;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+.dark .canvas-assistant-style-pack-chip { background: var(--card); }
+.canvas-assistant-style-pack-chip:hover { background: var(--surface-hover); border-color: var(--workspace-border-strong); }
 .canvas-assistant-panel button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .canvas-assistant-panel button:disabled { cursor: not-allowed; opacity: 0.48; }
 

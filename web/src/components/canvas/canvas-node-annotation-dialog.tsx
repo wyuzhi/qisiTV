@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { Brush, LoaderCircle, Redo2, Save, Square, Type, Undo2, X } from "lucide-react";
+import { Brush, LoaderCircle, Redo2, Save, Sparkles, Square, Type, Undo2, X } from "lucide-react";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { imageToDataUrl } from "@/services/image-storage";
 import { annotationHistory, normalizeAnnotationRect, type AnnotationHistory, type AnnotationOperation, type AnnotationPoint } from "./canvas-image-annotation-model";
@@ -7,7 +7,7 @@ import { annotationHistory, normalizeAnnotationRect, type AnnotationHistory, typ
 type Tool = "brush" | "rectangle" | "text";
 const colors = ["#ef4444", "#f59e0b", "#22c55e", "#14b8a6", "#3b82f6", "#a855f7", "#ffffff", "#111827"];
 
-export function CanvasImageAnnotationEditor({ image, scale, onCancel, onConfirm }: { image: { url: string; storageKey?: string }; scale: number; onCancel: () => void; onConfirm: (dataUrl: string) => void | Promise<void> }) {
+export function CanvasImageAnnotationEditor({ image, scale, onCancel, onConfirm, onSendToAssistant }: { image: { url: string; storageKey?: string }; scale: number; onCancel: () => void; onConfirm: (dataUrl: string) => void | Promise<void>; onSendToAssistant?: (dataUrl: string) => void | Promise<void> }) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const sourceImageRef = useRef<HTMLImageElement | null>(null);
     const draftRef = useRef<AnnotationOperation | null>(null);
@@ -66,14 +66,22 @@ export function CanvasImageAnnotationEditor({ image, scale, onCancel, onConfirm 
         setHistory((current) => annotationHistory.push(current, { type: "text", color, size: textSize, ...textDraft.point, text: textDraft.value.trim() }));
         setTextDraft(null);
     };
-    const save = async () => {
-        if (isSubmitting || !history.items.length || !sourceImageRef.current || !canvasRef.current) return;
+    const exportAnnotatedDataUrl = (): string | null => {
+        if (!sourceImageRef.current || !canvasRef.current) return null;
+        const output = document.createElement("canvas"); output.width = size.width; output.height = size.height;
+        const context = output.getContext("2d"); if (!context) return null;
+        context.drawImage(sourceImageRef.current, 0, 0, output.width, output.height); context.drawImage(canvasRef.current, 0, 0);
+        return output.toDataURL("image/png");
+    };
+    const submitAnnotation = async (handler: (dataUrl: string) => void | Promise<void>) => {
+        if (isSubmitting || !history.items.length) return;
         setIsSubmitting(true);
         try {
-            const output = document.createElement("canvas"); output.width = size.width; output.height = size.height;
-            const context = output.getContext("2d"); if (!context) return;
-            context.drawImage(sourceImageRef.current, 0, 0, output.width, output.height); context.drawImage(canvasRef.current, 0, 0);
-            await onConfirm(output.toDataURL("image/png"));
+            const dataUrl = exportAnnotatedDataUrl();
+            if (!dataUrl) return;
+            await handler(dataUrl);
+        } catch {
+            // 错误提示由调用方负责展示；这里兜底吞掉未捕获 Promise 拒绝。
         } finally { setIsSubmitting(false); }
     };
     const currentSize = tool === "text" ? textSize : strokeSize;
@@ -87,7 +95,15 @@ export function CanvasImageAnnotationEditor({ image, scale, onCancel, onConfirm 
             <label className="relative grid size-9 cursor-pointer place-items-center rounded-xl hover:bg-white/10" title="颜色"><span className="size-5 rounded-full border border-white/70" style={{ background: color }} /><input aria-label="标注颜色" type="color" value={color} onChange={(event) => setColor(event.target.value)} className="absolute inset-0 cursor-pointer opacity-0" /></label>
             <input aria-label={tool === "text" ? "文字字号" : "线条粗细"} type="range" min={tool === "text" ? 18 : 3} max={tool === "text" ? 96 : 80} value={currentSize} onChange={(event) => tool === "text" ? setTextSize(Number(event.target.value)) : setStrokeSize(Number(event.target.value))} className="mx-2 w-24 accent-white" /><Divider />
             <ToolButton title="撤销" disabled={!history.items.length} onClick={() => setHistory(annotationHistory.undo)}><Undo2 /></ToolButton><ToolButton title="重做" disabled={!history.redo.length} onClick={() => setHistory(annotationHistory.redo)}><Redo2 /></ToolButton>
-            <button type="button" aria-label={isSubmitting ? "正在保存" : "保存标注"} title={isSubmitting ? "正在保存" : "保存标注"} disabled={!history.items.length || isSubmitting} onClick={() => void save()} className="ml-2 grid size-10 place-items-center rounded-xl bg-white text-neutral-900 transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-40">{isSubmitting ? <LoaderCircle className="size-4 animate-spin text-neutral-900" /> : <Save className="size-4 text-neutral-900" />}</button>
+            {onSendToAssistant ? (
+                <Tooltip title="保存标注图并交给助手针对圈出位置重修原图">
+                    <button type="button" aria-label="发给助手重做" disabled={!history.items.length || isSubmitting} onClick={() => void submitAnnotation(onSendToAssistant)} className="ml-1 flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl bg-white/14 px-3 text-xs font-medium text-white transition hover:bg-white/22 disabled:cursor-not-allowed disabled:opacity-40">
+                        <Sparkles className="size-3.5" aria-hidden="true" />
+                        <span>发给助手重做</span>
+                    </button>
+                </Tooltip>
+            ) : null}
+            <button type="button" aria-label={isSubmitting ? "正在保存" : "保存标注"} title={isSubmitting ? "正在保存" : "保存标注"} disabled={!history.items.length || isSubmitting} onClick={() => void submitAnnotation(onConfirm)} className="ml-1 grid size-10 place-items-center rounded-xl bg-white text-neutral-900 transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-40">{isSubmitting ? <LoaderCircle className="size-4 animate-spin text-neutral-900" /> : <Save className="size-4 text-neutral-900" />}</button>
         </div>
     </div>;
 }

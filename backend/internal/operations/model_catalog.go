@@ -54,6 +54,10 @@ func registerModelCatalogOp(r *Registry) {
 				models := []modelcatalog.PublicChannelModel{}
 				for _, item := range channel.Models {
 					if all || wanted[item.Capability] {
+						// 先从真实能力与价表提炼紧凑的导演选模指引，再清掉冗长的原始价表。
+						if item.DirectorGuidance == nil {
+							item.DirectorGuidance = modelcatalog.BuildDirectorGuidance(item)
+						}
 						// Costs reach callers through generation.estimate and proposals;
 						// raw price rows would only enlarge every catalog read.
 						item.Pricing = nil

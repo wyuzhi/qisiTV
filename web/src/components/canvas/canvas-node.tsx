@@ -163,7 +163,7 @@ export const CanvasNode = React.memo(function CanvasNode({
     const [titleDraft, setTitleDraft] = useState(data.title);
     const imageToolActive = data.type === CanvasNodeType.Image && (imageCropActive || annotationActive || maskEditActive);
     const canEditTitle = !readOnly && !data.metadata?.locked && !data.metadata?.reusableWorkflow && Boolean(onTitleChange);
-    const { download: downloadNode, duplicate: duplicateNode, deleteNode, updateNode, stepImageHistory } = useCanvasNodeActions();
+    const { download: downloadNode, duplicate: duplicateNode, deleteNode, updateNode, stepImageHistory, sendAnnotationToAssistant } = useCanvasNodeActions();
     const hasImageContent = data.type === CanvasNodeType.Image && Boolean(data.metadata?.content);
     const hasVideoContent = data.type === CanvasNodeType.Video && Boolean(data.metadata?.content);
     const hasAudioContent = data.type === CanvasNodeType.Audio && Boolean(data.metadata?.content || data.metadata?.storageKey);
@@ -550,6 +550,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                             scale={scale}
                             onCancel={() => onCancelAnnotation?.()}
                             onConfirm={(dataUrl) => onConfirmAnnotation?.(data, dataUrl)}
+                            onSendToAssistant={sendAnnotationToAssistant ? (dataUrl) => sendAnnotationToAssistant(data, dataUrl) : undefined}
                         />
                     ) : null}
                     {maskEditActive && maskEditConfig && hasImageContent ? (

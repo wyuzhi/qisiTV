@@ -300,6 +300,7 @@ type PublicChannelModel struct {
 	// Pricing is the managed channel's published price row; other channels have none.
 	Pricing            *pricing.Table          `json:"pricing,omitempty"`
 	AudioOptions       *AudioGenerationOptions `json:"audioOptions,omitempty"`
+	DirectorGuidance   *DirectorGuidance       `json:"directorGuidance,omitempty"`
 	Available          bool                    `json:"available"`
 	CapabilityDeclared *bool                   `json:"-"`
 	ManagedBeefTV      *bool                   `json:"-"`

@@ -33,6 +33,10 @@ export type CanvasNodeActionContextValue = {
     focusNode?: (nodeId: string) => void;
     editGenerationInput?: (node: CanvasNodeData) => void;
     canEditGenerationInput?: (node: CanvasNodeData) => boolean;
+    /** 视频播放器点击「让助手修改此处」时，携带节点与当前时间点打开助手草稿。 */
+    askVideoAtTime?: (node: CanvasNodeData, seconds: number) => void;
+    /** 图片标注编辑器点击「发给助手重做」时，保存标注节点并把原图与标注图送进助手草稿。 */
+    sendAnnotationToAssistant?: (node: CanvasNodeData, dataUrl: string) => Promise<void> | void;
 };
 
 export const CanvasNodeActionContext = createContext<CanvasNodeActionContextValue>({});

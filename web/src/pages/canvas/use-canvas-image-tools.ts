@@ -190,9 +190,9 @@ export function useCanvasImageTools({
         }
     }, [beginMediaOperation, pageUi, projectId, message, persistMediaNodes, setConnections, setNodes]);
 
-    const saveAnnotatedImageNode = useCallback(async (node: CanvasNodeData, dataUrl: string) => {
+    const saveAnnotatedImageNode = useCallback(async (node: CanvasNodeData, dataUrl: string): Promise<string | null> => {
         const operation = beginMediaOperation();
-        if (!operation.isCurrent()) return;
+        if (!operation.isCurrent()) return null;
         try {
             const image = await operation.wait(uploadImage(dataUrl));
             const size = fitNodeSize(image.width, image.height, node.width, node.height);
@@ -207,8 +207,11 @@ export function useCanvasImageTools({
             setAnnotationNodeId(null);
             await operation.wait(persistMediaNodes([child], [connection], {}));
             message.success("标注图片已保存为新节点");
+            return childId;
         } catch (error) {
-            if (operation.isCurrent()) throw error;
+            if (!operation.isCurrent()) return null;
+            message.error(error instanceof Error ? `保存标注失败：${error.message}` : "保存标注失败，请重试");
+            return null;
         }
     }, [beginMediaOperation, pageUi, projectId, message, persistMediaNodes, setConnections, setNodes]);
 

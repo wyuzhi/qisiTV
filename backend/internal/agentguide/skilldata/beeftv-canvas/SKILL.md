@@ -25,6 +25,7 @@ BeefTV 将全部能力统一归入 7 个命名空间，避免一次性把上百�
 
 配套官方创作技能（按场景按需加载，不必全部预读）：
 - `beeftv-canvas-guide`：BeefTV 画布快捷键、界面入口、提示词增强开关、常见排障与界面面板带路说明。
+- `beeftv-director-styles`：5 套旗舰导演风格包（电影实拍、暗黑奇幻、自然科技纪录、皮克斯3D反转、人物微纪录）与去 AI 味守则。
 - `beeftv-h3-prompt`：MiniMax H3 / H3 Max 英文结构化音视频提示词与五种生成模式配法。
 - `beeftv-climax-first`：高潮镜先行、免费抽首尾帧、再用 L2V/FL2V 倒推铺垫与 I2V 顺接结尾的双向接镜流程。
 - `beeftv-media-review`：最低必要媒体取证、先事实后结论审片与单镜原地修复。

@@ -11,6 +11,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const MANAGED_SKILLS = [
     "beeftv-canvas",
     "beeftv-canvas-guide",
+    "beeftv-director-styles",
     "beeftv-h3-prompt",
     "beeftv-climax-first",
     "beeftv-media-review",
@@ -30,6 +31,15 @@ const BUILTIN_OFFICIAL_SKILLS = [
         sort_weight: 96,
         create_time: 1795880005000,
         update_time: 1795880005000,
+    },
+    {
+        skill_id: "beeftv-director-styles",
+        skill_name: "导演风格模板库",
+        description: "5 套短片导演风格模板（电影实拍、暗黑奇幻、自然科技纪录、皮克斯3D反转、人物微纪录）与去 AI 味守则，定视觉圣经时按需读取。",
+        tag: "creative",
+        sort_weight: 95,
+        create_time: 1795880006000,
+        update_time: 1795880006000,
     },
     {
         skill_id: "beeftv-h3-prompt",

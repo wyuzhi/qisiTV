@@ -128,6 +128,11 @@ export function createModelCatalog() {
       revision: 1,
       default: true,
       capabilities: { sizes: ['9:16', '16:9', '1:1', '3:4', '4:3'], maxCount: 8, referenceImages: 4 },
+      directorGuidance: {
+        bestFor: ['角色定妆三视图', '多图参考一致', '画内文字较稳'],
+        costTier: 'medium',
+        recommendedSkillId: 'ai-drama-reference-art',
+      },
       pricePerUnitCny: 0.2,
     },
     {
@@ -137,6 +142,12 @@ export function createModelCatalog() {
       revision: 1,
       default: true,
       capabilities: { sizes: ['9:16', '16:9', '1:1'], durations: ['4', '5', '6', '8', '10'], resolutions: ['480p', '720p', '1080p'], referenceImages: 2 },
+      directorGuidance: {
+        bestFor: ['写实物理与光影', '多镜连贯运镜', '首尾帧接镜'],
+        costTier: 'medium',
+        sampleResolution: '480p',
+        recommendedSkillId: 'seedance-clip-writer',
+      },
       pricePerSecondCny: 0.5,
     },
     {
@@ -146,6 +157,10 @@ export function createModelCatalog() {
       revision: 1,
       default: true,
       capabilities: { formats: ['mp3', 'wav'] },
+      directorGuidance: {
+        bestFor: ['统一音色中文旁白', '可控语速配音'],
+        costTier: 'low',
+      },
       pricePerUnitCny: 0.05,
     },
   ];
