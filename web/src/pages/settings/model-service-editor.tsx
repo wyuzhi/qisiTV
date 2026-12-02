@@ -133,6 +133,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
     const [editingCapabilities, setEditingCapabilities] = useState(false);
     const [focusModel, setFocusModel] = useState<{ model: string; token: number } | null>(null);
     const alive = useRef(true);
+    const connectionRef = useRef<HTMLDivElement | null>(null);
     const builtinPresetsRev = useSyncExternalStore(subscribeBuiltinPresets, getBuiltinPresetsVersion, getBuiltinPresetsVersion);
     const receipts = useModelConnectionTests((state) => state.receipts);
     // 凭证字段名跟着模型实际使用的协议走：AK/SK 签名和 Agent Plan 专属 Key
@@ -192,6 +193,8 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
         setAdvanced(false);
         setError("");
         setNotice("");
+        const fields = connectionRef.current?.querySelector<HTMLElement>(".model-service-fields");
+        if (fields) fields.scrollTop = 0;
     };
     const choosePreset = (id: ModelServicePresetId) => startService(id, createServicePresetChannel(id, draft.id, protocols));
     const choosePluginService = (service: ModelProtocolDefinition) => startService("compatible", createPluginServiceChannel(service, draft.id));
@@ -450,8 +453,8 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
             </ol>
         </div>
         <div className="model-service-body" aria-busy={busy} inert={busy}>
-            {step === 0 ? <div className="model-service-connection">
-                <aside className="model-service-providers" aria-label="选择服务商">
+            {step === 0 ? <div ref={connectionRef} className="model-service-connection">
+                <aside className="model-service-providers thin-scrollbar" aria-label="选择服务商">
                     {partnerList.length > 0 && <>
                         <p className="model-service-section-label">合作伙伴</p>
                         {partnerList.map((preset) => {
@@ -490,7 +493,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                         </div>}
                     </div>}
                 </aside>
-                <Form layout="vertical" requiredMark={false} className="model-service-fields" disabled={busy} onFinish={() => void fetchModels()}>
+                <Form layout="vertical" requiredMark={false} className="model-service-fields thin-scrollbar" disabled={busy} onFinish={() => void fetchModels()}>
                     <div className="model-service-form-title">{vendor ? <><ModelLogo size={28} /><div><h3>{vendor.label}</h3><p>填写 API Key 后读取模型。</p></div></> : pluginService ? <><ModelLogo size={28} /><div><h3>{pluginService.label}</h3><p>由插件接入。填好连接信息后，读取或手动添加这个服务能用的模型。</p></div></> : <><ModelLogo key={selectedPreset.icon} icon={selectedPreset.icon} size={28} /><div><h3>
                         {presetWebsite ? <a
                             className="model-service-provider-website"

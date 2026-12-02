@@ -12,8 +12,9 @@
 .model-service-steps [aria-current] { color:var(--foreground); font-weight:600; }
 .model-service-steps [aria-current] > span { background:var(--workspace-accent); color:var(--primary-foreground); }
 .model-service-body { overflow-y:auto; min-height:0; overscroll-behavior:contain; }
-.model-service-connection { display:grid; grid-template-columns:clamp(204px, 25%, 242px) minmax(0,1fr); min-height:100%; }
-.model-service-providers { display:grid; align-content:start; gap:clamp(2px, .6dvh, 6px); padding:clamp(8px, 1.2dvh, 12px) 12px; background:var(--surface-hover); border-right:1px solid var(--workspace-border); }
+.model-service-connection-modal .model-service-body { overflow-y:hidden; }
+.model-service-connection { display:grid; grid-template-columns:clamp(204px, 25%, 242px) minmax(0,1fr); grid-template-rows:minmax(0,1fr); height:100%; min-height:0; }
+.model-service-providers { display:grid; align-content:start; gap:clamp(2px, .6dvh, 6px); padding:clamp(8px, 1.2dvh, 12px) 12px; min-height:0; overflow-y:auto; overscroll-behavior:contain; background:var(--surface-hover); border-right:1px solid var(--workspace-border); }
 .model-service-label,.model-service-section-label { font-size:11px; line-height:14px; font-weight:500; margin:4px 0 0; padding:0 6px; color:var(--muted-foreground); }
 .model-service-section-label:first-child,.model-service-label:first-child { margin-top:0; }
 .model-service-provider { display:flex; align-items:center; gap:10px; width:100%; min-height:clamp(44px, 6.2dvh, 52px); text-align:left; border:1px solid transparent; border-radius:10px; padding:4px 10px; cursor:pointer; background:transparent; color:var(--foreground); }
@@ -35,7 +36,7 @@
 .model-service-note { display:flex; align-items:flex-start; gap:8px; margin:16px 0 0; color:var(--muted-foreground); }
 .model-service-note svg { flex-shrink:0; margin-top:3px; }
 .model-service-note p { margin:0; font-size:12px; line-height:1.8; }
-.model-service-fields { padding:28px 32px; min-width:0; }
+.model-service-fields { padding:28px 32px; min-width:0; min-height:0; overflow-y:auto; overscroll-behavior:contain; }
 .model-service-fields .ant-form-item { margin-bottom:22px; }
 .model-service-fields .ant-form-item-explain { margin:4px 0 10px; line-height:1.7; }
 .model-service-key-item .ant-form-item-label,.model-service-key-item .ant-form-item-label > label { width:100%; }
@@ -91,8 +92,10 @@
  .model-service-manual > :first-child { grid-column:1/-1; }
  .model-service-header,.model-service-fields,.model-service-models { padding:20px; }
  .model-service-header h2 { font-size:21px; }
- .model-service-connection { grid-template-columns:minmax(0,1fr); }
- .model-service-providers { border-right:0; border-bottom:1px solid var(--workspace-border); grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .model-service-connection-modal .model-service-body { overflow-y:auto; }
+ .model-service-connection { grid-template-columns:minmax(0,1fr); grid-template-rows:auto; height:auto; min-height:100%; }
+ .model-service-providers { overflow-y:visible; border-right:0; border-bottom:1px solid var(--workspace-border); grid-template-columns:repeat(2,minmax(0,1fr)); }
+ .model-service-fields { overflow-y:visible; }
  .model-service-label,.model-service-section-label { grid-column:1/-1; margin:2px 0 0; }
  .model-service-section-label:first-child,.model-service-label:first-child { margin-top:0; }
  .model-service-provider { padding-inline:6px; gap:6px; }

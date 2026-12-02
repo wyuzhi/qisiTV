@@ -134,6 +134,93 @@ test("vendor shortcuts are discoverable and async address details do not shift t
     } finally { await page.close(); }
 }, 60000);
 
+test("scrolling expanded vendor list keeps connection form visible and panes scroll independently on desktop", async () => {
+    const page = await browser.newPage({ viewport: { width: 1120, height: 900 }, reducedMotion: "reduce" });
+    try {
+        const { contributes } = await Bun.file(import.meta.dir + "/../../plugin-packages/openai-chat-completions/manifest.json").json();
+        const protocol = contributes.providers[0];
+        await page.route("**/api/plugins/catalog?*", (route) => route.fulfill({ json: { code: 0, data: {
+            providers: [{ ...protocol, categories: ["text"], enabled: true }],
+        } } }));
+        await page.route("**/api/ai/request-urls", (route) => {
+            const { baseUrl } = route.request().postDataJSON();
+            return route.fulfill({ json: { code: 0, data: { catalog: baseUrl + "/models", text: {} } } });
+        });
+        await page.goto(server.url.toString() + "?scenario=new-service&theme=dark");
+        const sidebar = page.getByRole("complementary", { name: "选择服务商" });
+        await sidebar.getByRole("button", { name: "更多服务商" }).click();
+        const vendors = sidebar.locator(".model-service-vendor");
+        const lastVendor = vendors.last();
+        await lastVendor.scrollIntoViewIfNeeded();
+        await lastVendor.click();
+
+        const afterSidebarScroll = await page.evaluate(() => {
+            const body = document.querySelector(".model-service-body")!;
+            const providersEl = document.querySelector(".model-service-providers")!;
+            const fieldsEl = document.querySelector(".model-service-fields")!;
+            const bodyRect = body.getBoundingClientRect();
+            const inputs = ["连接名称", "API Key", "服务地址"].map((label) => {
+                const rect = document.querySelector(`input[aria-label="${label}"]`)!.getBoundingClientRect();
+                return rect.top >= bodyRect.top && rect.bottom <= bodyRect.bottom;
+            });
+            return {
+                bodyScrollTop: body.scrollTop,
+                bodyOverflow: body.scrollHeight - body.clientHeight,
+                providersScrollTop: providersEl.scrollTop,
+                providersOverflow: providersEl.scrollHeight - providersEl.clientHeight,
+                fieldsScrollTop: fieldsEl.scrollTop,
+                allInputsVisible: inputs.every(Boolean),
+            };
+        });
+        expect(afterSidebarScroll.bodyScrollTop).toBe(0);
+        expect(afterSidebarScroll.bodyOverflow).toBeLessThanOrEqual(1);
+        expect(afterSidebarScroll.providersOverflow).toBeGreaterThan(100);
+        expect(afterSidebarScroll.providersScrollTop).toBeGreaterThan(100);
+        expect(afterSidebarScroll.fieldsScrollTop).toBe(0);
+        expect(afterSidebarScroll.allInputsVisible).toBe(true);
+
+        // 右侧展开高级设置后应独立滚动，且切换服务商时右侧回顶、左侧保持原位置。
+        await page.getByRole("button", { name: "高级设置" }).click();
+        const sidebarBeforeFieldsScroll = afterSidebarScroll.providersScrollTop;
+        const afterFieldsScroll = await page.evaluate(() => {
+            const fieldsEl = document.querySelector(".model-service-fields")!;
+            const providersEl = document.querySelector(".model-service-providers")!;
+            fieldsEl.scrollTop = fieldsEl.scrollHeight;
+            return { fieldsScrollTop: fieldsEl.scrollTop, providersScrollTop: providersEl.scrollTop };
+        });
+        expect(afterFieldsScroll.fieldsScrollTop).toBeGreaterThan(100);
+        expect(afterFieldsScroll.providersScrollTop).toBe(sidebarBeforeFieldsScroll);
+
+        await vendors.nth((await vendors.count()) - 2).click();
+        const scrollAfterSwitch = await page.evaluate(() => ({
+            fieldsScrollTop: document.querySelector(".model-service-fields")!.scrollTop,
+            providersScrollTop: document.querySelector(".model-service-providers")!.scrollTop,
+        }));
+        expect(scrollAfterSwitch.fieldsScrollTop).toBe(0);
+        expect(scrollAfterSwitch.providersScrollTop).toBe(sidebarBeforeFieldsScroll);
+
+        // 窄屏单栏下恢复由外层 .model-service-body 统一纵向滚动。
+        await page.setViewportSize({ width: 390, height: 650 });
+        const mobileScroll = await page.evaluate(() => {
+            const body = document.querySelector(".model-service-body")!;
+            const providersEl = document.querySelector(".model-service-providers")!;
+            const fieldsEl = document.querySelector(".model-service-fields")!;
+            return {
+                bodyOverflowY: getComputedStyle(body).overflowY,
+                providersOverflowY: getComputedStyle(providersEl).overflowY,
+                fieldsOverflowY: getComputedStyle(fieldsEl).overflowY,
+                bodyCanScroll: body.scrollHeight > body.clientHeight,
+            };
+        });
+        expect(mobileScroll).toEqual({
+            bodyOverflowY: "auto",
+            providersOverflowY: "visible",
+            fieldsOverflowY: "visible",
+            bodyCanScroll: true,
+        });
+    } finally { await page.close(); }
+}, 60000);
+
 test("an Ark connection without a protocol names both key kinds instead of one generic API Key", async () => {
     const page = await openConnectionStep("ark-none");
     try {
