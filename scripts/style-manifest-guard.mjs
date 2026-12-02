@@ -1,7 +1,7 @@
 // 零依赖样式护栏与样式清单校验器（随 structure-budget.mjs 在 CI 安装依赖前纯 Node 运行）。
 // 1. findLockCssFiles: 禁阻 *-lock.css / *-final.css 样式补丁文件。
 // 2. countCssImportant / countTailwindImportant: 分别统计手写 CSS `!important` 与 TS/TSX `!` 修饰符数量（只降不升；Tailwind 检测器由 ./tailwind-important-detector.mjs 提供并在此重导出）。
-// 3. findStyleManifestIssues: 守卫 globals.css（3 条包引入 + 39 条本地 @import + @source/@custom-variant dark）
+// 3. findStyleManifestIssues: 守卫 globals.css（3 条包引入 + 34 条本地 @import + @source/@custom-variant dark）
 //    与 workspace-product.css（3 条）的加载顺序、@import 置顶约束、无孤立拆分文件，以及各拆分模块 <=750 行与显式 @layer 级联归属。
 
 export {
@@ -28,9 +28,6 @@ export const GLOBALS_LOCAL_IMPORTS = [
     "./globals/shell/typography-and-workspace-shell.css",
     "./globals/shell/canvas-topbar-and-sidebar.css",
     "./globals/shell/route-and-fullscreen-loaders.css",
-    "./globals/creation/creation-composer-and-chips.css",
-    "./globals/creation/creation-studio-and-popovers.css",
-    "./globals/creation/creation-chat-and-messages.css",
     "./globals/library/workspace-cards-and-folders.css",
     "./globals/library/library-headers-and-grids.css",
     "./globals/library/project-flow-and-tables.css",
@@ -43,15 +40,13 @@ export const GLOBALS_LOCAL_IMPORTS = [
     "./globals/canvas/canvas-prompt-optimizer.css",
     "./globals/canvas/canvas-node-composer-and-mentions.css",
     "./globals/canvas/canvas-node-inspector.css",
-    "./globals/creation/project-chapter-and-creation-dock.css",
+    "./globals/shell/workspace-motion-and-transitions.css",
     "./globals/director/director-workbench-and-actors.css",
     "./globals/director/director-sequencer-and-pose.css",
-    "./globals/creation/creation-home-and-parameters.css",
-    "./globals/creation/creation-choice-history-and-picker.css",
+    "./globals/library/modals-and-asset-picker.css",
     "./globals/library/story-and-skill-modals.css",
-    "./globals/home/home-dashboard.css",
     "./globals/library/assets-library-and-drawer.css",
-    "./globals/creation/ai-markdown-and-thread-media.css",
+    "./globals/shell/ai-markdown.css",
     "./globals/shell/editor-controls-and-upload.css",
     "./globals/workspace/workspace-alignment-sidebar.css",
     "./globals/workspace/workspace-alignment-pages.css",
@@ -79,9 +74,6 @@ export const MODULE_LAYER_MODE = {
     "./globals/shell/typography-and-workspace-shell.css": "full:utilities",
     "./globals/shell/canvas-topbar-and-sidebar.css": "full:utilities",
     "./globals/shell/route-and-fullscreen-loaders.css": "full:utilities",
-    "./globals/creation/creation-composer-and-chips.css": "full:utilities",
-    "./globals/creation/creation-studio-and-popovers.css": "full:utilities",
-    "./globals/creation/creation-chat-and-messages.css": "full:utilities",
     "./globals/library/workspace-cards-and-folders.css": "full:utilities",
     "./globals/library/library-headers-and-grids.css": "full:utilities",
     "./globals/library/project-flow-and-tables.css": "full:utilities",
@@ -94,15 +86,13 @@ export const MODULE_LAYER_MODE = {
     "./globals/canvas/canvas-prompt-optimizer.css": "full:utilities",
     "./globals/canvas/canvas-node-composer-and-mentions.css": "full:utilities",
     "./globals/canvas/canvas-node-inspector.css": "full:utilities",
-    "./globals/creation/project-chapter-and-creation-dock.css": "unlayered",
+    "./globals/shell/workspace-motion-and-transitions.css": "unlayered",
     "./globals/director/director-workbench-and-actors.css": "unlayered",
     "./globals/director/director-sequencer-and-pose.css": "unlayered",
-    "./globals/creation/creation-home-and-parameters.css": "mixed:utilities",
-    "./globals/creation/creation-choice-history-and-picker.css": "unlayered",
+    "./globals/library/modals-and-asset-picker.css": "unlayered",
     "./globals/library/story-and-skill-modals.css": "unlayered",
-    "./globals/home/home-dashboard.css": "unlayered",
     "./globals/library/assets-library-and-drawer.css": "unlayered",
-    "./globals/creation/ai-markdown-and-thread-media.css": "unlayered",
+    "./globals/shell/ai-markdown.css": "unlayered",
     "./globals/shell/editor-controls-and-upload.css": "unlayered",
     "./globals/workspace/workspace-alignment-sidebar.css": "unlayered",
     "./globals/workspace/workspace-alignment-pages.css": "unlayered",

@@ -106,9 +106,9 @@ export default function CanvasPage() {
         void loadCanvasProjectPage();
     }, []);
     const enterProject = useCallback(
-        (id: string) => {
+        (id: string, replace = false) => {
             preloadProject();
-            navigate(`/canvas/${id}${forwardedQuery}`);
+            navigate(`/canvas/${id}${forwardedQuery}`, { replace });
         },
         [forwardedQuery, navigate, preloadProject],
     );
@@ -117,7 +117,7 @@ export default function CanvasPage() {
         const { id, saved } = beginLocalCanvasProject("未命名项目");
         void saved.then(() => {
             // Only enter after the desktop repository has accepted the new canvas.
-            if (searchParams.get("stay") !== "1") enterProject(id);
+            if (searchParams.get("stay") !== "1") enterProject(id, searchParams.get("assetPicker") === "1");
         }).catch((error) => {
             setCreationError(true);
             message.error(error instanceof Error ? error.message : "创建项目失败，请重试");
@@ -271,11 +271,11 @@ export default function CanvasPage() {
             return;
         }
         const { id, saved } = beginLocalCanvasProject("未命名项目");
-        void saved.then(() => enterProject(id)).catch((error) => {
+        void saved.then(() => enterProject(id, searchParams.get("assetPicker") === "1")).catch((error) => {
             setCreationError(true);
             message.error(error instanceof Error ? error.message : "创建项目失败，请重试");
         });
-    }, [hydrated, message, mode, projects, canvasHealth]);
+    }, [hydrated, message, mode, projects, canvasHealth, enterProject, searchParams]);
 
     if (!creationError && !canvasHealth.error && (mode === "new" || mode === "recent" || mode === "handoff")) return <main className="flex h-full items-center justify-center bg-background text-sm text-stone-500">正在打开画布...</main>;
 

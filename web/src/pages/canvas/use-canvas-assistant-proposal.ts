@@ -8,7 +8,7 @@ import type { Skill } from "@/services/api/skills";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
 
 import { executeAssistantProposal } from "./canvas-assistant-proposal-execution";
-import { AssistantProposalBlockedError, prepareAssistantProposalSnapshot } from "./canvas-assistant-proposal-snapshot";
+import { AssistantProposalBlockedError, prepareAssistantProposalSnapshot, type ConfirmedGenerationInputs } from "./canvas-assistant-proposal-snapshot";
 import { recordAssistantProposalCanvasRejection, readAssistantProposalSourceState, readPersistedAssistantProposalSource } from "./canvas-assistant-proposal-source";
 import { useCanvasOwnerLifetime } from "./canvas-owner-epoch";
 import type { CanvasNodeGenerationOptions } from "./use-canvas-generation-executor";
@@ -22,7 +22,7 @@ type UseCanvasAssistantProposalOptions = {
     connectionsRef: { current: CanvasConnection[] };
     handledProposals: ReadonlySet<string>;
     markProposalHandled: (proposalId: string) => void;
-    handleGenerateNode: GenerateNode;
+    handleGenerateNode?: GenerateNode;
     continuationSessionId?: string | null;
     continuePlan?: boolean;
     onContinuationArmed?: () => void;
@@ -43,6 +43,81 @@ export function productionConfirmationErrorMessage(error: unknown): string {
         }
     }
     return "暂未确认制作是否开始，请重试查询同一方案，不会重复提交已接受的素材。";
+}
+
+type ConfirmProposalOrderDeps = {
+    createMandate?: typeof createAssistantMandate;
+    armContinuation?: typeof armAssistantContinuation;
+    confirmProduction?: typeof confirmAssistantProduction;
+    refreshCanvas?: typeof refreshLocalCanvasProjectIfChanged;
+};
+
+export async function confirmAssistantProposalOrder(
+    params: {
+        canvasId: string;
+        turnId: string;
+        proposal: AssistantGenerationProposal;
+        confirmedInputs: ConfirmedGenerationInputs;
+        hasNodeGenerator: boolean;
+        continuePlan?: boolean;
+        sessionId?: string | null;
+        mandateInput?: CreateAssistantMandateInput;
+        onMandateUpdated?: (mandate?: AssistantProductionMandate | null) => void;
+        onContinuationArmed?: () => void;
+        onContinuationId?: (id: string) => void;
+    },
+    deps: ConfirmProposalOrderDeps = {},
+) {
+    const {
+        canvasId,
+        turnId,
+        proposal,
+        confirmedInputs,
+        hasNodeGenerator,
+        continuePlan,
+        sessionId,
+        mandateInput,
+        onMandateUpdated,
+        onContinuationArmed,
+        onContinuationId,
+    } = params;
+    const createMandateFn = deps.createMandate ?? createAssistantMandate;
+    const armContinuationFn = deps.armContinuation ?? armAssistantContinuation;
+    const confirmProductionFn = deps.confirmProduction ?? confirmAssistantProduction;
+    const refreshCanvasFn = deps.refreshCanvas ?? refreshLocalCanvasProjectIfChanged;
+
+    const requiresOrderPath = proposal.kind === "mixed" || proposal.kind === "audio" || !proposal.modelKey?.trim();
+    const canConfirmViaOrder = requiresOrderPath || confirmedInputs.nodes
+        .filter((node) => proposal.nodeIds.includes(node.id))
+        .every((node) => {
+            const count = Number(node.metadata?.count ?? 1);
+            return (!Number.isFinite(count) || count <= 1)
+                && node.metadata?.seedreamMode !== "layers"
+                && Number(node.metadata?.seedreamMaxImages ?? 1) <= 1;
+        });
+    if (!canConfirmViaOrder) {
+        if (!hasNodeGenerator) {
+            throw new AssistantProposalBlockedError("editor_required");
+        }
+        if (mandateInput) {
+            const created = await createMandateFn(mandateInput);
+            if (created.mandate) onMandateUpdated?.(created.mandate);
+        }
+        if (continuePlan && sessionId) {
+            const armed = await armContinuationFn(canvasId, sessionId, turnId, proposal);
+            onContinuationId?.(armed.id);
+            onContinuationArmed?.();
+        }
+        return null;
+    }
+    const result = await confirmProductionFn(canvasId, turnId, proposal, Boolean(continuePlan && sessionId), mandateInput);
+    await refreshCanvasFn(canvasId);
+    if (result.mandate) onMandateUpdated?.(result.mandate);
+    if (result.continuationId) {
+        onContinuationId?.(result.continuationId);
+        onContinuationArmed?.();
+    }
+    return result;
 }
 
 export function useCanvasAssistantProposal({
@@ -148,37 +223,22 @@ export function useCanvasAssistantProposal({
                     });
                     return snapshot;
                 },
-                confirmOrder: async (confirmedInputs) => {
-                    const requiresOrderPath = proposal.kind === "mixed" || proposal.kind === "audio" || !proposal.modelKey?.trim();
-                    const canConfirmViaOrder = requiresOrderPath || confirmedInputs.nodes
-                        .filter((node) => proposal.nodeIds.includes(node.id))
-                        .every((node) => {
-                            const count = Number(node.metadata?.count ?? 1);
-                            return (!Number.isFinite(count) || count <= 1)
-                                && node.metadata?.seedreamMode !== "layers"
-                                && Number(node.metadata?.seedreamMaxImages ?? 1) <= 1;
-                        });
-                    if (!canConfirmViaOrder) {
-                        if (mandateInput) {
-                            const created = await createAssistantMandate(mandateInput);
-                            if (created.mandate) onMandateUpdated?.(created.mandate);
-                        }
-                        if (continuePlan && sessionId) {
-                            continuationId = (await armAssistantContinuation(owner.canvasId, sessionId, turnId, proposal)).id;
-                            onContinuationArmed?.();
-                        }
-                        return null;
-                    }
-                    const result = await confirmAssistantProduction(owner.canvasId, turnId, proposal, Boolean(continuePlan && sessionId), mandateInput);
-                    await refreshLocalCanvasProjectIfChanged(owner.canvasId);
-                    if (result.mandate) onMandateUpdated?.(result.mandate);
-                    if (result.continuationId) {
-                        continuationId = result.continuationId;
-                        onContinuationArmed?.();
-                    }
-                    return result;
-                },
-                generate: (id, kind, prompt, options) => generateForThisRun(id, kind, prompt, { ...options, ...(continuationId ? { onSubmissionPlan: manifest => registerAssistantSubmission(continuationId!, manifest).then(() => undefined) } : {}) }),
+                confirmOrder: (confirmedInputs) => confirmAssistantProposalOrder({
+                    canvasId: owner.canvasId,
+                    turnId,
+                    proposal,
+                    confirmedInputs,
+                    hasNodeGenerator: Boolean(generateForThisRun),
+                    continuePlan,
+                    sessionId,
+                    mandateInput,
+                    onMandateUpdated,
+                    onContinuationArmed,
+                    onContinuationId: (id) => { continuationId = id; },
+                }),
+                generate: generateForThisRun
+                    ? (id, kind, prompt, options) => generateForThisRun(id, kind, prompt, { ...options, ...(continuationId ? { onSubmissionPlan: manifest => registerAssistantSubmission(continuationId!, manifest).then(() => undefined) } : {}) })
+                    : undefined,
                 stillOwns: () => lifetime.matches(owner, projectIdRef.current),
                 markHandled: (proposalId) => markHandledRef.current(proposalId),
                 notify: (content) => {

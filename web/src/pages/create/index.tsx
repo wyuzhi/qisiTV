@@ -1,149 +1,274 @@
-import { lazy, Suspense } from "react";
-import { Spin } from "antd";
-import { Tooltip } from "@/components/ui/base/tooltip";
-import { History, Maximize2, Sparkles } from "lucide-react";
-import { AnimatePresence, motion } from "motion/react";
+import { Dropdown } from "antd";
+import { ArrowUpRight, FolderClock, Images, SquarePen } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router";
 
-import { cn } from "@/lib/utils";
-import { creationUploadAccept } from "./creation-assets";
-import { creationVideoShotOrdinal } from "./creation-conversations";
-import { CreationComposer, CreationEmptySuggest, CreationFeaturedWorks, CreationHistoryDrawer, CreationMessageView, CreationModeTabs, CreationWorkspaceToolbar, creationAssetCategoryLabels } from "./creation-workspace";
-import { useCreatePageController } from "./use-create-page-controller";
+import { buildCanvasAgentMentionReferences } from "@/lib/canvas/canvas-resource-references";
+import { listCanvasWorkspaceProjectRoots } from "@/lib/canvas/canvas-workspace-project";
+import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
+import { CanvasAssistantSidebar, type AssistantPageStarter } from "@/pages/canvas/canvas-assistant-sidebar";
+import { useCanvasAssistant } from "@/pages/canvas/use-canvas-assistant";
+import { useCanvasAssistantContinuation } from "@/pages/canvas/use-canvas-assistant-continuation";
+import { useCanvasAssistantProposal } from "@/pages/canvas/use-canvas-assistant-proposal";
+import type { Skill } from "@/services/api/skills";
+import {
+    createLocalCanvasProject,
+    hydrateLocalCanvasProjectsFromBackend,
+    openLocalCanvasProjectFromBackend,
+    refreshLocalCanvasProjectIfChanged,
+} from "@/services/local-workspace-repository";
+import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { useAppearanceStore } from "@/stores/use-appearance-store";
+import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
+import { CreationConversationArchiveDrawer } from "./creation-conversation-archive-drawer";
+import "./create-agent-home.css";
 
-const AssetLibraryPickerModal = lazy(() => import("@/components/assets/asset-library-picker-modal").then((module) => ({ default: module.AssetLibraryPickerModal })));
+const EMPTY_NODES: CanvasNodeData[] = [];
+const EMPTY_CONNECTIONS: CanvasConnection[] = [];
 
-export type CreatePageController = ReturnType<typeof useCreatePageController>;
+export const COMMERCIAL_WORKFLOW_STARTERS: readonly AssistantPageStarter[] = [
+    {
+        id: "viral-video-clone",
+        skillId: "viral-video-clone",
+        title: "爆款视频复刻",
+        description: "拆爆款结构与台词，480p 试样验收后批量出片",
+        prompt: "请使用爆款视频复刻工作流：先帮我拆解我上传的参考爆款视频的节奏结构、画面镜头与钩子台词，再结合我的品牌/产品信息出 480p 试样供验收，确认后再批量出片。",
+    },
+    {
+        id: "product-multilingual-ugc",
+        skillId: "product-multilingual-ugc",
+        title: "产品图多语种 UGC 带货",
+        description: "1–3 张商品图出 3 个 5s 钩子 AB 测与多语原生口播",
+        prompt: "请使用产品图多语种 UGC 带货工作流：基于我提供的商品图，设计 3 个不同角度的 5 秒黄金钩子 AB 测方案，并生成适配目标市场的多语种原生口播带货成片。",
+    },
+    {
+        id: "talking-head-auto-edit",
+        skillId: "talking-head-auto-edit",
+        title: "口播视频自动精剪包装",
+        description: "免费去气口加字幕，智能标出枯燥段一键补 B-Roll",
+        prompt: "请使用口播视频自动精剪包装工作流：帮我去除口播素材里的静音气口与卡顿、自动生成高亮字幕，并标记出画面单调的枯燥段给出可一键补充的 B-Roll 方案。",
+    },
+];
 
-export default function CreatePage() {
-    const controller = useCreatePageController();
-    return <CreatePageView controller={controller} />;
+function deriveCanvasTitle(text: string, starterTitle?: string): string {
+    const firstLine = text
+        .split(/\r?\n/)
+        .map((line) => line.replace(/^#+\s*/, "").trim())
+        .find(Boolean);
+    if (starterTitle && (!firstLine || COMMERCIAL_WORKFLOW_STARTERS.some((item) => item.prompt === text.trim()))) {
+        return starterTitle;
+    }
+    if (!firstLine) return starterTitle || "新创作";
+    return firstLine.length > 28 ? `${firstLine.slice(0, 28)}…` : firstLine;
 }
 
-export function CreatePageView({ controller }: { controller: CreatePageController }) {
-    const {
-        hydrated,
-        activeConversation,
-        brandName,
-        isEmpty,
-        demoConversation,
-        historyOpen,
-        setHistoryOpen,
-        historyConversations,
-        libraryOpen,
-        setLibraryOpen,
-        libraryItems,
-        externalAssetSources,
-        attachments,
-        mode,
-        prompt,
-        setPrompt,
-        busy,
-        referenceReplacementBusy,
-        launchpadCondensed,
-        reducedMotion,
-        openingCanvas,
-        videoShots,
-        threadScrollRef,
-        launchpadRef,
-        composerFocusRef,
-        composerProps,
-        selectMode,
-        handleThreadScroll,
-        startNewConversation,
-        continueOnCanvas,
-        selectConversation,
-        confirmDeleteConversation,
-        renameConversationTitle,
-        retryFailedMessage,
-        createVariant,
-        uploadLibraryAssets,
-        handleLibrarySelect,
-        jumpToShot,
-    } = controller;
+export default function CreatePage() {
+    const navigate = useNavigate();
+    const [searchParams, setSearchParams] = useSearchParams();
+    const brandName = useAppearanceStore((state) => state.appearance.brandName);
+    const localProjects = useCanvasStore((state) => state.projects);
+    const [addedSkills, setAddedSkills] = useState<Skill[]>([]);
+    const [ensuringCanvas, setEnsuringCanvas] = useState(false);
+    const [archiveOpen, setArchiveOpen] = useState(false);
+    const mountedRef = useRef(true);
 
-    if (!hydrated || !activeConversation) return <div className="grid h-full place-items-center"><Spin /></div>;
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
 
-    return <>
-        <div className="creation-home relative flex h-full min-h-0 flex-col overflow-hidden">
-            {isEmpty ? <>
-                <div className="creation-top-actions">
-                    <Tooltip title="历史对话"><button type="button" aria-label="查看历史对话" aria-expanded={historyOpen} className="creation-top-action" onClick={() => setHistoryOpen(true)}><History /></button></Tooltip>
+    const canvasId = (searchParams.get("canvasId") || "").trim();
+    const canvasIdRef = useRef(canvasId);
+    canvasIdRef.current = canvasId;
+    const initialSkillId = (searchParams.get("skill") || "").trim();
+    const initialPrompt = searchParams.get("prompt") || "";
+    const embedded = isEmbeddedRuntime();
+
+    const activeProject = useMemo(
+        () => (canvasId ? localProjects.find((project) => project.id === canvasId) ?? null : null),
+        [canvasId, localProjects],
+    );
+    const nodes = activeProject?.nodes ?? EMPTY_NODES;
+    const connections = activeProject?.connections ?? EMPTY_CONNECTIONS;
+    const nodesRef = useRef(nodes);
+    nodesRef.current = nodes;
+    const connectionsRef = useRef(connections);
+    connectionsRef.current = connections;
+
+    const references = useMemo(() => buildCanvasAgentMentionReferences(nodes), [nodes]);
+    const recentProjects = useMemo(
+        () => listCanvasWorkspaceProjectRoots(localProjects)
+            .slice()
+            .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
+            .slice(0, 12),
+        [localProjects],
+    );
+
+    useEffect(() => {
+        if (!embedded) {
+            void hydrateLocalCanvasProjectsFromBackend().catch(() => undefined);
+        }
+    }, [embedded]);
+
+    useEffect(() => {
+        if (!canvasId || embedded) return;
+        if (!activeProject || activeProject.summaryOnly) {
+            void openLocalCanvasProjectFromBackend(canvasId).catch(() => undefined);
+        }
+    }, [activeProject, canvasId, embedded]);
+
+    const assistant = useCanvasAssistant({
+        canvasId,
+        alwaysOpen: true,
+        onCanvasChanged: (changedCanvasId) => {
+            if (changedCanvasId) {
+                void refreshLocalCanvasProjectIfChanged(changedCanvasId).catch(() => undefined);
+            }
+        },
+    });
+
+    const continuation = useCanvasAssistantContinuation(assistant, Boolean(canvasId) && !embedded);
+
+    const { runAssistantProposal, assistantProposalFeedback, runningProposalIds } = useCanvasAssistantProposal({
+        projectId: canvasId,
+        addedSkills,
+        nodesRef,
+        connectionsRef,
+        handledProposals: assistant.handledProposals,
+        markProposalHandled: assistant.markProposalHandled,
+        continuationSessionId: assistant.sessionId,
+        continuePlan: Boolean(assistant.plan?.items.some((item) => item.status !== "done")),
+        onContinuationArmed: continuation.refresh,
+        onMandateUpdated: (mandate) => {
+            if (mandate !== undefined) assistant.applyActiveMandate(mandate);
+            else void assistant.refreshMandate();
+        },
+    });
+
+    const handleEnsureCanvas = useCallback(
+        async (input: { text: string; starterTitle?: string }) => {
+            const startCanvasId = canvasIdRef.current;
+            setEnsuringCanvas(true);
+            try {
+                const title = deriveCanvasTitle(input.text, input.starterTitle);
+                const { id } = await createLocalCanvasProject(title);
+                if (!mountedRef.current || canvasIdRef.current !== startCanvasId) return "";
+                setSearchParams({ canvasId: id }, { replace: true });
+                return id;
+            } finally {
+                if (mountedRef.current) setEnsuringCanvas(false);
+            }
+        },
+        [setSearchParams],
+    );
+
+    const handleLocateNodes = useCallback(() => {
+        if (!canvasId) return;
+        void navigate(`/canvas/${encodeURIComponent(canvasId)}`);
+    }, [canvasId, navigate]);
+
+    const handleStartFreshConversation = useCallback(() => {
+        setSearchParams({}, { replace: false });
+    }, [setSearchParams]);
+
+    const recentCanvasMenuItems = useMemo(() => {
+        const canvasItems = recentProjects.map((project) => ({
+            key: project.id,
+            label: (
+                <div className="canvas-assistant-history-canvas-row">
+                    <span className="canvas-assistant-history-canvas-title">{project.title || "未命名画布"}</span>
                 </div>
-                <AnimatePresence>
-                    {launchpadCondensed ? <motion.div className="creation-floating-prompt" key="floating-prompt"
-                        style={{ x: "-50%" }}
-                        initial={{ opacity: 0, y: -12, scale: .97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -8, scale: .98 }}
-                        transition={reducedMotion ? { duration: 0 } : { type: "spring", stiffness: 360, damping: 32, mass: .8 }}>
-                        <Sparkles aria-hidden="true" />
-                        <input aria-label="快捷编辑提示词" placeholder="继续描述你的创作想法…" value={prompt} disabled={busy || referenceReplacementBusy} onChange={(event) => setPrompt(event.target.value)} />
-                        <Tooltip title="展开完整创作区"><button type="button" aria-label="展开完整创作区" onClick={() => {
-                            threadScrollRef.current?.scrollTo({ top: 0, behavior: reducedMotion ? "auto" : "smooth" });
-                            composerFocusRef.current?.focus({ preventScroll: true });
-                        }}><Maximize2 /></button></Tooltip>
-                    </motion.div> : null}
-                </AnimatePresence>
-                <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-empty-workspace creation-scrollbar">
-                    <div className="creation-home-heading">
-                        <h1>和 {brandName} 一起创作</h1>
-                    </div>
-                    <section ref={launchpadRef} className="creation-launchpad" aria-label="开始创作">
-                        <div className={cn("creation-composer-stage is-home-mode")}>
-                            <CreationModeTabs mode={mode} onModeChange={selectMode} />
-                            <div className="creation-empty-composer"><CreationComposer {...composerProps} variant="empty" /></div>
-                        </div>
-                        <CreationEmptySuggest
-                            onStartPrompt={(nextMode, nextPrompt) => { selectMode(nextMode); setPrompt(nextPrompt); window.requestAnimationFrame(() => composerFocusRef.current?.focus()); }}
-                            onOpenLibrary={() => { selectMode("image"); setLibraryOpen(true); }}
-                        />
-                    </section>
-                    <CreationFeaturedWorks
-                        onStartPrompt={(nextMode, nextPrompt) => { selectMode(nextMode); setPrompt(nextPrompt); window.requestAnimationFrame(() => composerFocusRef.current?.focus()); }}
-                    />
-                </main>
-            </> : <div className="creation-thread-workbench">
-                {demoConversation ? <div className="creation-demo-banner" role="status"><Sparkles />模拟对话流 · 固定数据演示，不会调用真实生成接口</div> : null}
-                <CreationWorkspaceToolbar onNewConversation={startNewConversation} onOpenHistory={() => setHistoryOpen(true)} shots={videoShots} onJumpToShot={jumpToShot} onContinueCanvas={() => void continueOnCanvas()} openingCanvas={openingCanvas} />
-                <main ref={threadScrollRef} onScroll={handleThreadScroll} className="creation-thread-scroll creation-scrollbar">
-                    <section className="creation-thread-stage"><div className="creation-results">{activeConversation.messages.map((item, index) => <div key={item.id} id={`creation-shot-${item.id}`} className="creation-thread-message"><CreationMessageView
-                        item={item}
-                        shotNumber={creationVideoShotOrdinal(videoShots, item)}
-                        onRetryFailure={() => retryFailedMessage(item, index)}
-                        onCreateVariant={() => createVariant(item, index)}
-                        onContinueCanvas={(ids) => void continueOnCanvas(ids)}
-                        openingCanvas={openingCanvas}
-                        onEditUserMessage={(text) => { setPrompt(text); window.requestAnimationFrame(() => composerFocusRef.current?.focus()); }}
-                    /></div>)}</div></section>
-                </main>
-                <section className="creation-thread-composer"><CreationComposer {...composerProps} variant="thread" /></section>
-            </div>}
-        </div>
-        <CreationHistoryDrawer open={historyOpen} conversations={historyConversations} activeId={activeConversation.id} onNew={startNewConversation} onClose={() => setHistoryOpen(false)} onSelect={selectConversation} onDelete={confirmDeleteConversation} onRename={renameConversationTitle} />
-        {libraryOpen ? <Suspense fallback={null}><AssetLibraryPickerModal
-            remoteLibrary
-            open={libraryOpen}
-            items={libraryItems}
-            categoryLabels={{ ...creationAssetCategoryLabels, ...externalAssetSources.categoryLabels }}
-            folders={externalAssetSources.folders}
-            externalLoading={externalAssetSources.loading}
-            footerNote={externalAssetSources.error || undefined}
-            initialSelectedIds={attachments.flatMap((item) => item.id.startsWith("asset:") ? [item.id.slice(6)] : item.id.startsWith("external:") ? [item.id] : [])}
-            upload={{
-                accept: creationUploadAccept(mode),
-                description: mode === "text" ? "支持图片、视频、音频和常用文档；媒体会保存到素材库" : `支持图片${mode === "video" ? "、视频和音频" : ""}，上传后保存到素材库`,
-                onUpload: uploadLibraryAssets,
-                ...(externalAssetSources.sources.some((source) => source.canUpload)
-                    ? {
-                          external: {
-                              accept: "image/*",
-                              description: "写入支持上传的外部素材源",
-                              canUploadSourceIds: externalAssetSources.sources.filter((source) => source.canUpload).map((source) => source.id),
-                              onUpload: (files: FileList | File[], folderId?: string, sourceId?: string) => externalAssetSources.uploadExternalFiles(files, folderId, sourceId),
-                          },
-                      }
-                    : {}),
-            }}
-            onClose={() => setLibraryOpen(false)}
-            onConfirm={handleLibrarySelect}
-        /></Suspense> : null}
-    </>;
+            ),
+            onClick: () => setSearchParams({ canvasId: project.id }, { replace: false }),
+        }));
+        return [
+            ...(canvasItems.length ? canvasItems : [{ key: "empty", label: "还没有历史画布", disabled: true }]),
+            { key: "creation-archive", label: "旧创作对话", onClick: () => setArchiveOpen(true) },
+        ];
+    }, [recentProjects, setSearchParams]);
+
+    const actionsDisabled = ensuringCanvas || assistant.streaming || assistant.sessionBusy || assistant.compacting;
+    const canvasTitle = activeProject?.title?.trim() || "创作工作区";
+
+    const pageHeaderActions = (
+        <>
+            {canvasId ? (
+                <button
+                    type="button"
+                    className="canvas-assistant-page-action-btn"
+                    disabled={actionsDisabled}
+                    onClick={handleStartFreshConversation}
+                >
+                    <SquarePen size={14} aria-hidden="true" />
+                    <span>新建对话</span>
+                </button>
+            ) : null}
+            <Dropdown
+                disabled={actionsDisabled}
+                trigger={["click"]}
+                placement="bottomRight"
+                menu={{ items: recentCanvasMenuItems, selectedKeys: canvasId ? [canvasId] : [] }}
+            >
+                <button
+                    type="button"
+                    className="canvas-assistant-page-action-btn"
+                    disabled={actionsDisabled}
+                    aria-label="历史画布"
+                >
+                    <FolderClock size={14} aria-hidden="true" />
+                    <span>历史画布</span>
+                </button>
+            </Dropdown>
+            {!embedded ? (
+                <Link
+                    to={canvasId ? `/canvas/${encodeURIComponent(canvasId)}?assetPicker=1` : "/canvas?mode=new&assetPicker=1"}
+                    className="canvas-assistant-page-action-btn"
+                >
+                    <Images size={14} aria-hidden="true" />
+                    <span>外部素材</span>
+                </Link>
+            ) : null}
+            {canvasId ? (
+                <Link
+                    to={`/canvas/${encodeURIComponent(canvasId)}`}
+                    className="canvas-assistant-page-primary-btn"
+                >
+                    <span>在画布中打开</span>
+                    <ArrowUpRight size={14} aria-hidden="true" />
+                </Link>
+            ) : null}
+        </>
+    );
+
+    return (
+        <>
+            <CanvasAssistantSidebar
+                layout="page"
+                assistant={assistant}
+                canvasTitle={canvasTitle}
+                heroTitle={`和 ${brandName} 一起创作`}
+                heroSubtitle="直接描述你的视频想法、拖入参考素材，或选一个工作流交给 BeefTV Agent 完成"
+                pageStarters={COMMERCIAL_WORKFLOW_STARTERS}
+                initialPrompt={initialPrompt}
+                initialSkillId={initialSkillId}
+                pageHeaderActions={pageHeaderActions}
+                onEnsureCanvas={handleEnsureCanvas}
+                onSkillsLoaded={setAddedSkills}
+                dockable={false}
+                readOnly={embedded}
+                selectedNodeIds={[]}
+                references={references}
+                nodes={nodes}
+                continuation={canvasId ? continuation : undefined}
+                proposalFeedback={assistantProposalFeedback}
+                runningProposalIds={runningProposalIds}
+                onLocateNodes={handleLocateNodes}
+                onRunProposal={runAssistantProposal}
+                onOpenModelSettings={() => void navigate("/settings?section=channels")}
+            />
+            {archiveOpen ? <CreationConversationArchiveDrawer onClose={() => setArchiveOpen(false)} /> : null}
+        </>
+    );
 }

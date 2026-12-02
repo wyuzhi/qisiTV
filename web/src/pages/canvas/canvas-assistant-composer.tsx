@@ -99,6 +99,7 @@ type Props = {
     supplementBusy?: boolean;
     hasAttachments?: boolean;
     inputBusy?: boolean;
+    sendBlocked?: boolean;
     onFiles?: (files: File[]) => void;
     onOpenSkills?: () => void;
     onOpenReferences?: () => void;
@@ -138,6 +139,7 @@ export function CanvasAssistantComposer({
     supplementBusy,
     hasAttachments,
     inputBusy,
+    sendBlocked,
     onFiles,
     onOpenSkills,
     onOpenReferences,
@@ -164,7 +166,7 @@ export function CanvasAssistantComposer({
     const [mandateAllowUnquoted, setMandateAllowUnquoted] = useState(false);
     const fileInput = useRef<HTMLInputElement>(null);
     const height = Math.min(MAX_LINES * LINE_HEIGHT, Math.max(MIN_LINES * LINE_HEIGHT, contentHeight));
-    const canSend = !disabled && !compacting && (!streaming || canSupplement) && !supplementBusy && !inputBusy && (Boolean(value.trim()) || Boolean(hasAttachments));
+    const canSend = !disabled && !compacting && (!streaming || canSupplement) && !supplementBusy && !inputBusy && !sendBlocked && (Boolean(value.trim()) || Boolean(hasAttachments));
     const showContext = Boolean(contextUsage && (contextUsage.estimatedTokens > 0 || canCompact));
     const contextLabel = contextUsage
         ? (typeof contextUsage.percent === "number" ? `上下文 ${contextUsage.percent}%` : `上下文 ${formatUsageCount(contextUsage.estimatedTokens)}`)

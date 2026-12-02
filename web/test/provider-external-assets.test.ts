@@ -11,7 +11,6 @@ import {
     protocolPassthroughMediaSchemes,
     type ProviderExternalAssetRef,
 } from "@/lib/provider-external-assets";
-import { creationAttachmentFromExternalAsset } from "@/pages/create/creation-assets";
 import { prepareBackendGenerationTask } from "@/services/api/generation-task";
 import { createModelChannel, defaultConfig, encodeChannelModel, type AiConfig } from "@/stores/use-config-store";
 import { usePluginStore } from "@/stores/use-plugin-store";
@@ -359,8 +358,8 @@ describe("canvas mixed local + external provider references", () => {
         expect(generationReferenceUrls(context)).toEqual(["asset://asset-ysd-portrait-001"]);
     });
 
-    test("creationAttachmentFromExternalAsset preserves providerAsset and never silently downgrades to preview URL", async () => {
-        const attachment = creationAttachmentFromExternalAsset({
+    test("asset picker payload preserves providerAsset and never silently downgrades to preview URL", async () => {
+        const payload = externalAssetToInsertPayload({
             sourceId: "ysdui-library",
             sourceName: "银盛云枢壹算素材库",
             item: {
@@ -371,7 +370,9 @@ describe("canvas mixed local + external provider references", () => {
                 providerAsset: YSDUI_EXTERNAL_REF,
             },
         });
-        expect("providerAsset" in attachment ? attachment.providerAsset?.uri : undefined).toBe("asset://asset-ysd-portrait-001");
+        if (payload.kind !== "image") throw new Error("Expected an image payload");
+        expect(payload.providerAsset?.uri).toBe("asset://asset-ysd-portrait-001");
+        expect(payload.url).toBe("https://cdn.ysdui.example/thumb.jpg");
         usePluginStore.setState({ installations: [YSDUI_PLUGIN_INSTALLATION] });
         const managedConfig = makeChannelConfig({
             id: "beeftv",
@@ -387,7 +388,7 @@ describe("canvas mixed local + external provider references", () => {
                 mode: "video",
                 prompt: "测试",
                 config: managedConfig,
-                referenceImages: [attachment as never],
+                referenceImages: [{ id: "actor-01", name: payload.title, type: "image/png", dataUrl: payload.dataUrl, url: payload.url, providerAsset: payload.providerAsset }],
             }),
         ).rejects.toThrow("BeefTV 官方算力");
     });
@@ -395,19 +396,6 @@ describe("canvas mixed local + external provider references", () => {
     test("never downgrades thumbnail-only non-provider external assets, scopes multi-plugin IDs, and enforces model-scoped assets", async () => {
         expect(() =>
             externalAssetToInsertPayload({
-                sourceId: "plugin-a:library",
-                sourceName: "外部图库 A",
-                item: {
-                    id: "thumb-only",
-                    kind: "image",
-                    title: "只有缩略图的素材",
-                    thumbnailUrl: "https://cdn.example.com/thumb.jpg",
-                },
-            }),
-        ).toThrow("缺少可用原文件地址");
-
-        expect(() =>
-            creationAttachmentFromExternalAsset({
                 sourceId: "plugin-a:library",
                 sourceName: "外部图库 A",
                 item: {

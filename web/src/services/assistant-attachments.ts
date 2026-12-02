@@ -87,6 +87,7 @@ export function attachmentFromCanvasReference(reference: CanvasResourceReference
 const drafts = localforage.createInstance({ name: "beeftv-assistant-input", storeName: "drafts" });
 const draftWrites = new Map<string, Promise<unknown>>();
 export type AssistantInputDraft = { text: string; attachments: AssistantAttachment[]; skills: AssistantSkillSelection[];
+    requestedSkillId?: string;
     resultSelection?: { sessionId: string; nodeIds: string[] } | null };
 export async function readAssistantInputDraft(canvasId: string) {
     const key = `${getActiveUserScope()}:${canvasId}`;

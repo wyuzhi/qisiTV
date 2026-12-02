@@ -6,7 +6,6 @@ import { MemoryRouter } from "react-router";
 
 import { HomeDashboard } from "@/pages/home/home-dashboard";
 import { CanvasShortDramaEmptyState } from "@/components/canvas/canvas-short-drama-entry";
-import { CreationModeTabs } from "@/pages/create/creation-workspace";
 import { selectionToolbarTools } from "@/lib/canvas/tool-registry/definitions/selection-toolbar-tools";
 
 const root = resolve(import.meta.dir, "..");
@@ -111,19 +110,6 @@ describe("旧内置 Agent 页面入口退场", () => {
             expect(markup).toContain(label);
             expect(markup).toContain(href);
         }
-    });
-
-    test("创作页模式切换只剩图片/视频/文本，不再渲染 Agent 模式", () => {
-        const markup = renderToStaticMarkup(<CreationModeTabs mode="image" onModeChange={() => {}} />);
-        expect(markup).toContain("图片");
-        expect(markup).toContain("视频");
-        expect(markup).toContain("文本");
-        expect(markup).not.toContain("Agent");
-        expect(markup).not.toContain('data-mode="agent"');
-        expect(markup).toContain('data-active-mode="image"');
-        // 三列网格：Agent 按钮占用的第四列必须消失。
-        expect(markup).toContain("repeat(3, minmax(0, 1fr))");
-        expect(markup).not.toContain("repeat(4,");
     });
 
     test("工作区侧栏与顶栏不再出现旧 Agent 文案", () => {

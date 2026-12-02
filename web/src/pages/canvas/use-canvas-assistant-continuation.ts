@@ -39,7 +39,11 @@ export function useCanvasAssistantContinuation(assistant: CanvasAssistantControl
     const activeEnabled = useRef(enabled); activeEnabled.current = enabled;
     const stopped = useRef(false);
     useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
-    useEffect(() => { if (enabled && !live.current.historyLoaded) void live.current.reloadHistory(); }, [assistant.canvasId, enabled]);
+    useEffect(() => {
+        if (enabled && !live.current.historyLoaded && !live.current.streaming && !live.current.sessionBusy) {
+            void live.current.reloadHistory();
+        }
+    }, [assistant.canvasId, enabled]);
     useEffect(() => { stopped.current = false; setRows([]); setNotice(""); }, [identity]);
     useEffect(() => {
         if (!enabled || !assistant.sessionId || !assistant.historyLoaded) return;

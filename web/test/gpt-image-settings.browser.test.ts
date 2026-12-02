@@ -35,7 +35,6 @@ test("GPT Image 39档在设置面板均能点击并原值提交，明暗主题�
             await page.goto(`${server.url}?theme=${theme}`);
             expect(await page.locator(".image-size-tiers").evaluate((element) => getComputedStyle(element).display)).toBe("grid");
             expect(await page.locator(".image-settings-panel :is(details, .image-size-output)").count()).toBe(0);
-            expect(await page.getByTestId("creation-labels").textContent()).toBe("超高、最高");
             expect(await page.getByRole("button", { name: "自动", exact: true }).count()).toBe(0);
             expect(await page.getByRole("button", { name: "低", exact: true }).getAttribute("aria-pressed")).toBe("true");
             await page.getByRole("button", { name: "校验请求", exact: true }).click();

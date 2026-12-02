@@ -11,14 +11,13 @@
 @import "./tailwind-theme.css";
 
 /* =========================================================================
-   Global Stylesheet Ownership Map (8 domain directories, preserved cascade)
+   Global Stylesheet Ownership Map (7 domain directories, preserved cascade)
    - globals/foundation/ : motion/public surfaces, semantic tokens, component tokens & @layer base
-   - globals/shell/      : typography, workspace shell, topbar, loaders, dock/auth & scrollbars
-   - globals/creation/   : creation home/composer, parameters, history, picker & AI markdown
-   - globals/library/    : workspace project/library cards, style-center, story/skill modals & assets drawer
+   - globals/shell/      : typography, workspace shell, topbar, loaders, dock/auth, motion, AI markdown & scrollbars
+   - globals/library/    : workspace project/library cards, style-center, modals, asset picker & assets drawer
    - globals/canvas/     : canvas controls, zoom/trim, folders, nodes, prompt optimizer & mentions
    - globals/director/   : director workbench, actor controls, sequencer & pose inspectors
-   - globals/home/       : home dashboard & featured works
+   - globals/home/       : featured works & model picker
    - globals/workspace/  : workspace alignment, account menus, launchpad, settings & responsive rules
    Import order below is load-bearing for CSS cascade specificity.
    ========================================================================= */
@@ -32,9 +31,6 @@
 @import "./globals/shell/typography-and-workspace-shell.css";
 @import "./globals/shell/canvas-topbar-and-sidebar.css";
 @import "./globals/shell/route-and-fullscreen-loaders.css";
-@import "./globals/creation/creation-composer-and-chips.css";
-@import "./globals/creation/creation-studio-and-popovers.css";
-@import "./globals/creation/creation-chat-and-messages.css";
 @import "./globals/library/workspace-cards-and-folders.css";
 @import "./globals/library/library-headers-and-grids.css";
 @import "./globals/library/project-flow-and-tables.css";
@@ -49,15 +45,13 @@
 @import "./globals/canvas/canvas-node-inspector.css";
 
 /* --- Feature Surfaces --- */
-@import "./globals/creation/project-chapter-and-creation-dock.css";
+@import "./globals/shell/workspace-motion-and-transitions.css";
 @import "./globals/director/director-workbench-and-actors.css";
 @import "./globals/director/director-sequencer-and-pose.css";
-@import "./globals/creation/creation-home-and-parameters.css";
-@import "./globals/creation/creation-choice-history-and-picker.css";
+@import "./globals/library/modals-and-asset-picker.css";
 @import "./globals/library/story-and-skill-modals.css";
-@import "./globals/home/home-dashboard.css";
 @import "./globals/library/assets-library-and-drawer.css";
-@import "./globals/creation/ai-markdown-and-thread-media.css";
+@import "./globals/shell/ai-markdown.css";
 @import "./globals/shell/editor-controls-and-upload.css";
 
 /* --- Workspace Alignment & Overlays --- */

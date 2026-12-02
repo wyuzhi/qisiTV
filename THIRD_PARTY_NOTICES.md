@@ -99,11 +99,6 @@ cache directory; model weights are not committed to the public source snapshot.
 
 ## Images and demonstration media
 
-The files under `web/public/welcome/spring`, `welcome/charge`, and
-`welcome/wing-it` are modified previews from Blender Studio open movies and
-are used under CC BY 4.0. Exact creators, source pages, modifications, and
-license links are preserved in `web/public/welcome/credits.html`.
-
 Interface thumbnails and documentation screenshots inherited from
 `ddcat-ai/open-ai-canvas`—including `web/public/lighting-presets/*`,
 `web/public/short-drama-styles/*`, `web/public/images/canvas/*`, and
@@ -112,7 +107,7 @@ terms preserved in Part B of LICENSE.
 
 BeefTV brand marks, QR codes, and desktop workbench screenshots
 (`web/public/beef-logo.png`, `web/public/beef-mark.png`, `web/public/logo.svg`,
-`web/public/beeftv-*.png`, `web/public/welcome/workbench-*.webp`, and
+`web/public/beeftv-*.png`, and
 `assets/readme/*`) are maintained by the BeefTV project. Interface previews are
 not representations of output quality from any model provider.
 

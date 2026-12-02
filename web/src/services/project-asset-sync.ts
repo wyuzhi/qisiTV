@@ -34,8 +34,6 @@ import type { CanvasNodeData } from "@/types/canvas";
 import { persistWorkspaceAssetLink } from "@/services/workspace-asset-repository";
 import { usesWorkspaceAssetLibraryApi } from "@/services/workspace-asset-read";
 import { usesBrowserLocalResourceStore, workspaceAssetHasCanonicalMediaPersist } from "@/services/workspace-resource-storage";
-import { bindBackendConversationMessageResult, type BindBackendConversationMessageRuntime } from "@/services/conversation-generation-consumer";
-import type { StoredCreationConversation } from "@/services/creation-conversation-store";
 
 function throwIfAborted(signal?: AbortSignal) {
     if (signal?.aborted) throw new DOMException("The operation was aborted", "AbortError");
@@ -662,10 +660,6 @@ export async function materializeGenerationTaskAssets(task: GenerationTask, sign
     return materialized;
 }
 
-export function attachGenerationTaskMessage(task: GenerationTask, messageId: string, outputIndex: number, consumer: Parameters<typeof defaultGenerationTaskMaterializer.attachMessage>[3], signal?: AbortSignal) {
-    return defaultGenerationTaskMaterializer.attachMessage(task, messageId, outputIndex, consumer, signal);
-}
-
 export function resumeGenerationTaskAgent(task: GenerationTask, continuationId: string, consumer: Parameters<typeof defaultGenerationTaskMaterializer.resumeAgent>[2], signal?: AbortSignal) {
     return defaultGenerationTaskMaterializer.resumeAgent(task, continuationId, consumer, signal);
 }
@@ -694,100 +688,4 @@ export async function consumeGenerationTaskAgent(
         dependencies.signal,
     );
     return materialized;
-}
-
-export async function consumeGenerationTaskMessage(
-    task: GenerationTask,
-    messageId: string,
-    consumer: (input: {
-        task: GenerationTask;
-        resultUrls: string[];
-        effectKey: string;
-        signal?: AbortSignal;
-        content?: string;
-        conversation?: StoredCreationConversation;
-        revision?: number;
-        bindingStatus?: string;
-    }) => Promise<void> | void,
-    dependencies: {
-        signal?: AbortSignal;
-        managed?: true;
-        materialize?: typeof materializeGenerationTaskAssets;
-        materializedUrls?: typeof generationTaskMaterializedUrls;
-        attachMessage?: typeof attachGenerationTaskMessage;
-        bindMessage?: BindBackendConversationMessageRuntime;
-    } = {},
-): Promise<GenerationTask> {
-    if (!dependencies.managed) {
-        return runGenerationConsumer(dependencies.signal, (signal) => consumeGenerationTaskMessage(task, messageId, consumer, { ...dependencies, signal, managed: true }));
-    }
-    const materialized = hasBackendDeliveredGenerationOutputs(task)
-        ? await (async () => {
-              await hydrateBackendGeneratedOutputs(task, dependencies.signal);
-              return task;
-          })()
-        : await (dependencies.materialize ?? materializeGenerationTaskAssets)(task, dependencies.signal);
-    const conversationId = materialized.clientContext?.conversationId?.trim() || "";
-    if (conversationId && materialized.status === "succeeded") {
-        for (const outputIndex of conversationMessageAttachIndexes(materialized)) {
-            const bound = await bindBackendConversationMessageResult({
-                conversationId,
-                messageId,
-                task: materialized,
-                outputIndex,
-                signal: dependencies.signal,
-                runtime: dependencies.bindMessage,
-            });
-            await consumer({
-                task: materialized,
-                resultUrls: bound.resultUrls,
-                effectKey: bound.effectKey,
-                signal: dependencies.signal,
-                content: bound.content,
-                conversation: bound.conversation,
-                revision: bound.receipt.revision,
-                bindingStatus: bound.receipt.bindingStatus,
-            });
-        }
-        return materialized;
-    }
-    const resultUrls = (dependencies.materializedUrls ?? generationTaskMaterializedUrls)(materialized);
-    const attach = dependencies.attachMessage ?? attachGenerationTaskMessage;
-    const outputs = materialized.outputs?.filter((output) => output.materializedAssetId) ?? [];
-    for (const output of outputs) {
-        await attach(
-            materialized,
-            messageId,
-            output.outputIndex,
-            async ({ effectKey, signal }) => {
-                await consumer({ task: materialized, resultUrls, effectKey, signal });
-            },
-            dependencies.signal,
-        );
-    }
-    return materialized;
-}
-
-function conversationMessageAttachIndexes(task: GenerationTask): number[] {
-    switch (task.type) {
-        case "text":
-        case "canvas_text":
-        case "text_replay":
-            return [0];
-        default:
-            break;
-    }
-    const indexes = (task.outputs || []).map((output) => output.outputIndex);
-    return indexes.length ? indexes : [0];
-}
-
-export function generationTaskMaterializedUrls(task: GenerationTask): string[] {
-    const assets = useAssetStore.getState().assets;
-    return (task.outputs || []).flatMap((output) => {
-        const asset = output.materializedAssetId ? assets.find((candidate) => candidate.id === output.materializedAssetId) : undefined;
-        if (!asset) return [];
-        if (asset.kind === "image") return [asset.data.dataUrl || asset.coverUrl];
-        if (asset.kind === "video" || asset.kind === "audio") return [asset.data.url];
-        return [];
-    });
 }

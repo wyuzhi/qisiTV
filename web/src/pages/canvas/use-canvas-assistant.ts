@@ -105,6 +105,8 @@ export function clampAssistantWidth(width: number) {
 
 type Options = {
     canvasId: string;
+    /** 页面模式（如 /create）常驻打开，不读写画布侧栏的展开偏好。 */
+    alwaysOpen?: boolean;
     /** 回合落地后画布要立刻拉取最新内容，并把改动过的节点高亮出来。 */
     onCanvasChanged?: (canvasId: string, changedNodeIds: string[]) => void;
 };
@@ -118,11 +120,12 @@ type Options = {
 const readStoredOpen = (embedded: boolean) => !embedded && scopedLocalStorage.getItem(OPEN_STORAGE_KEY) !== "0";
 const readStoredWidth = () => clampAssistantWidth(Number(scopedLocalStorage.getItem(WIDTH_STORAGE_KEY)) || ASSISTANT_DEFAULT_WIDTH);
 
-export function useCanvasAssistant({ canvasId, onCanvasChanged }: Options) {
+export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChanged }: Options) {
     const embedded = isEmbeddedRuntime();
     const [open, setOpenState] = useState(() => readStoredOpen(embedded));
+    const effectiveOpen = alwaysOpen ? !embedded : open;
     const [width, setWidthState] = useState(readStoredWidth);
-    const { status, setStatus, statusRef, statusBusy, restartHost } = useAssistantHostStatus(open);
+    const { status, setStatus, statusRef, statusBusy, restartHost } = useAssistantHostStatus(effectiveOpen);
     const [handledProposals, setHandledProposals] = useState<Set<string>>(readStoredProposals);
     const [, forceRender] = useState(0);
 
@@ -135,9 +138,10 @@ export function useCanvasAssistant({ canvasId, onCanvasChanged }: Options) {
     preferredThinkingLevelRef.current = preferredThinkingLevel;
     const thinkingRequestRef = useRef(0);
     const runsRef = useRef<Map<string, CanvasRun>>(new Map());
+    const unmountedRef = useRef(false);
     const observedInterruptions = useRef(new Set<string>());
-    const openRef = useRef(open);
-    openRef.current = open;
+    const openRef = useRef(effectiveOpen);
+    openRef.current = effectiveOpen;
     const activeCanvasRef = useRef(canvasId);
     activeCanvasRef.current = canvasId;
     const onCanvasChangedRef = useRef(onCanvasChanged);
@@ -169,10 +173,10 @@ export function useCanvasAssistant({ canvasId, onCanvasChanged }: Options) {
     }, [namespace]);
 
     const isLiveRun = useCallback((expectedNs: string, id: string, candidate: CanvasRun) =>
-        namespaceRef.current === expectedNs && runsRef.current.get(`${expectedNs}:${id}`) === candidate, []);
+        !unmountedRef.current && namespaceRef.current === expectedNs && runsRef.current.get(`${expectedNs}:${id}`) === candidate, []);
 
     const rerenderIfActive = useCallback((id: string) => {
-        if (activeCanvasRef.current === id) forceRender((value) => value + 1);
+        if (!unmountedRef.current && activeCanvasRef.current === id) forceRender((value) => value + 1);
     }, []);
 
     const setPermissionMode = useCallback((mode: AssistantPermissionMode) => {
@@ -186,9 +190,14 @@ export function useCanvasAssistant({ canvasId, onCanvasChanged }: Options) {
     const setThinkingLevel = useCallback(async (level: AssistantThinkingLevel) => {
         const originNamespace = namespaceRef.current;
         const targetCanvas = activeCanvasRef.current;
+        const selected = assistantThinkingLevel(level);
+        if (!targetCanvas) {
+            scopedLocalStorage.setItem(THINKING_STORAGE_KEY, selected);
+            setPreferredThinkingLevel(selected);
+            return;
+        }
         const run = runFor(targetCanvas);
         if (run.streaming || run.recovery || run.sessionBusy || run.compacting) return;
-        const selected = assistantThinkingLevel(level);
         const previous = run.thinkingLevel;
         const requestSeq = ++thinkingRequestRef.current;
         if (!run.sessionId || !run.sessionId.startsWith("durable:")) {
@@ -220,7 +229,9 @@ export function useCanvasAssistant({ canvasId, onCanvasChanged }: Options) {
     }, [isLiveRun, rerenderIfActive, runFor]);
 
     useEffect(() => {
+        unmountedRef.current = false;
         return () => {
+            unmountedRef.current = true;
             for (const [key, run] of runsRef.current) {
                 ++run.historyRequest;
                 run.historyInFlight = 0;
@@ -244,6 +255,7 @@ export function useCanvasAssistant({ canvasId, onCanvasChanged }: Options) {
     }, []);
 
     const loadHistory = useCallback(async (targetCanvas: string, sessionId?: string) => {
+        if (!targetCanvas) return false;
         const originNamespace = namespaceRef.current;
         const run = runFor(targetCanvas);
         const request = ++run.historyRequest;
@@ -333,7 +345,7 @@ export function useCanvasAssistant({ canvasId, onCanvasChanged }: Options) {
 
     // 打开面板或切画布时补齐这条画布的历史；已经载入过就不重复拉。
     useEffect(() => {
-        if (!open) return;
+        if (!effectiveOpen || !canvasId) return;
         let reading = false;
         const timer = setInterval(() => {
             const run = runFor(canvasId);
@@ -342,11 +354,11 @@ export function useCanvasAssistant({ canvasId, onCanvasChanged }: Options) {
             void loadHistory(canvasId).finally(() => { reading = false; });
         }, 2000);
         return () => clearInterval(timer);
-    }, [canvasId, loadHistory, open, runFor]);
+    }, [canvasId, effectiveOpen, loadHistory, runFor]);
 
     const statusResumeKey = assistantStatusResumeKey(status);
     useEffect(() => {
-        if (!open) return;
+        if (!effectiveOpen || !canvasId) return;
         const run = runFor(canvasId);
         if (!shouldAutoLoadHistory(run, statusRef.current)) return;
         if (run.historyInFlight > 0) {
@@ -354,14 +366,17 @@ export function useCanvasAssistant({ canvasId, onCanvasChanged }: Options) {
             return;
         }
         void loadHistory(canvasId);
-    }, [canvasId, loadHistory, open, runFor, statusResumeKey]);
+    }, [canvasId, effectiveOpen, loadHistory, runFor, statusResumeKey]);
 
-    const send = useCallback(async (text: string, selectedNodeIds: string[], references: AgentChatReference[] = [], input: { attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[]; permissionMode?: AssistantPermissionMode} = {}) => {
+    const send = useCallback(async (text: string, selectedNodeIds: string[], references: AgentChatReference[] = [], input: { attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[]; permissionMode?: AssistantPermissionMode; canvasId?: string } = {}) => {
+        if (unmountedRef.current) return;
         const message = text.trim();
         if (!message && !input.attachments?.length) return;
         // 发送时冻结归属：此后即使用户切到别的画布，结果也只写回这条记录。
         const originNamespace = namespaceRef.current;
-        const targetCanvas = activeCanvasRef.current;
+        const targetCanvas = input.canvasId?.trim() || activeCanvasRef.current;
+        if (!targetCanvas) return;
+        if (input.canvasId?.trim()) activeCanvasRef.current = targetCanvas;
         const selectedSnapshot = [...selectedNodeIds];
         const referenceSnapshot = references.map((reference) => ({ ...reference }));
         const attachments = (input.attachments || []).map(item => ({ ...item }));
@@ -734,6 +749,7 @@ export function useCanvasAssistant({ canvasId, onCanvasChanged }: Options) {
     const refreshMandate = useCallback(async () => {
         const originNamespace = namespaceRef.current;
         const targetCanvas = activeCanvasRef.current;
+        if (!targetCanvas) return;
         const run = runFor(targetCanvas);
         try {
             const res = await listAssistantMandates(targetCanvas, run.sessionId ?? undefined);
@@ -747,13 +763,14 @@ export function useCanvasAssistant({ canvasId, onCanvasChanged }: Options) {
 
     const createMandate = useCallback(async (input: CreateAssistantMandateInput) => {
         const originNamespace = namespaceRef.current;
-        const targetCanvas = activeCanvasRef.current;
+        const targetCanvas = input.canvasId?.trim() || activeCanvasRef.current;
+        if (!targetCanvas) return null;
         const run = runFor(targetCanvas);
         setMandateBusy(true);
         try {
             const res = await createAssistantMandate({
                 ...input,
-                canvasId: input.canvasId || targetCanvas,
+                canvasId: targetCanvas,
                 ...(input.sessionId || run.sessionId ? { sessionId: input.sessionId || run.sessionId || undefined } : {}),
             });
             if (!isLiveRun(originNamespace, targetCanvas, run)) return null;
@@ -863,7 +880,7 @@ export function useCanvasAssistant({ canvasId, onCanvasChanged }: Options) {
 
     return {
         canvasId,
-        open,
+        open: effectiveOpen,
         setOpen,
         width,
         setWidth,
@@ -885,8 +902,8 @@ export function useCanvasAssistant({ canvasId, onCanvasChanged }: Options) {
         revokeActiveMandate,
         approvePendingTool,
         rejectPendingTool,
-        historyLoaded: run.historyLoaded,
-        historyError: shouldSuppressAssistantHistoryError(status, run) ? null : run.historyError,
+        historyLoaded: canvasId ? run.historyLoaded : true,
+        historyError: canvasId ? (shouldSuppressAssistantHistoryError(status, run) ? null : run.historyError) : null,
         sessionBusy: run.sessionBusy,
         reloadHistory: () => loadHistory(canvasId),
         pendingUserText: run.pendingUserText,

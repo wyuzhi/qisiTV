@@ -162,6 +162,14 @@ export function useCanvasProjectMediaAndSelection({
         startUploadStatus,
     } = uploads;
 
+    useEffect(() => {
+        if (!projectLoaded || readOnly || searchParams.get("assetPicker") !== "1") return;
+        openAssetsAtPosition();
+        const next = new URLSearchParams(searchParams);
+        next.delete("assetPicker");
+        setSearchParams(next, { replace: true });
+    }, [openAssetsAtPosition, projectLoaded, readOnly, searchParams, setSearchParams]);
+
     const replaceCanvasNodeMedia = useCallback((node: CanvasNodeData) => handleUploadRequest(node.id), [handleUploadRequest]);
     const { linkedProjectQuery, refetchLinkedProject, archiveNodesToLinkedFolder, reloadCanvasNodeResource } = useCanvasResourceHandoff({
         projectId,

@@ -78,12 +78,12 @@ type Props = {
         accept: string;
         description: string;
         onUpload: (files: FileList) => Promise<string[]>;
-        external?: {
-            accept: string;
-            description: string;
-            canUploadSourceIds?: string[];
-            onUpload: (files: FileList, folderId: string | undefined, sourceId?: string) => Promise<AssetLibraryPickerItem[]>;
-        };
+    };
+    externalUpload?: {
+        accept: string;
+        description: string;
+        canUploadSourceIds: string[];
+        onUpload: (files: FileList, folderId: string | undefined, sourceId: string) => Promise<AssetLibraryPickerItem[]>;
     };
     onClose: () => void;
     onConfirm: (ids: string[], selectedItems: AssetLibraryPickerItem[]) => Promise<void> | void;
@@ -142,6 +142,7 @@ export function AssetLibraryPickerContent({
     folderActionLabel = "将文件夹放到画布",
     folderActionSource = "all",
     upload,
+    externalUpload,
     onClose,
     onConfirm,
     onFolderAction,
@@ -400,24 +401,22 @@ export function AssetLibraryPickerContent({
         }
     };
 
-    const canUploadActivePluginSource = Boolean(
-        isPluginSource
-        && upload?.external
-        && (!upload.external.canUploadSourceIds || (activePluginSource && upload.external.canUploadSourceIds.includes(activePluginSource.sourceId))),
-    );
+    const activeExternalUpload = isPluginSource && activePluginSource
+        && externalUpload?.canUploadSourceIds.includes(activePluginSource.sourceId) ? externalUpload : undefined;
+    const activeUpload = isPluginSource ? activeExternalUpload : upload;
     const handleUpload = async (files: FileList | null) => {
-        if (!files?.length || working || (!isPluginSource && !upload) || (isPluginSource && !canUploadActivePluginSource)) return;
+        if (!files?.length || working || !activeUpload) return;
         setWorking(true);
         setError("");
         setUploadingCount(files.length);
         try {
-            if (isPluginSource) {
-                const items = await upload!.external!.onUpload(files, folderId === "all" ? undefined : folderId, activePluginSource?.sourceId);
+            if (activeExternalUpload && activePluginSource) {
+                const items = await activeExternalUpload.onUpload(files, folderId === "all" ? undefined : folderId, activePluginSource.sourceId);
                 setUploadedItems((current) => [...current, ...items]);
                 const ids = items.map((item) => item.id);
                 if (ids.length) setSelected((current) => new Set(multiple ? [...current, ...ids] : ids.slice(-1)));
-            } else {
-                const ids = await upload!.onUpload(files);
+            } else if (upload) {
+                const ids = await upload.onUpload(files);
                 if (ids.length) {
                     setUploadedLocalIds((current) => new Set([...current, ...ids]));
                     setSelected((current) => new Set(multiple ? [...current, ...ids] : ids.slice(-1)));
@@ -488,7 +487,6 @@ export function AssetLibraryPickerContent({
             ),
         })),
     ];
-    const activeUpload = isPluginSource ? (canUploadActivePluginSource ? upload?.external : undefined) : upload;
     const uploading = uploadingCount > 0;
     useEffect(() => () => {
         controlledSetWorking?.(false);

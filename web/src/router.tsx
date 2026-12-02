@@ -101,6 +101,7 @@ export const router = createWorkspaceRouter([
         children: [
             { path: "/", element: deferred(<HomePage />) },
             { path: "/create", element: deferred(<CreatePage />) },
+            { path: "/launch", element: deferred(<CreatePage />) },
             {
                 path: "/tasks",
                 // 独立任务页已下线，保留旧链接重定向回首页避免 404。

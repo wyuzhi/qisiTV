@@ -20,6 +20,10 @@ export function preloadWorkspaceRoute(pathnameOrSlug: string) {
         void (segments.length > 1 ? loadCanvasProjectPage() : workspaceRouteLoaders.canvas());
         return;
     }
+    if (slug === "launch") {
+        void workspaceRouteLoaders.create();
+        return;
+    }
     const load = workspaceRouteLoaders[slug as keyof typeof workspaceRouteLoaders];
     if (load) void load();
 }

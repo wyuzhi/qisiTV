@@ -59,6 +59,12 @@ export function AssetPickerModal({ open, multiple = true, onInsert, onClose }: P
             folders={externalAssetSources.folders}
             externalLoading={externalAssetSources.loading}
             footerNote={externalAssetSources.error || undefined}
+            externalUpload={{
+                accept: "image/*",
+                description: "写入支持上传的外部素材源",
+                canUploadSourceIds: externalAssetSources.sources.filter((source) => source.canUpload).map((source) => source.id),
+                onUpload: externalAssetSources.uploadExternalFiles,
+            }}
             multiple={multiple}
             confirmLabel={(count) => `插入已选素材${count ? `（${count}）` : ""}`}
             emptyDescription="先在素材库中添加图片、视频、音频或文本。"

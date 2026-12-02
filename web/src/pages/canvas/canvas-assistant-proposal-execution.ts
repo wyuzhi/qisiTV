@@ -17,7 +17,7 @@ type ProposalExecution = {
     prepare: () => Promise<ConfirmedGenerationInputs>;
     /** 优先走后端统一生成单确认；返回 null 时回退到页面多输出生成器。 */
     confirmOrder?: (confirmedInputs: ConfirmedGenerationInputs) => Promise<{ taskIds: string[]; continuationId?: string } | null>;
-    generate: (nodeId: string, mode: "image" | "video", prompt: string, options?: CanvasNodeGenerationOptions) => Promise<unknown>;
+    generate?: (nodeId: string, mode: "image" | "video", prompt: string, options?: CanvasNodeGenerationOptions) => Promise<unknown>;
     markHandled: (proposalId: string) => void;
     notify: (content: string) => void;
     stillOwns?: () => boolean;
@@ -122,6 +122,10 @@ export async function executeAssistantProposal({ proposal, nodes, claims, isHand
         }
         if (kind === "audio" || kind === "mixed" || !modelKey) {
             notify("请通过统一生成方案确认混合素材或配音任务。");
+            return;
+        }
+        if (!generate) {
+            notify(ASSISTANT_PROPOSAL_BLOCKED_TEXT.editor_required);
             return;
         }
         await Promise.allSettled(confirmedTargets.map(async (node) => {

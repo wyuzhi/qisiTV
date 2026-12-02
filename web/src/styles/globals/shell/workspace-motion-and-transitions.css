@@ -1,0 +1,44 @@
+@keyframes workspace-state-enter {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .workspace-state { animation: none; }
+    :where(.ant-btn:not(:disabled)):active { transform: none; }
+    .canvas-node-panel-placement-change { animation: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .aceternity-comet-card,
+    .aceternity-dock-command,
+    .aceternity-floating-panel,
+    .canvas-menu-item,
+    .canvas-node-shell,
+    .canvas-frame-shell,
+    .canvas-folder-preview,
+    .canvas-folder-front,
+    .canvas-folder-front-media > img,
+    .canvas-folder-front-media > .cached-resource-image-shell > img,
+    .canvas-folder-front-media > video,
+    .canvas-folder-preview-card {
+        transform: none !important;
+        transition-duration: 0.01ms !important;
+    }
+
+    .canvas-connection-flow,
+    .canvas-connection-draft {
+        animation: none;
+    }
+}
+
+::view-transition-old(root),
+::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+}
+
+html[data-theme-switching="true"] :where(.canvas-node-shell, .aceternity-comet-card, .aceternity-floating-panel, .canvas-connection-flow, .canvas-connection-draft) {
+    animation: none !important;
+    transition: none !important;
+}

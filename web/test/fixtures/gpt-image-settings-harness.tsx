@@ -5,7 +5,6 @@ import { canvasThemes } from "../../src/lib/canvas-theme";
 import { defaultConfig, createModelChannel, normalizeConfigSnapshot, type AiConfig } from "../../src/stores/use-config-store";
 import { defaultModelCapabilityConfig } from "../../src/lib/model-capabilities";
 import { submitBackendGenerationTask } from "../../src/services/api/generation-task";
-import { qualityOptions } from "../../src/pages/create/creation-types";
 
 const models = ["gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst", "dola-seedream-5-0-pro-260628", "doubao-seedream-5-0-260128"];
 const legacyProfile = defaultModelCapabilityConfig("openai-image", "gpt-image-2");
@@ -23,7 +22,6 @@ function Harness() {
         </select></label>
         <ImageSettingsPanel config={config} theme={canvasThemes[theme]} onConfigChange={(key, value) => setConfig((old) => ({ ...old, [key]: value }))} />
         <button onClick={async () => { setStatus(""); try { await submitBackendGenerationTask({ config, mode: "image", prompt: "fixture cat", projectId: "fixture-project" }); setStatus("已校验"); } catch (error) { setStatus(String(error)); } }}>校验请求</button>
-        <output data-testid="creation-labels">{qualityOptions.filter((item) => ["xhigh", "max"].includes(item.value)).map((item) => item.label).join("、")}</output>
         <output data-testid="selection">{JSON.stringify({ quality: config.quality, size: config.size })}</output>
         <output role="status">{status}</output>
     </main>;

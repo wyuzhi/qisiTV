@@ -22,7 +22,6 @@ function makeMinimalFixture(t) {
         "web/public/mediapipe/wasm",
         "web/public/three/basis",
         "web/public/canvas/models",
-        "web/public/welcome",
         "web/src/lib/canvas",
         "agent-host",
         "backend/internal/skills/seed",
@@ -37,7 +36,6 @@ function makeMinimalFixture(t) {
     writeFileSync(resolve(root, "agent-host/package.json"), JSON.stringify({ dependencies: { "@earendil-works/pi-ai": "1.5.0" } }));
     writeFileSync(resolve(root, "backend/go.mod"), "module example.com/test\n\ngo 1.26.0\n\nrequire github.com/gin-gonic/gin v1.12.0\nrequire golang.org/x/sys v0.49.0 // indirect\n");
     writeFileSync(resolve(root, "web/public/canvas/models/facecap.glb"), "glb");
-    writeFileSync(resolve(root, "web/public/welcome/credits.html"), "<html></html>");
     writeFileSync(resolve(root, "web/src/lib/canvas/camera-prompt-library.ts"), "// ported");
     writeFileSync(
         resolve(root, "plugin-packages/runway-video/LICENSE"),
@@ -94,7 +92,6 @@ function makeMinimalFixture(t) {
             "`web/public/mediapipe/wasm/*`",
             "`web/public/three/basis/*`",
             "`web/public/canvas/models/facecap.glb`",
-            "`web/public/welcome/credits.html`",
             "`web/src/lib/canvas/camera-prompt-library.ts`",
             "`plugin-packages/runway-video/LICENSE`",
         ].join("\n"),

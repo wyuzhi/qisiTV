@@ -255,7 +255,7 @@ test.skipIf(!enabled)("所有视频入口按需准备预览，失败可重试，
 test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事件、videoWidth=0），各播放入口自动切兼容 H.264 副本且兼容仍无画面时停音报错", async () => {
     const env = await startVideoHarnessEnv(0.8);
     try {
-        for (const surface of ["canvas", "viewer", "creation", "storyboard", "assistantOutput", "attachment", "drawer", "thumbnail"]) {
+        for (const surface of ["canvas", "viewer", "storyboard", "assistantOutput", "attachment", "drawer", "thumbnail"]) {
             env.state.mode = "audio-only-video";
             env.state.prepares = 0;
             env.state.status = "none";
@@ -330,7 +330,6 @@ test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事
         for (const [surface, retryLabel] of [
             ["canvas", "重新加载"],
             ["viewer", "重试"],
-            ["creation", "重新加载"],
             ["storyboard", "重新加载"],
             ["drawer", /重\s*试/],
             ["attachment", "重读预览"],

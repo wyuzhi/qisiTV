@@ -10,7 +10,6 @@ import { buildVideoGenerationMetadata } from "../src/lib/canvas/canvas-project-g
 import { hasDeclaredModelCapability, modelCompatibilityError, resolveModelGenerationDefaults } from "../src/lib/model-selection";
 import { CanvasNodeType } from "../src/types/canvas";
 import { prepareBackendGenerationTask } from "../src/services/api/generation-task";
-import { creationReferenceLimitsFor, reconcileCreationAttachmentLimit } from "../src/pages/create/creation-references";
 import { createModelChannel, defaultConfig, normalizeConfigSnapshot, type ModelChannel } from "../src/stores/use-config-store";
 
 const catalog = ["managed-video-catalog.json", "managed-video-catalog-live.json"].flatMap((name) => JSON.parse(readFileSync(new URL(`../../backend/internal/beeftv/testdata/${name}`, import.meta.url), "utf8")).data) as Array<{ id: string; video_capabilities: unknown; video_capabilities_version?: string }>;
@@ -73,11 +72,6 @@ test("a missing or invalid directory keeps a previous version but never invents 
     expect(modelCompatibilityError(config, config.model, { capability: "video" })).toBe("");
     const html = renderToStaticMarkup(<VideoSettingsPanel config={config} theme={canvasThemes.dark} onConfigChange={() => {}} />);
     expect(html).toContain("分辨率");
-    const attachments = [{ id: "old-image", type: "image/png", name: "original.png", url: "https://storage.example/original.png" }];
-    const references = [{ id: "old-image", attachmentId: "old-image", label: "原图", kind: "image" as const }];
-    const kept = reconcileCreationAttachmentLimit(attachments, references, creationReferenceLimitsFor("video", modelCapabilityConfigFor(config, config.model), { videoReferencesDeclared: false }));
-    expect(kept.attachments).toBe(attachments);
-    expect(kept.removedReferences).toHaveLength(0);
     const explicit = { videoSeconds: "9", size: "9:16", vquality: "1080p" };
     expect(resolveModelGenerationDefaults(config, config.model, "video", explicit)).toMatchObject({ videoSeconds: "9", size: "9:16", vquality: "1080" });
     await expect(prepareBackendGenerationTask({ mode: "video", prompt: "scene", config })).resolves.toMatchObject({ type: "canvas_video" });
@@ -147,8 +141,6 @@ test("operation-specific counts promote omni-reference models automatically and 
     );
     expect(klingShotMeta.videoEditOperation).toBe("image_to_video");
     await expect(prepareBackendGenerationTask({ mode: "video", prompt: "scene", config, referenceImages: images, metadata })).resolves.toMatchObject({ type: "canvas_video", operation: "reference_to_video" });
-    const kept = reconcileCreationAttachmentLimit(images, [], creationReferenceLimitsFor("video", modelCapabilityConfigFor(config, config.model)));
-    expect(kept.attachments).toBe(images);
     for (const operationReferences of [{ image_to_video: { maxImages: 2.5 } }, { image_to_video: { minImages: 3, maxImages: 2 } }, { unknown: { maxImages: 2 } }]) {
         expect(sanitizeServerVideoCapability({ ...video, operationReferences })).toBeNull();
     }

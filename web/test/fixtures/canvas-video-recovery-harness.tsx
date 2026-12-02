@@ -9,7 +9,6 @@ import { canvasThemes } from "../../src/lib/canvas-theme";
 import { CanvasNodeType } from "../../src/types/canvas";
 import { AssetMediaPreview } from "../../src/components/asset-media-preview";
 import { AssetVideoPreview } from "../../src/pages/assets";
-import { CreationMediaPreviewModal } from "../../src/pages/create/creation-workspace";
 import { CanvasAssistantAttachments } from "../../src/pages/canvas/canvas-assistant-attachments";
 import { CanvasAssistantOutputs } from "../../src/pages/canvas/canvas-assistant-outputs";
 
@@ -23,7 +22,6 @@ function Harness() {
     const staleSilent = params.get("staleSilent") === "1";
     const src = params.get("silentVideo") === "1" ? "/api/resources/silent-video/file" : "/api/resources/video/file";
     if (surface === "viewer") return <App><CanvasVideoViewer node={{ id: "video", title: "视频预览", type: CanvasNodeType.Video, width: 320, height: 240, position: { x: 0, y: 0 }, metadata: { content: "/api/resources/video/file", storageKey: "resource:video", status: "success", mimeType: "video/mp4" } }} onClose={() => {}} /></App>;
-    if (surface === "creation") return <App><CreationMediaPreviewModal url="/api/resources/video/file" type="video" storageKey="resource:video" onClose={() => {}} /></App>;
     if (surface === "storyboard") return <App><AssetPreviewModal node={{ id: "video", title: "视频预览", type: CanvasNodeType.Video, width: 320, height: 240, position: { x: 0, y: 0 }, metadata: { content: "/api/resources/video/file", status: "success", mimeType: "video/mp4" } }} onClose={() => {}} /></App>;
     if (surface === "assistantOutput") return <App><CanvasAssistantOutputs outputs={[{ taskId: "video-task", kind: "video", sourceRevision: 1 }]} /></App>;
     if (surface === "attachment") return <CanvasAssistantAttachments attachments={[{ resourceId: "video", kind: "video", name: "视频", mimeType: "video/mp4", bytes: 100, purpose: "analysis" }]} />;
