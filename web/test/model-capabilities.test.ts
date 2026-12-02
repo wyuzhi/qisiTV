@@ -159,6 +159,22 @@ test("APIMart NewAPI channel exposes Seedance multimodal reference operations", 
     assert.ok(!profile.operations.includes("audio_to_video"));
 });
 
+test("Agnes video defaults match provider-prefixed model IDs (#682)", () => {
+    const standard = defaultModelCapabilityConfig("agnes-video", "agnes-ai/agnes-video-2.5").video!;
+    assert.deepEqual(standard.resolutions, ["720P", "960P", "2K"]);
+    assert.equal(standard.references.maxImages, 9);
+    assert.equal(standard.references.maxVideos, 3);
+    assert.ok(standard.operations.includes("reference_to_video"));
+    assert.ok(standard.operations.includes("audio_to_video"));
+
+    const flash = defaultModelCapabilityConfig("agnes-video", "agnes-ai/agnes-video-2.5-flash").video!;
+    assert.deepEqual(flash.resolutions, ["720P"]);
+    assert.equal(flash.references.maxImages, 5);
+    assert.equal(flash.references.maxVideos, 0);
+    assert.ok(flash.operations.includes("reference_to_video"));
+    assert.ok(flash.operations.includes("audio_to_video"));
+});
+
 test("BeefTV generic newapi Seedance accepts mixed image and video references when backend capability profile is present", () => {
     const model = "beeftv::seedance-2.0-fast";
     const base = defaultModelCapabilityConfig("newapi", "seedance-2.0-fast");

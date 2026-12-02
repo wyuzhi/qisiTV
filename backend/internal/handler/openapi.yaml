@@ -156,7 +156,7 @@ paths:
       description: 不接受客户端密钥或价格；读取上游目录并保存可信能力和报价。连接改变或读取失败时返回错误。
       responses:
         "200":
-          description: 信封 data.models 为已保存的上游目录项
+          description: 信封 data.models 为已保存的上游目录项，data.localWhisperConfigured 表示本机 Whisper 转写服务是否已配置
   /beeftv/connection/sync:
     post:
       tags: [beeftv]

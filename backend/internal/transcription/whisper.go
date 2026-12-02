@@ -53,7 +53,7 @@ func NewClient(baseURL string) *Client {
 
 func (c *Client) Transcribe(ctx context.Context, wavPath string, language string) (Transcript, error) {
 	if c == nil || c.BaseURL == "" {
-		return Transcript{}, fmt.Errorf("本地转写服务未配置：请设置 %s", BaseURLEnv)
+		return Transcript{}, fmt.Errorf("%s", LocalWhisperUnconfiguredMessage)
 	}
 	wantCloudWordGranularity := c.WordTimestamps && c.Model != ""
 	transcript, status, errHint, err := c.doTranscribe(ctx, wavPath, language, wantCloudWordGranularity)

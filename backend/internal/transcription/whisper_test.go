@@ -95,6 +95,20 @@ func TestExtForMIMEAndTranscribable(t *testing.T) {
 	}
 }
 
+func TestClientTranscribeRejectsUnconfiguredWithUserGuidance(t *testing.T) {
+	t.Setenv(BaseURLEnv, "")
+	if LocalWhisperConfigured() {
+		t.Fatal("LocalWhisperConfigured() = true, want false when env is empty")
+	}
+	if _, err := NewClient("").Transcribe(context.Background(), "/tmp/missing.wav", ""); err == nil || !strings.Contains(err.Error(), "未配置语音转写服务") || strings.Contains(err.Error(), BaseURLEnv) {
+		t.Fatalf("unconfigured error = %v, want plain-language guidance without env var", err)
+	}
+	t.Setenv(BaseURLEnv, "http://127.0.0.1:8178")
+	if !LocalWhisperConfigured() {
+		t.Fatal("LocalWhisperConfigured() = false, want true when env is set")
+	}
+}
+
 func TestClientTranscribeRejectsEmptySpeech(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/inference" {

@@ -3,9 +3,17 @@ package transcription
 import (
 	"context"
 	"io"
+	"os"
+	"strings"
 )
 
 const BaseURLEnv = "CANVAS_WHISPER_BASE_URL"
+
+const LocalWhisperUnconfiguredMessage = "未配置语音转写服务：请在字幕设置中选择可用的云端转写模型，或参考使用文档配置本地 Whisper 服务"
+
+func LocalWhisperConfigured() bool {
+	return strings.TrimSpace(os.Getenv(BaseURLEnv)) != ""
+}
 
 type Segment struct {
 	StartMs int64  `json:"startMs"`

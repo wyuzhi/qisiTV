@@ -168,6 +168,15 @@ func (a *DesktopApp) RuntimeConfig() DesktopRuntimeConfig {
 	}
 }
 
+func (a *DesktopApp) OpenBeefTVDocs() error {
+	ctx, err := a.dialogContext()
+	if err != nil {
+		return err
+	}
+	wailsruntime.BrowserOpenURL(ctx, "https://docs.beeftv.cn/")
+	return nil
+}
+
 func (a *DesktopApp) OpenBeefTVGitHub() error {
 	ctx, err := a.dialogContext()
 	if err != nil {

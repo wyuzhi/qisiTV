@@ -333,6 +333,9 @@ func applyModelSpecificVideoCapability(profile *VideoCapabilityConfig, protocol 
 	}
 	normalizedProtocol := strings.TrimSpace(protocol)
 	normalizedModel := strings.ToLower(strings.TrimSpace(modelName))
+	if idx := strings.LastIndex(normalizedModel, "/"); idx >= 0 {
+		normalizedModel = strings.TrimSpace(normalizedModel[idx+1:])
+	}
 	if model.ChannelInterfaceType(normalizedProtocol) != model.ChannelInterfaceAgnesVideo {
 		return profile
 	}

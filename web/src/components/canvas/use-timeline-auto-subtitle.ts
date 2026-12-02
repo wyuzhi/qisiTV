@@ -1,9 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { DEFAULT_SUBTITLE_TRACK_ID, getSubtitleTracks } from "@/lib/timeline/timeline-tracks";
+import {
+    createTranscriptionCatalogLoader,
+    type TranscriptionCatalogLoader,
+    type TranscriptionModelOption,
+} from "@/lib/timeline/transcription-model-selection";
 import { BeefTVConnectionChangedError } from "@/services/api/beeftv-connection";
 import { ownedResourceIdFromMediaRef, resourceIdFromStorageKey } from "@/services/api/resources";
-import { getTranscriptionModels } from "@/services/api/timeline-tasks";
+import { getTranscriptionCatalog } from "@/services/api/timeline-tasks";
 import {
     attachLocalExecutorResult,
     beginLocalExecutorSession,
@@ -117,11 +122,15 @@ export function useTimelineAutoSubtitle({
     onMarkSubtitleNodesAuthored,
     onDone,
 }: UseTimelineAutoSubtitleOptions) {
-    const [models, setModels] = useState<Array<{ value: string; label: string }>>([]);
-    const [model, setModel] = useState("");
+    const [models, setModels] = useState<TranscriptionModelOption[]>([]);
+    const [model, setModelState] = useState("");
+    const [localWhisperConfigured, setLocalWhisperConfigured] = useState<boolean | null>(null);
     const [loadingModels, setLoadingModels] = useState(false);
     const [running, setRunning] = useState(false);
     const [status, setStatus] = useState("");
+    const modelRef = useRef(model);
+    modelRef.current = model;
+    const userSelectedRef = useRef(false);
     const controllerRef = useRef<AbortController | null>(null);
     const busyRef = useRef(false);
     const mountedRef = useRef(true);
@@ -129,17 +138,49 @@ export function useTimelineAutoSubtitle({
     projectRef.current = projectId || "";
     const draftRef = useRef(draft);
     draftRef.current = draft;
+    const catalogLoaderRef = useRef<TranscriptionCatalogLoader | null>(null);
+    if (!catalogLoaderRef.current) {
+        catalogLoaderRef.current = createTranscriptionCatalogLoader({
+            fetchCatalog: async (signal) => {
+                const catalog = await getTranscriptionCatalog({ signal });
+                return {
+                    models: catalog.models.map((item) => ({ value: item.id, label: item.displayName || item.id })),
+                    localWhisperConfigured: catalog.localWhisperConfigured,
+                };
+            },
+            isMounted: () => mountedRef.current,
+            isBusy: () => busyRef.current,
+            getCurrentModel: () => modelRef.current,
+            isUserSelected: () => userSelectedRef.current,
+            onLoadingChange: setLoadingModels,
+            onClearStatusBeforeRefresh: () => setStatus(""),
+            onCatalogApplied: (resolved) => {
+                setModels(resolved.models);
+                setLocalWhisperConfigured(resolved.localWhisperConfigured);
+                setModelState(resolved.model);
+                if (resolved.shouldSetStatus) setStatus(resolved.status);
+            },
+            onError: (error, { silentOnError, shouldSetStatus }) => {
+                if (error instanceof BeefTVConnectionChangedError) return;
+                if (!silentOnError && shouldSetStatus) {
+                    setStatus(error instanceof Error ? error.message : "读取转写模型失败");
+                }
+            },
+        });
+    }
 
     useEffect(() => {
         mountedRef.current = true;
         return () => {
             mountedRef.current = false;
+            catalogLoaderRef.current?.dispose();
             controllerRef.current?.abort();
         };
     }, []);
 
     useEffect(() => {
         if (!open) {
+            catalogLoaderRef.current?.reset();
             controllerRef.current?.abort();
             busyRef.current = false;
             setRunning(false);
@@ -147,26 +188,23 @@ export function useTimelineAutoSubtitle({
         }
     }, [open]);
 
+    const setModel = useCallback((nextModel: string) => {
+        userSelectedRef.current = true;
+        setModelState(nextModel);
+        setStatus("");
+    }, []);
+
     const { targets, fromSelection } = useMemo(
         () => resolveTranscribableClips(draft, nodes, selectedClipIds),
         [draft, nodes, selectedClipIds],
     );
 
-    const refreshModels = useCallback(async () => {
-        setLoadingModels(true);
-        setStatus("");
-        try {
-            const list = await getTranscriptionModels();
-            if (!mountedRef.current) return;
-            setModels(list.map((item) => ({ value: item.id, label: item.displayName || item.id })));
-            if (!list.length) setStatus("当前连接没有可用的云端转写模型，可直接使用本地 whisper.cpp");
-        } catch (error) {
-            if (mountedRef.current && !(error instanceof BeefTVConnectionChangedError)) {
-                setStatus(error instanceof Error ? error.message : "读取转写模型失败");
-            }
-        } finally {
-            if (mountedRef.current) setLoadingModels(false);
-        }
+    const refreshModels = useCallback((options?: { silentOnError?: boolean }) => {
+        return catalogLoaderRef.current!.refresh(options);
+    }, []);
+
+    const ensureModelsLoaded = useCallback(() => {
+        void catalogLoaderRef.current!.ensureLoaded();
     }, []);
 
     const cancel = useCallback(() => {
@@ -177,7 +215,7 @@ export function useTimelineAutoSubtitle({
     }, []);
 
     const run = useCallback(async () => {
-        if (busyRef.current) return;
+        if (busyRef.current || catalogLoaderRef.current?.isLoading()) return;
         const ownedProjectId = projectRef.current.trim();
         if (!ownedProjectId) {
             setStatus("请先保存项目后再使用自动识别字幕");
@@ -294,8 +332,10 @@ export function useTimelineAutoSubtitle({
         models,
         model,
         setModel,
+        localWhisperConfigured,
         loadingModels,
         refreshModels,
+        ensureModelsLoaded,
         running,
         status,
         targetsCount: targets.length,

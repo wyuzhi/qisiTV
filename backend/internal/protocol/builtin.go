@@ -431,9 +431,17 @@ func agnesAdapter() Adapter {
 	}
 }
 
+func agnesBaseModel(model string) string {
+	trimmed := strings.TrimSpace(model)
+	if idx := strings.LastIndex(trimmed, "/"); idx >= 0 {
+		trimmed = strings.TrimSpace(trimmed[idx+1:])
+	}
+	return strings.ToLower(trimmed)
+}
+
 func buildAgnesCreate(r GenerationRequest) (RequestSpec, error) {
 	model := strings.TrimSpace(r.Model)
-	switch model {
+	switch agnesBaseModel(model) {
 	case "agnes-video-v2.0":
 		body, err := buildAgnesV20Body(r)
 		if err != nil {
@@ -490,7 +498,7 @@ func buildAgnesV25Body(r GenerationRequest) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if r.Model == "agnes-video-2.5-flash" {
+	if agnesBaseModel(r.Model) == "agnes-video-2.5-flash" {
 		if size != "720P" {
 			return nil, fmt.Errorf("Agnes Video 2.5 Flash 仅支持 720P")
 		}
@@ -504,7 +512,7 @@ func buildAgnesV25Body(r GenerationRequest) (map[string]any, error) {
 		return nil, fmt.Errorf("Agnes Video 2.5 size 必须是 720P、960P 或 2K")
 	}
 	body := map[string]any{
-		"model":        r.Model,
+		"model":        strings.TrimSpace(r.Model),
 		"prompt":       r.Prompt,
 		"mode":         mode,
 		"seconds":      strconv.Itoa(seconds),
@@ -607,7 +615,7 @@ func buildAgnesV20Body(r GenerationRequest) (map[string]any, error) {
 	if r.Operation == "reference_to_video" || len(referenceImages) > 0 {
 		return nil, fmt.Errorf("Agnes Video V2.0 不支持角色或风格参考图模式，请改用 Agnes Video 2.5")
 	}
-	body := map[string]any{"model": r.Model, "prompt": r.Prompt}
+	body := map[string]any{"model": strings.TrimSpace(r.Model), "prompt": r.Prompt}
 	mergeExtra(body, r.Extra, "mode", "width", "height", "num_frames", "frame_rate", "num_inference_steps", "seed", "negative_prompt")
 	if r.Duration > 0 {
 		frameRate := 24

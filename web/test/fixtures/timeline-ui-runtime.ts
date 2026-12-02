@@ -58,6 +58,9 @@ export async function cancelGenerationTask(id: string) {
 export async function createTimelineTranscriptionTask() {
     throw new Error("渲染界面验收不应提交转写任务");
 }
+export async function getTranscriptionCatalog() {
+    return { models: [], localWhisperConfigured: false };
+}
 export async function getTranscriptionModels() {
     return [];
 }

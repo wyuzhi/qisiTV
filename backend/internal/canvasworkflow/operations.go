@@ -82,10 +82,10 @@ func OperationByID(id string) Operation {
 func ValidateOperation(n Node) error {
 	op := OperationByID(n.OperationID)
 	if op.ID == "" || n.OperationVersion != op.Version || n.MediaType != op.OutputType {
-		return fmt.Errorf("节点 %s 的操作版本或输出类型无效", n.ID)
+		return fmt.Errorf("「%s」的操作版本或输出类型无效", nodeDisplayName(n))
 	}
 	if strings.HasPrefix(op.ID, "generate.") && n.SourceTaskID == "" && (n.Config["modelOption"] == nil || strings.TrimSpace(fmt.Sprint(n.Config["modelOption"])) == "") {
-		return fmt.Errorf("节点 %s 请选择生成模型", n.ID)
+		return fmt.Errorf("「%s」请选择生成模型", nodeDisplayName(n))
 	}
 	for key, value := range n.Config {
 		found := false
@@ -101,15 +101,15 @@ func ValidateOperation(n Node) error {
 						}
 					}
 					if !ok || math.IsNaN(number) || math.IsInf(number, 0) {
-						return fmt.Errorf("节点 %s 参数 %s 必须为数字", n.ID, key)
+						return fmt.Errorf("「%s」的「%s」参数必须为数字", nodeDisplayName(n), fieldDisplayName(f))
 					}
 				} else if _, ok := value.(string); !ok {
-					return fmt.Errorf("节点 %s 参数 %s 必须为文本", n.ID, key)
+					return fmt.Errorf("「%s」的「%s」参数必须为文本", nodeDisplayName(n), fieldDisplayName(f))
 				}
 			}
 		}
 		if !found {
-			return fmt.Errorf("节点 %s 不支持参数 %s", n.ID, key)
+			return fmt.Errorf("「%s」不支持参数「%s」", nodeDisplayName(n), key)
 		}
 	}
 	if op.ID == CharacterReplacementOperation {
@@ -119,7 +119,7 @@ func ValidateOperation(n Node) error {
 		start := operationNumber(n.Config["startSeconds"])
 		end := operationNumber(n.Config["endSeconds"])
 		if start < 0 || end <= start {
-			return fmt.Errorf("节点 %s 裁剪结束时间必须大于开始时间", n.ID)
+			return fmt.Errorf("「%s」裁剪结束时间必须大于开始时间", nodeDisplayName(n))
 		}
 	}
 	if strings.HasSuffix(op.ID, ".ai-upscale") {
@@ -143,22 +143,22 @@ func operationNumber(value any) float64 {
 }
 func ValidatePort(from, to Node, e Edge, edges []Edge) error {
 	if e.FromPort != "output" || e.Order < 0 {
-		return fmt.Errorf("节点 %s 的输出端口或顺序无效", from.ID)
+		return fmt.Errorf("「%s」的输出连接无效，请重新连线", nodeDisplayName(from))
 	}
 	for _, p := range OperationByID(to.OperationID).Inputs {
 		if e.ToPort == p.ID {
 			if from.MediaType != p.MediaType {
-				return fmt.Errorf("节点 %s 端口 %s 素材类型不匹配", to.ID, p.ID)
+				return fmt.Errorf("「%s」的「%s」输入与所连素材类型不匹配", nodeDisplayName(to), portDisplayName(p))
 			}
 			for _, other := range edges {
 				if other.To == e.To && other.ToPort == e.ToPort && other != e && (!p.Multiple || other.Order == e.Order) {
-					return fmt.Errorf("节点 %s 端口 %s 的槽位重复", to.ID, p.ID)
+					return fmt.Errorf("「%s」的「%s」输入存在重复连线", nodeDisplayName(to), portDisplayName(p))
 				}
 			}
 			return nil
 		}
 	}
-	return fmt.Errorf("节点 %s 的输入端口 %s 无效", to.ID, e.ToPort)
+	return fmt.Errorf("「%s」的输入端口无效，请重新连线", nodeDisplayName(to))
 }
 
 // Normalize annotates legacy definitions without touching their private recipes.

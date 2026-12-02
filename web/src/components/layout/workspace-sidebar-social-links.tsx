@@ -1,6 +1,6 @@
 import { Popover } from "antd";
 import { WorkspaceSidebarTooltip } from "./workspace-sidebar-tooltip";
-import { ArrowLeft, Globe, MessagesSquare, Star } from "lucide-react";
+import { ArrowLeft, BookOpen, Globe, MessagesSquare, Star } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
@@ -38,6 +38,12 @@ export function WorkspaceSidebarSocialLinks({ collapsed, onExpand }: { collapsed
     }, [active, collapsed]);
 
     const close = () => setExpanded(false);
+    const openDocs = async (event: React.MouseEvent<HTMLAnchorElement>) => {
+        const openInBrowser = getDesktopAppBinding()?.OpenBeefTVDocs;
+        if (!openInBrowser) return;
+        event.preventDefault();
+        await openInBrowser();
+    };
     const openGitHub = async (event: React.MouseEvent<HTMLAnchorElement>) => {
         const openInBrowser = getDesktopAppBinding()?.OpenBeefTVGitHub;
         if (!openInBrowser) return;
@@ -57,8 +63,29 @@ export function WorkspaceSidebarSocialLinks({ collapsed, onExpand }: { collapsed
         await openInBrowser();
     };
 
+    const docsLink = (
+        <a
+            className={cn("app-workspace-nav-link group relative flex w-full items-center gap-2 rounded-[var(--r-md)] text-left", collapsed && "is-collapsed")}
+            href="https://docs.beeftv.cn/"
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label="使用文档"
+            title={collapsed ? undefined : "使用文档"}
+            onClick={openDocs}
+        >
+            <span className="app-workspace-nav-main flex min-w-0 items-center gap-2.5">
+                <span className="app-workspace-nav-icon" aria-hidden="true"><BookOpen className="size-4" strokeWidth={1.8} /></span>
+                {!collapsed ? <span className="app-workspace-nav-title truncate">使用文档</span> : null}
+            </span>
+        </a>
+    );
+
     return (
-        <div className="app-workspace-sidebar-contact-row" onKeyDown={(event) => {
+        <>
+            <div className={cn("mb-0.5 grid min-w-0 items-center", collapsed && "justify-items-center")}>
+                {collapsed ? <WorkspaceSidebarTooltip title="使用文档">{docsLink}</WorkspaceSidebarTooltip> : docsLink}
+            </div>
+            <div className="app-workspace-sidebar-contact-row" onKeyDown={(event) => {
             if (active && event.key === "Escape") {
                 event.preventDefault();
                 event.stopPropagation();
@@ -151,5 +178,6 @@ export function WorkspaceSidebarSocialLinks({ collapsed, onExpand }: { collapsed
                 </WorkspaceSidebarTooltip>
             </motion.div>
         </div>
+        </>
     );
 }

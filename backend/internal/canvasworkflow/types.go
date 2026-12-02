@@ -97,6 +97,64 @@ type Run struct {
 	UpdatedAt        time.Time `json:"updatedAt"`
 }
 
+func nodeDisplayName(n Node) string {
+	if title := strings.TrimSpace(n.Title); title != "" {
+		return title
+	}
+	if op := OperationByID(n.OperationID); strings.TrimSpace(op.Name) != "" {
+		return op.Name
+	}
+	switch n.MediaType {
+	case "image":
+		return "图片节点"
+	case "video":
+		return "视频节点"
+	case "audio":
+		return "音频节点"
+	case "text":
+		return "文本节点"
+	default:
+		return "未命名节点"
+	}
+}
+
+func portDisplayName(port InputPort) string {
+	if label := strings.TrimSpace(port.Label); label != "" {
+		return label
+	}
+	switch port.ID {
+	case "prompt":
+		return "提示词"
+	case "referenceImages":
+		return "参考图片"
+	case "referenceVideos":
+		return "参考视频"
+	case "referenceAudios":
+		return "参考音频"
+	case "video":
+		return "视频"
+	case "videos":
+		return "视频片段"
+	case "image":
+		return "图片"
+	case "images":
+		return "图片列表"
+	case "audio":
+		return "音频"
+	case "character":
+		return "目标人物图片"
+	default:
+		return port.ID
+	}
+}
+
+func fieldDisplayName(f Field) string {
+	if label := strings.TrimSpace(f.Label); label != "" {
+		return label
+	}
+	return f.Key
+}
+
 // Validate returns dependency order and rejects graphs whose inputs cannot be used.
 func Validate(d Definition) ([]Node, error) {
 	if d.Version != 1 || len(d.Nodes) == 0 || len(d.Nodes) > 100 || len(d.Edges) > 500 {
@@ -108,19 +166,19 @@ func Validate(d Definition) ([]Node, error) {
 	execution := 0
 	for _, n := range d.Nodes {
 		if n.Role != "operation" && len(n.Config) > 0 {
-			return nil, fmt.Errorf("节点 %s 不支持操作参数", n.ID)
+			return nil, fmt.Errorf("「%s」不支持操作参数", nodeDisplayName(n))
 		}
 		if strings.TrimSpace(n.Title) == "" {
-			return nil, fmt.Errorf("节点 %s 名称不能为空", n.ID)
+			return nil, fmt.Errorf("存在未命名的节点，请填写节点名称")
 		}
 		if n.Role == "constant" && n.MediaType == "text" && strings.TrimSpace(n.Text) == "" {
-			return nil, fmt.Errorf("固定文本节点 %s 内容不能为空", n.ID)
+			return nil, fmt.Errorf("固定文本节点「%s」内容不能为空", nodeDisplayName(n))
 		}
 		if strings.TrimSpace(n.ID) == "" || len(n.ID) > 128 {
 			return nil, fmt.Errorf("节点 ID 无效")
 		}
 		if _, ok := nodes[n.ID]; ok {
-			return nil, fmt.Errorf("节点 ID 重复：%s", n.ID)
+			return nil, fmt.Errorf("工作流包含重复节点，请刷新后重试")
 		}
 		if n.MediaType != "image" && n.MediaType != "video" && n.MediaType != "audio" && n.MediaType != "text" {
 			return nil, fmt.Errorf("节点 %s 的素材类型不支持", n.Title)
@@ -203,7 +261,7 @@ func Validate(d Definition) ([]Node, error) {
 		}
 		if n.Role == "operation" {
 			if n.OperationID == "video.merge" && incoming[n.ID] < 2 {
-				return nil, fmt.Errorf("节点 %s 的 videos 端口至少需要两个片段", n.ID)
+				return nil, fmt.Errorf("「%s」的「视频片段」输入至少需要两个片段", nodeDisplayName(n))
 			}
 			for _, port := range OperationByID(n.OperationID).Inputs {
 				if port.Required {
@@ -214,7 +272,7 @@ func Validate(d Definition) ([]Node, error) {
 						}
 					}
 					if count == 0 {
-						return nil, fmt.Errorf("节点 %s 缺少端口 %s", n.ID, port.ID)
+						return nil, fmt.Errorf("「%s」缺少「%s」输入", nodeDisplayName(n), portDisplayName(port))
 					}
 				}
 			}

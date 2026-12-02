@@ -376,6 +376,85 @@ func TestAgnesVideo25AllowsCustomDuration(t *testing.T) {
 	}
 }
 
+func TestAgnesSupportsProviderPrefixedModelIDsVerbatim(t *testing.T) {
+	adapter, _ := Builtins().Get("agnes-video")
+
+	t.Run("agnes-video-2.5 prefixed", func(t *testing.T) {
+		modelID := "agnes-ai/agnes-video-2.5"
+		spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+			Model: modelID, Prompt: "prefixed clip", Duration: 5, Resolution: "960P", AspectRatio: "16:9",
+		}})
+		if err != nil {
+			t.Fatalf("BuildCreate() error = %v", err)
+		}
+		body := spec.Body.(map[string]any)
+		if body["model"] != modelID || body["size"] != "960P" || body["mode"] != "text" {
+			t.Fatalf("create body = %#v", body)
+		}
+		poll, err := adapter.BuildPoll(context.Background(), PollContext{Model: modelID, TaskID: "video-1"})
+		if err != nil {
+			t.Fatalf("BuildPoll() error = %v", err)
+		}
+		if poll.Path != "/agnesapi?video_id=video-1&model_name=agnes-ai%2Fagnes-video-2.5" {
+			t.Fatalf("poll path = %q", poll.Path)
+		}
+	})
+
+	t.Run("agnes-video-2.5-flash prefixed enforces flash rules and keeps full model", func(t *testing.T) {
+		modelID := "agnes-ai/agnes-video-2.5-flash"
+		spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+			Model: modelID, Prompt: "flash clip", Duration: 5, Resolution: "720P", AspectRatio: "16:9",
+		}})
+		if err != nil {
+			t.Fatalf("BuildCreate() error = %v", err)
+		}
+		if body := spec.Body.(map[string]any); body["model"] != modelID || body["size"] != "720P" {
+			t.Fatalf("flash create body = %#v", body)
+		}
+		mixedModel := "Agnes-AI/Agnes-Video-2.5-Flash"
+		mixedSpec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+			Model: mixedModel, Prompt: "mixed case flash", Duration: 5, Resolution: "720P", AspectRatio: "16:9",
+		}})
+		if err != nil {
+			t.Fatalf("BuildCreate(%q) error = %v", mixedModel, err)
+		}
+		if body := mixedSpec.Body.(map[string]any); body["model"] != mixedModel {
+			t.Fatalf("mixed case create body model = %#v, want %q", body["model"], mixedModel)
+		}
+		if _, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+			Model: modelID, Prompt: "flash 2k", Duration: 5, Resolution: "2K",
+		}}); err == nil || !strings.Contains(err.Error(), "720P") {
+			t.Fatalf("flash 2K error = %v, want 720P rejection", err)
+		}
+		if _, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+			Model: modelID, Prompt: "flash ref video", Duration: 5, Videos: []MediaReference{{URL: "https://cdn.example/ref.mp4"}},
+		}}); err == nil || !strings.Contains(err.Error(), "不支持参考视频") {
+			t.Fatalf("flash ref video error = %v, want video rejection", err)
+		}
+	})
+
+	t.Run("agnes-video-v2.0 prefixed keeps full model", func(t *testing.T) {
+		modelID := "agnes-ai/agnes-video-v2.0"
+		spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+			Model: modelID, Prompt: "v20 clip", Duration: 5,
+		}})
+		if err != nil {
+			t.Fatalf("BuildCreate() error = %v", err)
+		}
+		body := spec.Body.(map[string]any)
+		if body["model"] != modelID || body["frame_rate"] != 24 {
+			t.Fatalf("v20 create body = %#v", body)
+		}
+		poll, err := adapter.BuildPoll(context.Background(), PollContext{Model: modelID, TaskID: "video-2"})
+		if err != nil {
+			t.Fatalf("BuildPoll() error = %v", err)
+		}
+		if poll.Path != "/agnesapi?video_id=video-2&model_name=agnes-ai%2Fagnes-video-v2.0" {
+			t.Fatalf("poll path = %q", poll.Path)
+		}
+	})
+}
+
 func TestDeclarativeManifestMapsFieldsAndResponses(t *testing.T) {
 	manifest := []byte(`{
 			"apiVersion":"beeftv.plugin/v1",

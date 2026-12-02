@@ -575,6 +575,9 @@ export function CanvasTimelineTrackArea({
                             <div className="text-xs leading-[18px]" style={{ color: theme.node.muted }}>
                                 支持 MP4 / MOV / MKV / WebM、MP3 / WAV / M4A / FLAC 与 PNG / JPG / WebP
                             </div>
+                            <div className="text-xs leading-[18px]" style={{ color: theme.node.muted }}>
+                                将多段视频按顺序排在同一轨道上，点击「导出成片」即可合成为一条完整视频
+                            </div>
                             <Button size="small" type="primary" icon={<Upload className="size-3.5" />} onClick={onTriggerUpload}>
                                 上传本地素材
                             </Button>

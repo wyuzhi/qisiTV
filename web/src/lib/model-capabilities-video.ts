@@ -614,18 +614,15 @@ export function defaultVideoCapabilityConfig(protocol?: ModelProtocol, model = "
         video.watermark = { supported: true, default: false };
         video.operations.push("reference_to_video");
     }
-    if (
-        protocol === "agnes-video" &&
-        ["agnes-video-2.5", "agnes-video-2.5-flash"].includes(
-            String(model ?? "")
-                .trim()
-                .toLowerCase(),
-        )
-    ) {
-        const flash =
-            String(model ?? "")
-                .trim()
-                .toLowerCase() === "agnes-video-2.5-flash";
+    const agnesBaseModel =
+        String(model ?? "")
+            .trim()
+            .toLowerCase()
+            .split("/")
+            .pop()
+            ?.trim() || "";
+    if (protocol === "agnes-video" && ["agnes-video-2.5", "agnes-video-2.5-flash"].includes(agnesBaseModel)) {
+        const flash = agnesBaseModel === "agnes-video-2.5-flash";
         video.references.maxImages = flash ? 5 : 9;
         video.references.maxVideos = flash ? 0 : 3;
         video.references.maxAudios = 3;

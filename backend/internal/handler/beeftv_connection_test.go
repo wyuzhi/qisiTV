@@ -353,10 +353,23 @@ func TestBeefTVManualModelsRefreshDoesNotBlockSubsequentCatalogConfigRevisionAdv
 	}
 
 	// 1. Manual refresh of all channels: POST /beeftv/connection/models + GET /workspace/model-config + custom channel PUT.
+	t.Setenv("CANVAS_WHISPER_BASE_URL", "")
 	refreshRec := httptest.NewRecorder()
 	router.ServeHTTP(refreshRec, httptest.NewRequest(http.MethodPost, "/api/beeftv/connection/models", nil))
 	if refreshRec.Code != http.StatusOK {
 		t.Fatalf("manual refresh status = %d body=%s", refreshRec.Code, refreshRec.Body.String())
+	}
+	var refreshEnv struct {
+		Code int `json:"code"`
+		Data struct {
+			LocalWhisperConfigured *bool `json:"localWhisperConfigured"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(refreshRec.Body.Bytes(), &refreshEnv); err != nil {
+		t.Fatalf("unmarshal refresh models: %v", err)
+	}
+	if refreshEnv.Data.LocalWhisperConfigured == nil || *refreshEnv.Data.LocalWhisperConfigured {
+		t.Fatalf("localWhisperConfigured = %v, want false when env is unset", refreshEnv.Data.LocalWhisperConfigured)
 	}
 
 	cfgRec := httptest.NewRecorder()

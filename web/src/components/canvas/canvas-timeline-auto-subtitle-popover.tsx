@@ -4,6 +4,10 @@ import { Captions, Keyboard, Sparkles } from "lucide-react";
 import { CanvasCatalogModelPicker } from "@/components/canvas/canvas-catalog-model-picker";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import {
+    buildTranscriptionPickerOptions,
+    describeTranscriptionMode,
+} from "@/lib/timeline/transcription-model-selection";
+import {
     TIMELINE_SUBTITLE_POSITIONS,
     TIMELINE_SUBTITLE_PRESETS,
     TIMELINE_SUBTITLE_SCALES,
@@ -16,8 +20,10 @@ type AutoSubtitlePopoverProps = {
     models: Array<{ value: string; label: string }>;
     model: string;
     onModelChange: (model: string) => void;
+    localWhisperConfigured: boolean | null;
     loadingModels: boolean;
     onRefreshModels: () => void;
+    onOpen?: () => void;
     running: boolean;
     status: string;
     targetsCount: number;
@@ -33,8 +39,10 @@ export function CanvasTimelineAutoSubtitlePopover({
     models,
     model,
     onModelChange,
+    localWhisperConfigured,
     loadingModels,
     onRefreshModels,
+    onOpen,
     running,
     status,
     targetsCount,
@@ -70,10 +78,7 @@ export function CanvasTimelineAutoSubtitlePopover({
                             value={model}
                             onChange={onModelChange}
                             disabled={running || loadingModels}
-                            options={[
-                                { value: "", label: "本地 whisper.cpp", provider: "local" },
-                                ...models.map((item) => ({ ...item, provider: "beeftv" })),
-                            ]}
+                            options={buildTranscriptionPickerOptions(models, localWhisperConfigured)}
                         />
                     </div>
                     <Button size="small" loading={loadingModels} disabled={running} onClick={onRefreshModels}>
@@ -81,9 +86,12 @@ export function CanvasTimelineAutoSubtitlePopover({
                     </Button>
                 </div>
                 <div className="text-[12px] leading-[18px]" style={{ color: theme.node.muted }}>
-                    {model
-                        ? "使用云端模型转写并按所选模型计费，结果自动对齐当前片段时间。"
-                        : "默认使用本地 whisper.cpp 识别，音视频不上传，支持 ⌘/Ctrl+Z 撤销。"}
+                    {describeTranscriptionMode({
+                        model,
+                        modelsCount: models.length,
+                        localWhisperConfigured,
+                        surface: "timeline",
+                    })}
                 </div>
                 <div className="flex items-center gap-2">
                     <Button
@@ -91,7 +99,7 @@ export function CanvasTimelineAutoSubtitlePopover({
                         type="primary"
                         icon={<Sparkles className="size-3.5" />}
                         loading={running}
-                        disabled={targetsCount === 0}
+                        disabled={targetsCount === 0 || loadingModels}
                         onClick={onRun}
                     >
                         {running ? "识别中…" : "开始识别字幕"}
@@ -173,7 +181,7 @@ export function CanvasTimelineAutoSubtitlePopover({
     );
 
     return (
-        <Popover trigger="click" placement="bottomLeft" content={content}>
+        <Popover trigger="click" placement="bottomLeft" content={content} onOpenChange={(nextOpen) => { if (nextOpen) onOpen?.(); }}>
             <Button size="small" icon={<Captions className="size-3.5" />} loading={running}>
                 自动字幕
             </Button>

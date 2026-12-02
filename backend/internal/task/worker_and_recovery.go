@@ -426,7 +426,7 @@ func ProcessTimelineTranscription(
 		return FailTimelineTask(repo, logInfo, task, "转写失败", "任务缺少有效的资源引用")
 	}
 	if input.Model == "" && baseURL == "" {
-		return FailTimelineTask(repo, logInfo, task, "转写失败", "未配置本地转写服务：请设置 CANVAS_WHISPER_BASE_URL 指向 whisper.cpp 服务")
+		return FailTimelineTask(repo, logInfo, task, "转写失败", transcription.LocalWhisperUnconfiguredMessage)
 	}
 	if err := requireFeature(); err != nil {
 		return FailTimelineTask(repo, logInfo, task, "转写失败", "字幕转写暂未开放")
@@ -516,7 +516,7 @@ func ResolveTranscriptionClient(ctx context.Context, beef *beeftv.Service, model
 	if modelID == "" {
 		baseURL := strings.TrimSpace(os.Getenv(transcription.BaseURLEnv))
 		if baseURL == "" {
-			return nil, kernel.BadAuthRequest("未配置本地转写服务：请设置 CANVAS_WHISPER_BASE_URL 指向 whisper.cpp 服务")
+			return nil, kernel.BadAuthRequest(transcription.LocalWhisperUnconfiguredMessage)
 		}
 		return transcription.NewClient(baseURL), nil
 	}

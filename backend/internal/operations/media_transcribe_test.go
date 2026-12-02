@@ -307,6 +307,22 @@ func TestMediaTranscribeRejectsNonAudioVideoImage(t *testing.T) {
 	}
 }
 
+func TestMediaTranscribeUnconfiguredLocalReturnsPlainGuidance(t *testing.T) {
+	t.Setenv(transcription.BaseURLEnv, "")
+	audioData := nativeMediaFixture(t, true, false)
+	d := &mediaDomain{owner: "owner", data: audioData, mimeType: "video/mp4"}
+	ctx := &Context{Context: context.Background(), UserID: "owner", Domain: d}
+	raw, _ := json.Marshal(mediaTranscribeArgs{CanvasID: "canvas", NodeID: "node"})
+	_, err := runMediaTranscribe(ctx, raw)
+	opErr := AsError(err)
+	if opErr == nil || opErr.Reason != "media_transcribe_unavailable" {
+		t.Fatalf("expected media_transcribe_unavailable, got %v", err)
+	}
+	if !strings.Contains(opErr.Message, "未配置语音转写服务") || strings.Contains(opErr.Message, transcription.BaseURLEnv) {
+		t.Fatalf("unexpected error message: %q", opErr.Message)
+	}
+}
+
 func TestMediaTranscribeReadOnlySkipsClientResolutionAndChecksExpectedVersion(t *testing.T) {
 	audioData := nativeMediaFixture(t, true, false)
 	sum := sha256.Sum256(audioData)

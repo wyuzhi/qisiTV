@@ -82,7 +82,7 @@ func resolveTranscriptionClientForOp(ctx *Context, modelID string) (*transcripti
 	}
 	baseURL := strings.TrimSpace(os.Getenv(transcription.BaseURLEnv))
 	if baseURL == "" {
-		return nil, PreconditionFailed("media_transcribe_unavailable", "未配置本地转写服务：请设置 CANVAS_WHISPER_BASE_URL 指向 whisper.cpp 服务", nil)
+		return nil, PreconditionFailed("media_transcribe_unavailable", transcription.LocalWhisperUnconfiguredMessage, nil)
 	}
 	return transcription.NewClient(baseURL), nil
 }

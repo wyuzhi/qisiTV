@@ -755,8 +755,10 @@ export function CanvasTimelineDialog({
                             models={autoSubtitle.models}
                             model={autoSubtitle.model}
                             onModelChange={autoSubtitle.setModel}
+                            localWhisperConfigured={autoSubtitle.localWhisperConfigured}
                             loadingModels={autoSubtitle.loadingModels}
                             onRefreshModels={() => void autoSubtitle.refreshModels()}
+                            onOpen={autoSubtitle.ensureModelsLoaded}
                             running={autoSubtitle.running}
                             status={autoSubtitle.status}
                             targetsCount={autoSubtitle.targetsCount}
