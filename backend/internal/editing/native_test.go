@@ -79,7 +79,7 @@ func TestBuildFFmpegArgsSilentFallbackUniqueLabels(t *testing.T) {
 	}
 	args := BuildFFmpegArgs(plan, map[string]string{"a": "src-0.mp4", "b": "src-1.mp4"}, "out.mp4")
 	joined := strings.Join(args, " ")
-	if strings.Count(joined, "-i anullsrc=") != 2 || strings.Count(joined, "apad,atrim=duration=1.000") != 2 {
+	if strings.Count(joined, "-i anullsrc=") != 2 || strings.Count(joined, ",atrim=duration=1.000[a") != 2 {
 		t.Fatalf("silent labels not unique: %s", joined)
 	}
 }

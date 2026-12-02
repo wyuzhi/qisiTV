@@ -387,3 +387,98 @@ func TestFormatSRTTimestamp(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 }
+
+func TestCompileAbsorbsSubHalfFrameMicroGapsWithoutDriftOrHidingOverlap(t *testing.T) {
+	opts := DefaultOptions()
+	opts.FPS = 24 // half frame = 20.833ms -> <=20ms absorbed, >=21ms preserved
+
+	// Single 10ms micro-gap at 24fps is absorbed without inserting a black flash.
+	singleMicro := Project{
+		Version: 2,
+		Tracks:  []Track{{ID: "v", Kind: KindVideo}},
+		Clips: []Clip{
+			clip("a", KindVideo, "v", 0, 5000, "resource:a"),
+			clip("b", KindVideo, "v", 5010, 5000, "resource:b"),
+		},
+	}
+	plan, err := Compile(singleMicro, nil, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Segments) != 2 || plan.Segments[0].ClipID != "a" || plan.Segments[1].ClipID != "b" || plan.DurationMs != 10000 {
+		t.Fatalf("expected 10ms micro-gap absorbed cleanly, got segments=%+v dur=%d", plan.Segments, plan.DurationMs)
+	}
+
+	// Repeated 10ms micro-gaps stay bounded (<0.5 frame) and re-sync once cumulative gap >= 0.5 frame.
+	repeatedMicro := Project{
+		Version: 2,
+		Tracks:  []Track{{ID: "v", Kind: KindVideo}},
+		Clips: []Clip{
+			clip("a", KindVideo, "v", 0, 1000, "resource:a"),
+			clip("b", KindVideo, "v", 1010, 1000, "resource:b"),
+			clip("c", KindVideo, "v", 2020, 1000, "resource:c"),
+			clip("d", KindVideo, "v", 3030, 1000, "resource:d"),
+		},
+	}
+	plan, err = Compile(repeatedMicro, nil, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gapCount := 0
+	for _, seg := range plan.Segments {
+		if seg.Kind == KindGap {
+			gapCount++
+			if seg.DurationMs < 21 {
+				t.Fatalf("emitted sub-half-frame gap %dms at 24fps", seg.DurationMs)
+			}
+		}
+	}
+	if gapCount != 1 || plan.DurationMs != 4030 {
+		t.Fatalf("expected 1 resync gap totaling 4030ms, got gaps=%d dur=%d segs=%+v", gapCount, plan.DurationMs, plan.Segments)
+	}
+
+	// A real gap >= half frame (25ms at 24fps) is preserved as-is.
+	realGap := Project{
+		Version: 2,
+		Tracks:  []Track{{ID: "v", Kind: KindVideo}},
+		Clips: []Clip{
+			clip("a", KindVideo, "v", 0, 1000, "resource:a"),
+			clip("b", KindVideo, "v", 1025, 1000, "resource:b"),
+		},
+	}
+	plan, err = Compile(realGap, nil, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Segments) != 3 || plan.Segments[1].Kind != KindGap || plan.Segments[1].DurationMs != 25 {
+		t.Fatalf("expected 25ms gap preserved, got %+v", plan.Segments)
+	}
+
+	// Overlapping clip immediately after an absorbed micro-gap must still fail with ErrOverlap.
+	overlapAfterMicro := Project{
+		Version: 2,
+		Tracks:  []Track{{ID: "v", Kind: KindVideo}},
+		Clips: []Clip{
+			clip("a", KindVideo, "v", 0, 1000, "resource:a"),
+			clip("b", KindVideo, "v", 1010, 1000, "resource:b"),
+			clip("c", KindVideo, "v", 2005, 1000, "resource:c"),
+		},
+	}
+	if _, err := Compile(overlapAfterMicro, nil, opts); !errors.Is(err, ErrOverlap) {
+		t.Fatalf("overlap after absorbed micro-gap err=%v, want ErrOverlap", err)
+	}
+
+	// Audio-only project with 10ms duration still emits a visual gap segment so BuildFFmpegArgs has video.
+	audioOnlyShort := Project{
+		Version: 2,
+		Tracks:  []Track{{ID: "a", Kind: KindAudio}},
+		Clips:   []Clip{clip("aud", KindAudio, "a", 0, 10, "resource:aud")},
+	}
+	plan, err = Compile(audioOnlyShort, nil, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Segments) != 1 || plan.Segments[0].Kind != KindGap || plan.Segments[0].DurationMs != 10 {
+		t.Fatalf("audio-only short timeline lost base gap segment: %+v", plan.Segments)
+	}
+}

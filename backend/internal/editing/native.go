@@ -51,6 +51,9 @@ func BuildFFmpegArgs(plan Plan, files map[string]string, target string, options 
 		return append(dst, "-i", path)
 	}
 	args := []string{"-nostdin", "-y"}
+	if pipe := strings.TrimSpace(opts.ProgressPipe); pipe != "" {
+		args = append(args, "-progress", pipe)
+	}
 	filters := []string{}
 	labels := ""
 	for i, seg := range plan.Segments {
@@ -62,20 +65,25 @@ func BuildFFmpegArgs(plan Plan, files map[string]string, target string, options 
 		}
 		switch seg.Kind {
 		case KindGap:
-			args = append(args, "-f", "lavfi", "-t", seconds, "-i", fmt.Sprintf("color=c=black:s=%dx%d:r=%d", width, height, fps))
+			args = append(args, "-f", "lavfi", "-i", fmt.Sprintf("color=c=black:s=%dx%d:r=%d:d=%s", width, height, fps, seconds))
 		case KindImage:
-			args = appendFileInput(args, []string{"-loop", "1", "-t", seconds}, path)
+			args = appendFileInput(args, []string{"-loop", "1", "-t", fmt.Sprintf("%.3f", max(duration, 0.100))}, path)
 		default:
-			args = appendFileInput(args, []string{"-ss", fmt.Sprintf("%.3f", float64(seg.SourceStartMs)/1000), "-t", seconds}, path)
+			args = appendFileInput(args, []string{"-ss", fmt.Sprintf("%.3f", float64(seg.SourceStartMs)/1000), "-t", fmt.Sprintf("%.3f", duration+0.100)}, path)
 		}
 		if seg.Kind == KindVideo && seg.HasAudio && !seg.Muted {
-			args = appendFileInput(args, []string{"-ss", fmt.Sprintf("%.3f", float64(seg.SourceStartMs)/1000), "-t", seconds}, path)
+			// Give audio demuxers priming slack (e.g. AAC 1024-sample priming delay)
+			// before atrim cuts to the exact segment duration.
+			args = appendFileInput(args, []string{"-ss", fmt.Sprintf("%.3f", float64(seg.SourceStartMs)/1000), "-t", fmt.Sprintf("%.3f", duration+0.200)}, path)
 		} else {
-			args = append(args, "-f", "lavfi", "-t", seconds, "-i", fmt.Sprintf("anullsrc=r=%d:cl=stereo", rate))
+			args = append(args, "-f", "lavfi", "-t", fmt.Sprintf("%.3f", max(duration, 0.050)), "-i", fmt.Sprintf("anullsrc=r=%d:cl=stereo", rate))
 		}
 		volume := seg.Volume
-		filters = append(filters, fmt.Sprintf("[%d:v]setpts=PTS-STARTPTS,fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,tpad=stop_mode=clone:stop_duration=%.3f,trim=duration=%.3f[v%d]", 2*i, fps, width, height, width, height, duration, duration, i))
-		filters = append(filters, fmt.Sprintf("[%d:a]aformat=sample_fmts=fltp:sample_rates=%d:channel_layouts=stereo,asetpts=PTS-STARTPTS,volume=%.3f,apad,atrim=duration=%.3f%s[a%d]", 2*i+1, rate, volume, duration, audioFades(seg.FadeInMs, seg.FadeOutMs, seg.DurationMs), i))
+		filters = append(filters, fmt.Sprintf("[%d:v]setpts=PTS-STARTPTS,fps=%d,scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2,setsar=1,tpad=stop_mode=clone:stop_duration=%.3f,trim=duration=%.3f:end_frame=%d[v%d]", 2*i, fps, width, height, width, height, duration, duration, segmentEndFrame(seg.DurationMs, fps), i))
+		// Place asetpts after apad with a sample-count fallback so 0-frame audio
+		// inputs (e.g. seek past a shorter audio track) get monotonic timestamps
+		// starting at 0 instead of AV_NOPTS_VALUE.
+		filters = append(filters, fmt.Sprintf("[%d:a]aformat=sample_fmts=fltp:sample_rates=%d:channel_layouts=stereo,volume=%.3f,apad,asetpts=if(isnan(PTS-STARTPTS)\\,NB_CONSUMED_SAMPLES/SR/TB\\,PTS-STARTPTS),atrim=duration=%.3f%s[a%d]", 2*i+1, rate, volume, duration, audioFades(seg.FadeInMs, seg.FadeOutMs, seg.DurationMs), i))
 		labels += fmt.Sprintf("[v%d][a%d]", i, i)
 	}
 	filters = append(filters, fmt.Sprintf("%sconcat=n=%d:v=1:a=1[vbase][abase]", labels, len(plan.Segments)))
@@ -85,12 +93,12 @@ func BuildFFmpegArgs(plan Plan, files map[string]string, target string, options 
 		if path == "" {
 			return nil
 		}
-		args = appendFileInput(args, []string{"-ss", fmt.Sprintf("%.3f", float64(seg.SourceStartMs)/1000), "-t", fmt.Sprintf("%.3f", float64(seg.DurationMs)/1000)}, path)
+		args = appendFileInput(args, []string{"-ss", fmt.Sprintf("%.3f", float64(seg.SourceStartMs)/1000), "-t", fmt.Sprintf("%.3f", float64(seg.DurationMs)/1000+0.200)}, path)
 		volume := seg.Volume
 		if seg.Muted {
 			volume = 0
 		}
-		filters = append(filters, fmt.Sprintf("[%d:a]aformat=sample_fmts=fltp:sample_rates=%d:channel_layouts=stereo,asetpts=PTS-STARTPTS,volume=%.3f,apad,atrim=duration=%.3f%s,adelay=%d:all=1[extra%d]", 2*len(plan.Segments)+i, rate, volume, float64(seg.DurationMs)/1000, audioFades(seg.FadeInMs, seg.FadeOutMs, seg.DurationMs), seg.StartMs, i))
+		filters = append(filters, fmt.Sprintf("[%d:a]aformat=sample_fmts=fltp:sample_rates=%d:channel_layouts=stereo,volume=%.3f,apad,asetpts=if(isnan(PTS-STARTPTS)\\,NB_CONSUMED_SAMPLES/SR/TB\\,PTS-STARTPTS),atrim=duration=%.3f%s,adelay=%d:all=1[extra%d]", 2*len(plan.Segments)+i, rate, volume, float64(seg.DurationMs)/1000, audioFades(seg.FadeInMs, seg.FadeOutMs, seg.DurationMs), seg.StartMs, i))
 		mix += fmt.Sprintf("[extra%d]", i)
 	}
 	filters = append(filters, fmt.Sprintf("%samix=inputs=%d:duration=first:normalize=0,atrim=duration=%.3f[aout]", mix, len(plan.Audio)+1, float64(plan.DurationMs)/1000))
@@ -121,6 +129,17 @@ func BuildFFmpegArgs(plan Plan, files map[string]string, target string, options 
 	args = append(args, videoCodec...)
 	args = append(args, "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-t", fmt.Sprintf("%.3f", float64(plan.DurationMs)/1000), target)
 	return args
+}
+
+func segmentEndFrame(durationMs int64, fps int) int64 {
+	if durationMs <= 0 || fps <= 0 {
+		return 1
+	}
+	frames := (durationMs*int64(fps) + 999) / 1000
+	if frames < 1 {
+		return 1
+	}
+	return frames
 }
 
 func audioFades(fadeInMs, fadeOutMs, durationMs int64) string {

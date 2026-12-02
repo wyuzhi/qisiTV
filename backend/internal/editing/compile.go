@@ -152,13 +152,15 @@ func Compile(project Project, sources []SourceMeta, opts Options) (*Plan, error)
 		return plan.Subtitles[i].StartMs < plan.Subtitles[j].StartMs
 	})
 
-	cursor := int64(0)
+	prevEnd := int64(0)
+	emitted := int64(0)
 	for _, clip := range visual {
-		if clip.StartMs < cursor {
+		if clip.StartMs < prevEnd {
 			return plan, ErrOverlap
 		}
-		if gap := clip.StartMs - cursor; gap > 0 {
-			plan.Segments = append(plan.Segments, gapSegment(cursor, gap))
+		if gap := clip.StartMs - emitted; gap > 0 && !isSubHalfFrameGap(gap, opts.FPS) {
+			plan.Segments = append(plan.Segments, gapSegment(emitted, gap))
+			emitted += gap
 		}
 		sourceID, source, err := resolveSource(clip, sourceIndex, sourcesProvided)
 		if err != nil {
@@ -182,7 +184,7 @@ func Compile(project Project, sources []SourceMeta, opts Options) (*Plan, error)
 			Kind:          clip.Kind,
 			ClipID:        clip.ID,
 			SourceID:      sourceID,
-			StartMs:       clip.StartMs,
+			StartMs:       emitted,
 			DurationMs:    clip.DurationMs,
 			SourceStartMs: clip.SourceStartMs,
 			Volume:        clip.Volume,
@@ -191,13 +193,17 @@ func Compile(project Project, sources []SourceMeta, opts Options) (*Plan, error)
 			Muted:         trackMuted,
 			HasAudio:      hasAudio,
 		})
-		cursor, err = addDuration(clip.StartMs, clip.DurationMs)
+		emitted, err = addDuration(emitted, clip.DurationMs)
+		if err != nil {
+			return plan, fmt.Errorf("%w：%s", err, clipLabel(clip))
+		}
+		prevEnd, err = addDuration(clip.StartMs, clip.DurationMs)
 		if err != nil {
 			return plan, fmt.Errorf("%w：%s", err, clipLabel(clip))
 		}
 	}
-	if end > cursor {
-		plan.Segments = append(plan.Segments, gapSegment(cursor, end-cursor))
+	if gap := end - emitted; gap > 0 && (len(plan.Segments) == 0 || !isSubHalfFrameGap(gap, opts.FPS)) {
+		plan.Segments = append(plan.Segments, gapSegment(emitted, gap))
 	}
 	plan.DurationMs = 0
 	for _, seg := range plan.Segments {
@@ -217,6 +223,13 @@ func Compile(project Project, sources []SourceMeta, opts Options) (*Plan, error)
 		return plan, ErrNoMedia
 	}
 	return plan, nil
+}
+
+// isSubHalfFrameGap reports whether a gap is strictly shorter than half a video
+// frame at fps. Such sub-frame gaps cannot be rendered as a black frame without
+// visible flicker and round to 0 ticks under 1/fps timebase in FFmpeg.
+func isSubHalfFrameGap(gapMs int64, fps int) bool {
+	return gapMs > 0 && fps > 0 && gapMs*int64(fps) < 500
 }
 
 func gapSegment(startMs, durationMs int64) Segment {

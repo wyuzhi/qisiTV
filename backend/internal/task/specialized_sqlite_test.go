@@ -715,3 +715,38 @@ func TestPersistRemoteVideoArtifactStreamsToFileRestoresAudioAndCleansTemps(t *t
 		t.Fatalf("expected download cache dir to be clean after persistence, got %d leftover files", len(entries))
 	}
 }
+
+func TestFailTimelineTaskLogsTaskTypeSpecificLabel(t *testing.T) {
+	_, db, _ := specializedSQLite(t, nil)
+	repo := repository.New(db)
+	for _, tc := range []struct {
+		id        string
+		taskType  string
+		wantLabel string
+	}{
+		{id: "t-render", taskType: model.TaskTypeTimelineRender, wantLabel: "时间线渲染失败: boom"},
+		{id: "t-trans", taskType: model.TaskTypeTimelineTranscription, wantLabel: "时间线转写失败: boom"},
+		{id: "t-depth", taskType: model.TaskTypeDepthCapture, wantLabel: "深度处理失败: boom"},
+		{id: "t-media", taskType: model.TaskTypeCanvasMediaTransform, wantLabel: "媒体处理失败: boom"},
+	} {
+		leaseExpires := time.Now().Add(time.Minute)
+		row := model.Task{
+			ID:             tc.id,
+			UserID:         "owner",
+			Type:           tc.taskType,
+			Status:         model.TaskStatusRunning,
+			LeaseOwner:     "worker-1",
+			LeaseExpiresAt: &leaseExpires,
+		}
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		var logged string
+		if err := FailTimelineTask(repo, func(_, _, msg, _ string) { logged = msg }, &row, "失败", "boom"); err != nil {
+			t.Fatalf("%s FailTimelineTask error: %v", tc.taskType, err)
+		}
+		if logged != tc.wantLabel {
+			t.Fatalf("%s logged=%q, want %q", tc.taskType, logged, tc.wantLabel)
+		}
+	}
+}

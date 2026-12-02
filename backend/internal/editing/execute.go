@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -26,8 +27,9 @@ const (
 // It materializes opaque sources, probes tracks, lowers the plan, and writes
 // one bounded MP4. It does not compile a second plan or persist workspace resources.
 type Renderer struct {
-	Sources SourceOpener
-	FFmpeg  string
+	Sources      SourceOpener
+	FFmpeg       string
+	StallTimeout time.Duration
 }
 
 // RenderedOutput is the local encode result before workspace resource composition.
@@ -101,6 +103,7 @@ func (r *Renderer) Render(ctx context.Context, plan *Plan, progress Progress) (R
 	encodeOpts := EncodeOptions{
 		VideoCodecArgs:    mediatools.PreferredH264VideoArgs(ffmpegBin, "veryfast", "23", "6M", "10M"),
 		ProtocolWhitelist: "file,pipe",
+		ProgressPipe:      "pipe:1",
 	}
 	if plan.Output.BurnSubtitles && plan.SubtitleSRT != "" && hasFilterListing && !mediatools.SupportsFFmpegFilter(ffmpegBin, "subtitles") {
 		overlays, overlayErr := RasterizeSubtitleOverlays(workDir, *plan)
@@ -114,17 +117,40 @@ func (r *Renderer) Render(ctx context.Context, plan *Plan, progress Progress) (R
 	if len(args) == 0 {
 		return fail(fmt.Errorf("无法生成渲染命令"))
 	}
-	if err := reportProgress(progress, "正在渲染…", 30); err != nil {
+	if err := reportProgress(progress, "正在渲染…", renderProgressMin); err != nil {
 		return fail(err)
 	}
-	cmd := exec.CommandContext(ctx, ffmpegBin, args...)
+	stallTimeout := defaultRenderStallTimeout
+	if r != nil && r.StallTimeout > 0 {
+		stallTimeout = r.StallTimeout
+	}
+	runCtx, cancelRun := context.WithCancel(ctx)
+	defer cancelRun()
+	monitor := newFFmpegProgressMonitor(plan.DurationMs, stallTimeout, func(percent int) error {
+		return reportProgress(progress, "正在渲染…", percent)
+	}, cancelRun)
+	stopWatchdog := monitor.startWatchdog()
+
+	cmd := exec.CommandContext(runCtx, ffmpegBin, args...)
 	mediatools.HideConsole(cmd)
 	cmd.Dir = workDir
 	log := &ffmpegLogTail{max: ffmpegLogTailMax}
-	cmd.Stdout = log
+	cmd.Stdout = monitor
 	cmd.Stderr = log
 	runErr := cmd.Run()
+	stopWatchdog()
 	output := log.Text()
+	if progressErr := monitor.ProgressError(); progressErr != nil && ctx.Err() == nil {
+		return fail(progressErr)
+	}
+	if runErr != nil {
+		if stallErr := monitor.StallError(); stallErr != nil && ctx.Err() == nil {
+			return fail(stallErr)
+		}
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return fail(fmt.Errorf("ffmpeg 渲染超时：%s", ffmpegErrorDetail(output, runErr)))
+		}
+	}
 	if runErr != nil || (plan.SubtitleSRT != "" && log.FontFailure()) {
 		return fail(fmt.Errorf("ffmpeg 渲染失败：%s", ffmpegErrorDetail(output, runErr)))
 	}

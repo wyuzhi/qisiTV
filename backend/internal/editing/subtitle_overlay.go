@@ -17,11 +17,12 @@ type SubtitleOverlay struct {
 	EndMs   int64
 }
 
-// EncodeOptions customizes BuildFFmpegArgsWithOptions for runtime encoder/filter capabilities.
+// EncodeOptions customizes BuildFFmpegArgs for runtime encoder/filter capabilities.
 type EncodeOptions struct {
 	VideoCodecArgs    []string
 	SubtitleOverlays  []SubtitleOverlay
 	ProtocolWhitelist string
+	ProgressPipe      string
 }
 
 // RasterizeSubtitleOverlays renders subtitle cues into transparent PNG files inside workDir
