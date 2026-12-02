@@ -166,9 +166,11 @@
         background: var(--workspace-page);
         color: var(--foreground);
     }
+    /* 不对 #root 设 position: fixed：Chromium 132（Windows WebView2）在 fixed 根容器内
+       同帧卸载节点浮层并挂载 fixed 右键菜单时，会丢失整个 #root 的绘制与命中层导致黑屏。
+       上方规则已将 html/body/#root 锁在 100% 视口且 overflow: hidden，用 relative 即可保持相同布局与隔离。 */
     #root {
-        position: fixed;
-        inset: 0;
+        position: relative;
         isolation: isolate;
         overflow: hidden;
     }
