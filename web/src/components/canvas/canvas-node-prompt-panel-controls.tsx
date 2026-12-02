@@ -487,6 +487,7 @@ function videoConfigPatch(key: keyof AiConfig, value: string) {
 function audioConfigPatch(key: CanvasAudioSettingKey, value: string) {
     if (key === "audioVoice") return { audioVoice: value };
     if (key === "audioFormat") return { audioFormat: value };
+    if (key === "audioSampleRate") return { audioSampleRate: value };
     if (key === "audioSpeed") return { audioSpeed: value };
     if (key === "audioPitch") return { audioPitch: value };
     if (key === "audioVolume") return { audioVolume: value };

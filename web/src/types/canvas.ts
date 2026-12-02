@@ -346,6 +346,7 @@ export type CanvasNodeMetadata = {
     videoWebSearch?: string;
     audioVoice?: string;
     audioFormat?: string;
+    audioSampleRate?: string;
     audioSpeed?: string;
     /** 原版 LibTV 音频节点的音高/音量控制；以字符串保存以兼容工作流字段。 */
     audioPitch?: string;
@@ -505,6 +506,7 @@ export type CanvasNodeMetadata = {
     videoCrop?: { x: number; y: number; width: number; height: number };
     videoCropSourceNodeId?: string;
     videoSubtitleEraseSourceNodeId?: string;
+    seedAudioToolOperation?: "stem_separation" | "video_dubbing" | "video_translation";
     videoSmartEraseType?: "subtitle" | "watermark" | "privacy";
     smartEraseSubtitles?: {
         format: "srt" | "vtt";

@@ -13,7 +13,7 @@ export type MediaControlSpec = {
 export type MediaCapability = {
     operations: string[];
     options: string[];
-    referenceKinds: Array<"image" | "video" | "audio">;
+    referenceKinds: Array<"image" | "video" | "audio" | "subtitle">;
     maxOutputs: number;
     promptMaxChars?: number;
     controls?: Record<string, MediaControlSpec>;
@@ -24,7 +24,8 @@ export type MediaCapabilities = Partial<Record<"audio" | "upscale" | "video", Me
 export function isDedicatedMediaToolCapability(capabilities?: MediaCapabilities): boolean {
     if (!capabilities) return false;
     if (capabilities.upscale) return true;
-    if (capabilities.video?.operations.length && capabilities.video.operations.every(op => op === "subtitle_erase" || op === "watermark_erase" || op === "privacy_protect")) return true;
+    if (capabilities.audio?.operations.length && capabilities.audio.operations.every(op => op === "stem_separation" || op === "video_dubbing")) return true;
+    if (capabilities.video?.operations.length && capabilities.video.operations.every(op => op === "subtitle_erase" || op === "watermark_erase" || op === "privacy_protect" || op === "video_translation")) return true;
     return false;
 }
 
@@ -40,7 +41,7 @@ export function sanitizeMediaCapabilities(value: unknown): MediaCapabilities | u
         const refs = stringList(record.referenceKinds ?? record.reference_kinds);
         const maxOutputs = record.maxOutputs ?? record.max_outputs;
         const promptMaxChars = record.promptMaxChars ?? record.prompt_max_chars;
-        if (!operations?.length || !options || !refs || refs.some(item => !["image", "video", "audio"].includes(item)) || typeof maxOutputs !== "number" || !Number.isInteger(maxOutputs) || maxOutputs < 1) continue;
+        if (!operations?.length || !options || !refs || refs.some(item => !["image", "video", "audio", "subtitle"].includes(item)) || typeof maxOutputs !== "number" || !Number.isInteger(maxOutputs) || maxOutputs < 1) continue;
         if (promptMaxChars !== undefined && (typeof promptMaxChars !== "number" || !Number.isInteger(promptMaxChars) || promptMaxChars < 1)) continue;
         const controls = sanitizeMediaControls(record.controls);
         result[kind] = {

@@ -365,6 +365,9 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 // 视频剪辑使用视频节点下方的内嵌时间轴，不再打开旧的片段重拍弹窗。
                 onTrimVideoSegments={openInlineVideoTrim}
                 onSubtitleErase={mediaTools.openVideoSubtitleErase}
+                onStemSeparation={readOnly ? undefined : mediaTools.openAudioStemSeparation}
+                onVideoDubbing={readOnly ? undefined : mediaTools.openVideoDubbing}
+                onVideoTranslation={readOnly ? undefined : mediaTools.openVideoTranslation}
                 onDepthCapture={(node) => void depthCaptureNode(node)}
                 onSubtitles={(node) => setSubtitleNodeId(node.id)}
                 onTimeline={(node) => setTimelineNodeId(node.id)}

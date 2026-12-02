@@ -247,3 +247,52 @@ func TestBindAttachesSmartEraseSubtitlesMetadata(t *testing.T) {
 		t.Fatalf("expected SmartEraseSubtitles on NodePatch, got %#v", ports.lastPatch.SmartEraseSubtitles)
 	}
 }
+
+func TestBindRejectsSecondaryMediaToolOutputsOnPrimaryNode(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		taskType  string
+		operation string
+		inputJSON string
+	}{
+		{
+			name:      "video_translation companion audio",
+			taskType:  "canvas_video",
+			operation: "video_translation",
+			inputJSON: `{"metadata":{"nodeId":"video-node-1","videoOperation":"video_translation"}}`,
+		},
+		{
+			name:      "stem_separation extra stem",
+			taskType:  "canvas_audio",
+			operation: "stem_separation",
+			inputJSON: `{"metadata":{"nodeId":"stem-node-0","audioOperation":"stem_separation"}}`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ports := &fakePorts{
+				task: &model.Task{
+					ID:        "task-sec",
+					UserID:    "user-1",
+					ProjectID: "canvas-1",
+					Type:      tc.taskType,
+					Operation: tc.operation,
+					Status:    model.TaskStatusSucceeded,
+					InputJSON: tc.inputJSON,
+				},
+				outputs: []localtask.CanonicalOutput{
+					{OutputIndex: 0, MediaType: "video", MaterializedAssetID: "asset-0", ResourceID: "res-0"},
+					{OutputIndex: 1, MediaType: "audio", MaterializedAssetID: "asset-1", ResourceID: "res-1"},
+				},
+				resource: &model.Resource{ID: "res-1", UserID: "user-1", Status: model.ResourceStatusReady, Kind: "audio", MimeType: "audio/mpeg"},
+				asset:    testAsset("asset-1", "user-1", "res-1"),
+			}
+			_, err := Bind(ports, "user-1", Request{CanvasID: "canvas-1", TaskID: "task-sec", NodeID: "video-node-1", OutputIndex: 1})
+			if !isBindReason(err, "node_mismatch") {
+				t.Fatalf("expected node_mismatch for secondary output, got %v", err)
+			}
+			if ports.binds != 0 {
+				t.Fatalf("expected 0 bind writes, got %d", ports.binds)
+			}
+		})
+	}
+}

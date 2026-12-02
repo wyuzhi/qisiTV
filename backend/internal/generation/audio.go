@@ -107,6 +107,12 @@ func ValidateGeneratedAudio(declared string, data []byte, format string) (string
 		return "", fmt.Errorf("上游返回了非音频内容：%s", detected)
 	}
 	mimeType := strings.ToLower(strings.TrimSpace(strings.Split(declared, ";")[0]))
+	if mimeType == "application/ogg" {
+		mimeType = "audio/ogg"
+	}
+	if detected == "application/ogg" {
+		detected = "audio/ogg"
+	}
 	resolved := ""
 	if strings.HasPrefix(mimeType, "audio/") {
 		resolved = mimeType
@@ -150,8 +156,8 @@ func AudioFormatMimeType(format string) string {
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "wav":
 		return "audio/wav"
-	case "opus":
-		return "audio/opus"
+	case "opus", "ogg_opus":
+		return "audio/ogg"
 	case "aac":
 		return "audio/aac"
 	case "flac":

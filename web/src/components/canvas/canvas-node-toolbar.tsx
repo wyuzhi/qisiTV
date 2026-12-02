@@ -56,6 +56,9 @@ type CanvasNodeToolbarProps = {
     onTrimVideoSegments: (node: CanvasNodeData) => void;
     onDepthCapture: (node: CanvasNodeData) => void;
     onSubtitleErase: (node: CanvasNodeData, eraseType?: "subtitle" | "watermark" | "privacy") => void;
+    onStemSeparation?: (node: CanvasNodeData) => void;
+    onVideoDubbing?: (node: CanvasNodeData) => void;
+    onVideoTranslation?: (node: CanvasNodeData) => void;
     onSubtitles: (node: CanvasNodeData) => void;
     onTimeline: (node: CanvasNodeData) => void;
     extractingVideoFrames: boolean;
@@ -106,6 +109,9 @@ export function CanvasNodeToolbar({
     onTrimVideoSegments,
     onDepthCapture,
     onSubtitleErase,
+    onStemSeparation,
+    onVideoDubbing,
+    onVideoTranslation,
     onSubtitles,
     onTimeline,
     extractingVideoFrames,
@@ -284,6 +290,9 @@ export function CanvasNodeToolbar({
         onNodeCropVideo: onCrop,
         onNodeDepthCapture: onDepthCapture,
         onNodeSubtitleErase: onSubtitleErase,
+        onNodeStemSeparation: onStemSeparation ?? (() => {}),
+        onNodeVideoDubbing: onVideoDubbing ?? (() => {}),
+        onNodeVideoTranslation: onVideoTranslation ?? (() => {}),
         onNodeReversePrompt: onReversePrompt,
         onNodeToggleFreeResize: onToggleFreeResize,
         onNodeSubtitles: onSubtitles,

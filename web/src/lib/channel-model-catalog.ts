@@ -4,7 +4,7 @@ import type { ModelChannel } from "@/stores/use-config-store";
 import { isBeefTVEndpoint } from "@/lib/beeftv-video-contracts";
 import { beefTVImageContract } from "@/lib/beeftv-image-contracts";
 import { sanitizeVideoPriceQuote, type VideoPriceQuote } from "@/lib/video-pricing";
-import { sanitizeMediaCapabilities, type MediaCapabilities } from "@/lib/media-capabilities";
+import { isDedicatedMediaToolCapability, sanitizeMediaCapabilities, type MediaCapabilities } from "@/lib/media-capabilities";
 
 export type ChannelModelCatalogOption = { value: string; label?: string };
 
@@ -116,7 +116,9 @@ export function catalogModelMapping(
         .trim()
         .toLowerCase();
     const endpoints = (item.supportedEndpointTypes || []).map((value) => value.trim().toLowerCase()).filter(Boolean);
-    if (item.mediaCapabilitiesVersion && item.mediaCapabilities?.audio) return { capability: "audio", protocol: "openai-audio" };
+    const mediaCaps = item.mediaCapabilitiesVersion ? sanitizeMediaCapabilities(item.mediaCapabilities) : undefined;
+    if (isDedicatedMediaToolCapability(mediaCaps)) return {};
+    if (mediaCaps?.audio) return { capability: "audio", protocol: "openai-audio" };
     const imageContract = options.providerNameFallback ? beefTVImageContract(id) : undefined;
     if (imageContract) return { capability: "image", protocol: imageContract.protocol };
     if (endpoints.some((endpoint) => endpoint === "audio.transcriptions" || endpoint === "audio-transcriptions" || endpoint === "transcriptions")) {
@@ -188,6 +190,19 @@ export function mergeFetchedChannelModelProfiles(channel: ModelChannel, catalog:
         const inferredCapability = (catalogVideo ? "video" : catalogImage ? "image" : undefined) || mapped.capability || item.modelType || modelProtocolCapability(inferredProtocol);
         const sourcedImage = inferredCapability === "image" ? catalogImage : null;
         if (mapped.skipGeneration) {
+            continue;
+        }
+        const sanitizedMediaCaps = item.mediaCapabilitiesVersion ? sanitizeMediaCapabilities(item.mediaCapabilities) : undefined;
+        if (managed && sanitizedMediaCaps && isDedicatedMediaToolCapability(sanitizedMediaCaps)) {
+            next.push({
+                ...(existing || {}),
+                model: item.id,
+                ...(item.displayName ? { displayName: item.displayName } : {}),
+                capability: "" as unknown as ChannelModelProfile["capability"],
+                protocol: undefined,
+                mediaCapabilities: sanitizedMediaCaps,
+                mediaCapabilitiesVersion: item.mediaCapabilitiesVersion,
+            });
             continue;
         }
         if (existing) {

@@ -398,6 +398,17 @@ export function useCanvasProjectActions({
                 else setGenerationHistoryOpen(true);
                 return;
             }
+            if (node.metadata?.seedAudioToolOperation) {
+                const source = nodesRef.current.find((item) => item.id === node.metadata?.generatedFromNodeId);
+                if (source && !canvasNodeFailureView(node).regenerateBlocked) {
+                    if (node.metadata.seedAudioToolOperation === "stem_separation") mediaTools.openAudioStemSeparation(source);
+                    else if (node.metadata.seedAudioToolOperation === "video_dubbing") mediaTools.openVideoDubbing(source);
+                    else mediaTools.openVideoTranslation(source);
+                } else {
+                    setGenerationHistoryOpen(true);
+                }
+                return;
+            }
             const plan = canvasNodeRetryPlan(node, nodesRef.current);
             if (plan.kind === "history") {
                 setGenerationHistoryOpen(true);

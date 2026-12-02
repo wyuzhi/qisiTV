@@ -519,6 +519,9 @@ func ValidateTaskCapability(
 		if config, ok := input["config"].(map[string]any); ok {
 			config["mediaProtocolVersion"] = beeftv.MediaProtocolVersion
 		}
+		if taskInput.Mode == "video" && metadataString(taskInput.Metadata, "videoOperation") == "video_translation" {
+			return validateVideoTranslationAdmission(taskInput)
+		}
 	}
 	if taskInput.Mode == "video" && taskInput.Config.CredentialRef == beeftv.CredentialRef {
 		if resolveVideoCapability != nil {

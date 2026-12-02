@@ -27,7 +27,8 @@ export type BackendGenerationResult = {
     mode?: BackendGenerationMode;
     images?: Array<{ dataUrl: string; url?: string; storageKey?: string; width?: number; height?: number; bytes?: number; mimeType?: string }>;
     video?: { dataUrl?: string; url?: string; storageKey?: string; resourceId?: string; previewUrl?: string; width?: number; height?: number; durationMs?: number; bytes?: number; mimeType?: string; lastFrame?: { dataUrl: string; url?: string; storageKey?: string; width?: number; height?: number; bytes?: number; mimeType?: string } };
-    audio?: { dataUrl: string; url?: string; storageKey?: string; durationMs?: number; bytes?: number; mimeType?: string; format?: string };
+    audio?: { dataUrl: string; url?: string; storageKey?: string; durationMs?: number; bytes?: number; mimeType?: string; format?: string; stem_type?: string; description?: string; duration?: number; sample_rate?: number; channels?: number };
+    audios?: Array<{ dataUrl: string; url?: string; storageKey?: string; durationMs?: number; bytes?: number; mimeType?: string; format?: string; stem_type?: string; description?: string; duration?: number; sample_rate?: number; channels?: number }>;
     text?: string;
     toolCalls?: Array<{ id: string; type: "function"; function: { name: string; arguments: string }; thoughtSignature?: string }>;
     reasoning?: string;
@@ -220,7 +221,12 @@ export async function runBackendGenerationTaskBatch(options: BackendGenerationTa
 }
 
 function generationOperation(options: BackendGenerationTaskOptions) {
-    if (options.mode !== "video") return options.mode;
+    if (options.mode !== "video") {
+        const explicitAudioOp = typeof options.metadata?.audioOperation === "string" ? options.metadata.audioOperation.trim() : "";
+        return options.mode === "audio" && explicitAudioOp ? explicitAudioOp : options.mode;
+    }
+    const explicitVideoOp = typeof options.metadata?.videoOperation === "string" ? options.metadata.videoOperation.trim() : "";
+    if (explicitVideoOp) return explicitVideoOp;
     const hasExplicitFrame = Boolean(
         options.metadata?.videoStartFrameNodeId ||
             options.metadata?.videoEndFrameNodeId ||
@@ -364,14 +370,14 @@ export async function prepareBackendGenerationTask(options: BackendGenerationTas
 
 function backendGenerationTaskInput(options: BackendGenerationTaskOptions, prepared: PreparedGenerationReferences): CreateTaskInput {
     const { projectId, mode, prompt, config, metadata } = options;
-    const videoOperation = generationOperation(options);
+    const taskOperation = generationOperation(options);
     const effectivePrompt = mode === "image" && isMidjourneyImageModel(config.model)
         ? composeMidjourneyPrompt(prompt, config)
         : prompt;
     return {
         ...(projectId ? { projectId } : {}),
         type: `canvas_${mode}`,
-        operation: mode === "video" ? videoOperation : mode,
+        operation: taskOperation,
         prompt,
         model: config.model,
         input: {
@@ -524,6 +530,7 @@ export function backendProviderConfig(config: AiConfig) {
         videoArkPrivateAssetUpload: config.videoArkPrivateAssetUpload == null ? undefined : String(config.videoArkPrivateAssetUpload),
         audioVoice: config.audioVoice,
         audioFormat: config.audioFormat,
+        audioSampleRate: config.audioSampleRate,
         audioSpeed: config.audioSpeed,
         audioPitch: config.audioPitch,
         audioVolume: config.audioVolume,
@@ -569,6 +576,10 @@ function mergeTaskOutputResources(result: BackendGenerationResult, outputs?: Gen
     let images = result.images ? [...result.images] : undefined;
     let video = result.video;
     let audio = result.audio;
+    let audios = result.audios ? [...result.audios] : undefined;
+    const hasVideoOutput = Boolean(video) || (outputs || []).some((o) => o.mediaType === "video");
+    const audioOutputCount = (outputs || []).filter((o) => o.mediaType === "audio").length;
+    const isMultiAudio = Boolean(audios) || (!hasVideoOutput && audioOutputCount > 1);
     for (const output of outputs || []) {
         const resourceId = output.resourceId?.trim();
         if (!resourceId) continue;
@@ -588,12 +599,23 @@ function mergeTaskOutputResources(result: BackendGenerationResult, outputs?: Gen
                 dataUrl: video?.dataUrl || "",
                 storageKey: resourceIdFromStorageKey(video?.storageKey) ? video?.storageKey : storageKey,
             };
-        } else if (output.mediaType === "audio" && index === 0) {
-            audio = {
-                ...audio,
-                dataUrl: audio?.dataUrl || "",
-                storageKey: resourceIdFromStorageKey(audio?.storageKey) ? audio?.storageKey : storageKey,
-            };
+        } else if (output.mediaType === "audio") {
+            if (isMultiAudio && index >= 0) {
+                audios ??= [];
+                const existing = audios[index];
+                audios[index] = {
+                    ...existing,
+                    dataUrl: existing?.dataUrl || "",
+                    storageKey: resourceIdFromStorageKey(existing?.storageKey) ? existing!.storageKey : storageKey,
+                };
+            }
+            if (index === 0 || (hasVideoOutput && index === 1)) {
+                audio = {
+                    ...audio,
+                    dataUrl: audio?.dataUrl || "",
+                    storageKey: resourceIdFromStorageKey(audio?.storageKey) ? audio?.storageKey : storageKey,
+                };
+            }
         }
     }
     return {
@@ -601,6 +623,7 @@ function mergeTaskOutputResources(result: BackendGenerationResult, outputs?: Gen
         ...(images ? { images } : {}),
         ...(video ? { video } : {}),
         ...(audio ? { audio } : {}),
+        ...(audios ? { audios } : {}),
     };
 }
 

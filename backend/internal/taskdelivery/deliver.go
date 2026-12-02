@@ -95,7 +95,6 @@ func (d *Deliverer) Deliver(task model.Task) error {
 		outputs[i].ResourceID = resource.ID
 		outputs[i].ProviderArtifactRef = "resource:" + resource.ID
 	}
-	binding := localtask.TargetBindingFromInput(task.InputJSON)
 	now := time.Now()
 	txErr := d.store.WithTx(func(tx Store) error {
 		existing, err := tx.AssetRepresentationsForTask(task.ID)
@@ -107,7 +106,7 @@ func (d *Deliverer) Deliver(task model.Task) error {
 			existingByRole[representation.Role] = representation
 		}
 		for _, output := range outputs {
-			output = localtask.BindOutput(output, task.ID, binding)
+			output = localtask.BindOutput(output, task.ID, localtask.OutputBinding(task, output.OutputIndex))
 			if err := d.deliverOne(tx, task, output, existingByRole[localtask.OutputRole(output.OutputIndex)], now); err != nil {
 				return err
 			}

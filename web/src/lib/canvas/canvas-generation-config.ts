@@ -24,6 +24,7 @@ export function buildCanvasGenerationRequirements(config: AiConfig, node: Canvas
         videoReturnLastFrame: node?.metadata?.returnLastFrame ?? config.videoReturnLastFrame,
         audioVoice: node?.metadata?.audioVoice ?? config.audioVoice,
         audioFormat: node?.metadata?.audioFormat ?? config.audioFormat,
+        audioSampleRate: node?.metadata?.audioSampleRate ?? config.audioSampleRate,
         audioSpeed: node?.metadata?.audioSpeed ?? config.audioSpeed,
         audioPitch: node?.metadata?.audioPitch ?? config.audioPitch,
         audioVolume: node?.metadata?.audioVolume ?? config.audioVolume,
@@ -101,6 +102,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
             {
                 audioVoice: node?.metadata?.audioVoice ?? config.audioVoice,
                 audioFormat: node?.metadata?.audioFormat ?? config.audioFormat,
+                audioSampleRate: node?.metadata?.audioSampleRate ?? config.audioSampleRate,
                 audioSpeed: node?.metadata?.audioSpeed ?? config.audioSpeed,
                 audioPitch: node?.metadata?.audioPitch ?? config.audioPitch,
                 audioVolume: node?.metadata?.audioVolume ?? config.audioVolume,
@@ -153,6 +155,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
                   {
                       audioVoice: node?.metadata?.audioVoice ?? config.audioVoice,
                       audioFormat: node?.metadata?.audioFormat ?? config.audioFormat,
+                      audioSampleRate: node?.metadata?.audioSampleRate ?? config.audioSampleRate,
                       audioSpeed: node?.metadata?.audioSpeed ?? config.audioSpeed,
                       audioPitch: node?.metadata?.audioPitch ?? config.audioPitch,
                       audioVolume: node?.metadata?.audioVolume ?? config.audioVolume,

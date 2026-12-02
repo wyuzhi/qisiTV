@@ -1,4 +1,4 @@
-import { AudioLines, Captions, Clapperboard, Download, Eraser, FolderPlus, Images, Image as ImageIcon, Info, LoaderCircle, Lock, Maximize2, MessageSquare, Minus, Music2, Plus, RefreshCw, Scissors, Settings2, ShieldCheck, Stamp, Trash2, Unlock, Upload, UserRound, Video, WandSparkles } from "lucide-react";
+import { AudioLines, Captions, Clapperboard, Download, Eraser, FolderPlus, Images, Image as ImageIcon, Info, Languages, LoaderCircle, Lock, Maximize2, MessageSquare, Mic, Minus, Music2, Plus, RefreshCw, Scissors, Settings2, ShieldCheck, Stamp, Trash2, Unlock, Upload, UserRound, Video, WandSparkles } from "lucide-react";
 
 import { canRecoverOrRetryDepthCapture } from "@/lib/canvas/canvas-depth-capture";
 import { canRecoverManagedToolNode } from "@/lib/canvas/canvas-ai-upscale-task";
@@ -201,6 +201,47 @@ export const nodeHoverToolbarTools: ToolDefinition[] = [
         applicable: (ctx) => hasVideo(ctx) && !simpleMode(ctx),
         disabled: (ctx) => ctx.trimmingVideo,
         run: (ctx) => ctx.handlers.onNodeSubtitleErase(ctx.node!, "privacy"),
+    },
+    {
+        id: "videoDubbing",
+        toolbar: "node-hover",
+        category: "node-state",
+        label: "根据视频画面节奏生成口型同步对白、音色与情绪配音",
+        displayLabel: "视频配音",
+        icon: <Mic className="size-3.5" />,
+        defaultVisible: true,
+        defaultOrder: 46.8,
+        nodeToolbar: { group: "more", order: 38, section: "视频处理", description: "结合画面节奏与参考音色生成独立配音音轨" },
+        applicable: (ctx) => hasVideo(ctx) && !simpleMode(ctx),
+        disabled: (ctx) => ctx.trimmingVideo,
+        run: (ctx) => ctx.handlers.onNodeVideoDubbing(ctx.node!),
+    },
+    {
+        id: "videoTranslation",
+        toolbar: "node-hover",
+        category: "node-state",
+        label: "将中/英文视频自动翻译为目标语言并保留原音色与双语字幕",
+        displayLabel: "视频翻译",
+        icon: <Languages className="size-3.5" />,
+        defaultVisible: true,
+        defaultOrder: 46.9,
+        nodeToolbar: { group: "more", order: 39, section: "视频处理", description: "一键翻译配音并输出翻译视频、配音轨与双语字幕" },
+        applicable: (ctx) => hasVideo(ctx) && !simpleMode(ctx),
+        disabled: (ctx) => ctx.trimmingVideo,
+        run: (ctx) => ctx.handlers.onNodeVideoTranslation(ctx.node!),
+    },
+    {
+        id: "stemSeparation",
+        toolbar: "node-hover",
+        category: "node-state",
+        label: "将混音拆分为人声、音效、背景音乐等独立音轨",
+        displayLabel: "音频分轨",
+        icon: <AudioLines className="size-3.5" />,
+        defaultVisible: true,
+        defaultOrder: 46.95,
+        nodeToolbar: { group: "primary", order: 15, description: "拆分人声、音效、背景音乐并生成多条独立音频节点" },
+        applicable: (ctx) => hasAudio(ctx) && !simpleMode(ctx),
+        run: (ctx) => ctx.handlers.onNodeStemSeparation(ctx.node!),
     },
     {
         id: "depthCapture",

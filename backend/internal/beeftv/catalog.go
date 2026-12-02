@@ -338,7 +338,23 @@ func catalogClearsGeneration(model CatalogModel) bool {
 			onlyToolOps := true
 			for _, op := range videoCap.Operations {
 				switch strings.TrimSpace(op) {
-				case "subtitle_erase", "watermark_erase", "privacy_protect":
+				case "subtitle_erase", "watermark_erase", "privacy_protect", "video_translation":
+				default:
+					onlyToolOps = false
+				}
+				if !onlyToolOps {
+					break
+				}
+			}
+			if onlyToolOps {
+				return true
+			}
+		}
+		if audioCap, ok := model.MediaCapabilities["audio"]; ok && len(audioCap.Operations) > 0 {
+			onlyToolOps := true
+			for _, op := range audioCap.Operations {
+				switch strings.TrimSpace(op) {
+				case "stem_separation", "video_dubbing":
 				default:
 					onlyToolOps = false
 				}

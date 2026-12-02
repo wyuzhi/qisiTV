@@ -489,7 +489,7 @@ func (c *MediaClient) UploadReference(ctx context.Context, ref LocalMediaReferen
 		_, _ = digest.Write(pngData)
 		mime = "image/png"
 	}
-	if !strings.HasPrefix(mime, ref.Kind+"/") {
+	if !mimeMatchesReferenceKind(ref.Kind, mime) {
 		return "", errors.New("参考素材格式与类型不一致")
 	}
 	if c.InspectReference != nil {
@@ -506,7 +506,7 @@ func (c *MediaClient) UploadReference(ctx context.Context, ref LocalMediaReferen
 	if err != nil {
 		return "", err
 	}
-	if uploaded.Kind != ref.Kind || uploaded.Bytes != size || uploaded.SHA256 != hash || !strings.HasPrefix(uploaded.Mime, ref.Kind+"/") {
+	if uploaded.Kind != ref.Kind || uploaded.Bytes != size || uploaded.SHA256 != hash || !mimeMatchesReferenceKind(ref.Kind, uploaded.Mime) {
 		return "", uploadError(withUploadMeta(ctx, "complete", 1), ErrUploadIncomplete)
 	}
 	if c.ReferenceUploaded != nil {
@@ -538,6 +538,8 @@ func referenceUploadLabel(kind, role string) string {
 		default:
 			return "源素材"
 		}
+	case "subtitle":
+		return "目标字幕文件"
 	case "", "reference", "reference_image", "reference_video", "reference_audio":
 		switch kind {
 		case "image":
@@ -633,7 +635,20 @@ func normalizeReferenceMime(kind, raw string) string {
 			return "image/bmp"
 		}
 	}
+	if kind == "subtitle" {
+		switch mime {
+		case "text/plain", "application/x-subrip", "text/srt", "text/x-srt", "":
+			return "text/plain"
+		}
+	}
 	return mime
+}
+
+func mimeMatchesReferenceKind(kind, mime string) bool {
+	if kind == "subtitle" {
+		return mime == "text/plain" || mime == "application/x-subrip" || mime == "text/srt" || mime == "text/x-srt"
+	}
+	return strings.HasPrefix(mime, kind+"/")
 }
 
 func isTranscodableImageMime(mime string) bool {

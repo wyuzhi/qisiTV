@@ -26,6 +26,10 @@ export const audioFormatOptions = [
     { value: "pcm", label: "PCM" },
 ];
 
+const EXTRA_DECLARED_AUDIO_FORMAT_LABELS: Array<{ value: string; label: string }> = [
+    { value: "ogg_opus", label: "OGG Opus" },
+];
+
 // MiniMax native TTS content types: mp3/wav/flac/aac/pcm. Opus is OpenAI-only;
 // TokenHub will forward it, but MiniMax does not declare a content type for it.
 export const minimaxAudioFormatOptions = audioFormatOptions.filter((item) => item.value !== "opus");
@@ -69,10 +73,13 @@ export type AudioSpeechProfile = {
     formats: Array<{ value: string; label: string }>;
     defaultVoice: string;
     defaultFormat: string;
+    sampleRateOptions?: number[];
+    defaultSampleRate?: string;
     speedMin: number;
     speedMax: number;
     speedOptions: string[];
     showVoice: boolean;
+    showSampleRate?: boolean;
     showSpeed: boolean;
     showPitch: boolean;
     showVolume: boolean;
@@ -165,7 +172,7 @@ export function audioSpeechProfile(model = "", declaredMedia?: MediaCapability |
         };
     }
     const knownVoiceLabels = new Map([...audioVoiceOptions, ...minimaxSpeechVoiceOptions, ...seedAudioVoiceOptions].map((item) => [item.value, item.label]));
-    const knownFormatLabels = new Map(audioFormatOptions.map((item) => [item.value, item.label]));
+    const knownFormatLabels = new Map([...audioFormatOptions, ...EXTRA_DECLARED_AUDIO_FORMAT_LABELS].map((item) => [item.value, item.label]));
     if (declaredMedia) {
         const opts = new Set(declaredMedia.options || []);
         const controls = declaredMedia.controls || {};
@@ -179,6 +186,8 @@ export function audioSpeechProfile(model = "", declaredMedia?: MediaCapability |
             };
         } else if (declaredMedia.operations?.includes("generate") && !declaredMedia.operations?.includes("synthesize")) {
             base = { ...base, showVoice: false, showSpeed: false, showPitch: false, showVolume: false, showInstructions: false };
+        } else if (!voiceCtrl && !opts.has("voice")) {
+            base = { ...base, showVoice: false, voices: [], defaultVoice: "" };
         }
         const formatCtrl = controls.output_format || controls.format;
         if (formatCtrl?.enum?.length) {
@@ -187,6 +196,18 @@ export function audioSpeechProfile(model = "", declaredMedia?: MediaCapability |
                 formats: formatCtrl.enum.map((v) => ({ value: String(v), label: knownFormatLabels.get(String(v)) || String(v).toUpperCase() })),
                 defaultFormat: formatCtrl.default ? String(formatCtrl.default) : String(formatCtrl.enum[0]),
             };
+        }
+        const sampleRateCtrl = controls.sample_rate;
+        if (sampleRateCtrl?.enum?.length) {
+            const rates = sampleRateCtrl.enum.map(Number).filter((n) => Number.isFinite(n) && n > 0);
+            if (rates.length) {
+                base = {
+                    ...base,
+                    showSampleRate: true,
+                    sampleRateOptions: rates,
+                    defaultSampleRate: sampleRateCtrl.default ? String(sampleRateCtrl.default) : String(rates[rates.length - 1]),
+                };
+            }
         }
         if (controls.speed) {
             base = {
@@ -303,6 +324,7 @@ export function resolveAudioSpeechSettings(
     values: {
         audioVoice?: string;
         audioFormat?: string;
+        audioSampleRate?: string;
         audioSpeed?: string;
         audioPitch?: string;
         audioVolume?: string;
@@ -311,9 +333,11 @@ export function resolveAudioSpeechSettings(
     profileOverride?: AudioSpeechProfile,
 ) {
     const profile = profileOverride || audioSpeechProfile(model);
+    const audioFormat = normalizeAudioFormatValue(values.audioFormat || "", model, profile);
     return {
         audioVoice: normalizeAudioVoiceValue(values.audioVoice || "", model, profile),
-        audioFormat: normalizeAudioFormatValue(values.audioFormat || "", model, profile),
+        audioFormat,
+        audioSampleRate: profile.showSampleRate ? normalizeAudioSampleRateValue(values.audioSampleRate, audioFormat, profile) : "",
         audioSpeed: normalizeAudioSpeedValue(values.audioSpeed || "", model, profile),
         audioPitch: profile.showPitch ? normalizeAudioPitchValue(values.audioPitch || "") : "0",
         audioVolume: profile.showVolume ? normalizeAudioVolumeValue(values.audioVolume || "") : "1",
@@ -321,15 +345,35 @@ export function resolveAudioSpeechSettings(
     };
 }
 
+export function normalizeAudioSampleRateValue(value: string | undefined, format: string, profileOverride?: AudioSpeechProfile) {
+    if (format === "ogg_opus") return "48000";
+    const options = profileOverride?.sampleRateOptions || [];
+    if (!options.length) return "";
+    const num = Number(value);
+    if (Number.isFinite(num) && options.includes(num)) return String(num);
+    return profileOverride?.defaultSampleRate || String(options[options.length - 1]);
+}
+
+export function audioSampleRateLabel(value: string | number) {
+    const num = Number(value);
+    if (!Number.isFinite(num) || num <= 0) return "";
+    return `${num / 1000} kHz`;
+}
+
 export function audioSettingsSummary(
-    config: { model?: string; audioVoice?: string; audioFormat?: string; audioSpeed?: string; audioPitch?: string; audioVolume?: string },
+    config: { model?: string; audioVoice?: string; audioFormat?: string; audioSampleRate?: string; audioSpeed?: string; audioPitch?: string; audioVolume?: string },
     profileOverride?: AudioSpeechProfile,
 ) {
     const model = config.model || "";
     const profile = profileOverride || audioSpeechProfile(model);
     const parts: string[] = [];
     if (profile.showVoice) parts.push(audioVoiceLabel(config.audioVoice || "", model, profile));
-    parts.push(audioFormatLabel(config.audioFormat || "", model, profile));
+    const format = normalizeAudioFormatValue(config.audioFormat || "", model, profile);
+    parts.push(audioFormatLabel(format, model, profile));
+    if (profile.showSampleRate) {
+        const sr = normalizeAudioSampleRateValue(config.audioSampleRate, format, profile);
+        if (sr) parts.push(audioSampleRateLabel(sr));
+    }
     if (profile.kind === "minimax-music") parts.push("256 kbps");
     if (profile.showSpeed) parts.push(audioSpeedLabel(config.audioSpeed || "", model, profile));
     if (profile.showPitch && Number(normalizeAudioPitchValue(config.audioPitch || "")) !== 0) parts.push(`音调${audioPitchLabel(config.audioPitch || "")}`);
@@ -339,7 +383,7 @@ export function audioSettingsSummary(
 
 export function audioMimeType(format: string) {
     if (format === "wav") return "audio/wav";
-    if (format === "opus") return "audio/opus";
+    if (format === "opus" || format === "ogg_opus") return "audio/ogg";
     if (format === "aac") return "audio/aac";
     if (format === "flac") return "audio/flac";
     if (format === "pcm") return "audio/pcm";

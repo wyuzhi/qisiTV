@@ -43,6 +43,8 @@ const VIDEO_PROCESSING_IDS = [
     "subtitleErase",
     "watermarkErase",
     "privacyProtect",
+    "videoDubbing",
+    "videoTranslation",
     "depthCapture",
 ];
 const VIDEO_POST_PRODUCTION_IDS = ["subtitles", "timeline"];

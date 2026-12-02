@@ -34,7 +34,7 @@ func Execute(ctx context.Context, input Input) (map[string]any, error) {
 	if input.SubtitleErase != nil && strings.TrimSpace(input.Prompt) == "" {
 		input.Prompt, _ = smartErasePromptAndStage(input.SubtitleErase, input.Config.Model)
 	}
-	if strings.TrimSpace(input.Prompt) == "" && !(input.Mode == "video" && strings.TrimSpace(metadataString(input.Metadata, "videoDraftTaskId")) != "") {
+	if strings.TrimSpace(input.Prompt) == "" && !allowsEmptyGenerationPrompt(input) {
 		return nil, errors.New("prompt is required")
 	}
 
@@ -106,6 +106,18 @@ func executeConfigured(ctx context.Context, input Input) (map[string]any, error)
 		}
 		if unified {
 			return runManagedVideoTask(ctx, client, input)
+		}
+		if client != nil {
+			ctx = context.WithValue(ctx, managedClientContextKey{}, client)
+		}
+	}
+	if input.Mode == "audio" {
+		client, unified, err := useManagedMediaEnvelope(ctx, input.Config, "audio")
+		if err != nil {
+			return nil, err
+		}
+		if unified {
+			return RunAudioTask(context.WithValue(ctx, managedClientContextKey{}, client), input)
 		}
 		if client != nil {
 			ctx = context.WithValue(ctx, managedClientContextKey{}, client)
@@ -285,6 +297,18 @@ func validateInterfaceForContext(ctx context.Context, mode, interfaceType string
 		}
 	}
 	return ValidateGenerationInterface(mode, interfaceType)
+}
+
+func allowsEmptyGenerationPrompt(input Input) bool {
+	if input.Mode == "video" {
+		if strings.TrimSpace(metadataString(input.Metadata, "videoDraftTaskId")) != "" {
+			return true
+		}
+		if metadataString(input.Metadata, "videoOperation") == "video_translation" {
+			return true
+		}
+	}
+	return input.Mode == "audio" && metadataString(input.Metadata, "audioOperation") == "stem_separation"
 }
 
 func requireTaskRuntime(ctx context.Context) error {

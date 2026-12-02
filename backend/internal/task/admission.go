@@ -199,15 +199,22 @@ func (s *Service) requireAdmitCollaborators() error {
 }
 
 func allowsEmptyPrompt(taskType string, input map[string]any) bool {
-	if taskType != "canvas_video" && !strings.HasPrefix(taskType, "video_") {
-		return false
-	}
 	if input == nil {
 		return false
 	}
 	metadata, _ := input["metadata"].(map[string]any)
 	if metadata == nil {
 		return false
+	}
+	if taskType == "canvas_audio" {
+		audioOp, _ := metadata["audioOperation"].(string)
+		return strings.TrimSpace(audioOp) == "stem_separation"
+	}
+	if taskType != "canvas_video" && !strings.HasPrefix(taskType, "video_") {
+		return false
+	}
+	if videoOp, _ := metadata["videoOperation"].(string); strings.TrimSpace(videoOp) == "video_translation" {
+		return true
 	}
 	draftID, _ := metadata["videoDraftTaskId"].(string)
 	return strings.TrimSpace(draftID) != ""

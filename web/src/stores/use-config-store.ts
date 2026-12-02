@@ -89,6 +89,7 @@ export type AiConfig = {
     mediaReviewModel: string;
     audioVoice: string;
     audioFormat: string;
+    audioSampleRate?: string;
     audioSpeed: string;
     audioPitch: string;
     audioVolume: string;
@@ -589,6 +590,7 @@ function enrichBeefTVMediaChannel(channel: ModelChannel): ModelChannel {
     }
     for (const model of models.filter(isAudioModelName)) {
         const current = existing.get(model);
+        if (isDedicatedMediaToolCapability(current?.mediaCapabilities)) continue;
         if (current?.capability && current.capability !== "audio" && current.capability !== "text") continue;
         existing.set(model, {
             ...(current || {}),

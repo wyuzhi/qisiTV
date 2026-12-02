@@ -82,6 +82,7 @@ type MediaRequest struct {
 type MediaOutput struct {
 	Kind     string         `json:"kind"`
 	URL      string         `json:"url"`
+	Mime     string         `json:"mime,omitempty"`
 	Metadata map[string]any `json:"metadata,omitempty"`
 }
 type MediaReceipt struct {
@@ -429,7 +430,7 @@ func (c *MediaClient) Execute(ctx context.Context, request MediaRequest, refs []
 	if request.MediaType == "audio" || request.MediaType == "upscale" {
 		model := d.Models[request.Model]
 		capability, ok := model.Capabilities[request.MediaType]
-		if !ok || model.Version == "" || capability.MaxOutputs != 1 || !mediaStringMember(capability.Operations, request.Operation) {
+		if !ok || model.Version == "" || capability.MaxOutputs < 1 || !mediaStringMember(capability.Operations, request.Operation) {
 			return nil, errors.New("当前模型尚未声明所选媒体操作，本次尚未提交")
 		}
 		for key := range request.Options {

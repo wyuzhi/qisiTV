@@ -190,6 +190,7 @@ export function buildAudioGenerationMetadata(config: AiConfig): CanvasNodeMetada
         model: config.model,
         audioVoice: config.audioVoice,
         audioFormat: config.audioFormat,
+        audioSampleRate: config.audioSampleRate,
         audioSpeed: config.audioSpeed,
         audioPitch: config.audioPitch,
         audioVolume: config.audioVolume,

@@ -10,6 +10,11 @@ import (
 	"infinite-canvas/backend/internal/beeftv"
 )
 
+const (
+	managedToolAudioMaxBytes int64 = 90 << 20
+	managedToolVideoMaxBytes int64 = 200 << 20
+)
+
 func runManagedAudioTask(ctx context.Context, client *beeftv.MediaClient, input Input) (map[string]any, error) {
 	request := beeftv.MediaRequest{TaskRef: SubmissionKeyFromContext(ctx), MediaType: "audio", Model: input.Config.Model}
 	runtime, _ := RuntimeFromContext(ctx)
@@ -39,86 +44,111 @@ func runManagedAudioTask(ctx context.Context, client *beeftv.MediaClient, input 
 			return nil, RequestPreparationError{Cause: err}
 		}
 	}
+	request.Operation = metadataString(input.Metadata, "audioOperation")
+	if request.Operation == "" && len(capability.Operations) == 1 {
+		request.Operation = capability.Operations[0]
+	}
 	if len(input.ReferenceImages) > 0 && !slices.Contains(capability.ReferenceKinds, "image") {
 		return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "当前音频模型不支持参考图片", Action: "请切换支持全能参考的配音模型或移除参考图后重试"}}
 	}
 	if len(input.ReferenceAudios) > 0 && !slices.Contains(capability.ReferenceKinds, "audio") {
 		return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "当前音频模型不支持参考音频", Action: "请切换支持全能参考的配音模型或移除参考音频后重试"}}
 	}
+	if len(input.ReferenceVideos) > 0 && !slices.Contains(capability.ReferenceKinds, "video") {
+		return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "当前音频模型不支持参考视频", Action: "请移除参考视频或使用视频配音功能后重试"}}
+	}
 	if len(input.ReferenceImages) > 0 && len(input.ReferenceAudios) > 0 {
 		return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "配音暂不支持同时传入参考图片与参考音频", Action: "请只保留其中一种参考素材后重试"}}
 	}
-	refs := make([]beeftv.LocalMediaReference, 0, len(input.ReferenceImages)+len(input.ReferenceAudios))
+	refs := make([]beeftv.LocalMediaReference, 0, len(input.ReferenceImages)+len(input.ReferenceAudios)+len(input.ReferenceVideos))
 	for _, image := range input.ReferenceImages {
 		ref := managedReference(image, "reference")
 		ref.Kind = "image"
 		ref.MaxBytes = localLimit
 		refs = append(refs, ref)
 	}
-	for _, audio := range input.ReferenceAudios {
-		ref := managedReference(audio, "reference")
-		ref.Kind = "audio"
+	for _, video := range input.ReferenceVideos {
+		role := "reference"
+		if request.Operation == "video_dubbing" {
+			role = "source"
+		}
+		ref := managedReference(video, role)
+		ref.Kind = "video"
 		ref.MaxBytes = localLimit
+		if request.Operation == "video_dubbing" {
+			ref.Purpose = beeftv.UploadPurposeMediaTool
+			if ref.MaxBytes == 0 || ref.MaxBytes > managedToolVideoMaxBytes {
+				ref.MaxBytes = managedToolVideoMaxBytes
+			}
+		}
 		refs = append(refs, ref)
 	}
-	request.Operation = metadataString(input.Metadata, "audioOperation")
-	if request.Operation == "" && len(capability.Operations) == 1 {
-		request.Operation = capability.Operations[0]
+	for _, audio := range input.ReferenceAudios {
+		role := "reference"
+		if request.Operation == "stem_separation" {
+			role = "source"
+		}
+		ref := managedReference(audio, role)
+		ref.Kind = "audio"
+		ref.MaxBytes = localLimit
+		if request.Operation == "stem_separation" {
+			ref.Purpose = beeftv.UploadPurposeMediaTool
+			if ref.MaxBytes == 0 || ref.MaxBytes > managedToolAudioMaxBytes {
+				ref.MaxBytes = managedToolAudioMaxBytes
+			}
+		}
+		refs = append(refs, ref)
 	}
 	request.Input.Prompt = WithSystemPrompt(input.Config, input.Prompt)
 	formatKey, formatValue, formatErr := resolveManagedAudioFormat(capability, input.Config.AudioFormat)
 	if formatErr != nil {
 		return nil, formatErr
 	}
-	instructions := strings.TrimSpace(input.Config.AudioInstructions)
-	if instructions != "" && !slices.Contains(capability.Options, "instructions") {
-		return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "当前音频模型不支持配音指令", Action: "请清空配音指令后重试"}}
-	}
 	request.Options = map[string]any{}
 	if formatKey != "" && formatValue != "" {
 		request.Options[formatKey] = formatValue
 	}
+	if err := applyManagedAudioSampleRate(capability, input, formatValue, request.Options); err != nil {
+		return nil, err
+	}
 	switch request.Operation {
 	case "synthesize":
+		instructions := strings.TrimSpace(input.Config.AudioInstructions)
+		if instructions != "" && !slices.Contains(capability.Options, "instructions") {
+			return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "当前音频模型不支持配音指令", Action: "请清空配音指令后重试"}}
+		}
 		voice := strings.TrimSpace(input.Config.AudioVoice)
 		if strings.EqualFold(voice, "auto") {
 			voice = ""
 		}
 		voiceControl, hasVoiceControl := capability.Controls["voice"]
-		voiceRequired := (!hasVoiceControl || voiceControl.Required) && len(refs) == 0 && !slices.Contains(capability.Options, "instructions")
+		supportsVoice := hasVoiceControl || slices.Contains(capability.Options, "voice")
+		voiceRequired := supportsVoice && (!hasVoiceControl || voiceControl.Required) && len(refs) == 0 && !slices.Contains(capability.Options, "instructions")
 		if voice == "" && voiceRequired {
 			return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "请选择当前模型支持的声音", Action: "请先在节点中选择可用音色后重试"}}
 		}
-		if voice != "" {
+		if voice != "" && supportsVoice {
 			request.Options["voice"] = voice
 		}
 		if instructions != "" {
 			request.Options["instructions"] = instructions
 		}
-		if input.Config.AudioSpeed != "" {
-			speed, err := strconv.ParseFloat(input.Config.AudioSpeed, 64)
-			if err != nil {
-				return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "语速参数无效", Action: "请调整语速数值后重试"}}
-			}
-			request.Options["speed"] = speed
+		if err := applyManagedSpeechControls(capability, input, request.Options); err != nil {
+			return nil, err
 		}
-		if input.Config.AudioPitch != "" && slices.Contains(capability.Options, "pitch") {
-			pitch, err := strconv.ParseFloat(input.Config.AudioPitch, 64)
-			if err != nil {
-				return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "声调参数无效", Action: "请调整声调数值后重试"}}
-			}
-			if pitch != 0 {
-				request.Options["pitch"] = pitch
-			}
+	case "stem_separation":
+		if len(input.ReferenceAudios) != 1 || len(input.ReferenceImages) > 0 || len(input.ReferenceVideos) > 0 {
+			return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "音频分轨需要且仅支持 1 个源音频素材", Action: "请选择一个待分轨的音频节点后重试"}}
 		}
-		if input.Config.AudioVolume != "" && slices.Contains(capability.Options, "volume") {
-			volume, err := strconv.ParseFloat(input.Config.AudioVolume, 64)
-			if err != nil {
-				return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "音量参数无效", Action: "请调整音量数值后重试"}}
-			}
-			if volume != 1 {
-				request.Options["volume"] = volume
-			}
+	case "video_dubbing":
+		if len(input.ReferenceVideos) != 1 || len(input.ReferenceImages) > 0 {
+			return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "视频配音需要 1 个源视频素材", Action: "请选择一个待配音的视频节点后重试"}}
+		}
+		if strings.TrimSpace(request.Input.Prompt) == "" {
+			return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "请填写视频配音的台词与声音描述", Action: "输入台词、情绪或音色要求后重试"}}
+		}
+		if err := applyManagedSpeechControls(capability, input, request.Options); err != nil {
+			return nil, err
 		}
 	case "generate":
 		for _, field := range []struct{ input, output string }{{"audioLyrics", "lyrics"}, {"audioIsInstrumental", "is_instrumental"}, {"audioLyricsOptimizer", "lyrics_optimizer"}} {
@@ -130,6 +160,58 @@ func runManagedAudioTask(ctx context.Context, client *beeftv.MediaClient, input 
 		return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "请选择当前音频模型支持的操作", Action: "请检查音频生成模式后重试"}}
 	}
 	return executeManagedMedia(ctx, client, request, refs)
+}
+
+func applyManagedSpeechControls(capability beeftv.MediaCapability, input Input, options map[string]any) error {
+	if input.Config.AudioSpeed != "" && slices.Contains(capability.Options, "speed") {
+		speed, err := strconv.ParseFloat(input.Config.AudioSpeed, 64)
+		if err != nil {
+			return RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "语速参数无效", Action: "请调整语速数值后重试"}}
+		}
+		options["speed"] = speed
+	}
+	if input.Config.AudioPitch != "" && slices.Contains(capability.Options, "pitch") {
+		pitch, err := strconv.ParseFloat(input.Config.AudioPitch, 64)
+		if err != nil {
+			return RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "声调参数无效", Action: "请调整声调数值后重试"}}
+		}
+		if pitch != 0 {
+			options["pitch"] = int(pitch)
+		}
+	}
+	if input.Config.AudioVolume != "" && slices.Contains(capability.Options, "volume") {
+		volume, err := strconv.ParseFloat(input.Config.AudioVolume, 64)
+		if err != nil {
+			return RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "音量参数无效", Action: "请调整音量数值后重试"}}
+		}
+		if volume != 1 {
+			options["volume"] = volume
+		}
+	}
+	return nil
+}
+
+func applyManagedAudioSampleRate(capability beeftv.MediaCapability, input Input, formatValue string, options map[string]any) error {
+	if !slices.Contains(capability.Options, "sample_rate") {
+		return nil
+	}
+	raw := strings.TrimSpace(input.Config.AudioSampleRate)
+	if raw == "" {
+		raw = metadataString(input.Metadata, "audioSampleRate")
+	}
+	if formatValue == "ogg_opus" {
+		options["sample_rate"] = 48000
+		return nil
+	}
+	if raw == "" {
+		return nil
+	}
+	rate, err := strconv.Atoi(raw)
+	if err != nil || rate <= 0 {
+		return RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "采样率参数无效", Action: "请选择模型支持的采样率后重试"}}
+	}
+	options["sample_rate"] = rate
+	return nil
 }
 
 func resolveManagedAudioFormat(capability beeftv.MediaCapability, rawFormat string) (string, string, error) {
