@@ -310,6 +310,9 @@ const durable = createDurableSessionStore({
       ...(typeof result?.creativeBibleDigest === 'string' && result.creativeBibleDigest.trim()
         ? { creativeBibleDigest: result.creativeBibleDigest.trim() }
         : {}),
+      ...(typeof result?.activeMandateDigest === 'string' && result.activeMandateDigest.trim()
+        ? { activeMandateDigest: result.activeMandateDigest.trim() }
+        : {}),
     };
   },
   authorizeTurn: async ({canvasId, turnId,sessionId}) => {

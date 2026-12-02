@@ -141,19 +141,19 @@
     margin-left: auto;
 }
 
-/* 外置单行控制轨：模型 · 思考 · 权限 · 小额免确认（适配 AntD 6 扁平 .ant-select 结构） */
+/* 外置单行控制轨：模型 · 执行模式 · 运行设置（适配 AntD 6 扁平 .ant-select 结构） */
 .canvas-assistant-control-rail {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 4px;
     min-height: 28px;
     padding: 0 2px;
     flex-wrap: nowrap;
     min-width: 0;
 }
 .canvas-assistant-model {
-    flex: 1 1 100px;
-    min-width: 82px;
+    flex: 1 1 110px;
+    min-width: 84px;
     font-size: 12px;
     color: var(--muted-foreground);
 }
@@ -173,15 +173,15 @@
 .canvas-assistant-thinking,
 .canvas-assistant-permission {
     flex: 0 0 auto;
-    min-width: 56px;
+    min-width: 96px;
     font-size: 12px;
 }
 .canvas-assistant-autoconfirm-btn {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     height: 24px;
-    padding: 0 7px;
+    padding: 0 8px;
     border: 1px solid transparent;
     border-radius: var(--r-sm);
     background: transparent;
@@ -199,6 +199,10 @@
     background: var(--surface-hover);
     color: var(--foreground);
 }
+.canvas-assistant-autoconfirm-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
 .canvas-assistant-autoconfirm-btn[data-active="true"] {
     border-color: color-mix(in srgb, var(--status-success) 32%, var(--border));
     background: color-mix(in srgb, var(--status-success) 10%, transparent);
@@ -211,11 +215,67 @@
     border-radius: var(--r-full);
     background: var(--status-success);
 }
+.canvas-assistant-settings-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    background: transparent;
+    color: var(--muted-foreground);
+    flex-shrink: 0;
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.canvas-assistant-settings-btn:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--foreground);
+}
+.canvas-assistant-settings-btn[data-modified="true"] {
+    color: var(--foreground);
+}
+.canvas-assistant-settings-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+.canvas-assistant-settings-dot {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 5px;
+    height: 5px;
+    border-radius: var(--r-full);
+    background: var(--primary);
+}
 .canvas-assistant-autoconfirm-menu {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    width: 236px;
+    width: 268px;
+}
+.canvas-assistant-settings-menu {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 232px;
+    overflow: visible;
+}
+.canvas-assistant-settings-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 2px 4px;
+}
+.canvas-assistant-settings-label {
+    font-size: 12px;
+    color: var(--foreground);
+    white-space: nowrap;
 }
 .canvas-assistant-autoconfirm-menu-head {
     padding: 2px 4px 6px;
@@ -251,12 +311,128 @@
     cursor: pointer;
     transition: background-color 120ms ease;
 }
-.canvas-assistant-autoconfirm-option:hover { background: var(--surface-hover); }
+.canvas-assistant-autoconfirm-option:hover:not(:disabled) { background: var(--surface-hover); }
+.canvas-assistant-autoconfirm-option:disabled { opacity: 0.45; cursor: not-allowed; }
 .canvas-assistant-autoconfirm-option[aria-pressed="true"] { background: var(--control-selected-bg); font-weight: 500; }
+.canvas-assistant-mode-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+}
+.canvas-assistant-mode-title {
+    font-size: 12px;
+    line-height: 17px;
+    color: var(--foreground);
+}
 .canvas-assistant-autoconfirm-option-desc {
     font-size: 11px;
     color: var(--muted-foreground);
     font-variant-numeric: tabular-nums;
+}
+.canvas-assistant-budget-tier {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.canvas-assistant-budget-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 6px 6px 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--bg-secondary);
+}
+.canvas-assistant-budget-presets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+}
+.canvas-assistant-budget-preset {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+    padding: 5px 7px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface);
+    color: var(--foreground);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 120ms ease, border-color 120ms ease;
+}
+.dark .canvas-assistant-budget-preset {
+    background: var(--card);
+}
+.canvas-assistant-budget-preset:hover:not(:disabled) {
+    background: var(--surface-hover);
+    border-color: var(--workspace-border-strong);
+}
+.canvas-assistant-budget-preset[aria-pressed="true"] {
+    border-color: var(--foreground);
+    background: var(--control-selected-bg);
+}
+.canvas-assistant-budget-preset-desc {
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--muted-foreground);
+}
+.canvas-assistant-budget-custom {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.canvas-assistant-budget-custom input {
+    min-width: 0;
+    flex: 1;
+    height: 26px;
+    padding: 0 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-sm);
+    background: var(--surface);
+    color: var(--foreground);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    outline: none;
+}
+.dark .canvas-assistant-budget-custom input {
+    background: var(--card);
+}
+.canvas-assistant-budget-custom input:focus {
+    border-color: var(--control-focus-ring);
+}
+.canvas-assistant-budget-apply {
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: var(--r-sm);
+    background: var(--primary);
+    color: var(--primary-foreground);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: opacity 120ms ease;
+}
+.canvas-assistant-budget-apply:hover:not(:disabled) {
+    opacity: 0.9;
+}
+.canvas-assistant-budget-apply:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+.canvas-assistant-budget-error {
+    margin: 0;
+    padding: 0 2px;
+    font-size: 11px;
+    line-height: 15px;
+    color: var(--status-error, #dc2626);
 }
 
 /* 附件与内联选择器 */

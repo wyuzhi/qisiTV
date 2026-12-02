@@ -12,6 +12,8 @@ const externalConnections: Record<string, any>[] = [];
 const undoRequests: Record<string, any>[] = [];
 const sessionConfigRequests: Record<string, any>[] = [];
 const compactRequests: Record<string, any>[] = [];
+const mandateRequests: Record<string, any>[] = [];
+let activeMandateRecord: Record<string, any> | null = null;
 let serverSessionId = "s1";
 let serverThinkingLevel: string | undefined = "low";
 let serverContextUsage: Record<string, any> | null = null;
@@ -124,6 +126,7 @@ beforeAll(async () => {
                 turns,
                 ...(serverThinkingLevel ? { thinkingLevel: serverThinkingLevel } : {}),
                 ...(serverContextUsage ? { contextUsage: serverContextUsage } : {}),
+                ...(activeMandateRecord ? { activeMandate: activeMandateRecord } : {}),
                 ...(pausedTurnReason ? { pausedTurnReason } : {}),
                 active: running && !cancelled ? { turnId: "busy", userText: "继续创作", permissionMode: activePermissionMode, selectedNodeIds: [], attachments: [], skills: [], supplements: [], status: "running", createdAt: "2026-10-08" } : null,
             });
@@ -145,6 +148,35 @@ beforeAll(async () => {
                 serverContextUsage = { ...serverContextUsage, estimatedTokens: 16000, percent: 8 };
             }
             return ok({ sessionId: body.sessionId || serverSessionId, compacted: true, entryId: 12, thinkingLevel: serverThinkingLevel, ...(serverContextUsage ? { contextUsage: serverContextUsage } : {}) });
+        }
+        if (pathname.endsWith("/assistant/mandates") && req.method === "POST") {
+            const body = await req.json();
+            mandateRequests.push({ method: "POST", body });
+            activeMandateRecord = {
+                id: "m-" + mandateRequests.length,
+                canvasId: body.canvasId || "input-canvas",
+                sessionId: body.sessionId || serverSessionId,
+                status: "active",
+                maxAmountCny: Number(body.maxAmountCny) || 50,
+                spentAmountCny: 0,
+                reservedAmountCny: 0,
+                remainingCny: Number(body.maxAmountCny) || 50,
+                maxUnquotedCount: Number(body.maxUnquotedCount) || 0,
+                usedUnquotedCount: 0,
+                allowedKinds: ["image", "video", "audio"],
+                approvedBy: "ui",
+                createdAt: new Date().toISOString(),
+                updatedAt: new Date().toISOString(),
+            };
+            return ok({ mandate: activeMandateRecord });
+        }
+        if (pathname.includes("/assistant/mandates/") && pathname.endsWith("/revoke") && req.method === "POST") {
+            mandateRequests.push({ method: "REVOKE", path: pathname });
+            activeMandateRecord = null;
+            return ok({ revoked: true });
+        }
+        if (pathname.endsWith("/assistant/mandates") && req.method === "GET") {
+            return ok({ activeMandate: activeMandateRecord });
         }
         if (pathname.endsWith("/assistant/steer")) { supplements.push(await req.json()); return ok({ accepted: true }); }
         if (pathname.endsWith("/assistant/cancel")) { cancelled = true; running = false; return ok({ accepted: true }); }
@@ -350,10 +382,18 @@ test("missing resource duration is recovered from a real twelve-second WAV for r
 }, 15000);
 
 test("permission choices persist; trusted active mode locks the turn and supplements cannot elevate it", async () => {
-    running = false; cancelled = false;
+    running = false; cancelled = false; activeMandateRecord = null;
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+    const openSettings = async () => {
+        const btn = page.getByRole("button", { name: "运行设置", exact: true });
+        await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="运行设置"]')?.disabled);
+        if ((await btn.getAttribute("aria-expanded")) !== "true") await btn.click();
+        const selector = page.getByRole("combobox", { name: "助手权限" });
+        await selector.waitFor();
+        return selector;
+    };
     await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-    const selector = page.getByRole("combobox", { name: "助手权限" });
+    const selector = await openSettings();
     await page.waitForFunction(() => !document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled);
     const selectedText = () => selector.locator('xpath=ancestor::div[contains(@class,"ant-select")][1]').innerText();
     expect(await selectedText()).toBe("画布");
@@ -364,10 +404,13 @@ test("permission choices persist; trusted active mode locks the turn and supplem
     await page.getByRole("button", { name: "发送", exact: true }).click(); await sent;
     expect(chats.at(-1)?.permissionMode).toBe("full-access");
     await page.reload();
+    await openSettings();
     await page.waitForFunction(() => !document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled);
     expect(await selectedText()).toBe("全部");
     activePermissionMode = "read-only"; running = true;
     await page.reload(); await page.getByRole("button", { name: "停止", exact: true }).waitFor();
+    expect(await page.getByRole("button", { name: "执行模式", exact: true }).innerText()).toContain("仅查看");
+    await openSettings();
     expect(await selector.isDisabled()).toBe(true);
     expect(await selectedText()).toBe("只读");
     await selector.locator('xpath=ancestor::div[contains(@class,"ant-select")][1]').hover();
@@ -378,12 +421,15 @@ test("permission choices persist; trusted active mode locks the turn and supplem
     expect(supplements.at(-1)?.permissionMode).toBeUndefined();
     activePermissionMode = undefined;
     await page.reload(); await page.getByRole("button", { name: "停止", exact: true }).waitFor();
+    await openSettings();
     expect(await selectedText()).toBe("画布"); // Legacy active turns keep their original scope.
     expect(await selector.isDisabled()).toBe(true);
     running = false;
     await page.reload();
+    await openSettings();
     await page.waitForFunction(() => !document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled);
     expect(await selectedText()).toBe("全部");
+    await page.getByRole("button", { name: "运行设置", exact: true }).click();
     // 助手侧栏有 220ms 的进场位移动画，动画期间页面会短暂比视口宽；这里等它出现并停稳，
     // 断言的是稳定后的布局，不会因为恰好取到动画中间一帧而失败。
     await page.waitForFunction(() => {
@@ -414,6 +460,8 @@ test("cross-canvas receipts report every target and one atomic undo refreshes al
     running = false;
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
+    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="运行设置"]')?.disabled);
+    await page.getByRole("button", { name: "运行设置", exact: true }).click();
     await page.waitForFunction(() => !document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled);
     await page.getByRole("combobox", { name: "助手权限" }).click();
     await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').getByText("完全访问", { exact: true }).click();
@@ -737,7 +785,15 @@ test("thinking level switcher, context usage pill, manual compaction, and 16-ite
     await page.reload();
 
     await page.getByText("上下文 24%", { exact: true }).waitFor();
-    const thinkingSelect = page.getByRole("combobox", { name: "思考深度" });
+    const openSettings = async () => {
+        const btn = page.getByRole("button", { name: "运行设置", exact: true });
+        await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="运行设置"]')?.disabled);
+        if ((await btn.getAttribute("aria-expanded")) !== "true") await btn.click();
+        const select = page.getByRole("combobox", { name: "思考深度" });
+        await select.waitFor();
+        return select;
+    };
+    const thinkingSelect = await openSettings();
     const thinkingText = () => thinkingSelect.locator('xpath=ancestor::div[contains(@class,"ant-select")][1]').innerText();
     expect(await thinkingText()).toBe("轻量");
 
@@ -756,6 +812,29 @@ test("thinking level switcher, context usage pill, manual compaction, and 16-ite
     await configRes;
     expect(sessionConfigRequests.at(-1)).toEqual({ canvasId: "input-canvas", sessionId: durableId, thinkingLevel: "high" });
     expect(await thinkingText()).toBe("深度");
+    await page.getByRole("button", { name: "运行设置", exact: true }).click();
+
+    // 验证统一 3 档执行模式：390px 窄屏展开预算面板无横向溢出 -> 开启自定义 ¥88 -> 切「仅查看分析」必须同步撤销预算包 -> 再切回「生成前询问」
+    const execBtn = page.getByRole("button", { name: "执行模式", exact: true });
+    await execBtn.click();
+    await page.getByRole("button", { name: /预算内自动执行/ }).click();
+    const customInput = page.getByRole("spinbutton", { name: "自定义预算金额" });
+    await customInput.waitFor();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await customInput.fill("88");
+    const createMandateRes = page.waitForResponse(response => response.url().endsWith("/assistant/mandates") && response.request().method() === "POST");
+    await page.getByRole("button", { name: "启用", exact: true }).click();
+    await createMandateRes;
+    expect(mandateRequests.at(-1)?.body?.maxAmountCny).toBe(88);
+    expect(await execBtn.innerText()).toContain("自动 · 余 ¥88");
+    await execBtn.click();
+    const revokeRes = page.waitForResponse(response => response.url().includes("/assistant/mandates/") && response.url().endsWith("/revoke"));
+    await page.getByRole("button", { name: /仅查看分析/ }).click();
+    await revokeRes;
+    expect(await execBtn.innerText()).toContain("仅查看");
+    await execBtn.click();
+    await page.getByRole("button", { name: /生成前询问/ }).click();
+    expect(await execBtn.innerText()).toContain("生成前询问");
 
     // 悬停上下文占用显示上下文估算与缓存复用量（使用用户语，不暴露英文 token 术语）
     await page.getByText("上下文 24%", { exact: true }).hover();
@@ -791,6 +870,7 @@ test("thinking level switcher, context usage pill, manual compaction, and 16-ite
     // 刷新后思考深度保持深度思考；非 Durable 旧会话不展示压缩按钮
     await page.reload();
     await page.getByText("上下文 8%", { exact: true }).waitFor();
+    await openSettings();
     expect(await thinkingText()).toBe("深度");
     serverSessionId = "legacy-jsonl-1";
     serverThinkingLevel = undefined;

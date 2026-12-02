@@ -481,6 +481,9 @@ func opCanvasGet(ctx *Context, params json.RawMessage) (any, error) {
 	if digest := creativeBibleDigestForCanvas(ctx, args.CanvasID); digest != "" {
 		out["creativeBibleDigest"] = digest
 	}
+	if mandateDigest := activeMandateDigestForCanvas(ctx, args.CanvasID); mandateDigest != "" {
+		out["activeMandateDigest"] = mandateDigest
+	}
 	return out, nil
 }
 

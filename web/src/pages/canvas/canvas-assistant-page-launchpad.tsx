@@ -1,7 +1,9 @@
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Sparkles } from "lucide-react";
 import type { ReactNode } from "react";
 
 import type { AssistantSkillSelection } from "@/services/api/agent-assistant";
+import { ASSISTANT_STARTER_PROMPTS } from "./canvas-assistant-copy";
+import { DIRECTOR_STYLE_STARTERS, type DirectorStyleStarter } from "./canvas-assistant-director-actions";
 
 export type AssistantPageStarter = {
     id: string;
@@ -18,10 +20,12 @@ type Props = {
     composer: ReactNode;
     error: ReactNode;
     starters?: readonly AssistantPageStarter[];
+    styleStarters?: readonly DirectorStyleStarter[];
     activeStarterId: string | null;
     selectedSkills: readonly AssistantSkillSelection[];
     startersDisabled?: boolean;
     onSelectStarter: (starter: AssistantPageStarter) => void;
+    onSelectStyleStarter?: (starter: DirectorStyleStarter) => void;
 };
 
 export function CanvasAssistantPageLaunchpad({
@@ -31,10 +35,12 @@ export function CanvasAssistantPageLaunchpad({
     composer,
     error,
     starters,
+    styleStarters,
     activeStarterId,
     selectedSkills,
     startersDisabled = false,
     onSelectStarter,
+    onSelectStyleStarter,
 }: Props) {
     return (
         <div className="canvas-assistant-page-launchpad">
@@ -73,6 +79,70 @@ export function CanvasAssistantPageLaunchpad({
                         </div>
                     </section>
                 ) : null}
+                {styleStarters?.length && onSelectStyleStarter ? (
+                    <section className="canvas-assistant-page-style-row" aria-label="导演风格模板">
+                        <span className="canvas-assistant-page-style-label">导演风格起手</span>
+                        <div className="canvas-assistant-page-style-chips">
+                            {styleStarters.map((starter) => (
+                                <button
+                                    key={starter.id}
+                                    type="button"
+                                    className="canvas-assistant-page-style-chip"
+                                    title={starter.hint}
+                                    disabled={startersDisabled}
+                                    onClick={() => onSelectStyleStarter(starter)}
+                                >
+                                    {starter.label}
+                                </button>
+                            ))}
+                        </div>
+                    </section>
+                ) : null}
+            </div>
+        </div>
+    );
+}
+
+const SIDEBAR_EMPTY_STARTER_META = [
+    { title: "拆分分镜", desc: "按剧本生成结构化分镜板与首帧规划" },
+    { title: "完善选中镜头", desc: "补全选中节点的画面构图与运镜描述" },
+    { title: "整理画布", desc: "理清节点分组、连线与待生成任务" },
+] as const;
+
+export function CanvasAssistantSidebarEmptyState({ onPickDraft }: { onPickDraft: (draft: string) => void }) {
+    return (
+        <div className="canvas-assistant-empty">
+            <div className="canvas-assistant-empty-head">
+                <span className="canvas-assistant-empty-mark" aria-hidden="true">
+                    <Sparkles size={16} />
+                </span>
+                <h3>想在这张画布上做什么？</h3>
+                <p className="canvas-assistant-empty-sub">拆解分镜、润色镜头提示词，或拖入参考图与文档。</p>
+            </div>
+            {ASSISTANT_STARTER_PROMPTS.slice(0, 3).map((prompt, index) => (
+                <button key={prompt} type="button" className="canvas-assistant-starter" onClick={() => onPickDraft(prompt)}>
+                    <span className="canvas-assistant-starter-copy">
+                        <span className="canvas-assistant-starter-title">{SIDEBAR_EMPTY_STARTER_META[index].title}</span>
+                        <span className="canvas-assistant-starter-desc">{SIDEBAR_EMPTY_STARTER_META[index].desc}</span>
+                    </span>
+                    <ArrowUpRight className="canvas-assistant-starter-arrow" size={15} aria-hidden="true" />
+                </button>
+            ))}
+            <div className="canvas-assistant-style-pack-block" aria-label="导演风格起手模板">
+                <span className="canvas-assistant-style-pack-label">导演风格模板</span>
+                <div className="canvas-assistant-style-pack-grid">
+                    {DIRECTOR_STYLE_STARTERS.map((starter) => (
+                        <button
+                            key={starter.id}
+                            type="button"
+                            className="canvas-assistant-style-pack-chip"
+                            title={starter.hint}
+                            onClick={() => onPickDraft(starter.draft)}
+                        >
+                            {starter.label}
+                        </button>
+                    ))}
+                </div>
             </div>
         </div>
     );

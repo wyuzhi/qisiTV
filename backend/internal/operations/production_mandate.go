@@ -406,6 +406,68 @@ func FindActiveMandateInTx(tx *gorm.DB, userID, canvasID, sessionID string, now 
 	return nil, nil
 }
 
+// FormatActiveMandateDigest formats a concise one-line studio status hint when an
+// active ProductionMandate has remaining capacity, telling the built-in assistant
+// it may call canvas_generation_submit directly without pausing on propose.
+func FormatActiveMandateDigest(m *model.AssistantProductionMandate, now time.Time) string {
+	if m == nil || m.Status != model.MandateStatusActive || mandateIsExpired(m, now) {
+		return ""
+	}
+	remCNY := mandateRemainingCNY(m)
+	remUnquoted := mandateRemainingUnquoted(m)
+	if remCNY <= 0 && remUnquoted <= 0 {
+		return ""
+	}
+	parts := []string{}
+	if m.MaxAmountCNY > 0 {
+		parts = append(parts, fmt.Sprintf("剩余 ¥%.2f / 上限 ¥%.2f", remCNY, roundCNY(m.MaxAmountCNY)))
+	}
+	if m.MaxUnquotedCount > 0 {
+		parts = append(parts, fmt.Sprintf("无报价剩余 %d/%d 次", remUnquoted, m.MaxUnquotedCount))
+	}
+	return "本片制作预算包已生效（" + strings.Join(parts, "，") + "）：额度内可直接调用 canvas_generation_submit 连续生成，无需先用 canvas_generation_propose 停轮等待确认；超额或未覆盖项将由系统自动暂停询问。"
+}
+
+func findActiveMandateReadOnly(db *gorm.DB, userID, canvasID, sessionID string, now time.Time) (*model.AssistantProductionMandate, error) {
+	if db == nil || strings.TrimSpace(userID) == "" || strings.TrimSpace(canvasID) == "" {
+		return nil, nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	q := db.Where("user_id = ? AND canvas_id = ? AND status = ?", strings.TrimSpace(userID), strings.TrimSpace(canvasID), model.MandateStatusActive)
+	if sessionID != "" {
+		q = q.Where("(session_id = ? OR session_id = '')", sessionID)
+	} else {
+		q = q.Where("session_id = ''")
+	}
+	var rows []model.AssistantProductionMandate
+	if err := q.Order("CASE WHEN session_id != '' THEN 0 ELSE 1 END ASC, created_at DESC").Find(&rows).Error; err != nil {
+		return nil, AsError(err)
+	}
+	for i := range rows {
+		if mandateIsExpired(&rows[i], now) {
+			continue
+		}
+		return &rows[i], nil
+	}
+	return nil, nil
+}
+
+func activeMandateDigestForCanvas(ctx *Context, canvasID string) string {
+	if ctx == nil || ctx.Caller.Kind != CallerAssistant || ctx.Caller.ReadOnly || ctx.DB() == nil {
+		return ""
+	}
+	var sessionID string
+	if strings.TrimSpace(ctx.TurnID) != "" {
+		sessionID = lookupTurnSessionID(ctx.DB(), ctx.UserID, ctx.TurnID)
+	}
+	now := time.Now().UTC()
+	mandate, err := findActiveMandateReadOnly(ctx.DB(), ctx.UserID, canvasID, sessionID, now)
+	if err != nil || mandate == nil {
+		return ""
+	}
+	return FormatActiveMandateDigest(mandate, now)
+}
+
 // HasAnyMandateInTx reports whether any mandate (active or exhausted) exists for this scope.
 func HasAnyMandateInTx(tx *gorm.DB, userID, canvasID, sessionID string) bool {
 	if tx == nil || strings.TrimSpace(userID) == "" || strings.TrimSpace(canvasID) == "" {

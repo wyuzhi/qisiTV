@@ -39,6 +39,7 @@ let server: ReturnType<typeof Bun.serve>;
 let createdCanvases: { id: string; title: string }[] = [];
 let storedCanvases = new Map<string, Record<string, unknown>>();
 let chatRequests: { canvasId: string; message: string; skills: { skillId: string }[] }[] = [];
+let createdMandates: { canvasId: string; maxAmountCny: number }[] = [];
 let legacyConversationRequests: string[] = [];
 let turnsByCanvas = new Map<string, Record<string, unknown>[]>();
 let skillsAddedRequests = 0;
@@ -142,11 +143,32 @@ beforeAll(async () => {
                     active: null,
                 });
             }
+            if (pathname === "/api/assistant/mandates" && req.method === "POST") {
+                const body = (await req.json()) as { canvasId: string; maxAmountCny: number; maxUnquotedCount?: number };
+                createdMandates.push({ canvasId: body.canvasId, maxAmountCny: body.maxAmountCny });
+                return ok({
+                    mandate: {
+                        id: `mandate-${createdMandates.length}`,
+                        canvasId: body.canvasId,
+                        status: "active",
+                        maxAmountCny: body.maxAmountCny,
+                        spentAmountCny: 0,
+                        reservedAmountCny: 0,
+                        remainingCny: body.maxAmountCny,
+                        maxUnquotedCount: body.maxUnquotedCount || 0,
+                        usedUnquotedCount: 0,
+                        allowedKinds: ["image", "video", "audio"],
+                        approvedBy: "ui",
+                        createdAt: new Date().toISOString(),
+                        updatedAt: new Date().toISOString(),
+                    },
+                });
+            }
             if (pathname === "/api/assistant/mandates") {
                 return ok({ activeMandate: null });
             }
             if (pathname === "/api/assistant/continuations") {
-                return ok({ continuations: [] });
+                return ok([]);
             }
             if (pathname === "/api/assistant/chat" && req.method === "POST") {
                 const body = (await req.json()) as { canvasId: string; message: string; skills?: { skillId: string }[] };
@@ -205,6 +227,7 @@ beforeEach(() => {
     createdCanvases = [];
     storedCanvases = new Map();
     chatRequests = [];
+    createdMandates = [];
     legacyConversationRequests = [];
     turnsByCanvas = new Map();
     skillsAddedRequests = 0;
@@ -274,6 +297,30 @@ test("/create 首页渲染 Agent 启动台、三张商业工作流卡片，点�
     }, undefined, { timeout: 5000 });
     expect((await composer.textContent()) || "").toContain("5 秒黄金钩子");
     await page.locator(".canvas-assistant-chip", { hasText: "产品图多语种 UGC 带货" }).waitFor();
+
+    // /create 同时暴露 5 个导演风格起手模板，点击可切换提示词
+    const styleSection = page.locator(".canvas-assistant-page-style-row");
+    expect(await styleSection.getByRole("button").count()).toBe(5);
+    await styleSection.getByRole("button", { name: "电影实拍动作" }).click();
+    await page.waitForFunction(() => {
+        const el = document.querySelector<HTMLElement>('.canvas-assistant-input [role="textbox"], .canvas-assistant-input textarea');
+        const value = el instanceof HTMLTextAreaElement ? el.value : el?.textContent || "";
+        return value.includes("电影级实拍动作");
+    }, undefined, { timeout: 5000 });
+
+    // 启动台尚未建画布时也可预先选定预算包，首条发送建画布后自动启用
+    await page.getByRole("button", { name: "执行模式", exact: true }).click();
+    await page.getByRole("button", { name: /预算内自动执行/ }).click();
+    await page.getByRole("button", { name: /¥50/ }).click();
+    expect(await page.getByRole("button", { name: "执行模式", exact: true }).innerText()).toContain("自动 · ¥50");
+    const continuationsResponse = page.waitForResponse(
+        (response) => response.url().includes("/api/assistant/continuations") && response.status() === 200,
+    );
+    await page.getByRole("button", { name: "发送", exact: true }).click();
+    await page.getByText(/已收到创作需求：.*电影级实拍动作/).waitFor({ timeout: 10000 });
+    await continuationsResponse;
+    expect(createdMandates).toHaveLength(1);
+    expect(createdMandates[0]).toEqual({ canvasId: createdCanvases[0]!.id, maxAmountCny: 50 });
 
     expect(pageErrors).toEqual([]);
     await context.close();

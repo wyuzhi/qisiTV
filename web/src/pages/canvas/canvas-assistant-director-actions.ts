@@ -1,6 +1,9 @@
+import { formatVideoTimestampLabel } from "@/lib/canvas/canvas-video-timestamp";
 import type { AssistantGenerationProposal } from "@/services/api/agent-assistant";
 import { modelOptionName, resolveModelChannel, type AiConfig } from "@/stores/use-config-store";
 import type { CanvasNodeData } from "@/types/canvas";
+
+export { formatVideoTimestampLabel };
 
 export type DirectorStyleStarter = {
     id: string;
@@ -47,6 +50,7 @@ export type AssistantComposerRequest = {
     id: number;
     text: string;
     nodeIds?: string[];
+    autoSend?: boolean;
 };
 
 export type ProposalLowResSampleAction = {
@@ -162,26 +166,19 @@ export function resolveProposalLowResSampleAction(
     };
 }
 
-export function formatVideoTimestampLabel(seconds: number): string {
-    const clamped = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
-    const totalTenths = Math.round(clamped * 10);
-    const wholeSeconds = Math.floor(totalTenths / 10);
-    const tenths = totalTenths % 10;
-    const mins = Math.floor(wholeSeconds / 60);
-    const secs = wholeSeconds % 60;
-    const base = `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
-    return tenths > 0 ? `${base}.${tenths}` : base;
+/** 图片涂鸦标注完成后，「发给助手重做」发给助手的精准返工指令。 */
+export function buildAnnotationReworkPrompt(sourceNode: Pick<CanvasNodeData, "id">, annotatedNodeId: string, instruction?: string): string {
+    const base = `我刚在 @[node:${sourceNode.id}] 上画了修改标注，标注图已保存为 @[node:${annotatedNodeId}]。请先看标注图确认我圈出或写明的位置，然后只针对标注部位重修原图（保持其他画面与角色一致），具体修改要求：`;
+    const clean = instruction?.trim();
+    return clean ? `${base}${clean}` : base;
 }
 
-/** 图片涂鸦标注完成后，「发给助手重做」预填到输入框的精准返工指令。 */
-export function buildAnnotationReworkPrompt(sourceNode: Pick<CanvasNodeData, "id">, annotatedNodeId: string): string {
-    return `我刚在 @[node:${sourceNode.id}] 上画了修改标注，标注图已保存为 @[node:${annotatedNodeId}]。请先看标注图确认我圈出或写明的位置，然后只针对标注部位重修原图（保持其他画面与角色一致），具体修改要求：`;
-}
-
-/** 视频播放器点击「让助手改这一秒」后，预填到输入框的时间点局部精修指令。 */
-export function buildVideoTimestampReworkPrompt(node: Pick<CanvasNodeData, "id">, seconds: number): string {
+/** 视频播放器点击「让助手改这一秒」后，发给助手的时间点局部精修指令。 */
+export function buildVideoTimestampReworkPrompt(node: Pick<CanvasNodeData, "id">, seconds: number, instruction?: string): string {
     const clamped = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
     const ms = Math.round(clamped * 1000);
     const label = formatVideoTimestampLabel(clamped);
-    return `请重点查看 @[node:${node.id}] 第 ${label}（约 ${ms}ms）附近的画面、动作与声音，我想局部调整这里：`;
+    const base = `请重点查看 @[node:${node.id}] 第 ${label}（约 ${ms}ms）附近的画面、动作与声音，我想局部调整这里：`;
+    const clean = instruction?.trim();
+    return clean ? `${base}${clean}` : base;
 }

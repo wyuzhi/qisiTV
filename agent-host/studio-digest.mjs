@@ -516,6 +516,7 @@ export function buildStudioDigest(canvas, { maxBytes = 3600, selectedNodeIds = [
   const selected = selectedNodeIds.map((id) => byId.get(id)).filter(Boolean);
   if (selected.length) lines.push(`用户选中：${selected.slice(0, 8).map((node) => `${node.id}「${clip(node.title, 14)}」`).join('、')}`);
   const bibleDigest = typeof canvas?.creativeBibleDigest === 'string' ? canvas.creativeBibleDigest.trim() : '';
+  const mandateDigest = typeof canvas?.activeMandateDigest === 'string' ? canvas.activeMandateDigest.trim() : '';
 
   const clipUtf8 = (str, byteLimit) => {
     if (Buffer.byteLength(str, 'utf8') <= byteLimit) return str;
@@ -528,15 +529,20 @@ export function buildStudioDigest(canvas, { maxBytes = 3600, selectedNodeIds = [
   };
 
   let boundedBible = '';
+  let boundedMandate = '';
   let bodyBudget = maxBytes;
+  if (mandateDigest) {
+    boundedMandate = clipUtf8(mandateDigest, 420);
+    bodyBudget = Math.max(800, bodyBudget - Buffer.byteLength(boundedMandate, 'utf8') - 1);
+  }
   if (bibleDigest) {
     const bibleBudget = Math.max(400, Math.floor(maxBytes * 0.45));
     boundedBible = clipUtf8(bibleDigest, bibleBudget);
-    bodyBudget = Math.max(800, maxBytes - Buffer.byteLength(boundedBible, 'utf8') - 1);
+    bodyBudget = Math.max(800, bodyBudget - Buffer.byteLength(boundedBible, 'utf8') - 1);
   }
 
   let text = lines.join('\n');
-  // 超预算时从分镜明细开始收缩，保证概况、进行中、失败与创作设定集留下。
+  // 超预算时从分镜明细开始收缩，保证概况、进行中、失败、预算包状态与创作设定集留下。
   while (Buffer.byteLength(text, 'utf8') > bodyBudget) {
     const index = lines.findLastIndex((line) => line.startsWith('  镜'));
     if (index < 0) { text = clipUtf8(text, bodyBudget); break; }
@@ -547,6 +553,9 @@ export function buildStudioDigest(canvas, { maxBytes = 3600, selectedNodeIds = [
   }
   if (boundedBible) {
     text = `${text}\n${boundedBible}`;
+  }
+  if (boundedMandate) {
+    text = `${text}\n${boundedMandate}`;
   }
   return { text, snapshot: snapshotOf(nodes), stats: { revision: canvas?.revision ?? null, nodes: nodes.length, connections: connections.length } };
 }

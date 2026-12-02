@@ -7,6 +7,7 @@ export type CreativeBibleCharacter = {
     wardrobe?: string;
     voice?: string;
     notes?: string;
+    referenceNodeId?: string;
     referenceAssetId?: string;
 };
 
@@ -16,6 +17,7 @@ export type CreativeBibleLocation = {
     description?: string;
     lighting?: string;
     notes?: string;
+    referenceNodeId?: string;
     referenceAssetId?: string;
 };
 

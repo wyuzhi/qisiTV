@@ -247,6 +247,59 @@
     color: var(--foreground);
 }
 
+/* 导演风格起手行 */
+.canvas-assistant-page-style-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+}
+
+.canvas-assistant-page-style-label {
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--user-ink-muted, var(--muted-foreground));
+    white-space: nowrap;
+}
+
+.canvas-assistant-page-style-chips {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 6px;
+}
+
+.canvas-assistant-page-style-chip {
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding: 0 11px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-full);
+    background: var(--surface);
+    color: var(--foreground);
+    font-size: 12px;
+    font-weight: 450;
+    line-height: 18px;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.dark .canvas-assistant-page-style-chip {
+    background: var(--card);
+}
+
+.canvas-assistant-page-style-chip:hover:not(:disabled) {
+    background: var(--surface-hover);
+    border-color: var(--workspace-border-strong);
+}
+
+.canvas-assistant-page-style-chip:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+}
+
 /* 活跃对话态（居中内容列 + 底部输入停靠区） */
 .canvas-assistant-page-notice-wrap {
     width: 100%;
@@ -346,6 +399,7 @@
 @media (prefers-reduced-motion: reduce) {
     .canvas-assistant-page-starter-card,
     .canvas-assistant-page-starter-card .canvas-assistant-starter-arrow,
+    .canvas-assistant-page-style-chip,
     .canvas-assistant-page-action-btn,
     .canvas-assistant-page-primary-btn {
         transition: none;

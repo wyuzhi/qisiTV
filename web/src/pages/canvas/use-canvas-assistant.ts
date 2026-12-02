@@ -368,7 +368,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         void loadHistory(canvasId);
     }, [canvasId, effectiveOpen, loadHistory, runFor, statusResumeKey]);
 
-    const send = useCallback(async (text: string, selectedNodeIds: string[], references: AgentChatReference[] = [], input: { attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[]; permissionMode?: AssistantPermissionMode; canvasId?: string } = {}) => {
+    const send = useCallback(async (text: string, selectedNodeIds: string[], references: AgentChatReference[] = [], input: { attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[]; permissionMode?: AssistantPermissionMode; canvasId?: string; initialMandate?: CreateAssistantMandateInput } = {}) => {
         if (unmountedRef.current) return;
         const message = text.trim();
         if (!message && !input.attachments?.length) return;
@@ -425,7 +425,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         run.pausedTurnReason = null;
         run.pausedStatusKey = null;
         run.recovery = null;
-        run.lastSent = { text: message, selectedNodeIds: selectedSnapshot, references: referenceSnapshot, attachments, skills, permissionMode };
+        run.lastSent = { text: message, selectedNodeIds: selectedSnapshot, references: referenceSnapshot, attachments, skills, permissionMode, ...(input.initialMandate ? { initialMandate: { ...input.initialMandate } } : {}) };
         // A new identity per send: Stop names exactly this one, and a retry is a new request.
         const requestId = createClientId();
         run.requestId = requestId;
@@ -456,6 +456,15 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                     } catch {
                         // 首轮对话继续发送，思考深度使用宿主默认值。
                     }
+                }
+            }
+            if (!isLiveRun(originNamespace, targetCanvas, run)) return;
+            if (input.initialMandate && permissionMode !== "read-only" && !run.activeMandate) {
+                try {
+                    const created = await createAssistantMandate({ ...input.initialMandate, canvasId: targetCanvas, ...(run.sessionId ? { sessionId: run.sessionId } : {}) });
+                    if (isLiveRun(originNamespace, targetCanvas, run) && created.mandate) { run.activeMandate = created.mandate; rerenderIfActive(targetCanvas); }
+                } catch {
+                    if (isLiveRun(originNamespace, targetCanvas, run)) { run.compactNotice = "预算包暂未生效，本轮已按「生成前询问」继续，可在下方执行模式重新开启。"; rerenderIfActive(targetCanvas); }
                 }
             }
             if (!isLiveRun(originNamespace, targetCanvas, run)) return;
@@ -649,7 +658,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
     const retryLast = useCallback(() => {
         const run = runFor(activeCanvasRef.current);
         if (!run.lastSent || run.dispatched) return;
-        void send(run.lastSent.text, run.lastSent.selectedNodeIds, run.lastSent.references, { attachments: run.lastSent.attachments, skills: run.lastSent.skills, permissionMode: run.lastSent.permissionMode });
+        void send(run.lastSent.text, run.lastSent.selectedNodeIds, run.lastSent.references, { attachments: run.lastSent.attachments, skills: run.lastSent.skills, permissionMode: run.lastSent.permissionMode, ...(run.lastSent.initialMandate ? { initialMandate: run.lastSent.initialMandate } : {}) });
     }, [runFor, send]);
 
     const dismissError = useCallback(() => {

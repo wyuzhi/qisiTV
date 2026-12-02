@@ -309,7 +309,7 @@ function InfiniteCanvasPage() {
     const composerRequestSeqRef = useRef(0);
     const [pendingComposerRequest, setPendingComposerRequest] = useState<AssistantComposerRequest | null>(null);
     useEffect(() => { setPendingComposerRequest(null); }, [projectId]);
-    const requestAssistantDraft = useCallback((text: string, nodeIds?: string[]) => {
+    const requestAssistantDraft = useCallback((text: string, nodeIds?: string[], options?: { autoSend?: boolean }) => {
         if (nodeIds?.length) {
             const selection = new Set(nodeIds);
             selectedNodeIdsRef.current = selection;
@@ -317,7 +317,7 @@ function InfiniteCanvasPage() {
             setSelectedConnectionId(null);
         }
         openAssistant();
-        setPendingComposerRequest({ id: ++composerRequestSeqRef.current, text, nodeIds });
+        setPendingComposerRequest({ id: ++composerRequestSeqRef.current, text, nodeIds, autoSend: options?.autoSend });
     }, [openAssistant, selectedNodeIdsRef, setSelectedConnectionId, setSelectedNodeIds]);
     const consumePendingComposerRequest = useCallback((requestId: number) => {
         setPendingComposerRequest((current) => (current?.id === requestId ? null : current));

@@ -37,8 +37,8 @@ func registerCreativeBibleOps(r *Registry) {
 			`"colorPalette":{"type":"string"},` +
 			`"cameraRules":{"type":"string"},` +
 			`"taboos":{"type":"string"},` +
-			`"characters":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"appearance":{"type":"string"},"wardrobe":{"type":"string"},"voice":{"type":"string"},"notes":{"type":"string"},"referenceAssetId":{"type":"string"}},"required":["name"]}},` +
-			`"locations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},"lighting":{"type":"string"},"notes":{"type":"string"},"referenceAssetId":{"type":"string"}},"required":["name"]}}` +
+			`"characters":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"appearance":{"type":"string"},"wardrobe":{"type":"string"},"voice":{"type":"string"},"notes":{"type":"string"},"referenceNodeId":{"type":"string"},"referenceAssetId":{"type":"string"}},"required":["name"]}},` +
+			`"locations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},"lighting":{"type":"string"},"notes":{"type":"string"},"referenceNodeId":{"type":"string"},"referenceAssetId":{"type":"string"}},"required":["name"]}}` +
 			`}}`),
 		Handler: opCreativeBibleUpdate,
 	})

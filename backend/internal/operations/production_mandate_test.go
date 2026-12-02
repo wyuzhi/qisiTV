@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1026,5 +1027,90 @@ func TestAttachMandateForProductionConfirmAtomicRollback(t *testing.T) {
 	view, ok := res["mandate"].(ProductionMandateView)
 	if !ok || view.ReservedAmountCNY != 15.0 || view.RemainingCNY != 5.0 {
 		t.Fatalf("expected attached mandate with reserved=15 remaining=5, got %#v", res["mandate"])
+	}
+}
+
+func TestCanvasGetIncludesActiveMandateDigestOnlyWhenActive(t *testing.T) {
+	db := openMandateTestDB(t)
+	userID, canvasID := "u1", "canvas-1"
+	binder := &mandateCanvasDomain{doc: makeMandateCanvasDoc(1, "beeftv::img-fixed"), catalog: makeMandateTestCatalog(t)}
+	reg := NewRegistry(binder, NewStore(db))
+	RegisterDefaultOps(reg)
+
+	params, _ := json.Marshal(map[string]any{"canvasId": canvasID})
+	// 1. No active mandate -> activeMandateDigest must be omitted.
+	resNoMandate, err := reg.Execute(Request{
+		Op:     "canvas.get",
+		UserID: userID,
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}},
+		Params: params,
+	})
+	if err != nil {
+		t.Fatalf("canvas.get without mandate failed: %v", err)
+	}
+	map1, _ := resNoMandate.Result.(map[string]any)
+	if _, exists := map1["activeMandateDigest"]; exists {
+		t.Fatalf("expected activeMandateDigest omitted when no mandate exists, got %#v", map1["activeMandateDigest"])
+	}
+
+	// 2. Active mandate created -> canvas.get surfaces activeMandateDigest with remaining/cap and direct-submit instruction.
+	mandate, err := CreateProductionMandateInTx(db, userID, CreateProductionMandateInput{
+		CanvasID:         canvasID,
+		MaxAmountCNY:     50.0,
+		MaxUnquotedCount: 4,
+		AllowedKinds:     []string{model.MandateKindImage, model.MandateKindVideo},
+		ApprovedBy:       "ui",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resWithMandate, err := reg.Execute(Request{
+		Op:     "canvas.get",
+		UserID: userID,
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}},
+		Params: params,
+	})
+	if err != nil {
+		t.Fatalf("canvas.get with active mandate failed: %v", err)
+	}
+	map2, _ := resWithMandate.Result.(map[string]any)
+	digest, _ := map2["activeMandateDigest"].(string)
+	for _, want := range []string{"本片制作预算包已生效", "剩余 ¥50.00 / 上限 ¥50.00", "无报价剩余 4/4 次", "canvas_generation_submit"} {
+		if !strings.Contains(digest, want) {
+			t.Fatalf("expected activeMandateDigest to contain %q, got %q", want, digest)
+		}
+	}
+
+	// 2b. Read-only assistant caller must NEVER receive activeMandateDigest even when an active mandate exists.
+	resReadOnly, err := reg.Execute(Request{
+		Op:     "canvas.get",
+		UserID: userID,
+		Caller: Caller{Kind: CallerAssistant, ReadOnly: true, Scope: allowAllScope{}},
+		Params: params,
+	})
+	if err != nil {
+		t.Fatalf("read-only canvas.get with active mandate failed: %v", err)
+	}
+	mapRO, _ := resReadOnly.Result.(map[string]any)
+	if _, exists := mapRO["activeMandateDigest"]; exists {
+		t.Fatalf("expected activeMandateDigest omitted for read-only assistant caller, got %#v", mapRO["activeMandateDigest"])
+	}
+
+	// 3. Revoked mandate -> activeMandateDigest omitted again.
+	if _, err := RevokeProductionMandateInTx(db, userID, mandate.ID); err != nil {
+		t.Fatal(err)
+	}
+	resRevoked, err := reg.Execute(Request{
+		Op:     "canvas.get",
+		UserID: userID,
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}},
+		Params: params,
+	})
+	if err != nil {
+		t.Fatalf("canvas.get after revoke failed: %v", err)
+	}
+	map3, _ := resRevoked.Result.(map[string]any)
+	if _, exists := map3["activeMandateDigest"]; exists {
+		t.Fatalf("expected activeMandateDigest omitted after revoke, got %#v", map3["activeMandateDigest"])
 	}
 }

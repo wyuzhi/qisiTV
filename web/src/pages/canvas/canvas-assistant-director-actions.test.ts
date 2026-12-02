@@ -132,6 +132,8 @@ test("builds readable annotation rework prompt referencing both source and annot
     assert.ok(prompt.includes("@[node:img-src]"));
     assert.ok(prompt.includes("@[node:img-ann]"));
     assert.ok(!prompt.includes("（「"));
+    const withInstruction = buildAnnotationReworkPrompt({ id: "img-src" }, "img-ann", "把杯子换成冰美式");
+    assert.equal(withInstruction, `${prompt}把杯子换成冰美式`);
 });
 
 test("formats video timestamp and builds targeted rework prompt without duplicating chip titles", () => {
@@ -143,4 +145,6 @@ test("formats video timestamp and builds targeted rework prompt without duplicat
     assert.ok(prompt.includes("00:03.4"));
     assert.ok(prompt.includes("3400ms"));
     assert.ok(!prompt.includes("（「"));
+    const withInstruction = buildVideoTimestampReworkPrompt({ id: "vid-3" }, 3.4, "转身速度放慢半拍");
+    assert.equal(withInstruction, `${prompt}转身速度放慢半拍`);
 });

@@ -550,7 +550,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                             scale={scale}
                             onCancel={() => onCancelAnnotation?.()}
                             onConfirm={(dataUrl) => onConfirmAnnotation?.(data, dataUrl)}
-                            onSendToAssistant={sendAnnotationToAssistant ? (dataUrl) => sendAnnotationToAssistant(data, dataUrl) : undefined}
+                            onSendToAssistant={sendAnnotationToAssistant ? (dataUrl, instruction, options) => sendAnnotationToAssistant(data, dataUrl, instruction, options) : undefined}
                         />
                     ) : null}
                     {maskEditActive && maskEditConfig && hasImageContent ? (

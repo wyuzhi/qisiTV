@@ -1,8 +1,11 @@
-import { App, Button, Input, Tabs } from "antd";
-import { BookOpen, Plus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { App, Button, Input, Select, Tabs } from "antd";
+import { BookOpen, ImageIcon, Plus, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { useResolvedCanvasResourceReferences } from "@/components/canvas/use-resolved-canvas-resource-references";
 import { DetailDrawer } from "@/components/ui/product/app-drawer";
+import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
+import { buildAssetMentionReferences, buildCanvasAgentMentionReferences, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { createClientId } from "@/lib/client-id";
 import {
     getCanvasCreativeBible,
@@ -13,6 +16,7 @@ import {
     type CreativeBibleCharacter,
     type CreativeBibleLocation,
 } from "@/services/api/creative-bible";
+import type { CanvasNodeData } from "@/types/canvas";
 
 type Props = {
     open: boolean;
@@ -20,6 +24,7 @@ type Props = {
     /** 传 projectId 时直接读写项目共享设定集；传 canvasId 时自动解析到所属项目或当前画布设定集。 */
     projectId?: string;
     canvasId?: string;
+    nodes?: CanvasNodeData[];
     onSaved?: (bible: CreativeBible) => void;
 };
 
@@ -66,12 +71,170 @@ function fromBible(bible: CreativeBible): DraftState {
     };
 }
 
-export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, onSaved }: Props) {
+type VisualBindingOption = {
+    value: string;
+    label: string;
+    sourceLabel: string;
+    previewUrl?: string;
+    nodeId?: string;
+    assetId?: string;
+};
+
+function ReferenceVisualBindingField({
+    label,
+    placeholder,
+    referenceNodeId,
+    referenceAssetId,
+    nodeOptions,
+    assetOptions,
+    onChange,
+}: {
+    label: string;
+    placeholder: string;
+    referenceNodeId?: string;
+    referenceAssetId?: string;
+    nodeOptions: VisualBindingOption[];
+    assetOptions: VisualBindingOption[];
+    onChange: (patch: { referenceNodeId?: string; referenceAssetId?: string }) => void;
+}) {
+    const allOptions = useMemo(() => [...nodeOptions, ...assetOptions], [assetOptions, nodeOptions]);
+    const selectedValue = referenceNodeId
+        ? `node:${referenceNodeId}`
+        : referenceAssetId
+            ? `asset:${referenceAssetId}`
+            : undefined;
+    const matched = selectedValue
+        ? allOptions.find((item) => item.value === selectedValue)
+            || (referenceAssetId ? assetOptions.find((item) => item.assetId === referenceAssetId) : undefined)
+        : undefined;
+    const selectGroups = useMemo(() => {
+        const groups: { label: string; options: { value: string; label: string }[] }[] = [];
+        if (nodeOptions.length) {
+            groups.push({
+                label: "当前画布图片节点",
+                options: nodeOptions.map((item) => ({ value: item.value, label: item.label })),
+            });
+        }
+        if (assetOptions.length) {
+            groups.push({
+                label: "个人素材库图片",
+                options: assetOptions.map((item) => ({ value: item.value, label: item.label })),
+            });
+        }
+        return groups;
+    }, [assetOptions, nodeOptions]);
+
+    const handleSelect = (nextValue: string | undefined) => {
+        if (!nextValue) {
+            onChange({ referenceNodeId: undefined, referenceAssetId: undefined });
+            return;
+        }
+        const picked = allOptions.find((item) => item.value === nextValue);
+        if (picked?.nodeId) {
+            onChange({ referenceNodeId: picked.nodeId, referenceAssetId: picked.assetId || undefined });
+            return;
+        }
+        if (picked?.assetId) {
+            onChange({ referenceNodeId: undefined, referenceAssetId: picked.assetId });
+            return;
+        }
+        if (nextValue.startsWith("node:")) {
+            onChange({ referenceNodeId: nextValue.slice("node:".length), referenceAssetId: undefined });
+        } else if (nextValue.startsWith("asset:")) {
+            onChange({ referenceNodeId: undefined, referenceAssetId: nextValue.slice("asset:".length) });
+        }
+    };
+
+    return (
+        <div className="grid gap-1.5">
+            <span className="text-xs font-medium text-[var(--user-ink-muted)]">{label}</span>
+            {selectedValue ? (
+                <div className="flex items-center gap-2.5 rounded-lg border border-[var(--border)] bg-[var(--background)] px-2.5 py-2">
+                    <div className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-md border border-[var(--border)] bg-[var(--muted)]">
+                        {matched?.previewUrl ? (
+                            <img src={matched.previewUrl} alt={matched.label} className="size-full object-cover" />
+                        ) : (
+                            <ImageIcon size={16} className="text-[var(--muted-foreground)]" aria-hidden="true" />
+                        )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-medium text-[var(--foreground)]">
+                            {matched?.label || (referenceNodeId ? `画布节点 ${referenceNodeId}` : `素材 ${referenceAssetId}`)}
+                        </div>
+                        <div className="truncate text-[11px] text-[var(--muted-foreground)]">
+                            {matched?.sourceLabel || (referenceNodeId ? "已绑定画布定妆节点（跨画布时保留引用）" : "已绑定素材库参考图")}
+                        </div>
+                    </div>
+                    <Button
+                        type="text"
+                        size="small"
+                        aria-label={`清除${label}`}
+                        icon={<X size={13} />}
+                        onClick={() => onChange({ referenceNodeId: undefined, referenceAssetId: undefined })}
+                    />
+                </div>
+            ) : null}
+            <Select
+                size="small"
+                allowClear
+                showSearch
+                optionFilterProp="label"
+                aria-label={label}
+                placeholder={selectGroups.length ? placeholder : "当前画布与素材库暂无可选参考图"}
+                value={matched ? matched.value : undefined}
+                options={selectGroups}
+                disabled={!selectGroups.length && !selectedValue}
+                onChange={(next) => handleSelect(next)}
+            />
+        </div>
+    );
+}
+
+export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes, onSaved }: Props) {
     const { message } = App.useApp();
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
     const [loadError, setLoadError] = useState("");
     const [draft, setDraft] = useState<DraftState>(emptyDraft);
+    const personalAssets = usePersonalAssetLibrary(open);
+
+    const rawVisualNodeRefs = useMemo<CanvasResourceReference[]>(() => {
+        if (!open || !nodes?.length) return [];
+        return buildCanvasAgentMentionReferences(nodes).filter(
+            (ref) => (ref.kind === "image" || ref.kind === "character") && Boolean(ref.previewUrl || ref.storageKey || ref.drawingId),
+        );
+    }, [nodes, open]);
+    const rawVisualAssetRefs = useMemo<CanvasResourceReference[]>(() => {
+        if (!open || !personalAssets.length) return [];
+        return buildAssetMentionReferences(personalAssets).filter((ref) => ref.kind === "image" || ref.kind === "character");
+    }, [open, personalAssets]);
+    const resolvedNodeRefs = useResolvedCanvasResourceReferences(rawVisualNodeRefs, { projectId: canvasId });
+    const resolvedAssetRefs = useResolvedCanvasResourceReferences(rawVisualAssetRefs);
+    const nodeById = useMemo(() => new Map((nodes || []).map((item) => [item.id, item])), [nodes]);
+
+    const visualNodeOptions = useMemo<VisualBindingOption[]>(
+        () => resolvedNodeRefs.map((ref) => ({
+            value: `node:${ref.nodeId}`,
+            label: ref.title || ref.label,
+            sourceLabel: "当前画布定妆节点 · 生成提示词自动带入",
+            previewUrl: ref.previewUrl,
+            nodeId: ref.nodeId,
+            assetId: nodeById.get(ref.nodeId)?.metadata?.assetId || nodeById.get(ref.nodeId)?.metadata?.characterAssetId,
+        })),
+        [nodeById, resolvedNodeRefs],
+    );
+    const visualAssetOptions = useMemo<VisualBindingOption[]>(
+        () => resolvedAssetRefs
+            .filter((ref) => Boolean(ref.assetId))
+            .map((ref) => ({
+                value: `asset:${ref.assetId}`,
+                label: ref.title || ref.label,
+                sourceLabel: "个人素材库定妆参考 · 全项目共享",
+                previewUrl: ref.previewUrl,
+                assetId: ref.assetId,
+            })),
+        [resolvedAssetRefs],
+    );
 
     const load = useCallback(async (signal?: AbortSignal) => {
         if (!projectId && !canvasId) return;
@@ -332,6 +495,15 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, onSave
                                                     />
                                                 </label>
                                             </div>
+                                            <ReferenceVisualBindingField
+                                                label="角色定妆参考图"
+                                                placeholder="从画布图片节点或素材库绑定定妆图（可选）"
+                                                referenceNodeId={char.referenceNodeId}
+                                                referenceAssetId={char.referenceAssetId}
+                                                nodeOptions={visualNodeOptions}
+                                                assetOptions={visualAssetOptions}
+                                                onChange={(patch) => updateCharacter(char.id, patch)}
+                                            />
                                         </div>
                                     ))}
                                 </div>
@@ -387,6 +559,15 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, onSave
                                                     onChange={(e) => updateLocation(loc.id, { lighting: e.target.value })}
                                                 />
                                             </label>
+                                            <ReferenceVisualBindingField
+                                                label="场景定妆参考图"
+                                                placeholder="从画布图片节点或素材库绑定场景参考图（可选）"
+                                                referenceNodeId={loc.referenceNodeId}
+                                                referenceAssetId={loc.referenceAssetId}
+                                                nodeOptions={visualNodeOptions}
+                                                assetOptions={visualAssetOptions}
+                                                onChange={(patch) => updateLocation(loc.id, patch)}
+                                            />
                                         </div>
                                     ))}
                                 </div>

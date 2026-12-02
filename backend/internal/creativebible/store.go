@@ -22,7 +22,7 @@ const (
 	maxPayloadBytes = 64 << 10
 	maxCharacters   = 40
 	maxLocations    = 40
-	maxDigestRunes  = 500
+	maxDigestRunes  = 700
 )
 
 type CharacterEntry struct {
@@ -32,6 +32,7 @@ type CharacterEntry struct {
 	Wardrobe         string `json:"wardrobe,omitempty"`
 	Voice            string `json:"voice,omitempty"`
 	Notes            string `json:"notes,omitempty"`
+	ReferenceNodeID  string `json:"referenceNodeId,omitempty"`
 	ReferenceAssetID string `json:"referenceAssetId,omitempty"`
 }
 
@@ -41,6 +42,7 @@ type LocationEntry struct {
 	Description      string `json:"description,omitempty"`
 	Lighting         string `json:"lighting,omitempty"`
 	Notes            string `json:"notes,omitempty"`
+	ReferenceNodeID  string `json:"referenceNodeId,omitempty"`
 	ReferenceAssetID string `json:"referenceAssetId,omitempty"`
 }
 
@@ -231,6 +233,7 @@ func Save(db *gorm.DB, userID, scopeKind, scopeID string, in UpdateInput) (Bible
 					Wardrobe:         trimMax(c.Wardrobe, 500),
 					Voice:            trimMax(c.Voice, 300),
 					Notes:            trimMax(c.Notes, 800),
+					ReferenceNodeID:  trimMax(c.ReferenceNodeID, 80),
 					ReferenceAssetID: trimMax(c.ReferenceAssetID, 80),
 				})
 			}
@@ -256,6 +259,7 @@ func Save(db *gorm.DB, userID, scopeKind, scopeID string, in UpdateInput) (Bible
 					Description:      trimMax(l.Description, 800),
 					Lighting:         trimMax(l.Lighting, 400),
 					Notes:            trimMax(l.Notes, 800),
+					ReferenceNodeID:  trimMax(l.ReferenceNodeID, 80),
 					ReferenceAssetID: trimMax(l.ReferenceAssetID, 80),
 				})
 			}
@@ -338,6 +342,9 @@ func FormatDigest(b Bible) string {
 			if c.Voice != "" {
 				desc = append(desc, "音色:"+clipRunes(c.Voice, 40))
 			}
+			if c.ReferenceNodeID != "" {
+				desc = append(desc, "参考节点:@[node:"+c.ReferenceNodeID+"]")
+			}
 			if c.ReferenceAssetID != "" {
 				desc = append(desc, "参考素材:"+c.ReferenceAssetID)
 			}
@@ -361,6 +368,9 @@ func FormatDigest(b Bible) string {
 			}
 			if l.Lighting != "" {
 				desc = append(desc, "光影:"+clipRunes(l.Lighting, 40))
+			}
+			if l.ReferenceNodeID != "" {
+				desc = append(desc, "参考节点:@[node:"+l.ReferenceNodeID+"]")
 			}
 			if l.ReferenceAssetID != "" {
 				desc = append(desc, "参考素材:"+l.ReferenceAssetID)

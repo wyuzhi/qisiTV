@@ -85,7 +85,7 @@ type MediaAndSelectionParams = {
     keepConnectedNodeVisible: (node: CanvasNodeData) => void;
     cleanupCanvasFiles: (extra?: unknown) => void;
     message: ReturnType<typeof App.useApp>["message"];
-    onRequestAssistantDraft?: (text: string, nodeIds?: string[]) => void;
+    onRequestAssistantDraft?: (text: string, nodeIds?: string[], options?: { autoSend?: boolean }) => void;
 };
 
 export function useCanvasProjectMediaAndSelection({
@@ -504,15 +504,15 @@ export function useCanvasProjectMediaAndSelection({
     }, [connectionsRef, focusCanvasNode, handleFrameToggle, nodesRef, readOnly, setDialogNodeId, toggleBatchExpanded, toggleFrameCollapsed]);
 
     const { saveAnnotatedImageNode } = mediaTools;
-    const askVideoAtTime = useCallback((node: CanvasNodeData, seconds: number) => {
+    const askVideoAtTime = useCallback((node: CanvasNodeData, seconds: number, instruction?: string, options?: { autoSend?: boolean }) => {
         if (readOnly || !onRequestAssistantDraft) return;
-        onRequestAssistantDraft(buildVideoTimestampReworkPrompt(node, seconds), [node.id]);
+        onRequestAssistantDraft(buildVideoTimestampReworkPrompt(node, seconds, instruction), [node.id], options);
     }, [onRequestAssistantDraft, readOnly]);
 
-    const sendAnnotationToAssistant = useCallback(async (node: CanvasNodeData, dataUrl: string) => {
+    const sendAnnotationToAssistant = useCallback(async (node: CanvasNodeData, dataUrl: string, instruction?: string, options?: { autoSend?: boolean }) => {
         const childId = await saveAnnotatedImageNode(node, dataUrl);
         if (!childId || readOnly || !onRequestAssistantDraft) return;
-        onRequestAssistantDraft(buildAnnotationReworkPrompt(node, childId), [node.id, childId]);
+        onRequestAssistantDraft(buildAnnotationReworkPrompt(node, childId, instruction), [node.id, childId], options);
     }, [onRequestAssistantDraft, readOnly, saveAnnotatedImageNode]);
 
     const canvasNodeActions = useCanvasNodeActions({

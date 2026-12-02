@@ -15,6 +15,7 @@ import {
     type AssistantThinkingLevel,
     type AssistantTurn,
     type AssistantUndoFailure,
+    type CreateAssistantMandateInput,
 } from "@/services/api/agent-assistant";
 import { ApiError } from "@/services/api/request";
 import { scopedLocalStorage } from "@/lib/user-scope";
@@ -75,7 +76,7 @@ export type CanvasRun = {
     supplements: { text: string; status: "sending" | "accepted" | "unconfirmed"; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[] }[];
     controller: AbortController | null;
     error: string | null;
-    lastSent: { text: string; selectedNodeIds: string[]; references: AgentChatReference[]; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[]; permissionMode: AssistantPermissionMode } | null;
+    lastSent: { text: string; selectedNodeIds: string[]; references: AgentChatReference[]; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[]; permissionMode: AssistantPermissionMode; initialMandate?: CreateAssistantMandateInput } | null;
     turnStatus: Record<string, AssistantTurnStatus>;
 };
 

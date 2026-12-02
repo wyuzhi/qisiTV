@@ -265,6 +265,7 @@ export default function CreatePage() {
                 proposalFeedback={assistantProposalFeedback}
                 runningProposalIds={runningProposalIds}
                 onLocateNodes={handleLocateNodes}
+                onOpenInCanvas={canvasId ? () => void navigate(`/canvas/${encodeURIComponent(canvasId)}?start=agent`) : undefined}
                 onRunProposal={runAssistantProposal}
                 onOpenModelSettings={() => void navigate("/settings?section=channels")}
             />
