@@ -101,6 +101,7 @@ describe('Pi native 7-namespace host tool organization', () => {
     for (const readOnlyEco of [
       'workspace.channel.list',
       'workspace.channel.probe',
+      'workspace.settings.get',
       'plugin.catalog',
       'plugin.market.search',
       'plugin.protocol.validate',
@@ -110,6 +111,13 @@ describe('Pi native 7-namespace host tool organization', () => {
       expect(resolveHostToolCategory({ label: readOnlyEco })).toBe('workspace');
       expect(resolvePaidOpForTool({ name: readOnlyEco.replace(/\./g, '_'), arguments: {} })).toBe('');
     }
+
+    expect(DEFERRED_HOST_TOOL_LABELS.has('workspace.settings.update')).toBe(true);
+    expect(resolveHostToolCategory({ label: 'workspace.settings.update' })).toBe('workspace');
+    expect(resolvePaidOpForTool({ name: 'workspace_settings_update', arguments: { autoDownloadEnabled: true, videoDefaultAudio: 'on', theme: 'light' } })).toBe('');
+    expect(resolvePaidOpForTool({ name: 'workspace_settings_update', arguments: { autoDownloadDirectory: '' } })).toBe('');
+    expect(resolvePaidOpForTool({ name: 'workspace_settings_update', arguments: { autoDownloadDirectory: '/Users/demo/Exports' } })).toBe('workspace.settings.update');
+    expect(resolvePaidOpForTool({ name: 'workspace_settings_update', arguments: { networkProxyMode: 'direct' } })).toBe('workspace.settings.update');
 
     const redacted = redactSensitiveToolArgs({
       name: 'DeepSeek',

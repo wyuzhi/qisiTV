@@ -94,6 +94,7 @@ function createTestTarget(readOnly = false) {
         },
         openAssistant: () => record("openAssistant"),
         closeAssistant: () => record("closeAssistant"),
+        openSettings: (section) => record("openSettings", section),
         workflowsRef: {
             current: {
                 openLibrary: () => record("openLibrary"),
@@ -164,6 +165,10 @@ test("opens, seeks, and closes timeline editor and node panels", () => {
     assert.deepEqual(callsOf("setTimelineOpen"), [[true], [true], [false]]);
     assert.equal(callsOf("closeLibrary").length, 1);
     assert.equal(callsOf("closeAssistant").length, 1);
+
+    assert.equal(executeCanvasUiCommand({ id: "11b", canvasId: "c1", action: "open_settings", settingsSection: "storage" }, target), true);
+    assert.equal(executeCanvasUiCommand({ id: "11c", canvasId: "c1", action: "open_settings" }, target), true);
+    assert.deepEqual(callsOf("openSettings"), [["storage"], ["general"]]);
 });
 
 test("respects readOnly mode, enforces node types, and recognizes managed recovery metadata", () => {

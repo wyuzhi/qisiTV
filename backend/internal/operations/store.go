@@ -189,7 +189,7 @@ func runsOutsideOperationTx(op string) bool {
 	case "task.cancel", "canvas.external.write.undo", "business.call",
 		"canvas.video.extract_frames", "canvas.video.separate_audio", "canvas.video.add_label",
 		"canvas.media.upscale", "canvas.video.smart_erase",
-		"workspace.channel.upsert", "workspace.web_search.configure",
+		"workspace.channel.upsert", "workspace.web_search.configure", "workspace.settings.update",
 		"plugin.protocol.install", "plugin.install",
 		"skill.market.install", "skill.github.install", "skill.draft",
 		"localmount.materialize":

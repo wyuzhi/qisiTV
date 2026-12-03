@@ -1,0 +1,230 @@
+package operations
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"infinite-canvas/backend/internal/workspacesettings"
+)
+
+// WorkspaceSettingsHost provides unified read/write access to all local
+// workspace preferences and backend-managed settings.
+type WorkspaceSettingsHost interface {
+	GetWorkspaceSettings(ctx context.Context) (workspacesettings.FullSnapshot, error)
+	UpdateWorkspaceSettings(ctx context.Context, actorID string, update workspacesettings.FullUpdate) (workspacesettings.FullSnapshot, error)
+}
+
+func registerWorkspaceSettingsOps(r *Registry) {
+	r.Register(Op{
+		ID:              "workspace.settings.get",
+		Category:        "workspace",
+		Summary:         "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音、画布交互偏好、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
+		ReadOnly:        true,
+		AssistantCanvas: true,
+		LocalOnly:       true,
+		NoTurnCanvas:    true,
+		Scope:           ScopeWorkspaceRead,
+		Params: json.RawMessage(`{
+			"type": "object",
+			"properties": {},
+			"additionalProperties": false
+		}`),
+		Handler: opWorkspaceSettingsGet,
+	})
+
+	r.Register(Op{
+		ID:              "workspace.settings.update",
+		Category:        "workspace",
+		Summary:         "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音、画布偏好、反推提示词、单画布容量上限、默认模型；修改自定义自动下载目录或网络代理模式时需用户确认",
+		ReadOnly:        false,
+		AssistantCanvas: true,
+		LocalOnly:       true,
+		NoTurnCanvas:    true,
+		ReplaySafe:      true,
+		Scope:           ScopeWorkspaceRead,
+		Params: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"theme": {"type": "string", "enum": ["dark", "light", "system"], "description": "外观主题：dark 深色、light 浅色、system 跟随系统"},
+				"taskCompletionSound": {"type": "boolean", "description": "生成完成提示音开关"},
+				"videoDefaultAudio": {"type": "string", "enum": ["model", "on", "off"], "description": "视频默认声音：on 始终开启、off 始终关闭、model 跟随模型默认与记忆"},
+				"autoDownloadEnabled": {"type": "boolean", "description": "生成完成后自动按项目保存图片、视频和音频到本地"},
+				"autoDownloadDirectory": {"type": "string", "description": "自定义自动下载文件夹绝对路径（支持 ~ 开头）；传空字符串恢复默认 Downloads/BeefTV；设为非空自定义路径需用户确认"},
+				"canvasMinimap": {"type": "boolean", "description": "画布小地图开关"},
+				"canvasSnapToGrid": {"type": "boolean", "description": "画布网格吸附开关"},
+				"canvasShowConnections": {"type": "boolean", "description": "画布连线显示开关"},
+				"canvasWheelBehavior": {"type": "string", "enum": ["auto", "zoom", "pan"], "description": "画布滚轮行为：auto 自动、zoom 缩放、pan 平移"},
+				"canvasAgentFollow": {"type": "boolean", "description": "助手操作画布时自动跟随镜头开关"},
+				"canvasMediaPerformance": {"type": "string", "enum": ["auto", "quality", "performance"], "description": "画布媒体渲染模式：auto 自动、quality 画质优先、performance 性能优先"},
+				"imageReversePrompt": {"type": "string", "description": "自定义图片反推默认指令；传空字符串恢复默认"},
+				"videoReversePrompt": {"type": "string", "description": "自定义视频反推默认指令；传空字符串恢复默认"},
+				"canvasDocumentLimitMB": {"type": "integer", "minimum": 0, "maximum": 512, "description": "单画布容量上限（MB），0 表示不限制"},
+				"networkProxyMode": {"type": "string", "enum": ["system", "direct"], "description": "网络代理模式：system 跟随系统、direct 直连（修改需用户确认）"},
+				"defaultModels": {
+					"type": "object",
+					"description": "默认模型配置（必须是已启用渠道中的有效模型 ID）",
+					"properties": {
+						"textModel": {"type": "string"},
+						"imageModel": {"type": "string"},
+						"videoModel": {"type": "string"},
+						"audioModel": {"type": "string"},
+						"assistantModel": {"type": "string"},
+						"mediaReviewModel": {"type": "string"}
+					},
+					"additionalProperties": false
+				}
+			},
+			"additionalProperties": false
+		}`),
+		Handler: opWorkspaceSettingsUpdate,
+	})
+}
+
+func opWorkspaceSettingsGet(ctx *Context, _ json.RawMessage) (any, error) {
+	if ctx.Caller.Kind == CallerExternal {
+		return nil, PermissionDenied("external_client_denied", "外部客户端不允许访问工作区设置")
+	}
+	if ctx.WorkspaceSettings == nil {
+		return nil, Unsupported("workspace_settings_unavailable", "当前运行环境不支持工作区设置读取")
+	}
+	snap, err := ctx.WorkspaceSettings.GetWorkspaceSettings(ctx.Context)
+	if err != nil {
+		return nil, mapDomainError(err)
+	}
+	return map[string]any{
+		"settings": snap,
+		"notes": []string{
+			"普通偏好（自动下载开关、视频默认声音、外观、提示音、画布设置、反推指令、单画布上限、默认模型）可直接用 workspace.settings.update 修改并立即同步到界面。",
+			"修改自定义自动下载目录（非空路径）或切换网络代理模式时会自动弹出确认卡，经用户确认后生效。",
+			"工作区数据目录迁移与深度捕捉组件安装涉及系统弹窗和大文件迁移，可在画布上通过 canvas.ui.control(action=\"open_settings\", settingsSection=\"storage\") 带用户打开存储设置页。",
+		},
+	}, nil
+}
+
+func opWorkspaceSettingsUpdate(ctx *Context, raw json.RawMessage) (any, error) {
+	if ctx.Caller.Kind == CallerExternal {
+		return nil, PermissionDenied("external_client_denied", "外部客户端不允许修改工作区设置")
+	}
+	if ctx.WorkspaceSettings == nil {
+		return nil, Unsupported("workspace_settings_unavailable", "当前运行环境不支持工作区设置修改")
+	}
+	var req workspacesettings.FullUpdate
+	if err := decodeParams(raw, &req); err != nil {
+		return nil, err
+	}
+	if !hasAnyWorkspaceSettingsField(req) {
+		return nil, InvalidArg("invalid_params", "至少需要提供一个要修改的设置项")
+	}
+	if req.RequiresApproval() {
+		if err := requireAndConsumeEcosystemApproval(ctx, "workspace.settings.update", raw); err != nil {
+			return nil, err
+		}
+	}
+	updated, err := ctx.WorkspaceSettings.UpdateWorkspaceSettings(ctx.Context, ctx.UserID, req)
+	if err != nil {
+		if errors.Is(err, workspacesettings.ErrValidation) {
+			return nil, InvalidArg("workspace_settings_update_failed", err.Error())
+		}
+		return nil, mapDomainError(err)
+	}
+	return map[string]any{
+		"updated":  true,
+		"settings": updated,
+	}, nil
+}
+
+func hasAnyWorkspaceSettingsField(req workspacesettings.FullUpdate) bool {
+	if req.HasPreferencePatch() || req.CanvasDocumentLimitMB != nil || req.NetworkProxyMode != nil {
+		return true
+	}
+	if req.DefaultModels != nil {
+		dm := req.DefaultModels
+		return dm.TextModel != nil || dm.ImageModel != nil || dm.VideoModel != nil || dm.AudioModel != nil || dm.AssistantModel != nil || dm.MediaReviewModel != nil
+	}
+	return false
+}
+
+func buildWorkspaceSettingsApprovalDigest(canvasID string, rawParams json.RawMessage) (digest string, kind string, summary string, err error) {
+	var req workspacesettings.FullUpdate
+	if err := json.Unmarshal(rawParams, &req); err != nil {
+		return "", "", "", InvalidArg("invalid_params", "工作区设置参数无效")
+	}
+	norm := map[string]any{}
+	parts := []string{}
+	if req.AutoDownloadDirectory != nil {
+		dir := strings.TrimSpace(*req.AutoDownloadDirectory)
+		norm["autoDownloadDirectory"] = dir
+		if dir == "" {
+			parts = append(parts, "恢复默认自动下载目录")
+		} else {
+			parts = append(parts, "自动下载目录："+compactSummaryValue(dir, 80))
+		}
+	}
+	if req.AutoDownloadEnabled != nil {
+		norm["autoDownloadEnabled"] = *req.AutoDownloadEnabled
+		if *req.AutoDownloadEnabled {
+			parts = append(parts, "开启自动下载")
+		} else {
+			parts = append(parts, "关闭自动下载")
+		}
+	}
+	if req.NetworkProxyMode != nil {
+		mode := strings.ToLower(strings.TrimSpace(*req.NetworkProxyMode))
+		norm["networkProxyMode"] = mode
+		if mode == "direct" {
+			parts = append(parts, "网络代理改为直连")
+		} else if mode == "system" {
+			parts = append(parts, "网络代理改为跟随系统")
+		} else {
+			parts = append(parts, "网络代理："+mode)
+		}
+	}
+	if req.Theme != nil {
+		norm["theme"] = strings.ToLower(strings.TrimSpace(*req.Theme))
+	}
+	if req.TaskCompletionSound != nil {
+		norm["taskCompletionSound"] = *req.TaskCompletionSound
+	}
+	if req.VideoDefaultAudio != nil {
+		norm["videoDefaultAudio"] = strings.ToLower(strings.TrimSpace(*req.VideoDefaultAudio))
+	}
+	if req.CanvasDocumentLimitMB != nil {
+		norm["canvasDocumentLimitMB"] = *req.CanvasDocumentLimitMB
+	}
+	if req.CanvasMinimap != nil {
+		norm["canvasMinimap"] = *req.CanvasMinimap
+	}
+	if req.CanvasSnapToGrid != nil {
+		norm["canvasSnapToGrid"] = *req.CanvasSnapToGrid
+	}
+	if req.CanvasShowConnections != nil {
+		norm["canvasShowConnections"] = *req.CanvasShowConnections
+	}
+	if req.CanvasWheelBehavior != nil {
+		norm["canvasWheelBehavior"] = strings.ToLower(strings.TrimSpace(*req.CanvasWheelBehavior))
+	}
+	if req.CanvasAgentFollow != nil {
+		norm["canvasAgentFollow"] = *req.CanvasAgentFollow
+	}
+	if req.CanvasMediaPerformance != nil {
+		norm["canvasMediaPerformance"] = strings.ToLower(strings.TrimSpace(*req.CanvasMediaPerformance))
+	}
+	if req.ImageReversePrompt != nil {
+		norm["imageReversePrompt"] = strings.TrimSpace(*req.ImageReversePrompt)
+	}
+	if req.VideoReversePrompt != nil {
+		norm["videoReversePrompt"] = strings.TrimSpace(*req.VideoReversePrompt)
+	}
+	if req.DefaultModels != nil {
+		norm["defaultModels"] = req.DefaultModels
+	}
+	detail := strings.Join(parts, "，")
+	if detail == "" {
+		detail = "更新工作区敏感设置"
+	}
+	summary = fmt.Sprintf("修改工作区设置（%s）", detail)
+	return ComputeApprovalTargetDigest("workspace.settings.update", canvasID, nil, norm), ApprovalKindWorkspaceConfig, summary, nil
+}

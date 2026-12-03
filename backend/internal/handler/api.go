@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"reflect"
+	"strings"
 
 	"infinite-canvas/backend/internal/agentops"
 	"infinite-canvas/backend/internal/app"
@@ -16,6 +17,7 @@ import (
 	"infinite-canvas/backend/internal/prompts"
 	"infinite-canvas/backend/internal/skills"
 	"infinite-canvas/backend/internal/websearch"
+	"infinite-canvas/backend/internal/workspacesettings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -71,11 +73,24 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 	// A process supervisor needs an explicit Close owner. Only the composition
 	// root supplies it; standalone route registration must not create a child
 	// whose lifetime has no owner.
+	backendManagedAutoDownload := dependencies.WorkspaceSettings != nil
+	if dependencies.WorkspaceSettings == nil && svc != nil && strings.TrimSpace(svc.DataDir()) != "" {
+		dependencies.WorkspaceSettings = workspacesettings.NewService(svc.DataDir())
+	}
+	workspaceSettingsSvc := dependencies.WorkspaceSettings
 	api.Use(RuntimeDependenciesMiddleware(dependencies))
 	api.Use(SupportTracingMiddleware(svc))
 	RegisterOpenAPIRoutes(api)
 	RegisterWorkspaceRoutes(api, svc)
-	RegisterNetworkProxyRoutes(api, svc, dependencies.AssistantHost)
+	var notifySettingsChanged func()
+	if workspaceSettingsSvc != nil {
+		notifySettingsChanged = workspaceSettingsSvc.NotifyExternalChange
+	}
+	RegisterNetworkProxyRoutes(api, svc, dependencies.AssistantHost, func() {
+		if notifySettingsChanged != nil {
+			notifySettingsChanged()
+		}
+	})
 	RegisterBeefTVConnectionRoutes(api, svc)
 	RegisterDesktopAppearanceRoutes(api, svc)
 	RegisterDesktopFeatureAvailabilityRoutes(api, svc)
@@ -114,6 +129,10 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 		webSearchSvc = websearch.NewService(dataDir, managed)
 	}
 	RegisterWebSearchRoutes(api, svc, webSearchSvc)
+	var workspaceSettingsHost operations.WorkspaceSettingsHost
+	if svc != nil && workspaceSettingsSvc != nil {
+		workspaceSettingsHost = RegisterWorkspaceSettingsRoutes(api, svc, dependencies.ProviderConfig, canvasDomain, workspaceSettingsSvc, webSearchSvc, dependencies.AssistantHost, backendManagedAutoDownload)
+	}
 	uiBridge := operations.NewCanvasUIBridge()
 	if notifier, ok := any(svc).(interface {
 		SetOnCanvasChanged(func(userID, canvasID string, revision int64))
@@ -145,6 +164,9 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 			}
 			if dependencies.LocalMounts != nil {
 				opsRegistry.SetLocalMountHost(dependencies.LocalMounts)
+			}
+			if workspaceSettingsHost != nil {
+				opsRegistry.SetWorkspaceSettingsHost(workspaceSettingsHost)
 			}
 			opsRegistry.SetEcosystemHost(newEcosystemHostAdapter(svc, dependencies))
 			if dependencies.OnAgentOpsRegistry != nil {

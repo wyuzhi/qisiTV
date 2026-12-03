@@ -36,9 +36,10 @@ type Context struct {
 	MediaDeriver    MediaDeriver
 	MediaProcessor  MediaProcessor
 	CanvasUIBridge  *CanvasUIBridge
-	Ecosystem       EcosystemHost
-	WebSearch       WebSearchHost
-	LocalMount      LocalMountHost
+	Ecosystem         EcosystemHost
+	WebSearch         WebSearchHost
+	LocalMount        LocalMountHost
+	WorkspaceSettings WorkspaceSettingsHost
 }
 
 // DB returns the active transaction DB when executing inside a write operation,
@@ -75,6 +76,7 @@ type Op struct {
 	AssistantCanvas   bool
 	AssistantProposal bool
 	AssistantOnly     bool
+	LocalOnly         bool
 	FullAccessOnly    bool
 	NoTurnCanvas      bool
 	ExternalOnly      bool
@@ -106,9 +108,10 @@ type Registry struct {
 	mediaDeriver    MediaDeriver
 	mediaProcessor  MediaProcessor
 	canvasUIBridge  *CanvasUIBridge
-	ecosystem       EcosystemHost
-	webSearch       WebSearchHost
-	localMount      LocalMountHost
+	ecosystem         EcosystemHost
+	webSearch         WebSearchHost
+	localMount        LocalMountHost
+	workspaceSettings WorkspaceSettingsHost
 }
 
 func NewRegistry(binder DomainBinder, store *Store) *Registry {
@@ -157,6 +160,12 @@ func (r *Registry) SetLocalMountHost(host LocalMountHost) {
 	}
 }
 
+func (r *Registry) SetWorkspaceSettingsHost(host WorkspaceSettingsHost) {
+	if r != nil {
+		r.workspaceSettings = host
+	}
+}
+
 // PublishCanvasRevision 在事务提交后通知当前订阅该画布的 SSE 流。
 func (r *Registry) PublishCanvasRevision(userID, canvasID string, revision int64) {
 	if r == nil || r.canvasUIBridge == nil {
@@ -183,6 +192,9 @@ func (r *Registry) List(caller Caller) []Descriptor {
 	out := make([]Descriptor, 0, len(r.ops))
 	for _, op := range r.ops {
 		if op.AssistantOnly && caller.Kind != CallerAssistant {
+			continue
+		}
+		if op.LocalOnly && caller.Kind == CallerExternal {
 			continue
 		}
 		if caller.ReadOnly && !op.ReadOnly {
@@ -307,6 +319,9 @@ func (r *Registry) Execute(req Request) (Result, error) {
 	}
 	if op.AssistantOnly && caller.Kind != CallerAssistant {
 		return Result{}, PermissionDenied("scope_denied", "该操作仅供内置助手使用")
+	}
+	if op.LocalOnly && caller.Kind == CallerExternal {
+		return Result{}, PermissionDenied("external_client_denied", "外部客户端不允许访问或修改本机工作区设置")
 	}
 	if caller.ReadOnly && !op.ReadOnly {
 		return Result{}, newError(CodeReadOnly, "read_only_client", "该客户端为只读模式，不能执行写操作: "+op.ID, nil)
@@ -447,7 +462,7 @@ func (r *Registry) Execute(req Request) (Result, error) {
 		if trackCanvasWrite {
 			beforeCanvasRaw, _ = domain.UserCanvasProject(req.UserID, target.CanvasID)
 		}
-		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, TurnCanvasID: req.TurnCanvasID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway, MediaDeriver: r.mediaDeriver, MediaProcessor: r.mediaProcessor, CanvasUIBridge: r.canvasUIBridge, Ecosystem: r.ecosystem, WebSearch: r.webSearch, LocalMount: r.localMount}
+		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, TurnCanvasID: req.TurnCanvasID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway, MediaDeriver: r.mediaDeriver, MediaProcessor: r.mediaProcessor, CanvasUIBridge: r.canvasUIBridge, Ecosystem: r.ecosystem, WebSearch: r.webSearch, LocalMount: r.localMount, WorkspaceSettings: r.workspaceSettings}
 		if controller, ok := r.binder.(TaskController); ok {
 			execCtx.TaskControl = controller
 		}

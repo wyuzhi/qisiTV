@@ -12,13 +12,14 @@ import {
     getTaskCompletionSoundEnabled,
     onTaskCompletionSoundChange,
     playTaskCompletionChime,
-    setTaskCompletionSoundEnabled,
 } from "@/lib/task-completion-sound";
 import DiagnosticsPanel from "@/pages/settings/diagnostics-panel";
 import { ModelDefaultGrid } from "@/pages/settings/model-default-grid";
 import { NETWORK_PROXY_OPTIONS, networkProxyDescription, networkProxySavedNotice, type NetworkProxyMode } from "@/services/api/network-proxy";
+import type { VideoDefaultAudioPreference } from "@/services/api/workspace-settings";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
-import { useThemeStore } from "@/stores/use-theme-store";
+import { useThemeStore, type ThemePreference } from "@/stores/use-theme-store";
+import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
 import { AccountBuiltinPlugins } from "./account-builtin-plugins";
 import { AccountBalancePane } from "./account-balance-pane";
 import { AccountWebSearchRow } from "./account-web-search-row";
@@ -31,18 +32,28 @@ const sections = [
     { id: "plugins", label: "内置插件", icon: Plug },
     { id: "diagnostics", label: "问题诊断", icon: Bug },
 ] as const;
-type Section = typeof sections[number]["id"];
+export type AccountSettingsSection = typeof sections[number]["id"];
 
-export function AccountSettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function AccountSettingsModal({
+    open,
+    initialSection = "account",
+    onClose,
+}: {
+    open: boolean;
+    initialSection?: AccountSettingsSection;
+    onClose: () => void;
+}) {
     const { message } = App.useApp();
-    const [active, setActive] = useState<Section>("account");
+    const [active, setActive] = useState<AccountSettingsSection>(initialSection);
     const [soundEnabled, setSoundEnabled] = useState<boolean>(() => getTaskCompletionSoundEnabled());
     const contentRef = useRef<HTMLElement>(null);
     const navigate = useNavigate();
     const config = useEffectiveConfig();
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const theme = useThemeStore((state) => state.preference);
-    const setTheme = useThemeStore((state) => state.setTheme);
+    const videoDefaultAudio = useWorkspaceSettingsStore((state) => state.preferences.videoDefaultAudio);
+    const settingsRevision = useWorkspaceSettingsStore((state) => state.revision);
+    const updateWorkspaceSettings = useWorkspaceSettingsStore((state) => state.updateSettings);
     const { state: updateState } = useDesktopUpdate();
     const installedVersion = formatAppVersionLabel(updateState.currentVersion || APP_VERSION);
     const { connection, syncing, catalogSyncFailed, retryCatalog, busy } = useBeefTVConnection();
@@ -55,8 +66,13 @@ export function AccountSettingsModal({ open, onClose }: { open: boolean; onClose
         saveMode: saveProxyMode,
     } = useNetworkProxySetting(open && active === "general");
     useEffect(() => onTaskCompletionSoundChange(() => setSoundEnabled(getTaskCompletionSoundEnabled())), []);
-    useEffect(() => { if (open) setActive("account"); }, [open]);
+    useEffect(() => { if (open) setActive(initialSection); }, [open, initialSection]);
     useEffect(() => { contentRef.current?.scrollTo({ top: 0 }); }, [active]);
+    useEffect(() => {
+        if (open && active === "general" && settingsRevision > 0) {
+            void refreshProxy();
+        }
+    }, [open, active, settingsRevision, refreshProxy]);
     const goTo = (path: string) => { onClose(); navigate(path); };
     const handleProxyModeChange = async (mode: NetworkProxyMode) => {
         if (proxyStatus?.mode === mode || proxySaving) return;
@@ -76,16 +92,43 @@ export function AccountSettingsModal({ open, onClose }: { open: boolean; onClose
                 <h2>{sections.find((section) => section.id === active)?.label}</h2>
                 {active === "account" ? <AccountBalancePane /> : null}
                 {active === "general" ? <>
-                    <div className="account-setting-row"><h3>外观</h3><Segmented className="account-appearance-control" aria-label="外观模式" value={theme} options={[{ label: "浅色", value: "light" }, { label: "深色", value: "dark" }, { label: "跟随系统", value: "system" }]} onChange={(value) => setTheme(value)} /></div>
+                    <div className="account-setting-row"><h3>外观</h3><Segmented className="account-appearance-control" aria-label="外观模式" value={theme} options={[{ label: "浅色", value: "light" }, { label: "深色", value: "dark" }, { label: "跟随系统", value: "system" }]} onChange={(value) => { const next = value as ThemePreference; void updateWorkspaceSettings({ theme: next }).then((saved) => { if (!saved) message.error("外观设置保存失败，请重试"); }); }} /></div>
                     <div className="account-setting-row">
                         <div><h3>任务完成提示音</h3><p>画布或创作任务生成完成后播放轻柔提示音</p></div>
                         <Switch
                             checked={soundEnabled}
                             aria-label="任务完成提示音"
                             onChange={(checked) => {
-                                setTaskCompletionSoundEnabled(checked);
                                 setSoundEnabled(checked);
-                                if (checked) playTaskCompletionChime({ force: true });
+                                void updateWorkspaceSettings({ taskCompletionSound: checked }).then((saved) => {
+                                    if (!saved) {
+                                        setSoundEnabled(useWorkspaceSettingsStore.getState().preferences.taskCompletionSound);
+                                        message.error("提示音设置保存失败，请重试");
+                                        return;
+                                    }
+                                    if (checked) playTaskCompletionChime({ force: true });
+                                });
+                            }}
+                        />
+                    </div>
+                    <div className="account-setting-row">
+                        <div>
+                            <h3>视频默认生成声音</h3>
+                            <p>控制新建视频节点或切换模型时的默认声音开关；节点内随时可单独切换</p>
+                        </div>
+                        <Segmented
+                            className="account-appearance-control"
+                            aria-label="视频默认生成声音"
+                            value={videoDefaultAudio}
+                            options={[
+                                { label: "跟随模型", value: "model" },
+                                { label: "默认开启", value: "on" },
+                                { label: "默认关闭", value: "off" },
+                            ]}
+                            onChange={(value) => {
+                                void updateWorkspaceSettings({ videoDefaultAudio: value as VideoDefaultAudioPreference }).then((saved) => {
+                                    if (!saved) message.error("视频声音默认设置保存失败，请重试");
+                                });
                             }}
                         />
                     </div>

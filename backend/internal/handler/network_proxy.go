@@ -32,9 +32,52 @@ func pendingAssistantProxyRestart(host *assistantruntime.Host) bool {
 	return reason == "" && host.NeedsProxyRestart(provider)
 }
 
+func applyNetworkProxyMode(
+	ctx context.Context,
+	dataDir string,
+	mode desktopnet.Mode,
+	host *assistantruntime.Host,
+	opsURL string,
+	launchToken string,
+	onSaved ...func(),
+) (restarted bool, restartPending bool, err error) {
+	if err := desktopnet.SavePreference(dataDir, mode); err != nil {
+		return false, false, err
+	}
+	for _, fn := range onSaved {
+		if fn != nil {
+			fn()
+		}
+	}
+	if host != nil {
+		state := host.State()
+		if !state.TestOwned {
+			if state.Starting {
+				restartPending = true
+			} else if state.Running {
+				if provider, reason := host.ResolveProvider(); reason == "" && host.NeedsRestart(provider) {
+					probeCtx, cancel := context.WithTimeout(ctx, networkProxySaveProbeTimeout)
+					health := host.Probe(probeCtx)
+					cancel()
+					if health.OK && !health.Busy && strings.TrimSpace(opsURL) != "" {
+						if err := host.RestartAsync(provider, opsURL, launchToken); err == nil {
+							restarted = true
+						} else {
+							restartPending = true
+						}
+					} else {
+						restartPending = true
+					}
+				}
+			}
+		}
+	}
+	return restarted, restartPending, nil
+}
+
 // RegisterNetworkProxyRoutes exposes the local workspace network proxy mode
 // ("system" vs "direct"). Proxy addresses and credentials are never returned.
-func RegisterNetworkProxyRoutes(r *gin.RouterGroup, svc networkProxyService, host *assistantruntime.Host) {
+func RegisterNetworkProxyRoutes(r *gin.RouterGroup, svc networkProxyService, host *assistantruntime.Host, onSaved ...func()) {
 	resolveDataDir := func(c *gin.Context) string {
 		if scope, err := CurrentWorkspace(c); err == nil && strings.TrimSpace(scope.DataDir) != "" {
 			return strings.TrimSpace(scope.DataDir)
@@ -99,34 +142,18 @@ func RegisterNetworkProxyRoutes(r *gin.RouterGroup, svc networkProxyService, hos
 			fail(c, http.StatusBadRequest, kernel.BadAuthRequest("网络代理模式只支持跟随系统（system）或直连（direct）"))
 			return
 		}
-		if err := desktopnet.SavePreference(resolveDataDir(c), mode); err != nil {
+		restarted, restartPending, err := applyNetworkProxyMode(
+			c.Request.Context(),
+			resolveDataDir(c),
+			mode,
+			host,
+			assistantHostOpsURL(c),
+			assistantLaunchToken(c),
+			onSaved...,
+		)
+		if err != nil {
 			failService(c, err)
 			return
-		}
-		restarted := false
-		restartPending := false
-		if host != nil {
-			state := host.State()
-			if !state.TestOwned {
-				if state.Starting {
-					restartPending = true
-				} else if state.Running {
-					if provider, reason := host.ResolveProvider(); reason == "" && host.NeedsRestart(provider) {
-						probeCtx, cancel := context.WithTimeout(c.Request.Context(), networkProxySaveProbeTimeout)
-						health := host.Probe(probeCtx)
-						cancel()
-						if health.OK && !health.Busy {
-							if err := host.RestartAsync(provider, assistantHostOpsURL(c), assistantLaunchToken(c)); err == nil {
-								restarted = true
-							} else {
-								restartPending = true
-							}
-						} else {
-							restartPending = true
-						}
-					}
-				}
-			}
 		}
 		c.Header("Cache-Control", "private, no-store")
 		ok(c, buildResponse(restarted, restartPending))

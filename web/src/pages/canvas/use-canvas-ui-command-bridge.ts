@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import type { ExternalTimelineSeekRequest } from "@/components/canvas/canvas-timeline-dialog";
+import { navigateToSettings, openAccountSettingsModal } from "@/lib/settings-navigation";
 import { subscribeCanvasUiCommand, type CanvasUiCommand } from "@/services/canvas-external-writes";
 import type { CanvasPageUiStoreHook } from "@/stores/canvas/use-canvas-page-ui-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
@@ -51,6 +52,7 @@ export type CanvasUiCommandBridgeTarget = {
     >;
     openAssistant?: () => void;
     closeAssistant?: () => void;
+    openSettings?: (section: string) => void;
     workflowsRef?: RefObject<CanvasWorkflowsHandle | null>;
     requestTimelineSeek: (timeMs: number, play?: boolean) => void;
     clearTimelineSeek?: () => void;
@@ -327,6 +329,23 @@ export function executeCanvasUiCommand(command: CanvasUiCommand, target: CanvasU
                 default:
                     return false;
             }
+        }
+        case "open_settings": {
+            const section = (command.settingsSection || "general").trim().toLowerCase();
+            if (target.openSettings) {
+                target.openSettings(section);
+                return true;
+            }
+            if (section === "storage" || section === "channels" || section === "prompts") {
+                navigateToSettings({ section });
+                return true;
+            }
+            if (section === "account" || section === "general" || section === "models" || section === "plugins" || section === "diagnostics") {
+                openAccountSettingsModal(section);
+                return true;
+            }
+            openAccountSettingsModal("general");
+            return true;
         }
         default:
             return false;

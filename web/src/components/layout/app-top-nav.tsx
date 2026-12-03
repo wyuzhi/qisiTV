@@ -5,10 +5,12 @@ import { PanelLeftOpen } from "lucide-react";
 import { WorkspaceSidebarNav } from "@/components/layout/workspace-sidebar-nav";
 import { readWorkspaceSidebarCollapsed, writeWorkspaceSidebarCollapsed } from "@/components/layout/workspace-sidebar-state";
 import { useDesktopUpdateBootstrap } from "@/hooks/use-desktop-update";
+import type { AccountSettingsModalSection } from "@/lib/settings-navigation";
 import { cn } from "@/lib/utils";
 import { isSpatialWorkbenchPath } from "@/lib/workspace-routes";
 
 const WorkspaceCommandPalette = lazy(() => import("@/components/layout/workspace-command-palette").then((module) => ({ default: module.WorkspaceCommandPalette })));
+const AccountSettingsModal = lazy(() => import("@/components/account-settings/account-settings-modal").then((module) => ({ default: module.AccountSettingsModal })));
 
 export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const { pathname } = useLocation();
@@ -16,6 +18,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const [mobileSidebarExpanded, setMobileSidebarExpanded] = useState(false);
     const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(readWorkspaceSidebarCollapsed);
     const [paletteOpen, setPaletteOpen] = useState(false);
+    const [accountSettingsSection, setAccountSettingsSection] = useState<AccountSettingsModalSection | null>(null);
     useDesktopUpdateBootstrap();
 
     const hideChrome = /^\/canvas\/[^/]+/.test(pathname);
@@ -68,8 +71,17 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
             event.preventDefault();
             navigate(event.detail.to);
         };
+        const handleOpenAccountSettings = (rawEvent: Event) => {
+            const event = rawEvent as CustomEvent<{ section?: AccountSettingsModalSection }>;
+            event.preventDefault();
+            setAccountSettingsSection(event.detail?.section || "general");
+        };
         window.addEventListener("workspace:navigate", handleWorkspaceNavigation);
-        return () => window.removeEventListener("workspace:navigate", handleWorkspaceNavigation);
+        window.addEventListener("workspace:open-account-settings", handleOpenAccountSettings);
+        return () => {
+            window.removeEventListener("workspace:navigate", handleWorkspaceNavigation);
+            window.removeEventListener("workspace:open-account-settings", handleOpenAccountSettings);
+        };
     }, [navigate]);
 
     return (
@@ -107,6 +119,15 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                 </div>
 
                 {paletteOpen ? <Suspense fallback={null}><WorkspaceCommandPalette open onClose={() => setPaletteOpen(false)} /></Suspense> : null}
+                {accountSettingsSection ? (
+                    <Suspense fallback={null}>
+                        <AccountSettingsModal
+                            open
+                            initialSection={accountSettingsSection}
+                            onClose={() => setAccountSettingsSection(null)}
+                        />
+                    </Suspense>
+                ) : null}
             </div>
         </>
     );

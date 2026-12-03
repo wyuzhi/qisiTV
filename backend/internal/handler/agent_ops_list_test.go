@@ -38,17 +38,27 @@ func TestOpsListingKeepsOwnerAndExternalCatalogFull(t *testing.T) {
 	if !listingHas(ownerListing, "task.wait") {
 		t.Fatalf("owner 应包含等待任务操作: %v", ownerListing)
 	}
+	if !listingHas(ownerListing, "workspace.settings.get") || !listingHas(ownerListing, "workspace.settings.update") {
+		t.Fatalf("owner 应包含本地工作区设置操作: %v", ownerListing)
+	}
 
 	reg, token, err := env.clients.RegisterKind("codex", "cli", agentops.ClientReadWrite)
 	if err != nil {
 		t.Fatal(err)
 	}
 	externalListing := getOps(t, env, map[string]string{"X-Beeftv-Client": reg.ID, "Authorization": "Bearer " + token})
-	if !reflect.DeepEqual(externalListing, want) {
-		t.Fatalf("外部客户端能力发现应为 %v，得到 %v", want, externalListing)
+	wantExternal := make([]string, 0)
+	for _, descriptor := range registry.List(operations.ExternalCaller(false)) {
+		wantExternal = append(wantExternal, descriptor.ID)
+	}
+	if !reflect.DeepEqual(externalListing, wantExternal) {
+		t.Fatalf("外部客户端能力发现应为 %v，得到 %v", wantExternal, externalListing)
 	}
 	if !listingHas(externalListing, "task.wait") {
 		t.Fatalf("外部客户端应能看到等待任务操作: %v", externalListing)
+	}
+	if listingHas(externalListing, "workspace.settings.get") || listingHas(externalListing, "workspace.settings.update") {
+		t.Fatalf("外部客户端不应看到仅限本机与内置助手的 workspace.settings 操作: %v", externalListing)
 	}
 
 	hostListing := getOps(t, env, map[string]string{"X-Beeftv-Agent-Token": assistantTestHostToken})
@@ -59,7 +69,7 @@ func TestOpsListingKeepsOwnerAndExternalCatalogFull(t *testing.T) {
 	if !reflect.DeepEqual(hostListing, wantHost) {
 		t.Fatalf("宿主回合外能力发现应为 %v，得到 %v", wantHost, hostListing)
 	}
-	if !listingHas(hostListing, "asset.list") || !listingHas(hostListing, "canvas.search") || !listingHas(hostListing, "canvas.document.commit") || !listingHas(hostListing, "business.list") || !listingHas(hostListing, "business.call") {
+	if !listingHas(hostListing, "asset.list") || !listingHas(hostListing, "canvas.search") || !listingHas(hostListing, "canvas.document.commit") || !listingHas(hostListing, "business.list") || !listingHas(hostListing, "business.call") || !listingHas(hostListing, "workspace.settings.get") || !listingHas(hostListing, "workspace.settings.update") {
 		t.Fatalf("宿主应能装载完整助手能力，回合内再按Go权限选择: %v", hostListing)
 	}
 	if listingHas(externalListing, "business.list") || listingHas(externalListing, "business.call") {

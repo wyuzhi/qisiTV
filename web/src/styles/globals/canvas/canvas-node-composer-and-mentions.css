@@ -196,7 +196,15 @@
         justify-content: center !important;
     }
 
-    .canvas-node-composer-footer :is(.canvas-node-composer-reference-tools-trigger, .canvas-node-composer-camera-tools-trigger):is(:hover, :focus-visible) {
+    .canvas-node-composer-audio-toggle {
+        background: transparent;
+    }
+
+    .canvas-node-composer-audio-toggle.is-active {
+        background: var(--canvas-audio-active-bg);
+    }
+
+    .canvas-node-composer-footer :is(.canvas-node-composer-reference-tools-trigger, .canvas-node-composer-camera-tools-trigger, .canvas-node-composer-audio-toggle):is(:hover, :focus-visible) {
         background: var(--canvas-composer-control-hover);
     }
 

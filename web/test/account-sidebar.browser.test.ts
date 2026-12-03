@@ -53,6 +53,22 @@ let holdNetworkProxySave = false;
 let networkProxySaveGate = createGate();
 let networkProxyRestartPending = false;
 let networkProxyPutModes: string[] = [];
+let workspaceSettingsRevision = 1;
+let workspacePreferences = {
+    theme: "dark" as "dark" | "light" | "system",
+    taskCompletionSound: false,
+    videoDefaultAudio: "model" as "model" | "on" | "off",
+    autoDownloadEnabled: false,
+    autoDownloadCustomDir: "",
+    canvasMinimap: false,
+    canvasSnapToGrid: false,
+    canvasShowConnections: true,
+    canvasWheelBehavior: "auto" as "auto" | "zoom" | "pan",
+    canvasAgentFollow: true,
+    canvasMediaPerformance: "auto" as "auto" | "quality" | "performance",
+    imageReversePrompt: "",
+    videoReversePrompt: "",
+};
 
 beforeEach(() => {
     connectionState = "disconnected";
@@ -88,6 +104,22 @@ beforeEach(() => {
     networkProxySaveGate = createGate();
     networkProxyRestartPending = false;
     networkProxyPutModes = [];
+    workspaceSettingsRevision = 1;
+    workspacePreferences = {
+        theme: "dark",
+        taskCompletionSound: false,
+        videoDefaultAudio: "model",
+        autoDownloadEnabled: false,
+        autoDownloadCustomDir: "",
+        canvasMinimap: false,
+        canvasSnapToGrid: false,
+        canvasShowConnections: true,
+        canvasWheelBehavior: "auto",
+        canvasAgentFollow: true,
+        canvasMediaPerformance: "auto",
+        imageReversePrompt: "",
+        videoReversePrompt: "",
+    };
 });
 
 beforeAll(async () => {
@@ -290,6 +322,48 @@ beforeAll(async () => {
                     autoConfigOnly: false,
                     assistantRestartPending: networkProxyRestartPending,
                 });
+            }
+            if (path === "/api/workspace/settings") {
+                const buildSnapshot = () => ({
+                    revision: workspaceSettingsRevision,
+                    preferences: { ...workspacePreferences },
+                    autoDownload: {
+                        enabled: workspacePreferences.autoDownloadEnabled,
+                        directory: workspacePreferences.autoDownloadCustomDir || "/tmp/BeefTV",
+                        defaultDirectory: "/tmp/BeefTV",
+                        customDirectory: workspacePreferences.autoDownloadCustomDir,
+                        available: true,
+                        backendManaged: true,
+                    },
+                    networkProxy: {
+                        mode: networkProxyMode,
+                        effectiveMode: networkProxyEffectiveMode,
+                        autoConfigOnly: false,
+                        assistantRestartPending: networkProxyRestartPending,
+                    },
+                    canvasDocumentLimitMB: 64,
+                    defaultModels: { available: true },
+                });
+                if (req.method === "PATCH") {
+                    const body = (await req.json()) as Record<string, unknown>;
+                    if (body.theme === "dark" || body.theme === "light" || body.theme === "system") {
+                        workspacePreferences.theme = body.theme;
+                    }
+                    if (typeof body.taskCompletionSound === "boolean") {
+                        workspacePreferences.taskCompletionSound = body.taskCompletionSound;
+                    }
+                    if (body.videoDefaultAudio === "model" || body.videoDefaultAudio === "on" || body.videoDefaultAudio === "off") {
+                        workspacePreferences.videoDefaultAudio = body.videoDefaultAudio;
+                    }
+                    if (typeof body.autoDownloadEnabled === "boolean") {
+                        workspacePreferences.autoDownloadEnabled = body.autoDownloadEnabled;
+                    }
+                    if (typeof body.autoDownloadDirectory === "string") {
+                        workspacePreferences.autoDownloadCustomDir = body.autoDownloadDirectory;
+                    }
+                    workspaceSettingsRevision += 1;
+                }
+                return ok(buildSnapshot());
             }
             if (path.startsWith("/api/")) return ok({ items: [], plugins: [], states: {} });
             return new Response('<html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/harness.css"><div id="root"></div><script type="module" src="/harness.js"></script></html>', {

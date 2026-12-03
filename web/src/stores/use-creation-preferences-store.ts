@@ -60,6 +60,7 @@ type CreationPreferencesStore = {
     rememberMaskEditModel: (model: string) => void;
     rememberModelProvider: (capability: ModelCapability | "transcription", providerId: string) => void;
     rememberVideoReferenceMode: (mode: CanvasVideoReferenceMode) => void;
+    rememberVideoAudioPreference: (model: string, generateAudio: string) => void;
     confirmVideoSettings: (config: AiConfig, h3Options?: VideoGenerationControls) => void;
     resetImageSettings: () => void;
     saveCustomPreset: (input: { name?: string; description?: string; prompt: string; mode: CanvasGenerationMode; modes?: CanvasGenerationMode[] }) => CreationCustomPreset | null;
@@ -195,6 +196,16 @@ export const useCreationPreferencesStore = create<CreationPreferencesStore>()(
                 preferences: { ...preferences, providers: { ...preferences.providers, [capability]: providerId } },
             })),
             rememberVideoReferenceMode: (mode) => set(({ preferences }) => ({ preferences: { ...preferences, videoReferenceMode: mode } })),
+            rememberVideoAudioPreference: (model, generateAudio) => set(({ preferences }) => {
+                const cleanModel = model.trim();
+                if (!cleanModel || (generateAudio !== "true" && generateAudio !== "false")) return { preferences };
+                const videoByModel = { ...preferences.videoByModel };
+                videoByModel[cleanModel] = {
+                    ...videoByModel[cleanModel],
+                    generateAudio,
+                };
+                return { preferences: { ...preferences, videoByModel } };
+            }),
             confirmVideoSettings: (config, h3Options) => set(({ preferences }) => {
                 if (!config.model) return { preferences };
                 const videoByModel = { ...preferences.videoByModel };

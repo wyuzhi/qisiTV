@@ -14,6 +14,8 @@ import { confirmDesktopUpdateStartup } from "@/services/desktop-update-startup";
 import { getCanvasHydrationHealth, subscribeCanvasHydrationHealth } from "@/services/canvas-hydration-health";
 import { runStartupEnvironmentCheck } from "@/services/diagnostics/environment-startup";
 import { getDesktopAppBinding, getDesktopBootSnapshot, subscribeDesktopBootSnapshot } from "@/services/desktop-runtime";
+import { subscribeWorkspaceSettingsEvents } from "@/services/api/workspace-settings";
+import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
 import { appHref } from "@/lib/app-routing";
 
 export function ClientRootInit({ children }: { children: ReactNode }) {
@@ -64,6 +66,32 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
         void read().catch(() => {});
         return () => { stopped = true; unsub?.(); };
     }, [userId]);
+
+    useEffect(() => {
+        if (!userId) return;
+        let cancelled = false;
+        let unsubscribe: (() => void) | null = null;
+        const controller = new AbortController();
+        // 先完成启动水合与一次性本地迁移，再建立 SSE 订阅，避免初始 ready 事件竞态覆盖未迁移的本地偏好。
+        void useWorkspaceSettingsStore.getState().hydrateFromBackend(controller.signal).finally(() => {
+            if (cancelled) return;
+            unsubscribe = subscribeWorkspaceSettingsEvents({
+                onSnapshot: (snapshot, meta) => {
+                    useWorkspaceSettingsStore.getState().applySnapshot(snapshot, {
+                        allowRevisionReset: Boolean(meta?.fromReady),
+                    });
+                },
+                onAutoDownloadError: (msg) => {
+                    message.warning(msg.trim() ? `自动下载未完成：${msg}` : "自动下载未完成，请检查存储设置中的自动下载目录");
+                },
+            });
+        });
+        return () => {
+            cancelled = true;
+            controller.abort();
+            unsubscribe?.();
+        };
+    }, [userId, message]);
 
     useEffect(() => {
         if (!userId || environmentScope.current === userId) return;

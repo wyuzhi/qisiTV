@@ -21,6 +21,7 @@ import (
 	"infinite-canvas/backend/internal/textreplay"
 	"infinite-canvas/backend/internal/websearch"
 	"infinite-canvas/backend/internal/workspace"
+	"infinite-canvas/backend/internal/workspacesettings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -55,8 +56,9 @@ type RuntimeDependencies struct {
 	// TextReplay is the archive owned by the runtime; legacy callers use its app facade.
 	TextReplay  textreplay.API
 	BeefTV      *beeftv.Service
-	WebSearch   *websearch.Service
-	Eagle       *eagle.Client
+	WebSearch         *websearch.Service
+	WorkspaceSettings *workspacesettings.Service
+	Eagle             *eagle.Client
 	LocalMounts *localmount.Service
 	Diagnostics *diagnostics.Service
 	Appearance  *appearance.Service

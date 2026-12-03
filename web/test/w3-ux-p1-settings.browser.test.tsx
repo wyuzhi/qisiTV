@@ -8,7 +8,7 @@ let server: ReturnType<typeof Bun.serve>;
 
 beforeAll(async () => {
     const stubs: Record<string, string> = {
-        "@/services/model-config-repository": "export const flushModelConfig=async()=>{}; export const getModelConfigPersistenceState=()=>({dirty:false,status:'ready'});",
+        "@/services/model-config-repository": "export const flushModelConfig=async()=>{}; export const hydrateModelConfig=async()=>({config:{channels:[]},health:'ready'}); export const withoutModelConfigAutosave=(fn)=>fn(); export const getModelConfigPersistenceState=()=>({dirty:false,status:'ready'});",
         "@/services/local-workspace-sync": "export const saveRemoteUserDataNow=async()=>{};",
         "@/components/prompt/prompt-code-editor": "import React from 'react'; export function PromptCodeEditor({ value, ariaLabel, readOnly, onChange }: any) { return React.createElement('textarea', { 'aria-label': ariaLabel, readOnly, value, onChange: (e: any) => onChange?.(e.target.value) }); }",
     };
@@ -43,12 +43,55 @@ beforeAll(async () => {
     const js = await bundle.outputs.find((output) => output.path.endsWith(".js"))!.text();
     const css = await productCss();
 
+    let workspaceSettingsRevision = 1;
+    let imageReversePrompt = "";
+    let videoReversePrompt = "";
     server = Bun.serve({
         port: 0,
-        fetch(req) {
+        async fetch(req) {
             const url = new URL(req.url);
             if (url.pathname === "/harness.js") return new Response(js, { headers: { "Content-Type": "application/javascript" } });
             if (url.pathname === "/harness.css") return new Response(css, { headers: { "Content-Type": "text/css" } });
+            if (url.pathname === "/api/workspace/settings") {
+                if (req.method === "PATCH") {
+                    const body = (await req.json()) as { imageReversePrompt?: string; videoReversePrompt?: string };
+                    if (typeof body.imageReversePrompt === "string") imageReversePrompt = body.imageReversePrompt;
+                    if (typeof body.videoReversePrompt === "string") videoReversePrompt = body.videoReversePrompt;
+                    workspaceSettingsRevision += 1;
+                }
+                return Response.json({
+                    code: 0,
+                    data: {
+                        revision: workspaceSettingsRevision,
+                        preferences: {
+                            theme: "dark",
+                            taskCompletionSound: false,
+                            videoDefaultAudio: "model",
+                            autoDownloadEnabled: false,
+                            autoDownloadCustomDir: "",
+                            canvasMinimap: false,
+                            canvasSnapToGrid: false,
+                            canvasShowConnections: true,
+                            canvasWheelBehavior: "auto",
+                            canvasAgentFollow: true,
+                            canvasMediaPerformance: "auto",
+                            imageReversePrompt,
+                            videoReversePrompt,
+                        },
+                        autoDownload: {
+                            enabled: false,
+                            directory: "/tmp/BeefTV",
+                            defaultDirectory: "/tmp/BeefTV",
+                            customDirectory: "",
+                            available: true,
+                            backendManaged: true,
+                        },
+                        networkProxy: { mode: "system", effectiveMode: "system", autoConfigOnly: false },
+                        canvasDocumentLimitMB: 64,
+                        defaultModels: { available: true },
+                    },
+                });
+            }
             if (url.pathname === "/api/settings/prompt-templates") {
                 return Response.json({ code: 0, data: { preferences: [] } });
             }

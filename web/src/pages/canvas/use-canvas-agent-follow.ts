@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { scopedLocalStorage } from "@/lib/user-scope";
 import { subscribeCanvasAgentActivity, type CanvasAgentActivity } from "@/services/canvas-external-writes";
+import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
 import {
     activityBadgeLabel,
@@ -88,6 +89,9 @@ export function useCanvasAgentFollow({
     cancelViewportTransition,
 }: UseCanvasAgentFollowOptions) {
     const [followEnabled, setFollowEnabled] = useState<boolean>(readStoredAgentFollow);
+    const settingsLoaded = useWorkspaceSettingsStore((state) => state.loaded);
+    const settingsRevision = useWorkspaceSettingsStore((state) => state.revision);
+    const syncedSettingsRevisionRef = useRef(-1);
     const [pausedByUser, setPausedByUser] = useState(false);
     const [activeActivity, setActiveActivity] = useState<CanvasAgentActivity | null>(null);
     const [beatHudText, setBeatHudText] = useState("");
@@ -457,6 +461,22 @@ export function useCanvasAgentFollow({
         [clearChoreography, clearHideTimer],
     );
 
+    useEffect(() => {
+        if (!settingsLoaded || syncedSettingsRevisionRef.current === settingsRevision) return;
+        syncedSettingsRevisionRef.current = settingsRevision;
+        const next = useWorkspaceSettingsStore.getState().preferences.canvasAgentFollow;
+        if (followEnabledRef.current === next) return;
+        followEnabledRef.current = next;
+        setFollowEnabled(next);
+        pausedByUserRef.current = false;
+        setPausedByUser(false);
+        if (!next) {
+            pendingActivityRef.current = null;
+            clearChoreography();
+            cancelViewportTransition();
+        }
+    }, [cancelViewportTransition, clearChoreography, settingsLoaded, settingsRevision]);
+
     const jumpToActive = useCallback(() => {
         pausedByUserRef.current = false;
         setPausedByUser(false);
@@ -478,6 +498,13 @@ export function useCanvasAgentFollow({
         followEnabledRef.current = next;
         setFollowEnabled(next);
         writeStoredAgentFollow(next);
+        void useWorkspaceSettingsStore.getState().updateSettings({ canvasAgentFollow: next }).then((saved) => {
+            if (!saved) {
+                const restored = useWorkspaceSettingsStore.getState().preferences.canvasAgentFollow;
+                followEnabledRef.current = restored;
+                setFollowEnabled(restored);
+            }
+        });
         pausedByUserRef.current = false;
         setPausedByUser(false);
         if (next && activeActivityRef.current) {

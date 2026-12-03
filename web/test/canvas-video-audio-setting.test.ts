@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { preferredMediaGeneratorMetadata } from "../src/lib/canvas/canvas-generation-config";
+import { buildGenerationConfig, preferredMediaGeneratorMetadata, videoModelSelectionPatch } from "../src/lib/canvas/canvas-generation-config";
 import { inferVideoHasAudio } from "../src/lib/canvas/canvas-media-preview";
 import { mediaResultMetadata, normalizeCanvasMediaNodeSemantics } from "../src/lib/canvas/canvas-node-semantics";
 import { normalizeVideoBoolean, parseVideoBoolean } from "../src/lib/video-generation-options";
@@ -7,6 +7,7 @@ import { resolveModelGenerationDefaults } from "../src/lib/model-selection";
 import { defaultModelCapabilityConfig } from "../src/lib/model-capabilities";
 import { defaultConfig, normalizeConfigSnapshot } from "../src/stores/use-config-store";
 import { useCreationPreferencesStore } from "../src/stores/use-creation-preferences-store";
+import { useWorkspaceSettingsStore } from "../src/stores/use-workspace-settings-store";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeMetadata } from "../src/types/canvas";
 
 // Exercise JSON at the boundary, where the static string annotation cannot protect us.
@@ -120,6 +121,124 @@ describe("video audio setting at JSON boundaries", () => {
             expect(videoMeta.generateAudio).toBe("false");
         } finally {
             useCreationPreferencesStore.setState({ preferences: previous });
+        }
+    });
+
+    test("global videoDefaultAudio forces audio on/off across new nodes, model switches, and unconfigured nodes while per-node setting wins", () => {
+        const previousCreation = useCreationPreferencesStore.getState().preferences;
+        const previousWorkspace = useWorkspaceSettingsStore.getState().preferences;
+        try {
+            useCreationPreferencesStore.setState({ preferences: {} });
+            const wanCapability = defaultModelCapabilityConfig("dashscope-wan-video");
+            wanCapability.video!.generateAudio = { supported: true, default: false };
+            const silentCapability = defaultModelCapabilityConfig("kling-video");
+            silentCapability.video!.generateAudio = { supported: false, default: false };
+            const seedanceCapability = defaultModelCapabilityConfig("volcengine-ark-seedance");
+            seedanceCapability.video!.generateAudio = { supported: true, default: true };
+
+            const config = normalizeConfigSnapshot({
+                config: {
+                    ...defaultConfig,
+                    videoModel: "custom::wan-video",
+                    channels: [{
+                        id: "custom",
+                        name: "Custom",
+                        baseUrl: "https://example.test/v1",
+                        apiKey: "fixture",
+                        apiFormat: "openai",
+                        models: ["wan-video", "seedance-2.0", "kling-silent"],
+                        modelProfiles: [
+                            { model: "wan-video", capability: "video", protocol: "dashscope-wan-video", capabilityConfig: wanCapability },
+                            { model: "seedance-2.0", capability: "video", protocol: "volcengine-ark-seedance", capabilityConfig: seedanceCapability },
+                            { model: "kling-silent", capability: "video", protocol: "kling-video", capabilityConfig: silentCapability },
+                        ],
+                    }],
+                },
+            }).config;
+
+            // Global "on" overrides Wan's model default (false) across all 3 paths.
+            useWorkspaceSettingsStore.setState({
+                preferences: { ...previousWorkspace, videoDefaultAudio: "on" },
+            });
+            expect(preferredMediaGeneratorMetadata(config, "video").generateAudio).toBe("true");
+            expect(videoModelSelectionPatch(config, "custom::wan-video").generateAudio).toBe("true");
+            const unconfiguredWan: CanvasNodeData = {
+                id: "v-1",
+                type: CanvasNodeType.Video,
+                title: "video",
+                position: { x: 0, y: 0 },
+                width: 320,
+                height: 180,
+                metadata: { model: "custom::wan-video" },
+            };
+            expect(buildGenerationConfig(config, unconfiguredWan, "video").videoGenerateAudio).toBe("true");
+
+            // Explicit per-node "false" always overrides global "on".
+            const mutedWan: CanvasNodeData = { ...unconfiguredWan, metadata: { model: "custom::wan-video", generateAudio: "false" } };
+            expect(buildGenerationConfig(config, mutedWan, "video").videoGenerateAudio).toBe("false");
+
+            // Models that do not support generateAudio do not receive generateAudio metadata.
+            expect(preferredMediaGeneratorMetadata(config, "video", { model: "custom::kling-silent" }).generateAudio).toBeUndefined();
+
+            // Global "off" overrides Seedance's default (true), while explicit per-node "true" wins.
+            useWorkspaceSettingsStore.setState({
+                preferences: { ...previousWorkspace, videoDefaultAudio: "off" },
+            });
+            expect(videoModelSelectionPatch(config, "custom::seedance-2.0").generateAudio).toBe("false");
+            const unconfiguredSeedance: CanvasNodeData = { ...unconfiguredWan, metadata: { model: "custom::seedance-2.0" } };
+            expect(buildGenerationConfig(config, unconfiguredSeedance, "video").videoGenerateAudio).toBe("false");
+            const loudSeedance: CanvasNodeData = { ...unconfiguredWan, metadata: { model: "custom::seedance-2.0", generateAudio: "true" } };
+            expect(buildGenerationConfig(config, loudSeedance, "video").videoGenerateAudio).toBe("true");
+        } finally {
+            useCreationPreferencesStore.setState({ preferences: previousCreation });
+            useWorkspaceSettingsStore.setState({ preferences: previousWorkspace });
+        }
+    });
+
+    test("rememberVideoAudioPreference saves immediately on toggle and carries across sibling models in same display group", () => {
+        const previousCreation = useCreationPreferencesStore.getState().preferences;
+        const previousWorkspace = useWorkspaceSettingsStore.getState().preferences;
+        try {
+            useCreationPreferencesStore.setState({ preferences: {} });
+            useWorkspaceSettingsStore.setState({
+                preferences: { ...previousWorkspace, videoDefaultAudio: "model" },
+            });
+            const cap = defaultModelCapabilityConfig("volcengine-ark-seedance");
+            cap.video!.generateAudio = { supported: true, default: false };
+            const config = normalizeConfigSnapshot({
+                config: {
+                    ...defaultConfig,
+                    videoModel: "ch1::seedance-pro",
+                    channels: [
+                        {
+                            id: "ch1",
+                            name: "Ch1",
+                            baseUrl: "https://example.test/v1",
+                            apiKey: "fixture",
+                            apiFormat: "openai",
+                            models: ["seedance-pro"],
+                            modelProfiles: [{ model: "seedance-pro", displayName: "Seedance Pro", capability: "video", protocol: "volcengine-ark-seedance", capabilityConfig: cap }],
+                        },
+                        {
+                            id: "ch2",
+                            name: "Ch2",
+                            baseUrl: "https://example2.test/v1",
+                            apiKey: "fixture",
+                            apiFormat: "openai",
+                            models: ["seedance-pro-alt"],
+                            modelProfiles: [{ model: "seedance-pro-alt", displayName: "Seedance Pro", capability: "video", protocol: "volcengine-ark-seedance", capabilityConfig: cap }],
+                        },
+                    ],
+                },
+            }).config;
+
+            useCreationPreferencesStore.getState().rememberVideoAudioPreference("ch1::seedance-pro", "true");
+            expect(preferredMediaGeneratorMetadata(config, "video", { model: "ch1::seedance-pro" }).generateAudio).toBe("true");
+            // Switching to sibling model in the same display group inherits remembered audio.
+            expect(videoModelSelectionPatch(config, "ch2::seedance-pro-alt").generateAudio).toBe("true");
+        } finally {
+            useCreationPreferencesStore.setState({ preferences: previousCreation });
+            useWorkspaceSettingsStore.setState({ preferences: previousWorkspace });
         }
     });
 });

@@ -2535,7 +2535,8 @@
             "seek_timeline",
             "close_timeline",
             "open_panel",
-            "close_panel"
+            "close_panel",
+            "open_settings"
           ],
           "description": "界面控制动作"
         },
@@ -2600,6 +2601,20 @@
             "all"
           ],
           "description": "open_panel / close_panel 目标面板（all 仅用于 close_panel）"
+        },
+        "settingsSection": {
+          "type": "string",
+          "enum": [
+            "general",
+            "storage",
+            "channels",
+            "prompts",
+            "diagnostics",
+            "account",
+            "models",
+            "plugins"
+          ],
+          "description": "open_settings 要打开的设置分区（默认 storage）"
         },
         "openPromptPanel": {
           "type": "boolean",
@@ -4912,6 +4927,162 @@
       },
       "required": [
         "baseUrl",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.settings.get",
+    "category": "workspace",
+    "summary": "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音、画布交互偏好、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.settings.update",
+    "category": "workspace",
+    "summary": "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音、画布偏好、反推提示词、单画布容量上限、默认模型；修改自定义自动下载目录或网络代理模式时需用户确认",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "autoDownloadDirectory": {
+          "description": "自定义自动下载文件夹绝对路径（支持 ~ 开头）；传空字符串恢复默认 Downloads/BeefTV；设为非空自定义路径需用户确认",
+          "type": "string"
+        },
+        "autoDownloadEnabled": {
+          "description": "生成完成后自动按项目保存图片、视频和音频到本地",
+          "type": "boolean"
+        },
+        "canvasAgentFollow": {
+          "description": "助手操作画布时自动跟随镜头开关",
+          "type": "boolean"
+        },
+        "canvasDocumentLimitMB": {
+          "description": "单画布容量上限（MB），0 表示不限制",
+          "maximum": 512,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "canvasMediaPerformance": {
+          "description": "画布媒体渲染模式：auto 自动、quality 画质优先、performance 性能优先",
+          "enum": [
+            "auto",
+            "quality",
+            "performance"
+          ],
+          "type": "string"
+        },
+        "canvasMinimap": {
+          "description": "画布小地图开关",
+          "type": "boolean"
+        },
+        "canvasShowConnections": {
+          "description": "画布连线显示开关",
+          "type": "boolean"
+        },
+        "canvasSnapToGrid": {
+          "description": "画布网格吸附开关",
+          "type": "boolean"
+        },
+        "canvasWheelBehavior": {
+          "description": "画布滚轮行为：auto 自动、zoom 缩放、pan 平移",
+          "enum": [
+            "auto",
+            "zoom",
+            "pan"
+          ],
+          "type": "string"
+        },
+        "defaultModels": {
+          "additionalProperties": false,
+          "description": "默认模型配置（必须是已启用渠道中的有效模型 ID）",
+          "properties": {
+            "assistantModel": {
+              "type": "string"
+            },
+            "audioModel": {
+              "type": "string"
+            },
+            "imageModel": {
+              "type": "string"
+            },
+            "mediaReviewModel": {
+              "type": "string"
+            },
+            "textModel": {
+              "type": "string"
+            },
+            "videoModel": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "imageReversePrompt": {
+          "description": "自定义图片反推默认指令；传空字符串恢复默认",
+          "type": "string"
+        },
+        "networkProxyMode": {
+          "description": "网络代理模式：system 跟随系统、direct 直连（修改需用户确认）",
+          "enum": [
+            "system",
+            "direct"
+          ],
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "taskCompletionSound": {
+          "description": "生成完成提示音开关",
+          "type": "boolean"
+        },
+        "theme": {
+          "description": "外观主题：dark 深色、light 浅色、system 跟随系统",
+          "enum": [
+            "dark",
+            "light",
+            "system"
+          ],
+          "type": "string"
+        },
+        "videoDefaultAudio": {
+          "description": "视频默认声音：on 始终开启、off 始终关闭、model 跟随模型默认与记忆",
+          "enum": [
+            "model",
+            "on",
+            "off"
+          ],
+          "type": "string"
+        },
+        "videoReversePrompt": {
+          "description": "自定义视频反推默认指令；传空字符串恢复默认",
+          "type": "string"
+        }
+      },
+      "required": [
         "operationId"
       ],
       "type": "object"

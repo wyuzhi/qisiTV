@@ -160,6 +160,11 @@ function findPluginTool(entry, toolName) {
 export function resolvePaidOpForTool(call, entry = null) {
   const name = String(call?.name || '').trim();
   if (ECOSYSTEM_APPROVAL_OPS[name]) return ECOSYSTEM_APPROVAL_OPS[name];
+  if (name === 'workspace_settings_update') {
+    const customDir = readCaseInsensitiveString(call?.arguments, 'autoDownloadDirectory');
+    const proxyMode = readCaseInsensitiveString(call?.arguments, 'networkProxyMode');
+    return customDir !== '' || proxyMode !== '' ? 'workspace.settings.update' : '';
+  }
   if (name === 'canvas_generation_submit') return 'canvas.generation.submit';
   if (name === 'canvas_generation_regenerate') return 'canvas.generation.regenerate';
   if (name === 'media_review') return 'media.review';

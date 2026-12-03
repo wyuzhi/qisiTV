@@ -38,6 +38,7 @@ import (
 	"infinite-canvas/backend/internal/runtimeinfo"
 	httptransport "infinite-canvas/backend/internal/transport/http"
 	"infinite-canvas/backend/internal/workspace"
+	"infinite-canvas/backend/internal/workspacesettings"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -58,6 +59,8 @@ type Runtime struct {
 	uiBootstrapToken     string
 	beefTV               *beeftv.Service
 	localMounts          *localmount.Service
+	workspaceSettings    *workspacesettings.Service
+	autoDownloadWorker   *autoDownloadWorker
 	assistantHost        *assistantruntime.Host
 	assistantStartMu     sync.Mutex
 	assistantStartCancel context.CancelFunc
@@ -253,12 +256,17 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 	if cfg.Profile == ProfileDesktop {
 		_ = agentconnect.RetryStaleOneClickCredentials(agentops.NewClientRegistry(svc.DataDir()), svc.DataDir())
 	}
+	workspaceSettingsSvc := workspacesettings.NewService(svc.DataDir())
 	assistantHost := assistantruntime.New(assistantruntime.OptionsFromService(svc))
+	var autoDownloadW atomic.Pointer[autoDownloadWorker]
 	repo.SetOnTaskChanged(func(taskID string) {
 		if err := operations.ReconcileTaskMandateReservations(db, taskID); err != nil {
 			log.Printf("reconcile_mandate_reservation_failed task=%q err=%v", taskID, err)
 		}
 		assistantHost.NotifyTaskChanged(taskID)
+		if w := autoDownloadW.Load(); w != nil {
+			w.NotifyTaskChanged(taskID)
+		}
 	})
 	svc.SetAssistantContinuationSubmitter(canvasHandler.AssistantContinuationSubmitter(svc, assistantHost))
 	api := router.Group("/api")
@@ -273,6 +281,7 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		Tasks:              localRoot.Tasks,
 		Generation:         localRoot.Generation,
 		BeefTV:             beefTVConnection,
+		WorkspaceSettings:  workspaceSettingsSvc,
 		AssistantHost:      assistantHost,
 		Conversations:      conversation.New(conversation.NewStore(repo)),
 		TextReplay:         svc.TextReplay(),
@@ -376,21 +385,25 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		protected.ServeHTTP(w, r)
 	})
 	rt := &Runtime{
-		workspaceLock:    workspaceLock,
-		cfg:              cfg,
-		db:               db,
-		repo:             repo,
-		service:          svc,
-		localApp:         localRoot,
-		handler:          rootHandler,
-		status:           status,
-		launchToken:      launchToken,
-		uiBootstrapToken: uiBootstrapToken,
-		beefTV:           beefTVConnection,
-		localMounts:      localMountsSvc,
-		assistantHost:    assistantHost,
-		serveErr:         make(chan error, 1),
+		workspaceLock:     workspaceLock,
+		cfg:               cfg,
+		db:                db,
+		repo:              repo,
+		service:           svc,
+		localApp:          localRoot,
+		handler:           rootHandler,
+		status:            status,
+		launchToken:       launchToken,
+		uiBootstrapToken:  uiBootstrapToken,
+		beefTV:            beefTVConnection,
+		localMounts:       localMountsSvc,
+		workspaceSettings: workspaceSettingsSvc,
+		assistantHost:     assistantHost,
+		serveErr:          make(chan error, 1),
 	}
+	worker := newAutoDownloadWorker(repo, workspaceSettingsSvc, rt.CopyOwnedResourceExclusive)
+	rt.autoDownloadWorker = worker
+	autoDownloadW.Store(worker)
 	return rt, nil
 }
 
@@ -574,6 +587,13 @@ func (r *Runtime) Errors() <-chan error {
 
 func (r *Runtime) DepthComponents() *depthcapture.Service { return r.service.DepthComponents() }
 
+func (r *Runtime) WorkspaceSettings() *workspacesettings.Service {
+	if r == nil {
+		return nil
+	}
+	return r.workspaceSettings
+}
+
 // SetLocalMountDirTokenResolver binds the desktop Wails folder picker's
 // single-use opaque token consumer to this runtime's localmount service.
 func (r *Runtime) SetLocalMountDirTokenResolver(resolver localmount.DirTokenResolver) {
@@ -627,6 +647,9 @@ func (r *Runtime) Close(ctx context.Context) error {
 			if err := r.assistantHost.StopContext(ctx); err != nil {
 				failures = append(failures, err)
 			}
+		}
+		if r.autoDownloadWorker != nil {
+			r.autoDownloadWorker.Close()
 		}
 		if r.beefTV != nil {
 			r.beefTV.Close()

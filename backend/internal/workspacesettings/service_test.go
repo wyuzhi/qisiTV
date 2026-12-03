@@ -1,0 +1,227 @@
+package workspacesettings
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"time"
+)
+
+func boolPtr(v bool) *bool       { return &v }
+func stringPtr(v string) *string { return &v }
+
+func TestServiceDefaultsPatchReloadAndBroadcast(t *testing.T) {
+	dataDir := t.TempDir()
+	downloadsDir := t.TempDir()
+	customDir := t.TempDir()
+
+	svc := NewService(dataDir)
+	svc.SetDownloadsDirResolver(func() string { return downloadsDir })
+
+	events, unsub := svc.Subscribe()
+	defer unsub()
+
+	initial, err := svc.Get()
+	if err != nil {
+		t.Fatalf("Get() err = %v", err)
+	}
+	if initial.Revision != 0 || initial.Preferences.Theme != "dark" || initial.Preferences.VideoDefaultAudio != "model" || initial.Preferences.AutoDownloadEnabled {
+		t.Fatalf("unexpected initial snapshot: %+v", initial)
+	}
+	wantDefault := filepath.Join(downloadsDir, DefaultAutoDownloadSubdirName)
+	if initial.AutoDownload.Directory != wantDefault || !initial.AutoDownload.Available {
+		t.Fatalf("unexpected default auto-download info: %+v", initial.AutoDownload)
+	}
+
+	updated, err := svc.Update(Patch{
+		Theme:                  stringPtr("light"),
+		TaskCompletionSound:    boolPtr(true),
+		VideoDefaultAudio:      stringPtr("on"),
+		AutoDownloadEnabled:    boolPtr(true),
+		AutoDownloadCustomDir:  stringPtr(customDir),
+		CanvasMinimap:          boolPtr(true),
+		CanvasSnapToGrid:       boolPtr(true),
+		CanvasShowConnections:  boolPtr(false),
+		CanvasWheelBehavior:    stringPtr("zoom"),
+		CanvasAgentFollow:      boolPtr(false),
+		CanvasMediaPerformance: stringPtr("performance"),
+		ImageReversePrompt:     stringPtr("custom image reverse"),
+		VideoReversePrompt:     stringPtr("custom video reverse"),
+	})
+	if err != nil {
+		t.Fatalf("Update() err = %v", err)
+	}
+	if updated.Revision != 1 || updated.Preferences.Theme != "light" || updated.Preferences.VideoDefaultAudio != "on" || !updated.Preferences.AutoDownloadEnabled || updated.AutoDownload.Directory != customDir {
+		t.Fatalf("unexpected updated snapshot: %+v", updated)
+	}
+
+	select {
+	case ev := <-events:
+		if ev.Kind != "settings.updated" || ev.Snapshot == nil || ev.Snapshot.Revision != 1 {
+			t.Fatalf("unexpected broadcast event: %+v", ev)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for settings.updated event")
+	}
+
+	// Reload from disk in a fresh Service instance.
+	reloadedSvc := NewService(dataDir)
+	reloadedSvc.SetDownloadsDirResolver(func() string { return downloadsDir })
+	reloaded, err := reloadedSvc.Get()
+	if err != nil {
+		t.Fatalf("reloaded Get() err = %v", err)
+	}
+	if reloaded.Revision != 1 || reloaded.Preferences != updated.Preferences {
+		t.Fatalf("reloaded prefs mismatch:\ngot:  %+v\nwant: %+v", reloaded.Preferences, updated.Preferences)
+	}
+
+	// Clearing custom dir resets to default and removes legacy auto-download.json.
+	reset, err := reloadedSvc.Update(Patch{AutoDownloadCustomDir: stringPtr("")})
+	if err != nil {
+		t.Fatalf("reset dir err = %v", err)
+	}
+	if reset.AutoDownload.CustomDirectory != "" || reset.AutoDownload.Directory != wantDefault {
+		t.Fatalf("expected reset to default dir, got %+v", reset.AutoDownload)
+	}
+	if _, statErr := os.Stat(filepath.Join(dataDir, AutoDownloadConfigFileName)); !os.IsNotExist(statErr) {
+		t.Fatalf("expected legacy auto-download.json removed, statErr=%v", statErr)
+	}
+}
+
+func TestServiceImportsLegacyAutoDownloadJSON(t *testing.T) {
+	dataDir := t.TempDir()
+	customDir := t.TempDir()
+	if err := WriteLegacyAutoDownloadCustomDir(dataDir, customDir); err != nil {
+		t.Fatalf("WriteLegacyAutoDownloadCustomDir err = %v", err)
+	}
+	svc := NewService(dataDir)
+	snap, err := svc.Get()
+	if err != nil {
+		t.Fatalf("Get() err = %v", err)
+	}
+	if snap.Preferences.AutoDownloadCustomDir != customDir || snap.AutoDownload.Directory != customDir {
+		t.Fatalf("expected legacy custom dir %s, got %+v", customDir, snap.AutoDownload)
+	}
+	// Legacy auto-download.json must be removed once migrated so clearing customDir never resurrects it.
+	if _, statErr := os.Stat(filepath.Join(dataDir, AutoDownloadConfigFileName)); !os.IsNotExist(statErr) {
+		t.Fatalf("expected legacy auto-download.json removed after migration, statErr=%v", statErr)
+	}
+	if _, err := svc.SetAutoDownloadDirectory(""); err != nil {
+		t.Fatalf("SetAutoDownloadDirectory('') err = %v", err)
+	}
+	reloaded, err := NewService(dataDir).Get()
+	if err != nil {
+		t.Fatalf("reloaded Get() err = %v", err)
+	}
+	if reloaded.Preferences.AutoDownloadCustomDir != "" {
+		t.Fatalf("cleared custom dir must stay empty across restart, got %q", reloaded.Preferences.AutoDownloadCustomDir)
+	}
+}
+
+func TestValidateAutoDownloadCustomDirectoryRejectsUnsafeTargets(t *testing.T) {
+	dataDir := t.TempDir()
+	nestedInsideData := filepath.Join(dataDir, "exports")
+	if err := os.MkdirAll(nestedInsideData, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateAutoDownloadCustomDirectory(dataDir, "relative/path"); err == nil {
+		t.Fatal("expected error for relative path")
+	}
+	if _, err := ValidateAutoDownloadCustomDirectory(dataDir, dataDir); err == nil {
+		t.Fatal("expected error for workspace data dir")
+	}
+	if _, err := ValidateAutoDownloadCustomDirectory(dataDir, nestedInsideData); err == nil {
+		t.Fatal("expected error for nested workspace data dir")
+	}
+	if runtime.GOOS != "windows" {
+		for _, forbidden := range []string{"/", "/etc"} {
+			if _, statErr := os.Stat(forbidden); statErr == nil {
+				if _, err := ValidateAutoDownloadCustomDirectory(dataDir, forbidden); err == nil {
+					t.Fatalf("expected error for forbidden dir %s", forbidden)
+				}
+			}
+		}
+		// InspectAutoDownload and EnsureAutoDownloadRootDirectory must also reject root "/" even if hand-edited.
+		if info := InspectAutoDownload(dataDir, t.TempDir(), "/"); info.Available {
+			t.Fatalf("InspectAutoDownload must mark root '/' unavailable: %+v", info)
+		}
+		if _, err := EnsureAutoDownloadRootDirectory(dataDir, t.TempDir(), "/"); err == nil {
+			t.Fatal("EnsureAutoDownloadRootDirectory must reject root '/'")
+		}
+		if runtime.GOOS == "darwin" {
+			for _, caseVariant := range []string{"/library", "/system", "/ETC"} {
+				if _, statErr := os.Stat(caseVariant); statErr == nil {
+					if _, err := ValidateAutoDownloadCustomDirectory(dataDir, caseVariant); err == nil {
+						t.Fatalf("expected case-insensitive rejection on darwin for %s", caseVariant)
+					}
+				}
+			}
+		}
+		linkToWorkspace := filepath.Join(t.TempDir(), "ws-link")
+		if err := os.Symlink(dataDir, linkToWorkspace); err == nil {
+			if _, err := ValidateAutoDownloadCustomDirectory(dataDir, linkToWorkspace); err == nil {
+				t.Fatal("expected error for symlink pointing into workspace data dir")
+			}
+		}
+	}
+}
+
+func TestReleaseAutoDownloadRemovesFromFIFOList(t *testing.T) {
+	svc := NewService(t.TempDir())
+	if !svc.ClaimAutoDownload("task-1") {
+		t.Fatal("first claim should succeed")
+	}
+	svc.ReleaseAutoDownload("task-1")
+	if len(svc.autoDownloadList) != 0 {
+		t.Fatalf("expected autoDownloadList empty after release, got %v", svc.autoDownloadList)
+	}
+	if !svc.ClaimAutoDownload("task-1") {
+		t.Fatal("re-claim after release should succeed")
+	}
+}
+
+func TestSaveAutoDownloadedFileOrganizesAndDeduplicates(t *testing.T) {
+	rootDir := t.TempDir()
+	write := func(payload string) func(string) error {
+		return func(dest string) error {
+			f, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			_, err = f.WriteString(payload)
+			return err
+		}
+	}
+	first, err := SaveAutoDownloadedFile(rootDir, "短剧/第一集:雨夜", "镜头1.mp4", 10, write("v1"))
+	if err != nil {
+		t.Fatalf("first save err = %v", err)
+	}
+	second, err := SaveAutoDownloadedFile(rootDir, "短剧/第一集:雨夜", "镜头1.mp4", 10, write("v2"))
+	if err != nil {
+		t.Fatalf("second save err = %v", err)
+	}
+	if first.SavedPath == second.SavedPath {
+		t.Fatalf("expected unique paths, both were %s", first.SavedPath)
+	}
+	if filepath.Dir(first.SavedPath) != first.Directory || filepath.Dir(second.SavedPath) != first.Directory {
+		t.Fatalf("expected same project dir, got %s vs %s", first.SavedPath, second.SavedPath)
+	}
+}
+
+func TestServiceRejectsInvalidEnumValues(t *testing.T) {
+	svc := NewService(t.TempDir())
+	if _, err := svc.Update(Patch{Theme: stringPtr("neon")}); err == nil {
+		t.Fatal("expected invalid theme error")
+	}
+	if _, err := svc.Update(Patch{VideoDefaultAudio: stringPtr("always")}); err == nil {
+		t.Fatal("expected invalid videoDefaultAudio error")
+	}
+	if _, err := svc.Update(Patch{CanvasWheelBehavior: stringPtr("scroll")}); err == nil {
+		t.Fatal("expected invalid canvasWheelBehavior error")
+	}
+	if _, err := svc.Update(Patch{CanvasMediaPerformance: stringPtr("ultra")}); err == nil {
+		t.Fatal("expected invalid canvasMediaPerformance error")
+	}
+}

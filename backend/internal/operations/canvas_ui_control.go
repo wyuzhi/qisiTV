@@ -23,6 +23,7 @@ type CanvasUICommand struct {
 	TimeMs          *int64   `json:"timeMs,omitempty"`
 	Play            *bool    `json:"play,omitempty"`
 	Panel           string   `json:"panel,omitempty"`
+	SettingsSection string   `json:"settingsSection,omitempty"`
 	OpenPromptPanel *bool    `json:"openPromptPanel,omitempty"`
 	OpenToolbar     *bool    `json:"openToolbar,omitempty"`
 	IssuedAt        string   `json:"issuedAt"`
@@ -531,7 +532,7 @@ func registerCanvasUIControlOp(r *Registry) {
 		Scope:           ScopeCanvas,
 		Params: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
 			`"canvasId":{"type":"string"},` +
-			`"action":{"type":"string","enum":["focus_node","fit_view","select_nodes","set_zoom","open_timeline","seek_timeline","close_timeline","open_panel","close_panel"],"description":"界面控制动作"},` +
+			`"action":{"type":"string","enum":["focus_node","fit_view","select_nodes","set_zoom","open_timeline","seek_timeline","close_timeline","open_panel","close_panel","open_settings"],"description":"界面控制动作"},` +
 			`"nodeId":{"type":"string","description":"目标节点 ID（focus_node / open_timeline / 节点面板可用）"},` +
 			`"nodeIds":{"type":"array","items":{"type":"string"},"description":"多节点 ID 列表（focus_node 聚焦多节点或 select_nodes 选中节点，空数组清空选中）"},` +
 			`"scope":{"type":"string","enum":["all","selection"],"description":"fit_view 适配范围：all 全画布（默认）或 selection 仅选中节点"},` +
@@ -539,6 +540,7 @@ func registerCanvasUIControlOp(r *Registry) {
 			`"timeMs":{"type":"integer","minimum":0,"description":"open_timeline / seek_timeline 目标时间点（毫秒）"},` +
 			`"play":{"type":"boolean","description":"open_timeline / seek_timeline 跳转后是否开始（true）或暂停（false）预览播放"},` +
 			`"panel":{"type":"string","enum":["preview","info","subtitle","subtitle_erase","frames","mask_edit","crop","annotation","angle","lighting","emotion","image_resize","text_editor","script_editor","director","drawing","history","style_picker","node_search","assistant","workflows","all"],"description":"open_panel / close_panel 目标面板（all 仅用于 close_panel）"},` +
+			`"settingsSection":{"type":"string","enum":["general","storage","channels","prompts","diagnostics","account","models","plugins"],"description":"open_settings 要打开的设置分区（默认 storage）"},` +
 			`"openPromptPanel":{"type":"boolean","description":"focus_node 时是否打开节点提示词面板（默认按前端默认行为）"},` +
 			`"openToolbar":{"type":"boolean","description":"focus_node 时是否显示节点悬浮工具条"}` +
 			`},"required":["canvasId","action"]}`),
@@ -557,6 +559,7 @@ func opCanvasUIControl(ctx *Context, raw json.RawMessage) (any, error) {
 		TimeMs          *int64   `json:"timeMs,omitempty"`
 		Play            *bool    `json:"play,omitempty"`
 		Panel           string   `json:"panel,omitempty"`
+		SettingsSection string   `json:"settingsSection,omitempty"`
 		OpenPromptPanel *bool    `json:"openPromptPanel,omitempty"`
 		OpenToolbar     *bool    `json:"openToolbar,omitempty"`
 	}
@@ -711,6 +714,18 @@ func opCanvasUIControl(ctx *Context, raw json.RawMessage) (any, error) {
 			return nil, InvalidArg("invalid_params", "不支持关闭的面板名称: "+panel)
 		}
 		cmd.Panel = panel
+
+	case "open_settings":
+		section := strings.ToLower(strings.TrimSpace(args.SettingsSection))
+		if section == "" {
+			section = "storage"
+		}
+		switch section {
+		case "general", "storage", "channels", "prompts", "diagnostics", "account", "models", "plugins":
+		default:
+			return nil, InvalidArg("invalid_params", "不支持打开的设置分区: "+section)
+		}
+		cmd.SettingsSection = section
 
 	default:
 		return nil, InvalidArg("invalid_params", "不支持的界面控制动作: "+args.Action)

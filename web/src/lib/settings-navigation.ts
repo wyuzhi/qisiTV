@@ -1,6 +1,7 @@
 import { appHref } from "@/lib/app-routing";
 
-export type SettingsSection = "channels" | "models" | "preferences" | "prompts" | "storage";
+export type SettingsSection = "channels" | "models" | "preferences" | "prompts" | "storage" | "diagnostics";
+export type AccountSettingsModalSection = "account" | "general" | "models" | "plugins" | "diagnostics";
 
 export function settingsPath(section: SettingsSection = "channels", continueCreation = false) {
     const params = new URLSearchParams({ section });
@@ -15,4 +16,20 @@ export function navigateToSettings(options?: { section?: SettingsSection; contin
     const to = settingsPath(options?.section, options?.continueCreation);
     const event = new CustomEvent<{ to: string }>("workspace:navigate", { detail: { to }, cancelable: true });
     if (window.dispatchEvent(event)) window.location.assign(appHref(to));
+}
+
+export function openAccountSettingsModal(section: AccountSettingsModalSection = "general") {
+    const event = new CustomEvent<{ section: AccountSettingsModalSection }>("workspace:open-account-settings", {
+        detail: { section },
+        cancelable: true,
+    });
+    if (window.dispatchEvent(event)) {
+        if (section === "diagnostics") navigateToSettings({ section: "diagnostics" });
+        else if (section === "plugins") {
+            const navEvent = new CustomEvent<{ to: string }>("workspace:navigate", { detail: { to: "/plugins" }, cancelable: true });
+            if (window.dispatchEvent(navEvent)) window.location.assign(appHref("/plugins"));
+        } else {
+            navigateToSettings({ section: "channels" });
+        }
+    }
 }

@@ -1,6 +1,6 @@
 import { Button, InputNumber } from "antd";
 import { useMemo, type CSSProperties, type ReactNode } from "react";
-import { ArrowUp, LoaderCircle } from "lucide-react";
+import { ArrowUp, LoaderCircle, Volume2, VolumeX } from "lucide-react";
 
 import { GenerationCostLabel, useGenerationCostEstimateState } from "@/components/generation/generation-cost-badge";
 import { useOptionalBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
@@ -25,6 +25,7 @@ import type { Asset } from "@/stores/use-asset-store";
 import { resolveModelChannel, resolveModelRequestConfig, selectableModelsByCapability, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
 import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
 import { usePluginStore } from "@/stores/use-plugin-store";
+import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
 import type { CanvasConnection, CanvasGenerationMode, CanvasNodeData, CanvasNodeMetadata } from "@/types/canvas";
 import { CanvasAudioSettingsPopover, type CanvasAudioSettingKey } from "./canvas-audio-settings-popover";
 import { CanvasCameraControlPopover } from "./canvas-camera-control-popover";
@@ -74,6 +75,8 @@ export function useCanvasNodeGenerationPreview({
     );
     const installations = usePluginStore((state) => state.installations);
     const preferredReferenceMode = useCreationPreferencesStore((state) => state.preferences.videoReferenceMode ?? "all");
+    // 订阅全局「视频默认生成声音」，当助手或设置弹窗修改后未单独设置的视频节点立即可见变化。
+    useWorkspaceSettingsStore((state) => state.preferences.videoDefaultAudio);
     const requirements = buildCanvasGenerationRequirements(globalConfig, node, mode, inputSummary, preferredReferenceMode);
     const config = buildNodeConfig(globalConfig, node, mode, requirements);
     const availableModels = selectableModelsByCapability(config, mode);
@@ -235,6 +238,7 @@ export function CanvasNodePromptFooterControls({
     onSubmit: () => void;
 }) {
     const rememberImageSettings = useCreationPreferencesStore((state) => state.rememberImageSettings);
+    const rememberVideoAudioPreference = useCreationPreferencesStore((state) => state.rememberVideoAudioPreference);
     const { config, requirements, availableModels, resolvedRequirements, costDisplay, isSubmitDisabled } = preview;
     const monochromeAccent = theme.node.activeStroke;
     const actionLabel = isRunning ? "生成中" : "生成";
@@ -280,6 +284,8 @@ export function CanvasNodePromptFooterControls({
     })();
 
     const videoCapabilities = mode === "video" ? modelCapabilityConfigFor(config, config.model).video : undefined;
+    const videoAudioSupported = Boolean(mode === "video" && videoCapabilities?.generateAudio.supported);
+    const videoAudioEnabled = config.videoGenerateAudio === "true";
     const videoEditOperations = (
         [
             { value: "extend", label: "视频续写" },
@@ -332,6 +338,9 @@ export function CanvasNodePromptFooterControls({
             }, node.metadata)}
             buttonClassName="canvas-node-composer-settings-trigger [&>span]:min-w-0 [&_.lucide]:!size-3"
             onConfigChange={(key, value) => {
+                if (key === "videoGenerateAudio" && config.model) {
+                    rememberVideoAudioPreference(config.model, value);
+                }
                 onConfigChange(node.id, videoConfigPatch(key, value));
             }}
         >
@@ -404,6 +413,32 @@ export function CanvasNodePromptFooterControls({
                     compact={!expanded}
                     label={mode === "video" ? "运镜" : undefined}
                 />
+            ) : null}
+            {!simpleMode && videoAudioSupported ? (
+                <Tooltip
+                    title={videoAudioEnabled ? "当前生成有声视频（点击切换为静音）" : "当前生成静音视频（点击开启生成声音）"}
+                    delay={150}
+                >
+                    <button
+                        type="button"
+                        className={`canvas-node-composer-audio-toggle inline-flex h-7 shrink-0 cursor-pointer items-center gap-1 rounded-md px-2 text-[length:var(--canvas-composer-ui-fs,var(--fs-tiny))] font-normal transition-colors${videoAudioEnabled ? " is-active" : ""}`}
+                        style={{
+                            "--canvas-audio-active-bg": theme.toolbar.activeBg,
+                            color: videoAudioEnabled ? theme.toolbar.activeText : theme.node.muted,
+                        } as CSSProperties}
+                        aria-pressed={videoAudioEnabled}
+                        aria-label={videoAudioEnabled ? "生成声音：已开启，点击关闭" : "生成声音：已关闭，点击开启"}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={() => {
+                            const next = videoAudioEnabled ? "false" : "true";
+                            if (config.model) rememberVideoAudioPreference(config.model, next);
+                            onConfigChange(node.id, { generateAudio: next });
+                        }}
+                    >
+                        {videoAudioEnabled ? <Volume2 className="size-3.5 shrink-0" aria-hidden="true" /> : <VolumeX className="size-3.5 shrink-0" aria-hidden="true" />}
+                        <span>{videoAudioEnabled ? "有声" : "静音"}</span>
+                    </button>
+                </Tooltip>
             ) : null}
             {settingsControl}
             {submitControl}

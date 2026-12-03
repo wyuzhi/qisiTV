@@ -168,6 +168,9 @@ func registerUserDataRoutes(r *gin.RouterGroup, owners workspaceOwners, canvasDa
 			failService(c, err)
 			return
 		}
+		if deps, hasDeps := runtimeDependencies(c); hasDeps && deps.WorkspaceSettings != nil {
+			deps.WorkspaceSettings.NotifyExternalChange()
+		}
 		ok(c, gin.H{"canvasDocumentMB": limitMB})
 	})
 	r.DELETE("/resources/playback-cache", func(c *gin.Context) {

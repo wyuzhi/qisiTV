@@ -1,0 +1,553 @@
+package workspacesettings
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+const (
+	PreferencesFileName        = "workspace-preferences.json"
+	maxReversePromptRunes      = 12000
+	maxAutoDownloadedKeyCache  = 1000
+	subscriberChannelBufferCap = 16
+)
+
+// Preferences holds all user-level workspace preferences persisted as a single
+// source of truth in workspace-preferences.json under the workspace data dir.
+type Preferences struct {
+	Theme                  string `json:"theme"`
+	TaskCompletionSound    bool   `json:"taskCompletionSound"`
+	VideoDefaultAudio      string `json:"videoDefaultAudio"`
+	AutoDownloadEnabled    bool   `json:"autoDownloadEnabled"`
+	AutoDownloadCustomDir  string `json:"autoDownloadCustomDir,omitempty"`
+	CanvasMinimap          bool   `json:"canvasMinimap"`
+	CanvasSnapToGrid       bool   `json:"canvasSnapToGrid"`
+	CanvasShowConnections  bool   `json:"canvasShowConnections"`
+	CanvasWheelBehavior    string `json:"canvasWheelBehavior"`
+	CanvasAgentFollow      bool   `json:"canvasAgentFollow"`
+	CanvasMediaPerformance string `json:"canvasMediaPerformance"`
+	ImageReversePrompt     string `json:"imageReversePrompt,omitempty"`
+	VideoReversePrompt     string `json:"videoReversePrompt,omitempty"`
+}
+
+// DefaultPreferences returns the canonical default settings for a fresh workspace.
+func DefaultPreferences() Preferences {
+	return Preferences{
+		Theme:                  "dark",
+		TaskCompletionSound:    false,
+		VideoDefaultAudio:      "model",
+		AutoDownloadEnabled:    false,
+		AutoDownloadCustomDir:  "",
+		CanvasMinimap:          false,
+		CanvasSnapToGrid:       false,
+		CanvasShowConnections:  true,
+		CanvasWheelBehavior:    "auto",
+		CanvasAgentFollow:      true,
+		CanvasMediaPerformance: "auto",
+	}
+}
+
+// Patch describes a partial preference update. Nil fields remain unchanged.
+type Patch struct {
+	Theme                  *string `json:"theme,omitempty"`
+	TaskCompletionSound    *bool   `json:"taskCompletionSound,omitempty"`
+	VideoDefaultAudio      *string `json:"videoDefaultAudio,omitempty"`
+	AutoDownloadEnabled    *bool   `json:"autoDownloadEnabled,omitempty"`
+	AutoDownloadCustomDir  *string `json:"autoDownloadCustomDir,omitempty"`
+	CanvasMinimap          *bool   `json:"canvasMinimap,omitempty"`
+	CanvasSnapToGrid       *bool   `json:"canvasSnapToGrid,omitempty"`
+	CanvasShowConnections  *bool   `json:"canvasShowConnections,omitempty"`
+	CanvasWheelBehavior    *string `json:"canvasWheelBehavior,omitempty"`
+	CanvasAgentFollow      *bool   `json:"canvasAgentFollow,omitempty"`
+	CanvasMediaPerformance *string `json:"canvasMediaPerformance,omitempty"`
+	ImageReversePrompt     *string `json:"imageReversePrompt,omitempty"`
+	VideoReversePrompt     *string `json:"videoReversePrompt,omitempty"`
+}
+
+type storedPreferencesEnvelope struct {
+	Revision    int64       `json:"revision"`
+	Preferences Preferences `json:"preferences"`
+}
+
+// Snapshot is the read model returned to HTTP clients, SSE subscribers, and Agent tools.
+type Snapshot struct {
+	Revision     int64            `json:"revision"`
+	Preferences  Preferences      `json:"preferences"`
+	AutoDownload AutoDownloadInfo `json:"autoDownload"`
+}
+
+// Event is pushed to subscribed UI listeners when preferences change or a
+// background auto-download fails.
+type Event struct {
+	Kind              string    `json:"kind"` // "settings.updated" | "auto_download.error"
+	Snapshot          *Snapshot `json:"snapshot,omitempty"`
+	AutoDownloadError string    `json:"autoDownloadError,omitempty"`
+}
+
+// Service owns atomic persistence, validation, and change notifications for
+// workspace preferences.
+type Service struct {
+	mu               sync.Mutex
+	dataDir          string
+	downloadsDirFn   func() string
+	loaded           bool
+	revision         int64
+	prefs            Preferences
+	subscribers      map[chan Event]struct{}
+	autoDownloaded   map[string]struct{}
+	autoDownloadList []string
+}
+
+func NewService(dataDir string) *Service {
+	return &Service{
+		dataDir:        strings.TrimSpace(dataDir),
+		downloadsDirFn: PlatformDownloadsDir,
+		prefs:          DefaultPreferences(),
+		subscribers:    make(map[chan Event]struct{}),
+		autoDownloaded: make(map[string]struct{}),
+	}
+}
+
+func (s *Service) DataDir() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.dataDir
+}
+
+// SetDownloadsDirResolver overrides the system Downloads folder lookup (used in tests).
+func (s *Service) SetDownloadsDirResolver(fn func() string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if fn == nil {
+		s.downloadsDirFn = PlatformDownloadsDir
+	} else {
+		s.downloadsDirFn = fn
+	}
+	s.mu.Unlock()
+}
+
+func (s *Service) baseDownloadsDirLocked() string {
+	if s.downloadsDirFn != nil {
+		return strings.TrimSpace(s.downloadsDirFn())
+	}
+	return strings.TrimSpace(PlatformDownloadsDir())
+}
+
+func (s *Service) filePathLocked() (string, error) {
+	if s.dataDir == "" {
+		return "", errors.New("工作区数据目录未就绪")
+	}
+	return filepath.Join(filepath.Clean(s.dataDir), PreferencesFileName), nil
+}
+
+// ErrValidation identifies user-input validation errors so HTTP handlers can
+// map them to 400 while persistence/IO errors map to 500.
+var ErrValidation = errors.New("invalid workspace settings")
+
+type validationError struct {
+	msg string
+}
+
+func (e validationError) Error() string { return e.msg }
+func (e validationError) Unwrap() error { return ErrValidation }
+
+func validationErr(msg string) error {
+	return validationError{msg: msg}
+}
+
+func (s *Service) ensureLoadedLocked() error {
+	if s.loaded {
+		return nil
+	}
+	path, err := s.filePathLocked()
+	if err != nil {
+		return err
+	}
+	prefs := DefaultPreferences()
+	var rev int64
+	body, readErr := os.ReadFile(path)
+	if readErr == nil {
+		var env storedPreferencesEnvelope
+		if unmarshalErr := json.Unmarshal(body, &env); unmarshalErr != nil {
+			return fmt.Errorf("工作区偏好配置文件已损坏: %w", unmarshalErr)
+		}
+		prefs = normalizePreferences(env.Preferences)
+		rev = env.Revision
+	} else if errors.Is(readErr, os.ErrNotExist) {
+		// One-time legacy migration from auto-download.json into workspace-preferences.json.
+		// Once migrated, remove the legacy file so a cleared directory can never be resurrected.
+		if legacyDir, legacyErr := ReadLegacyAutoDownloadCustomDir(s.dataDir); legacyErr == nil && legacyDir != "" {
+			prefs.AutoDownloadCustomDir = legacyDir
+			if persistErr := s.persistLocked(prefs, rev); persistErr == nil {
+				_ = os.Remove(filepath.Join(filepath.Clean(s.dataDir), AutoDownloadConfigFileName))
+			}
+		}
+	} else {
+		return fmt.Errorf("无法读取工作区偏好配置: %w", readErr)
+	}
+	s.prefs = prefs
+	s.revision = rev
+	s.loaded = true
+	return nil
+}
+
+// SetAutoDownloadDirectory validates, atomically persists, and broadcasts a new
+// custom auto-download directory (or resets to default when customDir is empty).
+func (s *Service) SetAutoDownloadDirectory(customDir string) (Snapshot, error) {
+	if s == nil {
+		return Snapshot{}, errors.New("工作区偏好服务未初始化")
+	}
+	trimmed := strings.TrimSpace(customDir)
+	return s.Update(Patch{AutoDownloadCustomDir: &trimmed})
+}
+
+// ValidatePatch validates a preference patch without mutating state or disk.
+func (s *Service) ValidatePatch(patch Patch) error {
+	if s == nil {
+		return errors.New("工作区偏好服务未初始化")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLoadedLocked(); err != nil {
+		return err
+	}
+	_, err := applyPatch(s.prefs, patch, s.dataDir)
+	return err
+}
+
+func (s *Service) snapshotLocked() Snapshot {
+	info := InspectAutoDownload(s.dataDir, s.baseDownloadsDirLocked(), s.prefs.AutoDownloadCustomDir)
+	return Snapshot{
+		Revision:     s.revision,
+		Preferences:  s.prefs,
+		AutoDownload: info,
+	}
+}
+
+// Get returns the current persisted preferences and auto-download status.
+func (s *Service) Get() (Snapshot, error) {
+	if s == nil {
+		return Snapshot{}, errors.New("工作区偏好服务未初始化")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLoadedLocked(); err != nil {
+		return Snapshot{}, err
+	}
+	return s.snapshotLocked(), nil
+}
+
+// Update validates and atomically persists a partial preference update, then
+// broadcasts the updated snapshot to active subscribers.
+func (s *Service) Update(patch Patch) (Snapshot, error) {
+	if s == nil {
+		return Snapshot{}, errors.New("工作区偏好服务未初始化")
+	}
+	s.mu.Lock()
+	if err := s.ensureLoadedLocked(); err != nil {
+		s.mu.Unlock()
+		return Snapshot{}, err
+	}
+	next, err := applyPatch(s.prefs, patch, s.dataDir)
+	if err != nil {
+		s.mu.Unlock()
+		return Snapshot{}, err
+	}
+	nextRev := s.revision + 1
+	if err := s.persistLocked(next, nextRev); err != nil {
+		s.mu.Unlock()
+		return Snapshot{}, err
+	}
+	// Clean up any leftover legacy auto-download.json once workspace-preferences.json is written.
+	if patch.AutoDownloadCustomDir != nil && s.dataDir != "" {
+		_ = os.Remove(filepath.Join(filepath.Clean(s.dataDir), AutoDownloadConfigFileName))
+	}
+	s.prefs = next
+	s.revision = nextRev
+	snap := s.snapshotLocked()
+	subs := s.copySubscribersLocked()
+	s.mu.Unlock()
+
+	broadcastEvent(subs, Event{Kind: "settings.updated", Snapshot: &snap})
+	return snap, nil
+}
+
+// NotifyExternalChange notifies subscribers after a non-preference backend setting
+// (e.g. network proxy, canvas limit, default models, desktop dialog directory) changed.
+func (s *Service) NotifyExternalChange() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if err := s.ensureLoadedLocked(); err != nil {
+		s.mu.Unlock()
+		return
+	}
+	s.revision++
+	snap := s.snapshotLocked()
+	subs := s.copySubscribersLocked()
+	s.mu.Unlock()
+	broadcastEvent(subs, Event{Kind: "settings.updated", Snapshot: &snap})
+}
+
+// PublishAutoDownloadError sends a non-blocking warning event when background
+// auto-download cannot write to the configured folder.
+func (s *Service) PublishAutoDownloadError(message string) {
+	msg := strings.TrimSpace(message)
+	if s == nil || msg == "" {
+		return
+	}
+	s.mu.Lock()
+	subs := s.copySubscribersLocked()
+	s.mu.Unlock()
+	broadcastEvent(subs, Event{Kind: "auto_download.error", AutoDownloadError: msg})
+}
+
+// AutoDownloadEnabled reports whether background auto-download is currently enabled.
+func (s *Service) AutoDownloadEnabled() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLoadedLocked(); err != nil {
+		return false
+	}
+	return s.prefs.AutoDownloadEnabled
+}
+
+// EnsureAutoDownloadRoot returns the validated root folder for auto-downloads.
+func (s *Service) EnsureAutoDownloadRoot() (string, error) {
+	if s == nil {
+		return "", errors.New("工作区偏好服务未初始化")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLoadedLocked(); err != nil {
+		return "", err
+	}
+	return EnsureAutoDownloadRootDirectory(s.dataDir, s.baseDownloadsDirLocked(), s.prefs.AutoDownloadCustomDir)
+}
+
+// ClaimAutoDownload marks a task output key as in-progress/saved so concurrent
+// notifications never write duplicate files for the same task output.
+func (s *Service) ClaimAutoDownload(key string) bool {
+	clean := strings.TrimSpace(key)
+	if s == nil || clean == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.autoDownloaded[clean]; exists {
+		return false
+	}
+	s.autoDownloaded[clean] = struct{}{}
+	s.autoDownloadList = append(s.autoDownloadList, clean)
+	for len(s.autoDownloadList) > maxAutoDownloadedKeyCache {
+		oldest := s.autoDownloadList[0]
+		s.autoDownloadList = s.autoDownloadList[1:]
+		delete(s.autoDownloaded, oldest)
+	}
+	return true
+}
+
+// ReleaseAutoDownload rolls back a claimed key when writing failed so a retry can succeed.
+func (s *Service) ReleaseAutoDownload(key string) {
+	clean := strings.TrimSpace(key)
+	if s == nil || clean == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, exists := s.autoDownloaded[clean]; !exists {
+		return
+	}
+	delete(s.autoDownloaded, clean)
+	for i, existing := range s.autoDownloadList {
+		if existing == clean {
+			s.autoDownloadList = append(s.autoDownloadList[:i], s.autoDownloadList[i+1:]...)
+			break
+		}
+	}
+}
+
+// Subscribe registers an SSE listener for preference updates and returns an unsubscribe func.
+func (s *Service) Subscribe() (<-chan Event, func()) {
+	ch := make(chan Event, subscriberChannelBufferCap)
+	if s == nil {
+		close(ch)
+		return ch, func() {}
+	}
+	s.mu.Lock()
+	s.subscribers[ch] = struct{}{}
+	s.mu.Unlock()
+	var once sync.Once
+	return ch, func() {
+		once.Do(func() {
+			s.mu.Lock()
+			delete(s.subscribers, ch)
+			s.mu.Unlock()
+		})
+	}
+}
+
+func (s *Service) copySubscribersLocked() []chan Event {
+	out := make([]chan Event, 0, len(s.subscribers))
+	for ch := range s.subscribers {
+		out = append(out, ch)
+	}
+	return out
+}
+
+func broadcastEvent(subs []chan Event, ev Event) {
+	for _, ch := range subs {
+		select {
+		case ch <- ev:
+		default:
+			select {
+			case <-ch:
+			default:
+			}
+			select {
+			case ch <- ev:
+			default:
+			}
+		}
+	}
+}
+
+func (s *Service) persistLocked(prefs Preferences, revision int64) error {
+	path, err := s.filePathLocked()
+	if err != nil {
+		return err
+	}
+	encoded, err := json.MarshalIndent(storedPreferencesEnvelope{
+		Revision:    revision,
+		Preferences: prefs,
+	}, "", "  ")
+	if err != nil {
+		return errors.New("无法编码工作区偏好设置")
+	}
+	encoded = append(encoded, '\n')
+	if err := writeAtomicJSONFile(path, ".workspace-preferences-*", encoded); err != nil {
+		return fmt.Errorf("无法保存工作区偏好设置: %w", err)
+	}
+	return nil
+}
+
+func normalizePreferences(in Preferences) Preferences {
+	out := DefaultPreferences()
+	switch strings.ToLower(strings.TrimSpace(in.Theme)) {
+	case "light", "dark", "system":
+		out.Theme = strings.ToLower(strings.TrimSpace(in.Theme))
+	}
+	out.TaskCompletionSound = in.TaskCompletionSound
+	switch strings.ToLower(strings.TrimSpace(in.VideoDefaultAudio)) {
+	case "model", "on", "off":
+		out.VideoDefaultAudio = strings.ToLower(strings.TrimSpace(in.VideoDefaultAudio))
+	}
+	out.AutoDownloadEnabled = in.AutoDownloadEnabled
+	out.AutoDownloadCustomDir = strings.TrimSpace(in.AutoDownloadCustomDir)
+	out.CanvasMinimap = in.CanvasMinimap
+	out.CanvasSnapToGrid = in.CanvasSnapToGrid
+	out.CanvasShowConnections = in.CanvasShowConnections
+	switch strings.ToLower(strings.TrimSpace(in.CanvasWheelBehavior)) {
+	case "auto", "zoom", "pan":
+		out.CanvasWheelBehavior = strings.ToLower(strings.TrimSpace(in.CanvasWheelBehavior))
+	}
+	out.CanvasAgentFollow = in.CanvasAgentFollow
+	switch strings.ToLower(strings.TrimSpace(in.CanvasMediaPerformance)) {
+	case "auto", "quality", "performance":
+		out.CanvasMediaPerformance = strings.ToLower(strings.TrimSpace(in.CanvasMediaPerformance))
+	}
+	out.ImageReversePrompt = strings.TrimSpace(in.ImageReversePrompt)
+	out.VideoReversePrompt = strings.TrimSpace(in.VideoReversePrompt)
+	return out
+}
+
+func applyPatch(current Preferences, patch Patch, dataDir string) (Preferences, error) {
+	next := current
+	if patch.Theme != nil {
+		val := strings.ToLower(strings.TrimSpace(*patch.Theme))
+		if val != "light" && val != "dark" && val != "system" {
+			return current, validationErr("外观模式只支持 light、dark 或 system")
+		}
+		next.Theme = val
+	}
+	if patch.TaskCompletionSound != nil {
+		next.TaskCompletionSound = *patch.TaskCompletionSound
+	}
+	if patch.VideoDefaultAudio != nil {
+		val := strings.ToLower(strings.TrimSpace(*patch.VideoDefaultAudio))
+		if val != "model" && val != "on" && val != "off" {
+			return current, validationErr("视频默认声音只支持 model（跟随模型）、on（始终开启）或 off（始终关闭）")
+		}
+		next.VideoDefaultAudio = val
+	}
+	if patch.AutoDownloadEnabled != nil {
+		next.AutoDownloadEnabled = *patch.AutoDownloadEnabled
+	}
+	if patch.AutoDownloadCustomDir != nil {
+		raw := strings.TrimSpace(*patch.AutoDownloadCustomDir)
+		if raw == "" {
+			next.AutoDownloadCustomDir = ""
+		} else {
+			validated, err := ValidateAutoDownloadCustomDirectory(dataDir, raw)
+			if err != nil {
+				return current, err
+			}
+			next.AutoDownloadCustomDir = validated
+		}
+	}
+	if patch.CanvasMinimap != nil {
+		next.CanvasMinimap = *patch.CanvasMinimap
+	}
+	if patch.CanvasSnapToGrid != nil {
+		next.CanvasSnapToGrid = *patch.CanvasSnapToGrid
+	}
+	if patch.CanvasShowConnections != nil {
+		next.CanvasShowConnections = *patch.CanvasShowConnections
+	}
+	if patch.CanvasWheelBehavior != nil {
+		val := strings.ToLower(strings.TrimSpace(*patch.CanvasWheelBehavior))
+		if val != "auto" && val != "zoom" && val != "pan" {
+			return current, validationErr("画布滚轮行为只支持 auto、zoom 或 pan")
+		}
+		next.CanvasWheelBehavior = val
+	}
+	if patch.CanvasAgentFollow != nil {
+		next.CanvasAgentFollow = *patch.CanvasAgentFollow
+	}
+	if patch.CanvasMediaPerformance != nil {
+		val := strings.ToLower(strings.TrimSpace(*patch.CanvasMediaPerformance))
+		if val != "auto" && val != "quality" && val != "performance" {
+			return current, validationErr("画布媒体性能模式只支持 auto、quality 或 performance")
+		}
+		next.CanvasMediaPerformance = val
+	}
+	if patch.ImageReversePrompt != nil {
+		val := strings.TrimSpace(*patch.ImageReversePrompt)
+		if len([]rune(val)) > maxReversePromptRunes {
+			return current, validationErr("图片反推指令过长")
+		}
+		next.ImageReversePrompt = val
+	}
+	if patch.VideoReversePrompt != nil {
+		val := strings.TrimSpace(*patch.VideoReversePrompt)
+		if len([]rune(val)) > maxReversePromptRunes {
+			return current, validationErr("视频反推指令过长")
+		}
+		next.VideoReversePrompt = val
+	}
+	return next, nil
+}

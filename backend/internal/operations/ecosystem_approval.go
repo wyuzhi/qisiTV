@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"gorm.io/gorm"
+	"infinite-canvas/backend/internal/workspacesettings"
 )
 
 const (
@@ -28,6 +29,7 @@ func IsEcosystemApprovalOp(opName string) bool {
 	switch strings.TrimSpace(opName) {
 	case "workspace.channel.upsert",
 		"workspace.web_search.configure",
+		"workspace.settings.update",
 		"plugin.protocol.install",
 		"plugin.install",
 		"skill.market.install",
@@ -348,6 +350,9 @@ func ComputeEcosystemApprovalDigest(opName, canvasID string, rawParams json.RawM
 		summary = fmt.Sprintf("修改联网搜索配置（%s）", detail)
 		return ComputeApprovalTargetDigest(opName, canvasID, nil, norm), ApprovalKindWorkspaceConfig, summary, nil
 
+	case "workspace.settings.update":
+		return buildWorkspaceSettingsApprovalDigest(canvasID, rawParams)
+
 	case "plugin.protocol.install":
 		var args pluginProtocolInstallArgs
 		if err := json.Unmarshal(rawParams, &args); err != nil {
@@ -464,6 +469,12 @@ func evaluateEcosystemPrecheckInTx(tx *gorm.DB, userID string, req ToolPrecheckR
 	opName := strings.TrimSpace(req.OpName)
 	if !IsEcosystemApprovalOp(opName) {
 		return ToolPrecheckResult{}, false, nil
+	}
+	if opName == "workspace.settings.update" {
+		var settingsReq workspacesettings.FullUpdate
+		if json.Unmarshal(req.Params, &settingsReq) == nil && !settingsReq.RequiresApproval() {
+			return ToolPrecheckResult{Decision: "allow", Reason: "safe_workspace_preference"}, true, nil
+		}
 	}
 	canvasID := strings.TrimSpace(req.CanvasID)
 	sessionID := strings.TrimSpace(req.SessionID)

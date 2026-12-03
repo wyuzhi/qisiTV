@@ -3,19 +3,18 @@ package bootstrap
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	localasset "infinite-canvas/backend/internal/asset"
 	"infinite-canvas/backend/internal/eagle"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/plugins"
+	"infinite-canvas/backend/internal/workspacesettings"
 )
 
 const MaxSaveFileNameBytes = 180
@@ -280,112 +279,15 @@ func sanitizeOwnedResourceID(resourceID string) (string, error) {
 }
 
 func SanitizeSaveFileName(name string) string {
-	return SanitizeSaveFileNameWithFallbackStem(name, "未命名媒体")
+	return workspacesettings.SanitizeSaveFileName(name)
 }
 
-// SanitizeSaveFileNameWithFallbackStem cleans a caller-proposed download name and
-// substitutes fallbackStem (preserving any sanitized extension) when the stem is
-// empty or matches a Windows reserved device name. Reserved device names are
-// filtered on all platforms because exported media and diagnostic archives are
-// routinely shared directly with Windows users and support engineers.
 func SanitizeSaveFileNameWithFallbackStem(name, fallbackStem string) string {
-	fallbackStem = strings.TrimSpace(fallbackStem)
-	if ext := filepath.Ext(fallbackStem); ext != "" {
-		fallbackStem = strings.TrimSuffix(fallbackStem, ext)
-	}
-	if fallbackStem == "" {
-		fallbackStem = "未命名媒体"
-	}
-	base := filepath.Base(strings.TrimSpace(name))
-	base = strings.ReplaceAll(base, "\x00", "")
-	if base == "" || base == "." || base == ".." {
-		return fallbackStem
-	}
-	var builder strings.Builder
-	for _, r := range base {
-		if r < 32 || strings.ContainsRune(`\/:*?"<>|`, r) {
-			builder.WriteByte('_')
-			continue
-		}
-		builder.WriteRune(r)
-	}
-	cleaned := strings.Trim(builder.String(), " .")
-	if cleaned == "" || cleaned == "." || cleaned == ".." {
-		return fallbackStem
-	}
-	if isWindowsReservedDeviceName(cleaned) {
-		ext := filepath.Ext(cleaned)
-		return limitSaveFileName(fallbackStem+ext, fallbackStem)
-	}
-	return limitSaveFileName(cleaned, fallbackStem)
+	return workspacesettings.SanitizeSaveFileNameWithFallbackStem(name, fallbackStem)
 }
 
-func isWindowsReservedDeviceName(name string) bool {
-	stem := name
-	if dot := strings.IndexByte(stem, '.'); dot >= 0 {
-		stem = stem[:dot]
-	}
-	switch strings.TrimSpace(strings.ToUpper(stem)) {
-	case "CON", "PRN", "AUX", "NUL",
-		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
-		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
-		return true
-	default:
-		return false
-	}
-}
-
-func limitSaveFileName(name, fallback string) string {
-	if len(name) <= MaxSaveFileNameBytes {
-		return name
-	}
-	ext := filepath.Ext(name)
-	base := strings.TrimSuffix(name, ext)
-	budget := MaxSaveFileNameBytes - len(ext)
-	if budget < 1 {
-		trimmed := strings.TrimRight(truncateToUTF8Bytes(name, MaxSaveFileNameBytes), " .")
-		if trimmed == "" || isWindowsReservedDeviceName(trimmed) {
-			return fallback
-		}
-		return trimmed
-	}
-	truncated := strings.TrimRight(truncateToUTF8Bytes(base, budget), " .")
-	if truncated == "" || isWindowsReservedDeviceName(truncated) {
-		return fallback + ext
-	}
-	return truncated + ext
-}
-
-// AppendUniqueSaveFileSuffix inserts " (<index>)" before the file extension
-// while staying within MaxSaveFileNameBytes and valid UTF-8 rune boundaries.
 func AppendUniqueSaveFileSuffix(sanitizedName string, index int) string {
-	ext := filepath.Ext(sanitizedName)
-	stem := strings.TrimSuffix(sanitizedName, ext)
-	suffix := fmt.Sprintf(" (%d)", index)
-	if stem == "" {
-		stem = "未命名媒体"
-	}
-	budget := MaxSaveFileNameBytes - len(ext) - len(suffix)
-	if budget > 0 && len(stem) > budget {
-		stem = strings.TrimRight(truncateToUTF8Bytes(stem, budget), " .")
-	}
-	if stem == "" {
-		stem = "未命名媒体"
-	}
-	return SanitizeSaveFileName(stem + suffix + ext)
-}
-
-func truncateToUTF8Bytes(value string, maxBytes int) string {
-	if maxBytes <= 0 || value == "" {
-		return ""
-	}
-	if len(value) <= maxBytes {
-		return value
-	}
-	for maxBytes > 0 && !utf8.RuneStart(value[maxBytes]) {
-		maxBytes--
-	}
-	return value[:maxBytes]
+	return workspacesettings.AppendUniqueSaveFileSuffix(sanitizedName, index)
 }
 
 func sanitizeSaveDestination(destPath string) (string, error) {

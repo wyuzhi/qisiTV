@@ -55,7 +55,8 @@ export type CanvasUiCommandAction =
     | "seek_timeline"
     | "close_timeline"
     | "open_panel"
-    | "close_panel";
+    | "close_panel"
+    | "open_settings";
 
 export type CanvasUiCommand = {
     id: string;
@@ -68,6 +69,7 @@ export type CanvasUiCommand = {
     timeMs?: number;
     play?: boolean;
     panel?: string;
+    settingsSection?: string;
     openPromptPanel?: boolean;
     openToolbar?: boolean;
     issuedAt?: string;

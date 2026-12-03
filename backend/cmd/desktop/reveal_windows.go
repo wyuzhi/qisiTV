@@ -11,27 +11,11 @@ import (
 	"strings"
 	"syscall"
 
-	"golang.org/x/sys/windows"
+	"infinite-canvas/backend/internal/workspacesettings"
 )
 
 func platformDownloadsDir() string {
-	if known, err := windows.KnownFolderPath(windows.FOLDERID_Downloads, 0); err == nil {
-		trimmed := strings.TrimSpace(known)
-		if trimmed != "" {
-			if info, statErr := os.Stat(trimmed); statErr == nil && info.IsDir() {
-				return trimmed
-			}
-		}
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || strings.TrimSpace(home) == "" {
-		return ""
-	}
-	candidate := filepath.Join(home, "Downloads")
-	if info, statErr := os.Stat(candidate); statErr == nil && info.IsDir() {
-		return candidate
-	}
-	return ""
+	return workspacesettings.PlatformDownloadsDir()
 }
 
 func revealFileInFileManager(targetPath string) error {

@@ -1,15 +1,54 @@
-import { configuredModelMatchesCapability, defaultConfig, normalizeModelOptionValue, type AiConfig } from "@/stores/use-config-store";
+import { configuredModelMatchesCapability, defaultConfig, normalizeModelOptionValue, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
 import { resolveAudioSpeechSettings } from "@/lib/audio-generation";
 import { normalizeVideoDuration, normalizeVideoResolution } from "@/lib/video-generation-options";
 import { modelCapabilityConfigFor, videoPrefersReferenceMode } from "@/lib/model-capabilities";
-import { declaredOrOmniVideoCapability, modelRequestOptions, resolveCompatibleModel, resolvedAudioSpeechProfile, resolveModelGenerationDefaults, resolveModelVideoBooleanOptions, type ModelGenerationDefaults, type ModelInputSummary, type ModelRequirements } from "@/lib/model-selection";
+import { configuredModelDisplayName, declaredOrOmniVideoCapability, groupModelsByDisplayName, modelRequestOptions, resolveCompatibleModel, resolvedAudioSpeechProfile, resolveModelGenerationDefaults, resolveModelVideoBooleanOptions, type ModelGenerationDefaults, type ModelInputSummary, type ModelRequirements } from "@/lib/model-selection";
 import { mediaGeneratorMetadata } from "@/lib/canvas/canvas-node-semantics";
-import { savedVideoSettings, useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
+import { savedVideoSettings, useCreationPreferencesStore, type CreationComposerPreferences } from "@/stores/use-creation-preferences-store";
+import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
 import { CanvasNodeType, type CanvasGenerationMode, type CanvasNodeData, type CanvasNodeMetadata, type CanvasVideoReferenceMode } from "@/types/canvas";
+
+function resolveGlobalVideoAudioDefault(config: AiConfig, model: string): "true" | "false" | undefined {
+    const pref = useWorkspaceSettingsStore.getState().preferences.videoDefaultAudio;
+    if (pref !== "on" && pref !== "off") return undefined;
+    if (!modelCapabilityConfigFor(config, model).video?.generateAudio.supported) return undefined;
+    return pref === "on" ? "true" : "false";
+}
+
+function rememberedVideoAudioForModel(config: AiConfig, preferences: CreationComposerPreferences, model: string): string | undefined {
+    const exact = savedVideoSettings(preferences, model, config.videoModel)?.generateAudio;
+    if (exact === "true" || exact === "false") return exact;
+    const options = selectableModelsByCapability(config, "video");
+    const group = options.length ? groupModelsByDisplayName(config, options).find((item) => item.models.includes(model)) : undefined;
+    if (group) {
+        for (const sibling of group.models) {
+            if (sibling === model) continue;
+            const siblingAudio = preferences.videoByModel?.[sibling]?.generateAudio;
+            if (siblingAudio === "true" || siblingAudio === "false") return siblingAudio;
+        }
+    }
+    const targetLabel = configuredModelDisplayName(config, model).trim().toLocaleLowerCase();
+    if (targetLabel && preferences.videoByModel) {
+        for (const [candidate, entry] of Object.entries(preferences.videoByModel)) {
+            if (candidate === model) continue;
+            if (entry?.generateAudio !== "true" && entry?.generateAudio !== "false") continue;
+            if (configuredModelDisplayName(config, candidate).trim().toLocaleLowerCase() === targetLabel) {
+                return entry.generateAudio;
+            }
+        }
+    }
+    return undefined;
+}
 
 // Preview counts may reserve character images; resolved counts contain the actual
 // representations. Callers choose their input summary for each validation stage.
 export function buildCanvasGenerationRequirements(config: AiConfig, node: CanvasNodeData | undefined, mode: CanvasGenerationMode, input: ModelInputSummary, preferredReferenceMode?: CanvasVideoReferenceMode): ModelRequirements {
+    const preferredVideoModel = mode === "video"
+        ? resolveCanvasGenerationModel(config, node?.metadata?.model, "video")
+            || resolveCanvasGenerationModel(config, config.videoModel, "video")
+            || defaultConfig.videoModel
+        : "";
+    const fallbackVideoAudio = mode === "video" ? resolveGlobalVideoAudioDefault(config, preferredVideoModel) : undefined;
     const requestedConfig = {
         ...config,
         size: node?.metadata?.size ?? config.size,
@@ -18,7 +57,7 @@ export function buildCanvasGenerationRequirements(config: AiConfig, node: Canvas
         transparentBackground: node?.metadata?.transparentBackground ?? config.transparentBackground,
         videoSeconds: node?.metadata?.seconds ?? config.videoSeconds,
         vquality: node?.metadata?.vquality ?? config.vquality,
-        videoGenerateAudio: node?.metadata?.generateAudio ?? config.videoGenerateAudio,
+        videoGenerateAudio: node?.metadata?.generateAudio ?? fallbackVideoAudio ?? config.videoGenerateAudio,
         videoWatermark: node?.metadata?.watermark ?? config.videoWatermark,
         videoDraft: node?.metadata?.draft ?? config.videoDraft,
         videoReturnLastFrame: node?.metadata?.returnLastFrame ?? config.videoReturnLastFrame,
@@ -68,6 +107,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
     const fallbackModel = mode === "image" ? defaultConfig.imageModel : mode === "video" ? defaultConfig.videoModel : mode === "audio" ? defaultConfig.audioModel : defaultConfig.textModel;
     const storedModel = resolveCanvasGenerationModel(config, node?.metadata?.model, mode);
     const preferredModel = storedModel || resolveCanvasGenerationModel(config, defaultModel, mode) || fallbackModel;
+    const preferredGlobalVideoAudio = mode === "video" ? resolveGlobalVideoAudioDefault(config, preferredModel) : undefined;
     // 先合并节点上的实时选择，再做兼容性匹配。否则路由只看到全局默认值，节点改过的时长、分辨率或布尔能力无法参与分流。
     const requestedConfig: AiConfig = {
         ...config,
@@ -91,7 +131,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
             ? normalizeVideoDuration(node?.metadata?.seconds ?? config.videoSeconds ?? defaultConfig.videoSeconds)
             : String(node?.metadata?.seconds ?? config.videoSeconds ?? defaultConfig.videoSeconds),
         vquality: normalizeVideoResolution(node?.metadata?.vquality ?? config.vquality ?? defaultConfig.vquality),
-        videoGenerateAudio: node?.metadata?.generateAudio ?? config.videoGenerateAudio ?? defaultConfig.videoGenerateAudio,
+        videoGenerateAudio: node?.metadata?.generateAudio ?? preferredGlobalVideoAudio ?? config.videoGenerateAudio ?? defaultConfig.videoGenerateAudio,
         videoWatermark: node?.metadata?.watermark ?? config.videoWatermark ?? defaultConfig.videoWatermark,
         videoDraft: node?.metadata?.draft ?? config.videoDraft ?? defaultConfig.videoDraft,
         videoReturnLastFrame: node?.metadata?.returnLastFrame ?? config.videoReturnLastFrame ?? defaultConfig.videoReturnLastFrame,
@@ -118,6 +158,9 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
     const liveOptions = modelRequestOptions(requestedConfig, mode);
     const baseRequirements = requirements?.capability ? { ...requirements, options: { ...liveOptions, ...(requirements.options || {}) } } : { capability: mode, options: liveOptions };
     const model = resolveCompatibleModel(config, preferredModel, imageSize ? { ...baseRequirements, imageSize } : baseRequirements) || preferredModel;
+    const effectiveVideoAudioOverride = mode === "video"
+        ? node?.metadata?.generateAudio ?? resolveGlobalVideoAudioDefault(config, model)
+        : node?.metadata?.generateAudio;
     const generationDefaults: Partial<ModelGenerationDefaults> = resolveModelGenerationDefaults(
         config,
         model,
@@ -133,7 +176,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
                   size: node?.metadata?.size,
                   videoSeconds: node?.metadata?.seconds,
                   vquality: node?.metadata?.vquality,
-                  videoGenerateAudio: node?.metadata?.generateAudio,
+                  videoGenerateAudio: effectiveVideoAudioOverride,
                   videoWatermark: node?.metadata?.watermark,
               },
         {
@@ -224,42 +267,57 @@ export function preferredMediaGeneratorMetadata(
             ...overrides,
         });
     }
-    if (mode === "video" && prefs.video) {
-        const preferredModel =
-            overrides.model
-            || resolveCanvasGenerationModel(config, prefs.video.model, "video")
-            || resolveCanvasGenerationModel(config, config.videoModel, "video")
-            || config.videoModel
-            || defaultConfig.videoModel;
-        const saved = savedVideoSettings(prefs, preferredModel, config.videoModel);
-        const requested = {
-            size: overrides.size ?? saved?.ratio,
-            videoSeconds: overrides.seconds ?? saved?.seconds,
-            vquality: overrides.vquality ?? saved?.videoQuality,
-            videoGenerateAudio: overrides.generateAudio ?? saved?.generateAudio,
-            videoWatermark: overrides.watermark ?? saved?.watermark,
-        };
-        const model = resolveCompatibleModel(config, preferredModel, {
-            capability: "video",
-            videoSeconds: requested.videoSeconds,
-            options: requested,
-        }) || preferredModel;
-        const normalized = resolveModelGenerationDefaults(config, model, "video", requested);
-        const booleans = resolveModelVideoBooleanOptions(config, model, requested);
-        return mediaGeneratorMetadata({
-            generationMode: "video",
-            ...((prefs.video.model || model !== preferredModel) && model ? { model } : {}),
-            ...(saved?.ratio && normalized.size ? { size: normalized.size } : {}),
-            ...(saved?.seconds && normalized.videoSeconds ? { seconds: normalized.videoSeconds } : {}),
-            ...(saved?.videoQuality && normalized.vquality ? { vquality: normalized.vquality } : {}),
-            ...(saved?.generateAudio !== undefined ? { generateAudio: booleans.videoGenerateAudio } : {}),
-            ...(saved?.watermark !== undefined ? { watermark: booleans.videoWatermark } : {}),
-            ...(saved?.draft !== undefined ? { draft: saved.draft } : {}),
-            ...(saved?.returnLastFrame !== undefined ? { returnLastFrame: saved.returnLastFrame } : {}),
-            ...(saved?.arkPrivateAssetUpload !== undefined ? { arkPrivateAssetUpload: saved.arkPrivateAssetUpload } : {}),
-            ...(saved?.h3Options ? { videoH3Options: saved.h3Options } : {}),
-            ...overrides,
-        });
+    if (mode === "video") {
+        const videoDefaultAudio = useWorkspaceSettingsStore.getState().preferences.videoDefaultAudio;
+        const hasSavedVideo = Boolean(prefs.video || (prefs.videoByModel && Object.keys(prefs.videoByModel).length > 0));
+        if (hasSavedVideo || videoDefaultAudio === "on" || videoDefaultAudio === "off") {
+            const preferredModel =
+                overrides.model
+                || resolveCanvasGenerationModel(config, prefs.video?.model, "video")
+                || resolveCanvasGenerationModel(config, config.videoModel, "video")
+                || config.videoModel
+                || defaultConfig.videoModel;
+            const saved = savedVideoSettings(prefs, preferredModel, config.videoModel);
+            const rememberedAudio = videoDefaultAudio === "model"
+                ? rememberedVideoAudioForModel(config, prefs, preferredModel)
+                : undefined;
+            const globalAudio = resolveGlobalVideoAudioDefault(config, preferredModel);
+            const desiredAudio = overrides.generateAudio ?? globalAudio ?? rememberedAudio;
+            const requested = {
+                size: overrides.size ?? saved?.ratio,
+                videoSeconds: overrides.seconds ?? saved?.seconds,
+                vquality: overrides.vquality ?? saved?.videoQuality,
+                videoGenerateAudio: desiredAudio,
+                videoWatermark: overrides.watermark ?? saved?.watermark,
+            };
+            const model = resolveCompatibleModel(config, preferredModel, {
+                capability: "video",
+                videoSeconds: requested.videoSeconds,
+                options: requested,
+            }) || preferredModel;
+            const normalized = resolveModelGenerationDefaults(config, model, "video", requested);
+            const finalGlobalAudio = resolveGlobalVideoAudioDefault(config, model);
+            const finalDesiredAudio = overrides.generateAudio ?? finalGlobalAudio ?? (videoDefaultAudio === "model" ? (rememberedVideoAudioForModel(config, prefs, model) ?? rememberedAudio) : undefined);
+            const booleans = resolveModelVideoBooleanOptions(config, model, {
+                ...requested,
+                videoGenerateAudio: finalDesiredAudio,
+            });
+            const includeAudio = finalDesiredAudio !== undefined;
+            return mediaGeneratorMetadata({
+                generationMode: "video",
+                ...((prefs.video?.model || model !== preferredModel) && model ? { model } : {}),
+                ...(saved?.ratio && normalized.size ? { size: normalized.size } : {}),
+                ...(saved?.seconds && normalized.videoSeconds ? { seconds: normalized.videoSeconds } : {}),
+                ...(saved?.videoQuality && normalized.vquality ? { vquality: normalized.vquality } : {}),
+                ...(includeAudio ? { generateAudio: booleans.videoGenerateAudio } : {}),
+                ...(saved?.watermark !== undefined ? { watermark: booleans.videoWatermark } : {}),
+                ...(saved?.draft !== undefined ? { draft: saved.draft } : {}),
+                ...(saved?.returnLastFrame !== undefined ? { returnLastFrame: saved.returnLastFrame } : {}),
+                ...(saved?.arkPrivateAssetUpload !== undefined ? { arkPrivateAssetUpload: saved.arkPrivateAssetUpload } : {}),
+                ...(saved?.h3Options ? { videoH3Options: saved.h3Options } : {}),
+                ...overrides,
+            });
+        }
     }
     return mediaGeneratorMetadata({ generationMode: mode, ...overrides });
 }

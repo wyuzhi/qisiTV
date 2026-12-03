@@ -105,6 +105,7 @@ func (s *AssistantScope) Allows(op *operations.Op, params json.RawMessage) error
 	case "web.search", "web.fetch",
 		"workspace.channel.list", "workspace.channel.probe", "workspace.channel.upsert",
 		"workspace.web_search.configure",
+		"workspace.settings.get", "workspace.settings.update",
 		"plugin.catalog", "plugin.market.search", "plugin.protocol.validate", "plugin.protocol.try", "plugin.protocol.install", "plugin.install",
 		"skill.market.install", "skill.github.install":
 		return nil

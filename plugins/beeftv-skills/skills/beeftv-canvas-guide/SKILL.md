@@ -62,7 +62,28 @@ description: 回答 BeefTV 画布怎么用、快捷键、按钮入口、节点�
   - 文本 / 分镜 / 绘图：`text_editor`、`script_editor`、`drawing`
   - 画布全局面板：`history`（生成历史）、`style_picker`（风格选择）、`node_search`（节点搜索）、`workflows`（工作流库）
 
-## 5. 常见排查与权限说明
+## 5. 工作区设置、自动下载与默认声音（`workspace.settings.get` / `workspace.settings.update`）
+
+当用户询问或要求修改应用设置（例如「生成的视频能不能自动下载」「帮我把视频声音默认打开」「切到浅色模式」「关掉完成提示音」「画布滚轮改成缩放」「换默认模型」「调大单画布上限」「切直连代理」）时，**优先直接用 `workspace.settings.get` 查看当前设置，并用 `workspace.settings.update` 替用户改好**，改完会自动同步到界面：
+
+- **自动下载生成结果**：
+  - 开关：`autoDownloadEnabled: true / false`。开启后，图片、视频、音频生成完成后会自动按项目名建子文件夹保存到本地（即使关闭画布或由助手在后台生成也会自动保存），默认路径是系统下载目录下的 `BeefTV/<项目名>/`。
+  - 自定义目录：`autoDownloadDirectory` 传绝对路径（支持 `~` 开头，会弹出确认卡经用户确认后生效）；传空字符串 `""` 可恢复默认目录。
+  - 手动界面入口：左侧栏「存储设置」→「文件与组件」→「自动下载生成结果 / 自动下载目录」；画布顶部项目菜单还支持「下载全部素材」，框选多节点右键可「批量下载素材」。
+- **视频默认生成声音**：
+  - 配置项：`videoDefaultAudio`（`on` 始终开启 / `off` 始终关闭 / `model` 跟随模型默认与记忆）。设为 `on` 后，新建视频节点、切换视频模型及分镜表批量建视频节点都会为支持声音的模型默认开启「生成声音」，且单个视频节点底部参数条上可直接看到「有声 / 静音」并一键切换。
+  - 手动界面入口：左下角头像 → 设置 → 通用设置 →「视频默认生成声音」。
+- **其他可直接代改的设置**：
+  - 外观主题：`theme`（`dark` / `light` / `system`）
+  - 任务完成提示音：`taskCompletionSound`（`true` / `false`）
+  - 画布交互：`canvasMinimap`（小地图）、`canvasSnapToGrid`（网格吸附）、`canvasShowConnections`（显示连线）、`canvasWheelBehavior`（`auto` / `zoom` / `pan`）、`canvasAgentFollow`（镜头自动跟随）、`canvasMediaPerformance`（`auto` / `quality` / `performance`）
+  - 反推提示词：`imageReversePrompt`、`videoReversePrompt`（传 `""` 恢复默认）
+  - 单画布容量上限：`canvasDocumentLimitMB`（`0` 表示不限制，`0–512`）
+  - 默认模型：`defaultModels`（`textModel` / `imageModel` / `videoModel` / `audioModel` / `assistantModel` / `mediaReviewModel`）
+  - 网络代理：`networkProxyMode`（`system` 跟随系统 / `direct` 直连；修改会弹出确认卡）
+- **需要系统弹窗或手动确认的设置**（如工作区数据目录迁移、用系统选框挑文件夹、安装深度捕捉组件）：在画布上调用 `canvas.ui.control(action="open_settings", settingsSection="storage")`（还支持 `general` / `channels` / `prompts` / `diagnostics`）直接帮用户打开对应设置页。
+
+## 6. 常见排查与权限说明
 
 - **生成失败怎么查**：先看制作现场摘要和节点的真实错误摘要（或 `task.get`），原样告知真实失败原因；可取回结果的任务提示用户优先恢复原结果，不重复扣费提交。
 - **价格与模型支持**：一律先查 `model.catalog` 和 `generation.estimate`，不凭印象猜分辨率、时长或报价。
