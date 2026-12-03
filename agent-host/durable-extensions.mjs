@@ -26,6 +26,12 @@ import {
   createSharedFitImagesExtension,
   getSharedPhotonImages,
 } from './shared-photon-images.mjs';
+import {
+  DEFAULT_PREVIEW_MAX_IMAGES_PER_CALL,
+  DEFAULT_PREVIEW_MAX_IMAGES_PER_TURN,
+  countTurnPreviewImages,
+  extractMcpPreviewImages,
+} from './mcp-preview.mjs';
 
 export {
   closeSharedPhotonImages,
@@ -443,6 +449,16 @@ export async function installDurableExtensions({
           await mutateTurnContinuation(entry, (doc) => { doc.toolCalledSinceYield = true; }, context);
           const output = rawResult?.output ?? rawResult?.content ?? [];
           const isError = rawResult?.isError === true;
+          let previewImages;
+          if (!isError && pluginTool.mcpServer) {
+            const remaining = Math.max(0, DEFAULT_PREVIEW_MAX_IMAGES_PER_TURN - countTurnPreviewImages(entry.log));
+            if (remaining > 0) {
+              const extracted = await extractMcpPreviewImages(output, {
+                maxImages: Math.min(DEFAULT_PREVIEW_MAX_IMAGES_PER_CALL, remaining),
+              }).catch(() => []);
+              if (extracted.length > 0) previewImages = extracted;
+            }
+          }
           entry.log.push({
             toolCallId: String(api?.callId || api?.taskId || '') || null,
             tool: pluginTool.name,
@@ -450,6 +466,7 @@ export async function installDurableExtensions({
             args: redactSensitiveToolArgs(args || {}),
             isError,
             ms: Date.now() - started,
+            ...(previewImages ? { previewImages } : {}),
           });
           return {
             ...rawResult,

@@ -418,6 +418,7 @@ function snapshotLifecycle(event) {
 export function durableStreamEvents(event, current = null) {
   switch (event?.type) {
     case 'plan': return [{ type: 'plan', plan: event.plan }];
+    case 'tool_previews': return [{ type: 'tool_previews', items: Array.isArray(event.items) ? event.items : [] }];
     case 'tool_execution_start': return [{ type: 'lifecycle', phase: 'tool', toolName: event.toolName }];
     case 'tool_parked': {
       const approvalEv = approvalRequiredEvent(event);

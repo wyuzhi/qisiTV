@@ -129,6 +129,7 @@ test('bundled runtime, locked dependencies, and paths with spaces', () => {
     expect(existsSync(bundledNpxBin)).toBe(true);
     expect(existsSync(path.join(destination, 'mcp-security.mjs'))).toBe(true);
     expect(existsSync(path.join(destination, 'mcp-servers.mjs'))).toBe(true);
+    expect(existsSync(path.join(destination, 'mcp-preview.mjs'))).toBe(true);
     expect(existsSync(path.join(destination, 'model-stream-idle.mjs'))).toBe(true);
     expect(existsSync(path.join(destination, 'model-transport-error.mjs'))).toBe(true);
     expect(existsSync(path.join(destination, 'durable-turn-projection.mjs'))).toBe(true);

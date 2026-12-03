@@ -61,16 +61,35 @@ export type AssistantReasoningSegment = {
     status: "streaming" | "done";
 };
 
+export type AssistantToolPreviewImage = {
+    dataUrl: string;
+    mimeType: string;
+    width?: number;
+    height?: number;
+};
+
+export type AssistantToolVisualItem = {
+    toolCallId?: string;
+    tool: string;
+    label?: string;
+    ms?: number;
+    previewImages: AssistantToolPreviewImage[];
+};
+
 export type AgentToolCall = {
     toolCallId?: string;
     tool: string;
+    label?: string;
     args?: Record<string, unknown>;
     isError?: boolean;
     error?: string;
+    ms?: number;
     replayed?: boolean;
     /** Whitelisted successful media result, not model prose or tool arguments. */
     mediaFacts?: AssistantMediaFacts;
     mediaEvidence?: AssistantMediaFacts[];
+    /** Bounded thumbnails captured from external MCP visual tools (e.g. Cua Driver). */
+    previewImages?: AssistantToolPreviewImage[];
 };
 
 export type AssistantMediaFacts = {
@@ -325,6 +344,7 @@ export type StreamHandlers = {
     /** 整段替换本回合的思考片段；宿主每次给的都是当前完整状态。 */
     onReasoning?: (segments: AssistantReasoningSegment[]) => void;
     onPlan?: (plan: AssistantPlan | null) => void;
+    onToolPreviews?: (items: AssistantToolVisualItem[]) => void;
     onTurnEnd?: (end: AgentTurnEnd) => void;
     onLifecycle?: (event: AgentLifecycleEvent) => void;
     onApprovalRequired?: (approval: AssistantPendingApproval) => void;
@@ -480,7 +500,9 @@ export type AssistantHistory = {
         /** 正在进行回合的思考片段，与流式推送的 reasoning_snapshot 同形。 */
         reasoning?: AssistantReasoningSegment[];
         /** 正在休眠等待用户确认的付费工具审批单。 */
-        pendingApprovals?: AssistantPendingApproval[] } | null;
+        pendingApprovals?: AssistantPendingApproval[];
+        /** 本轮已完成的外部 MCP 视觉工具缩略图（如本机软件窗口截图）。 */
+        toolPreviews?: AssistantToolVisualItem[]; } | null;
 };
 
 /** 撤销失败的机器可读原因，映射到卡片里的一句话。 */

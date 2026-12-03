@@ -44,6 +44,47 @@ export function assistantStatusNotice(reason: string | undefined): AssistantStat
 export function assistantActionLabel(tool: string | undefined): string {
     const name = (tool || "").trim();
     if (name.startsWith("asset.")) return "读取素材";
+    if (name.startsWith("mcp__cua_driver__")) {
+        const sub = name.slice("mcp__cua_driver__".length);
+        switch (sub) {
+            case "list_apps":
+                return "查看本机软件";
+            case "list_windows":
+                return "查找外部软件窗口";
+            case "get_window_state":
+            case "zoom":
+                return "查看外部软件画面";
+            case "get_desktop_state":
+                return "查看桌面画面";
+            case "get_browser_state":
+                return "查看浏览器页面";
+            case "verify_state":
+                return "复核软件窗口状态";
+            case "check_permissions":
+            case "health_report":
+                return "检查本机操控权限";
+            case "launch_app":
+                return "后台打开外部软件";
+            case "run_steps":
+            case "run_script":
+                return "执行外部软件操作步骤";
+            case "click":
+            case "double_click":
+            case "right_click":
+            case "drag":
+            case "scroll":
+            case "type_text":
+            case "set_value":
+            case "press_key":
+            case "hotkey":
+            case "invoke_menu":
+            case "set_window_frame":
+                return "操作外部软件界面";
+            default:
+                return "调用本机软件操控";
+        }
+    }
+    if (name.startsWith("mcp__")) return "调用外部工具";
     switch (name) {
         case "media.overview":
         case "media_overview":
@@ -493,7 +534,10 @@ export function assistantLifecycleText(event: Pick<AgentLifecycleEvent, "phase" 
         }
         case "tool": case "tool_end": {
             const tool = typeof event === "string" ? "" : event?.toolName?.replaceAll(".", "_") || "";
-            const activity = ASSISTANT_TOOL_ACTIVITY[tool];
+            const activity = ASSISTANT_TOOL_ACTIVITY[tool] || (tool.startsWith("mcp__") ? (() => {
+                const label = assistantActionLabel(tool);
+                return [`正在${label}。`, `已完成${label}`] as [string, string];
+            })() : undefined);
             if (!activity) return null;
             if (phase === "tool") return activity[0];
             return typeof event !== "string" && event?.success === true

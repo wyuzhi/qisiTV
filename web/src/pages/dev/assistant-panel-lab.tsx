@@ -68,6 +68,7 @@ function stubController(open: boolean, setOpen: (next: boolean) => void, width: 
         turns: status?.available ? TURNS : [],
         activeMandate: null,
         pendingApprovals: [],
+        liveToolPreviews: [],
         decidingApprovalIds: new Set<string>(),
         approvalFeedback: {},
         mandateBusy: false,

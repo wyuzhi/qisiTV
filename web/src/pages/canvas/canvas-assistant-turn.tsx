@@ -17,6 +17,7 @@ import { videoPricingDisplayLines } from "@/lib/video-pricing";
 import { CanvasAssistantAttachments } from "./canvas-assistant-attachments";
 import { AssistantFileDeliverableCard, CanvasAssistantOutputs } from "./canvas-assistant-outputs";
 import { CanvasAssistantMediaFacts } from "./canvas-assistant-media-facts";
+import { CanvasAssistantMcpVisuals } from "./canvas-assistant-mcp-visuals";
 import { resolveTurnComparisonGroup, type AssistantCompareCandidate } from "./canvas-assistant-version-compare";
 import { CanvasAssistantVersionCompareCard } from "./canvas-assistant-version-compare-card";
 import { AssistantReasoning } from "@/components/ai/message-reasoning";
@@ -139,6 +140,7 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
                 {(input.skills || []).map(skill => <span className="canvas-assistant-chip" key={skill.skillId}>{assistantSkillLabel(skill)}</span>)}
             </div>) : (turn.supplements || []).map((text, index) => <div key={`supplement:${index}`} className="canvas-assistant-supplement"><CanvasAssistantUserMessage text={text} selectedCount={0} /></div>)}
             <CanvasAssistantMediaFacts calls={turn.toolCalls || []} nodes={nodes} />
+            <CanvasAssistantMcpVisuals calls={turn.toolCalls || []} />
             {(turn.toolCalls || []).map((call: AgentToolCall, idx: number) => {
                 const match = toolCardEntries.find((entry) => entry.payload.toolName === call.tool);
                 if (!match) return null;

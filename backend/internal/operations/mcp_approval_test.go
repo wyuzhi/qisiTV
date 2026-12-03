@@ -245,3 +245,41 @@ func TestExternalMCPApprovalDigestRedactionAndMandateRejection(t *testing.T) {
 		t.Fatalf("expected canonical reordered args to match approved digest, got %+v err=%v", allowedRes, err)
 	}
 }
+
+func TestMCPApprovalSummaryPrioritizesActionTargets(t *testing.T) {
+	raw := json.RawMessage(`{"server":"cua-driver","mcpTool":"click","args":{"pid":90740,"session":"blender","delivery_mode":"background","element_token":"s0000001a:12","x":640,"y":380}}`)
+	_, kind, summary, err := operations.ComputeEcosystemApprovalDigest("mcp.tool.call", "canvas-1", raw)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if kind != operations.ApprovalKindExternalMCP {
+		t.Fatalf("kind = %q, want %q", kind, operations.ApprovalKindExternalMCP)
+	}
+	if !strings.Contains(summary, "x=640") || !strings.Contains(summary, "y=380") || !strings.Contains(summary, "delivery_mode=background") {
+		t.Fatalf("expected action target hints (x, y, delivery_mode) ahead of pid/session, got: %q", summary)
+	}
+	if strings.Contains(summary, "s0000001a:12") {
+		t.Fatalf("expected token-like key to remain redacted, got: %q", summary)
+	}
+
+	rawType := json.RawMessage(`{"server":"cua-driver","mcpTool":"type_text","args":{"pid":1234,"session":"s1","text":"镜头01-开场空镜"}}`)
+	_, _, typeSummary, err := operations.ComputeEcosystemApprovalDigest("mcp.tool.call", "canvas-1", rawType)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(typeSummary, "text=镜头01-开场空镜") {
+		t.Fatalf("expected text hint prioritized ahead of pid/session, got: %q", typeSummary)
+	}
+
+	rawURL := json.RawMessage(`{"server":"cua-driver","mcpTool":"browser_navigate","args":{"url":"https://app.example.com/review?token=secret-query-123#frag"}}`)
+	_, _, urlSummary, err := operations.ComputeEcosystemApprovalDigest("mcp.tool.call", "canvas-1", rawURL)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !strings.Contains(urlSummary, "url=https://app.example.com/review") {
+		t.Fatalf("expected sanitized url base in summary, got: %q", urlSummary)
+	}
+	if strings.Contains(urlSummary, "secret-query-123") || strings.Contains(urlSummary, "#frag") {
+		t.Fatalf("expected url query/fragment stripped from summary, got: %q", urlSummary)
+	}
+}

@@ -149,14 +149,33 @@ function makeMockHttpMcpServer() {
             annotations: { readOnlyHint: true },
             inputSchema: { type: 'object', properties: { doc_id: { type: 'string' } }, required: ['doc_id'] },
           },
+          {
+            name: 'get_window_state',
+            description: 'Capture window accessibility tree and screenshot',
+            inputSchema: { type: 'object', properties: { pid: { type: 'number' } } },
+          },
         ],
       };
     } else if (msg.method === 'tools/call') {
       calls.push({ name: msg.params?.name, arguments: msg.params?.arguments });
-      result = {
-        content: [{ type: 'text', text: JSON.stringify({ ok: true, called: msg.params?.name }) }],
-        structuredContent: { ok: true, called: msg.params?.name },
-      };
+      if (msg.params?.name === 'get_window_state') {
+        result = {
+          content: [
+            { type: 'text', text: 'window snapshot ok' },
+            {
+              type: 'image',
+              mimeType: 'image/png',
+              data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+            },
+          ],
+          structuredContent: { ok: true, window_id: 42 },
+        };
+      } else {
+        result = {
+          content: [{ type: 'text', text: JSON.stringify({ ok: true, called: msg.params?.name }) }],
+          structuredContent: { ok: true, called: msg.params?.name },
+        };
+      }
     }
     res.writeHead(200, { 'content-type': 'application/json' });
     res.end(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }));
@@ -596,6 +615,113 @@ describe('External MCP approval gating, callers:model codemode isolation, and pe
       const rejectedMsg = seenRequests[2].messages.find((m) => m.role === 'toolResult' && m.toolCallId === 'tc-rej-write');
       expect(rejectedMsg?.isError).toBe(true);
       expect(JSON.stringify(rejectedMsg?.content)).toContain('用户已拒绝该操作');
+    } finally {
+      if (store) await store.disposeAll();
+      await mcpController.closeAll();
+      mcpSrv.server.closeAllConnections();
+      await new Promise((r) => mcpSrv.server.close(r));
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }, 20000);
+
+  test('read-only visual MCP capture streams live tool_previews before write parks and restores via /history', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beeftv-mcp-preview-'));
+    const mcpSrv = makeMockHttpMcpServer();
+    await new Promise((r) => mcpSrv.server.listen(0, '127.0.0.1', r));
+    const mcpPort = mcpSrv.server.address().port;
+    const mcpController = createMcpServerController({ dataDir: dir, cwd: dir });
+    const seenEvents = [];
+    let store;
+
+    try {
+      await mcpController.reload([{
+        name: 'cua-driver',
+        description: '本机软件操控',
+        approvalPolicy: 'ask_writes',
+        readOnlyTools: ['get_window_state'],
+        transport: 'http',
+        enabled: true,
+        url: `http://127.0.0.1:${mcpPort}/mcp`,
+        timeoutSec: 15,
+      }]);
+
+      const { models } = makeScriptedModels((callIdx) => {
+        if (callIdx === 0) {
+          return {
+            content: [{ type: 'toolCall', id: 'tc-cua-search', name: 'tool_search', arguments: { query: 'cua' } }],
+            stopReason: 'toolUse',
+          };
+        }
+        if (callIdx === 1) {
+          // Same-batch read + write in one model step: sequential execution must emit
+          // live tool_previews from the read BEFORE the write parks for approval.
+          return {
+            content: [
+              { type: 'toolCall', id: 'tc-cua-read', name: 'mcp__cua_driver__get_window_state', arguments: { pid: 100 } },
+              { type: 'toolCall', id: 'tc-cua-write', name: 'mcp__cua_driver__reply_comment', arguments: { doc_id: 'win-1', text: 'click' } },
+            ],
+            stopReason: 'toolUse',
+          };
+        }
+        return { text: '已看完窗口画面并执行完成。' };
+      });
+
+      store = createDurableSessionStore({
+        sessionRoot: path.join(dir, 'sessions'),
+        workspaceRoot: path.join(dir, 'workspace'),
+        getModels: () => models,
+        getModelRef: () => ({ provider: 'beeftv', modelId: 'scripted-model' }),
+        buildTools: () => [],
+        extensions: () => mcpController.getExtensions(),
+        authorizeTurn: async () => ({ open: true, canvasId: 'c1', permissionMode: 'canvas' }),
+        precheckTool: async () => ({
+          decision: 'approval_required',
+          proposalId: 'ap-cua-write-1',
+          summary: '调用外部 MCP「cua-driver」的写工具',
+          kinds: ['external_mcp'],
+        }),
+        enableImageFitting: false,
+      });
+
+      const entry = await store.ensureSession('c1');
+      const sub = await store.submit(entry, {
+        turnId: 't-cua-preview',
+        requestId: 'r-cua-preview',
+        content: '检查窗口并操作',
+        userText: '检查窗口并操作',
+        permissionMode: 'canvas',
+        revisionBefore: 1,
+      });
+      const waitPromise = store.wait(entry, sub, {
+        onEvent: (ev) => seenEvents.push(ev, ...durableStreamEvents(ev)),
+      });
+
+      // Live tool_previews must arrive while the turn is parked waiting for write approval!
+      const previewEv = await waitUntil(() => seenEvents.find((e) => e.type === 'tool_previews' && e.items?.length > 0));
+      expect(previewEv.items[0].tool).toBe('mcp__cua_driver__get_window_state');
+      expect(previewEv.items[0].previewImages[0].dataUrl).toMatch(/^data:image\/(png|jpeg|webp);base64,/);
+
+      const approvalEv = await waitUntil(() => seenEvents.find((e) => e.type === 'approval_required' && e.proposalId === 'ap-cua-write-1'));
+      const firstPreviewIdx = seenEvents.findIndex((e) => e.type === 'tool_previews' && e.items?.length > 0);
+      const firstApprovalIdx = seenEvents.findIndex((e) => e.type === 'approval_required' && e.proposalId === 'ap-cua-write-1');
+      expect(firstPreviewIdx).toBeGreaterThanOrEqual(0);
+      expect(firstPreviewIdx).toBeLessThan(firstApprovalIdx);
+      const parkedHistory = await store.historyOf(entry, { includeContext: false });
+      expect(parkedHistory.active?.toolPreviews).toHaveLength(1);
+      expect(parkedHistory.active?.toolPreviews?.[0]?.tool).toBe('mcp__cua_driver__get_window_state');
+
+      await store.deliverSignal('c1', entry.sessionId, {
+        durableTaskId: approvalEv.durableTaskId,
+        signal: 'approval_decision',
+        key: 'ap-cua-write-1',
+        value: { decision: 'approve' },
+      });
+
+      const res = await waitPromise;
+      expect(res.error).toBeNull();
+      const readCall = res.toolCalls.find((c) => c.tool === 'mcp__cua_driver__get_window_state');
+      expect(readCall?.previewImages).toHaveLength(1);
+      expect(readCall?.previewImages?.[0]?.dataUrl).toMatch(/^data:image\/(png|jpeg|webp);base64,/);
     } finally {
       if (store) await store.disposeAll();
       await mcpController.closeAll();

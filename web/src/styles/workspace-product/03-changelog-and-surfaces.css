@@ -590,9 +590,9 @@
 .agents-page .agent-mcp-error { font-size: 12px; line-height: 18px; color: var(--destructive); overflow-wrap: anywhere; }
 .agents-page .agent-mcp-row-actions { display: flex; align-items: center; gap: 10px; }
 .agents-page .agent-mcp-row-actions .ant-btn { width: auto; }
-.agent-mcp-drawer .agent-mcp-form { display: grid; gap: 14px; }
-.agent-mcp-drawer .agent-mcp-field { display: grid; gap: 6px; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--user-ink); }
-.agent-mcp-drawer .agent-mcp-field-hint { font-size: 12px; line-height: 18px; font-weight: 400; color: var(--user-ink-muted); }
+.agent-mcp-drawer .agent-mcp-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; }
+.agent-mcp-drawer .agent-mcp-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; min-width: 0; font-size: 12px; line-height: 18px; font-weight: 500; color: var(--user-ink); }
+.agent-mcp-drawer .agent-mcp-field-hint { font-size: 12px; line-height: 18px; font-weight: 400; color: var(--user-ink-muted); overflow-wrap: anywhere; }
 .agent-mcp-drawer .agent-mcp-field-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .agent-mcp-drawer .agent-mcp-preset-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 .agent-mcp-drawer .agent-mcp-preset-card {
@@ -615,6 +615,18 @@
 .agent-mcp-drawer .agent-mcp-checklist { font-size: 12px; line-height: 18px; color: var(--user-ink-muted); }
 .agent-mcp-drawer .agent-mcp-checklist summary { font-weight: 500; color: var(--user-ink); cursor: pointer; }
 .agent-mcp-drawer .agent-mcp-checklist ol { margin: 8px 0 0; padding-left: 18px; display: grid; gap: 4px; }
+.agent-mcp-drawer .agent-mcp-install-commands { display: grid; gap: 8px; }
+.agent-mcp-drawer .agent-mcp-install-cmd-item { display: grid; gap: 4px; }
+.agent-mcp-drawer .agent-mcp-install-cmd-label { font-size: 12px; line-height: 18px; font-weight: 500; color: var(--user-ink); }
+.agent-mcp-drawer .agent-mcp-install-cmd-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 6px 8px 6px 10px; border-radius: var(--r-sm);
+    border: 1px solid var(--user-border, var(--border)); background: var(--user-surface-subtle, var(--muted));
+}
+.agent-mcp-drawer .agent-mcp-install-cmd-code {
+    font-family: var(--font-mono); font-size: 12px; line-height: 18px; color: var(--user-ink);
+    overflow-wrap: anywhere; min-width: 0;
+}
 .agent-mcp-drawer .agent-mcp-guided-fields { display: grid; gap: 10px; }
 .agent-mcp-drawer .agent-mcp-secret-tags { display: flex; flex-wrap: wrap; gap: 6px; }
 .agent-mcp-drawer .agent-mcp-secret-tag {
@@ -628,10 +640,10 @@
     padding: 10px 12px; border-radius: var(--r-md); border: 1px solid var(--destructive);
     font-size: 12px; line-height: 18px; color: var(--destructive); overflow-wrap: anywhere;
 }
-.agent-mcp-drawer .agent-mcp-tool-list { margin: 0; padding: 8px 16px 12px; list-style: none; display: grid; gap: 8px; max-height: 220px; overflow-y: auto; }
-.agent-mcp-drawer .agent-mcp-tool-list li { display: grid; gap: 2px; }
-.agent-mcp-drawer .agent-mcp-tool-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.agent-mcp-drawer .agent-mcp-tool-name { font-family: var(--font-mono); font-size: 12px; line-height: 18px; color: var(--user-ink); }
-.agent-mcp-drawer .agent-mcp-tool-desc { font-size: 12px; line-height: 18px; color: var(--user-ink-muted); }
+.agent-mcp-drawer .agent-mcp-tool-list { margin: 0; padding: 8px 16px 12px; list-style: none; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; max-height: 220px; overflow-y: auto; }
+.agent-mcp-drawer .agent-mcp-tool-list li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
+.agent-mcp-drawer .agent-mcp-tool-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.agent-mcp-drawer .agent-mcp-tool-name { font-family: var(--font-mono); font-size: 12px; line-height: 18px; color: var(--user-ink); overflow-wrap: anywhere; }
+.agent-mcp-drawer .agent-mcp-tool-desc { font-size: 12px; line-height: 18px; color: var(--user-ink-muted); overflow-wrap: anywhere; }
 .agent-mcp-drawer .agent-mcp-drawer-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 8px; }
 .agent-mcp-drawer .agent-mcp-drawer-footer-left { display: flex; align-items: center; gap: 8px; }

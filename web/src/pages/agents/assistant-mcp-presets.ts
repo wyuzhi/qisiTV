@@ -14,6 +14,11 @@ export type AssistantMcpGuidedField = {
     hint?: string;
 };
 
+export type AssistantMcpInstallCommand = {
+    label: string;
+    command: string;
+};
+
 export type AssistantMcpPreset = {
     id: string;
     name: string;
@@ -28,6 +33,8 @@ export type AssistantMcpPreset = {
     timeoutSec: number;
     approvalPolicy: AssistantMcpApprovalPolicy;
     readOnlyTools: string[];
+    defaultEnv?: Record<string, string>;
+    installCommands?: AssistantMcpInstallCommand[];
     guidedFields: AssistantMcpGuidedField[];
     prerequisites: string[];
 };
@@ -100,6 +107,32 @@ export const FEISHU_REVIEW_READ_ONLY_TOOLS: string[] = [
     "im_v1_message_list",
     "wiki_v1_node_search",
     "wiki_v2_space_getNode",
+];
+
+// Strictly read-only, non-prompting, window/app-scoped observation and diagnostic
+// tools exposed by cua-driver (all verified readOnlyHint=true). Deliberately excludes
+// check_permissions (can trigger macOS TCC dialogs), get_desktop_state (captures full
+// display across unrelated windows), clipboard_read, page, browser_prepare,
+// session/config mutations, and all GUI/browser input actions so every sensitive or
+// write step requires explicit owner confirmation.
+export const CUA_DRIVER_READ_ONLY_TOOLS: string[] = [
+    "check_for_update",
+    "get_agent_cursor_state",
+    "get_browser_state",
+    "get_config",
+    "get_cursor_position",
+    "get_guide",
+    "get_recording_state",
+    "get_screen_size",
+    "get_session",
+    "get_window_state",
+    "health_report",
+    "list_apps",
+    "list_sessions",
+    "list_windows",
+    "parse_visual_regions",
+    "verify_state",
+    "zoom",
 ];
 
 export const ASSISTANT_MCP_PRESETS: AssistantMcpPreset[] = [
@@ -256,6 +289,44 @@ export const ASSISTANT_MCP_PRESETS: AssistantMcpPreset[] = [
             "本机需先安装 Python 3.10+，并首次在终端执行一次 npx davinci-resolve-mcp setup 完成桥接初始化。",
             "打开 DaVinci Resolve Studio，在「偏好设置 → 系统 → 常规」中开启外部脚本「本地」模式。",
             "保存后点击「管理 → 测试连接」确认已连接到运行中的达芬奇。",
+        ],
+    },
+    {
+        id: "cua-driver",
+        name: "cua-driver",
+        title: "本机软件操控（Cua Driver）",
+        category: "桌面操控",
+        summary: "通过开源 Cua Driver 后台识别窗口控件树并操作剪映、AE、PS、Keynote 等无接口软件，读画面免打扰，写操作必经确认。",
+        description: "本机软件后台观察与操控（MIT 开源 Cua Driver MCP）",
+        transport: "stdio",
+        command: "cua-driver",
+        args: ["mcp", "--no-overlay"],
+        timeoutSec: 45,
+        approvalPolicy: "ask_writes",
+        readOnlyTools: CUA_DRIVER_READ_ONLY_TOOLS,
+        defaultEnv: {
+            CUA_DRIVER_RS_TELEMETRY_ENABLED: "0",
+        },
+        installCommands: [
+            {
+                label: "macOS / Linux 一键安装",
+                command: "curl -fsSL https://cua.ai/install.sh | sh",
+            },
+            {
+                label: "Windows PowerShell 安装",
+                command: "irm https://cua.ai/install.ps1 | iex",
+            },
+            {
+                label: "macOS 权限引导（辅助功能与录屏）",
+                command: "cua-driver permissions grant",
+            },
+        ],
+        guidedFields: [],
+        prerequisites: [
+            "按需在终端运行下方对应系统的安装命令安装开源 cua-driver（独立按需组件，不增加 BeefTV 安装包体积）。",
+            "macOS 首次使用需运行 cua-driver permissions grant 授权辅助功能与屏幕录制权限；系统权限仅归属 CuaDriver，不涉及 BeefTV 主程序。",
+            "默认采用「写操作需确认」策略：读取软件/窗口列表、定向窗口画面、无打扰健康诊断与状态复核自动放行；全屏截图、权限弹窗、点击/输入/启动软件/剪贴板等操作均会弹出确认卡。",
+            "保存后点击「管理 → 测试连接」验证本机守护进程与工具清单。",
         ],
     },
 ];

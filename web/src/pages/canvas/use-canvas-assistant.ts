@@ -293,6 +293,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
             run.activeMandate = history.activeMandate ?? null;
             if (!history.active) {
                 run.pendingApprovals = Array.isArray(history.pendingApprovals) ? history.pendingApprovals : [];
+                if (!run.controller) run.toolPreviews = [];
             }
             run.turns = [...history.turns, ...recent];
             // A history read started before turn_end may omit that newer turn and its plan.
@@ -417,6 +418,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         delete run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY];
         run.streaming = true;
         run.lifecycleNotice = null;
+        run.toolPreviews = [];
         run.supplements = [];
         run.controller = controller;
         run.error = null;
@@ -497,6 +499,11 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                 onPlan: (plan) => {
                     if (!isLiveRun(originNamespace, targetCanvas, run)) return;
                     run.plan = plan;
+                    rerenderIfActive(targetCanvas);
+                },
+                onToolPreviews: (items) => {
+                    if (!isLiveRun(originNamespace, targetCanvas, run)) return;
+                    run.toolPreviews = items;
                     rerenderIfActive(targetCanvas);
                 },
                 onLifecycle: (event) => {
@@ -902,6 +909,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         plan: run.plan,
         activeMandate: run.activeMandate,
         pendingApprovals: run.pendingApprovals,
+        liveToolPreviews: run.toolPreviews,
         decidingApprovalIds,
         approvalFeedback,
         mandateBusy,

@@ -263,7 +263,7 @@ jobs:
       - name: Verify agent-host request efficiency gate
         working-directory: agent-host
         run: |
-          bun test studio-digest.test.mjs skill-resource.test.mjs plan-and-skills.test.mjs eval/request-efficiency-gate.test.mjs timeline-tool-schema.test.mjs durable-stream-events.test.mjs durable-recovery.test.mjs durable-session-owner.test.mjs host-runtime-probe.test.mjs local-ipc.test.mjs canvas-turn.test.mjs media-content.test.mjs native-part-store.test.mjs pi-creative-media.test.mjs mcp-approval.test.mjs phase2-1-harness.test.mjs byok-protocols.test.mjs phase2-2-harness.test.mjs phase2-3-harness.test.mjs eval/creative-harness-eval.test.mjs
+          bun test studio-digest.test.mjs skill-resource.test.mjs plan-and-skills.test.mjs eval/request-efficiency-gate.test.mjs timeline-tool-schema.test.mjs durable-stream-events.test.mjs durable-recovery.test.mjs durable-session-owner.test.mjs host-runtime-probe.test.mjs local-ipc.test.mjs canvas-turn.test.mjs media-content.test.mjs native-part-store.test.mjs pi-creative-media.test.mjs mcp-preview.test.mjs mcp-approval.test.mjs phase2-1-harness.test.mjs byok-protocols.test.mjs phase2-2-harness.test.mjs phase2-3-harness.test.mjs eval/creative-harness-eval.test.mjs
           node --test mcp-servers.test.mjs test/plugin-packages-reload.test.mjs
           bun eval/request-efficiency-gate.mjs
       - name: Run DeepSeek Harness plugin tests

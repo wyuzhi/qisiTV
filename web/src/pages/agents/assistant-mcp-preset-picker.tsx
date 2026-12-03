@@ -1,5 +1,7 @@
 import { Button, Input, Tag } from "antd";
-import { ChevronRight, Plus, X } from "lucide-react";
+import copy from "copy-to-clipboard";
+import { Check, ChevronRight, Copy, Plus, X } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 
 import {
     ASSISTANT_MCP_PRESETS,
@@ -46,9 +48,33 @@ type PresetGuideProps = {
 };
 
 export function AssistantMcpPresetGuide({ preset, values, onChangeValue }: PresetGuideProps) {
+    const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+    const [checklistOpen, setChecklistOpen] = useState<boolean>(() => Boolean(preset.installCommands?.length));
+    const copyTimerRef = useRef<number | null>(null);
+    useEffect(() => {
+        setChecklistOpen(Boolean(preset.installCommands?.length));
+    }, [preset.id, preset.installCommands?.length]);
+    useEffect(() => () => {
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+    }, []);
+
+    const handleCopyCommand = (command: string) => {
+        if (!copy(command)) return;
+        setCopiedCmd(command);
+        if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+        copyTimerRef.current = window.setTimeout(() => {
+            copyTimerRef.current = null;
+            setCopiedCmd(null);
+        }, 1600);
+    };
+
     return (
         <div className="agent-mcp-preset-guide">
-            <details className="agent-mcp-checklist">
+            <details
+                className="agent-mcp-checklist"
+                open={checklistOpen}
+                onToggle={(e) => setChecklistOpen(e.currentTarget.open)}
+            >
                 <summary>准备清单（{preset.prerequisites.length} 项）</summary>
                 <ol>
                     {preset.prerequisites.map((step, index) => (
@@ -56,6 +82,30 @@ export function AssistantMcpPresetGuide({ preset, values, onChangeValue }: Prese
                     ))}
                 </ol>
             </details>
+
+            {preset.installCommands && preset.installCommands.length > 0 && (
+                <div className="agent-mcp-install-commands" aria-label="快捷安装命令">
+                    {preset.installCommands.map((item) => {
+                        const isCopied = copiedCmd === item.command;
+                        return (
+                            <div key={item.command} className="agent-mcp-install-cmd-item">
+                                <span className="agent-mcp-install-cmd-label">{item.label}</span>
+                                <div className="agent-mcp-install-cmd-row">
+                                    <code className="agent-mcp-install-cmd-code">{item.command}</code>
+                                    <Button
+                                        size="small"
+                                        type="text"
+                                        icon={isCopied ? <Check size={13} /> : <Copy size={13} />}
+                                        onClick={() => handleCopyCommand(item.command)}
+                                    >
+                                        {isCopied ? "已复制" : "复制"}
+                                    </Button>
+                                </div>
+                            </div>
+                        );
+                    })}
+                </div>
+            )}
 
             {preset.guidedFields.length > 0 && (
                 <div className="agent-mcp-guided-fields">

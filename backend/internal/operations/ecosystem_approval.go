@@ -141,12 +141,18 @@ func compactSummaryValue(raw string, maxRunes int) string {
 	return string(runes[:maxRunes]) + "…"
 }
 
-func formatMCPArgHintValue(v any) string {
+func formatMCPArgHintValue(key string, v any) string {
 	switch typed := v.(type) {
 	case nil:
 		return "null"
 	case string:
-		return compactSummaryValue(typed, 32)
+		cleaned := strings.TrimSpace(typed)
+		if strings.EqualFold(strings.TrimSpace(key), "url") {
+			if idx := strings.IndexAny(cleaned, "?#"); idx >= 0 {
+				cleaned = cleaned[:idx]
+			}
+		}
+		return compactSummaryValue(cleaned, 32)
 	case json.Number:
 		return typed.String()
 	case bool:
@@ -165,6 +171,34 @@ func formatMCPArgHintValue(v any) string {
 	}
 }
 
+var preferredMCPArgHintOrder = map[string]int{
+	"bundle_id":     1,
+	"app":           2,
+	"name":          3,
+	"path":          4,
+	"element_token": 5,
+	"text":          6,
+	"value":         7,
+	"key":           8,
+	"keys":          9,
+	"url":           10,
+	"steps":         11,
+	"x":             12,
+	"y":             13,
+	"doc_id":        14,
+	"table_id":      15,
+	"record_id":     16,
+	"query":         17,
+	"command":       18,
+}
+
+func mcpArgHintPriority(key string) int {
+	if rank, ok := preferredMCPArgHintOrder[strings.ToLower(strings.TrimSpace(key))]; ok {
+		return rank
+	}
+	return 100
+}
+
 func buildMCPArgHints(decodedArgs any) string {
 	m, ok := decodedArgs.(map[string]any)
 	if !ok || len(m) == 0 {
@@ -174,23 +208,30 @@ func buildMCPArgHints(decodedArgs any) string {
 	for k := range m {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	sort.Slice(keys, func(i, j int) bool {
+		ri, rj := mcpArgHintPriority(keys[i]), mcpArgHintPriority(keys[j])
+		if ri != rj {
+			return ri < rj
+		}
+		return keys[i] < keys[j]
+	})
 
-	nonSensitive := make([]string, 0, 2)
-	sensitive := make([]string, 0, 2)
+	const maxHints = 3
+	nonSensitive := make([]string, 0, maxHints)
+	sensitive := make([]string, 0, maxHints)
 	for _, k := range keys {
 		cleanKey := compactSummaryValue(k, 24)
 		if cleanKey == "" {
 			continue
 		}
 		if isSensitiveMCPArgKey(k) {
-			if len(sensitive) < 2 {
+			if len(sensitive) < maxHints {
 				sensitive = append(sensitive, cleanKey+"=[已脱敏]")
 			}
 			continue
 		}
-		if len(nonSensitive) < 2 {
-			preview := formatMCPArgHintValue(m[k])
+		if len(nonSensitive) < maxHints {
+			preview := formatMCPArgHintValue(k, m[k])
 			if preview == "" {
 				preview = `""`
 			}
@@ -199,12 +240,12 @@ func buildMCPArgHints(decodedArgs any) string {
 	}
 	hints := nonSensitive
 	for _, item := range sensitive {
-		if len(hints) >= 2 {
+		if len(hints) >= maxHints {
 			break
 		}
 		hints = append(hints, item)
 	}
-	return compactSummaryValue(strings.Join(hints, "，"), 96)
+	return compactSummaryValue(strings.Join(hints, "，"), 120)
 }
 
 func decodeMCPPrecheckArgs(raw json.RawMessage) (any, error) {

@@ -13,6 +13,7 @@ import {
     type AssistantSessionSummary,
     type AssistantSkillSelection,
     type AssistantThinkingLevel,
+    type AssistantToolVisualItem,
     type AssistantTurn,
     type AssistantUndoFailure,
     type CreateAssistantMandateInput,
@@ -43,6 +44,7 @@ export type CanvasRun = {
     plan: AssistantPlan | null;
     activeMandate: AssistantProductionMandate | null;
     pendingApprovals: AssistantPendingApproval[];
+    toolPreviews: AssistantToolVisualItem[];
     historyLoaded: boolean;
     historyInFlight: number;
     historyNeedsReload: boolean;
@@ -98,6 +100,7 @@ export function markStoppedBeforeSend(run: CanvasRun, text = ASSISTANT_STOPPED_B
     delete run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY];
     run.lifecycleNotice = null;
     run.pendingApprovals = [];
+    run.toolPreviews = [];
     run.recovery = null;
     run.error = text;
 }
@@ -110,6 +113,7 @@ export const createCanvasRun = (): CanvasRun => ({
     plan: null,
     activeMandate: null,
     pendingApprovals: [],
+    toolPreviews: [],
     historyLoaded: false,
     historyInFlight: 0,
     historyNeedsReload: false,
@@ -229,6 +233,9 @@ export function applyHistoryActiveTurn(run: CanvasRun, history: AssistantHistory
     if (!run.controller || recoveredApprovals.length > 0) {
         run.pendingApprovals = recoveredApprovals;
     }
+    if (!run.controller) {
+        run.toolPreviews = Array.isArray(active.toolPreviews) ? active.toolPreviews : [];
+    }
     run.supplements = active.supplementInputs?.length ? active.supplementInputs.map(input => ({ text: input.message, attachments: input.attachments, skills: input.skills, status: "accepted" })) : (active.supplements || []).map(text => ({ text, status: "accepted" }));
     run.recovery = { sessionId: nextSession, turnId: active.turnId, knownTurnIds: history.turns.map(turn => turn.turnId), text: active.userText, selectedNodeIds: active.selectedNodeIds || [] };
     run.requestId = active.requestId ?? null;
@@ -246,6 +253,7 @@ export function clearRunPendingDraft(run: CanvasRun) {
     run.reasoning = [];
     run.lifecycleNotice = null;
     run.pendingApprovals = [];
+    run.toolPreviews = [];
 }
 
 export function upsertPendingApproval(

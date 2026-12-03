@@ -93,6 +93,11 @@ function makeEmptyDraft(): FormDraft {
 }
 
 function draftFromPreset(preset: AssistantMcpPreset): FormDraft {
+    const newEnv: SecretKeyValueRow[] = Object.entries(preset.defaultEnv || {}).map(([key, value]) => ({
+        id: createClientId(),
+        key,
+        value,
+    }));
     return {
         ...makeEmptyDraft(),
         presetId: preset.id,
@@ -105,6 +110,7 @@ function draftFromPreset(preset: AssistantMcpPreset): FormDraft {
         argsText: (preset.args || []).join("\n"),
         url: preset.url || "",
         timeoutSec: preset.timeoutSec,
+        newEnv,
     };
 }
 

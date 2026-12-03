@@ -10,6 +10,7 @@ import { canvasKey } from './session-owner.mjs';
 import { newTurnAccumulator, sessionTitle } from './canvas-turn.mjs';
 import { SYSTEM_PROMPT } from './system-prompt.mjs';
 import { emptyPlan, publicPlan } from './plan.mjs';
+import { collectTurnToolPreviews, pruneSessionTurnPreviews } from './mcp-preview.mjs';
 import { durableLifecycleState, extractParkedToolsFromLive, publicDurableTurn } from './durable-turn-projection.mjs';
 import { isCorruptSessionArtifactError, isSkippableSessionError } from './durable-pointer-resolver.mjs';
 import { installDurableExtensions } from './durable-extensions.mjs';
@@ -410,6 +411,10 @@ export function createDurableSessionRepository({
     const plan = publicPlan(value.plan);
     const meta = includeContext ? await sessionContextSnapshot(entry) : null;
     const active = publicDurableTurn(value.active, true);
+    if (active) {
+      const toolPreviews = collectTurnToolPreviews(value.active?.log);
+      if (toolPreviews.length > 0) active.toolPreviews = toolPreviews;
+    }
     if (active && entry?.root && entry?.harness) {
       const live = await entry.harness.snapshot(LiveDoc, entry.root.id, CTX).catch(() => null);
       const parkedTools = extractParkedToolsFromLive(live);
@@ -424,7 +429,7 @@ export function createDurableSessionRepository({
     }
     return {
       sessionId: entry.sessionId,
-      turns: (value.turns || []).map((turn) => publicDurableTurn(turn)),
+      turns: pruneSessionTurnPreviews((value.turns || []).map((turn) => publicDurableTurn(turn))),
       active,
       ...(value.forkedFrom ? { forkedFrom: value.forkedFrom } : {}),
       ...(plan ? { plan } : {}),

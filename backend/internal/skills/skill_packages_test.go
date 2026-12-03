@@ -764,6 +764,13 @@ func TestBuiltinSeedCommercialH3SkillsLoadAndValidateCleanly(t *testing.T) {
 			defaultAdded: false,
 			contains:     []string{"Blender", "DaVinci Resolve", "media.overview", "确认卡"},
 		},
+		{
+			id:           "beeftv-computer-use",
+			name:         "电脑软件后台协同",
+			tag:          "workflow",
+			defaultAdded: false,
+			contains:     []string{"mcp__cua_driver", "get_window_state", "run_steps", "background", "确认卡"},
+		},
 	}
 
 	for _, tc := range cases {

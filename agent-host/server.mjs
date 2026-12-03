@@ -366,6 +366,7 @@ function emitDurable(entry, event) {
   const events = durableStreamEvents(event, entry.lifecycle);
   entry.lifecycle = durableLifecycleState(entry.lifecycle, event);
   if (event.type === 'plan') entry.livePlan = event.plan;
+  if (event.type === 'tool_previews') entry.liveToolPreviews = Array.isArray(event.items) ? event.items : [];
   const projected = entry.turnProjection.accept(event);
   for (const payload of [...projected, ...events]) for (const listener of entry.listeners || []) listener(payload);
 }
@@ -379,6 +380,7 @@ function followDurable(entry, submission) {
     entry.turnProjection = createDurableTurnProjection();
     entry.turnProjectionTurnId = observedTurnId;
     entry.livePlan = entry.turn.plan ?? null;
+    entry.liveToolPreviews = [];
     const ready = Promise.withResolvers();
     entry.turnProjectionReady = ready.promise;
     entry.running = durable.wait(entry, submission, {onEvent:event=>{
@@ -391,6 +393,7 @@ function followDurable(entry, submission) {
         entry.runningSubmissionId=null;
         entry.lifecycle=null;
         entry.parkedTools=[];
+        entry.liveToolPreviews=[];
         if (entry.turnProjectionTurnId === observedTurnId) entry.turnProjectionTurnId = null;
       });
     // Observers may disconnect; the official task and its completion persist.
@@ -655,6 +658,9 @@ const server = http.createServer(async (req, res) => {
         // 投影初始化之后思考是权威值：清空后必须写空数组，轮询才能撤掉上一次读到的旧思考；
         // 没拿到初始投影时仍然省略字段，不把尚未观测到的状态当成确定空值。
         if (ownsProjection && entry.turnProjection?.initialized) value.active.reasoning = entry.turnProjection.reasoning;
+        if (ownsProjection && entry.liveToolPreviews?.length > 0 && !value.active.toolPreviews?.length) {
+          value.active.toolPreviews = entry.liveToolPreviews;
+        }
         return value;
       };
       const readMountedDurableHistory = async (targetSessionId, preloadedEntry = null) => {
@@ -878,6 +884,7 @@ const server = http.createServer(async (req, res) => {
       if (entry.turnProjection.initialized) listener({ type: 'text_snapshot', text: entry.turnProjection.text });
       if (entry.turnProjection.reasoning.length) listener({ type: 'reasoning_snapshot', segments: entry.turnProjection.reasoning });
       listener({ type: 'plan', plan: entry.livePlan });
+      if (entry.liveToolPreviews?.length) listener({ type: 'tool_previews', items: entry.liveToolPreviews });
       if (entry.lifecycle) listener(entry.lifecycle);
       for (const parked of entry.parkedTools || []) {
         listener({ type: 'tool_parked', ...parked });

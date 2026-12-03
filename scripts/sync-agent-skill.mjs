@@ -19,6 +19,7 @@ const MANAGED_SKILLS = [
     "beeftv-drama-precheck",
     "beeftv-feishu-review",
     "beeftv-dcc-handoff",
+    "beeftv-computer-use",
     "beeftv-ecosystem",
 ];
 
@@ -108,6 +109,16 @@ const BUILTIN_OFFICIAL_SKILLS = [
         sort_weight: 90,
         create_time: 1795880009000,
         update_time: 1795880009000,
+        default_added: false,
+    },
+    {
+        skill_id: "beeftv-computer-use",
+        skill_name: "电脑软件后台协同",
+        description: "通过本机可选安装的开源 Cua Driver MCP，在不抢鼠标和前台窗口的前提下后台观察并操作剪映、AE、PS、Keynote 等无接口软件，读画面免打扰、写操作经确认卡批准。",
+        tag: "workflow",
+        sort_weight: 89,
+        create_time: 1795880010000,
+        update_time: 1795880010000,
         default_added: false,
     },
     {

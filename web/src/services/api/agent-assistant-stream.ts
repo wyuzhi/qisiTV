@@ -17,6 +17,7 @@ import {
     type AssistantPendingApproval,
     type AssistantPlan,
     type AssistantReasoningSegment,
+    type AssistantToolVisualItem,
     type StreamHandlers,
 } from "./agent-assistant-types";
 
@@ -125,6 +126,10 @@ async function readAgentTurnStream(
         }
         if (payload.type === "plan") {
             handlers.onPlan?.(payload.plan as AssistantPlan | null);
+            return;
+        }
+        if (payload.type === "tool_previews" && Array.isArray(payload.items)) {
+            handlers.onToolPreviews?.(payload.items as AssistantToolVisualItem[]);
             return;
         }
         if (payload.type === "lifecycle") {

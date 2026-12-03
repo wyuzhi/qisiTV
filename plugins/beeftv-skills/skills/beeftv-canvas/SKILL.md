@@ -33,6 +33,7 @@ BeefTV 将全部能力统一归入 7 个命名空间，避免一次性把上百�
 - `beeftv-drama-precheck`：微短剧与 AI 短片上线前红线/同质化/穿帮预检、免费补加本地合规角标与导出分级整改报告。
 - `beeftv-feishu-review`：通过已连接的飞书 MCP 只读拉取文档/多维表格审片意见、联动画布低成本改稿，并在用户确认后回写结果。
 - `beeftv-dcc-handoff`：将已确认画布素材安全交接给本机 Blender / DaVinci Resolve MCP 做 3D 预演与后期调色并回收核验。
+- `beeftv-computer-use`：通过本机可选安装的开源 Cua Driver MCP 后台查看并操作无接口桌面软件（剪映、AE、PS、Keynote 等），读画面免打扰、写操作经确认卡批准。
 - `beeftv-ecosystem`：根据 API Key 与第三方文档配置模型渠道、离线试跑并热安装自定义声明式协议插件、配置联网搜索、安装市场/GitHub 技能与社区插件。
 
 ## 先读最窄范围

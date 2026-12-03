@@ -64,6 +64,7 @@ export function useAssistantSessionActions({
             run.turns = [];
             run.reasoning = [];
             run.reasoningOpen = {};
+            run.toolPreviews = [];
             run.plan = null;
             run.error = null;
             run.thinkingLevel = preferredThinkingLevelRef.current;
@@ -110,6 +111,7 @@ export function useAssistantSessionActions({
             // 激活成功但读取失败时阻止把旧显示当作新对话继续发送。
             run.historyLoaded = false;
             run.plan = null;
+            run.toolPreviews = [];
             run.thinkingLevel = null;
             run.contextUsage = null;
             run.compactNotice = null;
@@ -150,6 +152,7 @@ export function useAssistantSessionActions({
                 run.turns = [];
                 run.reasoning = [];
                 run.reasoningOpen = {};
+                run.toolPreviews = [];
                 run.plan = null;
                 run.error = null;
                 run.thinkingLevel = null;
@@ -253,6 +256,7 @@ export function useAssistantSessionActions({
             if (!isLiveRun(originNamespace, targetCanvas, run)) return false;
             run.historyLoaded = false;
             run.plan = null;
+            run.toolPreviews = [];
             run.error = null;
             run.compactNotice = "已从这一轮创建分支对话，可放心尝试不同创意方向。";
             if (await loadHistory(targetCanvas, forked.sessionId) && isLiveRun(originNamespace, targetCanvas, run)) {

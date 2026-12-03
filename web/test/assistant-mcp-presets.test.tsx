@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { AssistantMcpPresetGuide, AssistantMcpPresetPicker } from "@/pages/agents/assistant-mcp-preset-picker";
 import {
     ASSISTANT_MCP_PRESETS,
+    CUA_DRIVER_READ_ONLY_TOOLS,
     FEISHU_REVIEW_READ_ONLY_TOOLS,
     approvalPolicyShortLabel,
     findMcpPreset,
@@ -28,12 +29,13 @@ describe("Assistant MCP Presets & Guided Setup", () => {
         }
     });
 
-    test("包含飞书官方/HTTP、Blender 与 DaVinci Resolve 四个专业预设、精确评论工具及只读白名单", () => {
+    test("包含飞书官方/HTTP、Blender、DaVinci Resolve 与 Cua Driver 五个专业预设、精确评论工具及只读白名单", () => {
         expect(ASSISTANT_MCP_PRESETS.map((p) => p.id)).toEqual([
             "feishu-review",
             "feishu-http",
             "blender",
             "davinci-resolve",
+            "cua-driver",
         ]);
 
         const feishu = findMcpPreset("feishu-review")!;
@@ -92,6 +94,51 @@ describe("Assistant MCP Presets & Guided Setup", () => {
         expect(resolve.guidedFields.map((f) => f.key)).toEqual(["RESOLVE_SCRIPT_API", "RESOLVE_SCRIPT_LIB"]);
         expect(resolve.prerequisites.join(" ")).toContain("Python 3.10+");
         expect(resolve.prerequisites.join(" ")).toContain("npx davinci-resolve-mcp setup");
+
+        const cua = findMcpPreset("cua-driver")!;
+        expect(cua.transport).toBe("stdio");
+        expect(cua.command).toBe("cua-driver");
+        expect(cua.args).toEqual(["mcp", "--no-overlay"]);
+        expect(cua.approvalPolicy).toBe("ask_writes");
+        expect(cua.defaultEnv).toEqual({ CUA_DRIVER_RS_TELEMETRY_ENABLED: "0" });
+        expect(cua.readOnlyTools).toEqual(CUA_DRIVER_READ_ONLY_TOOLS);
+        expect(cua.readOnlyTools).toContain("list_apps");
+        expect(cua.readOnlyTools).toContain("list_windows");
+        expect(cua.readOnlyTools).toContain("get_window_state");
+        expect(cua.readOnlyTools).toContain("verify_state");
+        for (const blockedTool of [
+            "click",
+            "double_click",
+            "type_text",
+            "set_value",
+            "hotkey",
+            "invoke_menu",
+            "run_steps",
+            "run_script",
+            "launch_app",
+            "kill_app",
+            "clipboard_read",
+            "clipboard_write",
+            "browser_prepare",
+            "browser_navigate",
+            "browser_click",
+            "page",
+            "start_session",
+            "check_permissions",
+            "get_desktop_state",
+        ]) {
+            expect(cua.readOnlyTools).not.toContain(blockedTool);
+        }
+        expect(cua.installCommands?.map((item) => item.command)).toEqual([
+            "curl -fsSL https://cua.ai/install.sh | sh",
+            "irm https://cua.ai/install.ps1 | iex",
+            "cua-driver permissions grant",
+        ]);
+        const cuaGuideHtml = renderToStaticMarkup(
+            <AssistantMcpPresetGuide preset={cua} values={{}} onChangeValue={() => {}} />,
+        );
+        expect(cuaGuideHtml).toContain("https://cua.ai/install.sh");
+        expect(cuaGuideHtml).toContain("cua-driver permissions grant");
     });
 
     test("parseMcpJsonSnippet 与 parseReadOnlyToolsText 保留 description、approvalPolicy 与 readOnlyTools", () => {

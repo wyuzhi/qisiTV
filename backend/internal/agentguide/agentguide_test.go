@@ -23,8 +23,8 @@ func TestCurrentDescribesItsOwnText(t *testing.T) {
 		t.Fatalf("version %q must be the short content hash of %q", guide.Version, guide.ContentHash)
 	}
 	skills := ManagedSkills()
-	if len(skills) != 11 {
-		t.Fatalf("managed skills count = %d, want 11", len(skills))
+	if len(skills) != 12 {
+		t.Fatalf("managed skills count = %d, want 12", len(skills))
 	}
 	for _, item := range skills {
 		if len(item.Content) == 0 || !strings.HasPrefix(string(item.Content), "---\nname: "+item.Name+"\n") {
