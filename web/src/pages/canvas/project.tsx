@@ -308,7 +308,9 @@ function InfiniteCanvasPage() {
     }, [closeVersions, exitFocusMode, setAssistantOpen]);
     const composerRequestSeqRef = useRef(0);
     const [pendingComposerRequest, setPendingComposerRequest] = useState<AssistantComposerRequest | null>(null);
-    useEffect(() => { setPendingComposerRequest(null); }, [projectId]);
+    const [outlineOpen, setOutlineOpen] = useState(false);
+    const [assistantDropActive, setAssistantDropActive] = useState(false);
+    useEffect(() => { setPendingComposerRequest(null); setAssistantDropActive(false); }, [projectId]);
     const requestAssistantDraft = useCallback((text: string, nodeIds?: string[], options?: { autoSend?: boolean }) => {
         if (nodeIds?.length) {
             const selection = new Set(nodeIds);
@@ -319,6 +321,11 @@ function InfiniteCanvasPage() {
         openAssistant();
         setPendingComposerRequest({ id: ++composerRequestSeqRef.current, text, nodeIds, autoSend: options?.autoSend });
     }, [openAssistant, selectedNodeIdsRef, setSelectedConnectionId, setSelectedNodeIds]);
+    const requestAssistantNodeDrop = useCallback((nodeIds: string[]) => {
+        if (!nodeIds.length || readOnly || !internalAssistantEnabled) return;
+        openAssistant();
+        setPendingComposerRequest({ id: ++composerRequestSeqRef.current, text: "", nodeIds, insertNodeTokens: true });
+    }, [internalAssistantEnabled, openAssistant, readOnly]);
     const consumePendingComposerRequest = useCallback((requestId: number) => {
         setPendingComposerRequest((current) => (current?.id === requestId ? null : current));
     }, []);
@@ -514,7 +521,12 @@ function InfiniteCanvasPage() {
         cleanupCanvasFiles,
         message,
         onRequestAssistantDraft: readOnly || !internalAssistantEnabled ? undefined : requestAssistantDraft,
+        onDropNodesToAssistant: readOnly || !internalAssistantEnabled ? undefined : requestAssistantNodeDrop,
+        onAssistantDropHoverChange: setAssistantDropActive,
     });
+    useEffect(() => {
+        if (!mediaSelection.selectionController.isNodeDragging) setAssistantDropActive(false);
+    }, [mediaSelection.selectionController.isNodeDragging]);
     editGenerationInputRef.current = mediaSelection.canvasNodeActions.editGenerationInput;
 
     const actions = useCanvasProjectActions({
@@ -740,6 +752,9 @@ function InfiniteCanvasPage() {
                                 askSelectedNodes={askSelectedNodes}
                                 agentSpotlightEdgeIds={agentFollow.activeEdgeIds}
                                 agentSpotlight={agentFollow.stageSpotlight}
+                                outlineOpen={outlineOpen}
+                                onOutlineOpenChange={setOutlineOpen}
+                                onReferenceNodesToAssistant={readOnly || !internalAssistantEnabled ? undefined : requestAssistantNodeDrop}
                             />
 
                             <CanvasUploadModal open={uploads.uploadModalOpen} onClose={uploads.closeUploadModal} onUpload={uploads.handleUploadFiles} onImportUrl={uploads.handleImportUrl} />
@@ -835,6 +850,9 @@ function InfiniteCanvasPage() {
                         onOpenModelSettings={() => navigate("/settings?section=channels")}
                         pendingComposerRequest={pendingComposerRequest}
                         onConsumeComposerRequest={consumePendingComposerRequest}
+                        nodeDropActive={assistantDropActive}
+                        onSetPrimaryVersion={readOnly ? undefined : setPrimaryVersion}
+                        onSetBatchPrimary={readOnly ? undefined : mediaSelection.nodeEditor.setBatchPrimary}
                     />
                 ) : null}
                 <CanvasVersionHistory history={versions} />

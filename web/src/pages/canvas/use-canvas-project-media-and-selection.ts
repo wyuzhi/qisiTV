@@ -15,6 +15,7 @@ import {
     revealCanvasTargetNode,
 } from "@/lib/canvas/canvas-generation-failure-ux";
 import { workflowDropSlot } from "@/lib/canvas/reusable-workflow-instance";
+import { findAssistantDropZoneAtClientPoint } from "@/lib/canvas/canvas-node-dnd";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { isCanvasPointerMoving, resolvePromptDialogNode } from "./canvas-pointer-chrome";
 import { buildAnnotationReworkPrompt, buildVideoTimestampReworkPrompt } from "./canvas-assistant-director-actions";
@@ -86,6 +87,8 @@ type MediaAndSelectionParams = {
     cleanupCanvasFiles: (extra?: unknown) => void;
     message: ReturnType<typeof App.useApp>["message"];
     onRequestAssistantDraft?: (text: string, nodeIds?: string[], options?: { autoSend?: boolean }) => void;
+    onDropNodesToAssistant?: (nodeIds: string[]) => void;
+    onAssistantDropHoverChange?: (hovering: boolean) => void;
 };
 
 export function useCanvasProjectMediaAndSelection({
@@ -127,6 +130,8 @@ export function useCanvasProjectMediaAndSelection({
     cleanupCanvasFiles,
     message,
     onRequestAssistantDraft,
+    onDropNodesToAssistant,
+    onAssistantDropHoverChange,
 }: MediaAndSelectionParams) {
     const { containerRef, viewport, viewportRef, virtualizationViewport, size } = viewportState;
     const { focusCanvasNode, getCanvasCenter, screenToCanvas } = viewportController;
@@ -377,8 +382,18 @@ export function useCanvasProjectMediaAndSelection({
         onAltDragDuplicate: duplicateNodesByDelta,
         onBatchConnectionTarget: handleBatchConnectionTargetClick,
         onLinkedFolderDrop: archiveNodesToLinkedFolder,
-        onNodeDrop: workflowInstances.drop,
-        onNodeDropTarget: (ids, point) => {
+        onNodeDrop: (ids, point, clientPoint) => {
+            onAssistantDropHoverChange?.(false);
+            if (!readOnly && onDropNodesToAssistant && clientPoint && findAssistantDropZoneAtClientPoint(clientPoint.x, clientPoint.y)) {
+                onDropNodesToAssistant(ids);
+                return true;
+            }
+            return workflowInstances.drop(ids, point);
+        },
+        onNodeDropTarget: (ids, point, clientPoint) => {
+            const hoveringAssistant = Boolean(!readOnly && onDropNodesToAssistant && clientPoint && findAssistantDropZoneAtClientPoint(clientPoint.x, clientPoint.y));
+            onAssistantDropHoverChange?.(hoveringAssistant);
+            if (hoveringAssistant) return undefined;
             const source = ids.length === 1 ? nodesRef.current.find((node) => node.id === ids[0]) : undefined;
             return source ? workflowDropSlot(nodesRef.current, source, point)?.id : undefined;
         },

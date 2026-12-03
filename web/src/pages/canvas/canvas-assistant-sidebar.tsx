@@ -7,6 +7,7 @@ import { CreativeBibleDrawer } from "@/components/project/creative-bible-drawer"
 import { AppDrawer } from "@/components/ui/product/app-drawer";
 import { assetLibraryQueryKey, assetPickerQueryKey } from "@/components/assets/asset-view-session";
 import { appQueryClient } from "@/lib/query-client";
+import { insertCanvasNodeTokensInDraft } from "@/lib/canvas/canvas-node-dnd";
 import { referencedAssetIdsInPrompt, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { AssistantAttachment, AssistantGenerationProposal, AssistantSkillSelection, AssistantPlan, CreateAssistantMandateInput } from "@/services/api/agent-assistant";
 import type { CanvasNodeData } from "@/types/canvas";
@@ -26,6 +27,7 @@ import { CanvasAssistantComposer } from "./canvas-assistant-composer";
 import { CanvasAssistantHeader } from "./canvas-assistant-header";
 import { CanvasAssistantApprovalCard, CanvasAssistantMandateBar } from "./canvas-assistant-approval-card";
 import { CanvasAssistantReply, CanvasAssistantTurnView, CanvasAssistantUserMessage } from "./canvas-assistant-turn";
+import { buildCandidatePickPrompt, type AssistantCompareCandidate } from "./canvas-assistant-version-compare";
 import { AssistantReasoning } from "@/components/ai/message-reasoning";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { ASSISTANT_LIVE_TURN_KEY, ASSISTANT_MAX_WIDTH, ASSISTANT_MIN_WIDTH, type CanvasAssistantController } from "./use-canvas-assistant";
@@ -61,6 +63,9 @@ type Props = {
     onSkillsLoaded?: (skills: Skill[]) => void;
     pendingComposerRequest?: AssistantComposerRequest | null;
     onConsumeComposerRequest?: (requestId: number) => void;
+    nodeDropActive?: boolean;
+    onSetPrimaryVersion?: (nodeId: string) => void;
+    onSetBatchPrimary?: (child: CanvasNodeData) => void;
 };
 
 const CREATE_LAUNCHPAD_DRAFT_KEY = "__create_launchpad__";
@@ -93,6 +98,8 @@ export function CanvasAssistantSidebar(props: Props) {
     const { assistant, dockable, readOnly, selectedNodeIds, references, onLocateNodes, onRunProposal, onOpenModelSettings } = props;
     const isPage = props.layout === "page";
     const [draft, setDraft] = useState("");
+    const draftRef = useRef(draft);
+    draftRef.current = draft;
     const [attachments, setAttachments] = useState<AssistantAttachment[]>([]);
     const [selectedSkills, setSelectedSkills] = useState<AssistantSkillSelection[]>([]);
     const [pendingMandateDraft, setPendingMandateDraft] = useState<CreateAssistantMandateInput | null>(null);
@@ -116,6 +123,7 @@ export function CanvasAssistantSidebar(props: Props) {
     const [activeStarterId, setActiveStarterId] = useState<string | null>(null);
     const [requestedSkillId, setRequestedSkillId] = useState("");
     const [creatingCanvas, setCreatingCanvas] = useState(false);
+    const [composerCaretRequest, setComposerCaretRequest] = useState<{ offset: number; key: number } | null>(null);
     const creatingCanvasGenRef = useRef(0);
     const mountedRef = useRef(true);
     const appliedInitialQueryRef = useRef("");
@@ -312,12 +320,26 @@ export function CanvasAssistantSidebar(props: Props) {
         setResultSelection(current => ({ sessionId: assistant.sessionId!, nodeIds: [...new Set([...(current?.sessionId === assistant.sessionId ? current.nodeIds : []), ...nodeIds])] }));
     }, [assistant.compacting, assistant.sessionId, assistant.sessionBusy, assistant.streaming, inputReady, readOnly]);
 
+    const insertDroppedNodeTokens = useCallback((nodeIds: string[]) => {
+        if (readOnly || !inputReady || !nodeIds.length) return;
+        setActiveSidePanelId("assistant");
+        const inserted = insertCanvasNodeTokensInDraft(draftRef.current, nodeIds);
+        draftRef.current = inserted.nextValue;
+        setDraft(inserted.nextValue);
+        setComposerCaretRequest((prev) => ({ offset: inserted.cursor, key: (prev?.key || 0) + 1 }));
+    }, [inputReady, readOnly]);
+
     const { pendingComposerRequest, onConsumeComposerRequest } = props;
     useEffect(() => {
         if (!pendingComposerRequest || !inputReady || readOnly) return;
         if (lastConsumedComposerRequestIdRef.current === pendingComposerRequest.id) return;
         lastConsumedComposerRequestIdRef.current = pendingComposerRequest.id;
         setActiveSidePanelId("assistant");
+        if (pendingComposerRequest.insertNodeTokens && pendingComposerRequest.nodeIds?.length) {
+            insertDroppedNodeTokens(pendingComposerRequest.nodeIds);
+            onConsumeComposerRequest?.(pendingComposerRequest.id);
+            return;
+        }
         setSelectionAttached(true);
         const canAutoSend = Boolean(
             pendingComposerRequest.autoSend
@@ -342,7 +364,7 @@ export function CanvasAssistantSidebar(props: Props) {
             }));
         }
         onConsumeComposerRequest?.(pendingComposerRequest.id);
-    }, [assistant, inputReady, onConsumeComposerRequest, pendingComposerRequest, readOnly]);
+    }, [assistant, inputReady, insertDroppedNodeTokens, onConsumeComposerRequest, pendingComposerRequest, readOnly]);
 
     const requestLowResSample = useCallback((action: ProposalLowResSampleAction) => {
         if (readOnly || assistant.streaming || assistant.sessionBusy || assistant.compacting || assistant.awaitingReceipt) return;
@@ -350,6 +372,17 @@ export function CanvasAssistantSidebar(props: Props) {
         const targetNodeIds = !props.nodes || props.nodes.some((node) => node.id === action.nodeId) ? [action.nodeId] : [];
         void assistant.send(action.prompt, targetNodeIds, [], {});
     }, [assistant, props.nodes, readOnly]);
+
+    const handlePickVersionCandidate = useCallback((candidate: AssistantCompareCandidate, action: "upscale" | "proceed") => {
+        if (readOnly || assistant.streaming || assistant.sessionBusy || assistant.compacting || assistant.awaitingReceipt) return;
+        if (candidate.node.metadata?.batchRootId) {
+            props.onSetBatchPrimary?.(candidate.node);
+        } else if (candidate.node.metadata?.versionOfNodeId || candidate.node.metadata?.versionPrimary !== undefined) {
+            props.onSetPrimaryVersion?.(candidate.node.id);
+        }
+        followLatestRef.current = true;
+        void assistant.send(buildCandidatePickPrompt(candidate, action), [candidate.node.id], [], {});
+    }, [assistant, props.onSetBatchPrimary, props.onSetPrimaryVersion, readOnly]);
 
     const send = useCallback(async () => {
         const text = draft;
@@ -511,6 +544,16 @@ export function CanvasAssistantSidebar(props: Props) {
             onOpenSkills={() => { setSkillsOpen(value => !value); setReferencePickerOpen(false); void loadSkills(); }}
             referencesActive={referencePickerOpen}
             skillsActive={skillsOpen}
+            availableSkills={availableSkills}
+            selectedSkills={inputReady ? selectedSkills : []}
+            skillsLoading={skillsLoading}
+            skillsError={skillsError}
+            onRequestSkills={loadSkills}
+            onInstallSkill={readOnly ? undefined : () => { setSkillInstallGeneration(inputGeneration.current); setSkillInstallOpen(true); }}
+            onSelectSlashSkill={(skill) => setSelectedSkills((items) => items.some((item) => item.skillId === skill.skillId) ? items.filter((item) => item.skillId !== skill.skillId) : [...items, skillSelectionFromSkill(skill)])}
+            onDropNodes={insertDroppedNodeTokens}
+            nodeDropActive={props.nodeDropActive}
+            externalCaretRequest={composerCaretRequest}
             inputContent={<>
                 <CanvasAssistantAttachments attachments={inputReady ? attachments : []} onChange={(index, value) => setAttachments(items => items.map((item, i) => i === index ? value : item))} onRemove={index => setAttachments(items => items.filter((_, i) => i !== index))} />
                 {(inputReady ? uploads : []).map(item => <div key={item.id} className="canvas-assistant-notice" role="status"><span>{item.file.name} · {item.busy ? "正在保存素材…" : item.error}</span>
@@ -560,6 +603,7 @@ export function CanvasAssistantSidebar(props: Props) {
                     onFork={!readOnly && Boolean(assistant.sessionId?.startsWith("durable:")) ? (turnId) => void assistant.forkSession(turnId) : undefined}
                     onRunProposal={onRunProposal}
                     onRequestLowResSample={!readOnly ? requestLowResSample : undefined}
+                    onPickVersionCandidate={!readOnly ? handlePickVersionCandidate : undefined}
                     onRunScriptProposal={(proposal, turnId, alwaysAllow) => void assistant.runScriptProposal(proposal, turnId, alwaysAllow)}
                     runningScriptProposalIds={assistant.runningScriptProposalIds}
                     scriptProposalFeedback={assistant.scriptProposalFeedback}

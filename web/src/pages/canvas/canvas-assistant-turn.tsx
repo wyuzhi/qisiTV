@@ -17,6 +17,8 @@ import { videoPricingDisplayLines } from "@/lib/video-pricing";
 import { CanvasAssistantAttachments } from "./canvas-assistant-attachments";
 import { AssistantFileDeliverableCard, CanvasAssistantOutputs } from "./canvas-assistant-outputs";
 import { CanvasAssistantMediaFacts } from "./canvas-assistant-media-facts";
+import { resolveTurnComparisonGroup, type AssistantCompareCandidate } from "./canvas-assistant-version-compare";
+import { CanvasAssistantVersionCompareCard } from "./canvas-assistant-version-compare-card";
 import { AssistantReasoning } from "@/components/ai/message-reasoning";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { formatAssistantDiagnostics } from "@/services/diagnostics/assistant-diagnostics";
@@ -45,6 +47,7 @@ type Props = {
     onContinue?: () => void;
     nodes?: CanvasNodeData[];
     onCheckResults?: (nodeIds: string[]) => void;
+    onPickVersionCandidate?: (candidate: AssistantCompareCandidate, action: "upscale" | "proceed") => void;
     /** 思考区域是否展开；展开状态由调用方按回合持有，这里只负责显示。 */
     reasoningOpen?: boolean;
     onReasoningOpenChange?: (open: boolean) => void;
@@ -79,9 +82,10 @@ export function CanvasAssistantUserMessage({ text, selectedCount, continuationId
     );
 }
 
-export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, handledProposals, proposalFeedback, runningProposalIds, generationDisabled, hasActiveMandate, onLocate, onUndo, onFork, onRunProposal, onRequestLowResSample, onRunScriptProposal, runningScriptProposalIds, scriptProposalFeedback, onDismissProposal, onOpenInCanvas, onContinue, nodes, onCheckResults, reasoningOpen, onReasoningOpenChange }: Props) {
+export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, handledProposals, proposalFeedback, runningProposalIds, generationDisabled, hasActiveMandate, onLocate, onUndo, onFork, onRunProposal, onRequestLowResSample, onRunScriptProposal, runningScriptProposalIds, scriptProposalFeedback, onDismissProposal, onOpenInCanvas, onContinue, nodes, onCheckResults, onPickVersionCandidate, reasoningOpen, onReasoningOpenChange }: Props) {
     const { message } = App.useApp();
     const [copiedReply, setCopiedReply] = useState(false);
+    const [pickedCandidateId, setPickedCandidateId] = useState<string | null>(null);
     const copyTimerRef = useRef<number | null>(null);
     useEffect(() => () => {
         if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
@@ -90,6 +94,7 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
     const toolCardEntries = usePluginSlot("assistant.toolCard");
     const summary = assistantChangeSummary(turn.change);
     const changedNodeIds = assistantChangedNodeIds(turn.change);
+    const comparisonGroup = nodes?.length ? resolveTurnComparisonGroup(turn, nodes) : null;
     const changedCanvasCount = new Set(turn.change?.canvasChanges?.map(item => item.canvasId) || []).size;
     const failedActions = assistantUnresolvedFailures(turn.toolCalls);
     const undone = Boolean(status?.undone);
@@ -154,6 +159,18 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
                 );
             })}
             {turn.outputs?.length ? <CanvasAssistantOutputs outputs={turn.outputs} /> : null}
+            {comparisonGroup && !undone ? (
+                <CanvasAssistantVersionCompareCard
+                    group={comparisonGroup}
+                    disabled={generationDisabled}
+                    selectedCandidateId={pickedCandidateId}
+                    onLocate={onLocate}
+                    onPickCandidate={onPickVersionCandidate ? (candidate, action) => {
+                        setPickedCandidateId(candidate.node.id);
+                        onPickVersionCandidate(candidate, action);
+                    } : undefined}
+                />
+            ) : null}
             {turn.cancelled && stoppedWithChanges ? (
                 <div className="canvas-assistant-incomplete" role="status">
                     <strong>这一条已经停下了</strong>

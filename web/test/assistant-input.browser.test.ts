@@ -880,3 +880,69 @@ test("thinking level switcher, context usage pill, manual compaction, and 16-ite
     expect(await page.getByRole("button", { name: "压缩上下文", exact: true }).count()).toBe(0);
     await page.close();
 }, 45000);
+
+test("slash / skill picker mounts skill with Enter without submitting and composer accepts dropped canvas nodes", async () => {
+    running = false;
+    cancelled = false;
+    turns.length = 0;
+    installedSkills = [
+        { skillId: "storyboard", versionId: "v1", contentHash: "a".repeat(64), skillName: "分镜检查", version: "1.0", status: 1, isAdded: true, sourceType: "builtin", description: "检查镜头连贯性" },
+        { skillId: "drama", versionId: "v2", contentHash: "b".repeat(64), skillName: "微短剧预检", version: "1.0", status: 1, isAdded: true, sourceType: "builtin", description: "成片合规与精品体检" },
+    ];
+    const page = await browser.newPage({ viewport: { width: 420, height: 840 } });
+    await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
+    await page.evaluate(() => new Promise<void>(resolve => {
+        const req = indexedDB.deleteDatabase("beeftv-assistant-input");
+        req.onsuccess = req.onerror = req.onblocked = () => resolve();
+    }));
+    await page.reload();
+
+    const chatsBefore = chats.length;
+    const textbox = page.getByRole("textbox", { name: "给助手的消息" });
+    await textbox.click();
+    await page.keyboard.type("/");
+    const menu = page.getByRole("listbox", { name: "快捷选择技能" });
+    await menu.waitFor({ timeout: 5000 });
+    // 点击浮层外应自动关闭，避免浮层残留并阻塞键盘
+    await page.locator(".canvas-assistant-log").click({ position: { x: 24, y: 24 } });
+    await menu.waitFor({ state: "hidden" });
+
+    // 重新输入 /预检，回车挂载技能而不误发消息
+    await textbox.click();
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type("/预检");
+    await menu.waitFor({ timeout: 5000 });
+    await menu.getByRole("option", { name: /微短剧预检/ }).waitFor();
+    await page.keyboard.press("Enter");
+    await menu.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "移除技能 微短剧预检", exact: true }).waitFor();
+    expect(chats.length).toBe(chatsBefore);
+
+    // 模拟从左侧大纲拖拽节点落入助手输入区，并确认紧接着再用 / 选第二个技能仍正常
+    await page.evaluate(() => {
+        const zone = document.querySelector<HTMLElement>('[data-assistant-node-dropzone="true"]');
+        if (!zone) throw new Error("missing assistant dropzone");
+        const dt = new DataTransfer();
+        dt.setData("application/x-beeftv-canvas-node", JSON.stringify({ nodeIds: ["n1"] }));
+        zone.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: dt }));
+    });
+    await page.waitForFunction(() => {
+        const el = document.querySelector<HTMLElement>('[role="textbox"]');
+        return Boolean(el?.textContent?.includes("画布人像") || el?.innerHTML?.includes("node:n1"));
+    }, undefined, { timeout: 5000 });
+    await page.keyboard.type("/分镜");
+    await menu.waitFor({ timeout: 5000 });
+    await page.keyboard.press("Enter");
+    await menu.waitFor({ state: "hidden" });
+    await page.getByRole("button", { name: "移除技能 分镜检查", exact: true }).waitFor();
+
+    const sent = page.waitForResponse(response => response.url().endsWith("/assistant/chat"));
+    await page.getByRole("button", { name: "发送", exact: true }).click();
+    await sent;
+    expect(chats.at(-1)?.message).toContain("@[node:n1]");
+    expect(chats.at(-1)?.skills).toEqual([
+        { skillId: "drama", versionId: "v2", contentHash: "b".repeat(64) },
+        { skillId: "storyboard", versionId: "v1", contentHash: "a".repeat(64) },
+    ]);
+    await page.close();
+}, 25000);

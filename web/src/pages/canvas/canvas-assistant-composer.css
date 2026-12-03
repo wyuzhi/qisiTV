@@ -471,3 +471,24 @@
 }
 .canvas-assistant-picker button:hover { background: var(--surface-hover); }
 .canvas-assistant-picker button[aria-pressed="true"] { background: var(--control-selected-bg); font-weight: 500; }
+
+/* 拖拽画布节点进入对话的高亮反馈 */
+.canvas-assistant-composer[data-node-drop-active="true"] {
+    border-color: var(--director-accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--director-accent) 26%, transparent);
+    background: color-mix(in srgb, var(--director-accent) 6%, var(--card));
+}
+.canvas-assistant-drop-banner {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: var(--r-md);
+    border: 1px dashed var(--director-accent);
+    background: color-mix(in srgb, var(--director-accent) 12%, var(--card));
+    color: var(--foreground);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+}

@@ -7,6 +7,7 @@ import { CanvasLeaferGraphicsLayer } from "@/components/canvas/canvas-leafer-gra
 import { CanvasLodLayer } from "@/components/canvas/canvas-lod-layer";
 import { CanvasNodeActionContext } from "@/components/canvas/canvas-node-action-context";
 import { CanvasNodeGraphContext, type CanvasNodeGraphContextValue } from "@/components/canvas/canvas-node-graph-context";
+import { CanvasNodeOutlinePanel } from "@/components/canvas/canvas-node-outline-panel";
 import { CanvasToolbar } from "@/components/canvas/canvas-toolbar";
 import { InfiniteCanvas } from "@/components/canvas/infinite-canvas";
 import { resolveRenderedCanvasConnections } from "@/lib/canvas/canvas-connection-policy";
@@ -66,6 +67,9 @@ export type CanvasProjectStageProps = {
     askSelectedNodes: () => void;
     agentSpotlightEdgeIds?: Set<string>;
     agentSpotlight?: AgentStageSpotlight | null;
+    outlineOpen?: boolean;
+    onOutlineOpenChange?: (open: boolean) => void;
+    onReferenceNodesToAssistant?: (nodeIds: string[]) => void;
 };
 
 export function CanvasProjectStage(props: CanvasProjectStageProps) {
@@ -281,6 +285,26 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
     return (
         <>
             <div className="relative flex min-h-0 min-w-0 flex-1">
+                {!focusMode && !versions.preview && props.onOutlineOpenChange ? (
+                    <CanvasNodeOutlinePanel
+                        nodes={nodes}
+                        selectedNodeIds={selectedNodeIds}
+                        open={Boolean(props.outlineOpen)}
+                        onOpenChange={props.onOutlineOpenChange}
+                        canReference={!readOnly && Boolean(props.onReferenceNodesToAssistant)}
+                        onReferenceNode={props.onReferenceNodesToAssistant}
+                        onLocateNode={(nodeId, options) => {
+                            if (options?.multi) {
+                                const next = new Set(selectedNodeIds);
+                                if (next.has(nodeId)) next.delete(nodeId);
+                                else next.add(nodeId);
+                                pageUi.getState().setSelectedNodeIds(next);
+                                return;
+                            }
+                            mediaSelection.locateCanvasNode(nodeId, { openPromptPanel: false, openToolbar: false });
+                        }}
+                    />
+                ) : null}
                 <div className="relative min-w-0 flex-1 overflow-hidden">
                     <InfiniteCanvas
                         interactive={!versions.preview && !readOnly}

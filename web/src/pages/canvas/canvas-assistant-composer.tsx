@@ -1,12 +1,15 @@
 import { Button, Popover, Select, Tooltip } from "antd";
 import { ArrowUp, Check, Eye, ImagePlus, Minimize2, Paperclip, ShieldCheck, SlidersHorizontal, Sparkles, Square, X, Zap } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
+import { CANVAS_OUTLINE_NODE_DND_TYPE, parseCanvasNodeDragPayload } from "@/lib/canvas/canvas-node-dnd";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
-import type { AssistantContextUsage, AssistantPermissionMode, AssistantProductionMandate, AssistantThinkingLevel, CreateAssistantMandateInput } from "@/services/api/agent-assistant";
+import type { AssistantContextUsage, AssistantPermissionMode, AssistantProductionMandate, AssistantSkillSelection, AssistantThinkingLevel, CreateAssistantMandateInput } from "@/services/api/agent-assistant";
+import type { Skill } from "@/services/api/skills";
 import { formatMandateCny } from "./canvas-assistant-approval-card";
 import { CanvasAssistantModelPicker } from "./canvas-assistant-model-picker";
+import { CanvasAssistantSlashMenu, useAssistantSlashSkill } from "./canvas-assistant-slash-menu";
 import "./canvas-assistant-composer.css";
 
 const LINE_HEIGHT = 21;
@@ -124,6 +127,16 @@ type Props = {
     compacting?: boolean;
     compactNotice?: string | null;
     onCompact?: () => void;
+    availableSkills?: Skill[];
+    selectedSkills?: AssistantSkillSelection[];
+    skillsLoading?: boolean;
+    skillsError?: string;
+    onSelectSlashSkill?: (skill: Skill) => void;
+    onRequestSkills?: () => void;
+    onInstallSkill?: () => void;
+    onDropNodes?: (nodeIds: string[]) => void;
+    nodeDropActive?: boolean;
+    externalCaretRequest?: { offset: number; key: number } | null;
 };
 
 export function CanvasAssistantComposer({
@@ -166,6 +179,16 @@ export function CanvasAssistantComposer({
     compacting,
     compactNotice,
     onCompact,
+    availableSkills = [],
+    selectedSkills = [],
+    skillsLoading = false,
+    skillsError = "",
+    onSelectSlashSkill,
+    onRequestSkills,
+    onInstallSkill,
+    onDropNodes,
+    nodeDropActive = false,
+    externalCaretRequest = null,
 }: Props) {
     const [contentHeight, setContentHeight] = useState(LINE_HEIGHT);
     const [execMenuOpen, setExecMenuOpen] = useState(false);
@@ -174,7 +197,39 @@ export function CanvasAssistantComposer({
     const [customBudgetText, setCustomBudgetText] = useState("");
     const [customBudgetError, setCustomBudgetError] = useState("");
     const [mandateAllowUnquoted, setMandateAllowUnquoted] = useState(false);
+    const [selectionRange, setSelectionRange] = useState({ start: 0, end: 0 });
+    const caretSeqRef = useRef(0);
+    const [caretRequest, setCaretRequest] = useState<{ offset: number; key: number } | null>(null);
+    const [htmlNodeDragOver, setHtmlNodeDragOver] = useState(false);
+    const inputHostRef = useRef<HTMLDivElement>(null);
     const fileInput = useRef<HTMLInputElement>(null);
+
+    const requestCaretOffset = (offset: number) => {
+        setSelectionRange({ start: offset, end: offset });
+        setCaretRequest({ offset, key: ++caretSeqRef.current });
+    };
+
+    useEffect(() => {
+        if (!externalCaretRequest) return;
+        requestCaretOffset(externalCaretRequest.offset);
+    }, [externalCaretRequest]);
+
+    const effectiveSelectionStart = Math.min(selectionRange.start, value.length);
+    const effectiveSelectionEnd = Math.min(selectionRange.end, value.length);
+    const slash = useAssistantSlashSkill({
+        value,
+        selectionStart: effectiveSelectionStart,
+        selectionEnd: effectiveSelectionEnd,
+        disabled: disabled || streaming,
+        availableSkills,
+        skillsLoading,
+        skillsError,
+        onChange,
+        onSelectSkill: onSelectSlashSkill,
+        onRequestSkills,
+        onCaretMove: requestCaretOffset,
+    });
+    const isNodeDropHighlighted = !disabled && (nodeDropActive || htmlNodeDragOver);
     const height = Math.min(MAX_LINES * LINE_HEIGHT, Math.max(MIN_LINES * LINE_HEIGHT, contentHeight));
     const canSend = !disabled && !compacting && (!streaming || canSupplement) && !supplementBusy && !inputBusy && !sendBlocked && (Boolean(value.trim()) || Boolean(hasAttachments));
     const showContext = Boolean(contextUsage && (contextUsage.estimatedTokens > 0 || canCompact));
@@ -283,11 +338,51 @@ export function CanvasAssistantComposer({
         <div className="canvas-assistant-composer-wrap">
             <footer
                 className="canvas-assistant-composer"
-                onDragOver={event => { if (onFiles && !disabled && event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.stopPropagation(); } }}
-                onDrop={event => { if (onFiles && !disabled && event.dataTransfer.files.length) { event.preventDefault(); event.stopPropagation(); onFiles([...event.dataTransfer.files]); } }}
+                data-assistant-node-dropzone={!disabled && onDropNodes ? "true" : undefined}
+                data-node-drop-active={isNodeDropHighlighted ? "true" : undefined}
+                onDragOver={event => {
+                    if (disabled) return;
+                    const types = event.dataTransfer.types;
+                    if (onDropNodes && types.includes(CANVAS_OUTLINE_NODE_DND_TYPE)) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        event.dataTransfer.dropEffect = "copy";
+                        if (!htmlNodeDragOver) setHtmlNodeDragOver(true);
+                        return;
+                    }
+                    if (onFiles && types.includes("Files")) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                    }
+                }}
+                onDragLeave={event => {
+                    if (htmlNodeDragOver && !event.currentTarget.contains(event.relatedTarget as Node | null)) {
+                        setHtmlNodeDragOver(false);
+                    }
+                }}
+                onDrop={event => {
+                    setHtmlNodeDragOver(false);
+                    if (disabled) return;
+                    const rawNodePayload = event.dataTransfer.getData(CANVAS_OUTLINE_NODE_DND_TYPE);
+                    if (onDropNodes && rawNodePayload) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        const ids = parseCanvasNodeDragPayload(rawNodePayload);
+                        if (ids.length) onDropNodes(ids);
+                        return;
+                    }
+                    if (onFiles && event.dataTransfer.files.length) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onFiles([...event.dataTransfer.files]);
+                    }
+                }}
                 onPasteCapture={event => { const files = [...event.clipboardData.files]; if (onFiles && !disabled && files.length) { event.preventDefault(); event.stopPropagation(); onFiles(files); const text = event.clipboardData.getData("text/plain"); if (text) onChange(value + text); } }}
             >
                 <input ref={fileInput} type="file" multiple hidden aria-label="添加文件或素材" onChange={event => { onFiles?.([...event.target.files || []]); event.target.value = ""; }} />
+                {isNodeDropHighlighted ? (
+                    <div className="canvas-assistant-drop-banner" role="status">松开即可将画布节点引用到对话</div>
+                ) : null}
                 {!streaming && selectionAttached && selectedCount > 0 ? (
                     <div className="canvas-assistant-chips">
                         <span className="canvas-assistant-chip">
@@ -301,11 +396,15 @@ export function CanvasAssistantComposer({
 
                 {inputContent}
 
-                <div className="canvas-assistant-input" style={{ height: height + 10 }}>
+                <div ref={inputHostRef} className="canvas-assistant-input" style={{ height: height + 10 }}>
                     <CanvasResourceMentionTextarea
                         value={value}
                         references={references}
                         onChange={onChange}
+                        onSelectionRangeChange={setSelectionRange}
+                        caretRequest={caretRequest}
+                        onBeforeKeyDown={slash.handleBeforeKeyDown}
+                        onBlur={() => slash.dismiss()}
                         onFocus={() => {
                             if (execMenuOpen) setExecMenuOpen(false);
                             if (settingsMenuOpen) setSettingsMenuOpen(false);
@@ -316,8 +415,24 @@ export function CanvasAssistantComposer({
                         className="thin-scrollbar h-full w-full resize-none overflow-y-auto border-none bg-transparent px-1.5 py-1 text-[var(--fs-caption)] leading-[21px] !shadow-none !outline-none !ring-0 focus:!shadow-none focus:!outline-none focus:!ring-0 placeholder:text-[var(--muted-foreground)]"
                         onContentSizeChange={setContentHeight}
                         disabled={disabled}
-                        placeholder={streaming ? "补充这次创作的要求…" : "描述你的想法，或用 @ 引用素材"}
+                        placeholder={streaming ? "补充这次创作的要求…" : "描述你的想法，输入 @ 引用素材，/ 选择技能"}
                         aria-label="给助手的消息"
+                    />
+                    <CanvasAssistantSlashMenu
+                        open={slash.open}
+                        anchor={inputHostRef.current?.querySelector<HTMLElement>('[role="textbox"], textarea') || inputHostRef.current}
+                        cursorOffset={effectiveSelectionEnd}
+                        query={slash.query}
+                        skills={slash.skills}
+                        selectedSkills={selectedSkills}
+                        loading={skillsLoading}
+                        error={skillsError}
+                        activeIndex={slash.activeIndex}
+                        onActiveIndexChange={slash.setActiveIndex}
+                        onSelect={slash.selectSkill}
+                        onClose={slash.dismiss}
+                        onInstall={onInstallSkill}
+                        onRetry={onRequestSkills}
                     />
                 </div>
 
