@@ -1,10 +1,9 @@
-import { Dropdown } from "antd";
-import { ArrowUpRight, FolderClock, Images, SquarePen } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 
+import { WorkspaceRunningCapsule } from "@/components/layout/workspace-running-capsule";
 import { buildCanvasAgentMentionReferences } from "@/lib/canvas/canvas-resource-references";
-import { listCanvasWorkspaceProjectRoots } from "@/lib/canvas/canvas-workspace-project";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
 import { navigateToSettings } from "@/lib/settings-navigation";
 import { CanvasAssistantSidebar, type AssistantPageStarter } from "@/pages/canvas/canvas-assistant-sidebar";
@@ -20,8 +19,8 @@ import {
 } from "@/services/local-workspace-repository";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
+import { useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
-import { CreationConversationArchiveDrawer } from "./creation-conversation-archive-drawer";
 import "./create-agent-home.css";
 
 const EMPTY_NODES: CanvasNodeData[] = [];
@@ -32,6 +31,7 @@ export const COMMERCIAL_WORKFLOW_STARTERS: readonly AssistantPageStarter[] = [
         id: "viral-video-clone",
         skillId: "viral-video-clone",
         title: "爆款视频复刻",
+        shortTitle: "爆款复刻",
         description: "拆爆款结构与台词，480p 试样验收后批量出片",
         prompt: "请使用爆款视频复刻工作流：先帮我拆解我上传的参考爆款视频的节奏结构、画面镜头与钩子台词，再结合我的品牌/产品信息出 480p 试样供验收，确认后再批量出片。",
     },
@@ -39,6 +39,7 @@ export const COMMERCIAL_WORKFLOW_STARTERS: readonly AssistantPageStarter[] = [
         id: "product-multilingual-ugc",
         skillId: "product-multilingual-ugc",
         title: "产品图多语种 UGC 带货",
+        shortTitle: "多语种带货",
         description: "1–3 张商品图出 3 个 5s 钩子 AB 测与多语原生口播",
         prompt: "请使用产品图多语种 UGC 带货工作流：基于我提供的商品图，设计 3 个不同角度的 5 秒黄金钩子 AB 测方案，并生成适配目标市场的多语种原生口播带货成片。",
     },
@@ -46,6 +47,7 @@ export const COMMERCIAL_WORKFLOW_STARTERS: readonly AssistantPageStarter[] = [
         id: "talking-head-auto-edit",
         skillId: "talking-head-auto-edit",
         title: "口播视频自动精剪包装",
+        shortTitle: "口播精剪",
         description: "免费去气口加字幕，智能标出枯燥段一键补 B-Roll",
         prompt: "请使用口播视频自动精剪包装工作流：帮我去除口播素材里的静音气口与卡顿、自动生成高亮字幕，并标记出画面单调的枯燥段给出可一键补充的 B-Roll 方案。",
     },
@@ -53,6 +55,7 @@ export const COMMERCIAL_WORKFLOW_STARTERS: readonly AssistantPageStarter[] = [
         id: "beeftv-drama-precheck",
         skillId: "beeftv-drama-precheck",
         title: "微短剧过审与精品预检",
+        shortTitle: "短剧预检",
         description: "查红线、同质化与画面穿帮，免费补加「AI生成」角标",
         prompt: "请使用微短剧过审与精品预检工作流：先免费体检我上传的视频黑场静音并本地转写台词，排查违规红线、低质同质化套路、字幕错别字、画面穿帮与缺失 AI 标识，按需免费补加本地「AI生成」合规角标并导出分级整改报告。",
     },
@@ -75,9 +78,9 @@ export default function CreatePage() {
     const [searchParams, setSearchParams] = useSearchParams();
     const brandName = useAppearanceStore((state) => state.appearance.brandName);
     const localProjects = useCanvasStore((state) => state.projects);
+    const sessionsByCanvas = useWorkspaceMultiProjectStore((state) => state.sessionsByCanvas);
+    const pendingApprovals = useWorkspaceMultiProjectStore((state) => state.pendingApprovals);
     const [addedSkills, setAddedSkills] = useState<Skill[]>([]);
-    const [ensuringCanvas, setEnsuringCanvas] = useState(false);
-    const [archiveOpen, setArchiveOpen] = useState(false);
     const mountedRef = useRef(true);
 
     useEffect(() => {
@@ -106,12 +109,10 @@ export default function CreatePage() {
     connectionsRef.current = connections;
 
     const references = useMemo(() => buildCanvasAgentMentionReferences(nodes), [nodes]);
-    const recentProjects = useMemo(
-        () => listCanvasWorkspaceProjectRoots(localProjects)
-            .slice()
-            .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-            .slice(0, 12),
-        [localProjects],
+
+    const runningSessions = useMemo(
+        () => Object.values(sessionsByCanvas).filter((item) => item.busy),
+        [sessionsByCanvas],
     );
 
     useEffect(() => {
@@ -137,6 +138,15 @@ export default function CreatePage() {
         },
     });
 
+    useEffect(() => {
+        if (canvasId) {
+            useWorkspaceMultiProjectStore.getState().markCanvasVisited(canvasId);
+        }
+        if (!embedded) {
+            void useWorkspaceMultiProjectStore.getState().refreshSummary({ activeCanvasId: canvasId });
+        }
+    }, [assistant.streaming, canvasId, embedded]);
+
     const continuation = useCanvasAssistantContinuation(assistant, Boolean(canvasId) && !embedded);
 
     const { runAssistantProposal, assistantProposalFeedback, runningProposalIds } = useCanvasAssistantProposal({
@@ -158,16 +168,11 @@ export default function CreatePage() {
     const handleEnsureCanvas = useCallback(
         async (input: { text: string; starterTitle?: string }) => {
             const startCanvasId = canvasIdRef.current;
-            setEnsuringCanvas(true);
-            try {
-                const title = deriveCanvasTitle(input.text, input.starterTitle);
-                const { id } = await createLocalCanvasProject(title);
-                if (!mountedRef.current || canvasIdRef.current !== startCanvasId) return "";
-                setSearchParams({ canvasId: id }, { replace: true });
-                return id;
-            } finally {
-                if (mountedRef.current) setEnsuringCanvas(false);
-            }
+            const title = deriveCanvasTitle(input.text, input.starterTitle);
+            const { id } = await createLocalCanvasProject(title);
+            if (!mountedRef.current || canvasIdRef.current !== startCanvasId) return "";
+            setSearchParams({ canvasId: id }, { replace: true });
+            return id;
         },
         [setSearchParams],
     );
@@ -177,107 +182,63 @@ export default function CreatePage() {
         void navigate(`/canvas/${encodeURIComponent(canvasId)}`);
     }, [canvasId, navigate]);
 
-    const handleStartFreshConversation = useCallback(() => {
-        setSearchParams({}, { replace: false });
-    }, [setSearchParams]);
+    const canvasTitle = activeProject?.title?.trim() || "创作";
+    const liveSummaryText = runningSessions.length > 0 && pendingApprovals.length > 0
+        ? `${runningSessions.length} 个项目进行中 · ${pendingApprovals.length} 项待确认`
+        : pendingApprovals.length > 0
+            ? `${pendingApprovals.length} 项待确认`
+            : `${runningSessions.length} 个项目进行中`;
 
-    const recentCanvasMenuItems = useMemo(() => {
-        const canvasItems = recentProjects.map((project) => ({
-            key: project.id,
-            label: (
-                <div className="canvas-assistant-history-canvas-row">
-                    <span className="canvas-assistant-history-canvas-title">{project.title || "未命名画布"}</span>
-                </div>
-            ),
-            onClick: () => setSearchParams({ canvasId: project.id }, { replace: false }),
-        }));
-        return [
-            ...(canvasItems.length ? canvasItems : [{ key: "empty", label: "还没有历史画布", disabled: true }]),
-            { key: "creation-archive", label: "旧创作对话", onClick: () => setArchiveOpen(true) },
-        ];
-    }, [recentProjects, setSearchParams]);
-
-    const actionsDisabled = ensuringCanvas || assistant.streaming || assistant.sessionBusy || assistant.compacting;
-    const canvasTitle = activeProject?.title?.trim() || "创作工作区";
-
-    const pageHeaderActions = (
-        <>
-            {canvasId ? (
-                <button
-                    type="button"
-                    className="canvas-assistant-page-action-btn"
-                    disabled={actionsDisabled}
-                    onClick={handleStartFreshConversation}
-                >
-                    <SquarePen size={14} aria-hidden="true" />
-                    <span>新建对话</span>
+    const heroEyebrow = runningSessions.length > 0 || pendingApprovals.length > 0 ? (
+        <WorkspaceRunningCapsule
+            currentCanvasId={canvasId || undefined}
+            placement="bottom"
+            trigger={
+                <button type="button" className="studio-live-pill">
+                    <span
+                        className="workspace-project-status-dot"
+                        data-phase={pendingApprovals.length > 0 ? "approval" : "running"}
+                    />
+                    <span>{liveSummaryText}</span>
                 </button>
-            ) : null}
-            <Dropdown
-                disabled={actionsDisabled}
-                trigger={["click"]}
-                placement="bottomRight"
-                menu={{ items: recentCanvasMenuItems, selectedKeys: canvasId ? [canvasId] : [] }}
-            >
-                <button
-                    type="button"
-                    className="canvas-assistant-page-action-btn"
-                    disabled={actionsDisabled}
-                    aria-label="历史画布"
-                >
-                    <FolderClock size={14} aria-hidden="true" />
-                    <span>历史画布</span>
-                </button>
-            </Dropdown>
-            {!embedded ? (
-                <Link
-                    to={canvasId ? `/canvas/${encodeURIComponent(canvasId)}?assetPicker=1` : "/canvas?mode=new&assetPicker=1"}
-                    className="canvas-assistant-page-action-btn"
-                >
-                    <Images size={14} aria-hidden="true" />
-                    <span>外部素材</span>
-                </Link>
-            ) : null}
-            {canvasId ? (
-                <Link
-                    to={`/canvas/${encodeURIComponent(canvasId)}`}
-                    className="canvas-assistant-page-primary-btn"
-                >
-                    <span>在画布中打开</span>
-                    <ArrowUpRight size={14} aria-hidden="true" />
-                </Link>
-            ) : null}
-        </>
-    );
+            }
+        />
+    ) : undefined;
+
+    const pageHeaderActions = canvasId ? (
+        <Link
+            to={`/canvas/${encodeURIComponent(canvasId)}`}
+            className="canvas-assistant-page-primary-btn"
+        >
+            <span>在画布中打开</span>
+            <ArrowUpRight size={14} aria-hidden="true" />
+        </Link>
+    ) : null;
 
     return (
-        <>
-            <CanvasAssistantSidebar
-                layout="page"
-                assistant={assistant}
-                canvasTitle={canvasTitle}
-                heroTitle={`和 ${brandName} 一起创作`}
-                heroSubtitle="直接描述你的视频想法、拖入参考素材，或选一个工作流交给 BeefTV Agent 完成"
-                pageStarters={COMMERCIAL_WORKFLOW_STARTERS}
-                initialPrompt={initialPrompt}
-                initialSkillId={initialSkillId}
-                pageHeaderActions={pageHeaderActions}
-                onEnsureCanvas={handleEnsureCanvas}
-                onSkillsLoaded={setAddedSkills}
-                dockable={false}
-                readOnly={embedded}
-                selectedNodeIds={[]}
-                references={references}
-                nodes={nodes}
-                continuation={canvasId ? continuation : undefined}
-                proposalFeedback={assistantProposalFeedback}
-                runningProposalIds={runningProposalIds}
-                onLocateNodes={handleLocateNodes}
-                onOpenInCanvas={canvasId ? () => void navigate(`/canvas/${encodeURIComponent(canvasId)}?start=agent`) : undefined}
-                onRunProposal={runAssistantProposal}
-                onOpenModelSettings={() => navigateToSettings({ section: "models" })}
-            />
-            {archiveOpen ? <CreationConversationArchiveDrawer onClose={() => setArchiveOpen(false)} /> : null}
-        </>
+        <CanvasAssistantSidebar
+            layout="page"
+            assistant={assistant}
+            canvasTitle={canvasTitle}
+            heroEyebrow={heroEyebrow}
+            heroTitle={canvasId ? canvasTitle : `和 ${brandName} 一起创作`}
+            pageStarters={COMMERCIAL_WORKFLOW_STARTERS}
+            initialPrompt={initialPrompt}
+            initialSkillId={initialSkillId}
+            pageHeaderActions={pageHeaderActions}
+            onEnsureCanvas={handleEnsureCanvas}
+            onSkillsLoaded={setAddedSkills}
+            dockable={false}
+            readOnly={embedded}
+            selectedNodeIds={[]}
+            references={references}
+            nodes={nodes}
+            continuation={canvasId ? continuation : undefined}
+            proposalFeedback={assistantProposalFeedback}
+            runningProposalIds={runningProposalIds}
+            onLocateNodes={handleLocateNodes}
+            onRunProposal={runAssistantProposal}
+            onOpenModelSettings={() => navigateToSettings({ section: "models" })}
+        />
     );
 }

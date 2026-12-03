@@ -35,6 +35,7 @@
     background: transparent;
     color: var(--foreground);
     font-size: 11px;
+    text-decoration: none;
     cursor: pointer;
     transition: background-color 140ms ease, border-color 140ms ease;
 }

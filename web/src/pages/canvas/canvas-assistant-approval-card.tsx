@@ -28,6 +28,51 @@ const SINGLE_CALL_APPROVAL_KINDS = new Set([
     "external_mcp",
 ]);
 
+export function describeAssistantApproval(approval: AssistantPendingApproval) {
+    const hasQuotedAmount = typeof approval.estimatedCny === "number" && Number.isFinite(approval.estimatedCny) && approval.estimatedCny > 0;
+    const unquotedCount = typeof approval.unquotedCount === "number" && approval.unquotedCount > 0 ? approval.unquotedCount : 0;
+    const badgeText = hasQuotedAmount
+        ? `约 ${formatMandateCny(approval.estimatedCny!)}${unquotedCount > 0 ? ` + ${unquotedCount} 项无报价` : ""}`
+        : unquotedCount > 0
+            ? `${unquotedCount} 项无报价`
+            : null;
+    const rawKinds = approval.kinds || (approval.kind ? [approval.kind] : []);
+    const isSingleCallApproval =
+        !hasQuotedAmount &&
+        unquotedCount === 0 &&
+        rawKinds.length > 0 &&
+        rawKinds.every((k) => SINGLE_CALL_APPROVAL_KINDS.has(k));
+    const isExternalMcp =
+        isSingleCallApproval && rawKinds.every((k) => k === "external_mcp");
+    const kindLabels = rawKinds
+        .map((k) => KIND_LABELS[k] || k)
+        .filter(Boolean);
+    const statusHeading = isExternalMcp
+        ? "外部工具调用"
+        : isSingleCallApproval
+            ? "工作区变更"
+            : "付费操作";
+    const summaryLine =
+        approval.summary?.trim() ||
+        approval.message?.trim() ||
+        approval.reason?.trim() ||
+        (isExternalMcp
+            ? "助手请求调用外部工具，请确认是否继续。"
+            : isSingleCallApproval
+                ? "助手请求执行一项工作区变更，请确认是否继续。"
+                : "助手请求执行一项付费操作，请确认是否放行。");
+    return {
+        hasQuotedAmount,
+        unquotedCount,
+        badgeText,
+        kindLabels,
+        isSingleCallApproval,
+        isExternalMcp,
+        statusHeading,
+        summaryLine,
+    };
+}
+
 export function formatMandateCny(amount: number): string {
     if (!Number.isFinite(amount) || amount <= 0) return "¥0";
     if (amount >= 100 && Math.abs(amount - Math.round(amount)) < 0.005) {

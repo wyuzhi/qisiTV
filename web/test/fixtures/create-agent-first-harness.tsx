@@ -5,6 +5,7 @@ import { BrowserRouter, Route, Routes } from "react-router";
 
 import { appQueryClient } from "@/lib/query-client";
 import CreatePage from "@/pages/create";
+import { CreationConversationArchiveDrawer } from "@/pages/create/creation-conversation-archive-drawer";
 import { configureApiRuntime } from "@/services/api/request";
 import { hydrateModelConfig } from "@/services/model-config-repository";
 
@@ -23,6 +24,7 @@ createRoot(document.getElementById("root")!).render(
                         <Routes>
                             <Route path="/create" element={<CreatePage />} />
                             <Route path="/launch" element={<CreatePage />} />
+                            <Route path="/legacy-archive" element={<CreationConversationArchiveDrawer onClose={() => undefined} />} />
                             <Route path="/canvas/:id" element={<main data-testid="canvas-editor-target">Canvas Target</main>} />
                             <Route path="/skills" element={<main data-testid="skills-target">Skills Target</main>} />
                             <Route path="/settings" element={<main data-testid="settings-target">Settings Target</main>} />

@@ -140,6 +140,8 @@ type Props = {
     onDropNodes?: (nodeIds: string[]) => void;
     nodeDropActive?: boolean;
     externalCaretRequest?: { offset: number; key: number } | null;
+    variant?: "compact" | "studio";
+    studioNotice?: React.ReactNode;
 };
 
 export function CanvasAssistantComposer({
@@ -194,7 +196,10 @@ export function CanvasAssistantComposer({
     onDropNodes,
     nodeDropActive = false,
     externalCaretRequest = null,
+    variant = "compact",
+    studioNotice,
 }: Props) {
+    const isStudio = variant === "studio";
     const [contentHeight, setContentHeight] = useState(LINE_HEIGHT);
     const [execMenuOpen, setExecMenuOpen] = useState(false);
     const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
@@ -339,10 +344,283 @@ export function CanvasAssistantComposer({
         setExecMenuOpen(false);
     };
 
+    const runtimeControls = (
+        <>
+            <CanvasAssistantModelPicker
+                busy={disabled || streaming || Boolean(modelBusy)}
+                hideWhenEmpty={isStudio && Boolean(studioNotice)}
+            />
+
+            {showExecModeControl ? (
+                <Popover
+                    open={execMenuOpen && !disabled}
+                    onOpenChange={(next) => {
+                        const willOpen = next && !disabled;
+                        setExecMenuOpen(willOpen);
+                        if (willOpen) {
+                            setBudgetSectionOpen(hasAutoBudget);
+                            setMandateAllowUnquoted(Boolean((activeMandate?.maxUnquotedCount ?? pendingMandateDraft?.maxUnquotedCount ?? 0) > 0));
+                            setCustomBudgetError("");
+                            setSettingsMenuOpen(false);
+                        }
+                    }}
+                    trigger="click"
+                    placement="topRight"
+                    content={
+                        <div
+                            className="canvas-assistant-autoconfirm-menu"
+                            role="group"
+                            aria-label="执行模式"
+                            data-canvas-keyboard-scope
+                            onKeyDown={(event) => event.stopPropagation()}
+                        >
+                            <div className="canvas-assistant-autoconfirm-menu-head">
+                                <div className="canvas-assistant-autoconfirm-menu-title">执行模式</div>
+                                <div className="canvas-assistant-autoconfirm-menu-sub">
+                                    {mandateActive && activeMandate
+                                        ? `上限 ${formatMandateCny(activeMandate.maxAmountCny)} · 已用 ${formatMandateCny(activeMandate.spentAmountCny)} · 预留 ${formatMandateCny(activeMandate.reservedAmountCny)}`
+                                        : hasPendingMandate && pendingMandateDraft
+                                            ? `首条发送后自动按 ${formatMandateCny(pendingMandateDraft.maxAmountCny)} 启用预算包，额度内连续出片。`
+                                            : "决定助手推进画布修改与付费生成时的确认方式。"}
+                                </div>
+                            </div>
+
+                            <button
+                                type="button"
+                                className="canvas-assistant-autoconfirm-option"
+                                aria-pressed={!isReadOnlyMode && !hasAutoBudget}
+                                disabled={execMutationDisabled || (isReadOnlyMode && !canSwitchFromReadOnly)}
+                                onClick={selectAskBeforeSpend}
+                            >
+                                <span className="canvas-assistant-mode-copy">
+                                    <span className="canvas-assistant-mode-title">生成前询问</span>
+                                    <span className="canvas-assistant-autoconfirm-option-desc">画布可直接搭建，付费前先确认</span>
+                                </span>
+                                {!isReadOnlyMode && !hasAutoBudget ? <Check size={13} aria-hidden="true" /> : null}
+                            </button>
+
+                            {canConfigureBudget ? (
+                                <div className="canvas-assistant-budget-tier">
+                                    <button
+                                        type="button"
+                                        className="canvas-assistant-autoconfirm-option"
+                                        aria-pressed={hasAutoBudget}
+                                        aria-expanded={budgetSectionOpen}
+                                        disabled={execMutationDisabled || (isReadOnlyMode && !canSwitchFromReadOnly)}
+                                        onClick={() => setBudgetSectionOpen((open) => !open)}
+                                    >
+                                        <span className="canvas-assistant-mode-copy">
+                                            <span className="canvas-assistant-mode-title">预算内自动执行</span>
+                                            <span className="canvas-assistant-autoconfirm-option-desc">额度内连续出片，超额自动暂停</span>
+                                        </span>
+                                        {hasAutoBudget ? <Check size={13} aria-hidden="true" /> : <Zap size={13} aria-hidden="true" />}
+                                    </button>
+
+                                    {budgetSectionOpen ? (
+                                        <div className="canvas-assistant-budget-panel">
+                                            <div className="canvas-assistant-budget-presets">
+                                                {MANDATE_PRESET_OPTIONS.map((opt) => {
+                                                    const selected = (mandateActive && activeMandate?.maxAmountCny === opt.value)
+                                                        || (hasPendingMandate && pendingMandateDraft?.maxAmountCny === opt.value);
+                                                    return (
+                                                        <button
+                                                            key={opt.value}
+                                                            type="button"
+                                                            className="canvas-assistant-budget-preset"
+                                                            title={opt.desc}
+                                                            aria-pressed={selected}
+                                                            disabled={execMutationDisabled}
+                                                            onClick={() => applyBudgetAmount(opt.value)}
+                                                        >
+                                                            <span>{opt.label}</span>
+                                                            <span className="canvas-assistant-budget-preset-desc">{opt.desc}</span>
+                                                        </button>
+                                                    );
+                                                })}
+                                            </div>
+                                            <div className="canvas-assistant-budget-custom">
+                                                <input
+                                                    type="number"
+                                                    min={MIN_CUSTOM_BUDGET_CNY}
+                                                    max={MAX_CUSTOM_BUDGET_CNY}
+                                                    step="1"
+                                                    inputMode="decimal"
+                                                    aria-label="自定义预算金额"
+                                                    placeholder="自定义 ¥1–10000"
+                                                    value={customBudgetText}
+                                                    disabled={execMutationDisabled}
+                                                    onChange={(event) => {
+                                                        setCustomBudgetText(event.target.value);
+                                                        if (customBudgetError) setCustomBudgetError("");
+                                                    }}
+                                                    onKeyDown={(event) => {
+                                                        event.stopPropagation();
+                                                        if (event.key === "Enter") {
+                                                            event.preventDefault();
+                                                            applyCustomBudget();
+                                                        }
+                                                    }}
+                                                />
+                                                <button
+                                                    type="button"
+                                                    className="canvas-assistant-budget-apply"
+                                                    disabled={execMutationDisabled || !customBudgetText.trim()}
+                                                    onClick={applyCustomBudget}
+                                                >
+                                                    启用
+                                                </button>
+                                            </div>
+                                            {customBudgetError ? <p className="canvas-assistant-budget-error" role="alert">{customBudgetError}</p> : null}
+                                            <label className="canvas-assistant-autoconfirm-menu-sub inline-flex items-center gap-1.5 px-1 pt-1 cursor-pointer select-none">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={mandateAllowUnquoted}
+                                                    disabled={execMutationDisabled}
+                                                    onChange={(event) => setMandateAllowUnquoted(event.target.checked)}
+                                                />
+                                                <span>允许无报价/自带 Key 调用（限 4 次，不计入 ¥ 上限）</span>
+                                            </label>
+                                        </div>
+                                    ) : null}
+                                </div>
+                            ) : null}
+
+                            {onPermissionChange ? (
+                                <button
+                                    type="button"
+                                    className="canvas-assistant-autoconfirm-option"
+                                    aria-pressed={isReadOnlyMode}
+                                    disabled={execMutationDisabled}
+                                    onClick={selectReadOnlyMode}
+                                >
+                                    <span className="canvas-assistant-mode-copy">
+                                        <span className="canvas-assistant-mode-title">仅查看分析</span>
+                                        <span className="canvas-assistant-autoconfirm-option-desc">只读画布与素材，不做任何修改</span>
+                                    </span>
+                                    {isReadOnlyMode ? <Check size={13} aria-hidden="true" /> : null}
+                                </button>
+                            ) : null}
+                        </div>
+                    }
+                >
+                    <Tooltip styles={PASSIVE_TOOLTIP_STYLES} title={execMenuOpen && !disabled ? "" : execModeTooltip}>
+                        <button
+                            type="button"
+                            className="canvas-assistant-autoconfirm-btn"
+                            aria-label="执行模式"
+                            data-active={hasAutoBudget ? "true" : undefined}
+                            disabled={disabled || mandateBusy}
+                        >
+                            {isReadOnlyMode ? (
+                                <Eye size={12} aria-hidden="true" />
+                            ) : hasAutoBudget ? (
+                                <span className="canvas-assistant-autoconfirm-dot" aria-hidden="true" />
+                            ) : (
+                                <ShieldCheck size={12} aria-hidden="true" />
+                            )}
+                            <span>{execModeLabel}</span>
+                        </button>
+                    </Tooltip>
+                </Popover>
+            ) : null}
+
+            {showSettingsControl ? (
+                <Popover
+                    open={settingsMenuOpen && !disabled}
+                    onOpenChange={(next) => {
+                        const willOpen = next && !disabled;
+                        setSettingsMenuOpen(willOpen);
+                        if (willOpen) setExecMenuOpen(false);
+                    }}
+                    trigger="click"
+                    placement="topRight"
+                    content={
+                        <div
+                            className="canvas-assistant-settings-menu"
+                            role="group"
+                            aria-label="高级运行设置"
+                            data-canvas-keyboard-scope
+                            onKeyDown={(event) => event.stopPropagation()}
+                        >
+                            <div className="canvas-assistant-autoconfirm-menu-head">
+                                <div className="canvas-assistant-autoconfirm-menu-title">运行设置</div>
+                                <div className="canvas-assistant-autoconfirm-menu-sub">按需调节思考深度与助手访问范围。</div>
+                            </div>
+
+                            {onThinkingLevelChange ? (
+                                <div className="canvas-assistant-settings-row">
+                                    <span className="canvas-assistant-settings-label">思考深度</span>
+                                    <Tooltip styles={PASSIVE_TOOLTIP_STYLES} title={permissionLocked ? "处理中暂不可切换思考深度" : "调节当前对话的思考深度"}>
+                                        <Select
+                                            className="canvas-assistant-thinking"
+                                            size="small"
+                                            variant="outlined"
+                                            aria-label="思考深度"
+                                            value={thinkingLevel}
+                                            disabled={disabled || permissionLocked}
+                                            placement="topRight"
+                                            popupMatchSelectWidth={false}
+                                            getPopupContainer={(trigger) => trigger.parentElement || document.body}
+                                            onChange={onThinkingLevelChange}
+                                            labelRender={({ value: current }) => THINKING_SHORT_LABEL[current as AssistantThinkingLevel] || String(current ?? "")}
+                                            options={thinkingOptions}
+                                        />
+                                    </Tooltip>
+                                </div>
+                            ) : null}
+
+                            {onPermissionChange ? (
+                                <div className="canvas-assistant-settings-row">
+                                    <span className="canvas-assistant-settings-label">访问范围</span>
+                                    <Tooltip styles={PASSIVE_TOOLTIP_STYLES} title={permissionLocked ? "本轮权限已固定，结束后可更改" : "选择助手可访问和修改的范围"}>
+                                        <Select
+                                            className="canvas-assistant-permission"
+                                            size="small"
+                                            variant="outlined"
+                                            aria-label="助手权限"
+                                            value={permissionMode}
+                                            disabled={disabled || permissionLocked}
+                                            placement="topRight"
+                                            popupMatchSelectWidth={false}
+                                            getPopupContainer={(trigger) => trigger.parentElement || document.body}
+                                            onChange={handlePermissionSelect}
+                                            labelRender={({ value: current }) => PERMISSION_SHORT_LABEL[current as AssistantPermissionMode] || String(current ?? "")}
+                                            options={[
+                                                { value: "read-only", label: "只读", title: "查看和分析，不修改内容" },
+                                                { value: "canvas", label: "当前画布", title: "查看素材并修改当前画布" },
+                                                { value: "full-access", label: "完全访问", title: "查看素材，可修改所有画布" },
+                                            ]}
+                                        />
+                                    </Tooltip>
+                                </div>
+                            ) : null}
+                        </div>
+                    }
+                >
+                    <Tooltip styles={PASSIVE_TOOLTIP_STYLES} title={settingsMenuOpen && !disabled ? "" : "运行设置（思考深度与访问范围）"}>
+                        <button
+                            type="button"
+                            className="canvas-assistant-settings-btn"
+                            aria-label="运行设置"
+                            aria-expanded={settingsMenuOpen && !disabled}
+                            data-modified={settingsModified ? "true" : undefined}
+                            disabled={disabled}
+                        >
+                            <SlidersHorizontal size={13} aria-hidden="true" />
+                            {settingsModified ? <span className="canvas-assistant-settings-dot" aria-hidden="true" /> : null}
+                        </button>
+                    </Tooltip>
+                </Popover>
+            ) : null}
+        </>
+    );
+
     return (
-        <div className="canvas-assistant-composer-wrap">
+        <div className="canvas-assistant-composer-wrap" data-variant={variant}>
             <footer
                 className="canvas-assistant-composer"
+                data-variant={variant}
+                data-has-notice={isStudio && studioNotice ? "true" : undefined}
                 data-assistant-node-dropzone={!disabled && onDropNodes ? "true" : undefined}
                 data-node-drop-active={isNodeDropHighlighted ? "true" : undefined}
                 onDragOver={event => {
@@ -523,6 +801,11 @@ export function CanvasAssistantComposer({
                     </div>
 
                     <div className="canvas-assistant-composer-actions">
+                        {isStudio ? (
+                            <div className="canvas-assistant-studio-controls" aria-label="助手运行设置">
+                                {runtimeControls}
+                            </div>
+                        ) : null}
                         {streaming ? (
                             <>
                                 <Button size="small" disabled={!canSend} loading={supplementBusy} onClick={onSend}>补充</Button>
@@ -545,274 +828,16 @@ export function CanvasAssistantComposer({
                         )}
                     </div>
                 </div>
+                {isStudio && studioNotice ? (
+                    <div className="canvas-assistant-composer-notice-lip">{studioNotice}</div>
+                ) : null}
             </footer>
 
-            {/* 外置单行控制轨：模型 · 执行模式（3 档 + 预算包） · 运行设置，零换行、不挤占输入盒 */}
-            <div className="canvas-assistant-control-rail" aria-label="助手运行设置">
-                <CanvasAssistantModelPicker busy={disabled || streaming || Boolean(modelBusy)} />
-
-                {showExecModeControl ? (
-                    <Popover
-                        open={execMenuOpen && !disabled}
-                        onOpenChange={(next) => {
-                            const willOpen = next && !disabled;
-                            setExecMenuOpen(willOpen);
-                            if (willOpen) {
-                                setBudgetSectionOpen(hasAutoBudget);
-                                setMandateAllowUnquoted(Boolean((activeMandate?.maxUnquotedCount ?? pendingMandateDraft?.maxUnquotedCount ?? 0) > 0));
-                                setCustomBudgetError("");
-                                setSettingsMenuOpen(false);
-                            }
-                        }}
-                        trigger="click"
-                        placement="topRight"
-                        content={
-                            <div
-                                className="canvas-assistant-autoconfirm-menu"
-                                role="group"
-                                aria-label="执行模式"
-                                data-canvas-keyboard-scope
-                                onKeyDown={(event) => event.stopPropagation()}
-                            >
-                                <div className="canvas-assistant-autoconfirm-menu-head">
-                                    <div className="canvas-assistant-autoconfirm-menu-title">执行模式</div>
-                                    <div className="canvas-assistant-autoconfirm-menu-sub">
-                                        {mandateActive && activeMandate
-                                            ? `上限 ${formatMandateCny(activeMandate.maxAmountCny)} · 已用 ${formatMandateCny(activeMandate.spentAmountCny)} · 预留 ${formatMandateCny(activeMandate.reservedAmountCny)}`
-                                            : hasPendingMandate && pendingMandateDraft
-                                                ? `首条发送后自动按 ${formatMandateCny(pendingMandateDraft.maxAmountCny)} 启用预算包，额度内连续出片。`
-                                                : "决定助手推进画布修改与付费生成时的确认方式。"}
-                                    </div>
-                                </div>
-
-                                <button
-                                    type="button"
-                                    className="canvas-assistant-autoconfirm-option"
-                                    aria-pressed={!isReadOnlyMode && !hasAutoBudget}
-                                    disabled={execMutationDisabled || (isReadOnlyMode && !canSwitchFromReadOnly)}
-                                    onClick={selectAskBeforeSpend}
-                                >
-                                    <span className="canvas-assistant-mode-copy">
-                                        <span className="canvas-assistant-mode-title">生成前询问</span>
-                                        <span className="canvas-assistant-autoconfirm-option-desc">画布可直接搭建，付费前先确认</span>
-                                    </span>
-                                    {!isReadOnlyMode && !hasAutoBudget ? <Check size={13} aria-hidden="true" /> : null}
-                                </button>
-
-                                {canConfigureBudget ? (
-                                    <div className="canvas-assistant-budget-tier">
-                                        <button
-                                            type="button"
-                                            className="canvas-assistant-autoconfirm-option"
-                                            aria-pressed={hasAutoBudget}
-                                            aria-expanded={budgetSectionOpen}
-                                            disabled={execMutationDisabled || (isReadOnlyMode && !canSwitchFromReadOnly)}
-                                            onClick={() => setBudgetSectionOpen((open) => !open)}
-                                        >
-                                            <span className="canvas-assistant-mode-copy">
-                                                <span className="canvas-assistant-mode-title">预算内自动执行</span>
-                                                <span className="canvas-assistant-autoconfirm-option-desc">额度内连续出片，超额自动暂停</span>
-                                            </span>
-                                            {hasAutoBudget ? <Check size={13} aria-hidden="true" /> : <Zap size={13} aria-hidden="true" />}
-                                        </button>
-
-                                        {budgetSectionOpen ? (
-                                            <div className="canvas-assistant-budget-panel">
-                                                <div className="canvas-assistant-budget-presets">
-                                                    {MANDATE_PRESET_OPTIONS.map((opt) => {
-                                                        const selected = (mandateActive && activeMandate?.maxAmountCny === opt.value)
-                                                            || (hasPendingMandate && pendingMandateDraft?.maxAmountCny === opt.value);
-                                                        return (
-                                                            <button
-                                                                key={opt.value}
-                                                                type="button"
-                                                                className="canvas-assistant-budget-preset"
-                                                                title={opt.desc}
-                                                                aria-pressed={selected}
-                                                                disabled={execMutationDisabled}
-                                                                onClick={() => applyBudgetAmount(opt.value)}
-                                                            >
-                                                                <span>{opt.label}</span>
-                                                                <span className="canvas-assistant-budget-preset-desc">{opt.desc}</span>
-                                                            </button>
-                                                        );
-                                                    })}
-                                                </div>
-                                                <div className="canvas-assistant-budget-custom">
-                                                    <input
-                                                        type="number"
-                                                        min={MIN_CUSTOM_BUDGET_CNY}
-                                                        max={MAX_CUSTOM_BUDGET_CNY}
-                                                        step="1"
-                                                        inputMode="decimal"
-                                                        aria-label="自定义预算金额"
-                                                        placeholder="自定义 ¥1–10000"
-                                                        value={customBudgetText}
-                                                        disabled={execMutationDisabled}
-                                                        onChange={(event) => {
-                                                            setCustomBudgetText(event.target.value);
-                                                            if (customBudgetError) setCustomBudgetError("");
-                                                        }}
-                                                        onKeyDown={(event) => {
-                                                            event.stopPropagation();
-                                                            if (event.key === "Enter") {
-                                                                event.preventDefault();
-                                                                applyCustomBudget();
-                                                            }
-                                                        }}
-                                                    />
-                                                    <button
-                                                        type="button"
-                                                        className="canvas-assistant-budget-apply"
-                                                        disabled={execMutationDisabled || !customBudgetText.trim()}
-                                                        onClick={applyCustomBudget}
-                                                    >
-                                                        启用
-                                                    </button>
-                                                </div>
-                                                {customBudgetError ? <p className="canvas-assistant-budget-error" role="alert">{customBudgetError}</p> : null}
-                                                <label className="canvas-assistant-autoconfirm-menu-sub inline-flex items-center gap-1.5 px-1 pt-1 cursor-pointer select-none">
-                                                    <input
-                                                        type="checkbox"
-                                                        checked={mandateAllowUnquoted}
-                                                        disabled={execMutationDisabled}
-                                                        onChange={(event) => setMandateAllowUnquoted(event.target.checked)}
-                                                    />
-                                                    <span>允许无报价/自带 Key 调用（限 4 次，不计入 ¥ 上限）</span>
-                                                </label>
-                                            </div>
-                                        ) : null}
-                                    </div>
-                                ) : null}
-
-                                {onPermissionChange ? (
-                                    <button
-                                        type="button"
-                                        className="canvas-assistant-autoconfirm-option"
-                                        aria-pressed={isReadOnlyMode}
-                                        disabled={execMutationDisabled}
-                                        onClick={selectReadOnlyMode}
-                                    >
-                                        <span className="canvas-assistant-mode-copy">
-                                            <span className="canvas-assistant-mode-title">仅查看分析</span>
-                                            <span className="canvas-assistant-autoconfirm-option-desc">只读画布与素材，不做任何修改</span>
-                                        </span>
-                                        {isReadOnlyMode ? <Check size={13} aria-hidden="true" /> : null}
-                                    </button>
-                                ) : null}
-                            </div>
-                        }
-                    >
-                        <Tooltip styles={PASSIVE_TOOLTIP_STYLES} title={execMenuOpen && !disabled ? "" : execModeTooltip}>
-                            <button
-                                type="button"
-                                className="canvas-assistant-autoconfirm-btn"
-                                aria-label="执行模式"
-                                data-active={hasAutoBudget ? "true" : undefined}
-                                disabled={disabled || mandateBusy}
-                            >
-                                {isReadOnlyMode ? (
-                                    <Eye size={12} aria-hidden="true" />
-                                ) : hasAutoBudget ? (
-                                    <span className="canvas-assistant-autoconfirm-dot" aria-hidden="true" />
-                                ) : (
-                                    <ShieldCheck size={12} aria-hidden="true" />
-                                )}
-                                <span>{execModeLabel}</span>
-                            </button>
-                        </Tooltip>
-                    </Popover>
-                ) : null}
-
-                {showSettingsControl ? (
-                    <Popover
-                        open={settingsMenuOpen && !disabled}
-                        onOpenChange={(next) => {
-                            const willOpen = next && !disabled;
-                            setSettingsMenuOpen(willOpen);
-                            if (willOpen) setExecMenuOpen(false);
-                        }}
-                        trigger="click"
-                        placement="topRight"
-                        content={
-                            <div
-                                className="canvas-assistant-settings-menu"
-                                role="group"
-                                aria-label="高级运行设置"
-                                data-canvas-keyboard-scope
-                                onKeyDown={(event) => event.stopPropagation()}
-                            >
-                                <div className="canvas-assistant-autoconfirm-menu-head">
-                                    <div className="canvas-assistant-autoconfirm-menu-title">运行设置</div>
-                                    <div className="canvas-assistant-autoconfirm-menu-sub">按需调节思考深度与助手访问范围。</div>
-                                </div>
-
-                                {onThinkingLevelChange ? (
-                                    <div className="canvas-assistant-settings-row">
-                                        <span className="canvas-assistant-settings-label">思考深度</span>
-                                        <Tooltip styles={PASSIVE_TOOLTIP_STYLES} title={permissionLocked ? "处理中暂不可切换思考深度" : "调节当前对话的思考深度"}>
-                                            <Select
-                                                className="canvas-assistant-thinking"
-                                                size="small"
-                                                variant="outlined"
-                                                aria-label="思考深度"
-                                                value={thinkingLevel}
-                                                disabled={disabled || permissionLocked}
-                                                placement="topRight"
-                                                popupMatchSelectWidth={false}
-                                                getPopupContainer={(trigger) => trigger.parentElement || document.body}
-                                                onChange={onThinkingLevelChange}
-                                                labelRender={({ value: current }) => THINKING_SHORT_LABEL[current as AssistantThinkingLevel] || String(current ?? "")}
-                                                options={thinkingOptions}
-                                            />
-                                        </Tooltip>
-                                    </div>
-                                ) : null}
-
-                                {onPermissionChange ? (
-                                    <div className="canvas-assistant-settings-row">
-                                        <span className="canvas-assistant-settings-label">访问范围</span>
-                                        <Tooltip styles={PASSIVE_TOOLTIP_STYLES} title={permissionLocked ? "本轮权限已固定，结束后可更改" : "选择助手可访问和修改的范围"}>
-                                            <Select
-                                                className="canvas-assistant-permission"
-                                                size="small"
-                                                variant="outlined"
-                                                aria-label="助手权限"
-                                                value={permissionMode}
-                                                disabled={disabled || permissionLocked}
-                                                placement="topRight"
-                                                popupMatchSelectWidth={false}
-                                                getPopupContainer={(trigger) => trigger.parentElement || document.body}
-                                                onChange={handlePermissionSelect}
-                                                labelRender={({ value: current }) => PERMISSION_SHORT_LABEL[current as AssistantPermissionMode] || String(current ?? "")}
-                                                options={[
-                                                    { value: "read-only", label: "只读", title: "查看和分析，不修改内容" },
-                                                    { value: "canvas", label: "当前画布", title: "查看素材并修改当前画布" },
-                                                    { value: "full-access", label: "完全访问", title: "查看素材，可修改所有画布" },
-                                                ]}
-                                            />
-                                        </Tooltip>
-                                    </div>
-                                ) : null}
-                            </div>
-                        }
-                    >
-                        <Tooltip styles={PASSIVE_TOOLTIP_STYLES} title={settingsMenuOpen && !disabled ? "" : "运行设置（思考深度与访问范围）"}>
-                            <button
-                                type="button"
-                                className="canvas-assistant-settings-btn"
-                                aria-label="运行设置"
-                                aria-expanded={settingsMenuOpen && !disabled}
-                                data-modified={settingsModified ? "true" : undefined}
-                                disabled={disabled}
-                            >
-                                <SlidersHorizontal size={13} aria-hidden="true" />
-                                {settingsModified ? <span className="canvas-assistant-settings-dot" aria-hidden="true" /> : null}
-                            </button>
-                        </Tooltip>
-                    </Popover>
-                ) : null}
-            </div>
+            {!isStudio ? (
+                <div className="canvas-assistant-control-rail" aria-label="助手运行设置">
+                    {runtimeControls}
+                </div>
+            ) : null}
         </div>
     );
 }

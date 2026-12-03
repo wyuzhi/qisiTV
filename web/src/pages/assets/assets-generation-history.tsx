@@ -24,6 +24,7 @@ export function GenerationHistorySurface({
     onLoadMore,
     onSelectPersonal,
     onSelectMount,
+    onSelectExternalSource,
     onSaveToLibrary,
     onDownload,
     onDelete,
@@ -40,6 +41,7 @@ export function GenerationHistorySurface({
     onLoadMore?: () => void;
     onSelectPersonal: () => void;
     onSelectMount?: (mountId: string) => void;
+    onSelectExternalSource?: (sourceId: string) => void;
     onSaveToLibrary: (asset: LibraryAsset) => Promise<void> | void;
     onDownload: (asset: LibraryAsset) => void;
     onDelete: (asset: LibraryAsset) => Promise<boolean | undefined>;
@@ -171,6 +173,7 @@ export function GenerationHistorySurface({
                     onSelectHistory={() => undefined}
                     onSelectPersonal={onSelectPersonal}
                     onSelectMount={(mountId) => onSelectMount?.(mountId)}
+                    onSelectExternalSource={onSelectExternalSource}
                 />
             </WorkspacePage>
             <Modal

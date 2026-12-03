@@ -3,6 +3,7 @@ import {
     Command,
     Database,
     FileText,
+    FolderKanban,
     HardDrive,
     Home,
     Plug,
@@ -18,15 +19,21 @@ import { useNavigate } from "react-router";
 
 import { navigationTools } from "@/constant/navigation-tools";
 import { Kbd } from "@/components/ui/base/kbd";
+import { listCanvasWorkspaceProjectRoots } from "@/lib/canvas/canvas-workspace-project";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { getSettingsShortcutLabel, navigateToSettings } from "@/lib/settings-navigation";
 import { cn } from "@/lib/utils";
+import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { type SettingsModalSection } from "@/stores/use-settings-modal-store";
 import { useUserStore } from "@/stores/use-user-store";
+import { projectPhaseRank, sessionPhaseLabel, useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
+import "./workspace-active-projects.css";
 
 type PaletteEntry = {
     id: string;
     title: string;
+    subtitle?: string;
+    statusPhase?: string;
     keywords?: string[];
     shortcut?: string;
     icon: ComponentType<{ className?: string; strokeWidth?: number }>;
@@ -42,12 +49,38 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
     const inputRef = useRef<HTMLInputElement>(null);
     const pluginCommandEntries = usePluginSlot("app.command");
     const pluginCenterEnabled = useUserStore((state) => state.features.pluginCenterEnabled);
+    const localProjects = useCanvasStore((state) => state.projects);
+    const sessionsByCanvas = useWorkspaceMultiProjectStore((state) => state.sessionsByCanvas);
+    const unreadCompletedIds = useWorkspaceMultiProjectStore((state) => state.unreadCompletedIds);
 
     const entries = useMemo<PaletteEntry[]>(() => {
         const toolEntry = (slug: string, to?: string, keywords?: string[]): PaletteEntry => {
             const tool = navigationTools.find((item) => item.slug === slug);
             return { id: slug, title: tool?.label ?? slug, keywords, icon: tool?.icon ?? Home, to };
         };
+        const unreadSet = new Set(unreadCompletedIds);
+        const projectEntries: PaletteEntry[] = listCanvasWorkspaceProjectRoots(localProjects)
+            .slice()
+            .sort((a, b) => {
+                const diff = projectPhaseRank(sessionsByCanvas[a.id]?.phase, unreadSet.has(a.id))
+                    - projectPhaseRank(sessionsByCanvas[b.id]?.phase, unreadSet.has(b.id));
+                if (diff !== 0) return diff;
+                return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+            })
+            .map((project) => {
+                const session = sessionsByCanvas[project.id];
+                const unread = unreadSet.has(project.id);
+                const subtitle = sessionPhaseLabel(session) || (unread ? "刚完成" : "画布项目");
+                return {
+                    id: `project:${project.id}`,
+                    title: project.title?.trim() || "未命名项目",
+                    subtitle,
+                    statusPhase: session?.phase && session.phase !== "idle" ? session.phase : unread ? "unread" : undefined,
+                    keywords: ["project", "canvas", "项目", "画布", subtitle],
+                    icon: FolderKanban,
+                    to: `/canvas/${encodeURIComponent(project.id)}`,
+                };
+            });
         const settingsEntry = (
             id: string,
             title: string,
@@ -74,19 +107,19 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
             },
         }));
         return [
-            { id: "new-canvas", title: "新建画布", keywords: ["new", "canvas", "新建项目", "画布"], icon: Plus, to: "/canvas?mode=new" },
-            { id: "home", title: "首页", keywords: ["home", "主页"], icon: Home, to: "/" },
-            { id: "create", title: "创作", keywords: ["create", "agent", "对话", "导演", "助手"], icon: Sparkles, to: "/create" },
+            ...projectEntries,
+            { id: "create", title: "新建并行创作（AI 导演台）", keywords: ["create", "agent", "home", "主页", "对话", "导演", "助手"], icon: Sparkles, to: "/" },
+            { id: "new-canvas", title: "新建空白画布", keywords: ["new", "canvas", "新建项目", "画布"], icon: Plus, to: "/canvas?mode=new" },
             toolEntry("canvas", "/project", ["project", "projects", "画布", "项目库"]),
             toolEntry("assets", "/assets", ["assets", "素材", "历史", "挂载"]),
             toolEntry("skills", "/skills", ["skills", "技能库", "工作流"]),
             ...(pluginCenterEnabled ? [toolEntry("plugins", "/plugins", ["plugins", "插件市场"])] : []),
             settingsEntry(
                 "settings:general",
-                "设置 · 通用与网络代理",
+                "设置 · 通用与多项目切换",
                 "general",
                 SlidersHorizontal,
-                ["settings", "general", "proxy", "theme", "sound", "update", "设置", "通用", "网络代理", "代理", "外观", "主题", "提示音", "联网搜索", "更新", "版本"],
+                ["settings", "general", "proxy", "theme", "sound", "update", "keepalive", "设置", "通用", "多项目", "常驻", "轻量", "网络代理", "外观", "主题"],
                 getSettingsShortcutLabel(),
             ),
             settingsEntry(
@@ -133,11 +166,18 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
             ),
             ...pluginEntries,
         ];
-    }, [pluginCenterEnabled, pluginCommandEntries]);
+    }, [localProjects, pluginCenterEnabled, pluginCommandEntries, sessionsByCanvas, unreadCompletedIds]);
 
     const filtered = useMemo(() => {
         const keyword = query.trim().toLowerCase();
-        if (!keyword) return entries;
+        if (!keyword) {
+            let projectCount = 0;
+            return entries.filter((entry) => {
+                if (!entry.id.startsWith("project:")) return true;
+                projectCount += 1;
+                return projectCount <= 12;
+            });
+        }
         return entries.filter(
             (entry) =>
                 entry.title.toLowerCase().includes(keyword) ||
@@ -195,7 +235,7 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
     if (!open) return null;
 
     return (
-        <div className="absolute inset-0 z-50 flex items-start justify-center bg-background/40 px-4 pt-28 backdrop-blur-sm lg:pt-32">
+        <div role="dialog" aria-modal="true" aria-label="快速切换项目与设置" className="absolute inset-0 z-50 flex items-start justify-center bg-background/40 px-4 pt-28 backdrop-blur-sm lg:pt-32">
             <div className="absolute inset-0" onClick={onClose} />
             <div className="relative w-full max-w-xl overflow-hidden rounded-xl border border-[var(--workspace-border)] bg-[var(--workspace-surface-strong)] shadow-2xl animate-in fade-in zoom-in-95 duration-200">
                 <div className="p-3 pb-2">
@@ -239,10 +279,18 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
                                             )}
                                         >
                                             <span className="flex min-w-0 items-center gap-2.5">
-                                                <Icon className={cn("size-4 shrink-0", index === highlight ? "text-foreground" : "text-foreground/55")} strokeWidth={1.6} />
+                                                {entry.statusPhase ? (
+                                                    <span className="workspace-project-status-dot" data-phase={entry.statusPhase} />
+                                                ) : (
+                                                    <Icon className={cn("size-4 shrink-0", index === highlight ? "text-foreground" : "text-foreground/55")} strokeWidth={1.6} />
+                                                )}
                                                 <span className="truncate">{entry.title}</span>
                                             </span>
-                                            {entry.shortcut ? <Kbd className="shrink-0">{entry.shortcut}</Kbd> : null}
+                                            {entry.shortcut ? (
+                                                <Kbd className="shrink-0">{entry.shortcut}</Kbd>
+                                            ) : entry.subtitle ? (
+                                                <span className="shrink-0 text-xs text-foreground/45">{entry.subtitle}</span>
+                                            ) : null}
                                         </button>
                                     </li>
                                 );

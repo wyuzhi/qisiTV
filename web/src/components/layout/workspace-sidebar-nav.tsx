@@ -1,9 +1,10 @@
-import { ChevronLeft, ChevronRight, Home, Moon, Plug, Plus, Settings, Sparkles, Sun } from "lucide-react";
+import { ChevronLeft, ChevronRight, Moon, Plug, Plus, Settings, Sun } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
 import { Link, useLocation } from "react-router";
 
 import { BrandLogoFrame } from "@/components/brand/brand-logo";
+import { WorkspaceActiveProjects } from "@/components/layout/workspace-active-projects";
 import { WorkspaceSidebarAccount } from "@/components/layout/workspace-sidebar-account";
 import { WorkspaceSidebarHelp } from "@/components/layout/workspace-sidebar-help";
 import { WorkspaceSidebarUpdate } from "@/components/layout/workspace-sidebar-update";
@@ -56,13 +57,11 @@ function buildNav(features: FeatureAvailability): { groups: WorkspaceNavGroup[] 
     const groups: WorkspaceNavGroup[] = [
         {
             items: [
-                { id: "new", title: "新建画布", icon: Plus, to: "/canvas?mode=new" },
+                { id: "new", title: "新建创作", icon: Plus, to: "/" },
             ],
         },
         {
             items: [
-                { id: "home", title: "首页", icon: Home, to: "/" },
-                { id: "create", title: "创作", icon: Sparkles, to: "/create" },
                 { ...toolItem("canvas", "/project"), title: "项目" },
                 { ...toolItem("assets", "/assets"), title: "资产" },
             ],
@@ -284,8 +283,8 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
         ];
     }, [baseGroups, pluginSidebarEntries]);
 
-    const rawSlug = pathname.split("/").filter(Boolean)[0] || "home";
-    const slug = rawSlug === "project" ? "canvas" : rawSlug === "launch" ? "create" : rawSlug;
+    const rawSlug = pathname.split("/").filter(Boolean)[0] || "create";
+    const slug = rawSlug === "project" || rawSlug === "projects" ? "canvas" : rawSlug === "launch" || rawSlug === "home" ? "create" : rawSlug;
     const matchedPluginNav = pluginSidebarEntries.find((entry) => pathname === entry.payload.path || pathname.startsWith(`${entry.payload.path}/`));
     const activeId = matchedPluginNav ? matchedPluginNav.payload.id : slug;
     const settingsActive = settingsOpen || slug === "settings" || slug === "agents";
@@ -352,6 +351,7 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
                     {groups.map((group, index) => (
                         <NavGroup key={index} group={group} activeId={activeId} onNavigate={onNavigate} onOpenSearch={onOpenSearch} collapsed={collapsed} />
                     ))}
+                    <WorkspaceActiveProjects collapsed={collapsed} onNavigate={onNavigate} />
                 </div>
             </LayoutGroup>
 

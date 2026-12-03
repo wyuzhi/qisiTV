@@ -31,15 +31,25 @@
 .app-user-workspace.app-product-workspace .app-workspace-brand-wordmark { color: var(--user-ink); font-size: 18px; font-style: italic; font-weight: 780; letter-spacing: -.045em; }
 .app-user-workspace.app-product-workspace .app-workspace-sidebar-collapse-button { color: var(--user-ink-soft); }
 .app-user-workspace.app-product-workspace .app-workspace-sidebar-collapse-button:hover { background: var(--user-surface-hover); color: var(--user-ink); }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar-scroll-area { gap: 14px; padding: 6px 12px 16px; }
+.app-user-workspace.app-product-workspace .app-workspace-sidebar-scroll-area { gap: 12px; padding: 6px 12px 16px; }
 .app-user-workspace.app-product-workspace .app-workspace-nav-group { gap: 4px; }
-.app-user-workspace.app-product-workspace .app-workspace-nav-group + .app-workspace-nav-group { padding-top: 12px; border-top: 1px solid var(--user-border); }
+.app-user-workspace.app-product-workspace .app-workspace-nav-group + .app-workspace-nav-group { padding-top: 0; border-top: 0; }
+.app-user-workspace.app-product-workspace .app-workspace-sidebar-scroll-area.is-collapsed .app-workspace-nav-group + .app-workspace-nav-group { padding-top: 12px; border-top: 1px solid var(--user-border); }
 .app-user-workspace.app-product-workspace .app-workspace-nav-section-heading {
-    padding: 0 10px 4px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px 4px;
     color: var(--user-ink-soft);
     font-size: 12px;
     font-weight: 500;
     line-height: 18px;
+}
+.app-user-workspace.app-product-workspace .app-workspace-nav-section-heading::after {
+    content: "";
+    flex: 1;
+    height: 1px;
+    background: var(--user-border);
 }
 .app-user-workspace.app-product-workspace .app-workspace-nav-link {
     min-height: 36px;
@@ -133,16 +143,54 @@
 .app-user-workspace.app-product-workspace .app-workspace-topbar-utility:hover { transform:translateY(-1px);border-color:var(--user-border-strong);background:var(--user-surface-hover);color:var(--user-ink); }
 .app-user-workspace.app-product-workspace .app-workspace-topbar-icon-button { width:44px;height:44px;border:1px solid var(--user-border);border-radius:12px;background:var(--user-surface);color:var(--user-ink-muted); }
 .app-user-workspace.app-product-workspace .app-workspace-topbar-icon-button:hover { background:var(--user-surface-hover);color:var(--user-ink); }
-.app-user-workspace.app-product-workspace .app-workspace-floating-menu {
-    position: absolute;
-    z-index: 60;
-    top: 12px;
-    left: 12px;
+.app-user-workspace.app-product-workspace .app-workspace-mobile-bar {
+    display: none;
+    flex-shrink: 0;
+    height: 48px;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--user-border);
+    background: var(--user-page-bg);
+}
+.app-user-workspace.app-product-workspace .app-workspace-mobile-bar-btn {
+    display: inline-flex;
+    width: 34px;
+    height: 34px;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--user-ink-muted);
+    cursor: pointer;
+    text-decoration: none;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+.app-user-workspace.app-product-workspace .app-workspace-mobile-bar-btn:hover {
+    background: var(--user-surface-hover);
+    color: var(--user-ink);
+}
+.app-user-workspace.app-product-workspace .app-workspace-mobile-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    color: var(--user-ink);
+    text-decoration: none;
+}
+.app-user-workspace.app-product-workspace .app-workspace-mobile-brand-name {
+    font-size: 15px;
+    font-style: italic;
+    font-weight: 760;
+    letter-spacing: -.04em;
 }
 @media (max-width: 1500px) {
     .app-user-workspace.app-product-workspace { --workspace-reference-sidebar: 240px; --workspace-reference-topbar: 64px; }
 }
 @media (max-width: 1023px) {
+    .app-user-workspace.app-product-workspace .app-workspace-mobile-bar { display: flex; }
     .app-user-workspace.app-product-workspace .app-workspace-topbar-utility span { display:none; }
     .app-user-workspace.app-product-workspace .app-workspace-topbar-utility { width:42px;padding:0;justify-content:center; }
 }

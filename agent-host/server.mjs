@@ -376,6 +376,7 @@ function followDurable(entry, submission) {
     entry.listeners = new Set();
     entry.lifecycle = null;
     entry.parkedTools = [];
+    entry.pendingApprovals = [];
     entry.runningSubmissionId = submission?.id ?? null;
     entry.turnProjection = createDurableTurnProjection();
     entry.turnProjectionTurnId = observedTurnId;
@@ -393,6 +394,7 @@ function followDurable(entry, submission) {
         entry.runningSubmissionId=null;
         entry.lifecycle=null;
         entry.parkedTools=[];
+        entry.pendingApprovals=[];
         entry.liveToolPreviews=[];
         if (entry.turnProjectionTurnId === observedTurnId) entry.turnProjectionTurnId = null;
       });
@@ -508,6 +510,33 @@ const server = http.createServer(async (req, res) => {
       const result=req.method==='GET'?await durable.skillContext(entry):await durable.changeSkillContext(entry,{
         action:body.action,expectedRevision:body.expectedRevision,requestId:body.requestId,...(body.pins?{pins:body.pins}:{})});
       respond(res,200,result);return;
+    }
+    if (req.method === 'GET' && url.pathname === '/active-summary') {
+      const sessions = [];
+      for (const [canvasId, entry] of durable.sessions.entries()) {
+        if (!canvasId || !entry || entry.disposed) continue;
+        const busy = durable.isEntryBusy(entry);
+        if (!busy) continue;
+        const parkedTools = Array.isArray(entry.parkedTools) ? entry.parkedTools : [];
+        const pendingApprovals = parkedTools.filter((item) => item?.approval).map((item) => item.approval);
+        const hasGpuPark = parkedTools.some((item) => !item?.approval);
+        let phase = 'running';
+        if (pendingApprovals.length > 0) phase = 'approval';
+        else if (entry.lifecycle?.phase === 'retry') phase = 'retrying';
+        else if (hasGpuPark) phase = 'gpu_parked';
+        sessions.push({
+          canvasId,
+          sessionId: entry.sessionId || null,
+          turnId: entry.turn?.turnId || entry.input?.turnId || null,
+          busy: true,
+          phase,
+          lifecycle: entry.lifecycle || null,
+          parkedCount: parkedTools.length,
+          pendingApprovalCount: pendingApprovals.length,
+        });
+      }
+      respond(res, 200, { sessions });
+      return;
     }
     if (req.method === 'GET' && url.pathname === '/active') {
       const canvasId = String(url.searchParams.get('canvasId') || '');

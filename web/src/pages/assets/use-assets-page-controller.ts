@@ -42,8 +42,15 @@ export function useAssetsPageController() {
     const [searchParams] = useSearchParams();
     const rawTab = searchParams.get("tab");
     const activeMountId = (searchParams.get("mountId") || "").trim();
-    const sourceTab: "history" | "personal" | "mount" =
-        rawTab === "history" ? "history" : rawTab === "mount" && activeMountId ? "mount" : "personal";
+    const activeExternalSourceId = (searchParams.get("sourceId") || "").trim();
+    const sourceTab: "history" | "personal" | "mount" | "external" =
+        rawTab === "history"
+            ? "history"
+            : rawTab === "mount" && activeMountId
+              ? "mount"
+              : rawTab === "external" && activeExternalSourceId
+                ? "external"
+                : "personal";
     const queryClient = useQueryClient();
     const copyText = useCopyText();
     const assetUploadInputRef = useRef<HTMLInputElement>(null);
@@ -529,6 +536,7 @@ export function useAssetsPageController() {
         navigate,
         sourceTab,
         activeMountId,
+        activeExternalSourceId,
         assetUploadInputRef,
         modelUploadInputRef,
         assetArchiveInputRef,

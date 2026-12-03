@@ -1,6 +1,6 @@
 import { createClientId } from "@/lib/client-id";
 import { Button } from "antd";
-import { X } from "lucide-react";
+import { ArrowRight, X } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { CreativeBibleDrawer } from "@/components/project/creative-bible-drawer";
@@ -64,6 +64,7 @@ type Props = {
     nodes?: CanvasNodeData[];
     continuation?: { pending: boolean; notice: string; stop: () => Promise<void>; refresh: () => void };
     layout?: "sidebar" | "page";
+    heroEyebrow?: ReactNode;
     heroTitle?: string;
     heroSubtitle?: string;
     pageStarters?: readonly AssistantPageStarter[];
@@ -513,6 +514,31 @@ export function CanvasAssistantSidebar(props: Props) {
         </div>
     ) : null;
 
+    const studioNoticeElement = notice ? (
+        <div className="studio-composer-notice" role="status">
+            <span className="studio-composer-notice-copy">
+                <span className="studio-composer-notice-dot" aria-hidden="true" />
+                <span>{notice.text}</span>
+            </span>
+            {notice.action === "model-settings" ? (
+                <button type="button" className="studio-composer-notice-action" onClick={onOpenModelSettings}>
+                    <span>{notice.actionLabel}</span>
+                    <ArrowRight size={13} aria-hidden="true" />
+                </button>
+            ) : notice.action === "retry" ? (
+                <button
+                    type="button"
+                    className="studio-composer-notice-action"
+                    disabled={assistant.statusBusy}
+                    onClick={() => void assistant.restartHost()}
+                >
+                    <span>{notice.actionLabel}</span>
+                    <ArrowRight size={13} aria-hidden="true" />
+                </button>
+            ) : null}
+        </div>
+    ) : null;
+
     const errorElement = assistant.error ? (
         <div className="canvas-assistant-card">
             <span>{assistant.error}</span>
@@ -526,6 +552,8 @@ export function CanvasAssistantSidebar(props: Props) {
 
     const composerElement = (
         <CanvasAssistantComposer
+            variant={isPage ? "studio" : "compact"}
+            studioNotice={isPage ? studioNoticeElement : undefined}
             value={inputReady ? draft : ""}
             onChange={setDraft}
             onSend={() => void send()}
@@ -713,24 +741,31 @@ export function CanvasAssistantSidebar(props: Props) {
     );
 
     const content = (
-        <div className="canvas-assistant-panel" data-layout={isPage ? "page" : "sidebar"} data-canvas-no-zoom>
-            <CanvasAssistantHeader
-                isPage={isPage}
-                canvasId={assistant.canvasId}
-                canvasTitle={props.canvasTitle}
-                streaming={assistant.streaming}
-                pageHeaderActions={props.pageHeaderActions}
-                sessions={assistant.sessions}
-                sessionId={assistant.sessionId}
-                sessionsDisabled={sessionsDisabled}
-                sessionsMenuOpen={sessionsMenuOpen}
-                onSessionsMenuOpenChange={setSessionsMenuOpen}
-                onOpenBible={() => setBibleOpen(true)}
-                onStartNewSession={() => void assistant.startNewSession()}
-                onActivateSession={(sessionId) => void assistant.activateSession(sessionId)}
-                onDeleteSession={(sessionId) => void assistant.deleteSession(sessionId)}
-                onCloseSidebar={() => assistant.setOpen(false)}
-            />
+        <div
+            className="canvas-assistant-panel"
+            data-layout={isPage ? "page" : "sidebar"}
+            data-launchpad={isPage && showPageLaunchpad ? "true" : "false"}
+            data-canvas-no-zoom
+        >
+            {!(isPage && !assistant.canvasId) ? (
+                <CanvasAssistantHeader
+                    isPage={isPage}
+                    canvasId={assistant.canvasId}
+                    canvasTitle={props.canvasTitle}
+                    streaming={assistant.streaming}
+                    pageHeaderActions={props.pageHeaderActions}
+                    sessions={assistant.sessions}
+                    sessionId={assistant.sessionId}
+                    sessionsDisabled={sessionsDisabled}
+                    sessionsMenuOpen={sessionsMenuOpen}
+                    onSessionsMenuOpenChange={setSessionsMenuOpen}
+                    onOpenBible={() => setBibleOpen(true)}
+                    onStartNewSession={() => void assistant.startNewSession()}
+                    onActivateSession={(sessionId) => void assistant.activateSession(sessionId)}
+                    onDeleteSession={(sessionId) => void assistant.deleteSession(sessionId)}
+                    onCloseSidebar={() => assistant.setOpen(false)}
+                />
+            ) : null}
 
             {!isPage && sidePanelEntries.length > 0 ? (
                 <div className="flex items-center gap-1 border-b border-[var(--border)] px-3 py-1.5 text-xs">
@@ -761,9 +796,9 @@ export function CanvasAssistantSidebar(props: Props) {
                 </div>
             ) : showPageLaunchpad ? (
                 <CanvasAssistantPageLaunchpad
+                    heroEyebrow={props.heroEyebrow}
                     heroTitle={props.heroTitle}
                     heroSubtitle={props.heroSubtitle}
-                    notice={noticeElement}
                     composer={composerElement}
                     error={errorElement}
                     starters={props.pageStarters}
@@ -776,7 +811,7 @@ export function CanvasAssistantSidebar(props: Props) {
                 />
             ) : (
                 <>
-                    {!isPage ? noticeElement : notice ? <div className="canvas-assistant-page-notice-wrap">{noticeElement}</div> : null}
+                    {!isPage ? noticeElement : null}
 
                     <div ref={logRef} className="canvas-assistant-log" onScroll={() => { const node = logRef.current; if (node) followLatestRef.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48; }}>
                         {isPage ? <div className="canvas-assistant-page-thread">{logChildren}</div> : logChildren}

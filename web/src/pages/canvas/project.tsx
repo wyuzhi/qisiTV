@@ -22,6 +22,7 @@ import { useCanvasThemeScope } from "@/stores/canvas/use-canvas-theme-store";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
+import { useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
 import { CanvasNodeType, type CanvasNodeData, type CanvasWorkspaceMode } from "@/types/canvas";
 import { highlightAssistantNodes } from "./canvas-assistant-highlight";
 import { CanvasAgentFollowHud } from "./canvas-agent-follow-hud";
@@ -312,6 +313,13 @@ function InfiniteCanvasPage() {
     const [outlineOpen, setOutlineOpen] = useState(false);
     const [assistantDropActive, setAssistantDropActive] = useState(false);
     useEffect(() => { setPendingComposerRequest(null); setAssistantDropActive(false); }, [projectId]);
+    useEffect(() => {
+        if (!projectId) return;
+        useWorkspaceMultiProjectStore.getState().markCanvasVisited(projectId);
+        if (!readOnly && internalAssistantEnabled) {
+            void useWorkspaceMultiProjectStore.getState().refreshSummary({ activeCanvasId: projectId });
+        }
+    }, [assistant.streaming, internalAssistantEnabled, projectId, readOnly]);
     const requestAssistantDraft = useCallback((text: string, nodeIds?: string[], options?: { autoSend?: boolean }) => {
         if (nodeIds?.length) {
             const selection = new Set(nodeIds);

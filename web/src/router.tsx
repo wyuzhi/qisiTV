@@ -99,7 +99,8 @@ export const router = createWorkspaceRouter([
         element: <WorkspaceLayout />,
         errorElement: <RouteErrorPage />,
         children: [
-            { path: "/", element: deferred(<HomePage />) },
+            { path: "/", element: deferred(<CreatePage />) },
+            { path: "/home", element: deferred(<HomePage />) },
             { path: "/create", element: deferred(<CreatePage />) },
             { path: "/launch", element: deferred(<CreatePage />) },
             {

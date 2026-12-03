@@ -107,12 +107,14 @@ export function CanvasAssistantHeader({
                         </button>
                     </Tooltip>
                 ) : null}
-                <Tooltip title="打开技能市场与已安装技能">
-                    <Link to="/skills" className="canvas-assistant-header-pill" aria-label="打开技能市场和我的投稿">
-                        <Blocks size={13.5} aria-hidden="true" />
-                        <span className="canvas-assistant-header-pill-label">技能</span>
-                    </Link>
-                </Tooltip>
+                {!isPage ? (
+                    <Tooltip title="打开技能市场与已安装技能">
+                        <Link to="/skills" className="canvas-assistant-header-pill" aria-label="打开技能市场和我的投稿">
+                            <Blocks size={13.5} aria-hidden="true" />
+                            <span className="canvas-assistant-header-pill-label">技能</span>
+                        </Link>
+                    </Tooltip>
+                ) : null}
             </div>
             {!isPage || canvasId ? (
                 <>

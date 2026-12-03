@@ -1,5 +1,6 @@
-import { ArrowUpRight, Sparkles } from "lucide-react";
-import type { ReactNode } from "react";
+import { Popover, Tooltip } from "antd";
+import { ArrowUpRight, ChevronDown, Clapperboard, Film, Palette, Scissors, ShieldCheck, Sparkles } from "lucide-react";
+import { useState, type ComponentType, type ReactNode } from "react";
 
 import type { AssistantSkillSelection } from "@/services/api/agent-assistant";
 import { ASSISTANT_STARTER_PROMPTS } from "./canvas-assistant-copy";
@@ -9,14 +10,15 @@ export type AssistantPageStarter = {
     id: string;
     skillId: string;
     title: string;
+    shortTitle?: string;
     description: string;
     prompt: string;
 };
 
 type Props = {
+    heroEyebrow?: ReactNode;
     heroTitle?: string;
     heroSubtitle?: string;
-    notice: ReactNode;
     composer: ReactNode;
     error: ReactNode;
     starters?: readonly AssistantPageStarter[];
@@ -28,10 +30,25 @@ type Props = {
     onSelectStyleStarter?: (starter: DirectorStyleStarter) => void;
 };
 
+function starterIconFor(id: string): ComponentType<{ size?: number; strokeWidth?: number }> {
+    switch (id) {
+        case "viral-video-clone":
+            return Film;
+        case "product-multilingual-ugc":
+            return Clapperboard;
+        case "talking-head-auto-edit":
+            return Scissors;
+        case "beeftv-drama-precheck":
+            return ShieldCheck;
+        default:
+            return Sparkles;
+    }
+}
+
 export function CanvasAssistantPageLaunchpad({
+    heroEyebrow,
     heroTitle,
     heroSubtitle,
-    notice,
     composer,
     error,
     starters,
@@ -42,60 +59,101 @@ export function CanvasAssistantPageLaunchpad({
     onSelectStarter,
     onSelectStyleStarter,
 }: Props) {
+    const [styleMenuOpen, setStyleMenuOpen] = useState(false);
+
+    const activeStarter = starters?.find(
+        (starter) => activeStarterId === starter.id || selectedSkills.some((item) => item.skillId === starter.skillId),
+    );
+
     return (
         <div className="canvas-assistant-page-launchpad">
             <div className="canvas-assistant-page-launchpad-inner">
                 <div className="canvas-assistant-page-hero">
-                    <h1 className="canvas-assistant-page-hero-title">{heroTitle || "和 BeefTV 一起创作"}</h1>
-                    <p className="canvas-assistant-page-hero-sub">
-                        {heroSubtitle || "直接描述你的视频想法、拖入参考素材，或选一个工作流交给 BeefTV Agent 完成"}
-                    </p>
+                    {heroEyebrow ? <div className="canvas-assistant-page-eyebrow">{heroEyebrow}</div> : null}
+                    <h1 className="canvas-assistant-page-hero-title">{heroTitle || "开始下一部作品"}</h1>
+                    {heroSubtitle ? <p className="canvas-assistant-page-hero-sub">{heroSubtitle}</p> : null}
                 </div>
-                {notice}
+
                 <div className="canvas-assistant-page-composer-stage">{composer}</div>
+
                 {error}
-                {starters?.length ? (
+
+                {starters?.length || (styleStarters?.length && onSelectStyleStarter) ? (
                     <section className="canvas-assistant-page-starters" aria-label="快捷工作流">
-                        <div className="canvas-assistant-page-starter-grid">
-                            {starters.map((starter) => {
+                        <div className="canvas-assistant-page-starter-row">
+                            {starters?.map((starter) => {
                                 const selected = activeStarterId === starter.id || selectedSkills.some((item) => item.skillId === starter.skillId);
+                                const Icon = starterIconFor(starter.id);
                                 return (
-                                    <button
-                                        key={starter.id}
-                                        type="button"
-                                        className="canvas-assistant-page-starter-card"
-                                        aria-pressed={selected}
-                                        disabled={startersDisabled}
-                                        onClick={() => onSelectStarter(starter)}
-                                    >
-                                        <span className="canvas-assistant-page-starter-head">
-                                            <span className="canvas-assistant-page-starter-title">{starter.title}</span>
-                                            <ArrowUpRight className="canvas-assistant-starter-arrow" size={15} aria-hidden="true" />
-                                        </span>
-                                        <span className="canvas-assistant-page-starter-desc">{starter.description}</span>
-                                    </button>
+                                    <Tooltip key={starter.id} title={starter.description} placement="bottom" mouseEnterDelay={0.2}>
+                                        <button
+                                            type="button"
+                                            className="canvas-assistant-page-starter-pill"
+                                            aria-label={starter.title}
+                                            aria-pressed={selected}
+                                            disabled={startersDisabled}
+                                            onClick={() => onSelectStarter(starter)}
+                                        >
+                                            <Icon size={14} strokeWidth={1.75} />
+                                            <span>{starter.shortTitle || starter.title}</span>
+                                        </button>
+                                    </Tooltip>
                                 );
                             })}
-                        </div>
-                    </section>
-                ) : null}
-                {styleStarters?.length && onSelectStyleStarter ? (
-                    <section className="canvas-assistant-page-style-row" aria-label="导演风格模板">
-                        <span className="canvas-assistant-page-style-label">导演风格起手</span>
-                        <div className="canvas-assistant-page-style-chips">
-                            {styleStarters.map((starter) => (
-                                <button
-                                    key={starter.id}
-                                    type="button"
-                                    className="canvas-assistant-page-style-chip"
-                                    title={starter.hint}
-                                    disabled={startersDisabled}
-                                    onClick={() => onSelectStyleStarter(starter)}
+
+                            {styleStarters?.length && onSelectStyleStarter ? (
+                                <Popover
+                                    open={styleMenuOpen && !startersDisabled}
+                                    onOpenChange={(next) => setStyleMenuOpen(next && !startersDisabled)}
+                                    trigger="click"
+                                    placement="bottom"
+                                    styles={{
+                                        container: {
+                                            padding: 6,
+                                            background: "var(--popover, var(--card))",
+                                            border: "1px solid var(--border)",
+                                            borderRadius: 12,
+                                        },
+                                    }}
+                                    content={
+                                        <div className="studio-style-popover" role="menu" aria-label="导演风格模板">
+                                            {styleStarters.map((starter) => (
+                                                <button
+                                                    key={starter.id}
+                                                    type="button"
+                                                    role="menuitem"
+                                                    className="studio-style-popover-item"
+                                                    disabled={startersDisabled}
+                                                    onClick={() => {
+                                                        setStyleMenuOpen(false);
+                                                        onSelectStyleStarter(starter);
+                                                    }}
+                                                >
+                                                    <span className="studio-style-popover-title">{starter.label}</span>
+                                                    <span className="studio-style-popover-hint">{starter.hint}</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    }
                                 >
-                                    {starter.label}
-                                </button>
-                            ))}
+                                    <button
+                                        type="button"
+                                        className="canvas-assistant-page-starter-pill"
+                                        aria-expanded={styleMenuOpen && !startersDisabled}
+                                        disabled={startersDisabled}
+                                    >
+                                        <Palette size={14} strokeWidth={1.75} />
+                                        <span>导演风格</span>
+                                        <ChevronDown size={13} strokeWidth={1.8} className="studio-starter-chevron" aria-hidden="true" />
+                                    </button>
+                                </Popover>
+                            ) : null}
                         </div>
+                        {activeStarter ? (
+                            <p className="canvas-assistant-page-starter-hint" role="status">
+                                {activeStarter.description}
+                            </p>
+                        ) : null}
                     </section>
                 ) : null}
             </div>

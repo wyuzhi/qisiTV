@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { Button, ConfigProvider } from "antd";
 
@@ -18,6 +18,7 @@ import { isCanvasEditorPath, isSpatialWorkbenchPath, shouldHydrateCanvasLibraryO
 import { getWorkspaceAntThemeConfig } from "@/lib/app-theme";
 import { useWorkspaceButtonFeedback } from "@/hooks/use-workspace-button-feedback";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { resolveActiveCanvasId, useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
 import { notifyExternalCanvasEvent } from "@/services/canvas-external-writes";
 import { hydrateLocalCanvasProjectsFromBackend, openLocalCanvasProjectFromBackend, refreshLocalCanvasProjectIfChanged } from "@/services/local-workspace-repository";
 import {
@@ -32,7 +33,7 @@ import "@/styles/workspace-product.css";
 const workspaceTheme = getWorkspaceAntThemeConfig();
 
 export default function UserLayout({ children }: { children: ReactNode }) {
-    const { pathname } = useLocation();
+    const { pathname, search } = useLocation();
     const navigate = useNavigate();
     const [canvasNoticeGate] = useState(() => createEmbeddedCanvasNoticeGate());
     const [workspaceNotices, setWorkspaceNotices] = useState<WorkspaceNoticeItem[]>([]);
@@ -95,6 +96,67 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         return () => window.clearTimeout(timer);
     }, [partnerPresetsRev]);
 
+    const locationRef = useRef({ pathname, search });
+    locationRef.current = { pathname, search };
+
+    useEffect(() => {
+        const currentCanvas = resolveActiveCanvasId(pathname, search);
+        if (currentCanvas) {
+            useWorkspaceMultiProjectStore.getState().markCanvasVisited(currentCanvas);
+        }
+    }, [pathname, search]);
+
+    useEffect(() => {
+        if (isEmbeddedRuntime()) return;
+        let cancelled = false;
+        let inFlight = false;
+        let timer = 0;
+        let activeController: AbortController | null = null;
+        const scheduleNext = () => {
+            if (cancelled) return;
+            window.clearTimeout(timer);
+            const store = useWorkspaceMultiProjectStore.getState();
+            const hasActive = store.pendingApprovals.length > 0 || Object.values(store.sessionsByCanvas).some((s) => s.busy);
+            timer = window.setTimeout(() => {
+                void runPoll();
+            }, hasActive ? 3000 : 10000);
+        };
+        const runPoll = async () => {
+            if (cancelled || inFlight) return;
+            window.clearTimeout(timer);
+            inFlight = true;
+            activeController = new AbortController();
+            try {
+                if (!document.hidden) {
+                    const activeCanvasId = resolveActiveCanvasId(
+                        locationRef.current.pathname,
+                        locationRef.current.search,
+                    );
+                    await useWorkspaceMultiProjectStore.getState().refreshSummary({
+                        activeCanvasId,
+                        signal: activeController.signal,
+                    });
+                }
+            } finally {
+                inFlight = false;
+                activeController = null;
+                scheduleNext();
+            }
+        };
+        void runPoll();
+        const unsubscribeResume = subscribeWorkspaceResume(() => {
+            if (document.hidden || inFlight) return;
+            window.clearTimeout(timer);
+            void runPoll();
+        });
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+            activeController?.abort();
+            unsubscribeResume();
+        };
+    }, []);
+
     useEffect(() => {
         const refreshProjects = () => {
             // The mounted canvas owns its revision stream and refresh. Reading
@@ -149,7 +211,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
 
     return (
         <ConfigProvider theme={productWorkspace ? workspaceTheme : undefined}>
-            <div className={cn("app-user-workspace h-dvh overflow-hidden text-foreground", spatialWorkbench && "app-spatial-workspace", productWorkspace && "app-product-workspace", pathname === "/" && "app-home-route")}>
+            <div className={cn("app-user-workspace h-dvh overflow-hidden text-foreground", spatialWorkbench && "app-spatial-workspace", productWorkspace && "app-product-workspace", pathname === "/home" && "app-home-route")}>
                 <AppWorkspaceShell>{children}</AppWorkspaceShell>
                 <FirstCreationGuide />
                 <WorkspaceOperationProgress />

@@ -1,10 +1,13 @@
-import { useContext, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { QueryClientContext, useQuery, type QueryClient } from "@tanstack/react-query";
 import { App, Dropdown, Input } from "antd";
-import { FolderOpen, HardDrive, History, MoreHorizontal, PencilLine, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { FolderOpen, HardDrive, History, LibraryBig, MoreHorizontal, PencilLine, Plus, RefreshCw, Trash2 } from "lucide-react";
 
 import { AppModal } from "@/components/ui/product/app-modal";
+import { scopedExternalAssetSourceId } from "@/hooks/use-external-asset-sources";
+import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { cn } from "@/lib/utils";
+import { useUserStore } from "@/stores/use-user-store";
 import {
     createLocalMount,
     deleteLocalMount,
@@ -18,13 +21,15 @@ import { chooseLocalMountDirectory, hasLocalMountDirectoryPicker } from "@/servi
 import "@/styles/local-mounts.css";
 
 type AssetsSourceRailProps = {
-    activeTab: "history" | "personal" | "mount";
+    activeTab: "history" | "personal" | "mount" | "external";
     activeMountId?: string;
+    activeExternalSourceId?: string;
     generationHistoryCount: number;
     libraryTotal: number;
     onSelectHistory: () => void;
     onSelectPersonal: () => void;
     onSelectMount: (mountId: string) => void;
+    onSelectExternalSource?: (sourceId: string) => void;
 };
 
 export function AssetsSourceRail(props: AssetsSourceRailProps) {
@@ -112,14 +117,26 @@ export async function triggerAddLocalMountAction({
 function ConnectedAssetsSourceRail({
     activeTab,
     activeMountId = "",
+    activeExternalSourceId = "",
     generationHistoryCount,
     libraryTotal,
     onSelectHistory,
     onSelectPersonal,
     onSelectMount,
+    onSelectExternalSource,
     queryClient,
 }: AssetsSourceRailProps & { queryClient: QueryClient }) {
     const { message } = App.useApp();
+    const pluginCenterEnabled = useUserStore((state) => state.features.pluginCenterEnabled);
+    const externalEntries = usePluginSlot("assets.source");
+    const externalSources = useMemo(
+        () => externalEntries.map((entry) => ({
+            id: scopedExternalAssetSourceId(entry.pluginId, entry.payload.id),
+            name: (entry.payload.name || entry.payload.label || entry.payload.id || "外部素材库").trim(),
+            description: entry.payload.description,
+        })),
+        [externalEntries],
+    );
 
     const mountsQuery = useQuery(
         {
@@ -358,6 +375,48 @@ function ConnectedAssetsSourceRail({
                         ) : (
                             <p className="local-mount-rail-empty">
                                 只读直连本地素材盘或 NAS，不会向源目录写入任何缓存文件。
+                            </p>
+                        )}
+                    </div>
+
+                    <div className="local-mount-rail-section" aria-label="外部素材库">
+                        <div className="local-mount-rail-header">
+                            <span className="local-mount-rail-title">外部素材库</span>
+                            {pluginCenterEnabled ? (
+                                <button
+                                    type="button"
+                                    className="local-mount-rail-add"
+                                    title="前往插件中心管理 Eagle 与外部素材库插件"
+                                    onClick={() => {
+                                        window.dispatchEvent(new CustomEvent("workspace:navigate", { detail: { to: "/plugins" } }));
+                                    }}
+                                >
+                                    <Plus className="size-3" />
+                                    <span>插件</span>
+                                </button>
+                            ) : null}
+                        </div>
+
+                        {externalSources.length ? (
+                            externalSources.map((source) => {
+                                const isActive = activeTab === "external" && activeExternalSourceId === source.id;
+                                return (
+                                    <button
+                                        key={source.id}
+                                        type="button"
+                                        className={cn("assets-library-source-rail-item", isActive && "is-active")}
+                                        aria-current={isActive ? "page" : undefined}
+                                        title={source.description || source.name}
+                                        onClick={() => onSelectExternalSource?.(source.id)}
+                                    >
+                                        <span className="assets-library-source-rail-icon"><LibraryBig className="size-3.5" /></span>
+                                        <span className="local-mount-rail-name">{source.name}</span>
+                                    </button>
+                                );
+                            })
+                        ) : (
+                            <p className="local-mount-rail-empty">
+                                安装 Eagle 或图库插件后，可在此统一浏览并一键导入个人资产库。
                             </p>
                         )}
                     </div>

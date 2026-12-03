@@ -4,6 +4,7 @@ import { Check, ChevronDown, ChevronUp, Clapperboard, CloudUpload, Columns2, Cop
 import { App, Button, Dropdown, Tooltip } from "antd";
 
 import { BrandLogoFrame } from "@/components/brand/brand-logo";
+import { WorkspaceRunningCapsule } from "@/components/layout/workspace-running-capsule";
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import type { CanvasContextSummary } from "@/lib/canvas/canvas-context-summary";
 import type { CanvasShortDramaProgress } from "@/lib/canvas/canvas-short-drama";
@@ -420,6 +421,7 @@ export function CanvasTopBar({
                 ) : null}
 
                 <div className="canvas-topbar-cluster canvas-topbar-local-cluster pointer-events-auto hidden items-center gap-1 lg:flex" style={dockStyle}>
+                    {!readOnly && !libtvChrome ? <WorkspaceRunningCapsule currentCanvasId={currentCanvasId} /> : null}
                     {onOpenTimeline ? (
                         <Button
                             type="text"
@@ -452,6 +454,7 @@ export function CanvasTopBar({
                 </div>
 
                 <div className="canvas-topbar-cluster canvas-topbar-tools-cluster pointer-events-auto flex items-center gap-1.5 lg:hidden" style={dockStyle}>
+                    {!readOnly && !libtvChrome ? <WorkspaceRunningCapsule currentCanvasId={currentCanvasId} compact /> : null}
                     {onOpenTimeline ? (
                         <CanvasTopBarTooltip label="时间线">
                             <Button

@@ -2,7 +2,7 @@ import { Select } from "antd";
 import { assistantModelOptions, resolveAssistantModel } from "@/lib/assistant-model";
 import { modelDisplayName, resolveModelChannel, useConfigStore } from "@/stores/use-config-store";
 
-export function CanvasAssistantModelPicker({ busy }: { busy: boolean }) {
+export function CanvasAssistantModelPicker({ busy, hideWhenEmpty = false }: { busy: boolean; hideWhenEmpty?: boolean }) {
     const config = useConfigStore((state) => state.config);
     const selected = resolveAssistantModel(config);
     const options = assistantModelOptions(config).map((value) => ({
@@ -10,6 +10,9 @@ export function CanvasAssistantModelPicker({ busy }: { busy: boolean }) {
         label: modelDisplayName(config, value),
         title: `${modelDisplayName(config, value)} · ${resolveModelChannel(config, value).name}`,
     }));
+    if (hideWhenEmpty && options.length === 0) {
+        return null;
+    }
     return (
         <Select
             className="canvas-assistant-model"

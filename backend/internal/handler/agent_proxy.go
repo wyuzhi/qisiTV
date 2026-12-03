@@ -495,6 +495,106 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 		hostJSON(c, http.MethodDelete, "/sessions", body)
 	})
 
+	r.GET("/assistant/active-summary", func(c *gin.Context) {
+		if !guard(c, false) {
+			return
+		}
+		userID := c.GetString("agentUserId")
+		type activeSessionSummary struct {
+			CanvasID             string         `json:"canvasId"`
+			SessionID            string         `json:"sessionId,omitempty"`
+			TurnID               string         `json:"turnId,omitempty"`
+			Busy                 bool           `json:"busy"`
+			Phase                string         `json:"phase"`
+			Lifecycle            map[string]any `json:"lifecycle,omitempty"`
+			ParkedCount          int            `json:"parkedCount,omitempty"`
+			PendingApprovalCount int            `json:"pendingApprovalCount,omitempty"`
+		}
+		sessions := make([]activeSessionSummary, 0)
+		approvals := make([]operations.ToolApprovalRecord, 0)
+		canvasSvc := svc.CanvasService()
+		if canvasSvc == nil {
+			ok(c, gin.H{
+				"sessions":         sessions,
+				"pendingApprovals": approvals,
+			})
+			return
+		}
+		ownedCache := map[string]bool{}
+		isOwnedCanvas := func(cid string) bool {
+			if allowed, seen := ownedCache[cid]; seen {
+				return allowed
+			}
+			_, ownErr := canvasSvc.UserCanvasProject(userID, cid)
+			owned := ownErr == nil
+			ownedCache[cid] = owned
+			return owned
+		}
+		byCanvas := map[string]int{}
+		hostReachable := true
+		if host != nil && host.State().Running {
+			hostReachable = false
+			if upstream, err := host.NewChildRequest(c.Request.Context(), http.MethodGet, "/active-summary", nil); err == nil {
+				if resp, err := agentHostClient(host, 2*time.Second).Do(upstream); err == nil {
+					defer resp.Body.Close()
+					if resp.StatusCode/100 == 2 {
+						var decoded struct {
+							Sessions []activeSessionSummary `json:"sessions"`
+						}
+						if payload, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20)); readErr == nil && json.Unmarshal(payload, &decoded) == nil {
+							hostReachable = true
+							for _, item := range decoded.Sessions {
+								cid := strings.TrimSpace(item.CanvasID)
+								if cid == "" || !item.Busy || !isOwnedCanvas(cid) {
+									continue
+								}
+								item.CanvasID = cid
+								byCanvas[cid] = len(sessions)
+								sessions = append(sessions, item)
+							}
+						}
+					}
+				}
+			}
+		}
+		if db := svc.Database(); db != nil {
+			if list, err := operations.ListPendingToolApprovalsInTx(db, userID, "", ""); err == nil && len(list) > 0 {
+				counts := map[string]int{}
+				for _, ap := range list {
+					cid := strings.TrimSpace(ap.CanvasID)
+					if cid != "" && !isOwnedCanvas(cid) {
+						continue
+					}
+					approvals = append(approvals, ap)
+					if cid == "" {
+						continue
+					}
+					counts[cid]++
+					if idx, exists := byCanvas[cid]; exists {
+						sessions[idx].PendingApprovalCount = counts[cid]
+						sessions[idx].Phase = "approval"
+						sessions[idx].Busy = true
+					} else {
+						byCanvas[cid] = len(sessions)
+						sessions = append(sessions, activeSessionSummary{
+							CanvasID:             cid,
+							SessionID:            ap.SessionID,
+							TurnID:               ap.TurnID,
+							Busy:                 true,
+							Phase:                "approval",
+							PendingApprovalCount: counts[cid],
+						})
+					}
+				}
+			}
+		}
+		ok(c, gin.H{
+			"sessions":         sessions,
+			"pendingApprovals": approvals,
+			"hostReachable":    hostReachable,
+		})
+	})
+
 	r.GET("/assistant/history", func(c *gin.Context) {
 		if !guard(c, false) {
 			return

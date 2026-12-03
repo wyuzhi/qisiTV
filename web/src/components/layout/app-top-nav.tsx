@@ -1,13 +1,15 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { useLocation, useNavigate } from "react-router";
-import { PanelLeftOpen } from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router";
+import { PanelLeftOpen, Plus } from "lucide-react";
 
+import { BrandLogoFrame } from "@/components/brand/brand-logo";
 import { WorkspaceSettingsModalHost } from "@/components/account-settings/account-settings-modal";
 import { WorkspaceSidebarNav } from "@/components/layout/workspace-sidebar-nav";
 import { readWorkspaceSidebarCollapsed, writeWorkspaceSidebarCollapsed } from "@/components/layout/workspace-sidebar-state";
 import { useDesktopUpdateBootstrap } from "@/hooks/use-desktop-update";
 import { cn } from "@/lib/utils";
 import { isSpatialWorkbenchPath } from "@/lib/workspace-routes";
+import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useSettingsModalStore } from "@/stores/use-settings-modal-store";
 
 const WorkspaceCommandPalette = lazy(() => import("@/components/layout/workspace-command-palette").then((module) => ({ default: module.WorkspaceCommandPalette })));
@@ -18,6 +20,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     const [mobileSidebarExpanded, setMobileSidebarExpanded] = useState(false);
     const [desktopSidebarCollapsed, setDesktopSidebarCollapsed] = useState(readWorkspaceSidebarCollapsed);
     const [paletteOpen, setPaletteOpen] = useState(false);
+    const appearance = useAppearanceStore((state) => state.appearance);
     const settingsOpen = useSettingsModalStore((state) => state.open);
     useDesktopUpdateBootstrap();
 
@@ -48,6 +51,10 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
     };
 
     const collapseDesktopSidebar = () => {
+        if (isMobileViewport()) {
+            setMobileSidebarExpanded(false);
+            return;
+        }
         setDesktopSidebarCollapsed(true);
         writeWorkspaceSidebarCollapsed(true);
     };
@@ -117,7 +124,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                             )}
                         >
                             <WorkspaceSidebarNav
-                                collapsed={desktopSidebarCollapsed}
+                                collapsed={desktopSidebarCollapsed && !mobileSidebarExpanded}
                                 onNavigate={handleNavClick}
                                 onOpenSearch={() => {
                                     useSettingsModalStore.getState().closeSettings();
@@ -131,9 +138,39 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
 
                     <div className="app-workspace-stage relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
                         {!hideChrome ? (
-                            <button type="button" className="app-workspace-mobile-menu app-workspace-topbar-icon-button app-workspace-floating-menu" aria-label="展开侧栏" onClick={toggleSidebar}>
-                                <PanelLeftOpen className="size-4" strokeWidth={1.7} />
-                            </button>
+                            <div className="app-workspace-mobile-bar">
+                                <button
+                                    type="button"
+                                    className="app-workspace-mobile-menu app-workspace-mobile-bar-btn"
+                                    aria-label="展开侧栏"
+                                    onClick={toggleSidebar}
+                                >
+                                    <PanelLeftOpen className="size-4" strokeWidth={1.7} />
+                                </button>
+                                <Link
+                                    to="/"
+                                    onClick={handleNavClick}
+                                    className="app-workspace-mobile-brand"
+                                    aria-label={`${appearance.brandName} 创作台`}
+                                >
+                                    <BrandLogoFrame
+                                        className="app-workspace-brand-mark grid size-6 shrink-0 place-items-center rounded-[var(--r-sm)]"
+                                        logoClassName="size-4 object-contain"
+                                        alt=""
+                                        fallback={<span className="app-workspace-brand-placeholder" aria-hidden>B</span>}
+                                    />
+                                    <span className="app-workspace-mobile-brand-name truncate">{appearance.brandName}</span>
+                                </Link>
+                                <Link
+                                    to="/"
+                                    onClick={handleNavClick}
+                                    className="app-workspace-mobile-bar-btn"
+                                    aria-label="新建创作"
+                                    title="新建创作"
+                                >
+                                    <Plus className="size-4" strokeWidth={1.9} />
+                                </Link>
+                            </div>
                         ) : null}
                         <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">{children}</div>
                     </div>

@@ -14,6 +14,7 @@ import { AssetCard, AssetsBatchBar, AssetsEmptyState } from "./assets-grid-cards
 import { GenerationHistorySurface } from "./assets-generation-history";
 import { AssetsLibraryModals } from "./assets-modals";
 import { AssetsSourceRail } from "./assets-source-rail";
+import { ExternalAssetSourceView } from "./external-asset-source-view";
 import { LocalMountAssetsView } from "./local-mount-assets-view";
 import { useAssetsPageController } from "./use-assets-page-controller";
 import "@/styles/assets-reference-baseline.css";
@@ -37,6 +38,21 @@ export function buildAssetsCreateMenuItems(
 export default function AssetsPage() {
     const c = useAssetsPageController();
     const navigateToMount = (mountId: string) => c.navigate(`/assets?tab=mount&mountId=${encodeURIComponent(mountId)}`);
+    const navigateToExternalSource = (sourceId: string) => c.navigate(`/assets?tab=external&sourceId=${encodeURIComponent(sourceId)}`);
+
+    if (c.sourceTab === "external" && c.activeExternalSourceId) {
+        return (
+            <ExternalAssetSourceView
+                sourceId={c.activeExternalSourceId}
+                generationHistoryCount={c.generationHistoryCount}
+                libraryTotal={c.totalAssets}
+                onSelectHistory={() => c.navigate("/assets?tab=history")}
+                onSelectPersonal={() => c.navigate("/assets?tab=personal")}
+                onSelectMount={navigateToMount}
+                onSelectExternalSource={navigateToExternalSource}
+            />
+        );
+    }
 
     if (c.sourceTab === "mount" && c.activeMountId) {
         return (
@@ -47,6 +63,7 @@ export default function AssetsPage() {
                 onSelectHistory={() => c.navigate("/assets?tab=history")}
                 onSelectPersonal={() => c.navigate("/assets?tab=personal")}
                 onSelectMount={navigateToMount}
+                onSelectExternalSource={navigateToExternalSource}
             />
         );
     }
@@ -102,6 +119,7 @@ export default function AssetsPage() {
                 } : undefined}
                 onSelectPersonal={() => c.navigate("/assets?tab=personal")}
                 onSelectMount={navigateToMount}
+                onSelectExternalSource={navigateToExternalSource}
                 onSaveToLibrary={c.saveHistoryAssetToLibrary}
                 onDownload={c.downloadImage}
                 onDelete={c.deleteHistoryAsset}
@@ -356,6 +374,7 @@ export default function AssetsPage() {
                     onSelectHistory={() => c.navigate("/assets?tab=history")}
                     onSelectPersonal={() => c.navigate("/assets?tab=personal")}
                     onSelectMount={navigateToMount}
+                    onSelectExternalSource={navigateToExternalSource}
                 />
             </WorkspacePage>
 

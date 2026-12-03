@@ -14,6 +14,7 @@ import {
     assistantThinkingLevel,
     normalizeAssistantProposal,
     type AgentHostStatus,
+    type AssistantActiveSummaryResponse,
     type AssistantContextUsage,
     type AssistantGenerationProposal,
     type AssistantHistory,
@@ -133,6 +134,19 @@ export async function listGenerationOrders(canvasId: string) {
 
 export async function approveGenerationOrder(proposalId: string) {
     return http.post<{ taskIds: string[]; continuationId?: string; order?: GenerationOrder }>(`/assistant/generation-orders/${encodeURIComponent(proposalId)}/approve`, {}, { ...(await uiSessionConfig()), timeout: PRODUCTION_CONFIRM_TIMEOUT_MS });
+}
+
+export async function getAssistantActiveSummary(options?: { signal?: AbortSignal }): Promise<AssistantActiveSummaryResponse> {
+    const data = await http.get<AssistantActiveSummaryResponse>("/assistant/active-summary", {
+        ...(await uiSessionConfig()),
+        timeout: ASSISTANT_STATUS_TIMEOUT_MS,
+        signal: options?.signal,
+    });
+    return {
+        sessions: Array.isArray(data?.sessions) ? data.sessions : [],
+        pendingApprovals: Array.isArray(data?.pendingApprovals) ? data.pendingApprovals : [],
+        hostReachable: data?.hostReachable !== false,
+    };
 }
 
 export async function getAgentHostStatus(options?: { signal?: AbortSignal }): Promise<AgentHostStatus> {

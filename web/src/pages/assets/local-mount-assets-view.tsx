@@ -39,6 +39,7 @@ type LocalMountAssetsViewProps = {
     onSelectHistory: () => void;
     onSelectPersonal: () => void;
     onSelectMount: (mountId: string) => void;
+    onSelectExternalSource?: (sourceId: string) => void;
 };
 
 const MOUNT_KIND_OPTIONS: Array<{ value: LocalMountKind | "all"; label: string }> = [
@@ -55,6 +56,7 @@ export function LocalMountAssetsView({
     onSelectHistory,
     onSelectPersonal,
     onSelectMount,
+    onSelectExternalSource,
 }: LocalMountAssetsViewProps) {
     const { message } = App.useApp();
     const queryClient = useQueryClient();
@@ -481,6 +483,7 @@ export function LocalMountAssetsView({
                     onSelectHistory={onSelectHistory}
                     onSelectPersonal={onSelectPersonal}
                     onSelectMount={onSelectMount}
+                    onSelectExternalSource={onSelectExternalSource}
                 />
             </WorkspacePage>
 

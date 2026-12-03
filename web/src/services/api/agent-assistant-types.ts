@@ -298,6 +298,25 @@ export type CreateAssistantMandateInput = {
     expiresInMinutes?: number;
 };
 
+export type AssistantActiveSessionPhase = "running" | "gpu_parked" | "approval" | "retrying" | "idle";
+
+export type AssistantActiveSessionSummary = {
+    canvasId: string;
+    sessionId?: string | null;
+    turnId?: string | null;
+    busy: boolean;
+    phase: AssistantActiveSessionPhase;
+    lifecycle?: AgentLifecycleEvent | null;
+    parkedCount?: number;
+    pendingApprovalCount?: number;
+};
+
+export type AssistantActiveSummaryResponse = {
+    sessions: AssistantActiveSessionSummary[];
+    pendingApprovals: AssistantPendingApproval[];
+    hostReachable?: boolean;
+};
+
 export type AssistantPendingApproval = {
     proposalId: string;
     canvasId?: string;
