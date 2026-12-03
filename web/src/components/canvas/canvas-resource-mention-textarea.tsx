@@ -82,6 +82,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
     const textareaRef = useRef<HTMLTextAreaElement | null>(null);
     const editorRef = useRef<HTMLDivElement | null>(null);
     const composingRef = useRef(false);
+    const [isComposing, setIsComposing] = useState(false);
     const focusSchedulerRef = useRef<ReturnType<typeof createEditableFocusScheduler> | null>(null);
     if (!focusSchedulerRef.current) focusSchedulerRef.current = createEditableFocusScheduler();
     const pendingSelectionRef = useRef<number | null>(null);
@@ -576,7 +577,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
     if (useRichEditor) {
         return (
             <div ref={containerRef} data-canvas-no-zoom className={`relative w-full min-h-0 overflow-hidden ${containerClassName || "h-full"}`}>
-                {!value && props.placeholder ? (
+                {!value && !isComposing && props.placeholder ? (
                     <div aria-hidden className={`${className || ""} pointer-events-none absolute inset-0 z-0`} style={{ ...style, color: style?.color || theme.node.text, opacity: 0.4 }}>
                         {props.placeholder}
                     </div>
@@ -597,10 +598,12 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
                     onContextMenu={preserveNativeTextContextMenu}
                     onCompositionStart={(event) => {
                         composingRef.current = true;
+                        setIsComposing(true);
                         props.onCompositionStart?.(event as unknown as React.CompositionEvent<HTMLTextAreaElement>);
                     }}
                     onCompositionEnd={(event) => {
                         composingRef.current = false;
+                        setIsComposing(false);
                         syncEditableValue();
                         props.onCompositionEnd?.(event as unknown as React.CompositionEvent<HTMLTextAreaElement>);
                     }}
@@ -715,6 +718,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
                     else if (forwardedRef) forwardedRef.current = node;
                 }}
                 value={value}
+                placeholder={isComposing ? undefined : props.placeholder}
                 className={`${className || ""} relative z-10`}
                 style={mergedStyle}
                 onContextMenu={preserveNativeTextContextMenu}
@@ -728,10 +732,12 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
                 }}
                 onCompositionStart={(event) => {
                     composingRef.current = true;
+                    setIsComposing(true);
                     props.onCompositionStart?.(event);
                 }}
                 onCompositionEnd={(event) => {
                     composingRef.current = false;
+                    setIsComposing(false);
                     syncMention(event.currentTarget.value, event.currentTarget.selectionStart);
                     props.onCompositionEnd?.(event);
                 }}

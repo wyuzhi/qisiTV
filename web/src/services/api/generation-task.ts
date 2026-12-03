@@ -374,6 +374,7 @@ function backendGenerationTaskInput(options: BackendGenerationTaskOptions, prepa
     const effectivePrompt = mode === "image" && isMidjourneyImageModel(config.model)
         ? composeMidjourneyPrompt(prompt, config)
         : prompt;
+    const providerConfig = backendProviderConfig(config);
     return {
         ...(projectId ? { projectId } : {}),
         type: `canvas_${mode}`,
@@ -383,7 +384,7 @@ function backendGenerationTaskInput(options: BackendGenerationTaskOptions, prepa
         input: {
             mode,
             prompt: effectivePrompt,
-            config: backendProviderConfig(config),
+            config: mode === "video" ? { ...providerConfig, count: "1" } : providerConfig,
             textHistory: options.textHistory,
             ...(mode === "text" ? { textOptions: { stream: options.streamText !== false, thinking: options.enableThinking === true } } : {}),
             referenceImages: prepared.referenceImages,
@@ -514,11 +515,11 @@ export function backendProviderConfig(config: AiConfig) {
         size: config.size,
         quality: omittedImageQuality(config.quality, requestConfig),
         transparentBackground: config.transparentBackground,
-        outputFormat: config.outputFormat,
+        outputFormat: seedream ? undefined : config.outputFormat,
         imageControls: config.imageControls,
         seedreamMode: config.seedreamMode,
         seedreamMaxImages: config.seedreamMaxImages,
-        seedreamOutputFormat: config.seedreamOutputFormat,
+        seedreamOutputFormat: seedream ? config.seedreamOutputFormat : undefined,
         seedreamOptimize: config.seedreamOptimize,
         seedreamWatermark: seedream ? (config.seedreamWatermark === "true" ? "true" : "false") : undefined,
         count: config.count,

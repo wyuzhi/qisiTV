@@ -101,6 +101,7 @@ export function CanvasConfigComposer({ config: configProp, value, inputs, skillR
     const promptTextStyle = { fontSize: promptFontSize, lineHeight: 1.5 };
     const editorRef = useRef<HTMLDivElement>(null);
     const composingRef = useRef(false);
+    const [isComposing, setIsComposing] = useState(false);
     const [mention, setMention] = useState<MentionState | null>(null);
     const [activeIndex, setActiveIndex] = useState(0);
     const [imagePreview, setImagePreview] = useState<string | null>(null);
@@ -303,7 +304,7 @@ export function CanvasConfigComposer({ config: configProp, value, inputs, skillR
                 </div>
             ) : null}
             <div className="canvas-config-composer-editor relative rounded-lg" style={{ background: theme.node.fill }}>
-                {!value.trim() ? <div className="pointer-events-none absolute left-4 top-3 text-sm leading-7" style={{ color: theme.node.placeholder, ...promptTextStyle }}>输入提示词，按 @ 引用连接素材或技能</div> : null}
+                {!value.trim() && !isComposing ? <div className="pointer-events-none absolute left-4 top-3 text-sm leading-7" style={{ color: theme.node.placeholder, ...promptTextStyle }}>输入提示词，按 @ 引用连接素材或技能</div> : null}
                 <div
                     ref={editorRef}
                     contentEditable
@@ -315,9 +316,11 @@ export function CanvasConfigComposer({ config: configProp, value, inputs, skillR
                     }}
                     onCompositionStart={() => {
                         composingRef.current = true;
+                        setIsComposing(true);
                     }}
                     onCompositionEnd={() => {
                         composingRef.current = false;
+                        setIsComposing(false);
                         syncFromEditor();
                     }}
                     onKeyDown={(event: KeyboardEvent<HTMLDivElement>) => {

@@ -2,6 +2,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { chromium, type Browser } from "playwright";
 import { productCss } from "./fixtures/product-css";
+import { readStyleSheet } from "./helpers/app-styles";
 
 let browser: Browser;
 let server: ReturnType<typeof Bun.serve>;
@@ -15,7 +16,7 @@ beforeAll(async () => {
     if (!bundle.success) throw new Error(bundle.logs.join("\n"));
     const js = await bundle.outputs.find(output => output.path.endsWith(".js"))!.text();
     // Compile the actual Tailwind utilities and product CSS, including header geometry.
-    const css = await productCss();
+    const css = [await productCss(), readStyleSheet("../src/components/image-size-picker.css")].join("\n");
     server = Bun.serve({ port: 0, fetch(req) {
         const url = new URL(req.url);
         if (url.pathname === "/harness.js") return new Response(js, { headers: { "Content-Type": "application/javascript" } });
@@ -32,6 +33,156 @@ beforeAll(async () => {
 }, 60000);
 
 afterAll(async () => { await browser?.close(); server?.stop(true); }, 30000);
+
+test("square reference images have corner controls, uncropped previews and insert at the caret", async () => {
+    const shelfPage = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+        await shelfPage.goto(new URL("?mode=image&theme=dark&reference-shelf", server.url).toString());
+        const editor = shelfPage.getByRole("textbox", { name: "图片提示词" });
+        await editor.click();
+        await editor.evaluate(element => document.getSelection()?.collapse(element.firstChild, 0));
+        await editor.press("ArrowRight");
+        expect(await editor.evaluate(() => document.getSelection()?.anchorOffset)).toBe(1);
+        const insertWide = shelfPage.getByRole("button", { name: "插入 @横幅参考（图片1）", exact: true });
+        const tile = insertWide.locator("..");
+        const badge = await insertWide.locator(".canvas-node-reference-order").boundingBox();
+        const removeWide = tile.getByRole("button", { name: "移除参考 横幅参考" });
+        const removeBox = await removeWide.boundingBox();
+        const box = await tile.boundingBox();
+        expect(box!.width).toBeCloseTo(box!.height, 0);
+        const corners = await tile.evaluate(element => {
+            const composer = element.closest(".canvas-node-composer")!;
+            return {
+                insetRadius: Number.parseFloat(getComputedStyle(element).borderTopLeftRadius),
+                panelRadius: Number.parseFloat(getComputedStyle(composer).borderTopLeftRadius),
+            };
+        });
+        expect(corners.insetRadius).toBe(corners.panelRadius / 2);
+        const thumbnail = (await tile.screenshot()).toString("base64");
+        const edge = await shelfPage.evaluate(async png => {
+            const image = new Image();
+            image.src = `data:image/png;base64,${png}`;
+            await image.decode();
+            const context = document.createElement("canvas").getContext("2d")!;
+            context.drawImage(image, 0, 0);
+            const pixel = (x: number) => Array.from(context.getImageData(x, 0, 1, 1).data.slice(0, 3));
+            return { corner: pixel(0), image: pixel(8) };
+        }, thumbnail);
+        expect(edge.image).toEqual([209, 162, 93]);
+        expect(edge.corner).not.toEqual(edge.image);
+        expect(await insertWide.innerText()).toBe("1");
+        expect(badge!.x - box!.x).toBeCloseTo(3, 0);
+        expect(badge!.y - box!.y).toBeCloseTo(3, 0);
+        expect(removeBox!.x + removeBox!.width).toBeCloseTo(box!.x + box!.width - 3, 0);
+        expect(removeBox!.y - box!.y).toBeCloseTo(3, 0);
+        expect(await removeWide.evaluate(element => getComputedStyle(element).opacity)).toBe("1");
+
+        const previewSelector = ".canvas-node-reference-hover-image";
+        const preview = shelfPage.locator(previewSelector);
+        const previewGeometry = async () => {
+            const bounds = await shelfPage.waitForFunction((selector) => {
+                const rect = document.querySelector(selector)?.getBoundingClientRect();
+                return rect && rect.width > 0 && rect.height > 0 ? { x: rect.x, width: rect.width, height: rect.height } : null;
+            }, previewSelector);
+            return bounds.jsonValue();
+        };
+        await insertWide.hover();
+        await preview.waitFor({ state: "visible" });
+        await preview.evaluate(element => (element as HTMLImageElement).decode());
+        expect(await preview.evaluate(img => getComputedStyle(img).objectFit)).toBe("contain");
+        const wide = await previewGeometry();
+        expect(wide!.width / wide!.height).toBeCloseTo(2, 1);
+        await insertWide.click();
+        await preview.waitFor({ state: "hidden" });
+        expect(await shelfPage.getByTestId("prompt-value").textContent()).toBe("开@[node:wide] 头结尾");
+        expect(await editor.locator(".canvas-resource-inline-mention").textContent()).toContain("横幅参考");
+        expect(await editor.evaluate(element => document.activeElement === element)).toBe(true);
+
+        await shelfPage.setViewportSize({ width: 390, height: 700 });
+        const insertTall = shelfPage.getByRole("button", { name: "插入 @竖幅参考（图片2）", exact: true });
+        await insertTall.focus();
+        await preview.waitFor({ state: "visible" });
+        await preview.evaluate(element => (element as HTMLImageElement).decode());
+        const tall = await previewGeometry();
+        expect(tall!.width / tall!.height).toBeCloseTo(0.5, 1);
+        expect(tall!.x).toBeGreaterThanOrEqual(0);
+        expect(tall!.x + tall!.width).toBeLessThanOrEqual(390);
+        await insertTall.press("Escape");
+        await preview.waitFor({ state: "hidden" });
+        await insertTall.press("Enter");
+        expect(await shelfPage.getByTestId("prompt-value").textContent()).toContain("@[node:tall]");
+        const promptAfterInsert = await shelfPage.getByTestId("prompt-value").textContent();
+        await insertTall.dragTo(insertWide);
+        const images = shelfPage.locator('[data-reference-label^="图片"]');
+        expect(await images.evaluateAll(chips => chips.map(chip => chip.getAttribute("data-reference-node-id")))).toEqual(["tall", "wide"]);
+        await removeWide.click();
+        await insertWide.waitFor({ state: "detached" });
+        expect(await shelfPage.getByTestId("prompt-value").textContent()).toBe(promptAfterInsert);
+    } finally {
+        await shelfPage.close();
+    }
+}, 30_000);
+
+for (const [mode, label] of Object.entries({ image: "图片", video: "视频", audio: "音频", text: "文本" })) {
+    test(`${label}生成框的音频与文本引用共用方块，放大编辑后保持一致`, async () => {
+        const page = await browser.newPage({ viewport: { width: 420, height: 680 } });
+        try {
+            await page.goto(new URL(`?mode=${mode}&theme=dark&reference-shelf`, server.url).href);
+            const shelf = page.getByRole("group", { name: "已连接素材" });
+            const sound = shelf.getByRole("button", { name: "插入 @音频参考（音频1）", exact: true });
+            const script = shelf.getByRole("button", { name: "插入 @参考台词", exact: true });
+            const image = shelf.getByRole("button", { name: "插入 @横幅参考（图片1）", exact: true });
+            async function geometry(button: typeof sound) {
+                return button.evaluate(element => {
+                    const tile = element.parentElement!;
+                    const badge = element.querySelector<HTMLElement>(".canvas-node-reference-order")!;
+                    const remove = tile.querySelector<HTMLElement>(".canvas-node-reference-remove")!;
+                    return [tile.offsetWidth, tile.offsetHeight, badge.offsetLeft, badge.offsetTop,
+                        tile.offsetWidth - remove.offsetLeft - remove.offsetWidth, remove.offsetTop];
+                }, undefined, { timeout: 4000 });
+            }
+            expect(await geometry(sound)).toEqual(await geometry(image));
+            expect(await geometry(script)).toEqual(await geometry(image));
+            expect(await sound.innerText()).toBe("1");
+            await sound.click();
+            expect(await page.getByTestId("prompt-value").textContent()).toContain("@[node:sound]");
+            await page.getByRole("button", { name: "放大编辑提示词", exact: true }).click();
+            const dialog = page.getByRole("dialog");
+            const expandedScript = dialog.getByRole("button", { name: "插入 @参考台词", exact: true });
+            expect(await geometry(expandedScript)).toEqual(await geometry(dialog.getByRole("button", { name: "插入 @音频参考（音频1）", exact: true })));
+            await expandedScript.click();
+            expect(await page.getByTestId("prompt-value").textContent()).toContain("@[node:script]");
+            await dialog.getByRole("button", { name: "移除参考 参考台词", exact: true }).click();
+            await expandedScript.waitFor({ state: "detached" });
+        } finally {
+            await page.close();
+        }
+    }, 15000);
+}
+
+test("音频提示词只在底栏显示智能引用，并共用参考图方块", async () => {
+    const page = await browser.newPage();
+    try {
+        await page.goto(new URL("?mode=audio&theme=dark&reference-shelf", server.url).toString());
+        await page.getByRole("textbox", { name: "音频提示词" }).waitFor();
+        const referenceTools = page.getByRole("button", { name: "智能引用", exact: true });
+        expect(await referenceTools.count()).toBe(1);
+        expect(await page.locator(".canvas-node-composer-footer").getByRole("button", { name: "智能引用", exact: true }).count()).toBe(1);
+
+        const image = page.getByRole("button", { name: "插入 @横幅参考（图片1）", exact: true });
+        const tile = image.locator("..");
+        const size = await tile.boundingBox();
+        expect(size!.width).toBe(size!.height);
+        expect(await image.innerText()).toBe("1");
+        expect(await tile.getByRole("button", { name: "移除参考 横幅参考" }).isVisible()).toBe(true);
+        await image.hover();
+        await page.locator(".canvas-node-reference-hover-image").waitFor({ state: "visible" });
+        await image.click();
+        expect(await page.getByTestId("prompt-value").textContent()).toContain("@[node:wide]");
+    } finally {
+        await page.close();
+    }
+}, 30_000);
 
 test("点选真实图片会保留视频提示词面板，并建立连线和引用", async () => {
     const page = await browser.newPage();
@@ -100,6 +251,14 @@ for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 480 
                 })).toEqual({ fontSize: "12px", fontWeight: "500" });
             }
             expect(await settings.getByText("视频设置", { exact: true }).count()).toBe(0);
+            const outputOptions = settings.getByText("输出设置", { exact: true }).locator("..");
+            const switches = ["生成声音", "添加水印", "返回无损尾帧", "联网搜索"].map((name) => outputOptions.getByRole("switch", { name }));
+            const [audio, watermark, lastFrame, search] = await Promise.all(switches.map((control) => control.boundingBox()));
+            expect(audio!.y).toBe(watermark!.y);
+            expect(audio!.x).toBeLessThan(watermark!.x);
+            expect(lastFrame!.y).toBe(search!.y);
+            expect(lastFrame!.y).toBeGreaterThan(audio!.y);
+            expect(lastFrame!.x).toBe(audio!.x);
             await slider.scrollIntoViewIfNeeded();
             expect(await slider.getAttribute("aria-valuetext")).toBe("4 秒");
             await slider.press("ArrowRight");
@@ -447,6 +606,129 @@ for (const theme of ["dark", "light"]) {
     }, 10000);
 }
 
+test("音频设置用紧凑布局，长音色不撑开底栏，窄屏也能修改参数", async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+        await page.goto(new URL("?mode=audio&audio-settings&theme=dark", server.url).href);
+        const trigger = page.getByRole("button", { name: /^高级设置/ });
+        await trigger.waitFor();
+        expect(await trigger.getAttribute("aria-label")).toContain("studio_custom_mandarin_voice_candidate");
+        const footerGap = await trigger.evaluate(button => {
+            const next = button.parentElement!.nextElementSibling!;
+            return next.getBoundingClientRect().left - button.getBoundingClientRect().right;
+        });
+        expect(footerGap).toBeCloseTo(4);
+
+        await trigger.click();
+        const panel = page.locator("[data-canvas-settings-popover]");
+        const voices = panel.getByRole("group", { name: "音色" });
+        await voices.getByRole("button", { name: "试听当前音色" }).waitFor({ timeout: 3000 });
+        expect(await panel.getByText("音频设置", { exact: true }).count()).toBe(0);
+        const currentVoice = voices.getByText("studio_custom_mandarin_voice_candidate", { exact: true });
+        const echo = voices.getByRole("button", { name: "Echo", exact: true });
+        expect(await currentVoice.isVisible()).toBe(true);
+        expect(await echo.getAttribute("aria-pressed")).toBe("false");
+        const pitch = panel.getByRole("slider", { name: "声调" });
+        const volume = panel.getByRole("slider", { name: "音量" });
+        const [pitchBox, volumeBox] = await Promise.all([pitch.boundingBox(), volume.boundingBox()]);
+        expect(pitchBox!.y).toBe(volumeBox!.y);
+        expect(pitchBox!.x).toBeLessThan(volumeBox!.x);
+
+        await page.setViewportSize({ width: 360, height: 480 });
+        await page.waitForFunction(() => {
+            const bounds = document.querySelector("[data-canvas-settings-popover]")?.getBoundingClientRect();
+            return bounds && bounds.left >= 11 && bounds.right <= innerWidth - 11 && bounds.top >= 11 && bounds.bottom <= innerHeight - 11;
+        }, null, { timeout: 3000 });
+        await echo.click();
+        expect(await echo.getAttribute("aria-pressed")).toBe("true");
+        expect(await currentVoice.count()).toBe(0);
+        await panel.getByRole("button", { name: "1.5x", exact: true }).click();
+        expect(await trigger.getAttribute("aria-label")).toContain("1.5x");
+        const customSpeed = panel.getByRole("spinbutton", { name: "自定义语速" });
+        await customSpeed.fill("1.35");
+        await customSpeed.press("Enter");
+        expect(await trigger.getAttribute("aria-label")).toContain("1.35x");
+        await pitch.press("ArrowRight");
+        expect(await pitch.inputValue()).toBe("1");
+        await panel.getByRole("textbox", { name: "声音指令" }).fill("自然旁白");
+        await panel.getByRole("button", { name: "WAV", exact: true }).click();
+        expect(await trigger.getAttribute("aria-label")).toMatch(/Echo · WAV.*1\.35x/);
+        await panel.getByRole("button", { name: "OGG Opus", exact: true }).click();
+        expect(await panel.getByRole("button", { name: "48 kHz", exact: true }).getAttribute("aria-pressed")).toBe("true");
+        expect(await panel.getByRole("button", { name: "24 kHz", exact: true }).isDisabled()).toBe(true);
+        await page.keyboard.press("Escape");
+        expect(await panel.count()).toBe(0);
+        expect(await trigger.evaluate(el => document.activeElement === el)).toBe(true);
+    } finally {
+        await page.close();
+    }
+}, 15000);
+
+for (const viewport of [{ width: 1280, height: 800 }, { width: 360, height: 480 }]) {
+    test(`音频、图片和视频设置在 ${viewport.width}px 共用字号、字重和控件尺寸`, async () => {
+        const page = await browser.newPage({ viewport });
+        try {
+            const open = async (mode: string) => {
+                await page.goto(new URL(`?mode=${mode}&audio-settings&video-settings&settings-typography&theme=dark`, server.url).href);
+                await page.getByRole("button", { name: /^高级设置/ }).click();
+                const panel = page.locator("[data-canvas-settings-popover]");
+                await panel.waitFor();
+                return panel;
+            };
+            const measure = (locator: ReturnType<typeof page.locator>) => locator.evaluate(element => {
+                const { fontFamily, fontSize, fontWeight } = getComputedStyle(element);
+                return { fontFamily, fontSize, fontWeight, height: element.getBoundingClientRect().height };
+            }, undefined, { timeout: 3500 });
+            const image = await open("image");
+            const title = await measure(image.getByText("图片格式", { exact: true }));
+            const format = await measure(image.getByRole("button", { name: "PNG", exact: true }));
+            const preset = await measure(image.getByRole("button", { name: "高", exact: true }));
+            const input = await measure(image.getByRole("spinbutton", { name: "自定义生成张数" }));
+            const video = await open("video");
+            const slider = await measure(video.getByRole("slider", { name: "视频时长（秒）" }));
+            expect(await measure(video.getByRole("button", { name: /^720p$/i }))).toEqual(preset);
+            const audio = await open("audio");
+            expect(await measure(audio.getByText("音频格式", { exact: true }))).toEqual(title);
+            expect(await measure(audio.getByRole("button", { name: "MP3", exact: true }))).toEqual(format);
+            expect(await measure(audio.getByRole("button", { name: "1x", exact: true }))).toEqual(preset);
+            expect(await measure(audio.getByRole("button", { name: "24 kHz", exact: true }))).toEqual(preset);
+            expect(await measure(audio.getByRole("spinbutton", { name: "自定义语速" }))).toEqual(input);
+            expect(await measure(audio.getByRole("slider", { name: "声调" }))).toEqual(slider);
+            const instructions = await measure(audio.getByRole("textbox", { name: "声音指令" }));
+            expect(instructions).toMatchObject({ fontFamily: title.fontFamily, fontSize: "12px", fontWeight: "500" });
+        } finally {
+            await page.close();
+        }
+    }, 15000);
+}
+
+test.each(["image", "video", "audio"])("%s settings close on Escape and restore trigger focus", async (mode) => {
+    const page = await browser.newPage({ viewport: { width: 360, height: 480 } });
+    try {
+        await page.goto(new URL(`?mode=${mode}&audio-settings&video-settings`, server.url).href);
+        const trigger = page.getByRole("button", { name: /^高级设置/ });
+        await trigger.click();
+        const panel = page.locator("[data-canvas-settings-popover]");
+        await panel.waitFor();
+        const firstOption = panel.getByRole("button").first();
+        await firstOption.focus();
+        await page.keyboard.press("Escape");
+        expect(await panel.count()).toBe(0);
+        expect(await trigger.evaluate((button) => document.activeElement === button)).toBe(true);
+
+        await trigger.click();
+        const bounds = (await panel.boundingBox())!;
+        expect(bounds.x).toBeGreaterThanOrEqual(11);
+        expect(bounds.y).toBeGreaterThanOrEqual(11);
+        expect(bounds.x + bounds.width).toBeLessThanOrEqual(349);
+        expect(bounds.y + bounds.height).toBeLessThanOrEqual(469);
+        await page.mouse.click(1, 1);
+        expect(await panel.count()).toBe(0);
+    } finally {
+        await page.close();
+    }
+}, 15000);
+
 test("改图片张数时，估价刷新前后保持底栏与弹层的位置", async () => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 780 } });
     try {
@@ -484,6 +766,44 @@ test("改图片张数时，估价刷新前后保持底栏与弹层的位置", as
     } finally { await page.close(); }
 }, 15000);
 
+test("视频节点可快捷选择或输入自定义生成条数，整批估价随之更新", async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    try {
+        await page.route("**/ops/generation.estimate", async (route) => {
+            const count = route.request().postDataJSON().params.targets[0].parameters.count;
+            await route.fulfill({ json: { code: 0, data: { result: { items: [{ label: `预计 ${count} 条` }] } } } });
+        });
+        await page.goto(new URL("?mode=video&video-settings", server.url).href);
+        const estimate = page.getByTestId("generation-cost-badge");
+        await estimate.getByText("预计 1 条", { exact: true }).waitFor();
+        const trigger = page.getByRole("button", { name: /^高级设置/ });
+        await trigger.click();
+        const counts = page.getByRole("group", { name: "生成条数" });
+        const triple = counts.getByRole("button", { name: "3", exact: true });
+        await triple.click({ timeout: 3000 });
+        expect(await triple.getAttribute("aria-pressed")).toBe("true");
+        expect(await trigger.getAttribute("aria-label")).toContain("3 条");
+        await estimate.getByText("预计 3 条", { exact: true }).waitFor();
+
+        const custom = counts.getByRole("spinbutton", { name: "自定义生成条数" });
+        await custom.fill("5", { timeout: 3000 });
+        await custom.press("Enter");
+        expect(await trigger.getAttribute("aria-label")).toContain("5 条");
+        await estimate.getByText("预计 5 条", { exact: true }).waitFor();
+
+        await custom.fill("99");
+        await custom.press("Tab");
+        expect(await custom.inputValue()).toBe("15");
+        await estimate.getByText("预计 15 条", { exact: true }).waitFor();
+
+        await triple.click();
+        expect(await custom.inputValue()).toBe("");
+        expect(await triple.getAttribute("aria-pressed")).toBe("true");
+    } finally {
+        await page.close();
+    }
+}, 15000);
+
 test("切换到无需画质的图片模型时，参数摘要随内容收窄", async () => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 720 } });
     try {
@@ -492,13 +812,16 @@ test("切换到无需画质的图片模型时，参数摘要随内容收窄", as
         const settings = panel.getByRole("button", { name: /^高级设置/ });
         const measure = () => settings.evaluate(button => button.getBoundingClientRect().width);
         expect(await settings.getAttribute("aria-label")).toBe("高级设置：1:1 · 1K · 低 · 1 张");
+        await settings.click();
+        await page.locator("[data-canvas-settings-popover]").getByRole("button", { name: "16:9", exact: true }).click();
+        await settings.click();
         const widthWithQuality = await measure();
 
         await panel.getByRole("button", { name: "gpt-image-2", exact: true }).click();
         const list = page.getByRole("listbox");
         await list.getByRole("option", { name: "dola-seedream-5-0-pro-260628", exact: true }).click();
 
-        expect(await settings.getAttribute("aria-label")).toBe("高级设置：自适应 · 2K · 1 张");
+        expect(await settings.getAttribute("aria-label")).toBe("高级设置：16:9 · 1K · 1 张");
         expect(await measure()).toBeLessThan(widthWithQuality);
         expect(await settings.locator(".truncate").evaluate(label => label.scrollWidth <= label.clientWidth)).toBe(true);
         await settings.click();

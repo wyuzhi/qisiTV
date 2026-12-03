@@ -51,6 +51,8 @@ func TestManagedImageOptionsFollowCatalogCapability(t *testing.T) {
 	}
 	// BeefTV service/image_catalog_capability.go nativeImageCatalogCapability for vod/OG/v2.5 (gpt-image-2.5).
 	gptImage25 := mustNormalizeImageProfile(t, `{"references":{"promptMaxChars":32000,"maxImages":16,"maxImageBytes":0,"maskSupported":true},"size":{"parameter":"size","values":["1024x1024","1536x1024","1024x1536","2048x2048","2880x2880"],"default":"1024x1024","allowCustom":true},"quality":{"supported":true,"values":["low","medium","high","xhigh","max"],"default":"medium"},"transparentBackground":{"supported":true,"default":false},"responseFormat":{"supported":false},"outputFormat":{"supported":true},"maxOutputs":8}`)
+	gptImage26Adaptive := mustNormalizeImageProfile(t, `{"references":{"promptMaxChars":32000,"maxImages":16,"maxImageBytes":0,"maskSupported":true},"size":{"parameter":"size","values":["auto","1024x1024","1536x864","2560x1440","3840x2160"],"default":"1024x1024","allowCustom":true},"quality":{"supported":true,"values":["low","medium","high","xhigh","max"],"default":"medium"},"transparentBackground":{"supported":true,"default":false},"responseFormat":{"supported":false},"outputFormat":{"supported":true},"maxOutputs":8}`)
+	hyImageAdaptive := mustNormalizeImageProfile(t, `{"references":{"promptMaxChars":0,"maxImages":3,"maxImageBytes":0,"maskSupported":false},"size":{"parameter":"size","values":["auto","1024x1024","1280x720"],"default":"1024x1024","allowCustom":true},"quality":{"supported":false,"values":[],"default":"auto"},"transparentBackground":{"supported":false,"default":false},"responseFormat":{"supported":false},"outputFormat":{"supported":false},"maxOutputs":1}`)
 	fixedPixelModel := mustNormalizeImageProfile(t, `{"references":{"promptMaxChars":32000,"maxImages":1,"maxImageBytes":0,"maskSupported":false},"size":{"parameter":"size","values":["1024x1024"],"default":"1024x1024","allowCustom":false},"quality":{"supported":false,"values":[],"default":"auto"},"transparentBackground":{"supported":false,"default":false},"responseFormat":{"supported":false},"outputFormat":{"supported":false},"maxOutputs":4}`)
 	tierOnlyFixedModel := mustNormalizeImageProfile(t, `{"references":{"promptMaxChars":32000,"maxImages":0,"maxImageBytes":0,"maskSupported":false},"size":{"parameter":"size","values":["1K","2K"],"default":"2K","allowCustom":false},"quality":{"supported":false,"values":[],"default":"auto"},"transparentBackground":{"supported":false,"default":false},"responseFormat":{"supported":false},"outputFormat":{"supported":false},"maxOutputs":1}`)
 	fallbackPixelProfile := &ImageCapabilityConfig{
@@ -80,7 +82,10 @@ func TestManagedImageOptionsFollowCatalogCapability(t *testing.T) {
 		{"unsupported quality on seedream is dropped", seedreamFlash, "1.5K", "high", "1.5K", ""},
 		{"fixed pixel model picks closest listed value", fixedPixelModel, "16:9", "", "1024x1024", ""},
 		{"valid tier-only fixed model returns catalog default tier", tierOnlyFixedModel, "16:9", "", "2K", ""},
-		{"auto size is omitted", gptImage25, "auto", "", "", ""},
+		{"auto size is omitted when catalog does not declare auto", gptImage25, "auto", "", "", ""},
+		{"auto size is forwarded when gpt-image catalog declares auto", gptImage26Adaptive, "auto", "low", "auto", "low"},
+		{"auto size is forwarded when hy-image-v3 catalog declares auto", hyImageAdaptive, "auto", "", "auto", ""},
+		{"auto size is omitted on seedream when catalog only declares named tiers", seedreamFlash, "auto", "", "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

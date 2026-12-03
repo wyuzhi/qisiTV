@@ -33,6 +33,22 @@ test("GPT Image 39档在设置面板均能点击并原值提交，明暗主题�
             page.on("pageerror", (error) => errors.push(error.message));
             await page.route("https://**", (route) => route.abort());
             await page.goto(`${server.url}?theme=${theme}`);
+            const formatTitle = page.locator(".image-settings-panel > :last-child").getByText("图片格式", { exact: true });
+            const qualityTitle = page.getByText("质量", { exact: true });
+            const typography = (element: Element) => {
+                const style = window.getComputedStyle(element);
+                return [style.fontFamily, style.fontSize, style.fontWeight, style.lineHeight, style.color];
+            };
+            expect(await formatTitle.evaluate(typography)).toEqual(await qualityTitle.evaluate(typography));
+            const outputOptions = page.getByText("输出设置", { exact: true }).locator("..").locator(".media-output-options");
+            const singleOption = outputOptions.locator(".image-output-row");
+            expect(await singleOption.count()).toBe(1);
+            expect((await singleOption.boundingBox())!.width).toBe((await outputOptions.boundingBox())!.width);
+            const ratios = page.locator(".image-size-ratios button");
+            expect((await ratios.allTextContents()).slice(0, 5)).toEqual(["16:9", "9:16", "4:3", "3:4", "1:1"]);
+            const positions = await Promise.all((await ratios.all()).slice(0, 5).map((button) => button.boundingBox()));
+            expect(positions.slice(0, 4).every((box) => box?.y === positions[0]?.y)).toBe(true);
+            expect(positions[4]!.y).toBeGreaterThan(positions[0]!.y);
             expect(await page.locator(".image-size-tiers").evaluate((element) => getComputedStyle(element).display)).toBe("grid");
             expect(await page.locator(".image-settings-panel :is(details, .image-size-output)").count()).toBe(0);
             expect(await page.getByRole("button", { name: "自动", exact: true }).count()).toBe(0);
@@ -46,6 +62,14 @@ test("GPT Image 39档在设置面板均能点击并原值提交，明暗主题�
             }
             for (const model of ["gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2.5-sunburst"]) {
                 await page.getByRole("combobox", { name: "模型" }).selectOption(`beeftv::${model}`);
+                const adaptive = page.locator(".image-size-ratios").getByRole("button", { name: "自适应", exact: true });
+                await adaptive.click({ timeout: 2_000 });
+                expect(await adaptive.getAttribute("aria-pressed")).toBe("true");
+                await page.getByRole("button", { name: "校验请求", exact: true }).click();
+                await page.waitForFunction(() => document.querySelector('[role="status"]')?.textContent === "已校验");
+                expect(requests.at(-1)).toMatchObject({ input: { config: { model, size: "auto" } } });
+                await page.getByRole("button", { name: "1K", exact: true }).click();
+                expect(await adaptive.getAttribute("aria-pressed")).toBe("false");
                 const qualities = model === "gpt-image-2" ? ["low", "medium", "high"] : ["low", "medium", "high", "xhigh", "max"];
                 expect(await page.getByRole("button", { name: "最高", exact: true }).count()).toBe(model === "gpt-image-2" ? 0 : 1);
                 for (const quality of qualities) {
@@ -69,6 +93,13 @@ test("GPT Image 39档在设置面板均能点击并原值提交，明暗主题�
             await page.getByRole("combobox", { name: "模型" }).selectOption("beeftv::dola-seedream-5-0-pro-260628");
             const button = (name: string) => page.getByRole("button", { name, exact: true });
             await button("1.5K").click();
+            const outputRows = await outputOptions.locator(":scope > div").all();
+            expect(outputRows).toHaveLength(4);
+            const [transparent, split, watermark, optimize] = await Promise.all(outputRows.map((row) => row.boundingBox()));
+            expect(transparent!.y).toBe(split!.y);
+            expect(transparent!.x).toBeLessThan(split!.x);
+            expect(watermark!.y).toBe(optimize!.y);
+            expect(watermark!.y).toBeGreaterThan(transparent!.y);
             expect(await page.getByText("自定义尺寸", { exact: true }).count()).toBe(0);
             await button("16:9").click();
             expect(await button("1.5K").getAttribute("aria-pressed")).toBe("true");
@@ -78,6 +109,8 @@ test("GPT Image 39档在设置面板均能点击并原值提交，明暗主题�
             expect(await button("16:9").evaluate(el => [getComputedStyle(el).fontSize, getComputedStyle(el).fontWeight])).toEqual(["12px", "500"]);
             await page.getByRole("switch", { name: "透明背景" }).click();
             expect(await button("JPEG").isDisabled()).toBe(true);
+            const hint = outputOptions.getByText("需要连接一张带透明区域的参考图。", { exact: true });
+            expect((await hint.boundingBox())!.width).toBe((await outputOptions.boundingBox())!.width);
             const layers = page.getByRole("switch", { name: "图层拆分" });
             await layers.click();
             expect(await button("跟随原图").getAttribute("aria-pressed")).toBe("true");
@@ -98,10 +131,11 @@ test("GPT Image 39档在设置面板均能点击并原值提交，明暗主题�
             }
             await page.getByRole("combobox", { name: "模型" }).selectOption("beeftv::doubao-seedream-5-0-260128");
             await page.getByText("生成张数", { exact: true }).waitFor();
+            await formatTitle.waitFor();
             await page.getByRole("spinbutton", { name: "关联组图上限", exact: true }).fill("4");
             await page.getByText("生成组数", { exact: true }).waitFor();
             await page.close();
         }
-        expect(requests.length).toBe(82);
+        expect(requests.length).toBe(88);
     } finally { await browser.close(); server.stop(true); }
 }, 90000);

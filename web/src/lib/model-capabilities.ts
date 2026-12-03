@@ -393,6 +393,16 @@ export function defaultModelCapabilityConfig(protocol?: ModelProtocol, model = "
     };
 }
 
+function withManagedAutomaticImageSize(profile: ModelCapabilityConfig, managed: boolean): ModelCapabilityConfig {
+    const size = profile.image?.size;
+    // Named-tier models (e.g. Seedream 1K/2K) adapt through the tier token itself,
+    // and fixed non-1K routes cannot accept 1K-billed "auto".
+    if (!managed || !profile.image || size?.parameter !== "size" || !size.allowCustom || size.values.includes("auto")) return profile;
+    if (size.values.some((value) => /^\d+(?:\.\d+)?k$/i.test(value))) return profile;
+    if (size.presets?.length && !size.presets.some((preset) => preset.tier.toLowerCase() === "1k")) return profile;
+    return { ...profile, image: { ...profile.image, size: { ...size, values: [...size.values, "auto"] } } };
+}
+
 export function modelCapabilityConfigFor(
     config: { channels: Array<{ id: string; legacyIds?: string[]; models: string[]; baseUrl?: string; credentialRef?: string; interfaceType?: ModelProtocol; modelProfiles?: Array<{ model: string; capability?: string; capabilityConfig?: ModelCapabilityConfig; protocol?: ModelProtocol; imageCapabilitiesVersion?: string; videoCapabilitiesVersion?: string }> }> },
     model: string,
@@ -408,7 +418,10 @@ export function modelCapabilityConfigFor(
     // capability object while retaining the legacy entry as a fallback.
     const profile = channel?.modelProfiles?.find((item) => item.model === modelName && item.capabilityConfig && !Array.isArray(item.capabilityConfig)) || channel?.modelProfiles?.find((item) => item.model === modelName);
     const protocol = profile?.protocol || channel?.interfaceType;
-    if (profile?.imageCapabilitiesVersion && profile.capabilityConfig?.image) return structuredClone(profile.capabilityConfig);
+    const managedImage = protocol === "openai-image" && (Boolean(channel?.credentialRef) || isManagedGatewayEndpoint(channel?.baseUrl));
+    if (profile?.imageCapabilitiesVersion && profile.capabilityConfig?.image) {
+        return withManagedAutomaticImageSize(structuredClone(profile.capabilityConfig), managedImage);
+    }
     const sourcedVideo = versionedVideoCapability(profile?.capabilityConfig?.video, profile?.videoCapabilitiesVersion);
     if (sourcedVideo) return { ...defaultModelCapabilityConfig(), video: sourcedVideo };
     const fallback = defaultModelCapabilityConfig(protocol, modelName);
@@ -425,5 +438,5 @@ export function modelCapabilityConfigFor(
     const video = (capabilityConfig.video ? { ...fallback.video!, ...capabilityConfig.video, references: { ...fallback.video!.references, ...capabilityConfig.video.references, promptMaxUtf16Units: capabilityConfig.video.references.promptMaxUtf16Units ?? 0 } } : fallback.video)!;
     alignDocumentedVideoRouteLimits(video, protocol, modelName, channel);
     const image = upgradeGPTImageCapability(mergeConfiguredImageCapability(fallback.image!, capabilityConfig.image), protocol, modelName);
-    return { ...fallback, ...capabilityConfig, text, image, video };
+    return withManagedAutomaticImageSize({ ...fallback, ...capabilityConfig, text, image, video }, managedImage);
 }

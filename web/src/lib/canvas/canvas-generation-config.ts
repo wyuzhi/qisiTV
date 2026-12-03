@@ -1,8 +1,12 @@
 import { configuredModelMatchesCapability, defaultConfig, normalizeModelOptionValue, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
 import { resolveAudioSpeechSettings } from "@/lib/audio-generation";
-import { normalizeVideoDuration, normalizeVideoResolution } from "@/lib/video-generation-options";
-import { modelCapabilityConfigFor, videoPrefersReferenceMode } from "@/lib/model-capabilities";
-import { configuredModelDisplayName, declaredOrOmniVideoCapability, groupModelsByDisplayName, modelRequestOptions, resolveCompatibleModel, resolvedAudioSpeechProfile, resolveModelGenerationDefaults, resolveModelVideoBooleanOptions, type ModelGenerationDefaults, type ModelInputSummary, type ModelRequirements } from "@/lib/model-selection";
+import { normalizeVideoDuration, normalizeVideoGenerationCount, normalizeVideoResolution } from "@/lib/video-generation-options";
+import { modelCapabilityConfigFor, resolveVideoRatioValue, videoPrefersReferenceMode, type ImageCapabilityConfig } from "@/lib/model-capabilities";
+import { configuredModelDisplayName, declaredOrOmniVideoCapability, defaultImageParamsForModel, groupModelsByDisplayName, mergedImageCapabilityConfig, modelRequestOptions, resolveCompatibleModel, resolvedAudioSpeechProfile, resolveModelGenerationDefaults, resolveModelVideoBooleanOptions, type ModelGenerationDefaults, type ModelInputSummary, type ModelRequirements } from "@/lib/model-selection";
+import { DEFAULT_CANVAS_GENERATION_RATIO } from "@/lib/canvas/canvas-generation-aspect-ratio";
+import { imagePresetValue, imageSizePresets, imageTierAvailable } from "@/lib/image-size-presets";
+import { buildImageResolutionOptions, type ImageResolutionTier } from "@/lib/image-resolution-tiers";
+import { seedreamFamily, seedreamResolutionTiers, seedreamSizePresets } from "@/lib/seedream-image";
 import { mediaGeneratorMetadata } from "@/lib/canvas/canvas-node-semantics";
 import { savedVideoSettings, useCreationPreferencesStore, type CreationComposerPreferences } from "@/stores/use-creation-preferences-store";
 import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
@@ -221,7 +225,9 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
         videoDraft: requestedConfig.videoDraft === "true" && (!resolvedVquality || /^480p?$/i.test(String(resolvedVquality))) ? "true" : "false",
         videoReturnLastFrame: requestedConfig.videoReturnLastFrame,
         videoArkPrivateAssetUpload: requestedConfig.videoArkPrivateAssetUpload,
-        count: generationDefaults.count || requestedConfig.count,
+        count: mode === "video"
+            ? String(normalizeVideoGenerationCount(node?.metadata?.count))
+            : generationDefaults.count || requestedConfig.count,
     };
 }
 
@@ -324,11 +330,74 @@ export function preferredMediaGeneratorMetadata(
 
 
 
+export function newCanvasMediaGeneratorMetadata(
+    config: AiConfig,
+    mode: "image" | "video" | "audio",
+    overrides: CanvasNodeMetadata = {},
+): CanvasNodeMetadata {
+    const metadata = preferredMediaGeneratorMetadata(config, mode, overrides);
+    if (mode === "audio" || overrides.size !== undefined || metadata.seedreamMode === "layers") return metadata;
+
+    const model = metadata.model || (mode === "image" ? config.imageModel || defaultConfig.imageModel : config.videoModel || defaultConfig.videoModel);
+    const ratio = DEFAULT_CANVAS_GENERATION_RATIO;
+    if (mode === "video") {
+        const video = modelCapabilityConfigFor(config, model).video;
+        const size = video && resolveVideoRatioValue(video, ratio);
+        return size ? { ...metadata, size } : metadata;
+    }
+    const image = mergedImageCapabilityConfig(config, model);
+    if (image.size.parameter === "none") return metadata;
+    const size = canvasImageSizeForRatio(image, model, ratio, undefined, metadata.size) || image.size.default;
+    return size ? { ...metadata, size } : metadata;
+}
+
+function canvasImagePresets(image: ImageCapabilityConfig, model: string) {
+    const declared = imageSizePresets(image).filter(({ tier }) => imageTierAvailable(image, tier));
+    return declared.length || !seedreamFamily(model) || !image.size.allowCustom
+        ? declared
+        : seedreamSizePresets(seedreamResolutionTiers(image)).map((preset) => ({ ...preset, tier: preset.tier.toLowerCase() as ImageResolutionTier }));
+}
+
+function canvasImageSizeForRatio(image: ImageCapabilityConfig, model: string, ratio: string, tier?: ImageResolutionTier, previousSize = "") {
+    const presets = canvasImagePresets(image, model);
+    const matching = presets.filter((preset) => preset.ratio === ratio);
+    const tierFor = (size: string) => presets.find((preset) => preset.size === size || preset.tier === size.toLowerCase())?.tier;
+    const preferredTier = tier || tierFor(previousSize) || tierFor(image.size.default);
+    const preset = matching.find((candidate) => candidate.tier === preferredTier) || matching[0];
+    return preset ? imagePresetValue(image, preset) : image.size.values.includes(ratio) ? ratio : undefined;
+}
+
+export function imageModelSelectionPatch(config: AiConfig, model: string): Partial<CanvasNodeMetadata> {
+    const defaults = defaultImageParamsForModel(config, model);
+    const patch = { model, ...defaults };
+    const target = mergedImageCapabilityConfig(config, model);
+    if (target.size.parameter === "none" || config.seedreamMode === "layers") return patch;
+
+    const sourceModel = config.model || config.imageModel;
+    const source = mergedImageCapabilityConfig(config, sourceModel);
+    const current = canvasImagePresets(source, sourceModel).find(({ size }) => size === config.size)
+        || buildImageResolutionOptions([config.size])[0];
+    const ratio = current?.ratio || config.size;
+    const namedTier = seedreamResolutionTiers(source).find((tier) => tier === config.size);
+    const adaptive = ratio === "auto" || Boolean(seedreamFamily(sourceModel) && namedTier);
+    let size = canvasImageSizeForRatio(target, model, ratio, current?.tier);
+    if (adaptive && seedreamFamily(model)) {
+        const tiers = seedreamResolutionTiers(target);
+        size = tiers.find((tier) => tier.toLowerCase() === namedTier?.toLowerCase())
+            || tiers.find((tier) => tier === target.size.default)
+            || size;
+    }
+    return { ...patch, size: size || canvasImageSizeForRatio(target, model, DEFAULT_CANVAS_GENERATION_RATIO, current?.tier) || defaults.size };
+}
+
 // Replace model-specific fields together so an unsubmitted draft cannot leak into another model.
-export function videoModelSelectionPatch(config: AiConfig, model: string): Partial<CanvasNodeMetadata> {
+export function videoModelSelectionPatch(config: AiConfig, model: string, currentSize?: string): Partial<CanvasNodeMetadata> {
     const settings = preferredMediaGeneratorMetadata(config, "video", { model });
+    const ratios = modelCapabilityConfigFor(config, model).video?.ratios;
+    const size = currentSize && ratios?.includes(currentSize) ? currentSize
+        : currentSize && ratios?.includes(DEFAULT_CANVAS_GENERATION_RATIO) ? DEFAULT_CANVAS_GENERATION_RATIO : settings.size;
     return {
-        model, size: settings.size, seconds: settings.seconds, vquality: settings.vquality,
+        model, size, seconds: settings.seconds, vquality: settings.vquality,
         generateAudio: settings.generateAudio, watermark: settings.watermark,
         draft: settings.draft, returnLastFrame: settings.returnLastFrame,
         videoWebSearch: "false",

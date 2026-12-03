@@ -43,10 +43,10 @@ for (const mode of ["image", "video"]) {
             await page.getByRole("option", { name: `${mode}-b`, exact: true }).click();
             let current = JSON.parse((await page.getByTestId("current-config").textContent())!);
             expect(current.model).toBe(`fixture::${mode}-b`);
-            expect(current.size).toBe(mode === "image" ? "1:1" : "9:16");
+            expect(current.size).toBe(mode === "image" ? "16:9" : "9:16");
             if (mode === "video") {
                 await page.getByRole("button", { name: "New node", exact: true }).click();
-                expect(JSON.parse((await page.getByTestId("next-config").textContent())!).model).toBe("fixture::video-a");
+                expect(JSON.parse((await page.getByTestId("next-config").textContent())!)).toMatchObject({ model: "fixture::video-a", size: "16:9" });
                 await panel.getByRole("button", { name: /^高级设置/ }).click();
                 const settings = page.locator("[data-canvas-settings-popover]");
                 const duration = settings.getByRole("slider");
@@ -61,8 +61,9 @@ for (const mode of ["image", "video"]) {
             }
             await page.getByRole("button", { name: "New node", exact: true }).click();
             const next = JSON.parse((await page.getByTestId("next-config").textContent())!);
-            const keys = mode === "image" ? ["model", "size", "quality", "count", "transparentBackground"] : ["model", "size", "videoSeconds", "vquality", "videoGenerateAudio", "videoWatermark"];
+            const keys = mode === "image" ? ["model", "quality", "count", "transparentBackground"] : ["model", "videoSeconds", "vquality", "videoGenerateAudio", "videoWatermark"];
             for (const key of keys) expect(next[key]).toBe(current[key]);
+            expect(next.size).toBe(mode === "image" ? "16:9" : "9:16");
             if (mode === "video") {
                 const settingsButton = panel.getByRole("button", { name: /^高级设置/ });
                 await settingsButton.click();
@@ -79,6 +80,20 @@ for (const mode of ["image", "video"]) {
         } finally { await page.close(); }
     }, 30000);
 }
+
+test("video ratios place the four preferred options before square", async () => {
+    const page = await browser.newPage();
+    try {
+        await page.goto(server.url + "?mode=video");
+        await page.getByRole("button", { name: /^高级设置/ }).click();
+        const ratios = page.locator("[data-canvas-settings-popover] button").filter({ hasText: /^\s*\d+:\d+\s*$/ });
+        await ratios.first().waitFor({ state: "visible" });
+        expect((await ratios.allTextContents()).map((text) => text.trim())).toEqual(["16:9", "9:16", "4:3", "3:4", "1:1"]);
+        const boxes = await Promise.all((await ratios.all()).map((item) => item.boundingBox()));
+        expect(boxes.slice(0, 4).every((box) => box?.y === boxes[0]?.y)).toBe(true);
+        expect(boxes[4]!.y).toBeGreaterThan(boxes[0]!.y);
+    } finally { await page.close(); }
+});
 
 test("video provider opens beside the model list and persists independently of the node model", async () => {
     const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });

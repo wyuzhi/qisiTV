@@ -3,6 +3,7 @@ import { AlertCircle, BookOpenCheck, Image as ImageIcon, LoaderCircle, Music2, P
 
 import { CanvasNodeVideoPlayer } from "./canvas-node-video-player";
 import { CachedResourceImage } from "@/components/cached-resource-image";
+import { CANVAS_UPSCALE_NODE_HINT, canvasUpscaleHintFontSize } from "@/constant/canvas";
 import { usesCanvasCustomNodeContent } from "@/lib/canvas/canvas-node-content-policy";
 import { explainGenerationError } from "@/lib/generation-error";
 import { canvasNodeOperation } from "@/lib/operation-progress";
@@ -125,7 +126,16 @@ export function CanvasNodeContent(props: CanvasNodeContentProps) {
     const pluginStates = usePluginStore((state) => state.pluginStates);
     const runtimeStatuses = usePluginStore((state) => state.runtimeStatuses);
     const operation = useOperationProgress(state => canvasNodeOperation(state.entries, props.projectId, props.node.id, props.node.metadata?.taskId));
-    if (props.node.type === CanvasNodeType.Upscale) return <span className="pointer-events-none select-none text-2xl" style={{ color: props.theme.node.muted }}>配置参数提升画质</span>;
+    if (props.node.type === CanvasNodeType.Upscale) {
+        return (
+            <span className="pointer-events-none select-none leading-none" style={{
+                color: props.theme.node.muted,
+                fontSize: canvasUpscaleHintFontSize(props.node.width, props.scale ?? 1),
+            }}>
+                {CANVAS_UPSCALE_NODE_HINT}
+            </span>
+        );
+    }
     if (isFileUploadOverlayActive(props.node.metadata)) return <CanvasFileUploadContent node={props.node} theme={props.theme} reduceMotion={props.reduceMediaEffects} />;
     if (operation) return <CanvasNodeGenerationProgress node={props.node} theme={props.theme} operation={operation} onOpenTaskDetails={props.onOpenTaskDetails} onCancelTask={props.onCancelTask} />;
     const hasCustomContent = usesCanvasCustomNodeContent(props.node, props.isEditingContent);

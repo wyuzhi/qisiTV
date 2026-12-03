@@ -3,14 +3,8 @@
         position: relative;
         display: inline-flex;
         height: var(--canvas-reference-chip-size, 44px);
-        min-width: 0;
         flex: 0 0 auto;
-        flex-direction: row;
-        align-items: stretch;
-        overflow: visible;
-        border-radius: var(--r-md);
-        background: var(--canvas-composer-control-surface);
-        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foreground) 10%, transparent);
+        border-radius: calc(var(--canvas-composer-radius) / 2);
     }
 
     .canvas-node-reference-chip[data-connection-hover-replace="true"] {
@@ -26,123 +20,78 @@
         opacity: 0.58;
     }
 
-    .canvas-node-reference-drag-handle {
-        display: grid;
-        width: 18px;
-        flex: 0 0 18px;
-        place-items: center;
-        border: 0;
-        border-right: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent);
-        border-radius: var(--r-md) 0 0 var(--r-md);
-        background: transparent;
-        padding: 0;
-        color: color-mix(in srgb, var(--foreground) 42%, transparent);
-        cursor: grab;
-    }
-
-    .canvas-node-reference-drag-handle:hover,
-    .canvas-node-reference-drag-handle:focus-visible {
-        background: var(--canvas-composer-control-hover);
-        color: var(--foreground);
-    }
-
-    .canvas-node-reference-drag-handle:active {
-        cursor: grabbing;
-    }
-
     .canvas-node-reference-order {
         position: absolute;
         z-index: 1;
-        top: 2px;
-        left: 20px;
+        top: 3px;
+        left: 3px;
         display: grid;
-        width: 16px;
+        min-width: 16px;
         height: 16px;
         place-items: center;
+        padding-inline: 3px;
         border-radius: var(--r-full);
-        background: var(--canvas-composer-surface);
-        color: var(--foreground);
+        background: color-mix(in srgb, var(--color-neutral-950) 85%, transparent);
+        color: var(--color-neutral-0);
         font-size: var(--fs-micro);
         font-weight: 600;
+        font-variant-numeric: tabular-nums;
         line-height: 1;
         pointer-events: none;
     }
 
-    .canvas-node-reference-preview {
+    .canvas-node-reference-tile {
+        position: relative;
+        display: inline-flex;
+        flex: 0 0 var(--canvas-reference-chip-size, 44px);
+        overflow: hidden;
+        border-radius: inherit;
+    }
+
+    .canvas-node-reference-insert {
         position: relative;
         width: var(--canvas-reference-chip-size, 44px);
         height: var(--canvas-reference-chip-size, 44px);
         flex: 0 0 var(--canvas-reference-chip-size, 44px);
         overflow: hidden;
         border: 0;
-        border-radius: 0;
+        border-radius: inherit;
         background: transparent;
         padding: 0;
-        cursor: zoom-in;
-    }
-
-    .canvas-node-reference-preview-hint {
-        position: absolute;
-        inset: 0;
-        display: grid;
-        place-items: center;
-        background: color-mix(in srgb, var(--color-neutral-950) 44%, transparent);
-        color: var(--color-neutral-0);
-        opacity: 0;
-        transition: opacity var(--motion-dur-fast) var(--motion-ease-out);
-        pointer-events: none;
-    }
-
-    .canvas-node-reference-chip:hover .canvas-node-reference-preview-hint,
-    .canvas-node-reference-preview:focus-visible .canvas-node-reference-preview-hint {
-        opacity: 1;
-    }
-
-    .canvas-node-reference-label {
-        display: inline-flex;
-        max-width: 96px;
-        min-width: 0;
-        height: var(--canvas-reference-chip-size, 44px);
-        align-items: center;
-        gap: 2px;
-        overflow: hidden;
-        border: 0;
-        border-left: 1px solid color-mix(in srgb, var(--foreground) 8%, transparent);
-        background: transparent;
-        padding: 0 10px 0 8px;
-        color: color-mix(in srgb, var(--foreground) 72%, transparent);
-        cursor: pointer;
-        font-size: var(--fs-tiny);
-        line-height: 1;
-        white-space: nowrap;
-    }
-
-    .canvas-node-reference-label:hover,
-    .canvas-node-reference-label:focus-visible {
-        background: var(--canvas-composer-control-hover);
         color: var(--foreground);
+        cursor: pointer;
+        user-select: none;
+    }
+
+    .canvas-node-reference-insert:focus-visible {
+        outline-offset: -2px;
+    }
+
+    .canvas-node-reference-hover-image {
+        display: block;
+        max-width: min(320px, calc(100vw - 32px));
+        max-height: min(260px, calc(100vh - 32px));
+        width: auto;
+        height: auto;
+        border-radius: var(--r-sm);
+        object-fit: contain;
     }
 
     .canvas-node-reference-remove {
         position: absolute;
         z-index: 1;
-        top: -4px;
-        right: -4px;
+        top: 3px;
+        right: 3px;
         display: grid;
         width: 16px;
         height: 16px;
         place-items: center;
-        border: var(--stroke-1) solid;
+        border: 0;
         border-radius: var(--r-full);
+        background: color-mix(in srgb, var(--color-neutral-950) 85%, transparent);
         padding: 0;
-        opacity: 0;
-        box-shadow: var(--shadow-sm);
-        transition: opacity var(--motion-dur-fast) var(--motion-ease-out), background-color var(--motion-dur-fast) var(--motion-ease-out), color var(--motion-dur-fast) var(--motion-ease-out);
-    }
-
-    .canvas-node-reference-chip:hover .canvas-node-reference-remove,
-    .canvas-node-reference-remove:focus-visible {
-        opacity: 1;
+        color: var(--color-neutral-0);
+        cursor: pointer;
     }
 
     .canvas-node-composer-parameters {

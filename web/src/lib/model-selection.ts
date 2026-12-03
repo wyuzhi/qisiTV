@@ -4,7 +4,7 @@ import { channelForId } from "@/lib/channel-identity";
 import { sanitizeMediaCapabilities, type MediaCapability } from "@/lib/media-capabilities";
 import { defaultImageCapabilityConfig, hasUserModelCapability, imageCapabilityAllowsEmptyPrompt, modelCapabilityConfigFor, normalizeImageValue, normalizeVideoValue, STANDARD_IMAGE_SIZE_VALUES, videoDurationAllowed, videoReferencesForOperation, type ImageCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { normalizeVideoBoolean } from "@/lib/video-generation-options";
-import { imageSizePresets } from "@/lib/image-size-presets";
+import { imageSizePresets, withCustomImageRatioPresets } from "@/lib/image-size-presets";
 import { channelModelProfile, filterModelsByCapability, modelOptionName, normalizeModelOptionValue, resolveModelChannel, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
 
 export type ModelInputSummary = {
@@ -225,6 +225,13 @@ export function resolveCompatibleModel(config: AiConfig, selected: string, requi
     return compatibleModelInGroup(config, selectedGroup.models, requirements, selected);
 }
 
+function canvasImageBatchProfile(profile: ImageCapabilityConfig): ImageCapabilityConfig {
+    // 普通图片批次拆成单张请求，只有原生固定批次与纯参考图免提示词转换模型沿用渠道输出约束。
+    return profile.fixedOutputs || profile.maxOutputs === 15 || imageCapabilityAllowsEmptyPrompt(profile)
+        ? profile
+        : { ...profile, maxOutputs: 15 };
+}
+
 // 同显示名分组的模型族：尺寸/比例/分辨率选项取组内全部模型配置的并集，
 // 让用户能看到并选择任意成员支持的能力，选中后由兼容路由落到具体模型。
 // 质量、透明背景等其余能力取当前选中（路由后）模型的配置，与创作页面一致。
@@ -232,13 +239,17 @@ export function mergedImageCapabilityConfig(config: AiConfig, selected: string):
     const options = selectableModelsByCapability(config, "image");
     const group = options.length ? groupModelsByDisplayName(config, options).find((item) => item.models.includes(selected)) : undefined;
     const models = group?.models.length ? group.models : [selected];
-    const selectedProfile = modelCapabilityConfigFor(config, selected).image;
-    const profiles = models.map((model) => modelCapabilityConfigFor(config, model).image).filter((profile): profile is ImageCapabilityConfig => Boolean(profile));
-    if (profiles.length <= 1) return selectedProfile || defaultImageCapabilityConfig();
+    const profilesByModel = new Map(models.map((model) => {
+        const profile = modelCapabilityConfigFor(config, model).image;
+        return [model, profile && isBeefTVModelRoute(model, config) ? withCustomImageRatioPresets(profile) : profile] as const;
+    }));
+    const selectedProfile = profilesByModel.get(selected);
+    const profiles = [...profilesByModel.values()].filter((profile): profile is ImageCapabilityConfig => Boolean(profile));
+    const base = canvasImageBatchProfile(selectedProfile || profiles[0] || defaultImageCapabilityConfig());
+    if (profiles.length <= 1) return base;
     const concreteValues = Array.from(new Set(profiles.flatMap((profile) => profile.size.values).filter((value) => value !== "*")));
     const allowCustom = profiles.some((profile) => profile.size.allowCustom || profile.size.values.includes("*"));
     const values = concreteValues.length ? concreteValues : allowCustom ? [...STANDARD_IMAGE_SIZE_VALUES] : [];
-    const base = selectedProfile || profiles[0];
     const presets = profiles.some((profile) => profile.size.presets) ? [...new Map(profiles.flatMap((profile) => imageSizePresets(profile)).map((preset) => [`${preset.tier}:${preset.ratio}:${preset.size}`, preset])).values()] : undefined;
     return { ...base, size: { ...base.size, values, allowCustom, presets } };
 }
@@ -362,7 +373,7 @@ export function resolveModelGenerationDefaults(
     const capabilityProfile = modelCapabilityConfigFor(config, model);
 
     if (capability === "image" && capabilityProfile.image) {
-        const normalized = normalizeImageValue(capabilityProfile.image, {
+        const normalized = normalizeImageValue(canvasImageBatchProfile(capabilityProfile.image), {
             size: source("size"),
             quality: source("quality"),
             count: source("count"),

@@ -33,6 +33,23 @@ test("image transport does not depend on model names and server capabilities rep
     assert.equal(modelCapabilityConfigFor(config, `beeftv::${model}`).image!.references.maxImageBytes, 30 * 1024 * 1024);
 });
 
+test("managed custom pixels support automatic size without relaxing fixed or BYOK profiles", () => {
+    const model = "catalog-image";
+    for (const [baseUrl, allowCustom, expected] of [
+        ["https://beeftv.app", true, ["1024x1024", "auto"]],
+        ["https://beeftv.app", false, ["1024x1024"]],
+        ["https://third-party.example", true, ["1024x1024"]],
+    ] as const) {
+        const capabilityConfig = defaultModelCapabilityConfig("openai-image", model);
+        capabilityConfig.image!.size = { parameter: "size", values: ["1024x1024"], default: "1024x1024", allowCustom };
+        const config = { channels: [{ id: "selected", baseUrl, models: [model], modelProfiles: [
+            { model, protocol: "openai-image", capabilityConfig, imageCapabilitiesVersion: "v1" },
+        ] }] } as AiConfig;
+        assert.deepEqual(modelCapabilityConfigFor(config, `selected::${model}`).image!.size.values, expected);
+        assert.deepEqual(capabilityConfig.image!.size.values, ["1024x1024"]);
+    }
+});
+
 test("backend-normalized Dreamina profile preserves editing, duration choices, and taskTypeConstraints", () => {
     const model = "dreamina-seedance-2-5-260628";
     const base = defaultModelCapabilityConfig("volcengine-ark-video", model).video!;

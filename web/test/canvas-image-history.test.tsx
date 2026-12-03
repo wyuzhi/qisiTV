@@ -670,8 +670,8 @@ describe("canvas image node history stack & viewer workbench", () => {
                 onInsert={() => {}}
             />,
         );
-        expect(shelfHtml).toContain('title="预览 石殿参考"');
-        expect(shelfHtml).toContain('title="插入 @石殿参考"');
+        expect(shelfHtml).toContain('src="https://example.com/ref.png"');
+        expect(shelfHtml).toContain('aria-label="插入 @石殿参考（图片1）"');
     });
 
     test("handles failed and cancelled first in-place regeneration without blank success state, preserves distinct resources on id collision, and keeps node inspector reachable", () => {

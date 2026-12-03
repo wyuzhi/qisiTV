@@ -13,8 +13,9 @@ const requests = new Map<string, AbortController>();
 const loading = new Set<string>();
 let dispatched = 0;
 let running: string | null = null;
+let confirmedCount = "1";
 let hydrate: (context: any) => Promise<any> = async (context) => context;
-let executeVideo = async (input: any) => { dispatched++; input.bindGenerationTask(input.nodeId, { id: "task" }); };
+let executeVideo = async (input: any) => { dispatched++; input.bindGenerationTask(input.nodeId, { id: "task" }); return true; };
 const react = await import("react");
 const clientDiagnostics = await import("@/services/diagnostics/client-diagnostics");
 mock.module("@/lib/canvas/canvas-generation-config", () => ({
@@ -34,7 +35,7 @@ mock.module("@/lib/canvas/canvas-resource-references", () => ({ referencedAssetI
 mock.module("@/services/workspace-asset-read", () => ({ loadWorkspaceAssetsForUse: async () => { throw new Error("unexpected library lookup in lifecycle-only fixture"); } }));
 mock.module("@/stores/use-asset-store", () => ({ useAssetStore: { getState: () => ({ assets: [] }) } }));
 mock.module("@/components/canvas/canvas-node-generation", () => ({ buildNodeGenerationContext: (_id: any, _nodes: any, _edges: any, prompt: string) => ({ prompt, referenceImages: [], referenceVideos: [], referenceAudios: [], characterReferences: [], resolvedCharacterVersions: [], resolvedCharacterVoices: [] }), hydrateNodeGenerationContext: (context: any) => hydrate(context), compileNodeGenerationReferences: (context: any) => context }));
-mock.module("@/pages/canvas/canvas-assistant-proposal-execution", () => ({ buildConfirmedGenerationConfig: () => ({ model: "fixture", size: "1:1" }) }));
+mock.module("@/pages/canvas/canvas-assistant-proposal-execution", () => ({ buildConfirmedGenerationConfig: () => ({ model: "fixture", size: "1:1", count: confirmedCount }) }));
 mock.module("@/lib/canvas/canvas-project-generation", () => ({ MISSING_GENERATION_TASK_IDENTITY_DETAILS: "missing task identity", isGenerationCanceled: (error: any) => error?.name === "AbortError", buildVideoGenerationMetadata: (node: any) => ({ videoEditOperation: node?.metadata?.videoEditOperation || "text_to_video" }) }));
 mock.module("@/lib/model-selection", () => ({ audioSubmissionCompatibilityError: () => "", imageModelAllowsEmptyPrompt: () => false, modelCompatibilityError: () => "", modelGroupReferenceLimits: () => undefined, modelRequestOptions: () => ({}) }));
 mock.module("@/services/skill-runtime", () => ({ skillRuntime: { prepare: async ({ prompt }: any) => ({ prompt, metadata: {} }) } }));
@@ -144,6 +145,7 @@ executeVideo = async (input) => {
     try {
         input.bindGenerationTask("result-1", { id: "old-task", type: "canvas_video", status: "running" });
         await new Promise<void>((_, reject) => { rejectOld = reject; });
+        return true;
     } finally { input.finishGenerationRequest("result-1", input.controller); }
 };
 const old = generate("video", "video", "first shot");
@@ -165,12 +167,55 @@ await old;
 assert.equal(running, "video", "old completion must not clear the newer busy state");
 assert.equal(progressEntries().length, 1, "old cleanup must not destroy the newer preparation progress");
 assert.equal(requests.has("video"), true);
-executeVideo = async (input) => { dispatched++; input.bindGenerationTask("result-2", { id: "new-task", type: "canvas_video", status: "succeeded" }); };
+executeVideo = async (input) => { dispatched++; input.bindGenerationTask("result-2", { id: "new-task", type: "canvas_video", status: "succeeded" }); return true; };
 resolveRead(pendingContext);
 await next;
 assert.equal(running, null);
 assert.equal(requests.size, 0);
 assert.equal(loading.size, 0);
+
+// A multi-video batch from an existing source releases the source once every output enters delivery or settles.
+hydrate = async (context) => context;
+let batchExecution: any;
+let finishBatchDownloads!: () => void;
+const batchDownloads = new Promise<void>((resolve) => { finishBatchDownloads = resolve; });
+confirmedCount = "3";
+executeVideo = async (input) => {
+    batchExecution = input;
+    assert.equal(input.videoBatchCount, 3);
+    input.registerPendingNodeIds(["batch-1", "batch-2", "batch-3"]);
+    input.finishGenerationRequest(input.nodeId, input.controller);
+    const c1 = input.startGenerationRequest("batch-1", "video", "video", new AbortController());
+    const c3 = input.startGenerationRequest("batch-3", "video", "video", new AbortController());
+    try {
+        await batchDownloads;
+        return true;
+    } finally {
+        input.finishGenerationRequest("batch-1", c1);
+        input.finishGenerationRequest("batch-3", c3);
+    }
+};
+const batchRun = generate("video", "video", "batch shot", { rememberVideoDefaults: true });
+while (!batchExecution) await tick();
+assert.equal(running, "video", "batch still owns source before all outputs enter delivery");
+batchExecution.bindGenerationTask("batch-1", { id: "batch-task-1", type: "canvas_video", status: "running", stage: "正在取回生成结果" });
+assert.equal(running, "video", "source stays locked while other batch outputs are still generating");
+batchExecution.onTargetSettled("batch-2");
+assert.equal(running, "video", "source stays locked until final batch output enters delivery or settles");
+batchExecution.bindGenerationTask("batch-3", { id: "batch-task-3", type: "canvas_video", status: "running", stage: "正在取回生成结果" });
+assert.equal(running, null, "source must release once all batch outputs are delivering or settled");
+assert.equal(requests.has("video"), false);
+assert.equal(requests.has("batch-1"), true);
+assert.equal(requests.has("batch-3"), true);
+confirmedCount = "1";
+const diagCountBeforeFollowUp = diagnostics.filter((event) => event.code === "generation_duplicate_click").length;
+executeVideo = async (input) => { dispatched++; input.bindGenerationTask("follow-up", { id: "follow-up-task", type: "canvas_video", status: "succeeded" }); return true; };
+await generate("video", "video", "follow-up after batch release");
+assert.equal(diagnostics.filter((event) => event.code === "generation_duplicate_click").length, diagCountBeforeFollowUp, "released source must accept next submission immediately");
+finishBatchDownloads();
+await batchRun;
+assert.equal(running, null);
+assert.equal(requests.size, 0);
 
 // Early-return blocked nodes and image reference limits must leave a visible preflight reason on the node.
 nodesRef.current = [{
@@ -216,7 +261,11 @@ executeVideo = async () => { throw new Error("generation failed"); };
 await generate("video", "video", "failed frames", { rememberVideoDefaults: true });
 assert.equal(prefs().preferences.videoReferenceMode, undefined);
 nodesRef.current = [{ id: "video", type: "video", metadata: { videoEditOperation: "image_to_video" } }];
-executeVideo = async () => {};
+executeVideo = async () => false;
+await generate("video", "video", "cancelled frames", { rememberVideoDefaults: true });
+assert.equal(prefs().preferences.videoReferenceMode, undefined);
+nodesRef.current = [{ id: "video", type: "video", metadata: { videoEditOperation: "image_to_video" } }];
+executeVideo = async () => true;
 await generate("video", "video", "successful frames", { rememberVideoDefaults: true });
 assert.equal(prefs().preferences.videoReferenceMode, "frames");
 nodesRef.current = [{ id: "video", type: "video", metadata: { videoEditOperation: "reference_to_video" } }];

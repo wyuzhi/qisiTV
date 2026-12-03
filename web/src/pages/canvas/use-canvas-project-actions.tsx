@@ -16,6 +16,7 @@ import { starterAssistantHandler, useCanvasStarterNavigation } from "./use-canva
 import { useCanvasStyleWorkflow } from "./use-canvas-style-workflow";
 import { useCanvasCreateCommands } from "@/components/canvas/use-canvas-create-commands";
 import { CanvasFreeformEmptyState, CanvasLinkedProjectEmptyState, CanvasShortDramaEmptyState } from "@/components/canvas/canvas-short-drama-entry";
+import { projectCancelledCanvasSubmission } from "@/lib/canvas/canvas-generation-live-target";
 import { canvasNodeFailureView } from "@/lib/canvas/canvas-node-failure-view";
 import { canRecoverManagedToolNode, isVideoSubtitleEraseNode } from "@/lib/canvas/canvas-ai-upscale-task";
 import { removeCanvasDrawing } from "@/lib/canvas/canvas-drawing-storage";
@@ -473,7 +474,7 @@ export function useCanvasProjectActions({
                 c.abort();
                 finishGenerationRequest(node.id, c);
                 setRunningNodeId((id) => (id === node.id ? null : id));
-                setNodes((list) => list.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, status: item.metadata?.content || item.metadata?.storageKey ? "success" : "idle", taskStage: undefined } } : item)));
+                projectCancelledCanvasSubmission(nodesRef, setNodes, node.id);
                 return;
             }
             try {
@@ -483,7 +484,7 @@ export function useCanvasProjectActions({
                 message.error(error instanceof Error ? error.message : "读取任务失败");
             }
         },
-        [cancelCanvasTask, finishGenerationRequest, message, setNodes, setRunningNodeId, startGenerationRequest],
+        [cancelCanvasTask, finishGenerationRequest, message, nodesRef, setNodes, setRunningNodeId, startGenerationRequest],
     );
     const openCanvasNodeVersions = useCallback((node: CanvasNodeData) => setVersionCompareRootId(node.metadata?.versionOfNodeId || node.id), [setVersionCompareRootId]);
     const viewCanvasNodeImage = useCallback((node: CanvasNodeData) => setPreviewNodeId(node.id), [setPreviewNodeId]);

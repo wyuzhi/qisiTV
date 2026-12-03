@@ -1,5 +1,6 @@
 import { useMemo, useState, type DragEvent, type MouseEvent } from "react";
 import {
+    ArrowLeft,
     AtSign,
     AudioLines,
     ChevronDown,
@@ -8,7 +9,6 @@ import {
     Folder,
     Image as ImageIcon,
     Layers,
-    PanelLeftClose,
     Pencil,
     Search,
     Video,
@@ -20,6 +20,7 @@ import { canvasNodeVideoPreviewStorageKey, canvasNodeVideoPreviewUrl } from "@/l
 import { CANVAS_OUTLINE_NODE_DND_TYPE, encodeCanvasNodeDragPayload } from "@/lib/canvas/canvas-node-dnd";
 import { buildCanvasNodeOutlineGroups, type CanvasOutlineGroupMode, type CanvasOutlineItem } from "@/lib/canvas/canvas-node-outline";
 import { ownedResourceStorageKey } from "@/services/api/resources";
+import { resolveServerVideoPosterUrl } from "@/services/canvas-video-preview";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import "./canvas-node-outline-panel.css";
 
@@ -34,47 +35,48 @@ type Props = {
 };
 
 function OutlineThumb({ node }: { node: CanvasNodeData }) {
+    const isVideo = node.type === CanvasNodeType.Video;
     const isDirectImage = node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Panorama || node.type === CanvasNodeType.ColorGrade || node.type === CanvasNodeType.Upscale;
-    const mediaSource = node.type === CanvasNodeType.Video
+    const mediaSource = isVideo
         ? canvasNodeVideoPreviewUrl(node)
         : node.metadata?.drawingPreviewUrl
             || node.metadata?.characterCoverUrl
             || node.metadata?.folder?.themeCover
             || (isDirectImage ? node.metadata?.content : undefined);
-    const storageKey = node.type === CanvasNodeType.Video
+    const storageKey = isVideo
         ? canvasNodeVideoPreviewStorageKey(node)
         : isDirectImage && mediaSource === node.metadata?.content
             ? ownedResourceStorageKey(node.metadata?.storageKey, mediaSource)
             : ownedResourceStorageKey(undefined, mediaSource);
 
-    const icon = (
-        <span aria-hidden="true" className="canvas-outline-thumb">
-            {node.type === CanvasNodeType.Video ? <Video size={13} />
-                : isDirectImage ? <ImageIcon size={13} />
-                    : node.type === CanvasNodeType.Audio ? <AudioLines size={13} />
-                        : node.type === CanvasNodeType.Frame || node.type === CanvasNodeType.Workflow ? <Folder size={13} />
-                            : node.type === CanvasNodeType.Drawing ? <Pencil size={13} />
-                                : <FileText size={13} />}
+    const Icon = isVideo ? Video
+        : isDirectImage ? ImageIcon
+            : node.type === CanvasNodeType.Audio ? AudioLines
+                : node.type === CanvasNodeType.Frame || node.type === CanvasNodeType.Workflow ? Folder
+                    : node.type === CanvasNodeType.Drawing ? Pencil
+                        : FileText;
+    const fallback = <Icon size={13} />;
+    const preview = mediaSource || storageKey ? (
+        <CachedResourceImage
+            storageKey={storageKey || undefined}
+            src={mediaSource}
+            previewSize={128}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            draggable={false}
+            fallback={fallback}
+        />
+    ) : fallback;
+    const poster = isVideo ? resolveServerVideoPosterUrl(node) : "";
+
+    return (
+        <span className="canvas-outline-thumb" aria-hidden="true">
+            {poster ? (
+                <CachedResourceImage key={poster} src={poster} alt="" loading="lazy" decoding="async" draggable={false} fallback={preview} />
+            ) : preview}
         </span>
     );
-
-    if (mediaSource || storageKey) {
-        return (
-            <CachedResourceImage
-                storageKey={storageKey || undefined}
-                src={mediaSource}
-                alt=""
-                width={34}
-                height={26}
-                loading="lazy"
-                decoding="async"
-                className="canvas-outline-thumb"
-                fallback={icon}
-                loadingFallback={icon}
-            />
-        );
-    }
-    return icon;
 }
 
 export function CanvasNodeOutlinePanel({
@@ -163,7 +165,7 @@ export function CanvasNodeOutlinePanel({
                         aria-label="收起节点大纲"
                         onClick={() => onOpenChange(false)}
                     >
-                        <PanelLeftClose size={14} aria-hidden="true" />
+                        <ArrowLeft size={14} aria-hidden="true" />
                     </button>
                 </div>
             </div>
@@ -229,7 +231,8 @@ export function CanvasNodeOutlinePanel({
                                 <div className="canvas-outline-items">
                                     {group.items.map((item) => {
                                         const selected = selectedNodeIds.has(item.node.id);
-                                        const batchSuffix = item.batchChildren.length ? ` · ${item.batchChildren.length + 1} 版` : "";
+                                        const batchLabel = item.batchChildren.length ? `${item.batchChildren.length + 1} 版` : "";
+                                        const subLabel = item.subtitle && batchLabel ? `${item.subtitle} · ${batchLabel}` : item.subtitle || batchLabel;
                                         return (
                                             <div
                                                 key={item.node.id}
@@ -249,7 +252,7 @@ export function CanvasNodeOutlinePanel({
                                                     <OutlineThumb node={item.node} />
                                                     <span className="canvas-outline-row-copy">
                                                         <span className="canvas-outline-row-title">{item.title}</span>
-                                                        <span className="canvas-outline-row-sub">{item.subtitle}{batchSuffix}</span>
+                                                        {subLabel ? <span className="canvas-outline-row-sub">{subLabel}</span> : null}
                                                     </span>
                                                 </button>
                                                 {canReference && onReferenceNode ? (

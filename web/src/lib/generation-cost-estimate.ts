@@ -3,6 +3,7 @@ import { canConvertCanvasVideoDraft, resolveCanvasVideoDraftSeconds } from "@/li
 import { isMidjourneyImageModel, resolveMidjourneyEffectiveSize } from "@/lib/midjourney-image";
 import { normalizeImageValue, normalizeVideoValue, type ImageCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { mergedImageCapabilityConfig } from "@/lib/model-selection";
+import { normalizeVideoGenerationCount } from "@/lib/video-generation-options";
 import { estimateGenerationCost, type CostEstimate, type CostEstimateTarget, type GenerationCostEstimate } from "@/services/api/cost-estimate";
 import type { AiConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasBatchRow, type CanvasGenerationMode, type CanvasNodeData } from "@/types/canvas";
@@ -76,7 +77,7 @@ export function canvasNodeCostTarget({
         parameters: cleanParameters({
             vquality: config.vquality,
             seconds: config.videoSeconds,
-            count: "1",
+            count: String(normalizeVideoGenerationCount(config.count)),
         }),
         referenceImages: Math.max(0, referenceImages),
         referenceVideos: Math.max(0, referenceVideos),

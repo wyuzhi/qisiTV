@@ -6,13 +6,12 @@ import { GenerationCostLabel, useGenerationCostEstimateState } from "@/component
 import { useOptionalBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
 import { ModelPicker } from "@/components/model-picker";
 import { Tooltip } from "@/components/ui/base/tooltip";
-import { buildCanvasGenerationRequirements, buildGenerationConfig as buildNodeConfig, videoModelSelectionPatch } from "@/lib/canvas/canvas-generation-config";
+import { buildCanvasGenerationRequirements, buildGenerationConfig as buildNodeConfig, imageModelSelectionPatch, videoModelSelectionPatch } from "@/lib/canvas/canvas-generation-config";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import { canvasNodeCostTarget, formatInlineCostEstimate, type InlineCostDisplay } from "@/lib/generation-cost-estimate";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import {
     configuredModelDisplayName,
-    defaultImageParamsForModel,
     imageModelAllowsEmptyPrompt,
     isBeefTVModelRoute,
     modelCompatibilityError,
@@ -474,10 +473,10 @@ export function CanvasNodePromptFooterControls({
                         value={config.model}
                         onChange={(model) => {
                             if (mode === "video") {
-                                if (model !== config.model) onConfigChange(node.id, videoModelSelectionPatch(globalConfig, model));
+                                if (model !== config.model) onConfigChange(node.id, videoModelSelectionPatch(globalConfig, model, config.size));
                                 return;
                             }
-                            const patch = mode === "image" ? { model, ...defaultImageParamsForModel(config, model) } : { model };
+                            const patch = mode === "image" ? imageModelSelectionPatch(config, model) : { model };
                             if (mode === "image") {
                                 const nextConfig = buildNodeConfig(globalConfig, { ...node, metadata: { ...node.metadata, ...patch } }, mode, { ...requirements, options: undefined });
                                 rememberImageSettings({ model: nextConfig.model, ratio: nextConfig.size, quality: nextConfig.quality, count: nextConfig.count, transparentBackground: nextConfig.transparentBackground });
@@ -517,6 +516,7 @@ function imagePreferencePatch(key: keyof AiConfig, value: string) {
 }
 
 function videoConfigPatch(key: keyof AiConfig, value: string) {
+    if (key === "count") return { count: Number(value) };
     if (key === "videoSeconds") return { seconds: value };
     if (key === "videoGenerateAudio") return { generateAudio: value };
     if (key === "videoWatermark") return { watermark: value };

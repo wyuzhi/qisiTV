@@ -1,8 +1,11 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { CanvasImageSettingsPopover } from "@/components/canvas/canvas-image-settings-popover";
 import { buildImageToolbarTools } from "@/components/canvas/canvas-image-toolbar-tools";
 import { promptPlaceholder } from "@/components/canvas/canvas-node-prompt-sections";
+import { ImageSettingsPanel } from "@/components/image-settings-panel";
+import { canvasThemes } from "@/lib/canvas-theme";
 import { buildGenerationConfig } from "@/lib/canvas/canvas-generation-config";
 import * as canvasProjectGeneration from "@/lib/canvas/canvas-project-generation";
 import * as canvasStyleExecution from "@/lib/canvas/canvas-style-execution";
@@ -11,7 +14,7 @@ import {
     imageCapabilitySupportsDirectMatting,
     type ImageCapabilityConfig,
 } from "@/lib/model-capabilities";
-import { imageModelAllowsEmptyPrompt, modelCompatibilityIssue } from "@/lib/model-selection";
+import { imageModelAllowsEmptyPrompt, mergedImageCapabilityConfig, modelCompatibilityIssue } from "@/lib/model-selection";
 import { createImageMatting, findDirectMattingImageModel } from "@/pages/canvas/canvas-generation-orchestration";
 import { useCanvasGenerationRetry } from "@/pages/canvas/use-canvas-generation-retry";
 import { backendProviderConfig } from "@/services/api/generation-task";
@@ -116,6 +119,65 @@ describe("capability-driven empty prompt image transform and one-click matting",
         expect(created.node.metadata?.transparentBackground).toBe("true");
         expect(created.connection).toMatchObject({ fromNodeId: sourceImage.id, toNodeId: created.node.id });
         expect(wire).toMatchObject({ count: "1", transparentBackground: "true" });
+    });
+
+    test("pure reference-transform matting model keeps maxOutputs=1 and omits size/count/format controls", () => {
+        const merged = mergedImageCapabilityConfig(config, "official::reference-matting-model");
+        expect(merged.maxOutputs).toBe(1);
+
+        const mattingConfig = {
+            ...config,
+            model: "official::reference-matting-model",
+            imageModel: "official::reference-matting-model",
+            transparentBackground: "true",
+        };
+        const panelHtml = renderToStaticMarkup(createElement(ImageSettingsPanel, {
+            config: mattingConfig,
+            theme: canvasThemes.dark,
+            onConfigChange: () => undefined,
+        }));
+        expect(panelHtml).toContain("透明背景");
+        for (const hiddenLabel of ["分辨率", "宽高比", "生成张数", "图片格式", "由模型决定"]) {
+            expect(panelHtml).not.toContain(hiddenLabel);
+        }
+
+        const popoverHtml = renderToStaticMarkup(createElement(CanvasImageSettingsPopover, {
+            config: mattingConfig,
+            onConfigChange: () => undefined,
+        }));
+        expect(popoverHtml).toContain("透明");
+        expect(popoverHtml).not.toContain("1 张");
+
+        const noSettingsConfig = {
+            ...mattingConfig,
+            channels: [
+                createModelChannel({
+                    id: "official",
+                    enabled: true,
+                    interfaceType: "openai-image",
+                    models: ["reference-matting-model"],
+                    modelProfiles: [
+                        {
+                            model: "reference-matting-model",
+                            capability: "image",
+                            imageCapabilitiesVersion: "v1",
+                            capabilityConfig: {
+                                version: 1,
+                                image: {
+                                    ...mattingCapability,
+                                    transparentBackground: { supported: false, default: false },
+                                },
+                            },
+                        },
+                    ],
+                }),
+            ],
+        };
+        const hiddenPopoverHtml = renderToStaticMarkup(createElement(CanvasImageSettingsPopover, {
+            config: noSettingsConfig,
+            onConfigChange: () => undefined,
+        }));
+        expect(hiddenPopoverHtml).toBe("");
     });
 
     test("image toolbar only exposes matting action when handler is enabled", () => {

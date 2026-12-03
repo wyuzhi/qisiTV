@@ -540,8 +540,7 @@
 
     .provider-model-menu,
     .model-provider-options,
-    .provider-model-empty,
-    .canvas-video-settings-popover {
+    .provider-model-empty {
         font-size: var(--fs-caption);
         font-weight: 500;
     }

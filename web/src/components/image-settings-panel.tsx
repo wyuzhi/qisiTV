@@ -3,10 +3,12 @@ import { imageResolutionUsesQuality } from "@/lib/image-size-presets";
 import { type CSSProperties, type ReactNode } from "react";
 import { ConfigProvider } from "antd";
 import { Switch } from "@/components/ui/base/switch";
+import { GenerationCountInput } from "@/components/generation/generation-count-input";
+import { GenerationSettingsOption as OptionPill } from "@/components/generation/generation-settings-option";
 
 import { type CanvasTheme } from "@/lib/canvas-theme";
 import { buildImageResolutionOptions, formatImageResolutionSize } from "@/lib/image-resolution-tiers";
-import { normalizeImageValue, type ImageCapabilityConfig } from "@/lib/model-capabilities";
+import { imageCapabilityAllowsEmptyPrompt, normalizeImageValue, type ImageCapabilityConfig } from "@/lib/model-capabilities";
 import { mergedImageCapabilityConfig } from "@/lib/model-selection";
 import { type AiConfig } from "@/stores/use-config-store";
 import { seedreamFamily, seedreamResolutionTiers } from "@/lib/seedream-image";
@@ -14,7 +16,7 @@ import { isMidjourneyImageModel, type MidjourneySettingKey } from "@/lib/midjour
 import { SeedreamSizePicker } from "./seedream-size-picker";
 import { SeedreamSettings } from "./seedream-settings";
 import { MidjourneySettings } from "./midjourney-settings";
-import { ImageDeclaredControls } from "./image-declared-controls";
+import { ImageDeclaredControls, ImageOutputFormatOptions } from "./image-declared-controls";
 
 const qualityOptions = [
     { value: "auto", label: "自动" },
@@ -77,13 +79,14 @@ export function ImageSettingsPanel({ config, onConfigChange, onImageControlsChan
     const effectiveMaxCount = Math.min(maxCount, batchCounts?.length ? Math.max(...batchCounts) : profile.maxOutputs);
     const count = Math.max(1, Math.min(effectiveMaxCount, Number(normalized.count)));
     const activeSize = normalized.size;
+    const isReferenceOnlyTransform = imageCapabilityAllowsEmptyPrompt(profile);
     const activeQualityOptions = profile.quality.values.map((value) => qualityOptions.find((item) => item.value === value) || { value, label: value });
-    const hasDeclaredFormatOrControls = Boolean((!seedream && profile.outputFormat.supported && (profile.outputFormat.values?.length || 0) > 1) || (profile.controls && Object.keys(profile.controls).length > 0));
+    const hasDeclaredControls = Boolean(profile.controls && Object.keys(profile.controls).length);
 
     return (
         <ImageSettingsTheme theme={theme}>
             <div
-                className={`image-settings-panel ${className}`}
+                className={`image-settings-panel generation-settings-typography ${className}`}
                 style={{ color: theme.node.text, "--image-active": theme.toolbar.activeBg, "--image-hover": theme.toolbar.itemHover, "--image-muted": theme.node.muted } as CSSProperties}
                 onMouseDown={(event) => {
                     event.stopPropagation();
@@ -92,11 +95,33 @@ export function ImageSettingsPanel({ config, onConfigChange, onImageControlsChan
                 }}
             >
                 {showTitle ? <div className="text-base font-semibold">图像设置</div> : null}
-                {showSize && (seedream && seedreamResolutionTiers(profile).length > 0
+                {showSize && (seedream && profile.size.parameter !== "none" && seedreamResolutionTiers(profile).length > 0
                     ? <SeedreamSizePicker key={config.model} profile={profile} size={activeSize} layers={config.seedreamMode === "layers"} onChange={value => onConfigChange("size", value)} />
                     : <ImageSizePicker compact key={config.model} profile={profile} size={activeSize} quality={quality} onChange={(size, nextQuality) => applyImageSizeSelection(onConfigChange, size, nextQuality)} />)}
+                {showCount && profile.fixedOutputs ? (
+                    <div className="space-y-2">
+                        <SettingTitle color={theme.node.muted}>生成张数</SettingTitle>
+                        <div className="grid grid-cols-3 gap-1.5">
+                            {(batchCounts?.length ? batchCounts : [profile.fixedOutputs]).map((value) => <OptionPill key={value} selected={count === value} theme={theme} onClick={() => onConfigChange("count", String(value))}>{value}</OptionPill>)}
+                        </div>
+                        <div style={{ color: theme.node.muted }}>每批 {profile.fixedOutputs} 张，共 {count / profile.fixedOutputs} 批；按实际批次计费</div>
+                    </div>
+                ) : showCount && (!isReferenceOnlyTransform || effectiveMaxCount > 1) ? (
+                    <div className="space-y-2">
+                        <SettingTitle color={theme.node.muted}>生成张数</SettingTitle>
+                        {countDisplay.title !== "生成张数" ? <div className="image-size-hint">{countDisplay.title}</div> : null}
+                        <div className="grid grid-cols-4 gap-1.5">
+                            {Array.from({ length: Math.min(quickCount, effectiveMaxCount) }, (_, index) => index + 1).map((value) => (
+                                <OptionPill key={value} selected={count === value} theme={theme} onClick={() => onConfigChange("count", String(value))}>
+                                    {value}
+                                </OptionPill>
+                            ))}
+                            {effectiveMaxCount > quickCount ? <GenerationCountInput label={`自定义${countDisplay.title}`} value={count} quickCount={quickCount} max={effectiveMaxCount} theme={theme} onChange={(value) => onConfigChange("count", String(value))} /> : null}
+                        </div>
+                    </div>
+                ) : null}
                 {showQuality && profile.quality.supported && !imageResolutionUsesQuality(profile) ? <div className="space-y-2">
-                    <SettingTitle color={theme.node.muted}>{isGrokResolutionQuality(profile) ? "分辨率" : "质量"}</SettingTitle>
+                    <SettingTitle color={theme.node.muted}>质量</SettingTitle>
                     <div className="image-quality-grid">
 						{activeQualityOptions.map((item) => (
                             <OptionPill key={item.value} selected={quality === item.value} theme={theme} onClick={() => onConfigChange("quality", item.value)}>
@@ -123,53 +148,40 @@ export function ImageSettingsPanel({ config, onConfigChange, onImageControlsChan
                         </span>
                     </label>
                 ) : null}
-                {showCount && profile.fixedOutputs ? (
-                    <div className="space-y-2">
-                        <SettingTitle color={theme.node.muted}>{countDisplay.title}</SettingTitle>
-                        <div className="grid grid-cols-3 gap-1.5">
-                            {(batchCounts?.length ? batchCounts : [profile.fixedOutputs]).map((value) => <OptionPill key={value} selected={count === value} theme={theme} onClick={() => onConfigChange("count", String(value))}>{value}</OptionPill>)}
-                        </div>
-                        <div style={{ color: theme.node.muted }}>每批 {profile.fixedOutputs} 张，共 {count / profile.fixedOutputs} 批；按实际批次计费</div>
+                {(seedream || (showTransparent && profile.transparentBackground.supported) || hasDeclaredControls) && <section className="space-y-1.5">
+                    <SettingTitle color={theme.node.muted}>输出设置</SettingTitle>
+                    <div className="media-output-options">
+                        {showTransparent && profile.transparentBackground.supported && !(seedream && config.seedreamMode === "layers") && <>
+                            <div className="image-output-row"><span>透明背景</span>
+                                <Switch size="sm" aria-label="透明背景" checked={transparentBackground} onChange={checked => {
+                                    onConfigChange("transparentBackground", String(checked));
+                                    if (checked && seedream) onConfigChange("seedreamOutputFormat", "png");
+                                    else if (checked && !seedream && profile.outputFormat.values?.length && ["jpeg", "jpg", "svg"].includes((config.outputFormat || "").toLowerCase())) {
+                                        onConfigChange("outputFormat", "png");
+                                    }
+                                }} />
+                            </div>
+                            {transparentBackground && seedream && seedream !== "5.5" && <p className="image-size-hint">需要连接一张带透明区域的参考图。</p>}
+                        </>}
+                        {seedream && <SeedreamSettings family={seedream} profile={profile} config={config} onChange={onConfigChange} />}
+                        {hasDeclaredControls && (
+                            <ImageDeclaredControls
+                                profile={profile}
+                                config={config}
+                                seedream={seedream}
+                                onControlsChange={(controls) => onImageControlsChange?.(controls)}
+                            />
+                        )}
                     </div>
-                ) : showCount && effectiveMaxCount > 1 ? (
-                    <div className="space-y-2">
-                        <SettingTitle color={theme.node.muted}>{countDisplay.title}</SettingTitle>
-                        <div className="grid grid-cols-4 gap-1.5">
-                            {Array.from({ length: Math.min(quickCount, effectiveMaxCount) }, (_, index) => index + 1).map((value) => (
-                                <OptionPill key={value} selected={count === value} theme={theme} onClick={() => onConfigChange("count", String(value))}>
-                                    {value}
-                                </OptionPill>
-                            ))}
-                            <CountInput label={`自定义${countDisplay.title}`} value={count} quickCount={quickCount} max={effectiveMaxCount} theme={theme} onChange={(value) => onConfigChange("count", String(value || 1))} />
-                        </div>
-                    </div>
-                ) : null}
-                {(seedream || (showTransparent && profile.transparentBackground.supported) || hasDeclaredFormatOrControls) && <section className="space-y-1.5">
-                    <SettingTitle color={theme.node.muted}>输出</SettingTitle>
-                    {showTransparent && profile.transparentBackground.supported && !(seedream && config.seedreamMode === "layers") && <>
-                        <div className="image-output-row"><span>透明背景</span>
-                            <Switch size="sm" aria-label="透明背景" checked={transparentBackground} onChange={checked => {
-                                onConfigChange("transparentBackground", String(checked));
-                                if (checked && seedream) onConfigChange("seedreamOutputFormat", "png");
-                                else if (checked && !seedream && profile.outputFormat.values?.length && ["jpeg", "jpg", "svg"].includes((config.outputFormat || "").toLowerCase())) {
-                                    onConfigChange("outputFormat", "png");
-                                }
-                            }} />
-                        </div>
-                        {transparentBackground && seedream && seedream !== "5.5" && <p className="image-size-hint">需要连接一张带透明区域的参考图。</p>}
-                    </>}
-                    {seedream && <SeedreamSettings family={seedream} profile={profile} config={config} onChange={onConfigChange} />}
-                    {hasDeclaredFormatOrControls && (
-                        <ImageDeclaredControls
-                            profile={profile}
-                            config={config}
-                            seedream={seedream}
-                            onOutputFormatChange={(format) => onConfigChange("outputFormat", format)}
-                            onControlsChange={(controls) => onImageControlsChange?.(controls)}
-                        />
-                    )}
                 </section>}
                 {isMidjourney ? <MidjourneySettings config={config} onChange={onConfigChange} /> : null}
+                {!isReferenceOnlyTransform || profile.outputFormat.supported ? (
+                    <div className="image-setting-inline">
+                        <SettingTitle color={theme.node.muted}>图片格式</SettingTitle>
+                        <ImageOutputFormatOptions profile={profile} config={config} seedream={seedream}
+                            onChange={(format) => onConfigChange(seedream ? "seedreamOutputFormat" : "outputFormat", format)} />
+                    </div>
+                ) : null}
             </div>
         </ImageSettingsTheme>
     );
@@ -197,11 +209,6 @@ export function imageQualityLabel(value: string) {
     return ({ auto: "自动", high: "高", xhigh: "超高", max: "最高", medium: "中", low: "低", "1k": "1K", "2k": "2K", "4k": "4K" } as Record<string, string>)[value.toLowerCase()] || value || "默认";
 }
 
-function isGrokResolutionQuality(profile: ImageCapabilityConfig) {
-    const values = profile.quality.values.map((item) => item.toLowerCase());
-    return values.some((value) => ["1k", "2k", "4k"].includes(value));
-}
-
 export function imageCountDisplay(config: AiConfig, profile: ImageCapabilityConfig, seedream: string) {
     const supportsGroups = profile.sequentialGeneration?.supported ?? Boolean(seedream && !["5.5", "pro", "flash"].includes(seedream));
     if (seedream && config.seedreamMode === "layers") return { title: "拆分次数", unit: "次", supportsGroups: false };
@@ -214,50 +221,6 @@ export function imageCountDisplay(config: AiConfig, profile: ImageCapabilityConf
 export function imageSizeLabel(size: string, profile?: ImageCapabilityConfig) {
     const resolutionLabel = formatImageResolutionSize(size, profile?.size.presets || buildImageResolutionOptions([size]));
     return resolutionLabel !== size ? resolutionLabel : aspectOptions.find((item) => (item.size || item.value) === size || item.value === size)?.label || size;
-}
-
-function OptionPill({ selected, disabled = false, theme, onClick, children }: { selected: boolean; disabled?: boolean; theme: CanvasTheme; onClick: () => void; children: ReactNode }) {
-    return (
-        <button
-            aria-pressed={selected}
-            type="button"
-			className="h-8 cursor-pointer rounded-md px-2 text-xs transition-colors hover:brightness-110 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 disabled:cursor-not-allowed disabled:opacity-40"
-			style={{ background: selected ? theme.toolbar.activeBg : "transparent", color: theme.node.text, outlineColor: theme.node.muted }}
-			disabled={disabled}
-            onMouseDown={(event) => event.stopPropagation()}
-            onClick={onClick}
-        >
-            {children}
-        </button>
-    );
-}
-
-function CountInput({ label, value, quickCount, max, theme, onChange }: { label: string; value: number; quickCount: number; max: number; theme: CanvasTheme; onChange: (value: number | null) => void }) {
-    const commit = (input: HTMLInputElement) => {
-        const next = Math.max(1, Math.min(max, Math.floor(Number(input.value) || 1)));
-        input.value = String(next);
-        onChange(next);
-    };
-    return (
-        <label className="flex h-8 overflow-hidden rounded-md text-xs" style={{ background: theme.toolbar.itemHover, color: theme.node.text }}>
-            <input
-                key={value > quickCount ? `custom-${value}` : "quick"}
-                type="number"
-                min={1}
-                max={max}
-                aria-label={label}
-                placeholder="输入"
-                className="min-w-0 flex-1 bg-transparent px-2 text-center outline-none placeholder:text-current placeholder:opacity-55 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                style={{ color: theme.node.text, WebkitTextFillColor: theme.node.text }}
-                defaultValue={value > quickCount ? value : ""}
-                onBlur={(event) => commit(event.currentTarget)}
-                onKeyDown={(event) => {
-                    if (event.key === "Enter") event.currentTarget.blur();
-                }}
-                onMouseDown={(event) => event.stopPropagation()}
-            />
-        </label>
-    );
 }
 
 function SettingTitle({ children, color }: { children: string; color: string }) {

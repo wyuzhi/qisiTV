@@ -439,6 +439,9 @@ export function useCanvasGenerationExecutor({
                             return;
                         }
 
+                        const videoBatchCount = mode === "video" && options?.rememberVideoDefaults && !options.retryContext
+                            ? Number(generationConfig.count) || 1
+                            : 1;
                         const fingerprintPrompt = mode === "image" && isMidjourneyImageModel(generationConfig.model)
                             ? composeMidjourneyPrompt(effectivePrompt, generationConfig)
                             : effectivePrompt;
@@ -447,7 +450,7 @@ export function useCanvasGenerationExecutor({
                             mode,
                             prompt: fingerprintPrompt,
                             model: generationConfig.model,
-                            options: modelRequestOptions(generationConfig, mode),
+                            options: { ...modelRequestOptions(generationConfig, mode), ...(videoBatchCount > 1 ? { count: videoBatchCount } : {}) },
                             operation: videoGenerationMetadata?.videoEditOperation ?? sourceNode?.metadata?.videoEditOperation,
                             audioInstructions: generationConfig.audioInstructions,
                             promptTemplateOperation: sourceNode?.metadata?.promptTemplateOperation,
@@ -540,6 +543,21 @@ export function useCanvasGenerationExecutor({
 
                         let pendingNodeIds: string[] = [];
                         const boundTaskIds = new Set<string>();
+                        const releasedTargets = new Set<string>();
+                        const releaseSourceNode = () => {
+                            if (sourceReleased || controller.signal.aborted) return;
+                            sourceReleased = true;
+                            preparing = false;
+                            finishGenerationRequest(nodeId, controller);
+                            setRunningNodeId((current) => current === nodeId ? null : current);
+                            releaseSubmission();
+                        };
+                        const tryReleaseBatchSource = (targetNodeId: string) => {
+                            if (sourceReleased || controller.signal.aborted || videoBatchCount <= 1) return;
+                            if (!pendingNodeIds.length || pendingNodeIds.includes(nodeId)) return;
+                            releasedTargets.add(targetNodeId);
+                            if (pendingNodeIds.every((id) => releasedTargets.has(id))) releaseSourceNode();
+                        };
                         const execution = {
                             pageUi,
                             projectId,
@@ -554,6 +572,7 @@ export function useCanvasGenerationExecutor({
                             prompt,
                             effectivePrompt,
                             generationConfig,
+                            videoBatchCount,
                             generationContext,
                             controller,
                             editingTextNode,
@@ -580,11 +599,8 @@ export function useCanvasGenerationExecutor({
                                 }
                                 bindGenerationTask(targetNodeId, task);
                                 if (!sourceReleased && !controller.signal.aborted && canReleaseCanvasGenerationSource(nodeId, targetNodeId, task)) {
-                                    sourceReleased = true;
-                                    preparing = false;
-                                    finishGenerationRequest(nodeId, controller);
-                                    setRunningNodeId((current) => current === nodeId ? null : current);
-                                    releaseSubmission();
+                                    if (videoBatchCount === 1) releaseSourceNode();
+                                    else tryReleaseBatchSource(targetNodeId);
                                 }
                                 if (firstBinding && (!isActiveProject || isActiveProject())) setNodes((current) => {
                                     if (isActiveProject && !isActiveProject()) return current;
@@ -600,12 +616,13 @@ export function useCanvasGenerationExecutor({
                             registerPendingNodeIds: (nodeIds: string[]) => {
                                 pendingNodeIds = nodeIds;
                             },
+                            onTargetSettled: tryReleaseBatchSource,
                         };
 
                         try {
                             if (mode === "image") await executeImageGeneration(execution);
                             else if (videoGenerationMetadata) {
-                                await executeVideoGeneration(execution, videoGenerationMetadata);
+                                if (!(await executeVideoGeneration(execution, videoGenerationMetadata))) return;
                                 if (rememberVideoReferenceMode && supportsCanvasVideoReferenceModes(generationConfig, generationConfig.model)) {
                                     const operation = videoGenerationMetadata.videoEditOperation;
                                     if (operation === "reference_to_video" || operation === "image_to_video") {

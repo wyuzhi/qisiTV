@@ -1,9 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Square, Volume2 } from "lucide-react";
 
+import { GenerationSettingsOption } from "@/components/generation/generation-settings-option";
+import "./image-size-picker.css";
 import { ImageSettingsTheme } from "@/components/image-settings-panel";
 import { audioPitchLabel, audioSampleRateLabel, audioSpeedLabel, audioVolumeLabel, normalizeAudioFormatValue, normalizeAudioPitchValue, normalizeAudioSampleRateValue, normalizeAudioSpeedValue, normalizeAudioVolumeValue, normalizeAudioVoiceValue } from "@/lib/audio-generation";
-import { type CanvasTheme } from "@/lib/canvas-theme";
+import type { CanvasTheme } from "@/lib/canvas-theme";
 import { resolvedAudioSpeechProfile } from "@/lib/model-selection";
 import { getPlayingAudioVoiceId, previewAudioVoice, stopAudioVoicePreview } from "@/lib/voice-preview-player";
 import type { AiConfig } from "@/stores/use-config-store";
@@ -20,7 +22,7 @@ type AudioSettingsPanelProps = {
     className?: string;
 };
 
-export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[var(--panel-width-compact)] space-y-4 rounded-2xl px-1 py-0.5" }: AudioSettingsPanelProps) {
+export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = true, className = "w-[var(--panel-width-compact)] space-y-3 rounded-2xl px-1 py-0.5" }: AudioSettingsPanelProps) {
     const model = config.model || config.audioModel;
     const profile = resolvedAudioSpeechProfile(config, model);
     const voice = normalizeAudioVoiceValue(config.audioVoice, model, profile);
@@ -29,16 +31,23 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
     const speed = normalizeAudioSpeedValue(config.audioSpeed, model, profile);
     const pitch = normalizeAudioPitchValue(config.audioPitch, profile);
     const volume = normalizeAudioVolumeValue(config.audioVolume, profile);
+    const sampleRates = profile.showSampleRate ? profile.sampleRateOptions ?? [] : [];
+    const customVoice = voice && !profile.voices.some((item) => item.value === voice) ? voice : "";
     const [playingVoice, setPlayingVoice] = useState<string | null>(() => getPlayingAudioVoiceId());
 
     useEffect(() => () => stopAudioVoicePreview(), []);
-
     const isPreviewingCurrentVoice = Boolean(voice && playingVoice === voice);
+    const customSpeed = profile.speedOptions.includes(speed) ? "" : speed;
+    const commitSpeed = (input: HTMLInputElement) => {
+        const next = normalizeAudioSpeedValue(input.value || speed, model, profile);
+        input.value = profile.speedOptions.includes(next) ? "" : next;
+        if (next !== speed) onConfigChange("audioSpeed", next);
+    };
 
     return (
         <ImageSettingsTheme theme={theme}>
-            <div className={className} style={{ color: theme.node.text }} onMouseDown={(event) => event.stopPropagation()}>
-                {showTitle ? <div className="text-lg font-semibold">音频设置</div> : null}
+            <div className={`generation-settings-typography ${className}`} style={{ color: theme.node.text, "--image-hover": theme.toolbar.itemHover, "--image-active": theme.toolbar.activeBg } as CSSProperties} onMouseDown={(event) => event.stopPropagation()}>
+                {showTitle ? <div className="text-base font-semibold">音频设置</div> : null}
                 {profile.showVoice ? (
                     <SettingGroup
                         title="音色"
@@ -48,109 +57,80 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
                                 type="button"
                                 aria-label={isPreviewingCurrentVoice ? "停止试听" : "试听当前音色"}
                                 aria-pressed={isPreviewingCurrentVoice}
-                                className="inline-flex h-6 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-xs transition hover:opacity-80"
-                                style={{ borderColor: isPreviewingCurrentVoice ? theme.node.text : theme.node.stroke, color: theme.node.text }}
-                                onMouseDown={(event) => event.stopPropagation()}
+                                className="image-control-pill inline-flex shrink-0 items-center gap-1"
+                                style={{ background: isPreviewingCurrentVoice ? theme.toolbar.activeBg : theme.toolbar.itemHover, color: theme.node.text }}
                                 onClick={() => void previewAudioVoice(voice, setPlayingVoice, { speed: Number(speed) || 1 })}
                             >
-                                {isPreviewingCurrentVoice ? <Square className="size-3" aria-hidden="true" /> : <Volume2 className="size-3.5" aria-hidden="true" />}
-                                <span>{isPreviewingCurrentVoice ? "停止试听" : "试听当前音色"}</span>
+                                {isPreviewingCurrentVoice ? <Square className="size-3" aria-hidden /> : <Volume2 className="size-3" aria-hidden />}
+                                <span>{isPreviewingCurrentVoice ? "停止试听" : "试听"}</span>
                             </button>
                         }
                     >
-                        <div className="grid grid-cols-3 gap-2.5">
+                        {customVoice ? (
+                            <div className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5" style={{ background: theme.toolbar.activeBg }}>
+                                <span className="shrink-0" style={{ color: theme.node.muted }}>当前音色</span>
+                                <span className="truncate" title={customVoice}>{customVoice}</span>
+                            </div>
+                        ) : null}
+                        <div className="grid grid-cols-3 gap-1.5">
                             {profile.voices.map((item) => (
-                                <OptionPill key={item.value} selected={voice === item.value} theme={theme} onClick={() => onConfigChange("audioVoice", item.value)}>
-                                    {item.label}
-                                </OptionPill>
+                                <GenerationSettingsOption
+                                    key={item.value}
+                                    selected={voice === item.value}
+                                    theme={theme}
+                                    title={item.label}
+                                    onClick={() => {
+                                        if (item.value !== voice && isPreviewingCurrentVoice) stopAudioVoicePreview();
+                                        onConfigChange("audioVoice", item.value);
+                                    }}
+                                >
+                                    <span className="block truncate">{item.label}</span>
+                                </GenerationSettingsOption>
                             ))}
-                        </div>
-                    </SettingGroup>
-                ) : null}
-                <SettingGroup title="格式" color={theme.node.muted}>
-                    <div className="grid grid-cols-3 gap-2.5">
-                        {profile.formats.map((item) => (
-                            <OptionPill
-                                key={item.value}
-                                selected={format === item.value}
-                                theme={theme}
-                                onClick={() => {
-                                    onConfigChange("audioFormat", item.value);
-                                    if (item.value === "ogg_opus" && profile.showSampleRate) {
-                                        onConfigChange("audioSampleRate", "48000");
-                                    }
-                                }}
-                            >
-                                {item.label}
-                            </OptionPill>
-                        ))}
-                    </div>
-                </SettingGroup>
-                {profile.showSampleRate && profile.sampleRateOptions?.length ? (
-                    <SettingGroup
-                        title="采样率"
-                        color={theme.node.muted}
-                        action={format === "ogg_opus" ? <span className="text-xs" style={{ color: theme.node.muted }}>OGG Opus 固定 48 kHz</span> : undefined}
-                    >
-                        <div className="grid grid-cols-3 gap-2.5">
-                            {profile.sampleRateOptions.map((rate) => {
-                                const rateStr = String(rate);
-                                const disabled = format === "ogg_opus" && rate !== 48000;
-                                return (
-                                    <OptionPill
-                                        key={rateStr}
-                                        selected={sampleRate === rateStr}
-                                        disabled={disabled}
-                                        theme={theme}
-                                        onClick={() => {
-                                            if (!disabled) onConfigChange("audioSampleRate", rateStr);
-                                        }}
-                                    >
-                                        {audioSampleRateLabel(rate)}
-                                    </OptionPill>
-                                );
-                            })}
                         </div>
                     </SettingGroup>
                 ) : null}
                 {profile.showSpeed ? (
                     <SettingGroup title="语速" color={theme.node.muted}>
-                        <div className="grid grid-cols-4 gap-2.5">
+                        <div className="grid grid-cols-4 gap-1.5">
                             {profile.speedOptions.map((value) => (
-                                <OptionPill key={value} selected={speed === value} theme={theme} onClick={() => onConfigChange("audioSpeed", value)}>
+                                <GenerationSettingsOption key={value} selected={speed === value} theme={theme} onClick={() => onConfigChange("audioSpeed", value)}>
                                     {audioSpeedLabel(value, model, profile)}
-                                </OptionPill>
+                                </GenerationSettingsOption>
                             ))}
+                            <label className="flex h-8 min-w-0 overflow-hidden rounded-md" style={{ background: theme.toolbar.itemHover }}>
+                                <input
+                                    key={speed}
+                                    data-canvas-keyboard-scope
+                                    aria-label="自定义语速"
+                                    type="number"
+                                    min={profile.speedMin}
+                                    max={profile.speedMax}
+                                    step={0.05}
+                                    placeholder="输入"
+                                    defaultValue={customSpeed}
+                                    className="min-w-0 flex-1 bg-transparent px-2 text-center tabular-nums outline-none placeholder:text-current placeholder:opacity-55 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                                    onKeyDown={(event) => {
+                                        event.stopPropagation();
+                                        if (event.key !== "Enter") return;
+                                        event.preventDefault();
+                                        event.currentTarget.blur();
+                                    }}
+                                    onBlur={(event) => commitSpeed(event.currentTarget)}
+                                />
+                            </label>
                         </div>
-                        <input
-                            data-canvas-keyboard-scope
-                            type="number"
-                            min={profile.speedMin}
-                            max={profile.speedMax}
-                            step={0.05}
-                            className="h-9 w-full rounded-full border bg-transparent px-3 text-center text-sm outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
-                            style={{ borderColor: theme.node.stroke, color: theme.node.text, WebkitTextFillColor: theme.node.text }}
-                            value={config.audioSpeed || "1"}
-                            onKeyDown={(event) => event.stopPropagation()}
-                            onChange={(event) => onConfigChange("audioSpeed", event.target.value)}
-                            onBlur={(event) => onConfigChange("audioSpeed", normalizeAudioSpeedValue(event.target.value, model, profile))}
-                            onMouseDown={(event) => event.stopPropagation()}
-                        />
                     </SettingGroup>
                 ) : null}
-                {profile.showPitch ? (
-                    <SettingGroup title="声调" color={theme.node.muted}>
-                        <div className="flex items-center gap-2">
-                            <input aria-label="声调" type="range" min={profile.pitchMin ?? -12} max={profile.pitchMax ?? 12} step={1} className="min-w-0 flex-1 accent-current" value={pitch} onChange={(event) => onConfigChange("audioPitch", event.target.value)} onMouseDown={(event) => event.stopPropagation()} />
-                            <span className="w-12 text-right text-xs tabular-nums">{audioPitchLabel(pitch, profile)}</span>
-                        </div>
-                    </SettingGroup>
-                ) : null}
-                {profile.showVolume ? (
-                    <SettingGroup title="音量" color={theme.node.muted}>
-                        <div className="flex items-center gap-2">
-                            <input aria-label="音量" type="range" min={profile.volumeMin ?? 0.5} max={profile.volumeMax ?? 2} step={0.05} className="min-w-0 flex-1 accent-current" value={volume} onChange={(event) => onConfigChange("audioVolume", event.target.value)} onMouseDown={(event) => event.stopPropagation()} />
-                            <span className="w-12 text-right text-xs tabular-nums">{audioVolumeLabel(volume, profile)}</span>
+                {profile.showPitch || profile.showVolume ? (
+                    <SettingGroup title="声音调节" color={theme.node.muted}>
+                        <div className="media-output-options">
+                            {profile.showPitch ? (
+                                <AudioAdjustment label="声调" displayValue={audioPitchLabel(pitch, profile)} value={pitch} min={profile.pitchMin ?? -12} max={profile.pitchMax ?? 12} step={1} theme={theme} onChange={(value) => onConfigChange("audioPitch", value)} />
+                            ) : null}
+                            {profile.showVolume ? (
+                                <AudioAdjustment label="音量" displayValue={audioVolumeLabel(volume, profile)} value={volume} min={profile.volumeMin ?? 0.5} max={profile.volumeMax ?? 2} step={0.05} theme={theme} onChange={(value) => onConfigChange("audioVolume", value)} />
+                            ) : null}
                         </div>
                     </SettingGroup>
                 ) : null}
@@ -158,43 +138,89 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
                     <SettingGroup title="声音指令" color={theme.node.muted}>
                         <textarea
                             data-canvas-keyboard-scope
+                            aria-label="声音指令"
                             value={config.audioInstructions || ""}
-                            placeholder={profile.supportsMediaReferences ? "可选：补充音色或情绪（如：温柔甜美少女音）。也可直接在节点提示词中写多人对话、@音频1~6、音效与配乐，或连接参考图生音色。" : "例如：自然、温暖、适合旁白。"}
-                            className="thin-scrollbar h-20 w-full resize-none rounded-xl border bg-transparent px-3 py-2 text-sm leading-5 outline-none"
-                            style={{ borderColor: theme.node.stroke, color: theme.node.text }}
+                            placeholder="例如：温柔、自然，适合旁白。"
+                            className="thin-scrollbar block h-14 w-full resize-y rounded-md px-2.5 py-2 leading-normal focus-visible:outline focus-visible:outline-1"
+                            style={{ background: theme.toolbar.itemHover, color: theme.node.text, outlineColor: theme.node.muted }}
                             onKeyDown={(event) => event.stopPropagation()}
                             onChange={(event) => onConfigChange("audioInstructions", event.target.value)}
-                            onMouseDown={(event) => event.stopPropagation()}
                         />
                     </SettingGroup>
                 ) : null}
+                {sampleRates.length ? (
+                    <SettingGroup title="采样率" color={theme.node.muted}
+                        action={format === "ogg_opus" ? <span className="image-size-dims-badge" style={{ color: theme.node.muted }}>OGG Opus 固定 48 kHz</span> : undefined}
+                    >
+                        <div className="grid grid-cols-3 gap-1.5">
+                            {sampleRates.map((rate) => (
+                                <GenerationSettingsOption
+                                    key={rate}
+                                    selected={sampleRate === String(rate)}
+                                    disabled={format === "ogg_opus" && rate !== 48000}
+                                    theme={theme}
+                                    onClick={() => onConfigChange("audioSampleRate", String(rate))}
+                                >
+                                    {audioSampleRateLabel(rate)}
+                                </GenerationSettingsOption>
+                            ))}
+                        </div>
+                    </SettingGroup>
+                ) : null}
+                <div className="image-setting-inline">
+                    <span className="shrink-0 leading-4" style={{ color: theme.node.muted }}>音频格式</span>
+                    {profile.formats.length > 1 ? (
+                        <div className="image-control-pills" role="group" aria-label="音频格式">
+                            {profile.formats.map((item) => (
+                                <button key={item.value} type="button" className="image-control-pill" aria-pressed={format === item.value} onClick={() => {
+                                    onConfigChange("audioFormat", item.value);
+                                    if (item.value === "ogg_opus" && profile.showSampleRate) onConfigChange("audioSampleRate", "48000");
+                                }}>
+                                    {item.label}
+                                </button>
+                            ))}
+                        </div>
+                    ) : (
+                        <span className="image-size-hint">{profile.formats[0]?.label}</span>
+                    )}
+                </div>
             </div>
         </ImageSettingsTheme>
     );
 }
 
-function OptionPill({ selected, disabled = false, theme, onClick, children }: { selected: boolean; disabled?: boolean; theme: CanvasTheme; onClick: () => void; children: ReactNode }) {
+function AudioAdjustment({ label, displayValue, value, min, max, step, theme, onChange }: {
+    label: string;
+    displayValue: string;
+    value: string;
+    min: number;
+    max: number;
+    step: number;
+    theme: CanvasTheme;
+    onChange: (value: string) => void;
+}) {
     return (
-        <button
-            type="button"
-            disabled={disabled}
-            className={`h-9 rounded-full border px-2 text-sm transition ${disabled ? "cursor-not-allowed opacity-35" : "cursor-pointer hover:opacity-80"}`}
-            style={{ background: "transparent", borderColor: selected ? theme.node.text : theme.node.stroke, color: theme.node.text }}
-            onMouseDown={(event) => event.stopPropagation()}
-            onClick={onClick}
-        >
-            {children}
-        </button>
+        <label className="grid min-w-0 gap-1 rounded-md px-2 py-1" style={{ background: theme.toolbar.itemHover }}>
+            <span className="flex items-center justify-between gap-2">
+                <span>{label}</span>
+                <span className="tabular-nums">{displayValue}</span>
+            </span>
+            <input aria-label={label} type="range" min={min} max={max} step={step} value={value} aria-valuetext={displayValue} className="video-duration-range m-0 block w-full cursor-pointer"
+                style={{
+                    "--video-duration-fill": `${(Number(value) - min) / Math.max(max - min, step) * 100}%`,
+                    "--video-duration-track": theme.toolbar.itemHover,
+                    "--video-duration-progress": theme.toolbar.activeBg,
+                    "--video-duration-thumb": theme.node.text,
+                } as CSSProperties} onChange={(event) => onChange(event.target.value)} />
+        </label>
     );
 }
 
 function SettingGroup({ title, color, action, children }: { title: string; color: string; action?: ReactNode; children: ReactNode }) {
     return (
-        <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-                <div className="text-xs font-medium" style={{ color }}>
-                    {title}
-                </div>
+        <div className="space-y-1.5" role="group" aria-label={title}>
+            <div className="flex min-w-0 items-center justify-between gap-2">
+                <div className="leading-4" style={{ color }}>{title}</div>
                 {action}
             </div>
             {children}

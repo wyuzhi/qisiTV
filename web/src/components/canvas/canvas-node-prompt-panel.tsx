@@ -29,7 +29,6 @@ import type { CanvasReferenceAction } from "@/lib/canvas/canvas-reference-issues
 import { VideoReferenceModeSwitch } from "./canvas-node-reference-shelf";
 import { CanvasNodePromptFooterControls, useCanvasNodeGenerationPreview } from "./canvas-node-prompt-panel-controls";
 import {
-    CanvasNodePromptAudioStrip,
     CanvasNodePromptComposerHeader,
     CanvasNodePromptEditorSection,
     CanvasNodePromptVideoToolsSection,
@@ -235,8 +234,7 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
         if (!rect?.width || !rect.height) return { width: PROMPT_EDITOR_MODAL_DEFAULT_WIDTH, height: PROMPT_EDITOR_MODAL_DEFAULT_HEIGHT };
         return { width: Math.round(rect.width), height: Math.round(rect.height) };
     };
-    const canExpandPrompt = mode === "image" || mode === "video";
-    const canOptimizePrompt = Boolean(promptOptimizerProvider) && canExpandPrompt;
+    const canOptimizePrompt = Boolean(promptOptimizerProvider) && (mode === "image" || mode === "video");
     const isPortraitTexture = mode === "image" && Boolean(node.metadata?.portraitTexture);
     const autoMentionedPrompt = useMemo(() => autoMentionCanvasResourceReferences(prompt, resolvedMentionReferences), [prompt, resolvedMentionReferences]);
     const canAutoMention = autoMentionedPrompt !== prompt;
@@ -350,7 +348,6 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
             videoModeState={videoModeState}
             promptActionEntries={promptActionEntries}
             canOptimizePrompt={canOptimizePrompt}
-            canExpandPrompt={canExpandPrompt}
             onNodeMouseDown={onNodeMouseDown}
             onConfigChange={onConfigChange}
             onSelectVideoReferenceMode={handleSelectVideoReferenceMode}
@@ -445,18 +442,6 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
         />
     );
 
-    const renderVideoToolStrip = () => (
-        mode === "audio" ? (
-            <CanvasNodePromptAudioStrip
-                canAutoMention={canAutoMention}
-                autoLinkEnabled={autoLinkEnabled}
-                onAutoMention={() => updatePrompt(autoMentionedPrompt)}
-                onAutoLinkEnabledChange={setAutoLinkEnabled}
-                accent={monochromeAccent}
-            />
-        ) : null
-    );
-
     return (
         <CanvasPromptOptimizerDrawer
             open={promptOptimizerOpen}
@@ -480,8 +465,6 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
             >
                 {renderComposerHeader(false)}
 
-                {renderVideoToolStrip()}
-
                 <div className="canvas-node-composer-prompt-tools">
                     {videoModeState ? (
                         <div className="mr-auto flex min-w-0 items-center">
@@ -502,7 +485,7 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
                         </button>
                     </Tooltip>
                     <CanvasPromptFontControl />
-                    {canExpandPrompt ? <button type="button" className="canvas-node-composer-header-action grid size-6 place-items-center rounded-md" onClick={() => setExpandedPromptOpen(true)} aria-label="放大编辑提示词" title="放大编辑提示词"><Maximize2 className="size-3" /></button> : null}
+                    <button type="button" className="canvas-node-composer-header-action grid size-6 place-items-center rounded-md" onClick={() => setExpandedPromptOpen(true)} aria-label="放大编辑提示词" title="放大编辑提示词"><Maximize2 className="size-3" /></button>
                 </div>
 
                 {renderPromptEditor(false)}

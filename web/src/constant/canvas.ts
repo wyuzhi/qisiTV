@@ -9,6 +9,11 @@ type CanvasNodeSpec = {
 };
 
 const DEFAULT_IMAGE_NODE_SIZE = { width: 720, height: 405 };
+export const CANVAS_UPSCALE_NODE_HINT = "配置参数提升画质";
+
+export function canvasUpscaleHintFontSize(width: number, scale: number) {
+    return Math.min(Math.max(24, 11 / scale), width * 0.9 / CANVAS_UPSCALE_NODE_HINT.length);
+}
 
 export const NODE_DEFAULT_SIZE = {
     [CanvasNodeType.Image]: { ...DEFAULT_IMAGE_NODE_SIZE, title: "图片" },

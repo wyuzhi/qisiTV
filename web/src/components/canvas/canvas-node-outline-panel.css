@@ -233,11 +233,18 @@
     border-radius: var(--r-sm);
     border: 1px solid var(--border);
     background: var(--bg-secondary);
-    object-fit: cover;
     display: grid;
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
     place-items: center;
     flex-shrink: 0;
+    overflow: hidden;
     color: var(--muted-foreground);
+}
+.canvas-outline-thumb img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
 }
 .canvas-outline-row-copy {
     flex: 1;

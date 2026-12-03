@@ -193,7 +193,17 @@ func managedImageQuality(profile *ImageCapabilityConfig, raw string) string {
 // 面积较大的一个换成同比例像素（宽高取 16 的倍数）；不允许自定义尺寸时取比例最接近的目录值。
 func managedImageSize(profile *ImageCapabilityConfig, raw string) string {
 	value := strings.TrimSpace(strings.ReplaceAll(raw, "×", "x"))
-	if value == "" || strings.EqualFold(value, "auto") {
+	if value == "" {
+		return ""
+	}
+	if strings.EqualFold(value, "auto") {
+		if profile != nil && !strings.EqualFold(strings.TrimSpace(profile.Size.Parameter), "none") {
+			for _, allowed := range profile.Size.Values {
+				if strings.EqualFold(strings.TrimSpace(allowed), "auto") {
+					return "auto"
+				}
+			}
+		}
 		return ""
 	}
 	if profile == nil {

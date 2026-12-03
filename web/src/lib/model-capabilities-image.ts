@@ -43,6 +43,8 @@ export type ImageCapabilityConfig = {
         values: string[];
         default: string;
         allowCustom: boolean;
+        minPixels?: number;
+        maxPixels?: number;
         presets?: ImageResolutionOption[];
     };
     quality: {
@@ -180,7 +182,7 @@ export function defaultImageCapabilityConfig(protocol?: ModelProtocol, model = "
         const presets = derivedPresets.length ? derivedPresets : undefined;
         return {
             references: { promptMaxChars: contract.promptMaxChars, maxImages: contract.maxImages, maxImageBytes: contract.maxImageBytes, maskSupported: false },
-            size: { parameter: "size", values: [...new Set([...Object.keys(contract.sizes), ...(contract.fixedOutputs ? Object.values(contract.sizes) : []), ...(explicitPresets?.flatMap((preset) => [preset.ratio, preset.size]) || [])])], default: "1:1", allowCustom: !explicitPresets?.length && contract.minSide !== contract.maxSide, ...(presets ? { presets } : {}) },
+            size: { parameter: "size", values: [...new Set([...Object.keys(contract.sizes), ...(contract.fixedOutputs ? Object.values(contract.sizes) : []), ...(explicitPresets?.flatMap((preset) => [preset.ratio, preset.size]) || [])])], default: "1:1", allowCustom: !explicitPresets?.length && contract.minSide !== contract.maxSide, ...(contract.maxPixels ? { maxPixels: contract.maxPixels } : {}), ...(presets ? { presets } : {}) },
             quality: { supported: false, values: [], default: "auto" },
             transparentBackground: { supported: false, default: false },
             responseFormat: { supported: Boolean(contract.fixedOutputs) }, outputFormat: { supported: false }, maxOutputs: contract.fixedOutputs || 1, fixedOutputs: contract.fixedOutputs, generationOutputs: "generationOutputs" in contract ? contract.generationOutputs as number[] : undefined,
@@ -324,6 +326,12 @@ export function sanitizeServerImageCapability(value: unknown): ImageCapabilityCo
     if (image.size.parameter !== "none" && (!image.size.default || (!image.size.allowCustom && !image.size.values.includes(image.size.default)))) return null;
     if (image.quality.supported && !image.quality.values.includes(image.quality.default)) return null;
     const cloned = structuredClone(image);
+    if (cloned.size.minPixels !== undefined && (!Number.isFinite(cloned.size.minPixels) || cloned.size.minPixels <= 0)) {
+        delete cloned.size.minPixels;
+    }
+    if (cloned.size.maxPixels !== undefined && (!Number.isFinite(cloned.size.maxPixels) || cloned.size.maxPixels <= 0)) {
+        delete cloned.size.maxPixels;
+    }
     if (cloned.outputFormat.values !== undefined) {
         if (!Array.isArray(cloned.outputFormat.values)) {
             delete cloned.outputFormat.values;

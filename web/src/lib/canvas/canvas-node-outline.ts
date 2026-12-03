@@ -22,9 +22,13 @@ export type CanvasOutlineGroup = {
     totalCount: number;
 };
 
+function isOutlineImageType(type: CanvasNodeData["type"]) {
+    return type === CanvasNodeType.Image || type === CanvasNodeType.Panorama || type === CanvasNodeType.ColorGrade || type === CanvasNodeType.Upscale || type === CanvasNodeType.Drawing;
+}
+
 const TYPE_GROUP_ORDER: Array<{ id: string; label: string; match: (type: CanvasNodeData["type"]) => boolean }> = [
     { id: "type:video", label: "视频", match: (type) => type === CanvasNodeType.Video },
-    { id: "type:image", label: "图片", match: (type) => type === CanvasNodeType.Image || type === CanvasNodeType.Panorama || type === CanvasNodeType.ColorGrade || type === CanvasNodeType.Upscale || type === CanvasNodeType.Drawing },
+    { id: "type:image", label: "图片", match: isOutlineImageType },
     { id: "type:audio", label: "音频", match: (type) => type === CanvasNodeType.Audio },
     { id: "type:script", label: "剧本与文本", match: (type) => type === CanvasNodeType.Script || type === CanvasNodeType.Text || type === CanvasNodeType.Markdown || type === CanvasNodeType.BatchTable },
     { id: "type:frame", label: "画框与分组", match: (type) => type === CanvasNodeType.Frame || type === CanvasNodeType.Workflow },
@@ -35,6 +39,7 @@ function outlineNodeTitle(node: CanvasNodeData) {
 }
 
 function outlineNodeSubtitle(node: CanvasNodeData) {
+    if (node.type === CanvasNodeType.Video || isOutlineImageType(node.type)) return "";
     const parts: string[] = [];
     if (node.metadata?.chapterTitle) parts.push(node.metadata.chapterTitle);
     if (typeof node.metadata?.shotIndex === "number") parts.push(`镜 ${node.metadata.shotIndex}`);

@@ -39,6 +39,9 @@ beforeAll(async () => {
             if (failServerPoster) return new Response("poster unavailable", { status: 500 });
             return new Response(posterJpg, { headers: { "Content-Type": "image/jpeg" } });
         }
+        if (/^\/api\/resources\/image-outline\/asset\/preview-\d+\.jpg$/.test(path)) {
+            return new Response(posterJpg, { headers: { "Content-Type": "image/jpeg" } });
+        }
         if (/^\/api\/resources\/[^/]+\/file$/.test(path)) {
             mediaRequests++; activeRequests++; peakRequests = Math.max(peakRequests, activeRequests);
             if (failFirstFile) {
@@ -65,6 +68,7 @@ beforeAll(async () => {
             posterTimeoutMs: Number(url.searchParams.get("posterTimeoutMs") || 0),
             prestartCanvasPreview: url.searchParams.has("prestartCanvasPreview"),
             canvasVideoPoster: url.searchParams.has("canvasVideoPoster"),
+            outline: url.searchParams.has("outline"),
         });
         return new Response(`<!doctype html><html><head><link rel="stylesheet" href="/harness.css"><style>.preview{display:block;width:100%;height:100%;object-fit:cover}</style></head><body><div id="root"></div><script>window.__fixture=${fixture}</script><script type="module" src="/harness.js"></script></body></html>`, { headers: { "Content-Type": "text/html" } });
     } });
@@ -77,6 +81,31 @@ beforeEach(async () => {
     mediaRequests = 0; posterRequests = 0; activeRequests = 0; peakRequests = 0;
     page = await browser.newPage();
     await page.setViewportSize({ width: 900, height: 900 });
+});
+
+test("outline images and videos share a thumbnail and title row without a resolution subtitle", async () => {
+    await page.goto(`${server.url}?outline&directPoster`);
+    const outline = page.getByRole("complementary", { name: "画布节点大纲" });
+    const image = outline.getByRole("button", { name: /图片样例/ });
+    const video = outline.getByRole("button", { name: /视频样例/ });
+    await outline.waitFor();
+    await page.waitForFunction(() => {
+        const image = document.querySelector('[data-outline-node-id="image-outline"] img');
+        return image instanceof HTMLImageElement && image.naturalWidth > 0;
+    }, null, { timeout: 4_000 });
+    const title = (row: typeof image, name: string) => row.getByText(name, { exact: true });
+    const imageBox = (await title(image, "图片样例").boundingBox())!;
+    const videoBox = (await title(video, "视频样例").boundingBox())!;
+    expect(imageBox.width).toBeGreaterThan(60);
+    expect(imageBox.x).toBe(videoBox.x);
+    expect(await image.textContent()).toBe("图片样例");
+    expect(await video.textContent()).toBe("视频样例");
+    const batch = outline.getByRole("button", { name: /批量图片/ });
+    expect(await batch.locator(".canvas-outline-row-sub").textContent()).toBe("2 版");
+    await video.locator("img").waitFor({ timeout: 3_000 });
+    expect(await video.locator("img").getAttribute("src")).toContain("/api/resources/video-outline/asset/poster.jpg");
+    expect(await outline.getByRole("button", { name: "未生成视频", exact: true }).locator("svg").count()).toBe(1);
+    expect(mediaRequests).toBe(0);
 });
 
 test("120 poster-backed cards display covers without loading video files or keeping decoders", async () => {

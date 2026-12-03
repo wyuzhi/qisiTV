@@ -114,7 +114,7 @@ test("pick-connect store and handler registration toggle target node cleanly", (
     expect(calls).toEqual([]);
 });
 
-test("ConnectedReferenceShelf separates thumbnail preview from @mention insertion", () => {
+test("ConnectedReferenceShelf labels a single image insertion control with its slot", () => {
     const html = renderToStaticMarkup(
         React.createElement(ConnectedReferenceShelf, {
             references: [
@@ -132,8 +132,8 @@ test("ConnectedReferenceShelf separates thumbnail preview from @mention insertio
             onInsert: () => {},
         }),
     );
-    expect(html).toContain('title="预览 赛博街景"');
-    expect(html).toContain('title="插入 @赛博街景"');
-    expect(html).not.toContain("双击预览大图");
+    expect(html).toContain('aria-label="插入 @赛博街景（图片1）"');
+    expect(html).toContain('data-reference-slot-label="图片1">1</span>');
+    expect(html).not.toContain('aria-label="预览 赛博街景"');
 });
 

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from "react";
 
+import { CANVAS_UPSCALE_NODE_HINT, canvasUpscaleHintFontSize } from "@/constant/canvas";
 import { canvasLodContainRect, canvasLodHitTest, type CanvasLodDragOffset } from "@/lib/canvas/canvas-lod";
-import { clearCanvasLodThumbnails, getCanvasLodThumbnail, setCanvasLodRedrawListener } from "@/lib/canvas/canvas-lod-thumbnails";
+import { canvasLodThumbnailKey, clearCanvasLodThumbnails, getCanvasLodThumbnail, setCanvasLodRedrawListener } from "@/lib/canvas/canvas-lod-thumbnails";
 import { subscribeCanvasGraphicsViewportPreview, subscribeCanvasNodeDragPreview } from "@/lib/canvas/canvas-live-viewport";
 import { sortCanvasNodesByStackOrder, type CanvasNodeStackOrder } from "@/lib/canvas/canvas-node-stack-order";
 import type { CanvasTheme } from "@/lib/canvas-theme";
@@ -28,6 +29,19 @@ type CanvasLodLayerProps = {
 const POINTER_IGNORE_SELECTOR = "[data-canvas-no-zoom],[data-connection-create-menu],[data-connection-id],.ant-modal,.ant-popover,.ant-dropdown,.ant-select-dropdown,.ant-picker-dropdown";
 const NODE_RADIUS = 12;
 const LOD_BACKING_RELEASE_MS = 30_000;
+
+// Paths use the same 24-unit icon grid as the regular node cards.
+const DOCUMENT_MARK = "M6 3h8l4 4v14H6z M14 3v5h4 M9 12h6 M9 16h6";
+const NODE_MARKS = new Map<string, string>([
+    [CanvasNodeType.Image, "M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z M10 8.5a1.5 1.5 0 1 0-3 0 1.5 1.5 0 1 0 3 0 M3 17l5-4 3 3 5-5 5 5"],
+    [CanvasNodeType.Video, "M6 3l15 9-15 9z"],
+    [CanvasNodeType.Audio, "M11 17V4l8 3v3l-8-3 M11 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0"],
+    [CanvasNodeType.Text, DOCUMENT_MARK],
+    [CanvasNodeType.Markdown, DOCUMENT_MARK],
+    [CanvasNodeType.Script, "M4 10h16v10H4z M4 10L3 6l15-4 1 4-15 4 M7 5l2 3 M13 3.5l2 3"],
+]);
+const DEFAULT_NODE_MARK = "M12 3l9 9-9 9-9-9z";
+const nodeMarkPaths = new Map<string, Path2D>();
 
 function lodPixelRatio() {
     return Math.min(2, Math.max(1, window.devicePixelRatio || 1));
@@ -100,7 +114,7 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
             const h = node.height;
             if (x > viewRight || y > viewBottom || x + w < viewLeft || y + h < viewTop) continue;
             const box = { x, y, width: w, height: h };
-            const isMedia = (node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video) && Boolean(node.metadata?.content || node.metadata?.previewContent);
+            const isMedia = node.type === CanvasNodeType.Image || node.type === CanvasNodeType.Video;
             if (node.metadata?.isBatchRoot && (node.metadata.batchChildIds?.length || 0) > 1) {
                 context.fillStyle = theme.node.panel;
                 context.strokeStyle = theme.node.stroke;
@@ -110,7 +124,7 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
                     context.stroke();
                 }
             }
-            if (isMedia) {
+            if (isMedia && canvasLodThumbnailKey(node)) {
                 const thumbnail = getCanvasLodThumbnail(node, requestRedraw, allowQueue);
                 if (thumbnail && thumbnail !== "failed") {
                     const rect = canvasLodContainRect(box, thumbnail.width, thumbnail.height, Boolean(node.metadata?.freeResize));
@@ -123,7 +137,11 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
             } else {
                 context.fillStyle = theme.node.fill;
                 fillBox(context, box, radius);
-                drawTextHint(context, box, k, theme.node.faint);
+                if (node.type === CanvasNodeType.Upscale) {
+                    drawUpscaleHint(context, box, k, theme.node.muted);
+                } else {
+                    drawNodeMark(context, box, k, theme.node.muted, node.type);
+                }
             }
             if (node.metadata?.status === "error") {
                 context.strokeStyle = theme.accent.danger;
@@ -407,20 +425,41 @@ function drawPlayBadge(context: CanvasRenderingContext2D, box: { x: number; y: n
     context.fill();
 }
 
-function drawTextHint(context: CanvasRenderingContext2D, box: { x: number; y: number; width: number; height: number }, k: number, color: string) {
-    // Unreadable text is summarized as lines, like other overview renderers.
-    if (box.height * k < 24 || box.width * k < 24) return;
-    const inset = Math.min(24, box.width * 0.1);
-    const lineHeight = Math.max(14, box.height / 9);
+function drawUpscaleHint(context: CanvasRenderingContext2D, box: { x: number; y: number; width: number; height: number }, k: number, color: string) {
+    const fontSize = canvasUpscaleHintFontSize(box.width, k);
+    context.save();
+    context.font = `${fontSize}px -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif`;
     context.fillStyle = color;
-    context.globalAlpha = 0.45;
-    for (let index = 0; index < 4; index += 1) {
-        const y = box.y + inset + index * lineHeight * 1.6;
-        if (y + lineHeight > box.y + box.height - inset) break;
-        const width = (box.width - inset * 2) * (index === 3 ? 0.55 : 1);
-        context.fillRect(box.x + inset, y, width, lineHeight * 0.6);
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(CANVAS_UPSCALE_NODE_HINT, box.x + box.width / 2, box.y + box.height / 2);
+    context.restore();
+}
+
+function drawNodeMark(context: CanvasRenderingContext2D, box: { x: number; y: number; width: number; height: number }, k: number, color: string, type: CanvasNodeData["type"]) {
+    const size = Math.min(Math.max(56, 8 / k), box.width * 0.8, box.height * 0.8);
+    if (size * k < 4) return;
+    const mark = NODE_MARKS.get(type) ?? DEFAULT_NODE_MARK;
+    let path = nodeMarkPaths.get(mark);
+    if (!path) {
+        path = new Path2D(mark);
+        nodeMarkPaths.set(mark, path);
     }
-    context.globalAlpha = 1;
+    context.save();
+    context.translate(box.x + (box.width - size) / 2, box.y + (box.height - size) / 2);
+    context.scale(size / 24, size / 24);
+    context.globalAlpha = type === CanvasNodeType.Image || type === CanvasNodeType.Video ? 0.3 : 0.75;
+    if (type === CanvasNodeType.Video) {
+        context.fillStyle = color;
+        context.fill(path);
+    } else {
+        context.strokeStyle = color;
+        context.lineWidth = 1.6;
+        context.lineCap = "round";
+        context.lineJoin = "round";
+        context.stroke(path);
+    }
+    context.restore();
 }
 
 function drawNodeTitle(context: CanvasRenderingContext2D, title: string, box: { x: number; y: number; width: number; height: number }, k: number, color: string) {

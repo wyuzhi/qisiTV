@@ -15,7 +15,7 @@ import { CanvasReferenceFeedback, type useCanvasReferenceCheck } from "./canvas-
 import { CanvasNodePromptWarnings } from "./canvas-node-prompt-panel-controls";
 import { MidjourneyPromptNotice } from "@/components/midjourney-settings";
 import { isMidjourneyImageModel, parseMidjourneyPrompt, stripUnsupportedMidjourneyFlags } from "@/lib/midjourney-image";
-import { ConnectedReferenceShelf, ReferenceToolsPopover, VideoReferenceModeSwitch, referenceShelfHeading } from "./canvas-node-reference-shelf";
+import { ConnectedReferenceShelf, VideoReferenceModeSwitch, referenceShelfHeading } from "./canvas-node-reference-shelf";
 import { PromptResizeHandle } from "./canvas-prompt-resize-handles";
 import { setCanvasNodePromptSelection } from "@/lib/canvas/canvas-text-mention";
 import type { usePluginSlot } from "@/lib/plugins/slot-registry";
@@ -107,7 +107,6 @@ type ComposerHeaderProps = {
     videoModeState?: Parameters<typeof VideoReferenceModeSwitch>[0]["state"];
     promptActionEntries: ReturnType<typeof usePluginSlot<"canvas.promptActions">>;
     canOptimizePrompt: boolean;
-    canExpandPrompt: boolean;
     onNodeMouseDown?: (event: ReactPointerEvent, nodeId: string) => void;
     onConfigChange: (nodeId: string, patch: Partial<CanvasNodeMetadata>) => void;
     onSelectVideoReferenceMode: (nextMode: "frames" | "all") => void;
@@ -131,7 +130,6 @@ export function CanvasNodePromptComposerHeader({
     videoModeState,
     promptActionEntries,
     canOptimizePrompt,
-    canExpandPrompt,
     onNodeMouseDown,
     onConfigChange,
     onSelectVideoReferenceMode,
@@ -207,7 +205,7 @@ export function CanvasNodePromptComposerHeader({
                         </button>
                     </Tooltip>
                 ) : null}
-                {!expanded && canExpandPrompt ? (
+                {!expanded ? (
                     <Tooltip title="放大编辑">
                         <button type="button" className="canvas-node-composer-header-action grid size-6 shrink-0 place-items-center rounded-md" onClick={onExpandPrompt} aria-label="放大编辑提示词">
                             <Maximize2 className="size-3" />
@@ -396,33 +394,5 @@ export function CanvasNodePromptEditorSection({
                 onCreateGenerationReplacement={onCreateGenerationReplacement ? () => onCreateGenerationReplacement(node.id) : undefined}
             />
         </>
-    );
-}
-
-export function CanvasNodePromptAudioStrip({
-    canAutoMention,
-    autoLinkEnabled,
-    onAutoMention,
-    onAutoLinkEnabledChange,
-    accent,
-}: {
-    canAutoMention: boolean;
-    autoLinkEnabled: boolean;
-    onAutoMention: () => void;
-    onAutoLinkEnabledChange: (enabled: boolean) => void;
-    accent: string;
-}) {
-    return (
-        <div className="canvas-node-video-tool-strip" data-canvas-audio-tool-strip>
-            <ReferenceToolsPopover
-                canAutoMention={canAutoMention}
-                autoLinkEnabled={autoLinkEnabled}
-                onAutoMention={onAutoMention}
-                onAutoLinkEnabledChange={onAutoLinkEnabledChange}
-                accent={accent}
-                compact={false}
-                label="参考"
-            />
-        </div>
     );
 }

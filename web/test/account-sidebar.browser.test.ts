@@ -667,6 +667,7 @@ test("sidebar exposes explicit Settings entry opening General/Proxy directly and
         }
         await menu.getByRole("menuitem", { name: "微信联系与反馈群" }).click();
         await menu.getByAltText("个人微信二维码").waitFor();
+        expect(await menu.getByRole("button", { name: /导出诊断包/ }).count()).toBe(0);
     } finally {
         await page.close();
     }

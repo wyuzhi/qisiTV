@@ -228,7 +228,7 @@ export function CanvasNodeToolbar({
         [draftToFinalEstimate],
     );
 
-    if (!node || !anchor || node.type === CanvasNodeType.Director || node.type === CanvasNodeType.Upscale || node.metadata?.directorSceneId) return null;
+    if (!node || !anchor || node.type === CanvasNodeType.Script || node.type === CanvasNodeType.Director || node.type === CanvasNodeType.Upscale || node.metadata?.directorSceneId) return null;
 
     const isImage = node.type === CanvasNodeType.Image;
     const isVideo = node.type === CanvasNodeType.Video;

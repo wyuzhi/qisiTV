@@ -37,6 +37,73 @@ test("只读远景点击不启动节点编辑", async () => {
     } finally { await p.close(); }
 }, 15000);
 
+test("远景用超分提示和空媒体图标替代横条", async () => {
+    const p = await browser.newPage({ deviceScaleFactor: 1 });
+    try {
+        await p.addInitScript(() => {
+            const fillText = CanvasRenderingContext2D.prototype.fillText;
+            const labels: { text: string; font: string }[] = [];
+            Object.assign(window, { lodLabels: labels });
+            CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
+                if (this.canvas.hasAttribute("data-canvas-lod-layer")) labels.push({ text, font: this.font });
+                fillText.call(this, text, x, y, maxWidth);
+            };
+        });
+        await p.goto(server.url.toString());
+        await p.waitForFunction(() => (window as any).lodLabels.some((label: { text: string }) => label.text === "Image"));
+        const result = await p.evaluate(() => {
+            const context = document.querySelector<HTMLCanvasElement>('[data-canvas-lod-layer="active"]')!.getContext("2d")!;
+            return {
+                labels: (window as any).lodLabels,
+                placeholderMarks: [100, 420].map(x => {
+                    const pixel = (dx: number, y: number) => context.getImageData(x + dx, y, 1, 1).data.join(",");
+                    const background = pixel(20, 180);
+                    const center = context.getImageData(x + 42, 142, 16, 16).data;
+                    return {
+                        hasSkeleton: pixel(10, 110) !== background,
+                        hasIcon: Array.from({ length: 256 }, (_, i) => center.subarray(i * 4, i * 4 + 4).join(",")).some(color => color !== background),
+                    };
+                }),
+            };
+        });
+        const overviewHint = result.labels.find((label: { text: string }) => label.text === "配置参数提升画质");
+        expect(overviewHint).toBeDefined();
+        expect(result.placeholderMarks).toEqual([
+            { hasSkeleton: false, hasIcon: true },
+            { hasSkeleton: false, hasIcon: true },
+        ]);
+        await p.mouse.move(310, 150);
+        const hoveredHint = p.locator('[data-node-id="upscale"]').getByText("配置参数提升画质");
+        await hoveredHint.waitFor();
+        const hoveredSize = await hoveredHint.evaluate(element => parseFloat(getComputedStyle(element).fontSize));
+        expect(hoveredSize).toBeCloseTo(parseFloat(overviewHint.font), 3);
+    } finally { await p.close(); }
+}, 15000);
+
+test("远景文本、分镜和音频使用各自的中心图标", async () => {
+    const p = await browser.newPage({ deviceScaleFactor: 1 });
+    try {
+        await p.goto(server.url.toString());
+        await p.locator('[data-canvas-lod-layer="active"]').waitFor();
+        const marks = await p.evaluate(async () => {
+            const canvas = document.querySelector<HTMLCanvasElement>('[data-canvas-lod-layer="active"]')!;
+            await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+            const context = canvas.getContext("2d")!;
+            const pixel = (x: number, y: number) => context.getImageData(x, y, 1, 1).data.join(",");
+            return [[100, 100], [220, 180], [420, 100]].map(([left, width], index) => {
+                const y = index === 2 ? 245 : 280;
+                const background = pixel(left + 2, 244);
+                const iconPixels = context.getImageData(left + width / 2 - 7, y - 7, 14, 14).data;
+                return {
+                    hasSkeleton: pixel(left + 16, 237) !== background,
+                    hasIcon: Array.from({ length: 196 }, (_, i) => iconPixels.subarray(i * 4, i * 4 + 4).join(",")).some(color => color !== background),
+                };
+            });
+        });
+        expect(marks).toEqual(Array.from({ length: 3 }, () => ({ hasSkeleton: false, hasIcon: true })));
+    } finally { await p.close(); }
+}, 15000);
+
 test("远景节点上的空格拖动保留平移，不拖动节点", async () => {
     const p = await page();
     try {

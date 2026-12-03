@@ -71,53 +71,6 @@
         padding-top: 4px;
     }
 
-    .canvas-node-video-tool-strip {
-        display: flex;
-        min-width: 0;
-        align-items: center;
-        gap: 2px;
-        margin: 0 0 4px;
-        overflow-x: auto;
-        scrollbar-width: none;
-    }
-
-    .canvas-node-video-tool-strip::-webkit-scrollbar {
-        display: none;
-    }
-
-    .canvas-node-video-tool,
-    .canvas-node-video-tool-strip .canvas-node-composer-camera-tools-trigger {
-        display: inline-flex;
-        height: 26px;
-        flex: 0 0 auto;
-        align-items: center;
-        gap: 4px;
-        border: 0;
-        border-radius: 6px;
-        background: transparent;
-        padding: 0 6px;
-        color: color-mix(in srgb, var(--cn-text) 72%, var(--canvas-composer-surface));
-        font-size: var(--canvas-composer-ui-fs, var(--fs-tiny));
-        line-height: var(--canvas-composer-ui-lh, 1);
-        white-space: nowrap;
-        transition: background-color var(--motion-instant) ease-out, color var(--motion-instant) ease-out;
-    }
-
-    .canvas-node-video-tool:hover,
-    .canvas-node-video-tool:focus-visible,
-    .canvas-node-video-tool.is-active,
-    .canvas-node-video-tool-strip .canvas-node-composer-camera-tools-trigger:hover,
-    .canvas-node-video-tool-strip .canvas-node-composer-camera-tools-trigger:focus-visible {
-        background: var(--canvas-composer-control-hover) !important;
-        color: var(--cn-text) !important;
-    }
-
-    .canvas-node-video-tool:focus-visible,
-    .canvas-node-video-tool-strip .canvas-node-composer-camera-tools-trigger:focus-visible {
-        outline: 1px solid color-mix(in srgb, var(--cn-text) 48%, transparent);
-        outline-offset: -1px;
-    }
-
     /* 摄像机控制覆盖在提示词编辑区上方，不参与编辑区的尺寸计算。 */
     .canvas-node-composer.has-camera-panel {
         overflow: visible;

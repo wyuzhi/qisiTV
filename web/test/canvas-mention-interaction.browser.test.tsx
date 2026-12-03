@@ -128,6 +128,24 @@ async function clearRichEditor(page: Page, input: ReturnType<Page["locator"]>) {
     await page.waitForTimeout(50);
 }
 
+test("rich placeholder hides throughout IME composition and returns after cancellation", async () => {
+    const input = page.getByRole("textbox", { name: "rich-editor" });
+    const placeholder = page.getByText("富文本输入框，可用 @ 引用", { exact: true });
+    await clearRichEditor(page, input);
+    await placeholder.waitFor({ state: "visible" });
+
+    await input.dispatchEvent("compositionstart", { data: "" });
+    await placeholder.waitFor({ state: "hidden" });
+    await input.dispatchEvent("compositionupdate", { data: "ni" });
+    expect(await placeholder.count()).toBe(0);
+
+    await input.dispatchEvent("compositionend", { data: "" });
+    await placeholder.waitFor({ state: "visible" });
+    await input.pressSequentially("done");
+    await placeholder.waitFor({ state: "hidden" });
+    await clearRichEditor(page, input);
+});
+
 test("Scenario 1: Personal asset library navigation, back button, selection and no ghost clicks", async () => {
     const input = page.getByRole("textbox", { name: "rich-editor" });
     await clearRichEditor(page, input);

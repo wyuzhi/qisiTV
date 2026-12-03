@@ -3,7 +3,7 @@ import { ImageCustomDimensionsControl } from "./image-declared-controls";
 import { useState } from "react";
 import "./image-size-picker.css";
 import { Input, Button } from "antd";
-import type { ImageCapabilityConfig } from "@/lib/model-capabilities";
+import { imageCapabilityAllowsEmptyPrompt, type ImageCapabilityConfig } from "@/lib/model-capabilities";
 import { ALL_IMAGE_RESOLUTIONS, imagePresetForRatio, imagePresetFromPixels, imagePresetValue, imageQualityForSelection, imageQualityForTier, imageResolutionUsesQuality, imageSizePresets, imageTierAvailable } from "@/lib/image-size-presets";
 import { buildImageResolutionOptions, type ImageResolutionOption, type ImageResolutionTier } from "@/lib/image-resolution-tiers";
 
@@ -137,50 +137,62 @@ export function ImageSizePicker({
             setError(reason instanceof Error ? reason.message : "尺寸格式无效");
         }
     };
-    if (profile.size.parameter === "none") return null;
-    const dimensionsBadge = size === "auto" ? "自动" : active ? `${active.width} × ${active.height} px` : size.replace("x", " × ");
+    if (profile.size.parameter === "none") {
+        if (imageCapabilityAllowsEmptyPrompt(profile)) return null;
+        return compact ? <div className="image-size-picker">
+            <AutomaticImageSizeSetting label="分辨率" />
+            <AutomaticImageSizeSetting label="宽高比" />
+        </div> : null;
+    }
+    const resolutionIsAutomatic = profile.size.parameter === "aspect_ratio" && !profile.size.presets?.length && !imageResolutionUsesQuality(profile);
+    const namedResolutions = profile.size.parameter === "size" && !visibleTiers.length
+        ? profile.size.values.filter((value) => /^\d+(?:\.\d+)?k$/i.test(value))
+        : [];
+    const resolutionChoices = compact && resolutionIsAutomatic ? [] : visibleTiers;
+    const dimensionsBadge = size === "auto" ? "自适应" : active ? `${active.width} × ${active.height} px` : size.replace("x", " × ");
+    const automatic = profile.size.values.includes("auto") ? (
+        <button type="button" className={compact ? undefined : "image-size-auto"} aria-pressed={size === "auto"}
+            title="由模型决定尺寸" onClick={() => {
+                setError("");
+                onChange("auto");
+            }}>
+            {compact ? "自适应" : "自动尺寸"}
+        </button>
+    ) : null;
     return (
         <div className="image-size-picker">
-            {visibleTiers.length ? (
+            {resolutionChoices.length || namedResolutions.length ? (
                 <>
                     <div className="image-size-label">分辨率</div>
                     <div className="image-size-tiers">
-                        {visibleTiers.map((value) => (
+                        {resolutionChoices.map((value) => (
                             <button type="button" key={value} aria-pressed={size !== "auto" && active?.tier === value} onClick={() => changeTier(value)}>
                                 {value.toUpperCase()}
                             </button>
                         ))}
+                        {namedResolutions.map((value) => (
+                            <button type="button" key={value} aria-pressed={size === value} onClick={() => onChange(value)}>{value.toUpperCase()}</button>
+                        ))}
                     </div>
                 </>
-            ) : null}
-            {profile.size.values.includes("auto") ? (
-                <button
-                    type="button"
-                    className="image-size-auto"
-                    aria-pressed={size === "auto"}
-                    onClick={() => {
-                        setError("");
-                        onChange("auto");
-                    }}
-                >
-                    自动尺寸
-                </button>
-            ) : null}
-            {choices.length ? (
+            ) : compact ? <AutomaticImageSizeSetting label="分辨率" value={active ? dimensionsBadge : undefined} /> : null}
+            {compact ? null : automatic}
+            {choices.length || (compact && automatic) ? (
                 compact ? (
                     <div className="image-size-header">
                         <div className="image-size-label">宽高比</div>
-                        <span className="image-size-dims-badge">{dimensionsBadge}</span>
+                        <span className="image-size-dims-badge">{resolutionIsAutomatic && size !== "auto" ? (active?.ratio || (size.includes(":") ? size : "自动")) : dimensionsBadge}</span>
                     </div>
                 ) : (
                     <div className="image-size-label">宽高比</div>
                 )
-            ) : null}
+            ) : compact ? <AutomaticImageSizeSetting label="宽高比" value={active?.ratio} /> : null}
             <ImageRatioGrid
                 choices={choices}
                 selectedSize={size !== "auto" && active?.tier === tier ? active.size : undefined}
                 onSelect={select}
                 compactExpandable={compact}
+                automatic={compact ? automatic : undefined}
             />
             {!choices.length ? <p className="image-size-hint">未配置预设尺寸{!presetsOnly && profile.size.allowCustom ? "，可输入自定义比例或尺寸" : ""}</p> : null}
             {compact && !presetsOnly && profile.size.allowCustom && profile.size.parameter === "size" ? (
@@ -213,4 +225,11 @@ export function ImageSizePicker({
             ) : null}
         </div>
     );
+}
+
+export function AutomaticImageSizeSetting({ label, value = "由模型决定" }: { label: string; value?: string }) {
+    return <div className="image-size-header">
+        <div className="image-size-label">{label}</div>
+        <span className="image-size-dims-badge">{value}</span>
+    </div>;
 }
