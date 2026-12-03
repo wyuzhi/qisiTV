@@ -4,7 +4,14 @@ import { getAutoDownloadGeneratedMedia, setAutoDownloadGeneratedMedia } from "@/
 import { persistCanvasMediaPerformanceMode, readCanvasMediaPerformanceMode } from "@/lib/canvas/canvas-performance-mode";
 import { parseCanvasWheelBehavior } from "@/lib/canvas/canvas-wheel";
 import { getCustomReversePrompt, resetCustomReversePrompt, setCustomReversePrompt } from "@/lib/reverse-prompt-preference";
-import { getTaskCompletionSoundEnabled, setTaskCompletionSoundEnabled } from "@/lib/task-completion-sound";
+import {
+    DEFAULT_TASK_COMPLETION_SOUND_PRESET,
+    getTaskCompletionSoundEnabled,
+    getTaskCompletionSoundPreset,
+    normalizeTaskCompletionSoundPreset,
+    setTaskCompletionSoundEnabled,
+    setTaskCompletionSoundPreset,
+} from "@/lib/task-completion-sound";
 import { scopedLocalStorage } from "@/lib/user-scope";
 import {
     getWorkspaceSettings,
@@ -36,6 +43,7 @@ export function readInitialWorkspacePreferences(): WorkspacePreferences {
     return {
         theme,
         taskCompletionSound: getTaskCompletionSoundEnabled(),
+        taskCompletionSoundPreset: getTaskCompletionSoundPreset(),
         videoDefaultAudio: readLocalVideoDefaultAudio(),
         autoDownloadEnabled: getAutoDownloadGeneratedMedia(),
         autoDownloadCustomDir: "",
@@ -56,6 +64,10 @@ function applyPreferencesToLocalCaches(prefs: WorkspacePreferences): void {
     }
     if (getTaskCompletionSoundEnabled() !== prefs.taskCompletionSound) {
         setTaskCompletionSoundEnabled(prefs.taskCompletionSound);
+    }
+    const nextSoundPreset = normalizeTaskCompletionSoundPreset(prefs.taskCompletionSoundPreset);
+    if (getTaskCompletionSoundPreset() !== nextSoundPreset) {
+        setTaskCompletionSoundPreset(nextSoundPreset);
     }
     if (readLocalVideoDefaultAudio() !== prefs.videoDefaultAudio) {
         writeLocalVideoDefaultAudio(prefs.videoDefaultAudio);
@@ -128,6 +140,9 @@ function buildOneTimeUpgradeMigrationPatch(): WorkspaceSettingsPatch | null {
     const patch: WorkspaceSettingsPatch = {};
     if (local.theme !== "dark") patch.theme = local.theme;
     if (local.taskCompletionSound) patch.taskCompletionSound = true;
+    if (local.taskCompletionSoundPreset && local.taskCompletionSoundPreset !== DEFAULT_TASK_COMPLETION_SOUND_PRESET) {
+        patch.taskCompletionSoundPreset = local.taskCompletionSoundPreset;
+    }
     if (local.videoDefaultAudio !== "model") patch.videoDefaultAudio = local.videoDefaultAudio;
     if (local.autoDownloadEnabled) patch.autoDownloadEnabled = true;
     if (local.canvasMinimap) patch.canvasMinimap = true;
@@ -172,15 +187,23 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
         if (prev.loaded && !options?.allowRevisionReset && snapshot.revision < prev.revision) {
             return;
         }
-        applyPreferencesToLocalCaches(snapshot.preferences);
-        syncDefaultModelsToConfigStore(prev.loaded ? prev.snapshot : null, snapshot);
+        const normalizedPrefs: WorkspacePreferences = {
+            ...snapshot.preferences,
+            taskCompletionSoundPreset: normalizeTaskCompletionSoundPreset(snapshot.preferences.taskCompletionSoundPreset),
+        };
+        const normalizedSnapshot: WorkspaceSettingsSnapshot = {
+            ...snapshot,
+            preferences: normalizedPrefs,
+        };
+        applyPreferencesToLocalCaches(normalizedPrefs);
+        syncDefaultModelsToConfigStore(prev.loaded ? prev.snapshot : null, normalizedSnapshot);
         set({
             loaded: true,
-            revision: snapshot.revision,
-            preferences: snapshot.preferences,
-            autoDownload: snapshot.autoDownload,
-            backendAutoDownload: Boolean(snapshot.autoDownload?.backendManaged),
-            snapshot,
+            revision: normalizedSnapshot.revision,
+            preferences: normalizedPrefs,
+            autoDownload: normalizedSnapshot.autoDownload,
+            backendAutoDownload: Boolean(normalizedSnapshot.autoDownload?.backendManaged),
+            snapshot: normalizedSnapshot,
         });
     },
 
@@ -218,6 +241,7 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
             ...previous,
             ...(patch.theme !== undefined ? { theme: patch.theme } : {}),
             ...(patch.taskCompletionSound !== undefined ? { taskCompletionSound: patch.taskCompletionSound } : {}),
+            ...(patch.taskCompletionSoundPreset !== undefined ? { taskCompletionSoundPreset: patch.taskCompletionSoundPreset } : {}),
             ...(patch.videoDefaultAudio !== undefined ? { videoDefaultAudio: patch.videoDefaultAudio } : {}),
             ...(patch.autoDownloadEnabled !== undefined ? { autoDownloadEnabled: patch.autoDownloadEnabled } : {}),
             ...(patch.autoDownloadDirectory !== undefined ? { autoDownloadCustomDir: patch.autoDownloadDirectory } : {}),

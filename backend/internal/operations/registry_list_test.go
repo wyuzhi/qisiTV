@@ -39,11 +39,15 @@ func TestTypedNilAuthorizerDoesNotFilterOwnerCatalog(t *testing.T) {
 	}
 
 	external := registry.List(ExternalCaller(false))
-	if len(external) != 84 {
-		t.Fatalf("外部调用方应看到不含本机设置的操作目录 84，实际 %d: %v", len(external), descriptorIDs(external))
+	if len(external) != 86 {
+		t.Fatalf("外部调用方应看到与 owner 一致的完整操作目录 86，实际 %d: %v", len(external), descriptorIDs(external))
 	}
-	if containsOp(external, "workspace.settings.get") || containsOp(external, "workspace.settings.update") {
-		t.Fatalf("外部调用方不应看到本机工作区设置操作: %v", descriptorIDs(external))
+	if !containsOp(external, "workspace.settings.get") || !containsOp(external, "workspace.settings.update") {
+		t.Fatalf("外部读写调用方应能发现工作区设置操作: %v", descriptorIDs(external))
+	}
+	externalRO := registry.List(ExternalCaller(true))
+	if !containsOp(externalRO, "workspace.settings.get") || containsOp(externalRO, "workspace.settings.update") {
+		t.Fatalf("外部只读调用方应只发现 workspace.settings.get 而不能发现 update: %v", descriptorIDs(externalRO))
 	}
 	for _, descriptor := range external {
 		if !descriptor.ReadOnly && !jsonContainsOp(descriptor.Params, "operationId") {

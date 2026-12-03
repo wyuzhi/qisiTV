@@ -1,13 +1,17 @@
 import { useEffect, useState } from "react";
-import { App, Button, Segmented, Switch } from "antd";
+import { App, Button, Segmented, Select, Switch } from "antd";
+import { Volume2 } from "lucide-react";
 
 import { AppChangelogButton, APP_VERSION, formatAppVersionLabel } from "@/components/layout/app-changelog-modal";
 import { useDesktopUpdate } from "@/hooks/use-desktop-update";
 import { useNetworkProxySetting } from "@/hooks/use-network-proxy-setting";
 import {
     getTaskCompletionSoundEnabled,
+    getTaskCompletionSoundPreset,
     onTaskCompletionSoundChange,
     playTaskCompletionChime,
+    TASK_COMPLETION_SOUND_PRESETS,
+    type TaskCompletionSoundPreset,
 } from "@/lib/task-completion-sound";
 import { NETWORK_PROXY_OPTIONS, networkProxyDescription, networkProxySavedNotice, type NetworkProxyMode } from "@/services/api/network-proxy";
 import type { VideoDefaultAudioPreference } from "@/services/api/workspace-settings";
@@ -19,6 +23,7 @@ import "./account-settings.css";
 export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
     const { message } = App.useApp();
     const [soundEnabled, setSoundEnabled] = useState<boolean>(() => getTaskCompletionSoundEnabled());
+    const [soundPreset, setSoundPreset] = useState<TaskCompletionSoundPreset>(() => getTaskCompletionSoundPreset());
     const theme = useThemeStore((state) => state.preference);
     const videoDefaultAudio = useWorkspaceSettingsStore((state) => state.preferences.videoDefaultAudio);
     const settingsRevision = useWorkspaceSettingsStore((state) => state.revision);
@@ -34,7 +39,10 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
         saveMode: saveProxyMode,
     } = useNetworkProxySetting(active);
 
-    useEffect(() => onTaskCompletionSoundChange(() => setSoundEnabled(getTaskCompletionSoundEnabled())), []);
+    useEffect(() => onTaskCompletionSoundChange(() => {
+        setSoundEnabled(getTaskCompletionSoundEnabled());
+        setSoundPreset(getTaskCompletionSoundPreset());
+    }), []);
     useEffect(() => {
         if (active && settingsRevision > 0) {
             void refreshProxy();
@@ -75,23 +83,53 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
             <div className="account-setting-row">
                 <div>
                     <h3>任务完成提示音</h3>
-                    <p>画布或创作任务生成完成后播放轻柔提示音</p>
+                    <p>画布或创作任务生成完成后播放提示音，可选风格并试听</p>
                 </div>
-                <Switch
-                    checked={soundEnabled}
-                    aria-label="任务完成提示音"
-                    onChange={(checked) => {
-                        setSoundEnabled(checked);
-                        void updateWorkspaceSettings({ taskCompletionSound: checked }).then((saved) => {
-                            if (!saved) {
-                                setSoundEnabled(useWorkspaceSettingsStore.getState().preferences.taskCompletionSound);
-                                message.error("提示音设置保存失败，请重试");
-                                return;
-                            }
-                            if (checked) playTaskCompletionChime({ force: true });
-                        });
-                    }}
-                />
+                <div className="account-sound-controls">
+                    <Select
+                        className="account-sound-select"
+                        aria-label="提示音样式"
+                        value={soundPreset}
+                        options={TASK_COMPLETION_SOUND_PRESETS.map((item) => ({
+                            value: item.value,
+                            label: item.label,
+                            title: item.description,
+                        }))}
+                        onChange={(value) => {
+                            const next = value as TaskCompletionSoundPreset;
+                            setSoundPreset(next);
+                            playTaskCompletionChime({ force: true, preset: next });
+                            void updateWorkspaceSettings({ taskCompletionSoundPreset: next }).then((saved) => {
+                                if (!saved) {
+                                    setSoundPreset(getTaskCompletionSoundPreset());
+                                    message.error("提示音样式保存失败，请重试");
+                                }
+                            });
+                        }}
+                    />
+                    <Button
+                        aria-label="试听提示音"
+                        icon={<Volume2 size={14} strokeWidth={1.8} aria-hidden="true" />}
+                        onClick={() => playTaskCompletionChime({ force: true, preset: soundPreset })}
+                    >
+                        试听
+                    </Button>
+                    <Switch
+                        checked={soundEnabled}
+                        aria-label="任务完成提示音"
+                        onChange={(checked) => {
+                            setSoundEnabled(checked);
+                            void updateWorkspaceSettings({ taskCompletionSound: checked }).then((saved) => {
+                                if (!saved) {
+                                    setSoundEnabled(useWorkspaceSettingsStore.getState().preferences.taskCompletionSound);
+                                    message.error("提示音设置保存失败，请重试");
+                                    return;
+                                }
+                                if (checked) playTaskCompletionChime({ force: true, preset: saved.preferences.taskCompletionSoundPreset ?? getTaskCompletionSoundPreset() });
+                            });
+                        }}
+                    />
+                </div>
             </div>
             <div className="account-setting-row">
                 <div>

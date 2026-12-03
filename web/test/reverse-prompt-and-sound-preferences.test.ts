@@ -11,14 +11,20 @@ import {
     setCustomReversePrompt,
 } from "@/lib/reverse-prompt-preference";
 import {
+    DEFAULT_TASK_COMPLETION_SOUND_PRESET,
     getTaskCompletionSoundEnabled,
+    getTaskCompletionSoundPreset,
     hasTaskCompletionSoundPlayed,
+    normalizeTaskCompletionSoundPreset,
     onTaskCompletionSoundChange,
     playTaskCompletionChime,
     resetTaskCompletionSoundStateForTests,
     setTaskCompletionSoundEnabled,
+    setTaskCompletionSoundPreset,
     TASK_COMPLETION_CHIME_THROTTLE_MS,
     TASK_COMPLETION_SOUND_ENABLED_KEY,
+    TASK_COMPLETION_SOUND_PRESET_KEY,
+    TASK_COMPLETION_SOUND_PRESETS,
     triggerSoundForCompletedTask,
     type MinimalAudioContext,
 } from "@/lib/task-completion-sound";
@@ -246,5 +252,36 @@ describe("task-completion-sound preference and Web Audio chime", () => {
         // Re-seed task-101 and verify deduplication
         expect(triggerSoundForCompletedTask("task-101")).toBe(true);
         expect(triggerSoundForCompletedTask("task-101")).toBe(false);
+    });
+
+    it("supports 6 distinct completion sound presets, persists per workspace, and falls back safely", () => {
+        expect(TASK_COMPLETION_SOUND_PRESETS).toHaveLength(6);
+        expect(getTaskCompletionSoundPreset()).toBe(DEFAULT_TASK_COMPLETION_SOUND_PRESET);
+        expect(normalizeTaskCompletionSoundPreset("MARIMBA")).toBe("marimba");
+        expect(normalizeTaskCompletionSoundPreset("unknown-sound")).toBe("chime");
+
+        const signatures = new Set<string>();
+        for (const preset of TASK_COMPLETION_SOUND_PRESETS) {
+            scheduledNotes.length = 0;
+            expect(playTaskCompletionChime({ force: true, preset: preset.value })).toBe(true);
+            expect(scheduledNotes.length).toBeGreaterThanOrEqual(2);
+            signatures.add(scheduledNotes.map((n) => `${Math.round(n.freq)}`).join("-"));
+        }
+        // Every preset produces a distinct pitch signature
+        expect(signatures.size).toBe(TASK_COMPLETION_SOUND_PRESETS.length);
+
+        setTaskCompletionSoundPreset("chord");
+        expect(getTaskCompletionSoundPreset()).toBe("chord");
+        expect(window.localStorage.getItem(`${TASK_COMPLETION_SOUND_PRESET_KEY}:user:workspace-sound`)).toBe("chord");
+
+        // Previewing with force:true must NOT consume the 1.5s throttle window for real task completions.
+        setTaskCompletionSoundEnabled(true);
+        expect(playTaskCompletionChime({ force: true, preset: "glass", now: 8500 })).toBe(true);
+        scheduledNotes.length = 0;
+        expect(triggerSoundForCompletedTask("task-chord-1", { now: 9000 })).toBe(true);
+        expect(scheduledNotes).toHaveLength(4);
+
+        setActiveUserScope("workspace-other-preset");
+        expect(getTaskCompletionSoundPreset()).toBe("chime");
     });
 });

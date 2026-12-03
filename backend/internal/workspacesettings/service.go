@@ -20,53 +20,66 @@ const (
 // Preferences holds all user-level workspace preferences persisted as a single
 // source of truth in workspace-preferences.json under the workspace data dir.
 type Preferences struct {
-	Theme                  string `json:"theme"`
-	TaskCompletionSound    bool   `json:"taskCompletionSound"`
-	VideoDefaultAudio      string `json:"videoDefaultAudio"`
-	AutoDownloadEnabled    bool   `json:"autoDownloadEnabled"`
-	AutoDownloadCustomDir  string `json:"autoDownloadCustomDir,omitempty"`
-	CanvasMinimap          bool   `json:"canvasMinimap"`
-	CanvasSnapToGrid       bool   `json:"canvasSnapToGrid"`
-	CanvasShowConnections  bool   `json:"canvasShowConnections"`
-	CanvasWheelBehavior    string `json:"canvasWheelBehavior"`
-	CanvasAgentFollow      bool   `json:"canvasAgentFollow"`
-	CanvasMediaPerformance string `json:"canvasMediaPerformance"`
-	ImageReversePrompt     string `json:"imageReversePrompt,omitempty"`
-	VideoReversePrompt     string `json:"videoReversePrompt,omitempty"`
+	Theme                     string `json:"theme"`
+	TaskCompletionSound       bool   `json:"taskCompletionSound"`
+	TaskCompletionSoundPreset string `json:"taskCompletionSoundPreset"`
+	VideoDefaultAudio         string `json:"videoDefaultAudio"`
+	AutoDownloadEnabled       bool   `json:"autoDownloadEnabled"`
+	AutoDownloadCustomDir     string `json:"autoDownloadCustomDir,omitempty"`
+	CanvasMinimap             bool   `json:"canvasMinimap"`
+	CanvasSnapToGrid          bool   `json:"canvasSnapToGrid"`
+	CanvasShowConnections     bool   `json:"canvasShowConnections"`
+	CanvasWheelBehavior       string `json:"canvasWheelBehavior"`
+	CanvasAgentFollow         bool   `json:"canvasAgentFollow"`
+	CanvasMediaPerformance    string `json:"canvasMediaPerformance"`
+	ImageReversePrompt        string `json:"imageReversePrompt,omitempty"`
+	VideoReversePrompt        string `json:"videoReversePrompt,omitempty"`
+}
+
+// NormalizeTaskCompletionSoundPreset validates and normalizes a completion sound preset ID.
+func NormalizeTaskCompletionSoundPreset(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "chime", "glass", "marimba", "chord", "bubble", "bell":
+		return strings.ToLower(strings.TrimSpace(raw)), true
+	default:
+		return "", false
+	}
 }
 
 // DefaultPreferences returns the canonical default settings for a fresh workspace.
 func DefaultPreferences() Preferences {
 	return Preferences{
-		Theme:                  "dark",
-		TaskCompletionSound:    false,
-		VideoDefaultAudio:      "model",
-		AutoDownloadEnabled:    false,
-		AutoDownloadCustomDir:  "",
-		CanvasMinimap:          false,
-		CanvasSnapToGrid:       false,
-		CanvasShowConnections:  true,
-		CanvasWheelBehavior:    "auto",
-		CanvasAgentFollow:      true,
-		CanvasMediaPerformance: "auto",
+		Theme:                     "dark",
+		TaskCompletionSound:       false,
+		TaskCompletionSoundPreset: "chime",
+		VideoDefaultAudio:         "model",
+		AutoDownloadEnabled:       false,
+		AutoDownloadCustomDir:     "",
+		CanvasMinimap:             false,
+		CanvasSnapToGrid:          false,
+		CanvasShowConnections:     true,
+		CanvasWheelBehavior:       "auto",
+		CanvasAgentFollow:         true,
+		CanvasMediaPerformance:    "auto",
 	}
 }
 
 // Patch describes a partial preference update. Nil fields remain unchanged.
 type Patch struct {
-	Theme                  *string `json:"theme,omitempty"`
-	TaskCompletionSound    *bool   `json:"taskCompletionSound,omitempty"`
-	VideoDefaultAudio      *string `json:"videoDefaultAudio,omitempty"`
-	AutoDownloadEnabled    *bool   `json:"autoDownloadEnabled,omitempty"`
-	AutoDownloadCustomDir  *string `json:"autoDownloadCustomDir,omitempty"`
-	CanvasMinimap          *bool   `json:"canvasMinimap,omitempty"`
-	CanvasSnapToGrid       *bool   `json:"canvasSnapToGrid,omitempty"`
-	CanvasShowConnections  *bool   `json:"canvasShowConnections,omitempty"`
-	CanvasWheelBehavior    *string `json:"canvasWheelBehavior,omitempty"`
-	CanvasAgentFollow      *bool   `json:"canvasAgentFollow,omitempty"`
-	CanvasMediaPerformance *string `json:"canvasMediaPerformance,omitempty"`
-	ImageReversePrompt     *string `json:"imageReversePrompt,omitempty"`
-	VideoReversePrompt     *string `json:"videoReversePrompt,omitempty"`
+	Theme                     *string `json:"theme,omitempty"`
+	TaskCompletionSound       *bool   `json:"taskCompletionSound,omitempty"`
+	TaskCompletionSoundPreset *string `json:"taskCompletionSoundPreset,omitempty"`
+	VideoDefaultAudio         *string `json:"videoDefaultAudio,omitempty"`
+	AutoDownloadEnabled       *bool   `json:"autoDownloadEnabled,omitempty"`
+	AutoDownloadCustomDir     *string `json:"autoDownloadCustomDir,omitempty"`
+	CanvasMinimap             *bool   `json:"canvasMinimap,omitempty"`
+	CanvasSnapToGrid          *bool   `json:"canvasSnapToGrid,omitempty"`
+	CanvasShowConnections     *bool   `json:"canvasShowConnections,omitempty"`
+	CanvasWheelBehavior       *string `json:"canvasWheelBehavior,omitempty"`
+	CanvasAgentFollow         *bool   `json:"canvasAgentFollow,omitempty"`
+	CanvasMediaPerformance    *string `json:"canvasMediaPerformance,omitempty"`
+	ImageReversePrompt        *string `json:"imageReversePrompt,omitempty"`
+	VideoReversePrompt        *string `json:"videoReversePrompt,omitempty"`
 }
 
 type storedPreferencesEnvelope struct {
@@ -452,6 +465,9 @@ func normalizePreferences(in Preferences) Preferences {
 		out.Theme = strings.ToLower(strings.TrimSpace(in.Theme))
 	}
 	out.TaskCompletionSound = in.TaskCompletionSound
+	if preset, ok := NormalizeTaskCompletionSoundPreset(in.TaskCompletionSoundPreset); ok {
+		out.TaskCompletionSoundPreset = preset
+	}
 	switch strings.ToLower(strings.TrimSpace(in.VideoDefaultAudio)) {
 	case "model", "on", "off":
 		out.VideoDefaultAudio = strings.ToLower(strings.TrimSpace(in.VideoDefaultAudio))
@@ -486,6 +502,13 @@ func applyPatch(current Preferences, patch Patch, dataDir string) (Preferences, 
 	}
 	if patch.TaskCompletionSound != nil {
 		next.TaskCompletionSound = *patch.TaskCompletionSound
+	}
+	if patch.TaskCompletionSoundPreset != nil {
+		preset, ok := NormalizeTaskCompletionSoundPreset(*patch.TaskCompletionSoundPreset)
+		if !ok {
+			return current, validationErr("任务完成提示音样式只支持 chime、glass、marimba、chord、bubble 或 bell")
+		}
+		next.TaskCompletionSoundPreset = preset
 	}
 	if patch.VideoDefaultAudio != nil {
 		val := strings.ToLower(strings.TrimSpace(*patch.VideoDefaultAudio))

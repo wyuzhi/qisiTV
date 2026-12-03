@@ -68,28 +68,30 @@ type FullSnapshot struct {
 // FullUpdate is a partial update accepted by PATCH /api/workspace/settings and
 // workspace.settings.update.
 type FullUpdate struct {
-	Theme                  *string             `json:"theme,omitempty"`
-	TaskCompletionSound    *bool               `json:"taskCompletionSound,omitempty"`
-	VideoDefaultAudio      *string             `json:"videoDefaultAudio,omitempty"`
-	AutoDownloadEnabled    *bool               `json:"autoDownloadEnabled,omitempty"`
-	AutoDownloadDirectory  *string             `json:"autoDownloadDirectory,omitempty"`
-	CanvasMinimap          *bool               `json:"canvasMinimap,omitempty"`
-	CanvasSnapToGrid       *bool               `json:"canvasSnapToGrid,omitempty"`
-	CanvasShowConnections  *bool               `json:"canvasShowConnections,omitempty"`
-	CanvasWheelBehavior    *string             `json:"canvasWheelBehavior,omitempty"`
-	CanvasAgentFollow      *bool               `json:"canvasAgentFollow,omitempty"`
-	CanvasMediaPerformance *string             `json:"canvasMediaPerformance,omitempty"`
-	ImageReversePrompt     *string             `json:"imageReversePrompt,omitempty"`
-	VideoReversePrompt     *string             `json:"videoReversePrompt,omitempty"`
-	CanvasDocumentLimitMB  *int64              `json:"canvasDocumentLimitMB,omitempty"`
-	NetworkProxyMode       *string             `json:"networkProxyMode,omitempty"`
-	DefaultModels          *DefaultModelsPatch `json:"defaultModels,omitempty"`
+	Theme                     *string             `json:"theme,omitempty"`
+	TaskCompletionSound       *bool               `json:"taskCompletionSound,omitempty"`
+	TaskCompletionSoundPreset *string             `json:"taskCompletionSoundPreset,omitempty"`
+	VideoDefaultAudio         *string             `json:"videoDefaultAudio,omitempty"`
+	AutoDownloadEnabled       *bool               `json:"autoDownloadEnabled,omitempty"`
+	AutoDownloadDirectory     *string             `json:"autoDownloadDirectory,omitempty"`
+	CanvasMinimap             *bool               `json:"canvasMinimap,omitempty"`
+	CanvasSnapToGrid          *bool               `json:"canvasSnapToGrid,omitempty"`
+	CanvasShowConnections     *bool               `json:"canvasShowConnections,omitempty"`
+	CanvasWheelBehavior       *string             `json:"canvasWheelBehavior,omitempty"`
+	CanvasAgentFollow         *bool               `json:"canvasAgentFollow,omitempty"`
+	CanvasMediaPerformance    *string             `json:"canvasMediaPerformance,omitempty"`
+	ImageReversePrompt        *string             `json:"imageReversePrompt,omitempty"`
+	VideoReversePrompt        *string             `json:"videoReversePrompt,omitempty"`
+	CanvasDocumentLimitMB     *int64              `json:"canvasDocumentLimitMB,omitempty"`
+	NetworkProxyMode          *string             `json:"networkProxyMode,omitempty"`
+	DefaultModels             *DefaultModelsPatch `json:"defaultModels,omitempty"`
 }
 
 // HasPreferencePatch reports whether any field backed by workspace-preferences.json is present.
 func (u FullUpdate) HasPreferencePatch() bool {
 	return u.Theme != nil ||
 		u.TaskCompletionSound != nil ||
+		u.TaskCompletionSoundPreset != nil ||
 		u.VideoDefaultAudio != nil ||
 		u.AutoDownloadEnabled != nil ||
 		u.AutoDownloadDirectory != nil ||
@@ -106,19 +108,20 @@ func (u FullUpdate) HasPreferencePatch() bool {
 // PreferencePatch extracts the subset stored in workspace-preferences.json.
 func (u FullUpdate) PreferencePatch() Patch {
 	return Patch{
-		Theme:                  u.Theme,
-		TaskCompletionSound:    u.TaskCompletionSound,
-		VideoDefaultAudio:      u.VideoDefaultAudio,
-		AutoDownloadEnabled:    u.AutoDownloadEnabled,
-		AutoDownloadCustomDir:  u.AutoDownloadDirectory,
-		CanvasMinimap:          u.CanvasMinimap,
-		CanvasSnapToGrid:       u.CanvasSnapToGrid,
-		CanvasShowConnections:  u.CanvasShowConnections,
-		CanvasWheelBehavior:    u.CanvasWheelBehavior,
-		CanvasAgentFollow:      u.CanvasAgentFollow,
-		CanvasMediaPerformance: u.CanvasMediaPerformance,
-		ImageReversePrompt:     u.ImageReversePrompt,
-		VideoReversePrompt:     u.VideoReversePrompt,
+		Theme:                     u.Theme,
+		TaskCompletionSound:       u.TaskCompletionSound,
+		TaskCompletionSoundPreset: u.TaskCompletionSoundPreset,
+		VideoDefaultAudio:         u.VideoDefaultAudio,
+		AutoDownloadEnabled:       u.AutoDownloadEnabled,
+		AutoDownloadCustomDir:     u.AutoDownloadDirectory,
+		CanvasMinimap:             u.CanvasMinimap,
+		CanvasSnapToGrid:          u.CanvasSnapToGrid,
+		CanvasShowConnections:     u.CanvasShowConnections,
+		CanvasWheelBehavior:       u.CanvasWheelBehavior,
+		CanvasAgentFollow:         u.CanvasAgentFollow,
+		CanvasMediaPerformance:    u.CanvasMediaPerformance,
+		ImageReversePrompt:        u.ImageReversePrompt,
+		VideoReversePrompt:        u.VideoReversePrompt,
 	}
 }
 

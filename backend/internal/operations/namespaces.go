@@ -51,9 +51,9 @@ func DefaultNamespaces() []Namespace {
 		},
 		{
 			Name:         "workspace",
-			Aliases:      []string{"工作区", "设置", "偏好", "自动下载", "声音", "外观", "主题", "代理", "存储", "技能", "插件", "渠道", "联网搜索", "网页", "工作流", "底层接口"},
+			Aliases:      []string{"工作区", "设置", "偏好", "自动下载", "声音", "提示音", "铃声", "外观", "主题", "代理", "存储", "技能", "插件", "渠道", "联网搜索", "网页", "工作流", "底层接口"},
 			Description:  "工作区设置与偏好、联网搜索与网页读取、第三方 API 渠道与协议插件配置、技能与插件市场及底层业务接口",
-			Instructions: "查询或修改自动下载、视频默认声音、外观主题、完成提示音、画布交互偏好、默认模型、单画布容量上限或网络代理用 workspace.settings.get / workspace.settings.update；联网检索用 web.search，读取公开文档链接用 web.fetch；配置第三方 API 先读文档并查 workspace.channel.list / workspace.channel.probe，再用 workspace.channel.upsert；全新私有协议先用 plugin.protocol.validate / plugin.protocol.try 离线试跑再调用 plugin.protocol.install；装市场/GitHub 技能与插件调用 skill.market.install / skill.github.install / plugin.install。",
+			Instructions: "查询或修改自动下载、视频默认声音、外观主题、完成提示音与提示音样式、画布交互偏好、默认模型、单画布容量上限或网络代理用 workspace.settings.get / workspace.settings.update；联网检索用 web.search，读取公开文档链接用 web.fetch；配置第三方 API 先读文档并查 workspace.channel.list / workspace.channel.probe，再用 workspace.channel.upsert；全新私有协议先用 plugin.protocol.validate / plugin.protocol.try 离线试跑再调用 plugin.protocol.install；装市场/GitHub 技能与插件调用 skill.market.install / skill.github.install / plugin.install。",
 		},
 	}
 }

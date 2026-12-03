@@ -4941,7 +4941,7 @@
   {
     "id": "workspace.settings.get",
     "category": "workspace",
-    "summary": "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音、画布交互偏好、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
+    "summary": "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音与提示音样式、画布交互偏好、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
     "readOnly": true,
     "scope": "workspace_read",
     "params": {
@@ -4960,7 +4960,7 @@
   {
     "id": "workspace.settings.update",
     "category": "workspace",
-    "summary": "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音、画布偏好、反推提示词、单画布容量上限、默认模型；修改自定义自动下载目录或网络代理模式时需用户确认",
+    "summary": "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音开关与提示音样式、画布偏好、反推提示词、单画布容量上限、默认模型；内置助手修改自定义自动下载目录或网络代理模式时需用户确认",
     "readOnly": false,
     "scope": "workspace_read",
     "params": {
@@ -5058,6 +5058,18 @@
         "taskCompletionSound": {
           "description": "生成完成提示音开关",
           "type": "boolean"
+        },
+        "taskCompletionSoundPreset": {
+          "description": "任务完成提示音样式：chime 清脆双音、glass 水晶铃声、marimba 木琴三连、chord 暖调和弦、bubble 水滴气泡、bell 风铃轻响",
+          "enum": [
+            "chime",
+            "glass",
+            "marimba",
+            "chord",
+            "bubble",
+            "bell"
+          ],
+          "type": "string"
         },
         "theme": {
           "description": "外观主题：dark 深色、light 浅色、system 跟随系统",

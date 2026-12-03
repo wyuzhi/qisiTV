@@ -57,6 +57,7 @@ let workspaceSettingsRevision = 1;
 let workspacePreferences = {
     theme: "dark" as "dark" | "light" | "system",
     taskCompletionSound: false,
+    taskCompletionSoundPreset: "chime" as "chime" | "glass" | "marimba" | "chord" | "bubble" | "bell",
     videoDefaultAudio: "model" as "model" | "on" | "off",
     autoDownloadEnabled: false,
     autoDownloadCustomDir: "",
@@ -108,6 +109,7 @@ beforeEach(() => {
     workspacePreferences = {
         theme: "dark",
         taskCompletionSound: false,
+        taskCompletionSoundPreset: "chime",
         videoDefaultAudio: "model",
         autoDownloadEnabled: false,
         autoDownloadCustomDir: "",
@@ -351,6 +353,16 @@ beforeAll(async () => {
                     }
                     if (typeof body.taskCompletionSound === "boolean") {
                         workspacePreferences.taskCompletionSound = body.taskCompletionSound;
+                    }
+                    if (
+                        body.taskCompletionSoundPreset === "chime" ||
+                        body.taskCompletionSoundPreset === "glass" ||
+                        body.taskCompletionSoundPreset === "marimba" ||
+                        body.taskCompletionSoundPreset === "chord" ||
+                        body.taskCompletionSoundPreset === "bubble" ||
+                        body.taskCompletionSoundPreset === "bell"
+                    ) {
+                        workspacePreferences.taskCompletionSoundPreset = body.taskCompletionSoundPreset;
                     }
                     if (body.videoDefaultAudio === "model" || body.videoDefaultAudio === "on" || body.videoDefaultAudio === "off") {
                         workspacePreferences.videoDefaultAudio = body.videoDefaultAudio;
@@ -1115,13 +1127,22 @@ test("connected account balance pane supports direct switch-account, logout, and
         expect(await modal.getByRole("button", { name: "切换账号", exact: true }).count()).toBe(0);
         expect(await modal.getByRole("button", { name: "退出登录", exact: true }).count()).toBe(0);
 
-        // General settings exposes the task completion sound switch (default off).
+        // General settings exposes the task completion sound switch, preset picker, and preview button.
         await modal.getByRole("button", { name: "通用设置", exact: true }).click();
         const soundSwitch = modal.getByRole("switch", { name: "任务完成提示音" });
         await soundSwitch.waitFor();
         expect(await soundSwitch.getAttribute("aria-checked")).toBe("false");
         await soundSwitch.click();
         expect(await soundSwitch.getAttribute("aria-checked")).toBe("true");
+
+        const soundSelect = modal.locator(".account-sound-select");
+        await soundSelect.click();
+        const presetPatchDone = page.waitForResponse((res) => res.url().endsWith("/api/workspace/settings") && res.request().method() === "PATCH");
+        await page.locator(".ant-select-dropdown:visible .ant-select-item-option-content").getByText("水晶铃声", { exact: true }).click();
+        await presetPatchDone;
+        expect(workspacePreferences.taskCompletionSoundPreset).toBe("glass");
+        const previewBtn = modal.getByRole("button", { name: "试听提示音" });
+        await previewBtn.click();
     } finally {
         await page.close();
     }

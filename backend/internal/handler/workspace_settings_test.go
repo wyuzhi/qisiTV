@@ -246,29 +246,76 @@ func TestWorkspaceSettingsRoutesSSEAndAgentOperations(t *testing.T) {
 		t.Fatalf("expected customDir=%s and proxy=direct, got %+v", customDir, finalSnap)
 	}
 
-	// 7. External clients (CallerExternal) must be denied at the operation layer for BOTH get and update,
-	// and must not discover workspace.settings.* via Registry.List.
-	extCaller := operations.ExternalCaller(false)
-	for _, desc := range reg.List(extCaller) {
-		if desc.ID == "workspace.settings.get" || desc.ID == "workspace.settings.update" {
-			t.Fatalf("external caller must not discover %s", desc.ID)
-		}
-	}
+	// 7. Paired external agents (e.g. Codex / Claude Code):
+	// - read-only external caller can read workspace.settings.get and is denied workspace.settings.update;
+	// - read-write external caller can read and update settings (including taskCompletionSoundPreset),
+	//   while backend path safety and enum validation still apply.
+	extRO := operations.ExternalCaller(true)
 	if _, err := reg.Execute(operations.Request{
 		UserID: owner.ID,
 		Op:     "workspace.settings.get",
-		Caller: extCaller,
-	}); err == nil {
-		t.Fatal("expected external caller denied on workspace.settings.get")
+		Caller: extRO,
+	}); err != nil {
+		t.Fatalf("read-only external caller workspace.settings.get err = %v", err)
 	}
 	if _, err := reg.Execute(operations.Request{
 		UserID: owner.ID,
 		Op:     "workspace.settings.update",
-		OpID:   "op-ext-1",
-		Caller: extCaller,
-		Params: sensitiveParams,
+		OpID:   "op-ext-ro-1",
+		Caller: extRO,
+		Params: json.RawMessage(`{"taskCompletionSound":true}`),
 	}); err == nil {
-		t.Fatal("expected external caller denied on workspace.settings.update")
+		t.Fatal("expected read-only external caller denied on workspace.settings.update")
+	}
+
+	extRW := operations.ExternalCaller(false)
+	foundGet, foundUpdate := false, false
+	for _, desc := range reg.List(extRW) {
+		if desc.ID == "workspace.settings.get" {
+			foundGet = true
+		}
+		if desc.ID == "workspace.settings.update" {
+			foundUpdate = true
+		}
+	}
+	if !foundGet || !foundUpdate {
+		t.Fatalf("read-write external caller should discover workspace.settings.get and update, got get=%v update=%v", foundGet, foundUpdate)
+	}
+	if _, err := reg.Execute(operations.Request{
+		UserID: owner.ID,
+		Op:     "workspace.settings.update",
+		OpID:   "op-ext-rw-1",
+		Caller: extRW,
+		Params: json.RawMessage(`{"taskCompletionSound":true,"taskCompletionSoundPreset":"marimba"}`),
+	}); err != nil {
+		t.Fatalf("read-write external caller workspace.settings.update err = %v", err)
+	}
+	afterExt, err := host.GetWorkspaceSettings(context.Background())
+	if err != nil {
+		t.Fatalf("GetWorkspaceSettings after external update err = %v", err)
+	}
+	if !afterExt.Preferences.TaskCompletionSound || afterExt.Preferences.TaskCompletionSoundPreset != "marimba" {
+		t.Fatalf("expected external update applied (sound=true, preset=marimba), got %+v", afterExt.Preferences)
+	}
+	// Invalid preset and forbidden auto-download directory from external caller must still be rejected cleanly.
+	if _, err := reg.Execute(operations.Request{
+		UserID: owner.ID,
+		Op:     "workspace.settings.update",
+		OpID:   "op-ext-rw-bad-preset",
+		Caller: extRW,
+		Params: json.RawMessage(`{"taskCompletionSoundPreset":"airhorn"}`),
+	}); err == nil {
+		t.Fatal("expected invalid taskCompletionSoundPreset to fail validation")
+	}
+	badDirParams, _ := json.Marshal(map[string]any{"autoDownloadDirectory": env.service.DataDir()})
+	if _, err := reg.Execute(operations.Request{
+		UserID: owner.ID,
+		Op:     "workspace.settings.update",
+		OpID:   "op-ext-rw-bad-dir",
+		Caller: extRW,
+		Params: badDirParams,
+	}); err == nil {
+		t.Fatal("expected forbidden workspace dataDir autoDownloadDirectory from external caller to be rejected")
 	}
 
 	// 8. Atomic preflight: combined update with an invalid default model must NOT mutate theme or preferences.

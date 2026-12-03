@@ -66,6 +66,7 @@ beforeAll(async () => {
                         preferences: {
                             theme: "dark",
                             taskCompletionSound: false,
+                            taskCompletionSoundPreset: "chime",
                             videoDefaultAudio: "model",
                             autoDownloadEnabled: false,
                             autoDownloadCustomDir: "",

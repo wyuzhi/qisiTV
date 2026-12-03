@@ -1,6 +1,7 @@
 import { apiBaseURL, apiClient, http } from "./request";
 import { isDesktopStreamingAvailable, subscribeDesktopBootSnapshot } from "@/services/workspace-startup-state";
 import type { CanvasWheelBehavior } from "@/lib/canvas/canvas-wheel";
+import type { TaskCompletionSoundPreset } from "@/lib/task-completion-sound";
 import type { CanvasMediaPerformanceMode } from "@/types/canvas";
 import type { ThemePreference } from "@/stores/use-theme-store";
 
@@ -9,6 +10,7 @@ export type VideoDefaultAudioPreference = "model" | "on" | "off";
 export type WorkspacePreferences = {
     theme: ThemePreference;
     taskCompletionSound: boolean;
+    taskCompletionSoundPreset?: TaskCompletionSoundPreset;
     videoDefaultAudio: VideoDefaultAudioPreference;
     autoDownloadEnabled: boolean;
     autoDownloadCustomDir?: string;
@@ -64,6 +66,7 @@ export type WorkspaceSettingsSnapshot = {
 export type WorkspaceSettingsPatch = {
     theme?: ThemePreference;
     taskCompletionSound?: boolean;
+    taskCompletionSoundPreset?: TaskCompletionSoundPreset;
     videoDefaultAudio?: VideoDefaultAudioPreference;
     autoDownloadEnabled?: boolean;
     autoDownloadDirectory?: string;

@@ -1928,6 +1928,8 @@ const fullGatewayOps = [
   { id: 'workspace.channel.probe', readOnly: true, replay: 'safe', submitsGeneration: false },
   { id: 'workspace.channel.upsert', readOnly: false, replay: 'safe', submitsGeneration: false },
   { id: 'workspace.web_search.configure', readOnly: false, replay: 'safe', submitsGeneration: false },
+  { id: 'workspace.settings.get', readOnly: true, replay: 'safe', submitsGeneration: false },
+  { id: 'workspace.settings.update', readOnly: false, replay: 'safe', submitsGeneration: false },
   { id: 'plugin.catalog', readOnly: true, replay: 'safe', submitsGeneration: false },
   { id: 'plugin.protocol.validate', readOnly: true, replay: 'safe', submitsGeneration: false },
   { id: 'plugin.protocol.try', readOnly: true, replay: 'safe', submitsGeneration: false },
@@ -2047,6 +2049,16 @@ test('beeftv.discover is always allowed and beeftv.call enforces exact op, busin
     assert.equal(requiresGenerationApproval(callTool, { tool: opId.replace(/\./g, '_'), args: {} }, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} underscore wrapped`)
     assert.equal(requiresGenerationApproval(callTool, { tool: opId.replace(/\./g, '_'), args: {} }), true, `${opId} underscore wrapped without catalog`)
   }
+  // workspace.settings.get 只读免审批；workspace.settings.update 仅在修改非空自定义下载目录或网络代理时要求审批。
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'workspace.settings.get', args: {} }, fullGatewayBusinessTools, fullGatewayOps), false)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'workspace.settings.update', args: { taskCompletionSound: true, taskCompletionSoundPreset: 'marimba', autoDownloadEnabled: true } }, fullGatewayBusinessTools, fullGatewayOps), false)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'workspace.settings.update', args: { autoDownloadDirectory: '' } }, fullGatewayBusinessTools, fullGatewayOps), false)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'workspace.settings.update', args: { autoDownloadDirectory: '/tmp/exports' } }, fullGatewayBusinessTools, fullGatewayOps), true)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'workspace.settings.update', args: { networkProxyMode: 'direct' } }, fullGatewayBusinessTools, fullGatewayOps), true)
+  assert.match(
+    approvalReason(callTool, { tool: 'workspace.settings.update', args: { autoDownloadDirectory: '/tmp/exports', networkProxyMode: 'direct' } }, fullGatewayBusinessTools, new Map(), fullGatewayOps),
+    /修改工作区敏感设置.*自动下载目录：\/tmp\/exports.*网络代理改为直连/,
+  )
 
   // business_* 经 beeftv.call 调用：仅 readOnly && !submitsGeneration 免审批。
   assert.equal(requiresGenerationApproval(callTool, { tool: 'business_get_style_profiles' }, fullGatewayBusinessTools, fullGatewayOps), false)

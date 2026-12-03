@@ -43,7 +43,7 @@ export const DEFAULT_BEEFTV_NAMESPACES = [
   },
   {
     name: 'workspace',
-    aliases: ['工作区', '设置', '偏好', '自动下载', '声音', '外观', '主题', '代理', '存储', '技能', '插件', '渠道', '联网', '网页', '底层接口'],
+    aliases: ['工作区', '设置', '偏好', '自动下载', '声音', '提示音', '铃声', '外观', '主题', '代理', '存储', '技能', '插件', '渠道', '联网', '网页', '底层接口'],
     description: '工作区设置与偏好、联网搜索、渠道与协议插件、技能与底层业务接口',
     instructions: '查询或修改自动下载、视频默认声音、外观、提示音、画布偏好、默认模型、单画布上限或网络代理用 workspace_settings_get / workspace_settings_update；联网用 web_search / web_fetch；配渠道先 workspace_channel_list / probe 再 upsert；私有协议先 validate / try 再 install；装插件/技能见 workspace 域。',
   },

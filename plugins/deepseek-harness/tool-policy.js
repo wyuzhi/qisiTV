@@ -51,6 +51,7 @@ export const nonCanvasMutatingOps = new Set([
   'canvas.project.export',
   'canvas.timeline.render',
   'file.export',
+  'workspace.settings.update',
 ])
 const gatewayWrapperKeys = new Map(
   ['tool', 'args', 'body', 'path', 'query', 'filePath', 'file', 'operationId'].map(key => [key.toLowerCase(), key]),
@@ -59,8 +60,19 @@ const ecosystemArgKeys = new Map(
   [
     'id', 'name', 'baseUrl', 'apiFormat', 'models', 'apiKey', 'secretKey', 'customHeaders', 'headers',
     'mode', 'provider', 'clearApiKey', 'manifest', 'source', 'registry', 'skillId', 'releaseId', 'url', 'ref', 'tag',
+    'autoDownloadDirectory', 'autoDownloadEnabled', 'networkProxyMode',
   ].map(key => [key.toLowerCase(), key]),
 )
+function workspaceSettingsRequiresApproval(args) {
+  if (!isPlainObject(args)) return false
+  for (const [key, value] of Object.entries(args)) {
+    const lower = key.toLowerCase()
+    if ((lower === 'autodownloaddirectory' || lower === 'networkproxymode') && typeof value === 'string' && value.trim()) {
+      return true
+    }
+  }
+  return false
+}
 function hasNonCanonicalKey(obj, canonicalLowerMap) {
   if (!isPlainObject(obj)) return false
   for (const key of Object.keys(obj)) {
@@ -80,6 +92,7 @@ const knownOpIds = [
   'canvas.video.smart_erase',
   'media.review',
   'media.transcribe',
+  'workspace.settings.update',
   ...ecosystemApprovalOps,
 ]
 const knownOpIdByToolName = new Map(knownOpIds.map(id => [mcpOperationName(id), id]))
@@ -308,6 +321,15 @@ function ecosystemApprovalReason(opId, args = {}) {
       else if (args?.clearApiKey === true) parts.push('清除 API Key')
       return `BeefTV 将修改联网搜索配置${parts.length ? `（${parts.join('，')}）` : ''}。请核对本次工作区配置变更。`
     }
+    case 'workspace.settings.update': {
+      const parts = []
+      const dir = sanitizeDisplayText(args?.autoDownloadDirectory, 80)
+      const proxy = sanitizeDisplayText(args?.networkProxyMode, 20)
+      const proxyLower = proxy.toLowerCase()
+      if (dir) parts.push(`自动下载目录：${dir}`)
+      if (proxy) parts.push(proxyLower === 'direct' ? '网络代理改为直连' : proxyLower === 'system' ? '网络代理改为跟随系统' : `网络代理：${proxy}`)
+      return `BeefTV 将修改工作区敏感设置${parts.length ? `（${parts.join('，')}）` : ''}。请核对本次工作区配置变更。`
+    }
     case 'plugin.protocol.install': {
       const { id, name } = parseManifestIdentity(args?.manifest)
       const label = name || id || '未命名协议插件'
@@ -394,6 +416,7 @@ export function requiresGenerationApproval(name, args, businessTools = [], opera
     const op = entry.op
     if (isEstimateOnlyExempt(op.id, effective.args)) return false
     if (op.id === 'media.transcribe') return hasNonEmptyModel(effective.args)
+    if (op.id === 'workspace.settings.update') return workspaceSettingsRequiresApproval(effective.args)
     if (knownPaidGenerationOps.has(op.id) || ecosystemApprovalOps.has(op.id)) return true
     if (op.submitsGeneration === true || generationTools?.names?.has(mcpOperationName(op.id))) return true
     if (op.id === 'media.review' || (op.readOnly === true && op.replay === 'unsafe')) return true
@@ -407,6 +430,7 @@ export function requiresGenerationApproval(name, args, businessTools = [], opera
   const opId = entry.opId
   if (isEstimateOnlyExempt(opId, effective.args)) return false
   if (opId === 'media.transcribe') return hasNonEmptyModel(effective.args)
+  if (opId === 'workspace.settings.update') return workspaceSettingsRequiresApproval(effective.args)
   // 已知付费生成、审片与生态写入操作按名兜底：目录漏标或旧后端缺少 submitsGeneration 字段时也不能放行。
   if (knownPaidGenerationOps.has(opId) || ecosystemApprovalOps.has(opId)) return true
   if (unsafeOperation(name, operations, args)) return true
@@ -498,7 +522,9 @@ export function approvalReason(name, args, businessTools = [], quotes = new Map(
   const entry = resolveCatalogEntry(effective, businessTools, operations)
   const opId = effective.gateway === 'business.call' ? '' : (entry.op?.id || effective.targetId)
 
-  if (ecosystemApprovalOps.has(opId)) return ecosystemApprovalReason(opId, effective.args)
+  if (ecosystemApprovalOps.has(opId) || (opId === 'workspace.settings.update' && workspaceSettingsRequiresApproval(effective.args))) {
+    return ecosystemApprovalReason(opId, effective.args)
+  }
   if (opId === 'canvas.media.upscale' && !isEstimateOnlyExempt(opId, effective.args)) return upscaleApprovalReason(effective.args)
   if (opId === 'canvas.video.smart_erase' && !isEstimateOnlyExempt(opId, effective.args)) return smartEraseApprovalReason(effective.args)
 

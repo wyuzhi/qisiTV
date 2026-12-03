@@ -26,7 +26,7 @@ func TestServiceDefaultsPatchReloadAndBroadcast(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get() err = %v", err)
 	}
-	if initial.Revision != 0 || initial.Preferences.Theme != "dark" || initial.Preferences.VideoDefaultAudio != "model" || initial.Preferences.AutoDownloadEnabled {
+	if initial.Revision != 0 || initial.Preferences.Theme != "dark" || initial.Preferences.VideoDefaultAudio != "model" || initial.Preferences.AutoDownloadEnabled || initial.Preferences.TaskCompletionSoundPreset != "chime" {
 		t.Fatalf("unexpected initial snapshot: %+v", initial)
 	}
 	wantDefault := filepath.Join(downloadsDir, DefaultAutoDownloadSubdirName)
@@ -35,25 +35,29 @@ func TestServiceDefaultsPatchReloadAndBroadcast(t *testing.T) {
 	}
 
 	updated, err := svc.Update(Patch{
-		Theme:                  stringPtr("light"),
-		TaskCompletionSound:    boolPtr(true),
-		VideoDefaultAudio:      stringPtr("on"),
-		AutoDownloadEnabled:    boolPtr(true),
-		AutoDownloadCustomDir:  stringPtr(customDir),
-		CanvasMinimap:          boolPtr(true),
-		CanvasSnapToGrid:       boolPtr(true),
-		CanvasShowConnections:  boolPtr(false),
-		CanvasWheelBehavior:    stringPtr("zoom"),
-		CanvasAgentFollow:      boolPtr(false),
-		CanvasMediaPerformance: stringPtr("performance"),
-		ImageReversePrompt:     stringPtr("custom image reverse"),
-		VideoReversePrompt:     stringPtr("custom video reverse"),
+		Theme:                     stringPtr("light"),
+		TaskCompletionSound:       boolPtr(true),
+		TaskCompletionSoundPreset: stringPtr("bell"),
+		VideoDefaultAudio:         stringPtr("on"),
+		AutoDownloadEnabled:       boolPtr(true),
+		AutoDownloadCustomDir:     stringPtr(customDir),
+		CanvasMinimap:             boolPtr(true),
+		CanvasSnapToGrid:          boolPtr(true),
+		CanvasShowConnections:     boolPtr(false),
+		CanvasWheelBehavior:       stringPtr("zoom"),
+		CanvasAgentFollow:         boolPtr(false),
+		CanvasMediaPerformance:    stringPtr("performance"),
+		ImageReversePrompt:        stringPtr("custom image reverse"),
+		VideoReversePrompt:        stringPtr("custom video reverse"),
 	})
 	if err != nil {
 		t.Fatalf("Update() err = %v", err)
 	}
-	if updated.Revision != 1 || updated.Preferences.Theme != "light" || updated.Preferences.VideoDefaultAudio != "on" || !updated.Preferences.AutoDownloadEnabled || updated.AutoDownload.Directory != customDir {
+	if updated.Revision != 1 || updated.Preferences.Theme != "light" || updated.Preferences.TaskCompletionSoundPreset != "bell" || updated.Preferences.VideoDefaultAudio != "on" || !updated.Preferences.AutoDownloadEnabled || updated.AutoDownload.Directory != customDir {
 		t.Fatalf("unexpected updated snapshot: %+v", updated)
+	}
+	if _, err := svc.Update(Patch{TaskCompletionSoundPreset: stringPtr("invalid-tone")}); err == nil {
+		t.Fatal("expected invalid taskCompletionSoundPreset to fail validation")
 	}
 
 	select {

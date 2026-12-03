@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import { getAutoDownloadGeneratedMedia } from "../src/lib/auto-download-preference";
 import { getCustomReversePrompt } from "../src/lib/reverse-prompt-preference";
-import { getTaskCompletionSoundEnabled } from "../src/lib/task-completion-sound";
+import { getTaskCompletionSoundEnabled, getTaskCompletionSoundPreset } from "../src/lib/task-completion-sound";
 import { scopedLocalStorage } from "../src/lib/user-scope";
 import { isApplyingExternalModelConfig } from "../src/services/model-config-repository";
 import { apiClient } from "../src/services/api/request";
@@ -41,6 +41,7 @@ function makeSnapshot(revision: number, overrides?: Partial<WorkspaceSettingsSna
         preferences: {
             theme: "light",
             taskCompletionSound: true,
+            taskCompletionSoundPreset: "glass",
             videoDefaultAudio: "on",
             autoDownloadEnabled: true,
             autoDownloadCustomDir: "",
@@ -120,6 +121,7 @@ describe("useWorkspaceSettingsStore", () => {
         expect(state.preferences.videoDefaultAudio).toBe("on");
         expect(useThemeStore.getState().preference).toBe("light");
         expect(getTaskCompletionSoundEnabled()).toBe(true);
+        expect(getTaskCompletionSoundPreset()).toBe("glass");
         expect(getAutoDownloadGeneratedMedia()).toBe(true);
         expect(scopedLocalStorage.getItem("canvas:minimap")).toBe("1");
         expect(scopedLocalStorage.getItem("canvas:snap-to-grid")).toBe("1");

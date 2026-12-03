@@ -57,8 +57,8 @@ func TestOpsListingKeepsOwnerAndExternalCatalogFull(t *testing.T) {
 	if !listingHas(externalListing, "task.wait") {
 		t.Fatalf("外部客户端应能看到等待任务操作: %v", externalListing)
 	}
-	if listingHas(externalListing, "workspace.settings.get") || listingHas(externalListing, "workspace.settings.update") {
-		t.Fatalf("外部客户端不应看到仅限本机与内置助手的 workspace.settings 操作: %v", externalListing)
+	if !listingHas(externalListing, "workspace.settings.get") || !listingHas(externalListing, "workspace.settings.update") {
+		t.Fatalf("外部读写客户端应能发现 workspace.settings.get 与 workspace.settings.update: %v", externalListing)
 	}
 
 	hostListing := getOps(t, env, map[string]string{"X-Beeftv-Agent-Token": assistantTestHostToken})
