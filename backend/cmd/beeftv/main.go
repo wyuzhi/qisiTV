@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -963,7 +964,7 @@ func runMCP(c *client, args []string) error {
 	if err := fs.Parse(args[1:]); err != nil {
 		return flagError(err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	startupCtx, cancel := context.WithTimeout(ctx, mcpStartupTimeout)
 	ops, err := c.listOpsCtx(startupCtx, *readOnly)
@@ -976,6 +977,8 @@ func runMCP(c *client, args []string) error {
 		return err
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "beeftv", Version: "1.0.0"}, nil)
+	rt := newMCPRuntime(c)
+	defer rt.Close()
 	aliases := map[string]string{}
 	filteredOps := make([]opDescriptor, 0, len(ops))
 	for _, op := range ops {
@@ -1009,10 +1012,10 @@ func runMCP(c *client, args []string) error {
 			}
 		}
 		if len(deferredOps) > 0 {
-			registeredTools += registerUnifiedMCPGateway(server, c, deferredOps, filteredOps, nil, *readOnly, aliases)
+			registeredTools += registerUnifiedMCPGateway(server, rt, deferredOps, filteredOps, nil, *readOnly, aliases)
 		}
 	} else {
-		registeredTools += registerUnifiedMCPGateway(server, c, deferredOps, filteredOps, business, *readOnly, aliases)
+		registeredTools += registerUnifiedMCPGateway(server, rt, deferredOps, filteredOps, business, *readOnly, aliases)
 	}
 	for _, op := range directOps {
 		descriptor := op
@@ -1020,7 +1023,8 @@ func runMCP(c *client, args []string) error {
 		if toolName != descriptor.ID {
 			aliases[descriptor.ID] = toolName
 		}
-		server.AddTool(&mcp.Tool{Name: toolName, Description: descriptor.Summary, InputSchema: descriptor.Params,
+		desc, schema := mcpOpToolSpec(descriptor)
+		server.AddTool(&mcp.Tool{Name: toolName, Description: desc, InputSchema: schema,
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: descriptor.ReadOnly}},
 			func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				args := map[string]any{}
@@ -1045,15 +1049,7 @@ func runMCP(c *client, args []string) error {
 				}
 				delete(args, "operationId")
 				delete(args, "opId")
-				params, err := json.Marshal(args)
-				if err != nil {
-					return toolError(&cliError{code: exitInternal, reason: "encode_failed", msg: err.Error()}), nil
-				}
-				result, err := c.callOpCtx(ctx, descriptor.ID, requestID, params)
-				if err != nil {
-					return toolError(err), nil
-				}
-				return &mcp.CallToolResult{Content: opToolContent(result)}, nil
+				return rt.callOp(ctx, req, descriptor, requestID, args)
 			})
 	}
 	if len(aliases) > 0 {

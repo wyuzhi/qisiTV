@@ -49,7 +49,7 @@ Claude Desktop、Cursor、未装 `agy` 命令行的 Antigravity 和其他 MCP �
 
 高频读写与生成优先直接使用上述 15 个核心工具；其余专项操作（视频抽首尾帧、音画分离、原地重做、时间线交付、素材库检索、工作流、插件与模型渠道等）先用 `beeftv_discover` 按分类查找参数，再用 `beeftv_call` 调用。
 
-提交生成后需要等结果时，用 `task_wait` 等待任务完成，不要自己反复查询。一次最多等 25 秒，默认也是 25 秒；传 `taskIds` 或单个 `taskId`，还可以带 `canvasId` 与 `nodeId` 让服务端同时检查产物是否已经绑定到这个节点。
+提交生成后需要等结果时，用 `task_wait` 等待任务完成，不要自己反复查询。底层工作区 HTTP 接口每次最多等 25 秒；`beeftv mcp serve` 会自动按 25 秒分段轮询并在等待期间发送 MCP `notifications/progress` 进度通知，因此外部 MCP 调用 `task_wait` **默认等 60 秒、单次最长可设 90 秒（`timeoutMs` 上限 `90000`）**，任务一结束立即返回；传 `taskIds` 或单个 `taskId`，还可以带 `canvasId` 与 `nodeId` 让服务端同时检查产物是否已经绑定到这个节点。
 
 响应里的 `taskIds` 回显请求的任务 ID。超时或被取消时返回 `pending: true`，分别带 `timedOut: true` 或 `cancelled: true`，不是错误；拿到 `pending` 就继续等原任务，不要重新提交。只有请求的任务都已观测且产物已保存才返回 `completed: true`；仍有任务在跑时 `failed` 保持 `false`，全部结束且至少一个失败时才为 `true`；`failedTaskIds` 是当前响应里已失败的任务子集，即使 `failed` 为 `false` 也可能非空（还有任务在跑）。任务读取失败时 `observationFailed: true`，不能当成完成。任务不存在返回 `task_not_found`，不存在的 ID 在 `details.taskIds` 里。每个任务的 `state` 说明排队、运行、下载、保存、完成或失败，`reason` 给出具体原因；任务成功但产物还在下载或保存时也算未完成。带 `canvasId` 与 `nodeId` 时，`bound` 表示节点是否已绑定本次任务；画布读不到时 `bindingObservationFailed: true`，不要把 `bound: false` 当成确定未绑定。
 
@@ -66,12 +66,14 @@ beeftv mcp serve --all-ops --all-business-tools
 
 外部 Agent 检查画布素材或生成结果时，MCP 服务会把图片和音频转换为原生多模态内容块返回，而不是把 base64 字符串留在 JSON 文本里：
 
-- **`media.overview` / `media.inspect`**：读取到的图片作为 **MCP 图片内容块（`ImageContent`）** 返回，音频作为 **MCP 音频内容块（`AudioContent`）** 返回，支持看图的外部 Agent（如 Codex、Claude、Cursor）可以直接看到画面；JSON 文本块中只保留 `type`、`mimeType`、`sha256`、`source` 与 `attached: "image" | "audio"` 等事实信息。因为 MCP 协议本身没有视频内容类型，`media.*` 操作不会附带视频二进制片段，而是保留提示说明：查看视频画面请使用 `media.inspect` 并指定 `mode=frames` 抽帧看图，查看连续动作或核对声音请使用 `media.review`。
+- **`media_overview` / `media_inspect`**：读取到的图片作为 **MCP 图片内容块（`ImageContent`）** 返回，音频作为 **MCP 音频内容块（`AudioContent`）** 返回，支持看图的外部 Agent（如 Antigravity、Codex、Claude、Cursor）可以直接看到画面；JSON 文本块中只保留 `type`、`mimeType`、`sha256`、`source` 与 `attached: "image" | "audio"` 等事实信息。因为 MCP 协议本身没有视频内容类型，`beeftv mcp serve` 不会把视频 base64 塞进文本，而是会在调用 `media_inspect`（`mode=video` 或 `audio`）时把校验后的片段写入本机仅当前用户可读的只读临时文件并在返回中提供 `localFilePath`（随 MCP 会话退出自动清理）：支持直接读取本地视频的客户端（如 Antigravity 的 `read_file`）可直接打开观看连续视频，其他客户端则使用 `mode=frames` 抽帧看图或 `media_review` 审片。
 - **`business.call` 读取媒体文件**：通过底层接口直接读取图片（`image/*`）或音频（`audio/*`）文件响应时，同样转换为 MCP 图片或音频内容块返回，文本块只保留 `{"mimeType", "bytes"}`。注意其他非 JSON 二进制响应（例如直接调用 `GET /resources/:id/file` 读取原始视频文件）仍会按 `{"mimeType", "data": "<base64>"}` 文本返回，因此检查视频内容时应使用 `media.inspect`（`mode=frames`）或 `media.review`，避免把整段视频读进上下文。
 
 ## 4. 写操作 `operationId` 与提交生成防重复扣费
 
 配置视频节点前，先从 `model.catalog` 读取该模型的画幅比例、分辨率与时长能力，再调用 `canvas.node.configure`。`patch.size` 表示视频画幅比例，例如 `16:9`，`patch.vquality` 表示视频分辨率，例如 `480p`，`patch.seconds` 以字符串表示输出秒数。一轮里要改多个媒体节点时改用 `canvas.nodes.configure`：一次传入多个 `{ nodeId, kind, patch }`，共用同一个 `expectedRevision`，全部校验通过才写入，画布版本只增加一次；任何一个节点不合法会整批拒绝，错误里写明第几个节点和哪个 `nodeId`。只想读回指定节点时用 `canvas.nodes.get`，按需传入多个 `nodeIds`，返回这些节点和 `missingNodeIds`，不返回整张画布。配置返回里已经包含写入后的节点、参数和版本，直接使用；只有返回缺少字段或改动牵连其他节点时才按节点读回。然后调用 `canvas.generation.propose` 冻结生成单。提交前核对生成单的 `targets.parameters` 与 `estimate`，发现参数或报价与计划有差异时，先修正节点并重新提出生成单。
+
+- **写操作回执自带 `canvasSummary` 与并发局部写自动串行跟进**：外部客户端执行画布写入或外部撤销成功后，响应顶层会自动附带精简的 `canvasSummary`（含 `canvasId`、`revision`、`nodeCount`、`edgeCount` 及各类型/状态计数），通常无需写完立刻再调一轮 `canvas_digest`。同时，`beeftv mcp serve` 会对同一画布的写操作按画布串行排队，并对同一会话内基于同一基准版本并发发出的 14 类安全局部写操作自动跟进到最新 `revision`（返回带 `rebasedFromRevision` 提示，同时严格保留相同 `operationId` 重试的幂等回放与人工改画布后的版本冲突拦截）；整图提交（`canvas_document_commit` / `canvas_document_patch`）与撤销不做自动跟进。
 
 MCP 写调用与命令行生成提交都要求提供幂等键，按调用路径区分如下：
 

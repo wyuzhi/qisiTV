@@ -422,6 +422,7 @@ func (r *Registry) Execute(req Request) (Result, error) {
 	}
 	var beforeCanvasRaw []byte
 	var pendingWrite *ExternalCanvasWrite
+	var externalCanvasSummary *CanvasWriteSummary
 	var activeDomain Domain
 	runReq := RunRequest{
 		UserID:               req.UserID,
@@ -470,6 +471,9 @@ func (r *Registry) Execute(req Request) (Result, error) {
 						if write, changed := BuildCanvasCreateWriteRecord(opID, createdID, req.TurnID, caller, afterCanvasRaw); changed {
 							pendingWrite = write
 						}
+						if caller.Kind == CallerExternal {
+							externalCanvasSummary = buildCanvasWriteSummary(createdID, afterCanvasRaw)
+						}
 					}
 				}
 			}
@@ -477,6 +481,30 @@ func (r *Registry) Execute(req Request) (Result, error) {
 			if afterCanvasRaw, afterErr := domain.UserCanvasProject(req.UserID, target.CanvasID); afterErr == nil {
 				if write, changed := BuildCanvasWriteRecord(opID, op.ID, target.CanvasID, req.TurnID, caller, beforeCanvasRaw, afterCanvasRaw); changed {
 					pendingWrite = write
+				}
+				if caller.Kind == CallerExternal && strings.HasPrefix(op.ID, "canvas.") {
+					externalCanvasSummary = buildCanvasWriteSummary(target.CanvasID, afterCanvasRaw)
+				}
+			}
+		} else if caller.Kind == CallerExternal && op.ID == "canvas.external.write.undo" {
+			undoCanvasID := strings.TrimSpace(target.CanvasID)
+			if undoCanvasID == "" {
+				switch res := value.(type) {
+				case *ExternalCanvasWriteUndoResult:
+					if res != nil {
+						undoCanvasID = strings.TrimSpace(res.CanvasID)
+					}
+				case ExternalCanvasWriteUndoResult:
+					undoCanvasID = strings.TrimSpace(res.CanvasID)
+				case map[string]any:
+					if id, _ := res["canvasId"].(string); strings.TrimSpace(id) != "" {
+						undoCanvasID = strings.TrimSpace(id)
+					}
+				}
+			}
+			if undoCanvasID != "" {
+				if afterCanvasRaw, afterErr := domain.UserCanvasProject(req.UserID, undoCanvasID); afterErr == nil {
+					externalCanvasSummary = buildCanvasWriteSummary(undoCanvasID, afterCanvasRaw)
 				}
 			}
 		}
@@ -547,12 +575,13 @@ func (r *Registry) Execute(req Request) (Result, error) {
 		}
 	}
 	return Result{
-		Op:       op.ID,
-		OpID:     opID,
-		Replayed: outcome.Replayed,
-		Result:   decoded,
-		Revision: rev,
-		Caller:   caller.Kind,
+		Op:            op.ID,
+		OpID:          opID,
+		Replayed:      outcome.Replayed,
+		Result:        decoded,
+		Revision:      rev,
+		Caller:        caller.Kind,
+		CanvasSummary: externalCanvasSummary,
 	}, nil
 }
 

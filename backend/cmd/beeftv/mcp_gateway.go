@@ -47,13 +47,14 @@ func mcpToolAliasMiddleware(aliases map[string]string) mcp.Middleware {
 // 让外部 MCP 客户端常驻工具总数保持在 ~17 个、不破坏 Prompt Cache，同时覆盖 100% 功能。
 func registerUnifiedMCPGateway(
 	server *mcp.Server,
-	c *client,
+	rt *mcpRuntime,
 	deferredOps []opDescriptor,
 	allCallableOps []opDescriptor,
 	business []businessTool,
 	readOnly bool,
 	aliases map[string]string,
 ) int {
+	c := rt.client
 	opByID := map[string]opDescriptor{}
 	opByToolName := map[string]opDescriptor{}
 	for _, op := range allCallableOps {
@@ -288,15 +289,7 @@ func registerUnifiedMCPGateway(
 			}
 			delete(args, "operationId")
 			delete(args, "opId")
-			encodedArgs, err := json.Marshal(args)
-			if err != nil {
-				return toolError(&cliError{code: exitInternal, reason: "encode_failed", msg: err.Error()}), nil
-			}
-			result, err := c.callOpCtx(ctx, op.ID, reqID, encodedArgs)
-			if err != nil {
-				return toolError(err), nil
-			}
-			return &mcp.CallToolResult{Content: opToolContent(result)}, nil
+			return rt.callOp(ctx, request, op, reqID, args)
 		}
 		bTool, bizFound := bizByID[toolID]
 		if !bizFound {

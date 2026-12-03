@@ -32,7 +32,7 @@ func TestOpToolContentAttachesImagesAndAudioOutsideText(t *testing.T) {
 			{"type": "media", "mimeType": "video/mp4", "data": base64.StdEncoding.EncodeToString(video), "sha256": "vid-sha"},
 		},
 	}})
-	content := opToolContent(raw)
+	content := opToolContent(raw, nil)
 	if len(content) != 3 {
 		t.Fatalf("want text + image + audio blocks, got %d", len(content))
 	}
@@ -64,7 +64,7 @@ func TestOpToolContentLeavesOrdinaryResultsAsText(t *testing.T) {
 		`{"op":"media.check","result":{"meanDb":-20,"content":[]}}`,
 		`not json`,
 	} {
-		content := opToolContent(json.RawMessage(raw))
+		content := opToolContent(json.RawMessage(raw), nil)
 		if len(content) != 1 {
 			t.Fatalf("%s: want one text block, got %d", raw, len(content))
 		}
@@ -363,7 +363,7 @@ func TestMCPBusinessGatewaySchemaAndFileResponses(t *testing.T) {
 
 func TestOpToolContentLeavesNonMediaContentArraysAlone(t *testing.T) {
 	raw := json.RawMessage(`{"op":"skill.get","result":{"content":[{"type":"text","mimeType":"text/markdown","data":"aGVsbG8="}]}}`)
-	content := opToolContent(raw)
+	content := opToolContent(raw, nil)
 	if len(content) != 1 || content[0].(*mcp.TextContent).Text != string(raw) {
 		t.Fatalf("non-media operation result was rewritten: %#v", content)
 	}
