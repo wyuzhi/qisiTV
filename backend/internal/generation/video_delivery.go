@@ -14,28 +14,6 @@ import (
 
 const videoDeliveryIdleTimeout = 10 * time.Second
 
-const beefTVVideoDeliveryHeader = "X-Beeftv-Video-Delivery"
-
-// Opt in only at the trusted gateway's video status endpoint. Older clients
-// keep their existing delivery route until they support same-task backup.
-func applyBeefTVVideoDeliveryHeader(ctx context.Context, config Config, req *http.Request) {
-	if !IsBeefTVVideoConfig(ctx, config) || req.Method != http.MethodGet || !SameProviderOrigin(config.BaseURL, req.URL.String()) {
-		return
-	}
-	collectionURL, err := url.Parse(APIURL(config.BaseURL, "/videos"))
-	if err != nil {
-		return
-	}
-	prefix := collectionURL.Path + "/"
-	if !strings.HasPrefix(req.URL.Path, prefix) {
-		return
-	}
-	id := strings.TrimPrefix(req.URL.Path, prefix)
-	if id != "" && !strings.Contains(id, "/") {
-		req.Header.Set(beefTVVideoDeliveryHeader, "direct")
-	}
-}
-
 type videoDeliveryRequestContext struct{}
 type videoProtocolAuthContext struct{}
 type videoCredentialContext struct{}

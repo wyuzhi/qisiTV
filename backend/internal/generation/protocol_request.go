@@ -359,7 +359,6 @@ func buildProtocolHTTPRequest(ctx context.Context, config Config, spec protocol.
 			return nil, RequestPreparationError{Cause: err}
 		}
 	}
-	applyBeefTVVideoDeliveryHeader(ctx, config, req)
 	return req, nil
 }
 
