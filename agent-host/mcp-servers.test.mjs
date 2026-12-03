@@ -15,6 +15,14 @@ test('buildSafeStdioEnv strips BEEFTV_AGENT_* and arbitrary process secrets', ()
   assert.equal(env.BEEFTV_AGENT_HOST_TOKEN, undefined);
   assert.equal(env.BEEFTV_AGENT_API_KEY, undefined);
   assert.equal(env.OPENAI_API_KEY, undefined);
+
+  const customEnv = buildSafeStdioEnv(
+    { MYAPP_SECRET_TOKEN: 'blocked', SAFE_VAR: 'allowed' },
+    { PATH: '/usr/bin' },
+    { blockedEnvPattern: /^MYAPP_SECRET_/i },
+  );
+  assert.equal(customEnv.MYAPP_SECRET_TOKEN, undefined);
+  assert.equal(customEnv.SAFE_VAR, 'allowed');
 });
 
 test('assertSafeMcpHttpUrl blocks link-local metadata, IPv4-mapped IPv6, and enforces private upstream policy', async () => {

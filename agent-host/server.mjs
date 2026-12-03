@@ -12,7 +12,7 @@ import { createDurableSessionStore, durableLifecycleState, durableStreamEvents, 
 import { createDurableTurnProjection } from './durable-turn-projection.mjs';
 import { attachParkedStreamHeartbeat, handleSignalsRoute, updateParkedToolsState } from './durable-signals.mjs';
 import { createDurableTurnBudget } from './durable-turn-budget.mjs';
-import { parseHostBaseUrlEnv, parseHostHeadersEnv, providerRegistration, providerUnavailableReason,
+import { appendExternalReferencesToContent, parseHostBaseUrlEnv, parseHostHeadersEnv, providerRegistration, providerUnavailableReason,
   turnContextPrefix, unflushedSessionHistory, toolCallCapabilityContext } from './canvas-turn.mjs';
 import { createDurableRequestBudget } from './durable-request-budget.mjs';
 import { createOperationBridge } from './operation-bridge.mjs';
@@ -23,7 +23,7 @@ import { createDispatchDiagnostics } from './dispatch-diagnostics.mjs';
 import { createPluginPackageController } from './plugin-packages.mjs';
 import { createMcpServerController } from './mcp-servers.mjs';
 import { createModelFetchProxy, wrapProviderWithModelFetch } from './model-fetch-proxy.mjs';
-import { closeSharedPhotonImages } from './durable-approval.mjs';
+import { closeSharedPhotonImages } from './shared-photon-images.mjs';
 import { handleEventsRoute } from './events-route.mjs';
 import { openHostTelemetry } from './durable-telemetry.mjs';
 import {
@@ -756,7 +756,10 @@ const server = http.createServer(async (req, res) => {
       let pending = null;
       try {
         pending = durable.beginPendingInput(entry);
-        const content = await attachmentContent(body,entry.turn.turnId,ops.opsRequest);
+        const content = appendExternalReferencesToContent(
+          await attachmentContent(body, entry.turn.turnId, ops.opsRequest),
+          body.references,
+        );
         await durable.supplement(entry,{requestId:body.requestId || crypto.randomUUID(),content,input:body});
         pending.resolve();
         respond(res,202,{accepted:true}); return;

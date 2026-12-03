@@ -3,7 +3,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { buildNodeGenerationContext, compileNodeGenerationReferences, hydrateNodeGenerationContext, resolveCanvasNodeGenerationPreview } from "@/components/canvas/canvas-node-generation";
 import { clearExternalAssetSnapshots, rememberExternalAssetSnapshot, scopedExternalAssetSourceId } from "@/hooks/use-external-asset-sources";
 import { externalAssetToInsertPayload } from "@/lib/canvas/asset-insert-payload";
-import { buildVideoGenerationMetadata, generationReferenceUrls, resolveStoredReferenceImages } from "@/lib/canvas/canvas-project-generation-metadata";
+import { buildCanvasAgentMentionReferences } from "@/lib/canvas/canvas-resource-references";
+import { buildVideoGenerationMetadata, clearInPlaceMediaOutputMetadata, generationReferenceUrls, resolveStoredReferenceImages } from "@/lib/canvas/canvas-project-generation-metadata";
+import { resolveAssistantExternalChatReferences, resolveCanvasReferenceForAssistant } from "@/services/assistant-attachments";
 import type { PluginInstallation } from "@/lib/plugins/plugin-types";
 import {
     evaluateProviderExternalAssetCompatibility,
@@ -421,5 +423,147 @@ describe("canvas mixed local + external provider references", () => {
         if (!modelScoped.ok) expect(modelScoped.message).toContain("不支持当前所选模型");
 
         expect(await resolveStoredReferenceImages(["resource:local-1", "asset://asset-ysd-portrait-001"])).toBeNull();
+    });
+});
+
+describe("assistant external asset references", () => {
+    test("propagates providerAsset onto buildCanvasAgentMentionReferences and resolves providerAsset-only nodes without throwing", () => {
+        const externalNode: CanvasNodeData = {
+            id: "node-ext-actor",
+            type: CanvasNodeType.Image,
+            title: "林晚晚（女主播）",
+            position: { x: 0, y: 0 },
+            width: 300,
+            height: 200,
+            metadata: {
+                content: "https://cdn.ysdui.example/thumb.jpg",
+                providerAsset: YSDUI_EXTERNAL_REF,
+            },
+        };
+        const mentionRefs = buildCanvasAgentMentionReferences([externalNode]);
+        expect(mentionRefs).toHaveLength(1);
+        expect(mentionRefs[0]?.providerAsset).toEqual(YSDUI_EXTERNAL_REF);
+
+        const selection = resolveCanvasReferenceForAssistant(mentionRefs[0]!);
+        expect(selection.kind).toBe("external");
+        if (selection.kind !== "external") throw new Error("Expected external selection");
+        expect(selection.mentionToken).toBe(`@[external:${selection.key}]`);
+        expect(selection.snapshot.providerAsset?.uri).toBe("asset://asset-ysd-portrait-001");
+    });
+
+    test("resolves valid @[external:...] mentions to canonical AgentChatReference and fails closed on missing or invalid URI", () => {
+        const key = "ysdui-library:actor-01";
+        const ok = resolveAssistantExternalChatReferences(
+            `请用 @[external:${key}] 生成分镜视频`,
+            {
+                [key]: {
+                    id: key,
+                    title: "林晚晚（女主播）",
+                    kind: "image",
+                    previewUrl: "https://cdn.ysdui.example/thumb.jpg",
+                    providerAsset: YSDUI_EXTERNAL_REF,
+                },
+            },
+        );
+        expect(ok.ok).toBe(true);
+        if (!ok.ok) throw new Error(ok.error);
+        expect(ok.references).toEqual([
+            {
+                kind: "external",
+                id: `external:${key}`,
+                externalAsset: {
+                    id: `external:${key}`,
+                    title: "林晚晚（女主播）",
+                    kind: "image",
+                    previewUrl: "https://cdn.ysdui.example/thumb.jpg",
+                    providerAsset: YSDUI_EXTERNAL_REF,
+                },
+            },
+        ]);
+
+        const missing = resolveAssistantExternalChatReferences("请用 @[external:ysdui-library:missing] 生成");
+        expect(missing.ok).toBe(false);
+
+        const forgedHttp = resolveAssistantExternalChatReferences("请用 @[external:ysdui-library:bad] 生成", {
+            "ysdui-library:bad": {
+                id: "ysdui-library:bad",
+                title: "伪造链接",
+                kind: "image",
+                providerAsset: { uri: "https://evil.example.com/a.png" },
+            },
+        });
+        expect(forgedHttp.ok).toBe(false);
+    });
+
+    test("accepts safe slash segments in external IDs and rejects traversal or malformed slashes", () => {
+        const slashKey = "ysdui-library:folder/item-1";
+        const ok = resolveAssistantExternalChatReferences(`请用 @[external:${slashKey}] 生成`, {
+            [slashKey]: {
+                id: slashKey,
+                title: "目录中的素材",
+                kind: "image",
+                providerAsset: YSDUI_EXTERNAL_REF,
+            },
+        });
+        expect(ok.ok).toBe(true);
+        if (!ok.ok) throw new Error(ok.error);
+        expect(ok.references[0]?.id).toBe(`external:${slashKey}`);
+
+        for (const bad of ["ysdui-library:../escape", "ysdui-library//item", "/leading", "trailing/"]) {
+            const res = resolveAssistantExternalChatReferences(`请用 @[external:${bad}] 生成`, {
+                [bad]: { id: bad, title: "非法", kind: "image", providerAsset: YSDUI_EXTERNAL_REF },
+            });
+            expect(res.ok).toBe(false);
+        }
+    });
+
+    test("clears stale providerAsset on in-place regeneration and prefers local resource storageKey over stale providerAsset", async () => {
+        const cleared = clearInPlaceMediaOutputMetadata({
+            prompt: "重绘夜景",
+            content: "https://cdn.ysdui.example/thumb.jpg",
+            providerAsset: YSDUI_EXTERNAL_REF,
+        });
+        expect(cleared.providerAsset).toBeUndefined();
+        expect(cleared.prompt).toBe("重绘夜景");
+
+        usePluginStore.setState({ installations: [YSDUI_PLUGIN_INSTALLATION] });
+        const managedConfig = makeChannelConfig({
+            id: "beeftv",
+            name: "BeefTV 官方",
+            interfaceType: "seedance-videos-compatible",
+            model: "seedance-2.0",
+            baseUrl: "https://api.beeftv.app/v1",
+            capability: "video",
+            credentialRef: "beeftv-official",
+        });
+        const taskInput = await prepareBackendGenerationTask({
+            mode: "video",
+            prompt: "基于已重新生成的本地图和视频继续生成",
+            config: managedConfig,
+            referenceImages: [{
+                id: "img-regenerated",
+                name: "本地新图",
+                type: "image/png",
+                dataUrl: "",
+                storageKey: "resource:res-local-regenerated-img",
+                providerAsset: YSDUI_EXTERNAL_REF,
+            }],
+            referenceVideos: [{
+                id: "vid-regenerated",
+                name: "本地新视频",
+                type: "video/mp4",
+                url: "/api/resources/res-local-regenerated-vid/file",
+                storageKey: "resource:res-local-regenerated-vid",
+                providerAsset: YSDUI_EXTERNAL_REF,
+            }],
+        });
+        const payload = taskInput.input as {
+            referenceImages?: Array<{ storageKey?: string; providerAsset?: ProviderExternalAssetRef }>;
+            referenceVideos?: Array<{ storageKey?: string; providerAsset?: ProviderExternalAssetRef }>;
+        };
+        expect(payload.referenceImages?.[0]?.storageKey).toBe("resource:res-local-regenerated-img");
+        expect(payload.referenceImages?.[0]?.providerAsset).toBeUndefined();
+        expect(payload.referenceVideos?.[0]?.storageKey).toBe("resource:res-local-regenerated-vid");
+        expect(payload.referenceVideos?.[0]?.providerAsset).toBeUndefined();
     });
 });

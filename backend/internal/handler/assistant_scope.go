@@ -11,7 +11,9 @@ import (
 	"infinite-canvas/backend/internal/app"
 	"infinite-canvas/backend/internal/assistantturns"
 	"infinite-canvas/backend/internal/canvas"
+	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/model"
+	"infinite-canvas/backend/internal/protocol"
 	"infinite-canvas/backend/internal/skills"
 )
 
@@ -44,8 +46,40 @@ const (
 
 // assistantReference 是界面明确引用、并由后端校验归属后的资源。
 type assistantReference struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
+	Kind          string                           `json:"kind"`
+	ID            string                           `json:"id"`
+	ExternalAsset *assistantturns.ExternalAssetRef `json:"externalAsset,omitempty"`
+}
+
+type protocolRegistryProvider interface {
+	ProtocolRegistry() *protocol.Registry
+}
+
+func allowedExternalMediaSchemesForService(svc assistantReferenceService) []string {
+	var registry *protocol.Registry
+	if provider, ok := svc.(protocolRegistryProvider); ok && provider != nil {
+		registry = provider.ProtocolRegistry()
+	} else if center, ok := svc.(pluginCenter); ok && center != nil && center.PluginDomain() != nil {
+		registry = center.PluginDomain().Registry()
+	}
+	return generation.AllowedPassthroughMediaSchemes(registry)
+}
+
+func sanitizeAssistantExternalAsset(id string, raw *assistantturns.ExternalAssetRef, allowedSchemes []string) (*assistantturns.ExternalAssetRef, error) {
+	if !assistantturns.IsValidExternalAssetID(id) {
+		return nil, errors.New("外部素材标识格式无效")
+	}
+	if raw == nil {
+		return nil, errors.New("外部素材引用缺少有效快照")
+	}
+	if strings.TrimSpace(raw.ID) != id {
+		return nil, errors.New("外部素材标识不一致")
+	}
+	sanitized, err := assistantturns.SanitizeExternalAssetRef(*raw, allowedSchemes, true)
+	if err != nil {
+		return nil, err
+	}
+	return &sanitized, nil
 }
 
 // normalizeAssistantReferences 校验界面请求的额外引用确实属于当前用户。
@@ -59,6 +93,8 @@ func normalizeAssistantReferences(svc assistantReferenceService, userID string, 
 	}
 	seen := map[string]bool{}
 	out := make([]assistantReference, 0, min(len(items), assistantMaxReferences))
+	var allowedSchemes []string
+	schemesLoaded := false
 	for _, item := range items {
 		kind := strings.TrimSpace(item.Kind)
 		id := strings.TrimSpace(item.ID)
@@ -72,6 +108,7 @@ func normalizeAssistantReferences(svc assistantReferenceService, userID string, 
 		if len(out) >= assistantMaxReferences {
 			return nil, fmt.Errorf("一次对话最多引用 %d 个资源", assistantMaxReferences)
 		}
+		normalized := assistantReference{Kind: kind, ID: id}
 		switch kind {
 		case "asset":
 			if _, err := svc.CanvasService().UserAsset(userID, id); err != nil {
@@ -86,11 +123,21 @@ func normalizeAssistantReferences(svc assistantReferenceService, userID string, 
 			if err != nil || res == nil || res.Status != model.ResourceStatusReady {
 				return nil, errors.New("引用的文件不存在或尚未保存完成")
 			}
+		case "external":
+			if !schemesLoaded {
+				allowedSchemes = allowedExternalMediaSchemesForService(svc)
+				schemesLoaded = true
+			}
+			ext, err := sanitizeAssistantExternalAsset(id, item.ExternalAsset, allowedSchemes)
+			if err != nil {
+				return nil, err
+			}
+			normalized.ExternalAsset = ext
 		default:
 			return nil, errors.New("不支持的引用类型: " + kind)
 		}
 		seen[key] = true
-		out = append(out, assistantReference{Kind: kind, ID: id})
+		out = append(out, normalized)
 	}
 	return out, nil
 }
@@ -106,6 +153,10 @@ func assistantTurnInput(selected []string, references []assistantReference) app.
 			input.CanvasIDs = append(input.CanvasIDs, item.ID)
 		case "resource":
 			input.ResourceIDs = append(input.ResourceIDs, item.ID)
+		case "external":
+			if item.ExternalAsset != nil {
+				input.ExternalAssets = append(input.ExternalAssets, *item.ExternalAsset)
+			}
 		}
 	}
 	return input
@@ -141,6 +192,7 @@ func assistantScopeForRequest(c *gin.Context, svc assistantScopeService, userID 
 		AssetIDs:       assistantIDSet(scope.AssetIDs),
 		CanvasIDs:      assistantIDSet(scope.CanvasIDs),
 		ResourceIDs:    assistantIDSet(scope.ResourceIDs),
+		ExternalAssets: assistantExternalAssetMap(scope.ExternalAssets),
 		TaskIDs:        assistantIDSet(scope.TaskIDs),
 		SkillPins:      assistantSkillPinSet(scope.SkillPins, scope.SessionSkillPins, scope.ActiveSkillPins),
 		SkillInstalled: func(pin skills.Pin) bool {
@@ -150,6 +202,19 @@ func assistantScopeForRequest(c *gin.Context, svc assistantScopeService, userID 
 			return svc.ValidateAgentProjectReference(userID, scope.CanvasID, kind, id)
 		},
 	}, turnID, nil
+}
+
+func assistantExternalAssetMap(items []assistantturns.ExternalAssetRef) map[string]assistantturns.ExternalAssetRef {
+	if len(items) == 0 {
+		return nil
+	}
+	out := make(map[string]assistantturns.ExternalAssetRef, len(items))
+	for _, item := range items {
+		if id := strings.TrimSpace(item.ID); id != "" {
+			out[id] = item
+		}
+	}
+	return out
 }
 
 func assistantSkillPinSet(groups ...[]skills.Pin) map[skills.Pin]bool {

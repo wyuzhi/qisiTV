@@ -4,7 +4,7 @@ package canvas
 // 只解除节点与旧结果的绑定，资源本身仍留在素材库。
 var inPlaceGenerationOutputFields = []string{
 	"depthSourceNodeId", "content", "storageKey", "assetId", "resourceId", "url", "dataUrl",
-	"previewContent", "videoPreview", "lastFrameUrl", "lastFrameStorageKey",
+	"providerAsset", "previewContent", "videoPreview", "lastFrameUrl", "lastFrameStorageKey",
 	"naturalWidth", "naturalHeight", "durationMs", "hasAudio", "bytes", "mimeType",
 	"generationEffectKeys", "outputParameterWarning",
 }

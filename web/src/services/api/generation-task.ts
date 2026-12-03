@@ -425,7 +425,9 @@ async function prepareBackendMediaReference(
     externalTarget: { interfaceType?: string; model?: string; isManagedBeefTV?: boolean },
     installations: ReadonlyArray<PluginInstallation>,
 ) {
-    if (media.providerAsset) {
+    const initialUrl = media.url || "";
+    const initialOwnedStorageKey = ownedResourceStorageKey(media.storageKey, initialUrl);
+    if (media.providerAsset && !resourceIdFromStorageKey(initialOwnedStorageKey)) {
         const compat = evaluateProviderExternalAssetCompatibility(media.providerAsset, externalTarget, installations, media.name);
         if (!compat.ok) throw new Error(compat.message);
         return backendMediaReference(media, { url: compat.uri, storageKey: undefined, providerAsset: media.providerAsset });
@@ -454,14 +456,14 @@ async function prepareBackendImageReference(
     externalTarget?: { interfaceType?: string; model?: string; isManagedBeefTV?: boolean },
     installations: ReadonlyArray<PluginInstallation> = [],
 ) {
-    if (image.providerAsset) {
+    const sourceUrl = image.url || image.dataUrl;
+    const ownedStorageKey = ownedResourceStorageKey(image.storageKey, sourceUrl);
+    if (image.providerAsset && !resourceIdFromStorageKey(ownedStorageKey)) {
         const compat = evaluateProviderExternalAssetCompatibility(image.providerAsset, externalTarget || {}, installations, image.name);
         if (!compat.ok) throw new Error(compat.message);
         return backendImageReference(image, { url: compat.uri, storageKey: undefined, providerAsset: image.providerAsset });
     }
     if (preferArkAssetUrl && image.arkAssetId) return backendImageReference(image, { url: `asset://${image.arkAssetId}` });
-    const sourceUrl = image.url || image.dataUrl;
-    const ownedStorageKey = ownedResourceStorageKey(image.storageKey, sourceUrl);
     if (resourceIdFromStorageKey(ownedStorageKey)) return backendImageReference(image, { storageKey: ownedStorageKey });
     if (/^https?:\/\//i.test(sourceUrl)) return backendImageReference(image, { url: sourceUrl });
     const blob = image.storageKey ? await getImageBlob(image.storageKey) : sourceUrl ? await fetchReferenceBlob(sourceUrl, "参考图片") : null;

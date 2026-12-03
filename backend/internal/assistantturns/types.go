@@ -2,6 +2,7 @@ package assistantturns
 
 import (
 	"encoding/json"
+	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/skills"
 	"reflect"
 	"sort"
@@ -77,6 +78,20 @@ type Change struct {
 	TimelineUpdated bool     `json:"timelineUpdated,omitempty"`
 }
 
+// ExternalAssetRef is a backend-validated external plugin media reference
+// explicitly attached by the user in chat. Models cannot forge or mutate its URI.
+type ExternalAssetRef struct {
+	ID            string                      `json:"id"`
+	Title         string                      `json:"title,omitempty"`
+	Kind          string                      `json:"kind"`
+	ProviderAsset generation.ProviderAssetRef `json:"providerAsset"`
+	PreviewURL    string                      `json:"previewUrl,omitempty"`
+	MimeType      string                      `json:"mimeType,omitempty"`
+	Width         int                         `json:"width,omitempty"`
+	Height        int                         `json:"height,omitempty"`
+	DurationMs    int64                       `json:"durationMs,omitempty"`
+}
+
 // Input is the backend-verified explicit context at Begin. The model cannot
 // grant extra references.
 type Input struct {
@@ -85,6 +100,7 @@ type Input struct {
 	AssetIDs        []string
 	CanvasIDs       []string
 	ResourceIDs     []string
+	ExternalAssets  []ExternalAssetRef
 	SkillPins       []skills.Pin
 }
 
@@ -95,6 +111,7 @@ type Scope struct {
 	AssetIDs        []string
 	CanvasIDs       []string
 	ResourceIDs     []string
+	ExternalAssets  []ExternalAssetRef
 	TaskIDs         []string
 	SkillPins       []skills.Pin
 	ActiveSkillPins []skills.Pin
@@ -132,6 +149,7 @@ type Record struct {
 	ReferencedAssetIDs    []string
 	ReferencedCanvasIDs   []string
 	ReferencedResourceIDs []string
+	ExternalAssets        []ExternalAssetRef
 	AssociatedAssetIDs    []string
 	AssociatedTaskIDs     []string
 	SkillPins             []skills.Pin
@@ -154,6 +172,7 @@ func (r Record) sameBeginScope(userID, canvasID string, input Input) bool {
 		equalStringLists(r.ReferencedAssetIDs, uniqueSorted(input.AssetIDs)) &&
 		equalStringLists(r.ReferencedCanvasIDs, uniqueSorted(input.CanvasIDs)) &&
 		equalStringLists(r.ReferencedResourceIDs, uniqueSorted(input.ResourceIDs)) &&
+		reflect.DeepEqual(NormalizeExternalAssetRefs(r.ExternalAssets), NormalizeExternalAssetRefs(input.ExternalAssets)) &&
 		reflect.DeepEqual(skillPinIdentities(r.SkillPins), skillPinIdentities(input.SkillPins))
 }
 

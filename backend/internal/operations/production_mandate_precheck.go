@@ -225,7 +225,7 @@ func EvaluatePaidToolPrecheckInTx(
 			if err := json.Unmarshal(rawDoc, &doc); err != nil {
 				return ToolPrecheckResult{Decision: "deny", Reason: "invalid_canvas", Message: "画布内容无法解析"}, nil
 			}
-			targets, err := GenerationTargets(domain, doc, nodeIDs)
+			targets, err := GenerationTargetsWithScope(domain, doc, nodeIDs, ExternalAssetResolverForTurn(tx, userID, turnID))
 			if err != nil {
 				opErr := AsError(err)
 				return ToolPrecheckResult{Decision: "deny", Reason: opErr.Reason, Message: opErr.Message}, nil

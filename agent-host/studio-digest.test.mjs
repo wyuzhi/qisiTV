@@ -21,7 +21,15 @@ describe('nodeState', () => {
     expect(nodeState(media('a', 'image', 'x', { taskStatus: 'queued' }))).toBe('running');
     expect(nodeState(media('a', 'image', 'x', { status: 'error' }))).toBe('failed');
     expect(nodeState(media('a', 'image', 'x', { assetId: 'asset-1' }))).toBe('done');
+    expect(nodeState(media('a', 'image', 'x', { providerAsset: { uri: 'asset://asset-ext-1' } }))).toBe('done');
+    expect(nodeState(media('a', 'video', 'x', { providerAsset: { uri: 'asset://asset-ext-2' } }))).toBe('done');
     expect(nodeState(media('a', 'image', 'x'))).toBe('empty');
+  });
+
+  test('providerAsset.uri 变更会被内容指纹识别为节点变动', () => {
+    const before = snapshotOf([media('ext-1', 'image', '女主播', { providerAsset: { uri: 'asset://asset-v1' } })]);
+    const after = snapshotOf([media('ext-1', 'image', '女主播', { providerAsset: { uri: 'asset://asset-v2' } })]);
+    expect(describeChangesSince(before, after)).toContain('用户修改了「女主播」');
   });
 });
 

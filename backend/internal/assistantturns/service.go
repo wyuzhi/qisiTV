@@ -149,11 +149,13 @@ func (s *Service) Begin(userID, canvasID, turnID string, input Input) (int64, er
 			ReferencedAssetIDs:    uniqueSorted(input.AssetIDs),
 			ReferencedCanvasIDs:   uniqueSorted(input.CanvasIDs),
 			ReferencedResourceIDs: uniqueSorted(input.ResourceIDs),
+			ExternalAssets:        NormalizeExternalAssetRefs(input.ExternalAssets),
 			AssociatedAssetIDs:    associatedAssets,
 			AssociatedTaskIDs:     associatedTasks,
 			SkillPins:             SortedSkillPins(input.SkillPins),
 		}
-		inserted, insErr := s.store.Insert(tx, recordToModel(rec, s.now()))
+		now := s.now()
+		inserted, insErr := s.store.Insert(tx, recordToModel(rec, now))
 		if insErr != nil {
 			return insErr
 		}
@@ -263,12 +265,17 @@ func (s *Service) ScopeForHost(userID, turnID string) (Scope, bool, error) {
 	if err != nil {
 		return Scope{}, false, err
 	}
+	sessionExternals, err := loadSessionExternalAssets(s.store.DB(), rec)
+	if err != nil {
+		return Scope{}, false, err
+	}
 	return Scope{
 		PermissionMode:   Mode(rec.PermissionMode),
 		CanvasID:         rec.CanvasID,
 		AssetIDs:         uniqueSorted(append(append([]string{}, rec.ReferencedAssetIDs...), rec.AssociatedAssetIDs...)),
 		CanvasIDs:        uniqueSorted(rec.ReferencedCanvasIDs),
 		ResourceIDs:      uniqueSorted(append(append([]string{}, rec.ReferencedResourceIDs...), sessionResources...)),
+		ExternalAssets:   NormalizeExternalAssetRefs(append(sessionExternals, rec.ExternalAssets...)),
 		TaskIDs:          uniqueSorted(taskIDs),
 		SkillPins:        SortedSkillPins(rec.SkillPins),
 		ActiveSkillPins:  activePins,

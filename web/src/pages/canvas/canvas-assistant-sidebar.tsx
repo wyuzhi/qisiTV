@@ -9,12 +9,22 @@ import { assetLibraryQueryKey, assetPickerQueryKey } from "@/components/assets/a
 import { appQueryClient } from "@/lib/query-client";
 import { insertCanvasNodeTokensInDraft } from "@/lib/canvas/canvas-node-dnd";
 import { referencedAssetIdsInPrompt, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
+import type { ProviderExternalAssetSnapshot } from "@/lib/provider-external-assets";
 import type { AssistantAttachment, AssistantGenerationProposal, AssistantSkillSelection, AssistantPlan, CreateAssistantMandateInput } from "@/services/api/agent-assistant";
 import type { CanvasNodeData } from "@/types/canvas";
 import { listAddedSkills, type Skill } from "@/services/api/skills";
 import { SkillInstallModal } from "@/pages/skills/skill-install-modal";
 import { AssistantPublicationEntry } from "@/pages/skills/assistant-publication-entry";
-import { attachmentFromCanvasReference, attachmentRangeError, readAssistantInputDraft, saveAssistantInputDraft, uploadAssistantAttachment, type AssistantInputDraft } from "@/services/assistant-attachments";
+import {
+    attachmentRangeError,
+    readAssistantInputDraft,
+    resolveAssistantExternalChatReferences,
+    resolveCanvasReferenceForAssistant,
+    saveAssistantInputDraft,
+    snapshotFromExternalMentionReference,
+    uploadAssistantAttachment,
+    type AssistantInputDraft,
+} from "@/services/assistant-attachments";
 import { CanvasAssistantAttachments } from "./canvas-assistant-attachments";
 import { ASSISTANT_CONTINUE_PROMPT, ASSISTANT_CHECK_RESULTS_PROMPT, appendAssistantDraft, assistantSkillLabel, assistantStatusNotice, assistantVisibleReply } from "./canvas-assistant-copy";
 import {
@@ -101,6 +111,7 @@ export function CanvasAssistantSidebar(props: Props) {
     const draftRef = useRef(draft);
     draftRef.current = draft;
     const [attachments, setAttachments] = useState<AssistantAttachment[]>([]);
+    const [externalReferences, setExternalReferences] = useState<Record<string, ProviderExternalAssetSnapshot>>({});
     const [selectedSkills, setSelectedSkills] = useState<AssistantSkillSelection[]>([]);
     const [pendingMandateDraft, setPendingMandateDraft] = useState<CreateAssistantMandateInput | null>(null);
     const [uploads, setUploads] = useState<{ id: string; file: File; busy: boolean; error?: string }[]>([]);
@@ -154,13 +165,14 @@ export function CanvasAssistantSidebar(props: Props) {
 
     useEffect(() => {
         const generation = ++inputGeneration.current;
-        setDraftLoaded(false); setLoadedDraftIdentity(null); setDraft(""); setAttachments([]); setSelectedSkills([]); setPendingMandateDraft(null); setResultSelection(null); setUploads([]); setInputError(""); setSkillsOpen(false); setSkillInstallOpen(false); setReferencePickerOpen(false); setActiveStarterId(null); setRequestedSkillId(""); setBibleOpen(false); setCreatingCanvas(false);
+        setDraftLoaded(false); setLoadedDraftIdentity(null); setDraft(""); setAttachments([]); setExternalReferences({}); setSelectedSkills([]); setPendingMandateDraft(null); setResultSelection(null); setUploads([]); setInputError(""); setSkillsOpen(false); setSkillInstallOpen(false); setReferencePickerOpen(false); setActiveStarterId(null); setRequestedSkillId(""); setBibleOpen(false); setCreatingCanvas(false);
         if (!isPage) setAvailableSkills([]);
         void readAssistantInputDraft(draftIdentity).then(saved => {
             if (generation !== inputGeneration.current) return;
             if (saved) {
                 setDraft(saved.text || "");
                 setAttachments(saved.attachments || []);
+                setExternalReferences(saved.externalReferences || {});
                 setSelectedSkills(saved.skills || []);
                 setResultSelection(saved.resultSelection ?? null);
                 setRequestedSkillId(isPage ? saved.requestedSkillId || "" : "");
@@ -174,9 +186,9 @@ export function CanvasAssistantSidebar(props: Props) {
         if (!draftLoaded || loadedDraftIdentity !== draftIdentity) return;
         const generation = inputGeneration.current;
         const version = ++draftWriteVersion.current;
-        void saveAssistantInputDraft(draftIdentity, { text: draft, attachments, skills: selectedSkills, requestedSkillId, resultSelection })
+        void saveAssistantInputDraft(draftIdentity, { text: draft, attachments, skills: selectedSkills, externalReferences, requestedSkillId, resultSelection })
             .catch(() => { if (generation === inputGeneration.current && version === draftWriteVersion.current) setInputError("未发送内容暂时无法保存，请保持窗口打开。"); });
-    }, [attachments, draft, draftIdentity, draftLoaded, loadedDraftIdentity, selectedSkills, requestedSkillId, resultSelection]);
+    }, [attachments, draft, draftIdentity, draftLoaded, externalReferences, loadedDraftIdentity, selectedSkills, requestedSkillId, resultSelection]);
 
     const upload = useCallback(async (id: string, file: File) => {
         const generation = inputGeneration.current;
@@ -411,6 +423,11 @@ export function CanvasAssistantSidebar(props: Props) {
             .map((id) => ({ kind: "asset" as const, id }));
         const resourceReferences = [...new Set(currentAttachments.flatMap(item => item.kind === "file" && item.resourceId ? [item.resourceId] : []))]
             .map((id) => ({ kind: "resource" as const, id }));
+        const externalResolved = resolveAssistantExternalChatReferences(text, externalReferences);
+        if (!externalResolved.ok) {
+            setInputError(externalResolved.error);
+            return;
+        }
         const starterTitle = props.pageStarters?.find((item) => item.id === activeStarterId)?.title;
 
         const sendGeneration = inputGeneration.current;
@@ -433,20 +450,22 @@ export function CanvasAssistantSidebar(props: Props) {
             if (!mountedRef.current || sendGeneration !== inputGeneration.current || !targetCanvasId) return;
         }
         followLatestRef.current = true;
+        setInputError("");
         setDraft("");
         setResultSelection(null);
         setAttachments([]);
+        setExternalReferences({});
         setSelectedSkills([]);
         setPendingMandateDraft(null);
         setActiveStarterId(null);
         setRequestedSkillId("");
         if (!assistant.canvasId && draftIdentity) {
-            void saveAssistantInputDraft(draftIdentity, { text: "", attachments: [], skills: [], resultSelection: null }).catch(() => undefined);
+            void saveAssistantInputDraft(draftIdentity, { text: "", attachments: [], skills: [], externalReferences: {}, resultSelection: null }).catch(() => undefined);
         }
         void assistant.send(
             text,
             currentAttachedIds,
-            [...assetReferences, ...resourceReferences],
+            [...assetReferences, ...resourceReferences, ...externalResolved.references],
             {
                 attachments: currentAttachments,
                 skills: currentSkills,
@@ -454,7 +473,7 @@ export function CanvasAssistantSidebar(props: Props) {
                 ...(targetCanvasId && targetCanvasId !== assistant.canvasId ? { canvasId: targetCanvasId } : {}),
             },
         );
-    }, [activeStarterId, assistant, attachedIds, attachments, draft, draftIdentity, draftLoaded, loadedDraftIdentity, pendingMandateDraft, props.onEnsureCanvas, props.pageStarters, readOnly, requestedSkillId, selectedSkills, uploads.length]);
+    }, [activeStarterId, assistant, attachedIds, attachments, draft, draftIdentity, draftLoaded, externalReferences, loadedDraftIdentity, pendingMandateDraft, props.onEnsureCanvas, props.pageStarters, readOnly, requestedSkillId, selectedSkills, uploads.length]);
 
     const startResize = useCallback((event: React.PointerEvent<HTMLButtonElement>) => {
         event.preventDefault();
@@ -530,6 +549,13 @@ export function CanvasAssistantSidebar(props: Props) {
             disabled={composerDisabled}
             disabledReason={composerReason}
             references={references}
+            persistedExternalReferences={externalReferences}
+            onSelectExternalReference={(reference) => {
+                const resolved = snapshotFromExternalMentionReference(reference);
+                if (!resolved) return;
+                setExternalReferences((current) => ({ ...current, [resolved.key]: resolved.snapshot }));
+                setInputError("");
+            }}
             selectedCount={attachedIds.length}
             selectionAttached={attachedIds.length > 0}
             onDetachSelection={() => { setSelectionAttached(false); setResultSelection(null); }}
@@ -573,7 +599,7 @@ export function CanvasAssistantSidebar(props: Props) {
                 {draftLoaded && loadedDraftIdentity !== draftIdentity ? <Button size="small" onClick={() => setDraftReadAttempt(value => value + 1)}>重新读取草稿</Button> : null}
                 {(inputReady ? selectedSkills : []).map(skill => <span className="canvas-assistant-chip" key={skill.skillId}>技能：{skill.skillName || skill.skillId} · {skill.version || skill.versionId}<button type="button" aria-label={`移除技能 ${skill.skillName || skill.skillId}`} onClick={() => { setSelectedSkills(items => items.filter(item => item.skillId !== skill.skillId)); if (requestedSkillId === skill.skillId) setRequestedSkillId(""); if (props.pageStarters?.some(item => item.id === activeStarterId && item.skillId === skill.skillId)) setActiveStarterId(null); }}><X size={12} /></button></span>)}
                 {skillsOpen && inputReady ? <div className="canvas-assistant-picker" aria-label="已安装技能">{skillsLoading ? <span>正在读取技能…</span> : skillsError ? <><span role="status">{skillsError}</span><Button size="small" onClick={() => void loadSkills()}>重新读取</Button></> : availableSkills.length ? availableSkills.map(skill => <button key={skill.skillId} type="button" aria-pressed={selectedSkills.some(item => item.skillId === skill.skillId)} onClick={() => setSelectedSkills(items => items.some(item => item.skillId === skill.skillId) ? items.filter(item => item.skillId !== skill.skillId) : [...items, skillSelectionFromSkill(skill)])}>{skill.skillName} · {skill.version}</button>) : <span>还没有已安装的技能。</span>}<Button size="small" disabled={readOnly} onClick={() => { setSkillInstallGeneration(inputGeneration.current); setSkillInstallOpen(true); }}>安装技能</Button></div> : null}
-                {referencePickerOpen && inputReady ? <div className="canvas-assistant-picker" aria-label="画布参考素材">{mediaReferences.length ? mediaReferences.map(reference => <button type="button" key={reference.id} onClick={() => { try { if (attachmentCount.current >= 16) throw new Error("一次最多添加 16 个文件或素材"); const item = attachmentFromCanvasReference(reference); attachmentCount.current++; setAttachments(items => [...items, item]); setReferencePickerOpen(false); } catch (error) { setInputError(error instanceof Error ? error.message : "无法添加素材"); } }}>{reference.title || reference.label}</button>) : <span className="canvas-assistant-meta">当前画布暂无可用素材</span>}</div> : null}
+                {referencePickerOpen && inputReady ? <div className="canvas-assistant-picker" aria-label="画布参考素材">{mediaReferences.length ? mediaReferences.map(reference => <button type="button" key={reference.id} onClick={() => { try { const picked = resolveCanvasReferenceForAssistant(reference); if (picked.kind === "external") { setExternalReferences((current) => ({ ...current, [picked.key]: picked.snapshot })); setDraft((current) => appendAssistantDraft(current, picked.mentionToken)); } else { if (attachmentCount.current >= 16) throw new Error("一次最多添加 16 个文件或素材"); attachmentCount.current++; setAttachments(items => [...items, picked.attachment]); } setInputError(""); setReferencePickerOpen(false); } catch (error) { setInputError(error instanceof Error ? error.message : "无法添加素材"); } }}>{reference.title || reference.label}</button>) : <span className="canvas-assistant-meta">当前画布暂无可用素材</span>}</div> : null}
             </>}
         />
     );

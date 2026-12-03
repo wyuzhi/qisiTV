@@ -1,3 +1,4 @@
+import type { ProviderExternalAssetRef, ProviderExternalAssetSnapshot } from "@/lib/provider-external-assets";
 import type { CostEstimate, CostSummary } from "./cost-estimate";
 
 /** 后端给出的不可用原因（穷举，见契约 A1）；未知值一律走兜底文案。 */
@@ -98,6 +99,18 @@ export type AssistantTurnChange = {
 
 export type AssistantCanvasChange = Omit<AssistantTurnChange, "canvasChanges"> & { canvasId: string; operationIds: string[] };
 
+export type GenerationExternalAssetTargetView = {
+    id: string;
+    title?: string;
+    kind: "image" | "video" | "audio";
+    providerAsset: ProviderExternalAssetRef;
+    previewUrl?: string;
+    mimeType?: string;
+    width?: number;
+    height?: number;
+    durationMs?: number;
+};
+
 export type GenerationOrderTargetView = {
     nodeId: string;
     title: string;
@@ -110,6 +123,7 @@ export type GenerationOrderTargetView = {
     parameters: Record<string, string>;
     metadata?: Record<string, unknown>;
     referenceNodeIds: string[];
+    externalAssets?: GenerationExternalAssetTargetView[];
 };
 
 export type GenerationOrder = {
@@ -160,7 +174,7 @@ export type AssistantGenerationProposal = {
     targets?: GenerationOrderTargetView[];
     order?: GenerationOrder;
     suggestedCapCny?: number;
-    production?: { targets: { nodeId: string; title: string; kind: "image" | "video" | "audio"; modelKey: string; prompt: string; parameters: Record<string, string>; metadata?: Record<string, unknown>; referenceNodeIds: string[]; estimate?: CostEstimate }[]; estimate?: CostSummary };
+    production?: { targets: { nodeId: string; title: string; kind: "image" | "video" | "audio"; modelKey: string; prompt: string; parameters: Record<string, string>; metadata?: Record<string, unknown>; referenceNodeIds: string[]; externalAssets?: GenerationExternalAssetTargetView[]; estimate?: CostEstimate }[]; estimate?: CostSummary };
     source?: { canvasId: string; canvasRevision: number; modelConfigRevision: number };
 };
 
@@ -321,10 +335,16 @@ export type StreamHandlers = {
  * 界面明确引用、且后端会再校验归属的额外资源。
  * 内置助手默认能读当前画布与画布关联的素材/任务；额外画布只读，素材只读。
  */
-export type AgentChatReference = {
-    kind: "asset" | "canvas" | "resource";
-    id: string;
-};
+export type AgentChatReference =
+    | {
+        kind: "asset" | "canvas" | "resource";
+        id: string;
+    }
+    | {
+        kind: "external";
+        id: string;
+        externalAsset: ProviderExternalAssetSnapshot;
+    };
 
 export type AssistantAttachmentPurpose = "analysis" | "reference" | "character" | "scene" | "style" | "motion" | "first-frame" | "last-frame" | "rhythm" | "sound";
 export type AssistantAttachment = {
@@ -586,6 +606,8 @@ export function agentAssistantFailureText(reason: string | undefined, fallback =
             return "压缩上下文失败，当前对话内容已保留，请稍后再试。";
         case "host_timeout":
             return "助手处理耗时过长，请稍后重新读取对话查看结果。";
+        case "invalid_reference":
+            return "引用到的素材无效或当前渠道暂不支持，请重新选择后再试。";
         case "agent_token_cannot_approve":
             return "该预算包或审批操作只能由当前用户在界面确认。";
         case "mandate_exhausted":

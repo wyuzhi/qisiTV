@@ -275,6 +275,15 @@ func estimateGenerationTargets(nodes map[string]map[string]any, targets []Genera
 				item.ReferenceImages++
 			}
 		}
+		for _, ext := range target.ExternalAssets {
+			switch strings.ToLower(strings.TrimSpace(ext.Kind)) {
+			case "video":
+				item.ReferenceVideos++
+			case "audio":
+			default:
+				item.ReferenceImages++
+			}
+		}
 		if target.Kind == "audio" {
 			item.Text = target.Prompt
 		}

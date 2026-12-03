@@ -12,6 +12,8 @@ func (s *Service) protocolRegistry() *protocol.Registry {
 	return loadOfficialFallbackRegistry()
 }
 
+func (s *operationSession) ProtocolRegistry() *protocol.Registry { return s.service.protocolRegistry() }
+
 func (s *Service) InstallPluginForAdmin(actor *model.User, data []byte, fileName string) (PluginView, error) {
 	if err := s.RequireAdmin(actor); err != nil {
 		return PluginView{}, err

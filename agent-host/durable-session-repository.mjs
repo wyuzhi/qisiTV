@@ -54,6 +54,7 @@ export function createDurableSessionRepository({
   enableImageFitting = true,
   maxInlineImageChars = undefined,
   nativePartStore = null,
+  instructions = SYSTEM_PROMPT,
 }) {
   const directory = (canvasId) => path.join(sessionRoot, canvasKey(canvasId));
   const durableDirectory = (canvasId) => path.join(directory(canvasId), 'durable');
@@ -193,6 +194,7 @@ export function createDurableSessionRepository({
       enableImageFitting,
       maxInlineImageChars,
       nativePartStore,
+      instructions,
     });
     openCount += 1;
     try {
@@ -233,7 +235,7 @@ export function createDurableSessionRepository({
         if (!entry.root) throw fail('corrupt_session_manifest');
       } else {
         entry.root = await entry.harness.root(CTX, {
-          agent: { model: initialModel, tools, instructions: SYSTEM_PROMPT, thinkingLevel, cwd },
+          agent: { model: initialModel, tools, instructions, thinkingLevel, cwd },
           // 固定官方 provider 身份为 Durable 会话 ID，使缓存亲和性跨重启保持稳定。
           init: async (tx, id) => { (await tx.doc(ProviderDoc, id)).sessionId = sessionId; },
         });
@@ -647,6 +649,7 @@ export function createDurableSessionRepository({
           enableImageFitting,
           maxInlineImageChars,
           nativePartStore,
+          instructions,
         });
         openCount += 1;
         dstEntry.harness = await Harness.open(await openNodeSqliteStorage(path.join(dir, `${newUuid}.sqlite`)), {
@@ -669,7 +672,7 @@ export function createDurableSessionRepository({
           agent: {
             model: modelRef,
             tools,
-            instructions: SYSTEM_PROMPT,
+            instructions,
             thinkingLevel: sourceDocCopy.thinkingLevel || sourceAgent?.thinkingLevel || thinkingLevel,
             cwd,
           },

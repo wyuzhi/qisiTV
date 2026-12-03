@@ -19,9 +19,19 @@ import { mutateTurnContinuation, readTurnContinuation } from './durable-signals.
 import { createCreativeCompactionExtension } from './durable-compaction.mjs';
 import {
   createDurableApprovalExtension,
-  createSharedFitImagesExtension,
   redactSensitiveToolArgs,
 } from './durable-approval.mjs';
+import {
+  closeSharedPhotonImages,
+  createSharedFitImagesExtension,
+  getSharedPhotonImages,
+} from './shared-photon-images.mjs';
+
+export {
+  closeSharedPhotonImages,
+  createSharedFitImagesExtension,
+  getSharedPhotonImages,
+};
 import {
   createPartialOutputRetryGuard,
   normalizeModelTransportError,
@@ -234,6 +244,7 @@ export async function installDurableExtensions({
   enableImageFitting = true,
   maxInlineImageChars = undefined,
   nativePartStore = null,
+  instructions = SYSTEM_PROMPT,
 }) {
   const { readSkillContext, resolveActiveSkills, prepareSkillContext } = skillController;
   const skillHashPattern = /^[a-f0-9]{64}$/;
@@ -707,7 +718,7 @@ export async function installDurableExtensions({
       if (entry.root) {
         await entry.root.configure({
           tools: latestTools,
-          instructions: SYSTEM_PROMPT,
+          instructions,
         }, CTX);
       }
     });

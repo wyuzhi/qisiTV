@@ -585,6 +585,9 @@ func applyGenerationBindMetadata(metadata map[string]any, patch TaskOutputBind) 
 			delete(metadata, key)
 		}
 	}
+	if patch.StorageKey != "" || (patch.Content != "" && patch.MediaType != "" && patch.MediaType != "text") {
+		delete(metadata, "providerAsset")
+	}
 	if patch.Content != "" {
 		metadata["content"] = patch.Content
 	}

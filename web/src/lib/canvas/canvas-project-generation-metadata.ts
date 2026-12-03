@@ -106,6 +106,7 @@ export function clearInPlaceMediaOutputMetadata(metadata: CanvasNodeMetadata | u
     delete next.content;
     delete next.storageKey;
     delete next.assetId;
+    delete next.providerAsset;
     delete next.previewContent;
     delete next.videoPreview;
     delete next.naturalWidth;

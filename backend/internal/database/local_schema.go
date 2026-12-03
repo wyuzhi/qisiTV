@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 33
+const CurrentSchemaVersion int64 = 34
 
 type localSchemaMigration struct {
 	Version   int64 `gorm:"primaryKey;autoIncrement:false"`
@@ -209,6 +209,7 @@ func canonicalLocalMigrations() []localMigration {
 		}},
 		{version: 32, name: "assistant-referenced-resources", apply: migrateAssistantReferencedResources},
 		{version: 33, name: "assistant-production-mandates", apply: migrateAssistantProductionMandates},
+		{version: 34, name: "assistant-referenced-external-assets", apply: migrateAssistantReferencedExternalAssets},
 	}
 }
 
@@ -695,6 +696,11 @@ func requireReconciledSchema(db *gorm.DB) error {
 	}
 	if version >= 33 {
 		if err := requireAssistantProductionMandatesSchema(db); err != nil {
+			return err
+		}
+	}
+	if version >= 34 {
+		if err := requireAssistantReferencedExternalAssets(db); err != nil {
 			return err
 		}
 	}

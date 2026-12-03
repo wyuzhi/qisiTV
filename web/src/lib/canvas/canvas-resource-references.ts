@@ -476,6 +476,7 @@ export function buildCanvasAgentMentionReferences(nodes: CanvasNodeData[]): Canv
             active: true,
             sourceType: node.type,
             mentionToken: canvasNodeMentionToken(node.id),
+            ...(node.metadata?.providerAsset ? { providerAsset: node.metadata.providerAsset } : {}),
         };
     });
 }

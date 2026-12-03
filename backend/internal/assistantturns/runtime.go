@@ -65,6 +65,11 @@ func (s *Service) Extend(userID, canvasID, turnID string, input Input) error {
 		rec.ReferencedAssetIDs = uniqueSorted(append(rec.ReferencedAssetIDs, input.AssetIDs...))
 		rec.ReferencedCanvasIDs = uniqueSorted(append(rec.ReferencedCanvasIDs, input.CanvasIDs...))
 		rec.ReferencedResourceIDs = uniqueSorted(append(rec.ReferencedResourceIDs, input.ResourceIDs...))
+		mergedExternals, extErr := MergeExternalAssetRefs(rec.ExternalAssets, input.ExternalAssets)
+		if extErr != nil {
+			return extErr
+		}
+		rec.ExternalAssets = mergedExternals
 		for _, pin := range input.SkillPins {
 			found := false
 			for _, existing := range rec.SkillPins {

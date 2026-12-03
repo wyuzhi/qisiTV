@@ -577,7 +577,21 @@ func registerAgentProxyTurnRoutes(
 				return
 			}
 		}
-		hostJSON(c, http.MethodPost, "/steer", body)
+		forwarded := body
+		if len(refs) > 0 {
+			if rawRefs, encErr := json.Marshal(refs); encErr == nil {
+				fields["references"] = rawRefs
+				if encoded, mErr := json.Marshal(fields); mErr == nil {
+					forwarded = encoded
+				}
+			}
+		} else {
+			delete(fields, "references")
+			if encoded, mErr := json.Marshal(fields); mErr == nil {
+				forwarded = encoded
+			}
+		}
+		hostJSON(c, http.MethodPost, "/steer", forwarded)
 	})
 }
 

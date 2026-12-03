@@ -67,7 +67,11 @@ function expandHome(value) {
   return str;
 }
 
-export function buildSafeStdioEnv(userEnv = {}, baseEnv = process.env) {
+const DEFAULT_BLOCKED_STDIO_ENV_PATTERN = /^BEEFTV_AGENT_/i;
+
+export function buildSafeStdioEnv(userEnv = {}, baseEnv = process.env, {
+  blockedEnvPattern = DEFAULT_BLOCKED_STDIO_ENV_PATTERN,
+} = {}) {
   const env = {};
   for (const key of SAFE_STDIO_ENV_KEYS) {
     if (typeof baseEnv[key] === 'string' && baseEnv[key].length > 0) {
@@ -76,7 +80,7 @@ export function buildSafeStdioEnv(userEnv = {}, baseEnv = process.env) {
   }
   for (const [k, v] of Object.entries(userEnv || {})) {
     const key = String(k || '').trim();
-    if (!key || /^BEEFTV_AGENT_/i.test(key)) continue;
+    if (!key || (blockedEnvPattern && blockedEnvPattern.test(key))) continue;
     env[key] = String(v ?? '');
   }
   return env;
@@ -252,14 +256,14 @@ function serverConfigSignature(server) {
   });
 }
 
-function createTransportForServer(server, safeFetch, defaultCwd) {
+function createTransportForServer(server, safeFetch, defaultCwd, { blockedEnvPattern = DEFAULT_BLOCKED_STDIO_ENV_PATTERN } = {}) {
   if (server.transport === 'stdio') {
     const cwd = server.cwd ? path.resolve(defaultCwd || process.cwd(), expandHome(server.cwd)) : (defaultCwd || process.cwd());
     return new StdioTransport({
       command: expandHome(server.command),
       args: Array.isArray(server.args) ? server.args.map(expandHome) : [],
       cwd,
-      env: buildSafeStdioEnv(server.env),
+      env: buildSafeStdioEnv(server.env, process.env, { blockedEnvPattern }),
       inheritEnv: false,
       stderr: 'pipe',
     });
@@ -275,11 +279,18 @@ function createTransportForServer(server, safeFetch, defaultCwd) {
   throw new Error(`不支持的 MCP 传输类型: ${server.transport}`);
 }
 
-async function connectAndDiscover(server, { safeFetch, timeoutMs, defaultCwd }) {
-  const transport = createTransportForServer(server, safeFetch, defaultCwd);
+async function connectAndDiscover(server, {
+  safeFetch,
+  timeoutMs,
+  defaultCwd,
+  clientName = 'beeftv-assistant',
+  clientVersion = '1.0.0',
+  blockedEnvPattern = DEFAULT_BLOCKED_STDIO_ENV_PATTERN,
+}) {
+  const transport = createTransportForServer(server, safeFetch, defaultCwd, { blockedEnvPattern });
   const client = new McpClient({
-    name: 'beeftv-assistant',
-    version: '1.0.0',
+    name: clientName,
+    version: clientVersion,
     requestTimeoutMs: timeoutMs,
   });
   let connectTimer;
@@ -312,7 +323,14 @@ async function connectAndDiscover(server, { safeFetch, timeoutMs, defaultCwd }) 
   }
 }
 
-function buildDurableExtensionForEntry(entry, { reservedNames, saveOutput, callTimeoutMs, ensureConnected }) {
+function buildDurableExtensionForEntry(entry, {
+  reservedNames,
+  saveOutput,
+  callTimeoutMs,
+  ensureConnected,
+  extensionPrefix = 'beeftv.mcp',
+  progressDetailsKey = 'beeftvProgress',
+}) {
   const server = entry.config;
   const usedNames = new Set(reservedNames);
   const durableTools = [];
@@ -351,7 +369,7 @@ function buildDurableExtensionForEntry(entry, { reservedNames, saveOutput, callT
             if (typeof api?.details === 'function') {
               const total = progress.total === undefined ? '' : `/${progress.total}`;
               api.details({
-                beeftvProgress: {
+                [progressDetailsKey]: {
                   stage: `mcp:${server.name}/${rawName}`,
                   message: progress.message || `${progress.progress}${total}`,
                 },
@@ -398,7 +416,7 @@ function buildDurableExtensionForEntry(entry, { reservedNames, saveOutput, callT
     || entry.serverInfo?.name
     || `External MCP server ${server.name}`;
   const extension = defineExtension({
-    name: `beeftv.mcp.${sanitizedName}`,
+    name: `${extensionPrefix}.${sanitizedName}`,
     namespace: {
       name: mcpNamespace(server.name),
       description: summary,
@@ -415,6 +433,11 @@ export function createMcpServerController({
   cwd = process.cwd(),
   getReservedToolNames = () => new Set(),
   fetchImpl = globalThis.fetch,
+  clientName = 'beeftv-assistant',
+  clientVersion = '1.0.0',
+  blockedEnvPattern = DEFAULT_BLOCKED_STDIO_ENV_PATTERN,
+  extensionPrefix = 'beeftv.mcp',
+  progressDetailsKey = 'beeftvProgress',
 } = {}) {
   const safeFetch = createSafeMcpFetch(fetchImpl);
   const saveOutput = createOutputSaver(path.join(dataDir || process.cwd(), 'mcp-outputs'));
@@ -434,6 +457,9 @@ export function createMcpServerController({
         safeFetch,
         timeoutMs: Math.min(timeoutMs, DEFAULT_CONNECT_TIMEOUT_MS),
         defaultCwd: cwd,
+        clientName,
+        clientVersion,
+        blockedEnvPattern,
       });
       // If reload()/closeAll() removed or replaced this entry while connecting, close immediately.
       if (entries.get(entry.config.name) !== entry) {
@@ -496,7 +522,7 @@ export function createMcpServerController({
     });
     Object.assign(readResourceTool, { readOnly: true, label: 'mcp.read_resource' });
     return defineExtension({
-      name: 'beeftv.mcp.resources',
+      name: `${extensionPrefix}.resources`,
       tools: [readResourceTool],
     });
   }
@@ -575,7 +601,14 @@ export function createMcpServerController({
       const connectTimeoutMs = Math.min(timeoutMs, DEFAULT_CONNECT_TIMEOUT_MS);
       const signature = serverConfigSignature(server);
       try {
-        const conn = await connectAndDiscover(server, { safeFetch, timeoutMs: connectTimeoutMs, defaultCwd: cwd });
+        const conn = await connectAndDiscover(server, {
+          safeFetch,
+          timeoutMs: connectTimeoutMs,
+          defaultCwd: cwd,
+          clientName,
+          clientVersion,
+          blockedEnvPattern,
+        });
         const entry = {
           signature,
           config: server,
@@ -594,6 +627,8 @@ export function createMcpServerController({
           saveOutput,
           callTimeoutMs: timeoutMs || DEFAULT_CALL_TIMEOUT_MS,
           ensureConnected,
+          extensionPrefix,
+          progressDetailsKey,
         });
         entry.extension = built.extension;
         entry.tools = built.tools;
@@ -676,7 +711,14 @@ export function createMcpServerController({
     const connectTimeoutMs = Math.min(timeoutMs, DEFAULT_CONNECT_TIMEOUT_MS);
     let conn = null;
     try {
-      conn = await connectAndDiscover(serverConfig, { safeFetch, timeoutMs: connectTimeoutMs, defaultCwd: cwd });
+      conn = await connectAndDiscover(serverConfig, {
+        safeFetch,
+        timeoutMs: connectTimeoutMs,
+        defaultCwd: cwd,
+        clientName,
+        clientVersion,
+        blockedEnvPattern,
+      });
       const tools = conn.tools.map((tool) => ({
         name: tool.name,
         toolName: createMcpToolName(serverConfig.name, tool.name),

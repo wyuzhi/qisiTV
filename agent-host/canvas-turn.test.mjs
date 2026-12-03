@@ -12,7 +12,7 @@ import { createModels } from "@earendil-works/pi-ai/models";
 import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { AssistantEntry, CompactionEntry, defineDoc } from "@earendil-works/pi-durable";
 
-import { collectTurnEffects, extendWriteChain, modelTurnCompletion, newTurnAccumulator, parseHostBaseUrlEnv, rebaseOntoWriteChain, providerRegistration, providerUnavailableReason, resolveHostModelRequestUrl,
+import { appendExternalReferencesToContent, collectTurnEffects, extendWriteChain, formatExternalReferencesSummary, modelTurnCompletion, newTurnAccumulator, parseHostBaseUrlEnv, rebaseOntoWriteChain, providerRegistration, providerUnavailableReason, resolveHostModelRequestUrl,
   resetTurnAccumulator, sessionTitle, turnChange, turnContextPrefix, unflushedSessionHistory } from "./canvas-turn.mjs";
 import { createDurableSessionStore, HOST_STATE_CHECKPOINT_DELTAS } from "./durable-session-owner.mjs";
 import { createDurableTurnProjection } from "./durable-turn-projection.mjs";
@@ -533,6 +533,34 @@ describe("回合上下文", () => {
         expect(turnContextPrefix({ canvasId: "c1", references: [
             { kind: "asset", id: "a1" }, { kind: "canvas", id: "c2" }, { kind: "asset", id: "a2" }, { kind: "unknown", id: "x" },
         ] })).toBe("[当前画布 c1｜可修改当前画布，其他画布只读｜已引用素材: a1, a2｜已引用画布（只读）: c2]");
+        const extPrefix = turnContextPrefix({
+            canvasId: "c1",
+            references: [
+                {
+                    kind: "external",
+                    id: "external:ysdui:actor-1",
+                    externalAsset: {
+                        id: "external:ysdui:actor-1",
+                        title: '林晚晚 "女主播"\n第一版',
+                        kind: "image",
+                        providerAsset: {
+                            uri: "asset://asset-ysd-actor-1",
+                            sourceName: '银盛"素材库"',
+                            protocols: ["ysdui-video"],
+                            models: ["doubao-seedance-2-0"],
+                        },
+                    },
+                },
+            ],
+        });
+        expect(extPrefix).toContain("已引用外部素材: {");
+        expect(extPrefix).toContain("id=external:ysdui:actor-1");
+        expect(extPrefix).toContain('title="林晚晚 \\"女主播\\"\\n第一版"');
+        expect(extPrefix).toContain("kind=image");
+        expect(extPrefix).toContain("uri=asset://asset-ysd-actor-1");
+        expect(extPrefix).toContain('source="银盛\\"素材库\\""');
+        expect(extPrefix).toContain("protocols=ysdui-video");
+        expect(extPrefix).toContain("models=doubao-seedance-2-0");
     });
 });
 
@@ -1011,5 +1039,46 @@ describe('模型终态投影', () => {
       stopReason: 'stop',
     });
     expect(result).toEqual({ reply: '<thinking>draft</thinking>可见答复', error: null, errorReason: null });
+  });
+});
+
+describe('外部素材引用摘要与 /steer 透传', () => {
+  const externalRef = {
+    kind: 'external',
+    id: 'external:partner:folder/clip-1',
+    externalAsset: {
+      id: 'external:partner:folder/clip-1',
+      title: '夜景运镜',
+      kind: 'video',
+      providerAsset: {
+        uri: 'qasset://partner/clip-1',
+        sourceName: '合作方素材库',
+        protocols: ['partner-video'],
+        models: ['partner-v1'],
+      },
+    },
+  };
+
+  test('turnContextPrefix 与 appendExternalReferencesToContent 共用同一外部素材摘要格式', () => {
+    const summary = formatExternalReferencesSummary([externalRef, { kind: 'asset', id: 'a1' }]);
+    expect(summary).toContain('已引用外部素材:');
+    expect(summary).toContain('id=external:partner:folder/clip-1');
+    expect(summary).toContain('uri=qasset://partner/clip-1');
+    expect(summary).toContain('protocols=partner-video');
+
+    const prefix = turnContextPrefix({ canvasId: 'c1', references: [externalRef] });
+    expect(prefix).toContain(summary);
+
+    const baseContent = [
+      { type: 'text', text: '把刚补充的 @[external:partner:folder/clip-1] 加进镜头2' },
+      { type: 'image', data: 'abc', mimeType: 'image/png' },
+    ];
+    const steered = appendExternalReferencesToContent(baseContent, [externalRef]);
+    expect(steered).toHaveLength(2);
+    expect(steered[0].text).toBe(`把刚补充的 @[external:partner:folder/clip-1] 加进镜头2\n[${summary}]`);
+    expect(steered[1]).toEqual(baseContent[1]);
+
+    // 没有有效外部素材时不改动原内容。
+    expect(appendExternalReferencesToContent(baseContent, [{ kind: 'asset', id: 'a1' }])).toBe(baseContent);
   });
 });

@@ -1,6 +1,6 @@
 // 助手面板里所有用户可见文案的唯一来源：机器可读原因、操作名和改动摘要都在这里
 // 翻译成用户语。组件只负责排版，不自己拼文案，避免同一种状态在两处写出两句话。
-import type { AgentLifecycleEvent, AgentToolCall, AssistantGenerationProposal, AssistantScriptProposal, AssistantSkillSelection, AssistantTurnChange, AssistantUndoFailure } from "@/services/api/agent-assistant";
+import type { AgentLifecycleEvent, AgentToolCall, AssistantGenerationProposal, AssistantScriptProposal, AssistantSkillSelection, AssistantTurnChange, AssistantUndoFailure, GenerationExternalAssetTargetView } from "@/services/api/agent-assistant";
 import type { CanvasNodeData } from "@/types/canvas";
 import { authoritativeNodeOutcome } from "@/lib/canvas/canvas-node-failure-state";
 
@@ -197,8 +197,16 @@ type ProposalTargetLike = {
     prompt: string;
     parameters?: Record<string, string> | null;
     referenceNodeIds?: string[] | null;
+    externalAssets?: GenerationExternalAssetTargetView[] | null;
     estimate?: { text?: string };
 };
+
+function formatProposalExternalAssetLabel(item: GenerationExternalAssetTargetView): string {
+    const kindLabel = item.kind === "video" ? "视频" : item.kind === "audio" ? "音频" : "图片";
+    const sourceName = item.providerAsset?.sourceName?.trim();
+    const title = item.title?.trim() || item.id;
+    return `外部素材：${sourceName ? `${sourceName} · ` : ""}${title}（${kindLabel}）`;
+}
 
 function formatProposalTargetLine(
     target: ProposalTargetLike,
@@ -216,8 +224,12 @@ function formatProposalTargetLine(
             : key === "seedreamOutputFormat" ? value.toUpperCase() : value;
         return `${PROPOSAL_PARAMETER_LABELS[key]}：${display}`;
     }).join(" · ");
-    const refs = (Array.isArray(target.referenceNodeIds) ? target.referenceNodeIds : [])
+    const nodeRefs = (Array.isArray(target.referenceNodeIds) ? target.referenceNodeIds : [])
         .map((id) => allTargets.find((item) => item.nodeId === id)?.title || "已有参考素材");
+    const externalRefs = (Array.isArray(target.externalAssets) ? target.externalAssets : [])
+        .filter((item) => item && (item.id || item.title))
+        .map(formatProposalExternalAssetLabel);
+    const refs = [...nodeRefs, ...externalRefs];
     const modelLabel = target.model || target.modelKey?.split("::").pop() || fallbackModel;
     return [
         `${target.title || target.nodeId} · ${modelLabel} · ${parameters.count || "1"} 个`,

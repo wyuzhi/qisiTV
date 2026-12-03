@@ -813,7 +813,7 @@
   {
     "id": "canvas.node.bind_asset",
     "category": "canvas",
-    "summary": "把素材库素材绑定到同类型节点",
+    "summary": "把素材库或本会话已验证的外部素材绑定到同类型节点",
     "readOnly": false,
     "scope": "canvas",
     "params": {
@@ -829,6 +829,9 @@
           "minimum": 0,
           "type": "integer"
         },
+        "externalAssetId": {
+          "type": "string"
+        },
         "nodeId": {
           "type": "string"
         },
@@ -843,7 +846,6 @@
       "required": [
         "canvasId",
         "nodeId",
-        "assetId",
         "expectedRevision",
         "operationId"
       ],

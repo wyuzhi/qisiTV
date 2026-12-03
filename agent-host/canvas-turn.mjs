@@ -443,6 +443,38 @@ export function sessionTitle(turns) {
   return text.length > 40 ? text.slice(0, 40) : text;
 }
 
+export function formatExternalReferencesSummary(references = []) {
+  const externals = (Array.isArray(references) ? references : [])
+    .filter((item) => item?.kind === 'external' && item.id && item?.externalAsset?.providerAsset?.uri)
+    .map((item) => {
+      const ext = item.externalAsset;
+      const pa = ext.providerAsset;
+      const fields = [
+        `id=${String(item.id)}`,
+        ext.title ? `title=${JSON.stringify(String(ext.title))}` : '',
+        ext.kind ? `kind=${String(ext.kind)}` : '',
+        `uri=${String(pa.uri)}`,
+        pa.sourceName ? `source=${JSON.stringify(String(pa.sourceName))}` : '',
+        Array.isArray(pa.protocols) && pa.protocols.length ? `protocols=${pa.protocols.map(String).join(',')}` : '',
+        Array.isArray(pa.models) && pa.models.length ? `models=${pa.models.map(String).join(',')}` : '',
+      ].filter(Boolean);
+      return `{${fields.join(' ')}}`;
+    });
+  return externals.length > 0 ? `已引用外部素材: ${externals.join('; ')}` : '';
+}
+
+export function appendExternalReferencesToContent(content, references = []) {
+  const summary = formatExternalReferencesSummary(references);
+  if (!summary) return content;
+  const line = `[${summary}]`;
+  if (Array.isArray(content) && content.length > 0 && content[0]?.type === 'text' && typeof content[0].text === 'string') {
+    const baseText = content[0].text;
+    const text = baseText ? `${baseText}\n${line}` : line;
+    return [{ ...content[0], text }, ...content.slice(1)];
+  }
+  return [{ type: 'text', text: line }, ...(Array.isArray(content) ? content : [])];
+}
+
 // turnContextPrefix 把后端验证过、随 Chat 信封下发的范围交给模型当固定上下文。
 // 这里只是「告诉模型可以引用什么」，真正的授权仍在后端按回合记录裁决：
 // 模型即使编造别的 assetId/canvasId，工具调用也会在共享操作层被 scope_denied 拒绝。
@@ -453,8 +485,10 @@ export function turnContextPrefix({ canvasId, selectedNodeIds = [], references =
   if (selected.length > 0) parts.push(`选中对象: ${selected.join(', ')}`);
   const assets = references.filter((item) => item?.kind === 'asset' && item.id).map((item) => String(item.id));
   const canvases = references.filter((item) => item?.kind === 'canvas' && item.id).map((item) => String(item.id));
+  const externalSummary = formatExternalReferencesSummary(references);
   if (assets.length > 0) parts.push(`已引用素材: ${assets.join(', ')}`);
   if (canvases.length > 0) parts.push(`已引用画布${permissionMode==='full-access'?'':'（只读）'}: ${canvases.join(', ')}`);
+  if (externalSummary) parts.push(externalSummary);
   return `[${parts.join('｜')}]`;
 }
 

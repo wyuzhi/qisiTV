@@ -289,3 +289,29 @@ func TestGenerationEstimateSendsModelKeyNotRowIDAndRespectsManagedBeefTV(t *test
 		t.Fatalf("ManagedBeefTV=false target must not use server pricing: %+v", got.Items[2])
 	}
 }
+
+func TestEstimateGenerationTargetsCountsExternalAssets(t *testing.T) {
+	targets := []GenerationTarget{
+		{
+			NodeID:           "vid-1",
+			Kind:             "video",
+			ModelKey:         "beeftv::seedance-2.0",
+			ReferenceNodeIDs: []string{"img-local"},
+			ExternalAssets: []ExternalAssetTargetRef{
+				{ID: "external:partner:img-1", Kind: "image"},
+				{ID: "external:partner:vid-1", Kind: "video"},
+				{ID: "external:partner:aud-1", Kind: "audio"},
+			},
+		},
+	}
+	nodes := map[string]map[string]any{
+		"img-local": {"id": "img-local", "type": "image"},
+	}
+	got := estimateGenerationTargets(nodes, targets)
+	if len(got) != 1 {
+		t.Fatalf("expected 1 estimate target, got %+v", got)
+	}
+	if got[0].ReferenceImages != 2 || got[0].ReferenceVideos != 1 {
+		t.Fatalf("expected 2 reference images and 1 reference video, got %+v", got[0])
+	}
+}

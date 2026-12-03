@@ -68,6 +68,7 @@ func ParseLocalChannelModels(body []byte) []LocalChannelModel {
 			ID            string   `json:"id"`
 			Scope         string   `json:"scope"`
 			BaseURL       string   `json:"baseUrl"`
+			InterfaceType string   `json:"interfaceType"`
 			Enabled       *bool    `json:"enabled"`
 			Models        []string `json:"models"`
 			ModelProfiles []struct {
@@ -95,12 +96,17 @@ func ParseLocalChannelModels(body []byte) []LocalChannelModel {
 		}
 		enabled := channel.Enabled == nil || *channel.Enabled
 		scope := strings.TrimSpace(channel.Scope)
+		channelProtocol := strings.TrimSpace(channel.InterfaceType)
 		profiles := map[string]LocalChannelModel{}
 		for _, profile := range channel.ModelProfiles {
+			proto := strings.TrimSpace(profile.Protocol)
+			if proto == "" {
+				proto = channelProtocol
+			}
 			item := LocalChannelModel{
 				ChannelID: channel.ID, ChannelScope: scope, BaseURL: channel.BaseURL, Enabled: enabled,
 				Model: profile.Model, DisplayName: strings.TrimSpace(profile.DisplayName),
-				Capability: profile.Capability, Protocol: profile.Protocol,
+				Capability: profile.Capability, Protocol: proto,
 				CapabilitySource:         strings.TrimSpace(profile.CapabilitySource),
 				VideoPricing:             profile.VideoPricing,
 				Pricing:                  profile.Pricing,
@@ -123,6 +129,9 @@ func ParseLocalChannelModels(body []byte) []LocalChannelModel {
 			item.BaseURL = channel.BaseURL
 			item.Enabled = enabled
 			item.Model = name
+			if strings.TrimSpace(item.Protocol) == "" && channelProtocol != "" {
+				item.Protocol = channelProtocol
+			}
 			if item.DisplayName == "" {
 				item.DisplayName = name
 			}

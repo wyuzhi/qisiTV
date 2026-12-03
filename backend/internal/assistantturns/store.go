@@ -105,6 +105,30 @@ func decodeStringList(raw string) ([]string, error) {
 	return uniqueSorted(values), nil
 }
 
+func encodeExternalAssetRefs(values []ExternalAssetRef) string {
+	normalized := NormalizeExternalAssetRefs(values)
+	if len(normalized) == 0 {
+		return ""
+	}
+	raw, err := json.Marshal(normalized)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func decodeExternalAssetRefs(raw string) ([]ExternalAssetRef, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return nil, nil
+	}
+	var values []ExternalAssetRef
+	if err := json.Unmarshal([]byte(trimmed), &values); err != nil {
+		return nil, errCorruptStored()
+	}
+	return NormalizeExternalAssetRefs(values), nil
+}
+
 func recordFromModel(row *model.AssistantTurn) (Record, error) {
 	if row == nil {
 		return Record{}, nil
@@ -122,6 +146,10 @@ func recordFromModel(row *model.AssistantTurn) (Record, error) {
 		return Record{}, err
 	}
 	referencedResources, err := decodeStringList(row.ReferencedResourceIDs)
+	if err != nil {
+		return Record{}, err
+	}
+	externalAssets, err := decodeExternalAssetRefs(row.ReferencedExternalAssetsJSON)
 	if err != nil {
 		return Record{}, err
 	}
@@ -162,6 +190,7 @@ func recordFromModel(row *model.AssistantTurn) (Record, error) {
 		ReferencedAssetIDs:    referencedAssets,
 		ReferencedCanvasIDs:   referencedCanvas,
 		ReferencedResourceIDs: referencedResources,
+		ExternalAssets:        externalAssets,
 		AssociatedAssetIDs:    associatedAssets,
 		AssociatedTaskIDs:     associatedTasks,
 		SkillPins:             SortedSkillPins(pins),
@@ -197,26 +226,27 @@ func recordToModel(rec Record, now time.Time) *model.AssistantTurn {
 	row := &model.AssistantTurn{
 		ContinuationInvalidated: rec.ContinuationInvalidated,
 
-		DurableNativeSources:  rec.DurableNativeSources,
-		DurableSessionID:      rec.DurableSessionID,
-		PermissionMode:        Mode(rec.PermissionMode),
-		CanvasSnapshotsJSON:   string(snapshotsJSON),
-		TurnID:                rec.TurnID,
-		UserID:                rec.UserID,
-		CanvasID:              rec.CanvasID,
-		RevisionBefore:        rec.RevisionBefore,
-		CreatedAt:             rec.CreatedAt,
-		UpdatedAt:             now,
-		State:                 rec.effectiveState(),
-		SelectedNodeIDs:       encodeStringList(rec.SelectedNodeIDs),
-		ReferencedAssetIDs:    encodeStringList(rec.ReferencedAssetIDs),
-		ReferencedCanvasIDs:   encodeStringList(rec.ReferencedCanvasIDs),
-		ReferencedResourceIDs: encodeStringList(rec.ReferencedResourceIDs),
-		AssociatedAssetIDs:    encodeStringList(rec.AssociatedAssetIDs),
-		AssociatedTaskIDs:     encodeStringList(rec.AssociatedTaskIDs),
-		SkillPinsJSON:         string(pinsJSON),
-		Undone:                rec.Undone,
-		Document:              string(rec.Document),
+		DurableNativeSources:         rec.DurableNativeSources,
+		DurableSessionID:             rec.DurableSessionID,
+		PermissionMode:               Mode(rec.PermissionMode),
+		CanvasSnapshotsJSON:          string(snapshotsJSON),
+		TurnID:                       rec.TurnID,
+		UserID:                       rec.UserID,
+		CanvasID:                     rec.CanvasID,
+		RevisionBefore:               rec.RevisionBefore,
+		CreatedAt:                    rec.CreatedAt,
+		UpdatedAt:                    now,
+		State:                        rec.effectiveState(),
+		SelectedNodeIDs:              encodeStringList(rec.SelectedNodeIDs),
+		ReferencedAssetIDs:           encodeStringList(rec.ReferencedAssetIDs),
+		ReferencedCanvasIDs:          encodeStringList(rec.ReferencedCanvasIDs),
+		ReferencedResourceIDs:        encodeStringList(rec.ReferencedResourceIDs),
+		ReferencedExternalAssetsJSON: encodeExternalAssetRefs(rec.ExternalAssets),
+		AssociatedAssetIDs:           encodeStringList(rec.AssociatedAssetIDs),
+		AssociatedTaskIDs:            encodeStringList(rec.AssociatedTaskIDs),
+		SkillPinsJSON:                string(pinsJSON),
+		Undone:                       rec.Undone,
+		Document:                     string(rec.Document),
 	}
 	if rec.CreatedAt.IsZero() {
 		row.CreatedAt = now
@@ -231,4 +261,60 @@ func recordToModel(rec Record, now time.Time) *model.AssistantTurn {
 
 func storeUnavailable() error {
 	return errors.New("助手操作回执不可用，已保留撤销快照")
+}
+
+func loadSessionExternalAssets(db *gorm.DB, rec Record) ([]ExternalAssetRef, error) {
+	if db == nil || strings.TrimSpace(rec.DurableSessionID) == "" || strings.TrimSpace(rec.UserID) == "" {
+		return nil, nil
+	}
+	query := db.Select("turn_id", "referenced_external_assets_json").
+		Where("user_id = ? AND durable_session_id = ? AND turn_id <> ? AND referenced_external_assets_json <> ''", rec.UserID, rec.DurableSessionID, rec.TurnID)
+	if strings.TrimSpace(rec.CanvasID) != "" {
+		query = query.Where("canvas_id = ?", rec.CanvasID)
+	}
+	var rows []model.AssistantTurn
+	if err := query.Order("created_at ASC").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	combined := make([]ExternalAssetRef, 0)
+	for _, row := range rows {
+		refs, err := decodeExternalAssetRefs(row.ReferencedExternalAssetsJSON)
+		if err != nil {
+			return nil, err
+		}
+		combined = append(combined, refs...)
+	}
+	return NormalizeExternalAssetRefs(combined), nil
+}
+
+// LoadTurnExternalAssets loads backend-validated external plugin assets attached
+// to turnID and earlier turns of the same Durable session on the same canvas.
+func LoadTurnExternalAssets(db *gorm.DB, userID, turnID string) ([]ExternalAssetRef, error) {
+	id := NormalizeTurnID(turnID)
+	if db == nil || strings.TrimSpace(userID) == "" || id == "" {
+		return nil, nil
+	}
+	var row model.AssistantTurn
+	err := db.Select("turn_id", "user_id", "canvas_id", "durable_session_id", "referenced_external_assets_json").
+		Where("turn_id = ? AND user_id = ?", id, strings.TrimSpace(userID)).
+		First(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	ownRefs, err := decodeExternalAssetRefs(row.ReferencedExternalAssetsJSON)
+	if err != nil {
+		return nil, err
+	}
+	rec := Record{TurnID: row.TurnID, UserID: row.UserID, CanvasID: row.CanvasID, DurableSessionID: row.DurableSessionID}
+	sessionRefs, err := loadSessionExternalAssets(db, rec)
+	if err != nil {
+		return nil, err
+	}
+	return NormalizeExternalAssetRefs(append(sessionRefs, ownRefs...)), nil
 }

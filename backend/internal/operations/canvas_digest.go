@@ -136,6 +136,20 @@ func opCanvasDigest(ctx *Context, raw json.RawMessage) (any, error) {
 		} else if content := digestString(meta, "content"); strings.HasPrefix(content, "/api/resources/") || strings.HasPrefix(content, "http://") || strings.HasPrefix(content, "https://") {
 			entry["hasMedia"] = true
 		}
+		if ref, ok := ParseNodeProviderAsset(meta); ok && ref != nil && ref.URI != "" {
+			entry["hasMedia"] = true
+			pa := map[string]any{"uri": ref.URI}
+			if ref.SourceName != "" {
+				pa["sourceName"] = ref.SourceName
+			}
+			if len(ref.Protocols) > 0 {
+				pa["protocols"] = ref.Protocols
+			}
+			if len(ref.Models) > 0 {
+				pa["models"] = ref.Models
+			}
+			entry["providerAsset"] = pa
+		}
 		if assetID := digestString(meta, "assetId"); assetID != "" {
 			entry["assetId"] = assetID
 		}

@@ -100,6 +100,7 @@ export function createDurableSessionStore({
   enableImageFitting = true,
   maxInlineImageChars = undefined,
   nativePartStore = null,
+  instructions = undefined,
 }) {
   if (!THINKING_LEVELS.includes(thinkingLevel)) throw fail('invalid_thinking_level');
   if (typeof authorizeTurn !== 'function') throw fail('durable_authorizer_required');
@@ -302,6 +303,7 @@ export function createDurableSessionStore({
     enableImageFitting,
     maxInlineImageChars,
     nativePartStore,
+    ...(instructions !== undefined ? { instructions } : {}),
   });
   const {
     currentPath,

@@ -15,14 +15,15 @@ import (
 // GenerationTarget freezes the paid inputs confirmed by the user. Delivered
 // resource IDs may change as dependencies finish; their source node IDs may not.
 type GenerationTarget struct {
-	NodeID           string            `json:"nodeId"`
-	Title            string            `json:"title"`
-	Kind             string            `json:"kind"`
-	ModelKey         string            `json:"modelKey"`
-	Prompt           string            `json:"prompt"`
-	Parameters       map[string]string `json:"parameters"`
-	Metadata         map[string]any    `json:"metadata,omitempty"`
-	ReferenceNodeIDs []string          `json:"referenceNodeIds"`
+	NodeID           string                   `json:"nodeId"`
+	Title            string                   `json:"title"`
+	Kind             string                   `json:"kind"`
+	ModelKey         string                   `json:"modelKey"`
+	Prompt           string                   `json:"prompt"`
+	Parameters       map[string]string        `json:"parameters"`
+	Metadata         map[string]any           `json:"metadata,omitempty"`
+	ReferenceNodeIDs []string                 `json:"referenceNodeIds"`
+	ExternalAssets   []ExternalAssetTargetRef `json:"externalAssets,omitempty"`
 }
 
 // NormalizeGenerationTarget canonicalizes nil vs empty collections so legacy
@@ -38,6 +39,7 @@ func NormalizeGenerationTarget(target GenerationTarget) GenerationTarget {
 	if target.ReferenceNodeIDs == nil {
 		target.ReferenceNodeIDs = []string{}
 	}
+	target.ExternalAssets = NormalizeExternalAssetTargetRefs(target.ExternalAssets)
 	return target
 }
 
@@ -77,16 +79,17 @@ const (
 )
 
 type GenerationOrderTargetView struct {
-	NodeID           string            `json:"nodeId"`
-	Title            string            `json:"title"`
-	Kind             string            `json:"kind"`
-	Model            string            `json:"model"`
-	ModelKey         string            `json:"modelKey"`
-	Pricing          any               `json:"pricing"`
-	Prompt           string            `json:"prompt"`
-	Parameters       map[string]string `json:"parameters"`
-	Metadata         map[string]any    `json:"metadata,omitempty"`
-	ReferenceNodeIDs []string          `json:"referenceNodeIds"`
+	NodeID           string                   `json:"nodeId"`
+	Title            string                   `json:"title"`
+	Kind             string                   `json:"kind"`
+	Model            string                   `json:"model"`
+	ModelKey         string                   `json:"modelKey"`
+	Pricing          any                      `json:"pricing"`
+	Prompt           string                   `json:"prompt"`
+	Parameters       map[string]string        `json:"parameters"`
+	Metadata         map[string]any           `json:"metadata,omitempty"`
+	ReferenceNodeIDs []string                 `json:"referenceNodeIds"`
+	ExternalAssets   []ExternalAssetTargetRef `json:"externalAssets,omitempty"`
 }
 
 // GenerationOrder 是所有入口（内置助手、外部 MCP/CLI、确定性脚本）统一的生成单。
@@ -210,6 +213,7 @@ func BuildGenerationOrderTargetViews(domain Domain, targets []GenerationTarget) 
 			Parameters:       params,
 			Metadata:         target.Metadata,
 			ReferenceNodeIDs: refs,
+			ExternalAssets:   NormalizeExternalAssetTargetRefs(target.ExternalAssets),
 		})
 	}
 	return views
@@ -334,7 +338,8 @@ func admitGeneration(ctx *Context, raw json.RawMessage, mode generationAdmission
 	if external && args.ExpectedRevision != nil && currentRevision != *args.ExpectedRevision {
 		return nil, Conflict("revision_conflict", "画布已变化，请重新读取并确认生成内容", nil)
 	}
-	targets, err := GenerationTargets(ctx.Domain, doc, args.NodeIDs)
+	extResolver := externalAssetResolverFromContext(ctx)
+	targets, err := GenerationTargetsWithScope(ctx.Domain, doc, args.NodeIDs, extResolver)
 	if err != nil {
 		return nil, err
 	}
@@ -370,7 +375,7 @@ func admitGeneration(ctx *Context, raw json.RawMessage, mode generationAdmission
 		n, _ := v.(map[string]any)
 		nodes[dependencyString(n, "id")] = n
 	}
-	if err = validateGenerationDependencies(doc, nodes, args.NodeIDs, filterKind); err != nil {
+	if err = validateGenerationDependenciesWithScope(doc, nodes, args.NodeIDs, filterKind, extResolver); err != nil {
 		return nil, err
 	}
 	// 「每次问我」下 regenerate 不能自批：先在这张生成单上登记「原地重做」，
@@ -576,6 +581,14 @@ func extractSubmittedTaskIDs(submitResult any) []string {
 // GenerationTargets is shared by proposal, UI confirmation and submission so
 // the model cannot replace approved prompt/model/quantity between those steps.
 func GenerationTargets(domain Domain, doc map[string]any, ids []string) ([]GenerationTarget, error) {
+	return GenerationTargetsWithScope(domain, doc, ids, nil)
+}
+
+// GenerationTargetsWithScope builds canonical generation targets while resolving
+// inline @[external:<id>] references from node metadata or the verified session
+// scope, and runs the single-source providerAsset preflight against the target
+// channel/model.
+func GenerationTargetsWithScope(domain Domain, doc map[string]any, ids []string, scope ExternalAssetResolver) ([]GenerationTarget, error) {
 	if len(ids) == 0 {
 		return nil, InvalidArg("invalid_batch", "制作素材至少需要 1 项")
 	}
@@ -612,11 +625,8 @@ func GenerationTargets(domain Domain, doc map[string]any, ids []string) ([]Gener
 		if choice.ModelKey == "" || choice.KindMismatch {
 			return nil, PreconditionFailed("generation_model_unavailable", "素材模型暂不可用，请重新选择", nil)
 		}
-		prompt := dependencyString(meta, "composerContent")
+		prompt := effectiveGenerationPrompt(meta)
 		if prompt == "" {
-			prompt = dependencyString(meta, "prompt")
-		}
-		if strings.TrimSpace(prompt) == "" {
 			return nil, InvalidArg("missing_prompt", "制作素材缺少提示词或旁白文本")
 		}
 		parameters := map[string]string{}
@@ -663,14 +673,21 @@ func GenerationTargets(domain Domain, doc map[string]any, ids []string) ([]Gener
 		refs := make([]string, len(orderedRefs))
 		copy(refs, orderedRefs)
 		sort.Strings(refs)
+		externalAssets, extErr := resolveNodeExternalAssets(n, scope)
+		if extErr != nil {
+			return nil, extErr
+		}
+		if err := validateTargetProviderAssets(domain, choice.ModelKey, orderedRefs, nodes, externalAssets); err != nil {
+			return nil, err
+		}
 		if kind == "video" {
 			var reconcileErr error
-			metadata, reconcileErr = reconcileCanvasVideoTarget(domain, choice.ModelKey, orderedRefs, graph, meta, parameters, metadata)
+			metadata, reconcileErr = reconcileCanvasVideoTarget(domain, choice.ModelKey, orderedRefs, externalAssets, graph, meta, parameters, metadata)
 			if reconcileErr != nil {
 				return nil, reconcileErr
 			}
 		}
-		targets = append(targets, GenerationTarget{NodeID: id, Title: dependencyString(n, "title"), Kind: kind, ModelKey: choice.ModelKey, Prompt: prompt, Parameters: parameters, Metadata: metadata, ReferenceNodeIDs: refs})
+		targets = append(targets, GenerationTarget{NodeID: id, Title: dependencyString(n, "title"), Kind: kind, ModelKey: choice.ModelKey, Prompt: prompt, Parameters: parameters, Metadata: metadata, ReferenceNodeIDs: refs, ExternalAssets: externalAssets})
 	}
 	return targets, nil
 }

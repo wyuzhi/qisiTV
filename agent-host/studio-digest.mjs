@@ -1,26 +1,25 @@
 // 制作现场：把整张画布压成助手每轮都能一眼看懂的几百字，
 // 以及“上一次对话结束后别人（用户、生成任务）又改了什么”的差异说明。
 // 纯函数、无 IO、结果确定（同一画布状态永远得到同一段文字），便于提示词缓存与测试。
-import { defineDoc } from '@earendil-works/pi-durable';
-import { getCurrentSystemMessage } from '@earendil-works/pi-ai/utils/transcript';
+// 通用单调媒体裁剪与系统头归一化原语位于 ./extensions/pi-creative-media/media-retention.mjs，
+// 本文件仅绑定 BeefTV 的 <beeftv_studio>/<beeftv_plan> 摘要、持久化文档 kind 与中文占位文案。
 import {
   DEFAULT_MAX_REQUEST_BYTES,
   formatDegradedMediaPlaceholder,
 } from './extensions/pi-creative-media/media-payload.mjs';
+import {
+  DEFAULT_MIN_PRUNE_IMAGE_CHARS,
+  applyMonotoneMediaCutoff as applyGenericMonotoneMediaCutoff,
+  createMediaRetentionDoc,
+  evaluateMonotoneMediaCutoff as evaluateGenericMonotoneMediaCutoff,
+  normalizeSystemHeaderMessages as normalizeGenericSystemHeaderMessages,
+  stripHistoricalToolImages as stripGenericHistoricalToolImages,
+  syncMonotoneMediaCutoff as syncGenericMonotoneMediaCutoff,
+  withStableSystemHeader as withGenericStableSystemHeader,
+} from './extensions/pi-creative-media/media-retention.mjs';
 import { MEDIA_PART_MARKER, MEDIA_REFERENCE_MARKER } from './media-content.mjs';
 
-export const MediaRetentionDoc = defineDoc({
-  kind: 'beeftv.media_retention',
-  version: 1,
-  scope: 'conversation',
-  history: 'latest',
-  fork: 'current',
-  initial: () => ({
-    cutoffEntryId: 0,
-    cutoffMessageIndex: 0,
-  }),
-  checkpointWhen: () => true,
-});
+export const MediaRetentionDoc = createMediaRetentionDoc('beeftv.media_retention');
 
 // 单调媒体裁剪总内联图字符阈值（默认 ~4MB base64 ≈ 3MB 原始图片字节）：
 // 仅在压缩或累计内联图体积超出阈值时单调推进 cutoff，正常相邻视觉轮次绝不改写历史前缀，保护 KV Prompt Cache。
@@ -70,12 +69,6 @@ const HISTORICAL_TOOL_IMAGE_OMITTED_TEXT =
   '[此前已展示过的历史媒体预览图已在后续步骤折叠以节省上下文；如需复查概览请调 media_overview，查看原图或局部细节请调 media_inspect]';
 const HISTORICAL_FILE_IMAGE_OMITTED_TEXT =
   '[此前已展示过的文档扫描页画面已在后续步骤折叠以节省上下文；你此前据此读取并记录的内容仍然有效，如需再次查看请重新调用 file_read]';
-// 仅裁剪 >=16KB base64 的真实媒体预览图；几百字节的小占位图/图标直接保留以维持前缀缓存字节一致。
-const DEFAULT_MIN_PRUNE_IMAGE_CHARS = 16 * 1024;
-
-function isToolResultMessage(message) {
-  return message?.role === 'toolResult' || message?.role === 'tool';
-}
 
 function isFileReadToolResult(message) {
   const name = typeof message?.toolName === 'string' ? message.toolName : typeof message?.name === 'string' ? message.name : '';
@@ -85,277 +78,71 @@ function isFileReadToolResult(message) {
   return firstText.includes('"op":"file.read"') || firstText.includes('"format":"pdf-images"');
 }
 
-function isPrunableImagePart(part, minChars = DEFAULT_MIN_PRUNE_IMAGE_CHARS) {
-  return part?.type === 'image' && typeof part.data === 'string' && part.data.length >= minChars;
-}
-
-function hasPrunableImagePart(message, minChars = DEFAULT_MIN_PRUNE_IMAGE_CHARS) {
-  return Array.isArray(message?.content) && message.content.some((part) => isPrunableImagePart(part, minChars));
-}
-
-function inlineImageCharsOfMessage(message, minChars = DEFAULT_MIN_PRUNE_IMAGE_CHARS) {
-  if (!isToolResultMessage(message) || !Array.isArray(message?.content)) return 0;
-  let total = 0;
-  for (const part of message.content) {
-    if (isPrunableImagePart(part, minChars)) total += part.data.length;
-  }
-  return total;
-}
-
-function nativeMediaBytesOfText(text, nativePartStore = null) {
-  if (typeof text !== 'string' || (!text.includes(MEDIA_REFERENCE_MARKER) && !text.includes(MEDIA_PART_MARKER))) return 0;
-  let total = 0;
-  for (const line of text.split('\n')) {
-    if (line.startsWith(MEDIA_REFERENCE_MARKER)) {
-      try {
-        const ref = JSON.parse(line.slice(MEDIA_REFERENCE_MARKER.length));
-        const size = typeof nativePartStore?.statSize === 'function' ? nativePartStore.statSize(ref?.id) : 0;
-        total += size > 0 ? size : 0;
-      } catch { /* ignore malformed */ }
-    } else if (line.startsWith(MEDIA_PART_MARKER)) {
-      try {
-        const part = JSON.parse(line.slice(MEDIA_PART_MARKER.length));
-        if (typeof part?.data === 'string') total += Math.floor(part.data.length * 3 / 4);
-      } catch { /* ignore malformed */ }
-    }
-  }
-  return total;
-}
-
-function nativeMediaBytesOfMessage(message, nativePartStore = null) {
-  if (!isToolResultMessage(message)) return 0;
-  if (typeof message.content === 'string') return nativeMediaBytesOfText(message.content, nativePartStore);
-  if (!Array.isArray(message.content)) return 0;
-  let total = 0;
-  for (const part of message.content) {
-    if (part?.type === 'text' && typeof part.text === 'string') {
-      total += nativeMediaBytesOfText(part.text, nativePartStore);
-    }
-  }
-  return total;
-}
-
-function foldNativeMediaMarkersInText(text) {
-  if (typeof text !== 'string' || (!text.includes(MEDIA_REFERENCE_MARKER) && !text.includes(MEDIA_PART_MARKER))) return text;
-  let changed = false;
-  const lines = text.split('\n').map((line) => {
-    if (line.startsWith(MEDIA_REFERENCE_MARKER)) {
-      try {
-        const ref = JSON.parse(line.slice(MEDIA_REFERENCE_MARKER.length));
-        changed = true;
-        return formatDegradedMediaPlaceholder(ref, 'budget_exceeded');
-      } catch {
-        return line;
-      }
-    }
-    if (line.startsWith(MEDIA_PART_MARKER)) {
-      try {
-        const part = JSON.parse(line.slice(MEDIA_PART_MARKER.length));
-        changed = true;
-        return formatDegradedMediaPlaceholder(part, 'budget_exceeded');
-      } catch {
-        return line;
-      }
-    }
-    return line;
-  });
-  return changed ? lines.join('\n') : text;
-}
-
-function hasNativeMediaMarker(message) {
-  if (!isToolResultMessage(message)) return false;
-  if (typeof message.content === 'string') {
-    return message.content.includes(MEDIA_REFERENCE_MARKER) || message.content.includes(MEDIA_PART_MARKER);
-  }
-  return Array.isArray(message.content) && message.content.some(
-    (part) => part?.type === 'text' && typeof part.text === 'string'
-      && (part.text.includes(MEDIA_REFERENCE_MARKER) || part.text.includes(MEDIA_PART_MARKER)),
-  );
-}
-
-function foldToolMediaInMessage(message, minChars = DEFAULT_MIN_PRUNE_IMAGE_CHARS) {
-  if (!isToolResultMessage(message)) return message;
-  const hasImg = hasPrunableImagePart(message, minChars);
-  const hasNative = hasNativeMediaMarker(message);
-  if (!hasImg && !hasNative) return message;
-  if (typeof message.content === 'string') {
-    return { ...message, content: foldNativeMediaMarkersInText(message.content) };
-  }
-  const omittedText = isFileReadToolResult(message)
+function formatBeefTVOmittedImageText(message) {
+  return isFileReadToolResult(message)
     ? HISTORICAL_FILE_IMAGE_OMITTED_TEXT
     : HISTORICAL_TOOL_IMAGE_OMITTED_TEXT;
-  return {
-    ...message,
-    content: message.content.map((part) => {
-      if (isPrunableImagePart(part, minChars)) return { type: 'text', text: omittedText };
-      if (part?.type === 'text' && typeof part.text === 'string') {
-        const folded = foldNativeMediaMarkersInText(part.text);
-        if (folded !== part.text) return { ...part, text: folded };
-      }
-      return part;
-    }),
-  };
 }
 
-// 计算单调递增的媒体裁剪游标（同时覆盖内联图片与原生音视频引用，共享同一持久化 MediaRetentionDoc）：
-// - cutoffEntryId / cutoffMessageIndex 只增不减；
-// - 当游标之后累计内联大图字符数 <= maxInlineImageChars 且原生音视频字节 <= maxNativeMediaBytes 时
-//   游标纹丝不动（相邻视觉/视频轮次前缀 100% 字节一致，保护 KV Prompt Cache）；
-// - 超出预算时仅从最旧的媒体 toolResult 单调前推到满足预算为止，始终保留最新一条媒体消息。
-export function evaluateMonotoneMediaCutoff(messages = [], {
-  cutoffEntryId = 0,
-  cutoffMessageIndex = 0,
-  messageEntryId = null,
-  maxInlineImageChars = DEFAULT_MAX_INLINE_IMAGE_CHARS,
-  maxNativeMediaBytes = DEFAULT_MAX_REQUEST_BYTES,
-  minImageChars = DEFAULT_MIN_PRUNE_IMAGE_CHARS,
-  nativePartStore = null,
-} = {}) {
-  const useEntryIds = messageEntryId instanceof Map && messageEntryId.size > 0;
-  let nextCutoffEntryId = Number.isFinite(cutoffEntryId) && cutoffEntryId > 0 ? Math.trunc(cutoffEntryId) : 0;
-  let nextCutoffMessageIndex = Number.isFinite(cutoffMessageIndex) && cutoffMessageIndex > 0 ? Math.trunc(cutoffMessageIndex) : 0;
+const BEEFTV_RETENTION_DEFAULTS = {
+  mediaPartMarker: MEDIA_PART_MARKER,
+  mediaReferenceMarker: MEDIA_REFERENCE_MARKER,
+  formatOmittedImageText: formatBeefTVOmittedImageText,
+  formatDegradedNativePlaceholder: (refOrPart) => formatDegradedMediaPlaceholder(refOrPart, 'budget_exceeded'),
+};
 
-  const retained = [];
-  let retainedChars = 0;
-  let retainedNativeBytes = 0;
-  for (let idx = 0; idx < messages.length; idx += 1) {
-    const message = messages[idx];
-    const chars = inlineImageCharsOfMessage(message, minImageChars);
-    const nativeBytes = nativeMediaBytesOfMessage(message, nativePartStore);
-    if (chars <= 0 && nativeBytes <= 0) continue;
-    const entryId = useEntryIds ? messageEntryId.get(message) : undefined;
-    const alreadyFolded = useEntryIds && typeof entryId === 'number'
-      ? entryId <= nextCutoffEntryId
-      : idx < nextCutoffMessageIndex;
-    if (alreadyFolded) continue;
-    retained.push({ idx, entryId, chars, nativeBytes });
-    retainedChars += chars;
-    retainedNativeBytes += nativeBytes;
-  }
-
-  const imageLimit = Number.isFinite(maxInlineImageChars) && maxInlineImageChars > 0
-    ? maxInlineImageChars
-    : DEFAULT_MAX_INLINE_IMAGE_CHARS;
-  const nativeLimit = Number.isFinite(maxNativeMediaBytes) && maxNativeMediaBytes > 0
-    ? maxNativeMediaBytes
-    : DEFAULT_MAX_REQUEST_BYTES;
-
-  let advanced = false;
-  if ((retainedChars > imageLimit || retainedNativeBytes > nativeLimit) && retained.length > 1) {
-    let remainingChars = retainedChars;
-    let remainingNative = retainedNativeBytes;
-    // 至少保留最新 1 条媒体 toolResult，避免单条超标把当前正在看的媒体也折叠掉。
-    for (let i = 0; i < retained.length - 1 && (remainingChars > imageLimit || remainingNative > nativeLimit); i += 1) {
-      const item = retained[i];
-      remainingChars -= item.chars;
-      remainingNative -= item.nativeBytes;
-      if (useEntryIds && typeof item.entryId === 'number') {
-        if (item.entryId > nextCutoffEntryId) {
-          nextCutoffEntryId = item.entryId;
-          advanced = true;
-        }
-      } else {
-        const candidateIdx = item.idx + 1;
-        if (candidateIdx > nextCutoffMessageIndex) {
-          nextCutoffMessageIndex = candidateIdx;
-          advanced = true;
-        }
-      }
-    }
-  }
-
-  return {
-    cutoffEntryId: nextCutoffEntryId,
-    cutoffMessageIndex: nextCutoffMessageIndex,
-    advanced,
-    retainedImageChars: retainedChars,
-    retainedNativeBytes,
-  };
-}
-
-// 依据已持久化的单调游标折叠旧媒体预览图与原生音视频引用（纯函数，不原地修改原消息数组）。
-export function applyMonotoneMediaCutoff(messages = [], {
-  cutoffEntryId = 0,
-  cutoffMessageIndex = 0,
-  messageEntryId = null,
-  minImageChars = DEFAULT_MIN_PRUNE_IMAGE_CHARS,
-} = {}) {
-  const useEntryIds = messageEntryId instanceof Map && messageEntryId.size > 0;
-  const entryCutoff = Number.isFinite(cutoffEntryId) && cutoffEntryId > 0 ? Math.trunc(cutoffEntryId) : 0;
-  const indexCutoff = Number.isFinite(cutoffMessageIndex) && cutoffMessageIndex > 0 ? Math.trunc(cutoffMessageIndex) : 0;
-  if (entryCutoff <= 0 && indexCutoff <= 0) return messages;
-  return messages.map((message, idx) => {
-    if (!isToolResultMessage(message) || (!hasPrunableImagePart(message, minImageChars) && !hasNativeMediaMarker(message))) return message;
-    const entryId = useEntryIds ? messageEntryId.get(message) : undefined;
-    const shouldFold = useEntryIds && typeof entryId === 'number'
-      ? entryId <= entryCutoff
-      : idx < indexCutoff;
-    return shouldFold ? foldToolMediaInMessage(message, minImageChars) : message;
+export function evaluateMonotoneMediaCutoff(messages = [], options = {}) {
+  return evaluateGenericMonotoneMediaCutoff(messages, {
+    maxInlineImageChars: DEFAULT_MAX_INLINE_IMAGE_CHARS,
+    maxNativeMediaBytes: DEFAULT_MAX_REQUEST_BYTES,
+    minImageChars: DEFAULT_MIN_PRUNE_IMAGE_CHARS,
+    mediaPartMarker: MEDIA_PART_MARKER,
+    mediaReferenceMarker: MEDIA_REFERENCE_MARKER,
+    ...options,
   });
 }
 
-// 读取并按需单调推进持久化 MediaRetentionDoc 游标。
-export async function syncMonotoneMediaCutoff(runtime, context, messages, messageEntryId, {
-  maxInlineImageChars = DEFAULT_MAX_INLINE_IMAGE_CHARS,
-  maxNativeMediaBytes = DEFAULT_MAX_REQUEST_BYTES,
-  minImageChars = DEFAULT_MIN_PRUNE_IMAGE_CHARS,
-  nativePartStore = null,
-} = {}) {
-  const snap = await runtime.snapshot(MediaRetentionDoc, runtime.conversationId, context).catch(() => null);
-  const cutoffEval = evaluateMonotoneMediaCutoff(messages, {
-    cutoffEntryId: snap?.cutoffEntryId || 0,
-    cutoffMessageIndex: snap?.cutoffMessageIndex || 0,
-    messageEntryId,
-    maxInlineImageChars,
-    maxNativeMediaBytes,
-    minImageChars,
-    nativePartStore,
+export function applyMonotoneMediaCutoff(messages = [], options = {}) {
+  return applyGenericMonotoneMediaCutoff(messages, {
+    minImageChars: DEFAULT_MIN_PRUNE_IMAGE_CHARS,
+    ...BEEFTV_RETENTION_DEFAULTS,
+    ...options,
   });
-  if (cutoffEval.advanced) {
-    await runtime.commit(async (tx) => {
-      const retention = await tx.doc(MediaRetentionDoc, runtime.conversationId);
-      if (cutoffEval.cutoffEntryId > (retention.cutoffEntryId || 0)) {
-        retention.cutoffEntryId = cutoffEval.cutoffEntryId;
-      }
-      if (cutoffEval.cutoffMessageIndex > (retention.cutoffMessageIndex || 0)) {
-        retention.cutoffMessageIndex = cutoffEval.cutoffMessageIndex;
-      }
-      return undefined;
-    }, context).catch(() => {});
-  }
-  return cutoffEval;
 }
 
-// Pin stable system sections from the initial system message in deterministic
-// key order (instructions first, beeftv_skill_catalog second), falling back to
-// getCurrentSystemMessage only if a section was absent on messages[0]. Even if
-// a session is reopened after a restart and a later turn emits a modified catalog
-// delta, pinning from messages[0] keeps the leading header byte-identical.
-export function normalizeSystemHeaderMessages(messages = []) {
-  const firstSystemIdx = messages.findIndex((m) => m && m.role === 'system');
-  if (firstSystemIdx < 0) return messages.slice();
-  const initialSections = messages[firstSystemIdx]?.sections || {};
-  const replayed = getCurrentSystemMessage(messages);
-  const rawSections = replayed?.sections || {};
-  const orderedSections = {};
-  for (const key of HEADER_SECTION_ORDER) {
-    const initialVal = initialSections[key];
-    const val = typeof initialVal === 'string' && initialVal.length > 0 ? initialVal : rawSections[key];
-    if (typeof val === 'string' && val.length > 0 && !(key in initialSections && initialVal === null)) {
-      orderedSections[key] = val;
-    }
-  }
-  return messages.flatMap((message, idx) => {
-    if (!message || message.role !== 'system') return [message];
-    if (idx === firstSystemIdx) {
-      return [{ ...message, content: '', sections: orderedSections }];
-    }
-    const hasToolsAdded = Array.isArray(message.toolsAdded) && message.toolsAdded.length > 0;
-    const hasToolsRemoved = Array.isArray(message.toolsRemoved) && message.toolsRemoved.length > 0;
-    if (!hasToolsAdded && !hasToolsRemoved) return [];
-    const nextMsg = { ...message, content: '' };
-    delete nextMsg.sections;
-    return [nextMsg];
+export function stripHistoricalToolImages(messages = [], options = {}) {
+  return stripGenericHistoricalToolImages(messages, {
+    minImageChars: DEFAULT_MIN_PRUNE_IMAGE_CHARS,
+    ...BEEFTV_RETENTION_DEFAULTS,
+    ...options,
+  });
+}
+
+export async function syncMonotoneMediaCutoff(runtime, context, messages, messageEntryId, options = {}) {
+  return syncGenericMonotoneMediaCutoff(runtime, context, messages, messageEntryId, {
+    doc: MediaRetentionDoc,
+    maxInlineImageChars: DEFAULT_MAX_INLINE_IMAGE_CHARS,
+    maxNativeMediaBytes: DEFAULT_MAX_REQUEST_BYTES,
+    minImageChars: DEFAULT_MIN_PRUNE_IMAGE_CHARS,
+    mediaPartMarker: MEDIA_PART_MARKER,
+    mediaReferenceMarker: MEDIA_REFERENCE_MARKER,
+    ...options,
+  });
+}
+
+export function normalizeSystemHeaderMessages(messages = [], options = {}) {
+  return normalizeGenericSystemHeaderMessages(messages, {
+    headerSectionOrder: HEADER_SECTION_ORDER,
+    ...options,
+  });
+}
+
+export function withStableSystemHeader(messages = [], options = {}) {
+  return withGenericStableSystemHeader(messages, {
+    headerSectionOrder: HEADER_SECTION_ORDER,
+    minImageChars: DEFAULT_MIN_PRUNE_IMAGE_CHARS,
+    ...BEEFTV_RETENTION_DEFAULTS,
+    ...options,
   });
 }
 
@@ -372,17 +159,6 @@ export function withCurrentStudio(messages, digest, options = {}) {
     messageEntryId = null,
     minImageChars = DEFAULT_MIN_PRUNE_IMAGE_CHARS,
   } = options || {};
-  const normalized = applyMonotoneMediaCutoff(
-    normalizeSystemHeaderMessages(messages).filter(
-      (message, idx, arr) => !(idx === arr.length - 1 && message?.transientStudioTail === true),
-    ),
-    {
-      cutoffEntryId: mediaCutoffEntryId,
-      cutoffMessageIndex: mediaCutoffMessageIndex,
-      messageEntryId,
-      minImageChars,
-    },
-  );
   const tailBlocks = [];
   if (typeof restoredSkillsText === 'string' && restoredSkillsText.trim()) {
     tailBlocks.push(restoredSkillsText.trim());
@@ -401,18 +177,15 @@ export function withCurrentStudio(messages, digest, options = {}) {
       '当前画布无法读取，现场状态未知。不要使用历史快照推断当前内容；本次相关写入已暂停，请说明读取失败后再继续。';
     tailBlocks.push(`<beeftv_studio>\n${studioText}\n</beeftv_studio>`);
   }
-  if (tailBlocks.length === 0) {
-    return normalized;
-  }
-  return [
-    ...normalized,
-    {
-      role: 'user',
-      transientStudioTail: true,
-      content: [{ type: 'text', text: tailBlocks.join('\n\n') }],
-      timestamp: Date.now(),
-    },
-  ];
+  return withStableSystemHeader(messages, {
+    isTransientTailMessage: (message) => message?.transientStudioTail === true,
+    transientTailProperties: { transientStudioTail: true },
+    tailBlocks,
+    mediaCutoffEntryId,
+    mediaCutoffMessageIndex,
+    messageEntryId,
+    minImageChars,
+  });
 }
 
 const clip = (value, limit) => {
@@ -425,7 +198,7 @@ export function nodeState(node) {
   const meta = node?.metadata || {};
   if (meta.status === 'loading' || meta.taskStatus === 'queued' || meta.taskStatus === 'running') return 'running';
   if (meta.status === 'error' || meta.taskStatus === 'failed') return 'failed';
-  if (meta.status === 'success' || meta.assetId || meta.storageKey) return 'done';
+  if (meta.status === 'success' || meta.assetId || meta.storageKey || meta.providerAsset?.uri) return 'done';
   return 'empty';
 }
 const STATE_LABEL = { done: '完成', running: '生成中', failed: '失败', empty: '空' };
@@ -452,7 +225,7 @@ function contentFingerprint(node) {
   const meta = node?.metadata || {};
   return fnv(JSON.stringify([node?.title, meta.content, meta.composerContent, meta.prompt, meta.model, meta.seconds, meta.size, meta.quality,
     meta.vquality, meta.generateAudio, meta.videoH3Options, meta.videoMiddleFrameTime, meta.seedreamOptimize,
-    meta.count, meta.assetId, meta.storyboard?.rows]));
+    meta.count, meta.assetId, meta.providerAsset?.uri, meta.externalAssetReferences, meta.storyboard?.rows]));
 }
 
 function storyboardRows(node) {

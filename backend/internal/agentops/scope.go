@@ -20,6 +20,7 @@ type AssistantScope struct {
 	AssetIDs       map[string]bool
 	CanvasIDs      map[string]bool
 	ResourceIDs    map[string]bool
+	ExternalAssets map[string]assistantturns.ExternalAssetRef
 	TaskIDs        map[string]bool
 	// SkillPins holds exact pin identities selected in this round or in an
 	// earlier round of the same conversation; a loaded skill stays readable.
@@ -202,6 +203,31 @@ func (s *AssistantScope) canvasAllowed(canvasID string) bool {
 
 func (s *AssistantScope) projectReferenceAllowed(kind, id string) bool {
 	return id != "" && s.ProjectReference != nil && s.ProjectReference(kind, id) == nil
+}
+
+// ExternalAsset resolves a Go-validated external plugin asset attached in this
+// turn or an earlier turn of the same session. Accepts either canonical
+// `external:<source>:<id>` or bare `<source>:<id>`.
+func (s *AssistantScope) ExternalAsset(id string) (assistantturns.ExternalAssetRef, bool) {
+	if s == nil || len(s.ExternalAssets) == 0 {
+		return assistantturns.ExternalAssetRef{}, false
+	}
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" {
+		return assistantturns.ExternalAssetRef{}, false
+	}
+	if ref, ok := s.ExternalAssets[trimmed]; ok {
+		return ref, true
+	}
+	canonical := trimmed
+	if !strings.HasPrefix(canonical, "external:") {
+		canonical = "external:" + canonical
+	}
+	if ref, ok := s.ExternalAssets[canonical]; ok {
+		return ref, true
+	}
+	ref, ok := s.ExternalAssets[strings.TrimPrefix(trimmed, "external:")]
+	return ref, ok
 }
 
 func denied(message string) *Error {

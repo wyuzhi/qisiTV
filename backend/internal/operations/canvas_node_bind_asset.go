@@ -3,11 +3,13 @@ package operations
 import (
 	"encoding/json"
 	"strings"
+
+	"infinite-canvas/backend/internal/protocol"
 )
 
 func registerCanvasNodeBindAsset(r *Registry) {
-	r.Register(Op{AssistantCanvas: true, ID: "canvas.node.bind_asset", Summary: "把素材库素材绑定到同类型节点", Scope: ScopeCanvas,
-		Params: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"canvasId":{"type":"string"},"nodeId":{"type":"string"},"assetId":{"type":"string"},"resourceId":{"type":"string"},"expectedRevision":{"type":"integer","minimum":0}},"required":["canvasId","nodeId","assetId","expectedRevision"]}`), Handler: opCanvasNodeBindAsset})
+	r.Register(Op{AssistantCanvas: true, ID: "canvas.node.bind_asset", Summary: "把素材库或本会话已验证的外部素材绑定到同类型节点", Scope: ScopeCanvas,
+		Params: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"canvasId":{"type":"string"},"nodeId":{"type":"string"},"assetId":{"type":"string"},"resourceId":{"type":"string"},"externalAssetId":{"type":"string"},"expectedRevision":{"type":"integer","minimum":0}},"required":["canvasId","nodeId","expectedRevision"]}`), Handler: opCanvasNodeBindAsset})
 }
 
 func opCanvasNodeBindAsset(ctx *Context, raw json.RawMessage) (any, error) {
@@ -16,15 +18,27 @@ func opCanvasNodeBindAsset(ctx *Context, raw json.RawMessage) (any, error) {
 		NodeID           string `json:"nodeId"`
 		AssetID          string `json:"assetId"`
 		ResourceID       string `json:"resourceId"`
+		ExternalAssetID  string `json:"externalAssetId"`
 		ExpectedRevision *int64 `json:"expectedRevision"`
 	}
 	if err := decodeParams(raw, &args); err != nil {
 		return nil, err
 	}
-	if strings.TrimSpace(args.CanvasID) == "" || strings.TrimSpace(args.NodeID) == "" || strings.TrimSpace(args.AssetID) == "" || args.ExpectedRevision == nil || *args.ExpectedRevision < 0 {
-		return nil, InvalidArg("invalid_params", "画布、节点、素材和当前版本必填")
+	assetID := strings.TrimSpace(args.AssetID)
+	externalAssetID := strings.TrimSpace(args.ExternalAssetID)
+	if strings.TrimSpace(args.CanvasID) == "" || strings.TrimSpace(args.NodeID) == "" || args.ExpectedRevision == nil || *args.ExpectedRevision < 0 {
+		return nil, InvalidArg("invalid_params", "画布、节点和当前版本必填")
 	}
-	asset, err := ctx.Domain.OwnedAsset(ctx.UserID, args.AssetID)
+	if (assetID == "" && externalAssetID == "") || (assetID != "" && externalAssetID != "") {
+		return nil, InvalidArg("invalid_params", "assetId 与 externalAssetId 必须二选一")
+	}
+	if externalAssetID != "" {
+		if strings.TrimSpace(args.ResourceID) != "" {
+			return nil, InvalidArg("invalid_params", "绑定外部素材时不能同时指定 resourceId")
+		}
+		return bindExternalAssetToNode(ctx, args.CanvasID, args.NodeID, externalAssetID, *args.ExpectedRevision)
+	}
+	asset, err := ctx.Domain.OwnedAsset(ctx.UserID, assetID)
 	if err != nil {
 		return nil, mapDomainError(err)
 	}
@@ -98,7 +112,7 @@ func opCanvasNodeBindAsset(ctx *Context, raw json.RawMessage) (any, error) {
 	metadata["status"] = "success"
 	metadata["mimeType"] = resource.MimeType
 	metadata["bytes"] = resource.Size
-	for _, key := range []string{"width", "height", "naturalWidth", "naturalHeight", "durationMs"} {
+	for _, key := range []string{"width", "height", "naturalWidth", "naturalHeight", "durationMs", "providerAsset"} {
 		delete(metadata, key)
 	}
 	if resource.Width > 0 {
@@ -123,4 +137,91 @@ func opCanvasNodeBindAsset(ctx *Context, raw json.RawMessage) (any, error) {
 		return nil, mapDomainError(err)
 	}
 	return map[string]any{"canvasId": args.CanvasID, "nodeId": args.NodeID, "assetId": asset.ID, "resourceId": resource.ID, "node": node, "revision": summary.Revision, "referenceBound": true}, nil
+}
+
+func bindExternalAssetToNode(ctx *Context, canvasID, nodeID, externalAssetID string, expectedRevision int64) (any, error) {
+	resolver := externalAssetResolverFromContext(ctx)
+	if resolver == nil {
+		return nil, PermissionDenied("external_asset_not_authorized", "这个外部素材未在本次对话中验证，请先由用户在界面 @ 引用后再绑定")
+	}
+	ext, ok := resolver.ExternalAsset(externalAssetID)
+	if !ok || protocol.CustomMediaURIScheme(ext.ProviderAsset.URI) == "" {
+		return nil, PermissionDenied("external_asset_not_authorized", "这个外部素材未在本次对话中验证或标识无效，请由用户在界面重新 @ 引用后再绑定")
+	}
+	kind := strings.ToLower(strings.TrimSpace(ext.Kind))
+	if kind != "image" && kind != "video" && kind != "audio" {
+		return nil, InvalidArg("unsupported_asset_kind", "只能绑定图片、视频或音频外部素材")
+	}
+	canvasRaw, err := ctx.Domain.UserCanvasProject(ctx.UserID, canvasID)
+	if err != nil {
+		return nil, mapDomainError(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(canvasRaw, &doc); err != nil {
+		return nil, AsError(err)
+	}
+	if revision := canvasRevision(doc); revision != expectedRevision {
+		return nil, Conflict("revision_conflict", "画布已变化，请重新读取", map[string]any{"currentRevision": revision})
+	}
+	node := findDocNode(doc, nodeID)
+	if node == nil {
+		return nil, NotFound("node_not_found", "节点不属于指定画布")
+	}
+	if node["type"] != kind {
+		return nil, InvalidArg("node_kind_mismatch", "外部素材与参考节点类型不一致")
+	}
+	metadata, _ := node["metadata"].(map[string]any)
+	if metadata == nil {
+		metadata = map[string]any{}
+		node["metadata"] = metadata
+	}
+	if taskID, _ := metadata["taskId"].(string); taskID != "" {
+		return nil, PreconditionFailed("node_has_task", "请使用独立参考节点，不覆盖已有任务节点", nil)
+	}
+	metadata["assetId"] = ext.ID
+	metadata["providerAsset"] = ext.ProviderAsset
+	delete(metadata, "storageKey")
+	if strings.TrimSpace(ext.PreviewURL) != "" {
+		metadata["content"] = strings.TrimSpace(ext.PreviewURL)
+	} else {
+		delete(metadata, "content")
+	}
+	metadata["nodeRole"] = "result"
+	metadata["resultOrigin"] = "library"
+	metadata["status"] = "success"
+	for _, key := range []string{"width", "height", "naturalWidth", "naturalHeight", "durationMs", "bytes", "mimeType", "previewContent", "fileUpload"} {
+		delete(metadata, key)
+	}
+	if strings.TrimSpace(ext.MimeType) != "" {
+		metadata["mimeType"] = strings.TrimSpace(ext.MimeType)
+	}
+	if ext.Width > 0 {
+		metadata["width"] = ext.Width
+		metadata["naturalWidth"] = ext.Width
+	}
+	if ext.Height > 0 {
+		metadata["height"] = ext.Height
+		metadata["naturalHeight"] = ext.Height
+	}
+	if ext.DurationMs > 0 {
+		metadata["durationMs"] = ext.DurationMs
+	}
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		return nil, AsError(err)
+	}
+	summary, _, err := ctx.Domain.CommitUserCanvasDocument(ctx.UserID, canvasID, expectedRevision, encoded)
+	if err != nil {
+		return nil, mapDomainError(err)
+	}
+	return map[string]any{
+		"canvasId":        canvasID,
+		"nodeId":          nodeID,
+		"assetId":         ext.ID,
+		"externalAssetId": ext.ID,
+		"providerAsset":   ext.ProviderAsset,
+		"node":            node,
+		"revision":        summary.Revision,
+		"referenceBound":  true,
+	}, nil
 }

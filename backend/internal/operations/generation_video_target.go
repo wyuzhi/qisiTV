@@ -86,7 +86,7 @@ func normalizeVideoGenerationControls(controls *modelcatalog.VideoGenerationCont
 	return next, true
 }
 
-func reconcileCanvasVideoTarget(domain Domain, modelKey string, refs []string, graph generationDependencyGraph, nodeMeta map[string]any, parameters map[string]string, metadata map[string]any) (map[string]any, error) {
+func reconcileCanvasVideoTarget(domain Domain, modelKey string, refs []string, externalAssets []ExternalAssetTargetRef, graph generationDependencyGraph, nodeMeta map[string]any, parameters map[string]string, metadata map[string]any) (map[string]any, error) {
 	if strings.TrimSpace(dependencyString(nodeMeta, "videoDraftTaskId")) != "" {
 		return metadata, nil
 	}
@@ -167,6 +167,16 @@ func reconcileCanvasVideoTarget(domain Domain, modelKey string, refs []string, g
 			audioCount++
 		}
 	}
+	for _, ext := range externalAssets {
+		switch ext.Kind {
+		case "image":
+			imageCount++
+		case "video":
+			videoCount++
+		case "audio":
+			audioCount++
+		}
+	}
 	visualCount := imageCount + characterCount
 	supportsRefVideo := videoProfile != nil && slices.Contains(videoProfile.Operations, "reference_to_video")
 	supportsImageVideo := videoProfile == nil || slices.Contains(videoProfile.Operations, "image_to_video")
@@ -210,7 +220,7 @@ func reconcileCanvasVideoTarget(domain Domain, modelKey string, refs []string, g
 		}
 		metadata["videoEditOperation"] = nextOp
 	}
-	if nextOp == "image_to_video" && !hasExplicitFrame && videoCount == 0 && characterCount == 0 && len(directImageRefIDs) > 0 && len(directImageRefIDs) <= frameMaxImages && audioCount <= frameMaxAudios {
+	if nextOp == "image_to_video" && !hasExplicitFrame && videoCount == 0 && characterCount == 0 && len(directImageRefIDs) > 0 && len(directImageRefIDs) == imageCount && len(directImageRefIDs) <= frameMaxImages && audioCount <= frameMaxAudios {
 		parameters["videoStartFrameNodeId"] = directImageRefIDs[0]
 		if frameMaxImages >= 2 && len(directImageRefIDs) == 2 {
 			parameters["videoEndFrameNodeId"] = directImageRefIDs[1]

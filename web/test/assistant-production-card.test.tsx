@@ -599,3 +599,64 @@ test("single-step and single-kind proposals do not label the confirmation button
     expect(stagedHtml).not.toContain("确认并制作整片");
     expect(stagedHtml).not.toContain("声音、字幕和剪辑");
 });
+
+test("proposal card displays external asset source and title before spend confirmation even when referenceNodeIds is empty", () => {
+    const extProposal: AssistantGenerationProposal = {
+        proposalId: "gp-ext-only",
+        kind: "video",
+        nodeIds: ["vid-ext"],
+        model: "partner-v1",
+        modelKey: "partner::partner-v1",
+        production: {
+            targets: [{
+                nodeId: "vid-ext",
+                title: "雨夜镜头",
+                kind: "video",
+                modelKey: "partner::partner-v1",
+                prompt: "用 @[external:partner:scene-1] 拍一段雨夜推进",
+                parameters: { seconds: "5", count: "1" },
+                referenceNodeIds: [],
+                externalAssets: [{
+                    id: "external:partner:scene-1",
+                    title: "雨夜街景",
+                    kind: "image",
+                    providerAsset: {
+                        uri: "qasset://partner/scene-1",
+                        sourceId: "partner",
+                        sourceName: "合作方素材库",
+                    },
+                }],
+            }],
+            estimate: { amount: 0, priced: 0, unknown: 1, text: "预计费用：自带 Key 的渠道暂无价格，按该渠道实际计费" },
+        },
+        source: { canvasId: "canvas", canvasRevision: 1, modelConfigRevision: 1 },
+    };
+
+    const text = assistantProposalText(extProposal);
+    expect(text).toContain("参考：外部素材：合作方素材库 · 雨夜街景（图片）");
+
+    const html = renderToStaticMarkup(
+        <CanvasAssistantTurnView
+            turn={{
+                turnId: "turn-ext-proposal",
+                userText: "用外部素材生成视频",
+                selectedNodeIds: [],
+                reply: "已准备好使用外部素材的视频生成方案。",
+                toolCalls: [],
+                change: null,
+                error: null,
+                cancelled: false,
+                createdAt: "2026-12-03",
+                proposals: [extProposal],
+            }}
+            handledProposals={new Set()}
+            nodes={[]}
+            onLocate={() => {}}
+            onUndo={() => {}}
+            onRunProposal={() => {}}
+            onDismissProposal={() => {}}
+        />,
+    );
+    expect(html).toContain("参考：外部素材：合作方素材库 · 雨夜街景（图片）");
+    expect(html).toContain("确认并生成");
+});

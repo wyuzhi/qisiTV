@@ -353,15 +353,26 @@ func (r *Registry) Execute(req Request) (Result, error) {
 			// Binding also reads an asset. Authorize before opening the write
 			// transaction: project membership uses the shared SQLite connection.
 			var asset struct {
-				AssetID string `json:"assetId"`
+				AssetID         string `json:"assetId"`
+				ExternalAssetID string `json:"externalAssetId"`
 			}
 			if err := json.Unmarshal(params, &asset); err != nil {
 				return Result{}, InvalidArg("invalid_params", "参数必须是 JSON 对象")
 			}
-			readParams, _ := json.Marshal(map[string]string{"assetId": asset.AssetID})
-			read := assetGetOperation()
-			if err := caller.Scope.Allows(&read, readParams); err != nil {
-				return Result{}, err
+			if strings.TrimSpace(asset.ExternalAssetID) != "" && strings.TrimSpace(asset.AssetID) == "" {
+				resolver, ok := caller.Scope.(ExternalAssetResolver)
+				if !ok || resolver == nil {
+					return Result{}, PermissionDenied("external_asset_not_authorized", "这个外部素材未在本次对话中验证，请先由用户在界面 @ 引用后再绑定")
+				}
+				if _, found := resolver.ExternalAsset(asset.ExternalAssetID); !found {
+					return Result{}, PermissionDenied("external_asset_not_authorized", "这个外部素材未在本次对话中验证或标识无效，请由用户在界面重新 @ 引用后再绑定")
+				}
+			} else {
+				readParams, _ := json.Marshal(map[string]string{"assetId": asset.AssetID})
+				read := assetGetOperation()
+				if err := caller.Scope.Allows(&read, readParams); err != nil {
+					return Result{}, err
+				}
 			}
 		}
 	}

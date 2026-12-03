@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { CanvasResourceMentionTextarea } from "@/components/canvas/canvas-resource-mention-textarea";
 import { CANVAS_OUTLINE_NODE_DND_TYPE, parseCanvasNodeDragPayload } from "@/lib/canvas/canvas-node-dnd";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
+import type { ProviderExternalAssetSnapshot } from "@/lib/provider-external-assets";
 import type { AssistantContextUsage, AssistantPermissionMode, AssistantProductionMandate, AssistantSkillSelection, AssistantThinkingLevel, CreateAssistantMandateInput } from "@/services/api/agent-assistant";
 import type { Skill } from "@/services/api/skills";
 import { formatMandateCny } from "./canvas-assistant-approval-card";
@@ -96,6 +97,8 @@ type Props = {
     disabled: boolean;
     disabledReason?: string;
     references: CanvasResourceReference[];
+    persistedExternalReferences?: Record<string, ProviderExternalAssetSnapshot>;
+    onSelectExternalReference?: (reference: CanvasResourceReference) => void;
     selectedCount: number;
     selectionAttached: boolean;
     onDetachSelection: () => void;
@@ -148,6 +151,8 @@ export function CanvasAssistantComposer({
     disabled,
     disabledReason,
     references,
+    persistedExternalReferences,
+    onSelectExternalReference,
     selectedCount,
     selectionAttached,
     onDetachSelection,
@@ -411,6 +416,9 @@ export function CanvasAssistantComposer({
                         }}
                         onSubmit={() => { if (canSend) onSend(); }}
                         includeAssetLibrary
+                        includeExternalAssets
+                        persistedExternalReferences={persistedExternalReferences}
+                        onSelectExternalReference={onSelectExternalReference}
                         containerClassName="h-full min-h-0"
                         className="thin-scrollbar h-full w-full resize-none overflow-y-auto border-none bg-transparent px-1.5 py-1 text-[var(--fs-caption)] leading-[21px] !shadow-none !outline-none !ring-0 focus:!shadow-none focus:!outline-none focus:!ring-0 placeholder:text-[var(--muted-foreground)]"
                         onContentSizeChange={setContentHeight}

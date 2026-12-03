@@ -227,7 +227,8 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 	if depKind == "mixed" {
 		depKind = ""
 	}
-	if err := validateGenerationDependencies(doc, owned, nodeIDs, depKind); err != nil {
+	extResolver := externalAssetResolverFromContext(ctx)
+	if err := validateGenerationDependenciesWithScope(doc, owned, nodeIDs, depKind, extResolver); err != nil {
 		return nil, err
 	}
 	proposalID := newProposalID()
@@ -245,10 +246,7 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		id := item.nodeID
 		node := owned[id]
 		meta := dependencyMetadata(node)
-		prompt := dependencyString(meta, "composerContent")
-		if prompt == "" {
-			prompt = dependencyString(meta, "prompt")
-		}
+		prompt := effectiveGenerationPrompt(meta)
 		paramsMap := map[string]string{}
 		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seedreamOptimize", "seedreamOutputFormat", "seedreamWatermark", "seconds", "vquality", "generateAudio", "watermark", "returnLastFrame", "videoWebSearch", "audioVoice", "audioFormat", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
 			if v, ok := meta[key]; ok && v != nil && fmt.Sprint(v) != "" {
@@ -273,7 +271,14 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		if refs == nil {
 			refs = []string{}
 		}
-		targetsSummary = append(targetsSummary, map[string]any{
+		externalAssets, extErr := resolveNodeExternalAssets(node, extResolver)
+		if extErr != nil {
+			return nil, extErr
+		}
+		if err := validateTargetProviderAssets(ctx.Domain, item.choice.ModelKey, refs, owned, externalAssets); err != nil {
+			return nil, err
+		}
+		summaryItem := map[string]any{
 			"nodeId":           id,
 			"title":            dependencyString(node, "title"),
 			"kind":             item.kind,
@@ -283,7 +288,11 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 			"prompt":           prompt,
 			"parameters":       paramsMap,
 			"referenceNodeIds": refs,
-		})
+		}
+		if len(externalAssets) > 0 {
+			summaryItem["externalAssets"] = externalAssets
+		}
+		targetsSummary = append(targetsSummary, summaryItem)
 		fallbackTargets = append(fallbackTargets, GenerationTarget{
 			NodeID:           id,
 			Title:            dependencyString(node, "title"),
@@ -292,6 +301,7 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 			Prompt:           prompt,
 			Parameters:       paramsMap,
 			ReferenceNodeIDs: refs,
+			ExternalAssets:   externalAssets,
 		})
 	}
 	orderEstimate := EstimateGenerationCost(ctx.Domain, estimateGenerationTargets(owned, fallbackTargets))
@@ -313,7 +323,7 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 	}
 	var proposedTargets []GenerationTarget
 	if len(args.ProductionNodeIDs) > 0 {
-		targets, err := GenerationTargets(ctx.Domain, doc, args.ProductionNodeIDs)
+		targets, err := GenerationTargetsWithScope(ctx.Domain, doc, args.ProductionNodeIDs, extResolver)
 		if err != nil {
 			return nil, err
 		}
@@ -341,7 +351,7 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 	_, hasOrderRecorder := ctx.Domain.(GenerationOrderRecorder)
 	if len(proposedTargets) == 0 {
 		if strings.TrimSpace(ctx.TurnID) != "" || (hasOrderRecorder && !ctx.Caller.ReadOnly) {
-			targets, err := GenerationTargets(ctx.Domain, doc, nodeIDs)
+			targets, err := GenerationTargetsWithScope(ctx.Domain, doc, nodeIDs, extResolver)
 			if err != nil {
 				return nil, AsError(err)
 			}
@@ -786,6 +796,22 @@ func opCanvasDocumentCommit(ctx *Context, params json.RawMessage) (any, error) {
 	if len(args.Document) == 0 || strings.TrimSpace(string(args.Document)) == "null" {
 		return nil, InvalidArg("invalid_params", "document 必填")
 	}
+	if ctx.Caller.Kind == CallerAssistant || strings.TrimSpace(ctx.TurnID) != "" {
+		var nextDoc map[string]any
+		if err := json.Unmarshal(args.Document, &nextDoc); err != nil || nextDoc == nil {
+			return nil, InvalidArg("invalid_params", "document 必须是合法的 JSON 对象")
+		}
+		rawNodes := canvasNodes(nextDoc)
+		nextNodes := make([]map[string]any, 0, len(rawNodes))
+		for _, item := range rawNodes {
+			if node, ok := item.(map[string]any); ok {
+				nextNodes = append(nextNodes, node)
+			}
+		}
+		if err := validateAssistantDocumentExternalAssetIntegrity(ctx, args.CanvasID, nextNodes); err != nil {
+			return nil, err
+		}
+	}
 	summary, _, err := ctx.Domain.CommitUserCanvasDocument(ctx.UserID, args.CanvasID, *args.ExpectedRevision, args.Document)
 	if err != nil {
 		return nil, mapDomainError(err)
@@ -820,6 +846,9 @@ func opCanvasDocumentPatch(ctx *Context, params json.RawMessage) (any, error) {
 	}
 	if strings.TrimSpace(args.CanvasID) == "" || args.BaseRevision == nil || *args.BaseRevision < 0 {
 		return nil, InvalidArg("invalid_params", "canvasId 和有效 baseRevision 必填")
+	}
+	if err := validateAssistantDocumentExternalAssetIntegrity(ctx, args.CanvasID, args.UpsertNodes); err != nil {
+		return nil, err
 	}
 	result, err := ctx.Domain.PatchUserCanvasDocument(ctx.UserID, args.CanvasID, canvas.DocumentPatch{
 		BaseRevision:         *args.BaseRevision,
