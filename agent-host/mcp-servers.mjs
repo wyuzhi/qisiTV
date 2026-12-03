@@ -259,7 +259,14 @@ function buildDurableExtensionForEntry(entry, {
         return {
           output: content,
           structuredOutput: scriptResult,
-          ...(fullOutputPath ? { details: { server: server.name, tool: rawName, fullOutputPath } } : {}),
+          ...(fullOutputPath || result?.isError
+            ? {
+              details: {
+                ...(fullOutputPath ? { server: server.name, tool: rawName, fullOutputPath } : {}),
+                ...(result?.isError ? { errorReason: 'mcp_tool_error' } : {}),
+              },
+            }
+            : {}),
           ...(result?.isError ? { isError: true } : {}),
         };
       },
@@ -375,7 +382,7 @@ export function createMcpServerController({
         const uri = String(args?.uri || '').trim();
         const target = entries.get(targetName);
         if (!target || target.status?.state !== 'connected' || !target.hasResources) {
-          return { output: [{ type: 'text', text: `外部 MCP 服务 "${targetName}" 未连接或不支持资源读取。` }], isError: true };
+          return { output: [{ type: 'text', text: `外部 MCP 服务 "${targetName}" 未连接或不支持资源读取。` }], isError: true, details: { errorReason: 'mcp_server_unavailable' } };
         }
         const client = await ensureConnected(target);
         const res = await client.readResource(uri, { signal: context?.abortSignal, timeoutMs: DEFAULT_CALL_TIMEOUT_MS });

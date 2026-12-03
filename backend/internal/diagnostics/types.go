@@ -118,6 +118,8 @@ type collection struct {
 	TaskLogs          []taskLogRecord
 	APICalls          []apiCallRecord
 	ModelConfig       *modelConfigSummary
+	NetworkAccount    *NetworkAccountSummary
+	Ecosystem         *EcosystemSummary
 	Truncated         bool
 }
 

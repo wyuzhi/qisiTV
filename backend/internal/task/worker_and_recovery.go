@@ -387,6 +387,9 @@ func ExecuteRouteAttemptLoop(ctx context.Context, deps RouteExecuteDeps, task *m
 }
 
 func FailTimelineTask(repo *repository.Repository, logInfo func(userID, taskID, msg, extra string), task *model.Task, stage string, message string) error {
+	if task.FailureDiagnostics == nil {
+		task.FailureDiagnostics = buildLocalTaskFailureDiagnostics(task, stage, message)
+	}
 	done, err := repo.UpdateTaskTerminalState(task.ID, task.LeaseOwner, model.TaskStatusRunning, model.TaskStatusFailed, stage, message, "", time.Now(), task.FailureDiagnostics)
 	if err != nil {
 		return fmt.Errorf("写入任务失败态失败: %w", err)
@@ -602,8 +605,10 @@ func ProcessTimelineRender(
 			renderCleanup()
 		}
 	}()
+	lastProgress := task.Progress
 	resource, err := resources.RecoverOwned(task.UserID, TimelineRenderArtifactIdentity(task.ID), func() (localasset.RecoveredArtifact, error) {
 		rendered, cleanup, renderErr := renderer(task.UserID).Render(ctx, plan, func(stage string, percent int) error {
+			lastProgress = percent
 			return UpdateTimelineTaskProgress(repo, task, stage, percent)
 		})
 		renderCleanup = cleanup
@@ -622,6 +627,11 @@ func ProcessTimelineRender(
 		}, nil
 	})
 	if err != nil {
+		if logInfo != nil && plan != nil {
+			specSummary := fmt.Sprintf("render_spec segments=%d audio=%d subtitles=%d size=%dx%d fps=%d durationMs=%d burnSubtitles=%t lastProgress=%d",
+				len(plan.Segments), len(plan.Audio), len(plan.Subtitles), plan.Output.Width, plan.Output.Height, plan.Output.FPS, plan.DurationMs, plan.SubtitleSRT != "", lastProgress)
+			logInfo(task.UserID, task.ID, "时间线渲染参数摘要", specSummary)
+		}
 		return FailTimelineTask(repo, logInfo, task, "渲染失败", err.Error())
 	}
 	if resource == nil {
@@ -658,4 +668,68 @@ func ProcessTimelineRender(
 	}
 	logInfo(task.UserID, task.ID, fmt.Sprintf("时间线渲染完成，时长 %.1fs", float64(resource.DurationMs)/1000), "")
 	return nil
+}
+
+func buildLocalTaskFailureDiagnostics(task *model.Task, stage, message string) *model.TaskFailureDiagnostics {
+	if task == nil {
+		return nil
+	}
+	source := "local_media"
+	if task.Type == model.TaskTypeTimelineRender {
+		source = "local_render"
+	}
+	diagStage, code := classifyLocalTaskFailure(task.Type, stage, message)
+	return generation.SanitizeTaskDiagnostics(&model.TaskFailureDiagnostics{
+		Source:          source,
+		Stage:           diagStage,
+		ExecutionResult: "failed",
+		ProviderCode:    code,
+		Summary:         generation.DiagnosticSummary(message),
+		CapturedAt:      time.Now().UTC().Format(time.RFC3339Nano),
+	})
+}
+
+func classifyLocalTaskFailure(taskType, stage, message string) (string, string) {
+	lower := strings.ToLower(strings.TrimSpace(message))
+	switch taskType {
+	case model.TaskTypeTimelineRender:
+		switch {
+		case strings.Contains(lower, "卡死") || strings.Contains(lower, "停滞") || strings.Contains(lower, "stall") || strings.Contains(lower, "无进度"):
+			return "stall", "ffmpeg_stalled"
+		case strings.Contains(lower, "超时") || strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline"):
+			return "encode", "ffmpeg_timeout"
+		case strings.Contains(lower, "font") || strings.Contains(lower, "字体") || strings.Contains(lower, "字幕"):
+			return "encode", "ffmpeg_font_error"
+		case strings.Contains(lower, "libx264") || strings.Contains(lower, "h264") || strings.Contains(lower, "encoder"):
+			return "encode", "ffmpeg_encoder_unavailable"
+		case strings.Contains(lower, "校验") || strings.Contains(lower, "verify") || strings.Contains(lower, "probe"):
+			return "verify", "render_output_invalid"
+		case strings.Contains(lower, "快照") || strings.Contains(lower, "轨道") || strings.Contains(lower, "片段") || strings.Contains(lower, "渲染命令"):
+			return "compile", "render_compile_failed"
+		case strings.Contains(lower, "保存") || strings.Contains(lower, "读取渲染产物") || strings.Contains(lower, "序列化"):
+			return "persist", "render_persist_failed"
+		case strings.Contains(lower, "ffmpeg"):
+			return "encode", "ffmpeg_render_failed"
+		default:
+			return "encode", "local_render_failed"
+		}
+	case model.TaskTypeTimelineTranscription:
+		switch {
+		case strings.Contains(lower, "whisper"):
+			return "transcribe", "local_whisper_unconfigured"
+		case strings.Contains(lower, "beeftv"):
+			return "transcribe", "beeftv_not_connected"
+		case strings.Contains(lower, "资源引用"):
+			return "prepare", "source_missing"
+		default:
+			return "transcribe", "transcription_failed"
+		}
+	case model.TaskTypeDepthCapture:
+		return "depth", "depth_capture_failed"
+	default:
+		if strings.Contains(strings.ToLower(stage), "人物替换") {
+			return "process", "character_replace_failed"
+		}
+		return "process", "local_media_failed"
+	}
 }

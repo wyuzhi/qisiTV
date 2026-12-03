@@ -56,6 +56,8 @@ func AnalyzeBundle(data []byte) ([]Finding, error) {
 			target = &c.BootEvents
 		case "desktop/crashpad-reports.json":
 			target = &c.CrashpadReports
+		case "context/network-and-account.json":
+			target = &c.NetworkAccount
 		default:
 			continue
 		}
@@ -68,7 +70,7 @@ func AnalyzeBundle(data []byte) ([]Finding, error) {
 		if err != nil {
 			return nil, err
 		}
-		if file.Name == "manifest.json" || file.Name == "desktop/crashpad-reports.json" {
+		if file.Name == "manifest.json" || file.Name == "desktop/crashpad-reports.json" || file.Name == "context/network-and-account.json" {
 			err = json.Unmarshal(body, target)
 		} else {
 			err = decodeJSONL(body, target)
@@ -140,6 +142,9 @@ func analyze(c *collection) []Finding {
 	if refs := crashpadRefsInWindow(c.CrashpadReports, c.Window); len(refs) > 0 {
 		add("confirmed", "desktop_webview", "webview_crashpad_dump_detected", "诊断时间窗内检测到桌面渲染进程崩溃转储元数据，说明 WebView 曾异常退出；本诊断包不含转储正文。", refs, nil)
 	}
+	if c.NetworkAccount != nil && c.NetworkAccount.CatalogErrorCode == "clock_skew_or_cert_time" {
+		add("confirmed", "local_network/tls", "clock_skew_or_cert_time", "官方算力连接记录确认 TLS 证书时间校验失败，常见于电脑系统日期或时间不准确，请开启系统自动同步时间后重试。", []string{"context/network-and-account.json"}, nil)
+	}
 	for _, task := range c.Tasks {
 		ref := recordRef("backend/tasks.jsonl", task.ID)
 		if task.Status != "failed" {
@@ -147,6 +152,18 @@ func analyze(c *collection) []Finding {
 		}
 		diagnostic := task.FailureDiagnostics
 		switch {
+		case isCertificateTimeFailureText(task.Error) || (diagnostic != nil && isCertificateTimeFailureText(diagnostic.Summary)):
+			add("confirmed", "local_network/tls", "clock_skew_or_cert_time", "记录确认 TLS 证书时间校验失败，常见于电脑系统日期或时间不准确，请开启系统自动同步时间后重试。", []string{ref}, nil)
+		case diagnostic != nil && (diagnostic.Source == "local_render" || diagnostic.Source == "local_media"):
+			stage := diagnostic.Source
+			if diagnostic.Stage != "" {
+				stage += "/" + diagnostic.Stage
+			}
+			reason := diagnostic.ProviderCode
+			if reason == "" {
+				reason = diagnostic.Source + "_failed"
+			}
+			add("confirmed", stage, reason, "记录确认本地媒体或时间线渲染任务失败，非远端模型生成扣费错误。", []string{ref}, nil)
 		case diagnostic != nil && diagnostic.Source == "local_network":
 			stage := "local_network"
 			if diagnostic.TransportPhase != "" && diagnostic.TransportPhase != "unknown" {
@@ -234,6 +251,10 @@ func analyze(c *collection) []Finding {
 			if !ended {
 				add("inconclusive", event.Name, "operation_end_not_recorded", "已记录步骤开始，未记录结束；可能仍在运行、进程退出或结束记录缺失，不能仅凭这一点确认故障。", []string{recordRef("backend/events.jsonl", event.ID)}, []string{"operation_end_or_recovery_event"})
 			}
+		}
+		if event.Name == "assistant.host" && event.Phase == "event" && isAssistantHostFailureReason(event.Reason) {
+			add("confirmed", "assistant_host", event.Reason, "后台记录确认内置创作助手宿主进程启动失败或异常退出。", []string{recordRef("backend/events.jsonl", event.ID)}, nil)
+			continue
 		}
 		if event.Phase != "end" || event.Status != "error" || event.Reason == "" {
 			continue
@@ -407,6 +428,15 @@ func detectLoopbackTimeoutBurst(clientEvents []clientEventRecord, backendEvents 
 		start = end + 1
 	}
 	return nil
+}
+
+func isAssistantHostFailureReason(reason string) bool {
+	switch reason {
+	case "host_start_failed", "host_ready_timeout", "host_exited_unexpectedly", "host_exited_before_ready":
+		return true
+	default:
+		return false
+	}
 }
 
 func isBackendHTTPRequestSpan(name string) bool {

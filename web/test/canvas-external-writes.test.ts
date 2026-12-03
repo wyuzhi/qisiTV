@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { apiClient, configureApiRuntime } from "@/services/api/request";
+import { getClientDiagnosticEvents, setDiagnosticUserScope } from "@/services/diagnostics/client-diagnostics";
 import {
     fetchExternalCanvasWrites,
     notifyExternalCanvasEvent,
@@ -217,5 +218,29 @@ describe("桌面端实时画布 SSE 与外部改动记录", () => {
         off();
         notifyExternalCanvasEvent("c-beta");
         expect(seen).toEqual(["c-alpha"]);
+    });
+
+    test("画布 SSE 断连按画布节流写入诊断事件且不重复刷屏", () => {
+        setDiagnosticUserScope("sse-diag-user");
+        configureApiRuntime("/api");
+        globalThis.window = { location: { protocol: "http:" } } as Window & typeof globalThis;
+        const listeners: Record<string, Array<() => void>> = {};
+        globalThis.EventSource = class {
+            addEventListener(type: string, fn: () => void) {
+                (listeners[type] ||= []).push(fn);
+            }
+            removeEventListener() {}
+            close() {}
+        } as unknown as typeof EventSource;
+
+        const unsubscribe = subscribeCanvasEventsStream("canvas-sse-diag", () => {});
+        listeners.error?.forEach((fn) => fn());
+        listeners.error?.forEach((fn) => fn());
+        unsubscribe();
+
+        const events = getClientDiagnosticEvents().filter((item) => item.code === "canvas_sse_disconnected" && item.canvasId === "canvas-sse-diag");
+        expect(events).toHaveLength(1);
+        expect(events[0].reason).toBe("sse_error");
+        expect(events[0].category).toBe("runtime");
     });
 });

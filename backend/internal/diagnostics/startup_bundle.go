@@ -122,6 +122,7 @@ func ExportStartupBundle(ctx context.Context, opts StartupExportOptions) (*Bundl
 
 	collected.collectBootEvidence(opts.DataDir, window, opts.ExtraBootEvents...)
 	collected.CrashpadReports = CollectCrashpadReportMeta(opts.DataDir)
+	collected.NetworkAccount = buildNetworkAccountSummary(nil)
 	collected.setCoverage("environment", 1, 0, nil)
 
 	bundleID := "DIAG_" + strings.ToUpper(newID()[:8])

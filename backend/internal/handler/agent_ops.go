@@ -17,6 +17,7 @@ import (
 	"infinite-canvas/backend/internal/canvas"
 	"infinite-canvas/backend/internal/operations"
 	"infinite-canvas/backend/internal/skills"
+	"infinite-canvas/backend/internal/supporttrace"
 	httptransport "infinite-canvas/backend/internal/transport/http"
 )
 
@@ -165,6 +166,7 @@ func RegisterAgentOpsRoutes(r gin.IRouter, svc agentOpsService, store *agentops.
 		result, execErr := svc.ApproveGenerationOrder(user.ID, c.Param("proposalId"), approvedBy)
 		if execErr != nil {
 			opErr := agentops.AsError(execErr)
+			setSupportTraceReason(c, opErr.Reason)
 			c.JSON(agentops.HTTPStatus(opErr.Code), gin.H{
 				"code": agentops.HTTPStatus(opErr.Code), "reason": opErr.Reason, "msg": opErr.Message,
 				"details": opErr.Details,
@@ -312,6 +314,17 @@ func RegisterAgentOpsRoutes(r gin.IRouter, svc agentOpsService, store *agentops.
 		})
 		if execErr != nil {
 			opErr := agentops.AsError(execErr)
+			setSupportTraceReason(c, opErr.Reason)
+			if tracer, ok := svc.(interface{ SupportTrace() *supporttrace.Recorder }); ok && tracer.SupportTrace() != nil {
+				tracer.SupportTrace().Event(c.Request.Context(), "ops.execute", supporttrace.Fields{
+					UserID:      user.ID,
+					RequestID:   RequestID(c),
+					CanvasID:    turnCanvasID,
+					TurnID:      turnID,
+					OperationID: req.OpID,
+					Reason:      opErr.Reason,
+				})
+			}
 			c.JSON(agentops.HTTPStatus(opErr.Code), gin.H{
 				"code": agentops.HTTPStatus(opErr.Code), "reason": opErr.Reason, "msg": opErr.Message,
 				"details": opErr.Details,

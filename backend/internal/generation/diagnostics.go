@@ -151,7 +151,7 @@ func SanitizeTaskDiagnostics(input *model.TaskFailureDiagnostics) *model.TaskFai
 		d.Input = &v
 	}
 	switch d.Source {
-	case "local_validation", "local_network", "upstream_http", "upstream_response", "local_result", "local_response", "reference_upload":
+	case "local_validation", "local_network", "upstream_http", "upstream_response", "local_result", "local_response", "reference_upload", "local_render", "local_media":
 	default:
 		d.Source = "unknown"
 	}
@@ -164,7 +164,7 @@ func SanitizeTaskDiagnostics(input *model.TaskFailureDiagnostics) *model.TaskFai
 		d.TransportPhase = diagnosticEnum(d.TransportPhase, "dns", "connect", "tls", "request", "response_wait", "response")
 	}
 	d.ProviderCode = sanitizeProviderCode(d.ProviderCode)
-	if d.Source != "upstream_http" && d.Source != "upstream_response" && d.Source != "reference_upload" {
+	if d.Source != "upstream_http" && d.Source != "upstream_response" && d.Source != "reference_upload" && d.Source != "local_render" && d.Source != "local_media" {
 		d.ProviderCode = ""
 	}
 	d.RequestID = sanitizeDebugID(d.RequestID)

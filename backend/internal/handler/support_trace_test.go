@@ -111,3 +111,32 @@ func TestSupportHTTPTraceSkipsFastRoutineCanvasSaveAndRecordsFailures(t *testing
 		t.Fatalf("unexpected slow canvas save event: %+v", slowEv)
 	}
 }
+
+func TestSupportHTTPTraceRecordsOpsErrorReasonInsteadOfGenericStatus(t *testing.T) {
+	h := newRetiredAgentHarness(t)
+	defer h.svc.Close()
+	r := gin.New()
+	r.Use(RequestCorrelationMiddleware(), SupportTracingMiddleware(h.svc))
+	r.POST("/api/ops/:op", func(c *gin.Context) {
+		setSupportTraceReason(c, "duplicate_node_title")
+		c.Status(http.StatusConflict)
+	})
+	const traceID = "dddddddddddddddddddddddddddddddd"
+	req := httptest.NewRequest(http.MethodPost, "/api/ops/canvas.nodes.create", nil)
+	req.Header.Set("traceparent", "00-"+traceID+"-1122334455667788-01")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	owner, err := h.svc.LocalWorkspaceOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := h.svc.SupportTrace().Snapshot(owner.ID, time.Now().Add(-time.Minute), time.Now().Add(time.Minute))
+	if err != nil || len(snapshot.Events) != 2 {
+		t.Fatalf("unexpected ops trace events: %+v %v", snapshot, err)
+	}
+	endEv := snapshot.Events[1]
+	if endEv.Name != "op.canvas.nodes.create" || endEv.Status != "error" || endEv.Reason != "duplicate_node_title" {
+		t.Fatalf("expected op.canvas.nodes.create with duplicate_node_title reason, got %+v", endEv)
+	}
+}

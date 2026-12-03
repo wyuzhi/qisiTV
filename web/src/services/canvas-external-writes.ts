@@ -1,5 +1,29 @@
 import { apiBaseURL, apiClient, http } from "@/services/api/request";
+import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 import { isDesktopStreamingAvailable, subscribeDesktopBootSnapshot } from "@/services/workspace-startup-state";
+
+const SSE_DIAGNOSTIC_THROTTLE_MS = 30_000;
+const lastSseDiagnosticAt = new Map<string, number>();
+
+function recordCanvasSseDisconnect(projectId: string, reason: string, httpStatus?: number) {
+    const now = Date.now();
+    const prev = lastSseDiagnosticAt.get(projectId) ?? 0;
+    if (now - prev < SSE_DIAGNOSTIC_THROTTLE_MS) return;
+    lastSseDiagnosticAt.set(projectId, now);
+    if (lastSseDiagnosticAt.size > 64) {
+        const oldest = lastSseDiagnosticAt.keys().next().value;
+        if (oldest !== undefined) lastSseDiagnosticAt.delete(oldest);
+    }
+    recordDiagnosticEvent({
+        level: "warning",
+        category: "runtime",
+        code: "canvas_sse_disconnected",
+        reason,
+        canvasId: projectId,
+        httpStatus,
+        message: "画布实时同步通道断开，准备重连",
+    });
+}
 
 export type CanvasNodeRef = {
     id: string;
@@ -274,7 +298,10 @@ function openCanvasEventsStream(
     if (window.location.protocol === "http:" && !hasDesktopToken && typeof EventSource !== "undefined") {
         const source = new EventSource(`${apiBaseURL.replace(/\/+$/u, "")}/canvas-projects/${encodeURIComponent(projectId)}/events`, { withCredentials: true });
         const handleOpen = () => options?.onConnectionChange?.(true);
-        const handleError = () => options?.onConnectionChange?.(false);
+        const handleError = () => {
+            options?.onConnectionChange?.(false);
+            recordCanvasSseDisconnect(projectId, "sse_error");
+        };
         const handleReady = (event: MessageEvent<string>) => {
             options?.onConnectionChange?.(true);
             const rev = parseRevisionFromEventData(typeof event.data === "string" ? event.data : "");
@@ -359,10 +386,12 @@ function openCanvasEventsStream(
             if (response.status === 401 || response.status === 403) {
                 if (response.body) void response.body.cancel().catch(() => undefined);
                 options?.onConnectionChange?.(false);
+                recordCanvasSseDisconnect(projectId, "sse_auth_rejected", response.status);
                 return;
             }
             if (!response.ok || !response.body) {
                 if (response.body) void response.body.cancel().catch(() => undefined);
+                recordCanvasSseDisconnect(projectId, "sse_http_error", response.status);
                 throw new Error(`SSE status ${response.status}`);
             }
             attempts = 0;
@@ -373,7 +402,10 @@ function openCanvasEventsStream(
             let buffer = "";
             while (!disposed) {
                 const { done, value } = await reader.read();
-                if (done) break;
+                if (done) {
+                    if (!disposed) recordCanvasSseDisconnect(projectId, "sse_stream_eof");
+                    break;
+                }
                 buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
                 let boundary = buffer.indexOf("\n\n");
                 while (boundary >= 0) {
@@ -400,6 +432,7 @@ function openCanvasEventsStream(
                 }
             }
         } catch {
+            if (!disposed) recordCanvasSseDisconnect(projectId, "sse_stream_error");
             // Reconnect below unless disposed.
         } finally {
             if (reader) {

@@ -9,6 +9,7 @@ import { CodemodeSandbox } from '@earendil-works/pi-codemode';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import { createModels, createProvider } from '@earendil-works/pi-ai/models';
 import { createDurableSessionStore, durableStreamEvents } from './durable-session-owner.mjs';
+import { extractSafeToolErrorReason } from './durable-extensions.mjs';
 import { closeSharedPhotonImages } from './durable-approval.mjs';
 import { createMcpServerController } from './mcp-servers.mjs';
 
@@ -730,4 +731,13 @@ describe('External MCP approval gating, callers:model codemode isolation, and pe
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }, 20000);
+
+  test('extractSafeToolErrorReason keeps only allowlisted codes and strips arbitrary private text', () => {
+    expect(extractSafeToolErrorReason({ reason: 'duplicate_node_title' })).toBe('duplicate_node_title');
+    expect(extractSafeToolErrorReason({ details: { errorReason: 'mcp_server_unavailable' } })).toBe('mcp_server_unavailable');
+    expect(extractSafeToolErrorReason({ content: [{ type: 'text', text: 'stale_revision: 私密画布内容' }] })).toBe('stale_revision');
+    expect(extractSafeToolErrorReason({ output: [{ type: 'text', text: 'invalid_params: secret prompt body' }] })).toBe('invalid_params');
+    expect(extractSafeToolErrorReason({ message: 'sk-liveSecretKey999: private error' })).toBe('');
+    expect(extractSafeToolErrorReason({ message: 'sk-liveSecretKey999: private error' }, 'mcp_tool_error')).toBe('mcp_tool_error');
+  });
 });

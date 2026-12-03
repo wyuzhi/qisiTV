@@ -1149,3 +1149,42 @@ func TestStopClearsPriorCrashErrorAndLateExitOfStoppedChildDoesNotCorruptNewActi
 		t.Fatalf("stale child finishChildExit corrupted active state: running=%v pid=%d want=%d lastErr=%v", host.Running(), host.PID(), newPID, host.State().LastError)
 	}
 }
+
+func TestSupervisorEmitsLifecycleEventsWithoutLeakingOutput(t *testing.T) {
+	var events []LifecycleEvent
+	s := &supervisor{
+		onLifecycle: func(ev LifecycleEvent) {
+			events = append(events, ev)
+		},
+	}
+	child := &childProcess{done: make(chan struct{}), ready: true}
+	s.active = child
+	s.restartCount = 2
+	s.finishChildExit(child, errors.New("exit status 1: /Users/private/secret.js"))
+	if len(events) != 1 {
+		t.Fatalf("expected 1 lifecycle event, got %+v", events)
+	}
+	if events[0].Phase != "exited_unexpectedly" || events[0].Reason != "host_exited_unexpectedly" || events[0].RestartCount != 2 {
+		t.Fatalf("unexpected lifecycle event: %+v", events[0])
+	}
+}
+
+func TestHostCrashBeforeReadyEmitsSingleExitEventWithoutFalseTimeout(t *testing.T) {
+	host := fixtureHost(t, "crash")
+	var mu sync.Mutex
+	var events []LifecycleEvent
+	host.proc.onLifecycle = func(ev LifecycleEvent) {
+		mu.Lock()
+		events = append(events, ev)
+		mu.Unlock()
+	}
+	if err := host.Launch(fixtureProvider(), "http://127.0.0.1:18090/api", ""); err == nil {
+		t.Fatal("expected crash fixture launch to fail")
+	}
+	mu.Lock()
+	snapshot := append([]LifecycleEvent(nil), events...)
+	mu.Unlock()
+	if len(snapshot) != 1 || snapshot[0].Reason != "host_exited_before_ready" {
+		t.Fatalf("expected single host_exited_before_ready event without false host_ready_timeout, got %+v", snapshot)
+	}
+}

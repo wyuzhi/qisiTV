@@ -226,6 +226,37 @@ func (s *Service) Status() Summary {
 	return s.summaryLocked()
 }
 
+// DiagnosticSummary exposes safe, credential-free connection and catalog facts
+// for diagnostics exports (never keys, tokens, emails, or account identifiers).
+type DiagnosticSummary struct {
+	State           string
+	OriginHost      string
+	CatalogFailed   bool
+	CatalogSyncedAt string
+	ErrorReason     string
+}
+
+func (s *Service) DiagnosticStatus() DiagnosticSummary {
+	if s == nil {
+		return DiagnosticSummary{State: StateDisconnected}
+	}
+	s.mu.Lock()
+	state := s.state
+	summary := s.summaryLocked()
+	s.mu.Unlock()
+	origin := strings.TrimSpace(state.ProviderBaseURL)
+	if origin == "" {
+		origin = strings.TrimSpace(state.AuthorizationOrigin)
+	}
+	return DiagnosticSummary{
+		State:           summary.State,
+		OriginHost:      origin,
+		CatalogFailed:   summary.CatalogFailed,
+		CatalogSyncedAt: strings.TrimSpace(state.CatalogSyncedAt),
+		ErrorReason:     strings.TrimSpace(summary.ErrorReason),
+	}
+}
+
 func (s *Service) HasManagedCredential() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

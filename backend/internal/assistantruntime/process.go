@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"time"
 
+	"infinite-canvas/backend/internal/desktopnet"
 	"infinite-canvas/backend/internal/localipc"
 )
 
@@ -25,12 +26,13 @@ const defaultReadyTimeout = 20 * time.Second
 // childProcess 绑定单次启动的子进程句柄与显式生命周期标记，防止迟退出的旧进程
 // 误判为新进程崩溃，也消除 health 通过到 endpoint 公布之间的窄窗口竞态。
 type childProcess struct {
-	cmd      *exec.Cmd
-	done     chan struct{}
-	stopping bool
-	ready    bool
-	exited   bool
-	waitErr  error
+	cmd          *exec.Cmd
+	done         chan struct{}
+	stopping     bool
+	ready        bool
+	exited       bool
+	exitReported bool
+	waitErr      error
 }
 
 func unexpectedHostExitError(waitErr error) error {
@@ -40,15 +42,35 @@ func unexpectedHostExitError(waitErr error) error {
 	return errors.New("宿主进程意外退出")
 }
 
+func processExitCode(waitErr error) int {
+	var exitErr *exec.ExitError
+	if errors.As(waitErr, &exitErr) && exitErr.ProcessState != nil {
+		return exitErr.ProcessState.ExitCode()
+	}
+	return 0
+}
+
+func (s *supervisor) emitLifecycle(ev LifecycleEvent) {
+	if s == nil || s.onLifecycle == nil {
+		return
+	}
+	if ev.ProxyMode == "" {
+		ev.ProxyMode = string(desktopnet.CurrentMode())
+	}
+	s.onLifecycle(ev)
+}
+
 func (s *supervisor) finishChildExit(owned *childProcess, waitErr error) {
+	var event *LifecycleEvent
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	owned.exited = true
 	owned.waitErr = waitErr
 	if s.active != owned {
+		s.mu.Unlock()
 		return
 	}
 	pipeMode := s.pipeMode
+	restarts := s.restartCount
 	pid := 0
 	if owned.cmd != nil && owned.cmd.Process != nil {
 		pid = owned.cmd.Process.Pid
@@ -59,9 +81,29 @@ func (s *supervisor) finishChildExit(owned *childProcess, waitErr error) {
 		if owned.ready {
 			s.lastErr = unexpectedHostExitError(waitErr)
 			log.Printf("assistantruntime: agent-host exited unexpectedly (pid=%d, pipe=%v): %v", pid, pipeMode, waitErr)
+			owned.exitReported = true
+			event = &LifecycleEvent{
+				Phase:        "exited_unexpectedly",
+				Reason:       "host_exited_unexpectedly",
+				PipeMode:     pipeMode,
+				ExitCode:     processExitCode(waitErr),
+				RestartCount: restarts,
+			}
 		} else {
 			log.Printf("assistantruntime: agent-host exited before ready (pid=%d, pipe=%v): %v", pid, pipeMode, waitErr)
+			owned.exitReported = true
+			event = &LifecycleEvent{
+				Phase:        "exited_before_ready",
+				Reason:       "host_exited_before_ready",
+				PipeMode:     pipeMode,
+				ExitCode:     processExitCode(waitErr),
+				RestartCount: restarts,
+			}
 		}
+	}
+	s.mu.Unlock()
+	if event != nil {
+		s.emitLifecycle(*event)
 	}
 }
 
@@ -69,6 +111,8 @@ func (s *supervisor) finishChildExit(owned *childProcess, waitErr error) {
 // 端点只在本进程就绪且 health 证明 nonce 之后才暴露；绝不把全局端口或别人的 PID 当成所有权。
 type supervisor struct {
 	mu                sync.Mutex
+	onLifecycle       func(LifecycleEvent)
+	restartCount      int
 	active            *childProcess
 	starting          bool
 	fingerprint       string
@@ -322,6 +366,7 @@ func (s *supervisor) startOwned(ctx context.Context, config HostConfig, fingerpr
 		s.lastErr = err
 		s.failedFingerprint = fingerprint
 		s.failedAt = time.Now()
+		restarts := s.restartCount
 		s.mu.Unlock()
 		_ = lifetimeR.Close()
 		_ = lifetimeW.Close()
@@ -331,6 +376,12 @@ func (s *supervisor) startOwned(ctx context.Context, config HostConfig, fingerpr
 		if listener != nil {
 			_ = listener.Close()
 		}
+		s.emitLifecycle(LifecycleEvent{
+			Phase:        "start_failed",
+			Reason:       "host_start_failed",
+			PipeMode:     listenPipe != "",
+			RestartCount: restarts,
+		})
 		return err
 	}
 	_ = lifetimeR.Close()
@@ -345,6 +396,8 @@ func (s *supervisor) startOwned(ctx context.Context, config HostConfig, fingerpr
 		done: make(chan struct{}),
 	}
 	s.active = owned
+	s.restartCount++
+	restarts := s.restartCount
 	s.fingerprint = fingerprint
 	s.proxyFingerprint = proxyFingerprint
 	s.launchedAt = time.Now()
@@ -379,6 +432,17 @@ func (s *supervisor) startOwned(ctx context.Context, config HostConfig, fingerpr
 			cancelStop()
 		} else {
 			_ = s.stop()
+			s.mu.Lock()
+			reported := owned.exitReported
+			s.mu.Unlock()
+			if !reported {
+				s.emitLifecycle(LifecycleEvent{
+					Phase:        "ready_failed",
+					Reason:       "host_ready_timeout",
+					PipeMode:     listenPipe != "",
+					RestartCount: restarts,
+				})
+			}
 		}
 		return err
 	}
@@ -391,9 +455,19 @@ func (s *supervisor) startOwned(ctx context.Context, config HostConfig, fingerpr
 		s.failedFingerprint = ""
 		s.failedAt = time.Time{}
 		s.mu.Unlock()
+		s.emitLifecycle(LifecycleEvent{
+			Phase:        "ready",
+			Reason:       "host_ready",
+			PipeMode:     listenPipe != "",
+			RestartCount: restarts,
+		})
 		return nil
 	}
 	stopping := owned.stopping
+	reported := owned.exitReported
+	if !stopping && !reported {
+		owned.exitReported = true
+	}
 	exitErr := unexpectedHostExitError(owned.waitErr)
 	if !stopping && s.active == nil {
 		s.lastErr = exitErr
@@ -402,6 +476,15 @@ func (s *supervisor) startOwned(ctx context.Context, config HostConfig, fingerpr
 	s.mu.Unlock()
 	if stopping {
 		return context.Canceled
+	}
+	if !reported {
+		s.emitLifecycle(LifecycleEvent{
+			Phase:        "exited_unexpectedly",
+			Reason:       "host_exited_unexpectedly",
+			PipeMode:     listenPipe != "",
+			ExitCode:     processExitCode(owned.waitErr),
+			RestartCount: restarts,
+		})
 	}
 	return exitErr
 }

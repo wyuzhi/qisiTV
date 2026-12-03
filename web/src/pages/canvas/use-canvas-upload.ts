@@ -48,6 +48,7 @@ import type { CanvasUploadStatus } from "./canvas-project-feedback";
 import { createCanvasVideoNodeFromBlob, createCanvasVideoNodeFromResource, uploadTimelineLocalMediaFiles } from "./canvas-timeline-media-upload";
 import { buildCanvasAssetPayloadNode, buildCanvasAssetPayloadNodes } from "./canvas-upload-asset-payload";
 import { createOwnedCanvasUploadGuard, persistOwnedCanvasUploadNode, shouldSuppressOwnedCanvasCallback } from "./canvas-upload-ownership";
+import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 import { useCanvasUploadDnd, type CanvasUploadTarget } from "./use-canvas-upload-dnd";
 
 type UseCanvasUploadOptions = {
@@ -341,6 +342,20 @@ export function useCanvasUpload({
                 signal: guard.signal,
             })) return null;
             const details = error instanceof Error ? error.message : "文件上传失败";
+            const uploadReason = /超时|timeout/i.test(details)
+                ? "upload_timeout"
+                : /资源目录|blob:/i.test(details)
+                    ? "local_store_failed"
+                    : "upload_failed";
+            recordDiagnosticEvent({
+                level: "warning",
+                category: "task",
+                code: "canvas_upload_failed",
+                reason: uploadReason,
+                canvasId: domainProjectId || canvasId || undefined,
+                nodeId: id,
+                message: `画布素材上传失败 (${supportedType || "media"})`,
+            });
             if (placeholderApplied) {
                 const applyFailedUpload = (current: CanvasNodeData[]) =>
                     current.map((item) => (item.id !== id ? item : restoreFailedUploadNode(item, original, details)));

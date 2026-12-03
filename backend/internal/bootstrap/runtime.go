@@ -36,6 +36,7 @@ import (
 	"infinite-canvas/backend/internal/plugins"
 	"infinite-canvas/backend/internal/repository"
 	"infinite-canvas/backend/internal/runtimeinfo"
+	"infinite-canvas/backend/internal/supporttrace"
 	httptransport "infinite-canvas/backend/internal/transport/http"
 	"infinite-canvas/backend/internal/workspace"
 	"infinite-canvas/backend/internal/workspacesettings"
@@ -261,7 +262,16 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		_ = agentconnect.RetryStaleOneClickCredentials(agentops.NewClientRegistry(svc.DataDir()), svc.DataDir())
 	}
 	workspaceSettingsSvc := workspacesettings.NewService(svc.DataDir())
-	assistantHost := assistantruntime.New(assistantruntime.OptionsFromService(svc))
+	assistantHostOpts := assistantruntime.OptionsFromService(svc)
+	assistantHostOpts.OnLifecycle = func(ev assistantruntime.LifecycleEvent) {
+		if traces := svc.SupportTrace(); traces != nil && ev.Reason != "" {
+			traces.Event(context.Background(), "assistant.host", supporttrace.Fields{
+				UserID: owner.ID,
+				Reason: ev.Reason,
+			})
+		}
+	}
+	assistantHost := assistantruntime.New(assistantHostOpts)
 	var autoDownloadW atomic.Pointer[autoDownloadWorker]
 	repo.SetOnTaskChanged(func(taskID string) {
 		if err := operations.ReconcileTaskMandateReservations(db, taskID); err != nil {

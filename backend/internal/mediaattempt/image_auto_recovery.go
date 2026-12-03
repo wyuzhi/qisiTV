@@ -33,8 +33,9 @@ func (s *Service) StartImageRecoveryPass(ctx context.Context) {
 		bounded, cancel := context.WithTimeout(ctx, imageRecoveryPassTimeout)
 		defer cancel()
 		if err := s.RecoverFailedImages(bounded, imageRecoveryBatch); err != nil {
-			// 不记录原请求、响应或上游错误正文。
-			_ = s.log("", "", "warn", "图片自动取回暂缓，将稍后再试", "")
+			// 逐条任务的归属日志已在 RecoverFailedImages 中携带真实 userID/taskID 记录，
+			// 这里不再写入空 userID/taskID 的孤儿日志（按用户导出诊断包永远查不到）。
+			_ = err
 		}
 	})
 	if !started {
@@ -65,6 +66,8 @@ func (s *Service) RecoverFailedImages(ctx context.Context, limit int) error {
 		}
 		s.imageRecoveryAfterID = candidate.ID
 		if err := s.RecoverFailedImage(ctx, candidate); err != nil && !errors.Is(err, repository.ErrTaskProviderRecoveryConflict) {
+			// 携带真实归属记录暂缓日志，不记录原请求、响应或上游错误正文。
+			_ = s.log(candidate.UserID, candidate.ID, "warn", "图片自动取回暂缓，将稍后再试", "")
 			last = err
 		}
 	}

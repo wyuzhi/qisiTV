@@ -103,6 +103,24 @@ func buildZIP(brandName string, bundleID string, manifest manifest, collection *
 			return nil, err
 		}
 	}
+	if collection.NetworkAccount != nil {
+		netData, err := json.MarshalIndent(collection.NetworkAccount, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		if err := writeZipFile(archive, "context/network-and-account.json", append(netData, byte(10))); err != nil {
+			return nil, err
+		}
+	}
+	if collection.Ecosystem != nil {
+		ecoData, err := json.MarshalIndent(collection.Ecosystem, "", "  ")
+		if err != nil {
+			return nil, err
+		}
+		if err := writeZipFile(archive, "context/ecosystem.json", append(ecoData, byte(10))); err != nil {
+			return nil, err
+		}
+	}
 	if collection.UpdateLog != nil {
 		metadata, err := json.MarshalIndent(collection.UpdateLog, "", "  ")
 		if err != nil {

@@ -381,7 +381,24 @@ export async function installDurableExtensions({
             const proposed = tool.label === 'canvas.generation.propose' && result.isError !== true && entry.turn.proposals.length > proposalCount;
             const scriptProposed = tool.label === 'skill.script.run' && result.isError !== true &&
               (entry.turn.scriptProposals || []).filter((item) => item?.status === 'pending').length > pendingScriptProposalCount;
-            return { ...result, output: content, ...(proposed || scriptProposed ? { control: { ...result.control, terminate: true } } : {}) };
+            const errorReason = result.isError === true ? extractSafeToolErrorReason(rawResult) : '';
+            const details = errorReason
+              ? { ...(result.details && typeof result.details === 'object' ? result.details : {}), errorReason }
+              : result.details;
+            return {
+              ...result,
+              ...(details !== undefined ? { details } : {}),
+              output: content,
+              ...(proposed || scriptProposed ? { control: { ...result.control, terminate: true } } : {}),
+            };
+          } catch (error) {
+            if (!context.abortSignal?.aborted) {
+              const errorReason = extractSafeToolErrorReason(error);
+              if (errorReason) {
+                try { await api.details({ errorReason }, context); } catch { /* best-effort diagnostic metadata */ }
+              }
+            }
+            throw error;
           } finally { await persistEffects(entry); }
         },
       });
@@ -468,12 +485,23 @@ export async function installDurableExtensions({
             ms: Date.now() - started,
             ...(previewImages ? { previewImages } : {}),
           });
+          const errorReason = isError ? extractSafeToolErrorReason(rawResult, pluginTool.mcpServer ? 'mcp_tool_error' : '') : '';
+          const details = errorReason
+            ? { ...(rawResult?.details && typeof rawResult.details === 'object' ? rawResult.details : {}), errorReason }
+            : rawResult?.details;
           return {
             ...rawResult,
+            ...(details !== undefined ? { details } : {}),
             output,
             ...(rawResult?.structuredOutput !== undefined ? { structuredOutput: rawResult.structuredOutput } : {}),
           };
         } catch (error) {
+          if (!context?.abortSignal?.aborted && typeof api?.details === 'function') {
+            const errorReason = extractSafeToolErrorReason(error, pluginTool.mcpServer ? 'mcp_tool_error' : '');
+            if (errorReason) {
+              try { await api.details({ errorReason }, context); } catch { /* best-effort diagnostic metadata */ }
+            }
+          }
           entry.log.push({
             toolCallId: String(api?.callId || api?.taskId || '') || null,
             tool: pluginTool.name,
@@ -808,4 +836,66 @@ export async function installDurableExtensions({
   models = createPartialOutputRetryGuard({ entry, models, ctx: CTX });
 
   return { tools: [...selectedHostTools, ...builtinExtensionTools, ...entry.pluginTools], models };
+}
+
+const SAFE_TOOL_ERROR_REASONS = new Set([
+  'duplicate_node_title',
+  'stale_revision',
+  'revision_conflict',
+  'canvas_context_changed',
+  'canvas_snapshot_unavailable',
+  'turn_intent_changed',
+  'unsupported_patch_field',
+  'scope_denied',
+  'permission_denied',
+  'invalid_params',
+  'invalid_parameter',
+  'bad_request',
+  'not_found',
+  'conflict',
+  'precondition_failed',
+  'unauthorized',
+  'forbidden',
+  'rate_limited',
+  'budget_exceeded',
+  'approval_required',
+  'mandate_budget_exceeded',
+  'external_write_blocked',
+  'mcp_tool_error',
+  'mcp_server_unavailable',
+  'aborted',
+  'timeout',
+  'blocked',
+  'invalid_arguments',
+  'tool_unavailable',
+  'invalid_park',
+  'interrupted',
+  'invalid_structured_output',
+  'tool_error',
+]);
+
+export function extractSafeToolErrorReason(value, fallback = '') {
+  const check = (candidate) => {
+    if (typeof candidate !== 'string') return '';
+    const trimmed = candidate.trim();
+    return SAFE_TOOL_ERROR_REASONS.has(trimmed) ? trimmed : '';
+  };
+  if (value && typeof value === 'object') {
+    const direct = check(value.reason) || check(value.details?.errorReason) || check(value.errorReason);
+    if (direct) return direct;
+    const text = typeof value.message === 'string'
+      ? value.message
+      : Array.isArray(value.output)
+        ? value.output.find((item) => item?.type === 'text' && typeof item.text === 'string')?.text || ''
+        : Array.isArray(value.content)
+          ? value.content.find((item) => item?.type === 'text' && typeof item.text === 'string')?.text || ''
+          : '';
+    const colonIdx = text.indexOf(':');
+    if (colonIdx > 1 && colonIdx <= 64) {
+      const prefix = check(text.slice(0, colonIdx));
+      if (prefix) return prefix;
+    }
+    if (check(text)) return check(text);
+  }
+  return check(fallback);
 }

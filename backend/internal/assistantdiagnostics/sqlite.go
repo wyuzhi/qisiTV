@@ -56,24 +56,42 @@ func readSession(file string, session ownedSession, from, to time.Time, out *dia
 	reasonPlaceholders := strings.TrimSuffix(strings.Repeat("?,", len(reasonCodes)), ",")
 	rawStopInputs := diagnostics.AllowedRawStopReasonInputs()
 	rawStopPlaceholders := strings.TrimSuffix(strings.Repeat("?,", len(rawStopInputs)), ",")
-	args := make([]any, 0, len(reasonCodes)+len(rawStopInputs)+2)
-	for _, code := range reasonCodes {
-		args = append(args, code)
+	// reasonPlaceholders is referenced 6 times in the SQL allowlist expression below.
+	args := make([]any, 0, len(reasonCodes)*6+len(rawStopInputs)+2)
+	for range 6 {
+		for _, code := range reasonCodes {
+			args = append(args, code)
+		}
 	}
 	for _, stopCode := range rawStopInputs {
 		args = append(args, stopCode)
 	}
 	args = append(args, from.UnixMilli(), to.UnixMilli())
-	// Compare exact known codes inside SQLite. Raw errorMessage/content/rawStopReason
-	// values never cross the query boundary, even when they contain private text.
+	// Compare exact known codes inside SQLite. Raw errorMessage/content/diagnostics/
+	// rawStopReason values never cross the query boundary, even when they contain private text.
 	rows, err := db.QueryContext(ctx, `SELECT e.id, m.key,
  COALESCE(json_extract(m.value,'$.role'),''), COALESCE(json_extract(m.value,'$.timestamp'),0),
  COALESCE(json_extract(m.value,'$.model'),''), COALESCE(json_extract(m.value,'$.stopReason'),''),
  COALESCE(json_extract(m.value,'$.durationMs'),0), COALESCE(json_extract(m.value,'$.toolName'),''),
  COALESCE(json_extract(m.value,'$.toolCallId'),''), COALESCE(json_extract(m.value,'$.isError'),0),
- CASE WHEN (json_extract(m.value,'$.stopReason') = 'error' OR
- (json_extract(m.value,'$.role') = 'toolResult' AND json_extract(m.value,'$.isError') = 1))
- AND json_extract(m.value,'$.errorMessage') IN (`+reasonPlaceholders+`) THEN json_extract(m.value,'$.errorMessage') ELSE '' END,
+ CASE
+  WHEN json_extract(m.value,'$.role') = 'assistant' AND json_extract(m.value,'$.stopReason') = 'error'
+   AND json_extract(m.value,'$.errorMessage') IN (`+reasonPlaceholders+`) THEN json_extract(m.value,'$.errorMessage')
+  WHEN json_extract(m.value,'$.role') = 'toolResult' AND json_extract(m.value,'$.isError') = 1 THEN
+   CASE
+    WHEN json_extract(m.value,'$.details.errorReason') IN (`+reasonPlaceholders+`) THEN json_extract(m.value,'$.details.errorReason')
+    WHEN json_extract(m.value,'$.errorMessage') IN (`+reasonPlaceholders+`) THEN json_extract(m.value,'$.errorMessage')
+    WHEN instr(COALESCE(json_extract(m.value,'$.content[0].text'),''), ':') > 1
+     AND trim(substr(json_extract(m.value,'$.content[0].text'), 1, instr(json_extract(m.value,'$.content[0].text'), ':') - 1)) IN (`+reasonPlaceholders+`)
+     THEN trim(substr(json_extract(m.value,'$.content[0].text'), 1, instr(json_extract(m.value,'$.content[0].text'), ':') - 1))
+    WHEN instr(COALESCE(json_extract(e.record,'$.data.diagnostics[0].message'),''), ':') > 1
+     AND trim(substr(json_extract(e.record,'$.data.diagnostics[0].message'), 1, instr(json_extract(e.record,'$.data.diagnostics[0].message'), ':') - 1)) IN (`+reasonPlaceholders+`)
+     THEN trim(substr(json_extract(e.record,'$.data.diagnostics[0].message'), 1, instr(json_extract(e.record,'$.data.diagnostics[0].message'), ':') - 1))
+    WHEN json_extract(e.record,'$.data.diagnostics[0].code') IN (`+reasonPlaceholders+`) THEN json_extract(e.record,'$.data.diagnostics[0].code')
+    ELSE ''
+   END
+  ELSE ''
+ END,
  CASE WHEN json_extract(m.value,'$.role') = 'assistant'
  AND json_extract(m.value,'$.rawStopReason') IN (`+rawStopPlaceholders+`) THEN json_extract(m.value,'$.rawStopReason') ELSE '' END
  FROM entries e, json_each(e.record,'$.model') m
@@ -92,11 +110,11 @@ func readSession(file string, session ownedSession, from, to time.Time, out *dia
 			return errors.New("runtime_metadata_invalid")
 		}
 		record := diagnostics.AssistantRuntimeEvidence{
-			ID: fmt.Sprintf("durable:%s:entry:%d:%d", strings.TrimPrefix(session.sessionID, "durable:"), id, index),
+			ID:        fmt.Sprintf("durable:%s:entry:%d:%d", strings.TrimPrefix(session.sessionID, "durable:"), id, index),
 			SessionID: session.sessionID, CanvasID: session.canvasID, Kind: "model_call", Name: "model.response",
 			Status: stop, Reason: "turn_link_not_recorded", FailureReason: failureReason,
 			RawStopReason: diagnostics.SanitizeRawStopReason(rawStopReason),
-			Model: model, Timestamp: time.UnixMilli(stamp).UTC(), DurationMs: duration,
+			Model:         model, Timestamp: time.UnixMilli(stamp).UTC(), DurationMs: duration,
 		}
 		if role == "toolResult" {
 			record.Kind = "tool"
