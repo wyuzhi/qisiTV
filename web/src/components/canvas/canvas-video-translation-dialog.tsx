@@ -6,10 +6,10 @@ import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { audioSampleRateLabel } from "@/lib/audio-generation";
 import { canvasThemes } from "@/lib/canvas-theme";
 import {
+    allowedDialogueEnhancementOptions,
     allowedFormatsFromCapability,
     allowedSampleRatesFromCapability,
     findDeclaredMediaTool,
-    SEED_AUDIO_DIALOGUE_ENHANCEMENT_OPTIONS,
     SEED_AUDIO_TRANSLATION_LANG_CODES,
     translationLanguageLabel,
 } from "@/lib/seed-audio-tools";
@@ -22,7 +22,8 @@ export type VideoTranslationGlossary = { source: string; target: string };
 export type VideoTranslationSubmitOptions = {
     modelOption: string;
     targetLanguage: string;
-    dialogueEnhancement: "off" | "low" | "medium" | "high";
+    targetLanguageLabel?: string;
+    dialogueEnhancement: string;
     glossaries: VideoTranslationGlossary[];
     subtitleText: string;
     outputFormat: string;
@@ -49,11 +50,12 @@ export function CanvasVideoTranslationDialog({ node, open, onClose, onConfirm }:
     const languageOptions = useMemo(() => {
         const declared = tool?.capability.controls?.target_language?.enum;
         const codes = declared?.length ? declared.map(String) : SEED_AUDIO_TRANSLATION_LANG_CODES;
-        return codes.map((code) => ({ value: code, label: translationLanguageLabel(code) }));
+        return codes.map((code) => ({ value: code, label: translationLanguageLabel(code, tool?.capability) }));
     }, [tool]);
+    const enhancementOptions = useMemo(() => allowedDialogueEnhancementOptions(tool?.capability), [tool]);
 
     const [targetLanguage, setTargetLanguage] = useState("en");
-    const [dialogueEnhancement, setDialogueEnhancement] = useState<"off" | "low" | "medium" | "high">("off");
+    const [dialogueEnhancement, setDialogueEnhancement] = useState("off");
     const [auxMode, setAuxMode] = useState<AuxMode>("none");
     const [glossaries, setGlossaries] = useState<VideoTranslationGlossary[]>([{ source: "", target: "" }]);
     const [subtitleText, setSubtitleText] = useState("");
@@ -63,13 +65,33 @@ export function CanvasVideoTranslationDialog({ node, open, onClose, onConfirm }:
 
     useEffect(() => {
         if (!open) return;
-        setTargetLanguage("en");
-        setDialogueEnhancement("off");
+        const controls = tool?.capability.controls;
+        const declaredDefaultLang = controls?.target_language?.default ? String(controls.target_language.default) : "";
+        const nextLang =
+            (declaredDefaultLang && languageOptions.some((o) => o.value === declaredDefaultLang) ? declaredDefaultLang : "") ||
+            (languageOptions.some((o) => o.value === "en") ? "en" : languageOptions[0]?.value || "en");
+        const declaredDefaultEnh = controls?.dialogue_enhancement?.default ? String(controls.dialogue_enhancement.default) : "";
+        const nextEnh =
+            (declaredDefaultEnh && enhancementOptions.some((o) => o.value === declaredDefaultEnh) ? declaredDefaultEnh : "") ||
+            enhancementOptions[0]?.value ||
+            "off";
+        const declaredDefaultFmt = controls?.output_format?.default ? String(controls.output_format.default) : "";
+        const nextFmt =
+            (declaredDefaultFmt && formats.some((f) => f.value === declaredDefaultFmt) ? declaredDefaultFmt : "") ||
+            formats[0]?.value ||
+            "mp3";
+        const declaredDefaultSR = controls?.sample_rate?.default ? String(controls.sample_rate.default) : "";
+        const nextSR =
+            (declaredDefaultSR && sampleRates.some((r) => String(r) === declaredDefaultSR) ? declaredDefaultSR : "") ||
+            (sampleRates.includes(44100) ? "44100" : String(sampleRates[sampleRates.length - 1] || 44100));
+
+        setTargetLanguage(nextLang);
+        setDialogueEnhancement(nextEnh);
         setAuxMode("none");
         setGlossaries([{ source: "", target: "" }]);
         setSubtitleText("");
-        setOutputFormat(formats[0]?.value || "mp3");
-        setSampleRate("44100");
+        setOutputFormat(nextFmt);
+        setSampleRate(nextSR);
         setSubmitting(false);
     }, [open, node.id]);
 
@@ -95,6 +117,7 @@ export function CanvasVideoTranslationDialog({ node, open, onClose, onConfirm }:
             await onConfirm(node, {
                 modelOption: tool.modelOption,
                 targetLanguage,
+                targetLanguageLabel: translationLanguageLabel(targetLanguage, tool.capability),
                 dialogueEnhancement,
                 glossaries: validGlossaries,
                 subtitleText: validSubtitle,
@@ -141,7 +164,7 @@ export function CanvasVideoTranslationDialog({ node, open, onClose, onConfirm }:
 
                 <div className="grid gap-3 sm:grid-cols-[1.35fr_1fr]">
                     <div className="space-y-1.5">
-                        <div className="text-xs font-medium">目标语言（支持 30 种语言）</div>
+                        <div className="text-xs font-medium">目标语言（支持 {languageOptions.length} 种语言）</div>
                         <Select
                             showSearch
                             optionFilterProp="label"
@@ -156,8 +179,8 @@ export function CanvasVideoTranslationDialog({ node, open, onClose, onConfirm }:
                         <Segmented
                             block
                             value={dialogueEnhancement}
-                            options={SEED_AUDIO_DIALOGUE_ENHANCEMENT_OPTIONS}
-                            onChange={(val) => setDialogueEnhancement(val as "off" | "low" | "medium" | "high")}
+                            options={enhancementOptions}
+                            onChange={(val) => setDialogueEnhancement(String(val))}
                         />
                     </div>
                 </div>

@@ -432,7 +432,7 @@ export function useCanvasSeedAudioTools({
 
     const submitVideoTranslation = useCallback(async (sourceNode: CanvasNodeData, options: VideoTranslationSubmitOptions) => {
         const baseConfig = useConfigStore.getState().config;
-        const langLabel = translationLanguageLabel(options.targetLanguage);
+        const langLabel = options.targetLanguageLabel || translationLanguageLabel(options.targetLanguage);
         const targetId = nanoid();
         const clientOperationId = nanoid();
         const targetNode: CanvasNodeData = {

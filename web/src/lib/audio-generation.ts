@@ -65,19 +65,26 @@ export const seedAudioVoiceOptions = [
     { value: "zh_male_liufei_uranus_bigtts", label: "儒雅刘飞" },
 ];
 
-export type AudioSpeechKind = "openai" | "minimax-speech" | "minimax-music" | "seed-audio";
+export type AudioSpeechKind = "declared" | "openai" | "minimax-speech" | "minimax-music" | "seed-audio";
 
 export type AudioSpeechProfile = {
     kind: AudioSpeechKind;
+    declared?: boolean;
     voices: Array<{ value: string; label: string }>;
     formats: Array<{ value: string; label: string }>;
     defaultVoice: string;
     defaultFormat: string;
     sampleRateOptions?: number[];
     defaultSampleRate?: string;
+    defaultBitrate?: number;
     speedMin: number;
     speedMax: number;
     speedOptions: string[];
+    pitchMin?: number;
+    pitchMax?: number;
+    volumeMin?: number;
+    volumeMax?: number;
+    supportsMediaReferences?: boolean;
     showVoice: boolean;
     showSampleRate?: boolean;
     showSpeed: boolean;
@@ -88,6 +95,8 @@ export type AudioSpeechProfile = {
 
 const OPENAI_SPEECH_VOICES = new Set(audioVoiceOptions.map((item) => item.value));
 const MINIMAX_SPEECH_VOICES = new Set(minimaxSpeechVoiceOptions.map((item) => item.value));
+const SEED_AUDIO_VOICES = new Set(seedAudioVoiceOptions.map((item) => item.value));
+const ALL_KNOWN_PRESET_VOICES = new Set([...OPENAI_SPEECH_VOICES, ...MINIMAX_SPEECH_VOICES, ...SEED_AUDIO_VOICES]);
 
 export function audioModelId(model: string) {
     const trimmed = model.trim();
@@ -103,11 +112,10 @@ export function audioSpeechKind(model: string): AudioSpeechKind {
     return "openai";
 }
 
-export function audioSpeechProfile(model = "", declaredMedia?: MediaCapability | null, customAudio?: AudioCapabilityConfig | null): AudioSpeechProfile {
+function legacyFallbackProfile(model: string): AudioSpeechProfile {
     const kind = audioSpeechKind(model);
-    let base: AudioSpeechProfile;
     if (kind === "seed-audio") {
-        base = {
+        return {
             kind,
             voices: seedAudioVoiceOptions,
             formats: audioFormatOptions.filter((item) => item.value === "mp3"),
@@ -116,14 +124,20 @@ export function audioSpeechProfile(model = "", declaredMedia?: MediaCapability |
             speedMin: 0.5,
             speedMax: 2,
             speedOptions: ["0.5", "0.75", "1", "1.25", "1.5", "2"],
+            pitchMin: -12,
+            pitchMax: 12,
+            volumeMin: 0.5,
+            volumeMax: 2,
+            supportsMediaReferences: true,
             showVoice: true,
             showSpeed: true,
             showPitch: true,
             showVolume: true,
             showInstructions: true,
         };
-    } else if (kind === "minimax-speech") {
-        base = {
+    }
+    if (kind === "minimax-speech") {
+        return {
             kind,
             voices: minimaxSpeechVoiceOptions,
             formats: minimaxAudioFormatOptions,
@@ -132,19 +146,25 @@ export function audioSpeechProfile(model = "", declaredMedia?: MediaCapability |
             speedMin: 0.5,
             speedMax: 2,
             speedOptions: ["0.5", "0.75", "1", "1.25", "1.5", "2"],
+            pitchMin: -12,
+            pitchMax: 12,
+            volumeMin: 0.5,
+            volumeMax: 2,
             showVoice: true,
             showSpeed: true,
             showPitch: false,
             showVolume: false,
             showInstructions: false,
         };
-    } else if (kind === "minimax-music") {
-        base = {
+    }
+    if (kind === "minimax-music") {
+        return {
             kind,
             voices: [],
             formats: audioFormatOptions.filter((item) => item.value === "mp3"),
             defaultVoice: "",
             defaultFormat: "mp3",
+            defaultBitrate: 256000,
             speedMin: 1,
             speedMax: 1,
             speedOptions: ["1"],
@@ -154,72 +174,128 @@ export function audioSpeechProfile(model = "", declaredMedia?: MediaCapability |
             showVolume: false,
             showInstructions: false,
         };
-    } else {
-        base = {
-            kind,
-            voices: audioVoiceOptions,
-            formats: audioFormatOptions,
-            defaultVoice: "alloy",
-            defaultFormat: "mp3",
-            speedMin: 0.25,
-            speedMax: 4,
-            speedOptions: ["0.75", "1", "1.25", "1.5"],
-            showVoice: true,
-            showSpeed: true,
-            showPitch: false,
-            showVolume: false,
-            showInstructions: true,
-        };
     }
+    return {
+        kind,
+        voices: audioVoiceOptions,
+        formats: audioFormatOptions,
+        defaultVoice: "alloy",
+        defaultFormat: "mp3",
+        speedMin: 0.25,
+        speedMax: 4,
+        speedOptions: ["0.75", "1", "1.25", "1.5"],
+        pitchMin: -12,
+        pitchMax: 12,
+        volumeMin: 0.5,
+        volumeMax: 2,
+        showVoice: true,
+        showSpeed: true,
+        showPitch: false,
+        showVolume: false,
+        showInstructions: true,
+    };
+}
+
+export function audioSpeechProfile(model = "", declaredMedia?: MediaCapability | null, customAudio?: AudioCapabilityConfig | null): AudioSpeechProfile {
     const knownVoiceLabels = new Map([...audioVoiceOptions, ...minimaxSpeechVoiceOptions, ...seedAudioVoiceOptions].map((item) => [item.value, item.label]));
     const knownFormatLabels = new Map([...audioFormatOptions, ...EXTRA_DECLARED_AUDIO_FORMAT_LABELS].map((item) => [item.value, item.label]));
+
+    // Official / server-declared capability is the single source of truth:
+    // never infer controls, formats, or features from model name substrings.
+    let base: AudioSpeechProfile;
     if (declaredMedia) {
         const opts = new Set(declaredMedia.options || []);
         const controls = declaredMedia.controls || {};
         const voiceCtrl = controls.voice;
+        const supportsVoice = Boolean(voiceCtrl) || opts.has("voice");
+        let voices: Array<{ value: string; label: string }> = [];
+        let defaultVoice = "";
         if (voiceCtrl?.enum?.length) {
-            base = {
-                ...base,
-                showVoice: true,
-                voices: voiceCtrl.enum.map((v) => ({ value: String(v), label: knownVoiceLabels.get(String(v)) || String(v) })),
-                defaultVoice: voiceCtrl.default ? String(voiceCtrl.default) : String(voiceCtrl.enum[0]),
-            };
-        } else if (declaredMedia.operations?.includes("generate") && !declaredMedia.operations?.includes("synthesize")) {
-            base = { ...base, showVoice: false, showSpeed: false, showPitch: false, showVolume: false, showInstructions: false };
-        } else if (!voiceCtrl && !opts.has("voice")) {
-            base = { ...base, showVoice: false, voices: [], defaultVoice: "" };
+            voices = voiceCtrl.enum.map((v) => {
+                const key = String(v);
+                return { value: key, label: voiceCtrl.labels?.[key] || knownVoiceLabels.get(key) || key };
+            });
+            defaultVoice = voiceCtrl.default ? String(voiceCtrl.default) : voices[0]?.value || "";
+        } else if (supportsVoice) {
+            // Transitional compatibility for older cached catalog snapshots
+            // that advertised `voice` before server `controls.voice.enum` shipped.
+            const legacy = legacyFallbackProfile(model);
+            voices = legacy.voices;
+            defaultVoice = voiceCtrl?.default ? String(voiceCtrl.default) : legacy.defaultVoice;
         }
+
         const formatCtrl = controls.output_format || controls.format;
-        if (formatCtrl?.enum?.length) {
-            base = {
-                ...base,
-                formats: formatCtrl.enum.map((v) => ({ value: String(v), label: knownFormatLabels.get(String(v)) || String(v).toUpperCase() })),
-                defaultFormat: formatCtrl.default ? String(formatCtrl.default) : String(formatCtrl.enum[0]),
-            };
-        }
+        const rawFormats = formatCtrl?.enum?.length
+            ? formatCtrl.enum.map(String)
+            : declaredMedia.outputFormats?.length
+              ? declaredMedia.outputFormats
+              : ["mp3"];
+        const formats = rawFormats.map((key) => ({
+            value: key,
+            label: formatCtrl?.labels?.[key] || knownFormatLabels.get(key) || key.toUpperCase(),
+        }));
+        const defaultFormat = formatCtrl?.default ? String(formatCtrl.default) : formats[0]?.value || "mp3";
+
         const sampleRateCtrl = controls.sample_rate;
-        if (sampleRateCtrl?.enum?.length) {
-            const rates = sampleRateCtrl.enum.map(Number).filter((n) => Number.isFinite(n) && n > 0);
-            if (rates.length) {
-                base = {
-                    ...base,
-                    showSampleRate: true,
-                    sampleRateOptions: rates,
-                    defaultSampleRate: sampleRateCtrl.default ? String(sampleRateCtrl.default) : String(rates[rates.length - 1]),
-                };
-            }
-        }
-        if (controls.speed) {
-            base = {
-                ...base,
-                showSpeed: true,
-                speedMin: typeof controls.speed.min === "number" ? controls.speed.min : base.speedMin,
-                speedMax: typeof controls.speed.max === "number" ? controls.speed.max : base.speedMax,
-            };
-        }
-        if (opts.has("pitch") || Boolean(controls.pitch)) base = { ...base, showPitch: true };
-        if (opts.has("volume") || Boolean(controls.volume)) base = { ...base, showVolume: true };
-        if (opts.has("instructions") || Boolean(controls.instructions)) base = { ...base, showInstructions: true };
+        const sampleRates = sampleRateCtrl?.enum?.length
+            ? sampleRateCtrl.enum.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+            : [];
+        const showSampleRate = sampleRates.length > 0;
+        const defaultSampleRate = showSampleRate
+            ? sampleRateCtrl?.default
+                ? String(sampleRateCtrl.default)
+                : String(sampleRates[sampleRates.length - 1])
+            : undefined;
+
+        const bitrateDefault = typeof controls.bitrate?.default === "number" && controls.bitrate.default > 0 ? controls.bitrate.default : undefined;
+
+        const showSpeed = Boolean(controls.speed) || opts.has("speed");
+        const speedMin = typeof controls.speed?.min === "number" ? controls.speed.min : 0.5;
+        const speedMax = typeof controls.speed?.max === "number" ? controls.speed.max : 2;
+        const speedCandidates = ["0.5", "0.75", "1", "1.25", "1.5", "2"];
+        const speedOptions = showSpeed
+            ? speedCandidates.filter((v) => {
+                  const n = Number(v);
+                  return n >= speedMin && n <= speedMax;
+              })
+            : ["1"];
+
+        const showPitch = Boolean(controls.pitch) || opts.has("pitch");
+        const pitchMin = typeof controls.pitch?.min === "number" ? controls.pitch.min : -12;
+        const pitchMax = typeof controls.pitch?.max === "number" ? controls.pitch.max : 12;
+
+        const showVolume = Boolean(controls.volume) || opts.has("volume");
+        const volumeMin = typeof controls.volume?.min === "number" ? controls.volume.min : 0.5;
+        const volumeMax = typeof controls.volume?.max === "number" ? controls.volume.max : 2;
+
+        const showInstructions = Boolean(controls.instructions) || opts.has("instructions");
+        const supportsMediaReferences = Boolean(declaredMedia.referenceKinds?.some((k) => k === "image" || k === "audio"));
+
+        base = {
+            kind: "declared",
+            declared: true,
+            voices,
+            formats,
+            defaultVoice,
+            defaultFormat,
+            ...(showSampleRate ? { showSampleRate: true, sampleRateOptions: sampleRates, defaultSampleRate } : { showSampleRate: false }),
+            ...(bitrateDefault ? { defaultBitrate: bitrateDefault } : {}),
+            speedMin,
+            speedMax,
+            speedOptions: speedOptions.length ? speedOptions : ["1"],
+            pitchMin,
+            pitchMax,
+            volumeMin,
+            volumeMax,
+            supportsMediaReferences,
+            showVoice: voices.length > 0,
+            showSpeed,
+            showPitch,
+            showVolume,
+            showInstructions,
+        };
+    } else {
+        base = legacyFallbackProfile(model);
     }
     if (customAudio) {
         const isMusicOnly = Boolean(customAudio.operations?.includes("generate") && !customAudio.operations?.includes("synthesize"));
@@ -254,6 +330,16 @@ export function normalizeAudioVoiceValue(value: string, model?: string, profileO
     if (!profile.showVoice) return "";
     const trimmed = String(value || "").trim();
     if (profile.voices.some((item) => item.value === trimmed)) return trimmed;
+    if (profile.declared) {
+        if (!trimmed || trimmed === "中文") return profile.defaultVoice;
+        const supportsBigttsFamily = profile.voices.some((item) => item.value.endsWith("_bigtts") || item.value.startsWith("ICL_"));
+        // Reject preset voices belonging to a different model family when switching models,
+        // while preserving custom/cloned voice IDs (and bigtts/ICL IDs when the declared voice list belongs to that family).
+        if (ALL_KNOWN_PRESET_VOICES.has(trimmed) || (!supportsBigttsFamily && (trimmed.endsWith("_bigtts") || trimmed.startsWith("ICL_")))) {
+            return profile.defaultVoice;
+        }
+        return trimmed;
+    }
     if (profile.kind === "seed-audio") {
         if (!trimmed || OPENAI_SPEECH_VOICES.has(trimmed) || MINIMAX_SPEECH_VOICES.has(trimmed) || trimmed === "中文") return profile.defaultVoice;
         return trimmed;
@@ -281,17 +367,21 @@ export function normalizeAudioSpeedValue(value: string, model?: string, profileO
     return String(Math.max(profile.speedMin, Math.min(profile.speedMax, Number(speed.toFixed(2)))));
 }
 
-export function normalizeAudioPitchValue(value: string) {
+export function normalizeAudioPitchValue(value: string, profileOverride?: AudioSpeechProfile) {
     const pitch = Number(value);
     if (!Number.isFinite(pitch)) return "0";
-    return String(Math.max(-12, Math.min(12, Number(pitch.toFixed(2)))));
+    const min = profileOverride?.pitchMin ?? -12;
+    const max = profileOverride?.pitchMax ?? 12;
+    return String(Math.max(min, Math.min(max, Number(pitch.toFixed(2)))));
 }
 
-export function normalizeAudioVolumeValue(value: string) {
+export function normalizeAudioVolumeValue(value: string, profileOverride?: AudioSpeechProfile) {
     if (!String(value ?? "").trim()) return "1";
     const volume = Number(value);
     if (!Number.isFinite(volume) || volume <= 0) return "1";
-    return String(Math.max(0.5, Math.min(2, Number(volume.toFixed(2)))));
+    const min = profileOverride?.volumeMin ?? 0.5;
+    const max = profileOverride?.volumeMax ?? 2;
+    return String(Math.max(min, Math.min(max, Number(volume.toFixed(2)))));
 }
 
 export function audioVoiceLabel(value: string, model?: string, profileOverride?: AudioSpeechProfile) {
@@ -310,13 +400,13 @@ export function audioSpeedLabel(value: string, model?: string, profileOverride?:
     return `${normalizeAudioSpeedValue(value, model, profileOverride)}x`;
 }
 
-export function audioPitchLabel(value: string) {
-    const pitch = normalizeAudioPitchValue(value);
+export function audioPitchLabel(value: string, profileOverride?: AudioSpeechProfile) {
+    const pitch = normalizeAudioPitchValue(value, profileOverride);
     return `${Number(pitch) > 0 ? "+" : ""}${pitch}`;
 }
 
-export function audioVolumeLabel(value: string) {
-    return `${Math.round(Number(normalizeAudioVolumeValue(value)) * 100)}%`;
+export function audioVolumeLabel(value: string, profileOverride?: AudioSpeechProfile) {
+    return `${Math.round(Number(normalizeAudioVolumeValue(value, profileOverride)) * 100)}%`;
 }
 
 export function resolveAudioSpeechSettings(
@@ -339,8 +429,8 @@ export function resolveAudioSpeechSettings(
         audioFormat,
         audioSampleRate: profile.showSampleRate ? normalizeAudioSampleRateValue(values.audioSampleRate, audioFormat, profile) : "",
         audioSpeed: normalizeAudioSpeedValue(values.audioSpeed || "", model, profile),
-        audioPitch: profile.showPitch ? normalizeAudioPitchValue(values.audioPitch || "") : "0",
-        audioVolume: profile.showVolume ? normalizeAudioVolumeValue(values.audioVolume || "") : "1",
+        audioPitch: profile.showPitch ? normalizeAudioPitchValue(values.audioPitch || "", profile) : "0",
+        audioVolume: profile.showVolume ? normalizeAudioVolumeValue(values.audioVolume || "", profile) : "1",
         audioInstructions: profile.showInstructions ? String(values.audioInstructions || "") : "",
     };
 }
@@ -374,10 +464,10 @@ export function audioSettingsSummary(
         const sr = normalizeAudioSampleRateValue(config.audioSampleRate, format, profile);
         if (sr) parts.push(audioSampleRateLabel(sr));
     }
-    if (profile.kind === "minimax-music") parts.push("256 kbps");
+    if (profile.defaultBitrate) parts.push(`${Math.round(profile.defaultBitrate / 1000)} kbps`);
     if (profile.showSpeed) parts.push(audioSpeedLabel(config.audioSpeed || "", model, profile));
-    if (profile.showPitch && Number(normalizeAudioPitchValue(config.audioPitch || "")) !== 0) parts.push(`音调${audioPitchLabel(config.audioPitch || "")}`);
-    if (profile.showVolume && Number(normalizeAudioVolumeValue(config.audioVolume || "")) !== 1) parts.push(`音量${audioVolumeLabel(config.audioVolume || "")}`);
+    if (profile.showPitch && Number(normalizeAudioPitchValue(config.audioPitch || "", profile)) !== 0) parts.push(`音调${audioPitchLabel(config.audioPitch || "", profile)}`);
+    if (profile.showVolume && Number(normalizeAudioVolumeValue(config.audioVolume || "", profile)) !== 1) parts.push(`音量${audioVolumeLabel(config.audioVolume || "", profile)}`);
     return parts.join(" · ");
 }
 

@@ -331,38 +331,32 @@ func catalogInputModalities(model CatalogModel, capability, protocol string) []s
 
 func catalogClearsGeneration(model CatalogModel) bool {
 	if model.MediaCapabilitiesVersion != "" && len(model.MediaCapabilities) > 0 {
-		if _, ok := model.MediaCapabilities["upscale"]; ok {
-			return true
-		}
-		if videoCap, ok := model.MediaCapabilities["video"]; ok && len(videoCap.Operations) > 0 {
-			onlyToolOps := true
-			for _, op := range videoCap.Operations {
-				switch strings.TrimSpace(op) {
-				case "subtitle_erase", "watermark_erase", "privacy_protect", "video_translation":
-				default:
-					onlyToolOps = false
-				}
-				if !onlyToolOps {
-					break
-				}
-			}
-			if onlyToolOps {
-				return true
-			}
-		}
-		if audioCap, ok := model.MediaCapabilities["audio"]; ok && len(audioCap.Operations) > 0 {
-			onlyToolOps := true
-			for _, op := range audioCap.Operations {
-				switch strings.TrimSpace(op) {
-				case "stem_separation", "video_dubbing":
-				default:
-					onlyToolOps = false
-				}
-				if !onlyToolOps {
-					break
+		audioCap, hasAudio := model.MediaCapabilities["audio"]
+		videoCap, hasVideo := model.MediaCapabilities["video"]
+		_, hasUpscale := model.MediaCapabilities["upscale"]
+		hasAudioOps := hasAudio && len(audioCap.Operations) > 0
+		hasVideoOps := hasVideo && len(videoCap.Operations) > 0
+		if hasAudioOps || hasVideoOps || hasUpscale {
+			allDedicatedTools := true
+			if hasAudioOps {
+				for _, op := range audioCap.Operations {
+					switch strings.TrimSpace(op) {
+					case "stem_separation", "video_dubbing":
+					default:
+						allDedicatedTools = false
+					}
 				}
 			}
-			if onlyToolOps {
+			if hasVideoOps && allDedicatedTools {
+				for _, op := range videoCap.Operations {
+					switch strings.TrimSpace(op) {
+					case "subtitle_erase", "watermark_erase", "privacy_protect", "video_translation":
+					default:
+						allDedicatedTools = false
+					}
+				}
+			}
+			if allDedicatedTools {
 				return true
 			}
 		}

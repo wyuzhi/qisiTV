@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
-import { audioSettingsSummary, audioSpeechProfile, resolveAudioSpeechSettings } from "@/lib/audio-generation";
-import { isDedicatedMediaToolCapability, type MediaCapabilities } from "@/lib/media-capabilities";
-import { findDeclaredMediaTool, formatSeedAudioStemLabel, translationLanguageLabel } from "@/lib/seed-audio-tools";
+import { audioSettingsSummary, audioSpeechProfile, normalizeAudioVoiceValue, resolveAudioSpeechSettings } from "@/lib/audio-generation";
+import { isDedicatedMediaToolCapability, sanitizeMediaCapabilities, type MediaCapabilities } from "@/lib/media-capabilities";
+import { allowedDialogueEnhancementOptions, allowedFormatsFromCapability, findDeclaredMediaTool, formatSeedAudioStemLabel, translationLanguageLabel } from "@/lib/seed-audio-tools";
 import { resolveToolbarTools, type ToolContext, type ToolbarHandlers } from "@/lib/canvas/tool-registry";
 import "@/lib/canvas/tool-registry/definitions/node-hover-tools";
 import { resolveVideoToolbarSections, type ToolbarTool } from "@/components/canvas/canvas-video-toolbar-tools";
@@ -301,5 +301,177 @@ describe("Seed Audio 1.5 node hover toolbar integration", () => {
         sections.videoProcessingTools.find((t) => t.id === "videoDubbing")?.onClick();
         sections.videoProcessingTools.find((t) => t.id === "videoTranslation")?.onClick();
         expect(clicked).toEqual(["dub", "translate"]);
+    });
+});
+
+describe("Server-declared media_capabilities single source of truth", () => {
+    test("opaque TTS model renders controls, voice labels, and ranges purely from server media_capabilities", () => {
+        const sanitized = sanitizeMediaCapabilities({
+            audio: {
+                operations: ["synthesize"],
+                options: ["voice", "speed", "pitch", "volume", "instructions"],
+                reference_kinds: ["image", "audio"],
+                max_outputs: 1,
+                output_formats: ["mp3", "flac"],
+                controls: {
+                    voice: {
+                        type: "string",
+                        enum: ["custom_narrator_v9", "custom_hero_v9"],
+                        labels: { custom_narrator_v9: "旁白大师 V9", custom_hero_v9: "热血主角 V9" },
+                        default: "custom_narrator_v9",
+                        required: true,
+                    },
+                    speed: { type: "number", min: 0.75, max: 1.5, default: 1.0 },
+                    pitch: { type: "number", min: -6, max: 6, default: 0 },
+                    volume: { type: "number", min: 0.1, max: 5.0, default: 1.0 },
+                    instructions: { type: "string" },
+                },
+            },
+        });
+        expect(sanitized?.audio?.outputFormats).toEqual(["mp3", "flac"]);
+        const profile = audioSpeechProfile("beeftv::opaque-future-tts-v9", sanitized?.audio);
+        expect(profile.declared).toBe(true);
+        expect(profile.showVoice).toBe(true);
+        expect(profile.voices).toEqual([
+            { value: "custom_narrator_v9", label: "旁白大师 V9" },
+            { value: "custom_hero_v9", label: "热血主角 V9" },
+        ]);
+        expect(profile.formats.map((f) => f.value)).toEqual(["mp3", "flac"]);
+        expect(profile.speedMin).toBe(0.75);
+        expect(profile.speedMax).toBe(1.5);
+        expect(profile.pitchMin).toBe(-6);
+        expect(profile.pitchMax).toBe(6);
+        expect(profile.volumeMin).toBe(0.1);
+        expect(profile.volumeMax).toBe(5);
+        expect(profile.supportsMediaReferences).toBe(true);
+
+        // Switching from another family's built-in voice resets cleanly to server default,
+        // while keeping custom cloned IDs intact.
+        expect(normalizeAudioVoiceValue("alloy", "beeftv::opaque-future-tts-v9", profile)).toBe("custom_narrator_v9");
+        expect(normalizeAudioVoiceValue("male-qn-qingse", "beeftv::opaque-future-tts-v9", profile)).toBe("custom_narrator_v9");
+        expect(normalizeAudioVoiceValue("user-cloned-voice-42", "beeftv::opaque-future-tts-v9", profile)).toBe("user-cloned-voice-42");
+
+        const settings = resolveAudioSpeechSettings("beeftv::opaque-future-tts-v9", { audioVoice: "custom_hero_v9", audioPitch: "10", audioVolume: "4" }, profile);
+        expect(settings.audioPitch).toBe("6");
+        expect(settings.audioVolume).toBe("4");
+        expect(audioSettingsSummary({ model: "beeftv::opaque-future-tts-v9", ...settings }, profile)).toContain("热血主角 V9");
+    });
+
+    test("opaque music model reflects bitrate and output_formats purely from server declaration", () => {
+        const sanitized = sanitizeMediaCapabilities({
+            audio: {
+                operations: ["generate"],
+                options: ["lyrics", "sample_rate", "bitrate"],
+                reference_kinds: [],
+                max_outputs: 1,
+                output_formats: ["mp3"],
+                controls: {
+                    sample_rate: { type: "number", enum: [24000, 44100], default: 44100 },
+                    bitrate: { type: "number", enum: [128000, 256000], default: 256000 },
+                },
+            },
+        });
+        const profile = audioSpeechProfile("beeftv::opaque-music-v9", sanitized?.audio);
+        expect(profile.showVoice).toBe(false);
+        expect(profile.showSpeed).toBe(false);
+        expect(profile.defaultBitrate).toBe(256000);
+        expect(audioSettingsSummary({ model: "beeftv::opaque-music-v9", audioFormat: "mp3", audioSampleRate: "44100" }, profile)).toBe("MP3 · 44.1 kHz · 256 kbps");
+    });
+
+    test("tool helpers prefer server-declared control labels for new formats, levels, and languages", () => {
+        const cap = sanitizeMediaCapabilities({
+            video: {
+                operations: ["video_translation"],
+                options: ["target_language", "dialogue_enhancement", "output_format"],
+                reference_kinds: ["video"],
+                max_outputs: 2,
+                controls: {
+                    target_language: { type: "string", enum: ["yue", "zh"], labels: { yue: "粤语 (yue)", zh: "普通话 (zh)" }, required: true },
+                    dialogue_enhancement: { type: "string", enum: ["off", "high"], labels: { off: "不增强", high: "强力降噪" }, default: "off" },
+                    output_format: { type: "string", enum: ["ogg_opus"], labels: { ogg_opus: "Opus 封装" }, default: "ogg_opus" },
+                },
+            },
+        })?.video;
+        expect(translationLanguageLabel("yue", cap)).toBe("粤语 (yue)");
+        expect(translationLanguageLabel("zh", cap)).toBe("普通话 (zh)");
+        expect(allowedDialogueEnhancementOptions(cap)).toEqual([
+            { value: "off", label: "不增强" },
+            { value: "high", label: "强力降噪" },
+        ]);
+        expect(allowedFormatsFromCapability(cap)).toEqual([{ value: "ogg_opus", label: "Opus 封装" }]);
+    });
+
+    test("declared bigtts/ICL voice lists preserve custom ICL_* and *_bigtts IDs while non-bigtts models reject them", () => {
+        const seed10Cap = sanitizeMediaCapabilities({
+            audio: {
+                operations: ["synthesize"],
+                options: ["voice", "speed", "pitch", "volume", "instructions"],
+                reference_kinds: ["image", "audio"],
+                max_outputs: 1,
+                output_formats: ["mp3"],
+                controls: {
+                    voice: {
+                        type: "string",
+                        enum: ["auto", "zh_female_cancan_uranus_bigtts"],
+                        labels: { auto: "自动（全能参考）", zh_female_cancan_uranus_bigtts: "灿灿女声" },
+                        default: "auto",
+                    },
+                },
+            },
+        })?.audio;
+        const seed10Profile = audioSpeechProfile("beeftv::seed-audio-1.0", seed10Cap);
+        expect(normalizeAudioVoiceValue("ICL_uranus_en_female_charlie_tob", "beeftv::seed-audio-1.0", seed10Profile)).toBe("ICL_uranus_en_female_charlie_tob");
+        expect(normalizeAudioVoiceValue("zh_male_custom_uranus_bigtts", "beeftv::seed-audio-1.0", seed10Profile)).toBe("zh_male_custom_uranus_bigtts");
+        expect(normalizeAudioVoiceValue("male-qn-qingse", "beeftv::seed-audio-1.0", seed10Profile)).toBe("auto");
+
+        const speechCap = sanitizeMediaCapabilities({
+            audio: {
+                operations: ["synthesize"],
+                options: ["voice", "speed"],
+                reference_kinds: [],
+                max_outputs: 1,
+                output_formats: ["mp3"],
+                controls: {
+                    voice: {
+                        type: "string",
+                        enum: ["male-qn-qingse", "female-shaonv"],
+                        labels: { "male-qn-qingse": "青涩青年", "female-shaonv": "少女" },
+                        default: "male-qn-qingse",
+                        required: true,
+                    },
+                },
+            },
+        })?.audio;
+        const speechProfile = audioSpeechProfile("beeftv::minimax-speech-2.8-hd", speechCap);
+        expect(normalizeAudioVoiceValue("ICL_uranus_en_female_charlie_tob", "beeftv::minimax-speech-2.8-hd", speechProfile)).toBe("male-qn-qingse");
+        expect(normalizeAudioVoiceValue("zh_female_cancan_uranus_bigtts", "beeftv::minimax-speech-2.8-hd", speechProfile)).toBe("male-qn-qingse");
+        expect(normalizeAudioVoiceValue("cloned-voice-abc", "beeftv::minimax-speech-2.8-hd", speechProfile)).toBe("cloned-voice-abc");
+    });
+
+    test("multi-capability model combining generic audio synthesize with upscale stays visible and future enhancement levels pass through", () => {
+        const combined = sanitizeMediaCapabilities({
+            audio: { operations: ["synthesize"], options: ["voice"], reference_kinds: [], max_outputs: 1 },
+            upscale: { operations: ["upscale"], options: ["upscale_factor"], reference_kinds: ["image"], max_outputs: 1 },
+        });
+        expect(isDedicatedMediaToolCapability(combined)).toBe(false);
+
+        const futureTrans = sanitizeMediaCapabilities({
+            video: {
+                operations: ["video_translation"],
+                options: ["target_language", "dialogue_enhancement"],
+                reference_kinds: ["video"],
+                max_outputs: 2,
+                output_formats: ["mp4"],
+                controls: {
+                    dialogue_enhancement: { type: "string", enum: ["off", "ultra"], labels: { off: "关闭", ultra: "极致降噪" }, default: "ultra" },
+                },
+            },
+        })?.video;
+        expect(allowedDialogueEnhancementOptions(futureTrans)).toEqual([
+            { value: "off", label: "关闭" },
+            { value: "ultra", label: "极致降噪" },
+        ]);
+        // Video output_formats ("mp4") must never leak into companion audio format selector
+        expect(allowedFormatsFromCapability(futureTrans).map((f) => f.value)).toEqual(["mp3", "wav", "ogg_opus"]);
     });
 });

@@ -100,16 +100,26 @@ export function formatSeedAudioStemLabel(stemType?: string, description?: string
     return `${baseLabel} · ${shortDesc}`;
 }
 
-export function translationLanguageLabel(code: string): string {
-    return SEED_AUDIO_TRANSLATION_LANG_LABELS[code] || code;
+export function translationLanguageLabel(code: string, cap?: MediaCapability | null): string {
+    return cap?.controls?.target_language?.labels?.[code] || SEED_AUDIO_TRANSLATION_LANG_LABELS[code] || code;
+}
+
+export function allowedDialogueEnhancementOptions(cap?: MediaCapability | null): Array<{ value: string; label: string }> {
+    const ctrl = cap?.controls?.dialogue_enhancement;
+    const raw = ctrl?.enum?.length ? ctrl.enum.map(String) : SEED_AUDIO_DIALOGUE_ENHANCEMENT_OPTIONS.map((item) => item.value);
+    const fallbackLabels = new Map<string, string>(SEED_AUDIO_DIALOGUE_ENHANCEMENT_OPTIONS.map((item) => [item.value, item.label]));
+    return raw.map((value) => ({
+        value,
+        label: ctrl?.labels?.[value] || fallbackLabels.get(value) || value,
+    }));
 }
 
 export function allowedFormatsFromCapability(cap?: MediaCapability | null): Array<{ value: string; label: string }> {
-    const raw = cap?.controls?.output_format?.enum;
-    const list = raw?.length ? raw.map(String) : ["mp3", "wav", "ogg_opus"];
-    return list.map((value) => ({
+    const ctrl = cap?.controls?.output_format;
+    const raw = ctrl?.enum?.length ? ctrl.enum.map(String) : ["mp3", "wav", "ogg_opus"];
+    return raw.map((value) => ({
         value,
-        label: value === "ogg_opus" ? "OGG Opus" : value.toUpperCase(),
+        label: ctrl?.labels?.[value] || (value === "ogg_opus" ? "OGG Opus" : value.toUpperCase()),
     }));
 }
 

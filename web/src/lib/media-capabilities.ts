@@ -1,6 +1,7 @@
 export type MediaControlSpec = {
     type?: string;
     enum?: Array<string | number | boolean>;
+    labels?: Record<string, string>;
     min?: number;
     max?: number;
     step?: number;
@@ -16,17 +17,24 @@ export type MediaCapability = {
     referenceKinds: Array<"image" | "video" | "audio" | "subtitle">;
     maxOutputs: number;
     promptMaxChars?: number;
+    outputFormats?: string[];
     controls?: Record<string, MediaControlSpec>;
 };
 
 export type MediaCapabilities = Partial<Record<"audio" | "upscale" | "video", MediaCapability>>;
 
+const DEDICATED_AUDIO_TOOL_OPS = new Set(["stem_separation", "video_dubbing"]);
+const DEDICATED_VIDEO_TOOL_OPS = new Set(["subtitle_erase", "watermark_erase", "privacy_protect", "video_translation"]);
+
 export function isDedicatedMediaToolCapability(capabilities?: MediaCapabilities): boolean {
     if (!capabilities) return false;
-    if (capabilities.upscale) return true;
-    if (capabilities.audio?.operations.length && capabilities.audio.operations.every(op => op === "stem_separation" || op === "video_dubbing")) return true;
-    if (capabilities.video?.operations.length && capabilities.video.operations.every(op => op === "subtitle_erase" || op === "watermark_erase" || op === "privacy_protect" || op === "video_translation")) return true;
-    return false;
+    const hasAudio = Boolean(capabilities.audio?.operations.length);
+    const hasVideo = Boolean(capabilities.video?.operations.length);
+    const hasUpscale = Boolean(capabilities.upscale);
+    if (!hasAudio && !hasVideo && !hasUpscale) return false;
+    if (hasAudio && !capabilities.audio!.operations.every((op) => DEDICATED_AUDIO_TOOL_OPS.has(op))) return false;
+    if (hasVideo && !capabilities.video!.operations.every((op) => DEDICATED_VIDEO_TOOL_OPS.has(op))) return false;
+    return true;
 }
 
 export function sanitizeMediaCapabilities(value: unknown): MediaCapabilities | undefined {
@@ -41,12 +49,14 @@ export function sanitizeMediaCapabilities(value: unknown): MediaCapabilities | u
         const refs = stringList(record.referenceKinds ?? record.reference_kinds);
         const maxOutputs = record.maxOutputs ?? record.max_outputs;
         const promptMaxChars = record.promptMaxChars ?? record.prompt_max_chars;
+        const outputFormats = stringList(record.outputFormats ?? record.output_formats);
         if (!operations?.length || !options || !refs || refs.some(item => !["image", "video", "audio", "subtitle"].includes(item)) || typeof maxOutputs !== "number" || !Number.isInteger(maxOutputs) || maxOutputs < 1) continue;
         if (promptMaxChars !== undefined && (typeof promptMaxChars !== "number" || !Number.isInteger(promptMaxChars) || promptMaxChars < 1)) continue;
         const controls = sanitizeMediaControls(record.controls);
         result[kind] = {
             operations, options, referenceKinds: refs as MediaCapability["referenceKinds"], maxOutputs,
             ...(typeof promptMaxChars === "number" ? { promptMaxChars } : {}),
+            ...(outputFormats?.length ? { outputFormats } : {}),
             ...(controls ? { controls } : {}),
         };
     }
@@ -70,6 +80,15 @@ function sanitizeMediaControls(value: unknown): Record<string, MediaControlSpec>
         if (Array.isArray(record.enum)) {
             const cleanedEnum = record.enum.filter(isMediaControlPrimitive);
             if (cleanedEnum.length) spec.enum = cleanedEnum;
+        }
+        if (record.labels && typeof record.labels === "object" && !Array.isArray(record.labels)) {
+            const labels: Record<string, string> = {};
+            for (const [valKey, labelVal] of Object.entries(record.labels as Record<string, unknown>)) {
+                if (valKey.trim() && typeof labelVal === "string" && labelVal.trim()) {
+                    labels[valKey.trim()] = labelVal.trim();
+                }
+            }
+            if (Object.keys(labels).length) spec.labels = labels;
         }
         if (typeof record.min === "number" && Number.isFinite(record.min)) spec.min = record.min;
         if (typeof record.max === "number" && Number.isFinite(record.max)) spec.max = record.max;

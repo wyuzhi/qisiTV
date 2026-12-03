@@ -27,8 +27,8 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
     const format = normalizeAudioFormatValue(config.audioFormat, model, profile);
     const sampleRate = normalizeAudioSampleRateValue(config.audioSampleRate, format, profile);
     const speed = normalizeAudioSpeedValue(config.audioSpeed, model, profile);
-    const pitch = normalizeAudioPitchValue(config.audioPitch);
-    const volume = normalizeAudioVolumeValue(config.audioVolume);
+    const pitch = normalizeAudioPitchValue(config.audioPitch, profile);
+    const volume = normalizeAudioVolumeValue(config.audioVolume, profile);
     const [playingVoice, setPlayingVoice] = useState<string | null>(() => getPlayingAudioVoiceId());
 
     useEffect(() => () => stopAudioVoicePreview(), []);
@@ -141,16 +141,16 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
                 {profile.showPitch ? (
                     <SettingGroup title="声调" color={theme.node.muted}>
                         <div className="flex items-center gap-2">
-                            <input aria-label="声调" type="range" min={-12} max={12} step={1} className="min-w-0 flex-1 accent-current" value={pitch} onChange={(event) => onConfigChange("audioPitch", event.target.value)} onMouseDown={(event) => event.stopPropagation()} />
-                            <span className="w-12 text-right text-xs tabular-nums">{audioPitchLabel(pitch)}</span>
+                            <input aria-label="声调" type="range" min={profile.pitchMin ?? -12} max={profile.pitchMax ?? 12} step={1} className="min-w-0 flex-1 accent-current" value={pitch} onChange={(event) => onConfigChange("audioPitch", event.target.value)} onMouseDown={(event) => event.stopPropagation()} />
+                            <span className="w-12 text-right text-xs tabular-nums">{audioPitchLabel(pitch, profile)}</span>
                         </div>
                     </SettingGroup>
                 ) : null}
                 {profile.showVolume ? (
                     <SettingGroup title="音量" color={theme.node.muted}>
                         <div className="flex items-center gap-2">
-                            <input aria-label="音量" type="range" min={0.5} max={2} step={0.05} className="min-w-0 flex-1 accent-current" value={volume} onChange={(event) => onConfigChange("audioVolume", event.target.value)} onMouseDown={(event) => event.stopPropagation()} />
-                            <span className="w-12 text-right text-xs tabular-nums">{audioVolumeLabel(volume)}</span>
+                            <input aria-label="音量" type="range" min={profile.volumeMin ?? 0.5} max={profile.volumeMax ?? 2} step={0.05} className="min-w-0 flex-1 accent-current" value={volume} onChange={(event) => onConfigChange("audioVolume", event.target.value)} onMouseDown={(event) => event.stopPropagation()} />
+                            <span className="w-12 text-right text-xs tabular-nums">{audioVolumeLabel(volume, profile)}</span>
                         </div>
                     </SettingGroup>
                 ) : null}
@@ -159,7 +159,7 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
                         <textarea
                             data-canvas-keyboard-scope
                             value={config.audioInstructions || ""}
-                            placeholder={profile.kind === "seed-audio" ? "可选：补充音色或情绪（如：温柔甜美少女音）。也可直接在节点提示词中写多人对话、@音频1~6、音效与配乐，或连接参考图生音色。" : "例如：自然、温暖、适合旁白。"}
+                            placeholder={profile.supportsMediaReferences ? "可选：补充音色或情绪（如：温柔甜美少女音）。也可直接在节点提示词中写多人对话、@音频1~6、音效与配乐，或连接参考图生音色。" : "例如：自然、温暖、适合旁白。"}
                             className="thin-scrollbar h-20 w-full resize-none rounded-xl border bg-transparent px-3 py-2 text-sm leading-5 outline-none"
                             style={{ borderColor: theme.node.stroke, color: theme.node.text }}
                             onKeyDown={(event) => event.stopPropagation()}
