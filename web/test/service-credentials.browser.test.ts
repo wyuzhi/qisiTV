@@ -95,6 +95,7 @@ test("vendor shortcuts are discoverable and async address details do not shift t
             const { baseUrl } = route.request().postDataJSON();
             return route.fulfill({ json: { code: 0, data: { catalog: baseUrl + "/models", text: {} } } });
         });
+        await page.clock.setFixedTime(new Date("2026-11-20T00:00:00+08:00"));
         await page.goto(server.url.toString() + "?scenario=new-service");
         const sidebar = page.getByRole("complementary", { name: "选择服务商" });
         const shortcuts = sidebar.getByRole("group", { name: "其他服务商" });

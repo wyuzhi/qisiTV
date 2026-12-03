@@ -1020,8 +1020,9 @@ test("dynamic partner hot-onboards without desktop rebuild, renders cached icon 
                 modelProfiles: [{ model: "acme-video-1", capability: "video", protocol: "newapi" }],
             })],
         });
+        const initialActiveWindowMs = Date.parse("2026-11-20T00:00:00+08:00");
         expect(syncBuiltinPresetFromModule("beeftv-plugin-acme", acmeModule)).toBe(false);
-        expect(partnerServicePresets().map((item) => item.id)).toEqual(["ll2", "ysdui"]);
+        expect(partnerServicePresets(undefined, initialActiveWindowMs).map((item) => item.id)).toEqual(["ll2", "ysdui"]);
         expect(presetKeysUrl("acme")).toBeUndefined();
         expect(useConfigStore.getState().config.channels[0]?.modelProfiles?.[0]?.protocol).toBe("newapi");
 
