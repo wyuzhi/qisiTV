@@ -28,6 +28,8 @@ import (
 // Exercise the actual child environment with Node's built-in fetch and local
 // CONNECT proxies. No SDK, model service, inherited credential or public target.
 func TestNodeHostProxyRoutesHTTPAndHTTPSWithoutLeakingLoopbackTokens(t *testing.T) {
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
+	_ = desktopnet.SetMode(desktopnet.ModeSystem)
 	node := os.Getenv("BEEFTV_TEST_NODE")
 	if node == "" {
 		var err error
@@ -197,6 +199,8 @@ func TestNodeHostProxyRoutesHTTPAndHTTPSWithoutLeakingLoopbackTokens(t *testing.
 }
 
 func TestModelOriginChangeRebuildsOwnedChildProxyEnvironment(t *testing.T) {
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
+	_ = desktopnet.SetMode(desktopnet.ModeSystem)
 	host := fixtureHost(t, "http")
 	host.opts.Environ = func() []string { return []string{fixtureEnv + "=http", "HTTP_PROXY=http://127.0.0.1:7890"} }
 	original := fixtureProvider()
@@ -234,7 +238,7 @@ func TestModelOriginChangeRebuildsOwnedChildProxyEnvironment(t *testing.T) {
 }
 
 func TestProxyChangeRestartsIdleOwnedChildAndPreservesBusyChild(t *testing.T) {
-	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.ModeSystem) })
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
 	_ = desktopnet.SetMode(desktopnet.ModeSystem)
 
 	proxyEnv := []string{fixtureEnv + "=http", "HTTPS_PROXY=http://127.0.0.1:7890"}
@@ -303,7 +307,7 @@ func TestProxyChangeRestartsIdleOwnedChildAndPreservesBusyChild(t *testing.T) {
 }
 
 func TestEnsureFreshPreservesBusyChildAndCoordinatesWithRestartAsync(t *testing.T) {
-	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.ModeSystem) })
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
 	_ = desktopnet.SetMode(desktopnet.ModeSystem)
 
 	t.Run("busy child is never interrupted by EnsureFresh", func(t *testing.T) {

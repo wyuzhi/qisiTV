@@ -11,6 +11,7 @@ import (
 )
 
 func TestHTTPSChildProxyPreservesRedirectBypassAndExplicitDirect(t *testing.T) {
+	useSystemProxyMode(t)
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
 	t.Setenv("https_proxy", "http://127.0.0.1:9999")
 	t.Setenv("NO_PROXY", "*.internal,cdn.example.com,10.0.0.0/8")
@@ -34,6 +35,7 @@ func TestHTTPSChildProxyPreservesRedirectBypassAndExplicitDirect(t *testing.T) {
 }
 
 func TestEmptyDesktopProxyEnvironmentUsesSystemSettings(t *testing.T) {
+	useSystemProxyMode(t)
 	for _, name := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
 		t.Setenv(name, "")
 	}
@@ -103,6 +105,7 @@ func TestSystemProxySelection(t *testing.T) {
 }
 
 func TestExplicitProxyAndBypassTakePriority(t *testing.T) {
+	useSystemProxyMode(t)
 	if runtime.GOOS != "windows" {
 		t.Setenv("HTTP_PROXY", "http://127.0.0.1:5554")
 		t.Setenv("http_proxy", "http://127.0.0.1:9998")

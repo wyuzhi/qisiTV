@@ -102,7 +102,7 @@ export function AccountSettingsModal({ open, onClose }: { open: boolean; onClose
                             <Segmented
                                 className="account-proxy-control"
                                 aria-label="网络代理"
-                                value={proxyStatus?.mode ?? "system"}
+                                value={proxyStatus?.mode ?? "direct"}
                                 disabled={proxyLoading || proxySaving || !proxyStatus}
                                 options={NETWORK_PROXY_OPTIONS}
                                 onChange={(value) => void handleProxyModeChange(value as NetworkProxyMode)}

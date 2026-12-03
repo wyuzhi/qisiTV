@@ -97,7 +97,7 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		return nil, err
 	}
 	if _, prefErr := desktopnet.LoadPreference(cfg.DataDir); prefErr != nil {
-		log.Printf("读取网络代理设置失败，回退为跟随系统代理: %v", prefErr)
+		log.Printf("读取网络代理设置失败，回退为不使用代理（直连）: %v", prefErr)
 	}
 	var workspaceLock *os.File
 	if cfg.Profile == ProfileDesktop {

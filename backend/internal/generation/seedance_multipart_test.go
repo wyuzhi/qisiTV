@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"infinite-canvas/backend/internal/desktopnet"
 )
 
 func TestSeedanceMultipartRecoversLostAckPartialBodyAndCompletion(t *testing.T) {
@@ -82,6 +84,8 @@ func TestSeedanceMultipartRecoversLostAckPartialBodyAndCompletion(t *testing.T) 
 			defer storageServer.Close()
 			storageURL := storageServer.URL
 			if proxy {
+				t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
+				_ = desktopnet.SetMode(desktopnet.ModeSystem)
 				t.Setenv("HTTP_PROXY", storageServer.URL)
 				t.Setenv("http_proxy", storageServer.URL)
 				t.Setenv("NO_PROXY", "127.0.0.1,localhost")

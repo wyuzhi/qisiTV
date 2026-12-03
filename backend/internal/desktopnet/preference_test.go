@@ -14,9 +14,19 @@ import (
 func resetProxyMode(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() {
-		_ = SetMode(ModeSystem)
+		_ = SetMode(DefaultMode)
 	})
-	_ = SetMode(ModeSystem)
+	_ = SetMode(DefaultMode)
+}
+
+func useSystemProxyMode(t *testing.T) {
+	t.Helper()
+	t.Cleanup(func() {
+		_ = SetMode(DefaultMode)
+	})
+	if err := SetMode(ModeSystem); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestDirectModeBypassesSystemAndEnvProxiesAndDisablesProxyExemptions(t *testing.T) {
@@ -66,28 +76,28 @@ func TestPreferencePersistenceRoundTripAndFallback(t *testing.T) {
 	dir := t.TempDir()
 
 	mode, err := LoadPreference(dir)
-	if err != nil || mode != ModeSystem || CurrentMode() != ModeSystem {
-		t.Fatalf("missing preference = (%q, %v), active=%q", mode, err, CurrentMode())
+	if err != nil || mode != ModeDirect || CurrentMode() != ModeDirect {
+		t.Fatalf("missing preference = (%q, %v), active=%q, want direct", mode, err, CurrentMode())
 	}
 
-	if err := SavePreference(dir, ModeDirect); err != nil {
-		t.Fatalf("SavePreference(direct): %v", err)
+	if err := SavePreference(dir, ModeSystem); err != nil {
+		t.Fatalf("SavePreference(system): %v", err)
 	}
-	if CurrentMode() != ModeDirect {
+	if CurrentMode() != ModeSystem {
 		t.Fatalf("active mode after save = %q", CurrentMode())
 	}
-	if err := SetMode(ModeSystem); err != nil {
+	if err := SetMode(ModeDirect); err != nil {
 		t.Fatal(err)
 	}
 	mode, err = LoadPreference(dir)
-	if err != nil || mode != ModeDirect || CurrentMode() != ModeDirect {
-		t.Fatalf("LoadPreference(direct) = (%q, %v), active=%q", mode, err, CurrentMode())
+	if err != nil || mode != ModeSystem || CurrentMode() != ModeSystem {
+		t.Fatalf("LoadPreference(system) = (%q, %v), active=%q", mode, err, CurrentMode())
 	}
 
 	if err := SavePreference(dir, Mode("bogus")); err == nil {
 		t.Fatal("invalid mode must fail")
 	}
-	if CurrentMode() != ModeDirect {
+	if CurrentMode() != ModeSystem {
 		t.Fatalf("failed save must not change active mode, got %q", CurrentMode())
 	}
 
@@ -95,13 +105,13 @@ func TestPreferencePersistenceRoundTripAndFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	mode, err = LoadPreference(dir)
-	if err == nil || mode != ModeSystem || CurrentMode() != ModeSystem {
-		t.Fatalf("corrupt preference must fall back to system: mode=%q err=%v active=%q", mode, err, CurrentMode())
+	if err == nil || mode != ModeDirect || CurrentMode() != ModeDirect {
+		t.Fatalf("corrupt preference must fall back to direct: mode=%q err=%v active=%q", mode, err, CurrentMode())
 	}
 }
 
 func TestNodeProxyFingerprintTracksModeAndProxyChanges(t *testing.T) {
-	resetProxyMode(t)
+	useSystemProxyMode(t)
 	envA := []string{"HTTPS_PROXY=http://127.0.0.1:7890"}
 	envB := []string{"HTTPS_PROXY=http://127.0.0.1:7897"}
 	fpA := NodeProxyFingerprint(envA, "https://beeftv.app/v1")

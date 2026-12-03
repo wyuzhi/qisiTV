@@ -20,8 +20,8 @@ import (
 )
 
 func TestNetworkProxyRoutesRoundTripAndGuards(t *testing.T) {
-	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.ModeSystem) })
-	_ = desktopnet.SetMode(desktopnet.ModeSystem)
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
+	_ = desktopnet.SetMode(desktopnet.DefaultMode)
 	t.Setenv("HTTP_PROXY", "http://127.0.0.1:7890")
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
 
@@ -29,7 +29,7 @@ func TestNetworkProxyRoutesRoundTripAndGuards(t *testing.T) {
 	env.router.Use(WorkspaceMiddleware(workspace.Context{ID: "local", DataDir: env.service.DataDir()}))
 	RegisterNetworkProxyRoutes(env.router.Group("/api"), env.service, env.assistantHost)
 
-	// Default mode is system, effectiveMode reflects env proxy, never leaks proxy URL.
+	// Default mode is direct, effectiveMode stays direct even when env proxy exists, never leaks proxy URL.
 	rec := env.call(t, http.MethodGet, "/workspace/network-proxy", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /workspace/network-proxy status=%d body=%s", rec.Code, rec.Body.String())
@@ -38,21 +38,21 @@ func TestNetworkProxyRoutesRoundTripAndGuards(t *testing.T) {
 		t.Fatalf("GET response must never expose proxy address: %s", rec.Body.String())
 	}
 	data := decodeEnvelope(t, rec)
-	if data["mode"] != "system" || data["effectiveMode"] != "environment" {
+	if data["mode"] != "direct" || data["effectiveMode"] != "direct" {
 		t.Fatalf("unexpected initial status: %#v", data)
 	}
 
-	// Switch to direct mode and verify persistence + effectiveMode.
-	rec = env.call(t, http.MethodPut, "/workspace/network-proxy", `{"mode":"direct"}`)
+	// Switch to system mode and verify persistence + effectiveMode reflects env proxy.
+	rec = env.call(t, http.MethodPut, "/workspace/network-proxy", `{"mode":"system"}`)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("PUT direct status=%d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("PUT system status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	data = decodeEnvelope(t, rec)
-	if data["mode"] != "direct" || data["effectiveMode"] != "direct" {
-		t.Fatalf("unexpected direct response: %#v", data)
+	if data["mode"] != "system" || data["effectiveMode"] != "environment" {
+		t.Fatalf("unexpected system response: %#v", data)
 	}
-	if desktopnet.CurrentMode() != desktopnet.ModeDirect {
-		t.Fatalf("desktopnet.CurrentMode = %q, want direct", desktopnet.CurrentMode())
+	if desktopnet.CurrentMode() != desktopnet.ModeSystem {
+		t.Fatalf("desktopnet.CurrentMode = %q, want system", desktopnet.CurrentMode())
 	}
 	savedRaw, err := os.ReadFile(filepath.Join(env.service.DataDir(), "network-proxy.json"))
 	if err != nil {
@@ -61,21 +61,21 @@ func TestNetworkProxyRoutesRoundTripAndGuards(t *testing.T) {
 	var saved struct {
 		Mode string `json:"mode"`
 	}
-	if err := json.Unmarshal(savedRaw, &saved); err != nil || saved.Mode != "direct" {
+	if err := json.Unmarshal(savedRaw, &saved); err != nil || saved.Mode != "system" {
 		t.Fatalf("unexpected persisted file: %s (%v)", string(savedRaw), err)
 	}
 
-	// Switch back to system mode and verify persistence + effectiveMode restored.
-	rec = env.call(t, http.MethodPut, "/workspace/network-proxy", `{"mode":"system"}`)
+	// Switch back to direct mode and verify persistence + effectiveMode restored.
+	rec = env.call(t, http.MethodPut, "/workspace/network-proxy", `{"mode":"direct"}`)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("PUT system status=%d body=%s", rec.Code, rec.Body.String())
+		t.Fatalf("PUT direct status=%d body=%s", rec.Code, rec.Body.String())
 	}
 	data = decodeEnvelope(t, rec)
-	if data["mode"] != "system" || data["effectiveMode"] != "environment" {
-		t.Fatalf("unexpected restored system response: %#v", data)
+	if data["mode"] != "direct" || data["effectiveMode"] != "direct" {
+		t.Fatalf("unexpected restored direct response: %#v", data)
 	}
-	if desktopnet.CurrentMode() != desktopnet.ModeSystem {
-		t.Fatalf("desktopnet.CurrentMode = %q, want system", desktopnet.CurrentMode())
+	if desktopnet.CurrentMode() != desktopnet.ModeDirect {
+		t.Fatalf("desktopnet.CurrentMode = %q, want direct", desktopnet.CurrentMode())
 	}
 
 	// Invalid mode rejected with 400.
@@ -127,7 +127,7 @@ func TestNetworkProxyRoutesRestartIdleAndDeferBusyHost(t *testing.T) {
 	if err != nil {
 		t.Skip("node required for real-child network proxy handler test")
 	}
-	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.ModeSystem) })
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
 	_ = desktopnet.SetMode(desktopnet.ModeSystem)
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
 	t.Setenv("HTTP_PROXY", "")

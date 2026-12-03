@@ -5,6 +5,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"infinite-canvas/backend/internal/desktopnet"
 )
 
 // Opt-in acceptance probe against the official signed feed. No private keys,
@@ -14,6 +16,8 @@ func TestLiveSystemProxyUpdateDownload(t *testing.T) {
 	if key == "" {
 		t.Skip("set BEEFTV_TEST_UPDATER_PUBLIC_KEY for a live signed download")
 	}
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
+	_ = desktopnet.SetMode(desktopnet.ModeSystem)
 	for _, name := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
 		old, present := os.LookupEnv(name)
 		os.Unsetenv(name)

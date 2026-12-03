@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"infinite-canvas/backend/internal/desktopnet"
 )
 
 func TestWorkerFindsBundledMediaToolsWithoutShellPath(t *testing.T) {
@@ -45,6 +47,8 @@ func TestWindowsWorkerUsesUTF8ForChineseProgress(t *testing.T) {
 }
 
 func TestWorkerCheckpointDownloadUsesResolvedDesktopProxy(t *testing.T) {
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
+	_ = desktopnet.SetMode(desktopnet.ModeSystem)
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
 	t.Setenv("https_proxy", "http://127.0.0.1:9999")
 	t.Setenv("NO_PROXY", "")

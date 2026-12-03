@@ -14,8 +14,9 @@ import (
 type Mode string
 
 const (
-	ModeSystem Mode = "system"
-	ModeDirect Mode = "direct"
+	ModeSystem  Mode = "system"
+	ModeDirect  Mode = "direct"
+	DefaultMode Mode = ModeDirect
 
 	preferenceFileName = "network-proxy.json"
 )
@@ -27,7 +28,7 @@ type preferenceRecord struct {
 var (
 	modeMu         sync.RWMutex
 	prefWriteMu    sync.Mutex
-	configuredMode = ModeSystem
+	configuredMode = DefaultMode
 )
 
 // NormalizeMode validates a user-supplied network proxy mode.
@@ -47,10 +48,10 @@ func CurrentMode() Mode {
 	modeMu.RLock()
 	mode := configuredMode
 	modeMu.RUnlock()
-	if mode == ModeDirect {
-		return ModeDirect
+	if mode == ModeSystem || mode == ModeDirect {
+		return mode
 	}
-	return ModeSystem
+	return DefaultMode
 }
 
 // SetMode updates the active in-process network proxy preference.
@@ -67,30 +68,30 @@ func SetMode(mode Mode) error {
 }
 
 // LoadPreference reads the persisted proxy preference from dataDir and applies it.
-// A missing file defaults cleanly to ModeSystem.
+// A missing file defaults cleanly to DefaultMode (ModeDirect).
 func LoadPreference(dataDir string) (Mode, error) {
 	dir := strings.TrimSpace(dataDir)
 	if dir == "" {
-		_ = SetMode(ModeSystem)
-		return ModeSystem, nil
+		_ = SetMode(DefaultMode)
+		return DefaultMode, nil
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, preferenceFileName))
 	if err != nil {
-		_ = SetMode(ModeSystem)
+		_ = SetMode(DefaultMode)
 		if errors.Is(err, os.ErrNotExist) {
-			return ModeSystem, nil
+			return DefaultMode, nil
 		}
-		return ModeSystem, err
+		return DefaultMode, err
 	}
 	var record preferenceRecord
 	if err := json.Unmarshal(raw, &record); err != nil {
-		_ = SetMode(ModeSystem)
-		return ModeSystem, err
+		_ = SetMode(DefaultMode)
+		return DefaultMode, err
 	}
 	normalized, ok := NormalizeMode(string(record.Mode))
 	if !ok {
-		_ = SetMode(ModeSystem)
-		return ModeSystem, fmt.Errorf("无效的网络代理配置：%q", string(record.Mode))
+		_ = SetMode(DefaultMode)
+		return DefaultMode, fmt.Errorf("无效的网络代理配置：%q", string(record.Mode))
 	}
 	_ = SetMode(normalized)
 	return normalized, nil

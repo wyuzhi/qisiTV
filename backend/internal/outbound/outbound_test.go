@@ -9,9 +9,13 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"infinite-canvas/backend/internal/desktopnet"
 )
 
 func TestOutboundTransportUsesEnvironmentProxyAndHonorsNoProxy(t *testing.T) {
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
+	_ = desktopnet.SetMode(desktopnet.ModeSystem)
 	t.Setenv("HTTP_PROXY", "http://172.24.176.1:10808")
 	t.Setenv("HTTPS_PROXY", "http://172.24.176.1:10808")
 	t.Setenv("NO_PROXY", ".se7endot.top,100.64.0.0/10")
@@ -38,6 +42,8 @@ func TestOutboundTransportUsesEnvironmentProxyAndHonorsNoProxy(t *testing.T) {
 }
 
 func TestConfiguredProxyHostIsTrustedAsDeploymentEgress(t *testing.T) {
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
+	_ = desktopnet.SetMode(desktopnet.ModeSystem)
 	t.Setenv("HTTPS_PROXY", "http://172.24.176.1:10808")
 	if !configuredProxyAddress("172.24.176.1:10808") {
 		t.Fatal("configuredProxyHost() rejected the configured private proxy")

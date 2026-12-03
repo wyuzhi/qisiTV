@@ -14,6 +14,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"infinite-canvas/backend/internal/desktopnet"
 )
 
 type videoTestCache string
@@ -151,6 +153,8 @@ func TestVideoDownloadResumesThroughHTTPProxy(t *testing.T) {
 		_, _ = w.Write(payload[start:])
 	}))
 	defer proxy.Close()
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
+	_ = desktopnet.SetMode(desktopnet.ModeSystem)
 	t.Setenv("HTTP_PROXY", proxy.URL)
 	t.Setenv("http_proxy", proxy.URL)
 	t.Setenv("NO_PROXY", "")

@@ -11,6 +11,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"infinite-canvas/backend/internal/desktopnet"
 )
 
 func TestManagedPublicHTTPSRespectsLocalAndFakeIPPolicy(t *testing.T) {
@@ -52,6 +54,8 @@ func TestManagedPublicHTTPSAllowsStorageVendorsWithoutDomainList(t *testing.T) {
 }
 
 func TestManagedPublicHTTPSRetainsConfiguredProxyAndRejectsPrivateTarget(t *testing.T) {
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
+	_ = desktopnet.SetMode(desktopnet.ModeSystem)
 	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "false")
 	connects := 0
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { connects++; w.WriteHeader(http.StatusBadGateway) }))

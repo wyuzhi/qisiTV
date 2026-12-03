@@ -8,9 +8,13 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
+
+	"infinite-canvas/backend/internal/desktopnet"
 )
 
 func TestDepthDownloadsUseDesktopProxy(t *testing.T) {
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
+	_ = desktopnet.SetMode(desktopnet.ModeSystem)
 	requests := 0
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests++
