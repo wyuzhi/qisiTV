@@ -3,6 +3,8 @@ package bootstrap
 import (
 	"time"
 
+	"infinite-canvas/backend/internal/localmount"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -25,9 +27,11 @@ type Config struct {
 	ListenAddr       string
 	LaunchToken      string
 	AutoMigrate      bool
-	ShutdownTimeout  time.Duration
-	RouterMiddleware []gin.HandlerFunc
-	OnBootPhase      func(phase, detail string)
+	ShutdownTimeout           time.Duration
+	RouterMiddleware          []gin.HandlerFunc
+	OnBootPhase               func(phase, detail string)
+	LocalMountAllowedRoots    []string
+	ResolveLocalMountDirToken localmount.DirTokenResolver
 }
 
 func (c Config) withDefaults() Config {

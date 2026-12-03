@@ -40,7 +40,10 @@ export function useAssetsPageController() {
     const { message } = App.useApp();
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
-    const sourceTab = searchParams.get("tab") === "history" ? "history" : "personal";
+    const rawTab = searchParams.get("tab");
+    const activeMountId = (searchParams.get("mountId") || "").trim();
+    const sourceTab: "history" | "personal" | "mount" =
+        rawTab === "history" ? "history" : rawTab === "mount" && activeMountId ? "mount" : "personal";
     const queryClient = useQueryClient();
     const copyText = useCopyText();
     const assetUploadInputRef = useRef<HTMLInputElement>(null);
@@ -525,6 +528,7 @@ export function useAssetsPageController() {
     return {
         navigate,
         sourceTab,
+        activeMountId,
         assetUploadInputRef,
         modelUploadInputRef,
         assetArchiveInputRef,

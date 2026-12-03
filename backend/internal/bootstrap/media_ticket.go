@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"infinite-canvas/backend/internal/asset"
+	"infinite-canvas/backend/internal/localmount"
 	localplayback "infinite-canvas/backend/internal/playback"
 )
 
@@ -16,7 +17,7 @@ import (
 // X-Desktop-Token wrapper so native media pipelines can issue real TCP Range
 // requests (including Safari's bytes=0-1 probe) without exposing desktop launch
 // credentials or buffering hundreds of megabytes through Wails' AssetServer.
-func serveLoopbackMediaTicket(w http.ResponseWriter, r *http.Request, resources *asset.Service, playback *localplayback.Service) {
+func serveLoopbackMediaTicket(w http.ResponseWriter, r *http.Request, resources *asset.Service, playback *localplayback.Service, localMounts *localmount.Service) {
 	if !isLoopbackRemote(r.RemoteAddr) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
@@ -65,7 +66,22 @@ func serveLoopbackMediaTicket(w http.ResponseWriter, r *http.Request, resources 
 	var closer io.Closer
 	mimeType := strings.TrimSpace(entry.MimeType)
 
-	if entry.Variant == "playback" && playback != nil {
+	if entry.MountID != "" && entry.ItemID != "" {
+		if localMounts == nil {
+			http.NotFound(w, r)
+			return
+		}
+		opened, openErr := localMounts.OpenOriginalReadOnly(entry.UserID, entry.MountID, entry.ItemID)
+		if openErr != nil {
+			http.NotFound(w, r)
+			return
+		}
+		seeker = opened.File
+		closer = opened.File
+		if mimeType == "" {
+			mimeType = strings.TrimSpace(opened.MimeType)
+		}
+	} else if entry.Variant == "playback" && playback != nil {
 		pbStream, pbErr := playback.OpenRange(entry.UserID, entry.ResourceID)
 		if pbErr == nil && pbStream != nil {
 			if rs, isSeeker := pbStream.Body.(io.ReadSeeker); isSeeker {

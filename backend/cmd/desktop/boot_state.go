@@ -281,6 +281,7 @@ func (a *DesktopApp) startSingleflight(ctx context.Context) error {
 		DurationMs: time.Since(startedAt).Milliseconds(),
 	})
 
+	rt.SetLocalMountDirTokenResolver(a.consumeLocalMountDirToken)
 	desktopRuntimeRegistryMu.Lock()
 	desktopRuntimeRegistry[a] = rt
 	desktopRuntimeRegistryMu.Unlock()

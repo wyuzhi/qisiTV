@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Drawer, Modal } from "antd";
-import { ArrowDownUp, Check, Download, FolderOpen, FolderPlus, History, Trash2 } from "lucide-react";
+import { ArrowDownUp, Check, Download, FolderPlus, Trash2 } from "lucide-react";
 
 import { AssetMediaPreview } from "@/components/asset-media-preview";
 import { AssetGenerationPromptSection, AssetVideoPreview, formatAssetClock } from "@/components/assets/asset-detail-drawer";
@@ -8,6 +8,7 @@ import { PageHeader, WorkspacePage } from "@/components/layout/workspace-page";
 import { WorkspaceState } from "@/components/layout/workspace-state";
 import { cn } from "@/lib/utils";
 import { isWorkspaceGeneratedHistoryAsset, isWorkspacePersonalLibraryAsset } from "@/services/workspace-asset-read";
+import { AssetsSourceRail } from "./assets-source-rail";
 import { historyDay, type GenerationHistoryKind, type LibraryAsset } from "./assets-shared";
 
 export function GenerationHistorySurface({
@@ -22,6 +23,7 @@ export function GenerationHistorySurface({
     onKindChange,
     onLoadMore,
     onSelectPersonal,
+    onSelectMount,
     onSaveToLibrary,
     onDownload,
     onDelete,
@@ -37,6 +39,7 @@ export function GenerationHistorySurface({
     onKindChange?: (kind: GenerationHistoryKind) => void;
     onLoadMore?: () => void;
     onSelectPersonal: () => void;
+    onSelectMount?: (mountId: string) => void;
     onSaveToLibrary: (asset: LibraryAsset) => Promise<void> | void;
     onDownload: (asset: LibraryAsset) => void;
     onDelete: (asset: LibraryAsset) => Promise<boolean | undefined>;
@@ -161,18 +164,14 @@ export function GenerationHistorySurface({
                         )
                     ) : null}
                 </div>
-                <aside className="assets-library-source-rail" aria-label="资产来源导航">
-                    <div className="assets-library-source-rail-inner">
-                        <button type="button" className="assets-library-source-rail-item is-active" aria-current="page">
-                            <span className="assets-library-source-rail-icon"><History className="size-3.5" /></span>
-                            <span>生成历史</span><span className="assets-filter-count">{counts.all}</span>
-                        </button>
-                        <button type="button" className="assets-library-source-rail-item" onClick={onSelectPersonal}>
-                            <span className="assets-library-source-rail-icon"><FolderOpen className="size-3.5" /></span>
-                            <span>个人资产库</span><span className="assets-filter-count">{libraryTotal}</span>
-                        </button>
-                    </div>
-                </aside>
+                <AssetsSourceRail
+                    activeTab="history"
+                    generationHistoryCount={counts.all}
+                    libraryTotal={libraryTotal}
+                    onSelectHistory={() => undefined}
+                    onSelectPersonal={onSelectPersonal}
+                    onSelectMount={(mountId) => onSelectMount?.(mountId)}
+                />
             </WorkspacePage>
             <Modal
                 className="library-modal library-confirm-modal"

@@ -3140,6 +3140,124 @@
     "replay": "safe"
   },
   {
+    "id": "localmount.items",
+    "category": "library",
+    "summary": "按目录、类型与关键词分页检索已挂载本地目录中的音视频和图片",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {
+        "mountId": {
+          "type": "string",
+          "description": "挂载目录 ID"
+        },
+        "folder": {
+          "type": "string",
+          "description": "子目录相对路径（留空查全部）"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "image",
+            "video",
+            "audio"
+          ],
+          "description": "媒体类型筛选"
+        },
+        "query": {
+          "type": "string",
+          "description": "文件名关键词"
+        },
+        "sort": {
+          "type": "string",
+          "enum": [
+            "mtime_desc",
+            "name_asc",
+            "size_desc"
+          ]
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        }
+      },
+      "required": [
+        "mountId"
+      ],
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "localmount.list",
+    "category": "library",
+    "summary": "列出已挂载的本地文件夹与 NAS 目录及在线状态",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "localmount.materialize",
+    "category": "library",
+    "summary": "按需将已挂载目录中的指定条目去重入库为标准本地资源 resource:\u003cid\u003e",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "addToLibrary": {
+          "description": "是否同时加入个人资产库",
+          "type": "boolean"
+        },
+        "itemId": {
+          "description": "条目 ID（由 localmount.items 返回）",
+          "type": "string"
+        },
+        "mountId": {
+          "description": "挂载目录 ID",
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mountId",
+        "itemId",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
     "id": "media.check",
     "category": "media",
     "summary": "客观测量黑屏、音量、静音停顿与可选切点（detectScenes）；不能判断声音内容，不能替代实际听看",

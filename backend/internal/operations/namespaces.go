@@ -75,7 +75,7 @@ func CategoryForOp(id string) string {
 	case strings.HasPrefix(id, "canvas.timeline.") || id == "canvas.project.export":
 		return "timeline"
 	case strings.HasPrefix(id, "asset.") || strings.HasPrefix(id, "project.") ||
-		strings.HasPrefix(id, "file."):
+		strings.HasPrefix(id, "file.") || strings.HasPrefix(id, "localmount."):
 		return "library"
 	case strings.HasPrefix(id, "skill.") || strings.HasPrefix(id, "business.") ||
 		strings.HasPrefix(id, "conversation.") || strings.HasPrefix(id, "web.") ||
@@ -104,6 +104,7 @@ func CategoryForBusinessPath(p string) string {
 	case strings.HasPrefix(p, "/canvas-projects") || strings.HasPrefix(p, "/canvas-folders"):
 		return "canvas"
 	case strings.HasPrefix(p, "/assets") || strings.HasPrefix(p, "/asset-folders") || strings.HasPrefix(p, "/resources") ||
+		strings.HasPrefix(p, "/local-mounts") ||
 		strings.HasPrefix(p, "/projects") || strings.HasPrefix(p, "/project-folders") ||
 		strings.HasPrefix(p, "/voice-profiles") ||
 		strings.HasPrefix(p, "/creation-conversations"):

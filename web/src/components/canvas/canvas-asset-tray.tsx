@@ -1,11 +1,13 @@
+import { QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query";
 import { message } from "antd";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { ChevronDown, CircleUserRound, Crosshair, ImageIcon, Images, LoaderCircle, Plus, RefreshCw, Search, X } from "lucide-react";
 
 import { FloatingDock, type FloatingDockEntry } from "@/components/ui/aceternity/floating-dock";
 import { AssetMediaPreview } from "@/components/asset-media-preview";
 import { CachedResourceImage } from "@/components/cached-resource-image";
+import { CanvasLocalMountTray } from "@/components/canvas/canvas-local-mount-tray";
 import { useCanvasOverlayLayer } from "@/components/canvas/canvas-overlay-layer";
 import { parseExternalAssetFolderId, useExternalAssetSources } from "@/hooks/use-external-asset-sources";
 import { aceternityMotion } from "@/lib/aceternity-motion";
@@ -13,17 +15,19 @@ import { externalAssetToInsertPayload, type InsertAssetPayload } from "@/lib/can
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { cn } from "@/lib/utils";
+import { listLocalMounts, LOCAL_MOUNTS_QUERY_KEY } from "@/services/api/local-mounts";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { Asset, ImageAsset } from "@/stores/use-asset-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 export const CANVAS_IMAGE_ASSET_DND_TYPE = "application/x-infinite-canvas-image-asset";
 
-type TrayTab = "library" | "external" | "canvas";
+type TrayTab = "library" | "localmount" | "external" | "canvas";
 
 const TRAY_DEFAULT_HEIGHT = 520;
 const TRAY_MIN_HEIGHT = 400;
 const TRAY_BOTTOM_SAFE_SPACE = 82;
+const fallbackTrayQueryClient = new QueryClient();
 
 type ResizeSession = {
     pointerId: number;
@@ -75,6 +79,23 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
     const resizeHandleRef = useRef<{ element: HTMLButtonElement; pointerId: number } | null>(null);
     const externalSources = useExternalAssetSources(open);
     const hasExternalSources = externalSources.sources.length > 0 && Boolean(onInsertExternalAsset);
+    const queryClient = useContext(QueryClientContext);
+    const localMountsQuery = useQuery(
+        {
+            queryKey: LOCAL_MOUNTS_QUERY_KEY,
+            queryFn: ({ signal }) => listLocalMounts(signal),
+            enabled: open && Boolean(queryClient),
+            staleTime: 15_000,
+            retry: false,
+        },
+        queryClient ?? fallbackTrayQueryClient,
+    );
+    const localMounts = localMountsQuery.data?.mounts ?? [];
+    const hasLocalMounts = localMounts.length > 0;
+    const localMountsTotalCount = useMemo(
+        () => localMounts.reduce((sum, mount) => sum + (mount.itemCount || 0), 0),
+        [localMounts],
+    );
     const activeExternalSource = useMemo(
         () => externalSources.sources.find((item) => item.id === selectedExternalSourceId) || externalSources.sources[0],
         [externalSources.sources, selectedExternalSourceId],
@@ -186,9 +207,10 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
     }, []);
 
     useEffect(() => {
-        if (!showLibrary && tab === "library") setTab(hasExternalSources ? "external" : "canvas");
-        if (!hasExternalSources && tab === "external") setTab(showLibrary ? "library" : "canvas");
-    }, [hasExternalSources, showLibrary, tab]);
+        if (!showLibrary && tab === "library") setTab(hasLocalMounts ? "localmount" : hasExternalSources ? "external" : "canvas");
+        if (!hasLocalMounts && tab === "localmount") setTab(showLibrary ? "library" : hasExternalSources ? "external" : "canvas");
+        if (!hasExternalSources && tab === "external") setTab(showLibrary ? "library" : hasLocalMounts ? "localmount" : "canvas");
+    }, [hasExternalSources, hasLocalMounts, showLibrary, tab]);
 
     useEffect(() => {
         if (!activeExternalSource) return;
@@ -256,11 +278,26 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
                         <div
                             className={cn(
                                 "relative grid gap-1 rounded-[var(--r-lg)] p-0.5",
-                                showLibrary && hasExternalSources ? "grid-cols-3" : showLibrary || hasExternalSources ? "grid-cols-2" : "grid-cols-1",
+                                (() => {
+                                    const count = 1 + (showLibrary ? 1 : 0) + (hasLocalMounts ? 1 : 0) + (hasExternalSources ? 1 : 0);
+                                    if (count >= 4) return "grid-cols-4";
+                                    if (count === 3) return "grid-cols-3";
+                                    if (count === 2) return "grid-cols-2";
+                                    return "grid-cols-1";
+                                })(),
                             )}
                             style={{ background: theme.spatial.surface }}
                         >
                             {showLibrary ? <TrayTabButton active={tab === "library"} label={`个人资产库 ${libraryAssets.length}`} theme={theme} onClick={() => setTab("library")} /> : null}
+                            {hasLocalMounts ? (
+                                <TrayTabButton
+                                    active={tab === "localmount"}
+                                    label={`本地目录 ${localMountsTotalCount}`}
+                                    title={localMounts.map((mount) => mount.name).join("、")}
+                                    theme={theme}
+                                    onClick={() => setTab("localmount")}
+                                />
+                            ) : null}
                             {hasExternalSources ? (
                                 <TrayTabButton
                                     active={tab === "external"}
@@ -331,6 +368,17 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
                             </div>
                         ) : null}
 
+                        {hasLocalMounts && tab === "localmount" ? (
+                            <CanvasLocalMountTray
+                                open={open}
+                                mounts={localMounts}
+                                keyword={keyword}
+                                theme={theme}
+                                motionEnabled={motionEnabled}
+                                onInsertAsset={onInsertAsset}
+                                onInsertExternalAsset={onInsertExternalAsset}
+                            />
+                        ) : (
                         <div className="thin-scrollbar mt-2.5 min-h-0 flex-1 overflow-x-hidden overflow-y-auto pr-1">
                             {showLibrary && tab === "library" ? (
                                 filteredAssets.length ? (
@@ -384,6 +432,7 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
                                 <TrayEmpty text="当前画布没有匹配图片" theme={theme} />
                             )}
                         </div>
+                        )}
 
                     </motion.aside>
                 ) : null}

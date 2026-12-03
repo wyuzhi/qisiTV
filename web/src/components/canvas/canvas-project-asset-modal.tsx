@@ -181,7 +181,18 @@ function toInsertPayload(item: ProjectPickerItem): InsertAssetPayload {
             mimeType: asset.data.mimeType,
             assetId: asset.id,
         };
-    if (asset.kind === "image") return { kind: "image", dataUrl: projectAssetMediaUrl(asset.data.storageKey, asset.data.dataUrl), storageKey: asset.data.storageKey, title: asset.title, assetId: asset.id };
+    if (asset.kind === "image")
+        return {
+            kind: "image",
+            dataUrl: projectAssetMediaUrl(asset.data.storageKey, asset.data.dataUrl),
+            storageKey: asset.data.storageKey,
+            title: asset.title,
+            width: asset.data.width,
+            height: asset.data.height,
+            bytes: asset.data.bytes,
+            mimeType: asset.data.mimeType,
+            assetId: asset.id,
+        };
     throw new Error("当前项目资产不能直接插入画布");
 }
 

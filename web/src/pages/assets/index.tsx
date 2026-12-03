@@ -1,4 +1,4 @@
-import { FolderOpen, FolderPlus, History, LayoutGrid, List, SlidersHorizontal } from "lucide-react";
+import { FolderPlus, LayoutGrid, List, SlidersHorizontal } from "lucide-react";
 import { Dropdown, Input, Select } from "antd";
 
 import { AssetDrawer, AssetVideoPreview } from "@/components/assets/asset-detail-drawer";
@@ -13,6 +13,8 @@ import { kindOptions, type AssetSortOrder } from "./assets-shared";
 import { AssetCard, AssetsBatchBar, AssetsEmptyState } from "./assets-grid-cards";
 import { GenerationHistorySurface } from "./assets-generation-history";
 import { AssetsLibraryModals } from "./assets-modals";
+import { AssetsSourceRail } from "./assets-source-rail";
+import { LocalMountAssetsView } from "./local-mount-assets-view";
 import { useAssetsPageController } from "./use-assets-page-controller";
 import "@/styles/assets-reference-baseline.css";
 
@@ -34,6 +36,20 @@ export function buildAssetsCreateMenuItems(
 
 export default function AssetsPage() {
     const c = useAssetsPageController();
+    const navigateToMount = (mountId: string) => c.navigate(`/assets?tab=mount&mountId=${encodeURIComponent(mountId)}`);
+
+    if (c.sourceTab === "mount" && c.activeMountId) {
+        return (
+            <LocalMountAssetsView
+                mountId={c.activeMountId}
+                generationHistoryCount={c.generationHistoryCount}
+                libraryTotal={c.totalAssets}
+                onSelectHistory={() => c.navigate("/assets?tab=history")}
+                onSelectPersonal={() => c.navigate("/assets?tab=personal")}
+                onSelectMount={navigateToMount}
+            />
+        );
+    }
 
     if (c.sourceTab === "history") {
         const localHistoryAssets = c.activeAssets;
@@ -85,6 +101,7 @@ export default function AssetsPage() {
                     c.setHistoryPage((current) => current + 1);
                 } : undefined}
                 onSelectPersonal={() => c.navigate("/assets?tab=personal")}
+                onSelectMount={navigateToMount}
                 onSaveToLibrary={c.saveHistoryAssetToLibrary}
                 onDownload={c.downloadImage}
                 onDelete={c.deleteHistoryAsset}
@@ -332,20 +349,14 @@ export default function AssetsPage() {
                         </section>
                     </div>
                 </div>
-                <aside className="assets-library-source-rail" aria-label="资产来源导航">
-                    <div className="assets-library-source-rail-inner">
-                        <button type="button" className="assets-library-source-rail-item" onClick={() => c.navigate("/assets?tab=history")}>
-                            <span className="assets-library-source-rail-icon"><History className="size-3.5" /></span>
-                            <span>生成历史</span>
-                            <span className="assets-filter-count">{c.generationHistoryCount}</span>
-                        </button>
-                        <button type="button" className="assets-library-source-rail-item is-active" aria-current="page">
-                            <span className="assets-library-source-rail-icon"><FolderOpen className="size-3.5" /></span>
-                            <span>个人资产库</span>
-                            <span className="assets-filter-count">{c.totalAssets}</span>
-                        </button>
-                    </div>
-                </aside>
+                <AssetsSourceRail
+                    activeTab="personal"
+                    generationHistoryCount={c.generationHistoryCount}
+                    libraryTotal={c.totalAssets}
+                    onSelectHistory={() => c.navigate("/assets?tab=history")}
+                    onSelectPersonal={() => c.navigate("/assets?tab=personal")}
+                    onSelectMount={navigateToMount}
+                />
             </WorkspacePage>
 
             <AssetsLibraryModals

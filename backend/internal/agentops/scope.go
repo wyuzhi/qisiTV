@@ -78,6 +78,9 @@ func (s *AssistantScope) Allows(op *operations.Op, params json.RawMessage) error
 	if assistantturns.Mode(s.PermissionMode) != assistantturns.PermissionCanvas && op.ID != "skill.get" && op.ID != "skill.file" && op.ID != "skill.catalog" && op.ID != "skill.script.run" {
 		return nil
 	}
+	if op.ID == "localmount.materialize" {
+		return nil
+	}
 	if !op.ReadOnly && op.Scope == operations.ScopeCanvas && op.ID != "skill.script.run" {
 		if args.CanvasID == s.CanvasID {
 			return nil
@@ -85,7 +88,7 @@ func (s *AssistantScope) Allows(op *operations.Op, params json.RawMessage) error
 		return denied("只能修改当前画布")
 	}
 	switch op.ID {
-	case "model.catalog", "asset.list", "canvas.search", "generation.estimate":
+	case "model.catalog", "asset.list", "canvas.search", "generation.estimate", "localmount.list", "localmount.items":
 		return nil
 	case "project.media.search", "project.canvas.search":
 		if args.CanvasID == s.CanvasID {

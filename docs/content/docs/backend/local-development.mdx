@@ -60,6 +60,16 @@ bun run dev
 
 `cmd/server` 在未设置 `CANVAS_BACKEND_ADDR` 时只监听 `127.0.0.1:8080`。服务端 profile 没有桌面启动令牌，默认不把工作区 API 暴露到局域网。需要同一台机器上的其他网卡、局域网客户端，或容器网络访问时，显式设置 `CANVAS_BACKEND_ADDR=:8080` 或 `0.0.0.0:8080`。只给本机用时保持 `127.0.0.1:8080`。镜像默认也是容器内回环；Compose 文件里的 `:8080` 是给同网络的 web 容器用的，不要把后端 `8080` 发布到宿主机的所有网卡。
 
+### 本地文件夹与 NAS 只读挂载（服务端白名单）
+
+桌面端通过系统原生目录选择器签发一次性令牌完成只读挂载，不会开放任意路径提交；服务端（`cmd/server` / 容器）默认关闭本地目录挂载。如需在服务端启用本地素材盘或 NAS 只读直连挂载，启动前显式设置 `CANVAS_LOCAL_MOUNT_ROOTS`（使用操作系统路径列表分隔符，macOS/Linux 为 `:`，Windows 为 `;`），例如：
+
+```bash
+CANVAS_LOCAL_MOUNT_ROOTS=/mnt/nas/footage:/mnt/archive/media
+```
+
+后端仅允许挂载位于该白名单前缀内、且不与系统敏感目录或 BeefTV 数据目录重叠的真实目录；所有索引与缩略图缓存都存放在 BeefTV 数据目录 `cache/` 下，绝不向源目录写入任何文件。
+
 ## 时间线字幕转写（whisper.cpp）
 
 时间线“字幕转写”由**本地 whisper.cpp server** 执行：后端将片段音频预处理为 16k mono wav 后，POST 到 `CANVAS_WHISPER_BASE_URL/inference`（whisper server 原生接口，`response_format=verbose_json`）。未配置该地址时，转写任务会立即明确失败，提示“撰写失败未配置本地转写服务”。

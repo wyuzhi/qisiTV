@@ -15,10 +15,13 @@ const (
 )
 
 // MediaTicket authorizes a single process-ephemeral, loopback-only GET/HEAD
-// stream of one owned local resource variant. It never replaces X-Desktop-Token.
+// stream of one owned local resource variant or jailed local-mount file.
+// It never replaces X-Desktop-Token.
 type MediaTicket struct {
 	UserID     string
 	ResourceID string
+	MountID    string
+	ItemID     string
 	Variant    string
 	FileName   string
 	MimeType   string
@@ -42,6 +45,29 @@ func NewMediaTicketStore() *MediaTicketStore {
 }
 
 func (s *MediaTicketStore) Issue(userID, resourceID, variant, fileName, mimeType string) (string, time.Time, error) {
+	return s.issueEntry(MediaTicket{
+		UserID:     strings.TrimSpace(userID),
+		ResourceID: strings.TrimSpace(resourceID),
+		Variant:    normalizeMediaTicketVariant(variant),
+		FileName:   strings.TrimSpace(fileName),
+		MimeType:   strings.TrimSpace(mimeType),
+	})
+}
+
+// IssueLocalMount authorizes a loopback-only read-only stream for a mounted
+// local/NAS media file identified by (mountID, itemID), never raw paths.
+func (s *MediaTicketStore) IssueLocalMount(userID, mountID, itemID, fileName, mimeType string) (string, time.Time, error) {
+	return s.issueEntry(MediaTicket{
+		UserID:   strings.TrimSpace(userID),
+		MountID:  strings.TrimSpace(mountID),
+		ItemID:   strings.TrimSpace(itemID),
+		Variant:  "original",
+		FileName: strings.TrimSpace(fileName),
+		MimeType: strings.TrimSpace(mimeType),
+	})
+}
+
+func (s *MediaTicketStore) issueEntry(entry MediaTicket) (string, time.Time, error) {
 	if s == nil {
 		return "", time.Time{}, ResourceMissing()
 	}
@@ -52,15 +78,8 @@ func (s *MediaTicketStore) Issue(userID, resourceID, variant, fileName, mimeType
 	token := hex.EncodeToString(raw)
 	now := s.now()
 	expiresAt := now.Add(s.ttl)
-	entry := MediaTicket{
-		UserID:     strings.TrimSpace(userID),
-		ResourceID: strings.TrimSpace(resourceID),
-		Variant:    normalizeMediaTicketVariant(variant),
-		FileName:   strings.TrimSpace(fileName),
-		MimeType:   strings.TrimSpace(mimeType),
-		IssuedAt:   now,
-		ExpiresAt:  expiresAt,
-	}
+	entry.IssuedAt = now
+	entry.ExpiresAt = expiresAt
 
 	s.mu.Lock()
 	if s.tickets == nil {

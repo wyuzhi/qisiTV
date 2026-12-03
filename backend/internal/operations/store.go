@@ -191,7 +191,8 @@ func runsOutsideOperationTx(op string) bool {
 		"canvas.media.upscale", "canvas.video.smart_erase",
 		"workspace.channel.upsert", "workspace.web_search.configure",
 		"plugin.protocol.install", "plugin.install",
-		"skill.market.install", "skill.github.install", "skill.draft":
+		"skill.market.install", "skill.github.install", "skill.draft",
+		"localmount.materialize":
 		return true
 	default:
 		return false
@@ -206,7 +207,7 @@ func runningReceiptLease(op string) time.Duration {
 	case "skill.script.run":
 		return 45 * time.Minute
 	case "canvas.video.extract_frames", "canvas.video.separate_audio", "canvas.video.add_label",
-		"canvas.media.upscale", "canvas.video.smart_erase":
+		"canvas.media.upscale", "canvas.video.smart_erase", "localmount.materialize":
 		return 4 * time.Minute
 	default:
 		return 2 * time.Minute

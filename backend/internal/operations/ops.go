@@ -39,6 +39,7 @@ func RegisterDefaultOps(r *Registry) {
 	registerSkillMarketOps(r)
 	registerSkillPublishingOps(r)
 	registerWebSearchOps(r)
+	registerLocalMountOps(r)
 	registerEcosystemOps(r)
 	registerProjectSearchOps(r)
 	registerCreativeBibleOps(r)

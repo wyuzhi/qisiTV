@@ -32,6 +32,7 @@ type DesktopApp struct {
 	migrationMu             sync.Mutex
 	workspaceLockMu         sync.Mutex
 	batchSaveMu             sync.Mutex
+	localMountMu            sync.Mutex
 	autoDownloadMu          sync.Mutex
 	modelImportMu           sync.Mutex
 	mediaClipboardMu        sync.Mutex
@@ -40,6 +41,7 @@ type DesktopApp struct {
 	batchDirToken           string
 	batchDirPath            string
 	batchDirExpiresAt       time.Time
+	localMountDirTokens     map[string]localMountDirGrant
 	migrating               bool
 	migrationCancel         context.CancelFunc
 	migrationProgress       desktopstorage.Progress
@@ -59,6 +61,7 @@ type DesktopApp struct {
 	openRuntime             func(ctx context.Context, dataDir string, onPhase func(phase, detail string)) (*bootstrap.Runtime, error)
 	chooseSavePath          func(ctx context.Context, fileName string) (string, error)
 	chooseSaveDir           func(ctx context.Context) (string, error)
+	chooseLocalMountDir     func(ctx context.Context) (string, error)
 	chooseAutoDownloadDir   func(ctx context.Context) (string, error)
 	chooseOpenModelPath     func(ctx context.Context) (string, error)
 	importLocalModelFn      func(sourcePath string) (bootstrap.ImportedLocalModel, error)
@@ -142,6 +145,7 @@ func (a *DesktopApp) stop(ctx context.Context) error {
 	a.batchDirToken = ""
 	a.batchDirPath = ""
 	a.batchDirExpiresAt = time.Time{}
+	a.localMountDirTokens = nil
 	a.boot = desktopBootAttempt{
 		state: DesktopStartupState{State: "idle", DataDir: a.dataDir},
 	}

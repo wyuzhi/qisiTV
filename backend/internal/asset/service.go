@@ -248,6 +248,59 @@ func (s *Service) UploadLocalFile(userID string, fileName string, size int64, ki
 	return s.uploadFile(userID, fileName, size, kind, width, height, durationMs, file, uploadIdentity...)
 }
 
+// StoreLocalFileWithUploadKey persists a local read-only file into the canonical
+// resource store using a deterministic upload identity, returning deduplicated=true
+// when an existing READY resource with the same upload identity is reused.
+func (s *Service) StoreLocalFileWithUploadKey(userID, kind, fileName, mimeType string, size int64, width, height int, durationMs int64, file io.ReadSeeker, uploadIdentity string) (*model.Resource, bool, error) {
+	if file == nil || size <= 0 {
+		return nil, false, MissingUpload()
+	}
+	identities := EnsureUploadIdentity([]string{uploadIdentity})
+	uploadKey := NormalizedUploadKey(identities)
+	existing, err := s.resourceForUploadKey(userID, uploadKey)
+	if err != nil {
+		return nil, false, err
+	}
+	if existing != nil && existing.Status == model.ResourceStatusReady {
+		if s.blobs == nil || s.blobs.Exists(existing.ObjectKey) == nil {
+			existing.PublicURL = ""
+			return existing, true, nil
+		}
+	}
+	resolvedMime := strings.TrimSpace(mimeType)
+	if resolvedMime == "" || resolvedMime == "application/octet-stream" {
+		resolvedMime = DetectUploadedMimeType(file, fileName, resolvedMime)
+	}
+	if existing != nil && existing.Status != model.ResourceStatusReady {
+		res, retryErr := s.Retry(userID, existing, kind, resolvedMime, size, file)
+		if res != nil {
+			res.PublicURL = ""
+		}
+		return res, false, retryErr
+	}
+	if existing != nil && existing.Status == model.ResourceStatusReady {
+		// Ready DB row whose local blob was removed: rewrite bytes under the same row.
+		unlock := s.lockWrite(userID, existing.UploadKey, existing.ID)
+		defer unlock()
+		if _, writeErr := s.WriteObject(existing, fileName, file); writeErr != nil {
+			return nil, false, writeErr
+		}
+		existing.PublicURL = ""
+		return existing, true, nil
+	}
+	identity := quotaIdentity(uploadKey, "")
+	day, err := s.reserveChunked(userID, size, identity)
+	if err != nil {
+		return nil, false, err
+	}
+	resource, created, err := s.Store(userID, kind, fileName, resolvedMime, size, width, height, durationMs, file, uploadKey)
+	s.finishQuota(userID, day, size, resource, created, err, identity)
+	if resource != nil {
+		resource.PublicURL = ""
+	}
+	return resource, !created, err
+}
+
 func (s *Service) uploadFile(userID string, fileName string, size int64, kind string, width int, height int, durationMs int64, file io.ReadSeeker, uploadIdentity ...string) (*model.Resource, error) {
 	if file == nil || size <= 0 {
 		return nil, MissingUpload()

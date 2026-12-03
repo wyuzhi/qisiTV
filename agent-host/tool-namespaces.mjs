@@ -82,6 +82,9 @@ export const DEFERRED_HOST_TOOL_LABELS = new Set([
   'project.bible.get',
   'project.bible.update',
   'file.export',
+  'localmount.list',
+  'localmount.items',
+  'localmount.materialize',
   // workspace 技能市场、投稿、生态配置与底层网关（web.search / web.fetch 保持直露）
   'skill.catalog',
   'skill.market.search',
@@ -138,7 +141,7 @@ export function resolveHostToolCategory(tool) {
     return 'media';
   }
   if (id.startsWith('canvas.timeline.') || id === 'canvas.project.export') return 'timeline';
-  if (id.startsWith('asset.') || id.startsWith('project.') || id.startsWith('file.')) return 'library';
+  if (id.startsWith('asset.') || id.startsWith('project.') || id.startsWith('file.') || id.startsWith('localmount.')) return 'library';
   if (
     id.startsWith('skill.') ||
     id.startsWith('business.') ||

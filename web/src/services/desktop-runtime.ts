@@ -81,6 +81,7 @@ export type DesktopRuntimeBinding = {
     SaveOwnedMedia?: (fileName: string, resourceID: string) => Promise<boolean>;
     CopyOwnedMediaToClipboard?: (fileName: string, resourceID: string) => Promise<void>;
     ChooseOwnedMediaBatchDirectory?: () => Promise<string>;
+    ChooseLocalMountDirectory?: () => Promise<string>;
     SaveOwnedMediaBatch?: (items: DesktopOwnedMediaBatchItem[], dirToken: string) => Promise<DesktopOwnedMediaBatchResult>;
     AutoDownloadSettings?: () => Promise<DesktopAutoDownloadSettings>;
     ChooseAutoDownloadDirectory?: () => Promise<DesktopAutoDownloadSettings>;
@@ -139,6 +140,17 @@ declare global {
 
 export function getDesktopAppBinding(): DesktopRuntimeBinding | undefined {
     return typeof window !== "undefined" ? window.go?.main?.DesktopApp : undefined;
+}
+
+export function hasLocalMountDirectoryPicker(): boolean {
+    return typeof getDesktopAppBinding()?.ChooseLocalMountDirectory === "function";
+}
+
+export async function chooseLocalMountDirectory(): Promise<string> {
+    const picker = getDesktopAppBinding()?.ChooseLocalMountDirectory;
+    if (typeof picker !== "function") return "";
+    const token = await picker();
+    return typeof token === "string" ? token.trim() : "";
 }
 
 let wrappedFetch: typeof fetch | undefined;

@@ -29,6 +29,7 @@ import (
 	canvasHandler "infinite-canvas/backend/internal/handler"
 	"infinite-canvas/backend/internal/localapp"
 	"infinite-canvas/backend/internal/localipc"
+	"infinite-canvas/backend/internal/localmount"
 	"infinite-canvas/backend/internal/modelcatalog"
 	"infinite-canvas/backend/internal/operations"
 	"infinite-canvas/backend/internal/pluginhost"
@@ -56,6 +57,7 @@ type Runtime struct {
 	launchToken          string
 	uiBootstrapToken     string
 	beefTV               *beeftv.Service
+	localMounts          *localmount.Service
 	assistantHost        *assistantruntime.Host
 	assistantStartMu     sync.Mutex
 	assistantStartCancel context.CancelFunc
@@ -170,6 +172,27 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		return nil, beefTVErr
 	}
 	svc.SetBeefTV(beefTVConnection)
+	allowedLocalMountRoots := cfg.LocalMountAllowedRoots
+	if len(allowedLocalMountRoots) == 0 && cfg.Profile != ProfileDesktop {
+		allowedLocalMountRoots = localmount.ParseAllowedRoots(os.Getenv("CANVAS_LOCAL_MOUNT_ROOTS"))
+	}
+	localMountsSvc, localMountErr := localmount.NewService(localmount.Options{
+		DB:               db,
+		DataDir:          cfg.DataDir,
+		IsDesktop:        cfg.Profile == ProfileDesktop,
+		AllowedRoots:     allowedLocalMountRoots,
+		DirTokenResolver: cfg.ResolveLocalMountDirToken,
+		Resources:        svc.ResourceService(),
+		Library:          svc.AssetLibraryService(),
+	})
+	if localMountErr != nil {
+		cleanupService()
+		return nil, localMountErr
+	}
+	cleanupAll := func() {
+		_ = localMountsSvc.Close()
+		cleanupService()
+	}
 	localKernel := app.NewLocalKernel(svc)
 	assetService := svc.ResourceService()
 	projectService := svc.ProjectService()
@@ -179,13 +202,13 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		Generation: taskService, ProviderConfig: providerConfig, ModelCapability: modelcatalog.NewCapabilityNormalizer(svc.PluginDomain().LookupWorkflow), Lifecycle: localKernel,
 	})
 	if err != nil {
-		cleanupService()
+		cleanupAll()
 		return nil, err
 	}
 
 	owner, ownerErr := svc.LocalWorkspaceOwner()
 	if ownerErr != nil {
-		cleanupService()
+		cleanupAll()
 		return nil, ownerErr
 	}
 	scope := workspace.Context{ID: owner.ID, DataDir: cfg.DataDir}
@@ -197,14 +220,14 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 	if cfg.Profile == ProfileDesktop {
 		uiBootstrapToken, err = httptransport.NewLaunchToken()
 		if err != nil {
-			cleanupService()
+			cleanupAll()
 			return nil, err
 		}
 		launchToken = strings.TrimSpace(cfg.LaunchToken)
 		if launchToken == "" {
 			launchToken, err = httptransport.NewLaunchToken()
 			if err != nil {
-				cleanupService()
+				cleanupAll()
 				return nil, err
 			}
 		}
@@ -256,6 +279,7 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		Appearance:         svc.AppearanceDomain(),
 		Diagnostics:        svc.DiagnosticsDomain(),
 		Eagle:              eagle.New(),
+		LocalMounts:        localMountsSvc,
 		DesktopTrust:       desktopTrust(launchToken, uiBootstrapToken),
 		OnAgentOpsRegistry: func(reg *agentops.Registry) { opsRegistry = reg },
 	})
@@ -277,7 +301,7 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 	clients := agentops.NewClientRegistry(svc.DataDir())
 	rootHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/media/") {
-			serveLoopbackMediaTicket(w, r, svc.ResourceService(), svc.PlaybackService())
+			serveLoopbackMediaTicket(w, r, svc.ResourceService(), svc.PlaybackService(), localMountsSvc)
 			return
 		}
 		if tool, allowed := businessCatalog.Match(r.Method, r.URL.Path); allowed && isLoopbackRemote(r.RemoteAddr) {
@@ -363,6 +387,7 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		launchToken:      launchToken,
 		uiBootstrapToken: uiBootstrapToken,
 		beefTV:           beefTVConnection,
+		localMounts:      localMountsSvc,
 		assistantHost:    assistantHost,
 		serveErr:         make(chan error, 1),
 	}
@@ -549,6 +574,14 @@ func (r *Runtime) Errors() <-chan error {
 
 func (r *Runtime) DepthComponents() *depthcapture.Service { return r.service.DepthComponents() }
 
+// SetLocalMountDirTokenResolver binds the desktop Wails folder picker's
+// single-use opaque token consumer to this runtime's localmount service.
+func (r *Runtime) SetLocalMountDirTokenResolver(resolver localmount.DirTokenResolver) {
+	if r != nil && r.localMounts != nil {
+		r.localMounts.SetDirTokenResolver(resolver)
+	}
+}
+
 func (r *Runtime) PrepareStorageMigration(ctx context.Context) (func(), error) {
 	return r.service.PrepareStorageMigration(ctx)
 }
@@ -653,6 +686,11 @@ func (r *Runtime) Close(ctx context.Context) error {
 		}
 		if serviceErr != nil {
 			failures = append(failures, serviceErr)
+		}
+		if r.localMounts != nil {
+			if err := r.localMounts.Close(); err != nil {
+				failures = append(failures, fmt.Errorf("关闭本地目录挂载索引：%w", err))
+			}
 		}
 		if sqlDB, err := r.db.DB(); err == nil {
 			if err := sqlDB.Close(); err != nil {

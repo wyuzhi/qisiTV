@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 34
+const CurrentSchemaVersion int64 = 35
 
 type localSchemaMigration struct {
 	Version   int64 `gorm:"primaryKey;autoIncrement:false"`
@@ -50,7 +50,7 @@ func LocalModels() []any {
 		&model.CloudAgentExecution{}, &model.CloudAgentCanvasMutation{}, &model.AgentProfile{}, &model.AgentLesson{}, &model.AgentMemorySetting{},
 		&model.PluginPlatformState{}, &model.UserPluginState{},
 		&model.Skill{}, &model.SkillVersion{}, &model.SkillFile{}, &model.UserSkillState{},
-		&model.Resource{}, &model.ResourceDeletionJob{}, &model.UserDailyUploadUsage{}, &model.UserUploadReservation{}, &model.ArkPrivateAssetBinding{},
+		&model.Resource{}, &model.ResourceDeletionJob{}, &model.UserDailyUploadUsage{}, &model.UserUploadReservation{}, &model.ArkPrivateAssetBinding{}, &model.LocalMount{},
 		&model.Asset{}, &model.AssetFolder{}, &model.AssetVersion{}, &model.AssetRepresentation{},
 		&model.ProjectAssetLink{}, &model.ProjectAssetFolder{}, &model.ProjectAssetCandidate{},
 		&model.VoiceProfile{}, &model.CharacterVoiceBinding{},
@@ -210,6 +210,7 @@ func canonicalLocalMigrations() []localMigration {
 		{version: 32, name: "assistant-referenced-resources", apply: migrateAssistantReferencedResources},
 		{version: 33, name: "assistant-production-mandates", apply: migrateAssistantProductionMandates},
 		{version: 34, name: "assistant-referenced-external-assets", apply: migrateAssistantReferencedExternalAssets},
+		{version: 35, name: "local-folder-mounts", apply: migrateLocalMounts},
 	}
 }
 
@@ -701,6 +702,11 @@ func requireReconciledSchema(db *gorm.DB) error {
 	}
 	if version >= 34 {
 		if err := requireAssistantReferencedExternalAssets(db); err != nil {
+			return err
+		}
+	}
+	if version >= 35 {
+		if err := requireLocalMounts(db); err != nil {
 			return err
 		}
 	}

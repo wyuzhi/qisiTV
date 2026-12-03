@@ -14,6 +14,7 @@ import (
 	"infinite-canvas/backend/internal/diagnostics"
 	"infinite-canvas/backend/internal/eagle"
 	"infinite-canvas/backend/internal/localapp"
+	"infinite-canvas/backend/internal/localmount"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/modelcatalog"
 	localtask "infinite-canvas/backend/internal/task"
@@ -56,6 +57,7 @@ type RuntimeDependencies struct {
 	BeefTV      *beeftv.Service
 	WebSearch   *websearch.Service
 	Eagle       *eagle.Client
+	LocalMounts *localmount.Service
 	Diagnostics *diagnostics.Service
 	Appearance  *appearance.Service
 	// AssistantHost is the per-runtime supervisor for the built-in agent-host child.
