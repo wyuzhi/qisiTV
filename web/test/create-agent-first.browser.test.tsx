@@ -32,6 +32,15 @@ const COMMERCIAL_SKILLS = [
         status: 1,
         isAdded: true,
     },
+    {
+        skillId: "beeftv-drama-precheck",
+        versionId: "v-drama-precheck-1",
+        contentHash: "d".repeat(64),
+        skillName: "微短剧过审与精品预检",
+        version: "1.0.0",
+        status: 1,
+        isAdded: true,
+    },
 ];
 
 let browser: Browser;
@@ -243,7 +252,7 @@ afterAll(async () => {
     server?.stop(true);
 });
 
-test("/create 首页渲染 Agent 启动台、三张商业工作流卡片，点击后自动填充提示词并挂载技能", async () => {
+test("/create 首页渲染 Agent 启动台、四张 2x2 商业工作流卡片，点击后自动填充提示词并挂载技能", async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 840 } });
     const page = await context.newPage();
     const pageErrors: string[] = [];
@@ -257,9 +266,25 @@ test("/create 首页渲染 Agent 启动台、三张商业工作流卡片，点�
     const viralCard = starters.getByRole("button", { name: /爆款视频复刻/ });
     const ugcCard = starters.getByRole("button", { name: /产品图多语种 UGC 带货/ });
     const talkingHeadCard = starters.getByRole("button", { name: /口播视频自动精剪包装/ });
+    const dramaPrecheckCard = starters.getByRole("button", { name: /微短剧过审与精品预检/ });
     expect(await viralCard.isVisible()).toBe(true);
     expect(await ugcCard.isVisible()).toBe(true);
     expect(await talkingHeadCard.isVisible()).toBe(true);
+    expect(await dramaPrecheckCard.isVisible()).toBe(true);
+
+    // 桌面端呈均衡 2×2 网格排版
+    const cardBoxes = await starters.locator(".canvas-assistant-page-starter-card").evaluateAll((els) =>
+        els.map((el) => {
+            const rect = el.getBoundingClientRect();
+            return { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width) };
+        }),
+    );
+    expect(cardBoxes).toHaveLength(4);
+    expect(Math.abs(cardBoxes[0]!.y - cardBoxes[1]!.y)).toBeLessThanOrEqual(2);
+    expect(Math.abs(cardBoxes[2]!.y - cardBoxes[3]!.y)).toBeLessThanOrEqual(2);
+    expect(cardBoxes[2]!.y).toBeGreaterThan(cardBoxes[0]!.y + 40);
+    expect(Math.abs(cardBoxes[0]!.x - cardBoxes[2]!.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(cardBoxes[1]!.x - cardBoxes[3]!.x)).toBeLessThanOrEqual(2);
 
     // 初始无画布时不显示「在画布中打开」
     expect(await page.getByRole("link", { name: "在画布中打开" }).count()).toBe(0);
@@ -286,10 +311,21 @@ test("/create 首页渲染 Agent 启动台、三张商业工作流卡片，点�
     expect(inputGeometry!.outerHeight).toBeGreaterThanOrEqual(73.5);
     expect(inputGeometry!.overflowBottom).toBeLessThanOrEqual(1);
 
-    // 点击商业工作流卡片：预填提示词、高亮选中态、并挂载对应已安装技能芯片
+    // 点击第 4 张微短剧过审与精品预检卡片：预填提示词、高亮选中态、并挂载对应已安装技能芯片
+    await dramaPrecheckCard.click();
+    expect(await dramaPrecheckCard.getAttribute("aria-pressed")).toBe("true");
+    const composer = page.getByRole("textbox").first();
+    await page.waitForFunction(() => {
+        const el = document.querySelector<HTMLElement>('.canvas-assistant-input [role="textbox"], .canvas-assistant-input textarea');
+        const value = el instanceof HTMLTextAreaElement ? el.value : el?.textContent || "";
+        return value.includes("微短剧过审与精品预检");
+    }, undefined, { timeout: 5000 });
+    expect((await composer.textContent()) || "").toContain("AI生成");
+    await page.locator(".canvas-assistant-chip", { hasText: "微短剧过审与精品预检" }).waitFor();
+
+    // 切换点击另一张商业工作流卡片：预填提示词、高亮选中态、并挂载对应已安装技能芯片
     await ugcCard.click();
     expect(await ugcCard.getAttribute("aria-pressed")).toBe("true");
-    const composer = page.getByRole("textbox").first();
     await page.waitForFunction(() => {
         const el = document.querySelector<HTMLElement>('.canvas-assistant-input [role="textbox"], .canvas-assistant-input textarea');
         const value = el instanceof HTMLTextAreaElement ? el.value : el?.textContent || "";

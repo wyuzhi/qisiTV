@@ -40,6 +40,7 @@ description: 回答 BeefTV 画布怎么用、快捷键、按钮入口、节点�
 - **视频后期工具**：
   - 免费本地抽首尾帧建图片节点：`canvas.video.extract_frames`（界面入口：视频工具栏「抽帧」）。
   - 免费音画分离：`canvas.video.separate_audio`。
+  - 免费本地合规标识角标（如「AI生成」）：`canvas.video.add_label`。
   - AI 画质超分：`canvas.media.upscale`（界面入口：新建「AI超分」节点或图片/视频顶部「AI超分」）。
   - 去字幕 / 去水印 / 隐私打码：`canvas.video.smart_erase`（界面入口：视频工具栏「视频处理」）。
   - 时间线剪辑、字幕与成片导出：`canvas.timeline.deliver`（界面入口：视频节点打开「时间线」与「字幕」弹窗）。

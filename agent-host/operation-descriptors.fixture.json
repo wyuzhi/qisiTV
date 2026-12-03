@@ -2621,6 +2621,87 @@
     "replay": "safe"
   },
   {
+    "id": "canvas.video.add_label",
+    "category": "media",
+    "summary": "给画布视频节点免费添加本地合规标识角标（如「AI生成」「AI创作」「AI辅助制作」），并自动在画布上创建新的就绪视频节点（不修改原视频）",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nodeId": {
+          "description": "源视频节点 ID",
+          "type": "string"
+        },
+        "opacity": {
+          "description": "透明度（0.2–1.0），默认 0.78",
+          "maximum": 1,
+          "minimum": 0.2,
+          "type": "number"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "position": {
+          "description": "角标位置，默认 top-right",
+          "enum": [
+            "top-left",
+            "top-right",
+            "bottom-left",
+            "bottom-right"
+          ],
+          "type": "string"
+        },
+        "scale": {
+          "description": "字号档位：sm（默认）、md、lg",
+          "enum": [
+            "sm",
+            "md",
+            "lg"
+          ],
+          "type": "string"
+        },
+        "style": {
+          "description": "角标样式：pill 半透明胶囊（默认）、minimal 轻描边文字",
+          "enum": [
+            "pill",
+            "minimal"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "description": "合规标识文案，默认「AI生成」（常用：AI生成、AI创作、AI辅助制作）",
+          "maxLength": 40,
+          "type": "string"
+        },
+        "title": {
+          "description": "可选自定义新视频节点标题",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canvasId",
+        "nodeId",
+        "expectedRevision",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
     "id": "canvas.video.extract_frames",
     "category": "media",
     "summary": "从画布视频节点免费抽帧（首帧、尾帧或指定时间点画面），并自动在画布上创建就绪图片节点（供首尾帧或反向接镜使用）",

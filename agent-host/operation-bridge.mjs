@@ -28,6 +28,7 @@ const REBASABLE_WRITES = new Set([
   'canvas.node.move',
   'canvas.video.extract_frames',
   'canvas.video.separate_audio',
+  'canvas.video.add_label',
   'canvas.media.upscale',
   'canvas.video.smart_erase',
   'canvas.script.rows.append',

@@ -2,7 +2,7 @@
 
 提供 BeefTV 官方画布与创作技能组、两个技能市场工作流技能，以及只读的市场 MCP 连接。公共查询不需要模型 Key、投稿凭据或运行中的 BeefTV。投稿通过独立的 CLI 浏览器授权进行；MCP 不提供上传、审批或公开发布工具。
 
-`skills/beeftv-canvas`、`skills/beeftv-canvas-guide`、`skills/beeftv-director-styles`、`skills/beeftv-h3-prompt`、`skills/beeftv-climax-first`、`skills/beeftv-media-review`、`skills/beeftv-timeline-deliver` 与 `skills/beeftv-ecosystem` 是桌面版「一键接入 Claude Code / Codex」同步安装的同一套官方技能，后七份技能也同步进入内置助手默认技能库。这里的文件是唯一可编辑来源，后端嵌入副本与内置种子由 `scripts/sync-agent-skill.mjs` 同步。
+`skills/beeftv-canvas`、`skills/beeftv-canvas-guide`、`skills/beeftv-director-styles`、`skills/beeftv-h3-prompt`、`skills/beeftv-climax-first`、`skills/beeftv-media-review`、`skills/beeftv-timeline-deliver`、`skills/beeftv-drama-precheck` 与 `skills/beeftv-ecosystem` 是桌面版「一键接入 Claude Code / Codex」同步安装的同一套官方技能，后八份技能也同步进入内置助手默认技能库。这里的文件是唯一可编辑来源，后端嵌入副本与内置种子由 `scripts/sync-agent-skill.mjs` 同步。
 
 此目录是待审查的接入包源码，不代表公共目录已上架或生产服务已开放。生产地址在后端和官网完成部署、联调后才可对用户宣传。
 
@@ -17,6 +17,7 @@
   - `beeftv-climax-first`：高潮优先与双向接镜（抽首尾帧 + L2V/FL2V/I2V）。
   - `beeftv-media-review`：最低必要媒体审片与单镜原地修复。
   - `beeftv-timeline-deliver`：按真实时长排轨、旁白精剪、多行字幕与一键交付。
+  - `beeftv-drama-precheck`：微短剧上线前红线/同质化/穿帮预检、免费本地合规标识补加与分级整改报告导出。
   - `beeftv-ecosystem`：第三方模型渠道配置、自定义协议插件、插件/技能市场安装与联网搜索。
   - `find-beeftv-skill`、`publish-beeftv-skill`：寻找技能与整理投稿工作流。
 

@@ -38,6 +38,8 @@ func TestAssistantScopeAllowsOnlyVerifiedResources(t *testing.T) {
 		{"额外画布超分被拒", "canvas.media.upscale", `{"canvasId":"canvas-b","nodeId":"n1"}`, true},
 		{"当前画布智能擦除可用", "canvas.video.smart_erase", `{"canvasId":"canvas-a","nodeId":"n1"}`, false},
 		{"额外画布智能擦除被拒", "canvas.video.smart_erase", `{"canvasId":"canvas-b","nodeId":"n1"}`, true},
+		{"当前画布视频合规标识可用", "canvas.video.add_label", `{"canvasId":"canvas-a","nodeId":"n1"}`, false},
+		{"额外画布视频合规标识被拒", "canvas.video.add_label", `{"canvasId":"canvas-b","nodeId":"n1"}`, true},
 		{"当前画布可批量配置", "canvas.nodes.configure", `{"canvasId":"canvas-a"}`, false},
 		{"额外画布不可批量配置", "canvas.nodes.configure", `{"canvasId":"canvas-b"}`, true},
 		{"当前分镜可追加", "canvas.script.rows.append", `{"canvasId":"canvas-a"}`, false},
@@ -206,11 +208,11 @@ func TestNilAssistantScopeDoesNotFilterCatalog(t *testing.T) {
 	agentops.RegisterDefaultOps(registry)
 	var typedNil *agentops.AssistantScope
 	listed := registry.List(agentops.Caller{Kind: agentops.CallerManual, Scope: typedNil})
-	if len(listed) != 80 {
+	if len(listed) != 81 {
 		t.Fatalf("空指针范围不应收窄目录，得到 %d", len(listed))
 	}
 	empty := registry.List(agentops.AssistantCaller(&agentops.AssistantScope{}, false))
-	if len(empty) != 71 {
+	if len(empty) != 72 {
 		t.Fatalf("空助手范围应只露出助手集合，得到 %d", len(empty))
 	}
 	if got := registry.List(agentops.AssistantCaller(nil, false)); len(got) != 0 {
@@ -221,7 +223,7 @@ func TestNilAssistantScopeDoesNotFilterCatalog(t *testing.T) {
 func TestReferenceBindingCatalogPermissionModes(t *testing.T) {
 	registry := agentops.NewRegistry(nil, nil)
 	agentops.RegisterDefaultOps(registry)
-	for mode, want := range map[string]int{"read-only": 35, "canvas": 71, "full-access": 75} {
+	for mode, want := range map[string]int{"read-only": 35, "canvas": 72, "full-access": 76} {
 		descriptors := registry.List(agentops.AssistantCaller(&agentops.AssistantScope{PermissionMode: mode}, false))
 		if len(descriptors) != want {
 			t.Fatalf("%s catalog=%d want=%d", mode, len(descriptors), want)

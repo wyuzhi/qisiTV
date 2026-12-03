@@ -33,9 +33,9 @@ func DefaultNamespaces() []Namespace {
 		},
 		{
 			Name:         "media",
-			Aliases:      []string{"媒体", "审片", "抽帧", "音画分离", "超分", "去字幕", "去水印", "擦除"},
-			Description:  "抽首尾帧建图节点、音画分离、超分/智能擦除与媒体审片检测",
-			Instructions: "做高潮镜双向接镜时用 canvas.video.extract_frames(preset=\"first_last\") 一步提取首尾帧图片节点；审片先查 media.overview 取 version，再按需选 frames/audio/video 或 media.review；画质超分用 canvas.media.upscale，去字幕/去水印/隐私打码用 canvas.video.smart_erase（可先传 estimateOnly:true 免费估价）。",
+			Aliases:      []string{"媒体", "审片", "抽帧", "音画分离", "合规标识", "AI标识", "超分", "去字幕", "去水印", "擦除"},
+			Description:  "抽首尾帧建图节点、音画分离、合规标识角标、超分/智能擦除与媒体审片检测",
+			Instructions: "做高潮镜双向接镜时用 canvas.video.extract_frames(preset=\"first_last\") 一步提取首尾帧图片节点；免费给视频加「AI生成」等合规角标用 canvas.video.add_label；审片先查 media.overview 取 version，再按需选 frames/audio/video 或 media.review；画质超分用 canvas.media.upscale，去字幕/去水印/隐私打码用 canvas.video.smart_erase（可先传 estimateOnly:true 免费估价）。",
 		},
 		{
 			Name:         "timeline",
@@ -68,6 +68,7 @@ func CategoryForOp(id string) string {
 		strings.HasPrefix(id, "canvas.generation.") || strings.HasPrefix(id, "task."):
 		return "generate"
 	case id == "canvas.video.extract_frames" || id == "canvas.video.separate_audio" ||
+		id == "canvas.video.add_label" ||
 		id == "canvas.media.upscale" || id == "canvas.video.smart_erase" ||
 		strings.HasPrefix(id, "media."):
 		return "media"

@@ -51,6 +51,7 @@ describe('Pi native 7-namespace host tool organization', () => {
     const mediaToolNames = byNs.get('media').tools.map((t) => t.name);
     expect(mediaToolNames).toContain('canvas_video_extract_frames');
     expect(mediaToolNames).toContain('canvas_video_separate_audio');
+    expect(mediaToolNames).toContain('canvas_video_add_label');
     expect(mediaToolNames).toContain('canvas_media_upscale');
     expect(mediaToolNames).toContain('canvas_video_smart_erase');
     expect(mediaToolNames).toContain('media_inspect');
@@ -66,12 +67,14 @@ describe('Pi native 7-namespace host tool organization', () => {
     expect(resolvePaidOpForTool({ name: 'canvas_video_smart_erase', arguments: { estimateOnly: true } })).toBe('');
     expect(resolvePaidOpForTool({ name: 'canvas_video_smart_erase', arguments: { eraseType: 'subtitle' } })).toBe('canvas.video.smart_erase');
     expect(resolvePaidOpForTool({ name: 'canvas_ui_control', arguments: { action: 'fit_view' } })).toBe('');
+    expect(resolvePaidOpForTool({ name: 'canvas_video_add_label', arguments: { text: 'AI生成' } })).toBe('');
 
     const turn = newTurnAccumulator();
     turn.canvasId = 'c1';
     collectTurnEffects(turn, 'canvas.media.upscale', { canvasId: 'c1', revision: 4, nodeId: 'n-up', edgeId: 'e-up' }, 'op-1');
     collectTurnEffects(turn, 'canvas.video.smart_erase', { canvasId: 'c1', revision: 5, nodeId: 'n-er', edgeId: 'e-er' }, 'op-2');
-    expect(turn.createdNodeIds).toEqual(['n-up', 'n-er']);
+    collectTurnEffects(turn, 'canvas.video.add_label', { canvasId: 'c1', revision: 6, nodeId: 'n-lbl' }, 'op-3');
+    expect(turn.createdNodeIds).toEqual(['n-up', 'n-er', 'n-lbl']);
     expect(turn.createdEdgeIds).toEqual(['e-up', 'e-er']);
   });
 
@@ -147,6 +150,7 @@ describe('Pi native 7-namespace host tool organization', () => {
     for (const deferredOp of [
       'canvas.video.extract_frames',
       'canvas.video.separate_audio',
+      'canvas.video.add_label',
       'canvas.media.upscale',
       'canvas.video.smart_erase',
       'canvas.digest',

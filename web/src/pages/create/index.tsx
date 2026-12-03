@@ -48,6 +48,13 @@ export const COMMERCIAL_WORKFLOW_STARTERS: readonly AssistantPageStarter[] = [
         description: "免费去气口加字幕，智能标出枯燥段一键补 B-Roll",
         prompt: "请使用口播视频自动精剪包装工作流：帮我去除口播素材里的静音气口与卡顿、自动生成高亮字幕，并标记出画面单调的枯燥段给出可一键补充的 B-Roll 方案。",
     },
+    {
+        id: "beeftv-drama-precheck",
+        skillId: "beeftv-drama-precheck",
+        title: "微短剧过审与精品预检",
+        description: "查红线、同质化与画面穿帮，免费补加「AI生成」角标",
+        prompt: "请使用微短剧过审与精品预检工作流：先免费体检我上传的视频黑场静音并本地转写台词，排查违规红线、低质同质化套路、字幕错别字、画面穿帮与缺失 AI 标识，按需免费补加本地「AI生成」合规角标并导出分级整改报告。",
+    },
 ];
 
 function deriveCanvasTitle(text: string, starterTitle?: string): string {

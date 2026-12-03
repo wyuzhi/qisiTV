@@ -187,7 +187,7 @@ func (s *Store) Run(ctx context.Context, req RunRequest, fn func(tx *gorm.DB) ([
 func runsOutsideOperationTx(op string) bool {
 	switch op {
 	case "task.cancel", "canvas.external.write.undo", "business.call",
-		"canvas.video.extract_frames", "canvas.video.separate_audio",
+		"canvas.video.extract_frames", "canvas.video.separate_audio", "canvas.video.add_label",
 		"canvas.media.upscale", "canvas.video.smart_erase",
 		"workspace.channel.upsert", "workspace.web_search.configure",
 		"plugin.protocol.install", "plugin.install",
@@ -205,7 +205,7 @@ func runningReceiptLease(op string) time.Duration {
 	switch op {
 	case "skill.script.run":
 		return 45 * time.Minute
-	case "canvas.video.extract_frames", "canvas.video.separate_audio",
+	case "canvas.video.extract_frames", "canvas.video.separate_audio", "canvas.video.add_label",
 		"canvas.media.upscale", "canvas.video.smart_erase":
 		return 4 * time.Minute
 	default:

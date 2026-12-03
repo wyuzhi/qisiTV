@@ -25,9 +25,9 @@ export const DEFAULT_BEEFTV_NAMESPACES = [
   },
   {
     name: 'media',
-    aliases: ['媒体', '审片', '抽帧', '音画分离', '超分', '擦除'],
-    description: '抽帧、音画分离、AI 超分、智能擦除与审片',
-    instructions: '抽帧用 canvas_video_extract_frames；提清用 canvas_media_upscale；去字幕/水印用 canvas_video_smart_erase；审片先 media_overview。',
+    aliases: ['媒体', '审片', '抽帧', '音画分离', '合规标识', 'AI标识', '超分', '擦除'],
+    description: '抽帧、音画分离、合规标识角标、AI 超分、智能擦除与审片',
+    instructions: '抽帧用 canvas_video_extract_frames；免费加「AI生成」等合规角标用 canvas_video_add_label；提清用 canvas_media_upscale；去字幕/水印用 canvas_video_smart_erase；审片先 media_overview。',
   },
   {
     name: 'timeline',
@@ -67,6 +67,7 @@ export const DEFERRED_HOST_TOOL_LABELS = new Set([
   // media 加工与专项检测
   'canvas.video.extract_frames',
   'canvas.video.separate_audio',
+  'canvas.video.add_label',
   'canvas.media.upscale',
   'canvas.video.smart_erase',
   'media.check',
@@ -127,6 +128,8 @@ export function resolveHostToolCategory(tool) {
     id === 'canvas.video.extract_frames' ||
     id === 'canvas.video.separate.audio' ||
     id === 'canvas.video.separate_audio' ||
+    id === 'canvas.video.add.label' ||
+    id === 'canvas.video.add_label' ||
     id === 'canvas.media.upscale' ||
     id === 'canvas.video.smart.erase' ||
     id === 'canvas.video.smart_erase' ||

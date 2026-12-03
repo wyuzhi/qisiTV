@@ -340,6 +340,9 @@ export function collectTurnEffects(turn, opID, result, operationId, { noTurnCanv
       if (result.audioNodeId) turn.createdNodeIds.push(String(result.audioNodeId));
       if (result.mutedVideoNodeId) turn.createdNodeIds.push(String(result.mutedVideoNodeId));
       break;
+    case 'canvas.video.add_label':
+      if (result.nodeId) turn.createdNodeIds.push(String(result.nodeId));
+      break;
     case 'canvas.media.upscale':
     case 'canvas.video.smart_erase':
       if (result.nodeId) turn.createdNodeIds.push(String(result.nodeId));

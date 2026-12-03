@@ -333,6 +333,8 @@ func friendlyActivityWriteSummary(opName, rawSummary string) string {
 		return "提取视频关键帧"
 	case "canvas.video.separate_audio":
 		return "分离视频音频"
+	case "canvas.video.add_label":
+		return "添加视频合规标识"
 	case "canvas.media.upscale":
 		return "发起画质超分"
 	case "canvas.video.smart_erase":

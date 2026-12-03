@@ -16,6 +16,7 @@ const MANAGED_SKILLS = [
     "beeftv-climax-first",
     "beeftv-media-review",
     "beeftv-timeline-deliver",
+    "beeftv-drama-precheck",
     "beeftv-ecosystem",
 ];
 
@@ -76,6 +77,15 @@ const BUILTIN_OFFICIAL_SKILLS = [
         sort_weight: 92,
         create_time: 1795880003000,
         update_time: 1795880003000,
+    },
+    {
+        skill_id: "beeftv-drama-precheck",
+        skill_name: "微短剧过审与精品预检",
+        description: "微短剧与 AI 短片上线前低成本自查：免费体检黑场静音并本地转写台词，排查违规红线、同质化套路、穿帮与缺失 AI 标识，一键免费补加本地合规角标并导出分级整改报告。",
+        tag: "drama",
+        sort_weight: 94,
+        create_time: 1795880007000,
+        update_time: 1795880007000,
     },
     {
         skill_id: "beeftv-ecosystem",

@@ -8,12 +8,14 @@ import (
 
 	localasset "infinite-canvas/backend/internal/asset"
 	"infinite-canvas/backend/internal/canvas"
+	"infinite-canvas/backend/internal/mediatools"
 	"infinite-canvas/backend/internal/model"
 )
 
 type fakeMediaDeriver struct {
 	extractCalls  []localasset.ExtractVideoFramesRequest
 	separateCalls []string
+	labelCalls    []mediatools.VideoLabelOptions
 }
 
 func (f *fakeMediaDeriver) ExtractVideoFrames(_ context.Context, _ string, _ string, req localasset.ExtractVideoFramesRequest, _ string) (*localasset.ExtractVideoFramesResult, error) {
@@ -59,6 +61,14 @@ func (f *fakeMediaDeriver) SeparateVideoAudio(_ context.Context, _ string, resou
 		DurationMs: 5000,
 		Audio:      model.Resource{ID: "res-sep-audio", MimeType: "audio/wav", Size: 4096, DurationMs: 5000},
 		MutedVideo: model.Resource{ID: "res-sep-video", MimeType: "video/mp4", Size: 8192, Width: 1280, Height: 720, DurationMs: 5000},
+	}, nil
+}
+
+func (f *fakeMediaDeriver) AddVideoLabel(_ context.Context, _ string, _ string, opts mediatools.VideoLabelOptions, _ string) (*localasset.DerivedVideoResult, error) {
+	f.labelCalls = append(f.labelCalls, opts)
+	return &localasset.DerivedVideoResult{
+		DurationMs: 5000,
+		Video:      model.Resource{ID: "res-labeled-video", MimeType: "video/mp4", Size: 9216, Width: 1280, Height: 720, DurationMs: 5000},
 	}, nil
 }
 
@@ -264,5 +274,41 @@ func TestCanvasDigestAndVideoDeriveOperations(t *testing.T) {
 	}
 	if sep["revision"].(int64) != 5 {
 		t.Fatalf("expected revision 5, got %v", sep["revision"])
+	}
+
+	// 5. canvas.video.add_label creates a free local labeled video node next to the source without mutating source
+	labelRaw, err := opCanvasVideoAddLabel(ctx, json.RawMessage(`{"canvasId":"canvas-1","nodeId":"vid-climax","expectedRevision":5,"text":"AI辅助制作","position":"bottom-right","style":"minimal","opacity":0.85,"scale":"md"}`))
+	if err != nil {
+		t.Fatalf("opCanvasVideoAddLabel: %v", err)
+	}
+	lbl := labelRaw.(map[string]any)
+	labeledNodeID := lbl["nodeId"].(string)
+	if !strings.HasPrefix(labeledNodeID, "node-label-") {
+		t.Fatalf("unexpected labeled node id: %+v", lbl)
+	}
+	if lbl["revision"].(int64) != 6 || lbl["local"] != true || lbl["charged"] != false || lbl["resourceId"] != "res-labeled-video" {
+		t.Fatalf("unexpected add_label output: %+v", lbl)
+	}
+	labelMeta := lbl["label"].(map[string]any)
+	if labelMeta["text"] != "AI辅助制作" || labelMeta["position"] != "bottom-right" || labelMeta["style"] != "minimal" || labelMeta["scale"] != "md" {
+		t.Fatalf("unexpected label metadata: %+v", labelMeta)
+	}
+	if len(deriver.labelCalls) != 1 || deriver.labelCalls[0].Text != "AI辅助制作" || deriver.labelCalls[0].Opacity != 0.85 {
+		t.Fatalf("unexpected AddVideoLabel calls: %+v", deriver.labelCalls)
+	}
+	labeledNode := findDocNode(domain.doc, labeledNodeID)
+	if labeledNode == nil || labeledNode["type"] != "video" || labeledNode["title"] != "高潮镜头 · AI辅助制作" {
+		t.Fatalf("unexpected labeled canvas node: %+v", labeledNode)
+	}
+	labeledPos := labeledNode["position"].(map[string]any)
+	if labeledPos["x"].(float64) < 600.0+720.0 {
+		t.Fatalf("labeled node overlaps source node: %+v", labeledNode)
+	}
+	// Reject out-of-range opacity and newline text
+	if _, err := opCanvasVideoAddLabel(ctx, json.RawMessage(`{"canvasId":"canvas-1","nodeId":"vid-climax","expectedRevision":6,"opacity":0.1}`)); err == nil {
+		t.Fatal("expected opacity 0.1 to be rejected")
+	}
+	if _, err := opCanvasVideoAddLabel(ctx, json.RawMessage(`{"canvasId":"canvas-1","nodeId":"vid-climax","expectedRevision":6,"text":"AI\n生成"}`)); err == nil {
+		t.Fatal("expected newline text to be rejected")
 	}
 }

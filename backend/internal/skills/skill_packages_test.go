@@ -293,8 +293,8 @@ func TestBuiltinSeedSkillsIncludeLuckyPlusOnePackagesAndAuxiliaryFiles(t *testin
 	if err != nil {
 		t.Fatalf("AddedSkills: %v", err)
 	}
-	if len(addedByDefault) != 14 {
-		t.Fatalf("AddedSkills count = %d, want 14 default-added skills (3 lucky加一 + 11 official BeefTV)", len(addedByDefault))
+	if len(addedByDefault) != 15 {
+		t.Fatalf("AddedSkills count = %d, want 15 default-added skills (3 lucky加一 + 12 official BeefTV)", len(addedByDefault))
 	}
 
 	expected := []struct {
@@ -738,6 +738,12 @@ func TestBuiltinSeedCommercialH3SkillsLoadAndValidateCleanly(t *testing.T) {
 			name:     "口播视频自动精剪包装",
 			tag:      "social",
 			contains: []string{"silenceNoiseDb", "silenceMinMs", "wordTimestamps", "canvas.video.separate_audio", "canvas.timeline.update", "file.export"},
+		},
+		{
+			id:       "beeftv-drama-precheck",
+			name:     "微短剧过审与精品预检",
+			tag:      "drama",
+			contains: []string{"media.overview", "media.check", "media.transcribe", "media.inspect", "canvas.video.add_label", "canvas.video.smart_erase", "file.export", "必改红线"},
 		},
 	}
 
