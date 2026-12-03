@@ -73,9 +73,12 @@ func TestDirectModeBypassesSystemAndEnvProxiesAndDisablesProxyExemptions(t *test
 
 func TestPreferencePersistenceRoundTripAndFallback(t *testing.T) {
 	resetProxyMode(t)
+	for _, key := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
+		t.Setenv(key, "")
+	}
 	dir := t.TempDir()
 
-	mode, err := LoadPreference(dir)
+	mode, err := LoadPreference(dir, DefaultMode)
 	if err != nil || mode != ModeDirect || CurrentMode() != ModeDirect {
 		t.Fatalf("missing preference = (%q, %v), active=%q, want direct", mode, err, CurrentMode())
 	}
@@ -89,7 +92,7 @@ func TestPreferencePersistenceRoundTripAndFallback(t *testing.T) {
 	if err := SetMode(ModeDirect); err != nil {
 		t.Fatal(err)
 	}
-	mode, err = LoadPreference(dir)
+	mode, err = LoadPreference(dir, DefaultMode)
 	if err != nil || mode != ModeSystem || CurrentMode() != ModeSystem {
 		t.Fatalf("LoadPreference(system) = (%q, %v), active=%q", mode, err, CurrentMode())
 	}
@@ -101,10 +104,19 @@ func TestPreferencePersistenceRoundTripAndFallback(t *testing.T) {
 		t.Fatalf("failed save must not change active mode, got %q", CurrentMode())
 	}
 
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:7890")
+	if err := SavePreference(dir, ModeDirect); err != nil {
+		t.Fatal(err)
+	}
+	mode, err = LoadPreference(dir, DefaultMode)
+	if err != nil || mode != ModeDirect || ExplicitProxyConfigured() {
+		t.Fatalf("saved direct mode must bypass the launch environment: mode=%q err=%v", mode, err)
+	}
+	t.Setenv("HTTPS_PROXY", "")
 	if err := os.WriteFile(filepath.Join(dir, preferenceFileName), []byte("{corrupt"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	mode, err = LoadPreference(dir)
+	mode, err = LoadPreference(dir, DefaultMode)
 	if err == nil || mode != ModeDirect || CurrentMode() != ModeDirect {
 		t.Fatalf("corrupt preference must fall back to direct: mode=%q err=%v active=%q", mode, err, CurrentMode())
 	}

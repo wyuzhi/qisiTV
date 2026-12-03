@@ -99,8 +99,12 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, err
 	}
-	if _, prefErr := desktopnet.LoadPreference(cfg.DataDir); prefErr != nil {
-		log.Printf("读取网络代理设置失败，回退为不使用代理（直连）: %v", prefErr)
+	proxyFallback := desktopnet.ModeSystem
+	if cfg.Profile == ProfileDesktop {
+		proxyFallback = desktopnet.DefaultMode
+	}
+	if mode, prefErr := desktopnet.LoadPreference(cfg.DataDir, proxyFallback); prefErr != nil {
+		log.Printf("读取网络代理设置失败，回退为 %s: %v", mode, prefErr)
 	}
 	var workspaceLock *os.File
 	if cfg.Profile == ProfileDesktop {

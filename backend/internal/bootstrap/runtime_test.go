@@ -12,10 +12,49 @@ import (
 	"testing"
 	"time"
 
+	"infinite-canvas/backend/internal/desktopnet"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/repository"
 	"infinite-canvas/backend/internal/workspace"
 )
+
+func TestRuntimeNetworkProxyDefaults(t *testing.T) {
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
+	for _, tc := range []struct {
+		name, proxy string
+		profile     Profile
+		mode        desktopnet.Mode
+	}{
+		{name: "desktop", profile: ProfileDesktop, mode: desktopnet.ModeDirect},
+		{name: "desktop with environment", profile: ProfileDesktop, proxy: "http://127.0.0.1:7890", mode: desktopnet.ModeSystem},
+		{name: "server", profile: ProfileServer, mode: desktopnet.ModeSystem},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, key := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "NO_PROXY", "no_proxy"} {
+				t.Setenv(key, "")
+			}
+			t.Setenv("HTTPS_PROXY", tc.proxy)
+			runtime, err := Open(t.Context(), Config{
+				Profile: tc.profile, DataDir: t.TempDir(), ListenAddr: "127.0.0.1:0", AutoMigrate: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer runtime.Close(context.Background())
+			status := desktopnet.ConfigurationStatus()
+			if status.Preference != tc.mode {
+				t.Fatalf("active preference = %q, want %q", status.Preference, tc.mode)
+			}
+			if tc.proxy != "" {
+				req, _ := http.NewRequest(http.MethodGet, "https://example.test", nil)
+				proxy, err := desktopnet.Proxy(req)
+				if err != nil || proxy == nil || proxy.String() != tc.proxy || status.Mode != "environment" {
+					t.Fatalf("Proxy = (%v, %v), status = %+v", proxy, err, status)
+				}
+			}
+		})
+	}
+}
 
 // This catches lifecycle regressions where the embedded backend cannot bind a
 // loopback port, report readiness, or release its resources cleanly.

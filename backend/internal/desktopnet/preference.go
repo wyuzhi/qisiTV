@@ -68,30 +68,34 @@ func SetMode(mode Mode) error {
 }
 
 // LoadPreference reads the persisted proxy preference from dataDir and applies it.
-// A missing file defaults cleanly to DefaultMode (ModeDirect).
-func LoadPreference(dataDir string) (Mode, error) {
+// The runtime default applies without a saved preference. Explicit launch
+// environment proxies take priority over the desktop direct default.
+func LoadPreference(dataDir string, fallback Mode) (Mode, error) {
+	if fallback == ModeDirect && environmentProxyConfigured() {
+		fallback = ModeSystem
+	}
 	dir := strings.TrimSpace(dataDir)
 	if dir == "" {
-		_ = SetMode(DefaultMode)
-		return DefaultMode, nil
+		_ = SetMode(fallback)
+		return fallback, nil
 	}
 	raw, err := os.ReadFile(filepath.Join(dir, preferenceFileName))
 	if err != nil {
-		_ = SetMode(DefaultMode)
+		_ = SetMode(fallback)
 		if errors.Is(err, os.ErrNotExist) {
-			return DefaultMode, nil
+			return fallback, nil
 		}
-		return DefaultMode, err
+		return fallback, err
 	}
 	var record preferenceRecord
 	if err := json.Unmarshal(raw, &record); err != nil {
-		_ = SetMode(DefaultMode)
-		return DefaultMode, err
+		_ = SetMode(fallback)
+		return fallback, err
 	}
 	normalized, ok := NormalizeMode(string(record.Mode))
 	if !ok {
-		_ = SetMode(DefaultMode)
-		return DefaultMode, fmt.Errorf("无效的网络代理配置：%q", string(record.Mode))
+		_ = SetMode(fallback)
+		return fallback, fmt.Errorf("无效的网络代理配置：%q", string(record.Mode))
 	}
 	_ = SetMode(normalized)
 	return normalized, nil

@@ -203,9 +203,10 @@ func firstNonEmptyEnv(names ...string) string {
 // Explicit environment configuration must never be bypassed automatically
 // unless the user explicitly selected direct mode in BeefTV settings.
 func ExplicitProxyConfigured() bool {
-	if CurrentMode() == ModeDirect {
-		return false
-	}
+	return CurrentMode() != ModeDirect && environmentProxyConfigured()
+}
+
+func environmentProxyConfigured() bool {
 	for _, name := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
 		if strings.TrimSpace(os.Getenv(name)) != "" {
 			return true
