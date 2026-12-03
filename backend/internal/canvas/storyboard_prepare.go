@@ -429,7 +429,12 @@ func checkStoryboardTemplateTitles(doc map[string]any, rows []any, input Storybo
 			return kernel.NewAppError(http.StatusBadRequest, "同一批次内标题重复: "+item.title)
 		}
 		if existing[item.title] {
-			return kernel.NewAppError(http.StatusConflict, "标题已存在: "+item.title)
+			return &kernel.AppError{
+				Status:  http.StatusConflict,
+				Code:    kernel.CodeConflict,
+				Reason:  kernel.ReasonDuplicateNodeTitle,
+				Message: "标题已存在: " + item.title,
+			}
 		}
 	}
 	return nil

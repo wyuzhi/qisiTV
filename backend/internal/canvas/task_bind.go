@@ -793,6 +793,12 @@ func isCanvasRevisionConflict(err error) bool {
 	}
 	var appErr *kernel.AppError
 	if errors.As(err, &appErr) && appErr.Status == http.StatusConflict {
+		if appErr.Reason == kernel.ReasonStaleRevision {
+			return true
+		}
+		if appErr.Reason != "" && appErr.Reason != kernel.ReasonConflict {
+			return false
+		}
 		return strings.Contains(appErr.Message, "已有更新") || strings.Contains(strings.ToLower(appErr.Message), "revision")
 	}
 	return false

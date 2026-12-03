@@ -187,6 +187,7 @@ export function createOperationBridge({
         : baseMsg;
       const error = new Error(`${reason}: ${msg}`);
       error.reason = reason;
+      error.serverMessage = msg;
       error.details = envelope?.details || null;
       throw error;
     }
@@ -468,7 +469,9 @@ export function createOperationBridge({
           log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: redactSensitiveToolArgs(params), isError: true, error: error.message, ms: Date.now() - started, ...rebaseNote });
           if (canvasMutation(descriptor) && typeof params.canvasId === 'string' && ['stale_revision', 'revision_conflict'].includes(error.reason)) {
             turn.canvasContextChanged = true;
-            const content = [{ type: 'text', text: `${error.reason}: 本次写入明确被拒绝，没有提交成功。画布已变化，同批剩余写入已暂停。请核对最新内容与已有结果，再决定下一步；不要只替换版本号重放旧操作。` }];
+            const serverMessage = typeof error.serverMessage === 'string' ? error.serverMessage.trim() : '';
+            const detailPrefix = serverMessage ? `${serverMessage}。` : '';
+            const content = [{ type: 'text', text: `${error.reason}: ${detailPrefix}本次写入明确被拒绝，没有提交成功。画布已变化，同批剩余写入已暂停。请核对最新内容与已有结果，再决定下一步；不要只替换版本号重放旧操作。` }];
             try {
               const current = await opsRequest('POST', '/ops/canvas.get', { params: { canvasId: params.canvasId } }, signal, turn.turnId);
               if (current?.result?.canvasId !== params.canvasId) throw new Error('invalid_canvas_read_result');

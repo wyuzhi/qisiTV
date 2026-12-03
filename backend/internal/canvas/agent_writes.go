@@ -172,7 +172,12 @@ func createCanvasNodes(doc map[string]any, drafts []NodeDraft) ([]CreatedNode, e
 		}
 		seen[title] = true
 		if existingTitles[title] {
-			return nil, kernel.NewAppError(http.StatusConflict, "标题已存在: "+title)
+			return nil, &kernel.AppError{
+				Status:  http.StatusConflict,
+				Code:    kernel.CodeConflict,
+				Reason:  kernel.ReasonDuplicateNodeTitle,
+				Message: "标题已存在: " + title,
+			}
 		}
 		if _, ok := canvasCapabilityRegistry.Resolve(draft.Type); !ok {
 			return nil, kernel.NewAppError(http.StatusBadRequest,
@@ -389,7 +394,12 @@ func (s *Service) ConnectUserCanvasNodesAtRevision(userID, canvasID, fromNodeID,
 			}
 			// 无写入的返回路径也必须满足观察前提，不能将外部推进的版本记成本次新建。
 			if summary.Revision != expectedRevision {
-				return UserDataSummary{}, kernel.NewAppError(http.StatusConflict, "画布已更新，请重新读取后再连接")
+				return UserDataSummary{}, &kernel.AppError{
+					Status:  http.StatusConflict,
+					Code:    kernel.CodeConflict,
+					Reason:  kernel.ReasonStaleRevision,
+					Message: "画布已更新，请重新读取后再连接",
+				}
 			}
 			return summary, nil
 		}

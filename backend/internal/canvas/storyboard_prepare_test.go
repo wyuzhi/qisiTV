@@ -2,10 +2,14 @@ package canvas
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
+	"net/http"
 	"reflect"
 	"strconv"
 	"testing"
+
+	"infinite-canvas/backend/internal/kernel"
 )
 
 func preparationFixture(t *testing.T) (*Service, string, int64, []string) {
@@ -330,6 +334,13 @@ func TestPrepareStoryboardTemplateTitlesRejectDuplicates(t *testing.T) {
 	}, summary.Revision)
 	if err == nil {
 		t.Fatal("模板标题撞上已有节点时应拒绝")
+	}
+	var dupErr *kernel.AppError
+	if !errors.As(err, &dupErr) || dupErr.Status != http.StatusConflict || dupErr.Reason != kernel.ReasonDuplicateNodeTitle {
+		t.Fatalf("模板重名冲突应返回 409 + duplicate_node_title，得到 %#v", err)
+	}
+	if isCanvasRevisionConflict(err) {
+		t.Fatalf("模板重名冲突不应被误判为画布版本冲突: %v", err)
 	}
 	after, _ := svc.loadCanvasDoc("owner", id)
 	if len(canvasDocNodes(after)) != len(canvasDocNodes(before)) {
