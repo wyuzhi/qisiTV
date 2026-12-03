@@ -230,6 +230,9 @@ func clientSetup(kind agentops.ClientKind, cliPath, dataDir string, reg agentops
 	case agentops.ClientKindClaudeDesktop:
 		return gin.H{"kind": string(kind), "title": "在 Claude Desktop 的开发者设置中编辑配置",
 			"json": mcpServersJSON(launch)}
+	case agentops.ClientKindAntigravity:
+		return gin.H{"kind": string(kind), "title": "把这段合并进 ~/.gemini/config/mcp_config.json",
+			"json": mcpServersJSON(launch)}
 	case agentops.ClientKindCursor:
 		return gin.H{"kind": string(kind), "title": "把这段写进 ~/.cursor/mcp.json",
 			"json": mcpServersJSON(launch)}

@@ -34,13 +34,14 @@ const commandWaitDelay = 5 * time.Second
 type Runner interface {
 	LookPath(file string) (string, error)
 	Run(ctx context.Context, name string, args []string, env []string) error
+	RunOutput(ctx context.Context, name string, args []string, env []string) (string, error)
 }
 
 type execRunner struct{}
 
 func (execRunner) LookPath(file string) (string, error) { return exec.LookPath(file) }
 
-func (execRunner) Run(ctx context.Context, name string, args []string, env []string) error {
+func buildExecCmd(ctx context.Context, name string, args []string, env []string) (*exec.Cmd, error) {
 	comspec := ""
 	if isBatchScript(name) {
 		comspec = windowsComspec()
@@ -49,31 +50,53 @@ func (execRunner) Run(ctx context.Context, name string, args []string, env []str
 	if runtime.GOOS == "windows" && comspec != "" {
 		line, err := windowsBatchCommandLine(comspec, name, args)
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrUnsafeCommand, err)
+			return nil, fmt.Errorf("%w: %v", ErrUnsafeCommand, err)
 		}
 		cmd = scriptCommand(ctx, comspec, line)
 		if cmd == nil {
-			return fmt.Errorf("%w: 无法创建命令解释器", ErrUnsafeCommand)
+			return nil, fmt.Errorf("%w: 无法创建命令解释器", ErrUnsafeCommand)
 		}
 	} else {
 		cmd = exec.CommandContext(ctx, name, args...)
 	}
 	cmd.WaitDelay = commandWaitDelay
 	cmd.Env = env
+	return cmd, nil
+}
+
+func runExecCmd(ctx context.Context, name string, args []string, env []string, captureStdout bool) (string, error) {
+	cmd, err := buildExecCmd(ctx, name, args, env)
+	if err != nil {
+		return "", err
+	}
 	var stderr strings.Builder
+	var stdout strings.Builder
 	cmd.Stderr = &stderr
-	cmd.Stdout = nil
+	if captureStdout {
+		cmd.Stdout = &stdout
+	} else {
+		cmd.Stdout = nil
+	}
 	if err := cmd.Run(); err != nil {
 		message := strings.TrimSpace(stderr.String())
 		if len(message) > 300 {
 			message = message[:300]
 		}
 		if message == "" {
-			return err
+			return stdout.String(), err
 		}
-		return fmt.Errorf("%w: %s", err, message)
+		return stdout.String(), fmt.Errorf("%w: %s", err, message)
 	}
-	return nil
+	return stdout.String(), nil
+}
+
+func (execRunner) Run(ctx context.Context, name string, args []string, env []string) error {
+	_, err := runExecCmd(ctx, name, args, env, false)
+	return err
+}
+
+func (execRunner) RunOutput(ctx context.Context, name string, args []string, env []string) (string, error) {
+	return runExecCmd(ctx, name, args, env, true)
 }
 
 // Manager finds and invokes the official agent CLIs under one home directory
@@ -109,6 +132,8 @@ func displayName(kind agentops.ClientKind) string {
 		return "Claude Code"
 	case agentops.ClientKindCodex:
 		return "Codex"
+	case agentops.ClientKindAntigravity:
+		return "Antigravity"
 	default:
 		return ""
 	}
@@ -120,6 +145,8 @@ func cliName(kind agentops.ClientKind) string {
 		return "claude"
 	case agentops.ClientKindCodex:
 		return "codex"
+	case agentops.ClientKindAntigravity:
+		return "agy"
 	default:
 		return ""
 	}
@@ -206,9 +233,11 @@ func validateCommand(cli string, args []string) error {
 	return nil
 }
 
-// Connect writes the MCP entry through the official CLI, confirms it once with
-// `mcp get`, and installs the canvas skill. The caller owns credential
-// issuance, the token file and the persisted record.
+// Connect writes the MCP entry through the official CLI, confirms it once
+// (`mcp get` for Claude Code / Codex, `mcp list` for Antigravity), and installs
+// the managed skills. If confirmation fails after writing, Connect best-effort
+// removes the written entry so no stale config points at a deleted token file.
+// The caller owns credential issuance, the token file and the persisted record.
 func (m *Manager) Connect(kind agentops.ClientKind, spec LaunchSpec) error {
 	if !m.Available() || displayName(kind) == "" {
 		return ErrUnsupported
@@ -226,7 +255,8 @@ func (m *Manager) Connect(kind agentops.ClientKind, spec LaunchSpec) error {
 		}
 		return fmt.Errorf("写入 %s 配置失败：%w", displayName(kind), err)
 	}
-	if err := m.run(cli, getArgs()); err != nil {
+	if err := m.verifyConnect(kind, cli); err != nil {
+		_ = m.run(cli, removeArgs(kind))
 		return fmt.Errorf("%s 配置没有生效：%w", displayName(kind), err)
 	}
 	// A skill ownership conflict must not fail the connection. The status
@@ -280,6 +310,48 @@ func (m *Manager) run(cli string, args []string) error {
 	return m.Runner.Run(ctx, cli, args, m.childEnv())
 }
 
+func (m *Manager) runOutput(cli string, args []string) (string, error) {
+	if m.Runner == nil {
+		return "", errors.New("no command runner")
+	}
+	timeout := m.CommandTimeout
+	if timeout <= 0 {
+		timeout = DefaultCommandTimeout
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return m.Runner.RunOutput(ctx, cli, args, m.childEnv())
+}
+
+func (m *Manager) verifyConnect(kind agentops.ClientKind, cli string) error {
+	args := verifyArgs(kind)
+	if kind == agentops.ClientKindAntigravity {
+		out, err := m.runOutput(cli, args)
+		if err != nil {
+			return err
+		}
+		if !antigravityServerEnabled(out, ServerName) {
+			return fmt.Errorf("未在 agy mcp list 中找到已启用的 %s", ServerName)
+		}
+		return nil
+	}
+	return m.run(cli, args)
+}
+
+func antigravityServerEnabled(output, name string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || fields[0] != name {
+			continue
+		}
+		if len(fields) >= 3 && strings.EqualFold(fields[2], "disabled") {
+			return false
+		}
+		return true
+	}
+	return false
+}
+
 // childEnv pins HOME when tests use a temporary home. In production it is the
 // same value the process already has.
 func (m *Manager) childEnv() []string {
@@ -298,7 +370,10 @@ func (m *Manager) childEnv() []string {
 	return env
 }
 
-func getArgs() []string {
+func verifyArgs(kind agentops.ClientKind) []string {
+	if kind == agentops.ClientKindAntigravity {
+		return []string{"mcp", "list"}
+	}
 	return []string{"mcp", "get", ServerName}
 }
 
@@ -310,18 +385,28 @@ func removeArgs(kind agentops.ClientKind) []string {
 }
 
 func addArgs(kind agentops.ClientKind, spec LaunchSpec) []string {
-	if kind == agentops.ClientKindClaude {
+	switch kind {
+	case agentops.ClientKindClaude:
 		args := []string{"mcp", "add", ServerName, "--scope", "user"}
 		for _, item := range spec.Env {
 			args = append(args, "-e", item.Key+"="+item.Value)
 		}
 		args = append(args, "--", spec.Command)
 		return append(args, spec.Args...)
+	case agentops.ClientKindAntigravity:
+		// agy mcp add requires flags before <name>; flags placed after <name> are rejected.
+		args := []string{"mcp", "add"}
+		for _, item := range spec.Env {
+			args = append(args, "--env", item.Key+"="+item.Value)
+		}
+		args = append(args, ServerName, "--", spec.Command)
+		return append(args, spec.Args...)
+	default:
+		args := []string{"mcp", "add", ServerName}
+		for _, item := range spec.Env {
+			args = append(args, "--env", item.Key+"="+item.Value)
+		}
+		args = append(args, "--", spec.Command)
+		return append(args, spec.Args...)
 	}
-	args := []string{"mcp", "add", ServerName}
-	for _, item := range spec.Env {
-		args = append(args, "--env", item.Key+"="+item.Value)
-	}
-	args = append(args, "--", spec.Command)
-	return append(args, spec.Args...)
 }

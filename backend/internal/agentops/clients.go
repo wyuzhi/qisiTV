@@ -50,13 +50,14 @@ func NormalizeClientApprovalMode(raw string) (ClientApprovalMode, error) {
 	}
 }
 
-// ClientKind 只是登记来源的展示分类（codex/claude/cursor/other），不参与任何鉴权判断。
+// ClientKind 只是登记来源的展示分类（codex/claude/claude-desktop/antigravity/cursor/other），不参与任何鉴权判断。
 type ClientKind string
 
 const (
 	ClientKindCodex         ClientKind = "codex"
 	ClientKindClaude        ClientKind = "claude"
 	ClientKindClaudeDesktop ClientKind = "claude-desktop"
+	ClientKindAntigravity   ClientKind = "antigravity"
 	ClientKindCursor        ClientKind = "cursor"
 	ClientKindOther         ClientKind = "other"
 )
@@ -70,6 +71,8 @@ func NormalizeClientKind(kind string) ClientKind {
 		return ClientKindClaude
 	case ClientKindClaudeDesktop:
 		return ClientKindClaudeDesktop
+	case ClientKindAntigravity:
+		return ClientKindAntigravity
 	case ClientKindCursor:
 		return ClientKindCursor
 	default:

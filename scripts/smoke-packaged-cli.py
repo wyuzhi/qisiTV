@@ -122,23 +122,23 @@ def smoke(archive, platform):
                 send({"method": "notifications/initialized"})
                 send({"id": 2, "method": "tools/list", "params": {}})
                 tools = receive(2).get("tools", [])
-                # Core ops stay direct; deferred ops and business handlers are reached via beeftv.discover / beeftv.call.
+                # Core ops stay direct with underscore tool names; deferred ops and business handlers are reached via beeftv_discover / beeftv_call.
                 tool_names = sorted(tool.get("name") for tool in tools)
-                if tool_names != ["beeftv.call", "beeftv.discover", "canvas.digest"]:
+                if tool_names != ["beeftv_call", "beeftv_discover", "canvas_digest"]:
                     raise RuntimeError(f"tools/list did not return the authenticated mock catalog: {tool_names}")
-                send({"id": 3, "method": "tools/call", "params": {"name": "beeftv.discover", "arguments": {"query": "smoke"}}})
+                send({"id": 3, "method": "tools/call", "params": {"name": "beeftv_discover", "arguments": {"query": "smoke"}}})
                 listed = receive(3)
                 listed_text = "".join(part.get("text", "") for part in listed.get("content", []))
                 if listed.get("isError"):
-                    raise RuntimeError("beeftv.discover returned an error: " + listed_text)
+                    raise RuntimeError("beeftv_discover returned an error: " + listed_text)
                 try:
                     discovered = json.loads(listed_text)
                 except json.JSONDecodeError as error:
-                    raise RuntimeError(f"beeftv.discover did not return JSON: {listed_text}") from error
+                    raise RuntimeError(f"beeftv_discover did not return JSON: {listed_text}") from error
                 discovered_tools = discovered.get("tools", []) if isinstance(discovered, dict) else []
                 discovered_pairs = {(item.get("kind"), item.get("id")) for item in discovered_tools if isinstance(item, dict)}
                 if not isinstance(discovered, dict) or discovered.get("mode") != "details" or discovered_pairs != {("op", "release.smoke"), ("business", "release.business.smoke")}:
-                    raise RuntimeError(f"beeftv.discover did not return the authenticated mock catalog: {listed_text}")
+                    raise RuntimeError(f"beeftv_discover did not return the authenticated mock catalog: {listed_text}")
                 if ({route for route, _ in requests} != {"/api/ops", "/api/business/tools"}
                         or not all(authorized for _, authorized in requests)):
                     raise RuntimeError("catalog request did not use isolated client credentials")
@@ -180,7 +180,7 @@ def smoke(archive, platform):
             server.shutdown()
             server.server_close()
             worker.join(timeout=5)
-        print(f"PASS {platform}: extracted shipped CLI initialize + tools/list + beeftv.discover; authenticated mock only")
+        print(f"PASS {platform}: extracted shipped CLI initialize + tools/list + beeftv_discover; authenticated mock only")
 
 
 if __name__ == "__main__":

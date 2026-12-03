@@ -1,7 +1,7 @@
 import { http } from "@/services/api/request";
 
 /** 外部编辑器/CLI 接入 BeefTV 画布的客户端类型。 */
-export type AgentClientKind = "codex" | "claude" | "claude-desktop" | "cursor" | "other";
+export type AgentClientKind = "codex" | "claude" | "claude-desktop" | "antigravity" | "cursor" | "other";
 
 /** 授予外部客户端的画布权限。 */
 export type AgentClientMode = "read-only" | "read-write";
@@ -17,8 +17,8 @@ export type AgentClient = {
     desktopIntegration?: boolean;
 };
 
-/** 桌面版一键接入只支持 Claude Code 和 Codex。 */
-export type AgentIntegrationKind = "claude" | "codex";
+/** 桌面版一键接入支持 Claude Code、Codex 和 Antigravity。 */
+export type AgentIntegrationKind = "claude" | "codex" | "antigravity";
 
 /** 本机 agent 配置与技能的当前状态；由桌面后端读取用户目录得到。 */
 export type AgentIntegration = {

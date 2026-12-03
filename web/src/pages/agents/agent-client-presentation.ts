@@ -1,11 +1,12 @@
 import type { AgentClient, AgentClientKind, AgentClientMode, AgentClientSetup, AgentIntegration, AgentIntegrationKind } from "@/services/api/agent-clients";
 
-export const agentClientKinds: AgentClientKind[] = ["codex", "claude", "claude-desktop", "cursor", "other"];
+export const agentClientKinds: AgentClientKind[] = ["codex", "claude", "claude-desktop", "antigravity", "cursor", "other"];
 
 const kindLabels: Record<AgentClientKind, string> = {
     codex: "Codex",
     claude: "Claude Code",
     "claude-desktop": "Claude Desktop",
+    antigravity: "Antigravity",
     cursor: "Cursor",
     other: "其他 MCP 客户端",
 };
@@ -14,6 +15,7 @@ const kindSummaries: Record<AgentClientKind, string> = {
     codex: "在终端里连接 Codex。",
     claude: "在终端里连接 Claude Code。",
     "claude-desktop": "在 Claude 桌面应用里连接。",
+    antigravity: "在 Antigravity App、IDE 或 CLI 里连接。",
     cursor: "在 Cursor 的配置里连接。",
     other: "支持 MCP 的工具都能连。",
 };
@@ -57,6 +59,7 @@ const configInstructions: Record<AgentClientKind, string> = {
     codex: "粘贴到你使用的工具的 MCP 配置文件里。",
     claude: "粘贴到你使用的工具的 MCP 配置文件里。",
     "claude-desktop": "打开 Claude Desktop 的设置 → 开发者 → 编辑配置，将 beeftv 项合并到 mcpServers，保留已有服务，然后完全退出并重新打开 Claude。连接时请保持 BeefTV 开启。",
+    antigravity: "打开 ~/.gemini/config/mcp_config.json（或在 Antigravity 的 Customizations → MCP Servers 打开配置文件），将 beeftv 项合并到 mcpServers，保留已有服务。连接时请保持 BeefTV 开启。",
     cursor: "粘贴到 ~/.cursor/mcp.json。",
     other: "粘贴到你使用的工具的 MCP 配置文件里。",
 };
@@ -98,7 +101,7 @@ export function agentClientDisplayLabel(client: AgentClient) {
 }
 
 export function agentIntegrationKindLabel(kind: AgentIntegrationKind) {
-    return kind === "claude" ? kindLabels.claude : kindLabels.codex;
+    return kindLabels[kind];
 }
 
 /** 状态只说明本机事实：没检测到、已接入或还没接入。 */
@@ -125,5 +128,5 @@ export function agentIntegrationHint(integration: AgentIntegration) {
     if (!integration.detected) return `没有检测到 ${name} 的命令行。安装后打开一次，再回到这里。`;
     if (integration.connected && !integration.skillInstalled) return "已接入，但使用说明没有写入。请检查对应技能目录里是否已有同名内容。";
     if (integration.connected) return `已接入。打开 ${name} 就能使用 BeefTV 画布。`;
-    return `接入后会在 ${name} 里添加 BeefTV，并装好一份画布使用说明。`;
+    return `接入后会在 ${name} 里添加 BeefTV，并装好画布使用说明。`;
 }

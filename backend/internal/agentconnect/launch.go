@@ -64,6 +64,15 @@ func launchSpec(cliPath, dataDir string, mode agentops.ClientMode, clientID, tok
 	}
 }
 
+// SupportedKinds lists the external agents that support desktop one-click integration.
+func SupportedKinds() []agentops.ClientKind {
+	return []agentops.ClientKind{
+		agentops.ClientKindClaude,
+		agentops.ClientKindCodex,
+		agentops.ClientKindAntigravity,
+	}
+}
+
 // IntegrationOrigin is the persisted credential origin for a desktop
 // one-click connection. Identity never depends on the display label, so a
 // manual connection that happens to be called "Claude Code" stays manual.
@@ -73,6 +82,8 @@ func IntegrationOrigin(kind agentops.ClientKind) string {
 		return "one-click:claude"
 	case agentops.ClientKindCodex:
 		return "one-click:codex"
+	case agentops.ClientKindAntigravity:
+		return "one-click:antigravity"
 	default:
 		return ""
 	}

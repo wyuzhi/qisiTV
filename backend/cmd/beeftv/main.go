@@ -473,7 +473,7 @@ func usage() {
   beeftv approve <proposalId> [--json]
   beeftv writes [--canvas <id>] [--json]
   beeftv undo <opId|latest> [--canvas <id>] [--json]
-  beeftv client register --label <label> [--kind codex|claude|cursor|other] [--mode read-only|read-write] [--approval ask|caller|auto]
+  beeftv client register --label <label> [--kind codex|claude|antigravity|cursor|other] [--mode read-only|read-write] [--approval ask|caller|auto]
   beeftv mcp serve [--read-only] [--all-ops] [--all-business-tools]
 
 连接哪个工作区：不设 BEEFTV_BASE_URL 时自动连正在运行的 BeefTV 桌面应用，端口是动态的。
@@ -484,7 +484,7 @@ BEEFTV_DATA_DIR 可以指向非默认数据目录。Windows 从用户目录下 .
 填进环境变量即可，不需要桌面令牌。一键接入改用 BEEFTV_CLIENT_TOKEN_FILE 指向 BeefTV 数据目录里的
 凭据文件，令牌不会出现在进程参数里；两者都给时以文件为准，文件不存在或为空按未授权处理。
 新连接默认开放全部业务工具，操作审批由外部 Agent 管理。
-MCP 默认只直接暴露 15 个高频核心操作，外加 beeftv.discover 与 beeftv.call 两个统一分类入口（按 7 个能力域发现并调用其余操作与全部底层业务接口）；
+MCP 默认只直接暴露 15 个高频核心操作，外加 beeftv_discover 与 beeftv_call 两个统一分类入口（工具名统一采用下划线，同时兼容旧的点号调用，按 7 个能力域发现并调用其余操作与全部底层业务接口）；
 需要平铺列出全部工作区操作时加 --all-ops（或设 BEEFTV_MCP_ALL_OPS=1），需要把每个底层接口单独列成工具时加 --all-business-tools（或设 BEEFTV_MCP_ALL_BUSINESS_TOOLS=1）。
 历史只读凭据继续保持只读；CLI 仍支持显式签发只读凭据。
 
@@ -788,7 +788,7 @@ func runClient(c *client, args []string) error {
 	label := fs.String("label", "", "客户端名称")
 	mode := fs.String("mode", "read-write", "read-only 或 read-write")
 	approval := fs.String("approval", "caller", "生成审批模式：ask（每次问我）、caller（调用方自己批）或 auto（自动）")
-	kind := fs.String("kind", "other", "codex、claude、cursor 或 other")
+	kind := fs.String("kind", "other", "codex、claude、antigravity、cursor 或 other")
 	jsonOut := fs.Bool("json", false, "输出 JSON")
 	if err := fs.Parse(args[1:]); err != nil {
 		return flagError(err)
@@ -958,8 +958,8 @@ func runMCP(c *client, args []string) error {
 	}
 	fs := flag.NewFlagSet("mcp serve", flag.ContinueOnError)
 	readOnly := fs.Bool("read-only", false, "只暴露只读工具")
-	allOps := fs.Bool("all-ops", os.Getenv("BEEFTV_MCP_ALL_OPS") == "1", "把全部工作区操作平铺为独立工具（默认只直接暴露高频核心工具，其余经 beeftv.discover / beeftv.call 按 7 个能力标签发现与调用）")
-	allBusiness := fs.Bool("all-business-tools", os.Getenv("BEEFTV_MCP_ALL_BUSINESS_TOOLS") == "1", "把每个底层业务接口注册成单独的工具（默认经 beeftv.discover / beeftv.call 发现与调用）")
+	allOps := fs.Bool("all-ops", os.Getenv("BEEFTV_MCP_ALL_OPS") == "1", "把全部工作区操作平铺为独立工具（默认只直接暴露高频核心工具，其余经 beeftv_discover / beeftv_call 按 7 个能力标签发现与调用）")
+	allBusiness := fs.Bool("all-business-tools", os.Getenv("BEEFTV_MCP_ALL_BUSINESS_TOOLS") == "1", "把每个底层业务接口注册成单独的工具（默认经 beeftv_discover / beeftv_call 发现与调用）")
 	if err := fs.Parse(args[1:]); err != nil {
 		return flagError(err)
 	}
@@ -976,6 +976,7 @@ func runMCP(c *client, args []string) error {
 		return err
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "beeftv", Version: "1.0.0"}, nil)
+	aliases := map[string]string{}
 	filteredOps := make([]opDescriptor, 0, len(ops))
 	for _, op := range ops {
 		if isDefaultMCPOperation(op.ID) {
@@ -1001,21 +1002,25 @@ func runMCP(c *client, args []string) error {
 		business = nil
 	}
 	if *allBusiness && len(business) > 0 {
-		registerBusinessMCP(server, c, business, *readOnly)
+		registerBusinessMCP(server, c, business, *readOnly, aliases)
 		for _, tool := range business {
 			if !*readOnly || tool.ReadOnly {
 				registeredTools++
 			}
 		}
 		if len(deferredOps) > 0 {
-			registeredTools += registerUnifiedMCPGateway(server, c, deferredOps, filteredOps, nil, *readOnly)
+			registeredTools += registerUnifiedMCPGateway(server, c, deferredOps, filteredOps, nil, *readOnly, aliases)
 		}
 	} else {
-		registeredTools += registerUnifiedMCPGateway(server, c, deferredOps, filteredOps, business, *readOnly)
+		registeredTools += registerUnifiedMCPGateway(server, c, deferredOps, filteredOps, business, *readOnly, aliases)
 	}
 	for _, op := range directOps {
 		descriptor := op
-		server.AddTool(&mcp.Tool{Name: descriptor.ID, Description: descriptor.Summary, InputSchema: descriptor.Params,
+		toolName := mcpToolName(descriptor.ID)
+		if toolName != descriptor.ID {
+			aliases[descriptor.ID] = toolName
+		}
+		server.AddTool(&mcp.Tool{Name: toolName, Description: descriptor.Summary, InputSchema: descriptor.Params,
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: descriptor.ReadOnly}},
 			func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				args := map[string]any{}
@@ -1050,6 +1055,9 @@ func runMCP(c *client, args []string) error {
 				}
 				return &mcp.CallToolResult{Content: opToolContent(result)}, nil
 			})
+	}
+	if len(aliases) > 0 {
+		server.AddReceivingMiddleware(mcpToolAliasMiddleware(aliases))
 	}
 	_, baseSource := resolveBaseURL()
 	fmt.Fprintf(os.Stderr, "beeftv mcp serve: %d 个工具，base=%s（%s），client=%s\n", registeredTools, c.currentBaseURL(), baseSource, orNone(c.clientID))

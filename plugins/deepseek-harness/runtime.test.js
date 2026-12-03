@@ -1993,18 +1993,19 @@ test('beeftv.discover is always allowed and beeftv.call enforces exact op, busin
   assert.equal(requiresGenerationApproval(discoverTool, {}), false)
   assert.equal(requiresGenerationApproval('mcp__beeftv__beeftv_discover', {}, fullGatewayBusinessTools, fullGatewayOps), false)
 
-  // 只读和普通非付费操作经 beeftv.call 调用不弹审批。
-  for (const opId of ['canvas.digest', 'canvas.create', 'canvas.video.extract_frames', 'canvas.timeline.deliver', 'workspace.channel.list', 'workspace.channel.probe', 'plugin.catalog', 'plugin.protocol.validate', 'plugin.protocol.try', 'skill.catalog', 'skill.draft']) {
+  // 只读和普通非付费操作经 beeftv_call 调用不弹审批（点号与下划线 tool 名均一致）。
+  for (const opId of ['canvas.digest', 'canvas_digest', 'canvas.create', 'canvas.video.extract_frames', 'canvas_video_extract_frames', 'canvas.timeline.deliver', 'workspace.channel.list', 'workspace.channel.probe', 'plugin.catalog', 'plugin.protocol.validate', 'plugin.protocol.try', 'skill.catalog', 'skill.draft']) {
     assert.equal(requiresGenerationApproval(callTool, { tool: opId, args: {} }, fullGatewayBusinessTools, fullGatewayOps), false, opId)
   }
 
-  // submitsGeneration: true 的付费操作经 beeftv.call 调用必须审批。
-  for (const opId of ['canvas.generation.submit', 'canvas.generation.regenerate']) {
+  // submitsGeneration: true 的付费操作经 beeftv.call 调用必须审批（点号与下划线 tool 名均一致生效）。
+  for (const opId of ['canvas.generation.submit', 'canvas_generation_submit', 'canvas.generation.regenerate', 'canvas_generation_regenerate']) {
     assert.equal(requiresGenerationApproval(callTool, { tool: opId, args: {} }, fullGatewayBusinessTools, fullGatewayOps), true, opId)
+    assert.equal(requiresGenerationApproval(callTool, { tool: opId, args: {} }), true, `${opId} without catalog`)
   }
 
   // canvas.media.upscale 与 canvas.video.smart_erase 仅在严格布尔 args.estimateOnly === true 时免审批。
-  for (const opId of ['canvas.media.upscale', 'canvas.video.smart_erase']) {
+  for (const opId of ['canvas.media.upscale', 'canvas_media_upscale', 'canvas.video.smart_erase', 'canvas_video_smart_erase']) {
     const direct = `mcp__beeftv__${opId.replace(/\./g, '_')}_ab092b275e46`
     assert.equal(requiresGenerationApproval(direct, { canvasId: 'c1', nodeId: 'n1', estimateOnly: true }, fullGatewayBusinessTools, fullGatewayOps), false, `${opId} direct estimateOnly`)
     assert.equal(requiresGenerationApproval(direct, { canvasId: 'c1', nodeId: 'n1', estimateOnly: false }, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} direct false`)
@@ -2013,20 +2014,24 @@ test('beeftv.discover is always allowed and beeftv.call enforces exact op, busin
     assert.equal(requiresGenerationApproval(callTool, { tool: opId, args: { canvasId: 'c1', nodeId: 'n1', estimateOnly: 'true' } }, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} string true must not bypass`)
     assert.equal(requiresGenerationApproval(callTool, { tool: opId, body: { estimateOnly: true } }, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} body estimateOnly must not bypass`)
     assert.equal(requiresGenerationApproval(callTool, { tool: opId, args: { canvasId: 'c1', nodeId: 'n1' } }, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} wrapped paid`)
+    assert.equal(requiresGenerationApproval(callTool, { tool: opId, args: { canvasId: 'c1', nodeId: 'n1' } }), true, `${opId} wrapped paid without catalog`)
   }
 
   // media.review 始终审批；media.transcribe 省略/空白 model 走本地免费 Whisper 免审批，非空 model 走云端付费必须审批。
   assert.equal(requiresGenerationApproval(callTool, { tool: 'media.review', args: { startMs: 0, endMs: 5000 } }, fullGatewayBusinessTools, fullGatewayOps), true)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'media_review', args: { startMs: 0, endMs: 5000 } }, fullGatewayBusinessTools, fullGatewayOps), true)
   assert.equal(requiresGenerationApproval('mcp__beeftv__media_transcribe_ab092b275e46', { canvasId: 'c1' }, fullGatewayBusinessTools, fullGatewayOps), false)
   assert.equal(requiresGenerationApproval('mcp__beeftv__media_transcribe_ab092b275e46', { canvasId: 'c1', model: '   ' }, fullGatewayBusinessTools, fullGatewayOps), false)
   assert.equal(requiresGenerationApproval('mcp__beeftv__media_transcribe_ab092b275e46', { canvasId: 'c1', model: 'whisper-1' }, fullGatewayBusinessTools, fullGatewayOps), true)
   assert.equal(requiresGenerationApproval(callTool, { tool: 'media.transcribe', args: { canvasId: 'c1' } }, fullGatewayBusinessTools, fullGatewayOps), false)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'media_transcribe', args: { canvasId: 'c1' } }, fullGatewayBusinessTools, fullGatewayOps), false)
   assert.equal(requiresGenerationApproval(callTool, { tool: 'media.transcribe', args: { canvasId: 'c1', model: '' } }, fullGatewayBusinessTools, fullGatewayOps), false)
   assert.equal(requiresGenerationApproval(callTool, { tool: 'media.transcribe', args: { canvasId: 'c1', model: 'sensevoice-cloud' } }, fullGatewayBusinessTools, fullGatewayOps), true)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'media_transcribe', args: { canvasId: 'c1', model: 'sensevoice-cloud' } }, fullGatewayBusinessTools, fullGatewayOps), true)
   assert.equal(unsafeOperation(callTool, fullGatewayOps, { tool: 'media.transcribe', args: { canvasId: 'c1' } }), undefined)
   assert.equal(unsafeOperation(callTool, fullGatewayOps, { tool: 'media.transcribe', args: { canvasId: 'c1', model: 'whisper-1' } })?.id, 'media.transcribe')
 
-  // 6 个生态审批操作与 Go IsEcosystemApprovalOp 严格一致，直连与 beeftv.call 均要求审批。
+  // 6 个生态审批操作与 Go IsEcosystemApprovalOp 严格一致，直连与 beeftv.call 均要求审批（含下划线别名）。
   assert.deepEqual([...ecosystemApprovalOps].sort(), [
     'plugin.install',
     'plugin.protocol.install',
@@ -2039,6 +2044,8 @@ test('beeftv.discover is always allowed and beeftv.call enforces exact op, busin
     const direct = `mcp__beeftv__${opId.replace(/[^A-Za-z0-9_-]/g, '_')}_ab092b275e46`
     assert.equal(requiresGenerationApproval(direct, {}, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} direct`)
     assert.equal(requiresGenerationApproval(callTool, { tool: opId, args: {} }, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} wrapped`)
+    assert.equal(requiresGenerationApproval(callTool, { tool: opId.replace(/\./g, '_'), args: {} }, fullGatewayBusinessTools, fullGatewayOps), true, `${opId} underscore wrapped`)
+    assert.equal(requiresGenerationApproval(callTool, { tool: opId.replace(/\./g, '_'), args: {} }), true, `${opId} underscore wrapped without catalog`)
   }
 
   // business_* 经 beeftv.call 调用：仅 readOnly && !submitsGeneration 免审批。
@@ -2048,11 +2055,12 @@ test('beeftv.discover is always allowed and beeftv.call enforces exact op, busin
   assert.equal(requiresGenerationApproval(callTool, { tool: 'business_get_generation_weird' }, fullGatewayBusinessTools, fullGatewayOps), true)
   assert.equal(requiresGenerationApproval(callTool, { tool: 'business_get_unknown' }, fullGatewayBusinessTools, fullGatewayOps), true)
 
-  // 未知目标、缺失 tool、错误下划线名或目录缺失一律 fail-closed。
-  for (const badArgs of [undefined, {}, { tool: '' }, { tool: '   ' }, { tool: 123 }, { tool: 'unknown.future.op', args: {} }, { tool: 'canvas_digest', args: {} }]) {
+  // 未知目标、缺失 tool、非法格式名或目录缺失一律 fail-closed。
+  for (const badArgs of [undefined, {}, { tool: '' }, { tool: '   ' }, { tool: 123 }, { tool: 'unknown.future.op', args: {} }, { tool: 'unknown_future_op', args: {} }, { tool: 'canvas-digest', args: {} }]) {
     assert.equal(requiresGenerationApproval(callTool, badArgs, fullGatewayBusinessTools, fullGatewayOps), true, JSON.stringify(badArgs))
   }
   assert.equal(requiresGenerationApproval(callTool, { tool: 'canvas.digest', args: {} }, fullGatewayBusinessTools, undefined), true)
+  assert.equal(requiresGenerationApproval(callTool, { tool: 'canvas_digest', args: {} }, fullGatewayBusinessTools, undefined), true)
   assert.equal(requiresGenerationApproval(callTool, { tool: 'business_get_style_profiles' }, fullGatewayBusinessTools, undefined), true)
 })
 

@@ -70,7 +70,7 @@ func TestExternalMCPGenerationApprovalAndReceipt(t *testing.T) {
 		t.Fatal("missing MCP receipt")
 		return nil
 	}
-	proposal := call("canvas.generation.propose", map[string]any{"canvasId": canvasID, "nodeIds": []string{"n1"}, "kind": "image"})
+	proposal := call("canvas_generation_propose", map[string]any{"canvasId": canvasID, "nodeIds": []string{"n1"}, "kind": "image"})
 	next := proposal["result"].(map[string]any)["nextAction"].(map[string]any)
 	if next["approval"] != "external-client" || next["operation"] != "canvas.generation.submit" {
 		t.Fatal(next)
@@ -82,7 +82,7 @@ func TestExternalMCPGenerationApprovalAndReceipt(t *testing.T) {
 	}
 	args := next["params"].(map[string]any)
 	args["operationId"] = "mcp-generation-confirmed-once"
-	first := call("canvas.generation.submit", args)
+	first := call("canvas_generation_submit", args)
 	second := call("canvas.generation.submit", args)
 	if first["replayed"] != false || second["replayed"] != true || acceptanceJSON(t, first["result"]) != acceptanceJSON(t, second["result"]) {
 		t.Fatal("MCP did not recover original receipt", first, second)

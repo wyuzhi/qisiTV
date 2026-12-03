@@ -71,20 +71,29 @@ func TestMCPClientLoop(t *testing.T) {
 	if len(expected) != 15 {
 		t.Fatalf("expected 15 core direct MCP operations, got %d", len(expected))
 	}
+	excludedToolNames := map[string]bool{}
+	for id := range excluded {
+		excludedToolNames[id] = true
+		excludedToolNames[mcpToolName(id)] = true
+	}
 	for _, tool := range tools.Tools {
-		if excluded[tool.Name] {
+		if excludedToolNames[tool.Name] {
 			t.Fatalf("excluded operation %s leaked into default MCP tools", tool.Name)
 		}
+		if strings.Contains(tool.Name, ".") {
+			t.Fatalf("MCP tool name %q must use underscores instead of dots", tool.Name)
+		}
 	}
-	// 其余工作区操作与底层业务接口统一经 beeftv.discover / beeftv.call 两个分类网关入口暴露。
+	// 其余工作区操作与底层业务接口统一经 beeftv_discover / beeftv_call 两个分类网关入口暴露。
 	gateway := 2
 	if len(tools.Tools) != len(expected)+gateway {
 		t.Fatalf("MCP tools = %d, core direct operations = %d, unified gateway = %d", len(tools.Tools), len(expected), gateway)
 	}
 	for _, operation := range expected {
+		wantName := mcpToolName(operation.ID)
 		found := false
 		for _, tool := range tools.Tools {
-			if tool.Name == operation.ID {
+			if tool.Name == wantName {
 				found = true
 				if tool.Annotations == nil || tool.Annotations.ReadOnlyHint != operation.ReadOnly {
 					t.Fatalf("MCP permission differs from workspace operation %s", operation.ID)
@@ -92,22 +101,22 @@ func TestMCPClientLoop(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Fatalf("MCP omitted workspace operation %s", operation.ID)
+			t.Fatalf("MCP omitted workspace operation %s (expected %s)", operation.ID, wantName)
 		}
 	}
 	var create *mcp.Tool
 	var sawPropose bool
 	for _, tool := range tools.Tools {
-		if tool.Name == "canvas.generation.propose" {
+		if tool.Name == "canvas_generation_propose" {
 			sawPropose = true
 			if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
 				t.Fatal("generation propose must advertise readOnlyHint")
 			}
 		}
-		if tool.Name == "canvas.get" && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
-			t.Fatal("read-only canvas.get must advertise readOnlyHint")
+		if tool.Name == "canvas_get" && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
+			t.Fatal("read-only canvas_get must advertise readOnlyHint")
 		}
-		if tool.Name == "canvas.nodes.create" {
+		if tool.Name == "canvas_nodes_create" {
 			if tool.Annotations != nil && tool.Annotations.ReadOnlyHint {
 				t.Fatal("write tool advertised read-only")
 			}
@@ -115,7 +124,7 @@ func TestMCPClientLoop(t *testing.T) {
 		}
 	}
 	if create == nil || !sawPropose {
-		t.Fatal("缺少 canvas.nodes.create 或 canvas.generation.propose")
+		t.Fatal("缺少 canvas_nodes_create 或 canvas_generation_propose")
 	}
 	schema, _ := json.Marshal(create.InputSchema)
 	if !bytes.Contains(schema, []byte("operationId")) {
@@ -143,7 +152,7 @@ func TestMCPClientLoop(t *testing.T) {
 	}
 
 	// 1) 写工具缺 operationId：必须结构化失败，而不是随机补一个键
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "canvas.nodes.create",
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "canvas_nodes_create",
 		Arguments: map[string]any{"canvasId": canvasID, "expectedRevision": 1,
 			"nodes": []any{map[string]any{"title": "A", "type": "image"}}}})
 	if err != nil {
@@ -156,11 +165,11 @@ func TestMCPClientLoop(t *testing.T) {
 	// 2) 同 operationId 同参数：第二次必须回读原结果
 	args := map[string]any{"canvasId": canvasID, "expectedRevision": 1,
 		"nodes": []any{map[string]any{"title": "A", "type": "image"}}, "operationId": operationID}
-	first, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "canvas.nodes.create", Arguments: args})
+	first, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "canvas_nodes_create", Arguments: args})
 	if err != nil || first.IsError {
 		t.Fatalf("首次写失败: err=%v result=%+v", err, first)
 	}
-	second, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "canvas.nodes.create", Arguments: args})
+	second, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "canvas_nodes_create", Arguments: args})
 	if err != nil || second.IsError {
 		t.Fatalf("重试写失败: err=%v result=%+v", err, second)
 	}
@@ -169,7 +178,7 @@ func TestMCPClientLoop(t *testing.T) {
 	}
 
 	// 3) 同 operationId 不同参数：必须冲突
-	conflict, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "canvas.nodes.create",
+	conflict, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "canvas_nodes_create",
 		Arguments: map[string]any{"canvasId": canvasID, "expectedRevision": 1,
 			"nodes": []any{map[string]any{"title": "B", "type": "image"}}, "operationId": operationID}})
 	if err != nil {
@@ -179,13 +188,17 @@ func TestMCPClientLoop(t *testing.T) {
 		t.Fatalf("同 id 不同参数未报冲突: %s", toolText(conflict))
 	}
 
-	// 4) 只读工具：不需要 operationId
-	read, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "canvas.get", Arguments: map[string]any{"canvasId": canvasID}})
+	// 4) 只读工具：下划线与旧点号兼容名都不需要 operationId
+	read, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "canvas_get", Arguments: map[string]any{"canvasId": canvasID}})
 	if err != nil || read.IsError {
 		t.Fatalf("只读工具失败: err=%v result=%+v", err, read)
 	}
 	if !toolTextContains(read, canvasID) {
 		t.Fatalf("只读工具未返回画布内容: %s", toolText(read))
+	}
+	legacyRead, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "canvas.get", Arguments: map[string]any{"canvasId": canvasID}})
+	if err != nil || legacyRead.IsError || !toolTextContains(legacyRead, canvasID) {
+		t.Fatalf("旧点号兼容调用失败: err=%v result=%+v", err, legacyRead)
 	}
 	if err := session.Close(); err != nil {
 		t.Fatalf("关闭会话失败: %v", err)

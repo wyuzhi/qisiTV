@@ -56,7 +56,7 @@ export BEEFTV_BASE_URL=http://127.0.0.1:8080/api
 
 ## 3. 凭据：生成一份连接配置
 
-凭据在侧栏的「BeefTV MCP」页生成。本机已安装 `claude` / `codex` 命令行时，Claude Code 和 Codex 可以在对应行点「连接」，再点「接入」，BeefTV 会通过它们自己的命令行写入用户级配置，不需要手动复制；没有可用命令行时用「手动连接」。如果要把三个变量拿到终端或脚本里，打开对应客户端的侧栏，在「手动连接」下点「新增连接」；生成的内容是一段可直接粘贴的接入命令或 MCP 配置，里面已经包含三个变量：
+凭据在侧栏的「BeefTV MCP」页生成。本机已安装 `claude`、`codex` 或 `agy` 命令行时，Claude Code、Codex 和 Antigravity 可以在对应行点「连接」，再点「接入」，BeefTV 会通过它们自己的命令行写入用户级配置，不需要手动复制；没有可用命令行时用「手动连接」。如果要把三个变量拿到终端或脚本里，打开对应客户端的侧栏，在「手动连接」下点「新增连接」；生成的内容是一段可直接粘贴的接入命令或 MCP 配置，里面已经包含三个变量：
 
 ```bash
 export BEEFTV_DATA_DIR=<工作区数据目录>
@@ -299,16 +299,16 @@ beeftv approve <proposalId>                  # 批准指定生成单
 
 ## 8. 不用助手的 MCP（可选）
 
-只想省 token 的话，本页的子命令比 MCP 更直接；需要把工作区能力交给 Codex、Claude Code、Claude Desktop、Cursor 等模型客户端时，完整接入步骤见 [外部 Agent 接入](./external-agents.mdx)：
+只想省 token 的话，本页的子命令比 MCP 更直接；需要把工作区能力交给 Codex、Claude Code、Claude Desktop、Antigravity、Cursor 等模型客户端时，完整接入步骤见 [外部 Agent 接入](./external-agents.mdx)：
 
 ```bash
-beeftv mcp serve                       # 15 个高频核心工具 + beeftv.discover / beeftv.call 分类入口（共 17 个）
+beeftv mcp serve                       # 15 个高频核心工具 + beeftv_discover / beeftv_call 分类入口（共 17 个）
 beeftv mcp serve --read-only           # 只暴露只读工具
 beeftv mcp serve --all-ops             # 平铺列出全部工作区操作
 beeftv mcp serve --all-business-tools  # 把每个底层业务接口单独列成工具
 ```
 
-默认直接暴露 15 个高频核心操作，外加 `beeftv.discover` 与 `beeftv.call` 两个统一分类入口：按 7 个能力域（`canvas`、`storyboard`、`generate`、`media`、`timeline`、`library`、`workspace`）按需查找并调用其余专项操作（如抽首尾帧、音画分离、原地重做、一键成片交付）和底层业务接口。这样模型客户端一开始读到的工具说明少很多，也不容易选错工具。需要平铺列出全部工作区操作时加 `--all-ops`（`BEEFTV_MCP_ALL_OPS=1`），需要把每个底层接口单独列出来时加 `--all-business-tools`（`BEEFTV_MCP_ALL_BUSINESS_TOOLS=1`）。
+默认直接暴露 15 个高频核心操作，外加 `beeftv_discover` 与 `beeftv_call` 两个统一分类入口：工具名统一使用下划线（兼容 Antigravity 等严格校验工具名字符集的客户端，同时 `tools/call` 与 `beeftv_call` 仍兼容旧的点号调用），按 7 个能力域（`canvas`、`storyboard`、`generate`、`media`、`timeline`、`library`、`workspace`）按需查找并调用其余专项操作（如抽首尾帧、音画分离、原地重做、一键成片交付）和底层业务接口。这样模型客户端一开始读到的工具说明少很多，也不容易选错工具。需要平铺列出全部工作区操作时加 `--all-ops`（`BEEFTV_MCP_ALL_OPS=1`），需要把每个底层接口单独列出来时加 `--all-business-tools`（`BEEFTV_MCP_ALL_BUSINESS_TOOLS=1`）。
 
 启动时 stderr 会打印工具数量和连接的工作区，例如：
 

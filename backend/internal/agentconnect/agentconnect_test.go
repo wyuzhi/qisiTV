@@ -26,7 +26,9 @@ type fakeRunner struct {
 	paths      map[string]string
 	runs       []runCall
 	present    bool
+	disabled   bool
 	addErr     error
+	listOutput *string
 	blockOnAdd bool
 }
 
@@ -39,14 +41,19 @@ func (f *fakeRunner) LookPath(file string) (string, error) {
 	return "", exec.ErrNotFound
 }
 
-func (f *fakeRunner) Run(ctx context.Context, name string, args []string, _ []string) error {
+func (f *fakeRunner) Run(ctx context.Context, name string, args []string, env []string) error {
+	_, err := f.RunOutput(ctx, name, args, env)
+	return err
+}
+
+func (f *fakeRunner) RunOutput(ctx context.Context, name string, args []string, _ []string) (string, error) {
 	f.mu.Lock()
 	f.runs = append(f.runs, runCall{name: name, args: append([]string(nil), args...)})
 	block := f.blockOnAdd
 	f.mu.Unlock()
 	if block && len(args) > 1 && args[1] == "add" {
 		<-ctx.Done()
-		return ctx.Err()
+		return "", ctx.Err()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -54,19 +61,32 @@ func (f *fakeRunner) Run(ctx context.Context, name string, args []string, _ []st
 		switch args[1] {
 		case "add":
 			if f.addErr != nil {
-				return f.addErr
+				return "", f.addErr
 			}
 			f.present = true
+			f.disabled = false
 		case "remove":
 			f.present = false
 		case "get":
 			if f.present {
-				return nil
+				return "", nil
 			}
-			return errors.New("not found")
+			return "", errors.New("not found")
+		case "list":
+			if f.listOutput != nil {
+				return *f.listOutput, nil
+			}
+			if !f.present {
+				return "No MCP servers configured.\n", nil
+			}
+			status := "enabled"
+			if f.disabled {
+				status = "disabled"
+			}
+			return "NAME    TYPE   STATUS   COMMAND/URL\n" + ServerName + "  stdio  " + status + "  /cli/beeftv mcp serve\n", nil
 		}
 	}
-	return nil
+	return "", nil
 }
 
 func (f *fakeRunner) calls() []runCall {
@@ -88,7 +108,7 @@ func testManager(t *testing.T, runner Runner) *Manager {
 
 func cliManager(t *testing.T) (*Manager, *fakeRunner) {
 	t.Helper()
-	runner := &fakeRunner{paths: map[string]string{"claude": "/fake/claude", "codex": "/fake/codex"}}
+	runner := &fakeRunner{paths: map[string]string{"claude": "/fake/claude", "codex": "/fake/codex", "agy": "/fake/agy"}}
 	return testManager(t, runner), runner
 }
 
@@ -641,5 +661,112 @@ func TestEmbeddedCanvasSkillMatchesCanonicalPluginSource(t *testing.T) {
 	}
 	if string(canvasSkill) != string(managedSkills[0].Content) {
 		t.Fatal("canvasSkill out of sync with managedSkills[0]")
+	}
+}
+
+func TestConnectUsesAntigravityCLIWithFlagsBeforeNameAndIsolatedSkillDir(t *testing.T) {
+	manager, runner := cliManager(t)
+	tokenFile := filepath.Join(manager.DataDir, "agent-clients", "antigravity.token")
+	if err := manager.Connect(agentops.ClientKindAntigravity, spec(tokenFile)); err != nil {
+		t.Fatalf("Connect(antigravity) error = %v", err)
+	}
+	calls := runner.calls()
+	if len(calls) != 3 {
+		t.Fatalf("calls = %#v", calls)
+	}
+	if calls[0].name != "/fake/agy" || strings.Join(calls[0].args, " ") != "mcp remove beeftv" {
+		t.Fatalf("remove call = %#v", calls[0])
+	}
+	add := calls[1]
+	wantAdd := []string{
+		"mcp", "add",
+		"--env", "BEEFTV_DATA_DIR=/tmp/beeftv data",
+		"--env", "BEEFTV_CLIENT_ID=client-1",
+		"--env", "BEEFTV_CLIENT_TOKEN_FILE=" + tokenFile,
+		"beeftv", "--", "/Applications/BeefTV.app/Contents/MacOS/cli/beeftv", "mcp", "serve",
+	}
+	if add.name != "/fake/agy" || strings.Join(add.args, "\x00") != strings.Join(wantAdd, "\x00") {
+		t.Fatalf("add call = %#v\nwant = %#v", add.args, wantAdd)
+	}
+	if calls[2].name != "/fake/agy" || strings.Join(calls[2].args, " ") != "mcp list" {
+		t.Fatalf("verify call = %#v", calls[2])
+	}
+	if !manager.SkillInstalled(agentops.ClientKindAntigravity) {
+		t.Fatal("antigravity skills were not installed")
+	}
+	if _, err := os.Stat(filepath.Join(manager.Home, ".gemini", "config", "skills", SkillName, "SKILL.md")); err != nil {
+		t.Fatalf("expected skill under ~/.gemini/config/skills: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(manager.Home, ".agents", "skills", SkillName)); !os.IsNotExist(err) {
+		t.Fatalf("antigravity must not write into codex shared ~/.agents/skills: err=%v", err)
+	}
+	if !IsIntegrationOrigin(agentops.ClientKindAntigravity, "one-click:antigravity") {
+		t.Fatal("antigravity integration origin mismatch")
+	}
+}
+
+func TestConnectAntigravityFailsWhenListOmitsOrDisablesServer(t *testing.T) {
+	for name, out := range map[string]string{
+		"missing":  "No MCP servers configured.\n",
+		"disabled": "NAME    TYPE   STATUS    COMMAND/URL\nbeeftv  stdio  disabled  /cli/beeftv mcp serve\n",
+		"prefix":   "NAME          TYPE   STATUS   COMMAND/URL\nbeeftv-other  stdio  enabled  /cli/beeftv mcp serve\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			manager, runner := cliManager(t)
+			output := out
+			runner.listOutput = &output
+			if err := manager.Connect(agentops.ClientKindAntigravity, spec("/tmp/token")); err == nil {
+				t.Fatalf("Connect(antigravity) unexpectedly succeeded for %s output", name)
+			}
+			calls := runner.calls()
+			if len(calls) != 4 || strings.Join(calls[3].args, " ") != "mcp remove beeftv" {
+				t.Fatalf("failed verification must roll back written MCP entry for %s: %#v", name, calls)
+			}
+			if manager.SkillInstalled(agentops.ClientKindAntigravity) {
+				t.Fatalf("skills must not be installed when %s verification failed", name)
+			}
+		})
+	}
+}
+
+func TestRemoveAntigravitySkillLeavesCodexSkillsIntact(t *testing.T) {
+	manager, _ := cliManager(t)
+	if err := manager.Connect(agentops.ClientKindCodex, spec("/tmp/codex.token")); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Connect(agentops.ClientKindAntigravity, spec("/tmp/agy.token")); err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.RemoveSkill(agentops.ClientKindAntigravity); err != nil {
+		t.Fatal(err)
+	}
+	if manager.SkillInstalled(agentops.ClientKindAntigravity) {
+		t.Fatal("antigravity skills should be removed")
+	}
+	if !manager.SkillInstalled(agentops.ClientKindCodex) {
+		t.Fatal("removing antigravity skills must not affect codex skills")
+	}
+}
+
+func TestRetryStaleOneClickCredentialsIncludesAntigravity(t *testing.T) {
+	dataDir := t.TempDir()
+	manager := NewDefault(dataDir)
+	if err := manager.SaveRecord(IntegrationRecord{Kind: "antigravity", ClientID: "agy-current", TokenFile: "/tmp/agy.token"}); err != nil {
+		t.Fatal(err)
+	}
+	registry := &fakeRegistry{items: []agentops.ClientRegistration{
+		{ID: "agy-current", Kind: agentops.ClientKindAntigravity, Origin: "one-click:antigravity"},
+		{ID: "agy-stale", Kind: agentops.ClientKindAntigravity, Origin: "one-click:antigravity"},
+		{ID: "agy-manual", Kind: agentops.ClientKindAntigravity, Origin: ""},
+	}}
+	if err := RetryStaleOneClickCredentials(registry, dataDir); err != nil {
+		t.Fatal(err)
+	}
+	remaining := map[string]bool{}
+	for _, item := range registry.List() {
+		remaining[item.ID] = true
+	}
+	if !remaining["agy-current"] || !remaining["agy-manual"] || remaining["agy-stale"] {
+		t.Fatalf("unexpected remaining credentials: %+v", registry.List())
 	}
 }

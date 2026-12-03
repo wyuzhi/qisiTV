@@ -11,9 +11,40 @@ import (
 	"infinite-canvas/backend/internal/operations"
 )
 
+const (
+	mcpDiscoverToolName       = "beeftv_discover"
+	mcpDiscoverLegacyToolName = "beeftv.discover"
+	mcpCallToolName           = "beeftv_call"
+	mcpCallLegacyToolName     = "beeftv.call"
+)
+
+// mcpToolName 把内部操作 ID（如 canvas.get）转成所有 MCP 客户端与模型接口都接受的
+// 下划线工具名（如 canvas_get），避免严格按 ^[a-zA-Z0-9_-]+$ 校验的客户端过滤掉工具。
+func mcpToolName(id string) string {
+	return strings.ReplaceAll(strings.TrimSpace(id), ".", "_")
+}
+
+// mcpToolAliasMiddleware 让 tools/call 兼容历史上按点号发起的工具调用
+// （例如 canvas.get -> canvas_get、beeftv.discover -> beeftv_discover），
+// 只在 tools/list 暴露下划线工具名，不增加重复工具定义占用上下文。
+func mcpToolAliasMiddleware(aliases map[string]string) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if method == "tools/call" && req != nil {
+				if params, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && params != nil {
+					if canonical, found := aliases[params.Name]; found {
+						params.Name = canonical
+					}
+				}
+			}
+			return next(ctx, method, req)
+		}
+	}
+}
+
 // registerUnifiedMCPGateway 把未直接常驻展开的工作区操作与全部底层业务接口收敛到
-// beeftv.discover（按 7 个能力标签发现）与 beeftv.call（统一执行）两个工具中，
-// 让外部 MCP 客户端常驻工具总数保持在 ~16 个、不破坏 Prompt Cache，同时覆盖 100% 功能。
+// beeftv_discover（按 7 个能力标签发现）与 beeftv_call（统一执行）两个工具中，
+// 让外部 MCP 客户端常驻工具总数保持在 ~17 个、不破坏 Prompt Cache，同时覆盖 100% 功能。
 func registerUnifiedMCPGateway(
 	server *mcp.Server,
 	c *client,
@@ -21,13 +52,16 @@ func registerUnifiedMCPGateway(
 	allCallableOps []opDescriptor,
 	business []businessTool,
 	readOnly bool,
+	aliases map[string]string,
 ) int {
 	opByID := map[string]opDescriptor{}
+	opByToolName := map[string]opDescriptor{}
 	for _, op := range allCallableOps {
 		if readOnly && !op.ReadOnly {
 			continue
 		}
 		opByID[op.ID] = op
+		opByToolName[mcpToolName(op.ID)] = op
 	}
 	deferredByID := map[string]opDescriptor{}
 	for _, op := range deferredOps {
@@ -37,14 +71,20 @@ func registerUnifiedMCPGateway(
 		deferredByID[op.ID] = op
 	}
 	bizByID := map[string]businessTool{}
+	bizByToolName := map[string]businessTool{}
 	for _, tool := range business {
 		if readOnly && !tool.ReadOnly {
 			continue
 		}
 		bizByID[tool.ID] = tool
+		bizByToolName[mcpToolName(tool.ID)] = tool
 	}
 	if len(deferredByID) == 0 && len(bizByID) == 0 {
 		return 0
+	}
+	if aliases != nil {
+		aliases[mcpDiscoverLegacyToolName] = mcpDiscoverToolName
+		aliases[mcpCallLegacyToolName] = mcpCallToolName
 	}
 
 	discoverSchema := map[string]any{
@@ -66,9 +106,9 @@ func registerUnifiedMCPGateway(
 		},
 		"additionalProperties": false,
 	}
-	discoverDesc := "按 7 个能力命名空间（canvas/storyboard/generate/media/timeline/library/workspace）或关键词发现 BeefTV 扩展操作与底层业务接口（抽帧、音画分离、审片、时间线剪辑导出、角色/风格/素材库、画布工作流、技能与插件等）。不传参先看分类目录，传 category 或 query 取完整参数后用 beeftv.call 调用。"
+	discoverDesc := "按 7 个能力命名空间（canvas/storyboard/generate/media/timeline/library/workspace）或关键词发现 BeefTV 扩展操作与底层业务接口（抽帧、音画分离、审片、时间线剪辑导出、角色/风格/素材库、画布工作流、技能与插件等）。不传参先看分类目录，传 category 或 query 取完整参数后用 beeftv_call 调用。"
 	server.AddTool(&mcp.Tool{
-		Name:        "beeftv.discover",
+		Name:        mcpDiscoverToolName,
 		Description: discoverDesc,
 		InputSchema: discoverSchema,
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
@@ -116,7 +156,7 @@ func registerUnifiedMCPGateway(
 			if filter.ReadOnly != nil && op.ReadOnly != *filter.ReadOnly {
 				continue
 			}
-			if q != "" && !strings.Contains(strings.ToLower(opCat+" "+nsSearch[opCat]+" "+op.ID+" "+op.Summary), q) {
+			if q != "" && !strings.Contains(strings.ToLower(opCat+" "+nsSearch[opCat]+" "+op.ID+" "+mcpToolName(op.ID)+" "+op.Summary), q) {
 				continue
 			}
 			var params any
@@ -148,7 +188,7 @@ func registerUnifiedMCPGateway(
 			if filter.ReadOnly != nil && tool.ReadOnly != *filter.ReadOnly {
 				continue
 			}
-			if q != "" && !strings.Contains(strings.ToLower(toolCat+" "+nsSearch[toolCat]+" "+tool.ID+" "+tool.Summary+" "+tool.Path), q) {
+			if q != "" && !strings.Contains(strings.ToLower(toolCat+" "+nsSearch[toolCat]+" "+tool.ID+" "+mcpToolName(tool.ID)+" "+tool.Summary+" "+tool.Path), q) {
 				continue
 			}
 			results = append(results, map[string]any{
@@ -179,7 +219,7 @@ func registerUnifiedMCPGateway(
 	callSchema := map[string]any{
 		"type": "object",
 		"properties": map[string]any{
-			"tool": map[string]any{"type": "string", "description": "beeftv.discover 返回的工具 ID（工作区操作如 canvas.video.extract_frames，或底层接口如 business_get_projects）"},
+			"tool": map[string]any{"type": "string", "description": "beeftv_discover 返回的工具 ID（工作区操作如 canvas.video.extract_frames 或 canvas_video_extract_frames，底层接口如 business_get_projects）"},
 			"args": map[string]any{"type": "object", "additionalProperties": true, "description": "调用工作区操作（kind=op）时的参数对象"},
 			"path": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "调用底层接口（kind=business）时的路径参数，如 {\"id\": \"...\"}"},
 			"query": map[string]any{"type": "object", "additionalProperties": map[string]any{"type": "string"}, "description": "调用底层接口时的查询参数"},
@@ -200,12 +240,12 @@ func registerUnifiedMCPGateway(
 		"required":             []string{"tool"},
 		"additionalProperties": false,
 	}
-	callDesc := "调用 beeftv.discover 查到的 BeefTV 工作区操作（传 args）或底层业务接口（传 path/query/body）。写操作必须提供稳定 operationId。"
+	callDesc := "调用 beeftv_discover 查到的 BeefTV 工作区操作（传 args）或底层业务接口（传 path/query/body）。写操作必须提供稳定 operationId。"
 	if readOnly {
-		callDesc = "调用 beeftv.discover 查到的只读 BeefTV 操作或只读底层接口。"
+		callDesc = "调用 beeftv_discover 查到的只读 BeefTV 操作或只读底层接口。"
 	}
 	server.AddTool(&mcp.Tool{
-		Name:        "beeftv.call",
+		Name:        mcpCallToolName,
 		Description: callDesc,
 		InputSchema: callSchema,
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: readOnly},
@@ -226,7 +266,11 @@ func registerUnifiedMCPGateway(
 			return toolError(err), nil
 		}
 		toolID := strings.TrimSpace(payload.Tool)
-		if op, ok := opByID[toolID]; ok {
+		op, opFound := opByID[toolID]
+		if !opFound {
+			op, opFound = opByToolName[toolID]
+		}
+		if opFound {
 			args := map[string]any{}
 			for k, v := range payload.Args {
 				args[k] = v
@@ -254,7 +298,11 @@ func registerUnifiedMCPGateway(
 			}
 			return &mcp.CallToolResult{Content: opToolContent(result)}, nil
 		}
-		if bTool, ok := bizByID[toolID]; ok {
+		bTool, bizFound := bizByID[toolID]
+		if !bizFound {
+			bTool, bizFound = bizByToolName[toolID]
+		}
+		if bizFound {
 			var bArgs businessArgs
 			if err := json.Unmarshal(raw, &bArgs); err != nil {
 				return toolError(err), nil
@@ -271,7 +319,7 @@ func registerUnifiedMCPGateway(
 		return toolError(&cliError{
 			code:   exitNotFound,
 			reason: "unknown_tool",
-			msg:    "没有这个工具或当前连接权限不允许，请先用 beeftv.discover 查找：" + toolID,
+			msg:    "没有这个工具或当前连接权限不允许，请先用 beeftv_discover 查找：" + toolID,
 		}), nil
 	})
 	return 2
@@ -312,7 +360,7 @@ func buildDiscoverSummary(deferredByID map[string]opDescriptor, bizByID map[stri
 	}
 	return map[string]any{
 		"mode":       "summary",
-		"hint":       "传 category（如 media/timeline/library/workspace）或 query 获取完整参数结构，再用 beeftv.call 执行。",
+		"hint":       "传 category（如 media/timeline/library/workspace）或 query 获取完整参数结构，再用 beeftv_call 执行。",
 		"namespaces": out,
 	}
 }

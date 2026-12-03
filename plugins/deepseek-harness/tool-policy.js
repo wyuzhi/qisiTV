@@ -105,17 +105,19 @@ export function resolveEffectiveCall(name, args) {
   if (baseName === beeftvCallTool || baseName === legacyBusinessCallTool) {
     const gateway = baseName === beeftvCallTool ? 'beeftv.call' : 'business.call'
     const ambiguousWrapper = hasNonCanonicalKey(rawArgs, gatewayWrapperKeys)
-    const targetId = typeof rawArgs.tool === 'string' ? rawArgs.tool.trim() : ''
-    if (!targetId) {
+    const rawTargetId = typeof rawArgs.tool === 'string' ? rawArgs.tool.trim() : ''
+    if (!rawTargetId) {
       return { isBeefTV: true, gateway, baseName, targetId: '', effectiveTool: '', isDiscover: false, isBusiness: gateway === 'business.call', missingTarget: true, ambiguousWrapper, args: {}, rawArgs }
     }
-    const isBusiness = gateway === 'business.call' || targetId.startsWith('business_')
+    const isBusiness = gateway === 'business.call' || rawTargetId.startsWith('business_')
+    const effectiveTool = mcpOperationName(rawTargetId)
+    const targetId = isBusiness ? rawTargetId : (knownOpIdByToolName.get(effectiveTool) || rawTargetId)
     // 与 Go mcp_gateway.go 一致：kind=op 只从 args 取参（不从 body 读 estimateOnly 等开关），kind=business 从 body 取 JSON 载荷。
     const effectiveArgs = isBusiness
       ? (isPlainObject(rawArgs.body) ? rawArgs.body : {})
       : (isPlainObject(rawArgs.args) ? rawArgs.args : {})
     return {
-      isBeefTV: true, gateway, baseName, targetId, effectiveTool: mcpOperationName(targetId),
+      isBeefTV: true, gateway, baseName, targetId, effectiveTool,
       isDiscover: false, isBusiness, missingTarget: false, ambiguousWrapper, args: effectiveArgs, rawArgs,
     }
   }
@@ -156,17 +158,21 @@ export function isWorkspaceScopedOp(opId) {
 export function resolveCatalogEntry(effective, businessTools = [], operations) {
   const catalog = Array.isArray(operations) ? operations : []
   const businesses = Array.isArray(businessTools) ? businessTools : []
+  const matchesTarget = (item) => {
+    if (typeof item?.id !== 'string' || !item.id) return false
+    return item.id === effective.targetId || item.id.replace(/\./g, '_') === effective.targetId
+  }
   if (effective.gateway === 'beeftv.call') {
     if (effective.missingTarget) return { kind: 'missing', opId: '', op: undefined, business: undefined }
-    const op = catalog.find(item => item?.id === effective.targetId)
+    const op = catalog.find(matchesTarget)
     if (op) return { kind: 'op', opId: op.id, op, business: undefined }
-    const business = businesses.find(item => item?.id === effective.targetId)
+    const business = businesses.find(matchesTarget)
     if (business) return { kind: 'business', opId: business.id, op: undefined, business }
     return { kind: 'unknown', opId: effective.targetId, op: undefined, business: undefined }
   }
   if (effective.gateway === 'business.call') {
     if (effective.missingTarget) return { kind: 'missing', opId: '', op: undefined, business: undefined }
-    const business = businesses.find(item => item?.id === effective.targetId)
+    const business = businesses.find(matchesTarget)
     if (business) return { kind: 'business', opId: business.id, op: undefined, business }
     return { kind: 'unknown', opId: effective.targetId, op: undefined, business: undefined }
   }

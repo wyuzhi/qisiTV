@@ -2,7 +2,7 @@
 
 提供 BeefTV 官方画布与创作技能组、两个技能市场工作流技能，以及只读的市场 MCP 连接。公共查询不需要模型 Key、投稿凭据或运行中的 BeefTV。投稿通过独立的 CLI 浏览器授权进行；MCP 不提供上传、审批或公开发布工具。
 
-`skills/beeftv-canvas`、`skills/beeftv-canvas-guide`、`skills/beeftv-director-styles`、`skills/beeftv-h3-prompt`、`skills/beeftv-climax-first`、`skills/beeftv-media-review`、`skills/beeftv-timeline-deliver`、`skills/beeftv-drama-precheck`、`skills/beeftv-feishu-review`、`skills/beeftv-dcc-handoff`、`skills/beeftv-computer-use` 与 `skills/beeftv-ecosystem` 是桌面版「一键接入 Claude Code / Codex」同步安装的同一套官方技能，后十一份技能也同步进入内置助手官方技能库（其中 `beeftv-dcc-handoff` 与 `beeftv-computer-use` 默认按需添加，不挤占新手默认 `/` 菜单）。这里的文件是唯一可编辑来源，后端嵌入副本与内置种子由 `scripts/sync-agent-skill.mjs` 同步。
+`skills/beeftv-canvas`、`skills/beeftv-canvas-guide`、`skills/beeftv-director-styles`、`skills/beeftv-h3-prompt`、`skills/beeftv-climax-first`、`skills/beeftv-media-review`、`skills/beeftv-timeline-deliver`、`skills/beeftv-drama-precheck`、`skills/beeftv-feishu-review`、`skills/beeftv-dcc-handoff`、`skills/beeftv-computer-use` 与 `skills/beeftv-ecosystem` 是桌面版「一键接入 Claude Code / Codex / Antigravity」同步安装的同一套官方技能，后十一份技能也同步进入内置助手官方技能库（其中 `beeftv-dcc-handoff` 与 `beeftv-computer-use` 默认按需添加，不挤占新手默认 `/` 菜单）。这里的文件是唯一可编辑来源，后端嵌入副本与内置种子由 `scripts/sync-agent-skill.mjs` 同步。
 
 此目录是待审查的接入包源码，不代表公共目录已上架或生产服务已开放。生产地址在后端和官网完成部署、联调后才可对用户宣传。
 

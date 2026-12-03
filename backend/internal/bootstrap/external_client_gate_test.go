@@ -347,6 +347,7 @@ func TestAgentClientSetupShapes(t *testing.T) {
 	}{
 		{"claude", "read-write", "command", "claude mcp add"},
 		{"claude-desktop", "read-only", "json", "mcpServers"},
+		{"antigravity", "read-write", "json", "mcpServers"},
 		{"cursor", "read-write", "json", "mcpServers"},
 		{"other", "read-only", "json", "mcpServers"},
 	} {

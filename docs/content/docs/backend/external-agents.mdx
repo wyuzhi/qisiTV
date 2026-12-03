@@ -1,28 +1,29 @@
 ---
 title: 外部 Agent 接入
-description: 通过 BeefTV MCP 将 Codex、Claude Code、Claude Desktop、Cursor 等外部 Agent 接入本地工作区
+description: 通过 BeefTV MCP 将 Codex、Claude Code、Claude Desktop、Antigravity、Cursor 等外部 Agent 接入本地工作区
 ---
 
-除了使用内置创作助手，你也可以通过 **BeefTV MCP** 把 Codex、Claude Code、Claude Desktop、Cursor 或其他支持 MCP（Model Context Protocol）的外部 Agent 接入当前正在运行的 BeefTV 本地工作区，直接读取画布、查看图片与音频素材、整理节点或调用底层业务接口。
+除了使用内置创作助手，你也可以通过 **BeefTV MCP** 把 Codex、Claude Code、Claude Desktop、Antigravity、Cursor 或其他支持 MCP（Model Context Protocol）的外部 Agent 接入当前正在运行的 BeefTV 本地工作区，直接读取画布、查看图片与音频素材、整理节点或调用底层业务接口。
 
 底层命令行用法与纯脚本批量调用见 [beeftv 命令行基础使用](./beeftv-cli.mdx)。
 
-## 1. 在桌面版接入 Claude Code 和 Codex
+## 1. 在桌面版接入 Claude Code、Codex 和 Antigravity
 
 1. 打开 BeefTV 桌面版并保持运行，点击左侧边栏的 **「BeefTV MCP」**。
-2. 确认本机已经安装对应 Agent 的 **命令行**，并且能在终端直接运行 `claude` / `codex`。在对应客户端点 **「连接」→「接入」**。BeefTV 会调用它们自己的命令行写入用户级配置，并把一份 BeefTV 画布使用说明放进对应的技能目录；页面显示 **「已接入」**。连接凭据保存在 BeefTV 自己的数据目录里，只有当前用户能读，不会出现在启动命令里。
+2. 确认本机已经安装对应 Agent 的 **命令行**，并且能在终端直接运行 `claude`、`codex` 或 `agy`。在对应客户端点 **「连接」→「接入」**。BeefTV 会调用它们自己的命令行写入用户级配置，并把官方 BeefTV 画布使用说明放进对应的技能目录；页面显示 **「已接入」**。连接凭据保存在 BeefTV 自己的数据目录里，只有当前用户能读，不会出现在启动命令里。
 3. 打开或重新打开对应的 Agent，就能读取和修改当前画布。
 4. 需要停止接入时点 **「管理」→「桌面接入」→「断开」**。BeefTV 会先停止自己对它的访问，再尝试移除对方里的 BeefTV 条目；如果对方条目没能自动移除，页面会说明可以在对方那边手动删除。
 
-如果页面显示 **「未检测到」**，说明 BeefTV 没有找到可用的 `claude` 或 `codex` 命令行。安装对应 Agent 并打开一次，或确认命令行在 PATH 中，再回到这里；也可以在该客户端的侧栏中选择「手动连接」下的「新增连接」，不需要命令行。
+如果页面显示 **「未检测到」**，说明 BeefTV 没有找到可用的 `claude`、`codex` 或 `agy` 命令行。安装对应 Agent 并打开一次，或确认命令行在 PATH 中，再回到这里；也可以在该客户端的侧栏中选择「手动连接」下的「新增连接」，不需要命令行（例如只装了 Antigravity App / IDE 而未装 `agy` 命令行时，可直接复制手动 JSON 合并到 `~/.gemini/config/mcp_config.json`）。
 
-接入时安装的是 6 份官方 BeefTV 技能：`beeftv-canvas`（画布工作方法与 7 个能力域发现）、`beeftv-h3-prompt`（H3 英文音视频提示词与五种模式配法）、`beeftv-climax-first`（高潮优先与双向接镜）、`beeftv-media-review`（媒体审片与单镜修复）、`beeftv-timeline-deliver`（时间线剪辑与一键交付）以及 `beeftv-ecosystem`（第三方渠道配置、自定义协议插件、技能与联网搜索）；画布主说明也可随时通过 `agent.guide` 读取。Claude Code 写入 `~/.claude/skills/beeftv-*`，Codex 写入 `~/.codex/skills/beeftv-*` 和 `~/.agents/skills/beeftv-*`。如果同名技能目录已存在且不是 BeefTV 装的，BeefTV 不会覆盖或删除它；断开时也只移除自己装的那一份。
+接入时安装的是官方 BeefTV 技能组（`beeftv-canvas`、`beeftv-canvas-guide`、`beeftv-director-styles`、`beeftv-h3-prompt`、`beeftv-climax-first`、`beeftv-media-review`、`beeftv-timeline-deliver`、`beeftv-drama-precheck`、`beeftv-feishu-review`、`beeftv-dcc-handoff`、`beeftv-computer-use` 与 `beeftv-ecosystem`）；画布主说明也可随时通过 `agent_guide` 读取。Claude Code 写入 `~/.claude/skills/beeftv-*`，Codex 写入 `~/.codex/skills/beeftv-*` 和 `~/.agents/skills/beeftv-*`，Antigravity 写入 `~/.gemini/config/skills/beeftv-*`。如果同名技能目录已存在且不是 BeefTV 装的，BeefTV 不会覆盖或删除它；断开时也只移除自己装的那一份。
 
-凭据文件在 macOS / Linux 上是 BeefTV 数据目录里的 `agent-clients/claude.token` 或 `agent-clients/codex.token`，权限为仅当前用户可读写（0600）。Windows 上同样放在当前用户的数据目录里，权限沿用该用户目录的访问控制，不额外授予其他用户。
+凭据文件在 macOS / Linux 上是 BeefTV 数据目录里的 `agent-clients/claude.token`、`agent-clients/codex.token` 或 `agent-clients/antigravity.token`，权限为仅当前用户可读写（0600）。Windows 上同样放在当前用户的数据目录里，权限沿用该用户目录的访问控制，不额外授予其他用户。
 
-Claude Desktop、Cursor 和其他 MCP 客户端仍在同一页手动配置：
+Claude Desktop、Cursor、未装 `agy` 命令行的 Antigravity 和其他 MCP 客户端可在同一页手动配置：
 
 - **Claude Desktop**：打开 Claude Desktop 的「设置 → 开发者 → 编辑配置」，将生成的 `beeftv` 项合并到 `mcpServers`（保留已有服务），然后完全退出并重新打开 Claude。
+- **Antigravity**：打开 `~/.gemini/config/mcp_config.json`（或在 Antigravity 的 Customizations → MCP Servers 打开配置文件），将生成的 `beeftv` 项合并到 `mcpServers`（保留已有服务），App / IDE / CLI 共用同一份配置。
 - **Cursor / 其他 MCP 客户端**：将生成的 JSON 配置粘贴到 `~/.cursor/mcp.json` 或对应工具的 MCP 配置文件中。
 
 手动配置生成的命令或 JSON 里已经包含随包 CLI 的绝对路径（macOS 为 `/Applications/BeefTV.app/Contents/MacOS/cli/beeftv`，Windows 为安装目录下的 `cli\beeftv.exe`，Linux 为 `BeefTV-linux/cli/beeftv`）以及工作区数据目录与专属客户端凭据（`BEEFTV_DATA_DIR`、`BEEFTV_CLIENT_ID`、`BEEFTV_CLIENT_TOKEN`）。Claude Code 使用用户级作用域，不写入某个项目。
@@ -35,26 +36,26 @@ Claude Desktop、Cursor 和其他 MCP 客户端仍在同一页手动配置：
 
 ## 2. 默认提供的工具（17 个）与 `--all-ops` / `--all-business-tools`
 
-`beeftv mcp serve` 默认采用 **15 个高频核心工具 + 2 个统一分类网关**（共 17 个工具），把其余画布操作与上百个底层业务接口按 7 个能力域（`canvas`、`storyboard`、`generate`、`media`、`timeline`、`library`、`workspace`）按需发现，大幅降低外部 Agent 的上下文开销：
+`beeftv mcp serve` 默认采用 **15 个高频核心工具 + 2 个统一分类网关**（共 17 个工具），所有 MCP 工具名统一采用下划线（如 `canvas_get`、`beeftv_discover`），兼容 Antigravity 等要求 `^[a-zA-Z0-9_-]+$` 工具名的客户端；`tools/call` 与 `beeftv_call` 仍向下兼容旧的点号名称，无需额外开关：
 
 - **高频核心工具（15 个）**：
-  - 画布与分镜：`canvas.digest`（轻量画布摘要）、`canvas.get`、`canvas.nodes.get`、`canvas.nodes.create`、`canvas.node.update`、`canvas.nodes.configure`（支持 `videoStartFrameNodeId` / `videoEndFrameNodeId` / `videoMiddleFrameNodeId` 首尾帧与单尾帧 L2V 配置）、`canvas.edge.create`、`canvas.script.prepare`。
-  - 生成、任务与审片：`model.catalog`、`canvas.generation.propose`、`canvas.generation.submit`、`task.wait`、`media.overview`、`media.inspect`、`agent.guide`。
+  - 画布与分镜：`canvas_digest`（轻量画布摘要）、`canvas_get`、`canvas_nodes_get`、`canvas_nodes_create`、`canvas_node_update`、`canvas_nodes_configure`（支持 `videoStartFrameNodeId` / `videoEndFrameNodeId` / `videoMiddleFrameNodeId` 首尾帧与单尾帧 L2V 配置）、`canvas_edge_create`、`canvas_script_prepare`。
+  - 生成、任务与审片：`model_catalog`、`canvas_generation_propose`、`canvas_generation_submit`、`task_wait`、`media_overview`、`media_inspect`、`agent_guide`。
 - **统一分类发现与调用网关（2 个）**：
-  - `beeftv.discover`：无参调用返回 7 个能力命名空间的摘要与代表工具；传 `category`（如 `canvas`、`media`、`timeline`、`library`、`workspace`）、`query` 关键字或 `readOnly` 筛选后，返回延迟工作区操作（如 `canvas.ui.control`、`canvas.video.extract_frames`、`canvas.video.separate_audio`、`canvas.media.upscale`、`canvas.video.smart_erase`、`canvas.timeline.deliver`、`canvas.generation.regenerate`、`media.check`、`media.review`、`asset.list` 等）和底层业务接口的完整参数结构。
-  - `beeftv.call`：按 `beeftv.discover` 查到的 `tool` 名称统一调用——工作区操作通过 `args` 传参（自动支持原生 `ImageContent` / `AudioContent` 多模态返回），底层业务接口通过 `path`、`query`、`body`、`filePath`（本地文件上传，单文件上限 64 MiB）或 `file`（base64）传参；写操作须提供 `operationId`。
+  - `beeftv_discover`：无参调用返回 7 个能力命名空间的摘要与代表工具；传 `category`（如 `canvas`、`media`、`timeline`、`library`、`workspace`）、`query` 关键字或 `readOnly` 筛选后，返回延迟工作区操作（如 `canvas.ui.control`、`canvas.video.extract_frames`、`canvas.video.separate_audio`、`canvas.media.upscale`、`canvas.video.smart_erase`、`canvas.timeline.deliver`、`canvas.generation.regenerate`、`media.check`、`media.review`、`asset.list` 等）和底层业务接口的完整参数结构。
+  - `beeftv_call`：按 `beeftv_discover` 查到的 `tool` 名称统一调用（同时接受点号与下划线 ID）——工作区操作通过 `args` 传参（自动支持原生 `ImageContent` / `AudioContent` 多模态返回），底层业务接口通过 `path`、`query`、`body`、`filePath`（本地文件上传，单文件上限 64 MiB）或 `file`（base64）传参；写操作须提供 `operationId`。
 
 `task.cancel` 用来取消排队中或进行中的任务。回执会说明取消前的状态，并明确上游已经受理的任务可能已经计费、这里不承诺退款；生成已完成但产物还在取回时，取消会停止继续取回，产物已经取回的不能取消。`canvas.generation.orders` 只读，可按 `canvasId`、`status` 过滤并分页，用来在外部 Agent 重连后找到之前提交的生成单。`canvas.external.write.list` 列出外部客户端最近的改动，`canvas.external.write.undo` 撤销其中一次；外部客户端只能撤销自己发起的改动，画布在那次改动后又被修改时，撤销会返回冲突并说明当前版本，不覆盖别人的修改。
 
-高频读写与生成优先直接使用上述 15 个核心工具；其余专项操作（视频抽首尾帧、音画分离、原地重做、时间线交付、素材库检索、工作流、插件与模型渠道等）先用 `beeftv.discover` 按分类查找参数，再用 `beeftv.call` 调用。
+高频读写与生成优先直接使用上述 15 个核心工具；其余专项操作（视频抽首尾帧、音画分离、原地重做、时间线交付、素材库检索、工作流、插件与模型渠道等）先用 `beeftv_discover` 按分类查找参数，再用 `beeftv_call` 调用。
 
-提交生成后需要等结果时，用 `task.wait` 等待任务完成，不要自己反复查询。一次最多等 25 秒，默认也是 25 秒；传 `taskIds` 或单个 `taskId`，还可以带 `canvasId` 与 `nodeId` 让服务端同时检查产物是否已经绑定到这个节点。
+提交生成后需要等结果时，用 `task_wait` 等待任务完成，不要自己反复查询。一次最多等 25 秒，默认也是 25 秒；传 `taskIds` 或单个 `taskId`，还可以带 `canvasId` 与 `nodeId` 让服务端同时检查产物是否已经绑定到这个节点。
 
 响应里的 `taskIds` 回显请求的任务 ID。超时或被取消时返回 `pending: true`，分别带 `timedOut: true` 或 `cancelled: true`，不是错误；拿到 `pending` 就继续等原任务，不要重新提交。只有请求的任务都已观测且产物已保存才返回 `completed: true`；仍有任务在跑时 `failed` 保持 `false`，全部结束且至少一个失败时才为 `true`；`failedTaskIds` 是当前响应里已失败的任务子集，即使 `failed` 为 `false` 也可能非空（还有任务在跑）。任务读取失败时 `observationFailed: true`，不能当成完成。任务不存在返回 `task_not_found`，不存在的 ID 在 `details.taskIds` 里。每个任务的 `state` 说明排队、运行、下载、保存、完成或失败，`reason` 给出具体原因；任务成功但产物还在下载或保存时也算未完成。带 `canvasId` 与 `nodeId` 时，`bound` 表示节点是否已绑定本次任务；画布读不到时 `bindingObservationFailed: true`，不要把 `bound: false` 当成确定未绑定。
 
 ### `--all-ops` 与 `--all-business-tools` 的作用
 
-如果你使用的客户端需要平铺列出全部工作区操作（而非经由 `beeftv.discover` / `beeftv.call` 按需调用），可加 `--all-ops`（或设 `BEEFTV_MCP_ALL_OPS=1`）；需要把每个底层业务 REST 接口都单独列成独立的 MCP 工具（共 210+ 个工具）时，可加 `--all-business-tools`（或设 `BEEFTV_MCP_ALL_BUSINESS_TOOLS=1`）：
+如果你使用的客户端需要平铺列出全部工作区操作（而非经由 `beeftv_discover` / `beeftv_call` 按需调用），可加 `--all-ops`（或设 `BEEFTV_MCP_ALL_OPS=1`）；需要把每个底层业务 REST 接口都单独列成独立的 MCP 工具（共 210+ 个工具）时，可加 `--all-business-tools`（或设 `BEEFTV_MCP_ALL_BUSINESS_TOOLS=1`）：
 
 ```bash
 beeftv mcp serve --all-ops

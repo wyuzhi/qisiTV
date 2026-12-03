@@ -20,7 +20,7 @@ BeefTV 将全部能力统一归入 7 个命名空间，避免一次性把上百�
 7. `workspace`：联网搜索与公开网页读取（`web.search` / `web.fetch`）、第三方 API 渠道与声明式协议插件配置、已安装技能与市场/GitHub 安装、社区插件安装、画布工作流及底层业务接口。
 
 如何查找不在默认列表里的工具：
-- **外部 MCP 客户端**：默认直接提供 15 个高频核心工具，外加 `beeftv.discover` 与 `beeftv.call`。先调 `beeftv.discover`（无参看 7 个分类概览；按 `category` / `query` / `readOnly` 查参数结构），再用 `beeftv.call` 调用具体操作（传 `args`）或底层接口（传 `path` / `query` / `body` / `filePath`）。
+- **外部 MCP 客户端**：默认直接提供 15 个高频核心工具（工具名统一使用下划线，如 `canvas_digest`、`canvas_nodes_configure`，同时兼容旧的点号调用），外加 `beeftv_discover` 与 `beeftv_call`。先调 `beeftv_discover`（无参看 7 个分类概览；按 `category` / `query` / `readOnly` 查参数结构），再用 `beeftv_call` 调用具体操作（传 `args`，`tool` 参数同时接受点号与下划线 ID）或底层接口（传 `path` / `query` / `body` / `filePath`）。
 - **内置创作助手**：高频工具（含 `web_search` 与 `web_fetch`）直接可用（名称用下划线，如 `canvas_nodes_configure`）；其余延迟工具通过 `tool_search` 或 `codemode` 按命名空间按需加载。
 
 配套官方创作技能（按场景按需加载，不必全部预读）：
@@ -73,5 +73,5 @@ BeefTV 将全部能力统一归入 7 个命名空间，避免一次性把上百�
 ## 出错与定制
 
 - 版本冲突重读再试；参数被拒只修正对应字段；只读或权限限制如实说明，不尝试绕过。
-- 底层能力（文件夹、风格库、角色库、画布工作流、超分/去字幕能力查询、插件与模型渠道配置）统一经 `beeftv.discover` + `beeftv.call`（内置助手为 `business_list` + `business_call`）按分类按需调用。
+- 底层能力（文件夹、风格库、角色库、画布工作流、超分/去字幕能力查询、插件与模型渠道配置）统一经 `beeftv_discover` + `beeftv_call`（内置助手为 `business_list` + `business_call`）按分类按需调用。
 - 修改模型渠道、安装或更新插件等高影响操作前先说明变更并等用户确认，不回显密钥。
