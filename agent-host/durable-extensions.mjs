@@ -416,6 +416,7 @@ export async function installDurableExtensions({
   ];
   entry.pluginExtensions = [];
   entry.pluginTools = [];
+  entry.pluginToolByName = new Map();
   entry.pendingHostToolsRefresh = false;
   entry.toolNames = [...selectedHostTools, ...builtinExtensionTools].map((tool) => tool.name);
 
@@ -501,6 +502,7 @@ export async function installDurableExtensions({
     registry.install(creativeCompactionExt);
     entry.pluginExtensions = nextWrapped;
     entry.pluginTools = nextWrapped.flatMap((ext) => ext.tools || []);
+    entry.pluginToolByName = new Map(entry.pluginTools.filter((t) => t?.name).map((t) => [t.name, t]));
     const prevPluginReadOnly = entry.pluginReadOnlyToolNames || new Set();
     for (const prevName of prevPluginReadOnly) {
       entry.readOnlyToolNames?.delete(prevName);

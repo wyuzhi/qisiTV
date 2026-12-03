@@ -16,10 +16,17 @@ const DEFAULT_SENSITIVE_KEY_MATCHER = (lowerKey) => (
   lowerKey.includes('apikey')
   || lowerKey.includes('api_key')
   || lowerKey.includes('secret')
+  || lowerKey.includes('password')
+  || lowerKey.includes('passwd')
+  || lowerKey.includes('credential')
+  || lowerKey.includes('private_key')
+  || lowerKey.includes('cookie')
+  || lowerKey.includes('authorization')
+  || lowerKey.includes('token')
   || lowerKey === 'customheaders'
   || lowerKey === 'headers'
-  || lowerKey === 'authorization'
-  || lowerKey === 'token'
+  || lowerKey === 'key'
+  || lowerKey.endsWith('key')
 );
 
 export function redactSensitiveToolArgs(args, depth = 0, {
@@ -31,7 +38,7 @@ export function redactSensitiveToolArgs(args, depth = 0, {
   }
   const out = {};
   for (const [k, v] of Object.entries(args)) {
-    const lower = k.toLowerCase();
+    const lower = k.trim().toLowerCase();
     if (sensitiveKeyMatcher(lower)) {
       out[k] = '[redacted]';
     } else if (v && typeof v === 'object') {

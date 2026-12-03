@@ -293,8 +293,8 @@ func TestBuiltinSeedSkillsIncludeLuckyPlusOnePackagesAndAuxiliaryFiles(t *testin
 	if err != nil {
 		t.Fatalf("AddedSkills: %v", err)
 	}
-	if len(addedByDefault) != 15 {
-		t.Fatalf("AddedSkills count = %d, want 15 default-added skills (3 lucky加一 + 12 official BeefTV)", len(addedByDefault))
+	if len(addedByDefault) != 16 {
+		t.Fatalf("AddedSkills count = %d, want 16 default-added skills (3 lucky加一 + 13 official BeefTV)", len(addedByDefault))
 	}
 
 	expected := []struct {
@@ -716,34 +716,53 @@ func TestBuiltinSeedCommercialH3SkillsLoadAndValidateCleanly(t *testing.T) {
 	}
 
 	cases := []struct {
-		id       string
-		name     string
-		tag      string
-		contains []string
+		id           string
+		name         string
+		tag          string
+		defaultAdded bool
+		contains     []string
 	}{
 		{
-			id:       "viral-video-clone",
-			name:     "爆款视频复刻",
-			tag:      "social",
-			contains: []string{"detectScenes", "sceneCutsMs", "media.transcribe", "media.review", "canvas.video.extract_frames", "480p", "768p"},
+			id:           "viral-video-clone",
+			name:         "爆款视频复刻",
+			tag:          "social",
+			defaultAdded: true,
+			contains:     []string{"detectScenes", "sceneCutsMs", "media.transcribe", "media.review", "canvas.video.extract_frames", "480p", "768p"},
 		},
 		{
-			id:       "product-multilingual-ugc",
-			name:     "产品图多语种 UGC 带货",
-			tag:      "ecommerce",
-			contains: []string{"media.overview", "media.inspect", "generateAudio", "reference_to_video", "480p", "768p", "burnSubtitles"},
+			id:           "product-multilingual-ugc",
+			name:         "产品图多语种 UGC 带货",
+			tag:          "ecommerce",
+			defaultAdded: true,
+			contains:     []string{"media.overview", "media.inspect", "generateAudio", "reference_to_video", "480p", "768p", "burnSubtitles"},
 		},
 		{
-			id:       "talking-head-auto-edit",
-			name:     "口播视频自动精剪包装",
-			tag:      "social",
-			contains: []string{"silenceNoiseDb", "silenceMinMs", "wordTimestamps", "canvas.video.separate_audio", "canvas.timeline.update", "file.export"},
+			id:           "talking-head-auto-edit",
+			name:         "口播视频自动精剪包装",
+			tag:          "social",
+			defaultAdded: true,
+			contains:     []string{"silenceNoiseDb", "silenceMinMs", "wordTimestamps", "canvas.video.separate_audio", "canvas.timeline.update", "file.export"},
 		},
 		{
-			id:       "beeftv-drama-precheck",
-			name:     "微短剧过审与精品预检",
-			tag:      "drama",
-			contains: []string{"media.overview", "media.check", "media.transcribe", "media.inspect", "canvas.video.add_label", "canvas.video.smart_erase", "file.export", "必改红线"},
+			id:           "beeftv-drama-precheck",
+			name:         "微短剧过审与精品预检",
+			tag:          "drama",
+			defaultAdded: true,
+			contains:     []string{"media.overview", "media.check", "media.transcribe", "media.inspect", "canvas.video.add_label", "canvas.video.smart_erase", "file.export", "必改红线"},
+		},
+		{
+			id:           "beeftv-feishu-review",
+			name:         "飞书审片意见联动改稿",
+			tag:          "workflow",
+			defaultAdded: true,
+			contains:     []string{"mcp__feishu", "canvas.video.add_label", "480p", "确认卡"},
+		},
+		{
+			id:           "beeftv-dcc-handoff",
+			name:         "Blender 与达芬奇后期交接",
+			tag:          "workflow",
+			defaultAdded: false,
+			contains:     []string{"Blender", "DaVinci Resolve", "media.overview", "确认卡"},
 		},
 	}
 
@@ -755,8 +774,13 @@ func TestBuiltinSeedCommercialH3SkillsLoadAndValidateCleanly(t *testing.T) {
 		if detail.SkillName != tc.name || detail.Tag != tc.tag {
 			t.Fatalf("%s metadata = (name=%q, tag=%q), want (%q, %q)", tc.id, detail.SkillName, detail.Tag, tc.name, tc.tag)
 		}
-		if !detail.IsAdded || detail.IsPrivate || detail.OwnerUID != "beeftv-official" || detail.VersionID == "" || detail.ContentHash == "" {
-			t.Fatalf("%s unexpected state: %+v", tc.id, detail)
+		if detail.IsAdded != tc.defaultAdded || detail.IsPrivate || detail.OwnerUID != "beeftv-official" || detail.VersionID == "" || detail.ContentHash == "" {
+			t.Fatalf("%s unexpected state: %+v (want IsAdded=%v)", tc.id, detail, tc.defaultAdded)
+		}
+		if !detail.IsAdded {
+			if _, err := svc.SetSkillAdded("creator", tc.id, true); err != nil {
+				t.Fatalf("SetSkillAdded(%s): %v", tc.id, err)
+			}
 		}
 		resource, err := svc.AgentVersion("creator", Pin{
 			SkillID:     detail.SkillID,

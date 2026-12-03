@@ -9,7 +9,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const targets = { 'darwin/arm64': ['darwin', 'arm64'], 'darwin/amd64': ['darwin', 'x64'], 'windows/amd64': ['win32', 'x64'], 'linux/amd64': ['linux', 'x64'] };
 const runtimeModules = ['session-identity.mjs', 'canvas-turn.mjs', 'request-budget.mjs', 'durable-request-budget.mjs',
   'durable-session-owner.mjs', 'durable-session-repository.mjs', 'durable-turn-admission.mjs', 'durable-pointer-resolver.mjs', 'durable-detached-reconciler.mjs', 'durable-turn-projection.mjs', 'durable-extensions.mjs', 'tool-namespaces.mjs', 'durable-approval.mjs', 'durable-watch-observer.mjs', 'durable-signals.mjs', 'durable-compaction.mjs', 'durable-followup.mjs', 'durable-telemetry.mjs', 'prompt-cache.mjs', 'business-progress.mjs', 'durable-turn-budget.mjs', 'media-content.mjs', 'native-part-store.mjs', 'native-history.mjs', 'skill-resource.mjs', 'active-skills.mjs',
-  'operation-bridge.mjs', 'await-business-tasks.mjs', 'timeline-delivery.mjs', 'canvas-read-view.mjs', 'canvas-write-view.mjs', 'session-owner.mjs', 'system-prompt.mjs', 'model-stream-idle.mjs', 'model-transport-error.mjs', 'model-fetch-proxy.mjs', 'http-utils.mjs', 'events-route.mjs', 'plan.mjs', 'studio-digest.mjs', 'dispatch-diagnostics.mjs', 'plugin-packages.mjs', 'mcp-servers.mjs', 'shared-photon-images.mjs',
+  'operation-bridge.mjs', 'await-business-tasks.mjs', 'timeline-delivery.mjs', 'canvas-read-view.mjs', 'canvas-write-view.mjs', 'session-owner.mjs', 'system-prompt.mjs', 'model-stream-idle.mjs', 'model-transport-error.mjs', 'model-fetch-proxy.mjs', 'http-utils.mjs', 'events-route.mjs', 'plan.mjs', 'studio-digest.mjs', 'dispatch-diagnostics.mjs', 'plugin-packages.mjs', 'mcp-security.mjs', 'mcp-servers.mjs', 'shared-photon-images.mjs',
   'extensions/pi-creative-media/index.mjs', 'extensions/pi-creative-media/compaction.mjs', 'extensions/pi-creative-media/fit-images.mjs', 'extensions/pi-creative-media/media-payload.mjs', 'extensions/pi-creative-media/media-retention.mjs', 'extensions/pi-creative-media/prompt-cache.mjs', 'extensions/pi-creative-media/stream-idle.mjs', 'extensions/pi-creative-media/tool-gate.mjs'];
 const sourceFiles = ['server.mjs', 'plugin-host.mjs', ...runtimeModules, 'package.json', 'bun.lock'];
 const outcomeReasonsSource = path.join(root, 'backend', 'internal', 'assistantdiagnostics', 'model_outcome_reasons.json');
@@ -58,6 +58,7 @@ export function bundleNpmRuntime({ runtime, node, target, stage }) {
   mkdirSync(path.dirname(destNpmDir), { recursive: true });
   cpSync(srcNpmDir, destNpmDir, { recursive: true, dereference: true });
   const destNpmCli = path.join(destNpmDir, 'bin', 'npm-cli.js');
+  const destNpxCli = path.join(destNpmDir, 'bin', 'npx-cli.js');
   if (!isWindows && existsSync(destNpmCli)) {
     chmodSync(destNpmCli, 0o755);
     const npmBinWrapper = path.join(stage, 'runtime', 'bin', 'npm');
@@ -68,6 +69,16 @@ export function bundleNpmRuntime({ runtime, node, target, stage }) {
       { mode: 0o755 },
     );
     chmodSync(npmBinWrapper, 0o755);
+    if (existsSync(destNpxCli)) {
+      chmodSync(destNpxCli, 0o755);
+      const npxBinWrapper = path.join(stage, 'runtime', 'bin', 'npx');
+      writeFileSync(
+        npxBinWrapper,
+        '#!/bin/sh\ncase "$0" in\n  */*) basedir=${0%/*} ;;\n  *) basedir=. ;;\nesac\nexec "$basedir/node" "$basedir/../lib/node_modules/npm/bin/npx-cli.js" "$@"\n',
+        { mode: 0o755 },
+      );
+      chmodSync(npxBinWrapper, 0o755);
+    }
   } else if (isWindows) {
     const srcCmd = path.resolve(runtime, 'npm.cmd');
     const destCmd = path.join(stage, 'runtime', 'npm.cmd');
@@ -75,6 +86,10 @@ export function bundleNpmRuntime({ runtime, node, target, stage }) {
       cpSync(srcCmd, destCmd, { dereference: true });
     } else {
       writeFileSync(destCmd, '@ECHO OFF\r\n"%~dp0node.exe" "%~dp0node_modules\\npm\\bin\\npm-cli.js" %*\r\n');
+    }
+    if (existsSync(destNpxCli)) {
+      const destNpxCmd = path.join(stage, 'runtime', 'npx.cmd');
+      writeFileSync(destNpxCmd, '@ECHO OFF\r\n"%~dp0node.exe" "%~dp0node_modules\\npm\\bin\\npx-cli.js" %*\r\n');
     }
   }
   return destNpmCli;

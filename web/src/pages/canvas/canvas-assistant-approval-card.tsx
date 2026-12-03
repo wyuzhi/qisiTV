@@ -18,9 +18,15 @@ const KIND_LABELS: Record<string, string> = {
     workspace_config: "工作区配置",
     plugin_install: "安装插件",
     skill_install: "安装技能",
+    external_mcp: "外部工具调用",
 };
 
-const WORKSPACE_APPROVAL_KINDS = new Set(["workspace_config", "plugin_install", "skill_install"]);
+const SINGLE_CALL_APPROVAL_KINDS = new Set([
+    "workspace_config",
+    "plugin_install",
+    "skill_install",
+    "external_mcp",
+]);
 
 export function formatMandateCny(amount: number): string {
     if (!Number.isFinite(amount) || amount <= 0) return "¥0";
@@ -78,18 +84,34 @@ export function CanvasAssistantApprovalCard({
             ? `${unquotedCount} 项无报价`
             : null;
     const rawKinds = approval.kinds || (approval.kind ? [approval.kind] : []);
-    const isWorkspaceChange =
+    const isSingleCallApproval =
         !hasQuotedAmount &&
         unquotedCount === 0 &&
         rawKinds.length > 0 &&
-        rawKinds.every((k) => WORKSPACE_APPROVAL_KINDS.has(k));
+        rawKinds.every((k) => SINGLE_CALL_APPROVAL_KINDS.has(k));
+    const isExternalMcp =
+        isSingleCallApproval && rawKinds.every((k) => k === "external_mcp");
     const kindLabels = rawKinds
         .map((k) => KIND_LABELS[k] || k)
         .filter(Boolean);
+    const regionLabel = isExternalMcp
+        ? "待批准外部工具调用"
+        : isSingleCallApproval
+            ? "待批准工作区变更"
+            : "待批准付费操作";
+    const statusHeading = isExternalMcp
+        ? "待批准 · 外部工具调用"
+        : isSingleCallApproval
+            ? "待批准 · 工作区变更"
+            : "待批准 · 付费操作";
     const summaryLine =
         approval.summary?.trim() ||
         approval.message?.trim() ||
-        (isWorkspaceChange ? "助手请求执行一项工作区变更，请确认是否继续。" : "助手请求执行一项付费操作，请确认是否放行。");
+        (isExternalMcp
+            ? "助手请求调用外部工具，请确认是否继续。"
+            : isSingleCallApproval
+                ? "助手请求执行一项工作区变更，请确认是否继续。"
+                : "助手请求执行一项付费操作，请确认是否放行。");
 
     const handleApproveMandate = () => {
         onApproveMandate(approval.proposalId, {
@@ -99,21 +121,21 @@ export function CanvasAssistantApprovalCard({
     };
 
     return (
-        <div className="canvas-assistant-card" role="region" aria-label={isWorkspaceChange ? "待批准工作区变更" : "待批准付费操作"}>
+        <div className="canvas-assistant-card" role="region" aria-label={regionLabel}>
             <div className="canvas-assistant-proposal-head">
                 <span className="canvas-assistant-proposal-status-row">
                     <span className="canvas-assistant-status-dot" data-tone="pending" aria-hidden="true" />
-                    <span>{isWorkspaceChange ? "待批准 · 工作区变更" : "待批准 · 付费操作"}</span>
+                    <span>{statusHeading}</span>
                 </span>
                 {badgeText ? <span className="canvas-assistant-status-pill">{badgeText}</span> : null}
             </div>
             <div className="canvas-assistant-proposal-lines">
                 <div>{summaryLine}</div>
                 {kindLabels.length > 0 ? (
-                    <div className="canvas-assistant-meta">{isWorkspaceChange ? `操作类型：${kindLabels.join(" · ")}` : `涉及能力：${kindLabels.join(" · ")}`}</div>
+                    <div className="canvas-assistant-meta">{isSingleCallApproval ? `操作类型：${kindLabels.join(" · ")}` : `涉及能力：${kindLabels.join(" · ")}`}</div>
                 ) : null}
             </div>
-            {!isWorkspaceChange ? (
+            {!isSingleCallApproval ? (
                 <>
                     <div className="canvas-assistant-mandate-caps" role="group" aria-label="预算包上限">
                         <span className="canvas-assistant-meta">预算上限：</span>
@@ -156,9 +178,9 @@ export function CanvasAssistantApprovalCard({
                     disabled={disabled}
                     onClick={() => onApproveOnce(approval.proposalId)}
                 >
-                    {isWorkspaceChange ? "确认执行" : "批准本次"}
+                    {isSingleCallApproval ? "确认执行" : "批准本次"}
                 </Button>
-                {!isWorkspaceChange ? (
+                {!isSingleCallApproval ? (
                     <Button
                         size="small"
                         autoInsertSpace={false}

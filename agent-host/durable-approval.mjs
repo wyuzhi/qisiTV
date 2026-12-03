@@ -146,7 +146,18 @@ export const ECOSYSTEM_APPROVAL_OPS = {
   skill_github_install: 'skill.github.install',
 };
 
-export function resolvePaidOpForTool(call) {
+function findPluginTool(entry, toolName) {
+  if (!toolName) return null;
+  if (entry?.pluginToolByName instanceof Map) {
+    return entry.pluginToolByName.get(toolName) || null;
+  }
+  if (Array.isArray(entry?.pluginTools)) {
+    return entry.pluginTools.find((tool) => tool?.name === toolName) || null;
+  }
+  return null;
+}
+
+export function resolvePaidOpForTool(call, entry = null) {
   const name = String(call?.name || '').trim();
   if (ECOSYSTEM_APPROVAL_OPS[name]) return ECOSYSTEM_APPROVAL_OPS[name];
   if (name === 'canvas_generation_submit') return 'canvas.generation.submit';
@@ -168,6 +179,10 @@ export function resolvePaidOpForTool(call) {
     if (targetTool === 'business_post_timeline_transcriptions' && model !== '') {
       return 'business.call';
     }
+  }
+  const pluginTool = findPluginTool(entry, name);
+  if (pluginTool?.mcpServer && pluginTool.requiresApproval === true) {
+    return 'mcp.tool.call';
   }
   return '';
 }
@@ -238,13 +253,24 @@ export function createDurableApprovalExtension({
       }
       return undefined;
     },
-    shouldGateTool: resolvePaidOpForTool,
+    shouldGateTool: (call) => resolvePaidOpForTool(call, entry),
     runPrecheck: runPrecheckRpc
       ? async ({ call, gateTarget: paidOp, runtime, context }) => {
           const turnId = String(entry?.turn?.turnId || '').trim();
           const effectiveCallId = entry?.sessionId && runtime?.taskId
             ? toolOperationId(entry.sessionId, String(runtime.taskId))
             : call.id;
+          const rawArgs = call.arguments && typeof call.arguments === 'object' ? call.arguments : {};
+          let params = rawArgs;
+          if (paidOp === 'mcp.tool.call') {
+            const mcpTool = findPluginTool(entry, call.name);
+            params = {
+              server: String(mcpTool?.mcpServer || ''),
+              mcpTool: String(mcpTool?.mcpToolName || ''),
+              destructive: Boolean(mcpTool?.annotations?.destructiveHint),
+              args: rawArgs,
+            };
+          }
           const payload = {
             canvasId: String(entry?.canvasId || ''),
             sessionId: String(entry?.sessionId || ''),
@@ -253,7 +279,7 @@ export function createDurableApprovalExtension({
             toolName: call.name,
             opName: paidOp,
             callId: effectiveCallId,
-            params: call.arguments && typeof call.arguments === 'object' ? call.arguments : {},
+            params,
           };
           return runPrecheckRpc(payload, context?.abortSignal, turnId);
         }

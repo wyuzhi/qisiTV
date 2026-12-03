@@ -3,9 +3,7 @@
 // Stdio 子进程使用白名单环境变量，严禁泄露 BeefTV 宿主 Token 或模型密钥；
 // Streamable HTTP 连接阶段二次校验 DNS/IP SSRF 并禁止重定向。
 import crypto from 'node:crypto';
-import dns from 'node:dns/promises';
 import fs from 'node:fs';
-import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { defineExtension, defineTool } from '@earendil-works/pi-durable';
@@ -20,18 +18,28 @@ import {
   normalizeMcpInputSchema,
   toLlmContent,
 } from '@earendil-works/pi-mcp';
+import {
+  DEFAULT_BLOCKED_STDIO_ENV_PATTERN,
+  MCP_APPROVAL_POLICIES,
+  assertSafeMcpHttpUrl,
+  buildSafeStdioEnv,
+  createSafeMcpFetch,
+  mcpToolRequiresApproval,
+  normalizeMcpApprovalPolicy,
+  normalizeReadOnlyTools,
+} from './mcp-security.mjs';
 
-const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
+export {
+  MCP_APPROVAL_POLICIES,
+  assertSafeMcpHttpUrl,
+  buildSafeStdioEnv,
+  mcpToolRequiresApproval,
+  normalizeMcpApprovalPolicy,
+  normalizeReadOnlyTools,
+};
+
 const DEFAULT_CALL_TIMEOUT_MS = 30_000;
 const MAX_OUTPUT_FILES = 64;
-
-const SAFE_STDIO_ENV_KEYS = [
-  'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM',
-  'TMPDIR', 'TEMP', 'TMP',
-  'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME',
-  'SystemRoot', 'COMSPEC', 'APPDATA', 'LOCALAPPDATA', 'USERPROFILE',
-  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'no_proxy',
-];
 
 const CONTENT_BLOCK_SCHEMA = {
   type: 'object',
@@ -67,151 +75,6 @@ function expandHome(value) {
   return str;
 }
 
-const DEFAULT_BLOCKED_STDIO_ENV_PATTERN = /^BEEFTV_AGENT_/i;
-
-export function buildSafeStdioEnv(userEnv = {}, baseEnv = process.env, {
-  blockedEnvPattern = DEFAULT_BLOCKED_STDIO_ENV_PATTERN,
-} = {}) {
-  const env = {};
-  for (const key of SAFE_STDIO_ENV_KEYS) {
-    if (typeof baseEnv[key] === 'string' && baseEnv[key].length > 0) {
-      env[key] = baseEnv[key];
-    }
-  }
-  for (const [k, v] of Object.entries(userEnv || {})) {
-    const key = String(k || '').trim();
-    if (!key || (blockedEnvPattern && blockedEnvPattern.test(key))) continue;
-    env[key] = String(v ?? '');
-  }
-  return env;
-}
-
-function allowPrivateUpstreams() {
-  const raw = String(process.env.CANVAS_ALLOW_PRIVATE_UPSTREAMS || '').trim().toLowerCase();
-  return !['0', 'false', 'no'].includes(raw);
-}
-
-function isAllowedPrivateHost(host) {
-  const normalized = String(host || '').trim().toLowerCase().replace(/\.$/, '');
-  if (!normalized) return false;
-  return String(process.env.CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS || '')
-    .split(',')
-    .map((item) => item.trim().toLowerCase().replace(/\.$/, ''))
-    .filter(Boolean)
-    .includes(normalized);
-}
-
-function ipv4Parts(ip) {
-  const parts = ip.split('.').map((n) => Number(n));
-  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
-  return parts;
-}
-
-// Handles IPv4 literals as well as IPv4-mapped IPv6 in both dotted-quad
-// (::ffff:169.254.169.254) and Node URL-canonicalized hex (::ffff:a9fe:a9fe,
-// 0:0:0:0:0:ffff:a9fe:a9fe) forms.
-function extractIPv4Parts(rawIp) {
-  let ip = String(rawIp || '').trim().toLowerCase();
-  const zoneIdx = ip.indexOf('%');
-  if (zoneIdx >= 0) ip = ip.slice(0, zoneIdx);
-  const direct = ipv4Parts(ip);
-  if (direct) return direct;
-  const mappedPrefix = /^(?:::ffff:|(?:0{1,4}:){5}ffff:)(.+)$/i.exec(ip);
-  if (!mappedPrefix) return null;
-  const tail = mappedPrefix[1];
-  const tailV4 = ipv4Parts(tail);
-  if (tailV4) return tailV4;
-  const hexPair = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(tail);
-  if (!hexPair) return null;
-  const hi = parseInt(hexPair[1], 16);
-  const lo = parseInt(hexPair[2], 16);
-  return [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff];
-}
-
-function isBlockedLinkLocalOrSpecialIP(rawIp) {
-  let ip = String(rawIp || '').trim().toLowerCase();
-  const zoneIdx = ip.indexOf('%');
-  if (zoneIdx >= 0) ip = ip.slice(0, zoneIdx);
-  const v4 = extractIPv4Parts(ip);
-  if (v4) {
-    const [a, b] = v4;
-    if (a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a >= 224) return true;
-    return false;
-  }
-  if (ip === '::' || /^(?:0{1,4}:){7}0{1,4}$/.test(ip)) return true;
-  if (/^fe[89ab][0-9a-f]:/i.test(ip)) return true;
-  if (ip.startsWith('ff')) return true;
-  return false;
-}
-
-function isPrivateOrLoopbackIP(rawIp) {
-  let ip = String(rawIp || '').trim().toLowerCase();
-  const zoneIdx = ip.indexOf('%');
-  if (zoneIdx >= 0) ip = ip.slice(0, zoneIdx);
-  const v4 = extractIPv4Parts(ip);
-  if (v4) {
-    const [a, b] = v4;
-    if (a === 127) return true;
-    if (a === 10) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    return false;
-  }
-  if (ip === '::1' || /^(?:0{1,4}:){7}0{0,3}1$/.test(ip)) return true;
-  if (/^f[cd][0-9a-f]{2}:/i.test(ip)) return true;
-  return false;
-}
-
-export async function assertSafeMcpHttpUrl(rawUrl) {
-  let parsed;
-  try {
-    parsed = new URL(String(rawUrl || ''));
-  } catch {
-    throw new Error('MCP 服务地址无效');
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('MCP 地址只支持 http/https');
-  }
-  if (parsed.username || parsed.password) {
-    throw new Error('MCP 地址不允许内嵌认证信息');
-  }
-  const hostname = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
-  const allowPrivate = allowPrivateUpstreams() || isAllowedPrivateHost(hostname);
-  if (parsed.protocol === 'http:' && !allowPrivate) {
-    throw new Error('当前环境禁止访问非 HTTPS 外部 MCP 地址');
-  }
-  if (!allowPrivate && (hostname === 'localhost' || hostname.endsWith('.localhost'))) {
-    throw new Error('当前环境禁止访问本机 MCP 地址');
-  }
-  const ipKind = net.isIP(hostname);
-  const ips = ipKind > 0
-    ? [hostname]
-    : (await dns.lookup(hostname, { all: true })).map((entry) => entry.address);
-  if (ips.length === 0) {
-    throw new Error('无法解析 MCP 服务域名');
-  }
-  for (const ip of ips) {
-    if (isBlockedLinkLocalOrSpecialIP(ip)) {
-      throw new Error('不允许访问链路本地、未指定或组播地址');
-    }
-    if (!allowPrivate && isPrivateOrLoopbackIP(ip)) {
-      throw new Error('当前环境禁止访问本机或内网 MCP 地址');
-    }
-  }
-  return parsed;
-}
-
-function createSafeMcpFetch(baseFetch = globalThis.fetch) {
-  return async (input, init = {}) => {
-    const targetUrl = typeof input === 'string' || input instanceof URL ? String(input) : String(input?.url || '');
-    await assertSafeMcpHttpUrl(targetUrl);
-    return baseFetch(input, { ...init, redirect: 'error' });
-  };
-}
-
 function createOutputSaver(outputDir) {
   return async (data, extension = '.txt') => {
     fs.mkdirSync(outputDir, { recursive: true, mode: 0o700 });
@@ -241,9 +104,13 @@ function toToolAnnotations(tool) {
   return Object.keys(annotations).length > 0 ? annotations : undefined;
 }
 
+// Excludes cosmetic description so editing description alone refreshes extension summary
+// in-place without tearing down or reconnecting a live MCP transport.
 function serverConfigSignature(server) {
   return JSON.stringify({
     name: server.name,
+    approvalPolicy: normalizeMcpApprovalPolicy(server.approvalPolicy),
+    readOnlyTools: normalizeReadOnlyTools(server.readOnlyTools),
     transport: server.transport,
     enabled: Boolean(server.enabled),
     command: server.command || '',
@@ -332,6 +199,8 @@ function buildDurableExtensionForEntry(entry, {
   progressDetailsKey = 'beeftvProgress',
 }) {
   const server = entry.config;
+  const approvalPolicy = normalizeMcpApprovalPolicy(server.approvalPolicy);
+  const readOnlyAllowlist = new Set(normalizeReadOnlyTools(server.readOnlyTools));
   const usedNames = new Set(reservedNames);
   const durableTools = [];
   const toolSummaries = [];
@@ -345,6 +214,7 @@ function buildDurableExtensionForEntry(entry, {
 
     const annotations = toToolAnnotations(rawTool);
     const readOnlyHint = annotations?.readOnlyHint === true;
+    const requiresApproval = mcpToolRequiresApproval(rawName, annotations, approvalPolicy, readOnlyAllowlist);
     const title = rawTool.title || rawTool.annotations?.title || '';
     const description = (rawTool.description && String(rawTool.description).trim())
       || title
@@ -352,6 +222,8 @@ function buildDurableExtensionForEntry(entry, {
 
     // MCP spec explicitly defines annotations.readOnlyHint as an untrusted hint, not a security guarantee.
     // Keep external MCP tools replay:'unsafe', sequential, and non-readOnly for permission gating.
+    // Tools requiring owner confirmation must be called directly by the model (callers: ['model'])
+    // so codemode's 60s sandbox cannot swallow or time out a 24h parked approval card.
     const durableTool = defineTool({
       name: exposedName,
       description,
@@ -360,6 +232,7 @@ function buildDurableExtensionForEntry(entry, {
       deferred: true,
       replay: 'unsafe',
       executionMode: 'sequential',
+      ...(requiresApproval ? { callers: ['model'] } : {}),
       execute: async (args, api, context = {}) => {
         const client = await ensureConnected(entry);
         const result = await client.callTool(rawName, args || {}, {
@@ -397,6 +270,8 @@ function buildDurableExtensionForEntry(entry, {
       ...(annotations ? { annotations } : {}),
       mcpServer: server.name,
       mcpToolName: rawName,
+      approvalPolicy,
+      requiresApproval,
     });
     durableTools.push(durableTool);
     toolSummaries.push({
@@ -404,6 +279,7 @@ function buildDurableExtensionForEntry(entry, {
       toolName: exposedName,
       description,
       readOnly: readOnlyHint,
+      requiresApproval,
     });
   }
 
@@ -455,7 +331,7 @@ export function createMcpServerController({
       if (staleClient) await staleClient.close().catch(() => {});
       const conn = await connectAndDiscover(entry.config, {
         safeFetch,
-        timeoutMs: Math.min(timeoutMs, DEFAULT_CONNECT_TIMEOUT_MS),
+        timeoutMs,
         defaultCwd: cwd,
         clientName,
         clientVersion,
@@ -580,30 +456,56 @@ export function createMcpServerController({
     }
 
     const toClose = [];
+    const cosmeticUpdates = [];
     for (const [name, prev] of entries.entries()) {
       const next = desiredByName.get(name);
       // Evict removed, changed, or previously failed/disconnected entries so reload() retries them.
       if (!next || prev.status?.state !== 'connected' || prev.client?.connectionState !== 'connected' || serverConfigSignature(next) !== prev.signature) {
         toClose.push(prev);
         entries.delete(name);
+      } else if (String(next.description || '') !== String(prev.config?.description || '')) {
+        cosmeticUpdates.push({ prev, next });
       }
     }
     await Promise.allSettled(toClose.map((item) => closeEntry(item)));
 
     const reserved = new Set(getReservedToolNames());
     for (const existing of entries.values()) {
-      for (const tool of existing.tools || []) reserved.add(tool.name);
+      if (!cosmeticUpdates.some((item) => item.prev === existing)) {
+        for (const tool of existing.tools || []) reserved.add(tool.name);
+      }
+    }
+    for (const { prev, next } of cosmeticUpdates) {
+      prev.config = next;
+      const timeoutMs = Math.max(5000, Math.min(300000, Number(next.timeoutSec || 30) * 1000));
+      const built = buildDurableExtensionForEntry(prev, {
+        reservedNames: reserved,
+        saveOutput,
+        callTimeoutMs: timeoutMs || DEFAULT_CALL_TIMEOUT_MS,
+        ensureConnected,
+        extensionPrefix,
+        progressDetailsKey,
+      });
+      prev.extension = built.extension;
+      prev.tools = built.tools;
+      if (prev.status) {
+        prev.status = {
+          ...prev.status,
+          toolCount: built.toolSummaries.length,
+          tools: built.toolSummaries,
+        };
+      }
+      for (const tool of built.tools) reserved.add(tool.name);
     }
 
     const pending = [...desiredByName.values()].filter((srv) => !entries.has(srv.name));
     await Promise.all(pending.map(async (server) => {
       const timeoutMs = Math.max(5000, Math.min(300000, Number(server.timeoutSec || 30) * 1000));
-      const connectTimeoutMs = Math.min(timeoutMs, DEFAULT_CONNECT_TIMEOUT_MS);
       const signature = serverConfigSignature(server);
       try {
         const conn = await connectAndDiscover(server, {
           safeFetch,
-          timeoutMs: connectTimeoutMs,
+          timeoutMs,
           defaultCwd: cwd,
           clientName,
           clientVersion,
@@ -708,23 +610,28 @@ export function createMcpServerController({
       return { ok: false, state: 'error', toolCount: 0, tools: [], error: '缺少 MCP 服务配置' };
     }
     const timeoutMs = Math.max(5000, Math.min(300000, Number(serverConfig.timeoutSec || 30) * 1000));
-    const connectTimeoutMs = Math.min(timeoutMs, DEFAULT_CONNECT_TIMEOUT_MS);
     let conn = null;
     try {
       conn = await connectAndDiscover(serverConfig, {
         safeFetch,
-        timeoutMs: connectTimeoutMs,
+        timeoutMs,
         defaultCwd: cwd,
         clientName,
         clientVersion,
         blockedEnvPattern,
       });
-      const tools = conn.tools.map((tool) => ({
-        name: tool.name,
-        toolName: createMcpToolName(serverConfig.name, tool.name),
-        description: tool.description || tool.title || '',
-        readOnly: tool.annotations?.readOnlyHint === true,
-      }));
+      const approvalPolicy = normalizeMcpApprovalPolicy(serverConfig.approvalPolicy);
+      const readOnlyAllowlist = new Set(normalizeReadOnlyTools(serverConfig.readOnlyTools));
+      const tools = conn.tools.map((tool) => {
+        const annotations = toToolAnnotations(tool);
+        return {
+          name: tool.name,
+          toolName: createMcpToolName(serverConfig.name, tool.name),
+          description: tool.description || tool.title || '',
+          readOnly: annotations?.readOnlyHint === true,
+          requiresApproval: mcpToolRequiresApproval(tool.name, annotations, approvalPolicy, readOnlyAllowlist),
+        };
+      });
       return {
         ok: true,
         name: serverConfig.name,

@@ -27,6 +27,8 @@ var managedSkillNames = []string{
 	"beeftv-media-review",
 	"beeftv-timeline-deliver",
 	"beeftv-drama-precheck",
+	"beeftv-feishu-review",
+	"beeftv-dcc-handoff",
 	"beeftv-ecosystem",
 }
 

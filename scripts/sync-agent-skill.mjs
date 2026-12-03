@@ -17,6 +17,8 @@ const MANAGED_SKILLS = [
     "beeftv-media-review",
     "beeftv-timeline-deliver",
     "beeftv-drama-precheck",
+    "beeftv-feishu-review",
+    "beeftv-dcc-handoff",
     "beeftv-ecosystem",
 ];
 
@@ -86,6 +88,27 @@ const BUILTIN_OFFICIAL_SKILLS = [
         sort_weight: 94,
         create_time: 1795880007000,
         update_time: 1795880007000,
+        default_added: true,
+    },
+    {
+        skill_id: "beeftv-feishu-review",
+        skill_name: "飞书审片意见联动改稿",
+        description: "连接飞书文档或多维表格 MCP 只读拉取审片意见，映射画布节点完成本地低成本改稿与复核，并在用户确认外部工具确认卡后回写飞书。",
+        tag: "workflow",
+        sort_weight: 91,
+        create_time: 1795880008000,
+        update_time: 1795880008000,
+        default_added: true,
+    },
+    {
+        skill_id: "beeftv-dcc-handoff",
+        skill_name: "Blender 与达芬奇后期交接",
+        description: "将 BeefTV 已确认的画布分镜、参考图与成片交接给本机 Blender 或 DaVinci Resolve MCP 做 3D 预演与调色精剪，全程经外部确认卡批准并回收核验产物。",
+        tag: "workflow",
+        sort_weight: 90,
+        create_time: 1795880009000,
+        update_time: 1795880009000,
+        default_added: false,
     },
     {
         skill_id: "beeftv-ecosystem",
@@ -156,9 +179,10 @@ if (producer) {
 for (const meta of BUILTIN_OFFICIAL_SKILLS) {
     const source = join(root, "plugins", "beeftv-skills", "skills", meta.skill_id, "SKILL.md");
     const canonicalInstruction = stripFrontmatter(readFileSync(source, "utf8")).trim();
+    const expectedDefaultAdded = meta.default_added !== false;
     const existing = byId.get(meta.skill_id);
     if (check) {
-        if (!existing || existing.instruction !== canonicalInstruction || existing.default_added !== true) {
+        if (!existing || existing.instruction !== canonicalInstruction || Boolean(existing.default_added) !== expectedDefaultAdded) {
             console.error(`内置种子技能与规范技能不一致：${meta.skill_id}；运行 bun scripts/sync-agent-skill.mjs`);
             drifted = true;
         }
@@ -187,7 +211,7 @@ for (const meta of BUILTIN_OFFICIAL_SKILLS) {
         showcase_media: existing?.showcase_media ?? [],
         added_count: existing?.added_count ?? 0,
         extra_info: existing?.extra_info ?? "",
-        default_added: true,
+        default_added: expectedDefaultAdded,
     };
     if (existing) {
         Object.assign(existing, nextEntry);

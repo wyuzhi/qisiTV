@@ -1,11 +1,15 @@
 package operations
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"gorm.io/gorm"
 )
@@ -14,6 +18,7 @@ const (
 	ApprovalKindWorkspaceConfig = "workspace_config"
 	ApprovalKindPluginInstall   = "plugin_install"
 	ApprovalKindSkillInstall    = "skill_install"
+	ApprovalKindExternalMCP     = "external_mcp"
 )
 
 // IsEcosystemApprovalOp reports whether opName requires explicit single-call
@@ -26,7 +31,8 @@ func IsEcosystemApprovalOp(opName string) bool {
 		"plugin.protocol.install",
 		"plugin.install",
 		"skill.market.install",
-		"skill.github.install":
+		"skill.github.install",
+		"mcp.tool.call":
 		return true
 	default:
 		return false
@@ -51,6 +57,171 @@ func hashStringMapSecrets(m map[string]string) map[string]string {
 		out[strings.TrimSpace(k)] = hashSecretForDigest(v)
 	}
 	return out
+}
+
+type mcpToolCallPrecheckArgs struct {
+	Server      string          `json:"server"`
+	MCPTool     string          `json:"mcpTool"`
+	Destructive bool            `json:"destructive"`
+	Args        json.RawMessage `json:"args"`
+}
+
+const maxMCPArgDepth = 16
+
+func isSensitiveMCPArgKey(key string) bool {
+	lower := strings.ToLower(strings.TrimSpace(key))
+	if lower == "" {
+		return false
+	}
+	for _, frag := range []string{
+		"secret", "token", "password", "passwd", "apikey", "api_key",
+		"authorization", "cookie", "credential", "private_key",
+	} {
+		if strings.Contains(lower, frag) {
+			return true
+		}
+	}
+	return lower == "key" || strings.HasSuffix(lower, "key")
+}
+
+func redactMCPValueMarker(v any) string {
+	encoded, err := json.Marshal(v)
+	if err != nil {
+		encoded = []byte(fmt.Sprintf("%v", v))
+	}
+	sum := sha256.Sum256(encoded)
+	return "[redacted:" + hex.EncodeToString(sum[:])[:12] + "]"
+}
+
+func canonicalizeAndRedactMCPArgs(val any, depth int) any {
+	if depth >= maxMCPArgDepth {
+		return redactMCPValueMarker(val)
+	}
+	switch typed := val.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for k, v := range typed {
+			if isSensitiveMCPArgKey(k) {
+				out[k] = redactMCPValueMarker(v)
+			} else {
+				out[k] = canonicalizeAndRedactMCPArgs(v, depth+1)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(typed))
+		for i, item := range typed {
+			out[i] = canonicalizeAndRedactMCPArgs(item, depth+1)
+		}
+		return out
+	default:
+		return val
+	}
+}
+
+func compactSummaryValue(raw string, maxRunes int) string {
+	var b strings.Builder
+	prevSpace := false
+	for _, r := range strings.TrimSpace(raw) {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			if !prevSpace {
+				b.WriteByte(' ')
+				prevSpace = true
+			}
+			continue
+		}
+		b.WriteRune(r)
+		prevSpace = false
+	}
+	cleaned := strings.TrimSpace(b.String())
+	if maxRunes <= 0 || utf8.RuneCountInString(cleaned) <= maxRunes {
+		return cleaned
+	}
+	runes := []rune(cleaned)
+	return string(runes[:maxRunes]) + "…"
+}
+
+func formatMCPArgHintValue(v any) string {
+	switch typed := v.(type) {
+	case nil:
+		return "null"
+	case string:
+		return compactSummaryValue(typed, 32)
+	case json.Number:
+		return typed.String()
+	case bool:
+		if typed {
+			return "true"
+		}
+		return "false"
+	case float64:
+		return fmt.Sprintf("%g", typed)
+	case map[string]any:
+		return fmt.Sprintf("{%d 项}", len(typed))
+	case []any:
+		return fmt.Sprintf("[%d 项]", len(typed))
+	default:
+		return compactSummaryValue(fmt.Sprintf("%v", typed), 32)
+	}
+}
+
+func buildMCPArgHints(decodedArgs any) string {
+	m, ok := decodedArgs.(map[string]any)
+	if !ok || len(m) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	nonSensitive := make([]string, 0, 2)
+	sensitive := make([]string, 0, 2)
+	for _, k := range keys {
+		cleanKey := compactSummaryValue(k, 24)
+		if cleanKey == "" {
+			continue
+		}
+		if isSensitiveMCPArgKey(k) {
+			if len(sensitive) < 2 {
+				sensitive = append(sensitive, cleanKey+"=[已脱敏]")
+			}
+			continue
+		}
+		if len(nonSensitive) < 2 {
+			preview := formatMCPArgHintValue(m[k])
+			if preview == "" {
+				preview = `""`
+			}
+			nonSensitive = append(nonSensitive, cleanKey+"="+preview)
+		}
+	}
+	hints := nonSensitive
+	for _, item := range sensitive {
+		if len(hints) >= 2 {
+			break
+		}
+		hints = append(hints, item)
+	}
+	return compactSummaryValue(strings.Join(hints, "，"), 96)
+}
+
+func decodeMCPPrecheckArgs(raw json.RawMessage) (any, error) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return map[string]any{}, nil
+	}
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	var parsed any
+	if err := dec.Decode(&parsed); err != nil {
+		return nil, InvalidArg("invalid_params", "外部 MCP 工具参数格式无效")
+	}
+	if parsed == nil {
+		return map[string]any{}, nil
+	}
+	return parsed, nil
 }
 
 // ComputeEcosystemApprovalDigest builds a secret-free human summary and strict
@@ -199,9 +370,53 @@ func ComputeEcosystemApprovalDigest(opName, canvasID string, rawParams json.RawM
 		summary = fmt.Sprintf("从 GitHub 安装技能：%s", sanitizeURLForDisplay(args.URL))
 		return ComputeApprovalTargetDigest(opName, canvasID, nil, norm), ApprovalKindSkillInstall, summary, nil
 
+	case "mcp.tool.call":
+		var args mcpToolCallPrecheckArgs
+		if err := json.Unmarshal(rawParams, &args); err != nil {
+			return "", "", "", InvalidArg("invalid_params", "外部 MCP 工具调用参数无效")
+		}
+		server := compactSummaryValue(args.Server, 64)
+		mcpTool := compactSummaryValue(args.MCPTool, 128)
+		if server == "" || mcpTool == "" {
+			return "", "", "", InvalidArg("invalid_params", "外部 MCP 调用缺少服务名或工具名")
+		}
+		decodedArgs, decErr := decodeMCPPrecheckArgs(args.Args)
+		if decErr != nil {
+			return "", "", "", decErr
+		}
+		canonicalRedacted := canonicalizeAndRedactMCPArgs(decodedArgs, 0)
+		norm := map[string]any{
+			"server":      server,
+			"mcpTool":     mcpTool,
+			"destructive": args.Destructive,
+			"args":        canonicalRedacted,
+		}
+		hints := buildMCPArgHints(decodedArgs)
+		if args.Destructive {
+			if hints != "" {
+				summary = fmt.Sprintf("调用外部 MCP「%s」的高危工具 %s（可能修改或删除外部数据；%s）", server, mcpTool, hints)
+			} else {
+				summary = fmt.Sprintf("调用外部 MCP「%s」的高危工具 %s（可能修改或删除外部数据）", server, mcpTool)
+			}
+		} else {
+			if hints != "" {
+				summary = fmt.Sprintf("调用外部 MCP「%s」的工具 %s（%s）", server, mcpTool, hints)
+			} else {
+				summary = fmt.Sprintf("调用外部 MCP「%s」的工具 %s", server, mcpTool)
+			}
+		}
+		return ComputeApprovalTargetDigest(opName, canvasID, nil, norm), ApprovalKindExternalMCP, summary, nil
+
 	default:
 		return "", "", "", InvalidArg("unsupported_approval_op", "不支持的审批操作："+opName)
 	}
+}
+
+func ecosystemApprovalPrompt(opName string) (reason, message string) {
+	if strings.TrimSpace(opName) == "mcp.tool.call" {
+		return "external_mcp_confirmation_required", "该外部工具调用需要你确认后才会执行"
+	}
+	return "workspace_change_confirmation_required", "该工作区变更需要你确认后才会生效"
 }
 
 func evaluateEcosystemPrecheckInTx(tx *gorm.DB, userID string, req ToolPrecheckRequest) (ToolPrecheckResult, bool, error) {
@@ -236,6 +451,7 @@ func evaluateEcosystemPrecheckInTx(tx *gorm.DB, userID string, req ToolPrecheckR
 	} else {
 		proposalID = newMandateID("ap")
 	}
+	approvalReason, approvalMessage := ecosystemApprovalPrompt(opName)
 	if tx != nil {
 		if existing, lookupErr := LookupToolApprovalInTx(tx, userID, proposalID); lookupErr == nil && existing != nil {
 			if existing.Status == ToolApprovalStatusApproved && existing.OpName == opName && existing.TargetDigest == digest {
@@ -248,7 +464,7 @@ func evaluateEcosystemPrecheckInTx(tx *gorm.DB, userID string, req ToolPrecheckR
 				}
 				return ToolPrecheckResult{Decision: "deny", Reason: "approval_rejected", Message: rejectMsg, ProposalID: existing.ProposalID, Approval: existing}, true, nil
 			}
-			if existing.Status == ToolApprovalStatusPending {
+			if existing.Status == ToolApprovalStatusPending && existing.OpName == opName && existing.TargetDigest == digest {
 				if req.DurableTaskID > 0 && existing.DurableTaskID != req.DurableTaskID {
 					existing.DurableTaskID = req.DurableTaskID
 					if sessionID != "" {
@@ -258,8 +474,8 @@ func evaluateEcosystemPrecheckInTx(tx *gorm.DB, userID string, req ToolPrecheckR
 				}
 				return ToolPrecheckResult{
 					Decision:   "approval_required",
-					Reason:     "workspace_change_confirmation_required",
-					Message:    "该工作区变更需要你确认后才会生效",
+					Reason:     approvalReason,
+					Message:    approvalMessage,
 					ProposalID: existing.ProposalID,
 					Kinds:      existing.Kinds,
 					Summary:    existing.Summary,
@@ -281,7 +497,7 @@ func evaluateEcosystemPrecheckInTx(tx *gorm.DB, userID string, req ToolPrecheckR
 		Kinds:         []string{kind},
 		TargetDigest:  digest,
 		Summary:       summary,
-		Reason:        "workspace_change_confirmation_required",
+		Reason:        approvalReason,
 		Status:        ToolApprovalStatusPending,
 	}
 	if tx != nil {
@@ -291,8 +507,8 @@ func evaluateEcosystemPrecheckInTx(tx *gorm.DB, userID string, req ToolPrecheckR
 	}
 	return ToolPrecheckResult{
 		Decision:   "approval_required",
-		Reason:     "workspace_change_confirmation_required",
-		Message:    "该工作区变更需要你确认后才会生效",
+		Reason:     approvalReason,
+		Message:    approvalMessage,
 		ProposalID: proposalID,
 		Kinds:      []string{kind},
 		Summary:    summary,

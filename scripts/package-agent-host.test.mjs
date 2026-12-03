@@ -1,6 +1,6 @@
 import nodeTest from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, cpSync, existsSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, cpSync, existsSync, readFileSync, rmSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -57,27 +57,42 @@ test('bundleNpmRuntime copies the npm CLI next to the bundled node on unix and w
     const unixRuntime = path.join(scratch, 'unix-runtime');
     const unixNode = path.join(unixRuntime, 'bin', 'node');
     const unixNpmCli = path.join(unixRuntime, 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    const unixNpxCli = path.join(unixRuntime, 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js');
     mkdirSync(path.dirname(unixNode), { recursive: true });
     mkdirSync(path.dirname(unixNpmCli), { recursive: true });
     writeFileSync(unixNode, '#!/bin/sh\n');
     writeFileSync(unixNpmCli, 'console.log("bundled-npm");\n');
+    writeFileSync(unixNpxCli, 'console.log("bundled-npx");\n');
     const unixStage = path.join(scratch, 'unix-stage');
     const copiedUnixCli = bundleNpmRuntime({ runtime: unixRuntime, node: unixNode, target: 'darwin/arm64', stage: unixStage });
     expect(existsSync(copiedUnixCli)).toBe(true);
     expect(existsSync(path.join(unixStage, 'runtime', 'bin', 'npm'))).toBe(true);
+    const unixNpxBin = path.join(unixStage, 'runtime', 'bin', 'npx');
+    expect(existsSync(unixNpxBin)).toBe(true);
+    if (process.platform !== 'win32') {
+      expect((statSync(unixNpxBin).mode & 0o111) !== 0).toBe(true);
+    }
+    expect(readFileSync(unixNpxBin, 'utf8').includes('npx-cli.js')).toBe(true);
     expect(copiedUnixCli).toBe(path.join(unixStage, 'runtime', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'));
 
     // Windows layout
     const winRuntime = path.join(scratch, 'win-runtime');
     const winNode = path.join(winRuntime, 'node.exe');
     const winNpmCli = path.join(winRuntime, 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    const winNpxCli = path.join(winRuntime, 'node_modules', 'npm', 'bin', 'npx-cli.js');
     mkdirSync(path.dirname(winNpmCli), { recursive: true });
     writeFileSync(winNode, '');
     writeFileSync(winNpmCli, 'console.log("bundled-win-npm");\n');
+    writeFileSync(winNpxCli, 'console.log("bundled-win-npx");\n');
     const winStage = path.join(scratch, 'win-stage');
     const copiedWinCli = bundleNpmRuntime({ runtime: winRuntime, node: winNode, target: 'windows/amd64', stage: winStage });
     expect(existsSync(copiedWinCli)).toBe(true);
     expect(existsSync(path.join(winStage, 'runtime', 'npm.cmd'))).toBe(true);
+    const winNpxCmd = path.join(winStage, 'runtime', 'npx.cmd');
+    expect(existsSync(winNpxCmd)).toBe(true);
+    const winNpxContent = readFileSync(winNpxCmd, 'utf8');
+    expect(winNpxContent.includes('%~dp0node.exe')).toBe(true);
+    expect(winNpxContent.includes('npx-cli.js')).toBe(true);
     expect(copiedWinCli).toBe(path.join(winStage, 'runtime', 'node_modules', 'npm', 'bin', 'npm-cli.js'));
   } finally {
     rmSync(scratch, { recursive: true, force: true });
@@ -97,15 +112,23 @@ test('bundled runtime, locked dependencies, and paths with spaces', () => {
     const npmCliRelative = process.platform === 'win32'
       ? path.join('node_modules', 'npm', 'bin', 'npm-cli.js')
       : path.join('lib', 'node_modules', 'npm', 'bin', 'npm-cli.js');
+    const npxCliRelative = process.platform === 'win32'
+      ? path.join('node_modules', 'npm', 'bin', 'npx-cli.js')
+      : path.join('lib', 'node_modules', 'npm', 'bin', 'npx-cli.js');
     mkdirSync(path.dirname(path.join(runtimeCopy, npmCliRelative)), { recursive: true });
     writeFileSync(path.join(runtimeCopy, npmCliRelative), 'console.log("9.9.9-bundled");\n');
+    writeFileSync(path.join(runtimeCopy, npxCliRelative), 'console.log("9.9.9-bundled-npx");\n');
     expect(() => verifyRuntime(runtimeCopy, target === 'darwin/arm64' ? 'darwin/amd64' : 'darwin/arm64')).toThrow();
     const destination = path.join(scratch, 'release with spaces', 'agent-host');
     packageAgentHost({ runtime: runtimeCopy, target, destination });
     const bundled = path.join(destination, 'runtime', relative);
     const bundledNpmCli = path.join(destination, 'runtime', npmCliRelative);
+    const bundledNpxBin = path.join(destination, 'runtime', process.platform === 'win32' ? 'npx.cmd' : path.join('bin', 'npx'));
     expect(existsSync(bundled)).toBe(true);
     expect(existsSync(bundledNpmCli)).toBe(true);
+    expect(existsSync(bundledNpxBin)).toBe(true);
+    expect(existsSync(path.join(destination, 'mcp-security.mjs'))).toBe(true);
+    expect(existsSync(path.join(destination, 'mcp-servers.mjs'))).toBe(true);
     expect(existsSync(path.join(destination, 'model-stream-idle.mjs'))).toBe(true);
     expect(existsSync(path.join(destination, 'model-transport-error.mjs'))).toBe(true);
     expect(existsSync(path.join(destination, 'durable-turn-projection.mjs'))).toBe(true);
@@ -131,6 +154,11 @@ test('bundled runtime, locked dependencies, and paths with spaces', () => {
     const result = spawnSync(bundled, ['-p', 'process.versions.node'], { encoding: 'utf8', env: { ...process.env, PATH: '' } });
     expect(result.status).toBe(0);
     expect(result.stdout.trim()).toBe(NODE_VERSION);
+    if (process.platform !== 'win32') {
+      const npxResult = spawnSync(bundledNpxBin, [], { encoding: 'utf8', env: { ...process.env, PATH: '' } });
+      expect(npxResult.status).toBe(0);
+      expect(npxResult.stdout.trim()).toBe('9.9.9-bundled-npx');
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
