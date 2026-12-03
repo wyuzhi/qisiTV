@@ -21,6 +21,7 @@ import (
 	"infinite-canvas/backend/internal/assistantturns"
 	"infinite-canvas/backend/internal/operations"
 	"infinite-canvas/backend/internal/skills"
+	"infinite-canvas/backend/internal/supporttrace"
 )
 
 func registerAgentProxyTurnRoutes(
@@ -317,6 +318,7 @@ func registerAgentProxyTurnRoutes(
 			return
 		}
 		c.Header("X-Beeftv-Turn-Admission", "admitted")
+		svc.SupportTrace().Event(c.Request.Context(), "assistant.turn", supporttrace.Fields{UserID: c.GetString("agentUserId"), CanvasID: payload.CanvasID, TurnID: turnID, SessionID: payload.SessionID, Reason: "turn_opened"})
 		// 回合状态由自己的回执结算，和浏览器流是两件事：无论下面走哪条返回路径
 		// （宿主不可达、宿主拒绝、浏览器中途断开、正常结束），都已经保存的操作都要可追溯。
 		settle := false

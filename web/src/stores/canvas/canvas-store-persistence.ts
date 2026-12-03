@@ -1,7 +1,6 @@
 import type { PersistStorage, StorageValue } from "zustand/middleware";
 
 import { sameCanvasContent } from "@/lib/canvas/canvas-content";
-import { traceCanvasGraph } from "@/lib/canvas/canvas-graph-trace";
 import { isDesktopShellOrigin } from "@/lib/desktop-shell";
 import { mergeCanvasStorageProjects, parseCanvasStorageDocument, serializeCanvasStorageDocument, type CanvasStorageDocument } from "@/lib/canvas/canvas-storage-revision";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
@@ -466,7 +465,6 @@ export function createCanvasPersistStorage<TStore extends { projects: CanvasProj
             }
             const document = parseCanvasStorageDocument(value);
             const state = document.state as PersistedCanvasState;
-            for (const project of state.projects) traceCanvasGraph("cache.rehydrate", { project });
             canvasMemoryStates.set(scope, state);
             recordCanvasStorageDocument(scope, document);
             return document as unknown as StorageValue<TStore>;

@@ -107,3 +107,29 @@ test("a late hydration merges original history before allowing any replacement w
     expect(snapshot.coverage).toMatchObject({ readErrorCount: 1, droppedCount: 2, persisted: true });
     expect(JSON.parse(persisted).events.length).toBe(2);
 });
+
+test("paired or stale request_started records are evicted before decisive error events", async () => {
+    const h = harness(); const store = h.make(); store.setScope("owner");
+    store.record(event("decisive", { level: "error", category: "task", code: "generation_bind_refused" }));
+    const oldTs = new Date(now - 120_000).toISOString();
+    for (let n = 0; n < 520; n++) {
+        store.record(event(`started-${n}`, { timestamp: oldTs, category: "request", level: "info", code: "request_started", message: "POST /ops" }));
+    }
+    const snapshot = await store.snapshot();
+    expect(snapshot.events.length).toBe(500);
+    expect(snapshot.events.some(item => item.id === "decisive")).toBe(true);
+});
+
+test("short-window paired request_started and info response bursts never evict decisive errors", async () => {
+    const h = harness(); const store = h.make(); store.setScope("owner");
+    store.record(event("decisive", { level: "error", category: "task", code: "generation_bind_refused" }));
+    const freshTs = new Date(now - 5_000).toISOString();
+    for (let n = 0; n < 300; n++) {
+        const spanId = n.toString(16).padStart(16, "0");
+        store.record(event(`start-${n}`, { timestamp: freshTs, category: "request", level: "info", code: "request_started", spanId, message: "PUT /canvas-projects/1" }));
+        store.record(event(`done-${n}`, { timestamp: freshTs, category: "request", level: "info", spanId, httpStatus: 200, message: "PUT /canvas-projects/1" }));
+    }
+    const snapshot = await store.snapshot();
+    expect(snapshot.events.length).toBe(500);
+    expect(snapshot.events.some(item => item.id === "decisive")).toBe(true);
+});

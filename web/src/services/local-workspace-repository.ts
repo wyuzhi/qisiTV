@@ -10,7 +10,6 @@ import { getActiveUserScope } from "@/lib/user-scope";
 import { normalizeCanvasProjectGraph, sameCanvasDocument } from "@/lib/canvas/canvas-content";
 import { revertUnchangedCanvasDocumentPatch, type CanvasDocumentPersistPatch } from "@/lib/canvas/canvas-unconfirmed-edits";
 import { settleInFlightGenerationOverlay } from "@/lib/canvas/canvas-document-rebase";
-import { traceCanvasGraph } from "@/lib/canvas/canvas-graph-trace";
 import { deleteLocalCanvasProjects } from "./local-workspace-delete";
 import {
     hydrateLocalCanvasProjectsFromBackend,
@@ -353,7 +352,6 @@ async function sendCanvasDocumentCommit(
     rebaseAllowed = false,
     signal?: AbortSignal,
 ): Promise<CanvasCommitOutcome> {
-    traceCanvasGraph("repository.submit", { document: payload.document, confirmed: canvasDocumentBase(id, getActiveUserScope())?.snapshot });
     const scope = getActiveUserScope();
     try {
         if (payload.patch) {

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 	"time"
 
 	"infinite-canvas/backend/internal/supporttrace"
@@ -53,6 +54,8 @@ func AnalyzeBundle(data []byte) ([]Finding, error) {
 			target = &c.Resources
 		case "desktop/boot.jsonl":
 			target = &c.BootEvents
+		case "desktop/crashpad-reports.json":
+			target = &c.CrashpadReports
 		default:
 			continue
 		}
@@ -65,7 +68,7 @@ func AnalyzeBundle(data []byte) ([]Finding, error) {
 		if err != nil {
 			return nil, err
 		}
-		if file.Name == "manifest.json" {
+		if file.Name == "manifest.json" || file.Name == "desktop/crashpad-reports.json" {
 			err = json.Unmarshal(body, target)
 		} else {
 			err = decodeJSONL(body, target)
@@ -77,6 +80,7 @@ func AnalyzeBundle(data []byte) ([]Finding, error) {
 	if manifest.SchemaVersion != SchemaVersion || manifest.Collectors == nil {
 		return nil, errors.New("schema 3 manifest required")
 	}
+	c.Window = timeWindow{From: manifest.TimeRange.From, To: manifest.TimeRange.To}
 	c.Collectors = manifest.Collectors
 	// A removed file cannot silently masquerade as an empty successful source.
 	for name, path := range map[string]string{"tasks": "backend/tasks.jsonl", "canvasBindings": "backend/canvas-bindings.jsonl", "clientEvents": "client/events.jsonl", "backendEvents": "backend/events.jsonl", "assistantTurns": "backend/assistant-turns.jsonl", "assistantRuntime": "backend/assistant-runtime.jsonl", "resources": "backend/resources.jsonl"} {
@@ -132,6 +136,9 @@ func analyze(c *collection) []Finding {
 		case "starting":
 			add("inconclusive", stage, "desktop_boot_in_progress", "桌面启动记录显示当前实例仍在执行启动阶段，尚未写入就绪或失败终态。", []string{recordRef("desktop/boot.jsonl", latest.ID)}, []string{"terminal_boot_state"})
 		}
+	}
+	if refs := crashpadRefsInWindow(c.CrashpadReports, c.Window); len(refs) > 0 {
+		add("confirmed", "desktop_webview", "webview_crashpad_dump_detected", "诊断时间窗内检测到桌面渲染进程崩溃转储元数据，说明 WebView 曾异常退出；本诊断包不含转储正文。", refs, nil)
 	}
 	for _, task := range c.Tasks {
 		ref := recordRef("backend/tasks.jsonl", task.ID)
@@ -388,7 +395,7 @@ func detectLoopbackTimeoutBurst(clientEvents []clientEventRecord, backendEvents 
 		winEnd := timeouts[end].ts
 		if count >= 5 && winEnd.Sub(winStart) >= 10*time.Second && !hasInterveningHTTPResponse(winStart, winEnd) {
 			for _, be := range backendEvents {
-				if be.Name == "http.request" && be.Phase == "end" && be.Status == "ok" && !be.Timestamp.Before(winStart) && !be.Timestamp.After(winEnd) {
+				if isBackendHTTPRequestSpan(be.Name) && be.Phase == "end" && be.Status == "ok" && !be.Timestamp.Before(winStart) && !be.Timestamp.After(winEnd) {
 					return []string{
 						recordRef("client/events.jsonl", timeouts[start].id),
 						recordRef("client/events.jsonl", timeouts[end].id),
@@ -400,4 +407,30 @@ func detectLoopbackTimeoutBurst(clientEvents []clientEventRecord, backendEvents 
 		start = end + 1
 	}
 	return nil
+}
+
+func isBackendHTTPRequestSpan(name string) bool {
+	switch name {
+	case "http.request", "canvas.request", "generation.request", "assistant.request":
+		return true
+	default:
+		return strings.HasPrefix(name, "op.")
+	}
+}
+
+func crashpadRefsInWindow(reports []CrashpadReportMeta, window timeWindow) []string {
+	var refs []string
+	for _, report := range reports {
+		if report.FileName == "" {
+			continue
+		}
+		if !window.From.IsZero() && !window.To.IsZero() {
+			modifiedAt, err := time.Parse(time.RFC3339Nano, report.ModifiedAt)
+			if err != nil || modifiedAt.Before(window.From) || modifiedAt.After(window.To) {
+				continue
+			}
+		}
+		refs = append(refs, recordRef("desktop/crashpad-reports.json", report.FileName))
+	}
+	return refs
 }

@@ -14,11 +14,13 @@ import (
 	"infinite-canvas/backend/internal/assistantruntime"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/operations"
+	"infinite-canvas/backend/internal/supporttrace"
 )
 
 type assistantRuntimeRouteService interface {
 	assistantRuntimeSkillContextService
 	assistantTurnFinalizer
+	SupportTrace() *supporttrace.Recorder
 	RegisterAssistantNativeSource(ctx context.Context, userID, currentTurnID, originTurnID, sessionID string, source operations.MediaSource) error
 	RevalidateAssistantNativeSource(ctx context.Context, userID, currentTurnID, originTurnID, sessionID string, source operations.MediaSource) (any, error)
 	BeginAssistantTurn(userID, canvasID, turnID string, input app.AssistantTurnInput) (int64, error)
@@ -168,6 +170,7 @@ func registerAssistantRuntimeRoutes(r gin.IRouter, svc assistantRuntimeRouteServ
 			failService(c, err)
 			return
 		}
+		svc.SupportTrace().Event(c.Request.Context(), "assistant.turn", supporttrace.Fields{UserID: user.ID, CanvasID: body.CanvasID, TurnID: body.TurnID, SessionID: body.SessionID, Reason: "turn_opened"})
 		if body.SessionID != "" {
 			if err := svc.AssistantTurns().BindDurableSession(user.ID, body.TurnID, body.SessionID, false); err != nil {
 				failService(c, err)

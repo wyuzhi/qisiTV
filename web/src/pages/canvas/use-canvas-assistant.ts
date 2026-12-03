@@ -60,7 +60,7 @@ import {
 } from "./canvas-assistant-recovery";
 import { useAssistantHostStatus } from "./use-assistant-host-status";
 import { useAssistantSessionActions } from "./use-assistant-sessions";
-import { recordAssistantInterruption } from "@/services/diagnostics/assistant-diagnostics";
+import { mergeAssistantHistoryTurns, recordAssistantInterruption } from "@/services/diagnostics/assistant-diagnostics";
 import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 
 export { ASSISTANT_LIVE_TURN_KEY, type AssistantTurnStatus };
@@ -271,7 +271,9 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
             if (!isLiveRun(originNamespace, targetCanvas, run) || request !== run.historyRequest) return false;
             const nextSession = sessionId || history.sessionId || sessionList.currentSessionId || null;
             const known = new Set(history.turns.map((turn) => turn.turnId));
-            const recent = nextSession === run.sessionId ? run.turns.filter((turn) => !known.has(turn.turnId)) : [];
+            const sameSession = nextSession === run.sessionId;
+            const recent = sameSession ? run.turns.filter((turn) => !known.has(turn.turnId)) : [];
+            const mergedTurns = mergeAssistantHistoryTurns(history.turns, run.turns, sameSession);
             if (findRecoveredAssistantTurn(run.recovery, history)) {
                 clearRunPendingDraft(run);
                 run.error = null;
@@ -295,7 +297,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                 run.pendingApprovals = Array.isArray(history.pendingApprovals) ? history.pendingApprovals : [];
                 if (!run.controller) run.toolPreviews = [];
             }
-            run.turns = [...history.turns, ...recent];
+            run.turns = mergedTurns;
             // A history read started before turn_end may omit that newer turn and its plan.
             if (run.plan === planAtRequest) run.plan = recent.length ? recent.at(-1)!.plan ?? null : history.plan ?? null;
             for (const turn of history.turns) {
@@ -528,6 +530,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                     const turnId = end.turnId || `${targetCanvas}:${Date.now()}`;
                     const turn: AssistantTurn = {
                         turnId,
+                        traceId: end.traceId,
                         continuationId: end.continuationId,
                         permissionMode: assistantPermissionMode(end.permissionMode),
                         userText: message,
@@ -557,7 +560,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                     // 进行中就被用户展开过：结算后把展开状态转到这条回合上，不折回。
                     if (run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY]) run.reasoningOpen[turnId] = true;
                     delete run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY];
-                    recordDiagnosticEvent({ category: "task", level: turn.error ? "warning" : "info", code: "assistant_turn_settled", reason: turn.errorReason || undefined, message: "助手执行回执已记录", requestId, canvasId: targetCanvas, assistantSessionId: end.sessionId || run.sessionId || undefined, assistantTurnId: turn.turnId });
+                    recordDiagnosticEvent({ category: "task", level: turn.error ? "warning" : "info", code: "assistant_turn_settled", reason: turn.errorReason || undefined, message: "助手执行回执已记录", requestId, traceId: turn.traceId, canvasId: targetCanvas, assistantSessionId: end.sessionId || run.sessionId || undefined, assistantTurnId: turn.turnId });
                     emitPluginEvent("assistant.turnCompleted", { canvasId: targetCanvas ?? undefined, sessionId: end.sessionId || run.sessionId || undefined, turnId: turn.turnId, status: turn.cancelled ? "cancelled" : turn.error ? "failed" : "completed" });
                     run.plan = end.plan ?? null;
                     run.recovery = null;

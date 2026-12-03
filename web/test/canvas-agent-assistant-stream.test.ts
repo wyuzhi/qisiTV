@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
  * 全部用内存流，不调用模型。
  */
 
-const requests: Array<{ url: string; method: string; body: string }> = [];
+const requests: Array<{ url: string; method: string; body: string; headers: Record<string, string> }> = [];
 let chatResponse: (() => Response | Promise<Response>) | null = null;
 let sessionResponse: (() => Response) | null = null;
 
@@ -47,7 +47,9 @@ function chatResponseOf(chunks: string[]): Response {
 function installFetch() {
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
-        requests.push({ url, method: init?.method || "GET", body: String(init?.body || "") });
+        const headers: Record<string, string> = {};
+        new Headers(init?.headers).forEach((value, key) => { headers[key.toLowerCase()] = value; });
+        requests.push({ url, method: init?.method || "GET", body: String(init?.body || ""), headers });
         if (url.includes("/api/assistant/chat")) return chatResponse ? chatResponse() : new Response(null, { status: 500 });
         if (url.includes("/api/assistant/cancel")) return cancelResponse();
         if (url.includes("/api/assistant/steer")) return steerResponse();
@@ -443,6 +445,25 @@ describe("创作助手回合流边界", () => {
         }
         await steerAgentChat("c1", "s1", "补充", { permissionMode: "full-access" } as any);
         expect(JSON.parse(requests.find(item => item.url.includes("/assistant/steer"))!.body)).toEqual({ canvasId: "c1", sessionId: "s1", message: "补充" });
+    });
+
+    test("流式对话与取消/补充携带 W3C traceparent 并把响应 Trace ID 透传到 turn_end", async () => {
+        const serverTrace = "c".repeat(32);
+        chatResponse = () => new Response(streamOf([`${TURN_END}\n`]), {
+            status: 200,
+            headers: { "Content-Type": "application/x-ndjson", "X-Canvas-Trace-ID": serverTrace },
+        });
+        let endedTraceId: string | undefined;
+        await streamAgentChat("c1", "hi", { onTurnEnd: (end) => { endedTraceId = end.traceId; } });
+        const chatReq = requests.find(item => item.url.includes("/assistant/chat"))!;
+        expect(chatReq.headers["traceparent"]).toMatch(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/);
+        expect(chatReq.headers["x-canvas-trace-id"]).toMatch(/^[a-f0-9]{32}$/);
+        expect(endedTraceId).toBe(serverTrace);
+
+        await cancelAgentChat("c1");
+        expect(requests.find(item => item.url.includes("/assistant/cancel"))!.headers["traceparent"]).toMatch(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/);
+        await steerAgentChat("c1", "s1", "补充");
+        expect(requests.find(item => item.url.includes("/assistant/steer"))!.headers["traceparent"]).toMatch(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/);
     });
 });
 

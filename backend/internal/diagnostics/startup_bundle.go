@@ -121,8 +121,8 @@ func ExportStartupBundle(ctx context.Context, opts StartupExportOptions) (*Bundl
 	collected.collectUpdateCoverage()
 
 	collected.collectBootEvidence(opts.DataDir, window, opts.ExtraBootEvents...)
+	collected.CrashpadReports = CollectCrashpadReportMeta(opts.DataDir)
 	collected.setCoverage("environment", 1, 0, nil)
-	collected.Findings = analyze(collected)
 
 	bundleID := "DIAG_" + strings.ToUpper(newID()[:8])
 	manifestRecord := manifest{

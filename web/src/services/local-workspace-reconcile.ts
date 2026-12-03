@@ -3,7 +3,6 @@ import { clearCanvasPendingProjection, loadCanvasOperationJournal, peekCanvasOpe
 import { getActiveUserScope } from "@/lib/user-scope";
 import { normalizeCanvasProjectGraph, sameCanvasDocument } from "@/lib/canvas/canvas-content";
 import { rebaseCanvasDocumentThreeWay, settleInFlightGenerationOverlay } from "@/lib/canvas/canvas-document-rebase";
-import { traceCanvasGraph } from "@/lib/canvas/canvas-graph-trace";
 import {
     applyLiveCanvasProject,
     CanvasProjectionError,
@@ -178,7 +177,6 @@ export async function applyBackendCanvasRead(
             currentLocal = recoveredInFlight;
         }
         const chosen = selectPreferredCanvasProject(currentLocal, backend, scope);
-        traceCanvasGraph("repository.read.select", { local: currentLocal, backend, base: canvasDocumentBase(backend.id, scope)?.snapshot, chosen });
         if (!currentLocal || currentLocal.summaryOnly || (!journal?.inFlight && (chosen === backend || sameCanvasDocument(chosen, backend)))) {
             const base = journal?.pendingProjection?.base
                 ?? journal?.confirmedSnapshot

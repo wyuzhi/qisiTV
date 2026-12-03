@@ -2,6 +2,8 @@ package diagnostics
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -193,5 +195,63 @@ func TestExportStartupBundleDuringRetryDoesNotConfirmPreviousFailureAndSupportsE
 	}
 	if !confirmedLocked {
 		t.Fatalf("expected confirmed workspace_locked finding from ExtraBootEvents, got %+v", lockedFindings)
+	}
+}
+
+func TestExportStartupBundleIncludesCrashpadMetadataAndAnalyzesInWindowDump(t *testing.T) {
+	dataDir := t.TempDir()
+	now := time.Now().UTC().Truncate(time.Second)
+	reportsDir := filepath.Join(dataDir, "EBWebView", "Crashpad", "reports")
+	if err := os.MkdirAll(reportsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inWindow := filepath.Join(reportsDir, "in-window-crash.dmp")
+	if err := os.WriteFile(inWindow, []byte("raw-dump-bytes-never-exported"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(inWindow, now.Add(-10*time.Minute), now.Add(-10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	oldDump := filepath.Join(reportsDir, "stale-old-crash.dmp")
+	if err := os.WriteFile(oldDump, []byte("old-dump"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	staleTime := now.Add(-10 * 24 * time.Hour)
+	if err := os.Chtimes(oldDump, staleTime, staleTime); err != nil {
+		t.Fatal(err)
+	}
+
+	bundle, err := ExportStartupBundle(context.Background(), StartupExportOptions{
+		DataDir: dataDir,
+		Now:     func() time.Time { return now },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := readTestZIP(t, bundle.Data)
+	crashJSON := files["desktop/crashpad-reports.json"]
+	if !strings.Contains(crashJSON, `"in-window-crash.dmp"`) {
+		t.Fatalf("startup bundle missing crashpad metadata: %s", crashJSON)
+	}
+	if strings.Contains(crashJSON, "raw-dump-bytes-never-exported") {
+		t.Fatalf("crashpad export leaked dump bytes")
+	}
+
+	findings, err := AnalyzeBundle(bundle.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var matched *Finding
+	for i := range findings {
+		if findings[i].Reason == "webview_crashpad_dump_detected" {
+			matched = &findings[i]
+			break
+		}
+	}
+	if matched == nil || matched.Status != "confirmed" || matched.Stage != "desktop_webview" {
+		t.Fatalf("expected confirmed webview_crashpad_dump_detected finding, got %+v", findings)
+	}
+	if len(matched.EvidenceRefs) != 1 || matched.EvidenceRefs[0] != "desktop/crashpad-reports.json#in-window-crash.dmp" {
+		t.Fatalf("expected only in-window crashpad ref, got %+v", matched.EvidenceRefs)
 	}
 }

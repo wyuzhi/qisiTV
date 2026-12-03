@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { WorkspaceSignalIcon } from "@/components/ui/aceternity/workspace-signal-icon";
 import { isDesktopShellOrigin } from "@/lib/desktop-shell";
+import { redactDiagnosticText } from "@/lib/local-path-redaction";
 import {
     buildStartupDiagnosticPayload,
     type DesktopStartupState,
@@ -184,14 +185,16 @@ export function WorkspaceStartupError({
     };
 
     const handleCopySummary = async () => {
+        const bundleName = effectiveDiagnosticPath
+            ? effectiveDiagnosticPath.split(/[\\/]/).filter(Boolean).pop()
+            : undefined;
         const lines = [
             `阶段: ${stageLabel}`,
             `原因代码: ${resolvedFailure.reason}`,
-            `说明: ${resolvedFailure.message}`,
+            `说明: ${redactDiagnosticText(resolvedFailure.message)}`,
             ...(resolvedFailure.httpStatus ? [`HTTP 状态: ${resolvedFailure.httpStatus}`] : []),
             ...(resolvedFailure.requestId ? [`请求编号: ${resolvedFailure.requestId}`] : []),
-            ...(resolvedFailure.dataDir ? [`数据目录: ${resolvedFailure.dataDir}`] : []),
-            ...(effectiveDiagnosticPath ? [`自动诊断包: ${effectiveDiagnosticPath}`] : []),
+            ...(bundleName ? [`自动诊断包: ${bundleName}`] : []),
         ];
         const summaryText = lines.join("\n");
         try {

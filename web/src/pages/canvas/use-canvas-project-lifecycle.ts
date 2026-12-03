@@ -2,7 +2,6 @@ import { mergeCanvasRefreshPatch } from "@/lib/canvas/canvas-patch-merge";
 import { preserveUntouchedStoredNodes } from "@/lib/canvas/canvas-document-patch";
 import { canvasDocumentMatchesFields, sameCanvasDocumentValue } from "@/lib/canvas/canvas-document-equality";
 import { rebaseCanvasDocumentThreeWay } from "@/lib/canvas/canvas-document-rebase";
-import { traceCanvasGraph } from "@/lib/canvas/canvas-graph-trace";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { App } from "antd";
 import { useNavigate } from "react-router";
@@ -340,7 +339,6 @@ export function useCanvasProjectLifecycle({
             merged = editorDocumentOf(incoming);
             baseline = merged;
         }
-        traceCanvasGraph("editor.refresh", { previous: base, incoming, live: { id: projectId, nodes: live.nodes, connections: live.connections }, merged: { id: projectId, nodes: merged.nodes, connections: merged.connections } });
         if (observed && baseline) observedContentRef.current = { ...observed, ...baseline };
         observedStoreRef.current = incoming;
         showMergedEditorDocument(merged, live, base, incoming);
@@ -371,7 +369,6 @@ export function useCanvasProjectLifecycle({
         });
         observedStoreRef.current = stored;
         if (sameEditorDocument(merged, snapshot)) return { next: snapshot, merged: false };
-        traceCanvasGraph("editor.write.rebase", { previous: base, incoming: stored, live: { id: projectId, nodes: live.nodes, connections: live.connections }, merged: { id: projectId, nodes: merged.nodes, connections: merged.connections } });
         showMergedEditorDocument(merged, live, base, stored);
         return { next: { ...snapshot, ...merged }, merged: true };
     };
@@ -396,7 +393,6 @@ export function useCanvasProjectLifecycle({
             observedStoreRef.current = null;
         }
         const applyRestoredProject = (targetProject: CanvasProject, options: { mergeLiveEdits?: boolean } = {}) => {
-            traceCanvasGraph(cancelled ? "editor.restore.cancelled" : "editor.restore.apply", { target: targetProject, render: { id: projectId, nodes, connections }, live: { id: projectId, nodes: nodesRef.current, connections: connectionsRef.current } });
             if (cancelled || targetProject.id !== projectId) return;
             const observed = observedContentRef.current;
             const observedStore = observedStoreRef.current;
@@ -459,14 +455,12 @@ export function useCanvasProjectLifecycle({
         const load = async () => {
             const cachedProject = useCanvasStore.getState().projects.find((p) => p.id === projectId);
             if (!historyRestore && cachedProject && !cachedProject.summaryOnly) {
-                traceCanvasGraph("editor.load.cache", { cached: cachedProject });
                 // 本地已有该画布的持久化缓存：先以本地数据秒开渲染，彻底消除白屏与等待
                 applyRestoredProject(cachedProject);
             }
             // An explicit history restore replaces the editor on purpose.
             const mergeLiveEdits = !historyRestore;
             const loadedProject = await loadCanvasProjectForEditing(projectId, { historyRestore: historyRestore || undefined, onLoad: (project) => applyRestoredProject(project, { mergeLiveEdits }) });
-            traceCanvasGraph("editor.load.return", { loaded: loadedProject, stored: useCanvasStore.getState().openProject(projectId) });
             if (cancelled) return;
             if (historyRestoreRef.current === historyRestore) {
                 historyRestoreRef.current = null;
@@ -565,7 +559,6 @@ export function useCanvasProjectLifecycle({
             if (localMode && hasUnconfirmedCanvasEdits(projectId)) scheduleLocalCanvasBackendSync(projectId);
             return;
         }
-        traceCanvasGraph("editor.autosave", { observed: { id: projectId, ...observedContentRef.current }, render: { id: projectId, ...snapshot }, live: { id: projectId, nodes: nodesRef.current, connections: connectionsRef.current }, stored: useCanvasStore.getState().openProject(projectId) });
         // Another writer may have changed the stored document after this editor
         // last saw it (for example the opened backend graph landing). Carry those
         // changes instead of writing this render's older copy over them.
@@ -624,7 +617,6 @@ export function useCanvasProjectLifecycle({
             const live = leaveFlushStateRef.current;
             const snapshot = { nodes: nodesRef.current, connections: connectionsRef.current, ...live };
             if (observedContentRef.current && !canvasDocumentMatchesFields(observedContentRef.current, snapshot)) {
-                traceCanvasGraph("editor.leaveFlush", { observed: { id: projectId, ...observedContentRef.current }, live: { id: projectId, ...snapshot }, stored: useCanvasStore.getState().openProject(projectId) });
                 const { next } = reconcileEditorSnapshot(snapshot);
                 const stored = storedEditorProject();
                 const nodesForStore = preserveUntouchedStoredNodes(observedContentRef.current?.nodes, stored?.nodes, next.nodes);
@@ -712,7 +704,6 @@ export function useCanvasProjectLifecycle({
         if (!projectLoaded || editorProjectIdRef.current !== projectId) return;
         const snapshot = { nodes: nodesRef.current, connections: connectionsRef.current, chatSessions, activeChatId, canvasAppearance, backgroundMode, showImageInfo };
         if (observedContentRef.current && !canvasDocumentMatchesFields(observedContentRef.current, snapshot)) {
-            traceCanvasGraph("editor.explicitSave", { observed: { id: projectId, ...observedContentRef.current }, live: { id: projectId, ...snapshot }, stored: useCanvasStore.getState().openProject(projectId) });
             const { next } = reconcileEditorSnapshot(snapshot);
             const stored = storedEditorProject();
             const nodesForStore = preserveUntouchedStoredNodes(observedContentRef.current?.nodes, stored?.nodes, next.nodes);

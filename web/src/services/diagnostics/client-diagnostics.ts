@@ -67,6 +67,9 @@ const requestMeta = new WeakMap<object, RequestDiagnosticMeta>();
 const taskTraces = new Map<string, string>();
 let initialized = false;
 let scopeEpoch = 0;
+let lastSlowNetworkErrorAt = 0;
+const LOOPBACK_RECOVERY_PROOF_WINDOW_MS = 60_000;
+const LOOPBACK_TIMEOUT_THRESHOLD_MS = 3500;
 const launchId = createDiagnosticId("launch");
 const startupScope = `startup:${launchId}`;
 const memoryStartupStorage = { getItem: () => null, setItem: () => undefined };
@@ -162,14 +165,26 @@ export function initializeClientDiagnostics() {
                 taskTraces.set(taskId, traceId);
                 if (taskTraces.size > 1000) taskTraces.delete(taskTraces.keys().next().value!);
             }
+            const method = String(config.method || "GET").toUpperCase();
+            const durationMs = meta ? Math.max(0, Math.round(performance.now() - meta.startedAt)) : undefined;
+            const isError = status >= 400 || businessCode !== 0;
+            // Skip routine fast 2xx GET polling responses so they do not churn
+            // IndexedDB or evict decisive diagnostic events; still preserve taskTraces above,
+            // and allow one fast 2xx GET through after a slow NETWORK_ERROR so offline
+            // detectLoopbackTimeoutBurst still observes healthy loopback recovery.
+            if (!isError && method === "GET" && (durationMs === undefined || durationMs < 2000)) {
+                const needsRecoveryProof = lastSlowNetworkErrorAt > 0 && Date.now() - lastSlowNetworkErrorAt <= LOOPBACK_RECOVERY_PROOF_WINDOW_MS;
+                if (!needsRecoveryProof) return response;
+                lastSlowNetworkErrorAt = 0;
+            }
             recordDiagnosticEvent({
-                level: status >= 400 || businessCode !== 0 ? "error" : "info",
+                level: isError ? "error" : "info",
                 category: "request",
                 code: businessCode !== 0 ? String(businessCode) : undefined,
                 reason: response.data?.reason,
-                message: String(config.method || "GET").toUpperCase() + " " + route,
+                message: method + " " + route,
                 route,
-                durationMs: meta ? Math.max(0, Math.round(performance.now() - meta.startedAt)) : undefined,
+                durationMs,
                 httpStatus: status,
                 requestId,
                 ...meta?.context,
@@ -190,14 +205,19 @@ export function initializeClientDiagnostics() {
             const body = response?.data && typeof response.data === "object" && !(typeof Blob !== "undefined" && response.data instanceof Blob) ? (response.data as { code?: number; msg?: string; reason?: string }) : undefined;
             const route = appPathnameFrom(config?.url);
             if (isDiagnosticRoute(route) || (meta && meta.epoch !== scopeEpoch)) return Promise.reject(error);
+            const durationMs = meta ? Math.max(0, Math.round(performance.now() - meta.startedAt)) : undefined;
+            const code = body?.code !== undefined ? String(body.code) : response?.status ? "HTTP_" + response.status : "NETWORK_ERROR";
+            if (code === "NETWORK_ERROR" && durationMs !== undefined && durationMs >= LOOPBACK_TIMEOUT_THRESHOLD_MS) {
+                lastSlowNetworkErrorAt = Date.now();
+            }
             recordDiagnosticEvent({
                 level: "error",
                 category: "request",
-                code: body?.code !== undefined ? String(body.code) : response?.status ? "HTTP_" + response.status : "NETWORK_ERROR",
+                code,
                 reason: body?.reason,
                 message: body?.msg || String(config?.method || "GET").toUpperCase() + " " + route + " 请求失败",
                 route,
-                durationMs: meta ? Math.max(0, Math.round(performance.now() - meta.startedAt)) : undefined,
+                durationMs,
                 httpStatus: response?.status,
                 requestId: response ? readHeader(response.headers, "x-request-id") : undefined,
                 ...meta?.context,
@@ -214,6 +234,7 @@ export function beginStartupDiagnosticsScope() {
     if (scopedUserId === startupScope) return;
     scopedUserId = startupScope;
     scopeEpoch += 1;
+    lastSlowNetworkErrorAt = 0;
     taskTraces.clear();
     eventStore.setScope(startupScope);
 }
@@ -233,12 +254,13 @@ export function setDiagnosticUserScope(userId: string) {
     if (next === scopedUserId) return;
     scopedUserId = next;
     scopeEpoch += 1;
+    lastSlowNetworkErrorAt = 0;
     taskTraces.clear();
     eventStore.setScope(next);
 }
 
 export function recordDiagnosticEvent(input: DiagnosticEventInput) {
-    eventStore.record(sanitizeEvent({ ...input, id: createDiagnosticId("event"), timestamp: input.timestamp || new Date().toISOString(), launchId, sessionId: launchId }));
+    eventStore.record(sanitizeEvent({ ...input, id: createDiagnosticId("event"), timestamp: input.timestamp || new Date().toISOString(), launchId }));
 }
 
 function sanitizeEvent(input: ClientDiagnosticEvent): ClientDiagnosticEvent {

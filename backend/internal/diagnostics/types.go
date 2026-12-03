@@ -130,15 +130,16 @@ type modelConfigSummary struct {
 }
 
 type channelConfigSummary struct {
-	ID            string             `json:"id"`
-	Name          string             `json:"name,omitempty"`
-	APIFormat     string             `json:"apiFormat,omitempty"`
-	InterfaceType string             `json:"interfaceType,omitempty"`
-	Scope         string             `json:"scope,omitempty"`
-	Enabled       bool               `json:"enabled"`
-	BaseURLHost   string             `json:"baseUrlHost,omitempty"`
-	ModelCount    int                `json:"modelCount"`
-	Models        []modelConfigEntry `json:"models"`
+	ID              string             `json:"id"`
+	Name            string             `json:"name,omitempty"`
+	APIFormat       string             `json:"apiFormat,omitempty"`
+	InterfaceType   string             `json:"interfaceType,omitempty"`
+	Scope           string             `json:"scope,omitempty"`
+	Enabled         bool               `json:"enabled"`
+	BaseURLHost     string             `json:"baseUrlHost,omitempty"`
+	ModelCount      int                `json:"modelCount"`
+	ModelsTruncated bool               `json:"modelsTruncated,omitempty"`
+	Models          []modelConfigEntry `json:"models,omitempty"`
 }
 
 type modelConfigEntry struct {
@@ -148,11 +149,12 @@ type modelConfigEntry struct {
 }
 
 type defaultModelSelection struct {
-	ImageModel     string `json:"imageModel,omitempty"`
-	VideoModel     string `json:"videoModel,omitempty"`
-	TextModel      string `json:"textModel,omitempty"`
-	AudioModel     string `json:"audioModel,omitempty"`
-	AssistantModel string `json:"assistantModel,omitempty"`
+	ImageModel       string `json:"imageModel,omitempty"`
+	VideoModel       string `json:"videoModel,omitempty"`
+	TextModel        string `json:"textModel,omitempty"`
+	AudioModel       string `json:"audioModel,omitempty"`
+	AssistantModel   string `json:"assistantModel,omitempty"`
+	MediaReviewModel string `json:"mediaReviewModel,omitempty"`
 }
 
 type runtimeRecord struct {

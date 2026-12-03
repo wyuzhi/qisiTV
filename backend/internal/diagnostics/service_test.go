@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -11,6 +12,7 @@ import (
 
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/repository"
+	"infinite-canvas/backend/internal/supporttrace"
 
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -200,6 +202,95 @@ func TestRedactTextRemovesMarkersAndURLQuery(t *testing.T) {
 	}
 	if !strings.Contains(got, "https://host.example/path") {
 		t.Fatalf("redactText dropped safe URL host: %s", got)
+	}
+
+	standalone := redactText("Authorization: Bearer tok_auth_987654 | failed with Bearer tok_secret_123456 and sk-liveSecretKey9999 and sk_testSecretKey8888 and eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.sigSecretValue123", 4000)
+	for _, secret := range []string{"tok_auth_987654", "tok_secret_123456", "sk-liveSecretKey9999", "sk_testSecretKey8888", "sigSecretValue123"} {
+		if strings.Contains(standalone, secret) {
+			t.Fatalf("redactText leaked standalone secret %q: %s", secret, standalone)
+		}
+	}
+}
+
+func TestExportSummarizesLargeOfficialCatalogAndTrimsStaticEnvironmentCases(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open("file:diagnostics-trim-test?mode=memory&cache=shared"), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&model.Task{}, &model.TaskLog{}, &model.ApiCallLog{}, &model.CanvasProject{}); err != nil {
+		t.Fatal(err)
+	}
+	models := make([]string, 0, 25)
+	for i := 0; i < 25; i++ {
+		models = append(models, fmt.Sprintf(`"official-model-%02d"`, i))
+	}
+	body := []byte(fmt.Sprintf(`{
+		"textModel": "beeftv::official-model-03",
+		"assistantModel": "official-model-19",
+		"mediaReviewModel": "beeftv::official-model-22",
+		"imageModel": "custom-1::official-model-00",
+		"channels": [
+			{"id": "beeftv", "name": "BeefTV", "scope": "system", "baseUrl": "https://beeftv.cn/v1", "models": [%s]},
+			{"id": "custom-1", "name": "Custom", "scope": "user", "baseUrl": "https://custom.example/v1", "models": ["official-model-00", "byok-a", "byok-b"]}
+		]
+	}`, strings.Join(models, ",")))
+	now := time.Now().UTC()
+	svc := New(Dependencies{Store: repository.New(db), Brand: staticBrand{name: "BeefTV", slug: "beeftv"}, Config: stubModelConfig{body: body}})
+	bundle, err := svc.Export("user-1", ExportRequest{From: now.Add(-time.Minute).Format(time.RFC3339Nano), To: now.Format(time.RFC3339Nano)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := readTestZIP(t, bundle.Data)
+	modelCfg := files["context/model-config.json"]
+	var parsed modelConfigSummary
+	if err := json.Unmarshal([]byte(modelCfg), &parsed); err != nil {
+		t.Fatalf("invalid model-config.json: %v", err)
+	}
+	if parsed.Defaults.MediaReviewModel != "beeftv::official-model-22" {
+		t.Fatalf("missing mediaReviewModel default: %+v", parsed.Defaults)
+	}
+	if len(parsed.Channels) != 2 {
+		t.Fatalf("unexpected channels: %+v", parsed.Channels)
+	}
+	official := parsed.Channels[0]
+	if !official.ModelsTruncated || official.ModelCount != 25 || len(official.Models) != 3 {
+		t.Fatalf("expected summarized official catalog with 3 selected defaults, got: %+v", official)
+	}
+	if official.Models[0].Model != "official-model-03" || official.Models[1].Model != "official-model-19" || official.Models[2].Model != "official-model-22" {
+		t.Fatalf("unexpected official models retained: %+v", official.Models)
+	}
+	custom := parsed.Channels[1]
+	if custom.ModelsTruncated || len(custom.Models) != 3 {
+		t.Fatalf("custom channel models should stay intact: %+v", custom)
+	}
+	envJSON := files["context/environment.json"]
+	if strings.Contains(envJSON, `"title": "`) && strings.Contains(envJSON, `"status": "confirmed"`) {
+		t.Fatalf("expected static catalog.cases list omitted from exported environment.json: %s", envJSON)
+	}
+	if !strings.Contains(envJSON, `"revision"`) {
+		t.Fatalf("expected catalog revision preserved in environment.json: %s", envJSON)
+	}
+}
+
+func TestDetectLoopbackTimeoutBurstMatchesAllBackendHTTPRequestSpans(t *testing.T) {
+	base := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
+	var clientEvents []clientEventRecord
+	for i := 0; i < 5; i++ {
+		clientEvents = append(clientEvents, clientEventRecord{
+			ID:         fmt.Sprintf("timeout-%d", i),
+			Timestamp:  base.Add(time.Duration(i*5) * time.Second).Format(time.RFC3339Nano),
+			Category:   "request",
+			Code:       "NETWORK_ERROR",
+			DurationMs: 4000,
+		})
+	}
+	for _, spanName := range []string{"canvas.request", "assistant.request", "generation.request", "op.canvas.get"} {
+		refs := detectLoopbackTimeoutBurst(clientEvents, []supporttrace.Event{
+			{ID: "be-ok", Name: spanName, Phase: "end", Status: "ok", Timestamp: base.Add(10 * time.Second)},
+		})
+		if len(refs) != 3 {
+			t.Fatalf("expected loopback burst match for backend span %q, got %v", spanName, refs)
+		}
 	}
 }
 

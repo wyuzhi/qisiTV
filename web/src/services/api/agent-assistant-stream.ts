@@ -1,4 +1,5 @@
 import { isDesktopStreamingAvailable } from "@/services/workspace-startup-state";
+import { createDiagnosticTrace, diagnosticTraceHeaders, validTraceId } from "@/services/diagnostics/diagnostic-trace";
 import { apiBaseURL } from "./request";
 import { ensureAgentUiSession, resetAgentUiSessionIfMatches } from "./agent-assistant-session";
 import {
@@ -47,7 +48,12 @@ export async function streamAgentChat(
     if (requestId) body.requestId = requestId;
     if (attachments.length) body.attachments = attachments.map(attachmentRequestValue);
     if (skills.length) body.skills = skills.map(({ skillId, versionId, contentHash }) => ({ skillId, versionId, contentHash }));
-    const headers: Record<string, string> = { "Content-Type": "application/json", "X-Beeftv-Ui-Session": token };
+    const trace = createDiagnosticTrace();
+    const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+        "X-Beeftv-Ui-Session": token,
+        ...diagnosticTraceHeaders(trace),
+    };
     if (!isDesktopStreamingAvailable()) {
         headers["X-Beeftv-Observer-Mode"] = "detach";
     }
@@ -57,6 +63,7 @@ export async function streamAgentChat(
         body: JSON.stringify(body),
         signal,
     });
+    const responseTraceId = [response.headers.get("x-canvas-trace-id"), trace.traceId].find(validTraceId);
     if (!response.ok || !response.body) {
         const text = await response.text().catch(() => "");
         let reason = `http_${response.status}`;
@@ -68,7 +75,7 @@ export async function streamAgentChat(
         }
         throw new Error(failureMessage);
     }
-    const result = await readAgentTurnStream(response.body, handlers, signal);
+    const result = await readAgentTurnStream(response.body, handlers, signal, responseTraceId);
     if (!result.settled) throw result.detached !== null ? new AgentStreamDetachedError(result.detached) : new Error(AGENT_STREAM_INCOMPLETE_MESSAGE);
     if (result.turnEnd && !result.turnEnd.cancelled && result.turnEnd.error) {
         // 上游错误可能包含请求细节，控制台同样不记录原文。
@@ -89,6 +96,7 @@ async function readAgentTurnStream(
     body: ReadableStream<Uint8Array>,
     handlers: StreamHandlers,
     signal?: AbortSignal,
+    traceId?: string,
 ): Promise<{ settled: boolean; turnEnd: AgentTurnEnd | null; malformedLine: string | null; detached: string | null }> {
     const reader = body.getReader();
     const decoder = new TextDecoder();
@@ -170,9 +178,10 @@ async function readAgentTurnStream(
         if (payload.type === "turn_end") {
             settled = true;
             const rawTurnEnd = payload as unknown as AgentTurnEnd;
-            turnEnd = Array.isArray(rawTurnEnd.proposals)
+            const withProposals = Array.isArray(rawTurnEnd.proposals)
                 ? { ...rawTurnEnd, proposals: rawTurnEnd.proposals.map(normalizeAssistantProposal) }
                 : rawTurnEnd;
+            turnEnd = traceId && !withProposals.traceId ? { ...withProposals, traceId } : withProposals;
             handlers.onTurnEnd?.(turnEnd);
         }
     };
@@ -209,7 +218,7 @@ export async function cancelAgentChat(canvasId: string, target?: { sessionId: st
     const token = await ensureAgentUiSession();
     const response = await fetch(`${apiBaseURL}/assistant/cancel`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Beeftv-Ui-Session": token },
+        headers: { "Content-Type": "application/json", "X-Beeftv-Ui-Session": token, ...diagnosticTraceHeaders(createDiagnosticTrace()) },
         body: JSON.stringify(target ? { canvasId, sessionId: target.sessionId, requestId: target.requestId } : { canvasId }),
     });
     const text = await response.text().catch(() => "");
@@ -229,7 +238,7 @@ export async function steerAgentChat(canvasId: string, sessionId: string, messag
     const token = await ensureAgentUiSession();
     const response = await fetch(`${apiBaseURL}/assistant/steer`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "X-Beeftv-Ui-Session": token },
+        headers: { "Content-Type": "application/json", "X-Beeftv-Ui-Session": token, ...diagnosticTraceHeaders(createDiagnosticTrace()) },
         body: JSON.stringify({
             canvasId,
             sessionId,

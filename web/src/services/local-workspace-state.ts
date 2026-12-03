@@ -3,7 +3,6 @@ import { CanvasBackendSubmitPausedError, setCanvasBackendSaveProgress } from "@/
 import { markCanvasJournalForceHistorySnapshot, peekCanvasOperationJournal, recordConfirmedCanvasCommit } from "@/services/canvas-operation-journal";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { canvasUnconfirmedDiagnostic, canvasUnconfirmedReason, type CanvasUnconfirmedState } from "@/lib/canvas/canvas-unconfirmed-edits";
-import { traceCanvasGraph } from "@/lib/canvas/canvas-graph-trace";
 
 export class CanvasProjectionError extends Error {
     override cause?: unknown;
@@ -198,7 +197,6 @@ export function getUnconfirmedCanvasDiagnostic(id: string) {
 }
 
 export function applyLiveCanvasProject(id: string, project: CanvasProject, allowInsert: boolean) {
-    traceCanvasGraph("repository.applyLive", { previous: openLocalCanvasProject(id), project });
     useCanvasStore.setState((state) => {
         const exists = state.projects.some((item) => item.id === id);
         if (!exists && !allowInsert) return state;

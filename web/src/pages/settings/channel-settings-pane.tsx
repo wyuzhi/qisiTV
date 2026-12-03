@@ -32,7 +32,6 @@ import { BeefTVConnectionActions } from "@/components/beeftv-connection-actions"
 export { BeefTVConnectionActions } from "@/components/beeftv-connection-actions";
 import { mergeManagedBeefTVCatalog, withChannels } from "@/lib/managed-beeftv-catalog";
 export { mergeManagedBeefTVCatalog, shouldRefreshBeefTVCatalog, withChannels } from "@/lib/managed-beeftv-catalog";
-import { recordChannelDelete, recordChannelDeleteConfirmOpen } from "./model-settings-diagnostics";
 
 import "./channel-settings-editor.css";
 
@@ -154,7 +153,6 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
             const saved = getModelConfigPersistenceState();
             if (saved.status === "error" || saved.dirty) throw new Error(saved.error || "删除尚未保存");
             setDeleteFailures((items) => { const next = { ...items }; delete next[id]; return next; });
-            recordChannelDelete({ scope: channel?.scope, before: latest.channels.length, after: next.channels.length });
             message.success("渠道已删除并保存");
         } catch (error) {
             const detail = error instanceof Error ? error.message : "保存失败";
@@ -406,7 +404,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
                                             编辑
                                         </Button>
                                         {!builtinBeefTV ? (
-                                            <Popconfirm classNames={{ root: "model-channel-delete-confirm" }} title="删除个人模型渠道？" description="该渠道关联的模型选择会同时移除。" okText="删除" cancelText="取消" okButtonProps={{ danger: true }} onOpenChange={recordChannelDeleteConfirmOpen} onConfirm={() => deleteChannel(channel.id)}>
+                                            <Popconfirm classNames={{ root: "model-channel-delete-confirm" }} title="删除个人模型渠道？" description="该渠道关联的模型选择会同时移除。" okText="删除" cancelText="取消" okButtonProps={{ danger: true }} onConfirm={() => deleteChannel(channel.id)}>
                                                     <Button
                                                         title="删除渠道"
                                                         className="size-10 p-0 sm:size-8"

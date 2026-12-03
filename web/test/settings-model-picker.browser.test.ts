@@ -6,8 +6,6 @@ import { productCss } from "./fixtures/product-css";
 let browser: Browser;
 let server: ReturnType<typeof Bun.serve>;
 
-type DiagnosticEvent = { code?: string; message: string; level: string };
-
 beforeAll(async () => {
     const build = await Bun.build({ entrypoints: [import.meta.dir + "/fixtures/settings-model-picker-harness.tsx"], target: "browser", define: { "import.meta.env.DEV": "false", "import.meta.env.PROD": "true", "import.meta.env.MODE": '"production"', "import.meta.env.VITE_CANVAS_LOCAL_MODE": '"true"', "import.meta.env.VITE_CANVAS_BACKEND_URL": '"/api"', "process.env.NODE_ENV": '"production"' }, plugins: [{ name: "source", setup(builder) {
         // Vite owns icon glob expansion; this harness only covers settings interactions.
@@ -39,8 +37,6 @@ async function open(options: { reduced?: boolean; dark?: boolean; mobile?: boole
     await page.getByRole("button", { name: "删除渠道 工作室渠道" }).waitFor();
     return page;
 }
-
-const events = (page: Page) => page.evaluate(() => (window as unknown as { diagnostics: () => DiagnosticEvent[] }).diagnostics());
 
 async function openOverlayPicker(page: Page, surface: "侧栏" | "弹窗") {
     await page.getByRole("button", { name: `打开验证${surface}` }).click();
@@ -91,22 +87,6 @@ function expectPickerAttached({ triggerBox, popupBox }: Awaited<ReturnType<typeo
     expect(Math.abs(popupBox.x - triggerBox.x)).toBeLessThanOrEqual(8);
 }
 
-test("菜单在窗口外时诊断报告不可见，保留动效偏好", async () => {
-    const page = await open({ reduced: true });
-    try {
-        await page.addStyleTag({ content: ".model-default-select-popup { left: -20000px !important; top: -20000px !important; }" });
-        await page.locator('section[aria-labelledby="default-text-title"] .model-default-select').click();
-        await page.waitForFunction(() => (window as unknown as { diagnostics: () => DiagnosticEvent[] }).diagnostics().some(event => event.code === "MODEL_PICKER_POPUP_HIDDEN"), undefined, { timeout: 3000 });
-        const recorded = await events(page);
-        const hidden = recorded.find(event => event.code === "MODEL_PICKER_POPUP_HIDDEN")!;
-        expect(hidden.level).toBe("warning");
-        expect(hidden.message).toContain("在窗口外");
-        expect(hidden.message).toContain("无法检测遮挡");
-        expect(hidden.message).toContain("减少动态效果 开启");
-        expect(recorded.some(event => event.code === "MODEL_PICKER_OPEN")).toBe(false);
-    } finally { await page.close(); }
-}, 30000);
-
 test("高分屏默认模型菜单紧贴自己的选择框", async () => {
     const page = await open({ reduced: true });
     try {
@@ -116,10 +96,8 @@ test("高分屏默认模型菜单紧贴自己的选择框", async () => {
         await select.click();
         const popup = page.locator(".model-default-select-popup-image:not(.ant-select-dropdown-hidden)");
         await popup.waitFor();
-        await page.waitForFunction(() => (window as unknown as { diagnostics: () => DiagnosticEvent[] }).diagnostics().some(event => event.code === "MODEL_PICKER_OPEN"));
-        const triggerBox = (await select.boundingBox())!;
-        const popupBox = (await popup.boundingBox())!;
-        expect(Math.abs(popupBox.y - triggerBox.y - triggerBox.height)).toBeLessThanOrEqual(8);
+        const geometry = await readSettledPicker(page, select, popup);
+        expect(Math.abs(geometry.popupBox.y - geometry.triggerBox.y - geometry.triggerBox.height)).toBeLessThanOrEqual(8);
         if (process.env.BEEFTV_SETTINGS_SCREENSHOT_DIR) await page.screenshot({ path: `${process.env.BEEFTV_SETTINGS_SCREENSHOT_DIR}/default-model-highdpi.png` });
     } finally { await page.close(); }
 }, 15000);
@@ -156,19 +134,6 @@ test("动效结束后故意偏移的弹窗菜单仍不通过贴合断言", async
     } finally { await page.close(); }
 }, 15000);
 
-test("菜单仍在窗口内但偏离选择框时单独告警", async () => {
-    const page = await open({ reduced: true });
-    try {
-        await page.addStyleTag({ content: ".model-default-select-popup { top: 700px !important; }" });
-        await page.locator(".model-default-select").first().click();
-        await page.waitForFunction(() => (window as unknown as { diagnostics: () => DiagnosticEvent[] }).diagnostics().some(event => event.code === "MODEL_PICKER_POPUP_MISALIGNED"));
-        const event = (await events(page)).find(event => event.code === "MODEL_PICKER_POPUP_MISALIGNED")!;
-        expect(event.level).toBe("warning");
-        expect(event.message).toContain("在窗口内");
-        expect(event.message).toContain("菜单位置偏离选择框");
-    } finally { await page.close(); }
-}, 15000);
-
 for (const dark of [false, true]) {
     test(`模型能力标签有可读的文字与底色：${dark ? "深色" : "浅色"}`, async () => {
         const page = await open({ dark });
@@ -197,22 +162,6 @@ for (const dark of [false, true]) {
         } finally { await page.close(); }
     }, 15000);
 }
-
-test("快速切换模型时诊断只检查最后打开的菜单", async () => {
-    const page = await open({ reduced: true });
-    try {
-        await page.locator('section[aria-labelledby="default-image-title"] .model-default-select').click();
-        await page.locator('section[aria-labelledby="default-text-title"] .model-default-select').click();
-        await page.waitForFunction(() => (window as unknown as { diagnostics: () => DiagnosticEvent[] }).diagnostics().some(event => event.code === "MODEL_PICKER_OPEN" && event.message.startsWith("默认文本模型")), undefined, { timeout: 3000 });
-        const opened = (await events(page)).filter(event => event.code === "MODEL_PICKER_OPEN" || event.code === "MODEL_PICKER_POPUP_HIDDEN");
-        expect(opened).toHaveLength(1);
-        expect(opened[0]!.message).toContain("默认文本模型");
-        expect(opened[0]!.message).toContain("在窗口内");
-        const recorded = await events(page);
-        expect(recorded.some(event => event.code === "MODEL_PICKER_CLOSE" && event.message.startsWith("默认生图模型"))).toBe(true);
-        expect(recorded.some(event => event.code === "MODEL_PICKER_POPUP_HIDDEN")).toBe(false);
-    } finally { await page.close(); }
-}, 30000);
 
 for (const reduced of [false, true]) {
     for (const dark of [false, true]) {
@@ -256,10 +205,6 @@ for (const reduced of [false, true]) {
                     const box = await checkedBounds();
                     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
                     await page.getByTestId("channel-count").filter({ hasText: /^0$/ }).waitFor({ timeout: 3000 });
-                    await page.waitForFunction(() => (window as unknown as { diagnostics: () => DiagnosticEvent[] }).diagnostics().some(event => event.code === "CHANNEL_DELETED"), undefined, { timeout: 3000 });
-                    const codes = (await events(page)).map(event => event.code);
-                    expect(codes).toContain("CHANNEL_DELETE_CONFIRM_OPEN");
-                    expect(codes).toContain("CHANNEL_DELETED");
                     if (screenshotBase) await page.screenshot({ path: `${screenshotBase}-after.png` });
                 } catch (error) {
                     if (screenshotBase) {
@@ -276,21 +221,6 @@ for (const reduced of [false, true]) {
         }
     }
 }
-
-test("默认模型下拉展开时诊断记录点击、弹层位置与遮挡情况", async () => {
-    const page = await open();
-    try {
-        await page.locator('section[aria-labelledby="default-text-title"] .model-default-select').click();
-        await page.locator(".model-default-select-popup .ant-select-item-option").first().waitFor();
-        await page.waitForFunction(() => (window as unknown as { diagnostics: () => DiagnosticEvent[] }).diagnostics().some(event => event.code === "MODEL_PICKER_OPEN" || event.code === "MODEL_PICKER_POPUP_HIDDEN"), undefined, { timeout: 3000 });
-        const recorded = await events(page);
-        expect(recorded.some(event => event.code === "MODEL_PICKER_PRESS" && event.message.includes("默认文本模型"))).toBe(true);
-        const opened = recorded.find(event => event.code === "MODEL_PICKER_OPEN")!;
-        expect(opened.message).toContain("未被遮挡");
-        expect(opened.message).toContain("已渲染选项 3 个");
-        expect(opened.message).toContain("在窗口内");
-    } finally { await page.close(); }
-}, 30000);
 
 for (const reduced of [false, true]) {
     test(`产品侧栏和弹窗关闭后移除遮罩：${reduced ? "减少动态效果" : "普通动效"}`, async () => {
@@ -321,12 +251,11 @@ for (const reduced of [false, true]) {
                         ["audio", "audioModel", "audio-z"],
                     ]) {
                         const row = page.locator(`section[aria-labelledby="default-${id}-title"]`);
-                        const title = await row.locator("h3").textContent();
-                        await row.locator(".model-default-select").click();
-                        await page.waitForFunction((title) => (window as unknown as { diagnostics: () => DiagnosticEvent[] }).diagnostics().some(event => event.code === "MODEL_PICKER_OPEN" && event.message.startsWith(title!)), title, { timeout: 3000 });
-                        const popup = page.locator(".model-default-select-popup:not(.ant-select-dropdown-hidden)");
-                        const box = (await popup.boundingBox())!;
-                        const trigger = (await row.locator(".model-default-select").boundingBox())!;
+                        const select = row.locator(".model-default-select");
+                        await select.click();
+                        const popup = page.locator(`.model-default-select-popup-${id}:not(.ant-select-dropdown-hidden)`);
+                        await popup.waitFor({ timeout: 3000 });
+                        const { triggerBox: trigger, popupBox: box } = await readSettledPicker(page, select, popup);
                         expect(Math.min(Math.abs(box.y - trigger.y - trigger.height), Math.abs(trigger.y - box.y - box.height))).toBeLessThanOrEqual(8);
                         const viewport = page.viewportSize()!;
                         expect(box.x).toBeGreaterThanOrEqual(0);
@@ -340,29 +269,9 @@ for (const reduced of [false, true]) {
                         const selected = JSON.parse((await page.getByTestId("selected-models").textContent())!);
                         expect(selected[key!]).toBe(`studio::${model}`);
                     }
-                    const recorded = await events(page);
-                    expect(recorded.filter(event => event.code === "MODEL_PICKER_CHANGE")).toHaveLength(6);
-                    expect(recorded.filter(event => event.code === "MODEL_PICKER_POPUP_HIDDEN")).toHaveLength(0);
                     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
                 } finally { await page.close(); }
             }, 30000);
         }
     }
 }
-
-test("盖在下拉上的浮层接走点击时，诊断记下是谁挡住了", async () => {
-    const page = await open();
-    try {
-        const select = page.locator(".model-default-select").first();
-        const box = (await select.boundingBox())!;
-        await page.evaluate(() => {
-            const layer = document.createElement("div");
-            layer.className = "ant-modal-mask";
-            Object.assign(layer.style, { position: "fixed", inset: "0", zIndex: "2000" });
-            document.body.appendChild(layer);
-        });
-        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-        const blocked = (await events(page)).find(event => event.code === "MODEL_PICKER_BLOCKED");
-        expect(blocked?.message).toContain("div.ant-modal-mask");
-    } finally { await page.close(); }
-}, 30000);

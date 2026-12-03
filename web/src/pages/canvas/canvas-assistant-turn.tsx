@@ -122,7 +122,7 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
     };
     const copyDiagnostics = async () => {
         try {
-            const text = formatAssistantDiagnostics(turn, { canvasId, assistantSessionId: sessionId || undefined });
+            const text = formatAssistantDiagnostics(turn, { canvasId, assistantSessionId: sessionId || undefined, traceId: turn.traceId });
             if (await copy(text)) message.success("排查信息已复制"); else message.error("复制失败，请导出诊断包");
         } catch { message.error("复制失败，请导出诊断包"); }
     };
@@ -193,7 +193,7 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
                     </> : null}
                 </div>
             ) : null}
-            {turn.error || turn.cancelled ? <Button size="small" onClick={() => void copyDiagnostics()}>复制排查信息</Button> : null}
+            {turn.error || turn.cancelled || failedActions.length > 0 ? <Button size="small" onClick={() => void copyDiagnostics()}>复制排查信息</Button> : null}
 
             {failedActions.length > 0 ? (
                 <div className="canvas-assistant-feedback" role="status">

@@ -5,16 +5,18 @@ import (
 	"net/url"
 	"strings"
 
+	"infinite-canvas/backend/internal/beeftv"
 	"infinite-canvas/backend/internal/kernel"
 )
 
 type rawModelConfig struct {
-	ImageModel     string       `json:"imageModel"`
-	VideoModel     string       `json:"videoModel"`
-	TextModel      string       `json:"textModel"`
-	AudioModel     string       `json:"audioModel"`
-	AssistantModel string       `json:"assistantModel"`
-	Channels       []rawChannel `json:"channels"`
+	ImageModel       string       `json:"imageModel"`
+	VideoModel       string       `json:"videoModel"`
+	TextModel        string       `json:"textModel"`
+	AudioModel       string       `json:"audioModel"`
+	AssistantModel   string       `json:"assistantModel"`
+	MediaReviewModel string       `json:"mediaReviewModel"`
+	Channels         []rawChannel `json:"channels"`
 }
 
 type rawChannel struct {
@@ -49,12 +51,33 @@ func buildModelConfigSummary(body []byte) *modelConfigSummary {
 	}
 	summary := &modelConfigSummary{
 		Defaults: defaultModelSelection{
-			ImageModel:     safeConfigValue(raw.ImageModel),
-			VideoModel:     safeConfigValue(raw.VideoModel),
-			TextModel:      safeConfigValue(raw.TextModel),
-			AudioModel:     safeConfigValue(raw.AudioModel),
-			AssistantModel: safeConfigValue(raw.AssistantModel),
+			ImageModel:       safeConfigValue(raw.ImageModel),
+			VideoModel:       safeConfigValue(raw.VideoModel),
+			TextModel:        safeConfigValue(raw.TextModel),
+			AudioModel:       safeConfigValue(raw.AudioModel),
+			AssistantModel:   safeConfigValue(raw.AssistantModel),
+			MediaReviewModel: safeConfigValue(raw.MediaReviewModel),
 		},
+	}
+	qualifiedDefaults := map[string]map[string]bool{}
+	bareDefaults := map[string]bool{}
+	for _, value := range []string{raw.ImageModel, raw.VideoModel, raw.TextModel, raw.AudioModel, raw.AssistantModel, raw.MediaReviewModel} {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			continue
+		}
+		if channelID, modelName, ok := strings.Cut(value, "::"); ok {
+			channelID = strings.TrimSpace(channelID)
+			modelName = strings.TrimSpace(modelName)
+			if channelID != "" && modelName != "" {
+				if qualifiedDefaults[channelID] == nil {
+					qualifiedDefaults[channelID] = map[string]bool{}
+				}
+				qualifiedDefaults[channelID][modelName] = true
+			}
+			continue
+		}
+		bareDefaults[value] = true
 	}
 	for _, channel := range raw.Channels {
 		profiles := make(map[string]rawProfile, len(channel.ModelProfiles))
@@ -73,9 +96,17 @@ func buildModelConfigSummary(body []byte) *modelConfigSummary {
 			BaseURLHost:   hostOnly(channel.BaseURL),
 			ModelCount:    len(channel.Models),
 		}
+		trimCatalog := isOfficialCatalogChannel(channel) && len(channel.Models) > 20
+		if trimCatalog {
+			entry.ModelsTruncated = true
+		}
+		channelDefaults := qualifiedDefaults[strings.TrimSpace(channel.ID)]
 		for _, model := range channel.Models {
 			model = strings.TrimSpace(model)
 			if model == "" {
+				continue
+			}
+			if trimCatalog && !bareDefaults[model] && !channelDefaults[model] {
 				continue
 			}
 			item := modelConfigEntry{Model: safeConfigValue(model)}
@@ -88,6 +119,12 @@ func buildModelConfigSummary(body []byte) *modelConfigSummary {
 		summary.Channels = append(summary.Channels, entry)
 	}
 	return summary
+}
+
+func isOfficialCatalogChannel(channel rawChannel) bool {
+	id := strings.ToLower(strings.TrimSpace(channel.ID))
+	scope := strings.ToLower(strings.TrimSpace(channel.Scope))
+	return id == beeftv.ChannelID || id == "beefapi" || scope == "system"
 }
 
 func hostOnly(value string) string {

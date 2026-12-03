@@ -2,11 +2,17 @@ package diagnostics
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 
 	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
+)
+
+var (
+	standaloneBearerPattern = regexp.MustCompile(`(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{6,}`)
+	standaloneSecretPattern = regexp.MustCompile(`\b(?:sk-[A-Za-z0-9_-]{8,}|sk_[A-Za-z0-9_-]{8,}|eyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,})`)
 )
 
 func sanitizeClientEvent(event ClientEvent) clientEventRecord {
@@ -94,6 +100,8 @@ func redactText(value string, limit int) string {
 	if value == "" {
 		return ""
 	}
+	value = standaloneBearerPattern.ReplaceAllString(value, "Bearer [REDACTED]")
+	value = standaloneSecretPattern.ReplaceAllString(value, "[REDACTED]")
 	for _, marker := range []string{"authorization", "cookie", "set-cookie", "x-goog-api-key", "x-canvas-upstream-headers", "api_key", "api-key", "apikey", "access_key", "access-key", "secret_key", "secret-key", "password", "token="} {
 		value = redactMarker(value, marker)
 	}

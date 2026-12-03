@@ -105,9 +105,6 @@ func (s *Service) Export(userID string, req ExportRequest) (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxBundleBytes {
-		return nil, kernel.BadAuthRequest("诊断包超过 10 MB，请缩短时间范围后重试")
-	}
 	fileName := fmt.Sprintf("%s-diagnostics-%s-%s.zip", brandSlug, s.now().UTC().Format("20060102-150405"), bundleID)
 	return &Bundle{BundleID: bundleID, FileName: fileName, Data: data}, nil
 }
@@ -263,7 +260,6 @@ func (s *Service) collect(userID string, req ExportRequest) (*collection, error)
 	if collected.collectionErr != nil {
 		return nil, collected.collectionErr
 	}
-	collected.Findings = analyze(collected)
 	return collected, nil
 }
 

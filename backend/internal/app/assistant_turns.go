@@ -60,11 +60,7 @@ func (s *Service) assistantTurnsOrInit() *assistantturns.Service {
 }
 
 func (s *Service) BeginAssistantTurn(userID, canvasID, turnID string, input AssistantTurnInput) (int64, error) {
-	revision, err := s.assistantTurnsOrInit().Begin(userID, canvasID, turnID, input)
-	if err == nil {
-		s.SupportTrace().Event(context.Background(), "assistant.turn", supporttrace.Fields{UserID: userID, CanvasID: canvasID, TurnID: turnID, Reason: "turn_opened"})
-	}
-	return revision, err
+	return s.assistantTurnsOrInit().Begin(userID, canvasID, turnID, input)
 }
 
 func (s *Service) FinalizeAssistantTurn(turnID string) error {

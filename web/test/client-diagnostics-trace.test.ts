@@ -70,3 +70,46 @@ test("aborted requests are not recorded as NETWORK_ERROR events", async () => {
     await expect(http.get("/resources/demo", { signal: controller.signal })).rejects.toBeTruthy();
     expect(getClientDiagnosticEvents()).toEqual([]);
 });
+
+test("fast 200 GET polling is skipped from client event buffer while errors are recorded and launchId is not duplicated", async () => {
+    setDiagnosticUserScope("trace-get-noise");
+    apiClient.defaults.adapter = async config => ({ config, status: 200, statusText: "OK", headers: {}, data: { code: 0, data: { items: [] } } });
+    await http.get("/tasks");
+    await http.get("/assets");
+    expect(getClientDiagnosticEvents()).toEqual([]);
+
+    apiClient.defaults.adapter = async config => ({ config, status: 200, statusText: "OK", headers: {}, data: { code: 500, reason: "upstream_failed" } });
+    await expect(http.get("/tasks")).rejects.toBeTruthy();
+    const events = getClientDiagnosticEvents();
+    expect(events.length).toBe(1);
+    expect(events[0]).toMatchObject({ level: "error", route: "/tasks", reason: "upstream_failed" });
+    expect(events[0].launchId).toBeTruthy();
+    expect(events[0].sessionId).toBeUndefined();
+});
+
+test("a slow NETWORK_ERROR allows the next fast 200 GET to record once as loopback recovery proof", async () => {
+    setDiagnosticUserScope("trace-loopback-recovery-proof");
+    const realPerfNow = performance.now.bind(performance);
+    let clock = 10_000;
+    performance.now = () => clock;
+    try {
+        apiClient.defaults.adapter = async (config) => {
+            clock += 4000;
+            throw Object.assign(new Error("timeout"), { config });
+        };
+        await expect(http.get("/tasks")).rejects.toBeTruthy();
+
+        apiClient.defaults.adapter = async (config) => {
+            clock += 12;
+            return { config, status: 200, statusText: "OK", headers: {}, data: { code: 0, data: {} } };
+        };
+        await http.get("/tasks");
+        await http.get("/tasks");
+    } finally {
+        performance.now = realPerfNow;
+    }
+    const events = getClientDiagnosticEvents();
+    expect(events.length).toBe(2);
+    expect(events[0]).toMatchObject({ code: "NETWORK_ERROR", durationMs: 4000 });
+    expect(events[1]).toMatchObject({ httpStatus: 200, route: "/tasks" });
+});
