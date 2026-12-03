@@ -13,6 +13,7 @@ import { DEFAULT_DRAWING_ENGINE } from "@/lib/canvas/canvas-drawing-engine";
 import { getContextResourceNodes, buildCanvasAgentMentionReferences } from "@/lib/canvas/canvas-resource-references";
 import { listCanvasWorkspaceProjectCanvases } from "@/lib/canvas/canvas-workspace-project";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
+import { navigateToSettings } from "@/lib/settings-navigation";
 import { persistCanvasTimeline, refreshLocalCanvasProjectIfChanged } from "@/services/local-workspace-repository";
 import { isLocalWorkspaceMode } from "@/services/workspace-mode";
 import { createCanvasPageUiStore } from "@/stores/canvas/use-canvas-page-ui-store";
@@ -847,7 +848,7 @@ function InfiniteCanvasPage() {
                         references={assistantMentionReferences}
                         onLocateNodes={locateAssistantNodes}
                         onRunProposal={runAssistantProposal}
-                        onOpenModelSettings={() => navigate("/settings?section=channels")}
+                        onOpenModelSettings={() => navigateToSettings({ section: "models" })}
                         pendingComposerRequest={pendingComposerRequest}
                         onConsumeComposerRequest={consumePendingComposerRequest}
                         nodeDropActive={assistantDropActive}

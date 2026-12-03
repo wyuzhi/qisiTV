@@ -40,9 +40,10 @@ type UserChannelConnection = "openai" | "gemini";
 type ChannelSettingsPaneProps = {
     onOpenDiagnostics?: () => void;
     onOpenModels?: () => void;
+    embedded?: boolean;
 };
 
-export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: ChannelSettingsPaneProps) {
+export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded = false }: ChannelSettingsPaneProps) {
     const { message } = App.useApp();
     const config = useConfigStore((state) => state.config);
     const replaceConfig = useConfigStore((state) => state.replaceConfig);
@@ -304,21 +305,39 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
     return (
         <Form layout="vertical" requiredMark={false}>
             {Object.entries(deleteFailures).map(([id, detail]) => <Alert key={id} type="error" showIcon title={detail} action={<Button onClick={() => void deleteChannel(id)}>重试删除</Button>} />)}
-            <PageHeader
-                title={localMode ? "本地模型渠道" : "个人渠道"}
-                actions={(
-                    <div className="settings-pane-header-actions flex w-full gap-2 sm:w-auto sm:shrink-0">
-                    {onOpenDiagnostics ? <Button className="h-10 flex-1 sm:h-8 sm:flex-none" icon={<Bug className="size-4" />} onClick={onOpenDiagnostics}>问题诊断</Button> : null}
-                    <Button className="h-10 flex-1 sm:h-8 sm:flex-none" icon={<RefreshCw className="size-4" />} loading={loadingChannelIds.includes("all")} disabled={loadingChannelIds.some((id) => id !== "all") || !userChannels.some(channel => !isTopazUpscaleChannel(channel))} onClick={() => void refreshAllModels()}>
-                        拉取全部渠道模型
-                    </Button>
-                    <Button type="primary" className="relative h-10 flex-1 sm:h-8 sm:flex-none" icon={<Plus className="size-4" />} title={newPartnerTitle} onClick={addChannel}>
-                        添加模型服务
-                        {newPartners.length > 0 ? <span className="settings-partner-new-dot" aria-hidden="true" /> : null}
-                    </Button>
+            {embedded ? (
+                <div className="account-embedded-section-bar">
+                    <div>
+                        <h3>{localMode ? "模型渠道" : "个人渠道"}</h3>
+                        <p>管理官方算力与自定义 API 模型渠道</p>
                     </div>
-                )}
-            />
+                    <div className="settings-pane-header-actions flex w-full gap-2 sm:w-auto sm:shrink-0">
+                        <Button className="h-10 flex-1 sm:h-8 sm:flex-none" icon={<RefreshCw className="size-4" />} loading={loadingChannelIds.includes("all")} disabled={loadingChannelIds.some((id) => id !== "all") || !userChannels.some(channel => !isTopazUpscaleChannel(channel))} onClick={() => void refreshAllModels()}>
+                            拉取全部渠道模型
+                        </Button>
+                        <Button type="primary" className="relative h-10 flex-1 sm:h-8 sm:flex-none" icon={<Plus className="size-4" />} title={newPartnerTitle} onClick={addChannel}>
+                            添加模型服务
+                            {newPartners.length > 0 ? <span className="settings-partner-new-dot" aria-hidden="true" /> : null}
+                        </Button>
+                    </div>
+                </div>
+            ) : (
+                <PageHeader
+                    title={localMode ? "本地模型渠道" : "个人渠道"}
+                    actions={(
+                        <div className="settings-pane-header-actions flex w-full gap-2 sm:w-auto sm:shrink-0">
+                        {onOpenDiagnostics ? <Button className="h-10 flex-1 sm:h-8 sm:flex-none" icon={<Bug className="size-4" />} onClick={onOpenDiagnostics}>问题诊断</Button> : null}
+                        <Button className="h-10 flex-1 sm:h-8 sm:flex-none" icon={<RefreshCw className="size-4" />} loading={loadingChannelIds.includes("all")} disabled={loadingChannelIds.some((id) => id !== "all") || !userChannels.some(channel => !isTopazUpscaleChannel(channel))} onClick={() => void refreshAllModels()}>
+                            拉取全部渠道模型
+                        </Button>
+                        <Button type="primary" className="relative h-10 flex-1 sm:h-8 sm:flex-none" icon={<Plus className="size-4" />} title={newPartnerTitle} onClick={addChannel}>
+                            添加模型服务
+                            {newPartners.length > 0 ? <span className="settings-partner-new-dot" aria-hidden="true" /> : null}
+                        </Button>
+                        </div>
+                    )}
+                />
+            )}
             {partnerSyncWarning ? <Alert className="mb-3" type="warning" showIcon title={partnerSyncWarning} /> : null}
             {userChannels.length ? (
                 <div className="settings-channel-list space-y-2">

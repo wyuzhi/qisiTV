@@ -3,19 +3,19 @@ import { Blocks, Images, LibraryBig, PanelsTopLeft, Settings } from "lucide-reac
 export const navigationTools = [
     {
         slug: "canvas",
-        label: "画布",
+        label: "项目",
         icon: PanelsTopLeft,
         section: "创作空间",
     },
     {
         slug: "assets",
-        label: "素材",
+        label: "资产",
         icon: Images,
         section: "创作空间",
     },
     {
         slug: "skills",
-        label: "技能库",
+        label: "技能",
         icon: LibraryBig,
         section: "工作台管理",
     },

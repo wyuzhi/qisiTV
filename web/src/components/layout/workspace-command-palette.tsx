@@ -1,11 +1,27 @@
-import { Activity, Command, Home, Search, X } from "lucide-react";
+import {
+    Activity,
+    Command,
+    Database,
+    FileText,
+    HardDrive,
+    Home,
+    Plug,
+    Plus,
+    Search,
+    SlidersHorizontal,
+    Sparkles,
+    UserRound,
+    X,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { useNavigate } from "react-router";
 
 import { navigationTools } from "@/constant/navigation-tools";
 import { Kbd } from "@/components/ui/base/kbd";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
+import { getSettingsShortcutLabel, navigateToSettings } from "@/lib/settings-navigation";
 import { cn } from "@/lib/utils";
+import { type SettingsModalSection } from "@/stores/use-settings-modal-store";
 import { useUserStore } from "@/stores/use-user-store";
 
 type PaletteEntry = {
@@ -18,7 +34,7 @@ type PaletteEntry = {
     run?: () => void;
 };
 
-/** 顶栏搜索 / ⌘K 命令面板：按功能开关过滤当前可用页面入口。 */
+/** 全局 ⌘K / Ctrl+K 命令面板：页面跳转与设置直达使用与侧栏一致的命名。 */
 export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
     const navigate = useNavigate();
     const [query, setQuery] = useState("");
@@ -28,10 +44,25 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
     const pluginCenterEnabled = useUserStore((state) => state.features.pluginCenterEnabled);
 
     const entries = useMemo<PaletteEntry[]>(() => {
-        const toolEntry = (slug: string, to?: string): PaletteEntry => {
+        const toolEntry = (slug: string, to?: string, keywords?: string[]): PaletteEntry => {
             const tool = navigationTools.find((item) => item.slug === slug);
-            return { id: slug, title: tool?.label ?? slug, icon: tool?.icon ?? Home, to };
+            return { id: slug, title: tool?.label ?? slug, keywords, icon: tool?.icon ?? Home, to };
         };
+        const settingsEntry = (
+            id: string,
+            title: string,
+            section: SettingsModalSection,
+            icon: PaletteEntry["icon"],
+            keywords: string[],
+            shortcut?: string,
+        ): PaletteEntry => ({
+            id,
+            title,
+            keywords,
+            shortcut,
+            icon,
+            run: () => navigateToSettings({ section }),
+        });
         const pluginEntries: PaletteEntry[] = pluginCommandEntries.map((entry) => ({
             id: `plugin:${entry.entryId}`,
             title: entry.payload.title,
@@ -43,19 +74,63 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
             },
         }));
         return [
-            { id: "home", title: "首页", icon: Home, to: "/" },
-            toolEntry("canvas", "/canvas"),
-            toolEntry("assets", "/assets"),
-            toolEntry("skills", "/skills"),
-            ...(pluginCenterEnabled ? [toolEntry("plugins", "/plugins")] : []),
-            toolEntry("settings", "/settings"),
-            {
-                id: "diagnostics",
-                title: "问题诊断与导出诊断包",
-                keywords: ["diagnostics", "log", "bug", "error", "诊断", "日志", "报错", "导出"],
-                icon: Activity,
-                to: "/settings?section=diagnostics",
-            },
+            { id: "new-canvas", title: "新建画布", keywords: ["new", "canvas", "新建项目", "画布"], icon: Plus, to: "/canvas?mode=new" },
+            { id: "home", title: "首页", keywords: ["home", "主页"], icon: Home, to: "/" },
+            { id: "create", title: "创作", keywords: ["create", "agent", "对话", "导演", "助手"], icon: Sparkles, to: "/create" },
+            toolEntry("canvas", "/project", ["project", "projects", "画布", "项目库"]),
+            toolEntry("assets", "/assets", ["assets", "素材", "历史", "挂载"]),
+            toolEntry("skills", "/skills", ["skills", "技能库", "工作流"]),
+            ...(pluginCenterEnabled ? [toolEntry("plugins", "/plugins", ["plugins", "插件市场"])] : []),
+            settingsEntry(
+                "settings:general",
+                "设置 · 通用与网络代理",
+                "general",
+                SlidersHorizontal,
+                ["settings", "general", "proxy", "theme", "sound", "update", "设置", "通用", "网络代理", "代理", "外观", "主题", "提示音", "联网搜索", "更新", "版本"],
+                getSettingsShortcutLabel(),
+            ),
+            settingsEntry(
+                "settings:account",
+                "设置 · 账号与余额",
+                "account",
+                UserRound,
+                ["account", "balance", "login", "topup", "账号", "余额", "充值", "登录"],
+            ),
+            settingsEntry(
+                "settings:models",
+                "设置 · 模型与渠道",
+                "models",
+                Database,
+                ["models", "channels", "api", "key", "byok", "模型配置", "模型", "渠道", "默认模型"],
+            ),
+            settingsEntry(
+                "settings:prompts",
+                "设置 · 提示词偏好",
+                "prompts",
+                FileText,
+                ["prompts", "reverse", "提示词", "反推", "反推指令"],
+            ),
+            settingsEntry(
+                "settings:storage",
+                "设置 · 存储与缓存",
+                "storage",
+                HardDrive,
+                ["storage", "cache", "download", "directory", "存储设置", "存储", "目录", "自动下载", "迁移", "容量"],
+            ),
+            settingsEntry(
+                "settings:mcp",
+                "设置 · 外部工具 (MCP)",
+                "mcp",
+                Plug,
+                ["mcp", "agents", "codex", "claude", "cursor", "cli", "命令行", "外部工具"],
+            ),
+            settingsEntry(
+                "settings:diagnostics",
+                "问题诊断与导出诊断包",
+                "diagnostics",
+                Activity,
+                ["diagnostics", "log", "bug", "error", "诊断", "日志", "报错", "导出"],
+            ),
             ...pluginEntries,
         ];
     }, [pluginCenterEnabled, pluginCommandEntries]);
@@ -131,7 +206,7 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
                             value={query}
                             onChange={(event) => setQuery(event.target.value)}
                             className="min-w-0 flex-1 bg-transparent text-[var(--fs-body)] outline-none placeholder:text-foreground/45"
-                            placeholder="搜索页面或操作…"
+                            placeholder="搜索页面、设置或操作（如「代理」「存储」）…"
                         />
                         <Kbd onClick={onClose} className="hidden shrink-0 cursor-pointer transition-colors hover:bg-surface-hover hover:text-foreground sm:inline-flex">
                             ⌘K
@@ -159,12 +234,15 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
                                             onMouseEnter={() => setHighlight(index)}
                                             onClick={() => activateEntry(entry)}
                                             className={cn(
-                                                "flex w-full items-center gap-2.5 rounded-[var(--r-sm)] px-3 py-2.5 text-left text-[var(--fs-body)] transition-colors",
+                                                "flex w-full items-center justify-between gap-2.5 rounded-[var(--r-sm)] px-3 py-2.5 text-left text-[var(--fs-body)] transition-colors",
                                                 index === highlight ? "bg-surface-hover text-foreground" : "text-foreground/65",
                                             )}
                                         >
-                                            <Icon className={cn("size-4 shrink-0", index === highlight ? "text-foreground" : "text-foreground/55")} strokeWidth={1.6} />
-                                            <span className="truncate">{entry.title}</span>
+                                            <span className="flex min-w-0 items-center gap-2.5">
+                                                <Icon className={cn("size-4 shrink-0", index === highlight ? "text-foreground" : "text-foreground/55")} strokeWidth={1.6} />
+                                                <span className="truncate">{entry.title}</span>
+                                            </span>
+                                            {entry.shortcut ? <Kbd className="shrink-0">{entry.shortcut}</Kbd> : null}
                                         </button>
                                     </li>
                                 );
@@ -173,7 +251,7 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
                     ) : (
                         <div className="flex flex-col items-center justify-center py-8">
                             <Command className="mb-2 size-6 text-foreground/30" strokeWidth={1.5} />
-                            <p className="text-[var(--fs-caption)] font-medium text-foreground/55">未找到「{query}」相关页面</p>
+                            <p className="text-[var(--fs-caption)] font-medium text-foreground/55">未找到「{query}」相关页面或设置</p>
                         </div>
                     )}
                 </div>

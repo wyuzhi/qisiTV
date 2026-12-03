@@ -62,43 +62,43 @@
     background: var(--user-page-bg);
 }
 
-/* Navigation rail: 20% wider than the previous 180 / 58 compact track. */
+/* Navigation rail base defaults; product shell owns final desktop proportions. */
 .app-user-workspace .app-workspace-sidebar {
-    width: var(--workspace-reference-sidebar) !important;
-    flex-basis: var(--workspace-reference-sidebar) !important;
-    background: var(--user-page-bg) !important;
-    border-right: 0 !important;
+    width: var(--workspace-reference-sidebar);
+    flex-basis: var(--workspace-reference-sidebar);
+    background: var(--user-page-bg);
+    border-right: 0;
     transition: width var(--user-motion);
 }
 .dark .app-user-workspace.app-product-workspace .app-workspace-sidebar,
 .dark .app-user-workspace.app-product-workspace .app-workspace-sidebar-nav,
 .dark .app-user-workspace.app-product-workspace .app-workspace-sidebar-footer {
-    background: var(--user-surface) !important;
+    background: var(--user-surface);
 }
 .app-user-workspace .app-workspace-sidebar.is-collapsed {
-    width: var(--workspace-reference-collapsed) !important;
-    flex-basis: var(--workspace-reference-collapsed) !important;
+    width: var(--workspace-reference-collapsed);
+    flex-basis: var(--workspace-reference-collapsed);
 }
-.app-user-workspace .app-workspace-sidebar-scroll-area { padding: 22px 12px 12px !important; gap: 24px !important; }
-.app-user-workspace .app-workspace-sidebar-footer { padding: 12px 12px 14px !important; border-top: 0 !important; }
+.app-user-workspace .app-workspace-sidebar-scroll-area { padding: 12px 12px 12px; gap: 14px; }
+.app-user-workspace .app-workspace-sidebar-footer { padding: 10px 12px 12px; border-top: 0; }
 .app-user-workspace .app-workspace-nav-link {
-    min-height: 44px !important;
-    padding: 4px 10px !important;
-    border-radius: 13px !important;
-    color: var(--user-ink-muted) !important;
-    font-size: 13px !important;
-    font-weight: 560 !important;
+    min-height: 36px;
+    padding: 0 10px;
+    border-radius: 8px;
+    color: var(--user-ink-muted);
+    font-size: 14px;
+    font-weight: 400;
     transition: background var(--user-motion), color var(--user-motion), transform var(--user-motion);
 }
-.app-user-workspace .app-workspace-nav-link .app-workspace-nav-main { gap: 10px !important; }
+.app-user-workspace .app-workspace-nav-link .app-workspace-nav-main { gap: 10px; }
 .app-user-workspace .app-workspace-nav-link .app-workspace-nav-icon svg,
-.app-user-workspace .app-workspace-nav-link .app-workspace-nav-main > svg { width: 16px !important; height: 16px !important; }
-.app-user-workspace .app-workspace-nav-link.is-active { background: transparent !important; color: var(--user-ink) !important; font-weight: 680 !important; }
+.app-user-workspace .app-workspace-nav-link .app-workspace-nav-main > svg { width: 16px; height: 16px; }
+.app-user-workspace .app-workspace-nav-link.is-active { background: transparent; color: var(--user-ink); font-weight: 500; }
 .app-user-workspace .app-workspace-nav-link:hover:not(.is-active),
-.app-user-workspace .app-workspace-nav-link:focus-visible:not(.is-active) { background: var(--user-surface-hover) !important; color: var(--user-ink) !important; }
-.app-user-workspace .app-workspace-nav-group-toggle { color: var(--user-ink-soft) !important; }
-.app-user-workspace .app-workspace-sidebar.is-collapsed .app-workspace-sidebar-scroll-area { padding-inline: 8px !important; }
-.app-user-workspace .app-workspace-sidebar.is-collapsed .app-workspace-nav-link { width: 54px !important; }
+.app-user-workspace .app-workspace-nav-link:focus-visible:not(.is-active) { background: var(--user-surface-hover); color: var(--user-ink); }
+.app-user-workspace .app-workspace-nav-group-toggle { color: var(--user-ink-soft); }
+.app-user-workspace .app-workspace-sidebar.is-collapsed .app-workspace-sidebar-scroll-area { padding-inline: 8px; }
+.app-user-workspace .app-workspace-sidebar.is-collapsed .app-workspace-nav-link { width: 40px; }
 
 .app-user-workspace .app-workspace-topbar {
     min-height: 64px !important;

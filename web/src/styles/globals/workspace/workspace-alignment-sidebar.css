@@ -117,7 +117,7 @@
     border-radius: 8px;
     background: transparent;
     box-shadow: none;
-    color: var(--user-accent) !important;
+    color: var(--user-accent);
     border: 1px solid color-mix(in srgb, var(--user-accent) 28%, transparent);
     background: color-mix(in srgb, var(--user-accent) 8%, transparent);
 }

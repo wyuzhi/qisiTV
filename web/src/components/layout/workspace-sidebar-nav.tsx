@@ -1,27 +1,29 @@
-import { ChevronLeft, ChevronRight, Home, Plug, Plus, Settings2, HardDrive, Sparkles, Sun, Moon } from "lucide-react";
+import { ChevronLeft, ChevronRight, Home, Moon, Plug, Plus, Settings, Sparkles, Sun } from "lucide-react";
 import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation } from "react-router";
 
 import { BrandLogoFrame } from "@/components/brand/brand-logo";
-import { WorkspaceSidebarTooltip } from "./workspace-sidebar-tooltip";
-import { WorkspaceSidebarUpdate } from "@/components/layout/workspace-sidebar-update";
 import { WorkspaceSidebarAccount } from "@/components/layout/workspace-sidebar-account";
-import { WorkspaceSidebarSocialLinks } from "@/components/layout/workspace-sidebar-social-links";
+import { WorkspaceSidebarHelp } from "@/components/layout/workspace-sidebar-help";
+import { WorkspaceSidebarUpdate } from "@/components/layout/workspace-sidebar-update";
+import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
 import { Kbd } from "@/components/ui/base/kbd";
 import { navigationTools, type NavigationToolSlug } from "@/constant/navigation-tools";
+import { useDesktopUpdate } from "@/hooks/use-desktop-update";
 import { aceternityMotion } from "@/lib/aceternity-motion";
 import "@/lib/plugins/builtin";
 import { syncActiveClientPlugins } from "@/lib/plugins/plugin-client-loader";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
+import { getSettingsShortcutLabel, navigateToSettings } from "@/lib/settings-navigation";
 import { cn } from "@/lib/utils";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
-import { useUserStore, type FeatureAvailability } from "@/stores/use-user-store";
+import { shouldShowDesktopUpdaterControls } from "@/services/desktop-update";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
+import { useSettingsModalStore } from "@/stores/use-settings-modal-store";
 import { useThemeStore } from "@/stores/use-theme-store";
-import { getDesktopAppBinding } from "@/services/desktop-runtime";
-import { AnimatedThemeToggler } from "@/components/ui/animated-theme-toggler";
-import { OnboardingEntry } from "@/components/onboarding/first-creation-guide";
+import { useUserStore, type FeatureAvailability } from "@/stores/use-user-store";
+import { WorkspaceSidebarTooltip } from "./workspace-sidebar-tooltip";
 
 export type WorkspaceNavItem = {
     id: string;
@@ -45,11 +47,16 @@ function toolItem(slug: NavigationToolSlug, to: string): WorkspaceNavItem {
     return { id: slug, title: tool?.label ?? slug, icon: tool?.icon, to };
 }
 
-function buildNav(features: FeatureAvailability): { groups: WorkspaceNavGroup[]; footer: WorkspaceNavItem[] } {
+function buildNav(features: FeatureAvailability): { groups: WorkspaceNavGroup[] } {
+    const extensionItems: WorkspaceNavItem[] = [
+        { ...toolItem("skills", "/skills"), title: "技能" },
+        ...(features.pluginCenterEnabled ? [{ ...toolItem("plugins", "/plugins"), title: "插件" }] : []),
+    ];
+
     const groups: WorkspaceNavGroup[] = [
         {
             items: [
-                { id: "new", title: "新建项目", icon: Plus, to: "/canvas?mode=new" },
+                { id: "new", title: "新建画布", icon: Plus, to: "/canvas?mode=new" },
             ],
         },
         {
@@ -58,18 +65,15 @@ function buildNav(features: FeatureAvailability): { groups: WorkspaceNavGroup[];
                 { id: "create", title: "创作", icon: Sparkles, to: "/create" },
                 { ...toolItem("canvas", "/project"), title: "项目" },
                 { ...toolItem("assets", "/assets"), title: "资产" },
-                { ...toolItem("skills", "/skills"), title: "技能" },
-                ...(features.pluginCenterEnabled ? [{ ...toolItem("plugins", "/plugins"), title: "插件" }] : []),
-                { id: "agents", title: "BeefTV MCP", icon: Plug, to: "/agents" },
-                { id: "settings:channels", title: "模型配置", icon: Settings2, to: "/settings?section=channels" },
-                { id: "settings:storage", title: "存储设置", icon: HardDrive, to: "/settings?section=storage" },
             ],
+        },
+        {
+            heading: "扩展",
+            items: extensionItems,
         },
     ];
 
-    // 管理、设置和退出登录不再占据参考站式侧栏底部，而是通过用户卡片菜单进入。
-    // 路由和写操作仍保留，避免把用户端导航变成无法访问的装饰。
-    return { groups, footer: [] };
+    return { groups };
 }
 
 function WorkspaceSwitcher({ collapsed, onNavigate, onExpand, onCollapse }: { collapsed: boolean; onNavigate: () => void; onExpand: () => void; onCollapse: () => void }) {
@@ -78,20 +82,22 @@ function WorkspaceSwitcher({ collapsed, onNavigate, onExpand, onCollapse }: { co
     if (collapsed) {
         return (
             <div className="app-workspace-sidebar-rail-header shrink-0">
-                <button type="button" className="app-workspace-sidebar-rail-button" aria-label="展开侧栏菜单" title="展开侧栏菜单" onClick={onExpand}>
-                    <ChevronRight className="size-4" strokeWidth={1.7} />
-                </button>
+                <WorkspaceSidebarTooltip title="展开侧栏">
+                    <button type="button" className="app-workspace-sidebar-rail-button" aria-label="展开侧栏菜单" onClick={onExpand}>
+                        <ChevronRight className="size-4" strokeWidth={1.7} />
+                    </button>
+                </WorkspaceSidebarTooltip>
             </div>
         );
     }
 
     return (
-        <div className="app-workspace-sidebar-brand-row relative shrink-0 px-3 pt-3">
+        <div className="app-workspace-sidebar-brand-row relative shrink-0">
             <Link to="/" onClick={onNavigate} className="app-workspace-sidebar-brand-button group" aria-label={`${appearance.brandName}首页`}>
                 <span className="flex min-w-0 items-center gap-2">
-                    <BrandLogoFrame className="app-workspace-brand-mark grid size-8 shrink-0 place-items-center rounded-[var(--r-sm)] shadow-sm" logoClassName="size-5 object-contain" alt="" fallback={<span className="app-workspace-brand-placeholder" aria-hidden>B</span>} />
+                    <BrandLogoFrame className="app-workspace-brand-mark grid size-7 shrink-0 place-items-center rounded-[var(--r-sm)]" logoClassName="size-5 object-contain" alt="" fallback={<span className="app-workspace-brand-placeholder" aria-hidden>B</span>} />
                     <span className="flex min-w-0">
-                        <span className="app-workspace-brand-wordmark truncate text-[var(--fs-body)] leading-none font-semibold">{appearance.brandName}</span>
+                        <span className="app-workspace-brand-wordmark truncate leading-none font-semibold">{appearance.brandName}</span>
                     </span>
                 </span>
             </Link>
@@ -117,18 +123,17 @@ function NavItem({
     level?: number;
     collapsed?: boolean;
 }) {
-    const isActive = activeId === item.id || (item.id === "settings" && activeId.startsWith("settings:"));
+    const isActive = activeId === item.id;
     const hasChildren = Boolean(item.children?.length);
     const [isOpen, setIsOpen] = useState(false);
     const reducedMotion = useReducedMotion();
 
-    // 激活分支自动展开（如设置分区子项），保证当前位置可见。
     useEffect(() => {
         if (isActive && hasChildren) setIsOpen(true);
     }, [isActive, hasChildren]);
 
     const Icon = item.icon;
-    const rowStyle = collapsed ? undefined : ({ paddingLeft: `${level * 12 + 10}px` } as CSSProperties);
+    const rowStyle = collapsed || level === 0 ? undefined : ({ paddingLeft: `${level * 12 + 10}px` } as CSSProperties);
 
     const rowContent = (
         <>
@@ -143,20 +148,20 @@ function NavItem({
                 {!collapsed ? <span className="app-workspace-nav-title truncate">{item.title}</span> : null}
             </span>
             <span className="app-workspace-nav-meta flex shrink-0 items-center gap-2">
-                {item.disabled && !collapsed ? <span className="text-[var(--fs-micro)] font-normal text-foreground/35">正在开发</span> : null}
+                {item.disabled && !collapsed ? <span className="text-[var(--fs-caption)] font-normal text-foreground/40">正在开发</span> : null}
                 {item.shortcut ? (
                     <Kbd className="hidden group-hover:inline-flex">{item.shortcut}</Kbd>
                 ) : null}
-                {item.badge !== undefined ? <span className="flex min-w-5 items-center justify-center rounded-full bg-primary/10 px-1.5 py-0.5 text-[var(--fs-tiny)] font-medium tabular-nums text-primary">{item.badge}</span> : null}
+                {item.badge !== undefined ? <span className="flex min-w-5 items-center justify-center rounded-full bg-primary/10 px-1.5 py-0.5 text-[var(--fs-caption)] font-medium tabular-nums text-primary">{item.badge}</span> : null}
                 {hasChildren ? <ChevronRight className={cn("size-3.5 shrink-0 text-foreground/40 transition-transform duration-200", isOpen && "rotate-90")} strokeWidth={2} /> : null}
             </span>
         </>
     );
 
     const rowClassName = cn(
-        "app-workspace-nav-link group relative isolate flex min-h-11 w-full items-center justify-between gap-2 rounded-[var(--r-md)] px-3 py-2 text-[var(--fs-body)] transition-[color,transform] duration-200 select-none",
+        "app-workspace-nav-link group relative isolate flex w-full items-center justify-between gap-2 rounded-[var(--r-md)] text-[var(--fs-body)] transition-[color,background-color] duration-150 select-none",
         collapsed && "is-collapsed",
-        item.disabled ? "is-disabled text-foreground/30" : isActive ? "is-active font-medium" : "text-foreground/62 hover:bg-surface-hover hover:text-foreground",
+        item.disabled ? "is-disabled text-foreground/30" : isActive ? "is-active" : "text-foreground/62 hover:bg-surface-hover hover:text-foreground",
     );
     const activePill = isActive ? (
         <motion.span
@@ -179,38 +184,39 @@ function NavItem({
         onSelect(item.id);
     };
 
-    // 局部 const：闭包内 TS 保留窄化，供 preload 回调使用。
     const linkTo = item.to;
     const disabledLabel = item.disabled ? `${item.title}：正在开发` : undefined;
 
+    const control = linkTo && !item.disabled ? (
+        <Link
+            to={linkTo}
+            className={rowClassName}
+            data-nav-id={item.id}
+            style={rowStyle}
+            aria-label={collapsed ? item.title : undefined}
+            aria-current={isActive ? "page" : undefined}
+            onClick={handleClick}
+            onFocus={() => preloadWorkspaceRoute(linkTo)}
+            onPointerDown={() => preloadWorkspaceRoute(linkTo)}
+            onPointerEnter={() => preloadWorkspaceRoute(linkTo)}
+        >
+            {activePill}
+            {rowContent}
+        </Link>
+    ) : item.disabled ? (
+        <span className={rowClassName} data-nav-id={item.id} style={rowStyle} aria-disabled="true" title={disabledLabel}>
+            {rowContent}
+        </span>
+    ) : (
+        <button type="button" className={rowClassName} data-nav-id={item.id} style={rowStyle} aria-label={collapsed ? item.title : undefined} onClick={handleClick} aria-expanded={hasChildren ? isOpen : undefined}>
+            {activePill}
+            {rowContent}
+        </button>
+    );
+
     return (
         <div className="flex w-full flex-col">
-            {linkTo && !item.disabled ? (
-                <Link
-                    to={linkTo}
-                    className={rowClassName}
-                    data-nav-id={item.id}
-                    style={rowStyle}
-                    aria-label={collapsed ? item.title : undefined}
-                    title={collapsed ? item.title : undefined}
-                    onClick={handleClick}
-                    onFocus={() => preloadWorkspaceRoute(linkTo)}
-                    onPointerDown={() => preloadWorkspaceRoute(linkTo)}
-                    onPointerEnter={() => preloadWorkspaceRoute(linkTo)}
-                >
-                    {activePill}
-                    {rowContent}
-                </Link>
-            ) : item.disabled ? (
-                <span className={rowClassName} data-nav-id={item.id} style={rowStyle} aria-disabled="true" title={disabledLabel}>
-                    {rowContent}
-                </span>
-            ) : (
-                <button type="button" className={rowClassName} data-nav-id={item.id} style={rowStyle} aria-label={collapsed ? item.title : undefined} title={collapsed ? item.title : undefined} onClick={handleClick} aria-expanded={hasChildren ? isOpen : undefined}>
-                    {activePill}
-                    {rowContent}
-                </button>
-            )}
+            {collapsed ? <WorkspaceSidebarTooltip title={item.title}>{control}</WorkspaceSidebarTooltip> : control}
 
             {hasChildren && !collapsed ? (
                 <div className={cn("grid transition-[grid-template-rows,opacity] duration-300 ease-in-out", isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
@@ -227,36 +233,22 @@ function NavItem({
 }
 
 function NavGroup({ group, activeId, onNavigate, onOpenSearch, collapsed }: { group: WorkspaceNavGroup; activeId: string; onNavigate: () => void; onOpenSearch: () => void; collapsed: boolean }) {
-    const [isOpen, setIsOpen] = useState(true);
-    const hasActive = group.items.some((item) => item.id === activeId || (item.id === "settings" && activeId.startsWith("settings:")));
-
-    // 激活项所在分组自动展开，保证当前位置可见。
-    useEffect(() => {
-        if (hasActive) setIsOpen(true);
-    }, [hasActive]);
-
     const content = (
-        <div className="flex flex-col gap-2">
+        <div className="app-workspace-nav-group-list flex flex-col gap-1">
             {group.items.map((item) => (
                 <NavItem key={item.id} item={item} activeId={activeId} onSelect={onNavigate} onOpenSearch={onOpenSearch} collapsed={collapsed} />
             ))}
         </div>
     );
 
-    // 无标题分组（核心导航入口）常驻展示，不做折叠。
     if (!group.heading || collapsed) {
         return <div className="app-workspace-nav-group flex shrink-0 flex-col" data-nav-group-heading={group.heading || ""}>{content}</div>;
     }
 
     return (
         <div className="app-workspace-nav-group flex shrink-0 flex-col" data-nav-group-heading={group.heading}>
-            <button type="button" onClick={() => setIsOpen((open) => !open)} aria-expanded={isOpen} className="app-workspace-nav-group-toggle select-none">
-                <span className="app-workspace-nav-group-label">{group.heading}</span>
-                <ChevronRight className={cn("size-3.5 shrink-0 text-foreground/35 transition-transform duration-200", isOpen && "rotate-90")} strokeWidth={2} />
-            </button>
-            <div className={cn("grid transition-[grid-template-rows,opacity] duration-300 ease-in-out", isOpen ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0")}>
-                <div className="min-h-0 overflow-hidden pt-0.5">{content}</div>
-            </div>
+            <span className="app-workspace-nav-section-heading">{group.heading}</span>
+            {content}
         </div>
     );
 }
@@ -266,13 +258,16 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
     const setTheme = useThemeStore((state) => state.setTheme);
     const themeActionLabel = theme === "dark" ? "切换到浅色模式" : "切换到深色模式";
     const { pathname } = useLocation();
-    const [searchParams] = useSearchParams();
     const features = useUserStore((state) => state.features);
+    const settingsOpen = useSettingsModalStore((state) => state.open);
+    const updater = useDesktopUpdate();
+    const hasPendingUpdate = shouldShowDesktopUpdaterControls(updater.snapshot);
+
     useEffect(() => {
         syncActiveClientPlugins();
     }, []);
     const pluginSidebarEntries = usePluginSlot("app.sidebar");
-    const { groups: baseGroups, footer } = useMemo(() => buildNav(features), [features]);
+    const { groups: baseGroups } = useMemo(() => buildNav(features), [features]);
     const groups = useMemo(() => {
         if (!pluginSidebarEntries.length) return baseGroups;
         return [
@@ -290,11 +285,10 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
     }, [baseGroups, pluginSidebarEntries]);
 
     const rawSlug = pathname.split("/").filter(Boolean)[0] || "home";
-    // `/project` is the LibTV-compatible alias for the existing canvas library route.
     const slug = rawSlug === "project" ? "canvas" : rawSlug === "launch" ? "create" : rawSlug;
-    const section = searchParams.get("section");
     const matchedPluginNav = pluginSidebarEntries.find((entry) => pathname === entry.payload.path || pathname.startsWith(`${entry.payload.path}/`));
-    const activeId = matchedPluginNav ? matchedPluginNav.payload.id : slug === "settings" && section ? `settings:${section}` : slug;
+    const activeId = matchedPluginNav ? matchedPluginNav.payload.id : slug;
+    const settingsActive = settingsOpen || slug === "settings" || slug === "agents";
 
     const scrollRef = useRef<HTMLDivElement>(null);
     const [scrollState, setScrollState] = useState({ hasTopFade: false, hasBottomFade: false });
@@ -311,34 +305,63 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
         handleScroll();
     }, [groups]);
 
+    const settingsShortcut = getSettingsShortcutLabel();
+    const settingsButton = (
+        <button
+            type="button"
+            className={cn(
+                "app-workspace-nav-link app-workspace-settings-trigger group relative flex w-full items-center justify-between gap-2 rounded-[var(--r-md)] text-[var(--fs-body)] transition-[color,background-color] duration-150 select-none",
+                collapsed && "is-collapsed",
+                settingsActive && "is-active",
+            )}
+            data-nav-id="settings"
+            aria-label={collapsed ? `设置（${settingsShortcut}）` : "设置"}
+            aria-haspopup="dialog"
+            aria-expanded={settingsOpen}
+            onClick={() => {
+                onNavigate();
+                navigateToSettings({ section: "last" });
+            }}
+        >
+            <span className="app-workspace-nav-main flex min-w-0 items-center gap-2.5">
+                <span className="app-workspace-nav-icon relative" aria-hidden="true">
+                    <Settings className="size-4 shrink-0" strokeWidth={1.8} />
+                    {hasPendingUpdate ? <span className="app-workspace-settings-update-dot" aria-hidden="true" /> : null}
+                </span>
+                {!collapsed ? <span className="app-workspace-nav-title truncate">设置</span> : null}
+            </span>
+            {!collapsed ? <Kbd className="app-workspace-settings-kbd hidden group-hover:inline-flex">{settingsShortcut}</Kbd> : null}
+        </button>
+    );
+
     return (
         <div className={cn("app-workspace-sidebar-nav flex h-full shrink-0 flex-col", collapsed && "is-collapsed")}>
             <WorkspaceSwitcher collapsed={collapsed} onNavigate={onNavigate} onExpand={onExpand} onCollapse={onCollapse} />
 
             <LayoutGroup id="workspace-sidebar-nav">
-            <div
-                ref={scrollRef}
-                onScroll={handleScroll}
-                className={cn("app-workspace-sidebar-scroll-area flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-3 pb-3 pt-7", collapsed && "is-collapsed", scrollState.hasTopFade && "has-top-fade", scrollState.hasBottomFade && "has-bottom-fade")}
-            >
-                {groups.map((group, index) => (
-                    <NavGroup key={index} group={group} activeId={activeId} onNavigate={onNavigate} onOpenSearch={onOpenSearch} collapsed={collapsed} />
-                ))}
-            </div>
+                <div
+                    ref={scrollRef}
+                    onScroll={handleScroll}
+                    className={cn(
+                        "app-workspace-sidebar-scroll-area flex min-h-0 flex-1 flex-col overflow-y-auto",
+                        collapsed && "is-collapsed",
+                        scrollState.hasTopFade && "has-top-fade",
+                        scrollState.hasBottomFade && "has-bottom-fade",
+                    )}
+                >
+                    {groups.map((group, index) => (
+                        <NavGroup key={index} group={group} activeId={activeId} onNavigate={onNavigate} onOpenSearch={onOpenSearch} collapsed={collapsed} />
+                    ))}
+                </div>
             </LayoutGroup>
 
-            <div className="app-workspace-sidebar-footer shrink-0 px-3 py-3">
-                <OnboardingEntry compact={collapsed} />
-                {footer.length ? (
-                    <div className="flex flex-col gap-0.5">
-                        {footer.map((item) => (
-                            <NavItem key={item.id} item={item} activeId={activeId} onSelect={onNavigate} onOpenSearch={onOpenSearch} collapsed={collapsed} />
-                        ))}
-                    </div>
-                ) : null}
-                <WorkspaceSidebarSocialLinks collapsed={collapsed} onExpand={onExpand} />
+            <div className="app-workspace-sidebar-footer shrink-0">
+                <div className="app-workspace-sidebar-settings-row">
+                    {collapsed ? <WorkspaceSidebarTooltip title={`设置（${settingsShortcut}）`}>{settingsButton}</WorkspaceSidebarTooltip> : settingsButton}
+                </div>
                 <div className={cn("app-workspace-sidebar-utility-row", collapsed && "is-collapsed")}>
                     <WorkspaceSidebarUpdate collapsed={collapsed} leading={<WorkspaceSidebarAccount collapsed={collapsed} />} />
+                    <WorkspaceSidebarHelp collapsed={collapsed} />
                     <WorkspaceSidebarTooltip title={themeActionLabel}>
                         <span className="app-workspace-theme-trigger">
                             <AnimatedThemeToggler theme={theme} onThemeChange={setTheme} aria-label={themeActionLabel} className="app-workspace-theme-action">

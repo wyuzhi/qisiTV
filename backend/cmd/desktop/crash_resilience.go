@@ -16,6 +16,7 @@ import (
 	"infinite-canvas/backend/internal/diagnostics"
 
 	"github.com/wailsapp/wails/v2/pkg/menu"
+	"github.com/wailsapp/wails/v2/pkg/menu/keys"
 	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -24,6 +25,7 @@ const (
 	lastCrashReadyEventName    = "diagnostics:last-crash-ready"
 	requestReloadEventName     = "desktop:request-reload"
 	reloadAckEventName         = "desktop:reload-ack"
+	openSettingsEventName      = "desktop:open-settings"
 	rendererGracefulReloadWait = 1500 * time.Millisecond
 )
 
@@ -210,16 +212,32 @@ func (a *DesktopApp) ReloadWindow(safeMode bool) error {
 	return nil
 }
 
+func (a *DesktopApp) emitOpenSettings() {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	ctx := a.wailsCtx
+	a.mu.Unlock()
+	if ctx != nil && ctx.Value("events") != nil && ctx.Value("frontend") != nil {
+		wailsruntime.EventsEmit(ctx, openSettingsEventName)
+	}
+}
+
 func desktopApplicationMenu(app *DesktopApp) *menu.Menu {
 	// Keep Windows dark chrome completely clean (setting a top-level Win32 menu
 	// bar adds a light system strip inside the window). macOS puts menus in the
 	// global OS menu bar so we preserve standard App + Edit menus plus our
-	// troubleshooting submenu.
+	// workspace settings and troubleshooting submenus.
 	if runtime.GOOS != "darwin" {
 		return nil
 	}
 	root := menu.NewMenu()
 	root.Append(menu.AppMenu())
+	fileMenu := root.AddSubmenu("文件")
+	fileMenu.AddText("设置…", keys.CmdOrCtrl(","), func(_ *menu.CallbackData) {
+		app.emitOpenSettings()
+	})
 	root.Append(menu.EditMenu())
 	troubleshoot := root.AddSubmenu("故障排查")
 	troubleshoot.AddText("导出诊断包（不含前端日志）", nil, func(_ *menu.CallbackData) {

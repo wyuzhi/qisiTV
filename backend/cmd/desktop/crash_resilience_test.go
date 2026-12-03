@@ -227,3 +227,33 @@ func TestReloadWindowAckPreventsDoubleReloadAndUnresponsiveFallsBack(t *testing.
 		t.Fatal("expected SafeModeRequested=true to remain armed for browser-level fallback reload")
 	}
 }
+
+func TestDesktopApplicationMenuIncludesSettingsShortcutOnDarwin(t *testing.T) {
+	app := newDesktopApp(t.TempDir())
+	root := desktopApplicationMenu(app)
+	if root == nil {
+		// Non-darwin keeps native Win32/Linux chrome menu-less.
+		return
+	}
+	found := false
+	for _, top := range root.Items {
+		if top.SubMenu == nil {
+			continue
+		}
+		for _, item := range top.SubMenu.Items {
+			if strings.Contains(item.Label, "设置") && item.Accelerator != nil && item.Accelerator.Key == "," {
+				found = true
+				break
+			}
+		}
+	}
+	if !found {
+		t.Fatal("expected macOS application menu to include Settings item with Cmd+, shortcut")
+	}
+
+	// Ensure emitting open-settings before Wails attaches events/frontend safely no-ops.
+	app.mu.Lock()
+	app.wailsCtx = context.Background()
+	app.mu.Unlock()
+	app.emitOpenSettings()
+}

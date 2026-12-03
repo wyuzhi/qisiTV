@@ -6,6 +6,7 @@ import { Link, useNavigate, useSearchParams } from "react-router";
 import { buildCanvasAgentMentionReferences } from "@/lib/canvas/canvas-resource-references";
 import { listCanvasWorkspaceProjectRoots } from "@/lib/canvas/canvas-workspace-project";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
+import { navigateToSettings } from "@/lib/settings-navigation";
 import { CanvasAssistantSidebar, type AssistantPageStarter } from "@/pages/canvas/canvas-assistant-sidebar";
 import { useCanvasAssistant } from "@/pages/canvas/use-canvas-assistant";
 import { useCanvasAssistantContinuation } from "@/pages/canvas/use-canvas-assistant-continuation";
@@ -274,7 +275,7 @@ export default function CreatePage() {
                 onLocateNodes={handleLocateNodes}
                 onOpenInCanvas={canvasId ? () => void navigate(`/canvas/${encodeURIComponent(canvasId)}?start=agent`) : undefined}
                 onRunProposal={runAssistantProposal}
-                onOpenModelSettings={() => void navigate("/settings?section=channels")}
+                onOpenModelSettings={() => navigateToSettings({ section: "models" })}
             />
             {archiveOpen ? <CreationConversationArchiveDrawer onClose={() => setArchiveOpen(false)} /> : null}
         </>

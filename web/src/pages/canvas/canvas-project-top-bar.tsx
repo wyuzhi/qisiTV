@@ -12,6 +12,7 @@ import { downloadCanvasProjectsMediaByIds } from "@/lib/canvas/canvas-batch-down
 import { exportCanvasProjectsByIds } from "@/lib/canvas/canvas-export";
 import { resolveWorkspaceExportCanvasIds } from "@/lib/canvas/canvas-workspace-project";
 import { loadCanvasProjectForEditing } from "@/services/local-workspace-sync";
+import { getSettingsShortcutLabel, navigateToSettings } from "@/lib/settings-navigation";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useCanvasThemeStore } from "@/stores/canvas/use-canvas-theme-store";
 import type { CanvasMediaPerformanceMode } from "@/types/canvas";
@@ -230,6 +231,16 @@ export function CanvasTopBar({
                                 items: [
                                     { key: "home", label: <Link to="/">回到主页</Link> },
                                     { key: "projects", label: <Link to="/canvas">全部项目</Link> },
+                                    {
+                                        key: "settings",
+                                        label: (
+                                            <span className="inline-flex items-center justify-center gap-1.5">
+                                                <span>设置</span>
+                                                <span className="text-xs opacity-50">{getSettingsShortcutLabel()}</span>
+                                            </span>
+                                        ),
+                                        onClick: () => navigateToSettings({ section: "last" }),
+                                    },
                                     { type: "divider" },
                                     { key: "new", label: <Link to="/canvas?mode=new">创建新项目</Link> },
                                     ...(currentCanvasId ? [

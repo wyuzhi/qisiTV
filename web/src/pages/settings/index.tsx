@@ -1,22 +1,54 @@
 import { App, Button } from "antd";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Bug, Database, FileText, HardDrive, Plug, SlidersHorizontal, UserRound } from "lucide-react";
 import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 
+import { AccountBalancePane } from "@/components/account-settings/account-balance-pane";
+import { GeneralSettingsPane } from "@/components/account-settings/general-settings-pane";
+import "@/components/account-settings/account-settings.css";
+import { PageHeader } from "@/components/layout/workspace-page";
+import { AgentsIntegrationPane } from "@/pages/agents";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { ChannelSettingsPane, channelValidationError, focusInvalidChannelField, isChannelReady } from "./channel-settings-pane";
-import { ModelDefaultGrid } from "./model-default-grid";
 import DiagnosticsPanel from "./diagnostics-panel";
+import { ModelDefaultGrid } from "./model-default-grid";
 import { PromptPreferencesPane } from "./prompt-preferences-pane";
 import { StorageSettingsPane } from "./storage-settings-pane";
-import { PageHeader } from "@/components/layout/workspace-page";
 
-type ConfigSectionKey = "channels" | "prompts" | "storage" | "diagnostics";
+type ConfigSectionKey = "general" | "channels" | "prompts" | "storage" | "diagnostics" | "account" | "mcp";
 
 export function isConfigSection(value: string | null): value is ConfigSectionKey {
-    return value === "channels" || value === "prompts" || value === "storage" || value === "diagnostics";
+    return (
+        value === "general" ||
+        value === "channels" ||
+        value === "prompts" ||
+        value === "storage" ||
+        value === "diagnostics" ||
+        value === "account" ||
+        value === "mcp"
+    );
 }
+
+function resolveRequestedSection(value: string | null): ConfigSectionKey {
+    if (value === "models") return "channels";
+    if (value === "preferences") return "prompts";
+    return isConfigSection(value) ? value : "channels";
+}
+
+const pageNavItems: Array<{
+    id: ConfigSectionKey;
+    label: string;
+    icon: typeof Database;
+}> = [
+    { id: "general", label: "通用设置", icon: SlidersHorizontal },
+    { id: "account", label: "账号与余额", icon: UserRound },
+    { id: "channels", label: "模型与渠道", icon: Database },
+    { id: "prompts", label: "提示词偏好", icon: FileText },
+    { id: "storage", label: "存储与缓存", icon: HardDrive },
+    { id: "mcp", label: "外部工具 (MCP)", icon: Plug },
+    { id: "diagnostics", label: "问题诊断", icon: Bug },
+];
 
 export default function SettingsPage() {
     const { message } = App.useApp();
@@ -24,20 +56,21 @@ export default function SettingsPage() {
     const [searchParams, setSearchParams] = useSearchParams();
     const requestedSection = searchParams.get("section");
     const customChannelsEnabled = useUserStore((state) => state.features.customChannelsEnabled);
-    const initialSection = isConfigSection(requestedSection) ? requestedSection : "channels";
+    const initialSection = resolveRequestedSection(requestedSection);
     const [activeTab, setActiveTab] = useState<ConfigSectionKey>(initialSection);
     const config = useConfigStore((state) => state.config);
     const effectiveConfig = useEffectiveConfig();
     const updateConfig = useConfigStore((state) => state.updateConfig);
     const shouldPromptContinue = searchParams.get("continue") === "1";
     const userChannels = config.channels.filter((channel) => channel.scope !== "system");
+
     useLayoutEffect(() => {
         document.body.classList.add("app-user-overlays");
         return () => document.body.classList.remove("app-user-overlays");
     }, []);
 
     useEffect(() => {
-        setActiveTab(isConfigSection(requestedSection) ? requestedSection : "channels");
+        setActiveTab(resolveRequestedSection(requestedSection));
     }, [requestedSection]);
 
     const selectSection = (section: ConfigSectionKey) => {
@@ -65,6 +98,18 @@ export default function SettingsPage() {
     };
 
     const panes: Record<Exclude<ConfigSectionKey, "diagnostics">, ReactNode> = {
+        general: (
+            <SettingsPane>
+                <PageHeader title="通用设置" />
+                <GeneralSettingsPane active={activeTab === "general"} />
+            </SettingsPane>
+        ),
+        account: (
+            <SettingsPane>
+                <PageHeader title="账号与余额" />
+                <AccountBalancePane />
+            </SettingsPane>
+        ),
         channels: (
             <SettingsPane>
                 <ChannelSettingsPane onOpenDiagnostics={() => selectSection("diagnostics")} />
@@ -80,14 +125,21 @@ export default function SettingsPage() {
         ),
         prompts: (
             <SettingsPane>
-                <PageHeader title="提示词与反推指令" />
+                <PageHeader title="提示词偏好" />
                 <PromptPreferencesPane />
             </SettingsPane>
         ),
         storage: (
             <SettingsPane>
-                <PageHeader title="存储设置" />
+                <PageHeader title="存储与缓存" />
                 <StorageSettingsPane />
+            </SettingsPane>
+        ),
+        mcp: (
+            <SettingsPane>
+                <div className="agents-page">
+                    <AgentsIntegrationPane />
+                </div>
             </SettingsPane>
         ),
     };
@@ -98,15 +150,29 @@ export default function SettingsPage() {
 
     return (
         <main className="settings-page app-workspace-page app-user-workspace app-section-page flex h-full min-h-0 flex-col text-foreground">
-                {shouldPromptContinue ? <div className="settings-topbar shrink-0">
+            {shouldPromptContinue ? (
+                <div className="settings-topbar shrink-0">
                     <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-                        {shouldPromptContinue ? <>
                         <Button icon={<ArrowLeft className="size-4" />} onClick={() => navigate(-1)}>返回创作</Button>
                         <Button type="primary" onClick={finishConfig}>保存并返回</Button>
-                        </> : null}
                     </div>
-                </div> : null}
+                </div>
+            ) : null}
             <div className="settings-library-frame flex min-h-0 flex-1 flex-col md:flex-row">
+                <nav className="settings-page-nav" aria-label="设置分类">
+                    {pageNavItems.map(({ id, label, icon: Icon }) => (
+                        <button
+                            key={id}
+                            type="button"
+                            className="settings-page-nav-button"
+                            aria-current={activeTab === id ? "page" : undefined}
+                            onClick={() => selectSection(id)}
+                        >
+                            <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
+                            <span>{label}</span>
+                        </button>
+                    ))}
+                </nav>
                 <section className="settings-content flex min-h-0 min-w-0 flex-1 flex-col">
                     <div className="app-workspace-scroll app-section-page-content min-h-0 flex-1 overflow-y-auto overscroll-contain">
                         <div className="settings-pane-root mx-auto w-full max-w-none">

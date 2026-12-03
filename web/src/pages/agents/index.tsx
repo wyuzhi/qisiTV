@@ -33,7 +33,7 @@ function clientStatus(clients: AgentClient[], integration?: AgentIntegration) {
     return { label: integration ? agentIntegrationStatusLabel(integration) : "未连接", tone: "neutral" } as const;
 }
 
-export default function AgentsPage() {
+export function AgentsIntegrationPane({ embedded = false }: { embedded?: boolean }) {
     const { message } = App.useApp();
     const copyText = useCopyText();
     const [selected, setSelected] = useState<AgentClientKind | "cli">("cli");
@@ -117,11 +117,23 @@ export default function AgentsPage() {
         setOpen(true);
     }
 
+    const cliAction = cli?.available && !unsupported ? (
+        <Button type="text" icon={<Terminal size={16} />} onClick={() => showDrawer("cli")}>命令行工具</Button>
+    ) : null;
+
     return (
-        <WorkspacePage className="agents-page">
-            <PageHeader title="BeefTV MCP" actions={cli?.available && !unsupported && (
-                <Button type="text" icon={<Terminal size={16} />} onClick={() => showDrawer("cli")}>命令行工具</Button>
-            )} />
+        <>
+            {embedded ? (
+                <div className="account-embedded-section-bar">
+                    <div>
+                        <h3>外部 Agent 连接</h3>
+                        <p>连接 Codex、Claude Code、Cursor 或命令行工具协作操作画布</p>
+                    </div>
+                    {cliAction}
+                </div>
+            ) : (
+                <PageHeader title="外部工具 (MCP)" actions={cliAction} />
+            )}
             {unsupported ? (
                 <EmptyState icon={Plug} title="当前版本还不支持" description="更新到新版本后就能在这里连接 Codex、Claude Code 和 Cursor。" />
             ) : (
@@ -240,6 +252,14 @@ export default function AgentsPage() {
                     </div>
                 ))}
             </DetailDrawer>
+        </>
+    );
+}
+
+export default function AgentsPage() {
+    return (
+        <WorkspacePage className="agents-page">
+            <AgentsIntegrationPane />
         </WorkspacePage>
     );
 }

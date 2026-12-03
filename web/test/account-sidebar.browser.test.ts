@@ -501,7 +501,7 @@ test("opening sidebar account modal never auto-starts OAuth; explicit login, cha
         await modal.getByText("测试账号").waitFor();
         expect(startCalls).toBe(1);
 
-        await modal.getByRole("button", { name: "模型", exact: true }).click();
+        await modal.getByRole("button", { name: "模型与渠道", exact: true }).click();
         await modal.getByText("模型同步失败").waitFor();
         expect(catalogReads).toBe(1);
 
@@ -529,7 +529,7 @@ test("catalog_failed keeps authenticated account identity/wallet and retries bac
         expect(await modal.getByRole("button", { name: "余额与用量" }).isDisabled()).toBe(false);
         expect(await modal.innerText()).toContain("模型列表读取失败，请重试");
 
-        await modal.getByRole("button", { name: "模型", exact: true }).click();
+        await modal.getByRole("button", { name: "模型与渠道", exact: true }).click();
         await modal.getByText("模型同步失败").waitFor();
         await modal.getByRole("button", { name: "重试同步", exact: true }).click();
         await modal.getByText("已连接，模型已同步到本地").waitFor();
@@ -548,7 +548,7 @@ test("connection_error with catalogFailed=true retries backend finalize from mod
         await page.getByRole("button", { name: "登录 BeefTV", exact: true }).click();
         const modal = page.locator(".account-settings-modal");
         await modal.waitFor();
-        await modal.getByRole("button", { name: "模型", exact: true }).click();
+        await modal.getByRole("button", { name: "模型与渠道", exact: true }).click();
         await modal.getByText("模型同步失败").waitFor();
         await modal.getByRole("button", { name: "重试同步", exact: true }).click();
         await modal.getByText("已连接，模型已同步到本地").waitFor();
@@ -585,58 +585,110 @@ test("stale background poll cannot overwrite a newer connection action result", 
     }
 }, 30000);
 
-test("collapsing sidebar resets expanded social links without stealing focus from the collapse button", async () => {
+test("collapsing sidebar closes help popover without stealing focus from the collapse button", async () => {
     const page = await browser.newPage({ viewport: { width: 960, height: 760 } });
     try {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(server.url.toString());
-        await page.getByRole("button", { name: "联系我们" }).click();
-        await page.getByRole("button", { name: "收起联系方式" }).waitFor();
+        await page.getByRole("button", { name: "帮助与反馈" }).click();
+        await page.getByRole("menuitem", { name: "使用文档" }).waitFor();
 
         const collapseBtn = page.getByRole("button", { name: "切换侧栏收起" });
         await collapseBtn.click();
         expect(await collapseBtn.evaluate((el) => document.activeElement === el)).toBe(true);
 
         await collapseBtn.click();
-        const contactBtn = page.getByRole("button", { name: "联系我们" });
-        expect(await contactBtn.getAttribute("aria-expanded")).toBe("false");
+        const helpBtn = page.getByRole("button", { name: "帮助与反馈" });
+        expect(await helpBtn.getAttribute("aria-expanded")).toBe("false");
     } finally {
         await page.close();
     }
 }, 30000);
 
-test("social links show matching tooltips above the icons without changing their destinations", async () => {
-    const page = await browser.newPage({ viewport: { width: 960, height: 760 } });
+test("sidebar exposes explicit Settings entry opening General/Proxy directly and consolidates help links cleanly", async () => {
+    const page = await browser.newPage({ viewport: { width: 1080, height: 760 } });
     try {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(new URL("?utility", server.url).toString());
-        await page.getByRole("button", { name: "联系我们" }).click();
 
-        const website = page.getByRole("link", { name: "打开 BeefTV 官网" });
-        const officialX = page.getByRole("link", { name: "打开官方X账号" });
-        const github = page.getByRole("link", { name: "打开 BeefTV GitHub 仓库" });
-        for (const [link, label, href] of [
-            [website, "BeefTV 官网", "https://beeftv.cn/"],
-            [github, "点点 star", "https://github.com/glanderness/BeefTV"],
-            [officialX, "官方X账号", "https://x.com/beefnoode"],
-        ] as const) {
-            expect(await link.getAttribute("href")).toBe(href);
-            expect(await link.getAttribute("title")).toBeNull();
-            await link.hover();
-            const tooltip = page.locator(".app-workspace-sidebar-tooltip").getByText(label, { exact: true });
-            await tooltip.waitFor({ state: "visible" });
-            const linkBounds = (await link.boundingBox())!;
-            await page.waitForFunction(({ label, linkTop }) =>
-                Array.from(document.querySelectorAll(".app-workspace-sidebar-tooltip .app-workspace-sidebar-tooltip-content")).some((hint) =>
-                    hint.textContent?.trim() === label && hint.getBoundingClientRect().bottom < linkTop,
-                ), { label, linkTop: linkBounds.y }, { timeout: 5000 });
+        // Main sidebar stays focused without low-frequency settings clutter.
+        expect(await page.locator('[data-nav-id="settings:channels"]').count()).toBe(0);
+        expect(await page.locator('[data-nav-id="settings:storage"]').count()).toBe(0);
+        expect(await page.locator('[data-nav-id="agents"]').count()).toBe(0);
+
+        // Explicit Settings button opens unified Settings directly to General (with Network Proxy visible).
+        await page.getByRole("button", { name: "设置", exact: true }).click();
+        const modal = page.locator(".account-settings-modal");
+        await modal.waitFor();
+        await modal.getByRole("heading", { name: "通用设置", exact: true }).waitFor();
+        await modal.getByRole("radiogroup", { name: "网络代理" }).waitFor();
+
+        const audio = modal.getByRole("radiogroup", { name: "视频默认生成声音" });
+        await audio.getByText("跟随模型", { exact: true }).waitFor();
+        expect(await audio.getByRole("radio", { name: "跟随模型" }).isChecked()).toBe(true);
+        const saveAudio = page.waitForResponse(response =>
+            response.url().endsWith("/api/workspace/settings") && response.request().method() === "PATCH");
+        await audio.getByText("默认关闭", { exact: true }).click();
+        expect((await saveAudio).ok()).toBe(true);
+        expect(workspacePreferences.videoDefaultAudio).toBe("off");
+
+        // All unified sections are reachable inside the same dialog.
+        for (const label of ["账号与余额", "模型与渠道", "提示词偏好", "存储与缓存", "外部工具 (MCP)", "问题诊断"]) {
+            await modal.getByRole("button", { name: label, exact: true }).click();
+            await modal.getByRole("heading", { name: label, exact: true }).waitFor();
         }
-        await website.focus();
-        await page.locator(".app-workspace-sidebar-tooltip").getByText("BeefTV 官网", { exact: true }).waitFor({ state: "visible" });
+        await modal.locator(".ant-modal-close").click();
+        await modal.waitFor({ state: "hidden" });
+
+        // Help menu consolidates docs, onboarding, website, GitHub, X, and WeChat cleanly.
+        await page.getByRole("button", { name: "帮助与反馈", exact: true }).click();
+        const menu = page.locator(".app-workspace-help-menu");
+        await menu.waitFor();
+        for (const [name, href] of [
+            ["使用文档", "https://docs.beeftv.cn/"],
+            ["BeefTV 官网", "https://beeftv.cn/"],
+            ["GitHub 仓库", "https://github.com/glanderness/BeefTV"],
+            ["官方 X 账号", "https://x.com/beefnoode"],
+        ] as const) {
+            const link = menu.getByRole("menuitem", { name });
+            expect(await link.getAttribute("href")).toBe(href);
+        }
+        await menu.getByRole("menuitem", { name: "微信联系与反馈群" }).click();
+        await menu.getByAltText("个人微信二维码").waitFor();
     } finally {
         await page.close();
     }
 }, 30000);
+
+test("workspace search shortcut preserves an open model service draft", async () => {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 850 } });
+    try {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.goto(new URL("?shell", server.url).toString());
+        const search = page.getByPlaceholder(/搜索页面、设置或操作/);
+        await page.keyboard.press("Control+k");
+        await search.waitFor();
+        await page.keyboard.press("Escape");
+        await search.waitFor({ state: "hidden" });
+        await page.getByRole("button", { name: "设置", exact: true }).click();
+        await page.getByRole("button", { name: "模型与渠道", exact: true }).click();
+        await page.getByRole("button", { name: "添加模型服务", exact: true }).first().click();
+        const name = page.getByRole("textbox", { name: "连接名称", exact: true });
+        await name.fill("待保存的模型服务");
+        for (const shortcut of ["Control+k", "Meta+k"]) {
+            await page.keyboard.press(shortcut);
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            expect(await search.isVisible()).toBe(false);
+            expect(await name.inputValue({ timeout: 1500 })).toBe("待保存的模型服务");
+        }
+        await page.keyboard.press("Escape");
+        await name.waitFor({ state: "hidden" });
+        await page.keyboard.press("Control+k");
+        await search.waitFor();
+    } finally {
+        await page.close();
+    }
+}, 15000);
 
 test("sidebar utility icons show the shared tooltip above the control", async () => {
     const page = await browser.newPage({ viewport: { width: 960, height: 760 } });
