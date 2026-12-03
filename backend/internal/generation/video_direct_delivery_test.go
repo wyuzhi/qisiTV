@@ -50,8 +50,8 @@ func TestBeefTVVideoDeliveryKeepsTaskAcrossExpiredURLsByQueryingAPI(t *testing.T
 						if polls >= 3 {
 							signature = "fresh"
 						}
-						if r.Header.Get(beefTVVideoDeliveryHeader) != "direct" {
-							t.Error("missing direct status request")
+						if r.Header.Get("X-Beeftv-Video-Delivery") != "" {
+							t.Error("unexpected legacy direct delivery header")
 						}
 						_ = json.NewEncoder(w).Encode(map[string]any{"id": "original", "status": "completed", "video_url": media.URL + "/result.mp4?signature=" + signature})
 					default:
@@ -259,15 +259,11 @@ func TestBeefTVVideoStallSwitchesToBackup(t *testing.T) {
 	}
 }
 
-func TestBeefTVVideoOptInOnlyAtVideoStatusEndpoint(t *testing.T) {
+func TestBeefTVVideoNeverSendsLegacyDirectDeliveryHeader(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		want := ""
-		if r.Method == http.MethodGet && r.URL.Path == "/v1/videos/original" {
-			want = "direct"
-		}
-		if got := r.Header.Get(beefTVVideoDeliveryHeader); got != want {
-			t.Errorf("%s %s opt-in = %q want %q", r.Method, r.URL.Path, got, want)
+		if got := r.Header.Get("X-Beeftv-Video-Delivery"); got != "" {
+			t.Errorf("%s %s unexpectedly sent X-Beeftv-Video-Delivery=%q", r.Method, r.URL.Path, got)
 		}
 		_, _ = w.Write([]byte(`{"status":"completed"}`))
 	}))
@@ -287,16 +283,6 @@ func TestBeefTVVideoOptInOnlyAtVideoStatusEndpoint(t *testing.T) {
 	} {
 		if _, _, err := ExecuteProtocolBinaryRequest(ctx, config, request); err != nil {
 			t.Fatal(err)
-		}
-	}
-	for _, rawURL := range []string{server.URL + "/v1/videos/original", "https://media.example/v1/videos/original"} {
-		req, err := http.NewRequest(http.MethodGet, rawURL, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		applyBeefTVVideoDeliveryHeader(context.Background(), config, req)
-		if req.Header.Get(beefTVVideoDeliveryHeader) != "" {
-			t.Fatal("opted in a custom provider")
 		}
 	}
 }

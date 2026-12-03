@@ -57,7 +57,7 @@ func TestEveryInstalledVideoProviderUsesUnifiedPublicURLDownload(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
 	payload := unifiedVideoPayload(t)
 	media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "" || r.Header.Get("x-goog-api-key") != "" || r.Header.Get("X-Private-Channel") != "" || r.Header.Get("Cookie") != "" || r.Header.Get(beefTVVideoDeliveryHeader) != "" || r.URL.Query().Get("credential") != "" {
+		if r.Header.Get("Authorization") != "" || r.Header.Get("x-goog-api-key") != "" || r.Header.Get("X-Private-Channel") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("X-Beeftv-Video-Delivery") != "" || r.URL.Query().Get("credential") != "" {
 			t.Error("external media received provider credentials")
 		}
 		if r.URL.Query().Get("signature") != "media-signature" {
@@ -139,7 +139,7 @@ func TestAllOfficialVideoURLsRenewOriginalThirdPartyTask(t *testing.T) {
 			polls, mediaReads, creates := 0, 0, 0
 			media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				mediaReads++
-				if r.Header.Get("Authorization") != "" || r.Header.Get("x-goog-api-key") != "" || r.Header.Get("X-Private-Channel") != "" || r.Header.Get(beefTVVideoDeliveryHeader) != "" {
+				if r.Header.Get("Authorization") != "" || r.Header.Get("x-goog-api-key") != "" || r.Header.Get("X-Private-Channel") != "" || r.Header.Get("X-Beeftv-Video-Delivery") != "" {
 					t.Error("external media received provider credentials")
 				}
 				if r.URL.Query().Get("version") != "4" {
@@ -157,7 +157,7 @@ func TestAllOfficialVideoURLsRenewOriginalThirdPartyTask(t *testing.T) {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
-				if r.URL.Query().Get("delivery") != "" || r.Header.Get(beefTVVideoDeliveryHeader) != "" {
+				if r.URL.Query().Get("delivery") != "" || r.Header.Get("X-Beeftv-Video-Delivery") != "" {
 					t.Error("third-party request used BeefTV delivery protocol")
 				}
 				if r.Header.Get("X-Private-Channel") != "private-fixture" {
