@@ -210,4 +210,47 @@ func TestManagedImageOptionsGenericDeclaredControlsAndOutputFormats(t *testing.T
 	if got := NormalizePixelSize("7:5"); got == "" {
 		t.Fatal("NormalizePixelSize(7:5) returned empty")
 	}
+
+	// Midjourney legacy 3360x1440 must map to 2K 3376x1440 (never downgrade to 1K 1680x720),
+	// and bare ratios under alphabetically sorted multi-channel Values must stay 1K (default tier).
+	mjCatalog := mustNormalizeImageProfile(t, `{
+		"references":{"promptMaxChars":0,"maxImages":1,"maxImageBytes":0,"maskSupported":false},
+		"size":{
+			"parameter":"size",
+			"values":["1024x1024","1552x3104","1680x720","1792x2688","1856x2464","1:1","1:2","2:3","3:4","3376x1440","768x1536","896x1344","928x1232"],
+			"default":"1024x1024",
+			"allowCustom":false,
+			"presets":[
+				{"tier":"1k","ratio":"1:1","size":"1024x1024","width":1024,"height":1024},
+				{"tier":"1k","ratio":"3:4","size":"928x1232","width":928,"height":1232},
+				{"tier":"1k","ratio":"2:3","size":"896x1344","width":896,"height":1344},
+				{"tier":"1k","ratio":"21:9","size":"1680x720","width":1680,"height":720},
+				{"tier":"1k","ratio":"1:2","size":"768x1536","width":768,"height":1536},
+				{"tier":"2k","ratio":"3:4","size":"1856x2464","width":1856,"height":2464},
+				{"tier":"2k","ratio":"2:3","size":"1792x2688","width":1792,"height":2688},
+				{"tier":"2k","ratio":"21:9","size":"3376x1440","width":3376,"height":1440},
+				{"tier":"2k","ratio":"1:2","size":"1552x3104","width":1552,"height":3104}
+			]
+		},
+		"quality":{"supported":false,"values":[],"default":"auto"},
+		"transparentBackground":{"supported":false,"default":false},
+		"responseFormat":{"supported":false},
+		"outputFormat":{"supported":false},
+		"maxOutputs":4,
+		"fixedOutputs":4
+	}`)
+	for rawSize, wantSize := range map[string]string{
+		"3360x1440": "3376x1440",
+		"1:2":       "768x1536",
+		"2:3":       "896x1344",
+		"3:4":       "928x1232",
+	} {
+		opts := managedImageOptions(Input{
+			Config:          Config{Model: "midjourney-v8.2", Size: rawSize, Count: "4"},
+			ImageCapability: mjCatalog,
+		})
+		if got := opts["size"]; got != wantSize {
+			t.Fatalf("managedImageOptions(size=%q) = %v, want %q", rawSize, got, wantSize)
+		}
+	}
 }

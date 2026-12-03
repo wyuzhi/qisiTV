@@ -413,7 +413,10 @@ function imagePresetTierForSelection(profile: ImageCapabilityConfig, size: strin
 
 export function normalizeImageSizeSetting(profile: ImageCapabilityConfig, value?: string) {
     if (profile.size.parameter === "none") return "auto";
-    const candidate = value?.trim() || profile.size.default;
+    let candidate = value?.trim() || profile.size.default;
+    if (candidate.toLowerCase() === "3360x1440" && profile.size.values.includes("3376x1440") && !profile.size.values.includes("3360x1440")) {
+        candidate = "3376x1440";
+    }
     if (profile.size.allowCustom || profile.size.values.includes(candidate)) return candidate;
     return profile.size.default || profile.size.values[0] || "auto";
 }

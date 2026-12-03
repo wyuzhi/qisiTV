@@ -533,16 +533,17 @@ func validateImageTask(profile *ImageCapabilityConfig, input TaskInput) error {
 	if input.Mask != nil && !profile.References.MaskSupported && !localComposite {
 		return kernel.BadAuthRequest("当前图片模型不支持蒙版编辑")
 	}
-	if profile.Size.Parameter != "none" && !profile.Size.AllowCustom && strings.TrimSpace(input.Config.Size) != "" && !containsCapabilityString(profile.Size.Values, input.Config.Size) {
+	sizeValue := canonicalCatalogImageSize(profile.Size.Values, input.Config.Size)
+	if profile.Size.Parameter != "none" && !profile.Size.AllowCustom && strings.TrimSpace(sizeValue) != "" && !containsCapabilityString(profile.Size.Values, sizeValue) {
 		return kernel.BadAuthRequest("图片尺寸不在当前模型支持范围内")
 	}
-	if !sourced && profile.Size.Parameter == "size" && profile.Size.AllowCustom && strings.HasPrefix(modelName, "gpt-image-2") && !containsCapabilityString(profile.Size.Values, input.Config.Size) {
-		if err := validateGPTImage2CustomSize(input.Config.Size); err != nil {
+	if !sourced && profile.Size.Parameter == "size" && profile.Size.AllowCustom && strings.HasPrefix(modelName, "gpt-image-2") && !containsCapabilityString(profile.Size.Values, sizeValue) {
+		if err := validateGPTImage2CustomSize(sizeValue); err != nil {
 			return kernel.BadAuthRequest(err.Error())
 		}
 	}
-	if !sourced && profile.Size.Parameter == "size" && profile.Size.AllowCustom && isMossImageModel(modelName) && !containsCapabilityString(profile.Size.Values, input.Config.Size) {
-		if err := validateMossImageCustomSize(input.Config.Size); err != nil {
+	if !sourced && profile.Size.Parameter == "size" && profile.Size.AllowCustom && isMossImageModel(modelName) && !containsCapabilityString(profile.Size.Values, sizeValue) {
+		if err := validateMossImageCustomSize(sizeValue); err != nil {
 			return kernel.BadAuthRequest(err.Error())
 		}
 	}
@@ -550,7 +551,7 @@ func validateImageTask(profile *ImageCapabilityConfig, input TaskInput) error {
 	if profile.Quality.Supported && quality != "" && !strings.EqualFold(quality, "auto") && !strings.EqualFold(quality, "any") && !imageQualityValueAllowed(profile.Quality.Values, quality) {
 		return kernel.BadAuthRequest("图片质量不在当前模型支持范围内")
 	}
-	if err := validateImagePresetSelection(profile, qualityForImageValidation(quality, profile.Quality.Default), kernel.FirstNonEmpty(input.Config.Size, profile.Size.Default)); err != nil {
+	if err := validateImagePresetSelection(profile, qualityForImageValidation(quality, profile.Quality.Default), kernel.FirstNonEmpty(sizeValue, profile.Size.Default)); err != nil {
 		return err
 	}
 	count, err := strconv.Atoi(strings.TrimSpace(input.Config.Count))
@@ -568,6 +569,14 @@ func qualityForImageValidation(quality string, fallback string) string {
 		return fallback
 	}
 	return kernel.FirstNonEmpty(quality, fallback)
+}
+
+func canonicalCatalogImageSize(values []string, raw string) string {
+	trimmed := strings.TrimSpace(strings.ReplaceAll(raw, "×", "x"))
+	if strings.EqualFold(trimmed, "3360x1440") && containsCapabilityString(values, "3376x1440") && !containsCapabilityString(values, "3360x1440") {
+		return "3376x1440"
+	}
+	return raw
 }
 
 func validateImagePresetSelection(profile *ImageCapabilityConfig, quality, ratio string) error {

@@ -63,6 +63,9 @@ export function ImageSizePicker({
         (profile.size.allowCustom && customPreset && imageTierAvailable(profile, customPreset.tier) && matches(customPreset) ? customPreset : undefined) ||
         presets.find(matches) ||
         presets.find((preset) => preset.size === resolvedLegacySize) ||
+        (profile.size.parameter === "size" && size.includes(":")
+            ? presets.find((preset) => preset.tier === "1k" && preset.ratio === size) || presets.find((preset) => preset.ratio === size)
+            : undefined) ||
         (restoredCustom && imageTierAvailable(profile, restoredCustom.tier) ? restoredCustom : undefined);
     const available = (value: ImageResolutionTier) => imageTierAvailable(profile, value) && (profile.size.allowCustom || presets.some((preset) => preset.tier === value));
     const tier =

@@ -205,6 +205,19 @@ func managedImageSize(profile *ImageCapabilityConfig, raw string) string {
 	if profile.Size.Parameter == "aspect_ratio" {
 		return NormalizeImageAspectRatio(value)
 	}
+	if strings.EqualFold(value, "3360x1440") {
+		has3376, has3360 := false, false
+		for _, allowed := range profile.Size.Values {
+			if strings.EqualFold(allowed, "3376x1440") {
+				has3376 = true
+			} else if strings.EqualFold(allowed, "3360x1440") {
+				has3360 = true
+			}
+		}
+		if has3376 && !has3360 {
+			value = "3376x1440"
+		}
+	}
 	ratioW, ratioH, isRatio := parseImageRatio(value)
 	pixelW, pixelH, isPixel := parseImagePixels(value)
 	if !isRatio {
@@ -220,7 +233,18 @@ func managedImageSize(profile *ImageCapabilityConfig, raw string) string {
 	if isRatio {
 		defaultTier := strings.TrimSpace(profile.Size.Default)
 		for _, preset := range profile.Size.Presets {
+			if strings.EqualFold(preset.Size, defaultTier) && preset.Tier != "" {
+				defaultTier = preset.Tier
+				break
+			}
+		}
+		for _, preset := range profile.Size.Presets {
 			if preset.Ratio == value && preset.Size != "" && (preset.Tier == "" || defaultTier == "" || strings.EqualFold(preset.Tier, defaultTier)) {
+				return preset.Size
+			}
+		}
+		for _, preset := range profile.Size.Presets {
+			if preset.Ratio == value && preset.Size != "" {
 				return preset.Size
 			}
 		}

@@ -252,7 +252,14 @@ test("Midjourney exposes priced 1K and 2K native tiers (no 4K) and preserves dec
     const profile = defaultImageCapabilityConfig("openai-image", "midjourney-v8.2");
     expect(imageSizeLabel("1456x816", profile)).toBe("16:9 · 1K");
     expect(imageSizeLabel("2944x1648", profile)).toBe("16:9 · 2K");
+    expect(imageSizeLabel("960x1200", profile)).toBe("4:5 · 1K");
+    expect(imageSizeLabel("1968x2464", profile)).toBe("4:5 · 2K");
+    expect(imageSizeLabel("1200x960", profile)).toBe("5:4 · 1K");
+    expect(imageSizeLabel("2464x1968", profile)).toBe("5:4 · 2K");
     expect(imageSizeLabel("1680x720", profile)).toBe("21:9 · 1K");
+    expect(imageSizeLabel("3376x1440", profile)).toBe("21:9 · 2K");
+    expect(imageSizeLabel("720x1680", profile)).toBe("9:21 · 1K");
+    expect(imageSizeLabel("1440x3376", profile)).toBe("9:21 · 2K");
     expect(profile.size.presets?.some((preset) => preset.tier === "2k")).toBe(true);
     expect(profile.size.presets?.some((preset) => preset.tier === "4k")).toBe(false);
     expect(profile.size.allowCustom).toBe(false);
