@@ -350,6 +350,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 onPortraitTexture={openPortraitTextureEditor}
                 onCrop={(node) => node.type === CanvasNodeType.Video ? openVideoCrop(node) : setCropNodeId(node.id)}
                 onSplit={(node, params) => void splitImageNode(node, params)}
+                onMatting={readOnly || !generation.canImageMatting ? undefined : (node) => void generation.generateImageMatting(node)}
                 onLayerSplit={readOnly ? undefined : (node) => void generation.generateImageLayers(node)}
                 onUpscale={(node) => setUpscaleNodeId(node.id)}
                 onSuperResolve={createUpscaleProcessingNode}

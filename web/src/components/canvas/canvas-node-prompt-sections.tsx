@@ -43,10 +43,13 @@ export function defaultMode(type: CanvasNodeData["type"]): CanvasGenerationMode 
     return type === CanvasNodeType.Text || type === CanvasNodeType.Skill ? "text" : type === CanvasNodeType.Video ? "video" : type === CanvasNodeType.Audio ? "audio" : "image";
 }
 
-export function promptPlaceholder(mode: CanvasGenerationMode, hasImageContent: boolean, hasTextContent: boolean) {
+export function promptPlaceholder(mode: CanvasGenerationMode, hasImageContent: boolean, hasTextContent: boolean, allowsEmptyPrompt = false) {
     if (mode === "video") return "描述你想要生成的画面内容，可用 @ 引用图片、视频、音频或角色";
     if (mode === "audio") return "描述你想要的音频效果，可用 @ 引用音频";
-    if (mode === "image") return hasImageContent ? "输入新提示词，重新生成当前图片" : "描述要生成的图片内容";
+    if (mode === "image") {
+        if (allowsEmptyPrompt) return "当前模型无需提示词，连接参考图后可直接点击生成";
+        return hasImageContent ? "输入新提示词，重新生成当前图片" : "描述要生成的图片内容";
+    }
     return hasTextContent ? "请输入你想要将本段文本修改成什么" : "请输入你想要生成的文本内容";
 }
 
@@ -243,6 +246,7 @@ type PromptEditorSectionProps = {
     autoLinkEnabled: boolean;
     hasImageContent: boolean;
     hasTextContent: boolean;
+    allowsEmptyPrompt?: boolean;
     currentModelCompatibilityError: string;
     livePreflightError: string;
     needsRecoverySection: boolean;
@@ -283,6 +287,7 @@ export function CanvasNodePromptEditorSection({
     autoLinkEnabled,
     hasImageContent,
     hasTextContent,
+    allowsEmptyPrompt = false,
     currentModelCompatibilityError,
     livePreflightError,
     needsRecoverySection,
@@ -361,7 +366,7 @@ export function CanvasNodePromptEditorSection({
                         ? "thin-scrollbar h-full w-full resize-none overflow-y-auto border-none bg-transparent px-3 py-2.5 !outline-none !ring-0 !shadow-none focus:!outline-none focus:!ring-0 focus:!shadow-none placeholder:text-current placeholder:opacity-35"
                         : "thin-scrollbar h-full w-full resize-none overflow-y-auto border-none bg-transparent px-2.5 py-1.5 !outline-none !ring-0 !shadow-none focus:!outline-none focus:!ring-0 focus:!shadow-none placeholder:text-current placeholder:opacity-35"}
                     style={{ color: theme.node.text, outline: "none", boxShadow: "none", fontSize, lineHeight: "var(--canvas-composer-ui-lh, 1.5)" }}
-                    placeholder={promptPlaceholder(mode, hasImageContent, hasTextContent)}
+                    placeholder={promptPlaceholder(mode, hasImageContent, hasTextContent, allowsEmptyPrompt)}
                     aria-label={`${modeDisplayName(mode)}提示词`}
                 />
             </div>

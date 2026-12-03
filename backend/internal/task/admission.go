@@ -45,7 +45,8 @@ func (s *Service) admit(userID string, req CreateRequest) (*model.Task, error) {
 	}
 	prompt := strings.TrimSpace(req.Prompt)
 	taskType := strings.TrimSpace(req.Type)
-	if prompt == "" && !allowsEmptyPrompt(taskType, req.Input) {
+	deferImageEmptyPrompt := prompt == "" && taskType == "canvas_image" && canDeferEmptyImagePrompt(req.Input)
+	if prompt == "" && !allowsEmptyPrompt(taskType, req.Input) && !deferImageEmptyPrompt {
 		return nil, kernel.BadAuthRequest(PromptRequiredMessage)
 	}
 	if err := ValidateType(taskType); err != nil {
@@ -85,6 +86,17 @@ func (s *Service) admit(userID string, req CreateRequest) (*model.Task, error) {
 	}
 	if err := s.deps.Catalog.RequireCustomChannels(normalizedInput); err != nil {
 		return nil, err
+	}
+	if deferImageEmptyPrompt {
+		// Authoritative empty-prompt check happens inside Catalog.ValidateCapability;
+		// never let a smuggled non-empty input["prompt"] hide an empty req.Prompt.
+		normalizedInput["prompt"] = ""
+		if strings.TrimSpace(kernel.StringValue(normalizedInput["mode"])) == "" {
+			normalizedInput["mode"] = "image"
+		}
+	} else if normalizedInput["mode"] == "image" && strings.TrimSpace(kernel.StringValue(normalizedInput["prompt"])) == "" {
+		// Match execution's fallback for image requests with only a task-level prompt.
+		normalizedInput["prompt"] = prompt
 	}
 	if err := s.deps.Catalog.ValidateCapability(normalizedInput); err != nil {
 		return nil, err
@@ -218,6 +230,25 @@ func allowsEmptyPrompt(taskType string, input map[string]any) bool {
 	}
 	draftID, _ := metadata["videoDraftTaskId"].(string)
 	return strings.TrimSpace(draftID) != ""
+}
+
+// canDeferEmptyImagePrompt only defers admission prompt rejection until
+// ResolveManaged + Catalog.Select + Catalog.ValidateCapability verify the
+// authoritative model capability (never trusting client capabilityConfig here).
+func canDeferEmptyImagePrompt(input map[string]any) bool {
+	if input == nil {
+		return false
+	}
+	refs, ok := input["referenceImages"].([]any)
+	if !ok || len(refs) == 0 {
+		return false
+	}
+	if metadata, _ := input["metadata"].(map[string]any); metadata != nil {
+		if maskMode, _ := metadata["maskEditMode"].(string); strings.TrimSpace(maskMode) != "" {
+			return false
+		}
+	}
+	return true
 }
 
 func encodeTaskInput(input map[string]any) (string, error) {

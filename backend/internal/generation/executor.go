@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"infinite-canvas/backend/internal/model"
+	"infinite-canvas/backend/internal/modelcatalog"
 	"infinite-canvas/backend/internal/protocol"
 )
 
@@ -34,7 +35,12 @@ func Execute(ctx context.Context, input Input) (map[string]any, error) {
 	if input.SubtitleErase != nil && strings.TrimSpace(input.Prompt) == "" {
 		input.Prompt, _ = smartErasePromptAndStage(input.SubtitleErase, input.Config.Model)
 	}
-	if strings.TrimSpace(input.Prompt) == "" && !allowsEmptyGenerationPrompt(input) {
+	deferImagePromptCheck := input.Mode == "image" &&
+		input.Upscale == nil &&
+		len(input.ReferenceImages) > 0 &&
+		metadataString(input.Metadata, "maskEditMode") == "" &&
+		runtime.Config != nil
+	if strings.TrimSpace(input.Prompt) == "" && !allowsEmptyGenerationPrompt(input, runtime.Config != nil) && !deferImagePromptCheck {
 		return nil, errors.New("prompt is required")
 	}
 
@@ -95,6 +101,13 @@ func executeConfigured(ctx context.Context, input Input) (map[string]any, error)
 			}
 			return nil, err
 		}
+	}
+	if strings.TrimSpace(input.Prompt) == "" && !allowsEmptyGenerationPrompt(input, runtime.Config != nil) {
+		err := errors.New("prompt is required")
+		if ResumedProviderRequestID(ctx) == "" {
+			return nil, RequestPreparationError{Cause: err}
+		}
+		return nil, err
 	}
 	if input.Mode == "image" && managedConnection(input.Config) {
 		return runManagedImageTask(ctx, input)
@@ -299,7 +312,17 @@ func validateInterfaceForContext(ctx context.Context, mode, interfaceType string
 	return ValidateGenerationInterface(mode, interfaceType)
 }
 
-func allowsEmptyGenerationPrompt(input Input) bool {
+func allowsEmptyGenerationPrompt(input Input, authoritativeImageOnly ...bool) bool {
+	authoritative := len(authoritativeImageOnly) > 0 && authoritativeImageOnly[0]
+	if input.Mode == "image" && len(input.ReferenceImages) > 0 && metadataString(input.Metadata, "maskEditMode") == "" {
+		profile := input.ImageCapability
+		if profile == nil && !authoritative && input.Config.CapabilityConfig != nil {
+			profile = input.Config.CapabilityConfig.Image
+		}
+		if modelcatalog.ImageCapabilityAllowsEmptyPrompt(profile) {
+			return true
+		}
+	}
 	if input.Mode == "video" {
 		if strings.TrimSpace(metadataString(input.Metadata, "videoDraftTaskId")) != "" {
 			return true

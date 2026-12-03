@@ -4,6 +4,8 @@ import { isManagedGatewayEndpoint } from "@/lib/channel-url";
 import { modelProtocolDefinition, modelProtocolDefinitionFor, type ModelProtocol, type ModelProtocolDefinition, type ModelProtocolWorkflow } from "@/lib/model-protocols";
 import {
     defaultImageCapabilityConfig,
+    imageCapabilityAllowsEmptyPrompt,
+    imageCapabilitySupportsDirectMatting,
     imageResponseFormatSelectable,
     imageSizeRequest,
     mergeConfiguredImageCapability,
@@ -56,6 +58,8 @@ import {
 export {
     DEFAULT_VIDEO_PROMPT_MAX_CHARS,
     defaultImageCapabilityConfig,
+    imageCapabilityAllowsEmptyPrompt,
+    imageCapabilitySupportsDirectMatting,
     imageResponseFormatSelectable,
     imageSizeRequest,
     isSeedance25Model,

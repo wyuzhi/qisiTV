@@ -486,6 +486,23 @@ func applyModelSpecificImageCapability(profile *ImageCapabilityConfig, protocol 
 	return &result
 }
 
+// ImageCapabilityAllowsEmptyPrompt 判断服务端声明的图片模型是否属于纯参考图转换（如智能抠图）：
+// 不接受尺寸参数（size.parameter == "none"）、支持参考图输入且提示词上限为 0。
+func ImageCapabilityAllowsEmptyPrompt(profile *ImageCapabilityConfig) bool {
+	return profile != nil &&
+		strings.EqualFold(strings.TrimSpace(profile.Size.Parameter), "none") &&
+		profile.References.MaxImages > 0 &&
+		profile.References.PromptMaxChars == 0
+}
+
+// ImageTaskAllowsEmptyPrompt 判断单次图片任务在服务端能力声明下是否允许空提示词。
+func ImageTaskAllowsEmptyPrompt(profile *ImageCapabilityConfig, input TaskInput) bool {
+	return input.Mode == "image" &&
+		len(input.ReferenceImages) > 0 &&
+		strings.TrimSpace(metadataString(input.Metadata, "maskEditMode")) == "" &&
+		ImageCapabilityAllowsEmptyPrompt(profile)
+}
+
 func validateImageTask(profile *ImageCapabilityConfig, input TaskInput) error {
 	sourced := input.Config.ImageCapabilitiesVersion != nil && *input.Config.ImageCapabilitiesVersion != ""
 	if !sourced {

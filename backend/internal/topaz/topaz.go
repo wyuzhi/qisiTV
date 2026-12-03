@@ -172,7 +172,7 @@ func ResolveModelID(r Request, kind string, modes []Mode) (string, error) {
 		if resolved == "" {
 			continue
 		}
-		if r.TargetShortEdge != 0 && (kind != "video" || billingMode != "mps_video_seconds") {
+		if r.TargetShortEdge != 0 && (kind != "video" || !supportsVideoTargetShortEdge(billingMode)) {
 			return "", errors.New("当前模型不支持按视频清晰度档位输出")
 		}
 		if r.OutputFormat != "" {
@@ -190,4 +190,8 @@ func ResolveModelID(r Request, kind string, modes []Mode) (string, error) {
 		return resolved, nil
 	}
 	return "", errors.New("此素材的模式或模型不受支持")
+}
+
+func supportsVideoTargetShortEdge(billingMode string) bool {
+	return billingMode == "mps_video_seconds" || billingMode == "selfhosted_fixed_cny"
 }

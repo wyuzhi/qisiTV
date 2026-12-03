@@ -113,3 +113,77 @@ func TestDraftToFinalAllowsEmptyPromptWhileStandardVideoRequiresPrompt(t *testin
 		t.Fatalf("unexpected draft_to_final task state: %+v", task)
 	}
 }
+
+func TestReferenceOnlyNoneSizeImageAllowsEmptyPromptAtAdmission(t *testing.T) {
+	store := newMemStore()
+	var validatedInputs []map[string]any
+	svc := domainService(store, func(deps *Dependencies) {
+		deps.Catalog = recordingValidateCatalog{
+			validate: func(input map[string]any) error {
+				validatedInputs = append(validatedInputs, input)
+				if mode, _ := input["mode"].(string); mode != "image" {
+					t.Fatalf("expected mode=image in deferred validation, got %q", mode)
+				}
+				if p, _ := input["prompt"].(string); p != "" {
+					t.Fatalf("expected smuggled prompt cleared before ValidateCapability, got %q", p)
+				}
+				return nil
+			},
+		}
+	})
+
+	// Reference-bearing image task without maskEditMode defers to Catalog.ValidateCapability
+	// and strips any smuggled input["prompt"].
+	admitted, err := svc.CreateTask("user", CreateRequest{
+		Type: "canvas_image", Prompt: "", ProjectID: "canvas-1",
+		Input: map[string]any{
+			"prompt":          "smuggled-prompt",
+			"referenceImages": []any{map[string]any{"storageKey": "resource:img-1"}},
+			"config":          map[string]any{"model": "reference-matting"},
+			"metadata":        map[string]any{"clientOperationId": "matting-ok"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected reference-bearing image task to defer to ValidateCapability, got %v", err)
+	}
+	if admitted.ID == "" || admitted.Status != model.TaskStatusQueued || len(validatedInputs) != 1 {
+		t.Fatalf("unexpected admitted task=%+v validated=%d", admitted, len(validatedInputs))
+	}
+
+	// Missing referenceImages fails fast before Catalog.ValidateCapability.
+	if _, err := svc.CreateTask("user", CreateRequest{
+		Type: "canvas_image", Prompt: "", ProjectID: "canvas-1",
+		Input: map[string]any{
+			"mode":     "image",
+			"config":   map[string]any{"model": "reference-matting"},
+			"metadata": map[string]any{"clientOperationId": "matting-no-ref"},
+		},
+	}); err == nil || !strings.Contains(err.Error(), PromptRequiredMessage) {
+		t.Fatalf("expected missing-ref image task to require prompt, got %v", err)
+	}
+
+	// Empty prompt maskEditMode fails fast even with referenceImages.
+	if _, err := svc.CreateTask("user", CreateRequest{
+		Type: "canvas_image", Prompt: "", ProjectID: "canvas-1",
+		Input: map[string]any{
+			"mode":            "image",
+			"referenceImages": []any{map[string]any{"storageKey": "resource:img-1"}},
+			"config":          map[string]any{"model": "reference-matting"},
+			"metadata":        map[string]any{"clientOperationId": "matting-mask", "maskEditMode": "local-composite"},
+		},
+	}); err == nil || !strings.Contains(err.Error(), PromptRequiredMessage) {
+		t.Fatalf("expected maskEditMode image task to require prompt, got %v", err)
+	}
+}
+
+type recordingValidateCatalog struct {
+	passCatalog
+	validate func(map[string]any) error
+}
+
+func (c recordingValidateCatalog) ValidateCapability(input map[string]any) error {
+	if c.validate != nil {
+		return c.validate(input)
+	}
+	return nil
+}

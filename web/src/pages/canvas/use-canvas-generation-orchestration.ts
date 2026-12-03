@@ -1,5 +1,5 @@
 import { hydrateBackendGeneratedOutputs } from "@/services/project-asset-sync";
-import { createElement, useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import { createElement, useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAction } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { App } from "antd";
 import { nanoid } from "nanoid";
@@ -33,7 +33,9 @@ import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type Positi
 import {
     createImageNodeFromTextSource,
     createImageLayerSplit,
+    createImageMatting,
     createInsertingHistoryGate,
+    findDirectMattingImageModel,
     rebaseInsertedCanvasNode,
     reconcileImageBatchRootNodes,
     resolveVideoEditNodeDraft,
@@ -98,6 +100,7 @@ export function useCanvasGenerationOrchestration({
     const effectiveConfig = useEffectiveConfig();
     const insertingHistory = useRef(createInsertingHistoryGate());
     const layerSplitSubmissions = useRef(new Map<string, Promise<unknown>>());
+    const mattingSubmissions = useRef(new Map<string, Promise<unknown>>());
     const draftConversionSubmissions = useRef(new Map<string, Promise<unknown>>());
     const retakeSubmissions = useRef(new Map<string, Promise<unknown>>());
     const projectIdRef = useRef(projectId);
@@ -433,6 +436,41 @@ export function useCanvasGenerationOrchestration({
         });
     }, [assets, connectionsRef, effectiveConfig, handleGenerateNode, message, nodesRef, pageUi, projectId, readOnly, setConnections, setNodes]);
 
+    const canImageMatting = useMemo(
+        () => Boolean(findDirectMattingImageModel(effectiveConfig, (model) => useConfigStore.getState().isAiConfigReady(effectiveConfig, model))),
+        [effectiveConfig],
+    );
+
+    const generateImageMatting = useCallback((node: CanvasNodeData) => {
+        if (readOnly) return;
+        return runCanvasGenerationSubmissionOnce(mattingSubmissions.current, JSON.stringify([projectId, node.id]), async () => {
+            if (projectIdRef.current !== projectId) return;
+            const source = nodesRef.current.find((item) => item.id === node.id && item.type === CanvasNodeType.Image);
+            if (!source || !(source.metadata?.content || source.metadata?.storageKey)) {
+                message.warning("图片节点为空，无法抠图");
+                return;
+            }
+            const matting = createImageMatting(source, effectiveConfig, nodesRef.current, (model) => useConfigStore.getState().isAiConfigReady(effectiveConfig, model));
+            if (!matting) {
+                message.warning("请先在模型配置中连接支持一键抠图的图片模型");
+                return;
+            }
+            const nextNodes = [...nodesRef.current, matting.node];
+            const nextConnections = [...connectionsRef.current, matting.connection];
+            nodesRef.current = nextNodes;
+            connectionsRef.current = nextConnections;
+            setNodes(nextNodes);
+            setConnections(nextConnections);
+            pageUi.getState().setSelectedNodeIds(new Set([matting.node.id]));
+            pageUi.getState().setSelectedConnectionId(null);
+            pageUi.getState().setDialogNodeId(null);
+            await handleGenerateNode(matting.node.id, "image", matting.prompt, {
+                confirmedModelKey: matting.model,
+                confirmedInputs: { nodes: nextNodes, connections: nextConnections, config: effectiveConfig, assets, skills: [] },
+            });
+        });
+    }, [assets, connectionsRef, effectiveConfig, handleGenerateNode, message, nodesRef, pageUi, projectId, readOnly, setConnections, setNodes]);
+
     const generateFinalVideoFromDraftNode = useCallback(
         (requestedNode: CanvasNodeData) => {
             if (readOnly) return;
@@ -697,6 +735,8 @@ export function useCanvasGenerationOrchestration({
         retryImageBatchChildren,
         generateImageFromTextNode,
         generateImageLayers,
+        canImageMatting,
+        generateImageMatting,
         generateFinalVideoFromDraftNode,
         createVideoEditNodeFromVideo,
         canRetakeVideo,

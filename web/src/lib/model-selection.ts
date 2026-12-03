@@ -2,7 +2,7 @@ import { audioSpeechProfile, type AudioSpeechProfile } from "@/lib/audio-generat
 import { isBeefTVEndpoint } from "@/lib/beeftv-video-contracts";
 import { channelForId } from "@/lib/channel-identity";
 import { sanitizeMediaCapabilities, type MediaCapability } from "@/lib/media-capabilities";
-import { defaultImageCapabilityConfig, hasUserModelCapability, modelCapabilityConfigFor, normalizeImageValue, normalizeVideoValue, STANDARD_IMAGE_SIZE_VALUES, videoDurationAllowed, videoReferencesForOperation, type ImageCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
+import { defaultImageCapabilityConfig, hasUserModelCapability, imageCapabilityAllowsEmptyPrompt, modelCapabilityConfigFor, normalizeImageValue, normalizeVideoValue, STANDARD_IMAGE_SIZE_VALUES, videoDurationAllowed, videoReferencesForOperation, type ImageCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { normalizeVideoBoolean } from "@/lib/video-generation-options";
 import { imageSizePresets } from "@/lib/image-size-presets";
 import { channelModelProfile, filterModelsByCapability, modelOptionName, normalizeModelOptionValue, resolveModelChannel, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
@@ -119,7 +119,7 @@ export function modelCompatibilityIssue(config: AiConfig, model: string, require
         const hasDeclaredImageCapability = hasDeclaredModelCapability(config, model, "image");
         const image = modelCapabilityConfigFor(config, model).image!;
         // 尺寸兼容不依赖输入摘要：无输入时（如画布重试/工具链）也要按尺寸过滤组内模型。
-        if (hasDeclaredImageCapability && requirements.imageSize && !image.size.allowCustom && !image.size.values.includes(requirements.imageSize)) {
+        if (hasDeclaredImageCapability && image.size.parameter !== "none" && requirements.imageSize && !image.size.allowCustom && !image.size.values.includes(requirements.imageSize)) {
             return { reason: "不支持当前尺寸", shortReason: "不支持当前尺寸" };
         }
         if (!input) return null;
@@ -131,6 +131,9 @@ export function modelCompatibilityIssue(config: AiConfig, model: string, require
         if (hasDeclaredImageCapability && visualInputCount > image.references.maxImages) {
             const text = `最多支持 ${image.references.maxImages} 张参考图`;
             return { reason: text, shortReason: text };
+        }
+        if (hasDeclaredImageCapability && imageCapabilityAllowsEmptyPrompt(image) && visualInputCount === 0) {
+            return { reason: "至少需要 1 张参考图", shortReason: "需参考图" };
         }
         return null;
     }
@@ -238,6 +241,11 @@ export function mergedImageCapabilityConfig(config: AiConfig, selected: string):
     const base = selectedProfile || profiles[0];
     const presets = profiles.some((profile) => profile.size.presets) ? [...new Map(profiles.flatMap((profile) => imageSizePresets(profile)).map((preset) => [`${preset.tier}:${preset.ratio}:${preset.size}`, preset])).values()] : undefined;
     return { ...base, size: { ...base.size, values, allowCustom, presets } };
+}
+
+export function imageModelAllowsEmptyPrompt(config: AiConfig, model: string): boolean {
+    return hasDeclaredModelCapability(config, model, "image")
+        && imageCapabilityAllowsEmptyPrompt(mergedImageCapabilityConfig(config, model));
 }
 
 // 切换模型后初始化图片参数为该模型能力默认值，避免旧参数在目标模型族不兼容导致无法切换。

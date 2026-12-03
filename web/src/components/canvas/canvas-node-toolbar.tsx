@@ -41,6 +41,7 @@ type CanvasNodeToolbarProps = {
     onPortraitTexture: (node: CanvasNodeData) => void;
     onCrop: (node: CanvasNodeData) => void;
     onSplit: (node: CanvasNodeData, params: ImageSplitParams) => void;
+    onMatting?: (node: CanvasNodeData) => void;
     onLayerSplit?: (node: CanvasNodeData) => void;
     onUpscale: (node: CanvasNodeData) => void;
     onSuperResolve: (node: CanvasNodeData) => void;
@@ -94,6 +95,7 @@ export function CanvasNodeToolbar({
     onPortraitTexture,
     onCrop,
     onSplit,
+    onMatting,
     onLayerSplit,
     onUpscale,
     onSuperResolve,
@@ -250,6 +252,7 @@ export function CanvasNodeToolbar({
         onEmotion,
         onPortraitTexture,
         onCrop,
+        onMatting,
         onLayerSplit,
         onUpscale,
         onSuperResolve,
@@ -340,7 +343,7 @@ export function CanvasNodeToolbar({
             onClick: () => tool.run(nodeHoverCtx),
         };
     });
-    const storageOnlyImageTools = hasStorageOnlyImage ? imageTools.filter((tool) => tool.id === "angle" || tool.id === "layerSplit") : [];
+    const storageOnlyImageTools = hasStorageOnlyImage ? imageTools.filter((tool) => tool.id === "angle" || tool.id === "matting" || tool.id === "layerSplit") : [];
     const activeImageTools = hasImage ? imageTools : storageOnlyImageTools;
     const allTools: ToolbarTool[] = activeImageTools.length && !simpleMode ? [...registryToolbarTools, ...activeImageTools] : registryToolbarTools;
     const compact = containerWidth < 640;
@@ -372,7 +375,7 @@ export function CanvasNodeToolbar({
             ...(isImage ? allTools.filter((tool) => tool.id === "reversePrompt") : []),
         ]
         : isImage
-          ? [...inGroup("process").filter((tool) => ["crop", "annotation", "layerSplit", "split"].includes(tool.id)), ...allTools.filter((tool) => tool.id === "reversePrompt")]
+          ? [...inGroup("process").filter((tool) => ["crop", "annotation", "matting", "layerSplit", "split"].includes(tool.id)), ...allTools.filter((tool) => tool.id === "reversePrompt")]
           : inGroup("process");
     const allWorkspaceTools = inGroup("workspace");
     const workspaceTools = narrow ? [] : allWorkspaceTools;

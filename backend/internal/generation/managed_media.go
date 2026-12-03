@@ -202,6 +202,9 @@ func managedImageSize(profile *ImageCapabilityConfig, raw string) string {
 		}
 		return value
 	}
+	if strings.EqualFold(strings.TrimSpace(profile.Size.Parameter), "none") {
+		return ""
+	}
 	if profile.Size.Parameter == "aspect_ratio" {
 		return NormalizeImageAspectRatio(value)
 	}

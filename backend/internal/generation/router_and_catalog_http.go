@@ -503,6 +503,7 @@ func ValidateTaskCapability(
 	input map[string]any,
 	resolveVideoCapability func(context.Context, *Input) error,
 	lookup modelcatalog.ChannelModelLookup,
+	resolveImageCapability ...func(*Input) error,
 ) error {
 	encoded, err := json.Marshal(input)
 	if err != nil {
@@ -523,6 +524,15 @@ func ValidateTaskCapability(
 			return validateVideoTranslationAdmission(taskInput)
 		}
 	}
+	if taskInput.Mode == "image" && taskInput.Config.CredentialRef == beeftv.CredentialRef && len(resolveImageCapability) > 0 && resolveImageCapability[0] != nil {
+		if err := resolveImageCapability[0](&taskInput); err != nil {
+			return err
+		}
+		if config, ok := input["config"].(map[string]any); ok {
+			config["capabilityConfig"] = taskInput.Config.CapabilityConfig
+			config["imageCapabilitiesVersion"] = taskInput.Config.ImageCapabilitiesVersion
+		}
+	}
 	if taskInput.Mode == "video" && taskInput.Config.CredentialRef == beeftv.CredentialRef {
 		if resolveVideoCapability != nil {
 			if err := resolveVideoCapability(context.Background(), &taskInput); err != nil {
@@ -534,9 +544,23 @@ func ValidateTaskCapability(
 			config["videoCapabilitiesVersion"] = taskInput.Config.VideoCapabilitiesVersion
 		}
 	}
-	validated, err := modelcatalog.ValidateConfiguredTask(TaskInputFromCanvas(taskInput), lookup)
+	taskShape := TaskInputFromCanvas(taskInput)
+	validated, err := modelcatalog.ValidateConfiguredTask(taskShape, lookup)
 	if err != nil {
 		return err
+	}
+	if taskInput.Mode == "image" && taskInput.Upscale == nil && strings.TrimSpace(taskInput.Prompt) == "" {
+		imageProfile := taskInput.ImageCapability
+		if taskInput.Config.CredentialRef != beeftv.CredentialRef {
+			resolvedProfile, resolveErr := modelcatalog.ResolveConfiguredImageCapability(taskShape, lookup)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			imageProfile = resolvedProfile
+		}
+		if !modelcatalog.ImageTaskAllowsEmptyPrompt(imageProfile, taskShape) {
+			return kernel.BadAuthRequest("请填写提示词")
+		}
 	}
 	if config, ok := input["config"].(map[string]any); ok {
 		config["vquality"] = validated.Config.VQuality

@@ -58,3 +58,37 @@ func ValidateConfiguredTask(input TaskInput, lookup ChannelModelLookup) (TaskInp
 	applyFixedVideoResolution(&input, normalized.Video)
 	return input, validateVideoTask(normalized.Video, input)
 }
+
+// ResolveConfiguredImageCapability returns the authoritative image capability
+// profile for a task: system channels read stored DB capabilities, while direct
+// BYOK/pre-resolved requests use Config.CapabilityConfig.Image.
+func ResolveConfiguredImageCapability(input TaskInput, lookup ChannelModelLookup) (*ImageCapabilityConfig, error) {
+	if input.Mode != "image" {
+		return nil, nil
+	}
+	channelID := strings.TrimSpace(input.Config.ChannelID)
+	if channelID == "" {
+		channelID = SystemChannelIDFromBaseURL(input.Config.BaseURL)
+	}
+	if channelID == "" {
+		if input.Config.CapabilityConfig != nil {
+			return input.Config.CapabilityConfig.Image, nil
+		}
+		return nil, nil
+	}
+	if lookup == nil {
+		return nil, kernel.BadAuthRequest("当前系统渠道模型未配置或已停用")
+	}
+	item, err := lookup(channelID, ProviderChannelModelKey(input.Config.ChannelModelKey, input.Config.Model))
+	if err != nil {
+		return nil, kernel.BadAuthRequest("当前系统渠道模型未配置或已停用")
+	}
+	profile, err := DecodeModelCapabilityConfig(item.CapabilityConfigJSON)
+	if err != nil {
+		return nil, kernel.BadAuthRequest("当前图片模型能力参数无效")
+	}
+	if profile != nil && profile.Image != nil {
+		return profile.Image, nil
+	}
+	return DefaultImageCapabilityConfig(string(item.Protocol), kernel.FirstNonEmpty(item.ProviderModelKey, item.ModelKey)), nil
+}

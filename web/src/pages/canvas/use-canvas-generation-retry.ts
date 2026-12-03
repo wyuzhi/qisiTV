@@ -28,6 +28,7 @@ import { resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution
 import { generationFailureMetadata } from "@/lib/generation-error";
 import { isCreativeInputFailureCategory, shouldConfirmUnchangedModerationRetry } from "@/lib/generation-failure-ux";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { imageModelAllowsEmptyPrompt } from "@/lib/model-selection";
 import { navigateToSettings } from "@/lib/settings-navigation";
 import {
     isRegenerateBlocked,
@@ -298,8 +299,14 @@ export function useCanvasGenerationRetry({
                 }
             }
 
+            const modelAllowsEmptyImagePrompt =
+                retryMode === "image" &&
+                !isStructuredMaskEditRetry &&
+                imageModelAllowsEmptyPrompt(generationConfig, generationConfig.model);
+            const hasRetryImageRef = Boolean(context?.referenceImages.length)
+                || (useStoredSource && Boolean(savedImageMetadata?.references?.length || savedImageMetadata?.generationType === "edit"));
             const prompt = (context?.prompt || savedImageMetadata?.prompt || "").trim();
-            if (!prompt) {
+            if (!prompt && !(modelAllowsEmptyImagePrompt && hasRetryImageRef)) {
                 const reason = storedVideoFallbackError instanceof Error ? storedVideoFallbackError.message : "找不到提示词，无法重试";
                 if (storedVideoFallbackError) errorFailure(reason);
                 else warnFailure(reason);
@@ -308,7 +315,7 @@ export function useCanvasGenerationRetry({
 
             let mediaPrompt = prompt;
             let styleMetadata = {};
-            if (node.type === CanvasNodeType.Image) {
+            if (node.type === CanvasNodeType.Image && !modelAllowsEmptyImagePrompt) {
                 try {
                     const runtime = resolveCanvasStyleExecution(nodesRef.current, sourceNode, prompt, generationConfig, "image");
                     if (runtime) {
@@ -336,7 +343,7 @@ export function useCanvasGenerationRetry({
                 : useStoredSource && savedImageMetadata
                   ? await resolveMetadataReferences(savedImageMetadata)
                   : context?.referenceImages || [];
-            if (useReferenceImages && !retryReferenceImages) {
+            if ((useReferenceImages && !retryReferenceImages) || (!prompt && modelAllowsEmptyImagePrompt && !retryReferenceImages?.length)) {
                 markMissingReferences(node.id, setNodes);
                 message?.error?.("参考图片已丢失，无法继续重试");
                 return;

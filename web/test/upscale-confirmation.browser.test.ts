@@ -174,9 +174,10 @@ test("a deleted result is reconciled by original task ID without creating anothe
         .toMatchObject({ taskId: "original-task", detachedResult: "succeeded" });
 }, 12_000);
 
-test("video uses the selected output resolution and only the Seedance video preset", async () => {
+test("video uses the selected output resolution and server-advertised video model", async () => {
     await page.goto(server.url + "?video");
-    await page.getByText("BeefTV超分模型", { exact: true }).waitFor();
+    await page.getByLabel("视频超分模型").waitFor();
+    await page.getByText("Seedance2", { exact: true }).waitFor();
     expect(await page.getByLabel("超分倍率").count()).toBe(0);
     expect(await page.getByText("原图", { exact: true }).count()).toBe(0);
     await page.getByLabel("输出清晰度").click();
@@ -189,6 +190,92 @@ test("video uses the selected output resolution and only the Seedance video pres
     expect(creates).toHaveLength(1);
     expect(creates[0]).toMatchObject({ model: "tencent-video-enhance-seedance2", targetShortEdge: 1440 });
 });
+
+test("video defaults to the highest supported resolution when its desired size is larger", async () => {
+    await page.goto(server.url + "?video&videoHeight=1280");
+    await page.getByText("预计先扣 ¥1.25", { exact: true }).waitFor();
+    expect(estimates.at(-1)).toMatchObject({ targetShortEdge: 2160 });
+    await page.getByRole("button", { name: "开始批量超分", exact: true }).click();
+    await page.waitForFunction(() => JSON.parse(document.getElementById("snapshot")!.textContent!).observed === "original-task");
+    expect(creates[0]).toMatchObject({ targetShortEdge: 2160 });
+});
+
+test("self-hosted upscale models are preferred by default and can switch cleanly across billing modes", async () => {
+    await page.route("**/api/media-upscale/capabilities", route => route.fulfill({
+        json: {
+            code: 0,
+            data: {
+                cloudProcessing: true,
+                maxVideoDurationMs: 300000,
+                modes: [
+                    {
+                        mediaType: "image",
+                        mode: "precision",
+                        models: ["Standard V2"],
+                        modelOptions: [{ id: "topaz-standard-v2", label: "Standard V2", billingMode: "fal_invoice_cny", billingSummary: "按像素计费" }],
+                        scales: [1, 2, 3, 4],
+                        outputFormats: ["png", "jpeg"],
+                    },
+                    {
+                        mediaType: "image",
+                        mode: "generative",
+                        models: ["seedvr2-beeftv"],
+                        modelOptions: [{ id: "seedvr2-beeftv", label: "SeedVR2 图片超分", billingMode: "selfhosted_fixed_cny", billingSummary: "固定 ¥0.08/张" }],
+                        scales: [1, 2, 3, 4],
+                        outputFormats: ["png"],
+                    },
+                    {
+                        mediaType: "video",
+                        mode: "precision",
+                        models: ["Proteus"],
+                        modelOptions: [{ id: "topaz-proteus", label: "Proteus", billingMode: "fal_invoice_cny" }],
+                        scales: [1, 2, 3, 4],
+                        outputFormats: ["mp4"],
+                    },
+                    {
+                        mediaType: "video",
+                        mode: "generative",
+                        models: ["flashvsr-plus-beeftv", "tencent-video-enhance-seedance2"],
+                        modelOptions: [
+                            { id: "flashvsr-plus-beeftv", label: "FlashVSR+ 视频超分", billingMode: "selfhosted_fixed_cny", billingSummary: "1080P ¥0.05/秒" },
+                            { id: "tencent-video-enhance-seedance2", label: "Seedance2", billingMode: "mps_video_seconds" },
+                        ],
+                        scales: [1, 2, 3, 4],
+                        outputFormats: ["mp4"],
+                    },
+                ],
+            },
+        },
+    }));
+
+    // Image defaults to selfhosted_fixed_cny and can switch to precision invoice model.
+    await page.goto(server.url.toString());
+    await page.getByText("预计先扣 ¥1.25", { exact: true }).waitFor({ timeout: 5_000 });
+    expect(estimates.at(-1)).toMatchObject({ mode: "generative", model: "seedvr2-beeftv" });
+    await page.getByLabel("图片超分模型").click();
+    await page.locator(".ant-select-item-option").filter({ hasText: "Standard V2" }).click();
+    await page.waitForFunction(() => document.body.innerText.includes("预计先扣 ¥1.25"));
+    expect(estimates.at(-1)).toMatchObject({ mode: "precision", model: "topaz-standard-v2" });
+
+    // Video defaults to selfhosted_fixed_cny (1080P/2K/4K without 720P), and switching to invoice hides targetShortEdge.
+    estimates = [];
+    await page.goto(server.url + "?video");
+    await page.getByText("预计先扣 ¥1.25", { exact: true }).waitFor({ timeout: 5_000 });
+    expect(estimates.at(-1)).toMatchObject({ mode: "generative", model: "flashvsr-plus-beeftv", targetShortEdge: 2160 });
+    await page.getByLabel("输出清晰度").click();
+    expect(await page.locator(".ant-select-item-option").filter({ hasText: "720P" }).count()).toBe(0);
+    await page.locator(".ant-select-item-option").filter({ hasText: "2K" }).click();
+    await page.waitForFunction(() => document.body.innerText.includes("预计先扣 ¥1.25"));
+    expect(estimates.at(-1)).toMatchObject({ model: "flashvsr-plus-beeftv", targetShortEdge: 1440 });
+
+    await page.getByLabel("视频超分模型").click();
+    await page.locator(".ant-select-item-option").filter({ hasText: "Proteus" }).click();
+    await page.waitForFunction(() => document.body.innerText.includes("预计先扣 ¥1.25"));
+    expect(await page.getByLabel("输出清晰度").count()).toBe(0);
+    expect(await page.getByLabel("视频放大倍率").count()).toBe(1);
+    expect(estimates.at(-1)).toMatchObject({ mode: "precision", model: "topaz-proteus" });
+    expect(estimates.at(-1)?.targetShortEdge).toBeUndefined();
+}, 15_000);
 
 test("an empty processor attaches the parameter panel below the node at both zoom levels", async () => {
     await page.goto(server.url + "?video&overview");

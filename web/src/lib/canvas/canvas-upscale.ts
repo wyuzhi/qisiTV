@@ -6,8 +6,8 @@ export type CanvasUpscaleSettings = {
     channelId: string;
     scale: number;
     videoTargetShortEdge?: number;
-    image: { mode: UpscaleMode; model: string; outputFormat: string; enhancementStrength?: "low" | "medium" | "high" };
-    video: { mode: UpscaleMode; model: string };
+    image: { mode: UpscaleMode; model: string; outputFormat: string; enhancementStrength?: "low" | "medium" | "high"; explicit?: boolean };
+    video: { mode: UpscaleMode; model: string; explicit?: boolean };
 };
 export type CanvasUpscaleBatchItem = {
     sourceNodeId: string; sourceTitle: string; mediaType: "image" | "video";
@@ -29,10 +29,11 @@ export function getUpscaleInputNodes(processorId: string, nodes: CanvasNodeData[
 }
 export function upscaleParamsForNode(settings: CanvasUpscaleSettings, node: CanvasNodeData, resourceId: string): UpscaleParams {
     const config = node.type === CanvasNodeType.Video ? settings.video : settings.image;
+    const { explicit: _explicit, ...wireConfig } = config;
     return {
         resourceId, channelId: settings.channelId,
-        scale: config.mode === "transparent" ? 4 : settings.scale,
-        ...config,
+        scale: wireConfig.mode === "transparent" ? 4 : settings.scale,
+        ...wireConfig,
         ...(node.type === CanvasNodeType.Video && settings.videoTargetShortEdge
             ? { targetShortEdge: settings.videoTargetShortEdge } : {}),
     };

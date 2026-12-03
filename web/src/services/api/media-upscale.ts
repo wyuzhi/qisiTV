@@ -3,6 +3,11 @@ import type { GenerationTask } from "./task-center";
 
 export type UpscaleMode = "precision" | "generative" | "transparent";
 export type UpscaleModelOption = { id: string; label: string; billingMode?: string; billingSummary?: string };
+export type UpscaleModelChoice = UpscaleModelOption & {
+    mode: UpscaleMode;
+    scales: number[];
+    outputFormats: string[];
+};
 export type UpscaleParams = { resourceId: string; channelId: string; mode: UpscaleMode; model: string; scale: number; targetShortEdge?: number; outputFormat?: string; enhancementStrength?: "low" | "medium" | "high" };
 export type UpscaleCapability = { mediaType: "image" | "video"; mode: UpscaleMode; models: string[]; modelOptions?: UpscaleModelOption[]; scales: number[]; outputFormats: string[]; fixedScale?: number };
 export type UpscaleCapabilities = { modes: UpscaleCapability[]; cloudProcessing: boolean; maxVideoDurationMs: number; maxVideoBytes?: number };
@@ -34,6 +39,51 @@ export function validUpscaleScale(scale: number, fixedScale?: number) {
 }
 export function availableUpscaleModesForMedia(capabilities: UpscaleCapabilities | undefined, mediaType: "image" | "video") {
     return capabilities?.modes.filter(item => item.mediaType === mediaType && item.mode !== "transparent") || [];
+}
+export function supportsVideoUpscaleTargetShortEdge(billingMode?: string) {
+    return billingMode === "mps_video_seconds" || billingMode === "selfhosted_fixed_cny";
+}
+export function listUpscaleModelChoices(capabilities: UpscaleCapabilities | undefined, mediaType: "image" | "video"): UpscaleModelChoice[] {
+    const seen = new Set<string>();
+    const choices: UpscaleModelChoice[] = [];
+    for (const capability of availableUpscaleModesForMedia(capabilities, mediaType)) {
+        const options = capability.modelOptions?.length
+            ? capability.modelOptions
+            : capability.models.map(item => ({ id: item, label: item }));
+        for (const opt of options) {
+            if (!opt.id || seen.has(opt.id)) continue;
+            seen.add(opt.id);
+            choices.push({
+                ...opt,
+                mode: capability.mode,
+                scales: capability.scales?.length ? capability.scales : [1, 2, 3, 4],
+                outputFormats: capability.outputFormats?.length ? capability.outputFormats : (mediaType === "image" ? ["png"] : ["mp4"]),
+            });
+        }
+    }
+    return choices;
+}
+export function resolveUpscaleModelChoice(
+    capabilities: UpscaleCapabilities | undefined,
+    mediaType: "image" | "video",
+    saved?: { mode?: UpscaleMode; model?: string; explicit?: boolean },
+): UpscaleModelChoice | undefined {
+    const choices = listUpscaleModelChoices(capabilities, mediaType);
+    if (!choices.length) return undefined;
+    if (saved?.explicit && saved.model) {
+        const matched = choices.find(choice => choice.id === saved.model || choice.label === saved.model);
+        if (matched) return matched;
+    }
+    const selfhosted = choices.find(choice => choice.billingMode === "selfhosted_fixed_cny");
+    if (selfhosted) return selfhosted;
+    if (mediaType === "video") {
+        const mps = choices.find(choice => choice.billingMode === "mps_video_seconds");
+        if (mps) return mps;
+    } else {
+        const precision = choices.find(choice => choice.mode === "precision");
+        if (precision) return precision;
+    }
+    return choices[0];
 }
 export function resolveUpscaleCapabilityModel(capabilities: UpscaleCapabilities | undefined, mediaType: "image" | "video", mode: UpscaleMode, desired: string) {
     const capability = availableUpscaleModesForMedia(capabilities, mediaType).find(item => item.mode === mode);

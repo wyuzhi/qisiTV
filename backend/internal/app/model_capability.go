@@ -7,7 +7,7 @@ import (
 )
 
 func (s *Service) ValidateTaskCapability(input map[string]any) error {
-	return generation.ValidateTaskCapability(input, s.resolveVideoCapability, s.channelModelLookup())
+	return generation.ValidateTaskCapability(input, s.resolveVideoCapability, s.channelModelLookup(), func(in *generation.Input) error { return generation.ResolveImageCapability(s.repo, s.ReadLocalModelConfig, in) })
 }
 
 func (s *Service) channelModelLookup() modelcatalog.ChannelModelLookup {

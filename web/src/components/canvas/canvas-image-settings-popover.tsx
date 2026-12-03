@@ -55,7 +55,7 @@ export function CanvasImageSettingsPopover({ config, onConfigChange, onImageCont
         ...declaredSummary,
         ...(isMidjourney ? midjourneySettingsSummary(config) : []),
     ];
-    const summary = summaryOverride || summaryParts.join(" · ");
+    const summary = summaryOverride || summaryParts.join(" · ") || "设置";
     const hasSettings =
         profile.size.parameter !== "none" ||
         profile.quality.supported ||

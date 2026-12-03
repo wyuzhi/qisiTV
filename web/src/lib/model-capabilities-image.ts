@@ -428,3 +428,21 @@ export function imageSizeRequest(profile: ImageCapabilityConfig, value?: string)
     if (!normalized || normalized === "auto") return undefined;
     return { parameter, value: normalized };
 }
+
+/**
+ * 纯参考图转换类图片模型（如一键抠图）：服务端声明不接受尺寸参数且提示词上限为 0、支持参考图输入，
+ * 连接参考图后允许空提示词直接提交。
+ */
+export function imageCapabilityAllowsEmptyPrompt(profile: ImageCapabilityConfig | undefined): boolean {
+    return Boolean(
+        profile &&
+        profile.size.parameter === "none" &&
+        profile.references.maxImages > 0 &&
+        profile.references.promptMaxChars === 0,
+    );
+}
+
+/** 服务端声明为纯参考图转换且支持透明背景输出的图片模型，可用于画布一键「智能抠图」。 */
+export function imageCapabilitySupportsDirectMatting(profile: ImageCapabilityConfig | undefined): boolean {
+    return imageCapabilityAllowsEmptyPrompt(profile) && Boolean(profile?.transparentBackground?.supported);
+}

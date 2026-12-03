@@ -348,10 +348,37 @@ func runManagedUpscaleTask(ctx context.Context, client *beeftv.MediaClient, inpu
 		ref.MaxBytes = BeefTVSeedanceKindMaxBytes(input.Mode)
 	}
 	options := map[string]any{"upscale_factor": input.Upscale.Factor}
+	var declaredOptions []string
+	hasDeclaredOptions := false
+	if !sent {
+		if discovery, discoverErr := client.Discover(ctx); discoverErr == nil {
+			if modelCap, ok := discovery.Models[input.Config.Model]; ok {
+				if upscaleCap, ok := modelCap.Capabilities["upscale"]; ok {
+					declaredOptions = upscaleCap.Options
+					hasDeclaredOptions = true
+				}
+			}
+		}
+	}
+	allowOption := func(name string) bool {
+		if !hasDeclaredOptions {
+			return true
+		}
+		for _, item := range declaredOptions {
+			if item == name {
+				return true
+			}
+		}
+		return false
+	}
 	if input.Mode == "image" {
-		options["output_format"] = defaultString(input.Upscale.OutputFormat, "png")
-		options["face_enhancement"] = false
-	} else {
+		if allowOption("output_format") {
+			options["output_format"] = defaultString(input.Upscale.OutputFormat, "png")
+		}
+		if allowOption("face_enhancement") {
+			options["face_enhancement"] = false
+		}
+	} else if allowOption("H264_output") {
 		options["H264_output"] = true
 	}
 	request := beeftv.MediaRequest{TaskRef: SubmissionKeyFromContext(ctx), MediaType: "upscale", Model: input.Config.Model, Operation: "upscale", Options: options}

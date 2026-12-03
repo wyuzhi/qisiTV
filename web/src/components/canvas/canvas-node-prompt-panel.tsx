@@ -141,7 +141,7 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
         simpleMode,
         isRunning,
     });
-    const { config, requirements, priceChannel, currentModelCompatibilityError, livePreflightError } = preview;
+    const { config, requirements, priceChannel, currentModelCompatibilityError, livePreflightError, modelAllowsEmptyPrompt, allowsEmptyPrompt } = preview;
     const activeReferenceCount = activeReferences.length;
     const videoFrameOptions = useMemo(() => resolvedMentionReferences.filter((item) => item.active && item.kind === "image").map((item) => ({ nodeId: item.nodeId, label: item.label, title: item.title, previewUrl: item.previewUrl })), [resolvedMentionReferences]);
     const isBeefTVRoute = isBeefTVModelRoute(config.model, config);
@@ -313,7 +313,7 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
 
     const submit = () => {
         const text = prompt.trim();
-        if (!text || isRunning || currentModelCompatibilityError || livePreflightError) return false;
+        if ((!text && !allowsEmptyPrompt) || isRunning || currentModelCompatibilityError || livePreflightError) return false;
         if (referenceCheck.issues.length) {
             setReferenceAction({ type: "locate", token: referenceCheck.issues[0].token, key: Date.now() });
             return false;
@@ -421,6 +421,7 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
             autoLinkEnabled={autoLinkEnabled}
             hasImageContent={hasImageContent}
             hasTextContent={hasTextContent}
+            allowsEmptyPrompt={modelAllowsEmptyPrompt}
             currentModelCompatibilityError={currentModelCompatibilityError}
             livePreflightError={livePreflightError}
             needsRecoverySection={needsRecoverySection}

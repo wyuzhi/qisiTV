@@ -21,3 +21,61 @@ func TestOfficialUpscaleParameters(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateWithModesTargetShortEdgeByBillingMode(t *testing.T) {
+	modes := []Mode{
+		{
+			MediaType:     "video",
+			Mode:          "generative",
+			Models:        []string{"selfhosted-video", "mps-video", "invoice-video"},
+			ModelOptions: []ModelOption{
+				{ID: "selfhosted-video", Label: "Self-Hosted Video", BillingMode: "selfhosted_fixed_cny"},
+				{ID: "mps-video", Label: "MPS Video", BillingMode: "mps_video_seconds"},
+				{ID: "invoice-video", Label: "Invoice Video", BillingMode: "fal_invoice_cny"},
+			},
+			Scales:        []int{1, 2, 3, 4},
+			OutputFormats: []string{"mp4"},
+		},
+		{
+			MediaType:     "image",
+			Mode:          "generative",
+			Models:        []string{"selfhosted-image"},
+			ModelOptions:  []ModelOption{{ID: "selfhosted-image", Label: "Self-Hosted Image", BillingMode: "selfhosted_fixed_cny"}},
+			Scales:        []int{1, 2, 3, 4},
+			OutputFormats: []string{"png"},
+		},
+	}
+
+	for _, tc := range []struct {
+		name    string
+		kind    string
+		model   string
+		target  int
+		wantErr bool
+	}{
+		{name: "selfhosted video accepts 1080p target", kind: "video", model: "selfhosted-video", target: 1080},
+		{name: "selfhosted video accepts 4k target", kind: "video", model: "selfhosted-video", target: 2160},
+		{name: "mps video accepts 2k target", kind: "video", model: "mps-video", target: 1440},
+		{name: "invoice video rejects targetShortEdge", kind: "video", model: "invoice-video", target: 1080, wantErr: true},
+		{name: "selfhosted image rejects targetShortEdge", kind: "image", model: "selfhosted-image", target: 1080, wantErr: true},
+		{name: "selfhosted image without targetShortEdge succeeds", kind: "image", model: "selfhosted-image", target: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := Request{
+				ResourceID:      "owned",
+				ChannelID:       "beeftv",
+				Mode:            "generative",
+				Model:           tc.model,
+				Scale:           2,
+				TargetShortEdge: tc.target,
+			}
+			resolved, err := ResolveModelID(req, tc.kind, modes)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("ResolveModelID() err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if !tc.wantErr && resolved != tc.model {
+				t.Fatalf("resolved = %q, want %q", resolved, tc.model)
+			}
+		})
+	}
+}
