@@ -376,9 +376,9 @@ function BatchConnectionHandle({ scale, count, active, onPointerDown }: { scale:
         top: "50%",
         width: 30 * inverseScale,
         height: 30 * inverseScale,
-        background: active ? "var(--workspace-accent)" : "var(--workspace-surface-strong)",
-        borderColor: active ? "var(--workspace-accent)" : "var(--workspace-border)",
-        color: active ? "var(--workspace-accent-foreground)" : "var(--foreground)",
+        background: active ? "var(--control-check-bg)" : "var(--workspace-surface-strong)",
+        borderColor: active ? "var(--control-check-bg)" : "var(--workspace-border)",
+        color: active ? "var(--control-check-fg)" : "var(--foreground)",
     };
     return (
         <button

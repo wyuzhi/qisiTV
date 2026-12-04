@@ -13,13 +13,13 @@ import { SkillInstallModal } from "./skill-install-modal";
 import { SkillDetailModal } from "./skill-detail-drawer";
 import { SkillMarketInstallConfirmModal, isOfficialBuiltinMarketSkill, type SkillMarketInstallConfirmRequest } from "./skill-market-install-confirm-modal";
 import { SkillPublishingPanel } from "./publishing-panel";
-import { MarketFilePreview, SkillReleaseMarkdown } from "./market-file-preview";
+import { MarketFilePreview } from "./market-file-preview";
 import { SkillFileDetails } from "./skill-file-details";
 import { skillFailureMessage } from "./skill-feedback";
 import { canInstallMarketRelease, isPublicMarketSkillInstalled, marketInstallationState, releaseUnsupportedReasons, requirementLabel } from "./market-copy";
 import { BookOpen, ExternalLink, MoreHorizontal, RefreshCw } from "lucide-react";
 import { Switch } from "@/components/ui/base/switch";
-import skillsGuidePage from "../../../../docs/content/docs/plugins/skills.mdx?raw";
+import { SkillGuideModal } from "./skill-guide-modal";
 import { fallbackSkillCategories, formatSkillCount, skillOrigin } from "./skill-catalog";
 import "./marketplace.css";
 
@@ -429,11 +429,7 @@ export default function SkillMarketplace() {
                 setDetail(res.skill);
             }, "已同步最新 GitHub 提交", "GitHub 技能同步失败")}
         />
-        <AppModal flush scrollBody open={guideOpen} title="技能编写指南" width="min(820px, calc(100vw - 32px))" footer={null} destroyOnHidden onCancel={() => setGuideOpen(false)}>
-            <div className="px-6 py-4" tabIndex={0} aria-label="技能编写指南">
-                <SkillReleaseMarkdown content={skillsGuidePage} />
-            </div>
-        </AppModal>
+        <SkillGuideModal open={guideOpen} onClose={() => setGuideOpen(false)} />
         <SkillEditorDrawer open={editorOpen} skill={edit} onClose={() => setEditorOpen(false)} onSaved={() => { setEditorOpen(false); changeTab("mine"); reload(); }} />
         <SkillInstallModal open={installOpen} onClose={() => setInstallOpen(false)} onManualCreate={() => { setInstallOpen(false); openEditor(); }} onInstalled={() => { setInstallOpen(false); changeTab("mine"); reload(); }} />
         <SkillMarketInstallConfirmModal
