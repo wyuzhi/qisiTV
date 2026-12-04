@@ -71,7 +71,7 @@ If you would also like to sponsor the BeefTV open source project and contribute 
     <td align="center" valign="middle"><img src="assets/readme/partner-infistar.png" width="32" alt="Infistar.cc Infinite Star logo"><br><strong>Infistar.cc 无限星河</strong></td>
     <td>
       Thanks to <a href="https://www.infistar.cc/register?aff=KBR9PG8Z&amp;ref_source=link">Infistar.cc Infinite Star</a> for sponsoring BeefTV! Its multi-model API service supports AI image, video, short drama, and multimedia creation workflows.<br>
-      <strong>⚙ One-click setup:</strong> Select <strong>Infistar AI (无限星河 AI)</strong> under BeefTV Settings → Model Services → Connect Your Model Service → Partners and enter your API key to use 38 built-in text, image, and video presets.<br>
+      <strong>⚙ One-click setup:</strong> Select <strong>Infistar AI (无限星河 AI)</strong> under BeefTV Settings → Models & Providers → Connect Your Model Service → Partners and enter your API key to use 38 built-in text, image, and video presets.<br>
       <strong>✨ Model selection:</strong> Access Claude, GPT, Gemini, DeepSeek, and a range of image and video generation models for scripts, storyboards, assets, and finished productions.<br>
       <strong>🏷 Pricing and service:</strong> Some models are available for as little as 1% of official pricing, with CNY settlement and technical support. Refer to the platform for available models and current pricing.<br>
       <strong>🎁 BeefTV exclusive offer:</strong> <a href="https://www.infistar.cc/register?aff=KBR9PG8Z&amp;ref_source=link">Register through the exclusive referral link</a> to receive CNY 5 in trial credits, subject to the campaign's eligibility terms.
@@ -148,7 +148,7 @@ In the local example **The Last Bottle of Water**, the user specified the produc
 - **Plan:** Define the world, characters, and storyboard, including shot duration, visuals, motion, and sound.
 - **Execute:** Create nodes and reference connections, then generate characters, scenes, shots, and narration after confirmation.
 - **Inspect and continue:** Read actual outputs, check designs and first frames, preserve successful assets and failure states, and continue refining.
-- **Connect external Agents via MCP:** In the sidebar "BeefTV MCP" page, connect Claude Code or Codex to the local canvas in one click, including a canvas usage skill; Claude Desktop, Cursor, and other clients can still generate a connection config. See [External Agent Integration](docs/content/docs/backend/external-agents.mdx) (Chinese).
+- **Connect external Agents via MCP:** In "Settings → External Tools (MCP)" (`⌘,` / `Ctrl+,`), connect Claude Code, Codex, or Antigravity to the local canvas in one click along with the official canvas skill pack; Claude Desktop, Cursor, and other clients can generate a connection config. See [External Agent Integration](docs/content/docs/backend/external-agents.mdx) (Chinese).
 
 ## Skills
 
@@ -156,7 +156,7 @@ In the local example **The Last Bottle of Water**, the user specified the produc
 
 Give the creative assistant methods, steps, and requirements for specific tasks. Browse the skill marketplace, review requirements and files, then install a specific version.
 
-![BeefTV 2.0.1 skill marketplace: browse skills, purposes, and fixed versions](assets/readme/beeftv-2.0.1-skills.webp)
+![BeefTV v2.8.1 skill marketplace: browse official and community creative skills](assets/readme/beeftv-v281-skills.png)
 
 | Official skill | Actual deliverable in this session |
 | --- | --- |
@@ -202,7 +202,7 @@ Extend BeefTV with custom model providers, canvas nodes, timeline toolbar action
 ## Get started
 
 1. [Download the desktop app](https://github.com/glanderness/BeefTV/releases/latest) and follow the [first-launch instructions](QUICKSTART.md#下载与首次打开). Enter your local workspace without signing up.
-2. In model settings, connect your BeefTV account or add your own model provider.
+2. In "Settings → Models & Providers" (`⌘,` / `Ctrl+,`), connect your BeefTV account or add your own model provider.
 3. Create a canvas, add reference media, and describe your goal to the creative assistant. You can also start creating directly with nodes.
 
 See [Quick Start](QUICKSTART.md) for model setup and building from source, and the [desktop release guide](docs/desktop-release.md) for packaging requirements.

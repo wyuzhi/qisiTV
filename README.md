@@ -71,7 +71,7 @@
     <td align="center" valign="middle"><img src="assets/readme/partner-infistar.png" width="32" alt="Infistar.cc 无限星河标志"><br><strong>Infistar.cc 无限星河</strong></td>
     <td>
       感谢 <a href="https://www.infistar.cc/register?aff=KBR9PG8Z&amp;ref_source=link">Infistar.cc 无限星河</a> 赞助 BeefTV！提供多模型 API 服务，适合 AI 图片、视频、短剧及多媒体创作工作流。<br>
-      <strong>⚙ 一键接入：</strong>在 BeefTV「设置 → 模型服务 → 连接你的模型服务 → 合作伙伴」中直接选择 <strong>无限星河 AI</strong>，填写 API Key 即可使用内置的 38 款文本、图片与视频预置模型。<br>
+      <strong>⚙ 一键接入：</strong>在 BeefTV「设置 → 模型与渠道 → 连接你的模型服务 → 合作伙伴」中直接选择 <strong>无限星河 AI</strong>，填写 API Key 即可使用内置的 38 款文本、图片与视频预置模型。<br>
       <strong>✨ 多模型选择：</strong>聚合 Claude、GPT、Gemini、DeepSeek 及多种图片、视频生成模型，满足剧本、分镜、素材和成片制作需求。<br>
       <strong>🏷 价格与服务：</strong>部分模型低至官方定价的 0.1 折，支持人民币结算及技术支持，具体模型和价格以平台页面为准。<br>
       <strong>🎁 BeefTV 专属福利：</strong>通过 <a href="https://www.infistar.cc/register?aff=KBR9PG8Z&amp;ref_source=link">专属推广链接注册</a> 可领取 5 元体验额度，领取条件以活动页面为准。
@@ -148,7 +148,7 @@
 - **先规划**：确定世界观、角色与分镜，写入镜头时长、画面、动作和声音要求。
 - **再执行**：创建节点与参考连线，确认后调用模型，生成角色图、场景图、镜头和旁白。
 - **可检查、可继续**：读取实际产物，核对设定图与分镜首帧，保留成功素材和失败状态，继续调整与编辑。
-- **支持外部 Agent / MCP 接入**：在侧栏「BeefTV MCP」页一键把 Claude Code、Codex 接入本地画布，并装好一份画布使用说明；Claude Desktop、Cursor 等客户端可生成连接配置接入。详见[外部 Agent 接入](docs/content/docs/backend/external-agents.mdx)。
+- **支持外部 Agent / MCP 接入**：在「设置 → 外部工具 (MCP)」（`⌘,` / `Ctrl+,`）一键把 Claude Code、Codex、Antigravity 接入本地画布，并装好官方画布技能包；Claude Desktop、Cursor 等客户端可生成连接配置接入。详见[外部 Agent 接入](docs/content/docs/backend/external-agents.mdx)。
 
 ## Skills
 
@@ -156,7 +156,7 @@
 
 为创作助手提供特定任务的方法、步骤与要求。浏览技能市场，查看使用条件与文件，再安装指定版本。
 
-![BeefTV 2.0.1 技能市场：浏览技能、用途和固定版本](assets/readme/beeftv-2.0.1-skills.webp)
+![BeefTV v2.8.1 技能市场：浏览官方与社区创作技能](assets/readme/beeftv-v281-skills.png)
 
 | 官方技能 | 本次实际交付 |
 | --- | --- |
@@ -202,7 +202,7 @@ BeefTV 同时提供项目库、个人资产库、异步任务、模型渠道与�
 ## 开始使用
 
 1. [下载桌面版](https://github.com/glanderness/BeefTV/releases/latest)，按[首次打开说明](QUICKSTART.md#下载与首次打开)进入本地工作区，无需注册。
-2. 在「模型配置」中连接 BeefTV 官方账号，或添加自己的模型渠道。
+2. 在「设置 → 模型与渠道」（`⌘,` / `Ctrl+,`）中连接 BeefTV 官方账号，或添加自己的模型渠道。
 3. 新建画布，添加参考素材，向创作助手描述目标；也可从节点开始自由创作。
 
 模型配置与源码构建见 [快速开始](QUICKSTART.md)，打包要求见[桌面发布文档](docs/desktop-release.md)。
