@@ -440,9 +440,33 @@
         font-weight: 600;
     }
 
-    .thin-scrollbar {
-        scrollbar-color: rgba(120, 113, 108, 0.45) transparent;
-        scrollbar-width: thin;
+    .thin-scrollbar::-webkit-scrollbar {
+        height: 8px;
+        width: 8px;
+    }
+
+    .thin-scrollbar::-webkit-scrollbar-track {
+        margin: 4px 0;
+        background: transparent;
+    }
+
+    .thin-scrollbar::-webkit-scrollbar-thumb {
+        min-height: 24px;
+        min-width: 24px;
+        border: 2px solid transparent;
+        border-radius: 999px;
+        background-color: color-mix(in srgb, var(--scrollbar-ink, var(--foreground)) 16%, transparent);
+        background-clip: padding-box;
+    }
+
+    .thin-scrollbar::-webkit-scrollbar-thumb:hover {
+        border-width: 1px;
+        background-color: color-mix(in srgb, var(--scrollbar-ink, var(--foreground)) 42%, transparent);
+    }
+
+    .thin-scrollbar::-webkit-scrollbar-thumb:active {
+        border-width: 1px;
+        background-color: color-mix(in srgb, var(--scrollbar-ink, var(--foreground)) 56%, transparent);
     }
 
     .script-column-picker {
@@ -452,80 +476,109 @@
         font-size: 12px;
     }
 
-    .thin-scrollbar::-webkit-scrollbar {
-        height: 4px;
-        width: 4px;
-    }
-
-    .thin-scrollbar::-webkit-scrollbar-thumb {
-        background: rgba(120, 113, 108, 0.45);
-        border-radius: 999px;
-    }
-
     .storyboard-scrollbar {
         overscroll-behavior: contain;
-        scrollbar-color: rgba(148, 163, 184, 0.72) rgba(120, 113, 108, 0.14);
         scrollbar-gutter: stable;
-        scrollbar-width: auto;
     }
 
-    /* 表头与滚动行区共享同宽 scrollbar gutter，保证列线对齐；滚动条本身透明隐藏 */
+    /* 表头与滚动行区共享同宽 12px scrollbar gutter，保证列线对齐；滚动条本身透明隐藏 */
     .storyboard-header-gutter {
         overflow-x: hidden;
         overflow-y: scroll;
-        scrollbar-color: transparent transparent;
         scrollbar-gutter: stable;
-        scrollbar-width: auto;
     }
 
-    .storyboard-scrollbar::-webkit-scrollbar {
+    .storyboard-scrollbar::-webkit-scrollbar,
+    .storyboard-header-gutter::-webkit-scrollbar {
         width: 12px;
+        height: 12px;
     }
 
-    .storyboard-scrollbar::-webkit-scrollbar-track {
-        background: rgba(120, 113, 108, 0.14);
-        border-left: 1px solid rgba(120, 113, 108, 0.18);
+    .storyboard-scrollbar::-webkit-scrollbar-track,
+    .storyboard-header-gutter::-webkit-scrollbar-track {
+        margin: 4px 0;
+        background: transparent;
     }
 
     .storyboard-scrollbar::-webkit-scrollbar-thumb {
         min-height: 40px;
-        border: 2px solid transparent;
+        border: 3px solid transparent;
         border-radius: 999px;
-        background: rgba(148, 163, 184, 0.72);
-        background-clip: content-box;
+        background-color: color-mix(in srgb, var(--scrollbar-ink, var(--foreground)) 26%, transparent);
+        background-clip: padding-box;
     }
 
     .storyboard-scrollbar::-webkit-scrollbar-thumb:hover {
-        background: rgba(186, 196, 210, 0.9);
-        background-clip: content-box;
+        border-width: 2px;
+        background-color: color-mix(in srgb, var(--scrollbar-ink, var(--foreground)) 46%, transparent);
+        background-clip: padding-box;
     }
 
+    .storyboard-header-gutter::-webkit-scrollbar-thumb,
+    .storyboard-header-gutter::-webkit-scrollbar-thumb:hover,
+    .storyboard-header-gutter::-webkit-scrollbar-thumb:active {
+        border-color: transparent;
+        background-color: transparent;
+    }
+
+    /* Blink 不会仅因 :hover::-webkit-scrollbar-thumb 触发重绘，需在容器 :hover 改自定义属性 */
     .hover-scrollbar {
-        scrollbar-color: transparent transparent;
-        scrollbar-width: thin;
+        --hover-scrollbar-thumb: transparent;
     }
 
     .hover-scrollbar:hover {
-        scrollbar-color: rgba(120, 113, 108, 0.5) transparent;
+        --hover-scrollbar-thumb: color-mix(in srgb, var(--scrollbar-ink, var(--foreground)) 26%, transparent);
     }
 
     .hover-scrollbar::-webkit-scrollbar {
-        height: 6px;
-        width: 6px;
+        height: 8px;
+        width: 8px;
+    }
+
+    .hover-scrollbar::-webkit-scrollbar-track,
+    .hover-scrollbar:hover::-webkit-scrollbar-track {
+        margin: 4px 0;
+        background: transparent;
     }
 
     .hover-scrollbar::-webkit-scrollbar-thumb {
-        background: transparent;
+        min-height: 24px;
+        min-width: 24px;
+        border: 2px solid transparent;
         border-radius: 999px;
+        background-color: var(--hover-scrollbar-thumb);
+        background-clip: padding-box;
     }
 
-    .hover-scrollbar:hover::-webkit-scrollbar-track {
-        background: rgba(120, 113, 108, 0.12);
-        border-radius: 999px;
+    .hover-scrollbar::-webkit-scrollbar-thumb:hover {
+        border-width: 1px;
+        background-color: color-mix(in srgb, var(--scrollbar-ink, var(--foreground)) 42%, transparent);
     }
 
-    .hover-scrollbar:hover::-webkit-scrollbar-thumb {
-        background: rgba(120, 113, 108, 0.5);
+    .hover-scrollbar::-webkit-scrollbar-thumb:active {
+        border-width: 1px;
+        background-color: color-mix(in srgb, var(--scrollbar-ink, var(--foreground)) 56%, transparent);
+    }
+
+    @supports not selector(::-webkit-scrollbar) {
+        .storyboard-scrollbar {
+            scrollbar-color: color-mix(in srgb, var(--scrollbar-ink, var(--foreground)) 32%, transparent) transparent;
+            scrollbar-width: auto;
+        }
+
+        .storyboard-header-gutter {
+            scrollbar-color: transparent transparent;
+            scrollbar-width: auto;
+        }
+
+        .hover-scrollbar {
+            scrollbar-color: transparent transparent;
+            scrollbar-width: thin;
+        }
+
+        .hover-scrollbar:hover {
+            scrollbar-color: color-mix(in srgb, var(--scrollbar-ink, var(--foreground)) 30%, transparent) transparent;
+        }
     }
 
     .hover-scrollbar-hint {

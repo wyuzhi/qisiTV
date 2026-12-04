@@ -11,7 +11,7 @@ body .app-user-workspace .app-workspace-sidebar-nav { background: var(--user-pag
     --home-border: var(--user-border);
     --home-card: var(--user-surface);
     height: 100%; overflow: auto; color: var(--user-ink); background: var(--user-page-bg);
-    padding: 64px 40px 72px; scrollbar-color: var(--user-border-strong) transparent;
+    padding: 64px 40px 72px;
 }
 .beeftv-home-hero { position: relative; min-height: 160px; display: grid; place-items: center; overflow: hidden; border: 1px solid var(--user-border-strong); border-radius: 12px; background: var(--user-surface-muted); }
 .beeftv-home-dot-base,.beeftv-home-dot-flow { position: absolute; inset: 8px 2px; pointer-events: none; background-size: 18px 18px; }

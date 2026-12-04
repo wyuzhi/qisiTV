@@ -552,7 +552,6 @@
         max-height: min(350px, 45dvh);
         overflow-y: auto;
         overscroll-behavior: contain;
-        scrollbar-width: thin;
     }
     .provider-model-options { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--provider-model-border); }
     .provider-model-section-label {

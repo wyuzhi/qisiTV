@@ -424,7 +424,6 @@
         .canvas-timeline-dialog .canvas-timeline-toolbar {
             overflow-x: auto;
             overflow-y: hidden;
-            scrollbar-width: thin;
         }
 
         .canvas-timeline-dialog .canvas-timeline-preview {
@@ -533,11 +532,6 @@
         border-color: color-mix(in srgb, var(--workspace-accent) 42%, transparent) !important;
         background: var(--background) !important;
         box-shadow: 0 0 0 3px color-mix(in srgb, var(--workspace-accent) 10%, transparent);
-    }
-
-    .canvas-project-sidebar-chapter-scroll {
-        scrollbar-width: thin;
-        scrollbar-color: color-mix(in srgb, var(--foreground) 12%, transparent) transparent;
     }
 
     .canvas-project-sidebar-chapter-row {
