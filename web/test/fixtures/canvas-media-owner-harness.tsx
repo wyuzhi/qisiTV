@@ -79,6 +79,7 @@ function Harness() {
                 saveAnnotatedImageNode: [picture, image],
                 extractVideoFrames: [video, { timesMs: [0] }],
                 confirmInlineVideoTrim: [video, { startMs: 0, endMs: 1000 }],
+                confirmInlineVideoSplit: [video, [{ startMs: 0, endMs: 1000 }, { startMs: 1000, endMs: 2000 }]],
                 extractAudioFromVideo: [video],
                 mergeVideosByIds: [["n0", "n1"]],
                 addPanoramaCaptureNode: [picture, image, "Capture"],

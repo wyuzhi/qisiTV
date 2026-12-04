@@ -27,6 +27,7 @@ const videoNode: CanvasNodeData = {
 
 function Harness() {
     const [confirmed, setConfirmed] = useState<{ startMs: number; endMs: number; durationMs?: number } | null>(null);
+    const [splitConfirmed, setSplitConfirmed] = useState<{ ranges: Array<{ startMs: number; endMs: number }>; durationMs?: number } | null>(null);
     const [canvasDeletes, setCanvasDeletes] = useState(0);
 
     useEffect(() => {
@@ -47,9 +48,11 @@ function Harness() {
                     busy={false}
                     onCancel={() => undefined}
                     onConfirm={(range, probedDurationMs) => setConfirmed({ ...range, durationMs: probedDurationMs })}
+                    onSplitConfirm={(ranges, probedDurationMs) => setSplitConfirmed({ ranges, durationMs: probedDurationMs })}
                 />
             </div>
             <output data-testid="confirmed-result">{confirmed ? JSON.stringify(confirmed) : ""}</output>
+            <output data-testid="split-confirmed-result">{splitConfirmed ? JSON.stringify(splitConfirmed) : ""}</output>
             <output data-testid="canvas-delete-count">{String(canvasDeletes)}</output>
         </div>
     );

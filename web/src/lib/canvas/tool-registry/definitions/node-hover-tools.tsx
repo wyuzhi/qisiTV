@@ -138,7 +138,7 @@ export const nodeHoverToolbarTools: ToolDefinition[] = [
         icon: (ctx) => ctx.trimmingVideo ? <LoaderCircle className="size-3.5 animate-spin" /> : <Scissors className="size-3.5" />,
         defaultVisible: true,
         defaultOrder: 44,
-        nodeToolbar: { group: "primary", order: 10, description: "截取一段或多段，生成独立视频节点" },
+        nodeToolbar: { group: "primary", order: 10, description: "截取单段或按切点拆分多段，生成独立视频节点" },
         applicable: (ctx) => hasVideo(ctx) && !simpleMode(ctx),
         disabled: (ctx) => ctx.extractingAudio || ctx.trimmingVideo,
         run: (ctx) => ctx.handlers.onNodeTrimVideoSegments(ctx.node!),

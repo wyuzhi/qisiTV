@@ -157,6 +157,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
         annotationNodeId,
         closeInlineVideoTrim,
         confirmInlineVideoTrim,
+        confirmInlineVideoSplit,
         depthCaptureNode,
         emotionNodeId,
         extractAudioFromVideo,
@@ -434,7 +435,10 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                         onRetake: (range, durationMs, prompt) => {
                             if (generation.generateVideoRetake(inlineVideoEditorNode, range, durationMs, prompt)) closeInlineVideoTrim();
                         },
-                    } : { onConfirm: (range, durationMs) => void confirmInlineVideoTrim(inlineVideoEditorNode, range, durationMs) })}
+                    } : {
+                        onConfirm: (range, durationMs) => void confirmInlineVideoTrim(inlineVideoEditorNode, range, durationMs),
+                        onSplitConfirm: (ranges, durationMs) => void confirmInlineVideoSplit(inlineVideoEditorNode, ranges, durationMs),
+                    })}
                 />
             ) : null}
         </>
