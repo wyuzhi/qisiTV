@@ -225,7 +225,7 @@ func allowsEmptyPrompt(taskType string, input map[string]any) bool {
 	if taskType != "canvas_video" && !strings.HasPrefix(taskType, "video_") {
 		return false
 	}
-	if videoOp, _ := metadata["videoOperation"].(string); strings.TrimSpace(videoOp) == "video_translation" {
+	if videoOp, _ := metadata["videoOperation"].(string); strings.TrimSpace(videoOp) == "video_translation" || strings.TrimSpace(videoOp) == "depth_capture" {
 		return true
 	}
 	draftID, _ := metadata["videoDraftTaskId"].(string)

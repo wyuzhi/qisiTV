@@ -70,7 +70,7 @@ export const SEED_AUDIO_STEM_TYPE_LABELS: Record<string, string> = {
 export function findDeclaredMediaTool(
     config: AiConfig,
     kind: "audio" | "video",
-    operation: "stem_separation" | "video_dubbing" | "video_translation",
+    operation: "stem_separation" | "video_dubbing" | "video_translation" | "depth_capture",
 ): SeedAudioToolMatch | null {
     for (const channel of config.channels || []) {
         if (channel.enabled === false) continue;

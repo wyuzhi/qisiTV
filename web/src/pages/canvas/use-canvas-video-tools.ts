@@ -13,6 +13,7 @@ import { createCanvasNode } from "@/lib/canvas/canvas-project-domain";
 import { fitNodeSize, VIDEO_NODE_MAX_SIZE } from "@/lib/canvas/canvas-node-size";
 import { mediaResultMetadata } from "@/lib/canvas/canvas-node-semantics";
 import { attachOwnedDepthCaptureResult, recoverOwnedDepthCaptureNode, recoverOwnedDepthCaptureNodes } from "@/lib/canvas/canvas-depth-recover";
+import { findCloudDepthCaptureTool, runCloudDepthCaptureOnCanvas } from "@/lib/canvas/canvas-cloud-depth-capture";
 import { depthCaptureTaskMetadata, depthCaptureWaitFailureMetadata } from "@/lib/canvas/canvas-depth-capture";
 import { captureVideoFrames, resolveVideoFramePresetTimeMs } from "@/lib/canvas/canvas-video-frame";
 import { resolveCanvasVideoDurationMs } from "@/lib/canvas/canvas-video-duration";
@@ -33,6 +34,7 @@ import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics
 import { canDeriveNodeViaBackend, deriveNodeSeparatedAudioViaBackend, deriveNodeVideoFramesViaBackend } from "@/services/video-resource-derive";
 import { assertLocalExecutorSession, beginLocalExecutorSession, isLocalExecutorSessionStop, isUncertainLocalExecutorSubmit, localExecutorFrozenInputKey, localExecutorIntentAfterError, nextLocalExecutorClientOperationId, runOwnedDepthCapture } from "@/services/local-executor-session";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
+import { useConfigStore } from "@/stores/use-config-store";
 import type { StartCanvasUploadStatus } from "./use-canvas-upload";
 import type { CanvasPageUiStoreHook } from "@/stores/canvas/use-canvas-page-ui-store";
 import type { createCanvasMediaOperation } from "./canvas-media-operation";
@@ -54,6 +56,7 @@ export type UseCanvasVideoToolsOptions = {
     startUploadStatus: StartCanvasUploadStatus;
     startGenerationRequest?: (targetNodeId: string, originNodeId: string, runningId?: string, controller?: AbortController) => AbortController;
     finishGenerationRequest?: (targetNodeId: string, controller: AbortController) => void;
+    bindGenerationTask?: (targetNodeId: string, task: GenerationTask) => void;
     beginMediaOperation: () => ReturnType<typeof createCanvasMediaOperation>;
     persistMediaNodes: (mediaNodes: CanvasNodeData[], mediaConnections?: CanvasConnection[], options?: { signal?: AbortSignal }) => Promise<Map<string, string>>;
     message: useAppProps["message"];
@@ -62,7 +65,7 @@ export type UseCanvasVideoToolsOptions = {
 
 export function useCanvasVideoTools({
     pageUi, projectId, projectIdRef, depthObserversRef, nodesRef, connectionsRef, selectedNodeIdsRef,
-    setNodes, setConnections, startUploadStatus, startGenerationRequest, finishGenerationRequest, beginMediaOperation, persistMediaNodes, message, modal,
+    setNodes, setConnections, startUploadStatus, startGenerationRequest, finishGenerationRequest, bindGenerationTask, beginMediaOperation, persistMediaNodes, message, modal,
 }: UseCanvasVideoToolsOptions) {
     const extractingVideoFramesNodeIdRef = useRef<string | null>(null);
     const mergeVideoRunningRef = useRef(false);
@@ -206,6 +209,27 @@ export function useCanvasVideoTools({
     }, [connectionsRef, depthObserversRef, finishGenerationRequest, message, nodesRef, projectIdRef, setNodes, startGenerationRequest]);
 
     const depthCaptureNode = useCallback(async (node: CanvasNodeData) => {
+        const configState = useConfigStore.getState();
+        const cloudTool = findCloudDepthCaptureTool(configState.config, configState.isAiConfigReady);
+        if (cloudTool) {
+            await runCloudDepthCaptureOnCanvas({
+                projectId,
+                projectIdRef,
+                sourceNode: node,
+                tool: cloudTool,
+                baseConfig: configState.config,
+                nodesRef,
+                connectionsRef,
+                setNodes,
+                setConnections,
+                pageUi,
+                startGenerationRequest,
+                finishGenerationRequest,
+                bindGenerationTask,
+                message,
+            });
+            return;
+        }
         const resourceId = ownedResourceIdFromMediaRef(node.metadata?.storageKey, node.metadata?.content);
         if (!resourceId) {
             message.error("请先等待视频保存到本地资源库，再进行深度动作捕捉");
@@ -236,7 +260,7 @@ export function useCanvasVideoTools({
         pageUi.getState().setSelectedNodeIds(new Set([childId]));
         pageUi.getState().setSelectedConnectionId(null);
         await runDepthCaptureForTarget(originalProjectId, childId, resourceId, clientOperationId, frozenInputKey);
-    }, [pageUi, message, modal, nodesRef, connectionsRef, projectId, projectIdRef, runDepthCaptureForTarget, setConnections, setNodes]);
+    }, [bindGenerationTask, connectionsRef, finishGenerationRequest, message, modal, nodesRef, pageUi, projectId, projectIdRef, runDepthCaptureForTarget, setConnections, setNodes, startGenerationRequest]);
 
     const retryDepthCaptureNode = useCallback(async (node: CanvasNodeData) => {
         // A known task is recovered before considering a new execution.

@@ -53,6 +53,9 @@ func TestAllowsEmptyPromptSeedAudio15(t *testing.T) {
 	if !allowsEmptyPrompt("canvas_video", map[string]any{"metadata": map[string]any{"videoOperation": "video_translation"}}) {
 		t.Fatal("expected video_translation to allow empty prompt")
 	}
+	if !allowsEmptyPrompt("canvas_video", map[string]any{"metadata": map[string]any{"videoOperation": "depth_capture"}}) {
+		t.Fatal("expected depth_capture to allow empty prompt")
+	}
 	if !allowsEmptyPrompt("canvas_audio", map[string]any{"metadata": map[string]any{"audioOperation": "stem_separation"}}) {
 		t.Fatal("expected stem_separation to allow empty prompt")
 	}

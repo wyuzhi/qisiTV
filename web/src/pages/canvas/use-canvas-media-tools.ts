@@ -609,6 +609,7 @@ export function useCanvasMediaTools({
         startUploadStatus,
         startGenerationRequest,
         finishGenerationRequest,
+        bindGenerationTask,
         beginMediaOperation,
         persistMediaNodes,
         message,

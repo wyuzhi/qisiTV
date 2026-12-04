@@ -24,7 +24,7 @@ export type MediaCapability = {
 export type MediaCapabilities = Partial<Record<"audio" | "upscale" | "video", MediaCapability>>;
 
 const DEDICATED_AUDIO_TOOL_OPS = new Set(["stem_separation", "video_dubbing"]);
-const DEDICATED_VIDEO_TOOL_OPS = new Set(["subtitle_erase", "watermark_erase", "privacy_protect", "video_translation"]);
+const DEDICATED_VIDEO_TOOL_OPS = new Set(["subtitle_erase", "watermark_erase", "privacy_protect", "video_translation", "depth_capture"]);
 
 export function isDedicatedMediaToolCapability(capabilities?: MediaCapabilities): boolean {
     if (!capabilities) return false;

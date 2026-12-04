@@ -69,6 +69,9 @@ func runManagedVideoTask(ctx context.Context, client *beeftv.MediaClient, input 
 	if metadataString(input.Metadata, "videoOperation") == "video_translation" {
 		return runManagedVideoTranslationTask(ctx, client, input)
 	}
+	if metadataString(input.Metadata, "videoOperation") == "depth_capture" {
+		return runManagedVideoDepthTask(ctx, client, input)
+	}
 	runtime, _ := RuntimeFromContext(ctx)
 	if err := resolveManagedVideoCapability(ctx, runtime, &input); err != nil {
 		return nil, err

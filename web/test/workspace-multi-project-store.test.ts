@@ -151,6 +151,7 @@ describe("workspace multi-project store & helpers", () => {
             await store.refreshSummary({ activeCanvasId: "c-active" });
             expect(useWorkspaceMultiProjectStore.getState().unreadCompletedIds).toEqual(["c-bg"]);
         } finally {
+            configureApiRuntime("/api", "");
             server.stop(true);
         }
     });

@@ -327,7 +327,7 @@ func allowsEmptyGenerationPrompt(input Input, authoritativeImageOnly ...bool) bo
 		if strings.TrimSpace(metadataString(input.Metadata, "videoDraftTaskId")) != "" {
 			return true
 		}
-		if metadataString(input.Metadata, "videoOperation") == "video_translation" {
+		if op := metadataString(input.Metadata, "videoOperation"); op == "video_translation" || op == "depth_capture" {
 			return true
 		}
 	}

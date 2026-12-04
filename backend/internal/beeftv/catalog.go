@@ -350,7 +350,7 @@ func catalogClearsGeneration(model CatalogModel) bool {
 			if hasVideoOps && allDedicatedTools {
 				for _, op := range videoCap.Operations {
 					switch strings.TrimSpace(op) {
-					case "subtitle_erase", "watermark_erase", "privacy_protect", "video_translation":
+					case "subtitle_erase", "watermark_erase", "privacy_protect", "video_translation", "depth_capture":
 					default:
 						allDedicatedTools = false
 					}

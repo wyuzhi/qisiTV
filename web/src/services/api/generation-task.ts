@@ -252,7 +252,7 @@ export function isGenerationTaskCancelled(error: unknown, signal?: AbortSignal) 
 
 function assertBackendRuntimeConfigured(config: AiConfig) {
     const requestConfig = resolveModelRequestConfig(config, config.model);
-    if (!requestConfig.channelId && !requestConfig.interfaceType) throw new Error("当前模型还没选接口格式，请在模型设置里选择");
+    if (!requestConfig.channelId && !requestConfig.interfaceType && !requestConfig.credentialRef) throw new Error("当前模型还没选接口格式，请在模型设置里选择");
 }
 
 function throwIfAborted(signal?: AbortSignal) {

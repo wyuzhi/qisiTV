@@ -7,6 +7,7 @@ import {
     hydrateNodeGenerationContext,
 } from "@/components/canvas/canvas-node-generation";
 import { isDepthCaptureResultNode } from "@/lib/canvas/canvas-depth-capture";
+import { isCloudDepthCaptureNode, retryCloudDepthCaptureOnCanvas, videoReferenceForDepthNode } from "@/lib/canvas/canvas-cloud-depth-capture";
 import { resolveCanvasGenerationInputSource } from "@/lib/canvas/canvas-generation-failure-ux";
 import { reconcileImageBatchRoot } from "@/lib/canvas/canvas-image-batch-retry";
 import { nodeFailureExplanation } from "@/lib/canvas/canvas-node-failure-state";
@@ -177,6 +178,52 @@ export function useCanvasGenerationRetry({
                         if (projectIdRef.current === requestProjectId) setRunningNodeId(null);
                     }
                 }
+            }
+
+            if (isCloudDepthCaptureNode(node)) {
+                const outcome = readNodeTaskOutcome(node.metadata);
+                if (isRegenerateBlocked(outcome) || node.metadata?.generationSubmissionState === "unknown") {
+                    warnFailure(blockedOutcomeReason(node, outcome));
+                    return;
+                }
+                const depthSourceId = node.metadata?.depthSourceNodeId || node.metadata?.generatedFromNodeId;
+                const depthSourceNode = depthSourceId ? nodesRef.current.find((item) => item.id === depthSourceId) : undefined;
+                const depthRef = depthSourceNode ? videoReferenceForDepthNode(depthSourceNode) : null;
+                if (!depthSourceNode || !depthRef) {
+                    const reason =
+                        storedVideoFallbackError instanceof Error
+                            ? storedVideoFallbackError.message
+                            : "源视频已丢失或尚未保存完成，无法重新进行深度动作捕捉";
+                    if (storedVideoFallbackError) errorFailure(reason);
+                    else warnFailure(reason);
+                    return;
+                }
+                if (nodeRequiresRegenerateConfirmation(node.metadata, outcome)) {
+                    const gate = await confirmCanvasRetryGate(
+                        gateDeps,
+                        node,
+                        failureExplanation.category,
+                        "",
+                        submittedReferences({ mode: "video", prompt: "", referenceVideos: [depthRef] }),
+                        new AbortController().signal,
+                    );
+                    if (!gate.confirmed) return;
+                }
+                await retryCloudDepthCaptureOnCanvas({
+                    projectId,
+                    projectIdRef,
+                    node,
+                    baseConfig: effectiveConfig,
+                    isAiConfigReady,
+                    nodesRef,
+                    connectionsRef,
+                    setNodes,
+                    startGenerationRequest,
+                    finishGenerationRequest,
+                    bindGenerationTask,
+                    message,
+                });
+                return;
             }
 
             const { batchRoot, originalSourceId, originalSource, sourceNode } = resolvedSource;

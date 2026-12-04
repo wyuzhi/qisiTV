@@ -523,6 +523,9 @@ func ValidateTaskCapability(
 		if taskInput.Mode == "video" && metadataString(taskInput.Metadata, "videoOperation") == "video_translation" {
 			return validateVideoTranslationAdmission(taskInput)
 		}
+		if taskInput.Mode == "video" && metadataString(taskInput.Metadata, "videoOperation") == "depth_capture" {
+			return validateVideoDepthAdmission(taskInput)
+		}
 	}
 	if taskInput.Mode == "image" && taskInput.Config.CredentialRef == beeftv.CredentialRef && len(resolveImageCapability) > 0 && resolveImageCapability[0] != nil {
 		if err := resolveImageCapability[0](&taskInput); err != nil {
