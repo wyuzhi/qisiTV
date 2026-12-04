@@ -300,6 +300,10 @@ export function moveProjectAsset(projectId: string, assetId: string, folderId: s
     return http.patch<{ asset: ProjectAsset }>(`/projects/${encodeURIComponent(projectId)}/assets/${encodeURIComponent(assetId)}`, { folderId }, { signal });
 }
 
+export function listVoiceProfiles(signal?: AbortSignal) {
+    return http.get<{ profiles: VoiceProfile[] }>("/voice-profiles", { signal });
+}
+
 export function getProjectCharacter(projectId: string, assetId: string) {
     return http.get<ProjectCharacterDetail>(`/projects/${encodeURIComponent(projectId)}/characters/${encodeURIComponent(assetId)}`);
 }

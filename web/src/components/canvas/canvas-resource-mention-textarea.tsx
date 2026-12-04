@@ -222,7 +222,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         if (!mention) return [];
         const query = mention.query.trim().toLowerCase();
         if (!query) return onSelectReference ? canvasReferences : activeCanvasReferences;
-        return availableReferences.filter((item) => `${item.label} ${item.title} ${item.kind} ${item.category || ""} ${item.externalSourceName || ""} ${item.text || ""}`.toLowerCase().includes(query));
+        return availableReferences.filter((item) => `${item.label} ${item.title} ${item.kind} ${item.category || ""} ${item.externalSourceName || ""} ${item.searchText || item.text || ""}`.toLowerCase().includes(query));
     }, [onSelectReference, canvasReferences, activeCanvasReferences, availableReferences, mention]);
     const activeReferences = useMemo(() => {
         if (!highlightLabels) return [];

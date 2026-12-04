@@ -14,6 +14,7 @@ import { aceternityMotion } from "@/lib/aceternity-motion";
 import { externalAssetToInsertPayload, type InsertAssetPayload } from "@/lib/canvas/asset-insert-payload";
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { entityAssetSearchText, entityCategoryLabel } from "@/lib/entity-card";
 import { cn } from "@/lib/utils";
 import { listLocalMounts, LOCAL_MOUNTS_QUERY_KEY } from "@/services/api/local-mounts";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
@@ -48,7 +49,8 @@ function clampTrayHeight(height: number) {
     return Math.min(Math.max(height, minHeight), maxHeight);
 }
 
-type TrayAsset = Extract<Asset, { kind: "image" | "video" | "audio" | "text" }>;
+type TrayAsset = Extract<Asset, { kind: "entity" | "image" | "video" | "audio" | "text" }>;
+type TrayLibraryFilter = "all" | "entity" | "image" | "video" | "audio";
 
 type CanvasAssetTrayProps = {
     libraryAssets: TrayAsset[];
@@ -72,6 +74,7 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
     const [selectedExternalSourceId, setSelectedExternalSourceId] = useState<string>("");
     const [selectedExternalFolderId, setSelectedExternalFolderId] = useState<string>("all");
     const [keyword, setKeyword] = useState("");
+    const [libraryFilter, setLibraryFilter] = useState<TrayLibraryFilter>("all");
     const [trayHeight, setTrayHeight] = useState(() => clampTrayHeight(TRAY_DEFAULT_HEIGHT));
     const panelRef = useRef<HTMLElement>(null);
     const resizeRef = useRef<ResizeSession | null>(null);
@@ -105,7 +108,16 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
         return externalSources.folders.filter((folder) => parseExternalAssetFolderId(folder.id)?.sourceId === activeExternalSource.id);
     }, [activeExternalSource, externalSources.folders]);
     const query = keyword.trim().toLowerCase();
-    const filteredAssets = useMemo(() => libraryAssets.filter((asset) => !query || [asset.title, ...(asset.tags || [])].join(" ").toLowerCase().includes(query)), [libraryAssets, query]);
+    const filteredAssets = useMemo(
+        () =>
+            libraryAssets.filter((asset) => {
+                if (libraryFilter !== "all" && asset.kind !== libraryFilter) return false;
+                if (!query) return true;
+                if (asset.kind === "entity") return entityAssetSearchText(asset).includes(query);
+                return [asset.title, ...(asset.tags || [])].join(" ").toLowerCase().includes(query);
+            }),
+        [libraryAssets, libraryFilter, query],
+    );
     const filteredExternalItems = useMemo(() => {
         if (!activeExternalSource) return [];
         return externalSources.items.filter((item) => {
@@ -321,6 +333,29 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
                             ) : null}
                         </label>
 
+                        {showLibrary && tab === "library" ? (
+                            <div className="thin-scrollbar mt-2 flex gap-1 overflow-x-auto pb-0.5" role="group" aria-label="筛选个人资产类型">
+                                {([
+                                    { value: "all", label: "全部" },
+                                    { value: "entity", label: "主体卡" },
+                                    { value: "image", label: "图片" },
+                                    { value: "video", label: "视频" },
+                                    { value: "audio", label: "音频" },
+                                ] as const).map((item) => (
+                                    <button
+                                        key={item.value}
+                                        type="button"
+                                        aria-pressed={libraryFilter === item.value}
+                                        className={cn("shrink-0 rounded-md px-2 py-0.5 text-[var(--fs-label)] transition-colors", libraryFilter === item.value ? "font-semibold" : "opacity-60 hover:opacity-90")}
+                                        style={{ background: libraryFilter === item.value ? theme.accent.primarySoft : theme.spatial.surface, color: theme.node.text }}
+                                        onClick={() => setLibraryFilter(item.value)}
+                                    >
+                                        {item.label}
+                                    </button>
+                                ))}
+                            </div>
+                        ) : null}
+
                         {tab === "external" && hasExternalSources ? (
                             <div className="mt-2 space-y-1.5">
                                 <div className="thin-scrollbar flex gap-1 overflow-x-auto pb-0.5">
@@ -384,7 +419,19 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
                                 filteredAssets.length ? (
                                     <div className="space-y-1.5">
                                         {filteredAssets.map((asset) => (
-                                            <AssetTrayRow key={asset.id} title={asset.title} imageUrl="" asset={asset} insertable draggable={asset.kind === "image"} motionEnabled={motionEnabled} onDragStart={asset.kind === "image" ? (event) => startAssetDrag(event, asset) : undefined} onClick={() => onInsertAsset(asset)} icon={<Plus className="size-3.5" />} />
+                                            <AssetTrayRow
+                                                key={asset.id}
+                                                title={asset.title}
+                                                subtitle={asset.kind === "entity" ? entityCategoryLabel(asset.category) : undefined}
+                                                imageUrl=""
+                                                asset={asset}
+                                                insertable
+                                                draggable={asset.kind === "image"}
+                                                motionEnabled={motionEnabled}
+                                                onDragStart={asset.kind === "image" ? (event) => startAssetDrag(event, asset) : undefined}
+                                                onClick={() => onInsertAsset(asset)}
+                                                icon={<Plus className="size-3.5" />}
+                                            />
                                         ))}
                                     </div>
                                 ) : (

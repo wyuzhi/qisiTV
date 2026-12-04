@@ -186,7 +186,13 @@ func validateUserAssetData(kind string, data map[string]json.RawMessage) error {
 		}
 		return requireNonEmptyJSONString(data, "fileName")
 	case "entity":
-		return requireJSONObjectFieldPresent(data, "definition")
+		if err := requireJSONObjectFieldPresent(data, "definition"); err != nil {
+			return err
+		}
+		if err := validateOptionalEntityRepresentations(data); err != nil {
+			return err
+		}
+		return validateOptionalEntityVoice(data)
 	default:
 		return kernel.BadAuthRequest("不支持的素材类型")
 	}
@@ -275,6 +281,55 @@ func requiredJSONObjectField(object map[string]json.RawMessage, key string) (map
 func requireJSONObjectFieldPresent(object map[string]json.RawMessage, key string) error {
 	_, err := requiredJSONObjectField(object, key)
 	return err
+}
+
+const maxEntityRepresentations = 8
+
+func validateOptionalEntityRepresentations(data map[string]json.RawMessage) error {
+	raw, ok := data["representations"]
+	if !ok || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil
+	}
+	var items []map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return kernel.BadAuthRequest("主体卡参考图列表格式错误")
+	}
+	if len(items) > maxEntityRepresentations {
+		return kernel.BadAuthRequest("主体卡最多保存 8 张参考图")
+	}
+	for _, item := range items {
+		if item == nil {
+			return kernel.BadAuthRequest("主体卡参考图条目必须是对象")
+		}
+		urlVal, err := optionalJSONStringField(item, "url")
+		if err != nil {
+			return err
+		}
+		storageKey, err := optionalJSONStringField(item, "storageKey")
+		if err != nil {
+			return err
+		}
+		resourceID, err := optionalJSONStringField(item, "resourceId")
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(urlVal) == "" && strings.TrimSpace(storageKey) == "" && strings.TrimSpace(resourceID) == "" {
+			return kernel.BadAuthRequest("主体卡参考图缺少 url、storageKey 或 resourceId")
+		}
+	}
+	return nil
+}
+
+func validateOptionalEntityVoice(data map[string]json.RawMessage) error {
+	raw, ok := data["voice"]
+	if !ok || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil
+	}
+	var voice map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &voice); err != nil || voice == nil {
+		return kernel.BadAuthRequest("主体卡音色配置必须是对象")
+	}
+	return nil
 }
 
 var inlineMediaDataURLPrefixes = [...]string{"data:image/", "data:video/", "data:audio/"}

@@ -1,4 +1,4 @@
-import type { Asset, AssetKind, AssetStatus, AudioAsset, EntityAsset, ImageAsset, ModelAsset, TextAsset, VideoAsset } from "@/stores/use-asset-store";
+import type { Asset, AssetKind, AssetStatus, AudioAsset, EntityAsset, EntityRepresentation, EntityVoiceBinding, ImageAsset, ModelAsset, TextAsset, VideoAsset } from "@/stores/use-asset-store";
 import { parseAssetCategory } from "@/lib/asset-category";
 
 const ASSET_KINDS: readonly AssetKind[] = ["text", "image", "video", "audio", "model", "entity"];
@@ -101,7 +101,18 @@ export function parseAssetRecord(value: unknown): Asset {
         return { ...base, kind, data: parsed } satisfies ModelAsset;
     }
     if (kind === "entity") {
-        return { ...base, kind, data: { definition: requireRecord(data.definition, "definition") } } satisfies EntityAsset;
+        const definition = requireRecord(data.definition, "definition");
+        const representations = optionalEntityRepresentations(data.representations);
+        const voice = optionalEntityVoice(data.voice);
+        return {
+            ...base,
+            kind,
+            data: {
+                definition,
+                ...(representations !== undefined ? { representations } : {}),
+                ...(voice !== undefined ? { voice } : {}),
+            },
+        } satisfies EntityAsset;
     }
     throw new Error(`不支持的素材类型 ${kind}`);
 }
@@ -217,4 +228,48 @@ function optionalAssetStatus(value: unknown): AssetStatus | undefined {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
     return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function optionalEntityRepresentations(value: unknown): EntityRepresentation[] | undefined {
+    if (value === undefined || value === null) return undefined;
+    if (!Array.isArray(value)) throw new Error("主体卡字段 representations 必须是数组");
+    if (value.length > 8) throw new Error("主体卡最多保存 8 张参考图");
+    return value.map((item, index) => {
+        if (!isRecord(item)) throw new Error(`主体卡参考图 #${index + 1} 必须是对象`);
+        const url = optionalString(item, "url");
+        const storageKey = optionalTrimmedString(item, "storageKey");
+        const resourceId = optionalTrimmedString(item, "resourceId");
+        if (!url?.trim() && !storageKey && !resourceId) {
+            throw new Error(`主体卡参考图 #${index + 1} 缺少 url、storageKey 或 resourceId`);
+        }
+        return {
+            id: optionalTrimmedString(item, "id") || `rep-${index + 1}`,
+            role: optionalTrimmedString(item, "role") || "primary",
+            ...(optionalTrimmedString(item, "label") ? { label: optionalTrimmedString(item, "label") } : {}),
+            ...(url !== undefined ? { url } : {}),
+            ...(storageKey ? { storageKey } : {}),
+            ...(resourceId ? { resourceId } : {}),
+            ...(optionalNonNegativeNumber(item, "width") !== undefined ? { width: optionalNonNegativeNumber(item, "width") } : {}),
+            ...(optionalNonNegativeNumber(item, "height") !== undefined ? { height: optionalNonNegativeNumber(item, "height") } : {}),
+        };
+    });
+}
+
+function optionalEntityVoice(value: unknown): EntityVoiceBinding | undefined {
+    if (value === undefined || value === null) return undefined;
+    const record = requireRecord(value, "voice");
+    const voice: EntityVoiceBinding = {
+        ...(optionalTrimmedString(record, "profileId") ? { profileId: optionalTrimmedString(record, "profileId") } : {}),
+        ...(optionalTrimmedString(record, "voiceKey") ? { voiceKey: optionalTrimmedString(record, "voiceKey") } : {}),
+        ...(optionalTrimmedString(record, "voiceName") ? { voiceName: optionalTrimmedString(record, "voiceName") } : {}),
+        ...(optionalTrimmedString(record, "provider") ? { provider: optionalTrimmedString(record, "provider") } : {}),
+        ...(optionalTrimmedString(record, "language") ? { language: optionalTrimmedString(record, "language") } : {}),
+        ...(optionalTrimmedString(record, "voiceAge") ? { voiceAge: optionalTrimmedString(record, "voiceAge") } : {}),
+        ...(optionalTrimmedString(record, "timbre") ? { timbre: optionalTrimmedString(record, "timbre") } : {}),
+        ...(optionalTrimmedString(record, "sampleResourceId") ? { sampleResourceId: optionalTrimmedString(record, "sampleResourceId") } : {}),
+        ...(optionalTrimmedString(record, "sampleStorageKey") ? { sampleStorageKey: optionalTrimmedString(record, "sampleStorageKey") } : {}),
+        ...(optionalString(record, "sampleUrl") !== undefined ? { sampleUrl: optionalString(record, "sampleUrl") } : {}),
+        ...(optionalString(record, "instructions") !== undefined ? { instructions: optionalString(record, "instructions") } : {}),
+    };
+    return voice;
 }

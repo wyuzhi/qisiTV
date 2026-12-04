@@ -60,8 +60,12 @@ func TestDeleteAssetFolderMovesAssetsToUncategorized(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := repo.DeleteAssetFolder("user-1", folder.ID); err != nil {
+	deletedIDs, err := repo.DeleteAssetFolder("user-1", folder.ID)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if len(deletedIDs) != 1 || deletedIDs[0] != folder.ID {
+		t.Fatalf("deletedIDs = %v, want [%s]", deletedIDs, folder.ID)
 	}
 	var moved model.Asset
 	if err := db.First(&moved, "id = ?", asset.ID).Error; err != nil {
@@ -344,7 +348,7 @@ func TestUserAssetsPageFiltersGeneratedBeforePagination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if unfilteredTotal != 206 || len(unfiltered) != 120 {
+	if unfilteredTotal != 207 || len(unfiltered) != 120 {
 		t.Fatalf("unfiltered page1 = total %d count %d", unfilteredTotal, len(unfiltered))
 	}
 
@@ -410,7 +414,7 @@ func TestUserAssetsPageFiltersGeneratedBeforePagination(t *testing.T) {
 	}
 }
 
-func TestUserAssetProjectCountsUsesActiveNonEntitySemantics(t *testing.T) {
+func TestUserAssetProjectCountsIncludesActiveEntitiesAndExcludesArchived(t *testing.T) {
 	repo, db := newAssetLibraryTestRepository(t)
 	now := time.Now().UTC()
 	create := func(asset model.Asset) {
@@ -428,7 +432,7 @@ func TestUserAssetProjectCountsUsesActiveNonEntitySemantics(t *testing.T) {
 		Title: "归档", PayloadJSON: `{"id":"archived","metadata":{"projectName":"归档项目"}}`, CreatedAt: now, UpdatedAt: now,
 	})
 	create(model.Asset{
-		ID: "entity", UserID: "user-1", Kind: "entity", Category: model.AssetCategoryOther, Status: model.AssetVersionStatusConfirmed,
+		ID: "entity", UserID: "user-1", Kind: "entity", Category: model.AssetCategoryCharacter, Status: model.AssetVersionStatusConfirmed,
 		Title: "角色", PayloadJSON: `{"id":"entity","metadata":{"projectName":"角色项目"}}`, CreatedAt: now, UpdatedAt: now,
 	})
 	create(model.Asset{
@@ -441,8 +445,186 @@ func TestUserAssetProjectCountsUsesActiveNonEntitySemantics(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := facetCountMap(rows)
-	if got["海边剧"] != 1 || got["未关联项目"] != 1 || got["归档项目"] != 0 || got["角色项目"] != 0 || len(got) != 2 {
-		t.Fatalf("active non-entity project counts = %#v", got)
+	if got["海边剧"] != 1 || got["未关联项目"] != 1 || got["角色项目"] != 1 || got["归档项目"] != 0 || len(got) != 3 {
+		t.Fatalf("active project counts = %#v", got)
+	}
+}
+
+func TestUserAssetsPageSupportsEntityCardsSearchCanvasFilterAndTwoLevelFolders(t *testing.T) {
+	repo, db := newAssetLibraryTestRepository(t)
+	now := time.Now().UTC()
+	root := model.AssetFolder{ID: "folder-root", UserID: "user-1", Name: "雨夜短剧", NameKey: "雨夜短剧", Position: 0, CreatedAt: now, UpdatedAt: now}
+	child := model.AssetFolder{ID: "folder-child", UserID: "user-1", ParentID: root.ID, Name: "主角定妆", NameKey: "主角定妆", Position: 1, CreatedAt: now, UpdatedAt: now}
+	otherRoot := model.AssetFolder{ID: "folder-other", UserID: "user-1", Name: "道具", NameKey: "道具", Position: 2, CreatedAt: now, UpdatedAt: now}
+	for _, f := range []model.AssetFolder{root, child, otherRoot} {
+		if err := db.Create(&f).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, item := range []model.Asset{
+		{
+			ID: "char-1", UserID: "user-1", FolderID: child.ID, Kind: "entity", Category: model.AssetCategoryCharacter, Status: model.AssetVersionStatusConfirmed,
+			Title: "林晚",
+			PayloadJSON: `{
+				"id":"char-1","kind":"entity","category":"character","title":"林晚","folderId":"folder-child","coverUrl":"","tags":["女主"],
+				"metadata":{"canvasId":"canvas-rain","projectName":"雨夜短剧"},
+				"data":{"definition":{"role":"女主","appearance":"短发风衣","aliases":["晚晚"],"consistencyPrompt":"银框眼镜","voiceAge":"25岁","voiceLanguage":"普通话"},"voice":{"voiceName":"冷静女声","timbre":"清冷"}}
+			}`,
+			CreatedAt: now, UpdatedAt: now.Add(2 * time.Second),
+		},
+		{
+			ID: "env-1", UserID: "user-1", FolderID: root.ID, Kind: "entity", Category: model.AssetCategoryEnvironment, Status: model.AssetVersionStatusConfirmed,
+			Title: "雨夜便利店",
+			PayloadJSON: `{
+				"id":"env-1","kind":"entity","category":"environment","title":"雨夜便利店","folderId":"folder-root","coverUrl":"","tags":[],
+				"metadata":{"projectName":"雨夜短剧"},
+				"data":{"definition":{"description":"霓虹冷雨街头","lighting":"青橙霓虹反光","atmosphere":"潮湿压抑","architecture":"日式老街角楼"}}
+			}`,
+			CreatedAt: now, UpdatedAt: now.Add(time.Second),
+		},
+		{
+			ID: "prop-1", UserID: "user-1", FolderID: otherRoot.ID, Kind: "entity", Category: model.AssetCategoryProp, Status: model.AssetVersionStatusConfirmed,
+			Title: "旧怀表",
+			PayloadJSON: `{
+				"id":"prop-1","kind":"entity","category":"prop","title":"旧怀表","folderId":"folder-other","coverUrl":"","tags":[],
+				"data":{"definition":{"material":"做旧黄铜","sizeScale":"掌心大小","usage":"开启密室机关"}}
+			}`,
+			CreatedAt: now, UpdatedAt: now,
+		},
+		{
+			ID: "legacy-project-char-1", UserID: "user-1", FolderID: root.ID, Kind: "entity", Category: model.AssetCategoryCharacter, Status: model.AssetVersionStatusConfirmed,
+			PrimaryVersionID: "ver-legacy-1",
+			Title:            "旧项目版本化角色",
+			PayloadJSON: `{
+				"id":"legacy-project-char-1","kind":"entity","category":"character","primaryVersionId":"ver-legacy-1","title":"旧项目版本化角色","coverUrl":"","tags":[],
+				"data":{"definition":{"appearance":"仅项目工作台维护"}}
+			}`,
+			CreatedAt: now, UpdatedAt: now,
+		},
+	} {
+		if err := db.Create(&item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Parent folder filter matches both direct and child-folder assets.
+	rootID := root.ID
+	inRoot, total, err := repo.UserAssetsPage("user-1", 1, 20, UserAssetPageFilter{Status: "active", FolderID: &rootID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 2 || !assetIDSet(inRoot).Equal("char-1", "env-1") {
+		t.Fatalf("parent folder query = total %d ids %s", total, assetIDs(inRoot))
+	}
+
+	// Child folder filter matches only direct child assets.
+	childID := child.ID
+	inChild, total, err := repo.UserAssetsPage("user-1", 1, 20, UserAssetPageFilter{Status: "active", FolderID: &childID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 1 || inChild[0].ID != "char-1" {
+		t.Fatalf("child folder query = total %d ids %s", total, assetIDs(inChild))
+	}
+
+	// Empty folderId matches only uncategorized, never root folders' children.
+	emptyFolder := ""
+	inEmpty, total, err := repo.UserAssetsPage("user-1", 1, 20, UserAssetPageFilter{Status: "active", FolderID: &emptyFolder})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if total != 0 || len(inEmpty) != 0 {
+		t.Fatalf("empty folderId query leaked rows = total %d ids %s", total, assetIDs(inEmpty))
+	}
+
+	// Legacy versioned project characters (primary_version_id != '') stay excluded from unified library list.
+	allUnified, allTotal, err := repo.UserAssetsPage("user-1", 1, 20, UserAssetPageFilter{Status: "active"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allTotal != 3 || !assetIDSet(allUnified).Equal("char-1", "env-1", "prop-1") {
+		t.Fatalf("unified assets leaked versioned project character = total %d ids %s", allTotal, assetIDs(allUnified))
+	}
+
+	// Entity search matches all definition/voice scalar fields and aliases via json_each without leaking JSON keys.
+	for _, tc := range []struct {
+		query string
+		want  string
+	}{
+		{"银框眼镜", "char-1"},
+		{"晚晚", "char-1"},
+		{"冷静女声", "char-1"},
+		{"25岁", "char-1"},
+		{"普通话", "char-1"},
+		{"青橙霓虹反光", "env-1"},
+		{"潮湿压抑", "env-1"},
+		{"日式老街角楼", "env-1"},
+		{"做旧黄铜", "prop-1"},
+		{"掌心大小", "prop-1"},
+		{"开启密室机关", "prop-1"},
+	} {
+		rows, matchTotal, searchErr := repo.UserAssetsPage("user-1", 1, 20, UserAssetPageFilter{Status: "active", Query: tc.query})
+		if searchErr != nil || matchTotal != 1 || rows[0].ID != tc.want {
+			t.Fatalf("query %q = total %d ids %s err=%v want %s", tc.query, matchTotal, assetIDs(rows), searchErr, tc.want)
+		}
+	}
+	leaked, leakTotal, err := repo.UserAssetsPage("user-1", 1, 20, UserAssetPageFilter{Status: "active", Query: "consistencyPrompt"})
+	if err != nil || leakTotal != 0 || len(leaked) != 0 {
+		t.Fatalf("entity JSON key search leaked %d rows: %s", leakTotal, assetIDs(leaked))
+	}
+
+	// Deleting an entity card referenced by a canvas node is blocked by business reference guards.
+	if err := db.AutoMigrate(&model.CanvasProject{}, &model.Project{}, &model.Shot{}, &model.ProjectAssetLink{}, &model.ProjectAssetCandidate{}, &model.AssetVersion{}, &model.ShotAssetReference{}, &model.CharacterVoiceBinding{}, &model.AssetRepresentation{}); err != nil {
+		t.Fatal(err)
+	}
+	canvas := model.CanvasProject{
+		ID:          "canvas-ref-1",
+		UserID:      "user-1",
+		Title:       "雨夜短剧画布",
+		PayloadJSON: `{"nodes":[{"id":"node-char-1","type":"text","metadata":{"characterAssetId":"char-1","characterName":"林晚"}}]}`,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := db.Create(&canvas).Error; err != nil {
+		t.Fatal(err)
+	}
+	refs, err := repo.AssetBusinessReferences("user-1", "char-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(refs) != 1 || refs[0].Kind != "画布" || refs[0].ID != "canvas-ref-1" || refs[0].Title != "雨夜短剧画布" {
+		t.Fatalf("AssetBusinessReferences(char-1) = %#v", refs)
+	}
+	if err := repo.DeleteAssetAndResources("user-1", "char-1", nil, nil); !errors.Is(err, ErrResourceCleanupStillReferenced) {
+		t.Fatalf("DeleteAssetAndResources(char-1) = %v, want ErrResourceCleanupStillReferenced", err)
+	}
+	if err := db.Delete(&canvas).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Deleting parent folder removes child folders, returns all deleted IDs, and uncategorizes assets in both levels.
+	deletedIDs, err := repo.DeleteAssetFolder("user-1", root.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(deletedIDs) != 2 || deletedIDs[0] != root.ID || deletedIDs[1] != child.ID {
+		t.Fatalf("deletedIDs = %v, want [%s %s]", deletedIDs, root.ID, child.ID)
+	}
+	folders, err := repo.AssetFolders("user-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(folders) != 1 || folders[0].ID != otherRoot.ID {
+		t.Fatalf("remaining folders = %#v", folders)
+	}
+	for _, id := range []string{"char-1", "env-1"} {
+		var moved model.Asset
+		if err := db.First(&moved, "id = ?", id).Error; err != nil {
+			t.Fatal(err)
+		}
+		if moved.FolderID != "" || strings.Contains(moved.PayloadJSON, "folderId") {
+			t.Fatalf("asset %s still bound to deleted folder: %#v", id, moved)
+		}
 	}
 }
 

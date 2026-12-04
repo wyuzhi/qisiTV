@@ -396,7 +396,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                     onWheel={(event) => event.stopPropagation()}
                 >
                     <CanvasAssetTray
-                        libraryAssets={assets.filter((asset): asset is Extract<typeof asset, { kind: "image" | "video" | "audio" | "text" }> => ["image", "video", "audio", "text"].includes(asset.kind))}
+                        libraryAssets={assets.filter((asset): asset is Extract<typeof asset, { kind: "entity" | "image" | "video" | "audio" | "text" }> => ["entity", "image", "video", "audio", "text"].includes(asset.kind))}
                         canvasImages={canvasImageNodes}
                         showLibrary={!currentProject?.projectId}
                         activeNodeId={selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null}

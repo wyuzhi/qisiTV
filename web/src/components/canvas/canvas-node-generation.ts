@@ -13,7 +13,8 @@ import { isNeutralColorGrade } from "@/lib/canvas/canvas-color-grade";
 import { getNodeResourceKind } from "@/lib/canvas/node-registry";
 import { nodeReferenceImage } from "@/lib/canvas/canvas-project-generation";
 import type { ModelInputSummary } from "@/lib/model-selection";
-import type { Asset } from "@/stores/use-asset-store";
+import { normalizeEntityCategory } from "@/lib/entity-card";
+import type { Asset, EntityCategory } from "@/stores/use-asset-store";
 import { assertCanvasImageReferenceTable, findCanvasImageReferenceTableError, type CanvasImageTableReference } from "@/lib/canvas/canvas-reference-table";
 import { findBoundMediaImageTableError, type BoundMediaMention, type CharacterReferenceBinding } from "@/lib/canvas/generation-reference-contract";
 
@@ -31,6 +32,7 @@ export type ResolvedCharacterVoice = {
     characterName: string;
     voiceKey: string;
     sampleResourceId?: string;
+    sampleUrl?: string;
     language?: string;
     voiceAge?: string;
     timbre?: string;
@@ -58,6 +60,7 @@ export type NodeGenerationContext = {
 export type NodeGenerationInput = {
     nodeId: string;
     type: "text" | "image" | "video" | "audio" | "character";
+    entityCategory?: EntityCategory;
     sourceKind?: "drawing";
     title: string;
     previewUrl?: string;
@@ -334,7 +337,7 @@ function buildComposerGenerationContext(
         workflowMediaInputs.forEach((input) => {
             if (input.type === "text" || labelByNodeId.has(input.nodeId)) return;
             const labelKind = input.sourceKind === "drawing" ? "drawing" : input.type;
-            labelByNodeId.set(input.nodeId, generationLabel(labelKind, counts[labelKind]++));
+            labelByNodeId.set(input.nodeId, generationLabel(labelKind, counts[labelKind]++, input.entityCategory));
         });
     }
 
@@ -347,7 +350,7 @@ function buildComposerGenerationContext(
             let label = labelByNodeId.get(input.nodeId);
             if (!label) {
                 const labelKind = input.sourceKind === "drawing" ? "drawing" : input.type;
-                label = generationLabel(labelKind, counts[labelKind]++);
+                label = generationLabel(labelKind, counts[labelKind]++, input.entityCategory);
                 labelByNodeId.set(input.nodeId, label);
                 if (input.type === "text") textBlocks.push(`【${label}】\n${input.text || ""}`);
                 else selectedInputs.push(input);
@@ -444,7 +447,7 @@ function buildComposerGenerationContext(
 
 export function generationInputMentionLabel(input: NodeGenerationInput, inputs: NodeGenerationInput[]) {
     const entry = generationSlotEntries(inputs).find((item) => item.input.nodeId === input.nodeId);
-    return entry?.label || generationLabel(input.sourceKind === "drawing" ? "drawing" : input.type, 0);
+    return entry?.label || generationLabel(input.sourceKind === "drawing" ? "drawing" : input.type, 0, input.entityCategory);
 }
 
 export function normalizeGenerationNodeMentionTokens(prompt: string, inputs: NodeGenerationInput[]) {
@@ -514,7 +517,7 @@ function generationSlotEntries(inputs: NodeGenerationInput[]) {
     return inputs.flatMap((input) => {
         if (input.nodeId.startsWith("asset:") || input.nodeId.startsWith("external:")) return [];
         const kind = input.sourceKind === "drawing" ? "drawing" : input.type;
-        const label = generationLabel(kind, counts[kind]++);
+        const label = generationLabel(kind, counts[kind]++, input.entityCategory);
         return [{ input, label, token: `@${label}` }];
     });
 }
@@ -558,7 +561,7 @@ function buildNodeMentionGenerationInputs(nodeId: string, nodes: CanvasNodeData[
 function buildGenerationInputs(resourceNodes: CanvasNodeData[], nodes: CanvasNodeData[], connections: CanvasConnection[]): NodeGenerationInput[] {
     return resourceNodes.flatMap((node): NodeGenerationInput[] => {
         const character = readCharacterReference(node);
-        if (character) return [{ nodeId: node.id, type: "character" as const, title: node.title, character }];
+        if (character) return [{ nodeId: node.id, type: "character" as const, entityCategory: node.metadata?.entityCategory, title: node.title, character }];
         const image = readReferenceImage(node, nodes, connections);
         // sourceKind 只是「标签用绘图N而不是参考图N」的覆盖开关，不是来源全集。
         // 调色节点在下游就是一张普通参考图，按 image 标签即正确。
@@ -657,7 +660,7 @@ function buildAssetGenerationInputs(assets: Asset[]): NodeGenerationInput[] {
         if (asset.kind === "image") return [{ nodeId, type: "image", title: asset.title, image: { id: asset.id, name: asset.title, type: asset.data.mimeType, dataUrl: asset.data.dataUrl, storageKey: asset.data.storageKey, bytes: asset.data.bytes, width: asset.data.width, height: asset.data.height, ...(asset.arkAssetId ? { arkAssetId: asset.arkAssetId } : {}) } }];
         if (asset.kind === "video") return [{ nodeId, type: "video", title: asset.title, previewUrl: canvasVideoAssetPreviewUrl(asset.data.url, asset.coverUrl), video: { id: asset.id, name: asset.title, type: asset.data.mimeType, url: asset.data.url, storageKey: asset.data.storageKey, bytes: asset.data.bytes, width: asset.data.width, height: asset.data.height, durationMs: asset.data.durationMs } }];
         if (asset.kind === "audio") return [{ nodeId, type: "audio", title: asset.title, audio: { id: asset.id, name: asset.title, type: asset.data.mimeType, url: asset.data.url, storageKey: asset.data.storageKey, bytes: asset.data.bytes, durationMs: asset.data.durationMs } }];
-        if (asset.kind === "entity" && asset.category === "character") return [{ nodeId, type: "character", title: asset.title, character: { nodeId, assetId: asset.id, requestedVersionId: asset.primaryVersionId } }];
+        if (asset.kind === "entity") return [{ nodeId, type: "character", entityCategory: normalizeEntityCategory(asset.category), title: asset.title, character: { nodeId, assetId: asset.id, requestedVersionId: asset.primaryVersionId } }];
         return [];
     });
 }
@@ -752,8 +755,11 @@ function readSkillInput(node: CanvasNodeData) {
         .join("\n\n");
 }
 
-function generationLabel(type: NodeGenerationInput["type"] | "drawing", index: number) {
-    if (type === "character") return `角色${index + 1}`;
+function generationLabel(type: NodeGenerationInput["type"] | "drawing", index: number, entityCategory?: EntityCategory) {
+    if (type === "character") {
+        const prefix = entityCategory === "environment" ? "场景" : entityCategory === "prop" ? "道具" : "角色";
+        return `${prefix}${index + 1}`;
+    }
     if (type === "drawing") return `绘图${index + 1}`;
     if (type === "image") return imageReferenceLabel(index);
     if (type === "video") return seedanceReferenceLabel("video", index);

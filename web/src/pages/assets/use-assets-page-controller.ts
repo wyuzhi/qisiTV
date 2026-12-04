@@ -12,14 +12,17 @@ import { isUnsavedWorkspaceAsset, isWorkspaceGeneratedHistoryAsset, isWorkspaceP
 import { deleteWorkspaceAsset, persistWorkspaceAssetChanges, persistWorkspaceAssetLink } from "@/services/workspace-asset-repository";
 import {
     assignWorkspaceAssetsFolder,
+    buildAssetFolderTree,
     createWorkspaceAssetFolder,
     deleteWorkspaceAssetFolder,
+    expandFolderIdsWithChildren,
+    formatIndentedFolderOptions,
     listWorkspaceAssetFolders,
     renameWorkspaceAssetFolder,
     usesWorkspaceAssetFolderApi,
 } from "@/services/workspace-asset-folders";
 import { uploadWorkspaceAssetFiles } from "@/services/workspace-asset-upload";
-import { flushAssetStorePersistence, useAssetStore, type Asset, type AssetCategory, type AssetKind } from "@/stores/use-asset-store";
+import { flushAssetStorePersistence, useAssetStore, type Asset, type AssetCategory, type AssetKind, type EntityAsset, type EntityCategory } from "@/stores/use-asset-store";
 import { useUserStore } from "@/stores/use-user-store";
 import type { AssetFolder } from "@/services/api/workspace-data";
 import {
@@ -74,15 +77,17 @@ export function useAssetsPageController() {
     const [historyPage, setHistoryPage] = useState(1);
     const [historyAssets, setHistoryAssets] = useState<LibraryAsset[]>([]);
     const [assetViewMode, setAssetViewMode] = useState<"grid" | "list">(readAssetViewMode);
-    const [filtersOpen, setFiltersOpen] = useState(false);
+    const [filtersOpen, setFiltersOpen] = useState(() => (typeof window !== "undefined" ? window.innerWidth >= 1024 : true));
     const [sortOrder, setSortOrder] = useState<AssetSortOrder>("updated_desc");
     const [previewAsset, setPreviewAsset] = useState<LibraryAsset | null>(null);
+    const [entityModal, setEntityModal] = useState<{ mode: "create"; category: EntityCategory } | { mode: "edit"; asset: EntityAsset } | null>(null);
     const [deletingAsset, setDeletingAsset] = useState<LibraryAsset | null>(null);
     const [deletePending, setDeletePending] = useState(false);
     const deleteInFlight = useRef(false);
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
     const [folderEditor, setFolderEditor] = useState<AssetFolder | "new" | null>(null);
+    const [folderParentId, setFolderParentId] = useState("");
     const [folderName, setFolderName] = useState("");
     const [folderSaving, setFolderSaving] = useState(false);
     const [folderDeleteConfirmId, setFolderDeleteConfirmId] = useState<string | null>(null);
@@ -119,8 +124,10 @@ export function useAssetsPageController() {
         return () => { active = false; };
     }, [folderApi]);
     const folders = useMemo(() => folderApi ? foldersQuery.data || [] : localFolders, [folderApi, foldersQuery.data, localFolders]);
+    const folderTree = useMemo(() => buildAssetFolderTree(folders), [folders]);
+    const rootFolders = useMemo(() => folderTree.map((node) => node.folder), [folderTree]);
 
-    const allLibraryAssets = useMemo(() => assets.filter((asset): asset is LibraryAsset => asset.kind !== "entity"), [assets]);
+    const allLibraryAssets = useMemo(() => assets, [assets]);
     const activeAssets = useMemo(() => allLibraryAssets.filter((asset) => asset.status !== "archived"), [allLibraryAssets]);
     const localGenerationHistoryCount = useMemo(() => activeAssets.filter(isWorkspaceGeneratedHistoryAsset).length, [activeAssets]);
     const validAssets = useMemo(() => activeAssets.filter(isWorkspacePersonalLibraryAsset), [activeAssets]);
@@ -139,16 +146,20 @@ export function useAssetsPageController() {
     }, [validAssets]);
     const filteredAssets = useMemo(() => {
         const query = keyword.trim().toLowerCase();
+        const expandedFolderIds =
+            folderFilter !== "all" && folderFilter !== "uncategorized" && !folderFilter.startsWith("builtin:")
+                ? expandFolderIdsWithChildren(folders, folderFilter)
+                : null;
         return validAssets.filter((asset) => {
             if (projectFilter !== "all" && workspaceAssetProjectLabel(asset) !== projectFilter) return false;
             if (kindFilter !== "all" && asset.kind !== kindFilter) return false;
-            if (folderFilter.startsWith("builtin:") && (asset.folderId || asset.category !== folderFilter.slice(8))) return false;
+            if (folderFilter.startsWith("builtin:") && asset.category !== folderFilter.slice(8)) return false;
             if (folderFilter === "uncategorized" && asset.folderId) return false;
-            if (folderFilter !== "all" && folderFilter !== "uncategorized" && !folderFilter.startsWith("builtin:") && asset.folderId !== folderFilter) return false;
+            if (expandedFolderIds && (!asset.folderId || !expandedFolderIds.has(asset.folderId))) return false;
             if (!query) return true;
             return assetSearchText(asset).includes(query);
         });
-    }, [validAssets, keyword, kindFilter, folderFilter, projectFilter]);
+    }, [validAssets, keyword, kindFilter, folderFilter, projectFilter, folders]);
 
     const assetPageQuery = useQuery({
         queryKey: assetLibraryQueryKey(page, pageSize, "library", kindFilter, categoryFilter, folderFilter, projectFilter, debouncedKeyword),
@@ -160,7 +171,7 @@ export function useAssetsPageController() {
             kind: kindFilter === "all" ? undefined : kindFilter,
             category: folderFilter.startsWith("builtin:") ? folderFilter.slice(8) as AssetCategory : undefined,
             folderId: folderFilter !== "all" && folderFilter !== "uncategorized" && !folderFilter.startsWith("builtin:") ? folderFilter : undefined,
-            uncategorized: folderFilter === "uncategorized" || folderFilter.startsWith("builtin:"),
+            uncategorized: folderFilter === "uncategorized",
             query: debouncedKeyword || undefined,
             project: projectFilter === "all" ? undefined : projectFilter,
             signal,
@@ -168,20 +179,9 @@ export function useAssetsPageController() {
         enabled: canonicalReads && sessionHydrated,
         placeholderData: (previousData) => previousData,
     });
-    const builtinCountsQuery = useQuery({
-        queryKey: [...assetFolderQueryKey(), "builtin-folder-counts"],
-        queryFn: async ({ signal }) => {
-            const counts = await Promise.all((["character", "environment", "prop"] as const).map(async (category) => {
-                const result = await loadAssetLibraryPage({ page: 1, pageSize: 1, status: "active", personal: true, category, uncategorized: true, signal });
-                return [category, result.total] as const;
-            }));
-            return Object.fromEntries(counts);
-        },
-        enabled: canonicalReads && sessionHydrated,
-    });
     const builtinFolderCounts = canonicalReads
-        ? builtinCountsQuery.data || {}
-        : Object.fromEntries((["character", "environment", "prop"] as const).map((category) => [category, validAssets.filter((asset) => !asset.folderId && asset.category === category).length]));
+        ? assetPageQuery.data?.categoryCounts || {}
+        : Object.fromEntries((["character", "environment", "prop"] as const).map((category) => [category, validAssets.filter((asset) => asset.category === category).length]));
 
     const historyQuery = useQuery({
         queryKey: assetLibraryQueryKey("history", historyPage, historyKind),
@@ -213,7 +213,7 @@ export function useAssetsPageController() {
         const start = (page - 1) * pageSize;
         return filteredAssets.slice(start, start + pageSize);
     }, [filteredAssets, page, pageSize]);
-    const remotePageAssets = useMemo(() => (assetPageQuery.data?.assets || []).filter((asset): asset is LibraryAsset => asset.kind !== "entity" && (sourceTab !== "personal" || isWorkspacePersonalLibraryAsset(asset))), [assetPageQuery.data?.assets, sourceTab]);
+    const remotePageAssets = useMemo(() => (assetPageQuery.data?.assets || []).filter((asset): asset is LibraryAsset => sourceTab !== "personal" || isWorkspacePersonalLibraryAsset(asset)), [assetPageQuery.data?.assets, sourceTab]);
     const remoteReady = canonicalReads && assetPageQuery.isSuccess && assetPageQuery.data !== undefined;
     const visibleAssets = useMemo(() => remoteReady ? remotePageAssets : localVisibleAssets, [remoteReady, remotePageAssets, localVisibleAssets]);
     const orderedVisibleAssets = useMemo(() => {
@@ -269,8 +269,17 @@ export function useAssetsPageController() {
     const folderSelectOptions = useMemo(() => [
         { label: "不指定分类", value: "" },
         ...ASSET_CATEGORY_OPTIONS.filter((item) => ["character", "environment", "prop"].includes(item.value)).map((item) => ({ label: item.label, value: `builtin:${item.value}` })),
-        ...folders.map((folder) => ({ label: folder.name, value: folder.id })),
+        ...formatIndentedFolderOptions(folders),
     ], [folders]);
+
+    const folderCountFor = (folderId: string) => {
+        const ids = expandFolderIdsWithChildren(folders, folderId);
+        let sum = 0;
+        for (const id of ids) {
+            sum += remoteReady ? (folderCounts[id] ?? 0) : validAssets.filter((asset) => asset.folderId === id).length;
+        }
+        return sum;
+    };
 
     const invalidateAssetLibrary = async () => {
         await Promise.all([
@@ -359,13 +368,14 @@ export function useAssetsPageController() {
         folderSaveInFlight.current = true;
         setFolderSaving(true);
         try {
-            const created = creating ? await createWorkspaceAssetFolder(name) : undefined;
+            const created = creating ? await createWorkspaceAssetFolder(name, folderParentId) : undefined;
             if (!creating) await renameWorkspaceAssetFolder(folderId, name);
             if (!folderApi) setLocalFolders(await listWorkspaceAssetFolders());
             await invalidateAssetLibrary();
             const saved = creating ? { mode: "created" as const, folder: created } : { mode: "renamed" as const, folder: undefined };
             setFolderEditor(null);
             setFolderName("");
+            setFolderParentId("");
             if (saved.mode === "created") {
                 setFiltersOpen(true);
                 if (saved.folder?.id) {
@@ -384,12 +394,13 @@ export function useAssetsPageController() {
 
     const removeFolder = async (folder: AssetFolder) => {
         try {
+            const removedIds = expandFolderIdsWithChildren(folders, folder.id);
             await deleteWorkspaceAssetFolder(folder.id);
             if (!folderApi) setLocalFolders(await listWorkspaceAssetFolders());
             await flushAssetStorePersistence();
             await invalidateAssetLibrary();
             setFolderDeleteConfirmId(null);
-            if (folderFilter === folder.id) setFolderFilter("all");
+            if (removedIds.has(folderFilter)) setFolderFilter("all");
             setPage(1);
             message.success(`已删除分类「${folder.name}」，其中素材已移至未分类`);
         } catch (error) {
@@ -567,6 +578,16 @@ export function useAssetsPageController() {
         setSortOrder,
         previewAsset,
         setPreviewAsset,
+        entityModal,
+        setEntityModal,
+        openCreateEntity: (category: EntityCategory) => setEntityModal({ mode: "create", category }),
+        openAssetDetail: (asset: LibraryAsset) => {
+            if (asset.kind === "entity") {
+                setEntityModal({ mode: "edit", asset });
+            } else {
+                setPreviewAsset(asset);
+            }
+        },
         deletingAsset,
         setDeletingAsset,
         deletePending,
@@ -577,6 +598,8 @@ export function useAssetsPageController() {
         setBatchDeleteOpen,
         folderEditor,
         setFolderEditor,
+        folderParentId,
+        setFolderParentId,
         folderName,
         setFolderName,
         folderSaving,
@@ -584,6 +607,9 @@ export function useAssetsPageController() {
         setFolderDeleteConfirmId,
         skipFolderBlurSave,
         folders,
+        folderTree,
+        rootFolders,
+        folderCountFor,
         activeAssets,
         selectedAssets,
         assetPageQuery,

@@ -1,10 +1,12 @@
 import { useRef, useState } from "react";
 import { Button, Dropdown, Popover, type MenuProps } from "antd";
-import { AudioLines, Box, CheckCheck, Copy, Download, FileText, FileX2, FolderOpen, MoreHorizontal, PencilLine, Play, Trash2 } from "lucide-react";
+import { AudioLines, Box, CheckCheck, Copy, Download, FileText, FileX2, FolderOpen, MapPin, MoreHorizontal, Package, PencilLine, Play, Trash2, UserRound, Volume2 } from "lucide-react";
 
 import { AssetMediaPreview } from "@/components/asset-media-preview";
 import { AssetLibraryCard, AssetLibraryCardMedia } from "@/components/assets/asset-library-card";
 import { formatAssetClock } from "@/components/assets/asset-detail-drawer";
+import { CachedResourceImage } from "@/components/cached-resource-image";
+import { entityCardCover, entityCardHasVoice, entityCardRepresentations, entityCategoryLabel, normalizeEntityCategory } from "@/lib/entity-card";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import type { Asset, AssetKind } from "@/stores/use-asset-store";
 import { assetKindIcons, audioWaveBars, formatAssetTime, type LibraryAsset } from "./assets-shared";
@@ -13,6 +15,7 @@ export function buildAssetCardMenuItems({
     asset,
     folderOptions,
     pluginItemActions,
+    onEditEntity,
     onStartRename,
     onCopy,
     onDownload,
@@ -22,6 +25,7 @@ export function buildAssetCardMenuItems({
     asset: LibraryAsset;
     folderOptions: Array<{ label: string; value: string }>;
     pluginItemActions: Array<{ entryId: string; payload: { icon?: React.ReactNode; label: string; onSelect: (asset: Asset) => unknown } }>;
+    onEditEntity?: () => void;
     onStartRename: () => void;
     onCopy: (asset: LibraryAsset) => void;
     onDownload: (asset: LibraryAsset) => void;
@@ -29,6 +33,7 @@ export function buildAssetCardMenuItems({
     onOpenDeleteConfirm: () => void;
 }): NonNullable<MenuProps["items"]> {
     return [
+        ...(asset.kind === "entity" && onEditEntity ? [{ key: "edit-entity", icon: <UserRound className="size-3.5" />, label: "编辑主体卡", onClick: onEditEntity }] : []),
         { key: "rename", icon: <PencilLine className="size-3.5" />, label: "重命名", onClick: onStartRename },
         ...(asset.kind === "text" ? [{ key: "copy", icon: <Copy className="size-3.5" />, label: "复制文本", onClick: () => void onCopy(asset) }] : []),
         ...(asset.kind === "image" || asset.kind === "video" || asset.kind === "audio" || asset.kind === "model" ? [{ key: "download", icon: <Download className="size-3.5" />, label: "下载", onClick: () => onDownload(asset) }] : []),
@@ -100,6 +105,7 @@ export function AssetCard({
         asset,
         folderOptions,
         pluginItemActions,
+        onEditEntity: asset.kind === "entity" ? onOpen : undefined,
         onStartRename: () => { setRenameDraft(asset.title); setRenaming(true); },
         onCopy,
         onDownload,
@@ -161,7 +167,7 @@ export function AssetCard({
 }
 
 function isKnownAssetKind(kind: unknown): kind is AssetKind {
-    return kind === "image" || kind === "video" || kind === "audio" || kind === "model" || kind === "text";
+    return kind === "image" || kind === "video" || kind === "audio" || kind === "model" || kind === "text" || kind === "entity";
 }
 
 function AssetCover({
@@ -191,7 +197,9 @@ function AssetCover({
     return (
         <AssetLibraryCardMedia className={isLight ? "assets-cover is-light" : "assets-cover"}>
             <button type="button" data-onboarding-asset={asset.id} className="assets-cover-link" onClick={onOpen} aria-label={`查看素材：${asset.title}`}>
-                {asset.kind === "audio" ? (
+                {asset.kind === "entity" ? (
+                    <EntityCardCover asset={asset} />
+                ) : asset.kind === "audio" ? (
                     <AudioWaveCover asset={asset} />
                 ) : asset.kind === "text" ? (
                     <TextCover asset={asset} />
@@ -263,6 +271,52 @@ function ModelCover({ asset }: { asset: LibraryAsset & { kind: "model" } }) {
     );
 }
 
+function EntityCardCover({ asset }: { asset: LibraryAsset & { kind: "entity" } }) {
+    const category = normalizeEntityCategory(asset.category);
+    const cover = entityCardCover(asset);
+    const repCount = entityCardRepresentations(asset).length;
+    const hasVoice = entityCardHasVoice(asset);
+    const FallbackIcon = category === "environment" ? MapPin : category === "prop" ? Package : UserRound;
+    return (
+        <div className="relative h-full w-full bg-foreground/[.05]">
+            {cover?.url || cover?.storageKey ? (
+                <CachedResourceImage
+                    storageKey={cover.storageKey}
+                    src={cover.url}
+                    alt={asset.title}
+                    className="assets-cover-media"
+                    fallback={
+                        <div className="assets-cover-fallback">
+                            <FallbackIcon className="size-8" />
+                        </div>
+                    }
+                />
+            ) : (
+                <div className="assets-cover-fallback">
+                    <FallbackIcon className="size-8" />
+                </div>
+            )}
+            <div className="pointer-events-none absolute bottom-2 left-2 right-2 z-10 flex flex-wrap items-center gap-1">
+                <span className="inline-flex items-center gap-1 rounded bg-black/70 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+                    <FallbackIcon className="size-3" />
+                    <span>{entityCategoryLabel(category)}</span>
+                </span>
+                {repCount > 1 ? (
+                    <span className="rounded bg-black/65 px-1.5 py-0.5 text-[11px] text-white/90 tabular-nums backdrop-blur-sm">
+                        {repCount} 图
+                    </span>
+                ) : null}
+                {hasVoice ? (
+                    <span className="inline-flex items-center gap-0.5 rounded bg-emerald-600/85 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+                        <Volume2 className="size-3" />
+                        <span>音色</span>
+                    </span>
+                ) : null}
+            </div>
+        </div>
+    );
+}
+
 export function AssetsBatchBar({
     count,
     allSelected,
@@ -311,16 +365,25 @@ export function AssetsBatchBar({
     );
 }
 
-export function AssetsEmptyState({ onImport }: { onImport: () => void }) {
+export function AssetsEmptyState({ onImport, onCreateEntity }: { onImport: () => void; onCreateEntity?: () => void }) {
     return (
         <div className="assets-empty assets-empty-workspace">
             <div className="assets-empty-copy">
                 <span className="assets-empty-icon"><FileX2 /></span>
                 <strong>当前暂无资产</strong>
             </div>
-            <button type="button" className="assets-empty-primary" onClick={onImport}>
-                <span>上传资产</span>
-            </button>
+            <div className="assets-empty-actions flex flex-wrap items-center justify-center gap-3">
+                <button type="button" className="assets-empty-primary" onClick={onImport}>
+                    <span>上传资产</span>
+                </button>
+                {onCreateEntity ? (
+                    <span className="assets-empty-secondary">
+                        <button type="button" onClick={onCreateEntity}>
+                            新建角色卡
+                        </button>
+                    </span>
+                ) : null}
+            </div>
         </div>
     );
 }

@@ -202,6 +202,9 @@ func (l *Library) persistPreparedAsset(userID string, item *model.Asset) error {
 	if existingErr != nil && !isNotFound(existingErr) {
 		return existingErr
 	}
+	if existing != nil && existing.Kind == "entity" && strings.TrimSpace(existing.PrimaryVersionID) != "" {
+		return kernel.BadAuthRequest("项目版本化角色请通过项目角色工作台编辑")
+	}
 	if existing != nil && existing.PayloadJSON != item.PayloadJSON && assetRemovesAnyResource(existing.PayloadJSON, item.PayloadJSON) {
 		if err := l.GuardCanvasReferences(userID, *item); err != nil {
 			return err

@@ -1,4 +1,5 @@
 import { imageReferenceLabel } from "@/lib/image-reference-prompt";
+import { entityAssetSearchText, entityCardCover, entityCardSummaryLine, normalizeEntityCategory } from "@/lib/entity-card";
 import { canvasNodeVideoPreviewUrl, canvasVideoAssetPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { writeCanvasNodePrompt } from "@/lib/canvas/canvas-node-prompt";
 import { getNodeResourceKind } from "@/lib/canvas/node-registry";
@@ -28,6 +29,8 @@ export type CanvasResourceReference = {
     drawingId?: string;
     drawingRevision?: number;
     text?: string;
+    /** 仅用于 @ 菜单检索（如主体卡别名、外貌、音色等），不直接铺展到菜单副标题。 */
+    searchText?: string;
     active: boolean;
     sourceType?: CanvasNodeTypeId;
     skill?: Skill;
@@ -420,7 +423,25 @@ function compactRemovedCanvasMentionPrompt(value: string) {
 export function buildAssetMentionReferences(assets: Asset[]): CanvasResourceReference[] {
     return assets.flatMap((asset): CanvasResourceReference[] => {
         if (asset.kind === "model") return [];
-        const kind: CanvasResourceKind = asset.kind === "entity" ? "character" : asset.kind;
+        if (asset.kind === "entity") {
+            const category = normalizeEntityCategory(asset.category);
+            const cover = entityCardCover(asset);
+            return [{
+                id: `asset:${asset.id}`,
+                nodeId: "",
+                assetId: asset.id,
+                kind: "character",
+                label: asset.title,
+                title: asset.title,
+                previewUrl: cover?.url || asset.coverUrl || undefined,
+                storageKey: cover?.storageKey,
+                text: entityCardSummaryLine(asset),
+                searchText: entityAssetSearchText(asset),
+                active: false,
+                category,
+            }];
+        }
+        const kind: CanvasResourceKind = asset.kind;
         const previewUrl = asset.kind === "image" ? asset.data.dataUrl : asset.kind === "video" ? canvasVideoAssetPreviewUrl(asset.data.url, asset.coverUrl) : asset.coverUrl;
         const text = asset.kind === "text" ? asset.data.content : undefined;
         return [{

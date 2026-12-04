@@ -1,10 +1,82 @@
 
 import { AudioLines, BadgeCheck, Image as ImageIcon, UserRound, Volume2 } from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+
+import { EntityCardModal } from "@/components/assets/entity-card-modal";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { AppModal } from "@/components/ui/product/app-modal";
-import type { ReactNode } from "react";
-
+import { normalizeWorkspaceAssetPayload } from "@/lib/workspace-asset-normalize";
+import { getWorkspaceAsset } from "@/services/api/workspace-data";
+import { useAssetStore, type EntityAsset } from "@/stores/use-asset-store";
 import type { CanvasNodeData } from "@/types/canvas";
+
+export function CanvasEntityReferenceDialog({
+    node,
+    open,
+    readOnly = false,
+    canvasId,
+    canvasNodes = [],
+    onClose,
+    onSaved,
+}: {
+    node: CanvasNodeData | null;
+    open: boolean;
+    readOnly?: boolean;
+    canvasId?: string;
+    canvasNodes?: CanvasNodeData[];
+    onClose: () => void;
+    onSaved?: (asset: EntityAsset) => void;
+}) {
+    const assetId = node?.metadata?.characterAssetId?.trim() || "";
+    const storeAsset = useAssetStore((state) =>
+        assetId ? state.assets.find((item): item is EntityAsset => item.id === assetId && item.kind === "entity") : undefined,
+    );
+    const [fetchedAsset, setFetchedAsset] = useState<EntityAsset | null>(null);
+    const [fetchDone, setFetchDone] = useState(false);
+
+    useEffect(() => {
+        if (!open || !assetId || storeAsset || readOnly) {
+            setFetchedAsset(null);
+            setFetchDone(Boolean(storeAsset || !assetId || readOnly));
+            return;
+        }
+        const controller = new AbortController();
+        setFetchDone(false);
+        void getWorkspaceAsset(assetId, controller.signal)
+            .then((res) => {
+                if (controller.signal.aborted) return;
+                const parsed = normalizeWorkspaceAssetPayload(res.asset);
+                if (parsed.kind === "entity") setFetchedAsset(parsed);
+            })
+            .catch(() => {
+                // Fall back to read-only reference modal if not found as a standalone entity asset.
+            })
+            .finally(() => {
+                if (!controller.signal.aborted) setFetchDone(true);
+            });
+        return () => controller.abort();
+    }, [open, assetId, storeAsset, readOnly]);
+
+    if (!node || !open) return null;
+    const candidateAsset = !readOnly ? (storeAsset || fetchedAsset) : null;
+    // 版本化项目角色卡（primaryVersionId 非空）由项目角色工作台维护，此处走只读详情弹窗避免覆盖其独立表数据。
+    const editableAsset = candidateAsset && !candidateAsset.primaryVersionId ? candidateAsset : null;
+    if (editableAsset) {
+        return (
+            <EntityCardModal
+                open={open}
+                mode="edit"
+                asset={editableAsset}
+                defaultCanvasId={canvasId}
+                canvasNodes={canvasNodes}
+                onClose={onClose}
+                onSaved={onSaved}
+            />
+        );
+    }
+    if (!readOnly && !fetchDone) return null;
+    return <CanvasCharacterReferenceModal node={node} open={open} onClose={onClose} />;
+}
 
 export function CanvasCharacterReferenceModal({ node, open, onClose }: { node: CanvasNodeData | null; open: boolean; onClose: () => void }) {
     if (!node) return null;

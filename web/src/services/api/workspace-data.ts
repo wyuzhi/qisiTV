@@ -4,6 +4,7 @@ import { http, type HttpRequestConfig } from "@/services/api/request";
 
 export type AssetFolder = {
     id: string;
+    parentId?: string;
     name: string;
     position: number;
     createdAt: string;
@@ -20,16 +21,17 @@ export function listAssetFolders(config?: HttpRequestConfig) {
     return http.get<{ folders: AssetFolder[] }>("/asset-folders", config);
 }
 
-export function createAssetFolder(name: string, config?: HttpRequestConfig) {
-    return http.post<{ folder: AssetFolder }>("/asset-folders", { name }, config);
+export function createAssetFolder(name: string, parentId?: string, config?: HttpRequestConfig) {
+    return http.post<{ folder: AssetFolder }>("/asset-folders", parentId ? { name, parentId } : { name }, config);
 }
 
-export function updateAssetFolder(id: string, name: string, config?: HttpRequestConfig) {
-    return http.patch<{ folder: AssetFolder }>(`/asset-folders/${encodeURIComponent(id)}`, { name }, config);
+export function updateAssetFolder(id: string, name: string, parentId?: string, config?: HttpRequestConfig) {
+    const body = parentId !== undefined ? { name, parentId } : { name };
+    return http.patch<{ folder: AssetFolder }>(`/asset-folders/${encodeURIComponent(id)}`, body, config);
 }
 
 export function deleteAssetFolder(id: string, config?: HttpRequestConfig) {
-    return http.delete<{ id: string }>(`/asset-folders/${encodeURIComponent(id)}`, config);
+    return http.delete<{ id: string; deletedIds?: string[] }>(`/asset-folders/${encodeURIComponent(id)}`, config);
 }
 
 export type CanvasLibraryFolderRecord = {

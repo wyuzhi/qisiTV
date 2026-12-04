@@ -397,6 +397,8 @@ export type CanvasNodeMetadata = {
     referenceSetId?: string;
     referenceAssetNodeIds?: string[];
     assetBindings?: StoryboardAssetBinding[];
+    entityCategory?: "character" | "environment" | "prop";
+    entityRepresentationCount?: number;
     characterName?: string;
     characterPrompt?: string;
     characterAliases?: string[];

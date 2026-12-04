@@ -83,12 +83,13 @@ type Asset struct {
 	UpdatedAt        time.Time          `json:"updatedAt" gorm:"index:idx_assets_user_updated,priority:2"`
 }
 
-// AssetFolder 是用户素材库的一层自定义分类；业务分类仍由 Asset.Category 表达。
+// AssetFolder 是用户素材库的最多两层自定义分类（根分类 + 一级子分类）；业务分类仍由 Asset.Category 表达。
 type AssetFolder struct {
 	ID        string    `json:"id" gorm:"primaryKey;size:36"`
-	UserID    string    `json:"userId" gorm:"index;size:36;uniqueIndex:idx_asset_folders_user_name,priority:1"`
+	UserID    string    `json:"userId" gorm:"index;size:36;uniqueIndex:idx_asset_folders_user_parent_name,priority:1"`
+	ParentID  string    `json:"parentId,omitempty" gorm:"size:36;default:'';uniqueIndex:idx_asset_folders_user_parent_name,priority:2"`
 	Name      string    `json:"name" gorm:"size:80"`
-	NameKey   string    `json:"-" gorm:"size:80;uniqueIndex:idx_asset_folders_user_name,priority:2"`
+	NameKey   string    `json:"-" gorm:"size:80;uniqueIndex:idx_asset_folders_user_parent_name,priority:3"`
 	Position  int       `json:"position" gorm:"index"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`

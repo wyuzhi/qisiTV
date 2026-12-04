@@ -78,6 +78,21 @@ export function PickerCard({
     );
 }
 
+function collectDescendantFolderIds(folders: AssetLibraryPickerFolder[], rootId: string): Set<string> {
+    const ids = new Set<string>([rootId]);
+    let added = true;
+    while (added) {
+        added = false;
+        for (const folder of folders) {
+            if (folder.parentId && ids.has(folder.parentId) && !ids.has(folder.id)) {
+                ids.add(folder.id);
+                added = true;
+            }
+        }
+    }
+    return ids;
+}
+
 export function renderPickerFolders(
     folders: AssetLibraryPickerFolder[],
     items: AssetLibraryPickerItem[],
@@ -93,9 +108,10 @@ export function renderPickerFolders(
         .filter((folder) => (folder.parentId || "") === parentId && !visited.has(folder.id))
         .map((folder) => {
             const nextVisited = new Set(visited).add(folder.id);
+            const scopeIds = collectDescendantFolderIds(folders, folder.id);
             const count = folderCounts
-                ? (folderCounts[folder.id] ?? 0)
-                : items.filter((item) => item.folderId === folder.id).length;
+                ? [...scopeIds].reduce((sum, id) => sum + (folderCounts[id] ?? 0), 0)
+                : items.filter((item) => item.folderId && scopeIds.has(item.folderId)).length;
             return (
                 <span key={folder.id} className="contents">
                     <button

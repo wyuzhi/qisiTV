@@ -1,5 +1,9 @@
-import { lazy, Suspense, type MutableRefObject } from "react";
+import { QueryClientContext } from "@tanstack/react-query";
+import { lazy, Suspense, useContext, useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { App } from "antd";
+import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
+import { refreshCanvasEntityReferenceNodes } from "@/lib/entity-card";
+import { useAssetStore } from "@/stores/use-asset-store";
 import { syncNodeSubtitlesToTimeline } from "@/lib/timeline/timeline-build";
 import { CanvasNodeType } from "@/types/canvas";
 import type { useCanvasDocumentState } from "./use-canvas-document-state";
@@ -30,7 +34,7 @@ import { CanvasProjectMediaDialogs } from "./canvas-project-media-dialogs";
 import { CanvasProjectStatusDialogs } from "./canvas-project-status-dialogs";
 
 const AssetPickerModal = lazy(() => import("@/components/canvas/asset-picker-modal").then((module) => ({ default: module.AssetPickerModal })));
-const CanvasCharacterReferenceModal = lazy(() => import("@/components/canvas/canvas-character-reference-modal").then((module) => ({ default: module.CanvasCharacterReferenceModal })));
+const CanvasEntityReferenceDialog = lazy(() => import("@/components/canvas/canvas-character-reference-modal").then((module) => ({ default: module.CanvasEntityReferenceDialog })));
 const CanvasFolderBrowserModal = lazy(() => import("@/components/canvas/canvas-folder-browser-modal").then((module) => ({ default: module.CanvasFolderBrowserModal })));
 const CanvasGenerationHistoryPicker = lazy(() => import("@/components/canvas/canvas-generation-history-picker").then((module) => ({ default: module.CanvasGenerationHistoryPicker })));
 const CanvasNodeSearchModal = lazy(() => import("@/components/canvas/canvas-node-search-modal").then((module) => ({ default: module.CanvasNodeSearchModal })));
@@ -108,6 +112,17 @@ export type CanvasProjectEditorDialogsProps = {
     };
 };
 
+function CanvasEntityReferenceSync({ setNodes }: { setNodes: Dispatch<SetStateAction<CanvasNodeData[]>> }) {
+    const storeAssets = useAssetStore((state) => state.assets);
+    const personalAssets = usePersonalAssetLibrary(true);
+    useEffect(() => {
+        const merged = [...personalAssets, ...storeAssets];
+        if (!merged.length) return;
+        setNodes((current) => refreshCanvasEntityReferenceNodes(current, merged));
+    }, [personalAssets, storeAssets, setNodes]);
+    return null;
+}
+
 export function CanvasProjectEditorDialogs({
     projectId, readOnly = false, theme, config, document, dialogs, renderModel, generation,
     nodeEditor, mediaTools, styles, director, viewport, viewportSize, onFocusNode, onSearchFocusNode, onOpenNodePromptPanel,
@@ -116,6 +131,10 @@ export function CanvasProjectEditorDialogs({
 }: CanvasProjectEditorDialogsProps) {
     const { message } = App.useApp();
     const { nodes, connections, setNodes } = document;
+    const queryClient = useContext(QueryClientContext);
+    const hasUnpinnedEntityNode = !readOnly && Boolean(queryClient) && nodes.some(
+        (node) => node.metadata?.workflowKind === "character" && Boolean(node.metadata.characterAssetId) && node.metadata.characterVersionPolicy !== "pinned",
+    );
     const { nodeById, infoNode, previewNode, activeScriptNode, activeDirectorScene, versionCompareNodes } = renderModel;
     const findNode = (id: string | null) => id ? nodeById.get(id) || null : null;
     const folderBrowserNode = findNode(nodeEditor.folderBrowserNodeId);
@@ -149,6 +168,7 @@ export function CanvasProjectEditorDialogs({
     };
     return (
         <>
+            {hasUnpinnedEntityNode ? <CanvasEntityReferenceSync setNodes={setNodes} /> : null}
             {dialogs.nodeSearchOpen ? (
                 <Suspense fallback={null}>
                     <CanvasNodeSearchModal open nodes={nodes} onClose={() => dialogs.setNodeSearchOpen(false)} onFocus={onSearchFocusNode} />
@@ -251,7 +271,17 @@ export function CanvasProjectEditorDialogs({
             ) : null}
             {characterNode ? (
                 <Suspense fallback={null}>
-                    <CanvasCharacterReferenceModal node={characterNode} open onClose={() => dialogs.setCharacterReferenceNodeId(null)} />
+                    <CanvasEntityReferenceDialog
+                        node={characterNode}
+                        open
+                        readOnly={readOnly}
+                        canvasId={projectId}
+                        canvasNodes={nodes}
+                        onClose={() => dialogs.setCharacterReferenceNodeId(null)}
+                        onSaved={(saved) => {
+                            setNodes((current) => refreshCanvasEntityReferenceNodes(current, [saved]));
+                        }}
+                    />
                 </Suspense>
             ) : null}
             {textNode ? (
@@ -362,6 +392,8 @@ export function CanvasProjectEditorDialogs({
                     <CanvasProjectAssetModal
                         open
                         detail={assets.detail}
+                        canvasId={projectId}
+                        canvasNodes={nodes}
                         initialCategory={assets.initialCategory}
                         initialFolderId={assets.initialFolderId}
                         onClose={assets.onCloseProject}

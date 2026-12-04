@@ -19,7 +19,7 @@ export function usePersonalAssetLibrary(enabled = true) {
                 assets.push(...result.assets);
                 if (!result.hasMore) break;
             }
-            return [...new Map(assets.filter((asset) => asset.status !== "archived" && asset.kind !== "entity").map((asset) => [asset.id, asset])).values()];
+            return [...new Map(assets.filter((asset) => asset.status !== "archived").map((asset) => [asset.id, asset])).values()];
         },
         staleTime: 5000,
         refetchOnMount: "always",

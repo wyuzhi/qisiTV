@@ -632,7 +632,7 @@ func guardAssetDeletionReferencesExcluding(tx *gorm.DB, userID string, excluding
 	return guardReferenceDocumentsExcluding(tx, userID, excludingAssetIDs, deletedAssets, resourceIDs, true)
 }
 
-func guardAssetBusinessLinks(tx *gorm.DB, assetID string) error {
+func guardAssetBusinessLinks(tx *gorm.DB, userID string, assetID string) error {
 	for _, check := range []struct {
 		model any
 		query string
@@ -657,6 +657,13 @@ func guardAssetBusinessLinks(tx *gorm.DB, assetID string) error {
 		return err
 	}
 	if shotCount > 0 {
+		return ErrResourceCleanupStillReferenced
+	}
+	canvasRefs, err := canvasEntityAssetReferences(tx, userID, assetID)
+	if err != nil {
+		return err
+	}
+	if len(canvasRefs) > 0 {
 		return ErrResourceCleanupStillReferenced
 	}
 	return nil

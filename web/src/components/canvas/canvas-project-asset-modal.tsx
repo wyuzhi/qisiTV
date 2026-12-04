@@ -1,15 +1,21 @@
-import { useMemo } from "react";
+import { Button } from "antd";
+import { Plus } from "lucide-react";
+import { useMemo, useState } from "react";
 
 import { AssetLibraryPickerModal, type AssetLibraryPickerItem, type AssetPickerMediaKind } from "@/components/assets/asset-library-picker-modal";
+import { EntityCardModal } from "@/components/assets/entity-card-modal";
 import { useExternalAssetSources } from "@/hooks/use-external-asset-sources";
+import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
 import { externalAssetToInsertPayload, type InsertAssetPayload } from "@/components/canvas/asset-picker-modal";
 import { compileCharacterReferencePrompt } from "@/lib/canvas/canvas-character-reference";
 import { ASSET_CATEGORY_LABELS, normalizeAssetCategory } from "@/lib/asset-category";
+import { entityAssetSearchText, entityAssetToInsertPayload, entityCardCover, entityCardHasVoice, entityCardRepresentations, entityCategoryLabel, normalizeEntityCategory } from "@/lib/entity-card";
 import { resourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import type { ProjectAsset, ProjectDetail } from "@/services/api/projects";
 import { getWorkspaceAsset } from "@/services/api/workspace-data";
 import { isWorkspacePersonalLibraryAsset, usesWorkspaceAssetLibraryApi } from "@/services/workspace-asset-read";
-import { useAssetStore, type Asset } from "@/stores/use-asset-store";
+import { useAssetStore, type Asset, type EntityCategory } from "@/stores/use-asset-store";
+import type { CanvasNodeData } from "@/types/canvas";
 
 const categoryLabels: Record<string, string> = { all: "全部资产", ...ASSET_CATEGORY_LABELS };
 type ProjectPickerItem = { id: string; category: string; folderId?: string; project?: ProjectAsset; character?: ProjectAsset; media?: Asset };
@@ -17,6 +23,8 @@ type ProjectPickerItem = { id: string; category: string; folderId?: string; proj
 export function CanvasProjectAssetModal({
     open,
     detail,
+    canvasId,
+    canvasNodes,
     initialCategory = "all",
     initialFolderId = "all",
     onClose,
@@ -25,14 +33,26 @@ export function CanvasProjectAssetModal({
 }: {
     open: boolean;
     detail?: ProjectDetail;
+    canvasId?: string;
+    canvasNodes?: CanvasNodeData[];
     initialCategory?: string;
     initialFolderId?: string;
     onClose: () => void;
     onInsert: (payloads: InsertAssetPayload[]) => Promise<void> | void;
     onInsertFolder?: (folderId: string) => Promise<void> | void;
 }) {
-    const mediaAssets = useAssetStore((state) => state.assets);
+    const storeAssets = useAssetStore((state) => state.assets);
+    const personalAssets = usePersonalAssetLibrary(open);
+    const mediaAssets = useMemo(() => {
+        const byId = new Map<string, Asset>();
+        for (const item of personalAssets) byId.set(item.id, item);
+        for (const item of storeAssets) {
+            if (!byId.has(item.id)) byId.set(item.id, item);
+        }
+        return [...byId.values()];
+    }, [personalAssets, storeAssets]);
     const externalAssetSources = useExternalAssetSources(open);
+    const [createEntityCategory, setCreateEntityCategory] = useState<EntityCategory | null>(null);
     const items = useMemo<ProjectPickerItem[]>(() => {
         const mediaById = new Map(mediaAssets.map((asset) => [asset.id, asset]));
         const projectItems = (detail?.assets || []).flatMap((asset): ProjectPickerItem[] => {
@@ -41,25 +61,54 @@ export function CanvasProjectAssetModal({
             if (media?.status === "archived") return [];
             return asset.mediaType === "model" || asset.mediaType === "entity" ? [] : [{ id: asset.id, category: normalizeAssetCategory(asset.category || media?.category), folderId: asset.folderId, project: asset, media }];
         });
-        if (detail) return projectItems;
-        // 自由画布未关联项目时回退到个人素材库。
+        if (detail) {
+            const existingIds = new Set(projectItems.map((item) => item.id));
+            const extraEntities = mediaAssets
+                .filter((asset) => asset.kind === "entity" && !asset.primaryVersionId && asset.status !== "archived" && !existingIds.has(asset.id))
+                .map((media): ProjectPickerItem => ({ id: media.id, category: normalizeEntityCategory(media.category), folderId: media.folderId, media }));
+            return [...projectItems, ...extraEntities];
+        }
+        // 自由画布未关联项目时回退到个人素材库（含统一主体卡：角色卡/场景卡/道具卡）。
         return mediaAssets
-            .filter((asset) => asset.kind !== "model" && asset.kind !== "entity" && asset.status !== "archived" && isWorkspacePersonalLibraryAsset(asset))
-            .map((media): ProjectPickerItem => ({ id: media.id, category: normalizeAssetCategory(media.category), folderId: media.folderId, media }));
-    }, [detail?.assets, mediaAssets]);
+            .filter((asset) => asset.kind !== "model" && asset.status !== "archived" && isWorkspacePersonalLibraryAsset(asset))
+            .map((media): ProjectPickerItem => ({ id: media.id, category: media.kind === "entity" ? normalizeEntityCategory(media.category) : normalizeAssetCategory(media.category), folderId: media.folderId, media }));
+    }, [detail, mediaAssets]);
     const localPickerItems = useMemo<AssetLibraryPickerItem[]>(
         () =>
             items.map((item) => {
                 const character = item.character;
                 const project = item.project;
                 const media = item.media;
+                if (media?.kind === "entity") {
+                    const entityCategory = normalizeEntityCategory(media.category);
+                    const cover = entityCardCover(media);
+                    const repCount = entityCardRepresentations(media).length;
+                    const hasVoice = entityCardHasVoice(media);
+                    return {
+                        id: item.id,
+                        title: media.title || "未命名主体卡",
+                        category: entityCategory,
+                        folderId: item.folderId,
+                        kindLabel: entityCategoryLabel(entityCategory),
+                        mediaKind: "entity" as AssetPickerMediaKind,
+                        asset: media,
+                        imageUrl: cover?.url,
+                        imageStorageKey: cover?.storageKey,
+                        imageFit: "contain" as const,
+                        description: [
+                            repCount > 0 ? `参考图 ${repCount} 张` : "形象待完善",
+                            entityCategory === "character" ? (hasVoice ? "声音已绑定" : "声音未绑定") : undefined,
+                        ].filter(Boolean).join(" · "),
+                        searchText: entityAssetSearchText(media),
+                    };
+                }
                 const coverRepresentation =
                     character?.character?.representations.find((representation) => representation.role === "turnaround_sheet") ||
                     character?.character?.representations.find((representation) => representation.role === "primary") ||
                     character?.character?.representations.find((representation) => representation.role === "front");
                 const remoteResourceId = resourceIdFromStorageKey(project?.storageKey);
                 // 项目资产可能只有服务端记录、没有本地素材，媒体类型要显式声明，筛选才能覆盖它们。
-                const mediaKind = character ? undefined : pickerMediaKind(media?.kind || project?.mediaType);
+                const mediaKind = character ? "entity" : pickerMediaKind(media?.kind || project?.mediaType);
                 return {
                     id: item.id,
                     title: character?.title || project?.title || media?.title || "未命名资产",
@@ -87,10 +136,11 @@ export function CanvasProjectAssetModal({
     );
 
     return (
+        <>
         <AssetLibraryPickerModal
             remoteLibrary={!detail && usesWorkspaceAssetLibraryApi()}
             open={open}
-            mediaKinds={["image", "video", "audio", "text"]}
+            mediaKinds={["entity", "image", "video", "audio", "text"]}
             items={pickerItems}
             categoryLabels={{ ...categoryLabels, ...externalAssetSources.categoryLabels }}
             initialCategory={initialCategory}
@@ -98,11 +148,19 @@ export function CanvasProjectAssetModal({
             folders={pickerFolders}
             externalLoading={externalAssetSources.loading}
             folderActionSource="local"
-            title="项目资产"
+            title={detail ? "项目资产与主体卡" : "主体卡与个人资产"}
             confirmLabel={(count) => `引入已选资产${count ? `（${count}）` : ""}`}
             emptyTitle="此分类没有可引用资产"
-            emptyDescription={detail ? "先在项目角色与资产中完成角色确认或素材关联。" : "当前为自由画布，可先在素材库添加内容。"}
-            footerNote={externalAssetSources.error || "角色引用会在生成时解析当前角色版本"}
+            emptyDescription={detail ? "先新建主体卡，或在项目中完成素材关联。" : "可直接新建角色卡 / 场景卡 / 道具卡，或从素材库添加。"}
+            footerNote={externalAssetSources.error || "主体卡支持在画布放置，也可直接在提示词中输入 @ 引用"}
+            extraFooterActions={
+                <Button
+                    icon={<Plus className="size-3.5" />}
+                    onClick={() => setCreateEntityCategory(initialCategory === "environment" || initialCategory === "prop" ? initialCategory : "character")}
+                >
+                    新建主体卡
+                </Button>
+            }
             onFolderAction={
                 detail && onInsertFolder
                     ? async (folderId) => {
@@ -133,6 +191,20 @@ export function CanvasProjectAssetModal({
                 onClose();
             }}
         />
+        <EntityCardModal
+            open={Boolean(createEntityCategory)}
+            mode="create"
+            initialCategory={createEntityCategory || "character"}
+            defaultCanvasId={canvasId}
+            defaultProjectName={detail?.project?.name || ""}
+            canvasNodes={canvasNodes}
+            onClose={() => setCreateEntityCategory(null)}
+            onSaved={(saved) => {
+                void onInsert([entityAssetToInsertPayload(saved)]);
+                onClose();
+            }}
+        />
+        </>
     );
 }
 
@@ -156,6 +228,7 @@ function toInsertPayload(item: ProjectPickerItem): InsertAssetPayload {
         throw new Error(`“${project.title}”缺少可读取的内容`);
     }
     if (!asset) throw new Error("项目资产不可用");
+    if (asset.kind === "entity") return entityAssetToInsertPayload(asset);
     if (asset.kind === "text") return { kind: "text", content: asset.data.content, title: asset.title, assetId: asset.id };
     if (asset.kind === "video")
         return {

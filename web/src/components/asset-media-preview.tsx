@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { CachedResourceImage } from "@/components/cached-resource-image";
+import { entityCardCover } from "@/lib/entity-card";
 import { isVideoHoverPreviewAllowed, useCanvasMemoryMode } from "@/lib/canvas/canvas-memory-policy";
 import { bindCanvasVideoHoverPreview } from "@/lib/canvas/canvas-video-hover-preview";
 import { cn } from "@/lib/utils";
@@ -118,6 +119,11 @@ function AssetVideoCover({ asset, alt, className, fallback, hoverPlayDelayMs }: 
 export function AssetMediaPreview({ asset, alt, className = "", fallback = null, hoverPlayDelayMs }: AssetMediaPreviewProps) {
     if (!asset) return fallback;
     if (asset.kind === "video") return <AssetVideoCover asset={asset} alt={alt} className={className} fallback={fallback} hoverPlayDelayMs={hoverPlayDelayMs} />;
+    if (asset.kind === "entity") {
+        const cover = entityCardCover(asset);
+        if (!cover?.url && !cover?.storageKey) return fallback;
+        return <CachedResourceImage storageKey={cover.storageKey} src={cover.url} alt={alt} loading="lazy" decoding="async" className={className} fallback={fallback} />;
+    }
     const storageKey = asset.kind === "image" ? asset.data.storageKey : undefined;
     const imageUrl = asset.coverUrl || (asset.kind === "image" ? asset.data.dataUrl : "");
     if (!imageUrl && !storageKey) return fallback;

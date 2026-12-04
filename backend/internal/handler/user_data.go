@@ -446,11 +446,12 @@ func registerUserDataRoutes(r *gin.RouterGroup, owners workspaceOwners, canvasDa
 			failService(c, err)
 			return
 		}
-		if err := library.DeleteAssetFolder(user.ID, c.Param("id")); err != nil {
+		deletedIDs, err := library.DeleteAssetFolder(user.ID, c.Param("id"))
+		if err != nil {
 			failService(c, err)
 			return
 		}
-		ok(c, gin.H{"id": c.Param("id")})
+		ok(c, gin.H{"id": c.Param("id"), "deletedIds": deletedIDs})
 	})
 	r.PATCH("/assets/folder", func(c *gin.Context) {
 		user, err := currentUser(c, owners)

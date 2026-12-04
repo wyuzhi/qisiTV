@@ -11,6 +11,7 @@ export type BoundMediaMention = {
 export type CharacterReferenceBinding = {
     role: number;
     name: string;
+    entityCategory?: "character" | "environment" | "prop";
     imageIds: string[];
     audioIds: string[];
 };
@@ -84,16 +85,17 @@ export function compileBoundMediaReferences<T extends ReferenceContext>(context:
 export function renderCharacterReferenceBindings(bindings: CharacterReferenceBinding[], context: ReferenceContext) {
     const labels = (ids: string[], items: { id: string }[], kind: string) => ids.map((id) => {
         const index = items.findIndex((item) => item.id === id);
-        if (index < 0) throw new Error("角色参考素材已不可用，请重新选择后再生成");
+        if (index < 0) throw new Error("主体参考素材已不可用，请重新选择后再生成");
         return `@${kind}${index + 1}`;
     });
     return `【角色与参考素材】\n${bindings.map((binding) => {
         const images = labels(binding.imageIds, context.referenceImages, "图片");
         const audios = labels(binding.audioIds, context.referenceAudios, "音频");
+        const kindWord = binding.entityCategory === "environment" ? "场景" : binding.entityCategory === "prop" ? "道具" : "角色";
         return [
-            `@角色${binding.role} 与「${binding.name}」指同一角色。`,
-            images.length && `该角色外观参考 ${images.join("、")}，这些图片均属于同一角色。`,
-            audios.length && `该角色音色参考 ${audios.join("、")}。`,
+            `@${kindWord}${binding.role} 与「${binding.name}」指同一${kindWord}。`,
+            images.length && `该${kindWord}外观参考 ${images.join("、")}，这些图片均属于同一${kindWord}。`,
+            audios.length && `该${kindWord}音色参考 ${audios.join("、")}。`,
         ].filter(Boolean).join("");
     }).join("\n")}`;
 }

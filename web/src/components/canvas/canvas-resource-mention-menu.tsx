@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, MouseEvent, PointerEvent } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ChevronRight, FileText, Folder, Image as ImageIcon, LoaderCircle, Music2, Pencil, Puzzle, Search, UserRound, Video, Workflow } from "lucide-react";
+import { ArrowLeft, ChevronRight, FileText, Folder, Image as ImageIcon, LoaderCircle, MapPin, Music2, Package, Pencil, Puzzle, Search, UserRound, Video, Workflow } from "lucide-react";
 
 import { canvasPopoverLayer } from "@/lib/canvas/canvas-popover-layer";
 import { canvasResourceDisplayName, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
+import { entityCategoryLabel } from "@/lib/entity-card";
 import { isProtectedResourceFileUrl } from "@/services/api/resources";
 import { CanvasNodeType } from "@/types/canvas";
 import { mentionMenuPosition, referencePreviewUrl } from "./canvas-mention-editable-dom";
@@ -74,16 +75,20 @@ export function MentionMenu({ anchor, connectedReferences, assetReferences, exte
     };
     const connectedNodes = connectedReferences.filter((item) => item.kind !== "skill");
     const skillReferences = connectedReferences.filter((item) => item.kind === "skill");
+    const entityAssetReferences = assetReferences.filter((item) => item.kind === "character");
+    const otherAssetReferences = assetReferences.filter((item) => item.kind !== "character");
     const activeExternalSource = activeSection?.startsWith("external:")
         ? externalSources.find((source) => `external:${source.id}` === activeSection)
         : undefined;
     const visibleReferences = query
         ? filteredReferences
-        : activeSection === "personal"
-          ? assetReferences
-          : activeExternalSource
-            ? activeExternalSource.references
-            : [];
+        : activeSection === "entities"
+          ? entityAssetReferences
+          : activeSection === "personal"
+            ? otherAssetReferences
+            : activeExternalSource
+              ? activeExternalSource.references
+              : [];
 
     useLayoutEffect(() => {
         const closeOnOutsidePointer = (event: globalThis.PointerEvent) => {
@@ -175,7 +180,7 @@ export function MentionMenu({ anchor, connectedReferences, assetReferences, exte
                             }}
                         >
                             <ArrowLeft aria-hidden />
-                            <span>{activeExternalSource ? activeExternalSource.name : "个人资产库"}</span>
+                            <span>{activeExternalSource ? activeExternalSource.name : activeSection === "entities" ? "主体卡" : "个人资产库"}</span>
                             <small>{visibleReferences.length}</small>
                         </button>
                         {activeExternalSource?.loading && !visibleReferences.length ? (
@@ -203,7 +208,33 @@ export function MentionMenu({ anchor, connectedReferences, assetReferences, exte
                                 <MentionReferenceList references={skillReferences} activeReferenceId={activeReferenceId} onSelect={selectReference} />
                             </section>
                         ) : null}
-                        {assetReferences.length ? (
+                        {entityAssetReferences.length ? (
+                            <section className="canvas-resource-mention-section">
+                                <h4><span>主体卡（直接引用）</span><small>{entityAssetReferences.length}</small></h4>
+                                <MentionReferenceList references={entityAssetReferences.slice(0, 6)} activeReferenceId={activeReferenceId} onSelect={selectReference} />
+                                {entityAssetReferences.length > 6 ? (
+                                    <button
+                                        type="button"
+                                        className="canvas-resource-mention-folder"
+                                        onPointerDown={(event) => {
+                                            event.preventDefault();
+                                            event.stopPropagation();
+                                        }}
+                                        onClick={(event) => {
+                                            event.preventDefault();
+                                            event.stopPropagation();
+                                            setActiveSection("entities");
+                                        }}
+                                    >
+                                        <UserRound aria-hidden />
+                                        <span>查看全部主体卡</span>
+                                        <small>{entityAssetReferences.length}</small>
+                                        <ChevronRight aria-hidden />
+                                    </button>
+                                ) : null}
+                            </section>
+                        ) : null}
+                        {otherAssetReferences.length ? (
                             <section className="canvas-resource-mention-section">
                                     <button
                                         type="button"
@@ -220,7 +251,7 @@ export function MentionMenu({ anchor, connectedReferences, assetReferences, exte
                                     >
                                         <Folder aria-hidden />
                                         <span>个人资产库</span>
-                                        <small>{assetReferences.length}</small>
+                                        <small>{otherAssetReferences.length}</small>
                                         <ChevronRight aria-hidden />
                                     </button>
                             </section>
@@ -275,7 +306,10 @@ function MentionReferenceList({ references, activeReferenceId, onSelect }: { ref
         >
             <ReferencePreview reference={reference} />
             <span className="canvas-resource-mention-copy">
-                <span className="canvas-resource-mention-title-row"><strong title={canvasResourceDisplayName(reference)}>{canvasResourceDisplayName(reference)}</strong>{reference.kind === "skill" ? <em>技能</em> : null}</span>
+                <span className="canvas-resource-mention-title-row">
+                    <strong title={canvasResourceDisplayName(reference)}>{canvasResourceDisplayName(reference)}</strong>
+                    {reference.kind === "skill" ? <em>技能</em> : reference.kind === "character" && reference.assetId ? <em>{entityCategoryLabel(reference.category)}</em> : null}
+                </span>
                 {reference.kind === "skill" ? (
                     <span className="canvas-resource-mention-meta"><span>{reference.skill?.description || reference.text || "工作流技能"}</span><small>{reference.skill?.version ? `v${reference.skill.version}` : ""}{reference.skill?.fileCount ? ` · ${reference.skill.fileCount} 文件` : ""}</small></span>
                 ) : reference.text && reference.text !== reference.title ? <span className="canvas-resource-mention-meta"><span>{reference.text}</span></span> : null}
@@ -312,7 +346,22 @@ function ResolvedReferencePreview({ reference }: { reference: CanvasResourceRefe
             </span>
         );
     }
-    const Icon = reference.sourceType === CanvasNodeType.Drawing ? Pencil : reference.kind === "character" ? UserRound : reference.kind === "audio" ? Music2 : reference.kind === "video" ? Video : reference.kind === "image" ? ImageIcon : FileText;
+    const Icon =
+        reference.sourceType === CanvasNodeType.Drawing
+            ? Pencil
+            : reference.kind === "character"
+              ? reference.category === "environment"
+                  ? MapPin
+                  : reference.category === "prop"
+                    ? Package
+                    : UserRound
+              : reference.kind === "audio"
+                ? Music2
+                : reference.kind === "video"
+                  ? Video
+                  : reference.kind === "image"
+                    ? ImageIcon
+                    : FileText;
     return (
         <span className="canvas-resource-mention-preview is-fallback">
             <Icon aria-hidden />

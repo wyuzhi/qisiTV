@@ -5,13 +5,43 @@ import type { CanvasGenerationMode } from "@/types/canvas";
 import { resolveCanvasColorGradeReference } from "@/lib/canvas/canvas-color-grade";
 import { resolveCanvasDrawingReference } from "@/lib/canvas/canvas-drawing-reference";
 import { compileCharacterReferencePrompt } from "@/lib/canvas/canvas-character-reference";
+import {
+    compileEntityReferencePrompt,
+    entityCardCover,
+    entityCardHasVoice,
+    entityCardRepresentations,
+    entityCardVoiceSampleResourceId,
+    entityVoiceHasBinding,
+    normalizeEntityCategory,
+} from "@/lib/entity-card";
 import { audioFileExtension } from "@/lib/character-voice-formats";
 import type { ModelReferenceLimits } from "@/lib/model-selection";
 import { resourceIdFromStorageKey } from "@/services/api/resources";
 import { compileBoundMediaReferences, renderCharacterReferenceBindings } from "@/lib/canvas/generation-reference-contract";
+import { normalizeWorkspaceAssetPayload } from "@/lib/workspace-asset-normalize";
+import type { Asset, EntityAsset, EntityCategory } from "@/stores/asset-types";
 import type { AiConfig } from "@/stores/use-config-store";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import type { NodeGenerationContext, ResolvedCharacterVoice } from "./canvas-node-generation";
+
+type HydratedEntityRepresentation = {
+    key: string;
+    role: string;
+    resourceId?: string;
+    storageKey?: string;
+    url?: string;
+    sourceNodeId: string;
+};
+
+type HydratedEntityDetail = {
+    assetId: string;
+    versionId: string;
+    title: string;
+    category: EntityCategory;
+    promptBlock: string;
+    representations: HydratedEntityRepresentation[];
+    voice?: ResolvedCharacterVoice;
+};
 
 export async function hydrateNodeGenerationContext(
     context: NodeGenerationContext,
@@ -21,6 +51,7 @@ export async function hydrateNodeGenerationContext(
     includeCharacterVoiceSamples = false,
     includeCharacterPrompt = true,
     referenceLimits?: ModelReferenceLimits,
+    knownAssets?: Asset[],
 ) {
     if (mode === "video") {
         const [referenceVideos, referenceAudios] = await Promise.all([
@@ -41,108 +72,133 @@ export async function hydrateNodeGenerationContext(
         }),
     );
     if (!context.characterReferences.length) return { ...context, referenceImages };
-    if (!domainProjectId) throw new Error("角色引用未关联短剧项目，无法解析角色版本");
-    const { getProjectCharacter } = await import("@/services/api/projects");
+
     const { getResource, resourceFileUrl, resourceStorageKey } = await import("@/services/api/resources");
-    const details = await Promise.all(context.characterReferences.map((reference) => getProjectCharacter(domainProjectId, reference.assetId)));
-    // 没有可信的能力声明时不知道上游能收几张图：只带每个角色的一张主参考图，补充视图交给用户自己连线，
-    // 避免自动塞进用户没选过的素材把请求撑爆。有声明时才按剩余容量补充正/侧/背面。
+    const details = await Promise.all(
+        context.characterReferences.map((reference) => resolveEntityDetail(reference, domainProjectId, knownAssets)),
+    );
+
+    // 没有可信的能力声明时不知道上游能收几张图：只带每个主体的一张主参考图，补充视图交给用户自己连线，
+    // 避免自动塞进用户没选过的素材把请求撑爆。有声明时才按剩余容量补充多视角参考图。
     const remainingBudget = referenceLimits ? Math.max(0, referenceLimits.maxImages - referenceImages.length) : 0;
-    const selected = details.flatMap((detail, index) => {
-        const representation = preferredCharacterRepresentation(detail.character.representations);
-        return representation ? [{ ...representation, sourceNodeId: context.characterReferences[index]!.nodeId }] : [];
+    const selected = details.flatMap((detail) => {
+        const representation = preferredEntityRepresentation(detail.representations);
+        return representation ? [representation] : [];
     });
-    const usedResourceIds = new Set(selected.map((item) => item.resourceId));
-    const supplements = details.flatMap((detail, index) => detail.character.representations.filter((item) => {
-        if (!["front", "side", "back", "turnaround_sheet"].includes(item.role) || usedResourceIds.has(item.resourceId)) return false;
-        usedResourceIds.add(item.resourceId);
-        return true;
-    }).map((item) => ({ ...item, sourceNodeId: context.characterReferences[index]!.nodeId })));
-    const characterBlocks = details.map((detail) => compileCharacterReferencePrompt(detail.asset.title, detail.character.definition));
-    const resolvedCharacterVersions = details.map((detail) => ({ assetId: detail.asset.id, versionId: detail.character.versionId }));
-    const resolvedCharacterVoices = details.flatMap((detail): ResolvedCharacterVoice[] => {
-        const voice = detail.character.voice;
-        if (!voice) return [];
-        const language = stringField(detail.character.definition.voiceLanguage) || stringField(voice.profile.language);
-        const voiceAge = stringField(detail.character.definition.voiceAge);
-        const timbre = stringField(detail.character.definition.voiceTimbre) || stringField(voice.profile.timbre);
-        const deliveryInstructions = stringField(voice.instructions);
-        const sampleResourceId = stringField(voice.profile.sampleResourceId);
-        return [{
-            assetId: detail.asset.id,
-            versionId: detail.character.versionId,
-            characterName: detail.asset.title,
-            voiceKey: stringField(voice.profile.voiceKey),
-            sampleResourceId: sampleResourceId || undefined,
-            language: language || undefined,
-            voiceAge: voiceAge || undefined,
-            timbre: timbre || undefined,
-            deliveryInstructions: deliveryInstructions || undefined,
-            instructions: [language && `语言与口音：${language}`, voiceAge && `声音年龄感：${voiceAge}`, timbre && `音色气质：${timbre}`, deliveryInstructions].filter(Boolean).join("；"),
-        }];
-    });
-    const shouldIncludeCharacterImages =
+    const usedKeys = new Set(selected.map((item) => item.key));
+    const supplements = details.flatMap((detail) =>
+        detail.representations.filter((item) => {
+            if (usedKeys.has(item.key)) return false;
+            if (detail.category === "character" && !["front", "side", "back", "turnaround_sheet", "primary", "outfit", "expression"].includes(item.role)) {
+                return false;
+            }
+            usedKeys.add(item.key);
+            return true;
+        }),
+    );
+
+    const entityBlocks = details.map((detail) => detail.promptBlock);
+    const resolvedCharacterVersions = details.map((detail) => ({ assetId: detail.assetId, versionId: detail.versionId }));
+    const resolvedCharacterVoices = details.flatMap((detail) => (detail.voice ? [detail.voice] : []));
+
+    const shouldIncludeEntityImages =
         mode !== "audio" ||
         (!resolvedCharacterVoices.some((voice) => Boolean(voice.voiceKey)) &&
             context.referenceImages.length === 0 &&
             context.referenceAudios.length === 0);
-    if (shouldIncludeCharacterImages) {
-        const maxCharacterImages = mode === "audio" ? 1 : selected.length + Math.max(0, remainingBudget - selected.length);
-        const characterImages = [...selected, ...supplements.slice(0, Math.max(0, remainingBudget - selected.length))]
-            .slice(0, maxCharacterImages)
-            .map((representation, index) => ({
-                id: `character-reference-${index + 1}`,
-                sourceNodeId: representation.sourceNodeId,
-                name: `character-reference-${index + 1}.png`,
-                type: "image/png",
-                dataUrl: "",
-                storageKey: resourceStorageKey(representation.resourceId),
-            } satisfies ReferenceImage));
-        referenceImages = [...referenceImages, ...characterImages];
+    if (shouldIncludeEntityImages) {
+        const maxEntityImages = mode === "audio" ? 1 : selected.length + Math.max(0, remainingBudget - selected.length);
+        const entityImages = [...selected, ...supplements.slice(0, Math.max(0, remainingBudget - selected.length))]
+            .slice(0, maxEntityImages)
+            .map((representation, index) => {
+                const storageKey = representation.storageKey || (representation.resourceId ? resourceStorageKey(representation.resourceId) : undefined);
+                const dataUrl = storageKey ? "" : (representation.url || "");
+                return {
+                    id: `character-reference-${index + 1}`,
+                    sourceNodeId: representation.sourceNodeId,
+                    name: `character-reference-${index + 1}.png`,
+                    type: "image/png",
+                    dataUrl,
+                    ...(representation.url ? { url: representation.url } : {}),
+                    ...(storageKey ? { storageKey } : {}),
+                } satisfies ReferenceImage;
+            });
+        referenceImages = [...referenceImages, ...entityImages];
     }
-    const usedAudioResourceIds = new Set(context.referenceAudios.map((audio) => resourceIdFromStorageKey(audio.storageKey)).filter(Boolean));
+
+    const usedAudioKeys = new Set<string>(
+        context.referenceAudios
+            .map((audio) => resourceIdFromStorageKey(audio.storageKey) || audio.url || "")
+            .filter(Boolean),
+    );
     const voiceSamples: ResolvedCharacterVoice[] = [];
     // 视频模型接收声音样本；独立配音任务仍通过 voiceKey 选音色，不能把两种协议混用。
     if (mode === "video" && includeCharacterVoiceSamples) {
         resolvedCharacterVoices.forEach((voice) => {
-            if (!voice.sampleResourceId || usedAudioResourceIds.has(voice.sampleResourceId)) return;
-            usedAudioResourceIds.add(voice.sampleResourceId);
+            const sampleKey = voice.sampleResourceId || voice.sampleUrl?.trim() || "";
+            if (!sampleKey || usedAudioKeys.has(sampleKey)) return;
+            usedAudioKeys.add(sampleKey);
             voiceSamples.push(voice);
         });
     }
     const maxAudios = referenceLimits?.maxAudios ?? 3;
-    if (voiceSamples.length > 0 && context.referenceAudios.length + voiceSamples.length > maxAudios) throw new Error(`当前模型参考音频容量不足：已连接 ${context.referenceAudios.length} 个音频，角色声音样本还需要 ${voiceSamples.length} 个名额`);
-    const characterVoiceAudios = await Promise.all(voiceSamples.map(async (voice) => {
-        const resource = await getResource(voice.sampleResourceId!);
-        const extension = audioFileExtension(resource.mimeType, resource.objectKey);
-        return resolveReferenceMediaDuration({
-            id: `character-voice-${voice.assetId}`,
-            sourceNodeId: context.characterReferences.find((reference) => reference.assetId === voice.assetId)?.nodeId,
-            name: `${voice.characterName}-声音样本.${extension}`,
-            type: resource.mimeType || "audio/mpeg",
-            url: resourceFileUrl(voice.sampleResourceId!),
-            storageKey: resourceStorageKey(voice.sampleResourceId!),
-            durationMs: resource.durationMs,
-            bytes: resource.size,
-        } satisfies ReferenceAudio);
-    }));
+    if (voiceSamples.length > 0 && context.referenceAudios.length + voiceSamples.length > maxAudios) {
+        throw new Error(`当前模型参考音频容量不足：已连接 ${context.referenceAudios.length} 个音频，角色声音样本还需要 ${voiceSamples.length} 个名额`);
+    }
+    const characterVoiceAudios: ReferenceAudio[] = await Promise.all(
+        voiceSamples.map(async (voice): Promise<ReferenceAudio> => {
+            const sourceNodeId = context.characterReferences.find((reference) => reference.assetId === voice.assetId)?.nodeId;
+            if (voice.sampleResourceId) {
+                const resource = await getResource(voice.sampleResourceId);
+                const extension = audioFileExtension(resource.mimeType, resource.objectKey);
+                return resolveReferenceMediaDuration({
+                    id: `character-voice-${voice.assetId}`,
+                    sourceNodeId,
+                    name: `${voice.characterName}-声音样本.${extension}`,
+                    type: resource.mimeType || "audio/mpeg",
+                    url: resourceFileUrl(voice.sampleResourceId),
+                    storageKey: resourceStorageKey(voice.sampleResourceId),
+                    durationMs: resource.durationMs,
+                    bytes: resource.size,
+                } satisfies ReferenceAudio);
+            }
+            const sampleUrl = voice.sampleUrl!.trim();
+            const extension = audioFileExtension("", sampleUrl);
+            return resolveReferenceMediaDuration({
+                id: `character-voice-${voice.assetId}`,
+                sourceNodeId,
+                name: `${voice.characterName}-声音样本.${extension}`,
+                type: "audio/mpeg",
+                url: sampleUrl,
+            } satisfies ReferenceAudio);
+        }),
+    );
     const referenceAudios = [...context.referenceAudios, ...characterVoiceAudios];
     const voiceBlocks = mode === "video" ? resolvedCharacterVoices.map(compileResolvedVoicePrompt) : [];
-    // 角色图可能被普通图片和其他角色的主图隔开；声音样本也可能已作为普通音频连接。
-    // 必须从最终发送数组取编号，不能用角色序号推算图片/音频序号。
+
+    // 角色/主体图可能被普通图片和其他主体的主图隔开；声音样本也可能已作为普通音频连接。
+    // 必须从最终发送数组取编号，不能用主体序号推算图片/音频序号。
     const characterBindings = details.map((detail, index) => {
         const reference = context.characterReferences[index]!;
         const imageIds = referenceImages.filter((image) => image.sourceNodeId === reference.nodeId).map((image) => image.id);
-        const sampleResourceId = stringField(detail.character.voice?.profile.sampleResourceId);
-        const audioIds = mode === "video" && sampleResourceId
-            ? referenceAudios.filter((audio) => resourceIdFromStorageKey(audio.storageKey) === sampleResourceId).map((audio) => audio.id)
+        const sampleResourceId = detail.voice?.sampleResourceId;
+        const sampleUrl = detail.voice?.sampleUrl?.trim();
+        const audioIds = mode === "video" && (sampleResourceId || sampleUrl)
+            ? referenceAudios
+                  .filter((audio) =>
+                      sampleResourceId
+                          ? resourceIdFromStorageKey(audio.storageKey) === sampleResourceId
+                          : Boolean(sampleUrl && audio.url === sampleUrl),
+                  )
+                  .map((audio) => audio.id)
             : [];
-        return { role: index + 1, name: detail.asset.title, imageIds, audioIds };
+        return { role: index + 1, name: detail.title, entityCategory: detail.category, imageIds, audioIds };
     });
+
     return {
         ...context,
-        // promptOnly 不追加角色设定，但已发送媒体的身份绑定不能被一起丢弃。
-        prompt: [context.prompt.trim(), ...(includeCharacterPrompt ? [...characterBlocks, ...voiceBlocks] : [])].filter(Boolean).join("\n\n"),
+        // promptOnly 不追加主体设定，但已发送媒体的身份绑定不能被一起丢弃。
+        prompt: [context.prompt.trim(), ...(includeCharacterPrompt ? [...entityBlocks, ...voiceBlocks] : [])].filter(Boolean).join("\n\n"),
         characterReferenceBindings: mode === "video" ? characterBindings : undefined,
         referenceImages,
         referenceAudios,
@@ -150,6 +206,158 @@ export async function hydrateNodeGenerationContext(
         resolvedCharacterVoices,
         imageCount: referenceImages.length,
         audioCount: referenceAudios.length,
+    };
+}
+
+async function resolveEntityDetail(
+    reference: { nodeId: string; assetId: string; requestedVersionId?: string },
+    domainProjectId?: string,
+    knownAssets?: Asset[],
+): Promise<HydratedEntityDetail> {
+    const unified = await loadUnifiedEntityAsset(reference.assetId, knownAssets);
+    const isUnifiedEntity = Boolean(unified && !unified.primaryVersionId);
+    const hasUnifiedContent = Boolean(
+        unified && isUnifiedEntity && (
+            !domainProjectId
+            || entityCardRepresentations(unified).length > 0
+            || Boolean(entityCardCover(unified))
+            || entityCardHasVoice(unified)
+            || normalizeEntityCategory(unified.category) !== "character"
+        ),
+    );
+    if (unified && hasUnifiedContent) {
+        return hydratedDetailFromEntityAsset(unified, reference.nodeId);
+    }
+
+    if (domainProjectId) {
+        try {
+            const { getProjectCharacter } = await import("@/services/api/projects");
+            const detail = await getProjectCharacter(domainProjectId, reference.assetId);
+            const voice = detail.character.voice
+                ? (() => {
+                      const language = stringField(detail.character.definition.voiceLanguage) || stringField(detail.character.voice.profile.language);
+                      const voiceAge = stringField(detail.character.definition.voiceAge);
+                      const timbre = stringField(detail.character.definition.voiceTimbre) || stringField(detail.character.voice.profile.timbre);
+                      const deliveryInstructions = stringField(detail.character.voice.instructions);
+                      const sampleResourceId = stringField(detail.character.voice.profile.sampleResourceId);
+                      return {
+                          assetId: detail.asset.id,
+                          versionId: detail.character.versionId,
+                          characterName: detail.asset.title,
+                          voiceKey: stringField(detail.character.voice.profile.voiceKey),
+                          sampleResourceId: sampleResourceId || undefined,
+                          language: language || undefined,
+                          voiceAge: voiceAge || undefined,
+                          timbre: timbre || undefined,
+                          deliveryInstructions: deliveryInstructions || undefined,
+                          instructions: [language && `语言与口音：${language}`, voiceAge && `声音年龄感：${voiceAge}`, timbre && `音色气质：${timbre}`, deliveryInstructions].filter(Boolean).join("；"),
+                      } satisfies ResolvedCharacterVoice;
+                  })()
+                : undefined;
+            return {
+                assetId: detail.asset.id,
+                versionId: detail.character.versionId,
+                title: detail.asset.title,
+                category: "character",
+                promptBlock: compileCharacterReferencePrompt(detail.asset.title, detail.character.definition),
+                representations: detail.character.representations.map((item) => ({
+                    key: `res:${item.resourceId}`,
+                    role: item.role,
+                    resourceId: item.resourceId,
+                    sourceNodeId: reference.nodeId,
+                })),
+                voice,
+            };
+        } catch (error) {
+            // 独立主体卡（含无图草稿卡或跨项目卡）不在当前项目角色关联表中时，回退使用统一主体卡自身数据。
+            if (unified && isUnifiedEntity) {
+                return hydratedDetailFromEntityAsset(unified, reference.nodeId);
+            }
+            throw error;
+        }
+    }
+
+    if (unified) {
+        return hydratedDetailFromEntityAsset(unified, reference.nodeId);
+    }
+    throw new Error(`找不到主体卡 ${reference.assetId}，请确认该主体卡未被删除`);
+}
+
+async function loadUnifiedEntityAsset(assetId: string, knownAssets?: Asset[]): Promise<EntityAsset | null> {
+    const fromKnown = knownAssets?.find((item): item is EntityAsset => item.id === assetId && item.kind === "entity");
+    if (fromKnown) return fromKnown;
+    try {
+        const { useAssetStore } = await import("@/stores/use-asset-store");
+        const fromStore = useAssetStore.getState().assets.find((item): item is EntityAsset => item.id === assetId && item.kind === "entity");
+        if (fromStore) return fromStore;
+    } catch {
+        // Ignore store access issues in minimal test environments.
+    }
+    try {
+        const { getWorkspaceAsset } = await import("@/services/api/workspace-data");
+        const res = await getWorkspaceAsset(assetId);
+        const normalized = normalizeWorkspaceAssetPayload(res.asset);
+        return normalized.kind === "entity" ? normalized : null;
+    } catch {
+        return null;
+    }
+}
+
+function hydratedDetailFromEntityAsset(entity: EntityAsset, sourceNodeId: string): HydratedEntityDetail {
+    const category = normalizeEntityCategory(entity.category);
+    const reps = entityCardRepresentations(entity).map((rep, index): HydratedEntityRepresentation => {
+        const resourceId = rep.resourceId?.trim() || resourceIdFromStorageKey(rep.storageKey) || undefined;
+        return {
+            key: resourceId ? `res:${resourceId}` : `url:${rep.url || index}`,
+            role: rep.role || "primary",
+            resourceId,
+            storageKey: rep.storageKey,
+            url: rep.url,
+            sourceNodeId,
+        };
+    });
+    const voiceBinding = category === "character" ? entity.data.voice : undefined;
+    const sampleResourceId = entityCardVoiceSampleResourceId(voiceBinding);
+    const sampleUrl = !sampleResourceId ? stringField(voiceBinding?.sampleUrl) : "";
+    const voiceKey = stringField(voiceBinding?.voiceKey);
+    const language = stringField(voiceBinding?.language) || stringField(entity.data.definition.voiceLanguage);
+    const voiceAge = stringField(voiceBinding?.voiceAge) || stringField(entity.data.definition.voiceAge);
+    const timbre = stringField(voiceBinding?.timbre) || stringField(entity.data.definition.voiceTimbre);
+    const deliveryInstructions = stringField(voiceBinding?.instructions);
+    // 与 UI 保持同一绑定谓词：只有绑定了真实音色键或参考音频样本时才作为角色声音注入。
+    const hasVoice = entityVoiceHasBinding(voiceBinding);
+    const versionId = entity.primaryVersionId || entity.updatedAt || "unified-v1";
+    const voice: ResolvedCharacterVoice | undefined = hasVoice
+        ? {
+              assetId: entity.id,
+              versionId,
+              characterName: entity.title,
+              voiceKey,
+              sampleResourceId,
+              ...(sampleUrl ? { sampleUrl } : {}),
+              language: language || undefined,
+              voiceAge: voiceAge || undefined,
+              timbre: timbre || undefined,
+              deliveryInstructions: deliveryInstructions || undefined,
+              instructions: [
+                  language && `语言与口音：${language}`,
+                  voiceAge && `声音年龄感：${voiceAge}`,
+                  timbre && `音色气质：${timbre}`,
+                  deliveryInstructions,
+              ]
+                  .filter(Boolean)
+                  .join("；"),
+          }
+        : undefined;
+
+    return {
+        assetId: entity.id,
+        versionId,
+        title: entity.title,
+        category,
+        promptBlock: compileEntityReferencePrompt(entity),
+        representations: reps,
+        voice,
     };
 }
 
@@ -169,8 +377,8 @@ export function compileNodeGenerationReferences<T extends NodeGenerationContext>
         : compiled;
 }
 
-function preferredCharacterRepresentation(representations: Array<{ id: string; resourceId: string; role: string }>) {
-    return ["turnaround_sheet", "primary", "front", "side", "back"].map((role) => representations.find((item) => item.role === role)).find(Boolean);
+function preferredEntityRepresentation(representations: HydratedEntityRepresentation[]) {
+    return ["turnaround_sheet", "primary", "front", "side", "back", "angle"].map((role) => representations.find((item) => item.role === role)).find(Boolean) || representations[0];
 }
 
 function compileResolvedVoicePrompt(voice: ResolvedCharacterVoice) {

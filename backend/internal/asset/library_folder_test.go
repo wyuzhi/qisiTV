@@ -77,7 +77,7 @@ func TestMoveUserAssetsRejectsDeletedFolderInSameTransaction(t *testing.T) {
 	if err := db.Create(&item).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := lib.DeleteAssetFolder("owner", folder.ID); err != nil {
+	if _, err := lib.DeleteAssetFolder("owner", folder.ID); err != nil {
 		t.Fatal(err)
 	}
 	err := lib.MoveUserAssetsToFolder("owner", MoveUserAssetsRequest{AssetIDs: []string{"asset-1"}, FolderID: folder.ID})
@@ -110,7 +110,7 @@ func TestMoveUserAssetsConcurrentWithFolderDeleteStaysConsistent(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
-		_ = lib.DeleteAssetFolder("owner", folder.ID)
+		_, _ = lib.DeleteAssetFolder("owner", folder.ID)
 	}()
 	go func() {
 		defer wg.Done()
@@ -173,11 +173,59 @@ func TestMoveUserAssetsRejectsForeignAsset(t *testing.T) {
 
 func TestDeleteMissingFolder(t *testing.T) {
 	lib, _ := newLibraryFixture(t)
-	err := lib.DeleteAssetFolder("owner", "missing")
+	_, err := lib.DeleteAssetFolder("owner", "missing")
 	if err == nil || !strings.Contains(err.Error(), "素材分类不存在") {
 		t.Fatalf("error = %v", err)
 	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatal("raw record-not-found leaked")
+	}
+}
+
+func TestTwoLevelAssetFoldersEnforceDepthAndSiblingUniqueness(t *testing.T) {
+	lib, _ := newLibraryFixture(t)
+	rootA, err := lib.CreateAssetFolder("owner", CreateAssetFolderRequest{Name: "短剧A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootB, err := lib.CreateAssetFolder("owner", CreateAssetFolderRequest{Name: "短剧B"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Same subfolder name under different parents is allowed.
+	childA, err := lib.CreateAssetFolder("owner", CreateAssetFolderRequest{Name: "角色", ParentID: rootA.ID})
+	if err != nil {
+		t.Fatalf("create child under rootA: %v", err)
+	}
+	if childA.ParentID != rootA.ID {
+		t.Fatalf("childA.ParentID = %q", childA.ParentID)
+	}
+	childB, err := lib.CreateAssetFolder("owner", CreateAssetFolderRequest{Name: "角色", ParentID: rootB.ID})
+	if err != nil {
+		t.Fatalf("create same-name child under rootB: %v", err)
+	}
+	if childB.ParentID != rootB.ID {
+		t.Fatalf("childB.ParentID = %q", childB.ParentID)
+	}
+	// Duplicate name under same parent fails.
+	if _, err := lib.CreateAssetFolder("owner", CreateAssetFolderRequest{Name: "角色", ParentID: rootA.ID}); err == nil || !strings.Contains(err.Error(), "已存在同名素材分类") {
+		t.Fatalf("duplicate sibling error = %v", err)
+	}
+	// Third level is rejected.
+	if _, err := lib.CreateAssetFolder("owner", CreateAssetFolderRequest{Name: "服装", ParentID: childA.ID}); err == nil || !strings.Contains(err.Error(), "最多支持两级") {
+		t.Fatalf("third-level error = %v", err)
+	}
+	// Moving rootA (which has children) under rootB is rejected.
+	if _, err := lib.UpdateAssetFolder("owner", rootA.ID, UpdateAssetFolderRequest{Name: rootA.Name, ParentID: &rootB.ID}); err == nil || !strings.Contains(err.Error(), "包含子分类") {
+		t.Fatalf("reparent folder with children error = %v", err)
+	}
+	// Moving childA to root level succeeds.
+	empty := ""
+	promoted, err := lib.UpdateAssetFolder("owner", childA.ID, UpdateAssetFolderRequest{Name: "独立角色", ParentID: &empty})
+	if err != nil {
+		t.Fatalf("promote child to root: %v", err)
+	}
+	if promoted.ParentID != "" || promoted.Name != "独立角色" {
+		t.Fatalf("promoted = %+v", promoted)
 	}
 }

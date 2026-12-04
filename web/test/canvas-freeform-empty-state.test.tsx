@@ -70,7 +70,7 @@ describe("BeefTV freeform canvas empty state", () => {
             ...command, onClick: () => command.run(context),
         }))} />);
         const labels = [...markup.matchAll(/<button[^>]* title="([^"]+)"/g)].map(match => match[1]);
-        expect(labels).toEqual(["图片", "视频", "文本", "音频", "导演台", "分镜脚本", "上传", "从生成历史选择", "素材库"]);
+        expect(labels).toEqual(["图片", "视频", "文本", "音频", "导演台", "分镜脚本", "上传", "主体卡 / 角色卡", "从生成历史选择", "素材库"]);
         expect(markup).not.toContain("添加节点");
         expect(markup).not.toContain("搜索节点");
     });

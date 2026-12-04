@@ -626,3 +626,65 @@ func TestGuardCanvasReferencesProtectsQuotedAndBackslashAssetID(t *testing.T) {
 		t.Fatalf("expected quote/backslash asset ID resource swap to be rejected, got %v", err)
 	}
 }
+
+func TestUpsertUnifiedEntityCardValidatesRepresentationsVoiceAndResourceOwnership(t *testing.T) {
+	lib, db := newLibraryFixture(t)
+	now := time.Now().UTC()
+	for _, res := range []model.Resource{
+		{ID: "res-img-1", UserID: "owner", Kind: "image", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "img1.png", CreatedAt: now, UpdatedAt: now},
+		{ID: "res-aud-1", UserID: "owner", Kind: "audio", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "voice.mp3", CreatedAt: now, UpdatedAt: now},
+		{ID: "res-foreign", UserID: "other", Kind: "image", Status: model.ResourceStatusReady, Provider: "local", ObjectKey: "foreign.png", CreatedAt: now, UpdatedAt: now},
+	} {
+		if err := db.Create(&res).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	validEntity := json.RawMessage(`{
+		"id":"entity-linwan","kind":"entity","category":"character","title":"林晚","coverUrl":"/api/resources/res-img-1/file","tags":["女主"],
+		"data":{
+			"definition":{"role":"女主","appearance":"短发黑色风衣","consistencyPrompt":"银框眼镜"},
+			"representations":[
+				{"id":"rep-1","role":"primary","url":"/api/resources/res-img-1/file","storageKey":"resource:res-img-1","resourceId":"res-img-1"}
+			],
+			"voice":{"voiceName":"清冷女声","sampleResourceId":"res-aud-1","sampleStorageKey":"resource:res-aud-1","sampleUrl":"/api/resources/res-aud-1/file"}
+		}
+	}`)
+	summary, err := lib.UpsertUserAsset("owner", validEntity)
+	if err != nil {
+		t.Fatalf("UpsertUserAsset(valid entity) error = %v", err)
+	}
+	if summary.Kind != "entity" || summary.Category != "character" {
+		t.Fatalf("summary = %+v", summary)
+	}
+
+	// Foreign resource in representations must be rejected by ownership check.
+	foreignEntity := json.RawMessage(`{
+		"id":"entity-foreign","kind":"entity","category":"character","title":"非法引用","coverUrl":"","tags":[],
+		"data":{
+			"definition":{"role":"女主"},
+			"representations":[{"id":"rep-1","role":"primary","resourceId":"res-foreign","storageKey":"resource:res-foreign"}]
+		}
+	}`)
+	if _, err := lib.UpsertUserAsset("owner", foreignEntity); err == nil {
+		t.Fatal("expected foreign resource in entity representations to fail ownership check")
+	}
+
+	// More than 8 representations must be rejected.
+	tooMany := json.RawMessage(`{
+		"id":"entity-9","kind":"entity","category":"character","title":"超限","coverUrl":"","tags":[],
+		"data":{
+			"definition":{"role":"女主"},
+			"representations":[
+				{"id":"1","url":"https://example.com/1.png"},{"id":"2","url":"https://example.com/2.png"},
+				{"id":"3","url":"https://example.com/3.png"},{"id":"4","url":"https://example.com/4.png"},
+				{"id":"5","url":"https://example.com/5.png"},{"id":"6","url":"https://example.com/6.png"},
+				{"id":"7","url":"https://example.com/7.png"},{"id":"8","url":"https://example.com/8.png"},
+				{"id":"9","url":"https://example.com/9.png"}
+			]
+		}
+	}`)
+	if _, err := lib.UpsertUserAsset("owner", tooMany); err == nil || !strings.Contains(err.Error(), "最多保存 8 张") {
+		t.Fatalf("expected >8 representations error, got %v", err)
+	}
+}

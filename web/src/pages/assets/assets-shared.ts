@@ -1,9 +1,10 @@
-import { AudioLines, Box, Clapperboard, FileText, Image as ImageIcon, type LucideIcon } from "lucide-react";
+import { AudioLines, Box, Clapperboard, FileText, Image as ImageIcon, UserRound, type LucideIcon } from "lucide-react";
 
 import { assetCategoryLabel } from "@/lib/asset-category";
+import { entityAssetSearchText } from "@/lib/entity-card";
 import type { Asset } from "@/stores/use-asset-store";
 
-export type LibraryAsset = Exclude<Asset, { kind: "entity" }>;
+export type LibraryAsset = Asset;
 
 export type GenerationHistoryKind = "all" | "image" | "video" | "audio";
 export type AssetFolderFilter = "all" | "uncategorized" | string;
@@ -11,10 +12,11 @@ export type AssetSortOrder = "updated_desc" | "updated_asc" | "name_asc";
 
 export const kindOptions = [
     { label: "全部", value: "all" },
-    { label: "文本", value: "text" },
+    { label: "主体卡", value: "entity" },
     { label: "图片", value: "image" },
     { label: "视频", value: "video" },
     { label: "音频", value: "audio" },
+    { label: "文本", value: "text" },
 ];
 
 // Bump the preference key so existing installs that persisted list view get
@@ -28,9 +30,11 @@ export const assetKindIcons: Record<LibraryAsset["kind"], LucideIcon> = {
     video: Clapperboard,
     audio: AudioLines,
     model: Box,
+    entity: UserRound,
 };
 
 export function assetSearchText(asset: LibraryAsset) {
+    if (asset.kind === "entity") return entityAssetSearchText(asset);
     const meta = [typeof asset.metadata?.projectName === "string" ? asset.metadata.projectName : "", typeof asset.metadata?.prompt === "string" ? asset.metadata.prompt : "", ...(asset.tags || [])];
     return [asset.title, asset.source || "", asset.note || "", assetCategoryLabel(asset.category), asset.kind === "text" ? asset.data.content : asset.data.mimeType, ...meta].join(" ").toLowerCase();
 }

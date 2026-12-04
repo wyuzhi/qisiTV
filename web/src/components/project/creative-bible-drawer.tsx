@@ -1,12 +1,16 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Input, Select, Tabs } from "antd";
-import { BookOpen, ImageIcon, Plus, Trash2, X } from "lucide-react";
+import { BookOpen, ImageIcon, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { assetFolderQueryKey, assetLibraryQueryKey, assetPickerQueryKey } from "@/components/assets/asset-view-session";
 import { useResolvedCanvasResourceReferences } from "@/components/canvas/use-resolved-canvas-resource-references";
 import { DetailDrawer } from "@/components/ui/product/app-drawer";
 import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
 import { buildAssetMentionReferences, buildCanvasAgentMentionReferences, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { createClientId } from "@/lib/client-id";
+import { buildEntityAssetFromBibleCharacter, buildEntityAssetFromBibleLocation, characterFromEntityCard, locationFromEntityCard } from "@/lib/creative-bible-entity-sync";
+import { entityCategoryLabel, normalizeEntityCategory } from "@/lib/entity-card";
 import {
     getCanvasCreativeBible,
     getProjectCreativeBible,
@@ -16,6 +20,8 @@ import {
     type CreativeBibleCharacter,
     type CreativeBibleLocation,
 } from "@/services/api/creative-bible";
+import { saveUnifiedEntityCardAsset } from "@/services/workspace-asset-repository";
+import type { EntityAsset } from "@/stores/use-asset-store";
 import type { CanvasNodeData } from "@/types/canvas";
 
 type Props = {
@@ -192,11 +198,21 @@ function ReferenceVisualBindingField({
 
 export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes, onSaved }: Props) {
     const { message } = App.useApp();
+    const queryClient = useQueryClient();
     const [loading, setLoading] = useState(false);
     const [saving, setSaving] = useState(false);
+    const [syncingEntryId, setSyncingEntryId] = useState<string | null>(null);
     const [loadError, setLoadError] = useState("");
     const [draft, setDraft] = useState<DraftState>(emptyDraft);
     const personalAssets = usePersonalAssetLibrary(open);
+    const characterEntityCards = useMemo(
+        () => personalAssets.filter((item): item is EntityAsset => item.kind === "entity" && normalizeEntityCategory(item.category) === "character"),
+        [personalAssets],
+    );
+    const environmentEntityCards = useMemo(
+        () => personalAssets.filter((item): item is EntityAsset => item.kind === "entity" && normalizeEntityCategory(item.category) === "environment"),
+        [personalAssets],
+    );
 
     const rawVisualNodeRefs = useMemo<CanvasResourceReference[]>(() => {
         if (!open || !nodes?.length) return [];
@@ -228,8 +244,8 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
             .filter((ref) => Boolean(ref.assetId))
             .map((ref) => ({
                 value: `asset:${ref.assetId}`,
-                label: ref.title || ref.label,
-                sourceLabel: "个人素材库定妆参考 · 全项目共享",
+                label: ref.kind === "character" ? `[${entityCategoryLabel(ref.category)}] ${ref.title || ref.label}` : (ref.title || ref.label),
+                sourceLabel: ref.kind === "character" ? "统一主体卡 · 资产库与画布同步共享" : "个人素材库定妆参考 · 全项目共享",
                 previewUrl: ref.previewUrl,
                 assetId: ref.assetId,
             })),
@@ -328,6 +344,80 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
 
     const removeLocation = (id: string) => {
         setDraft((prev) => ({ ...prev, locations: prev.locations.filter((item) => item.id !== id) }));
+    };
+
+    const importCharacterCard = (assetId: string) => {
+        const entity = characterEntityCards.find((item) => item.id === assetId);
+        if (!entity) return;
+        const imported = characterFromEntityCard(entity);
+        setDraft((prev) => ({
+            ...prev,
+            characters: prev.characters.some((item) => item.referenceAssetId === entity.id)
+                ? prev.characters.map((item) => (item.referenceAssetId === entity.id ? { ...item, ...imported, id: item.id } : item))
+                : [...prev.characters, imported],
+        }));
+        message.success(`已导入角色卡「${entity.title}」`);
+    };
+
+    const importLocationCard = (assetId: string) => {
+        const entity = environmentEntityCards.find((item) => item.id === assetId);
+        if (!entity) return;
+        const imported = locationFromEntityCard(entity);
+        setDraft((prev) => ({
+            ...prev,
+            locations: prev.locations.some((item) => item.referenceAssetId === entity.id)
+                ? prev.locations.map((item) => (item.referenceAssetId === entity.id ? { ...item, ...imported, id: item.id } : item))
+                : [...prev.locations, imported],
+        }));
+        message.success(`已导入场景卡「${entity.title}」`);
+    };
+
+    const syncCharacterToEntityCard = async (char: CreativeBibleCharacter) => {
+        if (!char.name.trim()) {
+            message.warning("请先填写角色名再同步为角色卡");
+            return;
+        }
+        setSyncingEntryId(char.id);
+        try {
+            const existing = characterEntityCards.find((item) => item.id === char.referenceAssetId);
+            const nextEntity = buildEntityAssetFromBibleCharacter(char, existing, { canvasId, projectName: draft.title.trim() || undefined, nodes });
+            const savedEntity = await saveUnifiedEntityCardAsset(nextEntity);
+            updateCharacter(char.id, { referenceAssetId: savedEntity.id });
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: assetLibraryQueryKey() }),
+                queryClient.invalidateQueries({ queryKey: assetPickerQueryKey() }),
+                queryClient.invalidateQueries({ queryKey: assetFolderQueryKey() }),
+            ]);
+            message.success(existing ? `已同步更新角色卡「${savedEntity.title}」（别忘了保存设定集）` : `已创建并关联角色卡「${savedEntity.title}」（别忘了保存设定集）`);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "同步角色卡失败");
+        } finally {
+            setSyncingEntryId(null);
+        }
+    };
+
+    const syncLocationToEntityCard = async (loc: CreativeBibleLocation) => {
+        if (!loc.name.trim()) {
+            message.warning("请先填写场景名称再同步为场景卡");
+            return;
+        }
+        setSyncingEntryId(loc.id);
+        try {
+            const existing = environmentEntityCards.find((item) => item.id === loc.referenceAssetId);
+            const nextEntity = buildEntityAssetFromBibleLocation(loc, existing, { canvasId, projectName: draft.title.trim() || undefined, nodes });
+            const savedEntity = await saveUnifiedEntityCardAsset(nextEntity);
+            updateLocation(loc.id, { referenceAssetId: savedEntity.id });
+            await Promise.all([
+                queryClient.invalidateQueries({ queryKey: assetLibraryQueryKey() }),
+                queryClient.invalidateQueries({ queryKey: assetPickerQueryKey() }),
+                queryClient.invalidateQueries({ queryKey: assetFolderQueryKey() }),
+            ]);
+            message.success(existing ? `已同步更新场景卡「${savedEntity.title}」（别忘了保存设定集）` : `已创建并关联场景卡「${savedEntity.title}」（别忘了保存设定集）`);
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "同步场景卡失败");
+        } finally {
+            setSyncingEntryId(null);
+        }
     };
 
     const scopeLabel = draft.scopeKind === "project" ? "当前项目全部画布共享" : "当前画布专属";
@@ -440,9 +530,22 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
                             label: `角色档案（${draft.characters.length}）`,
                             children: (
                                 <div className="grid gap-3">
-                                    <div className="flex items-center justify-between">
-                                        <span className="text-xs text-[var(--user-ink-muted)]">固定主角外貌、服装与音色，防止多镜生成走形。</span>
-                                        <Button size="small" icon={<Plus size={14} />} onClick={addCharacter}>新增角色</Button>
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="text-xs text-[var(--user-ink-muted)]">固定主角外貌、服装与音色，并与资产库角色卡同步。</span>
+                                        <div className="flex items-center gap-1.5">
+                                            {characterEntityCards.length > 0 ? (
+                                                <Select<string>
+                                                    size="small"
+                                                    className="w-36"
+                                                    placeholder="从角色卡导入"
+                                                    aria-label="从角色卡导入"
+                                                    value={undefined}
+                                                    options={characterEntityCards.map((item) => ({ value: item.id, label: item.title }))}
+                                                    onChange={(assetId) => { if (assetId) importCharacterCard(assetId); }}
+                                                />
+                                            ) : null}
+                                            <Button size="small" icon={<Plus size={14} />} onClick={addCharacter}>新增角色</Button>
+                                        </div>
                                     </div>
                                     {draft.characters.length === 0 ? (
                                         <p className="m-0 rounded-lg border border-dashed border-[var(--border)] p-4 text-xs text-[var(--user-ink-muted)]">
@@ -459,6 +562,15 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
                                                     value={char.name}
                                                     onChange={(e) => updateCharacter(char.id, { name: e.target.value })}
                                                 />
+                                                <Button
+                                                    size="small"
+                                                    loading={syncingEntryId === char.id}
+                                                    icon={<RefreshCw size={12} />}
+                                                    onClick={() => void syncCharacterToEntityCard(char)}
+                                                    title={char.referenceAssetId ? "同步更改到已关联角色卡" : "保存为个人资产库角色卡"}
+                                                >
+                                                    {characterEntityCards.some((item) => item.id === char.referenceAssetId) ? "同步角色卡" : "存为角色卡"}
+                                                </Button>
                                                 <Button
                                                     type="text"
                                                     size="small"
@@ -514,9 +626,22 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
                             label: `场景档案（${draft.locations.length}）`,
                             children: (
                                 <div className="grid gap-3">
-                                    <div className="flex items-center justify-between">
-                                        <span className="text-xs text-[var(--user-ink-muted)]">记录高频场景陈设与打光，保持跨镜空间一致。</span>
-                                        <Button size="small" icon={<Plus size={14} />} onClick={addLocation}>新增场景</Button>
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                        <span className="text-xs text-[var(--user-ink-muted)]">记录高频场景陈设与打光，并与资产库场景卡同步。</span>
+                                        <div className="flex items-center gap-1.5">
+                                            {environmentEntityCards.length > 0 ? (
+                                                <Select<string>
+                                                    size="small"
+                                                    className="w-36"
+                                                    placeholder="从场景卡导入"
+                                                    aria-label="从场景卡导入"
+                                                    value={undefined}
+                                                    options={environmentEntityCards.map((item) => ({ value: item.id, label: item.title }))}
+                                                    onChange={(assetId) => { if (assetId) importLocationCard(assetId); }}
+                                                />
+                                            ) : null}
+                                            <Button size="small" icon={<Plus size={14} />} onClick={addLocation}>新增场景</Button>
+                                        </div>
                                     </div>
                                     {draft.locations.length === 0 ? (
                                         <p className="m-0 rounded-lg border border-dashed border-[var(--border)] p-4 text-xs text-[var(--user-ink-muted)]">
@@ -533,6 +658,15 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
                                                     value={loc.name}
                                                     onChange={(e) => updateLocation(loc.id, { name: e.target.value })}
                                                 />
+                                                <Button
+                                                    size="small"
+                                                    loading={syncingEntryId === loc.id}
+                                                    icon={<RefreshCw size={12} />}
+                                                    onClick={() => void syncLocationToEntityCard(loc)}
+                                                    title={loc.referenceAssetId ? "同步更改到已关联场景卡" : "保存为个人资产库场景卡"}
+                                                >
+                                                    {environmentEntityCards.some((item) => item.id === loc.referenceAssetId) ? "同步场景卡" : "存为场景卡"}
+                                                </Button>
                                                 <Button
                                                     type="text"
                                                     size="small"

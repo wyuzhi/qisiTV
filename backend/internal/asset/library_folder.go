@@ -28,10 +28,23 @@ func (l *Library) CreateAssetFolder(userID string, req CreateAssetFolderRequest)
 	if err != nil {
 		return model.AssetFolder{}, err
 	}
+	parentID := strings.TrimSpace(req.ParentID)
 	var folder model.AssetFolder
 	err = l.host.WithStorageLock(func() error {
 		return l.repo.Transaction(func(tx *repository.Repository) error {
-			exists, existsErr := tx.AssetFolderNameExists(userID, nameKey, "")
+			if parentID != "" {
+				parent, parentErr := tx.AssetFolderForUser(userID, parentID)
+				if parentErr != nil {
+					if isNotFound(parentErr) {
+						return kernel.BadAuthRequest("父级素材分类不存在")
+					}
+					return parentErr
+				}
+				if strings.TrimSpace(parent.ParentID) != "" {
+					return kernel.BadAuthRequest("素材分类最多支持两级目录")
+				}
+			}
+			exists, existsErr := tx.AssetFolderNameExists(userID, parentID, nameKey, "")
 			if existsErr != nil {
 				return existsErr
 			}
@@ -43,7 +56,7 @@ func (l *Library) CreateAssetFolder(userID string, req CreateAssetFolderRequest)
 				return positionErr
 			}
 			now := time.Now().UTC()
-			folder = model.AssetFolder{ID: kernel.NewID(), UserID: userID, Name: name, NameKey: nameKey, Position: position, CreatedAt: now, UpdatedAt: now}
+			folder = model.AssetFolder{ID: kernel.NewID(), UserID: userID, ParentID: parentID, Name: name, NameKey: nameKey, Position: position, CreatedAt: now, UpdatedAt: now}
 			if err := tx.CreateAssetFolder(&folder); err != nil {
 				if isAssetFolderNameConflict(err) {
 					return kernel.BadAuthRequest("已存在同名素材分类")
@@ -78,7 +91,33 @@ func (l *Library) UpdateAssetFolder(userID string, folderID string, req UpdateAs
 				}
 				return loadErr
 			}
-			exists, existsErr := tx.AssetFolderNameExists(userID, nameKey, item.ID)
+			targetParentID := strings.TrimSpace(item.ParentID)
+			if req.ParentID != nil {
+				targetParentID = strings.TrimSpace(*req.ParentID)
+				if targetParentID == item.ID {
+					return kernel.BadAuthRequest("素材分类不能移动到自身下")
+				}
+				if targetParentID != "" {
+					hasChildren, childErr := tx.AssetFolderHasChildren(userID, item.ID)
+					if childErr != nil {
+						return childErr
+					}
+					if hasChildren {
+						return kernel.BadAuthRequest("包含子分类的目录不能移入其他分类下")
+					}
+					parent, parentErr := tx.AssetFolderForUser(userID, targetParentID)
+					if parentErr != nil {
+						if isNotFound(parentErr) {
+							return kernel.BadAuthRequest("父级素材分类不存在")
+						}
+						return parentErr
+					}
+					if strings.TrimSpace(parent.ParentID) != "" {
+						return kernel.BadAuthRequest("素材分类最多支持两级目录")
+					}
+				}
+			}
+			exists, existsErr := tx.AssetFolderNameExists(userID, targetParentID, nameKey, item.ID)
 			if existsErr != nil {
 				return existsErr
 			}
@@ -87,6 +126,7 @@ func (l *Library) UpdateAssetFolder(userID string, folderID string, req UpdateAs
 			}
 			item.Name = name
 			item.NameKey = nameKey
+			item.ParentID = targetParentID
 			item.UpdatedAt = time.Now().UTC()
 			if err := tx.UpdateAssetFolder(item); err != nil {
 				if isNotFound(err) {
@@ -107,20 +147,29 @@ func (l *Library) UpdateAssetFolder(userID string, folderID string, req UpdateAs
 	return *folder, nil
 }
 
-func (l *Library) DeleteAssetFolder(userID string, folderID string) error {
+func (l *Library) DeleteAssetFolder(userID string, folderID string) ([]string, error) {
 	if err := l.requireHost(); err != nil {
-		return err
+		return nil, err
 	}
-	return l.host.WithStorageLock(func() error {
-		err := l.repo.DeleteAssetFolder(userID, strings.TrimSpace(folderID))
+	var deletedIDs []string
+	err := l.host.WithStorageLock(func() error {
+		ids, err := l.repo.DeleteAssetFolder(userID, strings.TrimSpace(folderID))
 		if isNotFound(err) {
 			return kernel.BadAuthRequest("素材分类不存在")
 		}
 		if errors.Is(err, repository.ErrAssetFolderAssignmentConflict) {
 			return kernel.NewAppError(http.StatusConflict, "素材已被其他操作更新，请重试")
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		deletedIDs = ids
+		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return deletedIDs, nil
 }
 
 func (l *Library) MoveUserAssetsToFolder(userID string, req MoveUserAssetsRequest) error {
@@ -221,7 +270,8 @@ func isAssetFolderNameConflict(err error) bool {
 		return false
 	}
 	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "idx_asset_folders_user_name") ||
+	return strings.Contains(message, "idx_asset_folders_user_parent_name") ||
+		strings.Contains(message, "idx_asset_folders_user_name") ||
 		strings.Contains(message, "unique constraint") ||
 		strings.Contains(message, "duplicate key")
 }

@@ -173,7 +173,7 @@ func TestDocumentReferencedIDsPrefilterDifferential(t *testing.T) {
 	locatorFields := []string{
 		"storageKey", "content", "previewContent", "drawingPreviewStorageKey",
 		"drawingPreviewUrl", "url", "dataUrl", "coverUrl", "imageUrl", "videoUrl",
-		"audioUrl", "referenceUrl", "referenceUrls", "artifactRef", "providerArtifactRef",
+		"audioUrl", "sampleStorageKey", "sampleUrl", "referenceUrl", "referenceUrls", "artifactRef", "providerArtifactRef",
 	}
 	noiseFields := []string{"prompt", "title", "note", "customResourceId", "myId"}
 
@@ -251,4 +251,17 @@ func FuzzDocumentReferencedIDs(f *testing.F) {
 	f.Fuzz(func(t *testing.T, raw string) {
 		assertReferencePrefilterParity(t, raw, targets)
 	})
+}
+
+func TestCollectOwnedDocumentReferencesIncludesEntityVoiceSampleLocators(t *testing.T) {
+	raw := `{"id":"char-1","kind":"entity","category":"character","data":{"voice":{"sampleStorageKey":"resource:voice-res-1","sampleUrl":"/api/resources/voice-res-2/file"}}}`
+	refs := map[string]struct{}{}
+	if err := CollectOwnedDocumentReferences(raw, refs); err != nil {
+		t.Fatalf("CollectOwnedDocumentReferences() error = %v", err)
+	}
+	for _, want := range []string{"voice-res-1", "voice-res-2"} {
+		if _, ok := refs[want]; !ok {
+			t.Fatalf("missing voice sample resource %q in %v", want, refs)
+		}
+	}
 }

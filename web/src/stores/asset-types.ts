@@ -8,7 +8,40 @@ export type ImageAsset = AssetBase<"image"> & { data: { dataUrl: string; storage
 export type VideoAsset = AssetBase<"video"> & { data: { url: string; storageKey?: string; width: number; height: number; durationMs?: number; hasAudio?: boolean; bytes: number; mimeType: string } };
 export type AudioAsset = AssetBase<"audio"> & { data: { url: string; storageKey?: string; durationMs?: number; bytes: number; mimeType: string } };
 export type ModelAsset = AssetBase<"model"> & { data: { url: string; storageKey?: string; bytes: number; mimeType: string; fileName: string } };
-export type EntityAsset = AssetBase<"entity"> & { data: { definition: Record<string, unknown> } };
+export type EntityCategory = "character" | "environment" | "prop";
+
+export type EntityRepresentation = {
+    id: string;
+    role: string;
+    label?: string;
+    url?: string;
+    storageKey?: string;
+    resourceId?: string;
+    width?: number;
+    height?: number;
+};
+
+export type EntityVoiceBinding = {
+    profileId?: string;
+    voiceKey?: string;
+    voiceName?: string;
+    provider?: string;
+    language?: string;
+    voiceAge?: string;
+    timbre?: string;
+    sampleResourceId?: string;
+    sampleStorageKey?: string;
+    sampleUrl?: string;
+    instructions?: string;
+};
+
+export type EntityAssetData = {
+    definition: Record<string, unknown>;
+    representations?: EntityRepresentation[];
+    voice?: EntityVoiceBinding;
+};
+
+export type EntityAsset = AssetBase<"entity"> & { data: EntityAssetData };
 export type Asset = TextAsset | ImageAsset | VideoAsset | AudioAsset | ModelAsset | EntityAsset;
 export type NewAsset =
     | Omit<TextAsset, "id" | "createdAt" | "updatedAt">

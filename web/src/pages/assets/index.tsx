@@ -1,4 +1,4 @@
-import { FolderPlus, LayoutGrid, List, SlidersHorizontal } from "lucide-react";
+import { CornerDownRight, FolderPlus, LayoutGrid, List, SlidersHorizontal } from "lucide-react";
 import { Dropdown, Input, Select } from "antd";
 
 import { AssetDrawer, AssetVideoPreview } from "@/components/assets/asset-detail-drawer";
@@ -7,8 +7,9 @@ import { CollectionGrid, PaginationBar, WorkspacePage } from "@/components/layou
 import { WorkspaceErrorState, WorkspaceLoadingState, WorkspaceState } from "@/components/layout/workspace-state";
 import { ASSET_CATEGORY_OPTIONS } from "@/lib/asset-category";
 import { cn } from "@/lib/utils";
+import type { AssetFolder } from "@/services/api/workspace-data";
 import { isWorkspaceGeneratedHistoryAsset, workspaceAssetProjectLabel } from "@/services/workspace-asset-read";
-import type { AssetKind } from "@/stores/use-asset-store";
+import type { AssetKind, EntityCategory } from "@/stores/use-asset-store";
 import { kindOptions, type AssetSortOrder } from "./assets-shared";
 import { AssetCard, AssetsBatchBar, AssetsEmptyState } from "./assets-grid-cards";
 import { GenerationHistorySurface } from "./assets-generation-history";
@@ -26,8 +27,17 @@ export function buildAssetsCreateMenuItems(
     onNewFolder: () => void,
     onUploadModel: () => void = () => undefined,
     onImportArchive: () => void = () => undefined,
+    onCreateEntity?: (category: EntityCategory) => void,
 ) {
     return [
+        ...(onCreateEntity
+            ? [
+                  { key: "entity-character", label: "新建角色卡", onClick: () => onCreateEntity("character") },
+                  { key: "entity-environment", label: "新建场景卡", onClick: () => onCreateEntity("environment") },
+                  { key: "entity-prop", label: "新建道具卡", onClick: () => onCreateEntity("prop") },
+                  { type: "divider" as const },
+              ]
+            : []),
         { key: "image", label: "上传资产", onClick: onUpload },
         { key: "model", label: "上传 3D 模型", onClick: onUploadModel },
         { key: "import", label: "导入素材包", onClick: onImportArchive },
@@ -174,9 +184,10 @@ export default function AssetsPage() {
                     actions={<button type="button" className={cn("assets-header-compact-button assets-filter-toggle-button", c.filtersOpen && "is-active")} aria-label="筛选资产" title="筛选资产" aria-pressed={c.filtersOpen} onClick={() => c.setFiltersOpen((open) => !open)}><SlidersHorizontal className="size-4" /></button>}
                     createItems={buildAssetsCreateMenuItems(
                         () => c.assetUploadInputRef.current?.click(),
-                        () => { c.setFolderName(""); c.setFolderEditor("new"); },
+                        () => { c.setFolderParentId(""); c.setFolderName(""); c.setFolderEditor("new"); },
                         () => c.modelUploadInputRef.current?.click(),
                         () => c.assetArchiveInputRef.current?.click(),
+                        (category) => c.openCreateEntity(category),
                     )}
                     navigationLabel="资产类型"
                     tabs={kindOptions.map((option) => ({ ...option, count: c.kindCounts.get(option.value) ?? 0 }))}
@@ -202,7 +213,7 @@ export default function AssetsPage() {
                                 <section className="collection-filter-group assets-folder-filter">
                                     <div className="collection-folder-heading">
                                         <span className="collection-filter-label">分类</span>
-                                        <button type="button" className="assets-folder-add" title="新建分类" aria-label="新建分类" onClick={() => { c.setFolderName(""); c.setFolderEditor("new"); }}><FolderPlus className="size-3.5" /></button>
+                                        <button type="button" className="assets-folder-add" title="新建分类" aria-label="新建分类" onClick={() => { c.setFolderParentId(""); c.setFolderName(""); c.setFolderEditor("new"); }}><FolderPlus className="size-3.5" /></button>
                                     </div>
                                     <div className="collection-folder-list">
                                         <button type="button" aria-pressed={c.folderFilter === "all"} className={`assets-filter-item ${c.folderFilter === "all" ? "is-active" : ""}`} onClick={() => { c.setFolderFilter("all"); c.setPage(1); }}>
@@ -213,81 +224,101 @@ export default function AssetsPage() {
                                                 <span className="assets-filter-item-label">{item.label}</span><span className="assets-filter-count">{c.builtinFolderCounts[item.value] ?? 0}</span>
                                             </button>
                                         ))}
-                                        {c.folders.map((folder) => (
-                                            <Dropdown
-                                                key={folder.id}
-                                                trigger={["contextMenu"]}
-                                                disabled={c.folderEditor !== "new" && c.folderEditor?.id === folder.id}
-                                                menu={{
-                                                    items: [
-                                                        { key: "rename", label: "重命名" },
-                                                        { type: "divider" },
-                                                        { key: "delete", label: "删除", danger: true },
-                                                    ],
-                                                    onClick: ({ key }) => {
-                                                        if (key === "rename") {
-                                                            c.setFolderDeleteConfirmId(null);
-                                                            c.setFolderName(folder.name);
-                                                            c.setFolderEditor(folder);
-                                                            return;
-                                                        }
-                                                        c.setFolderEditor(null);
-                                                        c.setFolderDeleteConfirmId(folder.id);
-                                                    },
-                                                }}
-                                            >
-                                                <div className="assets-folder-row">
-                                                    {c.folderEditor !== "new" && c.folderEditor?.id === folder.id ? (
-                                                        <Input
-                                                            autoFocus
-                                                            size="small"
-                                                            className="assets-folder-inline-input"
-                                                            value={c.folderName}
-                                                            maxLength={40}
-                                                            disabled={c.folderSaving}
-                                                            aria-label={`重命名分类 ${folder.name}`}
-                                                            onChange={(event) => c.setFolderName(event.target.value)}
-                                                            onPressEnter={() => void c.saveFolder()}
-                                                            onBlur={() => {
-                                                                if (c.skipFolderBlurSave.current) {
-                                                                    c.skipFolderBlurSave.current = false;
-                                                                    return;
-                                                                }
-                                                                void c.saveFolder();
-                                                            }}
-                                                            onKeyDown={(event) => {
-                                                                if (event.key === "Escape") {
-                                                                    c.skipFolderBlurSave.current = true;
-                                                                    c.setFolderEditor(null);
-                                                                    c.setFolderName("");
-                                                                    window.setTimeout(() => { c.skipFolderBlurSave.current = false; }, 0);
-                                                                }
-                                                            }}
-                                                        />
-                                                    ) : (
-                                                        <button type="button" aria-pressed={c.folderFilter === folder.id} className={`assets-filter-item min-w-0 flex-1 ${c.folderFilter === folder.id ? "is-active" : ""}`} onClick={() => { c.setFolderFilter(folder.id); c.setPage(1); }}>
-                                                            <span className="assets-filter-item-label min-w-0 truncate">{folder.name}</span><span className="assets-filter-count">{c.remoteReady ? c.folderCounts[folder.id] ?? 0 : c.activeAssets.filter((asset) => asset.folderId === folder.id).length}</span>
-                                                        </button>
-                                                    )}
-                                                    {c.folderDeleteConfirmId === folder.id ? (
-                                                        <div
-                                                            className="assets-folder-delete-confirm"
-                                                            role="alertdialog"
-                                                            aria-label={`确认删除分类 ${folder.name}`}
-                                                            onKeyDown={(event) => {
-                                                                if (event.key === "Escape") c.setFolderDeleteConfirmId(null);
-                                                            }}
-                                                        >
-                                                            <p>分类中的素材会移至未分类。</p>
-                                                            <div className="assets-folder-delete-actions">
-                                                                <button type="button" onClick={() => c.setFolderDeleteConfirmId(null)}>取消</button>
-                                                                <button type="button" className="is-danger" onClick={() => { c.setFolderDeleteConfirmId(null); void c.removeFolder(folder); }}>删除分类</button>
+                                        {c.folderTree.map(({ folder, children }) => {
+                                            const renderFolderRow = (item: AssetFolder, isChild: boolean, hasChildren: boolean) => (
+                                                <Dropdown
+                                                    key={item.id}
+                                                    trigger={["contextMenu"]}
+                                                    disabled={c.folderEditor !== "new" && c.folderEditor?.id === item.id}
+                                                    menu={{
+                                                        items: [
+                                                            ...(!isChild ? [{ key: "new-child", label: "新建子分类" }] : []),
+                                                            { key: "rename", label: "重命名" },
+                                                            { type: "divider" },
+                                                            { key: "delete", label: "删除", danger: true },
+                                                        ],
+                                                        onClick: ({ key }) => {
+                                                            if (key === "new-child") {
+                                                                c.setFolderDeleteConfirmId(null);
+                                                                c.setFolderParentId(item.id);
+                                                                c.setFolderName("");
+                                                                c.setFolderEditor("new");
+                                                                return;
+                                                            }
+                                                            if (key === "rename") {
+                                                                c.setFolderDeleteConfirmId(null);
+                                                                c.setFolderName(item.name);
+                                                                c.setFolderEditor(item);
+                                                                return;
+                                                            }
+                                                            c.setFolderEditor(null);
+                                                            c.setFolderDeleteConfirmId(item.id);
+                                                        },
+                                                    }}
+                                                >
+                                                    <div className={cn("assets-folder-row", isChild && "pl-4")}>
+                                                        {c.folderEditor !== "new" && c.folderEditor?.id === item.id ? (
+                                                            <Input
+                                                                autoFocus
+                                                                size="small"
+                                                                className="assets-folder-inline-input"
+                                                                value={c.folderName}
+                                                                maxLength={40}
+                                                                disabled={c.folderSaving}
+                                                                aria-label={`重命名分类 ${item.name}`}
+                                                                onChange={(event) => c.setFolderName(event.target.value)}
+                                                                onPressEnter={() => void c.saveFolder()}
+                                                                onBlur={() => {
+                                                                    if (c.skipFolderBlurSave.current) {
+                                                                        c.skipFolderBlurSave.current = false;
+                                                                        return;
+                                                                    }
+                                                                    void c.saveFolder();
+                                                                }}
+                                                                onKeyDown={(event) => {
+                                                                    if (event.key === "Escape") {
+                                                                        c.skipFolderBlurSave.current = true;
+                                                                        c.setFolderEditor(null);
+                                                                        c.setFolderName("");
+                                                                        window.setTimeout(() => { c.skipFolderBlurSave.current = false; }, 0);
+                                                                    }
+                                                                }}
+                                                            />
+                                                        ) : (
+                                                            <button type="button" aria-pressed={c.folderFilter === item.id} className={`assets-filter-item min-w-0 flex-1 ${c.folderFilter === item.id ? "is-active" : ""}`} onClick={() => { c.setFolderFilter(item.id); c.setPage(1); }}>
+                                                                <span className="assets-filter-item-label inline-flex min-w-0 items-center gap-1 truncate">
+                                                                    {isChild ? <CornerDownRight className="size-3 shrink-0 opacity-50" aria-hidden="true" /> : null}
+                                                                    <span className="truncate">{item.name}</span>
+                                                                </span>
+                                                                <span className="assets-filter-count">{c.folderCountFor(item.id)}</span>
+                                                            </button>
+                                                        )}
+                                                        {c.folderDeleteConfirmId === item.id ? (
+                                                            <div
+                                                                className="assets-folder-delete-confirm"
+                                                                role="alertdialog"
+                                                                aria-label={`确认删除分类 ${item.name}`}
+                                                                onKeyDown={(event) => {
+                                                                    if (event.key === "Escape") c.setFolderDeleteConfirmId(null);
+                                                                }}
+                                                            >
+                                                                <p>{hasChildren ? "该分类及其子分类会被删除，其中素材会移至未分类。" : "分类中的素材会移至未分类。"}</p>
+                                                                <div className="assets-folder-delete-actions">
+                                                                    <button type="button" onClick={() => c.setFolderDeleteConfirmId(null)}>取消</button>
+                                                                    <button type="button" className="is-danger" onClick={() => { c.setFolderDeleteConfirmId(null); void c.removeFolder(item); }}>删除分类</button>
+                                                                </div>
                                                             </div>
-                                                        </div>
-                                                    ) : null}
+                                                        ) : null}
+                                                    </div>
+                                                </Dropdown>
+                                            );
+                                            return (
+                                                <div key={folder.id} className="space-y-0.5">
+                                                    {renderFolderRow(folder, false, children.length > 0)}
+                                                    {children.map((child) => renderFolderRow(child, true, false))}
                                                 </div>
-                                            </Dropdown>
-                                        ))}
+                                            );
+                                        })}
                                     </div>
                                 </section>
                                 {c.projectOptions.length ? (
@@ -324,7 +355,10 @@ export default function AssetsPage() {
                             ) : c.canonicalReads && !c.remoteReady ? (
                                 <WorkspaceLoadingState label="正在读取素材" detail="正在加载已保存的素材。" />
                             ) : c.libraryEmpty ? (
-                                <AssetsEmptyState onImport={() => c.assetUploadInputRef.current?.click()} />
+                                <AssetsEmptyState
+                                    onImport={() => c.assetUploadInputRef.current?.click()}
+                                    onCreateEntity={() => c.openCreateEntity("character")}
+                                />
                             ) : (
                                 <>
                                     {c.visibleAssets.length === 0 ? (
@@ -339,7 +373,7 @@ export default function AssetsPage() {
                                                     deleting={c.deletingAsset?.id === asset.id}
                                                     deletePending={c.deletePending}
                                                     onSelect={(selected) => c.setSelectedIds((current) => (selected ? [...new Set([...current, asset.id])] : current.filter((id) => id !== asset.id)))}
-                                                    onOpen={() => c.setPreviewAsset(asset)}
+                                                    onOpen={() => c.openAssetDetail(asset)}
                                                     onRename={(title) => c.renameAsset(asset, title)}
                                                     onCopy={c.copyAssetText}
                                                     onDownload={c.downloadImage}
@@ -383,11 +417,17 @@ export default function AssetsPage() {
                 onClosePreview={() => c.setPreviewAsset(null)}
                 onCopyAssetText={c.copyAssetText}
                 onDownloadAsset={c.downloadImage}
+                entityModal={c.entityModal}
+                initialFolderId={c.folderFilter}
+                onCloseEntityModal={() => c.setEntityModal(null)}
                 folderEditor={c.folderEditor}
                 folderSaving={c.folderSaving}
                 folderName={c.folderName}
+                folderParentId={c.folderParentId}
+                rootFolders={c.rootFolders}
                 onFolderNameChange={c.setFolderName}
-                onCancelFolder={() => { c.setFolderEditor(null); c.setFolderName(""); }}
+                onFolderParentIdChange={c.setFolderParentId}
+                onCancelFolder={() => { c.setFolderEditor(null); c.setFolderName(""); c.setFolderParentId(""); }}
                 onSaveFolder={c.saveFolder}
                 batchDeleteOpen={c.batchDeleteOpen}
                 deletePending={c.deletePending}
