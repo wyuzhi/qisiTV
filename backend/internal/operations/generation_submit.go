@@ -630,9 +630,16 @@ func GenerationTargetsWithScope(domain Domain, doc map[string]any, ids []string,
 			return nil, InvalidArg("missing_prompt", "制作素材缺少提示词或旁白文本")
 		}
 		parameters := map[string]string{}
-		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "videoWebSearch", "audioVoice", "audioFormat", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
+		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "videoWebSearch", "videoScenePreset", "audioVoice", "audioFormat", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
 			if v, ok := meta[key]; ok && v != nil {
-				parameters[key] = fmt.Sprint(v)
+				text := fmt.Sprint(v)
+				if key == "videoScenePreset" {
+					text = strings.ToLower(strings.TrimSpace(text))
+					if text == "" || text == "none" {
+						continue
+					}
+				}
+				parameters[key] = text
 			}
 		}
 		if kind == "image" {
@@ -657,8 +664,15 @@ func GenerationTargetsWithScope(domain Domain, doc map[string]any, ids []string,
 			}
 		}
 		var metadata map[string]any
-		for _, key := range []string{"videoEditOperation", "videoOperation", "videoMiddleFrameTime", "videoReferenceOrder", "videoH3Options", "returnLastFrame", "providerOptions"} {
+		for _, key := range []string{"videoEditOperation", "videoOperation", "videoMiddleFrameTime", "videoReferenceOrder", "videoH3Options", "videoScenePreset", "returnLastFrame", "providerOptions"} {
 			if value, ok := meta[key]; ok && value != nil {
+				if key == "videoScenePreset" {
+					preset := strings.ToLower(strings.TrimSpace(fmt.Sprint(value)))
+					if preset == "" || preset == "none" {
+						continue
+					}
+					value = preset
+				}
 				if metadata == nil {
 					metadata = map[string]any{}
 				}

@@ -39,6 +39,8 @@ func canvasNodeConfigurePatchProperties() map[string]any {
 				property["description"] = "图片生成数量"
 			case "generateAudio", "watermark", "transparentBackground", "returnLastFrame", "videoWebSearch", "seedreamWatermark":
 				property["enum"] = []string{"true", "false"}
+			case "videoScenePreset":
+				property["description"] = "场景增强预设 ID（见 scenePresets，none 为原味）"
 			case "promptExpansionMode":
 				property["type"] = []string{"string", "null"}
 				property["enum"] = []any{"balanced", "quality", "fast", "disabled", nil}
@@ -145,6 +147,13 @@ func prepareCanvasNodeConfigure(ctx *Context, doc map[string]any, nodeID, kind s
 		if err := validateVideoFrameNodeBindings(doc, nodeID, patch); err != nil {
 			return nil, err
 		}
+		if newModel, hasModel := patch["model"].(string); hasModel && newModel != "" && newModel != nodeSelectedModel(node) {
+			if _, hasExplicitPreset := raw["videoScenePreset"]; !hasExplicitPreset {
+				if prev := strings.ToLower(strings.TrimSpace(base["videoScenePreset"])); prev != "" && prev != "none" {
+					patch["videoScenePreset"] = "none"
+				}
+			}
+		}
 	}
 	if _, hasModel := patch["model"]; !hasModel {
 		// 只改尺寸这类参数时 patch 里没有 model，用节点当前模型补上再校验，
@@ -210,6 +219,9 @@ func resolveGenerationDraft(ctx *Context, kind string, raw map[string]json.RawMe
 		}
 		if err := validateDraftValue(name, text); err != nil {
 			return nil, err
+		}
+		if name == "videoScenePreset" {
+			text = strings.ToLower(strings.TrimSpace(text))
 		}
 		patch[name] = text
 	}
@@ -341,6 +353,19 @@ func validateVideoControlsForModel(domain Domain, modelKey string, patch map[str
 			return InvalidArg("invalid_parameter", "当前视频模型不支持中间关键帧")
 		}
 	}
+	if preset, ok := patch["videoScenePreset"].(string); ok && preset != "" && preset != "none" {
+		if len(videoCap.ScenePresets) == 0 {
+			return InvalidArg("invalid_parameter", "当前视频模型不支持场景增强设置")
+		}
+		if !videoCap.SupportsScenePreset(preset) {
+			allowed := make([]string, 0, len(videoCap.ScenePresets)+1)
+			for _, item := range videoCap.ScenePresets {
+				allowed = append(allowed, item.ID)
+			}
+			allowed = append(allowed, "none")
+			return InvalidArg("invalid_parameter", "当前模型不支持场景增强预设 "+preset+"，可选 "+strings.Join(allowed, "、"))
+		}
+	}
 	return nil
 }
 
@@ -406,6 +431,16 @@ func validateDraftValue(name, value string) error {
 	case "videoEditOperation":
 		if !strings.Contains("|text_to_video|image_to_video|reference_to_video|extend|inpaint|replace_element|camera_motion|style_transfer|audio_to_video|compare_versions|concat|draft_to_final|", "|"+value+"|") {
 			return invalid()
+		}
+	case "videoScenePreset":
+		v := strings.ToLower(strings.TrimSpace(value))
+		if v == "" || len(v) > 32 {
+			return invalid()
+		}
+		for _, ch := range v {
+			if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
+				return invalid()
+			}
 		}
 	case "size", "quality", "vquality", "audioVoice":
 		if strings.TrimSpace(value) == "" {

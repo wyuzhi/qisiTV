@@ -1,7 +1,7 @@
 import { configuredModelMatchesCapability, defaultConfig, normalizeModelOptionValue, selectableModelsByCapability, type AiConfig } from "@/stores/use-config-store";
 import { resolveAudioSpeechSettings } from "@/lib/audio-generation";
 import { normalizeVideoDuration, normalizeVideoGenerationCount, normalizeVideoResolution } from "@/lib/video-generation-options";
-import { modelCapabilityConfigFor, resolveVideoRatioValue, videoPrefersReferenceMode, type ImageCapabilityConfig } from "@/lib/model-capabilities";
+import { modelCapabilityConfigFor, resolveVideoRatioValue, resolveVideoScenePreset, videoPrefersReferenceMode, type ImageCapabilityConfig } from "@/lib/model-capabilities";
 import { configuredModelDisplayName, declaredOrOmniVideoCapability, defaultImageParamsForModel, groupModelsByDisplayName, mergedImageCapabilityConfig, modelRequestOptions, resolveCompatibleModel, resolvedAudioSpeechProfile, resolveModelGenerationDefaults, resolveModelVideoBooleanOptions, type ModelGenerationDefaults, type ModelInputSummary, type ModelRequirements } from "@/lib/model-selection";
 import { DEFAULT_CANVAS_GENERATION_RATIO } from "@/lib/canvas/canvas-generation-aspect-ratio";
 import { imagePresetValue, imageSizePresets, imageTierAvailable } from "@/lib/image-size-presets";
@@ -140,6 +140,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
         videoDraft: node?.metadata?.draft ?? config.videoDraft ?? defaultConfig.videoDraft,
         videoReturnLastFrame: node?.metadata?.returnLastFrame ?? config.videoReturnLastFrame ?? defaultConfig.videoReturnLastFrame,
         videoWebSearch: node?.metadata?.videoWebSearch ?? config.videoWebSearch ?? "false",
+        videoScenePreset: node?.metadata?.videoScenePreset ?? config.videoScenePreset ?? "none",
         videoArkPrivateAssetUpload: node?.metadata?.arkPrivateAssetUpload ?? config.videoArkPrivateAssetUpload ?? defaultConfig.videoArkPrivateAssetUpload,
         ...resolveAudioSpeechSettings(
             preferredModel,
@@ -224,6 +225,7 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
         videoWatermark: generationDefaults.videoWatermark || requestedConfig.videoWatermark,
         videoDraft: requestedConfig.videoDraft === "true" && (!resolvedVquality || /^480p?$/i.test(String(resolvedVquality))) ? "true" : "false",
         videoReturnLastFrame: requestedConfig.videoReturnLastFrame,
+        ...(mode === "video" ? { videoScenePreset: resolveVideoScenePreset(modelCapabilityConfigFor(config, model).video, requestedConfig.videoScenePreset) } : {}),
         videoArkPrivateAssetUpload: requestedConfig.videoArkPrivateAssetUpload,
         count: mode === "video"
             ? String(normalizeVideoGenerationCount(node?.metadata?.count))
@@ -401,6 +403,7 @@ export function videoModelSelectionPatch(config: AiConfig, model: string, curren
         generateAudio: settings.generateAudio, watermark: settings.watermark,
         draft: settings.draft, returnLastFrame: settings.returnLastFrame,
         videoWebSearch: "false",
+        videoScenePreset: "none",
         videoH3Options: settings.videoH3Options, arkPrivateAssetUpload: settings.arkPrivateAssetUpload,
     };
 }

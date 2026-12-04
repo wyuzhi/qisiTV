@@ -128,6 +128,9 @@ func opCanvasDigest(ctx *Context, raw json.RawMessage) (any, error) {
 		if webSearch := digestString(meta, "videoWebSearch"); webSearch != "" {
 			entry["videoWebSearch"] = webSearch
 		}
+		if scenePreset := digestString(meta, "videoScenePreset"); scenePreset != "" && scenePreset != "none" {
+			entry["videoScenePreset"] = scenePreset
+		}
 		if storageKey := digestString(meta, "storageKey"); storageKey != "" {
 			entry["hasMedia"] = true
 			if strings.HasPrefix(storageKey, "resource:") {

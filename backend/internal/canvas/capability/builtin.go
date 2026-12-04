@@ -149,7 +149,7 @@ func generatedDraftFields(kind string) map[string]PatchField {
 		names = append(names, "size", "quality", "transparentBackground", "seedreamOptimize", "seedreamOutputFormat", "seedreamWatermark")
 		fields["count"] = PatchField{Path: "metadata.count", Kind: patchKindNumber, Label: "生成数量", Order: 30}
 	case "video":
-		names = append(names, "size", "seconds", "vquality", "generateAudio", "watermark", "returnLastFrame", "videoWebSearch", "videoEditOperation", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId")
+		names = append(names, "size", "seconds", "vquality", "generateAudio", "watermark", "returnLastFrame", "videoWebSearch", "videoScenePreset", "videoEditOperation", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId")
 		fields["promptExpansionMode"] = PatchField{
 			Path: "metadata.videoH3Options.prompt_expansion_mode", Kind: patchKindString, Label: "提示词增强", Order: 70,
 			Description: "视频提示词增强模式", MaxRunes: 32, Clearable: true,

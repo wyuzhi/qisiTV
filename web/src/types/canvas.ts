@@ -344,6 +344,7 @@ export type CanvasNodeMetadata = {
     watermark?: string;
     draft?: string;
     videoWebSearch?: string;
+    videoScenePreset?: string;
     audioVoice?: string;
     audioFormat?: string;
     audioSampleRate?: string;

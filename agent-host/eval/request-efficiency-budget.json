@@ -1,8 +1,8 @@
 {
   "minAdjacentPrefixCoverageRatio": 0.95,
   "maxHeaderChars": 3376,
-  "maxToolsChars": 23340,
-  "maxHeaderPlusToolsChars": 26713,
+  "maxToolsChars": 23516,
+  "maxHeaderPlusToolsChars": 26864,
   "toolChars": {
     "asset_get": 176,
     "asset_list": 377,
@@ -11,10 +11,10 @@
     "canvas_generation_regenerate": 474,
     "canvas_generation_submit": 470,
     "canvas_get": 653,
-    "canvas_node_configure": 2870,
+    "canvas_node_configure": 2958,
     "canvas_node_move": 353,
     "canvas_node_update": 423,
-    "canvas_nodes_configure": 3015,
+    "canvas_nodes_configure": 3103,
     "canvas_nodes_create": 382,
     "canvas_nodes_get": 281,
     "canvas_project_export": 221,
@@ -93,6 +93,11 @@
       "reason": "补齐画布节点配置的视频高级参数（promptExpansionMode、damageLevel、seed、videoMiddleFrameTime、returnLastFrame、videoWebSearch）与 Seedream 提示词优化参数，与 UI 参数表对齐",
       "maxToolsChars": 23340,
       "maxHeaderPlusToolsChars": 26713
+    },
+    {
+      "reason": "新增 canvas.node.configure 的 videoScenePreset 场景增强预设参数",
+      "maxToolsChars": 23516,
+      "maxHeaderPlusToolsChars": 26864
     }
   ]
 }

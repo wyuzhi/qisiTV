@@ -2,6 +2,8 @@
 // 翻译成用户语。组件只负责排版，不自己拼文案，避免同一种状态在两处写出两句话。
 import type { AgentLifecycleEvent, AgentToolCall, AssistantGenerationProposal, AssistantScriptProposal, AssistantSkillSelection, AssistantTurnChange, AssistantUndoFailure, GenerationExternalAssetTargetView } from "@/services/api/agent-assistant";
 import type { CanvasNodeData } from "@/types/canvas";
+import type { AiConfig } from "@/stores/use-config-store";
+import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { authoritativeNodeOutcome } from "@/lib/canvas/canvas-node-failure-state";
 
 export type AssistantStatusAction = "model-settings" | "retry";
@@ -218,6 +220,7 @@ const PROPOSAL_PARAMETER_LABELS: Record<string, string> = {
     videoMiddleFrameTime: "中间帧时间",
     returnLastFrame: "返回尾帧",
     videoWebSearch: "联网搜索",
+    videoScenePreset: "场景增强",
     audioVoice: "音色",
     audioSpeed: "语速",
     audioFormat: "音频格式",
@@ -249,21 +252,37 @@ function formatProposalExternalAssetLabel(item: GenerationExternalAssetTargetVie
     return `外部素材：${sourceName ? `${sourceName} · ` : ""}${title}（${kindLabel}）`;
 }
 
+function formatProposalScenePresetLabel(value: string, targetModel: string, config?: AiConfig): string | null {
+    const normalized = value.trim().toLowerCase();
+    if (!normalized || normalized === "none") return null;
+    if (config && targetModel) {
+        const matched = modelCapabilityConfigFor(config, targetModel).video?.scenePresets?.find((item) => item.id === normalized);
+        if (matched?.label) return matched.label;
+    }
+    return normalized === "auto" ? "智能匹配" : value;
+}
+
 function formatProposalTargetLine(
     target: ProposalTargetLike,
     allTargets: readonly ProposalTargetLike[],
     fallbackModel: string,
     awaitingConfirmation: boolean,
+    config?: AiConfig,
 ): string {
     const parameters = target.parameters || {};
-    const params = Object.entries(parameters).filter(([key]) => PROPOSAL_PARAMETER_LABELS[key]).map(([key, value]) => {
+    const targetModelKey = target.modelKey || target.model || fallbackModel;
+    const params = Object.entries(parameters).filter(([key]) => PROPOSAL_PARAMETER_LABELS[key]).flatMap(([key, value]) => {
+        if (key === "videoScenePreset") {
+            const label = formatProposalScenePresetLabel(value, targetModelKey, config);
+            return label ? [`${PROPOSAL_PARAMETER_LABELS[key]}：${label}`] : [];
+        }
         const display = key === "seedreamOptimize" ? (value === "standard" ? "标准" : value === "fast" ? "快速" : value)
             : key === "promptExpansionMode" ? ({ balanced: "均衡", quality: "高质量", fast: "快速", disabled: "关闭" }[value] ?? value)
             : key === "damageLevel" ? ({ light: "轻度", medium: "中度", heavy: "重度" }[value] ?? value)
             : key === "videoMiddleFrameTime" ? `${value}s`
             : key === "seedreamWatermark" || key === "returnLastFrame" || key === "videoWebSearch" ? (value === "true" ? "开启" : "关闭")
             : key === "seedreamOutputFormat" ? value.toUpperCase() : value;
-        return `${PROPOSAL_PARAMETER_LABELS[key]}：${display}`;
+        return [`${PROPOSAL_PARAMETER_LABELS[key]}：${display}`];
     }).join(" · ");
     const nodeRefs = (Array.isArray(target.referenceNodeIds) ? target.referenceNodeIds : [])
         .map((id) => allTargets.find((item) => item.nodeId === id)?.title || "已有参考素材");
@@ -271,7 +290,7 @@ function formatProposalTargetLine(
         .filter((item) => item && (item.id || item.title))
         .map(formatProposalExternalAssetLabel);
     const refs = [...nodeRefs, ...externalRefs];
-    const modelLabel = target.model || target.modelKey?.split("::").pop() || fallbackModel;
+    const modelLabel = target.model || target.modelKey?.split("::").pop() || fallbackModel.split("::").pop() || fallbackModel;
     return [
         `${target.title || target.nodeId} · ${modelLabel} · ${parameters.count || "1"} 个`,
         ...(params ? [params] : []),
@@ -282,11 +301,11 @@ function formatProposalTargetLine(
 }
 
 /** 拆出普通生成单的逐项明细（提示词、模型、参数、参考与报价状态），供卡片折叠展开。 */
-export function assistantOrderTargetLines(proposal: AssistantGenerationProposal, awaitingConfirmation = true): string[] {
+export function assistantOrderTargetLines(proposal: AssistantGenerationProposal, awaitingConfirmation = true, config?: AiConfig): string[] {
     if (proposal.production) return [];
     const targets = proposal.targets?.length ? proposal.targets : proposal.order?.targetViews || [];
     if (!targets.length) return [];
-    return targets.map((t) => formatProposalTargetLine(t, targets, proposal.model, awaitingConfirmation));
+    return targets.map((t) => formatProposalTargetLine(t, targets, proposal.modelKey || proposal.model, awaitingConfirmation, config));
 }
 
 /** 区分整片制作（多模态或带后续依赖的视频管线）、单类型分步方案与单步生成，避免单图生成误显「制作整片」。 */
@@ -339,6 +358,7 @@ function formatPresentKindCounts(images: number, videos: number, audio: number):
 export function assistantProductionProposalParts(
     proposal: AssistantGenerationProposal,
     awaitingConfirmation = true,
+    config?: AiConfig,
 ): AssistantProductionProposalParts | null {
     const scope = assistantProductionScope(proposal);
     if (!scope || !proposal.production) return null;
@@ -347,7 +367,7 @@ export function assistantProductionProposalParts(
     const videos = targets.filter(t => t.kind === "video");
     const audio = targets.filter(t => t.kind === "audio");
     const priceSummary = awaitingConfirmation ? proposal.production.estimate?.text : "";
-    const targetLines = targets.map((t) => formatProposalTargetLine(t, targets, proposal.model, awaitingConfirmation));
+    const targetLines = targets.map((t) => formatProposalTargetLine(t, targets, proposal.modelKey || proposal.model, awaitingConfirmation, config));
     if (scope === "full-production") {
         const header = `整片制作方案：${images} 张图片、${videos.length} 段视频、${audio.length} 段配音${priceSummary ? `\n${priceSummary}` : ""}`;
         const footer = awaitingConfirmation ? "确认后按此方案生成素材，并自动完成声音、字幕和剪辑（请点击下方按钮确认开始）。素材按所选渠道计费；失败后确认新方案重新生成也会重新计费，新增或修改生成内容时会重新确认。" : "";
@@ -372,9 +392,10 @@ export function assistantProposalText(
     priceLines: string[] = [],
     awaitingConfirmation = true,
     modelDisplayLabel?: string,
+    config?: AiConfig,
 ): string {
     const count = proposal.nodeIds?.length ?? 0;
-    const productionParts = assistantProductionProposalParts(proposal, awaitingConfirmation);
+    const productionParts = assistantProductionProposalParts(proposal, awaitingConfirmation, config);
     if (productionParts) {
         return [productionParts.header, ...productionParts.targetLines, ...(productionParts.footer ? [productionParts.footer] : [])].join("\n\n");
     }

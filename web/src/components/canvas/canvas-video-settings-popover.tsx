@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 
 import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeLabel } from "@/components/video-settings-panel";
 import { canvasThemes } from "@/lib/canvas-theme";
-import { modelCapabilityConfigFor, resolveVideoRatioValue, resolveVideoResolutionValue } from "@/lib/model-capabilities";
+import { modelCapabilityConfigFor, resolveVideoRatioValue, resolveVideoResolutionValue, resolveVideoScenePreset } from "@/lib/model-capabilities";
 import { isVideoResolutionMatch, normalizeVideoGenerationCount } from "@/lib/video-generation-options";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { AiConfig } from "@/stores/use-config-store";
@@ -31,6 +31,8 @@ export function CanvasVideoSettingsPopover({ config, onConfigChange, buttonClass
     const size = videoProfile ? resolveVideoRatioValue(videoProfile, config.size) : "";
     const draftActive = Boolean(videoProfile?.draft?.supported && config.videoDraft === "true" && (!resolution || isVideoResolutionMatch(resolution, "480p")));
     const webSearchActive = Boolean(videoProfile?.webSearch?.supported && config.videoWebSearch === "true" && !hasReferenceMedia);
+    const scenePresetId = resolveVideoScenePreset(videoProfile, config.videoScenePreset);
+    const activeScenePreset = scenePresetId !== "none" ? videoProfile?.scenePresets?.find((item) => item.id === scenePresetId) : undefined;
     const count = normalizeVideoGenerationCount(config.count);
     const summary = [
         ...(resolutionSupported ? [videoResolutionLabel(resolution)] : []),
@@ -38,6 +40,7 @@ export function CanvasVideoSettingsPopover({ config, onConfigChange, buttonClass
         ...(webSearchActive ? ["联网"] : []),
         ...(sizeSupported ? [taskConstraints?.ratioLabel || videoSizeLabel(size)] : []),
         taskConstraints?.durationLocked ? "随原视频时长" : videoSecondsLabel(config.videoSeconds, videoProfile),
+        ...(activeScenePreset ? [activeScenePreset.shortLabel || activeScenePreset.label] : []),
         ...(count > 1 ? [`${count} 条`] : []),
     ].join(" · ");
     const displaySummary = summaryOverride || summary;
@@ -48,7 +51,7 @@ export function CanvasVideoSettingsPopover({ config, onConfigChange, buttonClass
             theme={theme}
             placement={placement}
             buttonClassName={buttonClassName}
-            triggerMaxWidth={170}
+            triggerMaxWidth={240}
             panelClassName="canvas-video-settings-popover generation-settings-typography"
             nestedPopupSelector=".canvas-h3-option-popup"
         >

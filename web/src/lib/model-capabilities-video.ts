@@ -7,6 +7,13 @@ export const DEFAULT_VIDEO_PROMPT_MAX_CHARS = 0;
 export type VideoPromptExpansionMode = "disabled" | "fast" | "balanced" | "quality";
 export type VideoDamageLevel = "light" | "medium" | "heavy";
 
+export type VideoScenePreset = {
+    id: string;
+    label: string;
+    shortLabel?: string;
+    description?: string;
+};
+
 export type VideoGenerationControlsCapability = {
     seed?: boolean;
     promptExpansionModes?: VideoPromptExpansionMode[];
@@ -80,6 +87,7 @@ export type VideoCapabilityConfig = {
     draft?: { supported: boolean; default: boolean };
     returnLastFrame?: { supported: boolean; default: boolean };
     webSearch?: { supported: boolean; default: boolean };
+    scenePresets?: VideoScenePreset[];
     operations: string[];
     defaultOperation: string;
     operationReferences?: Record<string, Partial<Pick<VideoCapabilityConfig["references"], "minImages" | "maxImages" | "maxVideos" | "maxAudios">>>;
@@ -222,6 +230,45 @@ function sanitizeCatalogDuration(input: Record<string, unknown>): VideoCapabilit
 
 const VALID_PROMPT_EXPANSION_MODES = new Set<VideoPromptExpansionMode>(["disabled", "fast", "balanced", "quality"]);
 const VALID_DAMAGE_LEVELS = new Set<VideoDamageLevel>(["light", "medium", "heavy"]);
+const VALID_SCENE_PRESET_ID_RE = /^[a-z0-9_-]{1,32}$/;
+
+function sanitizeCatalogScenePresets(value: unknown): VideoScenePreset[] | null {
+    if (!Array.isArray(value) || value.length > 24) return null;
+    const presets: VideoScenePreset[] = [];
+    const seen = new Set<string>();
+    for (const entry of value) {
+        const obj = catalogObject(entry);
+        if (!obj) return null;
+        const rawId = catalogStringValue(obj.id);
+        const id = rawId ? rawId.toLowerCase() : "";
+        if (!id || id === "none" || !VALID_SCENE_PRESET_ID_RE.test(id)) return null;
+        if (seen.has(id)) continue;
+        const label = catalogStringValue(obj.label);
+        if (!label || [...label].length > 24) return null;
+        const preset: VideoScenePreset = { id, label };
+        if ("shortLabel" in obj && obj.shortLabel !== undefined && obj.shortLabel !== null) {
+            const shortLabel = catalogStringValue(obj.shortLabel);
+            if (shortLabel === null || [...shortLabel].length > 16) return null;
+            if (shortLabel) preset.shortLabel = shortLabel;
+        }
+        if ("description" in obj && obj.description !== undefined && obj.description !== null) {
+            const description = catalogStringValue(obj.description);
+            if (description === null || [...description].length > 80) return null;
+            if (description) preset.description = description;
+        }
+        seen.add(id);
+        presets.push(preset);
+    }
+    return presets;
+}
+
+export function resolveVideoScenePreset(video?: VideoCapabilityConfig | null, value?: string): string {
+    const presets = video?.scenePresets;
+    if (!presets?.length) return "none";
+    const normalized = (value || "").trim().toLowerCase();
+    if (!normalized || normalized === "none") return "none";
+    return presets.some((preset) => preset.id === normalized) ? normalized : "none";
+}
 
 function sanitizeCatalogControls(value: unknown): VideoGenerationControlsCapability | null {
     const raw = catalogObject(value);
@@ -335,6 +382,13 @@ export function sanitizeServerVideoCapability(value: unknown): VideoCapabilityCo
         const webSearch = catalogBooleanConfig(object.webSearch);
         if (!webSearch) return null;
         video.webSearch = webSearch;
+    }
+    if ("scenePresets" in object && object.scenePresets !== undefined && object.scenePresets !== null) {
+        const scenePresets = sanitizeCatalogScenePresets(object.scenePresets);
+        if (!scenePresets) return null;
+        if (scenePresets.length) {
+            video.scenePresets = scenePresets;
+        }
     }
     return video;
 }

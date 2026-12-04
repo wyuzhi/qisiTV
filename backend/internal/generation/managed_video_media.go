@@ -165,6 +165,9 @@ func runManagedVideoTask(ctx context.Context, client *beeftv.MediaClient, input 
 	if ParseBool(input.Config.VideoWebSearch, false) && len(refs) == 0 && (input.VideoCapability == nil || input.VideoCapability.WebSearch.Supported) {
 		options["web_search"] = true
 	}
+	if intent.ScenePreset != "" {
+		options["scene_preset"] = intent.ScenePreset
+	}
 	applyManagedVideoTaskTypeConstraints(input.VideoCapability, operation, refs, options)
 	request := beeftv.MediaRequest{TaskRef: SubmissionKeyFromContext(ctx), MediaType: "video", Model: input.Config.Model, Operation: operation, Options: options}
 	request.Input.Prompt = intent.Prompt

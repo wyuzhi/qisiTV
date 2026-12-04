@@ -9,7 +9,7 @@ import { boolConfig, isSeedanceVideoConfig, normalizeSeedanceRatio, normalizeSee
 import { isVolcengineArkVideoProtocol } from "@/lib/model-protocols";
 import { type CanvasTheme } from "@/lib/canvas-theme";
 import { formatVideoResolutionLabel, isVideoResolutionMatch, MAX_VIDEO_GENERATION_COUNT, normalizeVideoDuration, normalizeVideoGenerationCount, sortVideoResolutionOptions, VIDEO_GENERATION_COUNTS } from "@/lib/video-generation-options";
-import { modelCapabilityConfigFor, normalizeVideoValue, resolveVideoRatioValue, resolveVideoResolutionValue, videoDurationAllowed, videoDurationOptions, videoSupportsTaskTypeConstraints, type VideoCapabilityConfig } from "@/lib/model-capabilities";
+import { modelCapabilityConfigFor, normalizeVideoValue, resolveVideoRatioValue, resolveVideoResolutionValue, resolveVideoScenePreset, videoDurationAllowed, videoDurationOptions, videoSupportsTaskTypeConstraints, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { modelOptionName, resolveModelChannel, resolveModelRequestConfig, type AiConfig } from "@/stores/use-config-store";
 
 const sizeOptions = [
@@ -25,7 +25,7 @@ type VideoSettingsPanelProps = {
     taskConstraints?: VideoSettingsConstraints;
     hasReferenceMedia?: boolean;
     config: AiConfig;
-    onConfigChange: (key: "vquality" | "size" | "count" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoDraft" | "videoReturnLastFrame" | "videoWebSearch" | "videoArkPrivateAssetUpload", value: string) => void;
+    onConfigChange: (key: "vquality" | "size" | "count" | "videoSeconds" | "videoGenerateAudio" | "videoWatermark" | "videoDraft" | "videoReturnLastFrame" | "videoWebSearch" | "videoScenePreset" | "videoArkPrivateAssetUpload", value: string) => void;
     theme: CanvasTheme;
     showTitle?: boolean;
     className?: string;
@@ -55,6 +55,11 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
     const returnLastFrame = returnLastFrameSupported && boolConfig(config.videoReturnLastFrame, profile.returnLastFrame?.default ?? false);
     const webSearchSupported = Boolean(profile.webSearch?.supported);
     const webSearch = webSearchSupported && boolConfig(config.videoWebSearch, profile.webSearch?.default ?? false);
+    const scenePresets = profile.scenePresets ?? [];
+    const scenePreset = resolveVideoScenePreset(profile, config.videoScenePreset);
+    const autoScenePreset = scenePresets.find((item) => item.id === "auto");
+    const manualScenePresets = scenePresets.filter((item) => item.id !== "auto");
+    const activeScenePreset = scenePreset !== "none" ? scenePresets.find((item) => item.id === scenePreset) : undefined;
 
     return (
         <ImageSettingsTheme theme={theme}>
@@ -104,6 +109,47 @@ export function VideoSettingsPanel({ config, onConfigChange, theme, showTitle = 
                 ) : null}
                 {profile.durationSupported !== false ? <VideoDurationControl profile={profile} value={Number(seconds)} locked={taskConstraints?.durationLocked} theme={theme} onChange={(value) => onConfigChange("videoSeconds", String(value))} /> : null}
                 <VideoCountControl config={config} theme={theme} onConfigChange={onConfigChange} />
+                {scenePresets.length ? (
+                    <SettingGroup title="场景增强" color={theme.node.muted}>
+                        <div className="space-y-1.5" role="group" aria-label="场景增强">
+                            <div className={autoScenePreset ? "grid grid-cols-2 gap-1.5" : "grid grid-cols-1 gap-1.5"}>
+                                <OptionPill selected={scenePreset === "none"} theme={theme} onClick={() => onConfigChange("videoScenePreset", "none")}>
+                                    原味
+                                </OptionPill>
+                                {autoScenePreset ? (
+                                    <OptionPill
+                                        selected={scenePreset === "auto"}
+                                        title={autoScenePreset.description ? `${autoScenePreset.label}：${autoScenePreset.description}` : autoScenePreset.label}
+                                        theme={theme}
+                                        onClick={() => onConfigChange("videoScenePreset", "auto")}
+                                    >
+                                        {autoScenePreset.label}
+                                    </OptionPill>
+                                ) : null}
+                            </div>
+                            {manualScenePresets.length ? (
+                                <div className="grid grid-cols-3 gap-1.5">
+                                    {manualScenePresets.map((item) => (
+                                        <OptionPill
+                                            key={item.id}
+                                            selected={scenePreset === item.id}
+                                            title={item.description ? `${item.label}：${item.description}` : item.label}
+                                            theme={theme}
+                                            onClick={() => onConfigChange("videoScenePreset", item.id)}
+                                        >
+                                            {item.label}
+                                        </OptionPill>
+                                    ))}
+                                </div>
+                            ) : null}
+                        </div>
+                        {activeScenePreset?.description ? (
+                            <p className="leading-relaxed" style={{ color: theme.node.muted }}>
+                                {activeScenePreset.description}
+                            </p>
+                        ) : null}
+                    </SettingGroup>
+                ) : null}
                 {profile.generateAudio.supported || profile.watermark.supported || draftSupported || returnLastFrameSupported || webSearchSupported ? (
                     <SettingGroup title="输出设置" color={theme.node.muted}>
                         <div className="media-output-options rounded-md px-2.5 py-1" style={{ background: theme.toolbar.itemHover }}>
@@ -271,13 +317,14 @@ export function normalizeVideoSizeValue(value: string) {
     return ["9:16", "2:3", "3:4"].includes(value) ? "720x1280" : "1280x720";
 }
 
-function OptionPill({ selected, disabled = false, theme, onClick, children }: { selected: boolean; disabled?: boolean; theme: CanvasTheme; onClick: () => void; children: ReactNode }) {
+function OptionPill({ selected, disabled = false, title, theme, onClick, children }: { selected: boolean; disabled?: boolean; title?: string; theme: CanvasTheme; onClick: () => void; children: ReactNode }) {
     return (
         <button
             type="button"
             disabled={disabled}
+            title={title}
             aria-pressed={selected}
-            className="h-8 cursor-pointer whitespace-nowrap rounded-md px-1 leading-none transition-colors hover:brightness-110 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 disabled:cursor-not-allowed disabled:opacity-35"
+            className="h-8 min-w-0 cursor-pointer truncate whitespace-nowrap rounded-md px-1.5 leading-none transition-colors hover:brightness-110 focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 disabled:cursor-not-allowed disabled:opacity-35"
             style={{ background: selected ? theme.toolbar.activeBg : "transparent", color: theme.node.text, outlineColor: theme.node.muted }}
             onMouseDown={(event) => event.stopPropagation()}
             onClick={onClick}

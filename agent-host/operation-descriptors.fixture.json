@@ -1044,6 +1044,10 @@
                 "null"
               ]
             },
+            "videoScenePreset": {
+              "description": "场景增强预设 ID（见 scenePresets，none 为原味）",
+              "type": "string"
+            },
             "videoStartFrameNodeId": {
               "description": "显式指定首帧参考图片节点 ID（传空字符串清除；与该图片节点连线后生效）",
               "type": "string"
@@ -1415,6 +1419,10 @@
                       "number",
                       "null"
                     ]
+                  },
+                  "videoScenePreset": {
+                    "description": "场景增强预设 ID（见 scenePresets，none 为原味）",
+                    "type": "string"
                   },
                   "videoStartFrameNodeId": {
                     "description": "显式指定首帧参考图片节点 ID（传空字符串清除；与该图片节点连线后生效）",

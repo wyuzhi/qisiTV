@@ -98,7 +98,7 @@ export type AiConfig = {
     vquality: string;
     videoGenerateAudio: string;
     videoWatermark: string;
-    videoArkPrivateAssetUpload: string; videoDraft: string; videoReturnLastFrame?: string; videoWebSearch?: string;
+    videoArkPrivateAssetUpload: string; videoDraft: string; videoReturnLastFrame?: string; videoWebSearch?: string; videoScenePreset?: string;
     systemPrompt: string;
     models: string[];
     imageModels: string[];

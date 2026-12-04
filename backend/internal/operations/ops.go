@@ -250,9 +250,16 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		meta := dependencyMetadata(node)
 		prompt := effectiveGenerationPrompt(meta)
 		paramsMap := map[string]string{}
-		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seedreamOptimize", "seedreamOutputFormat", "seedreamWatermark", "seconds", "vquality", "generateAudio", "watermark", "returnLastFrame", "videoWebSearch", "audioVoice", "audioFormat", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
+		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seedreamOptimize", "seedreamOutputFormat", "seedreamWatermark", "seconds", "vquality", "generateAudio", "watermark", "returnLastFrame", "videoWebSearch", "videoScenePreset", "audioVoice", "audioFormat", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
 			if v, ok := meta[key]; ok && v != nil && fmt.Sprint(v) != "" {
-				paramsMap[key] = fmt.Sprint(v)
+				text := fmt.Sprint(v)
+				if key == "videoScenePreset" {
+					text = resolvedProposalVideoScenePreset(ctx.Domain, item.choice.ModelKey, text)
+					if text == "" {
+						continue
+					}
+				}
+				paramsMap[key] = text
 			}
 		}
 		if h3, ok := meta["videoH3Options"].(map[string]any); ok {

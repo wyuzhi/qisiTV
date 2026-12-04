@@ -41,6 +41,33 @@ func resolveVideoControlsSupport(videoProfile *modelcatalog.VideoCapabilityConfi
 	return "opaque"
 }
 
+func resolvedProposalVideoScenePreset(domain Domain, modelKey, raw string) string {
+	preset := strings.ToLower(strings.TrimSpace(raw))
+	if preset == "" || preset == "none" {
+		return ""
+	}
+	reader, ok := domain.(ModelCatalogReader)
+	if !ok || reader == nil || strings.TrimSpace(modelKey) == "" {
+		return preset
+	}
+	catalog, err := reader.AgentModelCatalog()
+	if err != nil || catalog == nil {
+		return preset
+	}
+	_, foundModel, found := findEstimateModel(catalog, modelKey)
+	if !found {
+		return preset
+	}
+	capCfg := estimateCapability(foundModel.CapabilityConfig)
+	if capCfg == nil || capCfg.Video == nil {
+		return preset
+	}
+	if !capCfg.Video.SupportsScenePreset(preset) {
+		return ""
+	}
+	return preset
+}
+
 func normalizeVideoGenerationControls(controls *modelcatalog.VideoGenerationControlsCapability, raw any) (map[string]any, bool) {
 	if controls == nil {
 		return nil, false
@@ -141,6 +168,21 @@ func reconcileCanvasVideoTarget(domain Domain, modelKey string, refs []string, e
 					delete(metadata, "videoH3Options")
 				}
 			}
+		}
+	}
+	scenePreset := strings.ToLower(strings.TrimSpace(parameters["videoScenePreset"]))
+	if scenePreset == "" && metadata != nil {
+		if rawPreset, ok := metadata["videoScenePreset"].(string); ok {
+			scenePreset = strings.ToLower(strings.TrimSpace(rawPreset))
+		}
+	}
+	if scenePreset == "" || scenePreset == "none" || (rawVideoProfile != nil && !rawVideoProfile.SupportsScenePreset(scenePreset)) {
+		delete(parameters, "videoScenePreset")
+		delete(metadata, "videoScenePreset")
+	} else {
+		parameters["videoScenePreset"] = scenePreset
+		if metadata != nil {
+			metadata["videoScenePreset"] = scenePreset
 		}
 	}
 	storedOp := strings.TrimSpace(dependencyString(nodeMeta, "videoEditOperation"))

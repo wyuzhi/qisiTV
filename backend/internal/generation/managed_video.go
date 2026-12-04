@@ -52,12 +52,30 @@ func managedLegacyVideoInput(input Input) beeftv.LegacyVideoInput {
 		request.Draft = &value
 		request.Resolution = "480p"
 	}
+	if preset := resolvedVideoScenePreset(input); preset != "" {
+		request.ScenePreset = preset
+	}
 	for _, group := range BeefTVSeedanceMediaGroups(&input) {
 		for _, media := range group.items {
 			request.References = append(request.References, beeftv.LegacyVideoReference{ID: media.ID, Kind: group.kind, URL: firstNonEmpty(media.URL, media.DataURL)})
 		}
 	}
 	return request
+}
+
+func resolvedVideoScenePreset(input Input) string {
+	raw := strings.TrimSpace(input.Config.VideoScenePreset)
+	if raw == "" {
+		raw = metadataString(input.Metadata, "videoScenePreset")
+	}
+	preset := strings.ToLower(strings.TrimSpace(raw))
+	if preset == "" || preset == "none" {
+		return ""
+	}
+	if input.VideoCapability == nil || !input.VideoCapability.SupportsScenePreset(preset) {
+		return ""
+	}
+	return preset
 }
 
 func runManagedLegacyVideo(ctx context.Context, input Input, policy VideoPollPolicy) (map[string]any, error) {

@@ -242,8 +242,8 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
                 const progress = started && nodes ? assistantProposalProgress(proposal, nodes) : null;
                 const awaitingConfirmation = !started && !skipped && !undone && !turn.proposalsInvalidated;
                 const inactiveProposal = !started && !awaitingConfirmation;
-                const productionParts = assistantProductionProposalParts(proposal, awaitingConfirmation);
-                const orderTargetLines = assistantOrderTargetLines(proposal, awaitingConfirmation);
+                const productionParts = assistantProductionProposalParts(proposal, awaitingConfirmation, config);
+                const orderTargetLines = assistantOrderTargetLines(proposal, awaitingConfirmation, config);
                 const legacyProposalNote = !visibleReplyText && proposal.note?.trim() ? proposal.note.trim() : "";
                 const statusTone = started ? "active" : awaitingConfirmation ? "pending" : "inactive";
                 const statusHeading = started
@@ -304,7 +304,7 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
                         ) : (
                             <>
                                 <div className="canvas-assistant-proposal-lines">
-                                    {assistantProposalText(proposal, videoPricingDisplayLines(profile?.videoPricing), awaitingConfirmation, configuredModelLabel).split("\n").map((part, partIndex) => <div key={partIndex} className={part.length > 80 ? "canvas-assistant-pretty-line" : undefined}>{part}</div>)}
+                                    {assistantProposalText(proposal, videoPricingDisplayLines(profile?.videoPricing), awaitingConfirmation, configuredModelLabel, config).split("\n").map((part, partIndex) => <div key={partIndex} className={part.length > 80 ? "canvas-assistant-pretty-line" : undefined}>{part}</div>)}
                                 </div>
                                 {orderTargetLines.length > 0 ? (
                                     <details className="canvas-assistant-proposal-details">

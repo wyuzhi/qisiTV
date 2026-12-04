@@ -4,7 +4,7 @@ import { resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { resolveMediaUrl } from "@/services/file-storage";
 import { ownedResourceStorageKey, resourceIdFromStorageKey } from "@/services/api/resources";
 import { isSeedanceVideoConfig } from "@/lib/seedance-video";
-import { modelCapabilityConfigFor, normalizeVideoGenerationControls, type VideoCapabilityConfig } from "@/lib/model-capabilities";
+import { modelCapabilityConfigFor, normalizeVideoGenerationControls, resolveVideoScenePreset, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { declaredOrOmniVideoCapability, hasDeclaredModelCapability, isBeefTVModelRoute, resolveVideoOperation } from "@/lib/model-selection";
 import { resolveVideoReferenceCapabilities, resolveVideoReferenceOrder } from "@/lib/canvas/video-reference-mode";
 import { imageMetadata } from "@/lib/canvas/canvas-generation-task-sync";
@@ -367,12 +367,14 @@ export function buildVideoGenerationMetadata(
           ? connectedImages[1]?.id
           : requireConnectedVideoFrame(storedEndFrame, "尾帧", referenceImageIds);
     const middleFrame = clearMiddleFrame || !metadata?.videoMiddleFrameNodeId ? undefined : requireConnectedVideoFrame(metadata.videoMiddleFrameNodeId, "中间帧", referenceImageIds);
+    const resolvedScenePreset = resolveVideoScenePreset(fullVideoProfile, config?.videoScenePreset ?? metadata?.videoScenePreset);
     return {
         ...(config ? { workflowProvider: "model" as const } : {}),
         videoEditOperation,
         videoDraftTaskId: draftTaskId,
         returnLastFrame: metadata?.returnLastFrame ?? config?.videoReturnLastFrame,
         ...(metadata?.videoWebSearch !== undefined || config?.videoWebSearch !== undefined ? { videoWebSearch: metadata?.videoWebSearch ?? config?.videoWebSearch } : {}),
+        videoScenePreset: resolvedScenePreset !== "none" ? resolvedScenePreset : undefined,
         videoCameraMoveId: metadata?.videoCameraMoveId,
         videoCameraMovePrompt: metadata?.videoCameraMovePrompt,
         videoStartFrameNodeId: startFrame,

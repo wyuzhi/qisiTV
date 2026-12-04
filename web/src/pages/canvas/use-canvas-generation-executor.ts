@@ -450,7 +450,11 @@ export function useCanvasGenerationExecutor({
                             mode,
                             prompt: fingerprintPrompt,
                             model: generationConfig.model,
-                            options: { ...modelRequestOptions(generationConfig, mode), ...(videoBatchCount > 1 ? { count: videoBatchCount } : {}) },
+                            options: {
+                                ...modelRequestOptions(generationConfig, mode),
+                                ...(videoGenerationMetadata?.videoScenePreset ? { videoScenePreset: videoGenerationMetadata.videoScenePreset } : {}),
+                                ...(videoBatchCount > 1 ? { count: videoBatchCount } : {}),
+                            },
                             operation: videoGenerationMetadata?.videoEditOperation ?? sourceNode?.metadata?.videoEditOperation,
                             audioInstructions: generationConfig.audioInstructions,
                             promptTemplateOperation: sourceNode?.metadata?.promptTemplateOperation,

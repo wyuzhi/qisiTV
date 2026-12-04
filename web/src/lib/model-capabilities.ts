@@ -35,6 +35,7 @@ import {
     normalizeVideoValue,
     resolveVideoRatioValue,
     resolveVideoResolutionValue,
+    resolveVideoScenePreset,
     sanitizeServerVideoCapability,
     tightenDocumentedOutputDuration,
     versionedVideoCapability,
@@ -53,6 +54,7 @@ import {
     type VideoGenerationControls,
     type VideoGenerationControlsCapability,
     type VideoPromptExpansionMode,
+    type VideoScenePreset,
 } from "./model-capabilities-video";
 
 export {
@@ -73,6 +75,7 @@ export {
     resolveImageResponseFormat,
     resolveVideoRatioValue,
     resolveVideoResolutionValue,
+    resolveVideoScenePreset,
     sanitizeServerImageCapability,
     sanitizeServerVideoCapability,
     STANDARD_IMAGE_SIZE_VALUES,
@@ -100,6 +103,7 @@ export {
     type VideoGenerationControls,
     type VideoGenerationControlsCapability,
     type VideoPromptExpansionMode,
+    type VideoScenePreset,
 };
 
 export type AudioCapabilityConfig = {

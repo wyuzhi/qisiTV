@@ -108,6 +108,7 @@ type Config struct {
 	VideoDraft               string                    `json:"videoDraft"`
 	VideoReturnLastFrame     string                    `json:"videoReturnLastFrame,omitempty"`
 	VideoWebSearch           string                    `json:"videoWebSearch,omitempty"`
+	VideoScenePreset         string                    `json:"videoScenePreset,omitempty"`
 	ArkPrivateAssetUpload    string                    `json:"videoArkPrivateAssetUpload"`
 	AudioVoice               string                    `json:"audioVoice"`
 	AudioFormat              string                    `json:"audioFormat"`
