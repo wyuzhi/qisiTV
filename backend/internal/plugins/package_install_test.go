@@ -386,7 +386,7 @@ func TestNpmPackageFetcherSeesNewVersionDespiteWarmCache(t *testing.T) {
 	}
 }
 
-func TestBuiltinLL2PluginPreinstalledAndRegistersProviders(t *testing.T) {
+func TestBuiltinPartnerPluginPreinstalledAndRegistersProviders(t *testing.T) {
 	dataDir := t.TempDir()
 	rt, err := NewRuntime(dataDir)
 	if err != nil {
@@ -395,7 +395,10 @@ func TestBuiltinLL2PluginPreinstalledAndRegistersProviders(t *testing.T) {
 	defer capability.BuiltinRegistry().ResetPluginDescriptors()
 	svc := New(rt, nil)
 
-	for _, builtinID := range []string{"beeftv-plugin-ll2", "beeftv-plugin-ysdui"} {
+	if _, retiredBundled := ByID(svc.List(), "beeftv-plugin-ll2"); retiredBundled {
+		t.Fatal("retired partner beeftv-plugin-ll2 must no longer be pre-installed on fresh boot")
+	}
+	for _, builtinID := range []string{"beeftv-plugin-ysdui"} {
 		view, ok := ByID(svc.List(), builtinID)
 		if !ok {
 			t.Fatalf("expected %s to be pre-installed by default", builtinID)
@@ -442,61 +445,6 @@ func TestBuiltinLL2PluginPreinstalledAndRegistersProviders(t *testing.T) {
 		pollJSON     string
 		wantKind     string
 	}{
-		{
-			providerID:   "ll2-seedance-video",
-			baseURL:      "https://api.ll2.cn",
-			req:          protocol.GenerationRequest{Model: "doubao-seedance-2-0-fast", Prompt: "hello", Duration: 4, AspectRatio: "16:9", Resolution: "720p"},
-			wantPath:     "/seedance/api/v3/contents/generations/tasks",
-			wantPollPath: "/seedance/api/v3/contents/generations/tasks/cgt-1",
-			createJSON:   `{"id":"cgt-1","status":"queued"}`,
-			wantTaskID:   "cgt-1",
-			pollJSON:     `{"id":"cgt-1","status":"succeeded","content":{"video_url":"https://cdn.example.com/a.mp4"}}`,
-			wantKind:     "video",
-		},
-		{
-			providerID:   "ll2-vidu-video",
-			baseURL:      "https://api.ll2.cn",
-			req:          protocol.GenerationRequest{Model: "viduq3-turbo", Prompt: "hello", Duration: 5, AspectRatio: "16:9", Resolution: "720p"},
-			wantPath:     "/vidu/ent/v2/text2video",
-			wantPollPath: "/vidu/ent/v2/tasks/vidu-1/creations",
-			createJSON:   `{"task_id":"vidu-1","state":"created"}`,
-			wantTaskID:   "vidu-1",
-			pollJSON:     `{"id":"vidu-1","state":"success","creations":[{"url":"https://cdn.example.com/b.mp4"}]}`,
-			wantKind:     "video",
-		},
-		{
-			providerID:   "ll2-minimax-video",
-			baseURL:      "https://api.ll2.cn",
-			req:          protocol.GenerationRequest{Model: "MiniMax-H3", Prompt: "hello", Duration: 5, AspectRatio: "16:9", Resolution: "720P"},
-			wantPath:     "/v2/video_generation",
-			wantPollPath: "/v2/query/video_generation/mm-1",
-			createJSON:   `{"task_id":"mm-1","base_resp":{"status_code":0,"status_msg":"success"}}`,
-			wantTaskID:   "mm-1",
-			pollJSON:     `{"task_id":"mm-1","status":"Success","video_url":"https://cdn.example.com/c.mp4"}`,
-			wantKind:     "video",
-		},
-		{
-			providerID:   "ll2-super-vega-video",
-			baseURL:      "https://api.ll2.cn",
-			req:          protocol.GenerationRequest{Model: "1.0-pro-mini", Prompt: "hello", Duration: 4, AspectRatio: "16:9", Resolution: "720P"},
-			wantPath:     "/super-vega/tasks",
-			wantPollPath: "/super-vega/tasks/sv-1",
-			createJSON:   `{"Response":{"TaskId":"sv-1","RequestId":"req-1"}}`,
-			wantTaskID:   "sv-1",
-			pollJSON:     `{"Response":{"Status":"FINISH","AigcVideoTask":{"TaskId":"sv-1","Output":{"FileInfos":[{"FileUrl":"https://cdn.example.com/d.mp4"}]}}}}`,
-			wantKind:     "video",
-		},
-		{
-			providerID:   "ll2-auto-hd-video",
-			baseURL:      "https://api.ll2.cn",
-			req:          protocol.GenerationRequest{Model: "auto-hd", Videos: []protocol.MediaReference{{URL: "https://cdn.example.com/src.mp4"}}, Resolution: "1080p"},
-			wantPath:     "/hd/tasks",
-			wantPollPath: "/hd/tasks/hd-1",
-			createJSON:   `{"task_id":"hd-1","status":"created"}`,
-			wantTaskID:   "hd-1",
-			pollJSON:     `{"task_id":"hd-1","status":"finished","url":"https://cdn.example.com/e.mp4"}`,
-			wantKind:     "video",
-		},
 		{
 			providerID:   "ysdui-image-task",
 			baseURL:      "https://tokenhub.ysdui.cn",
@@ -630,7 +578,6 @@ func TestBundledPluginDirsManifestAndDesktopAgentHostResolution(t *testing.T) {
 	names := readBundledPluginManifestForTest(t, repoPluginPackages)
 	wantNames := map[string]bool{
 		"beeftv-plugin-market": false,
-		"beeftv-plugin-ll2":    false,
 		"beeftv-plugin-ysdui":  false,
 	}
 	for _, name := range names {
@@ -716,6 +663,7 @@ func TestBundledPluginDirsManifestAndDesktopAgentHostResolution(t *testing.T) {
 			})
 
 			for _, nonBundled := range []string{
+				"beeftv-plugin-ll2",
 				"beeftv-plugin-slot-test",
 				"beeftv-plugin-character-replacement",
 				"beeftv-plugin-sticky-note",
@@ -735,7 +683,7 @@ func TestBundledPluginDirsManifestAndDesktopAgentHostResolution(t *testing.T) {
 			svc := New(rt, nil)
 			svc.SetPackageFetcher(copyPackageFetcher)
 
-			for _, builtinID := range []string{"beeftv-plugin-market", "beeftv-plugin-ll2", "beeftv-plugin-ysdui"} {
+			for _, builtinID := range []string{"beeftv-plugin-market", "beeftv-plugin-ysdui"} {
 				builtinView, found := ByID(svc.List(), builtinID)
 				if !found {
 					t.Fatalf("%s was not loaded from agent-host/bundled-plugins", builtinID)

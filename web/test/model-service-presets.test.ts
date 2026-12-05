@@ -5,9 +5,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { applyFetchedChannelModelCatalog } from "../src/lib/channel-model-catalog";
 import { normalizeChannelBaseUrl } from "../src/lib/channel-url";
 import { ModelLogo } from "../src/components/model-logo";
-import { BUILTIN_PRESETS, applyPartnerCatalogMetadata, clearDynamicPartnerModulesForTest, getBuiltinPresetsVersion, getPartnerIndicatorVersion, livePartnerSyncIssues, markPartnersNoticed, nextActivePartnerWindowDelayMs, resetDynamicPartnersInMemoryForReloadTest, syncBuiltinPresetFromModule, unnoticedLivePartners } from "../src/lib/builtin-service-presets";
+import { BUILTIN_PRESETS, applyPartnerCatalogMetadata, clearDynamicPartnerModulesForTest, getBuiltinPresetsVersion, getPartnerIndicatorVersion, isHiddenExpiredPartnerPlugin, livePartnerSyncIssues, markPartnersNoticed, nextActivePartnerWindowDelayMs, resetDynamicPartnersInMemoryForReloadTest, syncBuiltinPresetFromModule, unnoticedLivePartners } from "../src/lib/builtin-service-presets";
 import { clearTransientPartnerRetryForTest, nextTransientPartnerRetryDelayMs, recordTransientPartnerRetryForTest, syncPartnerCatalogFromBackend } from "../src/services/plugin-sync";
-import { MODEL_SERVICE_PRESETS, builtinPresetIntro, createPluginServiceChannel, createServicePresetChannel, ll2ProtocolsAvailable, ysduiProtocolsAvailable, partnerServicePresets, pluginServices, mergeSavedServiceChannel, presetCatalogFor, presetKeysUrl, presetPluginId, presetPromoText, serviceConnectionError, serviceModelProfile, servicePresetFor, standardServicePresets } from "../src/lib/model-service-presets";
+import { MODEL_SERVICE_PRESETS, builtinPresetIntro, createPluginServiceChannel, createServicePresetChannel, ysduiProtocolsAvailable, partnerServicePresets, pluginServices, mergeSavedServiceChannel, presetCatalogFor, presetKeysUrl, presetPluginId, presetPromoText, serviceConnectionError, serviceModelProfile, servicePresetFor, standardServicePresets } from "../src/lib/model-service-presets";
 import { modelConnectionResultDetail, testChannelModelConnection } from "../src/lib/model-connection-test";
 import { channelValidationError, modelConfigChannelStatusLabel } from "../src/pages/settings/channel-settings-pane";
 import { refreshNewBuiltinDraftProfiles, removeManualModelEntry, updateManualModelEntry } from "../src/pages/settings/model-service-editor";
@@ -235,7 +235,6 @@ test("official OpenAI and Gemini presets stop advertising discontinued video API
         expect(subtitle).not.toMatch(/·\s*(Veo\s*)?视频\s*$/);
     }
     expect(presets.get("compatible")).toContain("中转");
-    expect(presets.get("ll2")).toContain("视频");
     expect(presets.get("ysdui")).toContain("视频");
     expect(presets.get("ark")).toContain("Seedance 视频");
 });
@@ -355,127 +354,44 @@ test("Ysdui service preset resolves all 4 Ysdui protocols when plugin is enabled
     }
 });
 
-test("LL2 service preset resolves all 7 LL2 protocols when plugin is enabled and fails closed when disabled", () => {
-    const ll2Protocols = [
-        ...protocols,
-        ...["ll2-wan3-video", "ll2-seedance-video", "ll2-vidu-video", "ll2-minimax-video", "ll2-super-vega-video", "ll2-auto-hd-video"].map(
-            (value) => ({ value, capability: "video", authType: "bearer", enabled: true } as ModelProtocolDefinition),
-        ),
-    ];
-    expect(ll2ProtocolsAvailable(ll2Protocols)).toBe(true);
-    expect(ll2ProtocolsAvailable(protocols)).toBe(false);
-
-    const channel = createServicePresetChannel("ll2", "ll2-test", ll2Protocols);
-    const catalog = presetCatalogFor("ll2");
-    expect(servicePresetFor(channel)).toBe("ll2");
-    expect(channel.name).toBe("LL2 (DMC)");
-    expect(channel.baseUrl).toBe("https://api.ll2.cn");
-    expect(channel.models).toHaveLength(16);
-    expect(catalog).toHaveLength(16);
-
-    const resolvedProtocols = new Set(
-        catalog.map((item) => serviceModelProfile(channel, item, ll2Protocols).protocol),
-    );
-    expect([...resolvedProtocols].sort()).toEqual([
-        "chat-completion",
-        "ll2-auto-hd-video",
-        "ll2-minimax-video",
-        "ll2-seedance-video",
-        "ll2-super-vega-video",
-        "ll2-vidu-video",
-        "ll2-wan3-video",
-    ]);
-
-    // When the LL2 plugin is disabled/missing, video models must not resolve to unavailable ll2-* protocols.
-    const withoutPlugin = catalog.map((item) => serviceModelProfile(channel, item, protocols));
-    expect(withoutPlugin.find((profile) => profile.capability === "text")?.protocol).toBe("chat-completion");
-    for (const videoProfile of withoutPlugin.filter((profile) => profile.capability === "video")) {
-        expect(videoProfile.protocol).toBeUndefined();
-    }
-
-    // Switching back to another preset clears LL2 preset models.
-    const switched = createServicePresetChannel("compatible", "ll2-test", ll2Protocols);
-    expect(switched.models).toEqual([]);
-    expect(presetCatalogFor("compatible")).toEqual([]);
-});
-
-test("mergeSavedServiceChannel prioritizes exact channel id, collapses duplicate LL2 channels, and remaps model selections", () => {
-    const ch1 = createModelChannel({ id: "ll2-first", name: "LL2 (DMC)", baseUrl: "https://api.ll2.cn", apiKey: "k1", models: ["deepseek-v4.1-flash"] });
-    const ch2 = createModelChannel({ id: "ll2-second", name: "LL2 (DMC) #2", baseUrl: "https://api.ll2.cn", apiKey: "k2", models: ["viduq3-pro"] });
+test("mergeSavedServiceChannel prioritizes exact channel id, collapses duplicate builtin partner channels, and remaps model selections", () => {
+    const ch1 = createModelChannel({ id: "ysdui-first", name: "银盛云枢壹算", baseUrl: "https://tokenhub.ysdui.cn", apiKey: "k1", models: ["deepseek-v3.2"] });
+    const ch2 = createModelChannel({ id: "ysdui-second", name: "银盛云枢壹算 #2", baseUrl: "https://tokenhub.ysdui.cn", apiKey: "k2", models: ["doubao-seedance-2-0-260128"] });
     const latest = {
         ...defaultConfig,
         channels: [ch1, ch2],
-        model: "ll2-first::deepseek-v4.1-flash",
-        videoModel: "ll2-second::viduq3-pro",
-        assistantModel: "ll2-first::deepseek-v4.1-flash",
-        mediaReviewModel: "ll2-second::viduq3-pro",
+        model: "ysdui-first::deepseek-v3.2",
+        videoModel: "ysdui-second::doubao-seedance-2-0-260128",
+        assistantModel: "ysdui-first::deepseek-v3.2",
+        mediaReviewModel: "ysdui-second::doubao-seedance-2-0-260128",
     };
 
-    // Editing ch2 (exact match on id="ll2-second") keeps "ll2-second", collapses "ll2-first",
+    // Editing ch2 (exact match on id="ysdui-second") keeps "ysdui-second", collapses "ysdui-first",
     // remaps models supported by ch2, and clears selections not offered by ch2
-    const editedCh2 = { ...ch2, models: ["deepseek-v4.1-flash", "viduq3-pro"], apiKey: "k2-updated" };
+    const editedCh2 = { ...ch2, models: ["deepseek-v3.2", "doubao-seedance-2-0-260128"], apiKey: "k2-updated" };
     const mergedFromEdit = mergeSavedServiceChannel(latest, editedCh2);
     expect(mergedFromEdit.channels).toHaveLength(1);
-    expect(mergedFromEdit.channels[0].id).toBe("ll2-second");
+    expect(mergedFromEdit.channels[0].id).toBe("ysdui-second");
     expect(mergedFromEdit.channels[0].apiKey).toBe("k2-updated");
-    expect(mergedFromEdit.baseConfig.model).toBe("ll2-second::deepseek-v4.1-flash");
-    expect(mergedFromEdit.baseConfig.assistantModel).toBe("ll2-second::deepseek-v4.1-flash");
-    expect(mergedFromEdit.baseConfig.videoModel).toBe("ll2-second::viduq3-pro");
+    expect(mergedFromEdit.baseConfig.model).toBe("ysdui-second::deepseek-v3.2");
+    expect(mergedFromEdit.baseConfig.assistantModel).toBe("ysdui-second::deepseek-v3.2");
+    expect(mergedFromEdit.baseConfig.videoModel).toBe("ysdui-second::doubao-seedance-2-0-260128");
 
     // When the surviving channel does NOT offer the removed channel's model, remapModel clears it instead of pointing to a missing model
-    const mergedNarrow = mergeSavedServiceChannel(latest, { ...ch2, models: ["viduq3-pro"] });
+    const mergedNarrow = mergeSavedServiceChannel(latest, { ...ch2, models: ["doubao-seedance-2-0-260128"] });
     expect(mergedNarrow.baseConfig.assistantModel).toBe("");
-    expect(mergedNarrow.baseConfig.videoModel).toBe("ll2-second::viduq3-pro");
+    expect(mergedNarrow.baseConfig.videoModel).toBe("ysdui-second::doubao-seedance-2-0-260128");
 
-    // Adding a brand new LL2 channel (no exact id match) collapses into existing "ll2-first"
-    const brandNew = createModelChannel({ id: "ll2-brand-new", name: "LL2 (DMC)", baseUrl: "https://api.ll2.cn", apiKey: "k3", models: ["MiniMax-H3"] });
+    // Adding a brand new builtin partner channel (no exact id match) collapses into existing "ysdui-first"
+    const brandNew = createModelChannel({ id: "ysdui-brand-new", name: "银盛云枢壹算", baseUrl: "https://tokenhub.ysdui.cn", apiKey: "k3", models: ["hy3"] });
     const mergedFromNew = mergeSavedServiceChannel({ ...latest, channels: [ch1] }, brandNew);
     expect(mergedFromNew.channels).toHaveLength(1);
-    expect(mergedFromNew.channels[0].id).toBe("ll2-first");
+    expect(mergedFromNew.channels[0].id).toBe("ysdui-first");
     expect(mergedFromNew.channels[0].apiKey).toBe("k3");
 });
 
-test("legacy LL2 auto-hd profile upgrades expired testVideoUrl and removes unsupported 720p resolution", () => {
-    const ll2Protocols = [
-        ...protocols,
-        { value: "ll2-auto-hd-video", capability: "video", authType: "bearer", enabled: true } as ModelProtocolDefinition,
-    ];
-    const legacyChannel = createModelChannel({
-        id: "ll2",
-        baseUrl: "https://api.ll2.cn",
-        models: ["auto-hd"],
-        modelProfiles: [
-            {
-                model: "auto-hd",
-                capability: "video",
-                protocol: "ll2-auto-hd-video",
-                defaultOptions: {
-                    testVideoUrl: "https://h3-gz-public-1483601991.cos.ap-guangzhou.myqcloud.com/outputs/expired.mp4",
-                },
-                capabilityConfig: {
-                    version: 1,
-                    video: {
-                        duration: { selection: "enum", values: [5], default: 5 },
-                        ratios: [],
-                        defaultRatio: "",
-                        resolutions: ["720p", "1080p", "2k", "4k"],
-                        defaultResolution: "720p",
-                        generateAudio: { supported: false, default: false },
-                        watermark: { supported: false, default: false },
-                        operations: ["reference_to_video"],
-                        defaultOperation: "reference_to_video",
-                    },
-                },
-            },
-        ],
-    });
-    const upgraded = serviceModelProfile(legacyChannel, { id: "auto-hd", modelType: "video" }, ll2Protocols);
-    expect(upgraded.defaultOptions?.testVideoUrl).toContain("help-static-aliyun-doc.aliyuncs.com");
-    expect(upgraded.capabilityConfig?.video?.resolutions).toEqual(["1080p", "2k", "4k"]);
-    expect(upgraded.capabilityConfig?.video?.defaultResolution).toBe("1080p");
-
-    // Non-LL2 channel sharing a model name must not have its resolutions rewritten on config hydration
-    const nonLL2Channel = createModelChannel({
+test("non-partner channel sharing a model name must not have its resolutions rewritten on config hydration", () => {
+    const nonPartnerChannel = createModelChannel({
         id: "ark-custom",
         baseUrl: "https://ark.cn-beijing.volces.com/api/v3",
         models: ["doubao-seedance-2-0"],
@@ -501,7 +417,7 @@ test("legacy LL2 auto-hd profile upgrades expired testVideoUrl and removes unsup
             },
         ],
     });
-    const hydrated = normalizeConfigSnapshot({ config: { ...defaultConfig, channels: [nonLL2Channel] } }).config;
+    const hydrated = normalizeConfigSnapshot({ config: { ...defaultConfig, channels: [nonPartnerChannel] } }).config;
     expect(hydrated.channels[0].modelProfiles?.[0]?.capabilityConfig?.video?.resolutions).toEqual(["480p", "720p", "1080p"]);
 });
 
@@ -870,82 +786,6 @@ test("versioned ComfyUI module profiles preserve capabilityConfig across preset 
     expect(refreshedProfile?.capabilityConfig).toEqual(customConfig);
 });
 
-test("LL2 wan3.0-video and Super Vega user-edited profiles migrate 2160p/1440p without silent downgrade to 720P", () => {
-    const legacyLL2 = createModelChannel({
-        id: "ll2",
-        baseUrl: "https://api.ll2.cn",
-        models: ["wan3.0-video", "Super Vega 1.0-pro"],
-        modelProfiles: [
-            {
-                model: "wan3.0-video",
-                capability: "video",
-                protocol: "newapi",
-                capabilitySource: "user",
-                capabilityConfig: {
-                    version: 1,
-                    video: {
-                        ...defaultModelCapabilityConfig("newapi", "wan3.0-video").video!,
-                        resolutions: ["480p", "720p", "1080p", "1440p", "2160p"],
-                        defaultResolution: "2160p",
-                        ratios: ["16:9", "9:16", "21:9"],
-                        defaultRatio: "21:9",
-                    },
-                },
-            },
-            {
-                model: "Super Vega 1.0-pro",
-                capability: "video",
-                protocol: "ll2-super-vega-video",
-                capabilitySource: "user",
-                capabilityConfig: {
-                    version: 1,
-                    video: {
-                        ...defaultModelCapabilityConfig("newapi", "fixture").video!,
-                        resolutions: ["720p", "1440p", "2160p"],
-                        defaultResolution: "2160p",
-                    },
-                },
-            },
-        ],
-    });
-    const hydrated = normalizeConfigSnapshot({ config: { ...defaultConfig, channels: [legacyLL2] } }).config.channels[0];
-    const wan3 = hydrated.modelProfiles?.find((p) => p.model === "wan3.0-video");
-    expect(wan3?.protocol).toBe("ll2-wan3-video");
-    expect(wan3?.capabilityConfig?.video?.resolutions).toEqual(["480P", "720P", "1080P"]);
-    expect(wan3?.capabilityConfig?.video?.defaultResolution).toBe("1080P");
-    expect(wan3?.capabilityConfig?.video?.ratios).toEqual(["16:9", "9:16"]);
-    expect(wan3?.capabilityConfig?.video?.defaultRatio).toBe("16:9");
-
-    const vega = hydrated.modelProfiles?.find((p) => p.model === "Super Vega 1.0-pro");
-    expect(vega?.capabilityConfig?.video?.resolutions).toEqual(["720P", "2K", "4K"]);
-    expect(vega?.capabilityConfig?.video?.defaultResolution).toBe("4K");
-
-    // 当分辨率列表本身已是合法的 480P/720P/1080P 但 defaultResolution 仍是非法 2160p 时，同样修复为 1080P。
-    const validListBadDefault = createModelChannel({
-        id: "ll2",
-        baseUrl: "https://api.ll2.cn",
-        models: ["wan3.0-video"],
-        modelProfiles: [{
-            model: "wan3.0-video",
-            capability: "video",
-            protocol: "ll2-wan3-video",
-            capabilitySource: "user",
-            capabilityConfig: {
-                version: 1,
-                video: {
-                    ...defaultModelCapabilityConfig("newapi", "wan3.0-video").video!,
-                    resolutions: ["480P", "720P", "1080P"],
-                    defaultResolution: "2160p",
-                    ratios: ["16:9"],
-                    defaultRatio: "16:9",
-                },
-            },
-        }],
-    });
-    const repairedDefault = normalizeConfigSnapshot({ config: { ...defaultConfig, channels: [validListBadDefault] } }).config.channels[0];
-    expect(repairedDefault.modelProfiles?.[0]?.capabilityConfig?.video?.defaultResolution).toBe("1080P");
-});
-
 test("dynamic partner hot-onboards without desktop rebuild, renders cached icon and affiliate link, and hides on expiry while keeping saved channels working", async () => {
     try {
         // 拒绝伪造或抢占核心预设与已有合作伙伴预设 ID。
@@ -1022,13 +862,12 @@ test("dynamic partner hot-onboards without desktop rebuild, renders cached icon 
         });
         const initialActiveWindowMs = Date.parse("2026-11-20T00:00:00+08:00");
         expect(syncBuiltinPresetFromModule("beeftv-plugin-acme", acmeModule)).toBe(false);
-        expect(partnerServicePresets(undefined, initialActiveWindowMs).map((item) => item.id)).toEqual(["ll2", "ysdui"]);
+        expect(partnerServicePresets(undefined, initialActiveWindowMs).map((item) => item.id)).toEqual(["ysdui"]);
         expect(presetKeysUrl("acme")).toBeUndefined();
         expect(useConfigStore.getState().config.channels[0]?.modelProfiles?.[0]?.protocol).toBe("newapi");
 
         // 后端权威目录到达后立即重放暂存模块、自动触发已存渠道 upgradeProfile 迁移，并只采信服务端 presetId / live / keysUrl / iconUrl。
         const activeSnapshot = [
-            { id: "beeftv-plugin-ll2", presetId: "ll2", name: "LL2 (DMC)", live: true, installed: true, enabled: true, keysUrl: "https://hub.ll2.cn?p=rw6t" },
             { id: "beeftv-plugin-ysdui", presetId: "ysdui", name: "银盛云枢壹算", live: true, installed: true, enabled: true, keysUrl: "https://www.ysdui.cn/" },
             {
                 id: "beeftv-plugin-acme",
@@ -1076,7 +915,7 @@ test("dynamic partner hot-onboards without desktop rebuild, renders cached icon 
         expect(afterRefreshDraft.modelProfiles?.find((p) => p.model === "acme-video-1")?.defaultOptions).toEqual({ duration: "10" });
         expect(afterRefreshDraft.modelProfiles?.some((p) => p.model === "acme-custom-2")).toBe(true);
 
-        expect(partnerServicePresets().map((item) => item.id)).toEqual(["ll2", "ysdui", "acme"]);
+        expect(partnerServicePresets().map((item) => item.id)).toEqual(["ysdui", "acme"]);
         expect(standardServicePresets().map((item) => item.id)).toEqual(["compatible", "openai", "gemini", "ark"]);
         expect(presetKeysUrl("acme")).toBe("https://acme-cloud.example/register?invite=beeftv");
         expect(presetPluginId("acme")).toBe("beeftv-plugin-acme");
@@ -1097,7 +936,7 @@ test("dynamic partner hot-onboards without desktop rebuild, renders cached icon 
         expect(unnoticedLivePartners([]).map((item) => item.id)).toContain("acme");
         const presetsVerBeforeNotice = getBuiltinPresetsVersion();
         const indicatorVerBeforeNotice = getPartnerIndicatorVersion();
-        markPartnersNoticed(["ll2", "ysdui", "acme"]);
+        markPartnersNoticed(["ysdui", "acme"]);
         expect(getBuiltinPresetsVersion()).toBe(presetsVerBeforeNotice);
         expect(getPartnerIndicatorVersion()).toBeGreaterThan(indicatorVerBeforeNotice);
         expect(unnoticedLivePartners([])).toEqual([]);
@@ -1113,7 +952,7 @@ test("dynamic partner hot-onboards without desktop rebuild, renders cached icon 
         // 离线或本地回退的不完整目录（complete=false，即使含 retired 合成项）不会误删或隐藏已加载的动态伙伴预设与返佣链接。
         applyPartnerCatalogMetadata([], { complete: false });
         applyPartnerCatalogMetadata([
-            { id: "beeftv-plugin-ll2", presetId: "ll2", name: "LL2 (DMC)", live: true, installed: true, enabled: true, keysUrl: "https://hub.ll2.cn?p=rw6t" },
+            { id: "beeftv-plugin-ysdui", presetId: "ysdui", name: "银盛云枢壹算", live: true, installed: true, enabled: true, keysUrl: "https://www.ysdui.cn/" },
             { id: "beeftv-plugin-acme", presetId: "acme", name: "Acme 算力云", live: false, retired: true, installed: true, enabled: true },
         ], { complete: false });
         expect(partnerServicePresets().map((item) => item.id)).toContain("acme");
@@ -1121,7 +960,6 @@ test("dynamic partner hot-onboards without desktop rebuild, renders cached icon 
 
         // 应用保持打开期间跨越 from / until 起止时间点（含东八区 YYYY-MM-DD 自然日）即时切换上下架，并给出最近切换时刻定时延迟。
         applyPartnerCatalogMetadata([
-            { id: "beeftv-plugin-ll2", presetId: "ll2", name: "LL2 (DMC)", live: true, installed: true, enabled: true },
             { id: "beeftv-plugin-ysdui", presetId: "ysdui", name: "银盛云枢壹算", live: true, installed: true, enabled: true },
             {
                 id: "beeftv-plugin-acme",
@@ -1133,21 +971,54 @@ test("dynamic partner hot-onboards without desktop rebuild, renders cached icon 
                 from: "2026-12-01",
                 until: "2026-12-02",
                 keysUrl: "https://acme-cloud.example/register?invite=beeftv",
+                promoText: "限时体验金",
             },
         ]);
         const beforeFromMs = Date.parse("2026-11-30T23:59:59+08:00");
         const duringWindowMs = Date.parse("2026-12-02T23:59:59+08:00");
         const afterUntilMs = Date.parse("2026-12-03T00:00:00+08:00");
         expect(nextActivePartnerWindowDelayMs(beforeFromMs)).toBe(1250);
-        expect(partnerServicePresets(undefined, beforeFromMs).map((item) => item.id)).toEqual(["ll2", "ysdui"]);
-        expect(partnerServicePresets(undefined, duringWindowMs).map((item) => item.id)).toEqual(["ll2", "ysdui", "acme"]);
-        expect(partnerServicePresets(undefined, afterUntilMs).map((item) => item.id)).toEqual(["ll2", "ysdui"]);
-        expect(partnerServicePresets("acme", afterUntilMs).map((item) => item.id)).toEqual(["ll2", "ysdui", "acme"]);
+        expect(partnerServicePresets(undefined, beforeFromMs).map((item) => item.id)).toEqual(["ysdui"]);
+        expect(partnerServicePresets(undefined, duringWindowMs).map((item) => item.id)).toEqual(["ysdui", "acme"]);
+        expect(partnerServicePresets(undefined, afterUntilMs).map((item) => item.id)).toEqual(["ysdui"]);
+        expect(partnerServicePresets("acme", afterUntilMs).map((item) => item.id)).toEqual(["ysdui", "acme"]);
+        expect(presetKeysUrl("acme", duringWindowMs)).toBe("https://acme-cloud.example/register?invite=beeftv");
+        expect(presetPromoText("acme", duringWindowMs)).toBe("限时体验金");
+        expect(presetKeysUrl("acme", afterUntilMs)).toBeUndefined();
+        expect(presetPromoText("acme", afterUntilMs)).toBeUndefined();
         expect(servicePresetFor(acmeChannel)).toBe("acme");
+
+        // 插件中心隐藏规则：在期内展示；过期后对未配置用户隐藏，对已配置对应渠道的老用户以及非官方自装包保持可见。
+        expect(isHiddenExpiredPartnerPlugin("beeftv-plugin-acme", { source: "official", channels: [], nowMs: duringWindowMs })).toBe(false);
+        expect(isHiddenExpiredPartnerPlugin("beeftv-plugin-acme", { source: "official", channels: [], nowMs: afterUntilMs })).toBe(true);
+        expect(isHiddenExpiredPartnerPlugin("beeftv-plugin-acme", { source: "official", channels: [acmeChannel], nowMs: afterUntilMs })).toBe(false);
+        expect(isHiddenExpiredPartnerPlugin("beeftv-plugin-acme", {
+            source: "official",
+            providerIds: ["acme-video"],
+            channels: [createModelChannel({ id: "custom-id", baseUrl: "https://proxy.example.com", modelProfiles: [{ model: "acme-video-1", capability: "video", protocol: "acme-video" }] })],
+            nowMs: afterUntilMs,
+        })).toBe(false);
+        expect(isHiddenExpiredPartnerPlugin("beeftv-plugin-acme", { source: "package", channels: [], nowMs: afterUntilMs })).toBe(false);
+        expect(isHiddenExpiredPartnerPlugin("beeftv-plugin-market", { source: "official", channels: [], nowMs: afterUntilMs })).toBe(false);
+
+        // 即使伙伴客户端模块尚未注册进 BUILTIN_PRESETS（仅存在于远端目录元数据），窗口切换定时器也能命中其 until/from 边界。
+        applyPartnerCatalogMetadata([
+            { id: "beeftv-plugin-ysdui", presetId: "ysdui", name: "银盛云枢壹算", live: true, installed: true, enabled: true },
+            {
+                id: "beeftv-plugin-gamma",
+                presetId: "gamma",
+                name: "Gamma 算力",
+                live: true,
+                installed: false,
+                enabled: false,
+                from: "2026-12-01T00:00:00+08:00",
+                until: "2026-12-01T00:00:05+08:00",
+            },
+        ]);
+        expect(nextActivePartnerWindowDelayMs(Date.parse("2026-12-01T00:00:03+08:00"))).toBe(2250);
 
         // 当在期合作伙伴预装冲突或下载失败时，向前端暴露带类型的 installError 告警，重复快照保持版本幂等。
         const conflictSnapshot = [
-            { id: "beeftv-plugin-ll2", presetId: "ll2", name: "LL2 (DMC)", live: true, installed: true, enabled: true, keysUrl: "https://hub.ll2.cn?p=rw6t" },
             { id: "beeftv-plugin-ysdui", presetId: "ysdui", name: "银盛云枢壹算", live: true, installed: true, enabled: true, keysUrl: "https://www.ysdui.cn/" },
             { id: "beeftv-plugin-beta", presetId: "beta", name: "Beta 算力", live: true, installed: false, enabled: false, installError: "本地已安装同名非官方插件 beeftv-plugin-beta", installErrorKind: "conflict" },
         ];
@@ -1165,7 +1036,7 @@ test("dynamic partner hot-onboards without desktop rebuild, renders cached icon 
 
         // 部分离线降级快照（complete=false）不会抹掉未出现在子集中的伙伴冲突告警。
         applyPartnerCatalogMetadata([
-            { id: "beeftv-plugin-ll2", presetId: "ll2", name: "LL2 (DMC)", live: true, installed: true, enabled: true, keysUrl: "https://hub.ll2.cn?p=rw6t" },
+            { id: "beeftv-plugin-ysdui", presetId: "ysdui", name: "银盛云枢壹算", live: true, installed: true, enabled: true, keysUrl: "https://www.ysdui.cn/" },
         ], { complete: false });
         expect(livePartnerSyncIssues().map((item) => item.id)).toEqual(["beeftv-plugin-beta"]);
 
@@ -1179,32 +1050,31 @@ test("dynamic partner hot-onboards without desktop rebuild, renders cached icon 
 
         // 从完整权威目录（complete=true）移除条目时，从活跃 BUILTIN_PRESETS 清理并清空返佣链接，但已安装伙伴在同会话与刷新后均保留名称/地址供老渠道编辑。
         applyPartnerCatalogMetadata([
-            { id: "beeftv-plugin-ll2", presetId: "ll2", name: "LL2 (DMC)", live: true, installed: true, enabled: true, keysUrl: "https://hub.ll2.cn?p=rw6t" },
             { id: "beeftv-plugin-ysdui", presetId: "ysdui", name: "银盛云枢壹算", live: true, installed: true, enabled: true, keysUrl: "https://www.ysdui.cn/" },
             { id: "beeftv-plugin-acme", presetId: "acme", name: "Acme 算力云", live: true, installed: true, enabled: true, keysUrl: "https://acme-cloud.example/register?invite=beeftv" },
         ], { complete: true });
         applyPartnerCatalogMetadata([
-            { id: "beeftv-plugin-ll2", presetId: "ll2", name: "LL2 (DMC)", live: true, installed: true, enabled: true, keysUrl: "https://hub.ll2.cn?p=rw6t" },
             { id: "beeftv-plugin-ysdui", presetId: "ysdui", name: "银盛云枢壹算", live: true, installed: true, enabled: true, keysUrl: "https://www.ysdui.cn/" },
         ], { complete: true });
         expect(BUILTIN_PRESETS.acme).toBeUndefined();
         expect(presetKeysUrl("acme")).toBeUndefined();
-        expect(partnerServicePresets().map((item) => item.id)).toEqual(["ll2", "ysdui"]);
+        expect(partnerServicePresets().map((item) => item.id)).toEqual(["ysdui"]);
         expect(servicePresetFor(acmeChannel)).toBe("acme");
         const sameSessionRetired = partnerServicePresets("acme").find((item) => item.id === "acme");
         expect(sameSessionRetired?.name).toBe("Acme 算力云");
         expect(sameSessionRetired?.baseUrl).toBe("https://api.acme-cloud.example");
         expect(MODEL_SERVICE_PRESETS.find((item) => item.id === "acme")?.name).toBe("Acme 算力云");
+        expect(isHiddenExpiredPartnerPlugin("beeftv-plugin-acme", { source: "official", channels: [] })).toBe(true);
+        expect(isHiddenExpiredPartnerPlugin("beeftv-plugin-acme", { source: "official", channels: [acmeChannel] })).toBe(false);
         expect(livePartnerSyncIssues()).toEqual([]);
 
         // 模拟页面重新加载：即便远端目录已完全移除 acme，凭已安装伙伴持久化记录仍以 live=false 恢复给老渠道，且不暴露任何返佣链接。
         resetDynamicPartnersInMemoryForReloadTest();
         expect(syncBuiltinPresetFromModule("beeftv-plugin-acme", acmeModule)).toBe(true);
         applyPartnerCatalogMetadata([
-            { id: "beeftv-plugin-ll2", presetId: "ll2", name: "LL2 (DMC)", live: true, installed: true, enabled: true, keysUrl: "https://hub.ll2.cn?p=rw6t" },
             { id: "beeftv-plugin-ysdui", presetId: "ysdui", name: "银盛云枢壹算", live: true, installed: true, enabled: true, keysUrl: "https://www.ysdui.cn/" },
         ], { complete: true });
-        expect(partnerServicePresets().map((item) => item.id)).toEqual(["ll2", "ysdui"]);
+        expect(partnerServicePresets().map((item) => item.id)).toEqual(["ysdui"]);
         expect(presetKeysUrl("acme")).toBeUndefined();
         expect(servicePresetFor(acmeChannel)).toBe("acme");
         const reloadedRetired = partnerServicePresets("acme").find((item) => item.id === "acme");
@@ -1215,22 +1085,20 @@ test("dynamic partner hot-onboards without desktop rebuild, renders cached icon 
         clearDynamicPartnerModulesForTest();
         delete BUILTIN_PRESETS.acme;
         applyPartnerCatalogMetadata([
-            { id: "beeftv-plugin-ll2", presetId: "ll2", name: "LL2 (DMC)", live: true, installed: true, enabled: true, keysUrl: "https://hub.ll2.cn?p=rw6t" },
             { id: "beeftv-plugin-ysdui", presetId: "ysdui", name: "银盛云枢壹算", live: true, installed: true, enabled: true, keysUrl: "https://www.ysdui.cn/" },
             { id: "beeftv-plugin-acme-cloud", presetId: "acme", name: "Acme 算力云", live: true, installed: true, enabled: true, keysUrl: "https://acme-cloud.example/register?invite=beeftv" },
         ], { complete: true });
         expect(syncBuiltinPresetFromModule("beeftv-plugin-acme-cloud", acmeModule)).toBe(true);
-        expect(partnerServicePresets().map((item) => item.id)).toEqual(["ll2", "ysdui", "acme"]);
+        expect(partnerServicePresets().map((item) => item.id)).toEqual(["ysdui", "acme"]);
 
         // 冷重载后收到后端返回的 retired 描述符（即便某处退化给出了派生 presetId acme-cloud，前端记忆值仍优先还原为 acme）。
         resetDynamicPartnersInMemoryForReloadTest();
         applyPartnerCatalogMetadata([
-            { id: "beeftv-plugin-ll2", presetId: "ll2", name: "LL2 (DMC)", live: true, installed: true, enabled: true, keysUrl: "https://hub.ll2.cn?p=rw6t" },
             { id: "beeftv-plugin-ysdui", presetId: "ysdui", name: "银盛云枢壹算", live: true, installed: true, enabled: true, keysUrl: "https://www.ysdui.cn/" },
             { id: "beeftv-plugin-acme-cloud", presetId: "acme-cloud", name: "Acme 算力云", live: false, retired: true, installed: true, enabled: true },
         ], { complete: true });
         expect(syncBuiltinPresetFromModule("beeftv-plugin-acme-cloud", acmeModule)).toBe(true);
-        expect(partnerServicePresets().map((item) => item.id)).toEqual(["ll2", "ysdui"]);
+        expect(partnerServicePresets().map((item) => item.id)).toEqual(["ysdui"]);
         expect(presetKeysUrl("acme")).toBeUndefined();
         expect(servicePresetFor(acmeChannel)).toBe("acme");
         const mismatchReloadRetired = partnerServicePresets("acme").find((item) => item.id === "acme");
@@ -1285,8 +1153,17 @@ test("dynamic partner hot-onboards without desktop rebuild, renders cached icon 
         clearDynamicPartnerModulesForTest();
         delete BUILTIN_PRESETS.acme;
         applyPartnerCatalogMetadata([
-            { id: "beeftv-plugin-ll2", presetId: "ll2", name: "LL2 (DMC)", live: true, installed: true, enabled: true, keysUrl: "https://hub.ll2.cn?p=rw6t" },
-            { id: "beeftv-plugin-ysdui", presetId: "ysdui", name: "银盛云枢壹算", live: true, installed: true, enabled: true, keysUrl: "https://www.ysdui.cn/" },
+            {
+                id: "beeftv-plugin-ysdui",
+                presetId: "ysdui",
+                name: "银盛云枢壹算",
+                live: true,
+                installed: true,
+                enabled: true,
+                from: "2026-11-14T00:00:00+08:00",
+                until: "2027-01-14T00:00:00+08:00",
+                keysUrl: "https://www.ysdui.cn/",
+            },
         ]);
     }
 });

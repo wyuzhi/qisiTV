@@ -15,6 +15,7 @@ import (
 
 	"infinite-canvas/backend/internal/canvas/capability"
 	"infinite-canvas/backend/internal/kernel"
+	"infinite-canvas/backend/internal/protocol"
 )
 
 func (s *Service) partnerCatalogAt(ctx context.Context, registry string, now time.Time) []PartnerDescriptor {
@@ -547,7 +548,8 @@ func TestDynamicPartnerHotOnboardingPersistenceExpirationAndSecurity(t *testing.
 	if !ok || !strings.EqualFold(hotfixedView.ArchiveSHA256, v120HotfixSHA) {
 		t.Fatalf("expected dynamic partner ArchiveSHA256 to update to %s, got %#v", v120HotfixSHA, hotfixedView)
 	}
-	// 当该伙伴合作窗口已过期且 .builtin-blobs 缺失时，同步路径仍会修复已安装老伙伴的包目录，但不会新装从未安装过的已过期伙伴。
+	// 当该伙伴合作窗口已过期且 .builtin-blobs 缺失时，已配置该伙伴的老用户同步路径仍会修复包目录，但不会新装从未安装过的已过期伙伴。
+	refs.usage["acme-video"] = ReferenceUsage{Configured: 1}
 	setCuratedRegistryForTest(string(mustJSONForTest(t, map[string]any{
 		"updatedAt": "2026-11-25",
 		"plugins":   []any{},
@@ -678,5 +680,366 @@ func TestCuratedRegistryFreshnessNeverLetsUndatedCacheOutrankBundled(t *testing.
 	}
 	if !hasYsdui || !upgradedLL2 {
 		t.Fatalf("expected bundled builtins merged by ID (ysdui=%v upgradedLL2=%v), got %#v", hasYsdui, upgradedLL2, parsed.Builtins)
+	}
+}
+
+func TestExpiredOrUnbundledPartnerPrunedWhenUnreferencedAndRetainedWhenReferenced(t *testing.T) {
+	t.Cleanup(func() {
+		setCuratedRegistryForTest("")
+		capability.BuiltinRegistry().ResetPluginDescriptors()
+	})
+
+	acmeBytes, acmeSHA := buildTarballBytesForTest(t, map[string]string{
+		"package.json": `{
+			"name": "beeftv-plugin-acme",
+			"version": "1.0.0",
+			"description": "Acme Partner",
+			"beeftv": {
+				"name": "Acme 算力云",
+				"client": "./client/index.js",
+				"permissions": ["generation.run", "ui.slot", "settings.write"],
+				"configuration": { "fields": [{ "name": "apiKey", "type": "secret", "label": "Key", "required": true }] },
+				"contributes": {
+					"providers": [{
+						"id": "acme-video",
+						"label": "Acme Video",
+						"capabilities": ["video"],
+						"scopes": ["user.custom-channel", "canvas"],
+						"baseUrl": "https://api.acme.example",
+						"auth": { "type": "bearer", "field": "apiKey" },
+						"create": { "method": "POST", "path": "/v1/videos", "originPath": true, "contentType": "application/json", "body": { "model": { "$ref": "request.model" } } },
+						"poll": { "method": "GET", "path": "/v1/videos/{{taskId}}", "originPath": true },
+						"response": { "taskId": { "$ref": "response.id" }, "status": { "$ref": "response.status" }, "videos": { "$ref": "response.url" } }
+					}]
+				}
+			}
+		}`,
+		"client/index.js": "export function activate() {}\n",
+	})
+	ll2Bytes, ll2SHA := buildTarballBytesForTest(t, map[string]string{
+		"package.json": `{
+			"name": "beeftv-plugin-ll2",
+			"version": "1.2.0",
+			"description": "LL2 Legacy",
+			"beeftv": {
+				"name": "LL2 算力与视频渠道",
+				"client": "./client/index.js",
+				"permissions": ["generation.run", "ui.slot", "settings.write"],
+				"configuration": { "fields": [{ "name": "apiKey", "type": "secret", "label": "Key", "required": true }] },
+				"contributes": {
+					"providers": [{
+						"id": "ll2-seedance-video",
+						"label": "LL2 Seedance",
+						"capabilities": ["video"],
+						"scopes": ["user.custom-channel", "canvas"],
+						"baseUrl": "https://api.ll2.cn",
+						"auth": { "type": "bearer", "field": "apiKey" },
+						"create": { "method": "POST", "path": "/seedance", "originPath": true, "contentType": "application/json", "body": { "model": { "$ref": "request.model" } } },
+						"poll": { "method": "GET", "path": "/seedance/{{taskId}}", "originPath": true },
+						"response": { "taskId": { "$ref": "response.id" }, "status": { "$ref": "response.status" }, "videos": { "$ref": "response.url" } }
+					}]
+				}
+			}
+		}`,
+		"client/index.js": "export function activate() {}\n",
+	})
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/gzip")
+		switch r.URL.Path {
+		case "/acme-1.0.0.tgz":
+			_, _ = w.Write(acmeBytes)
+		case "/ll2-1.2.0.tgz":
+			_, _ = w.Write(ll2Bytes)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	prevLoopback := allowLoopbackMarketURLsForTest
+	allowLoopbackMarketURLsForTest = true
+	t.Cleanup(func() {
+		server.Close()
+		allowLoopbackMarketURLsForTest = prevLoopback
+	})
+
+	tarballFetcher := func(_ context.Context, spec, _, prefixDir string) (string, error) {
+		unpacked, err := unpackTarballToDir(spec, prefixDir)
+		if err != nil {
+			return "", err
+		}
+		name := "beeftv-plugin-acme"
+		if strings.Contains(spec, "ll2") {
+			name = "beeftv-plugin-ll2"
+		}
+		target := filepath.Join(prefixDir, "node_modules", name)
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return "", err
+		}
+		if err := os.Rename(unpacked, target); err != nil {
+			return "", err
+		}
+		return target, nil
+	}
+
+	// 1. 动态伙伴到期后，未配置该渠道的用户重启即彻底清理记录与 .builtin-blobs；已配置该渠道的老用户则继续保留。
+	unreferencedDir := t.TempDir()
+	emptyRefs := &stubReferenceSource{usage: map[string]ReferenceUsage{}}
+	setCuratedRegistryForTest(string(mustJSONForTest(t, map[string]any{
+		"updatedAt": "2026-11-19",
+		"plugins":   []any{},
+		"builtins": []map[string]any{{
+			"id": "beeftv-plugin-acme", "packageName": "beeftv-plugin-acme", "name": "Acme",
+			"version": "1.0.0", "category": "channel", "partner": true, "presetId": "acme",
+			"from": "2026-01-01T00:00:00+08:00", "until": "2030-01-01T00:00:00+08:00",
+			"tarball": server.URL + "/acme-1.0.0.tgz", "sha256": acmeSHA,
+		}},
+	})))
+	rtLive, err := newRuntime(unreferencedDir, nil, emptyRefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcLive := New(rtLive, nil)
+	svcLive.SetPackageFetcher(tarballFetcher)
+	if errs := svcLive.InstallMissingLiveBuiltins(context.Background(), ""); len(errs) != 0 {
+		t.Fatalf("InstallMissingLiveBuiltins(live) failed: %#v", errs)
+	}
+	if _, ok := ByID(svcLive.List(), "beeftv-plugin-acme"); !ok {
+		t.Fatal("expected beeftv-plugin-acme installed while live")
+	}
+
+	// 合作到期后重启：未引用用户的记录与 blob 目录均应自动清理。
+	setCuratedRegistryForTest(string(mustJSONForTest(t, map[string]any{
+		"updatedAt": "2026-12-05",
+		"plugins":   []any{},
+		"builtins": []map[string]any{{
+			"id": "beeftv-plugin-acme", "packageName": "beeftv-plugin-acme", "name": "Acme",
+			"version": "1.0.0", "category": "channel", "partner": true, "presetId": "acme",
+			"from": "2026-01-01T00:00:00+08:00", "until": "2026-10-01T00:00:00+08:00",
+			"tarball": server.URL + "/acme-1.0.0.tgz", "sha256": acmeSHA,
+		}},
+	})))
+	rtPruned, err := newRuntime(unreferencedDir, nil, emptyRefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcPruned := New(rtPruned, nil)
+	if _, stillExists := ByID(svcPruned.List(), "beeftv-plugin-acme"); stillExists {
+		t.Fatal("expected expired unreferenced dynamic partner to be pruned on restart")
+	}
+	if blobParent, ok := builtinBlobParentDir(unreferencedDir, "beeftv-plugin-acme"); ok {
+		if _, statErr := os.Stat(blobParent); !os.IsNotExist(statErr) {
+			t.Fatalf("expected pruned partner blob dir %q to be removed, statErr=%v", blobParent, statErr)
+		}
+	}
+
+	// 2. 模拟旧版本随包预装 beeftv-plugin-ll2（旧包目录已随升级消失）：
+	//    2a) 未配置 LL2 的老用户升级重启后彻底清理，不留 LoadError；
+	//    2b) 已配置 LL2 渠道的老用户升级重启后按 retention 保留纯声明式协议（StatusEnabled、无客户端入口报错、协议可执行）。
+	ll2Stage := t.TempDir()
+	unpackedLL2, err := unpackTarballToDir(func() string {
+		p := filepath.Join(t.TempDir(), "ll2.tgz")
+		if wErr := os.WriteFile(p, ll2Bytes, 0o600); wErr != nil {
+			t.Fatal(wErr)
+		}
+		return p
+	}(), ll2Stage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ll2Pkg, err := protocol.ParsePluginPackageDir(unpackedLL2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	setCuratedRegistryForTest(string(mustJSONForTest(t, map[string]any{
+		"updatedAt": "2026-12-05",
+		"plugins":   []any{},
+		"builtins": []map[string]any{{
+			"id": "beeftv-plugin-ll2", "packageName": "beeftv-plugin-ll2", "name": "LL2",
+			"version": "1.2.0", "category": "channel", "partner": true, "presetId": "ll2",
+			"from": "2026-11-03T00:00:00+08:00", "until": "2026-12-04T00:00:00+08:00",
+			"tarball": server.URL + "/ll2-1.2.0.tgz", "sha256": ll2SHA,
+		}},
+	})))
+
+	writeLegacyBundledLL2Record := func(dir string, withStaleError bool) {
+		rec := RegistryRecord{
+			ID:            "beeftv-plugin-ll2",
+			Raw:           ll2Pkg.ManifestRaw,
+			Source:        OriginOfficial,
+			PackageDir:    filepath.Join(dir, "vanished-old-app-bundle", "beeftv-plugin-ll2"),
+			PackageSpec:   "beeftv-plugin-ll2",
+			PackageSHA256: ll2Pkg.SHA256,
+		}
+		if withStaleError {
+			rec.LoadError = "官方合作伙伴扩展本地文件缺失或校验不一致，等待自动修复"
+			rec.LoadErrorStage = "activate"
+			rec.SkillDirs = []string{filepath.Join(dir, "vanished-old-app-bundle", "beeftv-plugin-ll2", "skills")}
+		}
+		raw, mErr := json.Marshal([]RegistryRecord{rec})
+		if mErr != nil {
+			t.Fatal(mErr)
+		}
+		if wErr := os.WriteFile(filepath.Join(dir, "plugin_registry.json"), raw, 0o600); wErr != nil {
+			t.Fatal(wErr)
+		}
+	}
+
+	upgradeUnrefDir := t.TempDir()
+	writeLegacyBundledLL2Record(upgradeUnrefDir, false)
+	rtUpgradeUnref, err := newRuntime(upgradeUnrefDir, nil, emptyRefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := ByID(New(rtUpgradeUnref, nil).List(), "beeftv-plugin-ll2"); exists {
+		t.Fatal("expected unreferenced legacy bundled beeftv-plugin-ll2 to be dropped on upgrade")
+	}
+
+	upgradeRefDir := t.TempDir()
+	writeLegacyBundledLL2Record(upgradeRefDir, true)
+	ll2Refs := &stubReferenceSource{usage: map[string]ReferenceUsage{"ll2-seedance-video": {Configured: 1}}}
+	rtUpgradeRef, err := newRuntime(upgradeRefDir, nil, ll2Refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcUpgradeRef := New(rtUpgradeRef, nil)
+	retainedLL2, ok := ByID(svcUpgradeRef.List(), "beeftv-plugin-ll2")
+	if !ok {
+		t.Fatal("expected referenced legacy bundled beeftv-plugin-ll2 to be retained on upgrade")
+	}
+	if retainedLL2.Status != StatusEnabled || retainedLL2.Error != "" {
+		t.Fatalf("expected retained legacy LL2 to stay StatusEnabled with no LoadError, got %#v", retainedLL2)
+	}
+	if retainedLL2.Retention == nil || !retainedLL2.Retention.Retired {
+		t.Fatalf("expected retained legacy LL2 to carry Retired retention view, got %#v", retainedLL2.Retention)
+	}
+	if retainedLL2.PackageDir != "" || retainedLL2.Manifest.Client != "" || len(retainedLL2.SkillDirs) != 0 || !retainedLL2.Management.BuiltInInterface {
+		t.Fatalf("expected declarative-only retained LL2 to clear missing PackageDir/Client/SkillDirs and act as BuiltInInterface, got dir=%q client=%q skills=%v mgmt=%#v", retainedLL2.PackageDir, retainedLL2.Manifest.Client, retainedLL2.SkillDirs, retainedLL2.Management)
+	}
+	if _, resolved := svcUpgradeRef.Registry().Resolve("ll2-seedance-video"); !resolved {
+		t.Fatal("expected retained ll2-seedance-video declarative provider to remain executable")
+	}
+	if item := findProvider(svcUpgradeRef.ProviderCatalog("user.custom-channel", "", true), "ll2-seedance-video"); item == nil || !item.Enabled {
+		t.Fatalf("expected retained ll2-seedance-video to remain enabled in ProviderCatalog, got %#v", item)
+	}
+
+	// 3. 已配置 LL2 渠道且曾热更新到 .builtin-blobs 的老用户升级重启后，保留完整热更新包并补全 PartnerPresetID="ll2"。
+	hotRefDir := t.TempDir()
+	blobDir, cleanupBlob, err := stageHotUpdatedBuiltinBlob(hotRefDir, "beeftv-plugin-ll2", unpackedLL2, ".", ll2Pkg.SHA256)
+	if err != nil {
+		t.Fatalf("stageHotUpdatedBuiltinBlob failed: %v", err)
+	}
+	_ = cleanupBlob
+	hotRec, err := json.Marshal([]RegistryRecord{{
+		ID:            "beeftv-plugin-ll2",
+		Raw:           blobDir.ManifestRaw,
+		Source:        OriginOfficial,
+		PackageDir:    blobDir.RootDir,
+		PackageSpec:   "beeftv-plugin-ll2",
+		PackageSHA256: blobDir.SHA256,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(hotRefDir, "plugin_registry.json"), hotRec, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rtHotRef, err := newRuntime(hotRefDir, nil, ll2Refs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcHotRef := New(rtHotRef, nil)
+	hotLL2, ok := ByID(svcHotRef.List(), "beeftv-plugin-ll2")
+	if !ok || hotLL2.Status != StatusEnabled || hotLL2.PartnerPresetID != "ll2" || !strings.Contains(hotLL2.PackageDir, ".builtin-blobs") {
+		t.Fatalf("expected referenced hot-updated LL2 to survive upgrade with PartnerPresetID=ll2, got %#v", hotLL2)
+	}
+
+	// 4. 较旧磁盘缓存被较新随包 registry.json 覆盖时，不得把未收录进随包快照的在期动态伙伴误判为“已从远端下架”而裁剪；
+	//    只有真正较新（或同新鲜度）的远端缓存明确移除了该伙伴时才执行裁剪。
+	if _, ok := BundledSampleDir("beeftv-plugin-market"); !ok {
+		t.Fatal("expected bundled beeftv-plugin-market directory to exist in workspace")
+	}
+	staleCacheDir := t.TempDir()
+	setCuratedRegistryForTest(string(mustJSONForTest(t, map[string]any{
+		"updatedAt": "2026-11-25",
+		"plugins":   []any{},
+		"builtins": []map[string]any{{
+			"id": "beeftv-plugin-acme", "packageName": "beeftv-plugin-acme", "name": "Acme",
+			"version": "1.0.0", "category": "channel", "partner": true, "presetId": "acme",
+			"from": "2026-01-01T00:00:00+08:00", "until": "2030-01-01T00:00:00+08:00",
+			"tarball": server.URL + "/acme-1.0.0.tgz", "sha256": acmeSHA,
+		}},
+	})))
+	rtStaleInit, err := newRuntime(staleCacheDir, nil, emptyRefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svcStaleInit := New(rtStaleInit, nil)
+	svcStaleInit.SetPackageFetcher(tarballFetcher)
+	if errs := svcStaleInit.InstallMissingLiveBuiltins(context.Background(), ""); len(errs) != 0 {
+		t.Fatalf("InstallMissingLiveBuiltins(staleCacheDir) failed: %#v", errs)
+	}
+	// 清空内存注册表缓存，并写入早于随包 registry.json (2026-11-19) 的旧磁盘缓存。
+	setCuratedRegistryForTest("")
+	cachePath := filepath.Join(staleCacheDir, "plugins", "market-registry-cache.json")
+	if err := os.MkdirAll(filepath.Dir(cachePath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(cachePath, mustJSONForTest(t, map[string]any{
+		"updatedAt": "2026-11-01",
+		"plugins":   []any{},
+		"builtins":  []any{},
+	}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rtStaleRestart, err := newRuntime(staleCacheDir, nil, emptyRefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acmeAfterStale, exists := ByID(New(rtStaleRestart, nil).List(), "beeftv-plugin-acme"); !exists || acmeAfterStale.Status != StatusEnabled {
+		t.Fatalf("expected dynamic partner NOT to be pruned when older disk cache is overridden by bundled registry, got exists=%v view=%#v", exists, acmeAfterStale)
+	}
+	// 写入比随包 registry.json 更新的远端缓存且不含 acme，重启后才按已移除裁剪。
+	if err := os.WriteFile(cachePath, mustJSONForTest(t, map[string]any{
+		"updatedAt": "2026-12-06",
+		"plugins":   []any{},
+		"builtins":  []any{},
+	}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rtFreshRemoved, err := newRuntime(staleCacheDir, nil, emptyRefs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, exists := ByID(New(rtFreshRemoved, nil).List(), "beeftv-plugin-acme"); exists {
+		t.Fatal("expected dynamic partner to be pruned when fresher remote cache omits it")
+	}
+
+	// 5. ResolvePartnerKeysURL 拒绝已到期合作伙伴的返佣/官网跳转，同时保留在期合作伙伴正常跳转。
+	setCuratedRegistryForTest(string(mustJSONForTest(t, map[string]any{
+		"updatedAt": "2026-12-05",
+		"plugins":   []any{},
+		"builtins": []map[string]any{
+			{
+				"id": "beeftv-plugin-ll2", "packageName": "beeftv-plugin-ll2", "name": "LL2",
+				"version": "1.2.0", "category": "channel", "partner": true, "presetId": "ll2",
+				"from": "2026-11-03T00:00:00+08:00", "until": "2026-12-04T00:00:00+08:00",
+				"keysUrl": "https://hub.ll2.cn?p=rw6t",
+			},
+			{
+				"id": "beeftv-plugin-ysdui", "packageName": "beeftv-plugin-ysdui", "name": "银盛云枢壹算",
+				"version": "1.0.4", "category": "channel", "partner": true, "presetId": "ysdui",
+				"from": "2026-11-14T00:00:00+08:00", "until": "2030-01-14T00:00:00+08:00",
+				"keysUrl": "https://www.ysdui.cn/",
+			},
+		},
+	})))
+	if gotURL, err := ResolvePartnerKeysURL(context.Background(), t.TempDir(), "ll2"); err == nil {
+		t.Fatalf("expected ResolvePartnerKeysURL(ll2) to reject expired partner, got %q", gotURL)
+	}
+	if gotURL, err := ResolvePartnerKeysURL(context.Background(), t.TempDir(), "beeftv-plugin-ll2"); err == nil {
+		t.Fatalf("expected ResolvePartnerKeysURL(beeftv-plugin-ll2) to reject expired partner, got %q", gotURL)
+	}
+	if gotURL, err := ResolvePartnerKeysURL(context.Background(), t.TempDir(), "ysdui"); err != nil || gotURL != "https://www.ysdui.cn/" {
+		t.Fatalf("expected ResolvePartnerKeysURL(ysdui) to return live URL, got url=%q err=%v", gotURL, err)
 	}
 }

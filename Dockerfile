@@ -20,7 +20,6 @@ COPY backend/internal/providerpreset/video_contracts.json /app/backend/internal/
 COPY docs/content/docs/plugins/plugin-development.mdx /app/docs/content/docs/plugins/plugin-development.mdx
 COPY docs/content/docs/plugins/plugin-reference.mdx /app/docs/content/docs/plugins/plugin-reference.mdx
 COPY docs/content/docs/plugins/skills.mdx /app/docs/content/docs/plugins/skills.mdx
-COPY plugin-packages/beeftv-plugin-ll2/client /app/plugin-packages/beeftv-plugin-ll2/client
 COPY plugin-packages/beeftv-plugin-ysdui/client /app/plugin-packages/beeftv-plugin-ysdui/client
 COPY web ./
 ARG BUILD_VERSION

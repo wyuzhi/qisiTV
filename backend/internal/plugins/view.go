@@ -146,6 +146,9 @@ func manifestView(raw []byte, metadata protocol.Metadata, source string) Manifes
 
 func viewFromRecord(item Record) View {
 	manifest := manifestView(item.Raw, item.Metadata, item.Source)
+	if strings.TrimSpace(item.PackageDir) == "" && item.Retention != nil && item.Retention.Retired {
+		manifest.Client = ""
+	}
 	manifest.Revision = item.PackageSHA256
 	return View{
 		Manifest:        manifest,

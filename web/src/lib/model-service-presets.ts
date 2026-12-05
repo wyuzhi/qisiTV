@@ -8,7 +8,6 @@ import { serviceCredentialGuide } from "@/lib/service-credentials";
 import {
     BUILTIN_PRESETS,
     COMPATIBLE_CANDIDATES,
-    LL2_CHANNEL_ID,
     YSDUI_CHANNEL_ID,
     allKnownBuiltinPresets,
     builtinPreset,
@@ -18,7 +17,7 @@ import {
     upgradeBuiltinModelProfile,
 } from "@/lib/builtin-service-presets";
 
-export type ModelServicePresetId = "compatible" | "openai" | "gemini" | "ark" | typeof LL2_CHANNEL_ID | typeof YSDUI_CHANNEL_ID | (string & {});
+export type ModelServicePresetId = "compatible" | "openai" | "gemini" | "ark" | typeof YSDUI_CHANNEL_ID | (string & {});
 
 export type ModelServicePresetItem = {
     id: ModelServicePresetId;
@@ -56,7 +55,7 @@ function makeBuiltinPresetEntry(id: string): ModelServicePresetItem {
         },
         get icon() {
             const raw = builtinPreset(id)?.icon;
-            if (id === LL2_CHANNEL_ID && (!raw || raw === "OpenAI")) return "LL2";
+            if (id === "ll2" && (!raw || raw === "OpenAI")) return "LL2";
             return raw ?? "OpenAI";
         },
         get baseUrl() {
@@ -64,7 +63,8 @@ function makeBuiltinPresetEntry(id: string): ModelServicePresetItem {
         },
         get website() {
             const entry = builtinPreset(id);
-            return entry?.keysUrl ?? entry?.websiteUrl;
+            if (!entry || !isBuiltinPartnerLiveAt(entry)) return undefined;
+            return entry.keysUrl ?? entry.websiteUrl;
         },
         apiFormat: "openai",
     };
@@ -118,16 +118,18 @@ export function standardServicePresets(): ModelServicePresetItem[] {
     return [COMPATIBLE_PRESET, ...DIRECT_SERVICE_PRESETS];
 }
 
-export function presetKeysUrl(id: ModelServicePresetId): string | undefined {
-    return builtinPreset(id)?.keysUrl;
+export function presetKeysUrl(id: ModelServicePresetId, nowMs = Date.now()): string | undefined {
+    const entry = builtinPreset(id);
+    return entry && isBuiltinPartnerLiveAt(entry, nowMs) ? entry.keysUrl : undefined;
 }
 
 export function presetPluginId(id: ModelServicePresetId): string | undefined {
     return builtinPreset(id)?.pluginId;
 }
 
-export function presetPromoText(id: ModelServicePresetId): string | undefined {
-    return builtinPreset(id)?.promoText;
+export function presetPromoText(id: ModelServicePresetId, nowMs = Date.now()): string | undefined {
+    const entry = builtinPreset(id);
+    return entry && isBuiltinPartnerLiveAt(entry, nowMs) ? entry.promoText : undefined;
 }
 
 export const CAPABILITY_LABELS: Record<ModelCapability, string> = { text: "文本", image: "图片", video: "视频", audio: "音频" };
@@ -208,10 +210,6 @@ export function createPluginServiceChannel(service: ModelProtocolDefinition, cha
         baseUrl: service.baseUrl || "",
         interfaceType: service.value,
     };
-}
-
-export function ll2ProtocolsAvailable(protocols: ModelProtocolDefinition[]): boolean {
-    return builtinProtocolsAvailable(LL2_CHANNEL_ID, protocols);
 }
 
 export function ysduiProtocolsAvailable(protocols: ModelProtocolDefinition[]): boolean {

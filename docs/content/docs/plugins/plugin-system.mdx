@@ -69,14 +69,14 @@ BeefTV 不使用 JS 沙箱隔离第三方脚本（`pi.extensions` 与本机进�
 
 - `GET /api/plugins/updates` 比较已安装版本和 npm 或精选列表上的版本，插件中心据此显示「更新到 vX」。
 - 精选列表 `plugins` 里带 `tarball` 和 `sha256` 的条目由 BeefTV 维护。后端启动一分钟后检查一次，之后每 6 小时检查一次，有新登记的版本就自动更新，并校验 `sha256`。用户安装时写明版本的（比如 `beeftv-plugin-example@1.0.0`）不自动更新；用户点更新时换成最新版，之后不再固定版本。
-- 精选列表 `builtins` 登记官方内置插件与合作渠道插件（`partner: true`）。处于 `from` 至 `until` 合作期内的渠道插件由后台自动校验 `sha256` 预装与热更新；`GET /api/plugins/partners` 只读返回合作状态、HTTPS 领 Key 链接与已校验缓存图标（管理员可通过 `POST /api/plugins/partners/sync` 触发同步）。合作期结束后从新建连接列表隐藏，已保存渠道继续可用。
+- 精选列表 `builtins` 登记官方内置插件与合作渠道插件（`partner: true`）。处于 `from` 至 `until` 合作期内的渠道插件由后台自动校验 `sha256` 预装与热更新；`GET /api/plugins/partners` 只读返回合作状态、HTTPS 领 Key 链接与已校验缓存图标（管理员可通过 `POST /api/plugins/partners/sync` 触发同步）。合作期结束后自动从新建连接列表与未配置用户的插件中心隐藏，未被引用的动态伙伴包会在下次启动时自动清理，已保存渠道与待取回任务继续可用。
 - 精选列表 `packages` 里只写 npm 包名，卡片信息从 npm 读，由用户自己更新。
 
 ## 自带的应用插件
 
 | 插件 | 位置 | 说明 |
 | --- | --- | --- |
-| `beeftv-plugin-market`、`beeftv-plugin-ll2`、`beeftv-plugin-ysdui` | `plugin-packages/`，列在 `bundled-plugin-dirs.txt` | 随安装包预装并默认启用 |
+| `beeftv-plugin-market`、`beeftv-plugin-ysdui` | `plugin-packages/`，列在 `bundled-plugin-dirs.txt` | 随安装包预装并默认启用；后续合作渠道统一经 `beeftv-plugins` 在线热更新分发 |
 | `beeftv-plugin-character-replacement`、`beeftv-plugin-comfyui`、`beeftv-plugin-runninghub`、`beeftv-plugin-prompt-optimizer`、`beeftv-plugin-eagle-asset-connector`、`beeftv-plugin-ai-art-critique`、`beeftv-plugin-media-conversion` | `Sunnyender-org/beeftv-plugins` | 在线安装，不随安装包附带 |
 | `beeftv-plugin-sticky-note`、`beeftv-plugin-ecommerce-hero` | `Sunnyender-org/beeftv-plugins` | 开发样板 |
 | `beeftv-plugin-slot-test` | `plugin-packages/` | 每个挂点各挂一项的开发自检，不进精选列表，也不随安装包附带 |

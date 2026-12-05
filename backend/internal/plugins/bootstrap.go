@@ -189,11 +189,20 @@ func (c *Runtime) reconcileBuiltIns(stored []RegistryRecord) ([]RegistryRecord, 
 		c.cleanupBuiltinBlobsOnBoot(id, pkg.SHA256, adoptedHot)
 		byID[id] = next
 	}
+	now := time.Now()
 	for id, record := range byID {
 		if _, shipped := builtInIDs[id]; shipped || !IsBuiltInSource(record.Source) || !validCuratedBuiltinID(id) {
 			continue
 		}
-		reconciled, valid := c.reconcileDynamicBuiltinOnBoot(record)
+		partnerState := c.localCuratedPartnerState(id, now)
+		configured, pending := snapshot.total(record)
+		hasRefs := c.references == nil || snapshot.unavailable || configured > 0 || pending > 0
+		expiredOrRemoved := partnerState == localPartnerExpired || partnerState == localPartnerRemoved
+		if expiredOrRemoved && !hasRefs {
+			c.cleanupBuiltinBlobsOnBoot(id, "", false)
+			continue
+		}
+		reconciled, valid := c.reconcileDynamicBuiltinOnBoot(record, expiredOrRemoved)
 		if !valid {
 			continue
 		}
@@ -319,6 +328,21 @@ func (c *Runtime) reconcileStoredRecordOnStartup(record RegistryRecord) Registry
 					return updated
 				}
 			}
+		}
+	}
+	if IsBuiltInSource(record.Source) {
+		if strings.TrimSpace(record.PackageDir) != "" {
+			if info, err := os.Stat(record.PackageDir); err != nil || !info.IsDir() {
+				record.PackageDir = ""
+				record.SkillDirs = nil
+				record.UpdatedAt = now
+			}
+		}
+		// 纯声明式保留的退役官方内置插件已无客户端包目录，清理此前遗留的客户端/包目录加载报错，避免把可用协议卡死在 StatusInvalid。
+		if strings.TrimSpace(record.PackageDir) == "" && strings.TrimSpace(record.LoadError) != "" {
+			record.LoadError = ""
+			record.LoadErrorStage = ""
+			record.UpdatedAt = now
 		}
 	}
 	if strings.TrimSpace(record.LoadError) != "" && isTransientPluginLoadError(record.LoadError, record.LoadErrorStage) {

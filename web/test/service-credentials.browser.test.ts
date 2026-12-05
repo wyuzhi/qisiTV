@@ -105,7 +105,7 @@ test("vendor shortcuts are discoverable and async address details do not shift t
         for (const viewport of [{ width: 1000, height: 560 }, { width: 390, height: 650 }, { width: 1120, height: 900 }]) {
             await page.setViewportSize(viewport);
             const primary = sidebar.locator(".model-service-provider");
-            expect(await primary.count()).toBe(6);
+            expect(await primary.count()).toBe(5);
             const clippedRows = await primary.evaluateAll((rows) => {
                 const body = rows[0].closest(".model-service-body")!.getBoundingClientRect();
                 return rows.filter((row) => {

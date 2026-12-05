@@ -3,13 +3,18 @@ import { WorkspacePage } from "@/components/layout/workspace-page";
 import { App, Button, Modal, Select, Typography } from "antd";
 import { Switch } from "@/components/ui/base/switch";
 import { BookOpen, Cable, PlugZap, RefreshCw, Settings2, SlidersHorizontal, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { EmptyState } from "@/components/ui/product/empty-state";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { PluginMarkdown } from "./plugin-markdown";
 import { PluginCard } from "./plugin-card";
 
+import {
+    getBuiltinPresetsVersion,
+    isHiddenExpiredPartnerPlugin,
+    subscribeBuiltinPresets,
+} from "@/lib/builtin-service-presets";
 import { listRegisteredPlugins } from "@/lib/plugins/plugin-registry";
 import "@/lib/plugins/builtin";
 import { isOfficialApplicationPluginId } from "@/lib/plugins/official-applications";
@@ -25,7 +30,8 @@ import {
     type BackendPlugin,
     type PluginUpdateCheck,
 } from "@/services/api/plugins";
-import { setPluginActivation, syncPluginsFromBackend } from "@/services/plugin-sync";
+import { setPluginActivation, syncPartnerCatalogFromBackend, syncPluginsFromBackend } from "@/services/plugin-sync";
+import { useConfigStore } from "@/stores/use-config-store";
 import { usePluginStore } from "@/stores/use-plugin-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { isLocalRuntimeMode } from "@/lib/runtime-mode";
@@ -63,6 +69,8 @@ export default function PluginsPage() {
     const { message } = App.useApp();
     const user = useUserStore((state) => state.user);
     const features = useUserStore((state) => state.features);
+    const configuredChannels = useConfigStore((state) => state.config.channels);
+    const partnerCatalogRev = useSyncExternalStore(subscribeBuiltinPresets, getBuiltinPresetsVersion, getBuiltinPresetsVersion);
     const localRuntime = isLocalRuntimeMode() || workspaceCapabilities().local;
     const visibleProtocolSectionMeta = interfaceSectionMeta;
     const installations = usePluginStore((state) => state.installations);
@@ -109,6 +117,7 @@ export default function PluginsPage() {
 
     const reloadBackendPlugins = async () => {
         setBackendPluginsLoading(true);
+        void syncPartnerCatalogFromBackend().catch(() => undefined);
         try {
             const result = await syncPluginsFromBackend();
             setBackendPlugins(result.plugins || []);
@@ -136,13 +145,29 @@ export default function PluginsPage() {
     }, [builtinPlugins, remotePlugins]);
     const backendPluginById = useMemo(() => new Map(backendPlugins.map((plugin) => [plugin.manifest.id, plugin])), [backendPlugins]);
 
+    const visibleRegisteredPlugins = useMemo(() => {
+        void partnerCatalogRev;
+        return registeredPlugins.filter((plugin) => {
+            const remote = backendPluginById.get(plugin.manifest.id);
+            if (isBuiltInInterface(remote)) return false;
+            if (isHiddenExpiredPartnerPlugin(plugin.manifest.id, {
+                source: remote?.source ?? plugin.source,
+                providerIds: (plugin.manifest.contributes.providers || []).map((provider) => provider.id),
+                channels: configuredChannels,
+            })) {
+                return false;
+            }
+            const isApplicationPlugin =
+                remote?.management.kind === "application" ||
+                isOfficialApplicationPluginId(plugin.manifest.id);
+            return user?.role === "admin" || features.systemPluginsVisibleToUsers || isApplicationPlugin;
+        });
+    }, [backendPluginById, configuredChannels, features.systemPluginsVisibleToUsers, partnerCatalogRev, registeredPlugins, user?.role]);
+
     const filteredPlugins = useMemo(() => {
         const normalizedSearch = search.trim().toLocaleLowerCase();
-        return registeredPlugins.filter((plugin) => {
-            if (isBuiltInInterface(backendPluginById.get(plugin.manifest.id))) return false;
+        return visibleRegisteredPlugins.filter((plugin) => {
             const state = pluginStates[plugin.manifest.id];
-            const isApplicationPlugin = backendPluginById.get(plugin.manifest.id)?.management.kind === "application" || isOfficialApplicationPluginId(plugin.manifest.id);
-            if (user?.role !== "admin" && !features.systemPluginsVisibleToUsers && !isApplicationPlugin) return false;
             const installation = installations.find((item) => item.manifest.id === plugin.manifest.id);
             const enabled = state?.effectiveEnabled ?? Boolean(installation?.enabled);
             const manifest = plugin.manifest;
@@ -155,7 +180,7 @@ export default function PluginsPage() {
             if (statusFilter === "disabled" && enabled) return false;
             return true;
         });
-    }, [backendPluginById, categoryFilter, features.systemPluginsVisibleToUsers, installations, localRuntime, pluginStates, registeredPlugins, search, statusFilter, originFilter, user?.role]);
+    }, [categoryFilter, installations, originFilter, pluginStates, search, statusFilter, visibleRegisteredPlugins]);
 
     const pluginSections = useMemo(
         () =>
@@ -179,22 +204,15 @@ export default function PluginsPage() {
     };
 
     const categoryCounts = useMemo(() => {
-        const visiblePlugins = registeredPlugins.filter((plugin) => {
-            if (isBuiltInInterface(backendPluginById.get(plugin.manifest.id))) return false;
-            const isApplicationPlugin =
-                backendPluginById.get(plugin.manifest.id)?.management.kind === "application" ||
-                isOfficialApplicationPluginId(plugin.manifest.id);
-            return user?.role === "admin" || features.systemPluginsVisibleToUsers || isApplicationPlugin;
-        });
-        const counts: Record<string, number> = { all: visiblePlugins.length, interface: 0, other: 0 };
-        for (const plugin of visiblePlugins) {
+        const counts: Record<string, number> = { all: visibleRegisteredPlugins.length, interface: 0, other: 0 };
+        for (const plugin of visibleRegisteredPlugins) {
             for (const section of visibleProtocolSectionMeta) {
                 if (pluginMatchesCategory(plugin.manifest, section.key)) counts[section.key] += 1;
             }
             if (pluginMatchesCategory(plugin.manifest, "other")) counts.other += 1;
         }
         return counts;
-    }, [backendPluginById, features.systemPluginsVisibleToUsers, localRuntime, registeredPlugins, user?.role, visibleProtocolSectionMeta]);
+    }, [visibleProtocolSectionMeta, visibleRegisteredPlugins]);
 
     const settingsPlugin = settingsPluginId ? registeredPlugins.find((plugin) => plugin.manifest.id === settingsPluginId) : undefined;
     const settingsInstallation = settingsPlugin ? installations.find((item) => item.manifest.id === settingsPlugin.manifest.id) : undefined;
