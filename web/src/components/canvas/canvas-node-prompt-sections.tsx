@@ -339,12 +339,13 @@ export function CanvasNodePromptEditorSection({
                     references={resolvedMentionReferences}
                     theme={theme}
                     videoModeState={videoModeState}
+                    videoAudioOnlyNodeIds={mode === "video" ? node.metadata?.videoAudioOnlyNodeIds : undefined}
                     onInsert={onInsertReference}
                     onRemove={(reference) => onRemoveReference?.(node.id, reference)}
                     onReorder={onReorderReferences ? (orderedNodeIds) => onReorderReferences(node.id, orderedNodeIds) : undefined}
                     onReplaceReference={onReplaceReference ? (oldReference, sourceNodeId) => onReplaceReference(node.id, oldReference, sourceNodeId) : undefined}
                     onReplaceReferenceFiles={onReplaceReferenceFiles ? (oldReference, files) => onReplaceReferenceFiles(node.id, oldReference, files) : undefined}
-                    onVideoMetadataChange={(patch) => onConfigChange(node.id, patch)}
+                    onVideoMetadataChange={mode === "video" ? (patch) => onConfigChange(node.id, patch) : undefined}
                 />
                 {mode === "audio" && audioNodeState?.autoVideoDubbing ? (
                     <CanvasAudioAutoDubbingBanner theme={theme} />

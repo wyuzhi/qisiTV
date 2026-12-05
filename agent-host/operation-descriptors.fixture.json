@@ -4854,7 +4854,7 @@
       "additionalProperties": false,
       "properties": {
         "apiFormat": {
-          "description": "基础格式：openai / anthropic / gemini，默认 openai",
+          "description": "基础格式：openai / claude / gemini（兼容 anthropic），默认 openai",
           "type": "string"
         },
         "apiKey": {
@@ -4949,7 +4949,7 @@
   {
     "id": "workspace.settings.get",
     "category": "workspace",
-    "summary": "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音与提示音样式、画布交互偏好、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
+    "summary": "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音与提示音样式、画布交互偏好、本地 Whisper 字幕服务、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
     "readOnly": true,
     "scope": "workspace_read",
     "params": {
@@ -4968,7 +4968,7 @@
   {
     "id": "workspace.settings.update",
     "category": "workspace",
-    "summary": "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音开关与提示音样式、画布偏好、反推提示词、单画布容量上限、默认模型；内置助手修改自定义自动下载目录或网络代理模式时需用户确认",
+    "summary": "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音开关与提示音样式、画布偏好、反推提示词、本地 Whisper 字幕服务、单画布容量上限、默认模型；内置助手修改自定义自动下载目录、网络代理模式或非空本地 Whisper 地址时需用户确认",
     "readOnly": false,
     "scope": "workspace_read",
     "params": {
@@ -5049,6 +5049,10 @@
         },
         "imageReversePrompt": {
           "description": "自定义图片反推默认指令；传空字符串恢复默认",
+          "type": "string"
+        },
+        "localWhisperBaseUrl": {
+          "description": "本地 whisper.cpp 字幕转写服务地址（仅限本机或局域网 http/https，如 http://127.0.0.1:8178；传空字符串清空，修改需用户确认）",
           "type": "string"
         },
         "networkProxyMode": {

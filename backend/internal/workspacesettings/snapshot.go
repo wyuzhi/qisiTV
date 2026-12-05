@@ -82,6 +82,7 @@ type FullUpdate struct {
 	CanvasMediaPerformance    *string             `json:"canvasMediaPerformance,omitempty"`
 	ImageReversePrompt        *string             `json:"imageReversePrompt,omitempty"`
 	VideoReversePrompt        *string             `json:"videoReversePrompt,omitempty"`
+	LocalWhisperBaseURL       *string             `json:"localWhisperBaseUrl,omitempty"`
 	CanvasDocumentLimitMB     *int64              `json:"canvasDocumentLimitMB,omitempty"`
 	NetworkProxyMode          *string             `json:"networkProxyMode,omitempty"`
 	DefaultModels             *DefaultModelsPatch `json:"defaultModels,omitempty"`
@@ -102,7 +103,8 @@ func (u FullUpdate) HasPreferencePatch() bool {
 		u.CanvasAgentFollow != nil ||
 		u.CanvasMediaPerformance != nil ||
 		u.ImageReversePrompt != nil ||
-		u.VideoReversePrompt != nil
+		u.VideoReversePrompt != nil ||
+		u.LocalWhisperBaseURL != nil
 }
 
 // PreferencePatch extracts the subset stored in workspace-preferences.json.
@@ -122,17 +124,21 @@ func (u FullUpdate) PreferencePatch() Patch {
 		CanvasMediaPerformance:    u.CanvasMediaPerformance,
 		ImageReversePrompt:        u.ImageReversePrompt,
 		VideoReversePrompt:        u.VideoReversePrompt,
+		LocalWhisperBaseURL:       u.LocalWhisperBaseURL,
 	}
 }
 
 // RequiresApproval reports whether applying this update from the built-in
 // assistant should require explicit owner confirmation (custom host directory
-// writes or network proxy mode changes).
+// writes, local Whisper URL, or network proxy mode changes).
 func (u FullUpdate) RequiresApproval() bool {
 	if u.NetworkProxyMode != nil && strings.TrimSpace(*u.NetworkProxyMode) != "" {
 		return true
 	}
 	if u.AutoDownloadDirectory != nil && strings.TrimSpace(*u.AutoDownloadDirectory) != "" {
+		return true
+	}
+	if u.LocalWhisperBaseURL != nil && strings.TrimSpace(*u.LocalWhisperBaseURL) != "" {
 		return true
 	}
 	return false

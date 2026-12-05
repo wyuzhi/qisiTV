@@ -77,6 +77,8 @@ func proxyCustomRelayRequestWithService(c *gin.Context, policy app.RuntimeReques
 	apiFormat := strings.ToLower(strings.TrimSpace(c.GetHeader("X-Canvas-Upstream-Format")))
 	if apiFormat == "" {
 		apiFormat = "openai"
+	} else if apiFormat == "anthropic" {
+		apiFormat = "claude"
 	}
 	if err := authorizeCustomRelay(c.Request.Method, target, apiFormat, c.GetHeader("Content-Type")); err != nil {
 		fail(c, http.StatusForbidden, err)

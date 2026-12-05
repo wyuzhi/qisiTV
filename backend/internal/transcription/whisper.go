@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -44,10 +45,62 @@ type Client struct {
 	WordTimestamps bool
 }
 
+var defaultLocalWhisperClient = &http.Client{
+	Timeout:   20 * time.Minute,
+	Transport: newLocalWhisperTransport(),
+}
+
+// newLocalWhisperTransport enforces proxy-free direct connections and dial-time
+// IP pinning to loopback/RFC1918/ULA addresses so LAN audio never leaks through
+// HTTP_PROXY or resolves to public / cloud-metadata / link-local hosts.
+func newLocalWhisperTransport() *http.Transport {
+	dialer := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+	return &http.Transport{
+		Proxy: nil,
+		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if !localWhisperPrivateUpstreamsAllowed() {
+				return nil, fmt.Errorf("当前部署已禁止访问本机或局域网转写服务")
+			}
+			host, port, err := net.SplitHostPort(address)
+			if err != nil {
+				return nil, err
+			}
+			var ips []net.IP
+			if literal := net.ParseIP(host); literal != nil {
+				ips = []net.IP{literal}
+			} else {
+				resolved, lookupErr := net.DefaultResolver.LookupIP(ctx, "ip", host)
+				if lookupErr != nil {
+					return nil, lookupErr
+				}
+				ips = resolved
+			}
+			if len(ips) == 0 {
+				return nil, fmt.Errorf("本地转写服务主机未解析出可用地址")
+			}
+			for _, ip := range ips {
+				if !isAllowedLocalWhisperIP(ip) {
+					return nil, fmt.Errorf("本地 Whisper 仅允许连接本机或局域网地址，已阻止访问 %s", ip.String())
+				}
+			}
+			var firstErr error
+			for _, ip := range ips {
+				conn, dialErr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+				if dialErr == nil {
+					return conn, nil
+				}
+				if firstErr == nil {
+					firstErr = dialErr
+				}
+			}
+			return nil, firstErr
+		},
+	}
+}
+
 func NewClient(baseURL string) *Client {
 	return &Client{
 		BaseURL: strings.TrimRight(strings.TrimSpace(baseURL), "/"),
-		HTTP:    &http.Client{Timeout: 20 * time.Minute},
 	}
 }
 
@@ -73,7 +126,14 @@ func (c *Client) Transcribe(ctx context.Context, wavPath string, language string
 
 func (c *Client) doTranscribe(ctx context.Context, wavPath string, language string, requestWordGranularity bool) (Transcript, int, string, error) {
 	httpClient := c.HTTP
-	if httpClient == nil {
+	if c.Model == "" {
+		if _, err := ValidateLocalWhisperBaseURL(c.BaseURL); err != nil {
+			return Transcript{}, 0, "", err
+		}
+		if httpClient == nil {
+			httpClient = defaultLocalWhisperClient
+		}
+	} else if httpClient == nil {
 		httpClient = &http.Client{Timeout: 20 * time.Minute}
 	}
 	var body bytes.Buffer

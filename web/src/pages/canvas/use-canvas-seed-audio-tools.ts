@@ -4,11 +4,14 @@ import { nanoid } from "nanoid";
 import type { AudioStemSeparationSubmitOptions } from "@/components/canvas/canvas-audio-stem-separation-dialog";
 import type { VideoDubbingSubmitOptions } from "@/components/canvas/canvas-video-dubbing-dialog";
 import type { VideoTranslationSubmitOptions } from "@/components/canvas/canvas-video-translation-dialog";
+import { registerVideoAudioReferenceExtractor } from "@/components/canvas/canvas-node-generation-hydrate";
 import { audioMimeType } from "@/lib/audio-generation";
 import { clearInPlaceMediaOutputMetadata } from "@/lib/canvas/canvas-project-generation";
 import { mediaResultMetadata } from "@/lib/canvas/canvas-node-semantics";
 import { isCanvasNodeGenerating } from "@/lib/canvas/canvas-node-task-state";
 import { extractReferenceAudioFromVideoForTool } from "@/lib/canvas/extract-video-audio";
+
+registerVideoAudioReferenceExtractor(extractReferenceAudioFromVideoForTool);
 import { generationErrorMessage } from "@/lib/generation-error";
 import { formatSeedAudioStemLabel, translationLanguageLabel } from "@/lib/seed-audio-tools";
 import { parseSubtitleText } from "@/lib/timeline/srt-parser";

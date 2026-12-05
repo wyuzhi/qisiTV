@@ -200,3 +200,84 @@ func TestPrepareWAVWithRealFFmpeg(t *testing.T) {
 		t.Fatalf("wav missing: %v %+v", err, info)
 	}
 }
+
+func TestValidateLocalWhisperBaseURLAndProviderOverride(t *testing.T) {
+	for _, valid := range []string{
+		"",
+		"http://127.0.0.1:8178",
+		"http://localhost:8178/api/",
+		"https://192.168.1.20:8178",
+		"http://whisper.local:8178",
+	} {
+		if _, err := ValidateLocalWhisperBaseURL(valid); err != nil {
+			t.Fatalf("expected valid URL %q, got error %v", valid, err)
+		}
+	}
+	for _, invalid := range []string{
+		"http://169.254.169.254/latest/meta-data",
+		"https://example.com/v1",
+		"http://user:pass@127.0.0.1:8178",
+		"http://127.0.0.1:8178?token=abc",
+		"http://.local:8178",
+		"http://foo..local:8178",
+		"http://-bad.local:8178",
+		"file:///etc/passwd",
+		"ftp://127.0.0.1:8178",
+	} {
+		if _, err := ValidateLocalWhisperBaseURL(invalid); err == nil {
+			t.Fatalf("expected invalid URL %q to be rejected", invalid)
+		}
+	}
+
+	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "false")
+	if _, err := ValidateLocalWhisperBaseURL("http://127.0.0.1:8178"); err == nil {
+		t.Fatal("expected local Whisper rejected when CANVAS_ALLOW_PRIVATE_UPSTREAMS=false")
+	}
+	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "")
+
+	t.Setenv(BaseURLEnv, "http://127.0.0.1:9000")
+	SetLocalWhisperBaseURLProvider(func() string { return "http://127.0.0.1:8178/" })
+	defer SetLocalWhisperBaseURLProvider(nil)
+	if got := ResolveLocalWhisperBaseURL(); got != "http://127.0.0.1:8178" {
+		t.Fatalf("ResolveLocalWhisperBaseURL() = %q, want persisted override http://127.0.0.1:8178", got)
+	}
+	SetLocalWhisperBaseURLProvider(func() string { return "" })
+	if got := ResolveLocalWhisperBaseURL(); got != "http://127.0.0.1:9000" {
+		t.Fatalf("ResolveLocalWhisperBaseURL() = %q, want env fallback http://127.0.0.1:9000", got)
+	}
+}
+
+func TestLocalWhisperTransportIgnoresProxyAndBlocksUnsafeIPs(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"language":"zh","segments":[{"start":0.0,"end":1.0,"text":"离线成功"}]}`))
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	wav := filepath.Join(dir, "audio16k.wav")
+	if err := os.WriteFile(wav, []byte("RIFF"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// Poison HTTP_PROXY to prove default local Whisper transport never routes LAN audio via proxy.
+	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
+	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
+	tr, err := NewClient(server.URL).Transcribe(context.Background(), wav, "zh")
+	if err != nil {
+		t.Fatalf("expected proxy-free direct local Whisper request to succeed, got %v", err)
+	}
+	if len(tr.Segments) != 1 || tr.Segments[0].Text != "离线成功" {
+		t.Fatalf("unexpected transcript: %+v", tr)
+	}
+
+	// DialContext must hard-block public and link-local/cloud-metadata IPs.
+	transport := newLocalWhisperTransport()
+	for _, blockedAddr := range []string{"8.8.8.8:80", "169.254.169.254:80", "0.0.0.0:80"} {
+		if _, err := transport.DialContext(context.Background(), "tcp", blockedAddr); err == nil {
+			t.Fatalf("expected DialContext to block %s", blockedAddr)
+		}
+	}
+
+	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "false")
+	if _, err := NewClient(server.URL).Transcribe(context.Background(), wav, "zh"); err == nil {
+		t.Fatal("expected Transcribe blocked when CANVAS_ALLOW_PRIVATE_UPSTREAMS=false")
+	}
+}

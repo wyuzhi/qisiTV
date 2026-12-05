@@ -608,6 +608,8 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                 onStemSeparation={readOnly ? undefined : mediaTools.openAudioStemSeparation}
                 onVideoDubbing={readOnly ? undefined : mediaTools.openVideoDubbing}
                 onVideoTranslation={readOnly ? undefined : mediaTools.openVideoTranslation}
+                onSendToTimeline={readOnly ? undefined : (node) => dialogs.setTimelineNodeId(node.id)}
+                onSaveWorkflow={readOnly ? undefined : () => props.workflowsRef.current?.saveSelection()}
             />
         </>
     );

@@ -864,7 +864,11 @@ function capabilityForChannelInterface(interfaceType?: ChannelInterfaceType): Mo
 }
 
 function normalizeApiFormat(apiFormat: unknown): ApiCallFormat {
-    return apiFormat === "gemini" || apiFormat === "claude" ? apiFormat : "openai";
+    if (typeof apiFormat !== "string") return "openai";
+    const normalized = apiFormat.trim().toLowerCase();
+    if (normalized === "gemini") return "gemini";
+    if (normalized === "claude" || normalized === "anthropic") return "claude";
+    return "openai";
 }
 
 function normalizeChannelInterfaceType(value: unknown): ChannelInterfaceType | undefined {

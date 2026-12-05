@@ -25,11 +25,11 @@ import {
     ZoomIn,
     ZoomOut,
 } from "lucide-react";
-import { useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 
 import { CanvasTimelineRuler } from "./canvas-timeline-ruler";
 import type { CanvasTheme } from "@/lib/canvas-theme";
-import { formatTimelineTime } from "@/lib/timeline/timeline-view";
+import { formatTimelineTime, getTimelineClipTitle } from "@/lib/timeline/timeline-view";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { TimelineProject, TimelineTrack } from "@/types/timeline";
 
@@ -271,10 +271,12 @@ export function CanvasTimelineToolbar({
 
 type CanvasTimelineTrackAreaProps = {
     draft: TimelineProject;
+    nodes?: CanvasNodeData[];
     theme: CanvasTheme;
     pxPerMs: number;
     durationMs: number;
     playheadMs: number;
+    playing?: boolean;
     trackWidth: number;
     selectedClipIds: ReadonlySet<string>;
     trackAreaRef: RefObject<HTMLDivElement | null>;
@@ -292,10 +294,12 @@ type CanvasTimelineTrackAreaProps = {
 
 export function CanvasTimelineTrackArea({
     draft,
+    nodes = [],
     theme,
     pxPerMs,
     durationMs,
     playheadMs,
+    playing = false,
     trackWidth,
     selectedClipIds,
     trackAreaRef,
@@ -313,8 +317,21 @@ export function CanvasTimelineTrackArea({
     const [dragOver, setDragOver] = useState(false);
     const [marqueeRect, setMarqueeRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
     const marqueeStartRef = useRef<{ pointerId: number; clientX: number; clientY: number; contentX: number; contentY: number; active: boolean } | null>(null);
-    const trackLabel = (trackId: string) => draft.tracks.find((track) => track.id === trackId)?.label || trackId;
     const isEmpty = draft.clips.length === 0;
+
+    // 播放中当播放头接近或超出当前水平视口边界时自动跟随滚动，避免用户看不到移动中的光标线。
+    useEffect(() => {
+        if (!playing) return;
+        const container = trackAreaRef.current;
+        if (!container || container.clientWidth <= 0) return;
+        const x = Math.round(playheadMs * pxPerMs);
+        const viewLeft = container.scrollLeft;
+        const viewRight = viewLeft + container.clientWidth;
+        const margin = Math.min(80, Math.round(container.clientWidth * 0.15));
+        if (x > viewRight - margin || x < viewLeft) {
+            container.scrollLeft = Math.max(0, x - Math.round(container.clientWidth * 0.25));
+        }
+    }, [playing, playheadMs, pxPerMs, trackAreaRef]);
 
     const handleBackgroundPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
         if (event.button !== 0) return;
@@ -445,7 +462,7 @@ export function CanvasTimelineTrackArea({
                             onPointerUp={onClipPointerUp}
                             onPointerCancel={onClipPointerUp}
                             onClick={(event) => event.stopPropagation()}
-                            title={`${clip.title || track.label} · ${formatTimelineTime(clip.startMs)}~${formatTimelineTime(clip.startMs + clip.durationMs)}`}
+                            title={`${getTimelineClipTitle(clip, nodes)} · ${formatTimelineTime(clip.startMs)}~${formatTimelineTime(clip.startMs + clip.durationMs)}`}
                         >
                             {!isSubtitle ? (
                                 <div
@@ -456,7 +473,7 @@ export function CanvasTimelineTrackArea({
                             ) : null}
                             <span className="pointer-events-none flex min-w-0 flex-1 items-center gap-1 truncate px-2">
                                 {clip.kind === "image" ? <ImageIcon className="size-3 shrink-0 opacity-75" aria-hidden="true" /> : null}
-                                <span className="truncate">{clip.title || trackLabel(clip.trackId)}</span>
+                                <span className="truncate">{getTimelineClipTitle(clip, nodes)}</span>
                             </span>
                             {!isSubtitle ? (
                                 <div
@@ -468,7 +485,7 @@ export function CanvasTimelineTrackArea({
                         </div>
                     );
                 })}
-                <div className="pointer-events-none absolute inset-y-0" style={{ left: Math.round(playheadMs * pxPerMs), width: 2, background: theme.timeline.playhead }} />
+                <div data-timeline-playhead className="pointer-events-none absolute inset-y-0 z-10" style={{ left: Math.round(playheadMs * pxPerMs), width: 2, background: theme.timeline.playhead }} />
             </div>
         );
     };

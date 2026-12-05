@@ -6,12 +6,12 @@ import { WorkspaceStartupError } from "@/components/workspace/workspace-startup-
 import { appPathname } from "@/lib/app-routing";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
-import { hasBuiltinChannelProfileUpgrade } from "@/lib/builtin-service-presets";
-import { applyUserSession, localWorkspaceConfig } from "@/lib/user-session";
+import { applyUserSession } from "@/lib/user-session";
 import { getWorkspaceBootstrap, type WorkspaceBootstrapPayload } from "@/services/api/workspace";
 import { getCanvasHydrationHealth } from "@/services/canvas-hydration-health";
+import { hydrateLocalModelConfig, isApplyingHydratedModelConfig, shouldPersistHydratedModelConfig } from "@/services/local-model-config-hydrator";
 import { hydrateLocalCanvasProjectsFromBackend } from "@/services/local-workspace-repository";
-import { commitModelConfig, flushModelConfig, hydrateModelConfig } from "@/services/model-config-repository";
+import { commitModelConfig, flushModelConfig } from "@/services/model-config-repository";
 import {
     clearWorkspaceStartupFailure,
     consumePrimedWorkspaceBootstrap,
@@ -21,8 +21,10 @@ import {
     subscribeDesktopBootSnapshot,
     type WorkspaceStartupFailure,
 } from "@/services/workspace-startup-state";
-import { normalizeConfigSnapshot, useConfigStore } from "@/stores/use-config-store";
+import { useConfigStore } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
+
+export { hydrateLocalModelConfig, shouldPersistHydratedModelConfig };
 
 export function WorkspaceBootstrapHydrator({ children }: { children: ReactNode }) {
     const hydrated = useUserStore((state) => state.hydrated);
@@ -94,7 +96,7 @@ export function WorkspaceBootstrapHydrator({ children }: { children: ReactNode }
     useEffect(() => {
         let ready = false;
         const unsubscribe = useConfigStore.subscribe((state) => {
-            if (applyingHydratedModelConfig || !shouldSaveLocalModelConfig({ subscriptionReady: ready, modelConfigReady: modelConfigReady.current, channelCount: state.config.channels.length })) return;
+            if (isApplyingHydratedModelConfig() || !shouldSaveLocalModelConfig({ subscriptionReady: ready, modelConfigReady: modelConfigReady.current, channelCount: state.config.channels.length })) return;
             void commitModelConfig(state.config);
         });
         const flush = () => { void flushModelConfig(); };
@@ -167,25 +169,4 @@ export function shouldHydrateCanvasProjects({ embedded, isRetry }: { embedded: b
 
 export function shouldSaveLocalModelConfig({ subscriptionReady, modelConfigReady, channelCount }: { subscriptionReady: boolean; modelConfigReady: boolean; channelCount: number }) {
     return subscriptionReady && modelConfigReady && channelCount > 0;
-}
-
-let applyingHydratedModelConfig = false;
-
-export async function hydrateLocalModelConfig() {
-    const result = await hydrateModelConfig();
-    // 还有没保存的设置修改：界面保留它，等它保存，不用读回的旧快照覆盖。
-    if (result.supersededByLocalEdit) return;
-    const profilesMigrated = hasBuiltinChannelProfileUpgrade(result.config?.channels);
-    const normalizedConfig = localWorkspaceConfig(normalizeConfigSnapshot({ config: result.config }).config);
-    applyingHydratedModelConfig = true;
-    try {
-        useConfigStore.getState().replaceConfig(normalizedConfig);
-    } finally {
-        applyingHydratedModelConfig = false;
-    }
-    if (shouldPersistHydratedModelConfig(result.health) || profilesMigrated) await commitModelConfig(normalizedConfig);
-}
-
-export function shouldPersistHydratedModelConfig(health: string) {
-    return health === "migrated" || health === "recovered";
 }

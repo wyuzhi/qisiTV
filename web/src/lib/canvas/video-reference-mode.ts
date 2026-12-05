@@ -186,8 +186,9 @@ export function resolveVideoReferenceModeState({
     const imageRefs = active.filter((item) => item.kind === "image");
     const characterCount = active.filter((item) => item.kind === "character").length;
     const visualCount = imageRefs.length + characterCount;
-    const videoCount = active.filter((item) => item.kind === "video").length;
-    const audioCount = active.filter((item) => item.kind === "audio").length;
+    const audioOnlyVideoIds = new Set(metadata?.videoAudioOnlyNodeIds ?? []);
+    const videoCount = active.filter((item) => item.kind === "video" && !audioOnlyVideoIds.has(item.nodeId)).length;
+    const audioCount = active.filter((item) => item.kind === "audio" || (item.kind === "video" && audioOnlyVideoIds.has(item.nodeId))).length;
     const maxFrameImages = endFrameSupported ? 2 : 1;
     const allowedFrameAudios = maxFrameAudios;
 

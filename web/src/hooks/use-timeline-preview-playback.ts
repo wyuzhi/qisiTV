@@ -1,6 +1,7 @@
 import { useEffect, useRef, type RefObject } from "react";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { TimelineClip, TimelineTrack } from "@/types/timeline";
+import { getTimelineClipTitle, resolveActiveVisualClip } from "@/lib/timeline/timeline-view";
 import { resolveMediaUrl } from "@/services/file-storage";
 import { cacheResourceObjectUrl } from "@/services/resource-blob-cache";
 import { resourceIdFromStorageKey } from "@/services/api/resources";
@@ -10,6 +11,7 @@ export type TimelinePreviewPlaybackOptions = {
     tracks: TimelineTrack[];
     nodes: CanvasNodeData[];
     playheadMs: number;
+    seekSeq?: number;
     playing: boolean;
     durationMs?: number;
     videoRef: RefObject<HTMLVideoElement | null>;
@@ -56,7 +58,8 @@ class TimelinePreviewPlayback {
     private frame: number | null = null;
     private lastTick: number | null = null;
     private lastPublishAt = 0;
-    private lastPublished: number | null = null;
+    private lastReceivedPlayheadMs: number | null = null;
+    private lastSeekSeq: number | undefined = undefined;
     private pendingElements = new WeakSet<HTMLMediaElement>();
     // 素材加载失败只降级该片段：失败片段退出就绪门槛，避免时钟永久卡在缓冲，
     // 同时不再像以前那样暂停全部媒体（用户看到的是「整条时间线一个素材都不能播放」）。
@@ -73,8 +76,23 @@ class TimelinePreviewPlayback {
         const videoChanged = this.options.activeVideoClipId !== options.activeVideoClipId;
         this.options = options;
         const requested = clamp(options.playheadMs, 0, this.duration());
-        let externalSeek = this.lastPublished === null || Math.abs(requested - this.lastPublished) > 1;
-        if (externalSeek && Math.abs(requested - this.position) > 1) { this.position = requested; this.lastTick = null; }
+        const explicitSeek = options.seekSeq !== undefined && options.seekSeq !== this.lastSeekSeq;
+        const firstMount = this.lastReceivedPlayheadMs === null;
+        const pausedDrift = !this.running && !options.playing && Math.abs(requested - this.position) > 1;
+        // 播放期间由时钟单一持有进度，父组件回流的旧 playheadMs 一律忽略，
+        // 仅接受显式 seekSeq 变更或暂停态拖拽；未传 seekSeq 的旧调用方退回 prop 变更检测。
+        const legacyUnsequencedSeek =
+            options.seekSeq === undefined &&
+            !firstMount &&
+            Math.abs(requested - this.lastReceivedPlayheadMs!) > 1 &&
+            Math.abs(requested - this.position) > 1;
+        let externalSeek = firstMount || explicitSeek || pausedDrift || legacyUnsequencedSeek;
+        this.lastReceivedPlayheadMs = requested;
+        this.lastSeekSeq = options.seekSeq;
+        if (externalSeek && Math.abs(requested - this.position) > 1) {
+            this.position = requested;
+            this.lastTick = null;
+        }
         this.reconcileAudio();
         if (options.playing !== this.requestedPlaying) {
             this.requestedPlaying = options.playing;
@@ -89,12 +107,11 @@ class TimelinePreviewPlayback {
             } else this.pause();
         }
         this.sync(externalSeek);
-        if (videoChanged && !externalSeek) this.syncVideoMetadata();
+        if (videoChanged && !externalSeek) this.syncVideoMetadata(true);
     }
 
     private publish() {
-        this.lastPublished = Math.round(this.position);
-        this.options.onPlayheadChange(this.lastPublished);
+        this.options.onPlayheadChange(Math.round(this.position));
     }
 
     private tick = (now: number) => {
@@ -118,7 +135,7 @@ class TimelinePreviewPlayback {
         if (this.position >= this.duration()) { this.publish(); this.pause(); this.options.onRequestPause(); return; }
         // Publish a boundary once so the parent mounts the next video. While it
         // buffers, subsequent ticks hold this exact position and publish nothing.
-        if (boundary !== undefined || now - this.lastPublishAt >= 80) { this.lastPublishAt = now; this.publish(); }
+        if (boundary !== undefined || now - this.lastPublishAt >= 33) { this.lastPublishAt = now; this.publish(); }
         this.frame = requestAnimationFrame(this.tick);
     };
 
@@ -126,11 +143,21 @@ class TimelinePreviewPlayback {
         return record?.error === true || this.failedVideoClips.has(clip.id);
     }
 
+    private activeVisualVideo() {
+        const activeVisual = resolveActiveVisualClip(this.options.clips, this.options.tracks, this.position);
+        return activeVisual?.kind === "video" ? activeVisual : null;
+    }
+
     private ready() {
-        const ready = (element: HTMLMediaElement | null) => Boolean(element?.src && element.readyState >= 2 &&
-            (element.ended || (!element.paused && !this.pendingElements.has(element))));
+        const ready = (element: HTMLMediaElement | null) => Boolean(
+            element?.src &&
+            (element.ended ||
+                (!element.paused &&
+                    !this.pendingElements.has(element) &&
+                    (element.readyState >= 2 || (!element.seeking && element.readyState >= 1)))),
+        );
         for (const record of this.audios.values()) if (!this.failed(record.clip, record) && this.active(record.clip) && !this.track(record.clip)?.muted && !ready(record.element)) return false;
-        const activeVideo = this.options.clips.find(clip => clip.kind === "video" && this.active(clip));
+        const activeVideo = this.activeVisualVideo();
         if (!activeVideo || this.failedVideoClips.has(activeVideo.id)) return true;
         return activeVideo.id === this.options.activeVideoClipId && ready(this.options.videoRef.current);
     }
@@ -138,7 +165,7 @@ class TimelinePreviewPlayback {
     private prepared() {
         const loaded = (element: HTMLMediaElement | null) => Boolean(element?.src && element.readyState >= 2);
         for (const record of this.audios.values()) if (!this.failed(record.clip, record) && this.active(record.clip) && !this.track(record.clip)?.muted && !loaded(record.element)) return false;
-        const video = this.options.clips.find(clip => clip.kind === "video" && this.active(clip));
+        const video = this.activeVisualVideo();
         if (!video || this.failedVideoClips.has(video.id)) return true;
         return video.id === this.options.activeVideoClipId && loaded(this.options.videoRef.current);
     }
@@ -171,7 +198,7 @@ class TimelinePreviewPlayback {
         // 静音抑制只针对音频：视频轨静音只是关掉声音，画面被跳过时仍必须明确告知。
         if (clip.kind === "audio" && this.track(clip)?.muted) return;
         this.reportedClips.add(clip.id);
-        const title = clip.title || "未命名片段";
+        const title = getTimelineClipTitle(clip, this.options.nodes) || "未命名片段";
         this.options.onPlaybackError(clip.kind === "audio"
             ? `音轨「${title}」未能载入，已跳过该片段，其他轨道继续播放。`
             : `视频「${title}」未能载入，已跳过画面，音轨继续播放。`);
@@ -286,6 +313,6 @@ export function useTimelinePreviewPlayback(options: TimelinePreviewPlaybackOptio
         instance.update(current.current);
         return () => { instance.dispose(); if (playback.current === instance) playback.current = null; };
     }, []);
-    useEffect(() => playback.current?.update(options), [options.clips, options.tracks, options.nodes, options.playheadMs, options.playing, options.durationMs, options.activeVideoClipId]);
-    return { syncVideoMetadata: () => playback.current?.syncVideoMetadata() };
+    useEffect(() => playback.current?.update(options), [options.clips, options.tracks, options.nodes, options.playheadMs, options.seekSeq, options.playing, options.durationMs, options.activeVideoClipId]);
+    return { syncVideoMetadata: (forceSeek = true) => playback.current?.syncVideoMetadata(forceSeek) };
 }

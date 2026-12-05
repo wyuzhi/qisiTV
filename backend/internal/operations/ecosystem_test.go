@@ -399,4 +399,140 @@ func TestEcosystemChannelUpsertApprovalAndProtocolPluginFlow(t *testing.T) {
 	}); err == nil || operations.AsError(err).Reason != "invalid_base_url" {
 		t.Fatalf("expected query-bearing baseUrl rejected, got %v", err)
 	}
+
+	// 8. Issue #744: workspace.channel.upsert normalizes anthropic -> claude, merges explicit modelProfiles &
+	//    setAsDefault, synthesizes text/claude-api profiles only on pure text Claude channels (never guessing on
+	//    mixed OpenAI/Gemini channels), preserves existing interfaceType/protocolPending/pricing, and strips
+	//    secrets injected into modelProfiles.
+	claudeRes, err := h.execute(t, operations.ManualCaller(false), "workspace.channel.upsert", "op-claude-sync", map[string]any{
+		"id":        "third-party-claude",
+		"name":      "Third Party Claude",
+		"baseUrl":   "http://127.0.0.1:18084/v1",
+		"apiFormat": "anthropic",
+		"apiKey":    "sk-claude-test",
+		"models":    []string{"claude-sonnet-4-5", "claude-haiku-4-5"},
+		"modelProfiles": []map[string]any{
+			{
+				"model":      "claude-sonnet-4-5",
+				"capability": "text",
+				"apiKey":     "sk-leaked-in-profile",
+				"headers":    map[string]any{"Authorization": "Bearer leaked"},
+				"capabilityConfig": map[string]any{
+					"reasoning": true,
+					"token":     "nested-secret",
+				},
+			},
+		},
+		"setAsDefault": map[string]any{
+			"assistant": "claude-opus-4-5",
+		},
+	})
+	if err != nil {
+		t.Fatalf("upsert anthropic channel: %v", err)
+	}
+	claudeCh := claudeRes.Result.(map[string]any)["channel"].(map[string]any)
+	if claudeCh["apiFormat"] != "claude" {
+		t.Fatalf("expected apiFormat normalized to claude, got %v", claudeCh["apiFormat"])
+	}
+	modelsList, _ := claudeCh["models"].([]any)
+	if len(modelsList) != 3 {
+		t.Fatalf("expected models merged from models + setAsDefault, got %+v", modelsList)
+	}
+	profilesList, _ := claudeCh["modelProfiles"].([]any)
+	if len(profilesList) != 3 {
+		t.Fatalf("expected all models on text-only claude channel to have claude-api text profiles, got %+v", profilesList)
+	}
+	for _, rawProfile := range profilesList {
+		p := rawProfile.(map[string]any)
+		if p["capability"] != "text" || p["protocol"] != "claude-api" {
+			t.Fatalf("unexpected claude profile: %+v", p)
+		}
+	}
+	// Verify injected secrets in modelProfiles were stripped from both tool output and persisted config.
+	claudeOutJSON, _ := json.Marshal(claudeCh)
+	effectiveFinal, _, _ := providerCfg.LoadEffectiveModelConfig()
+	persistedJSON, _ := json.Marshal(effectiveFinal.Config)
+	for _, needle := range []string{"sk-leaked-in-profile", "Bearer leaked", "nested-secret"} {
+		if strings.Contains(string(claudeOutJSON), needle) || strings.Contains(string(persistedJSON), needle) {
+			t.Fatalf("secret %q leaked through modelProfiles: out=%s persisted=%s", needle, string(claudeOutJSON), string(persistedJSON))
+		}
+	}
+
+	// 9. Updating a pre-existing OpenAI/Volcengine channel with interfaceType, empty-protocol, protocolPending,
+	//    and pricing must NOT rewrite protocols, strip protocolPending/pricing, or reclassify unprofiled models.
+	effectivePre, _, _ := providerCfg.LoadEffectiveModelConfig()
+	channelsPre, _ := effectivePre.Config["channels"].([]any)
+	channelsPre = append(channelsPre, map[string]any{
+		"id":            "volc-video",
+		"name":          "Volc Video",
+		"baseUrl":       "http://127.0.0.1:18085/v3",
+		"apiFormat":     "openai",
+		"interfaceType": "volcengine-ark-video",
+		"models":        []any{"veo-3-audio", "runway-gen3"},
+		"modelProfiles": []any{
+			map[string]any{
+				"model":           "veo-3-audio",
+				"capability":      "video",
+				"protocolPending": true,
+				"pricing":         map[string]any{"perSecond": 0.1},
+			},
+		},
+	})
+	effectivePre.Config["channels"] = channelsPre
+	seedRaw, _ := json.Marshal(effectivePre.Config)
+	if _, err := providerCfg.SaveLocalModelConfigRevision(seedRaw, effectivePre.Revision); err != nil {
+		t.Fatalf("seed volc-video: %v", err)
+	}
+	volcRes, err := h.execute(t, operations.ManualCaller(false), "workspace.channel.upsert", "op-volc-rename", map[string]any{
+		"id":      "volc-video",
+		"name":    "Volc Video Renamed",
+		"baseUrl": "http://127.0.0.1:18085/v3",
+	})
+	if err != nil {
+		t.Fatalf("rename volc-video: %v", err)
+	}
+	volcCh := volcRes.Result.(map[string]any)["channel"].(map[string]any)
+	volcProfiles, _ := volcCh["modelProfiles"].([]any)
+	if len(volcProfiles) != 1 {
+		t.Fatalf("expected existing unprofiled runway-gen3 untouched (no keyword guessing), got %+v", volcProfiles)
+	}
+	vp0 := volcProfiles[0].(map[string]any)
+	if vp0["capability"] != "video" {
+		t.Fatalf("expected veo-3-audio capability kept as video, got %+v", vp0)
+	}
+	if _, hasProto := vp0["protocol"]; hasProto {
+		t.Fatalf("expected empty protocol preserved so channel interfaceType remains authoritative, got %+v", vp0)
+	}
+	if vp0["protocolPending"] != true {
+		t.Fatalf("expected protocolPending preserved on unrelated channel update, got %+v", vp0)
+	}
+	if _, hasPricing := vp0["pricing"]; !hasPricing {
+		t.Fatalf("expected pricing preserved on unrelated channel update, got %+v", vp0)
+	}
+}
+
+func TestWorkspaceSettingsApprovalRejectsUnsafeLocalWhisperURL(t *testing.T) {
+	for _, bad := range []string{
+		`{"localWhisperBaseUrl":"http://user:pass@127.0.0.1:8178"}`,
+		`{"localWhisperBaseUrl":"http://127.0.0.1:8178?token=secret"}`,
+		`{"localWhisperBaseUrl":"https://example.com"}`,
+	} {
+		if _, _, _, err := operations.ComputeEcosystemApprovalDigest("workspace.settings.update", "canvas-1", json.RawMessage(bad)); err == nil {
+			t.Fatalf("expected invalid localWhisperBaseUrl %s rejected before approval", bad)
+		}
+	}
+	digest, kind, summary, err := operations.ComputeEcosystemApprovalDigest(
+		"workspace.settings.update",
+		"canvas-1",
+		json.RawMessage(`{"localWhisperBaseUrl":"http://127.0.0.1:8178/api/"}`),
+	)
+	if err != nil {
+		t.Fatalf("valid localWhisperBaseUrl approval digest failed: %v", err)
+	}
+	if digest == "" || kind != operations.ApprovalKindWorkspaceConfig {
+		t.Fatalf("unexpected digest=%q kind=%q", digest, kind)
+	}
+	if !strings.Contains(summary, "http://127.0.0.1:8178") || strings.Contains(summary, "/api") {
+		t.Fatalf("expected sanitized scheme://host summary, got %q", summary)
+	}
 }

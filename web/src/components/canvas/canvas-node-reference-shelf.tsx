@@ -222,6 +222,7 @@ export function ConnectedReferenceShelf({
     onReplaceReference,
     onReplaceReferenceFiles,
     videoModeState,
+    videoAudioOnlyNodeIds,
     onVideoMetadataChange,
 }: {
     targetNodeId?: string;
@@ -233,6 +234,7 @@ export function ConnectedReferenceShelf({
     onReplaceReference?: (oldReference: CanvasResourceReference, sourceNodeId: string) => void;
     onReplaceReferenceFiles?: (oldReference: CanvasResourceReference, files: File[]) => void;
     videoModeState?: VideoReferenceModeState;
+    videoAudioOnlyNodeIds?: string[];
     onVideoMetadataChange?: (patch: Partial<CanvasNodeMetadata>) => void;
 }) {
     const activeReferences = references.filter((item) => item.active && item.kind !== "skill");
@@ -241,6 +243,15 @@ export function ConnectedReferenceShelf({
     if (!activeReferences.length) return null;
 
     const imageReferences = activeReferences.filter((item) => item.kind === "image");
+    const audioOnlyVideoSet = new Set(videoAudioOnlyNodeIds ?? []);
+
+    const toggleVideoAudioOnly = (nodeId: string) => {
+        if (!onVideoMetadataChange) return;
+        const next = new Set(audioOnlyVideoSet);
+        if (next.has(nodeId)) next.delete(nodeId);
+        else next.add(nodeId);
+        onVideoMetadataChange({ videoAudioOnlyNodeIds: next.size ? [...next] : undefined });
+    };
 
     const moveReference = (sourceId: string, targetId: string) => {
         if (!onReorder || sourceId === targetId) return;
@@ -313,6 +324,43 @@ export function ConnectedReferenceShelf({
     };
 
     const renderVideoRoleAction = (reference: CanvasResourceReference) => {
+        if (reference.kind === "video" && !reference.providerAsset && onVideoMetadataChange) {
+            const isAudioOnly = audioOnlyVideoSet.has(reference.nodeId);
+            return (
+                <Tooltip
+                    title={
+                        isAudioOnly
+                            ? "已设为仅引用声音（生成时自动提取音轨，不带入原画面与人脸）；点击恢复音画引用"
+                            : "当前同时引用画面与声音；点击切换为「仅声音」，避免把原视频人脸带进新画面"
+                    }
+                >
+                    <button
+                        type="button"
+                        aria-pressed={isAudioOnly}
+                        data-reference-video-audio-only={isAudioOnly ? "true" : "false"}
+                        className="mr-1.5 inline-flex h-5 shrink-0 cursor-pointer items-center gap-0.5 self-center rounded px-1.5 text-[var(--fs-label)] font-medium leading-none transition-colors hover:opacity-85"
+                        style={
+                            isAudioOnly
+                                ? { background: theme.node.activeStroke, color: theme.canvas.background }
+                                : {
+                                      background: theme.node.panel,
+                                      color: theme.node.muted,
+                                      boxShadow: "inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent)",
+                                  }
+                        }
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onMouseDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                            event.stopPropagation();
+                            toggleVideoAudioOnly(reference.nodeId);
+                        }}
+                    >
+                        <Music2 className="size-2.5" aria-hidden="true" />
+                        <span>{isAudioOnly ? "仅声音" : "音画"}</span>
+                    </button>
+                </Tooltip>
+            );
+        }
         if (!videoModeState) return null;
         if (videoModeState.mode === "frames") {
             if (reference.kind !== "image") return null;

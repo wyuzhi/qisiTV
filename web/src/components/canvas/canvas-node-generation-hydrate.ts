@@ -1,7 +1,8 @@
 import { resolveReferenceMediaDuration } from "@/lib/reference-media-metadata";
+import { canDeriveNodeViaBackend, deriveNodeSeparatedAudioViaBackend } from "@/services/video-resource-derive";
 import type { ReferenceImage } from "@/types/image";
-import type { ReferenceAudio } from "@/types/media";
-import type { CanvasGenerationMode } from "@/types/canvas";
+import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
+import { CanvasNodeType, type CanvasGenerationMode, type CanvasNodeData } from "@/types/canvas";
 import { resolveCanvasColorGradeReference } from "@/lib/canvas/canvas-color-grade";
 import { resolveCanvasDrawingReference } from "@/lib/canvas/canvas-drawing-reference";
 import { compileCharacterReferencePrompt } from "@/lib/canvas/canvas-character-reference";
@@ -43,6 +44,58 @@ type HydratedEntityDetail = {
     voice?: ResolvedCharacterVoice;
 };
 
+export type ExtractVideoAudioReference = (input: {
+    videoRef: ReferenceVideo;
+    projectId: string;
+    clientOperationId: string;
+}) => Promise<ReferenceAudio>;
+
+let registeredVideoAudioExtractor: ExtractVideoAudioReference | null = null;
+
+/** Canvas page registers the full extractor (backend native FFmpeg + browser WASM fallback) without pulling @ffmpeg/core?url into lightweight bundles. */
+export function registerVideoAudioReferenceExtractor(extractor: ExtractVideoAudioReference) {
+    registeredVideoAudioExtractor = extractor;
+}
+
+async function deriveVideoAudioReferenceViaBackend(input: {
+    videoRef: ReferenceVideo;
+    projectId: string;
+    clientOperationId: string;
+}): Promise<ReferenceAudio> {
+    const { videoRef, projectId, clientOperationId } = input;
+    const node: CanvasNodeData = {
+        id: videoRef.id || clientOperationId,
+        type: CanvasNodeType.Video,
+        title: videoRef.name || "视频",
+        position: { x: 0, y: 0 },
+        width: 360,
+        height: 220,
+        metadata: {
+            storageKey: videoRef.storageKey,
+            content: videoRef.url,
+            durationMs: videoRef.durationMs,
+        },
+    };
+    if (!canDeriveNodeViaBackend(node)) {
+        throw new Error("当前环境不支持自动从视频提取参考音轨，请先将视频提取为音频节点后再引用");
+    }
+    const derived = await deriveNodeSeparatedAudioViaBackend(node, {
+        idempotencyKey: `stem-video-audio:${projectId}:${node.id}:${clientOperationId}`,
+        canvasId: projectId,
+    });
+    if (!derived?.audio) {
+        throw new Error("从参考视频提取音轨失败，请重试");
+    }
+    return {
+        id: node.id,
+        name: `${node.title || "视频"} · 音轨`,
+        type: derived.audio.mimeType || "audio/mpeg",
+        url: derived.audio.url,
+        storageKey: derived.audio.storageKey,
+        durationMs: derived.durationMs || derived.audio.durationMs || videoRef.durationMs,
+    };
+}
+
 export async function hydrateNodeGenerationContext(
     context: NodeGenerationContext,
     projectId: string,
@@ -52,7 +105,28 @@ export async function hydrateNodeGenerationContext(
     includeCharacterPrompt = true,
     referenceLimits?: ModelReferenceLimits,
     knownAssets?: Asset[],
+    extractVideoAudio?: ExtractVideoAudioReference,
 ) {
+    if (context.referenceAudios.some((audio) => Boolean(audio.extractFromVideo))) {
+        const extractor = extractVideoAudio ?? registeredVideoAudioExtractor ?? deriveVideoAudioReferenceViaBackend;
+        const referenceAudios = await Promise.all(
+            context.referenceAudios.map(async (audio) => {
+                if (!audio.extractFromVideo) return audio;
+                const sourceFingerprint = audio.extractFromVideo.storageKey || audio.extractFromVideo.url || `${Date.now()}`;
+                const extracted = await extractor({
+                    videoRef: audio.extractFromVideo,
+                    projectId,
+                    clientOperationId: `video-audio-ref-${audio.id}-${sourceFingerprint.slice(-24)}`,
+                });
+                return {
+                    ...extracted,
+                    id: audio.id,
+                    sourceNodeId: audio.sourceNodeId,
+                };
+            }),
+        );
+        context = { ...context, referenceAudios };
+    }
     if (mode === "video" || mode === "audio") {
         const [referenceVideos, referenceAudios] = await Promise.all([
             Promise.all(context.referenceVideos.map((video) => (video.providerAsset ? video : resolveReferenceMediaDuration(video)))),

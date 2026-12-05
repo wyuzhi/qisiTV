@@ -16,6 +16,7 @@ import (
 	localproject "infinite-canvas/backend/internal/project"
 	"infinite-canvas/backend/internal/prompts"
 	"infinite-canvas/backend/internal/skills"
+	"infinite-canvas/backend/internal/transcription"
 	"infinite-canvas/backend/internal/websearch"
 	"infinite-canvas/backend/internal/workspacesettings"
 
@@ -78,6 +79,9 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 		dependencies.WorkspaceSettings = workspacesettings.NewService(svc.DataDir())
 	}
 	workspaceSettingsSvc := dependencies.WorkspaceSettings
+	if workspaceSettingsSvc != nil {
+		transcription.SetLocalWhisperBaseURLProvider(workspaceSettingsSvc.LocalWhisperBaseURL)
+	}
 	api.Use(RuntimeDependenciesMiddleware(dependencies))
 	api.Use(SupportTracingMiddleware(svc))
 	RegisterOpenAPIRoutes(api)

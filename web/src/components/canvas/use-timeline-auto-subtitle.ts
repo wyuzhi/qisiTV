@@ -16,6 +16,7 @@ import {
     nextLocalExecutorClientOperationId,
     runOwnedTimelineTranscription,
 } from "@/services/local-executor-session";
+import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { SrtEntry, TimelineClip, TimelineProject } from "@/types/timeline";
 
@@ -178,15 +179,26 @@ export function useTimelineAutoSubtitle({
         };
     }, []);
 
+    const localWhisperBaseUrl = useWorkspaceSettingsStore((state) => state.preferences.localWhisperBaseUrl || "");
+    const previousWhisperBaseUrlRef = useRef(localWhisperBaseUrl);
+
     useEffect(() => {
         if (!open) {
+            previousWhisperBaseUrlRef.current = localWhisperBaseUrl;
             catalogLoaderRef.current?.reset();
             controllerRef.current?.abort();
             busyRef.current = false;
             setRunning(false);
             setStatus("");
         }
-    }, [open]);
+    }, [open, localWhisperBaseUrl]);
+
+    useEffect(() => {
+        if (previousWhisperBaseUrlRef.current === localWhisperBaseUrl) return;
+        previousWhisperBaseUrlRef.current = localWhisperBaseUrl;
+        if (!open) return;
+        void catalogLoaderRef.current?.refresh({ silentOnError: true });
+    }, [open, localWhisperBaseUrl]);
 
     const setModel = useCallback((nextModel: string) => {
         userSelectedRef.current = true;

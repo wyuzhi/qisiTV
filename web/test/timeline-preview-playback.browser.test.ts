@@ -340,3 +340,31 @@ test("boosted clip volume above 100% plays preview cleanly without error and cla
         expect(state.audio[0].volume).toBeLessThanOrEqual(1);
     } finally { await page.close(); }
 }, 45_000);
+
+test("issue #693: stale parent playheadMs echoes during playback never rewind the clock while explicit seek jumps immediately", async () => {
+    const page = await open();
+    try {
+        await page.evaluate(() => (window as any).timelinePlaybackFixture.seek(200));
+        await page.getByRole("button", { name: "Play", exact: true }).click();
+        await page.waitForFunction(() => (window as any).timelinePlaybackFixture.snapshot().playhead > 700);
+        // Inject stale playheadMs props (far behind current clock, without incrementing seekSeq)
+        // plus unrelated React re-renders while video & audio are advancing.
+        const before = (await snapshot(page)).playhead;
+        const audioBefore = (await snapshot(page)).audio[0].currentTime;
+        for (let i = 0; i < 6; i++) {
+            await page.evaluate((staleMs) => {
+                (window as any).timelinePlaybackFixture.stalePlayheadProp(staleMs);
+                (window as any).timelinePlaybackFixture.nudgeRender();
+            }, Math.max(0, before - 350));
+            await page.waitForTimeout(45);
+        }
+        await page.waitForFunction((threshold) => (window as any).timelinePlaybackFixture.snapshot().playhead > threshold, before);
+        const afterState = await snapshot(page);
+        expect(afterState.playhead).toBeGreaterThan(before);
+        expect(afterState.audio[0].currentTime).toBeGreaterThan(audioBefore);
+        // Explicit user seek (increments seekSeq) still moves immediately.
+        await page.evaluate(() => (window as any).timelinePlaybackFixture.seek(1800));
+        await page.waitForFunction(() => (window as any).timelinePlaybackFixture.snapshot().playhead >= 1780);
+        expect((await snapshot(page)).playing).toBe(true);
+    } finally { await page.close(); }
+}, 45_000);

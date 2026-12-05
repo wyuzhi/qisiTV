@@ -1,3 +1,4 @@
+import { Grid } from "antd";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "@/services/api/request";
 import { getAgentHostStatus, restartAgentHost, type AgentHostStatus } from "@/services/api/agent-assistant";
@@ -101,11 +102,52 @@ export function useAssistantHostStatus(open: boolean) {
         }
     }, []);
 
+    const refreshStatus = useCallback(async () => {
+        try {
+            const nextStatus = await getAgentHostStatus();
+            consecutiveErrorsRef.current = 0;
+            statusRef.current = nextStatus;
+            setStatus(nextStatus);
+            rescheduleRef.current?.();
+            return nextStatus;
+        } catch (error) {
+            consecutiveErrorsRef.current += 1;
+            const reason = error instanceof ApiError ? error.reason : undefined;
+            const failed = resolveAssistantStatusPollError(statusRef.current, reason, consecutiveErrorsRef.current);
+            statusRef.current = failed;
+            setStatus(failed);
+            rescheduleRef.current?.();
+            return failed;
+        }
+    }, []);
+
     return {
         status,
         setStatus,
         statusRef,
         statusBusy,
+        refreshStatus,
         restartHost,
     };
+}
+
+/** 停靠宽度以下改成覆盖式抽屉：与版本记录侧栏共用同一个折返宽度。 */
+export const ASSISTANT_DOCK_MIN_SHELL_WIDTH = 1050;
+
+/** 编辑器外壳够宽才做停靠栏；窄了改成覆盖式抽屉，不把画布挤到不能用。 */
+export function useCanvasAssistantDockable(shellRef: { current: HTMLElement | null }) {
+    const desktop = Boolean(Grid.useBreakpoint().lg);
+    const [wide, setWide] = useState(true);
+    useEffect(() => {
+        const element = shellRef.current;
+        if (!element || typeof ResizeObserver === "undefined") return;
+        const observer = new ResizeObserver((entries) => {
+            const box = entries[0]?.contentRect;
+            if (box) setWide(box.width >= ASSISTANT_DOCK_MIN_SHELL_WIDTH);
+        });
+        observer.observe(element);
+        setWide(element.clientWidth >= ASSISTANT_DOCK_MIN_SHELL_WIDTH);
+        return () => observer.disconnect();
+    }, [shellRef]);
+    return desktop && wide;
 }

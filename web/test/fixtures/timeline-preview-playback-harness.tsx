@@ -26,15 +26,19 @@ function Harness() {
     const [projectClips, setClips] = useState(() => slowRaf ? clips.map(clip => clip.id === "voice" ? { ...clip, startMs: 600, sourceStartMs: 2400 } : clip.id === "video" ? { ...clip, sourceStartMs: 1600 } : clip) : clips);
     const [projectTracks, setTracks] = useState(tracks);
     const [playhead, setPlayhead] = useState(slowRaf ? 0 : 1000);
+    const [seekSeq, setSeekSeq] = useState(0);
+    const [tick, setTick] = useState(0);
     const [playing, setPlaying] = useState(false);
     const [burn, setBurn] = useState(true);
     const [error, setError] = useState("");
     const previewMode = new URLSearchParams(location.search).has("preview");
     const videoRef = useRef<HTMLVideoElement>(null);
     const active = projectClips.find(clip => clip.kind === "video" && playhead >= clip.startMs && playhead < clip.startMs + clip.durationMs);
-    const { syncVideoMetadata } = useTimelinePreviewPlayback({ clips: previewMode ? [] : projectClips, tracks: projectTracks, nodes: [], playheadMs: playhead, playing, videoRef, activeVideoClipId: active?.id || null, onPlayheadChange: setPlayhead, onRequestPause: () => setPlaying(false), onPlaybackError: setError });
+    const { syncVideoMetadata } = useTimelinePreviewPlayback({ clips: previewMode ? [] : projectClips, tracks: projectTracks, nodes: [], playheadMs: playhead, seekSeq, playing, videoRef, activeVideoClipId: active?.id || null, onPlayheadChange: setPlayhead, onRequestPause: () => setPlaying(false), onPlaybackError: setError });
     Object.assign(window, { timelinePlaybackFixture: {
-        seek: setPlayhead, burn: setBurn,
+        seek: (ms: number) => { setPlayhead(ms); setSeekSeq(seq => seq + 1); }, burn: setBurn,
+        nudgeRender: () => setTick(value => value + 1),
+        stalePlayheadProp: (ms: number) => setPlayhead(ms),
         audioOnly: () => setClips(previous => previous.filter(clip => clip.kind !== "video")),
         gap: () => setClips(previous => previous.map(clip => clip.kind === "video" ? { ...clip, startMs: 1600, durationMs: 800 } : clip)),
         mute: (value: boolean) => setTracks(previous => previous.map(track => track.id === "voice" ? { ...track, muted: value } : track)),
@@ -44,8 +48,8 @@ function Harness() {
         removeVoice: () => setClips(previous => previous.filter(clip => clip.id !== "voice")),
         snapshot: () => ({ playing, playhead, error, audio: audioElements.map(audio => ({ src: audio.getAttribute("src"), currentTime: audio.currentTime, paused: audio.paused, muted: audio.muted, volume: audio.volume, readyState: audio.readyState, error: audio.error?.code || null })) }),
     } });
-    return <main><button onClick={() => { setError(""); setPlaying(value => !value); }}>{playing ? "Pause" : "Play"}</button><output>{Math.round(playhead)}</output>{error ? <div role="alert">{error}</div> : null}
-        {previewMode ? <CanvasTimelinePreview clips={projectClips} tracks={projectTracks} nodes={[]} output={{ width: 480, height: 854, fps: 24, burnSubtitles: burn }} playheadMs={playhead} playing={false} theme={Object.values(canvasThemes)[0]} onTogglePlay={() => {}} onPlayheadChange={setPlayhead} onRequestPause={() => setPlaying(false)} /> : <video data-playback-video ref={videoRef} src="/video.mp4" preload="auto" onLoadedMetadata={syncVideoMetadata} />}
+    return <main data-render-tick={tick}><button onClick={() => { setError(""); setPlaying(value => !value); }}>{playing ? "Pause" : "Play"}</button><output>{Math.round(playhead)}</output>{error ? <div role="alert">{error}</div> : null}
+        {previewMode ? <CanvasTimelinePreview clips={projectClips} tracks={projectTracks} nodes={[]} output={{ width: 480, height: 854, fps: 24, burnSubtitles: burn }} playheadMs={playhead} playing={false} theme={Object.values(canvasThemes)[0]} onTogglePlay={() => {}} onPlayheadChange={setPlayhead} onRequestPause={() => setPlaying(false)} /> : <video data-playback-video ref={videoRef} src="/video.mp4" preload="auto" onLoadedMetadata={() => syncVideoMetadata(true)} onCanPlay={() => syncVideoMetadata(false)} />}
     </main>;
 }
 const root = createRoot(document.getElementById("root")!);

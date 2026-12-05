@@ -2,6 +2,7 @@ import { Button, Popover, Segmented } from "antd";
 import { Captions, Keyboard, Sparkles } from "lucide-react";
 
 import { CanvasCatalogModelPicker } from "@/components/canvas/canvas-catalog-model-picker";
+import { navigateToSettings } from "@/lib/settings-navigation";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import {
     buildTranscriptionPickerOptions,
@@ -85,13 +86,20 @@ export function CanvasTimelineAutoSubtitlePopover({
                         刷新
                     </Button>
                 </div>
-                <div className="text-[12px] leading-[18px]" style={{ color: theme.node.muted }}>
-                    {describeTranscriptionMode({
-                        model,
-                        modelsCount: models.length,
-                        localWhisperConfigured,
-                        surface: "timeline",
-                    })}
+                <div className="flex flex-col items-start gap-1 text-[12px] leading-[18px]" style={{ color: theme.node.muted }}>
+                    <span>
+                        {describeTranscriptionMode({
+                            model,
+                            modelsCount: models.length,
+                            localWhisperConfigured,
+                            surface: "timeline",
+                        })}
+                    </span>
+                    {localWhisperConfigured === false && !model ? (
+                        <Button size="small" type="link" className="h-auto px-0 text-[12px]" onClick={() => navigateToSettings({ section: "general" })}>
+                            前往设置本地 Whisper 服务
+                        </Button>
+                    ) : null}
                 </div>
                 <div className="flex items-center gap-2">
                     <Button

@@ -91,9 +91,14 @@ func sameURLOrigin(a, b string) bool {
 
 func redactChannelForAgent(raw map[string]any) map[string]any {
 	out := map[string]any{}
-	for _, key := range []string{"id", "name", "baseUrl", "apiFormat", "enabled", "models", "modelProfiles", "credentialRef", "scope"} {
+	for _, key := range []string{"id", "name", "baseUrl", "apiFormat", "enabled", "models", "credentialRef", "scope"} {
 		if val, ok := raw[key]; ok {
 			out[key] = val
+		}
+	}
+	if profiles, ok := raw["modelProfiles"]; ok {
+		if sanitized := sanitizeChannelModelProfiles(profiles); len(sanitized) > 0 {
+			out["modelProfiles"] = sanitized
 		}
 	}
 	if s, ok := raw["apiKey"].(string); ok && strings.TrimSpace(s) != "" {
@@ -369,7 +374,7 @@ func registerEcosystemChannelOps(r *Registry) {
 				"id": {"type": "string", "description": "渠道 ID（留空则按名称或域名自动生成）"},
 				"name": {"type": "string", "description": "展示名称，如 DeepSeek 官方"},
 				"baseUrl": {"type": "string", "description": "第三方服务 Base URL"},
-				"apiFormat": {"type": "string", "description": "基础格式：openai / anthropic / gemini，默认 openai"},
+				"apiFormat": {"type": "string", "description": "基础格式：openai / claude / gemini（兼容 anthropic），默认 openai"},
 				"apiKey": {"type": "string", "description": "API Key（更新已有渠道时留空则保留原密钥）"},
 				"secretKey": {"type": "string", "description": "可选 Secret Key（如火山/腾讯 AK+SK 协议）"},
 				"enabled": {"type": "boolean", "description": "是否启用，默认 true"},
@@ -478,11 +483,14 @@ func opWorkspaceChannelUpsert(ctx *Context, raw json.RawMessage) (any, error) {
 			next["name"] = channelID
 		}
 		next["baseUrl"] = baseURL
-		if format := strings.TrimSpace(args.APIFormat); format != "" {
+		if format := normalizeChannelUpsertAPIFormat(args.APIFormat); format != "" {
 			next["apiFormat"] = format
-		} else if _, hasFmt := next["apiFormat"]; !hasFmt {
+		} else if existingFmt, _ := next["apiFormat"].(string); strings.TrimSpace(existingFmt) != "" {
+			next["apiFormat"] = normalizeChannelUpsertAPIFormat(existingFmt)
+		} else {
 			next["apiFormat"] = "openai"
 		}
+		effectiveAPIFormat, _ := next["apiFormat"].(string)
 		if args.Enabled != nil {
 			next["enabled"] = *args.Enabled
 		} else if _, hasEnabled := next["enabled"]; !hasEnabled {
@@ -494,29 +502,10 @@ func opWorkspaceChannelUpsert(ctx *Context, raw json.RawMessage) (any, error) {
 		if secret := strings.TrimSpace(args.SecretKey); secret != "" {
 			next["secretKey"] = secret
 		}
-		if len(args.Models) > 0 {
-			models := make([]any, 0, len(args.Models))
-			seen := map[string]bool{}
-			for _, m := range args.Models {
-				trimmed := strings.TrimSpace(m)
-				if trimmed == "" || seen[trimmed] {
-					continue
-				}
-				seen[trimmed] = true
-				models = append(models, trimmed)
-			}
-			next["models"] = models
-		} else if _, hasModels := next["models"]; !hasModels {
-			next["models"] = []any{}
-		}
-		if len(args.ModelProfiles) > 0 {
-			profiles := make([]any, 0, len(args.ModelProfiles))
-			for _, p := range args.ModelProfiles {
-				if len(p) > 0 {
-					profiles = append(profiles, p)
-				}
-			}
-			next["modelProfiles"] = profiles
+		mergedModels, mergedProfiles := reconcileChannelUpsertModels(next, args, effectiveAPIFormat)
+		next["models"] = mergedModels
+		if len(mergedProfiles) > 0 {
+			next["modelProfiles"] = mergedProfiles
 		}
 		if len(args.CustomHeaders) > 0 {
 			headers := make([]outbound.OutboundHeader, 0, len(args.CustomHeaders))
@@ -583,4 +572,307 @@ func opWorkspaceChannelUpsert(ctx *Context, raw json.RawMessage) (any, error) {
 		"channel":  savedChannel,
 		"defaults": savedDefaults,
 	}, nil
+}
+
+func normalizeChannelUpsertAPIFormat(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	switch strings.ToLower(trimmed) {
+	case "":
+		return ""
+	case "anthropic", "claude":
+		return "claude"
+	case "gemini":
+		return "gemini"
+	case "openai":
+		return "openai"
+	default:
+		return trimmed
+	}
+}
+
+func defaultChannelProtocolForCapability(capability, apiFormat string) string {
+	switch strings.ToLower(strings.TrimSpace(capability)) {
+	case "image":
+		if strings.EqualFold(strings.TrimSpace(apiFormat), "gemini") {
+			return "gemini-image"
+		}
+		return "openai-image"
+	case "video":
+		if strings.EqualFold(strings.TrimSpace(apiFormat), "gemini") {
+			return "gemini-veo"
+		}
+		return "newapi"
+	case "audio":
+		return "openai-audio"
+	case "text":
+		switch strings.ToLower(strings.TrimSpace(apiFormat)) {
+		case "claude", "anthropic":
+			return "claude-api"
+		case "gemini":
+			return "gemini-generate-content"
+		default:
+			return "chat-completion"
+		}
+	default:
+		return ""
+	}
+}
+
+var allowedChannelModelProfileFields = map[string]bool{
+	"model":                    true,
+	"displayName":              true,
+	"description":              true,
+	"icon":                     true,
+	"capability":               true,
+	"protocol":                 true,
+	"protocolPending":          true,
+	"pricing":                  true,
+	"contextWindow":            true,
+	"maxTokens":                true,
+	"inputModalities":          true,
+	"referenceMediaTransport":  true,
+	"authType":                 true,
+	"capabilityConfig":         true,
+	"capabilitySource":         true,
+	"imageCapabilitiesVersion": true,
+	"videoCapabilitiesVersion": true,
+	"mediaCapabilities":        true,
+	"mediaCapabilitiesVersion": true,
+	"videoPricing":             true,
+	"defaultOptions":           true,
+}
+
+func stripSensitiveProfileValues(val any, depth int) any {
+	if depth >= maxMCPArgDepth {
+		return nil
+	}
+	switch typed := val.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for k, v := range typed {
+			lower := strings.ToLower(strings.TrimSpace(k))
+			if lower == "headers" || lower == "customheaders" || isSensitiveMCPArgKey(k) {
+				continue
+			}
+			out[k] = stripSensitiveProfileValues(v, depth+1)
+		}
+		return out
+	case []any:
+		out := make([]any, 0, len(typed))
+		for _, item := range typed {
+			out = append(out, stripSensitiveProfileValues(item, depth+1))
+		}
+		return out
+	default:
+		return val
+	}
+}
+
+func sanitizeChannelModelProfile(raw map[string]any) (map[string]any, string, bool) {
+	if raw == nil {
+		return nil, "", false
+	}
+	modelID, _ := raw["model"].(string)
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" {
+		return nil, "", false
+	}
+	cleaned := make(map[string]any, len(raw))
+	for k, v := range raw {
+		if !allowedChannelModelProfileFields[k] {
+			continue
+		}
+		cleaned[k] = stripSensitiveProfileValues(v, 0)
+	}
+	cleaned["model"] = modelID
+	if capStr, ok := cleaned["capability"].(string); ok {
+		capStr = strings.ToLower(strings.TrimSpace(capStr))
+		if capStr != "" {
+			cleaned["capability"] = capStr
+		} else {
+			delete(cleaned, "capability")
+		}
+	}
+	if protoStr, ok := cleaned["protocol"].(string); ok {
+		protoStr = strings.TrimSpace(protoStr)
+		if protoStr != "" {
+			cleaned["protocol"] = protoStr
+		} else {
+			delete(cleaned, "protocol")
+		}
+	}
+	return cleaned, modelID, true
+}
+
+func sanitizeChannelModelProfiles(raw any) []any {
+	var items []map[string]any
+	switch typed := raw.(type) {
+	case []map[string]any:
+		items = typed
+	case []any:
+		for _, item := range typed {
+			if m, ok := item.(map[string]any); ok {
+				items = append(items, m)
+			}
+		}
+	default:
+		return nil
+	}
+	out := make([]any, 0, len(items))
+	for _, item := range items {
+		if cleaned, _, ok := sanitizeChannelModelProfile(item); ok {
+			out = append(out, cleaned)
+		}
+	}
+	return out
+}
+
+func explicitDefaultCapabilitiesForModel(defaults *channelDefaultsArgs) []struct {
+	modelID    string
+	capability string
+} {
+	if defaults == nil {
+		return nil
+	}
+	pairs := []struct {
+		modelID    string
+		capability string
+	}{
+		{strings.TrimSpace(defaults.Assistant), "text"},
+		{strings.TrimSpace(defaults.Text), "text"},
+		{strings.TrimSpace(defaults.Image), "image"},
+		{strings.TrimSpace(defaults.Video), "video"},
+		{strings.TrimSpace(defaults.Audio), "audio"},
+	}
+	out := make([]struct {
+		modelID    string
+		capability string
+	}, 0, len(pairs))
+	for _, pair := range pairs {
+		if pair.modelID != "" {
+			out = append(out, pair)
+		}
+	}
+	return out
+}
+
+func reconcileChannelUpsertModels(existing map[string]any, args channelUpsertArgs, apiFormat string) ([]any, []any) {
+	modelIDs := make([]string, 0)
+	seenModels := map[string]bool{}
+	addModel := func(raw string) {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || seenModels[trimmed] {
+			return
+		}
+		seenModels[trimmed] = true
+		modelIDs = append(modelIDs, trimmed)
+	}
+	if len(args.Models) > 0 {
+		for _, m := range args.Models {
+			addModel(m)
+		}
+	} else if existingModels, ok := existing["models"].([]any); ok {
+		for _, raw := range existingModels {
+			if s, ok := raw.(string); ok {
+				addModel(s)
+			}
+		}
+	}
+	for _, p := range args.ModelProfiles {
+		if m, ok := p["model"].(string); ok {
+			addModel(m)
+		}
+	}
+	defaultCaps := explicitDefaultCapabilitiesForModel(args.SetAsDefault)
+	defaultCapByModel := map[string]string{}
+	for _, pair := range defaultCaps {
+		addModel(pair.modelID)
+		if _, exists := defaultCapByModel[pair.modelID]; !exists {
+			defaultCapByModel[pair.modelID] = pair.capability
+		}
+	}
+
+	channelInterfaceType, _ := existing["interfaceType"].(string)
+	channelInterfaceType = strings.TrimSpace(channelInterfaceType)
+
+	profilesByModel := map[string]map[string]any{}
+	profileOrder := make([]string, 0)
+	putProfile := func(cleaned map[string]any, modelID string, fillDefaultProtocol bool) {
+		if fillDefaultProtocol && channelInterfaceType == "" {
+			capStr, _ := cleaned["capability"].(string)
+			protoStr, _ := cleaned["protocol"].(string)
+			if capStr != "" && protoStr == "" {
+				if defProto := defaultChannelProtocolForCapability(capStr, apiFormat); defProto != "" {
+					cleaned["protocol"] = defProto
+				}
+			}
+		}
+		if _, exists := profilesByModel[modelID]; !exists {
+			profileOrder = append(profileOrder, modelID)
+		}
+		profilesByModel[modelID] = cleaned
+	}
+
+	// Preserve existing profiles without overwriting their capability or empty protocol
+	// (an empty protocol intentionally defers to the channel's interfaceType/apiFormat).
+	if existingProfiles, ok := existing["modelProfiles"].([]any); ok {
+		for _, item := range existingProfiles {
+			if m, ok := item.(map[string]any); ok {
+				if cleaned, modelID, ok := sanitizeChannelModelProfile(m); ok {
+					putProfile(cleaned, modelID, false)
+				}
+			}
+		}
+	}
+	// Apply explicitly supplied modelProfiles from the upsert call.
+	for _, p := range args.ModelProfiles {
+		if cleaned, modelID, ok := sanitizeChannelModelProfile(p); ok {
+			if _, hasCap := cleaned["capability"]; !hasCap {
+				if explicitCap, ok := defaultCapByModel[modelID]; ok {
+					cleaned["capability"] = explicitCap
+				}
+			}
+			putProfile(cleaned, modelID, true)
+		}
+	}
+	// Only synthesize profiles for models whose capability is explicitly declared
+	// via setAsDefault, or for unprofiled models on pure text-only Claude/Anthropic
+	// channels (Anthropic Messages is strictly a text protocol, never image/video/audio).
+	for _, pair := range defaultCaps {
+		if _, exists := profilesByModel[pair.modelID]; exists {
+			continue
+		}
+		entry := map[string]any{
+			"model":      pair.modelID,
+			"capability": pair.capability,
+		}
+		putProfile(entry, pair.modelID, true)
+	}
+	if apiFormat == "claude" && channelInterfaceType == "" {
+		for _, modelID := range modelIDs {
+			if _, exists := profilesByModel[modelID]; exists {
+				continue
+			}
+			entry := map[string]any{
+				"model":      modelID,
+				"capability": "text",
+			}
+			putProfile(entry, modelID, true)
+		}
+	}
+
+	modelsOut := make([]any, 0, len(modelIDs))
+	for _, m := range modelIDs {
+		modelsOut = append(modelsOut, m)
+	}
+	profilesOut := make([]any, 0, len(profileOrder))
+	for _, modelID := range profileOrder {
+		if len(seenModels) > 0 && !seenModels[modelID] {
+			continue
+		}
+		if p, ok := profilesByModel[modelID]; ok {
+			profilesOut = append(profilesOut, p)
+		}
+	}
+	return modelsOut, profilesOut
 }

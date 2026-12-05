@@ -282,7 +282,12 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 			return
 		}
 		defer resp.Body.Close()
-		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		const maxHostJSONBytes = 32 << 20
+		payload, _ := io.ReadAll(io.LimitReader(resp.Body, maxHostJSONBytes+1))
+		if int64(len(payload)) > maxHostJSONBytes {
+			fail(c, http.StatusBadGateway, app.BadAuthRequest("宿主返回数据过大，请新建对话或精简历史后重试"))
+			return
+		}
 		var decoded any
 		if err := json.Unmarshal(payload, &decoded); err != nil {
 			fail(c, http.StatusBadGateway, app.BadAuthRequest("宿主返回的不是合法 JSON"))

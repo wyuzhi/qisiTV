@@ -21,6 +21,7 @@ export type CanvasReferenceReplaceResult = {
 export type ReplacedReferenceTargetMeta = {
     nextNodeId: string;
     isImage: boolean;
+    isVideo?: boolean;
     isMediaOrCharacter: boolean;
 };
 
@@ -57,6 +58,8 @@ export function migrateCanvasNodeReferenceMetadata(
     }
     const nextOrder = remapOrDrop(metadata.videoReferenceOrder, Boolean(replacement?.isMediaOrCharacter));
     if (nextOrder) patch.videoReferenceOrder = nextOrder;
+    const nextAudioOnly = remapOrDrop(metadata.videoAudioOnlyNodeIds, Boolean(replacement?.isVideo));
+    if (nextAudioOnly) patch.videoAudioOnlyNodeIds = nextAudioOnly.length > 0 ? nextAudioOnly : undefined;
     if (includeShotAssets && metadata.workflowKind === "shot") {
         const nextShotAssets = remapOrDrop(metadata.referenceAssetNodeIds, Boolean(replacement?.isMediaOrCharacter));
         if (nextShotAssets) patch.referenceAssetNodeIds = nextShotAssets;
@@ -99,9 +102,12 @@ export function replaceCanvasNodeReference(
         ? newReference.kind === "image"
         : sourceNode.metadata?.workflowKind !== "character" &&
           (sourceNode.type === CanvasNodeType.Image || sourceNode.type === CanvasNodeType.Drawing || sourceNode.type === CanvasNodeType.ColorGrade);
+    const isVideo = newReference
+        ? newReference.kind === "video"
+        : sourceNode.type === CanvasNodeType.Video;
     const isMediaOrCharacter = newReference
         ? newReference.kind !== "text" && newReference.kind !== "skill"
-        : isImage || sourceNode.type === CanvasNodeType.Video || sourceNode.type === CanvasNodeType.Audio;
+        : isImage || isVideo || sourceNode.type === CanvasNodeType.Audio;
     const targetNode = nodes.find((node) => node.id === targetNodeId);
     const nextNodes = nodes.map((node) => {
         let updated = node;
@@ -115,7 +121,7 @@ export function replaceCanvasNodeReference(
             const nextMetadata = migrateCanvasNodeReferenceMetadata(
                 updated.metadata,
                 oldReference.nodeId,
-                { nextNodeId: sourceNodeId, isImage, isMediaOrCharacter },
+                { nextNodeId: sourceNodeId, isImage, isVideo, isMediaOrCharacter },
                 node.id === targetNodeId,
             );
             if (nextMetadata !== updated.metadata) updated = { ...updated, metadata: nextMetadata };

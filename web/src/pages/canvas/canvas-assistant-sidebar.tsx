@@ -544,7 +544,7 @@ export function CanvasAssistantSidebar(props: Props) {
             <span>{assistant.error}</span>
             <div className="canvas-assistant-card-actions">
                 {assistant.canRetry ? <Button size="small" onClick={assistant.retryLast}>重试</Button> : null}
-                {!assistant.canRetry && !assistant.historyError ? <Button size="small" onClick={() => void assistant.reloadHistory()}>重新读取</Button> : null}
+                {!assistant.canRetry && !assistant.historyError ? <Button size="small" loading={assistant.historyLoading} onClick={() => void assistant.reloadHistory()}>重新读取</Button> : null}
                 <Button size="small" type="text" onClick={assistant.dismissError}>知道了</Button>
             </div>
         </div>
@@ -635,7 +635,7 @@ export function CanvasAssistantSidebar(props: Props) {
 
     const logChildren = (
         <>
-            {assistant.historyError ? <div className="canvas-assistant-notice" role="status"><span>{assistant.historyError}</span><Button size="small" onClick={() => void assistant.reloadHistory()}>重新读取</Button></div> : !assistant.historyLoaded && !isAssistantProviderUnreadyReason(assistant.status?.reason) ? <p className="canvas-assistant-meta" role="status">正在读取对话…</p> : null}
+            {assistant.historyError ? <div className="canvas-assistant-notice" role="status"><span>{assistant.historyError}</span><div className="canvas-assistant-card-actions"><Button size="small" loading={assistant.historyLoading} onClick={() => void assistant.reloadHistory()}>重新读取</Button><Button size="small" loading={assistant.statusBusy} onClick={() => void assistant.restartHost()}>重启助手</Button></div></div> : !assistant.historyLoaded && !isAssistantProviderUnreadyReason(assistant.status?.reason) ? <p className="canvas-assistant-meta" role="status">正在读取对话…</p> : null}
             {!isPage && assistant.historyLoaded && turnCount === 0 && !assistant.pendingUserText && !assistant.pendingAttachments.length ? (
                 <CanvasAssistantSidebarEmptyState onPickDraft={setDraft} />
             ) : null}

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+
+	"infinite-canvas/backend/internal/transcription"
 )
 
 const (
@@ -34,6 +36,7 @@ type Preferences struct {
 	CanvasMediaPerformance    string `json:"canvasMediaPerformance"`
 	ImageReversePrompt        string `json:"imageReversePrompt,omitempty"`
 	VideoReversePrompt        string `json:"videoReversePrompt,omitempty"`
+	LocalWhisperBaseURL       string `json:"localWhisperBaseUrl,omitempty"`
 }
 
 // NormalizeTaskCompletionSoundPreset validates and normalizes a completion sound preset ID.
@@ -80,6 +83,7 @@ type Patch struct {
 	CanvasMediaPerformance    *string `json:"canvasMediaPerformance,omitempty"`
 	ImageReversePrompt        *string `json:"imageReversePrompt,omitempty"`
 	VideoReversePrompt        *string `json:"videoReversePrompt,omitempty"`
+	LocalWhisperBaseURL       *string `json:"localWhisperBaseUrl,omitempty"`
 }
 
 type storedPreferencesEnvelope struct {
@@ -339,6 +343,19 @@ func (s *Service) AutoDownloadEnabled() bool {
 	return s.prefs.AutoDownloadEnabled
 }
 
+// LocalWhisperBaseURL returns the validated persisted local whisper.cpp base URL, if set.
+func (s *Service) LocalWhisperBaseURL() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLoadedLocked(); err != nil {
+		return ""
+	}
+	return s.prefs.LocalWhisperBaseURL
+}
+
 // EnsureAutoDownloadRoot returns the validated root folder for auto-downloads.
 func (s *Service) EnsureAutoDownloadRoot() (string, error) {
 	if s == nil {
@@ -488,6 +505,9 @@ func normalizePreferences(in Preferences) Preferences {
 	}
 	out.ImageReversePrompt = strings.TrimSpace(in.ImageReversePrompt)
 	out.VideoReversePrompt = strings.TrimSpace(in.VideoReversePrompt)
+	if normalized, err := transcription.ValidateLocalWhisperBaseURL(in.LocalWhisperBaseURL); err == nil {
+		out.LocalWhisperBaseURL = normalized
+	}
 	return out
 }
 
@@ -571,6 +591,13 @@ func applyPatch(current Preferences, patch Patch, dataDir string) (Preferences, 
 			return current, validationErr("视频反推指令过长")
 		}
 		next.VideoReversePrompt = val
+	}
+	if patch.LocalWhisperBaseURL != nil {
+		validated, err := transcription.ValidateLocalWhisperBaseURL(*patch.LocalWhisperBaseURL)
+		if err != nil {
+			return current, validationErr(err.Error())
+		}
+		next.LocalWhisperBaseURL = validated
 	}
 	return next, nil
 }

@@ -22,6 +22,7 @@ export type WorkspacePreferences = {
     canvasMediaPerformance: CanvasMediaPerformanceMode;
     imageReversePrompt?: string;
     videoReversePrompt?: string;
+    localWhisperBaseUrl?: string;
 };
 
 export type WorkspaceAutoDownloadView = {
@@ -78,6 +79,7 @@ export type WorkspaceSettingsPatch = {
     canvasMediaPerformance?: CanvasMediaPerformanceMode;
     imageReversePrompt?: string;
     videoReversePrompt?: string;
+    localWhisperBaseUrl?: string;
     canvasDocumentLimitMB?: number;
     networkProxyMode?: "system" | "direct";
     defaultModels?: Partial<WorkspaceDefaultModelsView>;

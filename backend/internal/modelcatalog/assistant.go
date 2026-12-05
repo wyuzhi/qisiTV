@@ -207,10 +207,10 @@ func FindAssistantChannel(channels []AssistantChannel, channelID, modelID string
 func channelDefaultTextProtocol(channel AssistantChannel) (string, bool) {
 	declared := strings.TrimSpace(channel.InterfaceType)
 	if declared == "" {
-		switch strings.TrimSpace(channel.APIFormat) {
+		switch strings.ToLower(strings.TrimSpace(channel.APIFormat)) {
 		case "", "openai":
 			declared = "chat-completion"
-		case "claude":
+		case "claude", "anthropic":
 			declared = "claude-api"
 		case "gemini":
 			declared = "gemini-generate-content"
@@ -258,6 +258,11 @@ func ChannelModelProtocol(channel AssistantChannel, modelID string) (string, boo
 			return "", true
 		}
 		return normalized, true
+	}
+	if channel.Scope != "system" && !channel.Pinned && channel.CredentialRef == "" && assistantChannelHasModel(channel, modelID) {
+		if proto, ok := channelDefaultTextProtocol(channel); ok && proto == "claude-api" {
+			return proto, true
+		}
 	}
 	return "", false
 }

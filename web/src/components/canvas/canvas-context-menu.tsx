@@ -103,6 +103,8 @@ type CanvasNodeContextMenuProps = {
     onStemSeparation?: () => void;
     onVideoDubbing?: () => void;
     onVideoTranslation?: () => void;
+    onSendToTimeline?: () => void;
+    onSaveWorkflow?: () => void;
 };
 
 export function CanvasNodeContextMenu({
@@ -159,6 +161,8 @@ export function CanvasNodeContextMenu({
     onStemSeparation,
     onVideoDubbing,
     onVideoTranslation,
+    onSendToTimeline,
+    onSaveWorkflow,
 }: CanvasNodeContextMenuProps) {
     const theme = canvasThemes[useActiveTheme()];
     const [addOpen, setAddOpen] = useState(false);
@@ -282,6 +286,7 @@ export function CanvasNodeContextMenu({
                             {hasMultiSelection ? (
                                 <>
                                     {storyboardMenuButton}
+                                    {onSaveWorkflow ? <MenuButton icon={<Layers3 className="size-4" />} label="存为可复用工作流" detail="沉淀为模板，后续一键复用" onClick={() => runAction(onSaveWorkflow)} /> : null}
                                     <MenuButton icon={<FolderPlus className="size-4" />} label="收纳到文件夹" detail="合并进新建画布文件夹" disabled={!onPackSelectionToFolder} onClick={() => onPackSelectionToFolder && runAction(onPackSelectionToFolder)} />
                                     <MenuButton icon={<LayoutTemplate className="size-4" />} label="自适应整理画布" detail="保持相对布局并加大边距" disabled={!onSpreadSelection} onClick={() => onSpreadSelection && runAction(onSpreadSelection)} />
                                     <MenuButton icon={<Download className="size-4" />} label={downloadableSelectionCount ? `批量下载素材 (${downloadableSelectionCount})` : "批量下载素材"} disabled={!downloadableSelectionCount || !onBatchDownloadSelection} onClick={() => onBatchDownloadSelection && runAction(onBatchDownloadSelection)} />
@@ -302,6 +307,7 @@ export function CanvasNodeContextMenu({
                             <MenuHeader title={`已选 ${selectedCount} 个节点`} />
                             <MenuSection label="选区" />
                             {storyboardMenuButton}
+                            {onSaveWorkflow ? <MenuButton icon={<Layers3 />} label="存为可复用工作流" detail="沉淀为模板，后续一键复用" onClick={() => runAction(onSaveWorkflow)} /> : null}
                             <MenuButton icon={<FolderPlus />} label="收纳到文件夹" detail="合并进新建画布文件夹" disabled={!onPackSelectionToFolder} onClick={() => onPackSelectionToFolder && runAction(onPackSelectionToFolder)} />
                             <MenuButton icon={<LayoutTemplate />} label="自适应整理画布" detail="保持相对布局并加大边距" disabled={!onSpreadSelection} onClick={() => onSpreadSelection && runAction(onSpreadSelection)} />
                             <MenuButton icon={<Download />} label={downloadableSelectionCount ? `批量下载素材 (${downloadableSelectionCount})` : "批量下载素材"} disabled={!downloadableSelectionCount || !onBatchDownloadSelection} onClick={() => onBatchDownloadSelection && runAction(onBatchDownloadSelection)} />
@@ -335,6 +341,15 @@ export function CanvasNodeContextMenu({
                                                 onClick={() => runAction(onViewMedia)}
                                             />
                                             {storyboardMenuButton}
+                                            {onSendToTimeline ? (
+                                                <MenuButton
+                                                    icon={<Clapperboard />}
+                                                    label="发送到多轨时间线"
+                                                    detail="加入时间线轨道进行剪辑合成"
+                                                    disabled={!hasNodeContent && !node?.metadata?.storageKey}
+                                                    onClick={() => runAction(onSendToTimeline)}
+                                                />
+                                            ) : null}
                                             {onNodeInfo ? <MenuButton icon={<Tags />} label="节点信息与标签" onClick={() => runAction(onNodeInfo)} /> : null}
                                             {onSetAssetCategory ? <MenuButton icon={<Tags />} label="资产分类" chevron onClick={() => setCategoryOpen(true)} /> : null}
                                             <MenuButton icon={<Clipboard />} label="复制图片" disabled={!hasNodeContent && !node?.metadata?.storageKey} onClick={() => runAction(onCopyContent)} />
@@ -343,6 +358,15 @@ export function CanvasNodeContextMenu({
                                     ) : (
                                         <>
                                             <MenuButton icon={<Maximize2 />} label="全景预览" disabled={!canOpenPreview} onClick={() => runAction(onViewMedia)} />
+                                            {onSendToTimeline ? (
+                                                <MenuButton
+                                                    icon={<Clapperboard />}
+                                                    label="发送到多轨时间线"
+                                                    detail="加入时间线轨道并自动同步字幕"
+                                                    disabled={!hasVideoPayload}
+                                                    onClick={() => runAction(onSendToTimeline)}
+                                                />
+                                            ) : null}
                                             {onExtractAudioNode ? (
                                                 <MenuButton
                                                     icon={<Music2 />}
@@ -418,6 +442,15 @@ export function CanvasNodeContextMenu({
                                     ) : (
                                         <MenuButton icon={<FolderPlus />} label="保存到我的素材" disabled={!canSaveAsset} onClick={() => runAction(onSaveAsset)} />
                                     )}
+                                    {isAudio && onSendToTimeline ? (
+                                        <MenuButton
+                                            icon={<Clapperboard />}
+                                            label="发送到多轨时间线"
+                                            detail="加入音频轨道参与多轨混音"
+                                            disabled={!hasNodeContent && !node?.metadata?.storageKey}
+                                            onClick={() => runAction(onSendToTimeline)}
+                                        />
+                                    ) : null}
                                     {isAudio && workspaceMode !== "simple" && onStemSeparation ? (
                                         <MenuButton
                                             icon={<AudioLines />}

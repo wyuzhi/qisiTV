@@ -36,19 +36,19 @@ description: 回答 BeefTV 画布怎么用、快捷键、按钮入口、节点�
 
 ## 3. 节点类型、连线与媒体处理入口
 
-- **连线与参考**：从一个节点拖拽连线到目标图片/视频/音频节点，并在提示词里用 `@[node:id]`（界面上显示为 `@图片1` 等胶囊）引用。视频节点可在 `canvas.node.configure` 中显式设置 `videoStartFrameNodeId`（首帧）、`videoEndFrameNodeId`（尾帧，单设即 L2V 倒推，与首帧同设即 FL2V）与 `videoMiddleFrameNodeId`（中帧）+ `videoMiddleFrameTime`。
+- **连线与参考**：从一个节点拖拽连线到目标图片/视频/音频节点，并在提示词里用 `@[node:id]`（界面上显示为 `@图片1` 等胶囊）引用。视频节点的参考架支持对已连线视频一键切换「音画 / 仅声音」（不带画面人脸，仅抽音频轨道作声源参考），也可在 `canvas.node.configure` 中显式设置 `videoStartFrameNodeId`（首帧）、`videoEndFrameNodeId`（尾帧，单设即 L2V 倒推，与首帧同设即 FL2V）与 `videoMiddleFrameNodeId`（中帧）+ `videoMiddleFrameTime`。
 - **视频后期工具**：
   - 免费本地抽首尾帧建图片节点：`canvas.video.extract_frames`（界面入口：视频工具栏「抽帧」）。
   - 免费音画分离：`canvas.video.separate_audio`。
   - 免费本地合规标识角标（如「AI生成」）：`canvas.video.add_label`。
   - AI 画质超分：`canvas.media.upscale`（界面入口：新建「AI超分」节点或图片/视频顶部「AI超分」）。
   - 去字幕 / 去水印 / 隐私打码：`canvas.video.smart_erase`（界面入口：视频工具栏「视频处理」）。
-  - 时间线剪辑、字幕与成片导出：`canvas.timeline.deliver`（界面入口：视频节点打开「时间线」与「字幕」弹窗）。
+  - 时间线剪辑、字幕与成片导出：`canvas.timeline.deliver`（界面入口：视频/音频/图片节点右键「发送到多轨时间线」，或在视频节点打开「时间线」与「字幕」弹窗）。**加字幕时默认写入时间线可编辑字幕轨**（支持逐条改文案、调时间与「拆分为两条」），不要默认硬烧死进画面。
 - **其他特色节点**：
   - **分镜脚本（`script`）**：多镜头规划与逐镜生成，助手用 `canvas.script.prepare` / `rows.append` / `row.update` / `row.remove` 全程维护。
   - **批量创作表（`batch-table`）**：适合电商批量换装和多参考图组合生图，支持最多 6 组参考图列与全局提示词。
   - **背板（`frame`）**：按场景分组归类节点，支持折叠。
-  - **可复用工作流（`reusable-workflow`）**：框选跑通的节点可保存为模板，右上角「工作流」按钮打开模板库。
+  - **可复用工作流（`reusable-workflow`）**：框选跑通的节点后右键「存为可复用工作流」（或通过悬浮栏保存）即可存为模板，右上角「工作流」按钮打开模板库。
 
 ## 4. 界面带路与人机接力（`canvas.ui.control`）
 
@@ -81,6 +81,7 @@ description: 回答 BeefTV 画布怎么用、快捷键、按钮入口、节点�
   - 单画布容量上限：`canvasDocumentLimitMB`（`0` 表示不限制，`0–512`）
   - 默认模型：`defaultModels`（`textModel` / `imageModel` / `videoModel` / `audioModel` / `assistantModel` / `mediaReviewModel`）
   - 网络代理：`networkProxyMode`（`system` 跟随系统 / `direct` 直连；内置助手/DSH 修改会弹出确认卡，已配对读写权限的外部客户端由外部工具自行确认）
+  - 本地 Whisper 字幕服务：`localWhisperBaseUrl`（填本机或局域网 whisper.cpp 地址，例如 `http://127.0.0.1:8178`，供「自动识别字幕」免费本地转写使用；传 `""` 清除；内置助手/DSH 修改会弹出确认卡；手动入口：设置 → 通用设置 →「本地 Whisper 字幕服务」）
   - 以上设置同样向已配对读写权限的外部 Agent（如 Codex / Claude Code）开放读取与修改。
 - **需要系统弹窗或手动确认的设置**（如工作区数据目录迁移、用系统选框挑文件夹、安装深度捕捉组件）：在画布上调用 `canvas.ui.control(action="open_settings", settingsSection="storage")`（还支持 `general` / `channels` / `prompts` / `diagnostics`）直接帮用户打开对应设置页。
 

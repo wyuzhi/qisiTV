@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
-	"os"
 	"strings"
 
 	"infinite-canvas/backend/internal/model"
@@ -80,7 +79,7 @@ func resolveTranscriptionClientForOp(ctx *Context, modelID string) (*transcripti
 	if modelID != "" {
 		return nil, Unsupported("media_transcribe_unavailable", "当前工作区不支持云端语音转写")
 	}
-	baseURL := strings.TrimSpace(os.Getenv(transcription.BaseURLEnv))
+	baseURL := transcription.ResolveLocalWhisperBaseURL()
 	if baseURL == "" {
 		return nil, PreconditionFailed("media_transcribe_unavailable", transcription.LocalWhisperUnconfiguredMessage, nil)
 	}

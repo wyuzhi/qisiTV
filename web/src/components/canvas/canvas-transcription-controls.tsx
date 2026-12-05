@@ -1,6 +1,7 @@
 import { CanvasCatalogModelPicker } from "@/components/canvas/canvas-catalog-model-picker";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "antd";
+import { navigateToSettings } from "@/lib/settings-navigation";
 import {
     buildTranscriptionPickerOptions,
     createTranscriptionCatalogLoader,
@@ -165,11 +166,18 @@ export function CanvasTranscriptionControls({
                     自动转写字幕
                 </Button>
             </div>
-            <p className="text-xs text-[var(--editor-muted)]">
-                {!resourceId
-                    ? "素材上传完成后即可自动转写。"
-                    : describeTranscriptionMode({ model, modelsCount: models.length, localWhisperConfigured, surface: "subtitle-dialog" })}
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--editor-muted)]">
+                <span>
+                    {!resourceId
+                        ? "素材上传完成后即可自动转写。"
+                        : describeTranscriptionMode({ model, modelsCount: models.length, localWhisperConfigured, surface: "subtitle-dialog" })}
+                </span>
+                {localWhisperConfigured === false && !model ? (
+                    <Button size="small" type="link" className="h-auto px-0 text-xs" onClick={() => navigateToSettings({ section: "general" })}>
+                        去配置本地 Whisper
+                    </Button>
+                ) : null}
+            </div>
             {status && (
                 <p role="status" className="text-xs">
                     {status}

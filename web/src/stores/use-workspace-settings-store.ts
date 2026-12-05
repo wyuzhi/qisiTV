@@ -55,6 +55,7 @@ export function readInitialWorkspacePreferences(): WorkspacePreferences {
         canvasMediaPerformance: readCanvasMediaPerformanceMode(),
         imageReversePrompt: getCustomReversePrompt("image") || "",
         videoReversePrompt: getCustomReversePrompt("video") || "",
+        localWhisperBaseUrl: "",
     };
 }
 
@@ -253,6 +254,7 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
             ...(patch.canvasMediaPerformance !== undefined ? { canvasMediaPerformance: patch.canvasMediaPerformance } : {}),
             ...(patch.imageReversePrompt !== undefined ? { imageReversePrompt: patch.imageReversePrompt } : {}),
             ...(patch.videoReversePrompt !== undefined ? { videoReversePrompt: patch.videoReversePrompt } : {}),
+            ...(patch.localWhisperBaseUrl !== undefined ? { localWhisperBaseUrl: patch.localWhisperBaseUrl } : {}),
         };
         applyPreferencesToLocalCaches(optimistic);
         set({ preferences: optimistic });

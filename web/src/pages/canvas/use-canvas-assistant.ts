@@ -1,4 +1,3 @@
-import { Grid } from "antd";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { createClientId } from "@/lib/client-id";
@@ -7,6 +6,7 @@ import { emitPluginEvent } from "@/lib/plugins/plugin-events";
 import { ApiError } from "@/services/api/request";
 import { getActiveUserScope, onStorageNamespaceChange, scopedLocalStorage } from "@/lib/user-scope";
 import { flushModelConfig, getModelConfigPersistenceState } from "@/services/model-config-repository";
+import { hydrateLocalModelConfig } from "@/services/local-model-config-hydrator";
 import { workspaceCapabilities } from "@/services/workspace-mode";
 import { isDesktopStreamingAvailable } from "@/services/workspace-startup-state";
 import { saveCanvasForAssistant } from "@/services/assistant-canvas-save";
@@ -40,37 +40,52 @@ import {
 import { assistantChangedNodeIds, assistantLifecycleText } from "./canvas-assistant-copy";
 import { waitForAssistant } from "./assistant-readiness";
 import {
+    ASSISTANT_DEFAULT_WIDTH,
     ASSISTANT_LIVE_TURN_KEY,
+    ASSISTANT_MAX_WIDTH,
+    ASSISTANT_MIN_WIDTH,
     ASSISTANT_STOPPED_UNPROCESSED_TEXT,
     PROPOSAL_STORAGE_KEY,
     applyHistoryActiveTurn,
+    assistantHistoryLoadErrorMessage,
     assistantStatusResumeKey,
+    clampAssistantWidth,
     clearRunPendingDraft,
     createCanvasRun,
+    dismissedProposalKey,
     isAssistantProviderUnreadyReason,
     isAssistantTransientReason,
     markStoppedBeforeSend,
     readStoredProposals,
+    resolveCanvasRightPanel,
     resolveHistoryRecovery,
     shouldAutoLoadHistory,
     shouldSuppressAssistantHistoryError,
+    turnMutatedModelConfig,
     upsertPendingApproval,
     type AssistantTurnStatus,
+    type CanvasRightPanel,
     type CanvasRun,
 } from "./canvas-assistant-recovery";
-import { useAssistantHostStatus } from "./use-assistant-host-status";
+import { ASSISTANT_DOCK_MIN_SHELL_WIDTH, useAssistantHostStatus, useCanvasAssistantDockable } from "./use-assistant-host-status";
 import { useAssistantMandateActions } from "./use-assistant-mandates";
 import { useAssistantSessionActions } from "./use-assistant-sessions";
 import { mergeAssistantHistoryTurns, recordAssistantInterruption } from "@/services/diagnostics/assistant-diagnostics";
 import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
 
-export { ASSISTANT_LIVE_TURN_KEY, type AssistantTurnStatus };
-
-export const ASSISTANT_MIN_WIDTH = 320;
-export const ASSISTANT_MAX_WIDTH = 560;
-export const ASSISTANT_DEFAULT_WIDTH = 380;
-/** 停靠宽度以下改成覆盖式抽屉：与版本记录侧栏共用同一个折返宽度。 */
-export const ASSISTANT_DOCK_MIN_SHELL_WIDTH = 1050;
+export {
+    ASSISTANT_DEFAULT_WIDTH,
+    ASSISTANT_DOCK_MIN_SHELL_WIDTH,
+    ASSISTANT_LIVE_TURN_KEY,
+    ASSISTANT_MAX_WIDTH,
+    ASSISTANT_MIN_WIDTH,
+    clampAssistantWidth,
+    dismissedProposalKey,
+    resolveCanvasRightPanel,
+    useCanvasAssistantDockable,
+    type AssistantTurnStatus,
+    type CanvasRightPanel,
+};
 
 const OPEN_STORAGE_KEY = "canvas:assistant-open";
 const WIDTH_STORAGE_KEY = "canvas:assistant-width";
@@ -83,27 +98,6 @@ const ASSISTANT_NOT_ADMITTED_CONFIRMED_TEXT = "这条消息没有被助手受理
 function readStoredThinkingLevel(): AssistantThinkingLevel | null {
     const raw = scopedLocalStorage.getItem(THINKING_STORAGE_KEY);
     return raw ? assistantThinkingLevel(raw) : null;
-}
-
-/** 已决定过的提议只记一个键：同意用 proposalId，谢绝加后缀，两种结果不会互相冒充。 */
-export function dismissedProposalKey(proposalId: string) {
-    return `${proposalId}:skipped`;
-}
-
-export type CanvasRightPanel = "assistant" | "versions" | null;
-
-/**
- * 画布右侧只有一个栏位：版本记录一旦打开就占住它。
- * 渲染两侧都读这一个判断，避免出现两块面板同时挤压画布。
- */
-export function resolveCanvasRightPanel(assistantOpen: boolean, versionsOpen: boolean): CanvasRightPanel {
-    if (versionsOpen) return "versions";
-    return assistantOpen ? "assistant" : null;
-}
-
-export function clampAssistantWidth(width: number) {
-    if (!Number.isFinite(width)) return ASSISTANT_DEFAULT_WIDTH;
-    return Math.min(ASSISTANT_MAX_WIDTH, Math.max(ASSISTANT_MIN_WIDTH, Math.round(width)));
 }
 
 type Options = {
@@ -128,7 +122,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
     const [open, setOpenState] = useState(() => readStoredOpen(embedded));
     const effectiveOpen = alwaysOpen ? !embedded : open;
     const [width, setWidthState] = useState(readStoredWidth);
-    const { status, setStatus, statusRef, statusBusy, restartHost } = useAssistantHostStatus(effectiveOpen);
+    const { status, setStatus, statusRef, statusBusy, refreshStatus, restartHost: restartHostStatus } = useAssistantHostStatus(effectiveOpen);
     const [handledProposals, setHandledProposals] = useState<Set<string>>(readStoredProposals);
     const [, forceRender] = useState(0);
 
@@ -264,16 +258,15 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         const request = ++run.historyRequest;
         ++run.historyInFlight;
         run.historyNeedsReload = false;
+        rerenderIfActive(targetCanvas);
         const statusKeyAtRequest = assistantStatusResumeKey(statusRef.current);
         const planAtRequest = run.plan;
         const recoveryRequestId = !run.controller ? run.recovery?.requestId : undefined;
         try {
-            const [sessionList, history] = await Promise.all([
-                listAssistantSessions(targetCanvas),
-                getAssistantHistory(targetCanvas, sessionId, recoveryRequestId),
-            ]);
+            // 先读 /history 立即渲染当前对话；/sessions 独立异步拉取，避免会话列表扫描阻塞首屏或吞掉已读回的历史。
+            const history = await getAssistantHistory(targetCanvas, sessionId, recoveryRequestId);
             if (!isLiveRun(originNamespace, targetCanvas, run) || request !== run.historyRequest) return false;
-            const nextSession = history.sessionId || sessionId || sessionList.currentSessionId || null;
+            const nextSession = history.sessionId || sessionId || null;
             const known = new Set(history.turns.map((turn) => turn.turnId));
             const sameSession = nextSession === run.sessionId;
             const recent = sameSession ? run.turns.filter((turn) => !known.has(turn.turnId)) : [];
@@ -299,6 +292,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                         onCanvasChangedRef.current?.(targetCanvas, assistantChangedNodeIds(settledTurn.change));
                     }
                 }
+                if (turnMutatedModelConfig(settledTurn.toolCalls)) void hydrateLocalModelConfig().catch(() => undefined);
             } else if (recoveryResolution.kind === "not_admitted" && !run.controller && (!recoveryRequestId || run.recovery?.requestId === recoveryRequestId)) {
                 clearRunPendingDraft(run);
                 run.recovery = null;
@@ -316,7 +310,6 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                 run.backgroundActive = false;
                 run.streaming = false;
             }
-            run.sessions = sessionList.sessions;
             const canUpdateSession = !run.recovery?.sessionId
                 || Boolean(history.active)
                 || recoveryResolution.kind === "settled"
@@ -348,14 +341,20 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
             run.historyLoaded = true;
             run.historyError = null;
             run.historyHostUnavailable = false;
+            void listAssistantSessions(targetCanvas).then((sessionList) => {
+                if (!isLiveRun(originNamespace, targetCanvas, run) || request !== run.historyRequest) return;
+                run.sessions = sessionList.sessions;
+                if (!run.sessionId && canUpdateSession && sessionList.currentSessionId) run.sessionId = sessionList.currentSessionId;
+                rerenderIfActive(targetCanvas);
+            }).catch(() => undefined);
             return true;
         } catch (error) {
             if (isLiveRun(originNamespace, targetCanvas, run) && request === run.historyRequest) {
                 const hostStillStarting = statusRef.current === null || isAssistantTransientReason(statusRef.current.reason);
                 run.historyHostUnavailable = hostStillStarting
                     || (error instanceof ApiError && (error.reason === "host_unreachable" || isAssistantProviderUnreadyReason(error.reason)));
-                run.historyError = run.turns.length || run.pendingUserText || run.pendingAttachments.length || run.streamed || run.reasoning.length
-                    ? "没能读取对话，已有内容仍然保留。请重新读取。" : "没能读取对话。请重新读取。";
+                const hasExistingContent = Boolean(run.turns.length || run.pendingUserText || run.pendingAttachments.length || run.streamed || run.reasoning.length);
+                run.historyError = assistantHistoryLoadErrorMessage(error, hasExistingContent);
             }
             return false;
         } finally {
@@ -560,6 +559,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                 if (turn.change?.canvasChanges?.length) {
                     for (const changed of turn.change.canvasChanges) onCanvasChangedRef.current?.(changed.canvasId, assistantChangedNodeIds(changed));
                 } else onCanvasChangedRef.current?.(targetCanvas, assistantChangedNodeIds(turn.change));
+                if (turnMutatedModelConfig(turn.toolCalls)) void hydrateLocalModelConfig().catch(() => undefined);
                 // 回合结束后立即刷新预算包台账余额，避免用户看到过期的剩余/预留额度。
                 void listAssistantMandates(targetCanvas, run.sessionId ?? undefined).then((mandateRes) => {
                     if (!isLiveRun(originNamespace, targetCanvas, run)) return;
@@ -832,6 +832,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         rerenderIfActive,
         loadHistory,
         rememberProposal,
+        onSessionFailure: () => { void refreshStatus(); },
     });
 
     const {
@@ -851,6 +852,15 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         isLiveRun,
         rerenderIfActive,
     });
+
+    const restartHost = useCallback(async () => {
+        await restartHostStatus();
+        const targetCanvas = activeCanvasRef.current;
+        if (!unmountedRef.current && targetCanvas && statusRef.current?.available) {
+            runFor(targetCanvas).error = null;
+            void loadHistory(targetCanvas);
+        }
+    }, [loadHistory, restartHostStatus, runFor, statusRef]);
 
     const run = runFor(canvasId);
     const nsPrefix = `${namespace}:`;
@@ -881,9 +891,10 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         approvePendingTool,
         rejectPendingTool,
         historyLoaded: canvasId ? run.historyLoaded : true,
+        historyLoading: canvasId ? run.historyInFlight > 0 : false,
         historyError: canvasId ? (shouldSuppressAssistantHistoryError(status, run) ? null : run.historyError) : null,
         sessionBusy: run.sessionBusy,
-        reloadHistory: () => loadHistory(canvasId),
+        reloadHistory: () => { run.error = null; void refreshStatus(); return loadHistory(canvasId); },
         pendingUserText: run.pendingUserText,
         pendingContinuationId: run.pendingContinuationId,
         pendingSelectedNodeIds: run.pendingSelectedNodeIds,
@@ -932,23 +943,3 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
 }
 
 export type CanvasAssistantController = ReturnType<typeof useCanvasAssistant>;
-
-/**
- * 编辑器外壳够宽才做停靠栏；窄了改成覆盖式抽屉，不把画布挤到不能用。
- */
-export function useCanvasAssistantDockable(shellRef: { current: HTMLElement | null }) {
-    const desktop = Boolean(Grid.useBreakpoint().lg);
-    const [wide, setWide] = useState(true);
-    useEffect(() => {
-        const element = shellRef.current;
-        if (!element || typeof ResizeObserver === "undefined") return;
-        const observer = new ResizeObserver((entries) => {
-            const box = entries[0]?.contentRect;
-            if (box) setWide(box.width >= ASSISTANT_DOCK_MIN_SHELL_WIDTH);
-        });
-        observer.observe(element);
-        setWide(element.clientWidth >= ASSISTANT_DOCK_MIN_SHELL_WIDTH);
-        return () => observer.disconnect();
-    }, [shellRef]);
-    return desktop && wide;
-}

@@ -66,6 +66,8 @@ type CanvasProjectContextMenuProps = {
     onStemSeparation?: (node: CanvasNodeData) => void;
     onVideoDubbing?: (node: CanvasNodeData) => void;
     onVideoTranslation?: (node: CanvasNodeData) => void;
+    onSendToTimeline?: (node: CanvasNodeData) => void;
+    onSaveWorkflow?: () => void;
 };
 
 export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props }: CanvasProjectContextMenuProps) {
@@ -229,6 +231,16 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
                       }
                     : undefined
             }
+            onSendToTimeline={
+                props.onSendToTimeline
+                    ? () => {
+                          if (node && (node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio || node.type === CanvasNodeType.Image)) {
+                              props.onSendToTimeline?.(node);
+                          }
+                      }
+                    : undefined
+            }
+            onSaveWorkflow={props.onSaveWorkflow}
         />
     );
 }

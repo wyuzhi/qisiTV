@@ -288,7 +288,7 @@ func ComputeEcosystemApprovalDigest(opName, canvasID string, rawParams json.RawM
 			"secretKeyHash": hashSecretForDigest(args.SecretKey),
 			"enabled":       args.Enabled,
 			"models":        args.Models,
-			"modelProfiles": args.ModelProfiles,
+			"modelProfiles": sanitizeChannelModelProfiles(args.ModelProfiles),
 			"headersHash":   hashStringMapSecrets(args.CustomHeaders),
 			"setAsDefault":  args.SetAsDefault,
 		}

@@ -5,11 +5,13 @@ import { ArrowLeftToLine, Captions, Clapperboard, FolderArchive, Scissors, Trash
 
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import { TIMELINE_SUBTITLE_PRESETS, resolveTimelineSubtitleStyle } from "@/lib/timeline/timeline-subtitle-presets";
-import { MIN_CLIP_DURATION_MS, formatTimelineTime } from "@/lib/timeline/timeline-view";
+import { MIN_CLIP_DURATION_MS, formatTimelineTime, getTimelineClipTitle } from "@/lib/timeline/timeline-view";
+import type { CanvasNodeData } from "@/types/canvas";
 import type { TimelineClip, TimelineProject, TimelineSubtitleOutputStyle, TimelineSubtitlePresetId } from "@/types/timeline";
 
 export type CanvasTimelineInspectorProps = {
     draft: TimelineProject;
+    nodes?: CanvasNodeData[];
     theme: CanvasTheme;
     durationMs: number;
     exporting: boolean;
@@ -30,6 +32,7 @@ export type CanvasTimelineInspectorProps = {
     onPreviewSelectedMediaNumbers: (patch: Partial<TimelineClip>) => void;
     onCommitMediaNumberGesture: () => void;
     onSplitClipAtPlayhead: () => void;
+    onSplitSubtitleClip?: (clipId: string) => void;
     onDeleteSelected?: () => void;
     onCloseGaps?: () => void;
     onClearSelection?: () => void;
@@ -44,6 +47,7 @@ export type CanvasTimelineInspectorProps = {
 
 export function CanvasTimelineInspector({
     draft,
+    nodes = [],
     theme,
     durationMs,
     exporting,
@@ -64,6 +68,7 @@ export function CanvasTimelineInspector({
     onPreviewSelectedMediaNumbers,
     onCommitMediaNumberGesture,
     onSplitClipAtPlayhead,
+    onSplitSubtitleClip,
     onDeleteSelected,
     onCloseGaps,
     onClearSelection,
@@ -156,11 +161,25 @@ export function CanvasTimelineInspector({
                                 onChange={(preset: TimelineSubtitlePresetId) => onChangeSubtitleStyle({ preset })}
                             />
                         ) : null}
-                        {onOpenSubtitleDialog && selectedSubtitleClip.nodeId && hasSubtitleTargetNode ? (
-                            <Button size="small" className="ml-auto" icon={<Captions className="size-3.5" />} onClick={() => onOpenSubtitleDialog(selectedSubtitleClip.nodeId)}>
-                                精细编辑（SRT/高亮/样式）
-                            </Button>
-                        ) : null}
+                        <div className="ml-auto flex items-center gap-1.5">
+                            {onSplitSubtitleClip ? (
+                                <Tooltip title="按标点或播放头位置拆分成两条时间衔接的字幕">
+                                    <Button
+                                        size="small"
+                                        icon={<Scissors className="size-3.5" />}
+                                        disabled={selectedSubtitleClip.durationMs < MIN_CLIP_DURATION_MS * 2 || (selectedSubtitleClip.text || "").trim().length < 2}
+                                        onClick={() => onSplitSubtitleClip(selectedSubtitleClip.id)}
+                                    >
+                                        拆分为两条
+                                    </Button>
+                                </Tooltip>
+                            ) : null}
+                            {onOpenSubtitleDialog && selectedSubtitleClip.nodeId && hasSubtitleTargetNode ? (
+                                <Button size="small" icon={<Captions className="size-3.5" />} onClick={() => onOpenSubtitleDialog(selectedSubtitleClip.nodeId)}>
+                                    精细编辑（SRT/高亮/样式）
+                                </Button>
+                            ) : null}
+                        </div>
                     </div>
                     <div className="flex items-start gap-3">
                         <Input.TextArea
@@ -203,7 +222,7 @@ export function CanvasTimelineInspector({
                             {isImageClip ? "图片片段" : selectedMediaClip.kind === "audio" ? "音频片段" : "视频片段"}
                         </span>
                         <span className="min-w-0 flex-1 truncate" style={{ color: theme.node.muted }}>
-                            {selectedMediaClip.title || trackLabel(selectedMediaClip.trackId)}
+                            {getTimelineClipTitle(selectedMediaClip, nodes) || trackLabel(selectedMediaClip.trackId)}
                         </span>
                         <Button size="small" icon={<Scissors className="size-3.5" />} onClick={onSplitClipAtPlayhead}>
                             在播放头分割

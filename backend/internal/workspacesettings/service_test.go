@@ -228,4 +228,23 @@ func TestServiceRejectsInvalidEnumValues(t *testing.T) {
 	if _, err := svc.Update(Patch{CanvasMediaPerformance: stringPtr("ultra")}); err == nil {
 		t.Fatal("expected invalid canvasMediaPerformance error")
 	}
+	if _, err := svc.Update(Patch{LocalWhisperBaseURL: stringPtr("https://public.example.com")}); err == nil {
+		t.Fatal("expected public localWhisperBaseUrl to be rejected")
+	}
+	if _, err := svc.Update(Patch{LocalWhisperBaseURL: stringPtr("http://169.254.169.254")}); err == nil {
+		t.Fatal("expected link-local metadata localWhisperBaseUrl to be rejected")
+	}
+	updated, err := svc.Update(Patch{LocalWhisperBaseURL: stringPtr("http://127.0.0.1:8178/")})
+	if err != nil {
+		t.Fatalf("valid localWhisperBaseUrl failed: %v", err)
+	}
+	if updated.Preferences.LocalWhisperBaseURL != "http://127.0.0.1:8178" || svc.LocalWhisperBaseURL() != "http://127.0.0.1:8178" {
+		t.Fatalf("unexpected persisted localWhisperBaseUrl: %q", updated.Preferences.LocalWhisperBaseURL)
+	}
+	if !(FullUpdate{LocalWhisperBaseURL: stringPtr("http://127.0.0.1:8178")}).RequiresApproval() {
+		t.Fatal("non-empty localWhisperBaseUrl update should require approval")
+	}
+	if (FullUpdate{LocalWhisperBaseURL: stringPtr("")}).RequiresApproval() {
+		t.Fatal("clearing localWhisperBaseUrl should not require approval")
+	}
 }

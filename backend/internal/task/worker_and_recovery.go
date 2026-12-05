@@ -428,7 +428,7 @@ func ProcessTimelineTranscription(
 	logInfo func(userID, taskID, msg, extra string),
 	task *model.Task,
 ) error {
-	baseURL := strings.TrimSpace(os.Getenv(transcription.BaseURLEnv))
+	baseURL := transcription.ResolveLocalWhisperBaseURL()
 	var input TimelineTranscriptionInput
 	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil || strings.TrimSpace(input.ResourceID) == "" {
 		return FailTimelineTask(repo, logInfo, task, "转写失败", "任务缺少有效的资源引用")
@@ -522,7 +522,7 @@ func ResolveTranscriptionClient(ctx context.Context, beef *beeftv.Service, model
 	_ = ctx
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" {
-		baseURL := strings.TrimSpace(os.Getenv(transcription.BaseURLEnv))
+		baseURL := transcription.ResolveLocalWhisperBaseURL()
 		if baseURL == "" {
 			return nil, kernel.BadAuthRequest(transcription.LocalWhisperUnconfiguredMessage)
 		}

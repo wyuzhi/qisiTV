@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { App, Button, Segmented, Select, Switch } from "antd";
+import { App, Button, Input, Segmented, Select, Switch } from "antd";
 import { Volume2 } from "lucide-react";
 
 import { AppChangelogButton, APP_VERSION, formatAppVersionLabel } from "@/components/layout/app-changelog-modal";
@@ -26,8 +26,32 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
     const [soundPreset, setSoundPreset] = useState<TaskCompletionSoundPreset>(() => getTaskCompletionSoundPreset());
     const theme = useThemeStore((state) => state.preference);
     const videoDefaultAudio = useWorkspaceSettingsStore((state) => state.preferences.videoDefaultAudio);
+    const savedWhisperUrl = useWorkspaceSettingsStore((state) => state.preferences.localWhisperBaseUrl || "");
+    const [whisperUrlDraft, setWhisperUrlDraft] = useState(savedWhisperUrl);
+    const [whisperSaving, setWhisperSaving] = useState(false);
     const settingsRevision = useWorkspaceSettingsStore((state) => state.revision);
     const updateWorkspaceSettings = useWorkspaceSettingsStore((state) => state.updateSettings);
+
+    useEffect(() => {
+        setWhisperUrlDraft(savedWhisperUrl);
+    }, [savedWhisperUrl]);
+
+    const saveLocalWhisperUrl = async (nextRaw: string) => {
+        if (whisperSaving) return;
+        const trimmed = nextRaw.trim();
+        setWhisperSaving(true);
+        try {
+            const saved = await updateWorkspaceSettings({ localWhisperBaseUrl: trimmed });
+            if (!saved) {
+                setWhisperUrlDraft(savedWhisperUrl);
+                message.error("本地 Whisper 地址无效或保存失败（仅支持本机或局域网 http/https，如 http://127.0.0.1:8178）");
+                return;
+            }
+            message.success(trimmed ? "本地 Whisper 字幕服务地址已保存" : "已清除本地 Whisper 地址");
+        } finally {
+            setWhisperSaving(false);
+        }
+    };
     const { state: updateState } = useDesktopUpdate();
     const installedVersion = formatAppVersionLabel(updateState.currentVersion || APP_VERSION);
     const {
@@ -177,6 +201,45 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
                 )}
             </div>
             <AccountWebSearchRow enabled={active} />
+            <div className="account-setting-row">
+                <div className="min-w-0 flex-1">
+                    <h3>本地 Whisper 字幕服务</h3>
+                    <p>填写本机或局域网 whisper.cpp 地址（如 http://127.0.0.1:8178）即可免费离线识别字幕；留空时默认使用云端转写模型</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                    <Input
+                        size="small"
+                        aria-label="本地 Whisper 服务地址"
+                        placeholder="http://127.0.0.1:8178"
+                        className="w-52"
+                        value={whisperUrlDraft}
+                        disabled={whisperSaving}
+                        onChange={(event) => setWhisperUrlDraft(event.target.value)}
+                        onPressEnter={() => void saveLocalWhisperUrl(whisperUrlDraft)}
+                    />
+                    <Button
+                        size="small"
+                        type="primary"
+                        loading={whisperSaving}
+                        disabled={whisperUrlDraft.trim() === savedWhisperUrl.trim()}
+                        onClick={() => void saveLocalWhisperUrl(whisperUrlDraft)}
+                    >
+                        保存
+                    </Button>
+                    {savedWhisperUrl ? (
+                        <Button
+                            size="small"
+                            disabled={whisperSaving}
+                            onClick={() => {
+                                setWhisperUrlDraft("");
+                                void saveLocalWhisperUrl("");
+                            }}
+                        >
+                            清除
+                        </Button>
+                    ) : null}
+                </div>
+            </div>
             <div className="account-setting-row">
                 <div>
                     <h3>版本与更新日志</h3>

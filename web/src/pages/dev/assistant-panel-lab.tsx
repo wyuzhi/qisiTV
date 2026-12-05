@@ -79,6 +79,7 @@ function stubController(open: boolean, setOpen: (next: boolean) => void, width: 
         approvePendingTool: asyncNoop,
         rejectPendingTool: asyncNoop,
         historyLoaded: true,
+        historyLoading: false,
         historyError: null,
         sessionBusy: false,
         reloadHistory: async () => true,

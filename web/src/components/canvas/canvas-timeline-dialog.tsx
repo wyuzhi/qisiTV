@@ -7,7 +7,7 @@ import { ArrowLeft, Clapperboard } from "lucide-react";
 
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
-import { buildTimelineFromNodes, isNodeInTimeline, syncTimelineSubtitleClips } from "@/lib/timeline/timeline-build";
+import { appendNodeClipToTimeline, buildTimelineFromNodes, isNodeInTimeline, syncTimelineSubtitleClips } from "@/lib/timeline/timeline-build";
 import { findNearestAvailablePlacement } from "@/lib/timeline/timeline-placement";
 import {
     closeTrackGaps,
@@ -18,7 +18,7 @@ import {
     rippleTrimClipStart,
 } from "@/lib/timeline/timeline-ripple";
 import { DEFAULT_AUDIO_TRACK_ID, DEFAULT_VIDEO_TRACK_ID, getVisualTracks, normalizeTimelineProject } from "@/lib/timeline/timeline-tracks";
-import { MIN_CLIP_DURATION_MS, getFitTimelineZoom, getTimelineTrackWidth, zoomIn, zoomOut } from "@/lib/timeline/timeline-view";
+import { MIN_CLIP_DURATION_MS, getFitTimelineZoom, getTimelineTrackWidth, resolveNodeTimelineClipTitle, splitSubtitleClip, zoomIn, zoomOut } from "@/lib/timeline/timeline-view";
 import { getVisibleMediaClips } from "@/lib/timeline/timeline-to-ffmpeg";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { SrtEntry, TimelineClip, TimelineDirectMedia, TimelineProject, TimelineSubtitleOutputStyle } from "@/types/timeline";
@@ -112,6 +112,11 @@ export function CanvasTimelineDialog({
     } = useTimelineDraftHistory(() => buildTimelineFromNodes([]), open);
 
     const [playheadMs, setPlayheadMs] = useState(0);
+    const [seekSeq, setSeekSeq] = useState(0);
+    const seekPlayheadTo = useCallback((ms: number) => {
+        setPlayheadMs(ms);
+        setSeekSeq((seq) => seq + 1);
+    }, []);
     const [zoomLevel, setZoomLevel] = useState(1);
     const [selectedClipIds, setSelectedClipIds] = useState<string[]>([]);
     const [primaryClipId, setPrimaryClipId] = useState<string | null>(null);
@@ -170,16 +175,24 @@ export function CanvasTimelineDialog({
         initializedRef.current = true;
         authoredSubtitleNodeIdsRef.current.clear();
         const base = timeline ? normalizeTimelineProject(timeline) : buildTimelineFromNodes(nodes);
-        const next = timeline ? syncTimelineSubtitleClips(base, nodes) : base;
+        const synced = timeline ? syncTimelineSubtitleClips(base, nodes) : base;
+        const appended = node ? appendNodeClipToTimeline(synced, node) : null;
+        const next = appended ? appended.timeline : synced;
         resetDraft(next);
-        setPlayheadMs(0);
         setZoomLevel(1);
-        selectClips([], null);
         setPreviewPlaying(false);
-        const triggerClip = node?.id ? next.clips.find((clip) => clip.nodeId === node.id) : null;
-        if (triggerClip) setPlayheadMs(triggerClip.startMs);
+        const triggerClip = node?.id
+            ? next.clips.find((clip) => clip.nodeId === node.id && clip.kind !== "subtitle")
+            : null;
+        if (triggerClip) {
+            seekPlayheadTo(triggerClip.startMs);
+            selectClips([triggerClip.id], triggerClip.id);
+        } else {
+            seekPlayheadTo(0);
+            selectClips([], null);
+        }
         setDraftHydrated(true);
-    }, [open, node?.id, nodes, timeline, resetDraft]);
+    }, [open, node?.id, nodes, timeline, resetDraft, seekPlayheadTo, selectClips]);
 
     const pxPerMs = (BASE_PX_PER_SECOND / 1_000) * zoomLevel;
     const durationMs = Math.max(1_000, draft.durationMs);
@@ -197,12 +210,12 @@ export function CanvasTimelineDialog({
     useEffect(() => {
         if (!open || !draftHydrated || !externalSeekRequest || externalSeekRequest.seq === lastExternalSeekSeqRef.current) return;
         lastExternalSeekSeqRef.current = externalSeekRequest.seq;
-        setPlayheadMs(clampPlayheadMs(externalSeekRequest.timeMs));
+        seekPlayheadTo(clampPlayheadMs(externalSeekRequest.timeMs));
         if (typeof externalSeekRequest.play === "boolean") {
             setPreviewPlaying(externalSeekRequest.play);
         }
         onConsumeExternalSeek?.(externalSeekRequest.seq);
-    }, [open, draftHydrated, externalSeekRequest, clampPlayheadMs, onConsumeExternalSeek]);
+    }, [open, draftHydrated, externalSeekRequest, clampPlayheadMs, onConsumeExternalSeek, seekPlayheadTo]);
 
     useEffect(() => {
         if (!open) return;
@@ -376,9 +389,9 @@ export function CanvasTimelineDialog({
             return;
         }
         commitDraft(() => outcome.project);
-        setPlayheadMs(clampPlayheadMs(outcome.nextPlayheadMs));
+        seekPlayheadTo(clampPlayheadMs(outcome.nextPlayheadMs));
         selectClips([clip.id], clip.id);
-    }, [clampPlayheadMs, commitDraft, draft, message, playheadMs, rippleEnabled, selectClips, selectedClipIds]);
+    }, [clampPlayheadMs, commitDraft, draft, message, playheadMs, rippleEnabled, seekPlayheadTo, selectClips, selectedClipIds]);
 
     const trimRightAtPlayhead = useCallback(() => {
         const clip = findActiveClipAtPlayhead(draft.clips, playheadMs, selectedClipIds);
@@ -392,14 +405,15 @@ export function CanvasTimelineDialog({
             return;
         }
         commitDraft(() => outcome.project);
-        setPlayheadMs(clampPlayheadMs(outcome.nextPlayheadMs));
+        seekPlayheadTo(clampPlayheadMs(outcome.nextPlayheadMs));
         selectClips([clip.id], clip.id);
-    }, [clampPlayheadMs, commitDraft, draft, message, playheadMs, rippleEnabled, selectClips, selectedClipIds]);
+    }, [clampPlayheadMs, commitDraft, draft, message, playheadMs, rippleEnabled, seekPlayheadTo, selectClips, selectedClipIds]);
 
     const stepPlayheadFrame = useCallback((direction: -1 | 1, largeStep: boolean) => {
         setPreviewPlaying(false);
         const stepMs = largeStep ? 1_000 : resolveFrameStepMs(draft.output?.fps);
         setPlayheadMs((current) => clampPlayheadMs(current + direction * stepMs));
+        setSeekSeq((seq) => seq + 1);
     }, [clampPlayheadMs, draft.output?.fps]);
 
     const handleWheelZoom = useCallback((direction: "in" | "out", anchorClientX: number) => {
@@ -460,7 +474,7 @@ export function CanvasTimelineDialog({
         const fallbackDuration = kind === "image" ? DEFAULT_IMAGE_CLIP_DURATION_MS : 4_000;
         const clipDurationMs = targetNode.metadata?.durationMs && targetNode.metadata.durationMs > 0 ? Math.round(targetNode.metadata.durationMs) : fallbackDuration;
         const clipId = `clip-${targetNode.id}-${Date.now()}`;
-        const clipTitle = targetNode.title || (kind === "video" ? "视频片段" : kind === "image" ? "图片片段" : "音频片段");
+        const clipTitle = resolveNodeTimelineClipTitle(targetNode);
         commitDraft((current) => {
             const track = resolveTargetTrackFrom(current.tracks, kind);
             if (!track || track.locked) return current;
@@ -571,6 +585,24 @@ export function CanvasTimelineDialog({
         message.success("已在播放头处分割片段");
     }, [commitDraft, draft.clips, message, playheadMs, selectClips, selectedClipIds]);
 
+    const handleSplitSubtitleClip = useCallback((clipId: string) => {
+        const target = draft.clips.find((item) => item.id === clipId && item.kind === "subtitle");
+        if (!target) return;
+        const pair = splitSubtitleClip(target, { playheadMs });
+        if (!pair) {
+            message.warning("当前字幕过短，无法继续拆分");
+            return;
+        }
+        const [left, right] = pair;
+        if (target.nodeId) authoredSubtitleNodeIdsRef.current.add(target.nodeId);
+        commitDraft((current) => ({
+            ...current,
+            clips: current.clips.flatMap((item) => (item.id === clipId ? [left, right] : [item])),
+        }));
+        selectClips([left.id], left.id);
+        message.success("已拆分为两条字幕");
+    }, [commitDraft, draft.clips, message, playheadMs, selectClips]);
+
     useTimelineKeyboard({
         open,
         trackAreaRef,
@@ -649,9 +681,9 @@ export function CanvasTimelineDialog({
 
     const resetPlayheadToStart = useCallback(() => {
         setPreviewPlaying(false);
-        setPlayheadMs(0);
+        seekPlayheadTo(0);
         if (trackAreaRef.current) trackAreaRef.current.scrollLeft = 0;
-    }, []);
+    }, [seekPlayheadTo]);
 
     const pluginTimelineContext = useMemo<PluginTimelineContext>(() => ({
         projectId: projectId ?? "",
@@ -784,6 +816,7 @@ export function CanvasTimelineDialog({
                         output={draft.output}
                         nodes={nodes}
                         playheadMs={playheadMs}
+                        seekSeq={seekSeq}
                         playing={previewPlaying}
                         theme={theme}
                         onTogglePlay={() => setPreviewPlaying((value) => !value)}
@@ -794,17 +827,19 @@ export function CanvasTimelineDialog({
 
                     <CanvasTimelineTrackArea
                         draft={draft}
+                        nodes={nodes}
                         theme={theme}
                         pxPerMs={pxPerMs}
                         durationMs={durationMs}
                         playheadMs={playheadMs}
+                        playing={previewPlaying}
                         trackWidth={trackWidth}
                         selectedClipIds={selectedClipIdSet}
                         trackAreaRef={trackAreaRef}
                         scrollRef={scrollRef}
                         onSeek={(ms) => {
                             setPreviewPlaying(false);
-                            setPlayheadMs(clampPlayheadMs(ms));
+                            seekPlayheadTo(clampPlayheadMs(ms));
                         }}
                         onSelectClips={selectClips}
                         onClipPointerDown={handleClipPointerDown}
@@ -819,6 +854,7 @@ export function CanvasTimelineDialog({
 
                 <CanvasTimelineInspector
                     draft={draft}
+                    nodes={nodes}
                     theme={theme}
                     durationMs={durationMs}
                     exporting={exporting}
@@ -839,6 +875,7 @@ export function CanvasTimelineDialog({
                     onPreviewSelectedMediaNumbers={previewSelectedMediaNumbers}
                     onCommitMediaNumberGesture={commitMediaNumberGesture}
                     onSplitClipAtPlayhead={splitClipAtPlayhead}
+                    onSplitSubtitleClip={handleSplitSubtitleClip}
                     onDeleteSelected={deleteSelectedClip}
                     onCloseGaps={handleCloseGaps}
                     onClearSelection={() => selectClips([], null)}

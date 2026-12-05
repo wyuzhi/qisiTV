@@ -230,7 +230,8 @@ func RunTextTask(ctx context.Context, input Input) (map[string]interface{}, erro
 func hostTextInterface(config Config) (string, error) {
 	requested := strings.TrimSpace(config.InterfaceType)
 	if requested == "" {
-		if strings.TrimSpace(config.APIFormat) == "claude" {
+		switch strings.ToLower(strings.TrimSpace(config.APIFormat)) {
+		case "claude", "anthropic":
 			return string(model.ChannelInterfaceClaudeAPI), nil
 		}
 		return providerpreset.LegacyDefaultProtocol("text"), nil

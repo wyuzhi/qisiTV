@@ -17,7 +17,7 @@ import {
 import { canvasThemes } from "@/lib/canvas-theme";
 import { acquireCanvasVideoSource } from "@/services/canvas-video-source";
 import { resolveImageUrl } from "@/services/image-storage";
-import { formatTimelineTime, getTimelineClipTitle, getTimelinePreviewPlaceholder } from "@/lib/timeline/timeline-view";
+import { formatTimelineTime, getTimelineClipTitle, getTimelinePreviewPlaceholder, resolveActiveVisualClip } from "@/lib/timeline/timeline-view";
 import { rasterizeTimelineSubtitle } from "@/lib/timeline/timeline-subtitle-image";
 import { useTimelinePreviewPlayback } from "@/hooks/use-timeline-preview-playback";
 import type { TimelineClip, TimelineProject, TimelineSubtitlePresetId, TimelineTrack } from "@/types/timeline";
@@ -31,6 +31,7 @@ type CanvasTimelinePreviewProps = {
     output?: TimelineProject["output"];
     nodes: CanvasNodeData[];
     playheadMs: number;
+    seekSeq?: number;
     playing: boolean;
     theme: CanvasTheme;
     onTogglePlay: () => void;
@@ -51,6 +52,7 @@ export function CanvasTimelinePreview({
     output,
     nodes,
     playheadMs,
+    seekSeq,
     playing,
     theme,
     onTogglePlay,
@@ -70,17 +72,13 @@ export function CanvasTimelinePreview({
     );
     const outputWidth = effectiveOutput.width || 1920;
     const outputHeight = effectiveOutput.height || 1080;
-    const visibleTracks = useMemo(() => new Map(tracks.map(track => [track.id, track.visible !== false])), [tracks]);
-    const visualClips = useMemo(
-        () => clips.filter((clip) => (clip.kind === "video" || clip.kind === "image") && visibleTracks.get(clip.trackId) !== false).sort((a, b) => a.startMs - b.startMs),
-        [clips, visibleTracks],
-    );
     const activeVisualClip = useMemo(
-        () => visualClips.find((clip) => playheadMs >= clip.startMs && playheadMs < clip.startMs + clip.durationMs) || null,
-        [playheadMs, visualClips],
+        () => resolveActiveVisualClip(clips, tracks, playheadMs),
+        [clips, playheadMs, tracks],
     );
     const activeVideoClip = activeVisualClip?.kind === "video" ? activeVisualClip : null;
     const activeImageClip = activeVisualClip?.kind === "image" ? activeVisualClip : null;
+    const visibleTracks = useMemo(() => new Map(tracks.map(track => [track.id, track.visible !== false])), [tracks]);
     const activeSubtitleClip = useMemo(
         () => clips.find((clip) => clip.kind === "subtitle" && visibleTracks.get(clip.trackId) !== false && playheadMs >= clip.startMs && playheadMs < clip.startMs + clip.durationMs && Boolean(clip.text?.trim())) || null,
         [clips, playheadMs, visibleTracks],
@@ -160,6 +158,7 @@ export function CanvasTimelinePreview({
         tracks,
         nodes,
         playheadMs,
+        seekSeq,
         playing,
         videoRef,
         activeVideoClipId: activeVideoClip?.id || null,
@@ -199,7 +198,17 @@ export function CanvasTimelinePreview({
             >
                 {videoUrl && activeVideoClip ? (
                     <div className="relative bg-black" data-timeline-output-frame style={previewDisplay}>
-                        <video key={visualSourceKey} ref={videoRef} className="block h-full w-full object-contain" src={videoUrl} playsInline preload="auto" onLoadedMetadata={syncVideoMetadata} />
+                        <video
+                            key={visualSourceKey}
+                            ref={videoRef}
+                            className="block h-full w-full object-contain"
+                            src={videoUrl}
+                            playsInline
+                            preload="auto"
+                            onLoadedMetadata={() => syncVideoMetadata(true)}
+                            onCanPlay={() => syncVideoMetadata(false)}
+                            onError={() => syncVideoMetadata(false)}
+                        />
                         {currentSubtitleImage?.url ? <img className="pointer-events-none absolute inset-0 h-full w-full" src={currentSubtitleImage.url} alt="" data-timeline-subtitle-preview /> : null}
                     </div>
                 ) : imageUrl && activeImageClip ? (

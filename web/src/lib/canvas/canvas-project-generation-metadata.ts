@@ -389,6 +389,7 @@ export function buildVideoGenerationMetadata(
         videoReferenceOrder: referenceOrderSupport !== "unsupported"
             ? resolveVideoReferenceOrder(metadata?.videoReferenceOrder, [...(context?.referenceImages || []), ...(context?.referenceVideos || []), ...(context?.referenceAudios || [])])
             : undefined,
+        videoAudioOnlyNodeIds: metadata?.videoAudioOnlyNodeIds?.length ? metadata.videoAudioOnlyNodeIds : undefined,
     };
 }
 

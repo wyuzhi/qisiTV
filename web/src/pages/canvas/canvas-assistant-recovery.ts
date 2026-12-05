@@ -86,8 +86,32 @@ export type CanvasRun = {
 
 export const ASSISTANT_LIVE_TURN_KEY = "live";
 export const PROPOSAL_STORAGE_KEY = "canvas:assistant-proposals";
+export const ASSISTANT_MIN_WIDTH = 320;
+export const ASSISTANT_MAX_WIDTH = 560;
+export const ASSISTANT_DEFAULT_WIDTH = 380;
 const ASSISTANT_STOPPED_BEFORE_SEND_TEXT = "已停下，这条消息没有发出。";
 export const ASSISTANT_STOPPED_UNPROCESSED_TEXT = "已停下，这条消息没有被处理。";
+
+/** 已决定过的提议只记一个键：同意用 proposalId，谢绝加后缀，两种结果不会互相冒充。 */
+export function dismissedProposalKey(proposalId: string) {
+    return `${proposalId}:skipped`;
+}
+
+export type CanvasRightPanel = "assistant" | "versions" | null;
+
+/**
+ * 画布右侧只有一个栏位：版本记录一旦打开就占住它。
+ * 渲染两侧都读这一个判断，避免出现两块面板同时挤压画布。
+ */
+export function resolveCanvasRightPanel(assistantOpen: boolean, versionsOpen: boolean): CanvasRightPanel {
+    if (versionsOpen) return "versions";
+    return assistantOpen ? "assistant" : null;
+}
+
+export function clampAssistantWidth(width: number) {
+    if (!Number.isFinite(width)) return ASSISTANT_DEFAULT_WIDTH;
+    return Math.min(ASSISTANT_MAX_WIDTH, Math.max(ASSISTANT_MIN_WIDTH, Math.round(width)));
+}
 
 /** 消息还没发出、或助手还没开始处理就停下：不会执行，不留待发送内容；「重试」仍可原样再发。 */
 export function markStoppedBeforeSend(run: CanvasRun, text = ASSISTANT_STOPPED_BEFORE_SEND_TEXT) {
@@ -308,6 +332,37 @@ export function findRecoveredAssistantTurn(pending: PendingAssistantRecovery | n
     const turn = fresh[0];
     if (turn.userText !== pending.text || JSON.stringify([...(turn.selectedNodeIds || [])].sort()) !== JSON.stringify([...pending.selectedNodeIds].sort())) return undefined;
     return turn;
+}
+
+const MODEL_CONFIG_MUTATING_TOOLS = new Set([
+    "workspace.channel.upsert",
+    "workspace_channel_upsert",
+    "workspace.settings.update",
+    "workspace_settings_update",
+    "plugin.protocol.install",
+    "plugin_protocol_install",
+]);
+
+export function turnMutatedModelConfig(toolCalls: ReadonlyArray<{ tool?: string }> | undefined): boolean {
+    return Boolean(toolCalls?.some((call) => call?.tool && MODEL_CONFIG_MUTATING_TOOLS.has(call.tool)));
+}
+
+export function assistantSessionActionErrorMessage(error: unknown, fallback: string): string {
+    const reason = error instanceof ApiError ? error.reason : undefined;
+    if (reason === "session_busy") return "当前有正在处理的对话，请等待完成或停止后再试。";
+    if (reason === "host_unreachable" || reason === "host_start_failed") return "助手宿主未就绪，请先点击「重启助手」后再试。";
+    if (reason === "host_timeout") return "助手宿主响应超时，请稍后重试或重启助手。";
+    return fallback;
+}
+
+export function assistantHistoryLoadErrorMessage(error: unknown, hasExistingContent: boolean): string {
+    if (error instanceof ApiError && (error.reason === "bad_gateway" || error.reason === "host_timeout")) {
+        const detail = error.message.trim();
+        if (detail) return detail;
+    }
+    return hasExistingContent
+        ? "没能读取对话，已有内容仍然保留。请重新读取。"
+        : "没能读取对话。请重新读取。";
 }
 
 export type HistoryRecoveryResolution =
