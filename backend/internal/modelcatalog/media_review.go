@@ -81,23 +81,30 @@ func legacyOfficialReviewModalitiesForProfile(channel AssistantChannel, modelID 
 	return nil
 }
 
+func referenceModalitiesFromProfile(profile AssistantModelProfile) []string {
+	if profile.CapabilityConfig == nil || profile.CapabilityConfig.Text == nil {
+		return nil
+	}
+	refs := profile.CapabilityConfig.Text.References
+	var out []string
+	if refs.MaxImages > 0 {
+		out = append(out, "image")
+	}
+	if refs.MaxVideos > 0 {
+		out = append(out, "video")
+	}
+	if refs.MaxAudios > 0 {
+		out = append(out, "audio")
+	}
+	return out
+}
+
 // ExtractMediaReviewCapabilities derives supported review input modalities
 // (video / audio / image) strictly from inputModalities ∪
 // capabilityConfig.text.references.{maxImages,maxVideos,maxAudios}.
 func ExtractMediaReviewCapabilities(profile AssistantModelProfile) MediaReviewCapabilities {
 	modalities := appendUniqueModalities(nil, profile.InputModalities)
-	if profile.CapabilityConfig != nil && profile.CapabilityConfig.Text != nil {
-		refs := profile.CapabilityConfig.Text.References
-		if refs.MaxImages > 0 {
-			modalities = appendUniqueModalities(modalities, []string{"image"})
-		}
-		if refs.MaxVideos > 0 {
-			modalities = appendUniqueModalities(modalities, []string{"video"})
-		}
-		if refs.MaxAudios > 0 {
-			modalities = appendUniqueModalities(modalities, []string{"audio"})
-		}
-	}
+	modalities = appendUniqueModalities(modalities, referenceModalitiesFromProfile(profile))
 	return MediaReviewCapabilities{InputModalities: modalities}
 }
 

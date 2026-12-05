@@ -29,6 +29,7 @@ export function createTurnRouteHandlers({
   getProviderReason,
   modelApi,
   modelId,
+  inputModalities = [],
   parkedHeartbeatMs,
 }) {
   async function admitTurnRequest(req) {
@@ -68,7 +69,7 @@ export function createTurnRouteHandlers({
       ? await durable.ensureCurrentSession(canvasId, chosen)
       : await durable.ensureSession(canvasId, requestedSessionId, { handoffLegacy: true });
     const content = await attachmentContent(body, turnId, ops.opsRequest);
-    content[0].text = `${turnContextPrefix(body)}\n${mediaCapabilityContext({ api: modelApi, modelId })}\n${toolCallCapabilityContext({ api: modelApi, modelId })}\n${content[0].text}`;
+    content[0].text = `${turnContextPrefix(body)}\n${mediaCapabilityContext({ api: modelApi, modelId, inputModalities })}\n${toolCallCapabilityContext({ api: modelApi, modelId })}\n${content[0].text}`;
     let result = null;
     const submission = await durable.submit(
       entry,

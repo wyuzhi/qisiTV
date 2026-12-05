@@ -13,6 +13,7 @@ export function createModelFetchProxy({
   isRawBaseUrl,
   modelApi,
   modelId,
+  inputModalities = [],
   customHeaders = [],
   turnBudgetContext,
   nativePartStore,
@@ -43,7 +44,7 @@ export function createModelFetchProxy({
       try {
         if (options.body) {
           const payload = JSON.parse(options.body);
-          const mediaOptions = { api: modelApi, modelId, nativePartStore, unpinnedSignatures: budget?.unpinnedSignatures };
+          const mediaOptions = { api: modelApi, modelId, inputModalities, nativePartStore, unpinnedSignatures: budget?.unpinnedSignatures };
           for (const source of trustedMediaSources(payload, mediaOptions)) {
             historicalKind = source.mediaKind;
             if (!budget?.turnId || !budget.canvasId) throw new Error('media_authorization_missing');

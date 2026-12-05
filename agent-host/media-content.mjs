@@ -6,6 +6,7 @@ import {
   collectTrustedMediaSources,
   defaultSupportsNativeMedia,
   downgradeUnpinnedAssistantMessages,
+  normalizeInputModalities,
   validateMediaPart,
 } from './extensions/pi-creative-media/media-payload.mjs';
 
@@ -53,19 +54,42 @@ export function formatDegradedMediaPlaceholder(refOrPart, reason = 'missing', cu
 }
 
 export function mediaCapabilityContext(model) {
-  return defaultSupportsNativeMedia(model)
-    ? '[本轮媒体能力：可请求 frames 静态画面、video 连续视频和 audio 音频；结论以实际成功读取的内容为准。]'
-    : '[本轮媒体能力：主模型可查看 frames 静态画面及客观检测，不能直接接收 video/audio。连续视频及音轨用 media_review mode=video，独立音频用 media_review mode=audio，交给单独配置的审片模型检查；先读取 overview 取得版本。它返回模型观察而非主模型亲自看过或听过。若未配置或读取失败，明确未检查，仍可完成无需这些判断的剪辑与渲染。]';
+  const declared = normalizeInputModalities(model?.inputModalities);
+  const supportsImage = declared.length === 0 || declared.includes('image');
+  const supportsVideo = defaultSupportsNativeMedia({ ...model, modality: 'video' });
+  const supportsAudio = defaultSupportsNativeMedia({ ...model, modality: 'audio' });
+  if (supportsVideo && supportsAudio) {
+    return supportsImage
+      ? '[本轮媒体能力：可请求 frames 静态画面、video 连续视频和 audio 音频；结论以实际成功读取的内容为准。]'
+      : '[本轮媒体能力：可请求 video 连续视频和 audio 音频（不支持单张静态图片直传）；结论以实际成功读取的内容为准。]';
+  }
+  if (supportsVideo) {
+    return supportsImage
+      ? '[本轮媒体能力：主模型可查看 frames 静态画面、video 连续视频画面及客观检测，不能直接接收 audio 音频（也听不见视频内嵌音轨）。独立音频以及需要核对对白、口型或配乐的连续视频审片请使用 media_review（mode=audio 或 mode=video），交给支持听音的独立审片模型检查；先读取 overview 取得版本。若未配置或读取失败，明确未检查，仍可完成无需听音判断的剪辑与渲染。]'
+      : '[本轮媒体能力：主模型可查看 video 连续视频画面及客观检测，不能直接接收单张静态图片或 audio 音频（也听不见视频内嵌音轨）。静态画面、独立音频以及需要核对对白、口型或配乐的连续视频审片请使用 media_review，交给独立审片模型检查；先读取 overview 取得版本。若未配置或读取失败，明确未检查。]';
+  }
+  if (supportsAudio) {
+    return supportsImage
+      ? '[本轮媒体能力：主模型可查看 frames 静态画面、audio 音频及客观检测，不能直接接收 video 连续视频。连续视频画面请使用 media_review mode=video，交给单独配置的审片模型检查；先读取 overview 取得版本。若未配置或读取失败，明确未检查，仍可完成无需连续画面判断的剪辑与渲染。]'
+      : '[本轮媒体能力：主模型可接收 audio 音频及客观检测，不能直接查看单张静态图片或 video 连续视频。画面与连续视频请使用 media_review mode=video，交给单独配置的审片模型检查；先读取 overview 取得版本。若未配置或读取失败，明确未检查。]';
+  }
+  if (!supportsImage) {
+    return '[本轮媒体能力：当前主模型为纯文本模型，不能直接查看图片、video 或 audio。图片、连续视频与音频检查请使用 media_review 交给单独配置的多模态审片模型（先读取 overview 取得版本）；也可使用 media_check 做免费客观检测。若未配置或读取失败，明确未检查。]';
+  }
+  return '[本轮媒体能力：主模型可查看 frames 静态画面及客观检测，不能直接接收 video/audio。连续视频及音轨用 media_review mode=video，独立音频用 media_review mode=audio，交给单独配置的审片模型检查；先读取 overview 取得版本。它返回模型观察而非主模型亲自看过或听过。若未配置或读取失败，明确未检查，仍可完成无需这些判断的剪辑与渲染。]';
 }
 
-export function mediaToolResult(data, operation, { api, modelId, nativePartStore, originTurnId, canvasId, sessionId }) {
+export function mediaToolResult(data, operation, { api, modelId, inputModalities, nativePartStore, originTurnId, canvasId, sessionId }) {
   if (!operation.startsWith('media.') || !data?.result || !Array.isArray(data.result.content)) {
     return { content: [{ type: 'text', text: JSON.stringify(data) }] };
   }
   const parts = data.result.content;
-  const native = parts.some((p) => p.type === 'media');
-  if (native && !defaultSupportsNativeMedia({ api, modelId })) {
-    throw new Error('media_input_unsupported: 当前模型连接不能读取原生音视频，请使用画面检查或多模态 Gemini 连接');
+  for (const part of parts) {
+    if (part.type !== 'media') continue;
+    if (!defaultSupportsNativeMedia({ api, modelId, inputModalities, mimeType: part.mimeType })) {
+      const kindLabel = String(part.mimeType || '').startsWith('audio/') ? '原生音频' : '原生视频';
+      throw new Error(`media_input_unsupported: 当前模型连接不支持读取${kindLabel}，请改用 media_review 独立审片模型或切换支持该模态的模型连接`);
+    }
   }
   const { content: ignored, ...result } = data.result;
   const content = [{ type: 'text', text: JSON.stringify({ ...data, result }) }];
@@ -150,10 +174,11 @@ export function mediaEvidence(result, operation) {
   });
 }
 
-function beeftvPayloadOptions({ api, modelId, nativePartStore, unpinnedSignatures, maxRequestBytes = DEFAULT_MAX_REQUEST_BYTES }) {
+function beeftvPayloadOptions({ api, modelId, inputModalities, nativePartStore, unpinnedSignatures, maxRequestBytes = DEFAULT_MAX_REQUEST_BYTES }) {
   return {
     api,
     modelId,
+    inputModalities,
     partStore: nativePartStore,
     unpinnedSignatures,
     markerPrefix: MEDIA_PART_MARKER,

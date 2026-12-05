@@ -17,8 +17,44 @@ export function isGeminiModelId(modelId) {
   return /^(?:(?:models|google)\/)?gemini-/i.test(String(modelId || ''));
 }
 
-export function defaultSupportsNativeMedia({ api, modelId }) {
-  return (api === 'openai-completions' || api === 'google-generative-ai') && isGeminiModelId(modelId);
+export function normalizeInputModalities(raw) {
+  const items = Array.isArray(raw)
+    ? raw
+    : typeof raw === 'string'
+      ? raw.split(',')
+      : [];
+  const out = [];
+  const seen = new Set();
+  for (const item of items) {
+    let val = String(item || '').trim().toLowerCase();
+    if (val === 'vision' || val.startsWith('image/')) val = 'image';
+    else if (val.startsWith('video/')) val = 'video';
+    else if (val.startsWith('audio/')) val = 'audio';
+    if (!['text', 'image', 'video', 'audio'].includes(val) || seen.has(val)) continue;
+    seen.add(val);
+    out.push(val);
+  }
+  return out;
+}
+
+export function mimeTypeToMediaModality(mimeType) {
+  const lower = String(mimeType || '').trim().toLowerCase();
+  if (lower === 'video' || lower.startsWith('video/')) return 'video';
+  if (lower === 'audio' || lower.startsWith('audio/')) return 'audio';
+  if (lower === 'image' || lower === 'vision' || lower.startsWith('image/')) return 'image';
+  return '';
+}
+
+export function defaultSupportsNativeMedia({ api, modelId, inputModalities, mimeType, modality } = {}) {
+  if (api !== 'openai-completions' && api !== 'google-generative-ai') return false;
+  const declared = normalizeInputModalities(inputModalities);
+  const hasExplicitTarget = String(modality ?? '').trim() !== '' || String(mimeType ?? '').trim() !== '';
+  const target = mimeTypeToMediaModality(modality || mimeType);
+  if (declared.length > 0) {
+    if (hasExplicitTarget) return Boolean(target) && declared.includes(target);
+    return declared.includes('video') || declared.includes('audio');
+  }
+  return isGeminiModelId(modelId);
 }
 
 function defaultValidateSource(source) {
@@ -89,17 +125,21 @@ function resolveMarkerEntry(line, {
   referenceMarkerPrefix = DEFAULT_REFERENCE_MARKER,
   maxPartBytes = DEFAULT_MAX_PART_BYTES,
   validateSource = defaultValidateSource,
+  assertMimeSupported = null,
 }) {
   if (line.startsWith(markerPrefix)) {
     const part = JSON.parse(line.slice(markerPrefix.length));
+    if (typeof assertMimeSupported === 'function') assertMimeSupported(part?.mimeType);
     const bytes = validateMediaPart(part, { maxPartBytes, validateSource });
     return { kind: 'part', part, bytes };
   }
   if (line.startsWith(referenceMarkerPrefix)) {
     if (!partStore?.read) throw new Error('native_part_store_required');
     const ref = JSON.parse(line.slice(referenceMarkerPrefix.length));
+    if (typeof assertMimeSupported === 'function') assertMimeSupported(ref?.mimeType);
     try {
       const part = partStore.read(ref);
+      if (typeof assertMimeSupported === 'function') assertMimeSupported(part?.mimeType);
       const bytes = validateMediaPart(part, { maxPartBytes, validateSource });
       return { kind: 'part', part, bytes };
     } catch (error) {
@@ -137,6 +177,7 @@ function scanPayloadMarkerEntries(payload, options) {
   const {
     api,
     modelId,
+    inputModalities,
     partStore,
     markerPrefix = DEFAULT_MARKER,
     referenceMarkerPrefix = DEFAULT_REFERENCE_MARKER,
@@ -145,6 +186,13 @@ function scanPayloadMarkerEntries(payload, options) {
     maxPartBytes = DEFAULT_MAX_PART_BYTES,
     validateSource = defaultValidateSource,
   } = options;
+
+  const assertMimeSupported = (mimeType) => {
+    const normalized = String(mimeType || '').trim();
+    if (!normalized || !supportsNativeMedia({ api, modelId, inputModalities, mimeType: normalized })) {
+      throw new Error('media_source_not_trusted');
+    }
+  };
 
   const entries = [];
   if (api === 'google-generative-ai') {
@@ -160,10 +208,17 @@ function scanPayloadMarkerEntries(payload, options) {
         for (let lIdx = 0; lIdx < lines.length; lIdx += 1) {
           const line = lines[lIdx];
           if (!line.startsWith(markerPrefix) && !line.startsWith(referenceMarkerPrefix)) continue;
-          if (!isTrustedToolName(fnResp?.name || '') || !supportsNativeMedia({ api, modelId })) {
+          if (!isTrustedToolName(fnResp?.name || '') || !supportsNativeMedia({ api, modelId, inputModalities })) {
             throw new Error('media_source_not_trusted');
           }
-          const resolved = resolveMarkerEntry(line, { partStore, markerPrefix, referenceMarkerPrefix, maxPartBytes, validateSource });
+          const resolved = resolveMarkerEntry(line, {
+            partStore,
+            markerPrefix,
+            referenceMarkerPrefix,
+            maxPartBytes,
+            validateSource,
+            assertMimeSupported,
+          });
           if (resolved) {
             entries.push({ ...resolved, cIdx, pIdx, lIdx, toolCallId: fnResp?.id || '' });
           }
@@ -186,10 +241,17 @@ function scanPayloadMarkerEntries(payload, options) {
     for (let lIdx = 0; lIdx < lines.length; lIdx += 1) {
       const line = lines[lIdx];
       if (!line.startsWith(markerPrefix) && !line.startsWith(referenceMarkerPrefix)) continue;
-      if (!isTrustedToolName(toolNames.get(message.tool_call_id) || '') || !supportsNativeMedia({ api, modelId })) {
+      if (!isTrustedToolName(toolNames.get(message.tool_call_id) || '') || !supportsNativeMedia({ api, modelId, inputModalities })) {
         throw new Error('media_source_not_trusted');
       }
-      const resolved = resolveMarkerEntry(line, { partStore, markerPrefix, referenceMarkerPrefix, maxPartBytes, validateSource });
+      const resolved = resolveMarkerEntry(line, {
+        partStore,
+        markerPrefix,
+        referenceMarkerPrefix,
+        maxPartBytes,
+        validateSource,
+        assertMimeSupported,
+      });
       if (resolved) {
         entries.push({ ...resolved, mIdx, lIdx, toolCallId: message.tool_call_id || '' });
       }
@@ -379,6 +441,7 @@ function adaptGoogleMultimodalRequest(payload, options) {
 export function adaptMultimodalRequest(payload, options = {}) {
   const {
     api,
+    modelId,
     unpinnedSignatures,
     maxRequestBytes = DEFAULT_MAX_REQUEST_BYTES,
     attachmentNotice = DEFAULT_ATTACHMENT_NOTICE,
@@ -429,7 +492,9 @@ export function adaptMultimodalRequest(payload, options = {}) {
         pending.push(
           hit.entry.part.mimeType === 'audio/wav'
             ? { type: 'input_audio', input_audio: { data: hit.entry.part.data, format: 'wav' } }
-            : { type: 'image_url', image_url: { url: `data:${hit.entry.part.mimeType};base64,${hit.entry.part.data}` } },
+            : hit.entry.part.mimeType === 'video/mp4' && !isGeminiModelId(modelId)
+              ? { type: 'video_url', video_url: { url: `data:${hit.entry.part.mimeType};base64,${hit.entry.part.data}` } }
+              : { type: 'image_url', image_url: { url: `data:${hit.entry.part.mimeType};base64,${hit.entry.part.data}` } },
         );
       }
     }

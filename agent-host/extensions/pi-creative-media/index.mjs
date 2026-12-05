@@ -23,6 +23,8 @@ export {
   downgradeUnpinnedAssistantMessages,
   formatDegradedMediaPlaceholder,
   isGeminiModelId,
+  mimeTypeToMediaModality,
+  normalizeInputModalities,
   validateMediaPart,
 } from './media-payload.mjs';
 export {

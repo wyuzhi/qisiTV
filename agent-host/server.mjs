@@ -17,6 +17,7 @@ import { createDurableRequestBudget } from './durable-request-budget.mjs';
 import { createOperationBridge } from './operation-bridge.mjs';
 import { createLegacyHistory } from './session-owner.mjs';
 import { attachmentContent } from './media-content.mjs';
+import { normalizeInputModalities } from './extensions/pi-creative-media/media-payload.mjs';
 import { createNativePartStore } from './native-part-store.mjs';
 import { createDispatchDiagnostics } from './dispatch-diagnostics.mjs';
 import { createPluginPackageController } from './plugin-packages.mjs';
@@ -58,6 +59,7 @@ if (!LISTEN_FD && !PORT_RAW && !LISTEN_PIPE) {
 const PORT = Number(PORT_RAW || 0);
 const MODEL_ID = (process.env.BEEFTV_AGENT_MODEL || '').trim();
 const MODEL_API = (process.env.BEEFTV_AGENT_API || 'openai-completions').trim();
+const INPUT_MODALITIES = normalizeInputModalities(process.env.BEEFTV_AGENT_INPUT_MODALITIES || '');
 const { baseUrl: BASE_URL, isRaw: IS_RAW_BASE_URL } = parseHostBaseUrlEnv(process.env.BEEFTV_AGENT_BASE_URL || '');
 const API_KEY = process.env.BEEFTV_AGENT_API_KEY || '';
 const CUSTOM_HEADERS = parseHostHeadersEnv(process.env.BEEFTV_AGENT_HEADERS || '');
@@ -100,6 +102,7 @@ async function initializeModel() {
     modelRuntime.registerProvider(PROVIDER_ID, providerRegistration({
       api: MODEL_API, baseUrl: BASE_URL, modelId: MODEL_ID,
       maxTokens: MAX_OUTPUT_TOKENS, contextWindow: CONTEXT_WINDOW,
+      inputModalities: INPUT_MODALITIES,
     }));
     MODEL = modelRuntime.getModel(PROVIDER_ID, MODEL_ID);
     if (!MODEL) { providerReason = 'model_not_configured'; return; }
@@ -124,6 +127,7 @@ const modelFetchProxy = createModelFetchProxy({
   isRawBaseUrl: IS_RAW_BASE_URL,
   modelApi: MODEL_API,
   modelId: MODEL_ID,
+  inputModalities: INPUT_MODALITIES,
   customHeaders: CUSTOM_HEADERS,
   turnBudgetContext,
   nativePartStore,
@@ -140,7 +144,7 @@ const ops = createOperationBridge({
   desktopToken: DESKTOP_TOKEN,
   readOnly: READ_ONLY_MODE,
   turnBudgetContext,
-  mediaModel: { api: MODEL_API, modelId: MODEL_ID },
+  mediaModel: { api: MODEL_API, modelId: MODEL_ID, inputModalities: INPUT_MODALITIES },
   nativePartStore,
 });
 
@@ -444,6 +448,7 @@ const turnRoutes = createTurnRouteHandlers({
   getProviderReason: () => providerReason,
   modelApi: MODEL_API,
   modelId: MODEL_ID,
+  inputModalities: INPUT_MODALITIES,
   parkedHeartbeatMs: PARKED_HEARTBEAT_MS,
 });
 
@@ -794,6 +799,7 @@ const server = http.createServer(async (req, res) => {
         readOnlyMode: READ_ONLY_MODE,
         modelApi: MODEL_API,
         modelId: MODEL_ID,
+        inputModalities: INPUT_MODALITIES,
       });
       return;
     }
