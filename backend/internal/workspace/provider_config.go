@@ -318,10 +318,8 @@ func savedProtocolCounts(config map[string]any) map[string]int64 {
 		}
 		// A listed model without a profile runs with the channel protocol or the
 		// legacy default, so it needs that protocol just as much.
-		models, _ := channel["models"].([]any)
-		for _, value := range models {
-			model, _ := value.(string)
-			if _, profiled := seen[model]; profiled || strings.TrimSpace(model) == "" {
+		for _, model := range ChannelModelIDs(channel["models"]) {
+			if _, profiled := seen[model]; profiled {
 				continue
 			}
 			countProtocolReference(counts, providerpreset.SavedModelProtocol(saved, providerpreset.SavedModel{Model: model}))

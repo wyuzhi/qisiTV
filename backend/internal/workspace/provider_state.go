@@ -130,7 +130,7 @@ func overlayHostedBeefTVMediaProfiles(channel map[string]any) map[string]any {
 		}
 		next = append(next, profile)
 	}
-	for _, model := range channelModelIDs(channel["models"]) {
+	for _, model := range ChannelModelIDs(channel["models"]) {
 		if seen[model] {
 			continue
 		}
@@ -192,7 +192,9 @@ func cloneProfileMap(profile map[string]any) map[string]any {
 	return cloned
 }
 
-func channelModelIDs(value any) []string {
+// ChannelModelIDs extracts trimmed non-empty model IDs from a channel's models
+// field regardless of whether it came from JSON decoding ([]any) or Go slices ([]string).
+func ChannelModelIDs(value any) []string {
 	switch items := value.(type) {
 	case []string:
 		ids := make([]string, 0, len(items))
@@ -217,12 +219,14 @@ func channelModelIDs(value any) []string {
 }
 
 func presetChannelMap(preset providerpreset.ChannelPreset, local map[string]any) (map[string]any, error) {
-	models := make([]string, 0, len(preset.Models))
+	models := make([]any, 0, len(preset.Models))
 	profiles := make([]any, 0, len(preset.Models))
 	presetModels := make(map[string]struct{}, len(preset.Models))
+	seenModels := make(map[string]struct{}, len(preset.Models))
 	for _, profile := range preset.Models {
 		models = append(models, profile.Model)
 		presetModels[profile.Model] = struct{}{}
+		seenModels[profile.Model] = struct{}{}
 		var capabilityConfig any
 		if err := json.Unmarshal(profile.CapabilityConfig, &capabilityConfig); err != nil {
 			return nil, fmt.Errorf("decode %s capability config: %w", profile.Model, err)
@@ -232,15 +236,10 @@ func presetChannelMap(preset providerpreset.ChannelPreset, local map[string]any)
 			"protocol": profile.Protocol, "capabilityConfig": capabilityConfig,
 		})
 	}
-	if localModels, ok := local["models"].([]any); ok {
-		for _, value := range localModels {
-			model, ok := value.(string)
-			if !ok || model == "" {
-				continue
-			}
-			if _, managed := presetModels[model]; !managed && !containsString(models, model) {
-				models = append(models, model)
-			}
+	for _, model := range ChannelModelIDs(local["models"]) {
+		if _, seen := seenModels[model]; !seen {
+			models = append(models, model)
+			seenModels[model] = struct{}{}
 		}
 	}
 	if localProfiles, ok := local["modelProfiles"].([]any); ok {
@@ -262,7 +261,11 @@ func presetChannelMap(preset providerpreset.ChannelPreset, local map[string]any)
 		"apiKey": "", "secretKey": "", "headers": []any{}, "enabled": true,
 	}
 	if len(preset.LegacyIDs) > 0 {
-		result["legacyIds"] = append([]string(nil), preset.LegacyIDs...)
+		legacyIDs := make([]any, 0, len(preset.LegacyIDs))
+		for _, legacyID := range preset.LegacyIDs {
+			legacyIDs = append(legacyIDs, legacyID)
+		}
+		result["legacyIds"] = legacyIDs
 	}
 	for _, key := range []string{"apiKey", "secretKey", "headers", "enabled"} {
 		if value, ok := local[key]; ok {

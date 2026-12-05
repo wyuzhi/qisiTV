@@ -25,8 +25,9 @@ func TestBrandPresetPreservesLegacyOriginAndReferences(t *testing.T) {
 		if channel["baseUrl"] != tc.want || channel["name"] != "BeefTV" || channel["id"] != "beeftv" || channel["apiKey"] != "stored" {
 			t.Fatalf("migration changed channel for %q: %#v", tc.origin, channel)
 		}
-		if models := channel["models"].([]string); len(models) != 1 || models[0] != "custom-model" {
-			t.Fatalf("models = %#v", models)
+		models, ok := channel["models"].([]any)
+		if !ok || len(models) != 1 || models[0] != "custom-model" {
+			t.Fatalf("models = %#v", channel["models"])
 		}
 	}
 }

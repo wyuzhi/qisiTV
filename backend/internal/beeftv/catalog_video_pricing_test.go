@@ -87,11 +87,9 @@ func TestPortraitRemovedFromCatalogDoesNotRetainQuoteOrAvailability(t *testing.T
 		if channel["id"] != ChannelID {
 			continue
 		}
-		models, _ := channel["models"].([]any)
-		for _, model := range models {
-			if model == portrait.ID {
-				t.Fatal("removed portrait is still available")
-			}
+		models, ok := channel["models"].([]any)
+		if !ok || len(models) != 1 || models[0] != "seedance-2.0" {
+			t.Fatalf("expected refreshed models [seedance-2.0], got %#v", channel["models"])
 		}
 		profiles, _ := channel["modelProfiles"].([]any)
 		for _, rawProfile := range profiles {

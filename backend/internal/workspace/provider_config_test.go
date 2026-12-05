@@ -50,9 +50,9 @@ func TestProviderConfigMigratesLegacyBeefTVStateWithoutLosingLocalChoices(t *tes
 	if len(profiles) != 1 {
 		t.Fatalf("fetched model profiles were not preserved: %#v", profiles)
 	}
-	models, _ := channel["models"].([]string)
-	if len(models) != 1 || models[0] != "legacy-model" {
-		t.Fatalf("fetched model catalog was not preserved: %#v", models)
+	models, ok := channel["models"].([]any)
+	if !ok || len(models) != 1 || models[0] != "legacy-model" {
+		t.Fatalf("fetched model catalog was not preserved as JSON slice: %#v", channel["models"])
 	}
 	for key, want := range map[string]string{
 		"imageModel": "beeftv::gpt-image-2", "videoModel": "beeftv::seedance-2.0-fast",

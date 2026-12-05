@@ -338,3 +338,102 @@ func TestWorkspaceSettingsRoutesSSEAndAgentOperations(t *testing.T) {
 		t.Fatalf("expected defaultModels.available=true and videoModel=demo::wan, got %+v", afterInvalid.DefaultModels)
 	}
 }
+
+func TestWorkspaceSettingsDefaultModelsWithVersionedBuiltinBeefTVChannel(t *testing.T) {
+	env := newAssistantTestEnv(t, nil)
+	env.router.Use(WorkspaceMiddleware(workspace.Context{ID: "local", DataDir: env.service.DataDir()}))
+	providerStore, err := workspace.NewProviderConfig(env.service.DataDir())
+	if err != nil {
+		t.Fatalf("NewProviderConfig err = %v", err)
+	}
+	wsSvc := workspacesettings.NewService(env.service.DataDir())
+
+	// Wire the real VersionedProviderConfig (*workspace.ProviderConfig) just like
+	// production API bootstrap does, so LoadEffectiveModelConfig merges builtin
+	// preset channels (such as "beeftv") alongside custom channels.
+	host := RegisterWorkspaceSettingsRoutes(
+		env.router.Group("/api"),
+		env.service,
+		providerStore,
+		env.service.CanvasService(),
+		wsSvc,
+		nil,
+		env.assistantHost,
+		true,
+	)
+
+	reg := operations.NewRegistry(env.service, operations.NewStore(env.service.Database()))
+	operations.RegisterDefaultOps(reg)
+	reg.SetWorkspaceSettingsHost(host)
+
+	owner, err := env.service.LocalWorkspaceOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	extRW := operations.ExternalCaller(false)
+
+	// 1. With both builtin "beeftv" and a custom channel enabled, default models on
+	// "beeftv" must be accepted by both workspace.settings.update and PATCH /workspace/settings.
+	bothChannels := []byte(`{
+		"channels": [
+			{"id":"beeftv","enabled":true,"models":["qwen3.8-omni-flash","wan3.0-video-prime"]},
+			{"id":"custom","enabled":true,"baseUrl":"https://example.invalid/v1","models":["demo-text"]}
+		]
+	}`)
+	if err := providerStore.SaveLocalModelConfig(bothChannels); err != nil {
+		t.Fatalf("SaveLocalModelConfig(both) err = %v", err)
+	}
+
+	if _, err := reg.Execute(operations.Request{
+		UserID: owner.ID,
+		Op:     "workspace.settings.update",
+		OpID:   "op-beeftv-default-1",
+		Caller: extRW,
+		Params: json.RawMessage(`{"defaultModels":{"mediaReviewModel":"beeftv::qwen3.8-omni-flash","videoModel":"beeftv::wan3.0-video-prime"}}`),
+	}); err != nil {
+		t.Fatalf("workspace.settings.update for builtin beeftv models err = %v", err)
+	}
+	snap, err := host.GetWorkspaceSettings(context.Background())
+	if err != nil {
+		t.Fatalf("GetWorkspaceSettings err = %v", err)
+	}
+	if snap.DefaultModels.MediaReviewModel != "beeftv::qwen3.8-omni-flash" || snap.DefaultModels.VideoModel != "beeftv::wan3.0-video-prime" {
+		t.Fatalf("builtin beeftv defaults not persisted: %+v", snap.DefaultModels)
+	}
+
+	patchRec := env.call(t, http.MethodPatch, "/workspace/settings", `{"defaultModels":{"textModel":"custom::demo-text","mediaReviewModel":"beeftv::qwen3.8-omni-flash"}}`)
+	if patchRec.Code != http.StatusOK {
+		t.Fatalf("PATCH /workspace/settings with builtin beeftv model status=%d body=%s", patchRec.Code, patchRec.Body.String())
+	}
+
+	// 2. When ONLY builtin "beeftv" has models, unknown models must still be rejected
+	// (not bypassed due to an empty availableModels set).
+	onlyBeefTV := []byte(`{
+		"channels": [
+			{"id":"beeftv","enabled":true,"models":["qwen3.8-omni-flash"]}
+		]
+	}`)
+	if err := providerStore.SaveLocalModelConfig(onlyBeefTV); err != nil {
+		t.Fatalf("SaveLocalModelConfig(onlyBeefTV) err = %v", err)
+	}
+	badOnlyBeefTV := env.call(t, http.MethodPatch, "/workspace/settings", `{"defaultModels":{"mediaReviewModel":"beeftv::does-not-exist"}}`)
+	if badOnlyBeefTV.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unknown model when only beeftv is configured, got %d body=%s", badOnlyBeefTV.Code, badOnlyBeefTV.Body.String())
+	}
+
+	// 3. When builtin "beeftv" is disabled while another channel is enabled, selecting
+	// a disabled "beeftv" model must be rejected.
+	disabledBeefTV := []byte(`{
+		"channels": [
+			{"id":"beeftv","enabled":false,"models":["qwen3.8-omni-flash"]},
+			{"id":"custom","enabled":true,"baseUrl":"https://example.invalid/v1","models":["demo-text"]}
+		]
+	}`)
+	if err := providerStore.SaveLocalModelConfig(disabledBeefTV); err != nil {
+		t.Fatalf("SaveLocalModelConfig(disabledBeefTV) err = %v", err)
+	}
+	badDisabled := env.call(t, http.MethodPatch, "/workspace/settings", `{"defaultModels":{"mediaReviewModel":"beeftv::qwen3.8-omni-flash"}}`)
+	if badDisabled.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for disabled builtin beeftv channel model, got %d body=%s", badDisabled.Code, badDisabled.Body.String())
+	}
+}

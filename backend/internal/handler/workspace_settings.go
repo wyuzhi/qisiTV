@@ -215,13 +215,7 @@ func collectConfiguredModelKeys(cfg map[string]any) map[string]bool {
 		}
 		channelID, _ := ch["id"].(string)
 		channelID = strings.TrimSpace(channelID)
-		models, _ := ch["models"].([]any)
-		for _, m := range models {
-			name, _ := m.(string)
-			name = strings.TrimSpace(name)
-			if name == "" {
-				continue
-			}
+		for _, name := range workspace.ChannelModelIDs(ch["models"]) {
 			out[name] = true
 			if channelID != "" && !strings.Contains(name, "::") {
 				out[channelID+"::"+name] = true
