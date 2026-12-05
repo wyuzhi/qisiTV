@@ -7,7 +7,7 @@ const SEED_SKILLS = JSON.parse(
 );
 
 describe('Gate-1 single-model prompt skills inventory & contract coverage', () => {
-  test('all 6 core model prompt skills are seeded, synced, and contain non-negotiable official contract rules', () => {
+  test('all 6 core model prompt skills and media review skill are seeded, synced, and contain non-negotiable official contract rules', () => {
     const requiredContracts = [
       {
         id: 'beeftv-h3-prompt',
@@ -15,7 +15,7 @@ describe('Gate-1 single-model prompt skills inventory & contract coverage', () =
       },
       {
         id: 'seedance-clip-writer',
-        tokens: ['Seedance 2.0', 'Seedance 2.5', 'ratio=adaptive', 'duration=-1', '整数秒'],
+        tokens: ['Seedance 2.0', 'Seedance 2.5', 'ratio=adaptive', 'duration=-1', '整数秒', '从左到右横排书写', 'seedance-2.0-mini', 'seedance-2.0-fast', '480p', '无背景音乐（无BGM）'],
       },
       {
         id: 'beeftv-seed-audio-prompt',
@@ -31,7 +31,11 @@ describe('Gate-1 single-model prompt skills inventory & contract coverage', () =
       },
       {
         id: 'beeftv-kling3-prompt',
-        tokens: ['multi_shot=true', 'shot_type="customize"', 'multi_prompt', '顶层 `prompt`', '15 秒'],
+        tokens: ['multi_shot=true', 'shot_type="customize"', 'multi_prompt', '顶层 `prompt`', '15 秒', '仅开放单镜能力'],
+      },
+      {
+        id: 'beeftv-media-review',
+        tokens: ['hasTransparentPixels', '不让视觉模型猜透明底', 'JPEG 概览缩略图'],
       },
     ];
 
@@ -75,6 +79,27 @@ describe('Gate-1 deterministic compliance probes (zero paid generation)', () => 
       refs: { images: 3, audios: 1 },
     });
     expect(sd20Good.passed).toBe(true);
+
+    // 2.0-fast / 2.0-mini share 2.0 contract and enforce explicit noBgm when requested.
+    const sd20FastBad = checkModelPromptGate1({
+      modelFamily: 'seedance-2.0-fast',
+      prompt: '0s-4s 雨夜当铺门楣匾额；4s-8s 推门进入。',
+      params: { duration: 8 },
+      expectations: { noBgm: true },
+    });
+    expect(sd20FastBad.passed).toBe(false);
+    expect(sd20FastBad.violations.map((v) => v.code)).toEqual([
+      'seedance20_timestamp_unstable',
+      'seedance20_missing_no_bgm',
+    ]);
+
+    const sd20MiniGood = checkModelPromptGate1({
+      modelFamily: 'seedance-2.0-mini',
+      prompt: '镜头1：门楣木匾从左到右横排书写“永安当铺”；镜头2：近景推门，环境雨声，无背景音乐（无BGM）。',
+      params: { duration: 8 },
+      expectations: { noBgm: true },
+    });
+    expect(sd20MiniGood.passed).toBe(true);
 
     // 2.5 accepts integer seconds up to 30s, rejects decimal seconds, and enforces edit locks.
     const sd25Decimal = checkModelPromptGate1({

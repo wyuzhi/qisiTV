@@ -48,13 +48,16 @@ func (c MediaImageCrop) valid() bool {
 }
 
 type MediaImageRead struct {
-	View           string          `json:"view"`
-	Width          int             `json:"width"`
-	Height         int             `json:"height"`
-	OriginalWidth  int             `json:"originalWidth"`
-	OriginalHeight int             `json:"originalHeight"`
-	Inspectable    bool            `json:"inspectable,omitempty"`
-	Crop           *MediaImageCrop `json:"crop,omitempty"`
+	View                 string          `json:"view"`
+	Width                int             `json:"width"`
+	Height               int             `json:"height"`
+	OriginalWidth        int             `json:"originalWidth"`
+	OriginalHeight       int             `json:"originalHeight"`
+	// HasTransparentPixels reports whether the original image contains any pixel
+	// with alpha < 100%, evaluated before JPEG overview conversion or cropping.
+	HasTransparentPixels *bool           `json:"hasTransparentPixels,omitempty"`
+	Inspectable          bool            `json:"inspectable,omitempty"`
+	Crop                 *MediaImageCrop `json:"crop,omitempty"`
 }
 
 const mediaImageCropSchema = `{"type":"object","description":"图片局部原像素裁剪（0~1比例）","properties":{"x":{"type":"number"},"y":{"type":"number"},"width":{"type":"number"},"height":{"type":"number"}},"required":["x","y","width","height"]}`
@@ -109,12 +112,33 @@ func probeMediaFacts(ctx context.Context, input string, isImage bool) (editing.S
 }
 
 // convertImageToPNG 用 Go 把 GIF、WebP 等可解码图片转成同尺寸 PNG，不依赖 ffmpeg 的图片解码器。
-func convertImageToPNG(source, target string) error {
+func convertImageToPNG(source, target string) (image.Image, error) {
 	decoded, err := decodeImageFile(source)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return writePNGFile(target, decoded)
+	if err := writePNGFile(target, decoded); err != nil {
+		return nil, err
+	}
+	return decoded, nil
+}
+
+func imageHasTransparentPixels(img image.Image) bool {
+	if img == nil {
+		return false
+	}
+	if opaque, ok := img.(interface{ Opaque() bool }); ok {
+		return !opaque.Opaque()
+	}
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if _, _, _, a := img.At(x, y).RGBA(); a != 0xffff {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func decodeImageFile(source string) (image.Image, error) {
@@ -149,10 +173,13 @@ func writePNGFile(target string, img image.Image) error {
 	return out.Close()
 }
 
-func cropImageToPNG(source, target string, crop *MediaImageCrop) error {
-	decoded, err := decodeImageFile(source)
-	if err != nil {
-		return err
+func cropImageToPNG(source, target string, crop *MediaImageCrop, decoded image.Image) error {
+	if decoded == nil {
+		var err error
+		decoded, err = decodeImageFile(source)
+		if err != nil {
+			return err
+		}
 	}
 	b := decoded.Bounds()
 	iw, ih := float64(b.Dx()), float64(b.Dy())
@@ -165,10 +192,13 @@ func cropImageToPNG(source, target string, crop *MediaImageCrop) error {
 	return writePNGFile(target, dst)
 }
 
-func scaleImagePreviewJPEG(source, target string) error {
-	decoded, err := decodeImageFile(source)
-	if err != nil {
-		return err
+func scaleImagePreviewJPEG(source, target string, decoded image.Image) error {
+	if decoded == nil {
+		var err error
+		decoded, err = decodeImageFile(source)
+		if err != nil {
+			return err
+		}
 	}
 	b := decoded.Bounds()
 	w, h := b.Dx(), b.Dy()
@@ -200,11 +230,14 @@ func imageFFmpegCommand(ctx context.Context, args ...string) ([]byte, error) {
 
 func (p preparedMedia) readImage(ctx context.Context, operation string, args mediaArgs, result MediaResult) (MediaResult, error) {
 	input := p.input
+	var decoded image.Image
 	config, format, err := imageConfig(input)
 	if err != nil || (format != "jpeg" && format != "png") {
 		// Convert unsupported inline formats without changing their pixel size.
 		input = filepath.Join(p.directory, "image-original.png")
-		if convertErr := convertImageToPNG(p.input, input); convertErr != nil {
+		var convertErr error
+		decoded, convertErr = convertImageToPNG(p.input, input)
+		if convertErr != nil {
 			if _, err := imageFFmpegCommand(ctx, "-nostdin", "-v", "error", "-i", p.input, "-frames:v", "1", "-y", input); err != nil {
 				return MediaResult{}, err
 			}
@@ -215,11 +248,25 @@ func (p preparedMedia) readImage(ctx context.Context, operation string, args med
 		}
 	}
 	info := &MediaImageRead{View: "original", Width: config.Width, Height: config.Height, OriginalWidth: config.Width, OriginalHeight: config.Height}
+	if format == "jpeg" {
+		hasTransparent := false
+		info.HasTransparentPixels = &hasTransparent
+	} else {
+		if decoded == nil {
+			if img, decErr := decodeImageFile(input); decErr == nil {
+				decoded = img
+			}
+		}
+		if decoded != nil {
+			hasTransparent := imageHasTransparentPixels(decoded)
+			info.HasTransparentPixels = &hasTransparent
+		}
+	}
 	mime := "image/" + format
 	if args.ImageCrop != nil {
 		crop := args.ImageCrop
 		input = filepath.Join(p.directory, "image-crop.png")
-		if cropErr := cropImageToPNG(p.input, input, crop); cropErr != nil {
+		if cropErr := cropImageToPNG(p.input, input, crop, decoded); cropErr != nil {
 			filter := fmt.Sprintf("format=rgba,crop=w='max(1,ceil(iw*%.17g)-floor(iw*%.17g))':h='max(1,ceil(ih*%.17g)-floor(ih*%.17g))':x='floor(iw*%.17g)':y='floor(ih*%.17g)':exact=1", crop.X+crop.Width, crop.X, crop.Y+crop.Height, crop.Y, crop.X, crop.Y)
 			if _, err := imageFFmpegCommand(ctx, "-nostdin", "-v", "error", "-i", p.input, "-frames:v", "1", "-vf", filter, "-y", input); err != nil {
 				return MediaResult{}, err
@@ -241,7 +288,7 @@ func (p preparedMedia) readImage(ctx context.Context, operation string, args med
 	if overviewNeedsPreview || (oversizeForInspect && operation == "media.overview") {
 		// Only a labeled overview may shrink. Inspection always keeps original pixels.
 		input = filepath.Join(p.directory, "image-preview.jpg")
-		if previewErr := scaleImagePreviewJPEG(p.input, input); previewErr != nil {
+		if previewErr := scaleImagePreviewJPEG(p.input, input, decoded); previewErr != nil {
 			scaleFilter := fmt.Sprintf("scale=w='min(iw,%d)':h='min(ih,%d)':force_original_aspect_ratio=decrease", maxOverviewPreviewEdge, maxOverviewPreviewEdge)
 			if _, err := imageFFmpegCommand(ctx, "-nostdin", "-v", "error", "-i", p.input, "-frames:v", "1", "-vf", scaleFilter, "-q:v", "8", "-pix_fmt", "yuvj420p", "-y", input); err != nil {
 				return MediaResult{}, err
@@ -253,6 +300,9 @@ func (p preparedMedia) readImage(ctx context.Context, operation string, args med
 			result.Note = "这张图片超过单次读取大小，当前仅为概览。小字和纹理等细节请用 media.inspect 的 imageCrop 分区查看原始像素；不要根据概览猜测细节。"
 		} else {
 			result.Note = "当前为概览缩略图。小字和纹理等细节请用 media.inspect（mode=frames 或 imageCrop）查看原始像素；不要根据概览猜测细节。"
+		}
+		if info.HasTransparentPixels != nil && *info.HasTransparentPixels {
+			result.Note += " 原图包含透明像素（hasTransparentPixels=true），当前概览缩略图已转为 JPEG 预览，背景底色不代表原图不透明。"
 		}
 		part, err = inlineImagePart(input, "image/jpeg", result.Source)
 	}

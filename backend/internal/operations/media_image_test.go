@@ -271,3 +271,118 @@ func TestImageOverviewWorksWithoutImageCapableTools(t *testing.T) {
 		t.Fatalf("huge pixel image err=%v, want media_too_large", err)
 	}
 }
+
+func TestImageReadReportsObjectiveTransparencyAcrossFormatsAndJPEGPreview(t *testing.T) {
+	// 1. Opaque RGBA PNG (simulates a fake checkerboard painted with alpha=255 everywhere) -> false.
+	opaquePNG := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	for y := 0; y < 32; y++ {
+		for x := 0; x < 32; x++ {
+			v := uint8(204)
+			if ((x/4)+(y/4))%2 == 0 {
+				v = 255
+			}
+			opaquePNG.SetNRGBA(x, y, color.NRGBA{R: v, G: v, B: v, A: 255})
+		}
+	}
+	var opaquePNGBuf bytes.Buffer
+	if err := png.Encode(&opaquePNGBuf, opaquePNG); err != nil {
+		t.Fatal(err)
+	}
+	opaqueOverview, err := mediaTestCall(t, imageDomain(opaquePNGBuf.Bytes()), "media.overview", mediaArgs{CanvasID: "canvas", NodeID: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opaqueOverview.Image == nil || opaqueOverview.Image.HasTransparentPixels == nil || *opaqueOverview.Image.HasTransparentPixels {
+		t.Fatalf("opaque RGBA PNG reported transparent: %+v", opaqueOverview.Image)
+	}
+
+	// 2. Opaque JPEG -> false.
+	var jpegBuf bytes.Buffer
+	if err := jpeg.Encode(&jpegBuf, opaquePNG, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatal(err)
+	}
+	jpegOverview, err := mediaTestCall(t, &mediaDomain{owner: "owner", data: jpegBuf.Bytes(), mimeType: "image/jpeg"}, "media.overview", mediaArgs{CanvasID: "canvas", NodeID: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if jpegOverview.Image == nil || jpegOverview.Image.HasTransparentPixels == nil || *jpegOverview.Image.HasTransparentPixels {
+		t.Fatalf("JPEG reported transparent: %+v", jpegOverview.Image)
+	}
+
+	// 3. Small transparent RGBA PNG -> true with original view.
+	smallAlpha := image.NewNRGBA(image.Rect(0, 0, 32, 32))
+	smallAlpha.SetNRGBA(16, 16, color.NRGBA{R: 200, G: 50, B: 20, A: 255})
+	var smallAlphaBuf bytes.Buffer
+	if err := png.Encode(&smallAlphaBuf, smallAlpha); err != nil {
+		t.Fatal(err)
+	}
+	smallOverview, err := mediaTestCall(t, imageDomain(smallAlphaBuf.Bytes()), "media.overview", mediaArgs{CanvasID: "canvas", NodeID: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if smallOverview.Image == nil || smallOverview.Image.View != "original" || smallOverview.Image.HasTransparentPixels == nil || !*smallOverview.Image.HasTransparentPixels {
+		t.Fatalf("small transparent PNG missed alpha fact: %+v", smallOverview.Image)
+	}
+
+	// 4. Large transparent RGBA PNG (>256 KiB) converted to JPEG overview preview MUST still report
+	// hasTransparentPixels=true and warn that the JPEG preview background is not original opacity.
+	largeAlpha := image.NewNRGBA(image.Rect(0, 0, 512, 512))
+	random := rand.New(rand.NewSource(42))
+	for y := 0; y < 512; y++ {
+		for x := 0; x < 512; x++ {
+			if x < 128 && y < 128 {
+				largeAlpha.SetNRGBA(x, y, color.NRGBA{R: 0, G: 0, B: 0, A: 0})
+			} else {
+				largeAlpha.SetNRGBA(x, y, color.NRGBA{R: uint8(random.Intn(256)), G: uint8(random.Intn(256)), B: uint8(random.Intn(256)), A: 255})
+			}
+		}
+	}
+	var largeAlphaBuf bytes.Buffer
+	if err := png.Encode(&largeAlphaBuf, largeAlpha); err != nil {
+		t.Fatal(err)
+	}
+	if int64(largeAlphaBuf.Len()) <= maxOverviewImageBytes || int64(largeAlphaBuf.Len()) >= maxInlineImageBytes {
+		t.Fatalf("large transparent fixture bytes=%d, want between %d and %d", largeAlphaBuf.Len(), maxOverviewImageBytes, maxInlineImageBytes)
+	}
+	largeOverview, err := mediaTestCall(t, imageDomain(largeAlphaBuf.Bytes()), "media.overview", mediaArgs{CanvasID: "canvas", NodeID: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if largeOverview.Image == nil || largeOverview.Image.View != "preview" || largeOverview.Image.HasTransparentPixels == nil || !*largeOverview.Image.HasTransparentPixels {
+		t.Fatalf("large transparent PNG preview lost alpha fact: %+v", largeOverview.Image)
+	}
+	if !strings.Contains(largeOverview.Note, "hasTransparentPixels=true") {
+		t.Fatalf("large transparent PNG preview note missing JPEG flattening warning: %q", largeOverview.Note)
+	}
+
+	// 5. Paletted PNG with an unused transparent palette entry -> false; used -> true.
+	pal := color.Palette{color.NRGBA{R: 0, G: 0, B: 0, A: 0}, color.NRGBA{R: 255, G: 255, B: 255, A: 255}}
+	unusedPal := image.NewPaletted(image.Rect(0, 0, 16, 16), pal)
+	for i := range unusedPal.Pix {
+		unusedPal.Pix[i] = 1
+	}
+	var unusedPalBuf bytes.Buffer
+	if err := png.Encode(&unusedPalBuf, unusedPal); err != nil {
+		t.Fatal(err)
+	}
+	unusedPalOverview, err := mediaTestCall(t, imageDomain(unusedPalBuf.Bytes()), "media.overview", mediaArgs{CanvasID: "canvas", NodeID: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unusedPalOverview.Image == nil || unusedPalOverview.Image.HasTransparentPixels == nil || *unusedPalOverview.Image.HasTransparentPixels {
+		t.Fatalf("paletted PNG with unused transparent entry reported transparent: %+v", unusedPalOverview.Image)
+	}
+
+	unusedPal.Pix[0] = 0
+	var usedPalBuf bytes.Buffer
+	if err := png.Encode(&usedPalBuf, unusedPal); err != nil {
+		t.Fatal(err)
+	}
+	usedPalOverview, err := mediaTestCall(t, imageDomain(usedPalBuf.Bytes()), "media.overview", mediaArgs{CanvasID: "canvas", NodeID: "node"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if usedPalOverview.Image == nil || usedPalOverview.Image.HasTransparentPixels == nil || !*usedPalOverview.Image.HasTransparentPixels {
+		t.Fatalf("paletted PNG with used transparent pixel missed alpha fact: %+v", usedPalOverview.Image)
+	}
+}

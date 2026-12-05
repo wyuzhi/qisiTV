@@ -46,7 +46,9 @@ export function checkModelPromptGate1(input) {
   const duration = Number(params.duration ?? params.seconds ?? 0);
 
   switch (String(modelFamily || '').toLowerCase()) {
-    case 'seedance-2.0': {
+    case 'seedance-2.0':
+    case 'seedance-2.0-fast':
+    case 'seedance-2.0-mini': {
       if (DECIMAL_SECOND_RE.test(text)) {
         fail('seedance_decimal_timestamp', 'Seedance 禁止使用小数秒时间戳');
       }
@@ -60,6 +62,9 @@ export function checkModelPromptGate1(input) {
       if (refAudios > 3) fail('seedance20_ref_audios_exceeded', `Seedance 2.0 参考音频上限 3，当前 ${refAudios}`);
       if (params.multiViewPackedInSingleSheet) {
         fail('seedance20_multiview_packed', 'Seedance 2.0 不建议把多视图拼在同一张主体图里');
+      }
+      if (expectations.noBgm && !/无背景音乐|无\s*BGM|no background music/i.test(text)) {
+        fail('seedance20_missing_no_bgm', 'Seedance 2.0 不需要配乐时须显式写无背景音乐（无BGM），避免触发上游音频版权拦截');
       }
       break;
     }

@@ -15,6 +15,7 @@ description: 当需要验收 BeefTV 画布上生成的图片、视频、音频�
 2. **构图、造型、文字、首尾帧连贯性 → `media.inspect(mode="frames")`**：按关键时间点或均匀采样抽静态帧看图。**注意：静态抽帧只能证明画面外观与构图，绝不能据此声称连续动作流畅或声音正常。**
 3. **黑场、静音、音量异常、旁白气口 → `media.check`**：零推理开销检测黑屏区间、静音区间（`silenceIntervals`）和响度，特别适合渲染后质检与配音精剪。
 4. **连续动作、物理穿帮、口型与声音核对 → `media.review` 或 `media.inspect(mode="video"/"audio")`**：单次读取不超过 15 秒；长片按明确区间分段核对。需要核对对白或旁白逐字准确度时用 `media.transcribe`。
+5. **透明底 PNG 验收以客观 Alpha 字段为准（不让视觉模型猜透明底）**：视觉模型读取透明 PNG 时预处理器常会自动合成不透明底色，且 `media.overview` 对 >256 KiB 大图会转为 JPEG 概览缩略图，仅凭肉眼容易把真透明底误判成黑/白底，或把画在 RGB 里的假棋盘格当成透明底；核验透明抠图素材时必须以 `media.overview` / `media.inspect` 返回的 `image.hasTransparentPixels`（对原图逐像素检测是否含 alpha < 100% 透明像素）为准，大模型视觉观察绝不能推翻该客观字段。
 
 ## 2. 先事实、后结论的审片清单
 
