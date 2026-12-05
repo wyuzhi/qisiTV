@@ -979,3 +979,73 @@ test("explains backend structured S3/COS storage rejection codes intact without 
         expect(leakedUrl.message).not.toContain("myqcloud.com");
     }
 });
+
+test("explains Wan 3.0 and Seedream constraints and splits single-sentence server actions", () => {
+    const wanDuration = explainGenerationError({
+        status: 400,
+        data: { error: { code: "InvalidParameter", message: "Duration should be at most 15s, got 16.747s (media[2], url: )" }, request_id: "req_wan3_123" },
+    });
+    expect(wanDuration.category).toBe("invalid_params");
+    expect(wanDuration.reason).toContain("16.7 秒");
+    expect(wanDuration.action).toContain("15 秒以内");
+    expect(wanDuration.requestId).toBe("req_wan3_123");
+    expect(wanDuration.providerCode).toBe("InvalidParameter");
+
+    const wanRes = explainGenerationError("Image resolution must be at least 240x240, got 211x280 (media[1], )");
+    expect(wanRes.category).toBe("invalid_params");
+    expect(wanRes.reason).toContain("211×280");
+    expect(wanRes.reason).toContain("240×240");
+
+    const seedreamPx = explainGenerationError("The parameter `image` specified in the request are not valid: expected the pixel to be at most 36000000px, but received a 4168x10063px image instead");
+    expect(seedreamPx.category).toBe("invalid_params");
+    expect(seedreamPx.reason).toContain("4168×10063");
+
+    const seedreamSize = explainGenerationError("The request failed because the size of the input image (34.16 MiB) exceeds the limit (30 MiB)");
+    expect(seedreamSize.category).toBe("input_too_large");
+    expect(seedreamSize.reason).toContain("34.16 MiB");
+
+    const transparentNoAlpha = explainGenerationError("transparent background requires a PNG input: image has no transparent pixel");
+    expect(transparentNoAlpha.category).toBe("invalid_params");
+    expect(transparentNoAlpha.reason).toContain("包含透明区域");
+
+    const hySecurity = explainGenerationError("generated image hit security rule");
+    expect(hySecurity.category).toBe("moderation_output");
+    expect(hySecurity.moderation).toBe(true);
+
+    // Regression guards: never let provider constraints override authoritative codes,
+    // uncertain submissions, HTML 503 bodies, prompt echoes, or secret-bearing parens.
+    const authErr = explainGenerationError({ error: { code: "invalid_api_key", message: "voice id not exist" }, request_id: "req_auth_123" });
+    expect(authErr.category).toBe("auth");
+    expect(authErr.requestId).toBe("req_auth_123");
+
+    const uncertainErr = explainGenerationError({ error: { code: "provider_submission_unknown", message: "Duration should be at most 15s, got 16.747s" }, task_id: "task_uncertain_1" });
+    expect(uncertainErr.category).toBe("submission_uncertain");
+    expect(uncertainErr.uncertain).toBe(true);
+
+    const html503 = explainGenerationError({ status: 503, data: "<html><body>voice id not exist</body></html>" });
+    expect(html503.category).toBe("provider_unavailable");
+
+    const promptEcho = explainGenerationError({ code: "invalid_parameter", message: "prompt=Duration should be at most 15s, got 16.747s" });
+    expect(promptEcho.reason).not.toContain("16.7");
+
+    const secretSize = explainGenerationError("The request failed because the size of the input image (sk-secret12345678 https://internal.example.com/a?token=abc) exceeds the limit (30 MiB)");
+    expect(secretSize.message).not.toContain("sk-secret");
+    expect(secretSize.message).not.toContain("internal.example.com");
+
+    const serverManaged = explainGenerationError({
+        code: "invalid_params",
+        message: "第 1 段参考音频（@音频1）时长超出上限（当前约 16.7 秒，上限 15 秒），本次未扣费，请裁剪到 15 秒以内后重试。排查编号：任务 task_wan3_1。",
+    });
+    expect(serverManaged.category).toBe("invalid_params");
+    expect(serverManaged.reason).toBe("第 1 段参考音频（@音频1）时长超出上限（当前约 16.7 秒，上限 15 秒）");
+    expect(serverManaged.action).toBe("本次未扣费，请裁剪到 15 秒以内后重试");
+    expect(serverManaged.taskId).toBe("task_wan3_1");
+
+    // Must NOT split nouns like "，请求可能仍在服务端执行" into action.
+    const timeoutManaged = explainGenerationError({
+        code: "timeout",
+        message: "上游网关响应超时（HTTP 524），请求可能仍在服务端执行。排查编号：任务 task_524。",
+    });
+    expect(timeoutManaged.reason).toBe("上游网关响应超时（HTTP 524），请求可能仍在服务端执行");
+    expect(timeoutManaged.action).toBe("");
+});

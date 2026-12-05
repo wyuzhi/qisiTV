@@ -190,3 +190,106 @@ func TestClassifyManagedPendingKeepsUncertaintyOverUserMessage(t *testing.T) {
 		t.Fatalf("uncertain copy lost: %q", message)
 	}
 }
+
+func TestClassifyUpstreamWan3AndSeedreamConstraintsNeverCollapseToGeneric(t *testing.T) {
+	cases := []struct {
+		name     string
+		raw      string
+		wantCat  generation.FailureCategory
+		wantPart string
+	}{
+		{
+			name:     "wan3_duration_at_most",
+			raw:      "task failed, code: InvalidParameter , message: Duration should be at most 15s, got 16.747s (media[2], url: )",
+			wantCat:  generation.CategoryInvalidParams,
+			wantPart: "上限 15 秒",
+		},
+		{
+			name:     "wan3_duration_at_least",
+			raw:      "Duration should be at least 1s, got 0.966667s (media[4], )",
+			wantCat:  generation.CategoryInvalidParams,
+			wantPart: "至少需要 1 秒",
+		},
+		{
+			name:     "wan3_image_res_at_least",
+			raw:      "Image resolution must be at least 240x240, got 211x280 (media[1], )",
+			wantCat:  generation.CategoryInvalidParams,
+			wantPart: "211×280",
+		},
+		{
+			name:     "seedream_pixel_at_most",
+			raw:      "The parameter `image` specified in the request are not valid: expected the pixel to be at most 36000000px, but received a 4168x10063px image instead",
+			wantCat:  generation.CategoryInvalidParams,
+			wantPart: "4168×10063",
+		},
+		{
+			name:     "seedream_pixel_at_least",
+			raw:      "The parameter `image` specified in the request are not valid: expected the pixel to be at least 262144px, but received a 330x400px image instead",
+			wantCat:  generation.CategoryInvalidParams,
+			wantPart: "330×400",
+		},
+		{
+			name:     "seedream_transparent_not_png",
+			raw:      "transparent background requires a PNG input: png: invalid format: not a PNG file",
+			wantCat:  generation.CategoryInvalidParams,
+			wantPart: "仅支持 PNG",
+		},
+		{
+			name:     "seedream_transparent_no_alpha_with_colon",
+			raw:      "transparent background requires a PNG input: image has no transparent pixel",
+			wantCat:  generation.CategoryInvalidParams,
+			wantPart: "包含透明区域",
+		},
+		{
+			name:     "seedream_image_size_exceeds",
+			raw:      "The request failed because the size of the input image (34.16 MiB) exceeds the limit (30 MiB)",
+			wantCat:  generation.CategoryInputTooLarge,
+			wantPart: "34.16 MiB",
+		},
+		{
+			name:     "hy_image_security_rule",
+			raw:      "generated image hit security rule",
+			wantCat:  generation.CategoryModerationOutput,
+			wantPart: "内容安全审核",
+		},
+		{
+			name:     "voice_id_not_exist",
+			raw:      `{"error":{"code":"502001","message":"tts failed: voice id not exist"}}`,
+			wantCat:  generation.CategoryInvalidParams,
+			wantPart: "音色不存在",
+		},
+		{
+			name:     "voice_id_underscore_not_exist",
+			raw:      `{"error":{"code":"502001","message":"tts failed: voice_id not exist"}}`,
+			wantCat:  generation.CategoryInvalidParams,
+			wantPart: "音色不存在",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			failure := generation.ClassifyText(tc.raw)
+			if failure.Category != tc.wantCat {
+				t.Fatalf("category=%q want=%q (failure=%+v)", failure.Category, tc.wantCat, failure)
+			}
+			msg := failure.UserMessage()
+			if !strings.Contains(msg, tc.wantPart) {
+				t.Fatalf("UserMessage=%q missing %q", msg, tc.wantPart)
+			}
+			if strings.Contains(msg, "模型不接受当前参数") {
+				t.Fatalf("must not collapse into generic invalid_params copy: %q", msg)
+			}
+		})
+	}
+
+	// Secret/URL payloads inside input image size parentheses must never be echoed into UserMessage.
+	leakedSize := generation.ClassifyText("The request failed because the size of the input image (sk-secret12345678 https://internal.example.com/a?token=abc) exceeds the limit (30 MiB)")
+	if strings.Contains(leakedSize.UserMessage(), "sk-secret") || strings.Contains(leakedSize.UserMessage(), "internal.example.com") {
+		t.Fatalf("secret or URL leaked into UserMessage: %q", leakedSize.UserMessage())
+	}
+	// Prompt echo containing "PNG input:" must still be stripped by prompt=.
+	echoed := generation.ClassifyText("prompt=transparent background requires a PNG input: no transparent pixel")
+	if strings.Contains(echoed.UserMessage(), "透明区域") {
+		t.Fatalf("prompt echo must not trigger transparent PNG rule: %q", echoed.UserMessage())
+	}
+}
