@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { AlertCircle, Check, ChevronDown, Star } from "lucide-react";
 import { Popover } from "antd";
 
+import { audioModelBundleSubtitle } from "@/lib/audio-mode-bundle";
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { notifyCanvasPopoverOpen, subscribeCanvasPopoverOpen } from "@/lib/canvas/canvas-popover-layer";
 import { compatibleModelInGroup, configuredModelDisplayName, groupModelsByDisplayName, modelCompatibilityError, modelCompatibilityIssue, resolveCompatibleModel, type DisplayModelGroup, type ModelRequirements } from "@/lib/model-selection";
@@ -215,6 +216,7 @@ export function ModelPicker({
         const issue = model ? null : modelCompatibilityIssue(config, modelGroup.models[0], selectionRequirements);
         const disabledReason = model ? "" : issue?.reason || "当前输入不符合该模型能力";
         const shortDisabledReason = model ? "" : issue?.shortReason || disabledReason;
+        const bundleSubtitle = !shortDisabledReason && capability === "audio" ? audioModelBundleSubtitle(config, displayModel) : "";
         const disabledColor = theme.node.label;
         const pinned = modelGroup.models.some((item) => isModelPinned(config, item));
         const optionButton = (
@@ -251,10 +253,14 @@ export function ModelPicker({
                             <span className="provider-model-disabled-reason" style={{ color: disabledColor }}>
                                 {shortDisabledReason}
                             </span>
+                        ) : bundleSubtitle ? (
+                            <span className="provider-model-disabled-reason" style={{ color: theme.node.muted }}>
+                                {bundleSubtitle}
+                            </span>
                         ) : null}
                     </span>
                 ) : (
-                    <ModelLabel config={config} model={displayModel} showConfiguredModelName={showConfiguredModelName} disabledReason={shortDisabledReason} mutedColor={disabledColor} />
+                    <ModelLabel config={config} model={displayModel} showConfiguredModelName={showConfiguredModelName} disabledReason={shortDisabledReason} subtitle={bundleSubtitle} mutedColor={shortDisabledReason ? disabledColor : theme.node.muted} />
                 )}
                 {selected ? <Check className="canvas-model-picker-option-check ml-1 shrink-0" style={{ color: theme.node.activeStroke }} /> : null}
             </button>
@@ -409,22 +415,25 @@ function ModelLabel({
     model,
     showConfiguredModelName,
     disabledReason,
+    subtitle,
     mutedColor,
 }: {
     config: AiConfig;
     model: string;
     showConfiguredModelName: boolean;
     disabledReason?: string;
+    subtitle?: string;
     mutedColor?: string;
 }) {
+    const caption = disabledReason || subtitle;
     return (
         <span className="canvas-model-picker-option-content flex w-full min-w-0 flex-col items-start justify-center gap-1 overflow-hidden">
             <span className="canvas-model-picker-option-name block w-full min-w-0 truncate text-[var(--fs-label)] font-medium leading-none">
                 {pickerModelDisplayName(config, model, showConfiguredModelName)}
             </span>
-            {disabledReason ? (
+            {caption ? (
                 <span className="canvas-model-picker-option-reason block w-full min-w-0 truncate text-[11px] font-normal leading-tight" style={mutedColor ? { color: mutedColor } : undefined}>
-                    {disabledReason}
+                    {caption}
                 </span>
             ) : null}
         </span>

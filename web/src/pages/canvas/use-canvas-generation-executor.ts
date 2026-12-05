@@ -9,7 +9,7 @@ import { buildVideoGenerationMetadata, isGenerationCanceled, MISSING_GENERATION_
 import { buildConfirmedGenerationConfig } from "./canvas-assistant-proposal-execution";
 import type { ConfirmedGenerationInputs } from "./canvas-assistant-proposal-snapshot";
 import { canReleaseCanvasGenerationSource, canvasGenerationPromptMetadata, canvasGenerationRequestFingerprint, runCanvasGenerationSubmissionOnce } from "@/lib/canvas/canvas-generation-submission";
-import { canvasVideoOperationPreference, resolvedCanvasGenerationRequirements, supportsCanvasVideoReferenceModes } from "@/lib/canvas/canvas-generation-config";
+import { canvasVideoOperationPreference, normalizeAudioConfigForEffectiveModel, resolvedCanvasGenerationRequirements, supportsCanvasVideoReferenceModes } from "@/lib/canvas/canvas-generation-config";
 import { isGenerationTaskCapacityError } from "@/lib/canvas/canvas-generation-batch";
 import { buildPortraitTexturePrompt } from "@/lib/canvas/canvas-portrait-texture";
 import { composeMidjourneyPrompt, isMidjourneyImageModel } from "@/lib/midjourney-image";
@@ -18,6 +18,7 @@ import { buildTextRewritePrompt } from "@/lib/prompts";
 import { resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { navigateToSettings } from "@/lib/settings-navigation";
+import { resolveEffectiveAudioNodeState } from "@/lib/audio-mode-bundle";
 import { audioSubmissionCompatibilityError, imageModelAllowsEmptyPrompt, modelGroupReferenceLimits, modelRequestOptions, type ModelRequirements } from "@/lib/model-selection";
 import { referencedAssetIdsInPrompt } from "@/lib/canvas/canvas-resource-references";
 import type { Skill } from "@/services/api/skills";
@@ -279,6 +280,8 @@ export function useCanvasGenerationExecutor({
                         const isPreparingEmptyImage = mode === "image" && sourceNode?.type === CanvasNodeType.Image && !sourceNode.metadata?.content;
 
                         let rawGenerationContext: Awaited<ReturnType<typeof hydrateNodeGenerationContext>>;
+                        let audioOperation: "synthesize" | "video_dubbing" | undefined;
+                        let persistedAudioModel: string | undefined;
                         startGenerationRequest(nodeId, nodeId, nodeId, controller);
                         preparing = true;
                         setRunningNodeId(nodeId);
@@ -325,8 +328,36 @@ export function useCanvasGenerationExecutor({
                             generationConfig = buildConfirmedGenerationConfig(inputConfig, sourceNode, mode, hydratedRequirements, options?.confirmedModelKey);
                             selectedModel = generationConfig.model;
                             if (mode === "audio" && hydratedRequirements.input) {
-                                const compatibilityError = audioSubmissionCompatibilityError(inputConfig, generationConfig.model, hydratedRequirements.input);
-                                if (compatibilityError) throw new Error(compatibilityError);
+                                const audioState = resolveEffectiveAudioNodeState({
+                                    config: inputConfig,
+                                    modelOption: generationConfig.model,
+                                    node: sourceNode,
+                                    inputSummary: hydratedRequirements.input,
+                                    referenceVideos: rawGenerationContext.referenceVideos,
+                                    referenceAudios: rawGenerationContext.referenceAudios,
+                                });
+                                if (audioState.bundle) {
+                                    if (audioState.compatibilityError) throw new Error(audioState.compatibilityError);
+                                    if (audioState.effectiveOperation === "stem_separation") {
+                                        throw new Error("请直接在当前音频节点点击「开始分离」提交声音分离任务");
+                                    }
+                                    if (audioState.effectiveOperation === "video_translation") {
+                                        throw new Error("请直接在当前音频节点点击「开始翻译」提交视频翻译任务");
+                                    }
+                                    if (audioState.effectiveOperation === "video_dubbing") {
+                                        persistedAudioModel = generationConfig.model;
+                                        audioOperation = "video_dubbing";
+                                        generationConfig = normalizeAudioConfigForEffectiveModel(
+                                            inputConfig,
+                                            generationConfig,
+                                            audioState.effectiveModelOption,
+                                        );
+                                        selectedModel = generationConfig.model;
+                                    }
+                                } else {
+                                    const compatibilityError = audioSubmissionCompatibilityError(inputConfig, generationConfig.model, hydratedRequirements.input);
+                                    if (compatibilityError) throw new Error(compatibilityError);
+                                }
                             }
                         } catch (error) {
                             reportError(error);
@@ -455,7 +486,7 @@ export function useCanvasGenerationExecutor({
                                 ...(videoGenerationMetadata?.videoScenePreset ? { videoScenePreset: videoGenerationMetadata.videoScenePreset } : {}),
                                 ...(videoBatchCount > 1 ? { count: videoBatchCount } : {}),
                             },
-                            operation: videoGenerationMetadata?.videoEditOperation ?? sourceNode?.metadata?.videoEditOperation,
+                            operation: videoGenerationMetadata?.videoEditOperation ?? audioOperation ?? sourceNode?.metadata?.videoEditOperation,
                             audioInstructions: generationConfig.audioInstructions,
                             promptTemplateOperation: sourceNode?.metadata?.promptTemplateOperation,
                             promptTemplateVariables: sourceNode?.metadata?.promptTemplateVariables,
@@ -585,11 +616,13 @@ export function useCanvasGenerationExecutor({
                             taskContext: options?.context,
                             retryContext: options?.retryContext,
                             onSubmissionPlan: options?.onSubmissionPlan,
-                                clientOperationId:
-                                    options?.clientOperationId ||
-                                    options?.retryContext?.clientOperationId ||
-                                    (sourceNode?.metadata?.taskClientOperationId && !sourceNode?.metadata?.taskId ? sourceNode.metadata.taskClientOperationId : undefined) ||
-                                    `canvas:${createClientId()}`,
+                            clientOperationId:
+                                options?.clientOperationId ||
+                                options?.retryContext?.clientOperationId ||
+                                (sourceNode?.metadata?.taskClientOperationId && !sourceNode?.metadata?.taskId ? sourceNode.metadata.taskClientOperationId : undefined) ||
+                                `canvas:${createClientId()}`,
+                            audioOperation,
+                            persistedAudioModel,
                             setNodes,
                             setConnections,
                             startGenerationRequest,

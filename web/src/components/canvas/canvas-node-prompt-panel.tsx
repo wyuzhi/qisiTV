@@ -27,6 +27,8 @@ import { useResolvedCanvasResourceReferences } from "./use-resolved-canvas-resou
 import { useCanvasReferenceCheck } from "./canvas-reference-feedback";
 import type { CanvasReferenceAction } from "@/lib/canvas/canvas-reference-issues";
 import { VideoReferenceModeSwitch } from "./canvas-node-reference-shelf";
+import { CanvasAudioModeSwitcher } from "./canvas-audio-mode-controls";
+import { isAudioNodeVideoTranslationMode } from "@/lib/audio-mode-bundle";
 import { CanvasNodePromptFooterControls, useCanvasNodeGenerationPreview } from "./canvas-node-prompt-panel-controls";
 import {
     CanvasNodePromptComposerHeader,
@@ -120,8 +122,15 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
         );
         return unconnected.length ? [...mentionReferences, ...unconnected] : mentionReferences;
     }, [mentionReferences, node.id, referenceConnections, referenceNodes]);
+    const suppressPromptMentions = mode === "audio" && !simpleMode && isAudioNodeVideoTranslationMode(globalConfig, node);
     const resolvedMentionReferences = useResolvedCanvasResourceReferences(allMentionReferences, { projectId });
-    const referenceCheck = useCanvasReferenceCheck(node.id, prompt, resolvedMentionReferences, referenceNodes, referenceConnections);
+    const referenceCheck = useCanvasReferenceCheck(
+        node.id,
+        suppressPromptMentions ? "" : prompt,
+        resolvedMentionReferences,
+        referenceNodes,
+        referenceConnections,
+    );
     const [referenceAction, setReferenceAction] = useState<CanvasReferenceAction | null>(null);
     const [caretRequest, setCaretRequest] = useState<{ offset: number; key: number } | null>(null);
     const promptSelectionRef = useRef<{ start: number; end: number } | null>(null);
@@ -140,7 +149,7 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
         simpleMode,
         isRunning,
     });
-    const { config, requirements, priceChannel, currentModelCompatibilityError, livePreflightError, modelAllowsEmptyPrompt, allowsEmptyPrompt } = preview;
+    const { config, requirements, priceChannel, currentModelCompatibilityError, livePreflightError, modelAllowsEmptyPrompt, allowsEmptyPrompt, audioNodeState } = preview;
     const activeReferenceCount = activeReferences.length;
     const videoFrameOptions = useMemo(() => resolvedMentionReferences.filter((item) => item.active && item.kind === "image").map((item) => ({ nodeId: item.nodeId, label: item.label, title: item.title, previewUrl: item.previewUrl })), [resolvedMentionReferences]);
     const isBeefTVRoute = isBeefTVModelRoute(config.model, config);
@@ -310,9 +319,10 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
     };
 
     const submit = () => {
-        const text = prompt.trim();
+        const isVideoTranslation = mode === "audio" && audioNodeState?.effectiveOperation === "video_translation";
+        const text = isVideoTranslation ? "" : prompt.trim();
         if ((!text && !allowsEmptyPrompt) || isRunning || currentModelCompatibilityError || livePreflightError) return false;
-        if (referenceCheck.issues.length) {
+        if (!isVideoTranslation && referenceCheck.issues.length) {
             setReferenceAction({ type: "locate", token: referenceCheck.issues[0].token, key: Date.now() });
             return false;
         }
@@ -410,6 +420,10 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
             prompt={prompt}
             theme={theme}
             videoModeState={videoModeState}
+            audioNodeState={audioNodeState}
+            pickConnectActive={pickConnectActive}
+            hasConnectedVideo={(requirements.input?.videoCount || 0) > 0}
+            onTogglePickConnect={() => togglePickConnectTargetNodeId(node.id)}
             resolvedMentionReferences={resolvedMentionReferences}
             referenceCheck={referenceCheck}
             expandedPromptOpen={expandedPromptOpen}
@@ -470,6 +484,15 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
                         <div className="mr-auto flex min-w-0 items-center">
                             <VideoReferenceModeSwitch state={videoModeState} theme={theme} onSelectMode={handleSelectVideoReferenceMode} onChange={(patch) => onConfigChange(node.id, patch)} />
                         </div>
+                    ) : mode === "audio" && audioNodeState?.bundle?.hasModes ? (
+                        <div className="mr-auto flex min-w-0 items-center">
+                            <CanvasAudioModeSwitcher
+                                bundle={audioNodeState.bundle}
+                                selectedMode={audioNodeState.selectedMode}
+                                theme={theme}
+                                onChange={(nextMode) => onConfigChange(node.id, { audioMode: nextMode })}
+                            />
+                        </div>
                     ) : null}
                     <Tooltip title={pickConnectActive ? "正在点选连线引用（点击画布节点自动连线并插入 @引用，按 Esc 退出）" : "点选连线引用（或按住 Option/Alt 点击画布节点）"}>
                         <button
@@ -484,8 +507,8 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
                             <span className="font-medium">点选连线</span>
                         </button>
                     </Tooltip>
-                    <CanvasPromptFontControl />
-                    <button type="button" className="canvas-node-composer-header-action grid size-6 place-items-center rounded-md" onClick={() => setExpandedPromptOpen(true)} aria-label="放大编辑提示词" title="放大编辑提示词"><Maximize2 className="size-3" /></button>
+                    {!(mode === "audio" && audioNodeState?.effectiveOperation === "video_translation") ? <CanvasPromptFontControl /> : null}
+                    {!(mode === "audio" && audioNodeState?.effectiveOperation === "video_translation") ? <button type="button" className="canvas-node-composer-header-action grid size-6 place-items-center rounded-md" onClick={() => setExpandedPromptOpen(true)} aria-label="放大编辑提示词" title="放大编辑提示词"><Maximize2 className="size-3" /></button> : null}
                 </div>
 
                 {renderPromptEditor(false)}

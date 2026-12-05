@@ -106,6 +106,28 @@ export function resolvedCanvasGenerationRequirements(config: AiConfig, node: Can
     };
 }
 
+export function normalizeAudioConfigForEffectiveModel(config: AiConfig, generationConfig: AiConfig, effectiveModelOption: string): AiConfig {
+    return {
+        ...generationConfig,
+        model: effectiveModelOption,
+        audioModel: effectiveModelOption,
+        ...resolveAudioSpeechSettings(
+            effectiveModelOption,
+            {
+                audioVoice: generationConfig.audioVoice,
+                audioFormat: generationConfig.audioFormat,
+                audioSampleRate: generationConfig.audioSampleRate,
+                audioSpeed: generationConfig.audioSpeed,
+                audioPitch: generationConfig.audioPitch,
+                audioVolume: generationConfig.audioVolume,
+                audioInstructions: "",
+            },
+            resolvedAudioSpeechProfile(config, effectiveModelOption),
+        ),
+        audioInstructions: "",
+    };
+}
+
 export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | undefined, mode: CanvasGenerationMode, requirements?: ModelRequirements): AiConfig {
     const defaultModel = mode === "image" ? config.imageModel : mode === "video" ? config.videoModel : mode === "audio" ? config.audioModel : config.textModel;
     const fallbackModel = mode === "image" ? defaultConfig.imageModel : mode === "video" ? defaultConfig.videoModel : mode === "audio" ? defaultConfig.audioModel : defaultConfig.textModel;

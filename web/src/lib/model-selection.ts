@@ -1,4 +1,5 @@
 import { audioSpeechProfile, type AudioSpeechProfile } from "@/lib/audio-generation";
+import { audioModelSupportsVideoReference } from "@/lib/audio-mode-bundle";
 import { isBeefTVEndpoint } from "@/lib/beeftv-video-contracts";
 import { channelForId } from "@/lib/channel-identity";
 import { sanitizeMediaCapabilities, type MediaCapability } from "@/lib/media-capabilities";
@@ -68,6 +69,10 @@ export function hasDeclaredModelCapability(config: AiConfig, model: string, capa
     return Boolean(version?.trim()) || channel.scope === "system" || hasUserModelCapability(profile);
 }
 
+export function hasDeclaredAudioMediaCapability(config: AiConfig, model: string): boolean {
+    return Boolean(declaredAudioMediaCapability(config, model));
+}
+
 function declaredAudioMediaCapability(config: AiConfig, model: string): MediaCapability | undefined {
     if (!config?.channels?.length) return undefined;
     const channel = resolveModelChannel(config, model);
@@ -79,18 +84,23 @@ function declaredAudioMediaCapability(config: AiConfig, model: string): MediaCap
 export function resolvedAudioSpeechProfile(config: AiConfig, model: string): AudioSpeechProfile {
     const channel = config?.channels?.length ? resolveModelChannel(config, model) : undefined;
     const modelProfile = channel ? channelModelProfile(channel, modelOptionName(model)) : undefined;
-    const declaredMedia = modelProfile?.mediaCapabilitiesVersion?.trim() ? sanitizeMediaCapabilities(modelProfile.mediaCapabilities)?.audio : undefined;
+    const sanitized = modelProfile?.mediaCapabilitiesVersion?.trim()
+        ? sanitizeMediaCapabilities(modelProfile.mediaCapabilities)
+        : undefined;
+    const declaredMedia =
+        sanitized?.audio ??
+        (sanitized?.video?.operations.includes("video_translation") ? sanitized.video : undefined);
     const customAudio = modelProfile?.capabilityConfig?.audio;
     return audioSpeechProfile(model, declaredMedia, customAudio);
 }
 
-export function audioModelsSupportReferenceKind(config: AiConfig, kind: "image" | "audio"): boolean {
+export function audioModelsSupportReferenceKind(config: AiConfig, kind: "image" | "audio" | "video"): boolean {
     const options = selectableModelsByCapability(config, "audio");
-    if (!options.length) return true;
+    if (!options.length) return kind !== "video";
     const probe: ModelInputSummary = {
         textCount: 0,
         imageCount: kind === "image" ? 1 : 0,
-        videoCount: 0,
+        videoCount: kind === "video" ? 1 : 0,
         audioCount: kind === "audio" ? 1 : 0,
         characterCount: 0,
     };
@@ -183,7 +193,14 @@ export function modelCompatibilityIssue(config: AiConfig, model: string, require
         return input.audioCount > 0 ? { reason: "文本模型不支持参考音频", shortReason: "不支持参考音频" } : null;
     }
 
-    if (input.videoCount > 0) return { reason: "音频模型不支持参考视频", shortReason: "不支持参考视频" };
+    if (input.videoCount > 0) {
+        if (!audioModelSupportsVideoReference(config, model)) {
+            return { reason: "音频模型不支持参考视频", shortReason: "不支持参考视频" };
+        }
+        if (input.videoCount > 1) {
+            return { reason: "最多支持 1 个参考视频", shortReason: "最多支持 1 个参考视频" };
+        }
+    }
     if (input.characterCount > 1) return { reason: "角色配音一次只能引用一个角色卡", shortReason: "最多支持 1 个角色卡" };
     const audioCapability = declaredAudioMediaCapability(config, model);
     if (!audioCapability) return null;

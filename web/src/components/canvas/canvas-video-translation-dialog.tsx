@@ -2,9 +2,11 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Segmented, Select } from "antd";
 import { Languages, Plus, Trash2, Upload } from "lucide-react";
 
+import { GenerationCostBadge } from "@/components/generation/generation-cost-badge";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { audioSampleRateLabel } from "@/lib/audio-generation";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { mediaToolCostTarget } from "@/lib/generation-cost-estimate";
 import {
     allowedDialogueEnhancementOptions,
     allowedFormatsFromCapability,
@@ -96,6 +98,10 @@ export function CanvasVideoTranslationDialog({ node, open, onClose, onConfirm }:
     }, [open, node.id]);
 
     const effectiveSampleRate = outputFormat === "ogg_opus" ? "48000" : sampleRate;
+    const costTarget = useMemo(
+        () => mediaToolCostTarget({ modelKey: open ? tool?.modelOption : undefined, kind: "video", durationMs: node.metadata?.durationMs }),
+        [node.metadata?.durationMs, open, tool?.modelOption],
+    );
 
     const handleSrtFileChange = async (file?: File) => {
         if (!file) return;
@@ -144,11 +150,16 @@ export function CanvasVideoTranslationDialog({ node, open, onClose, onConfirm }:
             }
             width={580}
             footer={
-                <div className="flex items-center justify-end gap-2">
-                    <Button onClick={onClose} disabled={submitting}>取消</Button>
-                    <Button type="primary" loading={submitting} disabled={!tool || !targetLanguage} onClick={() => void handleSubmit()}>
-                        开始翻译配音
-                    </Button>
+                <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                        <GenerationCostBadge target={costTarget} className="text-xs font-medium" style={{ color: theme.node.muted }} />
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <Button onClick={onClose} disabled={submitting}>取消</Button>
+                        <Button type="primary" loading={submitting} disabled={!tool || !targetLanguage} onClick={() => void handleSubmit()}>
+                            开始翻译配音
+                        </Button>
+                    </div>
                 </div>
             }
         >

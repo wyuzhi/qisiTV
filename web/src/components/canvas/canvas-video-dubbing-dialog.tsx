@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Button, Segmented, Select } from "antd";
 import { Mic } from "lucide-react";
 
+import { GenerationCostBadge } from "@/components/generation/generation-cost-badge";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { audioPitchLabel, audioSampleRateLabel, audioVolumeLabel } from "@/lib/audio-generation";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { mediaToolCostTarget } from "@/lib/generation-cost-estimate";
 import {
     allowedFormatsFromCapability,
     allowedSampleRatesFromCapability,
@@ -69,6 +71,10 @@ export function CanvasVideoDubbingDialog({ node, allNodes, open, onClose, onConf
 
     const effectiveSampleRate = outputFormat === "ogg_opus" ? "48000" : sampleRate;
     const canSubmit = Boolean(tool && prompt.trim().length > 0 && !submitting);
+    const costTarget = useMemo(
+        () => mediaToolCostTarget({ modelKey: open ? tool?.modelOption : undefined, kind: "audio", durationMs: node.metadata?.durationMs }),
+        [node.metadata?.durationMs, open, tool?.modelOption],
+    );
 
     const handleSubmit = async () => {
         if (!tool || !prompt.trim() || submitting) return;
@@ -104,11 +110,16 @@ export function CanvasVideoDubbingDialog({ node, allNodes, open, onClose, onConf
             }
             width={560}
             footer={
-                <div className="flex items-center justify-end gap-2">
-                    <Button onClick={onClose} disabled={submitting}>取消</Button>
-                    <Button type="primary" loading={submitting} disabled={!canSubmit} onClick={() => void handleSubmit()}>
-                        开始配音
-                    </Button>
+                <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                        <GenerationCostBadge target={costTarget} className="text-xs font-medium" style={{ color: theme.node.muted }} />
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <Button onClick={onClose} disabled={submitting}>取消</Button>
+                        <Button type="primary" loading={submitting} disabled={!canSubmit} onClick={() => void handleSubmit()}>
+                            开始配音
+                        </Button>
+                    </div>
                 </div>
             }
         >

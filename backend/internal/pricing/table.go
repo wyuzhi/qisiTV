@@ -14,6 +14,7 @@ import (
 type Table struct {
 	Mode                string             `json:"mode"`
 	Kind                string             `json:"display_kind,omitempty"`
+	Unit                string             `json:"unit,omitempty"`
 	PerRequest          *float64           `json:"per_request_cny,omitempty"`
 	PerSecond           map[string]float64 `json:"per_second_cny,omitempty"`
 	VideoInputPerSecond map[string]float64 `json:"video_input_per_second_cny,omitempty"`
@@ -79,6 +80,7 @@ func Normalize(raw json.RawMessage) (*Table, bool) {
 func (t Table) normalized() (*Table, bool) {
 	t.Mode = strings.TrimSpace(t.Mode)
 	t.Kind = strings.TrimSpace(t.Kind)
+	t.Unit = strings.ToLower(strings.TrimSpace(t.Unit))
 	if t.Mode != "per_request" && t.Mode != "video_tokens" && t.Mode != "tokens" {
 		return nil, false
 	}

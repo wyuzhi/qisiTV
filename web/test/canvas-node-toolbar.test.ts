@@ -663,8 +663,8 @@ describe("canvas node toolbar model", () => {
         expect(settingsCalls).toEqual(["replace:video", "resize:video", "lock:video", "info:video"]);
         expect(wide.videoPostProductionTools.map((tool) => [tool.id, tool.label])).toEqual([["subtitles", "字幕"], ["timeline", "剪辑"]]);
         expect(wide.inlineKeyframeTools.map((t) => t.id)).toEqual(["keyframe-current", "keyframe-first", "keyframe-last"]);
-        expect(wide.videoProcessingTools.slice(0, 4).map((tool) => tool.label)).toEqual([
-            "视频裁剪", "画面裁切", "音视频分离", "视频去字幕",
+        expect(wide.videoProcessingTools.slice(0, 7).map((tool) => tool.label)).toEqual([
+            "视频裁剪", "画面裁切", "音视频分离", "视频配音", "视频翻译", "声音分离", "视频去字幕",
         ]);
 
         // Exact boundary check: requiredWidth - 1 folds, requiredWidth stays inline.

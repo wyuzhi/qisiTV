@@ -76,6 +76,8 @@ export type CanvasNodeGenerationPreview = {
     inputSummary: ModelInputSummary;
     preflightError: string;
     providerExternalReferences: Array<{ label: string; providerAsset: ProviderExternalAssetRef }>;
+    referenceVideos: ReferenceVideo[];
+    referenceAudios: ReferenceAudio[];
 };
 
 export function resolveCanvasNodeGenerationPreview(
@@ -124,6 +126,8 @@ export function resolveCanvasNodeGenerationPreview(
         inputSummary,
         preflightError,
         providerExternalReferences,
+        referenceVideos: context.referenceVideos,
+        referenceAudios: context.referenceAudios,
     };
 }
 
@@ -205,6 +209,7 @@ function computeNodeGenerationContext(
     const hasConnectedMedia = connectedInputs.some((input) => input.type === "image" || input.type === "video" || input.type === "audio" || input.type === "character");
     if ((promptOnly && hasConnectedMedia) || (Boolean(sourceNode?.metadata?.composerContent?.trim()) && sourceNode?.type === CanvasNodeType.Config) || hasExplicitResourceMention) {
         const includeConnectedMedia = (promptOnly || sourceNode?.type === CanvasNodeType.Config) && hasConnectedMedia;
+        const preserveConnectedVideos = sourceNode?.type === CanvasNodeType.Audio;
         const context = buildComposerGenerationContext(
             mentionInputs,
             prompt,
@@ -214,6 +219,7 @@ function computeNodeGenerationContext(
             includeConnectedMedia,
             connectedInputs,
             preserveMediaBindings,
+            preserveConnectedVideos,
         );
         const tableReferences = generationImageTableReferences(context.referenceImages, mentionInputs);
         if (preserveMediaBindings) context.imageReferenceTableReferences = tableReferences;
@@ -316,6 +322,7 @@ function buildComposerGenerationContext(
     includeConnectedMedia = false,
     workflowMediaInputs: NodeGenerationInput[] = [],
     preserveMediaBindings = false,
+    preserveConnectedVideos = false,
 ): NodeGenerationContext {
     const normalizedPrompt = preserveMediaBindings ? prompt : normalizeGenerationNodeMentionTokens(prompt, inputs);
     const slotInputByToken = new Map(generationSlotEntries(inputs).map(({ token, input }) => [token, input]));
@@ -394,6 +401,15 @@ function buildComposerGenerationContext(
         });
         explicitInputs.forEach((input) => {
             if (selectedNodeIds.has(input.nodeId)) return;
+            selectedInputs.push(input);
+            selectedNodeIds.add(input.nodeId);
+        });
+    } else if (preserveConnectedVideos) {
+        // 音频节点连入的视频属于结构化目标素材（视频配音 / 声音分离 / 视频翻译），
+        // 不能因提示词中显式 @音频N 指定参考音色而被过滤丢弃。
+        const selectedNodeIds = new Set(selectedInputs.map((input) => input.nodeId));
+        workflowMediaInputs.forEach((input) => {
+            if (input.type !== "video" || !input.video || selectedNodeIds.has(input.nodeId)) return;
             selectedInputs.push(input);
             selectedNodeIds.add(input.nodeId);
         });

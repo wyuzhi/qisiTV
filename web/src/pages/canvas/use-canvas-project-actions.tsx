@@ -348,13 +348,14 @@ export function useCanvasProjectActions({
             renderModel={renderModelRef.current}
             generation={generation}
             nodeEditor={nodeEditor}
+            mediaTools={mediaTools}
             pageUi={pageUi}
             referenceActions={referenceActions}
             onFocusNode={focusCanvasNode}
             onCreateReplacement={createGenerationReplacement}
             onNodeMouseDown={handleNodeMouseDown}
         />
-    ), [projectId, config.videoModel, document, dialogs, generation, nodeEditor, pageUi, referenceActions, focusCanvasNode, createGenerationReplacement, handleNodeMouseDown]);
+    ), [projectId, config.videoModel, document, dialogs, generation, nodeEditor, mediaTools, pageUi, referenceActions, focusCanvasNode, createGenerationReplacement, handleNodeMouseDown]);
 
     const renderCanvasNodeContent = useCallback((node: CanvasNodeData) => (
         <CanvasProjectNodeContent

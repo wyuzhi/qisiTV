@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Button, Segmented } from "antd";
 import { AudioLines } from "lucide-react";
 
+import { GenerationCostBadge } from "@/components/generation/generation-cost-badge";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { audioSampleRateLabel } from "@/lib/audio-generation";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { mediaToolCostTarget } from "@/lib/generation-cost-estimate";
 import {
     allowedFormatsFromCapability,
     allowedSampleRatesFromCapability,
@@ -12,7 +14,7 @@ import {
 } from "@/lib/seed-audio-tools";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { useEffectiveConfig } from "@/stores/use-config-store";
-import type { CanvasNodeData } from "@/types/canvas";
+import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 export type AudioStemSeparationSubmitOptions = {
     modelOption: string;
@@ -50,6 +52,10 @@ export function CanvasAudioStemSeparationDialog({ node, open, onClose, onConfirm
     }, [open, node.id]);
 
     const effectiveSampleRate = outputFormat === "ogg_opus" ? "48000" : sampleRate;
+    const costTarget = useMemo(
+        () => mediaToolCostTarget({ modelKey: open ? tool?.modelOption : undefined, kind: "audio", durationMs: node.metadata?.durationMs }),
+        [node.metadata?.durationMs, open, tool?.modelOption],
+    );
 
     const handleSubmit = async () => {
         if (!tool || submitting) return;
@@ -81,17 +87,24 @@ export function CanvasAudioStemSeparationDialog({ node, open, onClose, onConfirm
             }
             width={520}
             footer={
-                <div className="flex items-center justify-end gap-2">
-                    <Button onClick={onClose} disabled={submitting}>取消</Button>
-                    <Button type="primary" loading={submitting} disabled={!tool} onClick={() => void handleSubmit()}>
-                        开始分轨
-                    </Button>
+                <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                        <GenerationCostBadge target={costTarget} className="text-xs font-medium" style={{ color: theme.node.muted }} />
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <Button onClick={onClose} disabled={submitting}>取消</Button>
+                        <Button type="primary" loading={submitting} disabled={!tool} onClick={() => void handleSubmit()}>
+                            开始分轨
+                        </Button>
+                    </div>
                 </div>
             }
         >
             <div className="space-y-4">
                 <p className="text-xs leading-relaxed" style={{ color: theme.node.muted }}>
-                    将混音拆分为人声、音效、背景音乐等独立音轨，自动在画布生成对应音频节点
+                    {node.type === CanvasNodeType.Video
+                        ? "自动提取视频音轨并拆分为人声、音效、背景音乐等独立音轨，自动在画布生成对应音频节点"
+                        : "将混音拆分为人声、音效、背景音乐等独立音轨，自动在画布生成对应音频节点"}
                 </p>
                 {!tool ? (
                     <div className="rounded-[var(--r-md)] border px-3 py-2.5 text-xs" style={{ borderColor: theme.node.edge, color: theme.node.muted }}>

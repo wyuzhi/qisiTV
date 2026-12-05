@@ -605,6 +605,9 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                 trimmingVideo={inlineTrimRunning}
                 onExtractAudioFromVideo={(node) => void extractAudioFromVideo(node)}
                 onExtractAudioNodeFromVideo={readOnly ? undefined : (node) => void mediaTools.extractPureAudioNodeFromVideo(node)}
+                onStemSeparation={readOnly ? undefined : mediaTools.openAudioStemSeparation}
+                onVideoDubbing={readOnly ? undefined : mediaTools.openVideoDubbing}
+                onVideoTranslation={readOnly ? undefined : mediaTools.openVideoTranslation}
             />
         </>
     );

@@ -2,8 +2,10 @@ import { Tooltip } from "@/components/ui/base/tooltip";
 import { FileText, ImagePlus, Maximize2, Music2, Video, WandSparkles, X } from "lucide-react";
 import type { PointerEvent as ReactPointerEvent } from "react";
 
+import type { EffectiveAudioNodeState } from "@/lib/audio-mode-bundle";
 import type { AiConfig } from "@/stores/use-config-store";
 import type { CanvasTheme } from "@/lib/canvas-theme";
+import { CanvasAudioAutoDubbingBanner, CanvasAudioTranslationInlineControls } from "./canvas-audio-mode-controls";
 import { CanvasVideoPromptTools } from "./canvas-video-prompt-tools";
 import { CanvasH3ReferenceOrder } from "./canvas-h3-reference-order";
 import { CanvasPortraitTexturePopover } from "./canvas-portrait-texture-popover";
@@ -236,6 +238,10 @@ type PromptEditorSectionProps = {
     prompt: string;
     theme: CanvasTheme;
     videoModeState?: Parameters<typeof VideoReferenceModeSwitch>[0]["state"];
+    audioNodeState?: EffectiveAudioNodeState;
+    pickConnectActive?: boolean;
+    hasConnectedVideo?: boolean;
+    onTogglePickConnect?: () => void;
     resolvedMentionReferences: CanvasResourceReference[];
     referenceCheck: ReturnType<typeof useCanvasReferenceCheck>;
     expandedPromptOpen: boolean;
@@ -277,6 +283,10 @@ export function CanvasNodePromptEditorSection({
     prompt,
     theme,
     videoModeState,
+    audioNodeState,
+    pickConnectActive = false,
+    hasConnectedVideo = false,
+    onTogglePickConnect,
     resolvedMentionReferences,
     referenceCheck,
     expandedPromptOpen,
@@ -305,9 +315,25 @@ export function CanvasNodePromptEditorSection({
     onOpenGenerationHistory,
     onCreateGenerationReplacement,
 }: PromptEditorSectionProps) {
+    const isAudioTranslation = mode === "audio" && audioNodeState?.effectiveOperation === "video_translation";
+    const hideMissingVideoDuplicateWarning =
+        isAudioTranslation && !hasConnectedVideo && currentModelCompatibilityError.startsWith("请先连接");
+    const effectivePlaceholder =
+        mode === "audio" && audioNodeState?.placeholder
+            ? audioNodeState.placeholder
+            : promptPlaceholder(mode, hasImageContent, hasTextContent, allowsEmptyPrompt);
     return (
         <>
-            <div className={fill ? "canvas-node-composer-editor flex-1" : "canvas-node-composer-editor"} style={fill ? { minHeight: bounds.min } : { height, ...(expanded ? { flexShrink: 0 } : null) }}>
+            <div
+                className={fill ? "canvas-node-composer-editor flex-1" : "canvas-node-composer-editor"}
+                style={
+                    fill
+                        ? { minHeight: bounds.min }
+                        : isAudioTranslation
+                          ? undefined
+                          : { height, ...(expanded ? { flexShrink: 0 } : null) }
+                }
+            >
                 <ConnectedReferenceShelf
                     targetNodeId={node.id}
                     references={resolvedMentionReferences}
@@ -320,55 +346,70 @@ export function CanvasNodePromptEditorSection({
                     onReplaceReferenceFiles={onReplaceReferenceFiles ? (oldReference, files) => onReplaceReferenceFiles(node.id, oldReference, files) : undefined}
                     onVideoMetadataChange={(patch) => onConfigChange(node.id, patch)}
                 />
-                <CanvasResourceMentionTextarea
-                    value={prompt}
-                    references={resolvedMentionReferences}
-                    selectedAssetReferences={referenceCheck.selectedReferences}
-                    persistedExternalReferences={node.metadata?.externalAssetReferences}
-                    referenceIssues={referenceCheck.issues}
-                    referenceAction={expanded === expandedPromptOpen ? referenceAction : null}
-                    onReferenceActionHandled={() => onReferenceActionChange(null)}
-                    caretRequest={expanded === expandedPromptOpen ? caretRequest : null}
-                    onSelectionRangeChange={(range) => {
-                        onSelectionChange(range);
-                        setCanvasNodePromptSelection(node.id, range);
-                    }}
-                    onSelectReference={onAddReference ? (reference) => onAddReference(node.id, reference) : undefined}
-                    onSelectExternalReference={(reference) => {
-                        if (!reference.externalAssetId) return;
-                        const existing = getExternalAssetSnapshot(reference.externalAssetId);
-                        const kind = reference.kind === "video" || reference.kind === "audio" ? reference.kind : "image";
-                        const snapshot: ProviderExternalAssetSnapshot = existing || {
-                            id: reference.externalAssetId,
-                            title: reference.title,
-                            kind,
-                            previewUrl: reference.previewUrl,
-                            providerAsset: reference.providerAsset,
-                        };
-                        rememberExternalAssetSnapshot(snapshot);
-                        onConfigChange(node.id, {
-                            externalAssetReferences: {
-                                ...(node.metadata?.externalAssetReferences || {}),
-                                [reference.externalAssetId]: snapshot,
-                            },
-                        });
-                    }}
-                    includeAssetLibrary
-                    includeExternalAssets
-                    onChange={onUpdatePrompt}
-                    autoLinkEnabled={autoLinkEnabled}
-                    onReferenceFilesDrop={onReplaceReferenceFiles ? (reference, files) => onReplaceReferenceFiles(node.id, reference, files) : undefined}
-                    onContentSizeChange={onContentSizeChange}
-                    containerClassName="min-h-0 flex-1"
-                    className={expanded
-                        ? "thin-scrollbar h-full w-full resize-none overflow-y-auto border-none bg-transparent px-3 py-2.5 !outline-none !ring-0 !shadow-none focus:!outline-none focus:!ring-0 focus:!shadow-none placeholder:text-current placeholder:opacity-35"
-                        : "thin-scrollbar h-full w-full resize-none overflow-y-auto border-none bg-transparent px-2.5 py-1.5 !outline-none !ring-0 !shadow-none focus:!outline-none focus:!ring-0 focus:!shadow-none placeholder:text-current placeholder:opacity-35"}
-                    style={{ color: theme.node.text, outline: "none", boxShadow: "none", fontSize, lineHeight: "var(--canvas-composer-ui-lh, 1.5)" }}
-                    placeholder={promptPlaceholder(mode, hasImageContent, hasTextContent, allowsEmptyPrompt)}
-                    aria-label={`${modeDisplayName(mode)}提示词`}
-                />
+                {mode === "audio" && audioNodeState?.autoVideoDubbing ? (
+                    <CanvasAudioAutoDubbingBanner theme={theme} />
+                ) : null}
+                {isAudioTranslation ? (
+                    <CanvasAudioTranslationInlineControls
+                        node={node}
+                        capability={audioNodeState.effectiveCapability}
+                        hasConnectedVideo={hasConnectedVideo}
+                        pickConnectActive={pickConnectActive}
+                        theme={theme}
+                        onConfigChange={onConfigChange}
+                        onTogglePickConnect={() => onTogglePickConnect?.()}
+                    />
+                ) : (
+                    <CanvasResourceMentionTextarea
+                        value={prompt}
+                        references={resolvedMentionReferences}
+                        selectedAssetReferences={referenceCheck.selectedReferences}
+                        persistedExternalReferences={node.metadata?.externalAssetReferences}
+                        referenceIssues={referenceCheck.issues}
+                        referenceAction={expanded === expandedPromptOpen ? referenceAction : null}
+                        onReferenceActionHandled={() => onReferenceActionChange(null)}
+                        caretRequest={expanded === expandedPromptOpen ? caretRequest : null}
+                        onSelectionRangeChange={(range) => {
+                            onSelectionChange(range);
+                            setCanvasNodePromptSelection(node.id, range);
+                        }}
+                        onSelectReference={onAddReference ? (reference) => onAddReference(node.id, reference) : undefined}
+                        onSelectExternalReference={(reference) => {
+                            if (!reference.externalAssetId) return;
+                            const existing = getExternalAssetSnapshot(reference.externalAssetId);
+                            const kind = reference.kind === "video" || reference.kind === "audio" ? reference.kind : "image";
+                            const snapshot: ProviderExternalAssetSnapshot = existing || {
+                                id: reference.externalAssetId,
+                                title: reference.title,
+                                kind,
+                                previewUrl: reference.previewUrl,
+                                providerAsset: reference.providerAsset,
+                            };
+                            rememberExternalAssetSnapshot(snapshot);
+                            onConfigChange(node.id, {
+                                externalAssetReferences: {
+                                    ...(node.metadata?.externalAssetReferences || {}),
+                                    [reference.externalAssetId]: snapshot,
+                                },
+                            });
+                        }}
+                        includeAssetLibrary
+                        includeExternalAssets
+                        onChange={onUpdatePrompt}
+                        autoLinkEnabled={autoLinkEnabled}
+                        onReferenceFilesDrop={onReplaceReferenceFiles ? (reference, files) => onReplaceReferenceFiles(node.id, reference, files) : undefined}
+                        onContentSizeChange={onContentSizeChange}
+                        containerClassName="min-h-0 flex-1"
+                        className={expanded
+                            ? "thin-scrollbar h-full w-full resize-none overflow-y-auto border-none bg-transparent px-3 py-2.5 !outline-none !ring-0 !shadow-none focus:!outline-none focus:!ring-0 focus:!shadow-none placeholder:text-current placeholder:opacity-35"
+                            : "thin-scrollbar h-full w-full resize-none overflow-y-auto border-none bg-transparent px-2.5 py-1.5 !outline-none !ring-0 !shadow-none focus:!outline-none focus:!ring-0 focus:!shadow-none placeholder:text-current placeholder:opacity-35"}
+                        style={{ color: theme.node.text, outline: "none", boxShadow: "none", fontSize, lineHeight: "var(--canvas-composer-ui-lh, 1.5)" }}
+                        placeholder={effectivePlaceholder}
+                        aria-label={`${modeDisplayName(mode)}提示词`}
+                    />
+                )}
             </div>
-            {!expanded && <PromptResizeHandle height={height} min={bounds.min} max={bounds.max} onResize={onManualResize} />}
+            {!expanded && !isAudioTranslation && <PromptResizeHandle height={height} min={bounds.min} max={bounds.max} onResize={onManualResize} />}
             <CanvasReferenceFeedback
                 {...referenceCheck}
                 onRetry={referenceCheck.retry}
@@ -385,7 +426,8 @@ export function CanvasNodePromptEditorSection({
             ) : null}
             <CanvasNodePromptWarnings
                 config={config}
-                currentModelCompatibilityError={currentModelCompatibilityError}
+                currentModelCompatibilityError={hideMissingVideoDuplicateWarning ? "" : currentModelCompatibilityError}
+                directCompatibilityMessage={Boolean(mode === "audio" && audioNodeState?.bundle)}
                 livePreflightError={livePreflightError}
                 persistedPreflightError={node.metadata?.generationPreflightError}
                 needsRecoverySection={needsRecoverySection}

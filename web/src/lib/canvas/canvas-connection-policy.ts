@@ -76,7 +76,8 @@ export function canvasConnectionError(config: AiConfig, nodes: CanvasNodeData[],
     }
     if (mode === "text" && input.audioCount > 0) return "文本生成节点不能连接参考音频";
     if (mode === "audio") {
-        if (input.videoCount > 0) return "音频生成节点不能连接参考视频";
+        if (input.videoCount > 0 && !audioModelsSupportReferenceKind(config, "video")) return "音频生成节点不能连接参考视频";
+        if (input.videoCount > 1) return "音频生成节点最多连接 1 个参考视频";
         if (input.characterCount > 1) return "角色配音一次只能连接一个角色卡";
         if (input.imageCount > 0 && !audioModelsSupportReferenceKind(config, "image")) return "已配置音频模型均不支持参考图";
         if (input.audioCount > 0 && !audioModelsSupportReferenceKind(config, "audio")) return "已配置音频模型均不支持参考音频";

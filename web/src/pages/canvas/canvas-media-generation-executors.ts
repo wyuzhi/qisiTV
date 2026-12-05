@@ -272,12 +272,17 @@ export async function executeAudioGeneration({
     skillMetadata,
     retryContext,
     clientOperationId,
+    audioOperation,
+    persistedAudioModel,
 }: CanvasGenerationExecution) {
     const spec = NODE_DEFAULT_SIZE[CanvasNodeType.Audio];
     const reuseSourceNode = canGenerateMediaInPlace(sourceNode, CanvasNodeType.Audio);
     const isExistingAudioNode = sourceNode?.type === CanvasNodeType.Audio && Boolean(sourceNode.metadata?.content);
     const audioId = reuseSourceNode ? nodeId : nanoid();
     const parent = sourceNode?.position || { x: 0, y: 0 };
+    const metadataAudioConfig = persistedAudioModel
+        ? { ...generationConfig, model: persistedAudioModel, audioModel: persistedAudioModel }
+        : generationConfig;
     const audioNode: CanvasNodeData = {
         id: audioId,
         type: CanvasNodeType.Audio,
@@ -290,7 +295,7 @@ export async function executeAudioGeneration({
             ...canvasGenerationPromptMetadata(prompt, effectivePrompt),
             status: NODE_STATUS_LOADING,
             references: generationReferenceUrls(generationContext),
-            ...buildAudioGenerationMetadata(generationConfig),
+            ...buildAudioGenerationMetadata(metadataAudioConfig),
             ...skillMetadata,
             generatedFromNodeId: nodeId,
         }),
@@ -332,9 +337,18 @@ export async function executeAudioGeneration({
                 prompt: effectivePrompt,
                 config: generationConfig,
                 referenceImages: generationContext.referenceImages,
+                referenceVideos: generationContext.referenceVideos,
                 referenceAudios: generationContext.referenceAudios,
                 signal: controller.signal,
-                metadata: { sourceNodeId: nodeId, ...taskContext, resolvedCharacterVersions: generationContext.resolvedCharacterVersions, resolvedCharacterVoiceKey: generationContext.resolvedCharacterVoices[0]?.voiceKey, ...skillMetadata },
+                metadata: {
+                    sourceNodeId: nodeId,
+                    ...taskContext,
+                    ...(audioOperation ? { audioOperation } : {}),
+                    ...(generationConfig.audioSampleRate ? { audioSampleRate: generationConfig.audioSampleRate } : {}),
+                    resolvedCharacterVersions: generationContext.resolvedCharacterVersions,
+                    resolvedCharacterVoiceKey: generationContext.resolvedCharacterVoices[0]?.voiceKey,
+                    ...skillMetadata,
+                },
             },
             {
                 isCurrent,

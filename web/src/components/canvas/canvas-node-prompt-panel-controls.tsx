@@ -6,12 +6,14 @@ import { GenerationCostLabel, useGenerationCostEstimateState } from "@/component
 import { useOptionalBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
 import { ModelPicker } from "@/components/model-picker";
 import { Tooltip } from "@/components/ui/base/tooltip";
+import { isAudioNodeVideoTranslationMode, resolveEffectiveAudioNodeState, type EffectiveAudioNodeState } from "@/lib/audio-mode-bundle";
 import { buildCanvasGenerationRequirements, buildGenerationConfig as buildNodeConfig, imageModelSelectionPatch, videoModelSelectionPatch } from "@/lib/canvas/canvas-generation-config";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import { canvasNodeCostTarget, formatInlineCostEstimate, type InlineCostDisplay } from "@/lib/generation-cost-estimate";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import {
     configuredModelDisplayName,
+    hasDeclaredAudioMediaCapability,
     imageModelAllowsEmptyPrompt,
     isBeefTVModelRoute,
     modelCompatibilityError,
@@ -48,6 +50,7 @@ export type CanvasNodeGenerationPanelPreview = {
     modelAllowsEmptyPrompt: boolean;
     allowsEmptyPrompt: boolean;
     isSubmitDisabled: boolean;
+    audioNodeState?: EffectiveAudioNodeState;
 };
 
 export function useCanvasNodeGenerationPreview({
@@ -71,9 +74,11 @@ export function useCanvasNodeGenerationPreview({
     simpleMode: boolean;
     isRunning: boolean;
 }): CanvasNodeGenerationPanelPreview {
-    const { inputSummary, preflightError: baseLivePreflightError, providerExternalReferences } = useMemo(
-        () => resolveCanvasNodeGenerationPreview(node, mode, prompt, referenceNodes, referenceConnections, assets),
-        [assets, mode, node, prompt, referenceConnections, referenceNodes],
+    const isAudioVideoTranslation = mode === "audio" && !simpleMode && isAudioNodeVideoTranslationMode(globalConfig, node);
+    const effectivePreviewPrompt = isAudioVideoTranslation ? "" : prompt;
+    const { inputSummary, preflightError: baseLivePreflightError, providerExternalReferences, referenceVideos, referenceAudios } = useMemo(
+        () => resolveCanvasNodeGenerationPreview(node, mode, effectivePreviewPrompt, referenceNodes, referenceConnections, assets),
+        [assets, effectivePreviewPrompt, mode, node, referenceConnections, referenceNodes],
     );
     const installations = usePluginStore((state) => state.installations);
     const preferredReferenceMode = useCreationPreferencesStore((state) => state.preferences.videoReferenceMode ?? "all");
@@ -87,9 +92,27 @@ export function useCanvasNodeGenerationPreview({
         options: modelRequestOptions(config, mode),
         videoSeconds: mode === "video" ? config.videoSeconds : undefined,
     };
-    const currentModelCompatibilityError = !simpleMode && availableModels.length && config.model
+    const audioNodeState = useMemo(
+        () =>
+            mode === "audio" && !simpleMode
+                ? resolveEffectiveAudioNodeState({
+                      config,
+                      modelOption: config.model,
+                      node,
+                      inputSummary,
+                      referenceVideos,
+                      referenceAudios,
+                  })
+                : undefined,
+        [config, inputSummary, mode, node, referenceAudios, referenceVideos, simpleMode],
+    );
+    const baseModelCompatibilityError = !simpleMode && availableModels.length && config.model
         ? modelCompatibilityError(config, config.model, { ...requirements, videoSeconds: undefined, imageSize: undefined, options: undefined })
         : "";
+    const currentModelCompatibilityError =
+        mode === "audio" && audioNodeState?.bundle
+            ? audioNodeState.compatibilityError
+            : baseModelCompatibilityError;
     const externalAssetCompatibilityError = useMemo(() => {
         if (!providerExternalReferences.length || !config.model) return "";
         const requestConfig = resolveModelRequestConfig(config, config.model);
@@ -106,16 +129,29 @@ export function useCanvasNodeGenerationPreview({
         return "";
     }, [config, installations, providerExternalReferences]);
     const livePreflightError = baseLivePreflightError || externalAssetCompatibilityError;
-    const priceChannel = resolveModelChannel(config, config.model);
+    const priceChannel = resolveModelChannel(config, audioNodeState?.effectiveModelOption || config.model);
+    const effectiveAudioTarget = useMemo(
+        () =>
+            mode === "audio" && audioNodeState
+                ? {
+                      modelKey: audioNodeState.effectiveModelOption,
+                      kind: audioNodeState.effectiveMediaKind,
+                      seconds: audioNodeState.durationSeconds,
+                      allowEmptyPrompt: Boolean(audioNodeState.bundle || hasDeclaredAudioMediaCapability(config, config.model)),
+                  }
+                : undefined,
+        [audioNodeState, config, mode],
+    );
     const costTarget = useMemo(
         () => canvasNodeCostTarget({
             mode,
             config,
             referenceImages: (requirements.input?.imageCount || 0) + (requirements.input?.characterCount || 0),
             referenceVideos: requirements.input?.videoCount || 0,
-            prompt,
+            prompt: effectivePreviewPrompt,
+            effectiveAudioTarget,
         }),
-        [config, mode, prompt, requirements.input?.characterCount, requirements.input?.imageCount, requirements.input?.videoCount],
+        [config, effectiveAudioTarget, effectivePreviewPrompt, mode, requirements.input?.characterCount, requirements.input?.imageCount, requirements.input?.videoCount],
     );
     const catalogConfigRevision = useOptionalBeefTVConnection()?.catalogConfigRevision ?? 0;
     const { estimate, previousEstimate } = useGenerationCostEstimateState(costTarget, {
@@ -129,7 +165,8 @@ export function useCanvasNodeGenerationPreview({
     }, [estimate, previousImagePrice, costRefreshing]);
     const visualReferenceCount = (requirements.input?.imageCount || 0) + (requirements.input?.characterCount || 0);
     const modelAllowsEmptyPrompt = mode === "image" && imageModelAllowsEmptyPrompt(config, config.model);
-    const allowsEmptyPrompt = modelAllowsEmptyPrompt && visualReferenceCount > 0;
+    const audioAllowsEmptyPrompt = mode === "audio" && Boolean(audioNodeState && !audioNodeState.requiresPrompt);
+    const allowsEmptyPrompt = (modelAllowsEmptyPrompt && visualReferenceCount > 0) || audioAllowsEmptyPrompt;
     const isSubmitDisabled = !isRunning && ((!prompt.trim() && !allowsEmptyPrompt) || Boolean(currentModelCompatibilityError) || Boolean(livePreflightError));
     return {
         config,
@@ -144,12 +181,14 @@ export function useCanvasNodeGenerationPreview({
         modelAllowsEmptyPrompt,
         allowsEmptyPrompt,
         isSubmitDisabled,
+        audioNodeState,
     };
 }
 
 export function CanvasNodePromptWarnings({
     config,
     currentModelCompatibilityError,
+    directCompatibilityMessage = false,
     livePreflightError,
     persistedPreflightError,
     needsRecoverySection,
@@ -159,6 +198,7 @@ export function CanvasNodePromptWarnings({
 }: {
     config: AiConfig;
     currentModelCompatibilityError: string;
+    directCompatibilityMessage?: boolean;
     livePreflightError: string;
     persistedPreflightError?: string;
     needsRecoverySection: boolean;
@@ -170,7 +210,9 @@ export function CanvasNodePromptWarnings({
         <>
             {currentModelCompatibilityError ? (
                 <p role="status" className="mx-2.5 my-2 whitespace-pre-wrap break-words" style={{ color: "var(--status-warning)" }}>
-                    当前模型（{configuredModelDisplayName(config, config.model)}）{currentModelCompatibilityError}，请切换兼容模型或调整已连接的参考素材。
+                    {directCompatibilityMessage
+                        ? currentModelCompatibilityError
+                        : `当前模型（${configuredModelDisplayName(config, config.model)}）${currentModelCompatibilityError}，请切换兼容模型或调整已连接的参考素材。`}
                 </p>
             ) : livePreflightError ? (
                 <p role="status" className="mx-2.5 my-2 whitespace-pre-wrap break-words" style={{ color: "var(--status-warning)" }}>
@@ -246,9 +288,16 @@ export function CanvasNodePromptFooterControls({
 }) {
     const rememberImageSettings = useCreationPreferencesStore((state) => state.rememberImageSettings);
     const rememberVideoAudioPreference = useCreationPreferencesStore((state) => state.rememberVideoAudioPreference);
-    const { config, requirements, availableModels, resolvedRequirements, costDisplay, isSubmitDisabled } = preview;
+    const { config, requirements, availableModels, resolvedRequirements, costDisplay, isSubmitDisabled, audioNodeState } = preview;
     const monochromeAccent = theme.node.activeStroke;
-    const actionLabel = isRunning ? "生成中" : "生成";
+    const actionLabel = isRunning ? "生成中" : audioNodeState?.submitLabel || "生成";
+    const effectiveAudioConfig = useMemo(
+        () =>
+            mode === "audio" && audioNodeState?.effectiveModelOption && audioNodeState.effectiveModelOption !== config.model
+                ? { ...config, model: audioNodeState.effectiveModelOption, audioModel: audioNodeState.effectiveModelOption }
+                : config,
+        [audioNodeState?.effectiveModelOption, config, mode],
+    );
 
     const submitControl = (() => {
         const button = (
@@ -392,7 +441,7 @@ export function CanvasNodePromptFooterControls({
         </CanvasVideoSettingsPopover>
     ) : mode === "audio" ? (
         <CanvasAudioSettingsPopover
-            config={config}
+            config={effectiveAudioConfig}
             buttonClassName="canvas-node-composer-settings-trigger [&>span]:min-w-0 [&_.lucide]:!size-3"
             onConfigChange={(key, value) => onConfigChange(node.id, audioConfigPatch(key, value))}
         />
@@ -476,7 +525,20 @@ export function CanvasNodePromptFooterControls({
                                 if (model !== config.model) onConfigChange(node.id, videoModelSelectionPatch(globalConfig, model, config.size));
                                 return;
                             }
-                            const patch = mode === "image" ? imageModelSelectionPatch(config, model) : { model };
+                            const patch =
+                                mode === "image"
+                                    ? imageModelSelectionPatch(config, model)
+                                    : mode === "audio" && model !== config.model
+                                      ? {
+                                            model,
+                                            audioMode: undefined,
+                                            videoTranslationTargetLanguage: undefined,
+                                            videoTranslationDialogueEnhancement: undefined,
+                                            videoTranslationAuxMode: undefined,
+                                            videoTranslationGlossaries: undefined,
+                                            videoTranslationSubtitleText: undefined,
+                                        }
+                                      : { model };
                             if (mode === "image") {
                                 const nextConfig = buildNodeConfig(globalConfig, { ...node, metadata: { ...node.metadata, ...patch } }, mode, { ...requirements, options: undefined });
                                 rememberImageSettings({ model: nextConfig.model, ratio: nextConfig.size, quality: nextConfig.quality, count: nextConfig.count, transparentBackground: nextConfig.transparentBackground });

@@ -3,6 +3,7 @@ package operations
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -181,9 +182,11 @@ func prepareEstimateTarget(catalog *modelcatalog.CatalogResponse, target Estimat
 			}
 		}
 		request.Resolution = strings.TrimSpace(resolution)
-		request.Seconds, _ = strconv.ParseFloat(strings.TrimSpace(seconds), 64)
+		request.Seconds = parsePositiveFiniteFloat(seconds)
 	case "audio":
 		request.Characters = utf8.RuneCountInString(strings.TrimSpace(target.Text))
+		request.Seconds = parsePositiveFiniteFloat(params["seconds"])
+		request.MultiTrack = hasDeclaredAudioOperation(model.MediaCapabilities, "stem_separation")
 	}
 	return preparedEstimateTarget{
 		channelID: channelID,
@@ -209,6 +212,14 @@ func estimatePreparedTarget(item preparedEstimateTarget) pricing.Estimate {
 		return pricing.Unknown("这个模型暂无价格")
 	}
 	return pricing.Quote(table, item.request)
+}
+
+func parsePositiveFiniteFloat(raw string) float64 {
+	v, err := strconv.ParseFloat(strings.TrimSpace(raw), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 {
+		return 0
+	}
+	return v
 }
 
 func splitEstimateModelKey(modelKey string) (string, string) {
@@ -238,6 +249,26 @@ func findEstimateModel(catalog *modelcatalog.CatalogResponse, modelKey string) (
 		}
 	}
 	return "", modelcatalog.PublicChannelModel{}, false
+}
+
+func hasDeclaredAudioOperation(raw json.RawMessage, operation string) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var caps struct {
+		Audio *struct {
+			Operations []string `json:"operations"`
+		} `json:"audio"`
+	}
+	if json.Unmarshal(raw, &caps) != nil || caps.Audio == nil {
+		return false
+	}
+	for _, op := range caps.Audio.Operations {
+		if strings.TrimSpace(op) == operation {
+			return true
+		}
+	}
+	return false
 }
 
 func estimateCapability(config map[string]any) *modelcatalog.ModelCapabilityConfig {

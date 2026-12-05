@@ -375,6 +375,8 @@ export function useCanvasGenerationRetry({
                 }
             }
 
+            let retryAudioPersistedModel: string | undefined;
+            let retryAudioOperation: "synthesize" | "video_dubbing" | undefined;
             if (retryMode === "audio" && context) {
                 const preparedAudio = prepareAudioRetryConfig({ effectiveConfig, generationSourceNode, generationConfig, context });
                 if ("error" in preparedAudio) {
@@ -382,6 +384,8 @@ export function useCanvasGenerationRetry({
                     return;
                 }
                 generationConfig = preparedAudio.config;
+                retryAudioPersistedModel = preparedAudio.persistedModel;
+                retryAudioOperation = preparedAudio.audioOperation;
             }
 
             const useReferenceImages = !isStructuredMaskEditRetry && (Boolean(context?.referenceImages.length) || (useStoredSource && savedImageMetadata?.generationType === "edit"));
@@ -553,7 +557,10 @@ export function useCanvasGenerationRetry({
                     return;
                 }
                 if (node.type === CanvasNodeType.Audio) {
-                    setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, prompt, ...buildAudioGenerationMetadata(generationConfig) } } : item)));
+                    const persistedAudioConfig = retryAudioPersistedModel
+                        ? { ...generationConfig, model: retryAudioPersistedModel, audioModel: retryAudioPersistedModel }
+                        : generationConfig;
+                    setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, prompt, ...buildAudioGenerationMetadata(persistedAudioConfig) } } : item)));
                     await runAndConsumeRetry({
                         projectId,
                         nodeId: node.id,
@@ -561,11 +568,14 @@ export function useCanvasGenerationRetry({
                         prompt,
                         config: generationConfig,
                         referenceImages: context?.referenceImages || [],
+                        referenceVideos: context?.referenceVideos || [],
                         referenceAudios: context?.referenceAudios || [],
                         signal: controller.signal,
                         metadata: {
                             retry: true,
                             sourceNodeId: sourceNode.id,
+                            ...(retryAudioOperation ? { audioOperation: retryAudioOperation } : {}),
+                            ...(generationConfig.audioSampleRate ? { audioSampleRate: generationConfig.audioSampleRate } : {}),
                             resolvedCharacterVersions: context?.resolvedCharacterVersions || [],
                             resolvedCharacterVoiceKey: context?.resolvedCharacterVoices[0]?.voiceKey,
                         },

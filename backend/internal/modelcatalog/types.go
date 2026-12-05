@@ -324,6 +324,7 @@ type PublicChannelModel struct {
 	Available          bool                    `json:"available"`
 	CapabilityDeclared *bool                   `json:"-"`
 	ManagedBeefTV      *bool                   `json:"-"`
+	MediaCapabilities  []byte                  `json:"-"`
 }
 
 type ChannelModelCatalogOption struct {

@@ -94,6 +94,12 @@ export const NODE_MODEL_GENERATION_PARAMS = [
     "audioPitch",
     "audioVolume",
     "audioInstructions",
+    "audioMode",
+    "videoTranslationTargetLanguage",
+    "videoTranslationDialogueEnhancement",
+    "videoTranslationAuxMode",
+    "videoTranslationGlossaries",
+    "videoTranslationSubtitleText",
 ] as const satisfies ReadonlyArray<keyof CanvasNodeMetadata>;
 
 export const UPLOAD_SETTLEMENT_METADATA_KEYS = [

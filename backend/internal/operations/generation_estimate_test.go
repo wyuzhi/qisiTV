@@ -315,3 +315,57 @@ func TestEstimateGenerationTargetsCountsExternalAssets(t *testing.T) {
 		t.Fatalf("expected 2 reference images and 1 reference video, got %+v", got[0])
 	}
 }
+
+func TestGenerationEstimateForwardsAudioSecondsToServerAndLocalFallback(t *testing.T) {
+	managedTrue := true
+	catalog := modelcatalog.NewCatalogResponse(modelcatalog.CatalogSourceSystem, nil, []modelcatalog.PublicChannelCatalog{
+		{
+			ID: "beeftv",
+			Models: []modelcatalog.PublicChannelModel{
+				{
+					ID:            "m-dub",
+					ModelKey:      "opaque-audio-2.0-video-dubbing",
+					Capability:    "audio",
+					Available:     true,
+					ManagedBeefTV: &managedTrue,
+					Pricing:       priceRow(t, `{"mode":"per_request","unit":"minute","display_kind":"audio","per_request_cny":6.0}`),
+				},
+				{
+					ID:                "m-stem",
+					ModelKey:          "opaque-audio-2.0-stem-separation",
+					Capability:        "audio",
+					Available:         true,
+					ManagedBeefTV:     &managedTrue,
+					MediaCapabilities: []byte(`{"audio":{"operations":["stem_separation"]}}`),
+					Pricing:           priceRow(t, `{"mode":"per_request","unit":"minute","display_kind":"audio","per_request_cny":0.3391}`),
+				},
+			},
+		},
+	})
+	probe := &serverEstimateProbe{
+		estimateProbe: estimateProbe{catalog: &catalog},
+		err:           errors.New("offline fallback"),
+	}
+	got := EstimateGenerationCost(probe, []EstimateTarget{
+		{
+			ModelKey:   "beeftv::opaque-audio-2.0-video-dubbing",
+			Kind:       "audio",
+			Parameters: map[string]string{"count": "1", "seconds": "15"},
+			Text:       "配音台词",
+		},
+		{
+			ModelKey:   "beeftv::opaque-audio-2.0-stem-separation",
+			Kind:       "audio",
+			Parameters: map[string]string{"count": "1", "seconds": "60"},
+		},
+	})
+	if probe.calls != 1 || len(probe.got.Targets) != 2 || probe.got.Targets[0].Seconds != 15 || probe.got.Targets[1].Seconds != 60 {
+		t.Fatalf("expected seconds=15 and 60 forwarded to server estimate, got %+v", probe.got)
+	}
+	if got.Items[0].Amount == nil || *got.Items[0].Amount != 1.5 || got.Items[0].Label != "约 ¥1.5" {
+		t.Fatalf("expected local fallback to compute 15s/60 * 6.0 = 1.5, got %+v", got.Items[0])
+	}
+	if !got.Items[1].Variable || got.Items[1].Amount != nil || got.Items[1].Label != "¥0.3391/分钟" || !strings.Contains(got.Items[1].Basis, "分轨总时长") {
+		t.Fatalf("expected stem_separation local fallback to stay variable per-track rate via MediaCapabilities, got %+v", got.Items[1])
+	}
+}

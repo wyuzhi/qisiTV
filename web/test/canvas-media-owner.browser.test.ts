@@ -27,7 +27,7 @@ const mocks: Record<string, string> = {
 beforeAll(async () => {
     const build = await Bun.build({ entrypoints: [import.meta.dir + "/fixtures/canvas-media-owner-harness.tsx"], target: "browser", define: { "import.meta.env.DEV": "false", "import.meta.env.PROD": "true", "import.meta.env.MODE": '"production"', "import.meta.env.VITE_CANVAS_LOCAL_MODE": '"true"', "import.meta.env.VITE_CANVAS_BACKEND_URL": '"/api"', "process.env.NODE_ENV": '"production"' }, plugins: [{ name: "media-boundaries", setup(builder) {
         builder.onResolve({ filter: /^@\// }, args => {
-            if (/\/use-canvas-(?:media|video|image)-tools\.ts$/.test(args.importer) && mocks[args.path]) return { path: args.path, namespace: "media-boundary" };
+            if ((/\/use-canvas-(?:media|video|image)-tools\.ts$/.test(args.importer) || (/\/extract-video-audio\.ts$/.test(args.importer) && args.path === "@/lib/canvas/canvas-video-segment")) && mocks[args.path]) return { path: args.path, namespace: "media-boundary" };
             return { path: Bun.resolveSync("../src/" + args.path.slice(2), import.meta.dir) };
         });
         builder.onLoad({ filter: /.*/, namespace: "media-boundary" }, args => ({ contents: mocks[args.path], loader: "js" }));

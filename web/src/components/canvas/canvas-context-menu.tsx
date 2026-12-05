@@ -13,9 +13,11 @@ import {
     FolderPlus,
     Image as ImageIcon,
     Info,
+    Languages,
     Layers3,
     LayoutTemplate,
     Maximize2,
+    Mic,
     Music2,
     PanelTop,
     Pencil,
@@ -98,6 +100,9 @@ type CanvasNodeContextMenuProps = {
     trimmingVideo?: boolean;
     onExtractAudio?: () => void;
     onExtractAudioNode?: () => void;
+    onStemSeparation?: () => void;
+    onVideoDubbing?: () => void;
+    onVideoTranslation?: () => void;
 };
 
 export function CanvasNodeContextMenu({
@@ -151,6 +156,9 @@ export function CanvasNodeContextMenu({
     trimmingVideo = false,
     onExtractAudio,
     onExtractAudioNode,
+    onStemSeparation,
+    onVideoDubbing,
+    onVideoTranslation,
 }: CanvasNodeContextMenuProps) {
     const theme = canvasThemes[useActiveTheme()];
     const [addOpen, setAddOpen] = useState(false);
@@ -352,6 +360,33 @@ export function CanvasNodeContextMenu({
                                                     onClick={() => runAction(onExtractAudio)}
                                                 />
                                             ) : null}
+                                            {workspaceMode !== "simple" && onVideoDubbing ? (
+                                                <MenuButton
+                                                    icon={<Mic />}
+                                                    label="视频配音"
+                                                    detail="结合画面生成配音音轨"
+                                                    disabled={!hasVideoPayload || trimmingVideo}
+                                                    onClick={() => runAction(onVideoDubbing)}
+                                                />
+                                            ) : null}
+                                            {workspaceMode !== "simple" && onVideoTranslation ? (
+                                                <MenuButton
+                                                    icon={<Languages />}
+                                                    label="视频翻译"
+                                                    detail="保留原音色并生成字幕"
+                                                    disabled={!hasVideoPayload || trimmingVideo}
+                                                    onClick={() => runAction(onVideoTranslation)}
+                                                />
+                                            ) : null}
+                                            {workspaceMode !== "simple" && onStemSeparation ? (
+                                                <MenuButton
+                                                    icon={<AudioLines />}
+                                                    label="声音分离"
+                                                    detail="提取音轨并拆出人声/配乐/音效"
+                                                    disabled={!hasVideoPayload || trimmingVideo}
+                                                    onClick={() => runAction(onStemSeparation)}
+                                                />
+                                            ) : null}
                                             {storyboardMenuButton}
                                             {onSetAssetCategory ? <MenuButton icon={<Tags />} label="资产分类" chevron onClick={() => setCategoryOpen(true)} /> : null}
                                             <MenuButton icon={<Clipboard />} label="复制视频" disabled={!hasVideoPayload} onClick={() => runAction(onCopyContent)} />
@@ -383,6 +418,15 @@ export function CanvasNodeContextMenu({
                                     ) : (
                                         <MenuButton icon={<FolderPlus />} label="保存到我的素材" disabled={!canSaveAsset} onClick={() => runAction(onSaveAsset)} />
                                     )}
+                                    {isAudio && workspaceMode !== "simple" && onStemSeparation ? (
+                                        <MenuButton
+                                            icon={<AudioLines />}
+                                            label="音频分轨"
+                                            detail="拆分人声、音效与背景音乐"
+                                            disabled={!hasNodeContent && !node?.metadata?.storageKey}
+                                            onClick={() => runAction(onStemSeparation)}
+                                        />
+                                    ) : null}
                                     {isAudio || isDrawing ? storyboardMenuButton : null}
                                     {isText ? <MenuButton icon={<Maximize2 />} label="放大编辑" onClick={() => runAction(onEditText)} /> : null}
                                     {isDrawing ? <MenuButton icon={<Pencil />} label="打开绘图" onClick={() => runAction(onOpenDrawing)} /> : null}

@@ -3,6 +3,8 @@ import type { App } from "antd";
 
 import type { CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
 import type { hydrateNodeGenerationContext } from "@/components/canvas/canvas-node-generation";
+import { normalizeAudioConfigForEffectiveModel } from "@/lib/canvas/canvas-generation-config";
+import { resolveEffectiveAudioNodeState } from "@/lib/audio-mode-bundle";
 import { buildFullImageEmotionEdit } from "@/lib/canvas/canvas-emotion";
 import {
     evaluateCreativeRetryBaseline,
@@ -293,7 +295,7 @@ export function prepareAudioRetryConfig(params: {
     generationSourceNode: CanvasNodeData;
     generationConfig: ReturnType<typeof buildGenerationConfig>;
     context: HydratedCanvasContext;
-}): { error: string } | { config: ReturnType<typeof buildGenerationConfig> } {
+}): { error: string } | { config: ReturnType<typeof buildGenerationConfig>; persistedModel: string; audioOperation?: "synthesize" | "video_dubbing" } {
     const { effectiveConfig, generationSourceNode, context } = params;
     const hydratedAudioInput = {
         textCount: context.textCount,
@@ -306,8 +308,36 @@ export function prepareAudioRetryConfig(params: {
         ...buildGenerationConfig(effectiveConfig, generationSourceNode, "audio", { capability: "audio", input: hydratedAudioInput }),
         count: "1",
     };
-    const compatibilityError = audioSubmissionCompatibilityError(effectiveConfig, nextConfig.model, hydratedAudioInput);
-    if (compatibilityError) return { error: compatibilityError };
+    const persistedModel = nextConfig.model;
+    let audioOperation: "synthesize" | "video_dubbing" | undefined;
+    const audioState = resolveEffectiveAudioNodeState({
+        config: effectiveConfig,
+        modelOption: nextConfig.model,
+        node: generationSourceNode,
+        inputSummary: { ...hydratedAudioInput, characterCount: context.characterReferences.length },
+        referenceVideos: context.referenceVideos,
+        referenceAudios: context.referenceAudios,
+    });
+    if (audioState.bundle) {
+        if (audioState.compatibilityError) return { error: audioState.compatibilityError };
+        if (audioState.effectiveOperation === "stem_separation") {
+            return { error: "请直接在当前音频节点点击「开始分离」重新提交声音分离任务" };
+        }
+        if (audioState.effectiveOperation === "video_translation") {
+            return { error: "请直接在当前音频节点点击「开始翻译」重新提交视频翻译任务" };
+        }
+        if (audioState.effectiveOperation === "video_dubbing") {
+            audioOperation = "video_dubbing";
+            nextConfig = normalizeAudioConfigForEffectiveModel(
+                effectiveConfig,
+                nextConfig,
+                audioState.effectiveModelOption,
+            );
+        }
+    } else {
+        const compatibilityError = audioSubmissionCompatibilityError(effectiveConfig, nextConfig.model, hydratedAudioInput);
+        if (compatibilityError) return { error: compatibilityError };
+    }
 
     if (context.characterReferences.length) {
         if (context.characterReferences.length !== 1) {
@@ -326,7 +356,7 @@ export function prepareAudioRetryConfig(params: {
             };
         }
     }
-    return { config: nextConfig };
+    return { config: nextConfig, persistedModel, audioOperation };
 }
 
 export function buildVideoRetryMetadataPatch(params: {

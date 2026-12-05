@@ -34,25 +34,74 @@ export function formatInlineCostEstimate(
     return { label, tooltip };
 }
 
+export type EffectiveAudioCostTarget = {
+    modelKey: string;
+    kind: "audio" | "video";
+    seconds?: number;
+    allowEmptyPrompt?: boolean;
+};
+
+export function mediaToolCostTarget({
+    modelKey,
+    kind,
+    durationMs,
+    text,
+}: {
+    modelKey: string | undefined;
+    kind: "audio" | "video";
+    durationMs?: number;
+    text?: string;
+}): CostEstimateTarget | null {
+    const trimmed = modelKey?.trim() || "";
+    if (!trimmed) return null;
+    const seconds =
+        typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs > 0
+            ? String(Math.round((durationMs / 1000) * 100) / 100)
+            : undefined;
+    const parameters = cleanParameters({ count: "1", seconds });
+    if (kind === "video") {
+        return { modelKey: trimmed, kind: "video", parameters };
+    }
+    const trimmedText = text?.trim();
+    return {
+        modelKey: trimmed,
+        kind: "audio",
+        parameters,
+        ...(trimmedText ? { text: trimmedText } : {}),
+    };
+}
+
 export function canvasNodeCostTarget({
     mode,
     config,
     referenceImages,
     referenceVideos,
     prompt = "",
+    effectiveAudioTarget,
 }: {
     mode: CanvasGenerationMode;
     config: AiConfig;
     referenceImages: number;
     referenceVideos: number;
     prompt?: string;
+    effectiveAudioTarget?: EffectiveAudioCostTarget;
 }): CostEstimateTarget | null {
     const modelKey = config.model.trim();
     if (!modelKey || (mode !== "image" && mode !== "video" && mode !== "audio")) return null;
     if (mode === "audio") {
+        const targetModel = effectiveAudioTarget?.modelKey?.trim() || modelKey;
+        const targetKind = effectiveAudioTarget?.kind ?? "audio";
+        const seconds =
+            typeof effectiveAudioTarget?.seconds === "number" && Number.isFinite(effectiveAudioTarget.seconds) && effectiveAudioTarget.seconds > 0
+                ? String(Math.round(effectiveAudioTarget.seconds * 100) / 100)
+                : undefined;
+        const parameters = cleanParameters({ count: "1", seconds });
+        if (targetKind === "video") {
+            return { modelKey: targetModel, kind: "video", parameters };
+        }
         const text = prompt.trim();
-        if (!text) return null;
-        return { modelKey, kind: "audio", parameters: { count: "1" }, text };
+        if (!text && !effectiveAudioTarget?.allowEmptyPrompt) return null;
+        return { modelKey: targetModel, kind: "audio", parameters, ...(text ? { text } : {}) };
     }
     if (mode === "image") {
         const effectiveSize = isMidjourneyImageModel(modelKey)

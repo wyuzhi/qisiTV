@@ -53,7 +53,7 @@ export async function hydrateNodeGenerationContext(
     referenceLimits?: ModelReferenceLimits,
     knownAssets?: Asset[],
 ) {
-    if (mode === "video") {
+    if (mode === "video" || mode === "audio") {
         const [referenceVideos, referenceAudios] = await Promise.all([
             Promise.all(context.referenceVideos.map((video) => (video.providerAsset ? video : resolveReferenceMediaDuration(video)))),
             Promise.all(context.referenceAudios.map((audio) => (audio.providerAsset ? audio : resolveReferenceMediaDuration(audio)))),

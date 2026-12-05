@@ -25,6 +25,7 @@ type LocalChannelModel struct {
 	ImageCapabilitiesVersion *string
 	VideoCapabilitiesVersion *string
 	MediaCapabilitiesVersion *string
+	MediaCapabilities        json.RawMessage
 	VideoPricing             json.RawMessage
 	Pricing                  json.RawMessage
 }
@@ -81,6 +82,7 @@ func ParseLocalChannelModels(body []byte) []LocalChannelModel {
 				ImageCapabilitiesVersion *string         `json:"imageCapabilitiesVersion"`
 				VideoCapabilitiesVersion *string         `json:"videoCapabilitiesVersion"`
 				MediaCapabilitiesVersion *string         `json:"mediaCapabilitiesVersion"`
+				MediaCapabilities        json.RawMessage `json:"mediaCapabilities"`
 				VideoPricing             json.RawMessage `json:"videoPricing"`
 				Pricing                  json.RawMessage `json:"pricing"`
 			} `json:"modelProfiles"`
@@ -113,6 +115,7 @@ func ParseLocalChannelModels(body []byte) []LocalChannelModel {
 				VideoCapabilitiesVersion: profile.VideoCapabilitiesVersion,
 				ImageCapabilitiesVersion: profile.ImageCapabilitiesVersion,
 				MediaCapabilitiesVersion: profile.MediaCapabilitiesVersion,
+				MediaCapabilities:        profile.MediaCapabilities,
 			}
 			if len(profile.CapabilityConfig) > 0 {
 				var value any
@@ -231,6 +234,7 @@ func PublicCatalogFromLocalSnapshot(body []byte, workflow ...WorkflowLookup) (*C
 		managedBeefTV := isLocalBeefTVRoute(item)
 		public.CapabilityDeclared = &declared
 		public.ManagedBeefTV = &managedBeefTV
+		public.MediaCapabilities = item.MediaCapabilities
 		public.VideoPricing, public.Pricing = item.PublicPrices()
 		index, exists := indexes[item.ChannelID]
 		if !exists {
