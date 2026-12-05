@@ -45,6 +45,8 @@ type DraftState = {
     locations: CreativeBibleLocation[];
     revision: number;
     scopeKind: "project" | "canvas";
+    scopeId: string;
+    shared: boolean;
 };
 
 function emptyDraft(): DraftState {
@@ -59,6 +61,8 @@ function emptyDraft(): DraftState {
         locations: [],
         revision: 0,
         scopeKind: "canvas",
+        scopeId: "",
+        shared: false,
     };
 }
 
@@ -74,6 +78,8 @@ function fromBible(bible: CreativeBible): DraftState {
         locations: Array.isArray(bible.locations) ? bible.locations : [],
         revision: bible.revision || 0,
         scopeKind: bible.scopeKind,
+        scopeId: bible.scopeId || "",
+        shared: bible.shared === true,
     };
 }
 
@@ -420,7 +426,10 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
         }
     };
 
-    const scopeLabel = draft.scopeKind === "project" ? "当前项目全部画布共享" : "当前画布专属";
+    const isSharedProjectBible = draft.shared
+        || draft.scopeKind === "project"
+        || (Boolean(draft.scopeId) && Boolean(canvasId) && draft.scopeId !== canvasId);
+    const scopeLabel = isSharedProjectBible ? "当前项目全部画布共享" : "当前画布专属";
 
     return (
         <DetailDrawer

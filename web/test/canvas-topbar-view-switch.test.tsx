@@ -34,7 +34,7 @@ test("CanvasTopBar caps and truncates long canvas switch labels with tooltip whi
     expect(switchMatch).not.toBeNull();
     const switchButton = switchMatch![0];
     expect(switchButton).toContain(`title="${longCanvasTitle}"`);
-    expect(switchButton).toContain("max-w-[120px]");
+    expect(switchButton).toContain("max-w-[180px]");
     expect(switchButton).toContain("overflow-hidden");
     expect(switchButton).toContain(`class="min-w-0 truncate">${longCanvasTitle}</span>`);
     expect(switchButton).toContain("shrink-0");

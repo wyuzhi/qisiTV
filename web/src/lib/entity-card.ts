@@ -138,6 +138,45 @@ export function entityCardHasVoice(asset: Pick<EntityAsset, "category" | "data">
     return entityVoiceHasBinding(asset.data?.voice);
 }
 
+export function entityCardHasVoiceSample(asset: Pick<EntityAsset, "category" | "data">): boolean {
+    if (normalizeEntityCategory(asset.category) !== "character") return false;
+    const voice = asset.data?.voice;
+    if (!voice) return false;
+    return Boolean(entityCardVoiceSampleResourceId(voice) || voice.sampleUrl?.trim());
+}
+
+/** Count how many connected character card references carry an audio voice sample (for Seed Audio / dubbing preflight). */
+export function countCharacterCardVoiceSamples(
+    characterReferences: ReadonlyArray<{ nodeId?: string; assetId: string }>,
+    assets: ReadonlyArray<Asset>,
+    nodes?: ReadonlyArray<CanvasNodeData>,
+): number {
+    if (!characterReferences.length) return 0;
+    const entityById = new Map<string, EntityAsset>();
+    for (const asset of assets) {
+        if (asset.kind === "entity" && !asset.primaryVersionId) {
+            entityById.set(asset.id, asset);
+        }
+    }
+    const nodeById = nodes ? new Map(nodes.map((item) => [item.id, item])) : null;
+    let count = 0;
+    for (const ref of characterReferences) {
+        const entity = entityById.get(ref.assetId);
+        if (entity) {
+            if (entityCardHasVoiceSample(entity)) count += 1;
+            continue;
+        }
+        const node = ref.nodeId ? nodeById?.get(ref.nodeId) : undefined;
+        if (
+            node?.metadata?.characterVoiceStatus === "ready" &&
+            node.metadata.characterVoiceProfile?.provider === "custom_sample"
+        ) {
+            count += 1;
+        }
+    }
+    return count;
+}
+
 export function entityCardSummaryLine(asset: Pick<EntityAsset, "title" | "category" | "coverUrl" | "data">): string {
     const category = normalizeEntityCategory(asset.category);
     const reps = entityCardRepresentations(asset);
@@ -322,6 +361,98 @@ export function refreshCanvasEntityReferenceNodes(nodes: CanvasNodeData[], asset
         return { ...node, title: payload.title, metadata: { ...metadata, ...patch } };
     });
     return changed ? next : nodes;
+}
+
+export type EntityCardInitialDraft = {
+    title?: string;
+    definition?: Record<string, string>;
+    representation?: {
+        storageKey?: string;
+        url?: string;
+        width?: number;
+        height?: number;
+        label?: string;
+        role?: string;
+    };
+};
+
+export function buildEntityCardDraftFromNode(node: CanvasNodeData, category: EntityCategory): EntityCardInitialDraft {
+    const rawTitle = (node.title || "").trim();
+    const isGenericTitle = /^(图片节点|图片|Image)\s*\d*$/i.test(rawTitle);
+    const prompt = typeof node.metadata?.prompt === "string" ? node.metadata.prompt.trim() : "";
+    const contentUrl = typeof node.metadata?.content === "string" ? node.metadata.content.trim() : "";
+    const storageKey = typeof node.metadata?.storageKey === "string" ? node.metadata.storageKey.trim() : undefined;
+    const width = typeof node.metadata?.naturalWidth === "number" ? node.metadata.naturalWidth : undefined;
+    const height = typeof node.metadata?.naturalHeight === "number" ? node.metadata.naturalHeight : undefined;
+    const definition: Record<string, string> = {};
+    if (prompt) {
+        if (category === "character") {
+            definition.appearance = prompt.slice(0, 360);
+        } else {
+            definition.description = prompt.slice(0, 360);
+        }
+        definition.consistencyPrompt = prompt.slice(0, 480);
+    }
+    return {
+        title: isGenericTitle ? "" : rawTitle,
+        definition,
+        representation: storageKey || contentUrl
+            ? {
+                  storageKey,
+                  url: contentUrl || undefined,
+                  width,
+                  height,
+                  role: "primary",
+                  label: category === "character" ? "定妆主图" : "主体参考图",
+              }
+            : undefined,
+    };
+}
+
+export type EntityCardGeneratePreset = "portrait" | "turnaround";
+
+export function buildEntityCardGeneratePrompt(
+    category: EntityCategory,
+    title: string,
+    definition: Record<string, string>,
+    preset: EntityCardGeneratePreset,
+): string {
+    const label = title.trim() || ENTITY_CATEGORY_META[category].label;
+    const details = [
+        definition.role?.trim() ? `身份：${definition.role.trim()}` : "",
+        definition.appearance?.trim() ? `外貌：${definition.appearance.trim()}` : "",
+        definition.physique?.trim() ? `体型：${definition.physique.trim()}` : "",
+        definition.clothing?.trim() ? `服装：${definition.clothing.trim()}` : "",
+        definition.personality?.trim() ? `气质：${definition.personality.trim()}` : "",
+        definition.props?.trim() ? `道具：${definition.props.trim()}` : "",
+        definition.description?.trim() ? `描述：${definition.description.trim()}` : "",
+        definition.lighting?.trim() ? `光影：${definition.lighting.trim()}` : "",
+        definition.atmosphere?.trim() ? `氛围：${definition.atmosphere.trim()}` : "",
+        definition.architecture?.trim() ? `空间结构：${definition.architecture.trim()}` : "",
+        definition.material?.trim() ? `材质细节：${definition.material.trim()}` : "",
+        definition.sizeScale?.trim() ? `尺寸比例：${definition.sizeScale.trim()}` : "",
+        definition.usage?.trim() ? `用途：${definition.usage.trim()}` : "",
+        definition.consistencyPrompt?.trim() ? `一致性约束：${definition.consistencyPrompt.trim()}` : "",
+    ].filter(Boolean);
+    const body = details.length ? details.join("；") : label;
+
+    if (preset === "turnaround") {
+        if (category === "character") {
+            return `专业影视角色设定三视图（Character Turnaround Sheet），16:9 横屏，简洁中性浅灰纯色背景，平视均匀柔光，无文字无水印无边框。同一位角色「${label}」并排展示正面、正侧面、背面三张全身立姿，五官、发型、身高比例与穿搭细节在三个视角下严格完全一致：${body}。`;
+        }
+        if (category === "prop") {
+            return `影视道具多角度设定三视图，16:9 横屏，简洁中性纯色影棚背景，均匀布光，无文字无水印。同一件道具「${label}」并排展示正面、45度侧面与背面/细节特写，结构、材质与比例严格一致：${body}。`;
+        }
+        return `影视场景多机位设定参考图，16:9 横屏，清晰展示同一场景「${label}」的全景空间布局、核心陈设与光影色温，电影写实质感，无文字无水印：${body}。`;
+    }
+
+    if (category === "character") {
+        return `9:16 竖屏影视角色定妆主图，中近景人像，电影级写实质感与皮肤细节，柔和自然布光，清晰呈现面部五官、发型与服装质感，无文字无水印。角色「${label}」：${body}。`;
+    }
+    if (category === "prop") {
+        return `1:1 影棚级影视道具主体定妆图，居中特写，清晰呈现结构、材质纹理与色泽，简洁背景，无文字无水印。道具「${label}」：${body}。`;
+    }
+    return `16:9 电影级场景概念定妆图，清晰呈现空间纵深、主光与辅光氛围，无人物遮挡主体空间，无文字无水印。场景「${label}」：${body}。`;
 }
 
 function resourceIdFromCoverUrl(url: string): string | undefined {

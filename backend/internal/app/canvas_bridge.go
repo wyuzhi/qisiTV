@@ -158,9 +158,8 @@ func (s *operationSession) UserCanvasProjectsPage(u string, p, sz int, pid, q, s
 func (s *operationSession) UserAssetsPage(u string, p, sz int, f canvas.UserAssetPageFilter) (canvas.UserAssetPage, error) {
 	return s.canvas.UserAssetsPage(u, p, sz, f)
 }
-func (s *operationSession) UserAsset(u, id string) (json.RawMessage, error) {
-	return s.canvas.UserAsset(u, id)
-}
+func (s *operationSession) UserAsset(u, id string) (json.RawMessage, error) { return s.canvas.UserAsset(u, id) }
+func (s *operationSession) UpsertUserAsset(u string, raw json.RawMessage) (canvas.UserDataSummary, error) { return s.canvas.UpsertUserAsset(u, raw) }
 func (s *operationSession) Task(u, id string) (*model.Task, error) { return s.service.Task(u, id) }
 func (s *operationSession) ResolveAssistantGenerationModel(kind, selectedModel string) (operations.AssistantGenerationModel, error) {
 	display, modelKey, revision, kindMismatch, err := s.service.ResolveAssistantGenerationModel(kind, selectedModel)

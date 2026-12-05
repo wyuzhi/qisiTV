@@ -391,6 +391,23 @@ func (r *Registry) Execute(req Request) (Result, error) {
 				}
 			}
 		}
+		if op.ID == "asset.entity.upsert" {
+			// Updating an existing entity card reads & mutates that asset. Authorize its ID
+			// against AssistantScope before opening the write transaction, matching canvas.node.bind_asset.
+			var entityArgs struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(params, &entityArgs); err != nil {
+				return Result{}, InvalidArg("invalid_params", "参数必须是 JSON 对象")
+			}
+			if id := strings.TrimSpace(entityArgs.ID); id != "" {
+				readParams, _ := json.Marshal(map[string]string{"assetId": id})
+				read := assetGetOperation()
+				if err := caller.Scope.Allows(&read, readParams); err != nil {
+					return Result{}, err
+				}
+			}
+		}
 	}
 	if op.ReadOnly {
 		opID = ""
@@ -408,10 +425,11 @@ func (r *Registry) Execute(req Request) (Result, error) {
 	var target struct {
 		CanvasID         string `json:"canvasId"`
 		ExpectedRevision *int64 `json:"expectedRevision"`
+		PlaceOnCanvas    bool   `json:"placeOnCanvas"`
 	}
 	if !op.ReadOnly {
 		_ = json.Unmarshal(params, &target)
-		requiresTurnCanvas := op.Scope == ScopeCanvas && !op.NoTurnCanvas && op.ID != "skill.script.run"
+		requiresTurnCanvas := op.Scope == ScopeCanvas && !op.NoTurnCanvas && op.ID != "skill.script.run" && !(op.ID == "asset.entity.upsert" && !target.PlaceOnCanvas)
 		if strings.TrimSpace(req.TurnID) != "" && requiresTurnCanvas && strings.TrimSpace(target.CanvasID) == "" {
 			return Result{}, InvalidArg("missing_turn_canvas", "助手写入必须指定当前画布")
 		}

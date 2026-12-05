@@ -181,3 +181,134 @@ func TestProjectSearchUsesRealLinksAndRechecksMembership(t *testing.T) {
 		t.Fatalf("scoped filter=%+v err=%v", page, err)
 	}
 }
+
+func TestMultiEpisodeWorkspaceProjectSharesEntitiesAndCanvases(t *testing.T) {
+	svc, ep1ID, _ := newAssistantTurnService(t)
+	db := svc.repo.DB()
+	entityAsset := model.Asset{
+		ID:          "entity-linwan",
+		UserID:      "local",
+		Title:       "林晚",
+		Kind:        "entity",
+		Category:    "character",
+		PayloadJSON: `{"id":"entity-linwan","kind":"entity","category":"character","title":"林晚","data":{"definition":{"appearance":"冷白皮凤眼"}}}`,
+	}
+	if err := db.Create(&entityAsset).Error; err != nil {
+		t.Fatal(err)
+	}
+	var keyframePNG bytes.Buffer
+	png.Encode(&keyframePNG, image.NewRGBA(image.Rect(0, 0, 2, 2)))
+	ep1Res, err := svc.UploadResourceFile("local", "ep1-keyframe.png", int64(keyframePNG.Len()), "image", 2, 2, 0, bytes.NewReader(keyframePNG.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ep1Payload := `{"id":"` + ep1ID + `","workspaceProjectId":"` + ep1ID + `","nodes":[{"id":"n-linwan","type":"text","title":"林晚","metadata":{"characterAssetId":"entity-linwan"}},{"id":"n-ep1-stale","type":"image","title":"雨夜当铺已删旧稿","metadata":{"storageKey":"resource:deleted-ep1-res"}},{"id":"n-ep1-keyframe","type":"image","title":"雨夜当铺首帧","metadata":{"storageKey":"resource:` + ep1Res.ID + `"}}]}`
+	if err := db.Model(&model.CanvasProject{}).Where("id = ?", ep1ID).Updates(map[string]any{"title": "雨夜当铺", "payload_json": ep1Payload}).Error; err != nil {
+		t.Fatal(err)
+	}
+	ep2 := model.CanvasProject{
+		ID:          "series-ep2",
+		UserID:      "local",
+		Title:       "第2集 · 当不起的时间",
+		Revision:    1,
+		PayloadJSON: `{"id":"series-ep2","workspaceProjectId":"` + ep1ID + `","nodes":[]}`,
+	}
+	unrelated := model.CanvasProject{
+		ID:          "unrelated-series",
+		UserID:      "local",
+		Title:       "别的作品",
+		Revision:    1,
+		PayloadJSON: `{"id":"unrelated-series","nodes":[{"id":"n-other","type":"text","title":"路人","metadata":{"characterAssetId":"entity-other"}}]}`,
+	}
+	dangling := model.CanvasProject{
+		ID:          "dangling-group-ep",
+		UserID:      "local",
+		Title:       "悬空分组画布",
+		Revision:    1,
+		PayloadJSON: `{"id":"dangling-group-ep","workspaceProjectId":"missing-root-id","nodes":[]}`,
+	}
+	otherEntity := model.Asset{
+		ID:          "entity-other",
+		UserID:      "local",
+		Title:       "路人",
+		Kind:        "entity",
+		Category:    "character",
+		PayloadJSON: `{"id":"entity-other","kind":"entity","category":"character","title":"路人","data":{"definition":{}}}`,
+	}
+	for _, row := range []any{&ep2, &unrelated, &dangling, &otherEntity} {
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	registry := operations.NewRegistry(svc, operations.NewStore(db))
+	operations.RegisterDefaultOps(registry)
+	ep2Scope := &agentops.AssistantScope{
+		CanvasID: "series-ep2",
+		ProjectReference: func(kind, id string) error {
+			return svc.ValidateAgentProjectReference("local", "series-ep2", kind, id)
+		},
+	}
+	runEp2 := func(op, opID string, params any) (operations.Result, error) {
+		raw, _ := json.Marshal(params)
+		return registry.Execute(operations.Request{UserID: "local", Op: op, OpID: opID, Params: raw, Caller: operations.AssistantCaller(ep2Scope, false)})
+	}
+	if _, err := runEp2("asset.get", "", map[string]any{"assetId": "entity-linwan"}); err != nil {
+		t.Fatalf("ep2 must read sibling ep1 entity card via asset.get: %v", err)
+	}
+	if _, err := runEp2("canvas.get", "", map[string]any{"canvasId": ep1ID}); err != nil {
+		t.Fatalf("ep2 must read sibling ep1 canvas via canvas.get: %v", err)
+	}
+	canvasSearch, err := runEp2("project.canvas.search", "", map[string]any{"canvasId": "series-ep2", "query": "雨夜当铺"})
+	canvasSearchRaw, _ := json.Marshal(canvasSearch.Result)
+	if err != nil || !strings.Contains(string(canvasSearchRaw), ep1ID) {
+		t.Fatalf("project.canvas.search must find sibling episode by canvasTitle: data=%s err=%v", canvasSearchRaw, err)
+	}
+	mediaSearch, err := runEp2("project.media.search", "", map[string]any{"canvasId": "series-ep2", "query": "雨夜当铺"})
+	mediaSearchRaw, _ := json.Marshal(mediaSearch.Result)
+	if err != nil || !strings.Contains(string(mediaSearchRaw), "n-ep1-keyframe") || strings.Contains(string(mediaSearchRaw), "n-ep1-stale") {
+		t.Fatalf("project.media.search must skip stale sibling resource and return ready sibling media node: data=%s err=%v", mediaSearchRaw, err)
+	}
+	// Current episode media is scanned BEFORE earlier siblings so 1000+ nodes in ep1 never starve ep2.
+	var bulkNodes strings.Builder
+	bulkNodes.WriteString(`{"id":"` + ep1ID + `","workspaceProjectId":"` + ep1ID + `","nodes":[`)
+	for i := 0; i < 1005; i++ {
+		if i > 0 {
+			bulkNodes.WriteByte(',')
+		}
+		bulkNodes.WriteString(`{"id":"filler","type":"text","title":"filler"}`)
+	}
+	bulkNodes.WriteString(`]}`)
+	if err := db.Model(&model.CanvasProject{}).Where("id = ?", ep1ID).Update("payload_json", bulkNodes.String()).Error; err != nil {
+		t.Fatal(err)
+	}
+	ep2WithOwnMedia := `{"id":"series-ep2","workspaceProjectId":"` + ep1ID + `","nodes":[{"id":"n-ep2-hero","type":"image","title":"第2集当前镜头","metadata":{"storageKey":"resource:` + ep1Res.ID + `"}}]}`
+	if err := db.Model(&model.CanvasProject{}).Where("id = ?", "series-ep2").Update("payload_json", ep2WithOwnMedia).Error; err != nil {
+		t.Fatal(err)
+	}
+	ep2MediaSearch, err := runEp2("project.media.search", "", map[string]any{"canvasId": "series-ep2", "query": "第2集当前镜头"})
+	ep2MediaRaw, _ := json.Marshal(ep2MediaSearch.Result)
+	if err != nil || !strings.Contains(string(ep2MediaRaw), "n-ep2-hero") {
+		t.Fatalf("current episode media must not be starved by 1000+ nodes in earlier sibling: data=%s err=%v", ep2MediaRaw, err)
+	}
+	// Restore ep1 payload for subsequent asset.entity.upsert / isolation checks.
+	if err := db.Model(&model.CanvasProject{}).Where("id = ?", ep1ID).Update("payload_json", ep1Payload).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runEp2("asset.entity.upsert", "ep2-place-linwan", map[string]any{
+		"id":               "entity-linwan",
+		"canvasId":         "series-ep2",
+		"expectedRevision": 1,
+		"placeOnCanvas":    true,
+	}); err != nil {
+		t.Fatalf("ep2 must place sibling ep1 entity card onto ep2 canvas: %v", err)
+	}
+	if _, err := runEp2("canvas.get", "", map[string]any{"canvasId": "unrelated-series"}); err == nil {
+		t.Fatal("ep2 must NOT read unrelated standalone canvas")
+	}
+	if _, err := runEp2("asset.get", "", map[string]any{"assetId": "entity-other"}); err == nil {
+		t.Fatal("ep2 must NOT read entity card bound only to unrelated project")
+	}
+	if err := svc.ValidateAgentProjectReference("local", "dangling-group-ep", "canvas", ep1ID); err == nil {
+		t.Fatal("canvas with dangling/unowned workspaceProjectId must not access other canvases")
+	}
+}

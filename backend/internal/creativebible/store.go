@@ -51,6 +51,7 @@ type LocationEntry struct {
 type Bible struct {
 	ScopeKind    string           `json:"scopeKind"`
 	ScopeID      string           `json:"scopeId"`
+	Shared       bool             `json:"shared,omitempty"`
 	Title        string           `json:"title,omitempty"`
 	Logline      string           `json:"logline,omitempty"`
 	VisualStyle  string           `json:"visualStyle,omitempty"`
@@ -107,7 +108,8 @@ func settingKey(userID, scopeKind, scopeID string) string {
 }
 
 // ResolveScopeForCanvas maps a canvas to its owning project's shared Creative Bible
-// when the canvas belongs to a project, or falls back to a canvas-scoped bible.
+// when the canvas belongs to a project, or to the shared workspaceProjectId group
+// for multi-canvas projects (verified owned by userID), falling back to the canvas ID.
 func ResolveScopeForCanvas(db *gorm.DB, userID, canvasID string) (string, string, error) {
 	cleanCanvasID := strings.TrimSpace(canvasID)
 	if cleanCanvasID == "" {
@@ -116,8 +118,15 @@ func ResolveScopeForCanvas(db *gorm.DB, userID, canvasID string) (string, string
 	if db == nil {
 		return ScopeCanvas, cleanCanvasID, nil
 	}
-	var row model.CanvasProject
-	err := db.Select("id", "project_id").Where("id = ? AND user_id = ?", cleanCanvasID, userID).First(&row).Error
+	var row struct {
+		ID                 string
+		ProjectID          string
+		WorkspaceProjectID string
+	}
+	err := db.Model(&model.CanvasProject{}).
+		Select("id, project_id, CASE WHEN json_valid(payload_json) THEN TRIM(COALESCE(CAST(json_extract(payload_json, '$.workspaceProjectId') AS TEXT), '')) ELSE '' END AS workspace_project_id").
+		Where("id = ? AND user_id = ?", cleanCanvasID, userID).
+		First(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", "", kernel.NotFound("画布不存在")
 	}
@@ -127,7 +136,78 @@ func ResolveScopeForCanvas(db *gorm.DB, userID, canvasID string) (string, string
 	if pid := strings.TrimSpace(row.ProjectID); pid != "" {
 		return ScopeProject, pid, nil
 	}
+	if wsID := strings.TrimSpace(row.WorkspaceProjectID); wsID != "" && len(wsID) <= 128 {
+		if wsID == cleanCanvasID {
+			return ScopeCanvas, wsID, nil
+		}
+		var rootCount int64
+		if err := db.Model(&model.CanvasProject{}).
+			Where("id = ? AND user_id = ? AND TRIM(COALESCE(project_id, '')) = ''", wsID, userID).
+			Count(&rootCount).Error; err == nil && rootCount > 0 {
+			return ScopeCanvas, wsID, nil
+		}
+	}
 	return ScopeCanvas, cleanCanvasID, nil
+}
+
+func isSharedWorkspaceGroup(db *gorm.DB, userID, scopeKind, scopeID string) bool {
+	if scopeKind == ScopeProject {
+		return true
+	}
+	if db == nil || strings.TrimSpace(scopeID) == "" {
+		return false
+	}
+	var count int64
+	if err := db.Model(&model.CanvasProject{}).
+		Where("user_id = ? AND TRIM(COALESCE(project_id, '')) = ''", userID).
+		Where(
+			`((json_valid(payload_json) AND TRIM(COALESCE(CAST(json_extract(payload_json, '$.workspaceProjectId') AS TEXT), '')) = ?)
+			  OR (id = ? AND (NOT json_valid(payload_json) OR TRIM(COALESCE(CAST(json_extract(payload_json, '$.workspaceProjectId') AS TEXT), '')) = '')))`,
+			scopeID, scopeID,
+		).
+		Count(&count).Error; err != nil {
+		return false
+	}
+	return count > 1
+}
+
+// GetForCanvas reads the resolved Creative Bible for canvasID, falling back cleanly
+// to any pre-existing per-canvas bible when a multi-canvas episode's shared workspace
+// bible has not been created yet (Revision == 0).
+func GetForCanvas(db *gorm.DB, userID, canvasID string) (Bible, error) {
+	cleanCanvasID := strings.TrimSpace(canvasID)
+	scopeKind, scopeID, err := ResolveScopeForCanvas(db, userID, cleanCanvasID)
+	if err != nil {
+		return Bible{}, err
+	}
+	bible, err := Get(db, userID, scopeKind, scopeID)
+	if err != nil {
+		return Bible{}, err
+	}
+	if bible.Revision == 0 && bible.IsEmpty() && scopeKind == ScopeCanvas && scopeID != cleanCanvasID {
+		legacy, legacyErr := Get(db, userID, ScopeCanvas, cleanCanvasID)
+		if legacyErr == nil && !legacy.IsEmpty() {
+			legacy.ScopeKind = ScopeCanvas
+			legacy.ScopeID = scopeID
+			legacy.Revision = 0
+			legacy.Shared = isSharedWorkspaceGroup(db, userID, scopeKind, scopeID)
+			return legacy, nil
+		}
+	}
+	bible.Shared = isSharedWorkspaceGroup(db, userID, scopeKind, scopeID)
+	return bible, nil
+}
+
+// SaveForCanvas resolves the shared scope for canvasID and transactionally promotes
+// any legacy per-canvas bible when the shared group bible does not yet exist (Revision == 0),
+// so partial updates from a child episode preserve legacy fields instead of dropping them.
+func SaveForCanvas(db *gorm.DB, userID, canvasID string, in UpdateInput) (Bible, error) {
+	cleanCanvasID := strings.TrimSpace(canvasID)
+	scopeKind, scopeID, err := ResolveScopeForCanvas(db, userID, cleanCanvasID)
+	if err != nil {
+		return Bible{}, err
+	}
+	return saveScope(db, userID, scopeKind, scopeID, cleanCanvasID, in)
 }
 
 // VerifyProjectOwnership confirms the project exists and belongs to userID.
@@ -167,6 +247,7 @@ func Get(db *gorm.DB, userID, scopeKind, scopeID string) (Bible, error) {
 	}
 	out.ScopeKind = scopeKind
 	out.ScopeID = scopeID
+	out.Shared = scopeKind == ScopeProject
 	if out.Characters == nil {
 		out.Characters = []CharacterEntry{}
 	}
@@ -177,6 +258,10 @@ func Get(db *gorm.DB, userID, scopeKind, scopeID string) (Bible, error) {
 }
 
 func Save(db *gorm.DB, userID, scopeKind, scopeID string, in UpdateInput) (Bible, error) {
+	return saveScope(db, userID, scopeKind, scopeID, "", in)
+}
+
+func saveScope(db *gorm.DB, userID, scopeKind, scopeID, legacyCanvasID string, in UpdateInput) (Bible, error) {
 	if db == nil {
 		return Bible{}, kernel.NewAppError(503, "数据库暂不可用")
 	}
@@ -189,6 +274,14 @@ func Save(db *gorm.DB, userID, scopeKind, scopeID string, in UpdateInput) (Bible
 		current, err := Get(tx, userID, scopeKind, scopeID)
 		if err != nil {
 			return err
+		}
+		if current.Revision == 0 && current.IsEmpty() && scopeKind == ScopeCanvas && legacyCanvasID != "" && legacyCanvasID != scopeID {
+			if legacy, legacyErr := Get(tx, userID, ScopeCanvas, legacyCanvasID); legacyErr == nil && !legacy.IsEmpty() {
+				legacy.ScopeKind = ScopeCanvas
+				legacy.ScopeID = scopeID
+				legacy.Revision = 0
+				current = legacy
+			}
 		}
 		if in.ExpectedRevision != nil && *in.ExpectedRevision != current.Revision {
 			return kernel.NewAppError(409, fmt.Sprintf("设定集已被更新（当前版本 %d），请刷新后再保存", current.Revision))
@@ -267,6 +360,7 @@ func Save(db *gorm.DB, userID, scopeKind, scopeID string, in UpdateInput) (Bible
 		}
 		next.Revision = current.Revision + 1
 		next.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		next.Shared = false
 		encoded, err := json.Marshal(next)
 		if err != nil {
 			return err
@@ -291,6 +385,7 @@ func Save(db *gorm.DB, userID, scopeKind, scopeID string, in UpdateInput) (Bible
 			}
 		}
 		saved = next
+		saved.Shared = isSharedWorkspaceGroup(tx, userID, scopeKind, scopeID)
 		return nil
 	})
 	return saved, err

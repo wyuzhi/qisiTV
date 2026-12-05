@@ -102,12 +102,24 @@ function InfiniteCanvasPage() {
         [projectId, storedCanvasProjects],
     );
     const workspaceProject = workspaceCanvases[0] || null;
+    const workspaceTitle = workspaceProject?.title?.trim() || "";
     const canvasProjects = useMemo(
-        () => workspaceCanvases.map((project, index) => ({
-            id: project.id,
-            title: project.canvasTitle?.trim() || `画布 ${index + 1}`,
-        })),
-        [workspaceCanvases],
+        () => workspaceCanvases.map((project, index) => {
+            const explicitCanvasTitle = project.canvasTitle?.trim();
+            const fallbackProjectTitle = project.title?.trim();
+            const distinctFallbackTitle =
+                fallbackProjectTitle
+                && fallbackProjectTitle !== "未命名画布"
+                && fallbackProjectTitle !== "未命名项目"
+                && fallbackProjectTitle !== workspaceTitle
+                    ? fallbackProjectTitle
+                    : "";
+            return {
+                id: project.id,
+                title: explicitCanvasTitle || distinctFallbackTitle || `画布 ${index + 1}`,
+            };
+        }),
+        [workspaceCanvases, workspaceTitle],
     );
     const directorOnboardingScope = useUserStore((state) => state.user?.id?.trim() || "");
     const document = useCanvasDocumentState(projectId);
@@ -832,6 +844,7 @@ function InfiniteCanvasPage() {
                                     projectOpen: timelineAssetInsert.projectAssetOpen,
                                     detail: linkedProjectQuery.data,
                                     initialCategory: timelineAssetInsert.projectAssetInitialCategory,
+                                    initialMediaKind: timelineAssetInsert.projectAssetInitialMediaKind,
                                     initialFolderId: timelineAssetInsert.projectAssetInitialFolderId,
                                     onCloseProject: timelineAssetInsert.closeProjectAssets,
                                     onInsertProject: timelineAssetInsert.handleTimelineProjectAssetsInsert,

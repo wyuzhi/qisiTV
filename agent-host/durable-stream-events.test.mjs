@@ -310,4 +310,23 @@ describe('latest transient progress kept for history polling', () => {
     expect(durableLifecycleState(retry, { type: 'snapshot', entries: [], tools: [] })).toBeNull();
     expect(durableLifecycleState(null, { type: 'snapshot', entries: [], tools: [], generation: { attempt: 1, retry: { at: 1, error: 'stream idle timeout' } } })).toEqual(retry);
   });
+  test('streaming toolCall message_update projects drafting tool lifecycle once and dedupes consecutive deltas', () => {
+    const ev = { type: 'message_update', changes: [{ type: 'block', contentIndex: 1, block: { type: 'toolCall', id: 'tc1', name: 'canvas_script_prepare', arguments: {} } }] };
+    const first = durableStreamEvents(ev, null);
+    expect(first).toEqual([{ type: 'lifecycle', phase: 'tool', toolName: 'canvas_script_prepare' }]);
+    const state = durableLifecycleState(null, ev);
+    expect(state).toEqual({ type: 'lifecycle', phase: 'tool', toolName: 'canvas_script_prepare' });
+    // Repeated streaming chunks for the same toolCall do not re-emit redundant lifecycle events.
+    expect(durableStreamEvents(ev, state)).toEqual([]);
+    // Active business, approval, compaction, or retry phases are never downgraded by a message_update.
+    for (const active of [
+      { type: 'lifecycle', phase: 'business', toolName: 'canvas_generation_run', stage: 'running' },
+      { type: 'lifecycle', phase: 'approval', toolName: 'canvas_generation_propose', proposalId: 'p1', parked: true },
+      { type: 'lifecycle', phase: 'compaction', taskId: 7 },
+      { type: 'lifecycle', phase: 'retry', attempt: 1, reason: 'timeout' },
+    ]) {
+      expect(durableStreamEvents(ev, active)).toEqual([]);
+      expect(durableLifecycleState(active, ev)).toEqual(active);
+    }
+  });
 });

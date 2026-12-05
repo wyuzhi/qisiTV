@@ -11,7 +11,9 @@ import { isCloudDepthCaptureNode, retryCloudDepthCaptureOnCanvas, videoReference
 import { resolveCanvasGenerationInputSource } from "@/lib/canvas/canvas-generation-failure-ux";
 import { reconcileImageBatchRoot } from "@/lib/canvas/canvas-image-batch-retry";
 import { nodeFailureExplanation } from "@/lib/canvas/canvas-node-failure-state";
+import { audioModelReferenceLimits } from "@/lib/audio-mode-bundle";
 import { buildPortraitTexturePrompt } from "@/lib/canvas/canvas-portrait-texture";
+import { renderAudioCharacterVoiceBindings } from "@/lib/canvas/generation-reference-contract";
 import {
     buildAudioGenerationMetadata,
     buildGenerationConfig,
@@ -307,6 +309,10 @@ export function useCanvasGenerationRetry({
             let rawContext: HydratedCanvasContext | null;
             try {
                 const promptOnly = retryMode === "video";
+                const retryAudioLimits = retryMode === "audio" ? audioModelReferenceLimits(generationConfig, generationConfig.model) : undefined;
+                const includeRetryVoiceSamples = retryMode === "video"
+                    ? supportsVideoReferenceAudio(generationConfig)
+                    : Boolean(retryAudioLimits?.maxAudios);
                 rawContext = useStoredSource
                     ? null
                     : await hydrateNodeGenerationContext(
@@ -316,8 +322,9 @@ export function useCanvasGenerationRetry({
                           projectId,
                           domainProjectId,
                           retryMode,
-                          retryMode === "video" && supportsVideoReferenceAudio(generationConfig),
+                          includeRetryVoiceSamples,
                           !promptOnly && retryMode !== "audio",
+                          retryAudioLimits,
                       );
             } catch (error) {
                 const failure = generationFailureMetadata(error, retryPromptSource, sourceNodeReferenceImages(generationSourceNode));
@@ -338,6 +345,9 @@ export function useCanvasGenerationRetry({
                     context = { ...rawContext, prompt: skillExecution.prompt };
                     if (retryMode === "video") {
                         context = compileNodeGenerationReferences(context, generationConfig, buildVideoGenerationMetadata(node, context, generationConfig).videoEditOperation);
+                    } else if (retryMode === "audio" && context.characterReferenceBindings?.some((item) => item.audioIds.length > 0)) {
+                        const audioBindingsNote = renderAudioCharacterVoiceBindings(context.characterReferenceBindings, context);
+                        if (audioBindingsNote) context = { ...context, prompt: [audioBindingsNote, context.prompt].filter(Boolean).join("\n\n") };
                     }
                     skillMetadata = skillExecution.metadata;
                 } catch (error) {

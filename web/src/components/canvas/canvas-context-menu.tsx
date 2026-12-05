@@ -16,9 +16,11 @@ import {
     Languages,
     Layers3,
     LayoutTemplate,
+    MapPin,
     Maximize2,
     Mic,
     Music2,
+    Package,
     PanelTop,
     Pencil,
     Plus,
@@ -42,6 +44,7 @@ import { resolveAddNodeMenuCommands, type AddNodeMenuContext } from "@/lib/canva
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { usePluginStore } from "@/stores/use-plugin-store";
+import type { EntityCategory } from "@/stores/asset-types";
 import { cn } from "@/lib/utils";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeTypeId, type CanvasWorkspaceMode, type ContextMenuState, type Position } from "@/types/canvas";
 
@@ -104,6 +107,7 @@ type CanvasNodeContextMenuProps = {
     onVideoDubbing?: () => void;
     onVideoTranslation?: () => void;
     onSendToTimeline?: () => void;
+    onSaveAsEntityCard?: (category: EntityCategory) => void;
     onSaveWorkflow?: () => void;
 };
 
@@ -162,11 +166,13 @@ export function CanvasNodeContextMenu({
     onVideoDubbing,
     onVideoTranslation,
     onSendToTimeline,
+    onSaveAsEntityCard,
     onSaveWorkflow,
 }: CanvasNodeContextMenuProps) {
     const theme = canvasThemes[useActiveTheme()];
     const [addOpen, setAddOpen] = useState(false);
     const [categoryOpen, setCategoryOpen] = useState(false);
+    const [entityCardOpen, setEntityCardOpen] = useState(false);
     const [storyboardOpen, setStoryboardOpen] = useState(false);
 
     useEffect(() => {
@@ -178,6 +184,7 @@ export function CanvasNodeContextMenu({
         const closeOnEscape = (event: KeyboardEvent) => {
             if (event.key !== "Escape") return;
             if (categoryOpen) setCategoryOpen(false);
+            else if (entityCardOpen) setEntityCardOpen(false);
             else if (storyboardOpen) setStoryboardOpen(false);
             else onClose();
         };
@@ -187,11 +194,12 @@ export function CanvasNodeContextMenu({
             window.removeEventListener("pointerdown", close);
             window.removeEventListener("keydown", closeOnEscape);
         };
-    }, [categoryOpen, onClose, storyboardOpen]);
+    }, [categoryOpen, entityCardOpen, onClose, storyboardOpen]);
 
     useEffect(() => {
         setAddOpen(menu.type === "canvas" && Boolean(menu.createOpen));
         setCategoryOpen(false);
+        setEntityCardOpen(false);
         setStoryboardOpen(false);
     }, [menu]);
 
@@ -272,6 +280,14 @@ export function CanvasNodeContextMenu({
                             onBack={() => setStoryboardOpen(false)}
                             onBindShots={(scriptNodeId, rowIds) => runAction(() => onBindAssetsToStoryboardShots(scriptNodeId, rowIds))}
                         />
+                    ) : menu.type === "node" && isImage && entityCardOpen && onSaveAsEntityCard ? (
+                        <>
+                            <MenuHeader title="存为主体卡" description={node?.title || "图片节点"} onBack={() => setEntityCardOpen(false)} />
+                            <MenuSection label="选择主体卡类型" />
+                            <MenuButton icon={<UserRound />} label="存为角色卡" detail="人物外观、穿搭与音色跨镜头复用" onClick={() => runAction(() => onSaveAsEntityCard("character"))} />
+                            <MenuButton icon={<MapPin />} label="存为场景卡" detail="固定场景空间、光影与氛围" onClick={() => runAction(() => onSaveAsEntityCard("environment"))} />
+                            <MenuButton icon={<Package />} label="存为道具卡" detail="锁定关键道具材质、尺寸与用途" onClick={() => runAction(() => onSaveAsEntityCard("prop"))} />
+                        </>
                     ) : menu.type === "node" && isMedia && categoryOpen && onSetAssetCategory ? (
                         <>
                             <MenuHeader title="资产分类" description={node?.title || nodeTypeLabel(node)} onBack={() => setCategoryOpen(false)} />
@@ -348,6 +364,16 @@ export function CanvasNodeContextMenu({
                                                     detail="加入时间线轨道进行剪辑合成"
                                                     disabled={!hasNodeContent && !node?.metadata?.storageKey}
                                                     onClick={() => runAction(onSendToTimeline)}
+                                                />
+                                            ) : null}
+                                            {onSaveAsEntityCard ? (
+                                                <MenuButton
+                                                    icon={<UserRound />}
+                                                    label="存为主体卡"
+                                                    detail="转为角色卡 / 场景卡 / 道具卡跨镜头复用"
+                                                    chevron
+                                                    disabled={!hasNodeContent && !node?.metadata?.storageKey}
+                                                    onClick={() => setEntityCardOpen(true)}
                                                 />
                                             ) : null}
                                             {onNodeInfo ? <MenuButton icon={<Tags />} label="节点信息与标签" onClick={() => runAction(onNodeInfo)} /> : null}

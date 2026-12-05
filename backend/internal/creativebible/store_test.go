@@ -117,3 +117,112 @@ func TestCreativeBibleCRUDRevisionCASAndScopeResolution(t *testing.T) {
 		t.Fatalf("expected partial merge preserving characters/taboos, got %+v", saved2)
 	}
 }
+
+func TestResolveScopeSharesBibleAcrossWorkspaceProjectEpisodes(t *testing.T) {
+	db := openBibleTestDB(t)
+	userID := "user-series"
+	ep1 := model.CanvasProject{
+		ID:          "ep1-root",
+		UserID:      userID,
+		Title:       "雨夜当铺",
+		PayloadJSON: `{"id":"ep1-root","workspaceProjectId":"ep1-root","nodes":[]}`,
+	}
+	ep2 := model.CanvasProject{
+		ID:          "ep2-child",
+		UserID:      userID,
+		Title:       "第2集 · 当不起的时间",
+		PayloadJSON: `{"id":"ep2-child","workspaceProjectId":"ep1-root","nodes":[]}`,
+	}
+	other := model.CanvasProject{
+		ID:          "other-standalone",
+		UserID:      userID,
+		Title:       "独立画布",
+		PayloadJSON: `{"id":"other-standalone","nodes":[]}`,
+	}
+	for _, row := range []model.CanvasProject{ep1, ep2, other} {
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	k1, id1, err := ResolveScopeForCanvas(db, userID, ep1.ID)
+	if err != nil || k1 != ScopeCanvas || id1 != "ep1-root" {
+		t.Fatalf("ep1 scope = (%q, %q, %v), want (canvas, ep1-root, nil)", k1, id1, err)
+	}
+	k2, id2, err := ResolveScopeForCanvas(db, userID, ep2.ID)
+	if err != nil || k2 != ScopeCanvas || id2 != "ep1-root" {
+		t.Fatalf("ep2 scope = (%q, %q, %v), want shared (canvas, ep1-root, nil)", k2, id2, err)
+	}
+	k3, id3, err := ResolveScopeForCanvas(db, userID, other.ID)
+	if err != nil || k3 != ScopeCanvas || id3 != "other-standalone" {
+		t.Fatalf("standalone scope = (%q, %q, %v), want isolated (canvas, other-standalone, nil)", k3, id3, err)
+	}
+
+	// Both the group root and child episodes report Shared=true, while a standalone canvas reports Shared=false.
+	rootBible, err := GetForCanvas(db, userID, ep1.ID)
+	if err != nil || !rootBible.Shared {
+		t.Fatalf("expected group root ep1 Shared=true, got %+v err=%v", rootBible, err)
+	}
+	soloBible, err := GetForCanvas(db, userID, other.ID)
+	if err != nil || soloBible.Shared {
+		t.Fatalf("expected standalone canvas Shared=false, got %+v err=%v", soloBible, err)
+	}
+
+	// Legacy per-canvas bible saved under ep2 remains readable when shared root bible is still empty (Revision==0).
+	legacyTitle := "第2集旧版设定集"
+	if _, err := Save(db, userID, ScopeCanvas, ep2.ID, UpdateInput{Title: &legacyTitle}); err != nil {
+		t.Fatalf("save legacy ep2 bible: %v", err)
+	}
+	legacyRead, err := GetForCanvas(db, userID, ep2.ID)
+	if err != nil {
+		t.Fatalf("GetForCanvas legacy fallback failed: %v", err)
+	}
+	if legacyRead.ScopeID != "ep1-root" || legacyRead.Revision != 0 || legacyRead.Title != legacyTitle || !legacyRead.Shared {
+		t.Fatalf("expected legacy content projected onto shared scope ep1-root rev=0 shared=true, got %+v", legacyRead)
+	}
+
+	// Partial SaveForCanvas on ep2 preserves legacy fields when promoting onto the untouched shared root.
+	rev0 := int64(0)
+	style := "雨夜悬疑冷青暖琥珀"
+	promoted, err := SaveForCanvas(db, userID, ep2.ID, UpdateInput{ExpectedRevision: &rev0, VisualStyle: &style})
+	if err != nil {
+		t.Fatalf("SaveForCanvas partial promotion failed: %v", err)
+	}
+	if promoted.ScopeID != "ep1-root" || promoted.Revision != 1 || promoted.Title != legacyTitle || promoted.VisualStyle != style || !promoted.Shared {
+		t.Fatalf("partial SaveForCanvas must preserve legacy title and promote to shared root, got %+v", promoted)
+	}
+
+	// Clearing the existing shared bible (Revision > 0) must NOT fall back to legacy ep2 Revision=0.
+	rev1 := int64(1)
+	empty := ""
+	cleared, err := SaveForCanvas(db, userID, ep2.ID, UpdateInput{ExpectedRevision: &rev1, Title: &empty, VisualStyle: &empty})
+	if err != nil || cleared.Revision != 2 {
+		t.Fatalf("clearing shared bible failed: %+v err=%v", cleared, err)
+	}
+	afterClear, err := GetForCanvas(db, userID, ep2.ID)
+	if err != nil || afterClear.Revision != 2 || afterClear.Title != "" {
+		t.Fatalf("cleared shared bible must keep Revision=2 instead of reverting to legacy rev=0, got %+v err=%v", afterClear, err)
+	}
+
+	// Dangling or foreign workspaceProjectId must NOT attach to another canvas/user's bible.
+	foreignRoot := model.CanvasProject{
+		ID:          "foreign-root",
+		UserID:      "other-user",
+		Title:       "他人项目",
+		PayloadJSON: `{"id":"foreign-root","workspaceProjectId":"foreign-root","nodes":[]}`,
+	}
+	spoofed := model.CanvasProject{
+		ID:          "ep-spoofed",
+		UserID:      userID,
+		Title:       "伪造指向",
+		PayloadJSON: `{"id":"ep-spoofed","workspaceProjectId":"foreign-root","nodes":[]}`,
+	}
+	for _, row := range []model.CanvasProject{foreignRoot, spoofed} {
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	ks, ids, err := ResolveScopeForCanvas(db, userID, spoofed.ID)
+	if err != nil || ks != ScopeCanvas || ids != spoofed.ID {
+		t.Fatalf("spoofed workspaceProjectId must fall back to own canvas id, got (%q, %q, %v)", ks, ids, err)
+	}
+}

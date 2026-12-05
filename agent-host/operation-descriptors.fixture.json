@@ -14,6 +14,134 @@
     "replay": "safe"
   },
   {
+    "id": "asset.entity.upsert",
+    "category": "library",
+    "summary": "创建或更新主体卡（角色/场景/道具卡），支持设定、参考图、音色并可选放到画布",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "appendRepresentations": {
+          "type": "boolean"
+        },
+        "canvasId": {
+          "type": "string"
+        },
+        "category": {
+          "enum": [
+            "character",
+            "environment",
+            "prop"
+          ],
+          "type": "string"
+        },
+        "definition": {
+          "description": "设定字段如 role/appearance/clothing/description/lighting/material/consistencyPrompt",
+          "type": "object"
+        },
+        "expectedRevision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "id": {
+          "description": "更新时传 ID",
+          "type": "string"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "placeOnCanvas": {
+          "type": "boolean"
+        },
+        "projectName": {
+          "type": "string"
+        },
+        "representations": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "notes": {
+                "type": "string"
+              },
+              "resourceId": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "resourceId"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "description": "新建必填",
+          "type": "string"
+        },
+        "voice": {
+          "additionalProperties": false,
+          "properties": {
+            "instructions": {
+              "type": "string"
+            },
+            "language": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "sampleResourceId": {
+              "type": "string"
+            },
+            "timbre": {
+              "type": "string"
+            },
+            "voiceAge": {
+              "type": "string"
+            },
+            "voiceKey": {
+              "type": "string"
+            },
+            "voiceName": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
     "id": "asset.get",
     "category": "library",
     "summary": "按 ID 读取单个素材",
@@ -1484,7 +1612,7 @@
   {
     "id": "canvas.nodes.create",
     "category": "canvas",
-    "summary": "批量创建画布节点",
+    "summary": "批量创建画布节点（可一次带正文或提示词草稿）",
     "readOnly": false,
     "scope": "canvas",
     "params": {
@@ -1498,7 +1626,12 @@
         "nodes": {
           "items": {
             "properties": {
+              "content": {
+                "description": "文本节点正文，或媒体节点初始提示词草稿",
+                "type": "string"
+              },
               "prompt": {
+                "description": "初始提示词草稿别名",
                 "type": "string"
               },
               "title": {

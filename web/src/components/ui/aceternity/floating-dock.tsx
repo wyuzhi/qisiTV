@@ -10,6 +10,7 @@ export type FloatingDockCommand = {
     label: string;
     displayLabel?: string;
     icon: ReactNode;
+    badge?: number | string;
     wide?: boolean;
     quiet?: boolean;
     onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
@@ -268,6 +269,14 @@ function DockCommandButton({ command, mouseX, metrics, motionEnabled, compact, s
                 >
                     <span className="grid size-3.5 shrink-0 place-items-center">{command.icon}</span>
                     <span className="inline-flex h-4 items-center text-[var(--fs-label)] font-medium leading-none">{command.displayLabel || command.label}</span>
+                    {command.badge !== undefined && command.badge !== "" && command.badge !== 0 ? (
+                        <span
+                            className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[var(--fs-label)] font-medium leading-none tabular-nums"
+                            style={{ background: "var(--dock-command-hover)" }}
+                        >
+                            {command.badge}
+                        </span>
+                    ) : null}
                 </motion.button>
             </motion.span>
         );
@@ -296,6 +305,14 @@ function DockCommandButton({ command, mouseX, metrics, motionEnabled, compact, s
                 <motion.span className={cn("grid place-items-center", command.wide && "w-full")} style={command.wide ? { height: iconSize } : { width: iconSize, height: iconSize }}>
                     {command.icon}
                 </motion.span>
+                {command.badge !== undefined && command.badge !== "" && command.badge !== 0 ? (
+                    <span
+                        className="pointer-events-none absolute -right-1 -top-1 inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[var(--fs-label)] font-semibold leading-none tabular-nums"
+                        style={{ background: "var(--dock-command-active)", color: "var(--dock-command-active-text)" }}
+                    >
+                        {command.badge}
+                    </span>
+                ) : null}
                 <AnimatePresence>
                     {showTooltip ? (
                         <motion.span

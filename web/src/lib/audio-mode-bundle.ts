@@ -27,6 +27,8 @@ export type AudioBundleInputSummary = {
     videoCount: number;
     audioCount: number;
     characterCount: number;
+    characterVoiceAudioCount?: number;
+    characterVoiceSamplesHydrated?: boolean;
 };
 
 export type AudioModeBundle = {
@@ -63,6 +65,32 @@ export type EffectiveAudioNodeState = {
  * `stem_separation`, `video_translation`) on the same channel whose model id is a
  * scoped variant (`${baseModelId}-*`). Zero hardcoded official model names.
  */
+export function audioModelReferenceLimits(
+    config: AiConfig,
+    modelOption: string | undefined,
+): { maxImages: number; maxVideos: number; maxAudios: number } | undefined {
+    const bundle = resolveAudioModelBundle(config, modelOption);
+    if (bundle) {
+        const refKinds = bundle.baseCapability.referenceKinds;
+        const maxAudios = refKinds.includes("audio") ? (bundle.baseCapability.controls?.audio_urls?.max ?? 6) : 0;
+        const maxImages = refKinds.includes("image") ? 1 : 0;
+        const maxVideos = bundle.videoDubbing ? 1 : 0;
+        if (maxAudios > 0 || maxImages > 0 || maxVideos > 0) {
+            return { maxImages, maxVideos, maxAudios };
+        }
+    }
+    const trimmed = modelOption?.trim() || "";
+    if (!trimmed) return undefined;
+    const channel = resolveModelChannel(config, trimmed);
+    const profile = channelModelProfile(channel, modelOptionName(trimmed));
+    const caps = sanitizeMediaCapabilities(profile?.mediaCapabilities);
+    if (!caps?.audio || isDedicatedMediaToolCapability(caps)) return undefined;
+    const synthCap = caps.audio;
+    const maxAudios = synthCap.referenceKinds.includes("audio") ? (synthCap.controls?.audio_urls?.max ?? 6) : 0;
+    const maxImages = synthCap.referenceKinds.includes("image") ? 1 : 0;
+    return maxAudios > 0 || maxImages > 0 ? { maxImages, maxVideos: 0, maxAudios } : undefined;
+}
+
 export function resolveAudioModelBundle(config: AiConfig, modelOption: string | undefined): AudioModeBundle | null {
     const trimmed = modelOption?.trim() || "";
     if (!trimmed) return null;
@@ -250,6 +278,11 @@ export function resolveEffectiveAudioNodeState({
     const videoCount = inputSummary?.videoCount ?? 0;
     const audioCount = inputSummary?.audioCount ?? 0;
     const characterCount = inputSummary?.characterCount ?? 0;
+    const characterVoiceAudioCount = inputSummary?.characterVoiceAudioCount ?? 0;
+    const allCharactersHaveVoiceSamples = characterCount > 0 && characterVoiceAudioCount >= characterCount;
+    const totalAudioCount = inputSummary?.characterVoiceSamplesHydrated
+        ? audioCount
+        : audioCount + characterVoiceAudioCount;
 
     if (!bundle) {
         return {
@@ -337,9 +370,9 @@ export function resolveEffectiveAudioNodeState({
         let compatibilityError = "";
         if (videoCount > 1) {
             compatibilityError = "视频配音一次最多支持 1 个参考视频";
-        } else if (imageCount > 0 || characterCount > 0) {
-            compatibilityError = "视频配音不支持同时连接参考图或角色卡";
-        } else if (audioCount > maxAudios) {
+        } else if (imageCount > 0 || (characterCount > 0 && !allCharactersHaveVoiceSamples)) {
+            compatibilityError = "视频配音不支持同时连接参考图或未绑定声音样本的角色卡";
+        } else if (totalAudioCount > maxAudios) {
             compatibilityError = `视频配音最多支持 ${maxAudios} 个参考音频`;
         }
         return {
@@ -361,17 +394,18 @@ export function resolveEffectiveAudioNodeState({
     const maxRefAudios = bundle.baseCapability.controls?.audio_urls?.max ?? 6;
     const allowedRefKinds = bundle.baseCapability.referenceKinds;
     let compatibilityError = "";
-    if (characterCount > 1) {
+    const multiSpeakerAudioRef = characterCount > 1 && imageCount === 0 && allCharactersHaveVoiceSamples && allowedRefKinds.includes("audio");
+    if (characterCount > 1 && !multiSpeakerAudioRef) {
         compatibilityError = "角色配音一次只能引用一个角色卡";
     } else if (imageCount > 0 && !allowedRefKinds.includes("image")) {
         compatibilityError = "当前模型不支持连接参考图";
-    } else if (audioCount > 0 && !allowedRefKinds.includes("audio")) {
+    } else if (totalAudioCount > 0 && !allowedRefKinds.includes("audio")) {
         compatibilityError = "当前模型不支持连接参考音频";
-    } else if (imageCount > 0 && audioCount > 0) {
+    } else if (imageCount > 0 && totalAudioCount > 0) {
         compatibilityError = "全能配音不能同时混用参考图和参考音频";
     } else if (imageCount > 1) {
         compatibilityError = "全能配音最多支持 1 张参考图";
-    } else if (audioCount > maxRefAudios) {
+    } else if (totalAudioCount > maxRefAudios) {
         compatibilityError = `全能配音最多支持 ${maxRefAudios} 个参考音频`;
     }
     return {

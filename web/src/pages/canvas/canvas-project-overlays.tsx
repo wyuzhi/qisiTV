@@ -264,9 +264,10 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                     panelMaxWidth={isUpscalePanel ? 420 : undefined}
                     allowOverflow={dialogNode.type !== CanvasNodeType.Config}
                     // Media composers follow the LibTV layout: keep the prompt
-                    // panel attached below the node instead of flipping above it
-                    // when the node is near the bottom of the canvas.
+                    // panel attached below the node, while clamping above the
+                    // bottom floating dock so tall 9:16 nodes never get covered.
                     keepBelowNode={isUpscalePanel || dialogNode.type === CanvasNodeType.Image || dialogNode.type === CanvasNodeType.Video || dialogNode.type === CanvasNodeType.Audio}
+                    avoidBottomDock={isUpscalePanel || dialogNode.type === CanvasNodeType.Image || dialogNode.type === CanvasNodeType.Video || dialogNode.type === CanvasNodeType.Audio || dialogNode.type === CanvasNodeType.Text}
                     dragOffset={dragPreview?.nodeIds.has(dialogNode.id) ? { x: dragPreview.x, y: dragPreview.y } : null}
                     isDragging={isNodeDragging && Boolean(dragPreview?.nodeIds.has(dialogNode.id))}
                 >

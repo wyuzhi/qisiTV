@@ -214,6 +214,10 @@ func Compile(project Project, sources []SourceMeta, opts Options) (*Plan, error)
 		plan.DurationMs = sum
 	}
 	if *opts.BurnSubtitles {
+		resolvedStyle := ResolveSubtitleStyle(opts.SubtitleStyle)
+		for i := range plan.Subtitles {
+			plan.Subtitles[i].Text = wrapSubtitleText(plan.Subtitles[i].Text, opts.Width, opts.Height, resolvedStyle)
+		}
 		plan.SubtitleSRT = buildSubtitleSRT(plan.Subtitles)
 	} else {
 		plan.Subtitles = nil

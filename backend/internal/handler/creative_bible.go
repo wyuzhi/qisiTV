@@ -28,21 +28,16 @@ func RegisterCreativeBibleRoutes(r gin.IRouter, svc creativeBibleRouteService) {
 		}
 		db := svc.Database()
 		id := strings.TrimSpace(c.Param("id"))
-		var resolvedKind, resolvedID string
+		var bible creativebible.Bible
 		if scopeKind == creativebible.ScopeProject {
 			if err := creativebible.VerifyProjectOwnership(db, user.ID, id); err != nil {
 				failService(c, err)
 				return
 			}
-			resolvedKind, resolvedID = creativebible.ScopeProject, id
+			bible, err = creativebible.Get(db, user.ID, creativebible.ScopeProject, id)
 		} else {
-			resolvedKind, resolvedID, err = creativebible.ResolveScopeForCanvas(db, user.ID, id)
-			if err != nil {
-				failService(c, err)
-				return
-			}
+			bible, err = creativebible.GetForCanvas(db, user.ID, id)
 		}
-		bible, err := creativebible.Get(db, user.ID, resolvedKind, resolvedID)
 		if err != nil {
 			failService(c, err)
 			return
@@ -68,21 +63,16 @@ func RegisterCreativeBibleRoutes(r gin.IRouter, svc creativeBibleRouteService) {
 		}
 		db := svc.Database()
 		id := strings.TrimSpace(c.Param("id"))
-		var resolvedKind, resolvedID string
+		var saved creativebible.Bible
 		if scopeKind == creativebible.ScopeProject {
 			if err := creativebible.VerifyProjectOwnership(db, user.ID, id); err != nil {
 				failService(c, err)
 				return
 			}
-			resolvedKind, resolvedID = creativebible.ScopeProject, id
+			saved, err = creativebible.Save(db, user.ID, creativebible.ScopeProject, id, input)
 		} else {
-			resolvedKind, resolvedID, err = creativebible.ResolveScopeForCanvas(db, user.ID, id)
-			if err != nil {
-				failService(c, err)
-				return
-			}
+			saved, err = creativebible.SaveForCanvas(db, user.ID, id, input)
 		}
-		saved, err := creativebible.Save(db, user.ID, resolvedKind, resolvedID, input)
 		if err != nil {
 			failService(c, err)
 			return

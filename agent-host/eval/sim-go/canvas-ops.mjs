@@ -72,7 +72,12 @@ export const CANVAS_OPS = {
       state.seq.node += 1;
       const id = `node-${state.seq.node}`;
       const cap = NODE_CAPABILITIES[draft.type];
-      const prompt = String(draft.prompt || '');
+      const content = String(draft.content || '');
+      const rawPrompt = String(draft.prompt || '');
+      if (content.trim() && rawPrompt.trim() && content.trim() !== rawPrompt.trim()) {
+        throw invalidArg('conflicting_patch_fields', 'content 与 prompt 不能同时传入不同内容');
+      }
+      const prompt = content || rawPrompt;
       const normTitle = `${canvasId}::${String(draft.title).trim()}`;
       state.counts.createdNodeTitles[normTitle] = (state.counts.createdNodeTitles[normTitle] || 0) + 1;
       doc.nodes.push({

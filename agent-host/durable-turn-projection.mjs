@@ -414,9 +414,35 @@ function snapshotLifecycle(event) {
     : { type: 'lifecycle', phase: 'tool', toolName: tool.name };
 }
 
+function streamingToolCallName(event) {
+  if (event?.type !== 'message_update' || !Array.isArray(event.changes)) return '';
+  for (let i = event.changes.length - 1; i >= 0; i -= 1) {
+    const change = event.changes[i];
+    if (change?.type === 'block' && change.block?.type === 'toolCall' && typeof change.block.name === 'string' && change.block.name.trim()) {
+      return change.block.name.trim();
+    }
+    if (change?.type === 'message' && Array.isArray(change.message?.content)) {
+      for (let j = change.message.content.length - 1; j >= 0; j -= 1) {
+        const block = change.message.content[j];
+        if (block?.type === 'toolCall' && typeof block.name === 'string' && block.name.trim()) {
+          return block.name.trim();
+        }
+      }
+    }
+  }
+  return '';
+}
+
 // Official Durable events -> host lifecycle/plan lines. Visible text is projected separately.
 export function durableStreamEvents(event, current = null) {
   switch (event?.type) {
+    case 'message_update': {
+      const toolName = streamingToolCallName(event);
+      if (!toolName) return [];
+      if (['business', 'approval', 'compaction', 'retry'].includes(current?.phase)) return [];
+      if (current?.phase === 'tool' && current.toolName === toolName) return [];
+      return [{ type: 'lifecycle', phase: 'tool', toolName }];
+    }
     case 'plan': return [{ type: 'plan', plan: event.plan }];
     case 'tool_previews': return [{ type: 'tool_previews', items: Array.isArray(event.items) ? event.items : [] }];
     case 'tool_execution_start': return [{ type: 'lifecycle', phase: 'tool', toolName: event.toolName }];
@@ -457,6 +483,7 @@ export function durableStreamEvents(event, current = null) {
 export function durableLifecycleState(current, event) {
   switch (event?.type) {
     case 'snapshot': return snapshotLifecycle(event);
+    case 'message_update': return durableStreamEvents(event, current)[0] || current;
     case 'auto_retry_start': case 'tool_execution_start': return durableStreamEvents(event)[0];
     case 'tool_parked': return parkedLifecycleFromEvent(event);
     case 'tool_execution_update': return durableStreamEvents(event)[0] || current;

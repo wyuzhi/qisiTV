@@ -45,9 +45,9 @@ func DefaultNamespaces() []Namespace {
 		},
 		{
 			Name:         "library",
-			Aliases:      []string{"素材库", "项目", "角色", "风格", "文件"},
-			Description:  "素材/项目检索、创作设定集与本地文档读写导出",
-			Instructions: "优先复用已有素材与角色设定，通过 asset.list/asset.get 核对后再绑定到参考节点；长文档用 file.read 分页读取，结构化文字产物可用 file.export 保存下载卡。",
+			Aliases:      []string{"素材库", "项目", "角色", "主体卡", "场景卡", "道具卡", "风格", "文件"},
+			Description:  "素材/主体卡管理、项目检索、创作设定集与本地文档读写导出",
+			Instructions: "创建或更新角色/场景/道具设定优先用 asset.entity.upsert（支持直接 placeOnCanvas 放上画布），而非建普通文本节点；已有素材通过 asset.list/asset.get 核对后再绑定到参考节点；长文档用 file.read 分页读取，结构化文字产物可用 file.export 保存下载卡。",
 		},
 		{
 			Name:         "workspace",

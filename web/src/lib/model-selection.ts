@@ -14,6 +14,10 @@ export type ModelInputSummary = {
     videoCount: number;
     audioCount: number;
     characterCount: number;
+    /** Number of connected Character Cards that carry a bound audio voice sample. */
+    characterVoiceAudioCount?: number;
+    /** True after hydrateNodeGenerationContext has already folded character voice samples into audioCount. */
+    characterVoiceSamplesHydrated?: boolean;
 };
 
 export type ModelRequirements = {
@@ -201,11 +205,20 @@ export function modelCompatibilityIssue(config: AiConfig, model: string, require
             return { reason: "最多支持 1 个参考视频", shortReason: "最多支持 1 个参考视频" };
         }
     }
-    if (input.characterCount > 1) return { reason: "角色配音一次只能引用一个角色卡", shortReason: "最多支持 1 个角色卡" };
     const audioCapability = declaredAudioMediaCapability(config, model);
+    const voiceSampleChars = input.characterVoiceAudioCount ?? 0;
+    const multiSpeakerVoiceSamples =
+        input.characterCount > 1 &&
+        input.imageCount === 0 &&
+        voiceSampleChars >= input.characterCount &&
+        Boolean(audioCapability?.referenceKinds.includes("audio"));
+    if (input.characterCount > 1 && !multiSpeakerVoiceSamples) {
+        return { reason: "角色配音一次只能引用一个角色卡", shortReason: "最多支持 1 个角色卡" };
+    }
     if (!audioCapability) return null;
+    const totalAudioCount = input.characterVoiceSamplesHydrated ? input.audioCount : input.audioCount + voiceSampleChars;
     if (input.imageCount > 0 && !audioCapability.referenceKinds.includes("image")) return { reason: "不支持参考图片", shortReason: "不支持参考图片" };
-    if (input.audioCount > 0 && !audioCapability.referenceKinds.includes("audio")) return { reason: "不支持参考音频", shortReason: "不支持参考音频" };
+    if (totalAudioCount > 0 && !audioCapability.referenceKinds.includes("audio")) return { reason: "不支持参考音频", shortReason: "不支持参考音频" };
     return null;
 }
 

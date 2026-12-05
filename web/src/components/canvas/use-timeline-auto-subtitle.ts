@@ -70,15 +70,29 @@ export function projectEntriesToTimelineClip(
     return out;
 }
 
+export type AutoSubtitleScope = "all_unmuted" | "selected" | "audio" | "video";
+
+export function hasOverlappingTranscribableClips(targets: ReadonlyArray<TranscribableTimelineClip>): boolean {
+    if (targets.length < 2) return false;
+    const sorted = [...targets].sort((a, b) => a.clip.startMs - b.clip.startMs);
+    let maxEnd = sorted[0].clip.startMs + sorted[0].clip.durationMs;
+    for (let i = 1; i < sorted.length; i += 1) {
+        if (sorted[i].clip.startMs + 50 < maxEnd) return true;
+        maxEnd = Math.max(maxEnd, sorted[i].clip.startMs + sorted[i].clip.durationMs);
+    }
+    return false;
+}
+
 export function resolveTranscribableClips(
     draft: TimelineProject,
     nodes: CanvasNodeData[],
     selectedClipIds: ReadonlyArray<string>,
+    scope?: AutoSubtitleScope,
 ): { targets: TranscribableTimelineClip[]; fromSelection: boolean } {
-    const visibleTracks = new Map(draft.tracks.map((track) => [track.id, track.visible !== false]));
+    const activeTracks = new Map(draft.tracks.map((track) => [track.id, track.visible !== false && track.muted !== true]));
     const selectedSet = new Set(selectedClipIds);
     const allMedia = draft.clips
-        .filter((clip) => (clip.kind === "video" || clip.kind === "audio") && visibleTracks.get(clip.trackId) !== false)
+        .filter((clip) => (clip.kind === "video" || clip.kind === "audio") && activeTracks.get(clip.trackId) !== false && (clip.volume ?? 1) > 0)
         .sort((a, b) => a.startMs - b.startMs);
 
     const resolveList = (list: TimelineClip[]) =>
@@ -92,6 +106,18 @@ export function resolveTranscribableClips(
     const selectedTargets = selectedSet.size
         ? resolveList(allMedia.filter((clip) => selectedSet.has(clip.id)))
         : [];
+    if (scope === "selected") {
+        return { targets: selectedTargets, fromSelection: true };
+    }
+    if (scope === "audio") {
+        return { targets: resolveList(allMedia.filter((clip) => clip.kind === "audio")), fromSelection: false };
+    }
+    if (scope === "video") {
+        return { targets: resolveList(allMedia.filter((clip) => clip.kind === "video")), fromSelection: false };
+    }
+    if (scope === "all_unmuted") {
+        return { targets: resolveList(allMedia), fromSelection: false };
+    }
     if (selectedTargets.length) {
         return { targets: selectedTargets, fromSelection: true };
     }
@@ -100,6 +126,31 @@ export function resolveTranscribableClips(
 
 function clipsOverlapRange(clip: TimelineClip, startMs: number, endMs: number): boolean {
     return clip.startMs < endMs && startMs < clip.startMs + clip.durationMs;
+}
+
+/**
+ * Deduplicate newly generated subtitle clips on the same track so overlapping
+ * audio/video clips (e.g. a video and its separated voiceover on the same time
+ * range) never write stacked double subtitles. Dedicated audio clips take
+ * precedence over video clips when their intervals overlap.
+ */
+export function dedupeNonOverlappingSubtitleClips(
+    candidates: Array<{ clip: TimelineClip; sourceKind: "audio" | "video" }>,
+): TimelineClip[] {
+    const ordered = [...candidates].sort((a, b) => {
+        if (a.sourceKind !== b.sourceKind) return a.sourceKind === "audio" ? -1 : 1;
+        if (a.clip.startMs !== b.clip.startMs) return a.clip.startMs - b.clip.startMs;
+        return b.clip.durationMs - a.clip.durationMs;
+    });
+    const accepted: TimelineClip[] = [];
+    for (const item of ordered) {
+        const endMs = item.clip.startMs + item.clip.durationMs;
+        if (accepted.some((existing) => clipsOverlapRange(existing, item.clip.startMs, endMs))) {
+            continue;
+        }
+        accepted.push(item.clip);
+    }
+    return accepted.sort((a, b) => a.startMs - b.startMs);
 }
 
 type UseTimelineAutoSubtitleOptions = {
@@ -129,6 +180,7 @@ export function useTimelineAutoSubtitle({
     const [loadingModels, setLoadingModels] = useState(false);
     const [running, setRunning] = useState(false);
     const [status, setStatus] = useState("");
+    const [scopePreference, setScopePreference] = useState<AutoSubtitleScope | null>(null);
     const modelRef = useRef(model);
     modelRef.current = model;
     const userSelectedRef = useRef(false);
@@ -190,6 +242,7 @@ export function useTimelineAutoSubtitle({
             busyRef.current = false;
             setRunning(false);
             setStatus("");
+            setScopePreference(null);
         }
     }, [open, localWhisperBaseUrl]);
 
@@ -206,10 +259,29 @@ export function useTimelineAutoSubtitle({
         setStatus("");
     }, []);
 
-    const { targets, fromSelection } = useMemo(
-        () => resolveTranscribableClips(draft, nodes, selectedClipIds),
+    const selectedTargetsCount = useMemo(
+        () => resolveTranscribableClips(draft, nodes, selectedClipIds, "selected").targets.length,
         [draft, nodes, selectedClipIds],
     );
+    const audioTargetsCount = useMemo(
+        () => resolveTranscribableClips(draft, nodes, selectedClipIds, "audio").targets.length,
+        [draft, nodes, selectedClipIds],
+    );
+    const videoTargetsCount = useMemo(
+        () => resolveTranscribableClips(draft, nodes, selectedClipIds, "video").targets.length,
+        [draft, nodes, selectedClipIds],
+    );
+    const effectiveScope: AutoSubtitleScope = useMemo(() => {
+        if (scopePreference === "selected" && selectedTargetsCount === 0) return "all_unmuted";
+        if (scopePreference) return scopePreference;
+        return selectedTargetsCount > 0 ? "selected" : "all_unmuted";
+    }, [scopePreference, selectedTargetsCount]);
+
+    const { targets, fromSelection } = useMemo(
+        () => resolveTranscribableClips(draft, nodes, selectedClipIds, effectiveScope),
+        [draft, nodes, selectedClipIds, effectiveScope],
+    );
+    const hasOverlappingTargets = useMemo(() => hasOverlappingTranscribableClips(targets), [targets]);
 
     const refreshModels = useCallback((options?: { silentOnError?: boolean }) => {
         return catalogLoaderRef.current!.refresh(options);
@@ -287,11 +359,15 @@ export function useTimelineAutoSubtitle({
                 const existingSubTrack = getSubtitleTracks(liveDraft.tracks)[0];
                 const subTrackId = existingSubTrack?.id ?? DEFAULT_SUBTITLE_TRACK_ID;
                 const stamp = Date.now();
-                const newSubClips: TimelineClip[] = [];
+                const candidateSubClips: Array<{ clip: TimelineClip; sourceKind: "audio" | "video" }> = [];
                 liveTargets.forEach(({ clip, resourceId }, clipIdx) => {
                     const entries = segmentsByResource.get(resourceId) || [];
-                    newSubClips.push(...projectEntriesToTimelineClip(entries, clip, subTrackId, `sub-asr-${stamp}-${clipIdx}`));
+                    const sourceKind: "audio" | "video" = clip.kind === "audio" ? "audio" : "video";
+                    for (const subClip of projectEntriesToTimelineClip(entries, clip, subTrackId, `sub-asr-${stamp}-${clipIdx}`)) {
+                        candidateSubClips.push({ clip: subClip, sourceKind });
+                    }
                 });
+                const newSubClips = dedupeNonOverlappingSubtitleClips(candidateSubClips);
                 if (!newSubClips.length) {
                     setStatus("未识别到有效语音台词");
                     return;
@@ -315,8 +391,11 @@ export function useTimelineAutoSubtitle({
                     const kept = current.clips.filter((clip) => {
                         if (clip.kind !== "subtitle") return true;
                         const ranges = liveRangesByNode.get(clip.nodeId);
-                        if (!ranges) return true;
-                        return !ranges.some((range) => clipsOverlapRange(clip, range.startMs, range.endMs));
+                        if (ranges?.some((range) => clipsOverlapRange(clip, range.startMs, range.endMs))) return false;
+                        if (clip.trackId === resolvedTrackId && newSubClips.some((sub) => clipsOverlapRange(clip, sub.startMs, sub.startMs + sub.durationMs))) {
+                            return false;
+                        }
+                        return true;
                     });
                     const positioned = newSubClips.map((clip) => ({ ...clip, trackId: resolvedTrackId }));
                     return {
@@ -352,6 +431,12 @@ export function useTimelineAutoSubtitle({
         status,
         targetsCount: targets.length,
         fromSelection,
+        scope: effectiveScope,
+        setScope: setScopePreference,
+        hasSelectedTargets: selectedTargetsCount > 0,
+        hasAudioTargets: audioTargetsCount > 0,
+        hasVideoTargets: videoTargetsCount > 0,
+        hasOverlappingTargets,
         run,
         cancel,
     };

@@ -297,12 +297,15 @@ export function prepareAudioRetryConfig(params: {
     context: HydratedCanvasContext;
 }): { error: string } | { config: ReturnType<typeof buildGenerationConfig>; persistedModel: string; audioOperation?: "synthesize" | "video_dubbing" } {
     const { effectiveConfig, generationSourceNode, context } = params;
+    const characterVoiceAudioCount = (context.characterReferenceBindings || []).filter((item) => item.audioIds.length > 0).length;
     const hydratedAudioInput = {
         textCount: context.textCount,
         imageCount: context.imageCount,
         videoCount: context.videoCount,
         audioCount: context.audioCount,
-        characterCount: 0,
+        characterCount: context.characterReferences.length,
+        characterVoiceAudioCount,
+        characterVoiceSamplesHydrated: true,
     };
     let nextConfig = {
         ...buildGenerationConfig(effectiveConfig, generationSourceNode, "audio", { capability: "audio", input: hydratedAudioInput }),
@@ -340,7 +343,8 @@ export function prepareAudioRetryConfig(params: {
     }
 
     if (context.characterReferences.length) {
-        if (context.characterReferences.length !== 1) {
+        const hasVoiceSampleRefs = characterVoiceAudioCount >= context.characterReferences.length;
+        if (context.characterReferences.length !== 1 && !hasVoiceSampleRefs) {
             return { error: "角色配音一次只能引用一个角色卡" };
         }
         const voice = context.resolvedCharacterVoices[0];
@@ -348,7 +352,7 @@ export function prepareAudioRetryConfig(params: {
         if (!voice && !hasReferenceMedia) {
             return { error: "角色尚未绑定可用声音，无法重试角色配音任务" };
         }
-        if (voice) {
+        if (voice && context.characterReferences.length === 1) {
             nextConfig = {
                 ...nextConfig,
                 audioVoice: voice.voiceKey || nextConfig.audioVoice,

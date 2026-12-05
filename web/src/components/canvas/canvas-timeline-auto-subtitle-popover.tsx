@@ -14,6 +14,7 @@ import {
     TIMELINE_SUBTITLE_SCALES,
     resolveTimelineSubtitleStyle,
 } from "@/lib/timeline/timeline-subtitle-presets";
+import type { AutoSubtitleScope } from "./use-timeline-auto-subtitle";
 import type { SubtitlePosition, TimelineSubtitleOutputStyle, TimelineSubtitlePresetId, TimelineSubtitleScale } from "@/types/timeline";
 
 type AutoSubtitlePopoverProps = {
@@ -29,6 +30,12 @@ type AutoSubtitlePopoverProps = {
     status: string;
     targetsCount: number;
     fromSelection: boolean;
+    scope?: AutoSubtitleScope;
+    onScopeChange?: (scope: AutoSubtitleScope) => void;
+    hasSelectedTargets?: boolean;
+    hasAudioTargets?: boolean;
+    hasVideoTargets?: boolean;
+    hasOverlappingTargets?: boolean;
     onRun: () => void;
     onCancel: () => void;
     subtitleStyle?: TimelineSubtitleOutputStyle;
@@ -48,6 +55,12 @@ export function CanvasTimelineAutoSubtitlePopover({
     status,
     targetsCount,
     fromSelection,
+    scope = "all_unmuted",
+    onScopeChange,
+    hasSelectedTargets = false,
+    hasAudioTargets = true,
+    hasVideoTargets = true,
+    hasOverlappingTargets = false,
     onRun,
     onCancel,
     subtitleStyle,
@@ -66,10 +79,31 @@ export function CanvasTimelineAutoSubtitlePopover({
                     <span className="font-medium" style={{ color: theme.node.text }}>自动识别字幕</span>
                     <span className="tabular-nums" style={{ color: theme.node.muted }}>
                         {targetsCount > 0
-                            ? (fromSelection ? `已选 ${targetsCount} 段音视频` : `全部 ${targetsCount} 段音视频`)
+                            ? (fromSelection ? `已选 ${targetsCount} 段音视频` : scope === "audio" ? `音频轨 ${targetsCount} 段` : scope === "video" ? `视频轨 ${targetsCount} 段` : `未静音 ${targetsCount} 段`)
                             : "无可识别音视频"}
                     </span>
                 </div>
+                {onScopeChange ? (
+                    <Segmented
+                        size="small"
+                        block
+                        aria-label="字幕识别范围"
+                        disabled={running}
+                        value={scope}
+                        onChange={(value) => onScopeChange(value as AutoSubtitleScope)}
+                        options={[
+                            { label: "未静音", value: "all_unmuted" },
+                            { label: "仅选中", value: "selected", disabled: !hasSelectedTargets },
+                            { label: "仅音频", value: "audio", disabled: !hasAudioTargets },
+                            { label: "仅视频", value: "video", disabled: !hasVideoTargets },
+                        ]}
+                    />
+                ) : null}
+                {hasOverlappingTargets ? (
+                    <div className="text-[11px] leading-4" style={{ color: "var(--status-warning, #f59e0b)" }}>
+                        当前范围包含时间重叠的音视频，建议切到「仅音频」或「仅选中」避免字幕重叠。
+                    </div>
+                ) : null}
                 <div className="flex items-center gap-1.5">
                     <div className="min-w-0 flex-1">
                         <CanvasCatalogModelPicker

@@ -1,9 +1,10 @@
 {
   "minAdjacentPrefixCoverageRatio": 0.95,
   "maxHeaderChars": 3376,
-  "maxToolsChars": 23516,
-  "maxHeaderPlusToolsChars": 26864,
+  "maxToolsChars": 24944,
+  "maxHeaderPlusToolsChars": 28320,
   "toolChars": {
+    "asset_entity_upsert": 1323,
     "asset_get": 176,
     "asset_list": 377,
     "canvas_edge_create": 283,
@@ -15,7 +16,7 @@
     "canvas_node_move": 353,
     "canvas_node_update": 423,
     "canvas_nodes_configure": 3103,
-    "canvas_nodes_create": 382,
+    "canvas_nodes_create": 486,
     "canvas_nodes_get": 281,
     "canvas_project_export": 221,
     "canvas_script_prepare": 1383,
@@ -98,6 +99,11 @@
       "reason": "新增 canvas.node.configure 的 videoScenePreset 场景增强预设参数",
       "maxToolsChars": 23516,
       "maxHeaderPlusToolsChars": 26864
+    },
+    {
+      "reason": "新增 canvas.nodes.create 内联 content 参数与原生主体卡工具 asset.entity.upsert",
+      "maxToolsChars": 24944,
+      "maxHeaderPlusToolsChars": 28320
     }
   ]
 }

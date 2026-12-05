@@ -26,6 +26,7 @@ import { CanvasImageAnnotationEditor } from "./canvas-node-annotation-dialog";
 import { CanvasImageMaskEditor, type CanvasImageMaskEditPayload } from "./canvas-node-mask-edit-dialog";
 import type { AiConfig } from "@/stores/use-config-store";
 import { canvasMediaNodeOrigin, canvasMediaNodeRole } from "@/lib/canvas/canvas-node-semantics";
+import { useCanvasPickConnectStore } from "@/lib/canvas/canvas-text-mention";
 
 type ResizeCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 type CanvasTheme = (typeof canvasThemes)[keyof typeof canvasThemes];
@@ -447,7 +448,35 @@ export const CanvasNode = React.memo(function CanvasNode({
                     "--connection-tilt-y": `${connectionTilt?.rotateY || 0}deg`,
                     transformOrigin: connectionTilt?.origin,
                 } as React.CSSProperties}
-                onMouseDown={(event) => onMouseDown(event, data.id)}
+                onPointerDownCapture={(event) => {
+                    if (event.button !== 0) return;
+                    const pickTargetId = useCanvasPickConnectStore.getState().pickConnectTargetNodeId;
+                    if (pickTargetId && pickTargetId !== data.id) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onMouseDown(event, data.id);
+                    }
+                }}
+                onMouseDownCapture={(event) => {
+                    if (event.button !== 0) return;
+                    const pickTargetId = useCanvasPickConnectStore.getState().pickConnectTargetNodeId;
+                    if (pickTargetId && pickTargetId !== data.id) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                    }
+                }}
+                onClickCapture={(event) => {
+                    const pickTargetId = useCanvasPickConnectStore.getState().pickConnectTargetNodeId;
+                    if (pickTargetId && pickTargetId !== data.id) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                    }
+                }}
+                onMouseDown={(event) => {
+                    const pickTargetId = useCanvasPickConnectStore.getState().pickConnectTargetNodeId;
+                    if (event.button === 0 && pickTargetId && pickTargetId !== data.id) return;
+                    onMouseDown(event, data.id);
+                }}
                 onDoubleClick={(event) => {
                     if (imageToolActive) return;
                     if (isBatchRoot) {

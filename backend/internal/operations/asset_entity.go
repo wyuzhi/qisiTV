@@ -1,0 +1,736 @@
+package operations
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"infinite-canvas/backend/internal/assets"
+	"infinite-canvas/backend/internal/canvas"
+	"infinite-canvas/backend/internal/kernel"
+	"infinite-canvas/backend/internal/model"
+)
+
+const maxEntityCardRepresentations = 8
+
+// AssetUpserter 是 Domain 可选实现的素材写入接口，由 canvas_bridge 绑定当前事务提供。
+type AssetUpserter interface {
+	UpsertUserAsset(userID string, raw json.RawMessage) (canvas.UserDataSummary, error)
+}
+
+func registerAssetEntityOps(r *Registry) {
+	r.Register(Op{
+		ReplaySafe:      true,
+		AssistantCanvas: true,
+		ID:              "asset.entity.upsert",
+		Summary:         "创建或更新主体卡（角色/场景/道具卡），支持设定、参考图、音色并可选放到画布",
+		Scope:           ScopeCanvas,
+		Params:          json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","description":"更新时传 ID"},"category":{"type":"string","enum":["character","environment","prop"]},"title":{"type":"string","description":"新建必填"},"definition":{"type":"object","description":"设定字段如 role/appearance/clothing/description/lighting/material/consistencyPrompt"},"representations":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"resourceId":{"type":"string"},"role":{"type":"string"},"label":{"type":"string"},"notes":{"type":"string"}},"required":["resourceId"]}},"appendRepresentations":{"type":"boolean"},"voice":{"type":"object","additionalProperties":false,"properties":{"voiceKey":{"type":"string"},"voiceName":{"type":"string"},"provider":{"type":"string"},"language":{"type":"string"},"voiceAge":{"type":"string"},"timbre":{"type":"string"},"sampleResourceId":{"type":"string"},"instructions":{"type":"string"}}},"tags":{"type":"array","items":{"type":"string"}},"projectName":{"type":"string"},"note":{"type":"string"},"canvasId":{"type":"string"},"expectedRevision":{"type":"integer","minimum":0},"placeOnCanvas":{"type":"boolean"},"nodeId":{"type":"string"}}}`),
+		Handler:         opAssetEntityUpsert,
+	})
+}
+
+type entityUpsertRepInput struct {
+	ResourceID string `json:"resourceId"`
+	Role       string `json:"role"`
+	Label      string `json:"label"`
+	Notes      string `json:"notes"`
+}
+
+type entityUpsertVoiceInput struct {
+	VoiceKey         *string `json:"voiceKey"`
+	VoiceName        *string `json:"voiceName"`
+	Provider         *string `json:"provider"`
+	Language         *string `json:"language"`
+	VoiceAge         *string `json:"voiceAge"`
+	Timbre           *string `json:"timbre"`
+	SampleResourceID *string `json:"sampleResourceId"`
+	Instructions     *string `json:"instructions"`
+}
+
+type entityAssetDocument struct {
+	ID        string                 `json:"id"`
+	Kind      string                 `json:"kind"`
+	Category  string                 `json:"category"`
+	Title     string                 `json:"title"`
+	CoverURL  string                 `json:"coverUrl"`
+	Tags      []string               `json:"tags"`
+	Source    string                 `json:"source,omitempty"`
+	Note      string                 `json:"note,omitempty"`
+	Metadata  map[string]any         `json:"metadata,omitempty"`
+	Data      entityAssetPayloadData `json:"data"`
+	CreatedAt string                 `json:"createdAt"`
+	UpdatedAt string                 `json:"updatedAt"`
+}
+
+type entityAssetPayloadData struct {
+	Definition      map[string]any         `json:"definition"`
+	Representations []entityRepresentation `json:"representations,omitempty"`
+	Voice           *entityVoiceBinding    `json:"voice,omitempty"`
+}
+
+type entityRepresentation struct {
+	ID         string `json:"id"`
+	Role       string `json:"role"`
+	Label      string `json:"label,omitempty"`
+	URL        string `json:"url,omitempty"`
+	StorageKey string `json:"storageKey,omitempty"`
+	ResourceID string `json:"resourceId,omitempty"`
+	Width      int    `json:"width,omitempty"`
+	Height     int    `json:"height,omitempty"`
+	Notes      string `json:"notes,omitempty"`
+}
+
+type entityVoiceBinding struct {
+	ProfileID        string `json:"profileId,omitempty"`
+	VoiceKey         string `json:"voiceKey,omitempty"`
+	VoiceName        string `json:"voiceName,omitempty"`
+	Provider         string `json:"provider,omitempty"`
+	Language         string `json:"language,omitempty"`
+	VoiceAge         string `json:"voiceAge,omitempty"`
+	Timbre           string `json:"timbre,omitempty"`
+	SampleResourceID string `json:"sampleResourceId,omitempty"`
+	SampleStorageKey string `json:"sampleStorageKey,omitempty"`
+	SampleURL        string `json:"sampleUrl,omitempty"`
+	SampleMimeType   string `json:"sampleMimeType,omitempty"`
+	SampleDurationMs int64  `json:"sampleDurationMs,omitempty"`
+	Instructions     string `json:"instructions,omitempty"`
+}
+
+func opAssetEntityUpsert(ctx *Context, raw json.RawMessage) (any, error) {
+	upserter, ok := ctx.Domain.(AssetUpserter)
+	if !ok || upserter == nil {
+		return nil, newError(CodeInternal, "asset_upsert_unavailable", "当前工作区不支持写入主体卡", nil)
+	}
+	var args struct {
+		ID                    string                  `json:"id"`
+		Category              string                  `json:"category"`
+		Title                 *string                 `json:"title"`
+		Definition            map[string]any          `json:"definition"`
+		Representations       *[]entityUpsertRepInput `json:"representations"`
+		AppendRepresentations bool                    `json:"appendRepresentations"`
+		Voice                 *entityUpsertVoiceInput `json:"voice"`
+		Tags                  *[]string               `json:"tags"`
+		ProjectName           *string                 `json:"projectName"`
+		Note                  *string                 `json:"note"`
+		CanvasID              string                  `json:"canvasId"`
+		ExpectedRevision      *int64                  `json:"expectedRevision"`
+		PlaceOnCanvas         bool                    `json:"placeOnCanvas"`
+		NodeID                string                  `json:"nodeId"`
+	}
+	if err := decodeParams(raw, &args); err != nil {
+		return nil, err
+	}
+
+	canvasID := strings.TrimSpace(args.CanvasID)
+	if canvasID == "" {
+		canvasID = strings.TrimSpace(ctx.TurnCanvasID)
+	}
+	if args.PlaceOnCanvas {
+		if canvasID == "" || args.ExpectedRevision == nil || *args.ExpectedRevision < 0 {
+			return nil, InvalidArg("invalid_params", "placeOnCanvas 为 true 时必须同时提供 canvasId 与 expectedRevision")
+		}
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	id := strings.TrimSpace(args.ID)
+	var existingModel *model.Asset
+	var existingDoc *entityAssetDocument
+	var existingRaw map[string]any
+	if id != "" {
+		existing, err := ctx.Domain.OwnedAsset(ctx.UserID, id)
+		if err != nil {
+			return nil, mapDomainError(err)
+		}
+		if existing != nil {
+			if existing.Kind != "entity" {
+				return nil, InvalidArg("asset_kind_mismatch", "指定素材不是主体卡，无法用主体卡接口覆盖")
+			}
+			if strings.TrimSpace(existing.PrimaryVersionID) != "" {
+				return nil, InvalidArg("legacy_versioned_character", "该项目版本化角色请通过角色工作台编辑")
+			}
+			parsed, parseErr := parseEntityAssetDocument(existing)
+			if parseErr != nil {
+				return nil, InvalidArg("invalid_asset", "已有主体卡数据无法解析")
+			}
+			var rawMap map[string]any
+			if err := json.Unmarshal([]byte(existing.PayloadJSON), &rawMap); err == nil && rawMap != nil {
+				existingRaw = rawMap
+			}
+			existingModel = existing
+			existingDoc = &parsed
+		}
+	} else {
+		id = "entity-" + kernel.NewID()
+	}
+
+	category := strings.ToLower(strings.TrimSpace(args.Category))
+	if category == "" {
+		if existingDoc != nil {
+			category = normalizeEntityCategory(existingDoc.Category)
+		} else {
+			category = "character"
+		}
+	}
+	if category != "character" && category != "environment" && category != "prop" {
+		return nil, InvalidArg("invalid_category", "category 只能是 character、environment 或 prop")
+	}
+
+	title := ""
+	if existingDoc != nil {
+		title = strings.TrimSpace(existingDoc.Title)
+	}
+	if args.Title != nil {
+		title = strings.TrimSpace(*args.Title)
+	}
+	if title == "" {
+		return nil, InvalidArg("invalid_params", "主体卡名称 title 不能为空")
+	}
+	if utf8.RuneCountInString(title) > 120 {
+		return nil, InvalidArg("invalid_params", "主体卡名称不能超过 120 个字符")
+	}
+
+	// Build allowed resource scope set when running under a canvas-restricted AssistantScope.
+	restrictedResources, err := canvasScopedAllowedResources(ctx, canvasID, existingModel)
+	if err != nil {
+		return nil, err
+	}
+
+	definition := map[string]any{}
+	if existingDoc != nil && existingDoc.Data.Definition != nil {
+		for k, v := range existingDoc.Data.Definition {
+			definition[k] = v
+		}
+	}
+	for k, v := range args.Definition {
+		key := strings.TrimSpace(k)
+		if key == "" {
+			continue
+		}
+		if v == nil {
+			delete(definition, key)
+			continue
+		}
+		if s, isStr := v.(string); isStr {
+			trimmed := strings.TrimSpace(s)
+			if trimmed == "" {
+				delete(definition, key)
+			} else {
+				definition[key] = trimmed
+			}
+			continue
+		}
+		definition[key] = v
+	}
+
+	var reps []entityRepresentation
+	if existingDoc != nil {
+		reps = append(reps, existingDoc.Data.Representations...)
+	}
+	if args.Representations != nil {
+		incoming, err := buildValidatedEntityRepresentations(ctx, *args.Representations, restrictedResources)
+		if err != nil {
+			return nil, err
+		}
+		if args.AppendRepresentations {
+			reps = mergeEntityRepresentations(reps, incoming)
+		} else {
+			reps = incoming
+		}
+		if len(reps) > maxEntityCardRepresentations {
+			return nil, InvalidArg("too_many_representations", fmt.Sprintf("主体卡最多保存 %d 张参考图", maxEntityCardRepresentations))
+		}
+	}
+
+	var voice *entityVoiceBinding
+	var existingVoiceRaw map[string]any
+	if existingRaw != nil {
+		if dataMap, ok := existingRaw["data"].(map[string]any); ok {
+			if vm, ok := dataMap["voice"].(map[string]any); ok {
+				existingVoiceRaw = vm
+			}
+		}
+	}
+	if existingDoc != nil && category == "character" {
+		voice = existingDoc.Data.Voice
+	}
+	if args.Voice != nil {
+		if category != "character" {
+			return nil, InvalidArg("voice_not_supported", "只有角色卡（character）支持绑定音色")
+		}
+		builtVoice, err := buildValidatedEntityVoice(ctx, args.Voice, voice, restrictedResources)
+		if err != nil {
+			return nil, err
+		}
+		voice = builtVoice
+	}
+
+	tags := []string{}
+	if existingDoc != nil && len(existingDoc.Tags) > 0 {
+		tags = append(tags, existingDoc.Tags...)
+	}
+	if args.Tags != nil {
+		tags = normalizeUniqueTags(*args.Tags)
+	}
+
+	meta := map[string]any{}
+	if existingDoc != nil && existingDoc.Metadata != nil {
+		for k, v := range existingDoc.Metadata {
+			meta[k] = v
+		}
+	}
+	if args.ProjectName != nil {
+		if trimmed := strings.TrimSpace(*args.ProjectName); trimmed != "" {
+			meta["projectName"] = trimmed
+		} else {
+			delete(meta, "projectName")
+		}
+	}
+	note := ""
+	if existingDoc != nil {
+		note = existingDoc.Note
+	}
+	if args.Note != nil {
+		note = strings.TrimSpace(*args.Note)
+	}
+
+	cover := preferredEntityCover(reps)
+	coverURL := ""
+	if cover != nil {
+		coverURL = cover.URL
+	} else if existingDoc != nil && len(reps) == 0 && args.Representations == nil {
+		coverURL = strings.TrimSpace(existingDoc.CoverURL)
+	}
+
+	createdAt := now
+	source := "assistant"
+	if existingDoc != nil {
+		if strings.TrimSpace(existingDoc.CreatedAt) != "" {
+			createdAt = existingDoc.CreatedAt
+		}
+		if strings.TrimSpace(existingDoc.Source) != "" {
+			source = existingDoc.Source
+		}
+	}
+
+	doc := entityAssetDocument{
+		ID:        id,
+		Kind:      "entity",
+		Category:  category,
+		Title:     title,
+		CoverURL:  coverURL,
+		Tags:      tags,
+		Source:    source,
+		Note:      note,
+		Metadata:  meta,
+		Data:      entityAssetPayloadData{Definition: definition, Representations: reps, Voice: voice},
+		CreatedAt: createdAt,
+		UpdatedAt: now,
+	}
+	if len(doc.Metadata) == 0 {
+		doc.Metadata = nil
+	}
+
+	// Merge onto existing raw payload map so folderId, status, voice.profileId,
+	// and any unknown extension fields are preserved losslessly across updates.
+	mergedPayload := buildMergedEntityPayloadMap(existingRaw, existingModel, existingVoiceRaw, doc, args.Voice != nil)
+	encoded, err := json.Marshal(mergedPayload)
+	if err != nil {
+		return nil, AsError(err)
+	}
+	if _, err := upserter.UpsertUserAsset(ctx.UserID, encoded); err != nil {
+		return nil, mapDomainError(err)
+	}
+
+	out := map[string]any{
+		"assetId":             doc.ID,
+		"category":            doc.Category,
+		"title":               doc.Title,
+		"created":             existingDoc == nil,
+		"representationCount": len(doc.Data.Representations),
+		"hasVoice":            entityVoiceHasBinding(doc.Category, doc.Data.Voice),
+		"asset":               sanitizeForClient(mergedPayload),
+	}
+
+	if args.PlaceOnCanvas {
+		nodeID, node, revision, nodeCreated, err := placeOrUpdateEntityOnCanvas(ctx, canvasID, *args.ExpectedRevision, strings.TrimSpace(args.NodeID), doc)
+		if err != nil {
+			return nil, err
+		}
+		out["canvasId"] = canvasID
+		out["nodeId"] = nodeID
+		out["node"] = node
+		out["revision"] = revision
+		out["placedOnCanvas"] = true
+		out["nodeCreated"] = nodeCreated
+	}
+
+	return out, nil
+}
+
+// buildMergedEntityPayloadMap merges updated entity fields onto existingRaw so
+// top-level folderId/status, voice.profileId, and unknown extension fields are kept intact.
+func buildMergedEntityPayloadMap(
+	existingRaw map[string]any,
+	existingModel *model.Asset,
+	existingVoiceRaw map[string]any,
+	doc entityAssetDocument,
+	voiceUpdated bool,
+) map[string]any {
+	merged := map[string]any{}
+	for k, v := range existingRaw {
+		merged[k] = v
+	}
+	if existingModel != nil {
+		if _, hasFolder := merged["folderId"]; !hasFolder && strings.TrimSpace(existingModel.FolderID) != "" {
+			merged["folderId"] = strings.TrimSpace(existingModel.FolderID)
+		}
+		if _, hasStatus := merged["status"]; !hasStatus && strings.TrimSpace(string(existingModel.Status)) != "" {
+			merged["status"] = strings.TrimSpace(string(existingModel.Status))
+		}
+	}
+	merged["id"] = doc.ID
+	merged["kind"] = doc.Kind
+	merged["category"] = doc.Category
+	merged["title"] = doc.Title
+	merged["coverUrl"] = doc.CoverURL
+	merged["tags"] = doc.Tags
+	if doc.Source != "" {
+		merged["source"] = doc.Source
+	}
+	if doc.Note != "" {
+		merged["note"] = doc.Note
+	} else {
+		delete(merged, "note")
+	}
+	if len(doc.Metadata) > 0 {
+		merged["metadata"] = doc.Metadata
+	} else {
+		delete(merged, "metadata")
+	}
+	merged["createdAt"] = doc.CreatedAt
+	merged["updatedAt"] = doc.UpdatedAt
+
+	dataMap := map[string]any{}
+	if existingRaw != nil {
+		if existingData, ok := existingRaw["data"].(map[string]any); ok {
+			for k, v := range existingData {
+				dataMap[k] = v
+			}
+		}
+	}
+	dataMap["definition"] = doc.Data.Definition
+	if len(doc.Data.Representations) > 0 {
+		dataMap["representations"] = doc.Data.Representations
+	} else {
+		delete(dataMap, "representations")
+	}
+	if doc.Data.Voice != nil {
+		voiceMap := map[string]any{}
+		for k, v := range existingVoiceRaw {
+			voiceMap[k] = v
+		}
+		if encodedVoice, err := json.Marshal(doc.Data.Voice); err == nil {
+			var patch map[string]any
+			if json.Unmarshal(encodedVoice, &patch) == nil {
+				if voiceUpdated {
+					for _, field := range []string{"profileId", "voiceKey", "voiceName", "provider", "language", "voiceAge", "timbre", "sampleResourceId", "sampleStorageKey", "sampleUrl", "sampleMimeType", "sampleDurationMs", "instructions"} {
+						delete(voiceMap, field)
+					}
+				}
+				for k, v := range patch {
+					voiceMap[k] = v
+				}
+			}
+		}
+		dataMap["voice"] = voiceMap
+	} else if voiceUpdated || doc.Category != "character" {
+		delete(dataMap, "voice")
+	}
+	merged["data"] = dataMap
+	return merged
+}
+
+// canvasScopedAllowedResources returns nil when caller has workspace-wide resource access
+// (manual UI, external MCP, full-access assistant) and returns the set of resource IDs
+// authorized on the current canvas / existing entity when restricted to canvas mode.
+func canvasScopedAllowedResources(ctx *Context, canvasID string, existingModel *model.Asset) (map[string]bool, error) {
+	if ctx == nil || ctx.Caller.Scope == nil {
+		return nil, nil
+	}
+	probeFull := Op{ID: "canvas.create", Scope: ScopeCanvas, NoTurnCanvas: true}
+	if ctx.Caller.Scope.Allows(&probeFull, json.RawMessage(`{}`)) == nil {
+		return nil, nil
+	}
+	allowed := map[string]bool{}
+	if strings.TrimSpace(canvasID) != "" {
+		rawCanvas, err := ctx.Domain.UserCanvasProject(ctx.UserID, canvasID)
+		if err != nil {
+			return nil, mapDomainError(err)
+		}
+		refs := map[string]struct{}{}
+		_ = assets.CollectOwnedDocumentReferences(string(rawCanvas), refs)
+		for rid := range refs {
+			allowed[rid] = true
+		}
+	}
+	if existingModel != nil {
+		refs := map[string]struct{}{}
+		_ = assets.CollectOwnedDocumentReferences(existingModel.PayloadJSON, refs)
+		for rid := range refs {
+			allowed[rid] = true
+		}
+	}
+	return allowed, nil
+}
+
+func assertResourceAllowedInScope(ctx *Context, rid string, restrictedResources map[string]bool) error {
+	if restrictedResources == nil {
+		return nil
+	}
+	if restrictedResources[rid] {
+		return nil
+	}
+	if ctx != nil && ctx.Caller.Scope != nil {
+		readOp := Op{ID: "file.read", ReadOnly: true, AssistantCanvas: true, Scope: ScopeWorkspaceRead}
+		readParams, _ := json.Marshal(map[string]string{"resourceId": rid})
+		if ctx.Caller.Scope.Allows(&readOp, readParams) == nil {
+			return nil
+		}
+	}
+	return PermissionDenied("resource_out_of_scope", "该资源不属于当前画布或本次对话，无法在画布模式下写入主体卡: "+rid)
+}
+
+func buildValidatedEntityRepresentations(ctx *Context, items []entityUpsertRepInput, restrictedResources map[string]bool) ([]entityRepresentation, error) {
+	if len(items) > maxEntityCardRepresentations {
+		return nil, InvalidArg("too_many_representations", fmt.Sprintf("主体卡最多保存 %d 张参考图", maxEntityCardRepresentations))
+	}
+	seen := map[string]bool{}
+	out := make([]entityRepresentation, 0, len(items))
+	for i, item := range items {
+		rid := strings.TrimSpace(item.ResourceID)
+		if rid == "" {
+			return nil, InvalidArg("invalid_params", "参考图条目缺少 resourceId")
+		}
+		if seen[rid] {
+			continue
+		}
+		if err := assertResourceAllowedInScope(ctx, rid, restrictedResources); err != nil {
+			return nil, err
+		}
+		res, err := ctx.Domain.OwnedReadyResource(ctx.UserID, rid)
+		if err != nil {
+			return nil, mapDomainError(err)
+		}
+		if res == nil {
+			return nil, NotFound("resource_not_found", "参考图资源不存在或尚未就绪: "+rid)
+		}
+		if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(res.MimeType)), "image/") {
+			return nil, InvalidArg("invalid_representation_mime", "主体卡参考图必须是图片资源: "+rid)
+		}
+		seen[rid] = true
+		role := strings.TrimSpace(item.Role)
+		if role == "" {
+			if i == 0 {
+				role = "primary"
+			} else {
+				role = "variant"
+			}
+		}
+		out = append(out, entityRepresentation{
+			ID:         fmt.Sprintf("rep-%s", rid),
+			Role:       role,
+			Label:      strings.TrimSpace(item.Label),
+			URL:        "/api/resources/" + res.ID + "/file",
+			StorageKey: "resource:" + res.ID,
+			ResourceID: res.ID,
+			Width:      res.Width,
+			Height:     res.Height,
+			Notes:      strings.TrimSpace(item.Notes),
+		})
+	}
+	return out, nil
+}
+
+func mergeEntityRepresentations(existing, incoming []entityRepresentation) []entityRepresentation {
+	seen := make(map[string]bool, len(existing)+len(incoming))
+	out := make([]entityRepresentation, 0, len(existing)+len(incoming))
+	for _, item := range existing {
+		key := strings.TrimSpace(item.ResourceID)
+		if key == "" {
+			key = strings.TrimPrefix(strings.TrimSpace(item.StorageKey), "resource:")
+		}
+		if key != "" {
+			seen[key] = true
+		}
+		out = append(out, item)
+	}
+	for _, item := range incoming {
+		key := strings.TrimSpace(item.ResourceID)
+		if key != "" && seen[key] {
+			continue
+		}
+		if key != "" {
+			seen[key] = true
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+func buildValidatedEntityVoice(ctx *Context, input *entityUpsertVoiceInput, existing *entityVoiceBinding, restrictedResources map[string]bool) (*entityVoiceBinding, error) {
+	if input == nil {
+		return nil, nil
+	}
+	binding := &entityVoiceBinding{}
+	if existing != nil {
+		*binding = *existing
+	}
+	switchedVoiceSource := false
+	if input.VoiceKey != nil {
+		next := strings.TrimSpace(*input.VoiceKey)
+		if next != binding.VoiceKey {
+			switchedVoiceSource = true
+		}
+		binding.VoiceKey = next
+	}
+	if input.VoiceName != nil {
+		binding.VoiceName = strings.TrimSpace(*input.VoiceName)
+	}
+	if input.Provider != nil {
+		binding.Provider = strings.TrimSpace(*input.Provider)
+	}
+	if input.Language != nil {
+		binding.Language = strings.TrimSpace(*input.Language)
+	}
+	if input.VoiceAge != nil {
+		binding.VoiceAge = strings.TrimSpace(*input.VoiceAge)
+	}
+	if input.Timbre != nil {
+		binding.Timbre = strings.TrimSpace(*input.Timbre)
+	}
+	if input.Instructions != nil {
+		binding.Instructions = strings.TrimSpace(*input.Instructions)
+	}
+	if input.SampleResourceID != nil {
+		rid := strings.TrimSpace(*input.SampleResourceID)
+		if rid == "" {
+			if binding.SampleResourceID != "" || binding.SampleStorageKey != "" || binding.SampleURL != "" {
+				switchedVoiceSource = true
+			}
+			binding.SampleResourceID = ""
+			binding.SampleStorageKey = ""
+			binding.SampleURL = ""
+			binding.SampleMimeType = ""
+			binding.SampleDurationMs = 0
+		} else {
+			if rid != binding.SampleResourceID {
+				switchedVoiceSource = true
+			}
+			if err := assertResourceAllowedInScope(ctx, rid, restrictedResources); err != nil {
+				return nil, err
+			}
+			res, err := ctx.Domain.OwnedReadyResource(ctx.UserID, rid)
+			if err != nil {
+				return nil, mapDomainError(err)
+			}
+			if res == nil {
+				return nil, NotFound("resource_not_found", "音色参考音频资源不存在或尚未就绪: "+rid)
+			}
+			if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(res.MimeType)), "audio/") {
+				return nil, InvalidArg("invalid_voice_sample_mime", "角色音色样本必须是音频资源: "+rid)
+			}
+			binding.SampleResourceID = res.ID
+			binding.SampleStorageKey = "resource:" + res.ID
+			binding.SampleURL = "/api/resources/" + res.ID + "/file"
+			binding.SampleMimeType = res.MimeType
+			binding.SampleDurationMs = res.DurationMs
+			if binding.Provider == "" {
+				binding.Provider = "custom_sample"
+			}
+		}
+	}
+	if switchedVoiceSource {
+		// Switching voiceKey or sampleResourceId invalidates any prior VoiceProfile link.
+		binding.ProfileID = ""
+	}
+	if binding.VoiceKey == "" && binding.SampleResourceID == "" && binding.SampleURL == "" && binding.VoiceName == "" && binding.Timbre == "" && binding.Instructions == "" {
+		return nil, nil
+	}
+	return binding, nil
+}
+
+func normalizeUniqueTags(tags []string) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, len(tags))
+	for _, raw := range tags {
+		t := strings.TrimSpace(raw)
+		if t == "" || seen[t] {
+			continue
+		}
+		seen[t] = true
+		out = append(out, t)
+	}
+	return out
+}
+
+func normalizeEntityCategory(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "environment":
+		return "environment"
+	case "prop":
+		return "prop"
+	default:
+		return "character"
+	}
+}
+
+func parseEntityAssetDocument(asset *model.Asset) (entityAssetDocument, error) {
+	var doc entityAssetDocument
+	if err := json.Unmarshal([]byte(asset.PayloadJSON), &doc); err != nil {
+		return entityAssetDocument{}, err
+	}
+	if strings.TrimSpace(doc.ID) == "" {
+		doc.ID = asset.ID
+	}
+	if strings.TrimSpace(doc.Kind) == "" {
+		doc.Kind = asset.Kind
+	}
+	if strings.TrimSpace(doc.Category) == "" {
+		doc.Category = string(asset.Category)
+	}
+	doc.Category = normalizeEntityCategory(doc.Category)
+	if strings.TrimSpace(doc.Title) == "" {
+		doc.Title = asset.Title
+	}
+	if doc.Data.Definition == nil {
+		doc.Data.Definition = map[string]any{}
+	}
+	return doc, nil
+}
+
+func preferredEntityCover(reps []entityRepresentation) *entityRepresentation {
+	if len(reps) == 0 {
+		return nil
+	}
+	for _, role := range []string{"primary", "turnaround_sheet", "front"} {
+		for i := range reps {
+			if strings.TrimSpace(reps[i].Role) == role {
+				return &reps[i]
+			}
+		}
+	}
+	return &reps[0]
+}
+
+func entityVoiceHasBinding(category string, voice *entityVoiceBinding) bool {
+	if normalizeEntityCategory(category) != "character" || voice == nil {
+		return false
+	}
+	return strings.TrimSpace(voice.VoiceKey) != "" ||
+		strings.TrimSpace(voice.SampleResourceID) != "" ||
+		strings.TrimSpace(voice.SampleStorageKey) != "" ||
+		strings.TrimSpace(voice.SampleURL) != ""
+}

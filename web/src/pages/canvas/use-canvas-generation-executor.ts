@@ -18,7 +18,9 @@ import { buildTextRewritePrompt } from "@/lib/prompts";
 import { resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { navigateToSettings } from "@/lib/settings-navigation";
-import { resolveEffectiveAudioNodeState } from "@/lib/audio-mode-bundle";
+import { audioModelReferenceLimits, resolveEffectiveAudioNodeState } from "@/lib/audio-mode-bundle";
+import { renderAudioCharacterVoiceBindings } from "@/lib/canvas/generation-reference-contract";
+import { countCharacterCardVoiceSamples } from "@/lib/entity-card";
 import { audioSubmissionCompatibilityError, imageModelAllowsEmptyPrompt, modelGroupReferenceLimits, modelRequestOptions, type ModelRequirements } from "@/lib/model-selection";
 import { referencedAssetIdsInPrompt } from "@/lib/canvas/canvas-resource-references";
 import type { Skill } from "@/services/api/skills";
@@ -311,16 +313,21 @@ export function useCanvasGenerationExecutor({
                                 promptOnly,
                                 { preserveMediaBindings: mode === "video" },
                             );
-                            const requirements = generationModelRequirements(mode, baseContext, sourceNode, generationConfig, preferredReferenceMode, true);
+                            const baseCharacterVoiceAudioCount = countCharacterCardVoiceSamples(baseContext.characterReferences, inputAssets, inputNodes);
+                            const requirements = generationModelRequirements(mode, baseContext, sourceNode, generationConfig, preferredReferenceMode, true, baseCharacterVoiceAudioCount, false);
                             if (requirements?.input) {
                                 const { imageCount = 0, videoCount = 0, audioCount = 0, characterCount = 0 } = requirements.input;
                                 refSummary = `refs=i:${imageCount},v:${videoCount},a:${audioCount},c:${characterCount}`;
                             }
                             generationConfig = buildConfirmedGenerationConfig(inputConfig, sourceNode, mode, requirements, options?.confirmedModelKey);
                             selectedModel = generationConfig.model;
-                            const referenceLimits = modelGroupReferenceLimits(inputConfig, generationConfig.model, mode, requirements);
-                            rawGenerationContext = await waitForCanvasPreparation(() => hydrateNodeGenerationContext(baseContext, projectId, domainProjectId, mode, mode === "video" && Boolean(referenceLimits?.maxAudios), !promptOnly && mode !== "audio", referenceLimits), controller.signal);
-                            const hydratedRequirements = generationModelRequirements(mode, rawGenerationContext, sourceNode, generationConfig, preferredReferenceMode);
+                            const referenceLimits = mode === "audio"
+                                ? audioModelReferenceLimits(inputConfig, generationConfig.model)
+                                : modelGroupReferenceLimits(inputConfig, generationConfig.model, mode, requirements);
+                            const includeCharacterVoiceSamples = (mode === "video" || mode === "audio") && Boolean(referenceLimits?.maxAudios);
+                            rawGenerationContext = await waitForCanvasPreparation(() => hydrateNodeGenerationContext(baseContext, projectId, domainProjectId, mode, includeCharacterVoiceSamples, !promptOnly && mode !== "audio", referenceLimits), controller.signal);
+                            const hydratedCharacterVoiceAudioCount = (rawGenerationContext.characterReferenceBindings || []).filter((item) => item.audioIds.length > 0).length;
+                            const hydratedRequirements = generationModelRequirements(mode, rawGenerationContext, sourceNode, generationConfig, preferredReferenceMode, mode === "audio", hydratedCharacterVoiceAudioCount, true);
                             if (hydratedRequirements?.input) {
                                 const { imageCount = 0, videoCount = 0, audioCount = 0, characterCount = 0 } = hydratedRequirements.input;
                                 refSummary = `refs=i:${imageCount},v:${videoCount},a:${audioCount},c:${characterCount}`;
@@ -389,6 +396,9 @@ export function useCanvasGenerationExecutor({
                             videoGenerationMetadata = buildVideoGenerationMetadata(videoSource, rawGenerationContext, generationConfig);
                             rawGenerationContext = compileNodeGenerationReferences({ ...rawGenerationContext, prompt: effectivePrompt }, generationConfig, videoGenerationMetadata.videoEditOperation);
                             effectivePrompt = rawGenerationContext.prompt;
+                        } else if (mode === "audio" && rawGenerationContext.characterReferenceBindings?.some((item) => item.audioIds.length > 0)) {
+                            const audioBindingsNote = renderAudioCharacterVoiceBindings(rawGenerationContext.characterReferenceBindings, rawGenerationContext);
+                            if (audioBindingsNote) effectivePrompt = [audioBindingsNote, effectivePrompt].filter(Boolean).join("\n\n");
                         }
                         stage = "parameters";
                         let styleMetadata: Record<string, unknown> = {};
@@ -451,7 +461,9 @@ export function useCanvasGenerationExecutor({
                             }
                         }
                         if (mode === "audio" && generationContext.characterReferences.length) {
-                            if (generationContext.characterReferences.length !== 1) {
+                            const voiceSampleChars = (generationContext.characterReferenceBindings || []).filter((item) => item.audioIds.length > 0).length;
+                            const hasVoiceSampleRefs = voiceSampleChars >= generationContext.characterReferences.length;
+                            if (generationContext.characterReferences.length !== 1 && !hasVoiceSampleRefs) {
                                 reportError(new Error("角色配音一次只能引用一个角色卡"));
                                 return;
                             }
@@ -461,7 +473,7 @@ export function useCanvasGenerationExecutor({
                                 reportError(new Error("角色尚未绑定可用声音，无法创建角色配音任务"));
                                 return;
                             }
-                            if (voice) {
+                            if (voice && generationContext.characterReferences.length === 1) {
                                 generationConfig = { ...generationConfig, audioVoice: voice.voiceKey || generationConfig.audioVoice, audioInstructions: [voice.instructions, generationConfig.audioInstructions].filter(Boolean).join("；") };
                             }
                         }
@@ -759,6 +771,8 @@ function generationModelRequirements(
     config: ReturnType<typeof useEffectiveConfig>,
     preferredReferenceMode?: CanvasVideoReferenceMode,
     includeCharacterMinimum = false,
+    characterVoiceAudioCount = 0,
+    characterVoiceSamplesHydrated = false,
 ): ModelRequirements {
     return resolvedCanvasGenerationRequirements(config, sourceNode, mode, {
             textCount: input.textCount,
@@ -766,5 +780,7 @@ function generationModelRequirements(
             videoCount: input.videoCount,
             audioCount: input.audioCount,
             characterCount: includeCharacterMinimum ? input.characterReferences.length : 0,
+            characterVoiceAudioCount,
+            characterVoiceSamplesHydrated,
     }, preferredReferenceMode);
 }

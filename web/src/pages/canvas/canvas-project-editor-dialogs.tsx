@@ -2,7 +2,8 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { lazy, Suspense, useContext, useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { App } from "antd";
 import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
-import { refreshCanvasEntityReferenceNodes } from "@/lib/entity-card";
+import { buildEntityCardDraftFromNode, refreshCanvasEntityReferenceNodes } from "@/lib/entity-card";
+import type { AssetPickerMediaKind } from "@/components/assets/asset-library-picker-modal";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { syncNodeSubtitlesToTimeline } from "@/lib/timeline/timeline-build";
 import { CanvasNodeType } from "@/types/canvas";
@@ -35,6 +36,7 @@ import { CanvasProjectStatusDialogs } from "./canvas-project-status-dialogs";
 
 const AssetPickerModal = lazy(() => import("@/components/canvas/asset-picker-modal").then((module) => ({ default: module.AssetPickerModal })));
 const CanvasEntityReferenceDialog = lazy(() => import("@/components/canvas/canvas-character-reference-modal").then((module) => ({ default: module.CanvasEntityReferenceDialog })));
+const EntityCardModal = lazy(() => import("@/components/assets/entity-card-modal").then((module) => ({ default: module.EntityCardModal })));
 const CanvasFolderBrowserModal = lazy(() => import("@/components/canvas/canvas-folder-browser-modal").then((module) => ({ default: module.CanvasFolderBrowserModal })));
 const CanvasGenerationHistoryPicker = lazy(() => import("@/components/canvas/canvas-generation-history-picker").then((module) => ({ default: module.CanvasGenerationHistoryPicker })));
 const CanvasNodeSearchModal = lazy(() => import("@/components/canvas/canvas-node-search-modal").then((module) => ({ default: module.CanvasNodeSearchModal })));
@@ -105,6 +107,7 @@ export type CanvasProjectEditorDialogsProps = {
         projectOpen: boolean;
         detail?: ProjectDetail;
         initialCategory?: string;
+        initialMediaKind?: AssetPickerMediaKind | "all";
         initialFolderId?: string;
         onCloseProject: () => void;
         onInsertProject: (payloads: InsertAssetPayload[]) => void | Promise<void>;
@@ -395,6 +398,7 @@ export function CanvasProjectEditorDialogs({
                         canvasId={projectId}
                         canvasNodes={nodes}
                         initialCategory={assets.initialCategory}
+                        initialMediaKind={assets.initialMediaKind}
                         initialFolderId={assets.initialFolderId}
                         onClose={assets.onCloseProject}
                         onInsert={assets.onInsertProject}
@@ -402,6 +406,23 @@ export function CanvasProjectEditorDialogs({
                     />
                 </Suspense>
             ) : null}
+            {dialogs.saveAsEntityCardTarget ? (() => {
+                const sourceNode = nodes.find((item) => item.id === dialogs.saveAsEntityCardTarget?.nodeId);
+                if (!sourceNode) return null;
+                return (
+                    <Suspense fallback={null}>
+                        <EntityCardModal
+                            open
+                            mode="create"
+                            initialCategory={dialogs.saveAsEntityCardTarget.category}
+                            initialDraft={buildEntityCardDraftFromNode(sourceNode, dialogs.saveAsEntityCardTarget.category)}
+                            defaultCanvasId={projectId}
+                            canvasNodes={nodes}
+                            onClose={() => dialogs.setSaveAsEntityCardTarget(null)}
+                        />
+                    </Suspense>
+                );
+            })() : null}
         </>
     );
 }

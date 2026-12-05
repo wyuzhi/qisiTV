@@ -164,7 +164,7 @@ func buildLibassForceStyle(width, height int, style *SubtitleStyleOptions) strin
 		outline = max(4, textSize*0.24)
 	}
 	return fmt.Sprintf(
-		"PlayResX=%d,PlayResY=%d,FontSize=%d,MarginL=%d,MarginR=%d,MarginV=%d,PrimaryColour=%s,OutlineColour=%s,BackColour=%s,BorderStyle=%d,Outline=%.2f,Shadow=%.1f,Alignment=%d,WrapStyle=0",
+		"PlayResX=%d,PlayResY=%d,FontSize=%d,MarginL=%d,MarginR=%d,MarginV=%d,PrimaryColour=%s,OutlineColour=%s,BackColour=%s,BorderStyle=%d,Outline=%.2f,Shadow=%.1f,Alignment=%d,WrapStyle=1",
 		width,
 		height,
 		fontSize,

@@ -1,6 +1,6 @@
 import { Button, Input, Popover, Select } from "antd";
 import { Image as ImageIcon, MapPin, Package, Plus, Star, Trash2, Upload, UserRound } from "lucide-react";
-import { useState, type RefObject } from "react";
+import { useState, type ReactNode, type RefObject } from "react";
 
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import {
@@ -35,6 +35,7 @@ type Props = {
     onRemoveRep: (id: string) => void;
     onPickLibraryImage: (img: ImageAsset) => Promise<void> | void;
     onPickCanvasImage: (node: CanvasNodeData) => Promise<void> | void;
+    aiGenerateTrigger?: ReactNode;
 };
 
 export function EntityCardRepresentationsSection({
@@ -53,6 +54,7 @@ export function EntityCardRepresentationsSection({
     onRemoveRep,
     onPickLibraryImage,
     onPickCanvasImage,
+    aiGenerateTrigger,
 }: Props) {
     const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
     const [canvasPickerOpen, setCanvasPickerOpen] = useState(false);
@@ -67,6 +69,7 @@ export function EntityCardRepresentationsSection({
                     <span>参考图（{representations.length}/{MAX_ENTITY_REPRESENTATIONS}）</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
+                    {aiGenerateTrigger}
                     <Button
                         size="small"
                         loading={uploadingImages}

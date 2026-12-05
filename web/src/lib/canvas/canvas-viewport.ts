@@ -128,7 +128,7 @@ function constrainNodePanelPosition(left: number, top: number, viewportSize: { w
     return {
         left: Math.min(Math.max(left, gap), maxLeft),
         top: keepBelowNode
-            ? (avoidBottomDock ? Math.min(top, maxTop) : top)
+            ? (avoidBottomDock ? Math.max(gap, Math.min(top, maxTop)) : top)
             : Math.min(Math.max(top > maxTop ? preferredTop - panelHeight - gap : top, gap), maxTop),
     };
 }

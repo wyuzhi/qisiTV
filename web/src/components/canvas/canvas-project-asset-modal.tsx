@@ -26,6 +26,7 @@ export function CanvasProjectAssetModal({
     canvasId,
     canvasNodes,
     initialCategory = "all",
+    initialMediaKind = "all",
     initialFolderId = "all",
     onClose,
     onInsert,
@@ -36,6 +37,7 @@ export function CanvasProjectAssetModal({
     canvasId?: string;
     canvasNodes?: CanvasNodeData[];
     initialCategory?: string;
+    initialMediaKind?: AssetPickerMediaKind | "all";
     initialFolderId?: string;
     onClose: () => void;
     onInsert: (payloads: InsertAssetPayload[]) => Promise<void> | void;
@@ -141,6 +143,7 @@ export function CanvasProjectAssetModal({
             remoteLibrary={!detail && usesWorkspaceAssetLibraryApi()}
             open={open}
             mediaKinds={["entity", "image", "video", "audio", "text"]}
+            initialMediaKind={initialMediaKind}
             items={pickerItems}
             categoryLabels={{ ...categoryLabels, ...externalAssetSources.categoryLabels }}
             initialCategory={initialCategory}

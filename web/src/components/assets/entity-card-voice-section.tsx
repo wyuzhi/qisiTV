@@ -3,6 +3,7 @@ import { App, Button, Input, Select } from "antd";
 import { AudioLines, Play, Square, Unlink2, Upload, Volume2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { CHARACTER_VOICE_UPLOAD_ACCEPT, isSupportedCharacterVoiceFile } from "@/lib/character-voice-formats";
 import { entityCardVoiceSampleResourceId, entityVoiceHasBinding } from "@/lib/entity-card";
 import { getPlayingAudioVoiceId, previewAudioVoice, stopAudioVoicePreview } from "@/lib/voice-preview-player";
 import { listVoiceProfiles } from "@/services/api/projects";
@@ -136,6 +137,10 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
 
     const handleUploadAudioSample = async (file?: File) => {
         if (!file) return;
+        if (!isSupportedCharacterVoiceFile(file)) {
+            message.warning("不支持该音频格式，请上传 MP3、WAV、M4A、AAC、FLAC、OGG、Opus 或 WebM 音频");
+            return;
+        }
         setUploadingSample(true);
         try {
             const resource = await uploadResourceFile(file, "audio");
@@ -170,7 +175,7 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
             <input
                 ref={audioInputRef}
                 type="file"
-                accept="audio/*,.mp3,.wav,.m4a,.aac,.flac,.ogg"
+                accept={CHARACTER_VOICE_UPLOAD_ACCEPT}
                 className="hidden"
                 onChange={(event) => {
                     const file = event.currentTarget.files?.[0];

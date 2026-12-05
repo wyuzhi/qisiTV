@@ -20,7 +20,7 @@ func TestTypedNilAuthorizerDoesNotFilterOwnerCatalog(t *testing.T) {
 	RegisterDefaultOps(registry)
 
 	listed := registry.List(Caller{Kind: CallerManual, Scope: scope})
-	if len(listed) != 86 {
+	if len(listed) != 87 {
 		t.Fatalf("带类型的空范围不应收窄 owner 目录，得到 %d: %v", len(listed), descriptorIDs(listed))
 	}
 	if !containsOp(listed, "conversation.message.attach") {
@@ -29,7 +29,7 @@ func TestTypedNilAuthorizerDoesNotFilterOwnerCatalog(t *testing.T) {
 	if !containsOp(listed, "canvas.document.commit") || !containsOp(listed, "canvas.document.patch") || !containsOp(listed, "canvas.create") {
 		t.Fatalf("owner 应看到文档提交、增量保存与新建画布: %v", descriptorIDs(listed))
 	}
-	if !containsOp(listed, "asset.list") || !containsOp(listed, "canvas.search") {
+	if !containsOp(listed, "asset.list") || !containsOp(listed, "asset.entity.upsert") || !containsOp(listed, "canvas.search") {
 		t.Fatalf("owner 应看到工作区级操作: %v", descriptorIDs(listed))
 	}
 
@@ -39,8 +39,8 @@ func TestTypedNilAuthorizerDoesNotFilterOwnerCatalog(t *testing.T) {
 	}
 
 	external := registry.List(ExternalCaller(false))
-	if len(external) != 86 {
-		t.Fatalf("外部调用方应看到与 owner 一致的完整操作目录 86，实际 %d: %v", len(external), descriptorIDs(external))
+	if len(external) != 87 {
+		t.Fatalf("外部调用方应看到与 owner 一致的完整操作目录 87，实际 %d: %v", len(external), descriptorIDs(external))
 	}
 	if !containsOp(external, "workspace.settings.get") || !containsOp(external, "workspace.settings.update") {
 		t.Fatalf("外部读写调用方应能发现工作区设置操作: %v", descriptorIDs(external))

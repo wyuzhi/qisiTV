@@ -34,6 +34,7 @@ const REBASABLE_WRITES = new Set([
   'canvas.script.rows.append',
   'canvas.script.row.update',
   'canvas.script.row.remove',
+  'asset.entity.upsert',
 ]);
 
 // 服务端技能脚本上限是 1800 秒；请求超时另留启动、排队和回传结果的余量。

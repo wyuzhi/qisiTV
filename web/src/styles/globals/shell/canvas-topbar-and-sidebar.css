@@ -139,6 +139,14 @@
         opacity: .9;
     }
 
+    .canvas-topbar-canvas-menu-list {
+        display: grid;
+        gap: 4px;
+        max-height: min(60vh, 460px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+
     @media (min-width: 1024px) {
         .canvas-topbar-cluster {
             min-height: 32px;
@@ -174,7 +182,7 @@
 
     .canvas-topbar-canvas-switch {
         min-width: 59px;
-        max-width: 120px;
+        max-width: 180px;
         overflow: hidden;
         justify-content: center;
     }
@@ -222,11 +230,6 @@
     .canvas-topbar-canvas-menu-add:hover,
     .canvas-topbar-canvas-menu-more:hover {
         background: rgba(128, 128, 128, 0.14);
-    }
-
-    .canvas-topbar-canvas-menu-list {
-        display: grid;
-        gap: 4px;
     }
 
     .canvas-topbar-canvas-menu-row {

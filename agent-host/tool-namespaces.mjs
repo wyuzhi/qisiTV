@@ -37,9 +37,9 @@ export const DEFAULT_BEEFTV_NAMESPACES = [
   },
   {
     name: 'library',
-    aliases: ['素材库', '项目', '角色', '风格', '文件'],
-    description: '素材/项目检索、创作设定集与本地文档读写导出',
-    instructions: '复用项目已有素材与设定，长文档用 file_read 分页读取，结构化文本交付物用 file_export 保存下载卡。',
+    aliases: ['素材库', '项目', '角色', '主体卡', '风格', '文件'],
+    description: '主体卡、素材/项目检索与文档导出',
+    instructions: '角色/场景/道具用 asset_entity_upsert；复用素材，长文档 file_read，交付 file_export。',
   },
   {
     name: 'workspace',

@@ -18,6 +18,7 @@ import {
     refreshLocalCanvasProjectIfChanged,
 } from "@/services/local-workspace-repository";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { deriveCanvasTitle as derivePromptCanvasTitle } from "@/lib/canvas/derive-canvas-title";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
@@ -61,16 +62,10 @@ export const COMMERCIAL_WORKFLOW_STARTERS: readonly AssistantPageStarter[] = [
     },
 ];
 
+const COMMERCIAL_WORKFLOW_PROMPTS = COMMERCIAL_WORKFLOW_STARTERS.map((item) => item.prompt);
+
 function deriveCanvasTitle(text: string, starterTitle?: string): string {
-    const firstLine = text
-        .split(/\r?\n/)
-        .map((line) => line.replace(/^#+\s*/, "").trim())
-        .find(Boolean);
-    if (starterTitle && (!firstLine || COMMERCIAL_WORKFLOW_STARTERS.some((item) => item.prompt === text.trim()))) {
-        return starterTitle;
-    }
-    if (!firstLine) return starterTitle || "新创作";
-    return firstLine.length > 28 ? `${firstLine.slice(0, 28)}…` : firstLine;
+    return derivePromptCanvasTitle(text, starterTitle, COMMERCIAL_WORKFLOW_PROMPTS);
 }
 
 export default function CreatePage() {

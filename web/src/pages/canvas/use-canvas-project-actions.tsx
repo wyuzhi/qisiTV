@@ -535,7 +535,7 @@ export function useCanvasProjectActions({
             onOpenDirector: () => createDirectorShot(),
             onUpload: () => handleUploadRequest(),
             onOpenMyAssets: () => timelineAssetInsert.openCanvasAssetLibrary(),
-            onOpenProjectCharacters: () => timelineAssetInsert.openProjectAssets("character"),
+            onOpenProjectCharacters: () => timelineAssetInsert.openProjectAssets("all", undefined, "canvas", "all", "entity"),
             onOpenGenerationHistory: () => setGenerationHistoryOpen(true),
         },
     });

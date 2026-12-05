@@ -197,7 +197,7 @@ func createCanvasNodes(doc map[string]any, drafts []NodeDraft) ([]CreatedNode, e
 			height = 220
 		}
 		metadata := descriptor.Metadata(draft.Prompt)
-		if strings.TrimSpace(draft.Prompt) != "" {
+		if strings.TrimSpace(draft.Prompt) != "" && draft.Type != "text" && draft.Type != "markdown" {
 			metadata["prompt"] = draft.Prompt
 		}
 		if len(draft.PluginData) > 0 {

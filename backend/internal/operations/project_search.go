@@ -2,15 +2,32 @@ package operations
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
+
+	"gorm.io/gorm"
 
 	"infinite-canvas/backend/internal/assistantturns"
 	"infinite-canvas/backend/internal/canvas"
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/repository"
+	localtask "infinite-canvas/backend/internal/task"
+	"infinite-canvas/backend/internal/taskbinding"
 )
+
+func isSkippableSiblingResourceErr(err error) bool {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return true
+	}
+	var bindErr *taskbinding.Error
+	if errors.As(err, &bindErr) {
+		return bindErr.Reason == localtask.MaterializeErrorResourceMissing ||
+			bindErr.Reason == localtask.MaterializeErrorResourceNotReady
+	}
+	return false
+}
 
 type ProjectSearch interface {
 	SearchAgentProject(userID, canvasID, target, query, kind string, page, pageSize int) (any, error)
@@ -29,19 +46,115 @@ func CurrentAgentProject(repo *repository.Repository, activeProject func(userID,
 	return current, nil
 }
 
+// canvasWorkspaceGroupID mirrors web canvasWorkspaceProjectId(): canvases in the
+// same multi-canvas workspace project share payload_json.workspaceProjectId (or
+// default to their own canvas ID when standalone).
+func canvasWorkspaceGroupID(row *model.CanvasProject) string {
+	if row == nil {
+		return ""
+	}
+	trimmed := strings.TrimSpace(row.PayloadJSON)
+	if trimmed != "" && strings.Contains(trimmed, "workspaceProjectId") {
+		var doc struct {
+			WorkspaceProjectID string `json:"workspaceProjectId"`
+		}
+		if json.Unmarshal([]byte(trimmed), &doc) == nil {
+			if wsID := strings.TrimSpace(doc.WorkspaceProjectID); wsID != "" && len(wsID) <= 128 {
+				return wsID
+			}
+		}
+	}
+	return strings.TrimSpace(row.ID)
+}
+
+func verifiedWorkspaceGroupID(repo *repository.Repository, userID string, current *model.CanvasProject) string {
+	groupID := canvasWorkspaceGroupID(current)
+	if groupID == "" || current == nil || groupID == strings.TrimSpace(current.ID) {
+		return groupID
+	}
+	// Require the declared workspace root canvas to exist and belong to userID with empty project_id;
+	// dangling or spoofed root IDs fall back to isolating current to itself.
+	root, err := repo.CanvasProjectForUser(userID, groupID)
+	if err != nil || strings.TrimSpace(root.ProjectID) != "" {
+		return strings.TrimSpace(current.ID)
+	}
+	return groupID
+}
+
+func workspaceSiblingCanvases(repo *repository.Repository, userID string, current *model.CanvasProject) ([]model.CanvasProject, error) {
+	if current == nil {
+		return nil, nil
+	}
+	groupID := verifiedWorkspaceGroupID(repo, userID, current)
+	if groupID == "" {
+		return []model.CanvasProject{*current}, nil
+	}
+	siblings, err := repo.WorkspaceSiblingCanvases(userID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	seenCurrent := false
+	for _, item := range siblings {
+		if item.ID == current.ID {
+			seenCurrent = true
+			break
+		}
+	}
+	if !seenCurrent {
+		siblings = append([]model.CanvasProject{*current}, siblings...)
+	}
+	return siblings, nil
+}
+
+func canvasDisplaySearchTitle(row model.CanvasProject) string {
+	var doc struct {
+		CanvasTitle string `json:"canvasTitle"`
+	}
+	if strings.Contains(row.PayloadJSON, "canvasTitle") && json.Unmarshal([]byte(row.PayloadJSON), &doc) == nil {
+		if ct := strings.TrimSpace(doc.CanvasTitle); ct != "" {
+			return ct
+		}
+	}
+	return row.Title
+}
+
 func ValidateProjectReference(repo *repository.Repository, activeProject func(userID, projectID string) (*model.Project, error), userID, canvasID, kind, id string) error {
 	current, err := CurrentAgentProject(repo, activeProject, userID, canvasID)
 	if err != nil {
 		return err
 	}
 	trimmedID := strings.TrimSpace(id)
-	if current.ProjectID == "" {
-		// 独立画布未关联项目：允许访问属于当前用户且已真实绑定到当前画布文档的素材（含同回合刚生成的产物）。
-		if kind == "asset" && trimmedID != "" {
-			if _, err := repo.AssetForUser(userID, trimmedID); err == nil {
-				associatedAssets, _ := assistantturns.AssociatedReferences(json.RawMessage(current.PayloadJSON))
-				if slices.Contains(associatedAssets, trimmedID) {
+	if strings.TrimSpace(current.ProjectID) == "" {
+		wsGroupID := verifiedWorkspaceGroupID(repo, userID, current)
+		switch kind {
+		case "canvas":
+			if trimmedID != "" {
+				other, err := repo.CanvasProjectForUser(userID, trimmedID)
+				if err == nil && strings.TrimSpace(other.ProjectID) == "" && verifiedWorkspaceGroupID(repo, userID, other) == wsGroupID {
 					return nil
+				}
+			}
+		case "asset":
+			// 允许访问属于当前用户且已真实绑定到当前画布或同一多画布工作区项目任意分集画布的素材（如跨集复用的角色/场景/道具主体卡）。
+			if trimmedID != "" {
+				if _, err := repo.AssetForUser(userID, trimmedID); err == nil {
+					associatedAssets, _ := assistantturns.AssociatedReferences(json.RawMessage(current.PayloadJSON))
+					if slices.Contains(associatedAssets, trimmedID) {
+						return nil
+					}
+					siblings, sibErr := workspaceSiblingCanvases(repo, userID, current)
+					if sibErr != nil {
+						return sibErr
+					}
+					for _, sibling := range siblings {
+						if sibling.ID == current.ID {
+							continue
+						}
+						sibAssets, _ := assistantturns.AssociatedReferences(json.RawMessage(sibling.PayloadJSON))
+						if slices.Contains(sibAssets, trimmedID) {
+							return nil
+						}
+					}
 				}
 			}
 		}
@@ -95,12 +208,25 @@ func SearchProject(
 	result := map[string]any{"canvasId": canvasID, "projectId": current.ProjectID, "page": page, "pageSize": size, "items": []any{}, "total": int64(0), "hasMore": false}
 	items := []any{}
 	if target == "canvas" {
-		if current.ProjectID == "" {
-			if strings.Contains(strings.ToLower(current.Title), strings.ToLower(query)) {
-				result["total"] = int64(1)
-				if page == 1 {
-					items = append(items, map[string]any{"canvasId": current.ID, "title": current.Title, "revision": current.Revision})
+		if strings.TrimSpace(current.ProjectID) == "" {
+			siblings, sibErr := workspaceSiblingCanvases(repo, userID, current)
+			if sibErr != nil {
+				return nil, sibErr
+			}
+			matched := make([]any, 0, len(siblings))
+			lowerQuery := strings.ToLower(query)
+			for _, sib := range siblings {
+				displayTitle := canvasDisplaySearchTitle(sib)
+				if strings.Contains(strings.ToLower(sib.Title), lowerQuery) || strings.Contains(strings.ToLower(displayTitle), lowerQuery) {
+					matched = append(matched, map[string]any{"canvasId": sib.ID, "title": displayTitle, "revision": sib.Revision})
 				}
+			}
+			result["total"] = int64(len(matched))
+			result["hasMore"] = page*size < len(matched)
+			start := (page - 1) * size
+			if start < len(matched) {
+				end := min(start+size, len(matched))
+				items = append(items, matched[start:end]...)
 			}
 		} else {
 			found, err := canvasSvc.UserCanvasProjectsPage(userID, page, size, current.ProjectID, query, "")
@@ -126,11 +252,20 @@ func SearchProject(
 		}
 		result["total"], result["hasMore"] = found.Total, found.HasMore
 	} else {
+		siblings, sibErr := workspaceSiblingCanvases(repo, userID, current)
+		if sibErr != nil {
+			return nil, sibErr
+		}
+		seenAssetIDs := map[string]bool{}
 		ids, _ := assistantturns.AssociatedReferences(json.RawMessage(current.PayloadJSON))
 		if len(ids) > 1000 {
 			return nil, kernel.BadAuthRequest("当前画布关联素材过多，请缩小范围")
 		}
 		for _, id := range ids {
+			if seenAssetIDs[id] {
+				continue
+			}
+			seenAssetIDs[id] = true
 			asset, err := repo.AssetForUser(userID, id)
 			if err != nil {
 				return nil, err
@@ -139,36 +274,88 @@ func SearchProject(
 				items = append(items, map[string]any{"assetId": asset.ID, "title": asset.Title, "kind": asset.Kind})
 			}
 		}
-		var document struct {
-			Nodes []map[string]any `json:"nodes"`
-		}
-		if err := json.Unmarshal([]byte(current.PayloadJSON), &document); err != nil {
-			return nil, err
-		}
-		if len(document.Nodes) > 1000 {
-			return nil, kernel.BadAuthRequest("当前画布节点过多，请缩小范围")
-		}
-		for _, node := range document.Nodes {
-			nodeKind, _ := node["type"].(string)
-			title, _ := node["title"].(string)
-			nodeID, _ := node["id"].(string)
-			if (nodeKind != "image" && nodeKind != "video" && nodeKind != "audio") || (kind != "" && nodeKind != kind) || !strings.Contains(strings.ToLower(title), strings.ToLower(query)) {
+		for _, sibling := range siblings {
+			if sibling.ID == current.ID {
 				continue
 			}
-			raw, _ := json.Marshal(node)
-			resources, err := ReferencedMediaResourceIDs(raw)
-			if err != nil {
-				return nil, err
-			}
-			if len(resources) == 0 || nodeID == "" {
-				continue
-			}
-			for _, id := range resources {
-				if _, err := ownedReadyResource(userID, id); err != nil {
+			sibIDs, _ := assistantturns.AssociatedReferences(json.RawMessage(sibling.PayloadJSON))
+			for _, id := range sibIDs {
+				if seenAssetIDs[id] || len(seenAssetIDs) >= 1000 {
+					continue
+				}
+				seenAssetIDs[id] = true
+				asset, err := repo.AssetForUser(userID, id)
+				if err != nil {
+					if errors.Is(err, gorm.ErrRecordNotFound) {
+						continue
+					}
 					return nil, err
 				}
+				if (kind == "" || asset.Kind == kind) && strings.Contains(strings.ToLower(asset.Title), strings.ToLower(query)) {
+					items = append(items, map[string]any{"assetId": asset.ID, "title": asset.Title, "kind": asset.Kind})
+				}
 			}
-			items = append(items, map[string]any{"nodeId": nodeID, "title": title, "kind": nodeKind, "resourceIds": resources})
+		}
+		// Scan the current canvas first so earlier sibling episodes with many nodes can never starve it.
+		orderedCanvases := make([]model.CanvasProject, 0, len(siblings))
+		orderedCanvases = append(orderedCanvases, *current)
+		for _, sibling := range siblings {
+			if sibling.ID != current.ID {
+				orderedCanvases = append(orderedCanvases, sibling)
+			}
+		}
+		scannedNodes := 0
+		for _, docCanvas := range orderedCanvases {
+			var document struct {
+				Nodes []map[string]any `json:"nodes"`
+			}
+			if err := json.Unmarshal([]byte(docCanvas.PayloadJSON), &document); err != nil {
+				if docCanvas.ID == current.ID {
+					return nil, err
+				}
+				continue
+			}
+			if docCanvas.ID == current.ID && len(document.Nodes) > 1000 {
+				return nil, kernel.BadAuthRequest("当前画布节点过多，请缩小范围")
+			}
+			for _, node := range document.Nodes {
+				if scannedNodes >= 1000 {
+					break
+				}
+				scannedNodes++
+				nodeKind, _ := node["type"].(string)
+				title, _ := node["title"].(string)
+				nodeID, _ := node["id"].(string)
+				if (nodeKind != "image" && nodeKind != "video" && nodeKind != "audio") || (kind != "" && nodeKind != kind) || !strings.Contains(strings.ToLower(title), strings.ToLower(query)) {
+					continue
+				}
+				raw, _ := json.Marshal(node)
+				resources, err := ReferencedMediaResourceIDs(raw)
+				if err != nil {
+					return nil, err
+				}
+				if len(resources) == 0 || nodeID == "" {
+					continue
+				}
+				skipMissing := false
+				for _, rid := range resources {
+					if _, err := ownedReadyResource(userID, rid); err != nil {
+						if docCanvas.ID != current.ID && isSkippableSiblingResourceErr(err) {
+							skipMissing = true
+							break
+						}
+						return nil, err
+					}
+				}
+				if skipMissing {
+					continue
+				}
+				entry := map[string]any{"nodeId": nodeID, "title": title, "kind": nodeKind, "resourceIds": resources}
+				if docCanvas.ID != current.ID {
+					entry["canvasId"] = docCanvas.ID
+				}
+				items = append(items, entry)
+			}
 		}
 		result["total"], result["hasMore"] = int64(len(items)), page*size < len(items)
 		start := (page - 1) * size

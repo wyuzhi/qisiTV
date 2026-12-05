@@ -85,6 +85,12 @@ export function setCanvasLodRedrawListener(listener: (() => void) | null) {
     redrawListener = listener;
 }
 
+export function isEntityCardLodThumbnailNode(node: CanvasNodeData) {
+    return node.type === CanvasNodeType.Text
+        && node.metadata?.workflowKind === "character"
+        && Boolean(node.metadata?.characterAssetId && (node.metadata?.characterCoverUrl || node.metadata?.storageKey));
+}
+
 export function canvasLodThumbnailKey(node: CanvasNodeData) {
     const metadata = node.metadata;
     if (node.type === CanvasNodeType.Image) {
@@ -94,6 +100,10 @@ export function canvasLodThumbnailKey(node: CanvasNodeData) {
     if (node.type === CanvasNodeType.Video) {
         const identity = metadata?.videoPreview?.storageKey || canvasNodeVideoPreviewUrl(node) || metadata?.storageKey || metadata?.content || "";
         return identity ? `video:${identity}` : "";
+    }
+    if (isEntityCardLodThumbnailNode(node)) {
+        const identity = metadata?.storageKey || metadata?.characterCoverUrl || "";
+        return identity ? `entity:${identity}` : "";
     }
     return "";
 }
@@ -193,7 +203,8 @@ function pumpQueue() {
 export function prewarmCanvasLodThumbnails(nodes: readonly CanvasNodeData[]) {
     if (typeof window === "undefined") return;
     for (const node of nodes) {
-        if ((node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video) || (!node.metadata?.content && !node.metadata?.previewContent)) continue;
+        const isEntityCover = isEntityCardLodThumbnailNode(node);
+        if (!isEntityCover && ((node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video) || (!node.metadata?.content && !node.metadata?.previewContent))) continue;
         if (node.type === CanvasNodeType.Video && !canLoadVideoThumbnail(node)) continue;
         const key = canvasLodThumbnailKey(node);
         if (!key || entries.has(key) || prewarmQueuedKeys.has(key)) continue;
@@ -243,9 +254,12 @@ async function loadThumbnail(node: CanvasNodeData): Promise<CanvasLodThumbnail |
 
 async function resolveImageThumbnailUrl(node: CanvasNodeData) {
     const metadata = node.metadata;
+    const isEntityCover = isEntityCardLodThumbnailNode(node);
     const storageKey = metadata?.storageKey || "";
-    const content = metadata?.content || "";
-    const fallback = metadata?.previewContent || (metadata?.importSource?.provider === "libtv" ? buildLibTVImagePreviewUrl(content) : content);
+    const content = isEntityCover ? (metadata?.characterCoverUrl || "") : (metadata?.content || "");
+    const fallback = isEntityCover
+        ? content
+        : (metadata?.previewContent || (metadata?.importSource?.provider === "libtv" ? buildLibTVImagePreviewUrl(content) : content));
     const resourceId = ownedResourceIdFromMediaRef(storageKey, content);
     if (resourceId) {
         if (canUseSameOriginResourceAsset()) {

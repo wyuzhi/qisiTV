@@ -175,39 +175,14 @@ export async function hydrateNodeGenerationContext(
     const resolvedCharacterVersions = details.map((detail) => ({ assetId: detail.assetId, versionId: detail.versionId }));
     const resolvedCharacterVoices = details.flatMap((detail) => (detail.voice ? [detail.voice] : []));
 
-    const shouldIncludeEntityImages =
-        mode !== "audio" ||
-        (!resolvedCharacterVoices.some((voice) => Boolean(voice.voiceKey)) &&
-            context.referenceImages.length === 0 &&
-            context.referenceAudios.length === 0);
-    if (shouldIncludeEntityImages) {
-        const maxEntityImages = mode === "audio" ? 1 : selected.length + Math.max(0, remainingBudget - selected.length);
-        const entityImages = [...selected, ...supplements.slice(0, Math.max(0, remainingBudget - selected.length))]
-            .slice(0, maxEntityImages)
-            .map((representation, index) => {
-                const storageKey = representation.storageKey || (representation.resourceId ? resourceStorageKey(representation.resourceId) : undefined);
-                const dataUrl = storageKey ? "" : (representation.url || "");
-                return {
-                    id: `character-reference-${index + 1}`,
-                    sourceNodeId: representation.sourceNodeId,
-                    name: `character-reference-${index + 1}.png`,
-                    type: "image/png",
-                    dataUrl,
-                    ...(representation.url ? { url: representation.url } : {}),
-                    ...(storageKey ? { storageKey } : {}),
-                } satisfies ReferenceImage;
-            });
-        referenceImages = [...referenceImages, ...entityImages];
-    }
-
     const usedAudioKeys = new Set<string>(
         context.referenceAudios
             .map((audio) => resourceIdFromStorageKey(audio.storageKey) || audio.url || "")
             .filter(Boolean),
     );
     const voiceSamples: ResolvedCharacterVoice[] = [];
-    // 视频模型接收声音样本；独立配音任务仍通过 voiceKey 选音色，不能把两种协议混用。
-    if (mode === "video" && includeCharacterVoiceSamples) {
+    // 视频模型与支持参考音频的配音模型（如 Seed Audio 1.5）均可直接消费角色卡绑定的声音样本。
+    if ((mode === "video" || mode === "audio") && includeCharacterVoiceSamples) {
         resolvedCharacterVoices.forEach((voice) => {
             const sampleKey = voice.sampleResourceId || voice.sampleUrl?.trim() || "";
             if (!sampleKey || usedAudioKeys.has(sampleKey)) return;
@@ -248,16 +223,44 @@ export async function hydrateNodeGenerationContext(
         }),
     );
     const referenceAudios = [...context.referenceAudios, ...characterVoiceAudios];
+
+    // 音频模式下，只要角色卡已绑定声音样本或预设 voiceKey，就优先走声音参考，避免回退塞入角色肖像图。
+    const shouldIncludeEntityImages =
+        mode !== "audio" ||
+        (!resolvedCharacterVoices.some((voice) => Boolean(voice.voiceKey)) &&
+            characterVoiceAudios.length === 0 &&
+            context.referenceImages.length === 0 &&
+            referenceAudios.length === 0);
+    if (shouldIncludeEntityImages) {
+        const maxEntityImages = mode === "audio" ? 1 : selected.length + Math.max(0, remainingBudget - selected.length);
+        const entityImages = [...selected, ...supplements.slice(0, Math.max(0, remainingBudget - selected.length))]
+            .slice(0, maxEntityImages)
+            .map((representation, index) => {
+                const storageKey = representation.storageKey || (representation.resourceId ? resourceStorageKey(representation.resourceId) : undefined);
+                const dataUrl = storageKey ? "" : (representation.url || "");
+                return {
+                    id: `character-reference-${index + 1}`,
+                    sourceNodeId: representation.sourceNodeId,
+                    name: `character-reference-${index + 1}.png`,
+                    type: "image/png",
+                    dataUrl,
+                    ...(representation.url ? { url: representation.url } : {}),
+                    ...(storageKey ? { storageKey } : {}),
+                } satisfies ReferenceImage;
+            });
+        referenceImages = [...referenceImages, ...entityImages];
+    }
     const voiceBlocks = mode === "video" ? resolvedCharacterVoices.map(compileResolvedVoicePrompt) : [];
 
     // 角色/主体图可能被普通图片和其他主体的主图隔开；声音样本也可能已作为普通音频连接。
     // 必须从最终发送数组取编号，不能用主体序号推算图片/音频序号。
+    const includeAudioBindings = mode === "video" || (mode === "audio" && characterVoiceAudios.length > 0);
     const characterBindings = details.map((detail, index) => {
         const reference = context.characterReferences[index]!;
         const imageIds = referenceImages.filter((image) => image.sourceNodeId === reference.nodeId).map((image) => image.id);
         const sampleResourceId = detail.voice?.sampleResourceId;
         const sampleUrl = detail.voice?.sampleUrl?.trim();
-        const audioIds = mode === "video" && (sampleResourceId || sampleUrl)
+        const audioIds = includeAudioBindings && (sampleResourceId || sampleUrl)
             ? referenceAudios
                   .filter((audio) =>
                       sampleResourceId
@@ -273,7 +276,7 @@ export async function hydrateNodeGenerationContext(
         ...context,
         // promptOnly 不追加主体设定，但已发送媒体的身份绑定不能被一起丢弃。
         prompt: [context.prompt.trim(), ...(includeCharacterPrompt ? [...entityBlocks, ...voiceBlocks] : [])].filter(Boolean).join("\n\n"),
-        characterReferenceBindings: mode === "video" ? characterBindings : undefined,
+        characterReferenceBindings: includeAudioBindings ? characterBindings : undefined,
         referenceImages,
         referenceAudios,
         resolvedCharacterVersions,

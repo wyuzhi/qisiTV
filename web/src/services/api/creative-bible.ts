@@ -24,6 +24,7 @@ export type CreativeBibleLocation = {
 export type CreativeBible = {
     scopeKind: "project" | "canvas";
     scopeId: string;
+    shared?: boolean;
     title?: string;
     logline?: string;
     visualStyle?: string;

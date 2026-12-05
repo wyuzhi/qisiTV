@@ -99,3 +99,17 @@ export function renderCharacterReferenceBindings(bindings: CharacterReferenceBin
         ].filter(Boolean).join("");
     }).join("\n")}`;
 }
+
+export function renderAudioCharacterVoiceBindings(bindings: CharacterReferenceBinding[], context: ReferenceContext): string {
+    const lines = bindings.flatMap((binding) => {
+        const audios = binding.audioIds
+            .map((id) => {
+                const index = context.referenceAudios.findIndex((item) => item.id === id);
+                return index >= 0 ? `@音频${index + 1}` : "";
+            })
+            .filter(Boolean);
+        if (!audios.length) return [];
+        return [`@角色${binding.role}（「${binding.name}」）音色参考 ${audios.join("、")}。`];
+    });
+    return lines.length ? `【角色音色参考】\n${lines.join("\n")}` : "";
+}

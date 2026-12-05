@@ -3,6 +3,7 @@ import { App, Button, Input, Select } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { assetFolderQueryKey, assetLibraryQueryKey, assetPickerQueryKey } from "@/components/assets/asset-view-session";
+import { EntityCardAiGeneratePopover } from "@/components/assets/entity-card-ai-generate-popover";
 import { EntityCardRepresentationsSection, EntityCategoryGlyph } from "@/components/assets/entity-card-representations-section";
 import { EntityCardVoiceSection } from "@/components/assets/entity-card-voice-section";
 import { AppModal } from "@/components/ui/product/app-modal";
@@ -17,6 +18,7 @@ import {
     entityCardCover,
     entityCardRepresentations,
     normalizeEntityCategory,
+    type EntityCardInitialDraft,
 } from "@/lib/entity-card";
 import { resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
 import { formatIndentedFolderOptions, listWorkspaceAssetFolders } from "@/services/workspace-asset-folders";
@@ -31,6 +33,7 @@ type Props = {
     asset?: EntityAsset | null;
     initialCategory?: EntityCategory;
     initialFolderId?: string;
+    initialDraft?: EntityCardInitialDraft | null;
     defaultCanvasId?: string;
     defaultProjectName?: string;
     canvasNodes?: CanvasNodeData[];
@@ -83,6 +86,7 @@ export function EntityCardModal({
     asset,
     initialCategory = "character",
     initialFolderId = "",
+    initialDraft = null,
     defaultCanvasId,
     defaultProjectName = "",
     canvasNodes = [],
@@ -98,6 +102,8 @@ export function EntityCardModal({
     const draftEntityIdRef = useRef<string>("");
     const initializedSessionKeyRef = useRef<string>("");
     const assetRef = useRef(asset);
+    const initialDraftRef = useRef(initialDraft);
+    initialDraftRef.current = initialDraft;
     assetRef.current = asset;
 
     const [category, setCategory] = useState<EntityCategory>(initialCategory);
@@ -155,7 +161,8 @@ export function EntityCardModal({
             initializedSessionKeyRef.current = "";
             return;
         }
-        const sessionKey = `${mode}:${assetIdKey}:${initialCategory}:${initialFolderId}:${defaultProjectName}`;
+        const draftKey = initialDraft?.representation?.storageKey || initialDraft?.representation?.url || initialDraft?.title || "";
+        const sessionKey = `${mode}:${assetIdKey}:${initialCategory}:${initialFolderId}:${defaultProjectName}:${draftKey}`;
         if (initializedSessionKeyRef.current === sessionKey) return;
         initializedSessionKeyRef.current = sessionKey;
 
@@ -183,17 +190,21 @@ export function EntityCardModal({
             });
             return;
         }
+        const draft = initialDraftRef.current;
         draftEntityIdRef.current = createClientId();
         setCategory(initialCategory);
-        setTitle("");
+        setTitle(draft?.title || "");
         setTagsInput("");
         setFolderId(initialFolderId && !initialFolderId.startsWith("builtin:") && initialFolderId !== "all" && initialFolderId !== "uncategorized" ? initialFolderId : "");
         setProjectName(defaultProjectName);
-        setDefinition(buildInitialDefinition(null));
+        setDefinition({ ...buildInitialDefinition(null), ...(draft?.definition || {}) });
         setRepresentations([]);
         setSelectedRepId(null);
         setVoice({});
-    }, [open, mode, assetIdKey, initialCategory, initialFolderId, defaultProjectName]);
+        if (draft?.representation) {
+            void ensurePersistableImageRep(draft.representation);
+        }
+    }, [open, mode, assetIdKey, initialCategory, initialFolderId, defaultProjectName, initialDraft?.representation?.storageKey, initialDraft?.representation?.url, initialDraft?.title]);
 
     const activeRep = useMemo(
         () => representations.find((item) => item.id === selectedRepId) || representations[0] || null,
@@ -225,6 +236,7 @@ export function EntityCardModal({
         url?: string;
         width?: number;
         height?: number;
+        role?: string;
         label?: string;
     }) => {
         const resourceId = resourceIdFromStorageKey(input.storageKey);
@@ -235,6 +247,7 @@ export function EntityCardModal({
                 resourceId,
                 width: input.width,
                 height: input.height,
+                role: input.role,
                 label: input.label,
             });
             return;
@@ -252,6 +265,7 @@ export function EntityCardModal({
                     resourceId: uploaded.id,
                     width: uploaded.width || input.width,
                     height: uploaded.height || input.height,
+                    role: input.role,
                     label: input.label,
                 });
             } catch (error) {
@@ -265,6 +279,7 @@ export function EntityCardModal({
             url: rawUrl,
             width: input.width,
             height: input.height,
+            role: input.role,
             label: input.label,
         });
     };
@@ -518,6 +533,26 @@ export function EntityCardModal({
                 <div className="grid min-h-0 flex-1 grid-rows-[minmax(260px,42%)_minmax(0,1fr)] md:grid-cols-[minmax(0,1.15fr)_minmax(380px,1fr)] md:grid-rows-1">
                     <EntityCardRepresentationsSection
                         category={category}
+                        aiGenerateTrigger={
+                            <EntityCardAiGeneratePopover
+                                category={category}
+                                title={title}
+                                definition={definition}
+                                primaryRep={representations[0] || null}
+                                disabled={remainingSlots <= 0 || uploadingImages || saving}
+                                projectId={defaultCanvasId}
+                                onGenerated={(rep) => {
+                                    void ensurePersistableImageRep({
+                                        url: rep.url || "",
+                                        storageKey: rep.storageKey,
+                                        width: rep.width,
+                                        height: rep.height,
+                                        role: rep.role,
+                                        label: rep.label,
+                                    });
+                                }}
+                            />
+                        }
                         title={title}
                         representations={representations}
                         activeRep={activeRep}

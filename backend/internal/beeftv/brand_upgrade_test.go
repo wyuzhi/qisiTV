@@ -64,11 +64,11 @@ func TestBrandUpgradePreservesEncryptedIssuerAndRedactsUI(t *testing.T) {
 			if err := svc.OpenWallet(); err != nil {
 				t.Fatal(err)
 			}
-			if opened != origin+WalletPath {
-				t.Fatalf("wallet = %s", opened)
+			if opened != ProductionOrigin+WalletPath {
+				t.Fatalf("wallet = %s, want %s", opened, ProductionOrigin+WalletPath)
 			}
-			if gotSummaryWallet := svc.Status().WalletURL; gotSummaryWallet != origin+WalletPath {
-				t.Fatalf("summary wallet = %s, want %s", gotSummaryWallet, origin+WalletPath)
+			if gotSummaryWallet := svc.Status().WalletURL; gotSummaryWallet != ProductionOrigin+WalletPath {
+				t.Fatalf("summary wallet = %s, want %s", gotSummaryWallet, ProductionOrigin+WalletPath)
 			}
 			reloaded, err := loadState(dir)
 			if err != nil || reloaded.EncryptedAPIKey != encrypted {

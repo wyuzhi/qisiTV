@@ -16,6 +16,64 @@ function drawRoundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w:
     ctx.closePath();
 }
 
+const CJK_PREFERRED_BREAK_PUNCTUATION = new Set(["，", "。", "！", "？", "；", "：", "、"]);
+const ASCII_PREFERRED_BREAK_CHARS = new Set([",", ".", "!", "?", ";", ":", " "]);
+const NO_LINE_START_PUNCTUATION = new Set(["，", "。", "！", "？", "；", "：", "、", "）", "》", "」", "』", "”", ",", ".", "!", "?", ";", ":", ")"]);
+
+export function wrapSubtitleLines(
+    text: string,
+    measureWidth: (value: string) => number,
+    maxLineWidth: number,
+): string[] {
+    const lines: string[] = [];
+    for (const paragraph of text.split(/\r?\n/)) {
+        const chars = Array.from(paragraph);
+        if (!chars.length) {
+            lines.push("");
+            continue;
+        }
+        let start = 0;
+        while (start < chars.length) {
+            const remaining = chars.slice(start).join("");
+            if (measureWidth(remaining) <= maxLineWidth) {
+                lines.push(remaining.trimEnd());
+                break;
+            }
+            let fitEnd = start + 1;
+            while (fitEnd < chars.length && measureWidth(chars.slice(start, fitEnd + 1).join("")) <= maxLineWidth) {
+                fitEnd += 1;
+            }
+            const fitLen = fitEnd - start;
+            const minPreferredEnd = start + Math.max(1, Math.floor(fitLen * 0.35));
+            let breakAt = -1;
+            for (let idx = fitEnd; idx >= minPreferredEnd; idx -= 1) {
+                if (CJK_PREFERRED_BREAK_PUNCTUATION.has(chars[idx - 1]) && (idx >= chars.length || !NO_LINE_START_PUNCTUATION.has(chars[idx]))) {
+                    breakAt = idx;
+                    break;
+                }
+            }
+            if (breakAt === -1) {
+                for (let idx = fitEnd; idx >= minPreferredEnd; idx -= 1) {
+                    if (ASCII_PREFERRED_BREAK_CHARS.has(chars[idx - 1])) {
+                        breakAt = idx;
+                        break;
+                    }
+                }
+            }
+            if (breakAt === -1) {
+                breakAt = fitEnd;
+                while (breakAt > start + 1 && breakAt < chars.length && NO_LINE_START_PUNCTUATION.has(chars[breakAt])) {
+                    breakAt -= 1;
+                }
+            }
+            lines.push(chars.slice(start, breakAt).join("").trimEnd());
+            start = breakAt;
+            while (start < chars.length && chars[start] === " ") start += 1;
+        }
+    }
+    return lines;
+}
+
 /** Rasterize with the browser's installed fallback fonts; FFmpeg's virtual FS has no system fonts. */
 export async function rasterizeTimelineSubtitle(
     text: string,
@@ -41,18 +99,7 @@ export async function rasterizeTimelineSubtitle(
     ctx.textAlign = "center";
     ctx.textBaseline = "bottom";
 
-    const lines: string[] = [];
-    for (const paragraph of text.split(/\r?\n/)) {
-        let line = "";
-        for (const char of paragraph) {
-            if (line && ctx.measureText(line + char).width > lineWidth) {
-                lines.push(line);
-                line = "";
-            }
-            line += char;
-        }
-        lines.push(line);
-    }
+    const lines = wrapSubtitleLines(text, (value) => ctx.measureText(value).width, lineWidth);
     const blockHeight = lines.length * lineStep;
     if (blockHeight > height * 0.8) throw new Error("字幕过长，请拆分后导出");
 

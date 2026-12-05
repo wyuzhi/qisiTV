@@ -249,12 +249,14 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
         };
     }, [open]);
 
+    const assetTotalCount = (showLibrary ? libraryAssets.length : 0) + canvasImages.length;
     const dockItems: FloatingDockEntry[] = [
         {
             id: "asset-tray-toggle",
-            label: open ? "收起素材空间" : `打开素材空间，共 ${(showLibrary ? libraryAssets.length : 0) + canvasImages.length} 项`,
+            label: open ? "收起素材空间" : `打开素材空间，共 ${assetTotalCount} 项`,
             displayLabel: libtvReadonlyDense ? "" : "资产管理",
-            icon: libtvReadonlyDense ? <CircleUserRound /> : <span className="relative"><Images /><span className="absolute -right-1.5 -top-1.5 min-w-3 rounded-full px-0.5 text-center text-[var(--fs-nano)] font-bold leading-3" style={{ background: theme.accent.primary, color: theme.accent.onPrimary }}>{(showLibrary ? libraryAssets.length : 0) + canvasImages.length}</span></span>,
+            icon: libtvReadonlyDense ? <CircleUserRound /> : <Images />,
+            badge: libtvReadonlyDense ? undefined : assetTotalCount,
             active: open,
             onClick: () => {
                 bringToFront();
@@ -490,7 +492,7 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
                 className="canvas-floating-dock canvas-asset-tray-dock"
                 style={{
                     ...canvasDockStyle(theme),
-                    width: desktopDockLabels ? 92 : 30,
+                    width: desktopDockLabels ? "auto" : 30,
                     minWidth: desktopDockLabels ? 92 : 30,
                     flex: "0 0 auto",
                     ...(desktopDockLabels ? { background: "transparent", borderColor: "transparent", boxShadow: "none" } : {}),

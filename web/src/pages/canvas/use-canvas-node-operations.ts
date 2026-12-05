@@ -5,7 +5,7 @@ import { nanoid } from "nanoid";
 
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
 import { FOLDER_COLLAPSED_HEIGHT, FOLDER_COLLAPSED_WIDTH, FRAME_HEADER_HEIGHT, getFrameChildIds, getFrameChildren, isFrameNode, packNodesIntoCollapsedFolder } from "@/lib/canvas/canvas-frame";
-import { alignCanvasNodes, layoutCanvasAuto, layoutCanvasFlow, layoutCanvasNodes, nextCanvasVersionLabel, spreadCanvasNodes, type CanvasAlignmentMode } from "@/lib/canvas/canvas-layout";
+import { alignCanvasNodes, findNonOverlappingNodeCenter, layoutCanvasAuto, layoutCanvasFlow, layoutCanvasNodes, nextCanvasVersionLabel, spreadCanvasNodes, type CanvasAlignmentMode } from "@/lib/canvas/canvas-layout";
 import { applyCanvasConnectionPromptSync } from "@/lib/canvas/canvas-resource-references";
 import { createCanvasNode, isHiddenBatchChild, removeCanvasNodes } from "@/lib/canvas/canvas-project-domain";
 import { CANVAS_NODES_CLIPBOARD_PREFIX, CANVAS_NODES_JSON_CLIPBOARD_PREFIX } from "@/lib/canvas/canvas-clipboard";
@@ -173,9 +173,10 @@ export function useCanvasNodeOperations({
                     ? newCanvasMediaGeneratorMetadata(effectiveConfig, type === CanvasNodeType.Image ? "image" : type === CanvasNodeType.Video ? "video" : "audio")
                 : undefined;
         const center = position || getCanvasCenter();
-        // Only menu-created nodes use the implicit canvas center; explicit
-        // canvas/connection coordinates remain untouched.
-        const creationPosition = position || center;
+        // Only menu-created nodes use the implicit canvas center; find open
+        // space nearby so newly created cards do not pile on top of existing ones.
+        const defaultSize = NODE_DEFAULT_SIZE[type as keyof typeof NODE_DEFAULT_SIZE] ?? { width: 320, height: 220 };
+        const creationPosition = position || findNonOverlappingNodeCenter(center, defaultSize, nodesRef.current);
         const node = createCanvasNode(type, creationPosition, metadata);
         // Keep the processing controls below the card within the initial view.
         if (type === CanvasNodeType.Upscale && !position) node.position.y -= 220 / Math.max(0.5, viewportScale || 1);
@@ -253,20 +254,20 @@ export function useCanvasNodeOperations({
     const autoArrangeCanvasNodes = useCallback(() => {
         const currentNodes = nodesRef.current;
         const selectedIds = selectedNodeIdsRef.current;
-        const hasSelection = selectedIds.size > 0;
-        const candidates = currentNodes.filter((node) => {
-            if (node.metadata?.locked || isFrameNode(node) || isHiddenBatchChild(node, currentNodes)) return false;
-            if (hasSelection) return selectedIds.has(node.id);
-            return !node.parentId;
-        });
+        const arrangeable = currentNodes.filter((node) => !node.metadata?.locked && !isFrameNode(node) && !isHiddenBatchChild(node, currentNodes));
+        const selectedArrangeable = selectedIds.size > 0 ? arrangeable.filter((node) => selectedIds.has(node.id)) : [];
+        // Only scope arrangement to selection when 2+ nodes are explicitly
+        // multi-selected; with 0 or 1 selected node, tidy the whole canvas.
+        const arrangeSelection = selectedArrangeable.length >= 2;
+        const candidates = arrangeSelection ? selectedArrangeable : arrangeable.filter((node) => !node.parentId);
         if (candidates.length < 2) {
-            message.info(hasSelection ? "请至少选择两个可整理节点" : "画布中至少需要两个可整理节点");
+            message.info("画布中至少需要两个可整理节点");
             return;
         }
 
         const positions = layoutCanvasAuto(candidates, connectionsRef.current);
         commitNodes(currentNodes.map((node) => positions.has(node.id) ? { ...node, position: positions.get(node.id)! } : node));
-        message.success(hasSelection ? "已按媒体分类整理选中节点" : "已按媒体分类整理画布");
+        message.success(arrangeSelection ? "已按媒体分类整理选中节点" : "已按媒体分类整理画布");
     }, [commitNodes, connectionsRef, message, nodesRef, selectedNodeIdsRef]);
 
     const spreadSelectedNodes = useCallback(() => {

@@ -525,7 +525,7 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                             onWheelBehaviorChange={changeWheelBehavior}
                             onShowImageInfoChange={setShowImageInfo}
                             onOpenMyAssets={() => timelineAssetInsert.openCanvasAssetLibrary()}
-                            onOpenProjectCharacters={() => timelineAssetInsert.openProjectAssets("character")}
+                            onOpenProjectCharacters={() => timelineAssetInsert.openProjectAssets("all", undefined, "canvas", "all", "entity")}
                             onOpenGenerationHistory={() => setGenerationHistoryOpen(true)}
                             shortcutRequestNonce={shortcutRequestNonce}
                         />
@@ -573,7 +573,7 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                 onOpenDirector={(position) => createDirectorShot(position)}
                 onUpload={(nodeId, position) => uploads.handleUploadRequest(nodeId, position)}
                 onOpenAssets={timelineAssetInsert.openCanvasAssetLibrary}
-                onOpenProjectCharacters={(position) => timelineAssetInsert.openProjectAssets("character", position)}
+                onOpenProjectCharacters={(position) => timelineAssetInsert.openProjectAssets("all", position, "canvas", "all", "entity")}
                 onOpenGenerationHistory={() => setGenerationHistoryOpen(true)}
                 onUndo={undoCanvas}
                 onRedo={redoCanvas}
@@ -609,6 +609,7 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                 onVideoDubbing={readOnly ? undefined : mediaTools.openVideoDubbing}
                 onVideoTranslation={readOnly ? undefined : mediaTools.openVideoTranslation}
                 onSendToTimeline={readOnly ? undefined : (node) => dialogs.setTimelineNodeId(node.id)}
+                onSaveAsEntityCard={readOnly ? undefined : (node, category) => dialogs.setSaveAsEntityCardTarget({ nodeId: node.id, category })}
                 onSaveWorkflow={readOnly ? undefined : () => props.workflowsRef.current?.saveSelection()}
             />
         </>

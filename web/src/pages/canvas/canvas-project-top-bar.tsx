@@ -396,7 +396,7 @@ export function CanvasTopBar({
                     >
                         <button
                             type="button"
-                            className="canvas-topbar-canvas-switch canvas-topbar-action inline-flex h-7 max-w-[120px] shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap rounded-md px-1 text-xs opacity-75 hover:opacity-100"
+                            className="canvas-topbar-canvas-switch canvas-topbar-action inline-flex h-7 max-w-[180px] shrink-0 items-center gap-1 overflow-hidden whitespace-nowrap rounded-md px-1 text-xs opacity-75 hover:opacity-100"
                             style={{ color: theme.node.text }}
                             aria-label="切换画布"
                             title={currentCanvasLabel}

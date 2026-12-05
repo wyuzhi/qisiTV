@@ -11,7 +11,7 @@ export type StoryboardAssetCatalogItem = {
     characterVersionId?: string;
 };
 
-export type StoryboardAssetBadgeLabel = "角色" | "场景" | "图片" | "视频" | "音频";
+export type StoryboardAssetBadgeLabel = "角色" | "场景" | "道具" | "图片" | "视频" | "音频";
 
 export const STORYBOARD_ASSET_ROLE_LABELS: Record<StoryboardAssetRole, string> = {
     character: "角色",
@@ -65,6 +65,10 @@ export function defaultStoryboardRolePriority(role: StoryboardAssetRole): number
 }
 
 export function storyboardAssetRoleForNode(node: CanvasNodeData): StoryboardAssetRole | null {
+    const entityCategory = node.metadata?.entityCategory;
+    if (entityCategory === "environment" || entityCategory === "prop" || entityCategory === "character") {
+        return entityCategory;
+    }
     if (node.metadata?.workflowKind === "character" || node.metadata?.assetCategory === "character") return "character";
     if (node.type === CanvasNodeType.Audio) return "audio";
     if (node.type === CanvasNodeType.Video) return "motion";
@@ -76,10 +80,15 @@ export function storyboardAssetRoleForNode(node: CanvasNodeData): StoryboardAsse
 }
 
 export function storyboardAssetNodeBadge(node: CanvasNodeData): StoryboardAssetBadgeLabel {
+    const entityCategory = node.metadata?.entityCategory;
+    if (entityCategory === "environment") return "场景";
+    if (entityCategory === "prop") return "道具";
+    if (entityCategory === "character") return "角色";
     if (node.metadata?.workflowKind === "character" || node.metadata?.assetCategory === "character") return "角色";
     if (node.type === CanvasNodeType.Audio) return "音频";
     if (node.type === CanvasNodeType.Video) return "视频";
     if (node.metadata?.assetCategory === "environment") return "场景";
+    if (node.metadata?.assetCategory === "prop") return "道具";
     return "图片";
 }
 

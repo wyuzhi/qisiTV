@@ -67,6 +67,7 @@ type Props = {
     remoteKind?: string;
     /** 左侧「媒体类型」筛选项；只有一种类型或已由 remoteKind 固定时不展示该分组。 */
     mediaKinds?: AssetPickerMediaKind[];
+    initialMediaKind?: AssetPickerMediaKind | "all";
     open: boolean;
     items: AssetLibraryPickerItem[];
     categoryLabels: Record<string, string>;
@@ -135,6 +136,7 @@ export function AssetLibraryPickerContent({
     remoteLibrary = false,
     remoteKind,
     mediaKinds = DEFAULT_MEDIA_KINDS,
+    initialMediaKind = "all",
     open,
     items,
     categoryLabels,
@@ -164,7 +166,7 @@ export function AssetLibraryPickerContent({
     setWorking: controlledSetWorking,
 }: Props & { working?: boolean; setWorking?: (working: boolean) => void }) {
     const [category, setCategory] = useState(initialCategory);
-    const [mediaKind, setMediaKind] = useState<AssetPickerMediaKind | "all">("all");
+    const [mediaKind, setMediaKind] = useState<AssetPickerMediaKind | "all">(initialMediaKind);
     const [folderId, setFolderId] = useState(initialFolderId);
     const [source, setSource] = useState<string>("local");
     const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
@@ -404,7 +406,7 @@ export function AssetLibraryPickerContent({
 
         setFolderId(initialFolderId);
         setCategory(initialCategory);
-        setMediaKind("all");
+        setMediaKind(initialMediaKind);
         setSource("local");
         setKeyword("");
         setUploadedItems([]);
@@ -414,7 +416,7 @@ export function AssetLibraryPickerContent({
         setWorking(false);
         setUploadingCount(0);
         setError("");
-    }, [initialCategory, initialFolderId, open]);
+    }, [initialCategory, initialFolderId, initialMediaKind, open]);
 
     useEffect(() => {
         if (category === "all" || normalCategories.includes(category)) return;

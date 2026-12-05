@@ -174,7 +174,12 @@ export function CanvasTimelineDialog({
         if (initializedRef.current) return;
         initializedRef.current = true;
         authoredSubtitleNodeIdsRef.current.clear();
-        const base = timeline ? normalizeTimelineProject(timeline) : buildTimelineFromNodes(nodes);
+        // When opening the timeline from a specific canvas node on a project with
+        // no saved timeline yet, start clean and include only that node instead of
+        // pulling every unrelated media/stem node from the canvas.
+        const base = timeline
+            ? normalizeTimelineProject(timeline)
+            : buildTimelineFromNodes(node ? [] : nodes);
         const synced = timeline ? syncTimelineSubtitleClips(base, nodes) : base;
         const appended = node ? appendNodeClipToTimeline(synced, node) : null;
         const next = appended ? appended.timeline : synced;
@@ -795,6 +800,12 @@ export function CanvasTimelineDialog({
                             status={autoSubtitle.status}
                             targetsCount={autoSubtitle.targetsCount}
                             fromSelection={autoSubtitle.fromSelection}
+                            scope={autoSubtitle.scope}
+                            onScopeChange={autoSubtitle.setScope}
+                            hasSelectedTargets={autoSubtitle.hasSelectedTargets}
+                            hasAudioTargets={autoSubtitle.hasAudioTargets}
+                            hasVideoTargets={autoSubtitle.hasVideoTargets}
+                            hasOverlappingTargets={autoSubtitle.hasOverlappingTargets}
                             onRun={() => void autoSubtitle.run()}
                             onCancel={autoSubtitle.cancel}
                             subtitleStyle={draft.output?.subtitleStyle}

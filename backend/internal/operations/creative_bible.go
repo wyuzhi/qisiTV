@@ -79,13 +79,30 @@ func opCreativeBibleGet(ctx *Context, raw json.RawMessage) (any, error) {
 	if err := decodeParams(raw, &args); err != nil {
 		return nil, err
 	}
-	scopeKind, scopeID, err := resolveBibleScopeFromOp(ctx, args.CanvasID, args.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	bible, err := creativebible.Get(ctx.DB(), ctx.UserID, scopeKind, scopeID)
-	if err != nil {
-		return nil, mapDomainError(err)
+	var bible creativebible.Bible
+	if cleanCanvas := strings.TrimSpace(args.CanvasID); cleanCanvas != "" {
+		if _, err := ctx.Domain.UserCanvasProject(ctx.UserID, cleanCanvas); err != nil {
+			return nil, mapDomainError(err)
+		}
+		db := ctx.DB()
+		if db == nil {
+			return nil, Unsupported("bible_unavailable", "当前工作区暂不支持创作设定集")
+		}
+		var getErr error
+		bible, getErr = creativebible.GetForCanvas(db, ctx.UserID, cleanCanvas)
+		if getErr != nil {
+			return nil, mapDomainError(getErr)
+		}
+	} else {
+		scopeKind, scopeID, err := resolveBibleScopeFromOp(ctx, args.CanvasID, args.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		var getErr error
+		bible, getErr = creativebible.Get(ctx.DB(), ctx.UserID, scopeKind, scopeID)
+		if getErr != nil {
+			return nil, mapDomainError(getErr)
+		}
 	}
 	return map[string]any{
 		"bible":  bible,
@@ -111,11 +128,7 @@ func opCreativeBibleUpdate(ctx *Context, raw json.RawMessage) (any, error) {
 	if err := decodeParams(raw, &args); err != nil {
 		return nil, err
 	}
-	scopeKind, scopeID, err := resolveBibleScopeFromOp(ctx, args.CanvasID, args.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	saved, err := creativebible.Save(ctx.DB(), ctx.UserID, scopeKind, scopeID, creativebible.UpdateInput{
+	input := creativebible.UpdateInput{
 		ExpectedRevision: args.ExpectedRevision,
 		Title:            args.Title,
 		Logline:          args.Logline,
@@ -125,9 +138,31 @@ func opCreativeBibleUpdate(ctx *Context, raw json.RawMessage) (any, error) {
 		Taboos:           args.Taboos,
 		Characters:       args.Characters,
 		Locations:        args.Locations,
-	})
-	if err != nil {
-		return nil, mapDomainError(err)
+	}
+	var saved creativebible.Bible
+	if cleanCanvas := strings.TrimSpace(args.CanvasID); cleanCanvas != "" {
+		if _, err := ctx.Domain.UserCanvasProject(ctx.UserID, cleanCanvas); err != nil {
+			return nil, mapDomainError(err)
+		}
+		db := ctx.DB()
+		if db == nil {
+			return nil, Unsupported("bible_unavailable", "当前工作区暂不支持创作设定集")
+		}
+		var saveErr error
+		saved, saveErr = creativebible.SaveForCanvas(db, ctx.UserID, cleanCanvas, input)
+		if saveErr != nil {
+			return nil, mapDomainError(saveErr)
+		}
+	} else {
+		scopeKind, scopeID, err := resolveBibleScopeFromOp(ctx, args.CanvasID, args.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		var saveErr error
+		saved, saveErr = creativebible.Save(ctx.DB(), ctx.UserID, scopeKind, scopeID, input)
+		if saveErr != nil {
+			return nil, mapDomainError(saveErr)
+		}
 	}
 	return map[string]any{
 		"bible":  saved,
@@ -143,11 +178,7 @@ func creativeBibleDigestForCanvas(ctx *Context, canvasID string) string {
 	if db == nil {
 		return ""
 	}
-	scopeKind, scopeID, err := creativebible.ResolveScopeForCanvas(db, ctx.UserID, canvasID)
-	if err != nil {
-		return ""
-	}
-	bible, err := creativebible.Get(db, ctx.UserID, scopeKind, scopeID)
+	bible, err := creativebible.GetForCanvas(db, ctx.UserID, canvasID)
 	if err != nil {
 		return ""
 	}

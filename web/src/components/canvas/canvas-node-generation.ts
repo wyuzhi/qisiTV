@@ -13,7 +13,7 @@ import { isNeutralColorGrade } from "@/lib/canvas/canvas-color-grade";
 import { getNodeResourceKind } from "@/lib/canvas/node-registry";
 import { nodeReferenceImage } from "@/lib/canvas/canvas-project-generation";
 import type { ModelInputSummary } from "@/lib/model-selection";
-import { normalizeEntityCategory } from "@/lib/entity-card";
+import { countCharacterCardVoiceSamples, normalizeEntityCategory } from "@/lib/entity-card";
 import type { Asset, EntityCategory } from "@/stores/use-asset-store";
 import { assertCanvasImageReferenceTable, findCanvasImageReferenceTableError, type CanvasImageTableReference } from "@/lib/canvas/canvas-reference-table";
 import { findBoundMediaImageTableError, type BoundMediaMention, type CharacterReferenceBinding } from "@/lib/canvas/generation-reference-contract";
@@ -103,12 +103,14 @@ export function resolveCanvasNodeGenerationPreview(
         promptOnly,
         preserveMediaBindings,
     );
+    const characterVoiceAudioCount = countCharacterCardVoiceSamples(context.characterReferences, assets, graphNodes);
     const inputSummary: ModelInputSummary = {
         textCount: (prompt.trim() ? 1 : 0) + context.textCount,
         imageCount: context.imageCount,
         videoCount: context.videoCount,
         audioCount: context.audioCount,
         characterCount: context.characterReferences.length,
+        characterVoiceAudioCount,
     };
     const providerExternalReferences = [
         ...context.referenceImages.flatMap((item) => (item.providerAsset ? [{ label: item.name, providerAsset: item.providerAsset }] : [])),

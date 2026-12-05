@@ -28,6 +28,7 @@ func RegisterDefaultOps(r *Registry) {
 	registerCanvasMediaProcessOps(r)
 	registerCanvasUIControlOp(r)
 	registerCanvasNodeBindAsset(r)
+	registerAssetEntityOps(r)
 	registerAgentGuideOp(r)
 	registerModelCatalogOp(r)
 	registerGenerationEstimateOp(r)
@@ -77,8 +78,8 @@ func RegisterDefaultOps(r *Registry) {
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.node.update", Summary: "局部修改节点（省略的字段保持原样）", Scope: ScopeCanvas,
 		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"nodeId":{"type":"string"},"expectedRevision":{"type":"integer"},"patch":{"type":"object","properties":{"title":{"type":"string"},"prompt":{"type":"string","description":"外部 CLI/MCP 提示词草稿别名"},"content":{"type":"string","description":"文本节点的正文，或下次生成提示词草稿"}}}},"required":["canvasId","nodeId","patch","expectedRevision"]}`),
 		Handler: opCanvasNodeUpdate})
-	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.nodes.create", Summary: "批量创建画布节点", Scope: ScopeCanvas,
-		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"expectedRevision":{"type":"integer"},"nodes":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"type":{"type":"string"},"prompt":{"type":"string"}},"required":["title","type"]}}},"required":["canvasId","nodes","expectedRevision"]}`),
+	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.nodes.create", Summary: "批量创建画布节点（可一次带正文或提示词草稿）", Scope: ScopeCanvas,
+		Params:  canvasNodesCreateSchema(),
 		Handler: opCanvasNodesCreate})
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.edge.create", Summary: "连接两个节点", Scope: ScopeCanvas,
 		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"fromNodeId":{"type":"string"},"toNodeId":{"type":"string"},"expectedRevision":{"type":"integer"}},"required":["canvasId","fromNodeId","toNodeId","expectedRevision"]}`),
@@ -688,45 +689,6 @@ func opCanvasNodeUpdate(ctx *Context, params json.RawMessage) (any, error) {
 	}
 	return canvasWriteResult(ctx, args.CanvasID, func(doc map[string]any) map[string]any {
 		return map[string]any{"canvasId": args.CanvasID, "nodeId": args.NodeID, "node": findDocNode(doc, args.NodeID)}
-	})
-}
-
-func opCanvasNodesCreate(ctx *Context, params json.RawMessage) (any, error) {
-	var args struct {
-		CanvasID         string `json:"canvasId"`
-		ExpectedRevision int64  `json:"expectedRevision"`
-		Nodes            []struct {
-			Title  string `json:"title"`
-			Type   string `json:"type"`
-			Prompt string `json:"prompt"`
-			// Plugin tools pass their node data here; it stays out of the
-			// model-facing schema so the assistant's tool definitions do not grow.
-			PluginData map[string]any `json:"pluginData"`
-		} `json:"nodes"`
-	}
-	if err := decodeParams(params, &args); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(args.CanvasID) == "" {
-		return nil, InvalidArg("invalid_params", "canvasId 必填")
-	}
-	if len(args.Nodes) == 0 {
-		return nil, InvalidArg("invalid_batch", "nodes 至少需要 1 项")
-	}
-	drafts := make([]canvas.NodeDraft, 0, len(args.Nodes))
-	for _, node := range args.Nodes {
-		drafts = append(drafts, canvas.NodeDraft{Title: node.Title, Type: node.Type, Prompt: node.Prompt, PluginData: node.PluginData})
-	}
-	_, createdNodes, err := ctx.Domain.CreateUserCanvasNodes(ctx.UserID, args.CanvasID, drafts, args.ExpectedRevision)
-	if err != nil {
-		return nil, mapDomainError(err)
-	}
-	return canvasWriteResult(ctx, args.CanvasID, func(doc map[string]any) map[string]any {
-		created := make([]map[string]any, 0, len(createdNodes))
-		for _, node := range createdNodes {
-			created = append(created, map[string]any{"id": node.ID, "title": node.Title, "type": node.Type})
-		}
-		return map[string]any{"canvasId": args.CanvasID, "created": created}
 	})
 }
 

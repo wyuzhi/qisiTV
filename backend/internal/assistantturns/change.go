@@ -94,6 +94,9 @@ func changeFromReceipts(record Record, receipts []model.AgentOpRecord) (*Change,
 		if json.Unmarshal([]byte(receipt.ResultJSON), &payload) != nil {
 			return nil, errors.New("助手操作回执损坏，已保留撤销快照")
 		}
+		if receipt.Op == "asset.entity.upsert" && payload["placedOnCanvas"] != true {
+			continue
+		}
 		if got, _ := payload["canvasId"].(string); got != record.CanvasID {
 			return nil, errors.New("助手操作回执的画布归属不一致，已保留撤销快照")
 		}
@@ -166,6 +169,16 @@ func changeFromReceipts(record Record, receipts []model.AgentOpRecord) (*Change,
 			}
 			if id, _ := item.payload["nodeId"].(string); id != "" && !slices.Contains(change.UpdatedNodeIDs, id) {
 				change.UpdatedNodeIDs = append(change.UpdatedNodeIDs, id)
+			}
+		case "asset.entity.upsert":
+			if id, _ := item.payload["nodeId"].(string); id != "" {
+				if item.payload["nodeCreated"] == true {
+					if !slices.Contains(change.CreatedNodeIDs, id) {
+						change.CreatedNodeIDs = append(change.CreatedNodeIDs, id)
+					}
+				} else if !slices.Contains(change.UpdatedNodeIDs, id) {
+					change.UpdatedNodeIDs = append(change.UpdatedNodeIDs, id)
+				}
 			}
 		case "canvas.edge.create":
 			if created, _ := item.payload["created"].(bool); created {

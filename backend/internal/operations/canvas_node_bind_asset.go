@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/protocol"
 )
 
@@ -44,6 +45,12 @@ func opCanvasNodeBindAsset(ctx *Context, raw json.RawMessage) (any, error) {
 	}
 	if asset == nil {
 		return nil, NotFound("asset_not_found", "素材不存在")
+	}
+	if asset.Kind == "entity" {
+		if strings.TrimSpace(args.ResourceID) != "" {
+			return nil, InvalidArg("invalid_params", "绑定主体卡时不能指定 resourceId")
+		}
+		return bindEntityAssetToNode(ctx, args.CanvasID, args.NodeID, asset, *args.ExpectedRevision)
 	}
 	ids, err := ReferencedMediaResourceIDs(json.RawMessage(asset.PayloadJSON))
 	if err != nil {
@@ -223,5 +230,28 @@ func bindExternalAssetToNode(ctx *Context, canvasID, nodeID, externalAssetID str
 		"node":            node,
 		"revision":        summary.Revision,
 		"referenceBound":  true,
+	}, nil
+}
+
+func bindEntityAssetToNode(ctx *Context, canvasID, nodeID string, asset *model.Asset, expectedRevision int64) (any, error) {
+	if strings.TrimSpace(asset.PrimaryVersionID) != "" {
+		return nil, InvalidArg("legacy_versioned_character", "该项目版本化角色请通过角色工作台编辑或引用")
+	}
+	entityDoc, err := parseEntityAssetDocument(asset)
+	if err != nil {
+		return nil, InvalidArg("invalid_asset", "主体卡数据格式无效")
+	}
+	resolvedNodeID, node, revision, _, err := placeOrUpdateEntityOnCanvas(ctx, canvasID, expectedRevision, nodeID, entityDoc)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"canvasId":       canvasID,
+		"nodeId":         resolvedNodeID,
+		"assetId":        asset.ID,
+		"category":       entityDoc.Category,
+		"node":           node,
+		"revision":       revision,
+		"referenceBound": true,
 	}, nil
 }

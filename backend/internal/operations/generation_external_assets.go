@@ -710,12 +710,34 @@ func AppendProductionReferenceMedia(
 	target GenerationTarget,
 	nodes map[string]map[string]any,
 	lookupResource func(resourceID string) (*model.Resource, error),
+	domain Domain,
 ) error {
+	var lookupAsset func(userID, assetID string) (*model.Asset, error)
+	if domain != nil {
+		lookupAsset = domain.OwnedAsset
+	}
+	limits := resolveEntityMediaRefLimits(domain, target)
+	totalCharacterRefs := 0
+	for _, id := range target.ReferenceNodeIDs {
+		meta := dependencyMetadata(nodes[id])
+		if dependencyString(meta, "workflowKind") == "character" && strings.TrimSpace(dependencyString(meta, "characterAssetId")) != "" {
+			totalCharacterRefs++
+		}
+	}
+	characterRoleIndex := 0
+	audioBindingLines := []string{}
 	for _, id := range target.ReferenceNodeIDs {
 		node := nodes[id]
 		meta := dependencyMetadata(node)
 		if meta["status"] == "loading" || meta["taskStatus"] == "queued" || meta["taskStatus"] == "running" || meta["generationSubmissionState"] == "submitting" {
 			return PreconditionFailed("generation_dependencies_not_ready", "参考素材仍在生成，请等待原任务保存", nil)
+		}
+		if dependencyString(meta, "workflowKind") == "character" && strings.TrimSpace(dependencyString(meta, "characterAssetId")) != "" {
+			characterRoleIndex++
+			if err := appendEntityCardProductionReferenceMedia(input, userID, target, id, node, characterRoleIndex, totalCharacterRefs, limits, lookupResource, lookupAsset, &audioBindingLines); err != nil {
+				return err
+			}
+			continue
 		}
 		if matched, err := AppendNodeProviderAssetMediaItem(input, id, node); matched {
 			if err != nil {
@@ -740,6 +762,17 @@ func AppendProductionReferenceMedia(
 		}
 		list, _ := input[field].([]any)
 		input[field] = append(list, map[string]any{"id": id, "storageKey": key, "mimeType": resource.MimeType, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs})
+	}
+	if len(audioBindingLines) > 0 {
+		block := "【角色音色参考】\n" + strings.Join(audioBindingLines, "\n")
+		existingPrompt, _ := input["prompt"].(string)
+		if !strings.Contains(existingPrompt, block) {
+			if strings.TrimSpace(existingPrompt) != "" {
+				input["prompt"] = block + "\n\n" + strings.TrimSpace(existingPrompt)
+			} else {
+				input["prompt"] = block
+			}
+		}
 	}
 	return AppendExternalAssetMediaItems(input, target.ExternalAssets)
 }
