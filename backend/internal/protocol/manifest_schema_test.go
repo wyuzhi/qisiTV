@@ -72,8 +72,8 @@ func TestShippedManifestsOnlyUseSchemaFields(t *testing.T) {
 	top := schemaProperties(t, schema)
 	provider := schemaProperties(t, schema["$defs"].(map[string]any)["provider"].(map[string]any))
 	paths, err := filepath.Glob(filepath.Join("..", "..", "..", "plugin-packages", "*", "manifest.json"))
-	if err != nil || len(paths) < 60 {
-		t.Fatalf("shipped manifests = %d, err = %v", len(paths), err)
+	if err != nil || len(paths) != 45 {
+		t.Fatalf("shipped manifests = %d, want 45, err = %v", len(paths), err)
 	}
 	for _, path := range paths {
 		data, err := os.ReadFile(path)

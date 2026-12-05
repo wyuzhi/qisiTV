@@ -515,7 +515,7 @@ function beefTVVideoCapabilityConfig(model: string, protocol: ModelProtocol, cur
     const contract = beefTVVideoContract(model);
     const limits = contract?.maxReferences;
     if (!limits) return profile;
-    const resolved = profile || defaultModelCapabilityConfig(protocol, model);
+    const resolved = profile || defaultModelCapabilityConfig(protocol, model, undefined, { applyConsumedInputs: false });
     if (!resolved.video) return resolved;
     const operations = contract.operations || resolved.video.operations;
     return { ...resolved, video: { ...resolved.video,
@@ -542,7 +542,7 @@ function beefTVSeedanceCapabilityConfig(model: string, current?: ModelCapability
         refs?.maxImages === 9 && refs.maxVideos === 0 && refs.maxAudios === 0 &&
         refs.maxVideoBytes === 200 * 1024 * 1024 && refs.maxAudioBytes === 15 * 1024 * 1024 &&
         refs.maxVideoDurationSeconds === 0 && refs.maxAudioDurationSeconds === 0;
-    const defaults = defaultModelCapabilityConfig("newapi", model);
+    const defaults = defaultModelCapabilityConfig("newapi", model, undefined, { applyConsumedInputs: false });
     if (!current || !video) return defaults;
     // The built-in BeefTV Seedance contract supports the audio switch even
     // when an older saved profile advertised no control. Keep its default.
@@ -568,7 +568,7 @@ function enrichBeefTVMediaChannel(channel: ModelChannel): ModelChannel {
         const contract = beefTVImageContract(model);
         const staleTextProtocol = (/^(gpt-image(?:-|$)|dall-e(?:-|$))/i.test(model) || Boolean(contract)) && modelProtocolCapability(current?.protocol) === "text";
         const protocol = contract?.protocol || (staleTextProtocol ? "openai-image" : current?.protocol || "openai-image");
-        const capabilityConfig = contract ? defaultModelCapabilityConfig(contract.protocol, model) : current?.capabilityConfig || defaultModelCapabilityConfig(protocol, model);
+        const capabilityConfig = contract ? defaultModelCapabilityConfig(contract.protocol, model, undefined, { applyConsumedInputs: false }) : current?.capabilityConfig || defaultModelCapabilityConfig(protocol, model, undefined, { applyConsumedInputs: false });
         existing.set(model, {
             ...(current || {}),
             model,

@@ -28,8 +28,6 @@
 | `duration` | integer | 否 | `duration/seconds` | 时长秒数。 |
 | `aspectRatio` | string | 否 | `ratio/aspect_ratio/size` | 画幅比例或尺寸。 |
 | `resolution` | string | 否 | `resolution` | 分辨率档位。 |
-| `generateAudio` | boolean | 否 | `generate_audio` | 是否生成音频。 |
-| `watermark` | boolean | 否 | `watermark` | 水印开关。 |
 | `providerOptions` | object | 否 | `provider-specific fields` | 插件命名空间内的厂商扩展字段。 |
 
 ## 上游请求模板逐字段清单
@@ -194,20 +192,6 @@
             "required": false,
             "mapping": "resolution",
             "description": "分辨率档位。"
-          },
-          {
-            "name": "generateAudio",
-            "type": "boolean",
-            "required": false,
-            "mapping": "generate_audio",
-            "description": "是否生成音频。"
-          },
-          {
-            "name": "watermark",
-            "type": "boolean",
-            "required": false,
-            "mapping": "watermark",
-            "description": "水印开关。"
           },
           {
             "name": "providerOptions",

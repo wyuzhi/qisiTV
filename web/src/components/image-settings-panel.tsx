@@ -9,6 +9,7 @@ import { GenerationSettingsOption as OptionPill } from "@/components/generation/
 import { type CanvasTheme } from "@/lib/canvas-theme";
 import { buildImageResolutionOptions, formatImageResolutionSize } from "@/lib/image-resolution-tiers";
 import { imageCapabilityAllowsEmptyPrompt, normalizeImageValue, type ImageCapabilityConfig } from "@/lib/model-capabilities";
+import { useRuntimeProtocolCatalogVersion } from "@/lib/model-protocols";
 import { mergedImageCapabilityConfig } from "@/lib/model-selection";
 import { type AiConfig } from "@/stores/use-config-store";
 import { seedreamFamily, seedreamResolutionTiers } from "@/lib/seedream-image";
@@ -67,6 +68,7 @@ type ImageSettingsPanelProps = {
 };
 
 export function ImageSettingsPanel({ config, onConfigChange, onImageControlsChange, theme, showTitle = true, showQuality = true, showTransparent = true, showSize = true, showCount = true, className = "w-[304px] space-y-3 rounded-2xl px-1 py-0.5", maxCount = 15, quickCount = 3 }: ImageSettingsPanelProps) {
+    useRuntimeProtocolCatalogVersion();
     const activeModel = config.model || config.imageModel;
     const profile = mergedImageCapabilityConfig(config, activeModel);
     const seedream = seedreamFamily(activeModel);

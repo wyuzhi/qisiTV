@@ -114,8 +114,11 @@ description: 用 JSON 或 JS 把图片、视频、音频和文本服务接进 Be
 | `response` | 怎么读返回内容 |
 | `variables` | 请求里要反复用到的值，见[变量](#变量) |
 | `validations` | 提交前的检查，见[提交前检查](#提交前检查) |
-| `parameters` | 这个协议支持哪些参数的说明，写给读插件的人看，BeefTV 不读取 |
+| `parameters` | 参数说明表，写给读插件的人看；请只列出模板实际消费的字段 |
 | `requiresPublicMediaUrls` | 服务只接受公网素材地址时写 `true` |
+| `mediaTransport` | 按媒体类型指定传输方式，如 `{ "image": "inline", "video": "url", "audio": "url" }` |
+| `mediaUpload` | 服务自带素材上传接口时声明自动预上传配置（`url` / `path`、`field`、`maxBytes`、`urlPaths`、`errorPaths`、`successCodes`、`messagePaths`），提交前自动把本地素材上传成 URL |
+| `passthroughMediaSchemes` | 允许原样透传的自定义素材 URI 前缀（如 `["asset"]`） |
 
 也可以写 `cancel`，但 BeefTV 目前不会发这个请求。
 
@@ -173,7 +176,98 @@ JSON 里任何一个值都可以写成表达式。能读到的数据：
 | `response.*` | 返回内容，只在 `response` 里可用 |
 | `taskId` | 任务号，在 `poll`、`result` 和 `response` 里可用 |
 
-`request.images` 里每一项有 `value`（地址或 `data:` 内容）、`role`（比如 `first_frame`）、`mimeType`、`name` 和 `order`。
+`request.images` 里每一项有 `value`（地址或 `data:` 内容）、`role`（如 `first_frame`、`last_frame`、`reference_image`、`mask`）、`mimeType`、`name` 和 `order`。
+
+### 视频首尾帧与多模态参考（`media.role`）
+
+视频节点允许用户显式指定首帧（`first_frame`）、尾帧（`last_frame`）和普通参考图（`reference_image`）。如果上游接口区分这些角色，必须在模板里读取 `media.role`；不要只取 `media.value`，否则首尾帧设置无法送达上游：
+
+- **上游接受带角色的对象数组**（参考 `volcengine-ark-seedance`、`openai-videos-media-json`）：
+
+```json
+"media": {
+  "$concatArrays": [
+    {
+      "$map": {
+        "from": { "$sortByOrder": { "$ref": "request.images" } },
+        "as": "media",
+        "in": {
+          "type": { "$coalesce": [{ "$ref": "media.role" }, "reference_image"] },
+          "url": { "$ref": "media.value" }
+        }
+      }
+    },
+    {
+      "$map": {
+        "from": { "$sortByOrder": { "$ref": "request.videos" } },
+        "as": "media",
+        "in": { "type": "reference_video", "url": { "$ref": "media.value" } }
+      }
+    }
+  ]
+}
+```
+
+- **上游把首帧、尾帧拆成独立字段**（参考 `kling-video`、`luma-dream-machine`、`agnes-video-25`）：用 `$filter` 按 `media.role` 分别提取：
+
+```json
+"first_frame": {
+  "$omitEmpty": {
+    "$first": {
+      "$map": {
+        "from": {
+          "$filter": {
+            "from": { "$sortByOrder": { "$ref": "request.images" } },
+            "as": "media",
+            "where": { "$eq": [{ "$ref": "media.role" }, "first_frame"] }
+          }
+        },
+        "as": "media",
+        "in": { "$ref": "media.value" }
+      }
+    }
+  }
+},
+"last_frame": {
+  "$omitEmpty": {
+    "$first": {
+      "$map": {
+        "from": {
+          "$filter": {
+            "from": { "$sortByOrder": { "$ref": "request.images" } },
+            "as": "media",
+            "where": { "$eq": [{ "$ref": "media.role" }, "last_frame"] }
+          }
+        },
+        "as": "media",
+        "in": { "$ref": "media.value" }
+      }
+    }
+  }
+}
+```
+
+BeefTV 会直接从 `create` 和 `variables` 模板自动分析协议实际消费的字段：模板未消费尾帧、参考视频、参考音频或重绘蒙版时，自带 Key 渠道界面会自动收敛对应能力，提交前也会直接报错提醒，避免静默丢弃参数后再扣费。
+
+### 本地素材自动上传（`mediaUpload`）
+
+如果上游接口不接受 `data:` Base64 图片/视频，但提供了自己的文件上传接口，可以在 provider 里声明 `mediaTransport` 与 `mediaUpload`（`manifest.json` 需用 `beeftv.plugin/v3`；npm 插件的 `package.json` 自动支持）：
+
+```json
+"requiresPublicMediaUrls": true,
+"mediaTransport": { "image": "url", "video": "url", "audio": "url" },
+"mediaUpload": {
+  "url": "https://api.example.com/v1/files/upload",
+  "field": "file",
+  "maxBytes": 20971520,
+  "urlPaths": ["data.url", "url"],
+  "errorPaths": ["code", "error.code"],
+  "successCodes": [0, 200, "0", "200", "success"],
+  "messagePaths": ["message", "error.message"]
+}
+```
+
+BeefTV 会在调用 `create` 前自动用当前渠道的鉴权凭据把本地素材上传，并把返回地址注入 `media.value`，不需要自己写 JS。
 
 全部运算符：
 
@@ -244,7 +338,10 @@ JSON 里任何一个值都可以写成表达式。能读到的数据：
 
 ### 更多例子
 
-`plugin-packages/` 下有 60 多个内置接口，`zhipu-cogview` 是直接返回结果的例子，`bfl-flux` 是查进度的例子。它们用 `manifest.json` 打包成 `.beeftv-plugin` 随安装包发布。写新插件时，把 `contributes.providers` 里的内容照搬进 `package.json` 的 `beeftv` 即可。
+`plugin-packages/` 下有 40 多个经验证的内置接口：`openai-images` 是同步生图与编辑的例子，`volcengine-ark-seedance` 和 `openai-videos-media-json` 是异步视频加显式 `media.role` 首尾帧的例子，`kling-video` 和 `runway-video` 是按任务分支拆分首尾帧字段的例子。它们用 `manifest.json` 打包成 `.beeftv-plugin` 随安装包发布。写新插件时，把 `contributes.providers` 里的内容照搬进 `package.json` 的 `beeftv` 即可。
+
+- **推荐用 npm 插件包（`package.json`）分发第三方接入**：可在插件中心通过本地目录热重载、npm 包名、`github:owner/repo` 或 `.tgz` 安装，支持自动检查更新、JS `module` 和一键配渠道界面。
+- **`.beeftv-plugin` 是纯 JSON 接口压缩包**：根目录放 `manifest.json`（可选 `README.md`、`docs/`、`assets/`、`LICENSE`），不能包含 JS 代码；适合内置接口或通过内置助手 `plugin.protocol.install` 热安装单条声明式协议。
 
 ### 校验和试跑
 
@@ -368,3 +465,53 @@ export async function models(ctx) {
 
 - `plugins/beeftv-plugin-comfyui/`（`Sunnyender-org/beeftv-plugins`）：把 ComfyUI 里保存的每个工作流列成一个模型，提交前上传素材、改写工作流节点。
 - `plugins/beeftv-plugin-runninghub/`（`Sunnyender-org/beeftv-plugins`）：没有模型列表，用户手动填工作流编号。
+
+## 第三方算力平台 / 中转站一键接入指南
+
+如果你运营模型聚合平台、算力中转站或私有推理网关，希望用户在 BeefTV 里**装一个插件、填一次 API Key 就把全部文本/图片/视频模型和专属协议配好**（无需手动逐个模型选接口格式），可以直接复用仓库里的商业渠道插件范式（完整参考 `plugin-packages/beeftv-plugin-ll2/` 与 `plugin-packages/beeftv-plugin-ysdui/`）：
+
+1. **声明权限与协议**：在 `package.json` 的 `beeftv.permissions` 中加入 `"settings.write"`（以及 `"generation.run"`、`"media.read"`、`"ui.slot"`），并在 `beeftv.contributes.providers` 中声明你的专属协议（支持同时提供文本、图片、视频、音频多条协议；OpenAI 兼容文本模型可直接复用内置 `chat-completion`）。
+2. **提供一键配置面板**：在 `client/index.js` 里通过 `host.contribute("app.settings", ...)` 挂载设置面板，用户输入 API Key 后调用 `host.channels.fetchCatalog` 探测可用模型，再调用 `host.channels.upsert` 一键写入属于本插件命名空间的模型渠道、模型列表与 `modelProfiles`（将每个模型绑定到你的协议 ID）：
+
+```js
+export function activate(host) {
+  function SettingsPanel({ config, updateConfig }) {
+    const { createElement: h, useState } = host.React;
+    const [apiKey, setApiKey] = useState(String(config?.apiKey || ""));
+    const onSave = async () => {
+      await updateConfig({ apiKey });
+      await host.channels.upsert({
+        id: "my-gateway",
+        name: "My Gateway",
+        enabled: true,
+        baseUrl: "https://api.example.com",
+        apiKey,
+        models: ["my-video-v2"],
+        modelProfiles: [
+          { model: "my-video-v2", capability: "video", protocol: "my-gateway-video" },
+        ],
+      });
+      host.ui.notify("渠道与模型已同步至「设置 → 模型与渠道」", "success");
+    };
+    return h("div", null,
+      h("input", { value: apiKey, onChange: (e) => setApiKey(e.target.value), placeholder: "粘贴 API Key" }),
+      h("button", { type: "button", onClick: onSave }, "保存并同步渠道"),
+    );
+  }
+
+  const dispose = host.contribute("app.settings", {
+    title: "一键接入模型服务",
+    component: SettingsPanel,
+  });
+  return () => {
+    if (typeof dispose === "function") dispose();
+  };
+}
+```
+
+> 安全保护：`host.channels.upsert` 只能写入本插件自有命名空间的渠道（ID 为 `<插件ID>`、`<去 beeftv-plugin- 前缀名>`、`<去前缀名>-channel` 或 `<插件ID>:*`），无法覆盖官方渠道、内置预设或其他插件创建的渠道。
+
+3. **离线校验与本地调试**：
+   - 运行 `beeftv plugin validate ./beeftv-plugin-my-gateway` 与 `beeftv plugin try ./beeftv-plugin-my-gateway --interface my-gateway-video --model my-video-v2 --prompt "镜头推进" --base-url https://api.example.com`，核对实际发出的路径、请求头与请求体字段。
+   - 在 BeefTV「插件 → 安装插件 → 本地插件目录」加载调试，改代码后点「重新加载」即可生效。
+4. **分发给用户**：发到 npm（带 `"keywords": ["beeftv-plugin"]`），或直接把 `github:owner/repo` / `.tgz` 链接发给用户；如需进入官方插件市场精选列表，向 `Sunnyender-org/beeftv-plugins` 的 `registry.json` 提交 PR。

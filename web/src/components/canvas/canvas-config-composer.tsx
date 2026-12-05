@@ -26,6 +26,7 @@ import { CanvasNodeType, type CanvasGenerationMode, type CanvasNodeMetadata, typ
 import { CanvasH3ReferenceOrder } from "./canvas-h3-reference-order";
 import { buildCanvasGenerationRequirements, buildGenerationConfig } from "@/lib/canvas/canvas-generation-config";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { useRuntimeProtocolCatalogVersion } from "@/lib/model-protocols";
 import { declaredOrOmniVideoCapability, hasDeclaredModelCapability, isBeefTVModelRoute, resolveVideoOperation } from "@/lib/model-selection";
 import { findPromptFirstFrameNodeId, resolveVideoReferenceCapabilities, resolveVideoReferenceModeState, stripPromptFirstFrameClauses } from "@/lib/canvas/video-reference-mode";
 import { VideoReferenceModeSwitch } from "./canvas-node-reference-shelf";
@@ -92,6 +93,7 @@ export function CanvasConfigComposer({ config: configProp, value, inputs, skillR
         const requirements = buildCanvasGenerationRequirements(globalConfig, syntheticNode, "video", inputSummary);
         return buildGenerationConfig(globalConfig, syntheticNode, "video", requirements).model || model;
     }, [generationMode, globalConfig, inputSummary, metadata, model]);
+    useRuntimeProtocolCatalogVersion();
     const isBeefTVRoute = generationMode === "video" && Boolean(effectiveModel) && isBeefTVModelRoute(effectiveModel, globalConfig);
     const videoProfile = generationMode === "video" && effectiveModel ? modelCapabilityConfigFor(globalConfig, effectiveModel).video : undefined;
     const { endFrameSupported, referenceVideoSupported, maxFrameAudios, middleFrameSupported, referenceOrderSupported, preferReferenceMode } = generationMode === "video"

@@ -6,6 +6,7 @@ import { ModelPicker } from "@/components/model-picker";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { useRuntimeProtocolCatalogVersion } from "@/lib/model-protocols";
 import { defaultImageParamsForModel, initialMaskEditConfig, modelCompatibilityError } from "@/lib/model-selection";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { AiConfig } from "@/stores/use-config-store";
@@ -31,6 +32,7 @@ export function CanvasImageMaskEditor({ imageDimensions, scale, config, onCancel
     onCancel: () => void;
     onConfirm: (payload: CanvasImageMaskEditPayload) => void | Promise<unknown>;
 }) {
+    useRuntimeProtocolCatalogVersion();
     const maskCanvasRef = useRef<HTMLCanvasElement>(null);
     const previewCanvasRef = useRef<HTMLCanvasElement>(null);
     const drawingRef = useRef<{ active: boolean; last: { x: number; y: number } | null }>({ active: false, last: null });

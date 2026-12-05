@@ -761,6 +761,7 @@ const jimengVideoSeconds = ref("request.duration");
 const jimengVideoFrames = omit(conditional(gt(jimengVideoSeconds, 0), conditional(lte(jimengVideoSeconds, 7), 121, 241)));
 // 参数表只用于插件文档和统一字段说明；按实际线字段写明，避免继续宣称发送 duration/ratio。
 const jimengVideoParams = videoParams.map(([name, type, required, mapping, description]) => {
+  if (name === "images") return [name, type, required, "image_urls[]（first/last/reference）", "按首帧 → 尾帧 → 其余参考图顺序发送图片地址数组；未指定角色时按连线顺序发送。"];
   if (name === "duration") return [name, type, required, "frames（24*秒数+1）", "时长秒数；官方只有 5 秒和 10 秒，按最近一档换算成 frames=121/241。"];
   if (name === "aspectRatio") return [name, type, required, "aspect_ratio", "画幅比例，官方取值 16:9/9:16/1:1/4:3/3:4/21:9。"];
   if (name === "resolution") return [name, type, required, "resolution", "分辨率档位；实际清晰度由 req_key 决定，这里只透传。"];
@@ -772,9 +773,17 @@ add({
   id: "volcengine-jimeng-video", providerId: "volcengine-jimeng-video", name: "Volcengine Jimeng Video", vendor: "Volcengine", capability: "video",
   baseUrl: "https://visual.volcengineapi.com", auth: { type: "volcengine-v4", field: "apiKey", secretField: "secretKey", service: "cv", region: "cn-north-1" }, params: jimengVideoParams,
   configuration: config([{ name: "secretKey", type: "secret", label: "Secret Key", required: true }]),
-  notes: "线协议按即梦官方视频接口收敛：创建正文只发 req_key、prompt、image_urls、aspect_ratio、frames、resolution；官方用 frames=24*秒数+1 表达时长（121=5 秒、241=10 秒），只提供 5 秒和 10 秒两档，其他秒数取最近一档。req_json 是查询请求的配置串，只在 poll 发送。业务成功码为 code=10000，插件显式声明 successCodes，不会把完成的任务判成失败。分辨率由 req_key 决定，resolution 仅作为透传不被推导。",
+  notes: "线协议按即梦官方视频接口收敛：创建正文只发 req_key、prompt、image_urls、aspect_ratio、frames、resolution；image_urls 按首帧 → 尾帧 → 其余参考图顺序拼装，未指定角色时保持连线顺序。官方用 frames=24*秒数+1 表达时长（121=5 秒、241=10 秒），只提供 5 秒和 10 秒两档，其他秒数取最近一档。req_json 是查询请求的配置串，只在 poll 发送。业务成功码为 code=10000，插件显式声明 successCodes，不会把完成的任务判成失败。分辨率由 req_key 决定，resolution 仅作为透传不被推导。",
   create: jsonCreate("/", {
-    req_key: ref("request.model"), prompt: ref("request.prompt"), image_urls: omit(map({ $sortByOrder: ref("request.images") }, "media", ref("media.value"))),
+    req_key: ref("request.model"),
+    prompt: ref("request.prompt"),
+    image_urls: omit({
+      $concatArrays: [
+        map(mediaWithRoles("request.images", ["first_frame"]), "media", ref("media.value")),
+        map(mediaWithRoles("request.images", ["last_frame"]), "media", ref("media.value")),
+        map(filter(sorted(ref("request.images")), "media", and(ne(ref("media.role"), "first_frame"), ne(ref("media.role"), "last_frame"))), "media", ref("media.value"))
+      ]
+    }),
     aspect_ratio: omit(ref("request.aspectRatio")), frames: jimengVideoFrames, resolution: omit(ref("request.resolution"))
   }, { originPath: true, query: { Action: "CVSync2AsyncSubmitTask", Version: "2022-08-31" } }),
   poll: { method: "POST", path: "/", originPath: true, contentType: "application/json", query: { Action: "CVSync2AsyncGetResult", Version: "2022-08-31" }, body: { req_key: ref("request.model"), task_id: ref("taskId"), req_json: omit(ref("request.providerOptions.volcengine-jimeng-video.req_json")) } },
@@ -1063,93 +1072,88 @@ add({
   })
 });
 
-for (const [id, name, vendor, capability, baseUrl, createPath, pollPath, requestShape] of [
-  ["dashscope-qwen-native", "DashScope Qwen Native", "Alibaba Cloud", "text", "https://dashscope.aliyuncs.com", "/api/v1/services/aigc/text-generation/generation", null, "input+parameters"],
-  ["minimax-text-native", "MiniMax Text Native", "MiniMax", "text", "https://api.minimax.chat", "/v1/text/chatcompletion_v2", null, "messages+tokens_to_generate"],
-  ["azure-openai", "Azure OpenAI", "Microsoft Azure", "text", "https://{resource}.openai.azure.com", "/openai/deployments/{{model}}/chat/completions", null, "OpenAI body + api-version query"],
-  ["vertex-gemini", "Vertex AI Gemini", "Google Cloud", "text", "https://{location}-aiplatform.googleapis.com", "/v1/projects/{{request.providerOptions.vertex-gemini.project}}/locations/{{request.providerOptions.vertex-gemini.location}}/publishers/google/models/{{model}}:generateContent", null, "Gemini contents/parts"],
-  ["aws-bedrock-converse", "AWS Bedrock Converse", "AWS", "text", "https://bedrock-runtime.{region}.amazonaws.com", "/model/{{model}}/converse", null, "messages+system+inferenceConfig+toolConfig"],
-  ["aws-bedrock-invoke-model", "AWS Bedrock InvokeModel", "AWS", "text", "https://bedrock-runtime.{region}.amazonaws.com", "/model/{{model}}/invoke", null, "model-specific arbitrary body"],
-  ["vertex-imagen", "Vertex Imagen", "Google Cloud", "image", "https://{location}-aiplatform.googleapis.com", "/v1/projects/{{request.providerOptions.vertex-imagen.project}}/locations/{{request.providerOptions.vertex-imagen.location}}/publishers/google/models/{{model}}:predict", null, "instances+parameters"],
-  ["minimax-image", "MiniMax Image", "MiniMax", "image", "https://api.minimax.io", "/v1/image_generation", null, "model-specific image body"],
-  ["kling-image", "Kling Image", "Kuaishou", "image", "https://api.klingai.com", "/v1/images/generations", "/v1/images/generations/{{taskId}}", "task JSON"],
-  ["zhipu-cogview", "智谱 CogView", "Zhipu AI", "image", "https://open.bigmodel.cn/api/paas", "/v4/images/generations", null, "OpenAI-like image JSON"],
-  ["bfl-flux", "Black Forest Labs FLUX", "Black Forest Labs", "image", "https://api.bfl.ai", "/v1/{{model}}", "/v1/get_result", "async model schema"],
-  ["recraft-image", "Recraft Image", "Recraft", "image", "https://external.api.recraft.ai", "/v1/images/generations", null, "raster/vector image JSON"],
-  ["adobe-firefly", "Adobe Firefly", "Adobe", "image", "https://firefly-api.adobe.io", "/v3/images/generate", null, "versioned Firefly request"],
-  ["runway-image", "Runway Image", "Runway", "image", "https://api.dev.runwayml.com", "/v1/text_to_image", "/v1/tasks/{{taskId}}", "async Runway image schema"],
-  ["vertex-veo", "Vertex AI Veo", "Google Cloud", "video", "https://{location}-aiplatform.googleapis.com", "/v1/projects/{{request.providerOptions.vertex-veo.project}}/locations/{{request.providerOptions.vertex-veo.location}}/publishers/google/models/{{model}}:predictLongRunning", "/v1/{{taskId}}", "Vertex long-running operation"],
-  ["seedance-videos-compatible", "Seedance Compatible /videos", "Gateway profile", "video", "http://127.0.0.1:3000", "/v1/videos", "/v1/videos/{{taskId}}", "gateway-specific videos JSON"],
-  ["kling-video", "Kling Video", "Kuaishou", "video", "https://api.klingai.com", "/v1/videos/generations", "/v1/videos/generations/{{taskId}}", "text/image/multi-image task"],
-  ["runway-video", "Runway Video", "Runway", "video", "https://api.dev.runwayml.com", "/v1/image_to_video", "/v1/tasks/{{taskId}}", "promptImage+promptText+ratio+duration"],
-  ["luma-dream-machine", "Luma Dream Machine", "Luma AI", "video", "https://api.lumalabs.ai", "/dream-machine/v1/generations", "/dream-machine/v1/generations/{{taskId}}", "prompt+keyframes"],
-  ["vidu-video", "Vidu Video", "Vidu", "video", "https://api.vidu.com", "/v1/videos", "/v1/tasks/{{taskId}}", "text/image/reference video task"],
-  ["pixverse-video", "PixVerse Video", "PixVerse", "video", "https://app-api.pixverse.ai", "/openapi/v2/video/text/generate", "/openapi/v2/video/result/{{taskId}}", "model+duration+quality+effect"],
-  ["zhipu-cogvideox", "智谱 CogVideoX", "Zhipu AI", "video", "https://open.bigmodel.cn/api/paas", "/v4/videos/generations", "/v4/async-result/{{taskId}}", "model+prompt+image_url+quality+with_audio"],
-  ["baidu-video", "百度千帆视频", "Baidu AI Cloud", "video", "https://qianfan.baidubce.com", "/v2/video/generations", "/v2/video/generations/{{taskId}}", "model-specific input"],
-  ["tencent-hunyuan-video", "腾讯混元视频", "Tencent Cloud", "video", "https://hunyuan.tencentcloudapi.com", "/", "/", "TC3 Action task"],
-  ["tencent-hunyuan-image", "腾讯混元图片", "Tencent Cloud", "image", "https://hunyuan.tencentcloudapi.com", "/", "/", "TC3 Action task"],
-  ["baidu-qianfan-image", "百度千帆图片", "Baidu AI Cloud", "image", "https://qianfan.baidubce.com", "/v2/images/generations", null, "model-specific image input"]
-]) {
-  const params = capability === "text" ? textParams : capability === "image" ? imageParams : videoParams;
-  const optionPath = `request.providerOptions.${id}`;
-  const standardFields = capability === "text"
-    ? { model: ref("request.model"), messages: ref("request.messages"), input: omit(ref("request.prompt")), parameters: omit(ref(`${optionPath}.parameters`)) }
-    : capability === "image"
-      ? { model: ref("request.model"), prompt: ref("request.prompt"), images: omit(map(ref("request.images"), "media", ref("media.value"))), parameters: omit(ref(`${optionPath}.parameters`)) }
-      : { model: ref("request.model"), prompt: ref("request.prompt"), images: omit(map(ref("request.images"), "media", ref("media.value"))), videos: omit(map(ref("request.videos"), "media", ref("media.value"))), audios: omit(map(ref("request.audios"), "media", ref("media.value"))), duration: omit(ref("request.duration")), aspect_ratio: omit(ref("request.aspectRatio")), resolution: omit(ref("request.resolution")), ...(id === "seedance-videos-compatible" ? { generate_audio: ref("request.extra.generateAudio") } : {}), parameters: omit(ref(`${optionPath}.parameters`)) };
-  const standard = { $merge: [standardFields, coalesce(ref(`${optionPath}.body`), ref(`${optionPath}.extra_body`), {})] };
-  let auth = bearer;
-  let configuration;
-  let operationExtra = id.startsWith("dashscope-") ? { headers: { "X-DashScope-Async": "enable" } } : {};
-  if (id.startsWith("aws-bedrock-")) {
-    auth = { type: "aws-sigv4", field: "apiKey", secretField: "secretKey", service: "bedrock" };
-    configuration = { fields: [{ name: "apiKey", type: "secret", label: "Access Key ID", required: true }, { name: "secretKey", type: "secret", label: "Secret Access Key", required: true }] };
-  } else if (id.startsWith("tencent-")) {
-    auth = { type: "tc3", field: "apiKey", secretField: "secretKey", service: "hunyuan" };
-    configuration = { fields: [{ name: "apiKey", type: "secret", label: "SecretId", required: true }, { name: "secretKey", type: "secret", label: "SecretKey", required: true }] };
-    operationExtra = { headers: { "X-TC-Action": ref(`${optionPath}.action`), "X-TC-Version": ref(`${optionPath}.version`) } };
-  } else if (id === "azure-openai") {
-    auth = { type: "header", field: "apiKey", header: "api-key" };
-    operationExtra = { query: { "api-version": coalesce(ref(`${optionPath}.api-version`), "2024-10-21") } };
-  }
-  add({
-    id, providerId: id, name, vendor, capability, baseUrl, auth, params, configuration,
-    ...(id === "seedance-videos-compatible" ? { version: "2.0.2" } : {}),
-    notes: `该协议的模型级字段变化快或依赖云资源配置。插件固定线协议入口和统一字段，完整厂商对象通过 providerOptions.${id} 的 parameters/input/extra_body 传入；${requestShape}。云签名型入口在未配置对应鉴权驱动时会明确失败，不会伪装成 Bearer 成功。`,
-    create: jsonCreate(createPath, standard, operationExtra),
-    poll: pollPath ? { method: "GET", path: pollPath } : undefined,
-    response: capability === "text"
-      ? { status: "succeeded", textPaths: ["output.text", "output_text", "choices.0.message.content", "result"], reasoningPaths: ["reasoning_content"], usage: ref("response.usage"), errorPaths: ["error.code", "code"], messagePaths: ["error.message", "message"] }
-      : pollPath
-        ? asyncResponse(capability, id === "seedance-videos-compatible" ? { videos: newAPIVideosResultPaths } : {})
-        : { status: "succeeded", [capability + "s"]: coalesce(ref("response.data"), ref("response.output"), ref("response.url")), errorPaths: ["error.code", "code"], messagePaths: ["error.message", "message"] }
-  });
-}
+add({
+  id: "seedance-videos-compatible",
+  providerId: "seedance-videos-compatible",
+  name: "Seedance Compatible /videos",
+  vendor: "Gateway profile",
+  capability: "video",
+  baseUrl: "http://127.0.0.1:3000",
+  auth: bearer,
+  version: "2.0.3",
+  params: [
+    ["model", "string", true, "model", "视频模型 ID。"],
+    ["prompt", "string", true, "prompt", "视频提示词。"],
+    ["images", "media[]", false, "images[]", "扁平图片数组（URL 或 Base64 Data URL），按连线顺序发送，不区分首帧/尾帧角色；需要显式首尾帧请改用 volcengine-ark-seedance 或 openai-videos-media-json。"],
+    ["videos", "media[]", false, "videos[]", "参考视频数组。"],
+    ["audios", "media[]", false, "audios[]", "参考音频数组。"],
+    ["duration", "integer", false, "duration", "时长秒数。"],
+    ["aspectRatio", "string", false, "aspect_ratio", "画幅比例或尺寸。"],
+    ["resolution", "string", false, "resolution", "分辨率档位。"],
+    ["generateAudio", "boolean", false, "generate_audio", "是否生成音频。"],
+    ["providerOptions", "object", false, "provider-specific fields", "插件命名空间内的厂商扩展字段（parameters/body/extra_body）。"]
+  ],
+  notes: "该协议面向接受扁平 images/videos/audios 字符串数组的 /v1/videos JSON 中转网关，不发送首帧/尾帧 role 字段；如需显式首尾帧语义请使用 volcengine-ark-seedance 或 openai-videos-media-json，或编写自定义协议插件。完整厂商对象可通过 providerOptions.seedance-videos-compatible 的 parameters/body/extra_body 传入。",
+  create: jsonCreate("/v1/videos", {
+    $merge: [
+      {
+        model: ref("request.model"),
+        prompt: ref("request.prompt"),
+        images: omit(map(ref("request.images"), "media", ref("media.value"))),
+        videos: omit(map(ref("request.videos"), "media", ref("media.value"))),
+        audios: omit(map(ref("request.audios"), "media", ref("media.value"))),
+        duration: omit(ref("request.duration")),
+        aspect_ratio: omit(ref("request.aspectRatio")),
+        resolution: omit(ref("request.resolution")),
+        generate_audio: ref("request.extra.generateAudio"),
+        parameters: omit(ref("request.providerOptions.seedance-videos-compatible.parameters"))
+      },
+      coalesce(
+        ref("request.providerOptions.seedance-videos-compatible.body"),
+        ref("request.providerOptions.seedance-videos-compatible.extra_body"),
+        {}
+      )
+    ]
+  }),
+  poll: { method: "GET", path: "/v1/videos/{{taskId}}" },
+  response: asyncResponse("video", { videos: newAPIVideosResultPaths })
+});
 
-for (const [id, name, capability, createPath, pollPath, resultPath] of [
-  ["fal-queue-image", "fal.ai Queue Image", "image", "/{{model}}", "/{{request.providerOptions.fal-queue-image.statusPath}}", "response.images"],
-  ["fal-queue-video", "fal.ai Queue Video", "video", "/{{model}}", "/{{request.providerOptions.fal-queue-video.statusPath}}", "response.video"],
-  ["replicate-prediction-image", "Replicate Predictions Image", "image", "/v1/predictions", "/v1/predictions/{{taskId}}", "response.output"],
-  ["replicate-prediction-video", "Replicate Predictions Video", "video", "/v1/predictions", "/v1/predictions/{{taskId}}", "response.output"],
-  ["pika-via-fal", "Pika via fal.ai", "video", "/{{model}}", "/{{request.providerOptions.pika-via-fal.statusPath}}", "response.video"]
-]) {
-  const optionPath = `request.providerOptions.${id}`;
-  add({
-    id, providerId: id, name, vendor: id.includes("replicate") ? "Replicate" : id.includes("comfy") ? "ComfyUI" : "fal.ai", capability,
-    baseUrl: id.includes("replicate") ? "https://api.replicate.com" : id.includes("fal") || id.includes("pika") ? "https://queue.fal.run" : "http://127.0.0.1:8188",
-    auth: id.includes("comfy") ? { type: "none", field: "apiKey" } : bearer,
-    params: capability === "image" ? imageParams : videoParams,
-    notes: "这是运行时/工作流协议，模型字段由 endpoint、version 或 workflow schema 决定。插件不伪造固定模型字段；providerOptions.input/workflow/prompt 是完整请求对象，并由 conformance fixture 锁定实际接入版本。",
-    create: jsonCreate(createPath, {
-      version: omit(ref(`${optionPath}.version`)), model: omit(coalesce(ref(`${optionPath}.model`), ref("request.model"))),
-      input: omit(coalesce(ref(`${optionPath}.input`), { prompt: ref("request.prompt"), images: map(ref("request.images"), "media", ref("media.value")), videos: map(ref("request.videos"), "media", ref("media.value")), audios: map(ref("request.audios"), "media", ref("media.value")) })),
-      prompt: omit(ref(`${optionPath}.workflow`)), client_id: omit(ref(`${optionPath}.client_id`)), webhook: omit(ref(`${optionPath}.webhook`)), webhook_events_filter: omit(ref(`${optionPath}.webhook_events_filter`))
-    }),
-    poll: pollPath ? { method: "GET", path: pollPath } : undefined,
-    cancel: id.includes("replicate") ? { method: "POST", path: "/v1/predictions/{{taskId}}/cancel" } : undefined,
-    response: asyncResponse(capability, { [capability + "s"]: ref(resultPath), taskId: coalesce(ref("response.id"), ref("response.request_id"), ref("response.prompt_id"), ref("taskId")) })
-  });
+function resolveSpecParams(spec) {
+  const wire = JSON.stringify({ create: spec.create, agent: spec.agent });
+  const consumes = (name) => {
+    switch (name) {
+      case "model": return wire.includes("request.model") || wire.includes("{{model}}");
+      case "prompt": return wire.includes("request.prompt");
+      case "messages": return wire.includes("request.messages");
+      case "instructions": return wire.includes("request.instructions");
+      case "images": return wire.includes("request.images") || wire.includes("request.inputs");
+      case "videos": return wire.includes("request.videos");
+      case "audios": return wire.includes("request.audios");
+      case "duration": return wire.includes("request.duration") || wire.includes("request.output.duration") || wire.includes("request.extra.videoSeconds");
+      case "aspectRatio": return wire.includes("request.aspectRatio") || wire.includes("request.output.aspectRatio") || wire.includes("request.extra.aspectRatio");
+      case "resolution": return wire.includes("request.resolution") || wire.includes("request.output.resolution");
+      case "generateAudio": return wire.includes("request.generateAudio") || wire.includes("request.output.generateAudio") || wire.includes("request.extra.generateAudio");
+      case "watermark": return wire.includes("request.watermark") || wire.includes("request.output.watermark") || wire.includes("request.output.options.watermark");
+      case "imageCount": return wire.includes("request.imageCount") || wire.includes("request.output.count") || wire.includes("request.extra.count") || wire.includes("request.output.options.maxImages");
+      case "quality": return wire.includes("request.quality") || wire.includes("request.output.quality");
+      default: return true;
+    }
+  };
+  const emitsRole = wire.includes("\"media.role\"") && !wire.includes("\"$ne\":[{\"$ref\":\"media.role\"");
+  const hasFirst = wire.includes("\"first_frame\"") || (emitsRole && wire.includes("\"type\"") && wire.includes("media.role"));
+  const hasLast = wire.includes("\"last_frame\"") || (emitsRole && (wire.includes("\"role\"") || wire.includes("\"type\"")));
+  return spec.params
+    .filter(([name]) => consumes(name))
+    .map(([name, type, required, mapping, description]) => {
+      if (spec.capability === "video" && name === "images" && /first\/last/.test(mapping) && !hasLast) {
+        if (hasFirst) {
+          return [name, type, required, "first/reference image", "支持首帧或参考图输入，不支持尾帧角色设置。"];
+        }
+        return [name, type, required, "images[]", "按顺序发送图片，不区分首帧/尾帧角色。"];
+      }
+      return [name, type, required, mapping, description];
+    });
 }
 
 function manifestFor(spec) {
@@ -1175,7 +1179,7 @@ function manifestFor(spec) {
         requiresPublicMediaUrls: spec.requiresPublicMediaUrls === true,
         ...(spec.mediaTransport ? { mediaTransport: spec.mediaTransport } : {}),
         auth: spec.auth,
-        parameters: parameters(spec.params),
+        parameters: parameters(resolveSpecParams(spec)),
         ...(spec.validations ? { validations: spec.validations } : {}),
         create: spec.create,
         ...(spec.agent ? { agent: spec.agent } : {}),
@@ -1224,7 +1228,7 @@ function operationFieldRows(operation, label) {
 }
 
 function docsFor(spec) {
-  const rows = spec.params.map(([name, type, required, mapping, description]) => `| \`${name}\` | ${type} | ${required ? "是" : "否"} | \`${mapping}\` | ${description} |`).join("\n");
+  const rows = resolveSpecParams(spec).map(([name, type, required, mapping, description]) => `| \`${name}\` | ${type} | ${required ? "是" : "否"} | \`${mapping}\` | ${description} |`).join("\n");
   const operationRows = [
     ...operationFieldRows(spec.create, "create"),
     ...operationFieldRows(spec.agent, "agent"),

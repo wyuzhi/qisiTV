@@ -22,14 +22,13 @@
 | --- | --- | --- | --- | --- |
 | `model` | string | 是 | `model` | 视频模型 ID。 |
 | `prompt` | string | 是 | `prompt/content/input` | 视频提示词。 |
-| `images` | media[] | 否 | `first/last/reference image` | 显式 role 图片输入。 |
+| `images` | media[] | 否 | `images[]` | 扁平图片数组（URL 或 Base64 Data URL），按连线顺序发送，不区分首帧/尾帧角色；需要显式首尾帧请改用 volcengine-ark-seedance 或 openai-videos-media-json。 |
 | `videos` | media[] | 否 | `reference video` | 参考视频。 |
 | `audios` | media[] | 否 | `reference audio/voice` | 参考音频或音色。 |
 | `duration` | integer | 否 | `duration/seconds` | 时长秒数。 |
 | `aspectRatio` | string | 否 | `ratio/aspect_ratio/size` | 画幅比例或尺寸。 |
 | `resolution` | string | 否 | `resolution` | 分辨率档位。 |
 | `generateAudio` | boolean | 否 | `generate_audio` | 是否生成音频。 |
-| `watermark` | boolean | 否 | `watermark` | 水印开关。 |
 | `providerOptions` | object | 否 | `provider-specific fields` | 插件命名空间内的厂商扩展字段。 |
 
 ## 上游请求模板逐字段清单
@@ -71,7 +70,7 @@
 
 ## 兼容边界
 
-该协议的模型级字段变化快或依赖云资源配置。插件固定线协议入口和统一字段，完整厂商对象通过 providerOptions.seedance-videos-compatible 的 parameters/input/extra_body 传入；gateway-specific videos JSON。云签名型入口在未配置对应鉴权驱动时会明确失败，不会伪装成 Bearer 成功。
+该协议面向接受扁平 images/videos/audios 字符串数组的 /v1/videos JSON 中转网关，不发送首帧/尾帧 role 字段；如需显式首尾帧语义请使用 volcengine-ark-seedance 或 openai-videos-media-json，或编写自定义协议插件。完整厂商对象可通过 providerOptions.seedance-videos-compatible 的 parameters/body/extra_body 传入。
 
 <!-- BEEFTV_PLUGIN_MANIFEST_START -->
 ## Manifest 完整接口定义
@@ -83,9 +82,9 @@
   "apiVersion": "beeftv.plugin/v2",
   "id": "seedance-videos-compatible",
   "name": "Seedance Compatible /videos",
-  "version": "2.0.2",
+  "version": "2.0.3",
   "author": "影策 / Open AI Canvas contributors",
-  "description": "Seedance Compatible /videos 独立请求协议插件。",
+  "description": "Seedance Compatible /videos 扁平图片数组 JSON 协议插件（不传首尾帧 role）。",
   "documentation": "<当前插件的完整 documentation，由 README.md 与 docs/interface.md 拼接而成；为避免 JSON 递归，此处不重复展开正文。>",
   "permissions": [
     "generation.run",
@@ -141,8 +140,8 @@
             "name": "images",
             "type": "media[]",
             "required": false,
-            "mapping": "first/last/reference image",
-            "description": "显式 role 图片输入。"
+            "mapping": "images[]",
+            "description": "扁平图片数组（URL 或 Base64 Data URL），按连线顺序发送，不区分首帧/尾帧角色；需要显式首尾帧请改用 volcengine-ark-seedance 或 openai-videos-media-json。"
           },
           {
             "name": "videos",
@@ -185,13 +184,6 @@
             "required": false,
             "mapping": "generate_audio",
             "description": "是否生成音频。"
-          },
-          {
-            "name": "watermark",
-            "type": "boolean",
-            "required": false,
-            "mapping": "watermark",
-            "description": "水印开关。"
           },
           {
             "name": "providerOptions",

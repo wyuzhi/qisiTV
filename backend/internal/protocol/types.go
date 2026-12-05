@@ -190,6 +190,7 @@ type Metadata struct {
 	MediaTransport          map[string]string    `json:"-"`
 	MediaUpload             *ManifestMediaUpload `json:"-"`
 	PassthroughMediaSchemes []string             `json:"-"`
+	ConsumedInputs          *ConsumedInputs      `json:"-"`
 	UnavailableReason       string               `json:"-"`
 }
 

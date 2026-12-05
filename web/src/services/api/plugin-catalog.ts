@@ -1,5 +1,5 @@
 import { http } from "@/services/api/request";
-import type { ModelProtocolDefinition, ModelProtocolWorkflow, ProtocolCapability } from "@/lib/model-protocols";
+import { setRuntimeProtocolDefinitions, type ModelProtocolDefinition, type ModelProtocolWorkflow, type ProtocolCapability, type ProtocolConsumedInputs } from "@/lib/model-protocols";
 
 type PluginProviderCatalogItem = {
     id: string;
@@ -22,13 +22,49 @@ type PluginProviderCatalogItem = {
     // 这一版已经不再附带、只为已保存的配置保留的接口：照常执行，但不再给新的选择。
     retired?: boolean;
     workflows?: ModelProtocolWorkflow[];
+    consumedInputs?: ProtocolConsumedInputs;
 };
+
+let catalogRefreshInFlight: Promise<ModelProtocolDefinition[]> | null = null;
+let catalogRefreshEpoch = 0;
+
+// Refreshes the runtime protocol catalog (including AST-derived consumedInputs)
+// without latching failures or keeping superseded responses after plugin changes.
+export function refreshRuntimeProtocolCatalog(): Promise<ModelProtocolDefinition[]> {
+    const requestedEpoch = ++catalogRefreshEpoch;
+    if (catalogRefreshInFlight) {
+        return catalogRefreshInFlight.finally(() => undefined).then(() => {
+            if (requestedEpoch === catalogRefreshEpoch) {
+                return refreshRuntimeProtocolCatalog();
+            }
+            return catalogRefreshInFlight ?? [];
+        });
+    }
+    const run = http
+        .get<{ providers: PluginProviderCatalogItem[] }>("/plugins/catalog", { params: { scope: "user.custom-channel" } })
+        .then((result) => {
+            const definitions = result.providers.filter((item) => item.enabled && !item.unavailableReason).flatMap((item) => toProviderDefinitions(item));
+            setRuntimeProtocolDefinitions(definitions);
+            return definitions;
+        })
+        .finally(() => {
+            if (catalogRefreshInFlight === run) {
+                catalogRefreshInFlight = null;
+            }
+        });
+    catalogRefreshInFlight = run;
+    return run;
+}
 
 export async function fetchPluginProviderCatalog(scope: string, capability?: ProtocolCapability) {
     try {
         const result = await http.get<{ providers: PluginProviderCatalogItem[] }>("/plugins/catalog", { params: { scope, capability } });
         // 退役接口留在列表里只为认出已保存的选择；enabled 为 false，选择器不会再列出它。
-        return result.providers.filter((item) => item.enabled && !item.unavailableReason).flatMap((item) => toProviderDefinitions(item, capability));
+        const definitions = result.providers.filter((item) => item.enabled && !item.unavailableReason).flatMap((item) => toProviderDefinitions(item, capability));
+        if (scope === "user.custom-channel" && !capability) {
+            setRuntimeProtocolDefinitions(definitions);
+        }
+        return definitions;
     } catch (error) {
         // The local desktop profile can run without the optional plugin center.
         // Keep the built-in OpenAI-compatible protocols available so a custom
@@ -70,6 +106,7 @@ function toProviderDefinition(item: PluginProviderCatalogItem, capability: Proto
         baseUrl: item.baseUrl,
         authType: item.authType,
         workflows: item.workflows || [],
+        consumedInputs: item.consumedInputs,
         module: item.module,
         aliases: item.aliases,
         presets: item.presets,

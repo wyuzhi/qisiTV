@@ -60,6 +60,11 @@ func RunProtocolAdapterTaskWithPolicy(ctx context.Context, input Input, adapter 
 		return runModuleProviderTask(ctx, input, provider, policy)
 	}
 	if ResumedProviderRequestID(ctx) == "" {
+		if adapter.Metadata().MediaUpload != nil {
+			if err := protocol.ValidateConsumedRequestInputs(adapter.Metadata(), ProtocolRequestFor(input, adapter)); err != nil {
+				return nil, RequestPreparationError{Cause: err}
+			}
+		}
 		runtime, _ := RuntimeFromContext(ctx)
 		if err := prepareProtocolMediaUploads(ctx, strings.TrimSpace(runtime.Call.UserID), &input); err != nil {
 			return nil, err

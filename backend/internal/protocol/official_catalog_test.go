@@ -22,8 +22,8 @@ func TestOfficialProtocolPackagesAreSelfContainedDeclarativePlugins(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) < 60 {
-		t.Fatalf("official protocol packages = %d, want at least 60", len(paths))
+	if len(paths) != 45 {
+		t.Fatalf("official protocol packages = %d, want 45", len(paths))
 	}
 	providerOwners := map[string]string{}
 	for _, path := range paths {
@@ -70,6 +70,10 @@ func TestOfficialProtocolPackagesAreSelfContainedDeclarativePlugins(t *testing.T
 				t.Fatalf("provider id %q is shared by %s and %s", provider.ID, owner, filepath.Base(path))
 			}
 			providerOwners[provider.ID] = filepath.Base(path)
+			if provider.Poll != nil && !OperationReferencesTaskID(provider.Poll) {
+				t.Fatalf("%s provider %s poll operation does not reference taskId: %#v", filepath.Base(path), provider.ID, provider.Poll)
+			}
+			consumed := AnalyzeProviderConsumedInputs(provider)
 			for _, parameter := range provider.Parameters {
 				if strings.TrimSpace(parameter.Name) == "" || strings.TrimSpace(parameter.Type) == "" || strings.TrimSpace(parameter.Mapping) == "" || strings.TrimSpace(parameter.Description) == "" {
 					t.Fatalf("%s provider %s has incomplete parameter documentation: %#v", filepath.Base(path), provider.ID, parameter)
@@ -77,6 +81,7 @@ func TestOfficialProtocolPackagesAreSelfContainedDeclarativePlugins(t *testing.T
 				if !strings.Contains(interfaceDocs, parameter.Name) {
 					t.Fatalf("%s interface documentation is missing provider parameter %q", filepath.Base(path), parameter.Name)
 				}
+				assertDeclaredParameterConsumed(t, filepath.Base(path), provider.ID, parameter, consumed)
 			}
 		}
 	}

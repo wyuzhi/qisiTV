@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerE
 import { ChevronDown, Link2, Maximize2, SlidersHorizontal } from "lucide-react";
 
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { useRuntimeProtocolCatalogVersion } from "@/lib/model-protocols";
 import { modelOptionName, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import { buildGenerationConfig as buildNodeConfig, canvasVideoOperationPreference } from "@/lib/canvas/canvas-generation-config";
 import { PROMPT_EDITOR_VIEWPORT_MARGIN } from "@/lib/canvas/canvas-prompt-editor-size";
@@ -152,6 +153,7 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
     const { config, requirements, priceChannel, currentModelCompatibilityError, livePreflightError, modelAllowsEmptyPrompt, allowsEmptyPrompt, audioNodeState } = preview;
     const activeReferenceCount = activeReferences.length;
     const videoFrameOptions = useMemo(() => resolvedMentionReferences.filter((item) => item.active && item.kind === "image").map((item) => ({ nodeId: item.nodeId, label: item.label, title: item.title, previewUrl: item.previewUrl })), [resolvedMentionReferences]);
+    useRuntimeProtocolCatalogVersion();
     const isBeefTVRoute = isBeefTVModelRoute(config.model, config);
     const videoProfile = mode === "video" ? modelCapabilityConfigFor(config, config.model).video : undefined;
     const preferredReferenceMode = useCreationPreferencesStore((state) => state.preferences.videoReferenceMode ?? "all");

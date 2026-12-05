@@ -122,3 +122,29 @@ func TestPluginValidateAcceptsReferenceTimelinePlugin(t *testing.T) {
 		t.Fatalf("unexpected validate output: %#v", val)
 	}
 }
+
+func TestPluginValidateReportsConsumedInputsAndRejectsBrokenPoll(t *testing.T) {
+	out, err := capturePluginCommand(t, "validate", filepath.Join("..", "..", "..", "plugin-packages", "seedance-videos-compatible"))
+	if err != nil {
+		t.Fatalf("validate seedance-videos-compatible failed: %v", err)
+	}
+	interfaces, _ := out["interfaces"].([]any)
+	if len(interfaces) != 1 {
+		t.Fatalf("interfaces = %#v", interfaces)
+	}
+	first, _ := interfaces[0].(map[string]any)
+	consumed, _ := first["consumedInputs"].(map[string]any)
+	if consumed["images"] != true || consumed["multiImage"] != true || consumed["lastFrame"] == true {
+		t.Fatalf("consumedInputs = %#v", consumed)
+	}
+
+	dir := t.TempDir()
+	brokenPoll := `{"apiVersion":"beeftv.plugin/v2","id":"broken-poll","name":"Broken Poll","version":"0.1.0","contributes":{"providers":[{"id":"broken-poll","label":"Broken Poll","capabilities":["video"],"scopes":["user.custom-channel"],"create":{"method":"POST","path":"/v1/videos","body":{"model":{"$ref":"request.model"},"prompt":{"$ref":"request.prompt"}}},"poll":{"method":"GET","path":"/v1/get_result"},"response":{"taskId":{"$ref":"response.id"},"status":{"$ref":"response.status"},"videos":{"$ref":"response.url"}}}]}}`
+	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(brokenPoll), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = capturePluginCommand(t, "validate", dir)
+	if err == nil || !strings.Contains(err.Error(), "taskId") {
+		t.Fatalf("expected broken poll rejection naming taskId, got %v", err)
+	}
+}

@@ -1,3 +1,4 @@
+import { useSyncExternalStore } from "react";
 import type { ModelChannel } from "@/stores/use-config-store";
 
 export type ModelProtocol = string;
@@ -7,7 +8,66 @@ export type ModelProtocolWorkflow = { id: string; label: string; providerId: str
 // presets：说同一种接口的服务商（名字和默认地址），在「选择服务商」里一键带出。
 // aliases：旧版本里这个接口用过的 ID，已保存的模型可能还写着它们。
 export type ModelProtocolPreset = { id: string; label: string; baseUrl: string };
-export type ModelProtocolDefinition = { value: ModelProtocol; label: string; vendor?: string; description?: string; capability: ProtocolCapability; create: string; contentType: string; poll?: string; media: string; enabled?: boolean; baseUrl?: string; authType?: string; workflows?: ModelProtocolWorkflow[]; module?: boolean; aliases?: string[]; presets?: ModelProtocolPreset[] };
+export type ProtocolConsumedInputs = {
+    model?: boolean;
+    prompt?: boolean;
+    messages?: boolean;
+    instructions?: boolean;
+    images?: boolean;
+    multiImage?: boolean;
+    imageRoles?: boolean;
+    firstFrame?: boolean;
+    lastFrame?: boolean;
+    middleFrame?: boolean;
+    mask?: boolean;
+    videos?: boolean;
+    audios?: boolean;
+    duration?: boolean;
+    aspectRatio?: boolean;
+    resolution?: boolean;
+    generateAudio?: boolean;
+    watermark?: boolean;
+    imageCount?: boolean;
+    quality?: boolean;
+    outputFormat?: boolean;
+    transparentBackground?: boolean;
+    draft?: boolean;
+    returnLastFrame?: boolean;
+    webSearch?: boolean;
+    dynamicBody?: boolean;
+};
+export type ModelProtocolDefinition = { value: ModelProtocol; label: string; vendor?: string; description?: string; capability: ProtocolCapability; create: string; contentType: string; poll?: string; media: string; enabled?: boolean; baseUrl?: string; authType?: string; workflows?: ModelProtocolWorkflow[]; consumedInputs?: ProtocolConsumedInputs; module?: boolean; aliases?: string[]; presets?: ModelProtocolPreset[] };
+
+let loadedProtocolCatalog: ModelProtocolDefinition[] = [];
+let runtimeProtocolCatalogVersion = 0;
+const runtimeProtocolCatalogListeners = new Set<() => void>();
+
+export function setRuntimeProtocolDefinitions(definitions: ModelProtocolDefinition[]) {
+    loadedProtocolCatalog = definitions.slice();
+    runtimeProtocolCatalogVersion += 1;
+    for (const listener of runtimeProtocolCatalogListeners) {
+        listener();
+    }
+}
+export function runtimeProtocolDefinitions(): ModelProtocolDefinition[] {
+    return loadedProtocolCatalog;
+}
+export function subscribeRuntimeProtocolDefinitions(listener: () => void): () => void {
+    runtimeProtocolCatalogListeners.add(listener);
+    return () => {
+        runtimeProtocolCatalogListeners.delete(listener);
+    };
+}
+export function getRuntimeProtocolDefinitionsVersion(): number {
+    return runtimeProtocolCatalogVersion;
+}
+export function useRuntimeProtocolCatalogVersion(): number {
+    return useSyncExternalStore(
+        subscribeRuntimeProtocolDefinitions,
+        getRuntimeProtocolDefinitionsVersion,
+        getRuntimeProtocolDefinitionsVersion,
+    );
+}
 
 export function protocolGroups(protocols: ModelProtocolDefinition[]) {
     return (["text", "image", "video", "audio"] as ProtocolCapability[]).map((capability) => ({ label: { text: "文本", image: "图片", video: "视频", audio: "音频" }[capability], options: protocols.filter((item) => item.capability === capability && item.enabled !== false).map((item) => ({ label: `${item.label} · ${item.create.replace(/^POST /, "")}`, value: item.value })) }));

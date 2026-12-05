@@ -1,7 +1,7 @@
 import { beefTVImageContract } from "@/lib/beeftv-image-contracts";
 import { channelForId } from "@/lib/channel-identity";
 import { isManagedGatewayEndpoint } from "@/lib/channel-url";
-import { modelProtocolDefinition, modelProtocolDefinitionFor, type ModelProtocol, type ModelProtocolDefinition, type ModelProtocolWorkflow } from "@/lib/model-protocols";
+import { modelProtocolDefinition, modelProtocolDefinitionFor, runtimeProtocolDefinitions, type ModelProtocol, type ModelProtocolDefinition, type ModelProtocolWorkflow, type ProtocolConsumedInputs } from "@/lib/model-protocols";
 import {
     defaultImageCapabilityConfig,
     imageCapabilityAllowsEmptyPrompt,
@@ -376,23 +376,194 @@ export function capabilityForAssignedProtocol(
     };
 }
 
-export function defaultModelCapabilityConfig(protocol?: ModelProtocol, model = "", protocols?: ModelProtocolDefinition[]): ModelCapabilityConfig {
+function maxProtocolImageSlots(consumed: ProtocolConsumedInputs): number | null {
+    if (!consumed.images) return 0;
+    if (consumed.multiImage) return null;
+    if (consumed.firstFrame && consumed.lastFrame) return consumed.middleFrame ? 3 : 2;
+    return 1;
+}
+
+function resolveProtocolConsumedInputs(
+    protocol: ModelProtocol | undefined,
+    capability: "image" | "video",
+    protocols?: ModelProtocolDefinition[],
+): ProtocolConsumedInputs | undefined {
+    const effectiveProtocols = protocols?.length ? protocols : runtimeProtocolDefinitions();
+    if (!effectiveProtocols.length || !protocol) return undefined;
+    const def = modelProtocolDefinitionFor(protocol, capability, effectiveProtocols) || modelProtocolDefinition(protocol, effectiveProtocols);
+    return def?.consumedInputs;
+}
+
+function applyProtocolConsumedVideoCapability(video: VideoCapabilityConfig, consumed?: ProtocolConsumedInputs) {
+    if (!consumed) return;
+    const droppedOps = new Set<string>();
+    if (!consumed.videos) {
+        for (const op of ["inpaint", "extend", "replace_element", "style_transfer"]) droppedOps.add(op);
+    }
+    if (!consumed.audios) droppedOps.add("audio_to_video");
+    if (!consumed.images) droppedOps.add("image_to_video");
+    if (!consumed.images && !consumed.videos && !consumed.audios) droppedOps.add("reference_to_video");
+    if (!consumed.draft) {
+        droppedOps.add("draft_to_final");
+        if (video.draft) video.draft = { supported: false, default: false };
+    }
+    if (!consumed.returnLastFrame && video.returnLastFrame) {
+        video.returnLastFrame = { supported: false, default: false };
+    }
+    if (!consumed.webSearch && video.webSearch) {
+        video.webSearch = { supported: false, default: false };
+    }
+    if (droppedOps.size > 0 && Array.isArray(video.operations)) {
+        const nextOps = video.operations.filter((op) => !droppedOps.has(op));
+        video.operations = nextOps.length ? nextOps : ["text_to_video"];
+        if (!video.operations.includes(video.defaultOperation)) {
+            video.defaultOperation = video.operations[0] || "text_to_video";
+        }
+        if (video.operationReferences) {
+            const pruned: NonNullable<VideoCapabilityConfig["operationReferences"]> = {};
+            for (const [op, refs] of Object.entries(video.operationReferences)) {
+                if (video.operations.includes(op)) pruned[op] = { ...refs };
+            }
+            video.operationReferences = pruned;
+        }
+    }
+
+    const slotCap = maxProtocolImageSlots(consumed);
+    if (slotCap === 0) {
+        video.references.maxImages = 0;
+        video.references.minImages = 0;
+        if (video.operationReferences) {
+            const nextOps = { ...video.operationReferences };
+            for (const [op, refs] of Object.entries(nextOps)) {
+                nextOps[op] = { ...refs, maxImages: 0, minImages: 0 };
+            }
+            video.operationReferences = nextOps;
+        }
+    } else if (slotCap !== null) {
+        video.references.maxImages = Math.min(video.references.maxImages, slotCap);
+        video.references.minImages = Math.min(video.references.minImages, video.references.maxImages);
+        if (video.operationReferences) {
+            const nextOps = { ...video.operationReferences };
+            for (const [op, refs] of Object.entries(nextOps)) {
+                const maxImages = Math.min(refs.maxImages ?? video.references.maxImages, slotCap);
+                nextOps[op] = {
+                    ...refs,
+                    maxImages,
+                    ...(refs.minImages !== undefined ? { minImages: Math.min(refs.minImages, maxImages) } : {}),
+                };
+            }
+            video.operationReferences = nextOps;
+        }
+    }
+    if (!consumed.lastFrame) {
+        if (video.operations.includes("image_to_video")) {
+            const existingOps = video.operationReferences ? { ...video.operationReferences } : {};
+            const existingFrame = existingOps.image_to_video;
+            const frameMaxImages = Math.min(1, existingFrame?.maxImages ?? video.references.maxImages, video.references.maxImages);
+            existingOps.image_to_video = {
+                ...(existingFrame || {}),
+                maxImages: frameMaxImages,
+                ...(existingFrame?.minImages !== undefined ? { minImages: Math.min(existingFrame.minImages, frameMaxImages) } : {}),
+            };
+            video.operationReferences = existingOps;
+        }
+        if (!consumed.firstFrame && !consumed.imageRoles && consumed.multiImage) {
+            video.preferReferenceMode = true;
+        }
+    }
+    if (!consumed.middleFrame) {
+        video.middleFrame = false;
+    }
+    if (!consumed.videos) {
+        video.references.maxVideos = 0;
+        if (video.operationReferences) {
+            const nextOps = { ...video.operationReferences };
+            for (const [op, refs] of Object.entries(nextOps)) {
+                nextOps[op] = { ...refs, maxVideos: 0 };
+            }
+            video.operationReferences = nextOps;
+        }
+    }
+    if (!consumed.audios) {
+        video.references.maxAudios = 0;
+        if (video.operationReferences) {
+            const nextOps = { ...video.operationReferences };
+            for (const [op, refs] of Object.entries(nextOps)) {
+                nextOps[op] = { ...refs, maxAudios: 0 };
+            }
+            video.operationReferences = nextOps;
+        }
+    }
+    if (!consumed.generateAudio) {
+        video.generateAudio = { supported: false, default: false };
+    }
+    if (!consumed.watermark) {
+        video.watermark = { supported: false, default: false };
+    }
+    if (!consumed.duration) {
+        video.durationSupported = false;
+    }
+}
+
+function applyProtocolConsumedImageCapability(image: ImageCapabilityConfig, consumed?: ProtocolConsumedInputs) {
+    if (!consumed) return;
+    const slotCap = maxProtocolImageSlots(consumed);
+    if (slotCap === 0) {
+        image.references.maxImages = 0;
+    } else if (slotCap !== null) {
+        image.references.maxImages = Math.min(image.references.maxImages, slotCap);
+    }
+    if (!consumed.mask) {
+        image.references.maskSupported = false;
+    }
+    if (!consumed.imageCount) {
+        image.maxOutputs = 1;
+    }
+    if (!consumed.quality) {
+        image.quality = { supported: false, values: [], default: "" };
+    }
+    if (!consumed.transparentBackground) {
+        image.transparentBackground = { supported: false, default: false };
+    }
+    if (!consumed.outputFormat) {
+        image.outputFormat = { supported: false };
+    }
+}
+
+export function defaultModelCapabilityConfig(
+    protocol?: ModelProtocol,
+    model = "",
+    protocols?: ModelProtocolDefinition[],
+    options?: { applyConsumedInputs?: boolean },
+): ModelCapabilityConfig {
     const text: TextCapabilityConfig = {
         streaming: true,
         // 文本模型的视觉能力必须由管理员明确开启，不能根据模型名猜测。
         references: { promptMaxChars: 32000, maxImages: 0, maxImageBytes: 0, maxVideos: 0, maxVideoBytes: 0, maxAudios: 0, maxAudioBytes: 0 },
     };
+    const effectiveProtocols = protocols?.length ? protocols : runtimeProtocolDefinitions();
     const video = defaultVideoCapabilityConfig(protocol, model);
+    const image = defaultImageCapabilityConfig(protocol, model);
     const separator = model.lastIndexOf("::");
     const wantModel = (separator >= 0 ? model.slice(separator + 2) : model).trim();
-    const workflow = protocols?.length && wantModel
-        ? (modelProtocolDefinitionFor(protocol, "video", protocols) || modelProtocolDefinition(protocol, protocols))?.workflows?.find((item) => item.id === wantModel && item.capability === "video")
+    const videoDef = effectiveProtocols.length
+        ? (modelProtocolDefinitionFor(protocol, "video", effectiveProtocols) || modelProtocolDefinition(protocol, effectiveProtocols))
+        : undefined;
+    const imageDef = effectiveProtocols.length
+        ? (modelProtocolDefinitionFor(protocol, "image", effectiveProtocols) || modelProtocolDefinition(protocol, effectiveProtocols))
+        : undefined;
+    const workflow = wantModel
+        ? videoDef?.workflows?.find((item) => item.id === wantModel && item.capability === "video")
         : undefined;
     if (workflow) applyProtocolWorkflowVideoCapability(video, workflow);
+    if (options?.applyConsumedInputs !== false) {
+        applyProtocolConsumedVideoCapability(video, videoDef?.consumedInputs);
+        applyProtocolConsumedImageCapability(image, imageDef?.consumedInputs);
+    }
     return {
         version: 1,
         text,
-        image: defaultImageCapabilityConfig(protocol, model),
+        image,
         video,
     };
 }
@@ -408,7 +579,7 @@ function withManagedAutomaticImageSize(profile: ModelCapabilityConfig, managed: 
 }
 
 export function modelCapabilityConfigFor(
-    config: { channels: Array<{ id: string; legacyIds?: string[]; models: string[]; baseUrl?: string; credentialRef?: string; interfaceType?: ModelProtocol; modelProfiles?: Array<{ model: string; capability?: string; capabilityConfig?: ModelCapabilityConfig; protocol?: ModelProtocol; imageCapabilitiesVersion?: string; videoCapabilitiesVersion?: string }> }> },
+    config: { channels: Array<{ id: string; legacyIds?: string[]; models: string[]; baseUrl?: string; credentialRef?: string; interfaceType?: ModelProtocol; modelProfiles?: Array<{ model: string; capability?: string; capabilitySource?: "user"; capabilityConfig?: ModelCapabilityConfig; protocol?: ModelProtocol; imageCapabilitiesVersion?: string; videoCapabilitiesVersion?: string }> }> },
     model: string,
 ): ModelCapabilityConfig {
     const separator = model.indexOf("::");
@@ -422,13 +593,14 @@ export function modelCapabilityConfigFor(
     // capability object while retaining the legacy entry as a fallback.
     const profile = channel?.modelProfiles?.find((item) => item.model === modelName && item.capabilityConfig && !Array.isArray(item.capabilityConfig)) || channel?.modelProfiles?.find((item) => item.model === modelName);
     const protocol = profile?.protocol || channel?.interfaceType;
-    const managedImage = protocol === "openai-image" && (Boolean(channel?.credentialRef) || isManagedGatewayEndpoint(channel?.baseUrl));
+    const managedChannel = Boolean(channel?.credentialRef) || isManagedGatewayEndpoint(channel?.baseUrl) || channel?.id === "beeftv";
+    const managedImage = protocol === "openai-image" && managedChannel;
     if (profile?.imageCapabilitiesVersion && profile.capabilityConfig?.image) {
         return withManagedAutomaticImageSize(structuredClone(profile.capabilityConfig), managedImage);
     }
     const sourcedVideo = versionedVideoCapability(profile?.capabilityConfig?.video, profile?.videoCapabilitiesVersion);
-    if (sourcedVideo) return { ...defaultModelCapabilityConfig(), video: sourcedVideo };
-    const fallback = defaultModelCapabilityConfig(protocol, modelName);
+    if (sourcedVideo) return { ...defaultModelCapabilityConfig(undefined, "", undefined, { applyConsumedInputs: false }), video: sourcedVideo };
+    const fallback = defaultModelCapabilityConfig(protocol, modelName, undefined, { applyConsumedInputs: !managedChannel });
     // Official gateway contracts also upgrade capabilities cached by older installs.
     if (protocol === "openai-image" && beefTVImageContract(modelName)?.fixedOutputs && isManagedGatewayEndpoint(channel?.baseUrl)) {
         return fallback;
@@ -442,5 +614,9 @@ export function modelCapabilityConfigFor(
     const video = (capabilityConfig.video ? { ...fallback.video!, ...capabilityConfig.video, references: { ...fallback.video!.references, ...capabilityConfig.video.references, promptMaxUtf16Units: capabilityConfig.video.references.promptMaxUtf16Units ?? 0 } } : fallback.video)!;
     alignDocumentedVideoRouteLimits(video, protocol, modelName, channel);
     const image = upgradeGPTImageCapability(mergeConfiguredImageCapability(fallback.image!, capabilityConfig.image), protocol, modelName);
+    if (!managedChannel && profile.capabilitySource !== "user") {
+        applyProtocolConsumedVideoCapability(video, resolveProtocolConsumedInputs(protocol, "video"));
+        applyProtocolConsumedImageCapability(image, resolveProtocolConsumedInputs(protocol, "image"));
+    }
     return withManagedAutomaticImageSize({ ...fallback, ...capabilityConfig, text, image, video }, managedImage);
 }

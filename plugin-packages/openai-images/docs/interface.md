@@ -25,7 +25,6 @@
 | `images` | media[] | 否 | `provider image/reference fields` | 参考图或编辑源图，role 由业务层确定。 |
 | `imageCount` | integer | 否 | `n/sample_count` | 输出数量。 |
 | `aspectRatio` | string | 否 | `size/aspect_ratio` | 比例或尺寸，语义按协议说明。 |
-| `resolution` | string | 否 | `resolution/imageSize` | 分辨率档位。 |
 | `quality` | string | 否 | `quality` | 质量档位。 |
 | `providerOptions` | object | 否 | `provider-specific fields` | 插件命名空间内的厂商扩展字段。 |
 
@@ -171,13 +170,6 @@
             "required": false,
             "mapping": "size/aspect_ratio",
             "description": "比例或尺寸，语义按协议说明。"
-          },
-          {
-            "name": "resolution",
-            "type": "string",
-            "required": false,
-            "mapping": "resolution/imageSize",
-            "description": "分辨率档位。"
           },
           {
             "name": "quality",

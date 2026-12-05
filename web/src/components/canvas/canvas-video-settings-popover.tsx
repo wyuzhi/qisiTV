@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { VideoSettingsPanel, videoResolutionLabel, videoSecondsLabel, videoSizeLabel } from "@/components/video-settings-panel";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { modelCapabilityConfigFor, resolveVideoRatioValue, resolveVideoResolutionValue, resolveVideoScenePreset } from "@/lib/model-capabilities";
+import { useRuntimeProtocolCatalogVersion } from "@/lib/model-protocols";
 import { isVideoResolutionMatch, normalizeVideoGenerationCount } from "@/lib/video-generation-options";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { AiConfig } from "@/stores/use-config-store";
@@ -22,6 +23,7 @@ type CanvasVideoSettingsPopoverProps = {
 };
 
 export function CanvasVideoSettingsPopover({ config, onConfigChange, buttonClassName, placement = "topLeft", summaryOverride, taskConstraints, hasReferenceMedia = false, children }: CanvasVideoSettingsPopoverProps) {
+    useRuntimeProtocolCatalogVersion();
     const theme = canvasThemes[useActiveTheme()];
     const capabilityConfig = modelCapabilityConfigFor(config, config.model);
     const videoProfile = capabilityConfig.video;

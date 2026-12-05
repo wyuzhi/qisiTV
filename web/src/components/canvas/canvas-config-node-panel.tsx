@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 import { ChevronDown, Image as ImageIcon, LoaderCircle, MessageSquare, Music2, Play, Sparkles, Video } from "lucide-react";
 
 import { modelCapabilityConfigFor, videoSupportsAdvancedControls, videoSupportsTaskTypeConstraints } from "@/lib/model-capabilities";
+import { useRuntimeProtocolCatalogVersion } from "@/lib/model-protocols";
 import { CanvasH3Controls, CanvasH3UnsupportedFrames } from "./canvas-h3-controls";
 import { declaredOrOmniVideoCapability, hasDeclaredModelCapability, isBeefTVModelRoute, resolveVideoOperation } from "@/lib/model-selection";
 import { resolveVideoReferenceCapabilities } from "@/lib/canvas/video-reference-mode";
@@ -70,6 +71,7 @@ export function buildConfigNodeVideoOperationOptions(config: AiConfig, inputSumm
 }
 
 export function CanvasConfigNodePanel({ config: configProp, node, isRunning, inputSummary, onConfigChange, onGenerate, onComposerToggle, workspaceMode = "professional" }: CanvasConfigNodePanelProps) {
+    useRuntimeProtocolCatalogVersion();
     const effectiveConfig = useEffectiveConfig();
     const globalConfig = configProp || effectiveConfig;
     const theme = canvasThemes[useActiveTheme()];

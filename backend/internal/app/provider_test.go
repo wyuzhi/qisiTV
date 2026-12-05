@@ -2835,14 +2835,34 @@ func TestNewAPIChannel2PluginSendsAllReferenceImages(t *testing.T) {
 		Config: providerConfig{Model: "Seedance 2 Mini", InterfaceType: "newapi-channel-2", VideoSeconds: "10"},
 		ReferenceImages: []providerMedia{
 			{ID: "character", DataURL: "data:image/png;base64,Y2hhcmFjdGVy"},
-			{ID: "last-frame", DataURL: "data:image/png;base64,bGFzdA=="},
+			{ID: "ref-2", DataURL: "data:image/png;base64,bGFzdA=="},
 			{ID: "first-frame", DataURL: "data:image/png;base64,Zmlyc3Q="},
 		},
-		Metadata: map[string]interface{}{"videoStartFrameNodeId": "first-frame", "videoEndFrameNodeId": "last-frame", "videoEditOperation": "image_to_video"},
+		Metadata: map[string]interface{}{"videoStartFrameNodeId": "first-frame", "videoEditOperation": "image_to_video"},
 	})
 	images, _ := body["image_urls"].([]any)
 	if len(images) != 3 {
 		t.Fatalf("image_urls = %#v", images)
+	}
+	if body["image"] != "data:image/png;base64,Zmlyc3Q=" {
+		t.Fatalf("image = %#v, want first-frame data url", body["image"])
+	}
+
+	adapter, ok := loadOfficialFallbackRegistry().Resolve("newapi-channel-2")
+	if !ok {
+		t.Fatal("official adapter newapi-channel-2 missing")
+	}
+	_, err := adapter.BuildCreate(context.Background(), protocol.RequestContext{Request: protocolRequestFromInput(canvasGenerationInput{
+		Mode:   "video",
+		Config: providerConfig{Model: "Seedance 2 Mini", InterfaceType: "newapi-channel-2", VideoSeconds: "10"},
+		ReferenceImages: []providerMedia{
+			{ID: "first-frame", DataURL: "data:image/png;base64,Zmlyc3Q="},
+			{ID: "last-frame", DataURL: "data:image/png;base64,bGFzdA=="},
+		},
+		Metadata: map[string]interface{}{"videoStartFrameNodeId": "first-frame", "videoEndFrameNodeId": "last-frame", "videoEditOperation": "image_to_video"},
+	})})
+	if err == nil || !strings.Contains(err.Error(), "尾帧") {
+		t.Fatalf("newapi-channel-2 must reject explicit videoEndFrameNodeId instead of silently dropping it, got %v", err)
 	}
 }
 

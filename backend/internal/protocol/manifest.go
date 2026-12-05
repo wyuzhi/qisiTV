@@ -331,6 +331,7 @@ func normalizeManifestForProvider(manifest *Manifest, index int) error {
 		manifest.Metadata.PassthroughMediaSchemes = schemes
 	}
 	manifest.Metadata.Execution = manifest.Runtime.Backend
+	manifest.Metadata.ConsumedInputs = AnalyzeProviderConsumedInputs(provider)
 	manifest.Create = provider.Create
 	manifest.Agent = provider.Agent
 	manifest.Poll = provider.Poll

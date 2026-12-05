@@ -12,6 +12,7 @@ import (
 
 	"infinite-canvas/backend/internal/beeftv"
 	"infinite-canvas/backend/internal/generation"
+	"infinite-canvas/backend/internal/protocol"
 )
 
 func TestNoAvailableChannelIsNotUserRateLimiting(t *testing.T) {
@@ -656,5 +657,50 @@ func TestClassifyManagedMediaTaskErrorRefinesSanitizedMessage(t *testing.T) {
 	fallbackFailure := generation.ClassifyError(fallbackErr)
 	if fallbackFailure.Category != generation.CategoryModerationOutput || fallbackFailure.Uncertain || fallbackFailure.TaskID != "med_fallback_123456" {
 		t.Fatalf("non-pending unknown category fallback misclassified as uncertain: %+v", fallbackFailure)
+	}
+}
+
+func TestConsumedInputGuardPreservesMessageThroughClassifyError(t *testing.T) {
+	meta := protocol.Metadata{
+		ID:         "seedance-videos-compatible",
+		Name:       "Seedance Compatible /videos",
+		Categories: []protocol.Capability{protocol.CapabilityVideo},
+		ConsumedInputs: &protocol.ConsumedInputs{
+			Images:     true,
+			MultiImage: true,
+			Draft:      true,
+		},
+	}
+	err := protocol.ValidateConsumedRequestInputs(meta, protocol.GenerationRequest{
+		Capability: protocol.CapabilityVideo,
+		Images: []protocol.MediaReference{
+			{URL: "https://example.com/1.png", Role: "first_frame"},
+			{URL: "https://example.com/2.png", Role: "last_frame"},
+		},
+		Extra: map[string]any{"explicitEndFrame": true},
+	})
+	if err == nil {
+		t.Fatal("expected last_frame validation error")
+	}
+	failure := generation.ClassifyError(generation.RequestPreparationError{Cause: err})
+	if failure.Category != generation.CategoryInvalidParams {
+		t.Fatalf("category = %s, want %s (%+v)", failure.Category, generation.CategoryInvalidParams, failure)
+	}
+	if !strings.Contains(failure.Reason, "尾帧") || !strings.Contains(failure.UserMessage(), "尾帧") {
+		t.Fatalf("ClassifyError swallowed consumed-input error message: %+v", failure)
+	}
+
+	// Disconnected videoEndFrameNodeId with no matching image must not trigger explicitEndFrame.
+	req := generation.ProtocolRequestFromInput(generation.Input{
+		Mode:     "video",
+		Prompt:   "text only",
+		Config:   generation.Config{Model: "seedance-2.5", InterfaceType: "seedance-videos-compatible"},
+		Metadata: map[string]interface{}{"videoEndFrameNodeId": "deleted-node-id"},
+	})
+	if _, has := req.Extra["explicitEndFrame"]; has {
+		t.Fatalf("stale disconnected videoEndFrameNodeId must not set explicitEndFrame: %+v", req.Extra)
+	}
+	if err := protocol.ValidateConsumedRequestInputs(meta, req); err != nil {
+		t.Fatalf("text-only request with stale frame node ID should pass: %v", err)
 	}
 }

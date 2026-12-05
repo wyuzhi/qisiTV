@@ -125,16 +125,16 @@ func TestEveryInstalledVideoProviderUsesUnifiedPublicURLDownload(t *testing.T) {
 			})
 		}
 	}
-	if len(roster) != 32 {
+	if len(roster) != 23 {
 		t.Fatalf("shipped video roster changed: %d %v", len(roster), roster)
 	}
-	t.Logf("downloadRoster=%v; renewalParserRoster=openai-videos,google-gemini-veo,vertex-veo,volcengine-ark-seedance", roster)
+	t.Logf("downloadRoster=%v; renewalParserRoster=openai-videos,google-gemini-veo,dashscope-wan-video,volcengine-ark-seedance", roster)
 }
 
 func TestAllOfficialVideoURLsRenewOriginalThirdPartyTask(t *testing.T) {
 	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
 	payload := unifiedVideoPayload(t)
-	for _, name := range []string{"openai-videos", "google-gemini-veo", "vertex-veo", "volcengine-ark-seedance"} {
+	for _, name := range []string{"openai-videos", "google-gemini-veo", "dashscope-wan-video", "volcengine-ark-seedance"} {
 		t.Run(name, func(t *testing.T) {
 			polls, mediaReads, creates := 0, 0, 0
 			media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

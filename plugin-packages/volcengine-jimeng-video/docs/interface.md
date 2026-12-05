@@ -23,14 +23,10 @@
 | --- | --- | --- | --- | --- |
 | `model` | string | 是 | `model` | 视频模型 ID。 |
 | `prompt` | string | 是 | `prompt/content/input` | 视频提示词。 |
-| `images` | media[] | 否 | `first/last/reference image` | 显式 role 图片输入。 |
-| `videos` | media[] | 否 | `reference video` | 参考视频。 |
-| `audios` | media[] | 否 | `reference audio/voice` | 参考音频或音色。 |
+| `images` | media[] | 否 | `image_urls[]（first/last/reference）` | 按首帧 → 尾帧 → 其余参考图顺序发送图片地址数组；未指定角色时按连线顺序发送。 |
 | `duration` | integer | 否 | `frames（24*秒数+1）` | 时长秒数；官方只有 5 秒和 10 秒，按最近一档换算成 frames=121/241。 |
 | `aspectRatio` | string | 否 | `aspect_ratio` | 画幅比例，官方取值 16:9/9:16/1:1/4:3/3:4/21:9。 |
 | `resolution` | string | 否 | `resolution` | 分辨率档位；实际清晰度由 req_key 决定，这里只透传。 |
-| `generateAudio` | boolean | 否 | `generate_audio` | 是否生成音频。 |
-| `watermark` | boolean | 否 | `watermark` | 水印开关。 |
 | `providerOptions` | object | 否 | `provider-specific fields` | 插件命名空间内的厂商扩展字段；volcengine-jimeng-video.req_json 属于查询请求，只在 poll 发送。 |
 
 ## 上游请求模板逐字段清单
@@ -44,7 +40,7 @@
 | `create.contentType` | `"application/json"` |
 | `create.body.req_key` | `{"$ref":"request.model"}` |
 | `create.body.prompt` | `{"$ref":"request.prompt"}` |
-| `create.body.image_urls` | `{"$omitEmpty":{"$map":{"from":{"$sortByOrder":{"$ref":"request.images"}},"as":"media","in":{"$ref":"media.value"}}}}` |
+| `create.body.image_urls` | `{"$omitEmpty":{"$concatArrays":[{"$map":{"from":{"$filter":{"from":{"$sortByOrder":{"$ref":"request.images"}},"as":"media","where":{"$in":[{"$ref":"media.role"},["first_frame"]]}}},"as":"media","in":{"$ref":"media.value"}}},{"$map":{"from":{"$filter":{"from":{"$sortByOrder":{"$ref":"request.images"}},"as":"media","where":{"$in":[{"$ref":"media.role"},["last_frame"]]}}},"as":"media","in":{"$ref":"media.value"}}},{"$map":{"from":{"$filter":{"from":{"$sortByOrder":{"$ref":"request.images"}},"as":"media","where":{"$and":[{"$ne":[{"$ref":"media.role"},"first_frame"]},{"$ne":[{"$ref":"media.role"},"last_frame"]}]}}},"as":"media","in":{"$ref":"media.value"}}}]}}` |
 | `create.body.aspect_ratio` | `{"$omitEmpty":{"$ref":"request.aspectRatio"}}` |
 | `create.body.frames` | `{"$omitEmpty":{"$if":{"condition":{"$gt":[{"$ref":"request.duration"},0]},"then":{"$if":{"condition":{"$lte":[{"$ref":"request.duration"},7]},"then":121,"else":241}},"else":null}}}` |
 | `create.body.resolution` | `{"$omitEmpty":{"$ref":"request.resolution"}}` |
@@ -84,7 +80,7 @@
 
 ## 兼容边界
 
-线协议按即梦官方视频接口收敛：创建正文只发 req_key、prompt、image_urls、aspect_ratio、frames、resolution；官方用 frames=24*秒数+1 表达时长（121=5 秒、241=10 秒），只提供 5 秒和 10 秒两档，其他秒数取最近一档。req_json 是查询请求的配置串，只在 poll 发送。业务成功码为 code=10000，插件显式声明 successCodes，不会把完成的任务判成失败。分辨率由 req_key 决定，resolution 仅作为透传不被推导。
+线协议按即梦官方视频接口收敛：创建正文只发 req_key、prompt、image_urls、aspect_ratio、frames、resolution；image_urls 按首帧 → 尾帧 → 其余参考图顺序拼装，未指定角色时保持连线顺序。官方用 frames=24*秒数+1 表达时长（121=5 秒、241=10 秒），只提供 5 秒和 10 秒两档，其他秒数取最近一档。req_json 是查询请求的配置串，只在 poll 发送。业务成功码为 code=10000，插件显式声明 successCodes，不会把完成的任务判成失败。分辨率由 req_key 决定，resolution 仅作为透传不被推导。
 
 <!-- BEEFTV_PLUGIN_MANIFEST_START -->
 ## Manifest 完整接口定义
@@ -163,22 +159,8 @@
             "name": "images",
             "type": "media[]",
             "required": false,
-            "mapping": "first/last/reference image",
-            "description": "显式 role 图片输入。"
-          },
-          {
-            "name": "videos",
-            "type": "media[]",
-            "required": false,
-            "mapping": "reference video",
-            "description": "参考视频。"
-          },
-          {
-            "name": "audios",
-            "type": "media[]",
-            "required": false,
-            "mapping": "reference audio/voice",
-            "description": "参考音频或音色。"
+            "mapping": "image_urls[]（first/last/reference）",
+            "description": "按首帧 → 尾帧 → 其余参考图顺序发送图片地址数组；未指定角色时按连线顺序发送。"
           },
           {
             "name": "duration",
@@ -202,20 +184,6 @@
             "description": "分辨率档位；实际清晰度由 req_key 决定，这里只透传。"
           },
           {
-            "name": "generateAudio",
-            "type": "boolean",
-            "required": false,
-            "mapping": "generate_audio",
-            "description": "是否生成音频。"
-          },
-          {
-            "name": "watermark",
-            "type": "boolean",
-            "required": false,
-            "mapping": "watermark",
-            "description": "水印开关。"
-          },
-          {
             "name": "providerOptions",
             "type": "object",
             "required": false,
@@ -236,17 +204,102 @@
             },
             "image_urls": {
               "$omitEmpty": {
-                "$map": {
-                  "from": {
-                    "$sortByOrder": {
-                      "$ref": "request.images"
+                "$concatArrays": [
+                  {
+                    "$map": {
+                      "from": {
+                        "$filter": {
+                          "from": {
+                            "$sortByOrder": {
+                              "$ref": "request.images"
+                            }
+                          },
+                          "as": "media",
+                          "where": {
+                            "$in": [
+                              {
+                                "$ref": "media.role"
+                              },
+                              [
+                                "first_frame"
+                              ]
+                            ]
+                          }
+                        }
+                      },
+                      "as": "media",
+                      "in": {
+                        "$ref": "media.value"
+                      }
                     }
                   },
-                  "as": "media",
-                  "in": {
-                    "$ref": "media.value"
+                  {
+                    "$map": {
+                      "from": {
+                        "$filter": {
+                          "from": {
+                            "$sortByOrder": {
+                              "$ref": "request.images"
+                            }
+                          },
+                          "as": "media",
+                          "where": {
+                            "$in": [
+                              {
+                                "$ref": "media.role"
+                              },
+                              [
+                                "last_frame"
+                              ]
+                            ]
+                          }
+                        }
+                      },
+                      "as": "media",
+                      "in": {
+                        "$ref": "media.value"
+                      }
+                    }
+                  },
+                  {
+                    "$map": {
+                      "from": {
+                        "$filter": {
+                          "from": {
+                            "$sortByOrder": {
+                              "$ref": "request.images"
+                            }
+                          },
+                          "as": "media",
+                          "where": {
+                            "$and": [
+                              {
+                                "$ne": [
+                                  {
+                                    "$ref": "media.role"
+                                  },
+                                  "first_frame"
+                                ]
+                              },
+                              {
+                                "$ne": [
+                                  {
+                                    "$ref": "media.role"
+                                  },
+                                  "last_frame"
+                                ]
+                              }
+                            ]
+                          }
+                        }
+                      },
+                      "as": "media",
+                      "in": {
+                        "$ref": "media.value"
+                      }
+                    }
                   }
-                }
+                ]
               }
             },
             "aspect_ratio": {

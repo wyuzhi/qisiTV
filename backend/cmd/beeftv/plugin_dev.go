@@ -46,13 +46,14 @@ func runPluginValidate(args []string) error {
 		return err
 	}
 	type item struct {
-		ID         string   `json:"id"`
-		Label      string   `json:"label"`
-		Kinds      []string `json:"capabilities"`
-		Create     string   `json:"create,omitempty"`
-		Poll       string   `json:"poll,omitempty"`
-		OldIDs     []string `json:"legacyAliases,omitempty"`
-		PresetsLen int      `json:"presets,omitempty"`
+		ID             string                   `json:"id"`
+		Label          string                   `json:"label"`
+		Kinds          []string                 `json:"capabilities"`
+		Create         string                   `json:"create,omitempty"`
+		Poll           string                   `json:"poll,omitempty"`
+		OldIDs         []string                 `json:"legacyAliases,omitempty"`
+		PresetsLen     int                      `json:"presets,omitempty"`
+		ConsumedInputs *protocol.ConsumedInputs `json:"consumedInputs,omitempty"`
 	}
 	result := struct {
 		OK         bool   `json:"ok"`
@@ -62,7 +63,7 @@ func runPluginValidate(args []string) error {
 	}{OK: true, ID: manifest.Metadata.ID, Version: manifest.Metadata.Version}
 	for index, adapter := range adapters {
 		metadata := adapter.Metadata()
-		entry := item{ID: metadata.ID, Label: metadata.Name, Create: metadata.Create, Poll: metadata.Poll}
+		entry := item{ID: metadata.ID, Label: metadata.Name, Create: metadata.Create, Poll: metadata.Poll, ConsumedInputs: metadata.ConsumedInputs}
 		for _, capability := range metadata.Categories {
 			entry.Kinds = append(entry.Kinds, string(capability))
 		}
@@ -195,6 +196,11 @@ func loadPluginForDev(path string) (protocol.Manifest, []protocol.Adapter, error
 	adapters, err := protocol.LoadInstalledProviders(raw)
 	if err != nil {
 		return protocol.Manifest{}, nil, &cliError{code: exitBadRequest, reason: "plugin_invalid", msg: "插件校验失败：" + err.Error()}
+	}
+	for _, provider := range manifest.Contributes.Providers {
+		if provider.Poll != nil && !protocol.OperationReferencesTaskID(provider.Poll) {
+			return protocol.Manifest{}, nil, &cliError{code: exitBadRequest, reason: "plugin_invalid", msg: fmt.Sprintf("插件校验失败：provider %q 的 poll 查询接口未引用 taskId", provider.ID)}
+		}
 	}
 	return manifest, adapters, nil
 }
