@@ -2,6 +2,7 @@ package beeftv
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -17,12 +18,17 @@ import (
 // 已经保存过助手模型的用户不会被改写（见 UpdateCatalog）。
 const DefaultManagedAssistantModel = "deepseek-v4.1-flash"
 
+// DefaultManagedMediaReviewModel 是 BeefTV 官方算力默认的独立多模态审片模型：
+// 当目录包含该全模态模型时，为新连接及尚未设置过默认多模态模型的已连接工作区一次性启用，
+// 之后尊重用户的手动切换或关闭（见 UpdateCatalog）。
+const DefaultManagedMediaReviewModel = "qwen3.8-omni-flash"
+
 func applyCatalogSnapshot(store *workspace.ProviderConfig, baseURL string, models []CatalogModel, previousAccountID, nextAccountID, authorizationID string) (int64, bool, error) {
 	if store == nil {
 		return 0, false, nil
 	}
 	canonicalBase, hasCanonicalBase := channelurl.CanonicalBeefTVOrigin(baseURL)
-	return store.UpdateCatalog(authorizationID, func(config map[string]any) (string, error) {
+	return store.UpdateCatalog(authorizationID, func(config map[string]any) (workspace.CatalogDefaults, error) {
 		// Reconnecting replaces the official channel saved under the pre-rename ID.
 		channels := withoutLegacyOfficialChannel(config["channels"])
 		replaced := false
@@ -151,30 +157,51 @@ func applyCatalogSnapshot(store *workspace.ProviderConfig, baseURL string, model
 			channels = append([]any{entry}, channels...)
 		}
 		config["channels"] = channels
-		defaultModel := ""
-		if authorizationID != "" {
-			preferred := DefaultManagedAssistantModel
-			for _, raw := range channels {
-				channel, _ := raw.(map[string]any)
-				if channel["id"] != ChannelID {
-					continue
-				}
-				if aliases, ok := channel["modelAliases"].(map[string]any); ok {
-					if alias, ok := aliases[preferred].(string); ok && strings.TrimSpace(alias) != "" {
-						preferred = strings.TrimSpace(alias)
-					}
-				}
+		var defaults workspace.CatalogDefaults
+		channelAliases := map[string]any(nil)
+		for _, raw := range channels {
+			channel, _ := raw.(map[string]any)
+			if channel["id"] != ChannelID {
+				continue
 			}
+			if aliases, ok := channel["modelAliases"].(map[string]any); ok {
+				channelAliases = aliases
+			}
+			break
+		}
+		resolveAlias := func(canonical string) string {
+			if alias, ok := channelAliases[canonical].(string); ok && strings.TrimSpace(alias) != "" {
+				return strings.TrimSpace(alias)
+			}
+			return canonical
+		}
+		if authorizationID != "" {
+			preferred := resolveAlias(DefaultManagedAssistantModel)
 			// Only the freshly fetched catalog can establish availability, not a stale merged entry.
 			for _, model := range models {
 				capability, protocol := catalogCapabilityAndProtocol(model)
 				if model.ID == preferred && capability == "text" && (protocol == "chat-completion" || protocol == "claude-api" || protocol == "responses" || protocol == "openai-response") {
-					defaultModel = ChannelID + "::" + preferred
+					defaults.AssistantModel = ChannelID + "::" + preferred
 					break
 				}
 			}
 		}
-		return defaultModel, nil
+		preferredReview := resolveAlias(DefaultManagedMediaReviewModel)
+		for _, model := range models {
+			if model.ID != preferredReview {
+				continue
+			}
+			capability, protocol := catalogCapabilityAndProtocol(model)
+			modalities := catalogInputModalities(model, capability, protocol)
+			if capability == "text" && protocol == "chat-completion" &&
+				slices.Contains(modalities, "image") &&
+				slices.Contains(modalities, "video") &&
+				slices.Contains(modalities, "audio") {
+				defaults.MediaReviewModel = ChannelID + "::" + preferredReview
+			}
+			break
+		}
+		return defaults, nil
 	})
 }
 
@@ -183,7 +210,7 @@ func clearBeefTVModels(store *workspace.ProviderConfig, baseURL string) (int64, 
 		return 0, false, nil
 	}
 	canonicalBase, hasCanonicalBase := channelurl.CanonicalBeefTVOrigin(baseURL)
-	return store.UpdateCatalog("", func(config map[string]any) (string, error) {
+	return store.UpdateCatalog("", func(config map[string]any) (workspace.CatalogDefaults, error) {
 		channels, _ := config["channels"].([]any)
 		for index, raw := range channels {
 			channel, ok := raw.(map[string]any)
@@ -200,7 +227,7 @@ func clearBeefTVModels(store *workspace.ProviderConfig, baseURL string) (int64, 
 			channels[index] = channel
 		}
 		config["channels"] = channels
-		return "", nil
+		return workspace.CatalogDefaults{}, nil
 	})
 }
 
@@ -212,7 +239,7 @@ func syncBeefTVBaseURL(store *workspace.ProviderConfig, baseURL string) (int64, 
 	if !ok {
 		return 0, false, nil
 	}
-	return store.UpdateCatalog("", func(config map[string]any) (string, error) {
+	return store.UpdateCatalog("", func(config map[string]any) (workspace.CatalogDefaults, error) {
 		channels, _ := config["channels"].([]any)
 		for index, raw := range channels {
 			channel, ok := raw.(map[string]any)
@@ -226,7 +253,7 @@ func syncBeefTVBaseURL(store *workspace.ProviderConfig, baseURL string) (int64, 
 			break
 		}
 		config["channels"] = channels
-		return "", nil
+		return workspace.CatalogDefaults{}, nil
 	})
 }
 

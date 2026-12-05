@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { mediaReviewModelOptions, normalizeMediaReviewModel } from "@/lib/media-review-model";
 import { createModelChannel, defaultConfig, normalizeConfigSnapshot } from "@/stores/use-config-store";
-import { mergeManagedBeefTVCatalog, withChannels } from "@/pages/settings/channel-settings-pane";
+import { canAdoptManagedMediaReview, mergeManagedBeefTVCatalog, withChannels } from "@/pages/settings/channel-settings-pane";
 
 const model = "wand-vega-vl-1.0-flash";
 const managed = createModelChannel({ id: "beeftv", pinned: true, models: [model, "gpt-6-astra"], modelProfiles: [
@@ -75,4 +75,37 @@ test("capability-driven selection accepts any model declaring inputModalities or
     expect(normalizeMediaReviewModel(byokConfig, "byok::audio-ref-model")).toBe("byok::audio-ref-model");
     expect(normalizeMediaReviewModel(byokConfig, "byok::text-only-declared")).toBe("");
     expect(normalizeMediaReviewModel(byokConfig, "byok::plain-chat")).toBe("");
+});
+
+test("mergeManagedBeefTVCatalog adopts backend-initialized Omni mediaReviewModel only when opted in and local is empty", () => {
+    const omniChannel = createModelChannel({
+        id: "beeftv",
+        pinned: true,
+        models: ["qwen3.8-omni-flash", "gpt-6-astra"],
+        modelProfiles: [
+            { model: "qwen3.8-omni-flash", capability: "text", protocol: "chat-completion", inputModalities: ["text", "image", "audio", "video"] },
+            { model: "gpt-6-astra", capability: "text", protocol: "chat-completion" },
+        ],
+    });
+    const localEmpty = { ...defaultConfig, mediaReviewModel: "", channels: [omniChannel, custom] };
+    const serverWithOmni = { ...defaultConfig, mediaReviewModel: "beeftv::qwen3.8-omni-flash", channels: [omniChannel, custom] };
+
+    expect(mergeManagedBeefTVCatalog(localEmpty, serverWithOmni, false, true).mediaReviewModel).toBe("beeftv::qwen3.8-omni-flash");
+    expect(mergeManagedBeefTVCatalog(localEmpty, serverWithOmni, false, false).mediaReviewModel).toBe("");
+
+    // Existing non-empty local choice is preserved even when adoptManagedMediaReview is true.
+    const localChosen = { ...localEmpty, mediaReviewModel: `custom::${model}` };
+    expect(mergeManagedBeefTVCatalog(localChosen, serverWithOmni, false, true).mediaReviewModel).toBe(`custom::${model}`);
+
+    // Explicit clear persisted on server stays empty.
+    const serverCleared = { ...serverWithOmni, mediaReviewModel: "" };
+    expect(mergeManagedBeefTVCatalog(localEmpty, serverCleared, false, true).mediaReviewModel).toBe("");
+
+    // Race guards: refuse adoption if local edits are dirty, revision is stale, or user cleared during reload.
+    expect(canAdoptManagedMediaReview({ beforeMediaReview: "", currentMediaReview: "", hadUnsavedLocalEdit: false, isDirty: false, serverRevision: 6, localRevision: 5 })).toBe(true);
+    expect(canAdoptManagedMediaReview({ beforeMediaReview: "", currentMediaReview: "", hadUnsavedLocalEdit: true, isDirty: false, serverRevision: 6, localRevision: 5 })).toBe(false);
+    expect(canAdoptManagedMediaReview({ beforeMediaReview: "", currentMediaReview: "", hadUnsavedLocalEdit: false, isDirty: true, serverRevision: 6, localRevision: 5 })).toBe(false);
+    expect(canAdoptManagedMediaReview({ beforeMediaReview: "", currentMediaReview: "", hadUnsavedLocalEdit: false, isDirty: false, serverRevision: 5, localRevision: 6 })).toBe(false);
+    expect(canAdoptManagedMediaReview({ beforeMediaReview: "beeftv::qwen3.8-omni-flash", currentMediaReview: "", hadUnsavedLocalEdit: false, isDirty: false, serverRevision: 6, localRevision: 5 })).toBe(false);
+    expect(canAdoptManagedMediaReview({ beforeMediaReview: "custom::x", currentMediaReview: "custom::x", hadUnsavedLocalEdit: false, isDirty: false, serverRevision: 6, localRevision: 5 })).toBe(false);
 });

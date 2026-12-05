@@ -78,3 +78,121 @@ func TestFetchedBeefTVCatalogInitializesDeepSeekAssistantDefault(t *testing.T) {
 		t.Fatalf("assistant default moved to %q", DefaultManagedAssistantModel)
 	}
 }
+
+func TestApplyCatalogInitializesOmniMediaReviewDefaultOnceAndPreservesUserChoice(t *testing.T) {
+	if DefaultManagedMediaReviewModel != "qwen3.8-omni-flash" {
+		t.Fatalf("media review default = %q, want qwen3.8-omni-flash", DefaultManagedMediaReviewModel)
+	}
+	omniCatalog := []CatalogModel{
+		{
+			ID:                     DefaultManagedAssistantModel,
+			SupportedEndpointTypes: []string{"openai"},
+		},
+		{
+			ID:                     DefaultManagedMediaReviewModel,
+			SupportedEndpointTypes: []string{"openai"},
+			InputModalities:        []string{"text", "image", "audio", "video"},
+		},
+	}
+
+	// 1. Fresh authorization initializes both assistantModel and mediaReviewModel.
+	freshStore, err := workspace.NewProviderConfig(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := applyCatalog(freshStore, omniCatalog, "", "42", "auth-1"); err != nil {
+		t.Fatal(err)
+	}
+	freshCfg, _, err := freshStore.LoadEffectiveModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := freshCfg.Config["mediaReviewModel"]; got != "beeftv::"+DefaultManagedMediaReviewModel {
+		t.Fatalf("fresh mediaReviewModel = %#v, want beeftv::%s", got, DefaultManagedMediaReviewModel)
+	}
+
+	// 2. Existing connected user upgrading (authorizationID == "", mediaReviewModel == "")
+	// also receives the one-time Omni default when the catalog advertises full modalities.
+	existingStore, err := workspace.NewProviderConfig(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := existingStore.SaveLocalModelConfig([]byte(`{"assistantModel":"beeftv::deepseek-v4.1-flash","mediaReviewModel":"","channels":[{"id":"beeftv","models":["deepseek-v4.1-flash"]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyCatalog(existingStore, omniCatalog, "42", "42", ""); err != nil {
+		t.Fatal(err)
+	}
+	upgradedCfg, _, err := existingStore.LoadEffectiveModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := upgradedCfg.Config["mediaReviewModel"]; got != "beeftv::"+DefaultManagedMediaReviewModel {
+		t.Fatalf("upgraded mediaReviewModel = %#v, want beeftv::%s", got, DefaultManagedMediaReviewModel)
+	}
+
+	// 3. Explicit clear by user after initialization must survive future refreshes.
+	if err := existingStore.SaveLocalModelConfig([]byte(`{"assistantModel":"beeftv::deepseek-v4.1-flash","mediaReviewModel":"","channels":[{"id":"beeftv","models":["deepseek-v4.1-flash","qwen3.8-omni-flash"]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyCatalog(existingStore, omniCatalog, "42", "42", ""); err != nil {
+		t.Fatal(err)
+	}
+	afterClearCfg, _, err := existingStore.LoadEffectiveModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := afterClearCfg.Config["mediaReviewModel"]; got != "" {
+		t.Fatalf("explicit clear overwritten on refresh: %#v", got)
+	}
+
+	// 4. Incomplete modality declaration (missing audio) must NOT auto-enable mediaReviewModel.
+	partialStore, err := workspace.NewProviderConfig(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	partialCatalog := []CatalogModel{
+		{
+			ID:                     DefaultManagedMediaReviewModel,
+			SupportedEndpointTypes: []string{"openai"},
+			InputModalities:        []string{"text", "image"},
+		},
+	}
+	if err := applyCatalog(partialStore, partialCatalog, "", "42", "auth-2"); err != nil {
+		t.Fatal(err)
+	}
+	partialCfg, _, err := partialStore.LoadEffectiveModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := partialCfg.Config["mediaReviewModel"].(string); got != "" {
+		t.Fatalf("partial-modality model should not auto-initialize mediaReviewModel, got %q", got)
+	}
+
+	// 5. Saved modelAliases on builtin beeftv channel survive preset merge and resolve
+	// DefaultManagedMediaReviewModel to the aliased upstream model ID.
+	aliasStore, err := workspace.NewProviderConfig(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := aliasStore.SaveLocalModelConfig([]byte(`{"channels":[{"id":"beeftv","modelAliases":{"qwen3.8-omni-flash":"ali-omni-alias"}}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	aliasedCatalog := []CatalogModel{
+		{
+			ID:                     "ali-omni-alias",
+			SupportedEndpointTypes: []string{"openai"},
+			InputModalities:        []string{"text", "image", "audio", "video"},
+		},
+	}
+	if err := applyCatalog(aliasStore, aliasedCatalog, "", "42", "auth-alias"); err != nil {
+		t.Fatal(err)
+	}
+	aliasCfg, _, err := aliasStore.LoadEffectiveModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := aliasCfg.Config["mediaReviewModel"]; got != "beeftv::ali-omni-alias" {
+		t.Fatalf("aliased mediaReviewModel = %#v, want beeftv::ali-omni-alias", got)
+	}
+}

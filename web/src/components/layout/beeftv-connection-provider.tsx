@@ -1,7 +1,7 @@
 import { App } from "antd";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { mergeManagedBeefTVCatalog, shouldRefreshBeefTVCatalog } from "@/lib/managed-beeftv-catalog";
+import { canAdoptManagedMediaReview, mergeManagedBeefTVCatalog, shouldRefreshBeefTVCatalog } from "@/lib/managed-beeftv-catalog";
 import { localWorkspaceConfig } from "@/lib/user-session";
 import { cancelBeefTVConnection, disconnectBeefTVConnection, getBeefTVConnection, getBeefTVConnectionEpoch, openBeefTVWallet, startBeefTVConnection, syncBeefTVConnection, type BeefTVConnectionSummary } from "@/services/api/beeftv-connection";
 import { getLocalModelConfig } from "@/services/api/workspace";
@@ -69,7 +69,7 @@ function useConnectionState() {
     const initialHydratedRevision = useRef<number>(getModelConfigPersistenceState().revision);
     const appliedCatalogRevision = useRef<number | null>(null);
     const desiredCatalogRevision = useRef<number>(0);
-    const catalogSync = useRef<{ state: string; targetRevision: number; selection: string; adopt: boolean; pending: boolean } | null>(null);
+    const catalogSync = useRef<{ state: string; targetRevision: number; selection: string; mediaReviewSelection: string; hadUnsavedLocalEdit: boolean; adopt: boolean; pending: boolean } | null>(null);
     const actionPending = useRef(false);
     const lifecycleSyncInFlight = useRef(false);
     const lastLifecycleSyncAt = useRef(0);
@@ -84,7 +84,7 @@ function useConnectionState() {
         setCatalogConfigRevision(next);
     };
 
-    const runCatalogReload = async (intent: { state: string; targetRevision: number; selection: string; adopt: boolean; pending: boolean }) => {
+    const runCatalogReload = async (intent: { state: string; targetRevision: number; selection: string; mediaReviewSelection: string; hadUnsavedLocalEdit: boolean; adopt: boolean; pending: boolean }) => {
         catalogSync.current = intent;
         intent.pending = true;
         setSyncing(true);
@@ -92,8 +92,21 @@ function useConnectionState() {
             const result = await getLocalModelConfig();
             if (catalogSync.current !== intent) return;
             const current = useConfigStore.getState().config;
+            const persistence = getModelConfigPersistenceState();
             const nextConfig = localWorkspaceConfig(normalizeConfigSnapshot({
-                config: mergeManagedBeefTVCatalog(current, result.config, intent.adopt && current.assistantModel === intent.selection),
+                config: mergeManagedBeefTVCatalog(
+                    current,
+                    result.config,
+                    intent.adopt && current.assistantModel === intent.selection,
+                    canAdoptManagedMediaReview({
+                        beforeMediaReview: intent.mediaReviewSelection,
+                        currentMediaReview: current.mediaReviewModel,
+                        hadUnsavedLocalEdit: intent.hadUnsavedLocalEdit,
+                        isDirty: persistence.dirty,
+                        serverRevision: result.revision,
+                        localRevision: persistence.revision,
+                    }),
+                ),
             }).config);
             withoutModelConfigAutosave(() => {
                 useConfigStore.getState().replaceConfig(nextConfig);
@@ -114,6 +127,8 @@ function useConnectionState() {
                     state: latest.state,
                     targetRevision: desiredCatalogRevision.current,
                     selection: useConfigStore.getState().config.assistantModel,
+                    mediaReviewSelection: useConfigStore.getState().config.mediaReviewModel,
+                    hadUnsavedLocalEdit: getModelConfigPersistenceState().dirty,
                     adopt: false,
                     pending: false,
                 };
@@ -153,6 +168,8 @@ function useConnectionState() {
             state: summary.state,
             targetRevision: nextRevision,
             selection: useConfigStore.getState().config.assistantModel,
+            mediaReviewSelection: useConfigStore.getState().config.mediaReviewModel,
+            hadUnsavedLocalEdit: getModelConfigPersistenceState().dirty,
             adopt: summary.state === "connected" && Boolean(previousState && previousState !== "connected"),
             pending: false,
         };

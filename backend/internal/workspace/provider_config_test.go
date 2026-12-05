@@ -151,11 +151,11 @@ func TestProviderConfigIdenticalSaveKeepsRevision(t *testing.T) {
 	if repeated != revision {
 		t.Fatalf("unchanged settings advanced revision: %d -> %d", revision, repeated)
 	}
-	revision, _, err = store.UpdateCatalog("", func(map[string]any) (string, error) { return "", nil })
+	revision, _, err = store.UpdateCatalog("", func(map[string]any) (CatalogDefaults, error) { return CatalogDefaults{}, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, changed, err := store.UpdateCatalog("connection", func(map[string]any) (string, error) { return "", nil }); err != nil || changed {
+	if _, changed, err := store.UpdateCatalog("connection", func(map[string]any) (CatalogDefaults, error) { return CatalogDefaults{}, nil }); err != nil || changed {
 		t.Fatalf("no-op catalog update failed or changed: changed=%v err=%v", changed, err)
 	}
 	doc, err := store.loadPrimaryDocument()
@@ -165,7 +165,7 @@ func TestProviderConfigIdenticalSaveKeepsRevision(t *testing.T) {
 	if doc.Revision != revision || doc.AssistantDefaultAuthorization != "connection" {
 		t.Fatalf("no-op catalog lost initialization or changed revision: revision=%d marker=%q", doc.Revision, doc.AssistantDefaultAuthorization)
 	}
-	if _, changed, err := store.UpdateCatalog("connection", func(map[string]any) (string, error) { return "", nil }); err != nil || changed {
+	if _, changed, err := store.UpdateCatalog("connection", func(map[string]any) (CatalogDefaults, error) { return CatalogDefaults{}, nil }); err != nil || changed {
 		t.Fatalf("repeated catalog update failed or changed: changed=%v err=%v", changed, err)
 	}
 	doc, err = store.loadPrimaryDocument()
@@ -748,10 +748,10 @@ func TestUpdateCatalogOnlyFillsMissingSelection(t *testing.T) {
 			if err := json.Unmarshal([]byte(tc.channels), &incomingChannels); err != nil {
 				t.Fatal(err)
 			}
-			if _, _, err := store.UpdateCatalog("auth-1", func(config map[string]any) (string, error) {
+			if _, _, err := store.UpdateCatalog("auth-1", func(config map[string]any) (CatalogDefaults, error) {
 				config["assistantModel"] = ""
 				config["channels"] = incomingChannels
-				return "beeftv::deepseek-v4.1-flash", nil
+				return CatalogDefaults{AssistantModel: "beeftv::deepseek-v4.1-flash"}, nil
 			}); err != nil {
 				t.Fatal(err)
 			}
@@ -770,6 +770,158 @@ func TestUpdateCatalogOnlyFillsMissingSelection(t *testing.T) {
 				t.Fatalf("initialization marker = %q", document.AssistantDefaultAuthorization)
 			}
 		})
+	}
+}
+
+func TestUpdateCatalogInitializesMediaReviewDefaultOnceAndRespectsExplicitClear(t *testing.T) {
+	store, err := NewProviderConfig(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Seed an already-connected workspace with empty mediaReviewModel and no init flag.
+	if err := store.SaveLocalModelConfig([]byte(`{"assistantModel":"beeftv::deepseek-v4.1-flash","mediaReviewModel":"","channels":[{"id":"beeftv","models":["deepseek-v4.1-flash"]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Catalog refresh without a proposed mediaReviewModel must NOT flip the init marker yet.
+	if _, _, err := store.UpdateCatalog("", func(config map[string]any) (CatalogDefaults, error) {
+		return CatalogDefaults{}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := store.loadPrimaryDocument()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if doc.MediaReviewDefaultInitialized {
+		t.Fatal("init marker should remain false when no default mediaReviewModel was available")
+	}
+
+	// Once a catalog refresh proposes beeftv::qwen3.8-omni-flash (even with authorizationID == ""
+	// for an existing upgraded user), it initializes once and flips the marker.
+	if _, changed, err := store.UpdateCatalog("", func(config map[string]any) (CatalogDefaults, error) {
+		return CatalogDefaults{MediaReviewModel: "beeftv::qwen3.8-omni-flash"}, nil
+	}); err != nil || !changed {
+		t.Fatalf("expected one-time mediaReviewModel init to persist: changed=%v err=%v", changed, err)
+	}
+	effective, _, err := store.LoadEffectiveModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := effective.Config["mediaReviewModel"]; got != "beeftv::qwen3.8-omni-flash" {
+		t.Fatalf("mediaReviewModel = %#v, want beeftv::qwen3.8-omni-flash", got)
+	}
+	doc, err = store.loadPrimaryDocument()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !doc.MediaReviewDefaultInitialized {
+		t.Fatal("expected MediaReviewDefaultInitialized=true after initialization")
+	}
+
+	// User explicitly clears mediaReviewModel ("不使用独立多模态模型"); SaveLocalModelConfig
+	// must preserve the init marker so future catalog refreshes never overwrite the clear.
+	if err := store.SaveLocalModelConfig([]byte(`{"assistantModel":"beeftv::deepseek-v4.1-flash","mediaReviewModel":"","channels":[{"id":"beeftv","models":["qwen3.8-omni-flash"]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := store.UpdateCatalog("auth-reconnect", func(config map[string]any) (CatalogDefaults, error) {
+		return CatalogDefaults{
+			AssistantModel:   "beeftv::deepseek-v4.1-flash",
+			MediaReviewModel: "beeftv::qwen3.8-omni-flash",
+		}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	effective, _, err = store.LoadEffectiveModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := effective.Config["mediaReviewModel"]; got != "" {
+		t.Fatalf("explicit clear was overwritten on subsequent catalog refresh: %#v", got)
+	}
+
+	// Pre-existing user selection is preserved and marks initialized immediately on save;
+	// even if the user explicitly clears it before the next catalog sync, refresh never overwrites "".
+	storeWithChoice, err := NewProviderConfig(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := storeWithChoice.SaveLocalModelConfig([]byte(`{"mediaReviewModel":"custom::my-vl","channels":[{"id":"custom","models":["my-vl"]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	choiceDoc, err := storeWithChoice.loadPrimaryDocument()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !choiceDoc.MediaReviewDefaultInitialized {
+		t.Fatal("expected SaveLocalModelConfig with non-empty mediaReviewModel to mark initialized")
+	}
+	if _, _, err := storeWithChoice.UpdateCatalog("", func(config map[string]any) (CatalogDefaults, error) {
+		return CatalogDefaults{MediaReviewModel: "beeftv::qwen3.8-omni-flash"}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	effectiveChoice, _, err := storeWithChoice.LoadEffectiveModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := effectiveChoice.Config["mediaReviewModel"]; got != "custom::my-vl" {
+		t.Fatalf("existing user mediaReviewModel = %#v, want custom::my-vl", got)
+	}
+
+	// Legacy workspace with saved selection (no init marker on disk) that clears mediaReviewModel
+	// via SaveLocalModelConfig BEFORE any catalog sync must also stay cleared on subsequent sync.
+	legacyDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(legacyDir, LocalProviderConfigFile), []byte(`{"mediaReviewModel":"custom::legacy-vl","channels":[{"id":"custom","models":["legacy-vl"]}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	legacyStore, err := NewProviderConfig(legacyDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := legacyStore.SaveLocalModelConfig([]byte(`{"mediaReviewModel":"","channels":[{"id":"custom","models":["legacy-vl"]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := legacyStore.UpdateCatalog("", func(config map[string]any) (CatalogDefaults, error) {
+		return CatalogDefaults{MediaReviewModel: "beeftv::qwen3.8-omni-flash"}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legacyEff, _, err := legacyStore.LoadEffectiveModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := legacyEff.Config["mediaReviewModel"]; got != "" {
+		t.Fatalf("explicit clear of pre-migration mediaReviewModel was overwritten: %#v", got)
+	}
+
+	// Saving an unrelated field while mediaReviewModel is still empty must NOT mark initialized,
+	// so the next catalog refresh still initializes the managed default.
+	unrelatedStore, err := NewProviderConfig(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unrelatedStore.SaveLocalModelConfig([]byte(`{"textModel":"custom::t","mediaReviewModel":"","channels":[{"id":"custom","models":["t"]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	unrelatedDoc, err := unrelatedStore.loadPrimaryDocument()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unrelatedDoc.MediaReviewDefaultInitialized {
+		t.Fatal("unrelated save with empty mediaReviewModel should not mark initialized")
+	}
+	if _, _, err := unrelatedStore.UpdateCatalog("", func(config map[string]any) (CatalogDefaults, error) {
+		return CatalogDefaults{MediaReviewModel: "beeftv::qwen3.8-omni-flash"}, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	unrelatedEff, _, err := unrelatedStore.LoadEffectiveModelConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := unrelatedEff.Config["mediaReviewModel"]; got != "beeftv::qwen3.8-omni-flash" {
+		t.Fatalf("unrelated save blocked mediaReviewModel init: %#v", got)
 	}
 }
 

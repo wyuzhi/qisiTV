@@ -5,7 +5,29 @@ export function shouldRefreshBeefTVCatalog(previous: string | undefined, next: s
     return next === "disconnected" && Boolean(previous) && previous !== "disconnected";
 }
 
-export function mergeManagedBeefTVCatalog(current: AiConfig, server: AiConfig, adoptAuthorizedAssistant = false): AiConfig {
+export function canAdoptManagedMediaReview(options: {
+    beforeMediaReview: string;
+    currentMediaReview: string;
+    hadUnsavedLocalEdit: boolean;
+    isDirty: boolean;
+    serverRevision: number;
+    localRevision: number;
+}) {
+    return (
+        !options.hadUnsavedLocalEdit &&
+        !options.isDirty &&
+        options.serverRevision >= options.localRevision &&
+        !options.currentMediaReview &&
+        options.currentMediaReview === options.beforeMediaReview
+    );
+}
+
+export function mergeManagedBeefTVCatalog(
+    current: AiConfig,
+    server: AiConfig,
+    adoptAuthorizedAssistant = false,
+    adoptManagedMediaReview = false,
+): AiConfig {
     const serverBeef = server.channels.find((channel) => channel.id === "beeftv");
     const serverIds = new Set(server.channels.map((channel) => channel.id));
     let found = false;
@@ -42,6 +64,9 @@ export function mergeManagedBeefTVCatalog(current: AiConfig, server: AiConfig, a
     const base = {
         ...current,
         ...(adoptAuthorizedAssistant ? { assistantModel: server.assistantModel } : {}),
+        ...(adoptManagedMediaReview && !current.mediaReviewModel && server.mediaReviewModel
+            ? { mediaReviewModel: server.mediaReviewModel }
+            : {}),
         ...(mergedPreferences ? { userModelPreferences: mergedPreferences } : {}),
     };
     return withChannels(base, channels);

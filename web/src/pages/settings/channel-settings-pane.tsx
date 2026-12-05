@@ -30,8 +30,8 @@ import { beefTVConnectionLabel, type BeefTVConnectionSummary } from "@/services/
 import { useBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
 import { BeefTVConnectionActions } from "@/components/beeftv-connection-actions";
 export { BeefTVConnectionActions } from "@/components/beeftv-connection-actions";
-import { mergeManagedBeefTVCatalog, withChannels } from "@/lib/managed-beeftv-catalog";
-export { mergeManagedBeefTVCatalog, shouldRefreshBeefTVCatalog, withChannels } from "@/lib/managed-beeftv-catalog";
+import { canAdoptManagedMediaReview, mergeManagedBeefTVCatalog, withChannels } from "@/lib/managed-beeftv-catalog";
+export { canAdoptManagedMediaReview, mergeManagedBeefTVCatalog, shouldRefreshBeefTVCatalog, withChannels } from "@/lib/managed-beeftv-catalog";
 
 import "./channel-settings-editor.css";
 
@@ -174,6 +174,8 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
             return;
         }
         setChannelLoading(channel.id, true);
+        const beforeMediaReview = useConfigStore.getState().config.mediaReviewModel;
+        const hadUnsavedLocalEdit = getModelConfigPersistenceState().dirty;
         const request = requests.current.start(channel.id);
         try {
             const result = await fetchChannelModels(channel, true, request.signal);
@@ -193,8 +195,21 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
                 const server = await getLocalModelConfig();
                 if (!requests.current.current(channel.id, request)) return;
                 const current = useConfigStore.getState().config;
+                const persistence = getModelConfigPersistenceState();
                 const nextConfig = localWorkspaceConfig(normalizeConfigSnapshot({
-                    config: mergeManagedBeefTVCatalog(current, server.config),
+                    config: mergeManagedBeefTVCatalog(
+                        current,
+                        server.config,
+                        false,
+                        canAdoptManagedMediaReview({
+                            beforeMediaReview,
+                            currentMediaReview: current.mediaReviewModel,
+                            hadUnsavedLocalEdit,
+                            isDirty: persistence.dirty,
+                            serverRevision: server.revision,
+                            localRevision: persistence.revision,
+                        }),
+                    ),
                 }).config);
                 withoutModelConfigAutosave(() => {
                     replaceConfig(nextConfig);
@@ -227,6 +242,8 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
             return;
         }
         setChannelLoading("all", true);
+        const beforeMediaReview = useConfigStore.getState().config.mediaReviewModel;
+        const hadUnsavedLocalEdit = getModelConfigPersistenceState().dirty;
         const batch = new Map<string, AbortController>();
         try {
             const results = await Promise.all(
@@ -258,6 +275,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
                 const refreshedManagedBeefTV = localMode && successful.some((item) => isBuiltinBeefTVChannel(item.channel));
                 const server = refreshedManagedBeefTV ? await getLocalModelConfig() : null;
                 const current = useConfigStore.getState().config;
+                const persistence = getModelConfigPersistenceState();
                 const nextChannels = current.channels.map((channel) => {
                     if (refreshedManagedBeefTV && isBuiltinBeefTVChannel(channel)) return channel;
                     const fetched = resultMap.get(channel.id);
@@ -266,7 +284,19 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
                 const updated = withChannels(current, nextChannels);
                 if (server) {
                     const nextConfig = localWorkspaceConfig(normalizeConfigSnapshot({
-                        config: mergeManagedBeefTVCatalog(updated, server.config),
+                        config: mergeManagedBeefTVCatalog(
+                            updated,
+                            server.config,
+                            false,
+                            canAdoptManagedMediaReview({
+                                beforeMediaReview,
+                                currentMediaReview: updated.mediaReviewModel,
+                                hadUnsavedLocalEdit,
+                                isDirty: persistence.dirty,
+                                serverRevision: server.revision,
+                                localRevision: persistence.revision,
+                            }),
+                        ),
                     }).config);
                     const onlyManagedRefreshed = successful.every((item) => isBuiltinBeefTVChannel(item.channel));
                     if (onlyManagedRefreshed) {

@@ -26,6 +26,13 @@ type ProviderStateDocument struct {
 	PresetVersions                map[string]int `json:"presetVersions"`
 	Config                        map[string]any `json:"config"`
 	AssistantDefaultAuthorization string         `json:"assistantDefaultAuthorization,omitempty"`
+	MediaReviewDefaultInitialized bool           `json:"mediaReviewDefaultInitialized,omitempty"`
+}
+
+// CatalogDefaults carries managed default selections proposed by a catalog refresh.
+type CatalogDefaults struct {
+	AssistantModel   string
+	MediaReviewModel string
 }
 
 type EffectiveModelConfig struct {
@@ -267,7 +274,7 @@ func presetChannelMap(preset providerpreset.ChannelPreset, local map[string]any)
 		}
 		result["legacyIds"] = legacyIDs
 	}
-	for _, key := range []string{"apiKey", "secretKey", "headers", "enabled"} {
+	for _, key := range []string{"apiKey", "secretKey", "headers", "enabled", "modelAliases"} {
 		if value, ok := local[key]; ok {
 			result[key] = value
 		}
