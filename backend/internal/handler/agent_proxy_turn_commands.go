@@ -84,7 +84,11 @@ func registerAssistantCommandAndObserveRoutes(
 			writeHostTurnRejection(c, resp)
 			return
 		}
-		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxHostJSONBytes+1))
+		if int64(len(raw)) > maxHostJSONBytes {
+			fail(c, http.StatusBadGateway, app.BadAuthRequest("宿主返回数据过大，请新建对话或精简历史后重试"))
+			return
+		}
 		var decoded map[string]any
 		if err := json.Unmarshal(raw, &decoded); err != nil {
 			fail(c, http.StatusBadGateway, app.BadAuthRequest("宿主返回的不是合法 JSON"))

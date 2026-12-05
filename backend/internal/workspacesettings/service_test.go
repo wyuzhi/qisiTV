@@ -10,6 +10,7 @@ import (
 
 func boolPtr(v bool) *bool       { return &v }
 func stringPtr(v string) *string { return &v }
+func intPtr(v int) *int          { return &v }
 
 func TestServiceDefaultsPatchReloadAndBroadcast(t *testing.T) {
 	dataDir := t.TempDir()
@@ -26,7 +27,7 @@ func TestServiceDefaultsPatchReloadAndBroadcast(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get() err = %v", err)
 	}
-	if initial.Revision != 0 || initial.Preferences.Theme != "dark" || initial.Preferences.VideoDefaultAudio != "model" || initial.Preferences.AutoDownloadEnabled || initial.Preferences.TaskCompletionSoundPreset != "chime" {
+	if initial.Revision != 0 || initial.Preferences.Theme != "dark" || initial.Preferences.VideoDefaultAudio != "model" || initial.Preferences.AutoDownloadEnabled || initial.Preferences.TaskCompletionSoundPreset != "chime" || initial.Preferences.TaskCompletionSoundVolume != DefaultTaskCompletionSoundVolume {
 		t.Fatalf("unexpected initial snapshot: %+v", initial)
 	}
 	wantDefault := filepath.Join(downloadsDir, DefaultAutoDownloadSubdirName)
@@ -38,6 +39,7 @@ func TestServiceDefaultsPatchReloadAndBroadcast(t *testing.T) {
 		Theme:                     stringPtr("light"),
 		TaskCompletionSound:       boolPtr(true),
 		TaskCompletionSoundPreset: stringPtr("bell"),
+		TaskCompletionSoundVolume: intPtr(45),
 		VideoDefaultAudio:         stringPtr("on"),
 		AutoDownloadEnabled:       boolPtr(true),
 		AutoDownloadCustomDir:     stringPtr(customDir),
@@ -53,11 +55,17 @@ func TestServiceDefaultsPatchReloadAndBroadcast(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Update() err = %v", err)
 	}
-	if updated.Revision != 1 || updated.Preferences.Theme != "light" || updated.Preferences.TaskCompletionSoundPreset != "bell" || updated.Preferences.VideoDefaultAudio != "on" || !updated.Preferences.AutoDownloadEnabled || updated.AutoDownload.Directory != customDir {
+	if updated.Revision != 1 || updated.Preferences.Theme != "light" || updated.Preferences.TaskCompletionSoundPreset != "bell" || updated.Preferences.TaskCompletionSoundVolume != 45 || updated.Preferences.VideoDefaultAudio != "on" || !updated.Preferences.AutoDownloadEnabled || updated.AutoDownload.Directory != customDir {
 		t.Fatalf("unexpected updated snapshot: %+v", updated)
 	}
 	if _, err := svc.Update(Patch{TaskCompletionSoundPreset: stringPtr("invalid-tone")}); err == nil {
 		t.Fatal("expected invalid taskCompletionSoundPreset to fail validation")
+	}
+	if _, err := svc.Update(Patch{TaskCompletionSoundVolume: intPtr(-1)}); err == nil {
+		t.Fatal("expected negative taskCompletionSoundVolume to fail validation")
+	}
+	if _, err := svc.Update(Patch{TaskCompletionSoundVolume: intPtr(101)}); err == nil {
+		t.Fatal("expected >100 taskCompletionSoundVolume to fail validation")
 	}
 
 	select {
@@ -90,6 +98,21 @@ func TestServiceDefaultsPatchReloadAndBroadcast(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(dataDir, AutoDownloadConfigFileName)); !os.IsNotExist(statErr) {
 		t.Fatalf("expected legacy auto-download.json removed, statErr=%v", statErr)
+	}
+
+	// Explicit 0 volume must persist as 0 across reload, while legacy JSON missing the field defaults to 80.
+	if muted, err := reloadedSvc.Update(Patch{TaskCompletionSoundVolume: intPtr(0)}); err != nil || muted.Preferences.TaskCompletionSoundVolume != 0 {
+		t.Fatalf("expected explicit 0 volume to persist, got snap=%+v err=%v", muted, err)
+	}
+	if afterMute, err := NewService(dataDir).Get(); err != nil || afterMute.Preferences.TaskCompletionSoundVolume != 0 {
+		t.Fatalf("expected reloaded explicit 0 volume to stay 0, got snap=%+v err=%v", afterMute, err)
+	}
+	legacyDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(legacyDir, PreferencesFileName), []byte(`{"revision":2,"preferences":{"theme":"light","taskCompletionSound":true,"taskCompletionSoundPreset":"glass"}}`), 0o600); err != nil {
+		t.Fatalf("write legacy prefs err = %v", err)
+	}
+	if legacySnap, err := NewService(legacyDir).Get(); err != nil || legacySnap.Preferences.TaskCompletionSoundVolume != DefaultTaskCompletionSoundVolume {
+		t.Fatalf("expected legacy file missing taskCompletionSoundVolume to default to %d, got snap=%+v err=%v", DefaultTaskCompletionSoundVolume, legacySnap, err)
 	}
 }
 

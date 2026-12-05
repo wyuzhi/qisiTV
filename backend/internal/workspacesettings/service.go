@@ -13,10 +13,11 @@ import (
 )
 
 const (
-	PreferencesFileName        = "workspace-preferences.json"
-	maxReversePromptRunes      = 12000
-	maxAutoDownloadedKeyCache  = 1000
-	subscriberChannelBufferCap = 16
+	PreferencesFileName              = "workspace-preferences.json"
+	DefaultTaskCompletionSoundVolume = 80
+	maxReversePromptRunes            = 12000
+	maxAutoDownloadedKeyCache        = 1000
+	subscriberChannelBufferCap       = 16
 )
 
 // Preferences holds all user-level workspace preferences persisted as a single
@@ -25,6 +26,7 @@ type Preferences struct {
 	Theme                     string `json:"theme"`
 	TaskCompletionSound       bool   `json:"taskCompletionSound"`
 	TaskCompletionSoundPreset string `json:"taskCompletionSoundPreset"`
+	TaskCompletionSoundVolume int    `json:"taskCompletionSoundVolume"`
 	VideoDefaultAudio         string `json:"videoDefaultAudio"`
 	AutoDownloadEnabled       bool   `json:"autoDownloadEnabled"`
 	AutoDownloadCustomDir     string `json:"autoDownloadCustomDir,omitempty"`
@@ -49,12 +51,21 @@ func NormalizeTaskCompletionSoundPreset(raw string) (string, bool) {
 	}
 }
 
+// NormalizeTaskCompletionSoundVolume validates a completion sound volume percentage (0..100).
+func NormalizeTaskCompletionSoundVolume(raw int) (int, bool) {
+	if raw < 0 || raw > 100 {
+		return 0, false
+	}
+	return raw, true
+}
+
 // DefaultPreferences returns the canonical default settings for a fresh workspace.
 func DefaultPreferences() Preferences {
 	return Preferences{
 		Theme:                     "dark",
 		TaskCompletionSound:       false,
 		TaskCompletionSoundPreset: "chime",
+		TaskCompletionSoundVolume: DefaultTaskCompletionSoundVolume,
 		VideoDefaultAudio:         "model",
 		AutoDownloadEnabled:       false,
 		AutoDownloadCustomDir:     "",
@@ -72,6 +83,7 @@ type Patch struct {
 	Theme                     *string `json:"theme,omitempty"`
 	TaskCompletionSound       *bool   `json:"taskCompletionSound,omitempty"`
 	TaskCompletionSoundPreset *string `json:"taskCompletionSoundPreset,omitempty"`
+	TaskCompletionSoundVolume *int    `json:"taskCompletionSoundVolume,omitempty"`
 	VideoDefaultAudio         *string `json:"videoDefaultAudio,omitempty"`
 	AutoDownloadEnabled       *bool   `json:"autoDownloadEnabled,omitempty"`
 	AutoDownloadCustomDir     *string `json:"autoDownloadCustomDir,omitempty"`
@@ -194,7 +206,11 @@ func (s *Service) ensureLoadedLocked() error {
 	var rev int64
 	body, readErr := os.ReadFile(path)
 	if readErr == nil {
-		var env storedPreferencesEnvelope
+		// Pre-seed defaults so legacy preference files missing newer numeric/bool keys
+		// (e.g. taskCompletionSoundVolume) inherit canonical defaults while explicit 0 values persist.
+		env := storedPreferencesEnvelope{
+			Preferences: DefaultPreferences(),
+		}
 		if unmarshalErr := json.Unmarshal(body, &env); unmarshalErr != nil {
 			return fmt.Errorf("工作区偏好配置文件已损坏: %w", unmarshalErr)
 		}
@@ -485,6 +501,9 @@ func normalizePreferences(in Preferences) Preferences {
 	if preset, ok := NormalizeTaskCompletionSoundPreset(in.TaskCompletionSoundPreset); ok {
 		out.TaskCompletionSoundPreset = preset
 	}
+	if vol, ok := NormalizeTaskCompletionSoundVolume(in.TaskCompletionSoundVolume); ok {
+		out.TaskCompletionSoundVolume = vol
+	}
 	switch strings.ToLower(strings.TrimSpace(in.VideoDefaultAudio)) {
 	case "model", "on", "off":
 		out.VideoDefaultAudio = strings.ToLower(strings.TrimSpace(in.VideoDefaultAudio))
@@ -529,6 +548,13 @@ func applyPatch(current Preferences, patch Patch, dataDir string) (Preferences, 
 			return current, validationErr("任务完成提示音样式只支持 chime、glass、marimba、chord、bubble 或 bell")
 		}
 		next.TaskCompletionSoundPreset = preset
+	}
+	if patch.TaskCompletionSoundVolume != nil {
+		vol, ok := NormalizeTaskCompletionSoundVolume(*patch.TaskCompletionSoundVolume)
+		if !ok {
+			return current, validationErr("任务完成提示音音量只支持 0 到 100 的整数")
+		}
+		next.TaskCompletionSoundVolume = vol
 	}
 	if patch.VideoDefaultAudio != nil {
 		val := strings.ToLower(strings.TrimSpace(*patch.VideoDefaultAudio))

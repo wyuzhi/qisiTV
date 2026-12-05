@@ -2,12 +2,14 @@ import { onStorageNamespaceChange, scopedLocalStorage } from "@/lib/user-scope";
 
 export const TASK_COMPLETION_SOUND_ENABLED_KEY = "beeftv.taskCompletionSoundEnabled";
 export const TASK_COMPLETION_SOUND_PRESET_KEY = "beeftv.taskCompletionSoundPreset";
+export const TASK_COMPLETION_SOUND_VOLUME_KEY = "beeftv.taskCompletionSoundVolume";
 export const SOUND_NOTIFIED_TASK_IDS_SESSION_KEY = "beeftv.soundNotifiedTaskIds";
 export const TASK_COMPLETION_CHIME_THROTTLE_MS = 1500;
 
 export type TaskCompletionSoundPreset = "chime" | "glass" | "marimba" | "chord" | "bubble" | "bell";
 
 export const DEFAULT_TASK_COMPLETION_SOUND_PRESET: TaskCompletionSoundPreset = "chime";
+export const DEFAULT_TASK_COMPLETION_SOUND_VOLUME = 80;
 
 export const TASK_COMPLETION_SOUND_PRESETS: ReadonlyArray<{
     value: TaskCompletionSoundPreset;
@@ -32,6 +34,28 @@ export function normalizeTaskCompletionSoundPreset(raw: unknown): TaskCompletion
         }
     }
     return DEFAULT_TASK_COMPLETION_SOUND_PRESET;
+}
+
+export function normalizeTaskCompletionSoundVolume(raw: unknown): number {
+    if (typeof raw === "number" && Number.isFinite(raw)) {
+        return Math.min(100, Math.max(0, Math.round(raw)));
+    }
+    if (typeof raw === "string") {
+        const trimmed = raw.trim();
+        if (trimmed !== "") {
+            const parsed = Number(trimmed);
+            if (Number.isFinite(parsed)) {
+                return Math.min(100, Math.max(0, Math.round(parsed)));
+            }
+        }
+    }
+    return DEFAULT_TASK_COMPLETION_SOUND_VOLUME;
+}
+
+export function soundGainScaleForVolume(volume: number): number {
+    const normalized = normalizeTaskCompletionSoundVolume(volume);
+    if (normalized <= 0) return 0;
+    return normalized / DEFAULT_TASK_COMPLETION_SOUND_VOLUME;
 }
 
 const MAX_TRACKED_TASK_IDS = 500;
@@ -154,6 +178,16 @@ export function setTaskCompletionSoundPreset(preset: TaskCompletionSoundPreset):
     notifySoundPreferenceListeners();
 }
 
+export function getTaskCompletionSoundVolume(): number {
+    return normalizeTaskCompletionSoundVolume(scopedLocalStorage.getItem(TASK_COMPLETION_SOUND_VOLUME_KEY));
+}
+
+export function setTaskCompletionSoundVolume(volume: number): void {
+    const normalized = normalizeTaskCompletionSoundVolume(volume);
+    scopedLocalStorage.setItem(TASK_COMPLETION_SOUND_VOLUME_KEY, String(normalized));
+    notifySoundPreferenceListeners();
+}
+
 function readSessionNotifiedTaskIds(): Set<string> {
     const combined = new Set<string>(inMemoryNotifiedTaskIds);
     if (typeof window === "undefined") return combined;
@@ -220,6 +254,7 @@ function scheduleNote(
     ctx: MinimalAudioContext,
     baseTime: number,
     spec: ChimeNoteSpec,
+    gainScale: number,
 ): MinimalOscillatorNode {
     const startTime = baseTime + spec.offsetSec;
     const oscillator = ctx.createOscillator();
@@ -234,13 +269,14 @@ function scheduleNote(
         oscillator.frequency.value = spec.frequencyHz;
     }
 
+    const peakGain = Math.max(0.0002, spec.peakGain * gainScale);
     const attackSec = spec.attackSec ?? 0.015;
     if (gainNode.gain.setValueAtTime && gainNode.gain.linearRampToValueAtTime && gainNode.gain.exponentialRampToValueAtTime) {
         gainNode.gain.setValueAtTime(0.0001, startTime);
-        gainNode.gain.linearRampToValueAtTime(spec.peakGain, startTime + attackSec);
+        gainNode.gain.linearRampToValueAtTime(peakGain, startTime + attackSec);
         gainNode.gain.exponentialRampToValueAtTime(0.0001, startTime + spec.durationSec);
     } else {
-        gainNode.gain.value = spec.peakGain;
+        gainNode.gain.value = peakGain;
     }
 
     oscillator.connect(gainNode);
@@ -254,8 +290,16 @@ export function playTaskCompletionChime(options?: {
     force?: boolean;
     now?: number;
     preset?: TaskCompletionSoundPreset;
+    volume?: number;
     AudioContextClass?: AudioContextConstructor;
 }): boolean {
+    const volume = options?.volume !== undefined
+        ? normalizeTaskCompletionSoundVolume(options.volume)
+        : getTaskCompletionSoundVolume();
+    const gainScale = soundGainScaleForVolume(volume);
+    if (gainScale <= 0) {
+        return false;
+    }
     const now = options?.now ?? Date.now();
     if (!options?.force && lastChimeAtMs > 0 && now - lastChimeAtMs < TASK_COMPLETION_CHIME_THROTTLE_MS) {
         return false;
@@ -278,7 +322,7 @@ export function playTaskCompletionChime(options?: {
         let lastNote: MinimalOscillatorNode | null = null;
         let maxEndSec = 0;
         for (const spec of sequence) {
-            const osc = scheduleNote(ctx, baseTime, spec);
+            const osc = scheduleNote(ctx, baseTime, spec, gainScale);
             const endSec = spec.offsetSec + spec.durationSec + 0.01;
             if (endSec >= maxEndSec) {
                 maxEndSec = endSec;
@@ -326,6 +370,12 @@ export function triggerSoundForCompletedTask(taskId?: string, options?: { now?: 
         markTaskCompletionSoundPlayed(normalized);
     }
     return played;
+}
+
+export function triggerSoundForCompletedAssistantTurn(turnId?: string, options?: { now?: number }): boolean {
+    const normalized = String(turnId || "").trim();
+    const dedupeKey = normalized ? `assistant-turn:${normalized}` : undefined;
+    return triggerSoundForCompletedTask(dedupeKey, options);
 }
 
 export function resetTaskCompletionSoundStateForTests(): void {

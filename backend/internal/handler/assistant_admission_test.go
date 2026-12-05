@@ -368,3 +368,135 @@ func TestAssistantTurnsSettledIdempotentReplayUsesOriginalTurnAuthority(t *testi
 		t.Fatalf("expected original turn authoritative output real-task-1 preserved on replay, got: %s", resp.Body.String())
 	}
 }
+
+func TestAssistantLargePromptAcceptedAndOversizedRejectedWithBodyTooLarge(t *testing.T) {
+	var seenMessages []string
+	env := newAssistantTestEnv(t, func(env *assistantTestEnv) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/turns" {
+				var req struct {
+					TurnID  string `json:"turnId"`
+					Message string `json:"message"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Errorf("decode /turns body: %v", err)
+				}
+				seenMessages = append(seenMessages, req.Message)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"admitted":true,"sessionId":"durable:s1","turnId":"` + req.TurnID + `","requestId":"req-large","status":"settled","record":{"turnId":"` + req.TurnID + `","reply":"ok"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"turns":[]}`))
+		})
+	})
+
+	// ~120 KiB UTF-8 prompt (>64 KiB old limit, well under 8 MiB turn limit) must succeed.
+	largePrompt := strings.Repeat("整集剧本指令", 6500)
+	largeBody, err := json.Marshal(map[string]any{
+		"canvasId":  env.canvasID,
+		"message":   largePrompt,
+		"requestId": "req-large",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(largeBody) <= agentProxyMaxBody {
+		t.Fatalf("fixture must exceed old 64 KiB limit, got %d bytes", len(largeBody))
+	}
+	resp := env.call(t, http.MethodPost, "/assistant/turns", string(largeBody))
+	if resp.Code != http.StatusOK {
+		t.Fatalf("expected >64 KiB prompt to succeed, got status=%d body=%s", resp.Code, resp.Body.String())
+	}
+	if len(seenMessages) != 1 || seenMessages[0] != largePrompt {
+		t.Fatalf("forwarded large prompt mismatch: count=%d len=%d", len(seenMessages), len(seenMessages[0]))
+	}
+
+	// Over 8 MiB must be rejected before hitting host with 413 + body_too_large + rejected admission header.
+	oversized := `{"canvasId":"` + env.canvasID + `","message":"` + strings.Repeat("a", agentAssistantTurnMaxBody+64) + `"}`
+	tooBig := env.call(t, http.MethodPost, "/assistant/turns", oversized)
+	if tooBig.Code != http.StatusRequestEntityTooLarge || tooBig.Header().Get("X-Beeftv-Turn-Admission") != "rejected" {
+		t.Fatalf("expected 413 rejected, got status=%d header=%q body=%s", tooBig.Code, tooBig.Header().Get("X-Beeftv-Turn-Admission"), tooBig.Body.String())
+	}
+	var rejection struct {
+		Code   int    `json:"code"`
+		Reason string `json:"reason"`
+	}
+	if err := json.Unmarshal(tooBig.Body.Bytes(), &rejection); err != nil {
+		t.Fatalf("unmarshal 413 response: %v (%s)", err, tooBig.Body.String())
+	}
+	if rejection.Code != http.StatusRequestEntityTooLarge || rejection.Reason != "body_too_large" {
+		t.Fatalf("expected reason=body_too_large, got %+v", rejection)
+	}
+	if len(seenMessages) != 1 {
+		t.Fatalf("oversized request should never reach host, hits=%d", len(seenMessages))
+	}
+}
+
+func TestAssistantTurnsEchoingOver4MiBSettledRecordSucceedsAndNoHTMLEscapeBloat(t *testing.T) {
+	var forwardedRawLen int
+	var seenTurnID string
+	env := newAssistantTestEnv(t, func(env *assistantTestEnv) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/turns" {
+				raw, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("read /turns body: %v", err)
+				}
+				forwardedRawLen = len(raw)
+				var req struct {
+					TurnID  string `json:"turnId"`
+					Message string `json:"message"`
+				}
+				if err := json.Unmarshal(raw, &req); err != nil {
+					t.Errorf("unmarshal /turns body: %v", err)
+				}
+				seenTurnID = req.TurnID
+				respPayload, _ := json.Marshal(map[string]any{
+					"admitted":  true,
+					"sessionId": "durable:s1",
+					"turnId":    req.TurnID,
+					"requestId": "req-5mb",
+					"status":    "settled",
+					"record": map[string]any{
+						"turnId":   req.TurnID,
+						"userText": req.Message,
+						"reply":    "ok",
+					},
+				})
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write(respPayload)
+				return
+			}
+			_, _ = w.Write([]byte(`{"turns":[]}`))
+		})
+	})
+
+	// ~4.5 MiB markup-heavy prompt (>4 MiB old response cap, <8 MiB limit) must neither expand via HTML escaping
+	// nor get truncated when Node echoes userText in a settled/replayed /turns response.
+	markupPrompt := strings.Repeat("<scene>&shot</scene>", 230_000)
+	reqBody, err := json.Marshal(map[string]any{
+		"canvasId":  env.canvasID,
+		"message":   markupPrompt,
+		"requestId": "req-5mb",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Send unescaped raw JSON just like browser JSON.stringify.
+	unescapedBody := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(string(reqBody), `\u003c`, "<"), `\u003e`, ">"), `\u0026`, "&")
+	if len(unescapedBody) <= 4<<20 || len(unescapedBody) >= agentAssistantTurnMaxBody {
+		t.Fatalf("fixture size out of expected (4 MiB, 8 MiB) range: %d", len(unescapedBody))
+	}
+
+	resp := env.call(t, http.MethodPost, "/assistant/turns", unescapedBody)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("expected 200 on >4 MiB settled turn response, got %d: %s", resp.Code, resp.Body.String())
+	}
+	if forwardedRawLen > len(unescapedBody)+4096 {
+		t.Fatalf("forwarded JSON unexpectedly bloated (HTML-escaped?): input=%d forwarded=%d", len(unescapedBody), forwardedRawLen)
+	}
+	var state string
+	if err := env.service.Database().Raw(`SELECT state FROM assistant_turns WHERE turn_id = ?`, seenTurnID).Scan(&state).Error; err != nil || state == "open" {
+		t.Fatalf("expected settled turn %s finalized, state=%q err=%v", seenTurnID, state, err)
+	}
+}

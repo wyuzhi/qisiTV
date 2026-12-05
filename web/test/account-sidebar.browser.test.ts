@@ -72,6 +72,7 @@ let workspacePreferences = {
     theme: "dark" as "dark" | "light" | "system",
     taskCompletionSound: false,
     taskCompletionSoundPreset: "chime" as "chime" | "glass" | "marimba" | "chord" | "bubble" | "bell",
+    taskCompletionSoundVolume: 80,
     videoDefaultAudio: "model" as "model" | "on" | "off",
     autoDownloadEnabled: false,
     autoDownloadCustomDir: "",
@@ -124,6 +125,7 @@ beforeEach(() => {
         theme: "dark",
         taskCompletionSound: false,
         taskCompletionSoundPreset: "chime",
+        taskCompletionSoundVolume: 80,
         videoDefaultAudio: "model",
         autoDownloadEnabled: false,
         autoDownloadCustomDir: "",
@@ -377,6 +379,9 @@ beforeAll(async () => {
                         body.taskCompletionSoundPreset === "bell"
                     ) {
                         workspacePreferences.taskCompletionSoundPreset = body.taskCompletionSoundPreset;
+                    }
+                    if (typeof body.taskCompletionSoundVolume === "number" && Number.isFinite(body.taskCompletionSoundVolume)) {
+                        workspacePreferences.taskCompletionSoundVolume = Math.min(100, Math.max(0, Math.round(body.taskCompletionSoundVolume)));
                     }
                     if (body.videoDefaultAudio === "model" || body.videoDefaultAudio === "on" || body.videoDefaultAudio === "off") {
                         workspacePreferences.videoDefaultAudio = body.videoDefaultAudio;
@@ -1160,6 +1165,17 @@ test("connected account balance pane supports direct switch-account, logout, and
         expect(workspacePreferences.taskCompletionSoundPreset).toBe("glass");
         const previewBtn = modal.getByRole("button", { name: "试听提示音" });
         await previewBtn.click();
+
+        // Volume slider adjusts local chime volume and persists taskCompletionSoundVolume.
+        const volumeSlider = modal.getByRole("slider", { name: "提示音音量" });
+        await volumeSlider.waitFor();
+        expect(await volumeSlider.getAttribute("aria-valuenow")).toBe("80");
+        await volumeSlider.focus();
+        const volumePatchDone = waitForWorkspaceSettingsPatch(page, (body) => body.taskCompletionSoundVolume === 75);
+        await page.keyboard.press("ArrowLeft");
+        expect((await volumePatchDone).ok()).toBe(true);
+        expect(workspacePreferences.taskCompletionSoundVolume).toBe(75);
+        expect(await modal.locator(".account-sound-volume-value").textContent()).toBe("75%");
     } finally {
         await page.close();
     }

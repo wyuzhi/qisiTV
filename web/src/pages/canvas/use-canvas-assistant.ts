@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { createClientId } from "@/lib/client-id";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
 import { emitPluginEvent } from "@/lib/plugins/plugin-events";
+import { triggerSoundForCompletedAssistantTurn } from "@/lib/task-completion-sound";
 import { ApiError } from "@/services/api/request";
 import { getActiveUserScope, onStorageNamespaceChange, scopedLocalStorage } from "@/lib/user-scope";
 import { flushModelConfig, getModelConfigPersistenceState } from "@/services/model-config-repository";
@@ -285,6 +286,9 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                 run.backgroundActive = false;
                 run.supplements = [];
                 if (!run.controller) run.streaming = false;
+                if (!settledTurn.cancelled && !settledTurn.error) {
+                    triggerSoundForCompletedAssistantTurn(settledTurn.turnId);
+                }
                 if (hadBackground) {
                     if (settledTurn.change?.canvasChanges?.length) {
                         for (const changed of settledTurn.change.canvasChanges) onCanvasChangedRef.current?.(changed.canvasId, assistantChangedNodeIds(changed));
@@ -549,6 +553,9 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                 delete run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY];
                 recordDiagnosticEvent({ category: "task", level: turn.error ? "warning" : "info", code: "assistant_turn_settled", reason: turn.errorReason || undefined, message: "助手执行回执已记录", requestId, traceId: turn.traceId, canvasId: targetCanvas, assistantSessionId: end.sessionId || run.sessionId || undefined, assistantTurnId: turn.turnId });
                 emitPluginEvent("assistant.turnCompleted", { canvasId: targetCanvas ?? undefined, sessionId: end.sessionId || run.sessionId || undefined, turnId: turn.turnId, status: turn.cancelled ? "cancelled" : turn.error ? "failed" : "completed" });
+                if (!turn.cancelled && !turn.error) {
+                    triggerSoundForCompletedAssistantTurn(turn.turnId);
+                }
                 run.plan = end.plan ?? null;
                 run.recovery = null;
                 // 旧 JSONL 会话首次发消息会交接给新的 Durable 会话：后续回合都走它。

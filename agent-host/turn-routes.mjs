@@ -14,7 +14,7 @@ import {
   unflushedSessionHistory,
 } from './canvas-turn.mjs';
 import { attachmentContent, mediaCapabilityContext } from './media-content.mjs';
-import { readJsonBody, respond, sendLine } from './http-utils.mjs';
+import { MAX_TURN_BODY_BYTES, readJsonBody, respond, sendLine } from './http-utils.mjs';
 
 export function createTurnRouteHandlers({
   durable,
@@ -35,7 +35,7 @@ export function createTurnRouteHandlers({
   async function admitTurnRequest(req) {
     req._turnAdmissionPending = true;
     req._turnActiveCommitted = false;
-    const body = await readJsonBody(req);
+    const body = await readJsonBody(req, MAX_TURN_BODY_BYTES);
     const canvasId = String(body.canvasId || '').trim();
     const userText = String(body.message || '').trim();
     const turnId = String(body.turnId || '').trim();

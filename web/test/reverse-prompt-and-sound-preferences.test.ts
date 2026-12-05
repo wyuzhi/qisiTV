@@ -12,19 +12,25 @@ import {
 } from "@/lib/reverse-prompt-preference";
 import {
     DEFAULT_TASK_COMPLETION_SOUND_PRESET,
+    DEFAULT_TASK_COMPLETION_SOUND_VOLUME,
     getTaskCompletionSoundEnabled,
     getTaskCompletionSoundPreset,
+    getTaskCompletionSoundVolume,
     hasTaskCompletionSoundPlayed,
     normalizeTaskCompletionSoundPreset,
+    normalizeTaskCompletionSoundVolume,
     onTaskCompletionSoundChange,
     playTaskCompletionChime,
     resetTaskCompletionSoundStateForTests,
     setTaskCompletionSoundEnabled,
     setTaskCompletionSoundPreset,
+    setTaskCompletionSoundVolume,
     TASK_COMPLETION_CHIME_THROTTLE_MS,
     TASK_COMPLETION_SOUND_ENABLED_KEY,
     TASK_COMPLETION_SOUND_PRESET_KEY,
     TASK_COMPLETION_SOUND_PRESETS,
+    TASK_COMPLETION_SOUND_VOLUME_KEY,
+    triggerSoundForCompletedAssistantTurn,
     triggerSoundForCompletedTask,
     type MinimalAudioContext,
 } from "@/lib/task-completion-sound";
@@ -130,6 +136,7 @@ describe("reverse-prompt-preference and buildReversePromptNodePair", () => {
 describe("task-completion-sound preference and Web Audio chime", () => {
     const originalWindow = (globalThis as Record<string, unknown>).window;
     const scheduledNotes: Array<{ freq: number; start: number; stop: number }> = [];
+    const scheduledPeakGains: number[] = [];
 
     class FakeAudioContext implements MinimalAudioContext {
         currentTime = 1.0;
@@ -164,7 +171,9 @@ describe("task-completion-sound preference and Web Audio chime", () => {
                 gain: {
                     value: 0,
                     setValueAtTime: () => {},
-                    linearRampToValueAtTime: () => {},
+                    linearRampToValueAtTime: (val: number) => {
+                        scheduledPeakGains.push(val);
+                    },
                     exponentialRampToValueAtTime: () => {},
                 },
                 connect: () => {},
@@ -178,6 +187,7 @@ describe("task-completion-sound preference and Web Audio chime", () => {
 
     beforeEach(() => {
         scheduledNotes.length = 0;
+        scheduledPeakGains.length = 0;
         Object.assign(globalThis, {
             window: {
                 localStorage: createMemoryStorage(),
@@ -283,5 +293,52 @@ describe("task-completion-sound preference and Web Audio chime", () => {
 
         setActiveUserScope("workspace-other-preset");
         expect(getTaskCompletionSoundPreset()).toBe("chime");
+    });
+
+    it("normalizes and persists local volume (0-100), scales audio gain, mutes at 0, and chimes for completed assistant turns", () => {
+        expect(getTaskCompletionSoundVolume()).toBe(DEFAULT_TASK_COMPLETION_SOUND_VOLUME);
+        expect(normalizeTaskCompletionSoundVolume(-20)).toBe(0);
+        expect(normalizeTaskCompletionSoundVolume(150)).toBe(100);
+        expect(normalizeTaskCompletionSoundVolume("45")).toBe(45);
+        expect(normalizeTaskCompletionSoundVolume("")).toBe(DEFAULT_TASK_COMPLETION_SOUND_VOLUME);
+        expect(normalizeTaskCompletionSoundVolume(undefined)).toBe(DEFAULT_TASK_COMPLETION_SOUND_VOLUME);
+
+        // Gain at volume 40 must be half of gain at default volume 80.
+        scheduledPeakGains.length = 0;
+        expect(playTaskCompletionChime({ force: true, preset: "chime", volume: 80 })).toBe(true);
+        const gainsAt80 = [...scheduledPeakGains];
+        scheduledPeakGains.length = 0;
+        expect(playTaskCompletionChime({ force: true, preset: "chime", volume: 40 })).toBe(true);
+        const gainsAt40 = [...scheduledPeakGains];
+        expect(gainsAt80).toHaveLength(2);
+        expect(gainsAt40).toHaveLength(2);
+        expect(gainsAt40[0]!).toBeCloseTo(gainsAt80[0]! * 0.5, 4);
+        expect(gainsAt40[1]!).toBeCloseTo(gainsAt80[1]! * 0.5, 4);
+
+        // Volume 0 persists per workspace and suppresses playback cleanly.
+        let notifications = 0;
+        const unsub = onTaskCompletionSoundChange(() => { notifications += 1; });
+        setTaskCompletionSoundVolume(0);
+        expect(getTaskCompletionSoundVolume()).toBe(0);
+        expect(window.localStorage.getItem(`${TASK_COMPLETION_SOUND_VOLUME_KEY}:user:workspace-sound`)).toBe("0");
+        expect(notifications).toBe(1);
+        scheduledNotes.length = 0;
+        expect(playTaskCompletionChime({ force: true })).toBe(false);
+        expect(scheduledNotes).toHaveLength(0);
+
+        // Restore audible volume and verify assistant turn completion chime & dedupe.
+        setTaskCompletionSoundVolume(60);
+        expect(getTaskCompletionSoundVolume()).toBe(60);
+        expect(triggerSoundForCompletedAssistantTurn("turn-abc", { now: 12000 })).toBe(false); // disabled by default
+        setTaskCompletionSoundEnabled(true);
+        expect(triggerSoundForCompletedAssistantTurn("turn-abc", { now: 12000 })).toBe(true);
+        expect(hasTaskCompletionSoundPlayed("assistant-turn:turn-abc")).toBe(true);
+        expect(triggerSoundForCompletedAssistantTurn("turn-abc", { now: 15000 })).toBe(false);
+        expect(triggerSoundForCompletedAssistantTurn("turn-def", { now: 15000 })).toBe(true);
+        unsub();
+
+        // Workspace isolation keeps other workspaces at default volume.
+        setActiveUserScope("workspace-other-volume");
+        expect(getTaskCompletionSoundVolume()).toBe(DEFAULT_TASK_COMPLETION_SOUND_VOLUME);
     });
 });

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import { getAutoDownloadGeneratedMedia } from "../src/lib/auto-download-preference";
 import { getCustomReversePrompt } from "../src/lib/reverse-prompt-preference";
-import { getTaskCompletionSoundEnabled, getTaskCompletionSoundPreset } from "../src/lib/task-completion-sound";
+import { getTaskCompletionSoundEnabled, getTaskCompletionSoundPreset, getTaskCompletionSoundVolume } from "../src/lib/task-completion-sound";
 import { scopedLocalStorage } from "../src/lib/user-scope";
 import { isApplyingExternalModelConfig } from "../src/services/model-config-repository";
 import { apiClient } from "../src/services/api/request";
@@ -42,6 +42,7 @@ function makeSnapshot(revision: number, overrides?: Partial<WorkspaceSettingsSna
             theme: "light",
             taskCompletionSound: true,
             taskCompletionSoundPreset: "glass",
+            taskCompletionSoundVolume: 65,
             videoDefaultAudio: "on",
             autoDownloadEnabled: true,
             autoDownloadCustomDir: "",
@@ -122,6 +123,7 @@ describe("useWorkspaceSettingsStore", () => {
         expect(useThemeStore.getState().preference).toBe("light");
         expect(getTaskCompletionSoundEnabled()).toBe(true);
         expect(getTaskCompletionSoundPreset()).toBe("glass");
+        expect(getTaskCompletionSoundVolume()).toBe(65);
         expect(getAutoDownloadGeneratedMedia()).toBe(true);
         expect(scopedLocalStorage.getItem("canvas:minimap")).toBe("1");
         expect(scopedLocalStorage.getItem("canvas:snap-to-grid")).toBe("1");
@@ -139,10 +141,11 @@ describe("useWorkspaceSettingsStore", () => {
         expect(useWorkspaceSettingsStore.getState().preferences.videoDefaultAudio).toBe("on");
         expect(useThemeStore.getState().preference).toBe("light");
 
-        useWorkspaceSettingsStore.getState().applySnapshot(makeSnapshot(1, { theme: "dark", videoDefaultAudio: "off" }), { allowRevisionReset: true });
+        useWorkspaceSettingsStore.getState().applySnapshot(makeSnapshot(1, { theme: "dark", videoDefaultAudio: "off", taskCompletionSoundVolume: 0 }), { allowRevisionReset: true });
         expect(useWorkspaceSettingsStore.getState().revision).toBe(1);
         expect(useWorkspaceSettingsStore.getState().preferences.videoDefaultAudio).toBe("off");
         expect(useThemeStore.getState().preference).toBe("dark");
+        expect(getTaskCompletionSoundVolume()).toBe(0);
     });
 
     test("live defaultModels delta preserves auto-selected video/image models on empty strings while clearing assistantModel inside withoutModelConfigAutosave", () => {

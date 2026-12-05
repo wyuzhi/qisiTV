@@ -6,11 +6,15 @@ import { parseCanvasWheelBehavior } from "@/lib/canvas/canvas-wheel";
 import { getCustomReversePrompt, resetCustomReversePrompt, setCustomReversePrompt } from "@/lib/reverse-prompt-preference";
 import {
     DEFAULT_TASK_COMPLETION_SOUND_PRESET,
+    DEFAULT_TASK_COMPLETION_SOUND_VOLUME,
     getTaskCompletionSoundEnabled,
     getTaskCompletionSoundPreset,
+    getTaskCompletionSoundVolume,
     normalizeTaskCompletionSoundPreset,
+    normalizeTaskCompletionSoundVolume,
     setTaskCompletionSoundEnabled,
     setTaskCompletionSoundPreset,
+    setTaskCompletionSoundVolume,
 } from "@/lib/task-completion-sound";
 import { scopedLocalStorage } from "@/lib/user-scope";
 import {
@@ -44,6 +48,7 @@ export function readInitialWorkspacePreferences(): WorkspacePreferences {
         theme,
         taskCompletionSound: getTaskCompletionSoundEnabled(),
         taskCompletionSoundPreset: getTaskCompletionSoundPreset(),
+        taskCompletionSoundVolume: getTaskCompletionSoundVolume(),
         videoDefaultAudio: readLocalVideoDefaultAudio(),
         autoDownloadEnabled: getAutoDownloadGeneratedMedia(),
         autoDownloadCustomDir: "",
@@ -69,6 +74,10 @@ function applyPreferencesToLocalCaches(prefs: WorkspacePreferences): void {
     const nextSoundPreset = normalizeTaskCompletionSoundPreset(prefs.taskCompletionSoundPreset);
     if (getTaskCompletionSoundPreset() !== nextSoundPreset) {
         setTaskCompletionSoundPreset(nextSoundPreset);
+    }
+    const nextSoundVolume = normalizeTaskCompletionSoundVolume(prefs.taskCompletionSoundVolume);
+    if (getTaskCompletionSoundVolume() !== nextSoundVolume) {
+        setTaskCompletionSoundVolume(nextSoundVolume);
     }
     if (readLocalVideoDefaultAudio() !== prefs.videoDefaultAudio) {
         writeLocalVideoDefaultAudio(prefs.videoDefaultAudio);
@@ -144,6 +153,12 @@ function buildOneTimeUpgradeMigrationPatch(): WorkspaceSettingsPatch | null {
     if (local.taskCompletionSoundPreset && local.taskCompletionSoundPreset !== DEFAULT_TASK_COMPLETION_SOUND_PRESET) {
         patch.taskCompletionSoundPreset = local.taskCompletionSoundPreset;
     }
+    if (
+        local.taskCompletionSoundVolume !== undefined &&
+        local.taskCompletionSoundVolume !== DEFAULT_TASK_COMPLETION_SOUND_VOLUME
+    ) {
+        patch.taskCompletionSoundVolume = local.taskCompletionSoundVolume;
+    }
     if (local.videoDefaultAudio !== "model") patch.videoDefaultAudio = local.videoDefaultAudio;
     if (local.autoDownloadEnabled) patch.autoDownloadEnabled = true;
     if (local.canvasMinimap) patch.canvasMinimap = true;
@@ -191,6 +206,7 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
         const normalizedPrefs: WorkspacePreferences = {
             ...snapshot.preferences,
             taskCompletionSoundPreset: normalizeTaskCompletionSoundPreset(snapshot.preferences.taskCompletionSoundPreset),
+            taskCompletionSoundVolume: normalizeTaskCompletionSoundVolume(snapshot.preferences.taskCompletionSoundVolume),
         };
         const normalizedSnapshot: WorkspaceSettingsSnapshot = {
             ...snapshot,
@@ -243,6 +259,9 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
             ...(patch.theme !== undefined ? { theme: patch.theme } : {}),
             ...(patch.taskCompletionSound !== undefined ? { taskCompletionSound: patch.taskCompletionSound } : {}),
             ...(patch.taskCompletionSoundPreset !== undefined ? { taskCompletionSoundPreset: patch.taskCompletionSoundPreset } : {}),
+            ...(patch.taskCompletionSoundVolume !== undefined
+                ? { taskCompletionSoundVolume: normalizeTaskCompletionSoundVolume(patch.taskCompletionSoundVolume) }
+                : {}),
             ...(patch.videoDefaultAudio !== undefined ? { videoDefaultAudio: patch.videoDefaultAudio } : {}),
             ...(patch.autoDownloadEnabled !== undefined ? { autoDownloadEnabled: patch.autoDownloadEnabled } : {}),
             ...(patch.autoDownloadDirectory !== undefined ? { autoDownloadCustomDir: patch.autoDownloadDirectory } : {}),

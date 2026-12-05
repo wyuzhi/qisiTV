@@ -71,6 +71,7 @@ type FullUpdate struct {
 	Theme                     *string             `json:"theme,omitempty"`
 	TaskCompletionSound       *bool               `json:"taskCompletionSound,omitempty"`
 	TaskCompletionSoundPreset *string             `json:"taskCompletionSoundPreset,omitempty"`
+	TaskCompletionSoundVolume *int                `json:"taskCompletionSoundVolume,omitempty"`
 	VideoDefaultAudio         *string             `json:"videoDefaultAudio,omitempty"`
 	AutoDownloadEnabled       *bool               `json:"autoDownloadEnabled,omitempty"`
 	AutoDownloadDirectory     *string             `json:"autoDownloadDirectory,omitempty"`
@@ -93,6 +94,7 @@ func (u FullUpdate) HasPreferencePatch() bool {
 	return u.Theme != nil ||
 		u.TaskCompletionSound != nil ||
 		u.TaskCompletionSoundPreset != nil ||
+		u.TaskCompletionSoundVolume != nil ||
 		u.VideoDefaultAudio != nil ||
 		u.AutoDownloadEnabled != nil ||
 		u.AutoDownloadDirectory != nil ||
@@ -113,6 +115,7 @@ func (u FullUpdate) PreferencePatch() Patch {
 		Theme:                     u.Theme,
 		TaskCompletionSound:       u.TaskCompletionSound,
 		TaskCompletionSoundPreset: u.TaskCompletionSoundPreset,
+		TaskCompletionSoundVolume: u.TaskCompletionSoundVolume,
 		VideoDefaultAudio:         u.VideoDefaultAudio,
 		AutoDownloadEnabled:       u.AutoDownloadEnabled,
 		AutoDownloadCustomDir:     u.AutoDownloadDirectory,

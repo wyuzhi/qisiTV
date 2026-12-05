@@ -5082,7 +5082,7 @@
   {
     "id": "workspace.settings.get",
     "category": "workspace",
-    "summary": "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音与提示音样式、画布交互偏好、本地 Whisper 字幕服务、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
+    "summary": "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音开关/样式/音量、画布交互偏好、本地 Whisper 字幕服务、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
     "readOnly": true,
     "scope": "workspace_read",
     "params": {
@@ -5101,7 +5101,7 @@
   {
     "id": "workspace.settings.update",
     "category": "workspace",
-    "summary": "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音开关与提示音样式、画布偏好、反推提示词、本地 Whisper 字幕服务、单画布容量上限、默认模型；内置助手修改自定义自动下载目录、网络代理模式或非空本地 Whisper 地址时需用户确认",
+    "summary": "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音开关/样式/音量、画布偏好、反推提示词、本地 Whisper 字幕服务、单画布容量上限、默认模型；内置助手修改自定义自动下载目录、网络代理模式或非空本地 Whisper 地址时需用户确认",
     "readOnly": false,
     "scope": "workspace_read",
     "params": {
@@ -5201,7 +5201,7 @@
           "type": "string"
         },
         "taskCompletionSound": {
-          "description": "生成完成提示音开关",
+          "description": "画布任务与内置助手完成提示音开关",
           "type": "boolean"
         },
         "taskCompletionSoundPreset": {
@@ -5215,6 +5215,12 @@
             "bell"
           ],
           "type": "string"
+        },
+        "taskCompletionSoundVolume": {
+          "description": "完成提示音音量（0-100，默认 80；0 为静音）",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
         },
         "theme": {
           "description": "外观主题：dark 深色、light 浅色、system 跟随系统",

@@ -154,7 +154,7 @@ export type HttpRequestConfig = Omit<AxiosRequestConfig, "method" | "url" | "dat
 const HEAVY_CANVAS_DOCUMENT_TIMEOUT_MS = 180_000;
 const RESOURCE_UPLOAD_TIMEOUT_MS = 120_000;
 const CANVAS_DOCUMENT_READ_TIMEOUT_MS = 30_000;
-const CANVAS_PROJECT_LIST_READ_TIMEOUT_MS = 20_000;
+const WORKSPACE_LIST_READ_TIMEOUT_MS = 20_000;
 
 function isHeavyCanvasDocumentWrite(method: string, url: string) {
     if (method === "get" || method === "delete") return false;
@@ -179,11 +179,14 @@ function isCanvasDocumentRead(method: string, url: string) {
     return method === "post" && (url === "/ops/canvas.get" || url.startsWith("/ops/canvas.get?"));
 }
 
-function isCanvasProjectListRead(method: string, url: string) {
-    // Paginated project list reads stream summary metadata from SQLite and can wait behind
-    // concurrent autosave writes on the single SQLite connection; give them a dedicated budget
-    // instead of the 4s startup probe default.
-    return method === "get" && /^\/canvas-projects\/?(?:[?#]|$)/.test(url);
+function isWorkspaceListRead(method: string, url: string) {
+    // Routine SQLite-backed workspace list/status reads can wait behind concurrent autosave
+    // or media writes on the single SQLite connection; give them a dedicated budget instead
+    // of the 4s startup health-probe default.
+    return (
+        method === "get" &&
+        /^\/(?:canvas-projects|assets|tasks|plugins|agent-clients\/guardrails)\/?(?:[?#]|$)/.test(url)
+    );
 }
 
 function send<T>(method: string, url: string, data?: unknown, config?: HttpRequestConfig) {
@@ -193,8 +196,8 @@ function send<T>(method: string, url: string, data?: unknown, config?: HttpReque
           ? RESOURCE_UPLOAD_TIMEOUT_MS
           : isCanvasDocumentRead(method, url)
             ? CANVAS_DOCUMENT_READ_TIMEOUT_MS
-            : isCanvasProjectListRead(method, url)
-              ? CANVAS_PROJECT_LIST_READ_TIMEOUT_MS
+            : isWorkspaceListRead(method, url)
+              ? WORKSPACE_LIST_READ_TIMEOUT_MS
               : undefined;
     const timeout = config?.timeout ?? defaultTimeout;
     return request<T>(apiClient.request<BackendEnvelope<T>>({ ...config, method, url, data, ...(timeout !== undefined ? { timeout } : {}) }));

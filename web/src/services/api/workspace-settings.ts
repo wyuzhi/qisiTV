@@ -11,6 +11,7 @@ export type WorkspacePreferences = {
     theme: ThemePreference;
     taskCompletionSound: boolean;
     taskCompletionSoundPreset?: TaskCompletionSoundPreset;
+    taskCompletionSoundVolume?: number;
     videoDefaultAudio: VideoDefaultAudioPreference;
     autoDownloadEnabled: boolean;
     autoDownloadCustomDir?: string;
@@ -68,6 +69,7 @@ export type WorkspaceSettingsPatch = {
     theme?: ThemePreference;
     taskCompletionSound?: boolean;
     taskCompletionSoundPreset?: TaskCompletionSoundPreset;
+    taskCompletionSoundVolume?: number;
     videoDefaultAudio?: VideoDefaultAudioPreference;
     autoDownloadEnabled?: boolean;
     autoDownloadDirectory?: string;

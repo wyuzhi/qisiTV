@@ -1,6 +1,12 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 
 import {
+    hasTaskCompletionSoundPlayed,
+    resetTaskCompletionSoundStateForTests,
+    setTaskCompletionSoundEnabled,
+    type MinimalAudioContext,
+} from "../src/lib/task-completion-sound";
+import {
     projectPhaseRank,
     resolveActiveCanvasId,
     sessionPhaseLabel,
@@ -16,6 +22,7 @@ describe("workspace multi-project store & helpers", () => {
             unreadCompletedIds: [],
             decidingProposalIds: {},
             hostDegraded: false,
+            lastActiveCanvasId: "",
             lastSignature: "",
         });
     });
@@ -58,18 +65,46 @@ describe("workspace multi-project store & helpers", () => {
         })).toBe("等待生成 · 3 个任务");
     });
 
-    test("refreshSummary tracks unread completion, preserves sessions when hostReachable=false, and surfaces signaled=false", async () => {
-        let summaryMode: "busy" | "degraded" | "idle" = "busy";
+    test("refreshSummary tracks unread completion, preserves sessions when hostReachable=false, confirms settled turns before chiming, and surfaces signaled=false", async () => {
+        let summaryMode: "busy" | "busy-followup" | "degraded" | "idle" = "busy";
         let signaledResponse = false;
+        const historyTurnsByCanvas: Record<string, Array<{ turnId: string; cancelled?: boolean; error?: string | null }>> = {
+            "c-bg": [{ turnId: "turn-bg-1", cancelled: false, error: null }],
+            "c-bg-fail": [{ turnId: "turn-bg-fail", cancelled: false, error: "model_failed" }],
+            "c-bg-cancel": [{ turnId: "turn-bg-cancel", cancelled: true, error: null }],
+            "c-bg-crash": [],
+            "c-bg-reject": [{ turnId: "turn-bg-reject", cancelled: false, error: null }],
+        };
 
         const server = Bun.serve({
             port: 0,
             async fetch(req) {
-                const { pathname } = new URL(req.url);
+                const url = new URL(req.url);
+                const { pathname } = url;
                 if (pathname === "/api/assistant/ui-session") {
                     return Response.json({
                         code: 0,
                         data: { token: "test-ui-token", expiresAt: new Date(Date.now() + 600_000).toISOString() },
+                    });
+                }
+                if (pathname === "/api/assistant/history") {
+                    const canvasId = url.searchParams.get("canvasId") || "";
+                    return Response.json({
+                        code: 0,
+                        data: {
+                            sessionId: `durable:${canvasId}`,
+                            turns: (historyTurnsByCanvas[canvasId] || []).map((t) => ({
+                                turnId: t.turnId,
+                                message: "test",
+                                reply: t.error ? "" : "done",
+                                toolCalls: [],
+                                change: null,
+                                proposals: [],
+                                error: t.error ?? null,
+                                cancelled: Boolean(t.cancelled),
+                                createdAt: new Date().toISOString(),
+                            })),
+                        },
                     });
                 }
                 if (pathname === "/api/assistant/active-summary") {
@@ -79,12 +114,24 @@ describe("workspace multi-project store & helpers", () => {
                             data: {
                                 hostReachable: true,
                                 sessions: [
-                                    { canvasId: "c-bg", busy: true, phase: "running" },
-                                    { canvasId: "c-active", busy: true, phase: "running" },
+                                    { canvasId: "c-bg", turnId: "turn-bg-1", busy: true, phase: "running" },
+                                    { canvasId: "c-active", turnId: "turn-active-1", busy: true, phase: "running" },
                                 ],
                                 pendingApprovals: [
-                                    { proposalId: "ap-1", canvasId: "c-bg", toolName: "canvas_generation_submit", summary: "生成镜头" },
+                                    { proposalId: "ap-1", canvasId: "c-bg", turnId: "turn-bg-1", toolName: "canvas_generation_submit", summary: "生成镜头" },
                                 ],
+                            },
+                        });
+                    }
+                    if (summaryMode === "busy-followup") {
+                        return Response.json({
+                            code: 0,
+                            data: {
+                                hostReachable: true,
+                                sessions: [
+                                    { canvasId: "c-bg", turnId: "turn-bg-2", busy: true, phase: "running" },
+                                ],
+                                pendingApprovals: [],
                             },
                         });
                     }
@@ -107,10 +154,11 @@ describe("workspace multi-project store & helpers", () => {
                         },
                     });
                 }
-                if (pathname === "/api/assistant/approvals/ap-1/decide" && req.method === "POST") {
+                if (pathname.startsWith("/api/assistant/approvals/") && pathname.endsWith("/decide") && req.method === "POST") {
+                    const proposalId = pathname.split("/")[4] || "ap-1";
                     return Response.json({
                         code: 0,
-                        data: { approval: { proposalId: "ap-1" }, signaled: signaledResponse },
+                        data: { approval: { proposalId }, signaled: signaledResponse },
                     });
                 }
                 return Response.json({ code: 0, data: {} });
@@ -138,18 +186,110 @@ describe("workspace multi-project store & helpers", () => {
             const outcome = await store.decideApprovalInPlace("ap-1", "approve");
             expect(outcome).toEqual({ ok: true, signaled: false });
 
-            // 4. Busy -> idle transition marks background project unread, NOT active visible project
-            useWorkspaceMultiProjectStore.setState({
-                sessionsByCanvas: {
-                    "c-bg": { canvasId: "c-bg", busy: true, phase: "running" },
-                    "c-active": { canvasId: "c-active", busy: true, phase: "running" },
+            // 4. Busy -> idle transition marks background project unread, NOT active visible project,
+            // and plays the assistant completion sound once (deduplicated by turnId) when enabled.
+            const originalWindow = (globalThis as Record<string, unknown>).window;
+            let playedOscillators = 0;
+            const memoryStore = new Map<string, string>();
+            class StubAudioContext implements MinimalAudioContext {
+                currentTime = 0;
+                state = "running";
+                destination = {};
+                createOscillator() {
+                    playedOscillators += 1;
+                    return { type: "sine" as OscillatorType, frequency: { value: 440 }, connect() {}, start() {}, stop() {} };
+                }
+                createGain() {
+                    return { gain: { value: 0 }, connect() {} };
+                }
+            }
+            Object.assign(globalThis, {
+                window: {
+                    localStorage: {
+                        getItem: (k: string) => memoryStore.get(k) ?? null,
+                        setItem: (k: string, v: string) => { memoryStore.set(k, String(v)); },
+                        removeItem: (k: string) => { memoryStore.delete(k); },
+                    },
+                    sessionStorage: {
+                        getItem: () => null,
+                        setItem: () => {},
+                        removeItem: () => {},
+                    },
+                    AudioContext: StubAudioContext,
                 },
-                unreadCompletedIds: [],
-                lastSignature: "reset",
             });
-            summaryMode = "idle";
-            await store.refreshSummary({ activeCanvasId: "c-active" });
-            expect(useWorkspaceMultiProjectStore.getState().unreadCompletedIds).toEqual(["c-bg"]);
+            try {
+                resetTaskCompletionSoundStateForTests();
+                setTaskCompletionSoundEnabled(true);
+                useWorkspaceMultiProjectStore.setState({
+                    sessionsByCanvas: {
+                        "c-bg": { canvasId: "c-bg", turnId: "turn-bg-1", busy: true, phase: "running" },
+                        "c-bg-fail": { canvasId: "c-bg-fail", turnId: "turn-bg-fail", busy: true, phase: "running" },
+                        "c-bg-cancel": { canvasId: "c-bg-cancel", turnId: "turn-bg-cancel", busy: true, phase: "running" },
+                        "c-bg-crash": { canvasId: "c-bg-crash", turnId: "turn-bg-crash", busy: true, phase: "running" },
+                        "c-active": { canvasId: "c-active", turnId: "turn-active-1", busy: true, phase: "running" },
+                    },
+                    unreadCompletedIds: [],
+                    lastActiveCanvasId: "c-active",
+                    lastSignature: "reset",
+                });
+                summaryMode = "idle";
+                await store.refreshSummary({ activeCanvasId: "c-active" });
+                expect(useWorkspaceMultiProjectStore.getState().unreadCompletedIds.sort()).toEqual(["c-bg", "c-bg-cancel", "c-bg-crash", "c-bg-fail"]);
+                // Only genuinely settled non-error non-cancelled background turn chimes.
+                expect(playedOscillators).toBeGreaterThan(0);
+                expect(hasTaskCompletionSoundPlayed("assistant-turn:turn-bg-1")).toBe(true);
+                expect(hasTaskCompletionSoundPlayed("assistant-turn:turn-bg-fail")).toBe(false);
+                expect(hasTaskCompletionSoundPlayed("assistant-turn:turn-bg-cancel")).toBe(false);
+                expect(hasTaskCompletionSoundPlayed("assistant-turn:turn-bg-crash")).toBe(false);
+                expect(hasTaskCompletionSoundPlayed("assistant-turn:turn-active-1")).toBe(false);
+
+                // 5. Rejecting an approval in place must NOT chime for that turn and must preserve lastActiveCanvasId.
+                playedOscillators = 0;
+                resetTaskCompletionSoundStateForTests();
+                useWorkspaceMultiProjectStore.setState({
+                    sessionsByCanvas: {
+                        "c-bg-reject": { canvasId: "c-bg-reject", turnId: "turn-bg-reject", busy: true, phase: "approval" },
+                        "c-active": { canvasId: "c-active", turnId: "turn-active-2", busy: true, phase: "running" },
+                    },
+                    pendingApprovals: [
+                        { proposalId: "ap-reject", canvasId: "c-bg-reject", turnId: "turn-bg-reject", toolName: "canvas_generation_submit", summary: "生成" },
+                    ],
+                    unreadCompletedIds: [],
+                    lastActiveCanvasId: "c-active",
+                    lastSignature: "reset-reject",
+                });
+                summaryMode = "idle";
+                await store.decideApprovalInPlace("ap-reject", "reject");
+                expect(playedOscillators).toBe(0);
+                expect(hasTaskCompletionSoundPlayed("assistant-turn:turn-bg-reject")).toBe(false);
+                expect(useWorkspaceMultiProjectStore.getState().unreadCompletedIds).not.toContain("c-active");
+
+                // 6. Follow-up turn on same canvas with same phase updates stored turnId via signature so turn-bg-2 chimes.
+                playedOscillators = 0;
+                resetTaskCompletionSoundStateForTests();
+                historyTurnsByCanvas["c-bg"] = [
+                    { turnId: "turn-bg-1", cancelled: false, error: null },
+                    { turnId: "turn-bg-2", cancelled: false, error: null },
+                ];
+                summaryMode = "busy";
+                await store.refreshSummary({ activeCanvasId: "c-active" });
+                expect(useWorkspaceMultiProjectStore.getState().sessionsByCanvas["c-bg"]?.turnId).toBe("turn-bg-1");
+                summaryMode = "busy-followup";
+                await store.refreshSummary({ activeCanvasId: "c-active" });
+                expect(useWorkspaceMultiProjectStore.getState().sessionsByCanvas["c-bg"]?.turnId).toBe("turn-bg-2");
+                summaryMode = "idle";
+                await store.refreshSummary({ activeCanvasId: "c-active" });
+                expect(playedOscillators).toBeGreaterThan(0);
+                expect(hasTaskCompletionSoundPlayed("assistant-turn:turn-bg-2")).toBe(true);
+            } finally {
+                resetTaskCompletionSoundStateForTests();
+                if (originalWindow === undefined) {
+                    delete (globalThis as Record<string, unknown>).window;
+                } else {
+                    (globalThis as Record<string, unknown>).window = originalWindow;
+                }
+            }
         } finally {
             configureApiRuntime("/api", "");
             server.stop(true);

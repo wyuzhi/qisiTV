@@ -32,6 +32,8 @@ export function desktopTransportChecks(transportMode = getDesktopBootSnapshot().
     return [];
 }
 
+export const ENVIRONMENT_CHECK_TIMEOUT_MS = 30_000;
+
 export async function checkEnvironment(repair = false, signal?: AbortSignal): Promise<EnvironmentReport> {
-    return http.post<EnvironmentReport>("/diagnostics/environment", { repair }, { signal });
+    return http.post<EnvironmentReport>("/diagnostics/environment", { repair }, { signal, timeout: ENVIRONMENT_CHECK_TIMEOUT_MS });
 }

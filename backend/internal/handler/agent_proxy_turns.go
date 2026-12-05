@@ -2,6 +2,7 @@ package handler
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -215,13 +216,13 @@ func registerAgentProxyTurnRoutes(
 				"msg": "内置创作助手宿主未运行"})
 			return nil, false
 		}
-		body, err := io.ReadAll(io.LimitReader(c.Request.Body, agentProxyMaxBody+1))
+		body, err := io.ReadAll(io.LimitReader(c.Request.Body, agentAssistantTurnMaxBody+1))
 		if err != nil {
 			fail(c, http.StatusBadRequest, app.BadAuthRequest("请求体读取失败"))
 			return nil, false
 		}
-		if int64(len(body)) > agentProxyMaxBody {
-			fail(c, http.StatusRequestEntityTooLarge, app.BadAuthRequest("请求体超过限制"))
+		if int64(len(body)) > agentAssistantTurnMaxBody {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"code": http.StatusRequestEntityTooLarge, "reason": "body_too_large", "msg": "本次消息内容过大"})
 			return nil, false
 		}
 		var payload struct {
@@ -320,16 +321,7 @@ func registerAgentProxyTurnRoutes(
 		}
 		c.Header("X-Beeftv-Turn-Admission", "admitted")
 		svc.SupportTrace().Event(c.Request.Context(), "assistant.turn", supporttrace.Fields{UserID: c.GetString("agentUserId"), CanvasID: payload.CanvasID, TurnID: turnID, SessionID: payload.SessionID, Reason: "turn_opened"})
-		forwarded, err := withTurnEnvelope(body, turnID, revisionBefore, references)
-		if err == nil {
-			var trusted map[string]any
-			_ = json.Unmarshal(forwarded, &trusted)
-			trusted["permissionMode"] = input.PermissionMode
-			// Display identity comes only from the backend worker's claimed receipt;
-			// never forward a client key ignored by struct decoding.
-			delete(trusted, "continuationId")
-			forwarded, err = json.Marshal(trusted)
-		}
+		forwarded, err := withTurnEnvelope(body, turnID, revisionBefore, references, input.PermissionMode)
 		if err != nil {
 			settleAssistantTurn(turnID, svc)
 			c.Header("X-Beeftv-Turn-Admission", "rejected")
@@ -614,21 +606,32 @@ func assistantTerminalLine(line []byte, turnID string) bool {
 	return json.Unmarshal(line, &event) == nil && event.Type == "turn_end" && event.TurnID == turnID
 }
 
-// withTurnEnvelope 把后端决定的轮次标识、轮前版本与已校验的额外引用补进转发体：
-// 这三个值必须由后端生成/校验，宿主不能自报轮次身份，模型也不能自授引用。
-func withTurnEnvelope(body []byte, turnID string, revisionBefore int64, references []assistantReference) ([]byte, error) {
+// withTurnEnvelope 把后端决定的轮次标识、轮前版本、权限模式与已校验的额外引用补进转发体：
+// 这些受信任字段必须由后端生成/校验，宿主不能自报轮次身份，模型也不能自授引用；
+// 关闭 HTML 转义避免含大量 < > & 的提示词在转发时体积膨胀。
+func withTurnEnvelope(body []byte, turnID string, revisionBefore int64, references []assistantReference, permissionMode string) ([]byte, error) {
 	var payload map[string]any
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, err
 	}
 	payload["turnId"] = turnID
 	payload["revisionBefore"] = revisionBefore
+	payload["permissionMode"] = permissionMode
+	// Display identity comes only from the backend worker's claimed receipt;
+	// never forward a client key ignored by struct decoding.
+	delete(payload, "continuationId")
 	if len(references) > 0 {
 		payload["references"] = references
 	} else {
 		delete(payload, "references")
 	}
-	return json.Marshal(payload)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(payload); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
 }
 
 // settleAssistantTurn 结算一轮对话：回合状态完全由后端自己的操作回执重建，

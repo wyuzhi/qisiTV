@@ -48,6 +48,12 @@ const agentProxyMaxBody = 64 << 10
 // agentProductionConfirmMaxBody 放宽整片制作确认请求体上限，支持任意大批量生成方案。
 const agentProductionConfirmMaxBody = 8 << 20
 
+// agentAssistantTurnMaxBody 放宽创作助手对话回合请求体上限，支持整集剧本与完整制作指令，同时防止异常大包耗尽本机内存。
+const agentAssistantTurnMaxBody = 8 << 20
+
+// maxHostJSONBytes 限制从本机助手宿主读取单个 JSON 响应的上限（覆盖 /history 与回放长提示词的 /turns）。
+const maxHostJSONBytes = 32 << 20
+
 // hostStartGrace 是宿主从拉起到健康的宽限期：这段时间里状态是「正在启动」而不是「不可达」。
 const hostStartGrace = 20 * time.Second
 
@@ -98,7 +104,7 @@ func readAssistantBodyLimit[T any](c *gin.Context, shape T, maxBytes int64) ([]b
 		return nil, shape, false
 	}
 	if int64(len(body)) > maxBytes {
-		fail(c, http.StatusRequestEntityTooLarge, app.BadAuthRequest("请求体超过限制"))
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"code": http.StatusRequestEntityTooLarge, "reason": "body_too_large", "msg": "请求体超过限制"})
 		return nil, shape, false
 	}
 	if len(strings.TrimSpace(string(body))) == 0 {
@@ -282,7 +288,6 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 			return
 		}
 		defer resp.Body.Close()
-		const maxHostJSONBytes = 32 << 20
 		payload, _ := io.ReadAll(io.LimitReader(resp.Body, maxHostJSONBytes+1))
 		if int64(len(payload)) > maxHostJSONBytes {
 			fail(c, http.StatusBadGateway, app.BadAuthRequest("宿主返回数据过大，请新建对话或精简历史后重试"))

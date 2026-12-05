@@ -23,7 +23,7 @@ func registerWorkspaceSettingsOps(r *Registry) {
 	r.Register(Op{
 		ID:              "workspace.settings.get",
 		Category:        "workspace",
-		Summary:         "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音与提示音样式、画布交互偏好、本地 Whisper 字幕服务、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
+		Summary:         "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音开关/样式/音量、画布交互偏好、本地 Whisper 字幕服务、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
 		ReadOnly:        true,
 		AssistantCanvas: true,
 		NoTurnCanvas:    true,
@@ -39,7 +39,7 @@ func registerWorkspaceSettingsOps(r *Registry) {
 	r.Register(Op{
 		ID:              "workspace.settings.update",
 		Category:        "workspace",
-		Summary:         "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音开关与提示音样式、画布偏好、反推提示词、本地 Whisper 字幕服务、单画布容量上限、默认模型；内置助手修改自定义自动下载目录、网络代理模式或非空本地 Whisper 地址时需用户确认",
+		Summary:         "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音开关/样式/音量、画布偏好、反推提示词、本地 Whisper 字幕服务、单画布容量上限、默认模型；内置助手修改自定义自动下载目录、网络代理模式或非空本地 Whisper 地址时需用户确认",
 		ReadOnly:        false,
 		AssistantCanvas: true,
 		NoTurnCanvas:    true,
@@ -49,8 +49,9 @@ func registerWorkspaceSettingsOps(r *Registry) {
 			"type": "object",
 			"properties": {
 				"theme": {"type": "string", "enum": ["dark", "light", "system"], "description": "外观主题：dark 深色、light 浅色、system 跟随系统"},
-				"taskCompletionSound": {"type": "boolean", "description": "生成完成提示音开关"},
+				"taskCompletionSound": {"type": "boolean", "description": "画布任务与内置助手完成提示音开关"},
 				"taskCompletionSoundPreset": {"type": "string", "enum": ["chime", "glass", "marimba", "chord", "bubble", "bell"], "description": "任务完成提示音样式：chime 清脆双音、glass 水晶铃声、marimba 木琴三连、chord 暖调和弦、bubble 水滴气泡、bell 风铃轻响"},
+				"taskCompletionSoundVolume": {"type": "integer", "minimum": 0, "maximum": 100, "description": "完成提示音音量（0-100，默认 80；0 为静音）"},
 				"videoDefaultAudio": {"type": "string", "enum": ["model", "on", "off"], "description": "视频默认声音：on 始终开启、off 始终关闭、model 跟随模型默认与记忆"},
 				"autoDownloadEnabled": {"type": "boolean", "description": "生成完成后自动按项目保存图片、视频和音频到本地"},
 				"autoDownloadDirectory": {"type": "string", "description": "自定义自动下载文件夹绝对路径（支持 ~ 开头）；传空字符串恢复默认 Downloads/BeefTV；设为非空自定义路径需用户确认"},
@@ -96,7 +97,7 @@ func opWorkspaceSettingsGet(ctx *Context, _ json.RawMessage) (any, error) {
 	return map[string]any{
 		"settings": snap,
 		"notes": []string{
-			"普通偏好（自动下载开关、视频默认声音、外观、提示音与提示音样式、画布设置、反推指令、单画布上限、默认模型）可直接用 workspace.settings.update 修改并立即同步到界面。",
+			"普通偏好（自动下载开关、视频默认声音、外观、提示音开关/样式/音量、画布设置、反推指令、单画布上限、默认模型）可直接用 workspace.settings.update 修改并立即同步到界面。",
 			"修改自定义自动下载目录（非空路径）、切换网络代理模式或设置非空本地 Whisper 字幕服务地址时，内置助手会自动弹出确认卡经用户确认后生效；已授权读写权限的外部客户端（如 Codex / Claude Code）也可直接调用并由后端校验安全性。",
 			"工作区数据目录迁移与深度捕捉组件安装涉及系统弹窗和大文件迁移，可在画布上通过 canvas.ui.control(action=\"open_settings\", settingsSection=\"storage\") 带用户打开存储设置页。",
 		},
@@ -191,6 +192,9 @@ func buildWorkspaceSettingsApprovalDigest(canvasID string, rawParams json.RawMes
 	}
 	if req.TaskCompletionSoundPreset != nil {
 		norm["taskCompletionSoundPreset"] = strings.ToLower(strings.TrimSpace(*req.TaskCompletionSoundPreset))
+	}
+	if req.TaskCompletionSoundVolume != nil {
+		norm["taskCompletionSoundVolume"] = *req.TaskCompletionSoundVolume
 	}
 	if req.VideoDefaultAudio != nil {
 		norm["videoDefaultAudio"] = strings.ToLower(strings.TrimSpace(*req.VideoDefaultAudio))

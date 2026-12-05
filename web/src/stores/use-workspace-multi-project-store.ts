@@ -1,8 +1,14 @@
 import { create } from "zustand";
 
 import {
+    getTaskCompletionSoundEnabled,
+    hasTaskCompletionSoundPlayed,
+    triggerSoundForCompletedAssistantTurn,
+} from "@/lib/task-completion-sound";
+import {
     decideAssistantApproval,
     getAssistantActiveSummary,
+    getAssistantHistory,
     type AssistantActiveSessionSummary,
     type AssistantPendingApproval,
 } from "@/services/api/agent-assistant";
@@ -41,7 +47,7 @@ function buildSummarySignature(
         .sort()
         .map((id) => {
             const s = sessionsByCanvas[id];
-            return `${id}:${s.phase}:${s.busy ? 1 : 0}:${s.parkedCount ?? 0}:${s.pendingApprovalCount ?? 0}:${s.lifecycle?.phase ?? ""}:${s.lifecycle?.attempt ?? 0}`;
+            return `${id}:${s.turnId ?? ""}:${s.phase}:${s.busy ? 1 : 0}:${s.parkedCount ?? 0}:${s.pendingApprovalCount ?? 0}:${s.lifecycle?.phase ?? ""}:${s.lifecycle?.attempt ?? 0}`;
         })
         .join("|");
     const approvalPart = pendingApprovals
@@ -62,11 +68,31 @@ type MultiProjectState = {
     unreadCompletedIds: string[];
     decidingProposalIds: Record<string, boolean>;
     hostDegraded: boolean;
+    lastActiveCanvasId: string;
     lastSignature: string;
     markCanvasVisited: (canvasId: string) => void;
-    refreshSummary: (options?: { activeCanvasId?: string; signal?: AbortSignal }) => Promise<void>;
+    refreshSummary: (options?: {
+        activeCanvasId?: string;
+        signal?: AbortSignal;
+        suppressSoundTurnIds?: ReadonlySet<string>;
+    }) => Promise<void>;
     decideApprovalInPlace: (proposalId: string, decision: "approve" | "reject") => Promise<ApprovalDecisionOutcome>;
 };
+
+async function confirmAndChimeBackgroundTurn(
+    candidate: { canvasId: string; sessionId?: string; turnId: string },
+): Promise<void> {
+    if (!getTaskCompletionSoundEnabled()) return;
+    if (hasTaskCompletionSoundPlayed(`assistant-turn:${candidate.turnId}`)) return;
+    try {
+        const history = await getAssistantHistory(candidate.canvasId, candidate.sessionId);
+        const settled = history.turns.find((turn) => turn.turnId === candidate.turnId);
+        if (!settled || settled.cancelled || settled.error) return;
+        triggerSoundForCompletedAssistantTurn(settled.turnId);
+    } catch {
+        // 历史读回失败时宁可不响，避免把断联、宿主异常或失败回合误报成已完成。
+    }
+}
 
 export const useWorkspaceMultiProjectStore = create<MultiProjectState>((set, get) => ({
     sessionsByCanvas: {},
@@ -74,15 +100,19 @@ export const useWorkspaceMultiProjectStore = create<MultiProjectState>((set, get
     unreadCompletedIds: [],
     decidingProposalIds: {},
     hostDegraded: false,
+    lastActiveCanvasId: "",
     lastSignature: "",
 
     markCanvasVisited: (canvasId) => {
         const clean = canvasId.trim();
         if (!clean) return;
         set((state) => {
-            if (!state.unreadCompletedIds.includes(clean)) return state;
+            if (!state.unreadCompletedIds.includes(clean)) {
+                return state.lastActiveCanvasId === clean ? state : { lastActiveCanvasId: clean };
+            }
             const nextUnread = state.unreadCompletedIds.filter((id) => id !== clean);
             return {
+                lastActiveCanvasId: clean,
                 unreadCompletedIds: nextUnread,
                 lastSignature: buildSummarySignature(state.sessionsByCanvas, state.pendingApprovals, nextUnread),
             };
@@ -91,11 +121,21 @@ export const useWorkspaceMultiProjectStore = create<MultiProjectState>((set, get
 
     refreshSummary: async (options) => {
         const seq = ++latestRefreshSeq;
+        if (options?.activeCanvasId !== undefined) {
+            const explicitActive = options.activeCanvasId.trim();
+            if (get().lastActiveCanvasId !== explicitActive) {
+                set({ lastActiveCanvasId: explicitActive });
+            }
+        }
         try {
             const summary = await getAssistantActiveSummary({ signal: options?.signal });
             if (options?.signal?.aborted || seq !== latestRefreshSeq) return;
             const hostReachable = summary.hostReachable !== false;
-            const activeCanvas = options?.activeCanvasId?.trim() || "";
+            const activeCanvas = options?.activeCanvasId !== undefined
+                ? options.activeCanvasId.trim()
+                : get().lastActiveCanvasId;
+            const suppressSoundTurnIds = options?.suppressSoundTurnIds;
+            const backgroundCompletionCandidates: Array<{ canvasId: string; sessionId?: string; turnId: string }> = [];
             set((state) => {
                 // 单次宿主探测短暂超时时不清空已知运行中会话，仅叠加最新待审批项并标记降级态
                 const nextByCanvas: Record<string, AssistantActiveSessionSummary> = hostReachable
@@ -109,6 +149,14 @@ export const useWorkspaceMultiProjectStore = create<MultiProjectState>((set, get
                     for (const [prevId, prevSession] of Object.entries(state.sessionsByCanvas)) {
                         if (prevSession.busy && !nextByCanvas[prevId]?.busy && prevId !== activeCanvas) {
                             unread.add(prevId);
+                            const prevTurnId = prevSession.turnId?.trim() || "";
+                            if (prevTurnId && !suppressSoundTurnIds?.has(prevTurnId)) {
+                                backgroundCompletionCandidates.push({
+                                    canvasId: prevId,
+                                    sessionId: prevSession.sessionId || undefined,
+                                    turnId: prevTurnId,
+                                });
+                            }
                         }
                     }
                 }
@@ -127,6 +175,9 @@ export const useWorkspaceMultiProjectStore = create<MultiProjectState>((set, get
                     lastSignature: nextSignature,
                 };
             });
+            if (backgroundCompletionCandidates.length > 0 && getTaskCompletionSoundEnabled()) {
+                await Promise.all(backgroundCompletionCandidates.map((candidate) => confirmAndChimeBackgroundTurn(candidate)));
+            }
         } catch {
             // 后端暂不可达、中止或未登录时静默保持现状，不抹掉已有运行态
         }
@@ -136,6 +187,9 @@ export const useWorkspaceMultiProjectStore = create<MultiProjectState>((set, get
         const clean = proposalId.trim();
         if (!clean) return { ok: false, signaled: false };
         if (get().decidingProposalIds[clean]) return { ok: false, signaled: false };
+        const rejectedTurnId = decision === "reject"
+            ? get().pendingApprovals.find((item) => item.proposalId === clean)?.turnId?.trim() || ""
+            : "";
         set((state) => ({
             decidingProposalIds: { ...state.decidingProposalIds, [clean]: true },
         }));
@@ -150,7 +204,10 @@ export const useWorkspaceMultiProjectStore = create<MultiProjectState>((set, get
                     lastSignature: buildSummarySignature(state.sessionsByCanvas, nextApprovals, state.unreadCompletedIds),
                 };
             });
-            await get().refreshSummary();
+            await get().refreshSummary({
+                activeCanvasId: get().lastActiveCanvasId,
+                ...(rejectedTurnId ? { suppressSoundTurnIds: new Set([rejectedTurnId]) } : {}),
+            });
             return { ok: true, signaled };
         } catch {
             return { ok: false, signaled: false };

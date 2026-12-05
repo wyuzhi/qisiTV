@@ -648,8 +648,8 @@ func TestProductionConfirmationAllowsBodiesOver64KBUpTo1MB(t *testing.T) {
 
 	oversized := `{"canvasId":"` + env.canvasID + `","kind":"image","note":"` + strings.Repeat("a", agentProductionConfirmMaxBody+64) + `"}`
 	tooBig := env.call(t, http.MethodPost, "/assistant/turns/112233445566778899aabbcc/proposals/gp-too-big/production", oversized)
-	if tooBig.Code != http.StatusRequestEntityTooLarge {
-		t.Fatalf("超过 1 MiB 的整片确认请求应报 413，得到 %d %s", tooBig.Code, tooBig.Body.String())
+	if tooBig.Code != http.StatusRequestEntityTooLarge || !strings.Contains(tooBig.Body.String(), `"reason":"body_too_large"`) {
+		t.Fatalf("超过上限的整片确认请求应报 413 body_too_large，得到 %d %s", tooBig.Code, tooBig.Body.String())
 	}
 }
 
