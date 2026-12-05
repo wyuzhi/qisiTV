@@ -1,7 +1,8 @@
 import { expect, test } from 'bun:test';
+import { Database } from 'bun:sqlite';
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -98,7 +99,7 @@ async function withHost(run, options = {}) {
       } catch { /* waiting */ }
       await delay(50);
     }
-    await run({ rawReq, base, hostToken, modelStartedPromise, releaseModel: () => releaseModel?.() });
+    await run({ rawReq, base, hostToken, directory, modelStartedPromise, releaseModel: () => releaseModel?.() });
   } finally {
     releaseModel?.();
     if (child && child.exitCode === null) {
@@ -215,4 +216,62 @@ test('POST /turns 提交与 GET /turns/stream 只读观测分离，GET /history?
     });
     expect(replayed.payload.record?.reply).toBe('命令与观测分离已生效。');
   }, { holdModel: true });
+}, 30000);
+
+test('SQLite 瞬时独占锁触发 Pi SessionFailed 后自动驱逐故障 Harness，解锁后 /history、/sessions 与新回合立即自愈重开', async () => {
+  await withHost(async ({ rawReq, directory }) => {
+    const created = await rawReq('/sessions', { method: 'POST', body: { canvasId: 'canvas' } });
+    expect(created.status).toBe(200);
+    const sessionId = created.payload.sessionId;
+    const uuid = sessionId.replace(/^durable:/, '');
+
+    // 先正常完成第 1 轮，落盘真实 Durable SQLite
+    const turn1 = await rawReq('/turns', {
+      method: 'POST',
+      body: { canvasId: 'canvas', sessionId, turnId: 'turn-before-lock', requestId: 'req-before-lock', message: '第一轮正常对话' },
+    });
+    expect(turn1.status).toBe(200);
+    const stream1 = await rawReq(`/turns/stream?canvasId=canvas&sessionId=${encodeURIComponent(sessionId)}&turnId=turn-before-lock&requestId=req-before-lock`);
+    expect(stream1.status).toBe(200);
+    expect(stream1.text).toContain('命令与观测分离已生效。');
+
+    // 定位会话 SQLite 文件并持有真实 EXCLUSIVE 锁，触发 Pi Durable SQLiteStorage busy 超时 -> SessionFailed
+    const sessionsDir = path.join(directory, 'sessions');
+    const canvasDir = readdirSync(sessionsDir)[0];
+    const dbPath = path.join(sessionsDir, canvasDir, 'durable', `${uuid}.sqlite`);
+    const locker = new Database(dbPath);
+    locker.exec('BEGIN EXCLUSIVE');
+    try {
+      const failedTurn = await rawReq('/turns', {
+        method: 'POST',
+        body: { canvasId: 'canvas', sessionId, turnId: 'turn-during-lock', requestId: 'req-during-lock', message: '锁冲突期间发送' },
+      });
+      expect(failedTurn.status).toBe(500);
+      expect(failedTurn.headers.get('x-beeftv-turn-admission')).toBe('rejected');
+      expect(String(failedTurn.payload?.message || failedTurn.payload?.reason || failedTurn.text)).toMatch(/locked|busy|failed|internal_error/i);
+    } finally {
+      locker.exec('ROLLBACK');
+      locker.close();
+    }
+
+    // 锁释放后无需重启宿主：/history 与 /sessions 必须自动重开健康 Harness 返回 200，而不是永久 500 SessionFailed
+    const histAfterUnlock = await rawReq(`/history?canvasId=canvas&sessionId=${encodeURIComponent(sessionId)}&requestId=req-during-lock`);
+    expect(histAfterUnlock.status).toBe(200);
+    expect(histAfterUnlock.payload.requestStatus).toBe('not_found');
+    expect(histAfterUnlock.payload.turns.map((t) => t.turnId)).toContain('turn-before-lock');
+
+    const sessionsAfterUnlock = await rawReq('/sessions?canvasId=canvas');
+    expect(sessionsAfterUnlock.status).toBe(200);
+    expect(sessionsAfterUnlock.payload.sessions.some((s) => s.sessionId === sessionId)).toBe(true);
+
+    // 紧接着发送下一轮对话必须立即成功完成
+    const turnAfterUnlock = await rawReq('/turns', {
+      method: 'POST',
+      body: { canvasId: 'canvas', sessionId, turnId: 'turn-after-unlock', requestId: 'req-after-unlock', message: '解锁后立即续发' },
+    });
+    expect(turnAfterUnlock.status).toBe(200);
+    const streamAfterUnlock = await rawReq(`/turns/stream?canvasId=canvas&sessionId=${encodeURIComponent(sessionId)}&turnId=turn-after-unlock&requestId=req-after-unlock`);
+    expect(streamAfterUnlock.status).toBe(200);
+    expect(streamAfterUnlock.text).toContain('命令与观测分离已生效。');
+  });
 }, 30000);

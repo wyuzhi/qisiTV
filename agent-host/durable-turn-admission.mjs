@@ -278,11 +278,11 @@ export function createDurableTurnAdmission({
   }
 
   async function supplement(entry, { requestId, content, input = {} }) {
-    if (!entry.busy || entry.completing || entry.pendingCompleteRetry || entry.generation.aborted) {
+    if (entry.disposed || !entry.busy || entry.completing || entry.pendingCompleteRetry || entry.generation.aborted) {
       throw fail('session_not_running');
     }
     return lock(entry.canvasId, async () => {
-      if (!entry.busy || entry.completing || entry.pendingCompleteRetry || entry.generation.aborted) {
+      if (entry.disposed || !entry.busy || entry.completing || entry.pendingCompleteRetry || entry.generation.aborted) {
         throw fail('session_not_running');
       }
       const active = (await state(entry)).active;
@@ -369,7 +369,7 @@ export function createDurableTurnAdmission({
   }
 
   function beginPendingInput(entry) {
-    if (!entry.busy || entry.completing || entry.pendingCompleteRetry || entry.generation.aborted) {
+    if (entry.disposed || !entry.busy || entry.completing || entry.pendingCompleteRetry || entry.generation.aborted) {
       throw fail('session_not_running');
     }
     if (entry.generation.pendingInput?.state === 'pending') throw fail('supplement_preparation_pending');

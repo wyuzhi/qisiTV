@@ -3,7 +3,7 @@
 // 2. 上一个 Run 结束并关闭旧 turnId 后，在下一个 Run 的 beforeRequest 边界检测新 Run，
 //    先等待旧 Run 完成本地与 Go 侧收口，再用保留的 permissionMode 向 Go 申请新 turnId 并原子绑定 doc.active。
 import crypto from 'node:crypto';
-import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { awaitWithContext, BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
 import { LiveDoc } from '@earendil-works/pi-durable';
 import { resetTurnAccumulator } from './canvas-turn.mjs';
 import { publicPlan } from './plan.mjs';
@@ -171,11 +171,12 @@ export function createRunTurnHandoff({
       return;
     }
 
+    const waitContext = context || CTX;
     // 1. 若上一轮的观察者仍在收口（正在调用 completeTurn(oldTurnId) 与 settleLocal），先等它彻底结束，
     //    避免新旧回合抢写 doc.active 或出现新 Run 误用旧 turnId。
     const oldSubmissionId = currentActive?.submissionId;
     if (oldSubmissionId != null && entry.submissionWaiters?.has(oldSubmissionId)) {
-      await entry.submissionWaiters.get(oldSubmissionId).catch(() => {});
+      await awaitWithContext(entry.submissionWaiters.get(oldSubmissionId).catch(() => {}), waitContext);
     }
 
     // 2. 若旧 active 在重启或无观察者场景下尚未结算，必须先完成旧回合两阶段收口；
@@ -185,7 +186,10 @@ export function createRunTurnHandoff({
       if (typeof settleTurnWithConfirmation !== 'function') {
         throw Object.assign(new Error('previous_turn_not_settled'), { reason: 'previous_turn_not_settled' });
       }
-      const settled = await settleTurnWithConfirmation(entry, postWaitDoc.active.requestId, { confirmCommittedResult: true });
+      const settled = await awaitWithContext(
+        settleTurnWithConfirmation(entry, postWaitDoc.active.requestId, { confirmCommittedResult: true }),
+        waitContext,
+      );
       if (!settled?.settled) {
         throw Object.assign(new Error('previous_turn_not_settled'), { reason: 'previous_turn_not_settled' });
       }
@@ -194,7 +198,10 @@ export function createRunTurnHandoff({
     // 3. 在画布锁内为新 followUp Run 向 Go 申请新 turnId（保留原 permissionMode）并原子绑定 doc.active。
     const followUpSubId = runInputs[0];
     let startedSubmission = null;
-    await lock(entry.canvasId, async () => {
+    await awaitWithContext(lock(entry.canvasId, async () => {
+      if (entry.disposed || waitContext.abortSignal?.aborted) {
+        return;
+      }
       const doc = await state(entry);
       if (doc?.active && doc.active.submissionId != null && runInputs.includes(doc.active.submissionId)) {
         return;
@@ -294,7 +301,7 @@ export function createRunTurnHandoff({
         await entry.configurePermission(preservedMode);
       }
       startedSubmission = await entry.harness.submission(followUpSubId, CTX);
-    });
+    }), waitContext);
 
     if (startedSubmission && !entry.submissionWaiters?.has(startedSubmission.id)) {
       onFollowUpStarted?.(entry, startedSubmission);

@@ -744,7 +744,7 @@ export function createDurableSessionStore({
     detachedEntries.clear();
     for (const entry of entries) {
       entry.disposed = true;
-      await entry.harness.close(CTX);
+      await entry.harness.close(CTX).catch(() => {});
     }
     if (codemodeSandbox === undefined && typeof ownedCodemodeSandbox?.close === 'function') {
       await ownedCodemodeSandbox.close().catch(() => {});
