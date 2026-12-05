@@ -72,6 +72,7 @@ func TestBeefTVConnectionRoutesRequireWorkspaceAndHideSecrets(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/beeftv/connection?refresh=1", ""},
 		{http.MethodGet, "/api/beeftv/connection/topup/info", ""},
+		{http.MethodGet, "/api/beeftv/connection/topup/status?tradeNo=T1", ""},
 		{http.MethodPost, "/api/beeftv/connection/topup/checkout", `{"paymentMethod":"wxpay","amount":100}`},
 		{http.MethodPost, "/api/beeftv/connection/topup/reconcile", `{"tradeNo":"T1"}`},
 	} {

@@ -245,7 +245,17 @@
 .account-checkout-content dt { color: var(--muted-foreground); }
 .account-checkout-content dd { margin: 0; overflow-wrap: anywhere; }
 .account-checkout-method { display: flex; flex-direction: column; gap: 12px; }
+.account-checkout-qr-header { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-bottom: 16px; text-align: center; }
+.account-checkout-qr-header > span { color: var(--muted-foreground); font-size: var(--fs-caption); }
+.account-checkout-qr-header > strong { font-size: 28px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.account-checkout-qr-stage { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-bottom: 18px; }
+.account-checkout-qr-box { display: inline-flex; align-items: center; justify-content: center; padding: 14px; border-radius: var(--r-lg); background: #ffffff; border: 1px solid rgba(15, 23, 42, 0.1); box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06); line-height: 0; }
+.account-checkout-qr-box svg { display: block; width: 184px; height: 184px; }
+.account-checkout-qr-caption { margin: 0; max-width: 300px; color: var(--muted-foreground); font-size: var(--fs-caption); line-height: 1.55; text-align: center; }
+.account-checkout-content dl.account-checkout-qr-meta { display: flex; flex-direction: column; gap: 8px; margin: 0; padding-top: 14px; border-top: 1px solid var(--border); font-size: var(--fs-caption); }
+.account-checkout-content dl.account-checkout-qr-meta dd { font-variant-numeric: tabular-nums; text-align: right; }
 .account-checkout-content > p { margin-top: 20px; color: var(--muted-foreground); line-height: 1.7; }
+.account-checkout-content > p.account-checkout-status-note { margin-top: 14px; font-size: var(--fs-caption); line-height: 1.6; }
 .account-checkout-actions { display: flex; justify-content: flex-end; gap: 10px; }
 .account-checkout-modal .account-checkout-actions > .ant-btn { height: 40px; padding-inline: 16px; border-radius: var(--r-md); }
 .account-checkout-modal .account-checkout-actions > .ant-btn-primary { padding-inline: 22px; }

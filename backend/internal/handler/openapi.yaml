@@ -202,11 +202,11 @@ paths:
   /beeftv/connection/topup/checkout:
     post:
       tags: [beeftv]
-      summary: 创建内置 BeefTV 账户充值订单并在系统浏览器打开收银台
-      description: 订单已创建但本机未能自动拉起浏览器时仍返回 tradeNo，并带 opened=false 与 openError。
+      summary: 创建内置 BeefTV 账户充值订单（微信自建直出内联扫码，其余渠道在系统浏览器打开收银台）
+      description: 微信自建 Native 订单返回校验后的 qrCodeUrl 与 qrExpiresAt 且不拉起浏览器；其余渠道在系统浏览器打开同源收银台，本机未能自动拉起浏览器时仍返回 tradeNo，并带 opened=false 与 openError。
       responses:
         "200":
-          description: 信封 data 为订单号、金额、到账额度摘要及浏览器拉起状态（opened / openError）
+          description: 信封 data 为订单号、金额、到账额度摘要、可选内联二维码字段（qrCodeUrl / qrExpiresAt）及浏览器拉起状态（opened / openError）
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -214,6 +214,30 @@ paths:
         "429":
           $ref: "#/components/responses/Error"
         "502":
+          $ref: "#/components/responses/Error"
+  /beeftv/connection/topup/status:
+    get:
+      tags: [beeftv]
+      summary: 轻量只读查询内置 BeefTV 账户充值订单状态与最新余额
+      parameters:
+        - in: query
+          name: tradeNo
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 信封 data 为订单号、状态、是否已入账（settled）与刷新后的连接摘要
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+        "503":
           $ref: "#/components/responses/Error"
   /beeftv/connection/topup/reconcile:
     post:

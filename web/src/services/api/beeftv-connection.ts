@@ -47,6 +47,7 @@ export type BeefTVTopUpMethod = {
     type: "wxpay" | "alipay" | string;
     name: string;
     minTopup?: number;
+    inlineQr?: boolean;
 };
 
 export type BeefTVTopUpBonusTier = {
@@ -89,8 +90,18 @@ export type BeefTVTopUpCheckoutResult = {
     fxRate?: string;
     amount: { currency: string; value: string };
     credit: { currency: string; value: string };
+    qrCodeUrl?: string;
+    qrExpiresAt?: string;
     opened: boolean;
     openError?: string;
+};
+
+export type BeefTVTopUpStatusResult = {
+    tradeNo: string;
+    status: "pending" | "success" | "expired" | "failed" | string;
+    settled: boolean;
+    balanceCny?: string;
+    connection: BeefTVConnectionSummary;
 };
 
 export type BeefTVTopUpReconcileResult = {
@@ -118,6 +129,10 @@ export function getBeefTVTopUpInfo(signal?: AbortSignal) {
 
 export function startBeefTVTopUpCheckout(payload: BeefTVTopUpCheckoutRequest, signal?: AbortSignal) {
     return http.post<BeefTVTopUpCheckoutResult>("/beeftv/connection/topup/checkout", payload, { signal, timeout: 25_000 });
+}
+
+export function getBeefTVTopUpStatus(tradeNo: string, signal?: AbortSignal) {
+    return http.get<BeefTVTopUpStatusResult>(`/beeftv/connection/topup/status?tradeNo=${encodeURIComponent(tradeNo)}`, { signal, timeout: 12_000 });
 }
 
 export function reconcileBeefTVTopUp(tradeNo: string, signal?: AbortSignal) {

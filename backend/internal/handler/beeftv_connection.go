@@ -127,6 +127,30 @@ func RegisterBeefTVConnectionRoutes(r *gin.RouterGroup, connections beefTVConnec
 		}
 		ok(c, result)
 	})
+	r.GET("/beeftv/connection/topup/status", func(c *gin.Context) {
+		if _, err := workspaceForLocalRequest(c, connections); err != nil {
+			fail(c, http.StatusUnauthorized, err)
+			return
+		}
+		if !enforceRateLimit(c, "beeftv-topup-status", 120, time.Minute) {
+			return
+		}
+		connection, err := requestBeefTV(c, connections)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		tradeNo := c.Query("tradeNo")
+		if tradeNo == "" {
+			tradeNo = c.Query("trade_no")
+		}
+		result, err := connection.GetTopUpStatus(c.Request.Context(), tradeNo)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	})
 	r.POST("/beeftv/connection/topup/reconcile", func(c *gin.Context) {
 		if _, err := workspaceForLocalRequest(c, connections); err != nil {
 			fail(c, http.StatusUnauthorized, err)
