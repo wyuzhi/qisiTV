@@ -2,7 +2,9 @@ package handler
 
 import (
 	"errors"
+	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"infinite-canvas/backend/internal/beeftv"
@@ -177,6 +179,30 @@ func RegisterBeefTVConnectionRoutes(r *gin.RouterGroup, connections beefTVConnec
 			return
 		}
 		ok(c, result)
+	})
+	r.POST("/beeftv/connection/topup/close-window", func(c *gin.Context) {
+		if _, err := workspaceForLocalRequest(c, connections); err != nil {
+			fail(c, http.StatusUnauthorized, err)
+			return
+		}
+		connection, err := requestBeefTV(c, connections)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req struct {
+			TradeNo string `json:"tradeNo"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+			failService(c, kernel.BadAuthRequest("充值订单号格式无效"))
+			return
+		}
+		tradeNo := strings.TrimSpace(req.TradeNo)
+		if tradeNo == "" {
+			ok(c, gin.H{"closed": false})
+			return
+		}
+		ok(c, gin.H{"closed": connection.CloseCheckoutWindow(tradeNo)})
 	})
 	r.POST("/beeftv/connection/start", func(c *gin.Context) {
 		if _, err := workspaceForLocalRequest(c, connections); err != nil {

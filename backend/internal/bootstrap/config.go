@@ -32,6 +32,8 @@ type Config struct {
 	OnBootPhase               func(phase, detail string)
 	LocalMountAllowedRoots    []string
 	ResolveLocalMountDirToken localmount.DirTokenResolver
+	OpenCheckoutWindow        func(targetURL, title, returnOrigin string, onFailure func(string)) error
+	CloseCheckoutWindow       func()
 }
 
 func (c Config) withDefaults() Config {

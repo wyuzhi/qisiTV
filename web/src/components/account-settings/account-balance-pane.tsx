@@ -1,11 +1,19 @@
-import { App, Button, InputNumber, QRCode } from "antd";
+import { App, Button, InputNumber } from "antd";
 import { AlipayCircleOutlined, CreditCardOutlined, WechatOutlined } from "@ant-design/icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
-import { AppModal } from "@/components/ui/product/app-modal";
+import {
+    AccountCheckoutModal,
+    PaymentMethodPicker,
+    isValidAlipayQREmbedForm,
+    isValidWeChatQRCodeUrl,
+    type PaymentMethodKey,
+    type PaymentOption,
+} from "@/components/account-settings/account-checkout-modal";
 import {
     beefTVConnectionLabel,
+    closeBeefTVTopUpWindow,
     getBeefTVConnectionEpoch,
     getBeefTVTopUpInfo,
     getBeefTVTopUpStatus,
@@ -18,8 +26,6 @@ import {
 } from "@/services/api/beeftv-connection";
 import { ApiError } from "@/services/api/request";
 
-type PaymentMethodKey = "wxpay" | "alipay" | "card";
-type PaymentOption = { key: PaymentMethodKey; label: string; icon: typeof WechatOutlined };
 type TopUpLoadState = "idle" | "loading" | "ready" | "error";
 
 const DEFAULT_CNY_PRESETS = [50, 100, 200, 500];
@@ -31,19 +37,6 @@ const ALL_PAYMENT_OPTIONS: readonly PaymentOption[] = [
 ];
 
 const formatMoney = (value: number) => value.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-
-const WECHAT_QR_PREFIX = "weixin://wxpay/";
-
-function isValidWeChatQRCodeUrl(value?: string): value is string {
-    return typeof value === "string" && value.startsWith(WECHAT_QR_PREFIX) && value.length > WECHAT_QR_PREFIX.length && value.length <= 512 && !/\s/.test(value);
-}
-
-function formatQRExpiryTime(iso?: string): string {
-    if (!iso) return "";
-    const parsed = Date.parse(iso);
-    if (!Number.isFinite(parsed)) return "";
-    return new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(parsed));
-}
 
 function pendingTopUpStorageKey(accountId?: string) {
     return accountId ? `beeftv:pending-topup:${accountId}` : "";
@@ -66,7 +59,9 @@ function readStoredPendingOrder(accountId?: string): BeefTVTopUpCheckoutResult |
             amount: { currency: String(parsed.amount.currency || "CNY"), value: String(parsed.amount.value) },
             credit: { currency: String(parsed.credit.currency || "CNY"), value: String(parsed.credit.value) },
             qrCodeUrl: isValidWeChatQRCodeUrl(parsed.qrCodeUrl) ? parsed.qrCodeUrl : undefined,
+            qrEmbed: isValidAlipayQREmbedForm(parsed.qrEmbed) ? parsed.qrEmbed : undefined,
             qrExpiresAt: typeof parsed.qrExpiresAt === "string" && parsed.qrExpiresAt.trim() ? parsed.qrExpiresAt.trim() : undefined,
+            checkoutMode: typeof parsed.checkoutMode === "string" && parsed.checkoutMode.trim() ? parsed.checkoutMode.trim() : undefined,
             opened: Boolean(parsed.opened),
             openError: parsed.openError,
         };
@@ -245,14 +240,16 @@ export function AccountBalancePane() {
     const rechargeReady = connected && topUpState === "ready" && availableMethods.length > 0;
     const hasPendingOrder = pendingOrder !== null;
     const showingWaitingOrder = modalMode === "waiting" && pendingOrder !== null;
-    const showingInlineWeChatQR = showingWaitingOrder && isValidWeChatQRCodeUrl(pendingOrder.qrCodeUrl);
-    const selectedMethodInlineQR = method === "wxpay" && Boolean(topUpInfo?.payMethods?.some((item) => item.type === "wxpay" && item.inlineQr));
-    const qrExpiryLabel = showingInlineWeChatQR ? formatQRExpiryTime(pendingOrder.qrExpiresAt) : "";
-    const qrExpiresAtMs = showingInlineWeChatQR && pendingOrder.qrExpiresAt ? Date.parse(pendingOrder.qrExpiresAt) : Number.NaN;
+    const showingInlineQR = showingWaitingOrder && (
+        (pendingOrder.paymentMethod === "wxpay" && isValidWeChatQRCodeUrl(pendingOrder.qrCodeUrl)) ||
+        (pendingOrder.paymentMethod === "alipay" && isValidAlipayQREmbedForm(pendingOrder.qrEmbed))
+    );
+    const selectedMethodInlineQR = (method === "wxpay" || method === "alipay") && Boolean(topUpInfo?.payMethods?.some((item) => item.type === method && item.inlineQr));
+    const qrExpiresAtMs = showingInlineQR && pendingOrder.qrExpiresAt ? Date.parse(pendingOrder.qrExpiresAt) : Number.NaN;
     const [qrExpired, setQrExpired] = useState(false);
 
     useEffect(() => {
-        if (!showingInlineWeChatQR || !Number.isFinite(qrExpiresAtMs)) {
+        if (!showingInlineQR || !Number.isFinite(qrExpiresAtMs)) {
             setQrExpired(false);
             return;
         }
@@ -264,13 +261,14 @@ export function AccountBalancePane() {
         setQrExpired(false);
         const timer = setTimeout(() => setQrExpired(true), Math.min(remainingMs, 2_147_483_647));
         return () => clearTimeout(timer);
-    }, [showingInlineWeChatQR, qrExpiresAtMs, pendingOrder?.tradeNo]);
+    }, [showingInlineQR, qrExpiresAtMs, pendingOrder?.tradeNo]);
 
     const applyOrderOutcome = useCallback((result: {
         status: string;
         settled?: boolean;
         credited?: boolean;
         message?: string;
+        windowError?: string;
         connection?: BeefTVConnectionSummary;
     }, manual: boolean) => {
         if (result.connection) accountRef.current.applySummary(result.connection);
@@ -291,6 +289,10 @@ export function AccountBalancePane() {
             setModalMode("confirm");
             setOrderHint("当前充值订单已超时关闭，请重新发起支付。");
             return true;
+        }
+        if (result.windowError) {
+            setOrderHint(result.windowError);
+            return false;
         }
         if (manual) {
             setOrderHint(result.message || "暂未收到支付成功通知，如已完成付款请稍候，系统会自动同步余额。");
@@ -428,7 +430,7 @@ export function AccountBalancePane() {
         };
     }, [connected, pendingOrder?.tradeNo, pendingOrder?.qrExpiresAt, runReconcile, runStatusCheck]);
 
-    const handlePay = async (resumeTradeNo?: string, replaceExpired = false) => {
+    const handlePay = async (resumeTradeNo?: string, replaceExpired = false, forceBrowser = false) => {
         if (submitting) return;
         const replacementAmount = replaceExpired && pendingOrder ? Number.parseFloat(pendingOrder.amount.value) : Number.NaN;
         const effectiveMethod = replaceExpired && pendingOrder ? ((pendingOrder.paymentMethod as PaymentMethodKey) || method) : method;
@@ -438,21 +440,26 @@ export function AccountBalancePane() {
         setOrderHint("");
         abortAllReconciles();
         try {
-            const payload = resumeTradeNo
+            const basePayload = resumeTradeNo
                 ? { paymentMethod: (pendingOrder?.paymentMethod as PaymentMethodKey) || method, tradeNo: resumeTradeNo }
                 : effectiveMethod === "card"
                     ? { paymentMethod: "card" as const, amountUsd: effectiveAmount!.toFixed(2) }
                     : { paymentMethod: effectiveMethod, amount: effectiveAmount! };
+            const payload = forceBrowser ? { ...basePayload, forceBrowser: true } : basePayload;
             const created = await startBeefTVTopUpCheckout(payload);
             setQrExpired(false);
             updatePendingOrder(created);
             setModalMode("waiting");
-            if (isValidWeChatQRCodeUrl(created.qrCodeUrl)) {
+            if ((created.paymentMethod === "wxpay" && isValidWeChatQRCodeUrl(created.qrCodeUrl)) || (created.paymentMethod === "alipay" && isValidAlipayQREmbedForm(created.qrEmbed))) {
                 setOrderHint("");
+            } else if (created.checkoutMode === "inline_qr") {
+                setOrderHint("内嵌二维码暂无法展示，请点击下方「重新打开支付页」在系统浏览器完成付款。");
             } else if (!created.opened) {
-                const errHint = created.openError || "无法自动打开系统浏览器，请点击“重新打开支付页”继续付款。";
+                const errHint = created.openError || "无法自动打开支付窗口，请点击“重新打开支付页”继续付款。";
                 setOrderHint(errHint);
                 messageRef.current.warning(errHint);
+            } else if (created.checkoutMode === "in_app_window") {
+                setOrderHint("已在应用内安全窗口打开收银台，完成付款后将自动关闭窗口并刷新账户余额。");
             } else {
                 setOrderHint("已在系统浏览器打开支付收银台，完成付款后将自动刷新账户余额。");
             }
@@ -472,7 +479,11 @@ export function AccountBalancePane() {
     };
 
     const abandonPendingOrder = () => {
+        const tradeNo = pendingOrder?.tradeNo;
         abortAllReconciles();
+        if (tradeNo) {
+            void closeBeefTVTopUpWindow(tradeNo).catch(() => {});
+        }
         updatePendingOrder(null);
         setModalMode("confirm");
         setOrderHint("");
@@ -620,96 +631,32 @@ export function AccountBalancePane() {
                 </Button>
             </div>
         </section>
-        <AppModal
+        <AccountCheckoutModal
             open={checkoutOpen}
-            title={showingInlineWeChatQR ? "微信扫码支付" : showingWaitingOrder ? "等待支付确认" : "确认充值"}
-            width={440}
-            className="account-checkout-modal"
-            onCancel={dismissModal}
-            footer={showingWaitingOrder ? (
-                <div className="account-checkout-actions">
-                    <Button onClick={dismissModal}>稍后查看</Button>
-                    {!showingInlineWeChatQR ? (
-                        <Button loading={submitting} onClick={() => void handlePay(pendingOrder.tradeNo)}>重新打开支付页</Button>
-                    ) : qrExpired ? (
-                        <Button loading={submitting} onClick={() => void handlePay(undefined, true)}>重新生成二维码</Button>
-                    ) : null}
-                    <Button type="primary" loading={checkingOrder} onClick={() => void runReconcile(pendingOrder.tradeNo, true)}>我已完成支付</Button>
-                </div>
-            ) : (
-                <div className="account-checkout-actions">
-                    <Button disabled={submitting} onClick={dismissModal}>返回修改</Button>
-                    <Button type="primary" loading={submitting} disabled={!rechargeReady || !validAmount || hasPendingOrder} onClick={() => void handlePay()}>立即支付</Button>
-                </div>
-            )}
-        >
-            <div className="account-checkout-content">
-                {showingInlineWeChatQR ? (
-                    <>
-                        <div className="account-checkout-qr-header">
-                            <span>支付金额</span>
-                            <strong>¥ {formatMoney(Number(pendingOrder.amount.value))}</strong>
-                        </div>
-                        <div className="account-checkout-qr-stage">
-                            <div className={`account-checkout-qr-box${qrExpired ? " opacity-40" : ""}`} role="img" aria-label={qrExpired ? "微信支付二维码已过期" : "微信支付二维码"}>
-                                <QRCode type="svg" bordered={false} value={pendingOrder.qrCodeUrl!} size={184} bgColor="#ffffff" color="#111111" errorLevel="M" style={{ padding: 0, border: 0 }} />
-                            </div>
-                            <p className="account-checkout-qr-caption">
-                                {qrExpired
-                                    ? "微信付款码已过期，请点击「重新生成二维码」，如已付款可点「我已完成支付」核对到账。"
-                                    : "请使用微信扫一扫完成付款，付款后余额自动更新。"}
-                            </p>
-                        </div>
-                        <dl className="account-checkout-qr-meta">
-                            <div><dt>充值账户</dt><dd>{name}</dd></div>
-                            <div><dt>到账额度</dt><dd>¥ {formatMoney(Number(pendingOrder.credit.value))}</dd></div>
-                            <div><dt>充值单号</dt><dd>{pendingOrder.tradeNo}</dd></div>
-                            {qrExpiryLabel ? <div><dt>有效期至</dt><dd>{qrExpiryLabel}</dd></div> : null}
-                        </dl>
-                        {orderHint ? <p className="account-checkout-status-note" role="status">{orderHint}</p> : null}
-                    </>
-                ) : (
-                    <>
-                        <div className="account-checkout-amount">
-                            <span>支付金额</span>
-                            <strong>{showingWaitingOrder ? `${pendingOrder.amount.currency === "USD" ? "$" : "¥"} ${formatMoney(Number(pendingOrder.amount.value))}` : `${currencySymbol} ${validAmount ? formatMoney(selectedAmount!) : "—"}`}</strong>
-                        </div>
-                        <dl>
-                            <div><dt>充值账户</dt><dd>{name}</dd></div>
-                            {showingWaitingOrder ? (
-                                <>
-                                    <div><dt>支付方式</dt><dd>{currentMethodLabel}</dd></div>
-                                    <div><dt>到账额度</dt><dd>¥ {formatMoney(Number(pendingOrder.credit.value))}</dd></div>
-                                    <div><dt>充值单号</dt><dd>{pendingOrder.tradeNo}</dd></div>
-                                </>
-                            ) : isCard && estimatedCardCNY > 0 ? (
-                                <div><dt>预计到账</dt><dd>¥ {formatMoney(estimatedCardCNY + matchedBonus)}</dd></div>
-                            ) : matchedBonus > 0 ? (
-                                <div><dt>预计到账</dt><dd>¥ {formatMoney(selectedAmount! + matchedBonus)}（含赠 ¥{formatMoney(matchedBonus)}）</dd></div>
-                            ) : null}
-                        </dl>
-                        {!showingWaitingOrder ? (
-                            <div className="account-checkout-method">
-                                <span>支付方式</span>
-                                <PaymentMethodPicker options={availableMethods} value={method} onChange={setMethod} />
-                            </div>
-                        ) : null}
-                        <p role="status">
-                            {orderHint || (selectedMethodInlineQR ? "点击立即支付后将在弹窗内直接展示微信付款码。" : "点击立即支付后将在系统浏览器打开收银台完成付款。")}
-                        </p>
-                    </>
-                )}
-            </div>
-        </AppModal>
+            modalMode={modalMode}
+            pendingOrder={pendingOrder}
+            accountName={name}
+            availableMethods={availableMethods}
+            method={method}
+            onMethodChange={setMethod}
+            selectedMethodInlineQR={selectedMethodInlineQR}
+            inAppWindowSupported={Boolean(topUpInfo?.inAppWindowSupported)}
+            isCard={isCard}
+            currencySymbol={currencySymbol}
+            selectedAmount={selectedAmount}
+            validAmount={validAmount}
+            estimatedCardCNY={estimatedCardCNY}
+            matchedBonus={matchedBonus}
+            rechargeReady={rechargeReady}
+            hasPendingOrder={hasPendingOrder}
+            submitting={submitting}
+            checkingOrder={checkingOrder}
+            qrExpired={qrExpired}
+            orderHint={orderHint}
+            currentMethodLabel={currentMethodLabel}
+            onDismiss={dismissModal}
+            onPay={(resumeTradeNo, replaceExpired, forceBrowser) => void handlePay(resumeTradeNo, replaceExpired, forceBrowser)}
+            onReconcile={(tradeNo) => void runReconcile(tradeNo, true)}
+        />
     </>;
-}
-
-function PaymentMethodPicker({ options, value, onChange }: { options: readonly PaymentOption[]; value: PaymentMethodKey; onChange: (value: PaymentMethodKey) => void }) {
-    return <div className="account-payment-methods" role="group" aria-label="支付方式">
-        {options.map(({ key, label, icon: Icon }) => (
-            <button type="button" key={key} aria-pressed={value === key} onClick={() => onChange(key)}>
-                <Icon aria-hidden="true" /><span>{label}</span>
-            </button>
-        ))}
-    </div>;
 }

@@ -112,15 +112,18 @@ func openDesktopRuntimeWithPhase(ctx context.Context, dataDir string, onPhase fu
 	if listenAddr == "" {
 		listenAddr = "127.0.0.1:0"
 	}
+	openCheckoutWindow, closeCheckoutWindow := desktopCheckoutWindowHooks()
 	runtime, err := bootstrap.Open(ctx, bootstrap.Config{
-		Profile:         bootstrap.ProfileDesktop,
-		DataDir:         dataDir,
-		DatabaseDriver:  "sqlite",
-		ListenAddr:      listenAddr,
-		LaunchToken:     strings.TrimSpace(os.Getenv("CANVAS_DESKTOP_LAUNCH_TOKEN")),
-		AutoMigrate:     true,
-		ShutdownTimeout: 10 * time.Minute,
-		OnBootPhase:     onPhase,
+		Profile:             bootstrap.ProfileDesktop,
+		DataDir:             dataDir,
+		DatabaseDriver:      "sqlite",
+		ListenAddr:          listenAddr,
+		LaunchToken:         strings.TrimSpace(os.Getenv("CANVAS_DESKTOP_LAUNCH_TOKEN")),
+		AutoMigrate:         true,
+		ShutdownTimeout:     10 * time.Minute,
+		OnBootPhase:         onPhase,
+		OpenCheckoutWindow:  openCheckoutWindow,
+		CloseCheckoutWindow: closeCheckoutWindow,
 	})
 	if err != nil {
 		return nil, err
@@ -393,6 +396,7 @@ func (a *DesktopApp) revealWindow() {
 }
 
 func (a *DesktopApp) shutdown(_ context.Context) {
+	closeDesktopCheckoutWindow()
 	a.mu.Lock()
 	a.wailsCtx = nil
 	a.closing = true

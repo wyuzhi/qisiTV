@@ -36,6 +36,12 @@ func main() {
 		}
 		return
 	}
+	if done, err := handleCheckoutWindowHelperCommand(os.Args[1:]); done {
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := validateDesktopArgs(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)

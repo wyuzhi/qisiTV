@@ -234,6 +234,24 @@ func TestBeefTVTopUpAndRefreshErrorStatusMapping(t *testing.T) {
 	if syncEnv.Code != 0 || syncEnv.Data.State != beeftv.StateConnected || syncEnv.Data.CatalogConfigRevision == 0 {
 		t.Fatalf("unexpected sync summary: %+v", syncEnv)
 	}
+
+	closeRec := httptest.NewRecorder()
+	router.ServeHTTP(closeRec, httptest.NewRequest(http.MethodPost, "/api/beeftv/connection/topup/close-window", strings.NewReader(`{"tradeNo":"UNRELATED"}`)))
+	if closeRec.Code != http.StatusOK {
+		t.Fatalf("close-window status = %d body=%s", closeRec.Code, closeRec.Body.String())
+	}
+	var closeEnv struct {
+		Code int `json:"code"`
+		Data struct {
+			Closed bool `json:"closed"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(closeRec.Body.Bytes(), &closeEnv); err != nil {
+		t.Fatalf("unmarshal close-window response: %v", err)
+	}
+	if closeEnv.Code != 0 || closeEnv.Data.Closed {
+		t.Fatalf("expected unrelated tradeNo close-window to return closed=false, got %+v", closeEnv)
+	}
 }
 
 func TestBeefTVManualModelsRefreshDoesNotBlockSubsequentCatalogConfigRevisionAdvance(t *testing.T) {

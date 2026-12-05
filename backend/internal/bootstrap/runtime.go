@@ -173,7 +173,11 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		return nil, configErr
 	}
 	beefTVConnection, beefTVErr := beeftv.New(beeftv.Options{
-		DataDir: cfg.DataDir, Provider: providerConfig, ClientVersion: buildinfo.Current().Version,
+		DataDir:             cfg.DataDir,
+		Provider:            providerConfig,
+		ClientVersion:       buildinfo.Current().Version,
+		OpenCheckoutWindow:  cfg.OpenCheckoutWindow,
+		CloseCheckoutWindow: cfg.CloseCheckoutWindow,
 	})
 	if beefTVErr != nil {
 		cleanupService()

@@ -12,8 +12,12 @@ let balanceCny = "28.50";
 let checkoutCalls: Array<Record<string, unknown>> = [];
 let statusCalls: string[] = [];
 let reconcileCalls = 0;
+let closeWindowCalls: string[] = [];
+let alipayPreviewSubmissions: Array<Record<string, string>> = [];
 let orderStatus = "pending";
 let orderSettled = false;
+let statusWindowError = "";
+let topUpInAppWindowSupported = true;
 let statusResponseMode: "ok" | "fail-once-503" | "not-found-404" | "invalid-502" = "ok";
 let checkoutQrExpiresAt = "";
 
@@ -26,8 +30,12 @@ beforeEach(() => {
     checkoutCalls = [];
     statusCalls = [];
     reconcileCalls = 0;
+    closeWindowCalls = [];
+    alipayPreviewSubmissions = [];
     orderStatus = "pending";
     orderSettled = false;
+    statusWindowError = "";
+    topUpInAppWindowSupported = true;
     statusResponseMode = "ok";
     checkoutQrExpiresAt = futureIso(15);
 });
@@ -88,19 +96,72 @@ beforeAll(async () => {
                     enableOnlineTopup: true,
                     payMethods: [
                         { type: "wxpay", name: "微信支付", minTopup: 20, inlineQr: true },
-                        { type: "alipay", name: "支付宝", minTopup: 20 },
+                        { type: "alipay", name: "支付宝", minTopup: 20, inlineQr: true },
                     ],
                     minTopup: 20,
                     maxTopup: 100000,
                     amountOptions: [50, 100, 200, 500],
                     bonusEnabled: false,
-                    enableCardTopup: false,
+                    enableCardTopup: true,
+                    card: {
+                        paymentCurrency: "USD",
+                        creditCurrency: "CNY",
+                        minAmount: 5,
+                        maxAmount: 10000,
+                        usdCnyRate: "7.20",
+                    },
                     balanceCny,
+                    inAppWindowSupported: topUpInAppWindowSupported,
                 });
+            }
+            if (path === "/api/preview/checkout" && req.method === "POST") {
+                const raw = await req.text();
+                const params = Object.fromEntries(new URLSearchParams(raw).entries());
+                alipayPreviewSubmissions.push(params);
+                return new Response(
+                    `<!doctype html><html><body style="margin:0;width:184px;height:184px;display:flex;align-items:center;justify-content:center;background:#fff;font-family:sans-serif"><svg width="184" height="184" viewBox="0 0 184 184" xmlns="http://www.w3.org/2000/svg"><rect width="184" height="184" fill="#fff"/><rect x="10" y="10" width="44" height="44" fill="#111"/><rect x="18" y="18" width="28" height="28" fill="#fff"/><rect x="24" y="24" width="16" height="16" fill="#111"/><rect x="130" y="10" width="44" height="44" fill="#111"/><rect x="138" y="18" width="28" height="28" fill="#fff"/><rect x="144" y="24" width="16" height="16" fill="#111"/><rect x="10" y="130" width="44" height="44" fill="#111"/><rect x="18" y="138" width="28" height="28" fill="#fff"/><rect x="24" y="144" width="16" height="16" fill="#111"/><rect x="70" y="70" width="44" height="44" rx="8" fill="#1677ff"/><text x="92" y="100" text-anchor="middle" fill="#fff" font-size="24" font-weight="700">支</text></svg></body></html>`,
+                    { headers: { "Content-Type": "text/html; charset=utf-8" } },
+                );
+            }
+            if (path.endsWith("/beeftv/connection/topup/close-window")) {
+                const body = (await req.json().catch(() => ({}))) as { tradeNo?: string };
+                closeWindowCalls.push(body.tradeNo || "");
+                return ok({ closed: Boolean(body.tradeNo) });
             }
             if (path.endsWith("/beeftv/connection/topup/checkout")) {
                 const body = (await req.json()) as Record<string, unknown>;
                 checkoutCalls.push(body);
+                if (body.paymentMethod === "alipay") {
+                    return ok({
+                        tradeNo: "ALTINLINEQRTEST001",
+                        paymentMethod: "alipay",
+                        amount: { currency: "CNY", value: `${Number(body.amount || 100).toFixed(2)}` },
+                        credit: { currency: "CNY", value: `${Number(body.amount || 100).toFixed(2)}` },
+                        qrEmbed: {
+                            actionUrl: `${url.origin}/api/preview/checkout`,
+                            fields: {
+                                app_id: "2021007129684094",
+                                method: "alipay.trade.page.pay",
+                                sign_type: "RSA2",
+                                biz_content: JSON.stringify({ out_trade_no: "ALTINLINEQRTEST001", qr_pay_mode: "4", qrcode_width: "184" }),
+                                sign: "mock-alipay-rsa2-sig",
+                            },
+                        },
+                        qrExpiresAt: checkoutQrExpiresAt,
+                        checkoutMode: "inline_qr",
+                        opened: true,
+                    });
+                }
+                if (body.paymentMethod === "card") {
+                    return ok({
+                        tradeNo: "CARDINAPPTEST001",
+                        paymentMethod: "card",
+                        amount: { currency: "USD", value: `${Number(body.amountUsd || 10).toFixed(2)}` },
+                        credit: { currency: "CNY", value: `${(Number(body.amountUsd || 10) * 7.2).toFixed(2)}` },
+                        checkoutMode: body.forceBrowser ? "browser" : "in_app_window",
+                        opened: true,
+                    });
+                }
                 return ok({
                     tradeNo: "WXTINLINEQRTEST001",
                     paymentMethod: "wxpay",
@@ -108,6 +169,7 @@ beforeAll(async () => {
                     credit: { currency: "CNY", value: `${Number(body.amount || 100).toFixed(2)}` },
                     qrCodeUrl: "weixin://wxpay/bizpayurl?pr=desktopmodalqr01",
                     qrExpiresAt: checkoutQrExpiresAt,
+                    checkoutMode: "inline_qr",
                     opened: true,
                 });
             }
@@ -129,6 +191,7 @@ beforeAll(async () => {
                     status: orderStatus,
                     settled: orderSettled,
                     balanceCny,
+                    windowError: statusWindowError || undefined,
                     connection: {
                         state: "connected",
                         hasCredential: true,
@@ -356,3 +419,144 @@ test("settled=true closes modal and updates balance even when status string is e
         await invalidRun.context.close();
     }
 }, 40000);
+
+test("inline Alipay QR iframe renders inside desktop modal with sandbox, submits signed form, persists across dismiss, and settles", async () => {
+    const context = await browser.newContext({ viewport: { width: 960, height: 760 }, timezoneId: "Asia/Shanghai" });
+    const page = await context.newPage();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    try {
+        await page.goto(server.url.toString());
+        await page.getByRole("button", { name: "BeefTV 账户：测试账号", exact: true }).click();
+        const modal = page.locator(".account-settings-modal");
+        await modal.waitFor();
+        await modal.getByRole("button", { name: "支付宝" }).click();
+        await modal.getByRole("button", { name: /^充\s*值$/ }).click();
+        const checkoutDialog = page.locator(".account-checkout-modal");
+        await checkoutDialog.waitFor();
+        await checkoutDialog.getByText("点击立即支付后将在弹窗内直接展示支付宝付款码。").waitFor();
+
+        await checkoutDialog.getByRole("button", { name: /^立\s*即\s*支\s*付$/ }).click();
+        await checkoutDialog.getByText("支付宝扫码支付", { exact: true }).waitFor();
+        await checkoutDialog.getByText("ALTINLINEQRTEST001").waitFor();
+        await checkoutDialog.getByText("请使用支付宝扫一扫完成付款，付款后余额自动更新。").waitFor();
+
+        const iframe = checkoutDialog.locator("iframe.account-checkout-qr-iframe");
+        await iframe.waitFor();
+        expect(await iframe.getAttribute("sandbox")).toBe("allow-scripts allow-forms allow-same-origin");
+        expect(await iframe.getAttribute("referrerpolicy")).toBe("no-referrer");
+        await page.waitForFunction(() => !document.querySelector(".account-checkout-qr-loading"), undefined, { timeout: 5000 });
+        expect(alipayPreviewSubmissions.length).toBe(1);
+        expect(alipayPreviewSubmissions[0]?.biz_content).toContain('"qr_pay_mode":"4"');
+
+        const boxMetrics = await checkoutDialog.locator(".account-checkout-qr-box").evaluate((box) => {
+            const frame = box.querySelector("iframe") as HTMLIFrameElement | null;
+            const style = frame ? getComputedStyle(frame) : null;
+            const container = box.closest(".ant-modal-container") as HTMLElement;
+            return { width: style?.width, height: style?.height, scrollOverflow: container.scrollWidth > container.clientWidth };
+        });
+        expect(boxMetrics).toEqual({ width: "184px", height: "184px", scrollOverflow: false });
+
+        // Narrow viewport has zero horizontal overflow.
+        await page.setViewportSize({ width: 360, height: 740 });
+        expect(await checkoutDialog.locator(".ant-modal-container").evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(false);
+        await page.setViewportSize({ width: 960, height: 760 });
+
+        // Dismiss and reopen restores inline Alipay QR without creating a duplicate order.
+        await checkoutDialog.getByRole("button", { name: "稍后查看" }).click();
+        await checkoutDialog.waitFor({ state: "hidden" });
+        await modal.getByRole("button", { name: "继续查看" }).click();
+        await checkoutDialog.getByText("支付宝扫码支付", { exact: true }).waitFor();
+        expect(checkoutCalls).toEqual([{ paymentMethod: "alipay", amount: 100 }]);
+
+        // Webhook settlement closes modal and refreshes balance automatically.
+        orderStatus = "success";
+        orderSettled = true;
+        await checkoutDialog.waitFor({ state: "hidden", timeout: 8000 });
+        await modal.getByText("¥ 128.50").waitFor();
+    } finally {
+        await context.close();
+    }
+}, 30000);
+
+test("card checkout uses in-app checkout window copy, supports browser escape hatch on windowError, and sends tradeNo on abandon", async () => {
+    const context = await browser.newContext({ viewport: { width: 960, height: 760 }, timezoneId: "Asia/Shanghai" });
+    const page = await context.newPage();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    try {
+        await page.goto(server.url.toString());
+        await page.getByRole("button", { name: "BeefTV 账户：测试账号", exact: true }).click();
+        const modal = page.locator(".account-settings-modal");
+        await modal.waitFor();
+        await modal.getByRole("button", { name: "国际银行卡" }).click();
+        await modal.getByRole("button", { name: /^充\s*值$/ }).click();
+        const checkoutDialog = page.locator(".account-checkout-modal");
+        await checkoutDialog.waitFor();
+        await checkoutDialog.getByText("点击立即支付后将在应用内安全窗口打开收银台完成付款。").waitFor();
+
+        await checkoutDialog.getByRole("button", { name: /^立\s*即\s*支\s*付$/ }).click();
+        await checkoutDialog.getByText("已在应用内安全窗口打开收银台，完成付款后将自动关闭窗口并刷新账户余额。").waitFor();
+        await checkoutDialog.getByRole("button", { name: "重新打开支付窗口" }).waitFor();
+        const browserEscapeBtn = checkoutDialog.getByRole("button", { name: "在系统浏览器中打开" });
+        await browserEscapeBtn.waitFor();
+
+        // Simulate native window runtime load failure surfaced via status poll.
+        statusWindowError = "应用内支付窗口加载失败，请点击「在系统浏览器中打开」完成付款。";
+        await checkoutDialog.getByText(statusWindowError).waitFor({ timeout: 8000 });
+
+        // Clicking browser escape hatch retries with forceBrowser: true and switches to browser mode.
+        statusWindowError = "";
+        await browserEscapeBtn.click();
+        await checkoutDialog.getByText("已在系统浏览器打开支付收银台，完成付款后将自动刷新账户余额。").waitFor();
+        expect(checkoutCalls[checkoutCalls.length - 1]).toEqual({ paymentMethod: "card", tradeNo: "CARDINAPPTEST001", forceBrowser: true });
+
+        await checkoutDialog.getByRole("button", { name: "稍后查看" }).click();
+        await checkoutDialog.waitFor({ state: "hidden" });
+        await modal.getByRole("button", { name: "放弃跟踪" }).click();
+        await page.waitForTimeout(100);
+        expect(closeWindowCalls).toEqual(["CARDINAPPTEST001"]);
+    } finally {
+        await context.close();
+    }
+}, 30000);
+
+test("confirm copy adapts when inAppWindowSupported is false and Alipay validator matches enterprise.localhost parity", async () => {
+    topUpInAppWindowSupported = false;
+    const { isValidAlipayQREmbedForm } = await import("@/components/account-settings/account-checkout-modal");
+    expect(isValidAlipayQREmbedForm({
+        actionUrl: "http://enterprise.localhost:3000/api/preview/checkout",
+        fields: {
+            app_id: "2021007129684094",
+            method: "alipay.trade.page.pay",
+            sign_type: "RSA2",
+            biz_content: JSON.stringify({ qr_pay_mode: "4", qrcode_width: "184" }),
+            sign: "sig",
+        },
+    })).toBe(true);
+    expect(isValidAlipayQREmbedForm({
+        actionUrl: "https://openapi.alipay.com/gateway.do?charset=utf-8",
+        fields: {
+            app_id: "2021007129684094",
+            method: "alipay.trade.page.pay",
+            sign_type: "RSA2",
+            biz_content: JSON.stringify({ qr_pay_mode: "2", qrcode_width: "184" }),
+            sign: "sig",
+        },
+    })).toBe(false);
+
+    const context = await browser.newContext({ viewport: { width: 960, height: 760 }, timezoneId: "Asia/Shanghai" });
+    const page = await context.newPage();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    try {
+        await page.goto(server.url.toString());
+        await page.getByRole("button", { name: "BeefTV 账户：测试账号", exact: true }).click();
+        const modal = page.locator(".account-settings-modal");
+        await modal.waitFor();
+        await modal.getByRole("button", { name: "国际银行卡" }).click();
+        await modal.getByRole("button", { name: /^充\s*值$/ }).click();
+        const checkoutDialog = page.locator(".account-checkout-modal");
+        await checkoutDialog.waitFor();
+        await checkoutDialog.getByText("点击立即支付后将在系统浏览器打开收银台完成付款。").waitFor();
+    } finally {
+        await context.close();
+    }
+}, 30000);

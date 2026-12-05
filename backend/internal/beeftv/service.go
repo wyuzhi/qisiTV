@@ -26,6 +26,8 @@ type Options struct {
 	Origin              string
 	HTTPClient          *http.Client
 	OpenURL             func(string) error
+	OpenCheckoutWindow  func(targetURL, title, returnOrigin string, onFailure func(string)) error
+	CloseCheckoutWindow func()
 	Now                 func() time.Time
 	Sleep               func(time.Duration)
 	Provider            *workspace.ProviderConfig
@@ -41,6 +43,8 @@ type Service struct {
 	origin              string
 	httpClient          *http.Client
 	openURL             func(string) error
+	openCheckoutWindow  func(targetURL, title, returnOrigin string, onFailure func(string)) error
+	closeCheckoutWindow func()
 	now                 func() time.Time
 	sleep               func(time.Duration)
 	provider            *workspace.ProviderConfig
@@ -50,21 +54,26 @@ type Service struct {
 	persistFn           func(persistedState) error
 	catalogSyncInterval time.Duration
 
-	mu                   sync.Mutex
-	state                persistedState
-	balanceSeq           uint64
-	lastCatalogCheckAt   time.Time
-	lastCatalogAttemptAt time.Time
-	catalogFailures      int
-	pendingCatalogETag   string
-	catalogInFlight      *catalogRefreshCall
-	catalogSyncStarted   bool
-	startupVerifyPending bool
-	pollCancel           context.CancelFunc
-	closed               bool
-	lifecycle            context.Context
-	shutdown             context.CancelFunc
-	workers              sync.WaitGroup
+	mu                       sync.Mutex
+	checkoutWindowMu         sync.Mutex
+	activeCheckoutTradeNo    string
+	activeCheckoutWindowGen  uint64
+	checkoutWindowErrTradeNo string
+	checkoutWindowErr        string
+	state                    persistedState
+	balanceSeq               uint64
+	lastCatalogCheckAt       time.Time
+	lastCatalogAttemptAt     time.Time
+	catalogFailures          int
+	pendingCatalogETag       string
+	catalogInFlight          *catalogRefreshCall
+	catalogSyncStarted       bool
+	startupVerifyPending     bool
+	pollCancel               context.CancelFunc
+	closed                   bool
+	lifecycle                context.Context
+	shutdown                 context.CancelFunc
+	workers                  sync.WaitGroup
 }
 
 func New(opts Options) (*Service, error) {
@@ -111,6 +120,7 @@ func New(opts Options) (*Service, error) {
 	lifecycle, shutdown := context.WithCancel(context.Background())
 	svc := &Service{
 		dataDir: dataDir, origin: origin, httpClient: httpClient, openURL: openURL,
+		openCheckoutWindow: opts.OpenCheckoutWindow, closeCheckoutWindow: opts.CloseCheckoutWindow,
 		now: now, sleep: sleep, provider: opts.Provider, clientVersion: clientVersion,
 		hostname: hostname, fetchCatalog: opts.FetchCatalog, persistFn: opts.Persist,
 		catalogSyncInterval: syncInterval,
@@ -144,6 +154,7 @@ func (s *Service) Close() {
 		s.pollCancel = nil
 	}
 	s.mu.Unlock()
+	s.CloseCheckoutWindow("")
 	// Admission and Add are protected by mu; no new worker can race this Wait.
 	// Never hold mu here: finishing workers need it to save their state.
 	s.workers.Wait()
@@ -485,6 +496,7 @@ func (s *Service) Disconnect(ctx context.Context) (Summary, error) {
 		return Summary{}, err
 	}
 	defer s.workers.Done()
+	s.CloseCheckoutWindow("")
 	s.mu.Lock()
 	if s.pollCancel != nil {
 		s.pollCancel()

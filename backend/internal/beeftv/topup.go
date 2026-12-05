@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -19,7 +20,18 @@ import (
 
 var validCNYBalancePattern = regexp.MustCompile(`^\d+(?:\.\d{2})?$`)
 
-const topUpLaunchPath = "/api/payments/enterprise/topup-launch"
+const (
+	topUpLaunchPath = "/api/payments/enterprise/topup-launch"
+
+	TopUpCheckoutModeInlineQR    = "inline_qr"
+	TopUpCheckoutModeInAppWindow = "in_app_window"
+	TopUpCheckoutModeBrowser     = "browser"
+)
+
+type TopUpEmbedForm struct {
+	ActionURL string            `json:"actionUrl"`
+	Fields    map[string]string `json:"fields"`
+}
 
 type TopUpMethod struct {
 	Type     string `json:"type"`
@@ -42,17 +54,18 @@ type TopUpCardInfo struct {
 }
 
 type TopUpInfoView struct {
-	Currency          string           `json:"currency"`
-	EnableOnlineTopUp bool             `json:"enableOnlineTopup"`
-	PayMethods        []TopUpMethod    `json:"payMethods"`
-	MinTopUp          int              `json:"minTopup"`
-	MaxTopUp          int64            `json:"maxTopup"`
-	AmountOptions     []int            `json:"amountOptions"`
-	BonusEnabled      bool             `json:"bonusEnabled"`
-	BonusTiers        []TopUpBonusTier `json:"bonusTiers,omitempty"`
-	EnableCardTopUp   bool             `json:"enableCardTopup"`
-	Card              *TopUpCardInfo   `json:"card,omitempty"`
-	BalanceCNY        string           `json:"balanceCny,omitempty"`
+	Currency             string           `json:"currency"`
+	EnableOnlineTopUp    bool             `json:"enableOnlineTopup"`
+	PayMethods           []TopUpMethod    `json:"payMethods"`
+	MinTopUp             int              `json:"minTopup"`
+	MaxTopUp             int64            `json:"maxTopup"`
+	AmountOptions        []int            `json:"amountOptions"`
+	BonusEnabled         bool             `json:"bonusEnabled"`
+	BonusTiers           []TopUpBonusTier `json:"bonusTiers,omitempty"`
+	EnableCardTopUp      bool             `json:"enableCardTopup"`
+	Card                 *TopUpCardInfo   `json:"card,omitempty"`
+	BalanceCNY           string           `json:"balanceCny,omitempty"`
+	InAppWindowSupported bool             `json:"inAppWindowSupported,omitempty"`
 }
 
 type TopUpCheckoutInput struct {
@@ -60,6 +73,7 @@ type TopUpCheckoutInput struct {
 	Amount        int64  `json:"amount,omitempty"`
 	AmountUSD     string `json:"amountUsd,omitempty"`
 	TradeNo       string `json:"tradeNo,omitempty"`
+	ForceBrowser  bool   `json:"forceBrowser,omitempty"`
 }
 
 type TopUpMoney struct {
@@ -68,23 +82,26 @@ type TopUpMoney struct {
 }
 
 type TopUpCheckoutResult struct {
-	TradeNo       string     `json:"tradeNo"`
-	PaymentMethod string     `json:"paymentMethod"`
-	FXRate        string     `json:"fxRate,omitempty"`
-	Amount        TopUpMoney `json:"amount"`
-	Credit        TopUpMoney `json:"credit"`
-	QRCodeURL     string     `json:"qrCodeUrl,omitempty"`
-	QRExpiresAt   string     `json:"qrExpiresAt,omitempty"`
-	Opened        bool       `json:"opened"`
-	OpenError     string     `json:"openError,omitempty"`
+	TradeNo       string          `json:"tradeNo"`
+	PaymentMethod string          `json:"paymentMethod"`
+	FXRate        string          `json:"fxRate,omitempty"`
+	Amount        TopUpMoney      `json:"amount"`
+	Credit        TopUpMoney      `json:"credit"`
+	QRCodeURL     string          `json:"qrCodeUrl,omitempty"`
+	QREmbed       *TopUpEmbedForm `json:"qrEmbed,omitempty"`
+	QRExpiresAt   string          `json:"qrExpiresAt,omitempty"`
+	CheckoutMode  string          `json:"checkoutMode,omitempty"`
+	Opened        bool            `json:"opened"`
+	OpenError     string          `json:"openError,omitempty"`
 }
 
 type TopUpStatusResult struct {
-	TradeNo    string  `json:"tradeNo"`
-	Status     string  `json:"status"`
-	Settled    bool    `json:"settled"`
-	BalanceCNY string  `json:"balanceCny,omitempty"`
-	Connection Summary `json:"connection"`
+	TradeNo     string  `json:"tradeNo"`
+	Status      string  `json:"status"`
+	Settled     bool    `json:"settled"`
+	BalanceCNY  string  `json:"balanceCny,omitempty"`
+	WindowError string  `json:"windowError,omitempty"`
+	Connection  Summary `json:"connection"`
 }
 
 type TopUpReconcileResult struct {
@@ -484,19 +501,22 @@ func (s *Service) TopUpInfo(ctx context.Context) (TopUpInfoView, error) {
 	}
 	summary := s.Status()
 	return TopUpInfoView{
-		Currency:          "CNY",
-		EnableOnlineTopUp: envelope.Data.EnableOnlineTopUp && len(methods) > 0,
-		PayMethods:        methods,
-		MinTopUp:          minTopUp,
-		MaxTopUp:          maxTopUp,
-		AmountOptions:     options,
-		BonusEnabled:      envelope.Data.TopUpBonus.Enabled && len(envelope.Data.TopUpBonus.Tiers) > 0,
-		BonusTiers:        envelope.Data.TopUpBonus.Tiers,
-		EnableCardTopUp:   card != nil,
-		Card:              card,
-		BalanceCNY:        summary.BalanceCNY,
+		Currency:             "CNY",
+		EnableOnlineTopUp:    envelope.Data.EnableOnlineTopUp && len(methods) > 0,
+		PayMethods:           methods,
+		MinTopUp:             minTopUp,
+		MaxTopUp:             maxTopUp,
+		AmountOptions:        options,
+		BonusEnabled:         envelope.Data.TopUpBonus.Enabled && len(envelope.Data.TopUpBonus.Tiers) > 0,
+		BonusTiers:           envelope.Data.TopUpBonus.Tiers,
+		EnableCardTopUp:      card != nil,
+		Card:                 card,
+		BalanceCNY:           summary.BalanceCNY,
+		InAppWindowSupported: s.openCheckoutWindow != nil,
 	}, nil
 }
+
+var validAlipayFieldKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_]{1,64}$`)
 
 func validateWeChatQRCodeURL(raw string) (string, bool) {
 	const prefix = "weixin://wxpay/"
@@ -506,6 +526,222 @@ func validateWeChatQRCodeURL(raw string) (string, bool) {
 		return "", false
 	}
 	return trimmed, true
+}
+
+func parsePositiveIntAny(raw any) (int, bool) {
+	switch v := raw.(type) {
+	case string:
+		n, err := strconv.Atoi(strings.TrimSpace(v))
+		return n, err == nil
+	case float64:
+		if v != float64(int(v)) {
+			return 0, false
+		}
+		return int(v), true
+	case json.Number:
+		n, err := strconv.Atoi(strings.TrimSpace(v.String()))
+		return n, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func parseOptionalQREmbed(raw json.RawMessage) (string, map[string]string, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return "", nil, false
+	}
+	var payload struct {
+		ActionURL string         `json:"action_url"`
+		Fields    map[string]any `json:"fields"`
+	}
+	if err := json.Unmarshal(trimmed, &payload); err != nil || len(payload.Fields) == 0 {
+		return "", nil, false
+	}
+	fields := make(map[string]string, len(payload.Fields))
+	for k, v := range payload.Fields {
+		str, ok := v.(string)
+		if !ok {
+			return "", nil, false
+		}
+		fields[k] = str
+	}
+	return payload.ActionURL, fields, true
+}
+
+func validateAlipayQREmbedForm(origin, actionURL string, fields map[string]string) (*TopUpEmbedForm, bool) {
+	trimmedURL := strings.TrimSpace(actionURL)
+	parsed, err := url.Parse(trimmedURL)
+	if err != nil || parsed.Host == "" || parsed.User != nil || parsed.Fragment != "" {
+		return nil, false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	port := parsed.Port()
+	allowedOfficial := parsed.Scheme == "https" &&
+		(port == "" || port == "443") &&
+		parsed.EscapedPath() == "/gateway.do" &&
+		strings.EqualFold(parsed.Query().Get("charset"), "utf-8") &&
+		(host == "openapi.alipay.com" || host == "openapi.alipaydev.com" || host == "openapi-sandbox.dl.alipaydev.com")
+	normalizedOrigin := ProviderBaseURL(origin)
+	allowedPreview := isSafeTestHost(host) &&
+		(parsed.Scheme == "http" || parsed.Scheme == "https") &&
+		strings.EqualFold(parsed.Scheme+"://"+parsed.Host, normalizedOrigin) &&
+		parsed.EscapedPath() == "/api/preview/checkout"
+	if !allowedOfficial && !allowedPreview {
+		return nil, false
+	}
+	if len(fields) == 0 || len(fields) > 32 {
+		return nil, false
+	}
+	cloned := make(map[string]string, len(fields))
+	for k, v := range fields {
+		if !validAlipayFieldKeyPattern.MatchString(k) || len(v) > 8192 || strings.ContainsRune(v, 0) {
+			return nil, false
+		}
+		cloned[k] = v
+	}
+	if cloned["method"] != "alipay.trade.page.pay" ||
+		cloned["sign_type"] != "RSA2" ||
+		strings.TrimSpace(cloned["app_id"]) == "" ||
+		strings.TrimSpace(cloned["sign"]) == "" ||
+		strings.TrimSpace(cloned["biz_content"]) == "" {
+		return nil, false
+	}
+	var biz map[string]any
+	if err := json.Unmarshal([]byte(cloned["biz_content"]), &biz); err != nil || biz == nil {
+		return nil, false
+	}
+	qrPayMode, _ := biz["qr_pay_mode"].(string)
+	if strings.TrimSpace(qrPayMode) != "4" {
+		return nil, false
+	}
+	width, ok := parsePositiveIntAny(biz["qrcode_width"])
+	if !ok || width < 120 || width > 400 {
+		return nil, false
+	}
+	return &TopUpEmbedForm{
+		ActionURL: parsed.String(),
+		Fields:    cloned,
+	}, true
+}
+
+func checkoutWindowTitleForMethod(method string) string {
+	switch strings.ToLower(strings.TrimSpace(method)) {
+	case "card":
+		return "国际银行卡支付"
+	case "alipay":
+		return "支付宝收银台"
+	case "wxpay":
+		return "微信支付"
+	default:
+		return "账户充值"
+	}
+}
+
+func (s *Service) clearCheckoutWindowError(tradeNo string) {
+	if s == nil {
+		return
+	}
+	trimmed := strings.TrimSpace(tradeNo)
+	s.checkoutWindowMu.Lock()
+	if trimmed == "" || s.checkoutWindowErrTradeNo == trimmed {
+		s.checkoutWindowErrTradeNo = ""
+		s.checkoutWindowErr = ""
+	}
+	s.checkoutWindowMu.Unlock()
+}
+
+func (s *Service) recordCheckoutWindowFailure(tradeNo string, gen uint64, reason string) {
+	if s == nil {
+		return
+	}
+	msg := strings.TrimSpace(reason)
+	if msg == "" {
+		msg = "应用内支付窗口加载失败，请点击「在系统浏览器中打开」完成付款。"
+	}
+	s.checkoutWindowMu.Lock()
+	if s.activeCheckoutWindowGen == gen && s.activeCheckoutTradeNo == tradeNo {
+		s.activeCheckoutTradeNo = ""
+		s.checkoutWindowErrTradeNo = tradeNo
+		s.checkoutWindowErr = msg
+	}
+	s.checkoutWindowMu.Unlock()
+}
+
+func (s *Service) checkoutWindowErrorForTrade(tradeNo string) string {
+	if s == nil {
+		return ""
+	}
+	trimmed := strings.TrimSpace(tradeNo)
+	if trimmed == "" {
+		return ""
+	}
+	s.checkoutWindowMu.Lock()
+	defer s.checkoutWindowMu.Unlock()
+	if s.checkoutWindowErrTradeNo == trimmed {
+		return s.checkoutWindowErr
+	}
+	return ""
+}
+
+func (s *Service) openCheckoutWindowForTrade(tradeNo, targetURL, title, returnOrigin string) error {
+	if s == nil || s.openCheckoutWindow == nil {
+		return errors.New("当前平台不支持应用内支付窗口")
+	}
+	trimmedTrade := strings.TrimSpace(tradeNo)
+	s.checkoutWindowMu.Lock()
+	s.activeCheckoutWindowGen++
+	gen := s.activeCheckoutWindowGen
+	s.activeCheckoutTradeNo = trimmedTrade
+	if s.checkoutWindowErrTradeNo == trimmedTrade {
+		s.checkoutWindowErrTradeNo = ""
+		s.checkoutWindowErr = ""
+	}
+	s.checkoutWindowMu.Unlock()
+
+	err := s.openCheckoutWindow(targetURL, title, returnOrigin, func(reason string) {
+		s.recordCheckoutWindowFailure(trimmedTrade, gen, reason)
+	})
+	if err != nil {
+		s.checkoutWindowMu.Lock()
+		if s.activeCheckoutWindowGen == gen && s.activeCheckoutTradeNo == trimmedTrade {
+			s.activeCheckoutTradeNo = ""
+		}
+		s.checkoutWindowMu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// CloseCheckoutWindow closes the in-app checkout window. When tradeNo is
+// non-empty, only a window owned by that trade is closed so stale polls or
+// another pane cannot dismiss an active checkout for a different order.
+func (s *Service) CloseCheckoutWindow(tradeNo string) bool {
+	if s == nil {
+		return false
+	}
+	trimmed := strings.TrimSpace(tradeNo)
+	s.checkoutWindowMu.Lock()
+	if trimmed != "" && s.activeCheckoutTradeNo != trimmed {
+		if s.checkoutWindowErrTradeNo == trimmed {
+			s.checkoutWindowErrTradeNo = ""
+			s.checkoutWindowErr = ""
+		}
+		s.checkoutWindowMu.Unlock()
+		return false
+	}
+	s.activeCheckoutWindowGen++
+	s.activeCheckoutTradeNo = ""
+	if trimmed == "" || s.checkoutWindowErrTradeNo == trimmed {
+		s.checkoutWindowErrTradeNo = ""
+		s.checkoutWindowErr = ""
+	}
+	closeFn := s.closeCheckoutWindow
+	s.checkoutWindowMu.Unlock()
+	if closeFn != nil {
+		closeFn()
+	}
+	return true
 }
 
 func (s *Service) StartTopUpCheckout(ctx context.Context, input TopUpCheckoutInput) (TopUpCheckoutResult, error) {
@@ -540,14 +776,15 @@ func (s *Service) StartTopUpCheckout(ctx context.Context, input TopUpCheckoutInp
 		Success bool   `json:"success"`
 		Message string `json:"message"`
 		Data    struct {
-			CheckoutURL   string     `json:"checkout_url"`
-			TradeNo       string     `json:"trade_no"`
-			PaymentMethod string     `json:"payment_method"`
-			FXRate        string     `json:"fx_rate"`
-			QRCodeURL     string     `json:"qr_code_url"`
-			QRExpiresAt   string     `json:"qr_expires_at"`
-			Amount        TopUpMoney `json:"amount"`
-			Credit        TopUpMoney `json:"credit"`
+			CheckoutURL   string          `json:"checkout_url"`
+			TradeNo       string          `json:"trade_no"`
+			PaymentMethod string          `json:"payment_method"`
+			FXRate        string          `json:"fx_rate"`
+			QRCodeURL     string          `json:"qr_code_url"`
+			QREmbed       json.RawMessage `json:"qr_embed"`
+			QRExpiresAt   string          `json:"qr_expires_at"`
+			Amount        TopUpMoney      `json:"amount"`
+			Credit        TopUpMoney      `json:"credit"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(raw, &envelope); err != nil {
@@ -563,11 +800,24 @@ func (s *Service) StartTopUpCheckout(ctx context.Context, input TopUpCheckoutInp
 		Amount:        envelope.Data.Amount,
 		Credit:        envelope.Data.Credit,
 	}
-	if qrCodeURL, ok := validateWeChatQRCodeURL(envelope.Data.QRCodeURL); ok && method == "wxpay" {
-		result.QRCodeURL = qrCodeURL
-		result.QRExpiresAt = strings.TrimSpace(envelope.Data.QRExpiresAt)
-		result.Opened = true
-		return result, nil
+	s.clearCheckoutWindowError(result.TradeNo)
+	if !input.ForceBrowser {
+		if qrCodeURL, ok := validateWeChatQRCodeURL(envelope.Data.QRCodeURL); ok && method == "wxpay" {
+			result.QRCodeURL = qrCodeURL
+			result.QRExpiresAt = strings.TrimSpace(envelope.Data.QRExpiresAt)
+			result.CheckoutMode = TopUpCheckoutModeInlineQR
+			result.Opened = true
+			return result, nil
+		}
+		if actionURL, fields, ok := parseOptionalQREmbed(envelope.Data.QREmbed); ok && method == "alipay" {
+			if embed, valid := validateAlipayQREmbedForm(s.Origin(), actionURL, fields); valid {
+				result.QREmbed = embed
+				result.QRExpiresAt = strings.TrimSpace(envelope.Data.QRExpiresAt)
+				result.CheckoutMode = TopUpCheckoutModeInlineQR
+				result.Opened = true
+				return result, nil
+			}
+		}
 	}
 	validatedURL, err := ValidateCheckoutURL(s.Origin(), envelope.Data.CheckoutURL)
 	if err != nil {
@@ -575,11 +825,24 @@ func (s *Service) StartTopUpCheckout(ctx context.Context, input TopUpCheckoutInp
 		result.OpenError = "支付地址校验失败，请点击“重新打开支付页”重试"
 		return result, nil
 	}
+	if input.ForceBrowser {
+		s.CloseCheckoutWindow(result.TradeNo)
+	} else if s.openCheckoutWindow != nil {
+		if err := s.openCheckoutWindowForTrade(result.TradeNo, validatedURL.String(), checkoutWindowTitleForMethod(method), s.Origin()); err == nil {
+			result.CheckoutMode = TopUpCheckoutModeInAppWindow
+			result.Opened = true
+			return result, nil
+		} else {
+			log.Printf("beeftv: in-app checkout window unavailable for %s, falling back to browser: %v", result.TradeNo, err)
+		}
+	}
 	if err := s.openURL(validatedURL.String()); err != nil {
+		result.CheckoutMode = TopUpCheckoutModeBrowser
 		result.Opened = false
 		result.OpenError = "无法自动打开系统浏览器，请点击“重新打开支付页”继续付款"
 		return result, nil
 	}
+	result.CheckoutMode = TopUpCheckoutModeBrowser
 	result.Opened = true
 	return result, nil
 }
@@ -624,6 +887,10 @@ func (s *Service) GetTopUpStatus(ctx context.Context, tradeNo string) (TopUpStat
 			Message: "订单状态响应缺少状态信息",
 		}
 	}
+	resolvedTradeNo := strings.TrimSpace(envelope.Data.TradeNo)
+	if resolvedTradeNo == "" {
+		resolvedTradeNo = trimmed
+	}
 	if envelope.Data.Settled {
 		if resolvedStatus == "" {
 			resolvedStatus = "success"
@@ -635,18 +902,18 @@ func (s *Service) GetTopUpStatus(ctx context.Context, tradeNo string) (TopUpStat
 		if !applied {
 			_, _ = s.RefreshBalance(ctx)
 		}
+		s.CloseCheckoutWindow(resolvedTradeNo)
+	} else if resolvedStatus == "expired" || resolvedStatus == "failed" {
+		s.CloseCheckoutWindow(resolvedTradeNo)
 	}
 	summary := s.Status()
-	resolvedTradeNo := strings.TrimSpace(envelope.Data.TradeNo)
-	if resolvedTradeNo == "" {
-		resolvedTradeNo = trimmed
-	}
 	return TopUpStatusResult{
-		TradeNo:    resolvedTradeNo,
-		Status:     resolvedStatus,
-		Settled:    envelope.Data.Settled,
-		BalanceCNY: summary.BalanceCNY,
-		Connection: summary,
+		TradeNo:     resolvedTradeNo,
+		Status:      resolvedStatus,
+		Settled:     envelope.Data.Settled,
+		BalanceCNY:  summary.BalanceCNY,
+		WindowError: s.checkoutWindowErrorForTrade(resolvedTradeNo),
+		Connection:  summary,
 	}, nil
 }
 
@@ -684,8 +951,12 @@ func (s *Service) ReconcileTopUp(ctx context.Context, tradeNo string) (TopUpReco
 	s.applyAuthoritativeBalance(envelope.Data.BalanceCNY, envelope.Data.Quota)
 	summary := s.Status()
 	settled := envelope.Data.Credited || (envelope.Data.Settled != nil && *envelope.Data.Settled)
+	reconcileStatus := strings.TrimSpace(envelope.Data.Status)
+	if settled || reconcileStatus == "expired" || reconcileStatus == "failed" {
+		s.CloseCheckoutWindow(trimmed)
+	}
 	return TopUpReconcileResult{
-		Status:     strings.TrimSpace(envelope.Data.Status),
+		Status:     reconcileStatus,
 		Credited:   envelope.Data.Credited,
 		Settled:    settled,
 		RetryAfter: envelope.Data.RetryAfter,

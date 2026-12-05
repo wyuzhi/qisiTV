@@ -251,12 +251,16 @@
 .account-checkout-qr-stage { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-bottom: 18px; }
 .account-checkout-qr-box { display: inline-flex; align-items: center; justify-content: center; padding: 14px; border-radius: var(--r-lg); background: #ffffff; border: 1px solid rgba(15, 23, 42, 0.1); box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06); line-height: 0; }
 .account-checkout-qr-box svg { display: block; width: 184px; height: 184px; }
+.account-checkout-qr-embed-wrap { position: relative; width: 184px; height: 184px; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.account-checkout-qr-iframe { width: 184px; height: 184px; border: 0; display: block; overflow: hidden; background: #ffffff; }
+.account-checkout-qr-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; background: #ffffff; color: #4b5563; font-size: var(--fs-caption); line-height: 1.4; pointer-events: none; }
+.account-checkout-qr-form { display: none; }
 .account-checkout-qr-caption { margin: 0; max-width: 300px; color: var(--muted-foreground); font-size: var(--fs-caption); line-height: 1.55; text-align: center; }
 .account-checkout-content dl.account-checkout-qr-meta { display: flex; flex-direction: column; gap: 8px; margin: 0; padding-top: 14px; border-top: 1px solid var(--border); font-size: var(--fs-caption); }
 .account-checkout-content dl.account-checkout-qr-meta dd { font-variant-numeric: tabular-nums; text-align: right; }
 .account-checkout-content > p { margin-top: 20px; color: var(--muted-foreground); line-height: 1.7; }
 .account-checkout-content > p.account-checkout-status-note { margin-top: 14px; font-size: var(--fs-caption); line-height: 1.6; }
-.account-checkout-actions { display: flex; justify-content: flex-end; gap: 10px; }
+.account-checkout-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
 .account-checkout-modal .account-checkout-actions > .ant-btn { height: 40px; padding-inline: 16px; border-radius: var(--r-md); }
 .account-checkout-modal .account-checkout-actions > .ant-btn-primary { padding-inline: 22px; }
 :is(.account-settings-modal, .account-checkout-modal) button.ant-btn-primary:not(.ant-btn-dangerous):not(.ant-btn-background-ghost):not(:disabled):not([aria-pressed="true"]) {

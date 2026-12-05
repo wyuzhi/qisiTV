@@ -192,7 +192,7 @@ paths:
       summary: 读取内置 BeefTV 账户充值配置与实时余额
       responses:
         "200":
-          description: 信封 data 为可用支付方式、充值限额与当前余额
+          description: 信封 data 为可用支付方式（含 inlineQr 内联扫码标记）、充值限额、当前余额与应用内支付窗口支持标记（inAppWindowSupported）
         "401":
           $ref: "#/components/responses/Error"
         "429":
@@ -202,11 +202,11 @@ paths:
   /beeftv/connection/topup/checkout:
     post:
       tags: [beeftv]
-      summary: 创建内置 BeefTV 账户充值订单（微信自建直出内联扫码，其余渠道在系统浏览器打开收银台）
-      description: 微信自建 Native 订单返回校验后的 qrCodeUrl 与 qrExpiresAt 且不拉起浏览器；其余渠道在系统浏览器打开同源收银台，本机未能自动拉起浏览器时仍返回 tradeNo，并带 opened=false 与 openError。
+      summary: 创建或恢复内置 BeefTV 账户充值订单（支持应用内扫码、应用内安全窗口与浏览器降级）
+      description: 微信支付与支付宝支持内联扫码时分别返回校验后的 qrCodeUrl 或 qrEmbed（官方前置扫码表单）及 qrExpiresAt，在弹窗内直接完成扫码且不拉起外部窗口；国际银行卡及其他渠道优先在桌面端应用内独立安全窗口打开同源收银台（checkoutMode=in_app_window），不支持应用内窗口、窗口不可用或请求携带 forceBrowser=true 时自动在系统浏览器打开（checkoutMode=browser）；未能自动打开时保留 tradeNo 并返回 opened=false 与 openError。
       responses:
         "200":
-          description: 信封 data 为订单号、金额、到账额度摘要、可选内联二维码字段（qrCodeUrl / qrExpiresAt）及浏览器拉起状态（opened / openError）
+          description: 信封 data 为订单号、金额、到账额度摘要、支付展示模式（checkoutMode：inline_qr | in_app_window | browser）、可选内联扫码字段（qrCodeUrl / qrEmbed / qrExpiresAt）及打开状态（opened / openError）
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -215,10 +215,22 @@ paths:
           $ref: "#/components/responses/Error"
         "502":
           $ref: "#/components/responses/Error"
+  /beeftv/connection/topup/close-window:
+    post:
+      tags: [beeftv]
+      summary: 按订单号关闭当前归属该订单的应用内支付窗口
+      description: 仅关闭与请求体 tradeNo 匹配的应用内支付窗口；订单号为空或不匹配当前活跃窗口时忽略并返回 closed=false。
+      responses:
+        "200":
+          description: 信封 data 为 closed 布尔值
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
   /beeftv/connection/topup/status:
     get:
       tags: [beeftv]
-      summary: 轻量只读查询内置 BeefTV 账户充值订单状态与最新余额
+      summary: 轻量只读查询内置 BeefTV 账户充值订单状态、应用内窗口异常与最新余额
       parameters:
         - in: query
           name: tradeNo
@@ -226,7 +238,7 @@ paths:
           schema: { type: string }
       responses:
         "200":
-          description: 信封 data 为订单号、状态、是否已入账（settled）与刷新后的连接摘要
+          description: 信封 data 为订单号、状态、是否已入账（settled）、可选应用内窗口加载异常提示（windowError）与刷新后的连接摘要
         "400":
           $ref: "#/components/responses/Error"
         "401":
