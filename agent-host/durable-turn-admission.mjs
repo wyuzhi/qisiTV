@@ -115,7 +115,7 @@ export function createDurableTurnAdmission({
     if (!settled.settled) throw fail('session_busy');
   }
 
-  async function submit(entry, input, { fromRecovery = false, onSubmitted = null } = {}) {
+  async function submit(entry, input, { fromRecovery = false, onSubmitted = null, onActiveCommitted = null } = {}) {
     if (input.continuationId && sessions.get(entry.canvasId) !== entry) throw fail('session_not_current');
     if (!fromRecovery && entry.compacting) throw fail('session_busy');
     if (!fromRecovery && !input.continuationId && entry.recovering) {
@@ -136,6 +136,7 @@ export function createDurableTurnAdmission({
       const finished = existing.turns.find((turn) => turn.requestId === requestId);
       if (finished) {
         if (JSON.stringify(skillsToLoad(finished.skills || [])) !== JSON.stringify(skillsToLoad(input.skills || []))) throw fail('submission_request_conflict');
+        onActiveCommitted?.();
         if (finished.turnId !== input.turnId) await completeTurn({ canvasId: entry.canvasId, turnId: input.turnId, sessionId: entry.sessionId, record: finished });
         return finished.submissionId === undefined ? null : entry.harness.submission(finished.submissionId, CTX);
       }
@@ -145,6 +146,7 @@ export function createDurableTurnAdmission({
       if (!fromRecovery) entry.submittingRequest = requestId;
       try {
         if (stopIntended(entry, existing, requestId)) {
+          onActiveCommitted?.();
           return existing.active ? stoppedRequest(entry, existing.active)
             : stopBeforeSubmit(entry, { ...input, requestId, createdAt: new Date().toISOString() });
         }
@@ -153,12 +155,16 @@ export function createDurableTurnAdmission({
         let auth;
         try { auth = await authorization(entry, input.turnId); }
         catch (error) {
-          if (input.continuationId && continuationRevoked(error)) return stoppedRequest(entry, existing.active || { ...input, requestId });
+          if (input.continuationId && continuationRevoked(error)) {
+            onActiveCommitted?.();
+            return stoppedRequest(entry, existing.active || { ...input, requestId });
+          }
           throw error;
         }
         const modelRef = await turnModel(entry, existing.active);
         const admittedInput = { ...input, modelRef, permissionMode: auth?.permissionMode || 'canvas' };
         if (stopIntended(entry, await state(entry), requestId)) {
+          onActiveCommitted?.();
           return existing.active ? stoppedRequest(entry, existing.active)
             : stopBeforeSubmit(entry, { ...admittedInput, requestId, createdAt: new Date().toISOString() });
         }
@@ -209,6 +215,7 @@ export function createDurableTurnAdmission({
             if (expansion.records.length) doc.loadedSkills = [...(doc.loadedSkills || []), ...expansion.records];
           });
         }
+        onActiveCommitted?.();
         const prepared = await state(entry);
         if (stopIntended(entry, prepared, requestId)) return stoppedRequest(entry, prepared.active);
         await activateTurnSkills(entry);

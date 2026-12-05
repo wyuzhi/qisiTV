@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
 const requests: Array<{ url: string; method: string; body: string; headers: Record<string, string> }> = [];
 let chatResponse: (() => Response | Promise<Response>) | null = null;
+let turnsResponse: (() => Response | Promise<Response>) | null = null;
+let turnStreamResponse: (() => Response | Promise<Response>) | null = null;
 let sessionResponse: (() => Response) | null = null;
 
 const { ApiError, http, apiClient, configureApiRuntime } = await import("@/services/api/request");
@@ -23,7 +25,9 @@ const {
     cancelAgentChat,
     confirmAssistantProposalRunnable,
     confirmAssistantScriptProposal,
+    observeAssistantTurnStream,
     steerAgentChat,
+    submitAssistantTurn,
     ensureAgentUiSession,
     resetAgentUiSession,
     streamAgentChat,
@@ -50,6 +54,8 @@ function installFetch() {
         const headers: Record<string, string> = {};
         new Headers(init?.headers).forEach((value, key) => { headers[key.toLowerCase()] = value; });
         requests.push({ url, method: init?.method || "GET", body: String(init?.body || ""), headers });
+        if (url.includes("/api/assistant/turns/") && url.includes("/stream")) return turnStreamResponse ? turnStreamResponse() : new Response(null, { status: 404 });
+        if (url.includes("/api/assistant/turns")) return turnsResponse ? turnsResponse() : new Response(null, { status: 500 });
         if (url.includes("/api/assistant/chat")) return chatResponse ? chatResponse() : new Response(null, { status: 500 });
         if (url.includes("/api/assistant/cancel")) return cancelResponse();
         if (url.includes("/api/assistant/steer")) return steerResponse();
@@ -76,6 +82,8 @@ beforeEach(() => {
     });
     requests.length = 0;
     chatResponse = null;
+    turnsResponse = null;
+    turnStreamResponse = null;
     sessionResponse = null;
     cancelResponse = () => new Response(JSON.stringify({ code: 0, accepted: true }), { status: 202 });
     resetAgentUiSession();
@@ -464,6 +472,40 @@ describe("创作助手回合流边界", () => {
         expect(requests.find(item => item.url.includes("/assistant/cancel"))!.headers["traceparent"]).toMatch(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/);
         await steerAgentChat("c1", "s1", "补充");
         expect(requests.find(item => item.url.includes("/assistant/steer"))!.headers["traceparent"]).toMatch(/^00-[a-f0-9]{32}-[a-f0-9]{16}-01$/);
+    });
+
+    test("submitAssistantTurn 区分明确拒单与不确定失败，observeAssistantTurnStream 断流始终转为 AgentStreamDetachedError", async () => {
+        turnsResponse = () => new Response(JSON.stringify({ code: 409, reason: "session_busy" }), {
+            status: 409,
+            headers: { "Content-Type": "application/json", "X-Beeftv-Turn-Admission": "rejected" },
+        });
+        await expect(submitAssistantTurn("c1", "hi", { requestId: "req-1" })).rejects.toBeInstanceOf(AgentChatNotAdmittedError);
+
+        turnsResponse = () => new Response(JSON.stringify({ code: 500, reason: "internal_error" }), {
+            status: 500,
+            headers: { "Content-Type": "application/json" },
+        });
+        const ambiguous = await submitAssistantTurn("c1", "hi", { requestId: "req-2" }).catch((err) => err);
+        expect(ambiguous).toBeInstanceOf(Error);
+        expect(ambiguous).not.toBeInstanceOf(AgentChatNotAdmittedError);
+
+        turnsResponse = () => new Response(JSON.stringify({
+            code: 0,
+            data: { admitted: true, sessionId: "durable:s1", turnId: "t-1", requestId: "req-3", status: "running" },
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+        const submitted = await submitAssistantTurn("c1", "hi", { requestId: "req-3", sessionId: "durable:s1" });
+        expect(submitted).toMatchObject({ admitted: true, sessionId: "durable:s1", turnId: "t-1", requestId: "req-3", status: "running" });
+
+        // 观测流 HTTP 失败或中途截断一律抛出 AgentStreamDetachedError，绝不假报未确认失败
+        turnStreamResponse = () => new Response(JSON.stringify({ code: 503, reason: "host_unreachable" }), { status: 503 });
+        await expect(observeAssistantTurnStream("c1", { sessionId: "durable:s1", turnId: "t-1", requestId: "req-3" }, {})).rejects.toBeInstanceOf(AgentStreamDetachedError);
+
+        turnStreamResponse = () => chatResponseOf([JSON.stringify({ type: "text_delta", delta: "片段" }) + "\n"]);
+        let delta = "";
+        await expect(observeAssistantTurnStream("c1", { sessionId: "durable:s1", turnId: "t-1", requestId: "req-3" }, {
+            onDelta: (d) => { delta += d; },
+        })).rejects.toBeInstanceOf(AgentStreamDetachedError);
+        expect(delta).toBe("片段");
     });
 });
 

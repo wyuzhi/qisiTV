@@ -179,8 +179,8 @@ beforeAll(async () => {
             if (pathname === "/api/assistant/continuations") {
                 return ok([]);
             }
-            if (pathname === "/api/assistant/chat" && req.method === "POST") {
-                const body = (await req.json()) as { canvasId: string; message: string; skills?: { skillId: string }[] };
+            if (pathname === "/api/assistant/turns" && req.method === "POST") {
+                const body = (await req.json()) as { canvasId: string; message: string; requestId?: string; skills?: { skillId: string }[] };
                 chatRequests.push({
                     canvasId: body.canvasId,
                     message: body.message,
@@ -190,6 +190,7 @@ beforeAll(async () => {
                 const sessionId = `sess-${body.canvasId}`;
                 const turn = {
                     turnId: `turn-${chatRequests.length}`,
+                    requestId: body.requestId,
                     userText: body.message,
                     selectedNodeIds: [],
                     reply,
@@ -208,17 +209,14 @@ beforeAll(async () => {
                     createdAt: new Date().toISOString(),
                 };
                 turnsByCanvas.set(body.canvasId, [...(turnsByCanvas.get(body.canvasId) || []), turn]);
-                const encoder = new TextEncoder();
-                const stream = new ReadableStream({
-                    start(controller) {
-                        const emit = (payload: unknown) => controller.enqueue(encoder.encode(`${JSON.stringify(payload)}\n`));
-                        emit({ type: "session", sessionId });
-                        emit({ type: "text_snapshot", text: reply });
-                        emit({ type: "turn_end", turnId: turn.turnId, sessionId, reply, toolCalls: [], error: null, cancelled: false, skills: body.skills || [] });
-                        controller.close();
-                    },
+                return ok({
+                    admitted: true,
+                    sessionId,
+                    turnId: turn.turnId,
+                    requestId: body.requestId,
+                    status: "settled",
+                    record: { type: "turn_end", turnId: turn.turnId, requestId: body.requestId, sessionId, reply, toolCalls: [], error: null, cancelled: false, skills: body.skills || [] },
                 });
-                return new Response(stream, { headers: { "content-type": "application/x-ndjson" } });
             }
             if (pathname.startsWith("/api/")) return ok({});
             const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/harness.css"></head><body class="app-product-overlays"><div id="root"></div><script type="module" src="/harness.js"></script></body></html>`;

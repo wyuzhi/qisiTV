@@ -607,6 +607,13 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 		if sessionID := strings.TrimSpace(c.Query("sessionId")); sessionID != "" {
 			query += "&sessionId=" + url.QueryEscape(sessionID)
 		}
+		if requestID := strings.TrimSpace(c.Query("requestId")); requestID != "" {
+			if !assistantRequestIDPattern.MatchString(requestID) {
+				fail(c, http.StatusBadRequest, app.BadAuthRequest("requestId 无效"))
+				return
+			}
+			query += "&requestId=" + url.QueryEscape(requestID)
+		}
 		hostJSON(c, http.MethodGet, query, nil)
 	})
 

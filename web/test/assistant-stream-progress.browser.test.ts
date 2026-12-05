@@ -13,6 +13,7 @@ import { chromium, type Browser } from "playwright";
 let browser: Browser, server: ReturnType<typeof Bun.serve>;
 let chatRequests = 0;
 let continueThinking: (() => void) | undefined;
+const pendingStreamMessages = new Map<string, string>();
 
 const CHUNKS = ["第一段内容。", "第二段内容。", "第三段内容。", "第四段内容。"];
 const CHUNK_GAP_MS = 750;
@@ -128,11 +129,17 @@ beforeAll(async () => {
             if (pathname.endsWith("/assistant/status")) return ok({ available: true });
             if (pathname.endsWith("/assistant/sessions")) return ok({ currentSessionId: "stream-session", sessions: [] });
             if (pathname.endsWith("/assistant/history")) return ok({ sessionId: "stream-session", turns: [], active: null });
-            if (pathname.endsWith("/assistant/chat")) {
+            if (pathname.endsWith("/assistant/turns") && req.method === "POST") {
                 chatRequests++;
-                // 面板按钮决定脚本：思考用例走带思考分片的慢速替身。
-                const body = await req.json().catch(() => null) as { message?: string } | null;
+                const body = await req.json().catch(() => null) as { message?: string; requestId?: string } | null;
                 const message = String(body?.message || "");
+                const turnId = `stream-turn-${chatRequests}`;
+                pendingStreamMessages.set(turnId, message);
+                return ok({ admitted: true, sessionId: "stream-session", turnId, requestId: body?.requestId, status: "running" });
+            }
+            if (pathname.includes("/assistant/turns/") && pathname.endsWith("/stream")) {
+                const turnId = decodeURIComponent(pathname.split("/").slice(-2, -1)[0] || "");
+                const message = pendingStreamMessages.get(turnId) || "";
                 if (message.includes("清空")) return ndjsonStream(clearedThinkingTurn);
                 if (message.includes("终态")) return ndjsonStream(settledEmptyThinkingTurn);
                 return ndjsonStream(message.includes("想") ? slowThinkingTurn : slowTextTurn);

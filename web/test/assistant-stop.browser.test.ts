@@ -4,8 +4,9 @@ import { chromium, type Browser } from "playwright";
 
 let browser: Browser, server: ReturnType<typeof Bun.serve>;
 let cancelled = false, historyFailure = false, settle = false;
-let chatRequests = 0, cancelRequests = 0;
-let rejectChat = false;
+let chatRequests = 0, streamRequests = 0, cancelRequests = 0;
+let rejectChat = false, ambiguousTurnFailure = false, historyReportsNotFound = false;
+let lastHistoryRequestId = "";
 let scopeTest = false, holdOldHistory = false, configurationBlocked = false, seedHistoricalTurn = false, historyFailureReason = "host_unreachable", historyReads = 0;
 let liveScopeStream = false, liveScopeStreamAborted = false;
 let liveScopeStreamController: ReadableStreamDefaultController<Uint8Array> | null = null;
@@ -23,7 +24,7 @@ const chatBodies: Array<Record<string, unknown>> = [], cancelBodies: Array<Recor
 const observerActive = { turnId: "t-observer", userText: "只创建草案", selectedNodeIds: [], supplements: [], attachments: [], skills: [], status: "running",
     lifecycle: { type: "lifecycle", phase: "retry", attempt: 1, reason: "timeout" } };
 
-beforeEach(() => { earlyStop = false; chatBodies.length = 0; cancelBodies.length = 0; hostStarting = false; observerMode = false; observerChatStarted = false; observerSettled = false; holdObserverHistory = false; heldObserverHistory = []; cancelled = false; historyFailure = false; settle = false; chatRequests = 0; cancelRequests = 0; scopeTest = false; liveScopeStream = false; liveScopeStreamAborted = false; liveScopeStreamController = null; holdOldHistory = false; configurationBlocked = false; seedHistoricalTurn = false; historyFailureReason = "host_unreachable"; historyReads = 0; heldOldHistory = []; oldSteerResolve = null; steerUsers.length = 0; });
+beforeEach(() => { earlyStop = false; chatBodies.length = 0; cancelBodies.length = 0; hostStarting = false; observerMode = false; observerChatStarted = false; observerSettled = false; holdObserverHistory = false; heldObserverHistory = []; cancelled = false; historyFailure = false; settle = false; chatRequests = 0; streamRequests = 0; cancelRequests = 0; rejectChat = false; ambiguousTurnFailure = false; historyReportsNotFound = false; lastHistoryRequestId = ""; scopeTest = false; liveScopeStream = false; liveScopeStreamAborted = false; liveScopeStreamController = null; holdOldHistory = false; configurationBlocked = false; seedHistoricalTurn = false; historyFailureReason = "host_unreachable"; historyReads = 0; heldOldHistory = []; oldSteerResolve = null; steerUsers.length = 0; });
 beforeAll(async () => {
     const build = await Bun.build({ entrypoints: [import.meta.dir + "/fixtures/assistant-stop-harness.tsx"], target: "browser", define: {
         "import.meta.env.DEV": "false", "import.meta.env.PROD": "true", "import.meta.env.MODE": '"production"',
@@ -63,8 +64,14 @@ beforeAll(async () => {
             if (holdObserverHistory) return new Promise<Response>(resolve => { heldObserverHistory.push(resolve); });
             return ok({ sessionId: "s1", turns: [], active: observerActive });
         }
-        if (observerMode && pathname.endsWith("/assistant/chat")) {
+        if (observerMode && pathname.endsWith("/assistant/turns") && req.method === "POST") {
             chatRequests++; observerChatStarted = true;
+            const body = await req.json();
+            chatBodies.push(body);
+            return ok({ admitted: true, sessionId: "s1", turnId: "t-observer", requestId: body.requestId, status: "running" });
+        }
+        if (observerMode && pathname.includes("/assistant/turns/") && pathname.endsWith("/stream")) {
+            streamRequests++;
             return new Response([
                 JSON.stringify({ type: "session", sessionId: "s1", turnId: "t-observer" }),
                 JSON.stringify({ type: "text_delta", delta: "已开始。" }),
@@ -73,18 +80,43 @@ beforeAll(async () => {
         }
         if (pathname.endsWith("/assistant/history")) {
             historyReads++;
+            lastHistoryRequestId = new URL(req.url).searchParams.get("requestId") || "";
             if (configurationBlocked) return Response.json({ code: 503, reason: historyFailureReason }, { status: 503 });
             if (seedHistoricalTurn) return ok({ sessionId: "s1", turns: [{ turnId: "past", userText: "旧消息", selectedNodeIds: [], reply: "此前保存的回复", toolCalls: [], change: null, proposals: [], error: null, cancelled: false }] });
             if (cancelled && historyFailure) return Response.json({ code: 500, msg: "Synthetic read failure" }, { status: 500 });
-            return ok({ sessionId: "s1", turns: cancelled && settle ? [{ turnId: "t1", userText: "只创建草案", selectedNodeIds: [],
-                reply: "两个草案已创建。已停止。", toolCalls: [], change: null, proposals: [], error: null, cancelled: true, createdAt: "2026-10-08" }] : [] });
+            return ok({
+                sessionId: "s1",
+                active: null,
+                ...(historyReportsNotFound && lastHistoryRequestId ? { requestStatus: "not_found" } : {}),
+                turns: cancelled && settle ? [{ turnId: "t1", userText: "只创建草案", selectedNodeIds: [],
+                    reply: "两个草案已创建。已停止。", toolCalls: [], change: null, proposals: [], error: null, cancelled: true, createdAt: "2026-10-08" }] : [],
+            });
         }
         if (pathname.endsWith("/assistant/cancel")) {
             cancelled = true; cancelRequests++; cancelBodies.push(await req.json());
             return ok(earlyStop ? { accepted: true, state: "pending" } : { accepted: true });
         }
-        if (pathname.endsWith("/assistant/chat")) {
-            chatRequests++; chatBodies.push(await req.json());
+        if (pathname.endsWith("/assistant/turns") && req.method === "POST") {
+            chatRequests++;
+            const body = await req.json();
+            chatBodies.push(body);
+            if (earlyStop) {
+                return new Promise<Response>((resolve) => {
+                    req.signal.addEventListener("abort", () => resolve(new Response(null, { status: 499 })), { once: true });
+                });
+            }
+            if (rejectChat) return Response.json({ code: 413, reason: "body_too_large" }, { status: 413, headers: { "X-Beeftv-Turn-Admission": "rejected" } });
+            if (ambiguousTurnFailure) return Response.json({ code: 500, reason: "internal_error" }, { status: 500 });
+            return ok({
+                admitted: true,
+                sessionId: liveScopeStream && user === "A" ? "session-A" : "s1",
+                turnId: liveScopeStream && user === "A" ? "live-A" : "t1",
+                requestId: body.requestId,
+                status: "running",
+            });
+        }
+        if (pathname.includes("/assistant/turns/") && pathname.endsWith("/stream")) {
+            streamRequests++;
             if (liveScopeStream && user === "A") {
                 return new Response(new ReadableStream({ start(controller) {
                     liveScopeStreamController = controller;
@@ -97,10 +129,6 @@ beforeAll(async () => {
                     controller.enqueue(enc.encode(JSON.stringify({ type: "text_delta", delta: "A流式内容" }) + "\n"));
                 } }), { headers: { "content-type": "application/x-ndjson" } });
             }
-            if (earlyStop) return new Response(new ReadableStream({ start(controller) {
-                req.signal.addEventListener("abort", () => { try { controller.close(); } catch { /* stream already closed */ } }, { once: true });
-            } }), { headers: { "content-type": "application/x-ndjson" } });
-            if (rejectChat) return Response.json({ code: 413, reason: "body_too_large" }, { status: 413, headers: { "X-Beeftv-Turn-Admission": "rejected" } });
             return new Response(new ReadableStream({ start(controller) {
                 req.signal.addEventListener("abort", () => { try { controller.close(); } catch { /* stream already closed */ } }, { once: true });
                 controller.enqueue(new TextEncoder().encode(JSON.stringify({ type: "text_delta", delta: "两个草案已创建。" }) + "\n"));
@@ -342,3 +370,68 @@ test("switching storage namespace reloads scoped open and width panel preference
         await context.close();
     }
 }, 15000);
+
+test("ambiguous submit failure resolved as not_found unlocks the composer immediately without deadlock", async () => {
+    ambiguousTurnFailure = true;
+    historyReportsNotFound = true;
+    const page = await browser.newPage();
+    try {
+        await page.goto(server.url.toString());
+        await page.getByRole("button", { name: "开始", exact: true }).click();
+        await page.getByTestId("error").filter({ hasText: "没有被助手受理" }).waitFor({ timeout: 5000 });
+        expect(lastHistoryRequestId).toBe(String(chatBodies[0]?.requestId || ""));
+        expect(await page.getByTestId("awaiting").innerText()).toBe("false");
+        expect(await page.getByTestId("can-retry").innerText()).toBe("true");
+        expect(await page.getByTestId("streaming").innerText()).toBe("false");
+        ambiguousTurnFailure = false;
+        await page.getByRole("button", { name: "重试", exact: true }).click();
+        await page.getByTestId("streamed").filter({ hasText: "两个草案已创建。" }).waitFor({ timeout: 5000 });
+        expect(chatRequests).toBe(2);
+    } finally {
+        await page.close();
+    }
+}, 15000);
+
+test("dismissError clears stale awaitingReceipt recovery and unlocks sending on legacy servers", async () => {
+    ambiguousTurnFailure = true;
+    historyReportsNotFound = false;
+    const page = await browser.newPage();
+    try {
+        await page.goto(server.url.toString());
+        await page.getByRole("button", { name: "开始", exact: true }).click();
+        await page.getByTestId("error").filter({ hasText: "未能确认完成" }).waitFor({ timeout: 5000 });
+        expect(await page.getByTestId("awaiting").innerText()).toBe("true");
+        await page.getByRole("button", { name: "知道了", exact: true }).click();
+        await page.waitForFunction(() => document.querySelector('[data-testid="awaiting"]')?.textContent === "false");
+        expect(await page.getByTestId("error").innerText()).toBe("");
+        expect(await page.getByTestId("can-retry").innerText()).toBe("true");
+        ambiguousTurnFailure = false;
+        await page.getByRole("button", { name: "开始", exact: true }).click();
+        await page.getByTestId("streamed").filter({ hasText: "两个草案已创建。" }).waitFor({ timeout: 5000 });
+        expect(chatRequests).toBe(2);
+    } finally {
+        await page.close();
+    }
+}, 15000);
+
+test("same-origin-fallback submits via POST /assistant/turns and observes via history without opening /stream", async () => {
+    observerMode = true;
+    const page = await browser.newPage();
+    try {
+        await page.goto(server.url.toString() + "?fallback-mode");
+        await page.waitForFunction(() => document.querySelector('[data-testid="streaming"]')?.textContent === "false");
+        await page.getByRole("button", { name: "开始", exact: true }).click();
+        await page.getByTestId("lifecycle").filter({ hasText: "模型暂时没响应，正在再试一次。" }).waitFor({ timeout: 5000 });
+        expect(streamRequests).toBe(0);
+        expect(chatRequests).toBe(1);
+        expect(await page.getByTestId("streaming").innerText()).toBe("true");
+        expect(await page.getByTestId("error").innerText()).toBe("");
+        observerSettled = true;
+        await page.getByTestId("history").filter({ hasText: "后台已完成" }).waitFor({ timeout: 8000 });
+        expect(await page.getByTestId("streaming").innerText()).toBe("false");
+        expect(await page.getByTestId("awaiting").innerText()).toBe("false");
+        expect(streamRequests).toBe(0);
+    } finally {
+        await page.close();
+    }
+}, 20000);

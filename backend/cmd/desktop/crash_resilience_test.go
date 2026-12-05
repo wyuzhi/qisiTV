@@ -257,3 +257,86 @@ func TestDesktopApplicationMenuIncludesSettingsShortcutOnDarwin(t *testing.T) {
 	app.mu.Unlock()
 	app.emitOpenSettings()
 }
+
+func TestUncleanShutdownCrashExportDefersUntilWorkspaceBootstrap(t *testing.T) {
+	dataDir := t.TempDir()
+	sentinel := crashSentinelPath(dataDir)
+	if err := os.WriteFile(sentinel, []byte(`{"pid":99999,"startedAt":"2026-01-01T00:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	app := newDesktopApp(dataDir)
+	app.downloadsDir = t.TempDir()
+	app.revealFile = func(string) error { return nil }
+	app.crashExportBootstrapWait = 5 * time.Second
+	app.crashExportPostSettleDelay = 25 * time.Millisecond
+	if err := app.start(context.Background()); err != nil {
+		t.Fatalf("desktop app start failed: %v", err)
+	}
+	defer func() { _ = app.stop(context.Background()) }()
+
+	// Immediately after start, the background crash bundle must NOT run before /workspace/bootstrap completes.
+	time.Sleep(120 * time.Millisecond)
+	if got := app.StartupState().LastCrashDiagnosticPath; got != "" {
+		t.Fatalf("expected crash diagnostics export to wait for workspace bootstrap, already got %q", got)
+	}
+
+	// Unauthorized 403 /api/workspace/bootstrap must NOT open the deferral gate.
+	unauthReq := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/workspace/bootstrap", nil)
+	unauthReq.RemoteAddr = "127.0.0.1:12345"
+	unauthRec := httptest.NewRecorder()
+	app.runtime().Handler().ServeHTTP(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusForbidden {
+		t.Fatalf("expected unauthorized bootstrap to return 403, got %d", unauthRec.Code)
+	}
+	time.Sleep(120 * time.Millisecond)
+	if got := app.StartupState().LastCrashDiagnosticPath; got != "" {
+		t.Fatalf("unauthorized 403 bootstrap must not trigger crash export, got %q", got)
+	}
+
+	// Simulate the frontend's authorized 200 /api/workspace/bootstrap call.
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1/api/workspace/bootstrap", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("Origin", "http://wails.localhost")
+	req.Header.Set("X-Desktop-Token", app.runtime().LaunchToken())
+	rec := httptest.NewRecorder()
+	app.runtime().Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/workspace/bootstrap failed: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if path := app.StartupState().LastCrashDiagnosticPath; path != "" {
+			if _, err := os.Stat(path); err != nil {
+				t.Fatalf("exported last-crash bundle missing at %s: %v", path, err)
+			}
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatal("deferred crash diagnostics export did not complete after /api/workspace/bootstrap")
+}
+
+func TestUncleanShutdownCrashExportSkipsWhenBootstrapTimesOut(t *testing.T) {
+	dataDir := t.TempDir()
+	sentinel := crashSentinelPath(dataDir)
+	if err := os.WriteFile(sentinel, []byte(`{"pid":99999,"startedAt":"2026-01-01T00:00:00Z"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app := newDesktopApp(dataDir)
+	app.downloadsDir = t.TempDir()
+	app.revealFile = func(string) error { return nil }
+	app.crashExportBootstrapWait = 60 * time.Millisecond
+	app.crashExportPostSettleDelay = 10 * time.Millisecond
+	if err := app.start(context.Background()); err != nil {
+		t.Fatalf("desktop app start failed: %v", err)
+	}
+	defer func() { _ = app.stop(context.Background()) }()
+
+	// Even after crashExportBootstrapWait elapses with no 2xx bootstrap, background export must NOT start.
+	time.Sleep(180 * time.Millisecond)
+	if got := app.StartupState().LastCrashDiagnosticPath; got != "" {
+		t.Fatalf("expected crash export to skip on bootstrap timeout, got %q", got)
+	}
+}

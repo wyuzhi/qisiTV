@@ -185,17 +185,17 @@ beforeAll(async () => {
             if (rejectNextUndo) { rejectNextUndo = false; return Response.json({ code: 409, reason: "canvas_changed_since_turn" }, { status: 409 }); }
             return ok({ revision: 3 });
         }
-        if (pathname.endsWith("/assistant/chat")) {
+        if (pathname.endsWith("/assistant/turns") && req.method === "POST") {
             const body = await req.json(); chats.push(body);
             const mainChange = { revisionBefore: 1, revisionAfter: 2, createdNodeIds: ["main-new"], updatedNodeIds: [], deletedNodeIds: ["gone"], createdEdgeIds: [], deletedEdgeIds: ["old-edge"] };
             const change = body.message === "改两个画布" ? { ...mainChange, canvasChanges: [
                 { ...mainChange, canvasId: "input-canvas", operationIds: ["op1"] },
                 { revisionBefore: 4, revisionAfter: 5, createdNodeIds: ["other-new"], updatedNodeIds: [], createdEdgeIds: [], timelineUpdated: true, canvasId: "other-canvas", operationIds: ["op2"] },
             ] } : null;
-            const turn = { turnId: "t" + chats.length, userText: body.message, permissionMode: body.permissionMode, selectedNodeIds: [], reply: "已读取提供的参考素材。", attachments: body.attachments, skills: body.skills,
+            const turn = { turnId: "t" + chats.length, requestId: body.requestId, sessionId: body.sessionId || serverSessionId, userText: body.message, permissionMode: body.permissionMode, selectedNodeIds: [], reply: "已读取提供的参考素材。", attachments: body.attachments, skills: body.skills,
                 toolCalls: [], proposals: [], change, error: null, cancelled: false, createdAt: "2026-10-08" };
             turns.push(turn);
-            return new Response(JSON.stringify({ type: "turn_end", ...turn }) + "\n", { headers: { "content-type": "application/x-ndjson" } });
+            return ok({ admitted: true, sessionId: turn.sessionId, turnId: turn.turnId, requestId: body.requestId, status: "settled", record: { type: "turn_end", ...turn } });
         }
         if (pathname.startsWith("/api/")) return ok({});
         return new Response('<html><meta name="viewport" content="width=device-width"><style>:root{--background:#fff;--foreground:#222;--muted:#f4f4f4;--muted-foreground:#666;--border:#ddd;--card:#fff;--fs-body:14px}*{box-sizing:border-box}body{margin:0}</style><link rel="stylesheet" href="/harness.css"><div id="root"></div><script type="module" src="/harness.js"></script></html>', { headers: { "content-type": "text/html" } });
@@ -349,7 +349,7 @@ test("native-local Sidebar publishes accepted uploads for immediate @ reuse, and
     await page.getByRole("textbox", { name: "给助手的消息" }).fill("@reuse");
     await page.locator('.canvas-resource-mention-item').getByText("reuse.jpg", { exact: true }).click();
     const before = chats.length;
-    const sent = page.waitForResponse(response => response.url().endsWith("/assistant/chat"));
+    const sent = page.waitForResponse(response => response.url().endsWith("/assistant/turns"));
     await page.getByRole("button", { name: "发送", exact: true }).click();
     await sent;
     await page.getByText("已读取提供的参考素材。", { exact: true }).last().waitFor();
@@ -400,7 +400,7 @@ test("permission choices persist; trusted active mode locks the turn and supplem
     await selector.click();
     await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').getByText("完全访问", { exact: true }).click();
     await page.getByRole("textbox", { name: "给助手的消息" }).fill("查看全部项目");
-    const sent = page.waitForResponse(response => response.url().endsWith("/assistant/chat"));
+    const sent = page.waitForResponse(response => response.url().endsWith("/assistant/turns"));
     await page.getByRole("button", { name: "发送", exact: true }).click(); await sent;
     expect(chats.at(-1)?.permissionMode).toBe("full-access");
     await page.reload();
@@ -506,7 +506,7 @@ for (const mode of ["markdown", "zip"] as const) {
         await page.getByRole("button", { name: "咖啡审片 · 2.0", exact: true }).waitFor();
         expect(skillInstalls.at(-1)).toEqual({ sourceType: mode, isPrivate: "true", fileName: mode === "zip" ? "coffee.zip" : "SKILL.md" });
         await page.getByRole("textbox", { name: "给助手的消息" }).fill("请审查咖啡短片");
-        const sent = page.waitForResponse(response => response.url().endsWith("/assistant/chat"));
+        const sent = page.waitForResponse(response => response.url().endsWith("/assistant/turns"));
         await page.getByRole("button", { name: "发送", exact: true }).click(); await sent;
         expect(chats.at(-1)?.skills).toEqual([{ skillId: "coffee", versionId: "coffee-v2", contentHash: "b".repeat(64) }]);
         await page.close();
@@ -733,7 +733,7 @@ test("real Sidebar attaches arbitrary document files without polluting asset lib
     });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.getByRole("textbox", { name: "给助手的消息" }).fill("按这些文档拆解镜头");
-    const sent = page.waitForResponse(response => response.url().endsWith("/assistant/chat"));
+    const sent = page.waitForResponse(response => response.url().endsWith("/assistant/turns"));
     await page.getByRole("button", { name: "发送", exact: true }).click();
     await sent;
     await page.getByText("已读取提供的参考素材。", { exact: true }).last().waitFor();
@@ -936,7 +936,7 @@ test("slash / skill picker mounts skill with Enter without submitting and compos
     await menu.waitFor({ state: "hidden" });
     await page.getByRole("button", { name: "移除技能 分镜检查", exact: true }).waitFor();
 
-    const sent = page.waitForResponse(response => response.url().endsWith("/assistant/chat"));
+    const sent = page.waitForResponse(response => response.url().endsWith("/assistant/turns"));
     await page.getByRole("button", { name: "发送", exact: true }).click();
     await sent;
     expect(chats.at(-1)?.message).toContain("@[node:n1]");

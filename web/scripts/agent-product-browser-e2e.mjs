@@ -286,11 +286,11 @@ async function main() {
         // 画布 SSE 在路由/画布切换时被主动关闭，对话流在用户点「停止」时被主动取消：
         // 两者都是预期取消，单独记录；其余网络失败一律算失败。
         if (aborted && request.url().includes("/events")) { cancelledRequests.push(`events ${request.url().slice(-40)}`); return; }
-        if (aborted && request.url().includes("/api/assistant/chat")) { cancelledRequests.push("assistant/chat stop"); return; }
+        if (aborted && (request.url().includes("/api/assistant/chat") || request.url().includes("/api/assistant/turns"))) { cancelledRequests.push("assistant/turns stop"); return; }
         if (!aborted) failedRequests.push(`${request.method()} ${request.url().slice(0, 120)} ${request.failure()?.errorText || ""}`);
     });
     page.on("response", async (response) => {
-        if (!response.url().includes("/api/assistant/chat")) return;
+        if (!response.url().includes("/api/assistant/chat") && !response.url().includes("/stream")) return;
         try {
             const text = await response.text();
             const events = text.split("\n").map((line) => line.trim()).filter(Boolean)
@@ -307,7 +307,7 @@ async function main() {
             });
         } catch { /* 流被取消，无完整响应体 */ }
     });
-    page.on("request", (request) => { if (request.url().includes("/api/assistant/chat")) chatBodies.push(request.postData() || ""); });
+    page.on("request", (request) => { if ((request.url().includes("/api/assistant/chat") || request.url().endsWith("/api/assistant/turns")) && request.method() === "POST") chatBodies.push(request.postData() || ""); });
 
     try {
         await page.goto(`http://127.0.0.1:${WEB_PORT}/canvas/${canvasA}`, { waitUntil: "domcontentloaded" });

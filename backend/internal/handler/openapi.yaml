@@ -566,6 +566,34 @@ paths:
           description: 信封 data.token 为绑定当前 owner 的短期限凭据，data.expiresAt 为到期时间；只应保存在内存里并在到期前续签
         "403":
           description: 非本机同源，或既没有 owner 凭据也没有显式本地引导
+  /assistant/turns:
+    post:
+      tags: [assistant]
+      summary: 提交一轮助手对话（命令式短连接 JSON）
+      description: |
+        与观测流彻底分离：只完成鉴权、画布归属、轮前快照与 Durable 持久提交，立即返回
+        { admitted, sessionId, turnId, requestId, submissionId, status, record? }。
+        宿主在持久提交之前拒单时显式返回 X-Beeftv-Turn-Admission: rejected。
+      responses:
+        "200":
+          description: 信封 data 含已接纳回合的身份与状态
+        "403":
+          description: 缺少或过期的 UI 会话凭据
+        "409":
+          description: 当前会话正在执行其他回合（session_busy）
+        "503":
+          description: 宿主未就绪或模型未配置
+  /assistant/turns/{turnId}/stream:
+    get:
+      tags: [assistant]
+      summary: 只读观测指定回合的实时事件流（NDJSON）
+      description: |
+        纯只读观测已提交回合的实时进度与终态 turn_end；断开或重连不影响持久回合执行。
+      responses:
+        "200":
+          description: application/x-ndjson 事件流
+        "404":
+          description: 回合不存在（turn_not_found）
   /assistant/chat:
     post:
       tags: [assistant]

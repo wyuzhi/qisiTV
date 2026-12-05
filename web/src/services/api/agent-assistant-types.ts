@@ -423,6 +423,7 @@ export type AgentTurnEnd = {
     proposalsInvalidated?: boolean;
     type: "turn_end";
     turnId?: string;
+    requestId?: string;
     traceId?: string;
     /** Go-confirmed generation continuation identity, never inferred from text. */
     continuationId?: string;
@@ -453,6 +454,7 @@ export type AgentTurnEnd = {
 export type AssistantTurn = {
     proposalsInvalidated?: boolean;
     turnId: string;
+    requestId?: string;
     traceId?: string;
     continuationId?: string;
     permissionMode?: AssistantPermissionMode;
@@ -504,8 +506,21 @@ export type AssistantSessionList = {
     sessions: AssistantSessionSummary[];
 };
 
+export type AssistantRequestStatus = "running" | "settled" | "not_found" | "unknown";
+
+export type SubmittedAssistantTurn = {
+    admitted: true;
+    sessionId: string;
+    turnId: string;
+    requestId: string;
+    submissionId?: number | null;
+    status: "running" | "settled";
+    record?: AgentTurnEnd | null;
+};
+
 export type AssistantHistory = {
     sessionId: string;
+    requestStatus?: AssistantRequestStatus;
     plan?: AssistantPlan | null;
     pausedTurnReason?: string | null;
     thinkingLevel?: AssistantThinkingLevel;

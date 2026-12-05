@@ -47,13 +47,18 @@ beforeAll(async () => {
         if (pathname.endsWith("/assistant/sessions/activate")) { currentSession = (await req.json()).sessionId; return ok({ sessionId: currentSession }); }
         if (pathname.endsWith("/assistant/history")) return ok({ sessionId: currentSession, turns: currentSession === "s1" ? [{ ...turn, toolCalls: historyToolCalls }] : [],
             ...(streamActive ? { active: { turnId: "live-turn", requestId: "live-request", userText: "开始实时制作", selectedNodeIds: [], status: "running", streamed: liveText, lifecycle: liveLifecycle }, plan: livePlan } : currentSession === "s1" && !clearPlan ? { plan } : {}) });
-        if (pathname.endsWith("/assistant/chat")) {
+        if (pathname.endsWith("/assistant/turns") && req.method === "POST") {
             const body = await req.json(); chats.push(body);
             if (body.message === "开始实时制作") {
                 streamActive = true;
-                return new Response(new ReadableStream<Uint8Array>({ start(controller) { liveStream = controller; onChatStarted(); } }), { headers: { "content-type": "application/x-ndjson" } });
+                return ok({ admitted: true, sessionId: currentSession, turnId: "live-turn", requestId: body.requestId, status: "running" });
             }
-            return new Response(JSON.stringify({ type: "turn_end", ...turn, turnId: `t${chats.length + 1}`, reply: "首帧检查完成", proposals: [], plan: clearNextPlan ? null : { ...plan, goal: "首帧已检查", items: plan.items.map(item => ({ ...item, status: "done" })) } }) + "\n", { headers: { "content-type": "application/x-ndjson" } });
+            const turnId = `t${chats.length + 1}`;
+            const settledRecord = { type: "turn_end", ...turn, turnId, requestId: body.requestId, sessionId: currentSession, reply: "首帧检查完成", proposals: [], plan: clearNextPlan ? null : { ...plan, goal: "首帧已检查", items: plan.items.map(item => ({ ...item, status: "done" })) } };
+            return ok({ admitted: true, sessionId: currentSession, turnId, requestId: body.requestId, status: "settled", record: settledRecord });
+        }
+        if (pathname.includes("/assistant/turns/") && pathname.endsWith("/stream")) {
+            return new Response(new ReadableStream<Uint8Array>({ start(controller) { liveStream = controller; onChatStarted(); } }), { headers: { "content-type": "application/x-ndjson" } });
         }
         if (pathname.startsWith("/api/")) return ok({});
         return new Response('<html><meta name="viewport" content="width=device-width"><style>:root{--background:#fff;--foreground:#222;--muted:#f4f4f4;--muted-foreground:#666;--border:#ddd;--card:#fafafa;--fs-body:14px;--radius-lg:12px}*{box-sizing:border-box}body{margin:0}</style><link rel="stylesheet" href="/harness.css"><div id="root"></div><script type="module" src="/harness.js"></script></html>', { headers: { "content-type": "text/html" } });

@@ -50,7 +50,7 @@ beforeAll(async () => {
         if (path.endsWith("/assistant/status")) return ok({ available: true, model: { id: saved.assistantModel.split("::")[1], channelId: "beeftv" } });
         if (path.endsWith("/assistant/history")) return ok({ sessionId: "s1", turns: [] });
         if (path.endsWith("/assistant/sessions")) return ok({ sessionId: "s1", sessions: [] });
-        if (path.endsWith("/assistant/chat")) { submitted.push(saved.assistantModel); return new Response(JSON.stringify({ type: "turn_end", turnId: "t1", reply: "synthetic", toolCalls: [], proposals: [] }) + "\n"); }
+        if (path.endsWith("/assistant/turns") && req.method === "POST") { const body = await req.json().catch(() => ({})); submitted.push(saved.assistantModel); return ok({ admitted: true, sessionId: "s1", turnId: "t1", requestId: body.requestId, status: "settled", record: { type: "turn_end", turnId: "t1", sessionId: "s1", reply: "synthetic", toolCalls: [], proposals: [], error: null, cancelled: false } }); }
         if (path.startsWith("/api/")) return ok({});
         return new Response('<html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/harness.css"><div id="root"></div><script type="module" src="/harness.js"></script></html>', { headers: { "Content-Type": "text/html" } });
     } });

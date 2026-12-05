@@ -32,7 +32,7 @@ import {
 
 export * from "./agent-assistant-types";
 export { ensureAgentUiSession, resetAgentUiSession };
-export { streamAgentChat, cancelAgentChat, steerAgentChat } from "./agent-assistant-stream";
+export { submitAssistantTurn, observeAssistantTurnStream, streamAgentChat, cancelAgentChat, steerAgentChat } from "./agent-assistant-stream";
 
 // 与服务端技能脚本最大超时一致，另留出排队和结果回传时间。
 const SKILL_SCRIPT_MAX_TIMEOUT_SEC = 1800;
@@ -200,13 +200,15 @@ export async function deleteAssistantSession(canvasIdOrSessionId: string, maybeS
     );
 }
 
-export async function getAssistantHistory(canvasId: string, sessionId?: string): Promise<AssistantHistory> {
+export async function getAssistantHistory(canvasId: string, sessionId?: string, requestId?: string): Promise<AssistantHistory> {
     const query = new URLSearchParams({ canvasId });
     if (sessionId) query.set("sessionId", sessionId);
+    if (requestId) query.set("requestId", requestId);
     const data = await http.get<AssistantHistory>(`/assistant/history?${query.toString()}`, await assistantReadConfig());
     if (!data || !Array.isArray(data.turns)) throw new Error("没能读取对话，请重试");
     return {
         sessionId: data.sessionId || sessionId || "",
+        ...(data.requestStatus ? { requestStatus: data.requestStatus } : {}),
         active: data.active,
         plan: data.plan ?? null,
         pausedTurnReason: data.pausedTurnReason ?? null,

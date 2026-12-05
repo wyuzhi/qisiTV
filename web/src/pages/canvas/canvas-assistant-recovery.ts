@@ -27,6 +27,8 @@ export type PendingAssistantRecovery = {
     text: string;
     selectedNodeIds: string[];
     turnId?: string;
+    requestId?: string;
+    admitted?: boolean;
 };
 
 export type AssistantTurnStatus = {
@@ -237,7 +239,7 @@ export function applyHistoryActiveTurn(run: CanvasRun, history: AssistantHistory
         run.toolPreviews = Array.isArray(active.toolPreviews) ? active.toolPreviews : [];
     }
     run.supplements = active.supplementInputs?.length ? active.supplementInputs.map(input => ({ text: input.message, attachments: input.attachments, skills: input.skills, status: "accepted" })) : (active.supplements || []).map(text => ({ text, status: "accepted" }));
-    run.recovery = { sessionId: nextSession, turnId: active.turnId, knownTurnIds: history.turns.map(turn => turn.turnId), text: active.userText, selectedNodeIds: active.selectedNodeIds || [] };
+    run.recovery = { sessionId: nextSession, turnId: active.turnId, requestId: active.requestId, admitted: true, knownTurnIds: history.turns.map(turn => turn.turnId), text: active.userText, selectedNodeIds: active.selectedNodeIds || [] };
     run.requestId = active.requestId ?? null;
     run.error = null;
 }
@@ -282,13 +284,46 @@ export function shouldReloadPausedAssistantTurn(
     return assistantStatusResumeKey(status) !== (observedStatusKey ?? "");
 }
 
-/** Only a new, unambiguous receipt in the sending session can settle a lost stream. */
+/**
+ * 优先按后端权威 requestId / turnId 精确识别已结算回合；
+ * 仅当历史数据缺失 requestId（兼容旧记录或测试替身）时，才退回单一新增回合匹配。
+ */
 export function findRecoveredAssistantTurn(pending: PendingAssistantRecovery | null, history: AssistantHistory) {
-    if (!pending?.sessionId || pending.sessionId !== history.sessionId) return undefined;
+    if (!pending) return undefined;
+    if (pending.requestId) {
+        const byRequest = history.turns.find((turn) => turn.requestId === pending.requestId);
+        const sameOrHandoffSession = !pending.sessionId
+            || pending.sessionId === history.sessionId
+            || (!pending.sessionId.startsWith("durable:") && Boolean(history.sessionId?.startsWith("durable:")));
+        if (byRequest && sameOrHandoffSession) return byRequest;
+    }
+    if (!pending.sessionId || pending.sessionId !== history.sessionId) return undefined;
+    if (pending.turnId) {
+        const byTurn = history.turns.find((turn) => turn.turnId === pending.turnId);
+        if (byTurn) return byTurn;
+    }
     const known = new Set(pending.knownTurnIds);
     const fresh = history.turns.filter((turn) => !known.has(turn.turnId) && (!pending.turnId || turn.turnId === pending.turnId));
     if (fresh.length !== 1) return undefined;
     const turn = fresh[0];
     if (turn.userText !== pending.text || JSON.stringify([...(turn.selectedNodeIds || [])].sort()) !== JSON.stringify([...pending.selectedNodeIds].sort())) return undefined;
     return turn;
+}
+
+export type HistoryRecoveryResolution =
+    | { kind: "settled"; turn: AssistantTurn }
+    | { kind: "active" }
+    | { kind: "not_admitted" }
+    | { kind: "pending" };
+
+/** 根据权威历史快照判定当前挂起发送的真实状态，避免前端靠猜把输入框永久锁死。 */
+export function resolveHistoryRecovery(pending: PendingAssistantRecovery | null, history: AssistantHistory): HistoryRecoveryResolution {
+    const recovered = findRecoveredAssistantTurn(pending, history);
+    if (recovered) return { kind: "settled", turn: recovered };
+    if (history.active) return { kind: "active" };
+    const sameSession = !pending?.sessionId || history.sessionId === pending.sessionId;
+    if (pending && pending.admitted !== true && sameSession && history.requestStatus === "not_found") {
+        return { kind: "not_admitted" };
+    }
+    return { kind: "pending" };
 }

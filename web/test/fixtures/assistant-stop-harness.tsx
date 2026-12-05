@@ -3,9 +3,11 @@ import { createRoot } from "react-dom/client";
 import { useCanvasAssistant } from "@/pages/canvas/use-canvas-assistant";
 import { setActiveUserScope } from "@/lib/user-scope";
 import { hydrateModelConfig } from "@/services/model-config-repository";
+import { updateDesktopBootSnapshot } from "@/services/workspace-startup-state";
 
 await hydrateModelConfig();
 if (location.search.includes("scope-test")) { document.cookie = "test-user=A"; setActiveUserScope("user-A"); }
+if (location.search.includes("fallback-mode")) { updateDesktopBootSnapshot({ transportMode: "same-origin-fallback", streamAvailable: false }); }
 
 
 function Harness() {
@@ -24,6 +26,7 @@ function Harness() {
         <button onClick={() => void assistant.send("只创建草案", [])}>开始</button>
         <button onClick={() => void assistant.stop()}>停止</button>
         <button onClick={() => assistant.retryLast()}>重试</button>
+        <button onClick={() => assistant.dismissError()}>知道了</button>
         <output data-testid="can-retry">{String(assistant.canRetry)}</output>
         <button onClick={() => void assistant.reloadHistory()}>重新读取</button>
         <output data-testid="pending">{assistant.pendingUserText || ""}</output>

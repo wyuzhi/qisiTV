@@ -250,6 +250,33 @@ export function createDurableSessionStore({
     const admitted = await entry.harness.commit((tx) => tx.submissionByRequest(entry.root.id, requestId), CTX);
     return admitted ? entry.harness.submission(admitted.id, CTX) : null;
   }
+  async function lookupRequestStatus(entry, requestId) {
+    const cleanRequestId = String(requestId || '').trim();
+    if (!cleanRequestId || !entry || !entry.root || !entry.harness) return 'unknown';
+    let doc;
+    try {
+      doc = await state(entry);
+    } catch {
+      return 'unknown';
+    }
+    if (!doc) return 'unknown';
+    if (doc.active?.requestId === cleanRequestId) return 'running';
+    if ((doc.turns || []).some((turn) => turn?.requestId === cleanRequestId)) return 'settled';
+    let submission;
+    try {
+      submission = await officialSubmission(entry, cleanRequestId);
+    } catch {
+      return 'unknown';
+    }
+    if (!submission) return 'not_found';
+    try {
+      const subStatus = await submission.status(CTX);
+      if (subStatus?.status === 'done' || subStatus?.status === 'unanswered') return 'settled';
+      return 'running';
+    } catch {
+      return 'unknown';
+    }
+  }
   const skillController = createDurableSkillController({
     skills,
     state,
@@ -731,6 +758,7 @@ export function createDurableSessionStore({
     busyState,
     createSession,
     handoffSession,
+    handoffSessionId,
     activateSession,
     withSession,
     getOpenCount,
@@ -759,6 +787,7 @@ export function createDurableSessionStore({
     clearCorruptPointer,
     historyOf,
     history,
+    lookupRequestStatus,
     status,
     recordEvent,
     listCanvasSessions,

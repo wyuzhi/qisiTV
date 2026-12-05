@@ -8,16 +8,15 @@ import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
 import { createModels } from '@earendil-works/pi-ai/models';
-import { createDurableSessionStore, durableLifecycleState, durableStreamEvents, isCorruptSessionArtifactError, isDurableSessionId, publicDurableTurn, TRANSIENT_UNRESUMABLE_REASONS } from './durable-session-owner.mjs';
+import { createDurableSessionStore, durableLifecycleState, durableStreamEvents, isCorruptSessionArtifactError, isDurableSessionId } from './durable-session-owner.mjs';
 import { createDurableTurnProjection } from './durable-turn-projection.mjs';
-import { attachParkedStreamHeartbeat, handleSignalsRoute, updateParkedToolsState } from './durable-signals.mjs';
+import { handleSignalsRoute, updateParkedToolsState } from './durable-signals.mjs';
 import { createDurableTurnBudget } from './durable-turn-budget.mjs';
-import { appendExternalReferencesToContent, parseHostBaseUrlEnv, parseHostHeadersEnv, providerRegistration, providerUnavailableReason,
-  turnContextPrefix, unflushedSessionHistory, toolCallCapabilityContext } from './canvas-turn.mjs';
+import { appendExternalReferencesToContent, parseHostBaseUrlEnv, parseHostHeadersEnv, providerRegistration, providerUnavailableReason } from './canvas-turn.mjs';
 import { createDurableRequestBudget } from './durable-request-budget.mjs';
 import { createOperationBridge } from './operation-bridge.mjs';
 import { createLegacyHistory } from './session-owner.mjs';
-import { attachmentContent, mediaCapabilityContext } from './media-content.mjs';
+import { attachmentContent } from './media-content.mjs';
 import { createNativePartStore } from './native-part-store.mjs';
 import { createDispatchDiagnostics } from './dispatch-diagnostics.mjs';
 import { createPluginPackageController } from './plugin-packages.mjs';
@@ -25,6 +24,7 @@ import { createMcpServerController } from './mcp-servers.mjs';
 import { createModelFetchProxy, wrapProviderWithModelFetch } from './model-fetch-proxy.mjs';
 import { closeSharedPhotonImages } from './shared-photon-images.mjs';
 import { handleEventsRoute } from './events-route.mjs';
+import { createTurnRouteHandlers } from './turn-routes.mjs';
 import { openHostTelemetry } from './durable-telemetry.mjs';
 import {
   authorized as checkAuthorized,
@@ -431,6 +431,22 @@ function anySessionBusy() {
   return false;
 }
 
+const turnRoutes = createTurnRouteHandlers({
+  durable,
+  legacy,
+  ops,
+  currentId,
+  liveEntry,
+  followDurable,
+  waitForDurableProjection,
+  ensureDescriptorsLoaded,
+  syncExtensionsIfChanged,
+  getProviderReason: () => providerReason,
+  modelApi: MODEL_API,
+  modelId: MODEL_ID,
+  parkedHeartbeatMs: PARKED_HEARTBEAT_MS,
+});
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   const auth = authorized(req);
@@ -653,88 +669,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (req.method === 'GET' && url.pathname === '/history') {
-      const canvasId = String(url.searchParams.get('canvasId') || '').trim();
-      const requested = String(url.searchParams.get('sessionId') || '').trim();
-      if (!canvasId) { respond(res, 400, { code: 400, reason: 'invalid_request' }); return; }
-      const cwd = legacy.canvasWorkspace(canvasId);
-      const sessionDir = legacy.canvasSessionDir(canvasId);
-      const readDurableHistoryEntry = async (entry, { isMounted = true } = {}) => {
-        const recovery = isMounted
-          ? await durable.recoverForRead(entry)
-          : await durable.inspectReadOnlyEntry(entry);
-        if (isMounted && recovery.submission) {
-          followDurable(entry, recovery.submission);
-          await waitForDurableProjection(entry);
-        } else if (isMounted && entry.waiters > 0) {
-          await waitForDurableProjection(entry);
-        }
-        const value = await durable.historyOf(entry);
-        if (recovery.unresumableTurn && value.active?.requestId === recovery.unresumableTurn.requestId) {
-          value.turns = [...value.turns, recovery.unresumableTurn];
-          value.active = null;
-          if (recovery.unresumableReason && TRANSIENT_UNRESUMABLE_REASONS.has(recovery.unresumableReason)) {
-            value.pausedTurnReason = recovery.unresumableReason;
-          }
-        }
-        const ownsProjection = Boolean(isMounted && value.active && entry.turnProjectionTurnId && value.active.turnId === entry.turnProjectionTurnId);
-        if (ownsProjection && entry.lifecycle) value.active.lifecycle = entry.lifecycle;
-        if (ownsProjection && entry.parkedTools?.length > 0 && !value.active.parkedTools?.length) {
-          value.active.parked = true;
-          value.active.parkedTools = [...entry.parkedTools];
-        }
-        if (ownsProjection && entry.turnProjection?.initialized) value.active.streamed = entry.turnProjection.text;
-        // 重开面板时正在进行的这一轮也要能看到已收到的思考，与实时流同形。
-        // 投影初始化之后思考是权威值：清空后必须写空数组，轮询才能撤掉上一次读到的旧思考；
-        // 没拿到初始投影时仍然省略字段，不把尚未观测到的状态当成确定空值。
-        if (ownsProjection && entry.turnProjection?.initialized) value.active.reasoning = entry.turnProjection.reasoning;
-        if (ownsProjection && entry.liveToolPreviews?.length > 0 && !value.active.toolPreviews?.length) {
-          value.active.toolPreviews = entry.liveToolPreviews;
-        }
-        return value;
-      };
-      const readMountedDurableHistory = async (targetSessionId, preloadedEntry = null) => {
-        const live = preloadedEntry || liveEntry(canvasId);
-        const entry = live?.sessionId === targetSessionId
-          ? live
-          : await durable.activateSession(canvasId, targetSessionId, { publishPointer: false });
-        return readDurableHistoryEntry(entry, { isMounted: true });
-      };
-      let sessionId = requested;
-      if (requested) {
-        if (isDurableSessionId(requested)) {
-          if (requested !== currentId(canvasId) && liveEntry(canvasId)?.sessionId !== requested) {
-            respond(res, 200, await durable.withSession(canvasId, requested, (entry, isMounted) => readDurableHistoryEntry(entry, { isMounted })));
-            return;
-          }
-          respond(res, 200, await readMountedDurableHistory(requested)); return;
-        }
-      } else {
-        const pointerAtRead = currentId(canvasId);
-        let skipSessionId = '';
-        if (pointerAtRead && isDurableSessionId(pointerAtRead)) {
-          try {
-            respond(res, 200, await readMountedDurableHistory(pointerAtRead)); return;
-          } catch (error) {
-            if (!isCorruptSessionArtifactError(error) && error?.reason !== 'session_not_found') throw error;
-            skipSessionId = pointerAtRead;
-          }
-        }
-        const resolved = await durable.resolveCurrentSession(canvasId, { persist: false, activateDurable: false, skipSessionId });
-        if (!resolved.sessionId) { respond(res, 200, { sessionId: null, turns: [] }); return; }
-        if (resolved.kind === 'durable') {
-          respond(res, 200, await readMountedDurableHistory(resolved.sessionId, resolved.entry));
-          return;
-        }
-        sessionId = resolved.sessionId;
-      }
-      const file = SessionManager.findById(cwd, sessionId, sessionDir);
-      if (!file) {
-        const active = durable.sessions.get(canvasId)?.sessionId || currentId(canvasId) || '';
-        const empty = unflushedSessionHistory(sessionId, active);
-        if (empty) { respond(res, 200, empty); return; }
-        respond(res, 404, { code: 404, reason: 'session_not_found' }); return;
-      }
-      respond(res, 200, { sessionId, turns: legacy.turnEntries(SessionManager.open(file, sessionDir, cwd)) });
+      await turnRoutes.handleHistoryRoute(url, res);
       return;
     }
     if (req.method === 'POST' && url.pathname === '/cancel') {
@@ -862,72 +797,28 @@ const server = http.createServer(async (req, res) => {
       });
       return;
     }
+    if (req.method === 'POST' && url.pathname === '/turns') {
+      await turnRoutes.handleTurnsRoute(req, res);
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/turns/stream') {
+      await turnRoutes.handleTurnStreamRoute(url, res);
+      return;
+    }
     if (req.method === 'POST' && url.pathname === '/chat') {
-      const body = await readJsonBody(req);
-      const canvasId = String(body.canvasId || '').trim();
-      const userText = String(body.message || '').trim();
-      const turnId = String(body.turnId || '').trim();
-      const revisionBefore = Number(body.revisionBefore || 0);
-      const requestedSessionId = String(body.sessionId || '').trim();
-      const chosen = requestedSessionId || currentId(canvasId);
-	  if (body.continuationId && (!requestedSessionId || chosen !== currentId(canvasId))) { respond(res,409,{reason:'session_not_current'}); return; }
-      if (!canvasId || (!userText && !body.attachments?.length) || !turnId) { respond(res,400,{reason:'invalid_request'}); return; }
-      if (providerReason) { respond(res,503,{reason:providerReason}); return; }
-      // A Stop naming this request, from before its arrival until the official submit, cancels it (durable submit).
-      const requestId = body.requestId || turnId;
-      // 权限只由 Go 回合记录决定：宿主和模型都不能自报。
-      const authority=await ops.opsRequest('GET',`/assistant/runtime/turns/${encodeURIComponent(turnId)}`);
-      if(authority.canvasId!==canvasId || authority.open===false) throw Object.assign(new Error('turn_not_open'),{reason:'turn_not_open'});
-      body.permissionMode=authority.permissionMode || 'canvas';
-      await ensureDescriptorsLoaded().catch((error) => {
-        console.error(`agent-host: 回合前能力发现重试失败：${error?.message || error}`);
-      });
-      if (!body.continuationId) {
-        await syncExtensionsIfChanged();
-      }
-      // 只有 Durable 一套执行运行时：选中的是 Durable 会话就直接接上；否则（旧 JSONL 会话或尚无会话）
-      // 新建一条 Durable 会话，并用旧会话文本作为交接说明开头。
-      const entry = body.continuationId
-        ? await durable.ensureCurrentSession(canvasId, chosen)
-        : await durable.ensureSession(canvasId, requestedSessionId, { handoffLegacy: true });
-      const content = await attachmentContent(body,turnId,ops.opsRequest);
-      content[0].text = `${turnContextPrefix(body)}\n${mediaCapabilityContext({ api: MODEL_API, modelId: MODEL_ID })}\n${toolCallCapabilityContext({ api: MODEL_API, modelId: MODEL_ID })}\n${content[0].text}`;
-      let result = null;
-      const submission = await durable.submit(
-        entry,
-        {...body,content,userText,revisionBefore,requestId},
-        { onSubmitted: (sub) => { result = followDurable(entry, sub); } },
-      );
-      res.durableTurn = true;
-      res.writeHead(200,{'Content-Type':'application/x-ndjson'});
-      sendLine(res, { type: 'session', sessionId: entry.sessionId, turnId });
-      if (!submission) {
-        // Stopped before the official submit (now or on an earlier send): answer with its stopped record.
-        const record = (await durable.history(canvasId,entry.sessionId)).turns.find((turn) => turn.requestId === requestId);
-        sendLine(res,{...record,type:'turn_end',persistence:entry.persistence,sessionId:entry.sessionId}); res.end(); return;
-      }
-      if (!result) result = followDurable(entry,submission);
-      const listener = payload=>{ if (!res.destroyed) sendLine(res,payload); };
-      entry.listeners.add(listener);
-      // A repeated request re-attaches to a running turn: show its current progress first.
-      if (entry.turnProjection.initialized) listener({ type: 'text_snapshot', text: entry.turnProjection.text });
-      if (entry.turnProjection.reasoning.length) listener({ type: 'reasoning_snapshot', segments: entry.turnProjection.reasoning });
-      listener({ type: 'plan', plan: entry.livePlan });
-      if (entry.liveToolPreviews?.length) listener({ type: 'tool_previews', items: entry.liveToolPreviews });
-      if (entry.lifecycle) listener(entry.lifecycle);
-      for (const parked of entry.parkedTools || []) {
-        listener({ type: 'tool_parked', ...parked });
-      }
-      const detach = attachParkedStreamHeartbeat(res, entry, { turnId, intervalMs: PARKED_HEARTBEAT_MS, listener });
-      try {
-        const record = await result;
-        if (!res.destroyed) { sendLine(res,{...publicDurableTurn(record),type:'turn_end',persistence:entry.persistence,sessionId:entry.sessionId}); res.end(); }
-      } finally { detach(); }
+      await turnRoutes.handleChatRoute(req, res);
       return;
     }
     respond(res, 404, { code: 404, reason: 'not_found' });
   } catch (error) {
+    if (!res.headersSent && req._turnAdmissionPending && !req._turnActiveCommitted) {
+      res.setHeader('X-Beeftv-Turn-Admission', 'rejected');
+    }
     if (error?.tooLarge) { respond(res, 413, { code: 413, reason: 'body_too_large' }); return; }
+    if (!res.headersSent && Number.isInteger(error?.status) && error?.reason) {
+      respond(res, error.status, { code: error.status, reason: error.reason });
+      return;
+    }
     if (!res.headersSent && respondStoreError(res, error)) return;
     console.error(`agent-host: 请求失败 ${error?.message || error}`);
     if (!res.headersSent) { respond(res, 500, { code: 500, reason: 'internal_error', message: String(error?.message || error) }); }

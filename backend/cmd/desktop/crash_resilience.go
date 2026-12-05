@@ -26,7 +26,9 @@ const (
 	requestReloadEventName     = "desktop:request-reload"
 	reloadAckEventName         = "desktop:reload-ack"
 	openSettingsEventName      = "desktop:open-settings"
-	rendererGracefulReloadWait = 1500 * time.Millisecond
+	rendererGracefulReloadWait     = 1500 * time.Millisecond
+	crashExportBootstrapWait       = 25 * time.Second
+	crashExportPostBootstrapSettle = 2 * time.Second
 )
 
 type crashSentinelRecord struct {
@@ -76,6 +78,27 @@ func (a *DesktopApp) checkAndArmCrashSentinel(dataDir, fallbackTemp, launchID st
 	a.mu.Unlock()
 
 	go func() {
+		if rt != nil {
+			a.mu.RLock()
+			waitBudget := a.crashExportBootstrapWait
+			settleDelay := a.crashExportPostSettleDelay
+			a.mu.RUnlock()
+			if waitBudget <= 0 {
+				waitBudget = crashExportBootstrapWait
+			}
+			if settleDelay <= 0 {
+				settleDelay = crashExportPostBootstrapSettle
+			}
+			waitCtx, cancel := context.WithTimeout(context.Background(), waitBudget)
+			bootstrapped := rt.WaitForWorkspaceBootstrap(waitCtx)
+			cancel()
+			if !bootstrapped || !rt.Ready() {
+				return
+			}
+			if !rt.SleepUnlessClosed(settleDelay) || !rt.Ready() {
+				return
+			}
+		}
 		req := diagnostics.ExportRequest{
 			Description: "检测到上次异常退出，自动留存后端诊断摘要。",
 		}

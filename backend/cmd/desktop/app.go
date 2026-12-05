@@ -72,8 +72,10 @@ type DesktopApp struct {
 	copyEagleMedia          func(baseURL, itemID, destPath string) error
 	emitReloadEvent         func(ctx context.Context, payload map[string]any)
 	subscribeReloadAck      func(ctx context.Context, onAck func()) func()
-	nativeReloadFn          func(ctx context.Context)
-	gracefulReloadWait      time.Duration
+	nativeReloadFn             func(ctx context.Context)
+	gracefulReloadWait         time.Duration
+	crashExportBootstrapWait   time.Duration
+	crashExportPostSettleDelay time.Duration
 }
 
 // Wails reflects every field type reachable from a bound object. Keeping the

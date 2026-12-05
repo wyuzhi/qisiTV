@@ -8,6 +8,7 @@ import { ApiError } from "@/services/api/request";
 import { getActiveUserScope, onStorageNamespaceChange, scopedLocalStorage } from "@/lib/user-scope";
 import { flushModelConfig, getModelConfigPersistenceState } from "@/services/model-config-repository";
 import { workspaceCapabilities } from "@/services/workspace-mode";
+import { isDesktopStreamingAvailable } from "@/services/workspace-startup-state";
 import { saveCanvasForAssistant } from "@/services/assistant-canvas-save";
 import {
     agentAssistantFailureText,
@@ -21,18 +22,17 @@ import {
     configureAssistantSession,
     createAssistantMandate,
     createAssistantSession,
-    decideAssistantApproval,
     getAssistantHistory,
     listAssistantMandates,
     listAssistantSessions,
-    revokeAssistantMandate,
-    streamAgentChat,
+    observeAssistantTurnStream,
     steerAgentChat,
+    submitAssistantTurn,
     type AgentChatReference,
+    type AgentTurnEnd,
     type AssistantAttachment,
     type AssistantSkillSelection,
     type AssistantPermissionMode,
-    type AssistantProductionMandate,
     type AssistantThinkingLevel,
     type AssistantTurn,
     type CreateAssistantMandateInput,
@@ -47,11 +47,11 @@ import {
     assistantStatusResumeKey,
     clearRunPendingDraft,
     createCanvasRun,
-    findRecoveredAssistantTurn,
     isAssistantProviderUnreadyReason,
     isAssistantTransientReason,
     markStoppedBeforeSend,
     readStoredProposals,
+    resolveHistoryRecovery,
     shouldAutoLoadHistory,
     shouldSuppressAssistantHistoryError,
     upsertPendingApproval,
@@ -59,6 +59,7 @@ import {
     type CanvasRun,
 } from "./canvas-assistant-recovery";
 import { useAssistantHostStatus } from "./use-assistant-host-status";
+import { useAssistantMandateActions } from "./use-assistant-mandates";
 import { useAssistantSessionActions } from "./use-assistant-sessions";
 import { mergeAssistantHistoryTurns, recordAssistantInterruption } from "@/services/diagnostics/assistant-diagnostics";
 import { recordDiagnosticEvent } from "@/services/diagnostics/client-diagnostics";
@@ -76,6 +77,8 @@ const WIDTH_STORAGE_KEY = "canvas:assistant-width";
 const PERMISSION_STORAGE_KEY = "canvas:assistant-permission";
 const THINKING_STORAGE_KEY = "canvas:assistant-thinking";
 const PROPOSAL_MEMORY = 200;
+const ASSISTANT_UNCONFIRMED_OUTCOME_TEXT = "这一轮未能确认完成，可能已有改动。请先查看画布并重新读取对话，再决定下一步。";
+const ASSISTANT_NOT_ADMITTED_CONFIRMED_TEXT = "这条消息没有被助手受理，未改动画布。请直接重新发送或点击重试。";
 
 function readStoredThinkingLevel(): AssistantThinkingLevel | null {
     const raw = scopedLocalStorage.getItem(THINKING_STORAGE_KEY);
@@ -263,31 +266,64 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         run.historyNeedsReload = false;
         const statusKeyAtRequest = assistantStatusResumeKey(statusRef.current);
         const planAtRequest = run.plan;
+        const recoveryRequestId = !run.controller ? run.recovery?.requestId : undefined;
         try {
             const [sessionList, history] = await Promise.all([
                 listAssistantSessions(targetCanvas),
-                getAssistantHistory(targetCanvas, sessionId),
+                getAssistantHistory(targetCanvas, sessionId, recoveryRequestId),
             ]);
             if (!isLiveRun(originNamespace, targetCanvas, run) || request !== run.historyRequest) return false;
-            const nextSession = sessionId || history.sessionId || sessionList.currentSessionId || null;
+            const nextSession = history.sessionId || sessionId || sessionList.currentSessionId || null;
             const known = new Set(history.turns.map((turn) => turn.turnId));
             const sameSession = nextSession === run.sessionId;
             const recent = sameSession ? run.turns.filter((turn) => !known.has(turn.turnId)) : [];
             const mergedTurns = mergeAssistantHistoryTurns(history.turns, run.turns, sameSession);
-            if (findRecoveredAssistantTurn(run.recovery, history)) {
+            const recoveryResolution = resolveHistoryRecovery(run.recovery, history);
+            if (recoveryResolution.kind === "settled") {
+                const hadBackground = run.backgroundActive;
+                const settledTurn = recoveryResolution.turn;
+                if (run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY]) {
+                    run.reasoningOpen[settledTurn.turnId] = true;
+                    delete run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY];
+                }
                 clearRunPendingDraft(run);
                 run.error = null;
                 run.recovery = null;
                 run.backgroundActive = false;
                 run.supplements = [];
                 if (!run.controller) run.streaming = false;
-            }
-            if (history.active) {
+                if (hadBackground) {
+                    if (settledTurn.change?.canvasChanges?.length) {
+                        for (const changed of settledTurn.change.canvasChanges) onCanvasChangedRef.current?.(changed.canvasId, assistantChangedNodeIds(changed));
+                    } else {
+                        onCanvasChangedRef.current?.(targetCanvas, assistantChangedNodeIds(settledTurn.change));
+                    }
+                }
+            } else if (recoveryResolution.kind === "not_admitted" && !run.controller && (!recoveryRequestId || run.recovery?.requestId === recoveryRequestId)) {
+                clearRunPendingDraft(run);
+                run.recovery = null;
+                run.backgroundActive = false;
+                run.dispatched = false;
+                run.supplements = [];
+                run.streaming = false;
+                if (run.error === ASSISTANT_UNCONFIRMED_OUTCOME_TEXT) {
+                    run.error = ASSISTANT_NOT_ADMITTED_CONFIRMED_TEXT;
+                }
+            } else if (history.active) {
                 applyHistoryActiveTurn(run, history, nextSession);
                 run.lifecycleNotice = assistantLifecycleText(history.active.lifecycle) || "这次创作仍在继续，正在读取最新结果。";
+            } else if (!run.controller && run.backgroundActive && history.requestStatus !== "running") {
+                run.backgroundActive = false;
+                run.streaming = false;
             }
             run.sessions = sessionList.sessions;
-            run.sessionId = nextSession;
+            const canUpdateSession = !run.recovery?.sessionId
+                || Boolean(history.active)
+                || recoveryResolution.kind === "settled"
+                || (Boolean(nextSession) && nextSession === run.recovery.sessionId);
+            if (canUpdateSession) {
+                run.sessionId = nextSession;
+            }
             run.pausedTurnReason = history.pausedTurnReason ?? null;
             run.pausedStatusKey = run.pausedTurnReason ? statusKeyAtRequest : null;
             run.thinkingLevel = history.thinkingLevel ?? null;
@@ -354,7 +390,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
             const run = runFor(canvasId);
             if (reading || run.historyInFlight > 0 || run.controller || (!run.backgroundActive && !run.recovery)) return;
             reading = true;
-            void loadHistory(canvasId).finally(() => { reading = false; });
+            void loadHistory(canvasId, run.recovery?.sessionId ?? run.sessionId ?? undefined).finally(() => { reading = false; });
         }, 2000);
         return () => clearInterval(timer);
     }, [canvasId, effectiveOpen, loadHistory, runFor]);
@@ -473,10 +509,103 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
             }
             if (!isLiveRun(originNamespace, targetCanvas, run)) return;
             controller.signal.throwIfAborted();
-            run.recovery = { sessionId: run.sessionId, knownTurnIds: run.turns.map((turn) => turn.turnId), text: message, selectedNodeIds: selectedSnapshot };
+            run.recovery = { sessionId: run.sessionId, requestId, admitted: false, knownTurnIds: run.turns.map((turn) => turn.turnId), text: message, selectedNodeIds: selectedSnapshot };
             run.dispatched = true;
             if (run.turns.at(-1)?.errorReason === "turn_interrupted") recordDiagnosticEvent({ category: "task", level: "info", code: "assistant_continue_requested", reason: "manual_followup", message: "用户在助手中断后发送了新的处理请求", requestId, canvasId: targetCanvas, assistantSessionId: run.sessionId || undefined, assistantTurnId: run.turns.at(-1)?.turnId });
-            await streamAgentChat(targetCanvas, message, {
+            const handleTurnEnd = (end: AgentTurnEnd) => {
+                if (!isLiveRun(originNamespace, targetCanvas, run)) return;
+                const turnId = end.turnId || `${targetCanvas}:${Date.now()}`;
+                const turn: AssistantTurn = {
+                    turnId,
+                    requestId: end.requestId || requestId,
+                    traceId: end.traceId,
+                    continuationId: end.continuationId,
+                    permissionMode: assistantPermissionMode(end.permissionMode),
+                    userText: message,
+                    selectedNodeIds: selectedSnapshot,
+                    reply: typeof end.reply === "string" ? end.reply : "",
+                    toolCalls: end.toolCalls || [],
+                    // 宿主终态是权威值（含空数组）：照它替换，清掉流里可能已经过期的旧内容。
+                    // 只有字段确实缺失（旧记录、旧宿主）才退回流里已收到的片段，且这一轮已结束，不再有「正在思考」。
+                    reasoning: end.reasoning === undefined ? run.reasoning.map(segment => ({ ...segment, status: "done" as const })) : end.reasoning,
+                    change: end.change ?? null,
+                    proposals: end.proposals || [],
+                    scriptProposals: end.scriptProposals || [],
+                    proposalsInvalidated: end.proposalsInvalidated,
+                    outputs: end.outputs || [],
+                    plan: end.plan ?? null,
+                    error: end.error ? agentAssistantFailureText(end.errorReason ?? undefined, "这一轮没有全部完成，请核对已经落地的改动。") : null,
+                    errorReason: end.errorReason,
+                    rawStopReason: end.rawStopReason,
+                    cancelled: Boolean(end.cancelled),
+                    supplements: end.supplements || run.supplements.filter(item => item.status === "accepted").map(item => item.text),
+                    attachments: end.attachments || attachments,
+                    skills: end.skills || skills,
+                    supplementInputs: end.supplementInputs || run.supplements.filter(item => item.status === "accepted").map(item => ({ message: item.text, attachments: item.attachments, skills: item.skills })),
+                    createdAt: new Date().toISOString(),
+                };
+                run.turns = [...run.turns, turn];
+                // 进行中就被用户展开过：结算后把展开状态转到这条回合上，不折回。
+                if (run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY]) run.reasoningOpen[turnId] = true;
+                delete run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY];
+                recordDiagnosticEvent({ category: "task", level: turn.error ? "warning" : "info", code: "assistant_turn_settled", reason: turn.errorReason || undefined, message: "助手执行回执已记录", requestId, traceId: turn.traceId, canvasId: targetCanvas, assistantSessionId: end.sessionId || run.sessionId || undefined, assistantTurnId: turn.turnId });
+                emitPluginEvent("assistant.turnCompleted", { canvasId: targetCanvas ?? undefined, sessionId: end.sessionId || run.sessionId || undefined, turnId: turn.turnId, status: turn.cancelled ? "cancelled" : turn.error ? "failed" : "completed" });
+                run.plan = end.plan ?? null;
+                run.recovery = null;
+                // 旧 JSONL 会话首次发消息会交接给新的 Durable 会话：后续回合都走它。
+                if (end.sessionId && end.sessionId !== run.sessionId) run.sessionId = end.sessionId;
+                run.backgroundActive = false;
+                run.historyError = null;
+                clearRunPendingDraft(run);
+                if (turn.change?.canvasChanges?.length) {
+                    for (const changed of turn.change.canvasChanges) onCanvasChangedRef.current?.(changed.canvasId, assistantChangedNodeIds(changed));
+                } else onCanvasChangedRef.current?.(targetCanvas, assistantChangedNodeIds(turn.change));
+                // 回合结束后立即刷新预算包台账余额，避免用户看到过期的剩余/预留额度。
+                void listAssistantMandates(targetCanvas, run.sessionId ?? undefined).then((mandateRes) => {
+                    if (!isLiveRun(originNamespace, targetCanvas, run)) return;
+                    run.activeMandate = mandateRes.activeMandate ?? null;
+                    rerenderIfActive(targetCanvas);
+                }).catch(() => {});
+                rerenderIfActive(targetCanvas);
+            };
+            const submitted = await submitAssistantTurn(targetCanvas, message, {
+                signal: controller.signal,
+                selectedNodeIds: selectedSnapshot,
+                references: referenceSnapshot,
+                sessionId: run.sessionId ?? undefined,
+                requestId,
+                attachments,
+                skills,
+                permissionMode,
+            });
+            if (!isLiveRun(originNamespace, targetCanvas, run)) return;
+            const admittedSessionId = submitted.sessionId || run.sessionId;
+            run.sessionId = admittedSessionId;
+            run.recovery = {
+                sessionId: admittedSessionId,
+                turnId: submitted.turnId,
+                requestId: submitted.requestId || requestId,
+                admitted: true,
+                knownTurnIds: run.turns.map((turn) => turn.turnId),
+                text: message,
+                selectedNodeIds: selectedSnapshot,
+            };
+            rerenderIfActive(targetCanvas);
+            if (submitted.status === "settled") {
+                if (submitted.record) handleTurnEnd(submitted.record);
+                return;
+            }
+            if (!isDesktopStreamingAvailable()) {
+                run.backgroundActive = true;
+                run.lifecycleNotice = "已提交，正在读取最新进度…";
+                rerenderIfActive(targetCanvas);
+                return;
+            }
+            await observeAssistantTurnStream(targetCanvas, {
+                sessionId: admittedSessionId ?? undefined,
+                turnId: submitted.turnId,
+                requestId: submitted.requestId || requestId,
+            }, {
                 onSession: (sessionId) => {
                     if (!isLiveRun(originNamespace, targetCanvas, run)) return;
                     run.sessionId = sessionId;
@@ -525,62 +654,8 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                     if (pendingApprovals.length > 0) run.lifecycleNotice = "等待你确认继续执行。";
                     rerenderIfActive(targetCanvas);
                 },
-                onTurnEnd: (end) => {
-                    if (!isLiveRun(originNamespace, targetCanvas, run)) return;
-                    const turnId = end.turnId || `${targetCanvas}:${Date.now()}`;
-                    const turn: AssistantTurn = {
-                        turnId,
-                        traceId: end.traceId,
-                        continuationId: end.continuationId,
-                        permissionMode: assistantPermissionMode(end.permissionMode),
-                        userText: message,
-                        selectedNodeIds: selectedSnapshot,
-                        reply: typeof end.reply === "string" ? end.reply : "",
-                        toolCalls: end.toolCalls || [],
-                        // 宿主终态是权威值（含空数组）：照它替换，清掉流里可能已经过期的旧内容。
-                        // 只有字段确实缺失（旧记录、旧宿主）才退回流里已收到的片段，且这一轮已结束，不再有「正在思考」。
-                        reasoning: end.reasoning === undefined ? run.reasoning.map(segment => ({ ...segment, status: "done" as const })) : end.reasoning,
-                        change: end.change ?? null,
-                        proposals: end.proposals || [],
-                        scriptProposals: end.scriptProposals || [],
-                        proposalsInvalidated: end.proposalsInvalidated,
-                        outputs: end.outputs || [],
-                        plan: end.plan ?? null,
-                        error: end.error ? agentAssistantFailureText(end.errorReason ?? undefined, "这一轮没有全部完成，请核对已经落地的改动。") : null,
-                        errorReason: end.errorReason,
-                        rawStopReason: end.rawStopReason,
-                        cancelled: Boolean(end.cancelled),
-                        supplements: end.supplements || run.supplements.filter(item => item.status === "accepted").map(item => item.text),
-                        attachments: end.attachments || attachments,
-                        skills: end.skills || skills,
-                        supplementInputs: end.supplementInputs || run.supplements.filter(item => item.status === "accepted").map(item => ({ message: item.text, attachments: item.attachments, skills: item.skills })),
-                        createdAt: new Date().toISOString(),
-                    };
-                    run.turns = [...run.turns, turn];
-                    // 进行中就被用户展开过：结算后把展开状态转到这条回合上，不折回。
-                    if (run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY]) run.reasoningOpen[turnId] = true;
-                    delete run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY];
-                    recordDiagnosticEvent({ category: "task", level: turn.error ? "warning" : "info", code: "assistant_turn_settled", reason: turn.errorReason || undefined, message: "助手执行回执已记录", requestId, traceId: turn.traceId, canvasId: targetCanvas, assistantSessionId: end.sessionId || run.sessionId || undefined, assistantTurnId: turn.turnId });
-                    emitPluginEvent("assistant.turnCompleted", { canvasId: targetCanvas ?? undefined, sessionId: end.sessionId || run.sessionId || undefined, turnId: turn.turnId, status: turn.cancelled ? "cancelled" : turn.error ? "failed" : "completed" });
-                    run.plan = end.plan ?? null;
-                    run.recovery = null;
-                    // 旧 JSONL 会话首次发消息会交接给新的 Durable 会话：后续回合都走它。
-                    if (end.sessionId && end.sessionId !== run.sessionId) run.sessionId = end.sessionId;
-                    run.backgroundActive = false;
-                    run.historyError = null;
-                    clearRunPendingDraft(run);
-                    if (turn.change?.canvasChanges?.length) {
-                        for (const changed of turn.change.canvasChanges) onCanvasChangedRef.current?.(changed.canvasId, assistantChangedNodeIds(changed));
-                    } else onCanvasChangedRef.current?.(targetCanvas, assistantChangedNodeIds(turn.change));
-                    // 回合结束后立即刷新预算包台账余额，避免用户看到过期的剩余/预留额度。
-                    void listAssistantMandates(targetCanvas, run.sessionId ?? undefined).then((mandateRes) => {
-                        if (!isLiveRun(originNamespace, targetCanvas, run)) return;
-                        run.activeMandate = mandateRes.activeMandate ?? null;
-                        rerenderIfActive(targetCanvas);
-                    }).catch(() => {});
-                    rerenderIfActive(targetCanvas);
-                },
-            }, { signal: controller.signal, selectedNodeIds: selectedSnapshot, references: referenceSnapshot, sessionId: run.sessionId ?? undefined, requestId, attachments, skills, permissionMode });
+                onTurnEnd: handleTurnEnd,
+            }, controller.signal);
         } catch (streamError) {
             if (!isLiveRun(originNamespace, targetCanvas, run)) return;
             if (controller.signal.aborted && !run.dispatched) {
@@ -611,7 +686,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
             // 停止和断线都先保留已显示的内容；只在读取到本轮回执后替换。
             run.lifecycleNotice = null;
             run.error = aborted ? null : run.dispatched
-                ? "这一轮未能确认完成，可能已有改动。请先查看画布并重新读取对话，再决定下一步。"
+                ? ASSISTANT_UNCONFIRMED_OUTCOME_TEXT
                 : streamError instanceof Error ? streamError.message : String(streamError);
             if (run.dispatched) {
                 onCanvasChangedRef.current?.(targetCanvas, []);
@@ -623,7 +698,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
             // awaitingReceipt updates immediately while generation stays disabled
             // until authoritative readback finishes (without wiping active lifecycle).
             run.streaming = run.backgroundActive;
-            run.lifecycleNotice = null;
+            run.lifecycleNotice = run.backgroundActive ? run.lifecycleNotice : null;
             run.controller = null;
             run.historyLoaded = false;
             if (isLiveRun(originNamespace, targetCanvas, run)) {
@@ -647,13 +722,16 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         }
         try {
             const target = run.sessionId && run.requestId ? { sessionId: run.sessionId, requestId: run.requestId } : undefined;
+            const hadRecovery = Boolean(run.recovery);
+            const turnsBefore = run.turns.length;
             const state = await cancelAgentChat(targetCanvas, target);
             if (!isLiveRun(originNamespace, targetCanvas, run)) return;
             await loadHistory(targetCanvas);
             if (!isLiveRun(originNamespace, targetCanvas, run)) return;
+            const settledMatching = Boolean(target?.requestId && run.turns.some((turn) => turn.requestId === target.requestId));
             // The assistant had not started on it and history holds no receipt for it:
             // it will not run, so end the wait here instead of polling for a receipt.
-            if (state === "pending" && run.recovery && !run.backgroundActive && run.requestId === target?.requestId) {
+            if (state === "pending" && hadRecovery && !settledMatching && run.turns.length === turnsBefore && !run.backgroundActive && run.requestId === target?.requestId) {
                 markStoppedBeforeSend(run, ASSISTANT_STOPPED_UNPROCESSED_TEXT);
                 run.dispatched = false;
                 rerenderIfActive(targetCanvas);
@@ -674,9 +752,11 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
     const dismissError = useCallback(() => {
         const run = runFor(activeCanvasRef.current);
         run.error = null;
-        run.pendingUserText = null;
-        run.pendingContinuationId = null;
-        run.pendingSelectedNodeIds = [];
+        if (!run.streaming && !run.backgroundActive) {
+            clearRunPendingDraft(run);
+            run.recovery = null;
+            run.dispatched = false;
+        }
         rerenderIfActive(activeCanvasRef.current);
     }, [rerenderIfActive, runFor]);
 
@@ -754,145 +834,23 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         rememberProposal,
     });
 
-    const [decidingApprovalIds, setDecidingApprovalIds] = useState<ReadonlySet<string>>(() => new Set());
-    const [approvalFeedback, setApprovalFeedback] = useState<Record<string, string>>({});
-    const [mandateBusy, setMandateBusy] = useState(false);
-
-    const applyActiveMandate = useCallback((mandate: AssistantProductionMandate | null) => {
-        const targetCanvas = activeCanvasRef.current;
-        const run = runFor(targetCanvas);
-        run.activeMandate = mandate;
-        rerenderIfActive(targetCanvas);
-    }, [rerenderIfActive, runFor]);
-
-    const refreshMandate = useCallback(async () => {
-        const originNamespace = namespaceRef.current;
-        const targetCanvas = activeCanvasRef.current;
-        if (!targetCanvas) return;
-        const run = runFor(targetCanvas);
-        try {
-            const res = await listAssistantMandates(targetCanvas, run.sessionId ?? undefined);
-            if (!isLiveRun(originNamespace, targetCanvas, run)) return;
-            run.activeMandate = res.activeMandate ?? null;
-            rerenderIfActive(targetCanvas);
-        } catch {
-            // 预算包查询失败不打断当前对话展示
-        }
-    }, [isLiveRun, rerenderIfActive, runFor]);
-
-    const createMandate = useCallback(async (input: CreateAssistantMandateInput) => {
-        const originNamespace = namespaceRef.current;
-        const targetCanvas = input.canvasId?.trim() || activeCanvasRef.current;
-        if (!targetCanvas) return null;
-        const run = runFor(targetCanvas);
-        setMandateBusy(true);
-        try {
-            const res = await createAssistantMandate({
-                ...input,
-                canvasId: targetCanvas,
-                ...(input.sessionId || run.sessionId ? { sessionId: input.sessionId || run.sessionId || undefined } : {}),
-            });
-            if (!isLiveRun(originNamespace, targetCanvas, run)) return null;
-            run.activeMandate = res.mandate ?? null;
-            rerenderIfActive(targetCanvas);
-            return res.mandate ?? null;
-        } catch (error) {
-            if (isLiveRun(originNamespace, targetCanvas, run)) {
-                const reason = error instanceof ApiError ? error.reason : undefined;
-                run.error = agentAssistantFailureText(reason, error instanceof Error ? error.message : "没能启用预算包，请稍后重试。");
-                rerenderIfActive(targetCanvas);
-            }
-            return null;
-        } finally {
-            setMandateBusy(false);
-        }
-    }, [isLiveRun, rerenderIfActive, runFor]);
-
-    const revokeActiveMandate = useCallback(async () => {
-        const originNamespace = namespaceRef.current;
-        const targetCanvas = activeCanvasRef.current;
-        const run = runFor(targetCanvas);
-        const mandateId = run.activeMandate?.id;
-        if (!mandateId) return;
-        setMandateBusy(true);
-        try {
-            await revokeAssistantMandate(mandateId);
-            if (!isLiveRun(originNamespace, targetCanvas, run)) return;
-            run.activeMandate = null;
-            rerenderIfActive(targetCanvas);
-        } catch (error) {
-            if (isLiveRun(originNamespace, targetCanvas, run)) {
-                const reason = error instanceof ApiError ? error.reason : undefined;
-                run.error = agentAssistantFailureText(reason, error instanceof Error ? error.message : "没能撤销预算包，请稍后重试。");
-                rerenderIfActive(targetCanvas);
-            }
-        } finally {
-            setMandateBusy(false);
-        }
-    }, [isLiveRun, rerenderIfActive, runFor]);
-
-    const decidePendingApproval = useCallback(async (
-        proposalId: string,
-        decision: "approve" | "reject",
-        options?: { createMandate?: CreateAssistantMandateInput; reason?: string },
-    ) => {
-        const originNamespace = namespaceRef.current;
-        const targetCanvas = activeCanvasRef.current;
-        const run = runFor(targetCanvas);
-        setDecidingApprovalIds((cur) => new Set(cur).add(proposalId));
-        setApprovalFeedback((cur) => ({ ...cur, [proposalId]: "" }));
-        try {
-            const createMandatePayload = options?.createMandate
-                ? {
-                    ...options.createMandate,
-                    canvasId: options.createMandate.canvasId || targetCanvas,
-                    ...(options.createMandate.sessionId || run.sessionId
-                        ? { sessionId: options.createMandate.sessionId || run.sessionId || undefined }
-                        : {}),
-                }
-                : undefined;
-            const res = await decideAssistantApproval(proposalId, {
-                decision,
-                ...(options?.reason ? { reason: options.reason } : {}),
-                ...(createMandatePayload ? { createMandate: createMandatePayload } : {}),
-            });
-            if (!isLiveRun(originNamespace, targetCanvas, run)) return;
-            if (res.mandate) run.activeMandate = res.mandate;
-            if (res.signaled === false) {
-                setApprovalFeedback((cur) => ({ ...cur, [proposalId]: "审批已失效，请让助手重试。" }));
-                rerenderIfActive(targetCanvas);
-                return;
-            }
-            run.pendingApprovals = run.pendingApprovals.filter((item) => item.proposalId !== proposalId);
-            if (run.pendingApprovals.length === 0 && run.lifecycleNotice === "等待你确认继续执行。") {
-                run.lifecycleNotice = decision === "approve" ? "已确认，正在继续执行…" : "已拒绝该操作，等待助手回应…";
-            }
-            rerenderIfActive(targetCanvas);
-        } catch (error) {
-            if (!isLiveRun(originNamespace, targetCanvas, run)) return;
-            const reason = error instanceof ApiError ? error.reason : undefined;
-            const text = agentAssistantFailureText(reason, error instanceof Error ? error.message : "审批提交失败，请重试。");
-            setApprovalFeedback((cur) => ({ ...cur, [proposalId]: text }));
-        } finally {
-            setDecidingApprovalIds((cur) => {
-                const next = new Set(cur);
-                next.delete(proposalId);
-                return next;
-            });
-        }
-    }, [isLiveRun, rerenderIfActive, runFor]);
-
-    const approvePendingTool = useCallback(
-        (proposalId: string, options?: { createMandate?: CreateAssistantMandateInput }) =>
-            decidePendingApproval(proposalId, "approve", options),
-        [decidePendingApproval],
-    );
-
-    const rejectPendingTool = useCallback(
-        (proposalId: string, reason?: string) =>
-            decidePendingApproval(proposalId, "reject", { reason }),
-        [decidePendingApproval],
-    );
+    const {
+        decidingApprovalIds,
+        approvalFeedback,
+        mandateBusy,
+        applyActiveMandate,
+        refreshMandate,
+        createMandate,
+        revokeActiveMandate,
+        approvePendingTool,
+        rejectPendingTool,
+    } = useAssistantMandateActions({
+        namespaceRef,
+        activeCanvasRef,
+        runFor,
+        isLiveRun,
+        rerenderIfActive,
+    });
 
     const run = runFor(canvasId);
     const nsPrefix = `${namespace}:`;
