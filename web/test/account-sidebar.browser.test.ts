@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
 import { createModelChannel, defaultConfig } from "@/stores/use-config-store";
 import { readAppGlobalsSource } from "./helpers/app-styles";
 
@@ -21,6 +21,20 @@ function createGate() {
         entered,
         release: () => releaseResolve(),
     };
+}
+
+function waitForWorkspaceSettingsPatch(page: Page, match: (body: Record<string, unknown>) => boolean) {
+    return page.waitForResponse((response) => {
+        if (!response.url().endsWith("/api/workspace/settings") || response.request().method() !== "PATCH") {
+            return false;
+        }
+        try {
+            const body = response.request().postDataJSON() as unknown;
+            return Boolean(body && typeof body === "object" && !Array.isArray(body) && match(body as Record<string, unknown>));
+        } catch {
+            return false;
+        }
+    });
 }
 
 let connectionState = "disconnected";
@@ -638,8 +652,7 @@ test("sidebar exposes explicit Settings entry opening General/Proxy directly and
         const audio = modal.getByRole("radiogroup", { name: "视频默认生成声音" });
         await audio.getByText("跟随模型", { exact: true }).waitFor();
         expect(await audio.getByRole("radio", { name: "跟随模型" }).isChecked()).toBe(true);
-        const saveAudio = page.waitForResponse(response =>
-            response.url().endsWith("/api/workspace/settings") && response.request().method() === "PATCH");
+        const saveAudio = waitForWorkspaceSettingsPatch(page, (body) => body.videoDefaultAudio === "off");
         await audio.getByText("默认关闭", { exact: true }).click();
         expect((await saveAudio).ok()).toBe(true);
         expect(workspacePreferences.videoDefaultAudio).toBe("off");
@@ -1133,14 +1146,17 @@ test("connected account balance pane supports direct switch-account, logout, and
         const soundSwitch = modal.getByRole("switch", { name: "任务完成提示音" });
         await soundSwitch.waitFor();
         expect(await soundSwitch.getAttribute("aria-checked")).toBe("false");
+        const soundPatchDone = waitForWorkspaceSettingsPatch(page, (body) => body.taskCompletionSound === true);
         await soundSwitch.click();
+        expect((await soundPatchDone).ok()).toBe(true);
         expect(await soundSwitch.getAttribute("aria-checked")).toBe("true");
+        expect(workspacePreferences.taskCompletionSound).toBe(true);
 
         const soundSelect = modal.locator(".account-sound-select");
         await soundSelect.click();
-        const presetPatchDone = page.waitForResponse((res) => res.url().endsWith("/api/workspace/settings") && res.request().method() === "PATCH");
+        const presetPatchDone = waitForWorkspaceSettingsPatch(page, (body) => body.taskCompletionSoundPreset === "glass");
         await page.locator(".ant-select-dropdown:visible .ant-select-item-option-content").getByText("水晶铃声", { exact: true }).click();
-        await presetPatchDone;
+        expect((await presetPatchDone).ok()).toBe(true);
         expect(workspacePreferences.taskCompletionSoundPreset).toBe("glass");
         const previewBtn = modal.getByRole("button", { name: "试听提示音" });
         await previewBtn.click();
