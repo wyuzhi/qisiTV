@@ -15,10 +15,6 @@ func imageRecoveryNeedsPolling(task model.Task) bool {
 	return mediaattempt.ImageRecoveryNeedsPolling(task)
 }
 
-func (s *Service) managedImageNeedsRecheck(task model.Task) bool {
-	return s.mediaAttempts().ManagedImageNeedsRecheck(task)
-}
-
 func (s *Service) recoverFailedImage(ctx context.Context, candidate model.Task) error {
 	return s.mediaAttempts().RecoverFailedImage(ctx, candidate)
 }

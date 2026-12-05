@@ -218,7 +218,7 @@ beforeAll(async () => {
                     },
                 });
             }
-            if (path.endsWith("/beeftv/connection")) {
+            if (path.endsWith("/beeftv/connection") || path.endsWith("/beeftv/connection/sync") || path.endsWith("/beeftv/connection/balance")) {
                 return ok({
                     state: "connected",
                     hasCredential: true,
@@ -361,6 +361,48 @@ test("404 on status endpoint gracefully falls back to reconcile on older servers
         await modal.getByText("¥ 128.50").waitFor();
         expect(statusCalls.length).toBe(1);
         expect(reconcileCalls).toBeGreaterThanOrEqual(1);
+    } finally {
+        await context.close();
+    }
+}, 30000);
+
+test("fallback reconcile respects 20s cooldown across timer ticks and focus bursts while manual reconcile stays immediate", async () => {
+    statusResponseMode = "not-found-404";
+    orderStatus = "pending";
+    orderSettled = false;
+    const { context, page, checkoutDialog } = await openWeChatQRModal();
+    try {
+        await checkoutDialog.getByRole("button", { name: /^立\s*即\s*支\s*付$/ }).click();
+        await checkoutDialog.getByText("微信扫码支付", { exact: true }).waitFor();
+
+        // Wait for the initial 3s status poll -> 404 fallback -> first reconcile call.
+        const deadline = Date.now() + 8000;
+        while (reconcileCalls < 1 && Date.now() < deadline) {
+            await page.waitForTimeout(100);
+        }
+        expect(statusCalls.length).toBe(1);
+        expect(reconcileCalls).toBe(1);
+
+        // Rapid window focus events and >5s elapsed (past old 4s interval) must not trigger another automatic reconcile.
+        await page.evaluate(() => {
+            window.dispatchEvent(new Event("focus"));
+            document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await page.waitForTimeout(5500);
+        await page.evaluate(() => {
+            window.dispatchEvent(new Event("focus"));
+        });
+        await page.waitForTimeout(300);
+        expect(statusCalls.length).toBe(1);
+        expect(reconcileCalls).toBe(1);
+
+        // Manual click bypasses automatic cooldown and queries immediately.
+        await checkoutDialog.getByRole("button", { name: "我已完成支付" }).click();
+        const manualDeadline = Date.now() + 5000;
+        while (reconcileCalls < 2 && Date.now() < manualDeadline) {
+            await page.waitForTimeout(100);
+        }
+        expect(reconcileCalls).toBe(2);
     } finally {
         await context.close();
     }

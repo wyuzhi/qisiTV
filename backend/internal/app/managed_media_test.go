@@ -739,3 +739,170 @@ func TestLegacyImageUnrecoverableStillHydratesReceiptJobIDForSettlement(t *testi
 		t.Fatalf("BeefBillingState = %v, want refunded", updated.BeefBillingState)
 	}
 }
+
+func TestManagedImageUnrecoverableStopsBackgroundRecheckAfter24Hours(t *testing.T) {
+	svc, db, task, row, _ := imageSubmissionFixture(t, false)
+	expiredAt := time.Now().Add(-25 * time.Hour)
+	task.Status = model.TaskStatusFailed
+	task.InputJSON = `{"config":{"channelId":"beeftv","credentialRef":"beeftv"}}`
+	old := localtask.RecoveryUnrecoverable
+	task.RecoveryOutcome = &old
+	task.CreatedAt = expiredAt
+	if err := db.Save(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	attempt, _ := svc.repo.LatestRouteAttempt(task.ID)
+	attempt.ChannelID = beeftv.ChannelID
+	attempt.StartedAt = expiredAt
+	if err := svc.repo.SaveRouteAttempt(attempt); err != nil {
+		t.Fatal(err)
+	}
+
+	var gets atomic.Int32
+	var statusCode atomic.Int32
+	statusCode.Store(http.StatusNotFound)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gets.Add(1)
+		w.WriteHeader(int(statusCode.Load()))
+	}))
+	defer server.Close()
+
+	wire, _ := svc.imageSubmissionWire(row)
+	wire.URL, wire.ChannelID = server.URL+"/v1/images/generations", beeftv.ChannelID
+	row.QueryCipher, _ = svc.managedImageQueryCipher(task, wire)
+	row.RequestCipher, row.SendCount, row.CreatedAt = "", 1, expiredAt
+	if err := db.Save(row).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if svc.mediaAttempts().ManagedImageNeedsRecheck(task) {
+		t.Fatal("25h-old unrecoverable managed task should stop background recheck")
+	}
+	candidates, err := svc.repo.FailedImagesForRecovery("", 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(candidates) != 0 {
+		t.Fatalf("expected 0 background recovery candidates for 25h-old task, got %d", len(candidates))
+	}
+
+	// Cross-offset UTC vs +08:00 timestamp comparison in SQLite must stay aligned with Go instant age.
+	utcExpired := time.Now().UTC().Add(-25 * time.Hour)
+	if err := db.Model(&model.ImageSubmission{}).Where("attempt_id = ?", row.AttemptID).Update("created_at", utcExpired).Error; err != nil {
+		t.Fatal(err)
+	}
+	if candidates, err := svc.repo.FailedImagesForRecovery("", 8); err != nil || len(candidates) != 0 {
+		t.Fatalf("UTC 25h-old task leaked into FailedImagesForRecovery: err=%v len=%d", err, len(candidates))
+	}
+	fixedPlus8 := time.FixedZone("UTC+8", 8*3600)
+	plus8Expired := time.Now().In(fixedPlus8).Add(-25 * time.Hour)
+	if err := db.Model(&model.ImageSubmission{}).Where("attempt_id = ?", row.AttemptID).Update("created_at", plus8Expired).Error; err != nil {
+		t.Fatal(err)
+	}
+	if candidates, err := svc.repo.FailedImagesForRecovery("", 8); err != nil || len(candidates) != 0 {
+		t.Fatalf("+08:00 25h-old task leaked into FailedImagesForRecovery: err=%v len=%d", err, len(candidates))
+	}
+	utcRecent := time.Now().UTC().Add(-23 * time.Hour)
+	if err := db.Model(&model.ImageSubmission{}).Where("attempt_id = ?", row.AttemptID).Update("created_at", utcRecent).Error; err != nil {
+		t.Fatal(err)
+	}
+	if candidates, err := svc.repo.FailedImagesForRecovery("", 8); err != nil || len(candidates) != 1 || candidates[0].ID != task.ID {
+		t.Fatalf("UTC 23h-old task omitted from FailedImagesForRecovery: err=%v candidates=%+v", err, candidates)
+	}
+	if err := db.Model(&model.ImageSubmission{}).Where("attempt_id = ?", row.AttemptID).Update("created_at", expiredAt).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Background recovery does not hit API for expired unrecoverable task.
+	ctx := generation.WithEndpoints(context.Background(), generation.Endpoints{BeefTVVideoBaseURL: server.URL})
+	if err := svc.recoverFailedImage(ctx, task); err != nil {
+		t.Fatalf("background recoverFailedImage returned unexpected error: %v", err)
+	}
+	if gets.Load() != 0 {
+		t.Fatalf("background recovery queried API %d times for 25h-old task, want 0", gets.Load())
+	}
+
+	// End-to-end manual recovery via RecoverTask still queries API on demand, and keeps NextPollAt nil when still 404.
+	if _, err := svc.RecoverTask(localtask.WithManualRecovery(ctx), task.UserID, task.ID); err != nil {
+		t.Fatalf("manual RecoverTask(404) returned unexpected error: %v", err)
+	}
+	if gets.Load() != 1 {
+		t.Fatalf("manual RecoverTask(404) queried API %d times, want 1", gets.Load())
+	}
+	afterManual, err := svc.repo.Task(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterManual.RecoveryOutcome == nil || *afterManual.RecoveryOutcome != localtask.RecoveryUnrecoverable {
+		t.Fatalf("manual 404 changed RecoveryOutcome: %+v", afterManual.RecoveryOutcome)
+	}
+	if afterManual.NextPollAt != nil {
+		t.Fatalf("manual 404 re-armed background NextPollAt for 25h-old task: %v", afterManual.NextPollAt)
+	}
+
+	// Manual recovery hitting transient 502 on a 25h-old task surfaces error without clearing RecoveryOutcome or re-arming polling.
+	statusCode.Store(http.StatusBadGateway)
+	transientCtx, cancelTransient := context.WithTimeout(localtask.WithManualRecovery(ctx), 250*time.Millisecond)
+	defer cancelTransient()
+	transientRes, err := svc.RecoverTask(transientCtx, task.UserID, task.ID)
+	if err != nil {
+		t.Fatalf("manual RecoverTask(502) returned unexpected error: %v", err)
+	}
+	if gets.Load() < 2 {
+		t.Fatalf("manual RecoverTask(502) queried API %d times, want >= 2", gets.Load())
+	}
+	if transientRes == nil || transientRes.RecoveryLastError == "" {
+		t.Fatalf("manual RecoverTask(502) omitted RecoveryLastError: %+v", transientRes)
+	}
+	afterTransient, err := svc.repo.Task(task.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterTransient.RecoveryOutcome == nil || *afterTransient.RecoveryOutcome != localtask.RecoveryUnrecoverable {
+		t.Fatalf("manual 502 cleared RecoveryOutcome: %+v", afterTransient.RecoveryOutcome)
+	}
+	if afterTransient.NextPollAt != nil {
+		t.Fatalf("manual 502 re-armed NextPollAt: %v", afterTransient.NextPollAt)
+	}
+	if candidates, err := svc.repo.FailedImagesForRecovery("", 8); err != nil || len(candidates) != 0 {
+		t.Fatalf("manual 502 leaked 25h-old task back into background recovery: err=%v len=%d", err, len(candidates))
+	}
+
+	// Retried route_run with a fresh submission (<24h) must still get automatic recheck even when task.CreatedAt > 24h.
+	task.RouteRun = 2
+	if err := db.Save(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+	freshAt := time.Now().Add(-time.Hour)
+	retryAttempt := &model.RouteAttempt{
+		ID:            "retry-attempt-2",
+		TaskID:        task.ID,
+		RouteRun:      2,
+		AttemptNumber: 1,
+		ChannelID:     beeftv.ChannelID,
+		Status:        "dispatching",
+		DispatchState: "submission_unknown",
+		StartedAt:     freshAt,
+	}
+	if err := db.Create(retryAttempt).Error; err != nil {
+		t.Fatal(err)
+	}
+	retryRow := &model.ImageSubmission{
+		AttemptID:   retryAttempt.ID,
+		TaskID:      task.ID,
+		UserID:      task.UserID,
+		QueryCipher: row.QueryCipher,
+		SendCount:   1,
+		CreatedAt:   freshAt,
+	}
+	if err := db.Create(retryRow).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !svc.mediaAttempts().ManagedImageNeedsRecheck(task) {
+		t.Fatal("retried task with fresh 1h-old submission should still auto-recheck")
+	}
+	candidates, err = svc.repo.FailedImagesForRecovery("", 8)
+	if err != nil || len(candidates) != 1 || candidates[0].ID != task.ID {
+		t.Fatalf("retried task missing from FailedImagesForRecovery: err=%v candidates=%+v", err, candidates)
+	}
+}

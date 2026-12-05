@@ -30,6 +30,8 @@ type TopUpLoadState = "idle" | "loading" | "ready" | "error";
 
 const DEFAULT_CNY_PRESETS = [50, 100, 200, 500];
 const DEFAULT_USD_PRESETS = [5, 10, 20, 50];
+const STATUS_POLL_INTERVAL_MS = 3_000;
+const FALLBACK_RECONCILE_INTERVAL_MS = 20_000;
 const ALL_PAYMENT_OPTIONS: readonly PaymentOption[] = [
     { key: "wxpay", label: "微信支付", icon: WechatOutlined },
     { key: "alipay", label: "支付宝", icon: AlipayCircleOutlined },
@@ -376,42 +378,59 @@ export function AccountBalancePane() {
         let stopped = false;
         let attempts = 0;
         let preferReconcile = false;
+        let lastAutoReconcileAtMs = 0;
         let timer: ReturnType<typeof setTimeout> | undefined;
-        const pollOnce = async () => {
-            if (stopped || activeTradeNoRef.current !== tradeNo) return;
+        const runAutoReconcileIfDue = async (): Promise<boolean> => {
+            if (reconcileBusy.current || manualReconcileAbortRef.current) return false;
+            const now = Date.now();
+            if (lastAutoReconcileAtMs > 0 && now - lastAutoReconcileAtMs < FALLBACK_RECONCILE_INTERVAL_MS) {
+                return false;
+            }
+            lastAutoReconcileAtMs = now;
+            await runReconcile(tradeNo, false);
+            return true;
+        };
+        const pollOnce = async (): Promise<boolean> => {
+            if (stopped || activeTradeNoRef.current !== tradeNo) return false;
             if (preferReconcile) {
-                await runReconcile(tradeNo, false);
-                return;
+                return await runAutoReconcileIfDue();
             }
             const outcome = await runStatusCheck(tradeNo);
-            if (stopped || activeTradeNoRef.current !== tradeNo) return;
+            if (stopped || activeTradeNoRef.current !== tradeNo) return false;
             if (outcome === "fallback") {
                 preferReconcile = true;
-                await runReconcile(tradeNo, false);
+                return await runAutoReconcileIfDue();
             } else if (outcome === "needs-reconcile") {
-                await runReconcile(tradeNo, false);
+                return await runAutoReconcileIfDue();
             }
+            return true;
         };
         const canContinuePolling = () => {
             if (stopped || activeTradeNoRef.current !== tradeNo) return false;
             if (Number.isFinite(pollDeadlineMs)) {
                 return Date.now() <= pollDeadlineMs;
             }
-            return attempts < (preferReconcile ? 45 : 100);
+            return attempts < (preferReconcile ? 15 : 100);
         };
         const tick = async () => {
             if (!canContinuePolling()) return;
             if (document.visibilityState !== "hidden") {
-                attempts += 1;
-                await pollOnce();
+                const executed = await pollOnce();
+                if (executed) attempts += 1;
             }
-            const intervalMs = preferReconcile ? 4000 : 3000;
+            let intervalMs = preferReconcile ? FALLBACK_RECONCILE_INTERVAL_MS : STATUS_POLL_INTERVAL_MS;
+            if (preferReconcile && lastAutoReconcileAtMs > 0) {
+                const remainingMs = FALLBACK_RECONCILE_INTERVAL_MS - (Date.now() - lastAutoReconcileAtMs);
+                if (remainingMs > 0) {
+                    intervalMs = Math.max(1_000, remainingMs);
+                }
+            }
             if (canContinuePolling()) {
                 timer = setTimeout(() => void tick(), intervalMs);
             }
         };
         if (canContinuePolling()) {
-            timer = setTimeout(() => void tick(), 3000);
+            timer = setTimeout(() => void tick(), STATUS_POLL_INTERVAL_MS);
         }
         const onVisible = () => {
             if (document.visibilityState === "visible" && activeTradeNoRef.current === tradeNo) {
