@@ -3,6 +3,8 @@ package modelcatalog
 import (
 	"slices"
 	"testing"
+
+	"infinite-canvas/backend/internal/assistant"
 )
 
 func TestMediaReviewSelectionUsesCapabilityMetadataNotModelName(t *testing.T) {
@@ -144,5 +146,87 @@ func TestParseChannelModelCatalogPropagatesInputModalities(t *testing.T) {
 	}
 	if items[1].ID != "vl-omni" || !slices.Equal(items[1].InputModalities, []string{"text", "image", "video", "audio"}) {
 		t.Fatalf("unexpected snake_case modalities: %+v", items[1])
+	}
+}
+
+func TestBuildMediaReviewURLRequest(t *testing.T) {
+	provider := assistant.Provider{Model: "qwen3.8-omni-flash"}
+
+	cases := []struct {
+		name     string
+		mime     string
+		mediaURL string
+		wantPart func(t *testing.T, part map[string]any)
+	}{
+		{
+			name:     "video",
+			mime:     " VIDEO/MP4 ",
+			mediaURL: "https://cos.example.test/staged/clip.mp4?sig=1",
+			wantPart: func(t *testing.T, part map[string]any) {
+				if part["type"] != "video_url" || part["video_url"].(map[string]string)["url"] != "https://cos.example.test/staged/clip.mp4?sig=1" {
+					t.Fatalf("unexpected video part: %#v", part)
+				}
+			},
+		},
+		{
+			name:     "audio",
+			mime:     "audio/wav",
+			mediaURL: "https://cos.example.test/staged/clip.wav?sig=1",
+			wantPart: func(t *testing.T, part map[string]any) {
+				audio := part["input_audio"].(map[string]string)
+				if part["type"] != "input_audio" || audio["data"] != "https://cos.example.test/staged/clip.wav?sig=1" || audio["format"] != "wav" {
+					t.Fatalf("unexpected audio part: %#v", part)
+				}
+			},
+		},
+		{
+			name:     "image",
+			mime:     "image/png",
+			mediaURL: "https://cos.example.test/staged/frame.png?sig=1",
+			wantPart: func(t *testing.T, part map[string]any) {
+				if part["type"] != "image_url" || part["image_url"].(map[string]string)["url"] != "https://cos.example.test/staged/frame.png?sig=1" {
+					t.Fatalf("unexpected image part: %#v", part)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body, ok := BuildMediaReviewURLRequest(provider, tc.mime, "  "+tc.mediaURL+"  ", "检查素材")
+			if !ok {
+				t.Fatalf("expected valid URL review payload for %s", tc.name)
+			}
+			if body["model"] != "qwen3.8-omni-flash" || body["stream"] != false {
+				t.Fatalf("unexpected envelope: %#v", body)
+			}
+			if _, hasThinking := body["thinking_enabled"]; hasThinking {
+				t.Fatal("must never send proprietary thinking_enabled field")
+			}
+			if _, hasReasoning := body["reasoning_effort"]; hasReasoning {
+				t.Fatal("must never send proprietary reasoning_effort field")
+			}
+			messages := body["messages"].([]any)
+			parts := messages[1].(map[string]any)["content"].([]any)
+			tc.wantPart(t, parts[0].(map[string]any))
+		})
+	}
+
+	for _, bad := range []struct {
+		mime string
+		url  string
+	}{
+		{mime: "video/mp4", url: ""},
+		{mime: "video/mp4", url: "data:video/mp4;base64,AAAA"},
+		{mime: "video/mp4", url: "file:///tmp/a.mp4"},
+		{mime: "video/mp4", url: "https://user:pass@cos.example.test/a.mp4"},
+		{mime: "video/mp4", url: "https:///missing-host.mp4"},
+		{mime: "video/mp4", url: "https://:8080/empty-hostname.mp4"},
+		{mime: "video/mp4", url: "https://cos.example.test/a.mp4#frag"},
+		{mime: "application/pdf", url: "https://cos.example.test/a.pdf"},
+	} {
+		if body, ok := BuildMediaReviewURLRequest(provider, bad.mime, bad.url, "检查"); ok || body != nil {
+			t.Fatalf("expected reject for mime=%q url=%q, got %#v", bad.mime, bad.url, body)
+		}
 	}
 }

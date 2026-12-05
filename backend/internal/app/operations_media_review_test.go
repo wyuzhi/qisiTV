@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 
+	"infinite-canvas/backend/internal/beeftv"
+	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/operations"
 	"infinite-canvas/backend/internal/workspace"
 )
@@ -60,7 +62,7 @@ func TestMediaReviewProviderSendsRealVideoOnceAndRespectsDeclaredFields(t *testi
 				BaseURL: server.URL + "/v1", APIKey: "fixture-key", Model: "multimodal-vl-fixture",
 				InputModalities: []string{"video", "audio", "image"},
 			}
-			result, err := reviewMediaWithProvider(context.Background(), provider, operations.MediaPart{MimeType: "video/mp4", Data: media}, "观察物体数量")
+			result, err := reviewMediaWithOptions(context.Background(), provider, operations.MediaPart{MimeType: "video/mp4", Data: media}, "观察物体数量", generation.ReviewMediaOptions{})
 			if calls != 1 {
 				t.Fatalf("inference retried %d times", calls)
 			}
@@ -169,5 +171,43 @@ func TestMediaReviewReadsSavedSelectionAndNeverFallsBackToMainModel(t *testing.T
 	}
 	if strings.Join(calls, ",") != "Bearer first,Bearer second" {
 		t.Fatalf("wrong call routing: %v", calls)
+	}
+}
+
+func TestMediaReviewMapsOfficialUploadFailureWithoutLeakingUpstream(t *testing.T) {
+	chatCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/chat/completions" {
+			chatCalls++
+		}
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte("secret-upstream-storage-token"))
+	}))
+	defer server.Close()
+
+	mp4 := []byte{0x00, 0x00, 0x00, 0x18, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0x00, 0x00, 0x02, 0x00, 'i', 's', 'o', 'm', 'm', 'p', '4', '1'}
+	provider := AssistantProvider{
+		ChannelID:       beeftv.ChannelID,
+		BaseURL:         server.URL + "/v1",
+		APIKey:          "beeftv-key",
+		Model:           "qwen3.8-omni-flash",
+		InputModalities: []string{"video", "audio", "image"},
+	}
+	_, err := reviewMediaWithOptions(
+		context.Background(),
+		provider,
+		operations.MediaPart{MimeType: "video/mp4", Data: base64.StdEncoding.EncodeToString(mp4)},
+		"观察视频",
+		generation.ReviewMediaOptions{AllowHTTPTest: true},
+	)
+	opErr := operations.AsError(err)
+	if opErr == nil || opErr.Reason != "media_review_upload_failed" {
+		t.Fatalf("expected media_review_upload_failed, got %v", err)
+	}
+	if strings.Contains(err.Error(), "secret-upstream-storage-token") {
+		t.Fatalf("must not leak raw upstream error: %v", err)
+	}
+	if chatCalls != 0 {
+		t.Fatalf("upload failure must not fall back to /chat/completions, got %d calls", chatCalls)
 	}
 }
