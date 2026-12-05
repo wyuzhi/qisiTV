@@ -166,6 +166,18 @@ func TestReviewMediaOfficialBeefTVStagesAllModalitiesViaCOSAndNeverSendsBase64(t
 						w.WriteHeader(http.StatusBadRequest)
 						return
 					}
+					if enableThinking, _ := body["enable_thinking"].(bool); !enableThinking {
+						t.Errorf("official qwen3.8-omni-flash COS review must send enable_thinking=true, got %#v", body["enable_thinking"])
+					}
+					if budget, _ := body["thinking_budget"].(float64); budget != 1024 {
+						t.Errorf("official qwen3.8-omni-flash COS review must send thinking_budget=1024, got %#v", body["thinking_budget"])
+					}
+					if tc.kind == "audio" {
+						sysPrompt, _ := body["messages"].([]any)[0].(map[string]any)["content"].(string)
+						if !strings.Contains(sysPrompt, "严禁编造或提及画面") {
+							t.Errorf("audio review must carry pure-audio anti-hallucination prompt, got %q", sysPrompt)
+						}
+					}
 					parts := body["messages"].([]any)[1].(map[string]any)["content"].([]any)
 					tc.checkURL(t, parts[0].(map[string]any), cosSignedURL)
 					_ = json.NewEncoder(w).Encode(map[string]any{
@@ -253,6 +265,12 @@ func TestReviewMediaBYOKUsesReferenceStorageForVideoAndImageAndKeepsAudioInline(
 			t.Error(err)
 			w.WriteHeader(http.StatusBadRequest)
 			return
+		}
+		if _, hasEnable := body["enable_thinking"]; hasEnable {
+			t.Errorf("non-Qwen BYOK model must not receive enable_thinking: %#v", body["enable_thinking"])
+		}
+		if _, hasBudget := body["thinking_budget"]; hasBudget {
+			t.Errorf("non-Qwen BYOK model must not receive thinking_budget: %#v", body["thinking_budget"])
 		}
 		parts := body["messages"].([]any)[1].(map[string]any)["content"].([]any)
 		seenParts = append(seenParts, parts[0].(map[string]any))

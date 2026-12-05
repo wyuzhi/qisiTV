@@ -12,6 +12,7 @@ import (
 
 	"infinite-canvas/backend/internal/channelurl"
 	"infinite-canvas/backend/internal/model"
+	"infinite-canvas/backend/internal/modelcatalog"
 	"infinite-canvas/backend/internal/protocol"
 	"infinite-canvas/backend/internal/providerpreset"
 )
@@ -334,27 +335,8 @@ func isDashScopeCompatibleHost(rawBaseURL string) bool {
 		host == "qwencloudapi.com" || strings.HasSuffix(host, ".qwencloudapi.com")
 }
 
-func normalizeModelSlug(modelID string) string {
-	slug := strings.ToLower(strings.TrimSpace(modelID))
-	if idx := strings.LastIndex(slug, "/"); idx >= 0 {
-		slug = slug[idx+1:]
-	}
-	return slug
-}
-
-func hasVariantToken(slug string, tokens ...string) bool {
-	for _, segment := range strings.FieldsFunc(slug, func(r rune) bool { return r == '-' || r == '.' || r == '_' }) {
-		for _, token := range tokens {
-			if segment == token {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func isNonHybridDashScopeModel(modelID string) bool {
-	slug := normalizeModelSlug(modelID)
+	slug := modelcatalog.NormalizeModelSlug(modelID)
 	if slug == "" || strings.HasPrefix(slug, "qwq") {
 		return true
 	}
@@ -363,20 +345,11 @@ func isNonHybridDashScopeModel(modelID string) bool {
 			return true
 		}
 	}
-	return hasVariantToken(slug, "instruct", "coder", "thinking", "image", "ocr", "tts", "asr", "mt", "embedding", "rerank")
+	return modelcatalog.HasModelVariantToken(slug, "instruct", "coder", "thinking", "image", "ocr", "tts", "asr", "mt", "embedding", "rerank")
 }
 
 func isQwenHybridThinkingModel(modelID string) bool {
-	slug := normalizeModelSlug(modelID)
-	if slug == "" || hasVariantToken(slug, "instruct", "coder", "thinking", "image", "ocr", "tts", "asr", "mt", "embedding", "rerank") {
-		return false
-	}
-	for _, prefix := range []string{"qwen3", "qwen-3", "qwen4", "qwen-4", "qwen-plus", "qwen-max", "qwen-turbo", "qwen-flash"} {
-		if slug == prefix || strings.HasPrefix(slug, prefix+"-") || strings.HasPrefix(slug, prefix+".") {
-			return true
-		}
-	}
-	return false
+	return modelcatalog.IsQwenHybridThinkingModel(modelID)
 }
 
 // Chat Completion defaults to automatic tool selection when tools are present,

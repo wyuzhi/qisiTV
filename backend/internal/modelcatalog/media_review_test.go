@@ -2,6 +2,7 @@ package modelcatalog
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"infinite-canvas/backend/internal/assistant"
@@ -227,6 +228,98 @@ func TestBuildMediaReviewURLRequest(t *testing.T) {
 	} {
 		if body, ok := BuildMediaReviewURLRequest(provider, bad.mime, bad.url, "检查"); ok || body != nil {
 			t.Fatalf("expected reject for mime=%q url=%q, got %#v", bad.mime, bad.url, body)
+		}
+	}
+}
+
+func TestBuildMediaReviewRequestQwenOmniThinkingBudgetAndAudioOnlyGuard(t *testing.T) {
+	positiveModels := []string{
+		"qwen3.8-omni-flash",
+		" Qwen3.8-Omni-Flash ",
+		"qwen/qwen3.8-omni-flash",
+		"alibaba/qwen3.8-omni-flash-2026-03-01",
+		"qwen3.5-omni-plus",
+	}
+	for _, modelID := range positiveModels {
+		if !IsQwenHybridThinkingOmniModel(modelID) {
+			t.Fatalf("expected IsQwenHybridThinkingOmniModel(%q)=true", modelID)
+		}
+		for _, mime := range []string{"video/mp4", "audio/wav", "image/png"} {
+			inlinePayload, ok := BuildMediaReviewRequest(assistant.Provider{Model: modelID}, mime, "AAAA", "检查素材")
+			if !ok {
+				t.Fatalf("expected inline payload for %s (%s)", modelID, mime)
+			}
+			urlPayload, ok := BuildMediaReviewURLRequest(assistant.Provider{Model: modelID}, mime, "https://cos.example.test/clip", "检查素材")
+			if !ok {
+				t.Fatalf("expected URL payload for %s (%s)", modelID, mime)
+			}
+			for _, payload := range []map[string]any{inlinePayload, urlPayload} {
+				if enableThinking, _ := payload["enable_thinking"].(bool); !enableThinking {
+					t.Fatalf("model %s (%s): expected enable_thinking=true, got %#v", modelID, mime, payload["enable_thinking"])
+				}
+				if budget, _ := payload["thinking_budget"].(int); budget != 1024 {
+					t.Fatalf("model %s (%s): expected thinking_budget=1024, got %#v", modelID, mime, payload["thinking_budget"])
+				}
+			}
+		}
+	}
+
+	negativeModels := []string{
+		"wand-vega-vl-1.0-flash",
+		"minimax-m4",
+		"gemini-3.8-flash",
+		"qwen3-vl-plus",
+		"omni-router/qwen3-vl-plus",
+		"qwen-proxy/gemini-omni",
+		"qwen-omni-turbo",
+		"qwen-omni-turbo-latest",
+		"qwen2.5-omni-7b",
+		"qwen/qwen2.5-omni-7b",
+		"qwen3-omni-30b-a3b-instruct",
+		"qwen3-omni-30b-a3b-thinking",
+		"qwen3-omni-captioner",
+	}
+	for _, modelID := range negativeModels {
+		if IsQwenHybridThinkingOmniModel(modelID) {
+			t.Fatalf("expected IsQwenHybridThinkingOmniModel(%q)=false", modelID)
+		}
+		inlinePayload, ok := BuildMediaReviewRequest(assistant.Provider{Model: modelID}, "video/mp4", "AAAA", "检查画面")
+		if !ok {
+			t.Fatalf("expected inline payload for %s", modelID)
+		}
+		urlPayload, ok := BuildMediaReviewURLRequest(assistant.Provider{Model: modelID}, "video/mp4", "https://cos.example.test/clip.mp4", "检查画面")
+		if !ok {
+			t.Fatalf("expected URL payload for %s", modelID)
+		}
+		for _, payload := range []map[string]any{inlinePayload, urlPayload} {
+			if _, hasEnable := payload["enable_thinking"]; hasEnable {
+				t.Fatalf("model %s must not receive enable_thinking", modelID)
+			}
+			if _, hasBudget := payload["thinking_budget"]; hasBudget {
+				t.Fatalf("model %s must not receive thinking_budget", modelID)
+			}
+		}
+	}
+
+	// Pure-audio anti-hallucination guard applies to all audio review models without polluting video/image prompts.
+	for _, modelID := range []string{"qwen3.8-omni-flash", "wand-vega-vl-1.0-flash"} {
+		audioPayload, ok := BuildMediaReviewRequest(assistant.Provider{Model: modelID}, "audio/wav", "AAAA", "听写台词")
+		if !ok {
+			t.Fatalf("expected audio payload for %s", modelID)
+		}
+		sysPrompt, _ := audioPayload["messages"].([]any)[0].(map[string]any)["content"].(string)
+		if !strings.Contains(sysPrompt, "没有任何视频或静态画面") || !strings.Contains(sysPrompt, "严禁编造或提及画面") {
+			t.Fatalf("audio system prompt for %s missing anti-hallucination guard: %q", modelID, sysPrompt)
+		}
+	}
+	for _, mime := range []string{"video/mp4", "image/png"} {
+		payload, ok := BuildMediaReviewRequest(assistant.Provider{Model: "qwen3.8-omni-flash"}, mime, "AAAA", "检查画面")
+		if !ok {
+			t.Fatalf("expected payload for %s", mime)
+		}
+		sysPrompt, _ := payload["messages"].([]any)[0].(map[string]any)["content"].(string)
+		if strings.Contains(sysPrompt, "没有任何视频或静态画面") {
+			t.Fatalf("non-audio prompt (%s) must not carry pure-audio guard: %q", mime, sysPrompt)
 		}
 	}
 }
