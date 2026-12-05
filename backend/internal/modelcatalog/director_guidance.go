@@ -217,9 +217,21 @@ func deriveRecommendedSkillID(capKind, modelKey, displayName string, capConfig m
 		if strings.Contains(id, "seedance") {
 			return "seedance-clip-writer"
 		}
+		if strings.Contains(id, "wan3") || strings.Contains(id, "wan-3") {
+			return "beeftv-wan3-prompt"
+		}
+		if strings.Contains(id, "kling-video-v3") || strings.Contains(id, "kling-v3") || strings.Contains(id, "kling-3") {
+			return "beeftv-kling3-prompt"
+		}
 	case "image":
+		// 保持短剧参考图主流程默认指向 ai-drama-reference-art（多角色设定/场景定妆），
+		// 通用自然语言出图、引号锁字、单轮局部改图与透明底/图层拆分由 beeftv-seedream-prompt 独立承接。
 		if imageMaxRefs(capConfig) >= 2 || strings.Contains(id, "seedream") || strings.Contains(id, "gpt-image") || strings.Contains(id, "nano-banana") {
 			return "ai-drama-reference-art"
+		}
+	case "audio":
+		if strings.Contains(id, "seed-audio-1.5") || strings.Contains(id, "seed-audio-1-5") {
+			return "beeftv-seed-audio-prompt"
 		}
 	}
 	return ""

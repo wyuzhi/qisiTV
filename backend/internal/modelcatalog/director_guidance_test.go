@@ -103,6 +103,19 @@ func TestBuildDirectorGuidanceDerivesCostTierSampleResolutionAndSkills(t *testin
 		t.Fatal("text capability should not emit media director guidance")
 	}
 
+	gWan := BuildDirectorGuidance(PublicChannelModel{ModelKey: "wan3.0-video-prime", DisplayName: "Wan 3.0 Prime", Capability: "video"})
+	if gWan == nil || gWan.RecommendedSkillID != "beeftv-wan3-prompt" {
+		t.Fatalf("expected beeftv-wan3-prompt for wan3, got %#v", gWan)
+	}
+	gKling := BuildDirectorGuidance(PublicChannelModel{ModelKey: "kling-video-v3", DisplayName: "Kling Video v3", Capability: "video"})
+	if gKling == nil || gKling.RecommendedSkillID != "beeftv-kling3-prompt" {
+		t.Fatalf("expected beeftv-kling3-prompt for kling v3, got %#v", gKling)
+	}
+	gSeedAudio := BuildDirectorGuidance(PublicChannelModel{ModelKey: "seed-audio-1.5-video-dubbing", DisplayName: "Seed Audio 1.5 Video Dubbing", Capability: "audio"})
+	if gSeedAudio == nil || gSeedAudio.RecommendedSkillID != "beeftv-seed-audio-prompt" {
+		t.Fatalf("expected beeftv-seed-audio-prompt for seed-audio-1.5, got %#v", gSeedAudio)
+	}
+
 	legacyQuoteModel := PublicChannelModel{
 		ModelKey:    "kling-2.1",
 		DisplayName: "Kling 2.1",

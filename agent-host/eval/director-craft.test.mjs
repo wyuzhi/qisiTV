@@ -87,7 +87,17 @@ describe('master-director-infra craft contract', () => {
 
   test('all recommendedSkillId references emitted by directorGuidance resolve to real default-added seed skills', () => {
     const seedIds = new Set(SEED_SKILLS.filter((item) => item.default_added).map((item) => item.skill_id));
-    for (const requiredId of ['ai-drama-reference-art', 'beeftv-h3-prompt', 'seedance-clip-writer', 'beeftv-director-styles', 'beeftv-climax-first']) {
+    for (const requiredId of [
+      'ai-drama-reference-art',
+      'beeftv-h3-prompt',
+      'beeftv-seed-audio-prompt',
+      'beeftv-seedream-prompt',
+      'beeftv-wan3-prompt',
+      'beeftv-kling3-prompt',
+      'seedance-clip-writer',
+      'beeftv-director-styles',
+      'beeftv-climax-first',
+    ]) {
       expect(seedIds.has(requiredId)).toBe(true);
     }
   });

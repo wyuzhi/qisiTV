@@ -18,7 +18,7 @@ description: 通过 BeefTV MCP 将 Codex、Claude Code、Claude Desktop、Antigr
 
 如果页面显示 **「未检测到」**，说明 BeefTV 没有找到可用的 `claude`、`codex` 或 `agy` 命令行。安装对应 Agent 并打开一次，或确认命令行在 PATH 中，再回到这里；也可以在该客户端的侧栏中选择「手动连接」下的「新增连接」，不需要命令行（例如只装了 Antigravity App / IDE 而未装 `agy` 命令行时，可直接复制手动 JSON 合并到 `~/.gemini/config/mcp_config.json`）。
 
-接入时安装的是官方 BeefTV 技能组（`beeftv-canvas`、`beeftv-canvas-guide`、`beeftv-director-styles`、`beeftv-h3-prompt`、`beeftv-climax-first`、`beeftv-media-review`、`beeftv-timeline-deliver`、`beeftv-drama-precheck`、`beeftv-feishu-review`、`beeftv-dcc-handoff`、`beeftv-computer-use` 与 `beeftv-ecosystem`）；画布主说明也可随时通过 `agent_guide` 读取。Claude Code 写入 `~/.claude/skills/beeftv-*`，Codex 写入 `~/.codex/skills/beeftv-*` 和 `~/.agents/skills/beeftv-*`，Antigravity 写入 `~/.gemini/config/skills/beeftv-*`。如果同名技能目录已存在且不是 BeefTV 装的，BeefTV 不会覆盖或删除它；断开时也只移除自己装的那一份。
+接入时安装的是官方 BeefTV 技能组（`beeftv-canvas`、`beeftv-canvas-guide`、`beeftv-director-styles`、`beeftv-h3-prompt`、`beeftv-seed-audio-prompt`、`beeftv-seedream-prompt`、`beeftv-wan3-prompt`、`beeftv-kling3-prompt`、`beeftv-climax-first`、`beeftv-media-review`、`beeftv-timeline-deliver`、`beeftv-drama-precheck`、`beeftv-feishu-review`、`beeftv-dcc-handoff`、`beeftv-computer-use` 与 `beeftv-ecosystem`）；画布主说明也可随时通过 `agent_guide` 读取。Claude Code 写入 `~/.claude/skills/beeftv-*`，Codex 写入 `~/.codex/skills/beeftv-*` 和 `~/.agents/skills/beeftv-*`，Antigravity 写入 `~/.gemini/config/skills/beeftv-*`。如果同名技能目录已存在且不是 BeefTV 装的，BeefTV 不会覆盖或删除它；断开时也只移除自己装的那一份。
 
 凭据文件在 macOS / Linux 上是 BeefTV 数据目录里的 `agent-clients/claude.token`、`agent-clients/codex.token` 或 `agent-clients/antigravity.token`，权限为仅当前用户可读写（0600）。Windows 上同样放在当前用户的数据目录里，权限沿用该用户目录的访问控制，不额外授予其他用户。
 

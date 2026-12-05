@@ -7,9 +7,14 @@ description: 使用 MiniMax H3 / H3 Max 等音视频同出模型在 BeefTV 创�
 
 本技能用于在 BeefTV 画布中调用 MiniMax H3 / H3 Max 等音视频一体化视频模型时，写出可控、画面与声音同步、跨镜一致的镜头提示词，并把节点参数和连线配对。
 
-## 1. 先核对当前模型目录能力
+## 1. 先核对当前模型目录能力与官方硬上限
 
 动手配参数前，先调用 `model.catalog` 查看当前工作区实际启用的 H3 模型键、可选时长、分辨率、画幅和是否支持原生音频（`generateAudio`）及首尾帧/多图参考。不要凭记忆硬填不支持的时长或分辨率。
+
+**官方 H3 硬上限参考**（具体以当前渠道 `model.catalog` 为准）：
+- **时长与帧率**：单次生成 **4–15 秒、24fps** 原生音视频同步输出（BeefTV 官方渠道当前通常开放 **5–15 秒**，提交前以 `model.catalog` 返回范围为准）。
+- **参考素材上限**：最多 **9 张参考图 + 3 段参考视频 + 3 段参考音频**，各模态独立计数，切勿超限塞入。
+- **台词原样锁定**：所有口播台词放在引号内保持原文，**禁止模型改写、省略或概括台词**。
 
 ## 2. 提示词语言与结构规则
 
@@ -36,11 +41,24 @@ description: 使用 MiniMax H3 / H3 Max 等音视频同出模型在 BeefTV 创�
 | **I2VA**（首帧图生音视频） | 已有构图准确的首帧图，或从上镜尾帧顺接 | 连首帧图节点 → 视频节点，显式设 `videoStartFrameNodeId`；若目录支持自适应画幅，设 `size: "adaptive"` 紧贴首帧比例。提示词**从首帧画面里的现有姿态直接开动**，不重写与首帧矛盾的站位。 |
 | **FL2VA**（首尾帧桥接） | 两个已确认画面之间的可控过渡 | 连接两张图 → 视频节点，分别设 `videoStartFrameNodeId` 与 `videoEndFrameNodeId`。提示词重点写清**中段运动轨迹、速度变化与声音衔接**，不要在起止描述里推翻首帧或尾帧构图。 |
 | **L2VA**（尾帧倒推） | 已知高潮镜开场帧，倒推前序铺垫镜头 | 连接目标尾帧图 → 视频节点，只设 `videoEndFrameNodeId`（不设 `videoStartFrameNodeId`）。提示词写清**主体与机位如何从铺垫状态自然抵达尾帧的准确站位、视线与光线**；若当前渠道模型目录不支持单尾帧，改先生成一张匹配开场图走 FL2VA。 |
-| **Ref2VA**（主体参考生视频） | 保持同一角色/道具跨镜一致但换机位构图 | 连接角色/场景参考图 → 视频节点，在提示词中用 `@[node:id]` 绑定主体身份，并明确写出新的景别、机位、布景与动作起止；不要把角色设定图当首帧构图锁定。 |
+| **Ref2VA**（主体参考生视频） | 保持同一角色/道具跨镜一致但换机位构图 | 连接角色/场景参考图 → 视频节点，按官方 Ref2VA 字段依次写清 **Reference Mapping（`@[node:id]` 锁定谁的脸/装束/道具）+ Scene（新布景光影）+ Camera（新景别运镜）+ Action（动作起止）+ Audio（对白/拟音/配乐）**；不要把角色设定图当首帧构图锁定。 |
 
-## 4. 避坑清单
+## 4. 八类风格速选锚点（对照官方 `MiniMax-H3/skills`）
+
+定调时挑 1 套风格词落进 Lighting & Texture，不要混搭两套冲突画风：
+- **电影实拍**：`35mm anamorphic film look, motivated practical lighting, subtle film grain, shallow DOF`
+- **竖屏短剧**：`9:16 vertical close-up framing, crisp skin texture, expressive eye light, clean room tone`
+- **2D 日漫/国漫**：`2D cel-shaded anime cinematography, crisp linework, atmospheric rim light, hand-painted background`
+- **3D 风格化动画**：`stylized 3D animated feature lighting, soft subsurface scattering, playful expressive squash-and-stretch`
+- **商业产品广告**：`high-speed commercial tabletop cinematography, controlled specular reflections, crisp foley macro sound`
+- **自然/科技纪录**：`handheld documentary telephoto lens, natural ambient light, authentic location sound, zero studio gloss`
+- **暗黑奇幻/特效**：`chiaroscuro high-contrast lighting, volumetric mist, grounded physical VFX debris, sub-bass ambience`
+- **MV/卡点视觉**：`rhythmic match-cut framing, kinetic camera tracking synced to percussion beat, bold color palette`
+
+## 5. 避坑清单
 
 - **动作与时间匹配**：不要在 5 秒镜头里安排多场换景或三段复杂动作，防止加速抽搐或跳帧。
+- **景别视野与动作高度匹配**：单镜头 5 秒内所有核心动作必须落在同一机位视野里；遇到跨空间高度的两段动作（如脚踝高度踩水坑 → 头顶撑开雨伞），不要把机位锁死在局部低角度，应给足中景/全身景别或拆成两镜切镜，否则第二段动作易出画或穿帮。
 - **首帧图与提示词一致**：I2VA / FL2VA 模式下，首帧已经存在的服装、道具和光线不要在提示词里改色改款式；只描述随时间发生的变化。
 - **物理因果明确**：道具拿走、门打开、灯点亮后，明确写出结果状态，避免道具复制或穿模。
 - **文字极简**：画面中确需出现招牌/贺卡文字时只保留短词并注明字体、材质与位置，避免长段密集文字。
