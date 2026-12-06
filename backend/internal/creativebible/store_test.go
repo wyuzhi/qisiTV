@@ -285,3 +285,85 @@ func TestCreativeBibleLockGuardAndDigestLabel(t *testing.T) {
 		t.Fatalf("expected manual unlock to clear Locked/LockedAt, got %+v err=%v", unlocked, err)
 	}
 }
+
+func TestCreativeBibleProductionPolicyPartialMergeClearAndDigest(t *testing.T) {
+	db := openBibleTestDB(t)
+	userID := "policy-owner"
+	if err := db.Create(&model.CanvasProject{ID: "c-policy", UserID: userID, Title: "双人对峙", PayloadJSON: "{}"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	primary := "beeftv::seedance-2.0-fast"
+	draft := "beeftv::seedance-2.0-mini"
+	img := "beeftv::dola-seedream-5-0-flash-260915"
+	aux := "12s双镜对打用wan3.0-video"
+	firstHand := true
+	staging := "180°轴线固定：沈清居左面右、陆承居右面左，非说话者闭唇"
+	rev0 := int64(0)
+
+	saved, err := Save(db, userID, ScopeCanvas, "c-policy", UpdateInput{
+		ExpectedRevision: &rev0,
+		ProductionPolicy: &ProductionPolicyUpdate{
+			PrimaryVideoModel:    &primary,
+			DraftVideoModel:      &draft,
+			ImageModel:           &img,
+			AuxiliaryNotes:       &aux,
+			FirstHandAnchorsOnly: &firstHand,
+			StagingRules:         &staging,
+		},
+	})
+	if err != nil {
+		t.Fatalf("save production policy failed: %v", err)
+	}
+	if saved.IsEmpty() || saved.ProductionPolicy == nil {
+		t.Fatalf("expected non-empty bible with productionPolicy, got %+v", saved)
+	}
+	digest := FormatDigest(saved)
+	for _, want := range []string{"制作模型锁定", "主视频:beeftv::seedance-2.0-fast", "试片:beeftv::seedance-2.0-mini", "仅一手母图（禁链式二次参考）", "空间调度与轴线：180°轴线固定"} {
+		if !strings.Contains(digest, want) {
+			t.Fatalf("digest missing %q:\n%s", want, digest)
+		}
+	}
+
+	// Partial update of unrelated field preserves productionPolicy intact (simulating UI save).
+	title := "雨夜拍卖行"
+	rev1 := saved.Revision
+	saved2, err := Save(db, userID, ScopeCanvas, "c-policy", UpdateInput{
+		ExpectedRevision: &rev1,
+		Title:            &title,
+	})
+	if err != nil {
+		t.Fatalf("partial title update failed: %v", err)
+	}
+	if saved2.ProductionPolicy == nil || saved2.ProductionPolicy.PrimaryVideoModel != primary || saved2.ProductionPolicy.DraftVideoModel != draft {
+		t.Fatalf("unrelated update should preserve productionPolicy, got %+v", saved2.ProductionPolicy)
+	}
+
+	// Explicit empty string clears only DraftVideoModel while preserving PrimaryVideoModel & StagingRules.
+	emptyStr := ""
+	rev2 := saved2.Revision
+	saved3, err := Save(db, userID, ScopeCanvas, "c-policy", UpdateInput{
+		ExpectedRevision: &rev2,
+		ProductionPolicy: &ProductionPolicyUpdate{
+			DraftVideoModel: &emptyStr,
+		},
+	})
+	if err != nil {
+		t.Fatalf("partial clear draft model failed: %v", err)
+	}
+	if saved3.ProductionPolicy == nil || saved3.ProductionPolicy.DraftVideoModel != "" || saved3.ProductionPolicy.PrimaryVideoModel != primary || saved3.ProductionPolicy.StagingRules != staging {
+		t.Fatalf("expected selective clear of draftVideoModel, got %+v", saved3.ProductionPolicy)
+	}
+
+	// Only firstHandAnchorsOnly=false with no other fields must not emit a dangling header line.
+	falseVal := false
+	onlyFalse := Bible{
+		ScopeKind:        ScopeCanvas,
+		ScopeID:          "c-only-false",
+		Revision:         1,
+		ProductionPolicy: &ProductionPolicy{FirstHandAnchorsOnly: &falseVal},
+	}
+	if digest := FormatDigest(onlyFalse); digest != "" {
+		t.Fatalf("expected empty digest when only firstHandAnchorsOnly=false is set, got %q", digest)
+	}
+}

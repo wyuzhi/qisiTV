@@ -39,6 +39,7 @@ func registerCreativeBibleOps(r *Registry) {
 			`"taboos":{"type":"string"},` +
 			`"characters":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"appearance":{"type":"string"},"wardrobe":{"type":"string"},"voice":{"type":"string"},"notes":{"type":"string"},"referenceNodeId":{"type":"string"},"referenceAssetId":{"type":"string"}},"required":["name"]}},` +
 			`"locations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},"lighting":{"type":"string"},"notes":{"type":"string"},"referenceNodeId":{"type":"string"},"referenceAssetId":{"type":"string"}},"required":["name"]}},` +
+			`"productionPolicy":{"type":"object","description":"整剧模型分工锁定、一手母图铁律与多人空间调度规则","properties":{"primaryVideoModel":{"type":"string","description":"本剧锁定的主力视频模型键"},"draftVideoModel":{"type":"string","description":"低价试片/过场视频模型键"},"imageModel":{"type":"string","description":"定妆与首帧图片模型键"},"audioModel":{"type":"string","description":"旁白/配乐音频模型键"},"auxiliaryNotes":{"type":"string","description":"高光特写、12s双镜或首尾帧转场辅助模型说明"},"firstHandAnchorsOnly":{"type":"boolean","description":"是否强制仅挂一手角色/场景母图，禁止链式二次参考"},"stagingRules":{"type":"string","description":"双角色/多角色180度轴线、左右屏站位、主光方位与反应先后规则"}}},` +
 			`"locked":{"type":"boolean","description":"是否定稿锁定（锁定后内置助手只读遵守，不可再修改）"},` +
 			`"lockNote":{"type":"string"}` +
 			`}}`),
@@ -124,9 +125,10 @@ func opCreativeBibleUpdate(ctx *Context, raw json.RawMessage) (any, error) {
 		ColorPalette     *string                         `json:"colorPalette"`
 		CameraRules      *string                         `json:"cameraRules"`
 		Taboos           *string                         `json:"taboos"`
-		Characters       *[]creativebible.CharacterEntry `json:"characters"`
-		Locations        *[]creativebible.LocationEntry  `json:"locations"`
-		Locked           *bool                           `json:"locked"`
+		Characters       *[]creativebible.CharacterEntry       `json:"characters"`
+		Locations        *[]creativebible.LocationEntry        `json:"locations"`
+		ProductionPolicy *creativebible.ProductionPolicyUpdate `json:"productionPolicy"`
+		Locked           *bool                                 `json:"locked"`
 		LockNote         *string                         `json:"lockNote"`
 	}
 	if err := decodeParams(raw, &args); err != nil {
@@ -142,6 +144,7 @@ func opCreativeBibleUpdate(ctx *Context, raw json.RawMessage) (any, error) {
 		Taboos:           args.Taboos,
 		Characters:       args.Characters,
 		Locations:        args.Locations,
+		ProductionPolicy: args.ProductionPolicy,
 		Locked:           args.Locked,
 		LockNote:         args.LockNote,
 		EnforceLock:      ctx.Caller.Kind != CallerManual,

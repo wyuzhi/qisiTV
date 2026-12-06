@@ -129,7 +129,9 @@ export function createModelCatalog() {
       default: true,
       capabilities: { sizes: ['9:16', '16:9', '1:1', '3:4', '4:3'], maxCount: 8, referenceImages: 4 },
       directorGuidance: {
+        role: 'primary',
         bestFor: ['角色定妆三视图', '多图参考一致', '画内文字较稳'],
+        cautions: ['画内文字放双引号，单轮改图只改一处并写明保持不变区域'],
         costTier: 'medium',
         recommendedSkillId: 'ai-drama-reference-art',
       },
@@ -143,7 +145,9 @@ export function createModelCatalog() {
       default: true,
       capabilities: { sizes: ['9:16', '16:9', '1:1'], durations: ['4', '5', '6', '8', '10'], resolutions: ['480p', '720p', '1080p'], referenceImages: 2 },
       directorGuidance: {
+        role: 'primary',
         bestFor: ['写实物理与光影', '多镜连贯运镜', '首尾帧接镜'],
+        cautions: ['用镜头序号禁写0s-3s，勿写呼吸叹气动词防误配叹息'],
         costTier: 'medium',
         sampleResolution: '480p',
         recommendedSkillId: 'seedance-clip-writer',
@@ -158,6 +162,7 @@ export function createModelCatalog() {
       default: true,
       capabilities: { formats: ['mp3', 'wav'] },
       directorGuidance: {
+        role: 'auxiliary',
         bestFor: ['统一音色中文旁白', '可控语速配音'],
         costTier: 'low',
       },

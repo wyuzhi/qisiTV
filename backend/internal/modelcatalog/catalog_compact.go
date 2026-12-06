@@ -53,6 +53,11 @@ func compactChannelModel(item PublicChannelModel, level int) PublicChannelModel 
 	if level >= 2 {
 		item.CapabilityConfig = nil
 		item.AudioOptions = nil
+		if item.DirectorGuidance != nil && len(item.DirectorGuidance.Cautions) > 0 {
+			copied := *item.DirectorGuidance
+			copied.Cautions = nil
+			item.DirectorGuidance = &copied
+		}
 		return item
 	}
 	if len(item.CapabilityConfig) > 0 {

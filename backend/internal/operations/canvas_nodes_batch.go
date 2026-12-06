@@ -110,11 +110,17 @@ func opCanvasNodesConfigure(ctx *Context, raw json.RawMessage) (any, error) {
 	return canvasWriteResult(ctx, args.CanvasID, func(doc map[string]any) map[string]any {
 		revision := canvasRevision(doc)
 		nodes := make([]map[string]any, 0, len(args.Nodes))
+		refs := make([]configuredNodeRef, 0, len(args.Nodes))
 		for _, node := range args.Nodes {
 			nodes = append(nodes, map[string]any{"canvasId": args.CanvasID, "nodeId": node.NodeID,
 				"node": findDocNode(doc, node.NodeID), "draftConfigured": true, "revision": revision})
+			refs = append(refs, configuredNodeRef{NodeID: node.NodeID, Kind: node.Kind})
 		}
-		return map[string]any{"canvasId": args.CanvasID, "nodes": nodes}
+		out := map[string]any{"canvasId": args.CanvasID, "nodes": nodes}
+		if warnings := evaluateConfiguredNodesPromptWarnings(ctx, doc, args.CanvasID, refs); len(warnings) > 0 {
+			out["promptWarnings"] = warnings
+		}
+		return out
 	})
 }
 

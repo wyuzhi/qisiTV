@@ -22,8 +22,44 @@ const (
 	maxPayloadBytes = 64 << 10
 	maxCharacters   = 40
 	maxLocations    = 40
-	maxDigestRunes  = 700
+	maxDigestRunes  = 900
 )
+
+// ProductionPolicy 锁定整部剧的主/试片/生图/配音模型分工、一手母图铁律与多人空间调度规范，
+// 防止长会话或跨集制作时中途随意换厂串戏或链式二次参考导致漂移。
+type ProductionPolicy struct {
+	PrimaryVideoModel    string `json:"primaryVideoModel,omitempty"`
+	DraftVideoModel      string `json:"draftVideoModel,omitempty"`
+	ImageModel           string `json:"imageModel,omitempty"`
+	AudioModel           string `json:"audioModel,omitempty"`
+	AuxiliaryNotes       string `json:"auxiliaryNotes,omitempty"`
+	FirstHandAnchorsOnly *bool  `json:"firstHandAnchorsOnly,omitempty"`
+	StagingRules         string `json:"stagingRules,omitempty"`
+}
+
+// ProductionPolicyUpdate 使用指针字段区分“未传（保留原值）”与“显式传空（清空）”。
+type ProductionPolicyUpdate struct {
+	PrimaryVideoModel    *string `json:"primaryVideoModel,omitempty"`
+	DraftVideoModel      *string `json:"draftVideoModel,omitempty"`
+	ImageModel           *string `json:"imageModel,omitempty"`
+	AudioModel           *string `json:"audioModel,omitempty"`
+	AuxiliaryNotes       *string `json:"auxiliaryNotes,omitempty"`
+	FirstHandAnchorsOnly *bool   `json:"firstHandAnchorsOnly,omitempty"`
+	StagingRules         *string `json:"stagingRules,omitempty"`
+}
+
+func (p *ProductionPolicy) isEmpty() bool {
+	if p == nil {
+		return true
+	}
+	return strings.TrimSpace(p.PrimaryVideoModel) == "" &&
+		strings.TrimSpace(p.DraftVideoModel) == "" &&
+		strings.TrimSpace(p.ImageModel) == "" &&
+		strings.TrimSpace(p.AudioModel) == "" &&
+		strings.TrimSpace(p.AuxiliaryNotes) == "" &&
+		p.FirstHandAnchorsOnly == nil &&
+		strings.TrimSpace(p.StagingRules) == ""
+}
 
 type CharacterEntry struct {
 	ID               string `json:"id"`
@@ -49,37 +85,39 @@ type LocationEntry struct {
 // Bible stores the shared project-level (or standalone canvas-level) creative
 // specification read by the UI, built-in assistant, and external MCP clients.
 type Bible struct {
-	ScopeKind    string           `json:"scopeKind"`
-	ScopeID      string           `json:"scopeId"`
-	Shared       bool             `json:"shared,omitempty"`
-	Title        string           `json:"title,omitempty"`
-	Logline      string           `json:"logline,omitempty"`
-	VisualStyle  string           `json:"visualStyle,omitempty"`
-	ColorPalette string           `json:"colorPalette,omitempty"`
-	CameraRules  string           `json:"cameraRules,omitempty"`
-	Taboos       string           `json:"taboos,omitempty"`
-	Characters   []CharacterEntry `json:"characters"`
-	Locations    []LocationEntry  `json:"locations"`
-	Locked       bool             `json:"locked,omitempty"`
-	LockedAt     string           `json:"lockedAt,omitempty"`
-	LockNote     string           `json:"lockNote,omitempty"`
-	Revision     int64            `json:"revision"`
-	UpdatedAt    string           `json:"updatedAt,omitempty"`
+	ScopeKind        string            `json:"scopeKind"`
+	ScopeID          string            `json:"scopeId"`
+	Shared           bool              `json:"shared,omitempty"`
+	Title            string            `json:"title,omitempty"`
+	Logline          string            `json:"logline,omitempty"`
+	VisualStyle      string            `json:"visualStyle,omitempty"`
+	ColorPalette     string            `json:"colorPalette,omitempty"`
+	CameraRules      string            `json:"cameraRules,omitempty"`
+	Taboos           string            `json:"taboos,omitempty"`
+	Characters       []CharacterEntry  `json:"characters"`
+	Locations        []LocationEntry   `json:"locations"`
+	ProductionPolicy *ProductionPolicy `json:"productionPolicy,omitempty"`
+	Locked           bool              `json:"locked,omitempty"`
+	LockedAt         string            `json:"lockedAt,omitempty"`
+	LockNote         string            `json:"lockNote,omitempty"`
+	Revision         int64             `json:"revision"`
+	UpdatedAt        string            `json:"updatedAt,omitempty"`
 }
 
 // UpdateInput updates fields on a Creative Bible with optimistic revision CAS.
 type UpdateInput struct {
-	ExpectedRevision *int64            `json:"expectedRevision,omitempty"`
-	Title            *string           `json:"title,omitempty"`
-	Logline          *string           `json:"logline,omitempty"`
-	VisualStyle      *string           `json:"visualStyle,omitempty"`
-	ColorPalette     *string           `json:"colorPalette,omitempty"`
-	CameraRules      *string           `json:"cameraRules,omitempty"`
-	Taboos           *string           `json:"taboos,omitempty"`
-	Characters       *[]CharacterEntry `json:"characters,omitempty"`
-	Locations        *[]LocationEntry  `json:"locations,omitempty"`
-	Locked           *bool             `json:"locked,omitempty"`
-	LockNote         *string           `json:"lockNote,omitempty"`
+	ExpectedRevision *int64                  `json:"expectedRevision,omitempty"`
+	Title            *string                 `json:"title,omitempty"`
+	Logline          *string                 `json:"logline,omitempty"`
+	VisualStyle      *string                 `json:"visualStyle,omitempty"`
+	ColorPalette     *string                 `json:"colorPalette,omitempty"`
+	CameraRules      *string                 `json:"cameraRules,omitempty"`
+	Taboos           *string                 `json:"taboos,omitempty"`
+	Characters       *[]CharacterEntry       `json:"characters,omitempty"`
+	Locations        *[]LocationEntry        `json:"locations,omitempty"`
+	ProductionPolicy *ProductionPolicyUpdate `json:"productionPolicy,omitempty"`
+	Locked           *bool                   `json:"locked,omitempty"`
+	LockNote         *string                 `json:"lockNote,omitempty"`
 	// EnforceLock rejects writes (including unlock attempts) when the bible is already locked.
 	// Enabled for built-in assistant / automated writers so only the creator UI can unlock.
 	EnforceLock bool `json:"-"`
@@ -103,7 +141,8 @@ func (b Bible) IsEmpty() bool {
 		strings.TrimSpace(b.CameraRules) == "" &&
 		strings.TrimSpace(b.Taboos) == "" &&
 		len(b.Characters) == 0 &&
-		len(b.Locations) == 0
+		len(b.Locations) == 0 &&
+		b.ProductionPolicy.isEmpty()
 }
 
 func settingKey(userID, scopeKind, scopeID string) string {
@@ -381,6 +420,39 @@ func saveScope(db *gorm.DB, userID, scopeKind, scopeID, legacyCanvasID string, i
 			}
 			next.Locations = locs
 		}
+		if in.ProductionPolicy != nil {
+			var merged ProductionPolicy
+			if next.ProductionPolicy != nil {
+				merged = *next.ProductionPolicy
+			}
+			if in.ProductionPolicy.PrimaryVideoModel != nil {
+				merged.PrimaryVideoModel = trimMax(*in.ProductionPolicy.PrimaryVideoModel, 120)
+			}
+			if in.ProductionPolicy.DraftVideoModel != nil {
+				merged.DraftVideoModel = trimMax(*in.ProductionPolicy.DraftVideoModel, 120)
+			}
+			if in.ProductionPolicy.ImageModel != nil {
+				merged.ImageModel = trimMax(*in.ProductionPolicy.ImageModel, 120)
+			}
+			if in.ProductionPolicy.AudioModel != nil {
+				merged.AudioModel = trimMax(*in.ProductionPolicy.AudioModel, 120)
+			}
+			if in.ProductionPolicy.AuxiliaryNotes != nil {
+				merged.AuxiliaryNotes = trimMax(*in.ProductionPolicy.AuxiliaryNotes, 400)
+			}
+			if in.ProductionPolicy.FirstHandAnchorsOnly != nil {
+				v := *in.ProductionPolicy.FirstHandAnchorsOnly
+				merged.FirstHandAnchorsOnly = &v
+			}
+			if in.ProductionPolicy.StagingRules != nil {
+				merged.StagingRules = trimMax(*in.ProductionPolicy.StagingRules, 800)
+			}
+			if merged.isEmpty() {
+				next.ProductionPolicy = nil
+			} else {
+				next.ProductionPolicy = &merged
+			}
+		}
 		next.Revision = current.Revision + 1
 		next.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 		next.Shared = false
@@ -453,6 +525,34 @@ func FormatDigest(b Bible) string {
 	if b.Taboos != "" {
 		lines = append(lines, "  创作禁忌："+clipRunes(b.Taboos, 220))
 	}
+	if !b.ProductionPolicy.isEmpty() {
+		p := b.ProductionPolicy
+		parts := []string{}
+		if p.PrimaryVideoModel != "" {
+			parts = append(parts, "主视频:"+clipRunes(p.PrimaryVideoModel, 60))
+		}
+		if p.DraftVideoModel != "" {
+			parts = append(parts, "试片:"+clipRunes(p.DraftVideoModel, 60))
+		}
+		if p.ImageModel != "" {
+			parts = append(parts, "生图:"+clipRunes(p.ImageModel, 60))
+		}
+		if p.AudioModel != "" {
+			parts = append(parts, "音频:"+clipRunes(p.AudioModel, 60))
+		}
+		if p.AuxiliaryNotes != "" {
+			parts = append(parts, "辅助:"+clipRunes(p.AuxiliaryNotes, 100))
+		}
+		if p.FirstHandAnchorsOnly != nil && *p.FirstHandAnchorsOnly {
+			parts = append(parts, "仅一手母图（禁链式二次参考）")
+		}
+		if len(parts) > 0 {
+			lines = append(lines, "  制作模型锁定："+strings.Join(parts, "｜"))
+		}
+		if p.StagingRules != "" {
+			lines = append(lines, "  空间调度与轴线："+clipRunes(p.StagingRules, 200))
+		}
+	}
 	if len(b.Characters) > 0 {
 		parts := make([]string, 0, min(len(b.Characters), 8))
 		for i, c := range b.Characters {
@@ -509,6 +609,9 @@ func FormatDigest(b Bible) string {
 			suffix = fmt.Sprintf("…共 %d 个场景", len(b.Locations))
 		}
 		lines = append(lines, "  场景："+strings.Join(parts, "；")+suffix)
+	}
+	if len(lines) <= 1 {
+		return ""
 	}
 	return clipRunes(strings.Join(lines, "\n"), maxDigestRunes)
 }

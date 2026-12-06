@@ -4380,6 +4380,40 @@
           "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
           "type": "string"
         },
+        "productionPolicy": {
+          "description": "整剧模型分工锁定、一手母图铁律与多人空间调度规则",
+          "properties": {
+            "audioModel": {
+              "description": "旁白/配乐音频模型键",
+              "type": "string"
+            },
+            "auxiliaryNotes": {
+              "description": "高光特写、12s双镜或首尾帧转场辅助模型说明",
+              "type": "string"
+            },
+            "draftVideoModel": {
+              "description": "低价试片/过场视频模型键",
+              "type": "string"
+            },
+            "firstHandAnchorsOnly": {
+              "description": "是否强制仅挂一手角色/场景母图，禁止链式二次参考",
+              "type": "boolean"
+            },
+            "imageModel": {
+              "description": "定妆与首帧图片模型键",
+              "type": "string"
+            },
+            "primaryVideoModel": {
+              "description": "本剧锁定的主力视频模型键",
+              "type": "string"
+            },
+            "stagingRules": {
+              "description": "双角色/多角色180度轴线、左右屏站位、主光方位与反应先后规则",
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
         "projectId": {
           "description": "可选项目 ID（未传 canvasId 时使用）",
           "type": "string"

@@ -22,6 +22,8 @@ describe('master-director-infra craft contract', () => {
     for (const token of [
       '## 0. 导演调度器',
       'directorGuidance',
+      'productionPolicy',
+      'promptWarnings',
       'beeftv-director-styles',
       'ai-drama-reference-art',
       'beeftv-h3-prompt',
@@ -79,7 +81,9 @@ describe('master-director-infra craft contract', () => {
 
     expect(vid?.directorGuidance?.sampleResolution).toBe('480p');
     expect(vid?.directorGuidance?.recommendedSkillId).toBe('seedance-clip-writer');
-    expect(['low', 'medium', 'high']).toContain(vid?.directorGuidance?.costTier);
+    expect(vid?.directorGuidance?.role).toBe('primary');
+    expect(vid?.directorGuidance?.cautions?.length).toBeGreaterThanOrEqual(1);
+    expect(['budget', 'low', 'medium', 'high']).toContain(vid?.directorGuidance?.costTier);
 
     expect(aud?.directorGuidance?.costTier).toBe('low');
     expect(aud?.directorGuidance?.bestFor?.length).toBeGreaterThanOrEqual(1);

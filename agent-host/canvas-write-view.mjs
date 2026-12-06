@@ -22,10 +22,10 @@ function fitBudgetedArray(items, budgetBytes, transform = item => item) {
 }
 
 function projectProposeResult(result) {
-  const { pricing: _pricing, order: _order, targets, production, nodeIds, ...rest } = result;
+  const { pricing: _pricing, order: _order, targets, production, nodeIds, promptWarnings, ...rest } = result;
   const compactTarget = (target) => {
     if (!target || typeof target !== 'object') return target;
-    const { pricing: _targetPricing, prompt, ...targetRest } = target;
+    const { pricing: _targetPricing, prompt, promptWarnings: _targetWarnings, ...targetRest } = target;
     return {
       ...targetRest,
       ...(prompt !== undefined ? { prompt: previewShort(prompt, 240) } : {}),
@@ -43,9 +43,11 @@ function projectProposeResult(result) {
     return summary;
   };
 
+  const hasPromptWarnings = Array.isArray(promptWarnings) && promptWarnings.length > 0;
   const skeleton = {
     ...rest,
     ...(Array.isArray(nodeIds) ? { nodeIds: [], omittedNodeIdCount: 999999 } : {}),
+    ...(hasPromptWarnings ? { promptWarnings: [], omittedPromptWarningCount: 999999 } : {}),
     ...(Array.isArray(targets) ? { targets: [], targetCount: targets.length, targetsTruncated: true, omittedTargetCount: 999999 } : {}),
     ...(production && typeof production === 'object'
       ? {
@@ -67,6 +69,14 @@ function projectProposeResult(result) {
     output.nodeIds = fittedIds.items;
     if (fittedIds.omitted > 0) output.omittedNodeIdCount = fittedIds.omitted;
     remaining = Math.max(0, remaining - fittedIds.usedBytes);
+  }
+
+  if (hasPromptWarnings) {
+    const warnBudget = Math.min(Math.floor(remaining * 0.25), 8192);
+    const fittedWarnings = fitBudgetedArray(promptWarnings, warnBudget);
+    output.promptWarnings = fittedWarnings.items;
+    if (fittedWarnings.omitted > 0) output.omittedPromptWarningCount = fittedWarnings.omitted;
+    remaining = Math.max(0, remaining - fittedWarnings.usedBytes);
   }
 
   const hasProductionTargets = Boolean(production && typeof production === 'object' && Array.isArray(production.targets));
@@ -268,6 +278,9 @@ export function canvasWriteView(data, operation, params = {}) {
   }
   if (operation === 'canvas.nodes.configure' && Array.isArray(data?.result?.nodes)) {
     const totalCount = data.result.nodes.length;
+    const rawWarnings = Array.isArray(data.result.promptWarnings) && data.result.promptWarnings.length > 0
+      ? data.result.promptWarnings
+      : null;
     const skeleton = {
       ...data,
       result: {
@@ -276,10 +289,17 @@ export function canvasWriteView(data, operation, params = {}) {
         configuredCount: totalCount,
         nodes: [],
         omittedNodeCount: 999999,
+        ...(rawWarnings ? { promptWarnings: [], omittedPromptWarningCount: 999999 } : {}),
         writeView: { complete: false, omittedNodeFields: true },
       },
     };
-    const budget = Math.max(0, MAX_WRITE_VIEW_BYTES - 512 - jsonBytes(skeleton));
+    let budget = Math.max(0, MAX_WRITE_VIEW_BYTES - 512 - jsonBytes(skeleton));
+    let fittedWarnings = null;
+    if (rawWarnings) {
+      const warnBudget = Math.min(Math.floor(budget * 0.35), 12000);
+      fittedWarnings = fitBudgetedArray(rawWarnings, warnBudget);
+      budget = Math.max(0, budget - fittedWarnings.usedBytes);
+    }
     const fitted = fitBudgetedArray(data.result.nodes, budget, (item) => ({
       nodeId: item?.nodeId,
       draftConfigured: item?.draftConfigured ?? true,
@@ -293,6 +313,10 @@ export function canvasWriteView(data, operation, params = {}) {
         configuredCount: totalCount,
         nodes: fitted.items,
         ...(fitted.omitted > 0 ? { omittedNodeCount: fitted.omitted } : {}),
+        ...(fittedWarnings ? {
+          promptWarnings: fittedWarnings.items,
+          ...(fittedWarnings.omitted > 0 ? { omittedPromptWarningCount: fittedWarnings.omitted } : {}),
+        } : {}),
         writeView: { complete: false, omittedNodeFields: true },
       },
     };

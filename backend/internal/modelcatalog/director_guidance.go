@@ -5,15 +5,96 @@ import (
 	"strings"
 
 	"infinite-canvas/backend/internal/pricing"
+	"infinite-canvas/backend/internal/providerpreset"
 )
 
-// DirectorGuidance 为内置助手与外部 Agent 提供紧凑的导演选模常识，
-// 全部由能力目录与实时价表派生，替代把整张原始价格表塞进上下文。
+// DirectorGuidance 为内置助手与外部 Agent 提供紧凑的导演选模画像，
+// 全部由能力目录、实时价表与已验证模型特性派生，替代把整张原始价格表塞进上下文。
 type DirectorGuidance struct {
+	Role               string   `json:"role,omitempty"`
 	BestFor            []string `json:"bestFor,omitempty"`
+	Cautions           []string `json:"cautions,omitempty"`
 	CostTier           string   `json:"costTier,omitempty"`
 	SampleResolution   string   `json:"sampleResolution,omitempty"`
 	RecommendedSkillID string   `json:"recommendedSkillId,omitempty"`
+}
+
+// ModelFamily 返回模型在导演选模与提示词预检中的规范家族标识，作为全仓单一分类真源。
+func ModelFamily(capKind, modelKey, displayName string) string {
+	id := strings.ToLower(strings.TrimSpace(modelKey + " " + displayName))
+	switch strings.ToLower(strings.TrimSpace(capKind)) {
+	case "video":
+		if isH3Family(id) {
+			return "minimax-h3"
+		}
+		if strings.Contains(id, "seedance") {
+			is20 := strings.Contains(id, "2.0") || strings.Contains(id, "2-0")
+			switch {
+			case isSeedance25Model(modelKey) || strings.Contains(id, "2.5") || strings.Contains(id, "2-5"):
+				return "seedance-2.5"
+			case is20 && (strings.Contains(id, "mini") || strings.Contains(id, "lite")):
+				return "seedance-2.0-mini"
+			case is20 && strings.Contains(id, "fast"):
+				return "seedance-2.0-fast"
+			case is20:
+				return "seedance-2.0"
+			default:
+				return "seedance"
+			}
+		}
+		if strings.Contains(id, "wan3") || strings.Contains(id, "wan-3") {
+			return "wan-3.0"
+		}
+		if strings.Contains(id, "wan") {
+			return "wan"
+		}
+		if strings.Contains(id, "kling-video-v3") || strings.Contains(id, "kling-v3") || strings.Contains(id, "kling-3") {
+			return "kling-3.0"
+		}
+		if strings.Contains(id, "kling") {
+			return "kling"
+		}
+		if strings.Contains(id, "magi") {
+			return "magi-2"
+		}
+		if strings.Contains(id, "veo") || strings.Contains(id, "sora") {
+			return "veo"
+		}
+	case "image":
+		if sf := providerpreset.SeedreamFamily(modelKey); sf != "" {
+			switch sf {
+			case "5.5":
+				return "seedream-5.5"
+			case "pro", "flash", "lite":
+				return "seedream-5.0"
+			default:
+				return "seedream"
+			}
+		}
+		if strings.Contains(id, "seedream") {
+			if strings.Contains(id, "5.5") || strings.Contains(id, "5-5") {
+				return "seedream-5.5"
+			}
+			if strings.Contains(id, "5.0") || strings.Contains(id, "5-0") {
+				return "seedream-5.0"
+			}
+			return "seedream"
+		}
+		if strings.Contains(id, "gpt-image") || strings.Contains(id, "nano-banana") {
+			return "reference-image"
+		}
+		if strings.Contains(id, "midjourney") {
+			return "midjourney"
+		}
+		if strings.Contains(id, "flux") {
+			return "flux"
+		}
+	case "audio":
+		if strings.Contains(id, "seed-audio-1.5") || strings.Contains(id, "seed-audio-1-5") {
+			return "seed-audio-1.5"
+		}
+	}
+	return ""
 }
 
 // BuildDirectorGuidance 根据模型的真实能力配置、实时价表与模型家族生成紧凑选模元数据。
@@ -23,13 +104,16 @@ func BuildDirectorGuidance(item PublicChannelModel) *DirectorGuidance {
 		return nil
 	}
 
+	family := ModelFamily(capKind, item.ModelKey, item.DisplayName)
 	g := &DirectorGuidance{
+		Role:               deriveRole(capKind, family, item.CapabilityConfig),
 		CostTier:           deriveCostTier(capKind, item.Pricing, item.VideoPricing),
 		SampleResolution:   deriveSampleResolution(capKind, item.CapabilityConfig),
-		RecommendedSkillID: deriveRecommendedSkillID(capKind, item.ModelKey, item.DisplayName, item.CapabilityConfig),
-		BestFor:            deriveBestForTags(capKind, item.ModelKey, item.DisplayName, item.CapabilityConfig),
+		RecommendedSkillID: deriveRecommendedSkillID(capKind, family, item.CapabilityConfig),
+		BestFor:            deriveBestForTags(capKind, family, item.ModelKey, item.DisplayName, item.CapabilityConfig),
+		Cautions:           deriveCautions(capKind, family),
 	}
-	if len(g.BestFor) == 0 && g.CostTier == "" && g.SampleResolution == "" && g.RecommendedSkillID == "" {
+	if g.Role == "" && len(g.BestFor) == 0 && len(g.Cautions) == 0 && g.CostTier == "" && g.SampleResolution == "" && g.RecommendedSkillID == "" {
 		return nil
 	}
 	return g
@@ -43,6 +127,8 @@ func deriveCostTier(capKind string, table *pricing.Table, legacyVideo map[string
 			return ""
 		}
 		switch {
+		case rate <= 0.18:
+			return "budget"
 		case rate <= 0.35:
 			return "low"
 		case rate <= 0.85:
@@ -207,37 +293,68 @@ func isH3Family(id string) bool {
 	return false
 }
 
-func deriveRecommendedSkillID(capKind, modelKey, displayName string, capConfig map[string]any) string {
-	id := strings.ToLower(strings.TrimSpace(modelKey + " " + displayName))
+func deriveRole(capKind, family string, capConfig map[string]any) string {
 	switch capKind {
 	case "video":
-		if isH3Family(id) {
+		switch family {
+		case "seedance-2.0-mini":
+			return "draft"
+		case "seedance-2.0-fast", "seedance-2.0", "magi-2", "minimax-h3":
+			return "primary"
+		case "seedance-2.5", "wan-3.0", "veo":
+			return "hero"
+		case "kling-3.0", "kling":
+			return "auxiliary"
+		case "seedance":
+			return "primary"
+		case "wan":
+			return "auxiliary"
+		}
+	case "image":
+		switch family {
+		case "seedream-5.5", "seedream-5.0", "seedream", "reference-image":
+			return "primary"
+		case "midjourney", "flux":
+			return "auxiliary"
+		default:
+			if imageMaxRefs(capConfig) >= 2 {
+				return "primary"
+			}
+		}
+	case "audio":
+		return "auxiliary"
+	}
+	return ""
+}
+
+func deriveRecommendedSkillID(capKind, family string, capConfig map[string]any) string {
+	switch capKind {
+	case "video":
+		switch family {
+		case "minimax-h3":
 			return "beeftv-h3-prompt"
-		}
-		if strings.Contains(id, "seedance") {
+		case "seedance-2.0-mini", "seedance-2.0-fast", "seedance-2.0", "seedance-2.5", "seedance":
 			return "seedance-clip-writer"
-		}
-		if strings.Contains(id, "wan3") || strings.Contains(id, "wan-3") {
+		case "wan-3.0":
 			return "beeftv-wan3-prompt"
-		}
-		if strings.Contains(id, "kling-video-v3") || strings.Contains(id, "kling-v3") || strings.Contains(id, "kling-3") {
+		case "kling-3.0":
 			return "beeftv-kling3-prompt"
 		}
 	case "image":
 		// 保持短剧参考图主流程默认指向 ai-drama-reference-art（多角色设定/场景定妆），
 		// 通用自然语言出图、引号锁字、单轮局部改图与透明底/图层拆分由 beeftv-seedream-prompt 独立承接。
-		if imageMaxRefs(capConfig) >= 2 || strings.Contains(id, "seedream") || strings.Contains(id, "gpt-image") || strings.Contains(id, "nano-banana") {
+		if imageMaxRefs(capConfig) >= 2 || family == "seedream-5.5" || family == "seedream-5.0" || family == "seedream" || family == "reference-image" {
 			return "ai-drama-reference-art"
 		}
 	case "audio":
-		if strings.Contains(id, "seed-audio-1.5") || strings.Contains(id, "seed-audio-1-5") {
+		if family == "seed-audio-1.5" {
 			return "beeftv-seed-audio-prompt"
 		}
 	}
 	return ""
 }
 
-func deriveBestForTags(capKind, modelKey, displayName string, capConfig map[string]any) []string {
+func deriveBestForTags(capKind, family, modelKey, displayName string, capConfig map[string]any) []string {
 	id := strings.ToLower(strings.TrimSpace(modelKey + " " + displayName))
 	tags := []string{}
 	add := func(tag string) {
@@ -254,27 +371,41 @@ func deriveBestForTags(capKind, modelKey, displayName string, capConfig map[stri
 
 	switch capKind {
 	case "video":
-		if isH3Family(id) {
-			add("音画同出")
-			add("原生对白与环境音")
-		}
-		if strings.Contains(id, "seedance") {
+		switch family {
+		case "seedance-2.0-fast":
+			add("中文实拍对白主力")
+			if videoSupportsAudio(capConfig) {
+				add("零BGM干声与24fps")
+			} else {
+				add("写实物理与微表情")
+			}
+		case "seedance-2.0-mini":
+			add("低价试片与过场")
+			add("快速筛戏")
+		case "seedance-2.5":
+			add("旗舰长镜与复杂表演")
+			add("精确整数秒切镜")
+		case "seedance-2.0", "seedance":
 			add("写实物理与光影")
 			add("多镜连贯运镜")
-		}
-		if strings.Contains(id, "kling") {
-			add("电影动势与大幅动作")
-		}
-		if strings.Contains(id, "wan") {
-			add("日常口播与高性价比")
-		}
-		if strings.Contains(id, "magi") {
+		case "wan-3.0":
+			add("微距电影质感与汉字稳固")
+			add("12s原生双镜对打")
+		case "wan":
+			add("日常口播与常规镜")
+		case "minimax-h3":
+			add("短单元音画同出")
+			add("原生对白与环境音")
+		case "kling-3.0", "kling":
+			add("大幅动作与电影动势")
+			add("首尾帧精确桥接")
+		case "magi-2":
 			add("长镜头多机位剧情")
-		}
-		if strings.Contains(id, "veo") || strings.Contains(id, "sora") {
+			add("写实与3D动画通吃")
+		case "veo":
 			add("高写实电影质感")
 		}
-		if videoSupportsAudio(capConfig) {
+		if videoSupportsAudio(capConfig) && family != "seedance-2.0-fast" {
 			add("支持原生声音")
 		}
 		if videoSupportsOp(capConfig, "reference_to_video") || videoSupportsOp(capConfig, "ref2v") {
@@ -284,15 +415,14 @@ func deriveBestForTags(capKind, modelKey, displayName string, capConfig map[stri
 			add("首尾帧接镜")
 		}
 	case "image":
-		if strings.Contains(id, "seedream") || strings.Contains(id, "gpt-image") || strings.Contains(id, "nano-banana") {
+		switch family {
+		case "seedream-5.5", "seedream-5.0", "seedream", "reference-image":
 			add("角色定妆三视图")
 			add("多图参考一致")
 			add("画内文字较稳")
-		}
-		if strings.Contains(id, "midjourney") {
+		case "midjourney":
 			add("氛围概念与风格探索")
-		}
-		if strings.Contains(id, "flux") {
+		case "flux":
 			add("写实质感与构图")
 		}
 		if imageMaxRefs(capConfig) >= 2 {
@@ -308,6 +438,56 @@ func deriveBestForTags(capKind, modelKey, displayName string, capConfig map[stri
 		}
 	}
 	return tags
+}
+
+func deriveCautions(capKind, family string) []string {
+	switch capKind {
+	case "video":
+		switch family {
+		case "seedance-2.0-mini":
+			return []string{
+				"细小汉字易漂且情绪偏外放，高光或含字镜升级Fast或Wan3",
+				"用镜头序号禁写0s-3s，勿写呼吸叹气动词或字面闪电",
+			}
+		case "seedance-2.0-fast", "seedance-2.0":
+			return []string{
+				"用镜头序号禁写0s-3s，古匾写明从左到右横排",
+				"勿写呼吸叹气动词防误配叹息，避免同类道具名词碰撞",
+			}
+		case "seedance-2.5":
+			return []string{
+				"单价高优先480p试样，无配乐时仍须复查是否混入音乐",
+				"分镜仅用整数秒，编辑模式锁定ratio=adaptive与duration=-1",
+			}
+		case "wan-3.0":
+			return []string{
+				"I2V音轨偏响易削波且悬疑易漏1-2s底音，成片必开响度归一",
+				"开口前留0.8s防吞字，勿脱卸贴身小饰品，负向写正文末尾",
+			}
+		case "minimax-h3":
+			return []string{
+				"优先英文结构化+原语引号台词，跨高度双动作勿锁低机位",
+				"单单元宜≤10s，大批量并发注意自部署通道队列",
+			}
+		case "kling-3.0":
+			return []string{
+				"自定义多镜内容全写multi_prompt，顶层prompt会被忽略",
+				"单价较高适合高光动作与首尾帧桥接，全剧文戏慎用",
+			}
+		}
+	case "image":
+		switch family {
+		case "seedream-5.0":
+			return []string{"画内文字放双引号，原生透明底请改用Seedream 5.5"}
+		case "seedream-5.5":
+			return []string{"画内文字放双引号，单轮改图只改一处并写明保持不变区域"}
+		}
+	case "audio":
+		if family == "seed-audio-1.5" {
+			return []string{"禁传voice字段，视频配音禁写@视频，不混传参考图与参考音频"}
+		}
+	}
+	return nil
 }
 
 func stringSliceFromAny(raw any) []string {

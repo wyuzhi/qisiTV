@@ -329,6 +329,7 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		"note": strings.TrimSpace(args.Note), "targets": targetsSummary,
 		"source": map[string]any{"canvasId": args.CanvasID, "canvasRevision": doc["revision"], "modelConfigRevision": configRevision},
 	}
+	attachProposePromptWarnings(ctx, args.CanvasID, owned, fallbackTargets, targetsSummary, result)
 	if args.Regenerate {
 		result["regenerate"] = true
 	}
@@ -706,7 +707,11 @@ func opCanvasNodeUpdate(ctx *Context, params json.RawMessage) (any, error) {
 		return nil, mapDomainError(err)
 	}
 	return canvasWriteResult(ctx, args.CanvasID, func(doc map[string]any) map[string]any {
-		return map[string]any{"canvasId": args.CanvasID, "nodeId": args.NodeID, "node": findDocNode(doc, args.NodeID)}
+		res := map[string]any{"canvasId": args.CanvasID, "nodeId": args.NodeID, "node": findDocNode(doc, args.NodeID)}
+		if args.Patch.Prompt != nil || args.Patch.Content != nil {
+			attachSingleNodePromptWarnings(ctx, doc, args.CanvasID, args.NodeID, res)
+		}
+		return res
 	})
 }
 

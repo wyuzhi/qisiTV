@@ -165,3 +165,108 @@ func TestBuildDirectorGuidanceDerivesCostTierSampleResolutionAndSkills(t *testin
 		t.Fatalf("expected audio generate operation to classify as BGM, got %#v", musicByOp)
 	}
 }
+
+func TestBuildDirectorGuidanceDistinguishesVideoRolesCostTiersAndCautions(t *testing.T) {
+	sdMini := BuildDirectorGuidance(PublicChannelModel{
+		ModelKey:    "seedance-2.0-mini",
+		DisplayName: "Seedance 2.0 Mini",
+		Capability:  "video",
+		Pricing: &pricing.Table{
+			Mode:      "per_second",
+			PerSecond: map[string]float64{"720p": 0.149},
+		},
+	})
+	if sdMini == nil || sdMini.Role != "draft" || sdMini.CostTier != "budget" || len(sdMini.Cautions) == 0 {
+		t.Fatalf("expected seedance-2.0-mini role=draft costTier=budget cautions, got %#v", sdMini)
+	}
+
+	sdFast := BuildDirectorGuidance(PublicChannelModel{
+		ModelKey:    "seedance-2.0-fast",
+		DisplayName: "Seedance 2.0 Fast",
+		Capability:  "video",
+		Pricing: &pricing.Table{
+			Mode:      "per_second",
+			PerSecond: map[string]float64{"720p": 0.240},
+		},
+	})
+	if sdFast == nil || sdFast.Role != "primary" || sdFast.CostTier != "low" || len(sdFast.BestFor) == 0 || sdFast.BestFor[0] != "中文实拍对白主力" {
+		t.Fatalf("expected seedance-2.0-fast role=primary costTier=low, got %#v", sdFast)
+	}
+
+	wan3 := BuildDirectorGuidance(PublicChannelModel{
+		ModelKey:    "wan3.0-video",
+		DisplayName: "Wan 3.0 Video",
+		Capability:  "video",
+		Pricing: &pricing.Table{
+			Mode:      "per_second",
+			PerSecond: map[string]float64{"720p": 0.360},
+		},
+	})
+	if wan3 == nil || wan3.Role != "hero" || wan3.CostTier != "medium" || wan3.RecommendedSkillID != "beeftv-wan3-prompt" || len(wan3.Cautions) == 0 {
+		t.Fatalf("expected wan3.0-video role=hero costTier=medium with cautions, got %#v", wan3)
+	}
+	for _, tag := range wan3.BestFor {
+		if tag == "日常口播与高性价比" {
+			t.Fatalf("wan3.0-video should not carry stale budget talking-head tag: %#v", wan3.BestFor)
+		}
+	}
+
+	kling3 := BuildDirectorGuidance(PublicChannelModel{
+		ModelKey:    "kling-video-v3",
+		DisplayName: "Kling Video v3",
+		Capability:  "video",
+		Pricing: &pricing.Table{
+			Mode:      "per_second",
+			PerSecond: map[string]float64{"720p": 0.90},
+		},
+	})
+	if kling3 == nil || kling3.Role != "auxiliary" || kling3.CostTier != "high" || len(kling3.Cautions) == 0 {
+		t.Fatalf("expected kling-video-v3 role=auxiliary costTier=high, got %#v", kling3)
+	}
+
+	if got := ModelFamily("video", "beeftv::seedance-2.0-fast", ""); got != "seedance-2.0-fast" {
+		t.Fatalf("unexpected ModelFamily for seedance-2.0-fast: %q", got)
+	}
+	if got := ModelFamily("video", "beeftv::wan3.0-video", ""); got != "wan-3.0" {
+		t.Fatalf("unexpected ModelFamily for wan3.0-video: %q", got)
+	}
+	// Seedance 1.0 Lite / 1.0 Pro Fast 不得被误判为 2.0 Mini / 2.0 Fast。
+	if got := ModelFamily("video", "doubao-seedance-1-0-lite-t2v-250428", "Seedance 1.0 Lite"); got != "seedance" {
+		t.Fatalf("expected seedance-1.0-lite to stay in generic seedance family, got %q", got)
+	}
+	if got := ModelFamily("video", "doubao-seedance-1-0-pro-fast-251015", "Seedance 1.0 Pro Fast"); got != "seedance" {
+		t.Fatalf("expected seedance-1.0-pro-fast to stay in generic seedance family, got %q", got)
+	}
+	gSeedance10 := BuildDirectorGuidance(PublicChannelModel{
+		ModelKey:    "doubao-seedance-1-0-pro-fast-251015",
+		DisplayName: "Seedance 1.0 Pro Fast",
+		Capability:  "video",
+	})
+	if gSeedance10 != nil && len(gSeedance10.Cautions) > 0 {
+		t.Fatalf("seedance 1.0 should not receive seedance 2.0 cautions: %#v", gSeedance10)
+	}
+	// 旗舰模型启用参考图与首尾帧能力时，bestFor 不得把能力标签静默截断。
+	sdFastFull := BuildDirectorGuidance(PublicChannelModel{
+		ModelKey:    "seedance-2.0-fast",
+		DisplayName: "Seedance 2.0 Fast",
+		Capability:  "video",
+		CapabilityConfig: map[string]any{
+			"video": map[string]any{
+				"generateAudio": map[string]any{"supported": true},
+				"operations":    []string{"reference_to_video", "first_last_frame_to_video"},
+			},
+		},
+	})
+	hasRefTag, hasFLTag := false, false
+	for _, tag := range sdFastFull.BestFor {
+		if tag == "多图参考一致" {
+			hasRefTag = true
+		}
+		if tag == "首尾帧接镜" {
+			hasFLTag = true
+		}
+	}
+	if !hasRefTag || !hasFLTag {
+		t.Fatalf("expected seedance-2.0-fast bestFor to preserve ref2v and fl2v capability tags, got %#v", sdFastFull.BestFor)
+	}
+}
