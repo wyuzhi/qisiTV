@@ -58,7 +58,22 @@ func (s *Service) ResolveMissingManagedSubmission(ctx context.Context, task mode
 	if err != nil || !managed {
 		return "", false, err
 	}
-	resubmitted, err := query.Client.Resubmit(ctx, wire.URL, wire.Header, wire.Body, query.Key, query.Kind)
+	resubmitURL := wire.URL
+	resubmitHeader := wire.Header.Clone()
+	if resubmitHeader == nil {
+		resubmitHeader = make(http.Header)
+	}
+	// Only adopt a refreshed live credential for billable POST resubmission when
+	// the task's original managedAccountId was positively verified against the live account.
+	if beeftv.ManagedTaskAccountID(task.InputJSON) != "" {
+		if query.Client != nil && query.Client.APIKey != "" {
+			resubmitHeader.Set("Authorization", "Bearer "+query.Client.APIKey)
+		}
+		if query.Client != nil && query.Client.BaseURL != "" {
+			resubmitURL = rewriteManagedURLOrigin(resubmitURL, query.Client.BaseURL)
+		}
+	}
+	resubmitted, err := query.Client.Resubmit(ctx, resubmitURL, resubmitHeader, wire.Body, query.Key, query.Kind)
 	switch {
 	case err == nil && resubmitted.Status == "failed":
 		return localtask.RecoveryNoResult, false, nil

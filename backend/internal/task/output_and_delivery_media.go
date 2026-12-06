@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"infinite-canvas/backend/internal/assets"
+	"infinite-canvas/backend/internal/beeftv"
 	"infinite-canvas/backend/internal/channelurl"
 	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/kernel"
@@ -233,7 +234,8 @@ func isUnconfirmedSubmissionStage(stage string) bool {
 func PersistedFailureView(message, stage, errorCode string) (string, string) {
 	unconfirmed := isUnconfirmedSubmissionStage(stage)
 	preserveTimeout := unconfirmed && strings.TrimSpace(errorCode) == string(generation.CategoryTimeout)
-	if strings.TrimSpace(errorCode) != "" && strings.TrimSpace(message) != "" && ((!unconfirmed && stage != taskruntime.StageRequestNotSent) || preserveTimeout) {
+	preserveManagedAuth := unconfirmed && strings.TrimSpace(errorCode) == string(generation.CategorySubmissionUncertain) && beeftv.IsPersistedMediaTaskAuthMessage(message)
+	if strings.TrimSpace(errorCode) != "" && strings.TrimSpace(message) != "" && ((!unconfirmed && stage != taskruntime.StageRequestNotSent) || preserveTimeout || preserveManagedAuth) {
 		// A saved unknown is a conclusion too; the API keeps reporting it as no category.
 		if category := generation.PersistedFailure(message, errorCode).Category; category != generation.CategoryUnknown {
 			return message, string(category)

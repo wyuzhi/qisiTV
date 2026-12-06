@@ -186,6 +186,78 @@ func IsMediaTaskNotFound(err error) bool {
 	return errors.As(err, &missing)
 }
 
+// MediaTaskAuthError 表示查询已提交的托管媒体任务时遭遇 401/403（例如断开连接或切换账号）。
+// 它不是 MediaHTTPError，不会被误判为「原提交明确被拒」，任务保持可取回状态。
+type MediaTaskAuthError struct {
+	StatusCode          int
+	RequestID           string
+	TaskAccountEmail    string
+	CurrentAccountEmail string
+	Cause               error
+}
+
+func (e *MediaTaskAuthError) Reason() string {
+	taskEmail := strings.TrimSpace(e.TaskAccountEmail)
+	curEmail := strings.TrimSpace(e.CurrentAccountEmail)
+	switch {
+	case taskEmail != "" && curEmail != "" && !strings.EqualFold(taskEmail, curEmail):
+		return fmt.Sprintf("该任务属于账号 %s（当前已切换为 %s），无法跨账号取回", taskEmail, curEmail)
+	case taskEmail != "" && curEmail != "":
+		return fmt.Sprintf("该任务属于账号 %s，当前连接凭据已失效", taskEmail)
+	case taskEmail != "":
+		return fmt.Sprintf("该任务属于账号 %s，当前 BeefTV 官方算力连接已断开", taskEmail)
+	default:
+		return "BeefTV 官方算力连接已断开或已切换账号，无法继续查询原任务"
+	}
+}
+
+func (e *MediaTaskAuthError) Action() string {
+	taskEmail := strings.TrimSpace(e.TaskAccountEmail)
+	curEmail := strings.TrimSpace(e.CurrentAccountEmail)
+	switch {
+	case taskEmail != "" && curEmail != "" && !strings.EqualFold(taskEmail, curEmail):
+		return fmt.Sprintf("请切回 %s 后点击继续取回，或前往 beeftv.cn 网页工作台查看已生成的结果", taskEmail)
+	case taskEmail != "":
+		return fmt.Sprintf("请重新连接 %s 后点击继续取回，或前往 beeftv.cn 网页工作台查看已生成的结果", taskEmail)
+	default:
+		return "请重新连接原 BeefTV 账号后点击继续取回，或前往 beeftv.cn 网页工作台查看已生成的结果"
+	}
+}
+
+func (e *MediaTaskAuthError) Error() string {
+	return e.Reason() + "。" + e.Action()
+}
+
+func IsMediaTaskAuthError(err error) bool {
+	var authErr *MediaTaskAuthError
+	return errors.As(err, &authErr)
+}
+
+// IsPersistedMediaTaskAuthMessage reports whether a persisted failure message
+// was authored by MediaTaskAuthError so task output serialization preserves the
+// account-attribution copy on submission_unknown tasks.
+func IsPersistedMediaTaskAuthMessage(message string) bool {
+	trimmed := strings.TrimSpace(message)
+	return strings.HasPrefix(trimmed, "该任务属于账号 ") ||
+		strings.HasPrefix(trimmed, "BeefTV 官方算力连接已断开或已切换账号，无法继续查询原任务")
+}
+
+type CredentialRefreshStatus int
+
+const (
+	CredentialRefreshNone CredentialRefreshStatus = iota
+	CredentialRefreshUpdated
+	CredentialRefreshPending
+)
+
+type MediaCredentialPort interface {
+	RefreshCredential(ctx context.Context, currentBaseURL, currentAPIKey string) (baseURL, apiKey string, status CredentialRefreshStatus)
+}
+
+type MediaAuthHintPort interface {
+	AuthAccountHint(ctx context.Context) (taskAccountEmail, currentAccountEmail string)
+}
+
 // IsIdempotencyConflict 表示这个编号已被内容不同的另一次提交占用。
 func IsIdempotencyConflict(err error) bool {
 	var httpErr *MediaHTTPError
@@ -235,6 +307,8 @@ type MediaClient struct {
 	ReferenceUploaded  func(LocalMediaReference, UploadedMedia)
 	Poll               func(context.Context) error
 	Project            func(context.Context, MediaTask)
+	RefreshCredential  func(ctx context.Context, currentBaseURL, currentAPIKey string) (baseURL, apiKey string, status CredentialRefreshStatus)
+	AuthAccountHint    func(ctx context.Context) (taskAccountEmail, currentAccountEmail string)
 	ExpectedOutputKind string
 	LastTaskID         string
 	discovery          *MediaDiscovery
@@ -585,8 +659,17 @@ func (c *MediaClient) Query(ctx context.Context, ref, kind string) (MediaTask, e
 	q.Set("media_type", kind)
 	req.URL.RawQuery = q.Encode()
 	data, _, err := c.send(req, 4<<20)
-	if httpErr := (*MediaHTTPError)(nil); errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
-		return MediaTask{}, &MediaTaskMissingError{Code: httpErr.TaskError.Code, RequestID: httpErr.RequestID}
+	if httpErr := (*MediaHTTPError)(nil); errors.As(err, &httpErr) {
+		switch httpErr.StatusCode {
+		case http.StatusNotFound:
+			return MediaTask{}, &MediaTaskMissingError{Code: httpErr.TaskError.Code, RequestID: httpErr.RequestID}
+		case http.StatusUnauthorized, http.StatusForbidden:
+			authErr := &MediaTaskAuthError{StatusCode: httpErr.StatusCode, RequestID: httpErr.RequestID, Cause: err}
+			if c.AuthAccountHint != nil {
+				authErr.TaskAccountEmail, authErr.CurrentAccountEmail = c.AuthAccountHint(ctx)
+			}
+			return MediaTask{}, authErr
+		}
 	}
 	if err != nil {
 		return MediaTask{}, err
@@ -612,6 +695,8 @@ var (
 	mediaPollInterval          = 2500 * time.Millisecond
 	mediaWaitMaxBackoff        = 30 * time.Second
 	mediaWaitMaxNotFoundMisses = 6
+	mediaWaitAuthSwitchGrace   = 2 * time.Second
+	mediaWaitAuthPendingMax    = 2 * time.Minute
 )
 
 func mediaWaitDelay(consecutiveMissing, consecutiveErrors int) time.Duration {
@@ -650,6 +735,20 @@ func (c *MediaClient) wait(ctx context.Context, ref, kind string, legacy, stopWh
 			if stopWhenMissing || (mediaWaitMaxNotFoundMisses > 0 && consecutiveMissing >= mediaWaitMaxNotFoundMisses) {
 				return nil, err
 			}
+		} else if IsMediaTaskAuthError(err) {
+			if c.refreshOnAuthRejection(ctx) {
+				consecutiveErrors = 0
+				consecutiveMissing = 0
+				continue
+			}
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			var authErr *MediaTaskAuthError
+			if c.AuthAccountHint != nil && errors.As(err, &authErr) {
+				authErr.TaskAccountEmail, authErr.CurrentAccountEmail = c.AuthAccountHint(ctx)
+			}
+			return nil, err
 		} else {
 			consecutiveErrors++
 			consecutiveMissing = 0
@@ -672,6 +771,68 @@ func (c *MediaClient) wait(ctx context.Context, ref, kind string, legacy, stopWh
 		}
 	}
 }
+func normalizeManagedOrigin(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	return strings.TrimSuffix(trimmed, "/v1")
+}
+
+func (c *MediaClient) refreshOnAuthRejection(ctx context.Context) bool {
+	if c.RefreshCredential == nil {
+		return false
+	}
+	deadline := time.Now().Add(mediaWaitAuthPendingMax)
+	switchGraceUsed := false
+	for {
+		nextBase, nextKey, status := c.RefreshCredential(ctx, c.BaseURL, c.APIKey)
+		switch status {
+		case CredentialRefreshUpdated:
+			sameKey := nextKey == c.APIKey
+			sameBase := nextBase == "" || strings.EqualFold(normalizeManagedOrigin(nextBase), normalizeManagedOrigin(c.BaseURL))
+			if nextKey == "" || (sameKey && sameBase) {
+				return false
+			}
+			if nextBase != "" {
+				c.BaseURL = nextBase
+			}
+			c.APIKey = nextKey
+			return true
+		case CredentialRefreshPending:
+			switchGraceUsed = true
+			if !time.Now().Before(deadline) || ctx.Err() != nil {
+				return false
+			}
+			if !c.waitAuthRefreshStep(ctx, mediaPollInterval) {
+				return false
+			}
+		default:
+			if switchGraceUsed || mediaWaitAuthSwitchGrace <= 0 || ctx.Err() != nil {
+				return false
+			}
+			switchGraceUsed = true
+			if !c.waitAuthRefreshStep(ctx, mediaWaitAuthSwitchGrace) {
+				return false
+			}
+		}
+	}
+}
+
+func (c *MediaClient) waitAuthRefreshStep(ctx context.Context, wait time.Duration) bool {
+	if wait <= 0 {
+		wait = 2500 * time.Millisecond
+	}
+	timer := time.NewTimer(wait)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return false
+	case <-timer.C:
+		if c.Poll != nil {
+			return c.Poll(ctx) == nil
+		}
+		return true
+	}
+}
+
 func (t MediaTask) failure() error {
 	var billingState string
 	if t.BillingState != nil {

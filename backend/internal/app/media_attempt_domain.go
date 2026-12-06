@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"infinite-canvas/backend/internal/beeftv"
 	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/mediaattempt"
 	"infinite-canvas/backend/internal/model"
@@ -42,6 +43,17 @@ func (p attemptConnections) HasManagedCredential() bool {
 }
 func (p attemptConnections) LookupManagedCredential() (string, string, string, string, error) {
 	return p.s.lookupBeefTVCredential()
+}
+func (p attemptConnections) ManagedConnectionInfo() (bool, string) {
+	if p.s.beefTV == nil {
+		return false, ""
+	}
+	status := p.s.beefTV.Status()
+	pending := status.State == beeftv.StateConnecting || status.State == beeftv.StatePending
+	if !status.HasCredential {
+		return pending, ""
+	}
+	return pending, beeftv.AccountLabel(status.Account)
 }
 func (p attemptConnections) ResolveProviderConfig(config generation.Config) (generation.Config, error) {
 	return p.s.resolveProviderConfig(config)

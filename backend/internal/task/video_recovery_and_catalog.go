@@ -231,7 +231,11 @@ func RecoverFailedVideo(
 	if latest.Status != model.TaskStatusFailed || !VideoRecoveryNeedsPolling(*latest) {
 		return queryErr
 	}
-	next := time.Now().Add(backoff(*latest))
+	delay := backoff(*latest)
+	if beeftv.IsMediaTaskAuthError(queryErr) {
+		delay = max(delay, 15*time.Minute)
+	}
+	next := time.Now().Add(delay)
 	_ = withLease(latest, latest.UserID, func(leased *model.Task) error {
 		return repo.FinishFailedVideoRecovery(*leased, leased.RecoveryOutcome, &next)
 	})

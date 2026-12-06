@@ -189,9 +189,9 @@ func (s *Service) ShouldDeferImageRecovery(task model.Task, taskErr error, provi
 	}
 	row, err := s.repo.ImageSubmission(attempt.ID, task.ID, task.UserID)
 	if err == nil && s.isManagedImageSubmission(task, attempt, row) {
-		// 连续 404 说明原编号在服务端查不到，退回 failed(submission_unknown) 交由后台低频复查
-		// 与用户「继续取回」按原编号安全补交，不再留在 running 里高频重进 Wait。
-		return !beeftv.IsMediaTaskNotFound(taskErr)
+		// 连续 404 或凭据失效（401/403）时退回 failed(submission_unknown)，交由后台低频复查
+		// 或用户重连后「继续取回」，不再留在 running 里高频重进 Wait。
+		return !beeftv.IsMediaTaskNotFound(taskErr) && !beeftv.IsMediaTaskAuthError(taskErr)
 	}
 	if err != nil || FrozenRequestExpired(row) {
 		return false

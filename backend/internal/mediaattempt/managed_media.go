@@ -13,6 +13,7 @@ import (
 	localtask "infinite-canvas/backend/internal/task"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -20,6 +21,130 @@ import (
 // This adapter owns only the existing local send fence. BeefTV owns the
 // asynchronous task, provider retry and recovery after the first write.
 type managedMediaPort struct{ service *Service }
+
+type managedConnectionInfoProvider interface {
+	ManagedConnectionInfo() (pending bool, accountEmail string)
+}
+
+func (p managedMediaPort) RefreshCredential(ctx context.Context, currentBaseURL, currentAPIKey string) (string, string, beeftv.CredentialRefreshStatus) {
+	task, ok := ctx.Value(TaskContext{}).(model.Task)
+	if !ok || p.service == nil {
+		return "", "", beeftv.CredentialRefreshNone
+	}
+	return p.service.resolveLiveManagedCredential(task, currentBaseURL, currentAPIKey)
+}
+
+func (p managedMediaPort) AuthAccountHint(ctx context.Context) (string, string) {
+	task, ok := ctx.Value(TaskContext{}).(model.Task)
+	if !ok || p.service == nil {
+		return "", ""
+	}
+	return p.service.managedAuthAccountHint(task)
+}
+
+func (s *Service) managedConnectionInfo() (pending bool, accountEmail string) {
+	if s == nil || s.connections == nil {
+		return false, ""
+	}
+	if provider, ok := s.connections.(managedConnectionInfoProvider); ok {
+		return provider.ManagedConnectionInfo()
+	}
+	return false, ""
+}
+
+func (s *Service) managedAuthAccountHint(task model.Task) (string, string) {
+	taskEmail := beeftv.ManagedTaskAccountEmail(task.InputJSON)
+	_, currentEmail := s.managedConnectionInfo()
+	return taskEmail, strings.TrimSpace(currentEmail)
+}
+
+func (s *Service) resolveLiveManagedCredential(task model.Task, currentBaseURL, currentAPIKey string) (string, string, beeftv.CredentialRefreshStatus) {
+	if s == nil || s.connections == nil {
+		return "", "", beeftv.CredentialRefreshNone
+	}
+	taskAccountID := beeftv.ManagedTaskAccountID(task.InputJSON)
+	if taskAccountID == "" {
+		// Fail closed: never swap credentials for tasks without a verified account binding.
+		return "", "", beeftv.CredentialRefreshNone
+	}
+	pending, _ := s.managedConnectionInfo()
+	if !s.connections.HasManagedCredential() && pending {
+		return "", "", beeftv.CredentialRefreshPending
+	}
+	liveKey, liveBase, liveAccountID, _, err := s.connections.LookupManagedCredential()
+	liveKey = strings.TrimSpace(liveKey)
+	liveBase = strings.TrimRight(strings.TrimSpace(liveBase), "/")
+	liveAccountID = strings.TrimSpace(liveAccountID)
+	if err != nil || liveKey == "" {
+		if pending {
+			return "", "", beeftv.CredentialRefreshPending
+		}
+		return "", "", beeftv.CredentialRefreshNone
+	}
+	if liveAccountID == "" || taskAccountID != liveAccountID {
+		return "", "", beeftv.CredentialRefreshNone
+	}
+	curBase := strings.TrimRight(strings.TrimSpace(currentBaseURL), "/")
+	if !compatibleManagedBaseURL(curBase, liveBase) {
+		return "", "", beeftv.CredentialRefreshNone
+	}
+	resolvedBase := curBase
+	if liveBase != "" {
+		resolvedBase = liveBase
+	}
+	if liveKey == strings.TrimSpace(currentAPIKey) && strings.EqualFold(normalizeManagedBaseForCompare(resolvedBase), normalizeManagedBaseForCompare(curBase)) {
+		return "", "", beeftv.CredentialRefreshNone
+	}
+	return resolvedBase, liveKey, beeftv.CredentialRefreshUpdated
+}
+
+func normalizeManagedBaseForCompare(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	return strings.TrimSuffix(trimmed, "/v1")
+}
+
+func compatibleManagedBaseURL(curBase, liveBase string) bool {
+	if liveBase == "" {
+		return curBase != "" && beeftv.IsManagedBaseURL(curBase)
+	}
+	if curBase == "" {
+		return beeftv.IsManagedBaseURL(liveBase)
+	}
+	if beeftv.IsManagedBaseURL(curBase) && beeftv.IsManagedBaseURL(liveBase) {
+		return true
+	}
+	curParsed, curErr := url.Parse(curBase)
+	liveParsed, liveErr := url.Parse(liveBase)
+	if curErr != nil || liveErr != nil || curParsed.Host == "" || liveParsed.Host == "" {
+		return false
+	}
+	return strings.EqualFold(curParsed.Scheme+"://"+curParsed.Host, liveParsed.Scheme+"://"+liveParsed.Host)
+}
+
+func rewriteManagedURLOrigin(rawURL, targetBaseURL string) string {
+	rawParsed, rawErr := url.Parse(strings.TrimSpace(rawURL))
+	targetParsed, targetErr := url.Parse(strings.TrimSpace(targetBaseURL))
+	if rawErr != nil || targetErr != nil || rawParsed.Host == "" || targetParsed.Host == "" {
+		return rawURL
+	}
+	if !compatibleManagedBaseURL(rawURL, targetBaseURL) {
+		return rawURL
+	}
+	rawParsed.Scheme = targetParsed.Scheme
+	rawParsed.Host = targetParsed.Host
+	return rawParsed.String()
+}
+
+func bearerTokenFromHeader(header http.Header) string {
+	if header == nil {
+		return ""
+	}
+	auth := strings.TrimSpace(header.Get("Authorization"))
+	if len(auth) >= 7 && strings.EqualFold(auth[:7], "bearer ") {
+		return strings.TrimSpace(auth[7:])
+	}
+	return auth
+}
 
 func ManagedTaskConnection(task model.Task) bool {
 	return beeftv.IsManagedTaskInput(task.InputJSON)
@@ -250,7 +375,21 @@ func (s *Service) ManagedTaskQuery(ctx context.Context, task model.Task, row *mo
 			break
 		}
 	}
-	client := &beeftv.MediaClient{BaseURL: base, APIKey: strings.TrimPrefix(wire.Header.Get("Authorization"), "Bearer "), Headers: wire.Header.Clone()}
+	apiKey := bearerTokenFromHeader(wire.Header)
+	if nextBase, nextKey, status := s.resolveLiveManagedCredential(task, base, apiKey); status == beeftv.CredentialRefreshUpdated {
+		base, apiKey = nextBase, nextKey
+	}
+	headers := wire.Header.Clone()
+	if headers != nil {
+		headers.Del("Authorization")
+	}
+	client := &beeftv.MediaClient{BaseURL: base, APIKey: apiKey, Headers: headers}
+	client.RefreshCredential = func(_ context.Context, currentBaseURL, currentAPIKey string) (string, string, beeftv.CredentialRefreshStatus) {
+		return s.resolveLiveManagedCredential(task, currentBaseURL, currentAPIKey)
+	}
+	client.AuthAccountHint = func(context.Context) (string, string) {
+		return s.managedAuthAccountHint(task)
+	}
 	runtime, _ := generation.RuntimeFromContext(ctx)
 	client.AllowHTTPTest = runtime.Endpoints.BeefTVVideoBaseURL != ""
 	client.Project = func(ctx context.Context, receipt beeftv.MediaTask) {

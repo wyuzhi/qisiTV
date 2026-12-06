@@ -355,6 +355,12 @@ func managedMediaClient(ctx context.Context, config Config) *beeftv.MediaClient 
 	if projection, ok := runtime.ManagedMedia.(beeftv.MediaProjectionPort); ok {
 		client.Project = projection.Project
 	}
+	if creds, ok := runtime.ManagedMedia.(beeftv.MediaCredentialPort); ok {
+		client.RefreshCredential = creds.RefreshCredential
+	}
+	if hint, ok := runtime.ManagedMedia.(beeftv.MediaAuthHintPort); ok {
+		client.AuthAccountHint = hint.AuthAccountHint
+	}
 	for _, header := range config.Headers {
 		client.Headers.Set(header.Name, header.Value)
 	}

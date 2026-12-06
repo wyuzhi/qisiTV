@@ -337,7 +337,14 @@ func (s *Service) Resolve() (Credential, error) {
 	if baseURL == "" {
 		baseURL = state.AuthorizationOrigin
 	}
-	return Credential{APIKey: apiKey, BaseURL: baseURL, AccountID: accountID, TokenID: state.TokenID, KeyName: state.KeyName}, nil
+	return Credential{
+		APIKey:       apiKey,
+		BaseURL:      baseURL,
+		AccountID:    accountID,
+		AccountEmail: AccountLabel(state.Account),
+		TokenID:      state.TokenID,
+		KeyName:      state.KeyName,
+	}, nil
 }
 
 // Only allowlisted causes leave the credential boundary; never copy a key or path.

@@ -413,7 +413,7 @@ func ResolveManagedBeefTVSecrets(input map[string]any, beef *beeftv.Service, rea
 		return input, nil
 	}
 	incomingKey := strings.TrimSpace(stringAnyValue(config["apiKey"]))
-	apiKey, resolvedBase, accountID, tokenID, err := LookupBeefTVCredential(beef, readLocalConfig)
+	cred, err := lookupBeefTVCredentialSnapshot(beef, readLocalConfig)
 	if err != nil {
 		if !explicitManaged && incomingKey != "" {
 			return input, nil
@@ -426,13 +426,13 @@ func ResolveManagedBeefTVSecrets(input map[string]any, beef *beeftv.Service, rea
 		}
 		return nil, err
 	}
-	if apiKey == "" || (!explicitManaged && incomingKey != "" && incomingKey != apiKey) {
+	if cred.APIKey == "" || (!explicitManaged && incomingKey != "" && incomingKey != cred.APIKey) {
 		return input, nil
 	}
-	next := make(map[string]any, len(config)+4)
+	next := make(map[string]any, len(config)+5)
 	for key, value := range config {
 		switch key {
-		case "apiKey", "credentialRef":
+		case "apiKey", "credentialRef", "managedAccountId", "managedAccountEmail", "managedTokenId":
 			continue
 		default:
 			next[key] = value
@@ -441,41 +441,49 @@ func ResolveManagedBeefTVSecrets(input map[string]any, beef *beeftv.Service, rea
 	if channelID == beeftv.ChannelID {
 		delete(next, "channelId")
 	}
-	next["apiKey"] = apiKey
+	next["apiKey"] = cred.APIKey
 	if strings.TrimSpace(stringAnyValue(next["baseUrl"])) == "" || channelID == beeftv.ChannelID || credentialRef == beeftv.CredentialRef {
-		next["baseUrl"] = resolvedBase
+		next["baseUrl"] = cred.BaseURL
 	}
 	next["credentialRef"] = beeftv.CredentialRef
-	if accountID != "" {
-		next["managedAccountId"] = accountID
+	if cred.AccountID != "" {
+		next["managedAccountId"] = cred.AccountID
 	}
-	if tokenID != "" {
-		next["managedTokenId"] = tokenID
+	if cred.AccountEmail != "" {
+		next["managedAccountEmail"] = cred.AccountEmail
+	}
+	if cred.TokenID != "" {
+		next["managedTokenId"] = cred.TokenID
 	}
 	input["config"] = next
 	return input, nil
 }
 
 func LookupBeefTVCredential(beef *beeftv.Service, readLocalConfig func() ([]byte, error)) (apiKey, baseURL, accountID, tokenID string, err error) {
+	cred, err := lookupBeefTVCredentialSnapshot(beef, readLocalConfig)
+	return cred.APIKey, cred.BaseURL, cred.AccountID, cred.TokenID, err
+}
+
+func lookupBeefTVCredentialSnapshot(beef *beeftv.Service, readLocalConfig func() ([]byte, error)) (beeftv.Credential, error) {
 	if beef != nil {
 		if beef.HasManagedCredential() {
 			cred, resolveErr := beef.Resolve()
 			if resolveErr != nil {
 				var structured *kernel.AppError
 				if errors.As(resolveErr, &structured) {
-					return "", "", "", "", structured
+					return beeftv.Credential{}, structured
 				}
-				return "", "", "", "", BadAuthRequest(resolveErr.Error())
+				return beeftv.Credential{}, BadAuthRequest(resolveErr.Error())
 			}
-			return cred.APIKey, cred.BaseURL, cred.AccountID, cred.TokenID, nil
+			return cred, nil
 		}
 	}
 	if readLocalConfig == nil {
-		return "", "", "", "", nil
+		return beeftv.Credential{}, nil
 	}
 	body, readErr := readLocalConfig()
 	if readErr != nil || len(body) == 0 {
-		return "", "", "", "", nil
+		return beeftv.Credential{}, nil
 	}
 	var config struct {
 		Channels []struct {
@@ -485,7 +493,7 @@ func LookupBeefTVCredential(beef *beeftv.Service, readLocalConfig func() ([]byte
 		} `json:"channels"`
 	}
 	if json.Unmarshal(body, &config) != nil {
-		return "", "", "", "", nil
+		return beeftv.Credential{}, nil
 	}
 	for _, channel := range config.Channels {
 		if channel.ID == beeftv.ChannelID && strings.TrimSpace(channel.APIKey) != "" {
@@ -493,10 +501,10 @@ func LookupBeefTVCredential(beef *beeftv.Service, readLocalConfig func() ([]byte
 			if base == "" {
 				base = beeftv.ProductionOrigin
 			}
-			return channel.APIKey, base, "", "", nil
+			return beeftv.Credential{APIKey: channel.APIKey, BaseURL: base}, nil
 		}
 	}
-	return "", "", "", "", nil
+	return beeftv.Credential{}, nil
 }
 
 func HasLegacyBeefTVKey(channelID, baseURL string, beef *beeftv.Service, readLocalConfig func() ([]byte, error)) bool {

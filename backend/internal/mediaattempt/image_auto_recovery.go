@@ -182,8 +182,8 @@ func (s *Service) RecoverFailedImage(ctx context.Context, candidate model.Task) 
 		}
 	}
 	var settlementErr error
-	// 托管查询刚返回 404 且未补交时，同轮不再紧接着发第二次 /v1/media/tasks 结算查询。
-	if !managedMissing {
+	// 托管查询刚返回 404 或凭据失效（401/403）时，同轮不再紧接着发第二次 /v1/media/tasks 结算查询。
+	if !managedMissing && !beeftv.IsMediaTaskAuthError(recoveryErr) {
 		settlementErr = s.SyncFailedImageBeefSettlement(ctx, task)
 	}
 	if recoveryErr == nil && settlementErr != nil {
@@ -211,6 +211,9 @@ func (s *Service) RecoverFailedImage(ctx context.Context, candidate model.Task) 
 				delay = min(15*time.Minute, 30*time.Second*time.Duration(1<<min(row.SendCount, 5)))
 				if (managedMissing || beeftv.IsMediaTaskNotFound(recoveryErr)) && !row.CreatedAt.IsZero() {
 					delay = max(delay, missingMediaRecoveryBackoff(time.Since(row.CreatedAt)))
+				}
+				if beeftv.IsMediaTaskAuthError(recoveryErr) {
+					delay = max(delay, 15*time.Minute)
 				}
 			}
 		}

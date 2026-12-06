@@ -157,6 +157,30 @@ func IsManagedTaskInput(inputJSON string) bool {
 		IsManagedChannel(input.Config.ChannelID, input.Config.CredentialRef, "")
 }
 
+func ManagedTaskAccountID(inputJSON string) string {
+	var input struct {
+		Config struct {
+			ManagedAccountID string `json:"managedAccountId"`
+		} `json:"config"`
+	}
+	if json.Unmarshal([]byte(inputJSON), &input) != nil {
+		return ""
+	}
+	return strings.TrimSpace(input.Config.ManagedAccountID)
+}
+
+func ManagedTaskAccountEmail(inputJSON string) string {
+	var input struct {
+		Config struct {
+			ManagedAccountEmail string `json:"managedAccountEmail"`
+		} `json:"config"`
+	}
+	if json.Unmarshal([]byte(inputJSON), &input) != nil {
+		return ""
+	}
+	return strings.TrimSpace(input.Config.ManagedAccountEmail)
+}
+
 // IsManagedBaseURL reports whether baseURL targets BeefTV's official managed
 // host (beeftv.cn / *.beeftv.cn, legacy beeftv.app / *.beeftv.app, preview
 // localhost, or configured test origin).

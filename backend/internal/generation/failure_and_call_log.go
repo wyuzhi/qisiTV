@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"infinite-canvas/backend/internal/beeftv"
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/modelcatalog"
@@ -126,6 +127,13 @@ func ApplyAppFailureWrappers(err error, failure Failure) Failure {
 		}
 		failure.Category = CategorySubmissionUncertain
 		failure.Uncertain = true
+		var authErr *beeftv.MediaTaskAuthError
+		if errors.As(err, &authErr) {
+			failure.RequestID = firstNonEmpty(failure.RequestID, sanitizeDebugID(authErr.RequestID))
+			failure.Reason = authErr.Reason()
+			failure.Action = authErr.Action()
+			return failure
+		}
 		failure.Reason = "图片结果尚未确认，自动恢复已停止"
 		failure.Action = "请保留任务记录并联系支持查询结果，不要重复提交"
 		var preparation ImagePreparationError
@@ -146,7 +154,14 @@ func ApplyAppFailureWrappers(err error, failure Failure) Failure {
 	if errors.As(err, &unknown) {
 		failure.Category = CategorySubmissionUncertain
 		failure.Uncertain, failure.Retryable = true, false
-		failure.Reason, failure.Action = "", ""
+		var authErr *beeftv.MediaTaskAuthError
+		if errors.As(err, &authErr) {
+			failure.RequestID = firstNonEmpty(failure.RequestID, sanitizeDebugID(authErr.RequestID))
+			failure.Reason = authErr.Reason()
+			failure.Action = authErr.Action()
+		} else {
+			failure.Reason, failure.Action = "", ""
+		}
 		return failure
 	}
 	var download VideoDownloadError
