@@ -145,6 +145,14 @@ export function buildHongguo13ItemDraft({
         .filter(Boolean),
     ),
   ];
+  const audioModelsUsed = [
+    ...new Set(
+      nodes
+        .filter((n) => n?.type === "audio")
+        .map((n) => String(n?.metadata?.model || "").trim())
+        .filter(Boolean),
+    ),
+  ];
   const characters = resolvedAudit.cards.filter((c) => c.category === "character");
   const environments = resolvedAudit.cards.filter((c) => c.category === "environment");
   const durationText = evaluation?.durationMs > 0 ? formatDurationClock(evaluation.durationMs) : "待检测";
@@ -189,7 +197,9 @@ export function buildHongguo13ItemDraft({
       title: "配音与音频来源声明",
       value: characters.some((c) => c.hasVoice)
         ? `角色音色已在 BeefTV 主体卡中绑定与复用（${characters.filter((c) => c.hasVoice).map((c) => c.title).join("、")}），无未经授权的名人声纹克隆`
-        : "（请写明配音方案：系统合规音色 / 真人配音授权 / 原创 BGM）",
+        : audioModelsUsed.length
+          ? `已通过 BeefTV 调用音频模型生成配音/配乐（${audioModelsUsed.join("、")}），无未经授权的名人声纹克隆（最终权属由出品方核实确认）`
+          : "（请写明配音方案：系统合规音色 / 真人配音授权 / 原创 BGM）",
     },
     { index: 11, title: "肖像权与原创版权自证", value: "全部画面由创作者编写分镜提示词并在 BeefTV 原创生成，不含第三方搬运片段或未授权真人肖像（由出品方最终核实签字）" },
     {

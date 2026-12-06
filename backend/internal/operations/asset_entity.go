@@ -213,26 +213,7 @@ func opAssetEntityUpsert(ctx *Context, raw json.RawMessage) (any, error) {
 			definition[k] = v
 		}
 	}
-	for k, v := range args.Definition {
-		key := strings.TrimSpace(k)
-		if key == "" {
-			continue
-		}
-		if v == nil {
-			delete(definition, key)
-			continue
-		}
-		if s, isStr := v.(string); isStr {
-			trimmed := strings.TrimSpace(s)
-			if trimmed == "" {
-				delete(definition, key)
-			} else {
-				definition[key] = trimmed
-			}
-			continue
-		}
-		definition[key] = v
-	}
+	applyNormalizedEntityDefinition(definition, args.Definition)
 
 	var reps []entityRepresentation
 	if existingDoc != nil {
@@ -371,6 +352,25 @@ func opAssetEntityUpsert(ctx *Context, raw json.RawMessage) (any, error) {
 		}
 		if (coreChanged || exclusiveChanged) && nextLocked {
 			return nil, Conflict("entity_card_locked", fmt.Sprintf("主体卡「%s」已锁定在 v%d，禁止直接改写；如需换装或调整设定，请先解锁后再保存升版", existingDoc.Title, prevVersion), map[string]any{"currentVersion": prevVersion, "locked": true})
+		}
+	}
+	if canvasID != "" && !(wasLocked && nextLocked) {
+		needCanvasID := strings.TrimSpace(stringFieldFromMap(meta, "canvasId")) == ""
+		needProjectID := strings.TrimSpace(stringFieldFromMap(meta, "projectId")) == ""
+		if needCanvasID || needProjectID {
+			if rawCanvas, canvasErr := ctx.Domain.UserCanvasProject(ctx.UserID, canvasID); canvasErr == nil && len(rawCanvas) > 0 {
+				if needCanvasID {
+					meta["canvasId"] = canvasID
+				}
+				if needProjectID {
+					var header struct {
+						ProjectID string `json:"projectId"`
+					}
+					if json.Unmarshal(rawCanvas, &header) == nil && strings.TrimSpace(header.ProjectID) != "" {
+						meta["projectId"] = strings.TrimSpace(header.ProjectID)
+					}
+				}
+			}
 		}
 	}
 
@@ -740,4 +740,126 @@ func entityVoiceHasBinding(category string, voice *entityVoiceBinding) bool {
 		strings.TrimSpace(voice.SampleResourceID) != "" ||
 		strings.TrimSpace(voice.SampleStorageKey) != "" ||
 		strings.TrimSpace(voice.SampleURL) != ""
+}
+
+type entityDefinitionAliasGroup struct {
+	canonical string
+	aliases   []string
+}
+
+var entityDefinitionAliasGroups = []entityDefinitionAliasGroup{
+	{canonical: "role", aliases: []string{"身份", "角色定位", "定位"}},
+	{canonical: "appearance", aliases: []string{"外貌", "外貌特征", "脸型", "发型", "五官"}},
+	{canonical: "physique", aliases: []string{"体型", "身材", "年龄"}},
+	{canonical: "clothing", aliases: []string{"服装", "穿搭", "服饰"}},
+	{canonical: "personality", aliases: []string{"性格", "气质"}},
+	{canonical: "props", aliases: []string{"配饰", "道具", "随身物品"}},
+	{canonical: "description", aliases: []string{"外观", "空间", "陈设", "描述", "类型"}},
+	{canonical: "lighting", aliases: []string{"光源", "光影", "打光"}},
+	{canonical: "atmosphere", aliases: []string{"氛围", "窗外", "环境"}},
+	{canonical: "architecture", aliases: []string{"家具", "结构", "建筑"}},
+	{canonical: "material", aliases: []string{"材质", "质感"}},
+	{canonical: "sizeScale", aliases: []string{"尺寸", "比例"}},
+	{canonical: "usage", aliases: []string{"状态", "摆放", "用途", "剧情功能"}},
+	{canonical: "consistencyPrompt", aliases: []string{"一致性", "禁忌", "色彩规范"}},
+}
+
+func applyNormalizedEntityDefinition(definition map[string]any, incoming map[string]any) {
+	if len(incoming) == 0 {
+		return
+	}
+	aliasToCanonical := make(map[string]string, 48)
+	canonicalSet := make(map[string]struct{}, len(entityDefinitionAliasGroups))
+	for _, group := range entityDefinitionAliasGroups {
+		canonicalSet[group.canonical] = struct{}{}
+		for _, alias := range group.aliases {
+			aliasToCanonical[alias] = group.canonical
+		}
+	}
+
+	cleaned := make(map[string]any, len(incoming))
+	for rawKey, val := range incoming {
+		key := strings.TrimSpace(rawKey)
+		if key == "" {
+			continue
+		}
+		cleaned[key] = val
+		if _, isCanonical := canonicalSet[key]; isCanonical {
+			continue
+		}
+		if _, isAlias := aliasToCanonical[key]; isAlias {
+			continue
+		}
+		if val == nil {
+			delete(definition, key)
+			continue
+		}
+		if s, ok := val.(string); ok {
+			if trimmed := strings.TrimSpace(s); trimmed == "" {
+				delete(definition, key)
+			} else {
+				definition[key] = trimmed
+			}
+			continue
+		}
+		definition[key] = val
+	}
+
+	for _, group := range entityDefinitionAliasGroups {
+		if explicit, hasCanonical := cleaned[group.canonical]; hasCanonical {
+			for _, alias := range group.aliases {
+				delete(definition, alias)
+			}
+			if explicit == nil {
+				delete(definition, group.canonical)
+			} else if s, ok := explicit.(string); ok {
+				if trimmed := strings.TrimSpace(s); trimmed == "" {
+					delete(definition, group.canonical)
+				} else {
+					definition[group.canonical] = trimmed
+				}
+			} else {
+				definition[group.canonical] = explicit
+			}
+			continue
+		}
+
+		sawAlias := false
+		parts := make([]string, 0, len(group.aliases))
+		seenPart := make(map[string]struct{}, len(group.aliases))
+		for _, alias := range group.aliases {
+			val, ok := cleaned[alias]
+			if !ok {
+				continue
+			}
+			sawAlias = true
+			if s, isStr := val.(string); isStr {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					if _, dup := seenPart[trimmed]; !dup {
+						seenPart[trimmed] = struct{}{}
+						parts = append(parts, trimmed)
+					}
+				}
+			}
+		}
+		if !sawAlias {
+			continue
+		}
+		for _, alias := range group.aliases {
+			delete(definition, alias)
+		}
+		if len(parts) > 0 {
+			definition[group.canonical] = strings.Join(parts, "；")
+		} else {
+			delete(definition, group.canonical)
+		}
+	}
+}
+
+func stringFieldFromMap(m map[string]any, key string) string {
+	if m == nil {
+		return ""
+	}
+	s, _ := m[key].(string)
+	return s
 }

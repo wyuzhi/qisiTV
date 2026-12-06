@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { InternalAxiosRequestConfig } from "axios";
 import { apiClient, http } from "../src/services/api/request";
+import { commitCanvasDocument, executeWorkspaceOperation, patchCanvasDocument } from "../src/services/api/operations";
 import { checkEnvironment, ENVIRONMENT_CHECK_TIMEOUT_MS } from "../src/services/diagnostics/environment-check";
 
 describe("canvas document read and default request timeouts", () => {
@@ -35,6 +36,12 @@ describe("canvas document read and default request timeouts", () => {
             await checkEnvironment(false);
             await http.get("/health");
             await http.put("/canvas-projects/large-canvas-1", { nodes: [] });
+            await commitCanvasDocument({ operationId: "op-commit", canvasId: "c1", expectedRevision: 1, document: {} });
+            await patchCanvasDocument({ operationId: "op-patch", canvasId: "c1", baseRevision: 1 });
+            await executeWorkspaceOperation("canvas.get", { params: { canvasId: "c1" } });
+            await executeWorkspaceOperation("canvas.video.add_label", { params: { canvasId: "c1", nodeId: "v1" } });
+            await executeWorkspaceOperation("media.check", { params: { canvasId: "c1", nodeId: "v1" } });
+            await executeWorkspaceOperation("asset.list", { params: { kind: "entity" } });
         } finally {
             apiClient.defaults.adapter = prevAdapter;
         }
@@ -42,7 +49,12 @@ describe("canvas document read and default request timeouts", () => {
         const getCanvas = captured.find((item) => item.method === "get" && item.url === "/canvas-projects/large-canvas-1");
         const getHistory = captured.find((item) => item.method === "get" && item.url === "/canvas-projects/large-canvas-1/history");
         const getSnapshot = captured.find((item) => item.method === "get" && item.url === "/canvas-projects/large-canvas-1/history/snap-99");
-        const opsCanvasGet = captured.find((item) => item.method === "post" && item.url === "/ops/canvas.get");
+        const opsCanvasGet = captured.filter((item) => item.method === "post" && item.url === "/ops/canvas.get");
+        const opsCommit = captured.find((item) => item.method === "post" && item.url === "/ops/canvas.document.commit");
+        const opsPatch = captured.find((item) => item.method === "post" && item.url === "/ops/canvas.document.patch");
+        const opsAddLabel = captured.find((item) => item.method === "post" && item.url === "/ops/canvas.video.add_label");
+        const opsMediaCheck = captured.find((item) => item.method === "post" && item.url === "/ops/media.check");
+        const opsAssetList = captured.find((item) => item.method === "post" && item.url === "/ops/asset.list");
         const listCanvases = captured.find((item) => item.method === "get" && item.url === "/canvas-projects" && item.timeout !== 6_500);
         const listCanvasesQuery = captured.find((item) => item.method === "get" && item.url === "/canvas-projects?page=1&pageSize=50&sort=updated");
         const listCanvasesOverride = captured.find((item) => item.method === "get" && item.url === "/canvas-projects" && item.timeout === 6_500);
@@ -59,7 +71,13 @@ describe("canvas document read and default request timeouts", () => {
         expect(getCanvas?.timeout).toBeGreaterThanOrEqual(30_000);
         expect(getHistory?.timeout).toBeGreaterThanOrEqual(30_000);
         expect(getSnapshot?.timeout).toBeGreaterThanOrEqual(30_000);
-        expect(opsCanvasGet?.timeout).toBeGreaterThanOrEqual(30_000);
+        expect(opsCanvasGet.length).toBe(2);
+        expect(opsCanvasGet.every((item) => (item.timeout ?? 0) >= 30_000)).toBe(true);
+        expect(opsCommit?.timeout).toBe(180_000);
+        expect(opsPatch?.timeout).toBe(180_000);
+        expect(opsAddLabel?.timeout).toBe(180_000);
+        expect(opsMediaCheck?.timeout).toBe(180_000);
+        expect(opsAssetList?.timeout).toBe(15_000);
         expect(listCanvases?.timeout).toBe(20_000);
         expect(listCanvasesQuery?.timeout).toBe(20_000);
         expect(listCanvasesOverride?.timeout).toBe(6_500);

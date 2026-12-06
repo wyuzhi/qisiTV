@@ -447,4 +447,84 @@ describe("beeftv-plugin-drama-delivery", () => {
         expect(timeline.clips[4].kind).toBe("video");
         expect(timeline.clips[4].directMedia.storageKey).toBe("resource:res-ep1");
     });
+
+    test("collectSubjectCardAudit recognizes agent-created cards scoped to canvasId or canvas media while still excluding foreign workspace cards", () => {
+        const canvasDoc = {
+            id: "canvas-watchshop",
+            projectId: "proj-watchshop",
+            title: "旧表铺的秘密",
+            nodes: [
+                {
+                    id: "img-ref-1",
+                    type: "image",
+                    title: "定妆图 · 沈清歌",
+                    metadata: { storageKey: "resource:res-char-portrait", model: "beeftv::dola-seedream-5-0-flash-260915" },
+                },
+                {
+                    id: "aud-vo-1",
+                    type: "audio",
+                    title: "镜 1 · 旁白",
+                    metadata: { model: "beeftv::minimax-speech-2.8-hd" },
+                },
+            ],
+        };
+        const entities = [
+            {
+                id: "ent-by-canvas",
+                kind: "entity",
+                category: "environment",
+                title: "老城区旧表铺",
+                metadata: { canvasId: "canvas-watchshop" },
+                data: { version: 1, locked: true, projectExclusive: true, representations: [] },
+            },
+            {
+                id: "ent-by-media",
+                kind: "entity",
+                category: "character",
+                title: "沈清歌",
+                metadata: { projectName: "旧表铺的秘密" },
+                data: {
+                    version: 1,
+                    locked: true,
+                    projectExclusive: true,
+                    representations: [{ resourceId: "res-char-portrait", storageKey: "resource:res-char-portrait" }],
+                },
+            },
+            {
+                id: "ent-foreign-canvas",
+                kind: "entity",
+                category: "character",
+                title: "无关项目角色",
+                metadata: { canvasId: "canvas-other-project" },
+                data: {
+                    version: 1,
+                    locked: false,
+                    representations: [{ resourceId: "res-char-portrait", storageKey: "resource:res-char-portrait" }],
+                },
+            },
+            {
+                id: "ent-foreign-project",
+                kind: "entity",
+                category: "prop",
+                title: "其他剧组道具",
+                metadata: { projectId: "proj-other-drama" },
+                data: {
+                    version: 1,
+                    locked: false,
+                    representations: [{ resourceId: "res-char-portrait", storageKey: "resource:res-char-portrait" }],
+                },
+            },
+        ];
+
+        const audit = collectSubjectCardAudit(canvasDoc, entities, null);
+        expect(audit.cards.map((c: { assetId: string }) => c.assetId).sort()).toEqual(["ent-by-canvas", "ent-by-media"]);
+        expect(audit.cards.every((c: { locked: boolean }) => c.locked)).toBe(true);
+
+        const draft = buildHongguo13ItemDraft({ canvasDoc, subjectAudit: audit });
+        expect(draft.markdown).toContain("beeftv::minimax-speech-2.8-hd");
+        expect(draft.markdown).toContain("沈清歌");
+        expect(draft.markdown).toContain("老城区旧表铺");
+        expect(draft.markdown).not.toContain("无关项目角色");
+        expect(draft.markdown).not.toContain("其他剧组道具");
+    });
 });

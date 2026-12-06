@@ -1,10 +1,11 @@
-import { AudioLines, Captions, Clapperboard, Download, Eraser, FolderPlus, Images, Image as ImageIcon, Info, Languages, LoaderCircle, Lock, Maximize2, MessageSquare, Mic, Minus, Music2, Plus, RefreshCw, Scissors, Settings2, ShieldCheck, Stamp, Trash2, Unlock, Upload, UserRound, Video, WandSparkles } from "lucide-react";
+import { AudioLines, Captions, Clapperboard, Download, Eraser, FolderPlus, Images, Image as ImageIcon, Info, Languages, LoaderCircle, Lock, MapPin, Maximize2, MessageSquare, Mic, Minus, Music2, Package, Plus, RefreshCw, Scissors, Settings2, ShieldCheck, Stamp, Trash2, Unlock, Upload, UserRound, Video, WandSparkles } from "lucide-react";
 
 import { canRecoverOrRetryDepthCapture } from "@/lib/canvas/canvas-depth-capture";
 import { canRecoverManagedToolNode } from "@/lib/canvas/canvas-ai-upscale-task";
 import { isFileUploadOverlayActive } from "@/lib/canvas/canvas-file-upload";
 import { canvasNodeFailureView } from "@/lib/canvas/canvas-node-failure-view";
 import { registerToolbarTools, type ToolContext, type ToolDefinition } from "@/lib/canvas/tool-registry";
+import { entityCategoryShortLabel } from "@/lib/entity-card";
 import { CanvasNodeType } from "@/types/canvas";
 import { canOpenCanvasNodePromptPanel } from "@/lib/canvas/canvas-node-semantics";
 
@@ -21,6 +22,11 @@ function hasImage(ctx: ToolContext) { return isImage(ctx) && hasMediaPayload(ctx
 function hasVideo(ctx: ToolContext) { return isVideo(ctx) && hasMediaPayload(ctx); }
 function hasAudio(ctx: ToolContext) { return isAudio(ctx) && Boolean(ctx.nodeMetadata?.content || ctx.nodeMetadata?.storageKey); }
 function isCharacterReference(ctx: ToolContext) { return isText(ctx) && ctx.nodeMetadata?.workflowKind === "character" && Boolean(ctx.nodeMetadata?.characterAssetId); }
+function entityReferenceIcon(category?: string) {
+    if (category === "environment") return <MapPin className="size-3.5" />;
+    if (category === "prop") return <Package className="size-3.5" />;
+    return <UserRound className="size-3.5" />;
+}
 function isEditableText(ctx: ToolContext) { return isText(ctx) && !isCharacterReference(ctx); }
 function canOpenDialog(ctx: ToolContext) { return isEditableText(ctx) || ((isImage(ctx) || isVideo(ctx) || isAudio(ctx)) && canOpenCanvasNodePromptPanel(ctx.node)); }
 function simpleMode(ctx: ToolContext) { return ctx.workspaceMode === "simple"; }
@@ -42,9 +48,9 @@ export const nodeHoverToolbarTools: ToolDefinition[] = [
         id: "info",
         toolbar: "node-hover",
         category: "node-state",
-        label: (ctx) => isCharacterReference(ctx) ? "查看角色详情" : "查看节点信息",
-        displayLabel: (ctx) => isCharacterReference(ctx) ? "角色详情" : "节点信息",
-        icon: (ctx) => isCharacterReference(ctx) ? <UserRound className="size-3.5" /> : <Info className="size-3.5" />,
+        label: (ctx) => isCharacterReference(ctx) ? `查看${entityCategoryShortLabel(ctx.nodeMetadata?.entityCategory)}详情` : "查看节点信息",
+        displayLabel: (ctx) => isCharacterReference(ctx) ? `${entityCategoryShortLabel(ctx.nodeMetadata?.entityCategory)}详情` : "节点信息",
+        icon: (ctx) => isCharacterReference(ctx) ? entityReferenceIcon(ctx.nodeMetadata?.entityCategory) : <Info className="size-3.5" />,
         defaultVisible: true,
         defaultOrder: 10,
         nodeToolbar: {

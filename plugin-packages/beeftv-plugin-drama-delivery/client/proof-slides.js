@@ -150,7 +150,9 @@ export async function renderWeChatProofSlides({
     .filter((item) => item.prompt.length > 0)
     .slice(0, 5);
   const modelsUsed = [...new Set(nodes.map((n) => String(n?.metadata?.model || "").trim()).filter(Boolean))];
-  const generatedAt = new Date().toLocaleString("zh-CN", { hour12: false });
+  const now = new Date();
+  const pad2 = (n) => String(n).padStart(2, "0");
+  const generatedAt = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} ${pad2(now.getHours())}:${pad2(now.getMinutes())}`;
 
   // 如实展示实测规格：未知时不捏造默认 1080×1920 / 含完整音轨 / 00:00。
   const durationDisplay = evaluation?.durationMs > 0 ? formatDurationClock(evaluation.durationMs) : "时长待检测";
@@ -174,7 +176,7 @@ export async function renderWeChatProofSlides({
     height,
     "STEP 1 / 4 · 作品与创作工具证明",
     workTitle,
-    `微信短剧 12-01 AI 制作过程证明材料 · 生成时间 ${generatedAt}`,
+    `微信短剧 12-01 AI 制作证明 · ${generatedAt}`,
   );
   const metaRows = [
     ["创作平台", "BeefTV AI 视听创作工作台（beeftv.cn）"],
@@ -269,15 +271,27 @@ export async function renderWeChatProofSlides({
       s2.ctx.fillStyle = "#fbbf24";
       s2.ctx.fillText(badge, textX, cy + 120);
 
-      const desc = [
-        card.definition?.role,
-        card.definition?.appearance,
-        card.definition?.clothing,
-        card.definition?.description,
-        card.definition?.consistencyPrompt,
-      ]
-        .filter((v) => typeof v === "string" && v.trim())
-        .join("；");
+      const preferredKeys = ["role", "appearance", "clothing", "description", "material", "lighting", "consistencyPrompt"];
+      const descParts = [];
+      const seenValues = new Set();
+      const pushVal = (v) => {
+        if (typeof v !== "string") return;
+        const trimmed = v.trim();
+        if (!trimmed || seenValues.has(trimmed)) return;
+        seenValues.add(trimmed);
+        descParts.push(trimmed);
+      };
+      if (card.definition && typeof card.definition === "object") {
+        for (const k of preferredKeys) pushVal(card.definition[k]);
+        if (descParts.length === 0) {
+          for (const [k, v] of Object.entries(card.definition)) {
+            if (/^voice/i.test(k) || k === "aliases") continue;
+            pushVal(v);
+            if (descParts.length >= 4) break;
+          }
+        }
+      }
+      const desc = descParts.join("；");
       s2.ctx.font = `400 26px ${FONT_STACK}`;
       s2.ctx.fillStyle = "#cbd5e1";
       const descLines = wrapLines(s2.ctx, desc || "已录入主体一致性设定与参考图。", textW, 3);

@@ -3,7 +3,9 @@ import { describe, expect, test } from "bun:test";
 import { parseAssetRecord } from "../src/lib/asset-record";
 import { buildEntityAssetFromBibleCharacter } from "../src/lib/creative-bible-entity-sync";
 import {
+    applyEntityDefinitionDraftField,
     buildBoundEntityVersionSnapshots,
+    buildEntityDefinitionDraft,
     countCanvasShotsReferencingEntity,
     detectStaleEntityVersionsForNode,
     entityCardIsLocked,
@@ -215,5 +217,58 @@ describe("Subject Card version lock & stale-shot detection", () => {
         expect(getLiveEntityCardsSnapshot().map((item) => `${item.id}:v${entityCardVersion(item)}`)).toEqual([
             "entity-linwan:v2",
         ]);
+    });
+
+    test("buildEntityDefinitionDraft & applyEntityDefinitionDraftField hydrate Chinese aliases, clean them on edit/clear, and keep untouched cards stable", () => {
+        const legacyDef: Record<string, unknown> = {
+            身份: "古董钟表修复师",
+            脸型: "清冷鹅蛋脸",
+            发型: "低丸子头",
+            服装: "藏青灯芯绒",
+        };
+        const baseline = buildEntityDefinitionDraft(legacyDef);
+        expect(baseline.role).toBe("古董钟表修复师");
+        expect(baseline.appearance).toBe("清冷鹅蛋脸；低丸子头");
+        expect(baseline.clothing).toBe("藏青灯芯绒");
+
+        // 1. Untouched save preserves original definition so core content does NOT spuriously change.
+        const untouchedNext: Record<string, unknown> = { ...legacyDef };
+        for (const key of ["role", "appearance", "clothing"] as const) {
+            applyEntityDefinitionDraftField(untouchedNext, {
+                mode: "edit",
+                rawExistingDef: legacyDef,
+                baselineDraft: baseline,
+                key,
+                value: baseline[key],
+            });
+        }
+        expect(untouchedNext).toEqual(legacyDef);
+
+        // 2. Editing appearance writes canonical key and deletes old Chinese alias keys (no dual contradicting keys).
+        const editedNext: Record<string, unknown> = { ...legacyDef };
+        applyEntityDefinitionDraftField(editedNext, {
+            mode: "edit",
+            rawExistingDef: legacyDef,
+            baselineDraft: baseline,
+            key: "appearance",
+            value: "短发，细银框眼镜",
+        });
+        expect(editedNext.appearance).toBe("短发，细银框眼镜");
+        expect(editedNext["脸型"]).toBeUndefined();
+        expect(editedNext["发型"]).toBeUndefined();
+        expect(editedNext["服装"]).toBe("藏青灯芯绒");
+
+        // 3. Clearing a hydrated alias field removes both canonical and Chinese alias keys (no resurrection on reopen).
+        const clearedNext: Record<string, unknown> = { ...legacyDef };
+        applyEntityDefinitionDraftField(clearedNext, {
+            mode: "edit",
+            rawExistingDef: legacyDef,
+            baselineDraft: baseline,
+            key: "clothing",
+            value: "   ",
+        });
+        expect(clearedNext.clothing).toBeUndefined();
+        expect(clearedNext["服装"]).toBeUndefined();
+        expect(buildEntityDefinitionDraft(clearedNext).clothing).toBe("");
     });
 });

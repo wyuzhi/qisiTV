@@ -155,10 +155,41 @@ const HEAVY_CANVAS_DOCUMENT_TIMEOUT_MS = 180_000;
 const RESOURCE_UPLOAD_TIMEOUT_MS = 120_000;
 const CANVAS_DOCUMENT_READ_TIMEOUT_MS = 30_000;
 const WORKSPACE_LIST_READ_TIMEOUT_MS = 20_000;
+const STANDARD_WORKSPACE_OP_TIMEOUT_MS = 15_000;
+
+const LONG_WORKSPACE_OPS = new Set([
+    "canvas.video.add_label",
+    "canvas.video.extract_frames",
+    "canvas.video.separate_audio",
+    "canvas.video.smart_erase",
+    "canvas.media.upscale",
+    "canvas.project.export",
+    "media.check",
+    "media.overview",
+    "media.inspect",
+    "media.review",
+    "media.transcribe",
+    "task.wait",
+]);
+
+function workspaceOpName(method: string, url: string) {
+    if (method !== "post" || !url.startsWith("/ops/")) return "";
+    const raw = url.slice("/ops/".length).split(/[?#]/, 1)[0] || "";
+    try {
+        return decodeURIComponent(raw);
+    } catch {
+        return raw;
+    }
+}
 
 function isHeavyCanvasDocumentWrite(method: string, url: string) {
     if (method === "get" || method === "delete") return false;
     return url === "/ops/canvas.document.commit" || url === "/ops/canvas.document.patch" || /^\/canvas-projects\/[^/?#]+$/.test(url);
+}
+
+function isLongWorkspaceOperation(method: string, url: string) {
+    const op = workspaceOpName(method, url);
+    return Boolean(op && LONG_WORKSPACE_OPS.has(op));
 }
 
 function isResourceUploadRequest(method: string, url: string) {
@@ -190,7 +221,7 @@ function isWorkspaceListRead(method: string, url: string) {
 }
 
 function send<T>(method: string, url: string, data?: unknown, config?: HttpRequestConfig) {
-    const defaultTimeout = isHeavyCanvasDocumentWrite(method, url)
+    const defaultTimeout = isHeavyCanvasDocumentWrite(method, url) || isLongWorkspaceOperation(method, url)
         ? HEAVY_CANVAS_DOCUMENT_TIMEOUT_MS
         : isResourceUploadRequest(method, url)
           ? RESOURCE_UPLOAD_TIMEOUT_MS
@@ -198,7 +229,9 @@ function send<T>(method: string, url: string, data?: unknown, config?: HttpReque
             ? CANVAS_DOCUMENT_READ_TIMEOUT_MS
             : isWorkspaceListRead(method, url)
               ? WORKSPACE_LIST_READ_TIMEOUT_MS
-              : undefined;
+              : workspaceOpName(method, url)
+                ? STANDARD_WORKSPACE_OP_TIMEOUT_MS
+                : undefined;
     const timeout = config?.timeout ?? defaultTimeout;
     return request<T>(apiClient.request<BackendEnvelope<T>>({ ...config, method, url, data, ...(timeout !== undefined ? { timeout } : {}) }));
 }

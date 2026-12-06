@@ -41,6 +41,7 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { canvasNodeAssetCategory } from "@/lib/canvas/canvas-node-asset";
 import { isCanvasFolderNode, isFrameNode } from "@/lib/canvas/canvas-frame";
 import { resolveAddNodeMenuCommands, type AddNodeMenuContext } from "@/lib/canvas/tool-registry";
+import { entityCategoryLabel, entityCategoryShortLabel } from "@/lib/entity-card";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { usePluginStore } from "@/stores/use-plugin-store";
@@ -333,19 +334,24 @@ export function CanvasNodeContextMenu({
                         </>
                     ) : menu.type === "node" ? (
                         <>
-                            {isCharacterReference ? (
+                            {isCharacterReference ? (() => {
+                                const entityCat = node?.metadata?.entityCategory;
+                                const entityShort = entityCategoryShortLabel(entityCat);
+                                const entityIcon = entityCat === "environment" ? <MapPin /> : entityCat === "prop" ? <Package /> : <UserRound />;
+                                return (
                                 <>
-                                    <MenuHeader title="角色卡" description={node?.metadata?.characterName || node?.title} />
-                                    <MenuSection label="角色引用" />
-                                    <MenuButton icon={<UserRound />} label="查看角色详情" onClick={() => runAction(onEditText)} />
+                                    <MenuHeader title={entityCategoryLabel(entityCat)} description={node?.metadata?.characterName || node?.title} />
+                                    <MenuSection label={`${entityShort}引用`} />
+                                    <MenuButton icon={entityIcon} label={`查看${entityShort}详情`} onClick={() => runAction(onEditText)} />
                                     {storyboardMenuButton}
                                     <MenuDivider />
                                     <MenuSection label="节点" />
-                                            <MenuButton icon={<Copy />} label="复制角色引用" shortcut="⌘C" onClick={() => runAction(onCopyNode)} />
+                                    <MenuButton icon={<Copy />} label={`复制${entityShort}引用`} shortcut="⌘C" onClick={() => runAction(onCopyNode)} />
                                     <MenuButton icon={<Layers3 />} label="创建引用副本" shortcut="⌘D" onClick={() => runAction(onDuplicate)} />
                                     <MenuButton icon={<Trash2 />} label="删除节点" danger onClick={() => runAction(onDelete)} />
                                 </>
-                            ) : isMedia ? (
+                                );
+                            })() : isMedia ? (
                                 <>
                                     {isImage ? (
                                         <>

@@ -293,6 +293,48 @@ export function collectSubjectCardAudit(canvasDoc, entities = [], bible = null) 
     }
   }
 
+  // 4. 归属当前画布/当前项目的专属主体卡，或直接取材自当前画布节点资源的主体卡
+  // （避免助手调用 asset.entity.upsert 未放上画布时面板误报 0/0，同时绝不混入无关工作区项目）
+  const currentCanvasId = String(canvasDoc?.id || "").trim();
+  const currentProjectId = String(canvasDoc?.projectId || "").trim();
+  const canvasResourceIds = new Set();
+  for (const node of nodes) {
+    const meta = node?.metadata;
+    if (!meta || !["image", "video", "audio"].includes(node.type)) continue;
+    const rid =
+      extractResourceIdFromStorageKey(meta.storageKey) ||
+      extractResourceIdFromUrl(meta.content) ||
+      extractResourceIdFromUrl(meta.url);
+    if (rid) canvasResourceIds.add(rid);
+  }
+  for (const asset of entityLookup.values()) {
+    if (byId.has(asset.id)) continue;
+    const assetCanvasId = String(asset?.metadata?.canvasId || "").trim();
+    const assetProjectId = String(asset?.projectId || asset?.metadata?.projectId || "").trim();
+    const belongsToForeignProject = Boolean(currentProjectId && assetProjectId && assetProjectId !== currentProjectId);
+    if (belongsToForeignProject) continue;
+    const matchesProjectScope =
+      (currentCanvasId && assetCanvasId === currentCanvasId) ||
+      (currentProjectId && assetProjectId === currentProjectId);
+    const belongsToForeignCanvas = Boolean(
+      currentCanvasId && assetCanvasId && assetCanvasId !== currentCanvasId && !matchesProjectScope,
+    );
+    if (belongsToForeignCanvas) continue;
+    const reps = Array.isArray(asset?.data?.representations) ? asset.data.representations : [];
+    const matchesCanvasMedia =
+      canvasResourceIds.size > 0 &&
+      reps.some((rep) => {
+        const rid =
+          String(rep?.resourceId || "").trim() ||
+          extractResourceIdFromStorageKey(rep?.storageKey) ||
+          extractResourceIdFromUrl(rep?.url);
+        return rid && canvasResourceIds.has(rid);
+      });
+    if (matchesProjectScope || matchesCanvasMedia) {
+      registerReferencedAsset(asset.id, null);
+    }
+  }
+
   const staleShots = [];
   for (const node of nodes) {
     if (!node || !["image", "video", "audio"].includes(node.type)) continue;
@@ -742,6 +784,7 @@ export function evaluateComplianceAndCraft({
 export function buildHongguo13ItemDraft(params = {}) {
   const subjectAudit =
     params.evaluation?.subjectAudit ||
+    params.subjectAudit ||
     collectSubjectCardAudit(params.canvasDoc, params.entities, params.bible);
   return buildHongguo13ItemDraftBase({ ...params, subjectAudit });
 }

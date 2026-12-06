@@ -796,6 +796,11 @@ func TestAssetEntityVersionLockSingleWriterAndStaleShots(t *testing.T) {
 	if numVal(lockedMap, "version") != 1 || lockedMap["versionBumped"] != false || lockedMap["locked"] != true || lockedMap["projectExclusive"] != true {
 		t.Fatalf("expected locked v1 without bump, got %#v", lockedMap)
 	}
+	if lockedAsset, ok := lockedMap["asset"].(map[string]any); ok {
+		if assetMeta, _ := lockedAsset["metadata"].(map[string]any); assetMeta == nil || assetMeta["canvasId"] != h.canvasID {
+			t.Fatalf("expected asset.entity.upsert with canvasId to record metadata.canvasId=%q, got %#v", h.canvasID, assetMeta)
+		}
+	}
 
 	// 5. Locked card blocks content mutation, allows read-only placeOnCanvas, and strictly blocks assistant & external unlock/edit.
 	if _, err := h.execute(t, operations.ManualCaller(false), "asset.entity.upsert", "locked-edit-denied", map[string]any{
@@ -937,5 +942,55 @@ func TestAssetEntityVersionLockSingleWriterAndStaleShots(t *testing.T) {
 	}
 	if unlockedBible.Result.(map[string]any)["bible"].(map[string]any)["locked"] == true {
 		t.Fatalf("expected bible unlocked after manual unlock")
+	}
+
+	// 8. Chinese definition keys from Agent normalize into canonical English keys at the Go write boundary,
+	//    and metadata.canvasId is only stamped when the canvas belongs to the user.
+	cnRes, err := h.execute(t, operations.ManualCaller(false), "asset.entity.upsert", "cn-def-normalize", map[string]any{
+		"canvasId": h.canvasID,
+		"category": "character",
+		"title":    "沈清歌",
+		"definition": map[string]any{
+			"身份":  "28岁古董钟表修复师",
+			"脸型":  "清冷鹅蛋脸",
+			"发型":  "低丸子头",
+			"服装":  "藏青灯芯绒外套",
+			"一致性": "保持银框眼镜与黄铜耳钉",
+		},
+	})
+	if err != nil {
+		t.Fatalf("cn-def-normalize failed: %v", err)
+	}
+	cnAsset := cnRes.Result.(map[string]any)["asset"].(map[string]any)
+	cnDef := cnAsset["data"].(map[string]any)["definition"].(map[string]any)
+	if cnDef["role"] != "28岁古董钟表修复师" || cnDef["appearance"] != "清冷鹅蛋脸；低丸子头" || cnDef["clothing"] != "藏青灯芯绒外套" || cnDef["consistencyPrompt"] != "保持银框眼镜与黄铜耳钉" {
+		t.Fatalf("expected canonical English definition keys, got: %#v", cnDef)
+	}
+	if _, hasCN := cnDef["脸型"]; hasCN {
+		t.Fatalf("expected Chinese alias key to be normalized away, got: %#v", cnDef)
+	}
+	cnMeta, _ := cnAsset["metadata"].(map[string]any)
+	if cnMeta["canvasId"] != h.canvasID {
+		t.Fatalf("expected owned canvasId %q stamped in metadata, got: %#v", h.canvasID, cnMeta)
+	}
+
+	bogusCanvasRes, err := h.execute(t, operations.ManualCaller(false), "asset.entity.upsert", "bogus-canvas-no-stamp", map[string]any{
+		"canvasId": "canvas-does-not-exist",
+		"category": "prop",
+		"title":    "无主怀表",
+		"definition": map[string]any{
+			"外观": "做旧黄铜怀表",
+		},
+	})
+	if err != nil {
+		t.Fatalf("bogus-canvas-no-stamp failed: %v", err)
+	}
+	bogusAsset := bogusCanvasRes.Result.(map[string]any)["asset"].(map[string]any)
+	if bogusMeta, _ := bogusAsset["metadata"].(map[string]any); bogusMeta != nil && bogusMeta["canvasId"] != nil {
+		t.Fatalf("expected non-existent canvasId NOT to be stamped in metadata, got: %#v", bogusMeta)
+	}
+	bogusDef := bogusAsset["data"].(map[string]any)["definition"].(map[string]any)
+	if bogusDef["description"] != "做旧黄铜怀表" {
+		t.Fatalf("expected prop 外观 normalized to description, got: %#v", bogusDef)
 	}
 }

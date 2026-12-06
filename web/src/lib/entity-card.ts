@@ -177,6 +177,74 @@ export function countCharacterCardVoiceSamples(
     return count;
 }
 
+export const ENTITY_DEFINITION_FIELD_ALIASES: Record<string, readonly string[]> = {
+    role: ["身份", "角色定位", "定位"],
+    appearance: ["外貌", "外貌特征", "脸型", "发型", "五官"],
+    physique: ["体型", "身材", "年龄"],
+    clothing: ["服装", "穿搭", "服饰"],
+    personality: ["性格", "气质"],
+    props: ["配饰", "道具", "随身物品"],
+    description: ["外观", "空间", "陈设", "描述", "类型"],
+    lighting: ["光源", "光影", "打光"],
+    atmosphere: ["氛围", "窗外", "环境"],
+    architecture: ["家具", "结构", "建筑"],
+    material: ["材质", "质感"],
+    sizeScale: ["尺寸", "比例"],
+    usage: ["状态", "摆放", "用途", "剧情功能"],
+    consistencyPrompt: ["一致性", "禁忌", "色彩规范"],
+};
+
+function definitionFieldValue(record: Record<string, unknown> | undefined, primaryKey: string): string {
+    if (!record) return "";
+    const direct = trimmedField(record, primaryKey);
+    if (direct) return direct;
+    const aliases = ENTITY_DEFINITION_FIELD_ALIASES[primaryKey] || [];
+    const parts: string[] = [];
+    for (const alias of aliases) {
+        const val = trimmedField(record, alias);
+        if (val && !parts.includes(val)) parts.push(val);
+    }
+    return parts.join("；");
+}
+
+export function buildEntityDefinitionDraft(definition?: Record<string, unknown> | null): Record<string, string> {
+    const def = definition || undefined;
+    const draft: Record<string, string> = {
+        aliasesText: entityCardAliases(def || {}).join("、"),
+    };
+    for (const key of Object.keys(ENTITY_DEFINITION_FIELD_ALIASES)) {
+        draft[key] = definitionFieldValue(def, key);
+    }
+    return draft;
+}
+
+export function applyEntityDefinitionDraftField(
+    nextDefinition: Record<string, unknown>,
+    options: {
+        mode: "create" | "edit";
+        rawExistingDef?: Record<string, unknown>;
+        baselineDraft: Record<string, string>;
+        key: string;
+        value: string;
+    },
+): void {
+    const { mode, rawExistingDef, baselineDraft, key, value } = options;
+    const trimmed = value.trim();
+    const baseline = (baselineDraft[key] || "").trim();
+    if (mode === "create" || trimmed !== baseline) {
+        if (trimmed) nextDefinition[key] = trimmed;
+        else delete nextDefinition[key];
+        for (const alias of ENTITY_DEFINITION_FIELD_ALIASES[key] || []) {
+            delete nextDefinition[alias];
+        }
+        return;
+    }
+    if (rawExistingDef && key in rawExistingDef) {
+        if (trimmed) nextDefinition[key] = trimmed;
+        else delete nextDefinition[key];
+    }
+}
+
 export function entityCardSummaryLine(asset: Pick<EntityAsset, "title" | "category" | "coverUrl" | "data">): string {
     const category = normalizeEntityCategory(asset.category);
     const reps = entityCardRepresentations(asset);
@@ -185,11 +253,11 @@ export function entityCardSummaryLine(asset: Pick<EntityAsset, "title" | "catego
     if (reps.length > 0) parts.push(`${reps.length} 张参考图`);
     if (entityCardHasVoice(asset)) parts.push("已绑音色");
     const snippet =
-        trimmedField(def, "role")
-        || trimmedField(def, "appearance")
-        || trimmedField(def, "description")
-        || trimmedField(def, "material")
-        || trimmedField(def, "consistencyPrompt");
+        definitionFieldValue(def, "role")
+        || definitionFieldValue(def, "appearance")
+        || definitionFieldValue(def, "description")
+        || definitionFieldValue(def, "material")
+        || definitionFieldValue(def, "consistencyPrompt");
     if (snippet) {
         parts.push(snippet.length > 44 ? `${snippet.slice(0, 44)}…` : snippet);
     }
@@ -215,34 +283,34 @@ export function compileEntityReferencePrompt(asset: Pick<EntityAsset, "title" | 
 
     if (category === "environment") {
         const parts = [
-            labeled("空间环境", trimmedField(definition, "description")),
-            labeled("光影与时段", trimmedField(definition, "lighting")),
-            labeled("氛围与色彩", trimmedField(definition, "atmosphere")),
-            labeled("建筑与陈设", trimmedField(definition, "architecture")),
-            labeled("一致性要求", trimmedField(definition, "consistencyPrompt")),
+            labeled("空间环境", definitionFieldValue(definition, "description")),
+            labeled("光影与时段", definitionFieldValue(definition, "lighting")),
+            labeled("氛围与色彩", definitionFieldValue(definition, "atmosphere")),
+            labeled("建筑与陈设", definitionFieldValue(definition, "architecture")),
+            labeled("一致性要求", definitionFieldValue(definition, "consistencyPrompt")),
         ].filter(Boolean);
         return [`【场景卡：${title}】`, ...parts].join("\n");
     }
 
     if (category === "prop") {
         const parts = [
-            labeled("外观与特征", trimmedField(definition, "description")),
-            labeled("材质质感", trimmedField(definition, "material")),
-            labeled("尺寸比例", trimmedField(definition, "sizeScale")),
-            labeled("使用与状态", trimmedField(definition, "usage")),
-            labeled("一致性要求", trimmedField(definition, "consistencyPrompt")),
+            labeled("外观与特征", definitionFieldValue(definition, "description")),
+            labeled("材质质感", definitionFieldValue(definition, "material")),
+            labeled("尺寸比例", definitionFieldValue(definition, "sizeScale")),
+            labeled("使用与状态", definitionFieldValue(definition, "usage")),
+            labeled("一致性要求", definitionFieldValue(definition, "consistencyPrompt")),
         ].filter(Boolean);
         return [`【道具卡：${title}】`, ...parts].join("\n");
     }
 
     const parts = [
-        trimmedField(definition, "role"),
-        trimmedField(definition, "appearance"),
-        trimmedField(definition, "physique"),
-        trimmedField(definition, "clothing"),
-        trimmedField(definition, "personality"),
-        trimmedField(definition, "props"),
-        trimmedField(definition, "consistencyPrompt"),
+        definitionFieldValue(definition, "role"),
+        definitionFieldValue(definition, "appearance"),
+        definitionFieldValue(definition, "physique"),
+        definitionFieldValue(definition, "clothing"),
+        definitionFieldValue(definition, "personality"),
+        definitionFieldValue(definition, "props"),
+        definitionFieldValue(definition, "consistencyPrompt"),
     ].filter(Boolean);
     return [`【角色卡：${title}】`, ...parts].join("\n");
 }

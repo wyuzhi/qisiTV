@@ -15,8 +15,9 @@ import {
     ENTITY_CATEGORY_META,
     ENTITY_REPRESENTATION_ROLES,
     MAX_ENTITY_REPRESENTATIONS,
+    applyEntityDefinitionDraftField,
+    buildEntityDefinitionDraft,
     countCanvasShotsReferencingEntity,
-    entityCardAliases,
     entityCardCover,
     entityCardIsLocked,
     entityCardIsProjectExclusive,
@@ -54,27 +55,6 @@ function stringField(record: Record<string, unknown> | undefined, key: string): 
     return typeof value === "string" ? value : "";
 }
 
-function buildInitialDefinition(asset?: EntityAsset | null): DefinitionDraft {
-    const def = asset?.data?.definition;
-    return {
-        role: stringField(def, "role"),
-        aliasesText: entityCardAliases(def || {}).join("、"),
-        appearance: stringField(def, "appearance"),
-        physique: stringField(def, "physique"),
-        clothing: stringField(def, "clothing"),
-        personality: stringField(def, "personality"),
-        props: stringField(def, "props"),
-        description: stringField(def, "description"),
-        lighting: stringField(def, "lighting"),
-        atmosphere: stringField(def, "atmosphere"),
-        architecture: stringField(def, "architecture"),
-        material: stringField(def, "material"),
-        sizeScale: stringField(def, "sizeScale"),
-        usage: stringField(def, "usage"),
-        consistencyPrompt: stringField(def, "consistencyPrompt"),
-    };
-}
-
 function dataUrlToFile(dataUrl: string, fallbackName: string): File {
     const [header, body = ""] = dataUrl.split(",", 2);
     const mimeMatch = header.match(/data:([^;]+)/i);
@@ -107,6 +87,8 @@ export function EntityCardModal({
     const imageUploadInputRef = useRef<HTMLInputElement>(null);
     const draftEntityIdRef = useRef<string>("");
     const initializedSessionKeyRef = useRef<string>("");
+    const initialDraftDefRef = useRef<DefinitionDraft>({});
+    const unlockedFromLockedRef = useRef<boolean>(false);
     const assetRef = useRef(asset);
     const initialDraftRef = useRef(initialDraft);
     initialDraftRef.current = initialDraft;
@@ -184,7 +166,10 @@ export function EntityCardModal({
             setTagsInput((targetAsset.tags || []).join("、"));
             setFolderId(targetAsset.folderId || "");
             setProjectName(typeof targetAsset.metadata?.projectName === "string" ? targetAsset.metadata.projectName : "");
-            setDefinition(buildInitialDefinition(targetAsset));
+            const initialDef = buildEntityDefinitionDraft(targetAsset.data?.definition);
+            initialDraftDefRef.current = initialDef;
+            unlockedFromLockedRef.current = false;
+            setDefinition(initialDef);
             setRepresentations(nextReps);
             setSelectedRepId(nextReps[0]?.id || null);
             const defVoiceLang = stringField(targetAsset.data?.definition, "voiceLanguage");
@@ -207,7 +192,10 @@ export function EntityCardModal({
         setTagsInput("");
         setFolderId(initialFolderId && !initialFolderId.startsWith("builtin:") && initialFolderId !== "all" && initialFolderId !== "uncategorized" ? initialFolderId : "");
         setProjectName(defaultProjectName);
-        setDefinition({ ...buildInitialDefinition(null), ...(draft?.definition || {}) });
+        const initialCreateDef = { ...buildEntityDefinitionDraft(null), ...(draft?.definition || {}) };
+        initialDraftDefRef.current = initialCreateDef;
+        unlockedFromLockedRef.current = false;
+        setDefinition(initialCreateDef);
         setRepresentations([]);
         setSelectedRepId(null);
         setVoice({});
@@ -404,35 +392,47 @@ export function EntityCardModal({
                 .split(/[、,，]+/)
                 .map((item) => item.trim())
                 .filter(Boolean);
+            const rawExistingDef = mode === "edit" && asset?.data?.definition ? asset.data.definition : undefined;
             const nextDefinition: Record<string, unknown> = {
-                ...(mode === "edit" && asset?.data?.definition ? asset.data.definition : {}),
-                consistencyPrompt: (definition.consistencyPrompt || "").trim(),
+                ...(rawExistingDef || {}),
             };
+            const setDefField = (key: string, value: string) =>
+                applyEntityDefinitionDraftField(nextDefinition, {
+                    mode,
+                    rawExistingDef,
+                    baselineDraft: initialDraftDefRef.current,
+                    key,
+                    value,
+                });
+            setDefField("consistencyPrompt", definition.consistencyPrompt || "");
             delete nextDefinition.voiceLanguage;
             delete nextDefinition.voiceAge;
             delete nextDefinition.voiceTimbre;
 
             if (category === "character") {
-                nextDefinition.role = (definition.role || "").trim();
-                nextDefinition.aliases = aliases;
-                nextDefinition.appearance = (definition.appearance || "").trim();
-                nextDefinition.physique = (definition.physique || "").trim();
-                nextDefinition.clothing = (definition.clothing || "").trim();
-                nextDefinition.personality = (definition.personality || "").trim();
-                nextDefinition.props = (definition.props || "").trim();
+                setDefField("role", definition.role || "");
+                const baselineAliases = (initialDraftDefRef.current.aliasesText || "").trim();
+                if (mode === "create" || (rawExistingDef && "aliases" in rawExistingDef) || (definition.aliasesText || "").trim() !== baselineAliases) {
+                    nextDefinition.aliases = aliases;
+                }
+                setDefField("appearance", definition.appearance || "");
+                setDefField("physique", definition.physique || "");
+                setDefField("clothing", definition.clothing || "");
+                setDefField("personality", definition.personality || "");
+                setDefField("props", definition.props || "");
                 if (voice.language?.trim()) nextDefinition.voiceLanguage = voice.language.trim();
                 if (voice.voiceAge?.trim()) nextDefinition.voiceAge = voice.voiceAge.trim();
                 if (voice.timbre?.trim()) nextDefinition.voiceTimbre = voice.timbre.trim();
             } else if (category === "environment") {
-                nextDefinition.description = (definition.description || "").trim();
-                nextDefinition.lighting = (definition.lighting || "").trim();
-                nextDefinition.atmosphere = (definition.atmosphere || "").trim();
-                nextDefinition.architecture = (definition.architecture || "").trim();
+                setDefField("description", definition.description || "");
+                setDefField("lighting", definition.lighting || "");
+                setDefField("atmosphere", definition.atmosphere || "");
+                setDefField("architecture", definition.architecture || "");
             } else {
-                nextDefinition.description = (definition.description || "").trim();
-                nextDefinition.material = (definition.material || "").trim();
-                nextDefinition.sizeScale = (definition.sizeScale || "").trim();
-                nextDefinition.usage = (definition.usage || "").trim();
+                setDefField("description", definition.description || "");
+                setDefField("material", definition.material || "");
+                setDefField("sizeScale", definition.sizeScale || "");
+                setDefField("usage", definition.usage || "");
             }
 
             const cleanedVoice: EntityVoiceBinding | undefined = category === "character"
@@ -506,7 +506,50 @@ export function EntityCardModal({
                       updatedAt: now,
                   };
 
-            const savedAsset = await saveUnifiedEntityCardAsset(candidate);
+            const needsUnlockBeforeRelock =
+                mode === "edit"
+                && Boolean(asset)
+                && entityCardIsLocked(asset)
+                && locked
+                && unlockedFromLockedRef.current
+                && (coreChanged || projectExclusive !== entityCardIsProjectExclusive(asset));
+
+            let savedAsset: EntityAsset;
+            if (needsUnlockBeforeRelock) {
+                const unlockedDraft: EntityAsset = {
+                    ...candidate,
+                    data: {
+                        ...candidate.data,
+                        locked: false,
+                        lockedAt: undefined,
+                    },
+                };
+                const unlockedSaved = await saveUnifiedEntityCardAsset(unlockedDraft);
+                try {
+                    savedAsset = await saveUnifiedEntityCardAsset({
+                        ...unlockedSaved,
+                        data: {
+                            ...unlockedSaved.data,
+                            locked: true,
+                            lockedAt: now,
+                        },
+                        updatedAt: new Date().toISOString(),
+                    });
+                } catch (relockError) {
+                    await Promise.all([
+                        queryClient.invalidateQueries({ queryKey: assetLibraryQueryKey() }),
+                        queryClient.invalidateQueries({ queryKey: assetPickerQueryKey() }),
+                        queryClient.invalidateQueries({ queryKey: assetFolderQueryKey() }),
+                    ]);
+                    onSaved?.(unlockedSaved);
+                    const detail = relockError instanceof Error ? relockError.message : "重新锁定失败";
+                    message.error(`修改已保存为 v${entityCardVersion(unlockedSaved)}，但自动重新锁定失败（${detail}），请手动点击「锁定定稿」`);
+                    onClose();
+                    return;
+                }
+            } else {
+                savedAsset = await saveUnifiedEntityCardAsset(candidate);
+            }
             await Promise.all([
                 queryClient.invalidateQueries({ queryKey: assetLibraryQueryKey() }),
                 queryClient.invalidateQueries({ queryKey: assetPickerQueryKey() }),
@@ -630,7 +673,12 @@ export function EntityCardModal({
                                 projectExclusive={projectExclusive}
                                 referencedShotCount={referencedShotCount}
                                 disabled={saving}
-                                onToggleLocked={setLocked}
+                                onToggleLocked={(nextLocked) => {
+                                    if (!nextLocked && mode === "edit" && asset && entityCardIsLocked(asset)) {
+                                        unlockedFromLockedRef.current = true;
+                                    }
+                                    setLocked(nextLocked);
+                                }}
                                 onToggleProjectExclusive={setProjectExclusive}
                             />
                             <label className="grid gap-1">
