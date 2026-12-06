@@ -20,16 +20,16 @@ func TestParseChannelModelCatalogOpenAIAndGemini(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 1 || items[0].ID != "gemini-pro" {
+	if len(items) != 1 || items[0].ID != "gemini-pro" || len(items[0].SupportedEndpointTypes) != 1 || items[0].SupportedEndpointTypes[0] != "gemini" {
 		t.Fatalf("gemini catalog = %#v", items)
 	}
-	// 默认 OpenAI 模式下也能解析 Gemini 的 models 数组，反之亦然，减少用户切格式门槛。
+	// 默认 OpenAI 模式下也能解析 Gemini 的 models 数组，并附带 gemini 协议提示；反之 data[] 不附加 gemini 提示。
 	items, err = ParseChannelModelCatalog(gemini, "openai")
-	if err != nil || len(items) != 1 || items[0].ID != "gemini-pro" {
+	if err != nil || len(items) != 1 || items[0].ID != "gemini-pro" || len(items[0].SupportedEndpointTypes) != 1 || items[0].SupportedEndpointTypes[0] != "gemini" {
 		t.Fatalf("openai fallback to models array = %#v, err = %v", items, err)
 	}
 	items, err = ParseChannelModelCatalog(openAI, "gemini")
-	if err != nil || len(items) != 2 || items[0].ID != "a" {
+	if err != nil || len(items) != 2 || items[0].ID != "a" || len(items[0].SupportedEndpointTypes) != 0 {
 		t.Fatalf("gemini fallback to data array = %#v, err = %v", items, err)
 	}
 }

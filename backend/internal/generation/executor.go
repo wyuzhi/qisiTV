@@ -265,8 +265,11 @@ func validatePreparedInput(ctx context.Context, input Input) error {
 		return nil
 	}
 	if input.Config.APIFormat == "gemini" && input.Config.InterfaceType != string(model.ChannelInterfaceGeminiVeo) && input.Config.InterfaceType != string(model.ChannelInterfaceGeminiImage) {
-		_, hasDeclarativeAgent := agentProtocolAdapterForContext(ctx, input.Config.InterfaceType)
-		if input.AgentRequests == nil || !hasDeclarativeAgent {
+		if input.AgentRequests != nil {
+			if _, hasDeclarativeAgent := agentProtocolAdapterForContext(ctx, input.Config.InterfaceType); !hasDeclarativeAgent {
+				return errors.New("后端任务队列暂不支持该 Gemini 调用格式，请选择已安装的 Gemini 协议插件")
+			}
+		} else if _, hasDeclarative := DeclarativeProtocolAdapterForContext(ctx, input.Config.InterfaceType); !hasDeclarative {
 			return errors.New("后端任务队列暂不支持该 Gemini 调用格式，请选择已安装的 Gemini 协议插件")
 		}
 	}

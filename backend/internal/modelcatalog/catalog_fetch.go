@@ -139,13 +139,17 @@ func ParseChannelModelCatalog(data []byte, apiFormat string) ([]ChannelModelCata
 		return nil, CatalogUpstreamRejectedError{}
 	}
 	items := payload.Data
+	fromGeminiCatalog := false
 	if apiFormat == "gemini" {
 		items = payload.Models
+		fromGeminiCatalog = payload.Models != nil
 		if len(items) == 0 && payload.Data != nil {
 			items = payload.Data
+			fromGeminiCatalog = false
 		}
 	} else if len(items) == 0 && payload.Models != nil {
 		items = payload.Models
+		fromGeminiCatalog = true
 	}
 	if items == nil {
 		return nil, CatalogJSONError{Cause: errors.New("missing model catalog array")}
@@ -158,11 +162,17 @@ func ParseChannelModelCatalog(data []byte, apiFormat string) ([]ChannelModelCata
 			continue
 		}
 		seen[name] = true
+		endpointTypes := NormalizeCatalogEndpointTypes(item.SupportedEndpointTypes)
+		// Gemini 原生目录（models[]）本身不带 supported_endpoint_types，这里保留来源协议提示，
+		// 让中转站 /v1beta 代理拉回的模型能默认匹配 Gemini 协议而非误走 OpenAI chat/completions。
+		if len(endpointTypes) == 0 && fromGeminiCatalog {
+			endpointTypes = []string{"gemini"}
+		}
 		entry := ChannelModelCatalogItem{
 			ID:                     name,
 			DisplayName:            strings.TrimSpace(item.DisplayName),
 			ModelType:              NormalizeCatalogModelType(item.ModelType),
-			SupportedEndpointTypes: NormalizeCatalogEndpointTypes(item.SupportedEndpointTypes),
+			SupportedEndpointTypes: endpointTypes,
 			InputModalities:        NormalizeCatalogInputModalities(item.InputModalities, item.InputModalitiesCamel),
 			DefaultParameters: ChannelModelCatalogDefaultParameters{
 				AspectRatio:     strings.TrimSpace(item.DefaultParameters.AspectRatio),

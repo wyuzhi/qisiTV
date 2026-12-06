@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -423,6 +424,41 @@ func FinishTaskRouteAttempt(
 	modelcatalog.FinishRouteAttempt(store, attempt, task, taskErr, failureMessage, info, image, time.Now)
 }
 
+type catalogAuthReceiverContext struct{}
+
+func recordCatalogResolvedAuth(ctx context.Context, authMode string) {
+	if receiver, ok := ctx.Value(catalogAuthReceiverContext{}).(*string); ok && receiver != nil && authMode != "" {
+		*receiver = authMode
+	}
+}
+
+func isAnthropicCatalogBaseURL(baseURL string) bool {
+	clean := channelurl.CleanBase(baseURL)
+	if clean == "" {
+		return false
+	}
+	parsed, err := url.Parse(clean)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(parsed.Hostname(), "api.anthropic.com") {
+		return true
+	}
+	lowerPath := strings.TrimSuffix(strings.ToLower(strings.TrimRight(parsed.Path, "/")), "/v1")
+	return lowerPath == "/anthropic" || strings.HasSuffix(lowerPath, "/anthropic")
+}
+
+func inferredCatalogEndpointHint(baseURL, resolvedAuth string) string {
+	switch {
+	case resolvedAuth == "anthropic" || isAnthropicCatalogBaseURL(baseURL):
+		return "anthropic"
+	case resolvedAuth == "gemini":
+		return "gemini"
+	default:
+		return ""
+	}
+}
+
 func FetchChannelModelCatalog(
 	ctx context.Context,
 	actor *model.User,
@@ -451,9 +487,18 @@ func FetchChannelModelCatalog(
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := modelcatalog.LoadChannelModelCatalog(ctx, fetchBytes, input.BaseURL, input.APIFormat, input.APIKey, headers, extra)
+	resolvedAuth := ""
+	loadCtx := context.WithValue(ctx, catalogAuthReceiverContext{}, &resolvedAuth)
+	catalog, err := modelcatalog.LoadChannelModelCatalog(loadCtx, fetchBytes, input.BaseURL, input.APIFormat, input.APIKey, headers, extra)
 	if err != nil {
 		return nil, MapChannelModelCatalogError(err)
+	}
+	if hint := inferredCatalogEndpointHint(input.BaseURL, resolvedAuth); hint != "" {
+		for i := range catalog {
+			if len(catalog[i].SupportedEndpointTypes) == 0 {
+				catalog[i].SupportedEndpointTypes = []string{hint}
+			}
+		}
 	}
 	return catalog, nil
 }
@@ -463,10 +508,11 @@ func FetchChannelModelCatalogBytes(ctx context.Context, baseURL, apiFormat, apiK
 	defer cancel()
 	candidates := ChannelCatalogCandidates(baseURL, apiFormat)
 	primary := candidates[0]
-	data, err := fetchCatalogCandidateWithAuthFallback(ctx, primary, apiFormat, apiKey, headers, false)
+	data, primaryAuth, err := fetchCatalogCandidateWithAuthFallback(ctx, primary, apiFormat, apiKey, headers, false)
 	if err == nil {
-		items, parseErr := modelcatalog.ParseChannelModelCatalog(data, candidateCatalogFormat(primary, apiFormat))
+		items, parseErr := modelcatalog.ParseChannelModelCatalog(data, candidateCatalogFormat(CatalogCandidate{URL: primary.URL, AuthMode: primaryAuth}, apiFormat))
 		if parseErr == nil && len(items) > 0 {
+			recordCatalogResolvedAuth(ctx, primaryAuth)
 			return data, nil
 		}
 		// 上游已返回明确错误信封时直接透出，不盲目切路径重试。
@@ -475,14 +521,18 @@ func FetchChannelModelCatalogBytes(ctx context.Context, baseURL, apiFormat, apiK
 			return data, nil
 		}
 		var emptyFallback []byte
+		emptyAuth := ""
 		if parseErr == nil {
 			emptyFallback = data
+			emptyAuth = primaryAuth
 		}
-		if resolved, fallbackErr := tryFallbackChannelCatalogCandidates(ctx, candidates[1:], apiFormat, apiKey, headers, emptyFallback); resolved != nil {
+		if resolved, resolvedAuth, fallbackErr := tryFallbackChannelCatalogCandidates(ctx, candidates[1:], apiFormat, apiKey, headers, emptyFallback, emptyAuth); resolved != nil {
+			recordCatalogResolvedAuth(ctx, resolvedAuth)
 			return resolved, nil
 		} else if emptyFallback == nil && fallbackErr != nil {
 			return nil, fallbackErr
 		}
+		recordCatalogResolvedAuth(ctx, emptyAuth)
 		return data, nil
 	}
 
@@ -491,7 +541,8 @@ func FetchChannelModelCatalogBytes(ctx context.Context, baseURL, apiFormat, apiK
 	if !isCatalogPathMiss(err) {
 		return nil, err
 	}
-	if resolved, fallbackErr := tryFallbackChannelCatalogCandidates(ctx, candidates[1:], apiFormat, apiKey, headers, nil); resolved != nil {
+	if resolved, resolvedAuth, fallbackErr := tryFallbackChannelCatalogCandidates(ctx, candidates[1:], apiFormat, apiKey, headers, nil, ""); resolved != nil {
+		recordCatalogResolvedAuth(ctx, resolvedAuth)
 		return resolved, nil
 	} else if fallbackErr != nil {
 		return nil, fallbackErr
@@ -506,7 +557,7 @@ func candidateCatalogFormat(candidate CatalogCandidate, apiFormat string) string
 	return apiFormat
 }
 
-func fetchCatalogCandidateWithAuthFallback(ctx context.Context, candidate CatalogCandidate, apiFormat, apiKey string, headers []modelcatalog.ChannelHeader, bounded bool) ([]byte, error) {
+func fetchCatalogCandidateWithAuthFallback(ctx context.Context, candidate CatalogCandidate, apiFormat, apiKey string, headers []modelcatalog.ChannelHeader, bounded bool) ([]byte, string, error) {
 	fetch := fetchSingleChannelCatalogBytes
 	if bounded {
 		fetch = func(parent context.Context, target, authMode, key string, hdrs []modelcatalog.ChannelHeader) ([]byte, error) {
@@ -517,42 +568,42 @@ func fetchCatalogCandidateWithAuthFallback(ctx context.Context, candidate Catalo
 	}
 	data, err := fetch(ctx, candidate.URL, candidate.AuthMode, apiKey, headers)
 	if err == nil || !isCatalogAuthMiss(err) || candidate.AuthMode != "openai" || apiFormat == "gemini" {
-		return data, err
+		return data, candidate.AuthMode, err
 	}
 	// 同地址鉴权兜底：部分指向 /v1beta 的 Gemini 代理只认 x-goog-api-key，
 	// 部分 Anthropic 兼容服务只认 x-api-key + anthropic-version；均仅在 OpenAI 默认模式收到 401/403 时重试同一地址。
 	if strings.HasSuffix(strings.ToLower(candidate.URL), "/v1beta/models") {
 		if geminiData, geminiErr := fetchFallbackChannelCatalogBytes(ctx, CatalogCandidate{URL: candidate.URL, AuthMode: "gemini"}, apiKey, headers); geminiErr == nil {
 			if _, parseErr := modelcatalog.ParseChannelModelCatalog(geminiData, "gemini"); parseErr == nil {
-				return geminiData, nil
+				return geminiData, "gemini", nil
 			}
 		}
 	}
 	if anthropicData, anthropicErr := fetchFallbackChannelCatalogBytes(ctx, CatalogCandidate{URL: candidate.URL, AuthMode: "anthropic"}, apiKey, headers); anthropicErr == nil {
 		if _, parseErr := modelcatalog.ParseChannelModelCatalog(anthropicData, "openai"); parseErr == nil {
-			return anthropicData, nil
+			return anthropicData, "anthropic", nil
 		}
 	}
-	return nil, err
+	return nil, candidate.AuthMode, err
 }
 
-func tryFallbackChannelCatalogCandidates(ctx context.Context, candidates []CatalogCandidate, apiFormat, apiKey string, headers []modelcatalog.ChannelHeader, emptyFallback []byte) ([]byte, error) {
+func tryFallbackChannelCatalogCandidates(ctx context.Context, candidates []CatalogCandidate, apiFormat, apiKey string, headers []modelcatalog.ChannelHeader, emptyFallback []byte, emptyAuth string) ([]byte, string, error) {
 	var rejectedFallback []byte
 	var informativeErr error
 	for _, candidate := range candidates {
 		if ctx.Err() != nil {
 			break
 		}
-		fallbackData, fallbackErr := fetchCatalogCandidateWithAuthFallback(ctx, candidate, apiFormat, apiKey, headers, true)
+		fallbackData, fallbackAuth, fallbackErr := fetchCatalogCandidateWithAuthFallback(ctx, candidate, apiFormat, apiKey, headers, true)
 		if fallbackErr != nil {
 			if informativeErr == nil && isInformativeCatalogError(fallbackErr) {
 				informativeErr = fallbackErr
 			}
 			continue
 		}
-		fallbackItems, fallbackParseErr := modelcatalog.ParseChannelModelCatalog(fallbackData, candidateCatalogFormat(candidate, apiFormat))
+		fallbackItems, fallbackParseErr := modelcatalog.ParseChannelModelCatalog(fallbackData, candidateCatalogFormat(CatalogCandidate{URL: candidate.URL, AuthMode: fallbackAuth}, apiFormat))
 		if fallbackParseErr == nil && len(fallbackItems) > 0 {
-			return fallbackData, nil
+			return fallbackData, fallbackAuth, nil
 		}
 		var rejected modelcatalog.CatalogUpstreamRejectedError
 		if errors.As(fallbackParseErr, &rejected) && rejectedFallback == nil {
@@ -560,15 +611,16 @@ func tryFallbackChannelCatalogCandidates(ctx context.Context, candidates []Catal
 		}
 		if fallbackParseErr == nil && emptyFallback == nil {
 			emptyFallback = fallbackData
+			emptyAuth = fallbackAuth
 		}
 	}
 	if emptyFallback != nil {
-		return emptyFallback, nil
+		return emptyFallback, emptyAuth, nil
 	}
 	if rejectedFallback != nil {
-		return rejectedFallback, nil
+		return rejectedFallback, "", nil
 	}
-	return nil, informativeErr
+	return nil, "", informativeErr
 }
 
 func fetchFallbackChannelCatalogBytes(ctx context.Context, candidate CatalogCandidate, apiKey string, headers []modelcatalog.ChannelHeader) ([]byte, error) {

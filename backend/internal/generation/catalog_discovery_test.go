@@ -5,10 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"testing"
 
+	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/modelcatalog"
+	"infinite-canvas/backend/internal/protocol"
 )
 
 func TestChannelCatalogCandidates(t *testing.T) {
@@ -294,4 +297,127 @@ func TestFetchChannelModelCatalogBytesFallbacks(t *testing.T) {
 			t.Fatal("expected cancelled context error")
 		}
 	})
+}
+
+func TestFetchChannelModelCatalogEndpointHints(t *testing.T) {
+	actor := &model.User{ID: "u-1"}
+
+	t.Run("attaches anthropic endpoint hint when x-api-key fallback succeeds on opaque host", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("x-api-key") == "sk-ant" && r.Header.Get("anthropic-version") == "2023-06-01" {
+				_, _ = w.Write([]byte(`{"data":[{"id":"claude-sonnet-4-6"},{"id":"explicit-model","supported_endpoint_types":["openai-response"]}]}`))
+				return
+			}
+			http.Error(w, `{"error":{"message":"x-api-key required"}}`, http.StatusUnauthorized)
+		}))
+		defer srv.Close()
+
+		items, err := FetchChannelModelCatalog(context.Background(), actor, ChannelModelsRequest{
+			BaseURL:   srv.URL,
+			APIFormat: "openai",
+			APIKey:    "sk-ant",
+		}, nil, FetchChannelModelCatalogBytes, nil, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(items) != 2 {
+			t.Fatalf("items = %#v", items)
+		}
+		if !reflect.DeepEqual(items[0].SupportedEndpointTypes, []string{"anthropic"}) {
+			t.Fatalf("expected inferred anthropic hint on %q, got %#v", items[0].ID, items[0].SupportedEndpointTypes)
+		}
+		if !reflect.DeepEqual(items[1].SupportedEndpointTypes, []string{"openai-response"}) {
+			t.Fatalf("explicit supported_endpoint_types must be preserved, got %#v", items[1].SupportedEndpointTypes)
+		}
+	})
+
+	t.Run("attaches anthropic endpoint hint for /anthropic base URL even when root /v1/models accepts Bearer", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1/models" {
+				_, _ = w.Write([]byte(`{"data":[{"id":"deepseek-flash"}]}`))
+				return
+			}
+			http.NotFound(w, r)
+		}))
+		defer srv.Close()
+
+		items, err := FetchChannelModelCatalog(context.Background(), actor, ChannelModelsRequest{
+			BaseURL:   srv.URL + "/anthropic",
+			APIFormat: "openai",
+			APIKey:    "sk-ds",
+		}, nil, FetchChannelModelCatalogBytes, nil, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(items) != 1 || !reflect.DeepEqual(items[0].SupportedEndpointTypes, []string{"anthropic"}) {
+			t.Fatalf("expected anthropic hint for /anthropic base, got %#v", items)
+		}
+	})
+
+	t.Run("attaches gemini endpoint hint for /v1beta proxy catalog", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/v1beta/models" && r.Header.Get("x-goog-api-key") == "gm-key" {
+				_, _ = w.Write([]byte(`{"models":[{"name":"models/gemini-4-carbon"}]}`))
+				return
+			}
+			http.Error(w, `{"error":{"message":"invalid bearer"}}`, http.StatusUnauthorized)
+		}))
+		defer srv.Close()
+
+		items, err := FetchChannelModelCatalog(context.Background(), actor, ChannelModelsRequest{
+			BaseURL:   srv.URL + "/v1beta",
+			APIFormat: "openai",
+			APIKey:    "gm-key",
+		}, nil, FetchChannelModelCatalogBytes, nil, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(items) != 1 || items[0].ID != "gemini-4-carbon" || !reflect.DeepEqual(items[0].SupportedEndpointTypes, []string{"gemini"}) {
+			t.Fatalf("expected gemini hint for /v1beta proxy, got %#v", items)
+		}
+	})
+}
+
+func TestValidatePreparedInputAllowsDeclarativeGeminiTextPlugin(t *testing.T) {
+	manifest, err := os.ReadFile("../../../plugin-packages/google-gemini-generate-content/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	adapters, err := protocol.LoadInstalledProviders(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := protocol.NewRegistry(adapters...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctxWithPlugin := WithProtocolRegistry(context.Background(), registry)
+
+	geminiTextInput := Input{
+		Mode: "text",
+		Config: Config{
+			BaseURL:       "https://beefapi.com/v1beta",
+			APIKey:        "gm-key",
+			APIFormat:     "gemini",
+			InterfaceType: "gemini-generate-content",
+			Model:         "gemini-4-carbon",
+		},
+	}
+	if err := validatePreparedInput(ctxWithPlugin, geminiTextInput); err != nil {
+		t.Fatalf("expected installed declarative gemini-generate-content plugin to pass validation, got: %v", err)
+	}
+
+	// 未安装对应插件或未指定接口格式时仍须拦截，不回退到不兼容的默认调用路径。
+	emptyRegistry, err := protocol.NewRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := validatePreparedInput(WithProtocolRegistry(context.Background(), emptyRegistry), geminiTextInput); err == nil {
+		t.Fatal("expected missing gemini declarative plugin to fail validation")
+	}
+	withoutInterface := geminiTextInput
+	withoutInterface.Config.InterfaceType = ""
+	if err := validatePreparedInput(ctxWithPlugin, withoutInterface); err == nil {
+		t.Fatal("expected empty interfaceType on gemini apiFormat to fail validation")
+	}
 }
