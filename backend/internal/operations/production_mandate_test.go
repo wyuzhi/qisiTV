@@ -1114,3 +1114,98 @@ func TestCanvasGetIncludesActiveMandateDigestOnlyWhenActive(t *testing.T) {
 		t.Fatalf("expected activeMandateDigest omitted after revoke, got %#v", map3["activeMandateDigest"])
 	}
 }
+
+func TestPrecheckDeniesSubmitBeforeApprovalWhenNodeAlreadyCompletedOrRunning(t *testing.T) {
+	db := openMandateTestDB(t)
+	const (
+		userID   = "owner"
+		canvasID = "canvas-precheck-task-exists"
+		turnID   = "turn-precheck-1"
+	)
+	opDone := "op-img-done"
+	opRun := "op-img-run"
+	if err := db.Create(&model.Task{
+		ID:                "task-img-done",
+		UserID:            userID,
+		ProjectID:         canvasID,
+		Type:              "canvas_image",
+		Prompt:            "当铺内景",
+		Status:            model.TaskStatusSucceeded,
+		ClientOperationID: &opDone,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Create(&model.Task{
+		ID:                "task-img-run",
+		UserID:            userID,
+		ProjectID:         canvasID,
+		Type:              "canvas_image",
+		Prompt:            "雨夜招牌",
+		Status:            model.TaskStatusRunning,
+		ClientOperationID: &opRun,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	dom := &mandateCanvasDomain{
+		tx: db,
+		doc: map[string]any{
+			"nodes": []any{
+				map[string]any{
+					"id": "img-done", "type": "image", "title": "已完成首帧",
+					"metadata": map[string]any{
+						"prompt": "当铺内景", "model": "beeftv::img-fixed", "size": "9:16", "count": 1,
+						"status": "success", "taskId": "task-img-done", "taskClientOperationId": opDone,
+						"generationSubmissionState": "accepted",
+					},
+				},
+				map[string]any{
+					"id": "img-run", "type": "image", "title": "运行中首帧",
+					"metadata": map[string]any{
+						"prompt": "雨夜招牌", "model": "beeftv::img-fixed", "size": "9:16", "count": 1,
+						"status": "loading", "taskId": "task-img-run", "taskClientOperationId": opRun,
+						"generationSubmissionState": "accepted",
+					},
+				},
+			},
+			"connections": []any{},
+		},
+	}
+
+	// 1. submit on already-completed node must deny BEFORE asking user approval, recommending regenerate.
+	resSubmitDone, err := EvaluatePaidToolPrecheckInTx(db, dom, userID, ToolPrecheckRequest{
+		CanvasID: canvasID, TurnID: turnID, OpName: "canvas.generation.submit", CallID: "c1",
+		Params: json.RawMessage(`{"canvasId":"` + canvasID + `","nodeIds":["img-done"]}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resSubmitDone.Decision != "deny" || resSubmitDone.Reason != "generation_task_exists" || !strings.Contains(resSubmitDone.Message, "canvas.generation.regenerate") {
+		t.Fatalf("submit on completed node = %+v, want deny generation_task_exists advising regenerate", resSubmitDone)
+	}
+
+	// 2. regenerate on that same completed node proceeds to approval_required (no false deny).
+	resRegenDone, err := EvaluatePaidToolPrecheckInTx(db, dom, userID, ToolPrecheckRequest{
+		CanvasID: canvasID, TurnID: turnID, OpName: "canvas.generation.regenerate", CallID: "c2",
+		Params: json.RawMessage(`{"canvasId":"` + canvasID + `","nodeIds":["img-done"]}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resRegenDone.Decision != "approval_required" {
+		t.Fatalf("regenerate on completed node = %+v, want approval_required", resRegenDone)
+	}
+
+	// 3. Both submit and regenerate on a currently-running node deny immediately before approval popup.
+	for _, op := range []string{"canvas.generation.submit", "canvas.generation.regenerate"} {
+		resRun, err := EvaluatePaidToolPrecheckInTx(db, dom, userID, ToolPrecheckRequest{
+			CanvasID: canvasID, TurnID: turnID, OpName: op, CallID: "c-run-" + op,
+			Params: json.RawMessage(`{"canvasId":"` + canvasID + `","nodeIds":["img-run"]}`),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resRun.Decision != "deny" || resRun.Reason != "generation_task_exists" {
+			t.Fatalf("%s on running node = %+v, want deny generation_task_exists", op, resRun)
+		}
+	}
+}

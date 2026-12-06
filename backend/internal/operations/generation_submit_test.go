@@ -1201,3 +1201,77 @@ func TestGenerationTargetsSerializesEmptyReferenceNodeIDsAsJSONArray(t *testing.
 		t.Fatalf("ValidateProductionTask must accept pre-upgrade null-ref hash against fresh target: %v", err)
 	}
 }
+
+func TestGenerationTargetsRejectsExtraVisualReferenceWithExplicitImageToVideoFrame(t *testing.T) {
+	managedRoute := true
+	h3Cap := map[string]any{
+		"video": map[string]any{
+			"defaultOperation": "text_to_video",
+			"operations":       []string{"text_to_video", "image_to_video", "audio_to_video", "reference_to_video"},
+			"references":       map[string]any{"maxImages": 9, "maxVideos": 3, "maxAudios": 3},
+			"operationReferences": map[string]any{
+				"image_to_video": map[string]any{"maxImages": 2, "maxVideos": 0, "maxAudios": 1},
+			},
+		},
+	}
+	catalog := modelcatalog.NewCatalogResponse(modelcatalog.CatalogSourceSystem, nil, []modelcatalog.PublicChannelCatalog{
+		{
+			ID: "beeftv",
+			Models: []modelcatalog.PublicChannelModel{
+				{ID: "minimax-h3", ModelKey: "minimax-h3", Capability: "video", Available: true, ManagedBeefTV: &managedRoute, CapabilityConfig: h3Cap},
+			},
+		},
+	})
+	img1 := imageNode("img-1", "image")
+	img1["metadata"].(map[string]any)["storageKey"] = "resource:img-1"
+	img2 := imageNode("img-2", "image")
+	img2["metadata"].(map[string]any)["storageKey"] = "resource:img-2"
+
+	buildDoc := func(videoMeta map[string]any) map[string]any {
+		video := imageNode("shot-1", "beeftv::minimax-h3")
+		video["type"] = "video"
+		meta := video["metadata"].(map[string]any)
+		for k, v := range videoMeta {
+			meta[k] = v
+		}
+		return map[string]any{
+			"nodes": []any{img1, img2, video},
+			"connections": []any{
+				map[string]any{"fromNodeId": "img-1", "toNodeId": "shot-1"},
+				map[string]any{"fromNodeId": "img-2", "toNodeId": "shot-1"},
+			},
+		}
+	}
+
+	probe := &catalogGenerationProbe{catalog: &catalog}
+	probe.resolve = func(_, selected string) (AssistantGenerationModel, error) {
+		return AssistantGenerationModel{ModelKey: selected, Display: selected}, nil
+	}
+
+	// 1. Explicit start frame in image_to_video (explicit or implicit empty videoEditOperation) + extra unassigned image -> rejected locally.
+	for _, videoMeta := range []map[string]any{
+		{"videoEditOperation": "image_to_video", "videoStartFrameNodeId": "img-1"},
+		{"videoStartFrameNodeId": "img-1"},
+	} {
+		_, err := GenerationTargets(probe, buildDoc(videoMeta), []string{"shot-1"})
+		if AsError(err) == nil || AsError(err).Reason != "video_frame_reference_conflict" {
+			t.Fatalf("expected video_frame_reference_conflict for meta=%+v, got: %v", videoMeta, err)
+		}
+	}
+
+	// 2. Explicitly binding the second image as videoEndFrameNodeId succeeds cleanly.
+	if _, err := GenerationTargets(probe, buildDoc(map[string]any{
+		"videoEditOperation":    "image_to_video",
+		"videoStartFrameNodeId": "img-1",
+		"videoEndFrameNodeId":   "img-2",
+	}), []string{"shot-1"}); err != nil {
+		t.Fatalf("explicit start+end frame should succeed, got: %v", err)
+	}
+
+	// 3. Switching to reference_to_video also succeeds cleanly.
+	if _, err := GenerationTargets(probe, buildDoc(map[string]any{
+		"videoEditOperation": "reference_to_video",
+	}), []string{"shot-1"}); err != nil {
+		t.Fatalf("reference_to_video with multiple refs should succeed, got: %v", err)
+	}
+}

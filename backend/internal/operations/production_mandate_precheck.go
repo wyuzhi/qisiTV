@@ -252,6 +252,28 @@ func EvaluatePaidToolPrecheckInTx(
 					}
 				}
 			}
+			// Fail fast before popping an approval card if any target node cannot be
+			// accepted by submit/regenerate (e.g. already has a succeeded or running task).
+			if tx != nil {
+				blockedNodeID, alreadyCompleted, checkErr := CheckGenerationNodesReleasableInTx(tx, userID, doc, targets, opName == "canvas.generation.regenerate")
+				if checkErr != nil {
+					return ToolPrecheckResult{Decision: "deny", Reason: "precheck_failed", Message: "检查节点生成状态失败"}, nil
+				}
+				if blockedNodeID != "" {
+					if opName == "canvas.generation.submit" && alreadyCompleted {
+						return ToolPrecheckResult{
+							Decision: "deny",
+							Reason:   "generation_task_exists",
+							Message:  fmt.Sprintf("节点 %s 已有已完成的生成结果，canvas.generation.submit 不会覆盖已完成节点；如需原地重做请改用 canvas.generation.regenerate，或新建节点", blockedNodeID),
+						}, nil
+					}
+					return ToolPrecheckResult{
+						Decision: "deny",
+						Reason:   "generation_task_exists",
+						Message:  fmt.Sprintf("节点 %s 已关联进行中或待结算的生成任务，请先等待或查询原任务，勿重复提交", blockedNodeID),
+					}, nil
+				}
+			}
 			nodes := map[string]map[string]any{}
 			for _, v := range canvasNodes(doc) {
 				if n, ok := v.(map[string]any); ok {

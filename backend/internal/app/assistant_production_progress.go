@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"strings"
 
 	"gorm.io/gorm"
 	"infinite-canvas/backend/internal/assistantturns"
@@ -67,13 +66,13 @@ func (s *Service) prepareAssistantProduction(tx *gorm.DB, receipt *model.Assista
 		}
 		node := nodes[target.NodeID]
 		meta, _ := node["metadata"].(map[string]any)
-		nodeTaskID, _ := meta["taskId"].(string)
-		nodeTaskID = strings.TrimSpace(nodeTaskID)
 		if task == nil {
-			if node == nil || nodeTaskID != "" || meta["status"] == "loading" || meta["taskStatus"] == "queued" || meta["taskStatus"] == "running" || meta["generationSubmissionState"] == "submitting" {
-				targetChanged = true
-				failed = true
-				allSaved = false
+			canAdmit, inspectErr := operations.CanAdmitPendingProductionNodeInTx(tx, receipt.UserID, node, plan.Regenerate)
+			if inspectErr != nil {
+				return false, inspectErr
+			}
+			if !canAdmit {
+				targetChanged, failed, allSaved = true, true, false
 				continue
 			}
 			pending = append(pending, target)

@@ -138,8 +138,11 @@ func opAssetEntityUpsert(ctx *Context, raw json.RawMessage) (any, error) {
 		canvasID = strings.TrimSpace(ctx.TurnCanvasID)
 	}
 	if args.PlaceOnCanvas {
-		if canvasID == "" || args.ExpectedRevision == nil || *args.ExpectedRevision < 0 {
-			return nil, InvalidArg("invalid_params", "placeOnCanvas 为 true 时必须同时提供 canvasId 与 expectedRevision")
+		if canvasID == "" {
+			return nil, InvalidArg("invalid_params", "placeOnCanvas 为 true 时必须提供 canvasId")
+		}
+		if args.ExpectedRevision == nil || *args.ExpectedRevision < 0 {
+			return nil, InvalidArg("invalid_params", "placeOnCanvas 为 true 时必须提供 expectedRevision（请先从 canvas.get 读取当前 revision）")
 		}
 	}
 

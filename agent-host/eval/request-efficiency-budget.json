@@ -1,10 +1,10 @@
 {
   "minAdjacentPrefixCoverageRatio": 0.95,
   "maxHeaderChars": 3376,
-  "maxToolsChars": 24944,
-  "maxHeaderPlusToolsChars": 28320,
+  "maxToolsChars": 25012,
+  "maxHeaderPlusToolsChars": 28387,
   "toolChars": {
-    "asset_entity_upsert": 1323,
+    "asset_entity_upsert": 1316,
     "asset_get": 176,
     "asset_list": 377,
     "canvas_edge_create": 283,
@@ -27,7 +27,7 @@
     "file_read": 555,
     "media_inspect": 706,
     "media_overview": 714,
-    "model_catalog": 304,
+    "model_catalog": 379,
     "skill_file": 378,
     "skill_script_run": 677,
     "web_fetch": 390,
@@ -104,6 +104,11 @@
       "reason": "新增 canvas.nodes.create 内联 content 参数与原生主体卡工具 asset.entity.upsert",
       "maxToolsChars": 24944,
       "maxHeaderPlusToolsChars": 28320
+    },
+    {
+      "reason": "为 model.catalog 增加单模型明细参数 model 避免多能力目录截断",
+      "maxToolsChars": 25012,
+      "maxHeaderPlusToolsChars": 28387
     }
   ]
 }

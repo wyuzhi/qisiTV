@@ -355,7 +355,7 @@ export async function installDurableExtensions({
           ? { outputLimits: { maxBytes: 64 * 1024 * 1024, maxLines: 100000 } }
           : tool.label === 'file.read'
             ? { outputLimits: { maxBytes: 16 * 1024 * 1024, maxLines: 4000 } }
-            : ['skill.load', 'skill.file'].includes(tool.label)
+            : ['skill.load', 'skill.file', 'model.catalog'].includes(tool.label)
               ? { outputLimits: { maxBytes: 128 * 1024, maxLines: 4000 } }
               : {}),
         ...(typeof tool.cancel === 'function' ? { cancel: (args, api, context) => tool.cancel(args, api, context) } : {}),

@@ -65,7 +65,7 @@ export function mediaCapabilityContext(model) {
   }
   if (supportsVideo) {
     return supportsImage
-      ? '[本轮媒体能力：主模型可查看 frames 静态画面、video 连续视频画面及客观检测，不能直接接收 audio 音频（也听不见视频内嵌音轨）。独立音频以及需要核对对白、口型或配乐的连续视频审片请使用 media_review（mode=audio 或 mode=video），交给支持听音的独立审片模型检查；先读取 overview 取得版本。若未配置或读取失败，明确未检查，仍可完成无需听音判断的剪辑与渲染。]'
+      ? '[本轮媒体能力：主模型可查看 frames 静态画面、video 连续视频画面及客观检测，不能直接接收 audio 音频（也听不见视频内嵌音轨）。需要核对对白、口型或配乐的连续视频审片请用 media_review mode=video（一次覆盖画面与内嵌音轨，勿对同一视频重复调 mode=audio），独立音频请用 media_review mode=audio，交给支持听音的独立审片模型检查；先读取 overview 取得版本。若未配置或读取失败，明确未检查，仍可完成无需听音判断的剪辑与渲染。]'
       : '[本轮媒体能力：主模型可查看 video 连续视频画面及客观检测，不能直接接收单张静态图片或 audio 音频（也听不见视频内嵌音轨）。静态画面、独立音频以及需要核对对白、口型或配乐的连续视频审片请使用 media_review，交给独立审片模型检查；先读取 overview 取得版本。若未配置或读取失败，明确未检查。]';
   }
   if (supportsAudio) {

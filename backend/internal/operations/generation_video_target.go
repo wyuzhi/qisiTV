@@ -149,7 +149,9 @@ func reconcileCanvasVideoTarget(domain Domain, modelKey string, refs []string, e
 		}
 	}
 	middleFrameSupport := resolveVideoMiddleFrameSupport(rawVideoProfile)
+	droppedMiddleFrameID := ""
 	if middleFrameSupport == "unsupported" {
+		droppedMiddleFrameID = parameters["videoMiddleFrameNodeId"]
 		delete(parameters, "videoMiddleFrameNodeId")
 		delete(metadata, "videoMiddleFrameTime")
 	}
@@ -261,6 +263,31 @@ func reconcileCanvasVideoTarget(domain Domain, modelKey string, refs []string, e
 			metadata = map[string]any{}
 		}
 		metadata["videoEditOperation"] = nextOp
+	}
+	if (nextOp == "image_to_video" || (nextOp == "" && supportsImageVideo)) && hasExplicitFrame && (declared || hasContract) {
+		boundFrames := map[string]bool{}
+		for _, key := range []string{"videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
+			if id := strings.TrimSpace(parameters[key]); id != "" {
+				boundFrames[id] = true
+			}
+		}
+		extraVisual := 0
+		for _, id := range directImageRefIDs {
+			if !boundFrames[id] && (droppedMiddleFrameID == "" || id != droppedMiddleFrameID) {
+				extraVisual++
+			}
+		}
+		for _, ext := range externalAssets {
+			if ext.Kind == "image" {
+				extraVisual++
+			}
+		}
+		if characterCount > 0 || extraVisual > 0 {
+			if supportsRefVideo {
+				return nil, InvalidArg("video_frame_reference_conflict", "当前视频节点为首尾帧模式（image_to_video）且已显式指定首/尾帧，但还连接了未绑定为首/尾帧的多余参考图；请断开多余参考连线、将其设为 videoEndFrameNodeId，或改用 videoEditOperation=reference_to_video")
+			}
+			return nil, InvalidArg("video_frame_reference_conflict", "当前视频节点为首尾帧模式（image_to_video）且已显式指定首/尾帧，但还连接了未绑定为首/尾帧的多余参考图；请断开多余参考连线或将其绑定为首/尾帧")
+		}
 	}
 	if nextOp == "image_to_video" && !hasExplicitFrame && videoCount == 0 && characterCount == 0 && len(directImageRefIDs) > 0 && len(directImageRefIDs) == imageCount && len(directImageRefIDs) <= frameMaxImages && audioCount <= frameMaxAudios {
 		parameters["videoStartFrameNodeId"] = directImageRefIDs[0]

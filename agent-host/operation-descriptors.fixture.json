@@ -3737,7 +3737,7 @@
   {
     "id": "media.review",
     "category": "media",
-    "summary": "独立多模态审片（可能收费，≤15秒）",
+    "summary": "独立多模态审片（可能收费，≤15秒；video 模式已同时审查画面与内嵌音轨，无需对同一视频重复调 audio）",
     "readOnly": true,
     "scope": "canvas",
     "params": {
@@ -3844,7 +3844,7 @@
   {
     "id": "model.catalog",
     "category": "generate",
-    "summary": "按类型查询可用模型、参考能力与报价",
+    "summary": "按类型查询可用模型、参考能力与导演指引（传 model 查单模型完整配置）",
     "readOnly": true,
     "scope": "workspace_read",
     "params": {
@@ -3870,6 +3870,10 @@
               "audio"
             ]
           }
+        },
+        "model": {
+          "type": "string",
+          "description": "可选，单模型键查完整配置"
         }
       }
     },

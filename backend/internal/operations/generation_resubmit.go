@@ -42,6 +42,131 @@ func ReleaseEndedGenerationNodes(domain Domain, tx *gorm.DB, userID, canvasID st
 	return releaseGenerationNodes(domain, tx, userID, canvasID, targets, releaseEnded)
 }
 
+// GenerationNodeReleaseState describes whether a node's existing generation
+// state allows a new submit or regenerate call to replace it.
+type GenerationNodeReleaseState struct {
+	Releasable       bool
+	AlreadyCompleted bool
+	HasTaskState     bool
+	Details          map[string]any
+}
+
+// InspectGenerationNodeReleaseInTx performs a read-only check of whether a
+// single canvas node may be released under submit (regenerate=false) or
+// regenerate (regenerate=true). It shares the exact release rule used by
+// ReleaseFailedGenerationNodes / ReleaseEndedGenerationNodes.
+func InspectGenerationNodeReleaseInTx(tx *gorm.DB, userID string, node map[string]any, regenerate bool) (GenerationNodeReleaseState, error) {
+	rule := releaseFailedOnly
+	if regenerate {
+		rule = releaseEnded
+	}
+	return inspectGenerationNodeReleaseInTx(repository.New(tx), tx, userID, node, rule)
+}
+
+// CanAdmitPendingProductionNodeInTx reports whether an unadmitted node in a
+// confirmed multi-wave production plan is still clean (for submit) or holds a
+// replaceable ended task (for regenerate) so continuation may advance Wave 2+.
+func CanAdmitPendingProductionNodeInTx(tx *gorm.DB, userID string, node map[string]any, regenerate bool) (bool, error) {
+	if node == nil {
+		return false, nil
+	}
+	state, err := InspectGenerationNodeReleaseInTx(tx, userID, node, regenerate)
+	if err != nil {
+		return false, err
+	}
+	if regenerate {
+		return state.Releasable, nil
+	}
+	return !state.HasTaskState, nil
+}
+
+func inspectGenerationNodeReleaseInTx(repo *repository.Repository, tx *gorm.DB, userID string, node map[string]any, rule generationReleaseRule) (GenerationNodeReleaseState, error) {
+	if node == nil {
+		return GenerationNodeReleaseState{Releasable: false}, nil
+	}
+	meta := dependencyMetadata(node)
+	taskID, operationKey := dependencyString(meta, "taskId"), dependencyString(meta, "taskClientOperationId")
+	if taskID == "" && operationKey == "" && dependencyString(meta, "generationSubmissionState") == "" && meta["status"] != "loading" && meta["taskStatus"] != "queued" && meta["taskStatus"] != "running" {
+		return GenerationNodeReleaseState{Releasable: true}, nil
+	}
+	// The operation key names the node's latest submission; a retry keeps the
+	// old taskId until its own task is accepted.
+	var (
+		task *model.Task
+		err  error
+	)
+	if operationKey != "" {
+		task, err = repo.TaskByClientOperation(userID, operationKey)
+	} else if taskID != "" {
+		task, err = repo.TaskForUser(userID, taskID)
+	}
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return GenerationNodeReleaseState{}, err
+	}
+	details := map[string]any{"nodeId": node["id"], "taskId": meta["taskId"]}
+	if task != nil && dependencyString(meta, "generationSubmissionState") != "submitting" {
+		projection, _, _, err := assistantturns.ProjectTaskInTx(tx, userID, *task)
+		if err != nil {
+			return GenerationNodeReleaseState{}, err
+		}
+		details["taskOutcome"] = projection.Outcome
+		if generationResultReplaceable(projection.Outcome, rule) {
+			return GenerationNodeReleaseState{
+				Releasable:       true,
+				AlreadyCompleted: projection.Outcome.Phase == "ready",
+				HasTaskState:     true,
+				Details:          details,
+			}, nil
+		}
+		return GenerationNodeReleaseState{
+			Releasable:       false,
+			AlreadyCompleted: projection.Outcome.Phase == "ready",
+			HasTaskState:     true,
+			Details:          details,
+		}, nil
+	}
+	return GenerationNodeReleaseState{
+		Releasable:   false,
+		HasTaskState: true,
+		Details:      details,
+	}, nil
+}
+
+// CheckGenerationNodesReleasableInTx verifies without mutating the canvas that
+// every target node can accept a submit (regenerate=false) or regenerate
+// (regenerate=true) call. Used by precheck to fail fast before popping an
+// approval card that would fail on generation_task_exists.
+func CheckGenerationNodesReleasableInTx(tx *gorm.DB, userID string, doc map[string]any, targets []GenerationTarget, regenerate bool) (blockedNodeID string, alreadyCompleted bool, err error) {
+	if tx == nil || len(targets) == 0 {
+		return "", false, nil
+	}
+	nodes := map[string]map[string]any{}
+	for _, value := range canvasNodes(doc) {
+		if node, ok := value.(map[string]any); ok {
+			nodes[dependencyString(node, "id")] = node
+		}
+	}
+	rule := releaseFailedOnly
+	if regenerate {
+		rule = releaseEnded
+	}
+	repo := repository.New(tx)
+	for _, target := range targets {
+		node := nodes[target.NodeID]
+		if node == nil {
+			continue
+		}
+		state, checkErr := inspectGenerationNodeReleaseInTx(repo, tx, userID, node, rule)
+		if checkErr != nil {
+			return "", false, checkErr
+		}
+		if !state.Releasable {
+			return target.NodeID, state.AlreadyCompleted, nil
+		}
+	}
+	return "", false, nil
+}
+
 func releaseGenerationNodes(domain Domain, tx *gorm.DB, userID, canvasID string, targets []GenerationTarget, rule generationReleaseRule) error {
 	raw, err := domain.UserCanvasProject(userID, canvasID)
 	if err != nil {
@@ -63,8 +188,11 @@ func releaseGenerationNodes(domain Domain, tx *gorm.DB, userID, canvasID string,
 		if !wanted[dependencyString(node, "id")] {
 			continue
 		}
-		taskID, operationKey := dependencyString(meta, "taskId"), dependencyString(meta, "taskClientOperationId")
-		if taskID == "" && operationKey == "" && dependencyString(meta, "generationSubmissionState") == "" && meta["status"] != "loading" {
+		state, err := inspectGenerationNodeReleaseInTx(repo, tx, userID, node, rule)
+		if err != nil {
+			return err
+		}
+		if !state.HasTaskState {
 			// 通过素材绑定或导入得到的节点没有任务回执，但节点上的旧媒体同样要清掉：
 			// 新任务失败时 RecordTaskFailures 会跳过仍有媒体的节点，节点会停在 loading。
 			if rule == releaseEnded {
@@ -77,35 +205,16 @@ func releaseGenerationNodes(domain Domain, tx *gorm.DB, userID, canvasID string,
 			}
 			continue
 		}
-		// The operation key names the node's latest submission; a retry keeps the
-		// old taskId until its own task is accepted.
-		var task *model.Task
-		if operationKey != "" {
-			task, err = repo.TaskByClientOperation(userID, operationKey)
-		} else if taskID != "" {
-			task, err = repo.TaskForUser(userID, taskID)
-		}
-		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-			return err
-		}
-		details := map[string]any{"nodeId": node["id"], "taskId": meta["taskId"]}
-		if task != nil && dependencyString(meta, "generationSubmissionState") != "submitting" {
-			projection, _, _, err := assistantturns.ProjectTaskInTx(tx, userID, *task)
-			if err != nil {
-				return err
+		if state.Releasable {
+			if rule == releaseEnded {
+				canvas.ClearInPlaceGenerationOutput(node)
 			}
-			if generationResultReplaceable(projection.Outcome, rule) {
-				if rule == releaseEnded {
-					canvas.ClearInPlaceGenerationOutput(node)
-				}
-				canvas.ClearGenerationAttemptMetadata(meta)
-				meta["status"] = "idle"
-				released = true
-				continue
-			}
-			details["taskOutcome"] = projection.Outcome
+			canvas.ClearGenerationAttemptMetadata(meta)
+			meta["status"] = "idle"
+			released = true
+			continue
 		}
-		return PreconditionFailed("generation_task_exists", "节点已关联生成任务，请先查询原任务；需要另做一份时请新建节点", details)
+		return PreconditionFailed("generation_task_exists", "节点已关联生成任务，请先查询原任务；需要另做一份时请新建节点", state.Details)
 	}
 	if !released {
 		return nil

@@ -994,3 +994,31 @@ func TestAssetEntityVersionLockSingleWriterAndStaleShots(t *testing.T) {
 		t.Fatalf("expected prop 外观 normalized to description, got: %#v", bogusDef)
 	}
 }
+
+func TestAssetEntityUpsertPlaceOnCanvasErrorDoesNotAskForHiddenCanvasID(t *testing.T) {
+	h := newHarness(t)
+	scope := &agentops.AssistantScope{PermissionMode: assistantturns.PermissionCanvas, CanvasID: h.canvasID}
+	raw, _ := json.Marshal(map[string]any{
+		"canvasId":      h.canvasID,
+		"category":      "character",
+		"title":         "沈砚",
+		"placeOnCanvas": true,
+	})
+	_, err := h.registry.Execute(operations.Request{
+		Op:           "asset.entity.upsert",
+		OpID:         "entity-missing-rev",
+		UserID:       h.userID,
+		TurnCanvasID: h.canvasID,
+		Caller:       operations.AssistantCaller(scope, false),
+		Params:       raw,
+	})
+	if err == nil {
+		t.Fatal("expected error when placeOnCanvas=true without expectedRevision")
+	}
+	if !strings.Contains(err.Error(), "expectedRevision") {
+		t.Fatalf("expected error to mention expectedRevision, got: %v", err)
+	}
+	if strings.Contains(err.Error(), "canvasId") {
+		t.Fatalf("error must not ask assistant for hidden canvasId when TurnCanvasID is already bound: %v", err)
+	}
+}

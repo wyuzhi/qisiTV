@@ -107,8 +107,12 @@ func New(opts Options) (*Service, error) {
 		clientVersion = "dev"
 	}
 	state, err := loadState(dataDir)
+	migratedLegacyOrigin := false
 	if err == nil {
 		state.AuthorizationOrigin, err = savedOrigin(state, origin)
+		if err == nil {
+			migratedLegacyOrigin = upgradeLegacyProductionState(&state, origin)
+		}
 	}
 	if err != nil {
 		state = persistedState{SchemaVersion: connectionSchema, Status: StateStoreError, LastError: "读取已保存的连接失败", Balance: BalanceUnknown}
@@ -135,7 +139,31 @@ func New(opts Options) (*Service, error) {
 			}
 		})
 	}
+	if migratedLegacyOrigin {
+		// Best-effort persist upgraded beeftv.cn origin without touching EncryptedAPIKey.
+		_ = svc.persistState(svc.state)
+	}
 	return svc, nil
+}
+
+// upgradeLegacyProductionState migrates already-connected legacy beeftv.app
+// credentials to the canonical beeftv.cn production origin (same backend
+// accounts/tokens, avoids Cloudflare overseas timeouts). Active pending device
+// authorizations keep their issuer origin until completed.
+func upgradeLegacyProductionState(state *persistedState, configuredOrigin string) bool {
+	if state == nil || configuredOrigin != ProductionOrigin || (state.Status == StatePending && !state.Acked) {
+		return false
+	}
+	migrated := false
+	if state.AuthorizationOrigin == LegacyProductionOrigin {
+		state.AuthorizationOrigin = ProductionOrigin
+		migrated = true
+	}
+	if state.ProviderBaseURL == LegacyProductionOrigin {
+		state.ProviderBaseURL = ProductionOrigin
+		migrated = true
+	}
+	return migrated
 }
 
 func (s *Service) persistState(state persistedState) error {

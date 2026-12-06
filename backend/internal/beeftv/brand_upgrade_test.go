@@ -18,7 +18,7 @@ type brandTransport func(*http.Request) (*http.Response, error)
 
 func (f brandTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestBrandUpgradePreservesEncryptedIssuerAndRedactsUI(t *testing.T) {
+func TestBrandUpgradeMigratesLegacyConnectedIssuerAndRedactsUI(t *testing.T) {
 	for _, origin := range []string{ProductionOrigin, LegacyProductionOrigin} {
 		t.Run(origin, func(t *testing.T) {
 			t.Setenv(TestOriginEnv, "")
@@ -47,18 +47,18 @@ func TestBrandUpgradePreservesEncryptedIssuerAndRedactsUI(t *testing.T) {
 			}
 			defer svc.Close()
 			credential, err := svc.Resolve()
-			if err != nil || credential.APIKey != "upgrade-secret" || credential.BaseURL != origin {
+			if err != nil || credential.APIKey != "upgrade-secret" || credential.BaseURL != ProductionOrigin {
 				t.Fatalf("credential migration: %#v %v", credential, err)
 			}
 			if _, err := svc.fetchModels(credential.APIKey); err != nil {
 				t.Fatal(err)
 			}
-			if requested != origin+"/v1/models" {
-				t.Fatalf("issuer changed: %s", requested)
+			if requested != ProductionOrigin+"/v1/models" {
+				t.Fatalf("expected canonical beeftv.cn models endpoint, got: %s", requested)
 			}
-			config := svc.RedactConfig(map[string]any{"channels": []any{map[string]any{"id": ChannelID, "apiKey": "upgrade-secret", "baseUrl": ProductionOrigin}}})
+			config := svc.RedactConfig(map[string]any{"channels": []any{map[string]any{"id": ChannelID, "apiKey": "upgrade-secret", "baseUrl": origin}}})
 			body, _ := json.Marshal(config)
-			if strings.Contains(string(body), "upgrade-secret") || !strings.Contains(string(body), origin) {
+			if strings.Contains(string(body), "upgrade-secret") || !strings.Contains(string(body), ProductionOrigin) {
 				t.Fatalf("unsafe UI projection: %s", body)
 			}
 			if err := svc.OpenWallet(); err != nil {
@@ -74,10 +74,13 @@ func TestBrandUpgradePreservesEncryptedIssuerAndRedactsUI(t *testing.T) {
 			if err != nil || reloaded.EncryptedAPIKey != encrypted {
 				t.Fatal("upgrade rewrote encrypted credential")
 			}
+			if reloaded.ProviderBaseURL != ProductionOrigin || (origin == LegacyProductionOrigin && reloaded.AuthorizationOrigin != ProductionOrigin) {
+				t.Fatalf("migrated state did not persist canonical origin: %+v", reloaded)
+			}
 			if _, err := svc.Disconnect(context.Background()); err != nil {
 				t.Fatal(err)
 			}
-			if requested != origin+"/v1/beeftv/connection" {
+			if requested != ProductionOrigin+"/v1/beeftv/connection" {
 				t.Fatalf("revoke issuer = %s", requested)
 			}
 			// The empty device response intentionally stops before polling.
@@ -108,6 +111,70 @@ func TestSavedOriginsRejectCrossOriginAndRestoreLegacyPending(t *testing.T) {
 	}
 	if _, err := savedOrigin(persistedState{AuthorizationOrigin: ProductionOrigin, ProviderBaseURL: "https://evil.test"}, ProductionOrigin); err == nil {
 		t.Fatal("accepted mismatched provider")
+	}
+}
+
+func TestLegacyPendingAuthUpgradesToCanonicalOriginOnFinalize(t *testing.T) {
+	t.Setenv(TestOriginEnv, "")
+	dir := t.TempDir()
+	store, err := workspace.NewProviderConfig(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := encryptSecret(dir, "pending-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := saveState(dir, persistedState{
+		Status:              StatePending,
+		AuthorizationOrigin: LegacyProductionOrigin,
+		ProviderBaseURL:     LegacyProductionOrigin,
+		EncryptedAPIKey:     encrypted,
+		Device:              &persistedDevice{DeviceCode: "dev-legacy", VerificationURI: LegacyProductionOrigin + "/desktop-auth"},
+		Acked:               false,
+		CatalogOK:           false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var modelsOrigin string
+	svc, err := New(Options{
+		DataDir:  dir,
+		Provider: store,
+		HTTPClient: &http.Client{Transport: brandTransport(func(r *http.Request) (*http.Response, error) {
+			switch r.URL.Path {
+			case "/api/oauth/device/complete":
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"success":true}`)), Header: make(http.Header)}, nil
+			case "/v1/models":
+				modelsOrigin = r.URL.Scheme + "://" + r.URL.Host
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"data":[]}`)), Header: make(http.Header)}, nil
+			default:
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{}`)), Header: make(http.Header)}, nil
+			}
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer svc.Close()
+	if svc.Origin() != LegacyProductionOrigin {
+		t.Fatalf("pending legacy auth must preserve issuer before ack, got %q", svc.Origin())
+	}
+	if err := svc.finalizeSavedCredential(context.Background(), ""); err != nil {
+		t.Fatalf("finalizeSavedCredential failed: %v", err)
+	}
+	if svc.Origin() != ProductionOrigin {
+		t.Fatalf("Origin() after finalize = %q, want %q", svc.Origin(), ProductionOrigin)
+	}
+	cred, err := svc.Resolve()
+	if err != nil || cred.BaseURL != ProductionOrigin || cred.APIKey != "pending-secret" {
+		t.Fatalf("Resolve() after finalize = %+v, err=%v", cred, err)
+	}
+	if modelsOrigin != ProductionOrigin {
+		t.Fatalf("catalog refresh after finalize used %q, want %q", modelsOrigin, ProductionOrigin)
+	}
+	reloaded, err := loadState(dir)
+	if err != nil || reloaded.EncryptedAPIKey != encrypted || reloaded.AuthorizationOrigin != ProductionOrigin || reloaded.ProviderBaseURL != ProductionOrigin {
+		t.Fatalf("persisted state after finalize = %+v, err=%v", reloaded, err)
 	}
 }
 

@@ -90,11 +90,6 @@ func (s *Service) confirmAssistantProductionWithApprover(userID, turnID string, 
 		if err != nil {
 			return err
 		}
-		if shouldRegenerate {
-			if err = domain.releaseUnadmittedEndedTargets(userID, input.CanvasID, plan, batch); err != nil {
-				return err
-			}
-		}
 		result, err = domain.admitProductionTargets(userID, input.CanvasID, plan, batch)
 		if err != nil {
 			return err
@@ -208,11 +203,6 @@ func (s *operationSession) submitAuthorizedGeneration(userID, turnID, canvasID s
 			return nil, operations.PreconditionFailed("production_changed", "素材或参数超出已确认的制作方案，请重新确认", nil)
 		}
 	}
-	if releaseEnded {
-		if err := s.releaseUnadmittedEndedTargets(userID, canvasID, *plan, targets); err != nil {
-			return nil, err
-		}
-	}
 	return s.admitProductionTargets(userID, canvasID, *plan, targets)
 }
 
@@ -237,6 +227,11 @@ func (s *operationSession) releaseUnadmittedEndedTargets(userID, canvasID string
 }
 
 func (s *operationSession) admitProductionTargets(userID, canvasID string, plan operations.GenerationAuthorization, targets []operations.GenerationTarget) (any, error) {
+	if plan.Regenerate {
+		if err := s.releaseUnadmittedEndedTargets(userID, canvasID, plan, targets); err != nil {
+			return nil, err
+		}
+	}
 	raw, err := s.canvas.UserCanvasProject(userID, canvasID)
 	if err != nil {
 		return nil, err
