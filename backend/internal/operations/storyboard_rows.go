@@ -15,6 +15,17 @@ var storyboardRowFieldSchemas = map[string]map[string]any{
 	"dialogue":              {"type": "string"},
 	"imageGenerationPrompt": {"type": "string"},
 	"videoMotionPrompt":     {"type": "string"},
+	"assetBindings": {
+		"type": "array",
+		"items": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"nodeId": map[string]any{"type": "string"},
+				"role":   map[string]any{"type": "string", "enum": []string{"character", "environment", "prop", "wardrobe", "weapon", "style", "motion", "audio"}},
+			},
+			"required": []string{"nodeId"},
+		},
+	},
 }
 
 // storyboardTargetSchema 组装定位参数（canvasId/nodeId/expectedRevision + 一个批次字段）。

@@ -78,7 +78,17 @@ func (s *Service) PrepareUserCanvasStoryboard(userID, canvasID, nodeID string, i
 			metadata := findCanvasNode(doc, nodeID)["metadata"].(map[string]any)
 			storyboard = metadata["storyboard"].(map[string]any)
 			for i, draft := range input.Script.Rows {
+				var normalizedBindings []any
+				if draft.AssetBindings != nil {
+					normalizedBindings, err = normalizeStoryboardAssetBindings(doc, nodeID, *draft.AssetBindings)
+					if err != nil {
+						return UserDataSummary{}, result, err
+					}
+				}
 				row := buildStoryboardRow(i+1, draft)
+				if draft.AssetBindings != nil {
+					row["assetBindings"] = normalizedBindings
+				}
 				if plot, _ := row["plotDescription"].(string); strings.TrimSpace(plot) == "" {
 					if imgPrompt, _ := row["imageGenerationPrompt"].(string); strings.TrimSpace(imgPrompt) != "" {
 						row["plotDescription"] = strings.TrimSpace(imgPrompt)
@@ -95,11 +105,11 @@ func (s *Service) PrepareUserCanvasStoryboard(userID, canvasID, nodeID string, i
 	seenReferences := map[string]bool{}
 	for _, id := range input.ReferenceNodeIDs {
 		if seenReferences[id] {
-			return fail("参考图片重复: " + id)
+			return fail("参考素材重复: " + id)
 		}
 		seenReferences[id] = true
-		if node := findCanvasNode(doc, id); node == nil || canvasNodeType(node) != "image" {
-			return fail("参考图片不在当前画布: " + id)
+		if node := findCanvasNode(doc, id); !isStoryboardVisualReferenceNode(node) {
+			return fail("参考素材不在当前画布或不支持（仅支持图片或主体卡）: " + id)
 		}
 	}
 	seen := map[string]bool{}
@@ -292,6 +302,10 @@ func (s *Service) PrepareUserCanvasStoryboard(userID, canvasID, nodeID string, i
 // materializer. Preparation supports image references; unsupported media must
 // be reported before saving rather than silently disappearing from the shot.
 func storyboardPreparationReferences(doc, storyboard, row map[string]any, scriptID string, explicit []string) ([]string, error) {
+	return collectStoryboardRowVisualReferences(doc, storyboard, row, scriptID, explicit, true)
+}
+
+func collectStoryboardRowVisualReferences(doc, storyboard, row map[string]any, scriptID string, explicit []string, strict bool) ([]string, error) {
 	refs := []string{}
 	seen := map[string]bool{}
 	add := func(value any) {
@@ -341,12 +355,20 @@ func storyboardPreparationReferences(doc, storyboard, row map[string]any, script
 			}
 		}
 	}
+	visualRefs := make([]string, 0, len(refs))
 	for _, id := range refs {
-		if node := findCanvasNode(doc, id); node == nil || canvasNodeType(node) != "image" {
-			return nil, fmt.Errorf("分镜参考 %s 不可用；批量准备只支持当前画布的图片参考", id)
+		node := findCanvasNode(doc, id)
+		if !isStoryboardBindableAssetNode(node) {
+			if strict {
+				return nil, fmt.Errorf("分镜参考 %s 不可用；请确认节点在当前画布且为主体卡或有效媒体节点", id)
+			}
+			continue
+		}
+		if isStoryboardVisualReferenceNode(node) {
+			visualRefs = append(visualRefs, id)
 		}
 	}
-	return refs, nil
+	return visualRefs, nil
 }
 
 var storyboardSizePattern = regexp.MustCompile(`(?i)^([0-9]+(?:\.[0-9]+)?)[x:]([0-9]+(?:\.[0-9]+)?)`)

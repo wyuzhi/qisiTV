@@ -8,6 +8,7 @@ import (
 	"infinite-canvas/backend/internal/agentops"
 	"infinite-canvas/backend/internal/app"
 	"infinite-canvas/backend/internal/assistantturns"
+	"infinite-canvas/backend/internal/canvas"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/modelcatalog"
 	"infinite-canvas/backend/internal/operations"
@@ -1020,5 +1021,190 @@ func TestAssetEntityUpsertPlaceOnCanvasErrorDoesNotAskForHiddenCanvasID(t *testi
 	}
 	if strings.Contains(err.Error(), "canvasId") {
 		t.Fatalf("error must not ask assistant for hidden canvasId when TurnCanvasID is already bound: %v", err)
+	}
+}
+
+func TestStoryboardPrepareAssetBindingsStampsBoundEntityVersions(t *testing.T) {
+	h := newHarness(t)
+	created, err := h.execute(t, operations.ManualCaller(false), "asset.entity.upsert", "sb-card-create", map[string]any{
+		"canvasId":         h.canvasID,
+		"expectedRevision": 1,
+		"category":         "character",
+		"title":            "林晚",
+		"placeOnCanvas":    true,
+		"definition":       map[string]any{"appearance": "冷峻东方女性，墨绿丝绒旗袍"},
+	})
+	if err != nil {
+		t.Fatalf("create Subject Card: %v", err)
+	}
+	resMap := created.Result.(map[string]any)
+	assetID := resMap["assetId"].(string)
+	cardNodeID := resMap["nodeId"].(string)
+
+	// 1. Create script with per-row assetBindings via canvas.script.prepare op JSON contract.
+	prepared, err := h.execute(t, operations.ManualCaller(false), "canvas.script.prepare", "sb-prepare-with-entity", map[string]any{
+		"canvasId":         h.canvasID,
+		"expectedRevision": created.Revision,
+		"script": map[string]any{
+			"title": "主体卡绑定分镜",
+			"rows": []map[string]any{
+				{
+					"durationSeconds":       5,
+					"imageGenerationPrompt": "林晚站在雨夜当铺柜台前",
+					"assetBindings":         []map[string]any{{"nodeId": cardNodeID}},
+				},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("canvas.script.prepare with Subject Card assetBindings failed: %v", err)
+	}
+	prepMap := prepared.Result.(map[string]any)
+	scriptNodeID := prepMap["nodeId"].(string)
+	shots := prepMap["shots"].([]any)
+	if len(shots) != 1 {
+		t.Fatalf("expected 1 prepared shot, got %#v", prepMap)
+	}
+	rowID := shots[0].(map[string]any)["rowId"].(string)
+
+	// 2. Append and update rows with assetBindings via ops JSON contract.
+	appended, err := h.execute(t, operations.ManualCaller(false), "canvas.script.rows.append", "sb-append-with-entity", map[string]any{
+		"canvasId":         h.canvasID,
+		"nodeId":           scriptNodeID,
+		"expectedRevision": prepared.Revision,
+		"rows": []map[string]any{
+			{
+				"durationSeconds":       5,
+				"imageGenerationPrompt": "林晚特写",
+				"assetBindings":         []map[string]any{{"nodeId": cardNodeID, "role": "character"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("canvas.script.rows.append with assetBindings failed: %v", err)
+	}
+	updated, err := h.execute(t, operations.ManualCaller(false), "canvas.script.row.update", "sb-update-with-entity", map[string]any{
+		"canvasId":         h.canvasID,
+		"nodeId":           scriptNodeID,
+		"expectedRevision": appended.Revision,
+		"patches": []map[string]any{
+			{
+				"rowId":         rowID,
+				"assetBindings": []map[string]any{{"nodeId": cardNodeID, "role": "character"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("canvas.script.row.update with assetBindings failed: %v", err)
+	}
+
+	// 3. Prepare first-frame image draft from the Subject-Card-bound row and verify BoundEntityVersions=[v1].
+	prepImgSummary, prepImg, err := h.service.BindDomain(nil).PrepareUserCanvasStoryboard(h.userID, h.canvasID, scriptNodeID, canvas.StoryboardPreparation{
+		RowIDs: []string{rowID},
+		Image:  map[string]any{"model": "beeftv::test-img", "size": "9:16"},
+	}, updated.Revision)
+	if err != nil {
+		t.Fatalf("PrepareUserCanvasStoryboard for Subject-Card-bound row failed: %v", err)
+	}
+	shotImageID := prepImg.Shots[0].ImageNodeID
+
+	rawDoc, err := h.service.UserCanvasProject(h.userID, h.canvasID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var docMap map[string]any
+	if err := json.Unmarshal(rawDoc, &docMap); err != nil {
+		t.Fatal(err)
+	}
+	imgCatalog := &modelcatalog.CatalogResponse{
+		Channels: []modelcatalog.PublicChannelCatalog{
+			{
+				ID: "beeftv",
+				Models: []modelcatalog.PublicChannelModel{
+					{ID: "test-img", ModelKey: "test-img", Capability: "image", Available: true},
+				},
+			},
+		},
+	}
+	targets, err := operations.GenerationTargetsForUser(
+		catalogDomainWrapper{Domain: h.service.BindDomain(nil), catalog: imgCatalog},
+		h.userID,
+		docMap,
+		[]string{shotImageID},
+		nil,
+	)
+	if err != nil || len(targets) != 1 {
+		t.Fatalf("GenerationTargetsForUser failed: len=%d err=%v", len(targets), err)
+	}
+	if len(targets[0].BoundEntityVersions) != 1 || targets[0].BoundEntityVersions[0].AssetID != assetID || targets[0].BoundEntityVersions[0].Version != 1 {
+		t.Fatalf("expected storyboard-bound Subject Card to stamp BoundEntityVersions=[%s v1], got %#v", assetID, targets[0].BoundEntityVersions)
+	}
+
+	// 4. Create a second Subject Card, simulate UI-materialized header + row edge, swap via canvas.script.row.update,
+	// and verify GenerationTargetsForUser switches BoundEntityVersions from card1 -> card2.
+	upserted2, err := h.execute(t, operations.ManualCaller(false), "asset.entity.upsert", "ent-sb-2", map[string]any{
+		"canvasId":         h.canvasID,
+		"expectedRevision": prepImgSummary.Revision,
+		"title":            "雨夜当铺",
+		"category":         "environment",
+		"definition":       map[string]any{"appearance": "青砖当铺柜台"},
+		"placeOnCanvas":    true,
+	})
+	if err != nil {
+		t.Fatalf("asset.entity.upsert card2 failed: %v", err)
+	}
+	upMap2 := upserted2.Result.(map[string]any)
+	card2NodeID := upMap2["nodeId"].(string)
+	asset2ID := upMap2["assetId"].(string)
+
+	rawDoc, _ = h.service.UserCanvasProject(h.userID, h.canvasID)
+	docMap = map[string]any{}
+	_ = json.Unmarshal(rawDoc, &docMap)
+	for _, raw := range docMap["nodes"].([]any) {
+		n := raw.(map[string]any)
+		if n["id"] == shotImageID {
+			n["metadata"].(map[string]any)["composerContent"] = "参考资产：@[node:" + cardNodeID + "]\n林晚推门走进雨夜当铺"
+		}
+	}
+	docMap["connections"] = append(docMap["connections"].([]any), map[string]any{
+		"id": "ui-row-in", "fromNodeId": cardNodeID, "toNodeId": scriptNodeID, "toHandleId": "row:" + rowID,
+	})
+	encoded, _ := json.Marshal(docMap)
+	saved, err := h.service.UpsertUserCanvasProject(h.userID, encoded)
+	if err != nil {
+		t.Fatalf("UpsertUserCanvasProject failed: %v", err)
+	}
+
+	swapped, err := h.execute(t, operations.ManualCaller(false), "canvas.script.row.update", "sb-swap-entity", map[string]any{
+		"canvasId":         h.canvasID,
+		"nodeId":           scriptNodeID,
+		"expectedRevision": saved.Revision,
+		"patches": []map[string]any{
+			{
+				"rowId":         rowID,
+				"assetBindings": []map[string]any{{"nodeId": card2NodeID, "role": "environment"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("canvas.script.row.update swap failed: %v", err)
+	}
+	_ = swapped
+
+	rawDoc, _ = h.service.UserCanvasProject(h.userID, h.canvasID)
+	docMap = map[string]any{}
+	_ = json.Unmarshal(rawDoc, &docMap)
+	targets2, err := operations.GenerationTargetsForUser(
+		catalogDomainWrapper{Domain: h.service.BindDomain(nil), catalog: imgCatalog},
+		h.userID,
+		docMap,
+		[]string{shotImageID},
+		nil,
+	)
+	if err != nil || len(targets2) != 1 {
+		t.Fatalf("GenerationTargetsForUser after swap failed: len=%d err=%v", len(targets2), err)
+	}
+	if len(targets2[0].BoundEntityVersions) != 1 || targets2[0].BoundEntityVersions[0].AssetID != asset2ID || targets2[0].BoundEntityVersions[0].Version != 1 {
+		t.Fatalf("expected swapped Subject Card to stamp BoundEntityVersions=[%s v1], got %#v", asset2ID, targets2[0].BoundEntityVersions)
 	}
 }

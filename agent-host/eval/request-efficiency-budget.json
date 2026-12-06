@@ -1,8 +1,8 @@
 {
   "minAdjacentPrefixCoverageRatio": 0.95,
   "maxHeaderChars": 3376,
-  "maxToolsChars": 25090,
-  "maxHeaderPlusToolsChars": 28465,
+  "maxToolsChars": 25795,
+  "maxHeaderPlusToolsChars": 29166,
   "toolChars": {
     "asset_entity_upsert": 1316,
     "asset_get": 176,
@@ -19,10 +19,10 @@
     "canvas_nodes_create": 486,
     "canvas_nodes_get": 281,
     "canvas_project_export": 221,
-    "canvas_script_prepare": 1383,
+    "canvas_script_prepare": 1618,
     "canvas_script_row_remove": 312,
-    "canvas_script_row_update": 699,
-    "canvas_script_rows_append": 528,
+    "canvas_script_row_update": 934,
+    "canvas_script_rows_append": 763,
     "canvas_search": 309,
     "file_read": 555,
     "media_inspect": 706,
@@ -114,6 +114,11 @@
       "reason": "为时间线与渲染工具补充 normalizeLoudness 可选响度均衡开关参数",
       "maxToolsChars": 25090,
       "maxHeaderPlusToolsChars": 28465
+    },
+    {
+      "reason": "为分镜操作新增结构化 assetBindings 字段",
+      "maxToolsChars": 25795,
+      "maxHeaderPlusToolsChars": 29166
     }
   ]
 }

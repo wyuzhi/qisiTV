@@ -1884,6 +1884,33 @@
               "items": {
                 "description": "行ID与镜号由服务端分配",
                 "properties": {
+                  "assetBindings": {
+                    "items": {
+                      "properties": {
+                        "nodeId": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "enum": [
+                            "character",
+                            "environment",
+                            "prop",
+                            "wardrobe",
+                            "weapon",
+                            "style",
+                            "motion",
+                            "audio"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "nodeId"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
                   "dialogue": {
                     "type": "string"
                   },
@@ -2024,6 +2051,33 @@
         "patches": {
           "items": {
             "properties": {
+              "assetBindings": {
+                "items": {
+                  "properties": {
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "enum": [
+                        "character",
+                        "environment",
+                        "prop",
+                        "wardrobe",
+                        "weapon",
+                        "style",
+                        "motion",
+                        "audio"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "nodeId"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "dialogue": {
                 "type": "string"
               },
@@ -2099,6 +2153,33 @@
           "items": {
             "description": "行ID与镜号由服务端分配",
             "properties": {
+              "assetBindings": {
+                "items": {
+                  "properties": {
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "enum": [
+                        "character",
+                        "environment",
+                        "prop",
+                        "wardrobe",
+                        "weapon",
+                        "style",
+                        "motion",
+                        "audio"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "nodeId"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "dialogue": {
                 "type": "string"
               },
