@@ -101,7 +101,11 @@ func BuildFFmpegArgs(plan Plan, files map[string]string, target string, options 
 		filters = append(filters, fmt.Sprintf("[%d:a]aformat=sample_fmts=fltp:sample_rates=%d:channel_layouts=stereo,volume=%.3f,apad,asetpts=if(isnan(PTS-STARTPTS)\\,NB_CONSUMED_SAMPLES/SR/TB\\,PTS-STARTPTS),atrim=duration=%.3f%s,adelay=%d:all=1[extra%d]", 2*len(plan.Segments)+i, rate, volume, float64(seg.DurationMs)/1000, audioFades(seg.FadeInMs, seg.FadeOutMs, seg.DurationMs), seg.StartMs, i))
 		mix += fmt.Sprintf("[extra%d]", i)
 	}
-	filters = append(filters, fmt.Sprintf("%samix=inputs=%d:duration=first:normalize=0,atrim=duration=%.3f[aout]", mix, len(plan.Audio)+1, float64(plan.DurationMs)/1000))
+	audioPost := ""
+	if plan.Output.NormalizeLoudness && !opts.DisableLoudnorm && planHasAudibleTrack(plan) {
+		audioPost = fmt.Sprintf(",loudnorm=I=-15:TP=-1.5:LRA=11,aresample=%d", rate)
+	}
+	filters = append(filters, fmt.Sprintf("%samix=inputs=%d:duration=first:normalize=0%s,atrim=duration=%.3f[aout]", mix, len(plan.Audio)+1, audioPost, float64(plan.DurationMs)/1000))
 	if plan.Output.BurnSubtitles && len(opts.SubtitleOverlays) > 0 {
 		baseIdx := 2*len(plan.Segments) + len(plan.Audio)
 		prev := "[vbase]"
@@ -140,6 +144,20 @@ func segmentEndFrame(durationMs int64, fps int) int64 {
 		return 1
 	}
 	return frames
+}
+
+func planHasAudibleTrack(plan Plan) bool {
+	for _, seg := range plan.Audio {
+		if !seg.Muted && seg.Volume > 0 {
+			return true
+		}
+	}
+	for _, seg := range plan.Segments {
+		if seg.Kind == KindVideo && seg.HasAudio && !seg.Muted && seg.Volume > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func audioFades(fadeInMs, fadeOutMs, durationMs int64) string {

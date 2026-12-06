@@ -86,5 +86,6 @@ export function resolveEffectiveOutputOptions(
         ...(base.sampleRate ? { sampleRate: base.sampleRate } : {}),
         burnSubtitles: base.burnSubtitles !== false,
         ...(base.subtitleStyle ? { subtitleStyle: base.subtitleStyle } : {}),
+        ...(base.normalizeLoudness ? { normalizeLoudness: true } : {}),
     };
 }

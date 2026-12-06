@@ -17,7 +17,8 @@ description: 当画布上的镜头视频、图片与音频素材已就绪，需�
 
 构造 `timeline` 对象时遵循以下硬约束，确保一次通过校验：
 
-- **必填顶层结构**：`version: 2`、`durationMs`（与主画面总时长一致）、`tracks`、`clips`、`output`（如 `{ width: 1280, height: 720, fps: 24, burnSubtitles: true }` 或竖屏 `720x1280`）。
+- **必填顶层结构**：`version: 2`、`durationMs`（与主画面总时长一致）、`tracks`、`clips`、`output`（如 `{ width: 1080, height: 1920, fps: 30, burnSubtitles: true, normalizeLoudness: true }`，其中 `normalizeLoudness: true` 会将最终混音均衡到适合抖音/红果等手机端播放的 -15 LUFS / -1.5 dBFS）。
+- **杜绝首尾死静帧与缺音效**：面向竖屏短剧发布时，不要用静止图片撑起 2 秒以上片头或片尾（黄金前 3 秒直接进动态画面与钩子）；有雨夜、开关、敲门等场景提示时，给时间线配齐环境/动作音效轨，不要只留干旁白。
 - **轨道不重叠规则**：同一时间点上，可见画面片段（`video` / `image`）在跨轨或同轨上均不可重叠；音频片段（`audio`）允许跨轨叠加，用于原声、旁白与背景音乐分层混音。
 - **素材必须已绑定**：每个 `video` / `image` / `audio` 片段引用的 `nodeId` 都必须是当前画布上已就绪且已绑定素材的节点。
 - **混音与淡变**：

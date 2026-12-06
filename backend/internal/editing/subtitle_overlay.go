@@ -23,6 +23,7 @@ type EncodeOptions struct {
 	SubtitleOverlays  []SubtitleOverlay
 	ProtocolWhitelist string
 	ProgressPipe      string
+	DisableLoudnorm   bool
 }
 
 // RasterizeSubtitleOverlays renders subtitle cues into transparent PNG files inside workDir

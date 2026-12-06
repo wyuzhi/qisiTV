@@ -7,7 +7,7 @@ import (
 
 func TestResolveSubtitleStyleDefaultsAndPresets(t *testing.T) {
 	def := ResolveSubtitleStyle(nil)
-	if def.Preset != "classic-white" || def.Position != "bottom" || def.Scale != "md" || def.ASSAlignment != 2 {
+	if def.Preset != "classic-white" || def.Position != "bottom" || def.Scale != "md" || def.ASSAlignment != 2 || def.StrokeFactor < 1.4 || def.ShadowAlpha <= 0 || def.ASSShadow <= 0 {
 		t.Fatalf("unexpected default subtitle style: %+v", def)
 	}
 
@@ -17,13 +17,18 @@ func TestResolveSubtitleStyleDefaultsAndPresets(t *testing.T) {
 	}
 
 	yellow := ResolveSubtitleStyle(&SubtitleStyleOptions{Preset: "cinema-yellow", Position: "top", Scale: "lg"})
-	if yellow.ASSAlignment != 8 || yellow.FontScale != 1.2 || yellow.ASSPrimaryColour != "&H004DD8FF" {
+	if yellow.ASSAlignment != 8 || yellow.FontScale != 1.2 || yellow.ASSPrimaryColour != "&H004DD8FF" || yellow.ShadowAlpha != 0 || yellow.ASSShadow != 0 {
 		t.Fatalf("unexpected cinema-yellow style: %+v", yellow)
 	}
 
 	box := ResolveSubtitleStyle(&SubtitleStyleOptions{Preset: "dark-box", Position: "center", Scale: "sm"})
-	if box.ASSBorderStyle != 3 || box.BoxAlpha <= 0 || box.ASSAlignment != 5 || box.FontScale != 0.84 {
+	if box.ASSBorderStyle != 3 || box.BoxAlpha <= 0 || box.ASSAlignment != 5 || box.FontScale != 0.84 || box.ShadowAlpha != 0 || box.ASSShadow != 0 {
 		t.Fatalf("unexpected dark-box style: %+v", box)
+	}
+
+	orange := ResolveSubtitleStyle(&SubtitleStyleOptions{Preset: "warm-orange"})
+	if orange.ShadowAlpha != 0 || orange.ASSShadow != 0 || orange.StrokeFactor != 1.35 {
+		t.Fatalf("unexpected warm-orange style: %+v", orange)
 	}
 
 	shadow := ResolveSubtitleStyle(&SubtitleStyleOptions{Preset: "minimal-shadow"})

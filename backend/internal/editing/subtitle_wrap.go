@@ -146,6 +146,10 @@ func wrapSubtitleText(text string, width, height int, style ResolvedSubtitleStyl
 				for breakAt > start+1 && breakAt < len(runes) && isNoLineStartPunctuation(runes[breakAt]) {
 					breakAt--
 				}
+				// Avoid stranding a single character right before a Chinese clause break (e.g. "表，").
+				if breakAt > start+2 && breakAt+1 < len(runes) && isPreferredCJKBreak(runes[breakAt+1]) && !isNoLineStartPunctuation(runes[breakAt-1]) {
+					breakAt--
+				}
 			}
 			out = append(out, strings.TrimRight(string(runes[start:breakAt]), " \t"))
 			start = breakAt

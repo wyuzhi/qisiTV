@@ -243,6 +243,7 @@ export function buildComplianceDeliveryReportMarkdown({
   ignoredRedIds = [],
   proofVideoSummary = "",
   shotDefectNotes = [],
+  omniReview = null,
 } = {}) {
   const workTitle = bible?.title?.trim() || canvasDoc?.title?.trim() || "未命名作品";
   const now = new Date().toISOString();
@@ -284,9 +285,23 @@ export function buildComplianceDeliveryReportMarkdown({
     lines.push("");
   }
 
+  if (omniReview && Array.isArray(omniReview.segments) && omniReview.segments.length > 0) {
+    lines.push(
+      `## AI 导演音画审片意见（${omniReview.model || "Omni"}）`,
+      "",
+      `- **审片范围**：00:00–${formatDurationClock(omniReview.reviewedUntilMs || omniReview.totalDurationMs)}${omniReview.truncated ? `（全片 ${formatDurationClock(omniReview.totalDurationMs)}，本轮最多分段审查前 ${omniReview.segments.length} 段）` : "（已覆盖全片）"}`,
+      "",
+    );
+    for (const seg of omniReview.segments) {
+      lines.push(`### 片段 ${seg.rangeLabel}`, "", seg.observations || "（无额外发现）", "");
+    }
+  }
+
   lines.push(
     "## 未验证维度如实声明",
-    "- 本报告中的自动检测基于画布元数据、本地剧本/分镜表/字幕关键词与本地 `media.check` 技术指标；连续动作流畅度、真实人物口型同步与精细画面穿帮须由创作者人工审片或按需分段调用视频审片复核。",
+    omniReview?.segments?.length
+      ? "- 本报告已结合本地 `media.check` 技术指标与分段多模态审片意见；模型观察仍可能存在遗漏，上线前请创作者结合原片与平台最新细则最终复核。"
+      : "- 本报告中的自动检测基于画布元数据、本地剧本/分镜表/字幕关键词与本地 `media.check` 技术指标；连续动作流畅度、真实人物口型同步与精细画面穿帮须由创作者人工审片或点击「AI 导演审片（Omni）」复核。",
     "",
     `> ${DISCLAIMER_TEXT}`,
     "",

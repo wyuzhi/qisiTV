@@ -114,6 +114,11 @@ func ResolveSubtitleStyle(opts *SubtitleStyleOptions) ResolvedSubtitleStyle {
 	}
 
 	switch preset {
+	case "classic-white":
+		resolved.StrokeFactor = 1.45
+		resolved.ShadowAlpha = 0.65
+		resolved.ASSBackColour = "&H58000000"
+		resolved.ASSShadow = 1.8
 	case "cinema-yellow":
 		// #FFD84D -> BGR: 4D D8 FF
 		resolved.FillR, resolved.FillG, resolved.FillB = 1.0, 216.0/255.0, 77.0/255.0

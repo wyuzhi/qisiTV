@@ -221,6 +221,41 @@ func TestRendererAcceptsOneFrameAtSupportedLowFPS(t *testing.T) {
 	}
 }
 
+func TestBuildFFmpegArgsNormalizeLoudness(t *testing.T) {
+	norm := true
+	project := Project{
+		Version: ProjectVersion,
+		Tracks:  []Track{{ID: "v1", Kind: KindVideo}},
+		Clips:   []Clip{clip("c1", KindVideo, "v1", 0, 2000, "resource:res-a")},
+		Output:  &Options{Width: 1080, Height: 1920, FPS: 30, SampleRate: 48000, NormalizeLoudness: &norm},
+	}
+	plan, err := Compile(project, nil, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Output.NormalizeLoudness {
+		t.Fatal("expected NormalizeLoudness preserved on compiled plan")
+	}
+	files := map[string]string{plan.Segments[0].SourceID: "in.mp4"}
+	// Silent plan (HasAudio=false, no audio clips) must NOT inject loudnorm.
+	plan.Segments[0].HasAudio = false
+	silentArgs := strings.Join(BuildFFmpegArgs(*plan, files, "out.mp4"), " ")
+	if silentArgs == "" || strings.Contains(silentArgs, "loudnorm=") {
+		t.Fatalf("silent timeline should skip loudnorm, got: %s", silentArgs)
+	}
+	// Audible plan injects loudnorm + resample before atrim.
+	plan.Segments[0].HasAudio = true
+	audibleArgs := strings.Join(BuildFFmpegArgs(*plan, files, "out.mp4"), " ")
+	if !strings.Contains(audibleArgs, "loudnorm=I=-15:TP=-1.5:LRA=11,aresample=48000,atrim=duration=2.000[aout]") {
+		t.Fatalf("audible normalized timeline missing loudnorm chain: %s", audibleArgs)
+	}
+	// DisableLoudnorm opt-out skips loudnorm gracefully.
+	disabledArgs := strings.Join(BuildFFmpegArgs(*plan, files, "out.mp4", EncodeOptions{DisableLoudnorm: true}), " ")
+	if disabledArgs == "" || strings.Contains(disabledArgs, "loudnorm=") {
+		t.Fatalf("DisableLoudnorm should skip loudnorm, got: %s", disabledArgs)
+	}
+}
+
 func shortVideoPlan() *Plan {
 	return &Plan{
 		Output:     Output{Width: 320, Height: 180, FPS: 30, SampleRate: 44100},

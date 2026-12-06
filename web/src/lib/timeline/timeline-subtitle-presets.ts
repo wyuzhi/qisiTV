@@ -32,12 +32,12 @@ export const TIMELINE_SUBTITLE_PRESETS: readonly TimelineSubtitlePresetSpec[] = 
     {
         id: "classic-white",
         label: "经典白字",
-        description: "白字黑边，通用清晰",
+        description: "白字加粗黑边柔影，亮暗画面皆清晰",
         fillColor: "#ffffff",
         strokeColor: "#000000",
-        strokeFactor: 1,
+        strokeFactor: 1.45,
         boxFill: null,
-        shadowColor: null,
+        shadowColor: "rgba(0, 0, 0, 0.65)",
     },
     {
         id: "cinema-yellow",

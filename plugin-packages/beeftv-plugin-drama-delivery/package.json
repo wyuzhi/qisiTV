@@ -31,6 +31,7 @@
       "asset.read",
       "asset.upload",
       "media.read",
+      "ai.text",
       "timeline.read",
       "timeline.write",
       "export.run"

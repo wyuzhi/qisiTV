@@ -133,5 +133,7 @@ export type TimelineProject = {
         sampleRate?: number;
         burnSubtitles?: boolean;
         subtitleStyle?: TimelineSubtitleOutputStyle;
+        /** 导出成片时自动做手机短剧响度均衡（-15 LUFS / -1.5 dBFS）。 */
+        normalizeLoudness?: boolean;
     };
 };

@@ -573,7 +573,7 @@ export function evaluateComplianceAndCraft({
       detail: `本地 media.check 检测到最长 ${(maxBlackMs / 1000).toFixed(1)} 秒黑场（≥3 秒易被判卡顿/残片）。`,
       nodeId: target?.id || "",
     });
-  } else if (maxBlackMs >= 1500 || maxSilenceMs >= 4000) {
+  } else if (maxBlackMs >= 1500 || maxSilenceMs >= 2500) {
     admissionChecks.push({
       id: "audio_health",
       title: "存在黑场或异常静音区间",
@@ -586,7 +586,7 @@ export function evaluateComplianceAndCraft({
       id: "audio_health",
       title: "音轨与黑场技术体检通过",
       severity: "pass",
-      detail: "本地 media.check 未发现异常长黑场（≥1.5s）或超长静音（≥4s）。",
+      detail: "本地 media.check 未发现异常长黑场（≥1.5s）或超长静音（≥2.5s）。",
       nodeId: target?.id || "",
     });
   } else if (mediaProbeError) {
@@ -740,6 +740,83 @@ export function evaluateComplianceAndCraft({
           : `已填写设定集 v${bible?.revision || 1}（共 ${bible?.characters?.length || 0} 个角色条目）。`
         : "尚未填写项目创作设定集，建议补全核心画风、色彩与禁忌规范。",
   });
+
+  // Craft technical health: 0-cost freeze-frame detection & EBU R128 loudness check
+  if (mediaCheck) {
+    const freezeIntervals = Array.isArray(mediaCheck.freezeIntervals) ? mediaCheck.freezeIntervals : [];
+    let longestFreeze = null;
+    let maxFreezeMs = 0;
+    for (const item of freezeIntervals) {
+      const start = Number(item?.startMs || 0);
+      const end = Number(item?.endMs || 0);
+      const dur = Number(item?.durationMs || Math.max(0, end - start));
+      if (dur > maxFreezeMs) {
+        maxFreezeMs = dur;
+        longestFreeze = { startMs: start, endMs: end, durationMs: dur };
+      }
+    }
+    if (maxFreezeMs >= 3000 && longestFreeze) {
+      craftChecks.push({
+        id: "freeze_health",
+        title: `检测到较长静帧/冻帧（${(maxFreezeMs / 1000).toFixed(1)}s）`,
+        severity: "yellow",
+        detail: `本地 media.check 在 ${formatDurationClock(longestFreeze.startMs)}–${formatDurationClock(longestFreeze.endMs)} 检测到连续 ${(maxFreezeMs / 1000).toFixed(1)} 秒静止画面（共 ${freezeIntervals.length} 处）；竖屏短剧首尾或中段长时间不动极易拉低完播率，建议替换为动态镜头或裁紧时长。`,
+        nodeId: target?.id || "",
+      });
+    } else if (maxFreezeMs >= 1200 && longestFreeze) {
+      craftChecks.push({
+        id: "freeze_health",
+        title: `检测到画面冻帧/静止片段（${(maxFreezeMs / 1000).toFixed(1)}s）`,
+        severity: "yellow",
+        detail: `本地 media.check 在 ${formatDurationClock(longestFreeze.startMs)}–${formatDurationClock(longestFreeze.endMs)} 检测到 ${(maxFreezeMs / 1000).toFixed(1)} 秒静止画面（共 ${freezeIntervals.length} 处），建议复查是否卡帧或收紧剪辑节奏。`,
+        nodeId: target?.id || "",
+      });
+    } else {
+      craftChecks.push({
+        id: "freeze_health",
+        title: "画面动态连续（无异常冻帧）",
+        severity: "pass",
+        detail: "本地 media.check 未发现 ≥1.2 秒的连续静帧或卡帧。",
+        nodeId: target?.id || "",
+      });
+    }
+
+    if (hasAudio !== false) {
+      const lufs = typeof mediaCheck.loudnessLufs === "number" && Number.isFinite(mediaCheck.loudnessLufs)
+        ? mediaCheck.loudnessLufs
+        : null;
+      const truePeak = typeof mediaCheck.truePeakDbfs === "number" && Number.isFinite(mediaCheck.truePeakDbfs)
+        ? mediaCheck.truePeakDbfs
+        : null;
+      if (lufs !== null) {
+        if (lufs < -20) {
+          craftChecks.push({
+            id: "loudness_health",
+            title: `整片响度偏轻（${lufs.toFixed(1)} LUFS）`,
+            severity: "yellow",
+            detail: `实测集成响度 ${lufs.toFixed(1)} LUFS${truePeak !== null ? `（真峰值 ${truePeak.toFixed(1)} dBFS）` : ""}，低于抖音/红果手机端常见 -14 ~ -16 LUFS；建议在时间线开启「响度均衡」重新导出。`,
+            nodeId: target?.id || "",
+          });
+        } else if (lufs > -10 || (truePeak !== null && truePeak > -0.5)) {
+          craftChecks.push({
+            id: "loudness_health",
+            title: `整片响度偏高/存在削波风险（${lufs.toFixed(1)} LUFS）`,
+            severity: "yellow",
+            detail: `实测集成响度 ${lufs.toFixed(1)} LUFS${truePeak !== null ? `（真峰值 ${truePeak.toFixed(1)} dBFS）` : ""}，建议开启时间线「响度均衡」或压低峰值至 -1.5 dBFS 以下。`,
+            nodeId: target?.id || "",
+          });
+        } else {
+          craftChecks.push({
+            id: "loudness_health",
+            title: `整片响度适中（${lufs.toFixed(1)} LUFS）`,
+            severity: "pass",
+            detail: `实测集成响度 ${lufs.toFixed(1)} LUFS${truePeak !== null ? `（真峰值 ${truePeak.toFixed(1)} dBFS）` : ""}，适合手机端竖屏外放。`,
+            nodeId: target?.id || "",
+          });
+        }
+      }
+    }
+  }
 
   const episodes = Array.isArray(siblingCanvases) ? siblingCanvases : [];
   if (episodes.length > 1) {

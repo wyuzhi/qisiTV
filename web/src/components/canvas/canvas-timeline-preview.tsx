@@ -188,6 +188,7 @@ export function CanvasTimelinePreview({
         ? TIMELINE_FPS_OPTIONS.map((fps) => ({ value: fps, label: `${fps} fps` }))
         : [...TIMELINE_FPS_OPTIONS.map((fps) => ({ value: fps, label: `${fps} fps` })), { value: currentFps, label: `${currentFps} fps` }];
     const burnSubtitles = output?.burnSubtitles !== false;
+    const normalizeLoudness = output?.normalizeLoudness === true;
 
     return (
         <div className="canvas-timeline-preview flex items-center gap-3 border-b px-4 py-2" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
@@ -281,6 +282,15 @@ export function CanvasTimelinePreview({
                                 onChange={(checked) => onUpdateOutput({ ...(output || {}), burnSubtitles: checked })}
                             />
                             <span className="font-medium" style={{ color: theme.node.muted }}>烧录字幕</span>
+                        </label>
+                        <label className="inline-flex cursor-pointer items-center gap-1.5">
+                            <Switch
+                                size="small"
+                                aria-label="响度均衡"
+                                checked={normalizeLoudness}
+                                onChange={(checked) => onUpdateOutput({ ...(output || {}), normalizeLoudness: checked })}
+                            />
+                            <span className="font-medium" style={{ color: theme.node.muted }}>响度均衡</span>
                         </label>
                         {burnSubtitles ? (
                             <span className="inline-flex items-center gap-1.5">

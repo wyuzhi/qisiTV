@@ -31,6 +31,9 @@ func Compile(project Project, sources []SourceMeta, opts Options) (*Plan, error)
 		if opts.SubtitleStyle == nil {
 			opts.SubtitleStyle = project.Output.SubtitleStyle
 		}
+		if opts.NormalizeLoudness == nil {
+			opts.NormalizeLoudness = project.Output.NormalizeLoudness
+		}
 	}
 	opts, err := NormalizeOptions(opts)
 	if err != nil {
@@ -53,12 +56,13 @@ func Compile(project Project, sources []SourceMeta, opts Options) (*Plan, error)
 	plan := &Plan{
 		Version: PlanVersion,
 		Output: Output{
-			Width:         opts.Width,
-			Height:        opts.Height,
-			FPS:           opts.FPS,
-			SampleRate:    opts.SampleRate,
-			BurnSubtitles: *opts.BurnSubtitles,
-			SubtitleStyle: normalizeSubtitleStyleOptions(opts.SubtitleStyle),
+			Width:             opts.Width,
+			Height:            opts.Height,
+			FPS:               opts.FPS,
+			SampleRate:        opts.SampleRate,
+			BurnSubtitles:     *opts.BurnSubtitles,
+			SubtitleStyle:     normalizeSubtitleStyleOptions(opts.SubtitleStyle),
+			NormalizeLoudness: opts.NormalizeLoudness != nil && *opts.NormalizeLoudness,
 		},
 	}
 

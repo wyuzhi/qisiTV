@@ -56,12 +56,15 @@ type MediaResult struct {
 	HasAudio         bool                   `json:"hasAudio"`
 	Content          []MediaPart            `json:"content"`
 	BlackIntervals   []MediaInterval        `json:"blackIntervals,omitempty"`
+	FreezeIntervals  []MediaInterval        `json:"freezeIntervals,omitempty"`
 	SilenceIntervals []MediaInterval        `json:"silenceIntervals,omitempty"`
 	SilenceDetection *MediaSilenceDetection `json:"silenceDetection,omitempty"`
 	SceneCutsMs      []int64                `json:"sceneCutsMs,omitempty"`
 	SceneDetection   *MediaSceneDetection   `json:"sceneDetection,omitempty"`
 	MeanDB           *float64               `json:"meanDb,omitempty"`
 	PeakDB           *float64               `json:"peakDb,omitempty"`
+	LoudnessLUFS     *float64               `json:"loudnessLufs,omitempty"`
+	TruePeakDBFS     *float64               `json:"truePeakDbfs,omitempty"`
 	Note             string                 `json:"note,omitempty"`
 	Evidence         []string               `json:"evidence,omitempty"`
 	Image            *MediaImageRead        `json:"image,omitempty"`
@@ -444,7 +447,8 @@ func runMedia(opCtx *Context, operation string, raw json.RawMessage) (any, error
 		if index == 0 {
 			result = part
 		} else if mode == "check" {
-			result.BlackIntervals, result.MeanDB, result.PeakDB = part.BlackIntervals, part.MeanDB, part.PeakDB
+			result.BlackIntervals, result.FreezeIntervals = part.BlackIntervals, part.FreezeIntervals
+			result.MeanDB, result.PeakDB, result.LoudnessLUFS, result.TruePeakDBFS = part.MeanDB, part.PeakDB, part.LoudnessLUFS, part.TruePeakDBFS
 			result.SilenceIntervals, result.SilenceDetection, result.Note = part.SilenceIntervals, part.SilenceDetection, part.Note
 		} else {
 			result.Content = append(result.Content, part.Content...)
@@ -508,8 +512,12 @@ func (p preparedMedia) read(ctx context.Context, operation string, args mediaArg
 			return MediaResult{}, err
 		}
 		command := []string{"-nostdin", "-hide_banner", "-ss", mediaSeconds(args.StartMs), "-i", input, "-t", mediaSeconds(args.EndMs - args.StartMs)}
+		hasFilterListing := mediatools.SupportsFFmpegFilter(bin, "null")
 		if facts.HasVideo {
 			vf := "blackdetect=d=0.15:pix_th=0.1"
+			if !hasFilterListing || mediatools.SupportsFFmpegFilter(bin, "freezedetect") {
+				vf += ",freezedetect=n=-60dB:d=1.0"
+			}
 			if opts.detectScenes {
 				vf = fmt.Sprintf("trim=duration=%s,%s,select='gt(scene,%s)*lt(selected_n,%d)',showinfo",
 					mediaSeconds(args.EndMs-args.StartMs),
@@ -525,6 +533,9 @@ func (p preparedMedia) read(ctx context.Context, operation string, args mediaArg
 				strconv.FormatFloat(opts.silenceNoiseDB, 'f', -1, 64),
 				mediaSeconds(int64(opts.silenceMinMs)),
 			)
+			if !hasFilterListing || mediatools.SupportsFFmpegFilter(bin, "ebur128") {
+				af += ",ebur128=peak=true:framelog=quiet"
+			}
 			command = append(command, "-af", af)
 		}
 		output, err := mediaCommand(ctx, bin, append(command, "-f", "null", "-")...)
@@ -533,6 +544,9 @@ func (p preparedMedia) read(ctx context.Context, operation string, args mediaArg
 		}
 		logText := string(output)
 		result.BlackIntervals, result.MeanDB, result.PeakDB = parseMediaChecks(logText, args.StartMs)
+		if facts.HasVideo {
+			result.FreezeIntervals = parseMediaFreeze(logText, args.StartMs, args.EndMs)
+		}
 		if facts.HasVideo && opts.detectScenes {
 			result.SceneCutsMs = parseMediaSceneCuts(logText, args.StartMs, args.EndMs, maxMediaSceneCuts)
 			result.SceneDetection = &MediaSceneDetection{Threshold: opts.sceneThreshold, TimestampKind: "source_time"}
@@ -540,8 +554,9 @@ func (p preparedMedia) read(ctx context.Context, operation string, args mediaArg
 		if facts.HasAudio {
 			result.SilenceIntervals = parseMediaSilence(logText, args.StartMs, args.EndMs)
 			result.SilenceDetection = &MediaSilenceDetection{NoiseDB: opts.silenceNoiseDB, MinimumDurationMs: int64(opts.silenceMinMs), TimestampKind: "source_time"}
+			result.LoudnessLUFS, result.TruePeakDBFS = parseMediaLoudness(logText)
 		}
-		result.Note = "客观测量：黑屏可能是有意设计；存在音轨不代表有声音；音量不能判断声音内容。静音区间与切点均限定在本次请求内，以原素材时间表示，仅供寻找候选停顿与镜头切点，不是词时间戳；裁剪后用 media.inspect audio 实际听取再确认切点。"
+		result.Note = "客观测量：黑屏、静帧或静音可能是有意设计；存在音轨不代表有声音；音量与集成响度不能判断声音内容。静音、静帧与切点均限定在本次请求内，以原素材时间表示，仅供排查冻帧/停顿与镜头切点，不是词时间戳；裁剪或审片后仍需实际听看确认。"
 		return result, nil
 	}
 	mode := args.Mode
@@ -653,7 +668,10 @@ func selfContainedMedia(path string) bool {
 }
 
 var mediaBlackPattern = regexp.MustCompile(`black_start:([\d.]+) black_end:([\d.]+) black_duration:([\d.]+)`)
+var mediaFreezePattern = regexp.MustCompile(`freeze_(start|end):\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)`)
 var mediaVolumePattern = regexp.MustCompile(`(mean|max)_volume: ([-\d.]+) dB`)
+var mediaLoudnessIntegratedPattern = regexp.MustCompile(`(?m)^\s*I:\s*([-+]?\d+(?:\.\d+)?)\s*LUFS\b`)
+var mediaLoudnessPeakPattern = regexp.MustCompile(`(?m)^\s*Peak:\s*([-+]?\d+(?:\.\d+)?)\s*dBFS\b`)
 var mediaSilencePattern = regexp.MustCompile(`silence_(start|end):\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)`)
 var mediaSceneCutPattern = regexp.MustCompile(`\[(?:Parsed_)?showinfo[^\]]*\][^\r\n]*\bpts_time:\s*([-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?)`)
 
@@ -684,7 +702,7 @@ func parseMediaSceneCuts(log string, startMs, endMs int64, maxCuts int) []int64 
 	return cuts
 }
 
-func parseMediaSilence(log string, startMs, endMs int64) []MediaInterval {
+func parseMediaIntervals(pattern *regexp.Regexp, log string, startMs, endMs int64, round bool) []MediaInterval {
 	intervals := []MediaInterval{}
 	start := int64(-1)
 	appendInterval := func(from, to int64) {
@@ -698,9 +716,9 @@ func parseMediaSilence(log string, startMs, endMs int64) []MediaInterval {
 			intervals = append(intervals, MediaInterval{from, to})
 		}
 	}
-	for _, match := range mediaSilencePattern.FindAllStringSubmatch(log, -1) {
+	for _, match := range pattern.FindAllStringSubmatch(log, -1) {
 		seconds, err := strconv.ParseFloat(match[2], 64)
-		if err != nil {
+		if err != nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
 			continue
 		}
 		if seconds < 0 {
@@ -711,7 +729,11 @@ func parseMediaSilence(log string, startMs, endMs int64) []MediaInterval {
 		}
 		// FFmpeg processes a seeked interval with local timestamps. Clamp any
 		// decoder padding to the authorized requested source interval.
-		at := startMs + int64(seconds*1000)
+		offset := int64(seconds * 1000)
+		if round {
+			offset = int64(math.Round(seconds * 1000))
+		}
+		at := startMs + offset
 		if at < startMs {
 			at = startMs
 		}
@@ -727,12 +749,16 @@ func parseMediaSilence(log string, startMs, endMs int64) []MediaInterval {
 			start = -1
 		}
 	}
-	// Some decoders omit the final end event; a reported silence_start has
-	// already met FFmpeg's minimum duration, so close it at the request end.
+	// Some decoders omit the final end event; a reported start has already met
+	// FFmpeg's minimum duration, so close it at the request end.
 	if start >= 0 {
 		appendInterval(start, endMs)
 	}
 	return intervals
+}
+
+func parseMediaSilence(log string, startMs, endMs int64) []MediaInterval {
+	return parseMediaIntervals(mediaSilencePattern, log, startMs, endMs, false)
 }
 
 func parseMediaChecks(log string, startMs int64) ([]MediaInterval, *float64, *float64) {
@@ -754,4 +780,27 @@ func parseMediaChecks(log string, startMs int64) ([]MediaInterval, *float64, *fl
 		}
 	}
 	return intervals, mean, peak
+}
+
+func parseMediaFreeze(log string, startMs, endMs int64) []MediaInterval {
+	intervals := parseMediaIntervals(mediaFreezePattern, log, startMs, endMs, true)
+	if len(intervals) == 0 {
+		return nil
+	}
+	return intervals
+}
+
+func parseMediaLoudness(log string) (*float64, *float64) {
+	var lufs, peak *float64
+	if matches := mediaLoudnessIntegratedPattern.FindAllStringSubmatch(log, -1); len(matches) > 0 {
+		if v, err := strconv.ParseFloat(matches[len(matches)-1][1], 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			lufs = &v
+		}
+	}
+	if matches := mediaLoudnessPeakPattern.FindAllStringSubmatch(log, -1); len(matches) > 0 {
+		if v, err := strconv.ParseFloat(matches[len(matches)-1][1], 64); err == nil && !math.IsNaN(v) && !math.IsInf(v, 0) {
+			peak = &v
+		}
+	}
+	return lufs, peak
 }

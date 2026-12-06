@@ -13,9 +13,11 @@ import {
     SHOT_FAILURE_REASONS,
 } from "../../plugin-packages/beeftv-plugin-drama-delivery/client/compliance-engine.js";
 import {
+    buildOmniReviewSegments,
     focusCanvasNode,
     loadDeliveryContext,
     probeTargetVideoMedia,
+    runOmniDirectorReview,
     synthesizeAndSaveWeChatProofVideo,
     unwrapCanvasGetResponse,
     waitForRenderTask,
@@ -42,6 +44,7 @@ describe("beeftv-plugin-drama-delivery", () => {
         expect(() => assertPluginOpPermission(pkg.name, perms, "canvas.video.add_label")).not.toThrow();
         expect(() => assertPluginOpPermission(pkg.name, perms, "canvas.timeline.render_adhoc")).not.toThrow();
         expect(() => assertPluginOpPermission(pkg.name, perms, "media.check")).not.toThrow();
+        expect(() => assertPluginOpPermission(pkg.name, perms, "media.review")).not.toThrow();
         expect(() => assertPluginOpPermission(pkg.name, perms, "file.export")).not.toThrow();
     });
 
@@ -526,5 +529,118 @@ describe("beeftv-plugin-drama-delivery", () => {
         expect(draft.markdown).toContain("老城区旧表铺");
         expect(draft.markdown).not.toContain("无关项目角色");
         expect(draft.markdown).not.toContain("其他剧组道具");
+    });
+
+    test("evaluates freezeIntervals & loudnessLufs from media.check and runs segmented Omni director review", async () => {
+        const canvasDoc = {
+            id: "canvas-quality",
+            title: "旧表铺的秘密",
+            nodes: [
+                {
+                    id: "vid-master",
+                    type: "video",
+                    title: "成片 · AI生成",
+                    metadata: {
+                        derivedKind: "video_label",
+                        labelText: "AI生成",
+                        durationMs: 31_000,
+                        naturalWidth: 1080,
+                        naturalHeight: 1920,
+                        storageKey: "resource:res-master",
+                    },
+                },
+            ],
+        };
+        const evalResult = evaluateComplianceAndCraft({
+            platform: "hongguo-douyin",
+            canvasDoc,
+            mediaOverview: { durationMs: 31_000, hasAudio: true, source: { version: "sha256:v1" } },
+            mediaCheck: {
+                blackIntervals: [],
+                silenceIntervals: [{ startMs: 27_100, endMs: 31_000 }],
+                freezeIntervals: [
+                    { startMs: 300, endMs: 2_500 },
+                    { startMs: 25_200, endMs: 30_800 },
+                ],
+                loudnessLufs: -23.6,
+                truePeakDbfs: -8.4,
+            },
+        });
+        const freezeCheck = evalResult.craftChecks.find((c: { id: string }) => c.id === "freeze_health");
+        const loudCheck = evalResult.craftChecks.find((c: { id: string }) => c.id === "loudness_health");
+        const audioCheck = evalResult.admissionChecks.find((c: { id: string }) => c.id === "audio_health");
+        expect(freezeCheck?.severity).toBe("yellow");
+        expect(freezeCheck?.detail).toContain("00:25–00:30");
+        expect(freezeCheck?.detail).toContain("5.6 秒");
+        expect(loudCheck?.severity).toBe("yellow");
+        expect(loudCheck?.detail).toContain("-23.6 LUFS");
+        expect(audioCheck?.severity).toBe("yellow");
+
+        const plan31 = buildOmniReviewSegments(31_000);
+        expect(plan31.truncated).toBe(false);
+        expect(plan31.segments.length).toBe(3);
+        expect(plan31.reviewedUntilMs).toBe(31_000);
+
+        const planLong = buildOmniReviewSegments(120_000);
+        expect(planLong.truncated).toBe(true);
+        expect(planLong.segments.length).toBe(6);
+
+        const calls: Array<{ startMs: number; endMs: number }> = [];
+        const stubHost = {
+            ops: {
+                async call(op: string, params: Record<string, unknown>) {
+                    expect(op).toBe("media.review");
+                    expect(params.mode).toBe("video");
+                    expect(params.expectedVersion).toBe("sha256:v1");
+                    calls.push({ startMs: Number(params.startMs), endMs: Number(params.endMs) });
+                    return {
+                        review: {
+                            model: "qwen3.8-omni-flash",
+                            requestId: `req-${calls.length}`,
+                            observations: `片段 ${calls.length} 发现静帧与缺雨声。`,
+                        },
+                    };
+                },
+            },
+        };
+        const omni = await runOmniDirectorReview({
+            host: stubHost,
+            canvasId: "canvas-quality",
+            nodeId: "vid-master",
+            mediaOverview: { durationMs: 31_000, source: { version: "sha256:v1" } },
+        });
+        expect(omni.model).toBe("qwen3.8-omni-flash");
+        expect(omni.segments).toHaveLength(3);
+        expect(calls[0]).toEqual({ startMs: 0, endMs: 12_000 });
+        expect(calls[2].endMs).toBe(31_000);
+
+        const md = buildComplianceDeliveryReportMarkdown({
+            canvasDoc,
+            evaluation: evalResult,
+            omniReview: omni,
+        });
+        expect(md).toContain("AI 导演音画审片意见（qwen3.8-omni-flash）");
+        expect(md).toContain("片段 1 发现静帧与缺雨声。");
+
+        // Early cancellation stops further paid media.review calls after segment 1.
+        let cancelledCalls = 0;
+        let abortNow = false;
+        const cancelledOutcome = await runOmniDirectorReview({
+            host: {
+                ops: {
+                    async call() {
+                        cancelledCalls += 1;
+                        abortNow = true;
+                        return { review: { model: "qwen3.8-omni-flash", observations: "seg1" } };
+                    },
+                },
+            },
+            canvasId: "canvas-quality",
+            nodeId: "vid-master",
+            mediaOverview: { durationMs: 31_000, source: { version: "sha256:v1" } },
+            isCancelled: () => abortNow,
+        });
+        expect(cancelledOutcome.cancelled).toBe(true);
+        expect(cancelledCalls).toBe(1);
     });
 });

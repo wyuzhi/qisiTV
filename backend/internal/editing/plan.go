@@ -108,21 +108,23 @@ type SourceMeta struct {
 }
 
 type Options struct {
-	Width         int                   `json:"width"`
-	Height        int                   `json:"height"`
-	FPS           int                   `json:"fps"`
-	SampleRate    int                   `json:"sampleRate"`
-	BurnSubtitles *bool                 `json:"burnSubtitles"`
-	SubtitleStyle *SubtitleStyleOptions `json:"subtitleStyle,omitempty"`
+	Width             int                   `json:"width"`
+	Height            int                   `json:"height"`
+	FPS               int                   `json:"fps"`
+	SampleRate        int                   `json:"sampleRate"`
+	BurnSubtitles     *bool                 `json:"burnSubtitles"`
+	SubtitleStyle     *SubtitleStyleOptions `json:"subtitleStyle,omitempty"`
+	NormalizeLoudness *bool                 `json:"normalizeLoudness,omitempty"`
 }
 
 type Output struct {
-	Width         int                   `json:"width"`
-	Height        int                   `json:"height"`
-	FPS           int                   `json:"fps"`
-	SampleRate    int                   `json:"sampleRate"`
-	BurnSubtitles bool                  `json:"burnSubtitles"`
-	SubtitleStyle *SubtitleStyleOptions `json:"subtitleStyle,omitempty"`
+	Width             int                   `json:"width"`
+	Height            int                   `json:"height"`
+	FPS               int                   `json:"fps"`
+	SampleRate        int                   `json:"sampleRate"`
+	BurnSubtitles     bool                  `json:"burnSubtitles"`
+	SubtitleStyle     *SubtitleStyleOptions `json:"subtitleStyle,omitempty"`
+	NormalizeLoudness bool                  `json:"normalizeLoudness,omitempty"`
 }
 
 // Plan is the versioned semantic timeline render plan.

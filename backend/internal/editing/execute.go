@@ -104,6 +104,7 @@ func (r *Renderer) Render(ctx context.Context, plan *Plan, progress Progress) (R
 		VideoCodecArgs:    mediatools.PreferredH264VideoArgs(ffmpegBin, "veryfast", "23", "6M", "10M"),
 		ProtocolWhitelist: "file,pipe",
 		ProgressPipe:      "pipe:1",
+		DisableLoudnorm:   hasFilterListing && !mediatools.SupportsFFmpegFilter(ffmpegBin, "loudnorm"),
 	}
 	if plan.Output.BurnSubtitles && plan.SubtitleSRT != "" && hasFilterListing && !mediatools.SupportsFFmpegFilter(ffmpegBin, "subtitles") {
 		overlays, overlayErr := RasterizeSubtitleOverlays(workDir, *plan)

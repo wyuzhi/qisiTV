@@ -65,6 +65,14 @@ export function wrapSubtitleLines(
                 while (breakAt > start + 1 && breakAt < chars.length && NO_LINE_START_PUNCTUATION.has(chars[breakAt])) {
                     breakAt -= 1;
                 }
+                if (
+                    breakAt > start + 2 &&
+                    breakAt + 1 < chars.length &&
+                    CJK_PREFERRED_BREAK_PUNCTUATION.has(chars[breakAt + 1]) &&
+                    !NO_LINE_START_PUNCTUATION.has(chars[breakAt - 1])
+                ) {
+                    breakAt -= 1;
+                }
             }
             lines.push(chars.slice(start, breakAt).join("").trimEnd());
             start = breakAt;

@@ -354,3 +354,154 @@ export async function synthesizeAndSaveWeChatProofVideo({
   const summary = `已本地合成并保存 ${filename}（时长 ${formatDurationClock(timeline.durationMs)}，1080×1920 MP4，0 元本地渲染）`;
   return { status: "saved", filename, summary, durationMs: timeline.durationMs, resourceId: done.resourceId };
 }
+
+const OMNI_SEGMENT_WINDOW_MS = 12_000;
+const OMNI_SEGMENT_OVERLAP_MS = 1_000;
+const OMNI_MAX_SEGMENTS = 6;
+
+const OMNI_DIRECTOR_REVIEW_PROMPT = [
+  "请你作为严格的竖屏微短剧导演与平台审片剪辑师，同时看画面并听音轨，只挑真实可返工的问题（不要客气，不要泛泛夸奖）：",
+  "1. 画面穿帮与连续性：人物面部/服装/眼镜/道具/场景是否突变、变形、静帧不动、卡顿或强反光过曝？旁白说的内容和画面是否对得上？",
+  "2. 字幕与角标：烧录字幕有没有错漏字、亮区看不清、断行别扭、和配音不同步？",
+  "3. 音轨体验：配音语气/口型配合、BGM 平衡、环境音/动作音效（如雨声/脚步/开关声）是否缺失、有没有突兀静音空档？",
+  "4. 节奏与完播率：按竖屏短剧标准，前 3 秒钩子、中段推进和结尾落点有哪些必须返工的地方？",
+  "请按时间点（相对本片段起点的秒数）简洁分条列出具体问题和改法。",
+].join("\n");
+
+export function buildOmniReviewSegments(durationMs, { maxSegments = OMNI_MAX_SEGMENTS } = {}) {
+  const totalMs = Math.max(0, Math.round(Number(durationMs || 0)));
+  if (totalMs <= 0) return { segments: [], reviewedUntilMs: 0, truncated: false };
+  if (totalMs <= OMNI_SEGMENT_WINDOW_MS) {
+    return {
+      segments: [{ startMs: 0, endMs: totalMs, rangeLabel: `${formatDurationClock(0)}–${formatDurationClock(totalMs)}` }],
+      reviewedUntilMs: totalMs,
+      truncated: false,
+    };
+  }
+  const stepMs = OMNI_SEGMENT_WINDOW_MS - OMNI_SEGMENT_OVERLAP_MS;
+  const segments = [];
+  let cursor = 0;
+  while (cursor < totalMs && segments.length < maxSegments) {
+    let endMs = Math.min(totalMs, cursor + OMNI_SEGMENT_WINDOW_MS);
+    // Avoid a tiny <=2s tail segment by stretching the window up to media.review's 15s limit.
+    if (totalMs - endMs > 0 && totalMs - endMs <= 3_000 && endMs - cursor + (totalMs - endMs) <= 15_000) {
+      endMs = totalMs;
+    }
+    segments.push({
+      startMs: cursor,
+      endMs,
+      rangeLabel: `${formatDurationClock(cursor)}–${formatDurationClock(endMs)}`,
+    });
+    if (endMs >= totalMs) break;
+    cursor += stepMs;
+  }
+  const reviewedUntilMs = segments.length ? segments[segments.length - 1].endMs : 0;
+  return {
+    segments,
+    reviewedUntilMs,
+    truncated: reviewedUntilMs < totalMs,
+  };
+}
+
+export async function runOmniDirectorReview({
+  host,
+  canvasId,
+  nodeId,
+  mediaOverview,
+  onProgress,
+  isCancelled,
+  maxSegments = OMNI_MAX_SEGMENTS,
+}) {
+  if (!canvasId || !nodeId) {
+    throw new Error("请先选择需要审片的目标成片视频");
+  }
+  const cancelled = () => Boolean(typeof isCancelled === "function" && isCancelled());
+  if (cancelled()) {
+    return {
+      cancelled: true,
+      model: "",
+      totalDurationMs: 0,
+      reviewedUntilMs: 0,
+      truncated: false,
+      segments: [],
+      reviewedAt: new Date().toISOString(),
+    };
+  }
+  let overview = mediaOverview;
+  if (!overview?.source?.version || !overview?.durationMs) {
+    overview = await host.ops.call("media.overview", { canvasId, nodeId });
+  }
+  if (cancelled()) {
+    return {
+      cancelled: true,
+      model: "",
+      totalDurationMs: Number(overview?.durationMs || 0),
+      reviewedUntilMs: 0,
+      truncated: false,
+      segments: [],
+      reviewedAt: new Date().toISOString(),
+    };
+  }
+  const version = String(overview?.source?.version || "").trim();
+  const totalDurationMs = Number(overview?.durationMs || 0);
+  if (!version || totalDurationMs <= 0) {
+    throw new Error("无法读取目标视频的版本或时长，请确认成片已渲染完成");
+  }
+  const plan = buildOmniReviewSegments(totalDurationMs, { maxSegments });
+  const results = [];
+  let resolvedModel = "";
+  for (let i = 0; i < plan.segments.length; i += 1) {
+    if (cancelled()) {
+      return {
+        cancelled: true,
+        model: resolvedModel || "多模态审片模型",
+        totalDurationMs,
+        reviewedUntilMs: results.length ? results[results.length - 1].endMs : 0,
+        truncated: true,
+        segments: results,
+        reviewedAt: new Date().toISOString(),
+      };
+    }
+    const seg = plan.segments[i];
+    onProgress?.(`正在用 AI 导演审片（${i + 1}/${plan.segments.length}：${seg.rangeLabel}）...`);
+    const res = await host.ops.call("media.review", {
+      canvasId,
+      nodeId,
+      expectedVersion: version,
+      startMs: seg.startMs,
+      endMs: seg.endMs,
+      mode: "video",
+      question: OMNI_DIRECTOR_REVIEW_PROMPT,
+    });
+    if (cancelled()) {
+      return {
+        cancelled: true,
+        model: resolvedModel || "多模态审片模型",
+        totalDurationMs,
+        reviewedUntilMs: results.length ? results[results.length - 1].endMs : 0,
+        truncated: true,
+        segments: results,
+        reviewedAt: new Date().toISOString(),
+      };
+    }
+    const review = res?.review || res || {};
+    if (review.model && !resolvedModel) resolvedModel = String(review.model);
+    results.push({
+      startMs: seg.startMs,
+      endMs: seg.endMs,
+      rangeLabel: seg.rangeLabel,
+      model: String(review.model || resolvedModel || ""),
+      requestId: String(review.requestId || ""),
+      observations: String(review.observations || "").trim(),
+    });
+  }
+  return {
+    cancelled: false,
+    model: resolvedModel || "多模态审片模型",
+    totalDurationMs,
+    reviewedUntilMs: plan.reviewedUntilMs,
+    truncated: plan.truncated,
+    segments: results,
+    reviewedAt: new Date().toISOString(),
+  };
+}

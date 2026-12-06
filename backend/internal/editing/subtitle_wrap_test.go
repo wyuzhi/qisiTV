@@ -43,3 +43,15 @@ func TestWrapSubtitleTextBalancesTwoLineChineseWithoutOrphanTail(t *testing.T) {
 		t.Fatalf("orphan tail detected in %q (line2=%q)", got, lines[1])
 	}
 }
+
+func TestWrapSubtitleTextAvoidsSingleCharBeforeClauseComma(t *testing.T) {
+	style := ResolveSubtitleStyle(nil)
+	got := wrapSubtitleText("暴雨夜送来一块停了十年的表，从来都不是为了修表。", 1080, 1920, style)
+	lines := strings.Split(got, "\n")
+	if len(lines) < 2 {
+		t.Fatalf("expected wrapped lines, got %q", got)
+	}
+	if strings.HasPrefix(lines[1], "表，") {
+		t.Fatalf("line 2 stranded a single character before comma: %q", got)
+	}
+}

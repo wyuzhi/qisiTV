@@ -2238,6 +2238,9 @@
             "height": {
               "type": "integer"
             },
+            "normalizeLoudness": {
+              "type": "boolean"
+            },
             "sampleRate": {
               "type": "integer"
             },
@@ -2355,6 +2358,9 @@
                 },
                 "height": {
                   "type": "integer"
+                },
+                "normalizeLoudness": {
+                  "type": "boolean"
                 },
                 "subtitleStyle": {
                   "properties": {
@@ -2488,6 +2494,9 @@
             "height": {
               "type": "integer"
             },
+            "normalizeLoudness": {
+              "type": "boolean"
+            },
             "sampleRate": {
               "type": "integer"
             },
@@ -2567,6 +2576,9 @@
             },
             "height": {
               "type": "integer"
+            },
+            "normalizeLoudness": {
+              "type": "boolean"
             },
             "sampleRate": {
               "type": "integer"
@@ -2718,6 +2730,9 @@
                 },
                 "height": {
                   "type": "integer"
+                },
+                "normalizeLoudness": {
+                  "type": "boolean"
                 },
                 "subtitleStyle": {
                   "properties": {

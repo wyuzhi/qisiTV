@@ -13,9 +13,11 @@ import {
   loadDeliveryContext,
   notifyHost,
   resolveExportIgnoredRedIds,
+  runOmniDirectorReview,
   saveBlobWithHost,
   synthesizeAndSaveWeChatProofVideo,
 } from "./host-adapter.js";
+import { renderOmniReviewSection } from "./omni-review-section.js";
 import { renderWeChatProofSlides } from "./proof-slides.js";
 
 function sanitizeFilenamePart(name) {
@@ -76,6 +78,8 @@ export function createDramaDeliveryPanel(React, host) {
       proofVideoExported: false,
     });
     const [proofSummary, setProofSummary] = React.useState("");
+    const [omniReview, setOmniReview] = React.useState(null);
+    const [omniError, setOmniError] = React.useState("");
     const [defectNotes, setDefectNotes] = React.useState([]);
     const [selectedDefectNodeId, setSelectedDefectNodeId] = React.useState("");
     const [selectedDefectCode, setSelectedDefectCode] = React.useState("identity");
@@ -83,12 +87,19 @@ export function createDramaDeliveryPanel(React, host) {
 
     const mountedRef = React.useRef(true);
     const refreshSeqRef = React.useRef(0);
+    const omniRunSeqRef = React.useRef(0);
     const activeCanvasRef = React.useRef(canvasId);
+    const activeVideoRef = React.useRef(selectedVideoId);
+
+    React.useEffect(() => {
+      activeVideoRef.current = selectedVideoId;
+    }, [selectedVideoId]);
 
     React.useEffect(() => {
       mountedRef.current = true;
       return () => {
         mountedRef.current = false;
+        omniRunSeqRef.current += 1;
       };
     }, []);
 
@@ -120,10 +131,13 @@ export function createDramaDeliveryPanel(React, host) {
       [canvasId],
     );
 
-    // 切换画布时清空与上一集绑定的全部交互状态，防止跨集串台。
+    // 切换画布时清空与上一集绑定的全部交互状态，防止跨集串台并中止在途审片循环。
     React.useEffect(() => {
       activeCanvasRef.current = canvasId;
+      activeVideoRef.current = "";
+      omniRunSeqRef.current += 1;
       setCtxData(null);
+      setBusyAction("");
       setError("");
       setSelectedVideoId("");
       setIgnoreWarnings(false);
@@ -133,6 +147,8 @@ export function createDramaDeliveryPanel(React, host) {
         proofVideoExported: false,
       });
       setProofSummary("");
+      setOmniReview(null);
+      setOmniError("");
       setDefectNotes([]);
       setSelectedDefectNodeId("");
       setDefectComment("");
@@ -157,8 +173,57 @@ export function createDramaDeliveryPanel(React, host) {
     }, [ctxData, platform, ignoreWarnings, manualConfirmations]);
 
     const handleSelectVideo = async (nextId) => {
+      if (busyAction) return;
+      omniRunSeqRef.current += 1;
+      activeVideoRef.current = nextId;
       setSelectedVideoId(nextId);
+      setOmniReview(null);
+      setOmniError("");
       await runRefresh(nextId);
+    };
+
+    const handleRunOmniReview = async () => {
+      if (!canvasId || !ctxData?.chosenVideo) {
+        notifyHost(host, "请先选择需要审片的成片视频", "info");
+        return;
+      }
+      const targetCanvasId = canvasId;
+      const targetVideoId = ctxData.chosenVideo.id;
+      const seq = ++omniRunSeqRef.current;
+      const isStale = () =>
+        !mountedRef.current ||
+        activeCanvasRef.current !== targetCanvasId ||
+        activeVideoRef.current !== targetVideoId ||
+        omniRunSeqRef.current !== seq;
+
+      setOmniError("");
+      setBusyAction("正在准备 AI 导演审片（同时看画面与听音轨）...");
+      try {
+        const result = await runOmniDirectorReview({
+          host,
+          canvasId: targetCanvasId,
+          nodeId: targetVideoId,
+          mediaOverview: ctxData.mediaOverview,
+          isCancelled: isStale,
+          onProgress: (msg) => {
+            if (!isStale()) setBusyAction(msg);
+          },
+        });
+        if (result?.cancelled || isStale()) return;
+        setOmniReview(result);
+        notifyHost(
+          host,
+          `AI 导演审片完成（${result.model}，共审 ${result.segments.length} 段）`,
+          "success",
+        );
+      } catch (err) {
+        if (isStale()) return;
+        const msg = err instanceof Error ? err.message : String(err);
+        setOmniError(msg);
+        notifyHost(host, `AI 导演审片未完成：${msg}`, "error");
+      } finally {
+        if (!isStale()) setBusyAction("");
+      }
     };
 
     const handleFocusNode = async (nodeId) => {
@@ -187,6 +252,9 @@ export function createDramaDeliveryPanel(React, host) {
           opacity: 0.9,
         });
         const newNodeId = res?.resultNodeId || res?.nodeId || "";
+        omniRunSeqRef.current += 1;
+        setOmniReview(null);
+        setOmniError("");
         notifyHost(host, "已免费本地生成带「AI生成」合规角标的新视频节点（原视频已保留）", "success");
         await runRefresh(newNodeId || selectedVideoId);
       } catch (err) {
@@ -251,6 +319,7 @@ export function createDramaDeliveryPanel(React, host) {
         ignoredRedIds,
         proofVideoSummary: proofSummary,
         shotDefectNotes: defectNotes,
+        omniReview,
       });
       const workName = sanitizeFilenamePart(ctxData.bible?.title || ctxData.canvasDoc?.title || "微短剧");
       const filename = `${workName}-合规体检与发行交付报告.md`;
@@ -512,6 +581,7 @@ export function createDramaDeliveryPanel(React, host) {
               "select",
               {
                 value: selectedVideoId,
+                disabled: loading || Boolean(busyAction),
                 onChange: (e) => handleSelectVideo(e.target.value),
                 style: {
                   width: "100%",
@@ -633,6 +703,18 @@ export function createDramaDeliveryPanel(React, host) {
             h("div", { style: { fontSize: 12, fontWeight: 700 } }, "二、制作工艺单（主体卡与设定集一致）"),
             evaluation.craftChecks.map(renderCheckRow),
           )
+        : null,
+
+      // Section 2.5: On-demand AI Director Review (Omni video + audio critique)
+      ctxData?.chosenVideo
+        ? renderOmniReviewSection(h, {
+            cardBox,
+            btnStyle,
+            busyAction,
+            omniReview,
+            omniError,
+            onRunOmniReview: handleRunOmniReview,
+          })
         : null,
 
       // Section 3: 7-code shot defect recorder

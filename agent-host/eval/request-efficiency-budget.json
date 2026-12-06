@@ -1,8 +1,8 @@
 {
   "minAdjacentPrefixCoverageRatio": 0.95,
   "maxHeaderChars": 3376,
-  "maxToolsChars": 25012,
-  "maxHeaderPlusToolsChars": 28387,
+  "maxToolsChars": 25090,
+  "maxHeaderPlusToolsChars": 28465,
   "toolChars": {
     "asset_entity_upsert": 1316,
     "asset_get": 176,
@@ -32,7 +32,7 @@
     "skill_script_run": 677,
     "web_fetch": 390,
     "web_search": 356,
-    "canvas_timeline_deliver": 2390,
+    "canvas_timeline_deliver": 2468,
     "plan_update": 487,
     "skill_load": 229,
     "tool_search": 646,
@@ -109,6 +109,11 @@
       "reason": "为 model.catalog 增加单模型明细参数 model 避免多能力目录截断",
       "maxToolsChars": 25012,
       "maxHeaderPlusToolsChars": 28387
+    },
+    {
+      "reason": "为时间线与渲染工具补充 normalizeLoudness 可选响度均衡开关参数",
+      "maxToolsChars": 25090,
+      "maxHeaderPlusToolsChars": 28465
     }
   ]
 }

@@ -11,6 +11,7 @@ export type CanonicalPlanOutput = {
     sampleRate: number;
     burnSubtitles: boolean;
     subtitleStyle?: TimelineSubtitleOutputStyle;
+    normalizeLoudness?: boolean;
 };
 
 export type CanonicalSegment = {
@@ -71,6 +72,7 @@ export type CanonicalPlanOptions = {
     sampleRate?: number;
     burnSubtitles?: boolean;
     subtitleStyle?: TimelineSubtitleOutputStyle;
+    normalizeLoudness?: boolean;
 };
 
 export const DURATION_TOLERANCE_MS = 100;
