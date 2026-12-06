@@ -23,7 +23,11 @@ const clips: TimelineClip[] = [
 ];
 
 function Harness() {
-    const [projectClips, setClips] = useState(() => slowRaf ? clips.map(clip => clip.id === "voice" ? { ...clip, startMs: 600, sourceStartMs: 2400 } : clip.id === "video" ? { ...clip, sourceStartMs: 1600 } : clip) : clips);
+    const crossfadeMode = new URLSearchParams(location.search).has("crossfade");
+    const [projectClips, setClips] = useState(() => crossfadeMode ? [
+        { ...clips[0], durationMs: 2000 },
+        { ...clips[0], id: "next", startMs: 2000, durationMs: 1500, sourceStartMs: 500, speed: 2, transitionIn: { type: "crossfade", durationMs: 500 } },
+    ] as TimelineClip[] : slowRaf ? clips.map(clip => clip.id === "voice" ? { ...clip, startMs: 600, sourceStartMs: 2400 } : clip.id === "video" ? { ...clip, sourceStartMs: 1600 } : clip) : clips);
     const [projectTracks, setTracks] = useState(tracks);
     const [playhead, setPlayhead] = useState(slowRaf ? 0 : 1000);
     const [seekSeq, setSeekSeq] = useState(0);
@@ -31,7 +35,7 @@ function Harness() {
     const [playing, setPlaying] = useState(false);
     const [burn, setBurn] = useState(true);
     const [error, setError] = useState("");
-    const previewMode = new URLSearchParams(location.search).has("preview");
+    const previewMode = crossfadeMode || new URLSearchParams(location.search).has("preview");
     const videoRef = useRef<HTMLVideoElement>(null);
     const active = projectClips.find(clip => clip.kind === "video" && playhead >= clip.startMs && playhead < clip.startMs + clip.durationMs);
     const { syncVideoMetadata } = useTimelinePreviewPlayback({ clips: previewMode ? [] : projectClips, tracks: projectTracks, nodes: [], playheadMs: playhead, seekSeq, playing, videoRef, activeVideoClipId: active?.id || null, onPlayheadChange: setPlayhead, onRequestPause: () => setPlaying(false), onPlaybackError: setError });
@@ -49,7 +53,7 @@ function Harness() {
         snapshot: () => ({ playing, playhead, error, audio: audioElements.map(audio => ({ src: audio.getAttribute("src"), currentTime: audio.currentTime, paused: audio.paused, muted: audio.muted, volume: audio.volume, readyState: audio.readyState, error: audio.error?.code || null })) }),
     } });
     return <main data-render-tick={tick}><button onClick={() => { setError(""); setPlaying(value => !value); }}>{playing ? "Pause" : "Play"}</button><output>{Math.round(playhead)}</output>{error ? <div role="alert">{error}</div> : null}
-        {previewMode ? <CanvasTimelinePreview clips={projectClips} tracks={projectTracks} nodes={[]} output={{ width: 480, height: 854, fps: 24, burnSubtitles: burn }} playheadMs={playhead} playing={false} theme={Object.values(canvasThemes)[0]} onTogglePlay={() => {}} onPlayheadChange={setPlayhead} onRequestPause={() => setPlaying(false)} /> : <video data-playback-video ref={videoRef} src="/video.mp4" preload="auto" onLoadedMetadata={() => syncVideoMetadata(true)} onCanPlay={() => syncVideoMetadata(false)} />}
+        {previewMode ? <CanvasTimelinePreview clips={projectClips} tracks={projectTracks} nodes={[]} output={{ width: 480, height: 854, fps: 24, burnSubtitles: burn }} playheadMs={playhead} seekSeq={seekSeq} playing={crossfadeMode && playing} theme={Object.values(canvasThemes)[0]} onTogglePlay={() => {}} onPlayheadChange={setPlayhead} onRequestPause={() => setPlaying(false)} /> : <video data-playback-video ref={videoRef} src="/video.mp4" preload="auto" onLoadedMetadata={() => syncVideoMetadata(true)} onCanPlay={() => syncVideoMetadata(false)} />}
     </main>;
 }
 const root = createRoot(document.getElementById("root")!);

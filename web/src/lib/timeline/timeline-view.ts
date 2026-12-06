@@ -52,6 +52,14 @@ export function getTimelineClipTitle(clip: TimelineClip, nodes: CanvasNodeData[]
         || ({ video: "视频片段", audio: "音频片段", image: "图片片段", subtitle: "字幕", text: "文字" }[clip.kind]);
 }
 
+export function getTimelinePreviewMediaSource(clip: TimelineClip, nodes: readonly CanvasNodeData[]) {
+    const direct = clip.directMedia;
+    const node = nodes.find((item) => item.id === clip.nodeId);
+    return direct
+        ? { storageKey: direct.storageKey || "", fallback: direct.url || direct.dataUrl || direct.content || "" }
+        : { storageKey: node?.metadata?.storageKey || "", fallback: node?.metadata?.content || "" };
+}
+
 /**
  * 统一画面片段解析：预览画面与播放时钟必须按同一顺序（可见轨道 → 轨道顺序 → 起点）
  * 决定当前时刻的活跃画面，避免多轨叠加图片/视频时预览与时钟各选各的导致光标卡死。

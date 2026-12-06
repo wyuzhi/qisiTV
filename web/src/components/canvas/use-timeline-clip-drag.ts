@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 
 import { useTimelineEdgeAutoScroll } from "@/components/canvas/use-timeline-edge-auto-scroll";
+import { effectiveClipSpeed, requiredSourceDurationMs } from "@/lib/timeline/timeline-canonical-plan";
 import { canPlaceAt, clampClipDurationByNeighbors, planClipMove, resolveLeftClampedClipMove } from "@/lib/timeline/timeline-placement";
 import { closeGapAfterEdgeTrim, planMultiClipMove, selectTrackRangeClips } from "@/lib/timeline/timeline-ripple";
 import { computeSnap } from "@/lib/timeline/timeline-snap";
@@ -107,13 +108,14 @@ export function useTimelineClipDrag({
         if (!clip) return;
         const rightEdgeMs = original.startMs + original.durationMs;
         const isImage = clip.kind === "image";
-        const minStartMs = isImage || clip.sourceStartMs === undefined ? 0 : Math.max(0, original.startMs - original.sourceStartMs);
+        const speed = isImage ? 1 : effectiveClipSpeed(clip.speed);
+        const minStartMs = isImage || clip.sourceStartMs === undefined ? 0 : Math.max(0, original.startMs - Math.floor(original.sourceStartMs / speed));
         const newStartMs = Math.max(minStartMs, Math.min(rightEdgeMs - MIN_CLIP_DURATION_MS, original.startMs + deltaMs));
         const newDurationMs = rightEdgeMs - newStartMs;
         const sourceDurationMs = isImage ? undefined : clip.sourceDurationMs;
-        let sourceStartMs = original.sourceStartMs + (newStartMs - original.startMs);
+        let sourceStartMs = original.sourceStartMs + Math.round((newStartMs - original.startMs) * speed);
         if (sourceDurationMs !== undefined) {
-            sourceStartMs = Math.max(0, Math.min(Math.max(0, sourceDurationMs - newDurationMs), sourceStartMs));
+            sourceStartMs = Math.max(0, Math.min(Math.max(0, sourceDurationMs - requiredSourceDurationMs(newDurationMs, speed)), sourceStartMs));
         }
         const collision = canPlaceAt({ trackId: clip.trackId, startMs: newStartMs, durationMs: newDurationMs, excludeClipId: clipId, clips: currentClips });
         if (!collision.ok) return;
@@ -129,8 +131,9 @@ export function useTimelineClipDrag({
         const clip = currentClips.find((item) => item.id === clipId);
         if (!clip) return;
         const isImage = clip.kind === "image";
+        const speed = isImage ? 1 : effectiveClipSpeed(clip.speed);
         const maxDurationMs = !isImage && clip.sourceDurationMs !== undefined && clip.sourceStartMs !== undefined
-            ? Math.max(0, clip.sourceDurationMs - clip.sourceStartMs)
+            ? Math.max(0, Math.floor((clip.sourceDurationMs - clip.sourceStartMs) / speed))
             : undefined;
         const maxDuration = clampClipDurationByNeighbors({
             clipId,

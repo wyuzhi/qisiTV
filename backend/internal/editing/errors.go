@@ -21,4 +21,6 @@ var (
 	ErrUnsupportedKind      = errors.New("不支持的片段类型")
 	ErrInvalidOutput        = errors.New("输出尺寸、帧率或采样率无效")
 	ErrInvalidDuration      = errors.New("时间线或片段时长无效")
+	ErrInvalidSpeed         = errors.New("片段倍速必须在 0.25 到 4.0 之间且仅支持视频或音频片段")
+	ErrInvalidTransition    = errors.New("转场类型或时长无效")
 )

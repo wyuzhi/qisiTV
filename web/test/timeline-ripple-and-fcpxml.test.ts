@@ -58,6 +58,20 @@ describe("timeline ripple editing & multi-select helpers", () => {
         expect(next.clips.find((c) => c.id === "c3")?.startMs).toBe(8_000);
     });
 
+    test.each([false, true])("deleting the first visual clip clears an orphaned crossfade (ripple=%s)", (ripple) => {
+        const project = sampleProject();
+        const incoming = project.clips.find((clip) => clip.id === "c2")!;
+        incoming.transitionIn = { type: "crossfade", durationMs: 500 };
+        const retained = project.clips.find((clip) => clip.id === "c3")!;
+        retained.transitionIn = { type: "crossfade", durationMs: 600 };
+
+        const updated = deleteClipsFromProject(project, ["c1"], { ripple });
+
+        expect(updated.clips.find((clip) => clip.id === "c2")?.transitionIn).toBeUndefined();
+        expect(updated.clips.find((clip) => clip.id === "c3")?.transitionIn).toEqual(retained.transitionIn);
+        expect(incoming.transitionIn).toEqual({ type: "crossfade", durationMs: 500 });
+    });
+
     test("Q (rippleTrimClipStart) and W (rippleTrimClipEnd) trim and pull downstream clips forward", () => {
         const base = sampleProject();
         const qRes = rippleTrimClipStart(base, "c2", 5_500, { ripple: true });

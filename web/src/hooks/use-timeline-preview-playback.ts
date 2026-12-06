@@ -1,7 +1,8 @@
 import { useEffect, useRef, type RefObject } from "react";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { TimelineClip, TimelineTrack } from "@/types/timeline";
-import { getTimelineClipTitle, resolveActiveVisualClip } from "@/lib/timeline/timeline-view";
+import { resolvePreviewCrossfade } from "@/lib/timeline/timeline-canonical-plan";
+import { getTimelineClipTitle, getTimelinePreviewMediaSource, resolveActiveVisualClip } from "@/lib/timeline/timeline-view";
 import { resolveMediaUrl } from "@/services/file-storage";
 import { cacheResourceObjectUrl } from "@/services/resource-blob-cache";
 import { resourceIdFromStorageKey } from "@/services/api/resources";
@@ -16,6 +17,9 @@ export type TimelinePreviewPlaybackOptions = {
     durationMs?: number;
     videoRef: RefObject<HTMLVideoElement | null>;
     activeVideoClipId: string | null;
+    outgoingVideoRef?: RefObject<HTMLVideoElement | null>;
+    outgoingVideoClipId?: string | null;
+    fps?: number;
     onPlayheadChange: (ms: number) => void;
     onRequestPause: () => void;
     onPlaybackError: (message: string) => void;
@@ -24,15 +28,10 @@ export type TimelinePreviewPlaybackOptions = {
 type AudioRecord = { clip: TimelineClip; element: HTMLAudioElement; identity: string; disposed: boolean; error: boolean; loaded: () => void; failed: () => void };
 const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 
-function mediaSource(clip: TimelineClip, nodes: CanvasNodeData[]) {
-    const direct = clip.directMedia;
-    const node = nodes.find(item => item.id === clip.nodeId);
-    return direct
-        ? { storageKey: direct.storageKey || "", fallback: direct.url || direct.dataUrl || direct.content || "" }
-        : { storageKey: node?.metadata?.storageKey || "", fallback: node?.metadata?.content || "" };
-}
+type VideoTiming = { durationMs: number; gain: number };
+type PreviewVideo = { clip: TimelineClip; element: HTMLVideoElement | null; timing: VideoTiming };
 
-async function sourceUrl(source: ReturnType<typeof mediaSource>) {
+async function sourceUrl(source: ReturnType<typeof getTimelinePreviewMediaSource>) {
     if (resourceIdFromStorageKey(source.storageKey)) {
         const cached = await cacheResourceObjectUrl(source.storageKey).catch(() => "");
         if (cached) return cached;
@@ -41,11 +40,11 @@ async function sourceUrl(source: ReturnType<typeof mediaSource>) {
 }
 
 /** Same linear, sequential fade envelopes used by the two timeline exporters. */
-export function timelinePreviewGain(clip: TimelineClip, timeMs: number): number {
-    const local = clamp(timeMs - clip.startMs, 0, clip.durationMs);
-    const fadeIn = Math.min(clip.durationMs, Math.max(0, clip.fadeInMs || 0));
-    const fadeOut = Math.min(clip.durationMs, Math.max(0, clip.fadeOutMs || 0));
-    return (clip.volume ?? 1) * (fadeIn ? Math.min(1, local / fadeIn) : 1) * (fadeOut ? Math.min(1, (clip.durationMs - local) / fadeOut) : 1);
+export function timelinePreviewGain(clip: TimelineClip, timeMs: number, durationMs = clip.durationMs): number {
+    const local = clamp(timeMs - clip.startMs, 0, durationMs);
+    const fadeIn = Math.min(durationMs, Math.max(0, clip.fadeInMs || 0));
+    const fadeOut = Math.min(durationMs, Math.max(0, clip.fadeOutMs || 0));
+    return (clip.volume ?? 1) * (fadeIn ? Math.min(1, local / fadeIn) : 1) * (fadeOut ? Math.min(1, (durationMs - local) / fadeOut) : 1);
 }
 
 class TimelinePreviewPlayback {
@@ -70,10 +69,11 @@ class TimelinePreviewPlayback {
 
     private duration() { return Math.max(0, this.options.durationMs ?? this.options.clips.reduce((end, clip) => Math.max(end, clip.startMs + clip.durationMs), 0)); }
     private track(clip: TimelineClip) { return this.options.tracks.find(track => track.id === clip.trackId); }
-    private active(clip: TimelineClip) { return this.position >= clip.startMs && this.position < clip.startMs + clip.durationMs && this.track(clip)?.visible !== false; }
+    private active(clip: TimelineClip, durationMs = clip.durationMs) { return this.position >= clip.startMs && this.position < clip.startMs + durationMs && this.track(clip)?.visible !== false; }
 
     update(options: TimelinePreviewPlaybackOptions) {
-        const videoChanged = this.options.activeVideoClipId !== options.activeVideoClipId;
+        const videoChanged = this.options.activeVideoClipId !== options.activeVideoClipId ||
+            Boolean(options.outgoingVideoClipId && this.options.outgoingVideoClipId !== options.outgoingVideoClipId);
         this.options = options;
         const requested = clamp(options.playheadMs, 0, this.duration());
         const explicitSeek = options.seekSeq !== undefined && options.seekSeq !== this.lastSeekSeq;
@@ -106,12 +106,12 @@ class TimelinePreviewPlayback {
                 if (this.running && this.frame === null) this.frame = requestAnimationFrame(this.tick);
             } else this.pause();
         }
-        this.sync(externalSeek);
-        if (videoChanged && !externalSeek) this.syncVideoMetadata(true);
+        this.sync(externalSeek, videoChanged);
     }
 
     private publish() {
-        this.options.onPlayheadChange(Math.round(this.position));
+        // Keep the view on the same side of an integer clip boundary as the media clock.
+        this.options.onPlayheadChange(Math.floor(this.position));
     }
 
     private tick = (now: number) => {
@@ -143,9 +143,31 @@ class TimelinePreviewPlayback {
         return record?.error === true || this.failedVideoClips.has(clip.id);
     }
 
-    private activeVisualVideo() {
-        const activeVisual = resolveActiveVisualClip(this.options.clips, this.options.tracks, this.position);
-        return activeVisual?.kind === "video" ? activeVisual : null;
+    private previewVideos(): PreviewVideo[] {
+        const { clips, tracks, fps, videoRef, activeVideoClipId, outgoingVideoRef, outgoingVideoClipId } = this.options;
+        const incoming = resolveActiveVisualClip(clips, tracks, this.position);
+        const crossfade = outgoingVideoRef ? resolvePreviewCrossfade(incoming, clips, tracks, this.position, fps) : null;
+        const videos: PreviewVideo[] = [];
+        if (incoming?.kind === "video") {
+            videos.push({
+                clip: incoming,
+                element: activeVideoClipId === incoming.id ? videoRef.current : null,
+                timing: { durationMs: incoming.durationMs, gain: crossfade?.progress ?? 1 },
+            });
+        }
+        if (crossfade?.outgoing.kind === "video" && incoming) {
+            const outgoing = crossfade.outgoing;
+            videos.push({
+                clip: outgoing,
+                element: outgoingVideoClipId === outgoing.id ? outgoingVideoRef?.current ?? null : null,
+                timing: { durationMs: incoming.startMs + crossfade.durationMs - outgoing.startMs, gain: 1 - crossfade.progress },
+            });
+        }
+        return videos;
+    }
+
+    private videosReady(predicate: (element: HTMLVideoElement | null) => boolean) {
+        return this.previewVideos().every(({ clip, element }) => this.failedVideoClips.has(clip.id) || predicate(element));
     }
 
     private ready() {
@@ -157,17 +179,13 @@ class TimelinePreviewPlayback {
                     (element.readyState >= 2 || (!element.seeking && element.readyState >= 1)))),
         );
         for (const record of this.audios.values()) if (!this.failed(record.clip, record) && this.active(record.clip) && !this.track(record.clip)?.muted && !ready(record.element)) return false;
-        const activeVideo = this.activeVisualVideo();
-        if (!activeVideo || this.failedVideoClips.has(activeVideo.id)) return true;
-        return activeVideo.id === this.options.activeVideoClipId && ready(this.options.videoRef.current);
+        return this.videosReady(ready);
     }
 
     private prepared() {
         const loaded = (element: HTMLMediaElement | null) => Boolean(element?.src && element.readyState >= 2);
         for (const record of this.audios.values()) if (!this.failed(record.clip, record) && this.active(record.clip) && !this.track(record.clip)?.muted && !loaded(record.element)) return false;
-        const video = this.activeVisualVideo();
-        if (!video || this.failedVideoClips.has(video.id)) return true;
-        return video.id === this.options.activeVideoClipId && loaded(this.options.videoRef.current);
+        return this.videosReady(loaded);
     }
 
     private pause() {
@@ -177,6 +195,7 @@ class TimelinePreviewPlayback {
         this.lastTick = null;
         for (const record of this.audios.values()) record.element.pause();
         this.options.videoRef.current?.pause();
+        this.options.outgoingVideoRef?.current?.pause();
     }
 
     private fail(message: string) {
@@ -192,9 +211,9 @@ class TimelinePreviewPlayback {
      * 与 fail() 的区别是不改播放状态——素材缺失时把整条预览停掉，用户连正常素材也看不到，
      * 而「重新打开剪辑」并不能修复素材本身。
      */
-    private reportClipFailure(clip: TimelineClip) {
+    private reportClipFailure(clip: TimelineClip, durationMs = clip.durationMs) {
         if (this.reportedClips.has(clip.id)) return;
-        if (!this.running || this.disposed || !this.active(clip)) return;
+        if (!this.running || this.disposed || !this.active(clip, durationMs)) return;
         // 静音抑制只针对音频：视频轨静音只是关掉声音，画面被跳过时仍必须明确告知。
         if (clip.kind === "audio" && this.track(clip)?.muted) return;
         this.reportedClips.add(clip.id);
@@ -209,7 +228,7 @@ class TimelinePreviewPlayback {
         for (const clip of this.options.clips) {
             if (clip.kind !== "audio") continue;
             keep.add(clip.id);
-            const source = mediaSource(clip, this.options.nodes);
+            const source = getTimelinePreviewMediaSource(clip, this.options.nodes);
             const identity = JSON.stringify(source);
             const previous = this.audios.get(clip.id);
             if (previous?.identity === identity) { previous.clip = clip; continue; }
@@ -232,24 +251,27 @@ class TimelinePreviewPlayback {
         for (const [id, record] of this.audios) if (!keep.has(id)) { this.release(record); this.audios.delete(id); }
     }
 
-    private apply(element: HTMLMediaElement, clip: TimelineClip, forceSeek: boolean, record?: AudioRecord) {
-        const active = this.active(clip);
+    private apply(element: HTMLMediaElement, clip: TimelineClip, forceSeek: boolean, record?: AudioRecord, timing?: VideoTiming) {
+        const durationMs = timing?.durationMs ?? clip.durationMs;
+        const active = this.active(clip, durationMs);
         const muted = this.track(clip)?.muted === true;
         // 素材没载入：只跳过这个片段本身，让视频与其它音轨继续走同一个时钟。
         if (this.failed(clip, record)) {
             element.pause();
-            this.reportClipFailure(clip);
+            this.reportClipFailure(clip, durationMs);
             return;
         }
+        const speed = typeof clip.speed === "number" && Number.isFinite(clip.speed) && clip.speed >= 0.25 && clip.speed <= 4 ? clip.speed : 1;
         const shouldPlay = active && (clip.kind === "video" || !muted) && this.running && this.prepared();
         element.muted = muted;
-        const gain = timelinePreviewGain(clip, this.position);
+        if (Math.abs(element.playbackRate - speed) > 0.001) element.playbackRate = speed;
+        const gain = timelinePreviewGain(clip, this.position, durationMs) * (timing?.gain ?? 1);
         element.volume = clamp(gain, 0, 1);
         // A source can finish between throttled animation frames. Let the
         // clock reach its clip boundary without seeking and replaying the tail.
         if (element.ended && !forceSeek) return;
         if (element.readyState >= 1 && (active || forceSeek)) {
-            const sourceMs = (clip.sourceStartMs || 0) + clamp(this.position - clip.startMs, 0, clip.durationMs);
+            const sourceMs = (clip.sourceStartMs || 0) + clamp(this.position - clip.startMs, 0, durationMs) * speed;
             const maxTime = Number.isFinite(element.duration) ? Math.max(0, element.duration - 0.001) : sourceMs / 1000;
             const target = Math.min(sourceMs / 1000, maxTime);
             if (forceSeek || Math.abs(element.currentTime - target) > 0.12) element.currentTime = target;
@@ -258,36 +280,36 @@ class TimelinePreviewPlayback {
         if (!element.src || element.readyState < 2 || !element.paused || this.pendingElements.has(element)) return;
         this.pendingElements.add(element);
         void element.play().then(() => {
-            if (this.disposed || record?.disposed || !this.running || !this.active(clip) || (clip.kind !== "video" && this.track(clip)?.muted)) element.pause();
+            if (this.disposed || record?.disposed || !this.running || !this.active(clip, durationMs) || (clip.kind !== "video" && this.track(clip)?.muted)) element.pause();
         }).catch(() => {
-            if (!this.disposed && !record?.disposed && this.running && this.active(clip) && (clip.kind === "video" || !this.track(clip)?.muted)) this.fail("预览未能播放，请再次点击播放重试。");
+            if (!this.disposed && !record?.disposed && this.running && this.active(clip, durationMs) && (clip.kind === "video" || !this.track(clip)?.muted)) this.fail("预览未能播放，请再次点击播放重试。");
         }).finally(() => { this.pendingElements.delete(element); });
     }
 
     private syncAudio(record: AudioRecord, forceSeek: boolean) { if (!record.disposed && !this.disposed) this.apply(record.element, record.clip, forceSeek, record); }
-    private sync(forceSeek: boolean) {
+    private sync(forceSeek: boolean, videoChanged = false) {
         for (const record of this.audios.values()) this.syncAudio(record, forceSeek);
-        this.syncVideoMetadata(forceSeek);
+        this.syncVideoMetadata(forceSeek || videoChanged);
+    }
+
+    markVideoSourceFailed(clipId: string) {
+        this.failedVideoClips.add(clipId);
+        this.syncVideoMetadata(false);
     }
 
     syncVideoMetadata = (forceSeek = true) => {
-        const video = this.options.videoRef.current;
-        const clip = this.options.clips.find(clip => clip.id === this.options.activeVideoClipId && clip.kind === "video");
-        if (!video) return;
-        // 视频素材失败同样只跳过画面；静音只关声音，画面被跳过必须提示。
-        if (clip && video.error) {
-            this.failedVideoClips.add(clip.id);
-            this.reportClipFailure(clip);
-            video.pause();
-            return;
+        const videos = this.previewVideos();
+        for (const element of [this.options.videoRef.current, this.options.outgoingVideoRef?.current]) {
+            if (element && !videos.some((video) => video.element === element)) element.pause();
         }
-        if (clip) {
-            // 换到新地址后浏览器会清空 error：恢复就绪门槛，并允许新地址再次失败时重新提示。
-            this.failedVideoClips.delete(clip.id);
-            this.reportedClips.delete(clip.id);
+        for (const { clip, element } of videos) {
+            if (element?.error) this.failedVideoClips.add(clip.id);
+            else if (element && element.readyState >= 1 && this.failedVideoClips.delete(clip.id)) this.reportedClips.delete(clip.id);
         }
-        if (clip) this.apply(video, clip, forceSeek);
-        else video.pause();
+        for (const { clip, element, timing } of videos) {
+            if (element) this.apply(element, clip, forceSeek, undefined, timing);
+            else if (this.failedVideoClips.has(clip.id)) this.reportClipFailure(clip, timing.durationMs);
+        }
     };
 
     private release(record: AudioRecord) {
@@ -313,6 +335,9 @@ export function useTimelinePreviewPlayback(options: TimelinePreviewPlaybackOptio
         instance.update(current.current);
         return () => { instance.dispose(); if (playback.current === instance) playback.current = null; };
     }, []);
-    useEffect(() => playback.current?.update(options), [options.clips, options.tracks, options.nodes, options.playheadMs, options.seekSeq, options.playing, options.durationMs, options.activeVideoClipId]);
-    return { syncVideoMetadata: (forceSeek = true) => playback.current?.syncVideoMetadata(forceSeek) };
+    useEffect(() => playback.current?.update(options), [options.clips, options.tracks, options.nodes, options.playheadMs, options.seekSeq, options.playing, options.durationMs, options.activeVideoClipId, options.outgoingVideoClipId, options.outgoingVideoRef, options.fps]);
+    return {
+        syncVideoMetadata: (forceSeek = true) => playback.current?.syncVideoMetadata(forceSeek),
+        markVideoSourceFailed: (clipId: string) => playback.current?.markVideoSourceFailed(clipId),
+    };
 }

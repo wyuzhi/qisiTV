@@ -87,6 +87,14 @@ export type TimelineDirectMedia = {
     mimeType?: string;
 };
 
+export type TimelineTransitionType = "crossfade" | "dip_to_black";
+
+export type TimelineTransition = {
+    type: TimelineTransitionType;
+    /** 转场时长（毫秒），范围 1..2000 */
+    durationMs: number;
+};
+
 export type TimelineClip = {
     id: string;
     kind: TimelineClipKind;
@@ -102,6 +110,10 @@ export type TimelineClip = {
     volume?: number;
     fadeInMs?: number;
     fadeOutMs?: number;
+    /** 片段播放倍速（仅视频/音频片段，范围 0.25..4.0，默认 1） */
+    speed?: number;
+    /** 片段入场转场（仅视频/图片片段） */
+    transitionIn?: TimelineTransition;
     /** 字幕片段：对应源视频节点 subtitleEntries 的下标（-1 表示未关联） */
     subtitleEntryIndex?: number;
     /** 字幕片段文本快照，时间线内直接展示，不与节点双向同步 */

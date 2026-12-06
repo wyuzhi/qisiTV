@@ -8,6 +8,7 @@ import { ArrowLeft, Clapperboard } from "lucide-react";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { appendNodeClipToTimeline, buildTimelineFromNodes, isNodeInTimeline, syncTimelineSubtitleClips } from "@/lib/timeline/timeline-build";
+import { clampClipTransitionIn, effectiveClipSpeed, findAdjacentVisualNeighbors } from "@/lib/timeline/timeline-canonical-plan";
 import { findNearestAvailablePlacement } from "@/lib/timeline/timeline-placement";
 import {
     closeTrackGaps,
@@ -577,18 +578,29 @@ export function CanvasTimelineDialog({
             message.warning("分割点太靠近片段边缘");
             return;
         }
-        const left: TimelineClip = { ...clip, id: `${clip.id}-left-${Date.now()}`, durationMs: Math.round(cutMs) };
+        const speed = clip.kind === "image" ? 1 : effectiveClipSpeed(clip.speed);
+        const leftDurationMs = Math.round(cutMs);
+        const prevNeighbor = clip.transitionIn
+            ? findAdjacentVisualNeighbors(draft.clips, draft.tracks, clip.id, draft.output?.fps ?? 30).prev
+            : null;
+        const left: TimelineClip = {
+            ...clip,
+            id: `${clip.id}-left-${Date.now()}`,
+            durationMs: leftDurationMs,
+            transitionIn: clampClipTransitionIn(clip.transitionIn, leftDurationMs, prevNeighbor),
+        };
         const right: TimelineClip = {
             ...clip,
             id: `${clip.id}-right-${Date.now()}`,
             startMs: playheadMs,
             durationMs: Math.round(clip.durationMs - cutMs),
-            ...(clip.kind === "image" ? {} : { sourceStartMs: (clip.sourceStartMs || 0) + Math.round(cutMs) }),
+            transitionIn: undefined,
+            ...(clip.kind === "image" ? {} : { sourceStartMs: (clip.sourceStartMs || 0) + Math.round(cutMs * speed) }),
         };
         commitDraft((current) => ({ ...current, clips: [...current.clips.filter((item) => item.id !== clip.id), left, right] }));
         selectClips([left.id], left.id);
         message.success("已在播放头处分割片段");
-    }, [commitDraft, draft.clips, message, playheadMs, selectClips, selectedClipIds]);
+    }, [commitDraft, draft.clips, draft.output?.fps, draft.tracks, message, playheadMs, selectClips, selectedClipIds]);
 
     const handleSplitSubtitleClip = useCallback((clipId: string) => {
         const target = draft.clips.find((item) => item.id === clipId && item.kind === "subtitle");

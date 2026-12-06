@@ -4,10 +4,20 @@ import { Tooltip } from "@/components/ui/base/tooltip";
 import { ArrowLeftToLine, Captions, Clapperboard, FolderArchive, Scissors, Trash2, Volume2, Wand2 } from "lucide-react";
 
 import type { CanvasTheme } from "@/lib/canvas-theme";
+import {
+    clampClipTransitionIn,
+    effectiveClipSpeed,
+    findAdjacentVisualNeighbors,
+    maxAllowedTransitionDurationMs,
+    requiredSourceDurationMs,
+} from "@/lib/timeline/timeline-canonical-plan";
 import { TIMELINE_SUBTITLE_PRESETS, resolveTimelineSubtitleStyle } from "@/lib/timeline/timeline-subtitle-presets";
 import { MIN_CLIP_DURATION_MS, formatTimelineTime, getTimelineClipTitle } from "@/lib/timeline/timeline-view";
 import type { CanvasNodeData } from "@/types/canvas";
-import type { TimelineClip, TimelineProject, TimelineSubtitleOutputStyle, TimelineSubtitlePresetId } from "@/types/timeline";
+import type { TimelineClip, TimelineProject, TimelineSubtitleOutputStyle, TimelineSubtitlePresetId, TimelineTransitionType } from "@/types/timeline";
+
+const SPEED_PRESETS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4] as const;
+const DEFAULT_TRANSITION_MS = 500;
 
 export type CanvasTimelineInspectorProps = {
     draft: TimelineProject;
@@ -84,26 +94,99 @@ export function CanvasTimelineInspector({
     const isMultiSelected = selectedCount > 1;
     const trackLabel = (trackId: string) => draft.tracks.find((track) => track.id === trackId)?.label || trackId;
     const isImageClip = selectedMediaClip?.kind === "image";
+    const isVisualClip = selectedMediaClip?.kind === "video" || selectedMediaClip?.kind === "image";
     const supportsAudioControls = selectedMediaClip?.kind === "video" || selectedMediaClip?.kind === "audio";
+    const effectiveSpeed = isImageClip ? 1 : effectiveClipSpeed(selectedMediaClip?.speed);
 
     const selectedMediaRightEdgeMs = selectedMediaClip ? selectedMediaClip.startMs + selectedMediaClip.durationMs : 0;
     const selectedMediaMinStartMs = selectedMediaClip
-        ? (selectedMediaClip.sourceStartMs ? Math.max(0, selectedMediaClip.startMs - selectedMediaClip.sourceStartMs) : 0)
+        ? (selectedMediaClip.sourceStartMs ? Math.max(0, selectedMediaClip.startMs - Math.floor(selectedMediaClip.sourceStartMs / effectiveSpeed)) : 0)
         : 0;
     const selectedMediaMaxStartMs = selectedMediaClip
         ? (isImageClip ? 3_600_000 : Math.max(selectedMediaMinStartMs, selectedMediaRightEdgeMs - MIN_CLIP_DURATION_MS))
         : 0;
     const selectedMediaSourceDurationMs = isImageClip ? undefined : selectedMediaClip?.sourceDurationMs;
     const selectedMediaMaxDurationMs = selectedMediaSourceDurationMs !== undefined
-        ? Math.max(MIN_CLIP_DURATION_MS, selectedMediaSourceDurationMs)
+        ? Math.max(MIN_CLIP_DURATION_MS, Math.floor(Math.max(0, selectedMediaSourceDurationMs - (selectedMediaClip?.sourceStartMs || 0)) / effectiveSpeed))
         : 3_600_000;
     const selectedMediaMaxSourceStartMs = selectedMediaSourceDurationMs !== undefined
-        ? Math.max(0, selectedMediaSourceDurationMs - (selectedMediaClip?.durationMs || 0))
+        ? Math.max(0, selectedMediaSourceDurationMs - requiredSourceDurationMs(selectedMediaClip?.durationMs || 0, effectiveSpeed))
         : 3_600_000;
 
     const volumePercent = Math.round((selectedMediaClip?.volume ?? 1) * 100);
     const fadeInMs = Math.max(0, Math.min(3000, Math.round(selectedMediaClip?.fadeInMs ?? 0)));
     const fadeOutMs = Math.max(0, Math.min(3000, Math.round(selectedMediaClip?.fadeOutMs ?? 0)));
+
+    const speedOptions = (SPEED_PRESETS as readonly number[]).some((preset) => Math.abs(preset - effectiveSpeed) < 1e-6)
+        ? SPEED_PRESETS.map((preset) => ({ value: preset, label: `${preset}x` }))
+        : [...SPEED_PRESETS, effectiveSpeed]
+            .slice()
+            .sort((a, b) => a - b)
+            .map((preset) => ({ value: preset, label: `${Number(preset.toFixed(2))}x` }));
+
+    const adjacentPrevVisual = selectedMediaClip && isVisualClip
+        ? findAdjacentVisualNeighbors(draft.clips, draft.tracks, selectedMediaClip.id, draft.output?.fps ?? 30).prev
+        : null;
+
+    const transitionType: "none" | TimelineTransitionType = selectedMediaClip?.transitionIn?.type ?? "none";
+    const maxCrossfadeMs = selectedMediaClip && isVisualClip
+        ? maxAllowedTransitionDurationMs("crossfade", selectedMediaClip.durationMs, adjacentPrevVisual)
+        : 0;
+    const maxDipMs = selectedMediaClip && isVisualClip
+        ? maxAllowedTransitionDurationMs("dip_to_black", selectedMediaClip.durationMs, adjacentPrevVisual)
+        : 0;
+    const maxTransitionMs = transitionType === "crossfade"
+        ? maxCrossfadeMs
+        : transitionType === "dip_to_black"
+            ? maxDipMs
+            : 0;
+    const minTransitionInputMs = Math.min(MIN_CLIP_DURATION_MS, Math.max(1, maxTransitionMs));
+    const transitionDurationMs = maxTransitionMs > 0
+        ? Math.max(1, Math.min(maxTransitionMs, Math.round(selectedMediaClip?.transitionIn?.durationMs ?? DEFAULT_TRANSITION_MS)))
+        : 0;
+
+    const handleChangeDuration = (value: number | null) => {
+        if (!selectedMediaClip) return;
+        const nextDurationMs = Math.max(MIN_CLIP_DURATION_MS, Math.min(selectedMediaMaxDurationMs, value ?? selectedMediaClip.durationMs));
+        const patch: Partial<TimelineClip> = { durationMs: nextDurationMs };
+        if (selectedMediaClip.transitionIn) {
+            patch.transitionIn = clampClipTransitionIn(selectedMediaClip.transitionIn, nextDurationMs, adjacentPrevVisual);
+        }
+        onUpdateSelectedMediaNumbers(patch);
+    };
+
+    const handleChangeSpeed = (nextSpeed: number) => {
+        if (!selectedMediaClip || !Number.isFinite(nextSpeed) || nextSpeed <= 0) return;
+        const sourceSpan = requiredSourceDurationMs(selectedMediaClip.durationMs, effectiveSpeed);
+        const maxSpan = selectedMediaSourceDurationMs !== undefined
+            ? Math.max(MIN_CLIP_DURATION_MS, selectedMediaSourceDurationMs - (selectedMediaClip.sourceStartMs || 0))
+            : sourceSpan;
+        const clampedSpan = Math.min(sourceSpan, maxSpan);
+        const nextDurationMs = Math.max(MIN_CLIP_DURATION_MS, Math.round(clampedSpan / nextSpeed));
+        const patch: Partial<TimelineClip> = {
+            speed: Math.abs(nextSpeed - 1) < 1e-6 ? undefined : nextSpeed,
+            durationMs: nextDurationMs,
+        };
+        if (selectedMediaClip.transitionIn) {
+            patch.transitionIn = clampClipTransitionIn(selectedMediaClip.transitionIn, nextDurationMs, adjacentPrevVisual);
+        }
+        onUpdateSelectedMediaNumbers(patch);
+    };
+
+    const handleChangeTransitionType = (nextType: "none" | TimelineTransitionType) => {
+        if (!selectedMediaClip) return;
+        if (nextType === "none") {
+            onUpdateSelectedMediaNumbers({ transitionIn: undefined });
+            return;
+        }
+        const limit = maxAllowedTransitionDurationMs(nextType, selectedMediaClip.durationMs, adjacentPrevVisual);
+        if (limit < 1) {
+            onUpdateSelectedMediaNumbers({ transitionIn: undefined });
+            return;
+        }
+        const nextDur = Math.max(1, Math.min(limit, selectedMediaClip.transitionIn?.durationMs ?? DEFAULT_TRANSITION_MS));
+        onUpdateSelectedMediaNumbers({ transitionIn: { type: nextType, durationMs: nextDur } });
+    };
 
     return (
         <>
@@ -236,7 +319,7 @@ export function CanvasTimelineInspector({
                             max={selectedMediaMaxStartMs}
                             step={100}
                             aria-label="片段起点"
-                            className="w-20 shrink-0"
+                            className="w-[72px] shrink-0"
                             value={selectedMediaClip.startMs}
                             onChange={(value) => onUpdateSelectedMediaNumbers({ startMs: Math.max(selectedMediaMinStartMs, Math.min(selectedMediaMaxStartMs, value ?? selectedMediaClip.startMs)) })}
                         />
@@ -247,9 +330,9 @@ export function CanvasTimelineInspector({
                             max={selectedMediaMaxDurationMs}
                             step={100}
                             aria-label="片段时长"
-                            className="w-20 shrink-0"
+                            className="w-[72px] shrink-0"
                             value={selectedMediaClip.durationMs}
-                            onChange={(value) => onUpdateSelectedMediaNumbers({ durationMs: Math.max(MIN_CLIP_DURATION_MS, Math.min(selectedMediaMaxDurationMs, value ?? selectedMediaClip.durationMs)) })}
+                            onChange={handleChangeDuration}
                         />
                         {supportsAudioControls ? (
                             <>
@@ -260,15 +343,26 @@ export function CanvasTimelineInspector({
                                     max={selectedMediaMaxSourceStartMs}
                                     step={100}
                                     aria-label="源内起点"
-                                    className="w-20 shrink-0"
+                                    className="w-[72px] shrink-0"
                                     value={selectedMediaClip.sourceStartMs ?? 0}
                                     onChange={(value) => onUpdateSelectedMediaNumbers({ sourceStartMs: Math.max(0, Math.min(selectedMediaMaxSourceStartMs, value ?? (selectedMediaClip.sourceStartMs || 0))) })}
                                 />
                                 <span className="font-medium" style={{ color: theme.node.muted }}>源内结束</span>
                                 <span className="tabular-nums" style={{ color: theme.accent.primary }}>
-                                    {formatTimelineTime((selectedMediaClip.sourceStartMs || 0) + selectedMediaClip.durationMs)}
+                                    {formatTimelineTime((selectedMediaClip.sourceStartMs || 0) + requiredSourceDurationMs(selectedMediaClip.durationMs, effectiveSpeed))}
                                 </span>
-                                <span className="inline-flex shrink-0 items-center gap-1.5">
+                                <span className="inline-flex shrink-0 items-center gap-1">
+                                    <span className="font-medium" style={{ color: theme.node.muted }}>倍速</span>
+                                    <Select
+                                        size="small"
+                                        aria-label="片段倍速"
+                                        className="w-[72px]"
+                                        value={effectiveSpeed}
+                                        options={speedOptions}
+                                        onChange={handleChangeSpeed}
+                                    />
+                                </span>
+                                <span className="inline-flex shrink-0 items-center gap-1">
                                     <Volume2 className="size-3.5 shrink-0" style={{ color: theme.node.muted }} aria-hidden="true" />
                                     <span className="font-medium" style={{ color: theme.node.muted }}>音量</span>
                                     <input
@@ -277,7 +371,7 @@ export function CanvasTimelineInspector({
                                         max={200}
                                         step={5}
                                         aria-label="片段音量滑块"
-                                        className="h-4 w-20 cursor-pointer accent-[var(--color-primary)]"
+                                        className="h-4 w-16 cursor-pointer accent-[var(--color-primary)]"
                                         value={volumePercent}
                                         onChange={(event) => onPreviewSelectedMediaNumbers({ volume: Math.max(0, Math.min(2, Number(event.target.value) / 100)) })}
                                         onPointerUp={() => onCommitMediaNumberGesture()}
@@ -291,12 +385,12 @@ export function CanvasTimelineInspector({
                                         step={5}
                                         aria-label="片段音量"
                                         suffix="%"
-                                        className="w-20"
+                                        className="w-[72px]"
                                         value={volumePercent}
                                         onChange={(val) => onUpdateSelectedMediaNumbers({ volume: Math.max(0, Math.min(2, (val ?? 100) / 100)) })}
                                     />
                                 </span>
-                                <span className="inline-flex shrink-0 items-center gap-1.5">
+                                <span className="inline-flex shrink-0 items-center gap-1">
                                     <span className="font-medium" style={{ color: theme.node.muted }}>淡入</span>
                                     <InputNumber
                                         size="small"
@@ -305,12 +399,12 @@ export function CanvasTimelineInspector({
                                         step={100}
                                         aria-label="淡入时长"
                                         suffix="ms"
-                                        className="w-24"
+                                        className="w-[82px]"
                                         value={fadeInMs}
                                         onChange={(val) => onUpdateSelectedMediaNumbers({ fadeInMs: Math.max(0, Math.min(3000, Math.round(val ?? 0))) })}
                                     />
                                 </span>
-                                <span className="inline-flex shrink-0 items-center gap-1.5">
+                                <span className="inline-flex shrink-0 items-center gap-1">
                                     <span className="font-medium" style={{ color: theme.node.muted }}>淡出</span>
                                     <InputNumber
                                         size="small"
@@ -319,7 +413,7 @@ export function CanvasTimelineInspector({
                                         step={100}
                                         aria-label="淡出时长"
                                         suffix="ms"
-                                        className="w-24"
+                                        className="w-[82px]"
                                         value={fadeOutMs}
                                         onChange={(val) => onUpdateSelectedMediaNumbers({ fadeOutMs: Math.max(0, Math.min(3000, Math.round(val ?? 0))) })}
                                     />
@@ -330,6 +424,39 @@ export function CanvasTimelineInspector({
                                 可拖动边缘或输入毫秒时长，自由调整静帧展示时间
                             </span>
                         )}
+                        {isVisualClip ? (
+                            <span className="inline-flex shrink-0 items-center gap-1">
+                                <span className="font-medium" style={{ color: theme.node.muted }}>入场转场</span>
+                                <Select
+                                    size="small"
+                                    aria-label="入场转场"
+                                    className="w-[88px]"
+                                    value={transitionType}
+                                    options={[
+                                        { value: "none", label: "无" },
+                                        { value: "crossfade", label: "叠化", disabled: maxCrossfadeMs < MIN_CLIP_DURATION_MS },
+                                        { value: "dip_to_black", label: "黑场过渡", disabled: maxDipMs < 1 },
+                                    ]}
+                                    onChange={handleChangeTransitionType}
+                                />
+                                {transitionType !== "none" && maxTransitionMs > 0 ? (
+                                    <InputNumber
+                                        size="small"
+                                        min={minTransitionInputMs}
+                                        max={maxTransitionMs}
+                                        step={100}
+                                        aria-label="转场时长"
+                                        suffix="ms"
+                                        className="w-[84px]"
+                                        value={transitionDurationMs}
+                                        onChange={(val) => {
+                                            const nextDur = Math.max(minTransitionInputMs, Math.min(maxTransitionMs, Math.round(val ?? DEFAULT_TRANSITION_MS)));
+                                            onUpdateSelectedMediaNumbers({ transitionIn: { type: transitionType, durationMs: nextDur } });
+                                        }}
+                                    />
+                                ) : null}
+                            </span>
+                        ) : null}
                     </div>
                 </div>
             ) : null}

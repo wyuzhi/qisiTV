@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { Select, Switch } from "antd";
 import { Pause, Play } from "lucide-react";
 
@@ -17,7 +17,8 @@ import {
 import { canvasThemes } from "@/lib/canvas-theme";
 import { acquireCanvasVideoSource } from "@/services/canvas-video-source";
 import { resolveImageUrl } from "@/services/image-storage";
-import { formatTimelineTime, getTimelineClipTitle, getTimelinePreviewPlaceholder, resolveActiveVisualClip } from "@/lib/timeline/timeline-view";
+import { findAdjacentVisualNeighbors, resolvePreviewCrossfade } from "@/lib/timeline/timeline-canonical-plan";
+import { formatTimelineTime, getTimelineClipTitle, getTimelinePreviewMediaSource, getTimelinePreviewPlaceholder, resolveActiveVisualClip } from "@/lib/timeline/timeline-view";
 import { rasterizeTimelineSubtitle } from "@/lib/timeline/timeline-subtitle-image";
 import { useTimelinePreviewPlayback } from "@/hooks/use-timeline-preview-playback";
 import type { TimelineClip, TimelineProject, TimelineSubtitlePresetId, TimelineTrack } from "@/types/timeline";
@@ -42,6 +43,79 @@ type CanvasTimelinePreviewProps = {
 
 const EMPTY_TRACKS: TimelineTrack[] = [];
 
+type TimelinePreviewMediaProps = {
+    clip: TimelineClip;
+    nodes: CanvasNodeData[];
+    videoRef: RefObject<HTMLVideoElement | null>;
+    opacity: number;
+    mediaOpacity: number;
+    outgoing: boolean;
+    syncVideo: (forceSeek?: boolean) => void;
+    onSourceError: (clip: TimelineClip, outgoing: boolean, hasSource: boolean) => void;
+};
+
+function TimelinePreviewMedia({ clip, nodes, videoRef, opacity, mediaOpacity, outgoing, syncVideo, onSourceError }: TimelinePreviewMediaProps) {
+    const { storageKey, fallback } = getTimelinePreviewMediaSource(clip, nodes);
+    const hasSource = Boolean(storageKey || fallback);
+    const key = JSON.stringify([clip.kind, storageKey, fallback]);
+    const [resolved, setResolved] = useState<{ key: string; url: string }>();
+    const sourceContext = useRef({ clip, outgoing, onSourceError });
+    sourceContext.current = { clip, outgoing, onSourceError };
+
+    useEffect(() => {
+        const controller = new AbortController();
+        let release: (() => void) | undefined;
+        const fail = () => {
+            if (controller.signal.aborted) return;
+            setResolved({ key, url: "" });
+            const context = sourceContext.current;
+            context.onSourceError(context.clip, context.outgoing, hasSource);
+        };
+        if (!hasSource) {
+            fail();
+        } else if (clip.kind === "video") {
+            void acquireCanvasVideoSource(storageKey, fallback, controller.signal).then((source) => {
+                if (controller.signal.aborted) { source.release(); return; }
+                release = source.release;
+                setResolved({ key, url: source.url });
+            }).catch(fail);
+        } else {
+            void resolveImageUrl(storageKey, fallback).then((url) => {
+                if (controller.signal.aborted) return;
+                if (url) setResolved({ key, url });
+                else fail();
+            }).catch(fail);
+        }
+        return () => { controller.abort(); release?.(); };
+    }, [clip.kind, fallback, hasSource, key, storageKey]);
+
+    const url = resolved?.key === key ? resolved.url : "";
+    return (
+        <div className="absolute inset-0 grid place-items-center bg-black" style={{ opacity }}>
+            {url && clip.kind === "video" ? (
+                <video
+                    key={key}
+                    ref={videoRef}
+                    className="block h-full w-full object-contain"
+                    style={{ opacity: mediaOpacity }}
+                    src={url}
+                    playsInline
+                    preload="auto"
+                    onLoadedMetadata={() => syncVideo(true)}
+                    onCanPlay={() => syncVideo(false)}
+                    onError={() => syncVideo(false)}
+                />
+            ) : url ? (
+                <img className="block h-full w-full object-contain" style={{ opacity: mediaOpacity }} src={url} alt={outgoing ? "" : clip.title || "图片片段"} data-timeline-image-preview />
+            ) : !outgoing ? (
+                <div className="px-4 text-center text-xs text-white/70">
+                    {getTimelinePreviewPlaceholder({ hasClip: true, hasSource, hasVideoUrl: false, failed: resolved?.key === key })}
+                </div>
+            ) : null}
+        </div>
+    );
+}
+
 /**
  * 时间线弹窗的所见即所得预览：显示播放头所在视频或图片片段，并叠加当前字幕。
  * 同一时钟同步视频、静帧与独立音轨；右侧就近提供画幅/帧率/字幕烧录输出规格。
@@ -61,8 +135,7 @@ export function CanvasTimelinePreview({
     onUpdateOutput,
 }: CanvasTimelinePreviewProps) {
     const videoRef = useRef<HTMLVideoElement>(null);
-    const [resolvedVideo, setResolvedVideo] = useState({ key: "", url: "" });
-    const [resolvedImage, setResolvedImage] = useState({ key: "", url: "" });
+    const outgoingVideoRef = useRef<HTMLVideoElement>(null);
     const [playbackError, setPlaybackError] = useState("");
     const [subtitleImage, setSubtitleImage] = useState<{ key: string; url?: string; error?: string } | null>(null);
     // 复用统一输出规格解析：显式预设直接透传，「自适应首素材」时按首个可见素材尺寸预览，缺省回退 1920×1080。
@@ -76,20 +149,34 @@ export function CanvasTimelinePreview({
         () => resolveActiveVisualClip(clips, tracks, playheadMs),
         [clips, playheadMs, tracks],
     );
-    const activeVideoClip = activeVisualClip?.kind === "video" ? activeVisualClip : null;
-    const activeImageClip = activeVisualClip?.kind === "image" ? activeVisualClip : null;
+    const crossfade = resolvePreviewCrossfade(activeVisualClip, clips, tracks, playheadMs, effectiveOutput.fps);
+    const outgoingClip = crossfade?.outgoing;
+    const visualOpacity = useMemo(() => {
+        if (!activeVisualClip) return 1;
+        const { prev, next } = findAdjacentVisualNeighbors(clips, tracks, activeVisualClip.id, effectiveOutput.fps || 30);
+        let opacity = 1;
+        const localMs = Math.max(0, playheadMs - activeVisualClip.startMs);
+        if (activeVisualClip.transitionIn?.type === "dip_to_black") {
+            const d = activeVisualClip.transitionIn.durationMs;
+            const fadeInMs = prev ? d - Math.floor(d / 2) : d;
+            if (fadeInMs > 0 && localMs < fadeInMs) {
+                opacity = Math.min(opacity, localMs / fadeInMs);
+            }
+        }
+        if (next?.transitionIn?.type === "dip_to_black") {
+            const fadeOutMs = Math.floor(next.transitionIn.durationMs / 2);
+            const remainingMs = activeVisualClip.durationMs - localMs;
+            if (fadeOutMs > 0 && remainingMs < fadeOutMs) {
+                opacity = Math.min(opacity, Math.max(0, remainingMs / fadeOutMs));
+            }
+        }
+        return Math.max(0, Math.min(1, opacity));
+    }, [activeVisualClip, clips, effectiveOutput.fps, playheadMs, tracks]);
     const visibleTracks = useMemo(() => new Map(tracks.map(track => [track.id, track.visible !== false])), [tracks]);
     const activeSubtitleClip = useMemo(
         () => clips.find((clip) => clip.kind === "subtitle" && visibleTracks.get(clip.trackId) !== false && playheadMs >= clip.startMs && playheadMs < clip.startMs + clip.durationMs && Boolean(clip.text?.trim())) || null,
         [clips, playheadMs, visibleTracks],
     );
-    const activeNode = useMemo(() => (activeVisualClip ? nodes.find((node) => node.id === activeVisualClip.nodeId) || null : null), [activeVisualClip, nodes]);
-    const media = activeVisualClip?.directMedia;
-    const storageKey = media ? media.storageKey || "" : activeNode?.metadata?.storageKey || "";
-    const fallback = media ? media.url || media.dataUrl || media.content || "" : activeNode?.metadata?.content || "";
-    const visualSourceKey = JSON.stringify([activeVisualClip?.id, activeVisualClip?.kind, storageKey, fallback]);
-    const videoUrl = activeVideoClip && resolvedVideo.key === visualSourceKey ? resolvedVideo.url : "";
-    const imageUrl = activeImageClip && resolvedImage.key === visualSourceKey ? resolvedImage.url : "";
     const subtitleText = output?.burnSubtitles === false ? "" : activeSubtitleClip?.text || "";
     const resolvedSubtitleStyle = useMemo(() => resolveTimelineSubtitleStyle(output?.subtitleStyle), [output?.subtitleStyle]);
     const subtitleStyleKey = `${resolvedSubtitleStyle.preset}|${resolvedSubtitleStyle.position}|${resolvedSubtitleStyle.scale}`;
@@ -113,47 +200,7 @@ export function CanvasTimelinePreview({
     }, [subtitleText, subtitleKey, outputWidth, outputHeight, output?.subtitleStyle]);
 
     const currentSubtitleImage = subtitleText && subtitleImage?.key === subtitleKey ? subtitleImage : null;
-    const previewPlaceholder = getTimelinePreviewPlaceholder({
-        hasClip: Boolean(activeVisualClip),
-        hasSource: Boolean(storageKey || fallback),
-        hasVideoUrl: Boolean(videoUrl || imageUrl),
-        failed: Boolean(playbackError),
-    });
-
-    useEffect(() => {
-        if (!activeVideoClip || (!storageKey && !fallback)) return;
-        const controller = new AbortController();
-        let release: (() => void) | undefined;
-        setPlaybackError("");
-        void acquireCanvasVideoSource(storageKey, fallback, controller.signal).then(source => {
-            if (controller.signal.aborted) { source.release(); return; }
-            release = source.release;
-            setResolvedVideo({ key: visualSourceKey, url: source.url });
-        }).catch(() => {
-            if (!controller.signal.aborted) {
-                setPlaybackError("视频预览未能载入，请重新打开剪辑后重试。");
-                onRequestPause();
-            }
-        });
-        return () => {
-            controller.abort();
-            release?.();
-        };
-    }, [activeVideoClip, storageKey, fallback, visualSourceKey]);
-
-    useEffect(() => {
-        if (!activeImageClip || (!storageKey && !fallback)) return;
-        let cancelled = false;
-        setPlaybackError("");
-        void resolveImageUrl(storageKey, fallback).then((url) => {
-            if (!cancelled && url) setResolvedImage({ key: visualSourceKey, url });
-        }).catch(() => {
-            if (!cancelled) setPlaybackError("图片预览未能载入，请检查原素材。");
-        });
-        return () => { cancelled = true; };
-    }, [activeImageClip, storageKey, fallback, visualSourceKey]);
-
-    const { syncVideoMetadata } = useTimelinePreviewPlayback({
+    const { syncVideoMetadata, markVideoSourceFailed } = useTimelinePreviewPlayback({
         clips,
         tracks,
         nodes,
@@ -161,11 +208,27 @@ export function CanvasTimelinePreview({
         seekSeq,
         playing,
         videoRef,
-        activeVideoClipId: activeVideoClip?.id || null,
+        activeVideoClipId: activeVisualClip?.kind === "video" ? activeVisualClip.id : null,
+        outgoingVideoRef,
+        outgoingVideoClipId: outgoingClip?.kind === "video" ? outgoingClip.id : null,
+        fps: effectiveOutput.fps,
         onPlayheadChange,
         onRequestPause,
         onPlaybackError: setPlaybackError,
     });
+
+    useEffect(() => setPlaybackError(""), [activeVisualClip?.id]);
+
+    const handleSourceError: TimelinePreviewMediaProps["onSourceError"] = (clip, outgoing, hasSource) => {
+        if (clip.kind === "video") markVideoSourceFailed(clip.id);
+        if (outgoing || !hasSource) return;
+        if (clip.kind === "video") {
+            setPlaybackError("视频预览未能载入，请重新打开剪辑后重试。");
+            onRequestPause();
+        } else {
+            setPlaybackError("图片预览未能载入，请检查原素材。");
+        }
+    };
 
     const previewDisplay = useMemo(() => {
         const ratio = outputWidth / outputHeight;
@@ -197,28 +260,27 @@ export function CanvasTimelinePreview({
                 style={{ width: "var(--timeline-preview-w, 300px)", height: "var(--timeline-preview-h, 168px)", containerType: "size" }}
                 data-canvas-no-zoom
             >
-                {videoUrl && activeVideoClip ? (
+                {activeVisualClip ? (
                     <div className="relative bg-black" data-timeline-output-frame style={previewDisplay}>
-                        <video
-                            key={visualSourceKey}
-                            ref={videoRef}
-                            className="block h-full w-full object-contain"
-                            src={videoUrl}
-                            playsInline
-                            preload="auto"
-                            onLoadedMetadata={() => syncVideoMetadata(true)}
-                            onCanPlay={() => syncVideoMetadata(false)}
-                            onError={() => syncVideoMetadata(false)}
-                        />
-                        {currentSubtitleImage?.url ? <img className="pointer-events-none absolute inset-0 h-full w-full" src={currentSubtitleImage.url} alt="" data-timeline-subtitle-preview /> : null}
-                    </div>
-                ) : imageUrl && activeImageClip ? (
-                    <div className="relative bg-black" data-timeline-output-frame style={previewDisplay}>
-                        <img key={visualSourceKey} className="block h-full w-full object-contain" src={imageUrl} alt={activeImageClip.title || "图片片段"} data-timeline-image-preview />
+                        {[outgoingClip, activeVisualClip].map((clip, index) => clip && (
+                            <TimelinePreviewMedia
+                                key={clip.id}
+                                clip={clip}
+                                nodes={nodes}
+                                videoRef={index === 0 ? outgoingVideoRef : videoRef}
+                                opacity={index === 0 ? 1 : crossfade?.progress ?? 1}
+                                mediaOpacity={index === 0 ? 1 : visualOpacity}
+                                outgoing={index === 0}
+                                syncVideo={syncVideoMetadata}
+                                onSourceError={handleSourceError}
+                            />
+                        ))}
                         {currentSubtitleImage?.url ? <img className="pointer-events-none absolute inset-0 h-full w-full" src={currentSubtitleImage.url} alt="" data-timeline-subtitle-preview /> : null}
                     </div>
                 ) : (
-                    <div className="px-4 text-center text-xs text-white/70">{previewPlaceholder}</div>
+                    <div className="px-4 text-center text-xs text-white/70">
+                        {getTimelinePreviewPlaceholder({ hasClip: false, hasSource: false, hasVideoUrl: false, failed: false })}
+                    </div>
                 )}
                 <button
                     type="button"

@@ -83,6 +83,14 @@ func Compile(project Project, sources []SourceMeta, opts Options) (*Plan, error)
 		if clip.Volume < 0 {
 			return plan, fmt.Errorf("%w：%s", ErrInvalidVolume, clipLabel(clip))
 		}
+		speed, err := normalizeClipSpeed(clip)
+		if err != nil {
+			return plan, fmt.Errorf("%w：%s", err, clipLabel(clip))
+		}
+		transitionIn, err := normalizeClipTransition(clip)
+		if err != nil {
+			return plan, fmt.Errorf("%w：%s", err, clipLabel(clip))
+		}
 		clipEnd, err := addDuration(clip.StartMs, clip.DurationMs)
 		if err != nil {
 			return plan, fmt.Errorf("%w：%s", err, clipLabel(clip))
@@ -114,12 +122,15 @@ func Compile(project Project, sources []SourceMeta, opts Options) (*Plan, error)
 				Volume:        clip.Volume,
 				FadeInMs:      clip.FadeInMs,
 				FadeOutMs:     clip.FadeOutMs,
+				Speed:         planSpeedField(speed),
 				Muted:         muted[clip.TrackID],
 			})
 		case KindVideo, KindImage:
 			if clip.DurationMs <= 0 {
 				return plan, fmt.Errorf("%w：%s", ErrInvalidClip, clip.ID)
 			}
+			clip.Speed = planSpeedField(speed)
+			clip.TransitionIn = transitionIn
 			visual = append(visual, clip)
 		case KindSubtitle:
 			text := strings.TrimSpace(clip.Text)
@@ -194,6 +205,8 @@ func Compile(project Project, sources []SourceMeta, opts Options) (*Plan, error)
 			Volume:        clip.Volume,
 			FadeInMs:      clip.FadeInMs,
 			FadeOutMs:     clip.FadeOutMs,
+			Speed:         clip.Speed,
+			TransitionIn:  clip.TransitionIn,
 			Muted:         trackMuted,
 			HasAudio:      hasAudio,
 		})
@@ -208,6 +221,9 @@ func Compile(project Project, sources []SourceMeta, opts Options) (*Plan, error)
 	}
 	if gap := end - emitted; gap > 0 && (len(plan.Segments) == 0 || !isSubHalfFrameGap(gap, opts.FPS)) {
 		plan.Segments = append(plan.Segments, gapSegment(emitted, gap))
+	}
+	if err := validateSegmentTransitions(plan.Segments); err != nil {
+		return plan, err
 	}
 	plan.DurationMs = 0
 	for _, seg := range plan.Segments {
@@ -353,8 +369,94 @@ func validateSourceTiming(clip Clip, source SourceMeta, sourcesProvided bool) er
 	if !sourcesProvided || source.DurationMs <= 0 || clip.Kind == KindImage {
 		return nil
 	}
-	if clip.SourceStartMs+clip.DurationMs > source.DurationMs+DurationToleranceMs {
+	if clip.SourceStartMs+requiredSourceDurationMs(clip.DurationMs, clip.Speed) > source.DurationMs+DurationToleranceMs {
 		return fmt.Errorf("%w：%s", ErrInsufficientDuration, clipLabel(clip))
+	}
+	return nil
+}
+
+func EffectiveSpeed(speed float64) float64 {
+	if speed == 0 {
+		return 1
+	}
+	return speed
+}
+
+func planSpeedField(speed float64) float64 {
+	if speed == 0 || math.Abs(speed-1) < 1e-6 {
+		return 0
+	}
+	return speed
+}
+
+func requiredSourceDurationMs(durationMs int64, speed float64) int64 {
+	s := EffectiveSpeed(speed)
+	if math.Abs(s-1) < 1e-6 {
+		return durationMs
+	}
+	return int64(math.Round(float64(durationMs) * s))
+}
+
+func normalizeClipSpeed(clip Clip) (float64, error) {
+	if clip.Speed == 0 {
+		return 1, nil
+	}
+	if math.IsNaN(clip.Speed) || math.IsInf(clip.Speed, 0) || clip.Speed < MinSpeed || clip.Speed > MaxSpeed {
+		return 0, ErrInvalidSpeed
+	}
+	if clip.Kind != KindVideo && clip.Kind != KindAudio && math.Abs(clip.Speed-1) > 1e-6 {
+		return 0, ErrInvalidSpeed
+	}
+	return clip.Speed, nil
+}
+
+func normalizeClipTransition(clip Clip) (*Transition, error) {
+	if clip.TransitionIn == nil {
+		return nil, nil
+	}
+	if clip.Kind != KindVideo && clip.Kind != KindImage {
+		return nil, fmt.Errorf("%w（仅视频或图片片段支持入场转场）", ErrInvalidTransition)
+	}
+	kind := strings.TrimSpace(clip.TransitionIn.Type)
+	if kind != TransitionCrossfade && kind != TransitionDipToBlack {
+		return nil, fmt.Errorf("%w（仅支持 crossfade 或 dip_to_black）", ErrInvalidTransition)
+	}
+	if clip.TransitionIn.DurationMs <= 0 || clip.TransitionIn.DurationMs > MaxTransitionMs {
+		return nil, fmt.Errorf("%w（转场时长需在 1–%d 毫秒之间）", ErrInvalidTransition, MaxTransitionMs)
+	}
+	return &Transition{Type: kind, DurationMs: clip.TransitionIn.DurationMs}, nil
+}
+
+func validateSegmentTransitions(segments []Segment) error {
+	for i, seg := range segments {
+		if seg.TransitionIn == nil {
+			continue
+		}
+		d := seg.TransitionIn.DurationMs
+		switch seg.TransitionIn.Type {
+		case TransitionCrossfade:
+			if i == 0 || segments[i-1].Kind == KindGap {
+				return fmt.Errorf("%w：%s（叠化转场需要紧邻的前序画面片段）", ErrInvalidTransition, seg.ClipID)
+			}
+			prev := segments[i-1]
+			if d >= seg.DurationMs || d >= prev.DurationMs {
+				return fmt.Errorf("%w：%s（叠化转场时长必须小于相邻两个片段的时长）", ErrInvalidTransition, seg.ClipID)
+			}
+			if prev.TransitionIn != nil && prev.TransitionIn.Type == TransitionCrossfade && prev.TransitionIn.DurationMs+d >= prev.DurationMs {
+				return fmt.Errorf("%w：%s（连续叠化转场总时长超过前序片段时长）", ErrInvalidTransition, seg.ClipID)
+			}
+		case TransitionDipToBlack:
+			if i == 0 || segments[i-1].Kind == KindGap {
+				if d > seg.DurationMs {
+					return fmt.Errorf("%w：%s（黑场过渡时长不能超过片段时长）", ErrInvalidTransition, seg.ClipID)
+				}
+				continue
+			}
+			half := (d + 1) / 2
+			if half > segments[i-1].DurationMs || half > seg.DurationMs {
+				return fmt.Errorf("%w：%s（黑场过渡半程时长不能超过相邻片段时长）", ErrInvalidTransition, seg.ClipID)
+			}
+		}
 	}
 	return nil
 }

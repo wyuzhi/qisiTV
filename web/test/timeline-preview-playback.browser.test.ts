@@ -293,6 +293,45 @@ test("a failed clip is reported again on the next play", async () => {
     } finally { await page.close(); }
 }, 45_000);
 
+test("crossfade previews both source times and audio gains, then resumes the incoming clip on the same clock", async () => {
+    const page = await open("?crossfade");
+    try {
+        const frame = page.locator("[data-timeline-output-frame]");
+        const videos = frame.locator("video");
+        const readVideos = () => videos.evaluateAll((elements: HTMLVideoElement[]) => elements.map((video) => ({
+            time: video.currentTime,
+            gain: video.volume,
+            opacity: Number(getComputedStyle(video.parentElement!).opacity),
+            rate: video.playbackRate,
+        })));
+        const seek = (ms: number) => page.evaluate((time) => (window as any).timelinePlaybackFixture.seek(time), ms);
+        await seek(2250);
+        await videos.nth(1).waitFor({ timeout: 5000 });
+        await page.waitForFunction(() => Array.from(document.querySelectorAll<HTMLVideoElement>("[data-timeline-output-frame] video")).every((video) => video.readyState >= 2 && !video.seeking));
+        const [outgoing, incoming] = await readVideos();
+        expect(outgoing.time).toBeCloseTo(2.55, 1);
+        expect(incoming.time).toBeCloseTo(1, 1);
+        expect(outgoing.gain).toBeCloseTo(0.3);
+        expect(incoming.gain).toBeCloseTo(0.3);
+        expect(incoming.opacity).toBeCloseTo(0.5);
+        expect(incoming.rate).toBe(2);
+
+        await seek(1850);
+        await page.getByRole("button", { name: "Play", exact: true }).click();
+        await page.waitForFunction(() => (window as any).timelinePlaybackFixture.snapshot().playhead > 2500, undefined, { timeout: 6000 }).catch(async (error) => {
+            const state = await snapshot(page);
+            const media = await videos.evaluateAll((elements: HTMLVideoElement[]) => elements.map((video) => ({
+                time: video.currentTime, rate: video.playbackRate, gain: video.volume,
+                paused: video.paused, ready: video.readyState, seeking: video.seeking, ended: video.ended,
+            })));
+            throw new Error(error.message + " STATE=" + JSON.stringify({ state, media }));
+        });
+        await videos.nth(1).waitFor({ state: "detached" });
+        expect((await readVideos())[0].opacity).toBe(1);
+        await page.waitForFunction(() => (window as any).timelinePlaybackFixture.snapshot().playhead === 3500 && !(window as any).timelinePlaybackFixture.snapshot().playing);
+    } finally { await page.close(); }
+}, 20_000);
+
 test("portrait output uses the real export caption PNG with one bottom line, even for a landscape source", async () => {
     const page = await open("?preview");
     try {

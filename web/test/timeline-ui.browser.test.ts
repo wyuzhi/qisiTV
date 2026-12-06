@@ -491,3 +491,47 @@ test("CanvasTimelineDialog 开放 timeline.toolbar 与 timeline.export 挂点：
         await page.close();
     }
 }, 25_000);
+
+test("CanvasTimelineDialog 属性栏可调整片段倍速与入场转场，轨道徽标同步并持久化到保存结果", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+        await page.goto(`${server.url}?mode=canvas-layout`);
+        await page.locator('[data-timeline-clip-id="clip-second"]').waitFor();
+        // 1. 选中首段：确认「叠化」禁用，可设为「黑场过渡」
+        await page.locator('[data-timeline-clip-id="clip-first"]').click({ position: { x: 80, y: 15 } });
+        const transitionSelect = page.locator('[aria-label="入场转场"]').locator("xpath=ancestor::div[contains(@class,'ant-select')][1]");
+        await transitionSelect.click();
+        const crossfadeOpt = page.locator(".ant-select-item-option").filter({ hasText: "叠化" });
+        expect(await crossfadeOpt.getAttribute("aria-disabled")).toBe("true");
+        await page.locator(".ant-select-item-option").filter({ hasText: "黑场过渡" }).click();
+        await page.locator('[data-timeline-clip-id="clip-first"] [data-timeline-clip-transition="dip_to_black"]').waitFor();
+
+        // 2. 选中相邻第二段：改为 2x 倍速 + 叠化转场，核对时长按源区间折半并显示双徽标
+        await page.locator('[data-timeline-clip-id="clip-second"]').click({ position: { x: 80, y: 15 } });
+        const speedSelect = page.locator('[aria-label="片段倍速"]').locator("xpath=ancestor::div[contains(@class,'ant-select')][1]");
+        await speedSelect.click();
+        await page.locator(".ant-select-item-option").filter({ hasText: /^2x$/ }).click();
+        await page.locator('[data-timeline-clip-id="clip-second"] [data-timeline-clip-speed]').waitFor();
+        expect(await page.locator('[data-timeline-clip-id="clip-second"] [data-timeline-clip-speed]').textContent()).toBe("2x");
+
+        await transitionSelect.click();
+        await page.locator(".ant-select-item-option:not(.ant-select-item-option-disabled)").filter({ hasText: "叠化" }).click();
+        await page.locator('[data-timeline-clip-id="clip-second"] [data-timeline-clip-transition="crossfade"]').waitFor();
+
+        // 3. 保存并验证 speed 与 transitionIn 持久化
+        await page.getByRole("button", { name: /^保\s*存$/ }).click();
+        await page.waitForFunction(() => (window as any).timelineFixture.receipt.saved.length === 1);
+        const saved = (await snapshot(page)).saved[0];
+        const first = saved.clips.find((c: { id: string }) => c.id === "clip-first");
+        const second = saved.clips.find((c: { id: string }) => c.id === "clip-second");
+        expect(first.transitionIn).toEqual({ type: "dip_to_black", durationMs: 500 });
+        expect(second.speed).toBe(2);
+        expect(second.durationMs).toBe(2000);
+        expect(second.transitionIn).toEqual({ type: "crossfade", durationMs: 500 });
+        expect(errors).toEqual([]);
+    } finally {
+        await page.close();
+    }
+}, 25_000);

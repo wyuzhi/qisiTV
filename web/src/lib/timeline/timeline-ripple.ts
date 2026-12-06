@@ -1,3 +1,4 @@
+import { clampVisualTransitions, effectiveClipSpeed } from "@/lib/timeline/timeline-canonical-plan";
 import { MIN_CLIP_DURATION_MS } from "@/lib/timeline/timeline-view";
 import type { TimelineClip, TimelineProject, TimelineTrack } from "@/types/timeline";
 
@@ -72,43 +73,41 @@ export function deleteClipsFromProject(
     if (!removed.length) return project;
 
     let remaining = project.clips.filter((clip) => !deleteSet.has(clip.id));
-    if (!options.ripple) {
-        return { ...project, clips: remaining };
-    }
-
-    const removedByTrack = new Map<string, TimelineClip[]>();
-    for (const clip of removed) {
-        if (!isRippleEligibleTrack(project.tracks, clip.trackId)) continue;
-        const list = removedByTrack.get(clip.trackId) ?? [];
-        list.push(clip);
-        removedByTrack.set(clip.trackId, list);
-    }
-
-    for (const [trackId, deletedClips] of removedByTrack) {
-        const sortedDeleted = deletedClips.slice().sort((a, b) => a.startMs - b.startMs);
-        const trackRemaining = remaining
-            .filter((clip) => clip.trackId === trackId)
-            .sort((a, b) => a.startMs - b.startMs);
-        const updates = new Map<string, number>();
-        let cursorMs = 0;
-        for (const clip of trackRemaining) {
-            let shiftMs = 0;
-            for (const del of sortedDeleted) {
-                if (del.startMs + del.durationMs <= clip.startMs) {
-                    shiftMs += del.durationMs;
-                }
-            }
-            const nextStart = Math.max(cursorMs, clip.startMs - shiftMs);
-            updates.set(clip.id, nextStart);
-            cursorMs = nextStart + clip.durationMs;
+    if (options.ripple) {
+        const removedByTrack = new Map<string, TimelineClip[]>();
+        for (const clip of removed) {
+            if (!isRippleEligibleTrack(project.tracks, clip.trackId)) continue;
+            const list = removedByTrack.get(clip.trackId) ?? [];
+            list.push(clip);
+            removedByTrack.set(clip.trackId, list);
         }
-        remaining = remaining.map((clip) => {
-            const nextStart = updates.get(clip.id);
-            return nextStart !== undefined ? { ...clip, startMs: nextStart } : clip;
-        });
+
+        for (const [trackId, deletedClips] of removedByTrack) {
+            const sortedDeleted = deletedClips.slice().sort((a, b) => a.startMs - b.startMs);
+            const trackRemaining = remaining
+                .filter((clip) => clip.trackId === trackId)
+                .sort((a, b) => a.startMs - b.startMs);
+            const updates = new Map<string, number>();
+            let cursorMs = 0;
+            for (const clip of trackRemaining) {
+                let shiftMs = 0;
+                for (const del of sortedDeleted) {
+                    if (del.startMs + del.durationMs <= clip.startMs) {
+                        shiftMs += del.durationMs;
+                    }
+                }
+                const nextStart = Math.max(cursorMs, clip.startMs - shiftMs);
+                updates.set(clip.id, nextStart);
+                cursorMs = nextStart + clip.durationMs;
+            }
+            remaining = remaining.map((clip) => {
+                const nextStart = updates.get(clip.id);
+                return nextStart !== undefined ? { ...clip, startMs: nextStart } : clip;
+            });
+        }
     }
 
-    return { ...project, clips: remaining };
+    return { ...project, clips: clampVisualTransitions(remaining, project.tracks, project.output?.fps) };
 }
 
 export type TrimAtPlayheadResult =
@@ -131,11 +130,12 @@ export function rippleTrimClipStart(
     }
     const ripple = options.ripple && isRippleEligibleTrack(project.tracks, clip.trackId);
     const nextStartMs = ripple ? clip.startMs : Math.round(playheadMs);
+    const speed = effectiveClipSpeed(clip.speed);
     const updatedClip: TimelineClip = {
         ...clip,
         startMs: nextStartMs,
         durationMs: nextDurationMs,
-        ...(clip.kind === "image" ? {} : { sourceStartMs: (clip.sourceStartMs || 0) + cutMs }),
+        ...(clip.kind === "image" ? {} : { sourceStartMs: (clip.sourceStartMs || 0) + Math.round(cutMs * speed) }),
     };
     let nextClips = project.clips.map((item) => (item.id === clip.id ? updatedClip : item));
     if (ripple) {

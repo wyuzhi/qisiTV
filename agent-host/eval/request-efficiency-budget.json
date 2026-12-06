@@ -1,8 +1,8 @@
 {
   "minAdjacentPrefixCoverageRatio": 0.95,
   "maxHeaderChars": 3376,
-  "maxToolsChars": 25795,
-  "maxHeaderPlusToolsChars": 29166,
+  "maxToolsChars": 26049,
+  "maxHeaderPlusToolsChars": 29420,
   "toolChars": {
     "asset_entity_upsert": 1316,
     "asset_get": 176,
@@ -32,7 +32,7 @@
     "skill_script_run": 677,
     "web_fetch": 390,
     "web_search": 356,
-    "canvas_timeline_deliver": 2468,
+    "canvas_timeline_deliver": 2722,
     "plan_update": 487,
     "skill_load": 229,
     "tool_search": 646,
@@ -119,6 +119,11 @@
       "reason": "为分镜操作新增结构化 assetBindings 字段",
       "maxToolsChars": 25795,
       "maxHeaderPlusToolsChars": 29166
+    },
+    {
+      "reason": "为时间线片段新增 speed 倍速与 transitionIn 转场字段",
+      "maxToolsChars": 26049,
+      "maxHeaderPlusToolsChars": 29420
     }
   ]
 }

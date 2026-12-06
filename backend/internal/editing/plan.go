@@ -28,6 +28,11 @@ const (
 	MaxDurationMs             = 12 * 60 * 60 * 1000
 	DurationToleranceMs       = 100
 	OutputDurationToleranceMs = 250
+	MinSpeed                  = 0.25
+	MaxSpeed                  = 4.0
+	MaxTransitionMs           = 2000
+	TransitionCrossfade       = "crossfade"
+	TransitionDipToBlack      = "dip_to_black"
 	KindVideo                 = "video"
 	KindImage                 = "image"
 	KindAudio                 = "audio"
@@ -55,6 +60,11 @@ type Track struct {
 	Locked  bool   `json:"locked,omitempty"`
 }
 
+type Transition struct {
+	Type       string `json:"type"`
+	DurationMs int64  `json:"durationMs"`
+}
+
 type Clip struct {
 	ID                 string       `json:"id"`
 	Kind               string       `json:"kind"`
@@ -67,6 +77,8 @@ type Clip struct {
 	Volume             float64      `json:"volume"`
 	FadeInMs           int64        `json:"fadeInMs"`
 	FadeOutMs          int64        `json:"fadeOutMs"`
+	Speed              float64      `json:"speed,omitempty"`
+	TransitionIn       *Transition  `json:"transitionIn,omitempty"`
 	Text               string       `json:"text"`
 	DirectMedia        *DirectMedia `json:"directMedia"`
 	Title              string       `json:"title,omitempty"`
@@ -139,17 +151,19 @@ type Plan struct {
 }
 
 type Segment struct {
-	Kind          string  `json:"kind"`
-	ClipID        string  `json:"clipId,omitempty"`
-	SourceID      string  `json:"sourceId,omitempty"`
-	StartMs       int64   `json:"startMs"`
-	DurationMs    int64   `json:"durationMs"`
-	SourceStartMs int64   `json:"sourceStartMs,omitempty"`
-	Volume        float64 `json:"volume"`
-	FadeInMs      int64   `json:"fadeInMs,omitempty"`
-	FadeOutMs     int64   `json:"fadeOutMs,omitempty"`
-	Muted         bool    `json:"muted,omitempty"`
-	HasAudio      bool    `json:"hasAudio"`
+	Kind          string      `json:"kind"`
+	ClipID        string      `json:"clipId,omitempty"`
+	SourceID      string      `json:"sourceId,omitempty"`
+	StartMs       int64       `json:"startMs"`
+	DurationMs    int64       `json:"durationMs"`
+	SourceStartMs int64       `json:"sourceStartMs,omitempty"`
+	Volume        float64     `json:"volume"`
+	FadeInMs      int64       `json:"fadeInMs,omitempty"`
+	FadeOutMs     int64       `json:"fadeOutMs,omitempty"`
+	Speed         float64     `json:"speed,omitempty"`
+	TransitionIn  *Transition `json:"transitionIn,omitempty"`
+	Muted         bool        `json:"muted,omitempty"`
+	HasAudio      bool        `json:"hasAudio"`
 }
 
 type AudioClip struct {
@@ -161,6 +175,7 @@ type AudioClip struct {
 	Volume        float64 `json:"volume"`
 	FadeInMs      int64   `json:"fadeInMs,omitempty"`
 	FadeOutMs     int64   `json:"fadeOutMs,omitempty"`
+	Speed         float64 `json:"speed,omitempty"`
 	Muted         bool    `json:"muted,omitempty"`
 }
 

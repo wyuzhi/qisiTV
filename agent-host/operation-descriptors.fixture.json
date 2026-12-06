@@ -2402,6 +2402,11 @@
                   "sourceStartMs": {
                     "type": "integer"
                   },
+                  "speed": {
+                    "maximum": 4,
+                    "minimum": 0.25,
+                    "type": "number"
+                  },
                   "startMs": {
                     "type": "integer"
                   },
@@ -2410,6 +2415,27 @@
                   },
                   "trackId": {
                     "type": "string"
+                  },
+                  "transitionIn": {
+                    "properties": {
+                      "durationMs": {
+                        "maximum": 2000,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "type": {
+                        "enum": [
+                          "crossfade",
+                          "dip_to_black"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "durationMs"
+                    ],
+                    "type": "object"
                   },
                   "volume": {
                     "type": "number"
@@ -2774,6 +2800,11 @@
                   "sourceStartMs": {
                     "type": "integer"
                   },
+                  "speed": {
+                    "maximum": 4,
+                    "minimum": 0.25,
+                    "type": "number"
+                  },
                   "startMs": {
                     "type": "integer"
                   },
@@ -2782,6 +2813,27 @@
                   },
                   "trackId": {
                     "type": "string"
+                  },
+                  "transitionIn": {
+                    "properties": {
+                      "durationMs": {
+                        "maximum": 2000,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "type": {
+                        "enum": [
+                          "crossfade",
+                          "dip_to_black"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "durationMs"
+                    ],
+                    "type": "object"
                   },
                   "volume": {
                     "type": "number"

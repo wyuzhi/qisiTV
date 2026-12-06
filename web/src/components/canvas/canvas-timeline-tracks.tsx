@@ -471,9 +471,35 @@ export function CanvasTimelineTrackArea({
                                     onPointerDown={(event) => onClipPointerDown(event, clip.id, "trim-start")}
                                 />
                             ) : null}
-                            <span className="pointer-events-none flex min-w-0 flex-1 items-center gap-1 truncate px-2">
+                            <span className="pointer-events-none flex min-w-0 flex-1 items-center gap-1.5 truncate px-2.5">
+                                {clip.transitionIn ? (
+                                    <span
+                                        data-timeline-clip-transition={clip.transitionIn.type}
+                                        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium leading-none"
+                                        style={{
+                                            background: "color-mix(in srgb, currentColor 14%, transparent)",
+                                            border: "1px solid color-mix(in srgb, currentColor 24%, transparent)",
+                                            color: "inherit",
+                                        }}
+                                    >
+                                        {clip.transitionIn.type === "crossfade" ? "叠化" : "黑场"}
+                                    </span>
+                                ) : null}
                                 {clip.kind === "image" ? <ImageIcon className="size-3 shrink-0 opacity-75" aria-hidden="true" /> : null}
                                 <span className="truncate">{getTimelineClipTitle(clip, nodes)}</span>
+                                {clip.speed && Math.abs(clip.speed - 1) > 1e-6 ? (
+                                    <span
+                                        data-timeline-clip-speed
+                                        className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums leading-none"
+                                        style={{
+                                            background: "color-mix(in srgb, currentColor 14%, transparent)",
+                                            border: "1px solid color-mix(in srgb, currentColor 24%, transparent)",
+                                            color: "inherit",
+                                        }}
+                                    >
+                                        {Number(clip.speed.toFixed(2))}x
+                                    </span>
+                                ) : null}
                             </span>
                             {!isSubtitle ? (
                                 <div
