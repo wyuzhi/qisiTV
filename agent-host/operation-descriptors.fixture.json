@@ -2466,6 +2466,86 @@
     "replay": "safe"
   },
   {
+    "id": "canvas.timeline.render_adhoc",
+    "category": "timeline",
+    "summary": "免费本地渲染临时时间线（不覆盖画布已保存时间线）",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "options": {
+          "properties": {
+            "burnSubtitles": {
+              "type": "boolean"
+            },
+            "fps": {
+              "type": "integer"
+            },
+            "height": {
+              "type": "integer"
+            },
+            "sampleRate": {
+              "type": "integer"
+            },
+            "subtitleStyle": {
+              "properties": {
+                "position": {
+                  "enum": [
+                    "bottom",
+                    "center",
+                    "top"
+                  ],
+                  "type": "string"
+                },
+                "preset": {
+                  "enum": [
+                    "classic-white",
+                    "cinema-yellow",
+                    "dark-box",
+                    "warm-orange",
+                    "minimal-shadow"
+                  ],
+                  "type": "string"
+                },
+                "scale": {
+                  "enum": [
+                    "sm",
+                    "md",
+                    "lg"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "width": {
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "timeline": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "canvasId",
+        "timeline",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [],
+    "replay": "safe"
+  },
+  {
     "id": "canvas.timeline.update",
     "category": "timeline",
     "summary": "修改画布时间线或用 refreshNodeIds 局部刷新节点素材",

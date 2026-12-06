@@ -310,6 +310,19 @@ export function createHostCapabilities(
                             const { uploadImage } = await import("@/services/image-storage");
                             return uploadImage(blob);
                         },
+                        uploadResourceBlob: async (blob, kind, meta) => {
+                            const { resourceFileUrl, resourceStorageKey, uploadResourceFile } = await import("@/services/api/resources");
+                            const resource = await uploadResourceFile(blob, kind, meta);
+                            return {
+                                resourceId: resource.id,
+                                storageKey: resourceStorageKey(resource.id),
+                                url: resource.publicUrl || resourceFileUrl(resource.id),
+                                width: resource.width,
+                                height: resource.height,
+                                bytes: resource.size || blob.size,
+                                mimeType: resource.mimeType || blob.type || "application/octet-stream",
+                            };
+                        },
                         uploadMediaFileBlob: async (blob, prefix) => {
                             const { uploadMediaFile } = await import("@/services/file-storage");
                             return uploadMediaFile(blob, prefix);

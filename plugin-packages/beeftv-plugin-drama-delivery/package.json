@@ -1,0 +1,44 @@
+{
+  "name": "beeftv-plugin-drama-delivery",
+  "version": "0.1.0",
+  "description": "BeefTV 官方微短剧合规体检与发行交付插件：一键免费合成微信 12-01 AI 制作证明视频（MP4），提供红果/抖音/微信短剧/视频号多平台准入自查（不拦截导出）、一键免费补加 AI 标识、主体卡版本漂移检测与 13 项投稿草稿导出。",
+  "author": "BeefTV",
+  "license": "Apache-2.0",
+  "type": "module",
+  "keywords": [
+    "beeftv-plugin",
+    "drama",
+    "compliance",
+    "delivery",
+    "wechat",
+    "hongguo",
+    "export"
+  ],
+  "devDependencies": {
+    "@beeftv/plugin-sdk": "^0.2.0"
+  },
+  "beeftv": {
+    "name": "微短剧合规与发行交付",
+    "client": "./client/index.js",
+    "surfaces": [
+      "fullscreen",
+      "hybrid"
+    ],
+    "permissions": [
+      "ui.slot",
+      "canvas.read",
+      "canvas.write",
+      "asset.read",
+      "asset.upload",
+      "media.read",
+      "timeline.read",
+      "timeline.write",
+      "export.run"
+    ]
+  },
+  "pi": {
+    "skills": [
+      "./skills"
+    ]
+  }
+}

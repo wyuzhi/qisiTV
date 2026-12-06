@@ -758,6 +758,19 @@ export type BeefTVPluginHost = {
             bytes: number;
             mimeType: string;
         }>;
+        uploadResourceBlob?: (
+            blob: Blob,
+            kind: "image" | "video" | "audio" | "file",
+            meta?: { fileName?: string; width?: number; height?: number; durationMs?: number },
+        ) => Promise<{
+            resourceId: string;
+            storageKey: string;
+            url: string;
+            width?: number;
+            height?: number;
+            bytes: number;
+            mimeType: string;
+        }>;
         uploadMediaFileBlob?: (
             blob: Blob,
             prefix?: string,
