@@ -177,3 +177,81 @@ func TestAssistantActiveSummaryReportsHostUnreachableOnUpstreamFailure(t *testin
 		t.Fatalf("expected hostReachable=false when upstream host returns 500")
 	}
 }
+
+func TestAssistantActiveSummaryIncludesOwnedActiveCanvasTasks(t *testing.T) {
+	env := newAssistantTestEnv(t, func(_ *assistantTestEnv) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/active-summary" {
+				w.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		})
+	})
+	owner, err := env.service.LocalWorkspaceOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondCanvasID := "canvas-second-owned"
+	if _, err := env.service.UpsertUserCanvasProject(owner.ID, []byte(`{"id":"canvas-second-owned","title":"第二项目","revision":0,"nodes":[],"connections":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+	db := env.service.Database()
+	for _, task := range []model.Task{
+		{ID: "t-run-1", UserID: owner.ID, ProjectID: env.canvasID, Type: "canvas_video", Status: model.TaskStatusRunning},
+		{ID: "t-run-2", UserID: owner.ID, ProjectID: env.canvasID, Type: "canvas_image", Status: model.TaskStatusRunning},
+		{ID: "t-queue-1", UserID: owner.ID, ProjectID: env.canvasID, Type: "canvas_audio", Status: model.TaskStatusQueued},
+		{ID: "t-done-1", UserID: owner.ID, ProjectID: env.canvasID, Type: "canvas_image", Status: model.TaskStatusSucceeded},
+		{ID: "t-fail-1", UserID: owner.ID, ProjectID: env.canvasID, Type: "canvas_image", Status: model.TaskStatusFailed},
+		{ID: "t-queue-2", UserID: owner.ID, ProjectID: secondCanvasID, Type: "canvas_video", Status: model.TaskStatusQueued},
+		{ID: "t-unowned", UserID: owner.ID, ProjectID: "canvas-deleted-404", Type: "canvas_video", Status: model.TaskStatusRunning},
+		{ID: "t-other-user", UserID: "other-user", ProjectID: env.canvasID, Type: "canvas_video", Status: model.TaskStatusRunning},
+		{ID: "t-empty-proj", UserID: owner.ID, ProjectID: "", Type: "canvas_video", Status: model.TaskStatusRunning},
+	} {
+		if err := db.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/assistant/active-summary", nil)
+	req.RemoteAddr = "127.0.0.1:43210"
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("X-Beeftv-Ui-Session", env.uiToken)
+	rec := httptest.NewRecorder()
+	env.router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d %s", rec.Code, rec.Body.String())
+	}
+
+	var decoded struct {
+		Data struct {
+			HostReachable bool `json:"hostReachable"`
+			ActiveTasks   []struct {
+				CanvasID     string `json:"canvasId"`
+				RunningCount int    `json:"runningCount"`
+				QueuedCount  int    `json:"queuedCount"`
+				TotalCount   int    `json:"totalCount"`
+			} `json:"activeTasks"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &decoded); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if decoded.Data.HostReachable {
+		t.Fatalf("expected hostReachable=false while still returning SQLite activeTasks")
+	}
+	if len(decoded.Data.ActiveTasks) != 2 {
+		t.Fatalf("expected 2 owned canvases with active tasks, got %+v", decoded.Data.ActiveTasks)
+	}
+	byID := map[string]struct{ run, queue, total int }{}
+	for _, item := range decoded.Data.ActiveTasks {
+		byID[item.CanvasID] = struct{ run, queue, total int }{item.RunningCount, item.QueuedCount, item.TotalCount}
+	}
+	if got := byID[env.canvasID]; got.run != 2 || got.queue != 1 || got.total != 3 {
+		t.Fatalf("unexpected task counts for %s: %+v", env.canvasID, got)
+	}
+	if got := byID[secondCanvasID]; got.run != 0 || got.queue != 1 || got.total != 1 {
+		t.Fatalf("unexpected task counts for %s: %+v", secondCanvasID, got)
+	}
+}

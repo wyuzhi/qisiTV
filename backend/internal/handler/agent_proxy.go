@@ -522,11 +522,13 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 		}
 		sessions := make([]activeSessionSummary, 0)
 		approvals := make([]operations.ToolApprovalRecord, 0)
+		activeTasks := make([]operations.ActiveCanvasTaskCount, 0)
 		canvasSvc := svc.CanvasService()
 		if canvasSvc == nil {
 			ok(c, gin.H{
 				"sessions":         sessions,
 				"pendingApprovals": approvals,
+				"activeTasks":      activeTasks,
 			})
 			return
 		}
@@ -535,7 +537,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 			if allowed, seen := ownedCache[cid]; seen {
 				return allowed
 			}
-			_, ownErr := canvasSvc.UserCanvasProject(userID, cid)
+			_, ownErr := canvasSvc.UserCanvasProjectRevision(userID, cid)
 			owned := ownErr == nil
 			ownedCache[cid] = owned
 			return owned
@@ -597,10 +599,19 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 					}
 				}
 			}
+			if taskCounts, err := operations.ListActiveCanvasTaskCountsInTx(db, userID); err == nil && len(taskCounts) > 0 {
+				for _, entry := range taskCounts {
+					if entry.CanvasID == "" || entry.TotalCount <= 0 || !isOwnedCanvas(entry.CanvasID) {
+						continue
+					}
+					activeTasks = append(activeTasks, entry)
+				}
+			}
 		}
 		ok(c, gin.H{
 			"sessions":         sessions,
 			"pendingApprovals": approvals,
+			"activeTasks":      activeTasks,
 			"hostReachable":    hostReachable,
 		})
 	})

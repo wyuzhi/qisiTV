@@ -1,0 +1,71 @@
+package operations
+
+import (
+	"sort"
+	"strings"
+
+	"gorm.io/gorm"
+
+	"infinite-canvas/backend/internal/model"
+)
+
+// ActiveCanvasTaskCount summarizes queued and running generation tasks owned by a user on one canvas.
+type ActiveCanvasTaskCount struct {
+	CanvasID     string `json:"canvasId"`
+	RunningCount int    `json:"runningCount"`
+	QueuedCount  int    `json:"queuedCount"`
+	TotalCount   int    `json:"totalCount"`
+}
+
+// ListActiveCanvasTaskCountsInTx aggregates queued and running tasks grouped by project_id for userID.
+func ListActiveCanvasTaskCountsInTx(tx *gorm.DB, userID string) ([]ActiveCanvasTaskCount, error) {
+	cleanUser := strings.TrimSpace(userID)
+	if tx == nil || cleanUser == "" {
+		return []ActiveCanvasTaskCount{}, nil
+	}
+	type taskCountRow struct {
+		ProjectID string
+		Status    model.TaskStatus
+		Count     int
+	}
+	var rows []taskCountRow
+	if err := tx.Model(&model.Task{}).
+		Select("project_id, status, COUNT(*) AS count").
+		Where("user_id = ? AND project_id != '' AND status IN ?", cleanUser, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning}).
+		Group("project_id, status").
+		Scan(&rows).Error; err != nil {
+		return nil, AsError(err)
+	}
+	byCanvas := make(map[string]*ActiveCanvasTaskCount, len(rows))
+	for _, row := range rows {
+		cid := strings.TrimSpace(row.ProjectID)
+		if cid == "" || row.Count <= 0 {
+			continue
+		}
+		entry, exists := byCanvas[cid]
+		if !exists {
+			entry = &ActiveCanvasTaskCount{CanvasID: cid}
+			byCanvas[cid] = entry
+		}
+		switch row.Status {
+		case model.TaskStatusRunning:
+			entry.RunningCount += row.Count
+		case model.TaskStatusQueued:
+			entry.QueuedCount += row.Count
+		}
+		entry.TotalCount += row.Count
+	}
+	if len(byCanvas) == 0 {
+		return []ActiveCanvasTaskCount{}, nil
+	}
+	ids := make([]string, 0, len(byCanvas))
+	for cid := range byCanvas {
+		ids = append(ids, cid)
+	}
+	sort.Strings(ids)
+	out := make([]ActiveCanvasTaskCount, 0, len(ids))
+	for _, cid := range ids {
+		out = append(out, *byCanvas[cid])
+	}
+	return out, nil
+}

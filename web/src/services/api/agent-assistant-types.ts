@@ -311,9 +311,17 @@ export type AssistantActiveSessionSummary = {
     pendingApprovalCount?: number;
 };
 
+export type CanvasActiveTaskSummary = {
+    canvasId: string;
+    runningCount: number;
+    queuedCount: number;
+    totalCount: number;
+};
+
 export type AssistantActiveSummaryResponse = {
     sessions: AssistantActiveSessionSummary[];
     pendingApprovals: AssistantPendingApproval[];
+    activeTasks?: CanvasActiveTaskSummary[];
     hostReachable?: boolean;
 };
 

@@ -19,14 +19,19 @@ import { useNavigate } from "react-router";
 
 import { navigationTools } from "@/constant/navigation-tools";
 import { Kbd } from "@/components/ui/base/kbd";
-import { listCanvasWorkspaceProjectRoots } from "@/lib/canvas/canvas-workspace-project";
+import { canvasWorkspaceProjectId, listCanvasWorkspaceProjectRoots } from "@/lib/canvas/canvas-workspace-project";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { getSettingsShortcutLabel, navigateToSettings } from "@/lib/settings-navigation";
 import { cn } from "@/lib/utils";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { type SettingsModalSection } from "@/stores/use-settings-modal-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { projectPhaseRank, sessionPhaseLabel, useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
+import {
+    buildProjectMemberCanvasMap,
+    projectPhaseRank,
+    summarizeWorkspaceProjectActivity,
+    useWorkspaceMultiProjectStore,
+} from "@/stores/use-workspace-multi-project-store";
 import "./workspace-active-projects.css";
 
 type PaletteEntry = {
@@ -51,6 +56,7 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
     const pluginCenterEnabled = useUserStore((state) => state.features.pluginCenterEnabled);
     const localProjects = useCanvasStore((state) => state.projects);
     const sessionsByCanvas = useWorkspaceMultiProjectStore((state) => state.sessionsByCanvas);
+    const activeTasksByCanvas = useWorkspaceMultiProjectStore((state) => state.activeTasksByCanvas);
     const unreadCompletedIds = useWorkspaceMultiProjectStore((state) => state.unreadCompletedIds);
 
     const entries = useMemo<PaletteEntry[]>(() => {
@@ -59,26 +65,35 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
             return { id: slug, title: tool?.label ?? slug, keywords, icon: tool?.icon ?? Home, to };
         };
         const unreadSet = new Set(unreadCompletedIds);
+        const memberMap = buildProjectMemberCanvasMap(localProjects);
         const projectEntries: PaletteEntry[] = listCanvasWorkspaceProjectRoots(localProjects)
-            .slice()
-            .sort((a, b) => {
-                const diff = projectPhaseRank(sessionsByCanvas[a.id]?.phase, unreadSet.has(a.id))
-                    - projectPhaseRank(sessionsByCanvas[b.id]?.phase, unreadSet.has(b.id));
-                if (diff !== 0) return diff;
-                return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-            })
             .map((project) => {
-                const session = sessionsByCanvas[project.id];
-                const unread = unreadSet.has(project.id);
-                const subtitle = sessionPhaseLabel(session) || (unread ? "刚完成" : "画布项目");
+                const rootId = canvasWorkspaceProjectId(project);
+                const activity = summarizeWorkspaceProjectActivity({
+                    projectId: project.id,
+                    memberCanvasIds: memberMap.get(rootId) ?? [project.id],
+                    sessionsByCanvas,
+                    activeTasksByCanvas,
+                    unreadSet,
+                });
+                return { project, activity };
+            })
+            .sort((a, b) => {
+                const diff = projectPhaseRank(a.activity.phase, a.activity.unread)
+                    - projectPhaseRank(b.activity.phase, b.activity.unread);
+                if (diff !== 0) return diff;
+                return new Date(b.project.updatedAt).getTime() - new Date(a.project.updatedAt).getTime();
+            })
+            .map(({ project, activity }) => {
+                const subtitle = activity.subtitle || "画布项目";
                 return {
                     id: `project:${project.id}`,
                     title: project.title?.trim() || "未命名项目",
                     subtitle,
-                    statusPhase: session?.phase && session.phase !== "idle" ? session.phase : unread ? "unread" : undefined,
+                    statusPhase: activity.phase !== "idle" ? activity.phase : undefined,
                     keywords: ["project", "canvas", "项目", "画布", subtitle],
                     icon: FolderKanban,
-                    to: `/canvas/${encodeURIComponent(project.id)}`,
+                    to: `/canvas/${encodeURIComponent(activity.targetCanvasId)}`,
                 };
             });
         const settingsEntry = (
@@ -166,7 +181,7 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
             ),
             ...pluginEntries,
         ];
-    }, [localProjects, pluginCenterEnabled, pluginCommandEntries, sessionsByCanvas, unreadCompletedIds]);
+    }, [activeTasksByCanvas, localProjects, pluginCenterEnabled, pluginCommandEntries, sessionsByCanvas, unreadCompletedIds]);
 
     const filtered = useMemo(() => {
         const keyword = query.trim().toLowerCase();

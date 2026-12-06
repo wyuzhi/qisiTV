@@ -19,6 +19,7 @@ import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { getSettingsShortcutLabel, navigateToSettings } from "@/lib/settings-navigation";
 import { cn } from "@/lib/utils";
 import { preloadWorkspaceRoute } from "@/lib/workspace-route-modules";
+import { isCanvasEditorPath } from "@/lib/workspace-routes";
 import { shouldShowDesktopUpdaterControls } from "@/services/desktop-update";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useSettingsModalStore } from "@/stores/use-settings-modal-store";
@@ -286,7 +287,7 @@ export function WorkspaceSidebarNav({ collapsed, onNavigate, onOpenSearch, onExp
     const rawSlug = pathname.split("/").filter(Boolean)[0] || "create";
     const slug = rawSlug === "project" || rawSlug === "projects" ? "canvas" : rawSlug === "launch" || rawSlug === "home" ? "create" : rawSlug;
     const matchedPluginNav = pluginSidebarEntries.find((entry) => pathname === entry.payload.path || pathname.startsWith(`${entry.payload.path}/`));
-    const activeId = matchedPluginNav ? matchedPluginNav.payload.id : slug;
+    const activeId = matchedPluginNav ? matchedPluginNav.payload.id : isCanvasEditorPath(pathname) ? "" : slug;
     const settingsActive = settingsOpen || slug === "settings" || slug === "agents";
 
     const scrollRef = useRef<HTMLDivElement>(null);

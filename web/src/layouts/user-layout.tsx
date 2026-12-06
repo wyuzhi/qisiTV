@@ -116,7 +116,10 @@ export default function UserLayout({ children }: { children: ReactNode }) {
             if (cancelled) return;
             window.clearTimeout(timer);
             const store = useWorkspaceMultiProjectStore.getState();
-            const hasActive = store.pendingApprovals.length > 0 || Object.values(store.sessionsByCanvas).some((s) => s.busy);
+            const hasActive =
+                store.pendingApprovals.length > 0 ||
+                Object.values(store.sessionsByCanvas).some((s) => s.busy) ||
+                Object.values(store.activeTasksByCanvas).some((t) => t.totalCount > 0);
             timer = window.setTimeout(() => {
                 void runPoll();
             }, hasActive ? 3000 : 10000);

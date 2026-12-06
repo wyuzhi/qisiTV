@@ -10,9 +10,15 @@
 }
 .app-user-workspace.app-product-workspace .app-workspace-shell,
 .app-user-workspace.app-product-workspace .app-workspace-stage { background: var(--user-page-bg); }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar,
-.app-user-workspace.app-product-workspace .app-workspace-sidebar-nav { background: var(--user-surface-muted); }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar {
+.app-user-workspace .app-workspace-sidebar--canvas {
+    --workspace-reference-sidebar: 240px;
+    --workspace-reference-collapsed: 64px;
+}
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas),
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-nav {
+    background: var(--user-surface-muted);
+}
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) {
     width: var(--workspace-reference-sidebar);
     flex-basis: var(--workspace-reference-sidebar);
     border-right: 1px solid var(--user-border);
@@ -21,21 +27,23 @@
     width: var(--workspace-reference-collapsed);
     flex-basis: var(--workspace-reference-collapsed);
 }
-.dark .app-user-workspace.app-product-workspace .app-workspace-sidebar,
-.dark .app-user-workspace.app-product-workspace .app-workspace-sidebar-nav,
-.dark .app-user-workspace.app-product-workspace .app-workspace-sidebar-footer { background: var(--user-surface); }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar-brand-row { min-height: 60px; padding: 12px 12px 6px 14px; }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar-brand-button { min-height: 40px; padding: 0 6px; color: var(--user-ink); }
-.app-user-workspace.app-product-workspace .app-workspace-brand-mark { width: 30px; height: 30px; border: 0; border-radius: 8px; color: var(--user-ink); background: var(--user-ink); }
-.app-user-workspace.app-product-workspace .app-workspace-brand-mark svg { color: var(--user-page-bg); }
-.app-user-workspace.app-product-workspace .app-workspace-brand-wordmark { color: var(--user-ink); font-size: 18px; font-style: italic; font-weight: 780; letter-spacing: -.045em; }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar-collapse-button { color: var(--user-ink-soft); }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar-collapse-button:hover { background: var(--user-surface-hover); color: var(--user-ink); }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar-scroll-area { gap: 12px; padding: 6px 12px 16px; }
-.app-user-workspace.app-product-workspace .app-workspace-nav-group { gap: 4px; }
-.app-user-workspace.app-product-workspace .app-workspace-nav-group + .app-workspace-nav-group { padding-top: 0; border-top: 0; }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar-scroll-area.is-collapsed .app-workspace-nav-group + .app-workspace-nav-group { padding-top: 12px; border-top: 1px solid var(--user-border); }
-.app-user-workspace.app-product-workspace .app-workspace-nav-section-heading {
+.dark :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas),
+.dark :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-nav,
+.dark :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-footer {
+    background: var(--user-surface);
+}
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-brand-row { min-height: 60px; padding: 12px 12px 6px 14px; }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-brand-button { min-height: 40px; padding: 0 6px; color: var(--user-ink); }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-brand-mark { width: 30px; height: 30px; border: 0; border-radius: 8px; color: var(--user-ink); background: var(--user-ink); }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-brand-mark svg { color: var(--user-page-bg); }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-brand-wordmark { color: var(--user-ink); font-size: 18px; font-style: italic; font-weight: 780; letter-spacing: -.045em; }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-collapse-button { color: var(--user-ink-soft); }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-collapse-button:hover { background: var(--user-surface-hover); color: var(--user-ink); }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-scroll-area { gap: 12px; padding: 6px 12px 16px; }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-group { gap: 4px; }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-group + .app-workspace-nav-group { padding-top: 0; border-top: 0; }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-scroll-area.is-collapsed .app-workspace-nav-group + .app-workspace-nav-group { padding-top: 12px; border-top: 1px solid var(--user-border); }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-section-heading {
     display: flex;
     align-items: center;
     gap: 8px;
@@ -45,13 +53,13 @@
     font-weight: 500;
     line-height: 18px;
 }
-.app-user-workspace.app-product-workspace .app-workspace-nav-section-heading::after {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-section-heading::after {
     content: "";
     flex: 1;
     height: 1px;
     background: var(--user-border);
 }
-.app-user-workspace.app-product-workspace .app-workspace-nav-link {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link {
     min-height: 36px;
     height: 36px;
     padding: 0 10px;
@@ -61,7 +69,7 @@
     line-height: 22px;
     font-weight: 400;
 }
-.app-user-workspace.app-product-workspace .app-workspace-nav-link[data-nav-id="new"] {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link[data-nav-id="new"] {
     min-height: 38px;
     height: 38px;
     border-radius: 9px;
@@ -69,69 +77,69 @@
     color: var(--user-action-foreground);
     font-weight: 550;
 }
-.app-user-workspace.app-product-workspace .app-workspace-nav-link[data-nav-id="new"] :is(.app-workspace-nav-title, .app-workspace-nav-icon, svg) {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link[data-nav-id="new"] :is(.app-workspace-nav-title, .app-workspace-nav-icon, svg) {
     color: var(--user-action-foreground);
 }
-.app-user-workspace.app-product-workspace .app-workspace-nav-link[data-nav-id="new"]:hover { background: var(--user-action-bg-hover); }
-.app-user-workspace.app-product-workspace .app-workspace-nav-link[data-nav-id="create"] { color: var(--user-ink-muted); }
-.app-user-workspace.app-product-workspace .app-workspace-nav-link.is-active:not([data-nav-id="new"]):not(:has(.app-workspace-nav-active-pill)) {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link[data-nav-id="new"]:hover { background: var(--user-action-bg-hover); }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link[data-nav-id="create"] { color: var(--user-ink-muted); }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link.is-active:not([data-nav-id="new"]):not(:has(.app-workspace-nav-active-pill)) {
     background: var(--user-surface-hover);
     color: var(--user-ink);
     font-weight: 500;
 }
-.app-user-workspace.app-product-workspace .app-workspace-nav-link.is-active:not([data-nav-id="new"]):has(.app-workspace-nav-active-pill) {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link.is-active:not([data-nav-id="new"]):has(.app-workspace-nav-active-pill) {
     background: transparent;
     color: var(--user-ink);
     font-weight: 500;
 }
-.app-user-workspace.app-product-workspace .app-workspace-nav-link:hover:not(.is-active):not([data-nav-id="new"]) {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link:hover:not(.is-active):not([data-nav-id="new"]) {
     background: var(--user-surface-hover);
     color: var(--user-ink);
 }
-.app-user-workspace.app-product-workspace .app-workspace-nav-link .app-workspace-nav-icon { width: 18px; height: 18px; flex-basis: 18px; }
-.app-user-workspace.app-product-workspace .app-workspace-nav-link .app-workspace-nav-icon svg { width: 17px; height: 17px; }
-.app-user-workspace.app-product-workspace .app-workspace-nav-group-toggle { color: var(--user-ink-soft); }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar-footer {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link .app-workspace-nav-icon { width: 18px; height: 18px; flex-basis: 18px; }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link .app-workspace-nav-icon svg { width: 17px; height: 17px; }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-group-toggle { color: var(--user-ink-soft); }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-footer {
     padding: 10px 12px 12px;
     border-top: 1px solid var(--user-border);
     background: var(--user-surface-muted);
     box-shadow: none;
 }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar-footer .app-workspace-official-account {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-footer .app-workspace-official-account {
     min-height: 34px;
     height: 34px;
     padding: 0 6px;
     font-size: 13px;
 }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar-footer .app-workspace-official-account .app-workspace-nav-main {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-footer .app-workspace-official-account .app-workspace-nav-main {
     gap: 6px;
 }
-.app-user-workspace.app-product-workspace .app-workspace-update-version {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-update-version {
     color: var(--user-ink-muted);
 }
-.app-user-workspace.app-product-workspace .app-workspace-update-version:hover,
-.app-user-workspace.app-product-workspace .app-workspace-update-version:focus-visible {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-update-version:hover,
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-update-version:focus-visible {
     background: var(--user-surface-hover);
     color: var(--user-ink);
 }
-.app-user-workspace.app-product-workspace .app-workspace-update-action {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-update-action {
     background: transparent;
 }
-.app-user-workspace.app-product-workspace .app-workspace-update-action:hover,
-.app-user-workspace.app-product-workspace .app-workspace-update-action:focus-visible {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-update-action:hover,
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-update-action:focus-visible {
     background: var(--user-surface-hover);
 }
-.app-user-workspace.app-product-workspace .app-workspace-update-progress-bar {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-update-progress-bar {
     background: var(--user-border);
 }
-.app-user-workspace.app-product-workspace .app-workspace-update-progress-bar > span {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-update-progress-bar > span {
     background: var(--user-ink-muted);
 }
-.app-user-workspace.app-product-workspace .app-workspace-update-progress-bar.is-paused > span {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-update-progress-bar.is-paused > span {
     background: var(--user-ink-soft);
 }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar-checkin { display:none; }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar-profile { color:var(--user-ink-muted); }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-checkin { display:none; }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-profile { color:var(--user-ink-muted); }
 .app-user-workspace.app-product-workspace .app-workspace-topbar { height: 89px; min-height: 89px; padding: 0 34px; border-bottom: 0; background:var(--user-page-bg); }
 .app-user-workspace.app-product-workspace .app-workspace-topbar-spacer { margin-right:auto; }
 .app-user-workspace.app-product-workspace .app-workspace-topbar-breadcrumb { color:var(--user-ink-soft); }
@@ -438,13 +446,13 @@
 .app-user-workspace .app-workspace-nav-link.is-active:has(.app-workspace-nav-active-pill) {
     background: transparent;
 }
-.app-user-workspace.app-product-workspace .app-workspace-settings-trigger.is-active {
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-settings-trigger.is-active {
     background: var(--user-surface);
     color: var(--user-ink);
     font-weight: 500;
     box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
 }
-.dark .app-user-workspace.app-product-workspace .app-workspace-settings-trigger.is-active {
+.dark :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-settings-trigger.is-active {
     background: var(--user-surface-hover);
     box-shadow: none;
 }
@@ -557,16 +565,16 @@
    Do not animate portal positioning nodes here: that breaks dismissal/placement. */
 
 /* Icon actions use one compact interaction language across the user workspace. */
-.app-product-workspace button:has(> svg):not(:has(> span)):not(.icon-button):not(.ant-btn-icon-only):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm),
-.app-product-overlays button:has(> svg):not(:has(> span)):not(.icon-button):not(.ant-btn-icon-only):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm) {
+.app-product-workspace button:has(> svg):not(:has(> span)):not(.icon-button):not(.ant-btn-icon-only):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):not(.workspace-approval-split-more):not(.workspace-approval-close-btn):not(.workspace-running-project-icon-btn),
+.app-product-overlays button:has(> svg):not(:has(> span)):not(.icon-button):not(.ant-btn-icon-only):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):not(.workspace-approval-split-more):not(.workspace-approval-close-btn):not(.workspace-running-project-icon-btn) {
     transition: color var(--product-state) var(--product-ease), background-color var(--product-state) var(--product-ease), border-color var(--product-state) var(--product-ease), transform var(--product-fast) var(--product-ease), box-shadow var(--product-state) var(--product-ease) !important;
 }
-.app-product-workspace button:has(> svg):not(:has(> span)):not(.icon-button):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):not(:disabled):hover,
-.app-product-overlays button:has(> svg):not(:has(> span)):not(.icon-button):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):not(:disabled):hover { color: var(--user-accent) !important; background: color-mix(in srgb, var(--user-accent) 9%, var(--user-surface)) !important; box-shadow: 0 5px 16px color-mix(in srgb, var(--user-accent) 13%, transparent); transform: translateY(-1px); }
-.app-product-workspace button:has(> svg):not(:has(> span)):not(.icon-button):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):not(:disabled):active,
-.app-product-overlays button:has(> svg):not(:has(> span)):not(.icon-button):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):not(:disabled):active { transform: scale(.92) translateY(0); }
-.app-product-workspace button:has(> svg):not(:has(> span)):not(.icon-button):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):focus-visible,
-.app-product-overlays button:has(> svg):not(:has(> span)):not(.icon-button):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):focus-visible { outline: 2px solid var(--product-focus-ring); outline-offset: 2px; }
+.app-product-workspace button:has(> svg):not(:has(> span)):not(.icon-button):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):not(.workspace-approval-split-more):not(.workspace-approval-close-btn):not(.workspace-running-project-icon-btn):not(:disabled):hover,
+.app-product-overlays button:has(> svg):not(:has(> span)):not(.icon-button):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):not(.workspace-approval-split-more):not(.workspace-approval-close-btn):not(.workspace-running-project-icon-btn):not(:disabled):hover { color: var(--user-accent) !important; background: color-mix(in srgb, var(--user-accent) 9%, var(--user-surface)) !important; box-shadow: 0 5px 16px color-mix(in srgb, var(--user-accent) 13%, transparent); transform: translateY(-1px); }
+.app-product-workspace button:has(> svg):not(:has(> span)):not(.icon-button):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):not(.workspace-approval-split-more):not(.workspace-approval-close-btn):not(.workspace-running-project-icon-btn):not(:disabled):active,
+.app-product-overlays button:has(> svg):not(:has(> span)):not(.icon-button):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):not(.workspace-approval-split-more):not(.workspace-approval-close-btn):not(.workspace-running-project-icon-btn):not(:disabled):active { transform: scale(.92) translateY(0); }
+.app-product-workspace button:has(> svg):not(:has(> span)):not(.icon-button):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):not(.workspace-approval-split-more):not(.workspace-approval-close-btn):not(.workspace-running-project-icon-btn):focus-visible,
+.app-product-overlays button:has(> svg):not(:has(> span)):not(.icon-button):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):not(.workspace-approval-split-more):not(.workspace-approval-close-btn):not(.workspace-running-project-icon-btn):focus-visible { outline: 2px solid var(--product-focus-ring); outline-offset: 2px; }
 
 /* 列表进入节奏：卡片和图片错开出现，慢网络时仍有内容层次。 */
 .app-product-workspace :is(.product-collection-card, .library-card, .skill-library-card, .plugin-card) { animation: product-card-enter var(--product-enter) var(--product-ease) both; }

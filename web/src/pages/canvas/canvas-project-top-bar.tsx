@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Check, ChevronDown, ChevronUp, Clapperboard, CloudUpload, Columns2, CopyPlus, Focus, FolderKanban, Gauge, History, Home, LayoutGrid, MoreHorizontal, Pencil, Plus, Redo2, Save, Search, Sparkles, Trash2, Undo2, Upload, Workflow, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Clapperboard, CloudUpload, Columns2, CopyPlus, Focus, FolderKanban, Gauge, History, Home, LayoutGrid, MoreHorizontal, PanelLeft, PanelLeftClose, Pencil, Plus, Redo2, Save, Search, Sparkles, Trash2, Undo2, Upload, Workflow, X } from "lucide-react";
 import { App, Button, Dropdown, Tooltip } from "antd";
 
 import { BrandLogoFrame } from "@/components/brand/brand-logo";
 import { WorkspaceRunningCapsule } from "@/components/layout/workspace-running-capsule";
+import { publishCanvasSidebarOpen, readCanvasSidebarOpen, subscribeCanvasSidebarOpen } from "@/components/layout/workspace-sidebar-state";
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import type { CanvasContextSummary } from "@/lib/canvas/canvas-context-summary";
 import type { CanvasShortDramaProgress } from "@/lib/canvas/canvas-short-drama";
@@ -13,9 +14,11 @@ import { downloadCanvasProjectsMediaByIds } from "@/lib/canvas/canvas-batch-down
 import { exportCanvasProjectsByIds } from "@/lib/canvas/canvas-export";
 import { resolveWorkspaceExportCanvasIds } from "@/lib/canvas/canvas-workspace-project";
 import { loadCanvasProjectForEditing } from "@/services/local-workspace-sync";
+import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
 import { getSettingsShortcutLabel, navigateToSettings } from "@/lib/settings-navigation";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useCanvasThemeStore } from "@/stores/canvas/use-canvas-theme-store";
+import { countWorkspaceLiveProjects, useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
 import type { CanvasMediaPerformanceMode } from "@/types/canvas";
 
 type CanvasTopBarProps = {
@@ -125,6 +128,31 @@ export function CanvasTopBar({
     const [renameCanvas, setRenameCanvas] = useState<{ id: string; title: string } | null>(null);
     const [canvasMenuOpen, setCanvasMenuOpen] = useState(false);
     const [canvasActionMenuId, setCanvasActionMenuId] = useState<string | null>(null);
+    const [canvasSidebarOpen, setCanvasSidebarOpen] = useState(readCanvasSidebarOpen);
+    const localProjects = useCanvasStore((state) => state.projects);
+    const sessionsByCanvas = useWorkspaceMultiProjectStore((state) => state.sessionsByCanvas);
+    const activeTasksByCanvas = useWorkspaceMultiProjectStore((state) => state.activeTasksByCanvas);
+    const pendingApprovals = useWorkspaceMultiProjectStore((state) => state.pendingApprovals);
+
+    useEffect(() => subscribeCanvasSidebarOpen(setCanvasSidebarOpen), []);
+
+    const liveProjectCount = useMemo(
+        () => countWorkspaceLiveProjects({
+            canvases: localProjects,
+            sessionsByCanvas,
+            activeTasksByCanvas,
+        }),
+        [activeTasksByCanvas, localProjects, sessionsByCanvas],
+    );
+    const pendingApprovalCount = pendingApprovals.length;
+    const multiProjectChromeVisible = !readOnly && !libtvChrome && !libtvReadonlyChrome && !isEmbeddedRuntime();
+    const sidebarToggleTooltip = canvasSidebarOpen
+        ? "收起项目侧栏（Ctrl/Cmd + \\）"
+        : pendingApprovalCount > 0
+            ? `展开项目侧栏 · ${pendingApprovalCount} 项待确认（Ctrl/Cmd + \\）`
+            : liveProjectCount > 0
+                ? `展开项目侧栏 · ${liveProjectCount} 个项目进行中（Ctrl/Cmd + \\）`
+                : "展开项目侧栏（Ctrl/Cmd + \\）";
 
     const handleShortDramaGuideToggle = () => {
         shortDramaGuide?.onToggle();
@@ -223,6 +251,27 @@ export function CanvasTopBar({
             <div className="canvas-topbar pointer-events-none absolute inset-x-0 top-0 z-[var(--z-toolbar)] flex h-[var(--canvas-topbar-h)] items-center justify-between px-2 sm:px-2">
                 <div className="pointer-events-none flex items-center gap-2">
                 <div className="canvas-topbar-cluster canvas-topbar-project-cluster pointer-events-auto flex min-w-0 items-center gap-2" style={dockStyle}>
+                    {multiProjectChromeVisible ? (
+                        <CanvasTopBarTooltip label={sidebarToggleTooltip}>
+                            <button
+                                type="button"
+                                className="canvas-topbar-sidebar-toggle canvas-topbar-action"
+                                style={{ color: theme.node.text, background: canvasSidebarOpen ? theme.toolbar.activeBg : undefined }}
+                                aria-label={canvasSidebarOpen ? "收起项目侧栏" : "展开项目侧栏"}
+                                aria-pressed={canvasSidebarOpen}
+                                onClick={() => publishCanvasSidebarOpen(!canvasSidebarOpen)}
+                            >
+                                {canvasSidebarOpen ? <PanelLeftClose className="size-4" strokeWidth={1.8} /> : <PanelLeft className="size-4" strokeWidth={1.8} />}
+                                {!canvasSidebarOpen && (pendingApprovalCount > 0 || liveProjectCount > 0) ? (
+                                    <span
+                                        className="canvas-topbar-sidebar-toggle-dot workspace-project-status-dot"
+                                        data-phase={pendingApprovalCount > 0 ? "approval" : "running"}
+                                        aria-hidden="true"
+                                    />
+                                ) : null}
+                            </button>
+                        </CanvasTopBarTooltip>
+                    ) : null}
                     <Dropdown
                             trigger={["click"]}
                             placement="bottomLeft"
@@ -421,7 +470,7 @@ export function CanvasTopBar({
                 ) : null}
 
                 <div className="canvas-topbar-cluster canvas-topbar-local-cluster pointer-events-auto hidden items-center gap-1 lg:flex" style={dockStyle}>
-                    {!readOnly && !libtvChrome ? <WorkspaceRunningCapsule currentCanvasId={currentCanvasId} /> : null}
+                    {multiProjectChromeVisible ? <WorkspaceRunningCapsule currentCanvasId={currentCanvasId} /> : null}
                     {onOpenTimeline ? (
                         <Button
                             type="text"
@@ -454,7 +503,7 @@ export function CanvasTopBar({
                 </div>
 
                 <div className="canvas-topbar-cluster canvas-topbar-tools-cluster pointer-events-auto flex items-center gap-1.5 lg:hidden" style={dockStyle}>
-                    {!readOnly && !libtvChrome ? <WorkspaceRunningCapsule currentCanvasId={currentCanvasId} compact /> : null}
+                    {multiProjectChromeVisible ? <WorkspaceRunningCapsule currentCanvasId={currentCanvasId} compact /> : null}
                     {onOpenTimeline ? (
                         <CanvasTopBarTooltip label="时间线">
                             <Button
