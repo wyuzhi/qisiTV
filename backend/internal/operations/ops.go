@@ -333,7 +333,7 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 	}
 	var proposedTargets []GenerationTarget
 	if len(args.ProductionNodeIDs) > 0 {
-		targets, err := GenerationTargetsWithScope(ctx.Domain, doc, args.ProductionNodeIDs, extResolver)
+		targets, err := GenerationTargetsForUser(ctx.Domain, ctx.UserID, doc, args.ProductionNodeIDs, extResolver)
 		if err != nil {
 			return nil, err
 		}
@@ -361,7 +361,7 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 	_, hasOrderRecorder := ctx.Domain.(GenerationOrderRecorder)
 	if len(proposedTargets) == 0 {
 		if strings.TrimSpace(ctx.TurnID) != "" || (hasOrderRecorder && !ctx.Caller.ReadOnly) {
-			targets, err := GenerationTargetsWithScope(ctx.Domain, doc, nodeIDs, extResolver)
+			targets, err := GenerationTargetsForUser(ctx.Domain, ctx.UserID, doc, nodeIDs, extResolver)
 			if err != nil {
 				return nil, AsError(err)
 			}
@@ -684,6 +684,23 @@ func opCanvasNodeUpdate(ctx *Context, params json.RawMessage) (any, error) {
 	if len(patch) == 0 {
 		return nil, InvalidArg("empty_patch", "patch 至少要有一个字段")
 	}
+	if args.Patch.Title != nil || args.Patch.Prompt != nil || args.Patch.Content != nil {
+		rawDoc, readErr := ctx.Domain.UserCanvasProject(ctx.UserID, args.CanvasID)
+		if readErr != nil {
+			return nil, mapDomainError(readErr)
+		}
+		var doc map[string]any
+		if unmarshalErr := json.Unmarshal(rawDoc, &doc); unmarshalErr != nil {
+			return nil, AsError(unmarshalErr)
+		}
+		if assetID, isEntity := isBoundEntityCardNode(findDocNode(doc, args.NodeID)); isEntity {
+			return nil, PreconditionFailed(
+				"entity_card_single_writer",
+				"主体卡节点只能通过 asset.entity.upsert 统一修改并升级版本，不能直接改写画布副本",
+				map[string]any{"assetId": assetID, "nodeId": args.NodeID},
+			)
+		}
+	}
 	if _, err := ctx.Domain.UpdateUserCanvasNodeFields(ctx.UserID, args.CanvasID, args.NodeID, patch, args.ExpectedRevision); err != nil {
 		return nil, mapDomainError(err)
 	}
@@ -767,7 +784,7 @@ func opCanvasDocumentCommit(ctx *Context, params json.RawMessage) (any, error) {
 	if len(args.Document) == 0 || strings.TrimSpace(string(args.Document)) == "null" {
 		return nil, InvalidArg("invalid_params", "document 必填")
 	}
-	if ctx.Caller.Kind == CallerAssistant || strings.TrimSpace(ctx.TurnID) != "" {
+	if ctx.Caller.Kind == CallerAssistant || ctx.Caller.Kind == CallerExternal || strings.TrimSpace(ctx.TurnID) != "" {
 		var nextDoc map[string]any
 		if err := json.Unmarshal(args.Document, &nextDoc); err != nil || nextDoc == nil {
 			return nil, InvalidArg("invalid_params", "document 必须是合法的 JSON 对象")
@@ -779,8 +796,18 @@ func opCanvasDocumentCommit(ctx *Context, params json.RawMessage) (any, error) {
 				nextNodes = append(nextNodes, node)
 			}
 		}
-		if err := validateAssistantDocumentExternalAssetIntegrity(ctx, args.CanvasID, nextNodes); err != nil {
-			return nil, err
+		if ctx.Caller.Kind == CallerAssistant || strings.TrimSpace(ctx.TurnID) != "" {
+			if err := validateAssistantDocumentExternalAssetIntegrity(ctx, args.CanvasID, nextNodes); err != nil {
+				return nil, err
+			}
+		}
+		if rawCur, readErr := ctx.Domain.UserCanvasProject(ctx.UserID, args.CanvasID); readErr == nil {
+			var curDoc map[string]any
+			if json.Unmarshal(rawCur, &curDoc) == nil {
+				if err := rejectBoundEntityCardDirectEdit(curDoc, nextNodes); err != nil {
+					return nil, err
+				}
+			}
 		}
 	}
 	summary, _, err := ctx.Domain.CommitUserCanvasDocument(ctx.UserID, args.CanvasID, *args.ExpectedRevision, args.Document)
@@ -820,6 +847,19 @@ func opCanvasDocumentPatch(ctx *Context, params json.RawMessage) (any, error) {
 	}
 	if err := validateAssistantDocumentExternalAssetIntegrity(ctx, args.CanvasID, args.UpsertNodes); err != nil {
 		return nil, err
+	}
+	if ctx.Caller.Kind != CallerManual && len(args.UpsertNodes) > 0 {
+		rawCur, readErr := ctx.Domain.UserCanvasProject(ctx.UserID, args.CanvasID)
+		if readErr != nil {
+			return nil, mapDomainError(readErr)
+		}
+		var curDoc map[string]any
+		if unmarshalErr := json.Unmarshal(rawCur, &curDoc); unmarshalErr != nil {
+			return nil, AsError(unmarshalErr)
+		}
+		if err := rejectBoundEntityCardDirectEdit(curDoc, args.UpsertNodes); err != nil {
+			return nil, err
+		}
 	}
 	result, err := ctx.Domain.PatchUserCanvasDocument(ctx.UserID, args.CanvasID, canvas.DocumentPatch{
 		BaseRevision:         *args.BaseRevision,

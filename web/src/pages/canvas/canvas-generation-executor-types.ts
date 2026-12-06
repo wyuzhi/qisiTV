@@ -7,7 +7,7 @@ import type { GenerationTask } from "@/services/api/task-center";
 import type { AiConfig } from "@/stores/use-config-store";
 import type { StyleExecutionPlan } from "@/lib/canvas/style-profile";
 import type { SkillRuntimeMetadata } from "@/services/skill-runtime";
-import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
+import type { BoundEntityVersionSnapshot, CanvasConnection, CanvasNodeData } from "@/types/canvas";
 
 export const CANVAS_LEAVE_ABORT_REASON = "canvas_leave" as const;
 
@@ -42,7 +42,12 @@ export type CanvasGenerationExecution = CanvasGenerationExecutorDependencies & {
     generationContext: NodeGenerationContext;
     controller: AbortController;
     editingTextNode: boolean;
-    styleMetadata: { styleProfileJson?: string; styleExecutionPlan?: StyleExecutionPlan };
+    styleMetadata: {
+        styleProfileJson?: string;
+        styleExecutionPlan?: StyleExecutionPlan;
+        boundEntityVersions?: BoundEntityVersionSnapshot[];
+        [key: string]: unknown;
+    };
     skillMetadata: SkillRuntimeMetadata;
     taskContext?: { conversationId?: string; messageId?: string };
     retryContext?: { retryOf: string; attemptGroupId: string; clientOperationId: string };

@@ -25,9 +25,9 @@ func registerAssetEntityOps(r *Registry) {
 		ReplaySafe:      true,
 		AssistantCanvas: true,
 		ID:              "asset.entity.upsert",
-		Summary:         "创建或更新主体卡（角色/场景/道具卡），支持设定、参考图、音色并可选放到画布",
+		Summary:         "创建/更新主体卡（版本锁/多图/音色/上画布）",
 		Scope:           ScopeCanvas,
-		Params:          json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string","description":"更新时传 ID"},"category":{"type":"string","enum":["character","environment","prop"]},"title":{"type":"string","description":"新建必填"},"definition":{"type":"object","description":"设定字段如 role/appearance/clothing/description/lighting/material/consistencyPrompt"},"representations":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"resourceId":{"type":"string"},"role":{"type":"string"},"label":{"type":"string"},"notes":{"type":"string"}},"required":["resourceId"]}},"appendRepresentations":{"type":"boolean"},"voice":{"type":"object","additionalProperties":false,"properties":{"voiceKey":{"type":"string"},"voiceName":{"type":"string"},"provider":{"type":"string"},"language":{"type":"string"},"voiceAge":{"type":"string"},"timbre":{"type":"string"},"sampleResourceId":{"type":"string"},"instructions":{"type":"string"}}},"tags":{"type":"array","items":{"type":"string"}},"projectName":{"type":"string"},"note":{"type":"string"},"canvasId":{"type":"string"},"expectedRevision":{"type":"integer","minimum":0},"placeOnCanvas":{"type":"boolean"},"nodeId":{"type":"string"}}}`),
+		Params:          json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"id":{"type":"string"},"category":{"type":"string","enum":["character","environment","prop"]},"title":{"type":"string"},"definition":{"type":"object"},"representations":{"type":"array","maxItems":8,"items":{"type":"object","additionalProperties":false,"properties":{"resourceId":{"type":"string"},"role":{"type":"string"},"label":{"type":"string"},"notes":{"type":"string"}},"required":["resourceId"]}},"appendRepresentations":{"type":"boolean"},"voice":{"type":"object","additionalProperties":false,"properties":{"voiceKey":{"type":"string"},"voiceName":{"type":"string"},"provider":{"type":"string"},"language":{"type":"string"},"voiceAge":{"type":"string"},"timbre":{"type":"string"},"sampleResourceId":{"type":"string"},"instructions":{"type":"string"}}},"tags":{"type":"array","items":{"type":"string"}},"projectName":{"type":"string"},"note":{"type":"string"},"expectedVersion":{"type":"integer","minimum":1},"locked":{"type":"boolean"},"projectExclusive":{"type":"boolean"},"changeReason":{"type":"string"},"canvasId":{"type":"string"},"expectedRevision":{"type":"integer","minimum":0},"placeOnCanvas":{"type":"boolean"},"nodeId":{"type":"string"}}}`),
 		Handler:         opAssetEntityUpsert,
 	})
 }
@@ -66,9 +66,14 @@ type entityAssetDocument struct {
 }
 
 type entityAssetPayloadData struct {
-	Definition      map[string]any         `json:"definition"`
-	Representations []entityRepresentation `json:"representations,omitempty"`
-	Voice           *entityVoiceBinding    `json:"voice,omitempty"`
+	Version          int                    `json:"version,omitempty"`
+	Locked           bool                   `json:"locked,omitempty"`
+	LockedAt         string                 `json:"lockedAt,omitempty"`
+	ProjectExclusive bool                   `json:"projectExclusive,omitempty"`
+	LastChangeNote   string                 `json:"lastChangeNote,omitempty"`
+	Definition       map[string]any         `json:"definition"`
+	Representations  []entityRepresentation `json:"representations,omitempty"`
+	Voice            *entityVoiceBinding    `json:"voice,omitempty"`
 }
 
 type entityRepresentation struct {
@@ -115,6 +120,10 @@ func opAssetEntityUpsert(ctx *Context, raw json.RawMessage) (any, error) {
 		Tags                  *[]string               `json:"tags"`
 		ProjectName           *string                 `json:"projectName"`
 		Note                  *string                 `json:"note"`
+		ExpectedVersion       *int                    `json:"expectedVersion"`
+		Locked                *bool                   `json:"locked"`
+		ProjectExclusive      *bool                   `json:"projectExclusive"`
+		ChangeReason          *string                 `json:"changeReason"`
 		CanvasID              string                  `json:"canvasId"`
 		ExpectedRevision      *int64                  `json:"expectedRevision"`
 		PlaceOnCanvas         bool                    `json:"placeOnCanvas"`
@@ -306,7 +315,17 @@ func opAssetEntityUpsert(ctx *Context, raw json.RawMessage) (any, error) {
 
 	createdAt := now
 	source := "assistant"
+	prevVersion := 0
+	wasLocked := false
+	lockedAt := ""
+	projectExclusive := false
+	lastChangeNote := ""
 	if existingDoc != nil {
+		prevVersion = normalizeEntityVersion(existingDoc.Data.Version)
+		wasLocked = existingDoc.Data.Locked
+		lockedAt = strings.TrimSpace(existingDoc.Data.LockedAt)
+		projectExclusive = existingDoc.Data.ProjectExclusive
+		lastChangeNote = strings.TrimSpace(existingDoc.Data.LastChangeNote)
 		if strings.TrimSpace(existingDoc.CreatedAt) != "" {
 			createdAt = existingDoc.CreatedAt
 		}
@@ -314,18 +333,82 @@ func opAssetEntityUpsert(ctx *Context, raw json.RawMessage) (any, error) {
 			source = existingDoc.Source
 		}
 	}
+	if args.ExpectedVersion != nil {
+		if existingDoc == nil {
+			return nil, Conflict("entity_version_conflict", fmt.Sprintf("主体卡「%s」不存在，无法匹配 expectedVersion=v%d", id, *args.ExpectedVersion), map[string]any{"currentVersion": 0})
+		}
+		if *args.ExpectedVersion != prevVersion {
+			return nil, Conflict("entity_version_conflict", fmt.Sprintf("主体卡「%s」版本已变为 v%d，请重新读取后再修改", existingDoc.Title, prevVersion), map[string]any{"currentVersion": prevVersion})
+		}
+	}
+	nextLocked := wasLocked
+	if args.Locked != nil {
+		nextLocked = *args.Locked
+	}
+	nextProjectExclusive := projectExclusive
+	if args.ProjectExclusive != nil {
+		nextProjectExclusive = *args.ProjectExclusive
+	}
+	changeReason := ""
+	if args.ChangeReason != nil {
+		changeReason = strings.TrimSpace(*args.ChangeReason)
+	}
+	if changeReason != "" {
+		lastChangeNote = changeReason
+	}
+
+	probeDoc := entityAssetDocument{
+		Category: category,
+		Title:    title,
+		Data:     entityAssetPayloadData{Definition: definition, Representations: reps, Voice: voice},
+	}
+	coreChanged := existingDoc == nil || entityDocContentSignature(*existingDoc) != entityDocContentSignature(probeDoc)
+	exclusiveChanged := existingDoc != nil && nextProjectExclusive != projectExclusive
+
+	if wasLocked {
+		if ctx.Caller.Kind != CallerManual && (!nextLocked || coreChanged || exclusiveChanged) {
+			return nil, Conflict("entity_card_locked", fmt.Sprintf("主体卡「%s」已定稿锁定在 v%d，自动化助手/外部客户端不可私自改写或解锁；请由创作者在主体卡面板解锁后再修改", existingDoc.Title, prevVersion), map[string]any{"currentVersion": prevVersion, "locked": true})
+		}
+		if (coreChanged || exclusiveChanged) && nextLocked {
+			return nil, Conflict("entity_card_locked", fmt.Sprintf("主体卡「%s」已锁定在 v%d，禁止直接改写；如需换装或调整设定，请先解锁后再保存升版", existingDoc.Title, prevVersion), map[string]any{"currentVersion": prevVersion, "locked": true})
+		}
+	}
+
+	nextVersion := 1
+	versionBumped := false
+	if existingDoc != nil {
+		nextVersion = prevVersion
+		if coreChanged {
+			nextVersion = prevVersion + 1
+			versionBumped = true
+		}
+	}
+	if nextLocked && !wasLocked {
+		lockedAt = now
+	} else if !nextLocked {
+		lockedAt = ""
+	}
 
 	doc := entityAssetDocument{
-		ID:        id,
-		Kind:      "entity",
-		Category:  category,
-		Title:     title,
-		CoverURL:  coverURL,
-		Tags:      tags,
-		Source:    source,
-		Note:      note,
-		Metadata:  meta,
-		Data:      entityAssetPayloadData{Definition: definition, Representations: reps, Voice: voice},
+		ID:       id,
+		Kind:     "entity",
+		Category: category,
+		Title:    title,
+		CoverURL: coverURL,
+		Tags:     tags,
+		Source:   source,
+		Note:     note,
+		Metadata: meta,
+		Data: entityAssetPayloadData{
+			Version:          nextVersion,
+			Locked:           nextLocked,
+			LockedAt:         lockedAt,
+			ProjectExclusive: nextProjectExclusive,
+			LastChangeNote:   lastChangeNote,
+			Definition:       definition,
+			Representations:  reps,
+			Voice:            voice,
+		},
 		CreatedAt: createdAt,
 		UpdatedAt: now,
 	}
@@ -349,6 +432,12 @@ func opAssetEntityUpsert(ctx *Context, raw json.RawMessage) (any, error) {
 		"category":            doc.Category,
 		"title":               doc.Title,
 		"created":             existingDoc == nil,
+		"version":             nextVersion,
+		"versionLabel":        entityVersionLabel(nextVersion),
+		"previousVersion":     prevVersion,
+		"versionBumped":       versionBumped,
+		"locked":              nextLocked,
+		"projectExclusive":    nextProjectExclusive,
 		"representationCount": len(doc.Data.Representations),
 		"hasVoice":            entityVoiceHasBinding(doc.Category, doc.Data.Voice),
 		"asset":               sanitizeForClient(mergedPayload),
@@ -368,89 +457,6 @@ func opAssetEntityUpsert(ctx *Context, raw json.RawMessage) (any, error) {
 	}
 
 	return out, nil
-}
-
-// buildMergedEntityPayloadMap merges updated entity fields onto existingRaw so
-// top-level folderId/status, voice.profileId, and unknown extension fields are kept intact.
-func buildMergedEntityPayloadMap(
-	existingRaw map[string]any,
-	existingModel *model.Asset,
-	existingVoiceRaw map[string]any,
-	doc entityAssetDocument,
-	voiceUpdated bool,
-) map[string]any {
-	merged := map[string]any{}
-	for k, v := range existingRaw {
-		merged[k] = v
-	}
-	if existingModel != nil {
-		if _, hasFolder := merged["folderId"]; !hasFolder && strings.TrimSpace(existingModel.FolderID) != "" {
-			merged["folderId"] = strings.TrimSpace(existingModel.FolderID)
-		}
-		if _, hasStatus := merged["status"]; !hasStatus && strings.TrimSpace(string(existingModel.Status)) != "" {
-			merged["status"] = strings.TrimSpace(string(existingModel.Status))
-		}
-	}
-	merged["id"] = doc.ID
-	merged["kind"] = doc.Kind
-	merged["category"] = doc.Category
-	merged["title"] = doc.Title
-	merged["coverUrl"] = doc.CoverURL
-	merged["tags"] = doc.Tags
-	if doc.Source != "" {
-		merged["source"] = doc.Source
-	}
-	if doc.Note != "" {
-		merged["note"] = doc.Note
-	} else {
-		delete(merged, "note")
-	}
-	if len(doc.Metadata) > 0 {
-		merged["metadata"] = doc.Metadata
-	} else {
-		delete(merged, "metadata")
-	}
-	merged["createdAt"] = doc.CreatedAt
-	merged["updatedAt"] = doc.UpdatedAt
-
-	dataMap := map[string]any{}
-	if existingRaw != nil {
-		if existingData, ok := existingRaw["data"].(map[string]any); ok {
-			for k, v := range existingData {
-				dataMap[k] = v
-			}
-		}
-	}
-	dataMap["definition"] = doc.Data.Definition
-	if len(doc.Data.Representations) > 0 {
-		dataMap["representations"] = doc.Data.Representations
-	} else {
-		delete(dataMap, "representations")
-	}
-	if doc.Data.Voice != nil {
-		voiceMap := map[string]any{}
-		for k, v := range existingVoiceRaw {
-			voiceMap[k] = v
-		}
-		if encodedVoice, err := json.Marshal(doc.Data.Voice); err == nil {
-			var patch map[string]any
-			if json.Unmarshal(encodedVoice, &patch) == nil {
-				if voiceUpdated {
-					for _, field := range []string{"profileId", "voiceKey", "voiceName", "provider", "language", "voiceAge", "timbre", "sampleResourceId", "sampleStorageKey", "sampleUrl", "sampleMimeType", "sampleDurationMs", "instructions"} {
-						delete(voiceMap, field)
-					}
-				}
-				for k, v := range patch {
-					voiceMap[k] = v
-				}
-			}
-		}
-		dataMap["voice"] = voiceMap
-	} else if voiceUpdated || doc.Category != "character" {
-		delete(dataMap, "voice")
-	}
-	merged["data"] = dataMap
-	return merged
 }
 
 // canvasScopedAllowedResources returns nil when caller has workspace-wide resource access
@@ -708,6 +714,7 @@ func parseEntityAssetDocument(asset *model.Asset) (entityAssetDocument, error) {
 	if doc.Data.Definition == nil {
 		doc.Data.Definition = map[string]any{}
 	}
+	doc.Data.Version = normalizeEntityVersion(doc.Data.Version)
 	return doc, nil
 }
 

@@ -38,7 +38,9 @@ func registerCreativeBibleOps(r *Registry) {
 			`"cameraRules":{"type":"string"},` +
 			`"taboos":{"type":"string"},` +
 			`"characters":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"appearance":{"type":"string"},"wardrobe":{"type":"string"},"voice":{"type":"string"},"notes":{"type":"string"},"referenceNodeId":{"type":"string"},"referenceAssetId":{"type":"string"}},"required":["name"]}},` +
-			`"locations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},"lighting":{"type":"string"},"notes":{"type":"string"},"referenceNodeId":{"type":"string"},"referenceAssetId":{"type":"string"}},"required":["name"]}}` +
+			`"locations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},"lighting":{"type":"string"},"notes":{"type":"string"},"referenceNodeId":{"type":"string"},"referenceAssetId":{"type":"string"}},"required":["name"]}},` +
+			`"locked":{"type":"boolean","description":"是否定稿锁定（锁定后内置助手只读遵守，不可再修改）"},` +
+			`"lockNote":{"type":"string"}` +
 			`}}`),
 		Handler: opCreativeBibleUpdate,
 	})
@@ -124,6 +126,8 @@ func opCreativeBibleUpdate(ctx *Context, raw json.RawMessage) (any, error) {
 		Taboos           *string                         `json:"taboos"`
 		Characters       *[]creativebible.CharacterEntry `json:"characters"`
 		Locations        *[]creativebible.LocationEntry  `json:"locations"`
+		Locked           *bool                           `json:"locked"`
+		LockNote         *string                         `json:"lockNote"`
 	}
 	if err := decodeParams(raw, &args); err != nil {
 		return nil, err
@@ -138,6 +142,9 @@ func opCreativeBibleUpdate(ctx *Context, raw json.RawMessage) (any, error) {
 		Taboos:           args.Taboos,
 		Characters:       args.Characters,
 		Locations:        args.Locations,
+		Locked:           args.Locked,
+		LockNote:         args.LockNote,
+		EnforceLock:      ctx.Caller.Kind != CallerManual,
 	}
 	var saved creativebible.Bible
 	if cleanCanvas := strings.TrimSpace(args.CanvasID); cleanCanvas != "" {

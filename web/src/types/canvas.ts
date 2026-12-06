@@ -130,6 +130,13 @@ export type StoryboardAssetBinding = {
     priority: number;
 };
 
+export type BoundEntityVersionSnapshot = {
+    assetId: string;
+    title?: string;
+    version: number;
+    versionLabel?: string;
+};
+
 export type StoryboardCharacterReference = {
     characterName: string;
     characterAssetId?: string;
@@ -405,6 +412,10 @@ export type CanvasNodeMetadata = {
     assetBindings?: StoryboardAssetBinding[];
     entityCategory?: "character" | "environment" | "prop";
     entityRepresentationCount?: number;
+    entityVersion?: number;
+    entityLocked?: boolean;
+    entityProjectExclusive?: boolean;
+    boundEntityVersions?: BoundEntityVersionSnapshot[];
     characterName?: string;
     characterPrompt?: string;
     characterAliases?: string[];

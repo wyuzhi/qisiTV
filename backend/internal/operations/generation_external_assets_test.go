@@ -218,7 +218,7 @@ func TestGenerationTargetsExternalAssetsPassthroughAndFailClosed(t *testing.T) {
 		"connections": []any{},
 	}
 	dom := &externalAssetTestDomain{doc: doc, catalog: catalog, registry: reg}
-	targets, err := operations.GenerationTargetsWithScope(dom, doc, []string{"vid-1"}, scope)
+	targets, err := operations.GenerationTargetsForUser(dom, "", doc, []string{"vid-1"}, scope)
 	if err != nil {
 		t.Fatalf("expected valid partner external asset to pass: %v", err)
 	}
@@ -257,13 +257,13 @@ func TestGenerationTargetsExternalAssetsPassthroughAndFailClosed(t *testing.T) {
 			map[string]any{"id": "e1", "fromNodeId": "ref-img", "toNodeId": "vid-managed"},
 		},
 	}
-	if _, err := operations.GenerationTargetsWithScope(dom, beeftvDoc, []string{"vid-managed"}, scope); err == nil {
+	if _, err := operations.GenerationTargetsForUser(dom, "", beeftvDoc, []string{"vid-managed"}, scope); err == nil {
 		t.Fatal("expected managed BeefTV channel to reject providerAsset-backed reference node")
 	}
 
 	// 3. Disabled plugin rejects qasset:// URI (fail-closed!).
 	disabledDom := &externalAssetTestDomain{doc: doc, catalog: catalog, registry: makePartnerRegistry(t, false)}
-	if _, err := operations.GenerationTargetsWithScope(disabledDom, doc, []string{"vid-1"}, scope); err == nil {
+	if _, err := operations.GenerationTargetsForUser(disabledDom, "", doc, []string{"vid-1"}, scope); err == nil {
 		t.Fatal("expected disabled plugin protocol to reject qasset:// URI")
 	}
 
@@ -283,7 +283,7 @@ func TestGenerationTargetsExternalAssetsPassthroughAndFailClosed(t *testing.T) {
 		},
 		"connections": []any{},
 	}
-	if _, err := operations.GenerationTargetsWithScope(dom, arkDoc, []string{"vid-ark"}, scope); err == nil {
+	if _, err := operations.GenerationTargetsForUser(dom, "", arkDoc, []string{"vid-ark"}, scope); err == nil {
 		t.Fatal("expected cross-vendor protocol mismatch to fail closed")
 	}
 
@@ -303,7 +303,7 @@ func TestGenerationTargetsExternalAssetsPassthroughAndFailClosed(t *testing.T) {
 		},
 		"connections": []any{},
 	}
-	if _, err := operations.GenerationTargetsWithScope(dom, unresolvedDoc, []string{"vid-missing"}, scope); err == nil || !strings.Contains(err.Error(), "外部素材") {
+	if _, err := operations.GenerationTargetsForUser(dom, "", unresolvedDoc, []string{"vid-missing"}, scope); err == nil || !strings.Contains(err.Error(), "外部素材") {
 		t.Fatalf("expected unresolved external token error, got: %v", err)
 	}
 }
@@ -752,7 +752,7 @@ func TestResolveNodeExternalAssetsPrecedenceConflictsAndEmptyComposer(t *testing
 		},
 		"connections": []any{},
 	}
-	if _, err := operations.GenerationTargetsWithScope(dom, mismatchDoc, []string{"vid-mismatch"}, nil); err == nil || operations.AsError(err).Reason != "external_asset_conflict" {
+	if _, err := operations.GenerationTargetsForUser(dom, "", mismatchDoc, []string{"vid-mismatch"}, nil); err == nil || operations.AsError(err).Reason != "external_asset_conflict" {
 		t.Fatalf("expected external_asset_conflict for mismatched snapshot ID, got: %v", err)
 	}
 
@@ -777,7 +777,7 @@ func TestResolveNodeExternalAssetsPrecedenceConflictsAndEmptyComposer(t *testing
 		},
 		"connections": []any{},
 	}
-	if _, err := operations.GenerationTargetsWithScope(dom, conflictDoc, []string{"vid-conflict"}, scope); err == nil || operations.AsError(err).Reason != "external_asset_conflict" {
+	if _, err := operations.GenerationTargetsForUser(dom, "", conflictDoc, []string{"vid-conflict"}, scope); err == nil || operations.AsError(err).Reason != "external_asset_conflict" {
 		t.Fatalf("expected external_asset_conflict when node snapshot URI conflicts with scope, got: %v", err)
 	}
 
@@ -796,7 +796,7 @@ func TestResolveNodeExternalAssetsPrecedenceConflictsAndEmptyComposer(t *testing
 		},
 		"connections": []any{},
 	}
-	targets, err := operations.GenerationTargetsWithScope(dom, emptyComposerDoc, []string{"vid-empty-composer"}, scope)
+	targets, err := operations.GenerationTargetsForUser(dom, "", emptyComposerDoc, []string{"vid-empty-composer"}, scope)
 	if err != nil {
 		t.Fatalf("expected empty composerContent fallback to resolve @[external:...]: %v", err)
 	}
@@ -826,7 +826,7 @@ func TestResolveNodeExternalAssetsPrecedenceConflictsAndEmptyComposer(t *testing
 		},
 		"connections": []any{},
 	}
-	resolvedTargets, err := operations.GenerationTargetsWithScope(dom, malformedSnapDoc, []string{"vid-malformed-snap"}, scope)
+	resolvedTargets, err := operations.GenerationTargetsForUser(dom, "", malformedSnapDoc, []string{"vid-malformed-snap"}, scope)
 	if err != nil {
 		t.Fatalf("expected valid Go scope to supersede malformed stale node snapshot, got: %v", err)
 	}
@@ -836,7 +836,7 @@ func TestResolveNodeExternalAssetsPrecedenceConflictsAndEmptyComposer(t *testing
 
 	// 5. Resolver read failure fails closed instead of falling back to canvas node snapshot.
 	brokenScope := stubFailingExternalAssetResolver{err: errors.New("corrupt external assets json")}
-	if _, err := operations.GenerationTargetsWithScope(dom, conflictDoc, []string{"vid-conflict"}, brokenScope); err == nil || operations.AsError(err).Reason != "assistant_external_asset_scope_unavailable" {
+	if _, err := operations.GenerationTargetsForUser(dom, "", conflictDoc, []string{"vid-conflict"}, brokenScope); err == nil || operations.AsError(err).Reason != "assistant_external_asset_scope_unavailable" {
 		t.Fatalf("expected fail-closed assistant_external_asset_scope_unavailable on scope read failure, got: %v", err)
 	}
 }
@@ -894,7 +894,7 @@ func TestChannelLevelInterfaceTypeAndValidateProviderAssetReferenceMismatch(t *t
 		},
 		"connections": []any{},
 	}
-	if _, err := operations.GenerationTargetsWithScope(dom, doc, []string{"vid-byok"}, scope); err != nil {
+	if _, err := operations.GenerationTargetsForUser(dom, "", doc, []string{"vid-byok"}, scope); err != nil {
 		t.Fatalf("expected channel-level interfaceType BYOK model to pass providerAsset validation, got: %v", err)
 	}
 
@@ -987,7 +987,7 @@ func TestEvaluateAssistantAutoConfirmPropagatesTurnExternalAssets(t *testing.T) 
 		"connections": []any{},
 	}
 	dom := &externalAssetTestDomain{doc: doc, catalog: catalog, registry: makePartnerRegistry(t, true)}
-	expectedTargets, err := operations.GenerationTargetsWithScope(dom, doc, []string{"vid-1"}, operations.ExternalAssetResolverForTurn(db, "local", turnID))
+	expectedTargets, err := operations.GenerationTargetsForUser(dom, "", doc, []string{"vid-1"}, operations.ExternalAssetResolverForTurn(db, "local", turnID))
 	if err != nil {
 		t.Fatalf("expected targets failed: %v", err)
 	}

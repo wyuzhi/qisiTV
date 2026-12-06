@@ -60,6 +60,9 @@ type Bible struct {
 	Taboos       string           `json:"taboos,omitempty"`
 	Characters   []CharacterEntry `json:"characters"`
 	Locations    []LocationEntry  `json:"locations"`
+	Locked       bool             `json:"locked,omitempty"`
+	LockedAt     string           `json:"lockedAt,omitempty"`
+	LockNote     string           `json:"lockNote,omitempty"`
 	Revision     int64            `json:"revision"`
 	UpdatedAt    string           `json:"updatedAt,omitempty"`
 }
@@ -75,6 +78,11 @@ type UpdateInput struct {
 	Taboos           *string           `json:"taboos,omitempty"`
 	Characters       *[]CharacterEntry `json:"characters,omitempty"`
 	Locations        *[]LocationEntry  `json:"locations,omitempty"`
+	Locked           *bool             `json:"locked,omitempty"`
+	LockNote         *string           `json:"lockNote,omitempty"`
+	// EnforceLock rejects writes (including unlock attempts) when the bible is already locked.
+	// Enabled for built-in assistant / automated writers so only the creator UI can unlock.
+	EnforceLock bool `json:"-"`
 }
 
 func Empty(scopeKind, scopeID string) Bible {
@@ -286,7 +294,22 @@ func saveScope(db *gorm.DB, userID, scopeKind, scopeID, legacyCanvasID string, i
 		if in.ExpectedRevision != nil && *in.ExpectedRevision != current.Revision {
 			return kernel.NewAppError(409, fmt.Sprintf("设定集已被更新（当前版本 %d），请刷新后再保存", current.Revision))
 		}
+		if in.EnforceLock && current.Locked {
+			return kernel.NewAppError(409, "当前项目创作设定集已定稿锁定，自动化助手/外部客户端不可私自改写或解锁；请由创作者在「创作设定集」面板解锁后再调整")
+		}
 		next := current
+		if in.Locked != nil {
+			wasLocked := current.Locked
+			next.Locked = *in.Locked
+			if next.Locked && !wasLocked {
+				next.LockedAt = time.Now().UTC().Format(time.RFC3339)
+			} else if !next.Locked {
+				next.LockedAt = ""
+			}
+		}
+		if in.LockNote != nil {
+			next.LockNote = trimMax(*in.LockNote, 240)
+		}
 		if in.Title != nil {
 			next.Title = trimMax(*in.Title, 160)
 		}
@@ -403,9 +426,18 @@ func FormatDigest(b Bible) string {
 		header += "「" + clipRunes(b.Title, 32) + "」"
 	}
 	if b.Revision > 0 {
-		header += fmt.Sprintf("（v%d，改稿和写提示词时务必遵守）", b.Revision)
+		if b.Locked {
+			header += fmt.Sprintf("（v%d · 已定稿锁定，严禁私自改写）", b.Revision)
+		} else {
+			header += fmt.Sprintf("（v%d，改稿和写提示词时务必遵守）", b.Revision)
+		}
+	} else if b.Locked {
+		header += "（已定稿锁定，严禁私自改写）"
 	}
 	lines = append(lines, header+"：")
+	if b.Locked && b.LockNote != "" {
+		lines = append(lines, "  锁定说明："+clipRunes(b.LockNote, 160))
+	}
 	if b.Logline != "" {
 		lines = append(lines, "  世界观/故事："+clipRunes(b.Logline, 220))
 	}

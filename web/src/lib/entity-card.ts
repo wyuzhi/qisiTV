@@ -1,7 +1,7 @@
 import type { InsertAssetPayload } from "@/lib/canvas/asset-insert-payload";
 import { resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey } from "@/services/api/resources";
 import type { Asset, EntityAsset, EntityCategory, EntityRepresentation, EntityVoiceBinding } from "@/stores/asset-types";
-import type { CanvasNodeData } from "@/types/canvas";
+import type { BoundEntityVersionSnapshot, CanvasNodeData } from "@/types/canvas";
 
 export const ENTITY_CATEGORIES: readonly EntityCategory[] = ["character", "environment", "prop"];
 export const MAX_ENTITY_REPRESENTATIONS = 8;
@@ -276,6 +276,195 @@ export function entityAssetSearchText(asset: EntityAsset): string {
         .toLowerCase();
 }
 
+export function entityCardVersion(asset?: Pick<EntityAsset, "data"> | null): number {
+    const raw = asset?.data?.version;
+    return typeof raw === "number" && Number.isFinite(raw) && raw >= 1 ? Math.floor(raw) : 1;
+}
+
+export function entityCardVersionLabel(version?: number): string {
+    const safe = typeof version === "number" && Number.isFinite(version) && version >= 1 ? Math.floor(version) : 1;
+    return `v${safe}`;
+}
+
+export function entityCardIsLocked(asset?: Pick<EntityAsset, "data"> | null): boolean {
+    return asset?.data?.locked === true;
+}
+
+export function entityCardIsProjectExclusive(asset?: Pick<EntityAsset, "data"> | null): boolean {
+    return asset?.data?.projectExclusive === true;
+}
+
+export function parseEntityVersionNumber(version?: number, versionId?: string): number {
+    if (typeof version === "number" && Number.isFinite(version) && version >= 1) return Math.floor(version);
+    const trimmed = (versionId || "").trim().replace(/^v/i, "");
+    if (/^\d+$/.test(trimmed)) {
+        const parsed = Number.parseInt(trimmed, 10);
+        if (parsed >= 1 && parsed <= 1_000_000) return parsed;
+    }
+    return 1;
+}
+
+function canonicalizeEntityValue(value: unknown): unknown {
+    if (value == null) return undefined;
+    if (typeof value === "string") {
+        const trimmed = value.trim();
+        return trimmed ? trimmed : undefined;
+    }
+    if (Array.isArray(value)) {
+        const clean = value.map(canonicalizeEntityValue).filter((item) => item !== undefined);
+        return clean.length ? clean : undefined;
+    }
+    if (typeof value === "object") {
+        const entries = Object.entries(value as Record<string, unknown>)
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([k, v]) => [k, canonicalizeEntityValue(v)] as const)
+            .filter(([, v]) => v !== undefined);
+        return entries.length ? Object.fromEntries(entries) : undefined;
+    }
+    return value;
+}
+
+function entityCoreSignature(input: {
+    category?: string;
+    title?: string;
+    definition?: Record<string, unknown>;
+    representations?: EntityRepresentation[];
+    voice?: EntityVoiceBinding;
+}): string {
+    const cleanVoice = canonicalizeEntityValue(input.voice) ?? null;
+    const cleanDef = canonicalizeEntityValue(input.definition) ?? {};
+    return JSON.stringify({
+        category: normalizeEntityCategory(input.category),
+        title: (input.title || "").trim(),
+        definition: cleanDef,
+        representations: (input.representations || []).map((r) => ({
+            role: (r.role || "primary").trim() || "primary",
+            label: (r.label || "").trim(),
+            notes: typeof (r as Record<string, unknown>).notes === "string" ? String((r as Record<string, unknown>).notes).trim() : "",
+            resourceId: (r.resourceId || resourceIdFromStorageKey(r.storageKey) || "").trim(),
+            storageKey: (r.storageKey || "").trim(),
+            url: (r.url || "").trim(),
+        })),
+        voice: cleanVoice,
+    });
+}
+
+export function hasEntityCardCoreContentChanged(
+    previous: Pick<EntityAsset, "category" | "title" | "data"> | null | undefined,
+    next: {
+        category?: string;
+        title?: string;
+        definition?: Record<string, unknown>;
+        representations?: EntityRepresentation[];
+        voice?: EntityVoiceBinding;
+    },
+): boolean {
+    if (!previous) return true;
+    return (
+        entityCoreSignature({
+            category: previous.category,
+            title: previous.title,
+            definition: previous.data?.definition,
+            representations: previous.data?.representations,
+            voice: previous.data?.voice,
+        }) !== entityCoreSignature(next)
+    );
+}
+
+export type StaleEntityVersionNotice = {
+    assetId: string;
+    title: string;
+    usedVersion: number;
+    currentVersion: number;
+};
+
+export function buildBoundEntityVersionSnapshots(
+    characterReferences: ReadonlyArray<{ nodeId?: string; assetId: string }>,
+    assets: ReadonlyArray<Asset>,
+    nodes?: ReadonlyArray<CanvasNodeData>,
+): BoundEntityVersionSnapshot[] {
+    if (!characterReferences.length) return [];
+    const entityById = new Map<string, EntityAsset>();
+    for (const asset of assets) {
+        if (asset.kind === "entity" && !asset.primaryVersionId) {
+            entityById.set(asset.id, asset);
+        }
+    }
+    const nodeById = nodes ? new Map(nodes.map((item) => [item.id, item])) : null;
+    const seen = new Set<string>();
+    const out: BoundEntityVersionSnapshot[] = [];
+    for (const ref of characterReferences) {
+        const assetId = ref.assetId?.trim();
+        if (!assetId || seen.has(assetId)) continue;
+        seen.add(assetId);
+        const entity = entityById.get(assetId);
+        const node = ref.nodeId ? nodeById?.get(ref.nodeId) : undefined;
+        const version = entity
+            ? entityCardVersion(entity)
+            : parseEntityVersionNumber(node?.metadata?.entityVersion, node?.metadata?.characterVersionId);
+        const title = (entity?.title || node?.metadata?.characterName || node?.title || "").trim();
+        out.push({
+            assetId,
+            ...(title ? { title } : {}),
+            version,
+            versionLabel: entityCardVersionLabel(version),
+        });
+    }
+    return out;
+}
+
+export function detectStaleEntityVersionsForNode(
+    node: CanvasNodeData,
+    assets: ReadonlyArray<Asset>,
+    canvasNodes?: ReadonlyArray<CanvasNodeData>,
+): StaleEntityVersionNotice[] {
+    const snaps = node.metadata?.boundEntityVersions;
+    if (!Array.isArray(snaps) || !snaps.length) return [];
+    if (!node.metadata?.content && !node.metadata?.storageKey) return [];
+    const currentById = new Map<string, { title: string; version: number }>();
+    for (const item of canvasNodes || []) {
+        if (item.metadata?.workflowKind === "character" && item.metadata.characterAssetId?.trim()) {
+            const aid = item.metadata.characterAssetId.trim();
+            const ver = parseEntityVersionNumber(item.metadata.entityVersion, item.metadata.characterVersionId);
+            const title = (item.metadata.characterName || item.title || "").trim();
+            const prev = currentById.get(aid);
+            if (!prev || ver > prev.version) currentById.set(aid, { title, version: ver });
+        }
+    }
+    for (const asset of assets) {
+        if (asset.kind === "entity" && !asset.primaryVersionId) {
+            currentById.set(asset.id, { title: asset.title, version: entityCardVersion(asset) });
+        }
+    }
+    const stale: StaleEntityVersionNotice[] = [];
+    for (const snap of snaps) {
+        const aid = snap.assetId?.trim();
+        if (!aid) continue;
+        const usedVersion = parseEntityVersionNumber(snap.version, snap.versionLabel);
+        const live = currentById.get(aid);
+        if (!live || live.version <= usedVersion) continue;
+        stale.push({
+            assetId: aid,
+            title: live.title || snap.title || aid,
+            usedVersion,
+            currentVersion: live.version,
+        });
+    }
+    return stale;
+}
+
+export function countCanvasShotsReferencingEntity(assetId: string, nodes: ReadonlyArray<CanvasNodeData>): number {
+    const clean = assetId.trim();
+    if (!clean) return 0;
+    let count = 0;
+    for (const node of nodes) {
+        const snaps = node.metadata?.boundEntityVersions;
+        if (!Array.isArray(snaps) || (!node.metadata?.content && !node.metadata?.storageKey)) continue;
+        if (snaps.some((snap) => snap.assetId === clean)) count += 1;
+    }
+    return count;
+}
+
 export function entityAssetToInsertPayload(asset: EntityAsset): InsertAssetPayload {
     const category = normalizeEntityCategory(asset.category);
     const definition = asset.data?.definition || {};
@@ -283,13 +472,19 @@ export function entityAssetToInsertPayload(asset: EntityAsset): InsertAssetPaylo
     const cover = entityCardCover(asset);
     const voice = asset.data?.voice;
     const hasVoice = entityCardHasVoice(asset);
+    const version = entityCardVersion(asset);
+    const locked = entityCardIsLocked(asset);
+    const projectExclusive = entityCardIsProjectExclusive(asset);
     return {
         kind: "character",
         entityCategory: category,
         representationCount: reps.length,
+        entityVersion: version,
+        entityLocked: locked,
+        entityProjectExclusive: projectExclusive,
         title: asset.title,
         assetId: asset.id,
-        versionId: asset.primaryVersionId || asset.updatedAt || "unified-v1",
+        versionId: asset.primaryVersionId || entityCardVersionLabel(version),
         prompt: compileEntityReferencePrompt(asset),
         aliases: entityCardAliases(definition),
         definition,
@@ -328,6 +523,9 @@ export function refreshCanvasEntityReferenceNodes(nodes: CanvasNodeData[], asset
         const patch = {
             entityCategory: payload.entityCategory,
             entityRepresentationCount: payload.representationCount,
+            entityVersion: payload.entityVersion || 1,
+            entityLocked: payload.entityLocked || undefined,
+            entityProjectExclusive: payload.entityProjectExclusive || undefined,
             characterVersionId: payload.versionId,
             characterName: payload.title,
             characterPrompt: payload.prompt,
@@ -345,6 +543,10 @@ export function refreshCanvasEntityReferenceNodes(nodes: CanvasNodeData[], asset
             node.title === payload.title
             && metadata.entityCategory === patch.entityCategory
             && metadata.entityRepresentationCount === patch.entityRepresentationCount
+            && metadata.entityVersion === patch.entityVersion
+            && Boolean(metadata.entityLocked) === Boolean(patch.entityLocked)
+            && Boolean(metadata.entityProjectExclusive) === Boolean(patch.entityProjectExclusive)
+            && metadata.characterVersionId === patch.characterVersionId
             && metadata.characterPrompt === patch.characterPrompt
             && metadata.characterCoverUrl === patch.characterCoverUrl
             && metadata.storageKey === patch.storageKey
@@ -462,5 +664,81 @@ function resourceIdFromCoverUrl(url: string): string | undefined {
         return decodeURIComponent(match[1]);
     } catch {
         return match[1];
+    }
+}
+
+// Non-persisted in-memory live snapshot of unified Subject Cards hydrated by
+// CanvasEntityReferenceSync (which reads SQLite personal library via React Query
+// where Zustand useAssetStore may remain empty on desktop/single-source mode).
+let liveEntityCardsSnapshot: readonly EntityAsset[] = [];
+const liveEntityCardListeners = new Set<() => void>();
+
+export function subscribeLiveEntityCards(listener: () => void): () => void {
+    liveEntityCardListeners.add(listener);
+    return () => {
+        liveEntityCardListeners.delete(listener);
+    };
+}
+
+export function getLiveEntityCardsSnapshot(): readonly EntityAsset[] {
+    return liveEntityCardsSnapshot;
+}
+
+export function publishLiveEntityCards(assets: ReadonlyArray<Asset>, canvasNodes?: ReadonlyArray<CanvasNodeData>): void {
+    const byId = new Map<string, EntityAsset>();
+    for (const node of canvasNodes || []) {
+        if (node.metadata?.workflowKind !== "character") continue;
+        const aid = node.metadata.characterAssetId?.trim();
+        if (!aid) continue;
+        const ver = parseEntityVersionNumber(node.metadata.entityVersion, node.metadata.characterVersionId);
+        const title = (node.metadata.characterName || node.title || "").trim();
+        const prev = byId.get(aid);
+        if (!prev || ver > entityCardVersion(prev)) {
+            byId.set(aid, {
+                id: aid,
+                kind: "entity",
+                category: normalizeEntityCategory(node.metadata.entityCategory),
+                status: "confirmed",
+                title,
+                coverUrl: node.metadata.characterCoverUrl || "",
+                tags: [],
+                data: {
+                    version: ver,
+                    locked: node.metadata.entityLocked === true,
+                    projectExclusive: node.metadata.entityProjectExclusive === true,
+                    definition: {},
+                },
+                createdAt: "",
+                updatedAt: "",
+            });
+        }
+    }
+    for (const item of assets) {
+        if (item.kind === "entity" && !item.primaryVersionId) {
+            const prev = byId.get(item.id);
+            if (!prev || entityCardVersion(item) >= entityCardVersion(prev)) {
+                byId.set(item.id, item);
+            }
+        }
+    }
+    const entities = [...byId.values()];
+    const prev = liveEntityCardsSnapshot;
+    if (
+        prev.length === entities.length &&
+        prev.every((item, idx) => {
+            const next = entities[idx];
+            return (
+                item.id === next.id &&
+                item.title === next.title &&
+                entityCardVersion(item) === entityCardVersion(next) &&
+                entityCardIsLocked(item) === entityCardIsLocked(next)
+            );
+        })
+    ) {
+        return;
+    }
+    liveEntityCardsSnapshot = entities;
+    for (const listener of liveEntityCardListeners) {
+        listener();
     }
 }

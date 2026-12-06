@@ -36,6 +36,7 @@ type Props = {
     onPickLibraryImage: (img: ImageAsset) => Promise<void> | void;
     onPickCanvasImage: (node: CanvasNodeData) => Promise<void> | void;
     aiGenerateTrigger?: ReactNode;
+    readOnly?: boolean;
 };
 
 export function EntityCardRepresentationsSection({
@@ -55,6 +56,7 @@ export function EntityCardRepresentationsSection({
     onPickLibraryImage,
     onPickCanvasImage,
     aiGenerateTrigger,
+    readOnly = false,
 }: Props) {
     const [libraryPickerOpen, setLibraryPickerOpen] = useState(false);
     const [canvasPickerOpen, setCanvasPickerOpen] = useState(false);
@@ -73,7 +75,7 @@ export function EntityCardRepresentationsSection({
                     <Button
                         size="small"
                         loading={uploadingImages}
-                        disabled={remainingSlots <= 0}
+                        disabled={readOnly || remainingSlots <= 0}
                         icon={<Upload className="size-3.5" />}
                         onClick={() => imageUploadInputRef.current?.click()}
                     >
@@ -115,7 +117,7 @@ export function EntityCardRepresentationsSection({
                             </div>
                         }
                     >
-                        <Button size="small" disabled={remainingSlots <= 0 || uploadingImages} icon={<Plus className="size-3.5" />}>
+                        <Button size="small" disabled={readOnly || remainingSlots <= 0 || uploadingImages} icon={<Plus className="size-3.5" />}>
                             素材库
                         </Button>
                     </Popover>
@@ -152,7 +154,7 @@ export function EntityCardRepresentationsSection({
                                 </div>
                             }
                         >
-                            <Button size="small" disabled={remainingSlots <= 0 || uploadingImages}>
+                            <Button size="small" disabled={readOnly || remainingSlots <= 0 || uploadingImages}>
                                 从画布选
                             </Button>
                         </Popover>
@@ -173,7 +175,8 @@ export function EntityCardRepresentationsSection({
                 ) : (
                     <button
                         type="button"
-                        className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border px-8 py-10 text-[var(--user-ink-muted)] transition hover:border-foreground/40 hover:text-foreground"
+                        disabled={readOnly}
+                        className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border px-8 py-10 text-[var(--user-ink-muted)] transition hover:border-foreground/40 hover:text-foreground disabled:cursor-not-allowed disabled:opacity-55"
                         onClick={() => imageUploadInputRef.current?.click()}
                     >
                         <EntityCategoryGlyph category={category} className="size-10 stroke-[1.35]" />
@@ -193,6 +196,7 @@ export function EntityCardRepresentationsSection({
                                 aria-label="当前参考图类型"
                                 value={activeRep.role}
                                 options={roleOptions}
+                                disabled={readOnly}
                                 onChange={(role) => onUpdateActiveRep({ role })}
                             />
                             <Input
@@ -200,12 +204,13 @@ export function EntityCardRepresentationsSection({
                                 className="min-w-0 flex-1"
                                 placeholder="备注标签（可选，如：雨衣造型）"
                                 value={activeRep.label || ""}
+                                disabled={readOnly}
                                 onChange={(event) => onUpdateActiveRep({ label: event.target.value })}
                             />
                             <Button
                                 size="small"
                                 icon={<Star className="size-3.5" />}
-                                disabled={representations[0]?.id === activeRep.id && activeRep.role === "primary"}
+                                disabled={readOnly || (representations[0]?.id === activeRep.id && activeRep.role === "primary")}
                                 onClick={() => onSetPrimary(activeRep.id)}
                             >
                                 设为主图
@@ -215,6 +220,7 @@ export function EntityCardRepresentationsSection({
                                 danger
                                 type="text"
                                 aria-label="删除当前参考图"
+                                disabled={readOnly}
                                 icon={<Trash2 className="size-3.5" />}
                                 onClick={() => onRemoveRep(activeRep.id)}
                             />

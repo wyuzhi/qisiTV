@@ -12,6 +12,7 @@ import { resolveCanvasGenerationInputSource } from "@/lib/canvas/canvas-generati
 import { reconcileImageBatchRoot } from "@/lib/canvas/canvas-image-batch-retry";
 import { nodeFailureExplanation } from "@/lib/canvas/canvas-node-failure-state";
 import { audioModelReferenceLimits } from "@/lib/audio-mode-bundle";
+import { buildBoundEntityVersionSnapshots } from "@/lib/entity-card";
 import { buildPortraitTexturePrompt } from "@/lib/canvas/canvas-portrait-texture";
 import { renderAudioCharacterVoiceBindings } from "@/lib/canvas/generation-reference-contract";
 import {
@@ -371,13 +372,16 @@ export function useCanvasGenerationRetry({
             }
 
             let mediaPrompt = prompt;
-            let styleMetadata = {};
+            const boundEntityVersions = context
+                ? buildBoundEntityVersionSnapshots(context.characterReferences, assets, nodesRef.current)
+                : [];
+            let styleMetadata: Record<string, unknown> = { boundEntityVersions: boundEntityVersions.length ? boundEntityVersions : undefined };
             if (node.type === CanvasNodeType.Image && !modelAllowsEmptyImagePrompt) {
                 try {
                     const runtime = resolveCanvasStyleExecution(nodesRef.current, sourceNode, prompt, generationConfig, "image");
                     if (runtime) {
                         mediaPrompt = runtime.prompt;
-                        styleMetadata = { styleProfileJson: runtime.profileJson, styleExecutionPlan: runtime.plan };
+                        styleMetadata = { ...styleMetadata, styleProfileJson: runtime.profileJson, styleExecutionPlan: runtime.plan };
                     }
                 } catch (error) {
                     errorFailure(error instanceof Error ? error.message : "项目画风与当前模型不兼容");
@@ -570,7 +574,7 @@ export function useCanvasGenerationRetry({
                     const persistedAudioConfig = retryAudioPersistedModel
                         ? { ...generationConfig, model: retryAudioPersistedModel, audioModel: retryAudioPersistedModel }
                         : generationConfig;
-                    setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, prompt, ...buildAudioGenerationMetadata(persistedAudioConfig) } } : item)));
+                    setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, prompt, ...buildAudioGenerationMetadata(persistedAudioConfig), ...styleMetadata } } : item)));
                     await runAndConsumeRetry({
                         projectId,
                         nodeId: node.id,
@@ -588,6 +592,7 @@ export function useCanvasGenerationRetry({
                             ...(generationConfig.audioSampleRate ? { audioSampleRate: generationConfig.audioSampleRate } : {}),
                             resolvedCharacterVersions: context?.resolvedCharacterVersions || [],
                             resolvedCharacterVoiceKey: context?.resolvedCharacterVoices[0]?.voiceKey,
+                            ...styleMetadata,
                         },
                     });
                     return;

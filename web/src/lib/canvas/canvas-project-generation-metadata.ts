@@ -97,6 +97,7 @@ export function resetGenerationTaskMetadata(metadata: CanvasNodeMetadata | undef
     delete next.fileUploadAttemptId;
     delete next.fileUpload;
     delete next.fileUploadProgress;
+    delete next.boundEntityVersions;
     return next;
 }
 

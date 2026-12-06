@@ -151,7 +151,7 @@ func EvaluateAssistantAutoConfirm(
 			ids = append(ids, t.NodeID)
 		}
 	}
-	currentTargets, err := GenerationTargetsWithScope(domain, doc, ids, ExternalAssetResolverForTurn(db, userID, turnID))
+	currentTargets, err := GenerationTargetsForUser(domain, userID, doc, ids, ExternalAssetResolverForTurn(db, userID, turnID))
 	if err != nil {
 		return nil, err
 	}

@@ -171,14 +171,15 @@ func TestPrepareAssistantProductionPropagatesTurnExternalAssets(t *testing.T) {
 		t.Fatalf("FinalizeAssistantTurn: %v", err)
 	}
 
-	targets, err := operations.GenerationTargetsWithScope(
+	targets, err := operations.GenerationTargetsForUser(
 		svc.BindDomain(nil),
+		"local",
 		doc,
 		[]string{"img-root", "vid-ext-cont"},
 		operations.ExternalAssetResolverForTurn(svc.Database(), "local", sourceTurn),
 	)
 	if err != nil {
-		t.Fatalf("GenerationTargetsWithScope: %v", err)
+		t.Fatalf("GenerationTargetsForUser: %v", err)
 	}
 	res, err := svc.ConfirmAssistantProduction("local", sourceTurn, AssistantProductionConfirmation{
 		CanvasID:   canvasID,

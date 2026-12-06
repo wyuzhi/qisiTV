@@ -18,6 +18,9 @@ export type InsertAssetPayload =
           kind: "character";
           entityCategory?: EntityCategory;
           representationCount?: number;
+          entityVersion?: number;
+          entityLocked?: boolean;
+          entityProjectExclusive?: boolean;
           title: string;
           assetId: string;
           versionId: string;

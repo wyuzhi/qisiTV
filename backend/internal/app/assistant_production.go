@@ -59,7 +59,7 @@ func (s *Service) confirmAssistantProductionWithApprover(userID, turnID string, 
 				ids = append(ids, target.NodeID)
 			}
 		}
-		current, err := operations.GenerationTargetsWithScope(domain, doc, ids, operations.ExternalAssetResolverForTurn(tx, userID, turnID))
+		current, err := operations.GenerationTargetsForUser(domain, userID, doc, ids, operations.ExternalAssetResolverForTurn(tx, userID, turnID))
 		if err != nil {
 			return err
 		}
@@ -334,8 +334,8 @@ func (s *operationSession) admitProductionTargets(userID, canvasID string, plan 
 			return nil, err
 		}
 		canvas.ClearGenerationAttemptMetadata(meta)
-		meta["taskId"], meta["taskStatus"], meta["status"] = task.ID, string(task.Status), "loading"
-		meta["taskClientOperationId"], meta["generationSubmissionState"] = key, "accepted"
+		meta["taskId"], meta["taskStatus"], meta["status"], meta["taskClientOperationId"], meta["generationSubmissionState"] = task.ID, string(task.Status), "loading", key, "accepted"
+		operations.ApplySubmittedTargetMetadata(meta, target)
 		changed = true
 		taskIDs = append(taskIDs, task.ID)
 		nodeIDs = append(nodeIDs, target.NodeID)

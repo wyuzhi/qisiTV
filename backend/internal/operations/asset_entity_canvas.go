@@ -89,14 +89,23 @@ func applyEntityCardNodeMetadata(node map[string]any, doc entityAssetDocument) {
 		meta = map[string]any{}
 		node["metadata"] = meta
 	}
+	version := normalizeEntityVersion(doc.Data.Version)
 	meta["workflowKind"] = "character"
 	meta["entityCategory"] = category
 	meta["entityRepresentationCount"] = len(doc.Data.Representations)
-	meta["characterAssetId"] = doc.ID
-	meta["characterVersionId"] = doc.UpdatedAt
-	if strings.TrimSpace(doc.UpdatedAt) == "" {
-		meta["characterVersionId"] = "unified-v1"
+	meta["entityVersion"] = version
+	if doc.Data.Locked {
+		meta["entityLocked"] = true
+	} else {
+		delete(meta, "entityLocked")
 	}
+	if doc.Data.ProjectExclusive {
+		meta["entityProjectExclusive"] = true
+	} else {
+		delete(meta, "entityProjectExclusive")
+	}
+	meta["characterAssetId"] = doc.ID
+	meta["characterVersionId"] = entityVersionLabel(version)
 	meta["characterName"] = doc.Title
 	meta["characterPrompt"] = compiledPrompt
 	meta["content"] = compiledPrompt

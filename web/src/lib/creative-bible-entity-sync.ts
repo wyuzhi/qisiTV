@@ -1,5 +1,5 @@
 import { createClientId } from "@/lib/client-id";
-import { entityCardCover, entityCardRepresentations } from "@/lib/entity-card";
+import { entityCardCover, entityCardRepresentations, entityCardVersion, hasEntityCardCoreContentChanged } from "@/lib/entity-card";
 import type { CreativeBibleCharacter, CreativeBibleLocation } from "@/services/api/creative-bible";
 import { resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey } from "@/services/api/resources";
 import type { EntityAsset, EntityRepresentation } from "@/stores/asset-types";
@@ -86,12 +86,23 @@ export function buildEntityAssetFromBibleCharacter(
           ? { instructions: trimmedVoiceNote }
           : undefined;
     const cover = entityCardCover({ coverUrl: existing?.coverUrl || "", data: { definition, representations } });
+    const title = char.name.trim();
+    const prevVersion = existing ? entityCardVersion(existing) : 1;
+    const nextVersion = existing && hasEntityCardCoreContentChanged(existing, {
+        category: "character",
+        title,
+        definition,
+        representations,
+        voice,
+    })
+        ? prevVersion + 1
+        : prevVersion;
     return {
         id: existing?.id || `entity-${createClientId()}`,
         kind: "entity",
         category: "character",
         status: existing?.status || "confirmed",
-        title: char.name.trim(),
+        title,
         coverUrl: cover?.url || existing?.coverUrl || "",
         tags: existing?.tags || ["角色卡"],
         folderId: existing?.folderId,
@@ -103,6 +114,11 @@ export function buildEntityAssetFromBibleCharacter(
             ...(context.projectName && !existing?.metadata?.projectName ? { projectName: context.projectName } : {}),
         },
         data: {
+            version: nextVersion,
+            ...(existing?.data.locked ? { locked: true } : {}),
+            ...(existing?.data.lockedAt ? { lockedAt: existing.data.lockedAt } : {}),
+            ...(existing?.data.projectExclusive ? { projectExclusive: true } : {}),
+            ...(existing?.data.lastChangeNote ? { lastChangeNote: existing.data.lastChangeNote } : {}),
             definition,
             representations,
             ...(voice ? { voice } : {}),
@@ -126,12 +142,22 @@ export function buildEntityAssetFromBibleLocation(
         ...(loc.notes?.trim() ? { consistencyPrompt: loc.notes.trim() } : {}),
     };
     const cover = entityCardCover({ coverUrl: existing?.coverUrl || "", data: { definition, representations } });
+    const title = loc.name.trim();
+    const prevVersion = existing ? entityCardVersion(existing) : 1;
+    const nextVersion = existing && hasEntityCardCoreContentChanged(existing, {
+        category: "environment",
+        title,
+        definition,
+        representations,
+    })
+        ? prevVersion + 1
+        : prevVersion;
     return {
         id: existing?.id || `entity-${createClientId()}`,
         kind: "entity",
         category: "environment",
         status: existing?.status || "confirmed",
-        title: loc.name.trim(),
+        title,
         coverUrl: cover?.url || existing?.coverUrl || "",
         tags: existing?.tags || ["场景卡"],
         folderId: existing?.folderId,
@@ -143,6 +169,11 @@ export function buildEntityAssetFromBibleLocation(
             ...(context.projectName && !existing?.metadata?.projectName ? { projectName: context.projectName } : {}),
         },
         data: {
+            version: nextVersion,
+            ...(existing?.data.locked ? { locked: true } : {}),
+            ...(existing?.data.lockedAt ? { lockedAt: existing.data.lockedAt } : {}),
+            ...(existing?.data.projectExclusive ? { projectExclusive: true } : {}),
+            ...(existing?.data.lastChangeNote ? { lastChangeNote: existing.data.lastChangeNote } : {}),
             definition,
             representations,
         },

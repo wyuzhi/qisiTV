@@ -2,6 +2,7 @@ package asset
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"infinite-canvas/backend/internal/assets"
@@ -205,12 +206,43 @@ func (l *Library) persistPreparedAsset(userID string, item *model.Asset) error {
 	if existing != nil && existing.Kind == "entity" && strings.TrimSpace(existing.PrimaryVersionID) != "" {
 		return kernel.BadAuthRequest("项目版本化角色请通过项目角色工作台编辑")
 	}
+	if existing != nil && existing.Kind == "entity" && strings.TrimSpace(existing.PrimaryVersionID) == "" {
+		if err := validateEntityVersionMonotonic(existing, item); err != nil {
+			return err
+		}
+	}
 	if existing != nil && existing.PayloadJSON != item.PayloadJSON && assetRemovesAnyResource(existing.PayloadJSON, item.PayloadJSON) {
 		if err := l.GuardCanvasReferences(userID, *item); err != nil {
 			return err
 		}
 	}
 	return l.repo.UpsertAsset(item)
+}
+
+func validateEntityVersionMonotonic(existing, incoming *model.Asset) error {
+	var oldMeta, newMeta struct {
+		Data struct {
+			Version int  `json:"version"`
+			Locked  bool `json:"locked"`
+		} `json:"data"`
+	}
+	_ = json.Unmarshal([]byte(existing.PayloadJSON), &oldMeta)
+	_ = json.Unmarshal([]byte(incoming.PayloadJSON), &newMeta)
+	oldVer := oldMeta.Data.Version
+	if oldVer < 1 {
+		oldVer = 1
+	}
+	newVer := newMeta.Data.Version
+	if newVer < 1 {
+		newVer = 1
+	}
+	if newVer < oldVer {
+		return kernel.NewAppError(409, fmt.Sprintf("主体卡「%s」已在其他位置升版至 v%d，请刷新后再保存", existing.Title, oldVer))
+	}
+	if oldMeta.Data.Locked && newMeta.Data.Locked && newVer > oldVer {
+		return kernel.NewAppError(409, fmt.Sprintf("主体卡「%s」已定稿锁定在 v%d，请先解锁后再修改核心设定", existing.Title, oldVer))
+	}
+	return nil
 }
 
 func assetRemovesAnyResource(beforeJSON, afterJSON string) bool {

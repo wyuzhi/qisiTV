@@ -16,7 +16,7 @@
   {
     "id": "asset.entity.upsert",
     "category": "library",
-    "summary": "创建或更新主体卡（角色/场景/道具卡），支持设定、参考图、音色并可选放到画布",
+    "summary": "创建/更新主体卡（版本锁/多图/音色/上画布）",
     "readOnly": false,
     "scope": "canvas",
     "params": {
@@ -36,17 +36,25 @@
           ],
           "type": "string"
         },
+        "changeReason": {
+          "type": "string"
+        },
         "definition": {
-          "description": "设定字段如 role/appearance/clothing/description/lighting/material/consistencyPrompt",
           "type": "object"
         },
         "expectedRevision": {
           "minimum": 0,
           "type": "integer"
         },
+        "expectedVersion": {
+          "minimum": 1,
+          "type": "integer"
+        },
         "id": {
-          "description": "更新时传 ID",
           "type": "string"
+        },
+        "locked": {
+          "type": "boolean"
         },
         "nodeId": {
           "type": "string"
@@ -59,6 +67,9 @@
           "type": "string"
         },
         "placeOnCanvas": {
+          "type": "boolean"
+        },
+        "projectExclusive": {
           "type": "boolean"
         },
         "projectName": {
@@ -96,7 +107,6 @@
           "type": "array"
         },
         "title": {
-          "description": "新建必填",
           "type": "string"
         },
         "voice": {
@@ -4098,6 +4108,13 @@
             "type": "object"
           },
           "type": "array"
+        },
+        "lockNote": {
+          "type": "string"
+        },
+        "locked": {
+          "description": "是否定稿锁定（锁定后内置助手只读遵守，不可再修改）",
+          "type": "boolean"
         },
         "logline": {
           "type": "string"

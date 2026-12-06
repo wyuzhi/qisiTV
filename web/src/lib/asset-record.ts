@@ -104,6 +104,11 @@ export function parseAssetRecord(value: unknown): Asset {
         const definition = requireRecord(data.definition, "definition");
         const representations = optionalEntityRepresentations(data.representations);
         const voice = optionalEntityVoice(data.voice);
+        const version = optionalNonNegativeNumber(data, "version");
+        const locked = optionalBoolean(data, "locked");
+        const lockedAt = optionalTrimmedString(data, "lockedAt");
+        const projectExclusive = optionalBoolean(data, "projectExclusive");
+        const lastChangeNote = optionalString(data, "lastChangeNote");
         return {
             ...base,
             kind,
@@ -111,6 +116,11 @@ export function parseAssetRecord(value: unknown): Asset {
                 definition,
                 ...(representations !== undefined ? { representations } : {}),
                 ...(voice !== undefined ? { voice } : {}),
+                ...(version !== undefined && version >= 1 ? { version: Math.floor(version) } : {}),
+                ...(locked !== undefined ? { locked } : {}),
+                ...(lockedAt ? { lockedAt } : {}),
+                ...(projectExclusive !== undefined ? { projectExclusive } : {}),
+                ...(lastChangeNote ? { lastChangeNote } : {}),
             },
         } satisfies EntityAsset;
     }

@@ -20,7 +20,7 @@ import { generationErrorMessage } from "@/lib/generation-error";
 import { navigateToSettings } from "@/lib/settings-navigation";
 import { audioModelReferenceLimits, resolveEffectiveAudioNodeState } from "@/lib/audio-mode-bundle";
 import { renderAudioCharacterVoiceBindings } from "@/lib/canvas/generation-reference-contract";
-import { countCharacterCardVoiceSamples } from "@/lib/entity-card";
+import { buildBoundEntityVersionSnapshots, countCharacterCardVoiceSamples } from "@/lib/entity-card";
 import { audioSubmissionCompatibilityError, imageModelAllowsEmptyPrompt, modelGroupReferenceLimits, modelRequestOptions, type ModelRequirements } from "@/lib/model-selection";
 import { referencedAssetIdsInPrompt } from "@/lib/canvas/canvas-resource-references";
 import type { Skill } from "@/services/api/skills";
@@ -401,7 +401,8 @@ export function useCanvasGenerationExecutor({
                             if (audioBindingsNote) effectivePrompt = [audioBindingsNote, effectivePrompt].filter(Boolean).join("\n\n");
                         }
                         stage = "parameters";
-                        let styleMetadata: Record<string, unknown> = {};
+                        const boundEntityVersions = buildBoundEntityVersionSnapshots(rawGenerationContext.characterReferences, inputAssets, inputNodes);
+                        let styleMetadata: Record<string, unknown> = { boundEntityVersions: boundEntityVersions.length ? boundEntityVersions : undefined };
                         if (mode === "image" || mode === "video" || mode === "audio") {
                             const hookResult = await runGenerationBeforeSubmitHooks({
                                 nodeId,
@@ -429,7 +430,7 @@ export function useCanvasGenerationExecutor({
                                 const styleRuntime = resolveCanvasStyleExecution(inputNodes, sourceNode, effectivePrompt, generationConfig, mode);
                                 if (styleRuntime) {
                                     effectivePrompt = styleRuntime.prompt;
-                                    styleMetadata = { styleProfileJson: styleRuntime.profileJson, styleExecutionPlan: styleRuntime.plan };
+                                    styleMetadata = { ...styleMetadata, styleProfileJson: styleRuntime.profileJson, styleExecutionPlan: styleRuntime.plan };
                                 }
                             } catch (error) {
                                 reportError(error);

@@ -22,6 +22,13 @@ func (c catalogDomainWrapper) AgentModelCatalog() (*modelcatalog.CatalogResponse
 	return c.catalog, nil
 }
 
+func (c catalogDomainWrapper) ResolveAssistantGenerationModel(kind, selected string) (operations.AssistantGenerationModel, error) {
+	if selected != "" {
+		return operations.AssistantGenerationModel{ModelKey: selected, Display: selected, Revision: 1}, nil
+	}
+	return c.Domain.ResolveAssistantGenerationModel(kind, selected)
+}
+
 func TestAssetEntityUpsertAndBindAndHydrate(t *testing.T) {
 	h := newHarness(t)
 
@@ -598,5 +605,337 @@ func TestAssetEntityAssistantScopeAndUndo(t *testing.T) {
 	}
 	if strings.Contains(string(afterRaw), placedNodeID) {
 		t.Fatalf("expected node %s to be removed after Undo", placedNodeID)
+	}
+}
+
+func TestAssetEntityVersionLockSingleWriterAndStaleShots(t *testing.T) {
+	h := newHarness(t)
+
+	// 1. Create card v1 and place on canvas.
+	rev := h.revision
+	created, err := h.execute(t, operations.ManualCaller(false), "asset.entity.upsert", "lock-create-1", map[string]any{
+		"canvasId":         h.canvasID,
+		"expectedRevision": rev,
+		"placeOnCanvas":    true,
+		"category":         "character",
+		"title":            "沈砚",
+		"definition":       map[string]any{"role": "当铺掌柜", "appearance": "30岁清瘦青年，戴金丝眼镜"},
+	})
+	if err != nil {
+		t.Fatalf("create card failed: %v", err)
+	}
+	resMap := created.Result.(map[string]any)
+	assetID := resMap["assetId"].(string)
+	cardNodeID := resMap["nodeId"].(string)
+	numVal := func(m map[string]any, k string) int {
+		switch v := m[k].(type) {
+		case int:
+			return v
+		case float64:
+			return int(v)
+		default:
+			return -1
+		}
+	}
+	if numVal(resMap, "version") != 1 || resMap["versionLabel"] != "v1" || resMap["locked"] != false {
+		t.Fatalf("expected v1 unlocked, got %#v", resMap)
+	}
+	cardMeta := nodeMeta(h.node(t, cardNodeID))
+	if cardMeta["characterVersionId"] != "v1" || int(cardMeta["entityVersion"].(float64)) != 1 {
+		t.Fatalf("expected canvas card version v1, got %#v", cardMeta)
+	}
+
+	// 2. Single-writer guard: direct canvas.node.update content/title/prompt on bound Subject Card is rejected,
+	//    while pluginData-only metadata update is still permitted.
+	if _, err := h.execute(t, operations.ManualCaller(false), "canvas.node.update", "sw-reject-title", map[string]any{
+		"canvasId":         h.canvasID,
+		"expectedRevision": created.Revision,
+		"nodeId":           cardNodeID,
+		"patch":            map[string]any{"title": "私自改名"},
+	}); err == nil || !strings.Contains(err.Error(), "主体卡节点") {
+		t.Fatalf("expected single-writer rejection on title edit, got: %v", err)
+	}
+	if _, err := h.execute(t, operations.ManualCaller(false), "canvas.node.update", "sw-reject-prompt", map[string]any{
+		"canvasId":         h.canvasID,
+		"expectedRevision": created.Revision,
+		"nodeId":           cardNodeID,
+		"patch":            map[string]any{"prompt": "私自改设定"},
+	}); err == nil || !strings.Contains(err.Error(), "主体卡节点") {
+		t.Fatalf("expected single-writer rejection on prompt edit, got: %v", err)
+	}
+	moved, err := h.execute(t, operations.ManualCaller(false), "canvas.node.update", "sw-allow-plugindata", map[string]any{
+		"canvasId":         h.canvasID,
+		"expectedRevision": created.Revision,
+		"nodeId":           cardNodeID,
+		"patch":            map[string]any{"pluginData": map[string]any{"tag": "verified"}},
+	})
+	if err != nil {
+		t.Fatalf("expected pluginData-only update on Subject Card to succeed, got: %v", err)
+	}
+
+	// 3. Create a shot node referencing the Subject Card v1 and verify GenerationTargetsWithScope stamps boundEntityVersions.
+	shotCreate, err := h.execute(t, operations.ManualCaller(false), "canvas.nodes.create", "shot-create", map[string]any{
+		"canvasId":         h.canvasID,
+		"expectedRevision": moved.Revision,
+		"nodes": []map[string]any{
+			{"type": "image", "title": "当铺门外镜头", "prompt": "沈砚推开当铺木门"},
+		},
+	})
+	if err != nil {
+		t.Fatalf("create shot failed: %v", err)
+	}
+	shotNodeID := shotCreate.Result.(map[string]any)["created"].([]any)[0].(map[string]any)["id"].(string)
+	connRes, err := h.execute(t, operations.ManualCaller(false), "canvas.edge.create", "shot-conn", map[string]any{
+		"canvasId":         h.canvasID,
+		"expectedRevision": shotCreate.Revision,
+		"fromNodeId":       cardNodeID,
+		"toNodeId":         shotNodeID,
+	})
+	if err != nil {
+		t.Fatalf("connect card->shot failed: %v", err)
+	}
+	rawDoc, err := h.service.UserCanvasProject(h.userID, h.canvasID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var docMap map[string]any
+	if err := json.Unmarshal(rawDoc, &docMap); err != nil {
+		t.Fatal(err)
+	}
+	for _, rawN := range docMap["nodes"].([]any) {
+		n := rawN.(map[string]any)
+		if n["id"] == shotNodeID {
+			n["metadata"].(map[string]any)["model"] = "beeftv::test-img"
+		}
+	}
+	imgCatalog := &modelcatalog.CatalogResponse{
+		Channels: []modelcatalog.PublicChannelCatalog{
+			{
+				ID: "beeftv",
+				Models: []modelcatalog.PublicChannelModel{
+					{ID: "test-img", ModelKey: "test-img", Capability: "image", Available: true},
+				},
+			},
+		},
+	}
+	targets, err := operations.GenerationTargetsForUser(catalogDomainWrapper{Domain: h.service.BindDomain(nil), catalog: imgCatalog}, h.userID, docMap, []string{shotNodeID}, nil)
+	if err != nil || len(targets) != 1 {
+		t.Fatalf("GenerationTargetsForUser failed: len=%d err=%v", len(targets), err)
+	}
+	if len(targets[0].BoundEntityVersions) != 1 || targets[0].BoundEntityVersions[0].AssetID != assetID || targets[0].BoundEntityVersions[0].Version != 1 {
+		t.Fatalf("expected BoundEntityVersions=[v1], got %#v", targets[0].BoundEntityVersions)
+	}
+	// JSON round-trip MUST preserve GenerationTargetsEqual (prevents approval-card hash mismatch).
+	encodedTargets, err := json.Marshal(targets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decodedTargets []operations.GenerationTarget
+	if err := json.Unmarshal(encodedTargets, &decodedTargets); err != nil {
+		t.Fatal(err)
+	}
+	if !operations.GenerationTargetsEqual(targets, decodedTargets) {
+		t.Fatalf("expected GenerationTargetsEqual to pass across JSON round-trip: orig=%#v decoded=%#v", targets, decodedTargets)
+	}
+	// Persist simulated completed shot with boundEntityVersions v1 so digest stale detection sees it.
+	for _, rawN := range docMap["nodes"].([]any) {
+		n := rawN.(map[string]any)
+		if n["id"] == shotNodeID {
+			m := n["metadata"].(map[string]any)
+			m["storageKey"] = "resource:res-shot-1"
+			operations.ApplySubmittedTargetMetadata(m, targets[0])
+		}
+	}
+	// ApplySubmittedTargetMetadata clears stale boundEntityVersions when regenerated target has none.
+	probeMeta := map[string]any{"boundEntityVersions": targets[0].BoundEntityVersions}
+	operations.ApplySubmittedTargetMetadata(probeMeta, operations.GenerationTarget{NodeID: shotNodeID, Kind: "image"})
+	if _, stillPresent := probeMeta["boundEntityVersions"]; stillPresent {
+		t.Fatalf("expected ApplySubmittedTargetMetadata to delete stale boundEntityVersions when target has none")
+	}
+
+	// Single-writer guard also blocks direct canvas.document.patch mutation of bound Subject Card by non-manual callers.
+	if _, err := h.execute(t, operations.ExternalCaller(false), "canvas.document.patch", "sw-doc-patch-reject", map[string]any{
+		"canvasId":     h.canvasID,
+		"baseRevision": connRes.Revision,
+		"upsertNodes": []map[string]any{
+			{
+				"id":       cardNodeID,
+				"type":     "text",
+				"title":    "绕过单源篡改标题",
+				"position": map[string]any{"x": 0, "y": 0},
+				"width":    280,
+				"height":   320,
+				"metadata": cardMeta,
+			},
+		},
+	}); err == nil || operations.AsError(err).Reason != "entity_card_single_writer" {
+		t.Fatalf("expected canvas.document.patch direct edit on bound Subject Card to be rejected, got: %v", err)
+	}
+
+	updatedDocBytes, _ := json.Marshal(docMap)
+	if _, err := h.service.UpsertUserCanvasProject(h.userID, updatedDocBytes); err != nil {
+		t.Fatal(err)
+	}
+	latestRev := connRes.Revision + 1
+
+	// 4. Lock card + mark projectExclusive: version must stay v1 (no bump).
+	// Also passing empty representations:[] is a canonical no-op and must not falsely bump.
+	lockedRes, err := h.execute(t, operations.ManualCaller(false), "asset.entity.upsert", "lock-card-1", map[string]any{
+		"id":               assetID,
+		"canvasId":         h.canvasID,
+		"expectedRevision": latestRev,
+		"placeOnCanvas":    true,
+		"locked":           true,
+		"projectExclusive": true,
+		"representations":  []map[string]any{},
+	})
+	if err != nil {
+		t.Fatalf("lock card failed: %v", err)
+	}
+	lockedMap := lockedRes.Result.(map[string]any)
+	if numVal(lockedMap, "version") != 1 || lockedMap["versionBumped"] != false || lockedMap["locked"] != true || lockedMap["projectExclusive"] != true {
+		t.Fatalf("expected locked v1 without bump, got %#v", lockedMap)
+	}
+
+	// 5. Locked card blocks content mutation, allows read-only placeOnCanvas, and strictly blocks assistant & external unlock/edit.
+	if _, err := h.execute(t, operations.ManualCaller(false), "asset.entity.upsert", "locked-edit-denied", map[string]any{
+		"id":         assetID,
+		"definition": map[string]any{"appearance": "改成长发"},
+	}); err == nil || operations.AsError(err).Reason != "entity_card_locked" {
+		t.Fatalf("expected entity_card_locked rejection, got: %v", err)
+	}
+	placedRes, err := h.execute(t, operations.ManualCaller(false), "asset.entity.upsert", "locked-place-ok", map[string]any{
+		"id":               assetID,
+		"canvasId":         h.canvasID,
+		"expectedRevision": lockedRes.Revision,
+		"placeOnCanvas":    true,
+	})
+	if err != nil {
+		t.Fatalf("expected read-only placeOnCanvas on locked card to succeed, got: %v", err)
+	}
+	asstScope := &agentops.AssistantScope{PermissionMode: assistantturns.PermissionCanvas, CanvasID: h.canvasID, AssetIDs: map[string]bool{assetID: true}}
+	if _, err := h.execute(t, operations.AssistantCaller(asstScope, false), "asset.entity.upsert", "asst-unlock-denied", map[string]any{
+		"id":           assetID,
+		"canvasId":     h.canvasID,
+		"locked":       false,
+		"changeReason": "试图自行解锁",
+	}); err == nil || operations.AsError(err).Reason != "entity_card_locked" {
+		t.Fatalf("expected assistant unlock on locked card to be rejected with entity_card_locked, got: %v", err)
+	}
+	if _, err := h.execute(t, operations.ExternalCaller(false), "asset.entity.upsert", "ext-unlock-denied", map[string]any{
+		"id":           assetID,
+		"locked":       false,
+		"changeReason": "外部客户端试图解锁",
+	}); err == nil || operations.AsError(err).Reason != "entity_card_locked" {
+		t.Fatalf("expected external caller unlock on locked card to be rejected with entity_card_locked, got: %v", err)
+	}
+	if _, err := h.execute(t, operations.ManualCaller(false), "asset.entity.upsert", "cas-mismatch", map[string]any{
+		"id":              assetID,
+		"expectedVersion": 99,
+		"locked":          false,
+	}); err == nil || operations.AsError(err).Reason != "entity_version_conflict" {
+		t.Fatalf("expected entity_version_conflict CAS conflict, got: %v", err)
+	}
+	if _, err := h.execute(t, operations.ManualCaller(false), "asset.entity.upsert", "cas-missing-card", map[string]any{
+		"title":           "新建却传期望版本",
+		"expectedVersion": 1,
+	}); err == nil || operations.AsError(err).Reason != "entity_version_conflict" {
+		t.Fatalf("expected expectedVersion on brand-new entity to fail with entity_version_conflict, got: %v", err)
+	}
+	if _, err := h.execute(t, operations.ManualCaller(false), "asset.entity.upsert", "cas-nonexistent-id", map[string]any{
+		"id":              "entity-does-not-exist",
+		"title":           "不存在",
+		"expectedVersion": 1,
+	}); err == nil {
+		t.Fatalf("expected non-existent entity id to fail")
+	}
+
+	// 6. Manual creator unlock & update core appearance WITHOUT placeOnCanvas -> bumps v1 -> v2 in DB;
+	//    GenerationTargetsForUser resolves LIVE v2 from DB even while canvas card node still holds v1,
+	//    and canvas.digest reports staleEntityShots for the earlier v1 shot!
+	bumped, err := h.execute(t, operations.ManualCaller(false), "asset.entity.upsert", "manual-unlock-and-bump", map[string]any{
+		"id":              assetID,
+		"expectedVersion": 1,
+		"locked":          false,
+		"changeReason":    "创作者确认将眼镜改为无框圆镜",
+		"definition":      map[string]any{"appearance": "30岁清瘦青年，戴无框圆镜"},
+	})
+	if err != nil {
+		t.Fatalf("manual unlock and bump failed: %v", err)
+	}
+	bumpedMap := bumped.Result.(map[string]any)
+	if numVal(bumpedMap, "version") != 2 || bumpedMap["versionLabel"] != "v2" || numVal(bumpedMap, "previousVersion") != 1 || bumpedMap["versionBumped"] != true {
+		t.Fatalf("expected bump v1->v2, got %#v", bumpedMap)
+	}
+	// Live DB lookup resolves v2 even though canvas card node has not been refreshed from v1 yet.
+	liveTargets, err := operations.GenerationTargetsForUser(catalogDomainWrapper{Domain: h.service.BindDomain(nil), catalog: imgCatalog}, h.userID, docMap, []string{shotNodeID}, nil)
+	if err != nil || len(liveTargets) != 1 || len(liveTargets[0].BoundEntityVersions) != 1 || liveTargets[0].BoundEntityVersions[0].Version != 2 {
+		t.Fatalf("expected live DB BoundEntityVersions=[v2] without placeOnCanvas, got targets=%#v err=%v", liveTargets, err)
+	}
+	digestRes, err := h.execute(t, operations.ManualCaller(false), "canvas.digest", "", map[string]any{
+		"canvasId": h.canvasID,
+	})
+	if err != nil {
+		t.Fatalf("canvas.digest failed: %v", err)
+	}
+	digestMap := digestRes.Result.(map[string]any)
+	staleList, ok := digestMap["staleEntityShots"].([]any)
+	if !ok || len(staleList) != 1 {
+		t.Fatalf("expected 1 staleEntityShot for %s, got %#v", shotNodeID, digestMap["staleEntityShots"])
+	}
+	firstStale := staleList[0].(map[string]any)
+	if firstStale["nodeId"] != shotNodeID || numVal(firstStale, "usedVersion") != 1 || numVal(firstStale, "currentVersion") != 2 {
+		t.Fatalf("expected staleEntityShot v1->v2 for %s, got %#v", shotNodeID, firstStale)
+	}
+	_ = placedRes
+
+	// 7. Creative Bible lock guard via project.bible.update: locked bible blocks assistant & external overwrites/unlocks, allows manual unlock.
+	rev0 := int64(0)
+	bibleInit, err := h.execute(t, operations.ManualCaller(false), "project.bible.update", "bible-lock-init", map[string]any{
+		"canvasId":         h.canvasID,
+		"expectedRevision": rev0,
+		"title":            "雨夜当铺",
+		"visualStyle":      "胶片雨夜冷暖对比",
+		"locked":           true,
+		"lockNote":         "导演定稿",
+	})
+	if err != nil {
+		t.Fatalf("bible lock init failed: %v", err)
+	}
+	if digestStr, _ := bibleInit.Result.(map[string]any)["digest"].(string); !strings.Contains(digestStr, "导演定稿") {
+		t.Fatalf("expected locked bible digest to include lockNote, got: %s", digestStr)
+	}
+	bibleRev1 := bibleInit.Result.(map[string]any)["bible"].(map[string]any)["revision"]
+	if _, err := h.execute(t, operations.AssistantCaller(asstScope, false), "project.bible.update", "bible-asst-blocked-1", map[string]any{
+		"canvasId":         h.canvasID,
+		"expectedRevision": bibleRev1,
+		"visualStyle":      "赛博霓虹",
+	}); err == nil || !strings.Contains(err.Error(), "已定稿锁定") {
+		t.Fatalf("expected locked bible to block assistant content edit, got: %v", err)
+	}
+	if _, err := h.execute(t, operations.AssistantCaller(asstScope, false), "project.bible.update", "bible-asst-blocked-unlock", map[string]any{
+		"canvasId":         h.canvasID,
+		"expectedRevision": bibleRev1,
+		"locked":           false,
+	}); err == nil || !strings.Contains(err.Error(), "已定稿锁定") {
+		t.Fatalf("expected locked bible to block assistant self-unlock, got: %v", err)
+	}
+	if _, err := h.execute(t, operations.ExternalCaller(false), "project.bible.update", "bible-ext-blocked-unlock", map[string]any{
+		"canvasId":         h.canvasID,
+		"expectedRevision": bibleRev1,
+		"locked":           false,
+	}); err == nil || !strings.Contains(err.Error(), "已定稿锁定") {
+		t.Fatalf("expected locked bible to block external caller self-unlock, got: %v", err)
+	}
+	unlockedBible, err := h.execute(t, operations.ManualCaller(false), "project.bible.update", "bible-manual-unlock", map[string]any{
+		"canvasId":         h.canvasID,
+		"expectedRevision": bibleRev1,
+		"locked":           false,
+	})
+	if err != nil {
+		t.Fatalf("expected manual unlock of bible to succeed, got: %v", err)
+	}
+	if unlockedBible.Result.(map[string]any)["bible"].(map[string]any)["locked"] == true {
+		t.Fatalf("expected bible unlocked after manual unlock")
 	}
 }

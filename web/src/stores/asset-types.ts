@@ -36,6 +36,11 @@ export type EntityVoiceBinding = {
 };
 
 export type EntityAssetData = {
+    version?: number;
+    locked?: boolean;
+    lockedAt?: string;
+    projectExclusive?: boolean;
+    lastChangeNote?: string;
     definition: Record<string, unknown>;
     representations?: EntityRepresentation[];
     voice?: EntityVoiceBinding;

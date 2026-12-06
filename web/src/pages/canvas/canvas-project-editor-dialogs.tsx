@@ -2,7 +2,7 @@ import { QueryClientContext } from "@tanstack/react-query";
 import { lazy, Suspense, useContext, useEffect, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import { App } from "antd";
 import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
-import { buildEntityCardDraftFromNode, refreshCanvasEntityReferenceNodes } from "@/lib/entity-card";
+import { buildEntityCardDraftFromNode, getLiveEntityCardsSnapshot, publishLiveEntityCards, refreshCanvasEntityReferenceNodes } from "@/lib/entity-card";
 import type { AssetPickerMediaKind } from "@/components/assets/asset-library-picker-modal";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { syncNodeSubtitlesToTimeline } from "@/lib/timeline/timeline-build";
@@ -115,14 +115,15 @@ export type CanvasProjectEditorDialogsProps = {
     };
 };
 
-function CanvasEntityReferenceSync({ setNodes }: { setNodes: Dispatch<SetStateAction<CanvasNodeData[]>> }) {
+function CanvasEntityReferenceSync({ nodes, setNodes }: { nodes: CanvasNodeData[]; setNodes: Dispatch<SetStateAction<CanvasNodeData[]>> }) {
     const storeAssets = useAssetStore((state) => state.assets);
     const personalAssets = usePersonalAssetLibrary(true);
     useEffect(() => {
         const merged = [...personalAssets, ...storeAssets];
+        publishLiveEntityCards(merged, nodes);
         if (!merged.length) return;
         setNodes((current) => refreshCanvasEntityReferenceNodes(current, merged));
-    }, [personalAssets, storeAssets, setNodes]);
+    }, [personalAssets, storeAssets, nodes, setNodes]);
     return null;
 }
 
@@ -135,8 +136,10 @@ export function CanvasProjectEditorDialogs({
     const { message } = App.useApp();
     const { nodes, connections, setNodes } = document;
     const queryClient = useContext(QueryClientContext);
-    const hasUnpinnedEntityNode = !readOnly && Boolean(queryClient) && nodes.some(
-        (node) => node.metadata?.workflowKind === "character" && Boolean(node.metadata.characterAssetId) && node.metadata.characterVersionPolicy !== "pinned",
+    const hasUnpinnedEntityNode = Boolean(queryClient) && nodes.some(
+        (node) =>
+            (!readOnly && node.metadata?.workflowKind === "character" && Boolean(node.metadata.characterAssetId) && node.metadata.characterVersionPolicy !== "pinned") ||
+            Boolean(node.metadata?.boundEntityVersions?.length),
     );
     const { nodeById, infoNode, previewNode, activeScriptNode, activeDirectorScene, versionCompareNodes } = renderModel;
     const findNode = (id: string | null) => id ? nodeById.get(id) || null : null;
@@ -171,7 +174,7 @@ export function CanvasProjectEditorDialogs({
     };
     return (
         <>
-            {hasUnpinnedEntityNode ? <CanvasEntityReferenceSync setNodes={setNodes} /> : null}
+            {hasUnpinnedEntityNode ? <CanvasEntityReferenceSync nodes={nodes} setNodes={setNodes} /> : null}
             {dialogs.nodeSearchOpen ? (
                 <Suspense fallback={null}>
                     <CanvasNodeSearchModal open nodes={nodes} onClose={() => dialogs.setNodeSearchOpen(false)} onFocus={onSearchFocusNode} />
@@ -282,6 +285,8 @@ export function CanvasProjectEditorDialogs({
                         canvasNodes={nodes}
                         onClose={() => dialogs.setCharacterReferenceNodeId(null)}
                         onSaved={(saved) => {
+                            const existingLive = getLiveEntityCardsSnapshot().filter((item) => item.id !== saved.id);
+                            publishLiveEntityCards([saved, ...existingLive]);
                             setNodes((current) => refreshCanvasEntityReferenceNodes(current, [saved]));
                         }}
                     />

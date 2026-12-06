@@ -226,3 +226,62 @@ func TestResolveScopeSharesBibleAcrossWorkspaceProjectEpisodes(t *testing.T) {
 		t.Fatalf("spoofed workspaceProjectId must fall back to own canvas id, got (%q, %q, %v)", ks, ids, err)
 	}
 }
+
+func TestCreativeBibleLockGuardAndDigestLabel(t *testing.T) {
+	db := openBibleTestDB(t)
+	userID := "lock-owner"
+	if err := db.Create(&model.CanvasProject{ID: "c-lock", UserID: userID, Title: "第1集", PayloadJSON: "{}"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	title := "雨夜当铺"
+	style := "写实胶片"
+	lockTrue := true
+	lockNote := "全剧定稿"
+	rev0 := int64(0)
+	saved, err := Save(db, userID, ScopeCanvas, "c-lock", UpdateInput{
+		ExpectedRevision: &rev0,
+		Title:            &title,
+		VisualStyle:      &style,
+		Locked:           &lockTrue,
+		LockNote:         &lockNote,
+	})
+	if err != nil {
+		t.Fatalf("save locked bible failed: %v", err)
+	}
+	if !saved.Locked || saved.LockedAt == "" || saved.LockNote != lockNote {
+		t.Fatalf("expected locked metadata persisted, got %+v", saved)
+	}
+	digest := FormatDigest(saved)
+	if !strings.Contains(digest, "已定稿锁定，严禁私自改写") {
+		t.Fatalf("expected digest to carry freeze warning, got:\n%s", digest)
+	}
+
+	// EnforceLock rejects both edits and unlock attempts from non-owner automated writers.
+	altStyle := "水彩卡通"
+	lockFalse := false
+	rev1 := saved.Revision
+	if _, err := Save(db, userID, ScopeCanvas, "c-lock", UpdateInput{
+		ExpectedRevision: &rev1,
+		VisualStyle:      &altStyle,
+		EnforceLock:      true,
+	}); err == nil {
+		t.Fatal("expected EnforceLock to block style edit on locked bible")
+	}
+	if _, err := Save(db, userID, ScopeCanvas, "c-lock", UpdateInput{
+		ExpectedRevision: &rev1,
+		Locked:           &lockFalse,
+		EnforceLock:      true,
+	}); err == nil {
+		t.Fatal("expected EnforceLock to block automated unlock on locked bible")
+	}
+
+	// Creator UI (EnforceLock=false) unlocks cleanly.
+	unlocked, err := Save(db, userID, ScopeCanvas, "c-lock", UpdateInput{
+		ExpectedRevision: &rev1,
+		Locked:           &lockFalse,
+	})
+	if err != nil || unlocked.Locked || unlocked.LockedAt != "" {
+		t.Fatalf("expected manual unlock to clear Locked/LockedAt, got %+v err=%v", unlocked, err)
+	}
+}

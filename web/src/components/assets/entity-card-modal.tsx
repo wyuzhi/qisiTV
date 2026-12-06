@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { assetFolderQueryKey, assetLibraryQueryKey, assetPickerQueryKey } from "@/components/assets/asset-view-session";
 import { EntityCardAiGeneratePopover } from "@/components/assets/entity-card-ai-generate-popover";
 import { EntityCardRepresentationsSection, EntityCategoryGlyph } from "@/components/assets/entity-card-representations-section";
+import { EntityCardVersionLockBar } from "@/components/assets/entity-card-version-lock-bar";
 import { EntityCardVoiceSection } from "@/components/assets/entity-card-voice-section";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
@@ -14,9 +15,14 @@ import {
     ENTITY_CATEGORY_META,
     ENTITY_REPRESENTATION_ROLES,
     MAX_ENTITY_REPRESENTATIONS,
+    countCanvasShotsReferencingEntity,
     entityCardAliases,
     entityCardCover,
+    entityCardIsLocked,
+    entityCardIsProjectExclusive,
     entityCardRepresentations,
+    entityCardVersion,
+    hasEntityCardCoreContentChanged,
     normalizeEntityCategory,
     type EntityCardInitialDraft,
 } from "@/lib/entity-card";
@@ -115,6 +121,8 @@ export function EntityCardModal({
     const [representations, setRepresentations] = useState<EntityRepresentation[]>([]);
     const [selectedRepId, setSelectedRepId] = useState<string | null>(null);
     const [voice, setVoice] = useState<EntityVoiceBinding>({});
+    const [locked, setLocked] = useState(false);
+    const [projectExclusive, setProjectExclusive] = useState(false);
     const [uploadingImages, setUploadingImages] = useState(false);
     const [saving, setSaving] = useState(false);
 
@@ -188,6 +196,8 @@ export function EntityCardModal({
                 ...(defVoiceTimbre ? { timbre: defVoiceTimbre } : {}),
                 ...(targetAsset.data?.voice || {}),
             });
+            setLocked(entityCardIsLocked(targetAsset));
+            setProjectExclusive(entityCardIsProjectExclusive(targetAsset));
             return;
         }
         const draft = initialDraftRef.current;
@@ -201,6 +211,8 @@ export function EntityCardModal({
         setRepresentations([]);
         setSelectedRepId(null);
         setVoice({});
+        setLocked(false);
+        setProjectExclusive(false);
         if (draft?.representation) {
             void ensurePersistableImageRep(draft.representation);
         }
@@ -211,6 +223,12 @@ export function EntityCardModal({
         [representations, selectedRepId],
     );
     const remainingSlots = Math.max(0, MAX_ENTITY_REPRESENTATIONS - representations.length);
+    const currentVersion = mode === "edit" ? entityCardVersion(asset) : 1;
+    const contentLocked = mode === "edit" && locked;
+    const referencedShotCount = useMemo(
+        () => (mode === "edit" && asset ? countCanvasShotsReferencingEntity(asset.id, canvasNodes) : 0),
+        [asset, canvasNodes, mode],
+    );
 
     const handleCategoryChange = (nextCategory: EntityCategory) => {
         setCategory(nextCategory);
@@ -448,6 +466,16 @@ export function EntityCardModal({
             const now = new Date().toISOString();
             const targetId = mode === "edit" && asset ? asset.id : (draftEntityIdRef.current || createClientId());
             draftEntityIdRef.current = targetId;
+            const coreChanged = mode === "edit" && asset
+                ? hasEntityCardCoreContentChanged(asset, { category, title: trimmedTitle, definition: nextDefinition, representations: normalizedReps, voice: cleanedVoice })
+                : false;
+            const nextVersion = mode === "edit" && asset ? (coreChanged ? entityCardVersion(asset) + 1 : entityCardVersion(asset)) : 1;
+            const versionFields = {
+                version: nextVersion,
+                ...(locked ? { locked: true, lockedAt: asset?.data?.lockedAt || now } : {}),
+                ...(projectExclusive ? { projectExclusive: true } : {}),
+                ...(asset?.data?.lastChangeNote ? { lastChangeNote: asset.data.lastChangeNote } : {}),
+            };
             const candidate: EntityAsset = mode === "edit" && asset
                 ? {
                       ...asset,
@@ -459,11 +487,7 @@ export function EntityCardModal({
                       tags,
                       status: asset.status || "confirmed",
                       metadata: nextMetadata,
-                      data: {
-                          definition: nextDefinition,
-                          representations: normalizedReps,
-                          ...(cleanedVoice ? { voice: cleanedVoice } : {}),
-                      },
+                      data: { ...versionFields, definition: nextDefinition, representations: normalizedReps, ...(cleanedVoice ? { voice: cleanedVoice } : {}) },
                       updatedAt: now,
                   }
                 : {
@@ -477,11 +501,7 @@ export function EntityCardModal({
                       tags,
                       source: "主体卡",
                       metadata: nextMetadata,
-                      data: {
-                          definition: nextDefinition,
-                          representations: normalizedReps,
-                          ...(cleanedVoice ? { voice: cleanedVoice } : {}),
-                      },
+                      data: { ...versionFields, definition: nextDefinition, representations: normalizedReps, ...(cleanedVoice ? { voice: cleanedVoice } : {}) },
                       createdAt: now,
                       updatedAt: now,
                   };
@@ -492,7 +512,14 @@ export function EntityCardModal({
                 queryClient.invalidateQueries({ queryKey: assetPickerQueryKey() }),
                 queryClient.invalidateQueries({ queryKey: assetFolderQueryKey() }),
             ]);
-            message.success(mode === "edit" ? `${ENTITY_CATEGORY_META[category].label}已更新` : `${ENTITY_CATEGORY_META[category].label}已创建`);
+            const label = ENTITY_CATEGORY_META[category].label;
+            message.success(
+                mode === "edit"
+                    ? coreChanged
+                        ? `${label}已升版至 v${nextVersion}${referencedShotCount > 0 ? `（画布中 ${referencedShotCount} 个旧镜头将显示升版提醒）` : ""}`
+                        : `${label}已更新`
+                    : `${label}已创建`,
+            );
             onSaved?.(savedAsset);
             onClose();
         } catch (error) {
@@ -533,13 +560,14 @@ export function EntityCardModal({
                 <div className="grid min-h-0 flex-1 grid-rows-[minmax(260px,42%)_minmax(0,1fr)] md:grid-cols-[minmax(0,1.15fr)_minmax(380px,1fr)] md:grid-rows-1">
                     <EntityCardRepresentationsSection
                         category={category}
+                        readOnly={contentLocked}
                         aiGenerateTrigger={
                             <EntityCardAiGeneratePopover
                                 category={category}
                                 title={title}
                                 definition={definition}
                                 primaryRep={representations[0] || null}
-                                disabled={remainingSlots <= 0 || uploadingImages || saving}
+                                disabled={contentLocked || remainingSlots <= 0 || uploadingImages || saving}
                                 projectId={defaultCanvasId}
                                 onGenerated={(rep) => {
                                     void ensurePersistableImageRep({
@@ -595,10 +623,21 @@ export function EntityCardModal({
                                     </span>
                                 )}
                             </div>
+                            <EntityCardVersionLockBar
+                                mode={mode}
+                                version={currentVersion}
+                                locked={locked}
+                                projectExclusive={projectExclusive}
+                                referencedShotCount={referencedShotCount}
+                                disabled={saving}
+                                onToggleLocked={setLocked}
+                                onToggleProjectExclusive={setProjectExclusive}
+                            />
                             <label className="grid gap-1">
                                 <span className="text-xs font-medium text-[var(--user-ink-muted)]">名称（必填）</span>
                                 <Input
                                     autoFocus
+                                    disabled={contentLocked}
                                     placeholder={meta.placeholderTitle}
                                     value={title}
                                     maxLength={80}
@@ -637,7 +676,7 @@ export function EntityCardModal({
                             </label>
                         </header>
 
-                        <div className="space-y-4">
+                        <fieldset disabled={contentLocked} className="m-0 min-w-0 space-y-4 border-0 p-0">
                             {category === "character" ? (
                                 <>
                                     <div className="grid gap-2.5 sm:grid-cols-2">
@@ -682,6 +721,7 @@ export function EntityCardModal({
                                         value={voice}
                                         libraryAudioAssets={libraryAudioAssets}
                                         canvasAudioNodes={canvasAudioNodes}
+                                        readOnly={contentLocked}
                                         onChange={setVoice}
                                     />
                                 </>
@@ -736,7 +776,7 @@ export function EntityCardModal({
                                     </label>
                                 </>
                             )}
-                        </div>
+                        </fieldset>
                     </aside>
                 </div>
 

@@ -26,10 +26,10 @@ func suggestedMandateCap(estimatedCNY float64) float64 {
 }
 
 // buildGenerationReserveItems prices each target individually:
-// - Fixed quotes reserve quote.Amount;
-// - Variable/Reserve quotes with a positive Reserve or finite positive Amount reserve
-//   that exact CNY upper bound against the mandate;
-// - Truly unquoted / BYOK / zero-estimate targets consume explicit unquoted slots.
+//   - Fixed quotes reserve quote.Amount;
+//   - Variable/Reserve quotes with a positive Reserve or finite positive Amount reserve
+//     that exact CNY upper bound against the mandate;
+//   - Truly unquoted / BYOK / zero-estimate targets consume explicit unquoted slots.
 func buildGenerationReserveItems(
 	domain Domain,
 	nodes map[string]map[string]any,
@@ -225,7 +225,7 @@ func EvaluatePaidToolPrecheckInTx(
 			if err := json.Unmarshal(rawDoc, &doc); err != nil {
 				return ToolPrecheckResult{Decision: "deny", Reason: "invalid_canvas", Message: "画布内容无法解析"}, nil
 			}
-			targets, err := GenerationTargetsWithScope(domain, doc, nodeIDs, ExternalAssetResolverForTurn(tx, userID, turnID))
+			targets, err := GenerationTargetsForUser(domain, userID, doc, nodeIDs, ExternalAssetResolverForTurn(tx, userID, turnID))
 			if err != nil {
 				opErr := AsError(err)
 				return ToolPrecheckResult{Decision: "deny", Reason: opErr.Reason, Message: opErr.Message}, nil

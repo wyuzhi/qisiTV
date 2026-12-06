@@ -15,15 +15,16 @@ import (
 // GenerationTarget freezes the paid inputs confirmed by the user. Delivered
 // resource IDs may change as dependencies finish; their source node IDs may not.
 type GenerationTarget struct {
-	NodeID           string                   `json:"nodeId"`
-	Title            string                   `json:"title"`
-	Kind             string                   `json:"kind"`
-	ModelKey         string                   `json:"modelKey"`
-	Prompt           string                   `json:"prompt"`
-	Parameters       map[string]string        `json:"parameters"`
-	Metadata         map[string]any           `json:"metadata,omitempty"`
-	ReferenceNodeIDs []string                 `json:"referenceNodeIds"`
-	ExternalAssets   []ExternalAssetTargetRef `json:"externalAssets,omitempty"`
+	NodeID              string                   `json:"nodeId"`
+	Title               string                   `json:"title"`
+	Kind                string                   `json:"kind"`
+	ModelKey            string                   `json:"modelKey"`
+	Prompt              string                   `json:"prompt"`
+	Parameters          map[string]string        `json:"parameters"`
+	Metadata            map[string]any           `json:"metadata,omitempty"`
+	ReferenceNodeIDs    []string                 `json:"referenceNodeIds"`
+	ExternalAssets      []ExternalAssetTargetRef `json:"externalAssets,omitempty"`
+	BoundEntityVersions []EntityVersionSnapshot  `json:"boundEntityVersions,omitempty"`
 }
 
 // NormalizeGenerationTarget canonicalizes nil vs empty collections so legacy
@@ -40,6 +41,9 @@ func NormalizeGenerationTarget(target GenerationTarget) GenerationTarget {
 		target.ReferenceNodeIDs = []string{}
 	}
 	target.ExternalAssets = NormalizeExternalAssetTargetRefs(target.ExternalAssets)
+	if len(target.BoundEntityVersions) == 0 {
+		target.BoundEntityVersions = nil
+	}
 	return target
 }
 
@@ -339,7 +343,7 @@ func admitGeneration(ctx *Context, raw json.RawMessage, mode generationAdmission
 		return nil, Conflict("revision_conflict", "画布已变化，请重新读取并确认生成内容", nil)
 	}
 	extResolver := externalAssetResolverFromContext(ctx)
-	targets, err := GenerationTargetsWithScope(ctx.Domain, doc, args.NodeIDs, extResolver)
+	targets, err := GenerationTargetsForUser(ctx.Domain, ctx.UserID, doc, args.NodeIDs, extResolver)
 	if err != nil {
 		return nil, err
 	}
@@ -581,14 +585,14 @@ func extractSubmittedTaskIDs(submitResult any) []string {
 // GenerationTargets is shared by proposal, UI confirmation and submission so
 // the model cannot replace approved prompt/model/quantity between those steps.
 func GenerationTargets(domain Domain, doc map[string]any, ids []string) ([]GenerationTarget, error) {
-	return GenerationTargetsWithScope(domain, doc, ids, nil)
+	return GenerationTargetsForUser(domain, "", doc, ids, nil)
 }
 
-// GenerationTargetsWithScope builds canonical generation targets while resolving
+// GenerationTargetsForUser builds canonical generation targets while resolving
 // inline @[external:<id>] references from node metadata or the verified session
-// scope, and runs the single-source providerAsset preflight against the target
-// channel/model.
-func GenerationTargetsWithScope(domain Domain, doc map[string]any, ids []string, scope ExternalAssetResolver) ([]GenerationTarget, error) {
+// scope, running the single-source providerAsset preflight, and resolving live
+// authoritative Subject Card versions from domain.OwnedAsset when userID is supplied.
+func GenerationTargetsForUser(domain Domain, userID string, doc map[string]any, ids []string, scope ExternalAssetResolver) ([]GenerationTarget, error) {
 	if len(ids) == 0 {
 		return nil, InvalidArg("invalid_batch", "制作素材至少需要 1 项")
 	}
@@ -701,7 +705,8 @@ func GenerationTargetsWithScope(domain Domain, doc map[string]any, ids []string,
 				return nil, reconcileErr
 			}
 		}
-		targets = append(targets, GenerationTarget{NodeID: id, Title: dependencyString(n, "title"), Kind: kind, ModelKey: choice.ModelKey, Prompt: prompt, Parameters: parameters, Metadata: metadata, ReferenceNodeIDs: refs, ExternalAssets: externalAssets})
+		boundVersions := collectUpstreamEntityVersionSnapshots(nodes, orderedRefs, domain, userID)
+		targets = append(targets, GenerationTarget{NodeID: id, Title: dependencyString(n, "title"), Kind: kind, ModelKey: choice.ModelKey, Prompt: prompt, Parameters: parameters, Metadata: metadata, ReferenceNodeIDs: refs, ExternalAssets: externalAssets, BoundEntityVersions: boundVersions})
 	}
 	return targets, nil
 }

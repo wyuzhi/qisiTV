@@ -33,6 +33,9 @@ export type CreativeBible = {
     taboos?: string;
     characters: CreativeBibleCharacter[];
     locations: CreativeBibleLocation[];
+    locked?: boolean;
+    lockedAt?: string;
+    lockNote?: string;
     revision: number;
     updatedAt?: string;
 };
@@ -53,6 +56,8 @@ export type CreativeBibleUpdateInput = {
     taboos?: string;
     characters?: CreativeBibleCharacter[];
     locations?: CreativeBibleLocation[];
+    locked?: boolean;
+    lockNote?: string;
 };
 
 export async function getProjectCreativeBible(projectId: string, signal?: AbortSignal) {

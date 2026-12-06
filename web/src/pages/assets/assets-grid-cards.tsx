@@ -1,12 +1,12 @@
 import { useRef, useState } from "react";
 import { Button, Dropdown, Popover, type MenuProps } from "antd";
-import { AudioLines, Box, CheckCheck, Copy, Download, FileText, FileX2, FolderOpen, MapPin, MoreHorizontal, Package, PencilLine, Play, Trash2, UserRound, Volume2 } from "lucide-react";
+import { AudioLines, Box, CheckCheck, Copy, Download, FileText, FileX2, FolderOpen, Lock, MapPin, MoreHorizontal, Package, PencilLine, Play, ShieldCheck, Trash2, UserRound, Volume2 } from "lucide-react";
 
 import { AssetMediaPreview } from "@/components/asset-media-preview";
 import { AssetLibraryCard, AssetLibraryCardMedia } from "@/components/assets/asset-library-card";
 import { formatAssetClock } from "@/components/assets/asset-detail-drawer";
 import { CachedResourceImage } from "@/components/cached-resource-image";
-import { entityCardCover, entityCardHasVoice, entityCardRepresentations, entityCategoryLabel, normalizeEntityCategory } from "@/lib/entity-card";
+import { entityCardCover, entityCardHasVoice, entityCardIsLocked, entityCardIsProjectExclusive, entityCardRepresentations, entityCardVersion, entityCardVersionLabel, entityCategoryLabel, normalizeEntityCategory } from "@/lib/entity-card";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import type { Asset, AssetKind } from "@/stores/use-asset-store";
 import { assetKindIcons, audioWaveBars, formatAssetTime, type LibraryAsset } from "./assets-shared";
@@ -301,6 +301,21 @@ function EntityCardCover({ asset }: { asset: LibraryAsset & { kind: "entity" } }
                     <FallbackIcon className="size-3" />
                     <span>{entityCategoryLabel(category)}</span>
                 </span>
+                <span className="rounded bg-black/65 px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-white backdrop-blur-sm">
+                    {entityCardVersionLabel(entityCardVersion(asset))}
+                </span>
+                {entityCardIsLocked(asset) ? (
+                    <span className="inline-flex items-center gap-0.5 rounded bg-amber-600/85 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+                        <Lock className="size-3" />
+                        <span>已锁</span>
+                    </span>
+                ) : null}
+                {entityCardIsProjectExclusive(asset) ? (
+                    <span className="inline-flex items-center gap-0.5 rounded bg-sky-600/85 px-1.5 py-0.5 text-[11px] font-medium text-white backdrop-blur-sm">
+                        <ShieldCheck className="size-3" />
+                        <span>专属</span>
+                    </span>
+                ) : null}
                 {repCount > 1 ? (
                     <span className="rounded bg-black/65 px-1.5 py-0.5 text-[11px] text-white/90 tabular-nums backdrop-blur-sm">
                         {repCount} 图

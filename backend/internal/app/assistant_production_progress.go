@@ -47,7 +47,7 @@ func (s *Service) prepareAssistantProduction(tx *gorm.DB, receipt *model.Assista
 	for _, target := range plan.Targets {
 		ids = append(ids, target.NodeID)
 	}
-	current, err := operations.GenerationTargetsWithScope(domain, doc, ids, operations.ExternalAssetResolverForTurn(tx, receipt.UserID, receipt.SourceTurnID))
+	current, err := operations.GenerationTargetsForUser(domain, receipt.UserID, doc, ids, operations.ExternalAssetResolverForTurn(tx, receipt.UserID, receipt.SourceTurnID))
 	if err != nil {
 		return false, err
 	}

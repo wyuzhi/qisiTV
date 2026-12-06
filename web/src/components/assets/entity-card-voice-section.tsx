@@ -16,10 +16,11 @@ type Props = {
     value: EntityVoiceBinding;
     libraryAudioAssets: AudioAsset[];
     canvasAudioNodes?: CanvasNodeData[];
+    readOnly?: boolean;
     onChange: (next: EntityVoiceBinding) => void;
 };
 
-export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvasAudioNodes = [], onChange }: Props) {
+export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvasAudioNodes = [], readOnly = false, onChange }: Props) {
     const { message } = App.useApp();
     const audioInputRef = useRef<HTMLInputElement>(null);
     const [uploadingSample, setUploadingSample] = useState(false);
@@ -199,7 +200,7 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
                         </span>
                     )}
                 </div>
-                {hasBinding ? (
+                {hasBinding && !readOnly ? (
                     <Button
                         size="small"
                         type="text"
@@ -224,6 +225,7 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
                             size="small"
                             allowClear
                             showSearch
+                            disabled={readOnly}
                             optionFilterProp="label"
                             loading={profilesQuery.isLoading}
                             placeholder="选择系统预设音色（可选）"
@@ -250,6 +252,7 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
                         <Button
                             size="small"
                             loading={uploadingSample}
+                            disabled={readOnly}
                             icon={<Upload className="size-3.5" />}
                             onClick={() => audioInputRef.current?.click()}
                         >
@@ -261,6 +264,7 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
                             size="small"
                             allowClear
                             showSearch
+                            disabled={readOnly}
                             optionFilterProp="label"
                             placeholder="或从当前画布 / 个人素材库选择已有音频"
                             aria-label="从已有音频选择参考样本"
@@ -293,13 +297,15 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
                         <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-2">
                             <Volume2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
                             <audio controls src={sampleAudioUrl} className="h-8 min-w-0 flex-1" preload="metadata" />
-                            <Button
-                                size="small"
-                                type="text"
-                                onClick={clearSample}
-                            >
-                                移除
-                            </Button>
+                            {!readOnly ? (
+                                <Button
+                                    size="small"
+                                    type="text"
+                                    onClick={clearSample}
+                                >
+                                    移除
+                                </Button>
+                            ) : null}
                         </div>
                     ) : null}
                 </div>
@@ -309,6 +315,7 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
                         <span className="text-xs text-[var(--user-ink-muted)]">语言与口音</span>
                         <Input
                             size="small"
+                            disabled={readOnly}
                             placeholder="例如：普通话标准"
                             value={value.language || ""}
                             onChange={(event) => onChange({ ...value, language: event.target.value })}
@@ -318,6 +325,7 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
                         <span className="text-xs text-[var(--user-ink-muted)]">声音年龄感</span>
                         <Input
                             size="small"
+                            disabled={readOnly}
                             placeholder="例如：25岁青年女声"
                             value={value.voiceAge || ""}
                             onChange={(event) => onChange({ ...value, voiceAge: event.target.value })}
@@ -327,6 +335,7 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
                         <span className="text-xs text-[var(--user-ink-muted)]">音色气质</span>
                         <Input
                             size="small"
+                            disabled={readOnly}
                             placeholder="例如：冷静克制、低沉"
                             value={value.timbre || ""}
                             onChange={(event) => onChange({ ...value, timbre: event.target.value })}
@@ -338,6 +347,7 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
                     <span className="text-xs text-[var(--user-ink-muted)]">表演与朗读要求</span>
                     <Input.TextArea
                         rows={2}
+                        disabled={readOnly}
                         placeholder="例如：语速偏慢，带轻度压抑感，句尾轻微上扬"
                         value={value.instructions || ""}
                         onChange={(event) => onChange({ ...value, instructions: event.target.value })}

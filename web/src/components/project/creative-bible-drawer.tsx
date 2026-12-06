@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Input, Select, Tabs } from "antd";
-import { BookOpen, ImageIcon, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { BookOpen, ImageIcon, Lock, Plus, RefreshCw, Trash2, Unlock, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { assetFolderQueryKey, assetLibraryQueryKey, assetPickerQueryKey } from "@/components/assets/asset-view-session";
@@ -10,7 +10,7 @@ import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
 import { buildAssetMentionReferences, buildCanvasAgentMentionReferences, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { createClientId } from "@/lib/client-id";
 import { buildEntityAssetFromBibleCharacter, buildEntityAssetFromBibleLocation, characterFromEntityCard, locationFromEntityCard } from "@/lib/creative-bible-entity-sync";
-import { entityCategoryLabel, normalizeEntityCategory } from "@/lib/entity-card";
+import { entityCardIsLocked, entityCategoryLabel, normalizeEntityCategory } from "@/lib/entity-card";
 import {
     getCanvasCreativeBible,
     getProjectCreativeBible,
@@ -43,6 +43,9 @@ type DraftState = {
     taboos: string;
     characters: CreativeBibleCharacter[];
     locations: CreativeBibleLocation[];
+    locked: boolean;
+    lockedAt: string;
+    lockNote: string;
     revision: number;
     scopeKind: "project" | "canvas";
     scopeId: string;
@@ -59,6 +62,9 @@ function emptyDraft(): DraftState {
         taboos: "",
         characters: [],
         locations: [],
+        locked: false,
+        lockedAt: "",
+        lockNote: "",
         revision: 0,
         scopeKind: "canvas",
         scopeId: "",
@@ -76,6 +82,9 @@ function fromBible(bible: CreativeBible): DraftState {
         taboos: bible.taboos || "",
         characters: Array.isArray(bible.characters) ? bible.characters : [],
         locations: Array.isArray(bible.locations) ? bible.locations : [],
+        locked: bible.locked === true,
+        lockedAt: bible.lockedAt || "",
+        lockNote: bible.lockNote || "",
         revision: bible.revision || 0,
         scopeKind: bible.scopeKind,
         scopeId: bible.scopeId || "",
@@ -282,21 +291,25 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
         return () => controller.abort();
     }, [open, load]);
 
+    const buildSavePayload = (locked: boolean) => ({
+        expectedRevision: draft.revision,
+        title: draft.title,
+        logline: draft.logline,
+        visualStyle: draft.visualStyle,
+        colorPalette: draft.colorPalette,
+        cameraRules: draft.cameraRules,
+        taboos: draft.taboos,
+        characters: draft.characters.filter((item) => item.name.trim().length > 0),
+        locations: draft.locations.filter((item) => item.name.trim().length > 0),
+        locked,
+        lockNote: draft.lockNote,
+    });
+
     const handleSave = async () => {
         if (!projectId && !canvasId) return;
         setSaving(true);
         try {
-            const payload = {
-                expectedRevision: draft.revision,
-                title: draft.title,
-                logline: draft.logline,
-                visualStyle: draft.visualStyle,
-                colorPalette: draft.colorPalette,
-                cameraRules: draft.cameraRules,
-                taboos: draft.taboos,
-                characters: draft.characters.filter((item) => item.name.trim().length > 0),
-                locations: draft.locations.filter((item) => item.name.trim().length > 0),
-            };
+            const payload = buildSavePayload(draft.locked);
             const res = projectId
                 ? await saveProjectCreativeBible(projectId, payload)
                 : await saveCanvasCreativeBible(canvasId!, payload);
@@ -305,6 +318,25 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
             message.success("创作设定集已保存，内置助手与外部 MCP 将自动沿用");
         } catch (error) {
             message.error(error instanceof Error ? error.message : "保存设定集失败");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleToggleLock = async () => {
+        if (!projectId && !canvasId) return;
+        const nextLocked = !draft.locked;
+        setSaving(true);
+        try {
+            const payload = nextLocked ? buildSavePayload(true) : { expectedRevision: draft.revision, locked: false };
+            const res = projectId
+                ? await saveProjectCreativeBible(projectId, payload)
+                : await saveCanvasCreativeBible(canvasId!, payload);
+            setDraft(fromBible(res.bible));
+            onSaved?.(res.bible);
+            message.success(nextLocked ? "设定集已保存并定稿锁定，助手与外部客户端只读遵守" : "已解锁设定集，现在可以继续修改或让助手协助更新");
+        } catch (error) {
+            message.error(error instanceof Error ? error.message : "切换锁定状态失败");
         } finally {
             setSaving(false);
         }
@@ -386,6 +418,10 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
         setSyncingEntryId(char.id);
         try {
             const existing = characterEntityCards.find((item) => item.id === char.referenceAssetId);
+            if (existing && entityCardIsLocked(existing)) {
+                message.warning(`角色卡「${existing.title}」已定稿锁定，请先在角色卡中解锁后再同步修改`);
+                return;
+            }
             const nextEntity = buildEntityAssetFromBibleCharacter(char, existing, { canvasId, projectName: draft.title.trim() || undefined, nodes });
             const savedEntity = await saveUnifiedEntityCardAsset(nextEntity);
             updateCharacter(char.id, { referenceAssetId: savedEntity.id });
@@ -410,6 +446,10 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
         setSyncingEntryId(loc.id);
         try {
             const existing = environmentEntityCards.find((item) => item.id === loc.referenceAssetId);
+            if (existing && entityCardIsLocked(existing)) {
+                message.warning(`场景卡「${existing.title}」已定稿锁定，请先在场景卡中解锁后再同步修改`);
+                return;
+            }
             const nextEntity = buildEntityAssetFromBibleLocation(loc, existing, { canvasId, projectName: draft.title.trim() || undefined, nodes });
             const savedEntity = await saveUnifiedEntityCardAsset(nextEntity);
             updateLocation(loc.id, { referenceAssetId: savedEntity.id });
@@ -442,26 +482,48 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
             footer={
                 <div className="flex justify-end gap-2">
                     <Button onClick={onClose} disabled={saving}>取消</Button>
-                    <Button type="primary" loading={saving} disabled={loading} onClick={() => void handleSave()}>
-                        保存设定
+                    <Button type="primary" loading={saving} disabled={loading || draft.locked} onClick={() => void handleSave()}>
+                        {draft.locked ? "已锁定（请先解锁）" : "保存设定"}
                     </Button>
                 </div>
             }
         >
             <div className="grid gap-4">
                 <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-secondary)] px-3 py-2.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 text-[var(--fs-label)] font-medium text-[var(--foreground)]">
-                            {scopeLabel}
-                        </span>
-                        {draft.revision > 0 ? (
-                            <span className="inline-flex items-center rounded-full bg-[var(--muted)] px-2 py-0.5 text-[var(--fs-label)] font-medium tabular-nums text-[var(--muted-foreground)]">
-                                v{draft.revision}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center rounded-full border border-[var(--border)] bg-[var(--background)] px-2 py-0.5 text-[var(--fs-label)] font-medium text-[var(--foreground)]">
+                                {scopeLabel}
                             </span>
-                        ) : null}
+                            {draft.revision > 0 ? (
+                                <span className="inline-flex items-center rounded-full bg-[var(--muted)] px-2 py-0.5 text-[var(--fs-label)] font-medium tabular-nums text-[var(--muted-foreground)]">
+                                    v{draft.revision}
+                                </span>
+                            ) : null}
+                            {draft.locked ? (
+                                <span
+                                    data-bible-locked-badge="true"
+                                    className="inline-flex items-center gap-1 rounded-full bg-amber-500/15 px-2 py-0.5 text-[var(--fs-label)] font-medium text-amber-700 dark:text-amber-300"
+                                >
+                                    <Lock size={11} aria-hidden="true" />
+                                    已定稿锁定 · 助手只读
+                                </span>
+                            ) : null}
+                        </div>
+                        <Button
+                            size="small"
+                            loading={saving}
+                            disabled={loading}
+                            icon={draft.locked ? <Unlock size={13} /> : <Lock size={13} />}
+                            onClick={() => void handleToggleLock()}
+                        >
+                            {draft.locked ? "解锁修改" : "锁定定稿"}
+                        </Button>
                     </div>
                     <p className="m-0 text-xs leading-5 text-[var(--user-ink-muted)]">
-                        内置助手与外部 MCP 读写同一份设定集，每轮对话自动同步。
+                        {draft.locked
+                            ? `设定集已定稿锁定${draft.lockedAt ? `（${draft.lockedAt.slice(0, 10)}）` : ""}：所有画布、内置助手与外部 MCP 均只读遵守当前规范；点击「解锁修改」可恢复编辑。`
+                            : "内置助手与外部 MCP 读写同一份设定集，每轮对话自动同步。定稿后点击「锁定定稿」将一并保存当前草稿并冻结防漂移。"}
                     </p>
                 </div>
 
@@ -471,6 +533,7 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
                     </div>
                 ) : null}
 
+                <fieldset disabled={draft.locked} className="m-0 min-w-0 border-0 p-0">
                 <Tabs
                     size="small"
                     items={[
@@ -718,6 +781,7 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
                         },
                     ]}
                 />
+                </fieldset>
             </div>
         </DetailDrawer>
     );
