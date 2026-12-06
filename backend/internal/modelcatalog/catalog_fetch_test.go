@@ -23,6 +23,15 @@ func TestParseChannelModelCatalogOpenAIAndGemini(t *testing.T) {
 	if len(items) != 1 || items[0].ID != "gemini-pro" {
 		t.Fatalf("gemini catalog = %#v", items)
 	}
+	// 默认 OpenAI 模式下也能解析 Gemini 的 models 数组，反之亦然，减少用户切格式门槛。
+	items, err = ParseChannelModelCatalog(gemini, "openai")
+	if err != nil || len(items) != 1 || items[0].ID != "gemini-pro" {
+		t.Fatalf("openai fallback to models array = %#v, err = %v", items, err)
+	}
+	items, err = ParseChannelModelCatalog(openAI, "gemini")
+	if err != nil || len(items) != 2 || items[0].ID != "a" {
+		t.Fatalf("gemini fallback to data array = %#v, err = %v", items, err)
+	}
 }
 
 func TestParseChannelModelCatalogRejectsInvalidJSONAndUpstreamError(t *testing.T) {

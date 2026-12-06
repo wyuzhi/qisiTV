@@ -158,12 +158,14 @@ export function isTopazUpscaleChannel(channel: Pick<ModelChannel, "id" | "models
 export function servicePresetFor(channel: ModelChannel): ModelServicePresetId {
     if (builtinPreset(channel.id)) return channel.id as ModelServicePresetId;
     try {
-        const host = new URL(channel.baseUrl).hostname;
+        const parsed = new URL(channel.baseUrl.replace(/#$/, ""));
+        const host = parsed.hostname.toLowerCase();
         for (const [id, plugin] of allKnownBuiltinPresets()) {
             if (plugin.hosts.includes(host) || plugin.hostSuffixes.some((suffix) => host.endsWith(suffix))) return id as ModelServicePresetId;
         }
         if (host === "api.openai.com") return "openai";
-        if (host === "generativelanguage.googleapis.com") return "gemini";
+        // Google 官方 OpenAI 兼容入口（/v1beta/openai）保持通用兼容预设，避免被误切到 Gemini 原生协议。
+        if (host === "generativelanguage.googleapis.com" && !/\/openai(?:\/|$)/i.test(parsed.pathname)) return "gemini";
         if (/^ark\.[a-z0-9-]+\.(?:volces|bytepluses)\.com$/.test(host)) return "ark";
     } catch { /* An unfinished connection has no provider identity yet. */ }
     return "compatible";

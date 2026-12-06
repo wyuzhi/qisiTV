@@ -1,11 +1,14 @@
 import { createRoot } from "react-dom/client";
 import { App, ConfigProvider } from "antd";
+import { AppModal } from "../../src/components/ui/product/app-modal";
 import { getAntThemeConfig } from "../../src/lib/app-theme";
 import { ModelServiceEditor } from "../../src/pages/settings/model-service-editor";
 import { createModelChannel, useConfigStore, type ModelChannel } from "../../src/stores/use-config-store";
 
 // 场景用 query 切换，避免为每种凭证类型重复一份构建。
-const scenario = new URLSearchParams(location.search).get("scenario") || "ark-none";
+const params = new URLSearchParams(location.search);
+const scenario = params.get("scenario") || "ark-none";
+const nested = params.get("nested") === "1";
 
 function initialChannel(): ModelChannel {
     if (scenario === "jimeng") {
@@ -84,7 +87,7 @@ function initialChannel(): ModelChannel {
     return createModelChannel({ name: "火山方舟", baseUrl: "https://ark.cn-beijing.volces.com/api/v3", models: [] });
 }
 
-const dark = new URLSearchParams(location.search).get("theme") === "dark";
+const dark = params.get("theme") === "dark";
 const channel = initialChannel();
 // 这两个场景是「打开一条已存在的连接」：把它放进配置里，编辑器才会走管理分支。
 if (scenario.startsWith("jimeng-saved") || scenario === "jimeng-switched") {
@@ -92,13 +95,35 @@ if (scenario.startsWith("jimeng-saved") || scenario === "jimeng-switched") {
     useConfigStore.setState({ config: { ...current, channels: [channel] } });
 }
 // 保存结果回写给测试：没有这一步，浏览器用例只能证明文字出现，证明不了行为。
-const saved: Array<{ apiKey: string; secretKey?: string; models: string[]; profiles: Array<{ model: string; capability: string }> }> = [];
+const saved: Array<{ name: string; baseUrl: string; apiKey: string; secretKey?: string; models: string[]; profiles: Array<{ model: string; capability: string }> }> = [];
 (globalThis as unknown as { __saved: typeof saved }).__saved = saved;
+
+const editor = (
+    <ModelServiceEditor
+        initial={scenario === "new-service" ? undefined : channel}
+        onClose={() => {}}
+        onSave={async (savedChannel) => {
+            saved.push({
+                name: savedChannel.name,
+                baseUrl: savedChannel.baseUrl,
+                apiKey: savedChannel.apiKey,
+                secretKey: savedChannel.secretKey,
+                models: savedChannel.models,
+                profiles: (savedChannel.modelProfiles || []).map((profile) => ({ model: profile.model, capability: profile.capability })),
+            });
+        }}
+    />
+);
 
 createRoot(document.getElementById("root")!).render(
     <ConfigProvider theme={getAntThemeConfig(dark)}>
         <App>
-            <ModelServiceEditor initial={scenario === "new-service" ? undefined : channel} onClose={() => {}} onSave={async (savedChannel) => { saved.push({ apiKey: savedChannel.apiKey, secretKey: savedChannel.secretKey, models: savedChannel.models, profiles: (savedChannel.modelProfiles || []).map((profile) => ({ model: profile.model, capability: profile.capability })) }); }} />
+            {nested ? (
+                <AppModal open flush width={1040} footer={null} title="设置">
+                    <div style={{ padding: 24 }}>统一设置中心外层弹窗</div>
+                    {editor}
+                </AppModal>
+            ) : editor}
         </App>
     </ConfigProvider>,
 );

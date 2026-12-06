@@ -28,6 +28,146 @@ export function normalizeChannelBaseUrl(value: string) {
     return isRawChannelBaseUrl(value) ? `${clean}#` : clean;
 }
 
+const PASTED_ENDPOINT_SUFFIXES = [
+    "/chat/completions",
+    "/responses",
+    "/images/generations",
+    "/images/edits",
+    "/videos/generations",
+    "/videos",
+    "/audio/speech",
+    "/audio/transcriptions",
+    "/v1/messages",
+    "/messages",
+    "/models",
+];
+
+const KNOWN_CHANNEL_HOST_NAMES: ReadonlyArray<{ match: (host: string) => boolean; label: string }> = [
+    { match: (h) => h === "api.openai.com", label: "OpenAI" },
+    { match: (h) => h === "generativelanguage.googleapis.com", label: "Google Gemini" },
+    { match: (h) => h === "api.anthropic.com", label: "Anthropic" },
+    { match: (h) => h === "openrouter.ai" || h.endsWith(".openrouter.ai"), label: "OpenRouter" },
+    { match: (h) => h === "api.deepseek.com", label: "DeepSeek" },
+    { match: (h) => h === "api.moonshot.cn" || h === "api.moonshot.ai", label: "Kimi" },
+    { match: (h) => h === "api.siliconflow.cn" || h === "api.siliconflow.com", label: "SiliconFlow" },
+    { match: (h) => h === "dashscope.aliyuncs.com", label: "阿里云百炼" },
+    { match: (h) => h === "open.bigmodel.cn", label: "智谱清言" },
+    { match: (h) => h === "api.minimax.chat" || h === "api.minimaxi.com", label: "MiniMax" },
+    { match: (h) => /^ark\.[a-z0-9-]+\.(?:volces|bytepluses)\.com$/.test(h), label: "火山方舟" },
+];
+
+function isLocalOrPrivateHost(hostWithPort: string) {
+    const hasPort = /:\d+$/.test(hostWithPort);
+    const host = hostWithPort.replace(/:\d+$/, "").replace(/^\[|\]$/g, "").toLowerCase();
+    return (
+        host === "localhost" ||
+        host.endsWith(".local") ||
+        host === "::1" ||
+        /^f[cd][0-9a-f]{2}:/i.test(host) ||
+        /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
+        /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host) ||
+        /^192\.168\.\d{1,3}\.\d{1,3}$/.test(host) ||
+        /^172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/.test(host) ||
+        /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/.test(host) ||
+        (hasPort && !host.includes(".") && !host.includes(":"))
+    );
+}
+
+/**
+ * 整理用户粘贴进来的服务地址：
+ * - 自动补齐缺失的 http(s)://（本机/局域网/CGNAT 补 http://，公网域名补 https://）
+ * - 自动裁掉误粘贴的完整接口后缀（如 /chat/completions、/responses、/images/generations、/models、Gemini :generateContent）
+ * 保留末尾 `#` 无版本前缀锁定标记，不吞掉含账号密码或查询参数的非法片段（仍交由校验层报错）。
+ */
+export function sanitizePastedChannelBaseUrl(rawValue: string): { value: string; changed: boolean } {
+    const trimmed = rawValue.trim();
+    if (!trimmed || trimmed.startsWith("/")) {
+        return { value: trimmed, changed: false };
+    }
+    const rawFlag = isRawChannelBaseUrl(trimmed);
+    let candidate = rawFlag ? trimmed.slice(0, -1).trim() : trimmed;
+    let changed = false;
+
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) {
+        // 仅在看起来像域名或主机端口时补协议，避免把乱码改写成伪 URL。
+        const hostMatch = /^(\[[^\]]+\]|[a-z0-9.-]+)(:\d+)?(?:\/|$)/i.exec(candidate);
+        const hostPart = hostMatch?.[1] || "";
+        const portPart = hostMatch?.[2] || "";
+        const looksLikeHost = Boolean(hostPart) && (
+            hostPart.includes(".") ||
+            hostPart.toLowerCase() === "localhost" ||
+            hostPart.startsWith("[") ||
+            Boolean(portPart)
+        );
+        if (!looksLikeHost) {
+            return { value: trimmed, changed: false };
+        }
+        candidate = `${isLocalOrPrivateHost(`${hostPart}${portPart}`) ? "http://" : "https://"}${candidate}`;
+        changed = true;
+    }
+
+    let parsed: URL;
+    try {
+        parsed = new URL(candidate);
+    } catch {
+        return { value: trimmed, changed: false };
+    }
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
+        return { value: trimmed, changed: false };
+    }
+
+    let pathname = parsed.pathname.replace(/\/+$/, "");
+    // 末尾带 `#` 表示用户显式锁定原始路径，不裁剪路径后缀（仅保留协议补齐）。
+    if (!rawFlag) {
+        // Gemini 完整方法地址：.../v1beta/models/gemini-2.5-pro:generateContent
+        const geminiMethodMatch = /\/models\/[^/]+:[a-zA-Z]+$/i.exec(pathname);
+        if (geminiMethodMatch) {
+            pathname = pathname.slice(0, geminiMethodMatch.index);
+            changed = true;
+        } else {
+            const lowerPath = pathname.toLowerCase();
+            for (const suffix of PASTED_ENDPOINT_SUFFIXES) {
+                if (lowerPath.endsWith(suffix)) {
+                    pathname = pathname.slice(0, pathname.length - suffix.length).replace(/\/+$/, "");
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    const base = `${parsed.origin}${pathname}`;
+    const value = rawFlag ? `${base}#` : base;
+    return { value, changed };
+}
+
+/** 根据服务地址生成易认的默认连接名，供空白名称占位或保存兜底。 */
+export function suggestChannelNameFromBaseUrl(baseUrl: string): string {
+    const trimmed = baseUrl.trim();
+    if (!trimmed) return "";
+    const sanitized = sanitizePastedChannelBaseUrl(trimmed).value;
+    const clean = cleanChannelBaseUrl(sanitized);
+    try {
+        const parsed = new URL(clean);
+        const host = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+        if (!host) return "";
+        const known = KNOWN_CHANNEL_HOST_NAMES.find((item) => item.match(host));
+        if (known) return known.label;
+        if (host === "localhost" || host === "127.0.0.1" || host === "::1") {
+            if (parsed.port === "11434") return "Ollama 本地";
+            if (parsed.port === "8188") return "ComfyUI 本地";
+            return parsed.port ? `本地服务 (${parsed.port})` : "本地模型服务";
+        }
+        const labels = host.split(".").filter(Boolean);
+        if (labels.length >= 3 && (labels[0] === "api" || labels[0] === "www")) {
+            return labels.slice(1).join(".");
+        }
+        return host;
+    } catch {
+        return "";
+    }
+}
+
 function baseApiPathPrefix(value: string) {
     const lower = cleanChannelBaseUrl(value).toLowerCase();
     return API_PREFIXES.find((prefix) => lower === prefix || lower.endsWith(prefix)) || "";

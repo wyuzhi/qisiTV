@@ -79,6 +79,63 @@ func ChannelCatalogURL(baseURL, apiFormat string) string {
 	return APIURL(baseURL, "/models")
 }
 
+// CatalogCandidate 表示读取渠道模型目录时按顺序尝试的候选请求地址与鉴权方式。
+type CatalogCandidate struct {
+	URL      string
+	AuthMode string // "openai" | "anthropic" | "gemini"
+}
+
+// ChannelCatalogCandidates 返回读取模型目录时的候选路径列表：
+// 首项始终为 ChannelCatalogURL，保证常规服务 1 次请求命中；未用 `#` 锁定原路径且基础地址
+// 未显式带版本段时，依次补充常见兼容目录地址（/models、去后缀 root 路径与 /v1beta/models）。
+func ChannelCatalogCandidates(baseURL, apiFormat string) []CatalogCandidate {
+	primaryAuth := "openai"
+	if apiFormat == "gemini" {
+		primaryAuth = "gemini"
+	}
+	primaryURL := ChannelCatalogURL(baseURL, apiFormat)
+	candidates := []CatalogCandidate{{URL: primaryURL, AuthMode: primaryAuth}}
+	if channelurl.IsRawBase(baseURL) {
+		return candidates
+	}
+	clean := channelurl.CleanBase(baseURL)
+	if clean == "" {
+		return candidates
+	}
+	add := func(target, authMode string) {
+		if target == "" {
+			return
+		}
+		for _, existing := range candidates {
+			if existing.URL == target && existing.AuthMode == authMode {
+				return
+			}
+		}
+		candidates = append(candidates, CatalogCandidate{URL: target, AuthMode: authMode})
+	}
+	if apiFormat == "gemini" {
+		add(clean+"/models", "gemini")
+		return candidates
+	}
+	if channelurl.BasePrefix(clean) != "" {
+		return candidates
+	}
+	add(clean+"/models", "openai")
+	lowerClean := strings.ToLower(clean)
+	for _, suffix := range []string{"/api/anthropic", "/apps/anthropic", "/anthropic", "/api"} {
+		if strings.HasSuffix(lowerClean, suffix) {
+			root := strings.TrimRight(clean[:len(clean)-len(suffix)], "/")
+			if parsed, err := url.Parse(root); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" {
+				add(root+"/v1/models", "openai")
+				add(root+"/models", "openai")
+			}
+			break
+		}
+	}
+	add(clean+"/v1beta/models", "gemini")
+	return candidates
+}
+
 func ProviderDownloadURL(baseURL string, rawURL string) string {
 	base, baseErr := url.Parse(channelurl.CleanBase(baseURL))
 	target, targetErr := url.Parse(strings.TrimSpace(rawURL))

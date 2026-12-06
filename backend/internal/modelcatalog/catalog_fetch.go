@@ -141,6 +141,11 @@ func ParseChannelModelCatalog(data []byte, apiFormat string) ([]ChannelModelCata
 	items := payload.Data
 	if apiFormat == "gemini" {
 		items = payload.Models
+		if len(items) == 0 && payload.Data != nil {
+			items = payload.Data
+		}
+	} else if len(items) == 0 && payload.Models != nil {
+		items = payload.Models
 	}
 	if items == nil {
 		return nil, CatalogJSONError{Cause: errors.New("missing model catalog array")}

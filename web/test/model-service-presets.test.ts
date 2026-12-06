@@ -1180,3 +1180,13 @@ test("serviceModelProfile maps third-party catalog anthropic and gemini endpoint
     const gemini = serviceModelProfile(channel, { id: "gemini-2.5-pro", supportedEndpointTypes: ["gemini"] }, withNativeProtocols);
     expect(gemini.protocol).toBe("gemini-generate-content");
 });
+
+test("servicePresetFor keeps Gemini OpenAI-compat /v1beta/openai on compatible preset while native path stays gemini", () => {
+    const compat = createModelChannel({ baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai", apiFormat: "openai" });
+    expect(servicePresetFor(compat)).toBe("compatible");
+    expect(serviceModelProfile(compat, { id: "gemini-2.5-pro" }, protocols).protocol).toBe("chat-completion");
+
+    const native = createModelChannel({ baseUrl: "https://generativelanguage.googleapis.com/v1beta", apiFormat: "gemini" });
+    expect(servicePresetFor(native)).toBe("gemini");
+    expect(serviceModelProfile(native, { id: "gemini-2.5-pro" }, protocols).protocol).toBe("gemini-generate-content");
+});
