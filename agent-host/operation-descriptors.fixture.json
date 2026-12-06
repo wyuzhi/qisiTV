@@ -869,6 +869,83 @@
     "replay": "safe"
   },
   {
+    "id": "canvas.image.split_grid",
+    "category": "media",
+    "summary": "把画布上的宫格拼图/多视图角色卡（如 2×2、3×3）免费无损拆分为独立图片节点放上画布（供视频首帧或单视角参考使用）",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "cells": {
+          "description": "可选，只提取指定 1-based 格号（按行优先，如 2×2 里 [1,2] 表示上排两格）；省略则拆全格",
+          "items": {
+            "maximum": 25,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxItems": 25,
+          "minItems": 1,
+          "type": "array"
+        },
+        "columns": {
+          "description": "宫格列数（1–5，rows×columns ≥ 2）",
+          "maximum": 5,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "expectedRevision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nodeId": {
+          "description": "源图片节点 ID",
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "rows": {
+          "description": "宫格行数（1–5，rows×columns ≥ 2）",
+          "maximum": 5,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "titles": {
+          "description": "可选自定义图片节点标题列表，按输出顺序对应",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "trimBorderPx": {
+          "description": "可选，每格四边内缩裁边像素（0–32），用于去掉拼图白边/分割线",
+          "maximum": 32,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "canvasId",
+        "nodeId",
+        "expectedRevision",
+        "rows",
+        "columns",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
     "id": "canvas.media.upscale",
     "category": "media",
     "summary": "对画布上的图片或视频节点执行官方 AI 画质超分（支持 estimateOnly: true 免费询价预览；正式提交走统一花费确认与预算包，创建并绑定新结果节点）",

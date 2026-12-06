@@ -25,6 +25,7 @@ func RegisterDefaultOps(r *Registry) {
 	registerCanvasDigestOp(r)
 	registerCanvasEditOps(r)
 	registerCanvasVideoDeriveOps(r)
+	registerCanvasImageDeriveOps(r)
 	registerCanvasMediaProcessOps(r)
 	registerCanvasUIControlOp(r)
 	registerCanvasNodeBindAsset(r)

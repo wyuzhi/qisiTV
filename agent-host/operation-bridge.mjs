@@ -29,6 +29,7 @@ const REBASABLE_WRITES = new Set([
   'canvas.video.extract_frames',
   'canvas.video.separate_audio',
   'canvas.video.add_label',
+  'canvas.image.split_grid',
   'canvas.media.upscale',
   'canvas.video.smart_erase',
   'canvas.script.rows.append',
@@ -155,7 +156,7 @@ export function createOperationBridge({
       ? SKILL_SCRIPT_REQUEST_TIMEOUT_MS
       : apiPath === '/ops/media.transcribe'
         ? 600000
-        : apiPath.startsWith('/ops/canvas.video.') || apiPath.startsWith('/ops/canvas.media.')
+        : apiPath.startsWith('/ops/canvas.video.') || apiPath.startsWith('/ops/canvas.media.') || apiPath.startsWith('/ops/canvas.image.')
           ? 185000
           : apiPath.startsWith('/ops/media.')
             ? 95000

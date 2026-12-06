@@ -45,6 +45,23 @@ describe("本轮画布变更", () => {
         expect(turnChange(turn)).toEqual({ revisionBefore: 7, revisionAfter: 8,
             createdNodeIds: [], updatedNodeIds: ["img-1", "img-2"], createdEdgeIds: [], operationIds: ["batch-configure-op"] });
     });
+    test("宫格拆图把新建单格图片节点计入 createdNodeIds", () => {
+        const turn = resetTurnAccumulator(newTurnAccumulator(), 4);
+        collectTurnEffects(turn, "canvas.image.split_grid", {
+            canvasId: "c1",
+            revision: 5,
+            cells: [{ index: 1, nodeId: "node-grid-a" }, { index: 2, nodeId: "node-grid-b" }],
+        }, "split-op");
+        expect(turnChange(turn)).toEqual({
+            revisionBefore: 4,
+            revisionAfter: 5,
+            createdNodeIds: ["node-grid-a", "node-grid-b"],
+            updatedNodeIds: [],
+            createdEdgeIds: [],
+            operationIds: ["split-op"],
+        });
+    });
+
     test("从成功的工具结果累计新建节点、改动节点与新建连线", () => {
         const turn = resetTurnAccumulator(newTurnAccumulator(), 7);
 

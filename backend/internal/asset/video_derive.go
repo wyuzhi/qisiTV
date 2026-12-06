@@ -645,6 +645,10 @@ func (s *Service) stageOneDerivedSlot(
 }
 
 func (s *Service) openLocalVideoSource(userID, resourceID string) (*model.Resource, string, func(), error) {
+	return s.openLocalMediaSource(userID, resourceID, "video", "仅支持对视频素材执行本地派生处理")
+}
+
+func (s *Service) openLocalMediaSource(userID, resourceID, expectedKind, mismatchMessage string) (*model.Resource, string, func(), error) {
 	if s == nil || s.repo == nil {
 		return nil, "", nil, ResourceMissing()
 	}
@@ -655,8 +659,8 @@ func (s *Service) openLocalVideoSource(userID, resourceID string) (*model.Resour
 	if resource.Status != model.ResourceStatusReady {
 		return nil, "", nil, ResourceNotReady()
 	}
-	if NormalizeKind(resource.Kind, resource.MimeType) != "video" {
-		return nil, "", nil, kernel.BadAuthRequest("仅支持对视频素材执行本地派生处理")
+	if NormalizeKind(resource.Kind, resource.MimeType) != expectedKind {
+		return nil, "", nil, kernel.BadAuthRequest(mismatchMessage)
 	}
 	if strings.TrimSpace(resource.Provider) != "local" || s.blobs == nil {
 		return nil, "", nil, kernel.NewAppError(kernel.CodeUnavailable, "资源不在本地存储中")

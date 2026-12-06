@@ -337,6 +337,11 @@ export function collectTurnEffects(turn, opID, result, operationId, { noTurnCanv
         if (frame && frame.nodeId) turn.createdNodeIds.push(String(frame.nodeId));
       }
       break;
+    case 'canvas.image.split_grid':
+      for (const cell of Array.isArray(result.cells) ? result.cells : []) {
+        if (cell && cell.nodeId) turn.createdNodeIds.push(String(cell.nodeId));
+      }
+      break;
     case 'canvas.video.separate_audio':
       if (result.audioNodeId) turn.createdNodeIds.push(String(result.audioNodeId));
       if (result.mutedVideoNodeId) turn.createdNodeIds.push(String(result.mutedVideoNodeId));

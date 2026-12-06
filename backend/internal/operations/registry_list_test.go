@@ -20,7 +20,7 @@ func TestTypedNilAuthorizerDoesNotFilterOwnerCatalog(t *testing.T) {
 	RegisterDefaultOps(registry)
 
 	listed := registry.List(Caller{Kind: CallerManual, Scope: scope})
-	if len(listed) != 88 {
+	if len(listed) != 89 {
 		t.Fatalf("带类型的空范围不应收窄 owner 目录，得到 %d: %v", len(listed), descriptorIDs(listed))
 	}
 	if !containsOp(listed, "conversation.message.attach") {
@@ -39,8 +39,8 @@ func TestTypedNilAuthorizerDoesNotFilterOwnerCatalog(t *testing.T) {
 	}
 
 	external := registry.List(ExternalCaller(false))
-	if len(external) != 88 {
-		t.Fatalf("外部调用方应看到与 owner 一致的完整操作目录 88，实际 %d: %v", len(external), descriptorIDs(external))
+	if len(external) != 89 {
+		t.Fatalf("外部调用方应看到与 owner 一致的完整操作目录 89，实际 %d: %v", len(external), descriptorIDs(external))
 	}
 	if !containsOp(external, "workspace.settings.get") || !containsOp(external, "workspace.settings.update") {
 		t.Fatalf("外部读写调用方应能发现工作区设置操作: %v", descriptorIDs(external))

@@ -19,11 +19,12 @@ import (
 
 const videoDeriveOpTimeout = 90 * time.Second
 
-// MediaDeriver 暴露本地 FFmpeg 免费视频派生能力（抽帧、音画分离与合规标识），由组合根注入 asset.Service。
+// MediaDeriver 暴露本地免费媒体派生能力（视频抽帧、音画分离、合规标识与图片宫格拆图），由组合根注入 asset.Service。
 type MediaDeriver interface {
 	ExtractVideoFrames(ctx context.Context, userID, resourceID string, req localasset.ExtractVideoFramesRequest, idempotencyKey string) (*localasset.ExtractVideoFramesResult, error)
 	SeparateVideoAudio(ctx context.Context, userID, resourceID string, idempotencyKey string) (*localasset.SeparateVideoAudioResult, error)
 	AddVideoLabel(ctx context.Context, userID, resourceID string, opts mediatools.VideoLabelOptions, idempotencyKey string) (*localasset.DerivedVideoResult, error)
+	SplitImageGrid(ctx context.Context, userID, resourceID string, opts mediatools.ImageGridSplitOptions, idempotencyKey string) (*localasset.SplitImageGridResult, error)
 }
 
 func registerCanvasVideoDeriveOps(r *Registry) {
@@ -424,6 +425,10 @@ func verifyTurnOpenBeforeDeriveCommit(ctx *Context, canvasID string) error {
 }
 
 func resolveOwnedVideoNodeAtRevision(ctx *Context, canvasID, nodeID string, expectedRevision int64) (map[string]any, map[string]any, string, error) {
+	return resolveOwnedMediaNodeAtRevision(ctx, canvasID, nodeID, expectedRevision, "video", "源视频节点不在当前画布", "只能对视频节点执行本地视频派生操作")
+}
+
+func resolveOwnedMediaNodeAtRevision(ctx *Context, canvasID, nodeID string, expectedRevision int64, expectedType, notFoundMsg, mismatchMsg string) (map[string]any, map[string]any, string, error) {
 	docRaw, err := ctx.Domain.UserCanvasProject(ctx.UserID, canvasID)
 	if err != nil {
 		return nil, nil, "", mapDomainError(err)
@@ -437,21 +442,21 @@ func resolveOwnedVideoNodeAtRevision(ctx *Context, canvasID, nodeID string, expe
 	}
 	sourceNode := findDocNode(doc, nodeID)
 	if sourceNode == nil {
-		return nil, nil, "", NotFound("node_not_found", "源视频节点不在当前画布")
+		return nil, nil, "", NotFound("node_not_found", notFoundMsg)
 	}
-	if sourceNode["type"] != "video" {
-		return nil, nil, "", InvalidArg("node_kind_mismatch", "只能对视频节点执行本地视频派生操作")
+	if sourceNode["type"] != expectedType {
+		return nil, nil, "", InvalidArg("node_kind_mismatch", mismatchMsg)
 	}
-	resourceID, err := resolvePrimaryVideoResourceID(ctx, canvasID, nodeID, sourceNode)
+	resourceID, err := resolvePrimaryMediaResourceID(ctx, canvasID, nodeID, sourceNode)
 	if err != nil {
 		return nil, nil, "", err
 	}
 	return doc, sourceNode, resourceID, nil
 }
 
-// resolvePrimaryVideoResourceID 优先解析节点主资源（metadata.resourceId / storageKey / content），
+// resolvePrimaryMediaResourceID 优先解析节点主资源（metadata.resourceId / storageKey / content），
 // 避免重做历史或缩略图字段导致多资源节点报错；找不到主资源再回退 resolveMediaResource。
-func resolvePrimaryVideoResourceID(ctx *Context, canvasID, nodeID string, sourceNode map[string]any) (string, error) {
+func resolvePrimaryMediaResourceID(ctx *Context, canvasID, nodeID string, sourceNode map[string]any) (string, error) {
 	if meta, ok := sourceNode["metadata"].(map[string]any); ok {
 		primary := map[string]bool{}
 		if id := strings.TrimSpace(digestString(meta, "resourceId")); id != "" {
