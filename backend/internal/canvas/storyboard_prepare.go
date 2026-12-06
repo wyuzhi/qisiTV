@@ -231,6 +231,10 @@ func (s *Service) PrepareUserCanvasStoryboard(userID, canvasID, nodeID string, i
 			}
 			descriptor, _ := canvasCapabilityRegistry.Resolve(kind)
 			prompt, _ := row[promptField].(string)
+			if kind == "video" {
+				dialogue, _ := row["dialogue"].(string)
+				prompt = compileStoryboardVideoPrompt(prompt, dialogue, storyboardVideoGeneratesAudio(patch))
+			}
 			metadata := descriptor.Metadata(prompt)
 			metadata["prompt"] = prompt
 			metadata["workflowKind"] = "shot"
@@ -406,6 +410,138 @@ func storyboardDraftTitle(template string, row map[string]any, label string) str
 		return fmt.Sprintf("镜头 %d · %s", rowShotNumber(row), label)
 	}
 	return strings.ReplaceAll(template, "{n}", strconv.Itoa(rowShotNumber(row)))
+}
+
+func storyboardVideoGeneratesAudio(values map[string]any) bool {
+	if values == nil {
+		return false
+	}
+	switch v := values["generateAudio"].(type) {
+	case bool:
+		return v
+	case string:
+		return strings.EqualFold(strings.TrimSpace(v), "true")
+	default:
+		return false
+	}
+}
+
+// compileStoryboardVideoPrompt 在视频开启原生声音（generateAudio=true）且分镜行有对白时，
+// 把尚未写进动作提示词的台词自动编入视频节点草稿，避免音画同出模型漏读分镜表对白列。
+func compileStoryboardVideoPrompt(motion, dialogue string, generateAudio bool) string {
+	if !generateAudio {
+		return motion
+	}
+	trimmedDialogue := stripStoryboardDialoguePrefix(dialogue)
+	if isEmptyStoryboardDialogue(trimmedDialogue) {
+		return motion
+	}
+	trimmedMotion := strings.TrimSpace(motion)
+	if storyboardPromptContainsDialogue(trimmedMotion, trimmedDialogue) {
+		return motion
+	}
+	clause := formatStoryboardDialogueClause(trimmedDialogue)
+	if trimmedMotion == "" {
+		return clause
+	}
+	return trimmedMotion + "\n" + clause
+}
+
+func stripStoryboardDialoguePrefix(dialogue string) string {
+	trimmed := strings.TrimSpace(dialogue)
+	for _, prefix := range []string{"对白：", "对白:", "台词：", "台词:"} {
+		if strings.HasPrefix(trimmed, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(trimmed, prefix))
+		}
+	}
+	return trimmed
+}
+
+func isEmptyStoryboardDialogue(dialogue string) bool {
+	trimmed := strings.TrimSpace(dialogue)
+	if trimmed == "" {
+		return true
+	}
+	switch strings.ToLower(trimmed) {
+	case "无", "无对白", "无台词", "无旁白", "无语言", "略", "-", "—", "——", "none", "n/a", "nil":
+		return true
+	default:
+		return false
+	}
+}
+
+func storyboardPromptContainsDialogue(motion, dialogue string) bool {
+	normMotion := normalizeStoryboardDialogueMatch(motion)
+	normDialogue := normalizeStoryboardDialogueMatch(dialogue)
+	if normDialogue == "" || normMotion == "" {
+		return false
+	}
+	if strings.Contains(normMotion, normDialogue) {
+		return true
+	}
+	if _, line, ok := splitStoryboardDialogueSpeaker(dialogue); ok {
+		cleanLine := strings.Trim(strings.TrimSpace(line), "\"'“”‘’「」『』")
+		if cleanLine != "" && containsQuotedDialogueLine(motion, cleanLine) {
+			return true
+		}
+		if normLine := normalizeStoryboardDialogueMatch(cleanLine); len([]rune(normLine)) >= 4 && strings.Contains(normMotion, normLine) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsQuotedDialogueLine(motion, line string) bool {
+	for _, pair := range [][2]string{{"“", "”"}, {"\"", "\""}, {"「", "」"}, {"『", "』"}, {"‘", "’"}} {
+		if strings.Contains(motion, pair[0]+line+pair[1]) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeStoryboardDialogueMatch(text string) string {
+	var b strings.Builder
+	b.Grow(len(text))
+	for _, r := range text {
+		switch r {
+		case ' ', '\t', '\n', '\r', '"', '\'', '“', '”', '‘', '’', '「', '」', '『', '』':
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func splitStoryboardDialogueSpeaker(dialogue string) (string, string, bool) {
+	idx := strings.IndexAny(dialogue, "：:")
+	if idx <= 0 {
+		return "", "", false
+	}
+	speaker := strings.TrimSpace(dialogue[:idx])
+	sepLen := 1
+	if strings.HasPrefix(dialogue[idx:], "：") {
+		sepLen = len("：")
+	}
+	line := strings.TrimSpace(dialogue[idx+sepLen:])
+	if speaker == "" || line == "" || len([]rune(speaker)) > 12 {
+		return "", "", false
+	}
+	if strings.ContainsAny(speaker, "。！？，,.!?\n") {
+		return "", "", false
+	}
+	return speaker, line, true
+}
+
+func formatStoryboardDialogueClause(dialogue string) string {
+	if strings.ContainsAny(dialogue, "“”\"「」『』") {
+		return "对白：" + dialogue
+	}
+	if speaker, line, ok := splitStoryboardDialogueSpeaker(dialogue); ok {
+		return fmt.Sprintf("对白：%s：“%s”", speaker, line)
+	}
+	return fmt.Sprintf("对白：“%s”", dialogue)
 }
 
 // checkStoryboardTemplateTitles 让调用方给的标题模板遵守普通建节点的重名规则：

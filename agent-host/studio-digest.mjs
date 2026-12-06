@@ -281,10 +281,22 @@ export function buildStudioDigest(canvas, { maxBytes = 3600, selectedNodeIds = [
   const failed = nodes.filter((node) => MEDIA.has(node.type) && nodeState(node) === 'failed');
   if (failed.length) lines.push(`失败：${failed.slice(0, 6).map((node) => `${node.id}「${clip(node.title, 14)}」${clip(node.metadata?.generationErrorSummary || node.metadata?.errorDetails || node.metadata?.taskErrorCode, 40)}`).join('；')}${failed.length > 6 ? `…共 ${failed.length}` : ''}`);
   const loose = nodes.filter((node) => MEDIA.has(node.type) && !rowBound.has(node.id));
-  if (loose.length && !nodes.some((node) => node.type === 'script')) {
-    lines.push(`媒体节点：${loose.slice(0, 16).map((node) => `${node.id}「${clip(node.title, 14)}」${TYPE_LABEL[node.type]}${formatMediaStatus(node)}`).join('、')}${loose.length > 16 ? `…共 ${loose.length}` : ''}`);
-  } else if (loose.length) {
-    lines.push(`不在分镜行里的媒体节点 ${loose.length} 个：${loose.slice(0, 8).map((node) => `${node.id}「${clip(node.title, 14)}」${TYPE_LABEL[node.type]}${formatMediaStatus(node)}`).join('、')}${loose.length > 8 ? `…共 ${loose.length}` : ''}（如需关联分镜行请用 canvas_script_row_update 绑定 imageNodeId/videoNodeId）`);
+  const delivered = loose.filter((node) => node.metadata?.taskType === 'timeline_render');
+  const otherLoose = loose.filter((node) => node.metadata?.taskType !== 'timeline_render');
+  if (delivered.length) {
+    lines.push(`已交付成片 ${delivered.length} 个：${delivered.slice(0, 6).map((node) => `${node.id}「${clip(node.title, 18)}」${TYPE_LABEL[node.type]}${formatMediaStatus(node)}`).join('、')}${delivered.length > 6 ? `…共 ${delivered.length}` : ''}`);
+  }
+  if (otherLoose.length && !nodes.some((node) => node.type === 'script')) {
+    lines.push(`媒体节点：${otherLoose.slice(0, 16).map((node) => `${node.id}「${clip(node.title, 14)}」${TYPE_LABEL[node.type]}${formatMediaStatus(node)}`).join('、')}${otherLoose.length > 16 ? `…共 ${otherLoose.length}` : ''}`);
+  } else if (otherLoose.length) {
+    const nonShotAssets = otherLoose.filter((node) => isNonStoryboardMediaNode(node));
+    const unboundShotMedia = otherLoose.filter((node) => !isNonStoryboardMediaNode(node));
+    if (nonShotAssets.length) {
+      lines.push(`参考/派生媒体资产 ${nonShotAssets.length} 个：${nonShotAssets.slice(0, 8).map((node) => `${node.id}「${clip(node.title, 14)}」${TYPE_LABEL[node.type]}${formatMediaStatus(node)}`).join('、')}${nonShotAssets.length > 8 ? `…共 ${nonShotAssets.length}` : ''}`);
+    }
+    if (unboundShotMedia.length) {
+      lines.push(`不在分镜行里的媒体节点 ${unboundShotMedia.length} 个：${unboundShotMedia.slice(0, 8).map((node) => `${node.id}「${clip(node.title, 14)}」${TYPE_LABEL[node.type]}${formatMediaStatus(node)}`).join('、')}${unboundShotMedia.length > 8 ? `…共 ${unboundShotMedia.length}` : ''}（如需关联分镜行请用 canvas_script_row_update 绑定 imageNodeId/videoNodeId）`);
+    }
   }
   const selected = selectedNodeIds.map((id) => byId.get(id)).filter(Boolean);
   if (selected.length) lines.push(`用户选中：${selected.slice(0, 8).map((node) => `${node.id}「${clip(node.title, 14)}」`).join('、')}`);
@@ -369,6 +381,24 @@ export function describeChangesSince(previous, current, { limit = 420 } = {}) {
   return clip(`自上次对话结束后：${parts.join('；')}。以此为准，不要覆盖这些变化。`, limit);
 }
 
+// 统一判断媒体节点是否属于“非分镜镜头”资产（同时用于制作现场摘要与回合末写回检查）：
+// - 时间线成片交付（taskType === 'timeline_render'）
+// - 角色卡/风格板/动作演示板等非镜头资产（workflowKind && workflowKind !== 'shot'）
+// - 拆图/抽帧/超分/智能消除等派生结果或占位节点（derivedKind / derivedFromNodeId）
+// - 非生成来源的结果节点（nodeRole === 'result' 且 resultOrigin 存在且不是 'generated'）
+// 注意：同轮 canvas_nodes_create + canvas_generation_submit 生成的普通镜头节点虽会被回写
+// nodeRole='result', resultOrigin='generated' 且不带 workflowKind，这里仍返回 false，
+// 确保漏绑分镜行的生成镜头会被正常拦住。
+function isNonStoryboardMediaNode(node) {
+  const meta = node?.metadata;
+  if (!meta || typeof meta !== 'object') return false;
+  if (meta.taskType === 'timeline_render') return true;
+  if (meta.workflowKind && meta.workflowKind !== 'shot') return true;
+  if (meta.derivedKind || meta.derivedFromNodeId) return true;
+  if (meta.nodeRole === 'result' && meta.resultOrigin && meta.resultOrigin !== 'generated') return true;
+  return false;
+}
+
 // 检查本轮新建的媒体节点是否已回写分镜行且视频节点已连线首帧图；未补齐时返回单行提醒。
 export function buildUnboundMediaReminder(canvas, createdNodeIds) {
   if (!canvas || !Array.isArray(createdNodeIds) || createdNodeIds.length === 0) return '';
@@ -385,14 +415,14 @@ export function buildUnboundMediaReminder(canvas, createdNodeIds) {
     }
   }
   const createdSet = new Set(createdNodeIds);
-  const unboundMedia = nodes.filter(
-    (n) => createdSet.has(n.id) && (n.type === 'image' || n.type === 'video') && !boundIds.has(n.id),
+  const candidateMedia = nodes.filter(
+    (n) => createdSet.has(n.id) && (n.type === 'image' || n.type === 'video') && !isNonStoryboardMediaNode(n),
   );
-  const createdImages = nodes.filter((n) => createdSet.has(n.id) && n.type === 'image');
+  const unboundMedia = candidateMedia.filter((n) => !boundIds.has(n.id));
+  const createdImages = candidateMedia.filter((n) => n.type === 'image');
   const unlinkedVideos = createdImages.length > 0
-    ? nodes.filter(
+    ? candidateMedia.filter(
         (n) =>
-          createdSet.has(n.id) &&
           n.type === 'video' &&
           !connections.some((e) => e.toNodeId === n.id && byId.get(e.fromNodeId)?.type === 'image'),
       )

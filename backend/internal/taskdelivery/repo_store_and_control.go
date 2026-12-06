@@ -188,11 +188,13 @@ func AttachTaskDelivery(
 	if task == nil {
 		return
 	}
+	facts := outcomeFacts([]model.Task{*task})
 	if (task.Status == model.TaskStatusFailed || task.Status == model.TaskStatusCancelled) && task.ProviderRequestID == "" && hydrateReqID != nil {
-		hydrateReqID(task)
+		if ds := facts[task.ID].DispatchState; ds != "rejected_no_job" && ds != "not_sent" {
+			hydrateReqID(task)
+		}
 	}
 	stored, loadErr := deliverer.LoadedOutputs(task.ID)
-	facts := outcomeFacts([]model.Task{*task})
 	proj := ProjectWithFacts(*task, stored, loadErr, blocksRetry, facts[task.ID])
 	task.Outcome = &proj.Outcome
 	task.Outputs = ModelTaskOutputs(proj.Outputs)

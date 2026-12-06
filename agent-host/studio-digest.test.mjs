@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   applyMonotoneMediaCutoff,
   buildStudioDigest,
+  buildUnboundMediaReminder,
   describeChangesSince,
   evaluateMonotoneMediaCutoff,
   isTransientStudioTailMessage,
@@ -284,5 +285,57 @@ describe('normalizeSystemHeaderMessages & withCurrentStudio', () => {
     });
     expect(evalNoRollback.advanced).toBe(false);
     expect(evalNoRollback.cutoffEntryId).toBe(9);
+  });
+});
+
+describe('buildUnboundMediaReminder', () => {
+  test('时间线交付成片、宫格拆图、派生占位与非分镜参考资产不触发分镜写回拦截，且摘要不误导绑定分镜行', () => {
+    const canvas = {
+      revision: 455,
+      nodes: [
+        board([row(1, { imageNodeId: 'img-1', videoNodeId: 'vid-1' })]),
+        media('img-1', 'image', '镜1首帧', { status: 'success', workflowKind: 'shot' }),
+        media('vid-1', 'video', '镜1视频', { status: 'success', workflowKind: 'shot' }),
+        media('final-film', 'video', '5分钟完整成片', { status: 'success', taskType: 'timeline_render', nodeRole: 'result', resultOrigin: 'generated', durationMs: 300648 }),
+        media('grid-cell-1', 'image', '主角正面特写', { status: 'success', nodeRole: 'result', resultOrigin: 'derived', derivedKind: 'image_grid_split', derivedFromNodeId: 'grid-src' }),
+        media('upscale-pending', 'image', '镜1超分', { status: 'loading', derivedKind: 'upscale', derivedFromNodeId: 'img-1' }),
+        media('char-anchor', 'image', '角色定妆', { status: 'idle', workflowKind: 'character' }),
+        media('style-board', 'image', '风格板', { status: 'success', workflowKind: 'styleboard' }),
+      ],
+      connections: [],
+    };
+    expect(buildUnboundMediaReminder(canvas, ['final-film', 'grid-cell-1', 'upscale-pending', 'char-anchor', 'style-board'])).toBe('');
+
+    const { text } = buildStudioDigest(canvas);
+    expect(text).toContain('已交付成片 1 个：final-film「5分钟完整成片」视频完成(300648ms)');
+    expect(text).toContain('参考/派生媒体资产 4 个');
+    expect(text).toContain('grid-cell-1');
+    expect(text).toContain('char-anchor');
+    expect(text).not.toContain('不在分镜行里的媒体节点');
+  });
+
+  test('新建未绑定分镜草稿与同轮已生成但漏绑分镜行的镜头节点仍被拦住，不误伤同轮交付成片', () => {
+    const canvas = {
+      revision: 32,
+      nodes: [
+        board([row(1)]),
+        media('final-film', 'video', '成片', { status: 'success', taskType: 'timeline_render', nodeRole: 'result' }),
+        media('draft-img', 'image', '镜1首帧', { status: 'idle' }),
+        media('draft-vid', 'video', '镜1视频', { status: 'idle' }),
+        media('gen-shot', 'image', '镜2首帧', { status: 'success', nodeRole: 'result', resultOrigin: 'generated', taskType: 'canvas_image' }),
+      ],
+      connections: [],
+    };
+    const reminder = buildUnboundMediaReminder(canvas, ['final-film', 'draft-img', 'draft-vid', 'gen-shot']);
+    expect(reminder).toContain('制作现场检查');
+    expect(reminder).toContain('draft-img');
+    expect(reminder).toContain('draft-vid');
+    expect(reminder).toContain('gen-shot');
+    expect(reminder).not.toContain('final-film');
+
+    const { text } = buildStudioDigest(canvas);
+    expect(text).toContain('已交付成片 1 个：final-film');
+    expect(text).toContain('不在分镜行里的媒体节点 3 个');
+    expect(text).toContain('gen-shot');
   });
 });

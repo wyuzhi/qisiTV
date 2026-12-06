@@ -339,6 +339,9 @@ func NextRouteAttemptAfterFailure(
 	attempt *model.RouteAttempt,
 	taskErr error,
 ) (*model.RouteAttempt, error) {
+	if task != nil && attempt != nil && attempt.AttemptNumber < MaxManagedBusyAttempts && beeftv.IsRetryableUnbilledBusyError(taskErr) {
+		return createManagedBusyRetryAttempt(repo, task, attempt)
+	}
 	if task != nil && resolveImageRecoveryConfig != nil {
 		if config, ok := resolveImageRecoveryConfig(*task); ok && config.CredentialRef == beeftv.CredentialRef {
 			return nil, nil
@@ -363,6 +366,44 @@ func NextRouteAttemptAfterFailure(
 		return nil, err
 	}
 	return router.SwitchTaskToNextRoute(store, codec, task, attempts)
+}
+
+// MaxManagedBusyAttempts 是托管媒体返回明确“已退费 + 通道繁忙”终态时的最大尝试次数（首次 + 最多 3 次自动重试）。
+const MaxManagedBusyAttempts = 4
+
+func createManagedBusyRetryAttempt(repo *repository.Repository, task *model.Task, previous *model.RouteAttempt) (*model.RouteAttempt, error) {
+	if repo == nil || task == nil || previous == nil || previous.AttemptNumber >= MaxManagedBusyAttempts {
+		return nil, nil
+	}
+	id, err := repo.NextPrefixedID("ATTEMPT")
+	if err != nil {
+		return nil, err
+	}
+	next := &model.RouteAttempt{
+		ID:                     id,
+		TaskID:                 task.ID,
+		RouteRun:               task.RouteRun,
+		AttemptNumber:          previous.AttemptNumber + 1,
+		LogicalModelID:         previous.LogicalModelID,
+		LogicalModelRevisionID: previous.LogicalModelRevisionID,
+		RouteID:                previous.RouteID,
+		ChannelID:              previous.ChannelID,
+		ChannelModelID:         previous.ChannelModelID,
+		Status:                 "selected",
+		DispatchState:          "not_sent",
+		StartedAt:              time.Now(),
+	}
+	if err := repo.CreateManagedBusyRetryAttempt(task.ID, task.LeaseOwner, task.RouteRun, next); err != nil {
+		return nil, err
+	}
+	task.ProviderRequestID = ""
+	task.ImageJobID = ""
+	task.PollStage = ""
+	task.NextPollAt = nil
+	task.BeefBillingState = nil
+	task.BeefUsageState = nil
+	task.BeefReconcileDeadline = nil
+	return next, nil
 }
 
 func FinishTaskRouteAttempt(

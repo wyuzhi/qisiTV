@@ -366,3 +366,61 @@ func TestPrepareStoryboardTemplateTitleRejectsBatchDefaultCollision(t *testing.T
 		}
 	}
 }
+
+func TestPrepareStoryboardCompilesDialogueIntoAudioVideoPrompt(t *testing.T) {
+	svc, id, _, revision := storyboardFixture(t)
+	_, preparedAudio, err := svc.PrepareUserCanvasStoryboard("owner", id, "", StoryboardPreparation{
+		Script: &StoryboardDraft{
+			Title: "有声短剧",
+			Rows: []StoryboardRowDraft{
+				{DurationSeconds: floatPtr(6), ImageGenerationPrompt: strPtr("值班室首帧"), VideoMotionPrompt: strPtr("陈默猛地抬头惊醒"), Dialogue: strPtr("又是……这里？")},
+				{DurationSeconds: floatPtr(7), ImageGenerationPrompt: strPtr("门外首帧"), VideoMotionPrompt: strPtr("周伯提灯轻敲玻璃门"), Dialogue: strPtr("周伯：小陈，开门。")},
+				{DurationSeconds: floatPtr(8), ImageGenerationPrompt: strPtr("站台首帧"), VideoMotionPrompt: strPtr("苏晴拍窗大喊：“开门！求你开门——”"), Dialogue: strPtr("开门！求你开门——")},
+				{DurationSeconds: floatPtr(5), ImageGenerationPrompt: strPtr("走廊空镜"), VideoMotionPrompt: strPtr("灯光微微闪烁"), Dialogue: strPtr("无对白")},
+				{DurationSeconds: floatPtr(5), ImageGenerationPrompt: strPtr("门口特写"), VideoMotionPrompt: strPtr("周伯上前准备开门"), Dialogue: strPtr("周伯：开门")},
+				{DurationSeconds: floatPtr(5), ImageGenerationPrompt: strPtr("已带前缀"), VideoMotionPrompt: strPtr("陈默停住脚步"), Dialogue: strPtr("对白：陈默：“别动。”")},
+			},
+		},
+		Image: map[string]any{"model": "image-model"},
+		Video: map[string]any{"model": "video-model", "generateAudio": "true"},
+	}, revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := svc.loadCanvasDoc("owner", id)
+	wants := []string{
+		"陈默猛地抬头惊醒\n对白：“又是……这里？”",
+		"周伯提灯轻敲玻璃门\n对白：周伯：“小陈，开门。”",
+		"苏晴拍窗大喊：“开门！求你开门——”",
+		"灯光微微闪烁",
+		"周伯上前准备开门\n对白：周伯：“开门”",
+		"陈默停住脚步\n对白：陈默：“别动。”",
+	}
+	for i, shot := range preparedAudio.Shots {
+		vm := findCanvasNode(doc, shot.VideoNodeID)["metadata"].(map[string]any)
+		if vm["composerContent"] != wants[i] || vm["prompt"] != wants[i] {
+			t.Fatalf("shot %d video prompt = %q (prompt=%q), want %q", i+1, vm["composerContent"], vm["prompt"], wants[i])
+		}
+	}
+
+	// generateAudio=false 时绝不把台词写进静音视频草稿。
+	svc2, id2, _, rev2 := storyboardFixture(t)
+	_, preparedSilent, err := svc2.PrepareUserCanvasStoryboard("owner", id2, "", StoryboardPreparation{
+		Script: &StoryboardDraft{
+			Title: "静音短片",
+			Rows: []StoryboardRowDraft{
+				{DurationSeconds: floatPtr(6), ImageGenerationPrompt: strPtr("首帧"), VideoMotionPrompt: strPtr("镜头缓慢推进"), Dialogue: strPtr("不应出现在静音视频提示词里")},
+			},
+		},
+		Image: map[string]any{"model": "image-model"},
+		Video: map[string]any{"model": "video-model", "generateAudio": "false"},
+	}, rev2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc2, _ := svc2.loadCanvasDoc("owner", id2)
+	vm2 := findCanvasNode(doc2, preparedSilent.Shots[0].VideoNodeID)["metadata"].(map[string]any)
+	if vm2["composerContent"] != "镜头缓慢推进" {
+		t.Fatalf("silent video should not inject dialogue, got %q", vm2["composerContent"])
+	}
+}

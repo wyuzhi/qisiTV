@@ -98,13 +98,16 @@ type MediaReceipt struct {
 // 服务端结论：Reason 是原拒绝的稳定原因码，UserMessage 是服务端已经脱敏、
 // 已经本地化、可以直接展示的具体原因，只有存在具体原因时才出现。
 type MediaTaskError struct {
-	Code        string `json:"code"`
-	Category    string `json:"category"`
-	Message     string `json:"message"`
-	Reason      string `json:"reason,omitempty"`
-	UserMessage string `json:"user_message,omitempty"`
-	RequestID   string `json:"request_id,omitempty"`
-	TaskID      string `json:"task_id,omitempty"`
+	Code         string `json:"code"`
+	Category     string `json:"category"`
+	Message      string `json:"message"`
+	Reason       string `json:"reason,omitempty"`
+	UserMessage  string `json:"user_message,omitempty"`
+	RequestID    string `json:"request_id,omitempty"`
+	TaskID       string `json:"task_id,omitempty"`
+	BillingState string `json:"-"`
+	UsageState   string `json:"-"`
+	ChargedQuota *int64 `json:"-"`
 }
 
 func (e *MediaTaskError) Error() string { return e.Message }
@@ -120,6 +123,37 @@ func (e *MediaTaskError) Pending() bool {
 func IsTerminalMediaTaskError(err error) bool {
 	var task *MediaTaskError
 	return errors.As(err, &task) && !task.Pending()
+}
+
+// IsRetryableUnbilledBusyError 表示托管媒体服务已明确给出“已退费且实扣为 0 + 上游通道或队列繁忙”
+// 的终态失败结论，可以安全退避后用新提交编号（新 RouteAttempt）自动重试而不产生重复扣费。
+// 严格按 fail-closed 口径：仅认可服务端已验证终态 billing_state="refunded" 且显式 charged_quota==0，
+// 缺失字段、未结算态（unbilled/reserved/precharged）、非零实扣或待结算 usage_state 一律不自动重试。
+func IsRetryableUnbilledBusyError(err error) bool {
+	var taskErr *MediaTaskError
+	if !errors.As(err, &taskErr) || taskErr == nil || taskErr.Pending() {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(taskErr.BillingState), "refunded") {
+		return false
+	}
+	if taskErr.ChargedQuota == nil || *taskErr.ChargedQuota != 0 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(taskErr.UsageState)) {
+	case "completed", "pending", "reserved":
+		return false
+	}
+	reason := strings.ToLower(strings.TrimSpace(taskErr.Reason))
+	if reason != "" {
+		switch reason {
+		case "queue_full", "channel_busy", "rate_limit", "rate_limited", "too_many_requests", "concurrency_limit", "upstream_busy", "capacity_exceeded":
+			return true
+		default:
+			return false
+		}
+	}
+	return strings.EqualFold(strings.TrimSpace(taskErr.Category), "rate_limit")
 }
 
 // IsDefiniteMediaRejection 表示 BeefTV 明确拒绝了这次请求：4xx，
@@ -639,12 +673,36 @@ func (c *MediaClient) wait(ctx context.Context, ref, kind string, legacy, stopWh
 	}
 }
 func (t MediaTask) failure() error {
+	var billingState string
+	if t.BillingState != nil {
+		billingState = strings.TrimSpace(*t.BillingState)
+	}
+	var usageState string
+	if t.UsageState != nil {
+		usageState = strings.TrimSpace(*t.UsageState)
+	}
+	var chargedQuota *int64
+	if t.ChargedQuota != nil {
+		value := *t.ChargedQuota
+		chargedQuota = &value
+	}
 	if t.Error != nil {
 		err := *t.Error
 		if err.TaskID == "" {
 			err.TaskID = t.TaskID
 		}
+		err.BillingState = billingState
+		err.UsageState = usageState
+		err.ChargedQuota = chargedQuota
 		return &err
 	}
-	return &MediaTaskError{Code: "media_task_failed", Category: "upstream", TaskID: t.TaskID, Message: "媒体生成失败，请保留原任务查询结算"}
+	return &MediaTaskError{
+		Code:         "media_task_failed",
+		Category:     "upstream",
+		TaskID:       t.TaskID,
+		Message:      "媒体生成失败，请保留原任务查询结算",
+		BillingState: billingState,
+		UsageState:   usageState,
+		ChargedQuota: chargedQuota,
+	}
 }

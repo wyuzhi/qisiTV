@@ -24,7 +24,7 @@ import { buildNodeMentionReferences } from "@/lib/canvas/canvas-resource-referen
 import { buildStoryboardAssetCatalog } from "@/lib/canvas/canvas-storyboard-assets";
 import { resolveStoryboardGenerationContext } from "@/lib/canvas/canvas-storyboard-context";
 import { storyboardCostTargets } from "@/lib/canvas/canvas-storyboard-cost";
-import { reconcileStoryboardTargetConnections, storyboardComposerContent, storyboardRowReferenceNodeIds, syncBoundStoryboardTargetsForRows } from "@/lib/canvas/canvas-storyboard-materializer";
+import { reconcileStoryboardTargetConnections, storyboardComposerContent, storyboardRowReferenceNodeIds, storyboardRowVideoPrompt, storyboardVideoGeneratesAudio, syncBoundStoryboardTargetsForRows } from "@/lib/canvas/canvas-storyboard-materializer";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { navigateToSettings } from "@/lib/settings-navigation";
 import { estimateGenerationCost, type CostEstimateTarget } from "@/services/api/cost-estimate";
@@ -405,9 +405,10 @@ export function useCanvasStoryboard({
         const videoNodeByRowId = new Map<string, string>();
         let createdCount = 0;
         rows.forEach((row, index) => {
-            const prompt = (row.videoMotionPrompt || row.plotDescription).trim();
             const existingIndex = row.videoNodeId ? nextNodes.findIndex((node) => node.id === row.videoNodeId && node.type === CanvasNodeType.Video) : -1;
             const existing = existingIndex >= 0 ? nextNodes[existingIndex] : undefined;
+            const generateAudio = storyboardVideoGeneratesAudio(existing?.metadata?.generateAudio !== undefined ? existing.metadata : preferredVideoMeta);
+            const prompt = storyboardRowVideoPrompt(row, generateAudio);
             const referenceIds = storyboardRowReferenceNodeIds(scriptNode, row, nextNodes, nextConnections, false, existing?.id, CanvasNodeType.Video);
             const composerContent = storyboardComposerContent(prompt, referenceIds, nextNodes);
             if (existingIndex >= 0) {
@@ -469,12 +470,14 @@ export function useCanvasStoryboard({
         createScriptVideoNodes(nodeId, true, targetRows.map((row) => row.id));
         scriptNode = nodesRef.current.find((node) => node.id === nodeId && node.type === CanvasNodeType.Script);
         const targetRowIds = new Set(targetRows.map((row) => row.id));
+        const preferredVideoMeta = preferredMediaGeneratorMetadata(effectiveConfig, "video", { model: videoModel });
         const targets = rows.flatMap((row) => {
             if (!targetRowIds.has(row.id)) return [];
             const currentRow = scriptNode?.metadata?.storyboard?.rows.find((item) => item.id === row.id) || row;
             const videoNode = currentRow.videoNodeId ? nodesRef.current.find((node) => node.id === currentRow.videoNodeId && node.type === CanvasNodeType.Video) : undefined;
             if (!videoNode || videoNode.metadata?.content) return [];
-            const prompt = (currentRow.videoMotionPrompt || currentRow.plotDescription).trim();
+            const generateAudio = storyboardVideoGeneratesAudio(videoNode.metadata?.generateAudio !== undefined ? videoNode.metadata : preferredVideoMeta);
+            const prompt = storyboardRowVideoPrompt(currentRow, generateAudio);
             if (!prompt) return [];
             return [{ row: currentRow, videoNode, prompt }];
         });
@@ -570,8 +573,9 @@ export function useCanvasStoryboard({
         let nextConnections = [...connectionsRef.current];
         const targets: Array<{ row: StoryboardRow; node: CanvasNodeData; prompt: string }> = [];
         currentRows.forEach((row, index) => {
-            const prompt = (row.videoMotionPrompt || row.plotDescription).trim();
             const existing = row.videoNodeId ? nextNodes.find((node) => node.id === row.videoNodeId && node.type === CanvasNodeType.Video) : undefined;
+            const generateAudio = storyboardVideoGeneratesAudio(existing?.metadata?.generateAudio !== undefined ? existing.metadata : preferredVideoMeta);
+            const prompt = storyboardRowVideoPrompt(row, generateAudio);
             const referenceIds = storyboardRowReferenceNodeIds(currentScriptNode, row, nextNodes, nextConnections, true, existing?.id);
             const composerContent = storyboardComposerContent(prompt, referenceIds, nextNodes);
             const existingMetadata = existing?.metadata?.content ? existing.metadata : resetGenerationTaskMetadata(existing?.metadata);

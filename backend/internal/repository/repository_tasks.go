@@ -152,6 +152,32 @@ func (r *Repository) UpdateTaskProviderState(id string, providerRequestID string
 	return r.db.Model(&model.Task{}).Where("id = ?", id).Updates(updates).Error
 }
 
+// CreateManagedBusyRetryAttempt 在单事务内校验当前运行租约与轮次，清空前次未扣费失败留下的
+// provider/settlement 字段后再写入新的 RouteAttempt，避免取消或租约易主后写脏状态，也避免新尝试误续查旧任务。
+func (r *Repository) CreateManagedBusyRetryAttempt(taskID string, owner string, routeRun int, attempt *model.RouteAttempt) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		result := r.taskLeaseWriter(tx.Model(&model.Task{}), owner).
+			Where("id = ? AND status = ? AND route_run = ?", taskID, model.TaskStatusRunning, routeRun).
+			Updates(map[string]any{
+				"provider_request_id":     "",
+				"image_job_id":            "",
+				"poll_stage":              "",
+				"next_poll_at":            nil,
+				"beef_billing_state":      nil,
+				"beef_usage_state":        nil,
+				"beef_reconcile_deadline": nil,
+				"updated_at":              time.Now(),
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrTaskStateConflict
+		}
+		return tx.Create(attempt).Error
+	})
+}
+
 func (r *Repository) DeferRunningTaskForProviderPoll(id string, owner string, stage string, delay time.Duration, diagnostics ...*model.TaskFailureDiagnostics) error {
 	now := time.Now()
 	updates := map[string]any{"stage": stage, "error": "", "completed_at": nil, "next_poll_at": now.Add(delay), "lease_owner": "", "lease_expires_at": nil, "updated_at": now}

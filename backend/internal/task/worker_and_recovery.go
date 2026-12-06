@@ -332,6 +332,24 @@ type RouteExecuteDeps struct {
 	IsImageThrottle  func(error) bool
 }
 
+var managedBusyRetryBaseDelay = 10 * time.Second
+
+func managedBusyRetryDelay(attemptNumber int) time.Duration {
+	base := managedBusyRetryBaseDelay
+	if base <= 0 {
+		base = 10 * time.Second
+	}
+	shift := max(attemptNumber-1, 0)
+	if shift > 3 {
+		shift = 3
+	}
+	delay := base * time.Duration(1<<shift)
+	if delay > 60*time.Second {
+		delay = 60 * time.Second
+	}
+	return delay
+}
+
 func ExecuteRouteAttemptLoop(ctx context.Context, deps RouteExecuteDeps, task *model.Task, attempt *model.RouteAttempt) (RouteExecutionResult, error) {
 	var execution RouteExecutionResult
 	ctx, recorder := generation.WithTaskRequestEvidence(ctx, task.FailureDiagnostics)
@@ -356,8 +374,19 @@ func ExecuteRouteAttemptLoop(ctx context.Context, deps RouteExecuteDeps, task *m
 		if task.Type == "canvas_image" && !task.IsUpscale() && attempt != nil && attempt.DispatchState == "submission_unknown" && !deps.IsRecoveryErr(execution.Err) && !deps.IsVODParamErr(execution.Err) {
 			execution.Err = generation.ImageRecoveryError{Cause: execution.Err}
 		}
+		managedBusyRetry := attempt != nil && attempt.AttemptNumber < generation.MaxManagedBusyAttempts && beeftv.IsRetryableUnbilledBusyError(execution.Err)
+		if managedBusyRetry {
+			delay := managedBusyRetryDelay(attempt.AttemptNumber)
+			_ = deps.WriteLog(task.UserID, task.ID, "warn", fmt.Sprintf("上游通道繁忙且已退费，等待 %s 后发起第 %d 次自动重试（最多 %d 次）", delay, attempt.AttemptNumber, generation.MaxManagedBusyAttempts-1), attempt.ID)
+			if waitErr := generation.SleepContext(ctx, delay); waitErr != nil {
+				if errors.Is(waitErr, context.Canceled) {
+					execution.Err = waitErr
+				}
+				break
+			}
+		}
 		var upstream generation.HTTPError
-		if task.Type == "canvas_image" && attempt != nil && attempt.AttemptNumber < 3 && deps.IsImageThrottle(execution.Err) && errors.As(execution.Err, &upstream) {
+		if !managedBusyRetry && task.Type == "canvas_image" && attempt != nil && attempt.AttemptNumber < 3 && deps.IsImageThrottle(execution.Err) && errors.As(execution.Err, &upstream) {
 			delay := time.Duration(1<<attempt.AttemptNumber) * time.Second
 			if upstream.RetryAfter > delay {
 				delay = upstream.RetryAfter
@@ -376,7 +405,9 @@ func ExecuteRouteAttemptLoop(ctx context.Context, deps RouteExecuteDeps, task *m
 		}
 		task.RouteID = nextAttempt.RouteID
 		attempt = nextAttempt
-		if task.Type == "canvas_image" {
+		if managedBusyRetry {
+			_ = deps.WriteLog(task.UserID, task.ID, "warn", "上游通道繁忙且未扣费，正在发起新提交重试", nextAttempt.ID)
+		} else if task.Type == "canvas_image" {
 			_ = deps.WriteLog(task.UserID, task.ID, "warn", "上游限流，正在重试原图片请求", nextAttempt.ID)
 		} else {
 			_ = deps.WriteLog(task.UserID, task.ID, "warn", "上游未创建任务，切换备用能力路由", nextAttempt.RouteID)

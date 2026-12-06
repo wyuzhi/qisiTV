@@ -177,6 +177,7 @@ func (s *Service) UpdateUserCanvasStoryboardRows(userID, canvasID, nodeID string
 		seen[patch.RowID] = true
 		oldImagePrompt, _ := row["imageGenerationPrompt"].(string)
 		oldVideoPrompt, _ := row["videoMotionPrompt"].(string)
+		oldDialogue, _ := row["dialogue"].(string)
 		oldPlot, _ := row["plotDescription"].(string)
 		var normalizedBindings []any
 		var deletedRowEdges []string
@@ -229,31 +230,39 @@ func (s *Service) UpdateUserCanvasStoryboardRows(userID, canvasID, nodeID string
 				}
 			}
 		}
-		for _, syncSpec := range []struct {
-			field, kind string
-			oldPrompt   string
-			nextPrompt  *string
-		}{
-			{"imageNodeId", "image", oldImagePrompt, patch.ImageGenerationPrompt},
-			{"videoNodeId", "video", oldVideoPrompt, patch.VideoMotionPrompt},
-		} {
-			if syncSpec.nextPrompt == nil {
-				continue
+		if patch.ImageGenerationPrompt != nil {
+			if boundID, _ := row["imageNodeId"].(string); boundID != "" {
+				if target := findCanvasNode(doc, boundID); target != nil && canvasNodeType(target) == "image" {
+					if synced, fields := syncBoundStoryboardNodeDraft(target, []string{oldImagePrompt, oldPlot}, *patch.ImageGenerationPrompt); synced {
+						result.SyncedNodeIDs = appendUniqueStoryboardID(result.SyncedNodeIDs, boundID)
+						title, _ := target["title"].(string)
+						result.AlsoChanged = writechange.Add(result.AlsoChanged, boundID, title, fields...)
+					} else {
+						result.SkippedNodeIDs = appendUniqueStoryboardID(result.SkippedNodeIDs, boundID)
+					}
+				}
 			}
-			boundID, _ := row[syncSpec.field].(string)
-			if boundID == "" {
-				continue
-			}
-			target := findCanvasNode(doc, boundID)
-			if target == nil || canvasNodeType(target) != syncSpec.kind {
-				continue
-			}
-			if synced, fields := syncBoundStoryboardNodeDraft(target, syncSpec.oldPrompt, oldPlot, *syncSpec.nextPrompt); synced {
-				result.SyncedNodeIDs = appendUniqueStoryboardID(result.SyncedNodeIDs, boundID)
-				title, _ := target["title"].(string)
-				result.AlsoChanged = writechange.Add(result.AlsoChanged, boundID, title, fields...)
-			} else {
-				result.SkippedNodeIDs = appendUniqueStoryboardID(result.SkippedNodeIDs, boundID)
+		}
+		if patch.VideoMotionPrompt != nil || patch.Dialogue != nil {
+			if boundID, _ := row["videoNodeId"].(string); boundID != "" {
+				if target := findCanvasNode(doc, boundID); target != nil && canvasNodeType(target) == "video" {
+					targetMeta, _ := target["metadata"].(map[string]any)
+					genAudio := storyboardVideoGeneratesAudio(targetMeta)
+					prevCompiled := compileStoryboardVideoPrompt(oldVideoPrompt, oldDialogue, genAudio)
+					prevCompiledFromPlot := compileStoryboardVideoPrompt(oldPlot, oldDialogue, genAudio)
+					nextMotion, _ := row["videoMotionPrompt"].(string)
+					nextDialogue, _ := row["dialogue"].(string)
+					nextCompiled := compileStoryboardVideoPrompt(nextMotion, nextDialogue, genAudio)
+					if patch.VideoMotionPrompt != nil || prevCompiled != nextCompiled {
+						if synced, fields := syncBoundStoryboardNodeDraft(target, []string{prevCompiled, oldVideoPrompt, prevCompiledFromPlot, oldPlot}, nextCompiled); synced {
+							result.SyncedNodeIDs = appendUniqueStoryboardID(result.SyncedNodeIDs, boundID)
+							title, _ := target["title"].(string)
+							result.AlsoChanged = writechange.Add(result.AlsoChanged, boundID, title, fields...)
+						} else {
+							result.SkippedNodeIDs = appendUniqueStoryboardID(result.SkippedNodeIDs, boundID)
+						}
+					}
+				}
 			}
 		}
 		result.Updated = append(result.Updated, StoryboardRowIdentity{ID: patch.RowID, ShotNumber: rowShotNumber(row)})
@@ -331,7 +340,7 @@ func isStoryboardRowOutput(edge map[string]any, scriptID, rowID string) bool {
 // 若节点草稿已被单独改为不同于原分镜提示词的内容，则保留节点手改稿并返回 false。
 // 返回值 second 是本次调用实际改到的草稿字段，按写入顺序去重；模板缓存等内部键的清理
 // 不列进回执，模型只需要知道用户可编辑的草稿字段变了。
-func syncBoundStoryboardNodeDraft(target map[string]any, oldPrompt, oldPlot, nextPrompt string) (bool, []string) {
+func syncBoundStoryboardNodeDraft(target map[string]any, priorCandidates []string, nextPrompt string) (bool, []string) {
 	meta, _ := target["metadata"].(map[string]any)
 	if meta == nil {
 		meta = map[string]any{}
@@ -343,10 +352,17 @@ func syncBoundStoryboardNodeDraft(target map[string]any, oldPrompt, oldPlot, nex
 	}
 	refPrefix, bodyDraft := splitStoryboardReferencePrefix(currentDraft)
 	trimmedBody := strings.TrimSpace(bodyDraft)
-	oldTrimmed := strings.TrimSpace(oldPrompt)
-	oldFallback := strings.TrimSpace(oldPlot)
 	nextTrimmed := strings.TrimSpace(nextPrompt)
-	if trimmedBody != "" && trimmedBody != oldTrimmed && trimmedBody != oldFallback && trimmedBody != nextTrimmed {
+	matched := trimmedBody == "" || trimmedBody == nextTrimmed
+	for _, prior := range priorCandidates {
+		if matched {
+			break
+		}
+		if trimmedBody == strings.TrimSpace(prior) {
+			matched = true
+		}
+	}
+	if !matched {
 		return false, nil
 	}
 	changed := []string{}
