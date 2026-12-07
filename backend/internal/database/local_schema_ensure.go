@@ -145,8 +145,40 @@ func ensureAgentOpRecordsTable(tx *gorm.DB) error {
 }
 
 func ensureAgentOpTurnIndex(tx *gorm.DB) error {
-	return ensureSQLiteIndex(tx, "agent_op_records", "idx_agent_op_records_turn_id",
-		"CREATE INDEX idx_agent_op_records_turn_id ON agent_op_records(turn_id)")
+	if err := ensureSQLiteIndex(tx, "agent_op_records", "idx_agent_op_records_turn_id",
+		"CREATE INDEX IF NOT EXISTS idx_agent_op_records_turn_id ON agent_op_records(turn_id)"); err != nil {
+		return err
+	}
+	return ensureAgentOpLookupIndex(tx)
+}
+
+func ensureAgentOpLookupIndex(tx *gorm.DB) error {
+	contract := sqliteIndexContract{
+		table:   "agent_op_records",
+		name:    "idx_agent_op_records_user_op_hash_created",
+		columns: []string{"user_id", "op", "payload_hash", "created_at"},
+		unique:  false,
+	}
+	valid, err := matchesSQLiteIndex(tx, contract)
+	if err != nil {
+		return err
+	}
+	if valid {
+		return nil
+	}
+	has, err := sqliteHasNamedIndex(tx, contract.table, contract.name)
+	if err != nil {
+		return err
+	}
+	if has {
+		if err := tx.Exec("DROP INDEX IF EXISTS " + contract.name).Error; err != nil {
+			return fmt.Errorf("重建本地数据库索引 %s: %w", contract.name, err)
+		}
+	}
+	if err := tx.Exec("CREATE INDEX IF NOT EXISTS idx_agent_op_records_user_op_hash_created ON agent_op_records(user_id, op, payload_hash, created_at)").Error; err != nil {
+		return fmt.Errorf("创建本地数据库索引 %s: %w", contract.name, err)
+	}
+	return nil
 }
 
 func ensureImageSubmissionsTable(tx *gorm.DB) error {

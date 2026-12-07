@@ -78,15 +78,16 @@ func (e *cliError) machineError() map[string]any {
 }
 
 type client struct {
-	mu           sync.Mutex
-	servingMCP   bool
-	fixedBaseURL bool
-	baseURL      string
-	clientID     string
-	token        string
-	ownerToken   string
-	desktopToken string
-	http         *http.Client
+	mu               sync.Mutex
+	servingMCP       bool
+	fixedBaseURL     bool
+	baseURL          string
+	clientID         string
+	token            string
+	ownerToken       string
+	desktopToken     string
+	maxResponseBytes int
+	http             *http.Client
 }
 
 type opDescriptor struct {
@@ -224,13 +225,9 @@ func (c *client) do(ctx context.Context, method, path string, body any) (json.Ra
 		return nil, &cliError{code: exitTransportFailure, reason: "transport_failed", msg: fmt.Sprintf("无法连接本地工作区 %s：%v", base, err)}
 	}
 	defer resp.Body.Close()
-	// 单段媒体最多 8 MiB，转成 base64 加上 JSON 约 11 MiB；上限要能放下一整段，超出时明确报错，不截断后再解析失败。
-	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxWorkspaceResponseBytes+1))
+	raw, readErr := readWorkspaceResponseBody(resp.Body, c.responseLimitBytes())
 	if readErr != nil {
-		return nil, &cliError{code: exitTransportFailure, reason: "read_failed", msg: readErr.Error()}
-	}
-	if len(raw) > maxWorkspaceResponseBytes {
-		return nil, &cliError{code: exitInternal, reason: "response_too_large", msg: "工作区返回的结果超过 24 MiB，请缩小媒体检查区间或减少检查模式"}
+		return nil, readErr
 	}
 	if resp.StatusCode == http.StatusOK {
 		var envelope struct {
@@ -322,8 +319,40 @@ func (c *client) callOp(opID, requestID string, params json.RawMessage) (json.Ra
 	return c.callOpCtx(context.Background(), opID, requestID, params)
 }
 
-// maxWorkspaceResponseBytes bounds one workspace JSON response read by the CLI.
-const maxWorkspaceResponseBytes = 24 << 20
+// maxWorkspaceResponseBytes is an intentional CLI safety ceiling for one
+// workspace JSON response (covers default 64 MiB canvases plus JSON envelope
+// overhead; workspaces configured above that should use canvas.digest or
+// canvas.nodes.get).
+const maxWorkspaceResponseBytes = 128 << 20
+
+func (c *client) responseLimitBytes() int {
+	if c != nil && c.maxResponseBytes > 0 {
+		return c.maxResponseBytes
+	}
+	return maxWorkspaceResponseBytes
+}
+
+func readWorkspaceResponseBody(r io.Reader, limit int) ([]byte, error) {
+	if limit <= 0 {
+		limit = maxWorkspaceResponseBytes
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(r, int64(limit)+1))
+	if readErr != nil {
+		return nil, &cliError{code: exitTransportFailure, reason: "read_failed", msg: readErr.Error()}
+	}
+	if len(raw) > limit {
+		limitMiB := limit / (1 << 20)
+		if limitMiB <= 0 {
+			limitMiB = maxWorkspaceResponseBytes / (1 << 20)
+		}
+		return nil, &cliError{
+			code:   exitInternal,
+			reason: "response_too_large",
+			msg:    fmt.Sprintf("工作区返回的结果超过 %d MiB；超大画布请改用 canvas.digest 概览或 canvas.nodes.get 按节点读取，媒体检查请缩小区间或减少检查模式", limitMiB),
+		}
+	}
+	return raw, nil
+}
 
 func (c *client) callOpCtx(ctx context.Context, opID, requestID string, params json.RawMessage) (json.RawMessage, error) {
 	body := map[string]any{"opId": requestID, "params": json.RawMessage(params)}

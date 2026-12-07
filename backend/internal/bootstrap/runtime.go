@@ -156,6 +156,13 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 		cleanupDB()
 		return nil, err
 	}
+	if compactReport, compactErr := operations.CompactAgentOpRecordsOnStartup(db); compactErr != nil {
+		log.Printf("compact_agent_op_records_failed err=%v", compactErr)
+	} else if compactReport.RowsCompacted > 0 || compactReport.RowsPruned > 0 || compactReport.RanFullVacuum || compactReport.RanIncremental {
+		log.Printf("compact_agent_op_records compacted=%d pruned=%d freedBytes=%d autoVacuum=%d fullVacuum=%v incremental=%v",
+			compactReport.RowsCompacted, compactReport.RowsPruned, compactReport.BytesFreedEstimate,
+			compactReport.AutoVacuumMode, compactReport.RanFullVacuum, compactReport.RanIncremental)
+	}
 	if ro, roErr := database.OpenReadOnly(db); roErr != nil {
 		log.Printf("打开只读数据库连接池失败，继续使用单连接读取: %v", roErr)
 	} else {

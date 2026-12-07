@@ -155,10 +155,11 @@ func TestSchemaRepairV8MissingDiagnosticsAndRecovery(t *testing.T) {
 func TestSchemaReadinessRejectsIncompleteRecoveryAndFalseUniqueIndex(t *testing.T) {
 	for name, damage := range map[string][]string{
 		"recovery-column":           {"ALTER TABLE image_submissions DROP COLUMN response_accepted"},
-		"agent-column":              {"ALTER TABLE agent_op_records DROP COLUMN payload_hash"},
+		"agent-column":              {"DROP INDEX idx_agent_op_records_user_op_hash_created", "ALTER TABLE agent_op_records DROP COLUMN payload_hash"},
+		"agent-lookup-index":        {"DROP INDEX idx_agent_op_records_user_op_hash_created"},
 		"false-unique-index":        {"DROP INDEX idx_tasks_user_client_op", "CREATE INDEX idx_tasks_user_client_op ON tasks(user_id,client_operation_id)"},
 		"image-missing-primary-key": {"CREATE TABLE image_copy AS SELECT * FROM image_submissions", "DROP TABLE image_submissions", "ALTER TABLE image_copy RENAME TO image_submissions"},
-		"agent-missing-primary-key": {"CREATE TABLE agent_copy AS SELECT * FROM agent_op_records", "DROP TABLE agent_op_records", "ALTER TABLE agent_copy RENAME TO agent_op_records", "CREATE INDEX idx_agent_op_records_turn_id ON agent_op_records(turn_id)"},
+		"agent-missing-primary-key": {"CREATE TABLE agent_copy AS SELECT * FROM agent_op_records", "DROP TABLE agent_op_records", "ALTER TABLE agent_copy RENAME TO agent_op_records", "CREATE INDEX idx_agent_op_records_turn_id ON agent_op_records(turn_id)", "CREATE INDEX idx_agent_op_records_user_op_hash_created ON agent_op_records(user_id,op,payload_hash,created_at)"},
 		"tasks-missing-primary-key": {"CREATE TABLE task_copy AS SELECT * FROM tasks", "DROP TABLE tasks", "ALTER TABLE task_copy RENAME TO tasks", "CREATE UNIQUE INDEX idx_tasks_user_client_op ON tasks(user_id,client_operation_id)"},
 	} {
 		t.Run(name, func(t *testing.T) {

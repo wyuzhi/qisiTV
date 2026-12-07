@@ -94,11 +94,43 @@ func Open(config Config) (*gorm.DB, error) {
 			}
 			dsn = config.DataDir + "/open_ai_canvas.db?_busy_timeout=5000&_journal_mode=WAL&_foreign_keys=on&_synchronous=NORMAL"
 		}
-		return gorm.Open(sqlite.Open(dsn), &gorm.Config{
+		db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{
 			Logger: gormLogger(),
 		})
+		if err != nil {
+			return nil, err
+		}
+		enableIncrementalAutoVacuumOnFreshSQLite(db)
+		return db, nil
 	default:
 		return nil, fmt.Errorf("不支持的数据库驱动：%s", driver)
+	}
+}
+
+// enableIncrementalAutoVacuumOnFreshSQLite turns on INCREMENTAL auto_vacuum for
+// newly created empty SQLite files before any tables are created, without
+// touching or vacuuming existing populated databases.
+func enableIncrementalAutoVacuumOnFreshSQLite(db *gorm.DB) {
+	if db == nil {
+		return
+	}
+	var autoVacuum int
+	if err := db.Raw("PRAGMA auto_vacuum").Scan(&autoVacuum).Error; err != nil || autoVacuum != 0 {
+		return
+	}
+	var objectCount int64
+	if err := db.Raw("SELECT COUNT(*) FROM sqlite_master").Scan(&objectCount).Error; err != nil || objectCount != 0 {
+		return
+	}
+	var pageCount int64
+	if err := db.Raw("PRAGMA page_count").Scan(&pageCount).Error; err != nil || pageCount > 1 {
+		return
+	}
+	if err := db.Exec("PRAGMA auto_vacuum = INCREMENTAL").Error; err != nil {
+		return
+	}
+	if pageCount > 0 {
+		_ = db.Exec("VACUUM").Error
 	}
 }
 
