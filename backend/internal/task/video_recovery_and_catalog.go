@@ -354,7 +354,7 @@ func RecoverManagedToolTaskForUser(ctx context.Context, deps ManagedToolRecovery
 	}
 	if task.Status == model.TaskStatusSucceeded {
 		if err := deps.Deliver(*task); err != nil {
-			return nil, err
+			return nil, mapRecoveryError(err)
 		}
 		return deps.ReloadTask(user, id)
 	}
@@ -373,7 +373,7 @@ func RecoverManagedToolTaskForUser(ctx context.Context, deps ManagedToolRecovery
 	_ = deps.Repo.ResetTaskRecoveryBackoff(user, id)
 	result, err := deps.QueryFailed(ctx, user, id)
 	if err != nil {
-		return nil, err
+		return nil, mapRecoveryError(err)
 	}
 	if !result.Recovered {
 		return nil, kernel.BadAuthRequest("原" + label + "任务仍在处理中，请稍后取回原结果")

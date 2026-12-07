@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"infinite-canvas/backend/internal/beeftv"
 	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
@@ -127,6 +128,15 @@ func mapRecoveryError(err error) error {
 			Message:   outbound.ResumableConnectionDropMessage,
 			Retryable: true,
 			Cause:     err,
+		}
+	}
+	if beeftv.IsTerminalMediaTaskError(err) {
+		return &kernel.AppError{
+			Status:  kernel.CodeInvalidArgument,
+			Code:    kernel.CodeInvalidArgument,
+			Reason:  kernel.ReasonInvalidArgument,
+			Message: RecoveryAttemptError(err),
+			Cause:   err,
 		}
 	}
 	return err

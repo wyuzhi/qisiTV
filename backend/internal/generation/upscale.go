@@ -437,7 +437,12 @@ func QueryUpscaleResult(ctx context.Context, input Input, id string) (map[string
 	case "queued", "in_progress", "cancelling", "unknown":
 		return nil, status, nil
 	case "failed", "cancelled":
-		return nil, status, errors.New("超分任务未完成，请查看任务详情")
+		category := "async_failed"
+		if status == "cancelled" {
+			category = "cancelled"
+		}
+		const msg = "超分任务未完成，请查看任务详情"
+		return nil, status, &beeftv.MediaTaskError{Code: "media_generation_failed", Category: category, TaskID: id, Message: msg, UserMessage: msg}
 	case "completed":
 	default:
 		return nil, status, StatePendingError{TaskID: id, Cause: fmt.Errorf("unknown upscale status")}

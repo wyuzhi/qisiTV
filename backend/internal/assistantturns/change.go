@@ -23,6 +23,13 @@ func isNonCanvasMutationOp(op string) bool {
 	}
 }
 
+func receiptRequiresCanvasID(op string, payload map[string]any) bool {
+	if strings.HasPrefix(op, "canvas.") {
+		return true
+	}
+	return op == "asset.entity.upsert" && payload["placedOnCanvas"] == true
+}
+
 func changeFromReceipts(record Record, receipts []model.AgentOpRecord) (*Change, error) {
 	if len(record.CanvasSnapshots) > 0 {
 		groups := map[string][]model.AgentOpRecord{}
@@ -30,19 +37,21 @@ func changeFromReceipts(record Record, receipts []model.AgentOpRecord) (*Change,
 			if isNonCanvasMutationOp(receipt.Op) {
 				continue
 			}
-			var p struct {
-				CanvasID string `json:"canvasId"`
-			}
-			if json.Unmarshal([]byte(receipt.ResultJSON), &p) != nil {
+			var payload map[string]any
+			if json.Unmarshal([]byte(receipt.ResultJSON), &payload) != nil {
 				return nil, errCorruptStored()
 			}
-			if p.CanvasID == "" {
+			got, _ := payload["canvasId"].(string)
+			if got == "" {
+				if receiptRequiresCanvasID(receipt.Op, payload) {
+					return nil, errors.New("助手操作回执的画布归属不一致，已保留撤销快照")
+				}
 				continue
 			}
-			if _, ok := record.CanvasSnapshots[p.CanvasID]; !ok {
+			if _, ok := record.CanvasSnapshots[got]; !ok {
 				return nil, errors.New("助手回执缺少目标画布快照")
 			}
-			groups[p.CanvasID] = append(groups[p.CanvasID], receipt)
+			groups[got] = append(groups[got], receipt)
 		}
 		ids := make([]string, 0, len(groups))
 		for id := range groups {
@@ -97,14 +106,21 @@ func changeFromReceipts(record Record, receipts []model.AgentOpRecord) (*Change,
 		if receipt.Op == "asset.entity.upsert" && payload["placedOnCanvas"] != true {
 			continue
 		}
-		if got, _ := payload["canvasId"].(string); got != record.CanvasID {
+		got, _ := payload["canvasId"].(string)
+		if got == "" {
+			if !receiptRequiresCanvasID(receipt.Op, payload) {
+				continue
+			}
+			return nil, errors.New("助手操作回执的画布归属不一致，已保留撤销快照")
+		}
+		if got != record.CanvasID {
 			return nil, errors.New("助手操作回执的画布归属不一致，已保留撤销快照")
 		}
 		if receipt.Op == "canvas.edge.create" && payload["created"] != true {
 			continue
 		}
-		revision, ok := jsonWholeNumber(payload["revision"])
-		if !ok || revision <= record.RevisionBefore {
+		revision, hasRevision := jsonWholeNumber(payload["revision"])
+		if !hasRevision || revision <= record.RevisionBefore {
 			continue
 		}
 		steps = append(steps, step{revision: revision, opID: receipt.OpID, op: receipt.Op, payload: payload})

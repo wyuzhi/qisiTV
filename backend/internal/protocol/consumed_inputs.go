@@ -110,6 +110,17 @@ func AnalyzeProviderConsumedInputs(provider ManifestProvider) *ConsumedInputs {
 		analyzer.result.FirstFrame = true
 		analyzer.result.LastFrame = true
 	}
+	// manifestRequestValues embeds request.Images (image_url), request.Videos
+	// (video_url), and request.Audios (audio_url) into request.messages. Text
+	// protocols that forward request.messages intact (directly or via $filter,
+	// without $map-projecting message.content into text-only parts) therefore
+	// consume multimodal references on the wire.
+	if containsCapability(provider.Capabilities, CapabilityText) && analyzer.result.Messages && !analyzer.mappedMessages {
+		analyzer.result.Images = true
+		analyzer.result.MultiImage = true
+		analyzer.result.Videos = true
+		analyzer.result.Audios = true
+	}
 	return &analyzer.result
 }
 
@@ -268,6 +279,7 @@ type consumedInputAnalyzer struct {
 	matchedFirstFrame    bool
 	matchedLastFrame     bool
 	matchedReferenceRole bool
+	mappedMessages       bool
 }
 
 func (a *consumedInputAnalyzer) walkOperation(op ManifestOperation) {
@@ -424,6 +436,9 @@ func (a *consumedInputAnalyzer) walkOperator(op string, operand any, scope map[s
 			kind := a.inferMediaListKind(from, scope)
 			if kind == "images" && op != "$filter" && !singleSelect {
 				a.result.MultiImage = true
+			}
+			if kind == "messages" && op != "$filter" {
+				a.mappedMessages = true
 			}
 			a.walkValue(from, scope, singleSelect, inComparison)
 			childScope := cloneStringMap(scope)
@@ -644,6 +659,8 @@ func (a *consumedInputAnalyzer) inferMediaListKind(expr any, scope map[string]st
 				return "videos"
 			case path == "request.audios":
 				return "audios"
+			case path == "request.messages":
+				return "messages"
 			case strings.HasPrefix(path, "vars."):
 				name := strings.TrimPrefix(path, "vars.")
 				return a.varKinds[name]

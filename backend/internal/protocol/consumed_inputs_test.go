@@ -153,6 +153,46 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 				}
 			},
 		},
+		{
+			file: "openai-chat-completions.beeftv-plugin", id: "chat-completion",
+			check: func(t *testing.T, got *ConsumedInputs) {
+				if !got.Messages || !got.Images || !got.MultiImage || !got.Videos || !got.Audios {
+					t.Fatalf("openai-chat-completions consumed = %+v, want multimodal messages support", got)
+				}
+			},
+		},
+		{
+			file: "gemini-openai-compat.beeftv-plugin", id: "gemini-openai-compat",
+			check: func(t *testing.T, got *ConsumedInputs) {
+				if !got.Messages || !got.Images || !got.MultiImage || !got.Videos || !got.Audios {
+					t.Fatalf("gemini-openai-compat consumed = %+v, want multimodal messages support", got)
+				}
+			},
+		},
+		{
+			file: "openai-responses.beeftv-plugin", id: "openai-response",
+			check: func(t *testing.T, got *ConsumedInputs) {
+				if !got.Messages || !got.Images || !got.MultiImage || !got.Videos || !got.Audios {
+					t.Fatalf("openai-responses consumed = %+v, want multimodal messages support", got)
+				}
+			},
+		},
+		{
+			file: "anthropic-messages.beeftv-plugin", id: "claude-api",
+			check: func(t *testing.T, got *ConsumedInputs) {
+				if !got.Messages || !got.Images || !got.MultiImage || !got.Videos || !got.Audios {
+					t.Fatalf("anthropic-messages consumed = %+v, want multimodal messages support", got)
+				}
+			},
+		},
+		{
+			file: "google-gemini-generate-content.beeftv-plugin", id: "gemini-generate-content",
+			check: func(t *testing.T, got *ConsumedInputs) {
+				if !got.Messages || got.Images || got.MultiImage || got.Videos || got.Audios {
+					t.Fatalf("gemini-generate-content consumed = %+v, $map text-only projection must not claim multimodal inputs", got)
+				}
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.id, func(t *testing.T) {
@@ -431,6 +471,54 @@ func TestValidateConsumedRequestInputsRejectsSilentDrops(t *testing.T) {
 		}})
 		if err == nil || !strings.Contains(err.Error(), "蒙版") {
 			t.Fatalf("expected mask rejection, got %v", err)
+		}
+	})
+
+	t.Run("openai-chat-completions accepts reference video and image inside messages while text-only mapped protocol rejects video", func(t *testing.T) {
+		chat := officialPackageAdapter(t, "openai-chat-completions.beeftv-plugin", "chat-completion")
+		create, err := chat.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+			Capability: CapabilityText,
+			Model:      "wand-vega-vl-1.0-pro",
+			Prompt:     "请反推这个视频的提示词",
+			Images:     []MediaReference{{URL: "https://example.com/frame.png"}},
+			Videos:     []MediaReference{{URL: "https://example.com/clip.mp4"}},
+		}})
+		if err != nil {
+			t.Fatalf("openai-chat-completions must allow multimodal video+image text request, got %v", err)
+		}
+		body := manifestTestBody(t, create)
+		messages, _ := body["messages"].([]any)
+		if len(messages) != 1 {
+			t.Fatalf("messages = %#v, want 1 user message", body["messages"])
+		}
+		userMsg, _ := messages[0].(map[string]any)
+		parts, _ := userMsg["content"].([]any)
+		var sawImage, sawVideo bool
+		for _, raw := range parts {
+			part, _ := raw.(map[string]any)
+			switch part["type"] {
+			case "image_url":
+				if urlMap, _ := part["image_url"].(map[string]any); urlMap["url"] == "https://example.com/frame.png" {
+					sawImage = true
+				}
+			case "video_url":
+				if urlMap, _ := part["video_url"].(map[string]any); urlMap["url"] == "https://example.com/clip.mp4" {
+					sawVideo = true
+				}
+			}
+		}
+		if !sawImage || !sawVideo {
+			t.Fatalf("serialized chat messages missing multimodal parts: %#v", parts)
+		}
+
+		geminiNative := officialPackageAdapter(t, "google-gemini-generate-content.beeftv-plugin", "gemini-generate-content")
+		if _, err := geminiNative.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+			Capability: CapabilityText,
+			Model:      "gemini-2.5-flash",
+			Prompt:     "请反推这个视频的提示词",
+			Videos:     []MediaReference{{URL: "https://example.com/clip.mp4"}},
+		}}); err == nil || !strings.Contains(err.Error(), "参考视频") {
+			t.Fatalf("text-only mapped protocol must still reject reference video, got %v", err)
 		}
 	})
 

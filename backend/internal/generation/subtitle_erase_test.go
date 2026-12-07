@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -1051,5 +1052,61 @@ func TestSmartEraseModesMovAndSubtitlesMetadata(t *testing.T) {
 	fallbackSubs, _ := managedFallback["metadata"].(map[string]any)["subtitles"].(map[string]string)
 	if fallbackSubs["origin_text"] == "" || fallbackSubs["translated_text"] == "" {
 		t.Fatalf("expected fallback /subtitles fetch for managed result, got %#v", managedFallback["metadata"])
+	}
+}
+
+func TestQuerySubtitleEraseResultPreservesPendingAndTerminalMediaTaskErrors(t *testing.T) {
+	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/video-subtitle-erase/tasks/erase-pending":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"task_id": "erase-pending",
+				"status":  "failed",
+				"error": map[string]any{
+					"code":    "media_result_unknown",
+					"message": "结果待确认",
+				},
+			})
+		case "/v1/video-subtitle-erase/tasks/erase-failed":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"task_id": "erase-failed",
+				"status":  "failed",
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	ctx := WithRuntime(context.Background(), taskRuntime(func(r *Runtime) {
+		r.Endpoints.BeefTVVideoBaseURL = srv.URL
+	}))
+	input := Input{
+		Mode:   "video",
+		Config: Config{BaseURL: srv.URL, APIKey: "k", Model: SubtitleEraseModelName},
+	}
+
+	_, status, pendingErr := QuerySubtitleEraseResult(ctx, input, "erase-pending")
+	if status != "failed" || pendingErr == nil {
+		t.Fatalf("expected failed status + pending error, got status=%q err=%v", status, pendingErr)
+	}
+	if beeftv.IsTerminalMediaTaskError(pendingErr) {
+		t.Fatalf("pending media_result_unknown must NOT become terminal MediaTaskError: %#v", pendingErr)
+	}
+	if !ClassifyError(pendingErr).Uncertain {
+		t.Fatalf("pending error should classify as uncertain, got %+v", ClassifyError(pendingErr))
+	}
+
+	_, status, terminalErr := QuerySubtitleEraseResult(ctx, input, "erase-failed")
+	if status != "failed" || terminalErr == nil {
+		t.Fatalf("expected failed status + terminal error, got status=%q err=%v", status, terminalErr)
+	}
+	if !beeftv.IsTerminalMediaTaskError(terminalErr) {
+		t.Fatalf("plain failed status should produce terminal MediaTaskError, got %T: %v", terminalErr, terminalErr)
+	}
+	if got := ClassifyError(terminalErr).UserMessage(); !strings.Contains(got, "未完成") {
+		t.Fatalf("expected bespoke user message, got %q", got)
 	}
 }

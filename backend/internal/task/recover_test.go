@@ -3,9 +3,12 @@ package task
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"infinite-canvas/backend/internal/beeftv"
+	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/repository"
 )
@@ -299,5 +302,62 @@ func TestManualRecoveryPopulatesTransientLastErrorWithoutSchemaMigration(t *test
 	}
 	if gotImage.RecoveryLastError != "下载连接失败，TLS 握手未完成" {
 		t.Fatalf("expected translated image TLS handshake error, got %q", gotImage.RecoveryLastError)
+	}
+}
+
+func TestRecoverManagedToolTaskMapsTerminalMediaFailureTo400AndKeepsPendingUnwrapped(t *testing.T) {
+	_, db, _ := specializedSQLite(t, nil)
+	repo := repository.New(db)
+	task := model.Task{
+		ID:                "managed-upscale-fail",
+		UserID:            "user-1",
+		ProjectID:         "canvas-1",
+		Type:              "canvas_video",
+		Status:            model.TaskStatusFailed,
+		ProviderRequestID: "up-1",
+	}
+	if err := db.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	run := func(queryErr error) error {
+		_, err := RecoverManagedToolTaskForUser(context.Background(), ManagedToolRecoveryDeps{
+			Repo:          repo,
+			Deliver:       func(model.Task) error { return nil },
+			ReloadTask:    repo.TaskForUser,
+			ProjectTask:   func(t model.Task) *model.Task { return &t },
+			HydrateReqID:  func(*model.Task) {},
+			HasManagedRef: func(context.Context, model.Task) (bool, error) { return true, nil },
+			RecordMissing: func(*model.Task, string) {},
+			QueryFailed:   func(context.Context, string, string) (*ProviderTaskQueryResult, error) { return nil, queryErr },
+		}, "user-1", task.ID, "超分", func(model.Task) bool { return true })
+		return err
+	}
+
+	terminalErr := run(&beeftv.MediaTaskError{
+		Code:        "media_generation_failed",
+		Category:    "upstream",
+		Message:     "upstream upscale failed",
+		UserMessage: "超分处理失败，本次未扣费",
+	})
+	var appErr *kernel.AppError
+	if !errors.As(terminalErr, &appErr) || appErr.Status != kernel.CodeInvalidArgument || appErr.Reason != kernel.ReasonInvalidArgument {
+		t.Fatalf("expected 400 AppError for terminal MediaTaskError, got %T: %v", terminalErr, terminalErr)
+	}
+	if !strings.Contains(appErr.Message, "超分处理失败") {
+		t.Fatalf("expected user-facing message, got %q", appErr.Message)
+	}
+
+	pendingRaw := &beeftv.MediaTaskError{
+		Code:    "media_result_unknown",
+		Message: "结果待确认",
+	}
+	pendingErr := run(pendingRaw)
+	var pendingAppErr *kernel.AppError
+	if errors.As(pendingErr, &pendingAppErr) {
+		t.Fatalf("pending MediaTaskError must not be converted to terminal 400 AppError: %+v", pendingAppErr)
+	}
+	if !errors.Is(pendingErr, pendingRaw) {
+		t.Fatalf("expected original pending error, got %v", pendingErr)
 	}
 }

@@ -27,6 +27,7 @@ import { mediaResultMetadata } from "@/lib/canvas/canvas-node-semantics";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { formatMaskEditPrompt, imageEditOutputGroups, imageEditPlan } from "@/lib/canvas/canvas-image-edit-plan";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { resolveReversePromptModel } from "@/lib/media-review-model";
 import { defaultImageParamsForModel, normalizeMaskEditQuality, normalizeMaskEditSize, resolveMaskEditModel } from "@/lib/model-selection";
 import { navigateToSettings } from "@/lib/settings-navigation";
 import { resourceIdFromStorageKey } from "@/services/api/resources";
@@ -137,14 +138,15 @@ export function useCanvasImageTools({
             message.warning(isVideo ? "视频节点为空，无法反推提示词" : "图片节点为空，无法反推提示词");
             return;
         }
-        const { textNode, resultNode, connections } = buildReversePromptNodePair(node, effectiveConfig.textModel || effectiveConfig.model || defaultConfig.textModel);
+        const reverseModel = resolveReversePromptModel(effectiveConfig, isVideo ? "video" : "image", defaultConfig.textModel);
+        const { textNode, resultNode, connections } = buildReversePromptNodePair(node, reverseModel);
         setNodes((current) => [...current, textNode, resultNode]);
         setConnections((current) => [...current, ...connections]);
         pageUi.getState().setSelectedNodeIds(new Set([resultNode.id]));
         pageUi.getState().setSelectedConnectionId(null);
         pageUi.getState().setDialogNodeId(resultNode.id);
         pageUi.getState().setContextMenu(null);
-    }, [pageUi, projectId, effectiveConfig.model, effectiveConfig.textModel, message, setConnections, setNodes]);
+    }, [pageUi, projectId, effectiveConfig, message, setConnections, setNodes]);
 
     const openPortraitTextureEditor = useCallback((node: CanvasNodeData) => {
         if (node.type !== CanvasNodeType.Image || !node.metadata?.content) {

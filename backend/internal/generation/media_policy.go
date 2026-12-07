@@ -60,6 +60,9 @@ func mediaPolicyForKind(ctx context.Context, input Input, kind string, policy Me
 	if policy.KeepLocal {
 		return policy // Provider-owned upload flows must retain their local bytes.
 	}
+	if managedConnection(input.Config) && input.Mode == "text" && (kind == "video" || kind == "audio") {
+		return MediaHydrationPolicy{KeepLocal: true}
+	}
 	if kind == "mask" {
 		if input.Mode == "image" && strings.TrimSpace(input.Config.InterfaceType) == string(model.ChannelInterfaceOpenAIImage) {
 			return MediaHydrationPolicy{} // OpenAI Images sends the mask as multipart bytes.

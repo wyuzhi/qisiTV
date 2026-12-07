@@ -916,3 +916,97 @@ func TestStoryboardRowUpdateReceiptEdgesReconstructAndUndo(t *testing.T) {
 		t.Fatalf("undo restore: %#v", restored)
 	}
 }
+
+func TestFinalizeAndHistoryIgnoreNonCanvasMutationReceipts(t *testing.T) {
+	t.Run("non-canvas write ops settle cleanly without corrupting history", func(t *testing.T) {
+		fx := openTurnFixture(t)
+		turnID := "aabbccdd11223370"
+		if _, err := fx.turns.Begin(fx.userID, fx.canvasID, turnID, assistantturns.Input{}); err != nil {
+			t.Fatal(err)
+		}
+		fx.receipt(t, turnID, "op-settings", "workspace.settings.update", map[string]any{"updated": true})
+		fx.receipt(t, turnID, "op-channel", "workspace.channel.upsert", map[string]any{"revision": 2, "channel": map[string]any{"id": "beeftv"}})
+		fx.receipt(t, turnID, "op-attach", "conversation.message.attach", map[string]any{"revision": 3, "attached": true})
+		openState, err := fx.turns.History(fx.userID, fx.canvasID, turnID)
+		if err != nil {
+			t.Fatalf("open history failed on non-canvas receipts: %v", err)
+		}
+		if openState == nil || openState.Change != nil {
+			t.Fatalf("unexpected open change for non-canvas receipts: %+v", openState)
+		}
+		if err := fx.turns.Finalize(turnID); err != nil {
+			t.Fatalf("finalize failed on non-canvas receipts: %v", err)
+		}
+		rec, err := fx.turns.Load(turnID)
+		if err != nil || rec.State != assistantturns.StateSettled {
+			t.Fatalf("turn did not settle: rec=%+v err=%v", rec, err)
+		}
+		settledState, err := fx.turns.History(fx.userID, fx.canvasID, turnID)
+		if err != nil || settledState == nil || settledState.Change != nil {
+			t.Fatalf("settled history = %+v err=%v", settledState, err)
+		}
+	})
+
+	t.Run("mixed non-canvas and canvas receipts settle and undo canvas edits", func(t *testing.T) {
+		fx := openTurnFixture(t)
+		before := fx.readCanvas(t)
+		turnID := "aabbccdd11223371"
+		if _, err := fx.turns.Begin(fx.userID, fx.canvasID, turnID, assistantturns.Input{}); err != nil {
+			t.Fatal(err)
+		}
+		fx.receipt(t, turnID, "op-settings", "workspace.settings.update", map[string]any{"updated": true})
+		after := fx.appendNode(t, "n2")
+		fx.receipt(t, turnID, "op-create", "canvas.nodes.create", map[string]any{
+			"canvasId": fx.canvasID,
+			"revision": after,
+			"created":  []any{map[string]any{"id": "n2"}},
+		})
+		if err := fx.turns.Finalize(turnID); err != nil {
+			t.Fatalf("finalize mixed turn failed: %v", err)
+		}
+		state, err := fx.turns.History(fx.userID, fx.canvasID, turnID)
+		if err != nil || state == nil || state.Change == nil || !reflect.DeepEqual(state.Change.CreatedNodeIDs, []string{"n2"}) {
+			t.Fatalf("mixed turn history = %+v err=%v", state, err)
+		}
+		if _, err := fx.turns.Undo(fx.userID, fx.canvasID, turnID); err != nil {
+			t.Fatalf("undo mixed turn failed: %v", err)
+		}
+		if !reflect.DeepEqual(fx.readCanvas(t)["nodes"], before["nodes"]) {
+			t.Fatalf("undo did not restore nodes: %#v", fx.readCanvas(t)["nodes"])
+		}
+	})
+
+	t.Run("canvas receipt without canvasId and foreign canvasId still fail closed", func(t *testing.T) {
+		fx := openTurnFixture(t)
+		missingCanvasTurn := "aabbccdd11223372"
+		if _, err := fx.turns.Begin(fx.userID, fx.canvasID, missingCanvasTurn, assistantturns.Input{}); err != nil {
+			t.Fatal(err)
+		}
+		fx.receipt(t, missingCanvasTurn, "op-bad-canvas", "canvas.node.update", map[string]any{"nodeId": "n1"})
+		if err := fx.turns.Finalize(missingCanvasTurn); err == nil {
+			t.Fatal("canvas.* receipt without canvasId must fail finalize")
+		}
+		rec, err := fx.turns.Load(missingCanvasTurn)
+		if err != nil || rec.State != assistantturns.StateOpen {
+			t.Fatalf("failed finalize must keep turn open: rec=%+v err=%v", rec, err)
+		}
+
+		foreignCanvasTurn := "aabbccdd11223373"
+		if _, err := fx.turns.Begin(fx.userID, fx.canvasID, foreignCanvasTurn, assistantturns.Input{}); err != nil {
+			t.Fatal(err)
+		}
+		fx.receipt(t, foreignCanvasTurn, "op-foreign", "workspace.settings.update", map[string]any{"canvasId": "other-canvas"})
+		if err := fx.turns.Finalize(foreignCanvasTurn); err == nil {
+			t.Fatal("receipt with foreign canvasId must fail finalize")
+		}
+
+		placedAssetTurn := "aabbccdd11223374"
+		if _, err := fx.turns.Begin(fx.userID, fx.canvasID, placedAssetTurn, assistantturns.Input{}); err != nil {
+			t.Fatal(err)
+		}
+		fx.receipt(t, placedAssetTurn, "op-placed-asset", "asset.entity.upsert", map[string]any{"placedOnCanvas": true, "revision": 2})
+		if err := fx.turns.Finalize(placedAssetTurn); err == nil {
+			t.Fatal("placed asset.entity.upsert without canvasId must fail finalize")
+		}
+	})
+}

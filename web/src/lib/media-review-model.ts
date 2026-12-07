@@ -1,4 +1,4 @@
-import { encodeChannelModel, normalizeModelOptionValue, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
+import { encodeChannelModel, normalizeModelOptionValue, resolveModelChannel, modelOptionName, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
 
 // Pre-migration official review profile defaults, used ONLY when a saved profile
 // has neither explicit inputModalities nor explicit capabilityConfig.text limits.
@@ -32,19 +32,9 @@ function legacyOfficialReviewModalities(channel: Pick<ModelChannel, "modelAliase
     return [];
 }
 
-/**
- * Derives supported multimodal review input modalities strictly from
- * `inputModalities ∪ capabilityConfig.text.references.{maxImages,maxVideos,maxAudios}`,
- * with pre-refresh official fallback only when neither capability metadata source is present.
- */
-export function mediaReviewModalitiesForProfile(
-    channel: Pick<ModelChannel, "modelAliases">,
-    profile: ChannelProfile | undefined,
-): ReviewModality[] {
-    if (!profile || profile.capability !== "text") return [];
-    const protocol = (profile.protocol?.trim() || "chat-completion");
-    if (protocol !== "chat-completion") return [];
-
+function profileDeclaredInputModalities(channel: Pick<ModelChannel, "modelAliases">, profile: ChannelProfile | undefined): { declared: boolean; modalities: ReviewModality[] } {
+    if (!profile || profile.capability !== "text") return { declared: false, modalities: [] };
+    const declared = Boolean((profile.inputModalities && profile.inputModalities.length > 0) || profile.capabilityConfig?.text);
     const modalities = new Set<ReviewModality>();
     for (const raw of profile.inputModalities || []) {
         const normalized = normalizeReviewModality(String(raw || ""));
@@ -61,7 +51,22 @@ export function mediaReviewModalitiesForProfile(
             modalities.add(fallback);
         }
     }
-    return Array.from(modalities);
+    return { declared, modalities: Array.from(modalities) };
+}
+
+/**
+ * Derives supported multimodal review input modalities strictly from
+ * `inputModalities ∪ capabilityConfig.text.references.{maxImages,maxVideos,maxAudios}`,
+ * with pre-refresh official fallback only when neither capability metadata source is present.
+ */
+export function mediaReviewModalitiesForProfile(
+    channel: Pick<ModelChannel, "modelAliases">,
+    profile: ChannelProfile | undefined,
+): ReviewModality[] {
+    if (!profile || profile.capability !== "text") return [];
+    const protocol = (profile.protocol?.trim() || "chat-completion");
+    if (protocol !== "chat-completion") return [];
+    return profileDeclaredInputModalities(channel, profile).modalities;
 }
 
 export function mediaReviewModelOptions(config: AiConfig): string[] {
@@ -85,4 +90,54 @@ export function mediaReviewModelOptions(config: AiConfig): string[] {
 export function normalizeMediaReviewModel(config: AiConfig, value: unknown): string {
     const candidate = normalizeModelOptionValue(value, config.channels);
     return mediaReviewModelOptions(config).includes(candidate) ? candidate : "";
+}
+
+function modelInputModalities(config: AiConfig, value: unknown): { normalized: string; declared: boolean; modalities: ReviewModality[] } {
+    const normalized = normalizeModelOptionValue(value, config.channels || []);
+    if (!normalized) return { normalized: "", declared: false, modalities: [] };
+    const channel = resolveModelChannel(config, normalized);
+    if (!channel || channel.enabled === false) return { normalized: "", declared: false, modalities: [] };
+    const name = modelOptionName(normalized);
+    if (channel.models.length > 0 && !channel.models.includes(name)) return { normalized: "", declared: false, modalities: [] };
+    const profile = channel.modelProfiles?.find((item) => item.model === name);
+    const protocol = (profile?.protocol || "").trim().toLowerCase();
+    if (protocol === "gemini-generate-content" || protocol === "google-gemini-generate-content") {
+        return { normalized, declared: true, modalities: [] };
+    }
+    const info = profileDeclaredInputModalities(channel, profile);
+    return { normalized, ...info };
+}
+
+function firstModelSupportingModality(config: AiConfig, modality: ReviewModality): string {
+    for (const option of mediaReviewModelOptions(config)) {
+        if (modelInputModalities(config, option).modalities.includes(modality)) {
+            return option;
+        }
+    }
+    return "";
+}
+
+/**
+ * Picks the default model for canvas image/video reverse-prompt nodes.
+ * Video reverse-prompt prefers the configured multimodal review model (or any
+ * video-capable model) over a text-only default textModel; image reverse-prompt
+ * keeps textModel unless it explicitly declares itself text-only while a
+ * vision-capable review model is available.
+ */
+export function resolveReversePromptModel(config: AiConfig, modality: "image" | "video", fallback = ""): string {
+    const defaultFallback = config.textModel || config.model || fallback;
+    const review = modelInputModalities(config, config.mediaReviewModel);
+    const text = modelInputModalities(config, config.textModel);
+
+    if (modality === "video") {
+        if (review.normalized && review.modalities.includes("video")) return review.normalized;
+        if (text.normalized && text.modalities.includes("video")) return text.normalized;
+        return firstModelSupportingModality(config, "video") || defaultFallback;
+    }
+
+    if (text.normalized && (!text.declared || text.modalities.includes("image"))) {
+        return text.normalized;
+    }
+    if (review.normalized && review.modalities.includes("image")) return review.normalized;
+    return firstModelSupportingModality(config, "image") || defaultFallback;
 }

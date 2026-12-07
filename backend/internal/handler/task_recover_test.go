@@ -159,3 +159,74 @@ func TestTaskRecoverEndpointReturns409WhileDeliveryIsStopping(t *testing.T) {
 		t.Fatalf("unexpected 409 envelope: %+v", env)
 	}
 }
+
+func TestMediaUpscaleRecoverReturns400OnTerminalUpstreamFailure(t *testing.T) {
+	t.Setenv("CANVAS_ALLOWED_PRIVATE_UPSTREAM_HOSTS", "127.0.0.1")
+	h := newRetiredAgentHarness(t)
+	owner, err := h.svc.WorkspaceOwner("local")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v1/media-upscale/tasks/up-failed-1" {
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"task_id":    "up-failed-1",
+				"model":      "topaz-standard-v2",
+				"status":     "failed",
+				"media_type": "video",
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer upstream.Close()
+
+	inputJSON, err := json.Marshal(map[string]any{
+		"mode": "video",
+		"config": map[string]any{
+			"baseUrl":       upstream.URL,
+			"apiKey":        "test-key",
+			"interfaceType": "newapi",
+			"model":         "topaz-standard-v2",
+		},
+		"upscale": map[string]any{"factor": 2},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := model.Task{
+		ID:                "recover-upscale-terminal-failed",
+		UserID:            owner.ID,
+		ProjectID:         "recover-canvas",
+		Type:              "canvas_video",
+		Model:             "topaz-standard-v2",
+		Status:            model.TaskStatusFailed,
+		ProviderRequestID: "up-failed-1",
+		RouteRun:          1,
+		InputJSON:         string(inputJSON),
+	}
+	if err := h.db.Create(&task).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	resp := h.do(t, http.MethodPost, "/api/media-upscale/tasks/"+task.ID+"/recover", nil)
+	if resp.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400; body=%s", resp.Code, resp.Body.String())
+	}
+	var env struct {
+		Code   int    `json:"code"`
+		Reason string `json:"reason"`
+		Msg    string `json:"msg"`
+	}
+	if err := json.Unmarshal(resp.Body.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Code != http.StatusBadRequest || env.Reason != "invalid_argument" {
+		t.Fatalf("unexpected 400 envelope: %+v", env)
+	}
+	if !strings.Contains(env.Msg, "超分任务未完成，请查看任务详情") || strings.Contains(env.Msg, "系统处理失败") {
+		t.Fatalf("expected bespoke user-facing terminal failure message, got %q", env.Msg)
+	}
+}
