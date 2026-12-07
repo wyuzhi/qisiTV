@@ -861,7 +861,8 @@ func (r *Runs) Retry(user, id string) (Run, error) {
 			if e != nil {
 				return Run{}, e
 			}
-			if task.Status != model.TaskStatusQueued && task.Status != model.TaskStatusRunning && (step.Replacement == nil || task.Status != model.TaskStatusSucceeded) {
+			// 任务列表恢复可能已在工作流暂停期间把原任务置为成功，重试时直接回流结果，不重复提交。
+			if task.Status != model.TaskStatusQueued && task.Status != model.TaskStatusRunning && task.Status != model.TaskStatusSucceeded {
 				if task, e = r.host.RetryStep(row, step.NodeID, task); e != nil {
 					return Run{}, e
 				}
