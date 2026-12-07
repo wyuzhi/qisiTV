@@ -39,7 +39,7 @@ import { executeTextGeneration } from "./canvas-text-generation-executor";
 import { isCanvasLeaveAbort } from "./canvas-generation-executor-types";
 import type { CanvasOwnerLifetime } from "./canvas-owner-epoch";
 import { canvasGenerationFailureMetadata, canvasImagePendingResultMessage } from "./canvas-generation-failure";
-import { canvasNodeHasPendingOutcomeResult, isNodeRegenerateBlocked, isNodeRegenerateConfirm, readNodeTaskOutcome, taskOutcomeCopy } from "@/lib/task-outcome";
+import { canvasNodeHasPendingOutcomeResult, isNodeRegenerateBlocked, isNodeRegenerateConfirm, notChargedTaskOutcome, readNodeTaskOutcome, taskOutcomeCopy } from "@/lib/task-outcome";
 import { createReferenceLinkResolver } from "@/components/generation-reference-links";
 import { emitPluginEvent } from "@/lib/plugins/plugin-events";
 import { runGenerationBeforeSubmitHooks } from "@/lib/plugins/slot-registry";
@@ -197,6 +197,34 @@ export function useCanvasGenerationExecutor({
                                     : await findGenerationTaskByOperation(operationId!, projectId, controller.signal);
                                 controller.signal.throwIfAborted();
                                 if (!task) {
+                                    if (!taskId) {
+                                        // findGenerationTaskByOperation only returns undefined on authoritative 404 (network/5xx throws).
+                                        // Release stale submission markers so the user can regenerate instead of looping forever.
+                                        if (isActiveProject()) {
+                                            setNodes((current) =>
+                                                current.map((item) =>
+                                                    item.id === target.id && item.metadata?.taskClientOperationId === operationId
+                                                        ? {
+                                                              ...item,
+                                                              metadata: {
+                                                                  ...item.metadata,
+                                                                  status: "error" as const,
+                                                                  generationSubmissionState: undefined,
+                                                                  taskClientOperationId: undefined,
+                                                                  taskOutcome: notChargedTaskOutcome(),
+                                                                  taskStage: undefined,
+                                                                  errorDetails: "上次提交没有找到，可以重新生成",
+                                                              },
+                                                          }
+                                                        : item,
+                                                ),
+                                            );
+                                        }
+                                        const releaseText = "上次提交未送达，已解除占用，可以直接重新生成";
+                                        setPreflightNotice(releaseText);
+                                        message.info(releaseText);
+                                        continue;
+                                    }
                                     const warningText = "尚未查到上次提交的任务，请稍后再查询，暂勿重新生成";
                                     setPreflightNotice(warningText);
                                     message.warning(warningText);

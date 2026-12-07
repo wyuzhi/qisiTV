@@ -134,6 +134,9 @@
     background: var(--surface-hover);
     color: var(--foreground);
 }
+.canvas-assistant-compact-btn.canvas-assistant-context-usage-high {
+    color: var(--foreground);
+}
 .canvas-assistant-composer-actions {
     display: flex;
     flex-shrink: 0;
@@ -328,7 +331,10 @@
 .canvas-assistant-effort-locked { display: block; padding: 0 8px 3px; color: var(--muted-foreground); font-size: 11px; }
 .canvas-assistant-model-list-back { display: flex; align-items: center; gap: 7px; width: 100%; padding: 7px 8px 9px; border: 0; background: none; color: var(--muted-foreground); font-size: 12px; text-align: left; cursor: pointer; }
 .canvas-assistant-model-list-back:hover { color: var(--foreground); }
-.canvas-assistant-model-list { max-height: min(380px, 55vh); overflow-y: auto; scrollbar-width: thin; }
+.canvas-assistant-model-list { max-height: min(380px, 55vh); overflow-y: auto; }
+@supports not selector(::-webkit-scrollbar) {
+    .canvas-assistant-model-list { scrollbar-width: thin; }
+}
 .canvas-assistant-model-list-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 37px; padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; color: var(--foreground); font-size: 13px; text-align: left; cursor: pointer; }
 .canvas-assistant-model-list-option:hover, .canvas-assistant-model-list-option[aria-pressed="true"] { background: var(--surface-hover); }
 .canvas-assistant-model-list-option span { overflow-wrap: anywhere; }

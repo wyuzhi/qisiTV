@@ -8,6 +8,7 @@ import type {
 } from "@/components/assets/asset-library-picker-modal";
 import {
     formatLocalMountBytes,
+    keepSameLocalMountPlaceholderData,
     listLocalMountFolders,
     listLocalMountItems,
     listLocalMounts,
@@ -126,17 +127,17 @@ export function useLocalMountPicker({
         queryKey: localMountItemsQueryKey(activeMountId, queryParams),
         queryFn: ({ signal }) => listLocalMountItems(activeMountId, queryParams, signal),
         enabled: open && isLocalMountSource && !isUnsupportedKind,
-        placeholderData: (previousData, previousQuery) =>
-            previousQuery?.queryKey?.[1] === activeMountId ? previousData : undefined,
+        placeholderData: keepSameLocalMountPlaceholderData(activeMountId),
         retry: false,
     });
 
     const total = isUnsupportedKind ? 0 : (itemsQuery.data?.total ?? 0);
     useEffect(() => {
         if (!isLocalMountSource) return;
+        if (!isUnsupportedKind && (!itemsQuery.isSuccess || itemsQuery.isPlaceholderData)) return;
         const maxPage = Math.max(1, Math.ceil(total / pageSize));
         setPage((current) => Math.min(current, maxPage));
-    }, [isLocalMountSource, pageSize, total]);
+    }, [isLocalMountSource, isUnsupportedKind, itemsQuery.isPlaceholderData, itemsQuery.isSuccess, pageSize, total]);
 
     const folders = useMemo<AssetLibraryPickerFolder[]>(() => {
         if (!isLocalMountSource) return [];

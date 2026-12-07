@@ -21,7 +21,9 @@ import {
     listLocalMountItems,
     listLocalMounts,
     LOCAL_MOUNTS_QUERY_KEY,
+    keepSameLocalMountPlaceholderData,
     localMountItemDirectAssetUrl,
+    localMountItemsQueryKey,
     materializeLocalMountItem,
     materializedLocalMountToAsset,
     materializedLocalMountToInsertPayload,
@@ -539,5 +541,14 @@ describe("local mount picker materialization and source rail desktop mount flow"
 
         expect(hasLocalMountDirectoryPicker()).toBe(false);
         expect(await chooseLocalMountDirectory()).toBe("");
+    });
+
+    test("keepSameLocalMountPlaceholderData keeps previous page for matching mountId and drops on mount switch", () => {
+        const keyPage1 = localMountItemsQueryKey("mnt-1", { page: 1, pageSize: 40 });
+        const keyOtherMount = localMountItemsQueryKey("mnt-2", { page: 1, pageSize: 40 });
+        const keep = keepSameLocalMountPlaceholderData<{ total: number }>("mnt-1");
+        const page1Data = { total: 80 };
+        expect(keep(page1Data, { queryKey: keyPage1 })).toBe(page1Data);
+        expect(keep(page1Data, { queryKey: keyOtherMount })).toBeUndefined();
     });
 });

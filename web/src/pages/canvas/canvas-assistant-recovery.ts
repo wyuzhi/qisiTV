@@ -29,6 +29,8 @@ export type PendingAssistantRecovery = {
     turnId?: string;
     requestId?: string;
     admitted?: boolean;
+    /** 首次在权威历史里确认既无 active 且 requestStatus 为 not_found 的时间戳，用于给持久落库留出有限宽限窗口后自动解锁。 */
+    notFoundSince?: number;
 };
 
 export type AssistantTurnStatus = {
@@ -364,16 +366,28 @@ export type HistoryRecoveryResolution =
     | { kind: "settled"; turn: AssistantTurn }
     | { kind: "active" }
     | { kind: "not_admitted" }
+    | { kind: "abandoned" }
     | { kind: "pending" };
 
+export const ADMITTED_NOT_FOUND_GRACE_MS = 12_000;
+
 /** 根据权威历史快照判定当前挂起发送的真实状态，避免前端靠猜把输入框永久锁死。 */
-export function resolveHistoryRecovery(pending: PendingAssistantRecovery | null, history: AssistantHistory): HistoryRecoveryResolution {
+export function resolveHistoryRecovery(
+    pending: PendingAssistantRecovery | null,
+    history: AssistantHistory,
+    now = Date.now(),
+): HistoryRecoveryResolution {
     const recovered = findRecoveredAssistantTurn(pending, history);
     if (recovered) return { kind: "settled", turn: recovered };
     if (history.active) return { kind: "active" };
     const sameSession = !pending?.sessionId || history.sessionId === pending.sessionId;
-    if (pending && pending.admitted !== true && sameSession && history.requestStatus === "not_found") {
-        return { kind: "not_admitted" };
+    if (pending && sameSession && (history.requestStatus === "not_found" || history.requestStatus === "settled")) {
+        if (pending.admitted !== true && history.requestStatus === "not_found") {
+            return { kind: "not_admitted" };
+        }
+        if (pending.admitted === true && typeof pending.notFoundSince === "number" && now - pending.notFoundSince >= ADMITTED_NOT_FOUND_GRACE_MS) {
+            return { kind: "abandoned" };
+        }
     }
     return { kind: "pending" };
 }

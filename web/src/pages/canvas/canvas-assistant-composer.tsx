@@ -41,17 +41,23 @@ function formatUsageCount(count: number): string {
     return String(Math.round(count));
 }
 
-function formatContextTooltip(usage: AssistantContextUsage): string {
+function formatContextTooltip(usage: AssistantContextUsage, showCompactHint: boolean): string {
     const parts: string[] = [];
     if (usage.contextWindow > 0) {
-        parts.push(`当前上下文约 ${formatUsageCount(usage.estimatedTokens)} / ${formatUsageCount(usage.contextWindow)}`);
+        parts.push(`当前对话占用约 ${formatUsageCount(usage.estimatedTokens)} / ${formatUsageCount(usage.contextWindow)}`);
     } else {
-        parts.push(`当前上下文约 ${formatUsageCount(usage.estimatedTokens)}`);
+        parts.push(`当前对话占用约 ${formatUsageCount(usage.estimatedTokens)}`);
     }
     if (usage.cacheRead > 0) {
-        parts.push(`本会话已复用缓存 ${formatUsageCount(usage.cacheRead)}`);
+        parts.push(`已复用缓存 ${formatUsageCount(usage.cacheRead)}`);
     }
-    return parts.join(" · ");
+    const percent = usage.percent ?? 0;
+    const hint = percent >= 80
+        ? (showCompactHint
+            ? "接近上限时会自动压缩较早对话，也可点击右侧按钮立即压缩或新开对话。"
+            : "接近上限时会自动压缩较早对话，也可以新开对话释放空间。")
+        : "对话较长接近上限时会自动压缩较早内容，保持回复稳定。";
+    return `${parts.join(" · ")}。${hint}`;
 }
 
 function ContextRing({ percent }: { percent: number }) {
@@ -386,7 +392,7 @@ export function CanvasAssistantComposer({
     const contextControls = showContext || (canCompact && onCompact) ? (
         <div className="canvas-assistant-context">
             {showContext && contextUsage ? (
-                <Tooltip styles={PASSIVE_TOOLTIP_STYLES} title={studioLaunchpad ? null : formatContextTooltip(contextUsage)}>
+                <Tooltip styles={PASSIVE_TOOLTIP_STYLES} title={studioLaunchpad ? null : formatContextTooltip(contextUsage, Boolean(canCompact && onCompact))}>
                     <span className="inline-flex items-center gap-1.5">
                         <ContextRing percent={contextUsage.percent ?? 0} />
                         <span className={`canvas-assistant-context-usage${(contextUsage.percent ?? 0) >= 80 ? " canvas-assistant-context-usage-high" : ""}`}>
@@ -396,10 +402,13 @@ export function CanvasAssistantComposer({
                 </Tooltip>
             ) : null}
             {canCompact && onCompact ? (
-                <Tooltip styles={PASSIVE_TOOLTIP_STYLES} title={studioLaunchpad ? null : "压缩较早对话上下文，释放更多空间"}>
+                <Tooltip
+                    styles={PASSIVE_TOOLTIP_STYLES}
+                    title={studioLaunchpad ? null : ((contextUsage?.percent ?? 0) >= 80 ? "对话空间快满了，点此立即压缩较早内容" : "压缩较早对话内容，释放更多空间")}
+                >
                     <button
                         type="button"
-                        className="canvas-assistant-compact-btn"
+                        className={`canvas-assistant-compact-btn${(contextUsage?.percent ?? 0) >= 80 ? " canvas-assistant-context-usage-high" : ""}`}
                         aria-label="压缩上下文"
                         disabled={disabled || streaming || permissionLocked || compacting}
                         onClick={onCompact}

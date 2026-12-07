@@ -157,6 +157,129 @@ func TestRetryRefreshesManagedBeefTVCredentialsForUnsubmittedTask(t *testing.T) 
 			t.Fatalf("unlocked task did not refresh managed credentials: %#v", cfg)
 		}
 	})
+
+	t.Run("provably not_charged transport/unknown failure allows manual retry while keeping auth and param guards", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			stage     string
+			errorMsg  string
+			errorCode string
+			outcome   *model.TaskOutcome
+			wantOK    bool
+		}{
+			{
+				name:      "not_charged network allows retry",
+				stage:     "任务失败",
+				errorMsg:  "网络连接中断",
+				errorCode: "network",
+				outcome:   &model.TaskOutcome{Phase: "failed", Regenerate: "allowed", Reason: ReasonNotCharged},
+				wantOK:    true,
+			},
+			{
+				name:      "not_charged unknown allows retry",
+				stage:     "任务失败",
+				errorMsg:  "未知错误",
+				errorCode: "unknown",
+				outcome:   &model.TaskOutcome{Phase: "failed", Regenerate: "allowed", Reason: ReasonNotCharged},
+				wantOK:    true,
+			},
+			{
+				name:      "not_charged submission_unknown stage allows retry",
+				stage:     "submission_unknown",
+				errorMsg:  "提交结果尚未确认",
+				errorCode: "submission_uncertain",
+				outcome:   &model.TaskOutcome{Phase: "failed", Regenerate: "allowed", Reason: ReasonNotCharged},
+				wantOK:    true,
+			},
+			{
+				name:      "uncertain network without not_charged still blocks retry",
+				stage:     "任务失败",
+				errorMsg:  "网络连接中断",
+				errorCode: "network",
+				outcome:   &model.TaskOutcome{Phase: "failed", Regenerate: "confirm", Reason: "task_failed"},
+				wantOK:    false,
+			},
+			{
+				name:      "not_charged invalid_params still blocks retry",
+				stage:     "任务失败",
+				errorMsg:  "参数不合法",
+				errorCode: "invalid_params",
+				outcome:   &model.TaskOutcome{Phase: "failed", Regenerate: "allowed", Reason: ReasonNotCharged},
+				wantOK:    false,
+			},
+			{
+				name:      "not_charged auth without credential refresh still blocks retry",
+				stage:     "任务失败",
+				errorMsg:  "认证失败",
+				errorCode: "auth",
+				outcome:   &model.TaskOutcome{Phase: "failed", Regenerate: "allowed", Reason: ReasonNotCharged},
+				wantOK:    false,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				store := newMemStore()
+				secrets := &refreshingSecrets{baseURL: beeftv.ProductionOrigin, apiKey: "fresh-key"}
+				outcome := tc.outcome
+				svc := domainService(store, func(d *Dependencies) {
+					d.Secrets = secrets
+					d.Failures = realPersistedFailures{}
+					d.Present = outcomePresenter{outcome: outcome}
+				})
+				store.tasks["t-case"] = model.Task{
+					ID: "t-case", UserID: "user", Type: "canvas_video", Status: model.TaskStatusFailed,
+					Stage: tc.stage, Error: tc.errorMsg, ErrorCode: tc.errorCode,
+					InputJSON: `{"mode":"video","config":{"credentialRef":"beeftv","baseUrl":"https://beeftv.app","apiKey":"enc:old-key","model":"seedance-2.0-fast"}}`,
+				}
+				retried, err := svc.Retry("user", "t-case")
+				if tc.wantOK {
+					if err != nil {
+						t.Fatalf("expected retry to succeed, got %v", err)
+					}
+					if retried == nil || retried.Status != model.TaskStatusQueued {
+						t.Fatalf("expected queued task, got %#v", retried)
+					}
+				} else if err == nil {
+					t.Fatalf("expected retry to be blocked, got success: %#v", retried)
+				}
+			})
+		}
+	})
+}
+
+type outcomePresenter struct {
+	outcome *model.TaskOutcome
+}
+
+type realPersistedFailures struct{}
+
+func (realPersistedFailures) BlocksRetry(message, stage, errorCode string) bool {
+	return generation.PersistedFailureBlocksRetry(message, stage, errorCode)
+}
+
+func (realPersistedFailures) IsModeration(message string) bool {
+	return generation.IsContentModerationFailure(message)
+}
+
+func (realPersistedFailures) Category(message, stage, errorCode string) generation.FailureCategory {
+	return generation.PersistedTaskCategory(message, stage, errorCode)
+}
+
+func (realPersistedFailures) UserMessage(message string) string {
+	return generation.ClassifyText(message).UserMessage()
+}
+
+func (p outcomePresenter) Task(task model.Task) *model.Task {
+	copyTask := task
+	if p.outcome != nil {
+		copyOutcome := *p.outcome
+		copyTask.Outcome = &copyOutcome
+	}
+	return &copyTask
+}
+
+func (p outcomePresenter) Summaries(tasks []model.Task) []Summary { return nil }
+func (p outcomePresenter) Logs(logs []model.TaskLog) []model.TaskLog {
+	return logs
 }
 
 func TestPersistedFailureViewPreservesCertificateClockCopy(t *testing.T) {

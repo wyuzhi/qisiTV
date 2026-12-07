@@ -525,6 +525,12 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
     };
 
     const handleEditorBlur = (event: FocusEvent<HTMLElement>) => {
+        const wasComposing = composingRef.current;
+        composingRef.current = false;
+        if (wasComposing) {
+            setIsComposing(false);
+            if (useRichEditor) syncEditableValue();
+        }
         setAutoLinkCursor(null);
         const anchor = event.currentTarget;
         if (interactingWithMenuRef.current) return;
@@ -629,7 +635,14 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
                     tabIndex={props.tabIndex}
                     className={`${className || ""} relative z-10 cursor-text select-text break-words`}
                     style={{ ...mergedStyle, color: style?.color || theme.node.text, whiteSpace: "pre-wrap" }}
-                    onInput={syncEditableValue}
+                    onInput={(event) => {
+                        const native = event.nativeEvent as InputEvent;
+                        if (composingRef.current && native.isComposing === false && native.inputType !== "insertCompositionText") {
+                            composingRef.current = false;
+                            setIsComposing(false);
+                        }
+                        syncEditableValue();
+                    }}
                     onContextMenu={preserveNativeTextContextMenu}
                     onCompositionStart={(event) => {
                         composingRef.current = true;

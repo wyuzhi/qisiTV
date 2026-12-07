@@ -81,7 +81,16 @@ export function useAssistantHistory({
             const sameSession = nextSession === run.sessionId;
             const recent = sameSession ? run.turns.filter((turn) => !known.has(turn.turnId)) : [];
             const mergedTurns = mergeAssistantHistoryTurns(history.turns, run.turns, sameSession);
-            const recoveryResolution = resolveHistoryRecovery(run.recovery, history);
+            const now = Date.now();
+            const sameRecoverySession = !run.recovery?.sessionId || nextSession === run.recovery.sessionId;
+            if (run.recovery?.admitted === true && sameRecoverySession && !history.active && (history.requestStatus === "not_found" || history.requestStatus === "settled")) {
+                if (run.recovery.notFoundSince === undefined) {
+                    run.recovery = { ...run.recovery, notFoundSince: now };
+                }
+            } else if (run.recovery?.notFoundSince !== undefined && (Boolean(history.active) || history.requestStatus === "running")) {
+                run.recovery = { ...run.recovery, notFoundSince: undefined };
+            }
+            const recoveryResolution = resolveHistoryRecovery(run.recovery, history, now);
             if (recoveryResolution.kind === "settled") {
                 const settledTurn = recoveryResolution.turn;
                 if (run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY]) {
@@ -109,6 +118,17 @@ export function useAssistantHistory({
                 run.streaming = false;
                 if (run.error === unconfirmedOutcomeText) {
                     run.error = notAdmittedConfirmedText;
+                }
+            } else if (recoveryResolution.kind === "abandoned" && !run.controller && (!recoveryRequestId || run.recovery?.requestId === recoveryRequestId)) {
+                // Admitted turn vanished or settled without a matching turn record after grace:
+                // unlock the composer without claiming "未改动画布" or re-enabling blind retry.
+                clearRunPendingDraft(run);
+                run.recovery = null;
+                run.backgroundActive = false;
+                run.supplements = [];
+                run.streaming = false;
+                if (!run.error) {
+                    run.error = unconfirmedOutcomeText;
                 }
             } else if (history.active) {
                 applyHistoryActiveTurn(run, history, nextSession);

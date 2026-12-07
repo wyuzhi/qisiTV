@@ -207,6 +207,13 @@ export function AssetLibraryPickerContent({
             signal,
         }),
         enabled: remoteEnabled && open && sessionHydrated,
+        placeholderData: (previousData, previousQuery) => {
+            const key = previousQuery?.queryKey;
+            if (!key || key[2] !== remotePageSize || key[3] !== category || key[4] !== remoteKeyword || key[5] !== remoteQueryKind || key[6] !== remoteQueryFolderId) {
+                return undefined;
+            }
+            return previousData;
+        },
     });
     const remoteItems = useMemo<AssetLibraryPickerItem[]>(() => (remoteQuery.data?.assets || []).filter((asset) => asset.kind !== "model").map((asset) => {
         const parent = items.find((item) => item.id === asset.id);
@@ -300,10 +307,10 @@ export function AssetLibraryPickerContent({
             ? { current: remotePage, pageSize: remotePageSize, total: traversalTotal, onChange: (page: number, pageSize: number) => { setRemotePage(page); setRemotePageSize(pageSize); } }
             : pagination;
     useEffect(() => {
-        if (!remoteEnabled) return;
+        if (!remoteEnabled || !remoteQuery.isSuccess || remoteQuery.isPlaceholderData) return;
         const maxPage = Math.max(1, Math.ceil(traversalTotal / remotePageSize));
         setRemotePage((value) => Math.min(value, maxPage));
-    }, [remoteEnabled, remotePageSize, traversalTotal]);
+    }, [remoteEnabled, remotePageSize, remoteQuery.isPlaceholderData, remoteQuery.isSuccess, traversalTotal]);
     const pluginItems = useMemo(() => allItems.filter((item) => Boolean(item.external)), [allItems]);
     const pluginSources = useMemo(() => {
         const byKey = new Map<string, { key: string; sourceId: string; name: string; count: number }>();

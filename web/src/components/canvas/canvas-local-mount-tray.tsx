@@ -12,6 +12,7 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { cn } from "@/lib/utils";
 import {
     formatLocalMountBytes,
+    keepSameLocalMountPlaceholderData,
     listLocalMountFolders,
     listLocalMountItems,
     localMountFoldersQueryKey,
@@ -100,8 +101,7 @@ export function CanvasLocalMountTray({
         queryKey: localMountItemsQueryKey(mountId, itemsParams),
         queryFn: ({ signal }) => listLocalMountItems(mountId, itemsParams, signal),
         enabled: open && Boolean(mountId),
-        placeholderData: (previousData, previousQuery) =>
-            previousQuery?.queryKey?.[1] === mountId ? previousData : undefined,
+        placeholderData: keepSameLocalMountPlaceholderData(mountId),
         retry: false,
     });
 

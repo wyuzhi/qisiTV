@@ -12,6 +12,7 @@ import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { cn } from "@/lib/utils";
 import {
     formatLocalMountBytes,
+    keepSameLocalMountPlaceholderData,
     listLocalMountFolders,
     listLocalMountItems,
     listLocalMounts,
@@ -126,8 +127,7 @@ export function LocalMountAssetsView({
         queryKey: localMountItemsQueryKey(mountId, itemsParams),
         queryFn: ({ signal }) => listLocalMountItems(mountId, itemsParams, signal),
         enabled: Boolean(mountId),
-        placeholderData: (previousData, previousQuery) =>
-            previousQuery?.queryKey?.[1] === mountId ? previousData : undefined,
+        placeholderData: keepSameLocalMountPlaceholderData(mountId),
         refetchInterval: (query) => (query.state.data?.scanning ? 2_000 : false),
     });
 

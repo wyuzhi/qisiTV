@@ -74,18 +74,24 @@ func (s *Service) retry(userID, id string, refresh *retryCredentialRefresh) (*mo
 	}
 	if s.deps.Failures.BlocksRetry(task.Error, effectiveStage, errorCode) && !(refresh != nil && s.deps.Failures.Category(task.Error, effectiveStage, errorCode) == generation.CategoryAuth) {
 		category := s.deps.Failures.Category(task.Error, effectiveStage, errorCode)
-		if effectiveStage == "submission_unknown" || effectiveStage == model.TaskStageRecoveryStopped || category == generation.CategorySubmissionUncertain {
-			return nil, kernel.BadAuthRequest(SubmissionUncertainRetryMessage)
+		if !s.provablyNotChargedAllowsManualRetry(task, category) {
+			if effectiveStage == "submission_unknown" || effectiveStage == model.TaskStageRecoveryStopped || category == generation.CategorySubmissionUncertain {
+				return nil, kernel.BadAuthRequest(SubmissionUncertainRetryMessage)
+			}
+			if category == generation.CategoryDownloadFailed {
+				return nil, kernel.BadAuthRequest(DownloadFailureRetryMessage)
+			}
+			message := s.deps.Failures.UserMessage(task.Error)
+			if errorCode != "" {
+				// A saved failure answers with its saved text, not a reclassification.
+				message, _ = PersistedFailureView(task.Error, effectiveStage, errorCode)
+			}
+			return nil, kernel.BadAuthRequest(message)
 		}
-		if category == generation.CategoryDownloadFailed {
-			return nil, kernel.BadAuthRequest(DownloadFailureRetryMessage)
-		}
-		message := s.deps.Failures.UserMessage(task.Error)
-		if errorCode != "" {
-			// A saved failure answers with its saved text, not a reclassification.
-			message, _ = PersistedFailureView(task.Error, effectiveStage, errorCode)
-		}
-		return nil, kernel.BadAuthRequest(message)
+		// Persisted route evidence already proved the request was never accepted upstream
+		// (outcome reason=not_charged, regenerate=allowed); clear stale uncertainty stage so
+		// unacceptedTaskForRetry can refresh managed credentials if needed.
+		effectiveStage, errorCode = "", ""
 	}
 	if refresh != nil {
 		task.InputJSON = refresh.inputJSON
@@ -282,4 +288,29 @@ func (s *Service) stopRetrievableRecovery(userID string, task *model.Task) (*mod
 	s.deps.Runtime.StopLocalWait(task.ID)
 	s.log(task.UserID, task.ID, "warn", "用户停止自动取回", "")
 	return presentTask(s.deps.Present, *task)
+}
+
+func (s *Service) provablyNotChargedAllowsManualRetry(task *model.Task, category generation.FailureCategory) bool {
+	if task == nil || s.deps.Present == nil {
+		return false
+	}
+	switch category {
+	case generation.CategoryNetwork,
+		generation.CategoryTimeout,
+		generation.CategoryUnknown,
+		generation.CategorySubmissionUncertain,
+		generation.CategoryMalformedResponse,
+		generation.CategoryDeliveryFailed,
+		generation.CategoryAsyncFailed,
+		generation.CategoryResultsMissing:
+	default:
+		return false
+	}
+	presented, err := presentTask(s.deps.Present, *task)
+	if err != nil || presented == nil || presented.Outcome == nil {
+		return false
+	}
+	return presented.Outcome.Phase == "failed" &&
+		presented.Outcome.Regenerate == "allowed" &&
+		presented.Outcome.Reason == ReasonNotCharged
 }

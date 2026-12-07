@@ -457,7 +457,16 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
             };
             rerenderIfActive(targetCanvas);
             if (submitted.status === "settled") {
-                if (submitted.record) await handleTurnEnd(submitted.record);
+                if (submitted.record) {
+                    await handleTurnEnd(submitted.record);
+                } else {
+                    clearRunPendingDraft(run);
+                    run.recovery = null;
+                    run.backgroundActive = false;
+                    run.dispatched = false;
+                    run.streaming = false;
+                    rerenderIfActive(targetCanvas);
+                }
                 return;
             }
             if (!isDesktopStreamingAvailable()) {
@@ -620,10 +629,11 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
     const dismissError = useCallback(() => {
         const run = runFor(activeCanvasRef.current);
         run.error = null;
-        if (!run.streaming && !run.backgroundActive) {
+        if (!run.controller && !run.backgroundActive) {
             clearRunPendingDraft(run);
             run.recovery = null;
             run.dispatched = false;
+            run.streaming = false;
         }
         rerenderIfActive(activeCanvasRef.current);
     }, [rerenderIfActive, runFor]);

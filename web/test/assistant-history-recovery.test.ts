@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { findRecoveredAssistantTurn, resolveHistoryRecovery } from "../src/pages/canvas/canvas-assistant-recovery";
+import { ADMITTED_NOT_FOUND_GRACE_MS, findRecoveredAssistantTurn, resolveHistoryRecovery } from "../src/pages/canvas/canvas-assistant-recovery";
 import type { AssistantHistory, AssistantTurn } from "../src/services/api/agent-assistant";
 
 const turn = (id: string, requestId?: string): AssistantTurn => ({ turnId: id, ...(requestId ? { requestId } : {}), userText: "创建一次", selectedNodeIds: ["a"], reply: "完成", toolCalls: [], change: null, proposals: [], error: null, cancelled: false, createdAt: "2026-09-30" });
@@ -57,4 +57,45 @@ test("authoritative requestId and requestStatus resolve settled, active, and not
     expect(resolveHistoryRecovery(pendingWithReq, history([turn("old")], "s1", {
         active: null,
     }))).toEqual({ kind: "pending" });
+});
+
+test("admitted recovery releases as abandoned after bounded grace window for both not_found and unmatched settled", () => {
+    const admittedPending = {
+        ...pending,
+        requestId: "req-stuck",
+        turnId: "t-stuck",
+        admitted: true,
+        notFoundSince: 1_000,
+    };
+    const missingHistory = history([turn("old")], "s1", {
+        active: null,
+        requestStatus: "not_found",
+    });
+    const unmatchedSettledHistory = history([turn("old")], "s1", {
+        active: null,
+        requestStatus: "settled",
+    });
+
+    // Within grace window: keep pending so durable flush can catch up.
+    expect(resolveHistoryRecovery(admittedPending, missingHistory, 1_000 + ADMITTED_NOT_FOUND_GRACE_MS - 1)).toEqual({
+        kind: "pending",
+    });
+    expect(resolveHistoryRecovery(admittedPending, unmatchedSettledHistory, 1_000 + ADMITTED_NOT_FOUND_GRACE_MS - 1)).toEqual({
+        kind: "pending",
+    });
+    // Past grace window with still no active turn and no matching turn: release as abandoned
+    // (never misreporting admitted turns as not_admitted / "未改动画布").
+    expect(resolveHistoryRecovery(admittedPending, missingHistory, 1_000 + ADMITTED_NOT_FOUND_GRACE_MS)).toEqual({
+        kind: "abandoned",
+    });
+    expect(resolveHistoryRecovery(admittedPending, unmatchedSettledHistory, 1_000 + ADMITTED_NOT_FOUND_GRACE_MS)).toEqual({
+        kind: "abandoned",
+    });
+    // If another session was returned, never mis-release based on mismatched session.
+    expect(resolveHistoryRecovery(admittedPending, history([turn("old")], "s2", {
+        active: null,
+        requestStatus: "not_found",
+    }), 1_000 + ADMITTED_NOT_FOUND_GRACE_MS + 60_000)).toEqual({
+        kind: "pending",
+    });
 });

@@ -124,6 +124,12 @@ export function localMountItemsQueryKey(mountId: string, params: ListLocalMountI
     ] as const;
 }
 
+/** 保持同一挂载目录翻页期间的占位数据，集中持有 queryKey 中 mountId 位置避免调用处下标漂移。 */
+export function keepSameLocalMountPlaceholderData(mountId: string) {
+    return <T,>(previousData: T | undefined, previousQuery?: { queryKey?: readonly unknown[] }): T | undefined =>
+        previousQuery?.queryKey?.[2] === mountId ? previousData : undefined;
+}
+
 export function listLocalMounts(signal?: AbortSignal) {
     return http.get<LocalMountListResponse>("/local-mounts", { signal, timeout: 10_000 });
 }

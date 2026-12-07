@@ -650,7 +650,12 @@ export function CanvasAssistantSidebar(props: Props) {
             onRequestLowResSample={requestLowResSample}
             onPickVersionCandidate={handlePickVersionCandidate}
             onCheckResults={prepareResultCheck}
-            onContinueTurn={() => setDraft(current => appendAssistantDraft(current, ASSISTANT_CONTINUE_PROMPT))}
+            onContinueTurn={() => {
+                if (!assistant.streaming && (assistant.error || assistant.awaitingReceipt)) {
+                    assistant.dismissError();
+                }
+                setDraft(current => appendAssistantDraft(current, ASSISTANT_CONTINUE_PROMPT));
+            }}
         />
     );
 
