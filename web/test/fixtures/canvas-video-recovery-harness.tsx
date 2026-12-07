@@ -9,7 +9,8 @@ import { canvasThemes } from "../../src/lib/canvas-theme";
 import { CanvasNodeType } from "../../src/types/canvas";
 import { AssetMediaPreview } from "../../src/components/asset-media-preview";
 import { AssetVideoPreview } from "../../src/pages/assets";
-import { CanvasAssistantAttachments } from "../../src/pages/canvas/canvas-assistant-attachments";
+import { CanvasAssistantAttachmentThumbnails } from "../../src/pages/canvas/canvas-assistant-attachments";
+import { setDirectMediaAssetsEnabled } from "../../src/services/media-asset-url";
 import { CanvasAssistantOutputs } from "../../src/pages/canvas/canvas-assistant-outputs";
 
 function Harness() {
@@ -24,12 +25,16 @@ function Harness() {
     if (surface === "viewer") return <App><CanvasVideoViewer node={{ id: "video", title: "视频预览", type: CanvasNodeType.Video, width: 320, height: 240, position: { x: 0, y: 0 }, metadata: { content: "/api/resources/video/file", storageKey: "resource:video", status: "success", mimeType: "video/mp4" } }} onClose={() => {}} /></App>;
     if (surface === "storyboard") return <App><AssetPreviewModal node={{ id: "video", title: "视频预览", type: CanvasNodeType.Video, width: 320, height: 240, position: { x: 0, y: 0 }, metadata: { content: "/api/resources/video/file", status: "success", mimeType: "video/mp4" } }} onClose={() => {}} /></App>;
     if (surface === "assistantOutput") return <App><CanvasAssistantOutputs outputs={[{ taskId: "video-task", kind: "video", sourceRevision: 1 }]} /></App>;
-    if (surface === "attachment") return <CanvasAssistantAttachments attachments={[{ resourceId: "video", kind: "video", name: "视频", mimeType: "video/mp4", bytes: 100, purpose: "analysis" }]} />;
+    if (surface === "attachment") return <CanvasAssistantAttachmentThumbnails attachments={[{ resourceId: "video", kind: "video", name: "视频", mimeType: "video/mp4", bytes: 100, purpose: "analysis" }]} />;
     if (surface === "drawer") return <AssetVideoPreview storageKey="resource:video" url="/api/resources/video/file" title="视频" className="" />;
     if (surface === "thumbnail") return <AssetMediaPreview alt="视频" asset={{ id: "video", kind: "video", title: "视频", coverUrl: "", tags: [], createdAt: "", updatedAt: "", data: { storageKey: "resource:video", url: "/api/resources/video/file", width: 64, height: 48, bytes: 100, mimeType: "video/mp4" } }} />;
     return <div data-canvas-viewport data-canvas-viewport-interacting={initialInteracting ? "true" : undefined} data-canvas-viewport-zooming={initialZooming ? "true" : undefined} style={{ width: 320, height: 240 }}><CanvasNodeContent
         node={{ id: "video", title: "视频预览", type: CanvasNodeType.Video, width: 320, height: 240, position: { x: 0, y: 0 }, metadata: { content: src, storageKey: src.includes("silent-video") ? "resource:silent-video" : "resource:video", status: "success", mimeType: "video/mp4", ...(staleSilent ? { generateAudio: "false" } : {}), ...(withSubtitles ? { subtitleEntries: [{ index: 1, startMs: 0, endMs: 10000, text: "第一句台词" }] } : {}) } }}
         theme={canvasThemes.light} mediaActive isEditingContent={false} textareaRef={textareaRef} isBatchRoot={false} batchCount={0} batchExpanded={false} batchOpening={false} batchRecovering={false} onContentChange={() => {}} onStopEditing={() => {}} mentionReferences={[]}
     /></div>;
+}
+if (new URLSearchParams(location.search).get("surface") === "attachment") {
+    // Exercise the desktop hover player while the thumbnail uses its own server poster.
+    setDirectMediaAssetsEnabled(true);
 }
 createRoot(document.getElementById("root")!).render(<Harness />);

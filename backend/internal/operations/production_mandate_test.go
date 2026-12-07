@@ -555,7 +555,7 @@ func (d *failingReviewDomain) ReviewMedia(ctx context.Context, p MediaPart, q st
 	return d.reviewDomain.ReviewMedia(ctx, p, q)
 }
 
-func TestProductionMandateMediaReviewExhaustsAndPauses(t *testing.T) {
+func TestProductionMandateMediaReviewRunsWithoutApprovalOrMandate(t *testing.T) {
 	db := openMandateTestDB(t)
 	userID, canvasID, turnID := "owner", "canvas", "turn-review"
 	if err := db.Create(&model.AssistantTurn{
@@ -563,15 +563,14 @@ func TestProductionMandateMediaReviewExhaustsAndPauses(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	mandate, err := CreateProductionMandateInTx(db, userID, CreateProductionMandateInput{
-		CanvasID:         canvasID,
-		MaxAmountCNY:     10.0,
-		MaxUnquotedCount: 2,
-		AllowedKinds:     []string{model.MandateKindMediaReview},
-		ApprovedBy:       "ui",
+
+	preParams, _ := json.Marshal(map[string]any{"canvasId": canvasID, "mode": "video"})
+	preRes, err := EvaluatePaidToolPrecheckInTx(db, nil, userID, ToolPrecheckRequest{
+		CanvasID: canvasID, TurnID: turnID, ToolName: "media_review", OpName: "media.review",
+		CallID: "call-rev-free", Params: preParams,
 	})
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || preRes.Decision != "allow" || preRes.Reason != "no_approval_required" {
+		t.Fatalf("media.review precheck must allow without approval, got err=%v res=%+v", err, preRes)
 	}
 
 	data := nativeMediaFixture(t, true, false)
@@ -592,28 +591,32 @@ func TestProductionMandateMediaReviewExhaustsAndPauses(t *testing.T) {
 		}, args)
 	}
 
-	// Failed ReviewMedia must release its slot so it doesn't burn the mandate.
-	dom.failNext = true
-	if _, err := call(); err == nil {
-		t.Fatal("expected injected review failure")
-	}
-	afterFail, _ := GetProductionMandateInTx(db, userID, mandate.ID)
-	if afterFail.UsedUnquotedCount != 0 {
-		t.Fatalf("failed media.review must release unquoted slot, got used=%d", afterFail.UsedUnquotedCount)
+	// Succeeds even with NO active production mandate (token-billed like the main chat model).
+	if _, err := call(); err != nil {
+		t.Fatalf("media.review must succeed without mandate: %v", err)
 	}
 
-	// 2 successful media.review calls consume both slots.
+	// Also does not consume unquoted slots when a mandate IS active.
+	mandate, err := CreateProductionMandateInTx(db, userID, CreateProductionMandateInput{
+		CanvasID:         canvasID,
+		MaxAmountCNY:     10.0,
+		MaxUnquotedCount: 0,
+		ApprovedBy:       "ui",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 2; i++ {
 		if _, err := call(); err != nil {
-			t.Fatalf("review %d should succeed under mandate: %v", i+1, err)
+			t.Fatalf("media.review %d should not be blocked by maxUnquotedCount=0 mandate: %v", i+1, err)
 		}
 	}
-	// 3rd call must be blocked BEFORE calling ReviewMedia!
-	if _, err := call(); err == nil || AsError(err).Reason != "approval_required" {
-		t.Fatalf("3rd media.review must trigger approval_required, got %v", err)
+	after, _ := GetProductionMandateInTx(db, userID, mandate.ID)
+	if after.UsedUnquotedCount != 0 {
+		t.Fatalf("media.review must not consume mandate unquoted slots, got used=%d", after.UsedUnquotedCount)
 	}
-	if dom.calls != 2 {
-		t.Fatalf("expected exactly 2 provider ReviewMedia calls, got %d", dom.calls)
+	if dom.calls != 3 {
+		t.Fatalf("expected 3 ReviewMedia calls, got %d", dom.calls)
 	}
 }
 
@@ -806,19 +809,19 @@ func TestProductionMandateStrictApprovalBindingAndConcurrentReuse(t *testing.T) 
 		t.Fatalf("different opName must NOT match single-call approval: %+v", got)
 	}
 
-	// 2. Concurrent acquirePaidSyncPermit on ONE single-use media.review approval -> strictly 1 succeeds, 1 fails!
-	revDigest := mediaReviewTargetDigest(canvasID, "node", "", "", "video", 200, 1200)
-	revRec := ToolApprovalRecord{
-		ProposalID:   DeterministicApprovalProposalID(turnID, "rev-call-1"),
+	// 2. Concurrent acquirePaidSyncPermit on ONE single-use media.transcribe approval -> strictly 1 succeeds, 1 fails!
+	transDigest := mediaTranscribeTargetDigest(canvasID, "node", "", "", "v1", "whisper-1")
+	transRec := ToolApprovalRecord{
+		ProposalID:   DeterministicApprovalProposalID(turnID, "trans-call-1"),
 		CanvasID:     canvasID,
 		TurnID:       turnID,
-		ToolName:     "media_review",
-		OpName:       "media.review",
-		CallID:       "rev-call-1",
-		TargetDigest: revDigest,
+		ToolName:     "media_transcribe",
+		OpName:       "media.transcribe",
+		CallID:       "trans-call-1",
+		TargetDigest: transDigest,
 		Status:       ToolApprovalStatusApproved,
 	}
-	if err := UpsertToolApprovalInTx(db, userID, revRec); err != nil {
+	if err := UpsertToolApprovalInTx(db, userID, transRec); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -835,7 +838,7 @@ func TestProductionMandateStrictApprovalBindingAndConcurrentReuse(t *testing.T) 
 				Caller:  Caller{Kind: CallerAssistant},
 				Store:   NewStore(db),
 			}
-			_, err := acquirePaidSyncPermit(ctx, canvasID, model.MandateKindMediaReview, "media.review", revDigest)
+			_, err := acquirePaidSyncPermit(ctx, canvasID, model.MandateKindMediaTranscribe, "media.transcribe", transDigest)
 			mu.Lock()
 			if err == nil {
 				succeeded++
@@ -863,8 +866,8 @@ func TestProductionMandateClosedTurnClearsPendingApprovals(t *testing.T) {
 		ProposalID: DeterministicApprovalProposalID(turnID, "call-z"),
 		CanvasID:   canvasID,
 		TurnID:     turnID,
-		ToolName:   "media_review",
-		OpName:     "media.review",
+		ToolName:   "media_transcribe",
+		OpName:     "media.transcribe",
 		CallID:     "call-z",
 		Status:     ToolApprovalStatusPending,
 	}

@@ -33,8 +33,9 @@ type windowsWorkspaceWindowPayload struct {
 }
 
 type windowsWorkspaceCommand struct {
-	Type  string `json:"type"` // "focus" | "title"
+	Type  string `json:"type"` // "focus" | "title" | "theme"
 	Title string `json:"title,omitempty"`
+	Theme string `json:"theme,omitempty"`
 }
 
 type activeWindowsWorkspaceHelper struct {
@@ -64,6 +65,8 @@ var (
 const (
 	winSWRestore          = 9
 	dwmwaUseImmersiveDark = 20
+	dwmwaCaptionColor     = 35
+	dwmwaTextColor        = 36
 	winWMMove             = 0x0003
 	winWMSetFocus         = 0x0007
 	winWMMoving           = 0x0216
@@ -73,6 +76,7 @@ const (
 	winWSExAppWindow      = 0x00040000
 	winWMAppFocus         = 0x8001
 	winWMAppUpdateTitle   = 0x8002
+	winWMAppUpdateTheme   = 0x8003
 )
 
 func openPlatformWorkspaceWindow(host *desktopWorkspaceWindowHost, spec workspaceWindowOpenSpec) error {
@@ -251,6 +255,44 @@ func setPlatformWorkspaceWindowTitle(windowID, title string) {
 	_ = helper.sendCommand(windowsWorkspaceCommand{Type: "title", Title: title})
 }
 
+func setPlatformWorkspaceWindowTheme(windowID, theme string) {
+	windowsWorkspaceMu.Lock()
+	helper := windowsWorkspaceHelpers[windowID]
+	windowsWorkspaceMu.Unlock()
+	if helper == nil {
+		return
+	}
+	_ = helper.sendCommand(windowsWorkspaceCommand{Type: "theme", Theme: normalizeWorkspaceWindowTheme(theme)})
+}
+
+func setPlatformMainWindowTheme(_ bool) {}
+
+func applyWindowsWorkspaceWindowTheme(hwnd uintptr, theme string, controller *edge.ICoreWebView2Controller) {
+	isDark := !strings.EqualFold(strings.TrimSpace(theme), "light")
+	if hwnd != 0 && workspaceDwmSetWindowAttr.Find() == nil {
+		darkVal := int32(0)
+		captionColor := uint32(0x00FFFFFF)
+		textColor := uint32(0x001B1818)
+		if isDark {
+			darkVal = 1
+			captionColor = 0x000A0A0A
+			textColor = 0x00F5F4F4
+		}
+		_, _, _ = workspaceDwmSetWindowAttr.Call(hwnd, dwmwaUseImmersiveDark, uintptr(unsafe.Pointer(&darkVal)), unsafe.Sizeof(darkVal))
+		_, _, _ = workspaceDwmSetWindowAttr.Call(hwnd, dwmwaCaptionColor, uintptr(unsafe.Pointer(&captionColor)), unsafe.Sizeof(captionColor))
+		_, _, _ = workspaceDwmSetWindowAttr.Call(hwnd, dwmwaTextColor, uintptr(unsafe.Pointer(&textColor)), unsafe.Sizeof(textColor))
+	}
+	if controller != nil {
+		if controller2 := controller.GetICoreWebView2Controller2(); controller2 != nil {
+			bg := edge.COREWEBVIEW2_COLOR{A: 255, R: 255, G: 255, B: 255}
+			if isDark {
+				bg = edge.COREWEBVIEW2_COLOR{A: 255, R: 10, G: 10, B: 10}
+			}
+			_ = controller2.PutDefaultBackgroundColor(bg)
+		}
+	}
+}
+
 func closeAllPlatformWorkspaceWindows() {
 	windowsWorkspaceMu.Lock()
 	windowsWorkspaceClosedGen++
@@ -354,6 +396,8 @@ func runWindowsWorkspaceWindowHelper(payload windowsWorkspaceWindowPayload, stdi
 	var refreshingPresentation bool
 	var pendingTitleMu sync.Mutex
 	var pendingTitle string
+	var pendingThemeMu sync.Mutex
+	var pendingTheme string
 
 	canUseController := func() *edge.ICoreWebView2Controller {
 		if closing.Load() || controllerClosed || chromium == nil {
@@ -444,6 +488,17 @@ func runWindowsWorkspaceWindowHelper(payload windowsWorkspaceWindowPayload, stdi
 				}
 			}
 			return 0
+		case winWMAppUpdateTheme:
+			if closing.Load() || controllerClosed {
+				return 0
+			}
+			pendingThemeMu.Lock()
+			nextTheme := pendingTheme
+			pendingThemeMu.Unlock()
+			if nextTheme != "" {
+				applyWindowsWorkspaceWindowTheme(hwnd, nextTheme, canUseController())
+			}
+			return 0
 		case winWMClose:
 			closing.Store(true)
 			if chromium != nil && !controllerClosed {
@@ -509,10 +564,7 @@ func runWindowsWorkspaceWindowHelper(payload windowsWorkspaceWindowPayload, stdi
 		return fmt.Errorf("create workspace window: %w", createErr)
 	}
 
-	if !strings.EqualFold(payload.Theme, "light") && workspaceDwmSetWindowAttr.Find() == nil {
-		darkVal := int32(1)
-		_, _, _ = workspaceDwmSetWindowAttr.Call(hwnd, dwmwaUseImmersiveDark, uintptr(unsafe.Pointer(&darkVal)), unsafe.Sizeof(darkVal))
-	}
+	applyWindowsWorkspaceWindowTheme(hwnd, payload.Theme, nil)
 
 	chromium = edge.NewChromium()
 	chromium.DataPath = tempDataDir
@@ -531,13 +583,7 @@ func runWindowsWorkspaceWindowHelper(payload windowsWorkspaceWindowPayload, stdi
 		_, _, _ = checkoutDestroyWindow.Call(hwnd)
 		return errors.New("WebView2 controller unavailable")
 	}
-	if controller2 := controller.GetICoreWebView2Controller2(); controller2 != nil {
-		bg := edge.COREWEBVIEW2_COLOR{A: 255, R: 17, G: 17, B: 19}
-		if strings.EqualFold(payload.Theme, "light") {
-			bg = edge.COREWEBVIEW2_COLOR{A: 255, R: 255, G: 255, B: 255}
-		}
-		_ = controller2.PutDefaultBackgroundColor(bg)
-	}
+	applyWindowsWorkspaceWindowTheme(hwnd, payload.Theme, controller)
 	webview, wvErr := controller.GetCoreWebView2()
 	if wvErr != nil || webview == nil {
 		comCloseController(controller)
@@ -633,6 +679,13 @@ func runWindowsWorkspaceWindowHelper(payload windowsWorkspaceWindowPayload, stdi
 					pendingTitle = cleanTitle
 					pendingTitleMu.Unlock()
 					_, _, _ = checkoutPostMessage.Call(hwnd, winWMAppUpdateTitle, 0, 0)
+				}
+			case "theme":
+				if cleanTheme := normalizeWorkspaceWindowTheme(cmd.Theme); cleanTheme != "" {
+					pendingThemeMu.Lock()
+					pendingTheme = cleanTheme
+					pendingThemeMu.Unlock()
+					_, _, _ = checkoutPostMessage.Call(hwnd, winWMAppUpdateTheme, 0, 0)
 				}
 			}
 		}

@@ -1,7 +1,7 @@
-import { Dropdown, Tooltip } from "antd";
-import { Blocks, BookOpen, GitBranch, History, SquarePen, Trash2, X } from "lucide-react";
+import { Dropdown, Tooltip, type MenuProps } from "antd";
+import { Blocks, BookOpen, Ellipsis, GitBranch, History, SquarePen, Trash2, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { Link } from "react-router";
+import { useNavigate } from "react-router";
 
 import type { AssistantSessionSummary } from "@/services/api/agent-assistant";
 
@@ -9,7 +9,6 @@ type Props = {
     isPage: boolean;
     canvasId: string;
     canvasTitle: string;
-    streaming: boolean;
     pageHeaderActions?: ReactNode;
     sessions: readonly AssistantSessionSummary[];
     sessionId: string | null;
@@ -27,7 +26,6 @@ export function CanvasAssistantHeader({
     isPage,
     canvasId,
     canvasTitle,
-    streaming,
     pageHeaderActions,
     sessions,
     sessionId,
@@ -40,12 +38,14 @@ export function CanvasAssistantHeader({
     onDeleteSession,
     onCloseSidebar,
 }: Props) {
-    const sessionItems = sessions.length
+    const navigate = useNavigate();
+    const sessionItems: MenuProps["items"] = sessions.length
         ? sessions.map((item) => {
               const displayTitle = item.title || "还没有内容的对话";
               const deleteTitle = item.title || "新对话";
               return {
                   key: item.sessionId,
+                  disabled: sessionsDisabled,
                   label: (
                       <div className="canvas-assistant-session-row">
                           <span className="canvas-assistant-session-title">
@@ -62,6 +62,7 @@ export function CanvasAssistantHeader({
                               className="canvas-assistant-session-delete"
                               aria-label={`删除会话 ${deleteTitle}`}
                               title="删除对话"
+                              disabled={sessionsDisabled}
                               onClick={(event) => {
                                   event.preventDefault();
                                   event.stopPropagation();
@@ -77,24 +78,53 @@ export function CanvasAssistantHeader({
           })
         : [{ key: "empty", label: "还没有别的对话", disabled: true }];
 
-    return (
-        <header className="canvas-assistant-header" data-streaming={streaming ? "true" : undefined}>
-            <div className="canvas-assistant-heading">
-                <h2>{isPage && canvasId ? canvasTitle : "BeefTV Agent"}</h2>
-                {streaming ? (
-                    <span className="canvas-assistant-live-badge" aria-hidden="true">
-                        <span className="canvas-assistant-live-dot" />
-                        工作中
-                    </span>
-                ) : null}
-            </div>
-            {isPage && pageHeaderActions ? (
-                <div className="canvas-assistant-header-group canvas-assistant-page-actions">
-                    {pageHeaderActions}
+    if (!isPage) {
+        const items: MenuProps["items"] = [
+            { key: "new", icon: <SquarePen size={15} />, label: "新对话", disabled: sessionsDisabled, onClick: onStartNewSession },
+            { key: "bible", icon: <BookOpen size={15} />, label: "创作设定集", onClick: onOpenBible },
+            { key: "skills", icon: <Blocks size={15} />, label: "技能市场", onClick: () => void navigate("/skills") },
+            { type: "divider" },
+            { type: "group", label: "历史对话", children: sessionItems },
+        ];
+        return (
+            <header className="canvas-assistant-header">
+                <div className="canvas-assistant-heading">
+                    <h2><span className="canvas-assistant-brand">BeefTV Agent</span></h2>
                 </div>
-            ) : null}
+                <div className="canvas-assistant-header-group">
+                    <Dropdown
+                        open={sessionsMenuOpen}
+                        onOpenChange={onSessionsMenuOpenChange}
+                        trigger={["click"]}
+                        placement="bottomRight"
+                        menu={{
+                            items,
+                            selectedKeys: sessionId ? [sessionId] : [],
+                            onClick: () => onSessionsMenuOpenChange(false),
+                            className: "canvas-assistant-sidebar-menu",
+                        }}
+                    >
+                        <button type="button" className="canvas-assistant-icon-btn" aria-label="Agent 更多操作"
+                            aria-haspopup="menu" aria-expanded={sessionsMenuOpen} data-active={sessionsMenuOpen ? "true" : undefined}>
+                            <Ellipsis size={17} aria-hidden="true" />
+                        </button>
+                    </Dropdown>
+                    <button type="button" className="canvas-assistant-icon-btn" aria-label="关闭 Agent" onClick={onCloseSidebar}>
+                        <X size={15} aria-hidden="true" />
+                    </button>
+                </div>
+            </header>
+        );
+    }
+
+    return (
+        <header className="canvas-assistant-header">
+            <div className="canvas-assistant-heading">
+                <h2>{canvasId ? canvasTitle : "BeefTV Agent"}</h2>
+                {pageHeaderActions}
+            </div>
             <div className="canvas-assistant-header-group">
-                {!isPage || canvasId ? (
+                {canvasId ? (
                     <Tooltip title="项目创作设定集（角色、画风与禁忌，助手与外部工具共用）">
                         <button
                             type="button"
@@ -107,32 +137,11 @@ export function CanvasAssistantHeader({
                         </button>
                     </Tooltip>
                 ) : null}
-                {!isPage ? (
-                    <Tooltip title="打开技能市场与已安装技能">
-                        <Link to="/skills" className="canvas-assistant-header-pill" aria-label="打开技能市场和我的投稿">
-                            <Blocks size={13.5} aria-hidden="true" />
-                            <span className="canvas-assistant-header-pill-label">技能</span>
-                        </Link>
-                    </Tooltip>
-                ) : null}
             </div>
-            {!isPage || canvasId ? (
+            {canvasId ? (
                 <>
                     <span className="canvas-assistant-header-divider" aria-hidden="true" />
                     <div className="canvas-assistant-header-group">
-                        {!isPage ? (
-                            <Tooltip title="新对话">
-                                <button
-                                    type="button"
-                                    className="canvas-assistant-icon-btn"
-                                    aria-label="新对话"
-                                    disabled={sessionsDisabled}
-                                    onClick={onStartNewSession}
-                                >
-                                    <SquarePen size={15} aria-hidden="true" />
-                                </button>
-                            </Tooltip>
-                        ) : null}
                         <Dropdown
                             disabled={sessionsDisabled}
                             open={sessionsMenuOpen && !sessionsDisabled}
@@ -153,18 +162,6 @@ export function CanvasAssistantHeader({
                                 </button>
                             </Tooltip>
                         </Dropdown>
-                        {!isPage ? (
-                            <Tooltip title="关闭 Agent">
-                                <button
-                                    type="button"
-                                    className="canvas-assistant-icon-btn"
-                                    aria-label="关闭 Agent"
-                                    onClick={onCloseSidebar}
-                                >
-                                    <X size={15} aria-hidden="true" />
-                                </button>
-                            </Tooltip>
-                        ) : null}
                     </div>
                 </>
             ) : null}

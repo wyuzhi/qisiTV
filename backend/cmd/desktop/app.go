@@ -406,6 +406,22 @@ func (a *DesktopApp) setMainWindowTitle(title string) {
 	wailsruntime.WindowSetTitle(ctx, title)
 }
 
+func (a *DesktopApp) setMainWindowTheme(theme string) {
+	isDark := !strings.EqualFold(strings.TrimSpace(theme), "light")
+	setPlatformMainWindowTheme(isDark)
+	ctx, err := a.dialogContext()
+	if err != nil || ctx.Value("frontend") == nil {
+		return
+	}
+	if isDark {
+		wailsruntime.WindowSetDarkTheme(ctx)
+		wailsruntime.WindowSetBackgroundColour(ctx, 10, 10, 10, 255)
+		return
+	}
+	wailsruntime.WindowSetLightTheme(ctx)
+	wailsruntime.WindowSetBackgroundColour(ctx, 255, 255, 255, 255)
+}
+
 func (a *DesktopApp) shutdown(_ context.Context) {
 	closeDesktopCheckoutWindow()
 	a.closeWorkspaceWindows()

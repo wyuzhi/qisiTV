@@ -240,12 +240,9 @@ export function CanvasConnectionCreateMenu({ pending, viewport, viewportSize, co
     }, [containerRef, menuHeight, menuWidth, pending.position, viewport, viewportSize.height, viewportSize.width]);
 
     return (
-        <motion.div
+        <div
             ref={menuRef}
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: aceternityMotion.duration.instant, ease: aceternityMotion.easing.enter }}
-            className="thin-scrollbar absolute origin-top-left overflow-x-hidden overflow-y-auto rounded-[var(--r-2xl)] border p-2"
+            className="workspace-popup-enter thin-scrollbar absolute overflow-x-hidden overflow-y-auto rounded-[var(--r-2xl)] border p-2"
             data-canvas-no-zoom
             data-connection-create-menu
             aria-label={title}
@@ -257,7 +254,7 @@ export function CanvasConnectionCreateMenu({ pending, viewport, viewportSize, co
             onPointerDown={(event) => event.stopPropagation()}
         >
             <CanvasCreateMenu commands={commands} layout="list" title={title} showSectionTitles={false} showResources={false} />
-        </motion.div>
+        </div>
     );
 }
 

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
+import { unzipSync } from "fflate";
 import { chromium, type Browser, type Page } from "playwright";
 import { createModelChannel, defaultConfig } from "@/stores/use-config-store";
 import { readAppGlobalsSource } from "./helpers/app-styles";
@@ -616,6 +617,173 @@ test("stale background poll cannot overwrite a newer connection action result", 
     }
 }, 30000);
 
+test("sidebar project context menu edits, copies, exports and confirms removal of the selected project", async () => {
+    const page = await browser.newPage({ viewport: { width: 1120, height: 780 }, acceptDownloads: true });
+    page.setDefaultTimeout(3000);
+    page.on("pageerror", error => console.error(error));
+    const originals = [
+        { id: "project-menu-root", title: "菜单测试项目", workspaceProjectId: "project-menu-root" },
+        { id: "project-menu-child", title: "测试子画布", workspaceProjectId: "project-menu-root" },
+    ];
+    const time = new Date().toISOString();
+    const documents = new Map(originals.map(project => [project.id, {
+        ...project, nodes: [], connections: [], revision: 1, createdAt: time, updatedAt: time,
+    }]));
+    const copies: string[] = [];
+    const deleted: string[] = [];
+    try {
+        await page.route(/\/api\/(canvas-projects\/[^/]+|ops\/canvas\.document\.(patch|commit))$/, async route => {
+            const req = route.request();
+            const path = new URL(req.url()).pathname;
+            const id = decodeURIComponent(path.split("/").at(-1)!);
+            const respond = (data: unknown) => route.fulfill({ json: { code: 0, data } });
+            if (req.method() === "GET") return respond({ project: documents.get(id) });
+            if (req.method() === "PUT") {
+                const project = { ...req.postDataJSON().project, id, revision: 1 };
+                documents.set(id, project);
+                copies.push(id);
+                return respond({ project });
+            }
+            if (req.method() === "DELETE") {
+                deleted.push(id);
+                documents.delete(id);
+                return respond({});
+            }
+            const { params } = req.postDataJSON();
+            const stored = documents.get(params.canvasId)!;
+            const project = { ...stored, ...params.document, ...params.fields, revision: stored.revision + 1 };
+            documents.set(project.id, project);
+            return respond({ result: { ...project, canvasId: project.id, document: project } });
+        });
+        await page.goto(new URL("?utility&projectActions", server.url).toString());
+        const row = (name: string) => page.getByRole("button", { name, exact: true });
+        const menu = page.getByRole("menu", { name: "项目操作" });
+        const open = async (name: string) => {
+            await row(name).click({ button: "right" });
+            await menu.waitFor({ timeout: 2000 });
+        };
+
+        await open("菜单测试项目");
+        expect(await menu.getByRole("menuitem").allTextContents()).toEqual([
+            "在新窗口打开",
+            "在画布中打开",
+            "重命名",
+            "创建副本",
+            "下载全部素材",
+            "导出项目",
+            "归档项目",
+            "删除项目",
+        ]);
+        expect(await row("菜单测试项目").locator("..").getAttribute("data-current")).toBe("false");
+        await menu.getByRole("menuitem", { name: "重命名" }).click();
+        const rename = page.getByRole("region", { name: "项目列表" }).getByRole("textbox", { name: "重命名项目 菜单测试项目" });
+        await rename.waitFor({ timeout: 2000 });
+        expect(await rename.inputValue()).toBe("菜单测试项目");
+        expect(await page.getByRole("dialog").count()).toBe(0);
+        await rename.fill("取消这次改名");
+        await rename.press("Escape");
+        await row("菜单测试项目").waitFor();
+        expect(documents.get("project-menu-root")?.title).toBe("菜单测试项目");
+
+        await open("菜单测试项目");
+        await menu.getByRole("menuitem", { name: "重命名" }).click();
+        await rename.fill("菜单已改名");
+        const [renameSaved] = await Promise.all([
+            page.waitForResponse(response => /\/api\/(ops\/canvas\.document\.(patch|commit)|canvas-projects\/project-menu-root)$/.test(new URL(response.url()).pathname)
+                && response.request().method() !== "GET"),
+            rename.press("Enter"),
+        ]);
+        expect(renameSaved.ok()).toBe(true);
+        await rename.waitFor({ state: "hidden" });
+        await row("菜单已改名").waitFor();
+        expect(documents.get("project-menu-root")?.title).toBe("菜单已改名");
+
+        await open("菜单已改名");
+        await menu.getByRole("menuitem", { name: "创建副本" }).click();
+        await row("菜单已改名 副本").waitFor();
+        expect(await rename.count()).toBe(0);
+        expect(await page.getByRole("dialog").count()).toBe(0);
+
+        await open("菜单已改名");
+        const downloadEvent = page.waitForEvent("download");
+        await menu.getByRole("menuitem", { name: "导出项目" }).click();
+        const download = await downloadEvent;
+        expect(copies).toHaveLength(2);
+        expect(documents.get(copies[1])?.workspaceProjectId).toBe(copies[0]);
+        expect(download.suggestedFilename()).toMatch(/菜单已改名.*\.zip$/);
+        const archive = unzipSync(readFileSync((await download.path())!));
+        const backup = JSON.parse(new TextDecoder().decode(archive["projects.json"]));
+        expect(backup.projects).toHaveLength(2);
+
+        await open("菜单已改名");
+        await menu.getByRole("menuitem", { name: "删除项目" }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.waitFor();
+        expect(await dialog.textContent()).toContain("2 个本地画布");
+        expect(deleted).toEqual([]);
+        await dialog.getByRole("button", { name: /取\s*消/ }).click();
+        await dialog.waitFor({ state: "hidden" });
+        expect(deleted).toEqual([]);
+        await open("菜单已改名");
+        await menu.getByRole("menuitem", { name: "删除项目" }).click();
+        await dialog.waitFor();
+        await dialog.getByRole("button", { name: /删\s*除/ }).click();
+        await dialog.waitFor({ state: "hidden" });
+        await row("菜单已改名").waitFor({ state: "hidden" });
+        expect(deleted).toEqual(originals.map(project => project.id));
+        expect(await row("相邻项目").isVisible()).toBe(true);
+        expect(await row("菜单已改名 副本").isVisible()).toBe(true);
+    } finally {
+        await page.close();
+    }
+}, 20000);
+
+test("sidebar reports a partial project deletion and leaves only the failed canvas to retry", async () => {
+    const page = await browser.newPage({ viewport: { width: 1120, height: 780 } });
+    page.setDefaultTimeout(3500);
+    const requests: string[] = [];
+    let failChild = true;
+    try {
+        await page.route(/\/api\/canvas-projects\/[^/]+$/, async route => {
+            const request = route.request();
+            if (request.method() !== "DELETE") return route.fallback();
+            const id = new URL(request.url()).pathname.split("/").at(-1)!;
+            requests.push(id);
+            if (failChild && id === "project-menu-child") {
+                return route.fulfill({ status: 500, json: { code: 500, msg: "Synthetic delete failure" } });
+            }
+            return route.fulfill({ json: { code: 0, data: {} } });
+        });
+        await page.goto(new URL("?utility&projectActions&activeProject", server.url).toString());
+        const row = (name: string) => page.getByRole("button", { name, exact: true });
+        const remove = async (name: string, count: number) => {
+            await row(name).click({ button: "right" });
+            await page.getByRole("menu", { name: "项目操作" }).getByRole("menuitem", { name: "删除项目" }).click();
+            const dialog = page.getByRole("dialog");
+            await dialog.waitFor();
+            expect(await dialog.textContent()).toContain(`${count} 个本地画布`);
+            await dialog.getByRole("button", { name: /删\s*除/ }).click();
+        };
+        await remove("菜单测试项目", 2);
+        await row("测试子画布").waitFor();
+        await page.getByRole("alert").filter({ hasText: /已删除 1 张画布，1 张画布仍保留/ }).waitFor();
+        await page.waitForFunction(() => document.querySelector('[data-testid="workspace-location"]')?.textContent === "/");
+        expect(await row("菜单测试项目").count()).toBe(0);
+        expect(requests).toEqual(["project-menu-root", "project-menu-child"]);
+
+        await page.getByRole("dialog").getByRole("button", { name: /取\s*消/ }).click();
+        await page.getByRole("dialog").waitFor({ state: "hidden" });
+
+        failChild = false;
+        await remove("测试子画布", 1);
+        await page.getByRole("dialog").waitFor({ state: "hidden" });
+        await row("测试子画布").waitFor({ state: "hidden" });
+        expect(requests).toEqual(["project-menu-root", "project-menu-child", "project-menu-child"]);
+    } finally {
+        await page.close();
+    }
+}, 20000);
+
 test("collapsing sidebar closes help popover without stealing focus from the collapse button", async () => {
     const page = await browser.newPage({ viewport: { width: 960, height: 760 } });
     try {
@@ -635,6 +803,43 @@ test("collapsing sidebar closes help popover without stealing focus from the col
         await page.close();
     }
 }, 30000);
+
+test("sidebar highlights only the latest selection during rapid navigation", async () => {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    try {
+        await page.goto(new URL("?utility", server.url).toString());
+        const project = page.getByRole("link", { name: "项目", exact: true });
+        await project.click();
+        await page.waitForFunction(() => document.querySelector('a[href="/project"]')?.getAttribute("aria-current") === "page");
+        await page.mouse.move(500, 60);
+
+        const updates = await page.evaluate(async () => {
+            const links = [...document.querySelectorAll<HTMLAnchorElement>("a[data-nav-id]")];
+            const destinations = ["/assets", "/skills", "/plugins", "/project", "/skills", "/assets"];
+            const rows = links.filter((link) => destinations.includes(link.pathname));
+            const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+            const updates = [];
+            for (const path of destinations) {
+                const link = rows.find((row) => row.pathname === path)!;
+                link.click();
+                for (let frame = 0; frame < 10; frame += 1) {
+                    await nextFrame();
+                    if (link.getAttribute("aria-current") === "page") break;
+                }
+                await nextFrame();
+                updates.push({
+                    path,
+                    selected: rows.filter((row) => row.getAttribute("aria-current") === "page").map((row) => row.pathname),
+                    painted: rows.filter((row) => getComputedStyle(row).backgroundColor !== "rgba(0, 0, 0, 0)").map((row) => row.pathname),
+                });
+            }
+            return updates;
+        });
+        expect(updates).toEqual(updates.map(({ path }) => ({ path, selected: [path], painted: [path] })));
+    } finally {
+        await page.close();
+    }
+}, 10000);
 
 test("sidebar exposes explicit Settings entry opening General/Proxy directly and consolidates help links cleanly", async () => {
     const page = await browser.newPage({ viewport: { width: 1080, height: 760 } });
@@ -670,11 +875,12 @@ test("sidebar exposes explicit Settings entry opening General/Proxy directly and
         await modal.locator(".ant-modal-close").click();
         await modal.waitFor({ state: "hidden" });
 
-        // Help menu consolidates docs, onboarding, website, GitHub, X, and WeChat cleanly.
+        // Help menu consolidates video tutorials, docs, website, GitHub, X, and WeChat.
         await page.getByRole("button", { name: "帮助与反馈", exact: true }).click();
         const menu = page.locator(".app-workspace-help-menu");
         await menu.waitFor();
         for (const [name, href] of [
+            ["新手教程", "https://beeftv.cn/help/videos/"],
             ["使用文档", "https://docs.beeftv.cn/"],
             ["BeefTV 官网", "https://beeftv.cn/"],
             ["GitHub 仓库", "https://github.com/glanderness/BeefTV"],

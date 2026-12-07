@@ -26,7 +26,7 @@ var validMandateKinds = map[string]bool{
 	model.MandateKindImage:           true,
 	model.MandateKindVideo:           true,
 	model.MandateKindAudio:           true,
-	model.MandateKindMediaReview:     true,
+	model.MandateKindMediaReview:     true, // Kept for parsing legacy stored mandates; media.review is exempt from mandates.
 	model.MandateKindMediaTranscribe: true,
 	model.MandateKindMediaUpscale:    true,
 	model.MandateKindMediaErase:      true,
@@ -37,7 +37,6 @@ func defaultMandateKinds() []string {
 		model.MandateKindImage,
 		model.MandateKindVideo,
 		model.MandateKindAudio,
-		model.MandateKindMediaReview,
 		model.MandateKindMediaTranscribe,
 		model.MandateKindMediaUpscale,
 		model.MandateKindMediaErase,

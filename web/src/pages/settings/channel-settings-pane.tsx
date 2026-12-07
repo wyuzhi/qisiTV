@@ -375,7 +375,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
                         const topazUpscale = isTopazUpscaleChannel(channel);
                         const pluginChannel = Boolean(channel.interfaceType && pluginServiceIds.has(channel.interfaceType));
                         return (
-                            <section key={channel.id} data-onboarding={builtinBeefTV ? "official-channel" : undefined} aria-labelledby={`channel-${channel.id}-title`} className="settings-channel p-2.5 sm:p-3">
+                            <section key={channel.id} aria-labelledby={`channel-${channel.id}-title`} className="settings-channel p-2.5 sm:p-3">
                                 <div className="mb-2.5 flex flex-wrap items-start justify-between gap-2.5">
                                     <div className="min-w-0 flex-1 basis-52">
                                         <h3 id={`channel-${channel.id}-title`} className="flex items-center gap-2 text-sm font-semibold">

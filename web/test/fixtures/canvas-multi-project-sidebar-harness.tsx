@@ -1,8 +1,8 @@
-import React, { useLayoutEffect } from "react";
+import React, { useLayoutEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { App, ConfigProvider } from "antd";
-import { MemoryRouter, Route, Routes, useParams } from "react-router";
+import { MemoryRouter, Route, Routes, useNavigate, useParams } from "react-router";
 
 import { AppWorkspaceShell } from "@/components/layout/app-top-nav";
 import { BeefTVConnectionProvider } from "@/components/layout/beeftv-connection-provider";
@@ -174,9 +174,19 @@ useWorkspaceMultiProjectStore.setState({
 
 function CanvasRouteView() {
     const { id = "proj-agent" } = useParams();
+    const navigate = useNavigate();
     const project = useCanvasStore((state) => state.projects.find((item) => item.id === id));
     const params = new URLSearchParams(location.search);
     const readOnly = params.get("readonly") === "1" || params.get("mode") === "readonly";
+    const [titleEditing, setTitleEditing] = useState(false);
+    const [titleDraft, setTitleDraft] = useState("");
+    const [canvasesByProject, setCanvasesByProject] = useState<Record<string, Array<{ id: string; title: string }>>>({
+        "proj-agent": [
+            { id: "proj-agent", title: "主画布" },
+            { id: "proj-agent-alt", title: "分镜备选" },
+        ],
+    });
+    const projectCanvases = canvasesByProject[id] ?? [{ id, title: "主画布" }];
     const noop = () => {};
     return (
         <div
@@ -190,17 +200,33 @@ function CanvasRouteView() {
                 versionsOpen={false}
                 onToggleVersions={noop}
                 title={project?.title || id}
-                titleDraft={project?.title || id}
-                isTitleEditing={false}
-                onTitleDraftChange={noop}
-                onStartTitleEditing={noop}
-                onFinishTitleEditing={noop}
-                onCancelTitleEditing={noop}
+                titleDraft={titleDraft}
+                isTitleEditing={titleEditing}
+                onTitleDraftChange={setTitleDraft}
+                onStartTitleEditing={() => {
+                    setTitleDraft(project?.title || id);
+                    setTitleEditing(true);
+                }}
+                onFinishTitleEditing={() => {
+                    const trimmed = titleDraft.trim();
+                    if (trimmed && project) {
+                        useCanvasStore.getState().updateProject(project.id, { title: trimmed });
+                    }
+                    setTitleEditing(false);
+                }}
+                onCancelTitleEditing={() => setTitleEditing(false)}
                 canUndo={false}
                 canRedo={false}
-                onCreateCanvas={noop}
-                projectCanvases={[{ id, title: "主画布" }]}
+                onCreateCanvas={() => {
+                    const nextId = `${id}-c${projectCanvases.length + 1}`;
+                    setCanvasesByProject((current) => ({
+                        ...current,
+                        [id]: [...(current[id] ?? [{ id, title: "主画布" }]), { id: nextId, title: `画布 ${projectCanvases.length + 1}` }],
+                    }));
+                }}
+                projectCanvases={projectCanvases}
                 currentCanvasId={id}
+                onSwitchCanvas={(canvasId) => navigate(`/canvas/${canvasId}`)}
                 onDeleteProject={noop}
                 onSave={noop}
                 onForceSave={noop}

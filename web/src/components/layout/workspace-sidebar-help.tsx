@@ -40,18 +40,22 @@ export function WorkspaceSidebarHelp({ collapsed }: { collapsed: boolean }) {
 
     const content = (
         <div className="app-workspace-help-menu" role="menu" aria-label="帮助与反馈">
-            <button
-                type="button"
+            <a
                 role="menuitem"
                 className="app-workspace-help-item"
-                onClick={() => {
+                href="https://beeftv.cn/help/videos/"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(event) => {
                     setOpen(false);
-                    window.dispatchEvent(new Event("beeftv:open-guide"));
+                    if (!window.runtime?.BrowserOpenURL) return;
+                    event.preventDefault();
+                    window.runtime.BrowserOpenURL(event.currentTarget.href);
                 }}
             >
                 <Compass className="size-4" strokeWidth={1.8} aria-hidden="true" />
-                <span>新手引导</span>
-            </button>
+                <span>新手教程</span>
+            </a>
             <a
                 role="menuitem"
                 className="app-workspace-help-item"

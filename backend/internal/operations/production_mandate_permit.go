@@ -259,8 +259,8 @@ func AttachMandateForProductionConfirmInTx(
 	return nil
 }
 
-// paidSyncPermit holds an in-flight synchronous paid-op reservation (media.review
-// or cloud Whisper media_transcribe) so the caller can settle on success or release on error.
+// paidSyncPermit holds an in-flight synchronous paid-op reservation (e.g. cloud
+// Whisper media_transcribe) so the caller can settle on success or release on error.
 type paidSyncPermit struct {
 	db            *gorm.DB
 	userID        string
@@ -309,7 +309,7 @@ func (p *paidSyncPermit) Release() {
 
 // acquirePaidSyncPermit atomically consumes a single-call ToolApprovalRecord
 // (and deducts from its bound MandateID if present) or reserves an unquoted slot
-// on an active ProductionMandate for paid synchronous ops (media.review / cloud transcribe).
+// on an active ProductionMandate for paid synchronous ops (e.g. cloud transcribe).
 func acquirePaidSyncPermit(ctx *Context, canvasID, kind, opName, targetDigest string) (*paidSyncPermit, error) {
 	db := ctx.DB()
 	if db == nil {

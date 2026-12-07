@@ -27,6 +27,20 @@ Versions are locked by `web/bun.lock`.
 Development-only packages are not shipped in the application. Their declared
 licenses are MIT or Apache-2.0 and can be inspected after `bun install`.
 
+### Cormorant Garamond
+
+The creation screen uses the Latin medium and medium italic fonts from
+[Fontsource's Cormorant Garamond 5.3.0 package](https://registry.npmjs.org/@fontsource/cormorant-garamond/5.3.0).
+The bundled fonts and their [SIL Open Font License](web/public/fonts/cormorant-garamond/OFL.txt)
+are available together in `web/public/fonts/cormorant-garamond/`.
+
+### Noto Sans SC
+
+The creation screen uses a weight-200 title
+[Noto Sans SC](https://fonts.google.com/specimen/Noto+Sans+SC) subset from Google Fonts.
+The bundled font and its [SIL Open Font License](web/public/fonts/noto-sans-sc/OFL.txt)
+are available together in `web/public/fonts/noto-sans-sc/`.
+
 ### FFmpeg.wasm
 
 `@ffmpeg/core` 0.12.10 declares `GPL-2.0-or-later`. Its upstream project is

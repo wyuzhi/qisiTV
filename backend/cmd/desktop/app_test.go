@@ -19,6 +19,7 @@ import (
 
 	"infinite-canvas/backend/internal/bootstrap"
 
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 )
 
@@ -209,14 +210,26 @@ func TestDesktopAppBoundMethodsStayTiny(t *testing.T) {
 func TestDesktopAppOptionsUseDarkNativeChrome(t *testing.T) {
 	app := newDesktopApp(t.TempDir())
 	opts := desktopAppOptions(app)
-	if opts.BackgroundColour == nil || opts.BackgroundColour.R != 13 || opts.BackgroundColour.G != 15 || opts.BackgroundColour.B != 18 || opts.BackgroundColour.A != 255 {
-		t.Fatalf("background colour = %#v, want dark workspace surface", opts.BackgroundColour)
+	if opts.BackgroundColour == nil || opts.BackgroundColour.R != 10 || opts.BackgroundColour.G != 10 || opts.BackgroundColour.B != 10 || opts.BackgroundColour.A != 255 {
+		t.Fatalf("background colour = %#v, want #0a0a0a dark workspace surface", opts.BackgroundColour)
+	}
+	if opts.Mac == nil || opts.Mac.TitleBar == nil {
+		t.Fatalf("mac options = %#v, want hidden inset titlebar", opts.Mac)
+	}
+	if !opts.Mac.TitleBar.TitlebarAppearsTransparent || !opts.Mac.TitleBar.HideTitle || !opts.Mac.TitleBar.FullSizeContent || !opts.Mac.TitleBar.UseToolbar || !opts.Mac.TitleBar.HideToolbarSeparator {
+		t.Fatalf("mac titlebar = %#v, want TitleBarHiddenInset", opts.Mac.TitleBar)
+	}
+	if opts.Mac.Appearance != mac.NSAppearanceNameDarkAqua {
+		t.Fatalf("mac appearance = %q, want DarkAqua", opts.Mac.Appearance)
 	}
 	if opts.Windows == nil || opts.Windows.Theme != windows.Dark || opts.Windows.CustomTheme == nil {
 		t.Fatalf("windows options = %#v, want dark native titlebar theme", opts.Windows)
 	}
-	if opts.Windows.CustomTheme.DarkModeTitleBar != windows.RGB(13, 15, 18) || opts.Windows.CustomTheme.DarkModeTitleBarInactive != windows.RGB(13, 15, 18) {
-		t.Fatalf("windows custom titlebar = %#v, want #0d0f12", opts.Windows.CustomTheme)
+	if opts.Windows.CustomTheme.DarkModeTitleBar != windows.RGB(10, 10, 10) || opts.Windows.CustomTheme.DarkModeTitleBarInactive != windows.RGB(10, 10, 10) {
+		t.Fatalf("windows dark custom titlebar = %#v, want #0a0a0a", opts.Windows.CustomTheme)
+	}
+	if opts.Windows.CustomTheme.LightModeTitleBar != windows.RGB(255, 255, 255) || opts.Windows.CustomTheme.LightModeTitleText != windows.RGB(24, 24, 27) {
+		t.Fatalf("windows light custom titlebar = %#v, want #ffffff/#18181b", opts.Windows.CustomTheme)
 	}
 }
 

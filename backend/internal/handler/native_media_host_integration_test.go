@@ -37,7 +37,7 @@ func TestDefaultDurableHostDispatchesActualNativeMediaBytes(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
 	defer cancel()
-	files := map[string]string{"image": filepath.Join(directory, "image.jpg"), "audio": filepath.Join(directory, "audio.wav"), "video": filepath.Join(directory, "video.mp4")}
+	files := map[string]string{"image": filepath.Join(directory, "image.jpg"), "audio": filepath.Join(directory, "audio.wav"), "video": filepath.Join(directory, "video.mp4"), "target": filepath.Join(directory, "target.mp4")}
 	const imageWidth, imageHeight = 3072, 1920
 	picture := image.NewRGBA(image.Rect(0, 0, imageWidth, imageHeight))
 	for y := 0; y < imageHeight; y++ {
@@ -55,6 +55,7 @@ func TestDefaultDurableHostDispatchesActualNativeMediaBytes(t *testing.T) {
 	fixtures := [][]string{
 		{"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000:duration=15", "-c:a", "pcm_s16le", files["audio"]},
 		{"-f", "lavfi", "-i", "testsrc2=size=640x360:rate=24:duration=15", "-f", "lavfi", "-i", "sine=frequency=880:sample_rate=24000:duration=15", "-c:v", "libx264", "-threads", "1", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", files["video"]},
+		{"-f", "lavfi", "-i", "color=c=yellow:s=320x180:d=4", "-c:v", "libx264", "-threads", "1", "-pix_fmt", "yuv420p", files["target"]},
 	}
 	for _, args := range fixtures {
 		command := exec.CommandContext(ctx, ffmpeg, append([]string{"-nostdin", "-v", "error", "-y"}, args...)...)
@@ -64,8 +65,12 @@ func TestDefaultDurableHostDispatchesActualNativeMediaBytes(t *testing.T) {
 	}
 	attachments := map[string]app.AssistantAttachment{}
 	assetIDs := []string{}
-	for _, kind := range []string{"image", "audio", "video"} {
-		file, err := os.Open(files[kind])
+	for _, slot := range []string{"image", "audio", "video", "target"} {
+		kind := slot
+		if slot == "target" {
+			kind = "video"
+		}
+		file, err := os.Open(files[slot])
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -81,12 +86,16 @@ func TestDefaultDurableHostDispatchesActualNativeMediaBytes(t *testing.T) {
 		if kind == "video" {
 			width, height = 640, 360
 		}
-		resource, err := env.service.UploadResourceFile(owner.ID, filepath.Base(files[kind]), stat.Size(), kind, width, height, duration, file)
+		if slot == "target" {
+			width, height, duration = 320, 180, 4000
+		}
+		name := filepath.Base(files[kind])
+		resource, err := env.service.UploadResourceFile(owner.ID, name, stat.Size(), kind, width, height, duration, file)
 		file.Close()
 		if err != nil {
 			t.Fatal(err)
 		}
-		assetID := "native-" + kind
+		assetID := "native-" + slot
 		raw, err := json.Marshal(map[string]any{"id": assetID, "title": kind, "kind": kind, "resourceId": resource.ID, "coverUrl": "", "tags": []string{},
 			"data": map[string]any{"storageKey": "resource:" + resource.ID, "width": width, "height": height, "bytes": resource.Size, "mimeType": resource.MimeType}})
 		if err != nil {
@@ -95,14 +104,19 @@ func TestDefaultDurableHostDispatchesActualNativeMediaBytes(t *testing.T) {
 		if _, err := env.service.UpsertUserAsset(owner.ID, raw); err != nil {
 			t.Fatal(err)
 		}
-		attachments[kind] = app.AssistantAttachment{ResourceID: resource.ID, AssetID: assetID, Kind: kind, Name: filepath.Base(files[kind]), MimeType: resource.MimeType, Bytes: resource.Size, Purpose: "analysis"}
+		attachment := app.AssistantAttachment{ResourceID: resource.ID, AssetID: assetID, Kind: kind, Name: name, MimeType: resource.MimeType, Bytes: resource.Size, Purpose: "analysis"}
+		if slot == "target" {
+			start, end := 1.25, 3.0
+			attachment.Start, attachment.End = &start, &end
+		}
+		attachments[slot] = attachment
 		assetIDs = append(assetIDs, assetID)
 	}
 	const turnID = "aabbccddeeff1100"
 	env.beginTurn(t, turnID, app.AssistantTurnInput{AssetIDs: assetIDs})
 	backend := httptest.NewServer(env.router)
 	defer backend.Close()
-	config, err := json.Marshal(map[string]any{"root": root, "directory": directory, "backend": backend.URL + "/api", "canvasId": env.canvasID, "turnId": turnID, "hostToken": assistantTestHostToken, "image": attachments["image"], "audio": attachments["audio"], "video": attachments["video"]})
+	config, err := json.Marshal(map[string]any{"root": root, "directory": directory, "backend": backend.URL + "/api", "canvasId": env.canvasID, "turnId": turnID, "hostToken": assistantTestHostToken, "image": attachments["image"], "audio": attachments["audio"], "video": attachments["video"], "target": attachments["target"]})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -536,42 +536,32 @@
 }
 
 .workspace-running-capsule-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    height: 36px;
-    padding: 0 12px;
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    flex: 0 0 28px;
+    width: 28px;
+    height: 28px;
+    padding: 0;
     border: 0;
-    border-radius: 999px;
+    border-radius: 8px;
     background: transparent;
     color: inherit;
-    font-size: 13px;
-    font-weight: 500;
-    line-height: 20px;
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
     cursor: pointer;
     transition: background-color 140ms ease;
 }
 
-.workspace-running-capsule-btn:hover {
-    background: color-mix(in srgb, currentColor 8%, transparent);
+.workspace-running-capsule-btn:hover,
+.workspace-running-capsule-btn[aria-expanded="true"] {
+    background: var(--dock-command-hover, color-mix(in srgb, currentColor 8%, transparent));
 }
 
-.workspace-running-capsule-btn[data-has-approval="true"] {
-    background: color-mix(in srgb, var(--ws-dot-amber) 11%, transparent);
-}
-
-.workspace-running-capsule-sep {
-    width: 1px;
-    height: 12px;
-    background: currentColor;
-    opacity: 0.22;
-}
-
-.workspace-running-capsule-approval {
-    color: var(--ws-dot-amber);
-    font-weight: 600;
+.workspace-running-capsule-btn > .workspace-project-status-dot {
+    position: absolute;
+    inset-block-start: 3px;
+    inset-inline-end: 3px;
+    width: 5px;
+    height: 5px;
 }
 
 .workspace-running-popover {
@@ -750,5 +740,25 @@
     right: 5px;
     width: 6px;
     height: 6px;
+    box-shadow: 0 0 0 1.5px var(--surface, var(--background));
+}
+
+.canvas-topbar-sidebar-toggle-badge {
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--ws-dot-amber);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1;
+    font-variant-numeric: tabular-nums;
     box-shadow: 0 0 0 1.5px var(--surface, var(--background));
 }

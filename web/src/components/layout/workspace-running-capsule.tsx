@@ -30,9 +30,11 @@ export { WorkspaceSidebarApprovalTrigger };
 export function WorkspaceRunningPopoverContent({
     currentCanvasId,
     onClose,
+    title = "进行中的项目",
 }: {
     currentCanvasId?: string;
     onClose: () => void;
+    title?: string;
 }) {
     const navigate = useNavigate();
     const localProjects = useCanvasStore((state) => state.projects);
@@ -104,7 +106,7 @@ export function WorkspaceRunningPopoverContent({
     return (
         <div className="workspace-glass-sheet workspace-running-popover">
             <div className="workspace-running-popover-header">
-                <span className="workspace-running-popover-title">进行中的项目</span>
+                <span className="workspace-running-popover-title">{title}</span>
                 <div className="workspace-running-popover-actions">
                     <button
                         type="button"
@@ -244,12 +246,10 @@ export function WorkspaceRunningCapsule({
     currentCanvasId,
     trigger,
     placement = "bottomRight",
-    compact = false,
 }: {
     currentCanvasId?: string;
     trigger?: ReactNode;
-    placement?: "bottomRight" | "topLeft" | "rightBottom" | "rightTop" | "bottom";
-    compact?: boolean;
+    placement?: "bottomRight" | "bottomLeft" | "topLeft" | "rightBottom" | "rightTop" | "bottom";
 }) {
     const [open, setOpen] = useState(false);
     const localProjects = useCanvasStore((state) => state.projects);
@@ -282,31 +282,28 @@ export function WorkspaceRunningCapsule({
         }
     };
 
+    const statusDescription = [
+        runningCount > 0 ? `进行中 ${runningCount}` : "",
+        approvalCount > 0 ? `待确认 ${approvalCount}` : "",
+    ].filter(Boolean).join(" · ");
+
     const defaultTrigger = (
         <button
             type="button"
             className="workspace-running-capsule-btn"
-            data-has-approval={approvalCount > 0 ? "true" : "false"}
-            aria-label="进行中的项目"
+            aria-label="切换项目"
+            aria-description={statusDescription || undefined}
             aria-expanded={open}
+            title={statusDescription ? `切换项目 · ${statusDescription}` : "切换项目"}
         >
-            {runningCount > 0 || approvalCount > 0 ? (
-                <>
-                    <span className="workspace-project-status-dot" data-phase={approvalCount > 0 ? "approval" : "running"} />
-                    {runningCount > 0 ? <span>{compact ? runningCount : `进行中 ${runningCount}`}</span> : null}
-                    {runningCount > 0 && approvalCount > 0 ? (
-                        <span className="workspace-running-capsule-sep" aria-hidden="true" />
-                    ) : null}
-                    {approvalCount > 0 ? (
-                        <span className="workspace-running-capsule-approval">{compact ? approvalCount : `待确认 ${approvalCount}`}</span>
-                    ) : null}
-                </>
-            ) : (
-                <>
-                    <Layers className="size-4" strokeWidth={1.8} />
-                    {compact ? <span className="sr-only">切换项目</span> : <span>切换项目</span>}
-                </>
-            )}
+            <Layers size={16} strokeWidth={1.8} aria-hidden="true" />
+            {statusDescription ? (
+                <span
+                    className="workspace-project-status-dot"
+                    data-phase={approvalCount > 0 ? "approval" : "running"}
+                    aria-hidden="true"
+                />
+            ) : null}
         </button>
     );
 
@@ -320,7 +317,13 @@ export function WorkspaceRunningCapsule({
             destroyOnHidden
             classNames={GLASS_POPOVER_CLASS_NAMES}
             styles={GLASS_POPOVER_STYLES}
-            content={<WorkspaceRunningPopoverContent currentCanvasId={currentCanvasId} onClose={() => setOpen(false)} />}
+            content={
+                <WorkspaceRunningPopoverContent
+                    currentCanvasId={currentCanvasId}
+                    onClose={() => setOpen(false)}
+                    title={trigger ? undefined : "切换项目"}
+                />
+            }
         >
             {trigger ?? defaultTrigger}
         </Popover>

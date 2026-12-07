@@ -1,5 +1,4 @@
 import { hasCanvasKeyboardHost } from "@/lib/canvas/canvas-keyboard-scope";
-import { AnimatePresence, motion } from "motion/react";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Hand, MousePointer2, ScanFace } from "lucide-react";
 
@@ -11,7 +10,6 @@ import { useCanvasCreateCommands } from "@/components/canvas/use-canvas-create-c
 import { ToolbarSettingsModal } from "@/components/canvas/toolbars/toolbar-settings-modal";
 import { CanvasAppearanceControls } from "@/components/canvas/canvas-appearance-controls";
 import { CanvasShortcutsPopover } from "@/components/canvas/canvas-shortcuts-popover";
-import { aceternityMotion } from "@/lib/aceternity-motion";
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import type { CanvasAppearance } from "@/lib/canvas/canvas-appearance";
 import type { CanvasWheelBehavior } from "@/lib/canvas/canvas-wheel";
@@ -298,33 +296,25 @@ export function CanvasToolbar({
     const createCommands = useCanvasCreateCommands(ctx, runAddAction);
 
     return (
-        <div ref={rootRef} data-onboarding="canvas-tools" data-canvas-no-zoom className={`canvas-main-toolbar pointer-events-none absolute inset-x-[var(--canvas-inset-x)] bottom-[var(--canvas-inset-y)] flex justify-center${libtvChrome ? " canvas-libtv-compat-toolbar" : ""}`} style={{ zIndex }} onPointerDownCapture={bringToFront} onFocusCapture={bringToFront}>
+        <div ref={rootRef} data-canvas-no-zoom className={`canvas-main-toolbar pointer-events-none absolute inset-x-[var(--canvas-inset-x)] bottom-[var(--canvas-inset-y)] flex justify-center${libtvChrome ? " canvas-libtv-compat-toolbar" : ""}`} style={{ zIndex }} onPointerDownCapture={bringToFront} onFocusCapture={bringToFront}>
             {shortcutsOpen ? <CanvasShortcutsPopover x={panelX} theme={theme} /> : null}
-            <AnimatePresence>
-                {modeMenuOpen ? (
-                    <CanvasModeMenu
-                        canvasTool={canvasTool}
-                        x={panelX}
-                        onSelect={(tool) => {
-                            onToolChange(tool);
-                            setModeMenuOpen(false);
-                        }}
-                    />
-                ) : null}
-            </AnimatePresence>
+            {modeMenuOpen ? (
+                <CanvasModeMenu
+                    canvasTool={canvasTool}
+                    x={panelX}
+                    onSelect={(tool) => {
+                        onToolChange(tool);
+                        setModeMenuOpen(false);
+                    }}
+                />
+            ) : null}
 
-            <AnimatePresence>
-                {addOpen ? (
-                    <AddNodeMenu
-                        x={panelX}
-                        theme={theme}
-                        commands={createCommands}
-                    />
-                ) : null}
-            </AnimatePresence>
+            {addOpen ? (
+                <AddNodeMenu x={panelX} theme={theme} commands={createCommands} />
+            ) : null}
 
             {appearanceOpen ? (
-                <div role="dialog" aria-label="画布外观" className="pointer-events-auto absolute bottom-[var(--canvas-dock-popover-offset)] w-[288px] max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto rounded-[18px] border p-4 shadow-xl" style={{ left: "50%", transform: "translateX(-50%)", background: theme.node.fill, borderColor: theme.toolbar.border, color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
+                <div role="dialog" aria-label="画布外观" className="workspace-popup-enter pointer-events-auto absolute bottom-[var(--canvas-dock-popover-offset)] w-[288px] max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto rounded-[18px] border p-4 shadow-xl" style={{ left: "50%", transform: "translateX(-50%)", background: theme.node.fill, borderColor: theme.toolbar.border, color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
                     <div className="text-sm font-semibold">画布外观</div>
                     <CanvasAppearanceControls appearance={appearance} backgroundMode={backgroundMode} colorTheme={colorTheme} theme={theme} onAppearanceChange={onAppearanceChange} onSaveAppearanceDefault={onSaveAppearanceDefault} onBackgroundModeChange={onBackgroundModeChange} snapToGrid={snapToGrid} onSnapToGridChange={onSnapToGridChange} showConnections={showConnections} onShowConnectionsChange={onShowConnectionsChange} wheelBehavior={wheelBehavior} onWheelBehaviorChange={onWheelBehaviorChange} />
                 </div>
@@ -377,15 +367,11 @@ export function CanvasModeMenu({ canvasTool, x, onSelect }: {
         { tool: "move", label: "抓手工具", shortcut: "H", icon: <Hand /> },
     ];
     return (
-        <motion.div
+        <div
             role="menu"
             aria-label="画布操作工具"
-            initial={{ opacity: 0, scale: 0.96, y: 8 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={{ opacity: 0, scale: 0.96, y: 6, transition: { duration: 0.08 } }}
-            transition={{ duration: aceternityMotion.duration.instant, ease: aceternityMotion.easing.enter }}
-            className="canvas-mode-menu pointer-events-auto absolute bottom-[var(--canvas-dock-popover-offset)] z-[var(--dock-z-popover)] w-[224px] rounded-[18px] border p-2"
-            style={{ left: x || "50%", x: "-50%", transformOrigin: "bottom center" }}
+            className="workspace-popup-enter canvas-mode-menu pointer-events-auto absolute bottom-[var(--canvas-dock-popover-offset)] z-[var(--dock-z-popover)] w-[224px] rounded-[18px] border p-2"
+            style={{ left: x || "50%", transform: "translateX(-50%)" }}
         >
             {options.map((option) => {
                 const active = option.tool === canvasTool;
@@ -405,7 +391,7 @@ export function CanvasModeMenu({ canvasTool, x, onSelect }: {
                 );
             })}
             <span className="canvas-mode-menu-caret" aria-hidden />
-        </motion.div>
+        </div>
     );
 }
 
@@ -415,11 +401,14 @@ function AddNodeMenu({ x, theme, commands }: {
     commands: CanvasCreateCommand[];
 }) {
     return (
-        <motion.div initial={{ opacity: 0, scaleY: 0.9, y: 8 }} animate={{ opacity: 1, scaleY: 1, y: 0 }} exit={{ opacity: 0, scaleY: 0.92, y: 6 }} transition={{ duration: aceternityMotion.duration.panel, ease: aceternityMotion.easing.enter }} className="pointer-events-auto absolute bottom-[var(--canvas-dock-popover-offset)] z-[var(--dock-z-popover)] w-[232px] max-w-[calc(100vw-24px)]" style={{ left: x || "50%", transformOrigin: "bottom center", x: "-50%" }}>
-            <SpotlightSurface spotlightColor={theme.toolbar.itemHover} initial={{ opacity: 0, scale: 0.97 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: 0.97, transition: { duration: 0 } }} transition={{ duration: aceternityMotion.duration.instant, ease: aceternityMotion.easing.enter }} className="canvas-create-menu-surface aceternity-floating-panel overflow-hidden rounded-[18px] border p-2 backdrop-blur-2xl" style={{ background: theme.node.fill, borderColor: theme.toolbar.border, color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
+        <div
+            className="workspace-popup-enter pointer-events-auto absolute bottom-[var(--canvas-dock-popover-offset)] z-[var(--dock-z-popover)] w-[232px] max-w-[calc(100vw-24px)]"
+            style={{ left: x || "50%", transform: "translateX(-50%)" }}
+        >
+            <SpotlightSurface spotlightColor={theme.toolbar.itemHover} className="canvas-create-menu-surface aceternity-floating-panel overflow-hidden rounded-[18px] border p-2 backdrop-blur-2xl" style={{ background: theme.node.fill, borderColor: theme.toolbar.border, color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
                 <CanvasCreateMenu commands={commands} layout="list" />
             </SpotlightSurface>
-        </motion.div>
+        </div>
     );
 }
 

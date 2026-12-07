@@ -87,7 +87,6 @@ function stubController(open: boolean, setOpen: (next: boolean) => void, width: 
         pendingContinuationId: null,
         pendingSelectedNodeIds: [],
         pendingAttachments: [],
-        pendingSkills: [],
         permissionMode: "canvas",
         permissionLocked: false,
         setPermissionMode: noop,

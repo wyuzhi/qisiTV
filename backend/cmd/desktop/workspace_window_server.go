@@ -70,6 +70,7 @@ type desktopWorkspaceWindowHost struct {
 	preferredTheme string
 	mainCanvasID   string
 	mainTitle      string
+	mainTheme      string
 	nonces         map[string]workspaceBootstrapNonce
 	sessions       map[string]string // sessionToken -> windowID
 	openWindows    map[string]*workspaceWindowEntry
@@ -78,7 +79,9 @@ type desktopWorkspaceWindowHost struct {
 	openNativeWindow     func(spec workspaceWindowOpenSpec) error
 	focusNativeWindow    func(windowID string) bool
 	setNativeWindowTitle func(windowID, title string)
+	setNativeWindowTheme func(windowID, theme string)
 	setMainWindowTitle   func(title string)
+	setMainWindowTheme   func(theme string)
 	closeAllNative       func()
 	focusMainWindow      func()
 	now                  func() time.Time
@@ -128,9 +131,15 @@ func newDesktopWorkspaceWindowHost(app *DesktopApp, frontend fs.FS) *desktopWork
 	}
 	host.focusNativeWindow = focusPlatformWorkspaceWindow
 	host.setNativeWindowTitle = setPlatformWorkspaceWindowTitle
+	host.setNativeWindowTheme = setPlatformWorkspaceWindowTheme
 	host.setMainWindowTitle = func(title string) {
 		if app != nil {
 			app.setMainWindowTitle(title)
+		}
+	}
+	host.setMainWindowTheme = func(theme string) {
+		if app != nil {
+			app.setMainWindowTheme(theme)
 		}
 	}
 	host.closeAllNative = closeAllPlatformWorkspaceWindows
@@ -415,26 +424,41 @@ func (h *desktopWorkspaceWindowHost) removeWindowLocked(windowID string) {
 func (h *desktopWorkspaceWindowHost) syncMainWindowState(rawCanvasID, rawTitle, rawTheme string) (focusedOwner bool) {
 	canvasID := normalizeWorkspaceCanvasID(rawCanvasID)
 	var nextTitle string
+	var nextTheme string
 	var setMainTitleFn func(string)
+	var setMainThemeFn func(string)
 
 	h.mu.Lock()
 	if strings.TrimSpace(rawTheme) != "" {
-		h.preferredTheme = normalizeWorkspaceWindowTheme(rawTheme)
+		normalized := normalizeWorkspaceWindowTheme(rawTheme)
+		h.preferredTheme = normalized
+		if normalized != h.mainTheme {
+			h.mainTheme = normalized
+			nextTheme = normalized
+			setMainThemeFn = h.setMainWindowTheme
+		}
 	}
 	if canvasID != "" {
 		if ownerID, exists := h.canvasToWindow[canvasID]; exists {
 			entry := h.openWindows[ownerID]
 			if entry != nil && entry.opening {
 				h.mu.Unlock()
+				if setMainThemeFn != nil && nextTheme != "" {
+					setMainThemeFn(nextTheme)
+				}
 				return true
 			}
 			focusFn := h.focusNativeWindow
 			h.mu.Unlock()
+			if setMainThemeFn != nil && nextTheme != "" {
+				setMainThemeFn(nextTheme)
+			}
 			if focusFn != nil && focusFn(ownerID) {
 				return true
 			}
 			h.onNativeWindowClosed(ownerID)
 			h.mu.Lock()
+			setMainThemeFn = nil
 		}
 	}
 	h.mainCanvasID = canvasID
@@ -449,6 +473,9 @@ func (h *desktopWorkspaceWindowHost) syncMainWindowState(rawCanvasID, rawTitle, 
 	}
 	h.mu.Unlock()
 
+	if setMainThemeFn != nil && nextTheme != "" {
+		setMainThemeFn(nextTheme)
+	}
 	if setMainTitleFn != nil && nextTitle != "" {
 		setMainTitleFn(nextTitle)
 	}
@@ -458,7 +485,9 @@ func (h *desktopWorkspaceWindowHost) syncMainWindowState(rawCanvasID, rawTitle, 
 func (h *desktopWorkspaceWindowHost) updateWindowState(windowID, rawCanvasID, rawTitle, rawTheme string) (conflictOwner string) {
 	canvasID := normalizeWorkspaceCanvasID(rawCanvasID)
 	var nextTitle string
+	var nextTheme string
 	var setTitleFn func(string, string)
+	var setThemeFn func(string, string)
 
 	h.mu.Lock()
 	entry, ok := h.openWindows[windowID]
@@ -467,14 +496,22 @@ func (h *desktopWorkspaceWindowHost) updateWindowState(windowID, rawCanvasID, ra
 		return ""
 	}
 	if strings.TrimSpace(rawTheme) != "" {
-		entry.theme = normalizeWorkspaceWindowTheme(rawTheme)
-		h.preferredTheme = entry.theme
+		normalized := normalizeWorkspaceWindowTheme(rawTheme)
+		h.preferredTheme = normalized
+		if normalized != entry.theme {
+			entry.theme = normalized
+			nextTheme = normalized
+			setThemeFn = h.setNativeWindowTheme
+		}
 	}
 	if canvasID != "" && canvasID != entry.canvasID {
 		// Enforce single-writer canvas ownership on in-window navigation.
 		if h.mainCanvasID == canvasID {
 			focusMain := h.focusMainWindow
 			h.mu.Unlock()
+			if setThemeFn != nil && nextTheme != "" {
+				setThemeFn(windowID, nextTheme)
+			}
 			if focusMain != nil {
 				focusMain()
 			}
@@ -484,15 +521,22 @@ func (h *desktopWorkspaceWindowHost) updateWindowState(windowID, rawCanvasID, ra
 			ownerEntry := h.openWindows[ownerID]
 			if ownerEntry != nil && ownerEntry.opening {
 				h.mu.Unlock()
+				if setThemeFn != nil && nextTheme != "" {
+					setThemeFn(windowID, nextTheme)
+				}
 				return ownerID
 			}
 			focusFn := h.focusNativeWindow
 			h.mu.Unlock()
+			if setThemeFn != nil && nextTheme != "" {
+				setThemeFn(windowID, nextTheme)
+			}
 			if focusFn != nil && focusFn(ownerID) {
 				return ownerID
 			}
 			h.onNativeWindowClosed(ownerID)
 			h.mu.Lock()
+			setThemeFn = nil
 			entry, ok = h.openWindows[windowID]
 			if !ok {
 				h.mu.Unlock()
@@ -521,6 +565,9 @@ func (h *desktopWorkspaceWindowHost) updateWindowState(windowID, rawCanvasID, ra
 	}
 	h.mu.Unlock()
 
+	if setThemeFn != nil && nextTheme != "" {
+		setThemeFn(windowID, nextTheme)
+	}
 	if setTitleFn != nil && nextTitle != "" {
 		setTitleFn(windowID, nextTitle)
 	}

@@ -7,44 +7,12 @@
         <meta name="description" content="AI 影视与短剧创作工作台" />
         <link rel="icon" href="/beef-logo.png" type="image/png" />
         <link rel="stylesheet" href="/src/styles/globals.css" />
-        <title>正在加载</title>
+        <title>BeefTV</title>
         <style>
             html,
             body {
                 margin: 0;
                 background: var(--background, #0f0f0f);
-            }
-            #root:empty {
-                position: fixed;
-                inset: 0;
-                min-height: 100vh;
-                overflow: hidden;
-                background: #090909;
-            }
-            #root:empty::after {
-                content: "";
-                position: absolute;
-                left: 50%;
-                top: 50%;
-                width: min(240px, 42vw);
-                aspect-ratio: 17 / 10;
-                transform: translate(-50%, -50%);
-                background: linear-gradient(105deg, #c9c9c9 0%, #e4e4e4 43%, #fff 49%, #fff 52%, #e4e4e4 58%, #c9c9c9 100%);
-                background-size: 240% 100%;
-                background-position: 100% 0;
-                -webkit-mask: url('/beef-logo.png') center / contain no-repeat;
-                mask: url('/beef-logo.png') center / contain no-repeat;
-                animation: appearance-bootstrap-shimmer 2.6s ease-in-out infinite;
-            }
-            @keyframes appearance-bootstrap-shimmer {
-                0%, 12% { background-position: 100% 0; }
-                82%, 100% { background-position: 0 0; }
-            }
-            @media (prefers-reduced-motion: reduce) {
-                #root:empty::after {
-                    animation: none;
-                    background: #f2f2f2;
-                }
             }
         </style>
         <script>

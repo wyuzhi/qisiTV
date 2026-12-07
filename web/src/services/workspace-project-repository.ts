@@ -7,10 +7,12 @@ import { useCanvasHistoryStore } from "@/stores/canvas/use-canvas-history-store"
 import { flushCanvasStorePersistence, useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 
-type InitialCanvasContent = Partial<Pick<CanvasProject, "nodes" | "connections" | "chatSessions" | "activeChatId">>;
+import type { LocalCanvasContent } from "@/services/local-workspace-state";
+
+export { PartialCanvasDeleteError } from "@/services/local-workspace-delete";
 
 /** Single project-storage boundary for workspace UI code. */
-export async function createWorkspaceCanvasProject(title: string, projectId?: string, initialContent?: InitialCanvasContent, workspaceProjectId?: string) {
+export async function createWorkspaceCanvasProject(title: string, projectId?: string, initialContent?: LocalCanvasContent, workspaceProjectId?: string) {
     return createLocalCanvasProject(title, projectId, initialContent, workspaceProjectId);
 }
 
@@ -48,6 +50,17 @@ export async function renameWorkspaceCanvasProject(id: string, title: string): P
     return trimmed;
 }
 
+export function extractDuplicatedCanvasContent(source: CanvasProject) {
+    const {
+        id: _id, revision: _revision, remoteContentHash: _remoteContentHash,
+        workspaceProjectId: _workspaceProjectId, projectId: _projectId, title: _title,
+        createdAt: _createdAt, updatedAt: _updatedAt, archivedAt: _archivedAt,
+        summaryOnly: _summaryOnly, summaryNodeCount: _summaryNodeCount, summaryMediaKeys: _summaryMediaKeys,
+        ...content
+    } = source;
+    return structuredClone(content);
+}
+
 export async function duplicateWorkspaceCanvasProject(
     localProjects: readonly CanvasProject[],
     project: Pick<CanvasProject, "id" | "title">,
@@ -70,12 +83,7 @@ export async function duplicateWorkspaceCanvasProject(
             const { id, saved } = beginLocalCanvasProject(
                 index === 0 ? `${project.title || "未命名项目"} 副本` : source.title,
                 source.projectId,
-                {
-                    nodes: source.nodes,
-                    connections: source.connections,
-                    chatSessions: source.chatSessions,
-                    activeChatId: source.activeChatId,
-                },
+                extractDuplicatedCanvasContent(source),
                 copiedWorkspaceProjectId,
             );
             unpersistedIds.push(id);

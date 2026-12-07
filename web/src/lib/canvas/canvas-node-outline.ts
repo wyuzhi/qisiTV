@@ -39,7 +39,7 @@ function outlineNodeTitle(node: CanvasNodeData) {
 }
 
 function outlineNodeSubtitle(node: CanvasNodeData) {
-    if (node.type === CanvasNodeType.Video || isOutlineImageType(node.type)) return "";
+    if (node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio || isOutlineImageType(node.type)) return "";
     const parts: string[] = [];
     if (node.metadata?.chapterTitle) parts.push(node.metadata.chapterTitle);
     if (typeof node.metadata?.shotIndex === "number") parts.push(`镜 ${node.metadata.shotIndex}`);

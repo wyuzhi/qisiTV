@@ -1,5 +1,5 @@
 import type { ModelProtocol } from "@/lib/model-protocols";
-import { decodeChannelModel, encodeChannelModel, normalizeModelOptionValue, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
+import { decodeChannelModel, encodeChannelModel, modelOptionsFromChannels, normalizeModelOptionValue, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
 
 /**
  * 画布助手只能走这几种对话协议：它需要多轮工具调用，
@@ -64,12 +64,13 @@ function channelAssistantModels(channel: ModelChannel, defaultTextModel: string)
 
 /** 助手可选模型包含自定义渠道里没有能力档案的默认文本模型。 */
 export function assistantModelOptions(config: AiConfig): string[] {
+    const generationModels = new Set(modelOptionsFromChannels(config.channels));
     const seen = new Set<string>();
     const options: string[] = [];
     const defaultTextModel = normalizeModelOptionValue(config.textModel, config.channels);
     for (const channel of config.channels) {
         for (const option of channelAssistantModels(channel, defaultTextModel)) {
-            if (seen.has(option)) continue;
+            if (!generationModels.has(option) || seen.has(option)) continue;
             seen.add(option);
             options.push(option);
         }

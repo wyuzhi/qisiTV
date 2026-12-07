@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
-import { isDesktopShellRuntime, isManagedDesktopWindowOrigin } from "@/lib/desktop-shell";
+import { isDesktopShellRuntime, isMacDesktopInsetTitlebar, isManagedDesktopWindowOrigin } from "@/lib/desktop-shell";
 import { isNativeDesktopRuntime } from "@/lib/runtime-mode";
 import {
     hydrateSecondaryDesktopWindowMeta,
@@ -147,5 +147,24 @@ describe("desktop-window bridge & runtime classification", () => {
         const result = await openWorkspaceWindow({ path: "/canvas/ep14" });
         expect(result).toEqual({ status: "opened" });
         expect(win.open).toHaveBeenCalledWith("https://studio.example.com/canvas/ep14", "_blank", "noopener,noreferrer");
+    });
+
+    test("enables macOS inset titlebar chrome only inside macOS desktop windows", () => {
+        expect(isMacDesktopInsetTitlebar({
+            location: { protocol: "wails:", hostname: "wails", host: "wails" },
+            platform: "MacIntel",
+            userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        })).toBe(true);
+        expect(isMacDesktopInsetTitlebar({
+            location: { protocol: "wails:", hostname: "wails", host: "wails" },
+            platform: "Win32",
+            userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+        })).toBe(false);
+        expect(isMacDesktopInsetTitlebar({
+            location: { protocol: "https:", hostname: "beeftv.cn", host: "beeftv.cn" },
+            desktopApp: undefined,
+            platform: "MacIntel",
+            userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
+        })).toBe(false);
     });
 });

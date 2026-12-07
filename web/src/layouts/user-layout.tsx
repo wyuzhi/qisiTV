@@ -3,7 +3,6 @@ import { useLocation, useNavigate } from "react-router";
 import { App, Button, ConfigProvider } from "antd";
 
 import { AppWorkspaceShell } from "@/components/layout/app-top-nav";
-import { FirstCreationGuide } from "@/components/onboarding/first-creation-guide";
 import { WorkspaceOperationProgress } from "@/components/layout/workspace-operation-progress";
 import { WorkspaceNoticeStack, type WorkspaceNoticeItem } from "@/components/layout/workspace-notice";
 import { addWorkspaceNotice } from "@/lib/workspace-notices";
@@ -11,6 +10,7 @@ import { hydrateLocalModelConfig } from "@/components/workspace/workspace-bootst
 import { cn } from "@/lib/utils";
 import { appPathname } from "@/lib/app-routing";
 import { subscribeWorkspaceResume } from "@/lib/workspace-resume";
+import { syncDesktopTitlebarDocumentAttr } from "@/lib/desktop-shell";
 import { isEmbeddedRuntime, publishEmbeddedContext } from "@/lib/embedded-runtime";
 import { createEmbeddedCanvasNoticeGate, createEmbeddedWorkspaceSyncHandler } from "@/lib/embedded-workspace-sync";
 import { useEmbeddedAskResult } from "@/hooks/use-embedded-ask-result";
@@ -55,6 +55,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     useWorkspaceButtonFeedback(productWorkspace);
 
     useLayoutEffect(() => {
+        syncDesktopTitlebarDocumentAttr();
         publishEmbeddedContext({ route: pathname, selectedNodeIds: [] });
     }, [pathname]);
 
@@ -251,7 +252,6 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         <ConfigProvider theme={productWorkspace ? workspaceTheme : undefined}>
             <div className={cn("app-user-workspace h-dvh overflow-hidden text-foreground", spatialWorkbench && "app-spatial-workspace", productWorkspace && "app-product-workspace", pathname === "/home" && "app-home-route")}>
                 <AppWorkspaceShell>{children}</AppWorkspaceShell>
-                <FirstCreationGuide />
                 <WorkspaceOperationProgress />
                 <WorkspaceNoticeStack notices={workspaceNotices} />
             </div>

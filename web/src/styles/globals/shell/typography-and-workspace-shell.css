@@ -191,7 +191,7 @@
     body.app-spatial-overlays :where(
         .ant-dropdown-menu,
         .ant-select-dropdown,
-        .ant-popover-container:not(.workspace-glass-popover-container),
+        .ant-popover-container:not(.workspace-glass-popover-container):not(.app-unframed-popover),
         .ant-picker-dropdown .ant-picker-panel-container,
         .ant-cascader-menus,
         .ant-mentions-dropdown,
@@ -477,10 +477,6 @@
         border-radius: 14px;
         padding-inline: 12px;
         color: color-mix(in srgb, var(--foreground) 62%, transparent);
-        transition:
-            background-color var(--motion-instant) var(--ease-product-enter),
-            color var(--motion-instant) var(--ease-product-enter),
-            transform var(--motion-instant) var(--ease-product-enter);
     }
 
     .app-user-workspace .app-workspace-nav-link:hover:not(.is-active) {
@@ -498,7 +494,6 @@
         color: rgba(255,255,255,.25);
     }
 
-    .app-user-workspace .app-workspace-nav-link:active,
     .app-user-workspace .app-workspace-topbar-icon-button:active,
     .app-user-workspace .app-workspace-sidebar-search > button:active {
         transform: scale(0.985);

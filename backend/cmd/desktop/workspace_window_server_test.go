@@ -428,3 +428,49 @@ func TestWorkspaceWindowServerBootstrapAuthDedupMediaAndClaim(t *testing.T) {
 		t.Fatalf("expected 403 for expired nonce, got %d", expResp.StatusCode)
 	}
 }
+
+func TestWorkspaceWindowHostSyncsMainAndSecondaryThemesWithoutDuplicates(t *testing.T) {
+	host := newDesktopWorkspaceWindowHost(nil, fstest.MapFS{"index.html": {Data: []byte("<html></html>")}})
+	host.openNativeWindow = func(workspaceWindowOpenSpec) error { return nil }
+	host.focusNativeWindow = func(string) bool { return true }
+	host.setNativeWindowTitle = func(string, string) {}
+	host.setMainWindowTitle = func(string) {}
+	host.closeAllNative = func() {}
+	host.focusMainWindow = func() {}
+
+	var mainThemes []string
+	var secondaryThemes []string
+	host.setMainWindowTheme = func(theme string) {
+		mainThemes = append(mainThemes, theme)
+	}
+	host.setNativeWindowTheme = func(windowID, theme string) {
+		secondaryThemes = append(secondaryThemes, windowID+":"+theme)
+	}
+
+	host.syncMainWindowState("", "BeefTV", "dark")
+	host.syncMainWindowState("", "BeefTV", "dark")
+	host.syncMainWindowState("", "BeefTV", "light")
+	host.syncMainWindowState("", "BeefTV", "light")
+	host.syncMainWindowState("", "BeefTV", "dark")
+	if strings.Join(mainThemes, ",") != "dark,light,dark" {
+		t.Fatalf("main themes = %v, want [dark light dark]", mainThemes)
+	}
+
+	host.openWindows["win-theme"] = &workspaceWindowEntry{
+		windowID: "win-theme",
+		canvasID: "theme-canvas",
+		title:    "主题画布",
+		theme:    "dark",
+		sessions: make(map[string]struct{}),
+	}
+	host.canvasToWindow["theme-canvas"] = "win-theme"
+	// Initial theme matches entry.theme ("dark"), so no redundant native update.
+	host.updateWindowState("win-theme", "theme-canvas", "主题画布", "dark")
+	host.updateWindowState("win-theme", "theme-canvas", "主题画布", "light")
+	host.updateWindowState("win-theme", "theme-canvas", "主题画布", "light")
+	host.updateWindowState("win-theme", "theme-canvas", "主题画布", "dark")
+	wantSecondary := "win-theme:light,win-theme:dark"
+	if strings.Join(secondaryThemes, ",") != wantSecondary {
+		t.Fatalf("secondary themes = %v, want %q", secondaryThemes, wantSecondary)
+	}
+}

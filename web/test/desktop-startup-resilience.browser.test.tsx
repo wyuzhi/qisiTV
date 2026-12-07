@@ -345,14 +345,30 @@ test("desktop boot failure avoids importing application stores, prevents cross-s
     }
 }, 30_000);
 
-test("slow desktop boot visibly renders live startup phase detail before application mounts and transitions cleanly when ready", async () => {
-    for (const dark of [false, true]) {
-        const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+test("slow desktop boot shows only the centered logo and transitions cleanly when ready", async () => {
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+        const reducedMotion = viewport.width < 500;
+        const page = await browser.newPage({ viewport, reducedMotion: reducedMotion ? "reduce" : "no-preference" });
         try {
-            await page.goto(`${server.url}?mode=slow-progress${dark ? "&dark" : ""}`, { waitUntil: "domcontentloaded" });
-            const progress = page.locator('[data-slot="workspace-startup-progress"]');
+            await page.goto(`${server.url}?mode=slow-progress${reducedMotion ? "&dark" : ""}`, { waitUntil: "domcontentloaded" });
+            const progress = page.getByRole("status", { name: /正在准备本地工作区.*正在检查并升级数据库结构/ });
             await progress.waitFor();
-            expect(await page.locator('[data-slot="startup-phase-detail"]').innerText()).toContain("正在检查并升级数据库结构");
+            expect(await progress.innerText()).toBe("");
+            const logo = progress.locator(".beeftv-loading-logo");
+            const bounds = await logo.boundingBox();
+            expect(bounds!.width).toBeCloseTo(Math.min(120, viewport.width * 0.21), 1);
+            expect(bounds!.x + bounds!.width / 2).toBeCloseTo(viewport.width / 2, 1);
+            expect(bounds!.y + bounds!.height / 2).toBeCloseTo(viewport.height / 2, 1);
+            const moves = await logo.evaluate((element) => {
+                const [sweep] = element.getAnimations();
+                if (!sweep) return false;
+                sweep.pause();
+                sweep.currentTime = 0;
+                const start = getComputedStyle(element).backgroundPosition;
+                sweep.currentTime = 450;
+                return getComputedStyle(element).backgroundPosition !== start;
+            });
+            expect(moves).toBe(!reducedMotion);
             expect(await page.evaluate(() => (window as any).applicationMountedCount)).toBe(0);
             expect(await page.evaluate(() => (window as any).readDiagRaw("previous-workspace"))).toBeNull();
 

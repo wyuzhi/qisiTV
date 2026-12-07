@@ -4,6 +4,8 @@ const workspaceRouteLoaders = {
     assets: () => import("@/pages/assets"),
     canvas: () => import("@/pages/canvas"),
     create: () => import("@/pages/create"),
+    plugins: () => import("@/pages/plugins"),
+    skills: () => import("@/pages/skills/marketplace"),
 };
 
 export const loadAgentsPage = workspaceRouteLoaders.agents;
@@ -12,18 +14,16 @@ export const loadHomePage = workspaceRouteLoaders.home;
 export const loadCanvasPage = workspaceRouteLoaders.canvas;
 export const loadCanvasProjectPage = () => import("@/pages/canvas/project");
 export const loadCreatePage = workspaceRouteLoaders.create;
+export const loadPluginsPage = workspaceRouteLoaders.plugins;
+export const loadSkillsPage = workspaceRouteLoaders.skills;
 
 export function preloadWorkspaceRoute(pathnameOrSlug: string) {
-    const segments = pathnameOrSlug.replace(/^\//, "").split("/").filter(Boolean);
-    const slug = segments[0] || "home";
-    if (slug === "project" || slug === "projects") {
-        void (segments.length > 1 ? loadCanvasProjectPage() : workspaceRouteLoaders.canvas());
-        return;
-    }
-    if (slug === "launch") {
-        void workspaceRouteLoaders.create();
-        return;
-    }
-    const load = workspaceRouteLoaders[slug as keyof typeof workspaceRouteLoaders];
-    if (load) void load();
+    const [segment, projectId] = pathnameOrSlug.split(/[?#]/, 1)[0].split("/").filter(Boolean);
+    const slug = segment === "launch" || !segment ? "create" : segment;
+    const isCanvasRoute = slug === "project" || slug === "projects" || slug === "canvas";
+    const load = isCanvasRoute
+        ? projectId ? loadCanvasProjectPage : loadCanvasPage
+        : Object.hasOwn(workspaceRouteLoaders, slug) ? workspaceRouteLoaders[slug as keyof typeof workspaceRouteLoaders] : undefined;
+    // Preloading is optional. The route still owns module-loading errors.
+    if (load) void load().catch(() => undefined);
 }

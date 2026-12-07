@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { createPortal } from "react-dom";
 import { Check, Plus, Sparkles } from "lucide-react";
 
-import { mentionMenuPosition } from "@/components/canvas/canvas-mention-editable-dom";
+import { useMentionMenuPosition } from "@/components/canvas/use-mention-menu-position";
 import { canvasPopoverLayer } from "@/lib/canvas/canvas-popover-layer";
 import type { AssistantSkillSelection } from "@/services/api/agent-assistant";
 import type { Skill } from "@/services/api/skills";
@@ -90,7 +90,11 @@ export function useAssistantSlashSkill({
             dismiss();
             return true;
         }
-        if (!skills.length) return false;
+        if (!skills.length) {
+            if (event.key !== "Enter" || event.shiftKey) return false;
+            event.preventDefault();
+            return true;
+        }
         if (event.key === "ArrowDown") {
             event.preventDefault();
             setActiveIndex((index) => (index + 1) % skills.length);
@@ -149,29 +153,7 @@ export function CanvasAssistantSlashMenu({
 }: Props) {
     const menuRef = useRef<HTMLDivElement | null>(null);
     const activeItemRef = useRef<HTMLButtonElement | null>(null);
-    const [position, setPosition] = useState(() => (
-        anchor ? mentionMenuPosition(anchor, cursorOffset, 300) : { left: 0, top: 0, width: 300, maxHeight: 280, showAbove: true }
-    ));
-
-    useLayoutEffect(() => {
-        if (!open || !anchor) return;
-        let frame = 0;
-        const updatePosition = () => {
-            cancelAnimationFrame(frame);
-            frame = requestAnimationFrame(() => setPosition(mentionMenuPosition(anchor, cursorOffset, 300)));
-        };
-        updatePosition();
-        const observer = new ResizeObserver(updatePosition);
-        observer.observe(anchor);
-        window.addEventListener("resize", updatePosition);
-        window.addEventListener("scroll", updatePosition, true);
-        return () => {
-            cancelAnimationFrame(frame);
-            observer.disconnect();
-            window.removeEventListener("resize", updatePosition);
-            window.removeEventListener("scroll", updatePosition, true);
-        };
-    }, [anchor, cursorOffset, open]);
+    const position = useMentionMenuPosition(open ? anchor : null, cursorOffset, 300);
 
     useLayoutEffect(() => {
         if (!open || !anchor) return;
@@ -198,7 +180,7 @@ export function CanvasAssistantSlashMenu({
         activeItemRef.current?.scrollIntoView({ block: "nearest" });
     }, [activeIndex, open]);
 
-    if (!open || !anchor || typeof document === "undefined") return null;
+    if (!open || !anchor || !position || typeof document === "undefined") return null;
 
     const popoverLayer = canvasPopoverLayer(anchor);
     const selectedIds = new Set(selectedSkills.map((item) => item.skillId));
@@ -211,7 +193,7 @@ export function CanvasAssistantSlashMenu({
             data-assistant-slash-menu="true"
             data-canvas-no-zoom="true"
             data-canvas-keyboard-scope="true"
-            className="canvas-resource-mention-menu fixed z-[var(--z-dialog-popover)]"
+            className="workspace-popup-enter canvas-resource-mention-menu fixed z-[var(--z-dialog-popover)]"
             style={{
                 position: "fixed",
                 zIndex: popoverLayer,

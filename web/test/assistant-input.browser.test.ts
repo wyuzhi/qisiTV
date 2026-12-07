@@ -1,11 +1,27 @@
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { chromium, type Browser } from "playwright";
+import { chromium, type Browser, type Page } from "playwright";
+import { createModelChannel, defaultConfig } from "@/stores/use-config-store";
+import { verifyAssistantAttachmentHover, verifyPendingAssistantMedia, verifySentAssistantMedia } from "./fixtures/assistant-attachment-hover";
+import { compileAppStyles } from "./helpers/app-styles";
+
+const composerFiles = (page: Page) => page.locator('.canvas-assistant-composer input[type="file"]:not([webkitdirectory])');
+const fixtureModelConfig = {
+    ...defaultConfig,
+    assistantModel: "beeftv::deepseek-v4.1-flash",
+    channels: [createModelChannel({
+        id: "beeftv", pinned: true, enabled: true, models: ["deepseek-v4.1-flash"],
+        modelProfiles: [{ model: "deepseek-v4.1-flash", capability: "text", protocol: "chat-completion" }],
+    })],
+};
+
+async function chooseAddAction(page: Page, name: string) {
+    await page.getByRole("button", { name: "添加素材或技能", exact: true }).click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+}
 
 let browser: Browser, server: ReturnType<typeof Bun.serve>;
-let scratch: string;
 const resources = new Map<string, { bytes: Buffer; kind: string; mimeType: string }>();
 const chats: Record<string, any>[] = [], supplements: Record<string, any>[] = [];
 const externalConnections: Record<string, any>[] = [];
@@ -41,16 +57,13 @@ const selectedSkill = { skillId: "story", versionId: "story-v1", contentHash: "a
 let installedSkills = [selectedSkill];
 const skillInstalls: { sourceType: string; isPrivate: string; fileName: string }[] = [];
 beforeAll(async () => {
-    scratch = mkdtempSync(tmpdir() + "/assistant-input-");
-    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000:duration=0.25", scratch + "/beat.wav"]);
-    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=24000:duration=12", scratch + "/long-beat.wav"]);
-    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=red:s=64x48:r=24:d=0.25", "-c:v", "libx264", "-pix_fmt", "yuv420p", scratch + "/motion.mp4"]);
-    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=blue:s=64x48", "-frames:v", "1", "-threads", "1", scratch + "/portrait.png"]);
-    png = readFileSync(scratch + "/portrait.png");
-    execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=blue:s=64x48", "-frames:v", "1", "-threads", "1", scratch + "/portrait.jpg"]);
-    jpeg = readFileSync(scratch + "/portrait.jpg");
-    wav = readFileSync(scratch + "/beat.wav"); video = readFileSync(scratch + "/motion.mp4");
-    longWav = readFileSync(scratch + "/long-beat.wav");
+    const generate = (source: string, args: string[]) =>
+        execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", source, ...args, "pipe:1"]);
+    wav = generate("sine=frequency=440:sample_rate=24000:duration=0.25", ["-f", "wav"]);
+    longWav = generate("sine=frequency=440:sample_rate=24000:duration=12", ["-f", "wav"]);
+    video = generate("testsrc2=s=64x48:r=24:d=3", ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "frag_keyframe+empty_moov", "-f", "mp4"]);
+    png = generate("color=blue:s=64x48", ["-frames:v", "1", "-threads", "1", "-f", "image2pipe", "-c:v", "png"]);
+    jpeg = generate("color=blue:s=64x48", ["-frames:v", "1", "-threads", "1", "-f", "image2pipe", "-c:v", "mjpeg"]);
     const build = await Bun.build({ entrypoints: [import.meta.dir + "/fixtures/assistant-input-harness.tsx"], target: "browser", define: {
         "import.meta.env.DEV": "false", "import.meta.env.PROD": "true", "import.meta.env.MODE": '"production"', "import.meta.env.VITE_CANVAS_LOCAL_MODE": '"true"',
         "import.meta.env.VITE_CANVAS_BACKEND_URL": '"/api"', "process.env.NODE_ENV": '"production"',
@@ -60,12 +73,14 @@ beforeAll(async () => {
         builder.onResolve({ filter: /^@\// }, args => ({ path: Bun.resolveSync("../src/" + args.path.slice(2), import.meta.dir) }));
     } }] });
     if (!build.success) throw new Error(build.logs.join("\n"));
-    const js = await build.outputs.find(output => output.path.endsWith(".js"))!.text(), css = await build.outputs.find(output => output.path.endsWith(".css"))?.text() || "";
+    const js = await build.outputs.find(output => output.path.endsWith(".js"))!.text();
+    const css = await compileAppStyles([await build.outputs.find(output => output.path.endsWith(".css"))?.text() || ""]);
     const ok = (data: unknown) => Response.json({ code: 0, data });
     server = Bun.serve({ port: 0, async fetch(req) {
         const pathname = new URL(req.url).pathname;
         if (pathname === "/harness.js") return new Response(js, { headers: { "content-type": "application/javascript" } });
         if (pathname === "/harness.css") return new Response(css, { headers: { "content-type": "text/css" } });
+        if (pathname === "/api/workspace/model-config") return ok({ config: fixtureModelConfig, revision: 1 });
         if (pathname === "/api/agent-clients" && req.method === "POST") {
             externalConnections.push(await req.json());
             return ok({ client: { id: "external-fixture", kind: "codex", label: "Codex", mode: "read-write" }, setup: { kind: "codex", title: "Codex", command: "beeftv connect fixture-only" } });
@@ -203,7 +218,7 @@ beforeAll(async () => {
     const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((item): item is string => Boolean(item && existsSync(item)));
     browser = await chromium.launch({ executablePath, headless: true });
 }, 60000);
-afterAll(async () => { await browser?.close(); server?.stop(true); if (scratch) rmSync(scratch, { recursive: true, force: true }); });
+afterAll(async () => { await browser?.close(); server?.stop(true); });
 beforeEach(() => {
     registeredAssets.length = 0;
     statusPayload = { available: true };
@@ -221,47 +236,149 @@ beforeEach(() => {
     rejectNextSessionConfig = false;
 });
 
-test("real Sidebar handles file, paste, drop, attachment-only, purpose/range, draft restore and busy supplement", async () => {
+test("canvas Agent shares the composer and keeps toolbar actions reachable at narrow and desktop widths", async () => {
+    const page = await browser.newPage({ viewport: { width: 390, height: 820 } });
+    try {
+        await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
+        const panel = page.locator('.canvas-assistant-panel[data-layout="sidebar"]');
+        const editor = panel.getByRole("textbox", { name: "给助手的消息" });
+        const actionGroup = panel.getByRole("group", { name: "创作快捷操作" });
+        await actionGroup.waitFor();
+        expect(await panel.locator("header button").all()).toHaveLength(2);
+        const more = panel.getByRole("button", { name: "Agent 更多操作" });
+        await more.click();
+        for (const name of ["新对话", "创作设定集", "技能市场"]) {
+            await page.getByRole("menuitem", { name }).waitFor();
+        }
+        await more.click();
+        await actionGroup.getByRole("button", { name: "整理画布" }).click();
+        expect(await editor.innerText()).toContain("整理画布并按顺序连线");
+        await editor.fill("保留我的草稿");
+        await actionGroup.getByRole("button", { name: "导演风格" }).click();
+        await page.getByRole("menuitem", { name: "电影实拍动作" }).click();
+        await page.getByRole("button", { name: "保留原文并追加" }).click();
+        expect(await editor.innerText()).toContain("保留我的草稿");
+        expect((await editor.innerText()).length).toBeGreaterThan("保留我的草稿".length);
+
+        for (const width of [390, 1100]) {
+            await page.setViewportSize({ width, height: 820 });
+            const toolbar = panel.locator(".canvas-assistant-composer-bar");
+            const controls = await toolbar.getByRole("button").evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().toJSON()));
+            expect(controls).toHaveLength(4);
+            expect(Math.max(...controls.map(rect => rect.top))).toBeLessThan(Math.min(...controls.map(rect => rect.bottom)));
+            await chooseAddAction(page, "技能");
+            const skills = page.getByRole("group", { name: "已安装技能" });
+            await skills.waitFor();
+            const menuBounds = (await skills.boundingBox())!;
+            expect(menuBounds.x).toBeGreaterThanOrEqual(0);
+            expect(menuBounds.x + menuBounds.width).toBeLessThanOrEqual(width);
+            await page.keyboard.press("Escape");
+            await skills.waitFor({ state: "hidden" });
+        }
+        expect(chats).toHaveLength(0);
+    } finally {
+        await page.close();
+    }
+});
+
+test("real Sidebar handles media references, legacy drafts, attachment-only sends and busy supplements", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } }); await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled);
-    await page.locator('input[type="file"]').setInputFiles({ name: "portrait.jpg", mimeType: "image/jpeg", buffer: jpeg });
-    await page.getByRole("combobox", { name: "portrait.jpg 的用途" }).waitFor();
-    await page.getByText("正在读取预览…", { exact: true }).waitFor({ timeout: 3000 }).catch(async error => { throw new Error(error.message + " BODY " + await page.locator("body").innerText() + " MEDIA " + JSON.stringify(mediaRequests)); });
+    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加素材或技能"]')?.disabled);
+    await composerFiles(page).setInputFiles({ name: "portrait.jpg", mimeType: "image/jpeg", buffer: jpeg });
+    const portrait = page.getByRole("button", { name: "引用 图片 1 · portrait.jpg", exact: true });
     await firstPreviewStarted;
     expect(releaseFirstPreview).not.toBeNull(); releaseFirstPreview!();
-    await page.waitForFunction(() => { const image = document.querySelector<HTMLImageElement>('img[alt="portrait.jpg"]'); return image?.src.startsWith("blob:") && image.complete && image.naturalWidth === 64; });
+    const preview = await portrait.elementHandle();
+    await page.waitForFunction(button => button?.querySelector("img")?.naturalWidth === 64, preview);
+    await portrait.hover();
+    const hoverImage = page.locator('.ant-popover:visible img[alt="portrait.jpg"]');
+    await hoverImage.waitFor();
+    expect((await hoverImage.boundingBox())!.y).toBeLessThan((await portrait.boundingBox())!.y);
+    expect(await hoverImage.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(64);
     expect(mediaRequests.some(item => item.token === "synthetic-desktop-preview" && item.path.includes("proxy=1"))).toBe(true);
-    await page.getByRole("combobox", { name: "portrait.jpg 的用途" }).click();
-    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').getByText("首帧", { exact: true }).waitFor();
-    const imagePurposes = await (await page.waitForFunction(() => { const labels = [...document.querySelectorAll(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content")].map(item => item.textContent); return labels.length === 6 ? labels : null; })).jsonValue();
-    expect(imagePurposes).toContain("首帧"); expect(imagePurposes).toContain("人物参考");
-    expect(imagePurposes).not.toContain("声音参考"); expect(imagePurposes).not.toContain("节奏参考");
-    await page.getByRole("combobox", { name: "portrait.jpg 的用途" }).press("Escape");
-    await page.getByRole("button", { name: "选择技能", exact: true }).click(); await page.getByRole("button", { name: "分镜 · 1.0", exact: true }).click();
+    expect(await page.getByRole("button", { name: /预览与设置/u }).count()).toBe(0);
+    expect(await page.getByRole("combobox", { name: "portrait.jpg 的用途" }).count()).toBe(0);
+    await chooseAddAction(page, "技能"); await page.getByRole("button", { name: "分镜", exact: true }).click();
     await page.getByRole("button", { name: "发送", exact: true }).click();
     await page.getByText("已读取提供的参考素材。", { exact: true }).waitFor();
     expect(chats[0]?.message).toBe(""); expect(chats[0]?.attachments[0]?.assetId).toBeDefined();
     expect(chats[0]?.references).toEqual([{ kind: "asset", id: chats[0]?.attachments[0]?.assetId }]);
     expect(chats[0]?.skills).toEqual([{ skillId: "story", versionId: "story-v1", contentHash: "a".repeat(64) }]);
     await page.evaluate(bytes => { const transfer = new DataTransfer(); transfer.items.add(new File([new Uint8Array(bytes)], "paste.png", { type: "image/png" })); document.querySelector('.canvas-assistant-composer')!.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData: transfer })); }, [...png]);
-    await page.getByRole("combobox", { name: "paste.png 的用途" }).waitFor();
-    await page.evaluate(bytes => { const transfer = new DataTransfer(); transfer.items.add(new File([new Uint8Array(bytes)], "motion.mp4", { type: "video/mp4" })); document.querySelector('.canvas-assistant-composer')!.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: transfer })); }, [...video]);
-    await page.getByRole("combobox", { name: "motion.mp4 的用途" }).waitFor();
-    await page.waitForFunction(() => { const video = document.querySelector<HTMLVideoElement>('video[aria-label="motion.mp4"]'); return video?.src.startsWith("blob:") && video.readyState >= 1 && video.videoWidth === 64; });
-    expect(mediaRequests.some(item => item.path.includes("variant=playback") && item.token === "synthetic-desktop-preview")).toBe(true);
-    await page.getByRole("combobox", { name: "motion.mp4 的用途" }).click(); await page.locator('.ant-select-item-option-content').getByText("运镜参考", { exact: true }).click();
-    await page.getByRole("spinbutton", { name: "motion.mp4 起始秒" }).fill("0"); await page.getByRole("spinbutton", { name: "motion.mp4 结束秒" }).fill("0.2");
-    await page.getByRole("spinbutton", { name: "motion.mp4 结束秒" }).press("Tab");
-    await page.waitForFunction(async () => (await (window as any).assistantInputFixture.draft())?.attachments.some((item: any) => item.name === "motion.mp4" && item.end === 0.2));
-    await page.reload(); await page.getByRole("combobox", { name: "motion.mp4 的用途" }).waitFor();
-    expect(await page.getByRole("spinbutton", { name: "motion.mp4 结束秒" }).inputValue()).toBe("0.2");
-    await page.getByRole("button", { name: "画布素材", exact: true }).click(); await page.getByRole("button", { name: "画布人像", exact: true }).click();
-    await page.getByRole("button", { name: "发送", exact: true }).click();
+    const pastedImage = page.getByRole("button", { name: "引用 图片 1 · paste.png", exact: true });
+    await page.evaluate(bytes => { const transfer = new DataTransfer(); transfer.items.add(new File([new Uint8Array(bytes)], "motion.mp4", { type: "video/mp4" })); document.querySelector('.canvas-assistant-composer')!.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, clipboardData: transfer })); }, [...video]);
+    const pastedVideo = page.getByRole("button", { name: /^引用 视频 [12] · motion\.mp4$/u });
+    await page.waitForFunction(button => (button?.querySelector("img")?.naturalWidth ?? 0) > 0, await pastedVideo.elementHandle(), { timeout: 10000 });
+    for (const tile of [pastedImage, pastedVideo]) {
+        const box = (await tile.boundingBox())!;
+        expect(box.width).toBe(box.height);
+        expect(box.height).toBeLessThanOrEqual(72);
+        expect(box.y + box.height).toBeLessThanOrEqual((await page.getByRole("textbox", { name: "给助手的消息" }).boundingBox())!.y);
+    }
+    const removeImage = page.getByRole("button", { name: "移除 paste.png", exact: true });
+    const removeVideo = page.getByRole("button", { name: "移除 motion.mp4", exact: true });
+    const opacity = (button: typeof removeImage) => button.evaluate(el => getComputedStyle(el).opacity);
+    await page.mouse.move(0, 0);
+    expect(await opacity(removeImage)).toBe("0");
+    await verifyAssistantAttachmentHover(page, pastedVideo, "motion.mp4");
+    await pastedVideo.hover();
+    expect(await opacity(removeVideo)).toBe("1");
+    expect(await opacity(removeImage)).toBe("0");
+    await pastedImage.hover();
+    expect(await opacity(removeVideo)).toBe("0");
+    await page.mouse.move(0, 0);
+    await pastedImage.focus();
+    await page.keyboard.press("Tab");
+    expect(await removeImage.evaluate(el => el === document.activeElement)).toBe(true);
+    expect(await opacity(removeImage)).toBe("1");
+    await page.keyboard.press("Enter");
+    await pastedImage.waitFor({ state: "hidden" });
+    await page.evaluate(bytes => { const transfer = new DataTransfer(); transfer.items.add(new File([new Uint8Array(bytes)], "drop.png", { type: "image/png" })); document.querySelector('.canvas-assistant-composer')!.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: transfer })); }, [...png]);
+    const droppedImage = page.getByRole("button", { name: "引用 图片 2 · drop.png", exact: true });
+    await page.getByRole("textbox", { name: "给助手的消息" }).fill("@");
+    await page.locator("[data-canvas-resource-mention-menu]").getByRole("button", { name: /图片 2.*drop.png/ }).click();
+    await page.locator('[data-mention-token]').filter({ hasText: "图片 2" }).waitFor();
+    await droppedImage.hover();
+    await page.getByRole("button", { name: "移除 drop.png", exact: true }).click();
+    await droppedImage.waitFor({ state: "hidden" });
+    expect(await page.locator('[data-mention-token]').count()).toBe(0);
+    const editor = page.getByRole("textbox", { name: "给助手的消息" });
+    await editor.fill("按这个镜头 @");
+    await editor.press("Escape");
+    await pastedVideo.click();
+    const mention = editor.locator("[data-mention-token]");
+    await mention.waitFor({ timeout: 4000 });
+    expect(await mention.textContent()).toBe("@视频 1");
+    const token = await mention.getAttribute("data-mention-token");
+    expect(await page.getByRole("dialog", { name: "motion.mp4" }).count()).toBe(0);
+    await page.waitForFunction(async reference => (await (window as any).assistantInputFixture.draft())?.text.includes(reference), token);
+    await page.evaluate(async () => {
+        const fixture = (window as any).assistantInputFixture;
+        const draft = await fixture.draft();
+        const legacyVideo = draft.attachments.find((item: { kind: string }) => item.kind === "video");
+        Object.assign(legacyVideo, { purpose: "motion", start: 5, end: 1 });
+        await fixture.writeDraft(draft);
+    });
+    await page.reload();
+    await mention.waitFor();
+    await pastedVideo.hover();
+    expect(await page.getByRole("button", { name: /预览与设置/u }).count()).toBe(0);
+    expect(await page.getByRole("spinbutton", { name: "motion.mp4 结束秒" }).count()).toBe(0);
+    expect(await page.getByRole("button", { name: "发送", exact: true }).isEnabled()).toBe(true);
+    await chooseAddAction(page, "引用画布素材"); await page.getByRole("button", { name: "画布人像", exact: true }).click();
+    await verifyPendingAssistantMedia(page);
     await page.waitForFunction(() => document.querySelectorAll('.canvas-assistant-log .canvas-assistant-reply').length === 2);
-    expect(chats[1]?.attachments.some((item: any) => item.name === "motion.mp4" && item.purpose === "motion" && item.end === 0.2)).toBe(true);
+    await verifySentAssistantMedia(page);
+    const referencedVideo = chats[1]?.attachments.find((item: any) => item.name === "motion.mp4");
+    expect(referencedVideo).toMatchObject({ purpose: "analysis" });
+    expect(referencedVideo.start).toBeUndefined();
+    expect(referencedVideo.end).toBeUndefined();
+    expect(token).toBe(`@[attachment:${referencedVideo.resourceId}:${referencedVideo.assetId}]`);
+    expect(chats[1]?.message).toBe(`按这个镜头 ${token}`);
+    expect(await page.locator(".canvas-assistant-user").filter({ hasText: "按这个镜头 @视频 1" }).count()).toBe(1);
     expect(chats[1]?.attachments.some((item: any) => item.nodeId === "n1" && item.resourceId === "existing")).toBe(true);
     running = true; await page.reload(); await page.getByRole("button", { name: "停止", exact: true }).waitFor();
-    await page.locator('input[type="file"]').setInputFiles({ name: "beat.wav", mimeType: "audio/wav", buffer: wav });
+    await composerFiles(page).setInputFiles({ name: "beat.wav", mimeType: "audio/wav", buffer: wav });
     await page.getByRole("combobox", { name: "beat.wav 的用途" }).waitFor();
     await page.waitForFunction(() => { const audio = document.querySelector<HTMLAudioElement>('audio[aria-label="beat.wav"]'); return audio?.src.startsWith("blob:") && audio.readyState >= 1; });
     expect(mediaRequests.every(item => item.token === "synthetic-desktop-preview")).toBe(true);
@@ -269,18 +386,20 @@ test("real Sidebar handles file, paste, drop, attachment-only, purpose/range, dr
     await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').getByText("声音参考", { exact: true }).waitFor();
     const audioPurposes = await (await page.waitForFunction(() => { const labels = [...document.querySelectorAll(".ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option-content")].map(item => item.textContent); return labels.length === 3 ? labels : null; })).jsonValue();
     expect(audioPurposes).toEqual(["仅分析", "节奏参考", "声音参考"]);
-    expect(audioPurposes).not.toContain("首帧"); expect(audioPurposes).not.toContain("人物参考");
     await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').getByText("声音参考", { exact: true }).click();
+    await composerFiles(page).setInputFiles({ name: "supplement.mp4", mimeType: "video/mp4", buffer: video });
+    await page.getByRole("button", { name: "引用 视频 1 · supplement.mp4" }).waitFor();
     await page.getByRole("button", { name: /^补\s*充$/ }).click({ timeout: 8000 }).catch(async error => { throw new Error(error.message + " UI " + await page.locator('body').innerText()); }); await page.getByText("助手已收到补充要求。", { exact: true }).waitFor({ timeout: 8000 });
     expect(supplements).toHaveLength(1); expect(supplements[0]?.message).toBe(""); expect(supplements[0]?.attachments[0]?.kind).toBe("audio"); expect(supplements[0]?.attachments[0]?.purpose).toBe("sound");
     expect(chats).toHaveLength(2);
     running = false;
     turns.push({ turnId: "busy", userText: "继续创作", selectedNodeIds: [], reply: "补充的音频已加入本次创作。", attachments: [], skills: [], supplements: [], supplementInputs: supplements.map(item => ({ message: item.message, attachments: item.attachments, skills: item.skills })), toolCalls: [], proposals: [], change: null, error: null, cancelled: false, createdAt: "2026-10-08" });
     await page.getByText("补充的音频已加入本次创作。", { exact: true }).waitFor({ timeout: 8000 });
+    await page.locator(".canvas-assistant-supplement").getByRole("img", { name: "预览 supplement.mp4", exact: true }).waitFor();
     expect(await page.getByRole("button", { name: "停止", exact: true }).count()).toBe(0);
     expect(chats).toHaveLength(2);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: "/tmp/beeftv-assistant-input-ui.png" }); await page.close();
+    await page.close();
     // 这条用例串了文件、粘贴、拖放和草稿恢复；机器繁忙时 30 秒会不够，超时会被 bun 杀掉
     // 共享浏览器，连累同文件其余用例，所以和其他重用例一样给 60 秒。
 }, 60000);
@@ -288,19 +407,19 @@ test("real Sidebar handles file, paste, drop, attachment-only, purpose/range, dr
 test("asset registration failure remains unsent; explicit upload retry keeps its idempotency key and invalid range blocks send", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
     await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled);
+    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加素材或技能"]')?.disabled);
     const before = chats.length, firstKey = uploadKeys.length;
     failNextAsset = true;
-    await page.locator('input[type="file"]').setInputFiles({ name: "retry.png", mimeType: "image/png", buffer: png });
+    await composerFiles(page).setInputFiles({ name: "retry.png", mimeType: "image/png", buffer: png });
     await page.getByRole("button", { name: "重试上传", exact: true }).waitFor();
     expect(await page.evaluate(() => (window as any).assistantInputFixture.assets())).toEqual([]);
     expect(await page.evaluate(() => (window as any).assistantInputFixture.libraryInvalidated())).toBe(false);
     expect(await page.getByRole("button", { name: "发送", exact: true }).isDisabled()).toBe(true);
     expect(chats).toHaveLength(before);
     await page.getByRole("button", { name: "重试上传", exact: true }).click();
-    await page.getByRole("combobox", { name: "retry.png 的用途" }).waitFor();
+    await page.getByRole("button", { name: "引用 图片 1 · retry.png", exact: true }).waitFor();
     expect(uploadKeys[firstKey]).not.toBe(""); expect(uploadKeys[firstKey + 1]).toBe(uploadKeys[firstKey]);
-    await page.locator('input[type="file"]').setInputFiles({ name: "range.wav", mimeType: "audio/wav", buffer: wav });
+    await composerFiles(page).setInputFiles({ name: "range.wav", mimeType: "audio/wav", buffer: wav });
     await page.getByRole("spinbutton", { name: "range.wav 结束秒" }).fill("3");
     await page.getByText("结束时间超过素材时长", { exact: true }).waitFor();
     expect(await page.getByRole("button", { name: "发送", exact: true }).isDisabled()).toBe(true);
@@ -333,10 +452,10 @@ test("asset registration failure remains unsent; explicit upload retry keeps its
 test("native-local Sidebar publishes accepted uploads for immediate @ reuse, and removal preserves ownership", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
     await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled);
+    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加素材或技能"]')?.disabled);
     expect(await page.evaluate(() => (window as any).assistantInputFixture.nativeLocal())).toBe(true);
-    await page.locator('input[type="file"]').setInputFiles({ name: "reuse.jpg", mimeType: "image/jpeg", buffer: jpeg });
-    await page.getByRole("combobox", { name: "reuse.jpg 的用途" }).waitFor();
+    await composerFiles(page).setInputFiles({ name: "reuse.jpg", mimeType: "image/jpeg", buffer: jpeg });
+    await page.getByRole("button", { name: "引用 图片 1 · reuse.jpg", exact: true }).waitFor();
     const registered = await page.evaluate(() => (window as any).assistantInputFixture.assets());
     expect(registered).toHaveLength(1);
     expect(registered[0]).toMatchObject({ title: "reuse.jpg", kind: "image" });
@@ -344,6 +463,7 @@ test("native-local Sidebar publishes accepted uploads for immediate @ reuse, and
     expect(registeredAssets.find(asset => asset.id === registered[0].id)?.data).toEqual(registered[0].data);
     expect(uploadMetadata.find(upload => upload.name === "reuse.jpg")).toMatchObject({ width: "64", height: "48" });
     expect(await page.evaluate(() => (window as any).assistantInputFixture.libraryInvalidated())).toBe(true);
+    await page.getByRole("button", { name: "引用 图片 1 · reuse.jpg", exact: true }).hover();
     await page.getByRole("button", { name: "移除 reuse.jpg", exact: true }).click();
     expect(await page.evaluate(() => (window as any).assistantInputFixture.assets())).toEqual(registered);
     await page.getByRole("textbox", { name: "给助手的消息" }).fill("@reuse");
@@ -364,8 +484,8 @@ test("native-local Sidebar publishes accepted uploads for immediate @ reuse, and
 test("missing resource duration is recovered from a real twelve-second WAV for registration, draft and range validation", async () => {
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
     await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled);
-    await page.locator('input[type="file"]').setInputFiles({ name: "twelve-seconds.wav", mimeType: "audio/wav", buffer: longWav });
+    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加素材或技能"]')?.disabled);
+    await composerFiles(page).setInputFiles({ name: "twelve-seconds.wav", mimeType: "audio/wav", buffer: longWav });
     await page.getByRole("combobox", { name: "twelve-seconds.wav 的用途" }).waitFor();
     await page.waitForFunction(async () => (await (window as any).assistantInputFixture.draft())?.attachments.some((item: any) => item.name === "twelve-seconds.wav" && item.durationMs === 12000));
     expect(uploadMetadata.find(upload => upload.name === "twelve-seconds.wav")?.durationMs).toBe("12000");
@@ -384,52 +504,49 @@ test("missing resource duration is recovered from a real twelve-second WAV for r
 test("permission choices persist; trusted active mode locks the turn and supplements cannot elevate it", async () => {
     running = false; cancelled = false; activeMandateRecord = null;
     const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
-    const openSettings = async () => {
-        const btn = page.getByRole("button", { name: "运行设置", exact: true });
-        await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="运行设置"]')?.disabled);
-        if ((await btn.getAttribute("aria-expanded")) !== "true") await btn.click();
-        const selector = page.getByRole("combobox", { name: "助手权限" });
-        await selector.waitFor();
-        return selector;
+    const execution = page.getByRole("button", { name: "执行模式", exact: true });
+    const scope = page.getByRole("group", { name: "可修改的画布" });
+    const current = scope.getByRole("button", { name: "当前画布" });
+    const all = scope.getByRole("button", { name: "所有画布" });
+    const openExecution = async () => {
+        await execution.click();
+        await scope.waitFor();
     };
     await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-    const selector = await openSettings();
-    await page.waitForFunction(() => !document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled);
-    const selectedText = () => selector.locator('xpath=ancestor::div[contains(@class,"ant-select")][1]').innerText();
-    expect(await selectedText()).toBe("画布");
-    await selector.click();
-    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').getByText("完全访问", { exact: true }).click();
+    await openExecution();
+    expect(await current.getAttribute("aria-pressed")).toBe("true");
+    expect(await execution.innerText()).toBe("生成前询问");
+    await all.click();
+    expect(await all.getAttribute("aria-pressed")).toBe("true");
+    expect(await execution.innerText()).toBe("生成前询问");
     await page.getByRole("textbox", { name: "给助手的消息" }).fill("查看全部项目");
     const sent = page.waitForResponse(response => response.url().endsWith("/assistant/turns"));
     await page.getByRole("button", { name: "发送", exact: true }).click(); await sent;
     expect(chats.at(-1)?.permissionMode).toBe("full-access");
     await page.reload();
-    await openSettings();
-    await page.waitForFunction(() => !document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled);
-    expect(await selectedText()).toBe("全部");
+    await openExecution();
+    expect(await all.getAttribute("aria-pressed")).toBe("true");
     activePermissionMode = "read-only"; running = true;
     await page.reload(); await page.getByRole("button", { name: "停止", exact: true }).waitFor();
-    expect(await page.getByRole("button", { name: "执行模式", exact: true }).innerText()).toContain("仅查看");
-    await openSettings();
-    expect(await selector.isDisabled()).toBe(true);
-    expect(await selectedText()).toBe("只读");
-    await selector.locator('xpath=ancestor::div[contains(@class,"ant-select")][1]').hover();
-    await page.getByRole("tooltip").getByText("本轮权限已固定，结束后可更改", { exact: true }).waitFor();
+    expect(await execution.innerText()).toContain("仅查看");
+    await openExecution();
+    expect(await all.isDisabled()).toBe(true);
+    expect(await current.isDisabled()).toBe(true);
+    await page.getByText("本轮权限已固定，结束后可更改", { exact: true }).waitFor();
     await page.getByRole("textbox", { name: "给助手的消息" }).fill("继续分析");
     const supplemented = page.waitForResponse(response => response.url().endsWith("/assistant/steer"));
     await page.getByRole("button", { name: /^补\s*充$/ }).click(); await supplemented;
     expect(supplements.at(-1)?.permissionMode).toBeUndefined();
     activePermissionMode = undefined;
     await page.reload(); await page.getByRole("button", { name: "停止", exact: true }).waitFor();
-    await openSettings();
-    expect(await selectedText()).toBe("画布"); // Legacy active turns keep their original scope.
-    expect(await selector.isDisabled()).toBe(true);
+    await openExecution();
+    expect(await current.getAttribute("aria-pressed")).toBe("true"); // Legacy active turns keep their original scope.
+    expect(await all.isDisabled()).toBe(true);
     running = false;
     await page.reload();
-    await openSettings();
-    await page.waitForFunction(() => !document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled);
-    expect(await selectedText()).toBe("全部");
-    await page.getByRole("button", { name: "运行设置", exact: true }).click();
+    await openExecution();
+    expect(await all.getAttribute("aria-pressed")).toBe("true");
+    await execution.click();
     // 助手侧栏有 220ms 的进场位移动画，动画期间页面会短暂比视口宽；这里等它出现并停稳，
     // 断言的是稳定后的布局，不会因为恰好取到动画中间一帧而失败。
     await page.waitForFunction(() => {
@@ -460,11 +577,8 @@ test("cross-canvas receipts report every target and one atomic undo refreshes al
     running = false;
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="运行设置"]')?.disabled);
-    await page.getByRole("button", { name: "运行设置", exact: true }).click();
-    await page.waitForFunction(() => !document.querySelector<HTMLInputElement>('input[aria-label="助手权限"]')?.disabled);
-    await page.getByRole("combobox", { name: "助手权限" }).click();
-    await page.locator('.ant-select-dropdown:visible .ant-select-item-option-content').getByText("完全访问", { exact: true }).click();
+    await page.getByRole("button", { name: "执行模式", exact: true }).click();
+    await page.getByRole("button", { name: "所有画布", exact: true }).click();
     await page.getByRole("textbox", { name: "给助手的消息" }).fill("改两个画布");
     await page.getByRole("button", { name: "发送", exact: true }).click();
     await page.getByText("修改了 2 个画布，新建 2 个节点，删除 1 个节点，删除 1 条线，修改时间线", { exact: true }).waitFor();
@@ -492,9 +606,9 @@ for (const mode of ["markdown", "zip"] as const) {
         running = false; installedSkills = [];
         const page = await browser.newPage();
         await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
-        await page.getByRole("button", { name: "选择技能", exact: true }).click();
+        await chooseAddAction(page, "技能");
         await page.getByText("还没有已安装的技能。", { exact: true }).waitFor();
-        await page.getByRole("button", { name: "安装技能", exact: true }).click();
+        await page.getByRole("button", { name: "上传本地技能文件", exact: true }).click();
         const dialog = page.getByRole("dialog", { name: "安装技能" });
         expect(await dialog.getByText("公开状态", { exact: true }).isVisible()).toBe(false);
         expect(await dialog.getByRole("button", { name: "从空白创建单文件技能" }).count()).toBe(0);
@@ -503,7 +617,9 @@ for (const mode of ["markdown", "zip"] as const) {
         await dialog.getByRole("button", { name: "安装技能", exact: true }).click();
         await dialog.waitFor({ state: "hidden" });
         await page.getByRole("button", { name: "移除技能 咖啡审片", exact: true }).waitFor();
-        await page.getByRole("button", { name: "咖啡审片 · 2.0", exact: true }).waitFor();
+        await chooseAddAction(page, "技能");
+        await page.getByRole("button", { name: "咖啡审片", exact: true }).waitFor();
+        await page.keyboard.press("Escape");
         expect(skillInstalls.at(-1)).toEqual({ sourceType: mode, isPrivate: "true", fileName: mode === "zip" ? "coffee.zip" : "SKILL.md" });
         await page.getByRole("textbox", { name: "给助手的消息" }).fill("请审查咖啡短片");
         const sent = page.waitForResponse(response => response.url().endsWith("/assistant/turns"));
@@ -642,7 +758,7 @@ test("cold-start 503 hides false failure banner until ready and deleting non-cur
     // Open session dropdown (s1 + s2 loaded), trigger paused-turn reload (#2) via status becoming available,
     // delete non-current session s2 WHILE #2 is held in flight, let #2 return an active turn (2s poll),
     // and verify 2s background poll #3 still fires (proving historyInFlight returned to 0)!
-    await page.getByRole("button", { name: "历史对话", exact: true }).click();
+    await page.getByRole("button", { name: "Agent 更多操作", exact: true }).click();
     await page.getByRole("button", { name: "删除会话 旧支线对话", exact: true }).waitFor({ timeout: 4000 });
     let releaseSecondRead!: () => void;
     const secondReadGate = new Promise<void>(resolve => { releaseSecondRead = resolve; });
@@ -697,12 +813,12 @@ test("real Sidebar attaches arbitrary document files without polluting asset lib
         req.onsuccess = req.onerror = req.onblocked = () => resolve();
     }));
     await page.reload();
-    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加文件或素材"]')?.disabled);
+    await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="添加素材或技能"]')?.disabled);
     const beforeMediaRequests = mediaRequests.length;
     const mdBytes = Buffer.from("# 广告分镜脚本\n\n第 1 镜：清晨咖啡店窗边特写。\n", "utf-8");
     const docxBytes = Buffer.from("PK\x03\x04fake-docx-payload-for-upload-test", "binary");
     const xlsxBytes = Buffer.from("PK\x03\x04fake-xlsx-payload-for-long-name-overflow-check", "binary");
-    await page.locator('input[type="file"]').setInputFiles([
+    await composerFiles(page).setInputFiles([
         { name: "script-outline.md", mimeType: "text/markdown", buffer: mdBytes },
         { name: "brand-brief.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: docxBytes },
         { name: "2026-Q4-advertising-creative-breakdown-table-very-long-name.xlsx", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", buffer: xlsxBytes },
@@ -785,34 +901,29 @@ test("thinking level switcher, context usage pill, manual compaction, and 16-ite
     await page.reload();
 
     await page.getByText("上下文 24%", { exact: true }).waitFor();
+    const model = page.getByRole("button", { name: "模型与思考强度", exact: true });
+    const effort = page.getByRole("slider", { name: "思考强度" });
     const openSettings = async () => {
-        const btn = page.getByRole("button", { name: "运行设置", exact: true });
-        await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('button[aria-label="运行设置"]')?.disabled);
-        if ((await btn.getAttribute("aria-expanded")) !== "true") await btn.click();
-        const select = page.getByRole("combobox", { name: "思考深度" });
-        await select.waitFor();
-        return select;
+        if ((await model.getAttribute("aria-expanded")) !== "true") await model.click();
+        await effort.waitFor();
     };
-    const thinkingSelect = await openSettings();
-    const thinkingText = () => thinkingSelect.locator('xpath=ancestor::div[contains(@class,"ant-select")][1]').innerText();
+    const thinkingText = () => effort.getAttribute("aria-valuetext");
+    await openSettings();
     expect(await thinkingText()).toBe("轻量");
 
-    // 切换思考深度失败时必须回滚显示，且不污染本地偏好
+    // 会话思考档位保存失败后应恢复上一次选择。
     rejectNextSessionConfig = true;
-    await thinkingSelect.click();
     const failedConfigRes = page.waitForResponse(response => response.url().endsWith("/assistant/session-config"));
-    await page.locator(".ant-select-dropdown:visible .ant-select-item-option-content").getByText("关闭思考", { exact: true }).click();
+    await effort.press("Home");
     await failedConfigRes;
-    expect(await thinkingText()).toBe("轻量");
+    await page.waitForFunction(() => document.querySelector('input[aria-label="思考强度"]')?.getAttribute("aria-valuetext") === "轻量");
 
-    // 切换思考深度成功 -> 调用 /api/assistant/session-config 并持久化
-    await thinkingSelect.click();
     const configRes = page.waitForResponse(response => response.url().endsWith("/assistant/session-config"));
-    await page.locator(".ant-select-dropdown:visible .ant-select-item-option-content").getByText("深度思考", { exact: true }).click();
+    await effort.press("End");
     await configRes;
     expect(sessionConfigRequests.at(-1)).toEqual({ canvasId: "input-canvas", sessionId: durableId, thinkingLevel: "high" });
     expect(await thinkingText()).toBe("深度");
-    await page.getByRole("button", { name: "运行设置", exact: true }).click();
+    await model.click();
 
     // 验证统一 3 档执行模式：390px 窄屏展开预算面板无横向溢出 -> 开启自定义 ¥88 -> 切「仅查看分析」必须同步撤销预算包 -> 再切回「生成前询问」
     const execBtn = page.getByRole("button", { name: "执行模式", exact: true });
@@ -820,21 +931,29 @@ test("thinking level switcher, context usage pill, manual compaction, and 16-ite
     await page.getByRole("button", { name: /预算内自动执行/ }).click();
     const customInput = page.getByRole("spinbutton", { name: "自定义预算金额" });
     await customInput.waitFor();
+    const presets = page.getByRole("group", { name: "执行模式" }).getByRole("button", { name: /^¥(?:20|50|100|200)$/ });
+    expect(await presets.allTextContents()).toEqual(["¥20", "¥50", "¥100", "¥200"]);
+    const presetTops = await presets.evaluateAll(buttons => buttons.map(button => button.getBoundingClientRect().top));
+    expect(new Set(presetTops).size).toBe(1);
+    expect(await page.getByRole("group", { name: "执行模式" }).getByRole("checkbox").count()).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await customInput.fill("88");
     const createMandateRes = page.waitForResponse(response => response.url().endsWith("/assistant/mandates") && response.request().method() === "POST");
     await page.getByRole("button", { name: "启用", exact: true }).click();
     await createMandateRes;
-    expect(mandateRequests.at(-1)?.body?.maxAmountCny).toBe(88);
+    expect(mandateRequests.at(-1)?.body).toMatchObject({ maxAmountCny: 88, maxUnquotedCount: 0 });
     expect(await execBtn.innerText()).toContain("自动 · 余 ¥88");
+    expect(await execBtn.getAttribute("data-active")).toBe("true");
     await execBtn.click();
     const revokeRes = page.waitForResponse(response => response.url().includes("/assistant/mandates/") && response.url().endsWith("/revoke"));
     await page.getByRole("button", { name: /仅查看分析/ }).click();
     await revokeRes;
     expect(await execBtn.innerText()).toContain("仅查看");
+    expect(await execBtn.getAttribute("data-active")).toBeNull();
     await execBtn.click();
     await page.getByRole("button", { name: /生成前询问/ }).click();
     expect(await execBtn.innerText()).toContain("生成前询问");
+    expect(await execBtn.getAttribute("data-active")).toBeNull();
 
     // 悬停上下文占用显示上下文估算与缓存复用量（使用用户语，不暴露英文 token 术语）
     await page.getByText("上下文 24%", { exact: true }).hover();
@@ -857,12 +976,12 @@ test("thinking level switcher, context usage pill, manual compaction, and 16-ite
 
     // 画布参考素材上限统一为 16（超过旧上限 8 仍可添加到 16，第 17 个报新上限提示）
     for (let i = 0; i < 16; i++) {
-        await page.getByRole("button", { name: "画布素材", exact: true }).click();
+        await chooseAddAction(page, "引用画布素材");
         await page.getByRole("button", { name: "画布人像", exact: true }).click();
     }
-    expect(await page.locator(".canvas-assistant-attachment").count()).toBe(16);
+    expect(await page.locator(".canvas-assistant-attachment, .canvas-assistant-media-tile").count()).toBe(16);
     expect(await page.getByText("一次最多添加 8 份参考素材").count()).toBe(0);
-    await page.getByRole("button", { name: "画布素材", exact: true }).click();
+    await chooseAddAction(page, "引用画布素材");
     await page.getByRole("button", { name: "画布人像", exact: true }).click();
     await page.getByText("一次最多添加 16 个文件或素材", { exact: true }).waitFor();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

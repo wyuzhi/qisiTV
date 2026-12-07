@@ -397,6 +397,7 @@ export type AgentChatReference =
 export type AssistantAttachmentPurpose = "analysis" | "reference" | "character" | "scene" | "style" | "motion" | "first-frame" | "last-frame" | "rhythm" | "sound";
 export type AssistantAttachment = {
     resourceId: string;
+    mentionId?: string;
     kind: "image" | "video" | "audio" | "file";
     name: string;
     mimeType: string;

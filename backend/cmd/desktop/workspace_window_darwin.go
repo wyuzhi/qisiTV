@@ -10,6 +10,8 @@ package main
 extern int beeftvOpenWorkspaceWindow(const char *windowID, const char *urlStr, const char *allowedOrigin, const char *titleStr, int isDark);
 extern int beeftvFocusWorkspaceWindow(const char *windowID);
 extern void beeftvSetWorkspaceWindowTitle(const char *windowID, const char *titleStr);
+extern void beeftvSetWorkspaceWindowTheme(const char *windowID, int isDark);
+extern void beeftvSetMainWindowTheme(int isDark);
 extern void beeftvCloseAllWorkspaceWindows(void);
 */
 import "C"
@@ -78,6 +80,27 @@ func setPlatformWorkspaceWindowTitle(windowID, title string) {
 	defer C.free(unsafe.Pointer(cID))
 	defer C.free(unsafe.Pointer(cTitle))
 	C.beeftvSetWorkspaceWindowTitle(cID, cTitle)
+}
+
+func setPlatformWorkspaceWindowTheme(windowID, theme string) {
+	if strings.TrimSpace(windowID) == "" {
+		return
+	}
+	cID := C.CString(windowID)
+	defer C.free(unsafe.Pointer(cID))
+	isDark := C.int(1)
+	if strings.EqualFold(strings.TrimSpace(theme), "light") {
+		isDark = 0
+	}
+	C.beeftvSetWorkspaceWindowTheme(cID, isDark)
+}
+
+func setPlatformMainWindowTheme(isDark bool) {
+	darkFlag := C.int(0)
+	if isDark {
+		darkFlag = 1
+	}
+	C.beeftvSetMainWindowTheme(darkFlag)
 }
 
 func closeAllPlatformWorkspaceWindows() {

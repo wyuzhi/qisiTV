@@ -509,7 +509,7 @@ export function buildCanvasAgentMentionReferences(nodes: CanvasNodeData[]): Canv
             videoPreviewSource: node.type === CanvasNodeType.Video ? { metadata: node.metadata } : undefined,
             drawingId: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingId : undefined,
             drawingRevision: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingRevision : undefined,
-            text: node.metadata?.content || node.metadata?.composerContent || node.metadata?.prompt || node.title,
+            text: nodeMentionText(node),
             active: true,
             sourceType: node.type,
             mentionToken: canvasNodeMentionToken(node.id),
@@ -677,7 +677,7 @@ function labelResourceNodes(nodes: CanvasNodeData[], active: boolean) {
                 videoPreviewSource: node.type === CanvasNodeType.Video ? { metadata: node.metadata } : undefined,
                 drawingId: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingId : undefined,
                 drawingRevision: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingRevision : undefined,
-                text: node.metadata?.workflowKind === "character" ? node.metadata.characterPrompt : node.type === CanvasNodeType.Text ? node.metadata?.content || node.metadata?.prompt : node.type === CanvasNodeType.Skill ? skillResourceText(node) : undefined,
+                text: nodeMentionText(node),
                 active,
                 sourceType: node.type,
                 ...(node.metadata?.providerAsset ? { providerAsset: node.metadata.providerAsset } : {}),
@@ -707,6 +707,13 @@ function resourceKind(node: CanvasNodeData): CanvasResourceKind | null {
     // 角色卡是跨类型覆盖：任何节点带上角色元数据都按角色处理，故先于按类型判定。
     if (node.metadata?.workflowKind === "character" && node.metadata.characterAssetId) return "character";
     return getNodeResourceKind(node);
+}
+
+function nodeMentionText(node: CanvasNodeData) {
+    if (node.metadata?.workflowKind === "character") return node.metadata.characterPrompt;
+    if (node.type === CanvasNodeType.Text) return node.metadata?.content || node.metadata?.composerContent || node.metadata?.prompt;
+    if (node.type === CanvasNodeType.Skill) return skillResourceText(node);
+    return undefined;
 }
 
 function skillResourceText(node: CanvasNodeData) {

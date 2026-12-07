@@ -21,6 +21,13 @@ import {
 const DEFAULT_DELETE_IDLE_SETTLE_TIMEOUT_MS = 1_500;
 const DEFAULT_DELETE_SNAPSHOT_TIMEOUT_MS = 1_500;
 
+export class PartialCanvasDeleteError extends Error {
+    constructor(readonly deletedIds: string[], readonly remainingIds: string[], cause: unknown) {
+        super(`已删除 ${deletedIds.length} 张画布，${remainingIds.length} 张画布仍保留。请重试删除剩余画布。`, { cause });
+        this.name = "PartialCanvasDeleteError";
+    }
+}
+
 function abortBackendSaves(key: string) {
     const set = backendSaveControllers.get(key);
     if (!set) return;
@@ -197,7 +204,13 @@ export async function deleteLocalCanvasProjects(
                 console.error("画布本地缓存写入失败，已从桌面数据库删除", { ids: deleted, error });
             });
         }
-        if (failures.length) throw failures[0];
+        if (failures.length) {
+            if (recordHistory && deleted.length) {
+                const deletedIds = new Set(deleted);
+                throw new PartialCanvasDeleteError(deleted, selected.filter(id => !deletedIds.has(id)), failures[0]);
+            }
+            throw failures[0];
+        }
         return snapshots.filter((item) => deleted.includes(item.id));
     } finally {
         for (const id of selected) canvasDeleting.delete(saveKey(scope, id));

@@ -67,7 +67,6 @@ export type CanvasRun = {
     pendingContinuationId: string | null;
     pendingSelectedNodeIds: string[];
     pendingAttachments: AssistantAttachment[];
-    pendingSkills: AssistantSkillSelection[];
     pendingPermissionMode: AssistantPermissionMode | null;
     streamed: string;
     /** 本回合模型返回的可读思考片段；宿主每次给完整状态，这里整段替换。 */
@@ -119,7 +118,6 @@ export function markStoppedBeforeSend(run: CanvasRun, text = ASSISTANT_STOPPED_B
     run.pendingContinuationId = null;
     run.pendingSelectedNodeIds = [];
     run.pendingAttachments = [];
-    run.pendingSkills = [];
     run.pendingPermissionMode = null;
     run.streamed = "";
     run.reasoning = [];
@@ -160,7 +158,6 @@ export const createCanvasRun = (): CanvasRun => ({
     pendingContinuationId: null,
     pendingSelectedNodeIds: [],
     pendingAttachments: [],
-    pendingSkills: [],
     pendingPermissionMode: null,
     streamed: "",
     reasoning: [],
@@ -247,7 +244,6 @@ export function applyHistoryActiveTurn(run: CanvasRun, history: AssistantHistory
     run.pendingContinuationId = active.continuationId ?? null;
     run.pendingSelectedNodeIds = active.selectedNodeIds || [];
     run.pendingAttachments = active.attachments || [];
-    run.pendingSkills = active.skills || [];
     run.pendingPermissionMode = assistantPermissionMode(active.permissionMode);
     if (!run.controller && typeof active.streamed === "string") run.streamed = active.streamed;
     if (!run.controller && Array.isArray(active.reasoning)) run.reasoning = active.reasoning;
@@ -273,7 +269,6 @@ export function clearRunPendingDraft(run: CanvasRun) {
     run.pendingContinuationId = null;
     run.pendingSelectedNodeIds = [];
     run.pendingAttachments = [];
-    run.pendingSkills = [];
     run.pendingPermissionMode = null;
     run.streamed = "";
     run.reasoning = [];

@@ -37,7 +37,7 @@
     color: var(--popover-foreground) !important;
 }
 
-:where(.ant-select-item-option, .ant-dropdown-menu-item, .ant-dropdown-menu-submenu-title, .ant-cascader-menu-item, .ant-mentions-dropdown-menu-item) {
+:where(.ant-select-item-option, .ant-dropdown-menu-item:not(.canvas-assistant-studio-add-row), .ant-dropdown-menu-submenu-title, .ant-cascader-menu-item, .ant-mentions-dropdown-menu-item) {
     min-height: 36px;
     margin-block: 2px;
     padding-block: 7px !important;

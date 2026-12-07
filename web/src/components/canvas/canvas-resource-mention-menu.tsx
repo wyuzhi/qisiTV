@@ -8,7 +8,8 @@ import { canvasResourceDisplayName, type CanvasResourceReference } from "@/lib/c
 import { entityCategoryLabel } from "@/lib/entity-card";
 import { isProtectedResourceFileUrl } from "@/services/api/resources";
 import { CanvasNodeType } from "@/types/canvas";
-import { mentionMenuPosition, referencePreviewUrl } from "./canvas-mention-editable-dom";
+import { referencePreviewUrl } from "./canvas-mention-editable-dom";
+import { useMentionMenuPosition } from "./use-mention-menu-position";
 import { useResolvedCanvasResourceReferences } from "./use-resolved-canvas-resource-references";
 
 export type MentionExternalSourceGroup = {
@@ -39,27 +40,8 @@ export function MentionMenu({ anchor, connectedReferences, assetReferences, exte
     const menuRef = useRef<HTMLDivElement | null>(null);
     const selectedRef = useRef(false);
     const [activeSection, setActiveSection] = useState<string | null>(null);
-    const [position, setPosition] = useState(() => mentionMenuPosition(anchor, cursorOffset, preferredWidth));
+    const position = useMentionMenuPosition(anchor, cursorOffset, preferredWidth);
     const popoverLayer = canvasPopoverLayer(anchor);
-
-    useLayoutEffect(() => {
-        let frame = 0;
-        const updatePosition = () => {
-            cancelAnimationFrame(frame);
-            frame = requestAnimationFrame(() => setPosition(mentionMenuPosition(anchor, cursorOffset, preferredWidth)));
-        };
-        updatePosition();
-        const observer = new ResizeObserver(updatePosition);
-        observer.observe(anchor);
-        window.addEventListener("resize", updatePosition);
-        window.addEventListener("scroll", updatePosition, true);
-        return () => {
-            cancelAnimationFrame(frame);
-            observer.disconnect();
-            window.removeEventListener("resize", updatePosition);
-            window.removeEventListener("scroll", updatePosition, true);
-        };
-    }, [anchor, cursorOffset, preferredWidth]);
 
     const stopCanvasInteraction = (event: PointerEvent | MouseEvent) => {
         event.stopPropagation();
@@ -110,11 +92,13 @@ export function MentionMenu({ anchor, connectedReferences, assetReferences, exte
         return () => window.removeEventListener("pointerdown", closeOnOutsidePointer, true);
     }, [anchor, onClose]);
 
+    if (!position) return null;
+
     return createPortal(
         <div
             ref={menuRef}
             data-canvas-resource-mention-menu="true"
-            className="canvas-resource-mention-menu fixed z-[var(--z-dialog-popover)]"
+            className="workspace-popup-enter canvas-resource-mention-menu fixed z-[var(--z-dialog-popover)]"
             data-placement={position.showAbove ? "top" : "bottom"}
             style={{ zIndex: popoverLayer, "--z-dialog-popover": typeof popoverLayer === "number" ? String(popoverLayer) : undefined, left: position.left, top: position.top, width: position.width, maxHeight: position.maxHeight, transform: position.showAbove ? "translateY(-100%)" : undefined } as CSSProperties}
             onPointerDown={stopCanvasInteraction}

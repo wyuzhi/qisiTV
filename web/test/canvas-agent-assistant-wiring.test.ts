@@ -104,14 +104,11 @@ describe("助手前端接线", () => {
         expect(sidebar).not.toContain("fetchExternalCanvasWrites");
     });
 
-    test("助手入口与快捷键都接上了", () => {
-        const topBar = read("src/pages/canvas/canvas-project-top-bar.tsx");
+    test("画布接入助手快捷键和辅助入口", () => {
         const keyboard = read("src/pages/canvas/use-canvas-keyboard.ts");
         const shortcuts = read("src/lib/canvas/canvas-shortcuts.ts");
         const selectionTools = read("src/lib/canvas/tool-registry/definitions/selection-toolbar-tools.tsx");
         const emptyState = read("src/components/canvas/canvas-short-drama-entry.tsx");
-        expect(topBar).toContain("canvas-topbar-agent-button");
-        expect(topBar).toContain('aria-pressed={assistantOpen}');
         expect(keyboard).toContain('key === "j"');
         expect(keyboard).toContain("onToggleAssistant?.()");
         expect(shortcuts).toContain('id: "assistant"');

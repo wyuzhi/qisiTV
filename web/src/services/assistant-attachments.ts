@@ -3,6 +3,7 @@ import localforage from "localforage";
 import { parseAssetRecord } from "@/lib/asset-record";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { readUploadImageSize } from "@/lib/canvas/canvas-file-upload";
+import type { InsertAssetPayload } from "@/lib/canvas/asset-insert-payload";
 import { probeMediaMetadata, type MediaMetadata } from "@/lib/media-metadata";
 import { ownedResourceIdFromMediaRef, resourceFileUrl, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
 import { putWorkspaceAsset } from "@/services/api/workspace-data";
@@ -11,6 +12,7 @@ import { mergeWorkspaceAssetReceipt } from "@/services/workspace-asset-repositor
 import { getExternalAssetSnapshot, rememberExternalAssetSnapshot } from "@/hooks/use-external-asset-sources";
 import {
     canvasExternalAssetMentionToken,
+    canvasResourceMentionToken,
     referencedExternalAssetIdsInPrompt,
     type CanvasResourceReference,
 } from "@/lib/canvas/canvas-resource-references";
@@ -32,10 +34,8 @@ export const ASSISTANT_ATTACHMENT_PURPOSES: { value: AssistantAttachmentPurpose;
     { value: "style", label: "风格参考" }, { value: "motion", label: "运镜参考" }, { value: "first-frame", label: "首帧" },
     { value: "last-frame", label: "尾帧" }, { value: "rhythm", label: "节奏参考" }, { value: "sound", label: "声音参考" },
 ];
-export function assistantAttachmentPurposes(kind: AssistantAttachment["kind"]) {
-    const allowed: Record<AssistantAttachment["kind"], AssistantAttachmentPurpose[]> = {
-        image: ["analysis", "character", "scene", "style", "first-frame", "last-frame"],
-        video: ["analysis", "character", "scene", "style", "motion", "rhythm"],
+export function assistantAttachmentPurposes(kind: "audio" | "file") {
+    const allowed: Record<typeof kind, AssistantAttachmentPurpose[]> = {
         audio: ["analysis", "rhythm", "sound"],
         file: ["analysis", "reference"],
     };
@@ -48,8 +48,53 @@ export function attachmentKind(mimeType: string): AssistantAttachment["kind"] {
     if (normalized.startsWith("audio/")) return "audio";
     return "file";
 }
+export function isAssistantVisualAttachment(attachment: AssistantAttachment) {
+    return attachment.kind === "image" || attachment.kind === "video";
+}
+
+export function assistantAttachmentMentionToken(attachment: AssistantAttachment) {
+    const identity = attachment.mentionId || `${attachment.resourceId}:${attachment.assetId || attachment.nodeId || ""}`;
+    return `@[attachment:${identity}]`;
+}
+
+export function restoreAssistantDraftAttachments(attachments: AssistantAttachment[]) {
+    const seen = new Set<string>();
+    return attachments.map(attachment => {
+        if (!isAssistantVisualAttachment(attachment)) return attachment;
+        const token = assistantAttachmentMentionToken(attachment);
+        const { start: _start, end: _end, ...visual } = attachment;
+        const restored: AssistantAttachment = { ...visual, purpose: "analysis" };
+        if (seen.has(token)) restored.mentionId = nanoid();
+        seen.add(assistantAttachmentMentionToken(restored));
+        return restored;
+    });
+}
+
+export function assistantAttachmentMentionReferences(attachments: AssistantAttachment[]): CanvasResourceReference[] {
+    const references = new Map<string, CanvasResourceReference>();
+    attachments.filter(isAssistantVisualAttachment).forEach((attachment, index) => {
+        const mentionToken = assistantAttachmentMentionToken(attachment);
+        if (references.has(mentionToken)) return;
+        const label = `${attachment.kind === "video" ? "视频" : "图片"} ${index + 1}`;
+        const storageKey = resourceStorageKey(attachment.resourceId);
+        references.set(mentionToken, {
+            id: mentionToken,
+            nodeId: "",
+            kind: attachment.kind === "video" ? "video" : "image",
+            label,
+            title: label,
+            text: attachment.name,
+            active: true,
+            mentionToken,
+            storageKey,
+            ...(attachment.kind === "video" ? { videoPreviewSource: { metadata: { storageKey } } } : {}),
+        });
+    });
+    return [...references.values()];
+}
+
 export function attachmentRangeError(attachment: AssistantAttachment): string | null {
-    if (attachment.kind === "file" || attachment.kind === "image") return null;
+    if (attachment.kind !== "audio") return null;
     if (attachment.start === undefined && attachment.end === undefined) return null;
     const start = attachment.start ?? 0, end = attachment.end;
     if (!Number.isFinite(start) || start < 0 || end === undefined || !Number.isFinite(end) || end <= start) return "请填写有效的起止时间（秒）";
@@ -110,6 +155,19 @@ export type AssistantCanvasReferenceSelection =
     | { kind: "attachment"; attachment: AssistantAttachment }
     | { kind: "external"; key: string; mentionToken: string; snapshot: ProviderExternalAssetSnapshot };
 
+export function resolveAssistantAssetSelection(payload: InsertAssetPayload) {
+    const { assetId, title, kind } = payload;
+    if (!assetId || kind === "character") throw new Error(`无法引用素材「${title}」`);
+    const reference: CanvasResourceReference = { id: assetId, nodeId: "", assetId, kind, title, label: title, active: false };
+    if (!assetId.startsWith("external:")) return { token: canvasResourceMentionToken(reference) };
+    const providerAsset = "providerAsset" in payload ? payload.providerAsset : undefined;
+    if (!providerAsset) throw new Error(`请先将「${title}」保存到 BeefTV 资产库，再添加到对话。`);
+    const previewUrl = kind === "image" ? payload.dataUrl : kind === "text" ? undefined : payload.url;
+    const external = snapshotFromExternalMentionReference({ ...reference, externalAssetId: assetId, providerAsset, previewUrl });
+    if (!external) throw new Error(`外部素材「${title}」缺少可用引用。`);
+    return { token: canvasExternalAssetMentionToken(external.key), external };
+}
+
 export function snapshotFromExternalMentionReference(
     reference: CanvasResourceReference,
 ): { key: string; snapshot: ProviderExternalAssetSnapshot } | null {
@@ -154,6 +212,7 @@ export function resolveCanvasReferenceForAssistant(reference: CanvasResourceRefe
                 mimeType: "",
                 bytes: 0,
                 purpose: "analysis",
+                ...(reference.kind !== "audio" ? { mentionId: nanoid() } : {}),
                 ...(reference.assetId ? { assetId: reference.assetId } : { nodeId: reference.nodeId }),
             },
         };
@@ -227,6 +286,8 @@ const draftWrites = new Map<string, Promise<unknown>>();
 export type AssistantInputDraft = { text: string; attachments: AssistantAttachment[]; skills: AssistantSkillSelection[];
     externalReferences?: Record<string, ProviderExternalAssetSnapshot>;
     requestedSkillId?: string;
+    template?: { prompt: string; starterId?: string; skillId?: string };
+    automaticSkillId?: string;
     resultSelection?: { sessionId: string; nodeIds: string[] } | null };
 export async function readAssistantInputDraft(canvasId: string) {
     const key = `${getActiveUserScope()}:${canvasId}`;

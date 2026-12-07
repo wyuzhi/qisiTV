@@ -21,4 +21,8 @@ func focusPlatformWorkspaceWindow(_ string) bool {
 
 func setPlatformWorkspaceWindowTitle(_, _ string) {}
 
+func setPlatformWorkspaceWindowTheme(_, _ string) {}
+
+func setPlatformMainWindowTheme(_ bool) {}
+
 func closeAllPlatformWorkspaceWindows() {}

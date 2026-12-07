@@ -4,7 +4,7 @@ import { dismissWorkspaceArchiveToast, showWorkspaceArchiveToast } from "@/compo
 import { sameCanvasContent, sameCanvasDocument } from "@/lib/canvas/canvas-content";
 import { buildCanvasDocumentPatch } from "@/lib/canvas/canvas-document-patch";
 import { rebaseCanvasDocumentThreeWay } from "@/lib/canvas/canvas-document-rebase";
-import { prepareRestoredDeletedCanvas } from "@/services/workspace-project-repository";
+import { extractDuplicatedCanvasContent, prepareRestoredDeletedCanvas } from "@/services/workspace-project-repository";
 import { useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 
 function makeProject(overrides: Partial<CanvasProject> & { id: string }): CanvasProject {
@@ -80,6 +80,9 @@ describe("canvas project archive metadata", () => {
 
         const restoredFromTrash = prepareRestoredDeletedCanvas(archived);
         expect(restoredFromTrash.archivedAt).toBeUndefined();
+
+        const duplicatedContent = extractDuplicatedCanvasContent(archived);
+        expect("archivedAt" in duplicatedContent).toBe(false);
     });
 
     it("shows and dismisses floating archive toast safely without DOM", () => {

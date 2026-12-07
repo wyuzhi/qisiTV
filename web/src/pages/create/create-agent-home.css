@@ -1,4 +1,23 @@
 /* BeefTV 创作台（双主题语义 token，纯净片场背景 + 一体化输入台 + 单行克制工作流胶囊，零 !important） */
+@font-face {
+    font-family: "Cormorant Garamond";
+    src: url("/fonts/cormorant-garamond/cormorant-garamond-latin-500-normal.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 500;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Noto Sans SC";
+    src: url("/fonts/noto-sans-sc/noto-sans-sc-200-title.woff2") format("woff2");
+    font-style: normal;
+    font-weight: 200;
+    font-display: swap;
+    unicode-range: U+4E00, U+4F5C, U+505A, U+5199, U+5206, U+521B, U+5267, U+526A,
+        U+52A8, U+544A, U+548C, U+5E7F, U+62CD, U+641E, U+672C, U+753B, U+77ED, U+811A,
+        U+89C6, U+8D77, U+955C, U+9891;
+}
+
 .canvas-assistant-page-shell {
     height: 100%;
     min-height: 0;
@@ -10,6 +29,10 @@
 }
 
 .canvas-assistant-panel[data-layout="page"] {
+    --assistant-thread-width: 740px;
+    --assistant-page-gutter: 24px;
+    --assistant-composer-inset: 18px;
+    --assistant-composer-radius: 20px;
     position: relative;
     flex: 1;
     min-height: 0;
@@ -17,10 +40,24 @@
     background: var(--user-page-bg, var(--background));
 }
 
-/* 纯净片场背景：双主题统一无缝底面，避免 8-bit 径向渐变断层与噪点 */
-.canvas-assistant-panel[data-layout="page"][data-launchpad="true"] {
-    background: var(--user-page-bg, var(--background));
+/* Neutral light over the launchpad keeps the title and composer distinct. */
+.dark .canvas-assistant-panel[data-layout="page"][data-launchpad="true"] {
+    background:
+        radial-gradient(ellipse 62% 58% at 50% 12%, #ffffff16, transparent),
+        #0a0a0a;
 }
+
+.canvas-assistant-launchpad-wave {
+    display: none;
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    mask-image: radial-gradient(ellipse 90% 74% at 50% 48%, #000 30%, transparent 98%);
+}
+
+.dark .canvas-assistant-launchpad-wave { display: block; }
 
 /* 对话态克制顶栏（空白启动台完全不渲染顶栏） */
 .canvas-assistant-panel[data-layout="page"] .canvas-assistant-header {
@@ -31,31 +68,26 @@
     border-bottom: 1px solid var(--border);
 }
 
-.canvas-assistant-page-actions {
-    gap: 6px;
-}
-
 .canvas-assistant-page-primary-btn {
     display: inline-flex;
+    flex: none;
     align-items: center;
-    justify-content: center;
-    gap: 5px;
-    height: 30px;
-    padding: 0 13px;
+    height: 28px;
+    padding-inline: 6px;
     border: 1px solid transparent;
-    border-radius: 9px;
-    background: var(--primary);
-    color: var(--primary-foreground);
+    border-radius: var(--r-md);
+    background: var(--surface-hover);
+    color: var(--foreground);
     font-size: 12.5px;
     font-weight: 500;
     line-height: 18px;
     text-decoration: none;
     white-space: nowrap;
-    transition: opacity 140ms ease;
+    transition: background-color var(--motion-instant) ease-out, color var(--motion-instant) ease-out;
 }
 
-.canvas-assistant-page-primary-btn:hover {
-    opacity: 0.9;
+.canvas-assistant-page-primary-btn:is(:hover, :focus-visible) {
+    background: var(--primary);
     color: var(--primary-foreground);
 }
 
@@ -64,8 +96,30 @@
     outline-offset: 2px;
 }
 
+.canvas-assistant-open-canvas-label {
+    display: grid;
+    grid-template-columns: minmax(0, 0fr);
+    margin-inline-start: 0;
+    opacity: 0;
+    transition:
+        grid-template-columns var(--motion-instant) ease-out,
+        margin-inline-start var(--motion-instant) ease-out,
+        opacity var(--motion-instant) ease-out;
+}
+
+.canvas-assistant-open-canvas-label > span {
+    overflow: hidden;
+}
+
+.canvas-assistant-page-primary-btn:is(:hover, :focus-visible) > .canvas-assistant-open-canvas-label {
+    grid-template-columns: minmax(0, 1fr);
+    margin-inline-start: 5px;
+    opacity: 1;
+}
+
 /* 光学居中启动台 */
 .canvas-assistant-page-launchpad {
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow-y: auto;
@@ -76,12 +130,12 @@
 
 .canvas-assistant-page-launchpad-inner {
     width: 100%;
-    max-width: 720px;
-    margin: auto;
-    padding: clamp(28px, 6vh, 64px) 24px clamp(64px, 14vh, 132px);
+    max-width: 1600px;
+    margin: 0 auto;
+    padding: clamp(56px, 12.67vh, 114px) clamp(12px, 1.35vw, 20px) 72px;
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    gap: 34px;
 }
 
 .canvas-assistant-page-hero {
@@ -89,8 +143,8 @@
     flex-direction: column;
     align-items: center;
     text-align: center;
-    gap: 12px;
-    padding-bottom: 4px;
+    gap: 8px;
+    min-height: 88px;
 }
 
 .canvas-assistant-page-eyebrow {
@@ -123,12 +177,74 @@
 
 .canvas-assistant-page-hero-title {
     margin: 0;
-    font-size: clamp(28px, 3vw, 34px);
+    font-size: clamp(26px, 3vw, 40px);
     font-weight: 560;
-    line-height: 1.2;
+    line-height: 1.4;
     letter-spacing: -0.032em;
     color: var(--foreground);
     text-wrap: balance;
+}
+
+.canvas-assistant-page-hero-light {
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    max-width: 100%;
+}
+
+.canvas-assistant-page-hero-title .canvas-assistant-page-hero-greeting {
+    grid-area: 1 / 1;
+    font-family: "Noto Sans SC", var(--font-heading);
+    font-weight: 200;
+    letter-spacing: 0.045em;
+}
+
+.canvas-assistant-page-hero-title .canvas-assistant-page-hero-brand {
+    font-size: 1.08em;
+    line-height: 1;
+}
+
+.canvas-assistant-page-hero-action { white-space: nowrap; }
+
+.canvas-assistant-page-hero-beam {
+    opacity: 0;
+    pointer-events: none;
+    user-select: none;
+    color: #555b63;
+    text-shadow: 0 0 .24em #65738165;
+    mask-image: linear-gradient(117deg, transparent 40%, #0009 47%, #000 51%, transparent 59%);
+    mask-size: 220% 100%;
+    mask-repeat: no-repeat;
+}
+
+.dark .canvas-assistant-page-hero-beam {
+    color: #fff;
+    text-shadow: 0 0 .12em #fff, 0 0 .39em #d8e7ff, 0 0 .68em #c8dbff;
+    mix-blend-mode: screen;
+}
+
+.canvas-assistant-page-hero-reel {
+    display: inline-block;
+    position: relative;
+}
+
+.canvas-assistant-page-hero-reel-placeholder { visibility: hidden; }
+
+.canvas-assistant-page-hero-reel-window {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    overflow: hidden;
+}
+
+.canvas-assistant-page-hero-reel-track {
+    flex: 1 1 0;
+    min-width: 0;
+    align-self: flex-start;
+}
+
+.canvas-assistant-page-hero-reel-track > span {
+    display: block;
 }
 
 .canvas-assistant-page-hero-sub {
@@ -140,108 +256,23 @@
     text-wrap: balance;
 }
 
-/* 一体化雕塑感输入台：输入区、工具、模型、模式、发送与缺模型提示统一收纳于单一材质壳内 */
+/* 首页与会话共用输入框的表面、排版和工具栏。 */
 .canvas-assistant-page-composer-stage {
+    --assistant-composer-input-min: 100px;
     width: 100%;
+    max-width: var(--assistant-thread-width);
+    margin: 0 auto;
+}
+
+.canvas-assistant-page-launchpad-inner > .canvas-assistant-error {
+    width: 100%;
+    max-width: var(--assistant-thread-width);
+    margin: 0 auto;
 }
 
 .canvas-assistant-panel[data-layout="page"] .canvas-assistant-composer-wrap[data-variant="studio"] {
     padding: 0;
     gap: 0;
-}
-
-.canvas-assistant-panel[data-layout="page"] .canvas-assistant-composer[data-variant="studio"] {
-    padding: 18px 18px 12px;
-    gap: 10px;
-    border-radius: 22px;
-    border: 1px solid var(--workspace-border, var(--border));
-    background: var(--user-surface, var(--surface));
-    box-shadow: var(--elevation-card);
-    transition: border-color 160ms ease, box-shadow 180ms ease;
-}
-
-.dark .canvas-assistant-panel[data-layout="page"] .canvas-assistant-composer[data-variant="studio"] {
-    border-color: var(--workspace-border-strong, var(--border));
-    background: color-mix(in srgb, var(--card) 92%, var(--foreground) 4%);
-    box-shadow: var(--elevation-card);
-}
-
-.canvas-assistant-panel[data-layout="page"] .canvas-assistant-composer[data-variant="studio"]:focus-within {
-    border-color: var(--control-focus-ring, var(--ring));
-    box-shadow: var(--focus-ring-soft), var(--elevation-card);
-}
-
-.dark .canvas-assistant-panel[data-layout="page"] .canvas-assistant-composer[data-variant="studio"]:focus-within {
-    border-color: var(--control-focus-ring, var(--ring));
-    box-shadow: var(--focus-ring-soft), var(--elevation-card);
-}
-
-.canvas-assistant-page-composer-stage .canvas-assistant-input {
-    min-height: 82px;
-    font-size: 15px;
-    line-height: 1.65;
-}
-
-.canvas-assistant-panel[data-layout="page"] .canvas-assistant-composer[data-variant="studio"] .canvas-assistant-composer-bar {
-    gap: 8px;
-    padding-top: 4px;
-    flex-wrap: nowrap;
-}
-
-.canvas-assistant-panel[data-layout="page"] .canvas-assistant-composer[data-variant="studio"] .canvas-assistant-icon-btn {
-    width: 30px;
-    height: 30px;
-    border-radius: 9px;
-}
-
-.canvas-assistant-panel[data-layout="page"] .canvas-assistant-composer[data-variant="studio"] .canvas-assistant-composer-actions {
-    gap: 8px;
-    min-width: 0;
-}
-
-.canvas-assistant-studio-controls {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    min-width: 0;
-}
-
-.canvas-assistant-studio-controls .canvas-assistant-model {
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 210px;
-}
-
-.canvas-assistant-panel[data-layout="page"] .canvas-assistant-composer[data-variant="studio"] .canvas-assistant-autoconfirm-btn {
-    height: 28px;
-    padding: 0 9px;
-    border-radius: 8px;
-}
-
-.canvas-assistant-panel[data-layout="page"] .canvas-assistant-composer[data-variant="studio"] .canvas-assistant-settings-btn {
-    width: 28px;
-    height: 28px;
-    border-radius: 8px;
-}
-
-.canvas-assistant-panel[data-layout="page"] .canvas-assistant-composer[data-variant="studio"] .canvas-assistant-send.ant-btn {
-    width: 32px;
-    height: 32px;
-    min-width: 32px;
-}
-
-/* 融合在输入台底缘的轻提示条（替代堆叠双盒） */
-.canvas-assistant-composer-notice-lip {
-    margin: 4px -18px -12px;
-    padding: 10px 18px;
-    border-top: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
-    border-radius: 0 0 21px 21px;
-    background: color-mix(in srgb, var(--foreground) 2.6%, transparent);
-}
-
-.dark .canvas-assistant-composer-notice-lip {
-    border-top-color: rgba(255, 255, 255, 0.07);
-    background: rgba(255, 255, 255, 0.025);
 }
 
 .studio-composer-notice {
@@ -381,16 +412,15 @@
 }
 
 .studio-style-popover-item {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 2px;
     width: 100%;
     padding: 8px 10px;
     border: 0;
     border-radius: 8px;
     background: transparent;
     color: var(--foreground);
+    font-size: 13px;
+    font-weight: 520;
+    line-height: 18px;
     text-align: left;
     cursor: pointer;
     transition: background-color 130ms ease;
@@ -400,39 +430,29 @@
     background: var(--surface-hover);
 }
 
-.studio-style-popover-title {
-    font-size: 13px;
-    font-weight: 520;
-    line-height: 18px;
-    color: var(--foreground);
-}
-
-.studio-style-popover-hint {
-    font-size: 12px;
-    line-height: 17px;
-    color: var(--user-ink-muted, var(--muted-foreground));
-}
-
 /* 活跃对话态（居中内容列 + 底部一体输入停靠区） */
 .canvas-assistant-panel[data-layout="page"] .canvas-assistant-log {
-    padding: 24px 24px 20px;
+    padding: 24px var(--assistant-page-gutter) 20px;
+}
+
+@container assistant-panel (min-width: 820px) {
+    .canvas-assistant-panel[data-layout="page"] .canvas-assistant-log {
+        scrollbar-gutter: stable both-edges;
+    }
 }
 
 .canvas-assistant-page-thread {
     width: 100%;
-    max-width: 740px;
+    max-width: var(--assistant-thread-width);
     margin: 0 auto;
-    display: flex;
-    flex-direction: column;
-    gap: 20px;
 }
 
 .canvas-assistant-page-composer-dock {
     flex-shrink: 0;
     width: 100%;
-    max-width: 740px;
+    max-width: calc(var(--assistant-thread-width) + 2 * var(--assistant-page-gutter));
     margin: 0 auto;
-    padding: 6px 24px 20px;
+    padding: 6px var(--assistant-page-gutter) 20px;
 }
 
 @media (max-width: 760px) {
@@ -440,36 +460,53 @@
         padding: 24px 16px 48px;
     }
 
-    .canvas-assistant-panel[data-layout="page"] .canvas-assistant-composer[data-variant="studio"] {
-        padding: 14px 14px 10px;
-        border-radius: 18px;
-    }
-
-    .canvas-assistant-composer-notice-lip {
-        margin: 4px -14px -10px;
-        padding: 9px 14px;
-        border-radius: 0 0 17px 17px;
-    }
-
-    .canvas-assistant-panel[data-layout="page"] .canvas-assistant-composer[data-variant="studio"] .canvas-assistant-composer-bar {
-        flex-wrap: wrap;
+    .canvas-assistant-panel[data-layout="page"] {
+        --assistant-page-gutter: 16px;
+        --assistant-composer-inset: 14px;
+        --assistant-composer-radius: 18px;
     }
 
     .canvas-assistant-panel[data-layout="page"] .canvas-assistant-log {
-        padding: 18px 16px 16px;
+        padding-block: 18px 16px;
     }
 
     .canvas-assistant-page-composer-dock {
-        padding: 6px 16px 16px;
+        padding-bottom: 16px;
     }
 }
 
 @media (prefers-reduced-motion: reduce) {
     .canvas-assistant-page-starter-pill,
     .canvas-assistant-page-primary-btn,
+    .canvas-assistant-open-canvas-label,
     .studio-live-pill,
     .studio-composer-notice-action {
         transition: none;
         transform: none;
     }
+}
+
+.canvas-assistant-launchpad-example {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.canvas-assistant-launchpad-example::after {
+    content: "";
+    display: inline-block;
+    width: 1px;
+    height: 1em;
+    margin-inline-start: 2px;
+    background: currentColor;
+    vertical-align: -0.12em;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .canvas-assistant-launchpad-example[data-hold]::after {
+        animation: assistant-launchpad-caret 950ms step-end infinite;
+    }
+}
+
+@keyframes assistant-launchpad-caret {
+    50% { opacity: 0; }
 }

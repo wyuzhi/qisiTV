@@ -82,18 +82,13 @@
 }
 :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link[data-nav-id="new"]:hover { background: var(--user-action-bg-hover); }
 :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link[data-nav-id="create"] { color: var(--user-ink-muted); }
-:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link.is-active:not([data-nav-id="new"]):not(:has(.app-workspace-nav-active-pill)) {
+:is(.app-user-workspace.app-product-workspace, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link.is-active:not([data-nav-id="new"]) {
     background: var(--user-surface-hover);
-    color: var(--user-ink);
-    font-weight: 500;
-}
-:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link.is-active:not([data-nav-id="new"]):has(.app-workspace-nav-active-pill) {
-    background: transparent;
     color: var(--user-ink);
     font-weight: 500;
 }
 :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link:hover:not(.is-active):not([data-nav-id="new"]) {
-    background: var(--user-surface-hover);
+    background: color-mix(in srgb, var(--user-ink) 4%, transparent);
     color: var(--user-ink);
 }
 :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-nav-link .app-workspace-nav-icon { width: 18px; height: 18px; flex-basis: 18px; }
@@ -322,13 +317,6 @@
 }
 .app-product-workspace .project-library-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 24px 16px; }
 
-.app-product-workspace .product-collection-card,
-.app-product-workspace .library-card,
-.app-product-workspace .plugin-card,
-.app-product-workspace .skill-library-card {
-    animation: product-card-enter var(--product-enter) var(--product-ease) backwards;
-}
-
 .app-product-workspace .story-launcher-panel {
     margin-top: 0;
     padding: 16px;
@@ -401,27 +389,6 @@
 .app-user-workspace .app-workspace-sidebar-nav.is-collapsed .app-workspace-sidebar-profile { width: 48px; min-width: 48px; flex: 0 0 48px; margin-inline: auto; }
 .app-user-workspace .app-workspace-sidebar-nav.is-collapsed .app-workspace-sidebar-notification-spacer { display: none; }
 
-.app-user-workspace .app-workspace-nav-link {
-    position: relative;
-    isolation: isolate;
-}
-.app-user-workspace .app-workspace-nav-active-pill {
-    position: absolute;
-    inset: 0;
-    z-index: 0;
-    border-radius: inherit;
-    background: var(--user-surface);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
-    pointer-events: none;
-}
-.dark .app-user-workspace .app-workspace-nav-active-pill {
-    background: var(--user-surface-hover);
-    box-shadow: none;
-}
-.app-user-workspace .app-workspace-nav-link > :not(.app-workspace-nav-active-pill) {
-    position: relative;
-    z-index: 1;
-}
 .app-user-workspace .app-workspace-nav-icon {
     display: grid;
     width: 18px;
@@ -431,20 +398,10 @@
     border-radius: 0;
     background: transparent;
     color: currentColor;
-    transition: transform var(--product-state) var(--product-ease);
 }
 .app-user-workspace .app-workspace-nav-icon svg {
     color: currentColor;
     opacity: 1;
-    transform-origin: center;
-    transition: transform var(--product-state) var(--product-ease);
-}
-.app-user-workspace .app-workspace-nav-link:hover .app-workspace-nav-icon,
-.app-user-workspace .app-workspace-nav-link:focus-visible .app-workspace-nav-icon {
-    transform: translateY(-1px);
-}
-.app-user-workspace .app-workspace-nav-link.is-active:has(.app-workspace-nav-active-pill) {
-    background: transparent;
 }
 :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-settings-trigger.is-active {
     background: var(--user-surface);
@@ -459,20 +416,6 @@
 .app-user-workspace .app-workspace-nav-link.is-active .app-workspace-nav-icon {
     background: transparent;
     box-shadow: none;
-}
-.app-user-workspace .app-workspace-nav-link:active .app-workspace-nav-icon { transform: scale(.96); }
-.app-user-workspace .app-workspace-nav-group > div > div .app-workspace-nav-link {
-    animation: workspace-nav-item-enter var(--product-enter) var(--product-ease) both;
-}
-.app-user-workspace .app-workspace-nav-group > div > div:nth-child(1) .app-workspace-nav-link { animation-delay: 0ms; }
-.app-user-workspace .app-workspace-nav-group > div > div:nth-child(2) .app-workspace-nav-link { animation-delay: 40ms; }
-.app-user-workspace .app-workspace-nav-group > div > div:nth-child(3) .app-workspace-nav-link { animation-delay: 80ms; }
-.app-user-workspace .app-workspace-nav-group > div > div:nth-child(4) .app-workspace-nav-link { animation-delay: 120ms; }
-.app-user-workspace .app-workspace-nav-group > div > div:nth-child(n + 5) .app-workspace-nav-link { animation-delay: 160ms; }
-
-@keyframes workspace-nav-item-enter {
-    from { transform: translateX(-4px); }
-    to { transform: translateX(0); }
 }
 
 .creation-floating-prompt { position: absolute; z-index: 40; top: 14px; left: 50%; display: flex; width: min(860px, calc(100% - 96px)); min-height: 72px; align-items: center; gap: 16px; border: 1px solid var(--user-border); border-radius: 24px; padding: 10px 12px 10px 22px; background: var(--user-surface-raised); color: var(--user-accent); box-shadow: 0 16px 42px color-mix(in srgb, var(--user-ink) 12%, transparent); }
@@ -576,21 +519,6 @@
 .app-product-workspace button:has(> svg):not(:has(> span)):not(.icon-button):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):not(.workspace-approval-split-more):not(.workspace-approval-close-btn):not(.workspace-running-project-icon-btn):focus-visible,
 .app-product-overlays button:has(> svg):not(:has(> span)):not(.icon-button):not(.canvas-video-trim-icon-button):not(.canvas-video-trim-confirm):not(.workspace-approval-split-more):not(.workspace-approval-close-btn):not(.workspace-running-project-icon-btn):focus-visible { outline: 2px solid var(--product-focus-ring); outline-offset: 2px; }
 
-/* 列表进入节奏：卡片和图片错开出现，慢网络时仍有内容层次。 */
-.app-product-workspace :is(.product-collection-card, .library-card, .skill-library-card, .plugin-card) { animation: product-card-enter var(--product-enter) var(--product-ease) both; }
-.app-product-workspace :is(.product-collection-card, .library-card, .skill-library-card, .plugin-card):nth-child(2) { animation-delay: 45ms; }
-.app-product-workspace :is(.product-collection-card, .library-card, .skill-library-card, .plugin-card):nth-child(3) { animation-delay: 90ms; }
-.app-product-workspace :is(.product-collection-card, .library-card, .skill-library-card, .plugin-card):nth-child(4) { animation-delay: 135ms; }
-.app-product-workspace :is(.product-collection-card, .library-card, .skill-library-card, .plugin-card):nth-child(n + 5) { animation-delay: 180ms; }
-.app-product-workspace .library-card img, .app-product-workspace .product-collection-card img { animation: product-image-reveal 520ms var(--product-ease) both; }
-
-
-@keyframes product-image-reveal { from { filter: blur(3px); } to { filter: blur(0); } }
-@keyframes product-card-enter {
-    from { transform: translateY(6px); }
-    to { transform: translateY(0); }
-}
-
 @media (max-width: 900px) {
     .app-product-workspace .library-page > .app-section-page-content,
     .app-product-workspace .studio-collection-page > .app-section-page-content { width: calc(100% - 32px); }
@@ -632,4 +560,61 @@
     .app-product-workspace .assets-library-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
     .app-product-workspace .plugins-grid { grid-template-columns: minmax(0, 1fr); }
     .app-product-workspace .story-launcher-panel { padding: 16px; border-radius: 16px; }
+}
+
+/* macOS 沉浸无标题栏模式：为左上角红黄绿交通灯留出安全区，并把顶缘与标题条开放为窗口拖拽区。 */
+[data-desktop-titlebar="mac-inset"] .app-user-workspace.app-product-workspace {
+    --workspace-reference-collapsed: 78px;
+}
+
+[data-desktop-titlebar="mac-inset"] :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-brand-row {
+    padding-top: 38px;
+    --wails-draggable: drag;
+    -webkit-app-region: drag;
+}
+
+[data-desktop-titlebar="mac-inset"] .app-user-workspace .app-workspace-sidebar-rail-header {
+    padding-top: 38px;
+    --wails-draggable: drag;
+    -webkit-app-region: drag;
+}
+
+[data-desktop-titlebar="mac-inset"] .app-user-workspace.app-product-workspace .app-workspace-mobile-bar {
+    padding-left: 82px;
+    --wails-draggable: drag;
+    -webkit-app-region: drag;
+}
+
+[data-desktop-titlebar="mac-inset"] :is(
+    .app-workspace-sidebar-brand-row,
+    .app-workspace-sidebar-rail-header,
+    .app-workspace-mobile-bar,
+    .canvas-assistant-header,
+    .app-page-header
+) :is(a, button, input, select, textarea, [role="button"], [role="tab"], [role="combobox"], [role="switch"]) {
+    --wails-draggable: no-drag;
+    -webkit-app-region: no-drag;
+}
+
+[data-desktop-titlebar="mac-inset"] .canvas-assistant-header,
+[data-desktop-titlebar="mac-inset"] .app-product-workspace .app-page-header {
+    --wails-draggable: drag;
+    -webkit-app-region: drag;
+}
+
+.canvas-assistant-launchpad-drag-strip {
+    display: none;
+}
+
+[data-desktop-titlebar="mac-inset"] .canvas-assistant-launchpad-drag-strip {
+    position: sticky;
+    top: 0;
+    display: block;
+    width: 100%;
+    height: 36px;
+    margin-bottom: -36px;
+    flex-shrink: 0;
+    z-index: 2;
+    --wails-draggable: drag;
+    -webkit-app-region: drag;
 }

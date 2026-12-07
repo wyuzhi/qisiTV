@@ -57,7 +57,7 @@ const blockedCopy: [AssistantProposalBlockedReason, string][] = [
     ["settings_changed", "生成设置在提出方案后改过。请让助手重新提出方案。"],
     ["content_mismatch", "画布显示的内容和已保存的不一致。请重新打开这个画布，再让助手重新提出方案。"],
     ["invalid_source", "这项方案缺少核对信息。请让助手重新提出方案。"],
-    ["editor_required", "该批量方案需在画布编辑器中执行，请点击右上角「在画布中打开」。"],
+    ["editor_required", "该批量方案需在画布编辑器中执行，请点击项目名称旁的「在画布中打开」。"],
 ];
 for (const [reason, copy] of blockedCopy) test(`blocked proposal (${reason}) tells the user why and what to do`, async () => {
     const notices: string[] = [];
@@ -393,7 +393,7 @@ test("non-order multi-output proposal without handleGenerateNode fails before ma
         expect(refreshCalls).toBe(0);
         expect(handled).toEqual([]);
         expect(claims.size).toBe(0);
-        expect(notices).toEqual(["该批量方案需在画布编辑器中执行，请点击右上角「在画布中打开」。"]);
+        expect(notices).toEqual(["该批量方案需在画布编辑器中执行，请点击项目名称旁的「在画布中打开」。"]);
     }
 });
 

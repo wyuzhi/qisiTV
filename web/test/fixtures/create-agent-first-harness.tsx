@@ -7,10 +7,35 @@ import { appQueryClient } from "@/lib/query-client";
 import CreatePage from "@/pages/create";
 import { CreationConversationArchiveDrawer } from "@/pages/create/creation-conversation-archive-drawer";
 import { configureApiRuntime } from "@/services/api/request";
+import { saveAssistantInputDraft } from "@/services/assistant-attachments";
 import { hydrateModelConfig } from "@/services/model-config-repository";
+import { useAssetStore } from "@/stores/use-asset-store";
+import { useConfigStore } from "@/stores/use-config-store";
+import { useUserStore } from "@/stores/use-user-store";
 
 configureApiRuntime(`${window.location.origin}/api`, "synthetic-desktop-preview");
-await hydrateModelConfig();
+const { config } = await hydrateModelConfig();
+if (config) useConfigStore.getState().replaceConfig(config);
+if (new URLSearchParams(window.location.search).has("composerPreview")) {
+    useUserStore.getState().setUser({ id: "test-owner", username: "test", displayName: "测试", role: "user", status: "active" });
+    useUserStore.getState().setHydrated(true);
+    useAssetStore.setState({
+        hydrated: true,
+        assets: [{
+            id: "composer-storyboard", kind: "text", title: "分镜准备", coverUrl: "", tags: ["分镜"],
+            createdAt: "2026-12-05T00:00:00Z", updatedAt: "2026-12-05T00:00:00Z", status: "confirmed",
+            data: { content: "在清晨的车站等待下一班列车。" },
+        }],
+    });
+}
+
+if (new URLSearchParams(window.location.search).has("seedVideoAttachment")) {
+    await saveAssistantInputDraft("__create_launchpad__", {
+        text: "",
+        attachments: [{ kind: "video", resourceId: "clip-res", assetId: "clip-asset", name: "clip.mp4", mimeType: "video/mp4", bytes: 1024, purpose: "analysis" }],
+        skills: [],
+    });
+}
 
 const isDark = new URLSearchParams(window.location.search).get("theme") === "dark";
 if (isDark) document.documentElement.classList.add("dark");

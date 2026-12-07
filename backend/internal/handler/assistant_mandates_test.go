@@ -111,16 +111,44 @@ func TestAssistantMandatesOwnerLifecycleAndApprovalSignalDispatch(t *testing.T) 
 		t.Fatalf("open turn failed: %v", err)
 	}
 
-	// 1. Host calls /assistant/runtime/tool-precheck for media.review -> gets approval_required and persists record.
+	// 0. media.review is token-billed like the main chat model -> allowed immediately without approval.
+	reviewPreBody, _ := json.Marshal(map[string]any{
+		"canvasId":      env.canvasID,
+		"sessionId":     sessionID,
+		"turnId":        "turn-signal-1",
+		"durableTaskId": 76,
+		"toolName":      "media_review",
+		"opName":        "media.review",
+		"callId":        "call-rev-exempt",
+		"params":        map[string]any{"canvasId": env.canvasID, "mode": "video"},
+	})
+	reviewReq := httptest.NewRequest(http.MethodPost, "/api/assistant/runtime/tool-precheck", bytes.NewReader(reviewPreBody))
+	reviewReq.RemoteAddr = "127.0.0.1:43210"
+	reviewReq.Host = "127.0.0.1:8080"
+	reviewReq.Header.Set("Content-Type", "application/json")
+	reviewReq.Header.Set("X-Beeftv-Agent-Token", assistantTestHostToken)
+	reviewRec := httptest.NewRecorder()
+	env.router.ServeHTTP(reviewRec, reviewReq)
+	var reviewResp struct {
+		Data operations.ToolPrecheckResult `json:"data"`
+	}
+	if err := json.Unmarshal(reviewRec.Body.Bytes(), &reviewResp); err != nil {
+		t.Fatal(err)
+	}
+	if reviewRec.Code != http.StatusOK || reviewResp.Data.Decision != "allow" {
+		t.Fatalf("expected media.review precheck allow, got code=%d data=%+v", reviewRec.Code, reviewResp.Data)
+	}
+
+	// 1. Host calls /assistant/runtime/tool-precheck for paid cloud media.transcribe -> gets approval_required and persists record.
 	precheckBody, _ := json.Marshal(map[string]any{
 		"canvasId":      env.canvasID,
 		"sessionId":     sessionID,
 		"turnId":        "turn-signal-1",
 		"durableTaskId": 77,
-		"toolName":      "media_review",
-		"opName":        "media.review",
-		"callId":        "call-rev-1",
-		"params":        map[string]any{"canvasId": env.canvasID, "mode": "video"},
+		"toolName":      "media_transcribe",
+		"opName":        "media.transcribe",
+		"callId":        "call-trans-1",
+		"params":        map[string]any{"canvasId": env.canvasID, "model": "whisper-1"},
 	})
 	preReq := httptest.NewRequest(http.MethodPost, "/api/assistant/runtime/tool-precheck", bytes.NewReader(precheckBody))
 	preReq.RemoteAddr = "127.0.0.1:43210"
@@ -256,8 +284,8 @@ func TestAssistantMandatesOwnerLifecycleAndApprovalSignalDispatch(t *testing.T) 
 	}
 	cancelPreBody, _ := json.Marshal(map[string]any{
 		"canvasId": env.canvasID, "sessionId": sessionID, "turnId": "turn-cancel-apv",
-		"durableTaskId": 88, "toolName": "media_review", "opName": "media.review",
-		"callId": "call-cancel-1", "params": map[string]any{"canvasId": env.canvasID, "mode": "video"},
+		"durableTaskId": 88, "toolName": "media_transcribe", "opName": "media.transcribe",
+		"callId": "call-cancel-1", "params": map[string]any{"canvasId": env.canvasID, "model": "whisper-1"},
 	})
 	cpReq := httptest.NewRequest(http.MethodPost, "/api/assistant/runtime/tool-precheck", bytes.NewReader(cancelPreBody))
 	cpReq.RemoteAddr = "127.0.0.1:43210"

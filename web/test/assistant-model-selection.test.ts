@@ -72,6 +72,20 @@ test("managed assistant list follows all catalog text models with supported prot
     expect(resolveAssistantModel({ ...config, assistantModel: "beeftv::missing", textModel: "beeftv::gpt-6-astra" })).toBe("");
 });
 
+test("assistant excludes dedicated media tools even when catalog profiles declare chat", () => {
+    const profiles = [
+        { model: "visual-reasoning", capability: "text" as const, protocol: "chat-completion", inputModalities: ["text", "image"] },
+        { model: "topaz-standard-v2", capability: "text" as const, protocol: "chat-completion" },
+        { model: "media-enhance", capability: "text" as const, protocol: "chat-completion", mediaCapabilities: {
+            upscale: { operations: ["upscale"], options: [], referenceKinds: ["image" as const], maxOutputs: 1 },
+        } },
+    ];
+    const c = { ...config, channels: [{ ...channel, models: profiles.map(profile => profile.model), modelProfiles: profiles }] };
+    expect(assistantModelOptions(c)).toEqual(["beeftv::visual-reasoning"]);
+    expect(resolveAssistantModel({ ...c, assistantModel: "beeftv::topaz-standard-v2" })).toBe("");
+    expect(resolveAssistantModel({ ...c, assistantModel: "beeftv::media-enhance" })).toBe("");
+});
+
 test("custom channels remain unrestricted and explicit missing models do not silently fall back", () => {
     const custom = { ...channel, id: "custom", pinned: false };
     const c = { ...config, channels: [custom], textModel: "custom::qwen3.8-flash" };

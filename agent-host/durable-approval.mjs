@@ -167,7 +167,6 @@ export function resolvePaidOpForTool(call, entry = null) {
   }
   if (name === 'canvas_generation_submit') return 'canvas.generation.submit';
   if (name === 'canvas_generation_regenerate') return 'canvas.generation.regenerate';
-  if (name === 'media_review') return 'media.review';
   if (name === 'canvas_media_upscale') {
     return call?.arguments?.estimateOnly === true ? '' : 'canvas.media.upscale';
   }

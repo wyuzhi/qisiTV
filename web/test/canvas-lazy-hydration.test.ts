@@ -690,6 +690,36 @@ describe("canvas lazy hydration", () => {
         expect(detailGetIds).toEqual([]);
     });
 
+    it("duplicates every canvas with its creative content and independent identity", async () => {
+        const mainContent = {
+            canvasTitle: "开场",
+            timeline: { id: "edit-1", duration: 12, tracks: [] },
+            directorScenes: [{ id: "scene-1", title: "街景", shots: [] }],
+            viewport: { x: 32, y: 64, k: 1.25 },
+            appearance: { mode: "light" },
+            backgroundMode: "dots",
+            showImageInfo: true,
+        };
+        const secondContent = {
+            canvasTitle: "结尾",
+            timeline: { id: "edit-2", duration: 5, tracks: [] },
+            directorScenes: [{ id: "scene-2", title: "夜景", shots: [] }],
+        };
+        const main = fullProject("canvas-0", { ...mainContent, workspaceProjectId: "canvas-0", title: "项目" });
+        const second = fullProject("canvas-1", { ...secondContent, workspaceProjectId: "canvas-0" });
+        projects = [main, second];
+
+        const result = await workspaceProjects.duplicateWorkspaceCanvasProject(projects, main);
+        const copies = projects.filter((item) => item.workspaceProjectId === result.workspaceProjectId);
+
+        expect(result).toEqual({ workspaceProjectId: "created-1", count: 2 });
+        expect(copies.find((item) => item.id === "created-1")).toMatchObject({ ...mainContent, title: "项目 副本" });
+        expect(copies.find((item) => item.id === "created-2")).toMatchObject(secondContent);
+        expect(copies.find((item) => item.id === "created-1")?.timeline).not.toBe(mainContent.timeline);
+        expect(bases.get("created-1")?.snapshot).toMatchObject(mainContent);
+        expect(bases.get("created-2")?.snapshot).toMatchObject(secondContent);
+    });
+
     it("rolls back both persisted and failed revision-0 copies when duplicating a multi-canvas project fails mid-way", async () => {
         remotePages = [[
             { ...summaryItem(0), id: "canvas-0", workspaceProjectId: "ws-multi" },

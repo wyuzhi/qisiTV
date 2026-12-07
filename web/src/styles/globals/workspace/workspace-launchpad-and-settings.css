@@ -88,12 +88,11 @@
     color: var(--user-ink-muted);
     font-size: 14px;
     font-weight: 400;
-    transition: background var(--user-motion), color var(--user-motion), transform var(--user-motion);
 }
 .app-user-workspace .app-workspace-nav-link .app-workspace-nav-main { gap: 10px; }
 .app-user-workspace .app-workspace-nav-link .app-workspace-nav-icon svg,
 .app-user-workspace .app-workspace-nav-link .app-workspace-nav-main > svg { width: 16px; height: 16px; }
-.app-user-workspace .app-workspace-nav-link.is-active { background: transparent; color: var(--user-ink); font-weight: 500; }
+.app-user-workspace .app-workspace-nav-link.is-active:not([data-nav-id="new"]) { background: var(--user-surface-hover); color: var(--user-ink); font-weight: 500; }
 .app-user-workspace .app-workspace-nav-link:hover:not(.is-active),
 .app-user-workspace .app-workspace-nav-link:focus-visible:not(.is-active) { background: var(--user-surface-hover); color: var(--user-ink); }
 .app-user-workspace .app-workspace-nav-group-toggle { color: var(--user-ink-soft); }

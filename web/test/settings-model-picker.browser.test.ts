@@ -102,6 +102,42 @@ test("高分屏默认模型菜单紧贴自己的选择框", async () => {
     } finally { await page.close(); }
 }, 15000);
 
+test("设置弹窗里的模型下拉在淡入时保持贴合", async () => {
+    const page = await open({ dark: true });
+    try {
+        await page.getByRole("button", { name: "打开验证弹窗" }).click();
+        await page.locator('[data-testid="overlay-motion-state"][data-modal-settled="true"]').waitFor({ state: "attached" });
+        const select = page.locator(".ant-modal .model-default-select").first();
+        const [frames] = await Promise.all([
+            page.evaluate(async () => {
+                const readings: { left: number; top: number; width: number; opacity: number }[] = [];
+                const deadline = performance.now() + 1200;
+                while (performance.now() < deadline) {
+                    await new Promise(requestAnimationFrame);
+                    const popup = document.querySelector(".model-default-select-popup-image:not(.ant-select-dropdown-hidden)");
+                    if (!popup) continue;
+                    const { left, top, width } = popup.getBoundingClientRect();
+                    const opacity = Number(getComputedStyle(popup).opacity);
+                    if (left < 0 || top < 0 || width === 0 || opacity < 0.05) continue;
+                    readings.push({ left, top, width, opacity });
+                    if (opacity === 1 && readings.length >= 6) break;
+                }
+                return readings;
+            }),
+            select.click(),
+        ]);
+        expect(frames.some(frame => frame.opacity < 0.99)).toBe(true);
+        const settled = frames.at(-1)!;
+        const drift = Math.max(...frames.map(frame => Math.max(
+            Math.abs(frame.left - settled.left),
+            Math.abs(frame.top - settled.top),
+            Math.abs(frame.width - settled.width),
+        )));
+        expect(drift).toBeLessThanOrEqual(1);
+        expectPickerAttached(await readSettledPicker(page, select, page.locator(".model-default-select-popup-image:not(.ant-select-dropdown-hidden)")));
+    } finally { await page.close(); }
+}, 15000);
+
 for (const [surface, cpuRate] of [["侧栏", 1], ["弹窗", 1], ["弹窗", 4]] as const) {
     test(`减少动态效果下，${surface}里的菜单保持贴合选择框${cpuRate > 1 ? "（4 倍 CPU 降速）" : ""}`, async () => {
         const page = await open({ reduced: true });

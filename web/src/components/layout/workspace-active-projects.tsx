@@ -6,14 +6,16 @@ import {
     ChevronDown,
     Clock,
     Copy,
+    Download,
     ExternalLink,
+    ImageDown,
     Layers,
     MessageSquare,
     MoreVertical,
     Pencil,
     Trash2,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 import { CanvasDeleteConfirmation } from "@/components/canvas/canvas-delete-confirmation";
@@ -29,8 +31,10 @@ import { openWorkspaceWindowWithFeedback } from "@/services/desktop-window";
 import {
     deleteWorkspaceCanvasProjects,
     duplicateWorkspaceCanvasProject,
+    PartialCanvasDeleteError,
     renameWorkspaceCanvasProject,
 } from "@/services/workspace-project-repository";
+import { downloadWorkspaceCanvasMedia, exportWorkspaceCanvasBackup } from "@/services/workspace-project-transfer";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 import { useAssetStore } from "@/stores/use-asset-store";
@@ -159,6 +163,18 @@ function buildProjectBuckets(
     return buckets;
 }
 
+function openRowContextMenuFromKeyboard(event: KeyboardEvent<HTMLElement>) {
+    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+    event.preventDefault();
+    const { left, bottom } = event.currentTarget.getBoundingClientRect();
+    event.currentTarget.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true,
+        cancelable: true,
+        clientX: left + 10,
+        clientY: bottom,
+    }));
+}
+
 export function WorkspaceActiveProjects({
     collapsed,
     onNavigate,
@@ -172,8 +188,9 @@ export function WorkspaceActiveProjects({
     const [groupBy, setGroupBy] = useState<SidebarProjectGroupBy>(readStoredGroupBy);
     const [onlyActive, setOnlyActive] = useState(false);
     const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-    const [openMenuProjectId, setOpenMenuProjectId] = useState<string | null>(null);
+    const [openMenu, setOpenMenu] = useState<{ projectId: string; source: "more" | "context" } | null>(null);
     const [archivingProjectId, setArchivingProjectId] = useState<string | null>(null);
+    const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
     const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
     const [editingTitle, setEditingTitle] = useState("");
     const [deletingProject, setDeletingProject] = useState<{ id: string; title: string; canvasIds: string[] } | null>(null);
@@ -274,7 +291,16 @@ export function WorkspaceActiveProjects({
     const onStudioRoute = pathname === "/" || pathname === "/create" || pathname === "/launch";
     const onCanvasRoute = isCanvasEditorPath(pathname);
 
+    const closeRowMenu = (projectId?: string) => {
+        setOpenMenu((current) => {
+            if (!current) return null;
+            if (projectId && current.projectId !== projectId) return current;
+            return null;
+        });
+    };
+
     const handleOpenProject = (targetCanvasId: string, destination: "default" | "canvas" | "studio" = "default") => {
+        closeRowMenu();
         onNavigate();
         markCanvasVisited(targetCanvasId);
         if (destination === "studio" || (destination === "default" && onStudioRoute)) {
@@ -285,6 +311,7 @@ export function WorkspaceActiveProjects({
     };
 
     const handleOpenProjectInNewWindow = (targetCanvasId: string, title: string) => {
+        closeRowMenu();
         markCanvasVisited(targetCanvasId);
         void openWorkspaceWindowWithFeedback(
             { path: `/canvas/${encodeURIComponent(targetCanvasId)}`, title },
@@ -295,7 +322,7 @@ export function WorkspaceActiveProjects({
     const handleSetArchived = async (project: Pick<SidebarProject, "id" | "title">, archived: boolean) => {
         if (archivingProjectId === project.id) return;
         setArchivingProjectId(project.id);
-        setOpenMenuProjectId((current) => (current === project.id ? null : current));
+        closeRowMenu(project.id);
         try {
             await archiveWorkspaceProjectWithToast({
                 id: project.id,
@@ -311,7 +338,7 @@ export function WorkspaceActiveProjects({
     const startInlineRename = (project: SidebarProject) => {
         renameCanceledRef.current = false;
         renameSavingRef.current = false;
-        setOpenMenuProjectId(null);
+        closeRowMenu();
         setEditingProjectId(project.id);
         setEditingTitle(project.title?.trim() || "未命名项目");
     };
@@ -346,7 +373,7 @@ export function WorkspaceActiveProjects({
     };
 
     const handleDuplicateProject = async (project: SidebarProject) => {
-        setOpenMenuProjectId(null);
+        closeRowMenu();
         try {
             const { workspaceProjectId } = await duplicateWorkspaceCanvasProject(localProjects, project);
             handleOpenProject(workspaceProjectId);
@@ -358,8 +385,31 @@ export function WorkspaceActiveProjects({
         }
     };
 
+    const runProjectTransfer = async (
+        project: SidebarProject,
+        kind: "download" | "export",
+    ) => {
+        closeRowMenu();
+        if (busyProjectId === project.id) return;
+        setBusyProjectId(project.id);
+        try {
+            if (kind === "download") {
+                await downloadWorkspaceCanvasMedia({ canvasId: project.id, singleCanvasOnly: false, message });
+            } else {
+                await exportWorkspaceCanvasBackup({ canvasId: project.id, singleCanvasOnly: false, message });
+            }
+        } catch (error) {
+            showWorkspaceArchiveToast({
+                kind: "error",
+                title: error instanceof Error ? error.message : kind === "download" ? "下载素材失败，请重试" : "导出项目失败，请重试",
+            });
+        } finally {
+            setBusyProjectId((current) => (current === project.id ? null : current));
+        }
+    };
+
     const requestDeleteProject = (project: SidebarProject) => {
-        setOpenMenuProjectId(null);
+        closeRowMenu();
         const canvasIds = canvasIdsForWorkspaceProjects(localProjects, [project.id]);
         setDeletingProject({
             id: project.id,
@@ -498,9 +548,12 @@ export function WorkspaceActiveProjects({
                                         const subtitle = activity?.subtitle ?? "";
                                         const targetCanvasId = activity?.targetCanvasId ?? project.id;
                                         const isCurrent = activeWorkspaceProjectId === canvasWorkspaceProjectId(project);
-                                        const isMenuOpen = openMenuProjectId === project.id;
+                                        const isMoreMenuOpen = openMenu?.projectId === project.id && openMenu.source === "more";
+                                        const isContextMenuOpen = openMenu?.projectId === project.id && openMenu.source === "context";
+                                        const isMenuOpen = isMoreMenuOpen || isContextMenuOpen;
                                         const isEditing = editingProjectId === project.id;
                                         const isArchiving = archivingProjectId === project.id;
+                                        const isProjectBusy = busyProjectId === project.id;
                                         const label = project.title?.trim() || "未命名项目";
 
                                         const rowMenuItems: MenuProps["items"] = [
@@ -532,6 +585,20 @@ export function WorkspaceActiveProjects({
                                                 onClick: () => { void handleDuplicateProject(project); },
                                             },
                                             {
+                                                key: "download-media",
+                                                icon: <ImageDown size={14} strokeWidth={1.8} />,
+                                                label: "下载全部素材",
+                                                disabled: isProjectBusy,
+                                                onClick: () => { void runProjectTransfer(project, "download"); },
+                                            },
+                                            {
+                                                key: "export",
+                                                icon: <Download size={14} strokeWidth={1.8} />,
+                                                label: "导出项目",
+                                                disabled: isProjectBusy,
+                                                onClick: () => { void runProjectTransfer(project, "export"); },
+                                            },
+                                            {
                                                 key: "archive",
                                                 icon: <Archive size={14} strokeWidth={1.8} />,
                                                 label: isLive ? "归档项目（运行中不可归档）" : "归档项目",
@@ -549,111 +616,141 @@ export function WorkspaceActiveProjects({
                                         ];
 
                                         return (
-                                            <div
+                                            <Dropdown
                                                 key={project.id}
-                                                className="workspace-active-project-row"
-                                                data-current={isCurrent ? "true" : "false"}
-                                                data-menu-open={isMenuOpen ? "true" : "false"}
-                                                data-editing={isEditing ? "true" : "false"}
+                                                trigger={["contextMenu"]}
+                                                placement="bottomLeft"
+                                                disabled={isEditing}
+                                                open={isContextMenuOpen && !isEditing}
+                                                onOpenChange={(open) => setOpenMenu((current) => (
+                                                    open
+                                                        ? { projectId: project.id, source: "context" }
+                                                        : current?.projectId === project.id && current.source === "context"
+                                                            ? null
+                                                            : current
+                                                ))}
+                                                destroyOnHidden
+                                                overlayClassName="workspace-project-row-dropdown"
+                                                menu={{
+                                                    items: rowMenuItems,
+                                                    onClick: ({ domEvent }) => domEvent.stopPropagation(),
+                                                    "aria-label": "项目操作",
+                                                }}
                                             >
-                                                {isEditing ? (
-                                                    <input
-                                                        type="text"
-                                                        className="workspace-active-project-rename-input"
-                                                        aria-label={`重命名项目 ${label}`}
-                                                        value={editingTitle}
-                                                        autoFocus
-                                                        onFocus={(event) => event.currentTarget.select()}
-                                                        onChange={(event) => setEditingTitle(event.target.value)}
-                                                        onBlur={() => { void commitInlineRename(project); }}
-                                                        onKeyDown={(event) => {
-                                                            if (event.nativeEvent.isComposing || event.keyCode === 229) {
-                                                                return;
-                                                            }
-                                                            if (event.key === "Enter") {
-                                                                event.preventDefault();
-                                                                event.stopPropagation();
-                                                                void commitInlineRename(project);
-                                                            } else if (event.key === "Escape") {
-                                                                event.preventDefault();
-                                                                event.stopPropagation();
-                                                                cancelInlineRename();
-                                                            }
-                                                        }}
-                                                    />
-                                                ) : (
-                                                    <>
-                                                        <button
-                                                            type="button"
-                                                            className="workspace-active-project-main"
-                                                            title={subtitle ? `${label} · ${subtitle}` : label}
-                                                            onClick={() => handleOpenProject(targetCanvasId)}
-                                                        >
-                                                            <span className="workspace-active-project-title">{label}</span>
-                                                        </button>
-                                                        <div className="workspace-active-project-trail">
-                                                            {hasLiveState ? (
-                                                                <span className="workspace-active-project-dot-slot" aria-hidden="true">
-                                                                    <span
-                                                                        className="workspace-project-status-dot"
-                                                                        data-phase={dotPhase}
-                                                                        title={subtitle || undefined}
-                                                                    />
-                                                                </span>
-                                                            ) : null}
-                                                            <div className="workspace-active-project-actions">
-                                                                <Tooltip
-                                                                    title={isLive ? "运行中，完成后可归档" : "归档"}
-                                                                    mouseEnterDelay={0.35}
-                                                                    placement="top"
-                                                                >
-                                                                    <button
-                                                                        type="button"
-                                                                        className="workspace-active-project-action-btn"
-                                                                        aria-label={`归档项目 ${label}`}
-                                                                        disabled={isLive || isArchiving}
-                                                                        onClick={(event) => {
-                                                                            event.stopPropagation();
-                                                                            void handleSetArchived(project, true);
-                                                                        }}
+                                                <div
+                                                    className="workspace-active-project-row"
+                                                    data-current={isCurrent ? "true" : "false"}
+                                                    data-menu-open={isMenuOpen ? "true" : "false"}
+                                                    data-editing={isEditing ? "true" : "false"}
+                                                >
+                                                    {isEditing ? (
+                                                        <input
+                                                            type="text"
+                                                            className="workspace-active-project-rename-input"
+                                                            aria-label={`重命名项目 ${label}`}
+                                                            value={editingTitle}
+                                                            autoFocus
+                                                            onFocus={(event) => event.currentTarget.select()}
+                                                            onChange={(event) => setEditingTitle(event.target.value)}
+                                                            onBlur={() => { void commitInlineRename(project); }}
+                                                            onKeyDown={(event) => {
+                                                                if (event.nativeEvent.isComposing || event.keyCode === 229) {
+                                                                    return;
+                                                                }
+                                                                if (event.key === "Enter") {
+                                                                    event.preventDefault();
+                                                                    event.stopPropagation();
+                                                                    void commitInlineRename(project);
+                                                                } else if (event.key === "Escape") {
+                                                                    event.preventDefault();
+                                                                    event.stopPropagation();
+                                                                    cancelInlineRename();
+                                                                }
+                                                            }}
+                                                        />
+                                                    ) : (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                className="workspace-active-project-main"
+                                                                title={subtitle ? `${label} · ${subtitle}` : label}
+                                                                onClick={() => handleOpenProject(targetCanvasId)}
+                                                                onKeyDown={openRowContextMenuFromKeyboard}
+                                                            >
+                                                                <span className="workspace-active-project-title">{label}</span>
+                                                            </button>
+                                                            <div className="workspace-active-project-trail">
+                                                                {hasLiveState ? (
+                                                                    <span className="workspace-active-project-dot-slot" aria-hidden="true">
+                                                                        <span
+                                                                            className="workspace-project-status-dot"
+                                                                            data-phase={dotPhase}
+                                                                            title={subtitle || undefined}
+                                                                        />
+                                                                    </span>
+                                                                ) : null}
+                                                                <div className="workspace-active-project-actions">
+                                                                    <Tooltip
+                                                                        title={isLive ? "运行中，完成后可归档" : "归档"}
+                                                                        mouseEnterDelay={0.35}
+                                                                        placement="top"
                                                                     >
-                                                                        <Archive size={14.5} strokeWidth={1.75} aria-hidden="true" />
-                                                                    </button>
-                                                                </Tooltip>
-                                                                <Tooltip
-                                                                    title={isMenuOpen ? "" : "更多选项"}
-                                                                    mouseEnterDelay={0.35}
-                                                                    placement="top"
-                                                                >
-                                                                    <span className="inline-flex">
-                                                                        <Dropdown
-                                                                            trigger={["click"]}
-                                                                            placement="bottomRight"
-                                                                            open={isMenuOpen}
-                                                                            onOpenChange={(open) => setOpenMenuProjectId(open ? project.id : null)}
-                                                                            overlayClassName="workspace-project-row-dropdown"
-                                                                            menu={{
-                                                                                items: rowMenuItems,
-                                                                                onClick: ({ domEvent }) => domEvent.stopPropagation(),
+                                                                        <button
+                                                                            type="button"
+                                                                            className="workspace-active-project-action-btn"
+                                                                            aria-label={`归档项目 ${label}`}
+                                                                            disabled={isLive || isArchiving}
+                                                                            onClick={(event) => {
+                                                                                event.stopPropagation();
+                                                                                void handleSetArchived(project, true);
                                                                             }}
                                                                         >
-                                                                            <button
-                                                                                type="button"
-                                                                                className="workspace-active-project-more-btn"
-                                                                                aria-label={`更多选项 ${label}`}
-                                                                                aria-expanded={isMenuOpen}
-                                                                                onClick={(event) => event.stopPropagation()}
+                                                                            <Archive size={14.5} strokeWidth={1.75} aria-hidden="true" />
+                                                                        </button>
+                                                                    </Tooltip>
+                                                                    <Tooltip
+                                                                        title={isMoreMenuOpen ? "" : "更多选项"}
+                                                                        mouseEnterDelay={0.35}
+                                                                        placement="top"
+                                                                    >
+                                                                        <span className="inline-flex">
+                                                                            <Dropdown
+                                                                                trigger={["click"]}
+                                                                                placement="bottomRight"
+                                                                                open={isMoreMenuOpen}
+                                                                                onOpenChange={(open) => setOpenMenu((current) => (
+                                                                                    open
+                                                                                        ? { projectId: project.id, source: "more" }
+                                                                                        : current?.projectId === project.id && current.source === "more"
+                                                                                            ? null
+                                                                                            : current
+                                                                                ))}
+                                                                                destroyOnHidden
+                                                                                overlayClassName="workspace-project-row-dropdown"
+                                                                                menu={{
+                                                                                    items: rowMenuItems,
+                                                                                    onClick: ({ domEvent }) => domEvent.stopPropagation(),
+                                                                                    "aria-label": "项目操作",
+                                                                                }}
                                                                             >
-                                                                                <MoreVertical size={14} strokeWidth={1.9} aria-hidden="true" />
-                                                                            </button>
-                                                                        </Dropdown>
-                                                                    </span>
-                                                                </Tooltip>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    className="workspace-active-project-more-btn"
+                                                                                    aria-label={`更多选项 ${label}`}
+                                                                                    aria-expanded={isMoreMenuOpen}
+                                                                                    onClick={(event) => event.stopPropagation()}
+                                                                                >
+                                                                                    <MoreVertical size={14} strokeWidth={1.9} aria-hidden="true" />
+                                                                                </button>
+                                                                            </Dropdown>
+                                                                        </span>
+                                                                    </Tooltip>
+                                                                </div>
                                                             </div>
-                                                        </div>
-                                                    </>
-                                                )}
-                                            </div>
+                                                        </>
+                                                    )}
+                                                </div>
+                                            </Dropdown>
                                         );
                                     })}
                                 </div>
@@ -670,15 +767,30 @@ export function WorkspaceActiveProjects({
                     onCancel={() => setDeletingProject(null)}
                     onConfirm={async () => {
                         const target = deletingProject;
-                        await deleteWorkspaceCanvasProjects(target.canvasIds);
-                        void cleanupImages().catch((error) => {
-                            console.warn("画布删除后的本地媒体清理已跳过", error);
-                        });
-                        removeSelectedIds(target.canvasIds);
-                        message.success(`已删除项目「${target.title}」`);
-                        if (activeWorkspaceProjectId === target.id || target.canvasIds.includes(activeCanvasId)) {
-                            void navigate("/");
+                        let deletedIds = target.canvasIds;
+                        try {
+                            await deleteWorkspaceCanvasProjects(target.canvasIds);
+                        } catch (error) {
+                            deletedIds = error instanceof PartialCanvasDeleteError ? error.deletedIds : [];
+                            if (deletedIds.length > 0) {
+                                const remainingIds = target.canvasIds.filter((id) => !deletedIds.includes(id));
+                                if (remainingIds.length > 0) {
+                                    setDeletingProject({ ...target, canvasIds: remainingIds });
+                                }
+                            }
+                            throw error;
+                        } finally {
+                            if (deletedIds.length > 0) {
+                                void cleanupImages().catch((error) => {
+                                    console.warn("画布删除后的本地媒体清理已跳过", error);
+                                });
+                                removeSelectedIds(deletedIds);
+                                if (activeWorkspaceProjectId === target.id || deletedIds.includes(activeCanvasId)) {
+                                    void navigate("/", { replace: true });
+                                }
+                            }
                         }
+                        message.success(`已删除项目「${target.title}」`);
                     }}
                 />
             ) : null}

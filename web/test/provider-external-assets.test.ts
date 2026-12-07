@@ -443,6 +443,7 @@ describe("assistant external asset references", () => {
         const mentionRefs = buildCanvasAgentMentionReferences([externalNode]);
         expect(mentionRefs).toHaveLength(1);
         expect(mentionRefs[0]?.providerAsset).toEqual(YSDUI_EXTERNAL_REF);
+        expect(mentionRefs[0]?.text).toBeUndefined();
 
         const selection = resolveCanvasReferenceForAssistant(mentionRefs[0]!);
         expect(selection.kind).toBe("external");

@@ -20,7 +20,7 @@ let catalogReadFailures = 0;
 let failFirstStartCatalogRead = false;
 beforeEach(() => { saved = structuredClone(initial); writes = 0; submitted = []; failSave = false; holdSave = false; release = undefined; connectionState = "disconnected"; startCalls = 0; disconnectCalls = 0; catalogReadFailures = 0; failFirstStartCatalogRead = false; });
 beforeAll(async () => {
-    const build = await Bun.build({ entrypoints: [import.meta.dir + "/fixtures/assistant-model-picker-harness.tsx"], target: "browser", define: { "import.meta.env.DEV": "false", "import.meta.env.PROD": "true", "import.meta.env.MODE": '"production"', "import.meta.env.VITE_CANVAS_LOCAL_MODE": '"true"', "import.meta.env.VITE_CANVAS_BACKEND_URL": '"/api"', "process.env.NODE_ENV": '"production"' }, plugins: [{ name: "source", setup(builder) {
+    const build = await Bun.build({ entrypoints: [import.meta.dir + "/fixtures/assistant-model-picker-harness.tsx"], target: "browser", external: ["/fonts/cormorant-garamond/*", "/fonts/noto-sans-sc/*"], define: { "import.meta.env.DEV": "false", "import.meta.env.PROD": "true", "import.meta.env.MODE": '"production"', "import.meta.env.VITE_CANVAS_LOCAL_MODE": '"true"', "import.meta.env.VITE_CANVAS_BACKEND_URL": '"/api"', "process.env.NODE_ENV": '"production"' }, plugins: [{ name: "source", setup(builder) {
         // Vite owns icon glob expansion; this Bun harness covers selection and persistence.
         builder.onResolve({ filter: /^@\/components\/model-logo$/ }, () => ({ path: "model-logo", namespace: "test-icons" }));
         builder.onLoad({ filter: /.*/, namespace: "test-icons" }, () => ({ contents: "export function ModelLogo() { return null; }", loader: "js" }));
@@ -155,6 +155,100 @@ test("picker keyboard selection persists, respects busy and fits both themes at 
         await page.getByRole("button", { name: "切换主题" }).click();
     }
     await page.close();
+}, 30000);
+
+test("launchpad lists chat models in server catalog order without upscale options", async () => {
+    const longName = "studio-model-with-an-extra-long-name-that-needs-to-wrap-in-the-dropdown";
+    const models = ["wand-vega-vl-1.0-pro", "deepseek-v4-pro", "glm-5.3-flash", "qwen3.8-omni-flash", longName,
+        "deepseek-v4.1-flash", "wand-vega-vl-1.0-flash", "minimax-m4", "topaz-standard-v2", "gpt-6-astra"];
+    Object.assign(saved.channels[0]!, {
+        name: "BeefTV",
+        models,
+        modelProfiles: models.map(model => ({ model, capability: "text", protocol: "chat-completion" })),
+    });
+    saved.assistantModel = "beeftv::deepseek-v4.1-flash";
+    const page = await browser.newPage({ viewport: { width: 390, height: 700 } });
+    try {
+        await page.goto(new URL("/launchpad", server.url).toString());
+        const trigger = page.getByRole("button", { name: "模型与思考强度" });
+        expect(await trigger.innerText()).toBe("deepseek-v4.1-flash");
+        await trigger.click();
+        const dropdown = page.locator(".canvas-assistant-model-effort-menu");
+        const slider = dropdown.getByRole("slider", { name: "思考强度" });
+        expect(await slider.getAttribute("aria-valuetext")).toBe("轻量");
+        await dropdown.getByText("轻量", { exact: true }).waitFor({ state: "visible", timeout: 4000 });
+        expect(await dropdown.getByText("思考强度", { exact: true }).count()).toBe(0);
+        await slider.focus(); await slider.press("ArrowRight");
+        expect(await slider.getAttribute("aria-valuetext")).toBe("标准");
+        await dropdown.getByText("标准", { exact: true }).waitFor({ state: "visible", timeout: 4000 });
+        expect(await trigger.innerText()).toBe("deepseek-v4.1-flash");
+        const sliderBox = await slider.evaluate(element => ({ width: element.clientWidth, height: element.clientHeight }));
+        await slider.click({ timeout: 4000, position: { x: sliderBox.width - 4, y: sliderBox.height / 2 } });
+        expect(await slider.getAttribute("aria-valuetext")).toBe("深度");
+        await dropdown.getByRole("button", { name: "选择模型" }).click();
+        expect(await dropdown.evaluate(element => element.contains(document.activeElement))).toBe(true);
+        await page.keyboard.press("Escape");
+        expect(await trigger.getAttribute("aria-expanded")).toBe("false");
+        expect(await trigger.evaluate(element => document.activeElement === element)).toBe(true);
+        await trigger.press("Enter");
+        await dropdown.getByRole("button", { name: "选择模型", exact: true }).click();
+        const options = dropdown.getByRole("group", { name: "可用模型" }).locator("button");
+        expect(await options.allTextContents()).toEqual([
+            "wand-vega-vl-1.0-pro", "deepseek-v4-pro", "glm-5.3-flash", "qwen3.8-omni-flash", longName,
+            "deepseek-v4.1-flash", "wand-vega-vl-1.0-flash", "minimax-m4", "gpt-6-astra",
+        ]);
+        const popup = page.locator(".ant-popover").filter({ has: dropdown });
+        for (const width of [390, 280]) {
+            await page.setViewportSize({ width, height: 700 });
+            await page.waitForFunction(element => {
+                const { left, right } = element.getBoundingClientRect();
+                return left >= -1 && right <= innerWidth + 1;
+            }, await popup.elementHandle(), { timeout: 3000 }).catch(async (error) => {
+                throw new Error(`Model menu exceeds the ${width}px viewport: ${JSON.stringify(await popup.boundingBox())}`, { cause: error });
+            });
+            expect(await options.evaluateAll(elements => elements.every(element => element.scrollWidth <= element.clientWidth))).toBe(true);
+        }
+        await options.filter({ hasText: /^minimax-m4$/ }).click();
+        await page.waitForFunction(() => document.querySelector(".canvas-assistant-model-effort-trigger")?.textContent?.includes("minimax-m4"));
+        await page.waitForTimeout(100);
+        expect(saved.assistantModel).toBe("beeftv::minimax-m4");
+        expect(await trigger.innerText()).toContain("minimax-m4");
+    } finally {
+        await page.close();
+    }
+}, 30000);
+
+test("studio preserves custom model names in the list and after reload", async () => {
+    const raw = "vendor--text-preview";
+    const named = "vendor-text-special";
+    const customChannel = createModelChannel({
+        id: "custom", name: "自定义", enabled: true, models: [raw, named],
+        modelProfiles: [
+            { model: raw, capability: "text", protocol: "chat-completion" },
+            { model: named, displayName: "Vendor--Studio Pro", capability: "text", protocol: "chat-completion" },
+        ],
+    });
+    saved.channels.push(customChannel);
+    const page = await browser.newPage();
+    try {
+        await page.goto(new URL("/launchpad", server.url).toString());
+        const trigger = page.getByRole("button", { name: "模型与思考强度" });
+        await trigger.click();
+        await page.getByRole("button", { name: "选择模型", exact: true }).click();
+        const models = page.getByRole("group", { name: "可用模型" });
+        await models.getByRole("button", { name: "Vendor--Studio Pro", exact: true }).waitFor({ timeout: 2500 });
+        const [save] = await Promise.all([
+            page.waitForResponse(response => response.url().includes("model-config") && response.request().method() !== "GET"),
+            models.getByRole("button", { name: raw, exact: true }).click({ timeout: 2500 }),
+        ]);
+        expect(save.ok()).toBe(true);
+        await page.waitForFunction(() => document.querySelector(".canvas-assistant-model-effort-trigger")?.textContent === "vendor--text-preview");
+        expect(saved.assistantModel).toBe(`custom::${raw}`);
+        await page.reload();
+        expect(await trigger.innerText()).toBe(raw);
+    } finally {
+        await page.close();
+    }
 }, 30000);
 
 test("models-only local default is selectable and survives reload", async () => {

@@ -130,21 +130,6 @@ func isCloudTranscriptionBody(raw json.RawMessage) bool {
 	return cloudTranscriptionModel(raw) != ""
 }
 
-func mediaReviewTargetDigest(canvasID, nodeID, assetID, resourceID, mode string, startMs, endMs int64) string {
-	m := strings.ToLower(strings.TrimSpace(mode))
-	if m == "" {
-		m = "video"
-	}
-	return ComputeApprovalTargetDigest("media.review", canvasID, nil, map[string]any{
-		"nodeId":     strings.TrimSpace(nodeID),
-		"assetId":    strings.TrimSpace(assetID),
-		"resourceId": strings.TrimSpace(resourceID),
-		"mode":       m,
-		"startMs":    startMs,
-		"endMs":      endMs,
-	})
-}
-
 func cloudTranscribeTargetDigest(canvasID, tool, modelName string) string {
 	return ComputeApprovalTargetDigest("business.call", canvasID, nil, map[string]any{
 		"tool":  strings.TrimSpace(tool),
@@ -293,30 +278,8 @@ func EvaluatePaidToolPrecheckInTx(
 		}
 
 	case "media.review":
-		var args struct {
-			CanvasID   string `json:"canvasId"`
-			NodeID     string `json:"nodeId"`
-			AssetID    string `json:"assetId"`
-			ResourceID string `json:"resourceId"`
-			StartMs    int64  `json:"startMs"`
-			EndMs      int64  `json:"endMs"`
-			Mode       string `json:"mode"`
-		}
-		_ = json.Unmarshal(req.Params, &args)
-		if strings.TrimSpace(args.CanvasID) != "" {
-			canvasID = strings.TrimSpace(args.CanvasID)
-		}
-		kinds = []string{model.MandateKindMediaReview}
-		unquotedCount = 1
-		targetDigest = mediaReviewTargetDigest(canvasID, args.NodeID, args.AssetID, args.ResourceID, args.Mode, args.StartMs, args.EndMs)
-		modeLabel := "视频"
-		switch strings.ToLower(strings.TrimSpace(args.Mode)) {
-		case "audio":
-			modeLabel = "音频"
-		case "image":
-			modeLabel = "图片"
-		}
-		summary = "调用多模态审片模型检查" + modeLabel + "片段"
+		// 审片子模型按 token 计费，与主对话模型同等对待，免审批且不占用制作预算包。
+		return ToolPrecheckResult{Decision: "allow", Reason: "no_approval_required"}, nil
 
 	case "media.transcribe":
 		var args struct {

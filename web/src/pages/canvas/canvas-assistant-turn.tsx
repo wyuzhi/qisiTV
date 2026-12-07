@@ -1,13 +1,14 @@
 import { App, Button, Tooltip } from "antd";
 import copy from "copy-to-clipboard";
 import { ArrowUpRight, Check, Copy, Crosshair, GitBranch, Undo2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import ReactMarkdown, { type Components } from "react-markdown";
-import remarkGfm from "remark-gfm";
+import { useEffect, useMemo, useRef, useState } from "react";
 
-import { ASSISTANT_PROPOSAL_INVALIDATED_TEXT, ASSISTANT_PROPOSAL_UNDONE_TEXT, agentAssistantFailureText, type AgentToolCall, type AssistantGenerationProposal, type AssistantScriptProposal, type AssistantTurn, type CreateAssistantMandateInput } from "@/services/api/agent-assistant";
+import { splitMentionText } from "@/components/canvas/canvas-mention-editable-dom";
+import { assistantAttachmentMentionReferences, isAssistantVisualAttachment } from "@/services/assistant-attachments";
+import { ASSISTANT_PROPOSAL_INVALIDATED_TEXT, ASSISTANT_PROPOSAL_UNDONE_TEXT, agentAssistantFailureText, type AgentToolCall, type AssistantAttachment, type AssistantGenerationProposal, type AssistantScriptProposal, type AssistantTurn, type CreateAssistantMandateInput } from "@/services/api/agent-assistant";
+import { CanvasAssistantReply } from "./canvas-assistant-reply";
 import { formatMandateCny } from "./canvas-assistant-approval-card";
-import { ASSISTANT_UNDONE_INCOMPLETE_TEXT, assistantChangeSummary, assistantSkillLabel, assistantChangedNodeIds, assistantOrderTargetLines, assistantProductionProposalParts, assistantProposalConfirmLabel, assistantProposalText, assistantProposalProgress, assistantScriptProposalLines, assistantScriptResultStatusText, assistantTurnCanContinue, assistantUnresolvedFailures, assistantUndoFailureText, assistantVisibleReply, formatAssistantMentionText } from "./canvas-assistant-copy";
+import { ASSISTANT_UNDONE_INCOMPLETE_TEXT, assistantChangeSummary, assistantChangedNodeIds, assistantOrderTargetLines, assistantProductionProposalParts, assistantProposalConfirmLabel, assistantProposalText, assistantProposalProgress, assistantScriptProposalLines, assistantScriptResultStatusText, assistantTurnCanContinue, assistantUnresolvedFailures, assistantUndoFailureText, assistantVisibleReply, formatAssistantMentionText } from "./canvas-assistant-copy";
 import { resolveProposalLowResSampleAction, type ProposalLowResSampleAction } from "./canvas-assistant-director-actions";
 import { ASSISTANT_PROPOSAL_BLOCKED_TEXT } from "./canvas-assistant-proposal-snapshot";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
@@ -15,7 +16,7 @@ import type { CanvasNodeData } from "@/types/canvas";
 import { dismissedProposalKey, type AssistantTurnStatus } from "./use-canvas-assistant";
 import { modelOptionName, resolveModelChannel, useEffectiveConfig } from "@/stores/use-config-store";
 import { videoPricingDisplayLines } from "@/lib/video-pricing";
-import { CanvasAssistantAttachments } from "./canvas-assistant-attachments";
+import { CanvasAssistantAttachments, CanvasAssistantAttachmentThumbnails } from "./canvas-assistant-attachments";
 import { AssistantFileDeliverableCard, CanvasAssistantOutputs } from "./canvas-assistant-outputs";
 import { CanvasAssistantMediaFacts } from "./canvas-assistant-media-facts";
 import { CanvasAssistantMcpVisuals } from "./canvas-assistant-mcp-visuals";
@@ -56,34 +57,26 @@ type Props = {
     onReasoningOpenChange?: (open: boolean) => void;
 };
 
-const replyMarkdownComponents: Components = {
-    table: ({ children }) => <div className="canvas-assistant-table-scroll" role="region" aria-label="回复表格" tabIndex={0}>
-        <table>{children}</table>
-    </div>,
-};
-
-/** 助手回复用 Markdown 渲染，只走 react-markdown 的安全默认值，不放开原始 HTML。 */
-export function CanvasAssistantReply({ text }: { text: string }) {
-    const visible = assistantVisibleReply(text);
-    if (!visible) return null;
-    return (
-        <div className="canvas-assistant-reply">
-            <ReactMarkdown remarkPlugins={[remarkGfm]} components={replyMarkdownComponents}>{visible}</ReactMarkdown>
-        </div>
-    );
-}
-
-export function CanvasAssistantUserMessage({ text, selectedCount, continuationId, nodes, references }: { text: string; selectedCount: number; continuationId?: string | null; nodes?: readonly CanvasNodeData[]; references?: readonly CanvasResourceReference[] }) {
-    if (!text && !selectedCount) return null;
+export function CanvasAssistantUserMessage({ text, selectedCount, continuationId, attachments = [], nodes, references }: { text: string; selectedCount: number; continuationId?: string | null; attachments?: AssistantAttachment[]; nodes?: readonly CanvasNodeData[]; references?: readonly CanvasResourceReference[] }) {
+    const hasBody = Boolean(text || selectedCount);
+    const hasMedia = attachments.some(isAssistantVisualAttachment);
+    if (!hasBody && !attachments.length) return null;
     const automatic = Boolean(continuationId);
-    const displayText = automatic ? "生成已结束，继续检查结果和制作。" : formatAssistantMentionText(text, { nodes, references });
-    return (
-        <div className="canvas-assistant-user">
-            {automatic ? <span className="canvas-assistant-chip">自动继续</span> : null}
-            <span style={{ whiteSpace: "pre-wrap" }}>{displayText}</span>
-            {selectedCount > 0 ? <span className="canvas-assistant-meta">{automatic ? `关联了本次生成的 ${selectedCount} 个节点` : `带上了已选的 ${selectedCount} 个节点`}</span> : null}
-        </div>
-    );
+    return <>
+        {hasBody || hasMedia ? <div className="canvas-assistant-user-message">
+            {hasMedia ? <CanvasAssistantAttachmentThumbnails attachments={attachments} /> : null}
+            {hasBody ? <div className="canvas-assistant-user">
+                {automatic ? <span className="canvas-assistant-chip">自动继续</span> : null}
+                <span style={{ whiteSpace: "pre-wrap" }}>{automatic ? "生成已结束，继续检查结果和制作。" : splitMentionText(text, assistantAttachmentMentionReferences(attachments)).map((part, index) =>
+                    part.type === "text"
+                        ? formatAssistantMentionText(part.text, { nodes, references })
+                        : <span key={index} className="canvas-resource-inline-mention" title={part.reference.text}>@{part.reference.label}</span>
+                )}</span>
+                {selectedCount > 0 ? <span className="canvas-assistant-meta">{automatic ? `关联了本次生成的 ${selectedCount} 个节点` : `带上了已选的 ${selectedCount} 个节点`}</span> : null}
+            </div> : null}
+        </div> : null}
+        {attachments.length ? <CanvasAssistantAttachments attachments={attachments} /> : null}
+    </>;
 }
 
 export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, handledProposals, proposalFeedback, runningProposalIds, generationDisabled, hasActiveMandate, onLocate, onUndo, onFork, onRunProposal, onRequestLowResSample, onRunScriptProposal, runningScriptProposalIds, scriptProposalFeedback, onDismissProposal, onOpenInCanvas, onContinue, nodes, references, onCheckResults, onPickVersionCandidate, reasoningOpen, onReasoningOpenChange }: Props) {
@@ -105,7 +98,7 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
     const canContinue = Boolean(turn.error && assistantTurnCanContinue(turn.errorReason));
     // 停下前已经改了画布：保留改动，可在输入框确认后接着做；不自动重发。
     const stoppedWithChanges = Boolean(turn.cancelled && !turn.error && summary && !undone);
-    const visibleReplyText = assistantVisibleReply(turn.reply || "");
+    const visibleReplyText = useMemo(() => assistantVisibleReply(turn.reply || ""), [turn.reply]);
     const copyReply = async () => {
         if (!visibleReplyText) return;
         try {
@@ -132,15 +125,12 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
 
     return (
         <div className="canvas-assistant-turn">
-            <CanvasAssistantUserMessage text={turn.userText} selectedCount={turn.selectedNodeIds?.length ?? 0} continuationId={turn.continuationId} nodes={nodes} references={references} />
-            <CanvasAssistantAttachments attachments={turn.attachments || []} />
-            {(turn.skills || []).map(skill => <span className="canvas-assistant-chip" key={skill.skillId}>{assistantSkillLabel(skill)}</span>)}
+            <CanvasAssistantUserMessage text={turn.userText} selectedCount={turn.selectedNodeIds?.length ?? 0} continuationId={turn.continuationId} attachments={turn.attachments} nodes={nodes} references={references} />
             {/* 思考过程默认折叠，与下面的正文分开；工具活动和改动卡片仍在正文之后。 */}
             <AssistantReasoning segments={turn.reasoning || []} open={Boolean(reasoningOpen)} onOpenChange={(open) => onReasoningOpenChange?.(open)} />
-            {turn.reply ? <CanvasAssistantReply text={turn.reply} /> : null}
+            <CanvasAssistantReply text={visibleReplyText} />
             {turn.supplementInputs?.length ? turn.supplementInputs.map((input, index) => <div key={`supplement:${index}`} className="canvas-assistant-supplement">
-                <CanvasAssistantUserMessage text={input.message} selectedCount={0} nodes={nodes} references={references} /><CanvasAssistantAttachments attachments={input.attachments || []} />
-                {(input.skills || []).map(skill => <span className="canvas-assistant-chip" key={skill.skillId}>{assistantSkillLabel(skill)}</span>)}
+                <CanvasAssistantUserMessage text={input.message} selectedCount={0} attachments={input.attachments} nodes={nodes} references={references} />
             </div>) : (turn.supplements || []).map((text, index) => <div key={`supplement:${index}`} className="canvas-assistant-supplement"><CanvasAssistantUserMessage text={text} selectedCount={0} nodes={nodes} references={references} /></div>)}
             <CanvasAssistantMediaFacts calls={turn.toolCalls || []} nodes={nodes} />
             <CanvasAssistantMcpVisuals calls={turn.toolCalls || []} />

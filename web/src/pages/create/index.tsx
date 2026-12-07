@@ -22,6 +22,7 @@ import { deriveCanvasTitle as derivePromptCanvasTitle } from "@/lib/canvas/deriv
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
+import { CreateAgentTitle } from "./create-agent-title-reel";
 import "./create-agent-home.css";
 
 const EMPTY_NODES: CanvasNodeData[] = [];
@@ -204,9 +205,12 @@ export default function CreatePage() {
         <Link
             to={`/canvas/${encodeURIComponent(canvasId)}`}
             className="canvas-assistant-page-primary-btn"
+            aria-label="在画布中打开"
         >
-            <span>在画布中打开</span>
             <ArrowUpRight size={14} aria-hidden="true" />
+            <span className="canvas-assistant-open-canvas-label" aria-hidden="true">
+                <span>在画布中打开</span>
+            </span>
         </Link>
     ) : null;
 
@@ -216,7 +220,7 @@ export default function CreatePage() {
             assistant={assistant}
             canvasTitle={canvasTitle}
             heroEyebrow={heroEyebrow}
-            heroTitle={canvasId ? canvasTitle : `和 ${brandName} 一起创作`}
+            heroTitle={canvasId ? canvasTitle : <CreateAgentTitle brandName={brandName} />}
             pageStarters={COMMERCIAL_WORKFLOW_STARTERS}
             initialPrompt={initialPrompt}
             initialSkillId={initialSkillId}

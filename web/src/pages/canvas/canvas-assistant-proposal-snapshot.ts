@@ -62,7 +62,7 @@ export const ASSISTANT_PROPOSAL_BLOCKED_TEXT: Record<AssistantProposalBlockedRea
     canvas_changed: "画布在提出方案后改过。请让助手重新提出方案。",
     settings_changed: "生成设置在提出方案后改过。请让助手重新提出方案。",
     content_mismatch: "画布显示的内容和已保存的不一致。请重新打开这个画布，再让助手重新提出方案。",
-    editor_required: "该批量方案需在画布编辑器中执行，请点击右上角「在画布中打开」。",
+    editor_required: "该批量方案需在画布编辑器中执行，请点击项目名称旁的「在画布中打开」。",
 };
 
 export class AssistantProposalBlockedError extends Error {

@@ -22,6 +22,7 @@ let secondaryDesktopWindowFlag = false;
 
 export function markSecondaryDesktopWindow(active: boolean) {
     secondaryDesktopWindowFlag = Boolean(active);
+    syncDesktopTitlebarDocumentAttr();
 }
 
 export function isSecondaryDesktopWindowRuntime(): boolean {
@@ -45,6 +46,32 @@ export function isDesktopShellRuntime(options?: {
     const location = options && "location" in options ? options.location : readWindowLocation();
     const desktopApp = options && "desktopApp" in options ? options.desktopApp : typeof window !== "undefined" ? window.go?.main?.DesktopApp : undefined;
     return isDesktopShellOrigin(location) || hasDesktopAppBinding(desktopApp);
+}
+
+export function isMacDesktopInsetTitlebar(options?: {
+    location?: DesktopLocationLike | null;
+    desktopApp?: unknown;
+    platform?: string;
+    userAgent?: string;
+}): boolean {
+    const location = options && "location" in options ? options.location : readWindowLocation();
+    const desktopApp = options && "desktopApp" in options ? options.desktopApp : typeof window !== "undefined" ? window.go?.main?.DesktopApp : undefined;
+    const isDesktopWindow = isManagedDesktopWindowOrigin(location) || hasDesktopAppBinding(desktopApp);
+    if (!isDesktopWindow) return false;
+    const platform = options && "platform" in options ? options.platform : typeof navigator !== "undefined" ? navigator.platform : "";
+    const userAgent = options && "userAgent" in options ? options.userAgent : typeof navigator !== "undefined" ? navigator.userAgent : "";
+    return /mac/i.test(`${platform || ""} ${userAgent || ""}`);
+}
+
+export function syncDesktopTitlebarDocumentAttr(): boolean {
+    if (typeof document === "undefined") return false;
+    const inset = isMacDesktopInsetTitlebar();
+    if (inset) {
+        document.documentElement.dataset.desktopTitlebar = "mac-inset";
+    } else {
+        delete document.documentElement.dataset.desktopTitlebar;
+    }
+    return inset;
 }
 
 export function isTrustedLocalOriginUrl(rawUrl: string): boolean {

@@ -3,6 +3,46 @@
     to { opacity: 1; transform: translateY(0); }
 }
 
+@keyframes workspace-popup-fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+:root {
+    --workspace-popup-duration: var(--motion-instant, 120ms);
+}
+
+.workspace-popup-enter {
+    animation: workspace-popup-fade var(--workspace-popup-duration) ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    :root { --workspace-popup-duration: 1ms; }
+}
+
+/* Keep Ant's placement bounds fixed while a menu is visible and fading.
+   The active motion classes preserve Trigger's measure-before-show lifecycle. */
+:root body :is(
+    .ant-popover,
+    .ant-dropdown,
+    .ant-dropdown-menu-submenu-popup,
+    .ant-select-dropdown,
+    .ant-picker-dropdown,
+    .ant-cascader-dropdown,
+    .ant-mentions-dropdown,
+    .ant-menu-submenu-popup
+):not([hidden]) {
+    &:is([class*="-appear-active"], [class*="-enter-active"]) {
+        animation: workspace-popup-fade var(--workspace-popup-duration) ease-out both;
+        transform: none;
+    }
+
+    &[class*="-leave-active"] {
+        animation: workspace-popup-fade var(--workspace-popup-duration) ease-in reverse both;
+        transform: none;
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     .workspace-state { animation: none; }
     :where(.ant-btn:not(:disabled)):active { transform: none; }

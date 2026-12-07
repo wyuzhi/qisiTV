@@ -9,11 +9,13 @@ extern int beeftvWorkspaceNavigationAllowed(char *rawURL, char *allowedOrigin);
 extern int beeftvWorkspaceExternalURLAllowed(char *rawURL, char *allowedOrigin);
 extern void beeftvWorkspaceWindowClosed(char *windowID);
 
-@interface BeefTVWorkspaceWindowController : NSObject <NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate>
+@interface BeefTVWorkspaceWindowController : NSObject <NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, WKScriptMessageHandler>
 @property (nonatomic, copy) NSString *windowID;
 @property (nonatomic, copy) NSString *allowedOrigin;
 @property (nonatomic, strong) NSWindow *window;
 @property (nonatomic, strong) WKWebView *webView;
+@property (nonatomic, strong) id mouseDownMonitor;
+@property (nonatomic, strong) NSEvent *lastLeftMouseDownEvent;
 @property (nonatomic, assign) BOOL closedNotified;
 - (BOOL)openWithID:(NSString *)windowID
                url:(NSString *)urlString
@@ -23,8 +25,60 @@ extern void beeftvWorkspaceWindowClosed(char *windowID);
       cascadeIndex:(NSUInteger)cascadeIndex;
 - (void)focusWindow;
 - (void)updateTitle:(NSString *)title;
+- (void)updateTheme:(BOOL)isDark;
 - (void)closeProgrammatic;
 @end
+
+static void applyBeefTVWindowTheme(NSWindow *win, WKWebView *wv, BOOL isDark) {
+    if (win == nil) {
+        return;
+    }
+    NSColor *bgColor = isDark
+        ? [NSColor colorWithRed:10.0 / 255.0 green:10.0 / 255.0 blue:10.0 / 255.0 alpha:1.0]
+        : [NSColor whiteColor];
+    win.backgroundColor = bgColor;
+    if (@available(macOS 10.14, *)) {
+        NSAppearanceName appearanceName = isDark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
+        NSAppearance *appearance = [NSAppearance appearanceNamed:appearanceName];
+        if (appearance != nil) {
+            win.appearance = appearance;
+        }
+    }
+    if (wv != nil) {
+        if (@available(macOS 12.0, *)) {
+            wv.underPageBackgroundColor = bgColor;
+        }
+    }
+}
+
+static NSString *const kBeefTVDragBridgeScript =
+    @"(function(){"
+     "if(window.__beeftvDragBridgeInstalled)return;"
+     "window.__beeftvDragBridgeInstalled=true;"
+     "var interactive='a,button,input,textarea,select,option,[contenteditable],[role=\"button\"],[role=\"menuitem\"],[role=\"tab\"],[role=\"textbox\"]';"
+     "function isDragTarget(el){"
+     "  if(!el||!(el instanceof Element))return false;"
+     "  if(el.closest(interactive))return false;"
+     "  var cur=el;"
+     "  while(cur&&cur!==document.documentElement){"
+     "    var v=(getComputedStyle(cur).getPropertyValue('--wails-draggable')||'').trim();"
+     "    if(v==='no-drag')return false;"
+     "    if(v==='drag')return true;"
+     "    cur=cur.parentElement;"
+     "  }"
+     "  return false;"
+     "}"
+     "document.addEventListener('mousedown',function(e){"
+     "  if(e.button!==0||e.detail>1)return;"
+     "  if(!isDragTarget(e.target))return;"
+     "  try{window.webkit.messageHandlers.beeftvDrag.postMessage({action:'drag'});}catch(_){}"
+     "},true);"
+     "document.addEventListener('dblclick',function(e){"
+     "  if(e.button!==0)return;"
+     "  if(!isDragTarget(e.target))return;"
+     "  try{window.webkit.messageHandlers.beeftvDrag.postMessage({action:'zoom'});}catch(_){}"
+     "},true);"
+     "})();";
 
 static NSMutableDictionary<NSString *, BeefTVWorkspaceWindowController *> *gWorkspaceWindows = nil;
 static NSUInteger gWorkspaceCascadeCounter = 0;
@@ -54,7 +108,13 @@ static NSMutableDictionary<NSString *, BeefTVWorkspaceWindowController *> *works
 }
 
 - (void)teardownViews {
+    if (self.mouseDownMonitor != nil) {
+        [NSEvent removeMonitor:self.mouseDownMonitor];
+        self.mouseDownMonitor = nil;
+    }
+    self.lastLeftMouseDownEvent = nil;
     if (self.webView != nil) {
+        [self.webView.configuration.userContentController removeScriptMessageHandlerForName:@"beeftvDrag"];
         self.webView.navigationDelegate = nil;
         self.webView.UIDelegate = nil;
         [self.webView stopLoading];
@@ -96,6 +156,13 @@ static NSMutableDictionary<NSString *, BeefTVWorkspaceWindowController *> *works
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
     config.websiteDataStore = [WKWebsiteDataStore nonPersistentDataStore];
     config.preferences.elementFullscreenEnabled = YES;
+    WKUserContentController *ucc = [[WKUserContentController alloc] init];
+    [ucc addScriptMessageHandler:self name:@"beeftvDrag"];
+    WKUserScript *dragScript = [[WKUserScript alloc] initWithSource:kBeefTVDragBridgeScript
+                                                      injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                                   forMainFrameOnly:YES];
+    [ucc addUserScript:dragScript];
+    config.userContentController = ucc;
 
     NSScreen *screen = [NSScreen mainScreen];
     NSRect visible = screen ? screen.visibleFrame : NSMakeRect(0, 0, 1440, 900);
@@ -106,26 +173,27 @@ static NSMutableDictionary<NSString *, BeefTVWorkspaceWindowController *> *works
     NSWindowStyleMask style = NSWindowStyleMaskTitled |
                               NSWindowStyleMaskClosable |
                               NSWindowStyleMaskResizable |
-                              NSWindowStyleMaskMiniaturizable;
+                              NSWindowStyleMaskMiniaturizable |
+                              NSWindowStyleMaskFullSizeContentView;
     NSWindow *win = [[NSWindow alloc] initWithContentRect:frame
                                                 styleMask:style
                                                   backing:NSBackingStoreBuffered
                                                     defer:NO];
     win.title = (title != nil && title.length > 0) ? title : @"BeefTV";
+    win.titleVisibility = NSWindowTitleHidden;
+    win.titlebarAppearsTransparent = YES;
+    NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"BeefTVWorkspaceToolbar"];
+    win.toolbar = toolbar;
+    if (@available(macOS 11.0, *)) {
+        win.toolbarStyle = NSWindowToolbarStyleUnified;
+        win.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+    }
     win.minSize = NSMakeSize(860, 600);
     win.releasedWhenClosed = NO;
     win.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
     win.delegate = self;
 
-    NSColor *bgColor = isDark
-        ? [NSColor colorWithRed:13.0 / 255.0 green:15.0 / 255.0 blue:18.0 / 255.0 alpha:1.0]
-        : [NSColor whiteColor];
-    win.backgroundColor = bgColor;
-    NSAppearanceName appearanceName = isDark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua;
-    NSAppearance *appearance = [NSAppearance appearanceNamed:appearanceName];
-    if (appearance != nil) {
-        win.appearance = appearance;
-    }
+    applyBeefTVWindowTheme(win, nil, isDark);
 
     NSWindow *anchor = [NSApp keyWindow] ?: [NSApp mainWindow];
     CGFloat offsetStep = (CGFloat)((cascadeIndex % 6) + 1) * 32.0;
@@ -148,13 +216,24 @@ static NSMutableDictionary<NSString *, BeefTVWorkspaceWindowController *> *works
     wv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     wv.navigationDelegate = self;
     wv.UIDelegate = self;
-    if (@available(macOS 12.0, *)) {
-        wv.underPageBackgroundColor = bgColor;
-    }
+    applyBeefTVWindowTheme(win, wv, isDark);
     [win.contentView addSubview:wv];
 
     self.window = win;
     self.webView = wv;
+    __weak BeefTVWorkspaceWindowController *weakSelf = self;
+    self.mouseDownMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp)
+                                                                  handler:^NSEvent *(NSEvent *event) {
+        BeefTVWorkspaceWindowController *strongSelf = weakSelf;
+        if (strongSelf != nil && event.window == strongSelf.window) {
+            if (event.type == NSEventTypeLeftMouseDown) {
+                strongSelf.lastLeftMouseDownEvent = event;
+            } else if (event.type == NSEventTypeLeftMouseUp) {
+                strongSelf.lastLeftMouseDownEvent = nil;
+            }
+        }
+        return event;
+    }];
 
     [wv loadRequest:[NSURLRequest requestWithURL:targetURL]];
     [NSApp activateIgnoringOtherApps:YES];
@@ -176,6 +255,34 @@ static NSMutableDictionary<NSString *, BeefTVWorkspaceWindowController *> *works
 - (void)updateTitle:(NSString *)title {
     if (self.window != nil && title != nil && title.length > 0) {
         self.window.title = title;
+    }
+}
+
+- (void)updateTheme:(BOOL)isDark {
+    applyBeefTVWindowTheme(self.window, self.webView, isDark);
+}
+
+- (void)userContentController:(WKUserContentController *)userContentController
+      didReceiveScriptMessage:(WKScriptMessage *)message {
+    (void)userContentController;
+    if (self.window == nil || ![message.name isEqualToString:@"beeftvDrag"]) {
+        return;
+    }
+    if (![message.body isKindOfClass:[NSDictionary class]]) {
+        return;
+    }
+    NSString *action = ((NSDictionary *)message.body)[@"action"];
+    BOOL isFullScreen = (self.window.styleMask & NSWindowStyleMaskFullScreen) != 0;
+    if (isFullScreen) {
+        return;
+    }
+    if ([action isEqualToString:@"drag"]) {
+        NSEvent *ev = self.lastLeftMouseDownEvent;
+        if (ev != nil && ev.type == NSEventTypeLeftMouseDown && ev.window == self.window) {
+            [self.window performWindowDragWithEvent:ev];
+        }
+    } else if ([action isEqualToString:@"zoom"]) {
+        [self.window performZoom:nil];
     }
 }
 
@@ -501,6 +608,70 @@ void beeftvSetWorkspaceWindowTitle(const char *windowID, const char *titleStr) {
                 BeefTVWorkspaceWindowController *controller = workspaceWindowStore()[idNS];
                 if (controller != nil) {
                     [controller updateTitle:titleNS];
+                }
+            }
+        };
+        if ([NSThread isMainThread]) {
+            work();
+        } else {
+            dispatch_async(dispatch_get_main_queue(), work);
+        }
+    }
+}
+
+void beeftvSetWorkspaceWindowTheme(const char *windowID, int isDark) {
+    @autoreleasepool {
+        if (windowID == NULL || windowID[0] == '\0' || NSApp == nil) {
+            return;
+        }
+        NSString *idNS = [NSString stringWithUTF8String:windowID];
+        if (idNS == nil) {
+            return;
+        }
+        BOOL darkFlag = (isDark != 0);
+        void (^work)(void) = ^{
+            @autoreleasepool {
+                BeefTVWorkspaceWindowController *controller = workspaceWindowStore()[idNS];
+                if (controller != nil) {
+                    [controller updateTheme:darkFlag];
+                }
+            }
+        };
+        if ([NSThread isMainThread]) {
+            work();
+        } else {
+            dispatch_async(dispatch_get_main_queue(), work);
+        }
+    }
+}
+
+void beeftvSetMainWindowTheme(int isDark) {
+    @autoreleasepool {
+        if (NSApp == nil) {
+            return;
+        }
+        BOOL darkFlag = (isDark != 0);
+        void (^work)(void) = ^{
+            @autoreleasepool {
+                NSMutableSet<NSWindow *> *secondary = [NSMutableSet set];
+                if (gWorkspaceWindows != nil) {
+                    for (BeefTVWorkspaceWindowController *c in [gWorkspaceWindows allValues]) {
+                        if (c.window != nil) {
+                            [secondary addObject:c.window];
+                        }
+                    }
+                }
+                for (NSWindow *win in [NSApp windows]) {
+                    if ([secondary containsObject:win]) {
+                        continue;
+                    }
+                    if ((win.styleMask & NSWindowStyleMaskTitled) == 0) {
+                        continue;
+                    }
+                    if ([win isKindOfClass:[NSPanel class]]) {
+                        continue;
+                    }
+                    applyBeefTVWindowTheme(win, nil, darkFlag);
                 }
             }
         };
