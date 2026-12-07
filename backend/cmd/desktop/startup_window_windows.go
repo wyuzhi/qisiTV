@@ -70,6 +70,12 @@ func prepareStartupWebView(app *DesktopApp, opts *options.App) (func(), error) {
 	if opts == nil {
 		return func() {}, nil
 	}
+	sameWorkspaceActive := isSameWorkspaceInstanceActive(opts)
+	if !sameWorkspaceActive {
+		if err := checkStartupWebView2Version(opts); err != nil {
+			return func() {}, err
+		}
+	}
 	profileDir := ""
 	if opts.Windows != nil && strings.TrimSpace(opts.Windows.WebviewUserDataPath) != "" {
 		profileDir = strings.TrimSpace(opts.Windows.WebviewUserDataPath)
@@ -79,7 +85,6 @@ func prepareStartupWebView(app *DesktopApp, opts *options.App) (func(), error) {
 	if profileDir == "" {
 		return func() {}, nil
 	}
-	sameWorkspaceActive := isSameWorkspaceInstanceActive(opts)
 	release, err := webviewlock.PrepareAndLeaseProfile(profileDir, sameWorkspaceActive, webviewlock.DefaultGracefulWait, webviewlock.DefaultReclaimWait)
 	if err != nil {
 		if app != nil {

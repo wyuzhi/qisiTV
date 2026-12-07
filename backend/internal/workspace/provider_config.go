@@ -39,6 +39,7 @@ var (
 	ErrProviderConfigLocked           = errors.New("本地模型配置文件正被其他程序占用，请稍后重试")
 	ErrProviderConfigPermission       = errors.New("无法读写本地模型配置文件，请检查工作区目录权限")
 	ErrProviderConfigKeyUnavailable   = errors.New("本地工作区密钥缺失或无法解密模型配置，请检查工作区目录")
+	ErrProviderConfigHealthy          = errors.New("本地模型配置当前正常，无需重置")
 )
 
 var providerConfigGuards sync.Map // canonical data dir -> *sync.Mutex
@@ -133,8 +134,11 @@ func (s *ProviderConfig) ReadRedactedModelConfig() ([]byte, error) {
 }
 
 func (s *ProviderConfig) SaveLocalModelConfig(body []byte) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock(true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	existingDocument, err := s.loadPrimaryDocument()
 	if err != nil {
 		return err
@@ -144,8 +148,11 @@ func (s *ProviderConfig) SaveLocalModelConfig(body []byte) error {
 }
 
 func (s *ProviderConfig) SaveLocalModelConfigRevision(body []byte, expectedRevision int64) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock(true)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
 	existingDocument, err := s.loadPrimaryDocument()
 	if err != nil {
 		return 0, err
@@ -208,8 +215,11 @@ func (s *ProviderConfig) UpdateCatalog(authorizationID string, mutate func(confi
 	if s == nil || s.mu == nil || strings.TrimSpace(s.dataDir) == "" {
 		return 0, false, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock(true)
+	if err != nil {
+		return 0, false, err
+	}
+	defer unlock()
 	document, err := s.loadPrimaryDocument()
 	if err != nil {
 		return 0, false, err
@@ -267,8 +277,11 @@ func (s *ProviderConfig) UpdateCatalog(authorizationID string, mutate func(confi
 }
 
 func (s *ProviderConfig) LoadEffectiveModelConfig() (EffectiveModelConfig, ConfigHealth, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock(false)
+	if err != nil {
+		return EffectiveModelConfig{}, ConfigHealthReady, err
+	}
+	defer unlock()
 	document, health, err := s.loadDocument()
 	if err != nil {
 		return EffectiveModelConfig{}, health, err

@@ -13,6 +13,9 @@ beforeAll(async () => {
             if (window.settings.hold) await new Promise(resolve => { window.releaseBootstrap = resolve; });
             if (window.settings.fail) throw new Error("Workspace unavailable");
             return { workspace: { id: window.settings.id } };
+        }
+        export async function recoverCorruptLocalModelConfig() {
+            return { recovered: false, quarantinedPaths: [] };
         }`,
         "@/services/local-workspace-repository": "export async function hydrateLocalCanvasProjectsFromBackend() {}",
         "@/services/appearance-bootstrap": "export async function bootstrapAppearance() {}",

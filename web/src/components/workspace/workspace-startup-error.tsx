@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { WorkspaceSignalIcon } from "@/components/ui/aceternity/workspace-signal-icon";
 import { isDesktopShellOrigin } from "@/lib/desktop-shell";
 import { redactDiagnosticText } from "@/lib/local-path-redaction";
+import { recoverCorruptLocalModelConfig } from "@/services/api/workspace";
 import {
     buildStartupDiagnosticPayload,
     type DesktopStartupState,
@@ -66,6 +67,7 @@ export function WorkspaceStartupError({
     onRetry: () => void;
 }) {
     const [exporting, setExporting] = useState(false);
+    const [recovering, setRecovering] = useState(false);
     const [savedPath, setSavedPath] = useState(failure.diagnosticPath || "");
     const [liveOverride, setLiveOverride] = useState<Partial<WorkspaceStartupFailure> | null>(null);
     const [notice, setNotice] = useState("");
@@ -77,10 +79,12 @@ export function WorkspaceStartupError({
 
     useEffect(() => {
         setLiveOverride(null);
+        setNotice("");
         autoRetriedRef.current = false;
     }, [failure.stage, failure.reason]);
 
     const resolvedFailure: WorkspaceStartupFailure = liveOverride ? { ...failure, ...liveOverride } : failure;
+    const isCorruptProviderConfig = resolvedFailure.reason === "provider_config_corrupt";
     const desktopApp = readDesktopDiagnosticsBinding();
     const canOpenDataDir = typeof desktopApp?.OpenUpdateLogDirectory === "function";
     const effectiveDiagnosticPath = savedPath || resolvedFailure.diagnosticPath || "";
@@ -139,6 +143,30 @@ export function WorkspaceStartupError({
     }, [effectiveDiagnosticPath, resolvedFailure.dataDir, resolvedFailure.diagnosticPath, resolvedFailure.message, resolvedFailure.reason]);
 
     const stageLabel = formatStageLabel(resolvedFailure.stage, resolvedFailure.phase);
+
+    const handleRecoverCorruptConfig = async () => {
+        if (recovering || retrying || exporting) return;
+        setRecovering(true);
+        setNotice("");
+        try {
+            const result = await recoverCorruptLocalModelConfig();
+            const quarantined = Array.isArray(result?.quarantinedFiles) ? result.quarantinedFiles.filter(Boolean) : [];
+            setNotice(
+                quarantined.length > 0
+                    ? `已备份损坏配置（${quarantined.join("、")}）并重置为默认配置，正在重新加载工作区…`
+                    : "已重置为默认模型配置，正在重新加载工作区…",
+            );
+            onRetryRef.current();
+        } catch (error) {
+            const detail =
+                error instanceof Error && error.message.trim()
+                    ? redactDiagnosticText(error.message.trim())
+                    : "重置损坏的模型配置失败，请点击「打开数据目录」检查文件权限或占用情况。";
+            setNotice(detail);
+        } finally {
+            setRecovering(false);
+        }
+    };
 
     const handleExportDiagnostics = async () => {
         if (exporting) return;
@@ -252,7 +280,9 @@ export function WorkspaceStartupError({
                             className="mt-1 text-[length:var(--fs-caption)] leading-[18px] font-normal"
                             style={{ color: "var(--user-ink-muted)" }}
                         >
-                            原有本地项目、画布与模型配置均保留在原目录，未被覆盖。
+                            {isCorruptProviderConfig
+                                ? "点击「备份损坏配置并重置」会将损坏的配置文件另存为备份副本，并用默认配置重新打开工作区（原有项目、画布与素材不受影响）。"
+                                : "原有本地项目、画布与模型配置均保留在原目录，未被覆盖。"}
                         </p>
                     </div>
                 </div>
@@ -283,23 +313,51 @@ export function WorkspaceStartupError({
                 ) : null}
 
                 <div className="mt-5 flex flex-wrap items-center gap-2">
+                    {isCorruptProviderConfig ? (
+                        <button
+                            type="button"
+                            onClick={() => void handleRecoverCorruptConfig()}
+                            disabled={recovering || retrying || exporting}
+                            className="inline-flex h-9 cursor-pointer items-center justify-center px-4 text-[length:var(--typ-caption)] leading-5 font-[550] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)] disabled:cursor-not-allowed disabled:opacity-55"
+                            style={{
+                                borderRadius: "var(--button-radius)",
+                                background: "var(--btn-solid-bg)",
+                                color: "var(--btn-solid-fg)",
+                            }}
+                        >
+                            {recovering ? "正在备份并重置…" : "备份损坏配置并重置"}
+                        </button>
+                    ) : null}
                     <button
                         type="button"
                         onClick={onRetry}
-                        disabled={retrying || exporting}
-                        className="inline-flex h-9 cursor-pointer items-center justify-center px-4 text-[length:var(--typ-caption)] leading-5 font-[550] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)] disabled:cursor-not-allowed disabled:opacity-55"
-                        style={{
-                            borderRadius: "var(--button-radius)",
-                            background: "var(--btn-solid-bg)",
-                            color: "var(--btn-solid-fg)",
-                        }}
+                        disabled={retrying || exporting || recovering}
+                        className={
+                            isCorruptProviderConfig
+                                ? "inline-flex h-9 cursor-pointer items-center justify-center border px-3.5 text-[length:var(--typ-caption)] leading-5 font-[550] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)] disabled:cursor-not-allowed disabled:opacity-55"
+                                : "inline-flex h-9 cursor-pointer items-center justify-center px-4 text-[length:var(--typ-caption)] leading-5 font-[550] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)] disabled:cursor-not-allowed disabled:opacity-55"
+                        }
+                        style={
+                            isCorruptProviderConfig
+                                ? {
+                                      borderRadius: "var(--button-radius)",
+                                      borderColor: "var(--user-border-strong)",
+                                      background: "var(--user-surface)",
+                                      color: "var(--user-ink)",
+                                  }
+                                : {
+                                      borderRadius: "var(--button-radius)",
+                                      background: "var(--btn-solid-bg)",
+                                      color: "var(--btn-solid-fg)",
+                                  }
+                        }
                     >
                         {retrying ? "正在重试…" : "重新加载"}
                     </button>
                     <button
                         type="button"
                         onClick={() => void handleExportDiagnostics()}
-                        disabled={exporting || retrying}
+                        disabled={exporting || retrying || recovering}
                         className="inline-flex h-9 cursor-pointer items-center justify-center border px-3.5 text-[length:var(--typ-caption)] leading-5 font-[550] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[color:var(--ring)] disabled:cursor-not-allowed disabled:opacity-55"
                         style={{
                             borderRadius: "var(--button-radius)",

@@ -287,6 +287,9 @@ func TestProviderConfigCorruptExistingFileWithoutBackupIsUnchanged(t *testing.T)
 	if err := store.SaveLocalModelConfig([]byte(`{"channels":[{"id":"direct","apiKey":"kept-secret"}]}`)); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(filepath.Join(dir, LocalProviderConfigFile+".bak")); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(dir, LocalProviderConfigFile)
 	corrupt := []byte(`{"schemaVersion":`)
 	if err := os.WriteFile(path, corrupt, 0o600); err != nil {
@@ -530,6 +533,9 @@ func TestProviderConfigNullPrimaryWithoutBackupIsUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.SaveLocalModelConfig([]byte(`{"channels":[{"id":"direct","apiKey":"first-secret"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(dir, LocalProviderConfigFile+".bak")); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, LocalProviderConfigFile)

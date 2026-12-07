@@ -89,6 +89,9 @@ func runDesktopApp(app *DesktopApp, run func(*options.App) error) error {
 	releaseWebViewLease, prepErr := prepareStartupWebViewFn(app, opts)
 	defer releaseWebViewLease()
 	if prepErr != nil {
+		if errors.Is(prepErr, errOutdatedWebView2UpgradeRequested) {
+			return nil
+		}
 		if webviewlock.IsBlockingProfileError(prepErr) {
 			return fmt.Errorf("%s: %w", blockingWebViewErrorMessage(prepErr), prepErr)
 		}

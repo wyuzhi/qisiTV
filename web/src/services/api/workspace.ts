@@ -60,3 +60,14 @@ export type LocalModelConfigPayload = {
 export function saveLocalModelConfig(config: AiConfig, expectedRevision: number) {
 	return http.put<{ saved: boolean; revision: number }>("/workspace/model-config", { config, expectedRevision });
 }
+
+export type RecoverCorruptLocalModelConfigResult = {
+	recovered: boolean;
+	quarantinedFiles: string[];
+};
+
+export function recoverCorruptLocalModelConfig() {
+	return http.post<RecoverCorruptLocalModelConfigResult>("/workspace/model-config/recover-corrupt", undefined, {
+		timeout: WORKSPACE_BOOTSTRAP_TIMEOUT_MS,
+	});
+}

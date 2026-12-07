@@ -25,6 +25,9 @@ beforeAll(async () => {
                     configureSameOriginDesktopFallback({ baseURL: "/api", launchToken: "win10-token" }, { upgradeProbeIntervalMs: 0 });
                 }
                 return { workspace: { id: "canonical-win10-workspace" } };
+            }
+            export async function recoverCorruptLocalModelConfig() {
+                return { recovered: true, quarantinedFiles: [] };
             }`,
         "@/lib/user-session": `import { useUserStore } from "@/stores/use-user-store";
             export const localWorkspaceConfig = value => value;

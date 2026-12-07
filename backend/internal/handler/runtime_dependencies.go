@@ -46,6 +46,10 @@ type VersionedProviderConfig interface {
 	SaveLocalModelConfigRevision([]byte, int64) (int64, error)
 }
 
+type RecoverableProviderConfig interface {
+	RecoverCorruptLocalModelConfig() ([]string, error)
+}
+
 type RuntimeDependencies struct {
 	RequestCoordinator RequestCoordinator
 	ProviderConfig     ProviderConfig
