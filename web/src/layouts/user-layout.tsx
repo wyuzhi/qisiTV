@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { Button, ConfigProvider } from "antd";
+import { App, Button, ConfigProvider } from "antd";
 
 import { AppWorkspaceShell } from "@/components/layout/app-top-nav";
 import { FirstCreationGuide } from "@/components/onboarding/first-creation-guide";
@@ -18,7 +18,9 @@ import { isCanvasEditorPath, isSpatialWorkbenchPath, shouldHydrateCanvasLibraryO
 import { getWorkspaceAntThemeConfig } from "@/lib/app-theme";
 import { useWorkspaceButtonFeedback } from "@/hooks/use-workspace-button-feedback";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { useThemeStore } from "@/stores/use-theme-store";
 import { resolveActiveCanvasId, useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
+import { syncDesktopWindowState } from "@/services/desktop-window";
 import { notifyExternalCanvasEvent } from "@/services/canvas-external-writes";
 import { hydrateLocalCanvasProjectsFromBackend, openLocalCanvasProjectFromBackend, refreshLocalCanvasProjectIfChanged } from "@/services/local-workspace-repository";
 import {
@@ -33,6 +35,7 @@ import "@/styles/workspace-product.css";
 const workspaceTheme = getWorkspaceAntThemeConfig();
 
 export default function UserLayout({ children }: { children: ReactNode }) {
+    const { message } = App.useApp();
     const { pathname, search } = useLocation();
     const navigate = useNavigate();
     const [canvasNoticeGate] = useState(() => createEmbeddedCanvasNoticeGate());
@@ -98,6 +101,38 @@ export default function UserLayout({ children }: { children: ReactNode }) {
 
     const locationRef = useRef({ pathname, search });
     locationRef.current = { pathname, search };
+    const theme = useThemeStore((state) => state.theme);
+    const activeCanvasIdForWindow = resolveActiveCanvasId(pathname, search);
+    const activeCanvasTitle = useCanvasStore((state) => {
+        if (!activeCanvasIdForWindow) return "";
+        return state.projects.find((project) => project.id === activeCanvasIdForWindow)?.title?.trim() || "";
+    });
+
+    const lastOwnedRouteRef = useRef<string>("/project");
+    useEffect(() => {
+        if (!activeCanvasIdForWindow) {
+            lastOwnedRouteRef.current = `${pathname}${search}` || "/project";
+        }
+    }, [activeCanvasIdForWindow, pathname, search]);
+
+    useEffect(() => {
+        let cancelled = false;
+        void syncDesktopWindowState({
+            canvasId: activeCanvasIdForWindow,
+            title: activeCanvasTitle,
+            theme,
+        }).then((conflictFocusedOther) => {
+            if (cancelled || !conflictFocusedOther || !activeCanvasIdForWindow) return;
+            message.info("该项目已在另一窗口中打开，已为你切到对应窗口");
+            const fallback = lastOwnedRouteRef.current && !lastOwnedRouteRef.current.includes(encodeURIComponent(activeCanvasIdForWindow))
+                ? lastOwnedRouteRef.current
+                : "/project";
+            navigate(fallback, { replace: true });
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [activeCanvasIdForWindow, activeCanvasTitle, message, navigate, theme]);
 
     useEffect(() => {
         const currentCanvas = resolveActiveCanvasId(pathname, search);

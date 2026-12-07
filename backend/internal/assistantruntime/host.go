@@ -56,6 +56,8 @@ type Host struct {
 	onStartGenCaptured func()
 	opsPipeMu          sync.RWMutex
 	opsPipe            string
+	endpointTransportMu sync.Mutex
+	endpointTransport   http.RoundTripper
 	closed             bool
 	stoppingCount      int
 	asyncDone          chan struct{}
@@ -475,6 +477,7 @@ func (h *Host) StopContext(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	defer h.closeProbeTransport()
 	if h.taskWaits != nil {
 		h.taskWaits.Stop()
 	}

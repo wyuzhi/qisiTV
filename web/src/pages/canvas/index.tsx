@@ -21,6 +21,7 @@ import { restoreCanvasArchive } from "@/lib/canvas/canvas-archive-restore";
 import { readCanvasLibraryCover } from "@/lib/canvas/canvas-library-cover";
 import { createCanvasLibraryFolder, deleteCanvasLibraryFolder, hydrateCanvasLibraryFolders, persistCanvasFolderCover, renameCanvasLibraryFolder } from "@/lib/canvas/canvas-folder-storage";
 import { isWailsNativeShell } from "@/services/desktop-media-save";
+import { openWorkspaceWindowWithFeedback } from "@/services/desktop-window";
 import { loadCanvasProjectForEditing } from "@/services/local-workspace-sync";
 import { usesBrowserLocalResourceStore } from "@/services/workspace-resource-storage";
 import { beginLocalCanvasProject, deleteLocalCanvasProjects, hydrateLocalCanvasProjectsFromBackend, syncLocalCanvasProjectToBackend } from "@/services/local-workspace-repository";
@@ -386,6 +387,12 @@ export default function CanvasPage() {
                                 onExport={() => exportWorkspaceProject(project)}
                                 onDelete={() => {
                                     setDeleteIds([project.id]);
+                                }}
+                                onOpenInNewWindow={() => {
+                                    void openWorkspaceWindowWithFeedback(
+                                        { path: `/canvas/${encodeURIComponent(project.id)}`, title: project.title },
+                                        message,
+                                    );
                                 }}
                                 onClick={() => enterProject(project.id)}
                                 onPrefetch={preloadProject}

@@ -135,7 +135,7 @@ function shouldFetchFullCanvasDuringHydration(
  * reads; full documents are fetched on demand when opening, editing,
  * duplicating, moving, exporting, or reconciling an already-loaded canvas.
  */
-export async function hydrateLocalCanvasProjectsFromBackend() {
+export async function hydrateLocalCanvasProjectsFromBackend(options?: { verifyEmpty?: boolean }) {
     const scope = getActiveUserScope();
     const attempt = beginCanvasHydration();
     const previouslyLoadedIds = new Set(useCanvasStore.getState().projects.map((project) => project.id));
@@ -154,7 +154,7 @@ export async function hydrateLocalCanvasProjectsFromBackend() {
             summaries.push(...batch);
             page += 1;
         }
-        if (summaries.length === 0) return false;
+        if (summaries.length === 0 && !options?.verifyEmpty) return false;
         const backendIds = new Set(summaries.map((summary) => summary.id));
         const summariesNeedingFullRead: RawCanvasLibrarySummary[] = [];
         const summaryOnlyEntries: RawCanvasLibrarySummary[] = [];

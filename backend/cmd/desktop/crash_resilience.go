@@ -258,10 +258,19 @@ func desktopApplicationMenu(app *DesktopApp) *menu.Menu {
 	root := menu.NewMenu()
 	root.Append(menu.AppMenu())
 	fileMenu := root.AddSubmenu("文件")
+	fileMenu.AddText("新建窗口", keys.Combo("n", keys.CmdOrCtrlKey, keys.ShiftKey), func(_ *menu.CallbackData) {
+		go func() {
+			if _, err := app.OpenWorkspaceWindow("/", "", ""); err != nil {
+				log.Printf("原生菜单打开新窗口失败: %v", err)
+			}
+		}()
+	})
+	fileMenu.AddSeparator()
 	fileMenu.AddText("设置…", keys.CmdOrCtrl(","), func(_ *menu.CallbackData) {
 		app.emitOpenSettings()
 	})
 	root.Append(menu.EditMenu())
+	root.Append(menu.WindowMenu())
 	troubleshoot := root.AddSubmenu("故障排查")
 	troubleshoot.AddText("导出诊断包（不含前端日志）", nil, func(_ *menu.CallbackData) {
 		go func() {

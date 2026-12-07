@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { createClientId } from "@/lib/client-id";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
@@ -11,6 +11,7 @@ import { hydrateLocalModelConfig } from "@/services/local-model-config-hydrator"
 import { workspaceCapabilities } from "@/services/workspace-mode";
 import { isDesktopStreamingAvailable } from "@/services/workspace-startup-state";
 import { saveCanvasForAssistant } from "@/services/assistant-canvas-save";
+import { useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
 import {
     agentAssistantFailureText,
     assistantPermissionMode,
@@ -351,6 +352,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                 if (!run.sessionId && canUpdateSession && sessionList.currentSessionId) run.sessionId = sessionList.currentSessionId;
                 rerenderIfActive(targetCanvas);
             }).catch(() => undefined);
+            void useWorkspaceMultiProjectStore.getState().syncCanvasOrderDecisions(targetCanvas);
             return true;
         } catch (error) {
             if (isLiveRun(originNamespace, targetCanvas, run) && request === run.historyRequest) {
@@ -790,8 +792,42 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
             return new Set(kept);
         });
     }, []);
-    const markProposalHandled = useCallback((proposalId: string) => rememberProposal(proposalId), [rememberProposal]);
-    const markProposalDismissed = useCallback((proposalId: string) => rememberProposal(dismissedProposalKey(proposalId)), [rememberProposal]);
+    const externallyDecidedProposals = useWorkspaceMultiProjectStore((state) => state.decidedProposals);
+    const effectiveHandledProposals = useMemo(() => {
+        const entries = Object.entries(externallyDecidedProposals);
+        if (entries.length === 0) return handledProposals;
+        const merged = new Set(handledProposals);
+        for (const [id, decision] of entries) {
+            merged.add(decision === "reject" ? dismissedProposalKey(id) : id);
+        }
+        return merged;
+    }, [externallyDecidedProposals, handledProposals]);
+    const markProposalHandled = useCallback((proposalId: string) => {
+        rememberProposal(proposalId);
+        void useWorkspaceMultiProjectStore.getState().refreshSummary({ activeCanvasId: activeCanvasRef.current });
+    }, [rememberProposal]);
+    const markProposalDismissed = useCallback((proposalId: string) => {
+        const clean = proposalId.trim();
+        if (!clean) return;
+        const isBackendOrder = clean.startsWith("gp-") || clean.startsWith("ap-");
+        if (!isBackendOrder) {
+            rememberProposal(dismissedProposalKey(clean));
+            return;
+        }
+        const targetCanvas = activeCanvasRef.current;
+        void useWorkspaceMultiProjectStore
+            .getState()
+            .decideApprovalInPlace(clean, "reject", targetCanvas ? { canvasId: targetCanvas } : undefined)
+            .then((outcome) => {
+                if (outcome.ok) {
+                    rememberProposal(dismissedProposalKey(clean));
+                } else {
+                    const run = runFor(targetCanvas);
+                    run.error = "未能取消该生成方案，请重试";
+                    rerenderIfActive(targetCanvas);
+                }
+            });
+    }, [rememberProposal, rerenderIfActive, runFor]);
 
     const compactContext = useCallback(async () => {
         const originNamespace = namespaceRef.current;
@@ -929,7 +965,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         error: run.error,
         canRetry: Boolean(run.lastSent) && !run.dispatched,
         turnStatus: run.turnStatus,
-        handledProposals,
+        handledProposals: effectiveHandledProposals,
         markProposalHandled,
         markProposalDismissed,
         runScriptProposal,

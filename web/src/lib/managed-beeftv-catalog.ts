@@ -49,6 +49,7 @@ export function mergeManagedBeefTVCatalog(
             hasApiKey: serverBeef.hasApiKey,
             hasSecretKey: serverBeef.hasSecretKey,
             baseUrl: serverBeef.baseUrl || channel.baseUrl,
+            ...(serverBeef.referenceAssetOrigin !== undefined ? { referenceAssetOrigin: serverBeef.referenceAssetOrigin } : {}),
         };
     });
     if (serverBeef && !found) {
@@ -69,7 +70,15 @@ export function mergeManagedBeefTVCatalog(
             : {}),
         ...(mergedPreferences ? { userModelPreferences: mergedPreferences } : {}),
     };
-    return withChannels(base, channels);
+    const merged = withChannels(base, channels);
+    // Preserve legacy root mirrors when already set so silent catalog reloads
+    // (which skip autosave writeback) never diverge in memory from disk.
+    return {
+        ...merged,
+        baseUrl: current.baseUrl || merged.baseUrl,
+        apiKey: current.apiKey || merged.apiKey,
+        apiFormat: current.apiFormat || merged.apiFormat,
+    };
 }
 
 export function withChannels(config: AiConfig, channels: ModelChannel[]): AiConfig {

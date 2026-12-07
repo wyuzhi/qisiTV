@@ -18,6 +18,20 @@ export function isDesktopShellOrigin(location: DesktopLocationLike | null | unde
     return host === "wails.localhost" || host.startsWith("wails.localhost:");
 }
 
+let secondaryDesktopWindowFlag = false;
+
+export function markSecondaryDesktopWindow(active: boolean) {
+    secondaryDesktopWindowFlag = Boolean(active);
+}
+
+export function isSecondaryDesktopWindowRuntime(): boolean {
+    return secondaryDesktopWindowFlag;
+}
+
+export function isManagedDesktopWindowOrigin(location: DesktopLocationLike | null | undefined = readWindowLocation()): boolean {
+    return isDesktopShellOrigin(location) || secondaryDesktopWindowFlag;
+}
+
 export function hasDesktopAppBinding(desktopApp: unknown = typeof window !== "undefined" ? window.go?.main?.DesktopApp : undefined): boolean {
     return desktopApp != null && typeof desktopApp === "object";
 }

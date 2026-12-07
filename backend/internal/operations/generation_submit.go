@@ -80,6 +80,7 @@ const (
 	GenerationOrderPending   GenerationOrderStatus = "pending"
 	GenerationOrderApproved  GenerationOrderStatus = "approved"
 	GenerationOrderSubmitted GenerationOrderStatus = "submitted"
+	GenerationOrderDismissed GenerationOrderStatus = "dismissed"
 )
 
 type GenerationOrderTargetView struct {
@@ -122,6 +123,8 @@ type GenerationOrder struct {
 	SourceTurnID        string                      `json:"sourceTurnId,omitempty"`
 	SessionID           string                      `json:"sessionId,omitempty"`
 	EstimatedCNY        *float64                    `json:"estimatedCny,omitempty"`
+	UnquotedCount       int                         `json:"unquotedCount,omitempty"`
+	DismissedReason     string                      `json:"dismissedReason,omitempty"`
 	TaskIDs             []string                    `json:"taskIds,omitempty"`
 	Regenerate          bool                        `json:"regenerate,omitempty"`
 	ContinuationID      string                      `json:"continuationId,omitempty"`
@@ -285,6 +288,9 @@ func admitGeneration(ctx *Context, raw json.RawMessage, mode generationAdmission
 			if order.CallerKind == CallerAssistant || strings.TrimSpace(order.SourceTurnID) != "" {
 				return nil, PermissionDenied("generation_approval_required", "内置助手的生成方案需由用户在界面确认或通过 beeftv approve 批准，外部客户端不能直接提交")
 			}
+			if order.Status == GenerationOrderDismissed {
+				return nil, Conflict("generation_order_dismissed", "这张生成单已取消或已被新方案替换，不能继续提交，请重新提出生成单", nil)
+			}
 			existingOrder = order
 		}
 		switch approvalMode {
@@ -313,7 +319,7 @@ func admitGeneration(ctx *Context, raw json.RawMessage, mode generationAdmission
 					"taskIds":      existingOrder.TaskIDs,
 				}, nil
 			}
-			if existingOrder.Status == GenerationOrderPending && mode != generationRegenerate {
+			if existingOrder.Status != GenerationOrderApproved && !(mode == generationRegenerate && existingOrder.Status == GenerationOrderPending) {
 				hint := existingOrder.ProposalID
 				return nil, PermissionDenied("generation_approval_required", "当前凭据设为「每次问我」，请先在 BeefTV 界面确认或运行 beeftv approve "+hint+" 批准生成单；Agent 自身凭据不能自批")
 			}

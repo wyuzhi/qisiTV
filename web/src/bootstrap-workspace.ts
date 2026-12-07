@@ -1,4 +1,5 @@
 import { bootstrapDesktopRuntime } from "@/services/desktop-runtime";
+import { hydrateSecondaryDesktopWindowMeta } from "@/services/desktop-window";
 import { appPathname } from "@/lib/app-routing";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
 import { setWorkspaceStorageScope } from "@/lib/user-scope";
@@ -19,6 +20,7 @@ import {
 
 export async function ensureWorkspaceStorageHydrated(options?: { retry?: boolean }): Promise<WorkspaceBootstrapPayload> {
     await bootstrapDesktopRuntime(options?.retry ? { retry: true } : undefined);
+    await hydrateSecondaryDesktopWindowMeta().catch(() => null);
     const payload = await getWorkspaceBootstrap();
     // Store modules automatically hydrate on import. Select this document's
     // durable workspace before they can read another window's last scope.

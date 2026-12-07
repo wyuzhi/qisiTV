@@ -32,7 +32,7 @@ const canvasSnapshotSummaryColumns = "id, canvas_id, user_id, revision, title, n
 
 func (r *Repository) CanvasProjectMetadata(userID, id string) (*model.CanvasProject, error) {
 	var project model.CanvasProject
-	err := r.db.Omit("payload_json").Where("id = ? AND user_id = ?", id, userID).First(&project).Error
+	err := r.reader().Omit("payload_json").Where("id = ? AND user_id = ?", id, userID).First(&project).Error
 	return &project, err
 }
 
@@ -40,20 +40,20 @@ func (r *Repository) CanvasProjectRevision(userID, id string) (int64, error) {
 	var row struct {
 		Revision int64
 	}
-	err := r.db.Model(&model.CanvasProject{}).Select("revision").Where("id = ? AND user_id = ?", id, userID).Take(&row).Error
+	err := r.reader().Model(&model.CanvasProject{}).Select("revision").Where("id = ? AND user_id = ?", id, userID).Take(&row).Error
 	return row.Revision, err
 }
 
 func (r *Repository) CanvasSnapshots(userID, canvasID string, limit int) ([]model.CanvasSnapshot, error) {
 	items := []model.CanvasSnapshot{}
-	err := r.db.Select(canvasSnapshotSummaryColumns).Where("user_id = ? AND canvas_id = ?", userID, canvasID).
+	err := r.reader().Select(canvasSnapshotSummaryColumns).Where("user_id = ? AND canvas_id = ?", userID, canvasID).
 		Order("revision DESC").Limit(limit).Find(&items).Error
 	return items, err
 }
 
 func (r *Repository) CanvasSnapshot(userID, canvasID, id string) (*model.CanvasSnapshot, error) {
 	var item model.CanvasSnapshot
-	err := r.db.Where("id = ? AND user_id = ? AND canvas_id = ?", id, userID, canvasID).First(&item).Error
+	err := r.reader().Where("id = ? AND user_id = ? AND canvas_id = ?", id, userID, canvasID).First(&item).Error
 	return &item, err
 }
 

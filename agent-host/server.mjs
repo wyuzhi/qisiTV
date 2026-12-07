@@ -321,7 +321,9 @@ const durable = createDurableSessionStore({
   },
   authorizeTurn: async ({canvasId, turnId,sessionId}) => {
     const state = await ops.opsRequest('GET', `/assistant/runtime/turns/${encodeURIComponent(turnId)}`);
-    if(sessionId && state.open) await ops.opsRequest('POST',`/assistant/runtime/turns/${encodeURIComponent(turnId)}/bind-session`,{sessionId});
+    if (sessionId && state.open && state.durableSessionId !== sessionId) {
+      await ops.opsRequest('POST', `/assistant/runtime/turns/${encodeURIComponent(turnId)}/bind-session`, {sessionId});
+    }
     if (state.canvasId !== canvasId) throw Object.assign(new Error('turn_not_open'), {reason:'turn_not_open', details:state});
     return state;
   },

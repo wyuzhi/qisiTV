@@ -134,10 +134,23 @@ function comparableChannel(channel: AiConfig["channels"][number]) {
 function comparableConfig(config: AiConfig) {
     // Managed credentials/profiles on pinned beeftv and redacted BYOK secrets
     // returned by GET /workspace/model-config must not trigger false mismatches.
-    const { models: _m, imageModels: _im, videoModels: _vm, textModels: _tm, audioModels: _am, apiKey: rootApiKey, ...rest } = config;
+    // Once channels are present, legacy root baseUrl/apiFormat/apiKey mirrors are
+    // ignored because every channel's own config is compared below.
+    const {
+        models: _m,
+        imageModels: _im,
+        videoModels: _vm,
+        textModels: _tm,
+        audioModels: _am,
+        apiKey: rootApiKey,
+        baseUrl: rootBaseUrl,
+        apiFormat: rootApiFormat,
+        ...rest
+    } = config;
+    const hasChannels = config.channels.length > 0;
     return canonicalize({
         ...rest,
-        hasRootApiKey: Boolean(rootApiKey?.trim()),
+        ...(hasChannels ? {} : { baseUrl: rootBaseUrl, apiFormat: rootApiFormat, hasRootApiKey: Boolean(rootApiKey?.trim()) }),
         channels: config.channels.map(comparableChannel),
     });
 }

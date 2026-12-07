@@ -40,12 +40,19 @@ export function useAssistantHostStatus(open: boolean) {
         const scheduleNext = (nextStatus: AgentHostStatus | null) => {
             if (cancelled) return;
             clearTimer();
-            const delay = isAssistantTransientReason(nextStatus?.reason) ? 2000 : 15000;
+            const delay = isAssistantTransientReason(nextStatus?.reason)
+                ? 2000
+                : nextStatus?.available
+                    ? 30000
+                    : 15000;
             timer = setTimeout(refresh, delay);
         };
         const refresh = () => {
             if (cancelled || inFlight) return;
             clearTimer();
+            if (typeof document !== "undefined" && document.hidden) {
+                return;
+            }
             inFlight = true;
             const controller = new AbortController();
             activeController = controller;
@@ -73,11 +80,22 @@ export function useAssistantHostStatus(open: boolean) {
                     scheduleNext(settledStatus);
                 });
         };
+        const onVisibilityChange = () => {
+            if (!cancelled && typeof document !== "undefined" && !document.hidden) {
+                refresh();
+            }
+        };
         rescheduleRef.current = () => scheduleNext(statusRef.current);
+        if (typeof document !== "undefined") {
+            document.addEventListener("visibilitychange", onVisibilityChange);
+        }
         refresh();
         return () => {
             cancelled = true;
             rescheduleRef.current = null;
+            if (typeof document !== "undefined") {
+                document.removeEventListener("visibilitychange", onVisibilityChange);
+            }
             activeController?.abort();
             clearTimer();
         };

@@ -44,7 +44,7 @@ func (r *Repository) UserAssetsPage(userID string, page int, pageSize int, filte
 	var assets []model.Asset
 	var total int64
 	// 统一素材库同时包含媒体、文本与主体卡（entity），列表与 facets 保持同一口径。
-	query := userAssetFilteredQuery(r.db.Model(&model.Asset{}).Where("user_id = ?", userID), userID, filter, true)
+	query := userAssetFilteredQuery(r.reader().Model(&model.Asset{}).Where("user_id = ?", userID), userID, filter, true)
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err
 	}
@@ -60,7 +60,7 @@ func (r *Repository) UserAssetFacets(userID string, status string, personal ...b
 func (r *Repository) UserAssetFacetsForFilter(userID string, filter UserAssetPageFilter) ([]UserAssetFacetRow, []UserAssetFacetRow, []UserAssetFacetRow, error) {
 	baseScope := UserAssetPageFilter{Status: filter.Status, Personal: filter.Personal}
 	base := func() *gorm.DB {
-		return userAssetFilteredQuery(r.db.Model(&model.Asset{}).Where("user_id = ?", userID), userID, baseScope, false)
+		return userAssetFilteredQuery(r.reader().Model(&model.Asset{}).Where("user_id = ?", userID), userID, baseScope, false)
 	}
 	var kindRows []UserAssetFacetRow
 	if err := base().Select("kind AS key, COUNT(*) AS count").Group("kind").Scan(&kindRows).Error; err != nil {
@@ -81,7 +81,7 @@ func (r *Repository) UserAssetFacetsForFilter(userID string, filter UserAssetPag
 	}
 	var folderRows []UserAssetFacetRow
 	if err := userAssetFilteredQuery(
-		r.db.Model(&model.Asset{}).Where("user_id = ?", userID),
+		r.reader().Model(&model.Asset{}).Where("user_id = ?", userID),
 		userID,
 		folderScope,
 		true,
@@ -94,7 +94,7 @@ func (r *Repository) UserAssetFacetsForFilter(userID string, filter UserAssetPag
 func (r *Repository) UserAssetQuickFilterCounts(userID string, personal ...bool) (favorite int64, recent int64, err error) {
 	personalOnly := len(personal) > 0 && personal[0]
 	base := func() *gorm.DB {
-		return r.db.Model(&model.Asset{}).Where("user_id = ?", userID)
+		return r.reader().Model(&model.Asset{}).Where("user_id = ?", userID)
 	}
 	if err := userAssetFilteredQuery(base(), userID, UserAssetPageFilter{Status: "active", Favorite: true, Personal: personalOnly}, false).Count(&favorite).Error; err != nil {
 		return 0, 0, err
@@ -110,7 +110,7 @@ func (r *Repository) UserAssetProjectCounts(userID string, personal ...bool) ([]
 	expr := userAssetProjectLabelSQL()
 	var rows []UserAssetFacetRow
 	err := userAssetFilteredQuery(
-		r.db.Model(&model.Asset{}).Where("user_id = ?", userID),
+		r.reader().Model(&model.Asset{}).Where("user_id = ?", userID),
 		userID,
 		UserAssetPageFilter{Status: "active", Personal: personalOnly},
 		false,
@@ -121,7 +121,7 @@ func (r *Repository) UserAssetProjectCounts(userID string, personal ...bool) ([]
 func (r *Repository) UserAssetGeneratedCounts(userID string) (total int64, kindRows []UserAssetFacetRow, err error) {
 	base := func() *gorm.DB {
 		return userAssetFilteredQuery(
-			r.db.Model(&model.Asset{}).Where("user_id = ?", userID),
+			r.reader().Model(&model.Asset{}).Where("user_id = ?", userID),
 			userID,
 			UserAssetPageFilter{Status: "active", Generated: true},
 			false,

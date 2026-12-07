@@ -154,7 +154,7 @@ export type GenerationOrder = {
     callerKind: "manual" | "assistant" | "external";
     callerClient?: string;
     approvalMode: "ask" | "caller" | "auto";
-    status: "pending" | "approved" | "submitted" | "rejected";
+    status: "pending" | "approved" | "submitted" | "dismissed" | "rejected";
     approvedBy?: string;
     approvedAt?: string;
     kind: "image" | "video" | "audio" | "mixed";
@@ -323,6 +323,7 @@ export type AssistantActiveSummaryResponse = {
     pendingApprovals: AssistantPendingApproval[];
     activeTasks?: CanvasActiveTaskSummary[];
     hostReachable?: boolean;
+    projectsFingerprint?: string;
 };
 
 export type AssistantPendingApproval = {

@@ -496,4 +496,214 @@ describe("workspace multi-project store & helpers", () => {
             server.stop(true);
         }
     });
+
+    test("tracks projectsFingerprint changes and records decidedProposals on approval triage", async () => {
+        const { useCanvasStore } = await import("@/stores/canvas/use-canvas-store");
+        let fingerprint = "fp-initial";
+        let canvasListCalls = 0;
+        let backendProjects: Array<{ id: string; title: string; revision: number; updatedAt: string }> = [
+            { id: "c-1", title: "初始项目", revision: 1, updatedAt: "2026-12-06T00:00:00Z" },
+        ];
+        const server = Bun.serve({
+            port: 0,
+            async fetch(req) {
+                const url = new URL(req.url);
+                if (url.pathname === "/api/assistant/ui-session") {
+                    return Response.json({ code: 0, data: { token: "ui-test-token" } });
+                }
+                if (url.pathname === "/api/assistant/active-summary") {
+                    return Response.json({
+                        code: 0,
+                        data: {
+                            sessions: [],
+                            pendingApprovals: [
+                                {
+                                    proposalId: "gp-order-1",
+                                    canvasId: "c-1",
+                                    opName: "canvas.generation.order",
+                                    kind: "image",
+                                    estimatedCny: 0.2,
+                                    summary: "生成 1 张图片",
+                                },
+                            ],
+                            activeTasks: [],
+                            hostReachable: true,
+                            projectsFingerprint: fingerprint,
+                        },
+                    });
+                }
+                if (url.pathname === "/api/assistant/approvals/gp-order-1/decide" && req.method === "POST") {
+                    return Response.json({
+                        code: 0,
+                        data: { approval: { proposalId: "gp-order-1", status: "rejected" }, signaled: true },
+                    });
+                }
+                if (url.pathname === "/api/assistant/generation-orders") {
+                    return Response.json({
+                        code: 0,
+                        data: {
+                            orders: [
+                                { proposalId: "gp-order-submitted", status: "submitted" },
+                                { proposalId: "gp-order-dismissed", status: "dismissed" },
+                                { proposalId: "gp-order-still-pending", status: "pending" },
+                            ],
+                        },
+                    });
+                }
+                if (url.pathname === "/api/canvas-projects") {
+                    canvasListCalls += 1;
+                    return Response.json({ code: 0, data: { projects: backendProjects, hasMore: false } });
+                }
+                if (url.pathname.startsWith("/api/canvas-projects/")) {
+                    const id = decodeURIComponent(url.pathname.slice("/api/canvas-projects/".length));
+                    const found = backendProjects.find((p) => p.id === id);
+                    if (!found) {
+                        return Response.json({ code: 404, msg: "not found" }, { status: 404 });
+                    }
+                    return Response.json({ code: 0, data: { project: { ...found, nodes: [], connections: [] } } });
+                }
+                return new Response("not found", { status: 404 });
+            },
+        });
+        configureApiRuntime(`http://127.0.0.1:${server.port}/api`, "");
+        try {
+            useCanvasStore.setState({ projects: [] });
+            useWorkspaceMultiProjectStore.setState({
+                sessionsByCanvas: {},
+                activeTasksByCanvas: {},
+                pendingApprovals: [],
+                unreadCompletedIds: [],
+                decidingProposalIds: {},
+                decidedProposals: {},
+                hostDegraded: false,
+                lastActiveCanvasId: "",
+                lastProjectsFingerprint: "",
+                lastSignature: "",
+            });
+            const store = useWorkspaceMultiProjectStore.getState();
+            await store.refreshSummary({ activeCanvasId: "c-1" });
+            await new Promise((resolve) => setTimeout(resolve, 60));
+            expect(useWorkspaceMultiProjectStore.getState().lastProjectsFingerprint).toBe("fp-initial");
+            expect(useWorkspaceMultiProjectStore.getState().pendingApprovals[0]?.proposalId).toBe("gp-order-1");
+            expect(useCanvasStore.getState().projects.map((p) => p.id)).toEqual(["c-1"]);
+
+            const outcome = await store.decideApprovalInPlace("gp-order-1", "reject");
+            expect(outcome).toEqual({ ok: true, signaled: true });
+            expect(useWorkspaceMultiProjectStore.getState().decidedProposals["gp-order-1"]).toBe("reject");
+
+            await store.syncCanvasOrderDecisions("c-1");
+            expect(useWorkspaceMultiProjectStore.getState().decidedProposals["gp-order-submitted"]).toBe("approve");
+            expect(useWorkspaceMultiProjectStore.getState().decidedProposals["gp-order-dismissed"]).toBe("reject");
+            expect(useWorkspaceMultiProjectStore.getState().decidedProposals["gp-order-still-pending"]).toBeUndefined();
+
+            // Simulate create + rename arriving back-to-back while sync is running.
+            backendProjects = [
+                { id: "c-1", title: "初始项目", revision: 1, updatedAt: "2026-12-06T00:00:00Z" },
+                { id: "c-2", title: "新窗口项目", revision: 1, updatedAt: "2026-12-06T00:01:00Z" },
+            ];
+            fingerprint = "fp-after-new-project";
+            const beforeCalls = canvasListCalls;
+            await store.refreshSummary({ activeCanvasId: "c-1" });
+            backendProjects = [
+                { id: "c-1", title: "改名后项目", revision: 2, updatedAt: "2026-12-06T00:02:00Z" },
+                { id: "c-2", title: "新窗口项目", revision: 1, updatedAt: "2026-12-06T00:01:00Z" },
+            ];
+            fingerprint = "fp-after-rename";
+            await store.refreshSummary({ activeCanvasId: "c-1" });
+            await new Promise((resolve) => setTimeout(resolve, 80));
+            expect(useWorkspaceMultiProjectStore.getState().lastProjectsFingerprint).toBe("fp-after-rename");
+            expect(canvasListCalls).toBeGreaterThanOrEqual(beforeCalls + 1);
+            expect(useCanvasStore.getState().projects.map((p) => p.id).sort()).toEqual(["c-1", "c-2"]);
+
+            // Authoritative delete of all projects evicts the last project via verifyEmpty + per-ID 404.
+            backendProjects = [];
+            fingerprint = "fp-empty";
+            await store.refreshSummary({ activeCanvasId: "" });
+            await new Promise((resolve) => setTimeout(resolve, 80));
+            expect(useWorkspaceMultiProjectStore.getState().lastProjectsFingerprint).toBe("fp-empty");
+            expect(useCanvasStore.getState().projects).toEqual([]);
+        } finally {
+            configureApiRuntime("/api", "");
+            server.stop(true);
+        }
+    });
+
+    test("hydrates on first non-empty fingerprint even with no active references and refreshes vanished sibling orders", async () => {
+        const { useCanvasStore } = await import("@/stores/canvas/use-canvas-store");
+        let pendingApprovals: Array<{ proposalId: string; canvasId: string; opName: string }> = [];
+        let orderStatus: "pending" | "dismissed" = "pending";
+        const server = Bun.serve({
+            port: 0,
+            async fetch(req) {
+                const url = new URL(req.url);
+                if (url.pathname === "/api/assistant/ui-session") {
+                    return Response.json({ code: 0, data: { token: "ui-test-token" } });
+                }
+                if (url.pathname === "/api/assistant/active-summary") {
+                    return Response.json({
+                        code: 0,
+                        data: {
+                            sessions: [],
+                            pendingApprovals,
+                            activeTasks: [],
+                            hostReachable: true,
+                            projectsFingerprint: "fp-fresh-window",
+                        },
+                    });
+                }
+                if (url.pathname === "/api/canvas-projects") {
+                    return Response.json({
+                        code: 0,
+                        data: {
+                            projects: [{ id: "c-new", title: "启动期新建项目", revision: 1, updatedAt: "2026-12-06T00:00:00Z" }],
+                            hasMore: false,
+                        },
+                    });
+                }
+                if (url.pathname === "/api/assistant/generation-orders") {
+                    return Response.json({
+                        code: 0,
+                        data: { orders: [{ proposalId: "gp-sibling-1", status: orderStatus }] },
+                    });
+                }
+                return new Response("not found", { status: 404 });
+            },
+        });
+        configureApiRuntime(`http://127.0.0.1:${server.port}/api`, "");
+        try {
+            useCanvasStore.setState({ projects: [] });
+            useWorkspaceMultiProjectStore.setState({
+                sessionsByCanvas: {},
+                activeTasksByCanvas: {},
+                pendingApprovals: [],
+                unreadCompletedIds: [],
+                decidingProposalIds: {},
+                decidedProposals: {},
+                hostDegraded: false,
+                lastActiveCanvasId: "",
+                lastProjectsFingerprint: "",
+                lastSignature: "",
+            });
+            const store = useWorkspaceMultiProjectStore.getState();
+            // First poll with zero active sessions/tasks/approvals still hydrates c-new.
+            await store.refreshSummary({ activeCanvasId: "" });
+            await new Promise((resolve) => setTimeout(resolve, 60));
+            expect(useWorkspaceMultiProjectStore.getState().lastProjectsFingerprint).toBe("fp-fresh-window");
+            expect(useCanvasStore.getState().projects.map((p) => p.id)).toEqual(["c-new"]);
+
+            // Sibling window sees gp-sibling-1 pending, then it vanishes (dismissed in another window) -> auto-syncs order status.
+            pendingApprovals = [{ proposalId: "gp-sibling-1", canvasId: "c-new", opName: "canvas.generation.order" }];
+            await store.refreshSummary({ activeCanvasId: "c-new" });
+            expect(useWorkspaceMultiProjectStore.getState().decidedProposals["gp-sibling-1"]).toBeUndefined();
+
+            orderStatus = "dismissed";
+            pendingApprovals = [];
+            await store.refreshSummary({ activeCanvasId: "c-new" });
+            await new Promise((resolve) => setTimeout(resolve, 60));
+            expect(useWorkspaceMultiProjectStore.getState().decidedProposals["gp-sibling-1"]).toBe("reject");
+        } finally {
+            configureApiRuntime("/api", "");
+            server.stop(true);
+        }
+    });
 });

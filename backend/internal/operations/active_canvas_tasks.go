@@ -1,6 +1,8 @@
 package operations
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"sort"
 	"strings"
 
@@ -68,4 +70,33 @@ func ListActiveCanvasTaskCountsInTx(tx *gorm.DB, userID string) ([]ActiveCanvasT
 		out = append(out, *byCanvas[cid])
 	}
 	return out, nil
+}
+
+// CanvasProjectsFingerprintInTx computes a compact digest of (id, title) across
+// a user's canvas projects so sibling windows detect newly created, renamed, or
+// deleted projects without waking on every in-canvas node drag or autosave.
+func CanvasProjectsFingerprintInTx(tx *gorm.DB, userID string) (string, error) {
+	cleanUser := strings.TrimSpace(userID)
+	if tx == nil || cleanUser == "" {
+		return "", nil
+	}
+	var rows []struct {
+		ID    string
+		Title string
+	}
+	if err := tx.Model(&model.CanvasProject{}).
+		Select("id, title").
+		Where("user_id = ?", cleanUser).
+		Order("id ASC").
+		Scan(&rows).Error; err != nil {
+		return "", AsError(err)
+	}
+	h := sha256.New()
+	for _, row := range rows {
+		h.Write([]byte(row.ID))
+		h.Write([]byte{0})
+		h.Write([]byte(row.Title))
+		h.Write([]byte{'\n'})
+	}
+	return hex.EncodeToString(h.Sum(nil)[:8]), nil
 }

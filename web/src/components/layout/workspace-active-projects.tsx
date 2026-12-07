@@ -1,11 +1,12 @@
-import { Dropdown, type MenuProps } from "antd";
-import { ArrowUpRight, Check, ChevronDown, Clock, Layers, MessageSquare } from "lucide-react";
+import { App, Dropdown, type MenuProps } from "antd";
+import { ArrowUpRight, Check, ChevronDown, Clock, ExternalLink, Layers, MessageSquare } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 import { canvasWorkspaceProjectId, listCanvasWorkspaceProjectRoots } from "@/lib/canvas/canvas-workspace-project";
 import { scopedLocalStorage } from "@/lib/user-scope";
 import { isCanvasEditorPath } from "@/lib/workspace-routes";
+import { openWorkspaceWindowWithFeedback } from "@/services/desktop-window";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import {
     buildProjectMemberCanvasMap,
@@ -139,6 +140,7 @@ export function WorkspaceActiveProjects({
     collapsed: boolean;
     onNavigate: () => void;
 }) {
+    const { message } = App.useApp();
     const navigate = useNavigate();
     const { pathname, search } = useLocation();
     const [groupBy, setGroupBy] = useState<SidebarProjectGroupBy>(readStoredGroupBy);
@@ -235,6 +237,14 @@ export function WorkspaceActiveProjects({
             return;
         }
         void navigate(`/canvas/${encodeURIComponent(targetCanvasId)}`);
+    };
+
+    const handleOpenProjectInNewWindow = (targetCanvasId: string, title: string) => {
+        markCanvasVisited(targetCanvasId);
+        void openWorkspaceWindowWithFeedback(
+            { path: `/canvas/${encodeURIComponent(targetCanvasId)}`, title },
+            message,
+        );
     };
 
     const handleChangeGroupBy = (next: SidebarProjectGroupBy) => {
@@ -362,6 +372,15 @@ export function WorkspaceActiveProjects({
                                                     <span className="workspace-active-project-title">{label}</span>
                                                 </button>
                                                 <div className="workspace-active-project-trail">
+                                                    <button
+                                                        type="button"
+                                                        className="workspace-active-project-canvas-btn"
+                                                        aria-label={`在新窗口打开 ${label}`}
+                                                        title="在新窗口打开"
+                                                        onClick={() => handleOpenProjectInNewWindow(targetCanvasId, label)}
+                                                    >
+                                                        <ExternalLink className="size-3.5" strokeWidth={1.8} />
+                                                    </button>
                                                     <button
                                                         type="button"
                                                         className="workspace-active-project-canvas-btn"

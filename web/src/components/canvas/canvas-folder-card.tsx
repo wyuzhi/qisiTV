@@ -20,6 +20,7 @@ type CanvasFolderCardProps = {
     onDownloadMedia?: () => void | Promise<void>;
     onExport?: () => void | Promise<void>;
     onDelete?: () => void;
+    onOpenInNewWindow?: () => void;
     onClick: () => void;
     onCoverError: (error: string) => void;
     onPrefetch?: () => void;
@@ -27,7 +28,7 @@ type CanvasFolderCardProps = {
 };
 
 /** 画布库中的文件夹封面：单一卡片表面承载预览和信息，避免相邻卡片互相侵入。 */
-export function CanvasFolderCard({ project, folders = [], onMoveToFolder, onDuplicate, onDownloadMedia, onExport, onDelete, onClick, onCoverError, onPrefetch, opening = false }: CanvasFolderCardProps) {
+export function CanvasFolderCard({ project, folders = [], onMoveToFolder, onDuplicate, onDownloadMedia, onExport, onDelete, onOpenInNewWindow, onClick, onCoverError, onPrefetch, opening = false }: CanvasFolderCardProps) {
     const { message } = App.useApp();
     const renameProject = useCanvasStore((state) => state.renameProject);
     const selectedIds = useCanvasUiStore((state) => state.selectedProjectIds);
@@ -165,6 +166,7 @@ export function CanvasFolderCard({ project, folders = [], onMoveToFolder, onDupl
                         onClick: ({ domEvent }) => domEvent.stopPropagation(),
                         items: [
                             { key: "open", label: "打开", onClick: onClick },
+                            ...(onOpenInNewWindow ? [{ key: "open-new-window", label: "在新窗口打开", onClick: onOpenInNewWindow }] : []),
                             { key: "rename", label: "重命名", onClick: () => startEditing(project.id, project.title) },
                             { key: "cover", label: "修改封面", onClick: () => coverInputRef.current?.click() },
                             { key: "duplicate", label: "创建副本", onClick: () => void onDuplicate?.() },

@@ -334,6 +334,7 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		result["regenerate"] = true
 	}
 	var proposedTargets []GenerationTarget
+	orderEstimateSummary := orderEstimate.Summary
 	if len(args.ProductionNodeIDs) > 0 {
 		targets, err := GenerationTargetsForUser(ctx.Domain, ctx.UserID, doc, args.ProductionNodeIDs, extResolver)
 		if err != nil {
@@ -350,6 +351,7 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		}
 		proposedTargets = targets
 		productionEstimate := EstimateGenerationCost(ctx.Domain, estimateGenerationTargets(owned, targets))
+		orderEstimateSummary = productionEstimate.Summary
 		if productionEstimate.Summary.Amount > suggestedBase {
 			suggestedBase = productionEstimate.Summary.Amount
 		}
@@ -372,6 +374,11 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 			proposedTargets = fallbackTargets
 		}
 	}
+	var orderEstimatedCNY *float64
+	if orderEstimateSummary.Priced > 0 || orderEstimateSummary.Amount > 0 {
+		v := roundCNY(orderEstimateSummary.Amount)
+		orderEstimatedCNY = &v
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	order := GenerationOrder{
 		OrderID:             proposalID,
@@ -393,12 +400,19 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		Targets:             proposedTargets,
 		TargetViews:         BuildGenerationOrderTargetViews(ctx.Domain, proposedTargets),
 		SourceTurnID:        strings.TrimSpace(ctx.TurnID),
+		EstimatedCNY:        orderEstimatedCNY,
+		UnquotedCount:       orderEstimateSummary.Unknown,
 		Regenerate:          args.Regenerate,
 		CreatedAt:           now,
 		UpdatedAt:           now,
 	}
 	if !ctx.Caller.ReadOnly {
 		if orderRecorder, ok := ctx.Domain.(GenerationOrderRecorder); ok {
+			if ctx.DB() != nil {
+				if err := SupersedePendingGenerationOrdersInTx(ctx.DB(), ctx.UserID, args.CanvasID, ctx.Caller.Kind, proposalID); err != nil {
+					return nil, AsError(err)
+				}
+			}
 			if err := orderRecorder.RecordGenerationOrder(ctx.UserID, order); err != nil {
 				return nil, AsError(err)
 			}

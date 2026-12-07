@@ -60,6 +60,7 @@ type canvasChangeHub struct {
 
 type Repository struct {
 	db             *gorm.DB
+	readDB         *gorm.DB
 	singleProcess  bool
 	taskHooks      *taskChangeHub
 	canvasHooks    *canvasChangeHub
@@ -149,6 +150,30 @@ func (r *Repository) DB() *gorm.DB {
 	return r.db
 }
 
+// SetReadDB attaches an optional read-only SQLite connection pool (WAL mode)
+// for concurrent hot-path reads. Transactional repositories always bypass it.
+func (r *Repository) SetReadDB(db *gorm.DB) {
+	if r != nil {
+		r.readDB = db
+	}
+}
+
+// ReadDB returns the read-only pool when available outside a transaction,
+// otherwise falling back to the primary connection.
+func (r *Repository) ReadDB() *gorm.DB {
+	return r.reader()
+}
+
+func (r *Repository) reader() *gorm.DB {
+	if r == nil {
+		return nil
+	}
+	if r.readDB == nil || r.HoldsTransaction() {
+		return r.db
+	}
+	return r.readDB
+}
+
 // WithTx 返回绑定到同一事务的仓储，使领域写入与操作记录一起提交。
 // 这是操作层幂等能成立的前提：不做内存去重，也不用第二个数据库假装满足。
 func (r *Repository) WithTx(tx *gorm.DB) *Repository {
@@ -186,8 +211,13 @@ func New(db *gorm.DB) *Repository {
 }
 
 func (r *Repository) WithContext(ctx context.Context) *Repository {
+	var readDB *gorm.DB
+	if r.readDB != nil {
+		readDB = r.readDB.WithContext(ctx)
+	}
 	return &Repository{
 		db:             r.db.WithContext(ctx),
+		readDB:         readDB,
 		singleProcess:  r.SingleProcess(),
 		taskHooks:      r.taskHooks,
 		canvasHooks:    r.canvasHooks,

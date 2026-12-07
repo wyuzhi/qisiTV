@@ -112,6 +112,7 @@ export async function revokeAssistantMandate(mandateId: string) {
 export async function decideAssistantApproval(
     proposalId: string,
     payload: {
+        canvasId?: string;
         decision: "approve" | "reject";
         reason?: string;
         createMandate?: CreateAssistantMandateInput;
@@ -147,6 +148,7 @@ export async function getAssistantActiveSummary(options?: { signal?: AbortSignal
         pendingApprovals: Array.isArray(data?.pendingApprovals) ? data.pendingApprovals : [],
         activeTasks: Array.isArray(data?.activeTasks) ? data.activeTasks : [],
         hostReachable: data?.hostReachable !== false,
+        ...(typeof data?.projectsFingerprint === "string" && data.projectsFingerprint ? { projectsFingerprint: data.projectsFingerprint } : {}),
     };
 }
 

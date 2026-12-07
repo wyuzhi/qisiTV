@@ -6,6 +6,7 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, GripVertical, X } 
 import { useOnboardingStore, onboardingSteps } from "@/stores/use-onboarding-store";
 import { channelHasGenerationCredential, filterModelsByCapability, isBuiltinBeefTVChannel, modelOptionsFromChannels, useConfigStore } from "@/stores/use-config-store";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { isSecondaryDesktopWindow } from "@/services/desktop-window";
 import "./first-creation-guide.css";
 
 const lessons = [
@@ -42,7 +43,7 @@ export function FirstCreationGuide() {
     const ready = step === "official" ? connected : step === "project" ? Boolean(project) : step === "node" ? Boolean(node) : step === "generate" ? Boolean(result) : step === "assets" ? pathname === "/assets" && new URLSearchParams(search).get("tab") === "history" && Boolean(result) : guide.visitedLibrary && Boolean(project) && pathname === `/canvas/${project?.id}`;
 
     useEffect(() => {
-        if (hydrated && !projects.length && guide.status === "new") setWelcome(true);
+        if (hydrated && !projects.length && guide.status === "new" && !isSecondaryDesktopWindow()) setWelcome(true);
     }, [hydrated, projects.length, guide.status]);
     useEffect(() => {
         const open = () => { guide.restart(); setCollapsed(false); setWelcome(true); };

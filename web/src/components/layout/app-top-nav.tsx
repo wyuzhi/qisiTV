@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { App } from "antd";
 import { Link, useLocation, useNavigate } from "react-router";
 import { PanelLeftOpen, Plus } from "lucide-react";
 
@@ -19,6 +20,7 @@ import { useDesktopUpdateBootstrap } from "@/hooks/use-desktop-update";
 import { hasCanvasKeyboardHost } from "@/lib/canvas/canvas-keyboard-scope";
 import { cn } from "@/lib/utils";
 import { isCanvasEditorPath, isSpatialWorkbenchPath } from "@/lib/workspace-routes";
+import { openWorkspaceWindowWithFeedback } from "@/services/desktop-window";
 import { useAppearanceStore } from "@/stores/use-appearance-store";
 import { useSettingsModalStore } from "@/stores/use-settings-modal-store";
 import { resolveActiveCanvasId, useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
@@ -26,6 +28,7 @@ import { resolveActiveCanvasId, useWorkspaceMultiProjectStore } from "@/stores/u
 const WorkspaceCommandPalette = lazy(() => import("@/components/layout/workspace-command-palette").then((module) => ({ default: module.WorkspaceCommandPalette })));
 
 export function AppWorkspaceShell({ children }: { children: ReactNode }) {
+    const { message } = App.useApp();
     const { pathname, search } = useLocation();
     const navigate = useNavigate();
     const [mobileSidebarExpanded, setMobileSidebarExpanded] = useState(false);
@@ -118,6 +121,12 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
                 useSettingsModalStore.getState().openSettings();
                 return;
             }
+            if ((key === "n" || event.code === "KeyN") && event.shiftKey) {
+                if (event.repeat) return;
+                event.preventDefault();
+                void openWorkspaceWindowWithFeedback({ path: "/" }, message);
+                return;
+            }
             if ((key === "\\" || event.code === "Backslash") && !event.shiftKey) {
                 if (event.repeat) return;
                 if (
@@ -150,7 +159,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
         };
         window.addEventListener("keydown", handler);
         return () => window.removeEventListener("keydown", handler);
-    }, [canvasSidebarAllowed, isCanvasRoute]);
+    }, [canvasSidebarAllowed, isCanvasRoute, message]);
 
     useEffect(() => {
         const unsubscribe = window.runtime?.EventsOn?.("desktop:open-settings", () => {
