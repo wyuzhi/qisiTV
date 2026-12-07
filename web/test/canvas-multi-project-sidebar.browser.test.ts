@@ -284,10 +284,20 @@ test("canvas route supports pinnable multi-project left sidebar, displays GPU ge
         await page.keyboard.press("Control+\\");
         expect(await page.locator('[data-canvas-sidebar="open"]').count()).toBe(0);
 
-        // 10. Normal route restores pinned open state, exposes Agent chat quick-jump button, and collapse button closes it.
+        // 10. Normal route restores pinned open state, exposes hover archive + more-options menu (containing Agent chat switch), and collapse button closes it.
         await page.goto(`${server.url}?route=/canvas/proj-gpu&theme=dark`, { waitUntil: "networkidle" });
         await sidebar.waitFor({ state: "visible" });
-        expect(await sidebar.getByRole("button", { name: "切到 Agent 对话 赛博雨夜分镜批量生成" }).count()).toBe(1);
+        const gpuRow = sidebar.locator(".workspace-active-project-row").filter({ hasText: "赛博雨夜分镜批量生成" });
+        await gpuRow.hover();
+        const archiveBtn = sidebar.getByRole("button", { name: "归档项目 赛博雨夜分镜批量生成" });
+        expect(await archiveBtn.count()).toBe(1);
+        expect(await archiveBtn.isDisabled()).toBe(true);
+        const moreBtn = sidebar.getByRole("button", { name: "更多选项 赛博雨夜分镜批量生成" });
+        expect(await moreBtn.count()).toBe(1);
+        await moreBtn.click();
+        await page.locator(".workspace-project-row-dropdown").getByText("切到 Agent 对话").waitFor({ state: "visible" });
+        expect(await page.locator(".workspace-project-row-dropdown").getByText("在新窗口打开").count()).toBe(1);
+        await page.keyboard.press("Escape");
         await sidebar.getByRole("button", { name: "收起侧栏" }).click();
         await page.waitForFunction(() => document.querySelectorAll('[data-canvas-sidebar="open"]').length === 0);
     } finally {

@@ -539,7 +539,7 @@ func registerUserDataRoutes(r *gin.RouterGroup, owners workspaceOwners, canvasDa
 				fail(c, http.StatusBadRequest, pageErr)
 				return
 			}
-			result, pageErr := canvasData.UserCanvasProjectsPage(user.ID, page, pageSize, c.Query("projectId"), c.Query("q"), c.Query("sort"))
+			result, pageErr := canvasData.UserCanvasProjectsPageFiltered(user.ID, page, pageSize, c.Query("projectId"), c.Query("q"), c.Query("sort"), c.Query("archived"))
 			if pageErr != nil {
 				failService(c, pageErr)
 				return
@@ -675,6 +675,27 @@ func registerUserDataRoutes(r *gin.RouterGroup, owners workspaceOwners, canvasDa
 			return
 		}
 		ok(c, gin.H{"project": project})
+	})
+	r.PATCH("/canvas-projects/:id/archive", func(c *gin.Context) {
+		user, err := currentUser(c, owners)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4<<10)
+		var req struct {
+			Archived *bool `json:"archived"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil || req.Archived == nil {
+			fail(c, http.StatusBadRequest, kernel.BadAuthRequest("请提供有效的 archived 参数"))
+			return
+		}
+		project, archivedIDs, err := canvasData.SetUserCanvasProjectArchived(user.ID, c.Param("id"), *req.Archived)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, gin.H{"project": project, "archivedIds": archivedIDs, "archivedAt": project.ArchivedAt})
 	})
 	r.DELETE("/canvas-projects/:id", func(c *gin.Context) {
 		user, err := currentUser(c, owners)

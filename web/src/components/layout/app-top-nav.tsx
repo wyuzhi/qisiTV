@@ -5,6 +5,7 @@ import { PanelLeftOpen, Plus } from "lucide-react";
 
 import { BrandLogoFrame } from "@/components/brand/brand-logo";
 import { WorkspaceSettingsModalHost } from "@/components/account-settings/account-settings-modal";
+import { WorkspaceArchiveToastHost } from "@/components/layout/workspace-archive-toast";
 import { WorkspaceSidebarNav } from "@/components/layout/workspace-sidebar-nav";
 import {
     canShowCanvasSidebar,
@@ -264,6 +265,7 @@ export function AppWorkspaceShell({ children }: { children: ReactNode }) {
 
                 {paletteOpen ? <Suspense fallback={null}><WorkspaceCommandPalette open onClose={() => setPaletteOpen(false)} /></Suspense> : null}
                 <WorkspaceSettingsModalHost />
+                <WorkspaceArchiveToastHost />
             </div>
         </>
     );

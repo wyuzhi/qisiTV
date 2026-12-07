@@ -233,11 +233,20 @@ export async function applyBackendCanvasRead(
             if (outcome.kind === "applied") return outcome.project ?? openLocalCanvasProject(backend.id) ?? currentLocal;
         }
         const unsettled = openLocalCanvasProject(backend.id) ?? currentLocal;
-        const settled = settleInFlightGenerationOverlay({
+        const settledBase = settleInFlightGenerationOverlay({
             base: canvasDocumentBase(backend.id, scope)?.snapshot ?? backend,
             local: unsettled,
             remote: backend,
         });
+        const archivedChanged = (settledBase.archivedAt || undefined) !== (backend.archivedAt || undefined);
+        const settled: CanvasProject = archivedChanged
+            ? (backend.archivedAt
+                ? { ...settledBase, archivedAt: backend.archivedAt }
+                : (() => {
+                    const { archivedAt: _removed, ...rest } = settledBase;
+                    return rest;
+                })())
+            : settledBase;
         if (settled !== unsettled) {
             applyLiveCanvasProject(backend.id, settled, false);
             invokeProjectionListener(options?.onApplied, settled, unsettled);

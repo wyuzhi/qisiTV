@@ -1,14 +1,13 @@
-import { App, Dropdown, Input } from "antd";
-import { LoaderCircle, MoreHorizontal } from "lucide-react";
+import { App, Dropdown, Input, Tooltip } from "antd";
+import { ArchiveRestore, LoaderCircle, MoreHorizontal } from "lucide-react";
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 
 import { ProjectPreview } from "@/components/canvas/canvas-project-card";
 import { LibraryCardShell } from "@/components/canvas/library-card-shell";
 import { readCanvasLibraryCover } from "@/lib/canvas/canvas-library-cover";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
-import { flushCanvasStorePersistence, useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import type { CanvasLibrarySummary } from "@/services/api/workspace-data";
-import { loadCanvasProjectForEditing } from "@/services/local-workspace-sync";
+import { renameWorkspaceCanvasProject } from "@/services/workspace-project-repository";
 import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 import { cn } from "@/lib/utils";
 
@@ -19,6 +18,7 @@ type CanvasFolderCardProps = {
     onDuplicate?: () => Promise<void>;
     onDownloadMedia?: () => void | Promise<void>;
     onExport?: () => void | Promise<void>;
+    onToggleArchive?: () => void | Promise<void>;
     onDelete?: () => void;
     onOpenInNewWindow?: () => void;
     onClick: () => void;
@@ -28,9 +28,8 @@ type CanvasFolderCardProps = {
 };
 
 /** 画布库中的文件夹封面：单一卡片表面承载预览和信息，避免相邻卡片互相侵入。 */
-export function CanvasFolderCard({ project, folders = [], onMoveToFolder, onDuplicate, onDownloadMedia, onExport, onDelete, onOpenInNewWindow, onClick, onCoverError, onPrefetch, opening = false }: CanvasFolderCardProps) {
+export function CanvasFolderCard({ project, folders = [], onMoveToFolder, onDuplicate, onDownloadMedia, onExport, onToggleArchive, onDelete, onOpenInNewWindow, onClick, onCoverError, onPrefetch, opening = false }: CanvasFolderCardProps) {
     const { message } = App.useApp();
-    const renameProject = useCanvasStore((state) => state.renameProject);
     const selectedIds = useCanvasUiStore((state) => state.selectedProjectIds);
     const editingId = useCanvasUiStore((state) => state.editingProjectId);
     const editingTitle = useCanvasUiStore((state) => state.editingProjectTitle);
@@ -38,9 +37,9 @@ export function CanvasFolderCard({ project, folders = [], onMoveToFolder, onDupl
     const setEditingTitle = useCanvasUiStore((state) => state.setEditingProjectTitle);
     const stopEditing = useCanvasUiStore((state) => state.stopEditingProject);
     const toggleSelected = useCanvasUiStore((state) => state.toggleSelectedProjectId);
-    const setDeleteIds = useCanvasUiStore((state) => state.setDeleteProjectIds);
     const editing = editingId === project.id;
     const selected = selectedIds.includes(project.id);
+    const isArchived = Boolean(project.archivedAt);
     const coverInputRef = useRef<HTMLInputElement>(null);
     const [coverUrl, setCoverUrl] = useState<string>();
 
@@ -109,9 +108,7 @@ export function CanvasFolderCard({ project, folders = [], onMoveToFolder, onDupl
         if (!editing) return;
         stopEditing();
         try {
-            await loadCanvasProjectForEditing(project.id);
-            renameProject(project.id, editingTitle);
-            await flushCanvasStorePersistence();
+            await renameWorkspaceCanvasProject(project.id, editingTitle);
         } catch (error) { message.error(error instanceof Error ? error.message : "重命名失败"); }
     };
 
@@ -119,7 +116,7 @@ export function CanvasFolderCard({ project, folders = [], onMoveToFolder, onDupl
         <LibraryCardShell
             ariaLabel={`打开画布 ${project.title}`}
             onboardingProjectId={project.id}
-            className={cn("canvas-collection-card", selected && "is-selected", editing && "is-editing", opening && "is-opening")}
+            className={cn("canvas-collection-card", selected && "is-selected", editing && "is-editing", opening && "is-opening", isArchived && "is-archived")}
             updatedAt={project.updatedAt}
             onOpen={onClick}
             openDisabled={editing || opening}
@@ -158,6 +155,21 @@ export function CanvasFolderCard({ project, folders = [], onMoveToFolder, onDupl
                 </span>
 
                 <div className="canvas-collection-actions" onClick={(event) => event.stopPropagation()}>
+                {isArchived && onToggleArchive ? (
+                    <Tooltip title="撤销归档" mouseEnterDelay={0.3} placement="top">
+                        <button
+                            type="button"
+                            className="product-icon-button canvas-collection-restore"
+                            aria-label={`撤销归档 ${project.title}`}
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                void onToggleArchive();
+                            }}
+                        >
+                            <ArchiveRestore size={14} strokeWidth={1.85} />
+                        </button>
+                    </Tooltip>
+                ) : null}
                 <Dropdown
                     trigger={["click"]}
                     placement="bottomRight"
@@ -166,13 +178,15 @@ export function CanvasFolderCard({ project, folders = [], onMoveToFolder, onDupl
                         onClick: ({ domEvent }) => domEvent.stopPropagation(),
                         items: [
                             { key: "open", label: "打开", onClick: onClick },
+                            ...(isArchived && onToggleArchive ? [{ key: "unarchive", label: "撤销归档", onClick: () => void onToggleArchive() }] : []),
                             ...(onOpenInNewWindow ? [{ key: "open-new-window", label: "在新窗口打开", onClick: onOpenInNewWindow }] : []),
                             { key: "rename", label: "重命名", onClick: () => startEditing(project.id, project.title) },
                             { key: "cover", label: "修改封面", onClick: () => coverInputRef.current?.click() },
                             { key: "duplicate", label: "创建副本", onClick: () => void onDuplicate?.() },
                             ...(onDownloadMedia ? [{ key: "download-media", label: "下载全部素材", onClick: () => void onDownloadMedia() }] : []),
                             ...(onExport ? [{ key: "export", label: "导出项目", onClick: () => void onExport() }] : []),
-                            { key: "move", label: "移动至文件夹", children: [{ key: "root", label: "未分类", onClick: () => onMoveToFolder?.(undefined) }, ...folders.map((folder) => ({ key: folder.id, label: folder.name, onClick: () => onMoveToFolder?.(folder.id) }))] },
+                            ...(!isArchived ? [{ key: "move", label: "移动至文件夹", children: [{ key: "root", label: "未分类", onClick: () => onMoveToFolder?.(undefined) }, ...folders.map((folder) => ({ key: folder.id, label: folder.name, onClick: () => onMoveToFolder?.(folder.id) }))] }] : []),
+                            ...(!isArchived && onToggleArchive ? [{ key: "archive", label: "归档项目", onClick: () => void onToggleArchive() }] : []),
                             { type: "divider" },
                             { key: "delete", danger: true, label: "删除项目", onClick: () => onDelete?.() },
                         ],

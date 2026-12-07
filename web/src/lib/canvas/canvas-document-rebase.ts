@@ -19,7 +19,7 @@ export type CanvasDocumentRebaseResult = {
 };
 
 const VIEW_PREFERENCE_KEYS = new Set(["viewport", "appearance", "backgroundMode", "showImageInfo"]);
-const SERVER_OWNED_KEYS = new Set(["revision", "updatedAt", "remoteContentHash", "createdAt"]);
+const SERVER_OWNED_KEYS = new Set(["revision", "updatedAt", "remoteContentHash", "createdAt", "archivedAt"]);
 const ENTITY_LIST_KEYS = new Set(["nodes", "connections", "chatSessions"]);
 const SKIP_GENERIC_KEYS = new Set(["id", ...VIEW_PREFERENCE_KEYS, ...SERVER_OWNED_KEYS, ...ENTITY_LIST_KEYS]);
 const GENERATION_MEDIA_RESULT_KEY_SET = new Set<string>(GENERATION_MEDIA_RESULT_KEYS);
@@ -510,6 +510,10 @@ export function rebaseCanvasDocumentThreeWay(input: {
         updatedAt: input.remote.updatedAt,
         remoteContentHash: input.remote.remoteContentHash,
         createdAt: input.remote.createdAt || input.local.createdAt,
+        ...(input.remote.archivedAt ? { archivedAt: input.remote.archivedAt } : {}),
     };
+    if (!input.remote.archivedAt) {
+        delete project.archivedAt;
+    }
     return { project, conflict: conflict.value };
 }

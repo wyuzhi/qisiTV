@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"sort"
 	"strings"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -72,20 +73,22 @@ func ListActiveCanvasTaskCountsInTx(tx *gorm.DB, userID string) ([]ActiveCanvasT
 	return out, nil
 }
 
-// CanvasProjectsFingerprintInTx computes a compact digest of (id, title) across
-// a user's canvas projects so sibling windows detect newly created, renamed, or
-// deleted projects without waking on every in-canvas node drag or autosave.
+// CanvasProjectsFingerprintInTx computes a compact digest of (id, title, archived)
+// across a user's canvas projects so sibling windows detect newly created,
+// renamed, archived/restored, or deleted projects without waking on every
+// in-canvas node drag or autosave.
 func CanvasProjectsFingerprintInTx(tx *gorm.DB, userID string) (string, error) {
 	cleanUser := strings.TrimSpace(userID)
 	if tx == nil || cleanUser == "" {
 		return "", nil
 	}
 	var rows []struct {
-		ID    string
-		Title string
+		ID         string
+		Title      string
+		ArchivedAt *time.Time
 	}
 	if err := tx.Model(&model.CanvasProject{}).
-		Select("id, title").
+		Select("id, title, archived_at").
 		Where("user_id = ?", cleanUser).
 		Order("id ASC").
 		Scan(&rows).Error; err != nil {
@@ -96,6 +99,12 @@ func CanvasProjectsFingerprintInTx(tx *gorm.DB, userID string) (string, error) {
 		h.Write([]byte(row.ID))
 		h.Write([]byte{0})
 		h.Write([]byte(row.Title))
+		h.Write([]byte{0})
+		if row.ArchivedAt != nil && !row.ArchivedAt.IsZero() {
+			h.Write([]byte("1"))
+		} else {
+			h.Write([]byte("0"))
+		}
 		h.Write([]byte{'\n'})
 	}
 	return hex.EncodeToString(h.Sum(nil)[:8]), nil

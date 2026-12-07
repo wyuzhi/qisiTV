@@ -15,7 +15,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const CurrentSchemaVersion int64 = 36
+const CurrentSchemaVersion int64 = 37
 
 type localSchemaMigration struct {
 	Version   int64 `gorm:"primaryKey;autoIncrement:false"`
@@ -212,6 +212,7 @@ func canonicalLocalMigrations() []localMigration {
 		{version: 34, name: "assistant-referenced-external-assets", apply: migrateAssistantReferencedExternalAssets},
 		{version: 35, name: "local-folder-mounts", apply: migrateLocalMounts},
 		{version: 36, name: "asset-folder-hierarchy", apply: migrateAssetFolderHierarchy},
+		{version: 37, name: "canvas-project-archive", apply: migrateCanvasProjectArchive},
 	}
 }
 
@@ -713,6 +714,11 @@ func requireReconciledSchema(db *gorm.DB) error {
 	}
 	if version >= 36 {
 		if err := requireAssetFolderHierarchy(db); err != nil {
+			return err
+		}
+	}
+	if version >= 37 {
+		if err := requireCanvasProjectArchive(db); err != nil {
 			return err
 		}
 	}

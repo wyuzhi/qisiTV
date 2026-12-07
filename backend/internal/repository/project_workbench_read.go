@@ -169,9 +169,19 @@ func (r *Repository) ProjectCanvasSummariesPage(userID string, projectID string,
 }
 
 func (r *Repository) UserCanvasProjectsPage(userID string, page int, pageSize int, projectID string, search string, sort string) ([]model.CanvasProject, int64, error) {
+	return r.UserCanvasProjectsPageFiltered(userID, page, pageSize, projectID, search, sort, "all")
+}
+
+func (r *Repository) UserCanvasProjectsPageFiltered(userID string, page int, pageSize int, projectID string, search string, sort string, archived string) ([]model.CanvasProject, int64, error) {
 	var projects []model.CanvasProject
 	var total int64
 	query := r.reader().Model(&model.CanvasProject{}).Where("user_id = ?", userID)
+	switch strings.ToLower(strings.TrimSpace(archived)) {
+	case "active":
+		query = query.Where("archived_at IS NULL")
+	case "archived":
+		query = query.Where("archived_at IS NOT NULL")
+	}
 	if projectID == "independent" {
 		query = query.Where("project_id = '' OR project_id IS NULL")
 	} else if projectID != "" && projectID != "all" {

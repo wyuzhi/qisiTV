@@ -209,6 +209,7 @@
 .app-user-workspace .lib-tv-project-page .libtv-library-card-open:focus-visible { outline: 2px solid var(--user-accent); border-radius: 12px; }
 .app-user-workspace .lib-tv-project-page .libtv-library-card-cover { position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border: 1px solid color-mix(in srgb, var(--user-ink) 10%, transparent); border-radius: 12px; background: #1e1e1e; }
 .app-user-workspace .lib-tv-project-page .libtv-library-card-body { display: flex; min-height: 58px; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; padding: 8px 40px 8px 8px; background: transparent; }
+.app-user-workspace .lib-tv-project-page .canvas-collection-card.is-archived .libtv-library-card-body { padding-right: 64px; }
 .app-user-workspace .lib-tv-project-page .libtv-library-card-title { width: 100%; overflow: hidden; color: var(--user-ink); font-size: 13px; font-weight: 600; line-height: 20px; text-overflow: ellipsis; white-space: nowrap; }
 .app-user-workspace .lib-tv-project-page .libtv-library-card-date { color: var(--user-ink-soft); font-size: 11px; font-weight: 400; line-height: 18px; }
 .app-user-workspace .lib-tv-project-page .canvas-collection-preview-content,

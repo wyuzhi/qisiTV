@@ -102,6 +102,7 @@ function canvasProjectFromLibrarySummary(summary: RawCanvasLibrarySummary): Canv
         canvasTitle: summary.canvasTitle?.trim() || undefined,
         createdAt: summary.createdAt || now,
         updatedAt: summary.updatedAt || summary.createdAt || now,
+        ...(summary.archivedAt ? { archivedAt: summary.archivedAt } : {}),
         nodes: previewNodes,
         connections: [],
         chatSessions: [],
@@ -183,6 +184,10 @@ export async function hydrateLocalCanvasProjectsFromBackend(options?: { verifyEm
                 if (local && !local.summaryOnly) {
                     const summaryRevision = typeof summary.revision === "number" ? summary.revision : 0;
                     if (summaryRevision === (local.revision ?? 0) && !hasUnconfirmedCanvasEdits(summary.id)) {
+                        const nextArchivedAt = summary.archivedAt || undefined;
+                        if ((local.archivedAt || undefined) !== nextArchivedAt) {
+                            useCanvasStore.getState().setProjectsArchived([summary.id], nextArchivedAt ?? null);
+                        }
                         return true;
                     }
                     // Local canvas changed mid-hydration; reconcile via full read below.

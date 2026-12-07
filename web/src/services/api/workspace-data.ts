@@ -11,11 +11,21 @@ export type AssetFolder = {
     updatedAt: string;
 };
 
-export type CanvasLibrarySummary = Pick<CanvasProject, "id" | "workspaceProjectId" | "projectId" | "folderId" | "title" | "canvasTitle" | "revision" | "createdAt" | "updatedAt"> & {
+export type CanvasLibrarySummary = Pick<CanvasProject, "id" | "workspaceProjectId" | "projectId" | "folderId" | "title" | "canvasTitle" | "revision" | "archivedAt" | "createdAt" | "updatedAt"> & {
     nodeCount: number;
     previewNodes: CanvasProject["nodes"];
     localMediaKeys?: string[];
 };
+
+export type CanvasArchiveResponse = {
+    project: Pick<CanvasProject, "id" | "title" | "createdAt" | "updatedAt" | "archivedAt"> & { revision?: number };
+    archivedIds: string[];
+    archivedAt?: string | null;
+};
+
+export function setCanvasProjectArchived(id: string, archived: boolean, config?: HttpRequestConfig) {
+    return http.patch<CanvasArchiveResponse>(`/canvas-projects/${encodeURIComponent(id)}/archive`, { archived }, config);
+}
 
 export function listAssetFolders(config?: HttpRequestConfig) {
     return http.get<{ folders: AssetFolder[] }>("/asset-folders", config);

@@ -252,7 +252,7 @@ func (s *Service) patchUserCanvasDocumentOnce(userID, canvasID string, patch Doc
 	// 4. Top-level fields (never overwrite server-owned identity/timestamps/revision/viewport or entity lists).
 	for key, value := range patch.Fields {
 		switch key {
-		case "id", "revision", "createdAt", "updatedAt", "remoteContentHash", "viewport", "nodes", "connections", "chatSessions":
+		case "id", "revision", "createdAt", "updatedAt", "archivedAt", "remoteContentHash", "viewport", "nodes", "connections", "chatSessions":
 			continue
 		default:
 			if expectedVal, hasExpected := patch.ExpectedFields[key]; hasExpected {
@@ -277,11 +277,13 @@ func (s *Service) patchUserCanvasDocumentOnce(userID, canvasID string, patch Doc
 	// Skip no-op patches (empty or filtered-only fields like viewport) without bumping revision.
 	if sameEffectiveCanvasDoc(currentDoc, doc) {
 		summary := UserDataSummary{
-			ID:        existing.ID,
-			Title:     existing.Title,
-			CreatedAt: existing.CreatedAt,
-			UpdatedAt: existing.UpdatedAt,
-			Revision:  existing.Revision,
+			ID:         existing.ID,
+			FolderID:   existing.LibraryFolderID,
+			Title:      existing.Title,
+			CreatedAt:  existing.CreatedAt,
+			UpdatedAt:  existing.UpdatedAt,
+			ArchivedAt: existing.ArchivedAt,
+			Revision:   existing.Revision,
 		}
 		var docPayload json.RawMessage
 		if serverAdvanced || mediaPreserved {
@@ -484,6 +486,7 @@ func sameEffectiveCanvasDoc(left, right map[string]any) bool {
 		"createdAt":         true,
 		"updatedAt":         true,
 		"viewport":          true,
+		"archivedAt":        true,
 		"remoteContentHash": true,
 	}
 	keys := make(map[string]struct{}, len(left)+len(right))

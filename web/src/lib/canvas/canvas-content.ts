@@ -29,7 +29,7 @@ export function stripCanvasNodeBookkeeping<T>(node: T): T {
 
 // These fields describe local viewing / synchronization, not an edit to the document.
 export function canvasContentSnapshot(project: CanvasProject) {
-    const { viewport: _viewport, updatedAt: _updatedAt, revision: _revision, remoteContentHash: _hash, ...content } = project;
+    const { viewport: _viewport, updatedAt: _updatedAt, revision: _revision, remoteContentHash: _hash, archivedAt: _archivedAt, ...content } = project;
     const nodes = Array.isArray(content.nodes) ? content.nodes.map((node) => stripCanvasNodeBookkeeping(node)) : content.nodes;
     return { ...content, nodes, projectId: content.projectId || undefined };
 }
@@ -91,7 +91,7 @@ const CANVAS_VIEW_PREFERENCE_KEYS = new Set(["appearance", "backgroundMode", "sh
  * `createdAt` 由服务端在首次写入时确定，`updateProject` 也不会改动它；外部写入产生的
  * 画布文档可能没有这个字段，缺失不代表用户编辑过内容。
  */
-const CANVAS_SERVER_OWNED_KEYS = new Set(["createdAt"]);
+const CANVAS_SERVER_OWNED_KEYS = new Set(["createdAt", "archivedAt"]);
 
 function isEmptyDefaultValue(value: unknown) {
     if (value === undefined || value === null) return true;

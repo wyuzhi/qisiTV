@@ -80,10 +80,10 @@ export function WorkspaceRunningPopoverContent({
             if (rankDiff !== 0) return rankDiff;
             return new Date(b.project.updatedAt).getTime() - new Date(a.project.updatedAt).getTime();
         });
-        // 后台运行/生成中/待确认项目永不截断，仅对剩余静止项目截断展示条数
+        // 后台运行/生成中/待确认项目永不截断，仅对剩余未归档静止项目截断展示条数
         const live = sorted.filter((entry) => entry.activity.isLive);
         const liveIds = new Set(live.map((entry) => entry.project.id));
-        const rest = sorted.filter((entry) => !liveIds.has(entry.project.id)).slice(0, Math.max(0, 12 - live.length));
+        const rest = sorted.filter((entry) => !liveIds.has(entry.project.id) && !entry.project.archivedAt).slice(0, Math.max(0, 12 - live.length));
         return [...live, ...rest].map(({ project, activity }) => ({
             ...project,
             activity,

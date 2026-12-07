@@ -12,6 +12,7 @@ export default function HomePage() {
     const localProjects = useCanvasStore((state) => state.projects);
     const localHydrated = useCanvasStore((state) => state.hydrated);
     const projects = useMemo<CanvasLibrarySummary[]>(() => listCanvasWorkspaceProjectRoots(localProjects)
+        .filter((project) => !project.archivedAt)
         .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
         .slice(0, 4)
         .map((project) => ({

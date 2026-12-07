@@ -221,6 +221,10 @@ function isWorkspaceListRead(method: string, url: string) {
     );
 }
 
+function isCanvasArchiveMutation(method: string, url: string) {
+    return method === "patch" && /^\/canvas-projects\/[^/?#]+\/archive(?:[?#]|$)/.test(url);
+}
+
 function send<T>(method: string, url: string, data?: unknown, config?: HttpRequestConfig) {
     const defaultTimeout = isHeavyCanvasDocumentWrite(method, url) || isLongWorkspaceOperation(method, url)
         ? HEAVY_CANVAS_DOCUMENT_TIMEOUT_MS
@@ -230,7 +234,7 @@ function send<T>(method: string, url: string, data?: unknown, config?: HttpReque
             ? CANVAS_DOCUMENT_READ_TIMEOUT_MS
             : isWorkspaceListRead(method, url)
               ? WORKSPACE_LIST_READ_TIMEOUT_MS
-              : workspaceOpName(method, url)
+              : workspaceOpName(method, url) || isCanvasArchiveMutation(method, url)
                 ? STANDARD_WORKSPACE_OP_TIMEOUT_MS
                 : undefined;
     const timeout = config?.timeout ?? defaultTimeout;

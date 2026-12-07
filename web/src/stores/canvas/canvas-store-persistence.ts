@@ -25,6 +25,8 @@ export type CanvasProject = {
     canvasTitle?: string;
     createdAt: string;
     updatedAt: string;
+    /** ISO timestamp set by backend when this project is archived out of the active sidebar/library. */
+    archivedAt?: string;
     nodes: CanvasNodeData[];
     connections: CanvasConnection[];
     chatSessions: CanvasAssistantSession[];
