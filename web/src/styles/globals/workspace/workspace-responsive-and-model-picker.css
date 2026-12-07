@@ -4,7 +4,6 @@
 .app-user-workspace .creation-message-content,
 .app-user-workspace .creation-message-error,
 .app-user-workspace .creation-message-reasoning-wrap { max-width: 884px; padding-top: 8px; }
-.app-user-workspace .creation-message-heading { min-height: 28px; }
 .app-user-workspace .creation-home .creation-thread-composer .creation-mode-tabs { transform: none; margin-bottom: 0; }
 .app-user-workspace .creation-history-drawer .ant-drawer-body { background: var(--user-bg); }
 

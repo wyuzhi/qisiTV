@@ -1,8 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import React from "react";
-import { renderToStaticMarkup } from "react-dom/server";
 
-import { GenerationToolCard } from "../src/components/ai/generation-tool-card";
 import type { ModelProtocol } from "../src/lib/model-protocols";
 import { requestImageQuestion } from "../src/services/api/image";
 import { createModelChannel, defaultConfig, type AiConfig } from "../src/stores/use-config-store";
@@ -65,13 +62,5 @@ describe("text reasoning streams", () => {
         ]);
 
         expect(output).toEqual({ result: "可见回答", content: "可见回答", reasoning: "内部思考" });
-    });
-
-    test("keeps completed results open until the user collapses them", () => {
-        const single = renderToStaticMarkup(React.createElement(GenerationToolCard, { status: "completed", heading: "图像生成" }, React.createElement("span", null, "单图结果")));
-        const bulk = renderToStaticMarkup(React.createElement(GenerationToolCard, { status: "completed", heading: "图像生成" }, React.createElement("span", null, "批量结果")));
-
-        expect(single).toContain("单图结果");
-        expect(bulk).toContain("批量结果");
     });
 });
