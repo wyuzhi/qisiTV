@@ -302,7 +302,7 @@ func (r *Runtime) dispatch(ctx context.Context, slots chan struct{}) {
 			defer func() { r.unmarkActive(task.ID); <-slots; slot.Release() }()
 			// 生产执行不绑定 worker 循环 ctx：BeginDrain 取消循环，但不取消进行中的执行。
 			outcome := r.runClaimed(context.Background(), task, slot)
-			if outcome.Err != nil && r.onExecError != nil {
+			if outcome.Err != nil && !outcome.Applied && r.onExecError != nil {
 				r.onExecError(task, outcome.Err)
 			}
 		})

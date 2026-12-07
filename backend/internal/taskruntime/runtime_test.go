@@ -1059,3 +1059,63 @@ func TestRenewLeaseRetriesTransientDeadlineExceededBeforeTTL(t *testing.T) {
 		}
 	})
 }
+
+func TestRuntimeSkipsOnExecErrorWhenFailureAlreadyApplied(t *testing.T) {
+	t.Run("applied failure does not invoke OnExecError", func(t *testing.T) {
+		repo := &memoryRepo{task: queuedTask("applied-fail")}
+		execErr := errors.New("reference upload failed")
+		var onExecCalled atomic.Int32
+		done := make(chan struct{}, 1)
+		rt := testRuntime(t, Deps{
+			Repository: repo,
+			Executor: fnExec(func(session Session) Outcome {
+				defer func() { done <- struct{}{} }()
+				return Outcome{Kind: KindFailed, Err: execErr, Applied: true}
+			}),
+			OnExecError: func(*model.Task, error) {
+				onExecCalled.Add(1)
+			},
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		slots := make(chan struct{}, 1)
+		rt.dispatch(ctx, slots)
+		<-done
+		deadline := time.Now().Add(2 * time.Second)
+		for len(slots) > 0 && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+		if got := onExecCalled.Load(); got != 0 {
+			t.Fatalf("expected OnExecError not to fire for applied terminal failure, got %d calls", got)
+		}
+	})
+
+	t.Run("unapplied failure still invokes OnExecError", func(t *testing.T) {
+		repo := &memoryRepo{task: queuedTask("unapplied-fail")}
+		execErr := errors.New("terminal write conflict")
+		var onExecCalled atomic.Int32
+		called := make(chan struct{}, 1)
+		rt := testRuntime(t, Deps{
+			Repository: repo,
+			Executor: fnExec(func(session Session) Outcome {
+				return Outcome{Kind: KindFailed, Err: execErr, Applied: false}
+			}),
+			OnExecError: func(*model.Task, error) {
+				onExecCalled.Add(1)
+				called <- struct{}{}
+			},
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		slots := make(chan struct{}, 1)
+		rt.dispatch(ctx, slots)
+		select {
+		case <-called:
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for OnExecError")
+		}
+		if got := onExecCalled.Load(); got != 1 {
+			t.Fatalf("expected OnExecError to fire once for unapplied failure, got %d calls", got)
+		}
+	})
+}

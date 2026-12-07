@@ -332,3 +332,321 @@ func TestCanvasWorkflowPromptEditValidatesCapability(t *testing.T) {
 		t.Fatalf("workflow prompt length should delegate to upstream: %v", e)
 	}
 }
+
+func TestCanvasWorkflowModelSwitchSanitizesIncompatibleVideoAndImageConfig(t *testing.T) {
+	t.Run("video model switch resets incompatible duration, resolution, ratio and keeps capability version", func(t *testing.T) {
+		s, _, _ := workflowFixture(t)
+		s.mode = serviceModeLocal
+		config := `{
+			"channels": [{
+				"id": "custom",
+				"baseUrl": "https://example.test/v1",
+				"apiKey": "current-key",
+				"enabled": true,
+				"models": ["video-b"],
+				"modelProfiles": [{
+					"model": "video-b",
+					"protocol": "openai-video",
+					"capability": "video",
+					"videoCapabilitiesVersion": "v2",
+					"capabilityConfig": {
+						"version": 1,
+						"video": {
+							"references": {"promptMaxChars": 1000, "maxImages": 2, "maxImageBytes": 1000000, "maxVideos": 0, "maxVideoBytes": 0, "maxVideoDurationSeconds": 0, "maxAudios": 0, "maxAudioBytes": 0, "maxAudioDurationSeconds": 0},
+							"duration": {"selection": "enum", "values": [5, 10], "default": 5},
+							"ratios": ["16:9", "9:16"],
+							"defaultRatio": "16:9",
+							"resolutions": ["720p"],
+							"defaultResolution": "720p",
+							"generateAudio": {"supported": false, "default": false},
+							"watermark": {"supported": false, "default": false},
+							"operations": ["text_to_video", "image_to_video"],
+							"defaultOperation": "text_to_video"
+						}
+					}
+				}]
+			}]
+		}`
+		if err := s.SaveLocalModelConfig([]byte(config)); err != nil {
+			t.Fatal(err)
+		}
+		recipe := workflowRecipe{Request: cw.RecipeRequest{
+			Type:  "canvas_video",
+			Model: "video-a",
+			Input: map[string]any{
+				"mode": "video",
+				"config": map[string]any{
+					"model":              "video-a",
+					"interfaceType":      "volcengine-ark-video",
+					"baseUrl":            "https://old.invalid",
+					"size":               "21:9",
+					"vquality":           "1080p",
+					"videoSeconds":       "15",
+					"videoGenerateAudio": "true",
+					"videoWatermark":     "false",
+				},
+			},
+		}}
+		changed, err := cw.SelectModel(s.compileHost(), cw.Node{MediaType: "video", Config: map[string]any{"modelOption": "custom::video-b"}}, &recipe)
+		if err != nil || !changed {
+			t.Fatalf("SelectModel changed=%v err=%v", changed, err)
+		}
+		cfg := recipe.Request.Input["config"].(map[string]any)
+		if cfg["size"] != "16:9" || cfg["vquality"] != "720p" || cfg["videoSeconds"] != "5" {
+			t.Fatalf("stale incompatible video params survived model switch: %+v", cfg)
+		}
+		if cfg["videoCapabilitiesVersion"] != "v2" {
+			t.Fatalf("videoCapabilitiesVersion dropped: %+v", cfg)
+		}
+		if _, hasAudio := cfg["videoGenerateAudio"]; hasAudio {
+			t.Fatalf("unsupported videoGenerateAudio should be omitted: %+v", cfg)
+		}
+	})
+
+	t.Run("image model switch strips unsupported quality, clamps count and keeps capability version", func(t *testing.T) {
+		s, _, _ := workflowFixture(t)
+		s.mode = serviceModeLocal
+		config := `{
+			"channels": [{
+				"id": "custom",
+				"baseUrl": "https://example.test/v1",
+				"apiKey": "current-key",
+				"enabled": true,
+				"models": ["image-b"],
+				"modelProfiles": [{
+					"model": "image-b",
+					"protocol": "openai-image",
+					"capability": "image",
+					"imageCapabilitiesVersion": "v2",
+					"capabilityConfig": {
+						"version": 1,
+						"image": {
+							"references": {"promptMaxChars": 1000, "maxImages": 1, "maxImageBytes": 1000000, "maskSupported": false},
+							"size": {"parameter": "aspect_ratio", "values": ["1:1", "16:9"], "default": "1:1", "allowCustom": false},
+							"quality": {"supported": false, "values": [], "default": ""},
+							"transparentBackground": {"supported": false, "default": false},
+							"maxOutputs": 1
+						}
+					}
+				}]
+			}]
+		}`
+		if err := s.SaveLocalModelConfig([]byte(config)); err != nil {
+			t.Fatal(err)
+		}
+		recipe := workflowRecipe{Request: cw.RecipeRequest{
+			Type:  "canvas_image",
+			Model: "image-a",
+			Input: map[string]any{
+				"mode": "image",
+				"config": map[string]any{
+					"model":         "image-a",
+					"interfaceType": "seedream-image",
+					"baseUrl":       "https://old.invalid",
+					"size":          "2048x2048",
+					"quality":       "4k",
+					"count":         "4",
+				},
+			},
+		}}
+		changed, err := cw.SelectModel(s.compileHost(), cw.Node{MediaType: "image", Config: map[string]any{"modelOption": "custom::image-b"}}, &recipe)
+		if err != nil || !changed {
+			t.Fatalf("SelectModel changed=%v err=%v", changed, err)
+		}
+		cfg := recipe.Request.Input["config"].(map[string]any)
+		if cfg["size"] != "1:1" || cfg["count"] != "1" {
+			t.Fatalf("stale incompatible image params survived model switch: %+v", cfg)
+		}
+		if _, hasQuality := cfg["quality"]; hasQuality {
+			t.Fatalf("unsupported quality should be stripped on model switch: %+v", cfg)
+		}
+		if cfg["imageCapabilitiesVersion"] != "v2" {
+			t.Fatalf("imageCapabilitiesVersion dropped: %+v", cfg)
+		}
+	})
+
+	t.Run("aspect_ratio image model with presets does not retain pixel size and fixedOutputs enforces count", func(t *testing.T) {
+		s, _, _ := workflowFixture(t)
+		s.mode = serviceModeLocal
+		config := `{
+			"channels": [{
+				"id": "custom",
+				"baseUrl": "https://example.test/v1",
+				"apiKey": "current-key",
+				"enabled": true,
+				"models": ["nano-image", "mj-fixed"],
+				"modelProfiles": [{
+					"model": "nano-image",
+					"protocol": "openai-image",
+					"capability": "image",
+					"capabilityConfig": {
+						"version": 1,
+						"image": {
+							"references": {"promptMaxChars": 1000, "maxImages": 1, "maxImageBytes": 1000000, "maskSupported": false},
+							"size": {"parameter": "aspect_ratio", "values": ["auto", "1:1", "16:9"], "presets": [{"size": "2048x2048"}], "default": "1:1", "allowCustom": false},
+							"quality": {"supported": false, "values": [], "default": ""},
+							"transparentBackground": {"supported": false, "default": false},
+							"maxOutputs": 1
+						}
+					}
+				}, {
+					"model": "mj-fixed",
+					"protocol": "openai-image",
+					"capability": "image",
+					"capabilityConfig": {
+						"version": 1,
+						"image": {
+							"references": {"promptMaxChars": 1000, "maxImages": 1, "maxImageBytes": 1000000, "maskSupported": false},
+							"size": {"parameter": "aspect_ratio", "values": ["1:1", "16:9"], "default": "1:1", "allowCustom": false},
+							"quality": {"supported": false, "values": [], "default": ""},
+							"transparentBackground": {"supported": false, "default": false},
+							"maxOutputs": 4,
+							"fixedOutputs": 4
+						}
+					}
+				}]
+			}]
+		}`
+		if err := s.SaveLocalModelConfig([]byte(config)); err != nil {
+			t.Fatal(err)
+		}
+		nanoRecipe := workflowRecipe{Request: cw.RecipeRequest{
+			Type:  "canvas_image",
+			Model: "seedream",
+			Input: map[string]any{"mode": "image", "config": map[string]any{"model": "seedream", "interfaceType": "seedream-image", "baseUrl": "https://old.invalid", "size": "2048x2048", "count": "1"}},
+		}}
+		if _, err := cw.SelectModel(s.compileHost(), cw.Node{MediaType: "image", Config: map[string]any{"modelOption": "custom::nano-image"}}, &nanoRecipe); err != nil {
+			t.Fatal(err)
+		}
+		if got := nanoRecipe.Request.Input["config"].(map[string]any)["size"]; got != "1:1" {
+			t.Fatalf("aspect_ratio model with presets kept invalid pixel size: %v", got)
+		}
+
+		// FixedOutputs applies both when switching from count="1" and when old config is empty.
+		mjFromOld := workflowRecipe{Request: cw.RecipeRequest{
+			Type:  "canvas_image",
+			Model: "seedream",
+			Input: map[string]any{"mode": "image", "config": map[string]any{"model": "seedream", "interfaceType": "seedream-image", "baseUrl": "https://old.invalid", "size": "1:1", "count": "1"}},
+		}}
+		if _, err := cw.SelectModel(s.compileHost(), cw.Node{MediaType: "image", Config: map[string]any{"modelOption": "custom::mj-fixed"}}, &mjFromOld); err != nil {
+			t.Fatal(err)
+		}
+		if got := mjFromOld.Request.Input["config"].(map[string]any)["count"]; got != "4" {
+			t.Fatalf("fixedOutputs model did not enforce count=4 from old config: %v", got)
+		}
+		mjFromEmpty := workflowRecipe{Request: cw.RecipeRequest{
+			Type:  "canvas_image",
+			Input: map[string]any{"mode": "image"},
+		}}
+		if _, err := cw.SelectModel(s.compileHost(), cw.Node{MediaType: "image", Config: map[string]any{"modelOption": "custom::mj-fixed"}}, &mjFromEmpty); err != nil {
+			t.Fatal(err)
+		}
+		if got := mjFromEmpty.Request.Input["config"].(map[string]any)["count"]; got != "4" {
+			t.Fatalf("fixedOutputs model did not enforce count=4 on new node: %v", got)
+		}
+	})
+
+	t.Run("empty-ratios video model drops stale ratio and Compile enforces durationSupported for VideoDurationSourceNodeID", func(t *testing.T) {
+		s, _, _ := workflowFixture(t)
+		s.mode = serviceModeLocal
+		config := `{
+			"channels": [{
+				"id": "custom",
+				"baseUrl": "https://example.test/v1",
+				"apiKey": "current-key",
+				"enabled": true,
+				"models": ["video-no-ratio-no-dur", "video-with-dur"],
+				"modelProfiles": [{
+					"model": "video-no-ratio-no-dur",
+					"protocol": "openai-video",
+					"capability": "video",
+					"capabilityConfig": {
+						"version": 1,
+						"video": {
+							"references": {"promptMaxChars": 1000, "maxImages": 2, "maxImageBytes": 1000000, "maxVideos": 1, "maxVideoBytes": 1000000, "maxVideoDurationSeconds": 10, "maxAudios": 0, "maxAudioBytes": 0, "maxAudioDurationSeconds": 0},
+							"durationSupported": false,
+							"duration": {"selection": "enum", "values": [], "default": 0},
+							"ratios": [],
+							"defaultRatio": "",
+							"resolutions": ["2K", "720p"],
+							"defaultResolution": "720p",
+							"generateAudio": {"supported": false, "default": false},
+							"watermark": {"supported": false, "default": false},
+							"operations": ["text_to_video", "image_to_video"],
+							"defaultOperation": "text_to_video"
+						}
+					}
+				}, {
+					"model": "video-with-dur",
+					"protocol": "openai-video",
+					"capability": "video",
+					"capabilityConfig": {
+						"version": 1,
+						"video": {
+							"references": {"promptMaxChars": 1000, "maxImages": 2, "maxImageBytes": 1000000, "maxVideos": 1, "maxVideoBytes": 1000000, "maxVideoDurationSeconds": 10, "maxAudios": 0, "maxAudioBytes": 0, "maxAudioDurationSeconds": 0},
+							"durationSupported": true,
+							"duration": {"selection": "enum", "values": [5, 10], "default": 5},
+							"ratios": ["16:9"],
+							"defaultRatio": "16:9",
+							"resolutions": ["720p"],
+							"defaultResolution": "720p",
+							"generateAudio": {"supported": false, "default": false},
+							"watermark": {"supported": false, "default": false},
+							"operations": ["text_to_video", "image_to_video"],
+							"defaultOperation": "text_to_video"
+						}
+					}
+				}]
+			}]
+		}`
+		if err := s.SaveLocalModelConfig([]byte(config)); err != nil {
+			t.Fatal(err)
+		}
+		recipe := workflowRecipe{Request: cw.RecipeRequest{
+			Type:  "canvas_video",
+			Model: "old-video",
+			Input: map[string]any{"mode": "video", "config": map[string]any{"model": "old-video", "interfaceType": "volcengine-ark-video", "baseUrl": "https://old.invalid", "size": "21:9", "vquality": "1440p", "videoSeconds": "5"}},
+		}}
+		if _, err := cw.SelectModel(s.compileHost(), cw.Node{MediaType: "video", Config: map[string]any{"modelOption": "custom::video-no-ratio-no-dur"}}, &recipe); err != nil {
+			t.Fatal(err)
+		}
+		cfg := recipe.Request.Input["config"].(map[string]any)
+		if _, hasSize := cfg["size"]; hasSize {
+			t.Fatalf("empty-ratios video model should drop stale size: %+v", cfg)
+		}
+		if cfg["vquality"] != "2K" {
+			t.Fatalf("expected 1440p to resolve to 2K via VideoResolutionNameRequest, got %+v", cfg["vquality"])
+		}
+		if _, hasDur := cfg["videoSeconds"]; hasDur {
+			t.Fatalf("durationSupported=false video model should drop videoSeconds: %+v", cfg)
+		}
+
+		// Compile rejects VideoDurationSourceNodeID on durationSupported=false even if stale videoSeconds is supplied.
+		badDraft := cw.Definition{
+			Version: 1, PresentationVersion: 1,
+			Nodes: []cw.Node{
+				{ID: "motion", Title: "Motion", Role: "input", MediaType: "video"},
+				{ID: "vid", Title: "Video", Role: "operation", MediaType: "video", OperationID: "generate.video", OperationVersion: 1, VideoDurationSourceNodeID: "motion", Config: map[string]any{"modelOption": "custom::video-no-ratio-no-dur", "videoSeconds": float64(5), "prompt": "Follow @[node:motion]"}},
+			},
+			Edges:         []cw.Edge{{From: "motion", To: "vid", FromPort: "output", ToPort: "referenceVideos"}},
+			OutputNodeIDs: []string{"vid"},
+		}
+		if _, err := cw.Compile(s.compileHost(), "owner", badDraft, nil); err == nil {
+			t.Fatal("Compile accepted VideoDurationSourceNodeID on a durationSupported=false video model")
+		}
+
+		// Switching to durationSupported=true model with videoSeconds + VideoDurationSourceNodeID succeeds.
+		goodDraft := badDraft
+		goodDraft.Nodes = []cw.Node{
+			badDraft.Nodes[0],
+			{ID: "vid", Title: "Video", Role: "operation", MediaType: "video", OperationID: "generate.video", OperationVersion: 1, VideoDurationSourceNodeID: "motion", Config: map[string]any{"modelOption": "custom::video-with-dur", "videoSeconds": float64(5), "prompt": "Follow @[node:motion]"}},
+		}
+		compiled, err := cw.Compile(s.compileHost(), "owner", goodDraft, nil)
+		if err != nil {
+			t.Fatalf("Compile rejected durationSupported=true video model with videoSeconds: %v", err)
+		}
+		if compiled.Recipes["vid"].VideoDurationSourceNodeID != "motion" {
+			t.Fatalf("expected VideoDurationSourceNodeID=motion, got %+v", compiled.Recipes["vid"])
+		}
+	})
+}

@@ -705,6 +705,14 @@ func VideoDurationSupported(value *VideoCapabilityConfig) bool {
 	return videoDurationSupported(value)
 }
 
+func VideoDurationAllowed(value VideoDurationConfig, seconds int) bool {
+	return videoDurationAllowed(value, seconds)
+}
+
+func VideoRatioAllowed(options []string, value string) bool {
+	return videoRatioAllowed(options, value)
+}
+
 func ValidateVideoCapabilityConfig(value *VideoCapabilityConfig) error {
 	return validateVideoCapabilityConfig(value)
 }

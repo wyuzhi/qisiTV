@@ -238,6 +238,9 @@ func Compile(host CompileHost, user string, d Definition, existing *model.Canvas
 		if reusing && !modelEdited {
 			outputCount = max(outputCount, previous[n.ID].OutputCount)
 		}
+		if modelEdited && n.MediaType == "image" {
+			outputCount = 1
+		}
 		if n.MediaType == "image" {
 			var generationInput generation.Input
 			encoded, _ := json.Marshal(input)
@@ -257,13 +260,6 @@ func Compile(host CompileHost, user string, d Definition, existing *model.Canvas
 					}
 				}
 			}
-		}
-		if n.VideoDurationSourceNodeID != "" {
-			config, _ := input["config"].(map[string]any)
-			if config["videoSeconds"] == nil {
-				return CompileResult{}, BadRequest("节点 " + n.Title + " 的来源模型未声明时长参数，不能跟随参考视频")
-			}
-			recipe.VideoDurationSourceNodeID = n.VideoDurationSourceNodeID
 		}
 		parameterEdited := modelEdited
 		promptEdited := false
@@ -295,6 +291,14 @@ func Compile(host CompileHost, user string, d Definition, existing *model.Canvas
 					}
 				}
 			}
+		}
+		if n.VideoDurationSourceNodeID != "" {
+			config, _ := input["config"].(map[string]any)
+			profile := decodeModelCapabilityConfig(config["capabilityConfig"])
+			if config["videoSeconds"] == nil || (profile != nil && profile.Video != nil && !modelcatalog.VideoDurationSupported(profile.Video)) {
+				return CompileResult{}, BadRequest("节点 " + n.Title + " 的来源模型未声明时长参数，不能跟随参考视频")
+			}
+			recipe.VideoDurationSourceNodeID = n.VideoDurationSourceNodeID
 		}
 		if recipe.ChannelID == "" {
 			recipe.ChannelID, e = ChannelID(host, input, recipe.Request.LogicalModelID)
