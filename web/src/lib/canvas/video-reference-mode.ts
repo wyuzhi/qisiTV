@@ -26,6 +26,75 @@ export type VideoReferenceModeState = {
     promptFirstFrameNodeId?: string;
 };
 
+/**
+ * Single source of truth: check whether any explicit video frame binding (start/end/middle)
+ * points to a currently connected image node (ignoring disconnected stale IDs and empty sentinels).
+ */
+export function hasConnectedExplicitVideoFrame(
+    metadata: Pick<CanvasNodeMetadata, "videoStartFrameNodeId" | "videoEndFrameNodeId" | "videoMiddleFrameNodeId"> | undefined,
+    connectedImageNodeIds?: ReadonlySet<string> | readonly string[],
+): boolean {
+    const start = metadata?.videoStartFrameNodeId?.trim();
+    const end = metadata?.videoEndFrameNodeId?.trim();
+    const middle = metadata?.videoMiddleFrameNodeId?.trim();
+    if (!start && !end && !middle) return false;
+    if (!connectedImageNodeIds) return true;
+    const connected = connectedImageNodeIds instanceof Set ? connectedImageNodeIds : new Set(connectedImageNodeIds);
+    return Boolean((start && connected.has(start)) || (end && connected.has(end)) || (middle && connected.has(middle)));
+}
+
+/**
+ * Build a metadata patch for assigning or clearing the video start/end frame without snapping back
+ * or persisting empty-string sentinels.
+ * - Clearing end frame while start frame exists preserves start frame and leaves end frame undefined.
+ * - Clearing both frames switches cleanly to `reference_to_video` when `canSelectAll` is supported,
+ *   and always writes `undefined` (never `""`) for unset frame IDs.
+ */
+export function buildVideoFrameChangePatch({
+    slot,
+    nextNodeId,
+    currentStartFrameNodeId,
+    currentEndFrameNodeId,
+    canSelectAll = false,
+    clearMiddleFrameOnUnset = false,
+}: {
+    slot: "start" | "end";
+    nextNodeId: string | undefined;
+    currentStartFrameNodeId?: string;
+    currentEndFrameNodeId?: string;
+    canSelectAll?: boolean;
+    clearMiddleFrameOnUnset?: boolean;
+}): Partial<CanvasNodeMetadata> {
+    const cleanNext = nextNodeId?.trim() || undefined;
+    const start = slot === "start"
+        ? cleanNext
+        : cleanNext && currentStartFrameNodeId === cleanNext
+          ? undefined
+          : currentStartFrameNodeId?.trim() || undefined;
+    const end = slot === "end"
+        ? cleanNext
+        : cleanNext && currentEndFrameNodeId === cleanNext
+          ? undefined
+          : currentEndFrameNodeId?.trim() || undefined;
+    const middleClear = clearMiddleFrameOnUnset && (!start || !end)
+        ? { videoMiddleFrameNodeId: undefined, videoMiddleFrameTime: undefined }
+        : {};
+    if (!start && !end) {
+        return {
+            videoEditOperation: canSelectAll ? "reference_to_video" : "image_to_video",
+            videoStartFrameNodeId: undefined,
+            videoEndFrameNodeId: undefined,
+            ...middleClear,
+        };
+    }
+    return {
+        videoEditOperation: "image_to_video",
+        videoStartFrameNodeId: start,
+        videoEndFrameNodeId: end,
+        ...middleClear,
+    };
+}
+
 const IMAGE_SLOT_MENTION_SOURCE = `@(?:${CANVAS_IMAGE_SLOT_KIND_SOURCE})(\\d+)`;
 const FIRST_FRAME_CLAUSE_BODY = `(?:以\\s*)?(?:@\\[node:([^\\]]+)\\]|${IMAGE_SLOT_MENTION_SOURCE})\\s*(?:[:：]?\\s*)?作为(?:本镜头(?:的)?|起始)?首帧(?:画面)?`;
 
@@ -218,8 +287,14 @@ export function resolveVideoReferenceModeState({
     }
     const allDisabledReason = !canSelectAll ? "当前模型仅支持首帧/首尾帧模式，不支持全能参考" : undefined;
 
+    const explicitStart = imageRefs.find((ref) => ref.nodeId === metadata?.videoStartFrameNodeId)?.nodeId;
+    const explicitEnd = endFrameSupported
+        ? imageRefs.find((ref) => ref.nodeId === metadata?.videoEndFrameNodeId)?.nodeId
+        : undefined;
+    const hasConnectedExplicitFrame = Boolean(explicitStart || explicitEnd);
+
     const prefersAll = metadata?.videoEditOperation === "reference_to_video"
-        || (!metadata?.videoEditOperation && !metadata?.videoStartFrameNodeId && !metadata?.videoEndFrameNodeId && (preferredMode === "all" || preferReferenceMode));
+        || (!metadata?.videoEditOperation && !hasConnectedExplicitFrame && (preferredMode === "all" || preferReferenceMode));
     const mode: CanvasVideoReferenceMode = !canSelectAll
         ? "frames"
         : !canSelectFrames || prefersAll
@@ -238,13 +313,8 @@ export function resolveVideoReferenceModeState({
         };
     }
 
-    const explicitStart = imageRefs.find((ref) => ref.nodeId === metadata?.videoStartFrameNodeId)?.nodeId;
-    const explicitEnd = endFrameSupported
-        ? imageRefs.find((ref) => ref.nodeId === metadata?.videoEndFrameNodeId)?.nodeId
-        : undefined;
-    const hasExplicitFrame = Boolean(explicitStart || explicitEnd);
-    const startFrameNodeId = hasExplicitFrame ? explicitStart : imageRefs[0]?.nodeId;
-    const endFrameNodeId = hasExplicitFrame
+    const startFrameNodeId = hasConnectedExplicitFrame ? explicitStart : imageRefs[0]?.nodeId;
+    const endFrameNodeId = hasConnectedExplicitFrame
         ? explicitEnd && explicitEnd !== startFrameNodeId
             ? explicitEnd
             : undefined

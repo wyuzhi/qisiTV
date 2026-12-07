@@ -3,12 +3,13 @@ import { useCallback, useRef, useState } from "react";
 import { confirmAssistantProduction, confirmAssistantProposalRunnable, createAssistantMandate, type AssistantGenerationProposal, type AssistantProductionMandate, type CreateAssistantMandateInput } from "@/services/api/agent-assistant";
 import { ApiError } from "@/services/api/request";
 import { armAssistantContinuation, registerAssistantSubmission } from "@/services/api/assistant-continuation";
-import { refreshLocalCanvasProjectIfChanged } from "@/services/local-workspace-repository";
+import { hasUnconfirmedCanvasEdits, refreshLocalCanvasProjectIfChanged } from "@/services/local-workspace-repository";
+import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import type { Skill } from "@/services/api/skills";
 import type { CanvasConnection, CanvasNodeData } from "@/types/canvas";
 
 import { executeAssistantProposal } from "./canvas-assistant-proposal-execution";
-import { AssistantProposalBlockedError, prepareAssistantProposalSnapshot, type ConfirmedGenerationInputs } from "./canvas-assistant-proposal-snapshot";
+import { AssistantProposalBlockedError, prepareAssistantProposalSnapshot, type ConfirmedGenerationInputs, type ProposalSourceState } from "./canvas-assistant-proposal-snapshot";
 import { recordAssistantProposalCanvasRejection, readAssistantProposalSourceState, readPersistedAssistantProposalSource } from "./canvas-assistant-proposal-source";
 import { useCanvasOwnerLifetime } from "./canvas-owner-epoch";
 import type { CanvasNodeGenerationOptions } from "./use-canvas-generation-executor";
@@ -43,6 +44,66 @@ export function productionConfirmationErrorMessage(error: unknown): string {
         }
     }
     return "暂未确认制作是否开始，请重试查询同一方案，不会重复提交已接受的素材。";
+}
+
+type PrepareProposalCatchupDeps = {
+    hasUnconfirmedEdits?: (canvasId: string) => boolean;
+    refreshCanvas?: (canvasId: string) => Promise<unknown>;
+    readStoreProject?: (canvasId: string) => { revision?: number; summaryOnly?: boolean; nodes: CanvasNodeData[]; connections: CanvasConnection[] } | undefined;
+};
+
+/**
+ * When the local canvas store merely lags behind the backend revision (with zero unconfirmed edits),
+ * refresh once before snapshot verification so Confirm does not falsely reject with `canvas_changed`.
+ */
+export async function prepareProposalSnapshotWithCanvasCatchup(
+    proposal: AssistantGenerationProposal,
+    canvasId: string,
+    readCurrent: () => ProposalSourceState,
+    readPersisted: Parameters<typeof prepareAssistantProposalSnapshot>[2],
+    deps: PrepareProposalCatchupDeps = {},
+): Promise<ConfirmedGenerationInputs> {
+    const hasUnconfirmed = deps.hasUnconfirmedEdits ?? hasUnconfirmedCanvasEdits;
+    const refreshCanvas = deps.refreshCanvas ?? refreshLocalCanvasProjectIfChanged;
+    const readStoreProject = deps.readStoreProject ?? ((id: string) => useCanvasStore.getState().projects.find((item) => item.id === id));
+    const initial = readCurrent();
+    const expectedRevision = proposal.source?.canvasRevision;
+    let caughtUp: { revision: number; nodes: CanvasNodeData[]; connections: CanvasConnection[] } | null = null;
+    if (
+        typeof expectedRevision === "number"
+        && Number.isSafeInteger(expectedRevision)
+        && !initial.canvasHasUnconfirmedEdits
+        && !hasUnconfirmed(canvasId)
+        && initial.canvasRevision < expectedRevision
+    ) {
+        await refreshCanvas(canvasId);
+        const refreshed = readStoreProject(canvasId);
+        if (
+            refreshed
+            && !refreshed.summaryOnly
+            && typeof refreshed.revision === "number"
+            && refreshed.revision > initial.canvasRevision
+        ) {
+            caughtUp = { revision: refreshed.revision, nodes: refreshed.nodes, connections: refreshed.connections };
+        }
+    }
+    return prepareAssistantProposalSnapshot(
+        proposal,
+        () => {
+            const current = readCurrent();
+            if (
+                caughtUp
+                && !current.canvasHasUnconfirmedEdits
+                && current.canvasRevision === caughtUp.revision
+                && current.nodes === initial.nodes
+                && current.connections === initial.connections
+            ) {
+                return { ...current, nodes: caughtUp.nodes, connections: caughtUp.connections };
+            }
+            return current;
+        },
+        readPersisted,
+    );
 }
 
 type ConfirmProposalOrderDeps = {
@@ -174,8 +235,9 @@ export function useCanvasAssistantProposal({
                 const confirmationKey = `${owner.canvasId}:${turnId}:${proposalId}`;
                 void (async () => {
                     if (!attemptedProductionsRef.current.has(confirmationKey)) {
-                        await prepareAssistantProposalSnapshot(
+                        await prepareProposalSnapshotWithCanvasCatchup(
                             proposal,
+                            owner.canvasId,
                             () => readAssistantProposalSourceState(owner.canvasId, nodesRef.current, connectionsRef.current, addedSkillsRef.current),
                             () => readPersistedAssistantProposalSource(owner.canvasId),
                         );
@@ -213,8 +275,9 @@ export function useCanvasAssistantProposal({
                 isHandled: handledRef.current.has(proposal.proposalId),
                 confirmRunnable: () => confirmAssistantProposalRunnable(turnId, proposal.proposalId, owner.canvasId),
                 prepare: async () => {
-                    const snapshot = await prepareAssistantProposalSnapshot(
+                    const snapshot = await prepareProposalSnapshotWithCanvasCatchup(
                         proposal,
+                        owner.canvasId,
                         () => readAssistantProposalSourceState(owner.canvasId, nodesRef.current, connectionsRef.current, addedSkillsRef.current),
                         () => readPersistedAssistantProposalSource(owner.canvasId),
                     ).catch(error => {

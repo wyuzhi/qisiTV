@@ -96,14 +96,26 @@ func (g generationDependencyGraph) references(target, kind string) []string {
 		slots[token] = id
 		nodeSlots[id] = token
 	}
-	// The frontend normalizes known node IDs before applying numbered-token
-	// boundaries: @[node:ready]suffix becomes @图片1suffix, not an explicit input.
-	prompt = generationDependencyNodeMention.ReplaceAllStringFunc(prompt, func(token string) string {
-		if normalized := nodeSlots[token[len("@[node:"):len(token)-1]]; normalized != "" {
-			return normalized
+	// Bracketed node mentions are self-delimiting; insert a single space when normalizing
+	// @[node:ready]suffix -> @图片1 suffix so the numbered token preserves a valid boundary.
+	if matches := generationDependencyNodeMention.FindAllStringSubmatchIndex(prompt, -1); len(matches) > 0 {
+		var b strings.Builder
+		last := 0
+		for _, match := range matches {
+			b.WriteString(prompt[last:match[0]])
+			if normalized := nodeSlots[prompt[match[2]:match[3]]]; normalized != "" {
+				b.WriteString(normalized)
+				if !dependencyMentionBoundary(prompt[match[1]:]) {
+					b.WriteByte(' ')
+				}
+			} else {
+				b.WriteString(prompt[match[0]:match[1]])
+			}
+			last = match[1]
 		}
-		return token
-	})
+		b.WriteString(prompt[last:])
+		prompt = b.String()
+	}
 	selected := []string{}
 	explicit := false
 	for _, match := range generationDependencyMention.FindAllStringSubmatchIndex(prompt, -1) {

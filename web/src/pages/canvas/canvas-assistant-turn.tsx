@@ -7,9 +7,10 @@ import remarkGfm from "remark-gfm";
 
 import { ASSISTANT_PROPOSAL_INVALIDATED_TEXT, ASSISTANT_PROPOSAL_UNDONE_TEXT, agentAssistantFailureText, type AgentToolCall, type AssistantGenerationProposal, type AssistantScriptProposal, type AssistantTurn, type CreateAssistantMandateInput } from "@/services/api/agent-assistant";
 import { formatMandateCny } from "./canvas-assistant-approval-card";
-import { ASSISTANT_UNDONE_INCOMPLETE_TEXT, assistantChangeSummary, assistantSkillLabel, assistantChangedNodeIds, assistantOrderTargetLines, assistantProductionProposalParts, assistantProposalConfirmLabel, assistantProposalText, assistantProposalProgress, assistantScriptProposalLines, assistantScriptResultStatusText, assistantTurnCanContinue, assistantUnresolvedFailures, assistantUndoFailureText, assistantVisibleReply } from "./canvas-assistant-copy";
+import { ASSISTANT_UNDONE_INCOMPLETE_TEXT, assistantChangeSummary, assistantSkillLabel, assistantChangedNodeIds, assistantOrderTargetLines, assistantProductionProposalParts, assistantProposalConfirmLabel, assistantProposalText, assistantProposalProgress, assistantScriptProposalLines, assistantScriptResultStatusText, assistantTurnCanContinue, assistantUnresolvedFailures, assistantUndoFailureText, assistantVisibleReply, formatAssistantMentionText } from "./canvas-assistant-copy";
 import { resolveProposalLowResSampleAction, type ProposalLowResSampleAction } from "./canvas-assistant-director-actions";
 import { ASSISTANT_PROPOSAL_BLOCKED_TEXT } from "./canvas-assistant-proposal-snapshot";
+import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { CanvasNodeData } from "@/types/canvas";
 import { dismissedProposalKey, type AssistantTurnStatus } from "./use-canvas-assistant";
 import { modelOptionName, resolveModelChannel, useEffectiveConfig } from "@/stores/use-config-store";
@@ -47,6 +48,7 @@ type Props = {
     onOpenInCanvas?: () => void;
     onContinue?: () => void;
     nodes?: CanvasNodeData[];
+    references?: readonly CanvasResourceReference[];
     onCheckResults?: (nodeIds: string[]) => void;
     onPickVersionCandidate?: (candidate: AssistantCompareCandidate, action: "upscale" | "proceed") => void;
     /** 思考区域是否展开；展开状态由调用方按回合持有，这里只负责显示。 */
@@ -71,19 +73,20 @@ export function CanvasAssistantReply({ text }: { text: string }) {
     );
 }
 
-export function CanvasAssistantUserMessage({ text, selectedCount, continuationId }: { text: string; selectedCount: number; continuationId?: string | null }) {
+export function CanvasAssistantUserMessage({ text, selectedCount, continuationId, nodes, references }: { text: string; selectedCount: number; continuationId?: string | null; nodes?: readonly CanvasNodeData[]; references?: readonly CanvasResourceReference[] }) {
     if (!text && !selectedCount) return null;
     const automatic = Boolean(continuationId);
+    const displayText = automatic ? "生成已结束，继续检查结果和制作。" : formatAssistantMentionText(text, { nodes, references });
     return (
         <div className="canvas-assistant-user">
             {automatic ? <span className="canvas-assistant-chip">自动继续</span> : null}
-            <span style={{ whiteSpace: "pre-wrap" }}>{automatic ? "生成已结束，继续检查结果和制作。" : text}</span>
+            <span style={{ whiteSpace: "pre-wrap" }}>{displayText}</span>
             {selectedCount > 0 ? <span className="canvas-assistant-meta">{automatic ? `关联了本次生成的 ${selectedCount} 个节点` : `带上了已选的 ${selectedCount} 个节点`}</span> : null}
         </div>
     );
 }
 
-export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, handledProposals, proposalFeedback, runningProposalIds, generationDisabled, hasActiveMandate, onLocate, onUndo, onFork, onRunProposal, onRequestLowResSample, onRunScriptProposal, runningScriptProposalIds, scriptProposalFeedback, onDismissProposal, onOpenInCanvas, onContinue, nodes, onCheckResults, onPickVersionCandidate, reasoningOpen, onReasoningOpenChange }: Props) {
+export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, handledProposals, proposalFeedback, runningProposalIds, generationDisabled, hasActiveMandate, onLocate, onUndo, onFork, onRunProposal, onRequestLowResSample, onRunScriptProposal, runningScriptProposalIds, scriptProposalFeedback, onDismissProposal, onOpenInCanvas, onContinue, nodes, references, onCheckResults, onPickVersionCandidate, reasoningOpen, onReasoningOpenChange }: Props) {
     const { message } = App.useApp();
     const [copiedReply, setCopiedReply] = useState(false);
     const [pickedCandidateId, setPickedCandidateId] = useState<string | null>(null);
@@ -129,16 +132,16 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
 
     return (
         <div className="canvas-assistant-turn">
-            <CanvasAssistantUserMessage text={turn.userText} selectedCount={turn.selectedNodeIds?.length ?? 0} continuationId={turn.continuationId} />
+            <CanvasAssistantUserMessage text={turn.userText} selectedCount={turn.selectedNodeIds?.length ?? 0} continuationId={turn.continuationId} nodes={nodes} references={references} />
             <CanvasAssistantAttachments attachments={turn.attachments || []} />
             {(turn.skills || []).map(skill => <span className="canvas-assistant-chip" key={skill.skillId}>{assistantSkillLabel(skill)}</span>)}
             {/* 思考过程默认折叠，与下面的正文分开；工具活动和改动卡片仍在正文之后。 */}
             <AssistantReasoning segments={turn.reasoning || []} open={Boolean(reasoningOpen)} onOpenChange={(open) => onReasoningOpenChange?.(open)} />
             {turn.reply ? <CanvasAssistantReply text={turn.reply} /> : null}
             {turn.supplementInputs?.length ? turn.supplementInputs.map((input, index) => <div key={`supplement:${index}`} className="canvas-assistant-supplement">
-                <CanvasAssistantUserMessage text={input.message} selectedCount={0} /><CanvasAssistantAttachments attachments={input.attachments || []} />
+                <CanvasAssistantUserMessage text={input.message} selectedCount={0} nodes={nodes} references={references} /><CanvasAssistantAttachments attachments={input.attachments || []} />
                 {(input.skills || []).map(skill => <span className="canvas-assistant-chip" key={skill.skillId}>{assistantSkillLabel(skill)}</span>)}
-            </div>) : (turn.supplements || []).map((text, index) => <div key={`supplement:${index}`} className="canvas-assistant-supplement"><CanvasAssistantUserMessage text={text} selectedCount={0} /></div>)}
+            </div>) : (turn.supplements || []).map((text, index) => <div key={`supplement:${index}`} className="canvas-assistant-supplement"><CanvasAssistantUserMessage text={text} selectedCount={0} nodes={nodes} references={references} /></div>)}
             <CanvasAssistantMediaFacts calls={turn.toolCalls || []} nodes={nodes} />
             <CanvasAssistantMcpVisuals calls={turn.toolCalls || []} />
             {(turn.toolCalls || []).map((call: AgentToolCall, idx: number) => {
@@ -242,8 +245,8 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
                 const progress = started && nodes ? assistantProposalProgress(proposal, nodes) : null;
                 const awaitingConfirmation = !started && !skipped && !undone && !turn.proposalsInvalidated;
                 const inactiveProposal = !started && !awaitingConfirmation;
-                const productionParts = assistantProductionProposalParts(proposal, awaitingConfirmation, config);
-                const orderTargetLines = assistantOrderTargetLines(proposal, awaitingConfirmation, config);
+                const productionParts = assistantProductionProposalParts(proposal, awaitingConfirmation, config, nodes, references);
+                const orderTargetLines = assistantOrderTargetLines(proposal, awaitingConfirmation, config, nodes, references);
                 const legacyProposalNote = !visibleReplyText && proposal.note?.trim() ? proposal.note.trim() : "";
                 const statusTone = started ? "active" : awaitingConfirmation ? "pending" : "inactive";
                 const statusHeading = started
@@ -304,7 +307,7 @@ export function CanvasAssistantTurnView({ turn, canvasId, sessionId, status, han
                         ) : (
                             <>
                                 <div className="canvas-assistant-proposal-lines">
-                                    {assistantProposalText(proposal, videoPricingDisplayLines(profile?.videoPricing), awaitingConfirmation, configuredModelLabel, config).split("\n").map((part, partIndex) => <div key={partIndex} className={part.length > 80 ? "canvas-assistant-pretty-line" : undefined}>{part}</div>)}
+                                    {assistantProposalText(proposal, videoPricingDisplayLines(profile?.videoPricing), awaitingConfirmation, configuredModelLabel, config, nodes, references).split("\n").map((part, partIndex) => <div key={partIndex} className={part.length > 80 ? "canvas-assistant-pretty-line" : undefined}>{part}</div>)}
                                 </div>
                                 {orderTargetLines.length > 0 ? (
                                     <details className="canvas-assistant-proposal-details">

@@ -89,6 +89,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
     const pendingScrollTopRef = useRef<number | null>(null);
     const lastRenderedValueRef = useRef("");
     const lastIssueKeyRef = useRef("");
+    const lastReferenceSignatureRef = useRef("");
     const handledActionRef = useRef<CanvasReferenceAction | null>(null);
     const handledCaretKeyRef = useRef<number | null>(null);
     const replacingTokenRef = useRef<string | null>(null);
@@ -232,6 +233,10 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
             ...externalMentionReferences.filter((item) => value.includes(canvasResourceMentionToken(item))),
         ];
     }, [activeCanvasReferences, assetReferences, externalMentionReferences, highlightLabels, value]);
+    const referenceSignature = useMemo(
+        () => activeReferences.map((item) => `${canvasResourceMentionToken(item)}\x1f${item.label}\x1f${item.title}`).join("\x00"),
+        [activeReferences],
+    );
     // Keep the same editing surface when the first/last mention changes.
     // Replacing textarea/contenteditable loses focus and leaks subsequent keys to the canvas.
     const useRichEditor = highlightLabels;
@@ -251,7 +256,7 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         if (!editor || composingRef.current) return;
         const isFocused = document.activeElement === editor;
         const currentValue = serializeEditableValue(editor);
-        if (currentValue === value && lastRenderedValueRef.current === value && lastIssueKeyRef.current === issueKey) {
+        if (currentValue === value && lastRenderedValueRef.current === value && lastIssueKeyRef.current === issueKey && lastReferenceSignatureRef.current === referenceSignature) {
             syncInlineMentionPreviews(editor, activeReferences);
             pendingSelectionRef.current = null;
             return;
@@ -262,12 +267,13 @@ export const CanvasResourceMentionTextarea = forwardRef<HTMLTextAreaElement, Pro
         renderEditableContent(editor, value, activeReferences, referenceIssues);
         lastIssueKeyRef.current = issueKey;
         lastRenderedValueRef.current = value;
+        lastReferenceSignatureRef.current = referenceSignature;
         if ((isFocused || hasPendingSelection) && selection !== null) setEditableSelection(editor, selection);
         pendingSelectionRef.current = null;
         reportContentSize(editor);
         if (scrollTop !== null) editor.scrollTop = scrollTop;
         pendingScrollTopRef.current = null;
-    }, [activeReferences, reportContentSize, useRichEditor, value, issueKey]);
+    }, [activeReferences, referenceSignature, reportContentSize, useRichEditor, value, issueKey]);
 
     useLayoutEffect(() => {
         const anchor = useRichEditor ? editorRef.current : textareaRef.current;

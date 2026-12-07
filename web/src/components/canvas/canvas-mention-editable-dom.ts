@@ -266,6 +266,14 @@ function matchSlotMentionAt(value: string, index: number, referenceByCanonicalSl
     return reference ? { length: match[0].length, serializedToken: match[0], reference } : null;
 }
 
+function isSelfDelimitingMentionToken(token: string) {
+    return token.startsWith("@[") && token.endsWith("]");
+}
+
+function hasTokenMentionBoundary(value: string, end: number, token: string) {
+    return isSelfDelimitingMentionToken(token) || hasMentionBoundary(value, end);
+}
+
 function matchMentionAt(
     value: string,
     index: number,
@@ -273,7 +281,7 @@ function matchMentionAt(
     referenceByToken: Map<string, { reference: CanvasResourceReference; serializedToken: string }>,
     referenceByCanonicalSlot: Map<string, CanvasResourceReference>,
 ) {
-    const exactToken = tokens.find((item) => value.startsWith(item, index) && hasMentionBoundary(value, index + item.length));
+    const exactToken = tokens.find((item) => value.startsWith(item, index) && hasTokenMentionBoundary(value, index + item.length, item));
     const slotMatch = matchSlotMentionAt(value, index, referenceByCanonicalSlot);
     if (exactToken && (!slotMatch || exactToken.length >= slotMatch.length)) {
         const matched = referenceByToken.get(exactToken)!;
@@ -315,8 +323,16 @@ function findNextMentionIndex(
 ) {
     let next = -1;
     tokens.forEach((token) => {
-        const index = value.indexOf(token, fromIndex);
-        if (index >= 0 && hasMentionBoundary(value, index + token.length) && (next < 0 || index < next)) next = index;
+        let searchFrom = fromIndex;
+        while (searchFrom < value.length) {
+            const index = value.indexOf(token, searchFrom);
+            if (index < 0 || (next >= 0 && index >= next)) break;
+            if (hasTokenMentionBoundary(value, index + token.length, token)) {
+                next = index;
+                break;
+            }
+            searchFrom = index + 1;
+        }
     });
     if (referenceByCanonicalSlot.size) {
         const slotSearch = new RegExp(CANVAS_SLOT_MENTION_SOURCE, "gu");

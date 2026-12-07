@@ -59,6 +59,9 @@ type VideoPromptToolsSectionProps = {
     node: CanvasNodeData;
     middleFrameSupported: boolean;
     endFrameSupported: boolean;
+    canSelectAll?: boolean;
+    resolvedStartFrameNodeId?: string;
+    resolvedEndFrameNodeId?: string;
     referenceOrderSupported: boolean;
     videoFrameOptions: Array<{ nodeId: string; label: string; title: string; previewUrl?: string }>;
     videoReferenceInputs: Parameters<typeof CanvasH3ReferenceOrder>[0]["inputs"];
@@ -70,6 +73,9 @@ export function CanvasNodePromptVideoToolsSection({
     node,
     middleFrameSupported,
     endFrameSupported,
+    canSelectAll,
+    resolvedStartFrameNodeId,
+    resolvedEndFrameNodeId,
     referenceOrderSupported,
     videoFrameOptions,
     videoReferenceInputs,
@@ -84,6 +90,9 @@ export function CanvasNodePromptVideoToolsSection({
                     frameOptions={videoFrameOptions}
                     endFrameSupported={endFrameSupported}
                     middleFrameSupported={middleFrameSupported}
+                    canSelectAll={canSelectAll}
+                    resolvedStartFrameNodeId={resolvedStartFrameNodeId}
+                    resolvedEndFrameNodeId={resolvedEndFrameNodeId}
                     referenceLabel="参考生成"
                     referenceMode="frames"
                     referenceSummary={referenceSummary}

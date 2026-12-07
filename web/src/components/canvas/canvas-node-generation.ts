@@ -475,9 +475,11 @@ export function generationInputMentionLabel(input: NodeGenerationInput, inputs: 
 
 export function normalizeGenerationNodeMentionTokens(prompt: string, inputs: NodeGenerationInput[]) {
     const labelByNodeId = new Map(generationSlotEntries(inputs).map(({ input, label }) => [input.nodeId, label]));
-    return prompt.replace(/@\[node:([^\]]+)\]/g, (token, nodeId: string) => {
+    return prompt.replace(/@\[node:([^\]]+)\]/g, (token, nodeId: string, offset: number, source: string) => {
         const label = labelByNodeId.get(nodeId);
-        return label ? `@${label}` : token;
+        if (!label) return token;
+        const end = offset + token.length;
+        return hasMentionBoundary(source, end) ? `@${label}` : `@${label} `;
     });
 }
 

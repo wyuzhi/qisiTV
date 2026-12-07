@@ -63,6 +63,7 @@ export function useCanvasNodeGenerationPreview({
     assets,
     simpleMode,
     isRunning,
+    connectedImageNodeIds,
 }: {
     globalConfig: AiConfig;
     node: CanvasNodeData;
@@ -73,6 +74,7 @@ export function useCanvasNodeGenerationPreview({
     assets: Asset[];
     simpleMode: boolean;
     isRunning: boolean;
+    connectedImageNodeIds?: ReadonlySet<string> | readonly string[];
 }): CanvasNodeGenerationPanelPreview {
     const isAudioVideoTranslation = mode === "audio" && !simpleMode && isAudioNodeVideoTranslationMode(globalConfig, node);
     const effectivePreviewPrompt = isAudioVideoTranslation ? "" : prompt;
@@ -84,7 +86,7 @@ export function useCanvasNodeGenerationPreview({
     const preferredReferenceMode = useCreationPreferencesStore((state) => state.preferences.videoReferenceMode ?? "all");
     // 订阅全局「视频默认生成声音」，当助手或设置弹窗修改后未单独设置的视频节点立即可见变化。
     useWorkspaceSettingsStore((state) => state.preferences.videoDefaultAudio);
-    const requirements = buildCanvasGenerationRequirements(globalConfig, node, mode, inputSummary, preferredReferenceMode);
+    const requirements = buildCanvasGenerationRequirements(globalConfig, node, mode, inputSummary, preferredReferenceMode, connectedImageNodeIds);
     const config = buildNodeConfig(globalConfig, node, mode, requirements);
     const availableModels = selectableModelsByCapability(config, mode);
     const resolvedRequirements: ModelRequirements = {

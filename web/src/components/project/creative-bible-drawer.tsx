@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { App, Button, Input, Select, Tabs } from "antd";
-import { BookOpen, ImageIcon, Lock, Plus, RefreshCw, Trash2, Unlock, X } from "lucide-react";
+import { BookOpen, Check, ImageIcon, Lock, Plus, RefreshCw, Trash2, Unlock, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { assetFolderQueryKey, assetLibraryQueryKey, assetPickerQueryKey } from "@/components/assets/asset-view-session";
@@ -90,6 +90,41 @@ function fromBible(bible: CreativeBible): DraftState {
         scopeId: bible.scopeId || "",
         shared: bible.shared === true,
     };
+}
+
+export function creativeBibleDraftSnapshot(draft: Pick<DraftState, "title" | "logline" | "visualStyle" | "colorPalette" | "cameraRules" | "taboos" | "lockNote" | "characters" | "locations">): string {
+    return JSON.stringify({
+        title: draft.title.trim(),
+        logline: draft.logline.trim(),
+        visualStyle: draft.visualStyle.trim(),
+        colorPalette: draft.colorPalette.trim(),
+        cameraRules: draft.cameraRules.trim(),
+        taboos: draft.taboos.trim(),
+        lockNote: draft.lockNote.trim(),
+        characters: draft.characters
+            .filter((item) => item.name.trim().length > 0)
+            .map((item) => ({
+                id: item.id.trim(),
+                name: item.name.trim(),
+                appearance: (item.appearance || "").trim(),
+                wardrobe: (item.wardrobe || "").trim(),
+                voice: (item.voice || "").trim(),
+                notes: (item.notes || "").trim(),
+                referenceNodeId: (item.referenceNodeId || "").trim(),
+                referenceAssetId: (item.referenceAssetId || "").trim(),
+            })),
+        locations: draft.locations
+            .filter((item) => item.name.trim().length > 0)
+            .map((item) => ({
+                id: item.id.trim(),
+                name: item.name.trim(),
+                description: (item.description || "").trim(),
+                lighting: (item.lighting || "").trim(),
+                notes: (item.notes || "").trim(),
+                referenceNodeId: (item.referenceNodeId || "").trim(),
+                referenceAssetId: (item.referenceAssetId || "").trim(),
+            })),
+    });
 }
 
 type VisualBindingOption = {
@@ -219,6 +254,10 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
     const [syncingEntryId, setSyncingEntryId] = useState<string | null>(null);
     const [loadError, setLoadError] = useState("");
     const [draft, setDraft] = useState<DraftState>(emptyDraft);
+    const [savedSnapshot, setSavedSnapshot] = useState<string>(() => creativeBibleDraftSnapshot(emptyDraft()));
+    const [saveFeedback, setSaveFeedback] = useState<{ kind: "saved" | "locked" | "unlocked" | "error"; text: string } | null>(null);
+    const draftSnapshot = useMemo(() => creativeBibleDraftSnapshot(draft), [draft]);
+    const isDirty = draftSnapshot !== savedSnapshot;
     const personalAssets = usePersonalAssetLibrary(open);
     const characterEntityCards = useMemo(
         () => personalAssets.filter((item): item is EntityAsset => item.kind === "entity" && normalizeEntityCategory(item.category) === "character"),
@@ -271,11 +310,14 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
         if (!projectId && !canvasId) return;
         setLoading(true);
         setLoadError("");
+        setSaveFeedback(null);
         try {
             const res = projectId
                 ? await getProjectCreativeBible(projectId, signal)
                 : await getCanvasCreativeBible(canvasId!, signal);
-            setDraft(fromBible(res.bible));
+            const loaded = fromBible(res.bible);
+            setDraft(loaded);
+            setSavedSnapshot(creativeBibleDraftSnapshot(loaded));
         } catch (error) {
             if (signal?.aborted) return;
             setLoadError(error instanceof Error ? error.message : "无法读取创作设定集");
@@ -290,6 +332,12 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
         void load(controller.signal);
         return () => controller.abort();
     }, [open, load]);
+
+    useEffect(() => {
+        if (isDirty) {
+            setSaveFeedback((current) => (current?.kind === "error" ? current : null));
+        }
+    }, [isDirty]);
 
     const buildSavePayload = (locked: boolean) => ({
         expectedRevision: draft.revision,
@@ -308,16 +356,25 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
     const handleSave = async () => {
         if (!projectId && !canvasId) return;
         setSaving(true);
+        setSaveFeedback(null);
         try {
             const payload = buildSavePayload(draft.locked);
             const res = projectId
                 ? await saveProjectCreativeBible(projectId, payload)
                 : await saveCanvasCreativeBible(canvasId!, payload);
-            setDraft(fromBible(res.bible));
+            const nextDraft = fromBible(res.bible);
+            setDraft(nextDraft);
+            setSavedSnapshot(creativeBibleDraftSnapshot(nextDraft));
+            setSaveFeedback({
+                kind: "saved",
+                text: res.bible.revision > 0 ? `已保存 · v${res.bible.revision}` : "已保存",
+            });
             onSaved?.(res.bible);
             message.success("创作设定集已保存，内置助手与外部 MCP 将自动沿用");
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "保存设定集失败");
+            const detail = error instanceof Error ? error.message : "保存设定集失败";
+            setSaveFeedback({ kind: "error", text: detail });
+            message.error(detail);
         } finally {
             setSaving(false);
         }
@@ -327,16 +384,27 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
         if (!projectId && !canvasId) return;
         const nextLocked = !draft.locked;
         setSaving(true);
+        setSaveFeedback(null);
         try {
             const payload = nextLocked ? buildSavePayload(true) : { expectedRevision: draft.revision, locked: false };
             const res = projectId
                 ? await saveProjectCreativeBible(projectId, payload)
                 : await saveCanvasCreativeBible(canvasId!, payload);
-            setDraft(fromBible(res.bible));
+            const nextDraft = fromBible(res.bible);
+            setDraft(nextDraft);
+            setSavedSnapshot(creativeBibleDraftSnapshot(nextDraft));
+            setSaveFeedback({
+                kind: nextLocked ? "locked" : "unlocked",
+                text: nextLocked
+                    ? (res.bible.revision > 0 ? `已锁定定稿 · v${res.bible.revision}` : "已锁定定稿")
+                    : (res.bible.revision > 0 ? `已解锁 · v${res.bible.revision}` : "已解锁"),
+            });
             onSaved?.(res.bible);
             message.success(nextLocked ? "设定集已保存并定稿锁定，助手与外部客户端只读遵守" : "已解锁设定集，现在可以继续修改或让助手协助更新");
         } catch (error) {
-            message.error(error instanceof Error ? error.message : "切换锁定状态失败");
+            const detail = error instanceof Error ? error.message : "切换锁定状态失败";
+            setSaveFeedback({ kind: "error", text: detail });
+            message.error(detail);
         } finally {
             setSaving(false);
         }
@@ -480,11 +548,30 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
             title="创作设定集"
             icon={<BookOpen size={18} aria-hidden="true" />}
             footer={
-                <div className="flex justify-end gap-2">
-                    <Button onClick={onClose} disabled={saving}>取消</Button>
-                    <Button type="primary" loading={saving} disabled={loading || draft.locked} onClick={() => void handleSave()}>
-                        {draft.locked ? "已锁定（请先解锁）" : "保存设定"}
-                    </Button>
+                <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1 text-xs" role="status" aria-live="polite">
+                        {saveFeedback ? (
+                            <span
+                                data-bible-save-feedback={saveFeedback.kind}
+                                className={
+                                    saveFeedback.kind === "error"
+                                        ? "font-medium text-status-error"
+                                        : "inline-flex items-center gap-1 font-medium text-status-success tabular-nums"
+                                }
+                            >
+                                {saveFeedback.kind !== "error" ? <Check size={13} aria-hidden="true" /> : null}
+                                <span>{saveFeedback.text}</span>
+                            </span>
+                        ) : isDirty && !draft.locked ? (
+                            <span className="text-[var(--user-ink-muted)]">有未保存的修改</span>
+                        ) : null}
+                    </div>
+                    <div className="flex shrink-0 items-center gap-2">
+                        <Button onClick={onClose} disabled={saving}>取消</Button>
+                        <Button type="primary" loading={saving} disabled={loading || saving || draft.locked || !isDirty} onClick={() => void handleSave()}>
+                            {draft.locked ? "已锁定（请先解锁）" : "保存设定"}
+                        </Button>
+                    </div>
                 </div>
             }
         >

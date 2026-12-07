@@ -16,7 +16,7 @@ type SessionActionDeps = {
     namespace: string;
     namespaceRef: MutableRefObject<string>;
     activeCanvasRef: MutableRefObject<string>;
-    onCanvasChangedRef: MutableRefObject<((canvasId: string, changedNodeIds: string[]) => void) | undefined>;
+    onCanvasChangedRef: MutableRefObject<((canvasId: string, changedNodeIds: string[]) => Promise<void> | void) | undefined>;
     preferredThinkingLevelRef: MutableRefObject<AssistantThinkingLevel | null>;
     runFor: (id: string) => CanvasRun;
     isLiveRun: (expectedNs: string, id: string, candidate: CanvasRun) => boolean;

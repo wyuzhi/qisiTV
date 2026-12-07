@@ -1,5 +1,5 @@
 import type { InsertAssetPayload } from "@/lib/canvas/asset-insert-payload";
-import { resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey } from "@/services/api/resources";
+import { ownedResourceIdFromMediaRef, resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey } from "@/services/api/resources";
 import type { Asset, EntityAsset, EntityCategory, EntityRepresentation, EntityVoiceBinding } from "@/stores/asset-types";
 import type { BoundEntityVersionSnapshot, CanvasNodeData } from "@/types/canvas";
 
@@ -573,6 +573,23 @@ export function entityAssetToInsertPayload(asset: EntityAsset): InsertAssetPaylo
     };
 }
 
+function sameEntityCoverUrl(left?: string, right?: string): boolean {
+    const a = left?.trim() || "";
+    const b = right?.trim() || "";
+    if (a === b) return true;
+    const aId = ownedResourceIdFromMediaRef(undefined, a);
+    const bId = ownedResourceIdFromMediaRef(undefined, b);
+    return Boolean(aId && bId && aId === bId);
+}
+
+function canonicalEntityRecord(value: unknown): string {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return "{}";
+    const entries = Object.entries(value as Record<string, unknown>)
+        .filter(([, item]) => item !== undefined && item !== null && item !== "")
+        .sort(([a], [b]) => a.localeCompare(b));
+    return JSON.stringify(Object.fromEntries(entries));
+}
+
 export function refreshCanvasEntityReferenceNodes(nodes: CanvasNodeData[], assets: Asset[]): CanvasNodeData[] {
     const entitiesById = new Map(
         assets
@@ -616,14 +633,14 @@ export function refreshCanvasEntityReferenceNodes(nodes: CanvasNodeData[], asset
             && Boolean(metadata.entityProjectExclusive) === Boolean(patch.entityProjectExclusive)
             && metadata.characterVersionId === patch.characterVersionId
             && metadata.characterPrompt === patch.characterPrompt
-            && metadata.characterCoverUrl === patch.characterCoverUrl
-            && metadata.storageKey === patch.storageKey
+            && sameEntityCoverUrl(metadata.characterCoverUrl, patch.characterCoverUrl)
+            && (metadata.storageKey || undefined) === (patch.storageKey || undefined)
             && metadata.characterVisualStatus === patch.characterVisualStatus
             && metadata.characterVoiceStatus === patch.characterVoiceStatus
-            && metadata.characterVoiceName === patch.characterVoiceName
-            && metadata.characterVoiceInstructions === patch.characterVoiceInstructions
-            && JSON.stringify(metadata.characterDefinition) === JSON.stringify(patch.characterDefinition)
-            && JSON.stringify(metadata.characterVoiceProfile) === JSON.stringify(patch.characterVoiceProfile)
+            && (metadata.characterVoiceName || undefined) === (patch.characterVoiceName || undefined)
+            && (metadata.characterVoiceInstructions || undefined) === (patch.characterVoiceInstructions || undefined)
+            && canonicalEntityRecord(metadata.characterDefinition) === canonicalEntityRecord(patch.characterDefinition)
+            && canonicalEntityRecord(metadata.characterVoiceProfile) === canonicalEntityRecord(patch.characterVoiceProfile)
         ) {
             return node;
         }

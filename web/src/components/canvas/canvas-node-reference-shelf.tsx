@@ -7,7 +7,7 @@ import { Tooltip } from "@/components/ui/base/tooltip";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { CanvasNodeType, type CanvasNodeMetadata } from "@/types/canvas";
 import { canonicalizeCanvasSlotLabel, canvasResourceDisplayName, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
-import type { VideoReferenceModeState } from "@/lib/canvas/video-reference-mode";
+import { buildVideoFrameChangePatch, type VideoReferenceModeState } from "@/lib/canvas/video-reference-mode";
 import { isProtectedResourceFileUrl } from "@/services/api/resources";
 
 type CanvasTheme = (typeof canvasThemes)[keyof typeof canvasThemes];
@@ -300,21 +300,43 @@ export function ConnectedReferenceShelf({
         });
     };
 
+    const clearFrameRole = (slot: "start" | "end") => {
+        if (!videoModeState || !onVideoMetadataChange) return;
+        onVideoMetadataChange(
+            buildVideoFrameChangePatch({
+                slot,
+                nextNodeId: undefined,
+                currentStartFrameNodeId: videoModeState.startFrameNodeId,
+                currentEndFrameNodeId: videoModeState.endFrameNodeId,
+                canSelectAll: videoModeState.canSelectAll,
+                clearMiddleFrameOnUnset: true,
+            }),
+        );
+    };
+
     const handleFrameBadgeClick = (reference: CanvasResourceReference) => {
         if (!videoModeState || !onVideoMetadataChange) return;
-        if (imageReferences.length === 2 && videoModeState.endFrameSupported) {
-            if (videoModeState.startFrameNodeId !== reference.nodeId && videoModeState.endFrameNodeId !== reference.nodeId) {
-                onVideoMetadataChange({
-                    videoEditOperation: "image_to_video",
-                    videoStartFrameNodeId: reference.nodeId,
-                });
-                return;
-            }
+        const isStart = videoModeState.startFrameNodeId === reference.nodeId;
+        const isEnd = videoModeState.endFrameNodeId === reference.nodeId;
+        if (!isStart && !isEnd) {
+            const targetSlot: "start" | "end" = videoModeState.startFrameNodeId && videoModeState.endFrameSupported ? "end" : "start";
+            onVideoMetadataChange(
+                buildVideoFrameChangePatch({
+                    slot: targetSlot,
+                    nextNodeId: reference.nodeId,
+                    currentStartFrameNodeId: videoModeState.startFrameNodeId,
+                    currentEndFrameNodeId: videoModeState.endFrameNodeId,
+                    canSelectAll: videoModeState.canSelectAll,
+                }),
+            );
+            return;
+        }
+        if (imageReferences.length === 2 && videoModeState.endFrameSupported && videoModeState.startFrameNodeId && videoModeState.endFrameNodeId) {
             swapStartAndEndFrames();
             return;
         }
-        // 单图模式下已经作为首帧时不再点击翻成单尾帧；仅当历史状态误设为尾帧或未设首帧时允许点击恢复为首帧。
-        if (imageReferences.length === 1 && videoModeState.startFrameNodeId !== reference.nodeId) {
+        // 单图或仅剩尾帧时点击尾帧恢复为首帧；已为单首帧时 badge 本身保持不翻转（清除由右侧清除按钮处理）。
+        if (isEnd && !videoModeState.startFrameNodeId) {
             onVideoMetadataChange({
                 videoEditOperation: "image_to_video",
                 videoStartFrameNodeId: reference.nodeId,
@@ -366,49 +388,93 @@ export function ConnectedReferenceShelf({
             if (reference.kind !== "image") return null;
             const isStart = videoModeState.startFrameNodeId === reference.nodeId;
             const isEnd = videoModeState.endFrameNodeId === reference.nodeId;
-            const badgeLabel = isStart ? "首帧" : isEnd ? "尾帧" : "设为首帧";
-            const interactive =
-                videoModeState.endFrameSupported && (imageReferences.length === 2 || (imageReferences.length === 1 && !isStart));
+            const assignAsEnd = !isStart && !isEnd && Boolean(videoModeState.startFrameNodeId) && videoModeState.endFrameSupported;
+            const badgeLabel = isStart ? "首帧" : isEnd ? "尾帧" : assignAsEnd ? "设为尾帧" : "设为首帧";
+            const bothAssigned = Boolean(videoModeState.startFrameNodeId && videoModeState.endFrameNodeId);
+            const interactive = Boolean(
+                onVideoMetadataChange
+                && (
+                    (!isStart && !isEnd)
+                    || (imageReferences.length === 2 && videoModeState.endFrameSupported && bothAssigned)
+                    || (isEnd && !videoModeState.startFrameNodeId)
+                ),
+            );
+            const canClearRole = Boolean(
+                onVideoMetadataChange
+                && (
+                    (isEnd && (videoModeState.canSelectAll || Boolean(videoModeState.startFrameNodeId)))
+                    || (isStart && (videoModeState.canSelectAll || Boolean(videoModeState.endFrameNodeId)))
+                ),
+            );
+            const clearTooltip = isEnd
+                ? (videoModeState.startFrameNodeId
+                    ? "取消尾帧（仅保留首帧）"
+                    : "取消尾帧（切换为全能参考）")
+                : videoModeState.endFrameNodeId
+                  ? "取消首帧"
+                  : "取消首帧（切换为全能参考）";
             const tooltipText =
                 !isStart && !isEnd
-                    ? "点击设为首帧"
-                    : imageReferences.length === 2 && videoModeState.endFrameSupported
+                    ? (assignAsEnd ? "点击设为尾帧" : "点击设为首帧")
+                    : imageReferences.length === 2 && videoModeState.endFrameSupported && bothAssigned
                       ? `当前为${badgeLabel}（点击互换首尾帧）`
-                      : imageReferences.length === 1 && !isStart && videoModeState.endFrameSupported
+                      : isEnd && !videoModeState.startFrameNodeId
                         ? "当前为尾帧（点击恢复为首帧）"
                         : `当前作为视频${badgeLabel}`;
             return (
-                <Tooltip title={tooltipText}>
-                    <button
-                        type="button"
-                        aria-pressed={isStart || isEnd}
-                        data-reference-frame-role={isStart ? "first_frame" : isEnd ? "last_frame" : "none"}
-                        className={`mr-1.5 inline-flex h-5 shrink-0 items-center self-center rounded px-1.5 text-[var(--fs-micro)] font-medium leading-none transition-colors ${interactive ? "cursor-pointer hover:opacity-85" : "cursor-default"}`}
-                        style={
-                            isStart
-                                ? { background: theme.node.activeStroke, color: theme.canvas.background }
-                                : isEnd
-                                  ? {
-                                        background: theme.toolbar.activeBg,
-                                        color: theme.node.text,
-                                        boxShadow: `inset 0 0 0 1px ${theme.node.activeStroke}`,
-                                    }
-                                  : {
-                                        background: theme.node.panel,
-                                        color: theme.node.muted,
-                                        boxShadow: "inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent)",
-                                    }
-                        }
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onMouseDown={(event) => event.stopPropagation()}
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            if (interactive) handleFrameBadgeClick(reference);
-                        }}
-                    >
-                        {badgeLabel}
-                    </button>
-                </Tooltip>
+                <span className="mr-1.5 inline-flex shrink-0 items-center gap-0.5 self-center">
+                    <Tooltip title={tooltipText}>
+                        <button
+                            type="button"
+                            aria-pressed={isStart || isEnd}
+                            data-reference-frame-role={isStart ? "first_frame" : isEnd ? "last_frame" : "none"}
+                            className={`inline-flex h-5 shrink-0 items-center self-center rounded px-1.5 text-[var(--fs-micro)] font-medium leading-none transition-colors ${interactive ? "cursor-pointer hover:opacity-85" : "cursor-default"}`}
+                            style={
+                                isStart
+                                    ? { background: theme.node.activeStroke, color: theme.canvas.background }
+                                    : isEnd
+                                      ? {
+                                            background: theme.toolbar.activeBg,
+                                            color: theme.node.text,
+                                            boxShadow: `inset 0 0 0 1px ${theme.node.activeStroke}`,
+                                        }
+                                      : {
+                                            background: theme.node.panel,
+                                            color: theme.node.muted,
+                                            boxShadow: "inset 0 0 0 1px color-mix(in srgb, currentColor 24%, transparent)",
+                                        }
+                            }
+                            onPointerDown={(event) => event.stopPropagation()}
+                            onMouseDown={(event) => event.stopPropagation()}
+                            onClick={(event) => {
+                                event.stopPropagation();
+                                if (interactive) handleFrameBadgeClick(reference);
+                            }}
+                        >
+                            {badgeLabel}
+                        </button>
+                    </Tooltip>
+                    {canClearRole ? (
+                        <Tooltip title={clearTooltip}>
+                            <button
+                                type="button"
+                                aria-label={isEnd ? "取消尾帧" : "取消首帧"}
+                                data-reference-frame-clear={isEnd ? "last_frame" : "first_frame"}
+                                data-canvas-no-drag
+                                className="inline-flex size-4 shrink-0 cursor-pointer items-center justify-center rounded transition-opacity hover:opacity-85"
+                                style={{ background: theme.toolbar.itemHover, color: theme.node.muted }}
+                                onPointerDown={(event) => event.stopPropagation()}
+                                onMouseDown={(event) => event.stopPropagation()}
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    clearFrameRole(isEnd ? "end" : "start");
+                                }}
+                            >
+                                <X className="size-2.5" aria-hidden="true" />
+                            </button>
+                        </Tooltip>
+                    ) : null}
+                </span>
             );
         }
 
@@ -426,6 +492,7 @@ export function ConnectedReferenceShelf({
                             videoModeState?.mode === "frames" &&
                             videoModeState.endFrameSupported &&
                             imageReferences.length === 2 &&
+                            Boolean(videoModeState.startFrameNodeId && videoModeState.endFrameNodeId) &&
                             reference.nodeId === imageReferences[0]?.nodeId;
                         const reorderActions: ReferenceReorderActions | undefined = onReorder ? {
                             draggable: true,

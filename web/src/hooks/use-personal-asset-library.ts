@@ -1,5 +1,7 @@
-import { useQuery } from "@tanstack/react-query";
+import { QueryClientContext, useQuery } from "@tanstack/react-query";
+import { useContext } from "react";
 import { assetLibraryQueryKey } from "@/components/assets/asset-view-session";
+import { appQueryClient } from "@/lib/query-client";
 import { loadWorkspaceAssetLibraryPage } from "@/services/workspace-asset-read";
 import { useAssetStore, type Asset } from "@/stores/use-asset-store";
 
@@ -7,6 +9,7 @@ const EMPTY_ASSETS: Asset[] = [];
 
 /** Canvas entry points share the personal library's canonical read boundary. */
 export function usePersonalAssetLibrary(enabled = true) {
+    const queryClient = useContext(QueryClientContext) ?? appQueryClient;
     const hydrated = useAssetStore((state) => state.hydrated);
     const revision = useAssetStore((state) => state.assets.map((asset) => `${asset.id}:${asset.updatedAt}:${asset.status}`).join("|"));
     const query = useQuery({
@@ -24,6 +27,6 @@ export function usePersonalAssetLibrary(enabled = true) {
         staleTime: 5000,
         refetchOnMount: "always",
         retry: 1,
-    });
+    }, queryClient);
     return query.data ?? EMPTY_ASSETS;
 }

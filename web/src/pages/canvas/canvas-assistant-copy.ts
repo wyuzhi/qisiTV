@@ -1,7 +1,10 @@
 // 助手面板里所有用户可见文案的唯一来源：机器可读原因、操作名和改动摘要都在这里
 // 翻译成用户语。组件只负责排版，不自己拼文案，避免同一种状态在两处写出两句话。
 import type { AgentLifecycleEvent, AgentToolCall, AssistantGenerationProposal, AssistantScriptProposal, AssistantSkillSelection, AssistantTurnChange, AssistantUndoFailure, GenerationExternalAssetTargetView } from "@/services/api/agent-assistant";
+import { hasCanvasMentionBoundary } from "@/lib/canvas/canvas-mention-boundary";
+import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import type { CanvasNodeData } from "@/types/canvas";
+import type { Asset } from "@/stores/use-asset-store";
 import type { AiConfig } from "@/stores/use-config-store";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { authoritativeNodeOutcome } from "@/lib/canvas/canvas-node-failure-state";
@@ -262,12 +265,57 @@ function formatProposalScenePresetLabel(value: string, targetModel: string, conf
     return normalized === "auto" ? "智能匹配" : value;
 }
 
+export type FormatAssistantMentionOptions = {
+    nodes?: readonly CanvasNodeData[];
+    references?: readonly CanvasResourceReference[];
+    assets?: readonly Asset[];
+    targetTitlesById?: ReadonlyMap<string, string>;
+    externalAssets?: ReadonlyArray<{ id?: string; title?: string }>;
+};
+
+/** 将原始节点与素材引用占位符格式化为用户可读的标签。 */
+export function formatAssistantMentionText(text: string, options: FormatAssistantMentionOptions = {}): string {
+    if (!text || !text.includes("@[")) return text;
+    const { nodes, references, assets, targetTitlesById, externalAssets } = options;
+    return text.replace(/@\[(node|asset|external):([^\]\s]+)\]/g, (token, kind: string, id: string, offset: number, source: string) => {
+        let label = "";
+        if (kind === "node") {
+            const matchedNode = nodes?.find((item) => item.id === id);
+            const matchedRef = references?.find((item) => item.nodeId === id && !item.assetId && !item.externalAssetId);
+            label = matchedNode?.title?.trim()
+                || targetTitlesById?.get(id)?.trim()
+                || matchedRef?.title?.trim()
+                || matchedRef?.label?.trim()
+                || "画布节点";
+        } else if (kind === "asset") {
+            const matchedRef = references?.find((item) => item.assetId === id);
+            const matchedAsset = assets?.find((item) => item.id === id);
+            label = matchedRef?.title?.trim()
+                || matchedRef?.label?.trim()
+                || matchedAsset?.title?.trim()
+                || "素材";
+        } else if (kind === "external") {
+            const matchedExternal = externalAssets?.find((item) => item.id === id);
+            const matchedRef = references?.find((item) => item.externalAssetId === id);
+            label = matchedExternal?.title?.trim()
+                || matchedRef?.title?.trim()
+                || matchedRef?.label?.trim()
+                || "外部素材";
+        }
+        if (!label) return token;
+        const end = offset + token.length;
+        return hasCanvasMentionBoundary(source, end) ? `@${label}` : `@${label} `;
+    });
+}
+
 function formatProposalTargetLine(
     target: ProposalTargetLike,
     allTargets: readonly ProposalTargetLike[],
     fallbackModel: string,
     awaitingConfirmation: boolean,
     config?: AiConfig,
+    nodes?: readonly CanvasNodeData[],
+    references?: readonly CanvasResourceReference[],
 ): string {
     const parameters = target.parameters || {};
     const targetModelKey = target.modelKey || target.model || fallbackModel;
@@ -284,28 +332,39 @@ function formatProposalTargetLine(
             : key === "seedreamOutputFormat" ? value.toUpperCase() : value;
         return [`${PROPOSAL_PARAMETER_LABELS[key]}：${display}`];
     }).join(" · ");
+    const targetTitlesById = new Map<string, string>();
+    for (const item of allTargets) {
+        if (item.nodeId && item.title?.trim()) targetTitlesById.set(item.nodeId, item.title.trim());
+    }
     const nodeRefs = (Array.isArray(target.referenceNodeIds) ? target.referenceNodeIds : [])
-        .map((id) => allTargets.find((item) => item.nodeId === id)?.title || "已有参考素材");
+        .map((id) => targetTitlesById.get(id) || nodes?.find((item) => item.id === id)?.title?.trim() || "已有参考素材");
     const externalRefs = (Array.isArray(target.externalAssets) ? target.externalAssets : [])
         .filter((item) => item && (item.id || item.title))
         .map(formatProposalExternalAssetLabel);
     const refs = [...nodeRefs, ...externalRefs];
     const modelLabel = target.model || target.modelKey?.split("::").pop() || fallbackModel.split("::").pop() || fallbackModel;
+    const displayPrompt = formatAssistantMentionText(target.prompt, { nodes, references, targetTitlesById, externalAssets: target.externalAssets ?? undefined });
     return [
         `${target.title || target.nodeId} · ${modelLabel} · ${parameters.count || "1"} 个`,
         ...(params ? [params] : []),
         ...(refs.length ? [`参考：${refs.join("、")}`] : []),
         ...(awaitingConfirmation && target.estimate?.text ? [`费用：${target.estimate.text}`] : []),
-        `${target.kind === "audio" ? "台词" : "提示词"}：${target.prompt}`,
+        `${target.kind === "audio" ? "台词" : "提示词"}：${displayPrompt}`,
     ].join("\n");
 }
 
 /** 拆出普通生成单的逐项明细（提示词、模型、参数、参考与报价状态），供卡片折叠展开。 */
-export function assistantOrderTargetLines(proposal: AssistantGenerationProposal, awaitingConfirmation = true, config?: AiConfig): string[] {
+export function assistantOrderTargetLines(
+    proposal: AssistantGenerationProposal,
+    awaitingConfirmation = true,
+    config?: AiConfig,
+    nodes?: readonly CanvasNodeData[],
+    references?: readonly CanvasResourceReference[],
+): string[] {
     if (proposal.production) return [];
     const targets = proposal.targets?.length ? proposal.targets : proposal.order?.targetViews || [];
     if (!targets.length) return [];
-    return targets.map((t) => formatProposalTargetLine(t, targets, proposal.modelKey || proposal.model, awaitingConfirmation, config));
+    return targets.map((t) => formatProposalTargetLine(t, targets, proposal.modelKey || proposal.model, awaitingConfirmation, config, nodes, references));
 }
 
 /** 区分整片制作（多模态或带后续依赖的视频管线）、单类型分步方案与单步生成，避免单图生成误显「制作整片」。 */
@@ -359,6 +418,8 @@ export function assistantProductionProposalParts(
     proposal: AssistantGenerationProposal,
     awaitingConfirmation = true,
     config?: AiConfig,
+    nodes?: readonly CanvasNodeData[],
+    references?: readonly CanvasResourceReference[],
 ): AssistantProductionProposalParts | null {
     const scope = assistantProductionScope(proposal);
     if (!scope || !proposal.production) return null;
@@ -367,7 +428,7 @@ export function assistantProductionProposalParts(
     const videos = targets.filter(t => t.kind === "video");
     const audio = targets.filter(t => t.kind === "audio");
     const priceSummary = awaitingConfirmation ? proposal.production.estimate?.text : "";
-    const targetLines = targets.map((t) => formatProposalTargetLine(t, targets, proposal.modelKey || proposal.model, awaitingConfirmation, config));
+    const targetLines = targets.map((t) => formatProposalTargetLine(t, targets, proposal.modelKey || proposal.model, awaitingConfirmation, config, nodes, references));
     if (scope === "full-production") {
         const header = `整片制作方案：${images} 张图片、${videos.length} 段视频、${audio.length} 段配音${priceSummary ? `\n${priceSummary}` : ""}`;
         const footer = awaitingConfirmation ? "确认后按此方案生成素材，并自动完成声音、字幕和剪辑（请点击下方按钮确认开始）。素材按所选渠道计费；失败后确认新方案重新生成也会重新计费，新增或修改生成内容时会重新确认。" : "";
@@ -393,9 +454,11 @@ export function assistantProposalText(
     awaitingConfirmation = true,
     modelDisplayLabel?: string,
     config?: AiConfig,
+    nodes?: readonly CanvasNodeData[],
+    references?: readonly CanvasResourceReference[],
 ): string {
     const count = proposal.nodeIds?.length ?? 0;
-    const productionParts = assistantProductionProposalParts(proposal, awaitingConfirmation, config);
+    const productionParts = assistantProductionProposalParts(proposal, awaitingConfirmation, config, nodes, references);
     if (productionParts) {
         return [productionParts.header, ...productionParts.targetLines, ...(productionParts.footer ? [productionParts.footer] : [])].join("\n\n");
     }

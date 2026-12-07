@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Check, ChevronDown, Image as ImageIcon } from "lucide-react";
 
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
+import { buildVideoFrameChangePatch } from "@/lib/canvas/video-reference-mode";
 import { renderableMediaUrl } from "@/services/api/resources";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { CanvasNodeMetadata } from "@/types/canvas";
@@ -23,6 +24,9 @@ type CompactMenuItem = {
 type CanvasVideoPromptToolsProps = {
     middleFrameSupported?: boolean;
     endFrameSupported?: boolean;
+    canSelectAll?: boolean;
+    resolvedStartFrameNodeId?: string;
+    resolvedEndFrameNodeId?: string;
     referenceLabel?: string;
     metadata?: CanvasNodeMetadata;
     frameOptions: VideoFrameOption[];
@@ -37,14 +41,27 @@ const MENU_MARGIN = 8;
 const MENU_ITEM_HEIGHT = 28;
 const CONTROL_TEXT_STYLE: CSSProperties = { fontFamily: "inherit", fontSize: 11, fontWeight: 400, letterSpacing: 0, lineHeight: 1 };
 
-export function CanvasVideoPromptTools({ metadata, frameOptions, onMetadataChange, referenceMode = "frames", referenceSummary, middleFrameSupported = false, endFrameSupported = true, referenceLabel = "工作流参考" }: CanvasVideoPromptToolsProps) {
+export function CanvasVideoPromptTools({ metadata, frameOptions, onMetadataChange, referenceMode = "frames", referenceSummary, middleFrameSupported = false, endFrameSupported = true, canSelectAll = false, resolvedStartFrameNodeId, resolvedEndFrameNodeId, referenceLabel = "工作流参考" }: CanvasVideoPromptToolsProps) {
     const theme = canvasThemes[useActiveTheme()];
-    const startFrame = metadata?.videoStartFrameNodeId || EMPTY_FRAME_VALUE;
-    const endFrame = metadata?.videoEndFrameNodeId || EMPTY_FRAME_VALUE;
+    const connectedIds = new Set(frameOptions.map((item) => item.nodeId));
+    const connectedStart = metadata?.videoStartFrameNodeId && connectedIds.has(metadata.videoStartFrameNodeId) ? metadata.videoStartFrameNodeId : undefined;
+    const connectedEnd = endFrameSupported && metadata?.videoEndFrameNodeId && connectedIds.has(metadata.videoEndFrameNodeId) ? metadata.videoEndFrameNodeId : undefined;
+    const effectiveStart = connectedStart ?? (referenceMode === "frames" ? resolvedStartFrameNodeId : undefined);
+    const effectiveEnd = connectedEnd ?? (referenceMode === "frames" && endFrameSupported ? resolvedEndFrameNodeId : undefined);
+    const startFrame = effectiveStart || EMPTY_FRAME_VALUE;
+    const endFrame = effectiveEnd || EMPTY_FRAME_VALUE;
 
     const setFrame = (key: "videoStartFrameNodeId" | "videoEndFrameNodeId", value: string) => {
-        const next = value === EMPTY_FRAME_VALUE ? undefined : value;
-        onMetadataChange(key === "videoStartFrameNodeId" ? { videoStartFrameNodeId: next } : { videoEndFrameNodeId: next });
+        onMetadataChange(
+            buildVideoFrameChangePatch({
+                slot: key === "videoStartFrameNodeId" ? "start" : "end",
+                nextNodeId: value === EMPTY_FRAME_VALUE ? undefined : value,
+                currentStartFrameNodeId: effectiveStart,
+                currentEndFrameNodeId: effectiveEnd,
+                canSelectAll,
+                clearMiddleFrameOnUnset: Boolean(metadata?.videoMiddleFrameNodeId),
+            }),
+        );
     };
 
     if (referenceMode === "all") {
@@ -71,13 +88,16 @@ export function CanvasVideoPromptTools({ metadata, frameOptions, onMetadataChang
 
     if (!frameOptions.length) return null;
 
+    const startAllowEmpty = canSelectAll || Boolean(effectiveEnd) || !effectiveStart;
+    const endAllowEmpty = canSelectAll || Boolean(effectiveStart) || !effectiveEnd;
+
     return (
         <div className="grid min-w-0 grid-cols-2 items-center gap-1" data-canvas-no-zoom onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
-            <FrameMenu label="首帧" value={startFrame} options={frameOptions} theme={theme} onChange={(value) => setFrame("videoStartFrameNodeId", value)} />
-            {endFrameSupported ? <FrameMenu label="尾帧" value={endFrame} options={frameOptions} theme={theme} onChange={(value) => setFrame("videoEndFrameNodeId", value)} /> : null}
+            <FrameMenu label="首帧" value={startFrame} options={frameOptions} allowEmpty={startAllowEmpty} theme={theme} onChange={(value) => setFrame("videoStartFrameNodeId", value)} />
+            {endFrameSupported ? <FrameMenu label="尾帧" value={endFrame} options={frameOptions} allowEmpty={endAllowEmpty} theme={theme} onChange={(value) => setFrame("videoEndFrameNodeId", value)} /> : null}
             {middleFrameSupported ? (
                 <>
-                    <FrameMenu label="中间帧" value={metadata?.videoMiddleFrameNodeId || EMPTY_FRAME_VALUE} options={frameOptions} theme={theme} onChange={(v) => onMetadataChange(v === EMPTY_FRAME_VALUE ? { videoMiddleFrameNodeId: undefined, videoMiddleFrameTime: undefined } : { videoMiddleFrameNodeId: v })} />
+                    <FrameMenu label="中间帧" value={metadata?.videoMiddleFrameNodeId && connectedIds.has(metadata.videoMiddleFrameNodeId) ? metadata.videoMiddleFrameNodeId : EMPTY_FRAME_VALUE} options={frameOptions} theme={theme} onChange={(v) => onMetadataChange(v === EMPTY_FRAME_VALUE ? { videoMiddleFrameNodeId: undefined, videoMiddleFrameTime: undefined } : { videoMiddleFrameNodeId: v })} />
                     <label className="flex min-w-0 items-center gap-1 text-[var(--fs-micro)]">
                         <span className="shrink-0 whitespace-nowrap">时间（秒）</span>
                         <input
@@ -98,9 +118,12 @@ export function CanvasVideoPromptTools({ metadata, frameOptions, onMetadataChang
     );
 }
 
-function FrameMenu({ label, value, options, theme, onChange }: { label: string; value: string; options: VideoFrameOption[]; theme: CanvasTheme; onChange: (value: string) => void }) {
+function FrameMenu({ label, value, options, allowEmpty = true, theme, onChange }: { label: string; value: string; options: VideoFrameOption[]; allowEmpty?: boolean; theme: CanvasTheme; onChange: (value: string) => void }) {
     const selected = options.find((item) => item.nodeId === value);
-    const items = [{ value: EMPTY_FRAME_VALUE, label: "不指定" }, ...options.map((option) => ({ value: option.nodeId, label: `${option.label} · ${option.title}`, previewUrl: option.previewUrl }))];
+    const items = [
+        ...(allowEmpty ? [{ value: EMPTY_FRAME_VALUE, label: "不指定" }] : []),
+        ...options.map((option) => ({ value: option.nodeId, label: `${option.label} · ${option.title}`, previewUrl: option.previewUrl })),
+    ];
     return <CompactMenuButton theme={theme} title={label} label={selected?.label || label} icon={<ImageIcon className="size-3.5 shrink-0 opacity-90" />} value={value} items={items} menuWidth={220} maxMenuHeight={208} onSelect={onChange} />;
 }
 

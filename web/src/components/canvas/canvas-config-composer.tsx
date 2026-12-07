@@ -28,7 +28,7 @@ import { buildCanvasGenerationRequirements, buildGenerationConfig } from "@/lib/
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { useRuntimeProtocolCatalogVersion } from "@/lib/model-protocols";
 import { declaredOrOmniVideoCapability, hasDeclaredModelCapability, isBeefTVModelRoute, resolveVideoOperation } from "@/lib/model-selection";
-import { findPromptFirstFrameNodeId, resolveVideoReferenceCapabilities, resolveVideoReferenceModeState, stripPromptFirstFrameClauses } from "@/lib/canvas/video-reference-mode";
+import { findPromptFirstFrameNodeId, hasConnectedExplicitVideoFrame, resolveVideoReferenceCapabilities, resolveVideoReferenceModeState, stripPromptFirstFrameClauses } from "@/lib/canvas/video-reference-mode";
 import { VideoReferenceModeSwitch } from "./canvas-node-reference-shelf";
 import { CanvasPromptFontControl } from "./canvas-prompt-font-control";
 import { useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
@@ -249,28 +249,32 @@ export function CanvasConfigComposer({ config: configProp, value, inputs, skillR
                     <Button size="small" type="text" className="!h-7 !w-7 !min-w-7 !p-0" icon={<X className="size-3.5" />} onClick={onClose} />
                 </div>
             </div>
-            {generationMode === "video" && onMetadataChange && !simpleMode ? (
+            {generationMode === "video" && onMetadataChange && !simpleMode ? (() => {
+                const connectedImageNodeIds = new Set(videoFrameOptions.map((item) => item.nodeId));
+                const videoReferences = inputs.map((input, index) => ({
+                    nodeId: input.nodeId,
+                    kind: input.type,
+                    label: resourceLabel(input, inputs) || `素材${index + 1}`,
+                    title: input.title,
+                    active: true,
+                }));
+                const composerVideoModeState = resolveVideoReferenceModeState({
+                    metadata,
+                    references: videoReferences,
+                    endFrameSupported,
+                    referenceVideoSupported,
+                    maxFrameAudios,
+                    preferReferenceMode,
+                    prompt: value,
+                });
+                return (
                 <div className="mb-3 space-y-2 rounded-lg px-2 py-2" style={{ background: theme.node.fill }}>
                     {inputs.some((input) => input.type === "image" || input.type === "character" || input.type === "video" || input.type === "audio") ? (
                         <VideoReferenceModeSwitch
-                            state={resolveVideoReferenceModeState({
-                                metadata,
-                                references: inputs.map((input, index) => ({
-                                    nodeId: input.nodeId,
-                                    kind: input.type,
-                                    label: resourceLabel(input, inputs) || `素材${index + 1}`,
-                                    title: input.title,
-                                    active: true,
-                                })),
-                                endFrameSupported,
-                                referenceVideoSupported,
-                                maxFrameAudios,
-                                preferReferenceMode,
-                                prompt: value,
-                            })}
+                            state={composerVideoModeState}
                             theme={theme}
                             onSelectMode={(nextMode) => {
-                                if (nextMode === "frames" && findPromptFirstFrameNodeId(value, inputs.map((input, index) => ({ nodeId: input.nodeId, kind: input.type, label: resourceLabel(input, inputs) || `素材${index + 1}`, active: true })))) {
+                                if (nextMode === "frames" && findPromptFirstFrameNodeId(value, videoReferences)) {
                                     onChange(stripPromptFirstFrameClauses(value));
                                 }
                             }}
@@ -281,6 +285,9 @@ export function CanvasConfigComposer({ config: configProp, value, inputs, skillR
                         metadata={metadata}
                         endFrameSupported={endFrameSupported}
                         middleFrameSupported={middleFrameSupported}
+                        canSelectAll={composerVideoModeState.canSelectAll}
+                        resolvedStartFrameNodeId={composerVideoModeState.startFrameNodeId}
+                        resolvedEndFrameNodeId={composerVideoModeState.endFrameNodeId}
                         referenceLabel="参考生成"
                         frameOptions={videoFrameOptions}
                         referenceMode={(!middleFrameSupported && resolveVideoOperation(
@@ -288,11 +295,7 @@ export function CanvasConfigComposer({ config: configProp, value, inputs, skillR
                             metadata?.videoEditOperation,
                             declaredOrOmniVideoCapability(globalConfig, effectiveModel),
                             {
-                                hasExplicitFrame: Boolean(
-                                    metadata?.videoStartFrameNodeId ||
-                                        metadata?.videoEndFrameNodeId ||
-                                        metadata?.videoMiddleFrameNodeId,
-                                ),
+                                hasExplicitFrame: hasConnectedExplicitVideoFrame(metadata, connectedImageNodeIds),
                             },
                         ) === "reference_to_video") ? "all" : "frames"}
                         referenceSummary={{
@@ -304,7 +307,8 @@ export function CanvasConfigComposer({ config: configProp, value, inputs, skillR
                     />
                     <CanvasH3ReferenceOrder supported={referenceOrderSupported} inputs={inputs} metadata={metadata} onChange={onMetadataChange} />
                 </div>
-            ) : null}
+                );
+            })() : null}
             <div className="canvas-config-composer-editor relative rounded-lg" style={{ background: theme.node.fill }}>
                 {!value.trim() && !isComposing ? <div className="pointer-events-none absolute left-4 top-3 text-sm leading-7" style={{ color: theme.node.placeholder, ...promptTextStyle }}>输入提示词，按 @ 引用连接素材或技能</div> : null}
                 <div

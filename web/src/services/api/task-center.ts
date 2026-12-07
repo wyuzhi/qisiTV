@@ -270,6 +270,10 @@ type GenerationTaskSubscriptionDependencies = {
         options?: { initialTask?: GenerationTask; onTaskUpdate?: (task: GenerationTask) => void; signal?: AbortSignal },
     ): Promise<GenerationTask>;
     notifyTaskChanged?: (task: GenerationTask) => void;
+    baseRetryDelayMs?: number;
+    maxRetryDelayMs?: number;
+    setTimer?: (callback: () => void, delayMs: number) => ReturnType<typeof setTimeout>;
+    clearTimer?: (timer: ReturnType<typeof setTimeout>) => void;
 };
 
 export function createGenerationTaskSubscriptionService(dependencies: GenerationTaskSubscriptionDependencies) {
@@ -278,9 +282,34 @@ export function createGenerationTaskSubscriptionService(dependencies: Generation
         latest?: GenerationTask;
         observation?: Promise<void>;
         controller?: AbortController;
+        retryTimer?: ReturnType<typeof setTimeout>;
+        consecutiveErrors: number;
     };
+    const baseRetryDelayMs = Math.max(0, dependencies.baseRetryDelayMs ?? 1000);
+    const maxRetryDelayMs = Math.max(baseRetryDelayMs, dependencies.maxRetryDelayMs ?? 10_000);
+    const scheduleTimer = dependencies.setTimer ?? ((cb: () => void, delayMs: number) => setTimeout(cb, delayMs));
+    const cancelTimer = dependencies.clearTimer ?? ((timer: ReturnType<typeof setTimeout>) => clearTimeout(timer));
     const entries = new Map<string, Entry>();
+    const clearEntryRetry = (entry: Entry) => {
+        if (entry.retryTimer !== undefined) {
+            cancelTimer(entry.retryTimer);
+            entry.retryTimer = undefined;
+        }
+    };
+    const needsObservation = (entry: Entry) =>
+        entry.listeners.size > 0
+        && !isTerminalTaskStatus(entry.latest?.status)
+        && entry.latest?.status !== "text_replay";
+    const taskMadeProgress = (previous: GenerationTask | undefined, next: GenerationTask) => {
+        if (isTerminalTaskStatus(next.status) || next.status === "text_replay") return true;
+        if (!previous) return false;
+        return previous.status !== next.status
+            || previous.stage !== next.stage
+            || previous.progress !== next.progress
+            || Boolean(next.updatedAt && next.updatedAt !== previous.updatedAt);
+    };
     const publish = (entry: Entry, task: GenerationTask) => {
+        if (taskMadeProgress(entry.latest, task)) entry.consecutiveErrors = 0;
         entry.latest = task;
         for (const listener of entry.listeners) listener(task);
         // Auxiliary broadcast failures must never prevent direct subscribers
@@ -294,10 +323,26 @@ export function createGenerationTaskSubscriptionService(dependencies: Generation
             console.warn("生成任务的辅助通知失败，本地订阅者已正常更新", { taskId: task.id, error });
         }
     };
+    const scheduleRetry = (id: string, entry: Entry) => {
+        if (!needsObservation(entry) || entry.observation || entry.retryTimer !== undefined) return;
+        const exponent = Math.max(0, Math.min(entry.consecutiveErrors - 1, 6));
+        const delayMs = Math.min(maxRetryDelayMs, baseRetryDelayMs * (2 ** exponent));
+        entry.retryTimer = scheduleTimer(() => {
+            entry.retryTimer = undefined;
+            if (!needsObservation(entry)) {
+                if (entry.listeners.size === 0 && !entry.observation) entries.delete(id);
+                return;
+            }
+            entries.set(id, entry);
+            observe(id, entry);
+        }, delayMs);
+    };
     const observe = (id: string, entry: Entry) => {
         if (entry.observation && !entry.controller?.signal.aborted) return entry.observation;
+        clearEntryRetry(entry);
         const controller = new AbortController();
         entry.controller = controller;
+        let failed = false;
         let observation!: Promise<void>;
         observation = (async () => {
             const initial = await dependencies.queryTask(id, { signal: controller.signal });
@@ -315,7 +360,9 @@ export function createGenerationTaskSubscriptionService(dependencies: Generation
         })()
             .catch((error) => {
                 if (controller.signal.aborted) return;
-                console.warn("生成任务观察中断，后续订阅将重新建立连接", { taskId: id, error });
+                failed = true;
+                entry.consecutiveErrors += 1;
+                console.warn("生成任务观察中断，将按退避策略重新建立连接", { taskId: id, attempt: entry.consecutiveErrors, error });
             })
             .finally(() => {
                 // 观察结束或中断都不能永久占住 entry；仅清理当前轮次，避免覆盖新订阅者刚建立的观察。
@@ -324,7 +371,20 @@ export function createGenerationTaskSubscriptionService(dependencies: Generation
                     entry.controller = undefined;
                 }
                 if (entry.listeners.size === 0 && !entry.observation) {
+                    clearEntryRetry(entry);
                     entries.delete(id);
+                    return;
+                }
+                if (needsObservation(entry) && !entry.observation) {
+                    if (failed) {
+                        scheduleRetry(id, entry);
+                    } else if (!controller.signal.aborted) {
+                        entry.consecutiveErrors = Math.max(1, entry.consecutiveErrors + 1);
+                        scheduleRetry(id, entry);
+                    } else {
+                        entries.set(id, entry);
+                        observe(id, entry);
+                    }
                 }
             });
         entry.observation = observation;
@@ -334,21 +394,17 @@ export function createGenerationTaskSubscriptionService(dependencies: Generation
         subscribe(ids: readonly string[], listener: (task: GenerationTask) => void) {
             const uniqueIds = [...new Set(ids)];
             for (const id of uniqueIds) {
-                const entry = entries.get(id) ?? { listeners: new Set<(task: GenerationTask) => void>() };
+                const entry = entries.get(id) ?? { listeners: new Set<(task: GenerationTask) => void>(), consecutiveErrors: 0 };
                 entries.set(id, entry);
                 entry.listeners.add(listener);
                 if (entry.latest) listener(entry.latest);
-                const activeObservation = observe(id, entry);
-                // A subscriber can arrive after an observation has rejected but
-                // before its finally handler clears the shared promise. Hand off
-                // once that promise settles so this live subscriber cannot be
-                // stranded in that narrow cleanup window.
-                void activeObservation?.then(() => {
-                    if (entry.listeners.has(listener) && !entry.observation && !isTerminalTaskStatus(entry.latest?.status) && entry.latest?.status !== "text_replay") {
-                        entries.set(id, entry);
-                        observe(id, entry);
-                    }
-                });
+                if (entry.retryTimer !== undefined) {
+                    clearEntryRetry(entry);
+                    entry.consecutiveErrors = 0;
+                }
+                if (!isTerminalTaskStatus(entry.latest?.status) && entry.latest?.status !== "text_replay") {
+                    observe(id, entry);
+                }
             }
             return () => {
                 for (const id of uniqueIds) {
@@ -359,6 +415,7 @@ export function createGenerationTaskSubscriptionService(dependencies: Generation
                         // 留出一个微任务窗口，让同一轮页面切换/刷新的无缝重连复用在途观察；真卸载时立即中止后台轮询。
                         queueMicrotask(() => {
                             if (entry.listeners.size > 0) return;
+                            clearEntryRetry(entry);
                             entry.controller?.abort();
                             if (!entry.observation) entries.delete(id);
                         });

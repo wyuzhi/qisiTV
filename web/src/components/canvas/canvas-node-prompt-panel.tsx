@@ -21,7 +21,7 @@ import { CanvasNodeType, type CanvasConnection, type CanvasGenerationMode, type 
 import { autoMentionCanvasResourceReferences, buildCanvasResourceReferences, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { getCanvasNodePromptSelection, insertCanvasResourceMentionAtSelection, setCanvasNodePromptSelection, useCanvasPickConnectStore } from "@/lib/canvas/canvas-text-mention";
-import { resolveVideoReferenceCapabilities, resolveVideoReferenceModeState, stripPromptFirstFrameClauses } from "@/lib/canvas/video-reference-mode";
+import { hasConnectedExplicitVideoFrame, resolveVideoReferenceCapabilities, resolveVideoReferenceModeState, stripPromptFirstFrameClauses } from "@/lib/canvas/video-reference-mode";
 import { syncActiveClientPlugins } from "@/lib/plugins/plugin-client-loader";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { useResolvedCanvasResourceReferences } from "./use-resolved-canvas-resource-references";
@@ -139,6 +139,8 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
     const needsRecoverySection = missingSubmissionIdentity || (!isRunning && isNodeRegenerateBlocked(node.metadata));
     const assets = useAssetStore((state) => state.assets);
     const activeReferences = useMemo(() => resolvedMentionReferences.filter((item) => item.active && item.kind !== "skill"), [resolvedMentionReferences]);
+    const videoFrameOptions = useMemo(() => resolvedMentionReferences.filter((item) => item.active && item.kind === "image").map((item) => ({ nodeId: item.nodeId, label: item.label, title: item.title, previewUrl: item.previewUrl })), [resolvedMentionReferences]);
+    const connectedImageNodeIds = useMemo(() => new Set(videoFrameOptions.map((item) => item.nodeId)), [videoFrameOptions]);
     const preview = useCanvasNodeGenerationPreview({
         globalConfig,
         node,
@@ -149,10 +151,10 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
         assets,
         simpleMode,
         isRunning,
+        connectedImageNodeIds,
     });
     const { config, requirements, priceChannel, currentModelCompatibilityError, livePreflightError, modelAllowsEmptyPrompt, allowsEmptyPrompt, audioNodeState } = preview;
     const activeReferenceCount = activeReferences.length;
-    const videoFrameOptions = useMemo(() => resolvedMentionReferences.filter((item) => item.active && item.kind === "image").map((item) => ({ nodeId: item.nodeId, label: item.label, title: item.title, previewUrl: item.previewUrl })), [resolvedMentionReferences]);
     useRuntimeProtocolCatalogVersion();
     const isBeefTVRoute = isBeefTVModelRoute(config.model, config);
     const videoProfile = mode === "video" ? modelCapabilityConfigFor(config, config.model).video : undefined;
@@ -160,14 +162,10 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
     const effectiveVideoOperation = mode === "video" && requirements.input
         ? resolveVideoOperation(
               requirements.input,
-              canvasVideoOperationPreference(config, node, requirements.input, preferredReferenceMode),
+              canvasVideoOperationPreference(config, node, requirements.input, preferredReferenceMode, undefined, connectedImageNodeIds),
               declaredOrOmniVideoCapability(config, config.model),
               {
-                  hasExplicitFrame: Boolean(
-                      node.metadata?.videoStartFrameNodeId ||
-                          node.metadata?.videoEndFrameNodeId ||
-                          node.metadata?.videoMiddleFrameNodeId,
-                  ),
+                  hasExplicitFrame: hasConnectedExplicitVideoFrame(node.metadata, connectedImageNodeIds),
               },
           )
         : undefined;
@@ -207,7 +205,8 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
         });
     }, [effectiveVideoOperation, endFrameSupported, hasVisualOrVideoReference, maxFrameAudios, mode, node.metadata, preferReferenceMode, prompt, referenceVideoSupported, resolvedMentionReferences, simpleMode]);
     const videoReferenceInputs = useMemo(() => activeReferences.flatMap((reference) => reference.kind === "skill" ? [] : [{ nodeId: reference.nodeId, type: reference.kind, title: reference.title }]), [activeReferences]);
-    const selectedVideoFrames = [node.metadata?.videoStartFrameNodeId, node.metadata?.videoEndFrameNodeId, node.metadata?.videoMiddleFrameNodeId];
+    const selectedVideoFrames = [node.metadata?.videoStartFrameNodeId, node.metadata?.videoEndFrameNodeId, node.metadata?.videoMiddleFrameNodeId]
+        .filter((id): id is string => Boolean(id && connectedImageNodeIds.has(id)));
     const hasReferenceOrder = referenceOrderSupported && videoReferenceInputs.some((input) => ["image", "character", "video", "audio"].includes(input.type) && !selectedVideoFrames.includes(input.nodeId));
     const hasVideoPromptTools = mode === "video" && !simpleMode && ((middleFrameSupported && videoFrameOptions.length > 0) || hasReferenceOrder);
     const renderVideoPromptTools = () => (
@@ -215,6 +214,9 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
             node={node}
             middleFrameSupported={middleFrameSupported}
             endFrameSupported={endFrameSupported}
+            canSelectAll={videoModeState?.canSelectAll}
+            resolvedStartFrameNodeId={videoModeState?.startFrameNodeId}
+            resolvedEndFrameNodeId={videoModeState?.endFrameNodeId}
             referenceOrderSupported={referenceOrderSupported}
             videoFrameOptions={videoFrameOptions}
             videoReferenceInputs={videoReferenceInputs}

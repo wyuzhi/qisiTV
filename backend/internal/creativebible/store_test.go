@@ -367,3 +367,78 @@ func TestCreativeBibleProductionPolicyPartialMergeClearAndDigest(t *testing.T) {
 		t.Fatalf("expected empty digest when only firstHandAnchorsOnly=false is set, got %q", digest)
 	}
 }
+
+func TestCreativeBibleNoOpSavePreservesRevision(t *testing.T) {
+	db := openBibleTestDB(t)
+	userID := "noop-owner"
+	if err := db.Create(&model.CanvasProject{ID: "c-noop", UserID: userID, Title: "独立画布", PayloadJSON: "{}"}).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	// Empty no-op save at revision 0 does not increment revision.
+	emptyStr := "   "
+	rev0 := int64(0)
+	untouched, err := Save(db, userID, ScopeCanvas, "c-noop", UpdateInput{
+		ExpectedRevision: &rev0,
+		Title:            &emptyStr,
+	})
+	if err != nil {
+		t.Fatalf("empty no-op save failed: %v", err)
+	}
+	if untouched.Revision != 0 {
+		t.Fatalf("expected empty no-op save to keep Revision=0, got %d", untouched.Revision)
+	}
+
+	// Save real content -> v1.
+	title := "雨夜探案"
+	style := "35mm 胶片"
+	chars := []CharacterEntry{{ID: "char-1", Name: "林岚", Appearance: "短发"}}
+	saved1, err := Save(db, userID, ScopeCanvas, "c-noop", UpdateInput{
+		ExpectedRevision: &rev0,
+		Title:            &title,
+		VisualStyle:      &style,
+		Characters:       &chars,
+	})
+	if err != nil || saved1.Revision != 1 {
+		t.Fatalf("expected v1, got %+v err=%v", saved1, err)
+	}
+
+	// Saving the exact same normalized payload (even with extra whitespace) must NOT bump revision.
+	paddedTitle := "  雨夜探案  "
+	paddedStyle := "35mm 胶片 "
+	sameChars := []CharacterEntry{{ID: "char-1", Name: " 林岚 ", Appearance: "短发"}}
+	lockFalse := false
+	rev1 := saved1.Revision
+	savedNoOp, err := Save(db, userID, ScopeCanvas, "c-noop", UpdateInput{
+		ExpectedRevision: &rev1,
+		Title:            &paddedTitle,
+		VisualStyle:      &paddedStyle,
+		Characters:       &sameChars,
+		Locked:           &lockFalse,
+	})
+	if err != nil {
+		t.Fatalf("identical save failed: %v", err)
+	}
+	if savedNoOp.Revision != 1 || savedNoOp.UpdatedAt != saved1.UpdatedAt {
+		t.Fatalf("expected no-op save to keep Revision=1 and UpdatedAt=%q, got Revision=%d UpdatedAt=%q",
+			saved1.UpdatedAt, savedNoOp.Revision, savedNoOp.UpdatedAt)
+	}
+
+	// Locking changes lock state -> bumps to v2; re-saving same locked payload stays at v2.
+	lockTrue := true
+	locked, err := Save(db, userID, ScopeCanvas, "c-noop", UpdateInput{
+		ExpectedRevision: &rev1,
+		Locked:           &lockTrue,
+	})
+	if err != nil || locked.Revision != 2 || !locked.Locked {
+		t.Fatalf("expected lock to bump to v2, got %+v err=%v", locked, err)
+	}
+	rev2 := locked.Revision
+	lockedNoOp, err := Save(db, userID, ScopeCanvas, "c-noop", UpdateInput{
+		ExpectedRevision: &rev2,
+		Locked:           &lockTrue,
+	})
+	if err != nil || lockedNoOp.Revision != 2 {
+		t.Fatalf("expected identical locked save to stay at v2, got %+v err=%v", lockedNoOp, err)
+	}
+}

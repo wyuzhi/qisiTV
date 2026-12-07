@@ -290,12 +290,12 @@ function InfiniteCanvasPage() {
     // 画布右侧只有一个栏位：助手和版本记录互斥，谁被打开另一个就让位。
     const assistant = useCanvasAssistant({
         canvasId: projectId,
-        onCanvasChanged: (canvasId, changedNodeIds) => {
+        onCanvasChanged: async (canvasId, changedNodeIds) => {
             if (canvasId !== projectId) return;
-            void refreshLocalCanvasProjectIfChanged(canvasId).then(() => {
+            await refreshLocalCanvasProjectIfChanged(canvasId).then(() => {
                 if (liveFollowActiveRef.current) return;
                 highlightAssistantNodes(containerRef.current, changedNodeIds, { preserveLive: true });
-            });
+            }).catch(() => undefined);
         },
     });
     const canvasMainRef = useRef<HTMLElement>(null);

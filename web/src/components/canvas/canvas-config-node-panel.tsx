@@ -6,7 +6,7 @@ import { modelCapabilityConfigFor, videoSupportsAdvancedControls, videoSupportsT
 import { useRuntimeProtocolCatalogVersion } from "@/lib/model-protocols";
 import { CanvasH3Controls, CanvasH3UnsupportedFrames } from "./canvas-h3-controls";
 import { declaredOrOmniVideoCapability, hasDeclaredModelCapability, isBeefTVModelRoute, resolveVideoOperation } from "@/lib/model-selection";
-import { resolveVideoReferenceCapabilities } from "@/lib/canvas/video-reference-mode";
+import { hasConnectedExplicitVideoFrame, resolveVideoReferenceCapabilities } from "@/lib/canvas/video-reference-mode";
 
 import { useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -20,6 +20,7 @@ type CanvasConfigNodePanelProps = {
     node: CanvasNodeData;
     isRunning: boolean;
     inputSummary: { textCount: number; imageCount: number; videoCount: number; audioCount: number; characterCount: number };
+    connectedImageNodeIds?: readonly string[];
     onConfigChange: (nodeId: string, patch: Partial<CanvasNodeMetadata>) => void;
     onGenerate: (nodeId: string) => void;
     onComposerToggle: () => void;
@@ -70,14 +71,14 @@ export function buildConfigNodeVideoOperationOptions(config: AiConfig, inputSumm
         }));
 }
 
-export function CanvasConfigNodePanel({ config: configProp, node, isRunning, inputSummary, onConfigChange, onGenerate, onComposerToggle, workspaceMode = "professional" }: CanvasConfigNodePanelProps) {
+export function CanvasConfigNodePanel({ config: configProp, node, isRunning, inputSummary, connectedImageNodeIds, onConfigChange, onGenerate, onComposerToggle, workspaceMode = "professional" }: CanvasConfigNodePanelProps) {
     useRuntimeProtocolCatalogVersion();
     const effectiveConfig = useEffectiveConfig();
     const globalConfig = configProp || effectiveConfig;
     const theme = canvasThemes[useActiveTheme()];
     const mode = node.metadata?.generationMode === "video" || node.metadata?.generationMode === "audio" ? node.metadata.generationMode : "image";
     const simpleMode = workspaceMode === "simple";
-    const requirements = buildCanvasGenerationRequirements(globalConfig, node, mode, inputSummary);
+    const requirements = buildCanvasGenerationRequirements(globalConfig, node, mode, inputSummary, undefined, connectedImageNodeIds);
     const config = buildNodeConfig(globalConfig, node, mode, requirements);
     const videoProfile = mode === "video" ? modelCapabilityConfigFor(config, config.model).video : undefined;
     const videoRefCaps = mode === "video"
@@ -176,11 +177,7 @@ export function CanvasConfigNodePanel({ config: configProp, node, isRunning, inp
                                 node.metadata?.videoEditOperation,
                                 declaredOrOmniVideoCapability(config, config.model),
                                 {
-                                    hasExplicitFrame: Boolean(
-                                        node.metadata?.videoStartFrameNodeId ||
-                                            node.metadata?.videoEndFrameNodeId ||
-                                            node.metadata?.videoMiddleFrameNodeId,
-                                    ),
+                                    hasExplicitFrame: inputSummary.imageCount > 0 && hasConnectedExplicitVideoFrame(node.metadata, connectedImageNodeIds),
                                 },
                             )}
                             options={buildConfigNodeVideoOperationOptions(config, inputSummary)}

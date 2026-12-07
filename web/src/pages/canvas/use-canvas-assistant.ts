@@ -107,7 +107,7 @@ type Options = {
     /** 页面模式（如 /create）常驻打开，不读写画布侧栏的展开偏好。 */
     alwaysOpen?: boolean;
     /** 回合落地后画布要立刻拉取最新内容，并把改动过的节点高亮出来。 */
-    onCanvasChanged?: (canvasId: string, changedNodeIds: string[]) => void;
+    onCanvasChanged?: (canvasId: string, changedNodeIds: string[]) => Promise<void> | void;
 };
 
 /**
@@ -145,6 +145,14 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
     activeCanvasRef.current = canvasId;
     const onCanvasChangedRef = useRef(onCanvasChanged);
     onCanvasChangedRef.current = onCanvasChanged;
+    const notifyCanvasChanged = useCallback(async (targetCanvas: string, change: AssistantTurn["change"]) => {
+        const callback = onCanvasChangedRef.current;
+        if (!callback) return;
+        const targets = change?.canvasChanges?.length
+            ? change.canvasChanges.map((changed) => [changed.canvasId, assistantChangedNodeIds(changed)] as const)
+            : [[targetCanvas, assistantChangedNodeIds(change)] as const];
+        await Promise.allSettled(targets.map(([id, ids]) => Promise.resolve(callback(id, ids))));
+    }, []);
 
     useEffect(() => {
         const prefix = `${namespace}:`;
@@ -275,7 +283,6 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
             const mergedTurns = mergeAssistantHistoryTurns(history.turns, run.turns, sameSession);
             const recoveryResolution = resolveHistoryRecovery(run.recovery, history);
             if (recoveryResolution.kind === "settled") {
-                const hadBackground = run.backgroundActive;
                 const settledTurn = recoveryResolution.turn;
                 if (run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY]) {
                     run.reasoningOpen[settledTurn.turnId] = true;
@@ -290,13 +297,8 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                 if (!settledTurn.cancelled && !settledTurn.error) {
                     triggerSoundForCompletedAssistantTurn(settledTurn.turnId);
                 }
-                if (hadBackground) {
-                    if (settledTurn.change?.canvasChanges?.length) {
-                        for (const changed of settledTurn.change.canvasChanges) onCanvasChangedRef.current?.(changed.canvasId, assistantChangedNodeIds(changed));
-                    } else {
-                        onCanvasChangedRef.current?.(targetCanvas, assistantChangedNodeIds(settledTurn.change));
-                    }
-                }
+                await notifyCanvasChanged(targetCanvas, settledTurn.change);
+                if (!isLiveRun(originNamespace, targetCanvas, run) || request !== run.historyRequest) return false;
                 if (turnMutatedModelConfig(settledTurn.toolCalls)) void hydrateLocalModelConfig().catch(() => undefined);
             } else if (recoveryResolution.kind === "not_admitted" && !run.controller && (!recoveryRequestId || run.recovery?.requestId === recoveryRequestId)) {
                 clearRunPendingDraft(run);
@@ -385,7 +387,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                 }
             }
         }
-    }, [isLiveRun, rerenderIfActive, runFor]);
+    }, [isLiveRun, notifyCanvasChanged, rerenderIfActive, runFor]);
 
     // 打开面板或切画布时补齐这条画布的历史；已经载入过就不重复拉。
     useEffect(() => {
@@ -475,6 +477,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         const requestId = createClientId();
         run.requestId = requestId;
         rerenderIfActive(targetCanvas);
+        let turnEndPromise: Promise<void> | undefined;
         try {
             if (workspaceCapabilities().local) {
                 await saveCanvasForAssistant(targetCanvas);
@@ -517,7 +520,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
             run.recovery = { sessionId: run.sessionId, requestId, admitted: false, knownTurnIds: run.turns.map((turn) => turn.turnId), text: message, selectedNodeIds: selectedSnapshot };
             run.dispatched = true;
             if (run.turns.at(-1)?.errorReason === "turn_interrupted") recordDiagnosticEvent({ category: "task", level: "info", code: "assistant_continue_requested", reason: "manual_followup", message: "用户在助手中断后发送了新的处理请求", requestId, canvasId: targetCanvas, assistantSessionId: run.sessionId || undefined, assistantTurnId: run.turns.at(-1)?.turnId });
-            const handleTurnEnd = (end: AgentTurnEnd) => {
+            const handleTurnEnd = async (end: AgentTurnEnd) => {
                 if (!isLiveRun(originNamespace, targetCanvas, run)) return;
                 const turnId = end.turnId || `${targetCanvas}:${Date.now()}`;
                 const turn: AssistantTurn = {
@@ -565,9 +568,6 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                 run.backgroundActive = false;
                 run.historyError = null;
                 clearRunPendingDraft(run);
-                if (turn.change?.canvasChanges?.length) {
-                    for (const changed of turn.change.canvasChanges) onCanvasChangedRef.current?.(changed.canvasId, assistantChangedNodeIds(changed));
-                } else onCanvasChangedRef.current?.(targetCanvas, assistantChangedNodeIds(turn.change));
                 if (turnMutatedModelConfig(turn.toolCalls)) void hydrateLocalModelConfig().catch(() => undefined);
                 // 回合结束后立即刷新预算包台账余额，避免用户看到过期的剩余/预留额度。
                 void listAssistantMandates(targetCanvas, run.sessionId ?? undefined).then((mandateRes) => {
@@ -576,6 +576,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                     rerenderIfActive(targetCanvas);
                 }).catch(() => {});
                 rerenderIfActive(targetCanvas);
+                await notifyCanvasChanged(targetCanvas, turn.change);
             };
             const submitted = await submitAssistantTurn(targetCanvas, message, {
                 signal: controller.signal,
@@ -601,7 +602,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
             };
             rerenderIfActive(targetCanvas);
             if (submitted.status === "settled") {
-                if (submitted.record) handleTurnEnd(submitted.record);
+                if (submitted.record) await handleTurnEnd(submitted.record);
                 return;
             }
             if (!isDesktopStreamingAvailable()) {
@@ -663,9 +664,11 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                     if (pendingApprovals.length > 0) run.lifecycleNotice = "等待你确认继续执行。";
                     rerenderIfActive(targetCanvas);
                 },
-                onTurnEnd: handleTurnEnd,
+                onTurnEnd: (end) => { turnEndPromise = handleTurnEnd(end); },
             }, controller.signal);
+            if (turnEndPromise) await turnEndPromise;
         } catch (streamError) {
+            if (turnEndPromise) await turnEndPromise;
             if (!isLiveRun(originNamespace, targetCanvas, run)) return;
             if (controller.signal.aborted && !run.dispatched) {
                 // 发出前点了停止：不论停在哪一步（就绪检查、读取对话），都按「没有发出」收尾。
@@ -715,7 +718,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                 await loadHistory(targetCanvas, run.sessionId ?? undefined);
             }
         }
-    }, [isLiveRun, loadHistory, rerenderIfActive, runFor, preferredPermissionMode]);
+    }, [isLiveRun, loadHistory, notifyCanvasChanged, rerenderIfActive, runFor, preferredPermissionMode]);
 
     // 停止只作用于当前正在查看的画布，不会取消别的画布。
     const stop = useCallback(async () => {

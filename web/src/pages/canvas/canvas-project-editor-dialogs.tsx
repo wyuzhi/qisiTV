@@ -3,6 +3,7 @@ import { lazy, Suspense, useContext, useEffect, type Dispatch, type MutableRefOb
 import { App } from "antd";
 import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
 import { buildEntityCardDraftFromNode, getLiveEntityCardsSnapshot, publishLiveEntityCards, refreshCanvasEntityReferenceNodes } from "@/lib/entity-card";
+import { buildDirectorCanvasImageNodes } from "@/lib/canvas/director/director-scene-image-sources";
 import type { AssetPickerMediaKind } from "@/components/assets/asset-library-picker-modal";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { syncNodeSubtitlesToTimeline } from "@/lib/timeline/timeline-build";
@@ -345,7 +346,7 @@ export function CanvasProjectEditorDialogs({
                         open
                         scene={activeDirectorScene}
                         projectId={projectId}
-                        imageNodes={nodes.filter(node => node.type === CanvasNodeType.Image && Boolean(node.metadata?.content))}
+                        imageNodes={buildDirectorCanvasImageNodes(nodes)}
                         onClose={() => dialogs.setDirectorNodeId(null)}
                         onChange={director.saveDirectorScene}
                         onApply={director.applyDirectorOutput}

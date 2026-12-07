@@ -1,4 +1,5 @@
 import { imageReferenceLabel } from "@/lib/image-reference-prompt";
+import { CANVAS_MENTION_BOUNDARY_CHAR, hasCanvasMentionBoundary } from "@/lib/canvas/canvas-mention-boundary";
 import { entityAssetSearchText, entityCardCover, entityCardSummaryLine, normalizeEntityCategory } from "@/lib/entity-card";
 import { canvasNodeVideoPreviewUrl, canvasVideoAssetPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { writeCanvasNodePrompt } from "@/lib/canvas/canvas-node-prompt";
@@ -96,6 +97,26 @@ export function referencedAssetIdsInPrompt(prompt: string): string[] {
     return [...new Set(Array.from(prompt.matchAll(/@\[asset:([^\]\s]+)\]/g), (match) => match[1]))];
 }
 
+export function referencedNodeIdsInPrompt(prompt: string): string[] {
+    return [...new Set(Array.from(prompt.matchAll(/@\[node:([^\]\s]+)\]/g), (match) => match[1]))];
+}
+
+/** Merge attached node IDs with `@[node:...]` IDs present on the current canvas (ignoring stale/foreign IDs or brand-new canvases). */
+export function collectAssistantSelectedNodeIds(
+    attachedIds: readonly string[],
+    prompt: string,
+    canvasId: string | null | undefined,
+    nodes?: readonly Pick<CanvasNodeData, "id">[],
+    streaming = false,
+): string[] {
+    if (streaming) return [];
+    const canvasNodeIds = nodes ? new Set(nodes.map((node) => node.id)) : null;
+    const mentionedNodeIds = canvasId
+        ? referencedNodeIdsInPrompt(prompt).filter((id) => !canvasNodeIds || canvasNodeIds.has(id))
+        : [];
+    return [...new Set([...attachedIds, ...mentionedNodeIds])];
+}
+
 export function referencedExternalAssetIdsInPrompt(prompt: string): string[] {
     return [...new Set(Array.from(prompt.matchAll(/@\[external:([^\]\s]+)\]/g), (match) => match[1]))];
 }
@@ -142,18 +163,13 @@ function canvasSlotMentionPatternSource(label: string): string | null {
     return null;
 }
 
-const CANVAS_MENTION_BOUNDARY_CHAR = /[\s,.!?;:，。！？；：、()[\]{}【】（）`"'|]/;
-
 /** The editor and submission checks recognize the same explicit reference syntax. */
 export function canvasGenerationMentionMatches(prompt: string) {
     return [...prompt.matchAll(new RegExp(`@\\[(node|asset|external):([^\\]]+)\\]|${CANVAS_SLOT_MENTION_SOURCE}`, "gu"))]
         .filter((match) => !match[3] || hasCanvasMentionBoundary(prompt, (match.index || 0) + match[0].length));
 }
 
-export function hasCanvasMentionBoundary(value: string, index: number) {
-    const next = value[index];
-    return !next || CANVAS_MENTION_BOUNDARY_CHAR.test(next);
-}
+export { hasCanvasMentionBoundary };
 
 const MARKDOWN_IMAGE_TABLE_SLOT_PREFIX = /^\s*\|\s*image\s+\d*(?:\s*\|)?$/iu;
 

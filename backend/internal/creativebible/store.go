@@ -322,12 +322,14 @@ func saveScope(db *gorm.DB, userID, scopeKind, scopeID, legacyCanvasID string, i
 		if err != nil {
 			return err
 		}
+		promotedLegacy := false
 		if current.Revision == 0 && current.IsEmpty() && scopeKind == ScopeCanvas && legacyCanvasID != "" && legacyCanvasID != scopeID {
 			if legacy, legacyErr := Get(tx, userID, ScopeCanvas, legacyCanvasID); legacyErr == nil && !legacy.IsEmpty() {
 				legacy.ScopeKind = ScopeCanvas
 				legacy.ScopeID = scopeID
 				legacy.Revision = 0
 				current = legacy
+				promotedLegacy = true
 			}
 		}
 		if in.ExpectedRevision != nil && *in.ExpectedRevision != current.Revision {
@@ -452,6 +454,11 @@ func saveScope(db *gorm.DB, userID, scopeKind, scopeID, legacyCanvasID string, i
 			} else {
 				next.ProductionPolicy = &merged
 			}
+		}
+		if !promotedLegacy && bibleContentEqual(current, next) {
+			saved = current
+			saved.Shared = isSharedWorkspaceGroup(tx, userID, scopeKind, scopeID)
+			return nil
 		}
 		next.Revision = current.Revision + 1
 		next.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
@@ -614,6 +621,60 @@ func FormatDigest(b Bible) string {
 		return ""
 	}
 	return clipRunes(strings.Join(lines, "\n"), maxDigestRunes)
+}
+
+func bibleContentEqual(a, b Bible) bool {
+	if a.Title != b.Title ||
+		a.Logline != b.Logline ||
+		a.VisualStyle != b.VisualStyle ||
+		a.ColorPalette != b.ColorPalette ||
+		a.CameraRules != b.CameraRules ||
+		a.Taboos != b.Taboos ||
+		a.Locked != b.Locked ||
+		a.LockNote != b.LockNote {
+		return false
+	}
+	if len(a.Characters) != len(b.Characters) {
+		return false
+	}
+	for i := range a.Characters {
+		if a.Characters[i] != b.Characters[i] {
+			return false
+		}
+	}
+	if len(a.Locations) != len(b.Locations) {
+		return false
+	}
+	for i := range a.Locations {
+		if a.Locations[i] != b.Locations[i] {
+			return false
+		}
+	}
+	return productionPolicyEqual(a.ProductionPolicy, b.ProductionPolicy)
+}
+
+func productionPolicyEqual(a, b *ProductionPolicy) bool {
+	if a.isEmpty() && b.isEmpty() {
+		return true
+	}
+	if a == nil || b == nil {
+		return false
+	}
+	if a.PrimaryVideoModel != b.PrimaryVideoModel ||
+		a.DraftVideoModel != b.DraftVideoModel ||
+		a.ImageModel != b.ImageModel ||
+		a.AudioModel != b.AudioModel ||
+		a.AuxiliaryNotes != b.AuxiliaryNotes ||
+		a.StagingRules != b.StagingRules {
+		return false
+	}
+	if (a.FirstHandAnchorsOnly == nil) != (b.FirstHandAnchorsOnly == nil) {
+		return false
+	}
+	if a.FirstHandAnchorsOnly != nil && *a.FirstHandAnchorsOnly != *b.FirstHandAnchorsOnly {
+		return false
+	}
+	return true
 }
 
 func trimMax(raw string, maxRunes int) string {

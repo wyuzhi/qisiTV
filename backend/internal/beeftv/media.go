@@ -692,12 +692,35 @@ func (c *MediaClient) Collect(ctx context.Context, ref, kind string, legacy bool
 }
 
 var (
-	mediaPollInterval          = 2500 * time.Millisecond
-	mediaWaitMaxBackoff        = 30 * time.Second
-	mediaWaitMaxNotFoundMisses = 6
-	mediaWaitAuthSwitchGrace   = 2 * time.Second
-	mediaWaitAuthPendingMax    = 2 * time.Minute
+	mediaPollInterval              = 2500 * time.Millisecond
+	mediaWaitMaxBackoff            = 30 * time.Second
+	mediaWaitMaxNotFoundMisses     = 6
+	mediaWaitMaxNonTransientErrors = 6
+	mediaWaitAuthSwitchGrace       = 2 * time.Second
+	mediaWaitAuthPendingMax        = 2 * time.Minute
 )
+
+func isTransientMediaQueryError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var httpErr *MediaHTTPError
+	if errors.As(err, &httpErr) {
+		return !IsDefiniteMediaRejection(err)
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err != nil && !errors.Is(urlErr.Err, context.Canceled)
+	}
+	return false
+}
 
 func mediaWaitDelay(consecutiveMissing, consecutiveErrors int) time.Duration {
 	base := mediaPollInterval
@@ -718,11 +741,13 @@ func mediaWaitDelay(consecutiveMissing, consecutiveErrors int) time.Duration {
 func (c *MediaClient) wait(ctx context.Context, ref, kind string, legacy, stopWhenMissing bool) (map[string]any, error) {
 	consecutiveMissing := 0
 	consecutiveErrors := 0
+	consecutiveNonTransientErrors := 0
 	for {
 		task, err := c.Query(ctx, ref, kind)
 		if err == nil {
 			consecutiveMissing = 0
 			consecutiveErrors = 0
+			consecutiveNonTransientErrors = 0
 			switch task.Status {
 			case "completed":
 				return c.Result(ctx, task, legacy)
@@ -732,10 +757,12 @@ func (c *MediaClient) wait(ctx context.Context, ref, kind string, legacy, stopWh
 		} else if IsMediaTaskNotFound(err) {
 			consecutiveMissing++
 			consecutiveErrors = 0
+			consecutiveNonTransientErrors = 0
 			if stopWhenMissing || (mediaWaitMaxNotFoundMisses > 0 && consecutiveMissing >= mediaWaitMaxNotFoundMisses) {
 				return nil, err
 			}
 		} else if IsMediaTaskAuthError(err) {
+			consecutiveNonTransientErrors = 0
 			if c.refreshOnAuthRejection(ctx) {
 				consecutiveErrors = 0
 				consecutiveMissing = 0
@@ -752,6 +779,14 @@ func (c *MediaClient) wait(ctx context.Context, ref, kind string, legacy, stopWh
 		} else {
 			consecutiveErrors++
 			consecutiveMissing = 0
+			if isTransientMediaQueryError(err) {
+				consecutiveNonTransientErrors = 0
+			} else {
+				consecutiveNonTransientErrors++
+				if mediaWaitMaxNonTransientErrors > 0 && consecutiveNonTransientErrors >= mediaWaitMaxNonTransientErrors {
+					return nil, err
+				}
+			}
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()

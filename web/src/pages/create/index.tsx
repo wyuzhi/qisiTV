@@ -126,9 +126,9 @@ export default function CreatePage() {
     const assistant = useCanvasAssistant({
         canvasId,
         alwaysOpen: true,
-        onCanvasChanged: (changedCanvasId) => {
+        onCanvasChanged: async (changedCanvasId) => {
             if (changedCanvasId) {
-                void refreshLocalCanvasProjectIfChanged(changedCanvasId).catch(() => undefined);
+                await refreshLocalCanvasProjectIfChanged(changedCanvasId).catch(() => undefined);
             }
         },
     });

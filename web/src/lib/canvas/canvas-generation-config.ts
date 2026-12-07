@@ -2,6 +2,7 @@ import { configuredModelMatchesCapability, defaultConfig, normalizeModelOptionVa
 import { resolveAudioSpeechSettings } from "@/lib/audio-generation";
 import { normalizeVideoDuration, normalizeVideoGenerationCount, normalizeVideoResolution } from "@/lib/video-generation-options";
 import { modelCapabilityConfigFor, resolveVideoRatioValue, resolveVideoScenePreset, videoPrefersReferenceMode, type ImageCapabilityConfig } from "@/lib/model-capabilities";
+import { hasConnectedExplicitVideoFrame } from "@/lib/canvas/video-reference-mode";
 import { configuredModelDisplayName, declaredOrOmniVideoCapability, defaultImageParamsForModel, groupModelsByDisplayName, mergedImageCapabilityConfig, modelRequestOptions, resolveCompatibleModel, resolvedAudioSpeechProfile, resolveModelGenerationDefaults, resolveModelVideoBooleanOptions, type ModelGenerationDefaults, type ModelInputSummary, type ModelRequirements } from "@/lib/model-selection";
 import { DEFAULT_CANVAS_GENERATION_RATIO } from "@/lib/canvas/canvas-generation-aspect-ratio";
 import { imagePresetValue, imageSizePresets, imageTierAvailable } from "@/lib/image-size-presets";
@@ -46,7 +47,14 @@ function rememberedVideoAudioForModel(config: AiConfig, preferences: CreationCom
 
 // Preview counts may reserve character images; resolved counts contain the actual
 // representations. Callers choose their input summary for each validation stage.
-export function buildCanvasGenerationRequirements(config: AiConfig, node: CanvasNodeData | undefined, mode: CanvasGenerationMode, input: ModelInputSummary, preferredReferenceMode?: CanvasVideoReferenceMode): ModelRequirements {
+export function buildCanvasGenerationRequirements(
+    config: AiConfig,
+    node: CanvasNodeData | undefined,
+    mode: CanvasGenerationMode,
+    input: ModelInputSummary,
+    preferredReferenceMode?: CanvasVideoReferenceMode,
+    connectedImageNodeIds?: ReadonlySet<string> | readonly string[],
+): ModelRequirements {
     const preferredVideoModel = mode === "video"
         ? resolveCanvasGenerationModel(config, node?.metadata?.model, "video")
             || resolveCanvasGenerationModel(config, config.videoModel, "video")
@@ -72,7 +80,7 @@ export function buildCanvasGenerationRequirements(config: AiConfig, node: Canvas
         audioPitch: node?.metadata?.audioPitch ?? config.audioPitch,
         audioVolume: node?.metadata?.audioVolume ?? config.audioVolume,
     };
-    return resolvedCanvasGenerationRequirements(requestedConfig, node, mode, input, preferredReferenceMode);
+    return resolvedCanvasGenerationRequirements(requestedConfig, node, mode, input, preferredReferenceMode, connectedImageNodeIds);
 }
 
 export function supportsCanvasVideoReferenceModes(config: AiConfig, model: string) {
@@ -80,22 +88,41 @@ export function supportsCanvasVideoReferenceModes(config: AiConfig, model: strin
     return Boolean(operations?.includes("image_to_video") && operations.includes("reference_to_video"));
 }
 
-export function canvasVideoOperationPreference(config: AiConfig, node: CanvasNodeData | undefined, input: ModelInputSummary, preferredMode?: CanvasVideoReferenceMode, model = config.model) {
+export function canvasVideoOperationPreference(
+    config: AiConfig,
+    node: CanvasNodeData | undefined,
+    input: ModelInputSummary,
+    preferredMode?: CanvasVideoReferenceMode,
+    model = config.model,
+    connectedImageNodeIds?: ReadonlySet<string> | readonly string[],
+) {
     const metadata = node?.metadata;
     if (metadata?.videoEditOperation) return metadata.videoEditOperation;
     const prefersReference = preferredMode === "all" || videoPrefersReferenceMode(declaredOrOmniVideoCapability(config, model));
+    const hasActiveExplicitFrame = input.imageCount > 0 && hasConnectedExplicitVideoFrame(
+        { videoStartFrameNodeId: metadata?.videoStartFrameNodeId, videoEndFrameNodeId: metadata?.videoEndFrameNodeId },
+        connectedImageNodeIds,
+    );
     if (node?.type !== CanvasNodeType.Video || !prefersReference
-        || metadata?.videoStartFrameNodeId || metadata?.videoEndFrameNodeId
+        || hasActiveExplicitFrame
         || !(input.imageCount || input.characterCount || input.videoCount)) return undefined;
     return supportsCanvasVideoReferenceModes(config, model) ? "reference_to_video" : undefined;
 }
 
-export function resolvedCanvasGenerationRequirements(config: AiConfig, node: CanvasNodeData | undefined, mode: CanvasGenerationMode, input: ModelInputSummary, preferredReferenceMode?: CanvasVideoReferenceMode): ModelRequirements {
+export function resolvedCanvasGenerationRequirements(
+    config: AiConfig,
+    node: CanvasNodeData | undefined,
+    mode: CanvasGenerationMode,
+    input: ModelInputSummary,
+    preferredReferenceMode?: CanvasVideoReferenceMode,
+    connectedImageNodeIds?: ReadonlySet<string> | readonly string[],
+): ModelRequirements {
     const videoOperation = mode === "video"
         ? canvasVideoOperationPreference(config, node, input, preferredReferenceMode,
             resolveCanvasGenerationModel(config, node?.metadata?.model, mode)
             || resolveCanvasGenerationModel(config, config.videoModel, mode)
-            || defaultConfig.videoModel)
+            || defaultConfig.videoModel,
+            connectedImageNodeIds)
         : node?.metadata?.videoEditOperation;
     return {
         capability: mode,

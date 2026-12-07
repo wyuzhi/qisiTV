@@ -6,7 +6,7 @@ import { ownedResourceStorageKey, resourceIdFromStorageKey } from "@/services/ap
 import { isSeedanceVideoConfig } from "@/lib/seedance-video";
 import { modelCapabilityConfigFor, normalizeVideoGenerationControls, resolveVideoScenePreset, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { declaredOrOmniVideoCapability, hasDeclaredModelCapability, isBeefTVModelRoute, resolveVideoOperation } from "@/lib/model-selection";
-import { resolveVideoReferenceCapabilities, resolveVideoReferenceOrder } from "@/lib/canvas/video-reference-mode";
+import { hasConnectedExplicitVideoFrame, resolveVideoReferenceCapabilities, resolveVideoReferenceOrder } from "@/lib/canvas/video-reference-mode";
 import { imageMetadata } from "@/lib/canvas/canvas-generation-task-sync";
 import { parseExternalAssetScheme } from "@/lib/provider-external-assets";
 import { CanvasNodeType, type CanvasAssistantSession, type CanvasImageGenerationType, type CanvasNodeData, type CanvasNodeMetadata, type CanvasVideoEditOperation } from "@/types/canvas";
@@ -272,11 +272,8 @@ function resolveVideoEditOperation(
         audioCount: context?.referenceAudios.length || 0,
         characterCount,
     };
-    const hasExplicitFrame = Boolean(
-        node?.metadata?.videoStartFrameNodeId ||
-            node?.metadata?.videoEndFrameNodeId ||
-            node?.metadata?.videoMiddleFrameNodeId,
-    );
+    const referenceImageIds = new Set(referenceImages.map((image) => image.id));
+    const hasExplicitFrame = hasConnectedExplicitVideoFrame(node?.metadata, referenceImageIds);
     return resolveVideoOperation(input, storedOperation, videoProfile, { hasExplicitFrame }) as CanvasVideoEditOperation;
 }
 
@@ -343,12 +340,14 @@ export function buildVideoGenerationMetadata(
         connectedImages.every((image) => !isIndirectReferenceImage(image));
     const supportsReferenceVideo = !videoProfile || videoProfile.operations.includes("reference_to_video");
     const nonFrameMediaAttached = !allowsMixedKeyframes && supportsReferenceVideo && ((context?.referenceVideos.length || 0) > 0 || (context?.referenceAudios.length || 0) > maxFrameAudios || connectedImages.some(isIndirectReferenceImage));
-    const storedStartFrame = nonFrameMediaAttached || (metadata?.videoStartFrameNodeId && !referenceImageIds.has(metadata.videoStartFrameNodeId))
+    const rawStartFrame = metadata?.videoStartFrameNodeId?.trim() || undefined;
+    const rawEndFrame = metadata?.videoEndFrameNodeId?.trim() || undefined;
+    const storedStartFrame = nonFrameMediaAttached || (rawStartFrame && !referenceImageIds.has(rawStartFrame))
         ? undefined
-        : metadata?.videoStartFrameNodeId;
-    const storedEndFrame = !endFrameSupported || nonFrameMediaAttached || (metadata?.videoEndFrameNodeId && !referenceImageIds.has(metadata.videoEndFrameNodeId))
+        : rawStartFrame;
+    const storedEndFrame = !endFrameSupported || nonFrameMediaAttached || (rawEndFrame && !referenceImageIds.has(rawEndFrame))
         ? undefined
-        : metadata?.videoEndFrameNodeId;
+        : rawEndFrame;
     const defaultFrames =
         !ignoreFrameSelection &&
         videoEditOperation === "image_to_video" &&

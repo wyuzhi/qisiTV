@@ -61,6 +61,22 @@ function markGenerationRecoveryRestore(node: CanvasNodeData): CanvasNodeData {
     return { ...node, metadata };
 }
 
+/** Stamp SSE/refresh-delivered loading generation nodes that carry a durable task ID so late recovery subscribes to their tasks. */
+export function stampLoadingGenerationRecoveryRestore(nodes: readonly CanvasNodeData[]): CanvasNodeData[] {
+    let changed = false;
+    const next = nodes.map((node) => {
+        if (node.metadata?.status !== "loading" || isGenerationRecoveryRestored(node)) return node;
+        const hasTaskId = Boolean(
+            node.metadata?.taskId?.trim() || node.metadata?.agentGenerationContinuation?.taskId?.trim(),
+        );
+        if (!hasTaskId) return node;
+        const stamped = markGenerationRecoveryRestore(node);
+        if (stamped !== node) changed = true;
+        return stamped;
+    });
+    return changed ? next : (nodes as CanvasNodeData[]);
+}
+
 export function resetInterruptedGeneration(nodes: CanvasNodeData[] = []) {
     const sourceNodes = Array.isArray(nodes) ? nodes : [];
     const configWidth = NODE_DEFAULT_SIZE[CanvasNodeType.Config].width;

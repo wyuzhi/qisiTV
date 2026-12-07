@@ -14,7 +14,7 @@ import { isSeedreamLayerOutput, normalizeCanvasMediaNodeSemanticsList } from "@/
 import { normalizeWorkflowContainers } from "@/lib/canvas/reusable-workflow-instance";
 import { migrateDirectorCanvas } from "@/lib/canvas/director/director-node-migration";
 import { canvasWorkspaceProjectId, listCanvasWorkspaceProjectCanvases } from "@/lib/canvas/canvas-workspace-project";
-import { carryGenerationRecoveryRestore, hydrateAssistantImages, resetInterruptedGeneration } from "@/lib/canvas/canvas-project-generation";
+import { carryGenerationRecoveryRestore, hydrateAssistantImages, resetInterruptedGeneration, stampLoadingGenerationRecoveryRestore } from "@/lib/canvas/canvas-project-generation";
 import { listAddedSkills, type Skill } from "@/services/api/skills";
 import { forceOverwriteRemoteCanvasSync, loadCanvasProjectForEditing, subscribeCanvasRefresh } from "@/services/local-workspace-sync";
 import { createWorkspaceCanvasProject, deleteWorkspaceCanvasProjects } from "@/services/workspace-project-repository";
@@ -316,9 +316,14 @@ export function useCanvasProjectLifecycle({
      * Overlapping field edits deterministically keep the live editor value while
      * adopting non-overlapping server updates so single-user autosave never stalls.
      */
-    const adoptIncomingEditorDocument = (base: CanvasProject | undefined, incoming: CanvasProject, options: { openRules?: boolean } = {}) => {
+    const adoptIncomingEditorDocument = (base: CanvasProject | undefined, incoming: CanvasProject, options: { openRules?: boolean; stampLoadingRecovery?: boolean } = {}) => {
         const live = liveEditorDocument();
         const observed = observedContentRef.current;
+        const adoptedNodes = options.openRules
+            ? openCanvasNodes(incoming).nodes
+            : options.stampLoadingRecovery
+              ? stampLoadingGenerationRecoveryRestore(incoming.nodes)
+              : incoming.nodes;
         let merged: EditorDocument;
         let baseline: EditorDocument | null = null;
         if (base) {
@@ -326,7 +331,7 @@ export function useCanvasProjectLifecycle({
             const incomingDocument = editorDocumentOf(incoming);
             const nodes = {
                 observed: base === observedStoreRef.current ? observed?.nodes ?? null : null,
-                adopted: options.openRules ? openCanvasNodes(incoming).nodes : incoming.nodes,
+                adopted: adoptedNodes,
             };
             merged = mergeIncomingEditorDocument(incoming, baseDocument, incomingDocument, live, {
                 ...nodes,
@@ -336,7 +341,7 @@ export function useCanvasProjectLifecycle({
             // differ from this baseline and must be persisted by the autosave effect.
             if (observed) baseline = mergeIncomingEditorDocument(incoming, baseDocument, incomingDocument, editorDocumentOf(observed), nodes);
         } else {
-            merged = editorDocumentOf(incoming);
+            merged = editorDocumentOf({ ...incoming, nodes: adoptedNodes });
             baseline = merged;
         }
         if (observed && baseline) observedContentRef.current = { ...observed, ...baseline };
@@ -542,7 +547,7 @@ export function useCanvasProjectLifecycle({
         // The base is what the editor last lined up with, so store writes it was
         // never told about are merged as well.
         const observedStore = observedStoreRef.current?.id === projectId ? observedStoreRef.current : null;
-        adoptIncomingEditorDocument(previous ? (observedStore ?? previous) : undefined, project);
+        adoptIncomingEditorDocument(previous ? (observedStore ?? previous) : undefined, project, { stampLoadingRecovery: true });
     }), [adoptExternalSnapshot, projectId, projectLoaded, nodesRef, connectionsRef, setNodes, setConnections]);
 
     useEffect(() => {
