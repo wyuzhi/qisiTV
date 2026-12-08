@@ -13,6 +13,9 @@ import { CanvasNodeToolbar } from "@/components/canvas/canvas-node-toolbar";
 const CanvasNodeLightingPanel = lazy(() =>
     import("@/components/canvas/canvas-node-lighting-dialog").then((module) => ({ default: module.CanvasNodeLightingPanel })),
 );
+const CanvasNodeColorGradePanel = lazy(() =>
+    import("@/components/canvas/canvas-node-color-grade-panel").then((module) => ({ default: module.CanvasNodeColorGradePanel })),
+);
 import { CanvasOverlayLayerContainer } from "@/components/canvas/canvas-overlay-layer";
 import { CANVAS_VIDEO_RETAKE_PANEL_HEIGHT, CanvasVideoInlineTrimOverlay } from "@/components/canvas/canvas-video-inline-trim";
 import { CanvasConnectionCreateMenu, CanvasNodePanelOverlay } from "@/components/canvas/canvas-workspace-overlays";
@@ -20,7 +23,6 @@ import { CANVAS_MAIN_DOCK_CLEARANCE, getNodePanelPosition } from "@/lib/canvas/c
 import { CanvasZoomControls } from "@/components/canvas/canvas-zoom-controls";
 import { Minimap } from "@/components/canvas/canvas-mini-map";
 import type { CanvasImageEmotionPayload } from "@/components/canvas/canvas-node-emotion-panel";
-import { AppModal } from "@/components/ui/product/app-modal";
 import { isCanvasImageSourceNode } from "@/lib/canvas/canvas-image-source";
 import { isFileUploadOverlayActive } from "@/lib/canvas/canvas-file-upload";
 import { isCanvasMediaResultNode } from "@/lib/canvas/canvas-node-semantics";
@@ -105,6 +107,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
         setAngleNodeId,
         setLightingNodeId,
         setEmotionNodeId,
+        setColorGradeNodeId,
         nodeOperations,
         connectionController,
         selectionController,
@@ -120,6 +123,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
     const {
         angleNode,
         canvasImageNodes,
+        colorGradeNode,
         emotionNode,
         lightingNode,
         selectedNodeBounds,
@@ -155,9 +159,11 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
     const {
         angleNodeId,
         annotationNodeId,
+        colorGradeNodeId,
         closeInlineVideoTrim,
         confirmInlineVideoTrim,
         confirmInlineVideoSplit,
+        createColorGradeNodeFromImage,
         depthCaptureNode,
         emotionNodeId,
         extractAudioFromVideo,
@@ -168,6 +174,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
         generateLightingNode,
         inlineTrimRunning,
         inlineVideoEditor,
+        lightingNodeId,
         maskEditNodeId,
         mergeSelectedVideos,
         mergeVideoProgress,
@@ -176,6 +183,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
         openPanoramaConfig,
         openPortraitTextureEditor,
         openVideoCrop,
+        saveColorGradedImageNode,
         segmentRunningMode,
         setAnnotationNodeId,
         setCropNodeId,
@@ -218,18 +226,52 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 </CanvasNodePanelOverlay>
             ) : null}
 
-            {lightingNode?.metadata?.content ? (
-                <AppModal flush open centered title={null} closable={false} footer={null} width={720} onCancel={() => setLightingNodeId(null)}>
+            {lightingNode?.metadata?.content || lightingNode?.metadata?.storageKey ? (
+                <CanvasNodePanelOverlay
+                    node={lightingNode}
+                    viewport={viewport}
+                    containerRef={containerRef}
+                    panelWidth={600}
+                    panelHeight={440}
+                    allowOverflow
+                    dragOffset={dragPreview?.nodeIds.has(lightingNode.id) ? { x: dragPreview.x, y: dragPreview.y } : null}
+                    isDragging={isNodeDragging && Boolean(dragPreview?.nodeIds.has(lightingNode.id))}
+                >
                     <Suspense fallback={null}>
                         <CanvasNodeLightingPanel
-                            dataUrl={lightingNode.metadata.content}
+                            key={lightingNode.id}
+                            dataUrl={lightingNode.metadata?.content || ""}
+                            storageKey={lightingNode.metadata?.storageKey}
                             onClose={() => setLightingNodeId(null)}
-                            onConfirm={(options, prompt) => {
-                                generateLightingNode(lightingNode, options, prompt);
-                            }}
+                            onConfirm={(options, prompt) => generateLightingNode(lightingNode, options, prompt)}
                         />
                     </Suspense>
-                </AppModal>
+                </CanvasNodePanelOverlay>
+            ) : null}
+
+            {colorGradeNode?.metadata?.content || colorGradeNode?.metadata?.storageKey ? (
+                <CanvasNodePanelOverlay
+                    node={colorGradeNode}
+                    viewport={viewport}
+                    containerRef={containerRef}
+                    panelWidth={400}
+                    panelHeight={316}
+                    allowOverflow
+                    keepBelowNode
+                    avoidBottomDock
+                    dragOffset={dragPreview?.nodeIds.has(colorGradeNode.id) ? { x: dragPreview.x, y: dragPreview.y } : null}
+                    isDragging={isNodeDragging && Boolean(dragPreview?.nodeIds.has(colorGradeNode.id))}
+                >
+                    <Suspense fallback={null}>
+                        <CanvasNodeColorGradePanel
+                            key={colorGradeNode.id}
+                            nodeId={colorGradeNode.id}
+                            onClose={() => setColorGradeNodeId(null)}
+                            onSaveNewImage={(grade) => saveColorGradedImageNode(colorGradeNode, grade)}
+                            onCreateGradeNode={(grade) => createColorGradeNodeFromImage(colorGradeNode, grade)}
+                        />
+                    </Suspense>
+                </CanvasNodePanelOverlay>
             ) : null}
 
             {emotionNode?.metadata?.content && !isCanvasNodeMoving ? (
@@ -331,7 +373,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
             ) : null}
 
             <CanvasNodeToolbar
-                node={isMediaGenerating || isCanvasNodeMoving || nodeImageSettingsOpen || annotationNodeId || maskEditNodeId || emotionNodeId || angleNodeId || (dialogNode && !isCanvasMediaResultNode(dialogNode)) || textEditorNodeId || inlineVideoEditor?.mode === "retake" ? null : toolbarNode}
+                node={isMediaGenerating || isCanvasNodeMoving || nodeImageSettingsOpen || annotationNodeId || Boolean(colorGradeNode) || maskEditNodeId || Boolean(emotionNode) || Boolean(angleNode) || Boolean(lightingNode) || (dialogNode && !isCanvasMediaResultNode(dialogNode)) || textEditorNodeId || inlineVideoEditor?.mode === "retake" ? null : toolbarNode}
                 workspaceMode={workspaceMode}
                 viewport={viewport}
                 containerRef={containerRef}
@@ -346,11 +388,12 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 onUpload={(node) => uploads.handleUploadRequest(node.id)}
                 onDownload={downloadNodeImage}
                 onSaveAsset={(node) => void saveNodeAsset(node)}
-                onAnnotate={(node) => setAnnotationNodeId(node.id)}
-                onMaskEdit={(node) => { setDialogNodeId(null); setMaskEditNodeId(node.id); }}
-                onEmotion={(node) => { setDialogNodeId(null); setEmotionNodeId((current) => (current === node.id ? null : node.id)); }}
+                onAnnotate={(node) => { setColorGradeNodeId(null); setAngleNodeId(null); setLightingNodeId(null); setEmotionNodeId(null); setAnnotationNodeId(node.id); }}
+                onColorGrade={readOnly ? undefined : (node) => { setDialogNodeId(null); setAngleNodeId(null); setLightingNodeId(null); setEmotionNodeId(null); setColorGradeNodeId((current) => (current === node.id ? null : node.id)); }}
+                onMaskEdit={(node) => { setDialogNodeId(null); setColorGradeNodeId(null); setAngleNodeId(null); setLightingNodeId(null); setEmotionNodeId(null); setMaskEditNodeId(node.id); }}
+                onEmotion={(node) => { setDialogNodeId(null); setColorGradeNodeId(null); setAngleNodeId(null); setLightingNodeId(null); setEmotionNodeId((current) => (current === node.id ? null : node.id)); }}
                 onPortraitTexture={openPortraitTextureEditor}
-                onCrop={(node) => node.type === CanvasNodeType.Video ? openVideoCrop(node) : setCropNodeId(node.id)}
+                onCrop={(node) => { setColorGradeNodeId(null); setAngleNodeId(null); setLightingNodeId(null); setEmotionNodeId(null); if (node.type === CanvasNodeType.Video) openVideoCrop(node); else setCropNodeId(node.id); }}
                 onSplit={(node, params) => void splitImageNode(node, params)}
                 onMatting={readOnly || !generation.canImageMatting ? undefined : (node) => void generation.generateImageMatting(node)}
                 onLayerSplit={readOnly ? undefined : (node) => void generation.generateImageLayers(node)}
@@ -359,8 +402,8 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 onDraftToFinal={generation.generateFinalVideoFromDraftNode}
                 onVideoEditOperation={generation.createVideoEditNodeFromVideo}
                 onVideoRetake={!readOnly && toolbarNode?.type === CanvasNodeType.Video && generation.canRetakeVideo(toolbarNode) ? openVideoRetakePanel : undefined}
-                onAngle={(node) => { setDialogNodeId(null); setAngleNodeId((current) => (current === node.id ? null : node.id)); }}
-                onLighting={(node) => { setDialogNodeId(null); setLightingNodeId((current) => (current === node.id ? null : node.id)); }}
+                onAngle={(node) => { setDialogNodeId(null); setColorGradeNodeId(null); setLightingNodeId(null); setEmotionNodeId(null); setAngleNodeId((current) => (current === node.id ? null : node.id)); }}
+                onLighting={(node) => { setDialogNodeId(null); setColorGradeNodeId(null); setAngleNodeId(null); setEmotionNodeId(null); setLightingNodeId((current) => (current === node.id ? null : node.id)); }}
                 onPanorama={openPanoramaConfig}
                 onViewImage={(node) => setPreviewNodeId(node.id)}
                 onExtractVideoFrames={extractVideoFrameAt}

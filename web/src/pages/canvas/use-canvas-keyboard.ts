@@ -109,7 +109,7 @@ export function useCanvasKeyboard({
         if (!enabled) return;
         const handleKeyDown = (event: KeyboardEvent) => {
             if (event.defaultPrevented || event.isComposing) return;
-            if (event.key === "Escape" && document.querySelector("[data-canvas-settings-popover]")) return;
+            if (event.key === "Escape" && document.querySelector('[data-canvas-settings-popover], [data-image-lighting-panel="true"], [data-image-color-grade-panel="true"]')) return;
             // Let the editor handle its own key. The app-wide history guard at
             // document capture still prevents WKWebView from navigating back.
             if (hasCanvasKeyboardHost()) return;

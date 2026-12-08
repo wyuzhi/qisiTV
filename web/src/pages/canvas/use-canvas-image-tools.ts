@@ -7,6 +7,7 @@ import type { CanvasImageMaskEditPayload } from "@/components/canvas/canvas-node
 import type { CanvasImageUpscaleParams } from "@/components/canvas/canvas-node-upscale-dialog";
 import type { CanvasImageAngleParams } from "@/components/canvas/canvas-node-angle-dialog";
 import { buildLightingLabel, type CanvasImageLightingOptions } from "@/lib/canvas/canvas-lighting";
+import { clearLiveColorGradePreview, renderColorGradedBlob, type CanvasColorGrade } from "@/lib/canvas/canvas-color-grade";
 import type { CanvasImageEmotionPayload } from "@/components/canvas/canvas-node-emotion-panel";
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
 import { cropDataUrl, splitDataUrl, upscaleDataUrl, type ImageSplitParams as CanvasImageSplitParams } from "@/lib/canvas/canvas-image-data";
@@ -92,6 +93,7 @@ export function useCanvasImageTools({
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const [cropNodeId, setCropNodeId] = useState<string | null>(null);
     const [annotationNodeId, setAnnotationNodeId] = useState<string | null>(null);
+    const [colorGradeNodeId, setColorGradeNodeId] = useState<string | null>(null);
     const [maskEditNodeId, setMaskEditNodeId] = useState<string | null>(null);
     const [upscaleNodeId, setUpscaleNodeId] = useState<string | null>(null);
     const [angleNodeId, setAngleNodeId] = useState<string | null>(null);
@@ -102,6 +104,13 @@ export function useCanvasImageTools({
         const clear = (current: string | null) => (current && removedIds.has(current) ? null : current);
         setCropNodeId(clear);
         setAnnotationNodeId(clear);
+        setColorGradeNodeId((current) => {
+            if (current && removedIds.has(current)) {
+                clearLiveColorGradePreview(current);
+                return null;
+            }
+            return current;
+        });
         setMaskEditNodeId(clear);
         setUpscaleNodeId(clear);
         setAngleNodeId(clear);
@@ -112,6 +121,8 @@ export function useCanvasImageTools({
     useEffect(() => {
         setCropNodeId(null);
         setAnnotationNodeId(null);
+        setColorGradeNodeId(null);
+        clearLiveColorGradePreview();
         setMaskEditNodeId(null);
         setUpscaleNodeId(null);
         setAngleNodeId(null);
@@ -250,7 +261,67 @@ export function useCanvasImageTools({
         }
     }, [beginMediaOperation, pageUi, projectId, message, persistMediaNodes, setConnections, setNodes]);
 
-    const generateImageEditNode = useCallback(async (node: CanvasNodeData, payload: Omit<CanvasImageMaskEditPayload, "maskDataUrl"> & { maskDataUrl?: string; title?: string; editType?: "mask" | "angle" | "emotion"; nodeMetadata?: Partial<CanvasNodeMetadata>; onAccepted?: () => void }): Promise<boolean> => {
+    const saveColorGradedImageNode = useCallback(async (node: CanvasNodeData, grade: CanvasColorGrade) => {
+        const operation = beginMediaOperation();
+        if (!operation.isCurrent()) return;
+        if (!node.metadata?.content && !node.metadata?.storageKey) return;
+        try {
+            const { blob } = await operation.wait(renderColorGradedBlob({
+                url: node.metadata?.content || "",
+                storageKey: node.metadata?.storageKey,
+            }, grade));
+            const image = await operation.wait(uploadImage(blob));
+            const size = fitNodeSize(image.width, image.height, node.width, node.height);
+            const childId = nanoid();
+            const child: CanvasNodeData = {
+                id: childId,
+                type: CanvasNodeType.Image,
+                title: `${node.title || "图片"} · 调色`,
+                position: { x: node.position.x + node.width + 96, y: node.position.y },
+                width: size.width,
+                height: size.height,
+                metadata: mediaResultMetadata("derived", {
+                    ...imageMetadata(image),
+                    prompt: node.metadata?.prompt,
+                    generatedFromNodeId: node.id,
+                }),
+            };
+            const connection = { id: nanoid(), fromNodeId: node.id, toNodeId: childId };
+            setNodes((current) => [...current, child]);
+            setConnections((current) => [...current, connection]);
+            pageUi.getState().setSelectedNodeIds(new Set([childId]));
+            pageUi.getState().setSelectedConnectionId(null);
+            pageUi.getState().setDialogNodeId(null);
+            setColorGradeNodeId(null);
+            clearLiveColorGradePreview(node.id);
+            await operation.wait(persistMediaNodes([child], [connection], {}));
+            message.success("调色图片已保存为新节点");
+        } catch (error) {
+            if (!operation.isCurrent()) return;
+            message.error(error instanceof Error ? `调色保存失败：${error.message}` : "调色保存失败，请重试");
+        }
+    }, [beginMediaOperation, message, pageUi, persistMediaNodes, setConnections, setNodes]);
+
+    const createColorGradeNodeFromImage = useCallback((node: CanvasNodeData, grade: CanvasColorGrade) => {
+        if (!node.metadata?.content && !node.metadata?.storageKey) return;
+        const spec = NODE_DEFAULT_SIZE[CanvasNodeType.ColorGrade];
+        const centerX = node.position.x + node.width + 96 + spec.width / 2;
+        const centerY = node.position.y + node.height / 2;
+        const gradeNode: CanvasNodeData = {
+            ...createCanvasNode(CanvasNodeType.ColorGrade, { x: centerX, y: centerY }, { colorGrade: grade }),
+            title: `${node.title || "图片"} · 调色节点`,
+        };
+        const connection = { id: nanoid(), fromNodeId: node.id, toNodeId: gradeNode.id };
+        setNodes((current) => [...current, gradeNode]);
+        setConnections((current) => [...current, connection]);
+        pageUi.getState().setSelectedNodeIds(new Set([gradeNode.id]));
+        pageUi.getState().setSelectedConnectionId(null);
+        pageUi.getState().setDialogNodeId(null);
+        setColorGradeNodeId(null);
+        clearLiveColorGradePreview(node.id);
+    }, [pageUi, setConnections, setNodes]);
+
+    const generateImageEditNode = useCallback(async (node: CanvasNodeData, payload: Omit<CanvasImageMaskEditPayload, "maskDataUrl"> & { maskDataUrl?: string; title?: string; editType?: "mask" | "angle" | "emotion" | "lighting"; nodeMetadata?: Partial<CanvasNodeMetadata>; onAccepted?: () => void }): Promise<boolean> => {
         const operation = beginMediaOperation();
         if (!operation.isCurrent()) return false;
         try {
@@ -493,26 +564,16 @@ export function useCanvasImageTools({
         });
     }, [generateImageEditNode, setAngleNodeId]);
 
-    const generateLightingNode = useCallback((node: CanvasNodeData, options: CanvasImageLightingOptions, prompt: string) => {
-        if (!node.metadata?.content) return;
-        const generationConfig = { ...buildGenerationConfig(effectiveConfig, node, "image"), count: "1" };
-        const childId = nanoid();
-        const imageSpec = NODE_DEFAULT_SIZE[CanvasNodeType.Image];
-        const title = buildLightingLabel(options);
-        const source = nodeReferenceImage(node);
-        if (!source) return;
-        const generationMetadata = buildImageGenerationMetadata("edit", generationConfig, 1, [source]);
-        setLightingNodeId(null);
-        setNodes((current) => [...current, {
-            id: childId, type: CanvasNodeType.Image, title, position: { x: node.position.x + node.width + 96, y: node.position.y },
-            width: imageSpec.width, height: imageSpec.height,
-            metadata: { prompt, status: NODE_STATUS_IDLE, generationMode: "image", ...generationMetadata },
-        }]);
-        setConnections((current) => [...current, { id: nanoid(), fromNodeId: node.id, toNodeId: childId }]);
-        pageUi.getState().setSelectedNodeIds(new Set([childId]));
-        pageUi.getState().setSelectedConnectionId(null);
-        pageUi.getState().setDialogNodeId(childId);
-    }, [pageUi, projectId, effectiveConfig, setConnections, setLightingNodeId, setNodes]);
+    const generateLightingNode = useCallback(async (node: CanvasNodeData, options: CanvasImageLightingOptions, prompt: string) => {
+        if (!node.metadata?.content && !node.metadata?.storageKey) return false;
+        return generateImageEditNode(node, {
+            prompt,
+            title: buildLightingLabel(options),
+            editType: "lighting",
+            generationConfig: { count: "1" },
+            onAccepted: () => setLightingNodeId(null),
+        });
+    }, [generateImageEditNode, setLightingNodeId]);
 
     const generateEmotionNode = useCallback(async (node: CanvasNodeData, payload: CanvasImageEmotionPayload) => {
         if (!node.metadata?.content && !node.metadata?.storageKey) return false;
@@ -541,10 +602,11 @@ export function useCanvasImageTools({
     }, [generateImageEditNode, setEmotionNodeId]);
 
     return {
-        clearDeletedImageNodes, angleNodeId, lightingNodeId, emotionNodeId, annotationNodeId,
+        clearDeletedImageNodes, angleNodeId, lightingNodeId, emotionNodeId, annotationNodeId, colorGradeNodeId,
         createImageReversePromptNodes, openPortraitTextureEditor, cropImageNode, cropNodeId,
+        saveColorGradedImageNode, createColorGradeNodeFromImage,
         generateAngleNode, generateLightingNode, maskEditImageNode: generateImageEditNode, maskEditNodeId, saveAnnotatedImageNode,
-        setAngleNodeId, setLightingNodeId, generateEmotionNode, setEmotionNodeId, setAnnotationNodeId,
+        setAngleNodeId, setLightingNodeId, generateEmotionNode, setEmotionNodeId, setAnnotationNodeId, setColorGradeNodeId,
         setCropNodeId, setMaskEditNodeId, setUpscaleNodeId, splitImageNode, upscaleImageNode, upscaleNodeId,
     };
 }

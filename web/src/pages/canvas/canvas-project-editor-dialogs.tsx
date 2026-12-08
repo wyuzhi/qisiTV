@@ -316,6 +316,7 @@ export function CanvasProjectEditorDialogs({
                         onCancel={() => mediaTools.setPanoramaConfigNodeId(null)}
                         onConfirm={(prompt, config) => { const node = findNode(mediaTools.panoramaConfigNodeId); if (node) mediaTools.createPanoramaViewerWithConfig(node, prompt, config); }}
                         onCopyPrompt={prompt => { void navigator.clipboard?.writeText(prompt).then(() => message.success("已复制全景提示词")); }}
+                        initialNodeId={mediaTools.panoramaConfigNodeId}
                         previewImageUrl={nodes.find((node) => node.id === mediaTools.panoramaConfigNodeId)?.metadata?.content}
                         nodes={nodes}
                     />

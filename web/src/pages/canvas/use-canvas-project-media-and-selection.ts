@@ -224,6 +224,7 @@ export function useCanvasProjectMediaAndSelection({
         lightingNodeId,
         emotionNodeId,
         annotationNodeId,
+        colorGradeNodeId,
         cropNodeId,
         recoverDepthCaptureNodes,
         videoCropNodeId,
@@ -235,6 +236,7 @@ export function useCanvasProjectMediaAndSelection({
         setLightingNodeId,
         setEmotionNodeId,
         setAnnotationNodeId,
+        setColorGradeNodeId,
         setCropNodeId,
         setVideoCropNodeId,
         setMaskEditNodeId,
@@ -435,9 +437,9 @@ export function useCanvasProjectMediaAndSelection({
     // Nodes that need live controls stay as DOM cards above the overview canvas.
     const lodPinnedNodeIds = useMemo(() => new Set([
         lodHoverNodeId, hoveredNodeId, singleSelectedNodeId, activeMediaNodeId, dialogNodeId,
-        cropNodeId, videoCropNodeId, annotationNodeId, maskEditNodeId, inlineVideoEditor?.nodeId,
+        cropNodeId, videoCropNodeId, annotationNodeId, maskEditNodeId, colorGradeNodeId, inlineVideoEditor?.nodeId,
         connectionTargetNodeId, connectingParams?.nodeId,
-    ].filter((nodeId): nodeId is string => Boolean(nodeId))), [activeMediaNodeId, annotationNodeId, connectingParams?.nodeId, connectionTargetNodeId, cropNodeId, dialogNodeId, hoveredNodeId, inlineVideoEditor?.nodeId, lodHoverNodeId, maskEditNodeId, singleSelectedNodeId, videoCropNodeId]);
+    ].filter((nodeId): nodeId is string => Boolean(nodeId))), [activeMediaNodeId, annotationNodeId, colorGradeNodeId, connectingParams?.nodeId, connectionTargetNodeId, cropNodeId, dialogNodeId, hoveredNodeId, inlineVideoEditor?.nodeId, lodHoverNodeId, maskEditNodeId, singleSelectedNodeId, videoCropNodeId]);
 
     const renderModel = useCanvasRenderModel({
         nodes,
@@ -455,6 +457,7 @@ export function useCanvasProjectMediaAndSelection({
         infoNodeId,
         maskEditNodeId,
         annotationNodeId,
+        colorGradeNodeId,
         splitNodeId: null,
         upscaleNodeId,
         angleNodeId,
@@ -569,6 +572,7 @@ export function useCanvasProjectMediaAndSelection({
         setAngleNodeId,
         setLightingNodeId,
         setEmotionNodeId,
+        setColorGradeNodeId,
         cancelImageCrop,
         cancelAnnotation,
         cancelMaskEdit,

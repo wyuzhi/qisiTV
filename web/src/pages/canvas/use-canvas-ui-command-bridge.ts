@@ -47,6 +47,7 @@ export type CanvasUiCommandBridgeTarget = {
         | "setAnnotationNodeId"
         | "setAngleNodeId"
         | "setLightingNodeId"
+        | "setColorGradeNodeId"
         | "setEmotionNodeId"
         | "setUpscaleNodeId"
     >;
@@ -78,6 +79,7 @@ function closeAllOverlayPanels(target: CanvasUiCommandBridgeTarget) {
     mediaTools.setAnnotationNodeId(null);
     mediaTools.setAngleNodeId(null);
     mediaTools.setLightingNodeId(null);
+    mediaTools.setColorGradeNodeId(null);
     mediaTools.setEmotionNodeId(null);
     mediaTools.setUpscaleNodeId(null);
     pageUi.getState().setDialogNodeId(null);

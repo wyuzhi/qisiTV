@@ -35,7 +35,7 @@ function pruneOptionalMediaPlugin() {
             // The retired public welcome site is never part of the application.
             rmSync(resolve(dist, "welcome"), { recursive: true, force: true });
             if (heavyMediaEnabled) return;
-            for (const directory of ["mediapipe", "lighting-presets", "three"]) {
+            for (const directory of ["mediapipe", "three"]) {
                 rmSync(resolve(dist, directory), { recursive: true, force: true });
             }
             rmSync(resolve(dist, "canvas/models/blaze-face-full-range-sparse.tflite"), { force: true });

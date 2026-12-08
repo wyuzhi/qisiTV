@@ -7,12 +7,15 @@ export type OverlayStageFixtureOverrides = {
     dialogNode?: CanvasNodeData | null;
     angleNode?: CanvasNodeData | null;
     lightingNode?: CanvasNodeData | null;
+    colorGradeNode?: CanvasNodeData | null;
     emotionNode?: CanvasNodeData | null;
     toolbarNode?: CanvasNodeData | null;
     selectedNodeIds?: Set<string>;
     selectedNodeBounds?: { count: number; x: number; y: number; width: number; height: number } | null;
     maskEditNodeId?: string | null;
     annotationNodeId?: string | null;
+    colorGradeNodeId?: string | null;
+    lightingNodeId?: string | null;
     emotionNodeId?: string | null;
     angleNodeId?: string | null;
     textEditorNodeId?: string | null;
@@ -26,7 +29,12 @@ export type OverlayStageFixtureOverrides = {
     setDialogNodeId?: (next: string | null | ((current: string | null) => string | null)) => void;
     setMaskEditNodeId?: (next: string | null) => void;
     setAngleNodeId?: (next: string | null | ((current: string | null) => string | null)) => void;
+    setLightingNodeId?: (next: string | null | ((current: string | null) => string | null)) => void;
+    setColorGradeNodeId?: (next: string | null | ((current: string | null) => string | null)) => void;
     generateAngleNode?: (node: CanvasNodeData, params: unknown) => Promise<void>;
+    generateLightingNode?: (node: CanvasNodeData, options: unknown, prompt: string) => Promise<boolean | void> | void;
+    saveColorGradedImageNode?: (node: CanvasNodeData, grade: unknown) => Promise<void>;
+    createColorGradeNodeFromImage?: (node: CanvasNodeData, grade: unknown) => void;
     renderCanvasNodePanel?: (node: CanvasNodeData) => unknown;
     createUpscaleProcessingNode?: (node: CanvasNodeData) => void;
 };
@@ -96,8 +104,11 @@ export function createCanvasStageOverlayProps(overrides: OverlayStageFixtureOver
             mediaTools: {
                 angleNodeId: overrides.angleNodeId ?? null,
                 annotationNodeId: overrides.annotationNodeId ?? null,
+                colorGradeNodeId: overrides.colorGradeNodeId ?? null,
+                lightingNodeId: overrides.lightingNodeId ?? null,
                 closeInlineVideoTrim: noop,
                 confirmInlineVideoTrim: noopAsync,
+                createColorGradeNodeFromImage: overrides.createColorGradeNodeFromImage ?? noop,
                 depthCaptureNode: noopAsync,
                 emotionNodeId: overrides.emotionNodeId ?? null,
                 extractAudioFromVideo: noopAsync,
@@ -105,7 +116,7 @@ export function createCanvasStageOverlayProps(overrides: OverlayStageFixtureOver
                 extractingVideoFramesNodeId: null,
                 generateAngleNode: overrides.generateAngleNode ?? noopAsync,
                 generateEmotionNode: noopAsync,
-                generateLightingNode: noop,
+                generateLightingNode: overrides.generateLightingNode ?? noopAsync,
                 inlineTrimRunning: false,
                 maskEditNodeId: overrides.maskEditNodeId ?? null,
                 mergeSelectedVideos: noopAsync,
@@ -115,8 +126,10 @@ export function createCanvasStageOverlayProps(overrides: OverlayStageFixtureOver
                 openPortraitTextureEditor: noop,
                 openVideoCrop: noop,
                 openVideoSubtitleErase: noop,
+                saveColorGradedImageNode: overrides.saveColorGradedImageNode ?? noopAsync,
                 segmentRunningMode: null,
                 setAnnotationNodeId: noop,
+                setColorGradeNodeId: overrides.setColorGradeNodeId ?? noop,
                 setCropNodeId: noop,
                 setMaskEditNodeId: overrides.setMaskEditNodeId ?? noop,
                 setUpscaleNodeId: noop,
@@ -125,8 +138,9 @@ export function createCanvasStageOverlayProps(overrides: OverlayStageFixtureOver
             },
             createUpscaleProcessingNode: overrides.createUpscaleProcessingNode ?? noop,
             setAngleNodeId: overrides.setAngleNodeId ?? noop,
-            setLightingNodeId: noop,
+            setLightingNodeId: overrides.setLightingNodeId ?? noop,
             setEmotionNodeId: noop,
+            setColorGradeNodeId: overrides.setColorGradeNodeId ?? noop,
             nodeOperations: {
                 alignSelectedNodes: noop,
                 arrangeSelectedNodes: noop,
@@ -165,6 +179,7 @@ export function createCanvasStageOverlayProps(overrides: OverlayStageFixtureOver
             renderModel: {
                 angleNode: overrides.angleNode ?? null,
                 canvasImageNodes: [],
+                colorGradeNode: overrides.colorGradeNode ?? null,
                 emotionNode: overrides.emotionNode ?? null,
                 lightingNode: overrides.lightingNode ?? null,
                 selectedNodeBounds: overrides.selectedNodeBounds ?? null,

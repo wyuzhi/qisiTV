@@ -843,9 +843,10 @@ function readReferenceImage(node: CanvasNodeData, nodes: CanvasNodeData[], conne
         // 而不是抛错——画布上放一个还没连线的调色节点是很正常的中间状态。
         // 判据与节点渲染保持一致（都要求上游是带 content 的图片），
         // 否则会出现「预览里看到了、生成时却没用上」这类不报错的偏差。
-        const source = getContextResourceNodes(node.id, nodes, connections).find((item) => getNodeResourceKind(item) === "image" && item.metadata?.content);
-        const url = source?.metadata?.content;
-        if (!source || !url) return null;
+        const source = getContextResourceNodes(node.id, nodes, connections).find((item) => getNodeResourceKind(item) === "image" && (item.metadata?.content || item.metadata?.storageKey));
+        const url = source?.metadata?.content || "";
+        const storageKey = source?.metadata?.storageKey;
+        if (!source || (!url && !storageKey)) return null;
 
         const grade = node.metadata?.colorGrade;
         // 未调色时直接透传源图，省掉一次渲染与上传（也就不占文件容量）。
@@ -858,7 +859,7 @@ function readReferenceImage(node: CanvasNodeData, nodes: CanvasNodeData[], conne
             name: node.title || `调色-${node.id}`,
             type: "image/png",
             dataUrl: "",
-            source: { kind: "colorgrade", url, grade },
+            source: { kind: "colorgrade", url, ...(storageKey ? { storageKey } : {}), grade },
         };
     }
     return nodeReferenceImage(node);

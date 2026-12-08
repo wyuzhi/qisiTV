@@ -114,8 +114,8 @@ cache directory; model weights are not committed to the public source snapshot.
 ## Images and demonstration media
 
 Interface thumbnails and documentation screenshots inherited from
-`ddcat-ai/open-ai-canvas`—including `web/public/lighting-presets/*`,
-`web/public/short-drama-styles/*`, `web/public/images/canvas/*`, and
+`ddcat-ai/open-ai-canvas`—including `web/public/short-drama-styles/*`,
+`web/public/images/canvas/*`, and
 `docs/public/images/canvas-version-history.png`—remain under the upstream MIT
 terms preserved in Part B of LICENSE.
 

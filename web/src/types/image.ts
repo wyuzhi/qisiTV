@@ -31,6 +31,8 @@ export type ReferenceImage = {
             kind: "colorgrade";
             /** 上游源图地址 */
             url: string;
+            /** 上游受保护资源键（桌面端导出时需走鉴权读取） */
+            storageKey?: string;
             grade: CanvasColorGrade;
         };
 };

@@ -160,6 +160,7 @@ export function useCanvasProjectActions({
         mediaTools,
         setAngleNodeId,
         setLightingNodeId,
+        setColorGradeNodeId,
         setEmotionNodeId,
         nodeOperations,
         referenceActions,
@@ -264,11 +265,12 @@ export function useCanvasProjectActions({
         setAnnotationNodeId(null);
         setAngleNodeId(null);
         setLightingNodeId(null);
+        setColorGradeNodeId(null);
         setEmotionNodeId(null);
         setRunningNodeId(null);
         deselectCanvas();
         clearCanvasFiles();
-    }, [clearCanvasFiles, deselectCanvas, message, nodesRef, projectId, resetForClearCanvas, setAngleNodeId, setAnnotationNodeId, setConnections, setCropNodeId, setEmotionNodeId, setLightingNodeId, setMaskEditNodeId, setNodes, setRunningNodeId]);
+    }, [clearCanvasFiles, deselectCanvas, message, nodesRef, projectId, resetForClearCanvas, setAngleNodeId, setAnnotationNodeId, setColorGradeNodeId, setConnections, setCropNodeId, setEmotionNodeId, setLightingNodeId, setMaskEditNodeId, setNodes, setRunningNodeId]);
 
     useCanvasKeyboard({
         pageUi,
