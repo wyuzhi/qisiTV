@@ -30,6 +30,8 @@ beforeAll(async () => {
             return { path: Bun.resolveSync("../src/" + args.path.slice(2), import.meta.dir) };
         });
         builder.onLoad({ filter: /.*/, namespace: "media-boundary" }, args => ({ contents: mocks[args.path], loader: "js" }));
+        builder.onResolve({ filter: /\?url$/ }, args => ({ path: args.path, namespace: "fixture-asset-url" }));
+        builder.onLoad({ filter: /.*/, namespace: "fixture-asset-url" }, () => ({ contents: "export default '/fixture-media-codec';", loader: "js" }));
         builder.onLoad({ filter: /\.(css|svg|png|jpe?g|gif|webp|woff2?)$/ }, () => ({ contents: "export default ''", loader: "js" }));
     } }] });
     if (!build.success) throw new Error(build.logs.join("\n"));

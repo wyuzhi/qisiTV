@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 import { Button } from "antd";
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, Copy, GripVertical, HelpCircle, X } from "lucide-react";
 import { useOnboardingStore, onboardingSteps } from "@/stores/use-onboarding-store";
@@ -51,7 +52,7 @@ export function FirstCreationGuide() {
     const ready = step === "official" ? connected : step === "project" ? Boolean(project) : step === "node" ? Boolean(node) : step === "generate" ? Boolean(result) : step === "assets" ? pathname === "/assets" && new URLSearchParams(search).get("tab") === "history" && Boolean(result) : guide.visitedLibrary && Boolean(project) && pathname === `/canvas/${project?.id}`;
 
     useEffect(() => {
-        if (hydrated && !projects.length && guide.status === "new") setWelcome(true);
+        if (!isBrowserWorkspace() && hydrated && !projects.length && guide.status === "new") setWelcome(true);
     }, [hydrated, projects.length, guide.status]);
     useEffect(() => {
         const open = () => { guide.restart(); setCollapsed(false); setWelcome(true); };

@@ -33,7 +33,7 @@ flags=(--cc="$(xcrun --find clang) -arch $apple_arch" --arch="$ffmpeg_arch" --ta
   --enable-decoder=aac,ac3,eac3,dca,alac,mp3,mp3float,flac,h264,hevc,mpeg1video,mpeg2video,mpeg4,av1,vp8,vp9,opus,vorbis,prores,mjpeg,png,webp,gif,bmp,rawvideo,wrapped_avframe,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f64le,pcm_u8,pcm_mulaw,pcm_alaw,subrip,srt
   --enable-encoder=h264_videotoolbox,aac,ac3,rawvideo,wrapped_avframe,pcm_s16le,pcm_s16be,pcm_s24le,pcm_f32le,pcm_u8,png,mjpeg
   --enable-muxer=mov,mp4,null,image2,image2pipe,wav,adts,rawvideo,srt --enable-bsf=aac_adtstoasc,vp9_superframe,h264_mp4toannexb
-  --enable-filter=aformat,afade,adelay,amix,anull,anullsrc,apad,aresample,asetpts,atrim,blackdetect,color,concat,crop,format,fps,hflip,null,overlay,pad,rotate,scale,select,setpts,setsar,showinfo,silencedetect,sine,testsrc,testsrc2,tpad,transpose,trim,vflip,volume,volumedetect
+  --enable-filter=aformat,afade,adelay,amix,anull,anullsrc,apad,aresample,asetpts,atrim,blackdetect,color,concat,crop,format,fps,hflip,null,overlay,pad,rotate,scale,select,setpts,setsar,showinfo,sidedata,silencedetect,sine,testsrc,testsrc2,tpad,transpose,trim,vflip,volume,volumedetect
   --enable-parser=aac,ac3,dca,h264,hevc,mpegvideo,mpeg4video,mpegaudio,opus,vorbis,av1,vp9,vp8,png,mjpeg,webp,bmp
   --disable-x86asm --disable-shared --enable-static --disable-doc --disable-debug
   --enable-avdevice --enable-indev=lavfi --enable-avfilter --enable-swresample --enable-swscale

@@ -286,7 +286,13 @@ func applyVideoLabel(
 	default: // top-right
 		overlayExpr = fmt.Sprintf("x=max(0\\,W-w-%d):y=%d", marginX, marginY)
 	}
-	filter := fmt.Sprintf("[0:v:0][1:v]overlay=%s:format=auto[vout]", overlayExpr)
+	filter := fmt.Sprintf("[0:v:0][1:v]overlay=%s:format=auto", overlayExpr)
+	if facts.Rotation != 0 && SupportsFFmpegFilter(ffmpegBin, "sidedata") {
+		// FFmpeg 7 can carry the input display matrix through a complex overlay
+		// after autorotation has already been applied to the pixels.
+		filter += ",sidedata=mode=delete:type=DISPLAYMATRIX"
+	}
+	filter += "[vout]"
 	prefixArgs := []string{
 		"-protocol_whitelist", "file,pipe",
 		"-i", srcPath,
