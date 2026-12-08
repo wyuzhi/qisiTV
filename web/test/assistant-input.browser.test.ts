@@ -942,16 +942,19 @@ test("thinking level switcher, context usage pill, manual compaction, and 16-ite
     await page.getByRole("button", { name: "启用", exact: true }).click();
     await createMandateRes;
     expect(mandateRequests.at(-1)?.body).toMatchObject({ maxAmountCny: 88, maxUnquotedCount: 0 });
+    await execBtn.filter({ hasText: "自动 · 余 ¥88" }).waitFor();
     expect(await execBtn.innerText()).toContain("自动 · 余 ¥88");
     expect(await execBtn.getAttribute("data-active")).toBe("true");
     await execBtn.click();
     const revokeRes = page.waitForResponse(response => response.url().includes("/assistant/mandates/") && response.url().endsWith("/revoke"));
     await page.getByRole("button", { name: /仅查看分析/ }).click();
     await revokeRes;
+    await execBtn.filter({ hasText: "仅查看" }).waitFor();
     expect(await execBtn.innerText()).toContain("仅查看");
     expect(await execBtn.getAttribute("data-active")).toBeNull();
     await execBtn.click();
     await page.getByRole("button", { name: /生成前询问/ }).click();
+    await execBtn.filter({ hasText: "生成前询问" }).waitFor();
     expect(await execBtn.innerText()).toContain("生成前询问");
     expect(await execBtn.getAttribute("data-active")).toBeNull();
 
