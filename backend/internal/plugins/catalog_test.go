@@ -1,6 +1,7 @@
 package plugins
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -227,5 +228,25 @@ func TestLookupWorkflowMatchesProviderCatalogContract(t *testing.T) {
 	item := findProvider(svc.ProviderCatalog(string(protocol.SurfaceCanvas), string(protocol.CapabilityVideo), false), "wf-provider")
 	if item == nil || len(item.Workflows) != 1 || item.Workflows[0].ID != "exact_wf" {
 		t.Fatalf("ProviderCatalog workflows = %#v, want only exact_wf", item)
+	}
+}
+
+func TestProviderCatalogProjectsOpenAIVideosLegacyAliases(t *testing.T) {
+	runtime, err := NewRuntime(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := New(runtime, nil)
+	item := findProvider(svc.ProviderCatalog(string(protocol.SurfaceUserCustomChannel), string(protocol.CapabilityVideo), false), "newapi")
+	if item == nil {
+		t.Fatal("newapi video provider missing from user.custom-channel catalog")
+	}
+	if item.Create != "POST /v1/videos" {
+		t.Fatalf("newapi create = %q, want POST /v1/videos", item.Create)
+	}
+	for _, want := range []string{"openai-video", "openai-videos"} {
+		if !slices.Contains(item.Aliases, want) {
+			t.Fatalf("newapi aliases = %#v, missing %q", item.Aliases, want)
+		}
 	}
 }

@@ -139,6 +139,7 @@ describe("protocol AST consumedInputs capability intersection", () => {
             },
             {
                 value: "newapi",
+                aliases: ["openai-video", "openai-videos"],
                 label: "OpenAI Videos",
                 capability: "video",
                 create: "POST /v1/videos",
@@ -235,6 +236,40 @@ describe("protocol AST consumedInputs capability intersection", () => {
         expect(managedBeefTV.references.maxAudios).toBeGreaterThan(0);
         expect(managedBeefTV.draft?.supported).toBe(true);
         expect(resolveVideoReferenceCapabilities("beeftv::seedance-2.5", managedBeefTV, false, true).endFrameSupported).toBe(true);
+
+        // Same rule holds when saved protocol uses the runtime alias "openai-videos".
+        const byokAlias = modelCapabilityConfigFor(
+            {
+                channels: [
+                    {
+                        id: "custom-sora-alias",
+                        baseUrl: "https://relay.example.com/v1",
+                        models: ["seedance-2.5"],
+                        modelProfiles: [{ model: "seedance-2.5", capability: "video", protocol: "openai-videos" }],
+                    },
+                ],
+            },
+            "custom-sora-alias::seedance-2.5",
+        ).video!;
+        expect(byokAlias.references.maxImages).toBe(1);
+        expect(byokAlias.references.maxVideos).toBe(0);
+
+        const managedAlias = modelCapabilityConfigFor(
+            {
+                channels: [
+                    {
+                        id: "beeftv",
+                        baseUrl: "https://beeftv.cn/v1",
+                        credentialRef: "beeftv",
+                        models: ["seedance-2.5"],
+                        modelProfiles: [{ model: "seedance-2.5", capability: "video", protocol: "openai-videos" }],
+                    },
+                ],
+            },
+            "beeftv::seedance-2.5",
+        ).video!;
+        expect(managedAlias.references.maxImages).toBeGreaterThan(1);
+        expect(managedAlias.references.maxVideos).toBeGreaterThan(0);
     });
 
     test("pure T2V model does not receive illegal operationReferences.image_to_video", () => {

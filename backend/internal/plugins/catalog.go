@@ -54,7 +54,7 @@ func (s *Service) ProviderCatalog(scope, capability string, includeUnavailable b
 				continue
 			}
 			item := ProviderCatalogItem{
-				ID: provider.ID, Aliases: provider.LegacyAliases, Presets: provider.Presets, Version: plugin.Manifest.Version, Name: provider.Label, Vendor: plugin.Manifest.Author,
+				ID: provider.ID, Aliases: protocol.ProviderLegacyAliases(plugin.Manifest.ID, provider), Presets: provider.Presets, Version: plugin.Manifest.Version, Name: provider.Label, Vendor: plugin.Manifest.Author,
 				Description: strings.TrimSpace(plugin.Manifest.Description),
 				Categories:  provider.Capabilities, Scopes: provider.Scopes, BaseURL: provider.BaseURL,
 				AuthType: provider.Auth.Type,
@@ -69,6 +69,9 @@ func (s *Service) ProviderCatalog(scope, capability string, includeUnavailable b
 				if adapter, ok := registry.Resolve(provider.ID); ok {
 					metadata := adapter.Metadata()
 					item.Create, item.Poll, item.ContentType = metadata.Create, metadata.Poll, metadata.ContentType
+					if len(metadata.LegacyAliases) > 0 {
+						item.Aliases = append([]string(nil), metadata.LegacyAliases...)
+					}
 					if metadata.ConsumedInputs != nil {
 						item.ConsumedInputs = metadata.ConsumedInputs
 					}
@@ -101,7 +104,7 @@ func (s *Service) LookupWorkflow(providerID string, capability protocol.Capabili
 			continue
 		}
 		for _, provider := range plugin.Manifest.Contributes.Providers {
-			if !matchesProviderIdentifier(provider, wantProvider) || !containsPluginCapability(provider.Capabilities, capability) {
+			if !matchesProviderIdentifier(plugin.Manifest.ID, provider, wantProvider) || !containsPluginCapability(provider.Capabilities, capability) {
 				continue
 			}
 			for _, workflow := range workflowsForProvider(plugin.Manifest.Contributes.Workflows, provider.ID, provider.Capabilities, capability) {
@@ -114,11 +117,11 @@ func (s *Service) LookupWorkflow(providerID string, capability protocol.Capabili
 	return protocol.ManifestWorkflow{}, false
 }
 
-func matchesProviderIdentifier(provider protocol.ManifestProvider, target string) bool {
+func matchesProviderIdentifier(pluginID string, provider protocol.ManifestProvider, target string) bool {
 	if strings.EqualFold(strings.TrimSpace(provider.ID), target) {
 		return true
 	}
-	for _, alias := range provider.LegacyAliases {
+	for _, alias := range protocol.ProviderLegacyAliases(pluginID, provider) {
 		if strings.EqualFold(strings.TrimSpace(alias), target) {
 			return true
 		}
