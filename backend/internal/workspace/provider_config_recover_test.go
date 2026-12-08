@@ -111,8 +111,8 @@ func TestProviderConfigRecoverCorruptQuarantinesAndResetsCleanConfig(t *testing.
 	if health != ConfigHealthReady || effective.Revision != 0 {
 		t.Fatalf("after recovery health=%q revision=%d, want ready/0", health, effective.Revision)
 	}
-	if channel := requireEffectiveChannel(t, effective, "beeftv"); channel["id"] != "beeftv" {
-		t.Fatalf("missing builtin beeftv preset after reset: %#v", channel)
+	if channel := requireEffectiveChannel(t, effective, "likeai"); channel["id"] != "likeai" {
+		t.Fatalf("missing builtin LikeAI preset after reset: %#v", channel)
 	}
 }
 

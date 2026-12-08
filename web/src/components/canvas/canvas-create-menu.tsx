@@ -78,7 +78,7 @@ function CanvasCreateCommandList({ commands }: { commands: CanvasCreateCommand[]
                         disabled={Boolean(command.disabledReason)}
                         aria-disabled={Boolean(command.disabledReason)}
                         aria-description={command.disabledReason}
-                        className={cn("group flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 text-left outline-none transition-colors focus-visible:ring-2", command.disabledReason ? "cursor-not-allowed opacity-40 grayscale" : "hover:bg-white/[.08]")}
+                        className={cn("group flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 text-left outline-none transition-colors focus-visible:ring-2", command.disabledReason ? "cursor-not-allowed opacity-40 grayscale" : "hover:bg-black/5 dark:hover:bg-white/[.08]")}
                         style={{ color: theme.node.text, "--tw-ring-color": theme.toolbar.border } as CSSProperties}
                         title={command.disabledReason ? `${command.label}：${command.disabledReason}` : command.label}
                         onMouseDown={(event) => event.stopPropagation()}

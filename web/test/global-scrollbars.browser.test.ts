@@ -38,7 +38,8 @@ beforeAll(async () => {
     const css = [
         await productCss(),
         await Bun.file(import.meta.dir + "/../src/components/account-settings/account-settings.css").text(),
-        await Bun.file(import.meta.dir + "/../src/pages/home/home-dashboard.css").text(),
+        await Bun.file(import.meta.dir + "/../src/components/canvas/director/director-workbench-and-actors.css").text(),
+        await Bun.file(import.meta.dir + "/../src/components/canvas/director/director-sequencer-and-pose.css").text(),
     ].join("\n");
 
     server = Bun.serve({
@@ -66,7 +67,6 @@ beforeAll(async () => {
 <body class="app-user-workspace app-product-workspace">
   <div class="probe-grid">
     <section id="settings-pane" class="account-settings-content probe-box" style="padding: 0;"><div class="probe-tall"></div></section>
-    <div id="home-pane" class="beeftv-home probe-box" style="height: 180px; padding: 0;"><div class="probe-tall"></div></div>
     <textarea id="prompt-textarea" class="probe-box" style="color: transparent;">${"\n".repeat(40)}</textarea>
     <pre id="thin-pre" class="thin-scrollbar probe-box" style="color: transparent;">${"\n".repeat(40)}</pre>
     <div id="hover-pane" class="hover-scrollbar probe-box"><div class="probe-tall"></div></div>
@@ -121,7 +121,6 @@ for (const dark of [false, true]) {
                 };
                 return {
                     settings: read("settings-pane"),
-                    home: read("home-pane"),
                     textarea: read("prompt-textarea"),
                     thinPre: read("thin-pre"),
                     hover: read("hover-pane"),
@@ -138,7 +137,6 @@ for (const dark of [false, true]) {
 
             // Standard containers use 10px lane without Chromium scrollbar-width/color override
             expect(metrics.settings).toEqual({ gutter: 10, scrollbarWidth: "auto", scrollbarColor: "auto" });
-            expect(metrics.home).toEqual({ gutter: 10, scrollbarWidth: "auto", scrollbarColor: "auto" });
 
             // Compact input & utility scroll containers use 8px lane without Chromium fallback
             for (const key of ["textarea", "thinPre", "hover", "director", "providerMenu", "cm", "sequencer"] as const) {

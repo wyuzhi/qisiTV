@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { buildEmotionPrompt } from "../src/lib/canvas/canvas-emotion";
+import { squareCropImageStyle } from "../src/components/canvas/canvas-node-emotion-panel";
 import { formatMaskEditPrompt, imageEditPlan } from "../src/lib/canvas/canvas-image-edit-plan";
 import { defaultImageCapabilityConfig } from "../src/lib/model-capabilities";
 
@@ -40,5 +41,28 @@ describe("emotion edit prompt and mask plan", () => {
         expect(nativePrompt).toBe("只修改蒙版透明区域，其他区域保持不变。给人物加上温和微笑");
         expect(formatMaskEditPrompt(nativePrompt, false)).toBe(nativePrompt);
         expect(formatMaskEditPrompt(nativePrompt, true)).toBe("给人物加上温和微笑");
+    });
+
+    test("preserves natural aspect ratio and clamps offsets in squareCropImageStyle for 9:16, 16:9, and edge boxes", () => {
+        const cases = [
+            { imageWidth: 1080, imageHeight: 1920, box: { x: 270, y: 230, width: 540, height: 1075 } },
+            { imageWidth: 1920, imageHeight: 1080, box: { x: 480, y: 130, width: 960, height: 605 } },
+            { imageWidth: 1080, imageHeight: 1920, box: { x: 900, y: 1700, width: 160, height: 200 } },
+            { imageWidth: 1080, imageHeight: 1920, box: { x: 0, y: 0, width: 120, height: 180 } },
+        ];
+        for (const { imageWidth, imageHeight, box } of cases) {
+            const style = squareCropImageStyle(imageWidth, imageHeight, box);
+            const widthPct = Number.parseFloat(style.width);
+            const heightPct = Number.parseFloat(style.height);
+            const leftPct = Number.parseFloat(style.left);
+            const topPct = Number.parseFloat(style.top);
+            expect(widthPct / heightPct).toBeCloseTo(imageWidth / imageHeight, 5);
+            expect(widthPct).toBeGreaterThanOrEqual(100);
+            expect(heightPct).toBeGreaterThanOrEqual(100);
+            expect(leftPct).toBeLessThanOrEqual(0);
+            expect(leftPct).toBeGreaterThanOrEqual(100 - widthPct - 1e-6);
+            expect(topPct).toBeLessThanOrEqual(0);
+            expect(topPct).toBeGreaterThanOrEqual(100 - heightPct - 1e-6);
+        }
     });
 });

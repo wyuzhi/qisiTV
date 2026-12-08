@@ -307,7 +307,7 @@ func normalizeManifestForProvider(manifest *Manifest, index int) error {
 	provider := manifest.Contributes.Providers[index]
 	// Released enterprise profiles used the package name as the protocol ID.
 	// Keep those profiles on this installed adapter, including its disabled state.
-	manifest.Metadata.LegacyAliases = providerLegacyAliases(manifest.Metadata.ID, provider)
+	manifest.Metadata.LegacyAliases = ProviderLegacyAliases(manifest.Metadata.ID, provider)
 	manifest.Metadata.ID = provider.ID
 	manifest.Metadata.Categories = provider.Capabilities
 	manifest.Metadata.Scopes = provider.Scopes

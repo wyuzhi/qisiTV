@@ -66,8 +66,12 @@ func NpmPackageFetcher(command []string) PackageFetcher {
 			"--legacy-peer-deps", "--prefer-online", "--no-audit", "--no-fund", "--omit=dev", "--registry", registry, spec)
 		output, err := exec.CommandContext(ctx, invocation[0], args...).CombinedOutput()
 		if err != nil {
+			detail := lastLines(string(output), 6)
+			if detail == "" {
+				detail = err.Error()
+			}
 			return "", packageError(http.StatusBadGateway, "plugin_download_failed",
-				fmt.Sprintf("下载插件 %q 失败：%s", spec, lastLines(string(output), 6)))
+				fmt.Sprintf("下载插件 %q 失败：%s", spec, detail))
 		}
 		var installed struct {
 			Dependencies map[string]string `json:"dependencies"`

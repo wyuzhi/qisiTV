@@ -9,13 +9,13 @@ import { CanvasProjectNodePrompt } from "./canvas-project-node-prompt";
 import { canvasNodeRetryPlan } from "./canvas-generation-orchestration";
 import { useCanvasContextMenu } from "./use-canvas-context-menu";
 import { canvasKeyboardEnabled, useCanvasKeyboard } from "./use-canvas-keyboard";
+import { useDirector3DPluginEnabled } from "@/lib/plugins/builtin/director-3d-plugin";
 import { useCanvasDirector } from "./use-canvas-director";
 import { useCanvasNodeMediaShareActions } from "./use-canvas-node-media-share-actions";
-import { useCanvasShortDrama } from "./use-canvas-short-drama";
 import { starterAssistantHandler, useCanvasStarterNavigation } from "./use-canvas-starter-navigation";
 import { useCanvasStyleWorkflow } from "./use-canvas-style-workflow";
 import { useCanvasCreateCommands } from "@/components/canvas/use-canvas-create-commands";
-import { CanvasFreeformEmptyState, CanvasLinkedProjectEmptyState, CanvasShortDramaEmptyState } from "@/components/canvas/canvas-short-drama-entry";
+import { CanvasFreeformEmptyState, CanvasLinkedProjectEmptyState } from "@/components/canvas/canvas-short-drama-entry";
 import { projectCancelledCanvasSubmission } from "@/lib/canvas/canvas-generation-live-target";
 import { canvasNodeFailureView } from "@/lib/canvas/canvas-node-failure-view";
 import { canRecoverManagedToolNode, isVideoSubtitleEraseNode } from "@/lib/canvas/canvas-ai-upscale-task";
@@ -160,6 +160,7 @@ export function useCanvasProjectActions({
         mediaTools,
         setAngleNodeId,
         setLightingNodeId,
+        setColorGradeNodeId,
         setEmotionNodeId,
         nodeOperations,
         referenceActions,
@@ -224,33 +225,6 @@ export function useCanvasProjectActions({
         openAssistant: starterAssistantHandler(openAssistant),
     });
 
-    const {
-        activateStep: activateShortDramaStep,
-        createPipeline: createShortDramaPipeline,
-        guideCollapsed: shortDramaGuideCollapsed,
-        openStoryInput,
-        progress: shortDramaProgress,
-        setGuideCollapsed: setShortDramaGuideCollapsed,
-        skipGuide: skipShortDramaGuide,
-    } = useCanvasShortDrama({
-        pageUi,
-        projectId,
-        nodes,
-        connections,
-        nodesRef,
-        connectionsRef,
-        selectedNodeIdsRef,
-        getCanvasCenter: viewportController.getCanvasCenter,
-        setNodes,
-        setConnections,
-        setStylePickerOpen,
-        fitCanvasSelection,
-        focusCanvasNode,
-        openTextEditor: openTextNodeEditor,
-    });
-
-    const shortDramaGuide = shortDramaEnabled && !currentProject?.projectId && shortDramaProgress.active ? { progress: shortDramaProgress, collapsed: shortDramaGuideCollapsed, onToggle: () => setShortDramaGuideCollapsed((value) => !value) } : undefined;
-
     const clearCanvas = useCallback(() => {
         const drawingIds = nodesRef.current.flatMap((node) => (node.type === CanvasNodeType.Drawing && node.metadata?.drawingId ? [node.metadata.drawingId] : []));
         if (drawingIds.length) {
@@ -264,16 +238,18 @@ export function useCanvasProjectActions({
         setAnnotationNodeId(null);
         setAngleNodeId(null);
         setLightingNodeId(null);
+        setColorGradeNodeId(null);
         setEmotionNodeId(null);
         setRunningNodeId(null);
         deselectCanvas();
         clearCanvasFiles();
-    }, [clearCanvasFiles, deselectCanvas, message, nodesRef, projectId, resetForClearCanvas, setAngleNodeId, setAnnotationNodeId, setConnections, setCropNodeId, setEmotionNodeId, setLightingNodeId, setMaskEditNodeId, setNodes, setRunningNodeId]);
+    }, [clearCanvasFiles, deselectCanvas, message, nodesRef, projectId, resetForClearCanvas, setAngleNodeId, setAnnotationNodeId, setColorGradeNodeId, setConnections, setCropNodeId, setEmotionNodeId, setLightingNodeId, setMaskEditNodeId, setNodes, setRunningNodeId]);
 
+    const director3DEnabled = useDirector3DPluginEnabled();
     useCanvasKeyboard({
         pageUi,
         projectId,
-        enabled: canvasKeyboardEnabled({ projectLoaded, previewActive: Boolean(versions.preview), directorNodeId, folderBrowserNodeId: nodeEditor.folderBrowserNodeId }),
+        enabled: canvasKeyboardEnabled({ projectLoaded, previewActive: Boolean(versions.preview), directorNodeId: director3DEnabled ? directorNodeId : null, folderBrowserNodeId: nodeEditor.folderBrowserNodeId }),
         onToggleAssistant: focusMode || !internalAssistantEnabled ? undefined : toggleAssistant,
         nodesRef,
         selectedNodeIdsRef,
@@ -378,10 +354,9 @@ export function useCanvasProjectActions({
             directorScenes={currentProject?.directorScenes}
             onFocusImage={focusCanvasImageNode}
             onOpenDirector={openDirectorWorkbench}
-            onOpenStory={openStoryInput}
             onNodeMouseDown={handleNodeMouseDown}
         />
-    ), [projectId, readOnly, theme, viewport.k, document, dialogs, renderModel.configInputsById, generation, nodeEditor, mediaTools, connectionController, uploads, workflowInstances, pageUi, nodeDropTargetId, currentProject?.directorScenes, focusCanvasImageNode, openDirectorWorkbench, openStoryInput, handleNodeMouseDown]);
+    ), [projectId, readOnly, theme, viewport.k, document, dialogs, renderModel.configInputsById, generation, nodeEditor, mediaTools, connectionController, uploads, workflowInstances, pageUi, nodeDropTargetId, currentProject?.directorScenes, focusCanvasImageNode, openDirectorWorkbench, handleNodeMouseDown]);
 
     const retryCanvasNode = useCallback(
         (node: CanvasNodeData) => {
@@ -559,14 +534,6 @@ export function useCanvasProjectActions({
                 onOpenAssets={() => timelineAssetInsert.openProjectAssets()}
                 onAddText={() => createNode(CanvasNodeType.Text)}
             />
-        ) : emptyStateKind === "guided" ? (
-            <CanvasShortDramaEmptyState
-                onCreatePipeline={createShortDramaPipeline}
-                onStartFreeform={() => updateProject(projectId, { starterMode: "freeform" })}
-                onUpload={() => handleUploadRequest()}
-                onAddText={() => createNode(CanvasNodeType.Text)}
-                onAddScript={() => createNode(CanvasNodeType.Script)}
-            />
         ) : null;
 
     return {
@@ -575,9 +542,6 @@ export function useCanvasProjectActions({
         addDirectorReferenceToCanvas,
         createDirectorShot,
         openDirectorWorkbench,
-        activateShortDramaStep,
-        shortDramaGuide,
-        skipShortDramaGuide,
         clearCanvas,
         pasteAtPosition,
         mediaShareActions,

@@ -3,6 +3,7 @@ package protocol
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -10,14 +11,19 @@ import (
 // (legacyAliases) and the services that speak it unchanged (presets), so saved
 // configuration keeps working and vendors stay data instead of copies.
 
-// providerLegacyAliases lists the retired IDs that resolve to this provider.
+// ProviderLegacyAliases lists the retired IDs that resolve to this provider.
 // Released enterprise profiles used the openai-videos package name as the ID.
-func providerLegacyAliases(pluginID string, provider ManifestProvider) []string {
+func ProviderLegacyAliases(pluginID string, provider ManifestProvider) []string {
 	var aliases []string
 	if pluginID == "openai-videos" && provider.ID == "newapi" {
 		aliases = append(aliases, "openai-video", "openai-videos")
 	}
-	return append(aliases, provider.LegacyAliases...)
+	for _, alias := range provider.LegacyAliases {
+		if !slices.Contains(aliases, alias) {
+			aliases = append(aliases, alias)
+		}
+	}
+	return aliases
 }
 
 func validateProviderRenames(provider ManifestProvider, providerIDs map[string]struct{}) error {

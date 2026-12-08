@@ -64,7 +64,7 @@ export type CanvasDrawingRenderRecord = {
 
 export type CanvasDrawingRecord = {
     drawingId: string;
-    engine: "excalidraw";
+    engine: "sketch" | "excalidraw";
     revision: number;
     snapshot?: unknown;
     shapeCount: number;
@@ -93,7 +93,7 @@ export function getCanvasDrawing(canvasId: string, drawingId: string, config?: H
 
 export function putCanvasDrawing(canvasId: string, drawingId: string, drawing: {
     drawingId: string;
-    engine: "excalidraw";
+    engine: "sketch" | "excalidraw";
     revision: number;
     snapshot: unknown;
     shapeCount: number;

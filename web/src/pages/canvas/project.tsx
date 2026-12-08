@@ -5,7 +5,6 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { CanvasDeleteConfirmation } from "@/components/canvas/canvas-delete-confirmation";
 import type { CanvasNodeGraphContextValue } from "@/components/canvas/canvas-node-graph-context";
 import { CanvasProjectSidebar } from "@/components/canvas/canvas-project-sidebar";
-import { CanvasShortDramaGuide } from "@/components/canvas/canvas-short-drama-entry";
 import { CanvasUploadModal } from "@/components/canvas/canvas-upload-modal";
 import { CanvasOverlayLayerProvider } from "@/components/canvas/canvas-overlay-layer";
 import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
@@ -23,7 +22,7 @@ import { useAssetStore } from "@/stores/use-asset-store";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
-import { CanvasNodeType, type CanvasNodeData, type CanvasWorkspaceMode } from "@/types/canvas";
+import { type CanvasNodeData, type CanvasWorkspaceMode } from "@/types/canvas";
 import { highlightAssistantNodes } from "./canvas-assistant-highlight";
 import { CanvasAgentFollowHud } from "./canvas-agent-follow-hud";
 import { useCanvasAgentFollow } from "./use-canvas-agent-follow";
@@ -47,8 +46,6 @@ import { useCanvasConnectedNodeVisibility } from "./use-canvas-connected-node-vi
 import { useCanvasDocumentState } from "./use-canvas-document-state";
 import { useCanvasGenerationOrchestration } from "./use-canvas-generation-orchestration";
 import { useCanvasHistory } from "./use-canvas-history";
-import { useCanvasImport } from "./use-canvas-import";
-import { useCanvasLibTvVisualFixtures } from "./use-canvas-libtv-visual-fixtures";
 import { useCanvasPreferences } from "./use-canvas-preferences";
 import { useCanvasProjectActions } from "./use-canvas-project-actions";
 import { useCanvasProjectDialogs } from "./use-canvas-project-dialogs";
@@ -76,8 +73,7 @@ export default function CanvasPage() {
 }
 
 function InfiniteCanvasPage() {
-    // 命令式确认必须走 App.useApp().modal；静态 Modal.confirm 拿不到主题和 App 上下文。
-    const { message, modal } = App.useApp();
+    const { message } = App.useApp();
     const params = useParams<{ id: string }>();
     const navigate = useNavigate();
     const [searchParams, setSearchParams] = useSearchParams();
@@ -161,7 +157,6 @@ function InfiniteCanvasPage() {
         setBackgroundMode,
         setShowImageInfo,
         setCanvasAppearance,
-        setMediaPerformanceMode,
         setShowConnections,
         focusMode,
         enterFocusMode,
@@ -172,11 +167,7 @@ function InfiniteCanvasPage() {
     const dialogs = useCanvasProjectDialogs(pageUi);
     const {
         setGenerationHistoryOpen,
-        setTapNowImportOpen,
-        setNodeSearchOpen,
-        setLibTVImportOpen,
         textEditorNodeId,
-        setScriptEditorNodeId,
         setVersionCompareRootId,
     } = dialogs;
     const setToolbarNodeId = pageUi((state) => state.setToolbarNodeId);
@@ -185,7 +176,6 @@ function InfiniteCanvasPage() {
     const dialogNodeId = pageUi((state) => state.dialogNodeId);
     const setDialogNodeId = pageUi((state) => state.setDialogNodeId);
     const [shortcutRequestNonce, setShortcutRequestNonce] = useState(0);
-    const [workspaceView, setWorkspaceView] = useState<"workflow" | "storyboard">("workflow");
 
     const activeTaskQuery = useCanvasActiveTasks(projectId, projectLoaded);
     const activeTasks = activeTaskQuery.tasks;
@@ -218,7 +208,7 @@ function InfiniteCanvasPage() {
         [cleanupAssetImages, getHistoryCleanupContext],
     );
 
-    const { loadError, retryLoad, addedSkills, clearCanvasFiles, createAndOpenCanvas, currentProject, deleteCurrentProject, renameCurrentProject, restoreCanvasProjectVersion, saveCanvasProject, forceSaveCanvasProject, updateProject } = useCanvasProjectLifecycle({
+    const { loadError, retryLoad, addedSkills, clearCanvasFiles, createAndOpenCanvas, currentProject, deleteCurrentProject, renameCurrentProject, restoreCanvasProjectVersion, saveCanvasProject, updateProject } = useCanvasProjectLifecycle({
         adoptNodes,
         projectId,
         projectLoaded,
@@ -249,23 +239,6 @@ function InfiniteCanvasPage() {
         adoptExternalSnapshot,
         cleanupAssetImages,
         cleanupCanvasFiles,
-    });
-
-    useCanvasLibTvVisualFixtures({
-        pageUi,
-        projectId,
-        projectLoaded,
-        readOnly,
-        searchParams,
-        nodes,
-        nodesRef,
-        connectionsRef,
-        selectedNodeIdsRef,
-        viewportRef,
-        setNodes,
-        setConnections,
-        setViewport,
-        saveCanvasProject,
     });
 
     const readLiveCanvasContent = useCallback(() => ({
@@ -351,18 +324,6 @@ function InfiniteCanvasPage() {
     const consumePendingComposerRequest = useCallback((requestId: number) => {
         setPendingComposerRequest((current) => (current?.id === requestId ? null : current));
     }, []);
-    // 修复素材关联并重新核对画布媒体绑定。
-    const confirmForceSaveCanvas = useCallback(() => {
-        modal.confirm({
-            title: "修复素材关联并保存？",
-            content: "核对画布媒体与素材库的关联，补齐缺失素材并保存到本地工作区。",
-            okText: "修复并保存",
-            cancelText: "取消",
-            onOk: () => forceSaveCanvasProject(),
-        });
-    }, [forceSaveCanvasProject, modal]);
-
-    const { applyLibTVImport, applyTapNowImport } = useCanvasImport({ projectId, document, saveCanvasProject });
     const linkedProjectId = shortDramaEnabled ? currentProject?.projectId || "" : "";
     // 助手只接受属于当前画布的选中项：切画布那一帧仍可能残留旧 id，这里做硬约束，
     // 不让跨画布的 id 进入请求（后端会按画布校验并拒绝整个回合）。
@@ -607,7 +568,7 @@ function InfiniteCanvasPage() {
     const { handleFrameToggle, toggleBatchExpanded } = nodeEditor;
     const { deleteNodes, setPrimaryVersion } = nodeOperations;
     const { nodeById, toolbarNode } = renderModel;
-    const { activateShortDramaStep, shortDramaGuide, skipShortDramaGuide, clearCanvas, locateAssistantNodes, locateProjectStyleNode, styles, director, addDirectorReferenceToCanvas } = actions;
+    const { clearCanvas, locateAssistantNodes, locateProjectStyleNode, styles, director, addDirectorReferenceToCanvas } = actions;
     const { timelineSeekRequest, consumeTimelineSeekRequest } = useCanvasUiCommandBridge(projectId, { readOnly, nodesRef, selectedNodeIdsRef, pageUi, viewportController, dialogs, mediaTools, openAssistant, closeAssistant: () => assistant.setOpen(false), workflowsRef });
     const agentFollow = useCanvasAgentFollow({
         projectId,
@@ -662,22 +623,6 @@ function InfiniteCanvasPage() {
                         <section data-canvas-editor inert={Boolean(versions.preview)} style={{ visibility: versions.preview ? "hidden" : undefined, opacity: versions.preview ? 0 : undefined }} className="relative min-w-0 flex-1 flex flex-col min-h-0 overflow-hidden">
                             {!focusMode ? (
                                 <CanvasTopBar
-                                    workspaceView={workspaceView}
-                                    onWorkspaceViewChange={(view) => {
-                                        if (view === "storyboard") {
-                                            const script = nodesRef.current.find((node) => node.type === CanvasNodeType.Script);
-                                            if (script) {
-                                                setWorkspaceView(view);
-                                                setScriptEditorNodeId(script.id);
-                                                focusCanvasNode(script.id);
-                                            } else {
-                                                message.info("当前画布还没有脚本节点，请先从添加节点中创建脚本");
-                                            }
-                                        } else {
-                                            setWorkspaceView(view);
-                                            setScriptEditorNodeId(null);
-                                        }
-                                    }}
                                     syncStatus={<CanvasSyncStatus projectId={projectId} onOpenVersions={openVersions} />}
                                     readOnly={readOnly}
                                     onDuplicateProject={projectMenu.duplicateCurrentProject}
@@ -698,8 +643,6 @@ function InfiniteCanvasPage() {
                                     onStartTitleEditing={projectMenu.startTitleEditing}
                                     onFinishTitleEditing={projectMenu.finishTitleEditing}
                                     onCancelTitleEditing={projectMenu.cancelTitleEditing}
-                                    canUndo={historyState.canUndo}
-                                    canRedo={historyState.canRedo}
                                     onCreateCanvas={createAndOpenCanvas}
                                     projectCanvases={canvasProjects}
                                     currentCanvasId={projectId}
@@ -709,19 +652,7 @@ function InfiniteCanvasPage() {
                                     onDuplicateCanvas={projectMenu.duplicateCanvas}
                                     onDeleteCanvas={projectMenu.requestDeleteCanvas}
                                     onDeleteProject={() => projectMenu.requestDeleteCanvas(projectId)}
-                                    onSave={() => void saveCanvasProject()}
-                                    onForceSave={confirmForceSaveCanvas}
-                                    localOnly={localOnly}
-                                    libtvChrome={searchParams.get("libtvChrome") === "1"}
-                                    libtvReadonlyChrome={searchParams.get("fixture") === "libtv-readonly-dense"}
-                                    onImportImage={() => uploads.handleUploadRequest()}
-                                    onImportLibTV={() => setLibTVImportOpen(true)}
-                                    onImportTapNow={() => setTapNowImportOpen(true)}
-                                    onUndo={undoCanvas}
-                                    onRedo={redoCanvas}
-                                    mediaPerformanceMode={mediaPerformanceMode}
-                                    onMediaPerformanceModeChange={setMediaPerformanceMode}
-                                    onOpenSearch={() => setNodeSearchOpen(true)}
+                                    onOpenSearch={() => dialogs.setNodeSearchOpen(true)}
                                     projectContext={
                                         shortDramaEnabled && currentProject?.projectId
                                             ? {
@@ -732,12 +663,7 @@ function InfiniteCanvasPage() {
                                             : undefined
                                     }
                                     onEnterFocusMode={enterFocusMode}
-                                    shortDramaGuide={shortDramaGuide}
                                 />
-                            ) : null}
-
-                            {!focusMode && shortDramaGuide ? (
-                                <CanvasShortDramaGuide progress={shortDramaGuide.progress} collapsed={shortDramaGuide.collapsed} onToggle={shortDramaGuide.onToggle} onSkip={skipShortDramaGuide} onStepClick={activateShortDramaStep} />
                             ) : null}
 
                             <CanvasAgentFollowHud
@@ -825,7 +751,6 @@ function InfiniteCanvasPage() {
                                     const selection = new Set([nodeId]);
                                     selectedNodeIdsRef.current = selection; setSelectedNodeIds(selection); setSelectedConnectionId(null); focusCanvasNode(nodeId);
                                 }}
-                                imports={{ onApplyLibTV: applyLibTVImport, onApplyTapNow: applyTapNowImport }}
                                 timeline={{
                                     project: currentProject?.timeline || null,
                                     onSave: (next) => persistCanvasTimeline(projectId, next),

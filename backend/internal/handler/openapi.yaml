@@ -816,6 +816,111 @@ paths:
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/Error"
+  /resources/{id}/crop:
+    post:
+      tags: [resources]
+      summary: 按像素区域裁切当前用户的本地视频资源
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-Idempotency-Key
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [x, y, width, height]
+              properties:
+                x: { type: integer, minimum: 0 }
+                y: { type: integer, minimum: 0 }
+                width: { type: integer, minimum: 2 }
+                height: { type: integer, minimum: 2 }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /resources/{id}/trim:
+    post:
+      tags: [resources]
+      summary: 按一个或多个时间区间剪辑或分段当前用户的本地视频资源
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-Idempotency-Key
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ranges]
+              properties:
+                ranges:
+                  type: array
+                  minItems: 1
+                  maxItems: 30
+                  items:
+                    type: object
+                    required: [startMs, endMs]
+                    properties:
+                      startMs: { type: integer, minimum: 0 }
+                      endMs: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /resources/merge:
+    post:
+      tags: [resources]
+      summary: 按顺序合并多个本地视频资源为单个 MP4
+      parameters:
+        - in: header
+          name: X-Idempotency-Key
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resourceIds]
+              properties:
+                resourceIds:
+                  type: array
+                  minItems: 2
+                  maxItems: 50
+                  items: { type: string }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
   /resources/storage-usage:
     get:
       tags: [resources]

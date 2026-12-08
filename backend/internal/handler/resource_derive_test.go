@@ -371,4 +371,53 @@ func TestResourceDeriveRoutesEndToEnd(t *testing.T) {
 	if err := json.Unmarshal(splitRec.Body.Bytes(), &splitEnv); err != nil || splitEnv.Data.Audio.ID == "" || splitEnv.Data.MutedVideo.ID == "" {
 		t.Fatalf("unexpected separate-audio response: %s (%v)", splitRec.Body.String(), err)
 	}
+
+	cropReq := httptest.NewRequest(http.MethodPost, "/api/resources/video-1/crop", strings.NewReader(`{"x":16,"y":4,"width":64,"height":48}`))
+	cropReq.Header.Set("Content-Type", "application/json")
+	cropReq.Header.Set("X-Idempotency-Key", "route-crop-1")
+	cropRec := httptest.NewRecorder()
+	router.ServeHTTP(cropRec, cropReq)
+	if cropRec.Code != http.StatusOK {
+		t.Fatalf("crop status=%d body=%s", cropRec.Code, cropRec.Body.String())
+	}
+	var cropEnv struct {
+		Code int                      `json:"code"`
+		Data asset.DerivedVideoResult `json:"data"`
+	}
+	if err := json.Unmarshal(cropRec.Body.Bytes(), &cropEnv); err != nil || cropEnv.Data.Video.ID == "" || cropEnv.Data.Video.Width != 64 || cropEnv.Data.Video.Height != 48 {
+		t.Fatalf("unexpected crop response: %s (%v)", cropRec.Body.String(), err)
+	}
+
+	trimReq := httptest.NewRequest(http.MethodPost, "/api/resources/video-1/trim", strings.NewReader(`{"ranges":[{"startMs":0,"endMs":300},{"startMs":300,"endMs":600}]}`))
+	trimReq.Header.Set("Content-Type", "application/json")
+	trimReq.Header.Set("X-Idempotency-Key", "route-trim-1")
+	trimRec := httptest.NewRecorder()
+	router.ServeHTTP(trimRec, trimReq)
+	if trimRec.Code != http.StatusOK {
+		t.Fatalf("trim status=%d body=%s", trimRec.Code, trimRec.Body.String())
+	}
+	var trimEnv struct {
+		Code int                   `json:"code"`
+		Data asset.TrimVideoResult `json:"data"`
+	}
+	if err := json.Unmarshal(trimRec.Body.Bytes(), &trimEnv); err != nil || len(trimEnv.Data.Videos) != 2 || trimEnv.Data.Videos[0].ID == "" {
+		t.Fatalf("unexpected trim response: %s (%v)", trimRec.Body.String(), err)
+	}
+
+	mergeBody := fmt.Sprintf(`{"resourceIds":["%s","%s"]}`, trimEnv.Data.Videos[0].ID, trimEnv.Data.Videos[1].ID)
+	mergeReq := httptest.NewRequest(http.MethodPost, "/api/resources/merge", strings.NewReader(mergeBody))
+	mergeReq.Header.Set("Content-Type", "application/json")
+	mergeReq.Header.Set("X-Idempotency-Key", "route-merge-1")
+	mergeRec := httptest.NewRecorder()
+	router.ServeHTTP(mergeRec, mergeReq)
+	if mergeRec.Code != http.StatusOK {
+		t.Fatalf("merge status=%d body=%s", mergeRec.Code, mergeRec.Body.String())
+	}
+	var mergeEnv struct {
+		Code int                      `json:"code"`
+		Data asset.DerivedVideoResult `json:"data"`
+	}
+	if err := json.Unmarshal(mergeRec.Body.Bytes(), &mergeEnv); err != nil || mergeEnv.Data.Video.ID == "" {
+		t.Fatalf("unexpected merge response: %s (%v)", mergeRec.Body.String(), err)
+	}
 }

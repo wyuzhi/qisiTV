@@ -163,8 +163,6 @@ describe("workspace multi-project store & helpers", () => {
         expect(canShowCanvasSidebar("/canvas/proj-1", "", { embedded: false })).toBe(true);
         expect(canShowCanvasSidebar("/canvas/proj-1", "?readonly=1", { embedded: false })).toBe(false);
         expect(canShowCanvasSidebar("/canvas/proj-1", "?mode=readonly", { embedded: false })).toBe(false);
-        expect(canShowCanvasSidebar("/canvas/proj-1", "?libtvChrome=1", { embedded: false })).toBe(false);
-        expect(canShowCanvasSidebar("/canvas/proj-1", "?fixture=libtv-readonly-dense", { embedded: false })).toBe(false);
         expect(canShowCanvasSidebar("/canvas/proj-1", "", { embedded: true })).toBe(false);
         expect(canShowCanvasSidebar("/project", "", { embedded: false })).toBe(false);
     });

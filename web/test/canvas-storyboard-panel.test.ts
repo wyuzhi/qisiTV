@@ -37,8 +37,6 @@ mock.module("@/components/canvas/canvas-script-editor", () => ({
 mock.module("@/components/canvas/canvas-node-search-modal", () => ({ CanvasNodeSearchModal: () => null }));
 mock.module("@/components/canvas/canvas-folder-browser-modal", () => ({ CanvasFolderBrowserModal: () => null }));
 mock.module("@/components/canvas/canvas-generation-history-picker", () => ({ CanvasGenerationHistoryPicker: () => null }));
-mock.module("@/pages/canvas/components/libtv-import-dialog", () => ({ LibTVImportDialog: () => null }));
-mock.module("@/pages/canvas/components/tapnow-import-dialog", () => ({ TapNowImportDialog: () => null }));
 mock.module("@/components/canvas/canvas-style-picker-modal", () => ({ CanvasStylePickerModal: () => null }));
 mock.module("@/components/canvas/canvas-subtitle-dialog", () => ({ CanvasSubtitleDialog: () => null }));
 mock.module("@/components/canvas/video-subtitle-erase-dialog", () => ({ CanvasVideoSubtitleEraseDialog: () => null }));
@@ -79,8 +77,6 @@ function buildEditorDialogProps(activeScriptNode: CanvasNodeData | null): Canvas
             setPreviewNodeId: noop,
             setNodeSearchOpen: noop,
             setGenerationHistoryOpen: noop,
-            setLibTVImportOpen: noop,
-            setTapNowImportOpen: noop,
             setStylePickerOpen: noop,
             setSubtitleNodeId: noop,
             setTimelineNodeId: noop,
@@ -113,7 +109,6 @@ function buildEditorDialogProps(activeScriptNode: CanvasNodeData | null): Canvas
         viewportSize: { width: 1280, height: 800 },
         onFocusNode: noop,
         onSearchFocusNode: noop,
-        imports: { onApplyLibTV: async () => undefined, onApplyTapNow: async () => undefined },
         timeline: {
             project: null,
             onSave: noop,

@@ -1,7 +1,7 @@
 // 零依赖样式护栏与样式清单校验器（随 structure-budget.mjs 在 CI 安装依赖前纯 Node 运行）。
 // 1. findLockCssFiles: 禁阻 *-lock.css / *-final.css 样式补丁文件。
 // 2. countCssImportant / countTailwindImportant: 分别统计手写 CSS `!important` 与 TS/TSX `!` 修饰符数量（只降不升；Tailwind 检测器由 ./tailwind-important-detector.mjs 提供并在此重导出）。
-// 3. findStyleManifestIssues: 守卫 globals.css（3 条包引入 + 34 条本地 @import + @source/@custom-variant dark）
+// 3. findStyleManifestIssues: 守卫 globals.css（3 条包引入 + 32 条本地 @import + @custom-variant dark）
 //    与 workspace-product.css（3 条）的加载顺序、@import 置顶约束、无孤立拆分文件，以及各拆分模块 <=750 行与显式 @layer 级联归属。
 
 export {
@@ -15,7 +15,6 @@ export const MAX_SPLIT_CSS_MODULE_LINES = 750;
 export const GLOBALS_PACKAGE_IMPORTS = ["tailwindcss", "tw-animate-css", "shadcn/tailwind.css"];
 
 export const GLOBALS_REQUIRED_DIRECTIVES = [
-    '@source "../../node_modules/streamdown/dist/*.js"',
     "@custom-variant dark (&:is(.dark *))",
 ];
 
@@ -41,8 +40,6 @@ export const GLOBALS_LOCAL_IMPORTS = [
     "./globals/canvas/canvas-node-composer-and-mentions.css",
     "./globals/canvas/canvas-node-inspector.css",
     "./globals/shell/workspace-motion-and-transitions.css",
-    "./globals/director/director-workbench-and-actors.css",
-    "./globals/director/director-sequencer-and-pose.css",
     "./globals/library/modals-and-asset-picker.css",
     "./globals/library/story-and-skill-modals.css",
     "./globals/library/assets-library-and-drawer.css",
@@ -87,8 +84,6 @@ export const MODULE_LAYER_MODE = {
     "./globals/canvas/canvas-node-composer-and-mentions.css": "full:utilities",
     "./globals/canvas/canvas-node-inspector.css": "full:utilities",
     "./globals/shell/workspace-motion-and-transitions.css": "unlayered",
-    "./globals/director/director-workbench-and-actors.css": "unlayered",
-    "./globals/director/director-sequencer-and-pose.css": "unlayered",
     "./globals/library/modals-and-asset-picker.css": "unlayered",
     "./globals/library/story-and-skill-modals.css": "unlayered",
     "./globals/library/assets-library-and-drawer.css": "unlayered",
@@ -99,7 +94,7 @@ export const MODULE_LAYER_MODE = {
     "./globals/home/featured-works-and-model-picker.css": "unlayered",
     "./globals/workspace/workspace-account-and-library.css": "unlayered",
     "./globals/workspace/workspace-launchpad-and-settings.css": "unlayered",
-    "./globals/workspace/workspace-responsive-and-model-picker.css": "mixed:utilities",
+    "./globals/workspace/workspace-responsive-and-model-picker.css": "unlayered",
     "./workspace-product/01-product-components.css": "mixed:utilities",
     "./workspace-product/02-workspace-shell.css": "unlayered",
     "./workspace-product/03-changelog-and-surfaces.css": "mixed:utilities",

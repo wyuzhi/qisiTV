@@ -47,7 +47,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 		check      func(t *testing.T, got *ConsumedInputs)
 	}{
 		{
-			file: "seedance-videos-compatible.beeftv-plugin", id: "seedance-videos-compatible",
+			file: "seedance-videos-compatible.qisitv-plugin", id: "seedance-videos-compatible",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Images || !got.MultiImage || got.ImageRoles || got.FirstFrame || got.LastFrame {
 					t.Fatalf("seedance-videos-compatible consumed = %+v, want flat multi-image without role", got)
@@ -58,7 +58,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "volcengine-ark-seedance.beeftv-plugin", id: "volcengine-ark-video",
+			file: "volcengine-ark-seedance.qisitv-plugin", id: "volcengine-ark-video",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Images || !got.MultiImage || !got.ImageRoles || !got.FirstFrame || !got.LastFrame || !got.Videos || !got.Audios {
 					t.Fatalf("volcengine-ark-seedance consumed = %+v", got)
@@ -66,7 +66,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "openai-videos-media-json.beeftv-plugin", id: "openai-videos-media-json",
+			file: "openai-videos-media-json.qisitv-plugin", id: "openai-videos-media-json",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Images || !got.MultiImage || !got.ImageRoles || !got.FirstFrame || !got.LastFrame || !got.Videos || !got.Audios {
 					t.Fatalf("openai-videos-media-json consumed = %+v", got)
@@ -74,7 +74,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "openai-videos.beeftv-plugin", id: "newapi",
+			file: "openai-videos.qisitv-plugin", id: "newapi",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Images || got.MultiImage || got.Mask || got.LastFrame || got.Videos || got.Audios || got.Draft || got.ReturnLastFrame || got.MaxNonMaskImageSlots() != 1 {
 					t.Fatalf("openai-videos consumed = %+v, negation filter must not imply mask/lastFrame/multiImage/draft", got)
@@ -82,7 +82,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "kling-video.beeftv-plugin", id: "kling-video",
+			file: "kling-video.qisitv-plugin", id: "kling-video",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Images || got.MultiImage || !got.FirstFrame || !got.LastFrame || got.Videos || got.Audios || got.MaxNonMaskImageSlots() != 2 {
 					t.Fatalf("kling-video consumed = %+v, want 2 frame slots (first+last)", got)
@@ -90,7 +90,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "volcengine-jimeng-video.beeftv-plugin", id: "volcengine-jimeng-video",
+			file: "volcengine-jimeng-video.qisitv-plugin", id: "volcengine-jimeng-video",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Images || !got.MultiImage || !got.ImageRoles || !got.FirstFrame || !got.LastFrame {
 					t.Fatalf("volcengine-jimeng-video consumed = %+v, want first+last multi-image", got)
@@ -98,7 +98,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "google-gemini-veo.beeftv-plugin", id: "gemini-veo",
+			file: "google-gemini-veo.qisitv-plugin", id: "gemini-veo",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Images || !got.FirstFrame || got.LastFrame || got.Videos || got.Audios {
 					t.Fatalf("google-gemini-veo consumed = %+v", got)
@@ -106,7 +106,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "vllm-omni-videos.beeftv-plugin", id: "vllm-omni-videos",
+			file: "vllm-omni-videos.qisitv-plugin", id: "vllm-omni-videos",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Images || !got.MultiImage || !got.ImageRoles || !got.FirstFrame || !got.LastFrame || !got.Videos || !got.Audios {
 					t.Fatalf("vllm-omni-videos consumed = %+v", got)
@@ -114,7 +114,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "openai-images.beeftv-plugin", id: "openai-image",
+			file: "openai-images.qisitv-plugin", id: "openai-image",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Images || !got.MultiImage || !got.Mask || !got.ImageCount || !got.OutputFormat || !got.TransparentBackground {
 					t.Fatalf("openai-images consumed = %+v, want multiImage multipart + mask", got)
@@ -122,7 +122,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "ideogram-image.beeftv-plugin", id: "ideogram-image",
+			file: "ideogram-image.qisitv-plugin", id: "ideogram-image",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Images || got.MultiImage || !got.Mask || got.MaxNonMaskImageSlots() != 1 {
 					t.Fatalf("ideogram-image consumed = %+v, want 1 non-mask slot + mask", got)
@@ -130,7 +130,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "stability-image.beeftv-plugin", id: "stability-image",
+			file: "stability-image.qisitv-plugin", id: "stability-image",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Images || got.MultiImage || !got.Mask || got.MaxNonMaskImageSlots() != 1 {
 					t.Fatalf("stability-image consumed = %+v, want 1 non-mask slot + mask", got)
@@ -138,7 +138,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "volcengine-ark-seedream.beeftv-plugin", id: "volcengine-ark-image",
+			file: "volcengine-ark-seedream.qisitv-plugin", id: "volcengine-ark-image",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Images || !got.MultiImage || !got.ImageCount {
 					t.Fatalf("volcengine-ark-seedream consumed = %+v, want ImageCount=true via maxImages", got)
@@ -146,7 +146,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "dashscope-qwen-image.beeftv-plugin", id: "dashscope-qwen-image",
+			file: "dashscope-qwen-image.qisitv-plugin", id: "dashscope-qwen-image",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Images || !got.MultiImage || got.Mask || got.TransparentBackground {
 					t.Fatalf("dashscope-qwen-image consumed = %+v", got)
@@ -154,7 +154,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "openai-chat-completions.beeftv-plugin", id: "chat-completion",
+			file: "openai-chat-completions.qisitv-plugin", id: "chat-completion",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Messages || !got.Images || !got.MultiImage || !got.Videos || !got.Audios {
 					t.Fatalf("openai-chat-completions consumed = %+v, want multimodal messages support", got)
@@ -162,7 +162,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "gemini-openai-compat.beeftv-plugin", id: "gemini-openai-compat",
+			file: "gemini-openai-compat.qisitv-plugin", id: "gemini-openai-compat",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Messages || !got.Images || !got.MultiImage || !got.Videos || !got.Audios {
 					t.Fatalf("gemini-openai-compat consumed = %+v, want multimodal messages support", got)
@@ -170,7 +170,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "openai-responses.beeftv-plugin", id: "openai-response",
+			file: "openai-responses.qisitv-plugin", id: "openai-response",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Messages || !got.Images || !got.MultiImage || !got.Videos || !got.Audios {
 					t.Fatalf("openai-responses consumed = %+v, want multimodal messages support", got)
@@ -178,7 +178,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "anthropic-messages.beeftv-plugin", id: "claude-api",
+			file: "anthropic-messages.qisitv-plugin", id: "claude-api",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Messages || !got.Images || !got.MultiImage || !got.Videos || !got.Audios {
 					t.Fatalf("anthropic-messages consumed = %+v, want multimodal messages support", got)
@@ -186,7 +186,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			},
 		},
 		{
-			file: "google-gemini-generate-content.beeftv-plugin", id: "gemini-generate-content",
+			file: "google-gemini-generate-content.qisitv-plugin", id: "gemini-generate-content",
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Messages || got.Images || got.MultiImage || got.Videos || got.Audios {
 					t.Fatalf("gemini-generate-content consumed = %+v, $map text-only projection must not claim multimodal inputs", got)
@@ -208,7 +208,7 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 
 func TestValidateConsumedRequestInputsRejectsSilentDrops(t *testing.T) {
 	t.Run("seedance-videos-compatible rejects explicit last_frame and multi-image explicitStartFrame", func(t *testing.T) {
-		adapter := officialPackageAdapter(t, "seedance-videos-compatible.beeftv-plugin", "seedance-videos-compatible")
+		adapter := officialPackageAdapter(t, "seedance-videos-compatible.qisitv-plugin", "seedance-videos-compatible")
 		_, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
 			Capability: CapabilityVideo,
 			Model:      "seedance-2.5",
@@ -255,7 +255,7 @@ func TestValidateConsumedRequestInputsRejectsSilentDrops(t *testing.T) {
 	})
 
 	t.Run("kling-video accepts start+end frame but rejects 3 images, videos, audios", func(t *testing.T) {
-		adapter := officialPackageAdapter(t, "kling-video.beeftv-plugin", "kling-video")
+		adapter := officialPackageAdapter(t, "kling-video.qisitv-plugin", "kling-video")
 		if _, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
 			Capability: CapabilityVideo,
 			Model:      "kling-v2-master",
@@ -301,7 +301,7 @@ func TestValidateConsumedRequestInputsRejectsSilentDrops(t *testing.T) {
 	})
 
 	t.Run("volcengine-jimeng-video orders first_frame before last_frame", func(t *testing.T) {
-		adapter := officialPackageAdapter(t, "volcengine-jimeng-video.beeftv-plugin", "volcengine-jimeng-video")
+		adapter := officialPackageAdapter(t, "volcengine-jimeng-video.qisitv-plugin", "volcengine-jimeng-video")
 		spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
 			Capability: CapabilityVideo,
 			Model:      "jimeng_i2v_first_tail_v30",
@@ -323,7 +323,7 @@ func TestValidateConsumedRequestInputsRejectsSilentDrops(t *testing.T) {
 	})
 
 	t.Run("ideogram-image allows 1 source + 1 mask but rejects 2 non-mask images", func(t *testing.T) {
-		adapter := officialPackageAdapter(t, "ideogram-image.beeftv-plugin", "ideogram-image")
+		adapter := officialPackageAdapter(t, "ideogram-image.qisitv-plugin", "ideogram-image")
 		if _, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
 			Capability: CapabilityImage,
 			Model:      "ideogram-v3",
@@ -349,7 +349,7 @@ func TestValidateConsumedRequestInputsRejectsSilentDrops(t *testing.T) {
 	})
 
 	t.Run("single-image template rejects 2 untagged images and unsupported operations/draft", func(t *testing.T) {
-		veo := officialPackageAdapter(t, "google-gemini-veo.beeftv-plugin", "gemini-veo")
+		veo := officialPackageAdapter(t, "google-gemini-veo.qisitv-plugin", "gemini-veo")
 		if _, err := veo.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
 			Capability: CapabilityVideo,
 			Model:      "veo-2",
@@ -361,7 +361,7 @@ func TestValidateConsumedRequestInputsRejectsSilentDrops(t *testing.T) {
 		}}); err == nil || !strings.Contains(err.Error(), "最多支持 1 张图片") {
 			t.Fatalf("gemini-veo should reject 2 untagged images, got %v", err)
 		}
-		openaiVid := officialPackageAdapter(t, "openai-videos.beeftv-plugin", "newapi")
+		openaiVid := officialPackageAdapter(t, "openai-videos.qisitv-plugin", "newapi")
 		if _, err := openaiVid.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
 			Capability: CapabilityVideo,
 			Model:      "seedance-2.5",
@@ -424,7 +424,7 @@ func TestValidateConsumedRequestInputsRejectsSilentDrops(t *testing.T) {
 			t.Fatalf("ll2-vidu-video start+end frame should succeed, got %v", err)
 		}
 		// draft_to_final requires draft_task_id; stale operation modes without required media are rejected
-		seedance := officialPackageAdapter(t, "seedance-videos-compatible.beeftv-plugin", "seedance-videos-compatible")
+		seedance := officialPackageAdapter(t, "seedance-videos-compatible.qisitv-plugin", "seedance-videos-compatible")
 		if _, err := seedance.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
 			Capability: CapabilityVideo,
 			Model:      "seedance-2.5",
@@ -459,7 +459,7 @@ func TestValidateConsumedRequestInputsRejectsSilentDrops(t *testing.T) {
 	})
 
 	t.Run("image protocol without mask rejects mask input", func(t *testing.T) {
-		adapter := officialPackageAdapter(t, "dashscope-qwen-image.beeftv-plugin", "dashscope-qwen-image")
+		adapter := officialPackageAdapter(t, "dashscope-qwen-image.qisitv-plugin", "dashscope-qwen-image")
 		_, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
 			Capability: CapabilityImage,
 			Model:      "qwen-image-2.0",
@@ -475,7 +475,7 @@ func TestValidateConsumedRequestInputsRejectsSilentDrops(t *testing.T) {
 	})
 
 	t.Run("openai-chat-completions accepts reference video and image inside messages while text-only mapped protocol rejects video", func(t *testing.T) {
-		chat := officialPackageAdapter(t, "openai-chat-completions.beeftv-plugin", "chat-completion")
+		chat := officialPackageAdapter(t, "openai-chat-completions.qisitv-plugin", "chat-completion")
 		create, err := chat.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
 			Capability: CapabilityText,
 			Model:      "wand-vega-vl-1.0-pro",
@@ -511,7 +511,7 @@ func TestValidateConsumedRequestInputsRejectsSilentDrops(t *testing.T) {
 			t.Fatalf("serialized chat messages missing multimodal parts: %#v", parts)
 		}
 
-		geminiNative := officialPackageAdapter(t, "google-gemini-generate-content.beeftv-plugin", "gemini-generate-content")
+		geminiNative := officialPackageAdapter(t, "google-gemini-generate-content.qisitv-plugin", "gemini-generate-content")
 		if _, err := geminiNative.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
 			Capability: CapabilityText,
 			Model:      "gemini-2.5-flash",

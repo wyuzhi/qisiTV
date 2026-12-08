@@ -241,7 +241,7 @@ func TestMediaTranscribePaidCloudWhisperMandateAndRaceEnforcement(t *testing.T) 
 	forcedCtx := *assistantCtx
 	forcedCtx.Domain = dForced
 	emptyModelParams, _ := json.Marshal(mediaTranscribeArgs{CanvasID: "canvas", NodeID: "node"})
-	if _, err := runMediaTranscribe(assistantCtx, emptyModelParams); AsError(err) == nil || AsError(err).Reason != "approval_required" {
+	if _, err := runMediaTranscribe(&forcedCtx, emptyModelParams); AsError(err) == nil || AsError(err).Reason != "approval_required" {
 		t.Fatalf("workspace-forced cloud model bypassed mandate gate: %v", err)
 	}
 

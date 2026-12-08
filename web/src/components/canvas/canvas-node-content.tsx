@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type CSSProperties, type ErrorInfo, type ReactNode, type RefObject } from "react";
+import { Component, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ErrorInfo, type ReactNode, type RefObject } from "react";
 import { AlertCircle, BookOpenCheck, Image as ImageIcon, LoaderCircle, Music2, Pencil, Play, RefreshCw, Video } from "lucide-react";
 
 import { CanvasNodeVideoPlayer } from "./canvas-node-video-player";
@@ -9,6 +9,7 @@ import { explainGenerationError } from "@/lib/generation-error";
 import { canvasNodeOperation } from "@/lib/operation-progress";
 import { useOperationProgress } from "@/stores/use-operation-progress";
 import { canvasRichTextHTML } from "@/lib/canvas/canvas-rich-text";
+import { useLiveColorGradeFilter } from "@/lib/canvas/canvas-color-grade";
 import { fitImageNodeToDecodedSize, fitNodeSize } from "@/lib/canvas/canvas-node-size";
 import { activeImageHistoryIndex, resolveCanvasNodeImageHistory } from "@/lib/canvas/canvas-image-history";
 import { loadCanvasDrawingPreview } from "@/lib/canvas/canvas-drawing-storage";
@@ -47,20 +48,21 @@ import { CanvasFileUploadContent } from "./canvas-file-upload-content";
 import { useNodeResourceUrl } from "./use-node-resource-url";
 import { useNearViewport } from "./use-near-viewport";
 import { CanvasNodeGenerationProgress } from "./canvas-node-generation-progress";
-import { MarkdownNodeContent } from "./nodes/markdown-node";
 import { CompareNodeContent } from "./nodes/compare-node";
 import { ColorGradeNodeContent } from "./nodes/color-grade-node";
-import { HtmlNodeContent } from "./nodes/html-node";
 import { PanoramaNodeContent } from "./nodes/panorama-node";
-import { SvgNodeContent } from "./nodes/svg-node";
 
-const LazyChartNodeContent = lazy(() => import("./nodes/chart-node").then((module) => ({ default: module.ChartNodeContent })));
-
-function ChartNodeContentFallback(props: ComponentProps<typeof LazyChartNodeContent>) {
+function LegacyDocumentNodeContent({ node, theme }: CanvasNodeContentProps) {
+    const content = node.metadata?.content?.trim() || "";
+    const isCode = node.type === CanvasNodeType.Html || node.type === CanvasNodeType.Svg || node.type === CanvasNodeType.Chart;
     return (
-        <Suspense fallback={null}>
-            <LazyChartNodeContent {...props} />
-        </Suspense>
+        <div
+            data-canvas-wheel-scroll
+            className={`flex h-full w-full flex-col overflow-auto p-4 text-xs leading-relaxed ${isCode ? "font-mono whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre-wrap break-words"}`}
+            style={{ color: content ? theme.node.text : theme.node.placeholder }}
+        >
+            {content || `${node.title || node.type}（只读归档）`}
+        </div>
     );
 }
 
@@ -271,12 +273,12 @@ const nodeContentRenderers: Partial<Record<string, (props: CanvasNodeContentProp
     [CanvasNodeType.Audio]: AudioNodeContent,
     [CanvasNodeType.Drawing]: DrawingContent,
     [CanvasNodeType.Frame]: UnknownNodeContent,
-    [CanvasNodeType.Markdown]: MarkdownNodeContent,
-    [CanvasNodeType.Svg]: SvgNodeContent,
-    [CanvasNodeType.Html]: HtmlNodeContent,
+    [CanvasNodeType.Markdown]: LegacyDocumentNodeContent,
+    [CanvasNodeType.Svg]: LegacyDocumentNodeContent,
+    [CanvasNodeType.Html]: LegacyDocumentNodeContent,
     [CanvasNodeType.Panorama]: PanoramaNodeContent,
     [CanvasNodeType.Compare]: CompareNodeContent,
-    [CanvasNodeType.Chart]: ChartNodeContentFallback,
+    [CanvasNodeType.Chart]: LegacyDocumentNodeContent,
     [CanvasNodeType.ColorGrade]: ColorGradeNodeContent,
 };
 
@@ -763,6 +765,7 @@ function ImageContent({ node, theme, scale = 1, isBatchRoot, batchCount, batchPr
     const previewSize = resourceIdFromStorageKey(node.metadata?.storageKey)
         ? canvasImagePreviewSize(node.width, node.height, scale, pixelRatio, node.metadata?.naturalWidth || 0, node.metadata?.naturalHeight || 0, node.metadata?.mimeType || "", memoryMode) : undefined;
     const { url, isPreview, loading, error, retry, fail } = useNodeResourceUrl(node, nearViewport, previewSize);
+    const liveColorGradeFilter = useLiveColorGradeFilter(node.id);
     const importedFromLibTV = node.metadata?.importSource?.provider === "libtv";
     const { updateMediaNode } = useCanvasNodeActions();
     const measuredSizeRef = useRef<{ width: number; height: number; isPreview: boolean } | null>(null);
@@ -817,7 +820,7 @@ function ImageContent({ node, theme, scale = 1, isBatchRoot, batchCount, batchPr
                                 </button>
                             </div>
                         </div>
-                    ) : url ? <img src={url} alt={node.title} loading="lazy" decoding="async" draggable={false} onDragStart={(event) => event.preventDefault()} onError={fail} onLoad={(event) => fitToImage(event.currentTarget)} className={`pointer-events-none block h-full w-full select-none ${node.metadata?.freeResize ? "object-fill" : "object-contain"}`} /> : <div role="status" aria-label="正在加载图片" className="grid size-full place-items-center" style={{ background: theme.node.fill, color: theme.node.muted }}><span data-canvas-live-scale style={{ transform: "scale(var(--canvas-live-inverse-scale, 1))" }}>{loading ? <LoaderCircle className="size-5 animate-spin" /> : <ImageIcon className="size-5" />}</span></div>}
+                    ) : url ? <img src={url} alt={node.title} loading="lazy" decoding="async" draggable={false} onDragStart={(event) => event.preventDefault()} onError={fail} onLoad={(event) => fitToImage(event.currentTarget)} style={liveColorGradeFilter ? { filter: liveColorGradeFilter } : undefined} className={`pointer-events-none block h-full w-full select-none ${node.metadata?.freeResize ? "object-fill" : "object-contain"}`} /> : <div role="status" aria-label="正在加载图片" className="grid size-full place-items-center" style={{ background: theme.node.fill, color: theme.node.muted }}><span data-canvas-live-scale style={{ transform: "scale(var(--canvas-live-inverse-scale, 1))" }}>{loading ? <LoaderCircle className="size-5 animate-spin" /> : <ImageIcon className="size-5" />}</span></div>}
                     {node.metadata?.providerAsset && !compactStatus ? (
                         <span
                             className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-16px)] truncate rounded-[var(--r-sm)] bg-black/65 px-2 py-0.5 text-[var(--fs-label)] font-medium text-white backdrop-blur-sm"

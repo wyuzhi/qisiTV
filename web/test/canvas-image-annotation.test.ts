@@ -1,16 +1,26 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { createElement } from "react";
 import { describe, expect, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
 
 import { annotationHistory, normalizeAnnotationRect } from "../src/components/canvas/canvas-image-annotation-model";
+import { CanvasImageAnnotationEditor } from "../src/components/canvas/canvas-node-annotation-dialog";
+import { canvasThemes } from "../src/lib/canvas-theme";
 
 describe("inline image annotation model", () => {
-    test("keeps the compact annotation toolbar icon-only", () => {
-        const source = readFileSync(resolve(import.meta.dir, "../src/components/canvas/canvas-node-annotation-dialog.tsx"), "utf8");
-        expect(source).not.toContain('font-medium">标注</span>');
-        expect(source).not.toContain("}保存</button>");
-        expect(source).toContain('aria-label={isSubmitting ? "正在保存" : "保存标注"}');
-        expect(source).toContain("text-neutral-900");
+    test("keeps the compact annotation toolbar icon-only and follows canvas theme tokens", () => {
+        const html = renderToStaticMarkup(createElement(CanvasImageAnnotationEditor, {
+            image: { url: "data:image/png;base64,AAAA" },
+            scale: 1,
+            onCancel: () => {},
+            onConfirm: () => {},
+        }));
+        expect(html).toContain('data-image-annotation-inline="true"');
+        expect(html).toContain('aria-label="保存标注"');
+        expect(html).toContain(canvasThemes.dark.toolbar.panel);
+        expect(html).toContain(canvasThemes.dark.accent.primary);
+        expect(html).toContain(canvasThemes.dark.accent.onPrimary);
+        expect(html).not.toContain(">标注</span>");
+        expect(html).not.toContain(">保存</button>");
     });
     test("normalizes rectangles drawn in any direction", () => {
         expect(normalizeAnnotationRect({ x: 90, y: 80 }, { x: 20, y: 30 })).toEqual({ x: 20, y: 30, width: 70, height: 50 });

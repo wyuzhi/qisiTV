@@ -61,8 +61,6 @@ export function canShowCanvasSidebar(pathname: string, search = "", options?: { 
     if (options?.embedded ?? isEmbeddedRuntime()) return false;
     const params = new URLSearchParams(search);
     if (params.get("readonly") === "1" || params.get("mode") === "readonly") return false;
-    if (params.get("libtvChrome") === "1") return false;
-    if (params.get("fixture") === "libtv-readonly-dense") return false;
     return true;
 }
 

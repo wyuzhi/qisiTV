@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Camera, Globe, Grid3x3, Loader2, Maximize2, RotateCcw, X } from "lucide-react";
 
 import { useCanvasNodeActions } from "@/components/canvas/canvas-node-action-context";
 import { useUpstreamNodes } from "@/components/canvas/canvas-node-graph-context";
+import { useNodeResourceUrl } from "@/components/canvas/use-node-resource-url";
 import { getNodeResourceKind } from "@/lib/canvas/node-registry";
 import type { CanvasTheme } from "@/lib/canvas-theme";
-import type { CanvasNodeData } from "@/types/canvas";
+import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 type PanoramaNodeContentProps = {
     node: CanvasNodeData;
@@ -52,11 +53,33 @@ function clampFov(value: number) {
  * 5. **节点内不消费滚轮**，滚轮留给画布缩放；全屏覆盖层内画布缩放不存在，
  *    才用滚轮调视场角。
  */
+const EMPTY_PANORAMA_IMAGE_NODE: CanvasNodeData = {
+    id: "__panorama-empty__",
+    type: CanvasNodeType.Image,
+    title: "",
+    position: { x: 0, y: 0 },
+    width: 1,
+    height: 1,
+    metadata: {},
+};
+
 export function PanoramaNodeContent({ node, theme, reduceMediaEffects }: PanoramaNodeContentProps) {
     const upstream = useUpstreamNodes(node.id);
     const actions = useCanvasNodeActions();
-    const inherited = upstream.find((item) => getNodeResourceKind(item) === "image");
-    const url = node.metadata?.content || inherited?.metadata?.content || node.metadata?.panoramaConfig?.directImageUrl || "";
+    const inherited = upstream.find((item) => getNodeResourceKind(item) === "image" && (item.metadata?.content || item.metadata?.storageKey));
+    const directUrl = node.metadata?.content || node.metadata?.panoramaConfig?.directImageUrl || "";
+    const directImageNode = useMemo<CanvasNodeData | null>(
+        () => (directUrl || node.metadata?.storageKey
+            ? { ...node, type: CanvasNodeType.Image, metadata: { ...node.metadata, content: directUrl } }
+            : null),
+        [directUrl, node],
+    );
+    const sourceImageNode = directImageNode || inherited || null;
+    const { url, loading: resolvingPreview, error: previewError, fail: failPreview, retry: retryPreview } = useNodeResourceUrl(
+        sourceImageNode || EMPTY_PANORAMA_IMAGE_NODE,
+        Boolean(sourceImageNode),
+        2048,
+    );
     const projection = node.metadata?.panoramaConfig?.projection || "spherical";
     const projectionLabel = projection === "spherical" ? "720° 球体" : "360° 环绕";
     const [active, setActive] = useState(false);
@@ -128,7 +151,7 @@ export function PanoramaNodeContent({ node, theme, reduceMediaEffects }: Panoram
         setExpanded(false);
     };
 
-    if (!url) {
+    if (!sourceImageNode) {
         return (
             <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center" style={{ color: theme.node.muted }}>
                 <Globe className="size-5 opacity-60" />
@@ -137,9 +160,35 @@ export function PanoramaNodeContent({ node, theme, reduceMediaEffects }: Panoram
         );
     }
 
+    if (previewError) {
+        return (
+            <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center" style={{ color: theme.node.muted }}>
+                <span style={{ fontSize: "var(--fs-label)" }}>全景预览加载失败</span>
+                <button
+                    type="button"
+                    className="inline-flex items-center gap-1 rounded-[var(--r-sm)] border px-2 py-0.5 text-[var(--fs-label)] transition hover:opacity-85"
+                    style={{ borderColor: theme.node.stroke, color: theme.node.text }}
+                    onMouseDown={(event) => event.stopPropagation()}
+                    onClick={retryPreview}
+                >
+                    <RotateCcw className="size-3" />重试
+                </button>
+            </div>
+        );
+    }
+
+    if (resolvingPreview || !url) {
+        return (
+            <div className="flex h-full w-full flex-col items-center justify-center gap-2 px-4 text-center" style={{ color: theme.node.muted }}>
+                <Globe className="size-5 opacity-60" />
+                <span style={{ fontSize: "var(--fs-label)" }}>全景预览加载中…</span>
+            </div>
+        );
+    }
+
     const previewContent = (
         <div className="relative h-full w-full overflow-hidden" style={{ background: theme.node.fill }}>
-            <img src={url} alt={node.title || "全景"} className="h-full w-full object-cover opacity-80" draggable={false} />
+            <img src={url} alt={node.title || "全景"} className="h-full w-full object-cover opacity-80" draggable={false} onError={failPreview} />
             <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 px-3 py-2" style={{ background: "linear-gradient(to top, rgba(0,0,0,.85), rgba(0,0,0,.35))", boxShadow: "0 -1px 0 rgba(0,0,0,.25)" }}>
                 <span className="min-w-0 truncate text-white" style={{ fontSize: "var(--fs-label)", textShadow: "0 1px 3px rgba(0,0,0,.85)" }}>
                     {failed ? "全景加载失败（图片可能不允许跨域读取）" : expanded ? "已展开全屏环视" : reduceMediaEffects ? "性能模式下仅显示预览" : `${projectionLabel} · 360° 全景`}

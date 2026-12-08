@@ -18,8 +18,7 @@ describe("CanvasVideoCropEditor", () => {
         expect(html).toContain('aria-label="视频裁切选区"');
         expect(html).toContain('aria-label="取消裁切"');
         expect(html).toContain('aria-label="确认裁切"');
-        expect(html).toContain("bg-white text-black");
-        expect(html).toContain('stroke="#111111"');
+        expect(html).not.toContain("bg-[#16171a]");
         expect(html).not.toContain("fixed inset-0");
         expect(html).toContain('data-video-crop-metadata-loader="true"');
         expect(html).toContain('preload="metadata"');

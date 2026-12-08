@@ -1,16 +1,17 @@
 import type { ReactNode } from "react";
-import { Brush, Camera, Copy, FileText, Globe2, Grid2x2, Layers, Lock, LockOpen, Maximize2, PencilLine, Crop, Scissors, SlidersHorizontal, Smile, Sun, Upload, Scaling } from "lucide-react";
+import { Brush, Camera, Copy, FileText, Globe2, Grid2x2, Layers, Lock, LockOpen, Maximize2, Palette, PencilLine, Crop, Scissors, SlidersHorizontal, Smile, Sun, Upload, Scaling } from "lucide-react";
 
 import type { CanvasNodeData } from "@/types/canvas";
 import type { NodeToolbarGroup } from "@/lib/canvas/tool-registry";
 import type { CanvasWorkflowContribution } from "@/lib/canvas/workflow-capability";
 
-type ImageNodeActionToolId = "copyPrompt" | "reversePrompt" | "replace" | "resize" | "annotation" | "maskEdit" | "emotion" | "portraitTexture" | "crop" | "split" | "matting" | "layerSplit" | "upscale" | "superResolve" | "angle" | "lighting" | "panorama" | "view";
+type ImageNodeActionToolId = "copyPrompt" | "reversePrompt" | "replace" | "resize" | "annotation" | "colorGrade" | "maskEdit" | "emotion" | "portraitTexture" | "crop" | "split" | "matting" | "layerSplit" | "upscale" | "superResolve" | "angle" | "lighting" | "panorama" | "view";
 
 type ImageToolHandlers = {
     onUpload: (node: CanvasNodeData) => void;
     onToggleFreeResize: (node: CanvasNodeData) => void;
     onAnnotate: (node: CanvasNodeData) => void;
+    onColorGrade?: (node: CanvasNodeData) => void;
     onMaskEdit: (node: CanvasNodeData) => void;
     onEmotion: (node: CanvasNodeData) => void;
     onPortraitTexture: (node: CanvasNodeData) => void;
@@ -84,13 +85,24 @@ const imageToolDefinitions: ImageToolDefinition[] = [
     {
         id: "annotation",
         workflow: { mode: "manual", reason: "标注需要手绘，请在画布完成后作为固定参考输入" },
-        section: "拆分与标记",
+        section: "基础编辑",
         description: "添加标记，另存为新图片",
         label: "标注",
         icon: () => <PencilLine className="size-3.5" />,
         group: "process",
-        order: 40,
+        order: 15,
         run: (node, handlers) => handlers.onAnnotate(node),
+    },
+    {
+        id: "colorGrade",
+        workflow: { mode: "manual", reason: "基础调色可在画布实时预览并保存为新图片或调色节点" },
+        section: "基础编辑",
+        description: "调节亮度、对比度、饱和度与色相",
+        label: "调色",
+        icon: () => <Palette className="size-3.5" />,
+        group: "process",
+        order: 18,
+        run: (node, handlers) => handlers.onColorGrade?.(node),
     },
     {
         id: "maskEdit",
@@ -219,7 +231,7 @@ const imageToolDefinitions: ImageToolDefinition[] = [
 
 export function buildImageToolbarTools(node: CanvasNodeData, handlers: ImageToolHandlers) {
     return imageToolDefinitions
-        .filter((tool) => (tool.id !== "layerSplit" || handlers.onLayerSplit) && (tool.id !== "matting" || handlers.onMatting))
+        .filter((tool) => (tool.id !== "layerSplit" || handlers.onLayerSplit) && (tool.id !== "matting" || handlers.onMatting) && (tool.id !== "colorGrade" || handlers.onColorGrade))
         .map((tool) => ({
         id: tool.id,
         label: resolveToolText(tool.label, node),

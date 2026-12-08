@@ -403,37 +403,6 @@
 .app-user-workspace .creation-empty-suggest .creation-hero-prompt-spark,
 .app-user-workspace .creation-empty-suggest .creation-hero-prompt-ray { display: none !important; }
 
-/* Featured works are part of the home page rhythm, not an afterthought. */
-.app-user-workspace .creation-featured-works { margin-top: 40px !important; }
-.app-user-workspace .creation-featured-heading { margin-bottom: 24px !important; }
-.app-user-workspace .creation-featured-heading span { color: var(--user-ink-soft) !important; font-size: 13px !important; }
-.app-user-workspace .creation-featured-heading h2 { color: var(--user-ink) !important; font-size: 22px !important; letter-spacing: -.025em !important; }
-.app-user-workspace .creation-featured-heading p { color: var(--user-ink-muted) !important; }
-.app-user-workspace .creation-featured-layout { gap: 18px !important; }
-.app-user-workspace .creation-featured-card { border: 0 !important; border-radius: var(--user-radius-card) !important; background: var(--user-surface) !important; box-shadow: var(--user-shadow-card) !important; }
-.app-user-workspace .creation-featured-card:hover,
-.app-user-workspace .creation-featured-card:focus-visible { border-color: var(--user-border-strong) !important; box-shadow: var(--user-shadow-hover) !important; transform: translateY(-2px) !important; }
-.app-user-workspace .creation-featured-copy strong { color: var(--user-ink) !important; }
-.app-user-workspace .creation-featured-copy > span { color: var(--user-ink-muted) !important; }
-.app-user-workspace .creation-featured-copy em { color: var(--user-accent) !important; }
-
-/* 首页精选灵感：一张主推荐带动右侧节奏，避免机械等宽网格。 */
-.app-user-workspace .creation-featured-layout {
-    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
-    grid-auto-rows: auto;
-    align-items: stretch;
-}
-.app-user-workspace .creation-featured-card.is-featured-hero { grid-column: span 2; grid-row: span 2; }
-.app-user-workspace .creation-featured-card.is-featured-hero .creation-featured-media { flex: 1 1 auto; min-height: 0; aspect-ratio: auto; }
-.app-user-workspace .creation-featured-card.is-featured-hero .creation-featured-media img { position: absolute; inset: 0; }
-.app-user-workspace .creation-featured-card:not(.is-featured-hero) .creation-featured-media { aspect-ratio: 1.55 / 1; }
-.app-user-workspace .creation-featured-layout > .creation-featured-card:nth-child(4) { grid-column: span 2; min-height: clamp(160px, 14vw, 210px); flex-direction: row; }
-.app-user-workspace .creation-featured-layout > .creation-featured-card:nth-child(4) .creation-featured-media { width: 48%; height: 100%; flex: 0 0 48%; aspect-ratio: auto; }
-.app-user-workspace .creation-featured-layout > .creation-featured-card:nth-child(4) .creation-featured-media img { position: absolute; inset: 0; }
-.app-user-workspace .creation-featured-layout > .creation-featured-card:nth-child(4) .creation-featured-copy { align-content: center; flex: 1; padding: 18px 22px; }
-.app-user-workspace .creation-featured-card:not(.is-featured-hero) .creation-featured-copy { padding: 12px 14px 14px; }
-.app-user-workspace .creation-featured-card:not(.is-featured-hero) .creation-featured-copy > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-
 /* 对话记录统一成窄而有层次的工作区，不让输入区吞掉首屏。 */
 .app-user-workspace .creation-thread-toolbar,
 .app-user-workspace .creation-thread-stage,

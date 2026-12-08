@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, mock, spyOn, test } from "bun:test";
 
-mock.module("@/lib/canvas/canvas-drawing-excalidraw-document", () => ({
-    createExcalidrawDrawingFromImage: (source: { dataUrl: string }) => ({
-        snapshot: { elements: [{ id: "from-image", isDeleted: false }], files: { img: { dataURL: source.dataUrl } } },
-        pageId: "page",
+mock.module("@/lib/canvas/canvas-drawing-sketch-document", () => ({
+    createSketchDrawingFromImage: (source: { dataUrl: string }) => ({
+        snapshot: { format: "beeftv-sketch-v1", width: 1600, height: 1000, background: "white", backgroundImageDataUrl: source.dataUrl, elements: [] },
+        pageId: "sketch-page",
     }),
+    isSketchDocumentSnapshot: (value: unknown) =>
+        Boolean(value && typeof value === "object" && (value as { format?: string }).format === "beeftv-sketch-v1"),
 }));
 
 import * as runtimeMode from "@/lib/runtime-mode";

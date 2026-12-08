@@ -89,6 +89,7 @@ function createTestTarget(readOnly = false) {
             setAnnotationNodeId: (id) => record("setAnnotationNodeId", id),
             setAngleNodeId: (id) => record("setAngleNodeId", id),
             setLightingNodeId: (id) => record("setLightingNodeId", id),
+            setColorGradeNodeId: (id) => record("setColorGradeNodeId", id),
             setEmotionNodeId: (id) => record("setEmotionNodeId", id),
             setUpscaleNodeId: (id) => record("setUpscaleNodeId", id),
         },
@@ -162,6 +163,7 @@ test("opens, seeks, and closes timeline editor and node panels", () => {
     assert.deepEqual(callsOf("setPreviewNodeId"), [["node-video-1"], [null]]);
     assert.deepEqual(callsOf("setMaskEditNodeId"), [["node-image-1"], [null]]);
     assert.deepEqual(callsOf("setAngleNodeId"), [["node-image-1"], [null]]);
+    assert.deepEqual(callsOf("setColorGradeNodeId"), [[null]]);
     assert.deepEqual(callsOf("setTimelineOpen"), [[true], [true], [false]]);
     assert.equal(callsOf("closeLibrary").length, 1);
     assert.equal(callsOf("closeAssistant").length, 1);

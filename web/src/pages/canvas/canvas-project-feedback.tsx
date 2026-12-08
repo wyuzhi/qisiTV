@@ -2,7 +2,7 @@ import { motion } from "motion/react";
 import { CheckCircle2, CloudUpload, LoaderCircle, TriangleAlert } from "lucide-react";
 
 import type { GenerationTask } from "@/services/api/task-center";
-import type { MergeVideoProgress } from "@/lib/canvas/canvas-video-merge";
+import type { MergeVideoProgress } from "@/services/video-resource-derive";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import { aceternityMotion } from "@/lib/aceternity-motion";
 

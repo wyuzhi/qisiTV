@@ -487,7 +487,7 @@
     }
 
     @container (max-width: 350px) {
-        .canvas-prompt-optimizer-chat .ant-bubble-list-scroll-box {
+        .canvas-prompt-optimizer-chat-scroll {
             padding-inline: 11px;
         }
 

@@ -380,7 +380,7 @@ func TestOfficialVideoProfilesPassThroughCustomDuration(t *testing.T) {
 }
 
 func TestOfficialAgnesPackagesSupportProviderPrefixedModelIDs(t *testing.T) {
-	v25 := officialPackageAdapter(t, "agnes-video-25.beeftv-plugin", "agnes-video")
+	v25 := officialPackageAdapter(t, "agnes-video-25.qisitv-plugin", "agnes-video")
 	for _, tc := range []struct {
 		model      string
 		resolution string
@@ -422,7 +422,7 @@ func TestOfficialAgnesPackagesSupportProviderPrefixedModelIDs(t *testing.T) {
 		t.Fatalf("prefixed flash video error = %v, want reference video rejection", err)
 	}
 
-	v20 := officialPackageAdapter(t, "agnes-video-v20.beeftv-plugin", "agnes-video-v20")
+	v20 := officialPackageAdapter(t, "agnes-video-v20.qisitv-plugin", "agnes-video-v20")
 	createV20, err := v20.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
 		Model: "agnes-ai/agnes-video-v2.0", Prompt: "prefixed v20", Duration: 5,
 	}})

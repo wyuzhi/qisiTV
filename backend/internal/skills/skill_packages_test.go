@@ -744,28 +744,28 @@ func TestBuiltinSeedCommercialH3SkillsLoadAndValidateCleanly(t *testing.T) {
 			contains:     []string{"silenceNoiseDb", "silenceMinMs", "wordTimestamps", "canvas.video.separate_audio", "canvas.timeline.update", "file.export"},
 		},
 		{
-			id:           "beeftv-drama-precheck",
+			id:           "qisitv-drama-precheck",
 			name:         "微短剧过审与精品预检",
 			tag:          "drama",
 			defaultAdded: true,
 			contains:     []string{"media.overview", "media.check", "media.transcribe", "media.inspect", "canvas.video.add_label", "canvas.video.smart_erase", "file.export", "必改红线"},
 		},
 		{
-			id:           "beeftv-feishu-review",
+			id:           "qisitv-feishu-review",
 			name:         "飞书审片意见联动改稿",
 			tag:          "workflow",
 			defaultAdded: true,
 			contains:     []string{"mcp__feishu", "canvas.video.add_label", "480p", "确认卡"},
 		},
 		{
-			id:           "beeftv-dcc-handoff",
+			id:           "qisitv-dcc-handoff",
 			name:         "Blender 与达芬奇后期交接",
 			tag:          "workflow",
 			defaultAdded: false,
 			contains:     []string{"Blender", "DaVinci Resolve", "media.overview", "确认卡"},
 		},
 		{
-			id:           "beeftv-computer-use",
+			id:           "qisitv-computer-use",
 			name:         "电脑软件后台协同",
 			tag:          "workflow",
 			defaultAdded: false,
@@ -781,7 +781,7 @@ func TestBuiltinSeedCommercialH3SkillsLoadAndValidateCleanly(t *testing.T) {
 		if detail.SkillName != tc.name || detail.Tag != tc.tag {
 			t.Fatalf("%s metadata = (name=%q, tag=%q), want (%q, %q)", tc.id, detail.SkillName, detail.Tag, tc.name, tc.tag)
 		}
-		if detail.IsAdded != tc.defaultAdded || detail.IsPrivate || detail.OwnerUID != "beeftv-official" || detail.VersionID == "" || detail.ContentHash == "" {
+		if detail.IsAdded != tc.defaultAdded || detail.IsPrivate || detail.OwnerUID != "qisitv-official" || detail.VersionID == "" || detail.ContentHash == "" {
 			t.Fatalf("%s unexpected state: %+v (want IsAdded=%v)", tc.id, detail, tc.defaultAdded)
 		}
 		if !detail.IsAdded {

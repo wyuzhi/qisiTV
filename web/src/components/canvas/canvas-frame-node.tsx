@@ -11,7 +11,7 @@ import { FRAME_HEADER_HEIGHT, FRAME_PADDING, isCanvasFolderNode } from "@/lib/ca
 import { canvasNodeVideoPreviewStorageKey, canvasNodeVideoPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
-import { CanvasNodeType, type CanvasFolderStyle, type CanvasFolderTheme, type CanvasNodeData, type Position } from "@/types/canvas";
+import { CanvasNodeType, type CanvasNodeData, type Position } from "@/types/canvas";
 
 type ResizeCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 
@@ -26,8 +26,6 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
     onResize,
     onToggleCollapsed,
     onUnpackFolder,
-    onFolderStyleChange,
-    onFolderThemeChange = () => undefined,
     onTitleChange,
     onContextMenu,
     readOnly = false,
@@ -44,8 +42,6 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
     onResize: (nodeId: string, width: number, height: number, position?: Position) => void;
     onToggleCollapsed: (nodeId: string) => void;
     onUnpackFolder?: (nodeId: string) => void;
-    onFolderStyleChange: (nodeId: string, style: CanvasFolderStyle) => void;
-    onFolderThemeChange?: (nodeId: string, theme: CanvasFolderTheme) => void;
     onTitleChange: (nodeId: string, title: string) => void;
     onContextMenu: (event: ReactMouseEvent, nodeId: string) => void;
     readOnly?: boolean;
@@ -358,8 +354,6 @@ export const CanvasFrameNode = React.memo(function CanvasFrameNode({
                         canOpen={!readOnly}
                         onToggleCollapsed={onToggleCollapsed}
                         onTitleChange={onTitleChange}
-                        onStyleChange={onFolderStyleChange}
-                        onThemeChange={onFolderThemeChange}
                     />
                 ) : (
                     <>

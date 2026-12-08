@@ -1,4 +1,4 @@
-import { Modal } from "antd";
+import { AppModal } from "@/components/ui/product/app-modal";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
 import { ChevronDown, Link2, Maximize2, SlidersHorizontal } from "lucide-react";
@@ -542,16 +542,14 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
 
                 {renderComposerControls(false)}
 
-                <Modal
+                <AppModal
                     className="canvas-prompt-editor-modal"
                     open={expandedPromptOpen}
                     afterOpenChange={setExpandedModalRendered}
                     title={null}
                     footer={null}
-                    centered
                     width={expandedModalSize ? expandedModalSize.width : PROMPT_EDITOR_MODAL_WIDTH}
                     style={{ maxWidth: `calc(100vw - ${PROMPT_EDITOR_VIEWPORT_MARGIN}px)` }}
-                    destroyOnHidden
                     onCancel={() => {
                         setExpandedPresetOpen(false);
                         setExpandedPromptOpen(false);
@@ -576,7 +574,7 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
                             <PromptModalResizeHandle size={expandedModalSize} measure={measureExpandedModalSize} onResize={setExpandedModalSize} accent={theme.node.muted} />
                         </div>
                     ) : null}
-                </Modal>
+                </AppModal>
             </div>
         </CanvasPromptOptimizerDrawer>
     );

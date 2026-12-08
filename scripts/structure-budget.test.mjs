@@ -398,17 +398,10 @@ test("style manifest guard enforces ordered imports, @import-first order, module
 
     const missingDark = makeValidRepo();
     missingDark["web/src/styles/globals.css"] = missingDark["web/src/styles/globals.css"].replace(
-        `${GLOBALS_REQUIRED_DIRECTIVES[1]};\n`,
+        `${GLOBALS_REQUIRED_DIRECTIVES[0]};\n`,
         "",
-    ).replace(`${GLOBALS_REQUIRED_DIRECTIVES[1]};`, "");
+    ).replace(`${GLOBALS_REQUIRED_DIRECTIVES[0]};`, "");
     assert.ok(findStyleManifestIssues(Object.keys(missingDark), (p) => missingDark[p]).some((s) => s.includes("@custom-variant dark")));
-
-    const missingSource = makeValidRepo();
-    missingSource["web/src/styles/globals.css"] = missingSource["web/src/styles/globals.css"].replace(
-        `${GLOBALS_REQUIRED_DIRECTIVES[0]};`,
-        "",
-    );
-    assert.ok(findStyleManifestIssues(Object.keys(missingSource), (p) => missingSource[p]).some((s) => s.includes("@source")));
 
     const missingPkgImport = makeValidRepo();
     missingPkgImport["web/src/styles/globals.css"] = missingPkgImport["web/src/styles/globals.css"].replace(
@@ -443,7 +436,7 @@ test("style manifest guard enforces ordered imports, @import-first order, module
     assert.ok(findStyleManifestIssues(Object.keys(accidentallyLayered), (p) => accidentallyLayered[p]).some((s) => s.includes("未分层模块不得包含 @layer")));
 
     const duplicateDark = makeValidRepo();
-    duplicateDark["web/src/styles/globals.css"] += `\n${GLOBALS_REQUIRED_DIRECTIVES[1]};`;
+    duplicateDark["web/src/styles/globals.css"] += `\n${GLOBALS_REQUIRED_DIRECTIVES[0]};`;
     assert.ok(findStyleManifestIssues(Object.keys(duplicateDark), (p) => duplicateDark[p]).some((s) => s.includes("重复出现必需顶层指令")));
 
     const quotedLayerString = makeValidRepo();

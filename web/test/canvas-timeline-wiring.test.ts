@@ -18,8 +18,6 @@ mock.module("@/components/canvas/canvas-timeline-dialog", () => ({
 mock.module("@/components/canvas/canvas-node-search-modal", () => ({ CanvasNodeSearchModal: () => null }));
 mock.module("@/components/canvas/canvas-folder-browser-modal", () => ({ CanvasFolderBrowserModal: () => null }));
 mock.module("@/components/canvas/canvas-generation-history-picker", () => ({ CanvasGenerationHistoryPicker: () => null }));
-mock.module("@/pages/canvas/components/libtv-import-dialog", () => ({ LibTVImportDialog: () => null }));
-mock.module("@/pages/canvas/components/tapnow-import-dialog", () => ({ TapNowImportDialog: () => null }));
 mock.module("@/components/canvas/canvas-style-picker-modal", () => ({ CanvasStylePickerModal: () => null }));
 mock.module("@/components/canvas/canvas-node-toolbar", () => ({ CanvasNodeInfoModal: () => null }));
 mock.module("@/components/canvas/canvas-subtitle-dialog", () => ({ CanvasSubtitleDialog: () => null }));
@@ -61,7 +59,7 @@ test("timeline media actions are required and wired back to the canvas", async (
         theme: canvasThemes.dark,
         config: {},
         document: { nodes: [timelineNode], connections: [], setNodes: noop },
-        dialogs: { timelineNodeId: "tl-node", setTimelineNodeId: noop, openTextNodeEditor: noop, openDrawingNode: noop, setScriptEditorNodeId: noop, setInfoNodeId: noop, setPreviewNodeId: noop, setNodeSearchOpen: noop, setGenerationHistoryOpen: noop, setLibTVImportOpen: noop, setTapNowImportOpen: noop, setStylePickerOpen: noop, setSubtitleNodeId: noop, setCharacterReferenceNodeId: noop, setTextEditorNodeId: noop, setDrawingNodeId: noop, setDirectorNodeId: noop, setVersionCompareRootId: noop, setClearConfirmOpen: noop },
+        dialogs: { timelineNodeId: "tl-node", setTimelineNodeId: noop, openTextNodeEditor: noop, openDrawingNode: noop, setScriptEditorNodeId: noop, setInfoNodeId: noop, setPreviewNodeId: noop, setNodeSearchOpen: noop, setGenerationHistoryOpen: noop, setStylePickerOpen: noop, setSubtitleNodeId: noop, setCharacterReferenceNodeId: noop, setTextEditorNodeId: noop, setDrawingNodeId: noop, setDirectorNodeId: noop, setVersionCompareRootId: noop, setClearConfirmOpen: noop },
         renderModel: { nodeById: new Map([[timelineNode.id, timelineNode]]), frameChildrenById: new Map(), versionCompareNodes: [], infoNode: null, previewNode: null, activeScriptNode: null, activeDirectorScene: null, upscaleNode: null, activeStylePresetId: undefined },
         generation: { setTaskDetail: noop, cancelCanvasTask: noop, retrieveTaskResult: async () => undefined },
         nodeEditor: { handleConfigNodeChange: noop },
@@ -72,7 +70,6 @@ test("timeline media actions are required and wired back to the canvas", async (
         viewportSize: { width: 1280, height: 800 },
         onFocusNode: noop,
         onSearchFocusNode: noop,
-        imports: { onApplyLibTV: async () => undefined, onApplyTapNow: async () => undefined },
         timeline: {
             project: null,
             onSave: noop,
@@ -112,7 +109,7 @@ test("empty canvas opens CanvasTimelineDialog with node=null and wires native re
         theme: canvasThemes.dark,
         config: {},
         document: { nodes: [], connections: [], setNodes: noop },
-        dialogs: { timelineOpen: true, timelineNodeId: null, setTimelineOpen: noop, setTimelineNodeId: noop, openTextNodeEditor: noop, openDrawingNode: noop, setScriptEditorNodeId: noop, setInfoNodeId: noop, setPreviewNodeId: noop, setNodeSearchOpen: noop, setGenerationHistoryOpen: noop, setLibTVImportOpen: noop, setTapNowImportOpen: noop, setStylePickerOpen: noop, setSubtitleNodeId: noop, setCharacterReferenceNodeId: noop, setTextEditorNodeId: noop, setDrawingNodeId: noop, setDirectorNodeId: noop, setVersionCompareRootId: noop, setClearConfirmOpen: noop },
+        dialogs: { timelineOpen: true, timelineNodeId: null, setTimelineOpen: noop, setTimelineNodeId: noop, openTextNodeEditor: noop, openDrawingNode: noop, setScriptEditorNodeId: noop, setInfoNodeId: noop, setPreviewNodeId: noop, setNodeSearchOpen: noop, setGenerationHistoryOpen: noop, setStylePickerOpen: noop, setSubtitleNodeId: noop, setCharacterReferenceNodeId: noop, setTextEditorNodeId: noop, setDrawingNodeId: noop, setDirectorNodeId: noop, setVersionCompareRootId: noop, setClearConfirmOpen: noop },
         renderModel: { nodeById: new Map(), frameChildrenById: new Map(), versionCompareNodes: [], infoNode: null, previewNode: null, activeScriptNode: null, activeDirectorScene: null, upscaleNode: null, activeStylePresetId: undefined },
         generation: { setTaskDetail: noop, cancelCanvasTask: noop, retrieveTaskResult: async () => undefined },
         nodeEditor: { handleConfigNodeChange: noop },
@@ -123,7 +120,6 @@ test("empty canvas opens CanvasTimelineDialog with node=null and wires native re
         viewportSize: { width: 1280, height: 800 },
         onFocusNode: noop,
         onSearchFocusNode: noop,
-        imports: { onApplyLibTV: async () => undefined, onApplyTapNow: async () => undefined },
         timeline: {
             project: null,
             onSave: noop,

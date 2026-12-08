@@ -1,4 +1,5 @@
-import { Input, InputNumber, Modal, Select } from "antd";
+import { Input, InputNumber, Select } from "antd";
+import { AppModal } from "@/components/ui/product/app-modal";
 import { Camera as CameraIcon, Expand } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -68,9 +69,9 @@ export function DirectorCameraProperties({ scene, camera, cameras, shot, objects
             <span className="absolute left-3 top-3 rounded bg-black/45 px-2 py-1 text-xs text-white/80">FOV {Math.round(renderedOptics.fov)}°</span>
             <button type="button" aria-label="放大摄影机预览" title="放大预览" disabled={!previewUrl} onClick={() => setPreviewOpen(true)} className="absolute bottom-2 right-2 grid size-8 place-items-center rounded-lg bg-black/45 text-white/80 transition hover:bg-black/65 hover:text-white disabled:opacity-35"><Expand className="size-4" /></button>
         </div>
-        <Modal open={previewOpen} title={`${camera.name} · 预览`} footer={null} onCancel={() => setPreviewOpen(false)} width={960} destroyOnHidden>
+        <AppModal open={previewOpen} title={`${camera.name} · 预览`} footer={null} onCancel={() => setPreviewOpen(false)} width={960}>
             {previewUrl ? <img src={previewUrl} alt={`${camera.name}画面预览`} className="max-h-[72vh] w-full rounded-lg bg-black object-contain" /> : null}
-        </Modal>
+        </AppModal>
         <Field label="名称"><Input size="small" variant="filled" value={camera.name} onChange={(event) => onUpdateCamera({ name: event.target.value })} /></Field>
         <Field label="切换机位"><Select size="small" variant="filled" className="w-full" value={shot.cameraId} options={cameras.map((item) => ({ label: item.name, value: item.id }))} onChange={onSelectCamera} /></Field>
         <AxisField label="位置" value={renderedTransform.position} onChange={changePosition} keyed={positionKeyed} onToggle={onToggleTrack ? () => onToggleTrack("position") : undefined} />

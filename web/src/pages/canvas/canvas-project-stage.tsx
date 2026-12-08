@@ -119,8 +119,6 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
         backgroundMode,
         canvasAppearance,
         canvasTool,
-        changeConnections,
-        changeSnapToGrid,
         changeWheelBehavior,
         exitFocusMode,
         focusDockRevealed,
@@ -132,7 +130,6 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
         setShowImageInfo,
         showConnections,
         showImageInfo,
-        snapToGrid,
         theme,
         wheelBehavior,
     } = preferences;
@@ -207,8 +204,6 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
     const {
         collapsingBatchIds,
         handleConfigNodeChange,
-        handleFolderStyleChange,
-        handleFolderThemeChange,
         handleFrameToggle,
         handleNodeContentChange,
         handleNodeResize,
@@ -419,8 +414,6 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                                     onNodeResize={handleNodeResize}
                                     onToggleFrame={handleFrameToggle}
                                     onUnpackFolder={unpackFolder}
-                                    onFolderStyleChange={handleFolderStyleChange}
-                                    onFolderThemeChange={handleFolderThemeChange}
                                     onNodeTitleChange={handleNodeTitleChange}
                                     onNodeContextMenu={contextMenuHandlers.handleNodeContextMenu}
                                     onNodeContentChange={handleNodeContentChange}
@@ -484,10 +477,9 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
 
                     {!readOnly ? emptyCanvasState : null}
 
-                    {!readOnly && searchParams.get("fixture") !== "libtv-readonly-dense" && (!focusMode || focusDockRevealed) ? (
+                    {!readOnly && (!focusMode || focusDockRevealed) ? (
                         <CanvasToolbar
                             selectedCount={selectedNodeIds.size}
-                            libtvChrome={searchParams.get("libtvChrome") === "1"}
                             workspaceMode={workspaceMode}
                             canvasTool={canvasTool}
                             onToolChange={setCanvasTool}
@@ -517,10 +509,6 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                             onAppearanceChange={applyCanvasAppearance}
                             onSaveAppearanceDefault={saveCanvasAppearanceDefault}
                             onBackgroundModeChange={setBackgroundMode}
-                            snapToGrid={snapToGrid}
-                            onSnapToGridChange={changeSnapToGrid}
-                            showConnections={showConnections}
-                            onShowConnectionsChange={changeConnections}
                             wheelBehavior={wheelBehavior}
                             onWheelBehaviorChange={changeWheelBehavior}
                             onShowImageInfoChange={setShowImageInfo}

@@ -91,7 +91,7 @@ func CategoryForOp(id string) string {
 // CategoryForBusinessPath 按底层业务 REST 路径归入 7 个能力命名空间之一（唯一分类来源）。
 func CategoryForBusinessPath(p string) string {
 	switch {
-	case strings.HasPrefix(p, "/resources/") && (strings.HasSuffix(p, "/frames") || strings.HasSuffix(p, "/separate-audio")):
+	case p == "/resources/merge" || (strings.HasPrefix(p, "/resources/") && (strings.HasSuffix(p, "/frames") || strings.HasSuffix(p, "/separate-audio") || strings.HasSuffix(p, "/crop") || strings.HasSuffix(p, "/trim"))):
 		return "media"
 	case strings.HasPrefix(p, "/media-upscale") || strings.HasPrefix(p, "/video-subtitle-erase") || strings.HasPrefix(p, "/depth-captures"):
 		return "media"

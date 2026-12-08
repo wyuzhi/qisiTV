@@ -7,16 +7,15 @@ import { syncActiveClientPlugins } from "@/lib/plugins/plugin-client-loader";
 import { setPluginHostNavigator } from "@/lib/plugins/plugin-host-runtime";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { FullScreenLoader, WorkspaceRouteLoader } from "@/components/ui/aceternity/full-screen-loader";
-import { loadAgentsPage, loadAssetsPage, loadCanvasPage, loadCanvasProjectPage, loadCreatePage, loadHomePage, loadPluginsPage, loadSkillsPage } from "@/lib/workspace-route-modules";
+import { loadHomePage, loadAssetsPage, loadCanvasPage, loadCanvasProjectPage, loadCreatePage, loadPluginsPage, loadSkillsPage } from "@/lib/workspace-route-modules";
 import { CanvasRefreshShell } from "@/pages/canvas/canvas-refresh-shell";
 import RouteErrorPage from "@/pages/route-error";
 import { isLocalWorkspaceMode } from "@/services/workspace-mode";
 import { isBrowserWorkspace, isEngineWebsite } from "@/services/browser-workspace";
 import { RequireLocalEngine } from "@/components/workspace/engine-feature-notice";
 
-const AgentsPage = lazy(loadAgentsPage);
-const AssetsPage = lazy(loadAssetsPage);
 const HomePage = lazy(loadHomePage);
+const AssetsPage = lazy(loadAssetsPage);
 const CanvasPage = lazy(loadCanvasPage);
 const CanvasProjectPage = lazy(loadCanvasProjectPage);
 const CreatePage = lazy(loadCreatePage);
@@ -89,11 +88,9 @@ function PluginHostPageRoute() {
  * 若把 lazy 提到模块顶层，动态 import 会被静态分析成真实 chunk 并打进 dist。
  */
 function devRoutes() {
-    const FolderPreviewLab = lazy(() => import("@/pages/dev/folder-preview-lab"));
     const DirectorReproLab = lazy(() => import("@/pages/dev/director-repro-lab"));
     const AssistantPanelLab = lazy(() => import("@/pages/dev/assistant-panel-lab"));
     return [
-        { path: "/dev/folders", element: fullScreenDeferred(<FolderPreviewLab />), errorElement: <RouteErrorPage /> },
         { path: "/dev/director-repro", element: fullScreenDeferred(<DirectorReproLab />), errorElement: <RouteErrorPage /> },
         { path: "/dev/assistant-panel", element: fullScreenDeferred(<AssistantPanelLab />), errorElement: <RouteErrorPage /> },
     ];
@@ -140,7 +137,7 @@ export const router = createWorkspaceRouter([
             { path: "/settings", element: deferred(<SettingsPage />) },
             { path: "/engine", element: deferred(<EnginePage />) },
             { path: "/local", element: isEngineWebsite() ? <Navigate to="/engine" replace /> : deferred(<LocalSetupPage />) },
-            { path: "/agents", element: isBrowserWorkspace() ? deferred(<LocalSetupPage />) : deferred(<AgentsPage />) },
+            { path: "/agents", element: isBrowserWorkspace() ? deferred(<LocalSetupPage />) : <Navigate to="/settings?section=mcp" replace /> },
             {
                 path: "/projects",
                 element: deferred(<CanvasPage />),

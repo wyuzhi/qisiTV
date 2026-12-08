@@ -1,7 +1,7 @@
 import { approvePluginClient, pendingClientPermissions, subscribeClientPermissions } from "@/lib/plugins/engine-plugin-client";
 import { CollectionHeader } from "@/components/layout/collection-header";
 import { WorkspacePage } from "@/components/layout/workspace-page";
-import { App, Button, Modal, Select, Typography } from "antd";
+import { App, Button, Select, Typography } from "antd";
 import { Switch } from "@/components/ui/base/switch";
 import { BookOpen, Cable, PlugZap, RefreshCw, Settings2, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -235,7 +235,8 @@ export default function PluginsPage() {
     const togglePlugin = async (plugin: RegisteredPlugin, enabled: boolean) => {
         try {
             const remote = backendPluginById.get(plugin.manifest.id);
-            if (localRuntime && !remote && !(plugin.manifest.id in pluginStates)) {
+            const isClientBundled = !remote && plugin.source === "bundled";
+            if ((localRuntime || isClientBundled) && !remote && !(plugin.manifest.id in pluginStates)) {
                 setEnabled(plugin.manifest.id, enabled);
                 message.success(`${plugin.manifest.name}${enabled ? "已启用" : "已停用"}`);
                 return;
@@ -243,7 +244,7 @@ export default function PluginsPage() {
             await setPluginActivation(plugin.manifest.id, enabled, remote?.management.activationScope);
             message.success(`${plugin.manifest.name}${enabled ? "已启用" : "已停用"}`);
         } catch (error) {
-            if (localRuntime) {
+            if (localRuntime || (!backendPluginById.has(plugin.manifest.id) && plugin.source === "bundled")) {
                 setEnabled(plugin.manifest.id, enabled);
                 message.success(`${plugin.manifest.name}${enabled ? "已启用" : "已停用"}`);
                 return;
@@ -409,7 +410,8 @@ export default function PluginsPage() {
                                                         const state = pluginStates[plugin.manifest.id];
                                                         const sourceLabel = PLUGIN_ORIGIN_LABELS[pluginOrigin(plugin)];
                                                         const canConfigure = canConfigurePlugin(plugin);
-                                                        const canToggle = localRuntime || user?.role === "admin" ? true : Boolean(state?.canToggle);
+                                                        const isClientBundled = !remote && plugin.source === "bundled";
+                                                        const canToggle = localRuntime || user?.role === "admin" || isClientBundled ? true : Boolean(state?.canToggle);
                                                         const canUninstall = Boolean(remote && remote.source !== "bundled" && remote.source !== "system" && remote.source !== "official");
                                                         return (
                                                             <PluginCard
@@ -505,13 +507,11 @@ export default function PluginsPage() {
                             />
                         )}
 
-                        <Modal
+                        <AppModal
                             className="workspace-modal workspace-modal-wide plugin-settings-modal"
                             title={settingsPlugin ? `${settingsPlugin.manifest.name} 设置` : null}
                             open={Boolean(settingsPlugin)}
-                            centered
                             footer={null}
-                            destroyOnHidden
                             onCancel={() => setSettingsPluginId(null)}
                             styles={{ body: { maxHeight: "min(72vh, 760px)", overflowY: "auto", overscrollBehavior: "contain" } }}
                         >
@@ -570,7 +570,7 @@ export default function PluginsPage() {
                                     </div>
                                 </div>
                             ) : null}
-                        </Modal>
+                        </AppModal>
                         <PluginDetailsModal plugin={detailsPlugin} management={detailsPluginId ? backendPluginById.get(detailsPluginId)?.management : undefined} restoreFocus={detailsRestoreFocus} onClose={() => setDetailsPluginId(null)} />
                         <PluginDevelopmentGuideModal open={guideModalOpen} onClose={() => setGuideModalOpen(false)} />
                         <PluginInstallConfirmModal

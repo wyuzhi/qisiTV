@@ -120,6 +120,12 @@ func enrichBusinessSchemas(catalog *BusinessCatalog) {
 			request = task.DepthCaptureCreateRequest{}
 		case "POST /resources/:id/frames":
 			request = asset.ExtractVideoFramesRequest{}
+		case "POST /resources/:id/crop":
+			request = asset.CropVideoRequest{}
+		case "POST /resources/:id/trim":
+			request = asset.TrimVideoRequest{}
+		case "POST /resources/merge":
+			request = asset.MergeVideosRequest{}
 		case "PUT /workspace/model-config":
 			request = struct {
 				Config           map[string]any `json:"config"`
@@ -147,6 +153,9 @@ func enrichBuiltinBusinessSummaries(t *BusinessTool) {
 	summaries := map[string]string{
 		"POST /resources/:id/frames":          "从视频资源提取首帧、尾帧或指定毫秒画面帧（免费本地 FFmpeg）",
 		"POST /resources/:id/separate-audio":  "将视频资源分离为独立音频与静音视频（免费本地 FFmpeg）",
+		"POST /resources/:id/crop":            "按像素区域裁切视频画面（免费本地 FFmpeg）",
+		"POST /resources/:id/trim":            "按一个或多个时间区间剪辑/分段视频（免费本地 FFmpeg）",
+		"POST /resources/merge":               "按顺序合并多个视频资源为单个 MP4（免费本地 FFmpeg）",
 		"GET /media-upscale/capabilities":     "查询当前可用的图片与视频超分模型能力",
 		"GET /video-subtitle-erase/capabilities": "查询当前可用的视频智能去字幕能力",
 		"GET /canvas-workflows":               "列出画布工作流模板",

@@ -42,6 +42,7 @@ for (const width of [1440, 390]) for (const dark of [false, true]) test(`storage
     const page = await browser.newPage({ viewport: { width, height: 900 } });
     try {
         await page.goto(server.url + (dark ? "?dark" : ""));
+        await page.getByText("高级选项 · 单画布容量与对象存储").click();
         await page.getByRole("button", { name: "配置参考素材对象存储" }).click();
         const secret = page.locator('input[aria-label="Secret Access Key"]');
         await secret.waitFor({ state: "visible" });
@@ -195,6 +196,7 @@ for (const width of [1440, 390])
                 await page.screenshot({ path: import.meta.dir + `/../../output/storage-url-${width}-${dark}.png` });
                 await page.getByRole("button", { name: "添加链接", exact: true }).click();
                 await page.getByText("image:https://cdn.example.com/image.png", { exact: true }).waitFor();
+                await page.getByText("高级选项 · 单画布容量与对象存储").click();
                 await page.getByRole("button", { name: "配置参考素材对象存储" }).click();
                 await page.getByRole("textbox", { name: "S3 端点", exact: true }).fill("https://s3.example.com");
                 await page.getByRole("textbox", { name: "Secret Access Key", exact: true }).fill("fixture-secret");
@@ -230,6 +232,7 @@ test("custom single-canvas capacity limit can be customized or set to unlimited"
     const page = await browser.newPage();
     try {
         await page.goto(String(server.url) + "?reject-canvas-limit");
+        await page.getByText("高级选项 · 单画布容量与对象存储").click();
         await page.getByRole("button", { name: "编辑单画布容量上限" }).click();
         const input = page.getByRole("textbox", { name: "单画布容量上限（MB）" });
         await input.waitFor({ state: "visible" });

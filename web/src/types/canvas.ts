@@ -611,7 +611,7 @@ export type CanvasNodeMetadata = {
         projectId?: string;
     };
     drawingId?: string;
-    drawingEngine?: "excalidraw";
+    drawingEngine?: "sketch" | "excalidraw";
     drawingRevision?: number;
     drawingUpdatedAt?: string;
     drawingPreviewStorageKey?: string;

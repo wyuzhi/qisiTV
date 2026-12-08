@@ -78,6 +78,7 @@ describe("canvas initial static import boundaries", () => {
             "three",
             "@react-three/fiber",
             "@react-three/drei",
+            "@excalidraw/excalidraw",
             "recharts",
             "@reduxjs/toolkit",
             "@tiptap/core",
@@ -96,7 +97,6 @@ describe("canvas initial static import boundaries", () => {
         const forbiddenModules = [
             "components/canvas/canvas-node-emotion-panel.tsx",
             "components/canvas/canvas-node-lighting-dialog.tsx",
-            "components/canvas/nodes/chart-node.tsx",
             "components/canvas/canvas-text-editor-modal.tsx",
             "components/canvas/asset-picker-modal.tsx",
             "components/canvas/canvas-style-picker-modal.tsx",
@@ -114,8 +114,6 @@ describe("canvas initial static import boundaries", () => {
             "components/canvas/video-subtitle-erase-dialog.tsx",
             "components/canvas/canvas-drawing-editor-modal.tsx",
             "components/canvas/canvas-node-upscale-dialog.tsx",
-            "pages/canvas/components/libtv-import-dialog.tsx",
-            "pages/canvas/components/tapnow-import-dialog.tsx",
         ];
         for (const mod of forbiddenModules) {
             expect({ mod, exists: existsSync(path.join(SRC_ROOT, mod)) }).toEqual({ mod, exists: true });

@@ -7,7 +7,7 @@ import { DirectorPreviewComposer } from "@/components/canvas/director/director-p
 import { createDirectorBillboard } from "@/lib/canvas/director/director-scene";
 import { readStyleSheet } from "./helpers/app-styles";
 
-const styles = readStyleSheet("../src/styles/globals.css");
+const styles = readStyleSheet("../src/components/canvas/director/director-workbench.css");
 
 describe("导演台成片预演输入条", () => {
     test("预演提供当前镜头意图输入并把变更写回当前镜头", () => {

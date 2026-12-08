@@ -34,6 +34,7 @@ type UseCanvasRenderModelOptions = {
     infoNodeId: string | null;
     maskEditNodeId: string | null;
     annotationNodeId: string | null;
+    colorGradeNodeId?: string | null;
     splitNodeId: string | null;
     upscaleNodeId: string | null;
     angleNodeId: string | null;
@@ -97,6 +98,7 @@ export function useCanvasRenderModel({
     infoNodeId,
     maskEditNodeId,
     annotationNodeId,
+    colorGradeNodeId = null,
     splitNodeId,
     upscaleNodeId,
     angleNodeId,
@@ -327,6 +329,7 @@ export function useCanvasRenderModel({
     const infoNode = infoNodeId ? nodeById.get(infoNodeId) || null : null;
     const maskEditNode = maskEditNodeId ? nodeById.get(maskEditNodeId) || null : null;
     const annotationNode = annotationNodeId ? nodeById.get(annotationNodeId) || null : null;
+    const colorGradeNode = colorGradeNodeId ? nodeById.get(colorGradeNodeId) || null : null;
     const splitNode = splitNodeId ? nodeById.get(splitNodeId) || null : null;
     const upscaleNode = upscaleNodeId ? nodeById.get(upscaleNodeId) || null : null;
     const angleNode = angleNodeId ? nodeById.get(angleNodeId) || null : null;
@@ -504,6 +507,7 @@ export function useCanvasRenderModel({
         lightingNode,
         emotionNode,
         annotationNode,
+        colorGradeNode,
         batchChildCountById,
         batchMotionById,
         canvasImageNodes,

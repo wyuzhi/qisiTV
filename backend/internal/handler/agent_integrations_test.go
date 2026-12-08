@@ -170,7 +170,7 @@ func (f *fakeIntegrationRunner) RunOutput(ctx context.Context, _ string, args []
 		if !f.present {
 			return "No MCP servers configured.\n", nil
 		}
-		return "NAME    TYPE   STATUS   COMMAND/URL\nbeeftv  stdio  enabled  /fake/beeftv mcp serve\n", nil
+		return "NAME    TYPE   STATUS   COMMAND/URL\nqisitv-engine  stdio  enabled  /fake/qisitv mcp serve\n", nil
 	}
 	return "", nil
 }

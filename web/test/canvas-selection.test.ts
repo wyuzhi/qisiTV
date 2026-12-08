@@ -92,8 +92,9 @@ describe("canvas selection semantics", () => {
         expect(controllerSource).toContain("updateSelectionPreview(screenToCanvas(clientX, clientY), true)");
         expect(canvasSource).toContain('"canvas-cursor-select"');
         expect(canvasSource).not.toContain('"cursor-crosshair"');
-        expect(graphicsSource).toContain('fill: "transparent"');
-        expect(graphicsSource).toContain('dashPattern: [4 / scale, 4 / scale]');
+        expect(graphicsSource).not.toContain("leafer-ui");
+        expect(graphicsSource).not.toContain("fillRect");
+        expect(graphicsSource).toContain("dashPattern: [4 / scale, 4 / scale]");
         expect(globalStyles).toContain(".canvas-cursor-select");
         expect(globalStyles).not.toContain("filter='drop-shadow");
     });

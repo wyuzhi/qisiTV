@@ -33,6 +33,7 @@ export function StorageSettingsPane() {
     const [directoryOpen, setDirectoryOpen] = useState(false);
     const [depthOpen, setDepthOpen] = useState(false);
     const [editingLimit, setEditingLimit] = useState(false);
+    const [advancedOpen, setAdvancedOpen] = useState(false);
     const [usage, setUsage] = useState<DesktopStorageUsage>();
     const [target, setTarget] = useState("");
     const [busy, setBusy] = useState(false);
@@ -249,37 +250,25 @@ export function StorageSettingsPane() {
         <p>{errorSummary}</p>
         {errorDetails.length > 0 && <details><summary>错误详情</summary><p>{errorDetails.join("\n\n")}</p></details>}
     </div>;
+    const showLocalStorageSection = hasNativeStorage || Boolean(usage?.previousDir && binding?.CleanupPreviousStorage) || Boolean(error && !directoryOpen);
     return (
         <div className="storage-settings-sections">
-            <section aria-labelledby="storage-local-title">
-                <h2 id="storage-local-title">本地存储</h2>
-                <div className="storage-list">
-                    {hasNativeStorage && <StorageRow name="工作区目录" value={<>
-                        <span>{usage?.dataDir || (error ? "无法读取目录" : "正在读取…")}</span>
-                        {usage && <small>数据占用 {size(usage.usedBytes)} · 磁盘可用 {size(usage.freeBytes)}</small>}
-                        <small>应用内部数据目录；需要取出图片、视频请使用画布批量下载或下方自动下载</small>
-                    </>} action={<Button size="small" disabled={busy} onClick={() => setDirectoryOpen(true)}>更改目录</Button>} />}
-                    {usage?.previousDir && binding?.CleanupPreviousStorage && <StorageRow name="待清理的原目录"
-                        value={<>{usage.previousDir}<small>{cleanupInterrupted ? "原目录可能已部分清理，请保留当前存储目录。" : `可释放约 ${size(usage.previousBytes || 0)}`}</small></>}
-                        action={<Button size="small" danger disabled={busy} onClick={cleanup} aria-label="清理原目录，释放磁盘空间">清理</Button>} />}
-                    {error && !directoryOpen && errorNotice}
-                    <StorageRow name="单画布容量上限" value={editingLimit ? <div className="storage-limit">
-                        <Input aria-label="单画布容量上限（MB）" autoFocus inputMode="numeric" suffix="MB" value={canvasLimitInput}
-                            onChange={(event) => setCanvasLimitInput(event.target.value)} disabled={savingCanvasLimit}
-                            onPressEnter={() => void applyCanvasLimit(canvasLimitInput)} />
-                        <Button size="small" disabled={savingCanvasLimit} onClick={() => void applyCanvasLimit("0")}>不限制</Button>
-                        <small>当前生效上限：{currentLimit} · 默认 {DEFAULT_CANVAS_DOCUMENT_LIMIT_MB} MB</small>
-                        {canvasLimitError && <p role="alert" className="storage-error">{canvasLimitError}</p>}
-                    </div> : currentLimit} action={editingLimit ? <>
-                        <Button size="small" disabled={savingCanvasLimit} onClick={() => setEditingLimit(false)}>取消</Button>
-                        <Button size="small" type="primary" aria-label="保存容量设置" loading={savingCanvasLimit} onClick={() => void applyCanvasLimit(canvasLimitInput)}>保存</Button>
-                    </> : <Button size="small" aria-label="编辑单画布容量上限" onClick={() => {
-                        setCanvasLimitInput(String(savedCanvasLimit));
-                        setCanvasLimitError("");
-                        setEditingLimit(true);
-                    }}>编辑</Button>} />
-                </div>
-            </section>
+            {showLocalStorageSection ? (
+                <section aria-labelledby="storage-local-title">
+                    <h2 id="storage-local-title">本地存储</h2>
+                    <div className="storage-list">
+                        {hasNativeStorage && <StorageRow name="工作区目录" value={<>
+                            <span>{usage?.dataDir || (error ? "无法读取目录" : "正在读取…")}</span>
+                            {usage && <small>数据占用 {size(usage.usedBytes)} · 磁盘可用 {size(usage.freeBytes)}</small>}
+                            <small>应用内部数据目录；需要取出图片、视频请使用画布批量下载或下方自动下载</small>
+                        </>} action={<Button size="small" disabled={busy} onClick={() => setDirectoryOpen(true)}>更改目录</Button>} />}
+                        {usage?.previousDir && binding?.CleanupPreviousStorage && <StorageRow name="待清理的原目录"
+                            value={<>{usage.previousDir}<small>{cleanupInterrupted ? "原目录可能已部分清理，请保留当前存储目录。" : `可释放约 ${size(usage.previousBytes || 0)}`}</small></>}
+                            action={<Button size="small" danger disabled={busy} onClick={cleanup} aria-label="清理原目录，释放磁盘空间">清理</Button>} />}
+                        {error && !directoryOpen && errorNotice}
+                    </div>
+                </section>
+            ) : null}
             <section aria-labelledby="storage-files-title">
                 <h2 id="storage-files-title">文件与组件</h2>
                 <div className="storage-list">
@@ -323,7 +312,6 @@ export function StorageSettingsPane() {
                             )}
                         </>} />;
                     })()}
-                    <ReferenceStoragePane />
                     {binding?.DepthComponentStatus && <DepthComponentsPanel render={(details, status) => <>
                         <StorageRow name="深度捕捉组件" value={status} action={
                             <Button size="small" aria-label="管理深度捕捉组件" onClick={() => setDepthOpen(true)}>管理</Button>
@@ -332,6 +320,31 @@ export function StorageSettingsPane() {
                     </>} />}
                 </div>
             </section>
+            <details
+                className="account-advanced-details"
+                open={advancedOpen}
+                onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+            >
+                <summary>高级选项 · 单画布容量与对象存储</summary>
+                <div className="account-advanced-details-body storage-list">
+                    <StorageRow name="单画布容量上限" value={editingLimit ? <div className="storage-limit">
+                        <Input aria-label="单画布容量上限（MB）" autoFocus inputMode="numeric" suffix="MB" value={canvasLimitInput}
+                            onChange={(event) => setCanvasLimitInput(event.target.value)} disabled={savingCanvasLimit}
+                            onPressEnter={() => void applyCanvasLimit(canvasLimitInput)} />
+                        <Button size="small" disabled={savingCanvasLimit} onClick={() => void applyCanvasLimit("0")}>不限制</Button>
+                        <small>当前生效上限：{currentLimit} · 默认 {DEFAULT_CANVAS_DOCUMENT_LIMIT_MB} MB</small>
+                        {canvasLimitError && <p role="alert" className="storage-error">{canvasLimitError}</p>}
+                    </div> : currentLimit} action={editingLimit ? <>
+                        <Button size="small" disabled={savingCanvasLimit} onClick={() => setEditingLimit(false)}>取消</Button>
+                        <Button size="small" type="primary" aria-label="保存容量设置" loading={savingCanvasLimit} onClick={() => void applyCanvasLimit(canvasLimitInput)}>保存</Button>
+                    </> : <Button size="small" aria-label="编辑单画布容量上限" onClick={() => {
+                        setCanvasLimitInput(String(savedCanvasLimit));
+                        setCanvasLimitError("");
+                        setEditingLimit(true);
+                    }}>编辑</Button>} />
+                    <ReferenceStoragePane />
+                </div>
+            </details>
             {hasNativeStorage && <DetailDrawer rootClassName="storage-drawer" icon={<HardDrive size={22} />} title="更改工作区目录"
                 open={directoryOpen} busy={busy} onClose={() => { setDirectoryOpen(false); setTarget(""); }}>
                 <div className="storage-detail-sections">

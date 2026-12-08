@@ -153,16 +153,30 @@ test("skill guide modal header aligns with body padding and never clips against 
         await page.goto(server.url.toString());
         await page.waitForTimeout(500);
         if (errors.length) throw new Error(`page errors: ${errors.join("; ")}`);
-        const container = page.locator(".skill-release-dialog .ant-modal-container");
         const title = page.locator(".skill-release-dialog .ant-modal-title");
-        const closeBtn = page.locator(".skill-release-dialog .ant-modal-close");
-        const markdown = page.locator(".skill-release-dialog .skill-release-markdown");
         await title.waitFor({ timeout: 5_000 });
+        await page.waitForFunction(() => {
+            const dialog = document.querySelector(".skill-release-dialog");
+            if (!dialog) return false;
+            const modal = dialog.closest(".ant-modal") ?? dialog;
+            const running = modal.getAnimations({ subtree: true }).some((animation) => animation.playState === "running");
+            return !running && getComputedStyle(modal).transform === "none";
+        }, undefined, { timeout: 5_000 });
 
-        const containerBox = (await container.boundingBox())!;
-        const titleBox = (await title.boundingBox())!;
-        const closeBox = (await closeBtn.boundingBox())!;
-        const markdownBox = (await markdown.boundingBox())!;
+        const { containerBox, titleBox, closeBox, markdownBox } = await page.evaluate(() => {
+            const rect = (selector: string) => {
+                const el = document.querySelector(selector);
+                if (!el) throw new Error(`missing element: ${selector}`);
+                const r = el.getBoundingClientRect();
+                return { x: r.x, y: r.y, width: r.width, height: r.height };
+            };
+            return {
+                containerBox: rect(".skill-release-dialog .ant-modal-container"),
+                titleBox: rect(".skill-release-dialog .ant-modal-title"),
+                closeBox: rect(".skill-release-dialog .ant-modal-close"),
+                markdownBox: rect(".skill-release-dialog .skill-release-markdown"),
+            };
+        });
 
         expect(titleBox.y - containerBox.y).toBeGreaterThanOrEqual(20);
         expect(titleBox.x - containerBox.x).toBeGreaterThanOrEqual(24);
