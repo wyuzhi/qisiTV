@@ -1,6 +1,7 @@
+import { isWebsiteWorkspace } from "@/services/browser-workspace";
 import { create } from "zustand";
 
-export type SettingsModalSection = "general" | "models" | "prompts" | "storage" | "mcp" | "diagnostics";
+export type SettingsModalSection = "general" | "account" | "models" | "prompts" | "storage" | "mcp" | "diagnostics";
 
 export type SettingsDiagnosticsContext = {
     taskId?: string;
@@ -11,7 +12,7 @@ export function normalizeSettingsModalSection(value?: string | null): SettingsMo
     switch (value) {
         case "account":
         case "balance":
-            return "models";
+            return isWebsiteWorkspace() ? "models" : "account";
         case "channels":
         case "models":
             return "models";

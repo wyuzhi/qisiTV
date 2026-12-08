@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 
 import { getAutoDownloadGeneratedMedia, setAutoDownloadGeneratedMedia } from "@/lib/auto-download-preference";
 import { persistCanvasMediaPerformanceMode, readCanvasMediaPerformanceMode } from "@/lib/canvas/canvas-performance-mode";
@@ -61,6 +62,16 @@ export function readInitialWorkspacePreferences(): WorkspacePreferences {
         imageReversePrompt: getCustomReversePrompt("image") || "",
         videoReversePrompt: getCustomReversePrompt("video") || "",
         localWhisperBaseUrl: "",
+    };
+}
+
+function browserSettingsSnapshot(preferences: WorkspacePreferences, revision: number): WorkspaceSettingsSnapshot {
+    return {
+        preferences, revision,
+        autoDownload: { enabled: preferences.autoDownloadEnabled, directory: "", defaultDirectory: "", available: false, backendManaged: false },
+        networkProxy: { mode: "system", effectiveMode: "browser", autoConfigOnly: true },
+        canvasDocumentLimitMB: 0,
+        defaultModels: { available: false },
     };
 }
 
@@ -225,6 +236,11 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
     },
 
     hydrateFromBackend: async (signal) => {
+        if (isBrowserWorkspace()) {
+            const snapshot = browserSettingsSnapshot(readInitialWorkspacePreferences(), get().revision);
+            get().applySnapshot(snapshot);
+            return snapshot;
+        }
         try {
             const snapshot = await getWorkspaceSettings(signal);
             if (signal?.aborted) return null;
@@ -253,6 +269,8 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
     },
 
     updateSettings: async (patch) => {
+        if (isBrowserWorkspace() && (patch.autoDownloadDirectory !== undefined || patch.canvasDocumentLimitMB !== undefined
+            || patch.networkProxyMode !== undefined || patch.localWhisperBaseUrl !== undefined || patch.defaultModels !== undefined)) return null;
         const previous = get().preferences;
         const optimistic: WorkspacePreferences = {
             ...previous,
@@ -275,6 +293,11 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
             ...(patch.videoReversePrompt !== undefined ? { videoReversePrompt: patch.videoReversePrompt } : {}),
             ...(patch.localWhisperBaseUrl !== undefined ? { localWhisperBaseUrl: patch.localWhisperBaseUrl } : {}),
         };
+        if (isBrowserWorkspace()) {
+            const snapshot = browserSettingsSnapshot(optimistic, get().revision + 1);
+            get().applySnapshot(snapshot);
+            return snapshot;
+        }
         applyPreferencesToLocalCaches(optimistic);
         set({ preferences: optimistic });
         try {

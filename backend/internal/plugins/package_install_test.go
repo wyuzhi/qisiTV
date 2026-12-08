@@ -631,26 +631,16 @@ func TestBundledPluginDirsManifestAndDesktopAgentHostResolution(t *testing.T) {
 
 			// Simulate a desktop install where plugin-packages contains only flat *.beeftv-plugin files.
 			flatOfficialDir := t.TempDir()
-			entries, err := os.ReadDir(repoPluginPackages)
+			archives, err := protocol.OfficialPackagePaths(repoPluginPackages)
+			if err != nil || len(archives) == 0 {
+				t.Fatalf("no shipped protocol archives: %v", err)
+			}
+			data, err := os.ReadFile(archives[0])
 			if err != nil {
 				t.Fatal(err)
 			}
-			copiedArchive := false
-			for _, entry := range entries {
-				if !entry.IsDir() && strings.HasSuffix(entry.Name(), protocol.PluginPackageExtension) {
-					data, err := os.ReadFile(filepath.Join(repoPluginPackages, entry.Name()))
-					if err != nil {
-						t.Fatal(err)
-					}
-					if err := os.WriteFile(filepath.Join(flatOfficialDir, entry.Name()), data, 0o644); err != nil {
-						t.Fatal(err)
-					}
-					copiedArchive = true
-					break
-				}
-			}
-			if !copiedArchive {
-				t.Fatal("no *.beeftv-plugin archive found in plugin-packages")
+			if err := os.WriteFile(filepath.Join(flatOfficialDir, filepath.Base(archives[0])), data, 0o644); err != nil {
+				t.Fatal(err)
 			}
 			t.Setenv("CANVAS_OFFICIAL_PLUGIN_DIR", flatOfficialDir)
 

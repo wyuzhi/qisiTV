@@ -22,7 +22,7 @@ export function WorkspaceSidebarAccount({ collapsed }: { collapsed: boolean }) {
 
     const handleClick = () => {
         if (hostMounted) {
-            openSettings("models");
+            openSettings("account");
             return;
         }
         setLocalOpen(true);
@@ -52,7 +52,7 @@ export function WorkspaceSidebarAccount({ collapsed }: { collapsed: boolean }) {
     return (
         <>
             {collapsed ? <WorkspaceSidebarTooltip title={ariaLabel}>{button}</WorkspaceSidebarTooltip> : button}
-            {!hostMounted ? <AccountSettingsModal open={localOpen} initialSection="models" onClose={() => setLocalOpen(false)} /> : null}
+            {!hostMounted ? <AccountSettingsModal open={localOpen} initialSection="account" onClose={() => setLocalOpen(false)} /> : null}
         </>
     );
 }

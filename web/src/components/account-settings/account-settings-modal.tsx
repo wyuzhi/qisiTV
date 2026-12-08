@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from "react";
-import { Skeleton } from "antd";
-import { Bug, Database, FileText, HardDrive, Plug, SlidersHorizontal } from "lucide-react";
+import { Button, Skeleton } from "antd";
+import { Bug, Database, FileText, HardDrive, Plug, SlidersHorizontal, UserRound } from "lucide-react";
 
+import { useBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
 import { Kbd } from "@/components/ui/base/kbd";
 import { AppModal } from "@/components/ui/product/app-modal";
-import { isBrowserWorkspace } from "@/services/browser-workspace";
+import { isBrowserWorkspace, isWebsiteWorkspace } from "@/services/browser-workspace";
 import { getSettingsShortcutLabel } from "@/lib/settings-navigation";
 import DiagnosticsPanel from "@/pages/settings/diagnostics-panel";
 import { ModelDefaultGrid } from "@/pages/settings/model-default-grid";
@@ -14,6 +15,7 @@ import {
     type SettingsDiagnosticsContext,
     type SettingsModalSection,
 } from "@/stores/use-settings-modal-store";
+import { AccountBalancePane } from "./account-balance-pane";
 import { GeneralSettingsPane } from "./general-settings-pane";
 import "./account-settings.css";
 
@@ -41,6 +43,7 @@ export const SETTINGS_NAV_GROUPS: readonly SettingsNavGroup[] = [
         heading: "基础",
         items: [
             { id: "general", label: "通用设置", icon: SlidersHorizontal },
+            ...(!isWebsiteWorkspace() ? [{ id: "account" as const, label: "账号与余额", icon: UserRound }] : []),
         ],
     },
     {
@@ -98,6 +101,7 @@ export function AccountSettingsModal({
     const contentRef = useRef<HTMLElement>(null);
     const prevOpenRef = useRef(false);
     const config = useEffectiveConfig();
+    const { connection, syncing, catalogSyncFailed, retryCatalog, busy } = useBeefTVConnection();
     const updateConfig = useConfigStore((state) => state.updateConfig);
 
     useEffect(() => {
@@ -167,8 +171,27 @@ export function AccountSettingsModal({
                     </div>
 
 
+                    {active === "account" && !isWebsiteWorkspace() ? <AccountBalancePane /> : null}
+
                     {active === "models" ? (
                         <div className="account-settings-models-pane">
+                            {!isWebsiteWorkspace() && (syncing || catalogSyncFailed || connection?.state === "connected") ? (
+                                <div className="account-setting-row account-model-connection">
+                                    <div>
+                                        <h3>Topaz 算力服务</h3>
+                                        <p role="status">
+                                            {syncing
+                                                ? "正在同步模型…"
+                                                : catalogSyncFailed
+                                                    ? "模型同步失败"
+                                                    : "已连接，模型已同步到本地"}
+                                        </p>
+                                    </div>
+                                    {catalogSyncFailed ? (
+                                        <Button loading={busy} onClick={() => void retryCatalog()}>重试同步</Button>
+                                    ) : null}
+                                </div>
+                            ) : null}
                             <Suspense fallback={<SettingsPaneFallback />}>
                                 <ChannelSettingsPane embedded />
                             </Suspense>
@@ -193,7 +216,7 @@ export function AccountSettingsModal({
                     {active === "storage" ? (
                         <Suspense fallback={<SettingsPaneFallback />}>
                             <div className="account-settings-embedded-pane">
-                                <StorageSettingsPane />
+                                {isBrowserWorkspace() ? <LocalSetupPage /> : <StorageSettingsPane />}
                             </div>
                         </Suspense>
                     ) : null}

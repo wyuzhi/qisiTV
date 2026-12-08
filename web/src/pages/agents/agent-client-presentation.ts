@@ -32,12 +32,12 @@ const kindSummaries: Record<AgentClientKind, string> = {
 
 const modeLabels: Record<AgentClientMode, string> = {
     "read-only": "旧版只读连接",
-    "read-write": "全部创作工具",
+    "read-write": "读写画布",
 };
 
 const modeSummaries: Record<AgentClientMode, string> = {
-    "read-only": "此连接保持只读；重新连接后可使用全部创作工具。",
-    "read-write": "可使用 qisiTV 的全部创作工具，操作审批由连接的 Agent 负责。",
+    "read-only": "此连接保持只读。需要编辑画布时请重新连接。",
+    "read-write": "可以读取和编辑画布。付费生成受 qisiTV 的外部工具设置限制。",
 };
 
 export function agentClientKindLabel(kind: AgentClientKind | string) {

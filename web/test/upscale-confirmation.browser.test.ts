@@ -6,6 +6,7 @@ let browser: Browser;
 let page: Page;
 let server: ReturnType<typeof Bun.serve>;
 let creates: Record<string, unknown>[] = [];
+let estimates: Record<string, unknown>[] = [];
 
 beforeAll(async () => {
     const build = await Bun.build({ entrypoints: [import.meta.dir + "/fixtures/upscale-confirmation-harness.tsx"], target: "browser", define: { "import.meta.env": "{}", "process.env.NODE_ENV": '"production"' }, plugins: [{ name: "source-alias", setup(builder) {
@@ -26,11 +27,13 @@ beforeAll(async () => {
     server = Bun.serve({ port: 0, async fetch(request) {
         const path = new URL(request.url).pathname;
         if (path === "/harness.js") return new Response(script, { headers: { "Content-Type": "text/javascript" } });
-        if (path === "/api/media-upscale/capabilities") return Response.json({ code: 0, data: { cloudProcessing: true, maxVideoDurationMs: 300000, modes: [{ mediaType: "image", mode: "precision", models: ["Standard V2"], scales: [1, 2, 3, 4], outputFormats: ["png", "jpeg"] }, { mediaType: "image", mode: "likeai", provider: "likeai", models: ["huoshan_image_super_resolution"], scales: [1], outputFormats: [] }] } });
-        if (path === "/api/media-upscale/estimate" && (await request.json()).mode === "likeai") {
-            return Response.json({ code: 0, data: { mediaType: "image", source: { width: 100, height: 100 }, output: {}, currency: "CNY", reservation: 0, priceKnown: false, provider: "likeai", generationSubmitted: false, cloudProcessing: true } });
+        if (path === "/api/media-upscale/capabilities") return Response.json({ code: 0, data: { cloudProcessing: true, maxVideoDurationMs: 300000, modes: [{ mediaType: "image", mode: "precision", models: ["Standard V2"], modelOptions: [{ id: "topaz-standard-v2", label: "Standard V2" }], scales: [1, 2, 3, 4], outputFormats: ["png", "jpeg"] }, { mediaType: "video", mode: "generative", models: ["tencent-video-enhance-seedance2"], modelOptions: [{ id: "tencent-video-enhance-seedance2", label: "Seedance2", billingMode: "mps_video_seconds" }], scales: [1, 2, 3, 4], outputFormats: ["mp4"] }, { mediaType: "image", mode: "likeai", provider: "likeai", models: ["huoshan_image_super_resolution"], scales: [1], outputFormats: [] }] } });
+        if (path === "/api/media-upscale/estimate") {
+            const params = await request.json() as Record<string, unknown>;
+            estimates.push(params);
+            if (params.mode === "likeai") return Response.json({ code: 0, data: { mediaType: "image", source: { width: 100, height: 100 }, output: {}, currency: "CNY", reservation: 0, priceKnown: false, provider: "likeai", generationSubmitted: false, cloudProcessing: true } });
+            return Response.json({ code: 0, data: { mediaType: "image", source: { width: 100, height: 100 }, output: { width: 200, height: 200 }, currency: "CNY", reservation: 1.25, generationSubmitted: false, cloudProcessing: true } });
         }
-        if (path === "/api/media-upscale/estimate") return Response.json({ code: 0, data: { mediaType: "image", source: { width: 100, height: 100 }, output: { width: 200, height: 200 }, currency: "CNY", reservation: 1.25, generationSubmitted: false, cloudProcessing: true } });
         if (path.startsWith("/api/tasks/by-operation/")) return Response.json({ code: 404, msg: "not found" }, { status: 404 });
         if (path === "/api/media-upscale/tasks") {
             creates.push(await request.json() as Record<string, unknown>);
@@ -42,7 +45,7 @@ beforeAll(async () => {
     const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((path): path is string => Boolean(path && existsSync(path)));
     browser = await chromium.launch({ executablePath, headless: true });
 }, 30_000);
-beforeEach(async () => { await page?.close(); creates = []; page = await browser.newPage({ viewport: { width: 390, height: 844 } }); });
+beforeEach(async () => { await page?.close(); creates = []; estimates = []; page = await browser.newPage({ viewport: { width: 390, height: 844 } }); });
 afterAll(async () => { await browser?.close(); server?.stop(true); });
 
 test("a connected Topaz service can cancel CNY confirmation without creating a task", async () => {
@@ -287,4 +290,93 @@ test("fallback video model without mps billing omits targetShortEdge, and image-
     const snapshot = JSON.parse(await page.locator("#snapshot").innerText());
     const processor = snapshot.nodes.find((node: { id: string }) => node.id === "processor");
     expect(processor.metadata.upscale.videoTargetShortEdge).toBeUndefined();
+}, 12_000);
+
+test("a timed-out model lookup recovers automatically before allowing submission", async () => {
+    let lookups = 0;
+    await page.route("**/api/media-upscale/capabilities", route => {
+        lookups++;
+        return lookups === 1 ? route.abort("timedout") : route.continue();
+    });
+    await page.goto(server.url.toString());
+    await page.getByText("预计先扣 ¥1.25", { exact: true }).waitFor({ timeout: 5_000 });
+    expect(lookups).toBe(2);
+    expect(await page.getByRole("button", { name: "开始批量超分", exact: true }).isEnabled()).toBe(true);
+    expect(creates).toHaveLength(0);
+}, 12_000);
+
+
+test("retries an unavailable model list in place without submitting a paid task", async () => {
+    let available = false;
+    await page.route("**/api/media-upscale/capabilities", route => available
+        ? route.continue()
+        : route.fulfill({ status: 503, json: { code: 503, msg: "model list unavailable" } }));
+    await page.goto(server.url.toString());
+    const retry = page.getByRole("button", { name: "重试加载模型", exact: true });
+    await retry.waitFor({ timeout: 5_000 });
+    const start = page.getByRole("button", { name: "开始批量超分", exact: true });
+    expect(await start.isEnabled()).toBe(false);
+    available = true;
+    await retry.click();
+    await page.getByText("预计先扣 ¥1.25", { exact: true }).waitFor();
+    expect(await start.isEnabled()).toBe(true);
+    expect(creates).toHaveLength(0);
+}, 12_000);
+
+
+test("a failed submit-time estimate stops before creating a paid task", async () => {
+    await page.goto(server.url.toString());
+    await page.getByText("预计先扣 ¥1.25", { exact: true }).waitFor();
+    await page.route("**/api/media-upscale/estimate", route =>
+        route.fulfill({ status: 503, json: { code: 503, msg: "费用服务暂不可用" } }));
+    await page.getByRole("button", { name: "开始批量超分", exact: true }).click();
+    await page.waitForFunction(() => document.getElementById("snapshot")?.textContent?.includes("费用服务暂不可用"));
+    expect(creates).toHaveLength(0);
+    expect(JSON.parse(await page.locator("#snapshot").innerText()).nodes).toHaveLength(2);
+}, 15_000);
+
+
+test("a definitively failed batch can start a new operation after changing settings", async () => {
+    let firstOperation: string | undefined;
+    await page.route("**/api/media-upscale/tasks", route => {
+        if (firstOperation) return route.continue();
+        firstOperation = route.request().postDataJSON().clientOperationId;
+        return route.fulfill({ json: { code: 0, data: { id: "failed-task", status: "failed", outcome: { phase: "failed", regenerate: "allowed", reason: "task_failed" } } } });
+    });
+    await page.goto(server.url.toString());
+    await page.getByRole("button", { name: "开始批量超分", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "确认超分", exact: true }).click();
+    await page.waitForFunction(() => JSON.parse(document.getElementById("snapshot")!.textContent!).observed === "failed-task");
+    await page.getByLabel("图片输出尺寸").click({ timeout: 2000 });
+    await page.getByText("4K", { exact: true }).click();
+    await page.getByRole("button", { name: "开始新批次", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "确认超分", exact: true }).click();
+    await page.waitForFunction(() => JSON.parse(document.getElementById("snapshot")!.textContent!).observed === "original-task");
+    expect(creates).toHaveLength(1);
+    expect(creates[0].scale).toBe(4);
+    expect(creates[0].clientOperationId).not.toBe(firstOperation);
+}, 12_000);
+
+
+test("mixed media waits for every quote and displays the total before submitting", async () => {
+    let release!: () => void;
+    const prepared = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/media-upscale/estimate", async route => {
+        if (route.request().postDataJSON().resourceId === "prepared-source") await prepared;
+        await route.continue();
+    });
+    await page.goto(server.url + "?mixed");
+    const submit = page.getByRole("button", { name: "开始批量超分", exact: true });
+    await page.getByText("正在估价…", { exact: true }).waitFor();
+    expect(await submit.isEnabled()).toBe(false);
+    expect(await page.getByText("预计先扣 ¥1.25", { exact: true }).count()).toBe(0);
+    release();
+    await page.getByText("预计先扣 ¥2.50", { exact: true }).waitFor();
+    expect(creates).toHaveLength(0);
+    await submit.click();
+    await page.getByRole("dialog").getByRole("button", { name: "确认超分", exact: true }).click();
+    await page.waitForFunction(() => JSON.parse(document.getElementById("snapshot")!.textContent!).nodes.length === 5);
+    await page.waitForFunction(() => JSON.parse(document.getElementById("snapshot")!.textContent!).nodes
+        .find((node: { id: string }) => node.id === "processor").metadata.upscaleBatch.items.every((item: { status: string }) => item.status === "accepted"));
+    expect(creates.map(task => task.resourceId).sort()).toEqual(["owned-source", "prepared-source"]);
 }, 12_000);

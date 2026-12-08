@@ -221,6 +221,7 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
                     }}
                 />
             </div>
+            {!isBrowserWorkspace() ? <>
             <div className="account-setting-row">
                 <div>
                     <h3>网络代理</h3>
@@ -245,7 +246,7 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
                     />
                 )}
             </div>
-            {!isBrowserWorkspace() && <AccountWebSearchRow enabled={active} />}
+            <AccountWebSearchRow enabled={active} />
             <div className="account-setting-row">
                 <div className="min-w-0 flex-1">
                     <h3>本地 Whisper 字幕服务</h3>
@@ -285,6 +286,7 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
                     ) : null}
                 </div>
             </div>
+            </> : null}
             <div className="account-setting-row">
                 <div>
                     <h3>版本与更新日志</h3>

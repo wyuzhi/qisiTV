@@ -18,12 +18,12 @@ const (
 )
 
 func TestOfficialProtocolPackagesAreSelfContainedDeclarativePlugins(t *testing.T) {
-	paths, err := filepath.Glob(filepath.Join("..", "..", "..", "plugin-packages", "*.qisitv-plugin"))
+	paths, err := OfficialPackagePaths(filepath.Join("..", "..", "..", "plugin-packages"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) != 45 {
-		t.Fatalf("official protocol packages = %d, want 45", len(paths))
+	if len(paths) != 46 {
+		t.Fatalf("official protocol packages = %d, want 46", len(paths))
 	}
 	providerOwners := map[string]string{}
 	for _, path := range paths {

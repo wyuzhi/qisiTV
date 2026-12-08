@@ -128,7 +128,7 @@ export default function SettingsPage() {
         storage: (
             <SettingsPane>
                 <PageHeader title="存储与缓存" />
-                <StorageSettingsPane />
+                {isBrowserWorkspace() ? <LocalSetupPage /> : <StorageSettingsPane />}
             </SettingsPane>
         ),
         mcp: (

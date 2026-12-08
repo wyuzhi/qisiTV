@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"qisitv/backend/internal/protocol"
 )
 
 func capturePluginCommand(t *testing.T, args ...string) (map[string]any, error) {
@@ -65,12 +67,11 @@ func TestPluginValidateReportsTheBrokenField(t *testing.T) {
 
 func TestPluginValidateAcceptsEveryShippedInterface(t *testing.T) {
 	root := filepath.Join("..", "..", "..", "plugin-packages")
-	manifests, err := filepath.Glob(filepath.Join(root, "*", "manifest.json"))
-	if err != nil || len(manifests) == 0 {
+	paths, err := protocol.OfficialPackagePaths(root)
+	if err != nil || len(paths) == 0 {
 		t.Fatalf("no protocol manifests to ship: %v", err)
 	}
-	for _, manifest := range manifests {
-		path := filepath.Join(root, filepath.Base(filepath.Dir(manifest))+".qisitv-plugin")
+	for _, path := range paths {
 		if _, err := capturePluginCommand(t, "validate", path); err != nil {
 			t.Fatalf("%s: %v", filepath.Base(path), err)
 		}

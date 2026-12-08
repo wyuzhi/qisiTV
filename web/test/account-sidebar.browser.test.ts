@@ -881,17 +881,15 @@ test("sidebar exposes explicit Settings entry opening General/Proxy directly and
         const menu = page.locator(".app-workspace-help-menu");
         await menu.waitFor();
         for (const [name, href] of [
-            ["新手教程", "https://beeftv.cn/help/videos/"],
-            ["使用文档", "https://docs.beeftv.cn/"],
-            ["BeefTV 官网", "https://beeftv.cn/"],
-            ["GitHub 仓库", "https://github.com/glanderness/BeefTV"],
-            ["官方 X 账号", "https://x.com/beefnoode"],
+            ["使用文档", "https://github.com/wyuzhi/qisiTV#readme"],
+            ["起司主页", "https://cheeser.link/"],
+            ["GitHub 仓库", "https://github.com/wyuzhi/qisiTV"],
+            ["反馈问题", "https://github.com/wyuzhi/qisiTV/issues"],
         ] as const) {
             const link = menu.getByRole("menuitem", { name });
             expect(await link.getAttribute("href")).toBe(href);
         }
-        await menu.getByRole("menuitem", { name: "微信联系与反馈群" }).click();
-        await menu.getByAltText("个人微信二维码").waitFor();
+        expect(await menu.getByRole("menuitem", { name: "新手教程" }).count()).toBe(1);
         expect(await menu.getByRole("button", { name: /导出诊断包/ }).count()).toBe(0);
     } finally {
         await page.close();

@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
 import { getAutoDownloadGeneratedMedia } from "../src/lib/auto-download-preference";
 import { getCustomReversePrompt } from "../src/lib/reverse-prompt-preference";
 import { getTaskCompletionSoundEnabled, getTaskCompletionSoundPreset, getTaskCompletionSoundVolume } from "../src/lib/task-completion-sound";
 import { scopedLocalStorage } from "../src/lib/user-scope";
 import { isApplyingExternalModelConfig } from "../src/services/model-config-repository";
+import * as browserWorkspace from "../src/services/browser-workspace";
 import { apiClient } from "../src/services/api/request";
 import type { WorkspaceSettingsSnapshot } from "../src/services/api/workspace-settings";
 import { useConfigStore } from "../src/stores/use-config-store";
@@ -108,6 +109,24 @@ describe("useWorkspaceSettingsStore", () => {
         useConfigStore.getState().updateConfig("videoModel", initialVideoModel);
         (globalThis as Record<string, unknown>).window = originalWindow;
         (globalThis as Record<string, unknown>).localStorage = originalLocalStorage;
+    });
+
+    test("browser canvas preferences persist on this device without an engine", async () => {
+        const workspace = spyOn(browserWorkspace, "isBrowserWorkspace").mockReturnValue(true);
+        try {
+            const store = useWorkspaceSettingsStore.getState;
+            await store().hydrateFromBackend();
+            const saved = await store().updateSettings({ canvasShowConnections: false, canvasMinimap: true });
+            expect(saved?.autoDownload.backendManaged).toBe(false);
+            expect(scopedLocalStorage.getItem("canvas:show-connections")).toBe("0");
+            expect(scopedLocalStorage.getItem("canvas:minimap")).toBe("1");
+            const reloaded = await store().hydrateFromBackend();
+            expect(reloaded?.preferences.canvasShowConnections).toBe(false);
+            expect(reloaded?.preferences.canvasMinimap).toBe(true);
+            expect(await store().updateSettings({ networkProxyMode: "direct" })).toBeNull();
+        } finally {
+            workspace.mockRestore();
+        }
     });
 
     test("applySnapshot syncs all local caches, default models, and ignores stale revisions", () => {

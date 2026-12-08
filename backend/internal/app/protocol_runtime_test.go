@@ -28,7 +28,7 @@ func TestPluginViewIncludesDocumentationForEveryOfficialProtocol(t *testing.T) {
 	for _, plugin := range plugins {
 		pluginsByID[plugin.Manifest.ID] = plugin
 	}
-	packages, err := filepath.Glob(filepath.Join("..", "..", "..", "plugin-packages", "*.qisitv-plugin"))
+	packages, err := protocol.OfficialPackagePaths(filepath.Join("..", "..", "..", "plugin-packages"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -53,29 +53,27 @@ func (c *Runtime) reconcileBuiltIns(stored []RegistryRecord) ([]RegistryRecord, 
 	if err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(officialDir)
+	archives, err := protocol.OfficialPackagePaths(officialDir)
 	if err != nil {
 		return nil, fmt.Errorf("读取官方插件目录失败：%w", err)
 	}
-	builtInIDs := make(map[string]struct{}, len(entries)+2)
+	builtInIDs := make(map[string]struct{}, len(archives)+2)
 	// IDs the shipped packages resolve, aliases included. A removed package
 	// whose IDs all resolve here has been merged into a shipped one.
-	shippedResolvable := make(map[string]string, len(entries)*2)
+	shippedResolvable := make(map[string]string, len(archives)*2)
 	// One inventory read serves every decision below: which shipped plugin may
 	// not be overwritten yet, and which removed plugin must be kept.
 	snapshot := c.snapshotReferences()
 	retained := make(map[string]*RetentionView)
-	for _, entry := range entries {
-		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), protocol.PluginPackageExtension) {
-			continue
-		}
-		packageData, err := os.ReadFile(filepath.Join(officialDir, entry.Name()))
+	for _, archive := range archives {
+		name := filepath.Base(archive)
+		packageData, err := os.ReadFile(archive)
 		if err != nil {
-			return nil, fmt.Errorf("读取官方插件包 %s：%w", entry.Name(), err)
+			return nil, fmt.Errorf("读取官方插件包 %s：%w", name, err)
 		}
 		pkg, err := parseOfficialPluginPackage(packageData)
 		if err != nil {
-			return nil, fmt.Errorf("校验官方插件包 %s：%w", entry.Name(), err)
+			return nil, fmt.Errorf("校验官方插件包 %s：%w", name, err)
 		}
 		if _, err := protocol.LoadInstalledProviders(pkg.ManifestRaw); err != nil {
 			return nil, fmt.Errorf("加载官方插件 %q：%w", pkg.Manifest.Metadata.ID, err)
@@ -104,7 +102,7 @@ func (c *Runtime) reconcileBuiltIns(stored []RegistryRecord) ([]RegistryRecord, 
 		packageName := hash + protocol.PluginPackageExtension
 		now := time.Now().UTC()
 		next := RegistryRecord{
-			ID: id, Raw: manifestData, Source: OriginOfficial, FileName: entry.Name(),
+			ID: id, Raw: manifestData, Source: OriginOfficial, FileName: name,
 			PackagePath: packageName, PackageSHA256: hash, InstalledAt: now, UpdatedAt: now,
 		}
 		next.LoadError, next.LoadErrorStage = retainedLoadError(record, next)

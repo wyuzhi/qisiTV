@@ -1,3 +1,4 @@
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { App } from "antd";
@@ -74,7 +75,7 @@ export function ClientRootInit({ children }: { children: ReactNode }) {
         const controller = new AbortController();
         // 先完成启动水合与一次性本地迁移，再建立 SSE 订阅，避免初始 ready 事件竞态覆盖未迁移的本地偏好。
         void useWorkspaceSettingsStore.getState().hydrateFromBackend(controller.signal).finally(() => {
-            if (cancelled) return;
+            if (cancelled || isBrowserWorkspace()) return;
             unsubscribe = subscribeWorkspaceSettingsEvents({
                 onSnapshot: (snapshot, meta) => {
                     useWorkspaceSettingsStore.getState().applySnapshot(snapshot, {
