@@ -29,6 +29,7 @@ type PatchField struct {
 	Order       int
 	Description string
 	MaxRunes    int
+	Clearable   bool
 }
 
 // Descriptor is the server-owned canvas contract. Agent tools, creation,
@@ -97,6 +98,9 @@ func (d Descriptor) ValidatePatch(patch map[string]any) error {
 		if !allowed {
 			return fmt.Errorf("%s 节点不支持更新字段 %s", d.Label, key)
 		}
+		if value == nil && field.Clearable {
+			continue
+		}
 		switch field.Kind {
 		case "string":
 			text, ok := value.(string)
@@ -128,6 +132,10 @@ func (d Descriptor) ApplyPatch(node map[string]any, patch map[string]any) error 
 	for key, value := range patch {
 		field := d.PatchFields[key]
 		parts := strings.Split(field.Path, ".")
+		if value == nil && field.Clearable {
+			deletePatchPath(node, parts)
+			continue
+		}
 		target := node
 		for _, part := range parts[:len(parts)-1] {
 			child, ok := target[part].(map[string]any)
@@ -140,6 +148,34 @@ func (d Descriptor) ApplyPatch(node map[string]any, patch map[string]any) error 
 		target[parts[len(parts)-1]] = value
 	}
 	return nil
+}
+
+func deletePatchPath(root map[string]any, parts []string) {
+	if len(parts) == 0 || root == nil {
+		return
+	}
+	parents := make([]map[string]any, 0, len(parts))
+	keys := make([]string, 0, len(parts))
+	cur := root
+	for _, part := range parts[:len(parts)-1] {
+		next, ok := cur[part].(map[string]any)
+		if !ok {
+			return
+		}
+		parents = append(parents, cur)
+		keys = append(keys, part)
+		cur = next
+	}
+	delete(cur, parts[len(parts)-1])
+	// 清理 metadata 下的空嵌套对象（如清空 videoH3Options 全部子项后），保留顶层 metadata 本身。
+	for i := len(parents) - 1; i >= 1; i-- {
+		child, ok := parents[i][keys[i]].(map[string]any)
+		if ok && len(child) == 0 {
+			delete(parents[i], keys[i])
+		} else {
+			break
+		}
+	}
 }
 
 func (d Descriptor) ValidateConnection(fromKind string) error {

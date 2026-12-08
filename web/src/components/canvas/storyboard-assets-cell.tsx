@@ -1,4 +1,5 @@
-import { Modal, Popover } from "antd";
+import { Popover } from "antd";
+import { AppModal } from "@/components/ui/product/app-modal";
 import { useEffect, useMemo, useState } from "react";
 import { useStore } from "zustand";
 import { Check, Image as ImageIcon, Music2, Play, UserRound, X } from "lucide-react";
@@ -344,7 +345,7 @@ export function AssetPreviewModal({ node, onClose }: { node: CanvasNodeData | nu
     const videoPlayback = useResourceVideoPlayback(videoStorageKey, videoFallback, Boolean(isVideo && (videoStorageKey || videoFallback)));
     const source = useNodeMediaSource(isVideo ? null : node);
     return (
-        <Modal title={node?.title || "资产预览"} open={Boolean(node)} onCancel={onClose} footer={null} width={880} centered destroyOnHidden>
+        <AppModal title={node?.title || "资产预览"} open={Boolean(node)} onCancel={onClose} footer={null} width={880}>
             {node ? (
                 <div className="grid min-h-56 place-items-center overflow-hidden rounded-lg bg-black/[0.035] p-3 dark:bg-white/[0.035]" data-canvas-no-zoom>
                     {isVideo ? (
@@ -365,7 +366,7 @@ export function AssetPreviewModal({ node, onClose }: { node: CanvasNodeData | nu
                             : <span className="text-sm text-foreground/45">当前资产没有可预览的媒体内容</span>}
                 </div>
             ) : null}
-        </Modal>
+        </AppModal>
     );
 }
 

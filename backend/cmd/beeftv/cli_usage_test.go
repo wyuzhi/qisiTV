@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -349,5 +350,45 @@ func TestApproveOrdersAndClientApprovalFlag(t *testing.T) {
 	}
 	if lastPath != "/ops/canvas.create" || lastBody["opId"] != "op-create-1" {
 		t.Fatalf("canvas create request = path:%q body:%+v", lastPath, lastBody)
+	}
+}
+
+func TestWorkspaceResponseSizeLimitAndOversizedHint(t *testing.T) {
+	if maxWorkspaceResponseBytes != 128<<20 {
+		t.Fatalf("maxWorkspaceResponseBytes = %d, want %d (128 MiB)", maxWorkspaceResponseBytes, 128<<20)
+	}
+
+	// A 25 MiB response (exceeding the legacy 24 MiB ceiling) must succeed under the 128 MiB limit.
+	largeValue := strings.Repeat("x", 25<<20)
+	largeEnvelope := `{"code":0,"data":{"blob":"` + largeValue + `"},"msg":"ok"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(largeEnvelope))
+	}))
+	defer server.Close()
+	t.Setenv("BEEFTV_BASE_URL", server.URL)
+	t.Setenv("BEEFTV_OWNER_TOKEN", "owner-token-for-test")
+
+	c, err := newClient()
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := c.do(t.Context(), http.MethodGet, "/ops", nil)
+	if err != nil {
+		t.Fatalf("expected 25 MiB workspace response to succeed, got %v", err)
+	}
+	if len(raw) < 25<<20 {
+		t.Fatalf("unexpected truncated payload length: %d", len(raw))
+	}
+
+	// Exceeding the configured ceiling must return response_too_large and suggest canvas.digest / canvas.nodes.get.
+	c.maxResponseBytes = 1 << 20
+	_, err = c.do(t.Context(), http.MethodGet, "/ops", nil)
+	cliErr, ok := err.(*cliError)
+	if !ok || cliErr.reason != "response_too_large" {
+		t.Fatalf("expected response_too_large error, got %v", err)
+	}
+	if !strings.Contains(cliErr.msg, "canvas.digest") || !strings.Contains(cliErr.msg, "canvas.nodes.get") {
+		t.Fatalf("response_too_large hint must suggest canvas.digest and canvas.nodes.get, got %q", cliErr.msg)
 	}
 }

@@ -4,14 +4,17 @@ import { seedanceReferenceLabel } from "@/lib/seedance-video";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 import { CanvasNodeType, type CanvasConnection, type CanvasGenerationMode, type CanvasNodeData } from "@/types/canvas";
-import { canvasGenerationMentionMatches, canonicalizeCanvasMediaSlotKind, hasCanvasMentionBoundary as hasMentionBoundary, getGenerationResourceNodes, getContextResourceNodes, getMentionResourceNodes } from "@/lib/canvas/canvas-resource-references";
+import { canvasGenerationMentionMatches, canonicalizeCanvasMediaSlotKind, hasCanvasMentionBoundary as hasMentionBoundary, getGenerationResourceNodes, getContextResourceNodes, getMentionResourceNodes, referencedExternalAssetIdsInPrompt } from "@/lib/canvas/canvas-resource-references";
+import { getExternalAssetSnapshot } from "@/hooks/use-external-asset-sources";
+import type { ProviderExternalAssetRef } from "@/lib/provider-external-assets";
 import { buildTextRewritePrompt } from "@/lib/prompts";
 import { canvasNodeVideoPreviewUrl, canvasVideoAssetPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { isNeutralColorGrade } from "@/lib/canvas/canvas-color-grade";
 import { getNodeResourceKind } from "@/lib/canvas/node-registry";
 import { nodeReferenceImage } from "@/lib/canvas/canvas-project-generation";
 import type { ModelInputSummary } from "@/lib/model-selection";
-import type { Asset } from "@/stores/use-asset-store";
+import { countCharacterCardVoiceSamples, normalizeEntityCategory } from "@/lib/entity-card";
+import type { Asset, EntityCategory } from "@/stores/use-asset-store";
 import { assertCanvasImageReferenceTable, findCanvasImageReferenceTableError, type CanvasImageTableReference } from "@/lib/canvas/canvas-reference-table";
 import { findBoundMediaImageTableError, type BoundMediaMention, type CharacterReferenceBinding } from "@/lib/canvas/generation-reference-contract";
 
@@ -29,6 +32,7 @@ export type ResolvedCharacterVoice = {
     characterName: string;
     voiceKey: string;
     sampleResourceId?: string;
+    sampleUrl?: string;
     language?: string;
     voiceAge?: string;
     timbre?: string;
@@ -56,6 +60,8 @@ export type NodeGenerationContext = {
 export type NodeGenerationInput = {
     nodeId: string;
     type: "text" | "image" | "video" | "audio" | "character";
+    slotKind?: "video";
+    entityCategory?: EntityCategory;
     sourceKind?: "drawing";
     title: string;
     previewUrl?: string;
@@ -70,6 +76,9 @@ export type NodeGenerationInput = {
 export type CanvasNodeGenerationPreview = {
     inputSummary: ModelInputSummary;
     preflightError: string;
+    providerExternalReferences: Array<{ label: string; providerAsset: ProviderExternalAssetRef }>;
+    referenceVideos: ReferenceVideo[];
+    referenceAudios: ReferenceAudio[];
 };
 
 export function resolveCanvasNodeGenerationPreview(
@@ -94,13 +103,20 @@ export function resolveCanvasNodeGenerationPreview(
         promptOnly,
         preserveMediaBindings,
     );
+    const characterVoiceAudioCount = countCharacterCardVoiceSamples(context.characterReferences, assets, graphNodes);
     const inputSummary: ModelInputSummary = {
         textCount: (prompt.trim() ? 1 : 0) + context.textCount,
         imageCount: context.imageCount,
         videoCount: context.videoCount,
         audioCount: context.audioCount,
         characterCount: context.characterReferences.length,
+        characterVoiceAudioCount,
     };
+    const providerExternalReferences = [
+        ...context.referenceImages.flatMap((item) => (item.providerAsset ? [{ label: item.name, providerAsset: item.providerAsset }] : [])),
+        ...context.referenceVideos.flatMap((item) => (item.providerAsset ? [{ label: item.name, providerAsset: item.providerAsset }] : [])),
+        ...context.referenceAudios.flatMap((item) => (item.providerAsset ? [{ label: item.name, providerAsset: item.providerAsset }] : [])),
+    ];
     let preflightError = formatPendingMediaConversionError(node.id, graphNodes, connections);
     if (!preflightError && !skipAssertions) {
         if (!preserveMediaBindings && (sourceNode?.type === CanvasNodeType.Image || sourceNode?.type === CanvasNodeType.Video)) {
@@ -112,6 +128,9 @@ export function resolveCanvasNodeGenerationPreview(
     return {
         inputSummary,
         preflightError,
+        providerExternalReferences,
+        referenceVideos: context.referenceVideos,
+        referenceAudios: context.referenceAudios,
     };
 }
 
@@ -187,12 +206,13 @@ function computeNodeGenerationContext(
     }
     // 显式 @ 引用必须与提示词面板展示的资源集合一致；默认自动输入仍只取入边，
     // 避免已有图片在没有 @图片N 时被悄悄当作自身参考图。
-    const mentionInputs = nodeGenerationMentionInputs(nodeId, nodes, connections, assets);
+    const mentionInputs = nodeGenerationMentionInputs(nodeId, nodes, connections, assets, prompt);
     const storyboardInputs = getConnectedStoryboardRows(nodeId, nodes, connections);
     const hasExplicitResourceMention = hasResolvableGenerationMention(prompt, mentionInputs);
     const hasConnectedMedia = connectedInputs.some((input) => input.type === "image" || input.type === "video" || input.type === "audio" || input.type === "character");
     if ((promptOnly && hasConnectedMedia) || (Boolean(sourceNode?.metadata?.composerContent?.trim()) && sourceNode?.type === CanvasNodeType.Config) || hasExplicitResourceMention) {
         const includeConnectedMedia = (promptOnly || sourceNode?.type === CanvasNodeType.Config) && hasConnectedMedia;
+        const preserveConnectedVideos = sourceNode?.type === CanvasNodeType.Audio;
         const context = buildComposerGenerationContext(
             mentionInputs,
             prompt,
@@ -202,6 +222,7 @@ function computeNodeGenerationContext(
             includeConnectedMedia,
             connectedInputs,
             preserveMediaBindings,
+            preserveConnectedVideos,
         );
         const tableReferences = generationImageTableReferences(context.referenceImages, mentionInputs);
         if (preserveMediaBindings) context.imageReferenceTableReferences = tableReferences;
@@ -304,13 +325,15 @@ function buildComposerGenerationContext(
     includeConnectedMedia = false,
     workflowMediaInputs: NodeGenerationInput[] = [],
     preserveMediaBindings = false,
+    preserveConnectedVideos = false,
 ): NodeGenerationContext {
     // Identity tokens already have a closing delimiter. Parsing them before
     // rendering positional labels keeps adjacent prose and repeated tokens intact.
     const normalizedPrompt = prompt;
     const slotInputByToken = new Map(generationSlotEntries(inputs).map(({ token, input }) => [token, input]));
     const assetInputById = new Map(inputs.filter((input) => input.nodeId.startsWith("asset:")).map((input) => [input.nodeId.slice("asset:".length), input]));
-    const nodeInputById = new Map(inputs.filter((input) => !input.nodeId.startsWith("asset:")).map((input) => [input.nodeId, input]));
+    const externalInputById = new Map(inputs.filter((input) => input.nodeId.startsWith("external:")).map((input) => [input.nodeId.slice("external:".length), input]));
+    const nodeInputById = new Map(inputs.filter((input) => !input.nodeId.startsWith("asset:") && !input.nodeId.startsWith("external:")).map((input) => [input.nodeId, input]));
     const selectedInputs: NodeGenerationInput[] = [];
     const labelByNodeId = new Map<string, string>();
     const textBlocks: string[] = [];
@@ -326,20 +349,20 @@ function buildComposerGenerationContext(
         workflowMediaInputs.forEach((input) => {
             if (input.type === "text" || labelByNodeId.has(input.nodeId)) return;
             const labelKind = input.sourceKind === "drawing" ? "drawing" : input.type;
-            labelByNodeId.set(input.nodeId, generationLabel(labelKind, counts[labelKind]++));
+            labelByNodeId.set(input.nodeId, generationLabel(labelKind, counts[labelKind]++, input.entityCategory));
         });
     }
 
     for (const match of canvasGenerationMentionMatches(normalizedPrompt)) {
         if (match.index === undefined) continue;
         nextPrompt += normalizedPrompt.slice(lastIndex, match.index);
-        const input = resolveGenerationMention(normalizedPrompt, match, slotInputByToken, nodeInputById, assetInputById);
+        const input = resolveGenerationMention(normalizedPrompt, match, slotInputByToken, nodeInputById, assetInputById, externalInputById);
         if (input) {
             hasToken = true;
             let label = labelByNodeId.get(input.nodeId);
             if (!label) {
                 const labelKind = input.sourceKind === "drawing" ? "drawing" : input.type;
-                label = generationLabel(labelKind, counts[labelKind]++);
+                label = generationLabel(labelKind, counts[labelKind]++, input.entityCategory);
                 labelByNodeId.set(input.nodeId, label);
                 if (input.type === "text") textBlocks.push(`【${label}】\n${input.text || ""}`);
                 else selectedInputs.push(input);
@@ -358,8 +381,12 @@ function buildComposerGenerationContext(
     if (textBlocks.length) nextPrompt = `${nextPrompt.trim()}\n\n${textBlocks.join("\n\n")}`;
     if (preserveMediaBindings) {
         // Explicitly quoted text can itself contain selected media tokens.
-        for (const match of nextPrompt.matchAll(/@\[(node|asset):([^\]]+)\]/gu)) {
-            const input = match[1] === "node" ? nodeInputById.get(match[2]!) : assetInputById.get(match[2]!);
+        for (const match of nextPrompt.matchAll(/@\[(node|asset|external):([^\]]+)\]/gu)) {
+            const input = match[1] === "node"
+                ? nodeInputById.get(match[2]!)
+                : match[1] === "asset"
+                  ? assetInputById.get(match[2]!)
+                  : externalInputById.get(match[2]!);
             const media = input?.image || input?.video || input?.audio;
             if (!input || !media || (input.type !== "image" && input.type !== "video" && input.type !== "audio")) continue;
             boundMediaMentions.set(match[0], { token: match[0], kind: input.type, referenceId: media.id });
@@ -379,6 +406,15 @@ function buildComposerGenerationContext(
         });
         explicitInputs.forEach((input) => {
             if (selectedNodeIds.has(input.nodeId)) return;
+            selectedInputs.push(input);
+            selectedNodeIds.add(input.nodeId);
+        });
+    } else if (preserveConnectedVideos) {
+        // 音频节点连入的视频属于结构化目标素材（视频配音 / 声音分离 / 视频翻译），
+        // 不能因提示词中显式 @音频N 指定参考音色而被过滤丢弃。
+        const selectedNodeIds = new Set(selectedInputs.map((input) => input.nodeId));
+        workflowMediaInputs.forEach((input) => {
+            if (input.type !== "video" || !input.video || selectedNodeIds.has(input.nodeId)) return;
             selectedInputs.push(input);
             selectedNodeIds.add(input.nodeId);
         });
@@ -430,16 +466,22 @@ function buildComposerGenerationContext(
     };
 }
 
+function generationSlotKind(input: NodeGenerationInput): "image" | "drawing" | "video" | "audio" | "text" | "character" {
+    return input.slotKind ?? (input.sourceKind === "drawing" ? "drawing" : input.type);
+}
+
 export function generationInputMentionLabel(input: NodeGenerationInput, inputs: NodeGenerationInput[]) {
     const entry = generationSlotEntries(inputs).find((item) => item.input.nodeId === input.nodeId);
-    return entry?.label || generationLabel(input.sourceKind === "drawing" ? "drawing" : input.type, 0);
+    return entry?.label || generationLabel(generationSlotKind(input), 0, input.entityCategory);
 }
 
 export function normalizeGenerationNodeMentionTokens(prompt: string, inputs: NodeGenerationInput[]) {
     const labelByNodeId = new Map(generationSlotEntries(inputs).map(({ input, label }) => [input.nodeId, label]));
-    return prompt.replace(/@\[node:([^\]]+)\]/g, (token, nodeId: string) => {
+    return prompt.replace(/@\[node:([^\]]+)\]/g, (token, nodeId: string, offset: number, source: string) => {
         const label = labelByNodeId.get(nodeId);
-        return label ? `@${label}` : token;
+        if (!label) return token;
+        const end = offset + token.length;
+        return hasMentionBoundary(source, end) ? `@${label}` : `@${label} `;
     });
 }
 
@@ -449,10 +491,10 @@ function hasResolvableGenerationMention(prompt: string, inputs: NodeGenerationIn
 
 /** The prompt UI and the submit path share resource eligibility, not preview availability. */
 export function inspectNodeGenerationMentions(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[], prompt: string, assets: Asset[]) {
-    return inspectGenerationMentions(prompt, nodeGenerationMentionInputs(nodeId, nodes, connections, assets));
+    return inspectGenerationMentions(prompt, nodeGenerationMentionInputs(nodeId, nodes, connections, assets, prompt));
 }
 
-function nodeGenerationMentionInputs(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[], assets: Asset[]) {
+function nodeGenerationMentionInputs(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[], assets: Asset[], prompt = "") {
     const sourceNode = nodes.find((node) => node.id === nodeId);
     const portraitTextureInput = sourceNode?.type === CanvasNodeType.Image && sourceNode.metadata?.content && sourceNode.metadata?.portraitTexture
         ? (() => {
@@ -460,7 +502,16 @@ function nodeGenerationMentionInputs(nodeId: string, nodes: CanvasNodeData[], co
               return image ? [{ nodeId: sourceNode.id, type: "image" as const, title: sourceNode.title, image }] : [];
           })()
         : [];
-    return withArkAssetReferenceInputs(mergeGenerationInputs(buildNodeMentionGenerationInputs(nodeId, nodes, connections), portraitTextureInput, buildAssetGenerationInputs(assets)), nodes, assets);
+    return withArkAssetReferenceInputs(
+        mergeGenerationInputs(
+            buildNodeMentionGenerationInputs(nodeId, nodes, connections),
+            portraitTextureInput,
+            buildAssetGenerationInputs(assets),
+            buildExternalAssetGenerationInputs(sourceNode, prompt),
+        ),
+        nodes,
+        assets,
+    );
 }
 
 function assertResolvableGenerationMentions(prompt: string, inputs: NodeGenerationInput[]) {
@@ -472,8 +523,9 @@ function assertResolvableGenerationMentions(prompt: string, inputs: NodeGenerati
 function inspectGenerationMentions(prompt: string, inputs: NodeGenerationInput[]) {
     const normalizedPrompt = prompt;
     const slotInputByToken = new Map(generationSlotEntries(inputs).map(({ token, input }) => [token, input]));
-    const nodeInputById = new Map(inputs.filter((input) => !input.nodeId.startsWith("asset:")).map((input) => [input.nodeId, input]));
+    const nodeInputById = new Map(inputs.filter((input) => !input.nodeId.startsWith("asset:") && !input.nodeId.startsWith("external:")).map((input) => [input.nodeId, input]));
     const assetInputById = new Map(inputs.filter((input) => input.nodeId.startsWith("asset:")).map((input) => [input.nodeId.slice("asset:".length), input]));
+    const externalInputById = new Map(inputs.filter((input) => input.nodeId.startsWith("external:")).map((input) => [input.nodeId.slice("external:".length), input]));
     const unresolved = new Set<string>();
     let hasResolved = false;
     for (const match of canvasGenerationMentionMatches(normalizedPrompt)) {
@@ -481,7 +533,7 @@ function inspectGenerationMentions(prompt: string, inputs: NodeGenerationInput[]
             const end = (match.index || 0) + match[0].length;
             if (!hasMentionBoundary(normalizedPrompt, end)) continue;
         }
-        if (resolveGenerationMention(normalizedPrompt, match, slotInputByToken, nodeInputById, assetInputById)) hasResolved = true;
+        if (resolveGenerationMention(normalizedPrompt, match, slotInputByToken, nodeInputById, assetInputById, externalInputById)) hasResolved = true;
         else unresolved.add(match[0]);
     }
     return { hasResolved, unresolved: [...unresolved] };
@@ -490,9 +542,9 @@ function inspectGenerationMentions(prompt: string, inputs: NodeGenerationInput[]
 function generationSlotEntries(inputs: NodeGenerationInput[]) {
     const counts = { image: 0, drawing: 0, video: 0, audio: 0, text: 0, character: 0 };
     return inputs.flatMap((input) => {
-        if (input.nodeId.startsWith("asset:")) return [];
-        const kind = input.sourceKind === "drawing" ? "drawing" : input.type;
-        const label = generationLabel(kind, counts[kind]++);
+        if (input.nodeId.startsWith("asset:") || input.nodeId.startsWith("external:")) return [];
+        const kind = generationSlotKind(input);
+        const label = generationLabel(kind, counts[kind]++, input.entityCategory);
         return [{ input, label, token: `@${label}` }];
     });
 }
@@ -503,6 +555,7 @@ function resolveGenerationMention(
     slotInputByToken: Map<string, NodeGenerationInput>,
     nodeInputById: Map<string, NodeGenerationInput>,
     assetInputById: Map<string, NodeGenerationInput>,
+    externalInputById: Map<string, NodeGenerationInput>,
 ) {
     if (match[3]) {
         const end = (match.index || 0) + match[0].length;
@@ -510,6 +563,7 @@ function resolveGenerationMention(
     }
     if (match[1] === "node") return nodeInputById.get(match[2]);
     if (match[1] === "asset") return assetInputById.get(match[2]);
+    if (match[1] === "external") return externalInputById.get(match[2]);
     return undefined;
 }
 
@@ -523,24 +577,55 @@ function generationImageTableReferences(images: ReferenceImage[], inputs: NodeGe
     });
 }
 
+function videoAudioOnlyNodeIdSet(nodeId: string, nodes: CanvasNodeData[]): Set<string> | undefined {
+    const sourceNode = nodes.find((node) => node.id === nodeId);
+    const ids = sourceNode?.type === CanvasNodeType.Video ? sourceNode.metadata?.videoAudioOnlyNodeIds : undefined;
+    return ids?.length ? new Set(ids) : undefined;
+}
+
 export function buildNodeGenerationInputs(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]): NodeGenerationInput[] {
-    return buildGenerationInputs(getGenerationResourceNodes(nodeId, nodes, connections), nodes, connections);
+    return buildGenerationInputs(getGenerationResourceNodes(nodeId, nodes, connections), nodes, connections, videoAudioOnlyNodeIdSet(nodeId, nodes));
 }
 
 function buildNodeMentionGenerationInputs(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]): NodeGenerationInput[] {
-    return buildGenerationInputs(getMentionResourceNodes(nodeId, nodes, connections), nodes, connections);
+    return buildGenerationInputs(getMentionResourceNodes(nodeId, nodes, connections), nodes, connections, videoAudioOnlyNodeIdSet(nodeId, nodes));
 }
 
-function buildGenerationInputs(resourceNodes: CanvasNodeData[], nodes: CanvasNodeData[], connections: CanvasConnection[]): NodeGenerationInput[] {
+function buildGenerationInputs(
+    resourceNodes: CanvasNodeData[],
+    nodes: CanvasNodeData[],
+    connections: CanvasConnection[],
+    audioOnlyVideoNodeIds?: Set<string>,
+): NodeGenerationInput[] {
     return resourceNodes.flatMap((node): NodeGenerationInput[] => {
         const character = readCharacterReference(node);
-        if (character) return [{ nodeId: node.id, type: "character" as const, title: node.title, character }];
+        if (character) return [{ nodeId: node.id, type: "character" as const, entityCategory: node.metadata?.entityCategory, title: node.title, character }];
         const image = readReferenceImage(node, nodes, connections);
         // sourceKind 只是「标签用绘图N而不是参考图N」的覆盖开关，不是来源全集。
         // 调色节点在下游就是一张普通参考图，按 image 标签即正确。
         if (image) return [{ nodeId: node.id, type: "image" as const, sourceKind: image.source?.kind === "drawing" ? "drawing" : undefined, title: node.title, image }];
         const video = readReferenceVideo(node);
-        if (video) return [{ nodeId: node.id, type: "video" as const, title: node.title, previewUrl: canvasNodeVideoPreviewUrl(node), video }];
+        if (video) {
+            if (audioOnlyVideoNodeIds?.has(node.id) && !video.providerAsset) {
+                return [{
+                    nodeId: node.id,
+                    type: "audio" as const,
+                    slotKind: "video" as const,
+                    title: node.title,
+                    audio: {
+                        id: node.id,
+                        sourceNodeId: node.id,
+                        name: `${node.title || "视频"}-音轨`,
+                        type: "audio/mpeg",
+                        url: video.url,
+                        storageKey: video.storageKey,
+                        durationMs: video.durationMs,
+                        extractFromVideo: video,
+                    },
+                }];
+            }
+            return [{ nodeId: node.id, type: "video" as const, title: node.title, previewUrl: canvasNodeVideoPreviewUrl(node), video }];
+        }
         const audio = readReferenceAudio(node);
         if (audio) return [{ nodeId: node.id, type: "audio" as const, title: node.title, audio }];
         const text = readNodeTextInput(node);
@@ -560,6 +645,72 @@ function mergeGenerationInputs(...groups: NodeGenerationInput[][]) {
     );
 }
 
+function buildExternalAssetGenerationInputs(sourceNode: CanvasNodeData | undefined, prompt: string): NodeGenerationInput[] {
+    const ids = referencedExternalAssetIdsInPrompt(prompt);
+    if (!ids.length) return [];
+    const persisted = sourceNode?.metadata?.externalAssetReferences;
+    return ids.flatMap((id): NodeGenerationInput[] => {
+        const snapshot = persisted?.[id] ?? getExternalAssetSnapshot(id);
+        if (!snapshot) return [];
+        const fileUrl = snapshot.fileUrl?.trim() || "";
+        // 非 providerAsset 外部素材必须有真实原文件 URL，绝不静默退回缩略图参与生成。
+        if (!snapshot.providerAsset && !fileUrl) return [];
+        const nodeId = `external:${id}`;
+        const mediaUrl = snapshot.providerAsset ? "" : fileUrl;
+        if (snapshot.kind === "video") {
+            return [{
+                nodeId,
+                type: "video",
+                title: snapshot.title,
+                previewUrl: snapshot.previewUrl,
+                video: {
+                    id: nodeId,
+                    name: snapshot.title,
+                    type: snapshot.mimeType || "video/mp4",
+                    url: mediaUrl,
+                    bytes: snapshot.bytes,
+                    width: snapshot.width,
+                    height: snapshot.height,
+                    durationMs: snapshot.durationMs,
+                    ...(snapshot.providerAsset ? { providerAsset: snapshot.providerAsset } : {}),
+                },
+            }];
+        }
+        if (snapshot.kind === "audio") {
+            return [{
+                nodeId,
+                type: "audio",
+                title: snapshot.title,
+                audio: {
+                    id: nodeId,
+                    name: snapshot.title,
+                    type: snapshot.mimeType || "audio/mpeg",
+                    url: mediaUrl,
+                    bytes: snapshot.bytes,
+                    durationMs: snapshot.durationMs,
+                    ...(snapshot.providerAsset ? { providerAsset: snapshot.providerAsset } : {}),
+                },
+            }];
+        }
+        return [{
+            nodeId,
+            type: "image",
+            title: snapshot.title,
+            previewUrl: snapshot.previewUrl,
+            image: {
+                id: nodeId,
+                name: snapshot.title,
+                type: snapshot.mimeType || "image/png",
+                dataUrl: mediaUrl,
+                bytes: snapshot.bytes,
+                width: snapshot.width,
+                height: snapshot.height,
+                ...(snapshot.providerAsset ? { providerAsset: snapshot.providerAsset } : {}),
+            },
+        }];
+    });
+}
+
 function buildAssetGenerationInputs(assets: Asset[]): NodeGenerationInput[] {
     return assets.flatMap((asset): NodeGenerationInput[] => {
         const nodeId = `asset:${asset.id}`;
@@ -567,7 +718,7 @@ function buildAssetGenerationInputs(assets: Asset[]): NodeGenerationInput[] {
         if (asset.kind === "image") return [{ nodeId, type: "image", title: asset.title, image: { id: asset.id, name: asset.title, type: asset.data.mimeType, dataUrl: asset.data.dataUrl, storageKey: asset.data.storageKey, bytes: asset.data.bytes, width: asset.data.width, height: asset.data.height, ...(asset.arkAssetId ? { arkAssetId: asset.arkAssetId } : {}) } }];
         if (asset.kind === "video") return [{ nodeId, type: "video", title: asset.title, previewUrl: canvasVideoAssetPreviewUrl(asset.data.url, asset.coverUrl), video: { id: asset.id, name: asset.title, type: asset.data.mimeType, url: asset.data.url, storageKey: asset.data.storageKey, bytes: asset.data.bytes, width: asset.data.width, height: asset.data.height, durationMs: asset.data.durationMs } }];
         if (asset.kind === "audio") return [{ nodeId, type: "audio", title: asset.title, audio: { id: asset.id, name: asset.title, type: asset.data.mimeType, url: asset.data.url, storageKey: asset.data.storageKey, bytes: asset.data.bytes, durationMs: asset.data.durationMs } }];
-        if (asset.kind === "entity" && asset.category === "character") return [{ nodeId, type: "character", title: asset.title, character: { nodeId, assetId: asset.id, requestedVersionId: asset.primaryVersionId } }];
+        if (asset.kind === "entity") return [{ nodeId, type: "character", entityCategory: normalizeEntityCategory(asset.category), title: asset.title, character: { nodeId, assetId: asset.id, requestedVersionId: asset.primaryVersionId } }];
         return [];
     });
 }
@@ -662,8 +813,11 @@ function readSkillInput(node: CanvasNodeData) {
         .join("\n\n");
 }
 
-function generationLabel(type: NodeGenerationInput["type"] | "drawing", index: number) {
-    if (type === "character") return `角色${index + 1}`;
+function generationLabel(type: NodeGenerationInput["type"] | "drawing", index: number, entityCategory?: EntityCategory) {
+    if (type === "character") {
+        const prefix = entityCategory === "environment" ? "场景" : entityCategory === "prop" ? "道具" : "角色";
+        return `${prefix}${index + 1}`;
+    }
     if (type === "drawing") return `绘图${index + 1}`;
     if (type === "image") return imageReferenceLabel(index);
     if (type === "video") return seedanceReferenceLabel("video", index);
@@ -691,9 +845,10 @@ function readReferenceImage(node: CanvasNodeData, nodes: CanvasNodeData[], conne
         // 而不是抛错——画布上放一个还没连线的调色节点是很正常的中间状态。
         // 判据与节点渲染保持一致（都要求上游是带 content 的图片），
         // 否则会出现「预览里看到了、生成时却没用上」这类不报错的偏差。
-        const source = getContextResourceNodes(node.id, nodes, connections).find((item) => getNodeResourceKind(item) === "image" && item.metadata?.content);
-        const url = source?.metadata?.content;
-        if (!source || !url) return null;
+        const source = getContextResourceNodes(node.id, nodes, connections).find((item) => getNodeResourceKind(item) === "image" && (item.metadata?.content || item.metadata?.storageKey));
+        const url = source?.metadata?.content || "";
+        const storageKey = source?.metadata?.storageKey;
+        if (!source || (!url && !storageKey)) return null;
 
         const grade = node.metadata?.colorGrade;
         // 未调色时直接透传源图，省掉一次渲染与上传（也就不占文件容量）。
@@ -706,7 +861,7 @@ function readReferenceImage(node: CanvasNodeData, nodes: CanvasNodeData[], conne
             name: node.title || `调色-${node.id}`,
             type: "image/png",
             dataUrl: "",
-            source: { kind: "colorgrade", url, grade },
+            source: { kind: "colorgrade", url, ...(storageKey ? { storageKey } : {}), grade },
         };
     }
     return nodeReferenceImage(node);
@@ -719,10 +874,12 @@ function ensureMediaFileExtension(rawName: string, fallbackExtension: string, kn
 }
 
 function readReferenceVideo(node: CanvasNodeData): ReferenceVideo | null {
-    if (node.type !== CanvasNodeType.Video || (!node.metadata?.content && !node.metadata?.storageKey)) return null;
+    if (node.type !== CanvasNodeType.Video || (!node.metadata?.content && !node.metadata?.storageKey && !node.metadata?.providerAsset)) return null;
     return {
         id: node.id,
-        name: ensureMediaFileExtension(node.title || node.id, ".mp4", /\.(mp4|mov|webm|m4v|mkv|avi)$/i),
+        name: node.metadata.providerAsset
+            ? (node.title || ensureMediaFileExtension(node.id, ".mp4", /\.(mp4|mov|webm|m4v|mkv|avi)$/i))
+            : ensureMediaFileExtension(node.title || node.id, ".mp4", /\.(mp4|mov|webm|m4v|mkv|avi)$/i),
         type: node.metadata.mimeType || "video/mp4",
         url: node.metadata.content || "",
         storageKey: node.metadata.storageKey,
@@ -730,18 +887,22 @@ function readReferenceVideo(node: CanvasNodeData): ReferenceVideo | null {
         width: node.metadata.naturalWidth,
         height: node.metadata.naturalHeight,
         durationMs: node.metadata.durationMs,
+        ...(node.metadata.providerAsset ? { providerAsset: node.metadata.providerAsset } : {}),
     };
 }
 
 function readReferenceAudio(node: CanvasNodeData): ReferenceAudio | null {
-    if (node.type !== CanvasNodeType.Audio || (!node.metadata?.content && !node.metadata?.storageKey)) return null;
+    if (node.type !== CanvasNodeType.Audio || (!node.metadata?.content && !node.metadata?.storageKey && !node.metadata?.providerAsset)) return null;
     return {
         id: node.id,
-        name: ensureMediaFileExtension(node.title || node.id, ".mp3", /\.(mp3|wav|m4a|ogg|flac|aac|opus|webm)$/i),
+        name: node.metadata.providerAsset
+            ? (node.title || ensureMediaFileExtension(node.id, ".mp3", /\.(mp3|wav|m4a|ogg|flac|aac|opus|webm)$/i))
+            : ensureMediaFileExtension(node.title || node.id, ".mp3", /\.(mp3|wav|m4a|ogg|flac|aac|opus|webm)$/i),
         type: node.metadata.mimeType || "audio/mpeg",
         url: node.metadata.content || "",
         storageKey: node.metadata.storageKey,
         bytes: node.metadata.bytes,
         durationMs: node.metadata.durationMs,
+        ...(node.metadata.providerAsset ? { providerAsset: node.metadata.providerAsset } : {}),
     };
 }

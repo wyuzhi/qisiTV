@@ -1,13 +1,15 @@
-import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type CSSProperties, type ErrorInfo, type ReactNode, type RefObject } from "react";
+import { Component, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ErrorInfo, type ReactNode, type RefObject } from "react";
 import { AlertCircle, BookOpenCheck, Image as ImageIcon, LoaderCircle, Music2, Pencil, Play, RefreshCw, Video } from "lucide-react";
 
 import { CanvasNodeVideoPlayer } from "./canvas-node-video-player";
 import { CachedResourceImage } from "@/components/cached-resource-image";
+import { CANVAS_UPSCALE_NODE_HINT, canvasUpscaleHintFontSize } from "@/constant/canvas";
 import { usesCanvasCustomNodeContent } from "@/lib/canvas/canvas-node-content-policy";
 import { explainGenerationError } from "@/lib/generation-error";
 import { canvasNodeOperation } from "@/lib/operation-progress";
 import { useOperationProgress } from "@/stores/use-operation-progress";
 import { canvasRichTextHTML } from "@/lib/canvas/canvas-rich-text";
+import { useLiveColorGradeFilter } from "@/lib/canvas/canvas-color-grade";
 import { fitImageNodeToDecodedSize, fitNodeSize } from "@/lib/canvas/canvas-node-size";
 import { activeImageHistoryIndex, resolveCanvasNodeImageHistory } from "@/lib/canvas/canvas-image-history";
 import { loadCanvasDrawingPreview } from "@/lib/canvas/canvas-drawing-storage";
@@ -29,7 +31,7 @@ import { acquireCanvasVideoPreview, canvasDerivedPreviewSourceKey, canvasVideoPr
 import { acquireCanvasVideoSource } from "@/services/canvas-video-source";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { getNodeDefinition } from "@/lib/canvas/node-registry";
-import { navigatePluginHost } from "@/lib/plugins/plugin-host-runtime";
+import { getActivePluginHost, navigatePluginHost } from "@/lib/plugins/plugin-host-runtime";
 import { getRegisteredPlugin } from "@/lib/plugins/plugin-registry";
 import { getKnownExternalCanvasNodePlugin, getPluginCanvasNodeOwner, getPluginCanvasNodeRenderer, usePluginSlot } from "@/lib/plugins/slot-registry";
 import { usePluginStore, isPluginEffectivelyEnabled } from "@/stores/use-plugin-store";
@@ -46,20 +48,21 @@ import { CanvasFileUploadContent } from "./canvas-file-upload-content";
 import { useNodeResourceUrl } from "./use-node-resource-url";
 import { useNearViewport } from "./use-near-viewport";
 import { CanvasNodeGenerationProgress } from "./canvas-node-generation-progress";
-import { MarkdownNodeContent } from "./nodes/markdown-node";
 import { CompareNodeContent } from "./nodes/compare-node";
 import { ColorGradeNodeContent } from "./nodes/color-grade-node";
-import { HtmlNodeContent } from "./nodes/html-node";
 import { PanoramaNodeContent } from "./nodes/panorama-node";
-import { SvgNodeContent } from "./nodes/svg-node";
 
-const LazyChartNodeContent = lazy(() => import("./nodes/chart-node").then((module) => ({ default: module.ChartNodeContent })));
-
-function ChartNodeContentFallback(props: ComponentProps<typeof LazyChartNodeContent>) {
+function LegacyDocumentNodeContent({ node, theme }: CanvasNodeContentProps) {
+    const content = node.metadata?.content?.trim() || "";
+    const isCode = node.type === CanvasNodeType.Html || node.type === CanvasNodeType.Svg || node.type === CanvasNodeType.Chart;
     return (
-        <Suspense fallback={null}>
-            <LazyChartNodeContent {...props} />
-        </Suspense>
+        <div
+            data-canvas-wheel-scroll
+            className={`flex h-full w-full flex-col overflow-auto p-4 text-xs leading-relaxed ${isCode ? "font-mono whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre-wrap break-words"}`}
+            style={{ color: content ? theme.node.text : theme.node.placeholder }}
+        >
+            {content || `${node.title || node.type}（只读归档）`}
+        </div>
     );
 }
 
@@ -90,6 +93,7 @@ class PluginCanvasNodeErrorBoundary extends Component<
 export type CanvasNodeContentProps = {
     node: CanvasNodeData;
     theme: CanvasTheme;
+    selected?: boolean;
     isEditingContent: boolean;
     textareaRef: RefObject<HTMLTextAreaElement | null>;
     isBatchRoot: boolean;
@@ -124,7 +128,16 @@ export function CanvasNodeContent(props: CanvasNodeContentProps) {
     const pluginStates = usePluginStore((state) => state.pluginStates);
     const runtimeStatuses = usePluginStore((state) => state.runtimeStatuses);
     const operation = useOperationProgress(state => canvasNodeOperation(state.entries, props.projectId, props.node.id, props.node.metadata?.taskId));
-    if (props.node.type === CanvasNodeType.Upscale) return <span className="pointer-events-none select-none text-2xl" style={{ color: props.theme.node.muted }}>配置参数提升画质</span>;
+    if (props.node.type === CanvasNodeType.Upscale) {
+        return (
+            <span className="pointer-events-none select-none leading-none" style={{
+                color: props.theme.node.muted,
+                fontSize: canvasUpscaleHintFontSize(props.node.width, props.scale ?? 1),
+            }}>
+                {CANVAS_UPSCALE_NODE_HINT}
+            </span>
+        );
+    }
     if (isFileUploadOverlayActive(props.node.metadata)) return <CanvasFileUploadContent node={props.node} theme={props.theme} reduceMotion={props.reduceMediaEffects} />;
     if (operation) return <CanvasNodeGenerationProgress node={props.node} theme={props.theme} operation={operation} onOpenTaskDetails={props.onOpenTaskDetails} onCancelTask={props.onCancelTask} />;
     const hasCustomContent = usesCanvasCustomNodeContent(props.node, props.isEditingContent);
@@ -162,9 +175,10 @@ export function CanvasNodeContent(props: CanvasNodeContentProps) {
                         node={props.node}
                         nodeId={props.node.id}
                         projectId={props.projectId}
-                        selected={false}
+                        selected={Boolean(props.selected)}
                         theme={props.theme.canvas.background === "#f0f0f0" ? "light" : "dark"}
                         canvasTheme={props.theme}
+                        host={getActivePluginHost(ownerPluginId)}
                         data={props.node.metadata?.pluginData ?? {}}
                         upstreamNodes={upstreamNodes}
                         updateData={handleUpdatePluginData}
@@ -259,12 +273,12 @@ const nodeContentRenderers: Partial<Record<string, (props: CanvasNodeContentProp
     [CanvasNodeType.Audio]: AudioNodeContent,
     [CanvasNodeType.Drawing]: DrawingContent,
     [CanvasNodeType.Frame]: UnknownNodeContent,
-    [CanvasNodeType.Markdown]: MarkdownNodeContent,
-    [CanvasNodeType.Svg]: SvgNodeContent,
-    [CanvasNodeType.Html]: HtmlNodeContent,
+    [CanvasNodeType.Markdown]: LegacyDocumentNodeContent,
+    [CanvasNodeType.Svg]: LegacyDocumentNodeContent,
+    [CanvasNodeType.Html]: LegacyDocumentNodeContent,
     [CanvasNodeType.Panorama]: PanoramaNodeContent,
     [CanvasNodeType.Compare]: CompareNodeContent,
-    [CanvasNodeType.Chart]: ChartNodeContentFallback,
+    [CanvasNodeType.Chart]: LegacyDocumentNodeContent,
     [CanvasNodeType.ColorGrade]: ColorGradeNodeContent,
 };
 
@@ -442,10 +456,17 @@ function ImageNodeContent(props: CanvasNodeContentProps) {
 
 function EmptyImageContent({ node, theme, isBatchRoot, batchCount, batchPreviewNodes, batchExpanded, batchOpening, batchRecovering, onToggleBatch }: CanvasNodeContentProps) {
     const isCharacterReference = node.metadata?.workflowKind === "character" && node.metadata?.characterView === "multi";
+    const providerAsset = node.metadata?.providerAsset;
     const content = (
-        <div className="flex h-full w-full flex-col items-center justify-center overflow-hidden" style={{ color: theme.node.muted }}>
+        <div className="flex h-full w-full flex-col items-center justify-center overflow-hidden px-4 text-center" style={{ color: theme.node.muted }}>
             <ImageIcon className="canvas-node-empty-image-mark size-14 opacity-30" strokeWidth={1.35} aria-hidden />
-            {isCharacterReference ? (
+            {providerAsset ? (
+                <div className="mt-2 max-w-[90%]">
+                    <div className="truncate text-xs font-medium" title={node.title} style={{ color: theme.node.text }}>{node.title}</div>
+                    <div className="mt-1 truncate text-[var(--fs-label)] opacity-75">{providerAsset.sourceName || "外部素材库"}</div>
+                    <div className="mt-0.5 truncate font-mono text-[var(--fs-label)] opacity-55" title={providerAsset.uri}>{providerAsset.uri}</div>
+                </div>
+            ) : isCharacterReference ? (
                 <div className="max-w-[80%] text-center">
                     <div className="truncate text-xs font-medium" title={node.metadata?.characterName || node.title} style={{ color: theme.node.muted }}>{node.metadata?.characterName || node.title}</div>
                     <div className="mt-1 text-[var(--fs-tiny)] tracking-[0.12em] opacity-50">多视角参考 · 待生成</div>
@@ -462,7 +483,7 @@ function VideoNodeContent({ node, theme, mediaActive = false, onMediaPlayRequest
         return <VideoRetakeNodeContent node={node} theme={theme} mediaActive={mediaActive} onMediaPlayRequest={onMediaPlayRequest} />;
     }
     const playerBoxRef = useRef<HTMLDivElement>(null);
-    const { updateMediaNode } = useCanvasNodeActions();
+    const { updateMediaNode, askVideoAtTime } = useCanvasNodeActions();
     const { url, loading, error, compatible, requestCompatible, retry, retryEpoch } = useVideoPlaybackUrl(node, mediaActive);
     const subtitleEntries = node.metadata?.subtitleEntries || [];
     const subtitleStyle = node.metadata?.subtitleStyle || createDefaultSubtitleStyle();
@@ -567,7 +588,7 @@ function VideoNodeContent({ node, theme, mediaActive = false, onMediaPlayRequest
             {previewError ? <div role="status" className="absolute inset-0 z-[var(--node-z-overlay)] flex flex-col items-center justify-center gap-3 bg-black/80 px-4 text-center text-xs text-white/80"><span>{previewError}</span><button type="button" data-canvas-no-zoom className="rounded border px-3 py-1 focus-visible:outline" onPointerDown={(event) => event.stopPropagation()} onClick={(event) => { event.stopPropagation(); setPlaybackError(false); retry(); }}>重新加载</button></div> : null}
             {mediaActive && url ? (
                 <div className={`absolute ${presentation.showVideo ? "opacity-100" : "pointer-events-none opacity-0"}`} style={{ width: fitWidth, height: Math.round(fitHeight) }}>
-                    <CanvasNodeVideoPlayer key={retryEpoch} src={url} mimeType={compatible ? "video/mp4" : node.metadata?.mimeType} title={node.title || "视频"} hasAudio={inferVideoHasAudio(node.metadata)} autoPlay preload="metadata" brandColor={theme.accent.primary} className="h-full w-full rounded-[var(--node-radius)] bg-black" dataCanvasNoZoom onFirstFramePresented={() => { setFirstFramePresented(true); recordCanvasVideoDiagnostic(node, "first_frame", playerBoxRef.current?.querySelector("video")); }} onError={recoverVideoPlayback}>
+                    <CanvasNodeVideoPlayer key={retryEpoch} src={url} mimeType={compatible ? "video/mp4" : node.metadata?.mimeType} title={node.title || "视频"} hasAudio={inferVideoHasAudio(node.metadata)} autoPlay preload="metadata" brandColor={theme.accent.primary} className="h-full w-full rounded-[var(--node-radius)] bg-black" dataCanvasNoZoom onFirstFramePresented={() => { setFirstFramePresented(true); recordCanvasVideoDiagnostic(node, "first_frame", playerBoxRef.current?.querySelector("video")); }} onError={recoverVideoPlayback} onAskAssistantAtTime={askVideoAtTime ? (seconds, instruction, options) => askVideoAtTime(node, seconds, instruction, options) : undefined}>
                         {activeEntry && activeEntry.text.trim() ? <CanvasSubtitleOverlay text={activeEntry.text} highlight={activeHighlight} style={subtitleStyle} /> : null}
                     </CanvasNodeVideoPlayer>
                 </div>
@@ -743,10 +764,11 @@ function ImageContent({ node, theme, scale = 1, isBatchRoot, batchCount, batchPr
     useEffect(() => subscribeDevicePixelRatio(setPixelRatio), []);
     const previewSize = resourceIdFromStorageKey(node.metadata?.storageKey)
         ? canvasImagePreviewSize(node.width, node.height, scale, pixelRatio, node.metadata?.naturalWidth || 0, node.metadata?.naturalHeight || 0, node.metadata?.mimeType || "", memoryMode) : undefined;
-    const { url, loading, error, retry, fail } = useNodeResourceUrl(node, nearViewport, previewSize);
+    const { url, isPreview, loading, error, retry, fail } = useNodeResourceUrl(node, nearViewport, previewSize);
+    const liveColorGradeFilter = useLiveColorGradeFilter(node.id);
     const importedFromLibTV = node.metadata?.importSource?.provider === "libtv";
     const { updateMediaNode } = useCanvasNodeActions();
-    const measuredSizeRef = useRef<{ width: number; height: number } | null>(null);
+    const measuredSizeRef = useRef<{ width: number; height: number; isPreview: boolean } | null>(null);
     const compactStatus = node.width * scale < 140 || node.height * scale < 80;
 
     /**
@@ -758,16 +780,27 @@ function ImageContent({ node, theme, scale = 1, isBatchRoot, batchCount, batchPr
      * 判据是「用户有没有手动定过尺寸」，**不是**「有没有量过尺寸」——后者会让所有已经
      * 存过 naturalWidth 的旧节点永远得不到修正（第一版就是这么写的，所以没生效）。
      * 手动拉过（manualSize）或自由比例（freeResize）的节点只补记尺寸、不动宽高。
+     * 缩放预览图（含桌面端同源 `preview-2048.jpg`）绝不覆盖原图 `naturalWidth / naturalHeight`。
      */
     const fitToImage = (element: HTMLImageElement) => {
         // LibTV 已提供原图尺寸和节点尺寸；960px 缩略图不能反向覆盖这些数据。
         if (importedFromLibTV) return;
-        const naturalWidth = previewSize && node.metadata?.naturalWidth ? node.metadata.naturalWidth : element.naturalWidth;
-        const naturalHeight = previewSize && node.metadata?.naturalHeight ? node.metadata.naturalHeight : element.naturalHeight;
+        const useNodeDimensions = Boolean(isPreview && node.metadata?.naturalWidth && node.metadata?.naturalHeight);
+        const naturalWidth = useNodeDimensions ? node.metadata!.naturalWidth! : element.naturalWidth;
+        const naturalHeight = useNodeDimensions ? node.metadata!.naturalHeight! : element.naturalHeight;
         if (!naturalWidth || !naturalHeight) return;
-        if (measuredSizeRef.current?.width === naturalWidth && measuredSizeRef.current.height === naturalHeight) return;
-        measuredSizeRef.current = { width: naturalWidth, height: naturalHeight };
-        updateMediaNode?.(node.id, (current) => fitImageNodeToDecodedSize(current, naturalWidth, naturalHeight));
+        if (
+            measuredSizeRef.current?.width === naturalWidth
+            && measuredSizeRef.current.height === naturalHeight
+            && measuredSizeRef.current.isPreview === isPreview
+        ) return;
+        measuredSizeRef.current = { width: naturalWidth, height: naturalHeight, isPreview };
+        updateMediaNode?.(node.id, (current) => {
+            const useCurrentDimensions = Boolean(isPreview && current.metadata?.naturalWidth && current.metadata?.naturalHeight);
+            const targetWidth = useCurrentDimensions ? current.metadata!.naturalWidth! : naturalWidth;
+            const targetHeight = useCurrentDimensions ? current.metadata!.naturalHeight! : naturalHeight;
+            return fitImageNodeToDecodedSize(current, targetWidth, targetHeight, { persistNaturalSize: !isPreview });
+        });
     };
 
     const historyItems = isBatchRoot ? [] : resolveCanvasNodeImageHistory(node);
@@ -776,7 +809,7 @@ function ImageContent({ node, theme, scale = 1, isBatchRoot, batchCount, batchPr
     return (
         <CanvasHistoryStackFrame items={historyItems} activeIndex={activeHistoryIdx} theme={theme}>
             <BatchFrame batchPreviewNodes={batchPreviewNodes} batchCount={isBatchRoot ? batchCount : 0} batchExpanded={batchExpanded} batchOpening={batchOpening} batchRecovering={batchRecovering} theme={theme} onToggleBatch={onToggleBatch}>
-                <div ref={imageContainerRef} className="h-full w-full overflow-hidden rounded-[var(--node-radius)]">
+                <div ref={imageContainerRef} className="relative h-full w-full overflow-hidden rounded-[var(--node-radius)]">
                     {error ? (
                         <div role="status" aria-label="图片加载失败" className="flex size-full items-center justify-center text-center text-xs" style={{ background: theme.node.fill, color: theme.node.text }}>
                             <div data-canvas-live-scale className="flex flex-col items-center gap-2" style={{ transform: "scale(var(--canvas-live-inverse-scale, 1))", transformOrigin: "center" }}>
@@ -787,7 +820,15 @@ function ImageContent({ node, theme, scale = 1, isBatchRoot, batchCount, batchPr
                                 </button>
                             </div>
                         </div>
-                    ) : url ? <img src={url} alt={node.title} loading="lazy" decoding="async" draggable={false} onDragStart={(event) => event.preventDefault()} onError={fail} onLoad={(event) => fitToImage(event.currentTarget)} className={`pointer-events-none block h-full w-full select-none ${node.metadata?.freeResize ? "object-fill" : "object-contain"}`} /> : <div role="status" aria-label="正在加载图片" className="grid size-full place-items-center" style={{ background: theme.node.fill, color: theme.node.muted }}><span data-canvas-live-scale style={{ transform: "scale(var(--canvas-live-inverse-scale, 1))" }}>{loading ? <LoaderCircle className="size-5 animate-spin" /> : <ImageIcon className="size-5" />}</span></div>}
+                    ) : url ? <img src={url} alt={node.title} loading="lazy" decoding="async" draggable={false} onDragStart={(event) => event.preventDefault()} onError={fail} onLoad={(event) => fitToImage(event.currentTarget)} style={liveColorGradeFilter ? { filter: liveColorGradeFilter } : undefined} className={`pointer-events-none block h-full w-full select-none ${node.metadata?.freeResize ? "object-fill" : "object-contain"}`} /> : <div role="status" aria-label="正在加载图片" className="grid size-full place-items-center" style={{ background: theme.node.fill, color: theme.node.muted }}><span data-canvas-live-scale style={{ transform: "scale(var(--canvas-live-inverse-scale, 1))" }}>{loading ? <LoaderCircle className="size-5 animate-spin" /> : <ImageIcon className="size-5" />}</span></div>}
+                    {node.metadata?.providerAsset && !compactStatus ? (
+                        <span
+                            className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-16px)] truncate rounded-[var(--r-sm)] bg-black/65 px-2 py-0.5 text-[var(--fs-label)] font-medium text-white backdrop-blur-sm"
+                            title={node.metadata.providerAsset.uri}
+                        >
+                            {node.metadata.providerAsset.sourceName || "外部素材库"}
+                        </span>
+                    ) : null}
                 </div>
             </BatchFrame>
         </CanvasHistoryStackFrame>

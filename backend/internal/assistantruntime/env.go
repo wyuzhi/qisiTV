@@ -55,6 +55,11 @@ func (h *Host) buildEnvWithProxyFingerprint(provider assistant.Provider, pin chi
 	if provider.MaxTokens > 0 {
 		set("BEEFTV_AGENT_MAX_TOKENS", strconv.Itoa(provider.MaxTokens))
 	}
+	if len(provider.InputModalities) > 0 {
+		set("BEEFTV_AGENT_INPUT_MODALITIES", strings.Join(provider.InputModalities, ","))
+	} else {
+		set("BEEFTV_AGENT_INPUT_MODALITIES", "")
+	}
 	if pin.Port > 0 {
 		set("BEEFTV_AGENT_PORT", strconv.Itoa(pin.Port))
 	} else {

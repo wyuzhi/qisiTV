@@ -652,3 +652,143 @@ func TestLegacyNullReferenceTargetsConfirmAndContinueWithoutConflict(t *testing.
 		t.Fatalf("idempotent re-confirm against legacy null-ref authorization failed: %v", err)
 	}
 }
+
+func TestPrepareAssistantProductionAdvancesStagedRegenerateWave2WithEndedTask(t *testing.T) {
+	svc, canvasID, _ := newAssistantTurnService(t)
+	if err := svc.SaveLocalModelConfig([]byte(`{"imageModel":"custom::image","videoModel":"custom::video","channels":[{"id":"custom","enabled":true,"baseUrl":"https://example.invalid/v1","apiKey":"test-only","models":["image","video"],"modelProfiles":[{"model":"image","capability":"image","protocol":"openai-image"},{"model":"video","capability":"video","protocol":"video-generations-json"}]}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	oldImgOp := "old-endframe-op"
+	oldVidOp := "old-video-op"
+	for _, seed := range []struct {
+		id, typ, prompt, op, resID, nodeID string
+	}{
+		{"old-img-task", "canvas_image", "旧尾帧", oldImgOp, "res-old-img", "end-frame"},
+		{"old-vid-task", "canvas_video", "旧视频", oldVidOp, "res-old-vid", "shot3-vid"},
+	} {
+		opCopy := seed.op
+		if err := svc.Database().Create(&model.Task{
+			ID: seed.id, UserID: "local", ProjectID: canvasID, Type: seed.typ,
+			Prompt: seed.prompt, Status: model.TaskStatusSucceeded, ClientOperationID: &opCopy,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := svc.Database().Create(&model.Resource{ID: seed.resID, UserID: "local", Status: model.ResourceStatusReady}).Error; err != nil {
+			t.Fatal(err)
+		}
+		kind := seed.typ[len("canvas_"):]
+		out, _ := json.Marshal(localtask.CanonicalOutput{OutputIndex: 0, MediaType: kind, ResourceID: seed.resID, TargetBinding: &localtask.TargetBinding{NodeID: seed.nodeID}})
+		if err := svc.Database().Create(&model.Result{ID: "res-" + seed.id, UserID: "local", TaskID: seed.id, Kind: localtask.ResultKindGenerationOutput, Payload: string(out)}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, _ := svc.UserCanvasProject("local", canvasID)
+	var doc map[string]any
+	_ = json.Unmarshal(raw, &doc)
+	doc["nodes"] = []any{
+		map[string]any{
+			"id": "end-frame", "type": "image", "title": "镜3尾帧",
+			"metadata": map[string]any{
+				"prompt": "特写无乱码怀表表盘", "size": "9:16", "count": 1,
+				"status": "success", "taskId": "old-img-task", "taskClientOperationId": oldImgOp,
+				"storageKey": "resource:res-old-img",
+			},
+		},
+		map[string]any{
+			"id": "shot3-vid", "type": "video", "title": "镜3视频",
+			"metadata": map[string]any{
+				"prompt": "镜头推进至怀表特写", "size": "9:16", "seconds": 5, "generateAudio": false,
+				"videoEditOperation": "image_to_video", "videoEndFrameNodeId": "end-frame",
+				"status": "success", "taskId": "old-vid-task", "taskClientOperationId": oldVidOp,
+				"storageKey": "resource:res-old-vid",
+			},
+		},
+	}
+	doc["connections"] = []any{
+		map[string]any{"id": "edge-fl2v", "fromNodeId": "end-frame", "toNodeId": "shot3-vid"},
+	}
+	raw, _ = json.Marshal(doc)
+	if _, err := svc.UpsertUserCanvasProject("local", raw); err != nil {
+		t.Fatal(err)
+	}
+	const turn1 = "a1b2c3d4e5f60099"
+	if _, err := svc.BeginAssistantTurn("local", canvasID, turn1, AssistantTurnInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.AssistantTurns().BindDurableSession("local", turn1, backgroundContinuationSession, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.FinalizeAssistantTurn(turn1); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = svc.UserCanvasProject("local", canvasID)
+	_ = json.Unmarshal(raw, &doc)
+	targets, err := operations.GenerationTargets(svc.BindDomain(nil), doc, []string{"end-frame", "shot3-vid"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const proposalID = "gp-staged-regen-fl2v"
+	if err := operations.UpsertGenerationOrderInTx(svc.Database(), "local", operations.GenerationOrder{
+		OrderID: proposalID, ProposalID: proposalID, CanvasID: canvasID,
+		CallerKind: operations.CallerAssistant, ApprovalMode: operations.ApprovalModeAsk,
+		Status: operations.GenerationOrderPending, Kind: "mixed",
+		NodeIDs: []string{"end-frame"}, ProductionNodeIDs: []string{"end-frame", "shot3-vid"},
+		Regenerate: true, Targets: targets, SourceTurnID: turn1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	confirmed, err := svc.ConfirmAssistantProduction("local", turn1, AssistantProductionConfirmation{
+		CanvasID: canvasID, ProposalID: proposalID, Kind: "mixed",
+		NodeIDs: []string{"end-frame"}, Targets: targets, ContinuePlan: true, Regenerate: true,
+	})
+	if err != nil {
+		t.Fatalf("staged regenerate confirm failed: %v", err)
+	}
+	confirmedMap := confirmed.(map[string]any)
+	contID := confirmedMap["continuationId"].(string)
+
+	// Mark Wave 1 task (end-frame) ready with a bound asset & canonical output.
+	var wave1Task model.Task
+	if err := svc.Database().First(&wave1Task, "client_operation_id = ?", "proposal:"+proposalID+":end-frame").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Database().Model(&wave1Task).Update("status", model.TaskStatusSucceeded).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Database().Create(&model.Resource{ID: "res-new-endframe", UserID: "local", Status: model.ResourceStatusReady}).Error; err != nil {
+		t.Fatal(err)
+	}
+	outBytes, _ := json.Marshal(localtask.CanonicalOutput{OutputIndex: 0, MediaType: "image", ResourceID: "res-new-endframe", TargetBinding: &localtask.TargetBinding{NodeID: "end-frame"}})
+	if err := svc.Database().Create(&model.Result{ID: "result-new-endframe", UserID: "local", TaskID: wave1Task.ID, Kind: localtask.ResultKindGenerationOutput, Payload: string(outBytes)}).Error; err != nil {
+		t.Fatal(err)
+	}
+	assetJSON, _ := json.Marshal(map[string]any{"id": "asset-new-endframe", "title": "新尾帧", "kind": "image", "coverUrl": "", "tags": []any{}, "data": map[string]any{"storageKey": "resource:res-new-endframe", "width": 540, "height": 960, "bytes": 100, "mimeType": "image/png"}})
+	if _, err := svc.UpsertUserAsset("local", assetJSON); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = svc.UserCanvasProject("local", canvasID)
+	_ = json.Unmarshal(raw, &doc)
+	for _, v := range doc["nodes"].([]any) {
+		n := v.(map[string]any)
+		if n["id"] == "end-frame" {
+			m := n["metadata"].(map[string]any)
+			m["status"], m["taskStatus"], m["storageKey"], m["assetId"] = "success", "succeeded", "resource:res-new-endframe", "asset-new-endframe"
+		}
+	}
+	raw, _ = json.Marshal(doc)
+	if _, err := svc.UpsertUserCanvasProject("local", raw); err != nil {
+		t.Fatal(err)
+	}
+
+	// Claiming continuation after Wave 1 settles must release Wave 2's ended output
+	// and admit Wave 2's new task (returning continuation_waiting, NOT continuation_target_changed).
+	_, claimErr := svc.ClaimAssistantContinuation("local", contID)
+	var expected *assistantturns.Error
+	if !errors.As(claimErr, &expected) || expected.Reason != "continuation_waiting" {
+		t.Fatalf("ClaimAssistantContinuation after Wave 1 = %v, want continuation_waiting after admitting Wave 2", claimErr)
+	}
+	var wave2Task model.Task
+	if err := svc.Database().First(&wave2Task, "client_operation_id = ?", "proposal:"+proposalID+":shot3-vid").Error; err != nil {
+		t.Fatalf("Wave 2 video task was not admitted after Wave 1 finished: %v", err)
+	}
+}

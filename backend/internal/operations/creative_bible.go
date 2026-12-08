@@ -37,8 +37,11 @@ func registerCreativeBibleOps(r *Registry) {
 			`"colorPalette":{"type":"string"},` +
 			`"cameraRules":{"type":"string"},` +
 			`"taboos":{"type":"string"},` +
-			`"characters":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"appearance":{"type":"string"},"wardrobe":{"type":"string"},"voice":{"type":"string"},"notes":{"type":"string"},"referenceAssetId":{"type":"string"}},"required":["name"]}},` +
-			`"locations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},"lighting":{"type":"string"},"notes":{"type":"string"},"referenceAssetId":{"type":"string"}},"required":["name"]}}` +
+			`"characters":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"appearance":{"type":"string"},"wardrobe":{"type":"string"},"voice":{"type":"string"},"notes":{"type":"string"},"referenceNodeId":{"type":"string"},"referenceAssetId":{"type":"string"}},"required":["name"]}},` +
+			`"locations":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string"},"name":{"type":"string"},"description":{"type":"string"},"lighting":{"type":"string"},"notes":{"type":"string"},"referenceNodeId":{"type":"string"},"referenceAssetId":{"type":"string"}},"required":["name"]}},` +
+			`"productionPolicy":{"type":"object","description":"整剧模型分工锁定、一手母图铁律与多人空间调度规则","properties":{"primaryVideoModel":{"type":"string","description":"本剧锁定的主力视频模型键"},"draftVideoModel":{"type":"string","description":"低价试片/过场视频模型键"},"imageModel":{"type":"string","description":"定妆与首帧图片模型键"},"audioModel":{"type":"string","description":"旁白/配乐音频模型键"},"auxiliaryNotes":{"type":"string","description":"高光特写、12s双镜或首尾帧转场辅助模型说明"},"firstHandAnchorsOnly":{"type":"boolean","description":"是否强制仅挂一手角色/场景母图，禁止链式二次参考"},"stagingRules":{"type":"string","description":"双角色/多角色180度轴线、左右屏站位、主光方位与反应先后规则"}}},` +
+			`"locked":{"type":"boolean","description":"是否定稿锁定（锁定后内置助手只读遵守，不可再修改）"},` +
+			`"lockNote":{"type":"string"}` +
 			`}}`),
 		Handler: opCreativeBibleUpdate,
 	})
@@ -79,13 +82,30 @@ func opCreativeBibleGet(ctx *Context, raw json.RawMessage) (any, error) {
 	if err := decodeParams(raw, &args); err != nil {
 		return nil, err
 	}
-	scopeKind, scopeID, err := resolveBibleScopeFromOp(ctx, args.CanvasID, args.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	bible, err := creativebible.Get(ctx.DB(), ctx.UserID, scopeKind, scopeID)
-	if err != nil {
-		return nil, mapDomainError(err)
+	var bible creativebible.Bible
+	if cleanCanvas := strings.TrimSpace(args.CanvasID); cleanCanvas != "" {
+		if _, err := ctx.Domain.UserCanvasProject(ctx.UserID, cleanCanvas); err != nil {
+			return nil, mapDomainError(err)
+		}
+		db := ctx.DB()
+		if db == nil {
+			return nil, Unsupported("bible_unavailable", "当前工作区暂不支持创作设定集")
+		}
+		var getErr error
+		bible, getErr = creativebible.GetForCanvas(db, ctx.UserID, cleanCanvas)
+		if getErr != nil {
+			return nil, mapDomainError(getErr)
+		}
+	} else {
+		scopeKind, scopeID, err := resolveBibleScopeFromOp(ctx, args.CanvasID, args.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		var getErr error
+		bible, getErr = creativebible.Get(ctx.DB(), ctx.UserID, scopeKind, scopeID)
+		if getErr != nil {
+			return nil, mapDomainError(getErr)
+		}
 	}
 	return map[string]any{
 		"bible":  bible,
@@ -105,17 +125,16 @@ func opCreativeBibleUpdate(ctx *Context, raw json.RawMessage) (any, error) {
 		ColorPalette     *string                         `json:"colorPalette"`
 		CameraRules      *string                         `json:"cameraRules"`
 		Taboos           *string                         `json:"taboos"`
-		Characters       *[]creativebible.CharacterEntry `json:"characters"`
-		Locations        *[]creativebible.LocationEntry  `json:"locations"`
+		Characters       *[]creativebible.CharacterEntry       `json:"characters"`
+		Locations        *[]creativebible.LocationEntry        `json:"locations"`
+		ProductionPolicy *creativebible.ProductionPolicyUpdate `json:"productionPolicy"`
+		Locked           *bool                                 `json:"locked"`
+		LockNote         *string                         `json:"lockNote"`
 	}
 	if err := decodeParams(raw, &args); err != nil {
 		return nil, err
 	}
-	scopeKind, scopeID, err := resolveBibleScopeFromOp(ctx, args.CanvasID, args.ProjectID)
-	if err != nil {
-		return nil, err
-	}
-	saved, err := creativebible.Save(ctx.DB(), ctx.UserID, scopeKind, scopeID, creativebible.UpdateInput{
+	input := creativebible.UpdateInput{
 		ExpectedRevision: args.ExpectedRevision,
 		Title:            args.Title,
 		Logline:          args.Logline,
@@ -125,9 +144,35 @@ func opCreativeBibleUpdate(ctx *Context, raw json.RawMessage) (any, error) {
 		Taboos:           args.Taboos,
 		Characters:       args.Characters,
 		Locations:        args.Locations,
-	})
-	if err != nil {
-		return nil, mapDomainError(err)
+		ProductionPolicy: args.ProductionPolicy,
+		Locked:           args.Locked,
+		LockNote:         args.LockNote,
+		EnforceLock:      ctx.Caller.Kind != CallerManual,
+	}
+	var saved creativebible.Bible
+	if cleanCanvas := strings.TrimSpace(args.CanvasID); cleanCanvas != "" {
+		if _, err := ctx.Domain.UserCanvasProject(ctx.UserID, cleanCanvas); err != nil {
+			return nil, mapDomainError(err)
+		}
+		db := ctx.DB()
+		if db == nil {
+			return nil, Unsupported("bible_unavailable", "当前工作区暂不支持创作设定集")
+		}
+		var saveErr error
+		saved, saveErr = creativebible.SaveForCanvas(db, ctx.UserID, cleanCanvas, input)
+		if saveErr != nil {
+			return nil, mapDomainError(saveErr)
+		}
+	} else {
+		scopeKind, scopeID, err := resolveBibleScopeFromOp(ctx, args.CanvasID, args.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		var saveErr error
+		saved, saveErr = creativebible.Save(ctx.DB(), ctx.UserID, scopeKind, scopeID, input)
+		if saveErr != nil {
+			return nil, mapDomainError(saveErr)
+		}
 	}
 	return map[string]any{
 		"bible":  saved,
@@ -143,11 +188,7 @@ func creativeBibleDigestForCanvas(ctx *Context, canvasID string) string {
 	if db == nil {
 		return ""
 	}
-	scopeKind, scopeID, err := creativebible.ResolveScopeForCanvas(db, ctx.UserID, canvasID)
-	if err != nil {
-		return ""
-	}
-	bible, err := creativebible.Get(db, ctx.UserID, scopeKind, scopeID)
+	bible, err := creativebible.GetForCanvas(db, ctx.UserID, canvasID)
 	if err != nil {
 		return ""
 	}

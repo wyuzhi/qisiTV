@@ -17,7 +17,8 @@ beforeAll(async () => {
     } }] });
     if (!build.success) throw new Error(build.logs.join("\n"));
     const js = await build.outputs.find((output) => output.path.endsWith(".js"))!.text();
-    const css = await compileAppStyles();
+    const componentStyles = await Promise.all(build.outputs.filter((output) => output.path.endsWith(".css")).map((output) => output.text()));
+    const css = await compileAppStyles(componentStyles);
     server = Bun.serve({ port: 0, fetch(request) {
         const url = new URL(request.url);
         if (url.pathname === "/harness.js") return new Response(js, { headers: { "Content-Type": "application/javascript" } });

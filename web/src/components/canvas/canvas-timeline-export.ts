@@ -2,6 +2,7 @@ import { exportTimelineToMp4 } from "@/lib/timeline/timeline-export";
 import { resolveEffectiveOutputOptions } from "@/lib/timeline/timeline-output-presets";
 import { getVisibleMediaClips, type TimelineRenderSource } from "@/lib/timeline/timeline-to-ffmpeg";
 import { normalizeTimelineProject } from "@/lib/timeline/timeline-tracks";
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { ApiError, getTransportFailureKind } from "@/services/api/request";
 import { ownedResourceIdFromMediaRef, resourceIdFromStorageKey } from "@/services/api/resources";
 import { cancelGenerationTask } from "@/services/api/task-center";
@@ -41,7 +42,7 @@ export function canUseNativeTimelineRender(
     draft: TimelineProject,
     nodes: CanvasNodeData[],
 ): boolean {
-    if (!projectId?.trim()) return false;
+    if (isBrowserWorkspace() || !projectId?.trim()) return false;
     if (!getVisibleMediaClips(draft).length) return false;
     const allMediaClips = draft.clips.filter((clip) => clip.kind !== "subtitle");
     return allMediaClips.length > 0 && allMediaClips.every((clip) => clipHasBackendResource(clip, nodes));
@@ -103,7 +104,9 @@ export function buildBrowserRenderSources(draft: TimelineProject, nodes: CanvasN
         sources.push({
             nodeId: clip.nodeId,
             fileName: `input-${sources.length}${ext}`,
-            durationMs: clip.sourceDurationMs || clip.durationMs,
+            // A clip's edited duration can be shorter than its source. Unknown
+            // source duration is verified by FFprobe after the planning step.
+            durationMs: clip.sourceDurationMs || media?.durationMs || sourceNode?.metadata?.durationMs || 0,
             storageKey: media ? media.storageKey : sourceNode?.metadata?.storageKey,
             url: media ? media.url || media.dataUrl || media.content : sourceNode?.metadata?.content || undefined,
         });

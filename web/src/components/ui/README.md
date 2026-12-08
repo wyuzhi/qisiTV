@@ -20,10 +20,11 @@
 
 ## 硬性纪律
 
-1. 样式只消费三层 token（`var(--*)` 或经 `@theme` 映射的工具类，如 `bg-surface`、`text-caption`、`text-status-success`）；**禁止裸 `text-[Npx]`/`rounded-[Npx]`/十六进制色值**。字号/行高用注册排版工具类或 token 引用。
+1. 样式只消费三层 token（`var(--*)` 或经 `@theme` 映射的工具类，如 `bg-surface`、`text-caption`、`text-status-success`）；**禁止裸 `text-[Npx]`/`rounded-[Npx]`/十六进制色值**。工作区新增代码优先消费规范语义变量（表面/边框 `--user-page-bg` / `--user-surface` / `--user-surface-muted` / `--user-surface-hover` / `--user-border`，文字 `--user-ink` / `--user-ink-muted` / `--user-ink-soft`，圆角 `--r-*`，间距 `--space-*`，字号 `--fs-caption` / `--fs-body` / `--fs-heading` / `--fs-heading-lg`），不新引历史 `--typ-*` 别名或 `7/9/10px` 极小字号（`--fs-nano` / `--fs-micro` / `--fs-tiny`）。
 2. 明暗自适应由 CSS 变量完成，不读皮肤 ID；持久切换 `aria-pressed` + `data-active`，保留 `:focus-visible`，尊重 `prefers-reduced-motion`。
 3. 图标以 lucide 组件引用传入（`icon={Move}`），尺寸/颜色由宿主组件决定，禁止调用方传 icon className 改尺寸。
 4. 组件头注释注明：用途、消费 token 组、对标/接管对象（AntD 组件或参考系统组件）、明暗差异要点。
+5. 信息架构约束：导航侧栏保持低噪声分层，全局设置统一走单源设置中心（支持 `⌘,` / `Ctrl+,` 与画布内入口），禁止新增重复的设置子页或底部多层堆叠入口。
 
 ## 进库门槛
 

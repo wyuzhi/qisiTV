@@ -1,7 +1,9 @@
 import { buildGenerationConfig } from "@/lib/canvas/canvas-generation-config";
+import { canConvertCanvasVideoDraft, resolveCanvasVideoDraftSeconds } from "@/lib/canvas/canvas-video-draft";
 import { isMidjourneyImageModel, resolveMidjourneyEffectiveSize } from "@/lib/midjourney-image";
 import { normalizeImageValue, normalizeVideoValue, type ImageCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { mergedImageCapabilityConfig } from "@/lib/model-selection";
+import { normalizeVideoGenerationCount } from "@/lib/video-generation-options";
 import { estimateGenerationCost, type CostEstimate, type CostEstimateTarget, type GenerationCostEstimate } from "@/services/api/cost-estimate";
 import type { AiConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasBatchRow, type CanvasGenerationMode, type CanvasNodeData } from "@/types/canvas";
@@ -32,25 +34,74 @@ export function formatInlineCostEstimate(
     return { label, tooltip };
 }
 
+export type EffectiveAudioCostTarget = {
+    modelKey: string;
+    kind: "audio" | "video";
+    seconds?: number;
+    allowEmptyPrompt?: boolean;
+};
+
+export function mediaToolCostTarget({
+    modelKey,
+    kind,
+    durationMs,
+    text,
+}: {
+    modelKey: string | undefined;
+    kind: "audio" | "video";
+    durationMs?: number;
+    text?: string;
+}): CostEstimateTarget | null {
+    const trimmed = modelKey?.trim() || "";
+    if (!trimmed) return null;
+    const seconds =
+        typeof durationMs === "number" && Number.isFinite(durationMs) && durationMs > 0
+            ? String(Math.round((durationMs / 1000) * 100) / 100)
+            : undefined;
+    const parameters = cleanParameters({ count: "1", seconds });
+    if (kind === "video") {
+        return { modelKey: trimmed, kind: "video", parameters };
+    }
+    const trimmedText = text?.trim();
+    return {
+        modelKey: trimmed,
+        kind: "audio",
+        parameters,
+        ...(trimmedText ? { text: trimmedText } : {}),
+    };
+}
+
 export function canvasNodeCostTarget({
     mode,
     config,
     referenceImages,
     referenceVideos,
     prompt = "",
+    effectiveAudioTarget,
 }: {
     mode: CanvasGenerationMode;
     config: AiConfig;
     referenceImages: number;
     referenceVideos: number;
     prompt?: string;
+    effectiveAudioTarget?: EffectiveAudioCostTarget;
 }): CostEstimateTarget | null {
     const modelKey = config.model.trim();
     if (!modelKey || (mode !== "image" && mode !== "video" && mode !== "audio")) return null;
     if (mode === "audio") {
+        const targetModel = effectiveAudioTarget?.modelKey?.trim() || modelKey;
+        const targetKind = effectiveAudioTarget?.kind ?? "audio";
+        const seconds =
+            typeof effectiveAudioTarget?.seconds === "number" && Number.isFinite(effectiveAudioTarget.seconds) && effectiveAudioTarget.seconds > 0
+                ? String(Math.round(effectiveAudioTarget.seconds * 100) / 100)
+                : undefined;
+        const parameters = cleanParameters({ count: "1", seconds });
+        if (targetKind === "video") {
+            return { modelKey: targetModel, kind: "video", parameters };
+        }
         const text = prompt.trim();
-        if (!text) return null;
-        return { modelKey, kind: "audio", parameters: { count: "1" }, text };
+        if (!text && !effectiveAudioTarget?.allowEmptyPrompt) return null;
+        return { modelKey: targetModel, kind: "audio", parameters, ...(text ? { text } : {}) };
     }
     if (mode === "image") {
         const effectiveSize = isMidjourneyImageModel(modelKey)
@@ -75,7 +126,7 @@ export function canvasNodeCostTarget({
         parameters: cleanParameters({
             vquality: config.vquality,
             seconds: config.videoSeconds,
-            count: "1",
+            count: String(normalizeVideoGenerationCount(config.count)),
         }),
         referenceImages: Math.max(0, referenceImages),
         referenceVideos: Math.max(0, referenceVideos),
@@ -162,6 +213,28 @@ export function batchTableCostTargets(
             referenceImages: row.inputNodeIds.filter(Boolean).length,
         };
     });
+}
+
+export function draftToFinalCostTarget(
+    node: CanvasNodeData | null | undefined,
+    modelOverride?: string,
+): CostEstimateTarget | null {
+    if (!node || !canConvertCanvasVideoDraft(node)) return null;
+    const modelKey = (modelOverride || node.metadata?.model || "").trim();
+    if (!modelKey) return null;
+    const seconds = resolveCanvasVideoDraftSeconds(node);
+    // 时长未知（如智能时长 -1 且未落 durationMs）时显式传 "0"，避免服务端回退到模型默认 4s/5s 虚报具体金额。
+    return {
+        modelKey,
+        kind: "video",
+        parameters: cleanParameters({
+            vquality: "1080p",
+            seconds: seconds ?? "0",
+            count: "1",
+        }),
+        referenceImages: 0,
+        referenceVideos: 0,
+    };
 }
 
 const BATCH_ESTIMATE_FALLBACK_TEXT = "预计费用：暂时算不出，按所选渠道实际计费";

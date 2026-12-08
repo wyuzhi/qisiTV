@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { abstractWorkflowDefinition, connectWorkflowDraft, isWorkflowOperation, removeWorkflowDraftNode, switchWorkflowOperation, validateWorkflowDraft, workflowAppendPositions, workflowFitViewport, workflowDurationSources, workflowEditableFields, workflowEditorPositions, workflowOperationDefaults } from "../src/lib/canvas/workflow-editor";
+import { abstractWorkflowDefinition, applyWorkflowModelOptionChange, applyWorkflowModelOptionPatch, connectWorkflowDraft, isWorkflowOperation, removeWorkflowDraftNode, switchWorkflowOperation, validateWorkflowDraft, workflowAppendPositions, workflowFitViewport, workflowDurationSources, workflowEditableFields, workflowEditorPositions, workflowOperationDefaults } from "../src/lib/canvas/workflow-editor";
 import { createWorkflowInstance, upgradeWorkflowInstance } from "../src/lib/canvas/reusable-workflow-instance";
 import type { CanvasWorkflow, WorkflowDefinition, WorkflowOperation } from "../src/services/api/canvas-workflows";
 
@@ -139,4 +139,99 @@ test("fitting includes the entire graph and reserves room for the open library",
             expect(view.y + bounds.bottom * view.k).toBeLessThanOrEqual(650 - 24);
         }
     }
+});
+
+test("switching workflow models reconciles incompatible video duration, resolution, ratio, and image quality/size", () => {
+    const videoNode = {
+        id: "v1",
+        title: "生成视频",
+        role: "operation" as const,
+        mediaType: "video" as const,
+        operationId: "generate.video",
+        operationVersion: 1,
+        config: { modelOption: "beeftv::seedance-2.0", size: "21:9", vquality: "1080p", videoSeconds: 15, prompt: "hello" },
+    };
+    const nextVideo = applyWorkflowModelOptionChange(videoNode, "beeftv::minimax-h3", {
+        video: {
+            ratios: ["16:9", "9:16"],
+            defaultRatio: "16:9",
+            resolutions: ["720p"],
+            defaultResolution: "720p",
+            duration: { selection: "enum", values: [5, 10], default: 5 },
+        },
+    });
+    expect(nextVideo).toEqual({
+        modelOption: "beeftv::minimax-h3",
+        size: "16:9",
+        vquality: "720p",
+        videoSeconds: 5,
+        prompt: "hello",
+    });
+
+    // Switching to a video model with no declared resolutions or ratios strips stale vquality/size,
+    // and applyWorkflowModelOptionPatch clears videoDurationSourceNodeId when durationSupported is false.
+    const refDurationNode = { ...videoNode, videoDurationSourceNodeId: "ref-vid" };
+    const noResPatch = applyWorkflowModelOptionPatch(refDurationNode, "custom::v2", {
+        video: { ratios: [], defaultRatio: "", resolutions: [], durationSupported: false },
+    });
+    expect(noResPatch.videoDurationSourceNodeId).toBeUndefined();
+    expect(noResPatch.config?.size).toBeUndefined();
+    expect(noResPatch.config?.vquality).toBeUndefined();
+    expect(noResPatch.config?.videoSeconds).toBeUndefined();
+
+    // Directional empty-ratios video model drops size and resolves directional resolution using previous ratio,
+    // while normalizing string videoSeconds and rejecting -1 auto sentinel in fixed-seconds editor.
+    const directionalVideo = applyWorkflowModelOptionChange(
+        { ...videoNode, config: { modelOption: "beeftv::seedance-2.0", size: "9:16", vquality: "720p", videoSeconds: "5" as unknown as number, prompt: "hello" } },
+        "beeftv::directional-video",
+        {
+            video: {
+                ratios: [],
+                defaultRatio: "",
+                resolutions: ["720p竖", "720p横"],
+                defaultResolution: "720p横",
+                duration: { selection: "enum", values: [-1, 5, 10], default: 5 },
+            },
+        },
+    );
+    expect(directionalVideo.size).toBeUndefined();
+    expect(directionalVideo.vquality).toBe("720p竖");
+    expect(directionalVideo.videoSeconds).toBe(5);
+
+    const negativeAutoDuration = applyWorkflowModelOptionChange(
+        { ...videoNode, config: { modelOption: "beeftv::seedance-2.0", size: "16:9", vquality: "720p", videoSeconds: -1, prompt: "hello" } },
+        "beeftv::seedance-2.5",
+        {
+            video: {
+                ratios: ["16:9"],
+                defaultRatio: "16:9",
+                resolutions: ["720p"],
+                defaultResolution: "720p",
+                duration: { selection: "enum", values: [-1, 5, 10], default: 5 },
+            },
+        },
+    );
+    expect(negativeAutoDuration.videoSeconds).toBe(5);
+
+    // Switching image models clears unsupported quality and aligns aspect_ratio size even when presets list pixel dimensions.
+    const imageNode = {
+        id: "i1",
+        title: "生成图片",
+        role: "operation" as const,
+        mediaType: "image" as const,
+        operationId: "generate.image",
+        operationVersion: 1,
+        config: { modelOption: "beeftv::seedream-4.5", size: "2048x2048", quality: "4k", prompt: "cat" },
+    };
+    const nextImage = applyWorkflowModelOptionChange(imageNode, "beeftv::nano-image", {
+        image: {
+            size: { parameter: "aspect_ratio", values: ["auto", "1:1", "16:9"], presets: [{ size: "2048x2048" }], default: "1:1", allowCustom: false },
+            quality: { supported: false, values: [], default: "" },
+        },
+    });
+    expect(nextImage).toEqual({
+        modelOption: "beeftv::nano-image",
+        size: "1:1",
+        prompt: "cat",
+    });
 });

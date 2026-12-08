@@ -644,3 +644,81 @@ test("resumable text SSE settles by authoritative outcome for succeeded+retrieva
         apiClient.defaults.adapter = originalAdapter;
     }
 });
+
+test("createGenerationTaskSubscriptionService retries transient waitTask errors with bounded exponential backoff and cancels on unsubscribe", async () => {
+    const scheduled: Array<{ delay: number; callback: () => void; cancelled: boolean }> = [];
+    let attempts = 0;
+    const received: GenerationTask[] = [];
+    const service = createGenerationTaskSubscriptionService({
+        baseRetryDelayMs: 1000,
+        maxRetryDelayMs: 5000,
+        setTimer: (callback, delay) => {
+            const entry = { delay, callback, cancelled: false };
+            scheduled.push(entry);
+            return entry as unknown as ReturnType<typeof setTimeout>;
+        },
+        clearTimer: (timer) => {
+            (timer as unknown as { cancelled: boolean }).cancelled = true;
+        },
+        async queryTask(id) {
+            attempts += 1;
+            return buildTask({ id, status: "running" });
+        },
+        async waitTask(id) {
+            if (attempts <= 4) {
+                throw new Error(`transient error #${attempts}`);
+            }
+            return buildTask({ id, status: "succeeded", outcome: { phase: "ready", regenerate: "allowed", reason: "result_ready" } });
+        },
+        notifyTaskChanged: () => undefined,
+    });
+
+    const unsub = service.subscribe(["task-flaky-video"], (task) => received.push(task));
+    const flushMicrotasks = async () => {
+        for (let i = 0; i < 8; i += 1) await Promise.resolve();
+    };
+    await flushMicrotasks();
+    expect(attempts).toBe(1);
+    expect(scheduled.map((item) => item.delay)).toEqual([1000]);
+
+    // Trigger 3 consecutive retry rounds: 1000 -> 2000 -> 4000 -> 5000 (capped)
+    for (let step = 0; step < 4; step += 1) {
+        scheduled[step]!.callback();
+        await flushMicrotasks();
+    }
+    expect(attempts).toBe(5);
+    expect(scheduled.map((item) => item.delay)).toEqual([1000, 2000, 4000, 5000]);
+    expect(received.at(-1)?.status).toBe("succeeded");
+    unsub();
+
+    // Verify pending retry timer is cancelled cleanly when the last listener unsubscribes.
+    const pendingTimers: Array<{ delay: number; callback: () => void; cancelled: boolean }> = [];
+    let cancelAttempts = 0;
+    const cancelService = createGenerationTaskSubscriptionService({
+        baseRetryDelayMs: 1000,
+        maxRetryDelayMs: 10_000,
+        setTimer: (callback, delay) => {
+            const entry = { delay, callback, cancelled: false };
+            pendingTimers.push(entry);
+            return entry as unknown as ReturnType<typeof setTimeout>;
+        },
+        clearTimer: (timer) => {
+            (timer as unknown as { cancelled: boolean }).cancelled = true;
+        },
+        async queryTask(id) {
+            cancelAttempts += 1;
+            throw new Error(`network down #${cancelAttempts} for ${id}`);
+        },
+        async waitTask(id) {
+            return buildTask({ id, status: "running" });
+        },
+        notifyTaskChanged: () => undefined,
+    });
+    const unsubCancel = cancelService.subscribe(["task-unsub-backoff"], () => undefined);
+    await flushMicrotasks();
+    expect(pendingTimers).toHaveLength(1);
+    expect(pendingTimers[0]?.cancelled).toBe(false);
+    unsubCancel();
+    await flushMicrotasks();
+    expect(pendingTimers[0]?.cancelled).toBe(true);
+});

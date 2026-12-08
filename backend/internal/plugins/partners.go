@@ -234,6 +234,58 @@ func localConflictMessage(id string) string {
 	return fmt.Sprintf("本地已安装同名非官方插件 %s，请先在插件中心卸载后再同步官方合作伙伴预设", id)
 }
 
+type localPartnerCatalogState int
+
+const (
+	localPartnerUnknown localPartnerCatalogState = iota
+	localPartnerLive
+	localPartnerExpired
+	localPartnerRemoved
+)
+
+func (c *Runtime) localCuratedPartnerState(id string, now time.Time) localPartnerCatalogState {
+	if c == nil || !validCuratedBuiltinID(id) {
+		return localPartnerUnknown
+	}
+	var raw []byte
+	authoritative := false
+	curatedRegistryMemCache.Lock()
+	if len(curatedRegistryMemCache.raw) > 0 && (curatedRegistryMemCache.pinnedTest || time.Since(curatedRegistryMemCache.fetchedAt) < curatedRegistryMemTTL) {
+		raw = append([]byte(nil), curatedRegistryMemCache.raw...)
+		authoritative = true
+	}
+	curatedRegistryMemCache.Unlock()
+	if len(raw) == 0 {
+		cachePath := ""
+		if strings.TrimSpace(c.dataDir) != "" {
+			cachePath = filepath.Join(c.dataDir, "plugins", "market-registry-cache.json")
+		}
+		raw, authoritative = readLocalCuratedRegistryBaselineWithSource(cachePath)
+	}
+	if len(raw) == 0 {
+		return localPartnerUnknown
+	}
+	var payload curatedRegistryPayload
+	if json.Unmarshal(raw, &payload) != nil {
+		return localPartnerUnknown
+	}
+	for _, entry := range payload.Builtins {
+		if strings.TrimSpace(entry.ID) == id || strings.TrimSpace(entry.PackageName) == id {
+			if !isPartnerBuiltinEntry(entry) {
+				return localPartnerLive
+			}
+			if curatedEntryLiveAt(entry.From, entry.Until, now) {
+				return localPartnerLive
+			}
+			return localPartnerExpired
+		}
+	}
+	if authoritative {
+		return localPartnerRemoved
+	}
+	return localPartnerUnknown
+}
+
 // PartnerCatalogSnapshot 纯只读返回官方精选注册表中的合作伙伴状态、远端完整性标记与本地已缓存图标，不在 GET 请求中发起第三方图标抓取或系统安装。
 func (s *Service) PartnerCatalogSnapshot(ctx context.Context, registry string) PartnerCatalogResult {
 	return s.partnerCatalogSnapshotAt(ctx, registry, time.Now())
@@ -493,12 +545,16 @@ func ResolvePartnerKeysURL(ctx context.Context, dataDir, idOrPreset string) (str
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return "", fmt.Errorf("解析合作伙伴列表失败")
 	}
+	now := time.Now()
 	for _, entry := range payload.Builtins {
 		if !isPartnerBuiltinEntry(entry) {
 			continue
 		}
 		presetID := derivePartnerPresetID(entry)
 		if strings.TrimSpace(entry.ID) != needle && presetID != needle {
+			continue
+		}
+		if !curatedEntryLiveAt(entry.From, entry.Until, now) {
 			continue
 		}
 		if keysURL := sanitizeHTTPSURL(entry.KeysURL); keysURL != "" {

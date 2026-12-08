@@ -96,4 +96,18 @@ describe("CanvasVideoInlineTrim", () => {
         expect(html).toContain('aria-label="视频片段剪辑"');
         expect(html).toContain('aria-label="确认剪辑"');
     });
+
+    test("renders trim/split mode switcher only when split confirmation is provided", () => {
+        const withSplit = renderToStaticMarkup(
+            <CanvasVideoInlineTrim node={videoNode} busy={false} onCancel={() => {}} onConfirm={() => {}} onSplitConfirm={() => {}} />,
+        );
+        expect(withSplit).toContain('aria-label="剪辑模式"');
+        expect(withSplit).toContain(">裁剪<");
+        expect(withSplit).toContain(">分段<");
+
+        const retakeHtml = renderToStaticMarkup(
+            <CanvasVideoInlineTrim node={videoNode} busy={false} onCancel={() => {}} onRetake={() => {}} />,
+        );
+        expect(retakeHtml).not.toContain('aria-label="剪辑模式"');
+    });
 });

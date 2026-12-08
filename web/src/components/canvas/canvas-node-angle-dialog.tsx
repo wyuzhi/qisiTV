@@ -146,20 +146,9 @@ export function CanvasNodeAnglePanel({
         >
             <div className="flex h-11 items-center gap-2 border-b px-2.5" style={{ borderColor: theme.toolbar.border }}>
                 <span className="grid size-7 shrink-0 place-items-center rounded-[var(--r-md)]" style={{ background: theme.toolbar.itemHover }}><Camera className="size-3.5" /></span>
-                <span className="text-xs font-semibold">多角度编辑器</span>
+                <span className="text-[var(--fs-caption)] font-semibold">多角度编辑器</span>
                 <span className="min-w-0 flex-1" />
                 <Tooltip title="关闭"><button type="button" aria-label="关闭多角度编辑器" className="grid size-7 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10" onClick={onClose}><X className="size-3.5" /></button></Tooltip>
-            </div>
-            <div className="flex h-10 items-center gap-1 overflow-x-auto border-b px-2.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" style={{ borderColor: theme.toolbar.border }}>
-                <AnglePresetButton active={!activePreset} label="自定义" />
-                {presets.map((preset) => (
-                    <AnglePresetButton
-                        key={preset.id}
-                        active={activePreset?.id === preset.id}
-                        label={preset.label}
-                        onClick={() => setParams((current) => ({ ...current, horizontalAngle: preset.horizontalAngle, pitchAngle: preset.pitchAngle }))}
-                    />
-                ))}
             </div>
             <div className="canvas-angle-body">
                 <div className="canvas-angle-stage">
@@ -236,8 +225,4 @@ function AngleSlider({ label, value, min, max, step = 1, suffix, onChange }: { l
             <span className="text-right text-[var(--fs-tiny)] font-semibold">{Number.isInteger(value) ? value : value.toFixed(1)}{suffix.startsWith("°") ? suffix : ` ${suffix}`}</span>
         </div>
     );
-}
-
-function AnglePresetButton({ active, label, onClick }: { active: boolean; label: string; onClick?: () => void }) {
-    return <button type="button" aria-pressed={active} className="canvas-angle-tab" onClick={onClick}>{label}</button>;
 }

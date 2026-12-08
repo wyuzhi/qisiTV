@@ -90,6 +90,15 @@ func ExtensionFromMimeType(mimeType string) string {
 	if strings.Contains(mimeType, "wav") {
 		return "wav"
 	}
+	if strings.Contains(mimeType, "ogg") || strings.Contains(mimeType, "opus") {
+		return "ogg"
+	}
+	if strings.Contains(mimeType, "flac") {
+		return "flac"
+	}
+	if strings.Contains(mimeType, "aac") {
+		return "aac"
+	}
 	return "bin"
 }
 

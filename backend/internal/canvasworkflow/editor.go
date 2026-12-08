@@ -22,6 +22,9 @@ func EditorDefinition(d Definition, recipes RecipesByNode) Definition {
 		recipe := recipes[n.ID]
 		n.Config = map[string]any{}
 		for _, key := range []string{"prompt", "size", "quality", "vquality", "videoSeconds", "seed"} {
+			if key == "vquality" && n.OperationID != "generate.video" {
+				continue
+			}
 			value, ok := recipe.Request.Input[key]
 			if key != "prompt" {
 				config, _ := recipe.Request.Input["config"].(map[string]any)

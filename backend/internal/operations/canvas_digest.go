@@ -105,6 +105,32 @@ func opCanvasDigest(ctx *Context, raw json.RawMessage) (any, error) {
 		if midID := digestString(meta, "videoMiddleFrameNodeId"); midID != "" {
 			entry["videoMiddleFrameNodeId"] = midID
 		}
+		if midTime, ok := digestFloat64(meta, "videoMiddleFrameTime"); ok && midTime >= 0 {
+			entry["videoMiddleFrameTime"] = midTime
+		}
+		if h3, ok := meta["videoH3Options"].(map[string]any); ok && len(h3) > 0 {
+			if mode := digestString(h3, "prompt_expansion_mode"); mode != "" {
+				entry["promptExpansionMode"] = mode
+			}
+			if level := digestString(h3, "damage_level"); level != "" {
+				entry["damageLevel"] = level
+			}
+			if seed, ok := digestInt64(h3, "seed"); ok {
+				entry["seed"] = seed
+			}
+		}
+		if opt := digestString(meta, "seedreamOptimize"); opt != "" {
+			entry["seedreamOptimize"] = opt
+		}
+		if retLast := digestString(meta, "returnLastFrame"); retLast != "" {
+			entry["returnLastFrame"] = retLast
+		}
+		if webSearch := digestString(meta, "videoWebSearch"); webSearch != "" {
+			entry["videoWebSearch"] = webSearch
+		}
+		if scenePreset := digestString(meta, "videoScenePreset"); scenePreset != "" && scenePreset != "none" {
+			entry["videoScenePreset"] = scenePreset
+		}
 		if storageKey := digestString(meta, "storageKey"); storageKey != "" {
 			entry["hasMedia"] = true
 			if strings.HasPrefix(storageKey, "resource:") {
@@ -113,8 +139,41 @@ func opCanvasDigest(ctx *Context, raw json.RawMessage) (any, error) {
 		} else if content := digestString(meta, "content"); strings.HasPrefix(content, "/api/resources/") || strings.HasPrefix(content, "http://") || strings.HasPrefix(content, "https://") {
 			entry["hasMedia"] = true
 		}
+		if ref, ok := ParseNodeProviderAsset(meta); ok && ref != nil && ref.URI != "" {
+			entry["hasMedia"] = true
+			pa := map[string]any{"uri": ref.URI}
+			if ref.SourceName != "" {
+				pa["sourceName"] = ref.SourceName
+			}
+			if len(ref.Protocols) > 0 {
+				pa["protocols"] = ref.Protocols
+			}
+			if len(ref.Models) > 0 {
+				pa["models"] = ref.Models
+			}
+			entry["providerAsset"] = pa
+		}
 		if assetID := digestString(meta, "assetId"); assetID != "" {
 			entry["assetId"] = assetID
+		}
+		if digestString(meta, "workflowKind") == "character" {
+			if cid := digestString(meta, "characterAssetId"); cid != "" {
+				entry["characterAssetId"] = cid
+			}
+			if cat := digestString(meta, "entityCategory"); cat != "" {
+				entry["entityCategory"] = cat
+			}
+			if ver, ok := digestInt64(meta, "entityVersion"); ok && ver > 0 {
+				entry["entityVersion"] = ver
+			} else if ver := parseVersionFromLabel(digestString(meta, "characterVersionId")); ver > 0 {
+				entry["entityVersion"] = ver
+			}
+			if locked, ok := meta["entityLocked"].(bool); ok && locked {
+				entry["entityLocked"] = true
+			}
+			if exclusive, ok := meta["entityProjectExclusive"].(bool); ok && exclusive {
+				entry["entityProjectExclusive"] = true
+			}
 		}
 		if taskID := digestString(meta, "taskId"); taskID != "" {
 			entry["taskId"] = taskID
@@ -161,6 +220,9 @@ func opCanvasDigest(ctx *Context, raw json.RawMessage) (any, error) {
 	}
 	if timeline, ok := doc["timeline"].(map[string]any); ok && len(timeline) > 0 {
 		result["timeline"] = summarizeDigestTimeline(timeline)
+	}
+	if stale := detectCanvasStaleEntityShots(doc, ctx.Domain, ctx.UserID); len(stale) > 0 {
+		result["staleEntityShots"] = stale
 	}
 	return result, nil
 }
@@ -231,6 +293,25 @@ func digestInt64(m map[string]any, key string) (int64, bool) {
 		return int64(v), true
 	case json.Number:
 		if parsed, err := v.Int64(); err == nil {
+			return parsed, true
+		}
+	}
+	return 0, false
+}
+
+func digestFloat64(m map[string]any, key string) (float64, bool) {
+	if m == nil {
+		return 0, false
+	}
+	switch v := m[key].(type) {
+	case float64:
+		return v, true
+	case int64:
+		return float64(v), true
+	case int:
+		return float64(v), true
+	case json.Number:
+		if parsed, err := v.Float64(); err == nil {
 			return parsed, true
 		}
 	}

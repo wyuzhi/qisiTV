@@ -6,6 +6,7 @@ let browser: Browser, server: ReturnType<typeof Bun.serve>;
 let currentSession = "s1", clearPlan = false, clearNextPlan = false;
 let liveStream: ReadableStreamDefaultController<Uint8Array> | null = null;
 let streamActive = false;
+let liveCompleted = false;
 let liveText = "";
 let liveLifecycle: Record<string, unknown> | undefined;
 let historyToolCalls: unknown[] = [];
@@ -19,7 +20,7 @@ let livePlan = plan;
 const turn = { turnId: "t1", userText: "做两个雨夜相遇镜头", selectedNodeIds: [], reply: "分镜和首帧方案已准备好。", toolCalls: [], change: null,
     proposals: [{ proposalId: "p1", kind: "image", nodeIds: ["source"], model: "图片模型", modelKey: "test::image" }], error: null, cancelled: false, createdAt: "2026-10-18" };
 beforeEach(() => {
-    chats.length = 0; currentSession = "s1"; clearPlan = false; clearNextPlan = false; streamActive = false; liveText = ""; livePlan = plan; historyToolCalls = []; liveLifecycle = undefined;
+    chats.length = 0; currentSession = "s1"; clearPlan = false; clearNextPlan = false; streamActive = false; liveCompleted = false; liveText = ""; livePlan = plan; historyToolCalls = []; liveLifecycle = undefined;
     chatStarted = new Promise(resolve => { onChatStarted = resolve; });
 });
 
@@ -36,7 +37,7 @@ beforeAll(async () => {
     const js = await build.outputs.find(output => output.path.endsWith(".js"))!.text();
     const css = await build.outputs.find(output => output.path.endsWith(".css"))?.text() || "";
     const ok = (data: unknown) => Response.json({ code: 0, data });
-    server = Bun.serve({ port: 0, async fetch(req) {
+    server = Bun.serve({ port: 0, idleTimeout: 30, async fetch(req) {
         const pathname = new URL(req.url).pathname;
         if (pathname === "/harness.js") return new Response(js, { headers: { "content-type": "application/javascript" } });
         if (pathname === "/harness.css") return new Response(css, { headers: { "content-type": "text/css" } });
@@ -45,15 +46,28 @@ beforeAll(async () => {
         if (pathname.endsWith("/assistant/sessions") && req.method === "POST") { currentSession = "new"; return ok({ sessionId: currentSession }); }
         if (pathname.endsWith("/assistant/sessions")) return ok({ currentSessionId: currentSession, sessions: [{ sessionId: "s1", title: "雨夜创作" }, { sessionId: "s2", title: "另一条对话" }] });
         if (pathname.endsWith("/assistant/sessions/activate")) { currentSession = (await req.json()).sessionId; return ok({ sessionId: currentSession }); }
-        if (pathname.endsWith("/assistant/history")) return ok({ sessionId: currentSession, turns: currentSession === "s1" ? [{ ...turn, toolCalls: historyToolCalls }] : [],
-            ...(streamActive ? { active: { turnId: "live-turn", requestId: "live-request", userText: "开始实时制作", selectedNodeIds: [], status: "running", streamed: liveText, lifecycle: liveLifecycle }, plan: livePlan } : currentSession === "s1" && !clearPlan ? { plan } : {}) });
-        if (pathname.endsWith("/assistant/chat")) {
+        if (pathname.endsWith("/assistant/history")) {
+            const turns = currentSession === "s1" ? [{ ...turn, toolCalls: historyToolCalls }] : [];
+            if (liveCompleted) turns.push({ ...turn, turnId: "live-turn", userText: "开始实时制作", reply: liveText, toolCalls: [], proposals: [] });
+            return ok({
+                sessionId: currentSession, turns,
+                ...(streamActive
+                    ? { active: { turnId: "live-turn", requestId: "live-request", userText: "开始实时制作", selectedNodeIds: [], status: "running", streamed: liveText, lifecycle: liveLifecycle }, plan: livePlan }
+                    : currentSession === "s1" && !clearPlan ? { plan } : {}),
+            });
+        }
+        if (pathname.endsWith("/assistant/turns") && req.method === "POST") {
             const body = await req.json(); chats.push(body);
             if (body.message === "开始实时制作") {
                 streamActive = true;
-                return new Response(new ReadableStream<Uint8Array>({ start(controller) { liveStream = controller; onChatStarted(); } }), { headers: { "content-type": "application/x-ndjson" } });
+                return ok({ admitted: true, sessionId: currentSession, turnId: "live-turn", requestId: body.requestId, status: "running" });
             }
-            return new Response(JSON.stringify({ type: "turn_end", ...turn, turnId: `t${chats.length + 1}`, reply: "首帧检查完成", proposals: [], plan: clearNextPlan ? null : { ...plan, goal: "首帧已检查", items: plan.items.map(item => ({ ...item, status: "done" })) } }) + "\n", { headers: { "content-type": "application/x-ndjson" } });
+            const turnId = `t${chats.length + 1}`;
+            const settledRecord = { type: "turn_end", ...turn, turnId, requestId: body.requestId, sessionId: currentSession, reply: "首帧检查完成", proposals: [], plan: clearNextPlan ? null : { ...plan, goal: "首帧已检查", items: plan.items.map(item => ({ ...item, status: "done" })) } };
+            return ok({ admitted: true, sessionId: currentSession, turnId, requestId: body.requestId, status: "settled", record: settledRecord });
+        }
+        if (pathname.includes("/assistant/turns/") && pathname.endsWith("/stream")) {
+            return new Response(new ReadableStream<Uint8Array>({ start(controller) { liveStream = controller; onChatStarted(); } }), { headers: { "content-type": "application/x-ndjson" } });
         }
         if (pathname.startsWith("/api/")) return ok({});
         return new Response('<html><meta name="viewport" content="width=device-width"><style>:root{--background:#fff;--foreground:#222;--muted:#f4f4f4;--muted-foreground:#666;--border:#ddd;--card:#fafafa;--fs-body:14px;--radius-lg:12px}*{box-sizing:border-box}body{margin:0}</style><link rel="stylesheet" href="/harness.css"><div id="root"></div><script type="module" src="/harness.js"></script></html>', { headers: { "content-type": "text/html" } });
@@ -62,7 +76,7 @@ beforeAll(async () => {
     browser = await chromium.launch({ executablePath, headless: true });
 }, 60000);
 
-test("活跃观察流实时显示完整文字与制作计划，刷新从历史恢复而不再发消息", async () => {
+test("实时显示制作进度，刷新恢复任务并在完成后显示正文且不重复发送", async () => {
     currentSession = "s1"; clearPlan = false; clearNextPlan = false;
     const page = await browser.newPage({ viewport: { width: 700, height: 900 } });
     try {
@@ -95,9 +109,13 @@ test("活跃观察流实时显示完整文字与制作计划，刷新从历史�
         expect(chats.length).toBe(before);
         await page.reload();
         await page.getByText("现在正在执行的计划", { exact: true }).waitFor();
-        await page.getByText(liveText, { exact: true }).waitFor();
         await page.getByText("视频已可用，正在导出可编辑工程。", { exact: true }).waitFor();
+        await page.getByText(liveText, { exact: true }).waitFor();
+        streamActive = false;
+        liveCompleted = true;
+        await page.getByText(liveText, { exact: true }).waitFor({ timeout: 6000 });
         expect(chats.length).toBe(before);
+        expect(await page.getByText("开始实时制作", { exact: true }).count()).toBe(1);
     } finally {
         streamActive = false;
         try { liveStream?.close(); } catch { /* Browser detached on reload. */ }
@@ -106,6 +124,25 @@ test("活跃观察流实时显示完整文字与制作计划，刷新从历史�
     }
 }, 30000);
 afterAll(async () => { await browser?.close(); server?.stop(true); });
+
+test("canvas Agent opens the asset library only from its add menu", async () => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    try {
+        await page.goto(server.url.toString().replace("localhost", "127.0.0.1"));
+        const add = page.getByRole("button", { name: "添加素材或技能" });
+        const search = page.getByRole("textbox", { name: "搜索素材" });
+        await add.waitFor();
+        expect(await search.count()).toBe(0);
+        await add.click();
+        await page.getByRole("menuitem", { name: "资产库", exact: true }).click();
+        await search.waitFor();
+        expect(await page.getByRole("button", { name: "引用已选素材", exact: true }).isDisabled()).toBe(true);
+        await page.keyboard.press("Escape");
+        await search.waitFor({ state: "hidden" });
+    } finally {
+        await page.close();
+    }
+}, 12000);
 
 test("媒体检查事实经真实历史 hook 显示并在刷新后保留，不发送模型请求", async () => {
     const source = { resourceId: "final-video", version: "a".repeat(64), startMs: 5000, endMs: 12000 };
@@ -165,12 +202,13 @@ test("真实侧栏保留草稿与产物引用，由用户发送检查，并更�
     await page.reload();
     await page.getByText("已选 2 个节点", { exact: true }).waitFor();
     expect(await input.innerText()).toContain("检查这次生成");
-    await page.getByRole("button", { name: "历史对话", exact: true }).click();
+    await page.getByRole("button", { name: "Agent 更多操作", exact: true }).click();
     await page.getByText("另一条对话", { exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('[aria-label="当前制作计划"]'));
+    await page.getByText("已选 1 个节点", { exact: true }).waitFor();
     expect(await page.getByText("已选 2 个节点", { exact: true }).count()).toBe(0);
     expect(await page.getByText("已选 1 个节点", { exact: true }).count()).toBe(1);
-    await page.getByRole("button", { name: "历史对话", exact: true }).click();
+    await page.getByRole("button", { name: "Agent 更多操作", exact: true }).click();
     await page.getByText("雨夜创作", { exact: true }).click();
     await page.getByText("已选 2 个节点", { exact: true }).waitFor();
     expect(chats).toHaveLength(0);
@@ -188,10 +226,10 @@ test("真实侧栏保留草稿与产物引用，由用户发送检查，并更�
     await page.waitForFunction(() => !document.querySelector('[aria-label="当前制作计划"]'));
     await page.evaluate(() => (window as any).productionFixture.refresh());
     expect(await page.locator('[aria-label="当前制作计划"]').count()).toBe(0);
-    await page.getByRole("button", { name: "历史对话", exact: true }).click();
+    await page.getByRole("button", { name: "Agent 更多操作", exact: true }).click();
     await page.getByText("另一条对话", { exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('[aria-label="当前制作计划"]'));
-    await page.getByRole("button", { name: "历史对话", exact: true }).click();
+    await page.getByRole("button", { name: "Agent 更多操作", exact: true }).click();
     await page.getByText("雨夜创作", { exact: true }).click();
     await page.getByText("完成雨夜相遇的两个镜头", { exact: true }).waitFor();
     clearPlan = true;
@@ -200,7 +238,8 @@ test("真实侧栏保留草稿与产物引用，由用户发送检查，并更�
     clearPlan = false;
     await page.evaluate(() => (window as any).productionFixture.refresh());
     await page.getByText("完成雨夜相遇的两个镜头", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "新对话", exact: true }).click();
+    await page.getByRole("button", { name: "Agent 更多操作", exact: true }).click();
+    await page.getByRole("menuitem", { name: "新对话", exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('[aria-label="当前制作计划"]'));
     expect(errors).toEqual([]);
     await page.close();

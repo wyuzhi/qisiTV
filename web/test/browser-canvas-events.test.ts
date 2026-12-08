@@ -1,6 +1,10 @@
 import { afterEach, expect, mock, test } from "bun:test";
 
-mock.module("@/services/browser-workspace", () => ({ isBrowserWorkspace: () => true }));
+mock.module("@/services/browser-workspace", () => ({
+    isBrowserWorkspace: () => true,
+    isWebsiteWorkspace: () => true,
+    isEngineWebsite: () => false,
+}));
 mock.module("@/services/api/request", () => ({ apiBaseURL: "/api", apiClient: { defaults: { headers: { common: {} } } }, http: {} }));
 const { subscribeCanvasEventsStream } = await import("../src/services/canvas-external-writes");
 const originalWindow = globalThis.window;

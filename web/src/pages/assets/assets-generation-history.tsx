@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
-import { Drawer, Modal } from "antd";
-import { ArrowDownUp, Check, Download, FolderOpen, FolderPlus, History, Trash2 } from "lucide-react";
+import { Drawer } from "antd";
+import { AppModal } from "@/components/ui/product/app-modal";
+import { ArrowDownUp, Check, Download, FolderPlus, Trash2 } from "lucide-react";
 
 import { AssetMediaPreview } from "@/components/asset-media-preview";
 import { AssetGenerationPromptSection, AssetVideoPreview, formatAssetClock } from "@/components/assets/asset-detail-drawer";
@@ -8,6 +9,7 @@ import { PageHeader, WorkspacePage } from "@/components/layout/workspace-page";
 import { WorkspaceState } from "@/components/layout/workspace-state";
 import { cn } from "@/lib/utils";
 import { isWorkspaceGeneratedHistoryAsset, isWorkspacePersonalLibraryAsset } from "@/services/workspace-asset-read";
+import { AssetsSourceRail } from "./assets-source-rail";
 import { historyDay, type GenerationHistoryKind, type LibraryAsset } from "./assets-shared";
 
 export function GenerationHistorySurface({
@@ -22,6 +24,8 @@ export function GenerationHistorySurface({
     onKindChange,
     onLoadMore,
     onSelectPersonal,
+    onSelectMount,
+    onSelectExternalSource,
     onSaveToLibrary,
     onDownload,
     onDelete,
@@ -37,6 +41,8 @@ export function GenerationHistorySurface({
     onKindChange?: (kind: GenerationHistoryKind) => void;
     onLoadMore?: () => void;
     onSelectPersonal: () => void;
+    onSelectMount?: (mountId: string) => void;
+    onSelectExternalSource?: (sourceId: string) => void;
     onSaveToLibrary: (asset: LibraryAsset) => Promise<void> | void;
     onDownload: (asset: LibraryAsset) => void;
     onDelete: (asset: LibraryAsset) => Promise<boolean | undefined>;
@@ -130,7 +136,7 @@ export function GenerationHistorySurface({
                                 {visibleHistoryAssets.filter((asset) => historyDay(asset.updatedAt) === date).map((asset) => {
                                     const savedToLibrary = isWorkspacePersonalLibraryAsset(asset);
                                     return (
-                                        <article key={asset.id} data-onboarding-task-id={asset.metadata?.taskId} className="generation-history-card" title={asset.title} aria-label={`查看生成结果：${asset.title}`} role="button" tabIndex={0} onClick={() => setPreviewAsset(asset)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setPreviewAsset(asset); } }}>
+                                        <article key={asset.id} className="generation-history-card" title={asset.title} aria-label={`查看生成结果：${asset.title}`} role="button" tabIndex={0} onClick={() => setPreviewAsset(asset)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setPreviewAsset(asset); } }}>
                                             <div className="generation-history-thumb">
                                                 <AssetMediaPreview asset={asset} alt={asset.title} className="size-full object-cover" hoverPlayDelayMs={100} fallback={<GenerationHistoryMissingPreview asset={asset} />} />
                                                 <span className="generation-history-badge">AI生成</span>
@@ -161,20 +167,17 @@ export function GenerationHistorySurface({
                         )
                     ) : null}
                 </div>
-                <aside className="assets-library-source-rail" aria-label="资产来源导航">
-                    <div className="assets-library-source-rail-inner">
-                        <button type="button" className="assets-library-source-rail-item is-active" aria-current="page">
-                            <span className="assets-library-source-rail-icon"><History className="size-3.5" /></span>
-                            <span>生成历史</span><span className="assets-filter-count">{counts.all}</span>
-                        </button>
-                        <button type="button" className="assets-library-source-rail-item" onClick={onSelectPersonal}>
-                            <span className="assets-library-source-rail-icon"><FolderOpen className="size-3.5" /></span>
-                            <span>个人资产库</span><span className="assets-filter-count">{libraryTotal}</span>
-                        </button>
-                    </div>
-                </aside>
+                <AssetsSourceRail
+                    activeTab="history"
+                    generationHistoryCount={counts.all}
+                    libraryTotal={libraryTotal}
+                    onSelectHistory={() => undefined}
+                    onSelectPersonal={onSelectPersonal}
+                    onSelectMount={(mountId) => onSelectMount?.(mountId)}
+                    onSelectExternalSource={onSelectExternalSource}
+                />
             </WorkspacePage>
-            <Modal
+            <AppModal
                 className="library-modal library-confirm-modal"
                 title="永久删除生成素材"
                 open={pendingDelete.length > 0}
@@ -188,7 +191,7 @@ export function GenerationHistorySurface({
                 cancelText="取消"
             >
                 {pendingDelete.length === 1 ? `删除「${pendingDelete[0].title}」后将无法恢复。` : `删除已选择的 ${pendingDelete.length} 个素材后将无法恢复。`}仍被画布或任务引用的文件会保留，其余文件将同步清理。
-            </Modal>
+            </AppModal>
             <Drawer className="assets-generation-preview-drawer" open={Boolean(previewAsset)} title={previewAsset?.title || "生成结果预览"} onClose={() => setPreviewAsset(null)} size="default">
                 {previewAsset ? <div className="generation-history-preview space-y-4">{previewAsset.kind === "video" && (previewAsset.data.url || previewAsset.data.storageKey) ? <AssetVideoPreview key={previewAsset.id} storageKey={previewAsset.data.storageKey} url={previewAsset.data.url} title={previewAsset.title} className="generation-history-preview-media" /> : <AssetMediaPreview asset={previewAsset} alt={previewAsset.title} className="generation-history-preview-media" fallback={<GenerationHistoryMissingPreview asset={previewAsset} />} />}<div className="generation-history-preview-meta"><strong>{previewAsset.title}</strong><span>{previewAsset.kind === "video" ? "视频" : previewAsset.kind === "audio" ? "音频" : "图片"} · 本地生成</span><span>来源：{previewAsset.source || "生成任务"}</span>{typeof previewAsset.metadata?.taskId === "string" ? <span>任务 ID：{previewAsset.metadata.taskId}</span> : null}{typeof previewAsset.metadata?.generationEffectKey === "string" ? <span>生成标识：{previewAsset.metadata.generationEffectKey}</span> : null}</div><AssetGenerationPromptSection asset={previewAsset} /></div> : null}
             </Drawer>

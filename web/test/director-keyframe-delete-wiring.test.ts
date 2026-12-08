@@ -20,7 +20,7 @@ import { readStyleSheet } from "./helpers/app-styles";
  */
 const dock = readFileSync(resolve(import.meta.dir, "../src/components/canvas/director/director-viewport-dock.tsx"), "utf8");
 const sequencer = readFileSync(resolve(import.meta.dir, "../src/components/canvas/director/director-sequencer.tsx"), "utf8");
-const styles = readStyleSheet("../src/styles/globals.css");
+const styles = readStyleSheet("../src/components/canvas/director/director-workbench.css");
 
 function slice(source: string, from: string, to: string) {
     const start = source.indexOf(from);

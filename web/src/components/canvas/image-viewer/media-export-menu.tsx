@@ -60,7 +60,7 @@ export function MediaExportMenu({ theme, onDownload, onCopy }: Props) {
                 {onCopy && <ChevronDown className="size-3" />}
             </button>
             {open && onCopy && (
-                <div id={id} role="group" aria-label="图片操作" className="media-export-menu"
+                <div id={id} role="group" aria-label="图片操作" className="workspace-popup-enter media-export-menu"
                     style={{ background: theme.node.panel, borderColor: theme.toolbar.border, "--viewer-item-hover": theme.toolbar.itemHover } as CSSProperties}>
                     <button type="button" data-testid="canvas-image-download" onClick={() => void run(onDownload)}>
                         <Download className="size-3.5" />下载原图

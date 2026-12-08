@@ -28,7 +28,7 @@ func TestPluginViewIncludesDocumentationForEveryOfficialProtocol(t *testing.T) {
 	for _, plugin := range plugins {
 		pluginsByID[plugin.Manifest.ID] = plugin
 	}
-	packages, err := filepath.Glob(filepath.Join("..", "..", "..", "plugin-packages", "*.qisitv-plugin"))
+	packages, err := protocol.OfficialPackagePaths(filepath.Join("..", "..", "..", "plugin-packages"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestPluginViewIncludesDocumentationForEveryOfficialProtocol(t *testing.T) {
 	}
 	expectedCount := localPackages
 	// The plugin market and built-in channel plugins ship next to the protocol packages as preinstalled npm-format packages.
-	for _, builtinDir := range []string{"beeftv-plugin-market", "beeftv-plugin-ll2", "beeftv-plugin-ysdui"} {
+	for _, builtinDir := range []string{"beeftv-plugin-market", "beeftv-plugin-ysdui"} {
 		if _, err := os.Stat(filepath.Join("..", "..", "..", "plugin-packages", builtinDir, "package.json")); err == nil {
 			expectedCount++
 		}

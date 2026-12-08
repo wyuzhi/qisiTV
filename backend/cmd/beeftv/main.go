@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -77,15 +78,16 @@ func (e *cliError) machineError() map[string]any {
 }
 
 type client struct {
-	mu           sync.Mutex
-	servingMCP   bool
-	fixedBaseURL bool
-	baseURL      string
-	clientID     string
-	token        string
-	ownerToken   string
-	desktopToken string
-	http         *http.Client
+	mu               sync.Mutex
+	servingMCP       bool
+	fixedBaseURL     bool
+	baseURL          string
+	clientID         string
+	token            string
+	ownerToken       string
+	desktopToken     string
+	maxResponseBytes int
+	http             *http.Client
 }
 
 type opDescriptor struct {
@@ -187,7 +189,7 @@ func (c *client) currentBaseURL() string {
 func (c *client) do(ctx context.Context, method, path string, body any) (json.RawMessage, error) {
 	base, pipe := c.currentEndpoint()
 	if base == "" {
-		return nil, &cliError{code: exitTransportFailure, reason: "runtime_not_found", msg: "未发现运行中的 BeefTV 工作区。请先打开 BeefTV；若使用自定义目录，请检查 BEEFTV_DATA_DIR；独立服务请显式设置 BEEFTV_BASE_URL"}
+		return nil, &cliError{code: exitTransportFailure, reason: "runtime_not_found", msg: "未发现运行中的 qisiTV 工作区。请先打开 qisiTV；若使用自定义目录，请检查 BEEFTV_DATA_DIR；独立服务请显式设置 BEEFTV_BASE_URL"}
 	}
 	if pipe != "" {
 		ctx = localipc.WithRequiredEndpoint(ctx, pipe)
@@ -206,7 +208,7 @@ func (c *client) do(ctx context.Context, method, path string, body any) (json.Ra
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if c.servingMCP {
-		req.Header.Set("X-BeefTV-MCP", "1")
+		req.Header.Set("X-qisiTV-MCP", "1")
 	}
 	if c.clientID != "" {
 		req.Header.Set("X-Beeftv-Client", c.clientID)
@@ -223,13 +225,9 @@ func (c *client) do(ctx context.Context, method, path string, body any) (json.Ra
 		return nil, &cliError{code: exitTransportFailure, reason: "transport_failed", msg: fmt.Sprintf("无法连接本地工作区 %s：%v", base, err)}
 	}
 	defer resp.Body.Close()
-	// 单段媒体最多 8 MiB，转成 base64 加上 JSON 约 11 MiB；上限要能放下一整段，超出时明确报错，不截断后再解析失败。
-	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, maxWorkspaceResponseBytes+1))
+	raw, readErr := readWorkspaceResponseBody(resp.Body, c.responseLimitBytes())
 	if readErr != nil {
-		return nil, &cliError{code: exitTransportFailure, reason: "read_failed", msg: readErr.Error()}
-	}
-	if len(raw) > maxWorkspaceResponseBytes {
-		return nil, &cliError{code: exitInternal, reason: "response_too_large", msg: "工作区返回的结果超过 24 MiB，请缩小媒体检查区间或减少检查模式"}
+		return nil, readErr
 	}
 	if resp.StatusCode == http.StatusOK {
 		var envelope struct {
@@ -321,8 +319,40 @@ func (c *client) callOp(opID, requestID string, params json.RawMessage) (json.Ra
 	return c.callOpCtx(context.Background(), opID, requestID, params)
 }
 
-// maxWorkspaceResponseBytes bounds one workspace JSON response read by the CLI.
-const maxWorkspaceResponseBytes = 24 << 20
+// maxWorkspaceResponseBytes is an intentional CLI safety ceiling for one
+// workspace JSON response (covers default 64 MiB canvases plus JSON envelope
+// overhead; workspaces configured above that should use canvas.digest or
+// canvas.nodes.get).
+const maxWorkspaceResponseBytes = 128 << 20
+
+func (c *client) responseLimitBytes() int {
+	if c != nil && c.maxResponseBytes > 0 {
+		return c.maxResponseBytes
+	}
+	return maxWorkspaceResponseBytes
+}
+
+func readWorkspaceResponseBody(r io.Reader, limit int) ([]byte, error) {
+	if limit <= 0 {
+		limit = maxWorkspaceResponseBytes
+	}
+	raw, readErr := io.ReadAll(io.LimitReader(r, int64(limit)+1))
+	if readErr != nil {
+		return nil, &cliError{code: exitTransportFailure, reason: "read_failed", msg: readErr.Error()}
+	}
+	if len(raw) > limit {
+		limitMiB := limit / (1 << 20)
+		if limitMiB <= 0 {
+			limitMiB = maxWorkspaceResponseBytes / (1 << 20)
+		}
+		return nil, &cliError{
+			code:   exitInternal,
+			reason: "response_too_large",
+			msg:    fmt.Sprintf("工作区返回的结果超过 %d MiB；超大画布请改用 canvas.digest 概览或 canvas.nodes.get 按节点读取，媒体检查请缩小区间或减少检查模式", limitMiB),
+		}
+	}
+	return raw, nil
+}
 
 func (c *client) callOpCtx(ctx context.Context, opID, requestID string, params json.RawMessage) (json.RawMessage, error) {
 	body := map[string]any{"opId": requestID, "params": json.RawMessage(params)}
@@ -473,7 +503,7 @@ func usage() {
   qisitv approve <proposalId> [--json]
   qisitv writes [--canvas <id>] [--json]
   qisitv undo <opId|latest> [--canvas <id>] [--json]
-  qisitv client register --label <label> [--kind codex|workbuddy|claude|cursor|other] [--mode read-only|read-write] [--approval ask|caller|auto]
+  qisitv client register --label <label> [--kind codex|claude|antigravity|cursor|other] [--mode read-only|read-write] [--approval ask|caller|auto]
   qisitv mcp serve [--read-only] [--all-ops] [--all-business-tools]
 
 连接哪个工作区：不设 BEEFTV_BASE_URL 时自动连正在运行的 qisiTV 本机引擎，端口是动态的。
@@ -484,7 +514,7 @@ BEEFTV_DATA_DIR 可以指向非默认数据目录。Windows 从用户目录下 .
 填进环境变量即可，不需要桌面令牌。一键接入改用 BEEFTV_CLIENT_TOKEN_FILE 指向 qisiTV 数据目录里的
 凭据文件，令牌不会出现在进程参数里；两者都给时以文件为准，文件不存在或为空按未授权处理。
 新连接默认开放全部业务工具，操作审批由外部 Agent 管理。
-MCP 默认只直接暴露 15 个高频核心操作，外加 qisitv.discover 与 qisitv.call 两个统一分类入口（按 7 个能力域发现并调用其余操作与全部底层业务接口）；
+MCP 默认只直接暴露 15 个高频核心操作，外加 qisitv_discover 与 qisitv_call 两个统一分类入口（工具名统一采用下划线，同时兼容旧的点号调用，按 7 个能力域发现并调用其余操作与全部底层业务接口）；
 需要平铺列出全部工作区操作时加 --all-ops（或设 BEEFTV_MCP_ALL_OPS=1），需要把每个底层接口单独列成工具时加 --all-business-tools（或设 BEEFTV_MCP_ALL_BUSINESS_TOOLS=1）。
 历史只读凭据继续保持只读；CLI 仍支持显式签发只读凭据。
 
@@ -788,7 +818,7 @@ func runClient(c *client, args []string) error {
 	label := fs.String("label", "", "客户端名称")
 	mode := fs.String("mode", "read-write", "read-only 或 read-write")
 	approval := fs.String("approval", "caller", "生成审批模式：ask（每次问我）、caller（调用方自己批）或 auto（自动）")
-	kind := fs.String("kind", "other", "codex、claude、cursor 或 other")
+	kind := fs.String("kind", "other", "codex、claude、antigravity、cursor 或 other")
 	jsonOut := fs.Bool("json", false, "输出 JSON")
 	if err := fs.Parse(args[1:]); err != nil {
 		return flagError(err)
@@ -958,24 +988,27 @@ func runMCP(c *client, args []string) error {
 	}
 	fs := flag.NewFlagSet("mcp serve", flag.ContinueOnError)
 	readOnly := fs.Bool("read-only", false, "只暴露只读工具")
-	allOps := fs.Bool("all-ops", os.Getenv("BEEFTV_MCP_ALL_OPS") == "1", "把全部工作区操作平铺为独立工具（默认只直接暴露高频核心工具，其余经 qisitv.discover / qisitv.call 按 7 个能力标签发现与调用）")
-	allBusiness := fs.Bool("all-business-tools", os.Getenv("BEEFTV_MCP_ALL_BUSINESS_TOOLS") == "1", "把每个底层业务接口注册成单独的工具（默认经 qisitv.discover / qisitv.call 发现与调用）")
+	allOps := fs.Bool("all-ops", os.Getenv("BEEFTV_MCP_ALL_OPS") == "1", "把全部工作区操作平铺为独立工具（默认只直接暴露高频核心工具，其余经 qisitv_discover / qisitv_call 按 7 个能力标签发现与调用）")
+	allBusiness := fs.Bool("all-business-tools", os.Getenv("BEEFTV_MCP_ALL_BUSINESS_TOOLS") == "1", "把每个底层业务接口注册成单独的工具（默认经 qisitv_discover / qisitv_call 发现与调用）")
 	if err := fs.Parse(args[1:]); err != nil {
 		return flagError(err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	startupCtx, cancel := context.WithTimeout(ctx, mcpStartupTimeout)
 	ops, err := c.listOpsCtx(startupCtx, *readOnly)
 	timedOut := errors.Is(startupCtx.Err(), context.DeadlineExceeded)
 	cancel()
 	if timedOut {
-		return &cliError{code: exitTransportFailure, reason: "mcp_startup_timeout", msg: "连接 BeefTV 工作区超过 5 秒，请确认 BeefTV 已启动且工作区可以访问"}
+		return &cliError{code: exitTransportFailure, reason: "mcp_startup_timeout", msg: "连接 qisiTV 工作区超过 5 秒，请确认 qisiTV 已启动且工作区可以访问"}
 	}
 	if err != nil {
 		return err
 	}
 	server := mcp.NewServer(&mcp.Implementation{Name: "qisitv", Version: "1.0.0"}, nil)
+	rt := newMCPRuntime(c)
+	defer rt.Close()
+	aliases := map[string]string{}
 	filteredOps := make([]opDescriptor, 0, len(ops))
 	for _, op := range ops {
 		if isDefaultMCPOperation(op.ID) {
@@ -1001,21 +1034,26 @@ func runMCP(c *client, args []string) error {
 		business = nil
 	}
 	if *allBusiness && len(business) > 0 {
-		registerBusinessMCP(server, c, business, *readOnly)
+		registerBusinessMCP(server, c, business, *readOnly, aliases)
 		for _, tool := range business {
 			if !*readOnly || tool.ReadOnly {
 				registeredTools++
 			}
 		}
 		if len(deferredOps) > 0 {
-			registeredTools += registerUnifiedMCPGateway(server, c, deferredOps, filteredOps, nil, *readOnly)
+			registeredTools += registerUnifiedMCPGateway(server, rt, deferredOps, filteredOps, nil, *readOnly, aliases)
 		}
 	} else {
-		registeredTools += registerUnifiedMCPGateway(server, c, deferredOps, filteredOps, business, *readOnly)
+		registeredTools += registerUnifiedMCPGateway(server, rt, deferredOps, filteredOps, business, *readOnly, aliases)
 	}
 	for _, op := range directOps {
 		descriptor := op
-		server.AddTool(&mcp.Tool{Name: descriptor.ID, Description: descriptor.Summary, InputSchema: descriptor.Params,
+		toolName := mcpToolName(descriptor.ID)
+		if toolName != descriptor.ID {
+			aliases[descriptor.ID] = toolName
+		}
+		desc, schema := mcpOpToolSpec(descriptor)
+		server.AddTool(&mcp.Tool{Name: toolName, Description: desc, InputSchema: schema,
 			Annotations: &mcp.ToolAnnotations{ReadOnlyHint: descriptor.ReadOnly}},
 			func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 				args := map[string]any{}
@@ -1040,19 +1078,14 @@ func runMCP(c *client, args []string) error {
 				}
 				delete(args, "operationId")
 				delete(args, "opId")
-				params, err := json.Marshal(args)
-				if err != nil {
-					return toolError(&cliError{code: exitInternal, reason: "encode_failed", msg: err.Error()}), nil
-				}
-				result, err := c.callOpCtx(ctx, descriptor.ID, requestID, params)
-				if err != nil {
-					return toolError(err), nil
-				}
-				return &mcp.CallToolResult{Content: opToolContent(result)}, nil
+				return rt.callOp(ctx, req, descriptor, requestID, args)
 			})
 	}
+	if len(aliases) > 0 {
+		server.AddReceivingMiddleware(mcpToolAliasMiddleware(aliases))
+	}
 	_, baseSource := resolveBaseURL()
-	fmt.Fprintf(os.Stderr, "beeftv mcp serve: %d 个工具，base=%s（%s），client=%s\n", registeredTools, c.currentBaseURL(), baseSource, orNone(c.clientID))
+	fmt.Fprintf(os.Stderr, "qisitv mcp serve: %d 个工具，base=%s（%s），client=%s\n", registeredTools, c.currentBaseURL(), baseSource, orNone(c.clientID))
 	c.servingMCP = true
 	return server.Run(ctx, &mcp.StdioTransport{})
 }

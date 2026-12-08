@@ -18,6 +18,8 @@ function formatClientName(client: string): string {
             return "Claude Code";
         case "claude-desktop":
             return "Claude Desktop";
+        case "antigravity":
+            return "Antigravity";
         case "codex":
             return "Codex";
         case "cursor":

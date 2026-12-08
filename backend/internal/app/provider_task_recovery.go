@@ -2,12 +2,10 @@ package app
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"time"
 
 	"qisitv/backend/internal/beeftv"
-	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/model"
 	localtask "qisitv/backend/internal/task"
 )
@@ -77,7 +75,7 @@ func (s *Service) queryFailedVideoTask(ctx context.Context, task *model.Task, cl
 				if projection.Status == "completed" {
 					res, qErr = mq.Client.Result(queryCtx, projection, false)
 				} else if projection.Status == "failed" {
-					qErr = errors.New("原媒体任务未成功，请核对原任务结算")
+					qErr = &beeftv.MediaTaskError{Code: "media_generation_failed", Category: "async_failed", Message: "原媒体任务未成功，请核对原任务结算", UserMessage: "原媒体任务未成功，请核对原任务结算"}
 					if projection.Error != nil {
 						qErr = projection.Error
 					}
@@ -97,15 +95,6 @@ func (s *Service) queryFailedVideoTask(ctx context.Context, task *model.Task, cl
 		AttachRecovered:       s.attachRecoveredProviderTask,
 		Log:                   s.log,
 	}, task, claimUserID)
-}
-
-func queryBeefTVVideoResult(ctx context.Context, input canvasGenerationInput, id string) (map[string]interface{}, string, error) {
-	result, status, _, err := queryBeefTVVideoResultWithSettlement(ctx, input, id)
-	return result, status, err
-}
-
-func queryBeefTVVideoResultWithSettlement(ctx context.Context, input canvasGenerationInput, id string) (map[string]interface{}, string, generation.BeefTVVideoSettlement, error) {
-	return generation.QueryManagedLegacyVideo(ctx, input, id)
 }
 
 func providerTaskRecoveryContext(parent context.Context) (context.Context, context.CancelFunc) {

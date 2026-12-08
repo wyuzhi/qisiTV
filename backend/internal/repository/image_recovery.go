@@ -91,13 +91,26 @@ func (r *Repository) ImageRecoveryEvidence(taskIDs []string) (map[string]ImageRe
 	return facts, nil
 }
 
+const ManagedImageRecheckMaxAge = 24 * time.Hour
+
+var nonZeroTimestampFloor = time.Date(2, 1, 1, 0, 0, 0, 0, time.UTC)
+
 func (r *Repository) FailedImagesForRecovery(afterID string, limit int) ([]model.Task, error) {
 	var tasks []model.Task
+	now := time.Now()
+	recheckCutoff := now.Add(-ManagedImageRecheckMaxAge)
+	recheckAnchorFresh := `COALESCE((SELECT CASE WHEN s.created_at IS NOT NULL AND s.created_at > ? THEN s.created_at WHEN a.started_at IS NOT NULL AND a.started_at > ? THEN a.started_at ELSE NULL END FROM route_attempts a LEFT JOIN image_submissions s ON s.attempt_id = a.id AND s.task_id = tasks.id AND s.user_id = tasks.user_id WHERE a.task_id = tasks.id AND a.route_run = tasks.route_run ORDER BY a.attempt_number DESC, a.id ASC LIMIT 1), tasks.created_at) > ?`
+	if r.Dialect() == "sqlite" {
+		// SQLite stores timestamps as text with the writer's local offset; compare
+		// instants via julianday so mixed UTC/local offsets or DST shifts stay
+		// aligned with Go's time.Since check (see diagnostics.go).
+		recheckAnchorFresh = `julianday(COALESCE((SELECT CASE WHEN s.created_at IS NOT NULL AND julianday(s.created_at) > julianday(?) THEN s.created_at WHEN a.started_at IS NOT NULL AND julianday(a.started_at) > julianday(?) THEN a.started_at ELSE NULL END FROM route_attempts a LEFT JOIN image_submissions s ON s.attempt_id = a.id AND s.task_id = tasks.id AND s.user_id = tasks.user_id WHERE a.task_id = tasks.id AND a.route_run = tasks.route_run ORDER BY a.attempt_number DESC, a.id ASC LIMIT 1), tasks.created_at)) > julianday(?)`
+	}
 	// The credential field only broadens the old-conclusion candidate scan.
 	// The service verifies the exact managed identity before any API query.
 	err := r.db.Where("tasks.id > ? AND tasks.type = ? AND tasks.status = ? AND tasks.stage <> ?", afterID, "canvas_image", model.TaskStatusFailed, model.TaskStageRecoveryStopped).
 		Where("NOT "+upscaleTaskPredicate).
-		Where(`((recovery_outcome IS NULL OR recovery_outcome = '') OR LOWER(TRIM(beef_usage_state)) IN ? OR LOWER(TRIM(beef_billing_state)) IN ? OR (recovery_outcome = 'unrecoverable' AND (input_json LIKE '%"credentialRef"%' OR EXISTS (SELECT 1 FROM route_attempts a WHERE a.task_id = tasks.id AND a.route_run = tasks.route_run AND a.channel_id = 'beeftv') OR EXISTS (SELECT 1 FROM image_submissions s WHERE s.task_id = tasks.id AND s.query_cipher <> '')))) AND (next_poll_at IS NULL OR next_poll_at <= ?)`, model.PendingMediaUsageStates(), model.PendingMediaBillingStates(), time.Now()).
+		Where(`((recovery_outcome IS NULL OR recovery_outcome = '') OR LOWER(TRIM(beef_usage_state)) IN ? OR LOWER(TRIM(beef_billing_state)) IN ? OR (recovery_outcome = 'unrecoverable' AND (input_json LIKE '%"credentialRef"%' OR EXISTS (SELECT 1 FROM route_attempts a WHERE a.task_id = tasks.id AND a.route_run = tasks.route_run AND a.channel_id = 'beeftv') OR EXISTS (SELECT 1 FROM image_submissions s WHERE s.task_id = tasks.id AND s.query_cipher <> '')) AND `+recheckAnchorFresh+`)) AND (next_poll_at IS NULL OR next_poll_at <= ?)`, model.PendingMediaUsageStates(), model.PendingMediaBillingStates(), nonZeroTimestampFloor, nonZeroTimestampFloor, recheckCutoff, now).
 		Where(`image_job_id <> '' OR stage = 'submission_unknown' OR EXISTS (SELECT 1 FROM api_call_logs l WHERE l.task_id = tasks.id AND l.user_id = tasks.user_id AND l.capability = 'image' AND l.request_kind = 'create' AND l.method = 'POST') OR (SELECT a.dispatch_state FROM route_attempts a WHERE a.task_id = tasks.id AND a.route_run = tasks.route_run ORDER BY a.attempt_number DESC, a.id ASC LIMIT 1) IN ('accepted', 'submission_unknown')`).
 		Order("tasks.id ASC").Limit(limit).Find(&tasks).Error
 	return tasks, err

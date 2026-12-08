@@ -1,4 +1,5 @@
-import { Button, Modal } from "antd";
+import { Button } from "antd";
+import { AppModal } from "@/components/ui/product/app-modal";
 import { FileUp } from "lucide-react";
 
 import { DirectorPanoramaAIModal } from "@/components/canvas/director/director-panorama-ai-modal";
@@ -43,7 +44,7 @@ export function DirectorWorkbenchModals() {
     } = media;
     return (
         <>
-            <Modal
+            <AppModal
                 title="AI 识图导入"
                 open={sceneImportModalOpen}
                 onCancel={() => { setSceneImportModalOpen(false); setNavigationTab("scene"); }}
@@ -72,8 +73,8 @@ export function DirectorWorkbenchModals() {
                     {imageAssets.map((asset) => <button key={asset.id} type="button" className="overflow-hidden rounded-lg border text-left text-xs" style={{ borderColor: theme.toolbar.border }} onClick={() => setSceneReferenceImage({ id: asset.id, name: asset.title, type: asset.data.mimeType || "image/png", dataUrl: asset.data.dataUrl, url: asset.data.dataUrl, storageKey: asset.data.storageKey, width: asset.data.width, height: asset.data.height, bytes: asset.data.bytes })}><PanoramaHistoryThumbnail storageKey={asset.data.storageKey} fallback={asset.coverUrl || asset.data.dataUrl} /><span className="block truncate p-2">{asset.title}</span></button>)}
                     {imageNodes.length + imageAssets.length === 0 ? <p className="col-span-4 py-10 text-center text-xs opacity-55">暂无图片历史</p> : null}
                 </div> : <div className="max-h-[55vh] space-y-3 overflow-y-auto"><section><PanelTitle title="3D模型" /><div className="grid grid-cols-3 gap-2">{modelAssets.map((asset) => <button key={asset.id} type="button" className="rounded-lg border p-3 text-left text-xs" style={{ borderColor: theme.toolbar.border }} onClick={() => { addModelAsset(asset); setSceneImportModalOpen(false); setNavigationTab("scene"); }}>{asset.title}</button>)}</div></section><section><PanelTitle title="画布图片立牌" /><div className="grid grid-cols-3 gap-2">{imageNodes.map((node) => <button key={node.id} type="button" className="rounded-lg border p-2 text-left text-xs" style={{ borderColor: theme.toolbar.border }} onClick={() => { const url = node.metadata?.content; if (!url) return; setSceneReferenceImage({ id: node.id, name: node.title, type: String(node.metadata?.mimeType || "image/png"), dataUrl: url, url, storageKey: node.metadata?.storageKey }); setSceneImportView("reference"); setSceneImportModalOpen(false); setNavigationTab("scene"); addBillboard(node); }}><span className="block truncate">{node.title}</span></button>)}</div></section><section><PanelTitle title="图片素材历史" /><div className="grid grid-cols-3 gap-2">{imageAssets.map((asset) => <button key={asset.id} type="button" className="rounded-lg border p-2 text-left text-xs" style={{ borderColor: theme.toolbar.border }} onClick={() => { setSceneReferenceImage({ id: asset.id, name: asset.title, type: asset.data.mimeType || "image/png", dataUrl: asset.data.dataUrl, url: asset.data.dataUrl, storageKey: asset.data.storageKey }); setSceneImportView("reference"); setSceneImportModalOpen(false); setNavigationTab("scene"); addObject(createDirectorBillboard(asset.title, asset.data.dataUrl, asset.data.storageKey)); }}><span className="block truncate">{asset.title}</span></button>)}</div></section></div>}
-            </Modal>
-            <Modal title="生成历史" open={panoramaHistoryOpen} onCancel={() => setPanoramaHistoryOpen(false)} footer={null} destroyOnHidden width={680}>
+            </AppModal>
+            <AppModal title="生成历史" open={panoramaHistoryOpen} onCancel={() => setPanoramaHistoryOpen(false)} footer={null} width={680}>
                 <div className="mb-4 flex gap-2" role="group" aria-label="历史范围">
                     <button type="button" aria-pressed={panoramaHistoryScope === "all"} className="rounded-lg px-3 py-1.5 text-xs aria-pressed:bg-white/10" onClick={() => setPanoramaHistoryScope("all")}>全部画布</button>
                     <button type="button" aria-pressed={panoramaHistoryScope === "canvas"} className="rounded-lg px-3 py-1.5 text-xs aria-pressed:bg-white/10" onClick={() => setPanoramaHistoryScope("canvas")}>本画布</button>
@@ -89,7 +90,7 @@ export function DirectorWorkbenchModals() {
                     </button>)}
                 </div>
                 {(panoramaHistoryScope === "canvas" || imageAssets.length === 0) && imageNodes.every((node) => !node.metadata?.content) ? <p className="py-8 text-center text-xs opacity-60">暂无图片，可先本地上传</p> : null}
-            </Modal>
+            </AppModal>
             <DirectorPanoramaAIModal open={panoramaAIOpen} busy={panoramaAIBusy} status={panoramaAIStatus} onClose={() => setPanoramaAIOpen(false)} onGenerate={startPanoramaGeneration} />
         </>
     );

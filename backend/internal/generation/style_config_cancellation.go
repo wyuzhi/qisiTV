@@ -218,8 +218,11 @@ func ResolveImageCapability(repo *repository.Repository, readLocalConfig func() 
 		if err != nil {
 			return err
 		}
+		input.Config.ImageCapabilitiesVersion = nil
+		input.Config.CapabilityConfig = nil
+		input.ImageCapability = nil
 		for _, item := range modelcatalog.ParseLocalChannelModels(body) {
-			if item.ChannelID != "beeftv" || item.Model != input.Config.Model || item.ImageCapabilitiesVersion == nil || strings.TrimSpace(*item.ImageCapabilitiesVersion) == "" {
+			if item.ChannelID != "beeftv" || !item.Enabled || item.Model != input.Config.Model || item.ImageCapabilitiesVersion == nil || strings.TrimSpace(*item.ImageCapabilitiesVersion) == "" {
 				continue
 			}
 			raw, err := json.Marshal(item.CapabilityConfig)

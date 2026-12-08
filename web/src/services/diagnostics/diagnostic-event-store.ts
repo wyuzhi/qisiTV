@@ -51,8 +51,34 @@ export function createDiagnosticEventStore(options: {
         state.expiredCount += before - state.events.length;
         const bytes = () => new TextEncoder().encode(JSON.stringify(state.events)).byteLength;
         while (state.events.length > limits.maxEvents || bytes() > limits.maxBytes) {
+            const completedSpans = new Set(
+                state.events
+                    .filter(event => event.category === "request" && event.code !== "request_started" && event.spanId)
+                    .map(event => event.spanId!),
+            );
+            // Evict redundant paired request_started first before dropping completed
+            // info responses, otherwise removing responses turns paired starts into
+            // apparent orphans that can evict decisive errors during write bursts.
+            const pairedStarted = state.events.findIndex(
+                event => event.category === "request" && event.level === "info" && event.code === "request_started" && Boolean(event.spanId && completedSpans.has(event.spanId)),
+            );
+            if (pairedStarted >= 0) {
+                state.events.splice(pairedStarted, 1);
+                state.droppedCount += 1;
+                continue;
+            }
             const routine = state.events.findIndex(event => event.category === "request" && event.level === "info" && event.code !== "request_started");
-            state.events.splice(routine >= 0 ? routine : 0, 1);
+            if (routine >= 0) {
+                state.events.splice(routine, 1);
+                state.droppedCount += 1;
+                continue;
+            }
+            const staleStarted = state.events.findIndex(event => {
+                if (event.category !== "request" || event.level !== "info" || event.code !== "request_started") return false;
+                const ts = Date.parse(event.timestamp);
+                return Number.isFinite(ts) && now() - ts > 60_000;
+            });
+            state.events.splice(staleStarted >= 0 ? staleStarted : 0, 1);
             state.droppedCount += 1;
         }
     }

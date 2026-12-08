@@ -12,6 +12,7 @@ type RuntimeState struct {
 	PermissionMode      string `json:"permissionMode"`
 	TurnID              string `json:"turnId"`
 	CanvasID            string `json:"canvasId"`
+	DurableSessionID    string `json:"durableSessionId,omitempty"`
 	Open                bool   `json:"open"`
 	Revision            int64  `json:"revision"`
 	ContinuationRevoked bool   `json:"continuationRevoked,omitempty"`
@@ -42,7 +43,7 @@ func (s *Service) RuntimeState(userID, turnID string) (*RuntimeState, error) {
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return nil, err
 	}
-	return &RuntimeState{TurnID: rec.TurnID, CanvasID: rec.CanvasID, PermissionMode: Mode(rec.PermissionMode),
+	return &RuntimeState{TurnID: rec.TurnID, CanvasID: rec.CanvasID, DurableSessionID: rec.DurableSessionID, PermissionMode: Mode(rec.PermissionMode),
 		Open:                !revoked && !rec.Undone && rec.effectiveState() == StateOpen,
 		ContinuationRevoked: revoked,
 		Revision:            DocumentRevision(doc)}, nil
@@ -65,6 +66,11 @@ func (s *Service) Extend(userID, canvasID, turnID string, input Input) error {
 		rec.ReferencedAssetIDs = uniqueSorted(append(rec.ReferencedAssetIDs, input.AssetIDs...))
 		rec.ReferencedCanvasIDs = uniqueSorted(append(rec.ReferencedCanvasIDs, input.CanvasIDs...))
 		rec.ReferencedResourceIDs = uniqueSorted(append(rec.ReferencedResourceIDs, input.ResourceIDs...))
+		mergedExternals, extErr := MergeExternalAssetRefs(rec.ExternalAssets, input.ExternalAssets)
+		if extErr != nil {
+			return extErr
+		}
+		rec.ExternalAssets = mergedExternals
 		for _, pin := range input.SkillPins {
 			found := false
 			for _, existing := range rec.SkillPins {

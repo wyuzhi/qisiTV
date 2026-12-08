@@ -67,7 +67,11 @@ describe("助手前端接线", () => {
 
     test("回合落地后画布立刻拉取最新内容，并点亮改动过的节点", () => {
         expect(hook).toContain("onCanvasChanged");
-        expect(project).toContain("refreshLocalCanvasProjectIfChanged(canvasId).then(() => highlightAssistantNodes(");
+        expect(project).toMatch(
+            /refreshLocalCanvasProjectIfChanged\(canvasId\)\.then\(\(\) => \{\s*if \(liveFollowActiveRef\.current\) return;\s*highlightAssistantNodes\(containerRef\.current, changedNodeIds, \{ preserveLive: true \}\);\s*\}\)/,
+        );
+        expect(project).toContain("useCanvasAgentFollow(");
+        expect(project).toContain("liveFollowActiveRef.current = agentFollow.visible;");
     });
 
     test("发送时冻结选中对象快照，不随后续选择变化", () => {
@@ -100,14 +104,11 @@ describe("助手前端接线", () => {
         expect(sidebar).not.toContain("fetchExternalCanvasWrites");
     });
 
-    test("助手入口与快捷键都接上了", () => {
-        const topBar = read("src/pages/canvas/canvas-project-top-bar.tsx");
+    test("画布接入助手快捷键和辅助入口", () => {
         const keyboard = read("src/pages/canvas/use-canvas-keyboard.ts");
         const shortcuts = read("src/lib/canvas/canvas-shortcuts.ts");
         const selectionTools = read("src/lib/canvas/tool-registry/definitions/selection-toolbar-tools.tsx");
         const emptyState = read("src/components/canvas/canvas-short-drama-entry.tsx");
-        expect(topBar).toContain("canvas-topbar-agent-button");
-        expect(topBar).toContain('aria-pressed={assistantOpen}');
         expect(keyboard).toContain('key === "j"');
         expect(keyboard).toContain("onToggleAssistant?.()");
         expect(shortcuts).toContain('id: "assistant"');

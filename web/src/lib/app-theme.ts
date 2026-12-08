@@ -202,6 +202,16 @@ export function getAntThemeConfig(dark: boolean, skinID: unknown = "classic"): T
                 defaultBg: skin.subtleBackground || color.selectedBg,
                 defaultColor: skin.text || color.selectedFg,
             },
+            Slider: {
+                railBg: dark ? "rgba(255, 255, 255, 0.16)" : "rgba(17, 17, 17, 0.12)",
+                railHoverBg: dark ? "rgba(255, 255, 255, 0.24)" : "rgba(17, 17, 17, 0.18)",
+                trackBg: color.solidBg,
+                trackHoverBg: color.solidHoverBg,
+                handleColor: color.solidBg,
+                handleActiveColor: color.solidHoverBg,
+                dotActiveBorderColor: color.solidBg,
+                handleActiveOutlineColor: color.controlFocus,
+            },
             Button: {
                 primaryShadow: "none",
                 dangerShadow: "none",

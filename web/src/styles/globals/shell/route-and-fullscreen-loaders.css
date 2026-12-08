@@ -103,50 +103,10 @@
         color: var(--foreground);
     }
 
-    /* Sidebar custom scrollbar - 隐身融入设计 */
+    /* Sidebar scroll area container（滚动条隐藏统一由 typography-and-workspace-shell.css 控制） */
     .app-workspace-sidebar-scroll-area {
         position: relative; /* 为渐变遮罩定位 */
         overflow-y: auto;
-        scrollbar-width: thin;
-        scrollbar-color: transparent transparent; /* 默认完全隐藏 */
-        transition: scrollbar-color var(--motion-state) ease-in-out;
-    }
-
-    .app-workspace-sidebar-scroll-area::-webkit-scrollbar {
-        width: 4px;
-        background: transparent; /* 默认轨道透明 */
-    }
-
-    .app-workspace-sidebar-scroll-area::-webkit-scrollbar-track {
-        background: transparent;
-    }
-
-    .app-workspace-sidebar-scroll-area::-webkit-scrollbar-thumb {
-        background: transparent; /* 默认滑块透明 */
-        border-radius: 9999px;
-        transition: background-color var(--motion-state) ease-in-out;
-    }
-
-    /* Hover state - 显示滚动条 */
-    .app-workspace-sidebar:hover .app-workspace-sidebar-scroll-area,
-    .app-workspace-sidebar-scroll-area:hover {
-        scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-    }
-
-    .app-workspace-sidebar:hover .app-workspace-sidebar-scroll-area::-webkit-scrollbar-thumb,
-    .app-workspace-sidebar-scroll-area:hover::-webkit-scrollbar-thumb {
-        background-color: rgba(255, 255, 255, 0.2);
-    }
-
-    /* Dark mode scrollbar */
-    .dark .app-workspace-sidebar:hover .app-workspace-sidebar-scroll-area,
-    .dark .app-workspace-sidebar-scroll-area:hover {
-        scrollbar-color: rgba(255, 255, 255, 0.15) transparent;
-    }
-
-    .dark .app-workspace-sidebar:hover .app-workspace-sidebar-scroll-area::-webkit-scrollbar-thumb,
-    .dark .app-workspace-sidebar-scroll-area:hover::-webkit-scrollbar-thumb {
-        background-color: rgba(255, 255, 255, 0.15);
     }
 
     /* Scroll fade gradients - 光影提示设计 */
@@ -189,6 +149,7 @@
         position: fixed;
         inset: 0;
         z-index: var(--loader-z);
+        min-height: 100vh;
         min-height: 100dvh;
         overflow: hidden;
         background: var(--workspace-page);
@@ -199,6 +160,7 @@
     .full-screen-loader-shell {
         display: flex;
         width: 100%;
+        height: 100vh;
         height: 100dvh;
         flex-direction: column;
     }
@@ -601,5 +563,25 @@
 
     :where(.ant-select-item-option-content) {
         min-width: 0;
+    }
+
+    /* Chrome/Edge 100–107（旧版 Windows WebView2）不支持 dvh 单位，
+       导致工作区外壳与启动页高度塌陷为 0px；在不支持 dvh 时回退到 vh。 */
+    @supports not (height: 100dvh) {
+        .h-dvh,
+        .app-user-workspace.h-dvh,
+        .app-workspace-shell.h-dvh,
+        .full-screen-loader-shell {
+            height: 100vh;
+        }
+
+        .min-h-dvh,
+        .full-screen-loader {
+            min-height: 100vh;
+        }
+
+        .max-h-dvh {
+            max-height: 100vh;
+        }
     }
 }

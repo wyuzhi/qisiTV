@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { App, Button, Dropdown, Input, Popover, Tag, Typography } from "antd";
 import { Callout } from "@/components/ui/product/callout";
-import { Bubble, Sender, type BubbleItemType } from "@ant-design/x";
 import { ArrowUp, Check, ChevronDown, LoaderCircle, Sparkles, X } from "lucide-react";
 
 import { ModelPicker } from "@/components/model-picker";
@@ -229,7 +228,7 @@ export function CanvasPromptOptimizerDrawer({ open, children, prompt, generation
     useEffect(() => {
         if (!open) return;
         const frame = requestAnimationFrame(() => {
-            const scrollBox = chatRef.current?.querySelector<HTMLElement>(".ant-bubble-list-scroll-box");
+            const scrollBox = chatRef.current?.querySelector<HTMLElement>(".canvas-prompt-optimizer-chat-scroll");
             if (scrollBox) scrollBox.scrollTop = scrollBox.scrollHeight;
         });
         return () => cancelAnimationFrame(frame);
@@ -481,7 +480,7 @@ export function CanvasPromptOptimizerDrawer({ open, children, prompt, generation
         ),
     }));
 
-    const bubbleItems: BubbleItemType[] = [
+    const bubbleItems: Array<{ key: string; role: "ai" | "user" | "system"; content: ReactNode }> = [
         {
             key: "assistant-intro",
             role: "ai",
@@ -659,39 +658,48 @@ export function CanvasPromptOptimizerDrawer({ open, children, prompt, generation
             </div>
 
             <div ref={chatRef} className="canvas-prompt-optimizer-chat-shell">
-                <Bubble.List
-                    className="canvas-prompt-optimizer-chat thin-scrollbar"
-                    items={bubbleItems}
-                    autoScroll={false}
-                    aria-live="polite"
-                    role={{
-                        ai: {
-                            placement: "start",
-                            variant: "borderless",
-                            avatar: (
-                                <span className="canvas-prompt-optimizer-message-avatar">
-                                    <Sparkles className="size-3.5" aria-hidden="true" />
-                                </span>
-                            ),
-                        },
-                        user: { placement: "end", variant: "borderless" },
-                        system: { placement: "start", variant: "borderless" },
-                    }}
-                />
+                <div className="canvas-prompt-optimizer-chat thin-scrollbar" role="log" aria-live="polite">
+                    <div className="canvas-prompt-optimizer-chat-scroll thin-scrollbar">
+                        <div className="canvas-prompt-optimizer-chat-content">
+                            {bubbleItems.map((item) => (
+                                <div
+                                    key={item.key}
+                                    className={`canvas-prompt-optimizer-message${item.role === "user" ? " is-user" : ""}`}
+                                >
+                                    {item.role === "ai" ? (
+                                        <span className="canvas-prompt-optimizer-message-avatar">
+                                            <Sparkles className="size-3.5" aria-hidden="true" />
+                                        </span>
+                                    ) : null}
+                                    <div className="canvas-prompt-optimizer-message-body">{item.content}</div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </div>
             </div>
 
             <div className="canvas-prompt-optimizer-composer">
-                <Sender
-                    className="canvas-prompt-optimizer-sender"
-                    value={draftPrompt}
-                    onChange={(value) => setDraftPrompt(value)}
-                    onSubmit={(value) => void runOptimization(value)}
-                    placeholder="继续描述你的画面想法，Enter 发送"
-                    autoSize={{ minRows: 2, maxRows: 6 }}
-                    disabled={working}
-                    suffix={false}
-                    submitType="enter"
-                    footer={
+                <div className={`canvas-prompt-optimizer-sender${working ? " is-disabled" : ""}`}>
+                    <div className="canvas-prompt-optimizer-sender-content">
+                        <Input.TextArea
+                            variant="borderless"
+                            className="canvas-prompt-optimizer-sender-input"
+                            style={{ padding: 0, outline: "none", boxShadow: "none" }}
+                            value={draftPrompt}
+                            onChange={(event) => setDraftPrompt(event.target.value)}
+                            onKeyDown={(event) => {
+                                if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing || event.keyCode === 229) return;
+                                event.preventDefault();
+                                void runOptimization(draftPrompt);
+                            }}
+                            placeholder="继续描述你的画面想法，Enter 发送"
+                            autoSize={{ minRows: 2, maxRows: 6 }}
+                            disabled={working}
+                            aria-label="输入提示词优化请求"
+                        />
+                    </div>
+                    <div className="canvas-prompt-optimizer-sender-footer">
                         <div className="canvas-prompt-optimizer-composer-toolbar">
                             <div className="canvas-prompt-optimizer-composer-leading">
                                 <Dropdown
@@ -733,9 +741,8 @@ export function CanvasPromptOptimizerDrawer({ open, children, prompt, generation
                                 </button>
                             </div>
                         </div>
-                    }
-                    aria-label="输入提示词优化请求"
-                />
+                    </div>
+                </div>
             </div>
 
             <div className="canvas-prompt-optimizer-resize-handle is-edge-top" aria-hidden="true" onPointerDown={(event) => beginPanelInteraction(event, "resize", { top: true })} />

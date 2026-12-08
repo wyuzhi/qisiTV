@@ -53,14 +53,45 @@ export function isImageControlVisible(spec: ImageControlSpec, context: Record<st
 }
 
 export function effectiveImageOutputFormat(profile: ImageCapabilityConfig, config: AiConfig, seedream: string): string {
-    const fallback = profile.outputFormat.default || profile.outputFormat.values?.[0] || "png";
-    const raw = seedream ? config.seedreamOutputFormat || config.outputFormat : config.outputFormat;
+    const transparent = profile.transparentBackground.supported && config.transparentBackground === "true";
+    const fallback = String(profile.outputFormat.default || profile.outputFormat.values?.[0] || "png").trim().toLowerCase() || "png";
+    const transparentFallback = profile.outputFormat.values?.map((value) => value.trim().toLowerCase()).find((value) => !OPAQUE_ONLY_FORMATS.has(value)) || "png";
+    if (seedream && transparent) return "png";
+    const raw = seedream ? config.seedreamOutputFormat : config.outputFormat;
     const candidate = String(raw || "").trim().toLowerCase();
-    if (!candidate) return fallback;
-    if (profile.outputFormat.values?.length) {
-        return profile.outputFormat.values.includes(candidate) ? candidate : fallback;
-    }
-    return candidate;
+    const resolved = !candidate
+        ? fallback
+        : seedream && !profile.outputFormat.values?.length
+          ? candidate === "jpeg" ? "jpeg" : "png"
+          : profile.outputFormat.values?.length
+            ? profile.outputFormat.values.includes(candidate) ? candidate : fallback
+            : candidate;
+    return transparent && OPAQUE_ONLY_FORMATS.has(resolved) ? transparentFallback : resolved;
+}
+
+export function ImageOutputFormatOptions({ profile, config, seedream, onChange }: {
+    profile: ImageCapabilityConfig;
+    config: AiConfig;
+    seedream: string;
+    onChange: (format: string) => void;
+}) {
+    const formatValues = profile.outputFormat.supported
+        ? profile.outputFormat.values?.length ? profile.outputFormat.values : seedream ? ["png", "jpeg"] : []
+        : [];
+    const transparent = profile.transparentBackground.supported && config.transparentBackground === "true";
+    const activeFormat = effectiveImageOutputFormat(profile, config, seedream);
+    return formatValues.length > 1 ? (
+        <div className="image-control-pills" role="group" aria-label="图片格式">
+            {formatValues.map((value) => {
+                const disabled = transparent && OPAQUE_ONLY_FORMATS.has(value);
+                return <button key={value} type="button" className="image-control-pill" disabled={disabled}
+                    title={disabled ? "该格式不支持透明背景" : value.toUpperCase()}
+                    aria-pressed={activeFormat === value} onClick={() => onChange(value)}>{value.toUpperCase()}</button>;
+            })}
+        </div>
+    ) : (
+        <span className="image-size-hint">{(formatValues[0] || profile.outputFormat.default)?.toUpperCase() || "由模型决定"}</span>
+    );
 }
 
 export function imageDeclaredSummaryParts(profile: ImageCapabilityConfig, config: AiConfig, seedream: string): string[] {
@@ -208,19 +239,14 @@ export function ImageDeclaredControls({
     profile,
     config,
     seedream,
-    onOutputFormatChange,
     onControlsChange,
 }: {
     profile: ImageCapabilityConfig;
     config: AiConfig;
     seedream: string;
-    onOutputFormatChange: (format: string) => void;
     onControlsChange: (controls: Record<string, string | number | boolean>) => void;
 }) {
     const [advancedOpen, setAdvancedOpen] = useState(false);
-    const transparent = config.transparentBackground === "true";
-    const formatValues = !seedream && profile.outputFormat.supported ? profile.outputFormat.values || [] : [];
-    const showFormatRow = formatValues.length > 1;
     const activeFormat = effectiveImageOutputFormat(profile, config, seedream);
 
     const currentValues = config.imageControls || {};
@@ -238,7 +264,7 @@ export function ImageDeclaredControls({
     const contextualEntries = entries.filter(([, spec]) => Boolean(spec.visible_when && Object.keys(spec.visible_when).length));
     const generalEntries = entries.filter(([, spec]) => !spec.visible_when || !Object.keys(spec.visible_when).length);
 
-    if (!showFormatRow && !entries.length) return null;
+    if (!entries.length) return null;
 
     const setControlValue = (key: string, nextValue: string | number | boolean | undefined) => {
         const next = { ...currentValues };
@@ -355,30 +381,6 @@ export function ImageDeclaredControls({
 
     return (
         <>
-            {showFormatRow ? (
-                <div className="image-setting-inline">
-                    <span>图片格式</span>
-                    <div className="image-control-pills" role="group" aria-label="图片格式">
-                        {formatValues.map((value) => {
-                            const lower = value.toLowerCase();
-                            const disabled = transparent && OPAQUE_ONLY_FORMATS.has(lower);
-                            return (
-                                <button
-                                    key={lower}
-                                    type="button"
-                                    className="image-control-pill"
-                                    disabled={disabled}
-                                    title={disabled ? "透明背景仅支持 PNG / GIF / WebP" : lower.toUpperCase()}
-                                    aria-pressed={activeFormat === lower}
-                                    onClick={() => onOutputFormatChange(lower)}
-                                >
-                                    {lower.toUpperCase()}
-                                </button>
-                            );
-                        })}
-                    </div>
-                </div>
-            ) : null}
             {contextualEntries.map(renderControl)}
             {collapseGeneral ? (
                 <div className="image-advanced-disclosure">
@@ -392,7 +394,7 @@ export function ImageDeclaredControls({
                         <span className="image-advanced-summary">{advancedSummary}</span>
                         {advancedOpen ? <ChevronDown size={13} aria-hidden /> : <ChevronRight size={13} aria-hidden />}
                     </button>
-                    {advancedOpen ? <div className="image-advanced-body">{generalEntries.map(renderControl)}</div> : null}
+                    {advancedOpen ? <div className="image-advanced-body media-output-options">{generalEntries.map(renderControl)}</div> : null}
                 </div>
             ) : (
                 generalEntries.map(renderControl)

@@ -36,5 +36,45 @@ test("重复节点共用按屏幕尺寸生成的透明预览，放大切档且�
         await session.send("Emulation.setDeviceMetricsOverride", {width:800,height:600,deviceScaleFactor:2,mobile:false});
         await page.waitForFunction(() => (document.querySelector("#preview-dpr img") as HTMLImageElement)?.naturalWidth===1200);
         expect(await page.evaluate(() => window.devicePixelRatio)).toBe(2);
+
+        const pngDataUrl = await page.evaluate(async () => {
+            const make = async (w: number, h: number) => {
+                const c = document.createElement("canvas");
+                c.width = w;
+                c.height = h;
+                c.getContext("2d")!.fillRect(0, 0, w, h);
+                return c.toDataURL("image/png");
+            };
+            return { pano: await make(2048, 1024), portrait: await make(1024, 2048) };
+        });
+        const panoBytes = Buffer.from(pngDataUrl.pano.split(",")[1]!, "base64");
+        const portraitBytes = Buffer.from(pngDataUrl.portrait.split(",")[1]!, "base64");
+        await page.route("**/api/resources/*/asset/preview-*.jpg*", (route) => {
+            const reqUrl = route.request().url();
+            const body = reqUrl.includes("desktop-unmeasured-portrait") ? portraitBytes : panoBytes;
+            return route.fulfill({ status: 200, contentType: "image/png", body });
+        });
+        await page.evaluate(() => (window as any).mountDesktopPreviewGuard());
+        await page.waitForFunction(() => {
+            const state = (window as any).readDesktopPreviewGuardState?.();
+            const jpeg = state?.loadedImgs?.["desktop-pano-jpeg"];
+            const webp = state?.loadedImgs?.["desktop-pano-webp"];
+            const portrait = state?.loadedImgs?.["desktop-unmeasured-portrait"];
+            const portraitNode = state?.nodes?.["desktop-unmeasured-portrait"];
+            return Boolean(jpeg?.complete) && jpeg?.naturalWidth === 2048
+                && Boolean(webp?.complete) && webp?.naturalWidth === 2048
+                && Boolean(portrait?.complete) && portrait?.naturalWidth === 1024
+                && Boolean(portraitNode) && portraitNode.height > portraitNode.width;
+        });
+        const guardState = await page.evaluate(() => (window as any).readDesktopPreviewGuardState());
+        expect(guardState.loadedImgs["desktop-pano-jpeg"].src).toContain("preview-2048.jpg");
+        expect(guardState.loadedImgs["desktop-pano-webp"].src).toContain("preview-2048.jpg");
+        expect(guardState.nodes["desktop-pano-jpeg"].naturalWidth).toBe(10240);
+        expect(guardState.nodes["desktop-pano-jpeg"].naturalHeight).toBe(5120);
+        expect(guardState.nodes["desktop-pano-webp"].naturalWidth).toBe(10240);
+        expect(guardState.nodes["desktop-pano-webp"].naturalHeight).toBe(5120);
+        expect(guardState.nodes["desktop-unmeasured-portrait"].height).toBeGreaterThan(guardState.nodes["desktop-unmeasured-portrait"].width);
+        expect(guardState.nodes["desktop-unmeasured-portrait"].naturalWidth).toBeNull();
+        expect(guardState.nodes["desktop-unmeasured-portrait"].naturalHeight).toBeNull();
     } finally { await browser.close(); server.stop(true); }
 }, 60000);

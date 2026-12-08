@@ -1,3 +1,4 @@
+import { workspaceRouteStub } from "./helpers/workspace-route-stub";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { chromium, type Browser } from "playwright";
@@ -25,6 +26,9 @@ beforeAll(async () => {
                     configureSameOriginDesktopFallback({ baseURL: "/api", launchToken: "win10-token" }, { upgradeProbeIntervalMs: 0 });
                 }
                 return { workspace: { id: "canonical-win10-workspace" } };
+            }
+            export async function recoverCorruptLocalModelConfig() {
+                return { recovered: true, quarantinedFiles: [] };
             }`,
         "@/lib/user-session": `import { useUserStore } from "@/stores/use-user-store";
             export const localWorkspaceConfig = value => value;
@@ -35,9 +39,10 @@ beforeAll(async () => {
             }`,
         "@/services/model-config-repository": `export const commitModelConfig = async () => {};
             export const flushModelConfig = async () => {};
+            export const withoutModelConfigAutosave = (fn) => fn();
             export const hydrateModelConfig = async () => ({ config: { channels: [{ id: "ch-1" }] }, health: "ready" });`,
         "@/lib/app-routing": 'export const appPathname = () => "/"; export const appSearch = () => ""; export const appPathnameFrom = (url) => String(url || "/"); export const appHref = (to) => String(to || "/");',
-        "@/lib/workspace-route-modules": "export const preloadWorkspaceRoute = () => {};",
+        "@/lib/workspace-route-modules": workspaceRouteStub,
         "./application": `import { App } from "antd";
             import { createRoot } from "react-dom/client";
             import { ClientRootInit } from "@/components/layout/client-root-init";
@@ -341,14 +346,22 @@ test("desktop boot failure avoids importing application stores, prevents cross-s
     }
 }, 30_000);
 
-test("slow desktop boot visibly renders live startup phase detail before application mounts and transitions cleanly when ready", async () => {
-    for (const dark of [false, true]) {
-        const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+test("slow desktop boot shows only the centered logo and transitions cleanly when ready", async () => {
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+        const reducedMotion = viewport.width < 500;
+        const page = await browser.newPage({ viewport, reducedMotion: reducedMotion ? "reduce" : "no-preference" });
         try {
-            await page.goto(`${server.url}?mode=slow-progress${dark ? "&dark" : ""}`, { waitUntil: "domcontentloaded" });
-            const progress = page.locator('[data-slot="workspace-startup-progress"]');
+            await page.goto(`${server.url}?mode=slow-progress${reducedMotion ? "&dark" : ""}`, { waitUntil: "domcontentloaded" });
+            const progress = page.getByRole("status", { name: /正在准备本地工作区.*正在检查并升级数据库结构/ });
             await progress.waitFor();
-            expect(await page.locator('[data-slot="startup-phase-detail"]').innerText()).toContain("正在检查并升级数据库结构");
+            expect(await progress.innerText()).toBe("");
+            const logo = progress.locator("img");
+            const bounds = await logo.boundingBox();
+            expect(bounds!.width).toBeCloseTo(Math.min(104, viewport.width * 0.28), 1);
+            expect(bounds!.x + bounds!.width / 2).toBeCloseTo(viewport.width / 2, 1);
+            expect(bounds!.y + bounds!.height / 2).toBeCloseTo(viewport.height / 2, 1);
+            expect(await logo.getAttribute("src")).toContain("qisitv-logo.jpg");
+            expect(await logo.evaluate(element => element.getAnimations().length)).toBe(0);
             expect(await page.evaluate(() => (window as any).applicationMountedCount)).toBe(0);
             expect(await page.evaluate(() => (window as any).readDiagRaw("previous-workspace"))).toBeNull();
 

@@ -50,7 +50,7 @@ describe("image resolution tiers", () => {
 
         expect(imageResolutionChoices(values)).toEqual(["auto", "1k", "2k", "4k"]);
         expect(buildImageResolutionOptions(values)).toHaveLength(30);
-        expect(formatImageResolutionSize("auto", [])).toBe("自动");
+        expect(formatImageResolutionSize("auto", [])).toBe("自适应");
     });
 
     test("允许自定义尺寸时仍保留自动与分辨率预设", () => {

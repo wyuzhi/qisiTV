@@ -5,8 +5,6 @@ import { depthCaptureWaitFailureMetadata } from "../src/lib/canvas/canvas-depth-
 import { resetGenerationTaskMetadata } from "../src/lib/canvas/canvas-project-generation";
 import { explainGenerationError, formatGenerationDiagnostics, formatUpstreamFailureDetail, generationFailureMetadata } from "../src/lib/generation-error";
 import { canvasGenerationTaskNodes } from "../src/pages/canvas/canvas-generation-failure";
-import { reconcileCreationTaskMessages } from "../src/pages/create/creation-conversations";
-import { recoverCreationTextTask } from "../src/services/creation-text-task-recovery";
 import { CanvasNodeType } from "../src/types/canvas";
 
 test("uncertain submission offers original task instead of resubmitting", () => {
@@ -175,27 +173,13 @@ test("upstream BYOK and gateway messages render alongside classified category co
     }
 });
 
-test("creation text recovery and canvas node success clear or preserve upstream failure metadata accurately", () => {
+test("canvas node success clears stale upstream failure metadata accurately", () => {
     const failedDiagnostics = {
         source: "upstream_http" as const,
         summary: "Upstream model rejected parameter combination",
         providerCode: "channel_excluded",
         httpStatus: 403,
     };
-    const recoveredText = recoverCreationTextTask(
-        { mode: "text", status: "pending", content: "", taskIds: ["text-1"] },
-        [{ id: "text-1", type: "canvas_text", status: "failed", prompt: "hi", attempts: 1, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:01Z", errorCode: "permission", error: "当前渠道没有使用该模型的权限。请更换模型或检查渠道权限。", failureDiagnostics: failedDiagnostics }],
-    );
-    expect(recoveredText?.taskFailureDiagnostics).toEqual(failedDiagnostics);
-    const reconciled = reconcileCreationTaskMessages(
-        { recoverCreationTextTask } as unknown as Parameters<typeof reconcileCreationTaskMessages>[0],
-        [{ id: "c-1", title: "对话", updatedAt: "2026-11-01T00:00:00Z", messages: [{ id: "m-1", role: "assistant", mode: "text", status: "pending", content: "", createdAt: "2026-11-01T00:00:00Z", taskIds: ["text-1"] }] }],
-        [{ id: "text-1", type: "canvas_text", status: "failed", prompt: "hi", attempts: 1, createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:01Z", errorCode: "permission", error: "当前渠道没有使用该模型的权限。请更换模型或检查渠道权限。", failureDiagnostics: failedDiagnostics }],
-    );
-    const recoveredMsg = reconciled[0]!.messages[0]!;
-    expect(formatUpstreamFailureDetail(explainGenerationError({ code: recoveredMsg.generationErrorCode, message: recoveredMsg.error }), { errorSummary: recoveredMsg.generationErrorSummary, providerCode: recoveredMsg.generationProviderCode, failureDiagnostics: recoveredMsg.taskFailureDiagnostics })).toBe(
-        "上游返回：Upstream model rejected parameter combination (channel_excluded)",
-    );
 
     // Canvas node success clears stale generationErrorSummary and generationProviderCode so a later local failure does not show old upstream text.
     const failedNode = {

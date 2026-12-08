@@ -1,78 +1,35 @@
-.app-workspace-sidebar-utility-row {
-    display: flex;
-    min-width: 0;
-    align-items: center;
-    gap: 8px;
-}
-
-.app-workspace-sidebar-contact-row {
-    display: grid;
-    min-width: 0;
-    min-height: 36px;
-    align-items: center;
+.app-workspace-sidebar-settings-row {
     margin-bottom: 4px;
 }
 
-.app-workspace-sidebar-utility-row:not(.is-collapsed) {
-    padding-inline: 2px 4px;
+.app-workspace-settings-update-dot {
+    position: absolute;
+    top: 0;
+    right: -1px;
+    width: 6px;
+    height: 6px;
+    border-radius: var(--r-full);
+    background: var(--palette-status-loading, #2563eb);
 }
 
-.app-workspace-sidebar-contact-row > * {
-    grid-area: 1 / 1;
+.app-workspace-settings-kbd {
+    font-size: 11px;
+    opacity: 0.7;
+}
+
+.app-workspace-sidebar-utility-row {
+    display: grid;
     min-width: 0;
-}
-
-.app-workspace-sidebar-contact-row > [inert] {
-    pointer-events: none;
-}
-
-.app-workspace-sidebar-nav.is-collapsed .app-workspace-sidebar-contact-row {
-    justify-items: center;
-}
-
-.app-workspace-sidebar-utility-row:not(.is-collapsed) {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    gap: 0;
-}
-
-.app-workspace-sidebar-utility-row:not(.is-collapsed) > .app-workspace-update {
-    grid-column: 1 / span 4;
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 0;
-}
-
-.app-workspace-sidebar-utility-row:not(.is-collapsed) .app-workspace-update-version,
-.app-workspace-sidebar-utility-row:not(.is-collapsed) .app-workspace-official-account {
-    grid-column: 1 / span 3;
-    padding-left: 10px;
-}
-
-.app-workspace-sidebar-utility-row:not(.is-collapsed) .app-workspace-update-progress {
-    grid-column: 4;
-    justify-self: center;
-    margin-left: 0;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    align-items: center;
+    column-gap: 1px;
+    row-gap: 4px;
 }
 
 .app-workspace-sidebar-utility-row.is-collapsed {
+    display: flex;
     flex-direction: column;
-}
-
-.app-workspace-social-links {
-    display: grid;
-    width: 100%;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
-    justify-items: center;
-    align-items: center;
-}
-
-
-.app-workspace-sidebar-utility-row:not(.is-collapsed) > .app-workspace-theme-trigger {
-    grid-column: 5;
-    justify-self: center;
-    align-self: start;
-    margin-top: 2px;
+    gap: 4px;
 }
 
 .app-workspace-update {
@@ -81,8 +38,22 @@
     min-width: 0;
     flex: 1;
     align-items: center;
-    gap: 8px;
+    gap: 2px;
     flex-wrap: wrap;
+}
+
+.app-workspace-sidebar-utility-row:not(.is-collapsed) > .app-workspace-update:not(.is-collapsed) {
+    display: contents;
+}
+
+.app-workspace-sidebar-utility-row:not(.is-collapsed) .app-workspace-update-status {
+    grid-column: 1 / -1;
+    grid-row: 2;
+}
+
+.app-workspace-update .app-workspace-official-account {
+    flex: 1 1 0;
+    min-width: 0;
 }
 
 .app-workspace-update.is-collapsed {
@@ -90,6 +61,11 @@
     width: 100%;
     flex-direction: column;
     flex-wrap: nowrap;
+    gap: 4px;
+}
+
+.app-workspace-update.is-collapsed .app-workspace-official-account {
+    flex: none;
 }
 
 .app-workspace-update.is-collapsed .app-workspace-update-progress {
@@ -99,7 +75,7 @@
 .app-workspace-update-version {
     display: inline-flex;
     min-width: 0;
-    min-height: 36px;
+    min-height: 32px;
     align-items: center;
     border: 0;
     border-radius: var(--r-md);
@@ -120,8 +96,9 @@
 .app-workspace-update-version:focus-visible,
 .app-workspace-update-action:hover,
 .app-workspace-update-action:focus-visible,
-.app-workspace-social-action:hover,
-.app-workspace-social-action:focus-visible,
+.app-workspace-help-action:hover,
+.app-workspace-help-action:focus-visible,
+.app-workspace-help-action.is-open,
 .app-workspace-theme-action:hover,
 .app-workspace-theme-action:focus-visible {
     background: var(--user-surface-hover, color-mix(in srgb, var(--foreground) 8%, transparent));
@@ -136,20 +113,23 @@
 }
 
 .app-workspace-update-trigger,
+.app-workspace-help-trigger,
 .app-workspace-theme-trigger {
     display: inline-flex;
+    flex: none;
 }
 
 .app-workspace-update-action:disabled {
     pointer-events: none;
+    opacity: 0.45;
 }
 
 .app-workspace-update-action,
-.app-workspace-social-action,
+.app-workspace-help-action,
 .app-workspace-theme-action {
     display: inline-flex;
-    width: 32px;
-    height: 32px;
+    width: 28px;
+    height: 28px;
     flex: none;
     align-items: center;
     justify-content: center;
@@ -159,11 +139,113 @@
     background: transparent;
     color: var(--user-ink-muted, var(--foreground));
     cursor: pointer;
+    transition: background-color 0.15s ease, color 0.15s ease;
 }
 
-.app-workspace-social-action svg {
-    width: 16px;
-    height: 16px;
+.app-workspace-help-popover .ant-popover-inner,
+.app-workspace-help-popover .ant-popover-container {
+    padding: 6px;
+    border: 1px solid var(--user-border, var(--border));
+    border-radius: var(--r-lg);
+    background: var(--user-surface, var(--popover));
+    box-shadow: var(--elevation-overlay);
+}
+
+.app-workspace-help-menu {
+    display: flex;
+    width: 214px;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.app-workspace-help-item {
+    display: flex;
+    width: 100%;
+    min-height: 34px;
+    align-items: center;
+    gap: 10px;
+    border: 0;
+    border-radius: var(--r-md);
+    padding: 0 10px;
+    background: transparent;
+    color: var(--user-ink, var(--foreground));
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 20px;
+    text-align: left;
+    text-decoration: none;
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.app-workspace-help-item svg {
+    width: 15px;
+    height: 15px;
+    flex: none;
+    color: var(--user-ink-muted, var(--muted-foreground));
+}
+
+.app-workspace-help-item:hover,
+.app-workspace-help-item:focus-visible,
+.app-workspace-help-item.is-active {
+    background: var(--user-surface-hover, var(--surface-hover));
+    color: var(--user-ink, var(--foreground));
+}
+
+.app-workspace-help-item:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+}
+
+.app-workspace-help-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: auto;
+    padding: 1px 6px;
+    border-radius: var(--r-full);
+    background: var(--user-surface-muted, var(--surface-hover));
+    color: var(--user-ink-muted, var(--muted-foreground));
+    font-size: 11px;
+    line-height: 16px;
+}
+
+.app-workspace-help-badge svg {
+    width: 11px;
+    height: 11px;
+    fill: currentColor;
+}
+
+.app-workspace-help-divider {
+    height: 1px;
+    margin: 4px 6px;
+    background: var(--user-border, var(--border));
+}
+
+.app-workspace-help-wechat-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 4px 2px;
+    padding: 10px;
+    border-radius: var(--r-md);
+    background: var(--user-surface-muted, var(--surface-hover));
+}
+
+.app-workspace-help-wechat-card img {
+    display: block;
+    width: 168px;
+    height: 168px;
+    border-radius: var(--r-sm);
+    background: #ffffff;
+}
+
+.app-workspace-help-wechat-card span {
+    color: var(--user-ink-muted, var(--muted-foreground));
+    font-size: var(--fs-caption);
+    line-height: 18px;
+    text-align: center;
 }
 
 .app-workspace-sidebar-tooltip .app-workspace-sidebar-tooltip-content {
@@ -183,35 +265,8 @@
     background: var(--popover);
 }
 
-.app-workspace-github-hint {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-}
-
-.app-workspace-github-hint svg {
-    width: 13px;
-    height: 13px;
-    flex: none;
-    fill: currentColor;
-}
-
-.app-workspace-wechat-popover .ant-popover-inner {
-    padding: 8px;
-    border-radius: 12px;
-    background: #fff;
-}
-
-
-.app-workspace-wechat-popover .ant-popover-inner-content img {
-    display: block;
-    width: 180px;
-    height: 180px;
-}
-
-
 .app-workspace-update-action.has-update:not(.is-busy) {
-    color: var(--user-accent, var(--primary));
+    color: var(--palette-status-loading, var(--primary));
 }
 
 .app-workspace-update-action.is-busy {
@@ -220,7 +275,7 @@
 
 .app-workspace-update-version:focus-visible,
 .app-workspace-update-action:focus-visible,
-.app-workspace-social-action:focus-visible,
+.app-workspace-help-action:focus-visible,
 .app-workspace-theme-action:focus-visible {
     outline: 2px solid var(--user-accent, var(--ring));
     outline-offset: 2px;
@@ -250,7 +305,6 @@
 }
 
 .app-workspace-update-status {
-    grid-column: 1 / -1;
     position: relative;
     display: flex;
     min-width: 0;
@@ -359,7 +413,11 @@
 
 @media (prefers-reduced-motion: reduce) {
     .app-workspace-update-progress-bar > span,
-    .app-workspace-update-action .animate-spin {
+    .app-workspace-update-action .animate-spin,
+    .app-workspace-update-action,
+    .app-workspace-help-action,
+    .app-workspace-theme-action,
+    .app-workspace-help-item {
         animation: none;
         transition: none;
     }

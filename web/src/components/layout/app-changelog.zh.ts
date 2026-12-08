@@ -1,5 +1,6 @@
 /** 应用内展示用的中文摘要。发布流程继续使用仓库根目录的 CHANGELOG.md。 */
 export const appChangelogZh: { version: string; changes: string[] }[] = [
+    { version: "v2.8.5-web-beta.1", changes: ["时间线支持片段变速与转场，导演台新增选模和提示词预检。", "升级外部 Agent 工具与创作技能，可接续已取回结果的工作流。"] },
     { version: "v2.6.2-web-beta.2", changes: ["切换项目文件夹时隔离各目录素材，浏览器草稿可逐个保存。", "换浏览器可按原任务号取回结果。模型设置返回原节点，配对和保存状态有可见提示。", "新版 LikeAI 测试服暂停使用，旧任务编号保留。qisi API 和旧版 LikeAI HTTPS 渠道可继续使用。"] },
     { version: "v2.6.2-web-beta.1", changes: ["连接本机引擎后，外部 Agent 对画布节点、连线和素材的修改可实时显示。", "分镜表增删参考素材时同步维护连线；模型设置支持声明式参数、常用模型置顶与自定义画幅。"] },
     { version: "v2.6.0-web-beta.1", changes: ["更新画布时间线、视频精确裁剪、工作流和任务恢复，网页基础画布可直接使用。"] },

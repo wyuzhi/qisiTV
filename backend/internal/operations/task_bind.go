@@ -161,6 +161,7 @@ func projectCanvasTaskBindOutcome(ctx *Context, canvasID, nodeID string, stored 
 func historicalBindReceipt(stored map[string]any) map[string]any {
 	out := cloneReceiptMap(stored)
 	delete(out, "canvas")
+	delete(out, "conversation")
 	delete(out, "historical")
 	delete(out, "bindingStatus")
 	return out

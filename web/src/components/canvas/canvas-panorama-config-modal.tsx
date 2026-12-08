@@ -1,7 +1,8 @@
-import { memo, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Input, Switch } from "antd";
-import { Check, Compass, Copy, Globe, Image as ImageIcon, Info, Plus, Search, Sparkles, X } from "lucide-react";
+import { Check, Compass, Copy, Globe, Image as ImageIcon, Plus, Search, Sparkles, X } from "lucide-react";
 
+import { useNodeResourceUrl } from "@/components/canvas/use-node-resource-url";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
@@ -28,11 +29,61 @@ interface CanvasPanoramaConfigModalProps {
     onCancel: () => void;
     onConfirm: (composedPrompt: string, config: PanoramaGenerateConfig) => void;
     onCopyPrompt?: (prompt: string) => void;
+    initialNodeId?: string | null;
     previewImageUrl?: string | null;
     initialProjection?: PanoramaProjection;
     initialSourceMode?: PanoramaSourceMode;
     initialSmartBase?: boolean;
     nodes: CanvasNodeData[];
+}
+
+type PanoramaReferenceItem = PanoramaReferenceImage & {
+    node: CanvasNodeData;
+};
+
+function makeSyntheticImageNode(id: string, url: string): CanvasNodeData {
+    return {
+        id,
+        type: CanvasNodeType.Image,
+        title: "当前图片",
+        position: { x: 0, y: 0 },
+        width: 1,
+        height: 1,
+        metadata: { content: url },
+    };
+}
+
+function PanoramaReferenceSurface({ image, surfaceClass }: { image: PanoramaReferenceItem; surfaceClass: string }) {
+    const { url, loading, error, fail } = useNodeResourceUrl(image.node, true, 512);
+    const [loaded, setLoaded] = useState(false);
+
+    useEffect(() => {
+        setLoaded(false);
+    }, [url]);
+
+    return (
+        <div className={`relative overflow-hidden bg-foreground/5 ${surfaceClass}`}>
+            {url && !error ? (
+                <img
+                    src={url}
+                    alt={image.label}
+                    draggable={false}
+                    ref={(element) => {
+                        if (element?.complete && element.naturalWidth > 0) setLoaded(true);
+                    }}
+                    onLoad={() => setLoaded(true)}
+                    onError={fail}
+                    className={`h-full w-full object-cover transition-opacity duration-300 ${loaded ? "opacity-100" : "opacity-0"}`}
+                />
+            ) : null}
+            {!error && (loading || !loaded || !url) ? <div className="absolute inset-0 animate-pulse bg-foreground/5" /> : null}
+            {error ? (
+                <div className="absolute inset-0 grid place-items-center">
+                    <span className="px-2 text-center text-[11px] leading-4 text-foreground/40">加载失败</span>
+                </div>
+            ) : null}
+        </div>
+    );
 }
 
 const PANORAMA_COLORS = ["#60a5fa", "#34d399", "#fbbf24", "#f87171", "#a78bfa", "#fb7185", "#38bdf8", "#4ade80"];
@@ -70,6 +121,7 @@ const PanoramaSetupForm = memo(
         onSubmit,
         onCancel,
         onCopyPrompt,
+        initialNodeId,
         previewImageUrl,
         initialProjection = "spherical",
         initialSourceMode,
@@ -79,6 +131,7 @@ const PanoramaSetupForm = memo(
         onSubmit: (composedPrompt: string, config: PanoramaGenerateConfig) => void;
         onCancel: () => void;
         onCopyPrompt?: (prompt: string) => void;
+        initialNodeId?: string | null;
         previewImageUrl?: string | null;
         initialProjection?: PanoramaProjection;
         initialSourceMode?: PanoramaSourceMode;
@@ -86,36 +139,35 @@ const PanoramaSetupForm = memo(
         canvasNodes: CanvasNodeData[];
     }) => {
         const [projection, setProjection] = useState<PanoramaProjection>(initialProjection);
-        const [sourceMode, setSourceMode] = useState<PanoramaSourceMode>(normalizeInitialSourceMode(initialSourceMode, Boolean(previewImageUrl)));
+        const [sourceMode, setSourceMode] = useState<PanoramaSourceMode>(normalizeInitialSourceMode(initialSourceMode, Boolean(initialNodeId || previewImageUrl)));
         const [smartBase, setSmartBase] = useState(initialSmartBase);
         const [prompt, setPrompt] = useState("");
         const [assetQuery, setAssetQuery] = useState("");
         const [isAssetPickerOpen, setIsAssetPickerOpen] = useState(false);
         const [selectedIds, setSelectedIds] = useState<string[]>([]);
         const [draftSelectedIds, setDraftSelectedIds] = useState<string[]>([]);
-        const [loadedImages, setLoadedImages] = useState<Record<string, boolean>>({});
-        const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
 
-        const canvasReferences = useMemo<PanoramaReferenceImage[]>(() => {
-            const list: PanoramaReferenceImage[] = [];
+        const canvasReferences = useMemo<PanoramaReferenceItem[]>(() => {
+            const list: PanoramaReferenceItem[] = [];
             canvasNodes.forEach((node) => {
-                if (node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video) return;
-                const raw = node.metadata?.content;
-                if (!raw) return;
+                if (node.type !== CanvasNodeType.Image) return;
+                const raw = node.metadata?.content || "";
+                if (!raw && !node.metadata?.storageKey) return;
                 const label = (node.title || "").trim() || `图${list.length + 1}`;
                 list.push({
                     id: node.id,
                     url: raw,
                     label,
                     color: PANORAMA_COLORS[list.length % PANORAMA_COLORS.length],
+                    node,
                 });
             });
             return list;
         }, [canvasNodes]);
 
-        const allReferences = useMemo<PanoramaReferenceImage[]>(() => {
+        const allReferences = useMemo<PanoramaReferenceItem[]>(() => {
             if (!previewImageUrl) return canvasReferences;
-            const exists = canvasReferences.some((item) => item.url === previewImageUrl);
+            const exists = canvasReferences.some((item) => item.id === initialNodeId || item.url === previewImageUrl);
             if (exists) return canvasReferences;
             return [
                 {
@@ -123,10 +175,11 @@ const PanoramaSetupForm = memo(
                     url: previewImageUrl,
                     label: "当前图片",
                     color: PANORAMA_COLORS[0],
+                    node: makeSyntheticImageNode("selected-preview", previewImageUrl),
                 },
                 ...canvasReferences,
             ];
-        }, [canvasReferences, previewImageUrl]);
+        }, [canvasReferences, initialNodeId, previewImageUrl]);
 
         useEffect(() => {
             if (selectedIds.length > 0) {
@@ -134,11 +187,11 @@ const PanoramaSetupForm = memo(
                 setSelectedIds((current) => current.filter((id) => available.has(id)));
                 return;
             }
-            if (previewImageUrl) {
-                const first = allReferences.find((item) => item.url === previewImageUrl) ?? allReferences[0];
+            if (initialNodeId || previewImageUrl) {
+                const first = allReferences.find((item) => (initialNodeId && item.id === initialNodeId) || (previewImageUrl && item.url === previewImageUrl)) ?? allReferences[0];
                 if (first) setSelectedIds([first.id]);
             }
-        }, [allReferences, previewImageUrl, selectedIds.length]);
+        }, [allReferences, initialNodeId, previewImageUrl, selectedIds.length]);
 
         useEffect(() => {
             if (sourceMode !== "image") return;
@@ -148,7 +201,7 @@ const PanoramaSetupForm = memo(
 
         const selectedReferences = useMemo(() => {
             const byId = new Map(allReferences.map((item) => [item.id, item]));
-            return selectedIds.map((id) => byId.get(id)).filter((item): item is PanoramaReferenceImage => Boolean(item));
+            return selectedIds.map((id) => byId.get(id)).filter((item): item is PanoramaReferenceItem => Boolean(item));
         }, [allReferences, selectedIds]);
 
         const filteredReferences = useMemo(() => {
@@ -161,7 +214,6 @@ const PanoramaSetupForm = memo(
         const effectivePrompt = sourceMode === "image" ? prompt.trim() : prompt.trim() || defaultAiPrompt;
         const composed = sourceMode === "image" ? effectivePrompt : buildPanoramaPrompt(sourceMode, projection, effectivePrompt);
         const directReference = selectedReferences[0] ?? null;
-        const outputRatio = projection === "spherical" ? "2:1" : "4:1";
         const canSubmit = sourceMode === "ai" || Boolean(directReference);
 
         const handleSubmit = useCallback(() => {
@@ -170,8 +222,8 @@ const PanoramaSetupForm = memo(
                 projection,
                 sourceMode,
                 smartBase,
-                referenceImages: selectedReferences,
-                directImageUrl: sourceMode === "image" ? (directReference?.url ?? null) : null,
+                referenceImages: selectedReferences.map(({ id, url, label, color }) => ({ id, url, label, color })),
+                directImageUrl: sourceMode === "image" ? (directReference?.url || null) : null,
             });
         }, [composed, directReference, onSubmit, projection, selectedReferences, smartBase, sourceMode]);
 
@@ -185,21 +237,6 @@ const PanoramaSetupForm = memo(
             window.addEventListener("keydown", onKeyDown);
             return () => window.removeEventListener("keydown", onKeyDown);
         }, [handleSubmit]);
-
-        const markImageLoaded = useCallback((id: string) => {
-            setLoadedImages((current) => (current[id] ? current : { ...current, [id]: true }));
-        }, []);
-
-        const markImageFailed = useCallback((id: string) => {
-            setFailedImages((current) => (current[id] ? current : { ...current, [id]: true }));
-        }, []);
-
-        const trackImageReady = useCallback(
-            (id: string) => (element: HTMLImageElement | null) => {
-                if (element?.complete && element.naturalWidth > 0) markImageLoaded(id);
-            },
-            [markImageLoaded],
-        );
 
         const toggleDraftReference = (id: string) => {
             setDraftSelectedIds((current) => {
@@ -220,35 +257,11 @@ const PanoramaSetupForm = memo(
             setIsAssetPickerOpen(false);
         };
 
-        const renderImageSurface = (image: PanoramaReferenceImage, surfaceClass: string) => {
-            const loaded = loadedImages[image.id];
-            const failed = failedImages[image.id];
-            return (
-                <div className={`relative overflow-hidden bg-foreground/5 ${surfaceClass}`}>
-                    <img
-                        src={image.url}
-                        alt={image.label}
-                        draggable={false}
-                        ref={trackImageReady(image.id)}
-                        onLoad={() => markImageLoaded(image.id)}
-                        onError={() => markImageFailed(image.id)}
-                        className={`h-full w-full object-cover transition-opacity duration-300 ${loaded && !failed ? "opacity-100" : "opacity-0"}`}
-                    />
-                    {!failed && !loaded && <div className="absolute inset-0 animate-pulse bg-foreground/5" />}
-                    {failed && (
-                        <div className="absolute inset-0 grid place-items-center">
-                            <span className="px-2 text-center text-[11px] leading-4 text-foreground/40">加载失败</span>
-                        </div>
-                    )}
-                </div>
-            );
-        };
-
         const thumbSizeClass = sourceMode === "image" ? "w-[140px]" : "w-[100px]";
 
-        const selectedThumb = (image: PanoramaReferenceImage, index: number) => (
+        const selectedThumb = (image: PanoramaReferenceItem, index: number) => (
             <div key={image.id} className={`group relative shrink-0 ${thumbSizeClass}`}>
-                {renderImageSurface(image, "aspect-[4/3] rounded-[var(--r-md)]")}
+                <PanoramaReferenceSurface image={image} surfaceClass="aspect-[4/3] rounded-[var(--r-md)]" />
                 <span className="pointer-events-none absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-full bg-black/55 px-1.5 py-0.5 text-[9px] font-medium text-white backdrop-blur-sm">
                     <span className="size-1 rounded-full" style={{ backgroundColor: image.color }} />
                     {sourceMode === "image" ? "源图" : `${index + 1}`}
@@ -333,7 +346,7 @@ const PanoramaSetupForm = memo(
                             <div>
                                 <div className="mb-1.5 flex items-center justify-between gap-2">
                                     <div className="text-[11px] font-semibold text-foreground">{sourceMode === "image" ? "全景源图" : "参考图"}</div>
-                                    <Button size="small" type="text" icon={<Plus className="size-3.5" />} onClick={openAssetPicker} className="!h-6 !px-2 !text-[10px]">
+                                    <Button size="small" type="text" icon={<Plus className="size-3.5" />} onClick={openAssetPicker} className="h-6 px-2 text-[10px]">
                                         {sourceMode === "image" && selectedReferences.length > 0 ? "替换" : "添加"}
                                     </Button>
                                 </div>
@@ -407,7 +420,7 @@ const PanoramaSetupForm = memo(
                                         <Switch size="small" checked={smartBase} onChange={setSmartBase} />
                                     </div>
                                     {sourceMode === "ai" && (
-                                        <Button size="small" type="text" icon={<Copy className="size-3.5" />} onClick={() => onCopyPrompt?.(composed)} className="!h-6 !px-2 !text-[10px]">
+                                        <Button size="small" type="text" icon={<Copy className="size-3.5" />} onClick={() => onCopyPrompt?.(composed)} className="h-6 px-2 text-[10px]">
                                             复制完整提示词
                                         </Button>
                                     )}
@@ -461,8 +474,6 @@ const PanoramaSetupForm = memo(
                                     <div className="grid grid-cols-5 gap-2">
                                         {filteredReferences.map((image) => {
                                             const selected = draftSelectedIds.includes(image.id);
-                                            const failed = failedImages[image.id];
-                                            const loaded = loadedImages[image.id];
                                             return (
                                                 <button
                                                     key={image.id}
@@ -471,7 +482,7 @@ const PanoramaSetupForm = memo(
                                                     aria-pressed={selected}
                                                     className={`group relative overflow-hidden rounded-[var(--r-md)] transition-shadow ${selected ? "ring-2 ring-accent" : ""}`}
                                                 >
-                                                    {renderImageSurface(image, "aspect-square w-full")}
+                                                    <PanoramaReferenceSurface image={image} surfaceClass="aspect-square w-full" />
                                                     {selected && (
                                                         <span className="absolute right-0.5 top-0.5 grid size-4 place-items-center rounded-full bg-accent text-white">
                                                             <Check className="size-2.5" />
@@ -501,7 +512,7 @@ const PanoramaSetupForm = memo(
 
 PanoramaSetupForm.displayName = "PanoramaSetupForm";
 
-export function CanvasPanoramaConfigModal({ open, onCancel, onConfirm, onCopyPrompt, previewImageUrl, initialProjection, initialSourceMode, initialSmartBase, nodes }: CanvasPanoramaConfigModalProps) {
+export function CanvasPanoramaConfigModal({ open, onCancel, onConfirm, onCopyPrompt, initialNodeId, previewImageUrl, initialProjection, initialSourceMode, initialSmartBase, nodes }: CanvasPanoramaConfigModalProps) {
     return (
         <AppModal open={open} centered footer={null} width={680} flush onCancel={onCancel}>
             <div className="flex min-h-0 flex-col overflow-hidden" style={{ maxHeight: "min(640px, calc(100vh - 100px))" }}>
@@ -510,6 +521,7 @@ export function CanvasPanoramaConfigModal({ open, onCancel, onConfirm, onCopyPro
                         onSubmit={onConfirm}
                         onCancel={onCancel}
                         onCopyPrompt={onCopyPrompt}
+                        initialNodeId={initialNodeId}
                         previewImageUrl={previewImageUrl}
                         initialProjection={initialProjection}
                         initialSourceMode={initialSourceMode}

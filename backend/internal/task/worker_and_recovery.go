@@ -332,6 +332,24 @@ type RouteExecuteDeps struct {
 	IsImageThrottle  func(error) bool
 }
 
+var managedBusyRetryBaseDelay = 10 * time.Second
+
+func managedBusyRetryDelay(attemptNumber int) time.Duration {
+	base := managedBusyRetryBaseDelay
+	if base <= 0 {
+		base = 10 * time.Second
+	}
+	shift := max(attemptNumber-1, 0)
+	if shift > 3 {
+		shift = 3
+	}
+	delay := base * time.Duration(1<<shift)
+	if delay > 60*time.Second {
+		delay = 60 * time.Second
+	}
+	return delay
+}
+
 func ExecuteRouteAttemptLoop(ctx context.Context, deps RouteExecuteDeps, task *model.Task, attempt *model.RouteAttempt) (RouteExecutionResult, error) {
 	var execution RouteExecutionResult
 	ctx, recorder := generation.WithTaskRequestEvidence(ctx, task.FailureDiagnostics)
@@ -356,8 +374,19 @@ func ExecuteRouteAttemptLoop(ctx context.Context, deps RouteExecuteDeps, task *m
 		if task.Type == "canvas_image" && !task.IsUpscale() && attempt != nil && attempt.DispatchState == "submission_unknown" && !deps.IsRecoveryErr(execution.Err) && !deps.IsVODParamErr(execution.Err) {
 			execution.Err = generation.ImageRecoveryError{Cause: execution.Err}
 		}
+		managedBusyRetry := attempt != nil && attempt.AttemptNumber < generation.MaxManagedBusyAttempts && beeftv.IsRetryableUnbilledBusyError(execution.Err)
+		if managedBusyRetry {
+			delay := managedBusyRetryDelay(attempt.AttemptNumber)
+			_ = deps.WriteLog(task.UserID, task.ID, "warn", fmt.Sprintf("上游通道繁忙且已退费，等待 %s 后发起第 %d 次自动重试（最多 %d 次）", delay, attempt.AttemptNumber, generation.MaxManagedBusyAttempts-1), attempt.ID)
+			if waitErr := generation.SleepContext(ctx, delay); waitErr != nil {
+				if errors.Is(waitErr, context.Canceled) {
+					execution.Err = waitErr
+				}
+				break
+			}
+		}
 		var upstream generation.HTTPError
-		if task.Type == "canvas_image" && attempt != nil && attempt.AttemptNumber < 3 && deps.IsImageThrottle(execution.Err) && errors.As(execution.Err, &upstream) {
+		if !managedBusyRetry && task.Type == "canvas_image" && attempt != nil && attempt.AttemptNumber < 3 && deps.IsImageThrottle(execution.Err) && errors.As(execution.Err, &upstream) {
 			delay := time.Duration(1<<attempt.AttemptNumber) * time.Second
 			if upstream.RetryAfter > delay {
 				delay = upstream.RetryAfter
@@ -376,7 +405,9 @@ func ExecuteRouteAttemptLoop(ctx context.Context, deps RouteExecuteDeps, task *m
 		}
 		task.RouteID = nextAttempt.RouteID
 		attempt = nextAttempt
-		if task.Type == "canvas_image" {
+		if managedBusyRetry {
+			_ = deps.WriteLog(task.UserID, task.ID, "warn", "上游通道繁忙且未扣费，正在发起新提交重试", nextAttempt.ID)
+		} else if task.Type == "canvas_image" {
 			_ = deps.WriteLog(task.UserID, task.ID, "warn", "上游限流，正在重试原图片请求", nextAttempt.ID)
 		} else {
 			_ = deps.WriteLog(task.UserID, task.ID, "warn", "上游未创建任务，切换备用能力路由", nextAttempt.RouteID)
@@ -387,16 +418,24 @@ func ExecuteRouteAttemptLoop(ctx context.Context, deps RouteExecuteDeps, task *m
 }
 
 func FailTimelineTask(repo *repository.Repository, logInfo func(userID, taskID, msg, extra string), task *model.Task, stage string, message string) error {
+	if task.FailureDiagnostics == nil {
+		task.FailureDiagnostics = buildLocalTaskFailureDiagnostics(task, stage, message)
+	}
 	done, err := repo.UpdateTaskTerminalState(task.ID, task.LeaseOwner, model.TaskStatusRunning, model.TaskStatusFailed, stage, message, "", time.Now(), task.FailureDiagnostics)
 	if err != nil {
-		return fmt.Errorf("写入转写失败态失败: %w", err)
+		return fmt.Errorf("写入任务失败态失败: %w", err)
 	}
 	if !done {
 		return fmt.Errorf("时间线任务状态或租约已变化：%w", repository.ErrTaskStateConflict)
 	}
 	label := "时间线转写失败"
-	if task.Type == model.TaskTypeDepthCapture {
+	switch task.Type {
+	case model.TaskTypeTimelineRender:
+		label = "时间线渲染失败"
+	case model.TaskTypeDepthCapture:
 		label = "深度处理失败"
+	case model.TaskTypeCanvasMediaTransform:
+		label = "媒体处理失败"
 	}
 	if logInfo != nil {
 		logInfo(task.UserID, task.ID, fmt.Sprintf("%s: %s", label, message), "")
@@ -406,7 +445,7 @@ func FailTimelineTask(repo *repository.Repository, logInfo func(userID, taskID, 
 
 func UpdateTimelineTaskProgress(repo *repository.Repository, task *model.Task, stage string, progress int) error {
 	if err := repo.UpdateTaskProgressForLease(task.ID, task.LeaseOwner, stage, progress); err != nil {
-		return fmt.Errorf("更新转写进度失败: %w", err)
+		return fmt.Errorf("更新任务进度失败: %w", err)
 	}
 	return nil
 }
@@ -420,13 +459,13 @@ func ProcessTimelineTranscription(
 	logInfo func(userID, taskID, msg, extra string),
 	task *model.Task,
 ) error {
-	baseURL := strings.TrimSpace(os.Getenv(transcription.BaseURLEnv))
+	baseURL := transcription.ResolveLocalWhisperBaseURL()
 	var input TimelineTranscriptionInput
 	if err := json.Unmarshal([]byte(task.InputJSON), &input); err != nil || strings.TrimSpace(input.ResourceID) == "" {
 		return FailTimelineTask(repo, logInfo, task, "转写失败", "任务缺少有效的资源引用")
 	}
 	if input.Model == "" && baseURL == "" {
-		return FailTimelineTask(repo, logInfo, task, "转写失败", "未配置本地转写服务：请设置 CANVAS_WHISPER_BASE_URL 指向 whisper.cpp 服务")
+		return FailTimelineTask(repo, logInfo, task, "转写失败", transcription.LocalWhisperUnconfiguredMessage)
 	}
 	if err := requireFeature(); err != nil {
 		return FailTimelineTask(repo, logInfo, task, "转写失败", "字幕转写暂未开放")
@@ -514,9 +553,9 @@ func ResolveTranscriptionClient(ctx context.Context, beef *beeftv.Service, model
 	_ = ctx
 	modelID = strings.TrimSpace(modelID)
 	if modelID == "" {
-		baseURL := strings.TrimSpace(os.Getenv(transcription.BaseURLEnv))
+		baseURL := transcription.ResolveLocalWhisperBaseURL()
 		if baseURL == "" {
-			return nil, kernel.BadAuthRequest("未配置本地转写服务：请设置 CANVAS_WHISPER_BASE_URL 指向 whisper.cpp 服务")
+			return nil, kernel.BadAuthRequest(transcription.LocalWhisperUnconfiguredMessage)
 		}
 		return transcription.NewClient(baseURL), nil
 	}
@@ -597,8 +636,10 @@ func ProcessTimelineRender(
 			renderCleanup()
 		}
 	}()
+	lastProgress := task.Progress
 	resource, err := resources.RecoverOwned(task.UserID, TimelineRenderArtifactIdentity(task.ID), func() (localasset.RecoveredArtifact, error) {
 		rendered, cleanup, renderErr := renderer(task.UserID).Render(ctx, plan, func(stage string, percent int) error {
+			lastProgress = percent
 			return UpdateTimelineTaskProgress(repo, task, stage, percent)
 		})
 		renderCleanup = cleanup
@@ -617,6 +658,11 @@ func ProcessTimelineRender(
 		}, nil
 	})
 	if err != nil {
+		if logInfo != nil && plan != nil {
+			specSummary := fmt.Sprintf("render_spec segments=%d audio=%d subtitles=%d size=%dx%d fps=%d durationMs=%d burnSubtitles=%t lastProgress=%d",
+				len(plan.Segments), len(plan.Audio), len(plan.Subtitles), plan.Output.Width, plan.Output.Height, plan.Output.FPS, plan.DurationMs, plan.SubtitleSRT != "", lastProgress)
+			logInfo(task.UserID, task.ID, "时间线渲染参数摘要", specSummary)
+		}
 		return FailTimelineTask(repo, logInfo, task, "渲染失败", err.Error())
 	}
 	if resource == nil {
@@ -653,4 +699,68 @@ func ProcessTimelineRender(
 	}
 	logInfo(task.UserID, task.ID, fmt.Sprintf("时间线渲染完成，时长 %.1fs", float64(resource.DurationMs)/1000), "")
 	return nil
+}
+
+func buildLocalTaskFailureDiagnostics(task *model.Task, stage, message string) *model.TaskFailureDiagnostics {
+	if task == nil {
+		return nil
+	}
+	source := "local_media"
+	if task.Type == model.TaskTypeTimelineRender {
+		source = "local_render"
+	}
+	diagStage, code := classifyLocalTaskFailure(task.Type, stage, message)
+	return generation.SanitizeTaskDiagnostics(&model.TaskFailureDiagnostics{
+		Source:          source,
+		Stage:           diagStage,
+		ExecutionResult: "failed",
+		ProviderCode:    code,
+		Summary:         generation.DiagnosticSummary(message),
+		CapturedAt:      time.Now().UTC().Format(time.RFC3339Nano),
+	})
+}
+
+func classifyLocalTaskFailure(taskType, stage, message string) (string, string) {
+	lower := strings.ToLower(strings.TrimSpace(message))
+	switch taskType {
+	case model.TaskTypeTimelineRender:
+		switch {
+		case strings.Contains(lower, "卡死") || strings.Contains(lower, "停滞") || strings.Contains(lower, "stall") || strings.Contains(lower, "无进度"):
+			return "stall", "ffmpeg_stalled"
+		case strings.Contains(lower, "超时") || strings.Contains(lower, "timeout") || strings.Contains(lower, "deadline"):
+			return "encode", "ffmpeg_timeout"
+		case strings.Contains(lower, "font") || strings.Contains(lower, "字体") || strings.Contains(lower, "字幕"):
+			return "encode", "ffmpeg_font_error"
+		case strings.Contains(lower, "libx264") || strings.Contains(lower, "h264") || strings.Contains(lower, "encoder"):
+			return "encode", "ffmpeg_encoder_unavailable"
+		case strings.Contains(lower, "校验") || strings.Contains(lower, "verify") || strings.Contains(lower, "probe"):
+			return "verify", "render_output_invalid"
+		case strings.Contains(lower, "快照") || strings.Contains(lower, "轨道") || strings.Contains(lower, "片段") || strings.Contains(lower, "渲染命令"):
+			return "compile", "render_compile_failed"
+		case strings.Contains(lower, "保存") || strings.Contains(lower, "读取渲染产物") || strings.Contains(lower, "序列化"):
+			return "persist", "render_persist_failed"
+		case strings.Contains(lower, "ffmpeg"):
+			return "encode", "ffmpeg_render_failed"
+		default:
+			return "encode", "local_render_failed"
+		}
+	case model.TaskTypeTimelineTranscription:
+		switch {
+		case strings.Contains(lower, "whisper"):
+			return "transcribe", "local_whisper_unconfigured"
+		case strings.Contains(lower, "beeftv"):
+			return "transcribe", "beeftv_not_connected"
+		case strings.Contains(lower, "资源引用"):
+			return "prepare", "source_missing"
+		default:
+			return "transcribe", "transcription_failed"
+		}
+	case model.TaskTypeDepthCapture:
+		return "depth", "depth_capture_failed"
+	default:
+		if strings.Contains(strings.ToLower(stage), "人物替换") {
+			return "process", "character_replace_failed"
+		}
+		return "process", "local_media_failed"
+	}
 }

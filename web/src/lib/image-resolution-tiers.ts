@@ -50,7 +50,7 @@ export function imageRatioForSize(size: string) {
 }
 
 export function formatImageResolutionSize(size: string, options: ImageResolutionOption[]) {
-    if (size.trim().toLowerCase() === "auto") return "自动";
+    if (size.trim().toLowerCase() === "auto") return "自适应";
     const option = imageResolutionOption(options, size);
     return option ? `${option.ratio} · ${option.tier.toUpperCase()}` : size;
 }

@@ -63,7 +63,7 @@ func mergeCanvasDocumentOverlay(current, overlay json.RawMessage, canvasID strin
 	}
 	for key, value := range patch {
 		switch key {
-		case "id", "revision", "remoteContentHash", "viewport":
+		case "id", "revision", "archivedAt", "remoteContentHash", "viewport":
 			continue
 		default:
 			base[key] = value
@@ -79,6 +79,7 @@ func mergeCanvasDocumentOverlay(current, overlay json.RawMessage, canvasID strin
 	}
 	base["id"] = idJSON
 	base["revision"] = revJSON
+	delete(base, "archivedAt")
 	delete(base, "remoteContentHash")
 	return json.Marshal(base)
 }

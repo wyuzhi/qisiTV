@@ -47,6 +47,11 @@ type SeparateVideoAudioResult struct {
 	DurationMs int64          `json:"durationMs,omitempty"`
 }
 
+type DerivedVideoResult struct {
+	Video      model.Resource `json:"video"`
+	DurationMs int64          `json:"durationMs,omitempty"`
+}
+
 type derivedOutputSpec struct {
 	kind       string
 	fileName   string
@@ -204,6 +209,75 @@ func (s *Service) SeparateVideoAudio(ctx context.Context, userID, resourceID str
 		MutedVideo: *stored[1],
 		DurationMs: separated.DurationMs,
 	}, nil
+}
+
+func (s *Service) AddVideoLabel(ctx context.Context, userID, resourceID string, opts mediatools.VideoLabelOptions, idempotencyKey string) (*DerivedVideoResult, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	normalized, err := mediatools.NormalizeVideoLabelOptions(opts)
+	if err != nil {
+		return nil, kernel.BadAuthRequest(err.Error())
+	}
+	srcResource, srcFile, cleanupSrc, err := s.openLocalVideoSource(userID, resourceID)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanupSrc()
+
+	runCtx, cancel := context.WithTimeout(ctx, videoDeriveTimeout)
+	defer cancel()
+
+	workDir, err := s.makeDeriveTempDir()
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(workDir)
+
+	labeled, err := mediatools.AddVideoLabel(runCtx, srcFile, workDir, normalized)
+	if err != nil {
+		return nil, mapVideoDeriveError(ctx, runCtx, err)
+	}
+
+	fingerprint := labelRequestFingerprint(normalized)
+	baseKey := scopedDeriveBaseKey(userID, srcResource, "add-label", fingerprint, idempotencyKey)
+	var itemIdentity string
+	if baseKey != "" {
+		itemIdentity = baseKey + ":video"
+	}
+	stored, err := s.storeDerivedBatch(runCtx, userID, baseKey, []derivedOutputSpec{
+		{
+			kind:       "video",
+			fileName:   labeled.FileName,
+			mimeType:   labeled.Mime,
+			size:       labeled.Size,
+			width:      labeled.Width,
+			height:     labeled.Height,
+			durationMs: labeled.DurationMs,
+			path:       labeled.Path,
+			identity:   itemIdentity,
+		},
+	})
+	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, mapVideoDeriveError(ctx, runCtx, err)
+		}
+		return nil, err
+	}
+	return &DerivedVideoResult{
+		Video:      *stored[0],
+		DurationMs: labeled.DurationMs,
+	}, nil
+}
+
+func labelRequestFingerprint(opts mediatools.VideoLabelOptions) string {
+	return strings.Join([]string{
+		opts.Text,
+		opts.Position,
+		opts.Style,
+		strconv.FormatFloat(opts.Opacity, 'f', 3, 64),
+		opts.Scale,
+	}, "|")
 }
 
 func scopedDeriveBaseKey(userID string, src *model.Resource, op string, requestFingerprint string, clientKey string) string {
@@ -571,6 +645,10 @@ func (s *Service) stageOneDerivedSlot(
 }
 
 func (s *Service) openLocalVideoSource(userID, resourceID string) (*model.Resource, string, func(), error) {
+	return s.openLocalMediaSource(userID, resourceID, "video", "仅支持对视频素材执行本地派生处理")
+}
+
+func (s *Service) openLocalMediaSource(userID, resourceID, expectedKind, mismatchMessage string) (*model.Resource, string, func(), error) {
 	if s == nil || s.repo == nil {
 		return nil, "", nil, ResourceMissing()
 	}
@@ -581,8 +659,8 @@ func (s *Service) openLocalVideoSource(userID, resourceID string) (*model.Resour
 	if resource.Status != model.ResourceStatusReady {
 		return nil, "", nil, ResourceNotReady()
 	}
-	if NormalizeKind(resource.Kind, resource.MimeType) != "video" {
-		return nil, "", nil, kernel.BadAuthRequest("仅支持从视频素材提取画面或分离音频")
+	if NormalizeKind(resource.Kind, resource.MimeType) != expectedKind {
+		return nil, "", nil, kernel.BadAuthRequest(mismatchMessage)
 	}
 	if strings.TrimSpace(resource.Provider) != "local" || s.blobs == nil {
 		return nil, "", nil, kernel.NewAppError(kernel.CodeUnavailable, "资源不在本地存储中")

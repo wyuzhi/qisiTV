@@ -5,8 +5,8 @@ import { survivingGenerationHistoryImageOutputs } from "@/lib/canvas/canvas-gene
 
 import { getNodeSpec } from "@/constant/canvas";
 import { findAvailableGenerationGroupPosition } from "@/lib/canvas/canvas-generation-layout";
-import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
-import { modelCompatibilityError } from "@/lib/model-selection";
+import { imageCapabilitySupportsDirectMatting, modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { hasDeclaredModelCapability, modelCompatibilityError } from "@/lib/model-selection";
 import { seedanceSettingsConstraints } from "@/lib/seedance-task-constraints";
 import { seedreamFamily, seedreamSupportsLayerSplit } from "@/lib/seedream-image";
 import { applyGenerationTaskResultToNodes, applyMaterializedGenerationTaskResultToNodes, generationTaskMode } from "@/lib/canvas/canvas-generation-task-sync";
@@ -159,6 +159,40 @@ export function createImageLayerSplit(source: CanvasNodeData, config: AiConfig, 
         y: source.position.y,
     }, node);
     return { node, model, prompt, connection: { id: nanoid(), fromNodeId: source.id, toNodeId: node.id } };
+}
+
+export function findDirectMattingImageModel(config: AiConfig, isReady: (model: string) => boolean, preferredModels: Array<string | undefined> = []) {
+    const available = selectableModelsByCapability(config, "image").filter((model) =>
+        hasDeclaredModelCapability(config, model, "image") &&
+        imageCapabilitySupportsDirectMatting(modelCapabilityConfigFor(config, model).image) &&
+        isReady(model),
+    );
+    if (!available.length) return "";
+    const preferred = preferredModels.map((model) => normalizeModelOptionValue(model, config.channels));
+    return preferred.find((key) => available.includes(key)) || available[0];
+}
+
+export function createImageMatting(source: CanvasNodeData, config: AiConfig, nodes: CanvasNodeData[], isReady: (model: string) => boolean) {
+    const model = findDirectMattingImageModel(config, isReady, [source.metadata?.model, config.imageModel]);
+    if (!model) return null;
+
+    const node = createCanvasNode(CanvasNodeType.Image, { x: 0, y: 0 }, {
+        model,
+        prompt: "",
+        composerContent: "",
+        size: "auto",
+        count: 1,
+        transparentBackground: "true",
+        generationResultPlacement: "replace-node",
+    });
+    node.title = "智能抠图";
+    node.width = source.width;
+    node.height = source.height;
+    node.position = findAvailableGenerationGroupPosition(nodes, {
+        x: source.position.x + source.width + 96,
+        y: source.position.y,
+    }, node);
+    return { node, model, prompt: "", connection: { id: nanoid(), fromNodeId: source.id, toNodeId: node.id } };
 }
 
 export function createInsertingHistoryGate() {

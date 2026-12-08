@@ -9,9 +9,14 @@ description: 一个插件就是一个 npm 包。五分钟做出第一个插件�
 
 ## 五分钟做出第一个插件
 
-这个插件在命令面板里加一条命令，选中后弹出一句问候。
+最快方式是用自带命令行一键生成骨架（支持 `timeline`、`canvas-node`、`provider` 三种模板）：
 
-**1. 新建文件夹 `beeftv-plugin-hello`，放两个文件。**
+```bash
+beeftv plugin init hello --template timeline
+beeftv plugin validate ./beeftv-plugin-hello
+```
+
+也可以手动新建文件夹 `beeftv-plugin-hello`，放两个文件，在命令面板里加一条命令，选中后弹出一句问候：
 
 `package.json`：
 
@@ -56,6 +61,7 @@ export function activate(host) {
 | 想做的事 | 写在哪里 | 说明 |
 | --- | --- | --- |
 | 加按钮、菜单、页面、侧栏 | `beeftv.client` | [界面挂点](./plugin-reference.mdx#界面挂点) |
+| 扩展时间线按钮与自定义工程导出 | `beeftv.client`（`timeline.toolbar` / `timeline.export`） | 参考仓库内 `plugin-packages/beeftv-plugin-timeline-subtitle-tools/` |
 | 加画布节点 | `beeftv.contributes.canvasNodes` 和 `beeftv.client` | [加一个画布节点](#加一个画布节点) |
 | 给创作助手加工具 | `pi.extensions` | [给助手加一个工具](#给助手加一个工具) |
 | 教创作助手一套做法 | `pi.skills` | [写一个技能](./skills.mdx) |

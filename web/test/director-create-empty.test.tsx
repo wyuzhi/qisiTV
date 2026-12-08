@@ -2,7 +2,9 @@ import { expect, spyOn, test } from "bun:test";
 import { App } from "antd";
 import { renderToStaticMarkup } from "react-dom/server";
 import { useCanvasDirector } from "../src/pages/canvas/use-canvas-director";
+import { DIRECTOR_3D_PLUGIN_ID } from "../src/lib/plugins/builtin/director-3d-plugin";
 import { useCanvasStore } from "../src/stores/canvas/use-canvas-store";
+import { usePluginStore } from "../src/stores/use-plugin-store";
 import { getNodeGenerationMode } from "../src/lib/canvas/node-registry";
 import "../src/lib/canvas/node-registry/definitions";
 import type { CanvasNodeData } from "../src/types/canvas";
@@ -38,6 +40,11 @@ test("creating a director shot opens an empty workbench at the requested canvas 
     try {
         renderToStaticMarkup(<Harness />);
         createDirectorShot({ x: 120, y: 240 });
+        expect(nodesRef.current).toHaveLength(0);
+        expect(openedNodeId).toBeNull();
+
+        usePluginStore.getState().setEnabled(DIRECTOR_3D_PLUGIN_ID, true);
+        createDirectorShot({ x: 120, y: 240 });
         expect(nodesRef.current).toHaveLength(1);
         expect(nodesRef.current[0].position).toEqual({ x: -200, y: -80 });
         expect(nodesRef.current[0].type).toBe("director");
@@ -54,6 +61,7 @@ test("creating a director shot opens an empty workbench at the requested canvas 
         expect(nodesRef.current[1].title).toBe("导演台 2");
     } finally {
         useApp.mockRestore();
+        usePluginStore.setState({ installations: [], pluginStates: {}, runtimeStatuses: {} });
         useCanvasStore.setState((state) => ({ projects: state.projects.filter((project) => project.id !== projectId) }));
     }
 });

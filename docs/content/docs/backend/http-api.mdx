@@ -70,8 +70,8 @@ MiniMax speech 的 OpenAI 音频兼容目录通过 `audioOptions` 提供官方�
 
 | 路由组 | 用途 |
 | --- | --- |
-| `/workspace/*` | 本地工作区启动、模型配置、网络代理偏好（`GET/PUT /workspace/network-proxy`）与 `POST /workspace/model-config/capability` 模型能力草稿规范化（含未保存自定义配置、Seedance 文档化时长/音频/像素下限收紧与 `thinking` 开关） |
-| `/beeftv/connection*` | BeefTV 官方算力连接与账户余额：开始、状态（支持 `refresh=1` 同步实时余额，并返回 `catalogConfigRevision`、`catalogSyncing` 供前端静默热更新官方目录与费用估算；上游失败时返回结构化错误码而非旧摘要）、`POST /beeftv/connection/sync`（带冷却与失败退避的静默目录同步，配合 `X-BeefTV-Catalog-ETag` 变更感知实现无重启无感更新）、取消、断开、读取充值配置（`GET /beeftv/connection/topup/info`）、创建订单并在系统浏览器打开同源收银台入口（`POST /beeftv/connection/topup/checkout`，浏览器未能自动打开时保留 `tradeNo` 并返回 `opened=false` 与 `openError`）、查询支付结果并更新余额（`POST /beeftv/connection/topup/reconcile`，带 `settled` / `credited` 入账确认）；`POST /beeftv/connection/models` 使用已保存凭据强制刷新并持久化模型目录与报价，成功后移除当前账号目录中已不存在的模型（其他自定义渠道不受影响）；不接受客户端报价，页面收不到密钥 |
+| `/workspace/*` | 本地工作区启动、模型配置、工作区统一偏好与实时同步（`GET/PATCH /workspace/settings`、`GET /workspace/settings/events`）、网络代理偏好（`GET/PUT /workspace/network-proxy`）与 `POST /workspace/model-config/capability` 模型能力草稿规范化（含未保存自定义配置、Seedance 文档化时长/音频/像素下限收紧与 `thinking` 开关） |
+| `/beeftv/connection*` | BeefTV 官方算力连接与账户余额：开始、状态（支持 `refresh=1` 同步实时余额，并返回 `catalogConfigRevision`、`catalogSyncing` 供前端静默热更新官方目录与费用估算；上游失败时返回结构化错误码而非旧摘要）、`POST /beeftv/connection/sync`（带冷却与失败退避的静默目录同步，配合 `X-BeefTV-Catalog-ETag` 变更感知实现无重启无感更新）、取消、断开、读取充值配置（`GET /beeftv/connection/topup/info`，含 `inlineQr` 内联扫码能力标记与 `inAppWindowSupported` 应用内支付窗口能力标记）、创建或恢复订单（`POST /beeftv/connection/topup/checkout`：微信支付与支付宝支持内联扫码时分别返回已校验的 `qrCodeUrl` 或 `qrEmbed` 与 `qrExpiresAt` 供弹窗内直接扫码；国际银行卡及其他渠道在 macOS/Windows 桌面端优先通过应用内独立安全窗口打开同源收银台并返回 `checkoutMode="in_app_window"`，不支持应用内窗口或携带 `forceBrowser=true` 时降级系统浏览器并返回 `checkoutMode="browser"`，未能自动打开时保留 `tradeNo` 并返回 `opened=false` 与 `openError`）、按单号关闭应用内支付窗口（`POST /beeftv/connection/topup/close-window`）、轻量只读状态轮询（`GET /beeftv/connection/topup/status?tradeNo=...`，无上游查单开销并附带 `windowError` 应用内窗口异常提示）、主动查单并更新余额（`POST /beeftv/connection/topup/reconcile`，带 `settled` / `credited` 入账确认）；`POST /beeftv/connection/models` 使用已保存凭据强制刷新并持久化模型目录与报价，成功后移除当前账号目录中已不存在的模型（其他自定义渠道不受影响）；不接受客户端报价，页面收不到密钥 |
 | `/canvas-projects/*`, `/projects/*` | 画布、项目、章节、分镜与快照 |
 | `/resources/*` | 本地素材、分片上传和媒体读取 |
 | `/timeline/render-plan` | 只读编译时间线语义渲染计划：不排队、不落盘、不计费 |
@@ -217,7 +217,7 @@ BeefTV 官方算力视频模型的控件与校验使用 `/v1/models` 下发的 `
 
 `POST /resources/:id/playback` 校验资源归属，为已上传完成的本地 H.265 或 MPEG-4 Part 2 视频按需准备 H.264 预览，返回最新资源状态。已在处理或已完成时复用现有任务和文件，失败后再次请求可重试。导入和应用启动不会主动转换全部视频。
 
-`POST /resources/:id/frames` 与 `POST /resources/:id/separate-audio` 校验本地视频资源归属与就绪状态，使用随包或本机 `ffmpeg` 执行单帧、尾帧或最多 30 个毫秒时间点的 PNG 提取，以及整段音视频分离（音轨输出参考素材兼容的 MP3，编码器不可用时回退 PCM WAV；无声视频优先无损流拷贝，不兼容时回退 H.264 重编码）。派生结果按上传配额原子预留并写入本地资源；可选 `X-Idempotency-Key` 在服务端按用户、源资源指纹与请求参数作用域去重。多时间点截帧允许返回部分成功及 `failures` 明细。原视频无音轨或文件损坏返回 HTTP 400（`invalid_argument`），请求取消返回 HTTP 499（`request_cancelled`），处理超时返回 HTTP 408（`timeout`）；缺少本地媒体工具或非本地存储返回 HTTP 503（`unavailable`），供客户端回退浏览器侧处理。
+`POST /resources/:id/frames`、`POST /resources/:id/separate-audio`、`POST /resources/:id/crop`、`POST /resources/:id/trim` 与 `POST /resources/merge` 校验本地视频资源归属与就绪状态，统一使用随包或本机原生 `ffmpeg` 执行：单帧/尾帧/最多 30 个毫秒时间点的 PNG 提取、整段音视频分离（音轨输出 MP3 或回退 PCM WAV，无声视频优先无损流拷贝）、像素矩形裁切（自动对齐偶数尺寸并按显示旋转坐标系校验）、1–30 段范围剪辑/分段，以及 2–50 段有序视频合并（统一显示尺寸、帧率、时间戳与可选静音轨）。派生结果按上传配额原子预留并写入本地资源；可选 `X-Idempotency-Key` 在服务端按用户、源资源指纹与请求参数作用域去重。多时间点截帧允许返回部分成功及 `failures` 明细。参数无效、原视频无音轨或文件损坏返回 HTTP 400（`invalid_argument`），请求取消返回 HTTP 499（`request_cancelled`），处理超时返回 HTTP 408（`timeout`），缺少本地媒体工具或非本地存储返回 HTTP 503（`unavailable`；其中仅抽帧接口可由客户端回退浏览器 `<video>/<canvas>` 截帧）。
 
 `GET /resources/:id/file?variant=playback&proxy=1` 在副本就绪时读取预览文件。原文件下载和模型素材引用不改变。预览尺寸不超过 1920×1080，保持比例，不放大小视频。
 
@@ -260,7 +260,7 @@ BeefTV 官方算力视频模型的控件与校验使用 `/v1/models` 下发的 `
 | --- | --- |
 | `GET /assistant/status` | 免身份的宿主状态查询（不含任何凭据）；未就绪时返回明确原因而不是空回复 |
 | `POST /assistant/ui-session` | 签发短期限 UI 会话凭据；需本机同源，并且能出示 owner 凭据（或显式本地引导开关） |
-| `POST /assistant/chat` | NDJSON 流式对话：先用 `session` 行返回实际 `sessionId`，再发 `text_snapshot`（`text` 替换本轮已显示文字）、`reasoning_snapshot`（`segments: [{id,text,status}]` 整段替换本轮已收到的可读思考，`status` 为 `streaming` 或 `done`；从没有可读思考时不发这一行，已经显示过又变空时发空数组让页面撤掉旧内容）、`plan`（`plan` 为最新制作计划，`null` 表示清空）与 `turn_end` 结算；断流或 `observer_error` 不表示结算。`turn_end`、历史回合与进行中的回合（宿主取得初始投影后）总是带同形 `reasoning`，没有可读思考时是空数组，旧记录可能没有这个字段。思考只含模型已返回的普通文本、块身份与阶段，不含签名、redacted 载荷、工具参数与上游原文。旧 JSONL 会话交接后重复请求复用其 Durable 接续会话，界面应立即保存 `sessionId` 用于恢复。可带 `references: [{kind,id}]` 追加已校验的素材/画布引用；宿主凭据与模型密钥由后端注入，页面不接触 |
+| `POST /assistant/chat` | NDJSON 流式对话：先用 `session` 行返回实际 `sessionId`，再发 `text_snapshot`（`text` 替换本轮已显示文字）、`reasoning_snapshot`（`segments: [{id,text,status}]` 整段替换本轮已收到的可读思考，`status` 为 `streaming` 或 `done`；从没有可读思考时不发这一行，已经显示过又变空时发空数组让页面撤掉旧内容）、`plan`（`plan` 为最新制作计划，`null` 表示清空）、`tool_previews`（`items: [{toolCallId?,tool,label?,ms?,previewImages:[{dataUrl,mimeType}]}]`，仅限成功外部 MCP 工具返回并通过魔数校验与 Photon 压缩的安全光栅缩略图 `image/png` / `image/jpeg` / `image/webp`，单次最多 2 张、单轮最多 6 张、每张不超过 48 KiB，供写操作审批前实时预览）与 `turn_end` 结算；断流或 `observer_error` 不表示结算。`turn_end`、历史回合与进行中的回合（宿主取得初始投影后）总是带同形 `reasoning`，没有可读思考时是空数组，旧记录可能没有这个字段。思考只含模型已返回的普通文本、块身份与阶段，不含签名、redacted 载荷、工具参数与上游原文。旧 JSONL 会话交接后重复请求复用其 Durable 接续会话，界面应立即保存 `sessionId` 用于恢复。可带 `references: [{kind,id}]` 追加已校验的素材/画布引用；宿主凭据与模型密钥由后端注入，页面不接触 |
 | `POST /assistant/cancel` | 取消指定画布正在进行的回合 |
 | `POST /assistant/session-config` | 按会话设置思考深度（`thinkingLevel: "off" \| "minimal" \| "low" \| "medium" \| "high"`）；需写权限且仅在当前会话空闲时生效 |
 | `POST /assistant/compact` | 手动压缩指定会话较早的对话上下文（可选 `instructions`，最长 4000 字符），返回最新上下文占用统计；需写权限且仅在当前会话空闲时生效 |
@@ -278,14 +278,14 @@ BeefTV 官方算力视频模型的控件与校验使用 `/v1/models` 下发的 `
 
 静态图片不再固定缩到 640 像素。`media.overview` 在单张 256 KiB 内直接返回原始文件，超过 256 KiB 时自动生成长边不超过 1600 像素的 JPEG 概览预览（`view: "preview"`，保留 `originalWidth`、`originalHeight`，并在原图不超过 3 MiB 时标记 `inspectable: true`）；`media.inspect` 在单张 3 MiB 的传输预算内始终返回 1:1 原始像素文件（其他可解码图片转为原始像素大小的 PNG），不会为满足体积而缩小图片，且可传 `imageCrop:{x,y,width,height}` 按原始像素读取局部，坐标为显示方向上从左上角起的 0～1 比例，范围须完整位于图片内。结果的 `image` 描述实际返回的 `view: original|preview|crop`、`width`、`height`、`originalWidth`、`originalHeight` 及可选 `inspectable`。图片检查的 `startMs`、`endMs` 均为 0；局部结果仍绑定原资源版本，不写入新素材。视频抽帧的预览尺寸不受此改动影响。
 
-活跃回合的历史响应可带 `active.streamed`，用于页面刷新后恢复当前文字；计划来自顶层 `plan`。文字仅包含本轮助手可见文本，不带推理内容、工具参数或上游错误原文。重新附着观察流会先发送当前文字和计划快照，不重新执行模型调用。
+活跃回合的历史响应可带 `active.streamed` 与 `active.toolPreviews`，用于页面刷新后恢复当前文字与外部软件实时缩略图；计划来自顶层 `plan`。文字仅包含本轮助手可见文本，不带推理内容、工具参数或上游错误原文。重新附着观察流会先发送当前文字、实时画面预览和计划快照，不重新执行模型调用。已完成回合的 `toolCalls[].previewImages` 仅在本机 Durable 会话中按会话总量裁剪保存（默认保留最新不超过 16 张且合计不超过 512 KiB，超出时自动剥离较早回合的缩略图而保留工具调用元数据）。
 
 成功的媒体工具记录可带 `toolCalls[].mediaFacts`：`source{resourceId,version,startMs,endMs,nodeId?}`、`mode: frames|video|audio|check`、`durationMs`、`hasAudio`，以及客观检测的可选 `silenceIntervals[{startMs,endMs}]`、`meanDb`、`peakDb`。摘要仅从真实成功结果白名单投影；原生媒体转换失败时不记录成功读取，区间来自结果而非请求参数。摘要不含媒体字节、路径、URL 或自由文本，随既有回合记录保存并通过历史与 `turn_end` 返回。界面的“媒体检查记录”按资源和版本分开显示读取区间与静音事实；`nodeId` 仅用于匹配当前节点名称，不从当前节点推断历史媒体状态。不表示模型理解、全片检查或质量通过；“步骤进度”只是助手记录的步骤计数。旧记录没有摘要时不回填或推断，需要再次实际检查才产生新记录。
 `media.overview` 可选 `evidence:{startMs,endMs,modes,checks?}`，从同一份已关联素材字节取得明确区间的多种实际证据。区间必须在真实时长内且不超过 15 秒，`modes` 为不重复的 `frames`、`video`、`audio`，`checks:true` 同时返回原有客观检测。任何请求部分失败则整次失败，不返回部分成功。所有部分共享资源版本及合计 8 MiB 内容上限；连续运动和声音分别需要真实 video、audio，静态帧不代替。成功记录使用 `toolCalls[].mediaEvidence` 数组逐项保留上述摘要；单项工具的 `mediaFacts` 继续返回。`media.inspect` 与 `media.check` 仍要求 `expectedVersion`，工程导出仍为单独的成功回执。
 
-`media.review` 将已关联影音的指定区间交给独立多模态模型观察，参数为 `canvasId`、`nodeId` 或 `assetId`、`expectedVersion`、`startMs`、`endMs`、`question`，可选 `mode: "video" | "audio"` 和 `resourceId`。目标节点或素材关联多个资源时，必须用 `resourceId` 选择其中一个；未关联或不属于当前用户的资源会在调用审片模型前拒绝。省略 `mode` 仍检查视频，发送真实 MP4 及原音轨；独立 WAV/MP3 音频使用 `mode: "audio"`，复用 `media.inspect` 切片并归一化为 24 kHz 单声道 WAV，以 `input_audio: {data: "<纯 base64>", format: "wav"}` 发送。两种模式均遵守素材归属、版本、15 秒区间与内容大小限制，不接受任意 URL 或本机路径。主模型只接收来源、片段哈希、观察、请求编号与用量，不接收该工具的影音字节。观察中的时间从片段起点计，需加上 `source.startMs` 才是原素材位置。观察可能遗漏，不表示听音或成片验收通过，也不写入主模型已观看影音的检查记录。
+`media.review` 将已关联影音的指定区间交给独立多模态模型观察，参数为 `canvasId`、`nodeId` 或 `assetId`、`expectedVersion`、`startMs`、`endMs`、`question`，可选 `mode: "video" | "audio" | "image"` 和 `resourceId`。目标节点或素材关联多个资源时，必须用 `resourceId` 选择其中一个；未关联或不属于当前用户的资源会在调用审片模型前拒绝。省略 `mode` 仍检查视频，发送真实 MP4 及原音轨；独立 WAV/MP3 音频使用 `mode: "audio"`，复用 `media.inspect` 切片并归一化为 24 kHz 单声道 WAV。使用 BeefTV 官方算力渠道时，切片会先经预签名直传对象存储后再以 HTTPS URL 发起审片请求（失败直接报错，不回退经 API 网关透传大体积 base64）；自定义 BYOK 渠道若启用了「参考素材对象存储」，视频与图片切片同样先上传对象存储再传 URL，未启用时以及 BYOK 音频保持标准内联 base64。三种模式均遵守素材归属、版本与内容大小限制（音视频另受 15 秒区间限制），不接受任意 URL 或本机路径。主模型只接收来源、片段哈希、观察、请求编号与用量，不接收该工具的影音字节。观察中的时间从片段起点计，需加上 `source.startMs` 才是原素材位置。观察可能遗漏，不表示听音或成片验收通过，也不写入主模型已观看影音的检查记录。
 
-用户在设置的“默认模型”中选择“默认多模态模型”，保存为可选 `mediaReviewModel: "channelId::modelId"`，复用所选渠道的凭据。当前适配 `wand-vega-vl-1.0-flash`、`chat-completion` 协议，支持BeefTV 官方算力和自定义渠道中实际存在的模型及其配置别名；实际识别准确度取决于所选服务，不能由协议适配推断。它与助手模型分别选择；连接或刷新目录不自动替用户选择。清空表示不使用独立多模态模型，失效选择返回不可用，不静默改用其他模型。此操作不修改画布，但调用可能收费，因此描述符为 `readOnly: true, replay: "unsafe"`：官方 Durable 不自动重放中断的付费检查。一次操作只发起一次供应商请求；空回复、截断及请求失败不能作为通过依据。它没有工具权限或独立 Agent 循环。
+用户在设置的“默认模型”中选择“默认多模态模型”，保存为可选 `mediaReviewModel: "channelId::modelId"`，复用所选渠道的凭据。支持 BeefTV 官方算力和自定义渠道中通过 `chat-completion` 协议声明 `inputModalities`（或文本多模态引用能力）的模型及其配置别名（如 `qwen3.8-omni-flash`、`wand-vega-vl-1.0-flash`）；实际识别准确度取决于所选服务，不能由协议适配推断。它与助手模型分别选择：当官方目录包含 `qwen3.8-omni-flash` 且工作区尚未设置默认多模态模型时，会自动一次性初始化为 `beeftv::qwen3.8-omni-flash`，之后用户的手动切换或清空选择都会被保留、不会被后续目录刷新覆盖。清空表示不使用独立多模态模型，失效选择返回不可用，不静默改用其他模型。此操作不修改画布，但调用可能收费，因此描述符为 `readOnly: true, replay: "unsafe"`：官方 Durable 不自动重放中断的付费检查。一次操作只发起一次供应商请求；空回复、截断及请求失败不能作为通过依据。它没有工具权限或独立 Agent 循环。
 
 宿主对模型请求与工具步骤各自有单轮上限（`BEEFTV_AGENT_MAX_REQUESTS_PER_TURN`、
 `BEEFTV_AGENT_MAX_TOOL_STEPS_PER_TURN`），按轮独立计数、下一轮从零开始；总预算
@@ -293,7 +293,7 @@ BeefTV 官方算力视频模型的控件与校验使用 `/v1/models` 下发的 `
 
 ### 外部客户端连接
 
-桌面设置的「外部 Agent」提供 Codex、Claude Code、Claude Desktop、Cursor 及其他 MCP 客户端的接入配置。桌面原生形态对 Claude Code 和 Codex 提供一键接入：`POST /agent-clients/integrations` 签发客户端凭据，把 token 写到 `<数据目录>/agent-clients/<kind>.token`（0600；Windows 放在当前用户数据目录并沿用其访问控制），再调用本机已安装的官方命令行（`claude mcp add ... --scope user`、`codex mcp add ...`）写入配置和 BeefTV 画布技能。传给对方的是 `BEEFTV_CLIENT_TOKEN_FILE`，token 不进入命令行参数。`DELETE /agent-clients/integrations/:kind` 先吊销凭据、删除 token 文件，再尝试移除对方条目；remove 失败时仍返回成功并附带 `warning`。后端不直接改写 Agent 配置文件；找不到可用命令行或预检不通过时返回明确的未检测/不可接入状态，手动配置仍可从页面取得。`GET /agent-clients` 在桌面形态额外返回 `integrations` 状态（含 `needsRetry`），状态以凭据登记里未吊销的 `origin = one-click:<kind>` 凭据为准；接入记录（`agent-clients/integrations.json`）只保存 token 路径和接入时间等辅助信息，读不出或与登记不符时显示需要重试，但不会让有效凭据从界面消失。这两个写路由只在桌面组合根注册，Web/服务端形态不提供。同一客户端的接入与断开串行执行；凭据来源记录在登记表的 `origin` 字段，显示名称不参与识别。Claude Desktop 使用开发者设置中的 `mcpServers` JSON；手动配置的 Claude Code 使用终端命令，Windows 命令需在 PowerShell 运行。保留其他 MCP 服务配置，连接时保持 BeefTV 开启。
+「设置 → 外部工具 (MCP)」（`⌘,` / `Ctrl+,`）提供 Codex、Claude Code、Claude Desktop、Antigravity、Cursor 及其他 MCP 客户端的接入配置。桌面原生形态对 Claude Code、Codex 和 Antigravity 提供一键接入：`POST /agent-clients/integrations` 签发客户端凭据，把 token 写到 `<数据目录>/agent-clients/<kind>.token`（0600；Windows 放在当前用户数据目录并沿用其访问控制），再调用本机已安装的官方命令行（`claude mcp add ... --scope user`、`codex mcp add ...`、`agy mcp add --env ... beeftv -- ...`）写入配置、校验生效（Claude/Codex 用 `mcp get`，Antigravity 用 `agy mcp list` 核对已启用）并安装 BeefTV 画布技能。传给对方的是 `BEEFTV_CLIENT_TOKEN_FILE`，token 不进入命令行参数。`DELETE /agent-clients/integrations/:kind` 先吊销凭据、删除 token 文件，再尝试移除对方条目；remove 失败时仍返回成功并附带 `warning`。后端不直接改写 Agent 配置文件；找不到可用命令行或预检不通过时返回明确的未检测/不可接入状态，手动配置仍可从页面取得。`GET /agent-clients` 在桌面形态额外返回 `integrations` 状态（含 `needsRetry`），状态以凭据登记里未吊销的 `origin = one-click:<kind>` 凭据为准；接入记录（`agent-clients/integrations.json`）只保存 token 路径和接入时间等辅助信息，读不出或与登记不符时显示需要重试，但不会让有效凭据从界面消失。这两个写路由只在桌面组合根注册，Web/服务端形态不提供。同一客户端的接入与断开串行执行；凭据来源记录在登记表的 `origin` 字段，显示名称不参与识别。Claude Desktop、Antigravity 手动连接使用 `mcpServers` JSON（Antigravity 合并至 `~/.gemini/config/mcp_config.json`）；手动配置的 Claude Code / Codex 使用终端命令，Windows 命令需在 PowerShell 运行。保留其他 MCP 服务配置，连接时保持 BeefTV 开启。
 
 配置固定使用随包 CLI 的绝对路径和 `BEEFTV_DATA_DIR`，避免客户端继承的环境选错工作区。Windows CLI 为主程序旁的 `cli/beeftv.exe`，不要把桌面主程序 `BeefTV.exe` 用作 MCP 命令。安装文件不完整时，`POST /agent-clients` 返回 412 / `cli_unavailable`，不签发凭据；重新下载并完整解压后重试。
 
@@ -301,7 +301,7 @@ MCP 使用官方 Go SDK 的 stdio transport；stdout 只写协议消息，启动
 
 使用运行时发现地址的 CLI/MCP 会在每次调用前重新读取当前实例，桌面重启换端口后，下一次调用连接新实例。显式设置 `BEEFTV_BASE_URL` 时保持固定地址。连接失败不会自动重发写操作，以免重复执行已送达的请求。
 
-Windows 的运行地址描述文件位于用户目录的 `.beeftv/runtime/`，按数据目录的规范化路径摘要分开保存，并校验工作区身份。该位置在 AppData 外，客户端不再读取 AppData 中旧的 `runtime.json`，避免 Microsoft Store/MSIX 客户端的私有副本遮住真实实例。数据库和素材仍留在原工作区。升级后保持 BeefTV 开启，并在「外部 Agent」重新生成连接配置。
+Windows 的运行地址描述文件位于用户目录的 `.beeftv/runtime/`，按数据目录的规范化路径摘要分开保存，并校验工作区身份。该位置在 AppData 外，客户端不再读取 AppData 中旧的 `runtime.json`，避免 Microsoft Store/MSIX 客户端的私有副本遮住真实实例。数据库和素材仍留在原工作区。升级后保持 BeefTV 开启，并在「设置 → 外部工具 (MCP)」重新生成连接配置。
 
 ### 只读边界
 
@@ -365,8 +365,9 @@ Windows 的运行地址描述文件位于用户目录的 `.beeftv/runtime/`，�
 schema 3 另包含以下证据：
 
 - `desktop/boot.jsonl`：记录桌面宿主单飞启动阶段（`lock / database / migrate / services / listen / ready / failed`）、每次启动尝试的 `launchId`、耗时和脱敏错误分类。数据库尚未打开或启动失败时可由宿主离线导出 schema 3 ZIP；`findings.json` 区分确认的启动阶段失败（`desktop_boot/<phase>`）、启动进行中（`desktop_boot_in_progress`）、本机回环受阻回退窗口同源代理（`loopback_blocked_using_asset_proxy`）与前端启动水合失败（`workspace_bootstrap_failed`）。未持有工作区实例锁时不在他人数据目录写入诊断文件。
-- `backend/events.jsonl`：使用 OTel Go API/SDK 记录生成执行、下载、保存和画布绑定阶段。W3C `traceparent` 关联请求，任务保存的 trace ID 关联后台执行；每次进程启动有独立 `launchId`。步骤开始同步保存，结束记录独立保存，只有开始不能证明崩溃。记录在工作区 `diagnostics/support-traces` 中最多保留 7 天、8 MiB；压缩替换时可能暂时额外使用同等空间。没有全局 OTel provider、网络 exporter、Collector 或指标服务。
-- `backend/assistant-turns.jsonl`、`backend/assistant-runtime.jsonl`：用户所属业务轮次，以及官方 Durable 历史中的模型和工具元数据。只读适配器核对宿主格式 `1.0.4` 与 Durable schema 1，不启动或恢复模型。新请求记录包含确切轮次、会话和画布 ID；历史响应缺少轮次时明确标记 `turn_link_not_recorded`，不按时间猜测。模型发送记录和模型响应记录不是唯一请求计数。请求日志最多保留四段各 1 MiB、48 小时；运行时读取最多 32 个所属会话、2,000 条记录，有时间限制。
+- `backend/events.jsonl`：使用 OTel Go API/SDK 记录生成执行、下载、保存、画布绑定、`/api/ops/:op` 安全错误码与内置助手宿主进程生命周期（`assistant.host`）。W3C `traceparent` 关联请求，任务保存的 trace ID 关联后台执行；每次进程启动有独立 `launchId`。步骤开始同步保存，结束记录独立保存，只有开始不能证明崩溃；常规快 200 的画布自动保存仅在失败或慢保存（超过 1 秒）时记录。记录在工作区 `diagnostics/support-traces` 中最多保留 7 天、8 MiB；压缩替换时可能暂时额外使用同等空间。没有全局 OTel provider、网络 exporter、Collector 或指标服务。
+- `backend/assistant-turns.jsonl`、`backend/assistant-runtime.jsonl`：用户所属业务轮次，以及官方 Durable 历史中的模型和工具元数据。只读适配器核对宿主格式 `1.0.4` 与 Durable schema 1、2，不启动或恢复模型。模型和工具失败原因仅在 SQLite 内按固定安全机器码白名单精确比对（读取 `details.errorReason`、`errorMessage` 或安全前缀/诊断码），原始报错文本与参数绝不出库。新请求记录包含确切轮次、会话和画布 ID；历史响应缺少轮次时明确标记 `turn_link_not_recorded`，不按时间猜测。模型发送记录和模型响应记录不是唯一请求计数。请求日志最多保留四段各 1 MiB、48 小时；运行时读取最多 32 个所属会话、2,000 条记录，有时间限制。
+- `context/network-and-account.json`、`context/ecosystem.json`（可选）：只记脱敏后的网络代理偏好/生效模式、官方算力连接与目录同步状态（仅主机名与安全错误码，无凭据/账号信息），以及外部 MCP 服务、已装插件、本地目录挂载与预算授权包的数量、开关和分类错误码（不含路径、命令参数、环境变量、URL 或请求头）。
 - `backend/resources.jsonl`：已物化结果的所属素材元数据和本地文件是否存在、实际大小。只检查固定资源目录，不读取素材正文或下载远程文件。
 - `manifest.json.collectors`：各来源实际状态 `complete / partial / unavailable / failed / truncated`、记录数、范围和已知省略数量。10 MiB ZIP 限制触发裁剪时同步更新状态。没有记录不等于没有发生；旧版本未采集的证据无法补回。
 - `findings.json`：可复核的阶段观察与证据引用；不能把一次保存冲突当作完整根因，同一操作随后成功会排除该次临时失败。资料不足时明确返回缺失项。
@@ -377,7 +378,7 @@ schema 3 另包含以下证据：
 
 `GET /projects/:id/chapter-apply-receipts?taskIds=` 查询最多 100 个任务的已提交回执。页面不以更新时间猜测是否写入；没有回执的分镜结果保留待核对，确认后可直接写入，不重新生成。
 
-`POST /tasks/:id/query-provider` 用于取回失败视频任务的原有结果：校验归属、持久化的供应商任务 ID 和协议支持后，只查询状态及下载，不重新提交生成。恢复成功会保存任务结果并登记产物；正在处理时返回 `recovered=false`。没有原任务 ID 的记录不能凭本地 ID 自动找回。已发出但未取得回执的提交标记为 `submission_unknown`，阻止付费重试；明确限流、鉴权拒绝或尚未发送的请求保留对应错误类别。
+失败视频任务的原有结果取回仅由后端内部恢复链路执行（历史 `POST /tasks/:id/query-provider` HTTP 端点已下线）：校验归属、持久化的供应商任务 ID 和协议支持后，只查询状态及下载，不重新提交生成；恢复成功会保存任务结果并登记产物，没有原任务 ID 的记录不能凭本地 ID 自动找回。已发出但未取得回执的提交标记为 `submission_unknown`，阻止付费重试；明确限流、鉴权拒绝或尚未发送的请求保留对应错误类别。
 
 视频结果优先下载供应商返回的地址并保存到本地。实际传输开始后，连续 10 秒没有收到数据会结束当前下载；持续传输的大文件不受 10 秒总时长限制。BeefTV 官方算力使用原任务的备用内容接口刷新存储链接；自接供应商使用已知原任务的查询协议获取新地址，不请求 BeefTV 官方算力备用接口，也不重新生成。同源下载保留该协议的认证方式，外部媒体和跨域重定向不携带供应商密钥。BeefTV 官方算力视频状态默认每 5 秒查询一次；其他供应商及显式配置的周期不变，继续尊重 `Retry-After`。
 
@@ -413,7 +414,7 @@ BeefTV 官方算力素材上传失败时恢复原上传票据，或在生成提�
 
 远程下载保留临时文件用于续传；鉴权过期的 401/403 不删除已有字节。签名参数变化时，仅同源同路径且持有强 ETag 的文件尝试续传，并核对响应 ETag 与总大小；不匹配时重新下载。供应商不支持 Range、缺少可靠校验标识或更换文件路径时可能从头下载。此能力不代表自动刷新供应商的过期签名链接。
 
-视频上游已完成、任务仍在取回结果时也使用这套续传规则。部分文件按本地任务与用户保存，后台恢复和失败任务详情中的手动查询原结果读取同一份上游下载缓存；成功后清除临时文件。生成成功后的交付 worker 按输出使用独立缓存，暂停后继续下载复用对应输出的缓存。跨域跳转只保留续传需要的 `Range`、`If-Range`，不向媒体存储转发网关凭据；缓存元数据不保存签名查询参数。下载继续使用现有环境或系统代理设置，不强制直连。
+视频上游已完成、任务仍在取回结果时也使用这套续传规则。部分文件按本地任务与用户保存，后台恢复和失败任务详情中的手动查询原结果读取同一份上游下载缓存；成功后清除临时文件。生成成功后的交付 worker 按输出使用独立缓存，暂停后继续下载复用对应输出的缓存。跨域跳转只保留续传需要的 `Range`、`If-Range`，不向媒体存储转发网关凭据；缓存元数据不保存签名查询参数。下载遵循应用内「通用设置 → 网络代理」配置（桌面端未保存偏好时优先使用显式环境代理，否则直连；选择「跟随系统」且没有显式环境代理时，使用静态系统代理）。
 
 连接阶段确认整次 HTTP 请求（含重定向）都未取得可发送请求的连接时，失败类别为 `request_not_sent`，允许重试。已经取得连接、提交后丢失响应或重定向后失败，仍按提交结果未确认处理。旧任务缺少连接证据时，不会仅凭 `TLS handshake timeout` 文本自动解除重试保护。
 
@@ -431,6 +432,6 @@ BeefTV 官方算力的 Seedance 视频任务由本机后端上传参考素材后
 
 本地素材分片上传以 `X-Idempotency-Key` 复用当前用户的上传会话。`POST /api/resources/uploads` 返回 `uploadId`、`chunkSize`、`chunkCount` 和 `received`（已完整保存的分片索引）；客户端重试时查询同一会话并跳过这些分片，最后仍须调用 `complete` 确认资源保存成功。此恢复只适用于仍有效的会话，不保证应用重启或会话过期后继续上传。
 
-托管参考素材共用 `/v1/media/uploads`：客户端申请时传 `resumable: true`，按 API 返回的单 PUT 或 COS/R2 原生分片计划上传。分片断流后查询同票据 `/resume`，跳过已收完整的片段；确认丢失时复用原票据 `/complete`，最终仍核验整文件大小、SHA-256 和类型。取消或最终失败会尽力 `/abort` 清理。文件流式散列与上传，不能 seek 的来源才暂存到临时文件；不新增通用文件上限。沿用系统和环境代理。所有重试均发生在模型提交前，不重复发生成请求。
+托管参考素材共用 `/v1/media/uploads`：客户端申请时传 `resumable: true`，按 API 返回的单 PUT 或 COS/R2 原生分片计划上传。分片断流后查询同票据 `/resume`，跳过已收完整的片段；确认丢失时复用原票据 `/complete`，最终仍核验整文件大小、SHA-256 和类型。取消或最终失败会尽力 `/abort` 清理。文件流式散列与上传，不能 seek 的来源才暂存到临时文件；不新增通用文件上限。遵循应用内「通用设置 → 网络代理」配置（桌面端未保存偏好时优先使用显式环境代理，否则直连；选择「跟随系统」且没有显式环境代理时，使用静态系统代理）。所有重试均发生在模型提交前，不重复发生成请求。
 
 `GET /api/agent-clients/activity` 使用与客户端管理相同的桌面信任校验，返回当前工作区最近十次 MCP 工具调用。每行包含时间、客户端类型、工具、费用状态，以及可用时的模型与已结算金额（人民币）。

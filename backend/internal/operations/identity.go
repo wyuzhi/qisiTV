@@ -153,15 +153,27 @@ func (r Request) resolvedCaller() Caller {
 	return caller.resolved()
 }
 
+// CanvasWriteSummary 是写操作成功后附带给外部调用方的精简画布现状，
+// 省去每次写完后为核对最新节点数、连线数或版本再多调一轮 canvas.digest。
+type CanvasWriteSummary struct {
+	CanvasID     string         `json:"canvasId"`
+	Revision     int64          `json:"revision"`
+	NodeCount    int            `json:"nodeCount"`
+	EdgeCount    int            `json:"edgeCount"`
+	CountsByType map[string]int `json:"countsByType,omitempty"`
+	StatusCounts map[string]int `json:"statusCounts,omitempty"`
+}
+
 // Result 是操作结果信封。Replayed 表示命中了操作 ID 去重、回读了原结果。
 // Revision 从写结果里提升到信封，方便手工 UI 做 CAS，不要求调用方再拆 payload。
 type Result struct {
-	Op       string     `json:"op"`
-	OpID     string     `json:"opId,omitempty"`
-	Replayed bool       `json:"replayed"`
-	Result   any        `json:"result"`
-	Revision int64      `json:"revision,omitempty"`
-	Caller   CallerKind `json:"caller,omitempty"`
+	Op            string              `json:"op"`
+	OpID          string              `json:"opId,omitempty"`
+	Replayed      bool                `json:"replayed"`
+	Result        any                 `json:"result"`
+	Revision      int64               `json:"revision,omitempty"`
+	Caller        CallerKind          `json:"caller,omitempty"`
+	CanvasSummary *CanvasWriteSummary `json:"canvasSummary,omitempty"`
 }
 
 // Receipt 是给手工 UI / 助手结算用的回执视图。存储层仍写既有 agent_op_records 表，不另起一份。

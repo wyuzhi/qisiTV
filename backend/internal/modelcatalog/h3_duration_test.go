@@ -29,3 +29,30 @@ func TestH3ContinuousCatalogMatchesExactFractionalRequests(t *testing.T) {
 		t.Fatal("integer-only model accepted fractional duration")
 	}
 }
+
+func TestMiniMaxH3BeefTVLocalVideoContractPreservesRef2VAAndAudio(t *testing.T) {
+	item := LocalChannelModel{
+		ChannelID:  "beeftv",
+		BaseURL:    "https://beeftv.app/v1",
+		Capability: "video",
+		Protocol:   "newapi-channel-2",
+		Model:      "minimax-h3-beeftv",
+	}
+	base := DefaultModelCapabilityConfigForModel(item.Protocol, item.Model)
+	got := ApplyLocalVideoContract(item, base)
+	if got == nil || got.Video == nil {
+		t.Fatal("ApplyLocalVideoContract returned nil video config")
+	}
+	if got.Video.References.MaxImages != 9 || got.Video.References.MaxVideos != 3 || got.Video.References.MaxAudios != 3 {
+		t.Fatalf("references = %+v, want MaxImages=9 MaxVideos=3 MaxAudios=3", got.Video.References)
+	}
+	if !got.Video.GenerateAudio.Supported || !got.Video.GenerateAudio.Default {
+		t.Fatalf("generateAudio = %+v, want Supported=true Default=true", got.Video.GenerateAudio)
+	}
+	if len(got.Video.Resolutions) != 2 || got.Video.Resolutions[0] != "480p" || got.Video.Resolutions[1] != "768p" {
+		t.Fatalf("resolutions = %v, want [480p 768p]", got.Video.Resolutions)
+	}
+	if got.Video.Duration.Min != 5 || got.Video.Duration.Max != 15 || got.Video.Duration.Default != 5 {
+		t.Fatalf("duration = %+v, want 5..15 default 5", got.Video.Duration)
+	}
+}

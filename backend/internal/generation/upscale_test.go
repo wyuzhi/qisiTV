@@ -443,8 +443,23 @@ func TestUpscaleWebPConfigAndPixelLimit(t *testing.T) {
 		header[offset+1] = 0x1f
 	}
 	w, h, mime, err := probeImageHeader(bytes.NewReader(header))
-	if err == nil && validateUpscaleImagePreflight(mime, w, h, 2, 1<<40) == nil {
+	if err != nil {
+		t.Fatalf("expected oversized WebP header dimensions to parse, got err=%v", err)
+	}
+	preflightErr := validateUpscaleImagePreflight(mime, w, h, 2, 1<<40)
+	if preflightErr == nil {
 		t.Fatal("oversized WebP header accepted")
+	}
+	wantDims := fmt.Sprintf("原图尺寸为 %d×%d，超过 3200 万像素上限", w, h)
+	if got := ClassifyError(RequestPreparationError{Cause: preflightErr}).UserMessage(); !bytes.Contains([]byte(got), []byte(wantDims)) {
+		t.Fatalf("oversized WebP message = %q, want %q", got, wantDims)
+	}
+	panoErr := validateUpscaleImagePreflight("image/jpeg", 10240, 5120, 2, 1<<40)
+	if panoErr == nil {
+		t.Fatal("10240x5120 image accepted")
+	}
+	if got := ClassifyError(RequestPreparationError{Cause: panoErr}).UserMessage(); !bytes.Contains([]byte(got), []byte("原图尺寸为 10240×5120，超过 3200 万像素上限")) {
+		t.Fatalf("10240x5120 message = %q, want detected dimensions", got)
 	}
 }
 

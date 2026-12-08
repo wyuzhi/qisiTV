@@ -119,15 +119,17 @@ BeefTV 不在独立 JS 沙箱里隔离插件代码（插件运行在同一页面
 | 画布 | `canvas.promptActions` | `id`、`label`、`onClick` 或 `render` | 提示词输入框旁的按钮 |
 | 画布 | `canvas.sidePanel` | `id`、`label`、`render` | 画布右侧面板，和创作助手并列 |
 | 生成 | `generation.beforeSubmit` | `id`、`label`、`transform` | 提交生成前改写提示词。BeefTV 会告诉用户是哪个插件改的，模型参数保持用户的设置 |
-| 素材 | `assets.source` | `id`、`label`、`listFolders`、`list`、`importAsset`、`render` | 外部素材库 |
-| 素材 | `assets.itemActions` | `id`、`label`、`applicable`、`onSelect` | 素材卡片和详情上的操作 |
+| 时间线 | `timeline.toolbar` | `id`、`label`、`title`、`disabled`、`onClick` 或 `render` | 多轨时间线顶部工具栏按钮或控件；通过 `ctx.commitTimeline(next)` 写入改动并自动接入撤销重做 |
+| 时间线 | `timeline.export` | `id`、`label`、`description`、`disabled`、`onExport` | 挂载到多轨时间线底部「导出剪辑工程」菜单，适合扩展剪映草稿、WebVTT、EDL 等导出格式 |
+| 素材 | `assets.itemActions` | `id`、`label`、`applicable`、`onSelect` | 素材卡片菜单项，回调直接收到当前 `asset` 对象 |
 | 全局 | `app.page` | `id`、`path`、`title`、`render` | 独立页面，地址是 `/p/<插件 ID>/...` |
 | 全局 | `app.sidebar` | `id`、`label`、`path`、`icon` | 工作区左侧导航 |
 | 全局 | `app.command` | `id`、`label`、`shortcut`、`keywords`、`onSelect` | 命令面板（`Cmd/Ctrl+K`）的命令 |
 | 全局 | `app.settings` | `id`、`title`、`render` | 插件中心里这个插件的设置内容 |
 | 全局 | `pluginCenter.section` | `id`、`label`、`render` | 插件中心左侧栏目，插件市场就挂在这里 |
-| 项目 | `project.view` | `id`、`label`、`render` | 项目详情页的分页 |
-| 助手 | `assistant.toolCard` | `toolName`、`label`、`render` | 助手对话里这个工具结果的卡片 |
+| 助手 | `assistant.toolCard` | `toolName`、`label`、`render` | 助手对话里对应工具结果的卡片（含 `toolName`、`args`、`result`、`status`、`isError`、`error`） |
+
+> 兼容说明：`assets.source` 与 `project.view` 目前作为兼容保留挂点存在于类型定义中，尚未在界面渲染，新插件请勿依赖这两项。
 
 字段的完整类型见 `@beeftv/plugin-sdk` 的 `BeefTVSlotMap`。
 
@@ -152,12 +154,16 @@ BeefTV 不在独立 JS 沙箱里隔离插件代码（插件运行在同一页面
 | 接口 | 用途 |
 | --- | --- |
 | `host.pluginId`、`host.manifest` | 这个插件自己的 ID 和清单 |
-| `host.React` | BeefTV 的 React，不要再带一份 |
+| `host.React`、`host.ReactDOM` | BeefTV 的 React 与 `createPortal`，不要在插件里再带一份 React |
 | `host.contribute(slot, payload)` | 往挂点加内容 |
 | `host.events.on(event, callback)` | 订阅事件 |
 | `host.ops.call(op, params)` | 调用业务操作 |
 | `host.context.getCanvasId()` | 当前打开的画布 ID |
-| `host.assets.list()` | 当前已加载的素材 |
+| `host.assets` | `list()`、`imageToDataUrl()`（需 `asset.read`）及 `uploadImageBlob()`、`uploadMediaFileBlob()`（需 `asset.upload`） |
+| `host.ai` | `getTextModelConfig()`、`text.requestToolResponse()`（需 `ai.text`）及带付费确认的 `createApprovedToolRunner()`（需 `generation.run`） |
+| `host.media` | `resolveImageUrl()`、`resolveMediaUrl()`、`getMediaBlob()`、`saveBlobToDisk()`、`renderableMediaUrl()`、`captureVideoPoster()`、`inspectImage()`、`runLocalPreprocess()`（需 `media.read`）及 `saveImageBlob()`、`reconnectLocalRuntime()`（需 `canvas.write`） |
+| `host.api` | 受限后端客户端：`baseURL()`、`resolveBackendApiPath()`、`get()`、`post()`、`getBlob()`、`fetchBlob()`（仅限 `/plugins/<pluginId>/*` 与 `/resources/:id/file`） |
+| `host.utils` | `copyText(text, successText?)`、`getActiveUserScope()`、`getBrandName()` |
 | `host.storage.get/set/remove` | 插件自己的键值存储 |
 | `host.config.get/getAll/set` | 用户在插件设置里填的值 |
 | `host.channels.list/upsert/fetchCatalog` | 声明 `settings.write` 权限时，读取、一键写入本插件创建的自有命名空间模型渠道（允许 ID 形式：`<插件ID>`、`<去 beeftv-plugin- 前缀名>`、`<去前缀名>-channel`、`<插件ID>:*`；无归属标记但与目标 ID 同名且网关同源的存量渠道，在用户提交非空 API Key 时将归入该插件管理并覆盖更新，官方与历史官方渠道标识、内置预设、系统与受管凭证渠道及异源渠道均受保护不可覆盖）并探测上游模型列表 |

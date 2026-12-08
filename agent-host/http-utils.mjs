@@ -4,6 +4,9 @@ export const MAX_BODY_BYTES = 64 * 1024;
 // /events allows up to 48,000-char skill_script_completed payloads; UTF-8 Chinese text
 // takes 3 bytes per char (~144 KiB) plus JSON envelope overhead.
 export const MAX_EVENTS_BODY_BYTES = 256 * 1024;
+// /turns and /chat accept up to 8 MiB client prompts plus headroom for the Go-added turn
+// envelope and normalized references, while still bounding local HTTP memory usage.
+export const MAX_TURN_BODY_BYTES = 9 * 1024 * 1024;
 
 export function sendLine(res, payload) {
   res.write(JSON.stringify(payload) + '\n');

@@ -97,7 +97,13 @@ export function useCanvasViewportController({
         delete containerRef.current?.dataset.canvasViewportZooming;
     }, [containerRef]);
 
-    const { cancelViewportTransition, transitionViewportTo } = useCanvasViewportTransition(viewportRef, previewViewport, commitViewport);
+    const { cancelViewportTransition: cancelRawTransition, transitionViewportTo } = useCanvasViewportTransition(viewportRef, previewViewport, commitViewport);
+    // 外部主动中止镜头动画（如点击画布、切关跟随）时立即提交当前帧并清掉交互标记，防止残留在半空中或锁死悬停态。
+    const cancelViewportTransition = useCallback(() => {
+        if (cancelRawTransition()) {
+            commitViewport(viewportRef.current);
+        }
+    }, [cancelRawTransition, commitViewport, viewportRef]);
     const screenToCanvas = useCallback((clientX: number, clientY: number): Position => {
         const rect = containerRef.current?.getBoundingClientRect();
         const viewport = viewportRef.current;
@@ -128,6 +134,63 @@ export function useCanvasViewportController({
         const nodes = nodesRef.current;
         return focusNodesInView(nodes.filter((node) => selectedNodeIdsRef.current.has(node.id) && !isHiddenBatchChild(node, nodes) && !isNodeHiddenByCollapsedFrame(node, nodes)), 1.25);
     }, [focusNodesInView, nodesRef, selectedNodeIdsRef]);
+
+    const followCanvasNodes = useCallback((
+        nodeIds: readonly string[],
+        options?: { force?: boolean; padding?: number; maxScale?: number; durationMs?: number; arc?: boolean; onComplete?: () => void },
+    ) => {
+        if (!nodeIds.length) return false;
+        const wanted = new Set(nodeIds);
+        const nodes = nodesRef.current;
+        const targetNodes = nodes.filter((node) => wanted.has(node.id) && !isHiddenBatchChild(node, nodes) && !isNodeHiddenByCollapsedFrame(node, nodes));
+        if (!targetNodes.length) return false;
+        const bounds = getCanvasNodesBounds(targetNodes);
+        if (!bounds) return false;
+        const cur = viewportRef.current;
+        const margin = 56;
+        const screenLeft = bounds.left * cur.k + cur.x;
+        const screenRight = bounds.right * cur.k + cur.x;
+        const screenTop = bounds.top * cur.k + cur.y;
+        const screenBottom = bounds.bottom * cur.k + cur.y;
+        const comfortablyVisible =
+            !options?.force &&
+            cur.k >= 0.52 &&
+            cur.k <= 1.35 &&
+            screenLeft >= margin &&
+            screenRight <= size.width - margin &&
+            screenTop >= margin &&
+            screenBottom <= size.height - margin;
+        if (comfortablyVisible) {
+            options?.onComplete?.();
+            return true;
+        }
+        const target = viewportForBounds(bounds, size, { padding: options?.padding ?? 120, maxScale: options?.maxScale ?? 1.05 });
+        const alreadyAtTarget =
+            Math.abs(cur.x - target.x) < 1 &&
+            Math.abs(cur.y - target.y) < 1 &&
+            Math.abs(cur.k - target.k) < 0.001;
+        if (alreadyAtTarget) {
+            options?.onComplete?.();
+            return true;
+        }
+        let durationMs = options?.durationMs;
+        if (!durationMs) {
+            const curCx = (size.width / 2 - cur.x) / Math.max(0.05, cur.k);
+            const curCy = (size.height / 2 - cur.y) / Math.max(0.05, cur.k);
+            const tgtCx = (size.width / 2 - target.x) / Math.max(0.05, target.k);
+            const tgtCy = (size.height / 2 - target.y) / Math.max(0.05, target.k);
+            const travelPx = Math.hypot((tgtCx - curCx) * Math.min(cur.k, target.k), (tgtCy - curCy) * Math.min(cur.k, target.k));
+            const zoomDelta = Math.abs(Math.log(Math.max(0.05, target.k) / Math.max(0.05, cur.k)));
+            durationMs = Math.round(Math.min(820, Math.max(460, 420 + travelPx * 0.14 + zoomDelta * 220)));
+        }
+        transitionViewportTo(target, {
+            durationMs,
+            arc: options?.arc ?? true,
+            viewportSize: size,
+            onComplete: options?.onComplete,
+        });
+        return true;
+    }, [nodesRef, size, transitionViewportTo, viewportRef]);
 
     const handleCanvasDoubleClick = useCallback((event: MouseEvent<HTMLDivElement>) => {
         event.preventDefault();
@@ -168,13 +231,13 @@ export function useCanvasViewportController({
     }, [pageUi, projectId, nodesRef, selectFocusedNode, size.height, size.width, transitionViewportTo, viewportRef]);
 
     const setZoomScale = useCallback((scale: number) => {
-        cancelViewportTransition();
+        cancelRawTransition();
         const next = viewportAtScale(viewportRef.current, size, scale);
         previewViewport(next);
         if (commitTimerRef.current) clearTimeout(commitTimerRef.current);
         commitTimerRef.current = setTimeout(() => commitViewport(viewportRef.current), 120);
         pageUi.getState().setContextMenu(null);
-    }, [pageUi, projectId, cancelViewportTransition, commitViewport, previewViewport, size, viewportRef]);
+    }, [pageUi, projectId, cancelRawTransition, commitViewport, previewViewport, size, viewportRef]);
 
     const zoomCanvasIn = useCallback(() => setZoomScale(viewportRef.current.k + 0.1), [setZoomScale, viewportRef]);
     const zoomCanvasOut = useCallback(() => setZoomScale(viewportRef.current.k - 0.1), [setZoomScale, viewportRef]);
@@ -184,13 +247,13 @@ export function useCanvasViewportController({
     }, [size, transitionViewportTo, viewportRef]);
 
     const handleViewportChange = useCallback((next: ViewportTransform) => {
-        cancelViewportTransition();
+        cancelRawTransition();
         commitViewport(next);
         pageUi.getState().setContextMenu(null);
-    }, [pageUi, projectId, cancelViewportTransition, commitViewport]);
+    }, [pageUi, projectId, cancelRawTransition, commitViewport]);
 
     const handleViewportPreviewChange = useCallback((next: ViewportTransform) => {
-        cancelViewportTransition();
+        cancelRawTransition();
         viewportRef.current = next;
         // The overview canvas redraws every frame from the live camera and
         // only leaves LOD after the gesture commits.
@@ -217,13 +280,15 @@ export function useCanvasViewportController({
         // Culling still admits newly visible cards; commitViewport restores
         // sharp rendering once the gesture ends.
         setVirtualizationViewport(culledWindow);
-    }, [cancelViewportTransition, lodEnterScaleRef, setVirtualizationViewport, size, viewportRef, virtualizationPausedRef]);
+    }, [cancelRawTransition, lodEnterScaleRef, setVirtualizationViewport, size, viewportRef, virtualizationPausedRef]);
 
     return {
+        cancelViewportTransition,
         fitCanvasContent,
         fitCanvasSelection,
         focusCanvasImageNode,
         focusCanvasNode,
+        followCanvasNodes,
         getCanvasCenter,
         handleCanvasDoubleClick,
         handleViewportChange,

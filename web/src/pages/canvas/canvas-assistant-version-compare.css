@@ -1,0 +1,132 @@
+.canvas-assistant-compare-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px;
+    border-radius: var(--r-lg);
+    border: 1px solid var(--border);
+    background: var(--bg-secondary);
+}
+.canvas-assistant-compare-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.canvas-assistant-compare-title {
+    font-size: 13px;
+    font-weight: 550;
+    line-height: 20px;
+    color: var(--foreground);
+}
+.canvas-assistant-compare-hint {
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--muted-foreground);
+}
+.canvas-assistant-compare-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+.canvas-assistant-compare-grid[data-single="true"] {
+    grid-template-columns: minmax(0, 1fr);
+}
+.canvas-assistant-compare-item {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--border);
+    background: var(--card);
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+.canvas-assistant-compare-item[data-selected="true"] {
+    border-color: var(--director-accent);
+    background: color-mix(in srgb, var(--director-accent) 8%, var(--card));
+}
+.canvas-assistant-compare-thumb-btn {
+    position: relative;
+    display: block;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    padding: 0;
+    border: 0;
+    border-radius: var(--r-sm);
+    background: var(--muted);
+    overflow: hidden;
+    cursor: pointer;
+}
+.canvas-assistant-compare-thumb-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+.canvas-assistant-compare-thumb-fallback {
+    width: 100%;
+    height: 100%;
+    display: grid;
+    place-items: center;
+    color: var(--muted-foreground);
+}
+.canvas-assistant-compare-badges {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    right: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    pointer-events: none;
+}
+.canvas-assistant-compare-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: var(--r-full);
+    background: color-mix(in srgb, var(--card) 92%, transparent);
+    border: 1px solid var(--border);
+    color: var(--foreground);
+    font-size: 12px;
+    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+}
+.canvas-assistant-compare-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.canvas-assistant-compare-name {
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 18px;
+    color: var(--foreground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.canvas-assistant-compare-sub {
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--muted-foreground);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.canvas-assistant-compare-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .canvas-assistant-compare-item {
+        transition: none;
+    }
+}

@@ -13,7 +13,7 @@ var (
 	mjUnsupportedFlag = regexp.MustCompile(`(?i)(?:^|\s)(?:--|\x{2014})(?:turbo|fast|relax|repeat|r|v|version|niji)(?:\s|=|$)`)
 )
 
-// The priced gateway model supports 1K/2K (--hd), 8 aspect ratios (incl. 21:9),
+// The priced gateway model supports 1K/2K (--hd), verified aspect-ratio presets,
 // and safe native prompt suffixes (--q/--quality/--draft/--raw/--s/--c/--sref/--p/--no).
 // Explicit --ar / --hd in the prompt take precedence over UI defaults.
 func (c ImageContract) GenerationPrompt(prompt, size string) (string, error) {

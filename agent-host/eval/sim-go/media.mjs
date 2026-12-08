@@ -381,6 +381,47 @@ export const MEDIA_OPS = {
     if (!asset) throw notFound('asset_not_found', '素材不存在');
     return { assetId, asset: clone(asset) };
   },
+  'asset.entity.upsert': (state, rawParams) => {
+    const title = String(rawParams.title || '').trim();
+    const id = String(rawParams.id || '').trim() || `entity-${state.nextId()}`;
+    const existing = state.assets.get(id);
+    if (!title && !existing) throw invalidArg('invalid_params', '主体卡名称 title 不能为空');
+    const category = ['character', 'environment', 'prop'].includes(String(rawParams.category || '').trim())
+      ? String(rawParams.category).trim()
+      : existing?.category || 'character';
+    const doc = {
+      id,
+      kind: 'entity',
+      category,
+      title: title || existing.title,
+      coverUrl: existing?.coverUrl || '',
+      tags: Array.isArray(rawParams.tags) ? rawParams.tags : existing?.tags || [],
+      data: {
+        definition: { ...(existing?.data?.definition || {}), ...(rawParams.definition || {}) },
+        representations: existing?.data?.representations || [],
+        ...(rawParams.voice ? { voice: rawParams.voice } : existing?.data?.voice ? { voice: existing.data.voice } : {}),
+      },
+    };
+    state.assets.set(id, doc);
+    const out = { assetId: id, category, title: doc.title, created: !existing, representationCount: doc.data.representations.length, hasVoice: Boolean(doc.data.voice), asset: clone(doc) };
+    if (rawParams.placeOnCanvas && rawParams.canvasId) {
+      const canvas = state.canvases.get(String(rawParams.canvasId));
+      if (canvas) {
+        let target = canvas.nodes.find((n) => n.metadata?.workflowKind === 'character' && n.metadata?.characterAssetId === id);
+        let nodeCreated = false;
+        if (!target) {
+          nodeCreated = true;
+          target = { id: `node-${state.nextId()}`, type: 'text', title: doc.title, position: { x: 120, y: 120 }, width: 280, height: 320, metadata: {} };
+          canvas.nodes.push(target);
+        }
+        target.title = doc.title;
+        target.metadata = { ...target.metadata, workflowKind: 'character', entityCategory: category, characterAssetId: id, characterName: doc.title };
+        canvas.revision += 1;
+        Object.assign(out, { canvasId: canvas.id, nodeId: target.id, node: clone(target), revision: canvas.revision, placedOnCanvas: true, nodeCreated });
+      }
+    }
+    return out;
+  },
   'media.overview': readMedia,
   'media.inspect': readMedia,
   'media.check': readMedia,

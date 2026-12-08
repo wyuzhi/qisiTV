@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ReactNode } from "react";
 import { AlertCircle, CheckCircle2, ChevronRight, Clock3, Copy, Download, Lock, Maximize2, RefreshCw, ScanSearch, Star, Trash2, WandSparkles } from "lucide-react";
 
@@ -7,6 +7,11 @@ import { CanvasHistoryStackBadge } from "./canvas-node-history-stack";
 import { resolveCanvasNodeImageHistory, stepCanvasNodeImageHistory } from "@/lib/canvas/canvas-image-history";
 import { canvasNodeFailureView } from "@/lib/canvas/canvas-node-failure-view";
 import { nodeBadgeFromOutcome, taskStopActionKind, type CanvasNodeStatusBadge } from "@/lib/task-outcome";
+import {
+    detectStaleEntityVersionsForNode,
+    getLiveEntityCardsSnapshot,
+    subscribeLiveEntityCards,
+} from "@/lib/entity-card";
 import { useAssetStore } from "@/stores/use-asset-store";
 
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -26,6 +31,7 @@ import { CanvasImageAnnotationEditor } from "./canvas-node-annotation-dialog";
 import { CanvasImageMaskEditor, type CanvasImageMaskEditPayload } from "./canvas-node-mask-edit-dialog";
 import type { AiConfig } from "@/stores/use-config-store";
 import { canvasMediaNodeOrigin, canvasMediaNodeRole } from "@/lib/canvas/canvas-node-semantics";
+import { useCanvasPickConnectStore } from "@/lib/canvas/canvas-text-mention";
 
 type ResizeCorner = "top-left" | "top-right" | "bottom-left" | "bottom-right";
 type CanvasTheme = (typeof canvasThemes)[keyof typeof canvasThemes];
@@ -162,8 +168,9 @@ export const CanvasNode = React.memo(function CanvasNode({
     const [isEditingTitle, setIsEditingTitle] = useState(false);
     const [titleDraft, setTitleDraft] = useState(data.title);
     const imageToolActive = data.type === CanvasNodeType.Image && (imageCropActive || annotationActive || maskEditActive);
-    const canEditTitle = !readOnly && !data.metadata?.locked && !data.metadata?.reusableWorkflow && Boolean(onTitleChange);
-    const { download: downloadNode, duplicate: duplicateNode, deleteNode, updateNode, stepImageHistory } = useCanvasNodeActions();
+    const isBoundEntityCard = data.metadata?.workflowKind === "character" && Boolean(data.metadata.characterAssetId);
+    const canEditTitle = !readOnly && !data.metadata?.locked && !data.metadata?.reusableWorkflow && !isBoundEntityCard && Boolean(onTitleChange);
+    const { download: downloadNode, duplicate: duplicateNode, deleteNode, updateNode, stepImageHistory, sendAnnotationToAssistant } = useCanvasNodeActions();
     const hasImageContent = data.type === CanvasNodeType.Image && Boolean(data.metadata?.content);
     const hasVideoContent = data.type === CanvasNodeType.Video && Boolean(data.metadata?.content);
     const hasAudioContent = data.type === CanvasNodeType.Audio && Boolean(data.metadata?.content || data.metadata?.storageKey);
@@ -186,7 +193,26 @@ export const CanvasNode = React.memo(function CanvasNode({
             status: data.metadata?.taskStatus,
             stage: data.metadata?.taskStage,
         }) !== null;
-    const showStatusTrack = Boolean(data.metadata?.locked || isBatchRoot || hasImageHistory || (isBatchChild && !readOnly));
+    const hasBoundEntityVersions = Boolean(data.metadata?.boundEntityVersions?.length);
+    const liveEntityCards = useSyncExternalStore(
+        subscribeLiveEntityCards,
+        getLiveEntityCardsSnapshot,
+        getLiveEntityCardsSnapshot,
+    );
+    const staleEntitySummary = useAssetStore(
+        useCallback(
+            (state) => {
+                if (!hasBoundEntityVersions) return "";
+                const sourceAssets = liveEntityCards.length
+                    ? [...state.assets, ...liveEntityCards]
+                    : state.assets;
+                const stale = detectStaleEntityVersionsForNode(data, sourceAssets);
+                return stale.map((item) => `${item.title} v${item.usedVersion}→v${item.currentVersion}`).join("、");
+            },
+            [data, hasBoundEntityVersions, liveEntityCards],
+        ),
+    );
+    const showStatusTrack = Boolean(data.metadata?.locked || isBatchRoot || hasImageHistory || (isBatchChild && !readOnly) || staleEntitySummary);
     const isActive = isConnectionTarget || isSelected || isFocusRelated;
     const nodeState = isFocusRelated ? "focus" : isConnectionTarget ? "target" : isSelected ? "selected" : isRelated && !isBatchChild ? "related" : "idle";
     const showInputConnection = canNodeAcceptInputConnection(data);
@@ -447,7 +473,35 @@ export const CanvasNode = React.memo(function CanvasNode({
                     "--connection-tilt-y": `${connectionTilt?.rotateY || 0}deg`,
                     transformOrigin: connectionTilt?.origin,
                 } as React.CSSProperties}
-                onMouseDown={(event) => onMouseDown(event, data.id)}
+                onPointerDownCapture={(event) => {
+                    if (event.button !== 0) return;
+                    const pickTargetId = useCanvasPickConnectStore.getState().pickConnectTargetNodeId;
+                    if (pickTargetId && pickTargetId !== data.id) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        onMouseDown(event, data.id);
+                    }
+                }}
+                onMouseDownCapture={(event) => {
+                    if (event.button !== 0) return;
+                    const pickTargetId = useCanvasPickConnectStore.getState().pickConnectTargetNodeId;
+                    if (pickTargetId && pickTargetId !== data.id) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                    }
+                }}
+                onClickCapture={(event) => {
+                    const pickTargetId = useCanvasPickConnectStore.getState().pickConnectTargetNodeId;
+                    if (pickTargetId && pickTargetId !== data.id) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                    }
+                }}
+                onMouseDown={(event) => {
+                    const pickTargetId = useCanvasPickConnectStore.getState().pickConnectTargetNodeId;
+                    if (event.button === 0 && pickTargetId && pickTargetId !== data.id) return;
+                    onMouseDown(event, data.id);
+                }}
                 onDoubleClick={(event) => {
                     if (imageToolActive) return;
                     if (isBatchRoot) {
@@ -457,6 +511,11 @@ export const CanvasNode = React.memo(function CanvasNode({
                     }
                     if (data.type === CanvasNodeType.Image) {
                         if ((event.target as Element).closest("button, a, input, textarea, select, [contenteditable='true']")) return;
+                        if ((hasImageContent || hasImageHistory) && data.metadata?.status !== "error") {
+                            event.stopPropagation();
+                            onViewImage?.(data);
+                            return;
+                        }
                         if (canEditTitle) {
                             event.stopPropagation();
                             setIsEditingTitle(true);
@@ -505,6 +564,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                     <CanvasNodeContent
                         node={data}
                         theme={theme}
+                        selected={isSelected}
                         isEditingContent={isEditingContent}
                         textareaRef={textareaRef}
                         isBatchRoot={isBatchRoot}
@@ -544,6 +604,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                             scale={scale}
                             onCancel={() => onCancelAnnotation?.()}
                             onConfirm={(dataUrl) => onConfirmAnnotation?.(data, dataUrl)}
+                            onSendToAssistant={sendAnnotationToAssistant ? (dataUrl, instruction, options) => sendAnnotationToAssistant(data, dataUrl, instruction, options) : undefined}
                         />
                     ) : null}
                     {maskEditActive && maskEditConfig && hasImageContent ? (
@@ -622,6 +683,7 @@ export const CanvasNode = React.memo(function CanvasNode({
                             />
                         ) : null}
                         {isBatchChild && !readOnly ? <BatchPrimaryBadge visible={batchPrimary || hovered || isSelected} selected={batchPrimary} theme={theme} onSelect={() => onSetBatchPrimary?.(data)} /> : null}
+                        {staleEntitySummary ? <StaleEntityBadge summary={staleEntitySummary} /> : null}
                         {data.metadata?.locked ? <NodeLockBadge theme={theme} /> : null}
                     </div>
                 ) : null}
@@ -724,6 +786,19 @@ function areCanvasNodePropsEqual(previous: CanvasNodeProps, next: CanvasNodeProp
         previous.videoCropActive === next.videoCropActive &&
         (!next.videoCropActive || (previous.onCancelVideoCrop === next.onCancelVideoCrop && previous.onConfirmVideoCrop === next.onConfirmVideoCrop)) &&
         previous.onContextMenu === next.onContextMenu
+    );
+}
+
+function StaleEntityBadge({ summary }: { summary: string }) {
+    return (
+        <span
+            data-stale-entity-badge="true"
+            className="pointer-events-none inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-amber-500/45 bg-amber-500/90 px-2 text-xs font-medium text-white shadow-sm backdrop-blur"
+            title={`所引用主体卡已升版（${summary}），建议重新生成此镜头以保持一致`}
+        >
+            <AlertCircle className="size-3" />
+            <span>主卡已升版</span>
+        </span>
     );
 }
 

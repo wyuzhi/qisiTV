@@ -86,6 +86,33 @@ describe("PR-5 Canvas Assistant ProductionMandate & Approval Card UI", () => {
         expect(html).not.toContain("无报价/自带 Key");
     });
 
+    test("CanvasAssistantApprovalCard 对 external_mcp 展示外部工具调用单次确认卡且不含预算包按钮", () => {
+        const approval: AssistantPendingApproval = {
+            proposalId: "ap-mcp-1",
+            toolName: "mcp__feishu-review__reply_comment",
+            opName: "mcp.tool.call",
+            summary: "调用外部 MCP「feishu-review」的高危工具 reply_comment（可能修改或删除外部数据；doc_id=doc_123）",
+            kind: "external_mcp",
+            kinds: ["external_mcp"],
+        };
+        const html = renderToStaticMarkup(
+            <CanvasAssistantApprovalCard
+                approval={approval}
+                onApproveOnce={() => {}}
+                onApproveMandate={() => {}}
+                onReject={() => {}}
+            />,
+        );
+        expect(html).toContain("待批准 · 外部工具调用");
+        expect(html).toContain("操作类型：外部工具调用");
+        expect(html).toContain("feishu-review");
+        expect(html).toContain("reply_comment");
+        expect(html).toContain("确认执行");
+        expect(html).toContain("拒绝");
+        expect(html).not.toContain("批准本片预算包");
+        expect(html).not.toContain("无报价/自带 Key");
+    });
+
     test("CanvasAssistantMandateBar 展示剩余/已用/预留额度与撤销按钮；非 active 状态自动隐藏", () => {
         const activeMandate: AssistantProductionMandate = {
             id: "pm-1",

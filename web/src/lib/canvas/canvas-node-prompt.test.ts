@@ -5,9 +5,9 @@ import "./node-registry/definitions/index.ts";
 // @ts-expect-error -- Node 原生 TypeScript 测试运行器需要保留扩展名。
 import { canvasNodeHasCommittedContent, writeCanvasNodePrompt } from "./canvas-node-prompt.ts";
 // @ts-expect-error -- Node 原生 TypeScript 测试运行器需要保留扩展名。
-import { createStoryboardRow } from "./canvas-project-domain.ts";
+import { attachStoryboardConnections, createStoryboardRow } from "./canvas-project-domain.ts";
 // @ts-expect-error -- Node 原生 TypeScript 测试运行器需要保留扩展名。
-import { syncBoundStoryboardTargetsForRows } from "./canvas-storyboard-materializer.ts";
+import { compileStoryboardVideoPrompt, syncBoundStoryboardTargetsForRows } from "./canvas-storyboard-materializer.ts";
 // @ts-expect-error -- Node 原生 TypeScript 测试运行器需要保留扩展名。
 import { CanvasNodeType, type CanvasNodeData, type StoryboardRow } from "../../types/canvas.ts";
 
@@ -149,4 +149,100 @@ test("分镜行更新时自动同步未手动偏离的绑定节点草稿，并�
     assert.equal(updatedImage?.metadata?.prompt, "旧图片提示词");
     assert.equal(updatedImage?.metadata?.composerContent, "新图片提示词");
     assert.equal(updatedVideo?.metadata?.composerContent, "用户在节点上单独手改的运镜草稿");
+});
+
+test("有声视频草稿与后端同源编入分镜对白，且前端改运镜/改台词/连线不丢失台词", () => {
+    assert.equal(compileStoryboardVideoPrompt("周伯提灯轻敲玻璃门", "周伯：小陈，开门。", true), "周伯提灯轻敲玻璃门\n对白：周伯：“小陈，开门。”");
+    assert.equal(compileStoryboardVideoPrompt("周伯上前准备开门", "周伯：开门", true), "周伯上前准备开门\n对白：周伯：“开门”");
+    assert.equal(compileStoryboardVideoPrompt("苏晴拍窗大喊：“开门！求你开门——”", "开门！求你开门——", true), "苏晴拍窗大喊：“开门！求你开门——”");
+    assert.equal(compileStoryboardVideoPrompt("灯光微微闪烁", "无对白", true), "灯光微微闪烁");
+    assert.equal(compileStoryboardVideoPrompt("陈默停住脚步", "对白：陈默：“别动。”", true), "陈默停住脚步\n对白：陈默：“别动。”");
+    assert.equal(compileStoryboardVideoPrompt("镜头缓慢推进", "不应出现在静音草稿里", false), "镜头缓慢推进");
+
+    const prevRow: StoryboardRow = {
+        ...createStoryboardRow(1),
+        id: "shot-audio-1",
+        videoMotionPrompt: "陈默猛地抬头",
+        dialogue: "陈默：谁在外面？",
+        videoNodeId: "vid-audio",
+    };
+    const scriptNode = node(CanvasNodeType.Script, {
+        storyboard: {
+            rows: [prevRow],
+            visibleColumns: ["shotNumber", "durationSeconds", "videoMotionPrompt", "dialogue", "assets"],
+            referenceNodeIds: [],
+        },
+    });
+    // 模拟助手准备好的有声视频节点（已带编译后的对白）
+    const audioVideoNode = {
+        ...node(CanvasNodeType.Video, {
+            generateAudio: "true",
+            prompt: "陈默猛地抬头\n对白：陈默：“谁在外面？”",
+            composerContent: "陈默猛地抬头\n对白：陈默：“谁在外面？”",
+            status: "idle",
+        }),
+        id: "vid-audio",
+    };
+    // 1. 用户在前端改运镜：不误判为节点手改，且继续保留对白
+    const motionEditedRow: StoryboardRow = { ...prevRow, videoMotionPrompt: "陈默猛地抬头抓起手电" };
+    const afterMotionEdit = syncBoundStoryboardTargetsForRows(scriptNode, [prevRow], [motionEditedRow], [scriptNode, audioVideoNode], []);
+    assert.equal(
+        afterMotionEdit.nodes.find((item) => item.id === "vid-audio")?.metadata?.composerContent,
+        "陈默猛地抬头抓起手电\n对白：陈默：“谁在外面？”",
+    );
+
+    // 2. 用户在前端改对白：同步更新有声视频节点草稿
+    const dialogueEditedRow: StoryboardRow = { ...motionEditedRow, dialogue: "陈默：门锁怎么自己开了？" };
+    const afterDialogueEdit = syncBoundStoryboardTargetsForRows(
+        afterMotionEdit.nodes.find((item) => item.id === scriptNode.id)!,
+        [motionEditedRow],
+        [dialogueEditedRow],
+        afterMotionEdit.nodes,
+        [],
+    );
+    assert.equal(
+        afterDialogueEdit.nodes.find((item) => item.id === "vid-audio")?.metadata?.composerContent,
+        "陈默猛地抬头抓起手电\n对白：陈默：“门锁怎么自己开了？”",
+    );
+
+    // 3. 静音视频节点修改对白不拼接对白行
+    const silentVideoNode = {
+        ...node(CanvasNodeType.Video, {
+            generateAudio: "false",
+            prompt: "陈默猛地抬头",
+            composerContent: "陈默猛地抬头",
+            status: "idle",
+        }),
+        id: "vid-silent",
+    };
+    const silentPrev: StoryboardRow = { ...prevRow, videoNodeId: "vid-silent" };
+    const silentNext: StoryboardRow = { ...silentPrev, dialogue: "静音镜头不应编入" };
+    const afterSilentDialogue = syncBoundStoryboardTargetsForRows(
+        { ...scriptNode, metadata: { storyboard: { rows: [silentPrev], visibleColumns: ["shotNumber", "durationSeconds", "videoMotionPrompt", "dialogue", "assets"], referenceNodeIds: [] } } },
+        [silentPrev],
+        [silentNext],
+        [scriptNode, silentVideoNode],
+        [],
+    );
+    assert.equal(afterSilentDialogue.nodes.find((item) => item.id === "vid-silent")?.metadata?.composerContent, "陈默猛地抬头");
+
+    // 4. 从分镜行拖线连到有声视频节点同样编入对白
+    const freshAudioVideo = { ...node(CanvasNodeType.Video, { generateAudio: "true", status: "idle" }), id: "vid-linked" };
+    const unlinkedRow: StoryboardRow = { ...prevRow, videoNodeId: undefined };
+    const scriptForLink = node(CanvasNodeType.Script, {
+        storyboard: {
+            rows: [unlinkedRow],
+            visibleColumns: ["shotNumber", "durationSeconds", "videoMotionPrompt", "dialogue", "assets"],
+            referenceNodeIds: [],
+        },
+    });
+    const linked = attachStoryboardConnections(
+        [scriptForLink, freshAudioVideo],
+        [],
+        [{ id: "edge-1", fromNodeId: scriptForLink.id, toNodeId: "vid-linked", fromHandleId: "row:shot-audio-1" }],
+    );
+    assert.equal(
+        linked.nodes.find((item) => item.id === "vid-linked")?.metadata?.composerContent,
+        "陈默猛地抬头\n对白：陈默：“谁在外面？”",
+    );
 });

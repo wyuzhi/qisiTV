@@ -87,6 +87,14 @@ export type TimelineDirectMedia = {
     mimeType?: string;
 };
 
+export type TimelineTransitionType = "crossfade" | "dip_to_black";
+
+export type TimelineTransition = {
+    type: TimelineTransitionType;
+    /** 转场时长（毫秒），范围 1..2000 */
+    durationMs: number;
+};
+
 export type TimelineClip = {
     id: string;
     kind: TimelineClipKind;
@@ -102,12 +110,24 @@ export type TimelineClip = {
     volume?: number;
     fadeInMs?: number;
     fadeOutMs?: number;
+    /** 片段播放倍速（仅视频/音频片段，范围 0.25..4.0，默认 1） */
+    speed?: number;
+    /** 片段入场转场（仅视频/图片片段） */
+    transitionIn?: TimelineTransition;
     /** 字幕片段：对应源视频节点 subtitleEntries 的下标（-1 表示未关联） */
     subtitleEntryIndex?: number;
     /** 字幕片段文本快照，时间线内直接展示，不与节点双向同步 */
     text?: string;
     /** 仅时间线作用域的直连媒体；存在时预览/导出优先从该字段解析，不再回画布查节点 */
     directMedia?: TimelineDirectMedia;
+};
+
+export type TimelineSubtitlePresetId = "classic-white" | "cinema-yellow" | "dark-box" | "warm-orange" | "minimal-shadow";
+export type TimelineSubtitleScale = "sm" | "md" | "lg";
+export type TimelineSubtitleOutputStyle = {
+    preset?: TimelineSubtitlePresetId;
+    position?: SubtitlePosition;
+    scale?: TimelineSubtitleScale;
 };
 
 export type TimelineProject = {
@@ -124,5 +144,8 @@ export type TimelineProject = {
         fps?: number;
         sampleRate?: number;
         burnSubtitles?: boolean;
+        subtitleStyle?: TimelineSubtitleOutputStyle;
+        /** 导出成片时自动做手机短剧响度均衡（-15 LUFS / -1.5 dBFS）。 */
+        normalizeLoudness?: boolean;
     };
 };

@@ -1,6 +1,9 @@
+import { compileAppStyles } from "./helpers/app-styles";
+import { workspaceRouteStub } from "./helpers/workspace-route-stub";
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
-import { chromium, type Browser } from "playwright";
+import { unzipSync } from "fflate";
+import { chromium, type Browser, type Page } from "playwright";
 import { createModelChannel, defaultConfig } from "@/stores/use-config-store";
 import { readAppGlobalsSource } from "./helpers/app-styles";
 
@@ -21,6 +24,20 @@ function createGate() {
         entered,
         release: () => releaseResolve(),
     };
+}
+
+function waitForWorkspaceSettingsPatch(page: Page, match: (body: Record<string, unknown>) => boolean) {
+    return page.waitForResponse((response) => {
+        if (!response.url().endsWith("/api/workspace/settings") || response.request().method() !== "PATCH") {
+            return false;
+        }
+        try {
+            const body = response.request().postDataJSON() as unknown;
+            return Boolean(body && typeof body === "object" && !Array.isArray(body) && match(body as Record<string, unknown>));
+        } catch {
+            return false;
+        }
+    });
 }
 
 let connectionState = "disconnected";
@@ -45,14 +62,32 @@ let blockTopUpInfo = false;
 let topUpInfoGate = createGate();
 let checkoutOpened = true;
 let checkoutOpenError = "";
-let networkProxyMode: "system" | "direct" = "system";
-let networkProxyEffectiveMode: "system" | "environment" | "direct" = "system";
+let networkProxyMode: "system" | "direct" = "direct";
+let networkProxyEffectiveMode: "system" | "environment" | "direct" = "direct";
 let failNetworkProxyGet = false;
 let failNetworkProxySave = false;
 let holdNetworkProxySave = false;
 let networkProxySaveGate = createGate();
 let networkProxyRestartPending = false;
 let networkProxyPutModes: string[] = [];
+let workspaceSettingsRevision = 1;
+let workspacePreferences = {
+    theme: "dark" as "dark" | "light" | "system",
+    taskCompletionSound: false,
+    taskCompletionSoundPreset: "chime" as "chime" | "glass" | "marimba" | "chord" | "bubble" | "bell",
+    taskCompletionSoundVolume: 80,
+    videoDefaultAudio: "model" as "model" | "on" | "off",
+    autoDownloadEnabled: false,
+    autoDownloadCustomDir: "",
+    canvasMinimap: false,
+    canvasSnapToGrid: false,
+    canvasShowConnections: true,
+    canvasWheelBehavior: "auto" as "auto" | "zoom" | "pan",
+    canvasAgentFollow: true,
+    canvasMediaPerformance: "auto" as "auto" | "quality" | "performance",
+    imageReversePrompt: "",
+    videoReversePrompt: "",
+};
 
 beforeEach(() => {
     connectionState = "disconnected";
@@ -80,14 +115,32 @@ beforeEach(() => {
     topUpInfoGate = createGate();
     checkoutOpened = true;
     checkoutOpenError = "";
-    networkProxyMode = "system";
-    networkProxyEffectiveMode = "system";
+    networkProxyMode = "direct";
+    networkProxyEffectiveMode = "direct";
     failNetworkProxyGet = false;
     failNetworkProxySave = false;
     holdNetworkProxySave = false;
     networkProxySaveGate = createGate();
     networkProxyRestartPending = false;
     networkProxyPutModes = [];
+    workspaceSettingsRevision = 1;
+    workspacePreferences = {
+        theme: "dark",
+        taskCompletionSound: false,
+        taskCompletionSoundPreset: "chime",
+        taskCompletionSoundVolume: 80,
+        videoDefaultAudio: "model",
+        autoDownloadEnabled: false,
+        autoDownloadCustomDir: "",
+        canvasMinimap: false,
+        canvasSnapToGrid: false,
+        canvasShowConnections: true,
+        canvasWheelBehavior: "auto",
+        canvasAgentFollow: true,
+        canvasMediaPerformance: "auto",
+        imageReversePrompt: "",
+        videoReversePrompt: "",
+    };
 });
 
 beforeAll(async () => {
@@ -119,14 +172,14 @@ beforeAll(async () => {
                 builder.onResolve({ filter: /^@\/components\/model-logo$/ }, () => ({ path: "model-logo", namespace: "test-icons" }));
                 builder.onLoad({ filter: /.*/, namespace: "test-icons" }, () => ({ contents: "export function ModelLogo() { return null; }", loader: "js" }));
                 builder.onResolve({ filter: /^@\/lib\/workspace-route-modules$/ }, () => ({ path: "workspace-route-modules", namespace: "test-preload" }));
-                builder.onLoad({ filter: /.*/, namespace: "test-preload" }, () => ({ contents: "export function preloadWorkspaceRoute() {}", loader: "js" }));
+                builder.onLoad({ filter: /.*/, namespace: "test-preload" }, () => ({ contents: workspaceRouteStub, loader: "js" }));
                 builder.onResolve({ filter: /^@\// }, (args) => ({ path: Bun.resolveSync("../src/" + args.path.slice(2), import.meta.dir) }));
             },
         }],
     });
     if (!build.success) throw new Error(build.logs.join("\n"));
     const js = await build.outputs.find((output) => output.path.endsWith(".js"))!.text();
-    const css = (await build.outputs.find((output) => output.path.endsWith(".css"))?.text()) || "";
+    const css = await compileAppStyles([(await build.outputs.find((output) => output.path.endsWith(".css"))?.text()) || ""]);
     const ok = (data: unknown) => Response.json({ code: 0, data });
     const savedConfig = {
         ...defaultConfig,
@@ -291,6 +344,61 @@ beforeAll(async () => {
                     assistantRestartPending: networkProxyRestartPending,
                 });
             }
+            if (path === "/api/workspace/settings") {
+                const buildSnapshot = () => ({
+                    revision: workspaceSettingsRevision,
+                    preferences: { ...workspacePreferences },
+                    autoDownload: {
+                        enabled: workspacePreferences.autoDownloadEnabled,
+                        directory: workspacePreferences.autoDownloadCustomDir || "/tmp/BeefTV",
+                        defaultDirectory: "/tmp/BeefTV",
+                        customDirectory: workspacePreferences.autoDownloadCustomDir,
+                        available: true,
+                        backendManaged: true,
+                    },
+                    networkProxy: {
+                        mode: networkProxyMode,
+                        effectiveMode: networkProxyEffectiveMode,
+                        autoConfigOnly: false,
+                        assistantRestartPending: networkProxyRestartPending,
+                    },
+                    canvasDocumentLimitMB: 64,
+                    defaultModels: { available: true },
+                });
+                if (req.method === "PATCH") {
+                    const body = (await req.json()) as Record<string, unknown>;
+                    if (body.theme === "dark" || body.theme === "light" || body.theme === "system") {
+                        workspacePreferences.theme = body.theme;
+                    }
+                    if (typeof body.taskCompletionSound === "boolean") {
+                        workspacePreferences.taskCompletionSound = body.taskCompletionSound;
+                    }
+                    if (
+                        body.taskCompletionSoundPreset === "chime" ||
+                        body.taskCompletionSoundPreset === "glass" ||
+                        body.taskCompletionSoundPreset === "marimba" ||
+                        body.taskCompletionSoundPreset === "chord" ||
+                        body.taskCompletionSoundPreset === "bubble" ||
+                        body.taskCompletionSoundPreset === "bell"
+                    ) {
+                        workspacePreferences.taskCompletionSoundPreset = body.taskCompletionSoundPreset;
+                    }
+                    if (typeof body.taskCompletionSoundVolume === "number" && Number.isFinite(body.taskCompletionSoundVolume)) {
+                        workspacePreferences.taskCompletionSoundVolume = Math.min(100, Math.max(0, Math.round(body.taskCompletionSoundVolume)));
+                    }
+                    if (body.videoDefaultAudio === "model" || body.videoDefaultAudio === "on" || body.videoDefaultAudio === "off") {
+                        workspacePreferences.videoDefaultAudio = body.videoDefaultAudio;
+                    }
+                    if (typeof body.autoDownloadEnabled === "boolean") {
+                        workspacePreferences.autoDownloadEnabled = body.autoDownloadEnabled;
+                    }
+                    if (typeof body.autoDownloadDirectory === "string") {
+                        workspacePreferences.autoDownloadCustomDir = body.autoDownloadDirectory;
+                    }
+                    workspaceSettingsRevision += 1;
+                }
+                return ok(buildSnapshot());
+            }
             if (path.startsWith("/api/")) return ok({ items: [], plugins: [], states: {} });
             return new Response('<html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/harness.css"><div id="root"></div><script type="module" src="/harness.js"></script></html>', {
                 headers: { "Content-Type": "text/html" },
@@ -346,21 +454,21 @@ test("general settings switches network proxy mode, recovers from load errors, a
         await modal.getByRole("button", { name: "通用设置", exact: true }).click();
         await modal.getByRole("alert").filter({ hasText: "读取网络代理设置失败" }).waitFor();
 
-        // Retry button recovers cleanly from an initial load failure.
+        // Retry button recovers cleanly from an initial load failure and lands on default direct mode.
         failNetworkProxyGet = false;
         await modal.getByRole("button", { name: /^重\s*试$/ }).click();
-        await modal.getByText("当前已跟随系统代理。", { exact: false }).waitFor();
+        await modal.getByText("默认不使用代理，BeefTV 与内置助手均直连；", { exact: false }).waitFor();
 
         const proxyControl = modal.getByRole("radiogroup", { name: "网络代理" });
         networkProxyRestartPending = true;
-        await proxyControl.getByText("不使用代理", { exact: true }).click();
-        await modal.getByText("BeefTV 与内置助手均直连", { exact: false }).waitFor();
+        await proxyControl.getByText("跟随系统", { exact: true }).click();
+        await modal.getByText("当前已跟随系统代理。", { exact: false }).waitFor();
         await modal.getByText("助手当前正忙或正在重启，空闲后将自动应用新设置。").waitFor();
-        expect(networkProxyPutModes).toEqual(["direct"]);
+        expect(networkProxyPutModes).toEqual(["system"]);
 
         // Save error renders in destructive color inline without duplicating error toasts.
         failNetworkProxySave = true;
-        await proxyControl.getByText("跟随系统", { exact: true }).click();
+        await proxyControl.getByText("不使用代理", { exact: true }).click();
         const errorAlert = modal.getByRole("alert").filter({ hasText: "网络代理设置保存失败" });
         await errorAlert.waitFor();
         const errorColors = await errorAlert.evaluate((node) => {
@@ -373,26 +481,26 @@ test("general settings switches network proxy mode, recovers from load errors, a
         });
         expect(errorColors.actual).toBe(errorColors.expected);
         expect(await page.locator(".ant-message-error").count()).toBe(0);
-        expect(networkProxyMode).toBe("direct");
+        expect(networkProxyMode).toBe("system");
 
         // Switching tabs while a PUT is in flight must never leave the Segmented stuck disabled.
         failNetworkProxySave = false;
         networkProxyRestartPending = false;
         holdNetworkProxySave = true;
-        await proxyControl.getByText("跟随系统", { exact: true }).click();
+        await proxyControl.getByText("不使用代理", { exact: true }).click();
         await networkProxySaveGate.entered;
         await modal.getByRole("button", { name: "账号与余额", exact: true }).click();
         await modal.getByRole("button", { name: "通用设置", exact: true }).click();
         networkProxySaveGate.release();
-        await modal.getByText("当前已跟随系统代理。", { exact: false }).waitFor();
+        await modal.getByText("默认不使用代理，BeefTV 与内置助手均直连；", { exact: false }).waitFor();
         await page.waitForFunction(() => {
             const el = document.querySelector('.account-settings-modal [role="radiogroup"][aria-label="网络代理"]');
             return Boolean(el && !el.classList.contains("ant-segmented-disabled"));
         });
         holdNetworkProxySave = false;
-        await proxyControl.getByText("不使用代理", { exact: true }).click();
-        await modal.getByText("BeefTV 与内置助手均直连", { exact: false }).waitFor();
-        expect(networkProxyMode).toBe("direct");
+        await proxyControl.getByText("跟随系统", { exact: true }).click();
+        await modal.getByText("当前已跟随系统代理。", { exact: false }).waitFor();
+        expect(networkProxyMode).toBe("system");
     } finally {
         await page.close();
     }
@@ -427,7 +535,7 @@ test("opening sidebar account modal never auto-starts OAuth; explicit login, cha
         await modal.getByText("测试账号").waitFor();
         expect(startCalls).toBe(1);
 
-        await modal.getByRole("button", { name: "模型", exact: true }).click();
+        await modal.getByRole("button", { name: "模型与渠道", exact: true }).click();
         await modal.getByText("模型同步失败").waitFor();
         expect(catalogReads).toBe(1);
 
@@ -455,7 +563,7 @@ test("catalog_failed keeps authenticated account identity/wallet and retries bac
         expect(await modal.getByRole("button", { name: "余额与用量" }).isDisabled()).toBe(false);
         expect(await modal.innerText()).toContain("模型列表读取失败，请重试");
 
-        await modal.getByRole("button", { name: "模型", exact: true }).click();
+        await modal.getByRole("button", { name: "模型与渠道", exact: true }).click();
         await modal.getByText("模型同步失败").waitFor();
         await modal.getByRole("button", { name: "重试同步", exact: true }).click();
         await modal.getByText("已连接，模型已同步到本地").waitFor();
@@ -474,7 +582,7 @@ test("connection_error with catalogFailed=true retries backend finalize from mod
         await page.getByRole("button", { name: "登录 BeefTV", exact: true }).click();
         const modal = page.locator(".account-settings-modal");
         await modal.waitFor();
-        await modal.getByRole("button", { name: "模型", exact: true }).click();
+        await modal.getByRole("button", { name: "模型与渠道", exact: true }).click();
         await modal.getByText("模型同步失败").waitFor();
         await modal.getByRole("button", { name: "重试同步", exact: true }).click();
         await modal.getByText("已连接，模型已同步到本地").waitFor();
@@ -511,49 +619,313 @@ test("stale background poll cannot overwrite a newer connection action result", 
     }
 }, 30000);
 
-test("sidebar project links remain available when collapsed", async () => {
-    const page = await browser.newPage();
+test("sidebar project context menu edits, copies, exports and confirms removal of the selected project", async () => {
+    const page = await browser.newPage({ viewport: { width: 1120, height: 780 }, acceptDownloads: true });
+    page.setDefaultTimeout(3000);
+    page.on("pageerror", error => console.error(error));
+    const originals = [
+        { id: "project-menu-root", title: "菜单测试项目", workspaceProjectId: "project-menu-root" },
+        { id: "project-menu-child", title: "测试子画布", workspaceProjectId: "project-menu-root" },
+    ];
+    const time = new Date().toISOString();
+    const documents = new Map(originals.map(project => [project.id, {
+        ...project, nodes: [], connections: [], revision: 1, createdAt: time, updatedAt: time,
+    }]));
+    const copies: string[] = [];
+    const deleted: string[] = [];
+    try {
+        await page.route(/\/api\/(canvas-projects\/[^/]+|ops\/canvas\.document\.(patch|commit))$/, async route => {
+            const req = route.request();
+            const path = new URL(req.url()).pathname;
+            const id = decodeURIComponent(path.split("/").at(-1)!);
+            const respond = (data: unknown) => route.fulfill({ json: { code: 0, data } });
+            if (req.method() === "GET") return respond({ project: documents.get(id) });
+            if (req.method() === "PUT") {
+                const project = { ...req.postDataJSON().project, id, revision: 1 };
+                documents.set(id, project);
+                copies.push(id);
+                return respond({ project });
+            }
+            if (req.method() === "DELETE") {
+                deleted.push(id);
+                documents.delete(id);
+                return respond({});
+            }
+            const { params } = req.postDataJSON();
+            const stored = documents.get(params.canvasId)!;
+            const project = { ...stored, ...params.document, ...params.fields, revision: stored.revision + 1 };
+            documents.set(project.id, project);
+            return respond({ result: { ...project, canvasId: project.id, document: project } });
+        });
+        await page.goto(new URL("?utility&projectActions", server.url).toString());
+        const row = (name: string) => page.getByRole("button", { name, exact: true });
+        const menu = page.getByRole("menu", { name: "项目操作" });
+        const open = async (name: string) => {
+            await row(name).click({ button: "right" });
+            await menu.waitFor({ timeout: 2000 });
+        };
+
+        await open("菜单测试项目");
+        expect(await menu.getByRole("menuitem").allTextContents()).toEqual([
+            "在新窗口打开",
+            "在画布中打开",
+            "重命名",
+            "创建副本",
+            "下载全部素材",
+            "导出项目",
+            "归档项目",
+            "删除项目",
+        ]);
+        expect(await row("菜单测试项目").locator("..").getAttribute("data-current")).toBe("false");
+        await menu.getByRole("menuitem", { name: "重命名" }).click();
+        const rename = page.getByRole("region", { name: "项目列表" }).getByRole("textbox", { name: "重命名项目 菜单测试项目" });
+        await rename.waitFor({ timeout: 2000 });
+        expect(await rename.inputValue()).toBe("菜单测试项目");
+        expect(await page.getByRole("dialog").count()).toBe(0);
+        await rename.fill("取消这次改名");
+        await rename.press("Escape");
+        await row("菜单测试项目").waitFor();
+        expect(documents.get("project-menu-root")?.title).toBe("菜单测试项目");
+
+        await open("菜单测试项目");
+        await menu.getByRole("menuitem", { name: "重命名" }).click();
+        await rename.fill("菜单已改名");
+        const [renameSaved] = await Promise.all([
+            page.waitForResponse(response => /\/api\/(ops\/canvas\.document\.(patch|commit)|canvas-projects\/project-menu-root)$/.test(new URL(response.url()).pathname)
+                && response.request().method() !== "GET"),
+            rename.press("Enter"),
+        ]);
+        expect(renameSaved.ok()).toBe(true);
+        await rename.waitFor({ state: "hidden" });
+        await row("菜单已改名").waitFor();
+        expect(documents.get("project-menu-root")?.title).toBe("菜单已改名");
+
+        await open("菜单已改名");
+        await menu.getByRole("menuitem", { name: "创建副本" }).click();
+        await row("菜单已改名 副本").waitFor();
+        expect(await rename.count()).toBe(0);
+        expect(await page.getByRole("dialog").count()).toBe(0);
+
+        await open("菜单已改名");
+        const downloadEvent = page.waitForEvent("download");
+        await menu.getByRole("menuitem", { name: "导出项目" }).click();
+        const download = await downloadEvent;
+        expect(copies).toHaveLength(2);
+        expect(documents.get(copies[1])?.workspaceProjectId).toBe(copies[0]);
+        expect(download.suggestedFilename()).toMatch(/菜单已改名.*\.zip$/);
+        const archive = unzipSync(readFileSync((await download.path())!));
+        const backup = JSON.parse(new TextDecoder().decode(archive["projects.json"]));
+        expect(backup.projects).toHaveLength(2);
+
+        await open("菜单已改名");
+        await menu.getByRole("menuitem", { name: "删除项目" }).click();
+        const dialog = page.getByRole("dialog");
+        await dialog.waitFor();
+        expect(await dialog.textContent()).toContain("2 个本地画布");
+        expect(deleted).toEqual([]);
+        await dialog.getByRole("button", { name: /取\s*消/ }).click();
+        await dialog.waitFor({ state: "hidden" });
+        expect(deleted).toEqual([]);
+        await open("菜单已改名");
+        await menu.getByRole("menuitem", { name: "删除项目" }).click();
+        await dialog.waitFor();
+        await dialog.getByRole("button", { name: /删\s*除/ }).click();
+        await dialog.waitFor({ state: "hidden" });
+        await row("菜单已改名").waitFor({ state: "hidden" });
+        expect(deleted).toEqual(originals.map(project => project.id));
+        expect(await row("相邻项目").isVisible()).toBe(true);
+        expect(await row("菜单已改名 副本").isVisible()).toBe(true);
+    } finally {
+        await page.close();
+    }
+}, 20000);
+
+test("sidebar reports a partial project deletion and leaves only the failed canvas to retry", async () => {
+    const page = await browser.newPage({ viewport: { width: 1120, height: 780 } });
+    page.setDefaultTimeout(3500);
+    const requests: string[] = [];
+    let failChild = true;
+    try {
+        await page.route(/\/api\/canvas-projects\/[^/]+$/, async route => {
+            const request = route.request();
+            if (request.method() !== "DELETE") return route.fallback();
+            const id = new URL(request.url()).pathname.split("/").at(-1)!;
+            requests.push(id);
+            if (failChild && id === "project-menu-child") {
+                return route.fulfill({ status: 500, json: { code: 500, msg: "Synthetic delete failure" } });
+            }
+            return route.fulfill({ json: { code: 0, data: {} } });
+        });
+        await page.goto(new URL("?utility&projectActions&activeProject", server.url).toString());
+        const row = (name: string) => page.getByRole("button", { name, exact: true });
+        const remove = async (name: string, count: number) => {
+            await row(name).click({ button: "right" });
+            await page.getByRole("menu", { name: "项目操作" }).getByRole("menuitem", { name: "删除项目" }).click();
+            const dialog = page.getByRole("dialog");
+            await dialog.waitFor();
+            expect(await dialog.textContent()).toContain(`${count} 个本地画布`);
+            await dialog.getByRole("button", { name: /删\s*除/ }).click();
+        };
+        await remove("菜单测试项目", 2);
+        await row("测试子画布").waitFor();
+        await page.getByRole("alert").filter({ hasText: /已删除 1 张画布，1 张画布仍保留/ }).waitFor();
+        await page.waitForFunction(() => document.querySelector('[data-testid="workspace-location"]')?.textContent === "/");
+        expect(await row("菜单测试项目").count()).toBe(0);
+        expect(requests).toEqual(["project-menu-root", "project-menu-child"]);
+
+        await page.getByRole("dialog").getByRole("button", { name: /取\s*消/ }).click();
+        await page.getByRole("dialog").waitFor({ state: "hidden" });
+
+        failChild = false;
+        await remove("测试子画布", 1);
+        await page.getByRole("dialog").waitFor({ state: "hidden" });
+        await row("测试子画布").waitFor({ state: "hidden" });
+        expect(requests).toEqual(["project-menu-root", "project-menu-child", "project-menu-child"]);
+    } finally {
+        await page.close();
+    }
+}, 20000);
+
+test("collapsing sidebar closes help popover without stealing focus from the collapse button", async () => {
+    const page = await browser.newPage({ viewport: { width: 960, height: 760 } });
     try {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(server.url.toString());
-        const collapse = page.getByRole("button", { name: "切换侧栏收起" });
-        await collapse.click();
-        expect(await page.getByRole("link", { name: "打开起司主页" }).getAttribute("href")).toBe("https://cheeser.link/");
-        expect(await page.getByRole("link", { name: "打开 qisiTV GitHub 仓库" }).getAttribute("href")).toBe("https://github.com/wyuzhi/qisiTV");
-        expect(await collapse.evaluate(el => document.activeElement === el)).toBe(true);
+        await page.getByRole("button", { name: "帮助与反馈" }).click();
+        await page.getByRole("menuitem", { name: "使用文档" }).waitFor();
+
+        const collapseBtn = page.getByRole("button", { name: "切换侧栏收起" });
+        await collapseBtn.click();
+        expect(await collapseBtn.evaluate((el) => document.activeElement === el)).toBe(true);
+
+        await collapseBtn.click();
+        const helpBtn = page.getByRole("button", { name: "帮助与反馈" });
+        expect(await helpBtn.getAttribute("aria-expanded")).toBe("false");
     } finally {
         await page.close();
     }
 }, 30000);
 
-test("social links show matching tooltips above the icons without changing their destinations", async () => {
-    const page = await browser.newPage({ viewport: { width: 960, height: 760 } });
+test("sidebar highlights only the latest selection during rapid navigation", async () => {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 800 } });
+    try {
+        await page.goto(new URL("?utility", server.url).toString());
+        const project = page.getByRole("link", { name: "项目", exact: true });
+        await project.click();
+        await page.waitForFunction(() => document.querySelector('a[href="/project"]')?.getAttribute("aria-current") === "page");
+        await page.mouse.move(500, 60);
+
+        const updates = await page.evaluate(async () => {
+            const links = [...document.querySelectorAll<HTMLAnchorElement>("a[data-nav-id]")];
+            const destinations = ["/assets", "/skills", "/plugins", "/project", "/skills", "/assets"];
+            const rows = links.filter((link) => destinations.includes(link.pathname));
+            const nextFrame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+            const updates = [];
+            for (const path of destinations) {
+                const link = rows.find((row) => row.pathname === path)!;
+                link.click();
+                for (let frame = 0; frame < 10; frame += 1) {
+                    await nextFrame();
+                    if (link.getAttribute("aria-current") === "page") break;
+                }
+                await nextFrame();
+                updates.push({
+                    path,
+                    selected: rows.filter((row) => row.getAttribute("aria-current") === "page").map((row) => row.pathname),
+                    painted: rows.filter((row) => getComputedStyle(row).backgroundColor !== "rgba(0, 0, 0, 0)").map((row) => row.pathname),
+                });
+            }
+            return updates;
+        });
+        expect(updates).toEqual(updates.map(({ path }) => ({ path, selected: [path], painted: [path] })));
+    } finally {
+        await page.close();
+    }
+}, 10000);
+
+test("sidebar exposes explicit Settings entry opening General/Proxy directly and consolidates help links cleanly", async () => {
+    const page = await browser.newPage({ viewport: { width: 1080, height: 760 } });
     try {
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(new URL("?utility", server.url).toString());
-        const website = page.getByRole("link", { name: "打开起司主页" });
-        const github = page.getByRole("link", { name: "打开 qisiTV GitHub 仓库" });
-        for (const [link, label, href] of [
-            [website, "起司主页", "https://cheeser.link/"],
-            [github, "qisiTV 源码", "https://github.com/wyuzhi/qisiTV"],
-        ] as const) {
-            expect(await link.getAttribute("href")).toBe(href);
-            expect(await link.getAttribute("title")).toBeNull();
-            await link.hover();
-            const tooltip = page.locator(".app-workspace-sidebar-tooltip").getByText(label, { exact: true });
-            await tooltip.waitFor({ state: "visible" });
-            const linkBounds = (await link.boundingBox())!;
-            await page.waitForFunction(({ label, linkTop }) =>
-                Array.from(document.querySelectorAll(".app-workspace-sidebar-tooltip .app-workspace-sidebar-tooltip-content")).some((hint) =>
-                    hint.textContent?.trim() === label && hint.getBoundingClientRect().bottom < linkTop,
-                ), { label, linkTop: linkBounds.y }, { timeout: 5000 });
+
+        // Keep model credentials and external Agent setup directly reachable.
+        expect(await page.locator('[data-nav-id="settings:channels"]').count()).toBe(1);
+        expect(await page.locator('[data-nav-id="settings:storage"]').count()).toBe(0);
+        expect(await page.locator('[data-nav-id="agents"]').count()).toBe(1);
+
+        // Explicit Settings button opens unified Settings directly to General (with Network Proxy visible).
+        await page.getByRole("button", { name: "设置", exact: true }).click();
+        const modal = page.locator(".account-settings-modal");
+        await modal.waitFor();
+        await modal.getByRole("heading", { name: "通用设置", exact: true }).waitFor();
+        await modal.getByRole("radiogroup", { name: "网络代理" }).waitFor();
+
+        const audio = modal.getByRole("radiogroup", { name: "视频默认生成声音" });
+        await audio.getByText("跟随模型", { exact: true }).waitFor();
+        expect(await audio.getByRole("radio", { name: "跟随模型" }).isChecked()).toBe(true);
+        const saveAudio = waitForWorkspaceSettingsPatch(page, (body) => body.videoDefaultAudio === "off");
+        await audio.getByText("默认关闭", { exact: true }).click();
+        expect((await saveAudio).ok()).toBe(true);
+        expect(workspacePreferences.videoDefaultAudio).toBe("off");
+
+        // All unified sections are reachable inside the same dialog.
+        for (const label of ["账号与余额", "模型与渠道", "提示词偏好", "存储与缓存", "外部工具 (MCP)", "问题诊断"]) {
+            await modal.getByRole("button", { name: label, exact: true }).click();
+            await modal.getByRole("heading", { name: label, exact: true }).waitFor();
         }
-        await website.focus();
-        await page.locator(".app-workspace-sidebar-tooltip").getByText("起司主页", { exact: true }).waitFor({ state: "visible" });
+        await modal.locator(".ant-modal-close").click();
+        await modal.waitFor({ state: "hidden" });
+
+        // Help menu consolidates video tutorials, docs, website, GitHub, X, and WeChat.
+        await page.getByRole("button", { name: "帮助与反馈", exact: true }).click();
+        const menu = page.locator(".app-workspace-help-menu");
+        await menu.waitFor();
+        for (const [name, href] of [
+            ["使用文档", "https://github.com/wyuzhi/qisiTV#readme"],
+            ["起司主页", "https://cheeser.link/"],
+            ["GitHub 仓库", "https://github.com/wyuzhi/qisiTV"],
+            ["反馈问题", "https://github.com/wyuzhi/qisiTV/issues"],
+        ] as const) {
+            const link = menu.getByRole("menuitem", { name });
+            expect(await link.getAttribute("href")).toBe(href);
+        }
+        expect(await menu.getByRole("menuitem", { name: "新手教程" }).count()).toBe(1);
+        expect(await menu.getByRole("button", { name: /导出诊断包/ }).count()).toBe(0);
     } finally {
         await page.close();
     }
 }, 30000);
+
+test("workspace search shortcut preserves an open model service draft", async () => {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 850 } });
+    try {
+        await page.emulateMedia({ reducedMotion: "reduce" });
+        await page.goto(new URL("?shell", server.url).toString());
+        const search = page.getByPlaceholder(/搜索页面、设置或操作/);
+        await page.keyboard.press("Control+k");
+        await search.waitFor();
+        await page.keyboard.press("Escape");
+        await search.waitFor({ state: "hidden" });
+        await page.getByRole("button", { name: "设置", exact: true }).click();
+        await page.getByRole("button", { name: "模型与渠道", exact: true }).click();
+        await page.getByRole("button", { name: "添加模型服务", exact: true }).first().click();
+        const name = page.getByRole("textbox", { name: "连接名称", exact: true });
+        await name.fill("待保存的模型服务");
+        for (const shortcut of ["Control+k", "Meta+k"]) {
+            await page.keyboard.press(shortcut);
+            await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+            expect(await search.isVisible()).toBe(false);
+            expect(await name.inputValue({ timeout: 1500 })).toBe("待保存的模型服务");
+        }
+        await page.keyboard.press("Escape");
+        await name.waitFor({ state: "hidden" });
+        await page.keyboard.press("Control+k");
+        await search.waitFor();
+    } finally {
+        await page.close();
+    }
+}, 15000);
 
 test("sidebar utility icons show the shared tooltip above the control", async () => {
     const page = await browser.newPage({ viewport: { width: 960, height: 760 } });
@@ -980,13 +1352,36 @@ test("connected account balance pane supports direct switch-account, logout, and
         expect(await modal.getByRole("button", { name: "切换账号", exact: true }).count()).toBe(0);
         expect(await modal.getByRole("button", { name: "退出登录", exact: true }).count()).toBe(0);
 
-        // General settings exposes the task completion sound switch (default off).
+        // General settings exposes the task completion sound switch, preset picker, and preview button.
         await modal.getByRole("button", { name: "通用设置", exact: true }).click();
         const soundSwitch = modal.getByRole("switch", { name: "任务完成提示音" });
         await soundSwitch.waitFor();
         expect(await soundSwitch.getAttribute("aria-checked")).toBe("false");
+        const soundPatchDone = waitForWorkspaceSettingsPatch(page, (body) => body.taskCompletionSound === true);
         await soundSwitch.click();
+        expect((await soundPatchDone).ok()).toBe(true);
         expect(await soundSwitch.getAttribute("aria-checked")).toBe("true");
+        expect(workspacePreferences.taskCompletionSound).toBe(true);
+
+        const soundSelect = modal.locator(".account-sound-select");
+        await soundSelect.click();
+        const presetPatchDone = waitForWorkspaceSettingsPatch(page, (body) => body.taskCompletionSoundPreset === "glass");
+        await page.locator(".ant-select-dropdown:visible .ant-select-item-option-content").getByText("水晶铃声", { exact: true }).click();
+        expect((await presetPatchDone).ok()).toBe(true);
+        expect(workspacePreferences.taskCompletionSoundPreset).toBe("glass");
+        const previewBtn = modal.getByRole("button", { name: "试听提示音" });
+        await previewBtn.click();
+
+        // Volume slider adjusts local chime volume and persists taskCompletionSoundVolume.
+        const volumeSlider = modal.getByRole("slider", { name: "提示音音量" });
+        await volumeSlider.waitFor();
+        expect(await volumeSlider.getAttribute("aria-valuenow")).toBe("80");
+        await volumeSlider.focus();
+        const volumePatchDone = waitForWorkspaceSettingsPatch(page, (body) => body.taskCompletionSoundVolume === 75);
+        await page.keyboard.press("ArrowLeft");
+        expect((await volumePatchDone).ok()).toBe(true);
+        expect(workspacePreferences.taskCompletionSoundVolume).toBe(75);
+        expect(await modal.locator(".account-sound-volume-value").textContent()).toBe("75%");
     } finally {
         await page.close();
     }

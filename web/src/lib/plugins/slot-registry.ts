@@ -9,6 +9,7 @@ import {
 import {
     registerAddNodeMenuCommands,
     registerToolbarTools,
+    type ToolContext,
     type ToolbarId,
 } from "@/lib/canvas/tool-registry";
 import { disposePluginEvents } from "@/lib/plugins/plugin-events";
@@ -21,6 +22,30 @@ import type {
     PluginSlotMap,
     PluginSlotName,
 } from "@/lib/plugins/plugin-types";
+
+export const RUNTIME_SLOT_NAMES: readonly PluginSlotName[] = Object.freeze([
+    "canvas.node",
+    "canvas.addNodeMenu",
+    "canvas.toolbar.main",
+    "canvas.toolbar.selection",
+    "canvas.toolbar.nodeHover",
+    "canvas.contextMenu",
+    "canvas.nodePanel",
+    "canvas.sidePanel",
+    "canvas.promptActions",
+    "generation.beforeSubmit",
+    "assistant.toolCard",
+    "assets.source",
+    "assets.itemActions",
+    "app.page",
+    "app.sidebar",
+    "app.command",
+    "app.settings",
+    "project.view",
+    "pluginCenter.section",
+    "timeline.toolbar",
+    "timeline.export",
+]);
 
 export type SlotContributionEntry<K extends PluginSlotName = PluginSlotName> = {
     entryId: string;
@@ -71,8 +96,9 @@ function updateSlotSnapshot(slot: PluginSlotName): void {
 
 function toCanvasNodeDefinition(pluginId: string, contribution: PluginCanvasNodeSlotContribution): CanvasNodeDefinition {
     const defaultSize = contribution.defaultSize ?? { width: 320, height: 220 };
+    const nodeType = contribution.type || contribution.id || "";
     return {
-        type: contribution.type,
+        type: nodeType,
         label: contribution.label,
         defaultTitle: contribution.defaultTitle || contribution.label,
         defaultSize,
@@ -143,6 +169,14 @@ export function contributeSlot<K extends PluginSlotName>(
     if (!normalized.onSelect && typeof (normalized.handler ?? normalized.run ?? normalized.onClick) === "function") {
         normalized.onSelect = normalized.handler ?? normalized.run ?? normalized.onClick;
     }
+    if (
+        slot === "canvas.node" &&
+        (typeof normalized.type !== "string" || !normalized.type.trim()) &&
+        typeof normalized.id === "string" &&
+        normalized.id.trim()
+    ) {
+        normalized.type = normalized.id.trim();
+    }
     const payload = normalized as PluginSlotMap[K];
     const entry: SlotContributionEntry<K> = {
         entryId,
@@ -164,20 +198,23 @@ export function contributeSlot<K extends PluginSlotName>(
 
     if (slot === "canvas.node") {
         const nodePayload = payload as PluginSlotMap["canvas.node"];
-        canvasNodeOwnerByType.set(nodePayload.type, pluginId);
-        canvasNodeRenderersByType.set(nodePayload.type, {
-            entryId,
-            pluginId,
-            contribution: nodePayload,
-        });
-        syncPluginCanvasNodeDefinitions(pluginId);
-        bridgeDisposers.push(() => {
-            const current = canvasNodeRenderersByType.get(nodePayload.type);
-            if (current?.entryId === entryId) {
-                canvasNodeRenderersByType.delete(nodePayload.type);
-            }
+        const nodeType = nodePayload.type || nodePayload.id || "";
+        if (nodeType) {
+            canvasNodeOwnerByType.set(nodeType, pluginId);
+            canvasNodeRenderersByType.set(nodeType, {
+                entryId,
+                pluginId,
+                contribution: nodePayload,
+            });
             syncPluginCanvasNodeDefinitions(pluginId);
-        });
+            bridgeDisposers.push(() => {
+                const current = canvasNodeRenderersByType.get(nodeType);
+                if (current?.entryId === entryId) {
+                    canvasNodeRenderersByType.delete(nodeType);
+                }
+                syncPluginCanvasNodeDefinitions(pluginId);
+            });
+        }
     } else if (slot === "canvas.addNodeMenu") {
         const menuPayload = payload as PluginSlotMap["canvas.addNodeMenu"] & { nodeType?: string };
         registerAddNodeMenuCommands([
@@ -218,6 +255,15 @@ export function contributeSlot<K extends PluginSlotName>(
                 : slot === "canvas.toolbar.selection"
                   ? "selection"
                   : "node-hover";
+        const toPluginToolContext = (ctx: ToolContext) => {
+            const selectedNodes = ctx.selectedNodes ?? (ctx.node ? [ctx.node] : []);
+            const selectedNodeIds = ctx.selectedNodeIds ?? selectedNodes.map((n) => n.id);
+            return {
+                selectedNodeIds,
+                selectedNodes,
+                hoveredNode: ctx.node ?? null,
+            };
+        };
         registerToolbarTools([
             {
                 id: `plugin:${pluginId}:${toolbarId}:${toolPayload.id}`,
@@ -225,23 +271,25 @@ export function contributeSlot<K extends PluginSlotName>(
                 category: "create",
                 label: toolPayload.label,
                 icon: toolPayload.icon ?? createElement(Blocks, { className: "h-4 w-4", "aria-hidden": true }),
-                defaultVisible: true,
-                defaultOrder: toolPayload.order ?? 950,
+                defaultVisible: toolPayload.defaultVisible ?? true,
+                defaultOrder: toolPayload.order ?? toolPayload.defaultOrder ?? 950,
+                disabled:
+                    typeof toolPayload.disabled === "function"
+                        ? (ctx) => Boolean(toolPayload.disabled?.(toPluginToolContext(ctx)))
+                        : undefined,
+                active:
+                    typeof toolPayload.active === "function"
+                        ? (ctx) => Boolean(toolPayload.active?.(toPluginToolContext(ctx)))
+                        : undefined,
                 applicable: (ctx) => {
                     if (!activeEntryIds.has(entryId)) return false;
-                    if (!toolPayload.when) return true;
-                    return toolPayload.when({
-                        selectedNodeIds: ctx.node ? [ctx.node.id] : [],
-                        selectedNodes: ctx.node ? [ctx.node] : [],
-                        hoveredNode: ctx.node ?? null,
-                    });
+                    const predicate = toolPayload.applicable ?? toolPayload.when;
+                    if (!predicate) return true;
+                    return predicate(toPluginToolContext(ctx));
                 },
                 run: (ctx) => {
-                    void toolPayload.onClick?.({
-                        selectedNodeIds: ctx.node ? [ctx.node.id] : [],
-                        selectedNodes: ctx.node ? [ctx.node] : [],
-                        hoveredNode: ctx.node ?? null,
-                    });
+                    const handler = toolPayload.onClick ?? toolPayload.run;
+                    void handler?.(toPluginToolContext(ctx));
                 },
             },
         ]);

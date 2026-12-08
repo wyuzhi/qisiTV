@@ -64,8 +64,11 @@ func TestTimelineTranscriptionFailsFastWhenWhisperUnconfigured(t *testing.T) {
 	if stored.Status != model.TaskStatusFailed {
 		t.Fatalf("status = %q, want failed", stored.Status)
 	}
-	if !strings.Contains(stored.Error, "CANVAS_WHISPER_BASE_URL") {
-		t.Fatalf("error = %q, want mention of CANVAS_WHISPER_BASE_URL", stored.Error)
+	if !strings.Contains(stored.Error, "未配置语音转写服务") || !strings.Contains(stored.Error, "云端转写模型") {
+		t.Fatalf("error = %q, want plain-language transcription guidance", stored.Error)
+	}
+	if strings.Contains(stored.Error, "CANVAS_WHISPER_BASE_URL") {
+		t.Fatalf("error = %q, must not expose raw env var CANVAS_WHISPER_BASE_URL", stored.Error)
 	}
 }
 

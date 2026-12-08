@@ -111,14 +111,14 @@ func TestMCPFixtureHandshakeAndCancellation(t *testing.T) {
 	}
 	defer session.Close()
 	listed, err := session.ListTools(ctx, nil)
-	if err != nil || len(listed.Tools) != 1 || listed.Tools[0].Name != "canvas.get" {
+	if err != nil || len(listed.Tools) != 1 || listed.Tools[0].Name != "canvas_get" {
 		t.Fatalf("unexpected tools: %+v, %v", listed, err)
 	}
 	callCtx, cancelCall := context.WithCancel(ctx)
 	defer cancelCall()
 	done := make(chan error, 1)
 	go func() {
-		_, err := session.CallTool(callCtx, &mcp.CallToolParams{Name: "canvas.get", Arguments: map[string]any{}})
+		_, err := session.CallTool(callCtx, &mcp.CallToolParams{Name: "canvas_get", Arguments: map[string]any{}})
 		done <- err
 	}()
 	select {

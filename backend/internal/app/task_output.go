@@ -20,10 +20,6 @@ func taskClientContext(raw string) *TaskClientContext {
 	return localtask.ClientContextFromInput(raw)
 }
 
-func taskMediaPreview(raw string, taskType string) (string, string) {
-	return localtask.MediaPreview(raw, taskType)
-}
-
 func taskMediaPreviewWithPoster(raw string, taskType string) (string, string, string) {
 	return localtask.MediaPreviewWithPoster(raw, taskType)
 }

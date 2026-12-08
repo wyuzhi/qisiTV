@@ -20,14 +20,19 @@ function sourceKey(source) {
 
 function normalizeRef(ref) {
   if (!ref || typeof ref !== 'object' || Array.isArray(ref)) return null;
-  const canvasId = typeof ref.canvasId === 'string' ? ref.canvasId.trim() : '';
+  const scopeId = typeof ref.scopeId === 'string' && ref.scopeId.trim()
+    ? ref.scopeId.trim()
+    : typeof ref.canvasId === 'string'
+      ? ref.canvasId.trim()
+      : '';
   const sessionId = typeof ref.sessionId === 'string' ? ref.sessionId.trim() : '';
-  if (!canvasId || !sessionId || canvasId.length > 256 || sessionId.length > 256) return null;
-  return { canvasId, sessionId };
+  if (!scopeId || !sessionId || scopeId.length > 256 || sessionId.length > 256) return null;
+  return { scopeId, canvasId: scopeId, sessionId };
 }
 
 function refKey(ref) {
-  return `${ref.canvasId}\0${ref.sessionId}`;
+  const scopeId = ref.scopeId || ref.canvasId;
+  return `${scopeId}\0${ref.sessionId}`;
 }
 
 function validateRefs(refs) {
@@ -119,7 +124,7 @@ export function createNativePartStore({ directory }) {
     const id = part.sha256;
     const file = path.join(directory, `${id}.json`);
     const sessionRef = normalizeRef(refContext || {
-      canvasId: part.source?.canvasId,
+      scopeId: part.source?.scopeId ?? part.source?.canvasId,
       sessionId: refContext?.sessionId,
     });
     let value = {
@@ -163,8 +168,8 @@ export function createNativePartStore({ directory }) {
     return ids;
   }
 
-  function releaseSession(canvasId, sessionId) {
-    const target = normalizeRef({ canvasId, sessionId });
+  function releaseSession(scopeId, sessionId) {
+    const target = normalizeRef({ scopeId, sessionId });
     if (!target) return { updated: 0, unreferencedIds: [] };
     const targetKey = refKey(target);
     let updated = 0;
@@ -183,9 +188,9 @@ export function createNativePartStore({ directory }) {
     return { updated, unreferencedIds };
   }
 
-  function copySessionRefs(canvasId, fromSessionId, toSessionId) {
-    const fromRef = normalizeRef({ canvasId, sessionId: fromSessionId });
-    const toRef = normalizeRef({ canvasId, sessionId: toSessionId });
+  function copySessionRefs(scopeId, fromSessionId, toSessionId) {
+    const fromRef = normalizeRef({ scopeId, sessionId: fromSessionId });
+    const toRef = normalizeRef({ scopeId, sessionId: toSessionId });
     if (!fromRef || !toRef || refKey(fromRef) === refKey(toRef)) return { copied: 0 };
     const fromKey = refKey(fromRef);
     const toKey = refKey(toRef);
@@ -240,7 +245,7 @@ export function createNativePartStore({ directory }) {
       let liveRefs = stored.refs;
       if (typeof isSessionAlive === 'function') {
         liveRefs = stored.refs.filter((ref) => {
-          try { return Boolean(isSessionAlive(ref.canvasId, ref.sessionId)); }
+          try { return Boolean(isSessionAlive(ref.scopeId || ref.canvasId, ref.sessionId)); }
           catch { return true; }
         });
         if (liveRefs.length !== stored.refs.length) {

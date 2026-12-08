@@ -13,15 +13,18 @@ import (
 	localasset "qisitv/backend/internal/asset"
 	"qisitv/backend/internal/assets"
 	"qisitv/backend/internal/canvas/capability"
+	"qisitv/backend/internal/mediatools"
 	"qisitv/backend/internal/model"
 )
 
 const videoDeriveOpTimeout = 90 * time.Second
 
-// MediaDeriver 暴露本地 FFmpeg 免费视频派生能力（抽帧与音画分离），由组合根注入 asset.Service。
+// MediaDeriver 暴露本地免费媒体派生能力（视频抽帧、音画分离、合规标识与图片宫格拆图），由组合根注入 asset.Service。
 type MediaDeriver interface {
 	ExtractVideoFrames(ctx context.Context, userID, resourceID string, req localasset.ExtractVideoFramesRequest, idempotencyKey string) (*localasset.ExtractVideoFramesResult, error)
 	SeparateVideoAudio(ctx context.Context, userID, resourceID string, idempotencyKey string) (*localasset.SeparateVideoAudioResult, error)
+	AddVideoLabel(ctx context.Context, userID, resourceID string, opts mediatools.VideoLabelOptions, idempotencyKey string) (*localasset.DerivedVideoResult, error)
+	SplitImageGrid(ctx context.Context, userID, resourceID string, opts mediatools.ImageGridSplitOptions, idempotencyKey string) (*localasset.SplitImageGridResult, error)
 }
 
 func registerCanvasVideoDeriveOps(r *Registry) {
@@ -57,6 +60,26 @@ func registerCanvasVideoDeriveOps(r *Registry) {
 			`"mutedVideoTitle":{"type":"string","description":"可选静音视频节点标题"}` +
 			`},"required":["canvasId","nodeId","expectedRevision"]}`),
 		Handler: opCanvasVideoSeparateAudio,
+	})
+	r.Register(Op{
+		AssistantCanvas: true,
+		ReplaySafe:      true,
+		ID:              "canvas.video.add_label",
+		Category:        "media",
+		Summary:         "给画布视频节点免费添加本地合规标识角标（如「AI生成」「AI创作」「AI辅助制作」），并自动在画布上创建新的就绪视频节点（不修改原视频）",
+		Scope:           ScopeCanvas,
+		Params: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{` +
+			`"canvasId":{"type":"string"},` +
+			`"nodeId":{"type":"string","description":"源视频节点 ID"},` +
+			`"expectedRevision":{"type":"integer","minimum":0},` +
+			`"text":{"type":"string","maxLength":40,"description":"合规标识文案，默认「AI生成」（常用：AI生成、AI创作、AI辅助制作）"},` +
+			`"position":{"type":"string","enum":["top-left","top-right","bottom-left","bottom-right"],"description":"角标位置，默认 top-right"},` +
+			`"style":{"type":"string","enum":["pill","minimal"],"description":"角标样式：pill 半透明胶囊（默认）、minimal 轻描边文字"},` +
+			`"opacity":{"type":"number","minimum":0.2,"maximum":1,"description":"透明度（0.2–1.0），默认 0.78"},` +
+			`"scale":{"type":"string","enum":["sm","md","lg"],"description":"字号档位：sm（默认）、md、lg"},` +
+			`"title":{"type":"string","description":"可选自定义新视频节点标题"}` +
+			`},"required":["canvasId","nodeId","expectedRevision"]}`),
+		Handler: opCanvasVideoAddLabel,
 	})
 }
 
@@ -281,6 +304,115 @@ func opCanvasVideoSeparateAudio(ctx *Context, raw json.RawMessage) (any, error) 
 	}, nil
 }
 
+func opCanvasVideoAddLabel(ctx *Context, raw json.RawMessage) (any, error) {
+	var args struct {
+		CanvasID         string   `json:"canvasId"`
+		NodeID           string   `json:"nodeId"`
+		ExpectedRevision *int64   `json:"expectedRevision"`
+		Text             string   `json:"text"`
+		Position         string   `json:"position"`
+		Style            string   `json:"style"`
+		Opacity          *float64 `json:"opacity"`
+		Scale            string   `json:"scale"`
+		Title            string   `json:"title"`
+	}
+	if err := decodeParams(raw, &args); err != nil {
+		return nil, err
+	}
+	args.CanvasID = strings.TrimSpace(args.CanvasID)
+	args.NodeID = strings.TrimSpace(args.NodeID)
+	if args.CanvasID == "" || args.NodeID == "" || args.ExpectedRevision == nil || *args.ExpectedRevision < 0 {
+		return nil, InvalidArg("invalid_params", "canvasId、nodeId 和 expectedRevision 必填")
+	}
+	var opacity float64
+	if args.Opacity != nil {
+		if math.IsNaN(*args.Opacity) || math.IsInf(*args.Opacity, 0) || *args.Opacity < 0.2 || *args.Opacity > 1.0 {
+			return nil, InvalidArg("invalid_params", "opacity 必须在 0.2 到 1.0 之间")
+		}
+		opacity = *args.Opacity
+	}
+	normalized, err := mediatools.NormalizeVideoLabelOptions(mediatools.VideoLabelOptions{
+		Text:     args.Text,
+		Position: args.Position,
+		Style:    args.Style,
+		Opacity:  opacity,
+		Scale:    args.Scale,
+	})
+	if err != nil {
+		return nil, InvalidArg("invalid_params", err.Error())
+	}
+	if ctx.MediaDeriver == nil {
+		return nil, Unsupported("media_derive_unavailable", "当前工作区未启用本地视频合规标识能力")
+	}
+	doc, sourceNode, resourceID, err := resolveOwnedVideoNodeAtRevision(ctx, args.CanvasID, args.NodeID, *args.ExpectedRevision)
+	if err != nil {
+		return nil, err
+	}
+	deriveCtx, cancel := context.WithTimeout(ctx.Context, videoDeriveOpTimeout)
+	defer cancel()
+	derived, err := ctx.MediaDeriver.AddVideoLabel(deriveCtx, ctx.UserID, resourceID, normalized, ctx.OperationID)
+	if err != nil {
+		return nil, mapDomainError(err)
+	}
+	if err := verifyTurnOpenBeforeDeriveCommit(ctx, args.CanvasID); err != nil {
+		return nil, err
+	}
+	baseTitle := strings.TrimSpace(digestString(sourceNode, "title"))
+	if baseTitle == "" {
+		baseTitle = "视频"
+	}
+	requestedTitle := strings.TrimSpace(args.Title)
+	if requestedTitle == "" {
+		requestedTitle = baseTitle + " · " + normalized.Text
+	}
+	srcX, srcY, srcW, _ := nodeGeometry(sourceNode, "video")
+	nodeW, nodeH := derivedMediaNodeSize("video", derived.Video)
+	nodeID := newDerivedNodeID("label")
+	nodes := canvasNodes(doc)
+	doc["nodes"] = nodes
+	title := canvasDeliveryTitle(doc, requestedTitle)
+	nodes = append(nodes, buildDerivedMediaNode(nodeID, "video", title, srcX+srcW+80, srcY, nodeW, nodeH, derived.Video, args.NodeID, map[string]any{
+		"derivedKind":   "video_label",
+		"labelText":     normalized.Text,
+		"labelPosition": normalized.Position,
+		"labelStyle":    normalized.Style,
+		"labelScale":    normalized.Scale,
+	}))
+	doc["nodes"] = nodes
+	encoded, err := json.Marshal(doc)
+	if err != nil {
+		return nil, AsError(err)
+	}
+	summary, _, err := ctx.Domain.CommitUserCanvasDocument(ctx.UserID, args.CanvasID, *args.ExpectedRevision, encoded)
+	if err != nil {
+		return nil, mapDomainError(err)
+	}
+	durationMs := derived.DurationMs
+	if durationMs <= 0 {
+		durationMs = derived.Video.DurationMs
+	}
+	return map[string]any{
+		"canvasId":     args.CanvasID,
+		"sourceNodeId": args.NodeID,
+		"nodeId":       nodeID,
+		"title":        title,
+		"resourceId":   derived.Video.ID,
+		"mimeType":     derived.Video.MimeType,
+		"width":        derived.Video.Width,
+		"height":       derived.Video.Height,
+		"durationMs":   durationMs,
+		"revision":     summary.Revision,
+		"label": map[string]any{
+			"text":     normalized.Text,
+			"position": normalized.Position,
+			"style":    normalized.Style,
+			"scale":    normalized.Scale,
+		},
+		"local":   true,
+		"charged": false,
+	}, nil
+}
+
 func verifyTurnOpenBeforeDeriveCommit(ctx *Context, canvasID string) error {
 	if strings.TrimSpace(ctx.TurnID) == "" || ctx.Tx == nil {
 		return nil
@@ -293,6 +425,10 @@ func verifyTurnOpenBeforeDeriveCommit(ctx *Context, canvasID string) error {
 }
 
 func resolveOwnedVideoNodeAtRevision(ctx *Context, canvasID, nodeID string, expectedRevision int64) (map[string]any, map[string]any, string, error) {
+	return resolveOwnedMediaNodeAtRevision(ctx, canvasID, nodeID, expectedRevision, "video", "源视频节点不在当前画布", "只能对视频节点执行本地视频派生操作")
+}
+
+func resolveOwnedMediaNodeAtRevision(ctx *Context, canvasID, nodeID string, expectedRevision int64, expectedType, notFoundMsg, mismatchMsg string) (map[string]any, map[string]any, string, error) {
 	docRaw, err := ctx.Domain.UserCanvasProject(ctx.UserID, canvasID)
 	if err != nil {
 		return nil, nil, "", mapDomainError(err)
@@ -306,21 +442,21 @@ func resolveOwnedVideoNodeAtRevision(ctx *Context, canvasID, nodeID string, expe
 	}
 	sourceNode := findDocNode(doc, nodeID)
 	if sourceNode == nil {
-		return nil, nil, "", NotFound("node_not_found", "源视频节点不在当前画布")
+		return nil, nil, "", NotFound("node_not_found", notFoundMsg)
 	}
-	if sourceNode["type"] != "video" {
-		return nil, nil, "", InvalidArg("node_kind_mismatch", "只能对视频节点执行抽帧或音画分离")
+	if sourceNode["type"] != expectedType {
+		return nil, nil, "", InvalidArg("node_kind_mismatch", mismatchMsg)
 	}
-	resourceID, err := resolvePrimaryVideoResourceID(ctx, canvasID, nodeID, sourceNode)
+	resourceID, err := resolvePrimaryMediaResourceID(ctx, canvasID, nodeID, sourceNode)
 	if err != nil {
 		return nil, nil, "", err
 	}
 	return doc, sourceNode, resourceID, nil
 }
 
-// resolvePrimaryVideoResourceID 优先解析节点主资源（metadata.resourceId / storageKey / content），
+// resolvePrimaryMediaResourceID 优先解析节点主资源（metadata.resourceId / storageKey / content），
 // 避免重做历史或缩略图字段导致多资源节点报错；找不到主资源再回退 resolveMediaResource。
-func resolvePrimaryVideoResourceID(ctx *Context, canvasID, nodeID string, sourceNode map[string]any) (string, error) {
+func resolvePrimaryMediaResourceID(ctx *Context, canvasID, nodeID string, sourceNode map[string]any) (string, error) {
 	if meta, ok := sourceNode["metadata"].(map[string]any); ok {
 		primary := map[string]bool{}
 		if id := strings.TrimSpace(digestString(meta, "resourceId")); id != "" {

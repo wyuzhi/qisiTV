@@ -27,7 +27,7 @@ func (r *Repository) Tasks(userID string, limit int, projectID string, activeOnl
 	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	query := r.db.Select(taskSummarySelectColumns).
+	query := r.reader().Select(taskSummarySelectColumns).
 		Where("user_id = ?", userID)
 	if strings.TrimSpace(projectID) != "" {
 		query = query.Where("project_id = ?", strings.TrimSpace(projectID))
@@ -44,7 +44,7 @@ func (r *Repository) ActiveCandidateTasksAfter(userID string, projectID string, 
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
-	query := applyActiveCandidateTaskFilter(r.db.Select(taskSummarySelectColumns).Where("user_id = ?", userID))
+	query := applyActiveCandidateTaskFilter(r.reader().Select(taskSummarySelectColumns).Where("user_id = ?", userID))
 	if strings.TrimSpace(projectID) != "" {
 		query = query.Where("project_id = ?", strings.TrimSpace(projectID))
 	}
@@ -63,7 +63,7 @@ func (r *Repository) TerminalTasksForUnreadableEvidenceAfter(userID string, proj
 	if limit <= 0 || limit > 100 {
 		limit = 100
 	}
-	query := r.db.Select(taskSummarySelectColumns).
+	query := r.reader().Select(taskSummarySelectColumns).
 		Where("user_id = ?", userID).
 		Where("status IN ?", []model.TaskStatus{model.TaskStatusFailed, model.TaskStatusCancelled})
 	if strings.TrimSpace(projectID) != "" {
@@ -82,7 +82,7 @@ func (r *Repository) LatestProviderRequestIDsForTasks(taskIDs []string) (map[str
 		return result, nil
 	}
 	var logs []model.ApiCallLog
-	err := r.db.Select("task_id", "provider_request_id", "created_at").
+	err := r.reader().Select("task_id", "provider_request_id", "created_at").
 		Where("task_id IN ? AND provider_request_id <> '' AND (status <> ? OR (request_kind IS NOT NULL AND request_kind <> '' AND request_kind <> 'create'))", taskIDs, model.ApiCallStatusFailed).
 		Order("created_at desc").
 		Find(&logs).Error
@@ -104,13 +104,13 @@ func (r *Repository) LatestProviderRequestIDsForTasks(taskIDs []string) (map[str
 // 不设分页，供项目详情读取时修复浏览器中断造成的历史断点。
 func (r *Repository) SuccessfulWorkflowTasksForProject(userID string, projectID string) ([]model.Task, error) {
 	var tasks []model.Task
-	err := r.db.Where("user_id = ? AND project_id = ? AND status = ?", userID, projectID, model.TaskStatusSucceeded).
+	err := r.reader().Where("user_id = ? AND project_id = ? AND status = ?", userID, projectID, model.TaskStatusSucceeded).
 		Order("completed_at asc, created_at asc").Find(&tasks).Error
 	return tasks, err
 }
 
 func (r *Repository) TaskLogs(userID string, taskID string) ([]model.TaskLog, error) {
 	var logs []model.TaskLog
-	err := r.db.Order("created_at asc").Find(&logs, "user_id = ? AND task_id = ?", userID, taskID).Error
+	err := r.reader().Order("created_at asc").Find(&logs, "user_id = ? AND task_id = ?", userID, taskID).Error
 	return logs, err
 }

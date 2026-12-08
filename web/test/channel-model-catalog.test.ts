@@ -9,9 +9,11 @@ import { VideoSettingsPanel } from "../src/components/video-settings-panel";
 import { canvasThemes } from "../src/lib/canvas-theme";
 import { applyFetchedChannelModelCatalog, mergeFetchedChannelModelProfiles, type ChannelModelCatalogItem } from "../src/lib/channel-model-catalog";
 import { defaultModelCapabilityConfig, modelCapabilityConfigFor, videoDurationOptions } from "../src/lib/model-capabilities";
+import { runtimeProtocolDefinitions, setRuntimeProtocolDefinitions } from "../src/lib/model-protocols";
 import { hasDeclaredModelCapability } from "../src/lib/model-selection";
 import { ChannelModelSettings } from "../src/pages/settings/channel-model-settings";
 import { fetchChannelModels } from "../src/services/api/image";
+import { fetchPluginProviderCatalog } from "../src/services/api/plugin-catalog";
 import { disconnectBeefTVConnection } from "../src/services/api/beeftv-connection";
 import { apiClient } from "../src/services/api/request";
 import { createModelChannel, defaultConfig, modelDisplayName, normalizeConfigSnapshot, resolveModelRequestConfig, selectableModelsByCapability, type AiConfig } from "../src/stores/use-config-store";
@@ -64,6 +66,7 @@ test("官方GPT图片旧默认配置升级质量和21:9尺寸，保留显式限�
 afterEach(() => {
     axios.request = originalAxiosRequest;
     apiClient.request = originalApiRequest;
+    setRuntimeProtocolDefinitions([]);
 });
 
 test("backend discovery forwards cancellation and preserves AbortError", async () => {
@@ -726,6 +729,35 @@ describe("public channel model catalog", () => {
         expect(hasDeclaredModelCapability(config, "byok-custom::vid-default", "video")).toBe(false);
         expect(hasDeclaredModelCapability(config, "byok-custom::vid-user", "video")).toBe(true);
         expect(hasDeclaredModelCapability(config, "byok-custom::vid-empty-user", "video")).toBe(false);
+    });
+
+    test("official openai-videos models resolve to POST /v1/videos instead of showing missing protocol", async () => {
+        apiClient.request = (async () => {
+            throw new Error("offline");
+        }) as typeof apiClient.request;
+        const fallback = await fetchPluginProviderCatalog("user.custom-channel");
+        expect(fallback.find((item) => item.value === "newapi")?.aliases).toEqual(["openai-video", "openai-videos"]);
+
+        setRuntimeProtocolDefinitions(fallback);
+        expect(runtimeProtocolDefinitions().length).toBeGreaterThan(0);
+
+        const official = createModelChannel({
+            id: "beeftv",
+            name: "BeefTV",
+            baseUrl: "https://beeftv.cn",
+            credentialRef: "beeftv",
+            models: ["happywan", "happywan-prime"],
+            modelProfiles: [
+                { model: "happywan", displayName: "HappyWan", capability: "video", protocol: "openai-videos" },
+                { model: "happywan-prime", displayName: "HappyWan Prime", capability: "video", protocol: "openai-videos" },
+            ],
+        });
+
+        const html = renderToStaticMarkup(React.createElement(App, null, React.createElement(ChannelModelSettings, { compact: true, channel: official, onChange: () => undefined })));
+        expect(html).toContain("HappyWan");
+        expect(html).toContain("HappyWan Prime");
+        expect(html).toContain("POST /v1/videos");
+        expect(html).not.toContain("还没选接口格式");
     });
 
 });

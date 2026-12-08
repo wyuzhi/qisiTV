@@ -1,128 +1,294 @@
-import { App, Button, Segmented, Switch } from "antd";
-import { Bug, Database, Plug, Settings2, UserRound } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from "react";
+import { Button, Skeleton } from "antd";
+import { Bug, Database, FileText, HardDrive, Plug, SlidersHorizontal, UserRound } from "lucide-react";
 
-import { AppChangelogButton, APP_VERSION, formatAppVersionLabel } from "@/components/layout/app-changelog-modal";
 import { useBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
+import { Kbd } from "@/components/ui/base/kbd";
 import { AppModal } from "@/components/ui/product/app-modal";
-import { useDesktopUpdate } from "@/hooks/use-desktop-update";
-import { useNetworkProxySetting } from "@/hooks/use-network-proxy-setting";
-import {
-    getTaskCompletionSoundEnabled,
-    onTaskCompletionSoundChange,
-    playTaskCompletionChime,
-    setTaskCompletionSoundEnabled,
-} from "@/lib/task-completion-sound";
+import { getSettingsShortcutLabel } from "@/lib/settings-navigation";
 import DiagnosticsPanel from "@/pages/settings/diagnostics-panel";
 import { ModelDefaultGrid } from "@/pages/settings/model-default-grid";
-import { NETWORK_PROXY_OPTIONS, networkProxyDescription, networkProxySavedNotice, type NetworkProxyMode } from "@/services/api/network-proxy";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
-import { useThemeStore } from "@/stores/use-theme-store";
-import { AccountBuiltinPlugins } from "./account-builtin-plugins";
+import {
+    useSettingsModalStore,
+    type SettingsDiagnosticsContext,
+    type SettingsModalSection,
+} from "@/stores/use-settings-modal-store";
+import { isBrowserWorkspace, isWebsiteWorkspace } from "@/services/browser-workspace";
 import { AccountBalancePane } from "./account-balance-pane";
-import { AccountWebSearchRow } from "./account-web-search-row";
+import { GeneralSettingsPane } from "./general-settings-pane";
 import "./account-settings.css";
 
-const sections = [
-    { id: "account", label: "账号与余额", icon: UserRound },
-    { id: "general", label: "通用设置", icon: Settings2 },
-    { id: "models", label: "模型", icon: Database },
-    { id: "plugins", label: "内置插件", icon: Plug },
-    { id: "diagnostics", label: "问题诊断", icon: Bug },
-] as const;
-type Section = typeof sections[number]["id"];
+const ChannelSettingsPane = lazy(() => import("@/pages/settings/channel-settings-pane").then((module) => ({ default: module.ChannelSettingsPane })));
+const PromptPreferencesPane = lazy(() => import("@/pages/settings/prompt-preferences-pane").then((module) => ({ default: module.PromptPreferencesPane })));
+const StorageSettingsPane = lazy(() => import("@/pages/settings/storage-settings-pane").then((module) => ({ default: module.StorageSettingsPane })));
+const LocalSetupPage = lazy(() => import("@/pages/local-setup"));
+const AgentsIntegrationPane = lazy(() => import("@/pages/agents").then((module) => ({ default: module.AgentsIntegrationPane })));
 
-export function AccountSettingsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
-    const { message } = App.useApp();
-    const [active, setActive] = useState<Section>("account");
-    const [soundEnabled, setSoundEnabled] = useState<boolean>(() => getTaskCompletionSoundEnabled());
+type SettingsNavItem = {
+    id: SettingsModalSection;
+    label: string;
+    icon: ComponentType<{ size?: number; strokeWidth?: number; "aria-hidden"?: boolean | "true" | "false" }>;
+};
+
+type SettingsNavGroup = {
+    id: string;
+    heading: string;
+    items: readonly SettingsNavItem[];
+};
+
+export const SETTINGS_NAV_GROUPS: readonly SettingsNavGroup[] = [
+    {
+        id: "core",
+        heading: "基础",
+        items: [
+            { id: "general", label: "通用设置", icon: SlidersHorizontal },
+            ...(!isWebsiteWorkspace() ? [{ id: "account" as const, label: "账号与余额", icon: UserRound }] : []),
+        ],
+    },
+    {
+        id: "creation",
+        heading: "创作与存储",
+        items: [
+            { id: "models", label: "模型与渠道", icon: Database },
+            { id: "prompts", label: "提示词偏好", icon: FileText },
+            { id: "storage", label: "存储与缓存", icon: HardDrive },
+        ],
+    },
+    {
+        id: "system",
+        heading: "集成与排查",
+        items: [
+            { id: "mcp", label: "外部工具 (MCP)", icon: Plug },
+            { id: "diagnostics", label: "问题诊断", icon: Bug },
+        ],
+    },
+] as const;
+
+const ALL_SETTINGS_SECTIONS = SETTINGS_NAV_GROUPS.flatMap((group) => group.items);
+
+function SettingsPaneFallback() {
+    return (
+        <div className="account-settings-loading">
+            <Skeleton active paragraph={{ rows: 4 }} />
+        </div>
+    );
+}
+
+export type AccountSettingsModalProps = {
+    open: boolean;
+    onClose: () => void;
+    initialSection?: SettingsModalSection;
+    section?: SettingsModalSection;
+    onSectionChange?: (section: SettingsModalSection) => void;
+    diagnosticsContext?: SettingsDiagnosticsContext | null;
+};
+
+export type SettingsWorkspaceContentProps = {
+    active: SettingsModalSection;
+    onSelect: (section: SettingsModalSection) => void;
+    activeModalOpen?: boolean;
+    showShortcut?: boolean;
+    diagnosticsContext?: SettingsDiagnosticsContext | null;
+    onOpenDiagnostics?: () => void;
+};
+
+export function SettingsWorkspaceContent({
+    active,
+    onSelect,
+    activeModalOpen = true,
+    showShortcut = true,
+    diagnosticsContext = null,
+    onOpenDiagnostics,
+}: SettingsWorkspaceContentProps) {
     const contentRef = useRef<HTMLElement>(null);
-    const navigate = useNavigate();
     const config = useEffectiveConfig();
     const updateConfig = useConfigStore((state) => state.updateConfig);
-    const theme = useThemeStore((state) => state.preference);
-    const setTheme = useThemeStore((state) => state.setTheme);
-    const { state: updateState } = useDesktopUpdate();
-    const installedVersion = formatAppVersionLabel(updateState.currentVersion || APP_VERSION);
     const { connection, syncing, catalogSyncFailed, retryCatalog, busy } = useBeefTVConnection();
-    const {
-        status: proxyStatus,
-        loading: proxyLoading,
-        saving: proxySaving,
-        error: proxyError,
-        refresh: refreshProxy,
-        saveMode: saveProxyMode,
-    } = useNetworkProxySetting(open && active === "general");
-    useEffect(() => onTaskCompletionSoundChange(() => setSoundEnabled(getTaskCompletionSoundEnabled())), []);
-    useEffect(() => { if (open) setActive("account"); }, [open]);
-    useEffect(() => { contentRef.current?.scrollTo({ top: 0 }); }, [active]);
-    const goTo = (path: string) => { onClose(); navigate(path); };
-    const handleProxyModeChange = async (mode: NetworkProxyMode) => {
-        if (proxyStatus?.mode === mode || proxySaving) return;
-        const next = await saveProxyMode(mode);
-        if (next) {
-            message.success(networkProxySavedNotice(mode, next.assistantRestartPending));
-        }
-    };
-    return <AppModal flush open={open} aria-label="账户设置" width="min(960px, calc(100vw - 32px))" className="account-settings-modal" footer={null} onCancel={onClose}>
+
+    useEffect(() => {
+        contentRef.current?.scrollTo({ top: 0 });
+    }, [active]);
+
+    const currentSection = ALL_SETTINGS_SECTIONS.find((item) => item.id === active) ?? ALL_SETTINGS_SECTIONS[0];
+    const shortcutLabel = getSettingsShortcutLabel();
+
+    return (
         <div className="account-settings-layout">
-            <nav className="account-settings-nav" aria-label="账户设置分类">
-                {sections.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-current={active === id ? "page" : undefined} onClick={() => setActive(id)}>
-                    <Icon size={18} strokeWidth={1.8} aria-hidden="true" /><span>{label}</span>
-                </button>)}
-            </nav>
-            <section ref={contentRef} className="account-settings-content" aria-label={sections.find((section) => section.id === active)?.label} tabIndex={0}>
-                <h2>{sections.find((section) => section.id === active)?.label}</h2>
-                {active === "account" ? <AccountBalancePane /> : null}
-                {active === "general" ? <>
-                    <div className="account-setting-row"><h3>外观</h3><Segmented className="account-appearance-control" aria-label="外观模式" value={theme} options={[{ label: "浅色", value: "light" }, { label: "深色", value: "dark" }, { label: "跟随系统", value: "system" }]} onChange={(value) => setTheme(value)} /></div>
-                    <div className="account-setting-row">
-                        <div><h3>任务完成提示音</h3><p>画布或创作任务生成完成后播放轻柔提示音</p></div>
-                        <Switch
-                            checked={soundEnabled}
-                            aria-label="任务完成提示音"
-                            onChange={(checked) => {
-                                setTaskCompletionSoundEnabled(checked);
-                                setSoundEnabled(checked);
-                                if (checked) playTaskCompletionChime({ force: true });
-                            }}
-                        />
-                    </div>
-                    <div className="account-setting-row">
-                        <div>
-                            <h3>网络代理</h3>
-                            <p>{networkProxyDescription(proxyStatus, proxyLoading, Boolean(proxyError))}</p>
-                            {proxyStatus?.assistantRestartPending ? <p role="status">助手当前正忙或正在重启，空闲后将自动应用新设置。</p> : null}
-                            {proxyError ? <p role="alert" className="account-setting-error">{proxyError}</p> : null}
+            <aside className="account-settings-sidebar">
+                <div className="account-settings-sidebar-header">
+                    <span className="account-settings-sidebar-title">设置</span>
+                    {showShortcut ? <Kbd className="account-settings-shortcut-kbd">{shortcutLabel}</Kbd> : null}
+                </div>
+                <nav className="account-settings-nav" aria-label="设置分类">
+                    {SETTINGS_NAV_GROUPS.map((group) => (
+                        <div key={group.id} className="account-settings-nav-group">
+                            <span className="account-settings-nav-group-label">{group.heading}</span>
+                            <div className="account-settings-nav-items">
+                                {group.items.map(({ id, label, icon: Icon }) => (
+                                    <button
+                                        key={id}
+                                        type="button"
+                                        aria-current={active === id ? "page" : undefined}
+                                        onClick={() => onSelect(id)}
+                                    >
+                                        <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
+                                        <span>{label}</span>
+                                    </button>
+                                ))}
+                            </div>
                         </div>
-                        {!proxyStatus && proxyError ? (
-                            <Button loading={proxyLoading} onClick={() => void refreshProxy()}>重试</Button>
-                        ) : (
-                            <Segmented
-                                className="account-proxy-control"
-                                aria-label="网络代理"
-                                value={proxyStatus?.mode ?? "system"}
-                                disabled={proxyLoading || proxySaving || !proxyStatus}
-                                options={NETWORK_PROXY_OPTIONS}
-                                onChange={(value) => void handleProxyModeChange(value as NetworkProxyMode)}
+                    ))}
+                </nav>
+            </aside>
+
+            <section
+                ref={contentRef}
+                className="account-settings-content"
+                aria-label={currentSection.label}
+                tabIndex={0}
+            >
+                <header className="account-settings-content-header">
+                    <h2>{currentSection.label}</h2>
+                </header>
+
+                <div hidden={active !== "general"}>
+                    <GeneralSettingsPane active={activeModalOpen && active === "general"} />
+                </div>
+
+                {active === "account" && !isWebsiteWorkspace() ? <AccountBalancePane /> : null}
+
+                {active === "models" ? (
+                    <div className="account-settings-models-pane">
+                        {!isWebsiteWorkspace() && (syncing || catalogSyncFailed || connection?.state === "connected") ? (
+                            <div className="account-setting-row account-model-connection">
+                                <div>
+                                    <h3>Topaz 算力服务</h3>
+                                    <p role="status">
+                                        {syncing
+                                            ? "正在同步模型…"
+                                            : catalogSyncFailed
+                                                ? "模型同步失败"
+                                                : "已连接，模型已同步到本地"}
+                                    </p>
+                                </div>
+                                {catalogSyncFailed ? (
+                                    <Button loading={busy} onClick={() => void retryCatalog()}>重试同步</Button>
+                                ) : null}
+                            </div>
+                        ) : null}
+                        <Suspense fallback={<SettingsPaneFallback />}>
+                            <ChannelSettingsPane embedded onOpenDiagnostics={onOpenDiagnostics ?? (() => onSelect("diagnostics"))} />
+                        </Suspense>
+                        <div className="account-settings-subsection">
+                            <h3>默认模型</h3>
+                            <ModelDefaultGrid
+                                config={config}
+                                onChange={(key, value) => updateConfig(key, value)}
                             />
-                        )}
+                        </div>
                     </div>
-                    <AccountWebSearchRow enabled={open && active === "general"} />
-                    <div className="account-setting-row"><div><h3>提示词与反推指令</h3><p>自定义图片反推、视频反推默认指令及平台提示词模板</p></div><Button onClick={() => goTo("/settings?section=prompts")}>打开</Button></div>
-                    <div className="account-setting-row"><div><h3>存储设置</h3><p>管理素材、缓存与本地存储位置</p></div><Button onClick={() => goTo("/settings?section=storage")}>打开</Button></div>
-                    <div className="account-setting-row"><div><h3>版本与更新日志</h3><p>{installedVersion ? `当前版本 ${installedVersion}，查看版本记录与第三方许可` : "查看版本记录与第三方许可"}</p></div><AppChangelogButton appearance="button" version={installedVersion} label="查看" /></div>
-                </> : null}
-                {active === "models" ? <>
-                    <div className="account-setting-row account-model-connection"><div><h3>BeefTV 官方渠道</h3><p role="status">{syncing ? "正在同步模型…" : catalogSyncFailed ? "模型同步失败" : connection?.state === "connected" ? "已连接，模型已同步到本地" : "登录后自动连接官方模型"}</p></div>
-                        {catalogSyncFailed ? <Button loading={busy} onClick={() => void retryCatalog()}>重试同步</Button> : <Button onClick={() => goTo("/settings?section=channels")}>管理渠道</Button>}
-                    </div>
-                    <ModelDefaultGrid config={config} onChange={(key, value) => updateConfig(key, value)} onOpenChannels={() => goTo("/settings?section=channels")} />
-                </> : null}
-                {active === "plugins" ? <AccountBuiltinPlugins onManage={() => goTo("/plugins")} /> : null}
-                {active === "diagnostics" ? <DiagnosticsPanel embedded /> : null}
+                ) : null}
+
+                {active === "prompts" ? (
+                    <Suspense fallback={<SettingsPaneFallback />}>
+                        <div className="account-settings-embedded-pane">
+                            <PromptPreferencesPane />
+                        </div>
+                    </Suspense>
+                ) : null}
+
+                {active === "storage" ? (
+                    <Suspense fallback={<SettingsPaneFallback />}>
+                        <div className="account-settings-embedded-pane">
+                            {isBrowserWorkspace() ? <LocalSetupPage /> : <StorageSettingsPane />}
+                        </div>
+                    </Suspense>
+                ) : null}
+
+                {active === "mcp" ? (
+                    <Suspense fallback={<SettingsPaneFallback />}>
+                        <div className="agents-page account-settings-embedded-pane account-settings-embedded-agents">
+                            {isBrowserWorkspace() ? <LocalSetupPage /> : <AgentsIntegrationPane embedded />}
+                        </div>
+                    </Suspense>
+                ) : null}
+
+                {active === "diagnostics" ? (
+                    <DiagnosticsPanel
+                        embedded
+                        taskId={diagnosticsContext?.taskId}
+                        projectId={diagnosticsContext?.projectId}
+                    />
+                ) : null}
             </section>
         </div>
-    </AppModal>;
+    );
+}
+
+export function AccountSettingsModal({
+    open,
+    onClose,
+    initialSection = "general",
+    section,
+    onSectionChange,
+    diagnosticsContext = null,
+}: AccountSettingsModalProps) {
+    const [uncontrolledActive, setUncontrolledActive] = useState<SettingsModalSection>(initialSection);
+    const active = section ?? uncontrolledActive;
+    const setActive = (next: SettingsModalSection) => {
+        if (onSectionChange) onSectionChange(next);
+        else setUncontrolledActive(next);
+    };
+    const prevOpenRef = useRef(false);
+
+    useEffect(() => {
+        if (open && !prevOpenRef.current && !section) {
+            setUncontrolledActive(initialSection);
+        }
+        prevOpenRef.current = open;
+    }, [open, initialSection, section]);
+
+    return (
+        <AppModal
+            flush
+            open={open}
+            aria-label="设置"
+            width="min(1040px, calc(100vw - 32px))"
+            className="account-settings-modal"
+            footer={null}
+            onCancel={onClose}
+        >
+            <SettingsWorkspaceContent
+                active={active}
+                onSelect={setActive}
+                activeModalOpen={open}
+                diagnosticsContext={diagnosticsContext}
+            />
+        </AppModal>
+    );
+}
+
+export function WorkspaceSettingsModalHost() {
+    const open = useSettingsModalStore((state) => state.open);
+    const section = useSettingsModalStore((state) => state.section);
+    const diagnosticsContext = useSettingsModalStore((state) => state.diagnosticsContext);
+    const setSection = useSettingsModalStore((state) => state.setSection);
+    const closeSettings = useSettingsModalStore((state) => state.closeSettings);
+    const setHostMounted = useSettingsModalStore((state) => state.setHostMounted);
+
+    useEffect(() => {
+        setHostMounted(true);
+        return () => setHostMounted(false);
+    }, [setHostMounted]);
+
+    return (
+        <AccountSettingsModal
+            open={open}
+            section={section}
+            onSectionChange={setSection}
+            diagnosticsContext={diagnosticsContext}
+            onClose={closeSettings}
+        />
+    );
 }

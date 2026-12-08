@@ -30,12 +30,13 @@ beforeAll(async () => {
     } });
     const source = `import React from "react"; import {createRoot} from "react-dom/client";
         import {ENGINE_ORIGIN,installEngineFetch,rememberEngineSession} from "@/services/engine-session";
+        import {configureEngineApiRuntime} from "@/services/api/request";
         import {readAuthenticatedMediaBlob} from "@/services/authenticated-media";
         import {AuthenticatedBackgroundImage} from "@/components/assets/authenticated-media";
         import {ColorGradeNodeContent} from "@/components/canvas/nodes/color-grade-node";
         import {resolveCanvasColorGradeReference} from "@/lib/canvas/canvas-color-grade";
         if(ENGINE_ORIGIN!=="http://127.0.0.1:${engine.port}")throw Error("test engine port override missing");
-        installEngineFetch(); rememberEngineSession({token:"a".repeat(48),sessionId:"image-test",expiresAt:new Date(Date.now()+3600000).toISOString()});
+        installEngineFetch(); rememberEngineSession({token:"a".repeat(48),sessionId:"image-test",expiresAt:new Date(Date.now()+3600000).toISOString()}); configureEngineApiRuntime();
         const seed=document.createElement("canvas");seed.width=seed.height=4;const ctx=seed.getContext("2d");ctx.fillStyle="rgb(80,40,20)";ctx.fillRect(0,0,4,4);
         await fetch(ENGINE_ORIGIN+"/seed",{method:"POST",body:await new Promise(resolve=>seed.toBlob(resolve,"image/png"))});
         const root=createRoot(document.getElementById("root"));
@@ -48,12 +49,13 @@ beforeAll(async () => {
         window.publicRead=()=>readAuthenticatedMediaBlob(ENGINE_ORIGIN+"/public.png").then(b=>b.size);
         window.expire=()=>rememberEngineSession();window.show("source");window.ready=true;`;
     const stubs: Record<string, string> = {
-        "@/services/api/resources": `import {ENGINE_ORIGIN} from "@/services/engine-session";
+        "@/services/api/resources": `export * from "@/services/api/resources.ts";
+            import {ENGINE_ORIGIN} from "@/services/engine-session";
             export const resourceFileUrl=id=>ENGINE_ORIGIN+"/engine/api/resources/"+id+"/file";
             export const resourceStorageKey=id=>"resource:"+id;export const ownedResourceIdFromMediaRef=()=>"";
             export const uploadResourceFile=async blob=>{const r=await fetch(ENGINE_ORIGIN+"/engine/api/resources",{method:"POST",body:blob});if(!r.ok)throw Error("upload failed");return r.json();};`,
         "@/hooks/use-resource-video-playback": "export const useResourceVideoPlayback=()=>({});",
-        "@/components/canvas/canvas-node-graph-context": "export const useUpstreamNodes=()=>[{metadata:{content:window.source}}];",
+        "@/components/canvas/canvas-node-graph-context": "export const useUpstreamNodes=()=>[{id:'input-image',type:'image',metadata:{content:window.source}}];",
         "@/components/canvas/canvas-node-action-context": "export const useCanvasNodeActions=()=>({});",
         "@/lib/canvas/node-registry": "export const getNodeResourceKind=()=>\"image\";",
     };
@@ -98,7 +100,7 @@ test("protected color grading and folder covers load with the session; denied/ex
     expect(requests.filter(item => !item.path.startsWith("/engine/api/")).every(item => item.token === null)).toBe(true);
 
     await page.evaluate(() => (window as any).show("denied"));
-    await page.getByText("缩略图不可用", { exact: true }).waitFor();
+    await page.getByText("原图预览加载失败", { exact: true }).waitFor();
     await page.getByText("封面读取失败", { exact: true }).waitFor();
     expect((await page.evaluate(() => (window as any).grade("denied"))).error).toContain("403");
     expect((await page.evaluate(() => (window as any).grade("redirect"))).error).toBeTruthy();

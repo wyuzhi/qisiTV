@@ -36,6 +36,18 @@ func main() {
 		}
 		return
 	}
+	if done, err := handleCheckoutWindowHelperCommand(os.Args[1:]); done {
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if done, err := handleWorkspaceWindowHelperCommand(os.Args[1:]); done {
+		if err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := validateDesktopArgs(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
@@ -77,6 +89,9 @@ func runDesktopApp(app *DesktopApp, run func(*options.App) error) error {
 	releaseWebViewLease, prepErr := prepareStartupWebViewFn(app, opts)
 	defer releaseWebViewLease()
 	if prepErr != nil {
+		if errors.Is(prepErr, errOutdatedWebView2UpgradeRequested) {
+			return nil
+		}
 		if webviewlock.IsBlockingProfileError(prepErr) {
 			return fmt.Errorf("%s: %w", blockingWebViewErrorMessage(prepErr), prepErr)
 		}
@@ -108,9 +123,11 @@ func desktopAppOptions(app *DesktopApp) *options.App {
 		Title:            "BeefTV",
 		Width:            1440,
 		Height:           960,
-		BackgroundColour: &options.RGBA{R: 13, G: 15, B: 18, A: 255},
+		BackgroundColour: &options.RGBA{R: 10, G: 10, B: 10, A: 255},
 		Mac: &mac.Options{
-			OnUrlOpen: app.queueSkillLink,
+			TitleBar:   mac.TitleBarHiddenInset(),
+			Appearance: mac.NSAppearanceNameDarkAqua,
+			OnUrlOpen:  app.queueSkillLink,
 			// WKWebView disables element fullscreen by default, including the
 			// video player's fullscreen control.
 			Preferences: &mac.Preferences{FullscreenEnabled: mac.Enabled},
@@ -119,12 +136,18 @@ func desktopAppOptions(app *DesktopApp) *options.App {
 			WebviewUserDataPath: webviewUserDataPath,
 			Theme:               windows.Dark,
 			CustomTheme: &windows.ThemeSettings{
-				DarkModeTitleBar:          windows.RGB(13, 15, 18),
-				DarkModeTitleBarInactive:  windows.RGB(13, 15, 18),
-				DarkModeTitleText:         windows.RGB(244, 244, 245),
-				DarkModeTitleTextInactive: windows.RGB(161, 161, 170),
-				DarkModeBorder:            windows.RGB(39, 39, 42),
-				DarkModeBorderInactive:    windows.RGB(39, 39, 42),
+				DarkModeTitleBar:           windows.RGB(10, 10, 10),
+				DarkModeTitleBarInactive:   windows.RGB(10, 10, 10),
+				DarkModeTitleText:          windows.RGB(244, 244, 245),
+				DarkModeTitleTextInactive:  windows.RGB(161, 161, 170),
+				DarkModeBorder:             windows.RGB(39, 39, 42),
+				DarkModeBorderInactive:     windows.RGB(39, 39, 42),
+				LightModeTitleBar:          windows.RGB(255, 255, 255),
+				LightModeTitleBarInactive:  windows.RGB(250, 250, 250),
+				LightModeTitleText:         windows.RGB(24, 24, 27),
+				LightModeTitleTextInactive: windows.RGB(113, 113, 122),
+				LightModeBorder:            windows.RGB(228, 228, 231),
+				LightModeBorderInactive:    windows.RGB(228, 228, 231),
 			},
 		},
 		AssetServer: &assetserver.Options{

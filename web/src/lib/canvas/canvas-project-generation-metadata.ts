@@ -4,10 +4,11 @@ import { resolveImageUrl, uploadImage } from "@/services/image-storage";
 import { resolveMediaUrl } from "@/services/file-storage";
 import { ownedResourceStorageKey, resourceIdFromStorageKey } from "@/services/api/resources";
 import { isSeedanceVideoConfig } from "@/lib/seedance-video";
-import { modelCapabilityConfigFor, normalizeVideoGenerationControls, type VideoCapabilityConfig } from "@/lib/model-capabilities";
+import { modelCapabilityConfigFor, normalizeVideoGenerationControls, resolveVideoScenePreset, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { declaredOrOmniVideoCapability, hasDeclaredModelCapability, isBeefTVModelRoute, resolveVideoOperation } from "@/lib/model-selection";
-import { resolveVideoReferenceCapabilities, resolveVideoReferenceOrder } from "@/lib/canvas/video-reference-mode";
+import { hasConnectedExplicitVideoFrame, resolveVideoReferenceCapabilities, resolveVideoReferenceOrder } from "@/lib/canvas/video-reference-mode";
 import { imageMetadata } from "@/lib/canvas/canvas-generation-task-sync";
+import { parseExternalAssetScheme } from "@/lib/provider-external-assets";
 import { CanvasNodeType, type CanvasAssistantSession, type CanvasImageGenerationType, type CanvasNodeData, type CanvasNodeMetadata, type CanvasVideoEditOperation } from "@/types/canvas";
 import type { ReferenceImage } from "@/types/image";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
@@ -96,6 +97,7 @@ export function resetGenerationTaskMetadata(metadata: CanvasNodeMetadata | undef
     delete next.fileUploadAttemptId;
     delete next.fileUpload;
     delete next.fileUploadProgress;
+    delete next.boundEntityVersions;
     return next;
 }
 
@@ -105,6 +107,7 @@ export function clearInPlaceMediaOutputMetadata(metadata: CanvasNodeMetadata | u
     delete next.content;
     delete next.storageKey;
     delete next.assetId;
+    delete next.providerAsset;
     delete next.previewContent;
     delete next.videoPreview;
     delete next.naturalWidth;
@@ -171,14 +174,15 @@ export function nodeReferenceImage(node: CanvasNodeData): ReferenceImage | null 
             storageKey,
         };
     }
-    if (node.type !== CanvasNodeType.Image || (!node.metadata?.content && !node.metadata?.storageKey)) return null;
+    if (node.type !== CanvasNodeType.Image || (!node.metadata?.content && !node.metadata?.storageKey && !node.metadata?.providerAsset)) return null;
     const normalizedStorageKey = ownedResourceStorageKey(node.metadata.storageKey, node.metadata.content) || node.metadata.storageKey;
     return {
         id: node.id,
-        name: `reference-${node.id}.png`,
+        name: node.metadata.providerAsset ? (node.title || `reference-${node.id}.png`) : `reference-${node.id}.png`,
         type: node.metadata.mimeType || "image/png",
         dataUrl: node.metadata.content || "",
         storageKey: normalizedStorageKey,
+        ...(node.metadata.providerAsset ? { providerAsset: node.metadata.providerAsset } : {}),
     };
 }
 
@@ -188,6 +192,7 @@ export function buildAudioGenerationMetadata(config: AiConfig): CanvasNodeMetada
         model: config.model,
         audioVoice: config.audioVoice,
         audioFormat: config.audioFormat,
+        audioSampleRate: config.audioSampleRate,
         audioSpeed: config.audioSpeed,
         audioPitch: config.audioPitch,
         audioVolume: config.audioVolume,
@@ -196,11 +201,13 @@ export function buildAudioGenerationMetadata(config: AiConfig): CanvasNodeMetada
 }
 
 function referenceUrl(image: ReferenceImage) {
-    return image.storageKey || image.url || (!image.dataUrl.startsWith("data:") ? image.dataUrl : undefined);
+    return image.providerAsset?.uri || image.storageKey || image.url || (!image.dataUrl.startsWith("data:") ? image.dataUrl : undefined);
 }
 
 export async function resolveStoredReferenceImages(references?: string[]) {
     if (!references?.length) return [];
+    // 包含渠道专属外部素材 URI 时不能仅凭字符串列表静默丢弃后继续重试。
+    if (references.some((item) => Boolean(parseExternalAssetScheme(item)))) return null;
     const imageReferences = references.filter(isStoredImageReference);
     const images = await Promise.all(
         imageReferences.map(async (url, index) => {
@@ -228,16 +235,20 @@ function imageMimeType(url: string) {
     return url.match(/^data:(image\/[^;,]+)/)?.[1] || "image/png";
 }
 
-export function generationReferenceUrls(context: { referenceImages: ReferenceImage[]; referenceVideos: Array<{ storageKey?: string; url?: string }>; referenceAudios?: Array<{ storageKey?: string; url?: string }> }) {
+export function generationReferenceUrls(context: {
+    referenceImages: ReferenceImage[];
+    referenceVideos: Array<{ storageKey?: string; url?: string; providerAsset?: { uri: string } }>;
+    referenceAudios?: Array<{ storageKey?: string; url?: string; providerAsset?: { uri: string } }>;
+}) {
     return [
         ...context.referenceImages.map(referenceUrl).filter((url): url is string => Boolean(url)),
-        ...context.referenceVideos.map((video) => video.storageKey || video.url).filter((url): url is string => Boolean(url)),
-        ...(context.referenceAudios || []).map((audio) => audio.storageKey || audio.url).filter((url): url is string => Boolean(url)),
+        ...context.referenceVideos.map((video) => video.providerAsset?.uri || video.storageKey || video.url).filter((url): url is string => Boolean(url)),
+        ...(context.referenceAudios || []).map((audio) => audio.providerAsset?.uri || audio.storageKey || audio.url).filter((url): url is string => Boolean(url)),
     ];
 }
 
 function isIndirectReferenceImage(image: ReferenceImage) {
-    return Boolean(image.sourceNodeId) || image.id.startsWith("character-reference-") || image.id.startsWith("asset:");
+    return Boolean(image.sourceNodeId) || image.id.startsWith("character-reference-") || image.id.startsWith("asset:") || image.id.startsWith("external:");
 }
 
 function resolveVideoEditOperation(
@@ -261,11 +272,8 @@ function resolveVideoEditOperation(
         audioCount: context?.referenceAudios.length || 0,
         characterCount,
     };
-    const hasExplicitFrame = Boolean(
-        node?.metadata?.videoStartFrameNodeId ||
-            node?.metadata?.videoEndFrameNodeId ||
-            node?.metadata?.videoMiddleFrameNodeId,
-    );
+    const referenceImageIds = new Set(referenceImages.map((image) => image.id));
+    const hasExplicitFrame = hasConnectedExplicitVideoFrame(node?.metadata, referenceImageIds);
     return resolveVideoOperation(input, storedOperation, videoProfile, { hasExplicitFrame }) as CanvasVideoEditOperation;
 }
 
@@ -332,12 +340,14 @@ export function buildVideoGenerationMetadata(
         connectedImages.every((image) => !isIndirectReferenceImage(image));
     const supportsReferenceVideo = !videoProfile || videoProfile.operations.includes("reference_to_video");
     const nonFrameMediaAttached = !allowsMixedKeyframes && supportsReferenceVideo && ((context?.referenceVideos.length || 0) > 0 || (context?.referenceAudios.length || 0) > maxFrameAudios || connectedImages.some(isIndirectReferenceImage));
-    const storedStartFrame = nonFrameMediaAttached || (metadata?.videoStartFrameNodeId && !referenceImageIds.has(metadata.videoStartFrameNodeId))
+    const rawStartFrame = metadata?.videoStartFrameNodeId?.trim() || undefined;
+    const rawEndFrame = metadata?.videoEndFrameNodeId?.trim() || undefined;
+    const storedStartFrame = nonFrameMediaAttached || (rawStartFrame && !referenceImageIds.has(rawStartFrame))
         ? undefined
-        : metadata?.videoStartFrameNodeId;
-    const storedEndFrame = !endFrameSupported || nonFrameMediaAttached || (metadata?.videoEndFrameNodeId && !referenceImageIds.has(metadata.videoEndFrameNodeId))
+        : rawStartFrame;
+    const storedEndFrame = !endFrameSupported || nonFrameMediaAttached || (rawEndFrame && !referenceImageIds.has(rawEndFrame))
         ? undefined
-        : metadata?.videoEndFrameNodeId;
+        : rawEndFrame;
     const defaultFrames =
         !ignoreFrameSelection &&
         videoEditOperation === "image_to_video" &&
@@ -357,12 +367,14 @@ export function buildVideoGenerationMetadata(
           ? connectedImages[1]?.id
           : requireConnectedVideoFrame(storedEndFrame, "尾帧", referenceImageIds);
     const middleFrame = clearMiddleFrame || !metadata?.videoMiddleFrameNodeId ? undefined : requireConnectedVideoFrame(metadata.videoMiddleFrameNodeId, "中间帧", referenceImageIds);
+    const resolvedScenePreset = resolveVideoScenePreset(fullVideoProfile, config?.videoScenePreset ?? metadata?.videoScenePreset);
     return {
         ...(config ? { workflowProvider: "model" as const } : {}),
         videoEditOperation,
         videoDraftTaskId: draftTaskId,
         returnLastFrame: metadata?.returnLastFrame ?? config?.videoReturnLastFrame,
         ...(metadata?.videoWebSearch !== undefined || config?.videoWebSearch !== undefined ? { videoWebSearch: metadata?.videoWebSearch ?? config?.videoWebSearch } : {}),
+        videoScenePreset: resolvedScenePreset !== "none" ? resolvedScenePreset : undefined,
         videoCameraMoveId: metadata?.videoCameraMoveId,
         videoCameraMovePrompt: metadata?.videoCameraMovePrompt,
         videoStartFrameNodeId: startFrame,
@@ -377,6 +389,7 @@ export function buildVideoGenerationMetadata(
         videoReferenceOrder: referenceOrderSupport !== "unsupported"
             ? resolveVideoReferenceOrder(metadata?.videoReferenceOrder, [...(context?.referenceImages || []), ...(context?.referenceVideos || []), ...(context?.referenceAudios || [])])
             : undefined,
+        videoAudioOnlyNodeIds: metadata?.videoAudioOnlyNodeIds?.length ? metadata.videoAudioOnlyNodeIds : undefined,
     };
 }
 

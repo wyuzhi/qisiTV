@@ -3,6 +3,8 @@ package bootstrap
 import (
 	"time"
 
+	"qisitv/backend/internal/localmount"
+
 	"github.com/gin-gonic/gin"
 )
 
@@ -25,9 +27,13 @@ type Config struct {
 	ListenAddr       string
 	LaunchToken      string
 	AutoMigrate      bool
-	ShutdownTimeout  time.Duration
-	RouterMiddleware []gin.HandlerFunc
-	OnBootPhase      func(phase, detail string)
+	ShutdownTimeout           time.Duration
+	RouterMiddleware          []gin.HandlerFunc
+	OnBootPhase               func(phase, detail string)
+	LocalMountAllowedRoots    []string
+	ResolveLocalMountDirToken localmount.DirTokenResolver
+	OpenCheckoutWindow        func(targetURL, title, returnOrigin string, onFailure func(string)) error
+	CloseCheckoutWindow       func()
 }
 
 func (c Config) withDefaults() Config {

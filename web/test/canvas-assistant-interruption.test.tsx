@@ -131,17 +131,16 @@ describe("撤销后的生成建议不再可用", () => {
     });
 });
 
-describe("技能标签只显示名称", () => {
-    const hash = "352590bd".repeat(8);
-    test("有名称时显示名称和版本", () => {
-        const html = render({ ...interrupted, skills: [{ skillId: "s1", versionId: "cc4bb169", contentHash: hash, skillName: "短剧资产分批流程", version: "1" }] });
-        expect(html).toContain("技能：短剧资产分批流程 · 1");
+test("历史对话继续显示原始消息与补充要求，不再附加技能标签", () => {
+    const contentHash = "352590bd".repeat(8);
+    const skill = { skillId: "s1", versionId: "cc4bb169", contentHash, skillName: "短剧资产分批流程", version: "1" };
+    const html = render({
+        ...interrupted,
+        skills: [skill],
+        supplementInputs: [{ message: "保留补充要求", skills: [{ ...skill, skillName: "口播精剪" }] }],
     });
-    test("名称不可识别时说明已移除，不显示标识", () => {
-        const html = render({ ...interrupted, skills: [{ skillId: "352590bd", versionId: "cc4bb169", contentHash: hash }],
-            supplementInputs: [{ message: "补充", skills: [{ skillId: "352590bd", versionId: "cc4bb169", contentHash: hash }] }] });
-        expect(html).toContain("技能：已移除的技能");
-        expect(html).not.toContain("352590bd");
-        expect(html).not.toContain("cc4bb169");
-    });
+    expect(html).toContain(interrupted.userText);
+    expect(html).toContain("保留补充要求");
+    expect(html).not.toContain("短剧资产分批流程");
+    expect(html).not.toContain("口播精剪");
 });

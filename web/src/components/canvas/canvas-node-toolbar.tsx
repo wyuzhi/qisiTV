@@ -1,13 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { App, Dropdown, Tooltip } from "antd";
 import type { MenuProps } from "antd";
 import { Camera, ChevronDown, ChevronRight, Clapperboard, Images, Maximize2, Scissors, Settings2, SlidersHorizontal, Sparkles, UserRound, WandSparkles } from "lucide-react";
 
+import { useGenerationCostEstimateState } from "@/components/generation/generation-cost-badge";
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { draftToFinalCostTarget, formatInlineCostEstimate } from "@/lib/generation-cost-estimate";
 import { resolveNodeToolbarPlacement, resolveToolbarTools, type NodeToolbarGroup, type ToolContext, type ToolbarHandlers } from "@/lib/canvas/tool-registry";
 import { subscribeCanvasGraphicsViewportPreview } from "@/lib/canvas/canvas-live-viewport";
 import { canQuickReferenceCanvasMediaNode } from "@/lib/canvas/canvas-node-semantics";
+import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import type { ImageSplitParams } from "@/lib/canvas/canvas-image-data";
 import { useCopyText } from "@/hooks/use-copy-text";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
@@ -29,6 +32,7 @@ type CanvasNodeToolbarProps = {
     onIncreaseFont: (node: CanvasNodeData) => void;
     onToggleDialog: (node: CanvasNodeData) => void;
     onAnnotate: (node: CanvasNodeData) => void;
+    onColorGrade?: (node: CanvasNodeData) => void;
     onGenerateImage: (node: CanvasNodeData) => void;
     onUpload: (node: CanvasNodeData) => void;
     onDownload: (node: CanvasNodeData) => void;
@@ -38,6 +42,7 @@ type CanvasNodeToolbarProps = {
     onPortraitTexture: (node: CanvasNodeData) => void;
     onCrop: (node: CanvasNodeData) => void;
     onSplit: (node: CanvasNodeData, params: ImageSplitParams) => void;
+    onMatting?: (node: CanvasNodeData) => void;
     onLayerSplit?: (node: CanvasNodeData) => void;
     onUpscale: (node: CanvasNodeData) => void;
     onSuperResolve: (node: CanvasNodeData) => void;
@@ -53,6 +58,9 @@ type CanvasNodeToolbarProps = {
     onTrimVideoSegments: (node: CanvasNodeData) => void;
     onDepthCapture: (node: CanvasNodeData) => void;
     onSubtitleErase: (node: CanvasNodeData, eraseType?: "subtitle" | "watermark" | "privacy") => void;
+    onStemSeparation?: (node: CanvasNodeData) => void;
+    onVideoDubbing?: (node: CanvasNodeData) => void;
+    onVideoTranslation?: (node: CanvasNodeData) => void;
     onSubtitles: (node: CanvasNodeData) => void;
     onTimeline: (node: CanvasNodeData) => void;
     extractingVideoFrames: boolean;
@@ -79,6 +87,7 @@ export function CanvasNodeToolbar({
     onIncreaseFont,
     onToggleDialog,
     onAnnotate,
+    onColorGrade,
     onGenerateImage,
     onUpload,
     onDownload,
@@ -88,6 +97,7 @@ export function CanvasNodeToolbar({
     onPortraitTexture,
     onCrop,
     onSplit,
+    onMatting,
     onLayerSplit,
     onUpscale,
     onSuperResolve,
@@ -103,6 +113,9 @@ export function CanvasNodeToolbar({
     onTrimVideoSegments,
     onDepthCapture,
     onSubtitleErase,
+    onStemSeparation,
+    onVideoDubbing,
+    onVideoTranslation,
     onSubtitles,
     onTimeline,
     extractingVideoFrames,
@@ -116,6 +129,7 @@ export function CanvasNodeToolbar({
     onQuickReference,
     workspaceMode = "professional",
 }: CanvasNodeToolbarProps) {
+    usePluginSlot("canvas.toolbar.nodeHover");
     const [openMenuId, setOpenMenuId] = useState<string | null>(null);
     const [containerWidth, setContainerWidth] = useState(1000);
     const [anchor, setAnchor] = useState<{ left: number; top: number } | null>(null);
@@ -206,7 +220,17 @@ export function CanvasNodeToolbar({
         };
     }, [anchor === null, containerRef, node, viewport.k, viewport.x, viewport.y]);
 
-    if (!node || !anchor || node.type === CanvasNodeType.Director || node.type === CanvasNodeType.Upscale || node.metadata?.directorSceneId) return null;
+    const draftToFinalTarget = useMemo(
+        () => (node && anchor && onDraftToFinal && !node.metadata?.directorSceneId ? draftToFinalCostTarget(node) : null),
+        [anchor, node, onDraftToFinal],
+    );
+    const { estimate: draftToFinalEstimate } = useGenerationCostEstimateState(draftToFinalTarget);
+    const draftToFinalCostDisplay = useMemo(
+        () => formatInlineCostEstimate(draftToFinalEstimate),
+        [draftToFinalEstimate],
+    );
+
+    if (!node || !anchor || node.type === CanvasNodeType.Script || node.type === CanvasNodeType.Director || node.type === CanvasNodeType.Upscale || node.metadata?.directorSceneId) return null;
 
     const isImage = node.type === CanvasNodeType.Image;
     const isVideo = node.type === CanvasNodeType.Video;
@@ -226,10 +250,12 @@ export function CanvasNodeToolbar({
         onUpload,
         onToggleFreeResize,
         onAnnotate,
+        onColorGrade,
         onMaskEdit,
         onEmotion,
         onPortraitTexture,
         onCrop,
+        onMatting,
         onLayerSplit,
         onUpscale,
         onSuperResolve,
@@ -270,6 +296,9 @@ export function CanvasNodeToolbar({
         onNodeCropVideo: onCrop,
         onNodeDepthCapture: onDepthCapture,
         onNodeSubtitleErase: onSubtitleErase,
+        onNodeStemSeparation: onStemSeparation ?? (() => {}),
+        onNodeVideoDubbing: onVideoDubbing ?? (() => {}),
+        onNodeVideoTranslation: onVideoTranslation ?? (() => {}),
         onNodeReversePrompt: onReversePrompt,
         onNodeToggleFreeResize: onToggleFreeResize,
         onNodeSubtitles: onSubtitles,
@@ -317,7 +346,7 @@ export function CanvasNodeToolbar({
             onClick: () => tool.run(nodeHoverCtx),
         };
     });
-    const storageOnlyImageTools = hasStorageOnlyImage ? imageTools.filter((tool) => tool.id === "angle" || tool.id === "layerSplit") : [];
+    const storageOnlyImageTools = hasStorageOnlyImage ? imageTools.filter((tool) => tool.id === "angle" || tool.id === "lighting" || tool.id === "colorGrade" || tool.id === "matting" || tool.id === "layerSplit") : [];
     const activeImageTools = hasImage ? imageTools : storageOnlyImageTools;
     const allTools: ToolbarTool[] = activeImageTools.length && !simpleMode ? [...registryToolbarTools, ...activeImageTools] : registryToolbarTools;
     const compact = containerWidth < 640;
@@ -325,12 +354,17 @@ export function CanvasNodeToolbar({
     const inGroup = (group: NodeToolbarGroup) => allTools.filter((tool) => tool.group === group).sort(compareToolbarTools);
     const primary = inGroup("primary");
     const primaryTools = narrow ? primary.slice(0, 1) : primary;
-    // Image nodes use a deliberately small, stable action hierarchy. Keep the
-    // underlying handlers/tool definitions intact, but only expose the actions
-    // that belong to the four image workflows in the primary dock.
+    // Image nodes use a deliberately small, stable action hierarchy:
+    // 画质提升 | 局部重绘 | 基础编辑（裁切/标注/调色）| 图片调整（表情/角度/打光）| 图片工具 | 图片设置
     const imagePrimaryTools = primary.filter((tool) => tool.id === "maskEdit");
     const portraitTools = inGroup("portrait");
     const viewpointLightingTools = [...inGroup("viewpoint"), ...inGroup("lighting")];
+    const imageBasicEditTools = isImage
+        ? ["crop", "annotation", "colorGrade"].flatMap((id) => {
+            const tool = allTools.find((entry) => entry.id === id);
+            return tool ? [tool] : [];
+        })
+        : [];
     const imageAdjustmentTools = isImage ? [
         { id: "emotion", label: "表情调整" },
         { id: "angle", label: "角度调整" },
@@ -342,14 +376,15 @@ export function CanvasNodeToolbar({
     const panoramaTools = compact || isImage ? [] : inGroup("panorama");
     const processTools = compact
         ? [
+            ...imageBasicEditTools,
             ...[...portraitTools, ...viewpointLightingTools]
                 .filter((tool) => !imageAdjustmentTools.some((adjustment) => adjustment.id === tool.id)),
             ...inGroup("panorama"),
-            ...inGroup("process"),
+            ...inGroup("process").filter((tool) => !imageBasicEditTools.some((basic) => basic.id === tool.id)),
             ...(isImage ? allTools.filter((tool) => tool.id === "reversePrompt") : []),
         ]
         : isImage
-          ? [...inGroup("process").filter((tool) => ["crop", "annotation", "layerSplit", "split"].includes(tool.id)), ...allTools.filter((tool) => tool.id === "reversePrompt")]
+          ? [...inGroup("process").filter((tool) => ["matting", "layerSplit", "split"].includes(tool.id)), ...allTools.filter((tool) => tool.id === "reversePrompt")]
           : inGroup("process");
     const allWorkspaceTools = inGroup("workspace");
     const workspaceTools = narrow ? [] : allWorkspaceTools;
@@ -417,14 +452,19 @@ export function CanvasNodeToolbar({
                 {isVideo ? (
                     <>
                         {canDraftToFinal && onDraftToFinal ? (
-                            <NodeDockToolButton tool={{
-                                id: "draft-to-final",
-                                label: "转 1080P 成片",
-                                icon: <UpscaleToolbarIcon />,
-                                group: "process",
-                                order: 0,
-                                onClick: () => onDraftToFinal(node),
-                            }} showTooltip={false} />
+                            <NodeDockToolButton
+                                tool={{
+                                    id: "draft-to-final",
+                                    label: "转 1080P 成片",
+                                    description: draftToFinalCostDisplay?.tooltip || "样片精修仅支持输出 1080P，点击后先确认费用再开始生成",
+                                    icon: <UpscaleToolbarIcon />,
+                                    group: "process",
+                                    order: 0,
+                                    onClick: () => onDraftToFinal(node),
+                                }}
+                                badge={draftToFinalCostDisplay?.label}
+                                showTooltip
+                            />
                         ) : null}
                         <NodeDockToolButton tool={qualityEnhancementTool} showTooltip={false} />
                         {videoSections.inlineKeyframeTools.length ? (
@@ -492,11 +532,21 @@ export function CanvasNodeToolbar({
                         {panoramaTools.map((tool) => (
                             <NodeDockToolButton key={tool.id} tool={tool} />
                         ))}
+                        {!compact && imageBasicEditTools.length > 0 ? (
+                            <NodeDockMenuButton
+                                menuId="image-basic-edit"
+                                label="基础编辑"
+                                icon={<SlidersHorizontal className="size-3.5" />}
+                                tools={imageBasicEditTools}
+                                openMenuId={openMenuId}
+                                onOpenChange={handleMenuOpenChange}
+                            />
+                        ) : null}
                         {imageAdjustmentTools.length > 0 ? (
                             <NodeDockMenuButton
                                 menuId="image-adjustments"
                                 label="图片调整"
-                                icon={<SlidersHorizontal className="size-3.5" />}
+                                icon={<WandSparkles className="size-3.5" />}
                                 tools={imageAdjustmentTools}
                                 openMenuId={openMenuId}
                                 onOpenChange={handleMenuOpenChange}
@@ -534,24 +584,29 @@ export function CanvasNodeToolbar({
 }
 
 function UpscaleToolbarIcon() {
-    return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    return <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d="M6 2H3a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-3" />
         <path d="M9 2h5v5M14 2 7 9" />
     </svg>;
 }
 
-function NodeDockToolButton({ tool, iconOnly = false, showTooltip = true }: { tool: ToolbarTool; iconOnly?: boolean; showTooltip?: boolean }) {
+function NodeDockToolButton({ tool, iconOnly = false, showTooltip = true, badge }: { tool: ToolbarTool; iconOnly?: boolean; showTooltip?: boolean; badge?: string }) {
     const button = (
         <button
             type="button"
             className={`aceternity-dock-command is-labeled pointer-events-auto inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[var(--dock-item-radius)] px-2.5 outline-none ${tool.active ? "is-active" : ""} ${tool.danger ? "is-danger" : ""}`}
-            aria-label={tool.label}
+            aria-label={badge ? `${tool.label}（${badge}）` : tool.label}
             aria-pressed={tool.active}
             disabled={tool.disabled}
             onClick={tool.onClick}
         >
             <span className="grid size-3.5 shrink-0 place-items-center">{tool.icon}</span>
             {!iconOnly ? <span className="inline-flex h-4 items-center whitespace-nowrap text-[var(--fs-label)] font-medium leading-none">{tool.label}</span> : null}
+            {!iconOnly && badge ? (
+                <span data-testid={`${tool.id}-cost`} className="inline-flex h-4 items-center whitespace-nowrap text-[var(--fs-label)] font-normal leading-none tabular-nums text-[var(--user-ink-muted)]">
+                    {badge}
+                </span>
+            ) : null}
         </button>
     );
     return showTooltip ? <Tooltip title={tool.description ? `${tool.label}：${tool.description}` : tool.label}>{button}</Tooltip> : button;

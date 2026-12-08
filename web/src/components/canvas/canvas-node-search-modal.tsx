@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useState, type KeyboardEvent } from "react";
-import { Input, Modal } from "antd";
+import { Input } from "antd";
+import { AppModal } from "@/components/ui/product/app-modal";
 import { AudioLines, BookOpenText, Clock3, FileText, Image, Pencil, Search, Video } from "lucide-react";
 
 import { CachedResourceImage } from "@/components/cached-resource-image";
@@ -40,7 +41,7 @@ export function CanvasNodeSearchModal({ open, nodes, onClose, onFocus }: { open:
     };
 
     return (
-        <Modal
+        <AppModal
             title="搜索画布节点"
             open={open}
             footer={null}
@@ -48,7 +49,6 @@ export function CanvasNodeSearchModal({ open, nodes, onClose, onFocus }: { open:
             onCancel={onClose}
             afterClose={() => { setQuery(""); setActiveIndex(0); }}
             styles={{ body: { paddingTop: 8 } }}
-            centered
         >
             <Input
                 autoFocus
@@ -77,7 +77,7 @@ export function CanvasNodeSearchModal({ open, nodes, onClose, onFocus }: { open:
                     />
                 )) : <WorkspaceState icon="canvas" compact title="没有匹配节点" description="换一个节点、章节、镜头、模型或标签继续搜索。" />}
             </div>
-        </Modal>
+        </AppModal>
     );
 }
 

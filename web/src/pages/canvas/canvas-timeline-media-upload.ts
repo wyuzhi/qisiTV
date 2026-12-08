@@ -4,9 +4,10 @@ import { uploadNodeTitle, uploadNodeType } from "@/lib/canvas/canvas-file-upload
 import { videoMetadata } from "@/lib/canvas/canvas-generation-task-sync";
 import { fitNodeSize, VIDEO_NODE_MAX_SIZE } from "@/lib/canvas/canvas-node-size";
 import { isLocalRuntimeMode } from "@/lib/runtime-mode";
-import { getResource, resourceFileUrl, resourceStorageKey } from "@/services/api/resources";
-import { uploadMediaFile } from "@/services/file-storage";
+import { getResource, resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey } from "@/services/api/resources";
+import { deleteStoredMedia, uploadMediaFile } from "@/services/file-storage";
 import { uploadImage } from "@/services/image-storage";
+import { usesNativeLocalResourceStore } from "@/services/workspace-resource-storage";
 import { CanvasNodeType, type CanvasNodeData, type Position } from "@/types/canvas";
 import type { TimelineDirectMedia } from "@/types/timeline";
 
@@ -211,6 +212,12 @@ export async function createCanvasVideoNodeFromBlob(params: {
         const localRuntime = isLocalRuntimeMode();
         progress.update(localRuntime ? "保存合成结果到本地资源目录" : "上传到服务器并同步资源", 2);
         const video = await uploadMediaFile(blob, "video");
+        if (usesNativeLocalResourceStore() && (video.pendingRemoteUpload || !resourceIdFromStorageKey(video.storageKey) || video.url.startsWith("blob:"))) {
+            if (video.storageKey && !resourceIdFromStorageKey(video.storageKey)) {
+                await deleteStoredMedia([video.storageKey]).catch(() => undefined);
+            }
+            throw new Error(video.remoteUploadError?.trim() || "合成视频保存到本地资源目录失败，请重试");
+        }
         if (!guard.alive()) return null;
         progress.update("更新画布节点", 3);
         const size = fitNodeSize(video.width || 1280, video.height || 720, VIDEO_NODE_MAX_SIZE.width, VIDEO_NODE_MAX_SIZE.height);

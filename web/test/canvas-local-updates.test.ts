@@ -65,8 +65,6 @@ test("only actual custom content depends on the page renderer; workflow slots ke
     expect(usesCanvasCustomNodeContent({ ...node, type: CanvasNodeType.Config })).toBe(true);
     expect(usesCanvasCustomNodeContent({ ...node, metadata: { workflowSlot: {} as never } })).toBe(true);
     expect(usesCanvasCustomNodeContent({ ...node, metadata: { reusableWorkflow: {} as never } })).toBe(true);
-    expect(usesCanvasCustomNodeContent({ ...node, metadata: { workflowKind: "styleboard" } })).toBe(true);
-    const story = { ...node, metadata: { workflowKind: "story_input" as const } };
-    expect(usesCanvasCustomNodeContent(story)).toBe(true);
-    expect(usesCanvasCustomNodeContent(story, true)).toBe(false);
+    expect(usesCanvasCustomNodeContent({ ...node, metadata: { workflowKind: "character", characterAssetId: "char-1" } })).toBe(true);
+    expect(usesCanvasCustomNodeContent({ ...node, metadata: { workflowKind: "styleboard" } })).toBe(false);
 });

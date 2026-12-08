@@ -64,6 +64,9 @@ func (c *Terminal) MarkPreparationFailure(task *model.Task, stage string, err er
 	if terminalErr := c.markTerminalState(task); terminalErr != nil {
 		return errors.Join(err, terminalErr)
 	}
+	if c.logger != nil {
+		_ = c.logger.Log(task.UserID, task.ID, "error", stage, task.Error)
+	}
 	return err
 }
 

@@ -4,7 +4,7 @@ import { App, ConfigProvider } from "antd";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CanvasNodePromptPanel } from "@/components/canvas/canvas-node-prompt-panel";
 import { getAntThemeConfig } from "@/lib/app-theme";
-import { buildGenerationConfig, canvasVideoOperationPreference, preferredMediaGeneratorMetadata } from "@/lib/canvas/canvas-generation-config";
+import { buildGenerationConfig, canvasVideoOperationPreference, newCanvasMediaGeneratorMetadata } from "@/lib/canvas/canvas-generation-config";
 import { buildCanvasResourceReferences } from "@/lib/canvas/canvas-resource-references";
 import { defaultModelCapabilityConfig } from "@/lib/model-capabilities";
 import { createModelChannel, defaultConfig, useConfigStore } from "@/stores/use-config-store";
@@ -18,7 +18,7 @@ const channel = createModelChannel({ id: "fixture", name: "Fixture", baseUrl: "h
 channel.modelProfiles = channel.models.map((model) => {
     const capabilityConfig = defaultModelCapabilityConfig(mode === "image" ? "openai-image" : "openai-videos");
     capabilityConfig.image!.size = { parameter: "size", values: ["1:1", "16:9"], default: "1:1", allowCustom: false };
-    capabilityConfig.video!.ratios = model.endsWith("-a") ? ["16:9", "9:16"] : ["9:16"];
+    capabilityConfig.video!.ratios = model.endsWith("-a") ? ["1:1", "3:4", "16:9", "9:16", "4:3"] : ["9:16"];
     capabilityConfig.video!.defaultRatio = "9:16";
     capabilityConfig.video!.duration = { selection: "enum", values: [5, 10], default: 5 };
     if (useVideoReferences) {
@@ -76,7 +76,7 @@ function Harness() {
             <CanvasNodePromptPanel projectId="fixture" node={node} isRunning={false} onPromptChange={() => {}} onConfigChange={(_id, patch) => setNode(current => ({ ...current, metadata: { ...current.metadata, ...patch } }))} mentionReferences={buildCanvasResourceReferences(referenceNodes, referenceConnections, node.id)} referenceNodes={referenceNodes} referenceConnections={referenceConnections} onGenerate={onGenerate} />
         </section>
         {useVideoReferences && <button onClick={() => setNode((current) => ({ ...initial, id: current.id + "-next" }))}>Open fresh video node</button>}
-        <button onClick={() => setNext({ ...initial, id: "next", metadata: preferredMediaGeneratorMetadata(config, mode) })}>New node</button>
+        <button onClick={() => setNext({ ...initial, id: "next", metadata: newCanvasMediaGeneratorMetadata(config, mode) })}>New node</button>
         <output data-testid="current-config">{JSON.stringify(buildGenerationConfig(config, node, mode))}</output>
         <output data-testid="next-config">{next ? JSON.stringify(buildGenerationConfig(config, next, mode)) : ""}</output>
         <output data-testid="preferences">{JSON.stringify(preferences[mode])}</output>

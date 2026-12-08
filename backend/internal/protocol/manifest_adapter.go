@@ -31,6 +31,9 @@ func (a manifestAdapter) BuildCreate(_ context.Context, c RequestContext) (Reque
 	if err := validateManifestRequest(a.manifest.Validations, c.Request, variables, workflow); err != nil {
 		return RequestSpec{}, err
 	}
+	if err := ValidateConsumedRequestInputs(a.manifest.Metadata, c.Request); err != nil {
+		return RequestSpec{}, err
+	}
 	spec, err := buildManifestOperation(a.manifest.Create, a.manifest.Auth, c.Request, "", variables, workflow)
 	if err != nil {
 		return RequestSpec{}, err

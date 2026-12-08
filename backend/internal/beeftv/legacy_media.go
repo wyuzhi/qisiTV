@@ -17,9 +17,6 @@ func (c *MediaClient) LegacyJSON(ctx context.Context, method, path string, body,
 		return err
 	}
 	req.Header.Del(MediaProtocolHeader)
-	if method == http.MethodGet && (strings.HasPrefix(path, "/videos/") || strings.HasPrefix(path, "/video/generations/")) {
-		req.Header.Set("X-Beeftv-Video-Delivery", "direct")
-	}
 	data, _, err := c.send(req, 4<<20)
 	if len(data) > 0 && target != nil {
 		if decodeErr := json.Unmarshal(data, target); decodeErr != nil && err == nil {

@@ -10,6 +10,7 @@ import (
 // attached to a built-in assistant message.
 type AssistantAttachment struct {
 	ResourceID string   `json:"resourceId"`
+	MentionID  string   `json:"mentionId,omitempty"`
 	Kind       string   `json:"kind"`
 	Name       string   `json:"name"`
 	MimeType   string   `json:"mimeType"`

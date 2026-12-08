@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode, type SyntheticEvent } from "react";
-import { Maximize2, Minimize2, Pause, Play, Volume2, VolumeX, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type SyntheticEvent } from "react";
+import { createPortal } from "react-dom";
+import { Maximize2, Minimize2, Pause, Play, Sparkles, Volume2, VolumeX, X } from "lucide-react";
 
 import { useVideoAudioTrack } from "@/hooks/use-video-audio-track";
+import { formatVideoTimestampLabel } from "@/lib/canvas/canvas-video-timestamp";
 import { isUndecodableVideoTrack, isVideoSpaceShortcutIgnoredTarget, normalizeVideoPlayerMimeType } from "@/lib/video-player-policy";
+import { CanvasAssistantReworkBubble } from "./canvas-assistant-rework-bubble";
 
 type FullscreenDocument = Document & {
     webkitFullscreenElement?: Element | null;
@@ -29,6 +32,7 @@ export type CanvasNodeVideoPlayerProps = {
     onPlay?: () => void;
     onError?: () => void;
     onFirstFramePresented?: () => void;
+    onAskAssistantAtTime?: (seconds: number, instruction?: string, options?: { autoSend?: boolean }) => void;
 };
 
 /**
@@ -105,9 +109,12 @@ export function CanvasNodeVideoPlayer({
     onPlay,
     onError,
     onFirstFramePresented,
+    onAskAssistantAtTime,
 }: CanvasNodeVideoPlayerProps) {
     const rootRef = useRef<HTMLDivElement>(null);
     const videoRef = useRef<HTMLVideoElement>(null);
+    const reworkButtonRef = useRef<HTMLButtonElement>(null);
+    const reworkBubbleContainerRef = useRef<HTMLDivElement>(null);
     const firstSourceRef = useRef<string | null>(null);
     const firstFrameRequestedRef = useRef(false);
     const autoPlayAttemptedRef = useRef(false);
@@ -121,10 +128,50 @@ export function CanvasNodeVideoPlayer({
     const [duration, setDuration] = useState(0);
     const [userMuted, setUserMuted] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
+    const [reworkTime, setReworkTime] = useState<number | null>(null);
+    const [reworkPosition, setReworkPosition] = useState<{ left: number; top: number } | null>(null);
+
+    useLayoutEffect(() => {
+        if (reworkTime === null) {
+            setReworkPosition(null);
+            return;
+        }
+        const updatePosition = () => {
+            const anchor = reworkButtonRef.current ?? rootRef.current;
+            if (!anchor) return;
+            const anchorRect = anchor.getBoundingClientRect();
+            const bubbleRect = reworkBubbleContainerRef.current?.getBoundingClientRect();
+            const width = bubbleRect?.width || 340;
+            const height = bubbleRect?.height || 108;
+            const rawLeft = anchorRect.left + anchorRect.width / 2 - width / 2;
+            const left = Math.max(12, Math.min(window.innerWidth - width - 12, rawLeft));
+            const aboveTop = anchorRect.top - height - 10;
+            const top = aboveTop >= 12 ? aboveTop : Math.min(window.innerHeight - height - 12, anchorRect.bottom + 10);
+            setReworkPosition({ left, top });
+        };
+        updatePosition();
+        window.addEventListener("resize", updatePosition);
+        window.addEventListener("scroll", updatePosition, true);
+        return () => {
+            window.removeEventListener("resize", updatePosition);
+            window.removeEventListener("scroll", updatePosition, true);
+        };
+    }, [reworkTime]);
 
     const normalizedType = normalizeVideoPlayerMimeType(mimeType);
-    const { noAudio, probeVideoAudio } = useVideoAudioTrack(src, hasAudio);
+    const { detectedHasAudio, noAudio, probeVideoAudio } = useVideoAudioTrack(src, hasAudio);
     const effectiveMuted = noAudio || userMuted;
+
+    useEffect(() => {
+        const video = videoRef.current;
+        if (!video) return;
+        if (!effectiveMuted && video.volume === 0) {
+            video.volume = 1;
+        }
+        if (video.muted !== effectiveMuted) {
+            video.muted = effectiveMuted;
+        }
+    }, [effectiveMuted, src, normalizedType]);
 
     const tryInitialAutoPlay = (video: HTMLVideoElement) => {
         if (!autoPlay || autoPlayAttemptedRef.current) return;
@@ -151,6 +198,7 @@ export function CanvasNodeVideoPlayer({
         setPlaying(false);
         setCurrentTime(0);
         setDuration(0);
+        setReworkTime(null);
         firstFrameRequestedRef.current = false;
         autoPlayAttemptedRef.current = false;
         deferredAutoPlayRef.current = false;
@@ -348,9 +396,29 @@ export function CanvasNodeVideoPlayer({
                     setPlaying(true);
                     callbacksRef.current.onPlay?.();
                 }}
+                onPlaying={(event) => {
+                    if (detectedHasAudio === undefined) {
+                        probeVideoAudio(event.currentTarget, { elementOnly: true });
+                    }
+                }}
                 onPause={() => setPlaying(false)}
                 onEnded={() => setPlaying(false)}
-                onTimeUpdate={(event) => setCurrentTime(event.currentTarget.currentTime)}
+                onTimeUpdate={(event) => {
+                    const video = event.currentTarget;
+                    setCurrentTime(video.currentTime);
+                    if (detectedHasAudio === undefined) {
+                        probeVideoAudio(video, { elementOnly: true });
+                    }
+                }}
+                onVolumeChange={(event) => {
+                    const video = event.currentTarget;
+                    if (noAudio) {
+                        if (!video.muted) video.muted = true;
+                        return;
+                    }
+                    const domMuted = video.muted || video.volume === 0;
+                    setUserMuted((prev) => (prev === domMuted ? prev : domMuted));
+                }}
                 onDurationChange={(event) => {
                     const next = event.currentTarget.duration;
                     if (Number.isFinite(next) && next > 0) setDuration(next);
@@ -375,6 +443,26 @@ export function CanvasNodeVideoPlayer({
                 >
                     <X className="size-4" />
                 </button>
+            ) : null}
+            {reworkTime !== null && onAskAssistantAtTime && typeof document !== "undefined" ? createPortal(
+                <div
+                    ref={reworkBubbleContainerRef}
+                    className="fixed z-[var(--z-popover,1060)]"
+                    style={reworkPosition ? { left: reworkPosition.left, top: reworkPosition.top } : { left: 12, top: 12, visibility: "hidden" }}
+                >
+                    <CanvasAssistantReworkBubble
+                        title={`修改 ${formatVideoTimestampLabel(reworkTime)} 附近`}
+                        placeholder="描述这里想怎么调整，回车直接发送…"
+                        className="w-[min(340px,calc(100vw-24px))]"
+                        onClose={() => setReworkTime(null)}
+                        onSubmit={(instruction, options) => {
+                            const locked = reworkTime;
+                            setReworkTime(null);
+                            onAskAssistantAtTime(locked, instruction, options);
+                        }}
+                    />
+                </div>,
+                document.body,
             ) : null}
             <div
                 role="group"
@@ -414,6 +502,29 @@ export function CanvasNodeVideoPlayer({
                         if (video && Number.isFinite(next)) video.currentTime = next;
                     }}
                 />
+                {onAskAssistantAtTime ? (
+                    <button
+                        ref={reworkButtonRef}
+                        type="button"
+                        aria-label={`让助手修改 ${formatVideoClock(currentTime)} 附近`}
+                        aria-expanded={reworkTime !== null}
+                        title={`让助手修改此处 (${formatVideoClock(currentTime)})`}
+                        className={`grid size-7 shrink-0 place-items-center rounded-full text-white/95 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-white ${reworkTime !== null ? "bg-white/28" : "bg-white/14 hover:bg-white/25"}`}
+                        onClick={() => {
+                            if (reworkTime !== null) {
+                                setReworkTime(null);
+                                return;
+                            }
+                            const video = videoRef.current;
+                            if (video && !video.paused) video.pause();
+                            const time = video?.currentTime ?? currentTime;
+                            if (isFullscreen) exitFullscreen();
+                            setReworkTime(time);
+                        }}
+                    >
+                        <Sparkles className="size-3.5" aria-hidden="true" />
+                    </button>
+                ) : null}
                 <button
                     type="button"
                     aria-label={effectiveMuted ? "取消静音" : "静音"}
@@ -422,7 +533,13 @@ export function CanvasNodeVideoPlayer({
                     className="grid size-7 shrink-0 place-items-center rounded-full text-white/90 hover:bg-white/15 disabled:cursor-not-allowed disabled:opacity-40 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
                     onClick={() => {
                         if (noAudio) return;
-                        setUserMuted((prev) => !prev);
+                        const nextMuted = !userMuted;
+                        const video = videoRef.current;
+                        if (video) {
+                            if (!nextMuted && video.volume === 0) video.volume = 1;
+                            video.muted = nextMuted;
+                        }
+                        setUserMuted(nextMuted);
                     }}
                 >
                     {effectiveMuted ? <VolumeX className="size-3.5" /> : <Volume2 className="size-3.5" />}

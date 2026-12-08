@@ -130,21 +130,6 @@ func isCloudTranscriptionBody(raw json.RawMessage) bool {
 	return cloudTranscriptionModel(raw) != ""
 }
 
-func mediaReviewTargetDigest(canvasID, nodeID, assetID, resourceID, mode string, startMs, endMs int64) string {
-	m := strings.ToLower(strings.TrimSpace(mode))
-	if m == "" {
-		m = "video"
-	}
-	return ComputeApprovalTargetDigest("media.review", canvasID, nil, map[string]any{
-		"nodeId":     strings.TrimSpace(nodeID),
-		"assetId":    strings.TrimSpace(assetID),
-		"resourceId": strings.TrimSpace(resourceID),
-		"mode":       m,
-		"startMs":    startMs,
-		"endMs":      endMs,
-	})
-}
-
 func cloudTranscribeTargetDigest(canvasID, tool, modelName string) string {
 	return ComputeApprovalTargetDigest("business.call", canvasID, nil, map[string]any{
 		"tool":  strings.TrimSpace(tool),
@@ -225,7 +210,7 @@ func EvaluatePaidToolPrecheckInTx(
 			if err := json.Unmarshal(rawDoc, &doc); err != nil {
 				return ToolPrecheckResult{Decision: "deny", Reason: "invalid_canvas", Message: "画布内容无法解析"}, nil
 			}
-			targets, err := GenerationTargets(domain, doc, nodeIDs)
+			targets, err := GenerationTargetsForUser(domain, userID, doc, nodeIDs, ExternalAssetResolverForTurn(tx, userID, turnID))
 			if err != nil {
 				opErr := AsError(err)
 				return ToolPrecheckResult{Decision: "deny", Reason: opErr.Reason, Message: opErr.Message}, nil
@@ -252,6 +237,28 @@ func EvaluatePaidToolPrecheckInTx(
 					}
 				}
 			}
+			// Fail fast before popping an approval card if any target node cannot be
+			// accepted by submit/regenerate (e.g. already has a succeeded or running task).
+			if tx != nil {
+				blockedNodeID, alreadyCompleted, checkErr := CheckGenerationNodesReleasableInTx(tx, userID, doc, targets, opName == "canvas.generation.regenerate")
+				if checkErr != nil {
+					return ToolPrecheckResult{Decision: "deny", Reason: "precheck_failed", Message: "检查节点生成状态失败"}, nil
+				}
+				if blockedNodeID != "" {
+					if opName == "canvas.generation.submit" && alreadyCompleted {
+						return ToolPrecheckResult{
+							Decision: "deny",
+							Reason:   "generation_task_exists",
+							Message:  fmt.Sprintf("节点 %s 已有已完成的生成结果，canvas.generation.submit 不会覆盖已完成节点；如需原地重做请改用 canvas.generation.regenerate，或新建节点", blockedNodeID),
+						}, nil
+					}
+					return ToolPrecheckResult{
+						Decision: "deny",
+						Reason:   "generation_task_exists",
+						Message:  fmt.Sprintf("节点 %s 已关联进行中或待结算的生成任务，请先等待或查询原任务，勿重复提交", blockedNodeID),
+					}, nil
+				}
+			}
 			nodes := map[string]map[string]any{}
 			for _, v := range canvasNodes(doc) {
 				if n, ok := v.(map[string]any); ok {
@@ -271,30 +278,8 @@ func EvaluatePaidToolPrecheckInTx(
 		}
 
 	case "media.review":
-		var args struct {
-			CanvasID   string `json:"canvasId"`
-			NodeID     string `json:"nodeId"`
-			AssetID    string `json:"assetId"`
-			ResourceID string `json:"resourceId"`
-			StartMs    int64  `json:"startMs"`
-			EndMs      int64  `json:"endMs"`
-			Mode       string `json:"mode"`
-		}
-		_ = json.Unmarshal(req.Params, &args)
-		if strings.TrimSpace(args.CanvasID) != "" {
-			canvasID = strings.TrimSpace(args.CanvasID)
-		}
-		kinds = []string{model.MandateKindMediaReview}
-		unquotedCount = 1
-		targetDigest = mediaReviewTargetDigest(canvasID, args.NodeID, args.AssetID, args.ResourceID, args.Mode, args.StartMs, args.EndMs)
-		modeLabel := "视频"
-		switch strings.ToLower(strings.TrimSpace(args.Mode)) {
-		case "audio":
-			modeLabel = "音频"
-		case "image":
-			modeLabel = "图片"
-		}
-		summary = "调用多模态审片模型检查" + modeLabel + "片段"
+		// 审片子模型按 token 计费，与主对话模型同等对待，免审批且不占用制作预算包。
+		return ToolPrecheckResult{Decision: "allow", Reason: "no_approval_required"}, nil
 
 	case "media.transcribe":
 		var args struct {

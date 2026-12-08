@@ -10,12 +10,13 @@ import (
 )
 
 type EnabledPackageView struct {
-	ID         string   `json:"id"`
-	Name       string   `json:"name"`
-	Version    string   `json:"version"`
-	PackageDir string   `json:"packageDir"`
-	SkillDirs  []string `json:"skillDirs,omitempty"`
-	Client     string   `json:"client,omitempty"`
+	ID            string   `json:"id"`
+	Name          string   `json:"name"`
+	Version       string   `json:"version"`
+	PackageDir    string   `json:"packageDir"`
+	PackageSHA256 string   `json:"packageSha256,omitempty"`
+	SkillDirs     []string `json:"skillDirs,omitempty"`
+	Client        string   `json:"client,omitempty"`
 }
 
 type MarketPluginItem struct {
@@ -215,12 +216,13 @@ func (c *Runtime) EnabledPackages() []EnabledPackageView {
 		var manifest protocol.Manifest
 		_ = json.Unmarshal(record.Raw, &manifest)
 		items = append(items, EnabledPackageView{
-			ID:         record.Metadata.ID,
-			Name:       record.Metadata.Name,
-			Version:    record.Metadata.Version,
-			PackageDir: record.PackageDir,
-			SkillDirs:  cloneStringSlice(record.SkillDirs),
-			Client:     manifest.Client,
+			ID:            record.Metadata.ID,
+			Name:          record.Metadata.Name,
+			Version:       record.Metadata.Version,
+			PackageDir:    record.PackageDir,
+			PackageSHA256: record.PackageSHA256,
+			SkillDirs:     cloneStringSlice(record.SkillDirs),
+			Client:        manifest.Client,
 		})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })

@@ -1,6 +1,6 @@
 import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { http } from "@/services/api/request";
-import type { ModelProtocolDefinition, ModelProtocolWorkflow, ProtocolCapability } from "@/lib/model-protocols";
+import { setRuntimeProtocolDefinitions, type ModelProtocolDefinition, type ModelProtocolWorkflow, type ProtocolCapability, type ProtocolConsumedInputs } from "@/lib/model-protocols";
 
 type PluginProviderCatalogItem = {
     id: string;
@@ -23,7 +23,39 @@ type PluginProviderCatalogItem = {
     // 这一版已经不再附带、只为已保存的配置保留的接口：照常执行，但不再给新的选择。
     retired?: boolean;
     workflows?: ModelProtocolWorkflow[];
+    consumedInputs?: ProtocolConsumedInputs;
 };
+
+let catalogRefreshInFlight: Promise<ModelProtocolDefinition[]> | null = null;
+let catalogRefreshEpoch = 0;
+
+// Refreshes the runtime protocol catalog (including AST-derived consumedInputs)
+// without latching failures or keeping superseded responses after plugin changes.
+export function refreshRuntimeProtocolCatalog(): Promise<ModelProtocolDefinition[]> {
+    const requestedEpoch = ++catalogRefreshEpoch;
+    if (catalogRefreshInFlight) {
+        return catalogRefreshInFlight.finally(() => undefined).then(() => {
+            if (requestedEpoch === catalogRefreshEpoch) {
+                return refreshRuntimeProtocolCatalog();
+            }
+            return catalogRefreshInFlight ?? [];
+        });
+    }
+    const run = http
+        .get<{ providers: PluginProviderCatalogItem[] }>("/plugins/catalog", { params: { scope: "user.custom-channel" } })
+        .then((result) => {
+            const definitions = result.providers.filter((item) => item.enabled && !item.unavailableReason).flatMap((item) => toProviderDefinitions(item));
+            setRuntimeProtocolDefinitions(definitions);
+            return definitions;
+        })
+        .finally(() => {
+            if (catalogRefreshInFlight === run) {
+                catalogRefreshInFlight = null;
+            }
+        });
+    catalogRefreshInFlight = run;
+    return run;
+}
 
 export async function fetchPluginProviderCatalog(scope: string, capability?: ProtocolCapability) {
     if (isBrowserWorkspace() && scope === "user.custom-channel") {
@@ -32,7 +64,11 @@ export async function fetchPluginProviderCatalog(scope: string, capability?: Pro
     try {
         const result = await http.get<{ providers: PluginProviderCatalogItem[] }>("/plugins/catalog", { params: { scope, capability } });
         // 退役接口留在列表里只为认出已保存的选择；enabled 为 false，选择器不会再列出它。
-        return result.providers.filter((item) => item.enabled && !item.unavailableReason).flatMap((item) => toProviderDefinitions(item, capability));
+        const definitions = result.providers.filter((item) => item.enabled && !item.unavailableReason).flatMap((item) => toProviderDefinitions(item, capability));
+        if (scope === "user.custom-channel" && !capability) {
+            setRuntimeProtocolDefinitions(definitions);
+        }
+        return definitions;
     } catch (error) {
         // The local desktop profile can run without the optional plugin center.
         // Keep the built-in OpenAI-compatible protocols available so a custom
@@ -54,7 +90,7 @@ const BUILTIN_OPENAI_PROTOCOLS: ModelProtocolDefinition[] = [
     { value: "chat-completion", label: "OpenAI Chat Completions", vendor: "OpenAI", description: "OpenAI 标准对话接口，适用于多数兼容服务与中转站。", capability: "text", create: "POST /v1/chat/completions", contentType: "application/json", media: "内置协议", baseUrl: "https://api.openai.com", enabled: true },
     { value: "openai-response", label: "OpenAI Responses", vendor: "OpenAI", description: "OpenAI 新版 Responses 文本接口，支持推理与工具调用。", capability: "text", create: "POST /v1/responses", contentType: "application/json", media: "内置协议", baseUrl: "https://api.openai.com", enabled: true },
     { value: "openai-image", label: "OpenAI Images", vendor: "OpenAI", description: "OpenAI 标准图像生成与编辑接口，适用于多数兼容出图服务。", capability: "image", create: "POST /v1/images/generations", contentType: "application/json", media: "内置协议", baseUrl: "https://api.openai.com", enabled: true },
-    { value: "newapi", label: "OpenAI Videos", vendor: "OpenAI compatible", description: "OpenAI 兼容视频异步接口（/v1/videos）。", capability: "video", create: "POST /v1/videos", poll: "GET /v1/videos/{task_id}", contentType: "multipart/form-data", media: "内置协议", baseUrl: "https://api.openai.com", enabled: true },
+    { value: "newapi", aliases: ["openai-video", "openai-videos"], label: "OpenAI Videos", vendor: "OpenAI compatible", description: "OpenAI 兼容视频异步接口（/v1/videos）。", capability: "video", create: "POST /v1/videos", poll: "GET /v1/videos/{task_id}", contentType: "multipart/form-data", media: "内置协议", baseUrl: "https://api.openai.com", enabled: true },
 ];
 
 // 一个接口能做几种生成（比如 ComfyUI 同时出图、视频、音频），就按能力各列一项：
@@ -79,6 +115,7 @@ function toProviderDefinition(item: PluginProviderCatalogItem, capability: Proto
         baseUrl: item.baseUrl,
         authType: item.authType,
         workflows: item.workflows || [],
+        consumedInputs: item.consumedInputs,
         module: item.module,
         aliases: item.aliases,
         presets: item.presets,

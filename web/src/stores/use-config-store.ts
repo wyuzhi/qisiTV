@@ -90,6 +90,7 @@ export type AiConfig = {
     mediaReviewModel: string;
     audioVoice: string;
     audioFormat: string;
+    audioSampleRate?: string;
     audioSpeed: string;
     audioPitch: string;
     audioVolume: string;
@@ -98,7 +99,7 @@ export type AiConfig = {
     vquality: string;
     videoGenerateAudio: string;
     videoWatermark: string;
-    videoArkPrivateAssetUpload: string; videoDraft: string; videoReturnLastFrame?: string; videoWebSearch?: string;
+    videoArkPrivateAssetUpload: string; videoDraft: string; videoReturnLastFrame?: string; videoWebSearch?: string; videoScenePreset?: string;
     systemPrompt: string;
     models: string[];
     imageModels: string[];
@@ -516,7 +517,7 @@ function beefTVVideoCapabilityConfig(model: string, protocol: ModelProtocol, cur
     const contract = beefTVVideoContract(model);
     const limits = contract?.maxReferences;
     if (!limits) return profile;
-    const resolved = profile || defaultModelCapabilityConfig(protocol, model);
+    const resolved = profile || defaultModelCapabilityConfig(protocol, model, undefined, { applyConsumedInputs: false });
     if (!resolved.video) return resolved;
     const operations = contract.operations || resolved.video.operations;
     return { ...resolved, video: { ...resolved.video,
@@ -543,7 +544,7 @@ function beefTVSeedanceCapabilityConfig(model: string, current?: ModelCapability
         refs?.maxImages === 9 && refs.maxVideos === 0 && refs.maxAudios === 0 &&
         refs.maxVideoBytes === 200 * 1024 * 1024 && refs.maxAudioBytes === 15 * 1024 * 1024 &&
         refs.maxVideoDurationSeconds === 0 && refs.maxAudioDurationSeconds === 0;
-    const defaults = defaultModelCapabilityConfig("newapi", model);
+    const defaults = defaultModelCapabilityConfig("newapi", model, undefined, { applyConsumedInputs: false });
     if (!current || !video) return defaults;
     // The built-in BeefTV Seedance contract supports the audio switch even
     // when an older saved profile advertised no control. Keep its default.
@@ -569,7 +570,7 @@ function enrichBeefTVMediaChannel(channel: ModelChannel): ModelChannel {
         const contract = beefTVImageContract(model);
         const staleTextProtocol = (/^(gpt-image(?:-|$)|dall-e(?:-|$))/i.test(model) || Boolean(contract)) && modelProtocolCapability(current?.protocol) === "text";
         const protocol = contract?.protocol || (staleTextProtocol ? "openai-image" : current?.protocol || "openai-image");
-        const capabilityConfig = contract ? defaultModelCapabilityConfig(contract.protocol, model) : current?.capabilityConfig || defaultModelCapabilityConfig(protocol, model);
+        const capabilityConfig = contract ? defaultModelCapabilityConfig(contract.protocol, model, undefined, { applyConsumedInputs: false }) : current?.capabilityConfig || defaultModelCapabilityConfig(protocol, model, undefined, { applyConsumedInputs: false });
         existing.set(model, {
             ...(current || {}),
             model,
@@ -591,6 +592,7 @@ function enrichBeefTVMediaChannel(channel: ModelChannel): ModelChannel {
     }
     for (const model of models.filter(isAudioModelName)) {
         const current = existing.get(model);
+        if (isDedicatedMediaToolCapability(current?.mediaCapabilities)) continue;
         if (current?.capability && current.capability !== "audio" && current.capability !== "text") continue;
         existing.set(model, {
             ...(current || {}),
@@ -891,7 +893,12 @@ function capabilityForChannelInterface(interfaceType?: ChannelInterfaceType): Mo
 }
 
 function normalizeApiFormat(apiFormat: unknown): ApiCallFormat {
-    return apiFormat === "gemini" || apiFormat === "claude" || apiFormat === "likeai" ? apiFormat : "openai";
+    if (typeof apiFormat !== "string") return "openai";
+    const normalized = apiFormat.trim().toLowerCase();
+    if (normalized === "likeai") return "likeai";
+    if (normalized === "gemini") return "gemini";
+    if (normalized === "claude" || normalized === "anthropic") return "claude";
+    return "openai";
 }
 
 function normalizeChannelInterfaceType(value: unknown): ChannelInterfaceType | undefined {

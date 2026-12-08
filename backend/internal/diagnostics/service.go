@@ -19,6 +19,8 @@ import (
 type Dependencies struct {
 	TraceSource       supporttrace.Source
 	AssistantEvidence AssistantEvidenceProvider
+	BeefTV            BeefTVStatusProvider
+	Plugins           PluginSnapshotProvider
 	DataDir           string
 	UpdateLogDir      string
 	Store             Store
@@ -31,6 +33,8 @@ type Dependencies struct {
 type Service struct {
 	traceSource       supporttrace.Source
 	assistantEvidence AssistantEvidenceProvider
+	beefTV            BeefTVStatusProvider
+	plugins           PluginSnapshotProvider
 	dataDir           string
 	updateLogDir      string
 	store             Store
@@ -53,7 +57,7 @@ func New(deps Dependencies) *Service {
 	if brand == nil {
 		brand = staticBrand{name: defaultBrandName, slug: defaultBrandSlug}
 	}
-	return &Service{traceSource: deps.TraceSource, assistantEvidence: deps.AssistantEvidence, dataDir: deps.DataDir, store: deps.Store, brand: brand, config: deps.Config, now: now, newID: newID, updateLogDir: deps.UpdateLogDir}
+	return &Service{traceSource: deps.TraceSource, assistantEvidence: deps.AssistantEvidence, beefTV: deps.BeefTV, plugins: deps.Plugins, dataDir: deps.DataDir, store: deps.Store, brand: brand, config: deps.Config, now: now, newID: newID, updateLogDir: deps.UpdateLogDir}
 }
 
 func (s *Service) CheckEnvironment(ctx context.Context, repair bool) environment.Report {
@@ -104,9 +108,6 @@ func (s *Service) Export(userID string, req ExportRequest) (*Bundle, error) {
 	data, err := buildBoundedZIP(brandName, bundleID, manifest, collection, maxBundleBytes)
 	if err != nil {
 		return nil, err
-	}
-	if len(data) > maxBundleBytes {
-		return nil, kernel.BadAuthRequest("诊断包超过 10 MB，请缩短时间范围后重试")
 	}
 	fileName := fmt.Sprintf("%s-diagnostics-%s-%s.zip", brandSlug, s.now().UTC().Format("20060102-150405"), bundleID)
 	return &Bundle{BundleID: bundleID, FileName: fileName, Data: data}, nil
@@ -259,11 +260,12 @@ func (s *Service) collect(userID string, req ExportRequest) (*collection, error)
 	s.collectAssistantEvidence(userID, collected)
 	s.collectTraceEvidence(userID, collected)
 	s.collectResourceEvidence(userID, tasks, collected)
+	collected.NetworkAccount = buildNetworkAccountSummary(s.beefTV)
+	s.collectEcosystemEvidence(userID, collected)
 	collected.setCoverage("environment", 1, 0, nil)
 	if collected.collectionErr != nil {
 		return nil, collected.collectionErr
 	}
-	collected.Findings = analyze(collected)
 	return collected, nil
 }
 

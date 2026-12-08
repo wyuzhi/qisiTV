@@ -13,10 +13,14 @@ import {
     FolderPlus,
     Image as ImageIcon,
     Info,
+    Languages,
     Layers3,
     LayoutTemplate,
+    MapPin,
     Maximize2,
+    Mic,
     Music2,
+    Package,
     PanelTop,
     Pencil,
     Plus,
@@ -37,9 +41,11 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { canvasNodeAssetCategory } from "@/lib/canvas/canvas-node-asset";
 import { isCanvasFolderNode, isFrameNode } from "@/lib/canvas/canvas-frame";
 import { resolveAddNodeMenuCommands, type AddNodeMenuContext } from "@/lib/canvas/tool-registry";
+import { entityCategoryLabel, entityCategoryShortLabel } from "@/lib/entity-card";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { usePluginStore } from "@/stores/use-plugin-store";
+import type { EntityCategory } from "@/stores/asset-types";
 import { cn } from "@/lib/utils";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeTypeId, type CanvasWorkspaceMode, type ContextMenuState, type Position } from "@/types/canvas";
 
@@ -98,6 +104,12 @@ type CanvasNodeContextMenuProps = {
     trimmingVideo?: boolean;
     onExtractAudio?: () => void;
     onExtractAudioNode?: () => void;
+    onStemSeparation?: () => void;
+    onVideoDubbing?: () => void;
+    onVideoTranslation?: () => void;
+    onSendToTimeline?: () => void;
+    onSaveAsEntityCard?: (category: EntityCategory) => void;
+    onSaveWorkflow?: () => void;
 };
 
 export function CanvasNodeContextMenu({
@@ -151,10 +163,17 @@ export function CanvasNodeContextMenu({
     trimmingVideo = false,
     onExtractAudio,
     onExtractAudioNode,
+    onStemSeparation,
+    onVideoDubbing,
+    onVideoTranslation,
+    onSendToTimeline,
+    onSaveAsEntityCard,
+    onSaveWorkflow,
 }: CanvasNodeContextMenuProps) {
     const theme = canvasThemes[useActiveTheme()];
     const [addOpen, setAddOpen] = useState(false);
     const [categoryOpen, setCategoryOpen] = useState(false);
+    const [entityCardOpen, setEntityCardOpen] = useState(false);
     const [storyboardOpen, setStoryboardOpen] = useState(false);
 
     useEffect(() => {
@@ -166,6 +185,7 @@ export function CanvasNodeContextMenu({
         const closeOnEscape = (event: KeyboardEvent) => {
             if (event.key !== "Escape") return;
             if (categoryOpen) setCategoryOpen(false);
+            else if (entityCardOpen) setEntityCardOpen(false);
             else if (storyboardOpen) setStoryboardOpen(false);
             else onClose();
         };
@@ -175,11 +195,12 @@ export function CanvasNodeContextMenu({
             window.removeEventListener("pointerdown", close);
             window.removeEventListener("keydown", closeOnEscape);
         };
-    }, [categoryOpen, onClose, storyboardOpen]);
+    }, [categoryOpen, entityCardOpen, onClose, storyboardOpen]);
 
     useEffect(() => {
         setAddOpen(menu.type === "canvas" && Boolean(menu.createOpen));
         setCategoryOpen(false);
+        setEntityCardOpen(false);
         setStoryboardOpen(false);
     }, [menu]);
 
@@ -225,9 +246,15 @@ export function CanvasNodeContextMenu({
         selectedNodes: node ? [node] : [],
         position: { x: menu.x, y: menu.y },
     };
-    const visiblePluginMenuItems = pluginContextMenuEntries.filter((entry) =>
-        entry.payload.when ? entry.payload.when(pluginContextMenuCtx) : true,
-    );
+    const visiblePluginMenuItems = pluginContextMenuEntries.filter((entry) => {
+        const declaredTarget = entry.payload.target;
+        if (declaredTarget && declaredTarget !== "both") {
+            if (declaredTarget === "canvas" && menu.type !== "canvas") return false;
+            if (declaredTarget === "node" && menu.type !== "node") return false;
+        }
+        const predicate = entry.payload.applicable ?? entry.payload.when;
+        return predicate ? predicate(pluginContextMenuCtx) : true;
+    });
 
     return (
         <>
@@ -254,6 +281,14 @@ export function CanvasNodeContextMenu({
                             onBack={() => setStoryboardOpen(false)}
                             onBindShots={(scriptNodeId, rowIds) => runAction(() => onBindAssetsToStoryboardShots(scriptNodeId, rowIds))}
                         />
+                    ) : menu.type === "node" && isImage && entityCardOpen && onSaveAsEntityCard ? (
+                        <>
+                            <MenuHeader title="存为主体卡" description={node?.title || "图片节点"} onBack={() => setEntityCardOpen(false)} />
+                            <MenuSection label="选择主体卡类型" />
+                            <MenuButton icon={<UserRound />} label="存为角色卡" detail="人物外观、穿搭与音色跨镜头复用" onClick={() => runAction(() => onSaveAsEntityCard("character"))} />
+                            <MenuButton icon={<MapPin />} label="存为场景卡" detail="固定场景空间、光影与氛围" onClick={() => runAction(() => onSaveAsEntityCard("environment"))} />
+                            <MenuButton icon={<Package />} label="存为道具卡" detail="锁定关键道具材质、尺寸与用途" onClick={() => runAction(() => onSaveAsEntityCard("prop"))} />
+                        </>
                     ) : menu.type === "node" && isMedia && categoryOpen && onSetAssetCategory ? (
                         <>
                             <MenuHeader title="资产分类" description={node?.title || nodeTypeLabel(node)} onBack={() => setCategoryOpen(false)} />
@@ -268,6 +303,7 @@ export function CanvasNodeContextMenu({
                             {hasMultiSelection ? (
                                 <>
                                     {storyboardMenuButton}
+                                    {onSaveWorkflow ? <MenuButton icon={<Layers3 className="size-4" />} label="存为可复用工作流" detail="沉淀为模板，后续一键复用" onClick={() => runAction(onSaveWorkflow)} /> : null}
                                     <MenuButton icon={<FolderPlus className="size-4" />} label="收纳到文件夹" detail="合并进新建画布文件夹" disabled={!onPackSelectionToFolder} onClick={() => onPackSelectionToFolder && runAction(onPackSelectionToFolder)} />
                                     <MenuButton icon={<LayoutTemplate className="size-4" />} label="自适应整理画布" detail="保持相对布局并加大边距" disabled={!onSpreadSelection} onClick={() => onSpreadSelection && runAction(onSpreadSelection)} />
                                     <MenuButton icon={<Download className="size-4" />} label={downloadableSelectionCount ? `批量下载素材 (${downloadableSelectionCount})` : "批量下载素材"} disabled={!downloadableSelectionCount || !onBatchDownloadSelection} onClick={() => onBatchDownloadSelection && runAction(onBatchDownloadSelection)} />
@@ -288,6 +324,7 @@ export function CanvasNodeContextMenu({
                             <MenuHeader title={`已选 ${selectedCount} 个节点`} />
                             <MenuSection label="选区" />
                             {storyboardMenuButton}
+                            {onSaveWorkflow ? <MenuButton icon={<Layers3 />} label="存为可复用工作流" detail="沉淀为模板，后续一键复用" onClick={() => runAction(onSaveWorkflow)} /> : null}
                             <MenuButton icon={<FolderPlus />} label="收纳到文件夹" detail="合并进新建画布文件夹" disabled={!onPackSelectionToFolder} onClick={() => onPackSelectionToFolder && runAction(onPackSelectionToFolder)} />
                             <MenuButton icon={<LayoutTemplate />} label="自适应整理画布" detail="保持相对布局并加大边距" disabled={!onSpreadSelection} onClick={() => onSpreadSelection && runAction(onSpreadSelection)} />
                             <MenuButton icon={<Download />} label={downloadableSelectionCount ? `批量下载素材 (${downloadableSelectionCount})` : "批量下载素材"} disabled={!downloadableSelectionCount || !onBatchDownloadSelection} onClick={() => onBatchDownloadSelection && runAction(onBatchDownloadSelection)} />
@@ -297,19 +334,24 @@ export function CanvasNodeContextMenu({
                         </>
                     ) : menu.type === "node" ? (
                         <>
-                            {isCharacterReference ? (
+                            {isCharacterReference ? (() => {
+                                const entityCat = node?.metadata?.entityCategory;
+                                const entityShort = entityCategoryShortLabel(entityCat);
+                                const entityIcon = entityCat === "environment" ? <MapPin /> : entityCat === "prop" ? <Package /> : <UserRound />;
+                                return (
                                 <>
-                                    <MenuHeader title="角色卡" description={node?.metadata?.characterName || node?.title} />
-                                    <MenuSection label="角色引用" />
-                                    <MenuButton icon={<UserRound />} label="查看角色详情" onClick={() => runAction(onEditText)} />
+                                    <MenuHeader title={entityCategoryLabel(entityCat)} description={node?.metadata?.characterName || node?.title} />
+                                    <MenuSection label={`${entityShort}引用`} />
+                                    <MenuButton icon={entityIcon} label={`查看${entityShort}详情`} onClick={() => runAction(onEditText)} />
                                     {storyboardMenuButton}
                                     <MenuDivider />
                                     <MenuSection label="节点" />
-                                            <MenuButton icon={<Copy />} label="复制角色引用" shortcut="⌘C" onClick={() => runAction(onCopyNode)} />
+                                    <MenuButton icon={<Copy />} label={`复制${entityShort}引用`} shortcut="⌘C" onClick={() => runAction(onCopyNode)} />
                                     <MenuButton icon={<Layers3 />} label="创建引用副本" shortcut="⌘D" onClick={() => runAction(onDuplicate)} />
                                     <MenuButton icon={<Trash2 />} label="删除节点" danger onClick={() => runAction(onDelete)} />
                                 </>
-                            ) : isMedia ? (
+                                );
+                            })() : isMedia ? (
                                 <>
                                     {isImage ? (
                                         <>
@@ -321,6 +363,25 @@ export function CanvasNodeContextMenu({
                                                 onClick={() => runAction(onViewMedia)}
                                             />
                                             {storyboardMenuButton}
+                                            {onSendToTimeline ? (
+                                                <MenuButton
+                                                    icon={<Clapperboard />}
+                                                    label="发送到多轨时间线"
+                                                    detail="加入时间线轨道进行剪辑合成"
+                                                    disabled={!hasNodeContent && !node?.metadata?.storageKey}
+                                                    onClick={() => runAction(onSendToTimeline)}
+                                                />
+                                            ) : null}
+                                            {onSaveAsEntityCard ? (
+                                                <MenuButton
+                                                    icon={<UserRound />}
+                                                    label="存为主体卡"
+                                                    detail="转为角色卡 / 场景卡 / 道具卡跨镜头复用"
+                                                    chevron
+                                                    disabled={!hasNodeContent && !node?.metadata?.storageKey}
+                                                    onClick={() => setEntityCardOpen(true)}
+                                                />
+                                            ) : null}
                                             {onNodeInfo ? <MenuButton icon={<Tags />} label="节点信息与标签" onClick={() => runAction(onNodeInfo)} /> : null}
                                             {onSetAssetCategory ? <MenuButton icon={<Tags />} label="资产分类" chevron onClick={() => setCategoryOpen(true)} /> : null}
                                             <MenuButton icon={<Clipboard />} label="复制图片" disabled={!hasNodeContent && !node?.metadata?.storageKey} onClick={() => runAction(onCopyContent)} />
@@ -329,6 +390,15 @@ export function CanvasNodeContextMenu({
                                     ) : (
                                         <>
                                             <MenuButton icon={<Maximize2 />} label="全景预览" disabled={!canOpenPreview} onClick={() => runAction(onViewMedia)} />
+                                            {onSendToTimeline ? (
+                                                <MenuButton
+                                                    icon={<Clapperboard />}
+                                                    label="发送到多轨时间线"
+                                                    detail="加入时间线轨道并自动同步字幕"
+                                                    disabled={!hasVideoPayload}
+                                                    onClick={() => runAction(onSendToTimeline)}
+                                                />
+                                            ) : null}
                                             {onExtractAudioNode ? (
                                                 <MenuButton
                                                     icon={<Music2 />}
@@ -344,6 +414,33 @@ export function CanvasNodeContextMenu({
                                                     label={extractingAudio ? "正在分离音视频" : "音视频分离"}
                                                     disabled={!hasVideoPayload || extractingAudio || extractingAudioNode || trimmingVideo}
                                                     onClick={() => runAction(onExtractAudio)}
+                                                />
+                                            ) : null}
+                                            {workspaceMode !== "simple" && onVideoDubbing ? (
+                                                <MenuButton
+                                                    icon={<Mic />}
+                                                    label="视频配音"
+                                                    detail="结合画面生成配音音轨"
+                                                    disabled={!hasVideoPayload || trimmingVideo}
+                                                    onClick={() => runAction(onVideoDubbing)}
+                                                />
+                                            ) : null}
+                                            {workspaceMode !== "simple" && onVideoTranslation ? (
+                                                <MenuButton
+                                                    icon={<Languages />}
+                                                    label="视频翻译"
+                                                    detail="保留原音色并生成字幕"
+                                                    disabled={!hasVideoPayload || trimmingVideo}
+                                                    onClick={() => runAction(onVideoTranslation)}
+                                                />
+                                            ) : null}
+                                            {workspaceMode !== "simple" && onStemSeparation ? (
+                                                <MenuButton
+                                                    icon={<AudioLines />}
+                                                    label="声音分离"
+                                                    detail="提取音轨并拆出人声/配乐/音效"
+                                                    disabled={!hasVideoPayload || trimmingVideo}
+                                                    onClick={() => runAction(onStemSeparation)}
                                                 />
                                             ) : null}
                                             {storyboardMenuButton}
@@ -377,6 +474,24 @@ export function CanvasNodeContextMenu({
                                     ) : (
                                         <MenuButton icon={<FolderPlus />} label="保存到我的素材" disabled={!canSaveAsset} onClick={() => runAction(onSaveAsset)} />
                                     )}
+                                    {isAudio && onSendToTimeline ? (
+                                        <MenuButton
+                                            icon={<Clapperboard />}
+                                            label="发送到多轨时间线"
+                                            detail="加入音频轨道参与多轨混音"
+                                            disabled={!hasNodeContent && !node?.metadata?.storageKey}
+                                            onClick={() => runAction(onSendToTimeline)}
+                                        />
+                                    ) : null}
+                                    {isAudio && workspaceMode !== "simple" && onStemSeparation ? (
+                                        <MenuButton
+                                            icon={<AudioLines />}
+                                            label="音频分轨"
+                                            detail="拆分人声、音效与背景音乐"
+                                            disabled={!hasNodeContent && !node?.metadata?.storageKey}
+                                            onClick={() => runAction(onStemSeparation)}
+                                        />
+                                    ) : null}
                                     {isAudio || isDrawing ? storyboardMenuButton : null}
                                     {isText ? <MenuButton icon={<Maximize2 />} label="放大编辑" onClick={() => runAction(onEditText)} /> : null}
                                     {isDrawing ? <MenuButton icon={<Pencil />} label="打开绘图" onClick={() => runAction(onOpenDrawing)} /> : null}

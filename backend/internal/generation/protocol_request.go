@@ -101,6 +101,26 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 		if input.VideoCapability != nil && input.VideoCapability.TaskTypeConstraints {
 			request.Extra["taskTypeConstraints"] = true
 		}
+		if metadataString(input.Metadata, "videoDraftTaskId") == "" && metadataString(input.Metadata, "videoEditOperation") != "reference_to_video" && len(input.ReferenceImages) > 0 {
+			startID := metadataString(input.Metadata, "videoStartFrameNodeId")
+			endID := metadataString(input.Metadata, "videoEndFrameNodeId")
+			middleID := metadataString(input.Metadata, "videoMiddleFrameNodeId")
+			hasStart := startID != "" && mediaSliceContainsID(input.ReferenceImages, startID)
+			hasEnd := endID != "" && mediaSliceContainsID(input.ReferenceImages, endID)
+			hasMiddle := middleID != "" && mediaSliceContainsID(input.ReferenceImages, middleID)
+			if hasStart {
+				request.Extra["explicitStartFrame"] = true
+			}
+			if hasEnd {
+				request.Extra["explicitEndFrame"] = true
+			}
+			if hasMiddle {
+				request.Extra["explicitMiddleFrame"] = true
+			}
+			if !hasStart && !hasEnd && !hasMiddle && modelcatalog.IsSeedance25Model(input.Config.Model) && len(input.ReferenceVideos) == 0 && len(input.ReferenceAudios) == 0 && (usesSeedanceTaskOptions(input.Config) || (input.VideoCapability != nil && input.VideoCapability.TaskTypeConstraints)) {
+				request.Extra["inferredFrameRoles"] = true
+			}
+		}
 	}
 	if input.Mode == "image" && input.ImageCapability != nil && input.ImageCapability.SequentialGeneration.Supported {
 		if maxImages := sequentialMaxImagesForInput(input); maxImages > 1 {
@@ -306,6 +326,15 @@ func ProtocolMediaReferences(values []Media, kind string) []protocol.MediaRefere
 	return result
 }
 
+func mediaSliceContainsID(items []Media, id string) bool {
+	for _, item := range items {
+		if strings.TrimSpace(item.ID) == id {
+			return true
+		}
+	}
+	return false
+}
+
 func ProtocolMediaReference(value Media, kind string, order int) protocol.MediaReference {
 	return protocol.MediaReference{
 		ID: strings.TrimSpace(value.ID), URL: strings.TrimSpace(value.URL), DataURL: strings.TrimSpace(value.DataURL),
@@ -375,7 +404,6 @@ func buildProtocolHTTPRequest(ctx context.Context, config Config, spec protocol.
 			return nil, RequestPreparationError{Cause: err}
 		}
 	}
-	applyBeefTVVideoDeliveryHeader(ctx, config, req)
 	return req, nil
 }
 

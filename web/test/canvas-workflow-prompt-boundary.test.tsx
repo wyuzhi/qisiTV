@@ -14,7 +14,7 @@ const noop = () => {};
 
 test("workflow header sits outside the frame and keeps its screen size", () => {
     const graph = createWorkflowInstance(template, { x: 0, y: 0 });
-    const html = renderToStaticMarkup(<CanvasFrameNode data={graph.frame} scale={0.25} childNodes={graph.nodes.slice(1)} isSelected={false} isDropTarget={false} readOnly onMouseDown={noop} onResize={noop} onToggleCollapsed={noop} onFolderStyleChange={noop} onTitleChange={noop} onContextMenu={noop} />);
+    const html = renderToStaticMarkup(<CanvasFrameNode data={graph.frame} scale={0.25} childNodes={graph.nodes.slice(1)} isSelected={false} isDropTarget={false} readOnly onMouseDown={noop} onResize={noop} onToggleCollapsed={noop} onTitleChange={noop} onContextMenu={noop} />);
     expect(html).toMatch(/data-canvas-frame-header[^>]*bottom-full[^>]*transform:scale\(var\(--canvas-live-inverse-scale, 4\)\)/);
     expect(html).not.toContain("data-canvas-frame-count");
 });

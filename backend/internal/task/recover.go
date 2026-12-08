@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 
+	"qisitv/backend/internal/beeftv"
 	"qisitv/backend/internal/channelurl"
 	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/kernel"
@@ -143,6 +144,15 @@ func mapRecoveryError(err error) error {
 			Message:   outbound.ResumableConnectionDropMessage,
 			Retryable: true,
 			Cause:     err,
+		}
+	}
+	if beeftv.IsTerminalMediaTaskError(err) {
+		return &kernel.AppError{
+			Status:  kernel.CodeInvalidArgument,
+			Code:    kernel.CodeInvalidArgument,
+			Reason:  kernel.ReasonInvalidArgument,
+			Message: RecoveryAttemptError(err),
+			Cause:   err,
 		}
 	}
 	return err

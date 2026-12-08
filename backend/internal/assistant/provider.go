@@ -58,6 +58,7 @@ func (p Provider) Fingerprint() string {
 	parts := []string{
 		p.ChannelID, p.Model, p.BaseURL, p.Protocol, hex.EncodeToString(sum[:]),
 		strconv.Itoa(p.ContextWindow), strconv.Itoa(p.MaxTokens),
+		strings.Join(p.InputModalities, ","),
 	}
 	for _, header := range p.Headers {
 		hSum := sha256.Sum256([]byte(header.Name + "\x01" + header.Value))

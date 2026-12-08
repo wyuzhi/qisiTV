@@ -30,8 +30,8 @@ type UseCanvasSelectionControllerOptions = {
     onAltDragDuplicate?: (nodeIds: string[], delta: Position) => void;
     onBatchConnectionTarget?: (event: ReactMouseEvent | ReactPointerEvent, nodeId: string) => boolean;
     onLinkedFolderDrop?: (folder: CanvasNodeData, nodes: CanvasNodeData[]) => void;
-    onNodeDrop?: (nodeIds: string[], point: Position) => boolean;
-    onNodeDropTarget?: (nodeIds: string[], point: Position) => string | undefined;
+    onNodeDrop?: (nodeIds: string[], point: Position, clientPoint?: Position) => boolean;
+    onNodeDropTarget?: (nodeIds: string[], point: Position, clientPoint?: Position) => string | undefined;
     onDeselect: () => void;
     snapToGrid?: boolean;
 };
@@ -269,7 +269,7 @@ export function useCanvasSelectionController({
         setIsNodeDragging(false);
         setDragPreview(null);
         setAlignmentGuides({});
-        const consumed = !dragRef.current.altDuplicate && dragRef.current.hasMoved && clientX != null && clientY != null && onNodeDrop?.(dragRef.current.draggedNodeIds, screenToCanvas(clientX, clientY));
+        const consumed = !dragRef.current.altDuplicate && dragRef.current.hasMoved && clientX != null && clientY != null && onNodeDrop?.(dragRef.current.draggedNodeIds, screenToCanvas(clientX, clientY), { x: clientX, y: clientY });
         if (dragRef.current.hasMoved && !consumed) {
             if (dragRef.current.altDuplicate && onAltDragDuplicate && clientX != null && clientY != null) {
                 const restored = nodesRef.current.map((node) => {
@@ -320,7 +320,7 @@ export function useCanvasSelectionController({
                 lastFrameDropCheckRef.current = now;
                 const draggedNodeIds = new Set(dragRef.current.draggedNodeIds);
                 setFrameDropTargetId(findFrameDropTargetFromIndex(frameDropIndexRef.current, draggedNodesRef.current, draggedNodeIds, latest));
-                setNodeDropTargetId(onNodeDropTarget?.(dragRef.current.draggedNodeIds, screenToCanvas(event.clientX, event.clientY)));
+                setNodeDropTargetId(onNodeDropTarget?.(dragRef.current.draggedNodeIds, screenToCanvas(event.clientX, event.clientY), { x: event.clientX, y: event.clientY }));
             }
             const source = dragRef.current.draggedNodeIds.length === 1 ? nodesRef.current.find(node => node.id === dragRef.current.draggedNodeIds[0]) : undefined;
             const point = screenToCanvas(event.clientX, event.clientY);

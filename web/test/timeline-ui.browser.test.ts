@@ -29,7 +29,7 @@ beforeAll(async () => {
         if (url.pathname === "/harness.js") return new Response(script, { headers: { "Content-Type": "text/javascript" } });
         if (url.pathname === "/harness.css") return new Response(css, { headers: { "Content-Type": "text/css" } });
         const mode = url.searchParams.get("mode");
-        const extraHead = mode === "canvas-layout" || mode === "canvas-mobile" || mode === "subtitle-theme" || mode === "canvas-empty-native" ? mobileStyles : mode === "canvas-drag" ? dragStyles : "";
+        const extraHead = mode === "canvas-layout" || mode === "canvas-mobile" || mode === "subtitle-theme" || mode === "canvas-empty-native" || mode === "timeline-plugins" ? mobileStyles : mode === "canvas-drag" ? dragStyles : "";
         return new Response(`<!doctype html><meta charset="UTF-8">${extraHead}<div id="root"></div><script type="module" src="/harness.js"></script>`, { headers: { "Content-Type": "text/html" } });
     } });
     const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((path): path is string => Boolean(path && existsSync(path)));
@@ -395,3 +395,163 @@ test("已提交的原生渲染断线后显示任务编号，并保留单次执�
         await page.close();
     }
 }, 15_000);
+
+test("CanvasTimelineDialog 快捷键（Del 自动左移、Q/W 裁剪、Ctrl/Cmd+B 分割、方向键逐帧）、多选、自动字幕样式与剪辑工程入口", async () => {
+    const page = await browser.newPage({ viewport: { width: 1400, height: 860 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+        await page.goto(`${server.url}?mode=canvas-layout`);
+        await page.locator('[data-timeline-clip-id="clip-first"]').waitFor();
+        await page.locator('[data-timeline-clip-id="clip-second"]').waitFor();
+
+        // 1. 选中第一段按 Delete：自动左移把第二段吸到 0ms，再按 Undo 恢复
+        await page.locator('[data-timeline-clip-id="clip-first"]').click({ position: { x: 80, y: 16 } });
+        await page.keyboard.press("Delete");
+        expect(await page.locator('[data-timeline-clip-id="clip-first"]').count()).toBe(0);
+        const secondLeftAfterDelete = await page.locator('[data-timeline-clip-id="clip-second"]').evaluate((el) => parseInt(getComputedStyle(el).left, 10));
+        expect(secondLeftAfterDelete).toBe(0);
+
+        const mod = process.platform === "darwin" ? "Meta" : "Control";
+        await page.keyboard.press(`${mod}+z`);
+        await page.locator('[data-timeline-clip-id="clip-first"]').waitFor();
+        expect(await page.locator('[data-timeline-clip-id="clip-second"]').count()).toBe(1);
+
+        // 1.5 关闭自动左移后删除第一段留下空隙，点击「收紧空隙」应将第二段吸回 0ms 并弹成功提示
+        await page.getByRole("button", { name: "自动左移开" }).click();
+        await page.locator('[data-timeline-clip-id="clip-first"]').click({ position: { x: 80, y: 16 } });
+        await page.keyboard.press("Delete");
+        const secondLeftGapped = await page.locator('[data-timeline-clip-id="clip-second"]').evaluate((el) => parseInt(getComputedStyle(el).left, 10));
+        expect(secondLeftGapped).toBeGreaterThan(300);
+        await page.getByRole("button", { name: "收紧空隙" }).click();
+        await page.getByText("已收紧轨道空隙").waitFor();
+        const secondLeftClosed = await page.locator('[data-timeline-clip-id="clip-second"]').evaluate((el) => parseInt(getComputedStyle(el).left, 10));
+        expect(secondLeftClosed).toBe(0);
+        await page.keyboard.press(`${mod}+z`); // 撤销收紧
+        await page.keyboard.press(`${mod}+z`); // 撤销删除
+        await page.getByRole("button", { name: "自动左移关" }).click(); // 恢复开启
+
+        // 2. Shift+点击多选两段，底部显示多选提示栏
+        await page.locator('[data-timeline-clip-id="clip-first"]').click({ position: { x: 80, y: 16 } });
+        await page.locator('[data-timeline-clip-id="clip-second"]').click({ position: { x: 80, y: 16 }, modifiers: ["Shift"] });
+        await page.getByText("已选中 2 个片段").waitFor();
+        expect(await page.locator('[data-timeline-clip-id="clip-first"]').getAttribute("data-selected")).toBe("true");
+        expect(await page.locator('[data-timeline-clip-id="clip-second"]').getAttribute("data-selected")).toBe("true");
+
+        // 2.5 聚焦音量滑块时按左右方向键应调整音量而非被时间线逐帧快捷键劫持
+        await page.locator('[data-timeline-clip-id="clip-first"]').click({ position: { x: 80, y: 16 } });
+        const volumeSlider = page.locator('input[type="range"][aria-label="片段音量滑块"]');
+        await volumeSlider.focus();
+        const beforeVolume = await volumeSlider.inputValue();
+        await page.keyboard.press("ArrowRight");
+        expect(Number(await volumeSlider.inputValue())).toBeGreaterThan(Number(beforeVolume));
+        await page.locator('[data-timeline-clip-id="clip-first"]').click({ position: { x: 80, y: 16 } });
+
+        // 3. 移动播放头并用方向键微调，再用 Q/W 裁剪及 Ctrl/Cmd+B 分割
+        await page.locator("[data-timeline-ruler]").click({ position: { x: 96, y: 12 } }); // ~1000ms
+        await page.keyboard.press("ArrowRight");
+        await page.keyboard.press("q");
+        await page.locator("[data-timeline-ruler]").click({ position: { x: 144, y: 12 } }); // ~1500ms
+        await page.keyboard.press(`${mod}+b`);
+        expect(await page.locator('[data-timeline-clip-kind="video"]').count()).toBe(3);
+
+        // 4. 打开自动字幕弹层切换「电影黄字」预设并核对快捷键弹层、导出剪辑工程按钮
+        await page.getByRole("button", { name: "自动字幕" }).click();
+        await page.getByRole("radio", { name: /电影黄字/ }).click();
+        await page.getByRole("button", { name: "查看快捷键" }).click();
+        await page.getByText("向左裁剪（裁掉播放头左侧）").waitFor();
+        expect(await page.getByRole("button", { name: "导出剪辑工程" }).isVisible()).toBe(true);
+
+        // 5. 保存并核对 subtitleStyle 持久化
+        await page.getByRole("button", { name: /^保\s*存$/ }).click();
+        await page.waitForFunction(() => (window as any).timelineFixture.receipt.saved.length === 1);
+        const saved = (await snapshot(page)).saved[0];
+        expect(saved.output?.subtitleStyle?.preset).toBe("cinema-yellow");
+        expect(errors).toEqual([]);
+    } finally {
+        await page.close();
+    }
+}, 25_000);
+
+test("CanvasTimelineDialog 开放 timeline.toolbar 与 timeline.export 挂点：加载官方零耦合字幕插件可批处理、撤销并导出 VTT", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+        await page.goto(`${server.url}?mode=timeline-plugins`);
+        await page.locator('[data-timeline-clip-kind="subtitle"]').first().waitFor();
+        expect(await page.locator('[data-timeline-clip-kind="subtitle"]').count()).toBe(1);
+
+        // 1. 点击插件注册的「字幕一键排版」按钮：长字幕拆成多段并去掉行尾句号
+        const pluginBtn = page.locator('[data-timeline-plugin-action="beeftv-plugin-timeline-subtitle-tools:tidy-subtitles"]');
+        await pluginBtn.waitFor();
+        await pluginBtn.click();
+        await page.waitForFunction(() => document.querySelectorAll('[data-timeline-clip-kind="subtitle"]').length >= 2);
+        const splitCount = await page.locator('[data-timeline-clip-kind="subtitle"]').count();
+        expect(splitCount).toBeGreaterThanOrEqual(2);
+
+        // 2. Ctrl/Cmd+Z 应能完整撤销插件提交的改动，再按 Shift+Ctrl/Cmd+Z 重做
+        const mod = process.platform === "darwin" ? "Meta" : "Control";
+        await page.keyboard.press(`${mod}+z`);
+        await page.waitForFunction(() => document.querySelectorAll('[data-timeline-clip-kind="subtitle"]').length === 1);
+        await page.keyboard.press(`${mod}+Shift+z`);
+        await page.waitForFunction(() => document.querySelectorAll('[data-timeline-clip-kind="subtitle"]').length >= 2);
+
+        // 3. 点击「导出剪辑工程」弹出包含内置 FCPXML 与插件扩展项的菜单，点击导出 WebVTT
+        await page.locator('[data-timeline-export-menu="true"]').click();
+        await page.getByText("FCPXML 剪辑工程包 (.zip)").waitFor();
+        await page.getByText("导出 WebVTT 字幕 (.vtt)").click();
+        await page.waitForFunction(() => ((window as any).timelineFixture.pluginExportedFiles || []).length === 1);
+        const exported = await page.evaluate(() => (window as any).timelineFixture.pluginExportedFiles[0]);
+        expect(exported.fileName).toBe("首个素材.vtt");
+        expect(exported.text).toContain("WEBVTT");
+        expect(exported.text).toContain("00:00:00.000 -->");
+        expect(errors).toEqual([]);
+    } finally {
+        await page.close();
+    }
+}, 25_000);
+
+test("CanvasTimelineDialog 属性栏可调整片段倍速与入场转场，轨道徽标同步并持久化到保存结果", async () => {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 860 } });
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    try {
+        await page.goto(`${server.url}?mode=canvas-layout`);
+        await page.locator('[data-timeline-clip-id="clip-second"]').waitFor();
+        // 1. 选中首段：确认「叠化」禁用，可设为「黑场过渡」
+        await page.locator('[data-timeline-clip-id="clip-first"]').click({ position: { x: 80, y: 15 } });
+        const transitionSelect = page.locator('[aria-label="入场转场"]').locator("xpath=ancestor::div[contains(@class,'ant-select')][1]");
+        await transitionSelect.click();
+        const crossfadeOpt = page.locator(".ant-select-item-option").filter({ hasText: "叠化" });
+        expect(await crossfadeOpt.getAttribute("aria-disabled")).toBe("true");
+        await page.locator(".ant-select-item-option").filter({ hasText: "黑场过渡" }).click();
+        await page.locator('[data-timeline-clip-id="clip-first"] [data-timeline-clip-transition="dip_to_black"]').waitFor();
+
+        // 2. 选中相邻第二段：改为 2x 倍速 + 叠化转场，核对时长按源区间折半并显示双徽标
+        await page.locator('[data-timeline-clip-id="clip-second"]').click({ position: { x: 80, y: 15 } });
+        const speedSelect = page.locator('[aria-label="片段倍速"]').locator("xpath=ancestor::div[contains(@class,'ant-select')][1]");
+        await speedSelect.click();
+        await page.locator(".ant-select-item-option").filter({ hasText: /^2x$/ }).click();
+        await page.locator('[data-timeline-clip-id="clip-second"] [data-timeline-clip-speed]').waitFor();
+        expect(await page.locator('[data-timeline-clip-id="clip-second"] [data-timeline-clip-speed]').textContent()).toBe("2x");
+
+        await transitionSelect.click();
+        await page.locator(".ant-select-item-option:not(.ant-select-item-option-disabled)").filter({ hasText: "叠化" }).click();
+        await page.locator('[data-timeline-clip-id="clip-second"] [data-timeline-clip-transition="crossfade"]').waitFor();
+
+        // 3. 保存并验证 speed 与 transitionIn 持久化
+        await page.getByRole("button", { name: /^保\s*存$/ }).click();
+        await page.waitForFunction(() => (window as any).timelineFixture.receipt.saved.length === 1);
+        const saved = (await snapshot(page)).saved[0];
+        const first = saved.clips.find((c: { id: string }) => c.id === "clip-first");
+        const second = saved.clips.find((c: { id: string }) => c.id === "clip-second");
+        expect(first.transitionIn).toEqual({ type: "dip_to_black", durationMs: 500 });
+        expect(second.speed).toBe(2);
+        expect(second.durationMs).toBe(2000);
+        expect(second.transitionIn).toEqual({ type: "crossfade", durationMs: 500 });
+        expect(errors).toEqual([]);
+    } finally {
+        await page.close();
+    }
+}, 25_000);

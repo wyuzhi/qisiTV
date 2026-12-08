@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { mediaReviewModelOptions, normalizeMediaReviewModel } from "@/lib/media-review-model";
+import { mediaReviewModelOptions, normalizeMediaReviewModel, resolveReversePromptModel } from "@/lib/media-review-model";
 import { createModelChannel, defaultConfig, normalizeConfigSnapshot } from "@/stores/use-config-store";
-import { mergeManagedBeefTVCatalog, withChannels } from "@/pages/settings/channel-settings-pane";
+import { canAdoptManagedMediaReview, mergeManagedBeefTVCatalog, withChannels } from "@/pages/settings/channel-settings-pane";
 
 const model = "wand-vega-vl-1.0-flash";
 const managed = createModelChannel({ id: "beeftv", pinned: true, models: [model, "gpt-6-astra"], modelProfiles: [
@@ -75,4 +75,136 @@ test("capability-driven selection accepts any model declaring inputModalities or
     expect(normalizeMediaReviewModel(byokConfig, "byok::audio-ref-model")).toBe("byok::audio-ref-model");
     expect(normalizeMediaReviewModel(byokConfig, "byok::text-only-declared")).toBe("");
     expect(normalizeMediaReviewModel(byokConfig, "byok::plain-chat")).toBe("");
+});
+
+test("mergeManagedBeefTVCatalog adopts backend-initialized Omni mediaReviewModel only when opted in and local is empty", () => {
+    const omniChannel = createModelChannel({
+        id: "beeftv",
+        pinned: true,
+        models: ["qwen3.8-omni-flash", "gpt-6-astra"],
+        modelProfiles: [
+            { model: "qwen3.8-omni-flash", capability: "text", protocol: "chat-completion", inputModalities: ["text", "image", "audio", "video"] },
+            { model: "gpt-6-astra", capability: "text", protocol: "chat-completion" },
+        ],
+    });
+    const localEmpty = { ...defaultConfig, mediaReviewModel: "", channels: [omniChannel, custom] };
+    const serverWithOmni = { ...defaultConfig, mediaReviewModel: "beeftv::qwen3.8-omni-flash", channels: [omniChannel, custom] };
+
+    expect(mergeManagedBeefTVCatalog(localEmpty, serverWithOmni, false, true).mediaReviewModel).toBe("beeftv::qwen3.8-omni-flash");
+    expect(mergeManagedBeefTVCatalog(localEmpty, serverWithOmni, false, false).mediaReviewModel).toBe("");
+
+    // Existing non-empty local choice is preserved even when adoptManagedMediaReview is true.
+    const localChosen = { ...localEmpty, mediaReviewModel: `custom::${model}` };
+    expect(mergeManagedBeefTVCatalog(localChosen, serverWithOmni, false, true).mediaReviewModel).toBe(`custom::${model}`);
+
+    // Explicit clear persisted on server stays empty.
+    const serverCleared = { ...serverWithOmni, mediaReviewModel: "" };
+    expect(mergeManagedBeefTVCatalog(localEmpty, serverCleared, false, true).mediaReviewModel).toBe("");
+
+    // Race guards: refuse adoption if local edits are dirty, revision is stale, or user cleared during reload.
+    expect(canAdoptManagedMediaReview({ beforeMediaReview: "", currentMediaReview: "", hadUnsavedLocalEdit: false, isDirty: false, serverRevision: 6, localRevision: 5 })).toBe(true);
+    expect(canAdoptManagedMediaReview({ beforeMediaReview: "", currentMediaReview: "", hadUnsavedLocalEdit: true, isDirty: false, serverRevision: 6, localRevision: 5 })).toBe(false);
+    expect(canAdoptManagedMediaReview({ beforeMediaReview: "", currentMediaReview: "", hadUnsavedLocalEdit: false, isDirty: true, serverRevision: 6, localRevision: 5 })).toBe(false);
+    expect(canAdoptManagedMediaReview({ beforeMediaReview: "", currentMediaReview: "", hadUnsavedLocalEdit: false, isDirty: false, serverRevision: 5, localRevision: 6 })).toBe(false);
+    expect(canAdoptManagedMediaReview({ beforeMediaReview: "beeftv::qwen3.8-omni-flash", currentMediaReview: "", hadUnsavedLocalEdit: false, isDirty: false, serverRevision: 6, localRevision: 5 })).toBe(false);
+    expect(canAdoptManagedMediaReview({ beforeMediaReview: "custom::x", currentMediaReview: "custom::x", hadUnsavedLocalEdit: false, isDirty: false, serverRevision: 6, localRevision: 5 })).toBe(false);
+});
+
+test("resolveReversePromptModel routes video reverse-prompt to multimodal review model and protects text-only image defaults", () => {
+    const channel = createModelChannel({
+        id: "beeftv",
+        pinned: true,
+        models: ["deepseek-v4.1-flash", "wand-vega-vl-1.0-pro", "vision-only-model", "byok-undeclared"],
+        modelProfiles: [
+            { model: "deepseek-v4.1-flash", capability: "text", protocol: "chat-completion", inputModalities: ["text"] },
+            { model: "wand-vega-vl-1.0-pro", capability: "text", protocol: "chat-completion", inputModalities: ["text", "image", "video", "audio"] },
+            { model: "vision-only-model", capability: "text", protocol: "chat-completion", inputModalities: ["text", "image"] },
+            { model: "byok-undeclared", capability: "text", protocol: "chat-completion" },
+        ],
+    });
+    const base = { ...defaultConfig, channels: [channel] };
+
+    // Video prefers configured video-capable mediaReviewModel over text-only textModel.
+    expect(resolveReversePromptModel({
+        ...base,
+        textModel: "beeftv::deepseek-v4.1-flash",
+        mediaReviewModel: "beeftv::wand-vega-vl-1.0-pro",
+    }, "video", "fallback")).toBe("beeftv::wand-vega-vl-1.0-pro");
+
+    // Video falls back to first video-capable model when mediaReviewModel is empty or image-only.
+    expect(resolveReversePromptModel({
+        ...base,
+        textModel: "beeftv::deepseek-v4.1-flash",
+        mediaReviewModel: "",
+    }, "video", "fallback")).toBe("beeftv::wand-vega-vl-1.0-pro");
+    expect(resolveReversePromptModel({
+        ...base,
+        textModel: "beeftv::deepseek-v4.1-flash",
+        mediaReviewModel: "beeftv::vision-only-model",
+    }, "video", "fallback")).toBe("beeftv::wand-vega-vl-1.0-pro");
+
+    // Video ignores stale mediaReviewModel removed from channel.models.
+    expect(resolveReversePromptModel({
+        ...base,
+        textModel: "beeftv::deepseek-v4.1-flash",
+        mediaReviewModel: "beeftv::removed-model",
+    }, "video", "fallback")).toBe("beeftv::wand-vega-vl-1.0-pro");
+
+    // Image switches to multimodal review model when textModel explicitly declares text-only.
+    expect(resolveReversePromptModel({
+        ...base,
+        textModel: "beeftv::deepseek-v4.1-flash",
+        mediaReviewModel: "beeftv::wand-vega-vl-1.0-pro",
+    }, "image", "fallback")).toBe("beeftv::wand-vega-vl-1.0-pro");
+
+    // Image keeps textModel when multimodal or when BYOK profile has no declared inputModalities.
+    expect(resolveReversePromptModel({
+        ...base,
+        textModel: "beeftv::vision-only-model",
+        mediaReviewModel: "beeftv::wand-vega-vl-1.0-pro",
+    }, "image", "fallback")).toBe("beeftv::vision-only-model");
+    expect(resolveReversePromptModel({
+        ...base,
+        textModel: "beeftv::byok-undeclared",
+        mediaReviewModel: "beeftv::wand-vega-vl-1.0-pro",
+    }, "image", "fallback")).toBe("beeftv::byok-undeclared");
+
+    // Disabled textModel channel falls back to enabled mediaReviewModel for both image and video.
+    const disabledChannel = createModelChannel({
+        id: "disabled-byok",
+        enabled: false,
+        models: ["old-text-model"],
+        modelProfiles: [{ model: "old-text-model", capability: "text", protocol: "chat-completion" }],
+    });
+    expect(resolveReversePromptModel({
+        ...defaultConfig,
+        channels: [disabledChannel, channel],
+        textModel: "disabled-byok::old-text-model",
+        mediaReviewModel: "beeftv::wand-vega-vl-1.0-pro",
+    }, "image", "fallback")).toBe("beeftv::wand-vega-vl-1.0-pro");
+    expect(resolveReversePromptModel({
+        ...defaultConfig,
+        channels: [disabledChannel, channel],
+        textModel: "disabled-byok::old-text-model",
+        mediaReviewModel: "beeftv::wand-vega-vl-1.0-pro",
+    }, "video", "fallback")).toBe("beeftv::wand-vega-vl-1.0-pro");
+
+    // Text-only $map protocol (gemini-generate-content) falls back to multimodal review model.
+    const geminiNative = createModelChannel({
+        id: "gemini-native",
+        models: ["gemini-2.5-flash"],
+        modelProfiles: [{ model: "gemini-2.5-flash", capability: "text", protocol: "gemini-generate-content", inputModalities: ["text", "image", "video"] }],
+    });
+    expect(resolveReversePromptModel({
+        ...defaultConfig,
+        channels: [geminiNative, channel],
+        textModel: "gemini-native::gemini-2.5-flash",
+        mediaReviewModel: "beeftv::wand-vega-vl-1.0-pro",
+    }, "video", "fallback")).toBe("beeftv::wand-vega-vl-1.0-pro");
+    expect(resolveReversePromptModel({
+        ...defaultConfig,
+        channels: [geminiNative, channel],
+        textModel: "gemini-native::gemini-2.5-flash",
+        mediaReviewModel: "beeftv::wand-vega-vl-1.0-pro",
+    }, "image", "fallback")).toBe("beeftv::wand-vega-vl-1.0-pro");
 });

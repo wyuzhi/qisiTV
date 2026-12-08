@@ -497,7 +497,7 @@ func TestBeefTVSeedancePreuploadResolvesLocalResource(t *testing.T) {
 	if input.ReferenceImages[0].DataURL != "" {
 		t.Fatalf("keepLocal inlined before upload: %#v", input.ReferenceImages[0])
 	}
-	if err := generation.PrepareBeefTVSeedanceReferencesForUser(harness.ctx(), "user-1", &input, svc.OpenResource); err != nil {
+	if err := prepareBeefTVSeedanceReferencesForUser(harness.ctx(), "user-1", &input, svc.OpenResource); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(input.ReferenceImages[0].URL, harness.server.URL+"/named/") || input.ReferenceImages[0].DataURL != "" || input.ReferenceImages[0].StorageKey != "" {
@@ -577,7 +577,7 @@ func TestBeefTVSeedancePreuploadOpenResourceLargeLocalVideo(t *testing.T) {
 	if input.ReferenceVideos[0].DataURL != "" || input.ReferenceVideos[0].URL != "" || input.ReferenceVideos[0].StorageKey != "resource:beeftv-preupload-large-video" {
 		t.Fatalf("keepLocal lost owned video: %#v", input.ReferenceVideos[0])
 	}
-	if err := generation.PrepareBeefTVSeedanceReferencesForUser(harness.ctx(), "user-1", &input, svc.OpenResource); err != nil {
+	if err := prepareBeefTVSeedanceReferencesForUser(harness.ctx(), "user-1", &input, svc.OpenResource); err != nil {
 		t.Fatal(err)
 	}
 	if input.ReferenceVideos[0].Width != 1280 || input.ReferenceVideos[0].Height != 720 || input.ReferenceVideos[0].DurationMs != 3200 {
@@ -630,7 +630,7 @@ func TestBeefTVSeedancePreuploadRejectsLocalImageWithMissingStoredGeometry(t *te
 	if input.ReferenceImages[0].Width != 100 || input.ReferenceImages[0].Height != 100 {
 		t.Fatal("header geometry was lost")
 	}
-	err := generation.PrepareBeefTVSeedanceReferencesForUser(harness.ctx(), "user-1", &input, svc.OpenResource)
+	err := prepareBeefTVSeedanceReferencesForUser(harness.ctx(), "user-1", &input, svc.OpenResource)
 	if err == nil || harness.creates != 0 || harness.generates != 0 {
 		t.Fatalf("invalid image reached network: err=%v create=%d generate=%d", err, harness.creates, harness.generates)
 	}

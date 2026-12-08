@@ -106,8 +106,8 @@ func mapDomainError(err error) error {
 			}
 			return NotFound(reason, appErr.Message)
 		case http.StatusConflict:
-			if reason == "" || reason == string(kernel.ReasonConflict) {
-				reason = "stale_revision"
+			if reason == "" {
+				reason = string(kernel.ReasonConflict)
 			}
 			return Conflict(reason, appErr.Message, nil)
 		case http.StatusPreconditionFailed:

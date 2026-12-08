@@ -221,7 +221,8 @@ func TestLastUsedWritesAreThrottled(t *testing.T) {
 
 func TestNormalizeClientKind(t *testing.T) {
 	for input, want := range map[string]ClientKind{
-		"codex": ClientKindCodex, "CLAUDE": ClientKindClaude, " cursor ": ClientKindCursor,
+		"codex": ClientKindCodex, "CLAUDE": ClientKindClaude, "claude-desktop": ClientKindClaudeDesktop,
+		"antigravity": ClientKindAntigravity, " ANTIGRAVITY ": ClientKindAntigravity, " cursor ": ClientKindCursor,
 		"other": ClientKindOther, "": ClientKindOther, "admin": ClientKindOther,
 	} {
 		if got := NormalizeClientKind(input); got != want {

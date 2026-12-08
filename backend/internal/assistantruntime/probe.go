@@ -24,7 +24,7 @@ func noRedirect(*http.Request, []*http.Request) error {
 	return http.ErrUseLastResponse
 }
 
-func probeOwned(ctx context.Context, baseURL, pipePath, nonce, token string) HostHealth {
+func probeOwnedWithTransport(ctx context.Context, baseURL, pipePath, nonce, token string, cachedTransport http.RoundTripper) HostHealth {
 	baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/")
 	if baseURL == "" || strings.TrimSpace(nonce) == "" {
 		return HostHealth{}
@@ -34,12 +34,15 @@ func probeOwned(ctx context.Context, baseURL, pipePath, nonce, token string) Hos
 		return HostHealth{}
 	}
 	applyInstanceHeaders(req, token, nonce)
-	pipePath = strings.TrimSpace(pipePath)
-	transport := http.DefaultTransport
-	if pipePath != "" {
-		transport = localipc.NewDynamicHTTPTransport(func() string { return pipePath }, 0, false)
-	} else if _, ok := http.DefaultTransport.(*http.Transport); ok {
-		transport = localipc.NewDynamicHTTPTransport(nil, 0, true)
+	transport := cachedTransport
+	if transport == nil {
+		pipePath = strings.TrimSpace(pipePath)
+		transport = http.DefaultTransport
+		if pipePath != "" {
+			transport = localipc.NewDynamicHTTPTransport(func() string { return pipePath }, 0, false)
+		} else if _, ok := http.DefaultTransport.(*http.Transport); ok {
+			transport = localipc.NewDynamicHTTPTransport(nil, 0, true)
+		}
 	}
 	client := &http.Client{
 		Timeout:       5 * time.Second,
@@ -74,6 +77,49 @@ func probeOwned(ctx context.Context, baseURL, pipePath, nonce, token string) Hos
 	return health
 }
 
+func probeOwned(ctx context.Context, baseURL, pipePath, nonce, token string) HostHealth {
+	return probeOwnedWithTransport(ctx, baseURL, pipePath, nonce, token, nil)
+}
+
+func (h *Host) sharedEndpointTransport() http.RoundTripper {
+	if h == nil {
+		return nil
+	}
+	if h.opts.RoundTripper != nil {
+		return h.opts.RoundTripper
+	}
+	if _, ok := http.DefaultTransport.(*http.Transport); !ok {
+		if pipePath, pipeOnly := h.proc.dialTarget(); pipePath == "" && !pipeOnly {
+			return http.DefaultTransport
+		}
+	}
+	h.endpointTransportMu.Lock()
+	defer h.endpointTransportMu.Unlock()
+	if h.endpointTransport == nil {
+		h.endpointTransport = localipc.NewEndpointHTTPTransport(func() (string, bool) {
+			if h == nil {
+				return "", true
+			}
+			pipePath, pipeOnly := h.proc.dialTarget()
+			return pipePath, !pipeOnly
+		}, 0)
+	}
+	return h.endpointTransport
+}
+
+func (h *Host) closeProbeTransport() {
+	if h == nil {
+		return
+	}
+	h.endpointTransportMu.Lock()
+	prev := h.endpointTransport
+	h.endpointTransport = nil
+	h.endpointTransportMu.Unlock()
+	if tr, ok := prev.(*http.Transport); ok {
+		tr.CloseIdleConnections()
+	}
+}
+
 func (h *Host) Probe(ctx context.Context) HostHealth {
 	if h == nil {
 		return HostHealth{}
@@ -85,7 +131,8 @@ func (h *Host) Probe(ctx context.Context) HostHealth {
 	if base == "" || nonce == "" {
 		return HostHealth{}
 	}
-	return probeOwned(ctx, base, h.proc.pipeEndpoint(), nonce, h.hostToken())
+	pipePath := h.proc.pipeEndpoint()
+	return probeOwnedWithTransport(ctx, base, pipePath, nonce, h.hostToken(), h.sharedEndpointTransport())
 }
 
 // HTTPClient returns a non-redirecting client routed over this Host's owned
@@ -93,7 +140,7 @@ func (h *Host) Probe(ctx context.Context) HostHealth {
 func (h *Host) HTTPClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout:       timeout,
-		Transport:     h.transport(0),
+		Transport:     h.sharedEndpointTransport(),
 		CheckRedirect: noRedirect,
 	}
 }

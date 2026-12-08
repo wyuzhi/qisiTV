@@ -36,7 +36,7 @@ describe("助手不可用原因映射成一句用户语加一个出路", () => {
 
     test("缺凭据指向去连接", () => {
         const notice = assistantStatusNotice("credential_missing");
-        expect(notice.text).toBe("BeefTV 还没连接好");
+        expect(notice.text).toBe("模型服务还没连接好");
         expect(notice.action).toBe("model-settings");
     });
 
@@ -455,6 +455,27 @@ describe("assistantUnresolvedFailures", () => {
         expect(assistantUnresolvedFailures([failed])).toEqual(["整片制作暂不支持 Seedream 图层拆分或组图。请先在画布生成图片，再用已有图片继续制作。"]);
         expect(assistantUnresolvedFailures([failed, { ...failed, isError: false }])).toEqual([]);
         expect(assistantUnresolvedFailures([{ ...failed, error: "another_error: private detail" }])).toEqual(["准备生成没有成功"]);
+    });
+    test("有依赖关系的节点同批提议失败后改成分步生产方案覆盖全量节点时不再误报", async () => {
+        const { assistantUnresolvedFailures } = await import("@/pages/canvas/canvas-assistant-copy");
+        const failed = {
+            tool: "canvas.generation.propose",
+            args: { nodeIds: ["shot-1", "shot-2"], productionNodeIds: ["shot-1", "shot-2"] },
+            isError: true,
+            error: "generation_dependencies_not_ready",
+        };
+        const stagedSuccess = {
+            tool: "canvas.generation.propose",
+            args: { nodeIds: ["shot-1"], productionNodeIds: ["shot-1", "shot-2"] },
+            isError: false,
+        };
+        const partialSuccess = {
+            tool: "canvas.generation.propose",
+            args: { nodeIds: ["shot-1"] },
+            isError: false,
+        };
+        expect(assistantUnresolvedFailures([failed, stagedSuccess])).toEqual([]);
+        expect(assistantUnresolvedFailures([failed, partialSuccess])).toEqual(["准备生成没有成功"]);
     });
     test("同一素材 overview 补齐资源重试成功不留下误报，其他素材仍报告", async () => {
         const { assistantUnresolvedFailures } = await import("@/pages/canvas/canvas-assistant-copy");

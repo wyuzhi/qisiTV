@@ -163,7 +163,7 @@ export function blocksDirectorShortcut(target: unknown): boolean {
  * 导演台的按钮分散在 workbench、dock、sequencer 三处，各自没有公共基组件，
  * 因此这条规则集中在这里，避免每个 onClick 各写一遍而慢慢走偏。
  */
-export function releaseDirectorFocusAfterPointer(event: { detail: number; currentTarget: { blur?: () => void } }): void {
-    if (event.detail === 0) return;
+export function releaseDirectorFocusAfterPointer(event: { detail: number; currentTarget: { blur?: () => void } | null | undefined }): void {
+    if (event.detail === 0 || !event.currentTarget) return;
     event.currentTarget.blur?.();
 }

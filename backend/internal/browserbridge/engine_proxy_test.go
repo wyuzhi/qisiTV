@@ -51,6 +51,7 @@ func TestEnginePairingScopeRevocationAndPrivateRuntime(t *testing.T) {
 		{token, "https://www.cheeser.link", "/engine/api/canvases", 401},
 		{token, "", "/engine/api/canvases", 403},
 		{token, testOrigin, "/engine/api/assistant/runtime/turns/x", 403},
+		{token, testOrigin, "/engine/api/assistant/runtime/mcp-servers", 403},
 		{token, testOrigin, "/engine/api/assistant/host/config", 403},
 		{token, testOrigin, "/engine/api/../secret", 400},
 	} {

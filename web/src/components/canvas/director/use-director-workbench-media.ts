@@ -14,6 +14,8 @@ import { createDirectorActorPreset } from "@/lib/canvas/director/director-actor-
 import { createDirectorBillboard, createDirectorObject, touchDirectorScene } from "@/lib/canvas/director/director-scene";
 import { replaceDirectorSceneObjects } from "@/lib/canvas/director/director-camera-binding";
 import { requestImageQuestion } from "@/services/api/image";
+import { resourceFileUrl, resourceStorageKey } from "@/services/api/resources";
+import { getDesktopAppBinding, type DesktopImportedLocalModelResult } from "@/services/desktop-runtime";
 import { imageToDataUrl, uploadImage } from "@/services/image-storage";
 import { useDirectorWorkbenchStore } from "@/stores/canvas/use-director-workbench-store";
 import { useAssetStore, type ModelAsset } from "@/stores/use-asset-store";
@@ -75,6 +77,40 @@ export async function runDirectorSceneReferenceUpload({
     return { uploaded, name, persist };
 }
 
+export async function runNativeDirectorModelImport({
+    importLocalModel,
+    signal,
+    isCurrent,
+    persistLibraryAssetFn = persistDirectorLibraryAsset,
+}: {
+    importLocalModel: () => Promise<DesktopImportedLocalModelResult>;
+    signal: AbortSignal;
+    isCurrent: () => boolean;
+    persistLibraryAssetFn?: typeof persistDirectorLibraryAsset;
+}) {
+    const picked = await importLocalModel();
+    if (!isCurrent() || picked.cancelled || !picked.resourceId?.trim()) return null;
+    const resourceId = picked.resourceId.trim();
+    const fileName = picked.fileName?.trim() || "model.glb";
+    const mimeType = picked.mimeType?.trim() || (/\.gltf$/i.test(fileName) ? "model/gltf+json" : "model/gltf-binary");
+    const url = picked.publicUrl?.trim() || resourceFileUrl(resourceId);
+    const storageKey = resourceStorageKey(resourceId);
+    const persist = await persistLibraryAssetFn({
+        asset: {
+            kind: "model",
+            title: fileName.replace(/\.(glb|gltf)$/i, "") || fileName,
+            coverUrl: "",
+            tags: ["3D模型"],
+            source: "导演台",
+            data: { url, storageKey, bytes: picked.size || 0, mimeType, fileName },
+            metadata: { source: "director" },
+        },
+        signal,
+    });
+    if (!isCurrent()) return null;
+    return { persist };
+}
+
 export function useDirectorWorkbenchMedia({
     open,
     sceneId,
@@ -131,6 +167,7 @@ export function useDirectorWorkbenchMedia({
     const { addObject, addModelAsset } = sceneActions;
     const { message } = App.useApp();
     const modelInputRef = useRef<HTMLInputElement>(null);
+    const modelPickerOpenRef = useRef(false);
     const panoramaInputRef = useRef<HTMLInputElement>(null);
     const sceneReferenceInputRef = useRef<HTMLInputElement>(null);
     const [panoramaUploading, setPanoramaUploading] = useState(false);
@@ -295,6 +332,31 @@ export function useDirectorWorkbenchMedia({
         } catch (error) {
             if (session.current()) message.error(error instanceof Error ? error.message : "3D 模型上传失败");
         }
+    };
+
+    const openModelUpload = () => {
+        const importLocalModel = getDesktopAppBinding()?.ImportLocalModel;
+        if (!importLocalModel) {
+            modelInputRef.current?.click();
+            return;
+        }
+        if (modelPickerOpenRef.current) return;
+        modelPickerOpenRef.current = true;
+        const session = directorAsyncSession(sessionRef.current.signal);
+        void runNativeDirectorModelImport({
+            importLocalModel,
+            signal: session.signal,
+            isCurrent: () => session.current(),
+        }).then((result) => {
+            if (!result || !session.current()) return;
+            const asset = useAssetStore.getState().assets.find((item): item is ModelAsset => item.id === result.persist.assetId && item.kind === "model");
+            if (asset) addModelAsset(asset);
+            message[result.persist.confirmed ? "success" : "warning"](result.persist.confirmed ? "3D 模型已加入场景和素材库" : "3D 模型已加入场景；文件目前只在这台设备上");
+        }).catch((error) => {
+            if (session.current()) message.error(error instanceof Error ? error.message : "3D 模型上传失败");
+        }).finally(() => {
+            modelPickerOpenRef.current = false;
+        });
     };
 
     const uploadSceneReference = async (file?: File) => {
@@ -500,6 +562,7 @@ export function useDirectorWorkbenchMedia({
         setPanorama,
         uploadPanorama,
         startPanoramaGeneration,
+        openModelUpload,
         uploadModel,
         uploadSceneReference,
         analyzeSceneReference,

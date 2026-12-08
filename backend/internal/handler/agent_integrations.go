@@ -46,17 +46,17 @@ func (l *integrationLocks) forKind(kind agentops.ClientKind) *sync.Mutex {
 }
 
 func integrationKinds() []agentops.ClientKind {
-	return []agentops.ClientKind{agentops.ClientKindClaude, agentops.ClientKindCodex}
+	return agentconnect.SupportedKinds()
 }
 
 func integrationKind(raw string) agentops.ClientKind {
 	kind := agentops.NormalizeClientKind(raw)
-	switch kind {
-	case agentops.ClientKindClaude, agentops.ClientKindCodex:
-		return kind
-	default:
-		return ""
+	for _, supported := range agentconnect.SupportedKinds() {
+		if kind == supported {
+			return kind
+		}
 	}
+	return ""
 }
 
 func integrationName(kind agentops.ClientKind) string {
@@ -65,6 +65,8 @@ func integrationName(kind agentops.ClientKind) string {
 		return "Claude Code"
 	case agentops.ClientKindCodex:
 		return "Codex"
+	case agentops.ClientKindAntigravity:
+		return "Antigravity"
 	default:
 		return ""
 	}
@@ -144,8 +146,9 @@ func integrationView(manager *agentconnect.Manager, clients agentClientRegistry,
 }
 
 func integrationViews(manager *agentconnect.Manager, clients agentClientRegistry, cliPath, dataDir string) []gin.H {
-	views := make([]gin.H, 0, 2)
-	for _, kind := range integrationKinds() {
+	kinds := integrationKinds()
+	views := make([]gin.H, 0, len(kinds))
+	for _, kind := range kinds {
 		views = append(views, integrationView(manager, clients, kind, cliPath, dataDir))
 	}
 	return views
@@ -159,7 +162,7 @@ func integrationFailure(kind agentops.ClientKind, err error) error {
 	case errors.Is(err, agentconnect.ErrUnsafeCommand):
 		return agentops.PreconditionFailed("agent_command_unsafe", "这台电脑上的 "+name+" 命令行无法安全调用，不能自动接入。请使用手动连接。", nil)
 	case errors.Is(err, agentconnect.ErrUnsupported):
-		return agentops.PreconditionFailed("unsupported_agent", "这里只能接入 Claude Code 或 Codex。", nil)
+		return agentops.PreconditionFailed("unsupported_agent", "这里只能接入 Claude Code、Codex 或 Antigravity。", nil)
 	default:
 		return agentops.PreconditionFailed("agent_cli_failed", "没能通过 "+name+" 的命令行完成配置。请确认它已正确安装后重试。", nil)
 	}
@@ -224,7 +227,7 @@ func registerAgentIntegrationRoutes(r gin.IRouter, svc ownerCredentialDirs, clie
 		}
 		kind := integrationKind(req.Kind)
 		if kind == "" {
-			failAgentOps(c, agentops.InvalidArg("unsupported_agent", "这里只能接入 Claude Code 或 Codex。"))
+			failAgentOps(c, agentops.InvalidArg("unsupported_agent", "这里只能接入 Claude Code、Codex 或 Antigravity。"))
 			return
 		}
 		lock := locks.forKind(kind)
@@ -309,7 +312,7 @@ func registerAgentIntegrationRoutes(r gin.IRouter, svc ownerCredentialDirs, clie
 		}
 		kind := integrationKind(c.Param("kind"))
 		if kind == "" {
-			failAgentOps(c, agentops.InvalidArg("unsupported_agent", "这里只能接入 Claude Code 或 Codex。"))
+			failAgentOps(c, agentops.InvalidArg("unsupported_agent", "这里只能接入 Claude Code、Codex 或 Antigravity。"))
 			return
 		}
 		lock := locks.forKind(kind)

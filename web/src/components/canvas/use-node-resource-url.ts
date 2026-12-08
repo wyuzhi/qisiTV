@@ -22,14 +22,36 @@ export function useNodeResourceUrl(node: CanvasNodeData, eager: boolean, preview
     const isRemoteResource = Boolean(resourceId);
     const isLazyVisual = node.type === CanvasNodeType.Image;
     const useDirectSameOriginPreview = isRemoteResource && isLazyVisual && canUseSameOriginResourceAsset();
+    const fallbackIsPreview = Boolean(
+        isLazyVisual && (node.metadata?.previewContent || node.metadata?.importSource?.provider === "libtv"),
+    );
 
-    const synchronousUrl = eager && isRemoteResource && isLazyVisual
-        ? useDirectSameOriginPreview
-            ? resourcePreviewAssetUrl(resourceId, previewSize)
-            : peekFallbackResourceImagePreviewUrl(storageKey, previewSize)
-        : "";
+    let synchronousUrl = "";
+    let synchronousIsPreview = false;
+    if (eager && isRemoteResource && isLazyVisual) {
+        if (useDirectSameOriginPreview) {
+            synchronousUrl = resourcePreviewAssetUrl(resourceId, previewSize);
+            synchronousIsPreview = Boolean(synchronousUrl);
+        } else {
+            const exactCached = peekCachedResourceObjectUrl(storageKey, previewSize);
+            if (exactCached) {
+                synchronousUrl = exactCached;
+                synchronousIsPreview = Boolean(previewSize);
+            } else {
+                const fallbackPreview = peekFallbackResourceImagePreviewUrl(storageKey, previewSize);
+                if (fallbackPreview) {
+                    synchronousUrl = fallbackPreview;
+                    synchronousIsPreview = true;
+                }
+            }
+        }
+    }
     const initialUrl = synchronousUrl || (isRemoteResource || isLazyVisual ? "" : fallback);
-    const [url, setUrl] = useState(() => initialUrl);
+    const initialIsPreview = synchronousUrl ? synchronousIsPreview : Boolean(initialUrl && fallbackIsPreview);
+    const [resolved, setResolved] = useState<{ url: string; isPreview: boolean }>(() => ({
+        url: initialUrl,
+        isPreview: initialIsPreview,
+    }));
     const [loading, setLoading] = useState(() => !initialUrl && isRemoteResource && eager);
     const [error, setError] = useState(false);
     const [attempt, setAttempt] = useState(0);
@@ -53,38 +75,43 @@ export function useNodeResourceUrl(node: CanvasNodeData, eager: boolean, preview
 
     useEffect(() => {
         let cancelled = false;
+        const updateResolved = (nextUrl: string, nextIsPreview: boolean) => {
+            setResolved((prev) => (prev.url === nextUrl && prev.isPreview === nextIsPreview ? prev : { url: nextUrl, isPreview: nextIsPreview }));
+        };
         const sourceIdentity = storageKey;
         const sourceChanged = sourceIdentityRef.current !== sourceIdentity;
         sourceIdentityRef.current = sourceIdentity;
-        if (sourceChanged) setUrl("");
+        if (sourceChanged) updateResolved("", false);
         setError(false);
 
         if (useDirectSameOriginPreview) {
             // Unmount offscreen image URLs cleanly so GPU decoded textures are released.
             if (!eager) {
-                setUrl("");
+                updateResolved("", false);
                 setLoading(false);
                 return;
             }
             const directUrl = resourcePreviewAssetUrl(resourceId, previewSize, "preserve", attempt || undefined);
-            setUrl(directUrl);
+            updateResolved(directUrl, Boolean(directUrl));
             setLoading(false);
             return;
         }
 
         if (!isRemoteResource && isLazyVisual && storageKey) {
             if (!eager) {
-                setUrl("");
+                updateResolved("", false);
                 setLoading(false);
                 return;
             }
             setLoading(true);
             void resolveImageUrl(storageKey, fallback, { renderable: true })
-                .then((resolved) => {
-                    if (!cancelled) setUrl(resolved);
+                .then((nextUrl) => {
+                    if (!cancelled) {
+                        updateResolved(nextUrl, Boolean(nextUrl && fallbackIsPreview && nextUrl === fallback));
+                    }
                 })
                 .catch(() => {
-                    if (!cancelled) { setUrl(""); setError(true); reportImageEvent("CANVAS_IMAGE_READ_FAILED"); }
+                    if (!cancelled) { updateResolved("", false); setError(true); reportImageEvent("CANVAS_IMAGE_READ_FAILED"); }
                 })
                 .finally(() => {
                     if (!cancelled) setLoading(false);
@@ -92,12 +119,13 @@ export function useNodeResourceUrl(node: CanvasNodeData, eager: boolean, preview
             return () => { cancelled = true; };
         }
         if (!isRemoteResource) {
-            setUrl(isLazyVisual && !eager ? "" : fallback);
+            const nextUrl = isLazyVisual && !eager ? "" : fallback;
+            updateResolved(nextUrl, Boolean(nextUrl && fallbackIsPreview));
             setLoading(false);
             return;
         }
         if (!eager && isLazyVisual) {
-            setUrl("");
+            updateResolved("", false);
             setLoading(false);
             return;
         }
@@ -105,25 +133,25 @@ export function useNodeResourceUrl(node: CanvasNodeData, eager: boolean, preview
         reloadRequested.current = false;
         const cachedSync = reload || !eager ? "" : peekCachedResourceObjectUrl(storageKey, previewSize);
         if (cachedSync) {
-            setUrl(cachedSync);
+            updateResolved(cachedSync, Boolean(previewSize));
             setLoading(false);
             return;
         }
-        if (!isLazyVisual || sourceChanged || reload) setUrl("");
+        if (!isLazyVisual || sourceChanged || reload) updateResolved("", false);
         setLoading(eager);
         const resolve = previewSize
             ? eager ? cacheResourceImagePreviewObjectUrl(storageKey, previewSize, reload) : Promise.resolve("")
             : eager ? cacheResourceObjectUrl(storageKey, reload) : getCachedResourceObjectUrl(storageKey);
         void resolve.then((cached) => {
-            if (!cancelled && cached) { setUrl(cached); setError(false); }
+            if (!cancelled && cached) { updateResolved(cached, Boolean(previewSize)); setError(false); }
             if (!cancelled && eager && !cached) { setError(true); reportImageEvent("CANVAS_IMAGE_READ_FAILED"); }
         }).catch(() => {
-            if (!cancelled && eager) { setUrl(synchronousUrl); setError(true); reportImageEvent("CANVAS_IMAGE_READ_FAILED"); }
+            if (!cancelled && eager) { updateResolved(synchronousUrl, synchronousIsPreview); setError(true); reportImageEvent("CANVAS_IMAGE_READ_FAILED"); }
         }).finally(() => {
             if (!cancelled) setLoading(false);
         });
         return () => { cancelled = true; };
-    }, [eager, fallback, isLazyVisual, isRemoteResource, resourceId, storageKey, attempt, reportImageEvent, previewSize, useDirectSameOriginPreview, synchronousUrl]);
+    }, [eager, fallback, fallbackIsPreview, isLazyVisual, isRemoteResource, resourceId, storageKey, attempt, reportImageEvent, previewSize, useDirectSameOriginPreview, synchronousUrl, synchronousIsPreview]);
 
-    return { url, loading, error, retry, fail };
+    return { url: resolved.url, isPreview: resolved.isPreview, loading, error, retry, fail };
 }

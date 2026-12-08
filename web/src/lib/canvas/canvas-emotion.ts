@@ -31,39 +31,6 @@ export type CanvasEmotionParams = {
     faceBox: CanvasFaceBox;
 };
 
-type BlendshapeName =
-    | "browInnerUp"
-    | "browDown_L"
-    | "browDown_R"
-    | "browOuterUp_L"
-    | "browOuterUp_R"
-    | "eyeBlink_L"
-    | "eyeBlink_R"
-    | "eyeSquint_L"
-    | "eyeSquint_R"
-    | "eyeWide_L"
-    | "eyeWide_R"
-    | "cheekSquint_L"
-    | "cheekSquint_R"
-    | "noseSneer_L"
-    | "noseSneer_R"
-    | "jawOpen"
-    | "mouthPucker"
-    | "mouthClose"
-    | "mouthSmile_L"
-    | "mouthSmile_R"
-    | "mouthFrown_L"
-    | "mouthFrown_R"
-    | "mouthDimple_L"
-    | "mouthDimple_R"
-    | "mouthShrugUpper"
-    | "mouthPress_L"
-    | "mouthPress_R"
-    | "mouthStretch_L"
-    | "mouthStretch_R";
-
-export type CanvasEmotionBlendshapes = Partial<Record<BlendshapeName, number>>;
-
 const labels = [
     ["欣喜若狂", "兴高采烈", "惊喜", "震惊", "惊恐"],
     ["开怀", "期待", "专注", "警觉", "紧张"],
@@ -100,50 +67,6 @@ export function findEmotionPreset(intimacy: number, arousal: number) {
     const x = clampAxis(intimacy);
     const y = clampAxis(arousal);
     return canvasEmotionPresets.find((preset) => preset.intimacy === x && preset.arousal === y) || neutralEmotionPreset;
-}
-
-export function emotionBlendshapes(preset: CanvasEmotionPreset): CanvasEmotionBlendshapes {
-    if (preset === neutralEmotionPreset || (preset.intimacy === 0 && preset.arousal === 0)) return {};
-    const warmth = Math.max(0, preset.intimacy / 2);
-    const distance = Math.max(0, -preset.intimacy / 2);
-    const activation = Math.max(0, preset.arousal / 2);
-    const calm = Math.max(0, -preset.arousal / 2);
-    const surprise = Math.max(0, activation * (1 - Math.abs(preset.intimacy) / 3));
-    const sadness = Math.max(0, calm * (0.35 + distance * 0.65));
-    const smile = warmth * (0.24 + activation * 0.48 + calm * 0.12);
-    const tension = distance * (0.16 + activation * 0.46 + calm * 0.22);
-    const shapes: CanvasEmotionBlendshapes = {
-        browInnerUp: clamp01(surprise * 0.58 + sadness * 0.42),
-        browDown_L: clamp01(tension * 0.7),
-        browDown_R: clamp01(tension * 0.7),
-        browOuterUp_L: clamp01(activation * 0.22 + surprise * 0.32),
-        browOuterUp_R: clamp01(activation * 0.22 + surprise * 0.32),
-        eyeBlink_L: clamp01(calm * 0.28),
-        eyeBlink_R: clamp01(calm * 0.28),
-        eyeSquint_L: clamp01(smile * 0.34 + tension * 0.28),
-        eyeSquint_R: clamp01(smile * 0.34 + tension * 0.28),
-        eyeWide_L: clamp01(activation * (0.16 + surprise * 0.48 + distance * 0.18)),
-        eyeWide_R: clamp01(activation * (0.16 + surprise * 0.48 + distance * 0.18)),
-        cheekSquint_L: clamp01(smile * 0.42),
-        cheekSquint_R: clamp01(smile * 0.42),
-        noseSneer_L: clamp01(tension * activation * 0.35),
-        noseSneer_R: clamp01(tension * activation * 0.35),
-        jawOpen: clamp01(activation * (0.06 + surprise * 0.34)),
-        mouthPucker: clamp01(distance * calm * 0.12),
-        mouthClose: clamp01(calm * 0.18 + tension * 0.2),
-        mouthSmile_L: clamp01(smile),
-        mouthSmile_R: clamp01(smile),
-        mouthFrown_L: clamp01(sadness * 0.54 + distance * calm * 0.14),
-        mouthFrown_R: clamp01(sadness * 0.54 + distance * calm * 0.14),
-        mouthDimple_L: clamp01(warmth * 0.22),
-        mouthDimple_R: clamp01(warmth * 0.22),
-        mouthShrugUpper: clamp01(sadness * 0.18),
-        mouthPress_L: clamp01(tension * 0.48 + calm * distance * 0.18),
-        mouthPress_R: clamp01(tension * 0.48 + calm * distance * 0.18),
-        mouthStretch_L: clamp01(activation * distance * 0.24),
-        mouthStretch_R: clamp01(activation * distance * 0.24),
-    };
-    return Object.fromEntries(Object.entries(shapes).filter(([, value]) => Boolean(value && value > 0.01))) as CanvasEmotionBlendshapes;
 }
 
 export function clampAxis(value: number): CanvasEmotionPreset["intimacy"] {
@@ -341,10 +264,6 @@ async function loadImageBitmap(dataUrl: string) {
     const response = await fetch(dataUrl);
     if (!response.ok) throw new Error("无法读取源图片，请重新上传后再试");
     return createImageBitmap(await response.blob());
-}
-
-function clamp01(value: number) {
-    return Math.max(0, Math.min(1, value));
 }
 
 function clamp(value: number, min: number, max: number) {

@@ -176,7 +176,9 @@ describe('7-Scenario Offline Creative Harness Regression Eval Suite ($0 spend)',
       'TestMediaTranscribeReadOnlySkipsClientResolutionAndChecksExpectedVersion',
     ]);
 
-    // JS host layer: free local Whisper (model == '') is NOT a paid op; paid cloud Whisper IS (case-insensitively).
+    // JS host layer: media_review is token-billed like main chat (no approval gate);
+    // free local Whisper (model == '') is NOT a paid op; paid cloud Whisper IS (case-insensitively).
+    expect(resolvePaidOpForTool({ name: 'media_review', arguments: { canvasId: 'c1', mode: 'video' } })).toBe('');
     expect(resolvePaidOpForTool({ name: 'media_transcribe', arguments: { canvasId: 'c1', resourceId: 'r1', model: '' } })).toBe('');
     expect(resolvePaidOpForTool({ name: 'media_transcribe', arguments: { canvasId: 'c1', resourceId: 'r1' } })).toBe('');
     expect(resolvePaidOpForTool({ name: 'media_transcribe', arguments: { canvasId: 'c1', resourceId: 'r1', model: 'whisper-1' } })).toBe('media.transcribe');

@@ -156,7 +156,6 @@ export function CanvasVersionPreview({ preview, busy = false, onReturn, onShowVe
                                             onMouseDown={noAction}
                                             onResize={noAction}
                                             onToggleCollapsed={noAction}
-                                            onFolderStyleChange={noAction}
                                             onTitleChange={noAction}
                                             onContextMenu={(event) => event.preventDefault()}
                                         />

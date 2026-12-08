@@ -30,9 +30,11 @@ export function CollectionHeader<Value extends string>({ title, className, searc
                             {search ? <ExpandableSearch {...search} /> : null}
                             {actions}
                         </div>
-                        {primaryAction ?? <Dropdown trigger={["click"]} menu={{ items: createItems }}>
-                            <button type="button" className="collection-header-create"><Plus className="size-4" />新建</button>
-                        </Dropdown>}
+                        {primaryAction ?? (createItems?.length ? (
+                            <Dropdown trigger={["click"]} menu={{ items: createItems }}>
+                                <button type="button" className="collection-header-create"><Plus className="size-4" />新建</button>
+                            </Dropdown>
+                        ) : null)}
                     </div>
                 </div>
             } />

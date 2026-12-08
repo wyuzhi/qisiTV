@@ -4,11 +4,25 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"qisitv/backend/internal/supporttrace"
 
 	"github.com/gin-gonic/gin"
 )
+
+const supportTraceReasonKey = "canvas.support_trace_reason"
+
+var slowRoutineCanvasSaveThreshold = time.Second
+
+func setSupportTraceReason(c *gin.Context, reason string) {
+	if c == nil {
+		return
+	}
+	if reason = strings.TrimSpace(reason); reason != "" {
+		c.Set(supportTraceReasonKey, reason)
+	}
+}
 
 // supportTraces starts a support span. A nil recorder skips tracing, matching
 // the previous nil-service short circuit.
@@ -42,6 +56,30 @@ func SupportTracingMiddleware(traces supportTraces) gin.HandlerFunc {
 		case strings.HasPrefix(c.FullPath(), "/api/assistant"):
 			fields.TurnID = c.Param("turnId")
 			name = "assistant.request"
+		case strings.HasPrefix(c.FullPath(), "/api/ops/"):
+			if op := strings.TrimSpace(c.Param("op")); op != "" && isSafeOpTraceName(op) {
+				name = "op." + op
+			} else {
+				name = "op.execute"
+			}
+		}
+		// Routine fast 200 canvas autosaves (PUT /api/canvas-projects/:id) fire on
+		// every canvas edit and previously flooded backend/events.jsonl with 2 lines
+		// + 1 fsync per save. Only record them when they fail or exceed 1s; trace ID
+		// headers remain handled by RequestCorrelationMiddleware.
+		if c.Request.Method == http.MethodPut && c.FullPath() == "/api/canvas-projects/:id" {
+			started := time.Now()
+			c.Next()
+			status := c.Writer.Status()
+			if status >= 400 || time.Since(started) >= slowRoutineCanvasSaveThreshold {
+				if status >= 400 {
+					fields.Reason = "http_" + strconv.Itoa(status)
+				} else {
+					fields.Reason = "slow_canvas_save"
+				}
+				traces.SupportTrace().Event(c.Request.Context(), name, fields)
+			}
+			return
 		}
 		ctx, finish := traces.SupportTrace().Start(c.Request.Context(), name, fields)
 		c.Request = c.Request.WithContext(ctx)
@@ -52,10 +90,27 @@ func SupportTracingMiddleware(traces supportTraces) gin.HandlerFunc {
 		defer func() {
 			reason := ""
 			if c.Writer.Status() >= 400 {
-				reason = "http_" + strconv.Itoa(c.Writer.Status())
+				if custom := strings.TrimSpace(c.GetString(supportTraceReasonKey)); custom != "" {
+					reason = custom
+				} else {
+					reason = "http_" + strconv.Itoa(c.Writer.Status())
+				}
 			}
 			finish(reason)
 		}()
 		c.Next()
 	}
+}
+
+func isSafeOpTraceName(op string) bool {
+	if len(op) == 0 || len(op) > 64 {
+		return false
+	}
+	for _, r := range op {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_' || r == '.' {
+			continue
+		}
+		return false
+	}
+	return op[0] >= 'a' && op[0] <= 'z'
 }

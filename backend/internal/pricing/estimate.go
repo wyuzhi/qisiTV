@@ -17,8 +17,9 @@ type Target struct {
 	ReferenceImages int
 	ReferenceVideos int
 	Resolution      string
-	Seconds         float64 // duration of one video output
+	Seconds         float64 // duration of one media output
 	Characters      int     // speech text length
+	MultiTrack      bool    // multi-stem separation billed across total separated track duration
 }
 
 // Estimate is either a known amount in CNY or the reason it is unknown. Basis
@@ -64,6 +65,9 @@ func Quote(table *Table, target Target) Estimate {
 	if table.Invoice != nil {
 		reserve := round(table.Invoice.Reservation * float64(count))
 		return reserved(reserve, fmt.Sprintf("先扣 %s，账单核对后按实际结算", total(reserve)))
+	}
+	if table.Unit == "minute" && table.PerRequest != nil && *table.PerRequest > 0 {
+		return quotePerMinute(table, target, count)
 	}
 	switch target.Kind {
 	case "image":
@@ -196,10 +200,16 @@ func quoteVideo(table *Table, target Target, count int) Estimate {
 
 func quoteAudio(table *Table, target Target, count int) Estimate {
 	if table.Mode == "tokens" && table.InputPerMillion != nil && *table.InputPerMillion > 0 {
+		per := *table.InputPerMillion
+		if table.Unit == "audio_tokens" {
+			return variableUnknown(
+				fmt.Sprintf("%s/百万 Token", yuan(per)),
+				fmt.Sprintf("按实际音频 Token 结算（%s/百万 Token）", yuan(per)),
+			)
+		}
 		if target.Characters <= 0 {
 			return Unknown("台词为空，暂无价格")
 		}
-		per := *table.InputPerMillion
 		basis := withCount(fmt.Sprintf("%d 字 × %s/百万字", target.Characters, yuan(per)), count)
 		return known(per/1e6*float64(target.Characters)*float64(count), true, basis)
 	}
@@ -207,6 +217,35 @@ func quoteAudio(table *Table, target Target, count int) Estimate {
 		return known(*table.PerRequest*float64(count), false, fmt.Sprintf("%s/次 × %d 次", yuan(*table.PerRequest), count))
 	}
 	return Unknown("暂无价格")
+}
+
+func quotePerMinute(table *Table, target Target, count int) Estimate {
+	rate := *table.PerRequest
+	if !finite(target.Seconds) || target.Seconds < 0 {
+		return Unknown("参数超出范围，暂无价格")
+	}
+	if target.MultiTrack {
+		label := fmt.Sprintf("%s/分钟", total(rate))
+		if target.Seconds > 0 {
+			perTrack := round(rate * (target.Seconds / 60.0))
+			if !finite(perTrack) {
+				return Unknown("参数超出范围，暂无价格")
+			}
+			reason := fmt.Sprintf("按实际输出全部分轨总时长结算（%s/分钟；当前素材 %s 秒，每条音轨约 %s）", yuan(rate), number(round(target.Seconds)), total(perTrack))
+			return variableUnknown(label, reason)
+		}
+		return variableUnknown(label, fmt.Sprintf("按实际输出全部分轨总时长结算（%s/分钟）", yuan(rate)))
+	}
+	if target.Seconds > 0 {
+		amount := rate * (target.Seconds / 60.0) * float64(count)
+		if !finite(amount) {
+			return Unknown("参数超出范围，暂无价格")
+		}
+		basis := withCount(fmt.Sprintf("%s/分钟 × %s 秒，按实际输出时长结算", yuan(rate), number(round(target.Seconds))), count)
+		return known(amount, true, basis)
+	}
+	label := fmt.Sprintf("%s/分钟", total(rate))
+	return variableUnknown(label, fmt.Sprintf("按实际输出时长结算（%s/分钟）", yuan(rate)))
 }
 
 func imageQuality(image *ImageTable, quality string) string {

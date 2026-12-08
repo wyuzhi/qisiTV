@@ -102,6 +102,9 @@ export type ToolbarHandlers = {
     onNodeCropVideo: (node: CanvasNodeData) => void;
     onNodeDepthCapture: (node: CanvasNodeData) => void;
     onNodeSubtitleErase: (node: CanvasNodeData, eraseType?: "subtitle" | "watermark" | "privacy") => void;
+    onNodeStemSeparation: (node: CanvasNodeData) => void;
+    onNodeVideoDubbing: (node: CanvasNodeData) => void;
+    onNodeVideoTranslation: (node: CanvasNodeData) => void;
     onNodeSubtitles: (node: CanvasNodeData) => void;
     onNodeTimeline: (node: CanvasNodeData) => void;
     onNodeReversePrompt: (node: CanvasNodeData) => void;
@@ -114,6 +117,8 @@ export type ToolbarHandlers = {
 export type ToolContext = {
     selectedCount: number;
     selectedNodeTypes: Set<CanvasNodeTypeId>;
+    selectedNodeIds?: string[];
+    selectedNodes?: CanvasNodeData[];
     selectedVideoCount: number;
     canvasTool: CanvasToolMode;
     workspaceMode: CanvasWorkspaceMode;

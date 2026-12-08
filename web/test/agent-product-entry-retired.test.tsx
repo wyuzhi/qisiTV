@@ -1,12 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryRouter } from "react-router";
 
-import { HomeDashboard } from "@/pages/home/home-dashboard";
-import { CanvasShortDramaEmptyState } from "@/components/canvas/canvas-short-drama-entry";
-import { CreationModeTabs } from "@/pages/create/creation-workspace";
 import { selectionToolbarTools } from "@/lib/canvas/tool-registry/definitions/selection-toolbar-tools";
 
 const root = resolve(import.meta.dir, "..");
@@ -93,37 +88,11 @@ function collectSourceFiles(directory: string): string[] {
 }
 
 describe("旧内置 Agent 页面入口退场", () => {
-    test("首页不再提供 Agent 能力入口，手工创作入口仍然指向真实画布路径", () => {
-        const markup = renderToStaticMarkup(
-            <MemoryRouter>
-                <HomeDashboard projects={[]} loading={false} />
-            </MemoryRouter>,
-        );
-        expect(markup).not.toContain("BeefTV Agent");
-        expect(markup).not.toContain('data-mode="agent"');
-        expect(markup).toContain("新建画布创作");
-        for (const [label, href] of [
-            ["自由画布", "/canvas?mode=new"],
-            ["视频生成", "/canvas?mode=new&amp;add=video"],
-            ["图片生成", "/canvas?mode=new&amp;add=image"],
-            ["音频生成", "/canvas?mode=new&amp;add=audio"],
-        ] as const) {
-            expect(markup).toContain(label);
-            expect(markup).toContain(href);
-        }
-    });
-
-    test("创作页模式切换只剩图片/视频/文本，不再渲染 Agent 模式", () => {
-        const markup = renderToStaticMarkup(<CreationModeTabs mode="image" onModeChange={() => {}} />);
-        expect(markup).toContain("图片");
-        expect(markup).toContain("视频");
-        expect(markup).toContain("文本");
-        expect(markup).not.toContain("Agent");
-        expect(markup).not.toContain('data-mode="agent"');
-        expect(markup).toContain('data-active-mode="image"');
-        // 三列网格：Agent 按钮占用的第四列必须消失。
-        expect(markup).toContain("repeat(3, minmax(0, 1fr))");
-        expect(markup).not.toContain("repeat(4,");
+    test("网页首页保留轻量画布入口，原生工作区仍可打开创作助手", () => {
+        const routerSource = readFileSync(resolve(root, "src/router.tsx"), "utf8");
+        expect(existsSync(resolve(root, "src/pages/home"))).toBe(true);
+        expect(routerSource).toContain("isBrowserWorkspace() ? <HomePage /> : <CreatePage />");
+        expect(routerSource).toContain('path: "/home", element: deferred(<HomePage />)');
     });
 
     test("工作区侧栏与顶栏不再出现旧 Agent 文案", () => {
@@ -131,19 +100,14 @@ describe("旧内置 Agent 页面入口退场", () => {
         // 真实浏览器验收在实施报告中记录（.local/browser-check/check.mjs）。
         const sidebar = readFileSync(resolve(root, "src/components/layout/workspace-sidebar-nav.tsx"), "utf8");
         expect(sidebar).not.toContain("BeefTV Agent");
-        const projectsPage = readFileSync(resolve(root, "src/pages/projects/index.tsx"), "utf8");
-        expect(projectsPage).not.toContain("短剧 Agent");
     });
 
-    test("短剧起步引导不再提供「交给 Agent」路径", () => {
-        const markup = renderToStaticMarkup(
-            <CanvasShortDramaEmptyState onCreatePipeline={() => {}} onStartFreeform={() => {}} onUpload={() => {}} onAddText={() => {}} onAddScript={() => {}} />,
-        );
-        expect(markup).toContain("自己创作");
-        expect(markup).toContain("自由空白画布");
-        expect(markup).not.toContain("交给 Agent");
-        expect(markup).not.toContain("一句话生成影视项目");
-        expect(markup).toContain("md:grid-cols-2");
+    test("旧版短剧起步引导流已退役", () => {
+        const entrySource = readFileSync(resolve(root, "src/components/canvas/canvas-short-drama-entry.tsx"), "utf8");
+        expect(existsSync(resolve(root, "src/lib/canvas/canvas-short-drama.ts"))).toBe(false);
+        expect(existsSync(resolve(root, "src/pages/canvas/use-canvas-short-drama.ts"))).toBe(false);
+        expect(entrySource).not.toContain("CanvasShortDramaEmptyState");
+        expect(entrySource).not.toContain("CanvasShortDramaGuide");
     });
 
     test("选区工具栏不再暴露发送到 Agent 的工具", () => {

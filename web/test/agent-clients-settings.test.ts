@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import { assistantModelOptions, normalizeAssistantModel, resolveAssistantModel } from "@/lib/assistant-model";
-import { agentClientLastUsedLabel, agentClientModeLabel, agentClientModeSummary, agentClientSetupBlock, agentIntegrationAction, agentIntegrationHint, agentIntegrationStatusLabel } from "@/pages/agents/agent-client-presentation";
+import { agentClientKindLabel, agentClientLastUsedLabel, agentClientModeLabel, agentClientModeSummary, agentClientSetupBlock, agentIntegrationAction, agentIntegrationHint, agentIntegrationKindLabel, agentIntegrationStatusLabel } from "@/pages/agents/agent-client-presentation";
 import { connectAgentIntegration, createAgentClient, disconnectAgentIntegration, listAgentClients, revokeAgentClient, type AgentIntegration } from "@/services/api/agent-clients";
 import { ApiError, apiClient } from "@/services/api/request";
 import { createModelChannel, defaultConfig, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
@@ -26,10 +26,11 @@ async function withStubbedApi<T>(envelope: unknown, status: number, run: (record
 }
 
 describe("外部 Agent 接入 API", () => {
-    test("旧版只读连接保持只读提示，新连接使用全部创作工具", () => {
+    test("旧版只读连接保持只读提示，新连接显示读写权限与费用限制", () => {
         expect(agentClientModeLabel("read-only")).toBe("旧版只读连接");
         expect(agentClientModeSummary("read-only")).toContain("重新连接");
-        expect(agentClientModeLabel("read-write")).toBe("全部创作工具");
+        expect(agentClientModeLabel("read-write")).toBe("读写画布");
+        expect(agentClientModeSummary("read-write")).toContain("付费生成");
     });
     test("列表按信封解包，并同时给出已连接客户端和命令行工具状态", async () => {
         const data = {
@@ -74,8 +75,12 @@ describe("外部 Agent 接入 API", () => {
         await withStubbedApi({ code: 0, data: { integration }, msg: "ok" }, 200, async (recorded) => {
             await expect(connectAgentIntegration("claude")).resolves.toEqual({ integration });
             await expect(disconnectAgentIntegration("codex")).resolves.toEqual({ integration });
+            await expect(connectAgentIntegration("antigravity")).resolves.toEqual({ integration });
+            await expect(disconnectAgentIntegration("antigravity")).resolves.toEqual({ integration });
             expect(recorded[0]).toMatchObject({ method: "post", url: "/agent-clients/integrations", data: { kind: "claude" } });
             expect(recorded[1]).toMatchObject({ method: "delete", url: "/agent-clients/integrations/codex" });
+            expect(recorded[2]).toMatchObject({ method: "post", url: "/agent-clients/integrations", data: { kind: "antigravity" } });
+            expect(recorded[3]).toMatchObject({ method: "delete", url: "/agent-clients/integrations/antigravity" });
         });
     });
 
@@ -115,6 +120,18 @@ describe("接入内容按客户端类型选命令或配置", () => {
     test("cursor 展示配置并指向 ~/.cursor/mcp.json", () => {
         const block = agentClientSetupBlock({ kind: "cursor", title: "T", command: "beeftv mcp add", json: '{"mcpServers":{"beeftv":{}}}' });
         expect(block).toMatchObject({ text: '{"mcpServers":{"beeftv":{}}}', format: "json", instruction: "粘贴到 ~/.cursor/mcp.json。" });
+    });
+
+    test("Antigravity 手动配置展示 JSON 并指向 ~/.gemini/config/mcp_config.json", () => {
+        expect(agentClientKindLabel("antigravity")).toBe("Antigravity");
+        expect(agentIntegrationKindLabel("antigravity")).toBe("Antigravity");
+        const block = agentClientSetupBlock({ kind: "antigravity", title: "T", json: '{"mcpServers":{"beeftv":{}}}' });
+        expect(block?.format).toBe("json");
+        expect(block?.instruction).toContain("~/.gemini/config/mcp_config.json");
+        expect(block?.instruction).toContain("保留已有服务");
+        expect(agentIntegrationHint({ kind: "antigravity", name: "", detected: true, connected: false, skillInstalled: false, needsRetry: false })).toBe(
+            "接入后会在 Antigravity 里添加 qisiTV，并装好画布使用说明。"
+        );
     });
 
     test("其他 MCP 客户端展示配置，指引不提 Cursor 的路径", () => {
@@ -158,14 +175,14 @@ describe("一键接入的按钮状态", () => {
     test("检测到但未接入时说明会发生什么", () => {
         expect(agentIntegrationStatusLabel(base)).toBe("未接入");
         expect(agentIntegrationAction(base)).toBe("connect");
-        expect(agentIntegrationHint(base)).toBe("接入后会在 Claude Code 里添加 BeefTV，并装好一份画布使用说明。");
+        expect(agentIntegrationHint(base)).toBe("接入后会在 Claude Code 里添加 qisiTV，并装好画布使用说明。");
     });
 
     test("已接入时显示断开，并说明打开就能用", () => {
         const integration = { ...base, connected: true, skillInstalled: true };
         expect(agentIntegrationStatusLabel(integration)).toBe("已接入");
         expect(agentIntegrationAction(integration)).toBe("disconnect");
-        expect(agentIntegrationHint(integration)).toBe("已接入。打开 Claude Code 就能使用 BeefTV 画布。");
+        expect(agentIntegrationHint(integration)).toBe("已接入。打开 Claude Code 就能使用 qisiTV 画布。");
     });
 
     test("配置写入了但使用说明缺失时如实提示，不假装完成", () => {

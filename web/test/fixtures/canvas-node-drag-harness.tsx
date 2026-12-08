@@ -34,13 +34,16 @@ export function mountNodeDragHarness(host: HTMLElement, options: { locked?: bool
 
 export function mountNodeTitleHarness(
     host: HTMLElement,
-    options: { image?: boolean; maskEditActive?: boolean; x?: number; scale?: number; selected?: boolean; readOnly?: boolean; locked?: boolean; error?: boolean } = {},
+    options: { image?: boolean; withImageContent?: boolean; maskEditActive?: boolean; x?: number; scale?: number; selected?: boolean; readOnly?: boolean; locked?: boolean; error?: boolean } = {},
 ) {
     function Harness() {
         const scale = options.scale ?? 1;
+        const sampleImage = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
         const metadata = options.error
-            ? { status: 'error' as const, error: '生成超时', content: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', locked: options.locked }
-            : options.locked ? { locked: true } : undefined;
+            ? { status: 'error' as const, error: '生成超时', content: sampleImage, locked: options.locked }
+            : options.withImageContent
+                ? { status: 'success' as const, content: sampleImage, locked: options.locked }
+                : options.locked ? { locked: true } : undefined;
         const [node, setNode] = useState<CanvasNodeData>({ id: 'title-test', type: options.image ? CanvasNodeType.Image : CanvasNodeType.Text, title: '原名称', position: { x: options.x ?? 100, y: 100 }, width: 320, height: 240, metadata });
         const [commits, setCommits] = useState(0);
         const [previews, setPreviews] = useState(0);

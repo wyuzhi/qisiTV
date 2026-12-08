@@ -430,29 +430,6 @@
     color: var(--bg);
 }
 
-.canvas-angle-tab {
-    height: 28px;
-    flex-shrink: 0;
-    padding: 0 10px;
-    border: var(--stroke-1) solid var(--dock-border);
-    border-radius: var(--r-md);
-    background: transparent;
-    color: inherit;
-    font-size: var(--fs-tiny);
-    font-weight: 600;
-    cursor: pointer;
-}
-
-.canvas-angle-tab:hover {
-    background: color-mix(in srgb, var(--fg) 8%, transparent);
-}
-
-.canvas-angle-tab[aria-pressed="true"] {
-    background: var(--fg);
-    color: var(--bg);
-    border-color: var(--fg);
-}
-
 .canvas-angle-preset {
     height: 32px;
     border: 0;

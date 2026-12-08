@@ -240,10 +240,10 @@ export function DirectorOnboardingCard({
                         style={{
                             height: "var(--space-6)",
                             padding: "0 var(--space-3)",
-                            border: "var(--stroke-1) solid var(--workspace-accent)",
+                            border: "var(--stroke-1) solid var(--control-check-bg)",
                             borderRadius: "var(--r-sm)",
-                            background: "var(--workspace-accent)",
-                            color: "var(--btn-solid-fg)",
+                            background: "var(--control-check-bg)",
+                            color: "var(--control-check-fg)",
                             fontSize: "var(--fs-tiny)",
                         }}
                     >

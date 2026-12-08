@@ -23,7 +23,7 @@ import { readLocalCanvasProjectFromBackend } from "@/services/local-workspace-hy
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { resolveModelRequestConfig, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { listProjects, type ProjectSummary } from "@/services/api/projects";
+
 import { isEngineWebsite } from "@/services/browser-workspace";
 import { MigratedTaskReceipts } from "./migrated-task-receipts";
 import { TaskGridCard } from "./task-grid-card";
@@ -72,12 +72,12 @@ export default function TasksPage() {
     const effectiveConfig = useEffectiveConfig();
     const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
     const projects = useCanvasStore((state) => state.projects);
-    const shortDramaEnabled = useUserStore((state) => state.features.shortDramaEnabled);
+
     const capabilities = workspaceCapabilities();
     const localMode = capabilities.local;
     const [form] = Form.useForm<CreateTaskInput & { operation: string }>();
     const { view: viewPreferenceKey, group: groupPreferenceKey } = preferenceKeys();
-    const [domainProjects, setDomainProjects] = useState<ProjectSummary[]>([]);
+
     const [loading, setLoading] = useState(false);
     const [actingId, setActingId] = useState("");
     const [createOpen, setCreateOpen] = useState(false);
@@ -117,7 +117,7 @@ export default function TasksPage() {
     const syncedCanvasTaskIdsRef = useRef(new Set<string>());
     const tasksRef = useRef<GenerationTask[]>([]);
     const canvasById = useMemo(() => new Map(projects.map((project) => [project.id, project])), [projects]);
-    const domainProjectNameById = useMemo(() => new Map(domainProjects.map((item) => [item.project.id, item.project.name])), [domainProjects]);
+    const domainProjectNameById = useMemo(() => new Map(projects.map((project) => [project.id, project.title])), [projects]);
     const projectOptions = useMemo(() => {
         const options = projects.map((project) => {
             const projectName = project.projectId ? domainProjectNameById.get(project.projectId) : "";
@@ -207,31 +207,6 @@ export default function TasksPage() {
             {...actionsFor(task)}
         />
     );
-
-    useEffect(() => {
-        if (localMode) {
-            setDomainProjects([]);
-            return;
-        }
-        if (!shortDramaEnabled) {
-            setDomainProjects([]);
-            return;
-        }
-        let cancelled = false;
-        void listProjects()
-            .then((result) => {
-                if (!cancelled) setDomainProjects(result.projects);
-            })
-            .catch((error) => {
-                if (cancelled) return;
-                // 领域项目只是任务页的辅助筛选数据；读取失败不能阻断任务列表，但必须清空旧快照并留下可检索的诊断。
-                setDomainProjects([]);
-                console.warn("加载任务关联项目失败，已禁用本次项目筛选", error);
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [localMode, shortDramaEnabled]);
 
     useEffect(() => {
         const maxPage = Math.max(1, Math.ceil(filteredTasks.length / pageSize));

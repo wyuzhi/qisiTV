@@ -14,6 +14,144 @@
     "replay": "safe"
   },
   {
+    "id": "asset.entity.upsert",
+    "category": "library",
+    "summary": "创建/更新主体卡（版本锁/多图/音色/上画布）",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "appendRepresentations": {
+          "type": "boolean"
+        },
+        "canvasId": {
+          "type": "string"
+        },
+        "category": {
+          "enum": [
+            "character",
+            "environment",
+            "prop"
+          ],
+          "type": "string"
+        },
+        "changeReason": {
+          "type": "string"
+        },
+        "definition": {
+          "type": "object"
+        },
+        "expectedRevision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "expectedVersion": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "nodeId": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "placeOnCanvas": {
+          "type": "boolean"
+        },
+        "projectExclusive": {
+          "type": "boolean"
+        },
+        "projectName": {
+          "type": "string"
+        },
+        "representations": {
+          "items": {
+            "additionalProperties": false,
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "notes": {
+                "type": "string"
+              },
+              "resourceId": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "resourceId"
+            ],
+            "type": "object"
+          },
+          "maxItems": 8,
+          "type": "array"
+        },
+        "tags": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "voice": {
+          "additionalProperties": false,
+          "properties": {
+            "instructions": {
+              "type": "string"
+            },
+            "language": {
+              "type": "string"
+            },
+            "provider": {
+              "type": "string"
+            },
+            "sampleResourceId": {
+              "type": "string"
+            },
+            "timbre": {
+              "type": "string"
+            },
+            "voiceAge": {
+              "type": "string"
+            },
+            "voiceKey": {
+              "type": "string"
+            },
+            "voiceName": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
     "id": "asset.get",
     "category": "library",
     "summary": "按 ID 读取单个素材",
@@ -731,6 +869,83 @@
     "replay": "safe"
   },
   {
+    "id": "canvas.image.split_grid",
+    "category": "media",
+    "summary": "把画布上的宫格拼图/多视图角色卡（如 2×2、3×3）免费无损拆分为独立图片节点放上画布（供视频首帧或单视角参考使用）",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "cells": {
+          "description": "可选，只提取指定 1-based 格号（按行优先，如 2×2 里 [1,2] 表示上排两格）；省略则拆全格",
+          "items": {
+            "maximum": 25,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "maxItems": 25,
+          "minItems": 1,
+          "type": "array"
+        },
+        "columns": {
+          "description": "宫格列数（1–5，rows×columns ≥ 2）",
+          "maximum": 5,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "expectedRevision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nodeId": {
+          "description": "源图片节点 ID",
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "rows": {
+          "description": "宫格行数（1–5，rows×columns ≥ 2）",
+          "maximum": 5,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "titles": {
+          "description": "可选自定义图片节点标题列表，按输出顺序对应",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "trimBorderPx": {
+          "description": "可选，每格四边内缩裁边像素（0–32），用于去掉拼图白边/分割线",
+          "maximum": 32,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "canvasId",
+        "nodeId",
+        "expectedRevision",
+        "rows",
+        "columns",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
     "id": "canvas.media.upscale",
     "category": "media",
     "summary": "对画布上的图片或视频节点执行官方 AI 画质超分（支持 estimateOnly: true 免费询价预览；正式提交走统一花费确认与预算包，创建并绑定新结果节点）",
@@ -813,7 +1028,7 @@
   {
     "id": "canvas.node.bind_asset",
     "category": "canvas",
-    "summary": "把素材库素材绑定到同类型节点",
+    "summary": "把素材库或本会话已验证的外部素材绑定到同类型节点",
     "readOnly": false,
     "scope": "canvas",
     "params": {
@@ -829,6 +1044,9 @@
           "minimum": 0,
           "type": "integer"
         },
+        "externalAssetId": {
+          "type": "string"
+        },
         "nodeId": {
           "type": "string"
         },
@@ -843,7 +1061,6 @@
       "required": [
         "canvasId",
         "nodeId",
-        "assetId",
         "expectedRevision",
         "operationId"
       ],
@@ -918,6 +1135,19 @@
               "description": "图片生成数量",
               "type": "integer"
             },
+            "damageLevel": {
+              "description": "视频磁带磨损（null 清除）",
+              "enum": [
+                "light",
+                "medium",
+                "heavy",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "generateAudio": {
               "description": "草稿参数",
               "enum": [
@@ -934,12 +1164,66 @@
               "description": "下次生成提示词草稿，不覆盖现有成品",
               "type": "string"
             },
+            "promptExpansionMode": {
+              "description": "视频提示词增强（null 清除）",
+              "enum": [
+                "balanced",
+                "quality",
+                "fast",
+                "disabled",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "quality": {
               "description": "草稿参数",
               "type": "string"
             },
+            "returnLastFrame": {
+              "description": "草稿参数",
+              "enum": [
+                "true",
+                "false"
+              ],
+              "type": "string"
+            },
             "seconds": {
               "description": "视频输出时长，单位秒。从 model.catalog 的 capabilityConfig.video.duration 选择，以字符串传入",
+              "type": "string"
+            },
+            "seed": {
+              "description": "视频随机种子（null 恢复随机）",
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "seedreamOptimize": {
+              "description": "Seedream 提示词优化",
+              "enum": [
+                "standard",
+                "fast"
+              ],
+              "type": "string"
+            },
+            "seedreamOutputFormat": {
+              "description": "Seedream 图片格式",
+              "enum": [
+                "png",
+                "jpeg",
+                "webp"
+              ],
+              "type": "string"
+            },
+            "seedreamWatermark": {
+              "description": "草稿参数",
+              "enum": [
+                "true",
+                "false"
+              ],
               "type": "string"
             },
             "size": {
@@ -966,8 +1250,29 @@
               "description": "显式指定中间关键帧参考图片节点 ID（仅支持中间帧的模型生效；传空字符串清除）",
               "type": "string"
             },
+            "videoMiddleFrameTime": {
+              "description": "中间帧时间秒数（null 清除）",
+              "maximum": 600,
+              "minimum": 0,
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "videoScenePreset": {
+              "description": "场景增强预设 ID（见 scenePresets，none 为原味）",
+              "type": "string"
+            },
             "videoStartFrameNodeId": {
               "description": "显式指定首帧参考图片节点 ID（传空字符串清除；与该图片节点连线后生效）",
+              "type": "string"
+            },
+            "videoWebSearch": {
+              "description": "草稿参数",
+              "enum": [
+                "true",
+                "false"
+              ],
               "type": "string"
             },
             "vquality": {
@@ -1206,6 +1511,19 @@
                     "description": "图片生成数量",
                     "type": "integer"
                   },
+                  "damageLevel": {
+                    "description": "视频磁带磨损（null 清除）",
+                    "enum": [
+                      "light",
+                      "medium",
+                      "heavy",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "generateAudio": {
                     "description": "草稿参数",
                     "enum": [
@@ -1222,12 +1540,66 @@
                     "description": "下次生成提示词草稿，不覆盖现有成品",
                     "type": "string"
                   },
+                  "promptExpansionMode": {
+                    "description": "视频提示词增强（null 清除）",
+                    "enum": [
+                      "balanced",
+                      "quality",
+                      "fast",
+                      "disabled",
+                      null
+                    ],
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
                   "quality": {
                     "description": "草稿参数",
                     "type": "string"
                   },
+                  "returnLastFrame": {
+                    "description": "草稿参数",
+                    "enum": [
+                      "true",
+                      "false"
+                    ],
+                    "type": "string"
+                  },
                   "seconds": {
                     "description": "视频输出时长，单位秒。从 model.catalog 的 capabilityConfig.video.duration 选择，以字符串传入",
+                    "type": "string"
+                  },
+                  "seed": {
+                    "description": "视频随机种子（null 恢复随机）",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "seedreamOptimize": {
+                    "description": "Seedream 提示词优化",
+                    "enum": [
+                      "standard",
+                      "fast"
+                    ],
+                    "type": "string"
+                  },
+                  "seedreamOutputFormat": {
+                    "description": "Seedream 图片格式",
+                    "enum": [
+                      "png",
+                      "jpeg",
+                      "webp"
+                    ],
+                    "type": "string"
+                  },
+                  "seedreamWatermark": {
+                    "description": "草稿参数",
+                    "enum": [
+                      "true",
+                      "false"
+                    ],
                     "type": "string"
                   },
                   "size": {
@@ -1254,8 +1626,29 @@
                     "description": "显式指定中间关键帧参考图片节点 ID（仅支持中间帧的模型生效；传空字符串清除）",
                     "type": "string"
                   },
+                  "videoMiddleFrameTime": {
+                    "description": "中间帧时间秒数（null 清除）",
+                    "maximum": 600,
+                    "minimum": 0,
+                    "type": [
+                      "number",
+                      "null"
+                    ]
+                  },
+                  "videoScenePreset": {
+                    "description": "场景增强预设 ID（见 scenePresets，none 为原味）",
+                    "type": "string"
+                  },
                   "videoStartFrameNodeId": {
                     "description": "显式指定首帧参考图片节点 ID（传空字符串清除；与该图片节点连线后生效）",
+                    "type": "string"
+                  },
+                  "videoWebSearch": {
+                    "description": "草稿参数",
+                    "enum": [
+                      "true",
+                      "false"
+                    ],
                     "type": "string"
                   },
                   "vquality": {
@@ -1306,7 +1699,7 @@
   {
     "id": "canvas.nodes.create",
     "category": "canvas",
-    "summary": "批量创建画布节点",
+    "summary": "批量创建画布节点（可一次带正文或提示词草稿）",
     "readOnly": false,
     "scope": "canvas",
     "params": {
@@ -1320,7 +1713,12 @@
         "nodes": {
           "items": {
             "properties": {
+              "content": {
+                "description": "文本节点正文，或媒体节点初始提示词草稿",
+                "type": "string"
+              },
               "prompt": {
+                "description": "初始提示词草稿别名",
                 "type": "string"
               },
               "title": {
@@ -1486,6 +1884,33 @@
               "items": {
                 "description": "行ID与镜号由服务端分配",
                 "properties": {
+                  "assetBindings": {
+                    "items": {
+                      "properties": {
+                        "nodeId": {
+                          "type": "string"
+                        },
+                        "role": {
+                          "enum": [
+                            "character",
+                            "environment",
+                            "prop",
+                            "wardrobe",
+                            "weapon",
+                            "style",
+                            "motion",
+                            "audio"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "nodeId"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  },
                   "dialogue": {
                     "type": "string"
                   },
@@ -1626,6 +2051,33 @@
         "patches": {
           "items": {
             "properties": {
+              "assetBindings": {
+                "items": {
+                  "properties": {
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "enum": [
+                        "character",
+                        "environment",
+                        "prop",
+                        "wardrobe",
+                        "weapon",
+                        "style",
+                        "motion",
+                        "audio"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "nodeId"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "dialogue": {
                 "type": "string"
               },
@@ -1701,6 +2153,33 @@
           "items": {
             "description": "行ID与镜号由服务端分配",
             "properties": {
+              "assetBindings": {
+                "items": {
+                  "properties": {
+                    "nodeId": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "enum": [
+                        "character",
+                        "environment",
+                        "prop",
+                        "wardrobe",
+                        "weapon",
+                        "style",
+                        "motion",
+                        "audio"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "nodeId"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
+              },
               "dialogue": {
                 "type": "string"
               },
@@ -1840,8 +2319,42 @@
             "height": {
               "type": "integer"
             },
+            "normalizeLoudness": {
+              "type": "boolean"
+            },
             "sampleRate": {
               "type": "integer"
+            },
+            "subtitleStyle": {
+              "properties": {
+                "position": {
+                  "enum": [
+                    "bottom",
+                    "center",
+                    "top"
+                  ],
+                  "type": "string"
+                },
+                "preset": {
+                  "enum": [
+                    "classic-white",
+                    "cinema-yellow",
+                    "dark-box",
+                    "warm-orange",
+                    "minimal-shadow"
+                  ],
+                  "type": "string"
+                },
+                "scale": {
+                  "enum": [
+                    "sm",
+                    "md",
+                    "lg"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
             },
             "width": {
               "type": "integer"
@@ -1889,6 +2402,11 @@
                   "sourceStartMs": {
                     "type": "integer"
                   },
+                  "speed": {
+                    "maximum": 4,
+                    "minimum": 0.25,
+                    "type": "number"
+                  },
                   "startMs": {
                     "type": "integer"
                   },
@@ -1897,6 +2415,27 @@
                   },
                   "trackId": {
                     "type": "string"
+                  },
+                  "transitionIn": {
+                    "properties": {
+                      "durationMs": {
+                        "maximum": 2000,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "type": {
+                        "enum": [
+                          "crossfade",
+                          "dip_to_black"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "durationMs"
+                    ],
+                    "type": "object"
                   },
                   "volume": {
                     "type": "number"
@@ -1926,6 +2465,40 @@
                 },
                 "height": {
                   "type": "integer"
+                },
+                "normalizeLoudness": {
+                  "type": "boolean"
+                },
+                "subtitleStyle": {
+                  "properties": {
+                    "position": {
+                      "enum": [
+                        "bottom",
+                        "center",
+                        "top"
+                      ],
+                      "type": "string"
+                    },
+                    "preset": {
+                      "enum": [
+                        "classic-white",
+                        "cinema-yellow",
+                        "dark-box",
+                        "warm-orange",
+                        "minimal-shadow"
+                      ],
+                      "type": "string"
+                    },
+                    "scale": {
+                      "enum": [
+                        "sm",
+                        "md",
+                        "lg"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
                 },
                 "width": {
                   "type": "integer"
@@ -2028,8 +2601,42 @@
             "height": {
               "type": "integer"
             },
+            "normalizeLoudness": {
+              "type": "boolean"
+            },
             "sampleRate": {
               "type": "integer"
+            },
+            "subtitleStyle": {
+              "properties": {
+                "position": {
+                  "enum": [
+                    "bottom",
+                    "center",
+                    "top"
+                  ],
+                  "type": "string"
+                },
+                "preset": {
+                  "enum": [
+                    "classic-white",
+                    "cinema-yellow",
+                    "dark-box",
+                    "warm-orange",
+                    "minimal-shadow"
+                  ],
+                  "type": "string"
+                },
+                "scale": {
+                  "enum": [
+                    "sm",
+                    "md",
+                    "lg"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
             },
             "width": {
               "type": "integer"
@@ -2049,6 +2656,89 @@
       "full-access",
       "canvas"
     ],
+    "replay": "safe"
+  },
+  {
+    "id": "canvas.timeline.render_adhoc",
+    "category": "timeline",
+    "summary": "免费本地渲染临时时间线（不覆盖画布已保存时间线）",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "options": {
+          "properties": {
+            "burnSubtitles": {
+              "type": "boolean"
+            },
+            "fps": {
+              "type": "integer"
+            },
+            "height": {
+              "type": "integer"
+            },
+            "normalizeLoudness": {
+              "type": "boolean"
+            },
+            "sampleRate": {
+              "type": "integer"
+            },
+            "subtitleStyle": {
+              "properties": {
+                "position": {
+                  "enum": [
+                    "bottom",
+                    "center",
+                    "top"
+                  ],
+                  "type": "string"
+                },
+                "preset": {
+                  "enum": [
+                    "classic-white",
+                    "cinema-yellow",
+                    "dark-box",
+                    "warm-orange",
+                    "minimal-shadow"
+                  ],
+                  "type": "string"
+                },
+                "scale": {
+                  "enum": [
+                    "sm",
+                    "md",
+                    "lg"
+                  ],
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "width": {
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
+        "timeline": {
+          "type": "object"
+        }
+      },
+      "required": [
+        "canvasId",
+        "timeline",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [],
     "replay": "safe"
   },
   {
@@ -2110,6 +2800,11 @@
                   "sourceStartMs": {
                     "type": "integer"
                   },
+                  "speed": {
+                    "maximum": 4,
+                    "minimum": 0.25,
+                    "type": "number"
+                  },
                   "startMs": {
                     "type": "integer"
                   },
@@ -2118,6 +2813,27 @@
                   },
                   "trackId": {
                     "type": "string"
+                  },
+                  "transitionIn": {
+                    "properties": {
+                      "durationMs": {
+                        "maximum": 2000,
+                        "minimum": 1,
+                        "type": "integer"
+                      },
+                      "type": {
+                        "enum": [
+                          "crossfade",
+                          "dip_to_black"
+                        ],
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "durationMs"
+                    ],
+                    "type": "object"
                   },
                   "volume": {
                     "type": "number"
@@ -2147,6 +2863,40 @@
                 },
                 "height": {
                   "type": "integer"
+                },
+                "normalizeLoudness": {
+                  "type": "boolean"
+                },
+                "subtitleStyle": {
+                  "properties": {
+                    "position": {
+                      "enum": [
+                        "bottom",
+                        "center",
+                        "top"
+                      ],
+                      "type": "string"
+                    },
+                    "preset": {
+                      "enum": [
+                        "classic-white",
+                        "cinema-yellow",
+                        "dark-box",
+                        "warm-orange",
+                        "minimal-shadow"
+                      ],
+                      "type": "string"
+                    },
+                    "scale": {
+                      "enum": [
+                        "sm",
+                        "md",
+                        "lg"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
                 },
                 "width": {
                   "type": "integer"
@@ -2241,7 +2991,8 @@
             "seek_timeline",
             "close_timeline",
             "open_panel",
-            "close_panel"
+            "close_panel",
+            "open_settings"
           ],
           "description": "界面控制动作"
         },
@@ -2287,6 +3038,13 @@
             "subtitle",
             "subtitle_erase",
             "frames",
+            "mask_edit",
+            "crop",
+            "annotation",
+            "angle",
+            "lighting",
+            "emotion",
+            "image_resize",
             "text_editor",
             "script_editor",
             "director",
@@ -2299,6 +3057,20 @@
             "all"
           ],
           "description": "open_panel / close_panel 目标面板（all 仅用于 close_panel）"
+        },
+        "settingsSection": {
+          "type": "string",
+          "enum": [
+            "general",
+            "storage",
+            "channels",
+            "prompts",
+            "diagnostics",
+            "account",
+            "models",
+            "plugins"
+          ],
+          "description": "open_settings 要打开的设置分区（默认 storage）"
         },
         "openPromptPanel": {
           "type": "boolean",
@@ -2317,6 +3089,87 @@
     "assistantModes": [
       "full-access",
       "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "canvas.video.add_label",
+    "category": "media",
+    "summary": "给画布视频节点免费添加本地合规标识角标（如「AI生成」「AI创作」「AI辅助制作」），并自动在画布上创建新的就绪视频节点（不修改原视频）",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "canvasId": {
+          "type": "string"
+        },
+        "expectedRevision": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "nodeId": {
+          "description": "源视频节点 ID",
+          "type": "string"
+        },
+        "opacity": {
+          "description": "透明度（0.2–1.0），默认 0.78",
+          "maximum": 1,
+          "minimum": 0.2,
+          "type": "number"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "position": {
+          "description": "角标位置，默认 top-right",
+          "enum": [
+            "top-left",
+            "top-right",
+            "bottom-left",
+            "bottom-right"
+          ],
+          "type": "string"
+        },
+        "scale": {
+          "description": "字号档位：sm（默认）、md、lg",
+          "enum": [
+            "sm",
+            "md",
+            "lg"
+          ],
+          "type": "string"
+        },
+        "style": {
+          "description": "角标样式：pill 半透明胶囊（默认）、minimal 轻描边文字",
+          "enum": [
+            "pill",
+            "minimal"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "description": "合规标识文案，默认「AI生成」（常用：AI生成、AI创作、AI辅助制作）",
+          "maxLength": 40,
+          "type": "string"
+        },
+        "title": {
+          "description": "可选自定义新视频节点标题",
+          "type": "string"
+        }
+      },
+      "required": [
+        "canvasId",
+        "nodeId",
+        "expectedRevision",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
       "canvas"
     ],
     "replay": "safe"
@@ -2758,9 +3611,127 @@
     "replay": "safe"
   },
   {
+    "id": "localmount.items",
+    "category": "library",
+    "summary": "按目录、类型与关键词分页检索已挂载本地目录中的音视频和图片",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {
+        "mountId": {
+          "type": "string",
+          "description": "挂载目录 ID"
+        },
+        "folder": {
+          "type": "string",
+          "description": "子目录相对路径（留空查全部）"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "image",
+            "video",
+            "audio"
+          ],
+          "description": "媒体类型筛选"
+        },
+        "query": {
+          "type": "string",
+          "description": "文件名关键词"
+        },
+        "sort": {
+          "type": "string",
+          "enum": [
+            "mtime_desc",
+            "name_asc",
+            "size_desc"
+          ]
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "pageSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 120
+        }
+      },
+      "required": [
+        "mountId"
+      ],
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "localmount.list",
+    "category": "library",
+    "summary": "列出已挂载的本地文件夹与 NAS 目录及在线状态",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe"
+  },
+  {
+    "id": "localmount.materialize",
+    "category": "library",
+    "summary": "按需将已挂载目录中的指定条目去重入库为标准本地资源 resource:\u003cid\u003e",
+    "readOnly": false,
+    "scope": "canvas",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "addToLibrary": {
+          "description": "是否同时加入个人资产库",
+          "type": "boolean"
+        },
+        "itemId": {
+          "description": "条目 ID（由 localmount.items 返回）",
+          "type": "string"
+        },
+        "mountId": {
+          "description": "挂载目录 ID",
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        }
+      },
+      "required": [
+        "mountId",
+        "itemId",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
     "id": "media.check",
     "category": "media",
-    "summary": "客观测量黑屏、音量与静音停顿；不能判断声音内容，不能替代实际听看",
+    "summary": "客观测量黑屏、音量、静音停顿与可选切点（detectScenes）；不能判断声音内容，不能替代实际听看",
     "readOnly": true,
     "scope": "canvas",
     "params": {
@@ -2796,6 +3767,28 @@
             "video",
             "audio"
           ]
+        },
+        "detectScenes": {
+          "type": "boolean",
+          "description": "是否运行画面切点检测（默认 false，零额外开销）"
+        },
+        "sceneThreshold": {
+          "type": "number",
+          "minimum": 0.1,
+          "maximum": 0.9,
+          "description": "切点检测敏感度阈值（0.1–0.9，默认 0.35）"
+        },
+        "silenceNoiseDb": {
+          "type": "number",
+          "minimum": -60,
+          "maximum": -10,
+          "description": "静音检测噪声阈值（-60 到 -10 dB，默认 -35）"
+        },
+        "silenceMinMs": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 5000,
+          "description": "静音最短持续毫秒数（100–5000，默认 120）"
         }
       },
       "required": [
@@ -2969,7 +3962,7 @@
   {
     "id": "media.review",
     "category": "media",
-    "summary": "独立多模态审片（可能收费，≤15秒）",
+    "summary": "独立多模态审片（可能收费，≤15秒；video 模式已同时审查画面与内嵌音轨，无需对同一视频重复调 audio）",
     "readOnly": true,
     "scope": "canvas",
     "params": {
@@ -3056,6 +4049,10 @@
         "model": {
           "type": "string",
           "description": "可选云端转写模型；省略使用本地免费 whisper.cpp，指定则走付费云端转写"
+        },
+        "wordTimestamps": {
+          "type": "boolean",
+          "description": "可选，为 true 时在云端转写请求词级时间戳（timestamp_granularities[]=word）；若上游或本地不支持则优雅降级仅返回 segments 且 wordTimestampsAvailable=false"
         }
       },
       "required": [
@@ -3072,7 +4069,7 @@
   {
     "id": "model.catalog",
     "category": "generate",
-    "summary": "按类型查询可用模型、参考能力与报价",
+    "summary": "按类型查询可用模型、参考能力与导演指引（传 model 查单模型完整配置）",
     "readOnly": true,
     "scope": "workspace_read",
     "params": {
@@ -3098,6 +4095,10 @@
               "audio"
             ]
           }
+        },
+        "model": {
+          "type": "string",
+          "description": "可选，单模型键查完整配置"
         }
       }
     },
@@ -3360,6 +4361,9 @@
               "referenceAssetId": {
                 "type": "string"
               },
+              "referenceNodeId": {
+                "type": "string"
+              },
               "voice": {
                 "type": "string"
               },
@@ -3402,6 +4406,9 @@
               },
               "referenceAssetId": {
                 "type": "string"
+              },
+              "referenceNodeId": {
+                "type": "string"
               }
             },
             "required": [
@@ -3411,12 +4418,53 @@
           },
           "type": "array"
         },
+        "lockNote": {
+          "type": "string"
+        },
+        "locked": {
+          "description": "是否定稿锁定（锁定后内置助手只读遵守，不可再修改）",
+          "type": "boolean"
+        },
         "logline": {
           "type": "string"
         },
         "operationId": {
           "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
           "type": "string"
+        },
+        "productionPolicy": {
+          "description": "整剧模型分工锁定、一手母图铁律与多人空间调度规则",
+          "properties": {
+            "audioModel": {
+              "description": "旁白/配乐音频模型键",
+              "type": "string"
+            },
+            "auxiliaryNotes": {
+              "description": "高光特写、12s双镜或首尾帧转场辅助模型说明",
+              "type": "string"
+            },
+            "draftVideoModel": {
+              "description": "低价试片/过场视频模型键",
+              "type": "string"
+            },
+            "firstHandAnchorsOnly": {
+              "description": "是否强制仅挂一手角色/场景母图，禁止链式二次参考",
+              "type": "boolean"
+            },
+            "imageModel": {
+              "description": "定妆与首帧图片模型键",
+              "type": "string"
+            },
+            "primaryVideoModel": {
+              "description": "本剧锁定的主力视频模型键",
+              "type": "string"
+            },
+            "stagingRules": {
+              "description": "双角色/多角色180度轴线、左右屏站位、主光方位与反应先后规则",
+              "type": "string"
+            }
+          },
+          "type": "object"
         },
         "projectId": {
           "description": "可选项目 ID（未传 canvasId 时使用）",
@@ -4299,7 +5347,7 @@
       "additionalProperties": false,
       "properties": {
         "apiFormat": {
-          "description": "基础格式：openai / anthropic / gemini，默认 openai",
+          "description": "基础格式：openai / claude / gemini（兼容 anthropic），默认 openai",
           "type": "string"
         },
         "apiKey": {
@@ -4380,6 +5428,184 @@
       },
       "required": [
         "baseUrl",
+        "operationId"
+      ],
+      "type": "object"
+    },
+    "assistantModes": [
+      "full-access",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.settings.get",
+    "category": "workspace",
+    "summary": "读取当前工作区全部可用设置（自动下载与目录、视频默认声音、外观主题、完成提示音开关/样式/音量、画布交互偏好、本地 Whisper 字幕服务、默认模型、单画布容量上限、网络代理与联网搜索摘要，不含任何密钥）",
+    "readOnly": true,
+    "scope": "workspace_read",
+    "params": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "assistantModes": [
+      "full-access",
+      "read-only",
+      "canvas"
+    ],
+    "replay": "safe",
+    "noTurnCanvas": true
+  },
+  {
+    "id": "workspace.settings.update",
+    "category": "workspace",
+    "summary": "修改当前工作区设置：支持开启/关闭自动下载、设置视频默认声音、切换外观主题、完成提示音开关/样式/音量、画布偏好、反推提示词、本地 Whisper 字幕服务、单画布容量上限、默认模型；内置助手修改自定义自动下载目录、网络代理模式或非空本地 Whisper 地址时需用户确认",
+    "readOnly": false,
+    "scope": "workspace_read",
+    "params": {
+      "additionalProperties": false,
+      "properties": {
+        "autoDownloadDirectory": {
+          "description": "自定义自动下载文件夹绝对路径（支持 ~ 开头）；传空字符串恢复默认 Downloads/BeefTV；设为非空自定义路径需用户确认",
+          "type": "string"
+        },
+        "autoDownloadEnabled": {
+          "description": "生成完成后自动按项目保存图片、视频和音频到本地",
+          "type": "boolean"
+        },
+        "canvasAgentFollow": {
+          "description": "助手操作画布时自动跟随镜头开关",
+          "type": "boolean"
+        },
+        "canvasDocumentLimitMB": {
+          "description": "单画布容量上限（MB），0 表示不限制",
+          "maximum": 512,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "canvasMediaPerformance": {
+          "description": "画布媒体渲染模式：auto 自动、quality 画质优先、performance 性能优先",
+          "enum": [
+            "auto",
+            "quality",
+            "performance"
+          ],
+          "type": "string"
+        },
+        "canvasMinimap": {
+          "description": "画布小地图开关",
+          "type": "boolean"
+        },
+        "canvasShowConnections": {
+          "description": "画布连线显示开关",
+          "type": "boolean"
+        },
+        "canvasSnapToGrid": {
+          "description": "画布网格吸附开关",
+          "type": "boolean"
+        },
+        "canvasWheelBehavior": {
+          "description": "画布滚轮行为：auto 自动、zoom 缩放、pan 平移",
+          "enum": [
+            "auto",
+            "zoom",
+            "pan"
+          ],
+          "type": "string"
+        },
+        "defaultModels": {
+          "additionalProperties": false,
+          "description": "默认模型配置（必须是已启用渠道中的有效模型 ID）",
+          "properties": {
+            "assistantModel": {
+              "type": "string"
+            },
+            "audioModel": {
+              "type": "string"
+            },
+            "imageModel": {
+              "type": "string"
+            },
+            "mediaReviewModel": {
+              "type": "string"
+            },
+            "textModel": {
+              "type": "string"
+            },
+            "videoModel": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "imageReversePrompt": {
+          "description": "自定义图片反推默认指令；传空字符串恢复默认",
+          "type": "string"
+        },
+        "localWhisperBaseUrl": {
+          "description": "本地 whisper.cpp 字幕转写服务地址（仅限本机或局域网 http/https，如 http://127.0.0.1:8178；传空字符串清空，修改需用户确认）",
+          "type": "string"
+        },
+        "networkProxyMode": {
+          "description": "网络代理模式：system 跟随系统、direct 直连（修改需用户确认）",
+          "enum": [
+            "system",
+            "direct"
+          ],
+          "type": "string"
+        },
+        "operationId": {
+          "description": "调用方生成的稳定幂等键；重试同一操作必须复用同一个值，服务端据此回读原结果",
+          "type": "string"
+        },
+        "taskCompletionSound": {
+          "description": "画布任务与内置助手完成提示音开关",
+          "type": "boolean"
+        },
+        "taskCompletionSoundPreset": {
+          "description": "任务完成提示音样式：chime 清脆双音、glass 水晶铃声、marimba 木琴三连、chord 暖调和弦、bubble 水滴气泡、bell 风铃轻响",
+          "enum": [
+            "chime",
+            "glass",
+            "marimba",
+            "chord",
+            "bubble",
+            "bell"
+          ],
+          "type": "string"
+        },
+        "taskCompletionSoundVolume": {
+          "description": "完成提示音音量（0-100，默认 80；0 为静音）",
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "theme": {
+          "description": "外观主题：dark 深色、light 浅色、system 跟随系统",
+          "enum": [
+            "dark",
+            "light",
+            "system"
+          ],
+          "type": "string"
+        },
+        "videoDefaultAudio": {
+          "description": "视频默认声音：on 始终开启、off 始终关闭、model 跟随模型默认与记忆",
+          "enum": [
+            "model",
+            "on",
+            "off"
+          ],
+          "type": "string"
+        },
+        "videoReversePrompt": {
+          "description": "自定义视频反推默认指令；传空字符串恢复默认",
+          "type": "string"
+        }
+      },
+      "required": [
         "operationId"
       ],
       "type": "object"

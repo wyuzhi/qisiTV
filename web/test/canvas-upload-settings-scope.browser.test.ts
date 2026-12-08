@@ -129,19 +129,3 @@ test("unconfirmed persist keeps a recoverable draft and does not claim saved", a
     expect(harness?.writes ?? []).toEqual(["setNodes"]);
     expect((harness?.toasts ?? []).join("\n")).not.toContain("文件已添加到画布");
 }, 15_000);
-
-test("delayed settings save after project change does not toast the new page", async () => {
-    gateSave = true;
-    await page.getByRole("button", { name: "save-settings" }).click();
-    const deadline = Date.now() + 4_000;
-    while (saveHits < 1 && Date.now() < deadline) await Bun.sleep(20);
-    expect(saveHits).toBeGreaterThanOrEqual(1);
-    await page.getByRole("button", { name: "switch-project" }).click();
-    await page.getByTestId("project-id").filter({ hasText: "project-b" }).waitFor({ timeout: 4_000 });
-    await fetch(new URL("/harness/release-save", server.url), { method: "POST" });
-    await page.waitForTimeout(800);
-    const harness = await harnessState();
-    expect(await page.getByTestId("settings-state").textContent()).toBe("idle");
-    expect(harness?.writes ?? []).toEqual([]);
-    expect((harness?.toasts ?? []).join("\n")).not.toContain("项目设置已保存");
-}, 15_000);

@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { orderCanvasGenerationRatios } from "@/lib/canvas/canvas-generation-aspect-ratio";
 
 type RatioChoice = { size: string; ratio: string; width: number; height: number };
 
@@ -22,10 +23,11 @@ export function ImageRatioGrid<T extends RatioChoice>({
     }, [choicesKey]);
     const maxCollapsed = automatic ? 10 : 11;
     const canCollapse = compactExpandable && choices.length > maxCollapsed + 1;
-    const selectedIndex = selectedSize ? choices.findIndex((preset) => preset.size === selectedSize) : -1;
+    const ordered = orderCanvasGenerationRatios(choices, (choice) => choice.ratio);
+    const selectedIndex = selectedSize ? ordered.findIndex((preset) => preset.size === selectedSize) : -1;
     const forcedBySelection = canCollapse && selectedIndex >= maxCollapsed;
     const isExpanded = expanded || !canCollapse || forcedBySelection;
-    const visibleChoices = isExpanded ? choices : choices.slice(0, maxCollapsed);
+    const visibleChoices = isExpanded ? ordered : ordered.slice(0, maxCollapsed);
 
     return (
         <div className="image-size-ratios">

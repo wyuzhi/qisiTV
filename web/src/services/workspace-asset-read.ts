@@ -1,3 +1,5 @@
+import { entityAssetSearchText } from "@/lib/entity-card";
+import { expandFolderIdsWithChildren, listWorkspaceAssetFolders } from "@/services/workspace-asset-folders";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { applyResourceDisplayUrls, normalizeWorkspaceAssetPayload, parseWorkspaceAssetPayloads } from "@/lib/workspace-asset-normalize";
 import {
@@ -200,10 +202,11 @@ export async function preserveLegacyCacheOnlyAssetDrafts() {
     return { preservedIds: toPromote.map((asset) => asset.id), tombstoneSeam: WORKSPACE_ASSET_TOMBSTONE_SEAM };
 }
 
-function loadBrowserLocalAssetPage(options: WorkspaceAssetLibraryPageOptions): WorkspaceAssetLibraryPage {
+async function loadBrowserLocalAssetPage(options: WorkspaceAssetLibraryPageOptions): Promise<WorkspaceAssetLibraryPage> {
     const query = options.query?.trim().toLowerCase() || "";
-    const catalog = useAssetStore.getState().assets;
-    const filtered = catalog.filter((asset) => matchesLibraryFilters(asset, options, query));
+    const folderIds = options.folderId ? expandFolderIdsWithChildren(await listWorkspaceAssetFolders().catch(() => []), options.folderId) : undefined;
+    const catalog = useAssetStore.getState().assets.filter((asset) => !isLegacyVersionedProjectEntity(asset));
+    const filtered = catalog.filter((asset) => matchesLibraryFilters(asset, options, query, folderIds));
     const start = Math.max(0, options.page - 1) * options.pageSize;
     const scoped = catalog.filter((asset) => isStatusScopedLibraryAsset(asset, options.status, options.personal));
     const folderScoped = catalog.filter((asset) => matchesFolderFacetScope(asset, options, query));
@@ -231,6 +234,10 @@ function loadBrowserLocalAssetPage(options: WorkspaceAssetLibraryPageOptions): W
     };
 }
 
+function isLegacyVersionedProjectEntity(asset: Pick<Asset, "kind" | "primaryVersionId">) {
+    return asset.kind === "entity" && Boolean(asset.primaryVersionId);
+}
+
 async function overlayAssetDrafts(page: WorkspaceAssetLibraryPage, options: WorkspaceAssetLibraryPageOptions): Promise<WorkspaceAssetLibraryPage> {
     const drafts = readAssetStoreDrafts();
     if (!drafts.upserts.length && !drafts.deletes.length) return page;
@@ -239,6 +246,9 @@ async function overlayAssetDrafts(page: WorkspaceAssetLibraryPage, options: Work
     const upsertById = new Map(drafts.upserts.map((draft) => [draft.id, draft]));
     const storeById = new Map(useAssetStore.getState().assets.map((asset) => [asset.id, asset]));
     const query = options.query?.trim().toLowerCase() || "";
+    const expandedFolderIds = options.folderId
+        ? expandFolderIdsWithChildren(await listWorkspaceAssetFolders().catch(() => []), options.folderId)
+        : undefined;
     const affectedIds = [...new Set([...drafts.deletes, ...drafts.upserts].map((draft) => draft.id))];
     const canonical = await lookupCanonicalAssets(affectedIds, options);
     throwIfAborted(options.signal);
@@ -250,7 +260,7 @@ async function overlayAssetDrafts(page: WorkspaceAssetLibraryPage, options: Work
         const draft = upsertById.get(asset.id);
         if (draft) {
             const live = resolveDraftAsset(draft, storeById) ?? asset;
-            if (!matchesLibraryFilters(live, options, query) || seen.has(live.id)) continue;
+            if (!matchesLibraryFilters(live, options, query, expandedFolderIds) || seen.has(live.id)) continue;
             seen.add(live.id);
             assets.push(markUnsavedCopy(live));
             continue;
@@ -264,9 +274,9 @@ async function overlayAssetDrafts(page: WorkspaceAssetLibraryPage, options: Work
         for (const draft of drafts.upserts) {
             if (seen.has(draft.id) || deleted.has(draft.id)) continue;
             const live = resolveDraftAsset(draft, storeById);
-            if (!live || !matchesLibraryFilters(live, options, query)) continue;
+            if (!live || !matchesLibraryFilters(live, options, query, expandedFolderIds)) continue;
             const before = canonical.get(draft.id);
-            if (before && matchesLibraryFilters(before, options, query)) continue;
+            if (before && matchesLibraryFilters(before, options, query, expandedFolderIds)) continue;
             seen.add(draft.id);
             assets.unshift(markUnsavedCopy(live));
         }
@@ -284,7 +294,7 @@ async function overlayAssetDrafts(page: WorkspaceAssetLibraryPage, options: Work
     for (const id of affectedIds) {
         const before = canonical.get(id);
         const after = draftAfterState(id, deleted, upsertById, storeById, before);
-        total += matchDelta(after, before, (asset) => matchesLibraryFilters(asset, options, query));
+        total += matchDelta(after, before, (asset) => matchesLibraryFilters(asset, options, query, expandedFolderIds));
         favoriteTotal += matchDelta(after, before, (asset) => isActiveFavoriteAsset(asset, options.personal));
         recentTotal += matchDelta(after, before, (asset) => isActiveRecentAsset(asset, options.personal));
         generatedTotal += matchDelta(after, before, isActiveGeneratedHistoryAsset);
@@ -402,7 +412,7 @@ function matchDelta(after: Asset | undefined, before: Asset | undefined, matches
 }
 
 function isActiveLibraryAsset(asset: Asset) {
-    return asset.kind !== "entity" && asset.status !== "archived";
+    return asset.status !== "archived";
 }
 
 function isActiveFacetScopedAsset(asset: Asset, personal?: boolean) {
@@ -422,7 +432,6 @@ function isActiveGeneratedHistoryAsset(asset: Asset) {
 }
 
 function isStatusScopedLibraryAsset(asset: Asset, status?: string, personal?: boolean) {
-    if (asset.kind === "entity") return false;
     if (personal && !isWorkspacePersonalLibraryAsset(asset)) return false;
     if (status === "archived") return asset.status === "archived";
     if (!status || status === "active") return asset.status !== "archived";
@@ -470,17 +479,24 @@ function isRecentAsset(asset: Asset) {
     return Number.isFinite(updated) && Date.now() - updated <= WORKSPACE_ASSET_RECENT_MS;
 }
 
-function matchesLibraryFilters(asset: Asset, options: WorkspaceAssetLibraryPageOptions, query: string) {
-    if (asset.kind === "entity") return false;
+function matchesLibraryFilters(asset: Asset, options: WorkspaceAssetLibraryPageOptions, query: string, expandedFolderIds?: ReadonlySet<string>) {
+    if (isLegacyVersionedProjectEntity(asset)) return false;
     if (options.kind && asset.kind !== options.kind) return false;
     if (options.category && (asset.category || "other") !== options.category) return false;
     if (options.status === "archived" && asset.status !== "archived") return false;
     if (options.status === "active" && asset.status === "archived") return false;
     if (options.status && options.status !== "active" && options.status !== "archived" && asset.status !== options.status) return false;
     if (options.uncategorized && asset.folderId) return false;
-    if (options.folderId && asset.folderId !== options.folderId) return false;
+    if (options.folderId) {
+        if (expandedFolderIds) {
+            if (!asset.folderId || !expandedFolderIds.has(asset.folderId)) return false;
+        } else if (asset.folderId !== options.folderId) {
+            return false;
+        }
+    }
     if (!matchesExtraClientFilters(asset, options)) return false;
     if (!query) return true;
+    if (asset.kind === "entity") return entityAssetSearchText(asset).includes(query);
     return [
         asset.title,
         asset.source,
@@ -507,7 +523,8 @@ export function isWorkspaceGeneratedHistoryAsset(asset: Pick<Asset, "kind" | "so
     return asset.source === "生成任务" || typeof asset.metadata?.generationEffectKey === "string";
 }
 
-export function isWorkspacePersonalLibraryAsset(asset: Pick<Asset, "kind" | "source" | "folderId" | "metadata">): boolean {
+export function isWorkspacePersonalLibraryAsset(asset: Pick<Asset, "kind" | "source" | "folderId" | "metadata" | "primaryVersionId">): boolean {
+    if (isLegacyVersionedProjectEntity(asset)) return false;
     if (!isWorkspaceGeneratedHistoryAsset(asset)) return true;
     return Boolean(
         asset.metadata?.savedToLibrary === true ||

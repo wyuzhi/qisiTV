@@ -19,9 +19,25 @@ import { mutateTurnContinuation, readTurnContinuation } from './durable-signals.
 import { createCreativeCompactionExtension } from './durable-compaction.mjs';
 import {
   createDurableApprovalExtension,
-  createSharedFitImagesExtension,
   redactSensitiveToolArgs,
 } from './durable-approval.mjs';
+import {
+  closeSharedPhotonImages,
+  createSharedFitImagesExtension,
+  getSharedPhotonImages,
+} from './shared-photon-images.mjs';
+import {
+  DEFAULT_PREVIEW_MAX_IMAGES_PER_CALL,
+  DEFAULT_PREVIEW_MAX_IMAGES_PER_TURN,
+  countTurnPreviewImages,
+  extractMcpPreviewImages,
+} from './mcp-preview.mjs';
+
+export {
+  closeSharedPhotonImages,
+  createSharedFitImagesExtension,
+  getSharedPhotonImages,
+};
 import {
   createPartialOutputRetryGuard,
   normalizeModelTransportError,
@@ -234,6 +250,7 @@ export async function installDurableExtensions({
   enableImageFitting = true,
   maxInlineImageChars = undefined,
   nativePartStore = null,
+  instructions = SYSTEM_PROMPT,
 }) {
   const { readSkillContext, resolveActiveSkills, prepareSkillContext } = skillController;
   const skillHashPattern = /^[a-f0-9]{64}$/;
@@ -338,7 +355,7 @@ export async function installDurableExtensions({
           ? { outputLimits: { maxBytes: 64 * 1024 * 1024, maxLines: 100000 } }
           : tool.label === 'file.read'
             ? { outputLimits: { maxBytes: 16 * 1024 * 1024, maxLines: 4000 } }
-            : ['skill.load', 'skill.file'].includes(tool.label)
+            : ['skill.load', 'skill.file', 'model.catalog'].includes(tool.label)
               ? { outputLimits: { maxBytes: 128 * 1024, maxLines: 4000 } }
               : {}),
         ...(typeof tool.cancel === 'function' ? { cancel: (args, api, context) => tool.cancel(args, api, context) } : {}),
@@ -364,7 +381,24 @@ export async function installDurableExtensions({
             const proposed = tool.label === 'canvas.generation.propose' && result.isError !== true && entry.turn.proposals.length > proposalCount;
             const scriptProposed = tool.label === 'skill.script.run' && result.isError !== true &&
               (entry.turn.scriptProposals || []).filter((item) => item?.status === 'pending').length > pendingScriptProposalCount;
-            return { ...result, output: content, ...(proposed || scriptProposed ? { control: { ...result.control, terminate: true } } : {}) };
+            const errorReason = result.isError === true ? extractSafeToolErrorReason(rawResult) : '';
+            const details = errorReason
+              ? { ...(result.details && typeof result.details === 'object' ? result.details : {}), errorReason }
+              : result.details;
+            return {
+              ...result,
+              ...(details !== undefined ? { details } : {}),
+              output: content,
+              ...(proposed || scriptProposed ? { control: { ...result.control, terminate: true } } : {}),
+            };
+          } catch (error) {
+            if (!context.abortSignal?.aborted) {
+              const errorReason = extractSafeToolErrorReason(error);
+              if (errorReason) {
+                try { await api.details({ errorReason }, context); } catch { /* best-effort diagnostic metadata */ }
+              }
+            }
+            throw error;
           } finally { await persistEffects(entry); }
         },
       });
@@ -405,6 +439,7 @@ export async function installDurableExtensions({
   ];
   entry.pluginExtensions = [];
   entry.pluginTools = [];
+  entry.pluginToolByName = new Map();
   entry.pendingHostToolsRefresh = false;
   entry.toolNames = [...selectedHostTools, ...builtinExtensionTools].map((tool) => tool.name);
 
@@ -431,6 +466,16 @@ export async function installDurableExtensions({
           await mutateTurnContinuation(entry, (doc) => { doc.toolCalledSinceYield = true; }, context);
           const output = rawResult?.output ?? rawResult?.content ?? [];
           const isError = rawResult?.isError === true;
+          let previewImages;
+          if (!isError && pluginTool.mcpServer) {
+            const remaining = Math.max(0, DEFAULT_PREVIEW_MAX_IMAGES_PER_TURN - countTurnPreviewImages(entry.log));
+            if (remaining > 0) {
+              const extracted = await extractMcpPreviewImages(output, {
+                maxImages: Math.min(DEFAULT_PREVIEW_MAX_IMAGES_PER_CALL, remaining),
+              }).catch(() => []);
+              if (extracted.length > 0) previewImages = extracted;
+            }
+          }
           entry.log.push({
             toolCallId: String(api?.callId || api?.taskId || '') || null,
             tool: pluginTool.name,
@@ -438,13 +483,25 @@ export async function installDurableExtensions({
             args: redactSensitiveToolArgs(args || {}),
             isError,
             ms: Date.now() - started,
+            ...(previewImages ? { previewImages } : {}),
           });
+          const errorReason = isError ? extractSafeToolErrorReason(rawResult, pluginTool.mcpServer ? 'mcp_tool_error' : '') : '';
+          const details = errorReason
+            ? { ...(rawResult?.details && typeof rawResult.details === 'object' ? rawResult.details : {}), errorReason }
+            : rawResult?.details;
           return {
             ...rawResult,
+            ...(details !== undefined ? { details } : {}),
             output,
             ...(rawResult?.structuredOutput !== undefined ? { structuredOutput: rawResult.structuredOutput } : {}),
           };
         } catch (error) {
+          if (!context?.abortSignal?.aborted && typeof api?.details === 'function') {
+            const errorReason = extractSafeToolErrorReason(error, pluginTool.mcpServer ? 'mcp_tool_error' : '');
+            if (errorReason) {
+              try { await api.details({ errorReason }, context); } catch { /* best-effort diagnostic metadata */ }
+            }
+          }
           entry.log.push({
             toolCallId: String(api?.callId || api?.taskId || '') || null,
             tool: pluginTool.name,
@@ -490,6 +547,7 @@ export async function installDurableExtensions({
     registry.install(creativeCompactionExt);
     entry.pluginExtensions = nextWrapped;
     entry.pluginTools = nextWrapped.flatMap((ext) => ext.tools || []);
+    entry.pluginToolByName = new Map(entry.pluginTools.filter((t) => t?.name).map((t) => [t.name, t]));
     const prevPluginReadOnly = entry.pluginReadOnlyToolNames || new Set();
     for (const prevName of prevPluginReadOnly) {
       entry.readOnlyToolNames?.delete(prevName);
@@ -707,7 +765,7 @@ export async function installDurableExtensions({
       if (entry.root) {
         await entry.root.configure({
           tools: latestTools,
-          instructions: SYSTEM_PROMPT,
+          instructions,
         }, CTX);
       }
     });
@@ -778,4 +836,66 @@ export async function installDurableExtensions({
   models = createPartialOutputRetryGuard({ entry, models, ctx: CTX });
 
   return { tools: [...selectedHostTools, ...builtinExtensionTools, ...entry.pluginTools], models };
+}
+
+const SAFE_TOOL_ERROR_REASONS = new Set([
+  'duplicate_node_title',
+  'stale_revision',
+  'revision_conflict',
+  'canvas_context_changed',
+  'canvas_snapshot_unavailable',
+  'turn_intent_changed',
+  'unsupported_patch_field',
+  'scope_denied',
+  'permission_denied',
+  'invalid_params',
+  'invalid_parameter',
+  'bad_request',
+  'not_found',
+  'conflict',
+  'precondition_failed',
+  'unauthorized',
+  'forbidden',
+  'rate_limited',
+  'budget_exceeded',
+  'approval_required',
+  'mandate_budget_exceeded',
+  'external_write_blocked',
+  'mcp_tool_error',
+  'mcp_server_unavailable',
+  'aborted',
+  'timeout',
+  'blocked',
+  'invalid_arguments',
+  'tool_unavailable',
+  'invalid_park',
+  'interrupted',
+  'invalid_structured_output',
+  'tool_error',
+]);
+
+export function extractSafeToolErrorReason(value, fallback = '') {
+  const check = (candidate) => {
+    if (typeof candidate !== 'string') return '';
+    const trimmed = candidate.trim();
+    return SAFE_TOOL_ERROR_REASONS.has(trimmed) ? trimmed : '';
+  };
+  if (value && typeof value === 'object') {
+    const direct = check(value.reason) || check(value.details?.errorReason) || check(value.errorReason);
+    if (direct) return direct;
+    const text = typeof value.message === 'string'
+      ? value.message
+      : Array.isArray(value.output)
+        ? value.output.find((item) => item?.type === 'text' && typeof item.text === 'string')?.text || ''
+        : Array.isArray(value.content)
+          ? value.content.find((item) => item?.type === 'text' && typeof item.text === 'string')?.text || ''
+          : '';
+    const colonIdx = text.indexOf(':');
+    if (colonIdx > 1 && colonIdx <= 64) {
+      const prefix = check(text.slice(0, colonIdx));
+      if (prefix) return prefix;
+    }
+    if (check(text)) return check(text);
+  }
+  return check(fallback);
 }

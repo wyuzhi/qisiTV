@@ -28,6 +28,7 @@ type ProviderCatalogItem struct {
 	Enabled           bool                        `json:"enabled"`
 	UnavailableReason string                      `json:"unavailableReason,omitempty"`
 	Workflows         []protocol.ManifestWorkflow `json:"workflows,omitempty"`
+	ConsumedInputs    *protocol.ConsumedInputs    `json:"consumedInputs,omitempty"`
 	// Retired marks a protocol this release no longer ships but that stays
 	// executable for configuration saved before the removal. Consumers must not
 	// offer it for a new selection while keeping saved choices intact.
@@ -53,13 +54,14 @@ func (s *Service) ProviderCatalog(scope, capability string, includeUnavailable b
 				continue
 			}
 			item := ProviderCatalogItem{
-				ID: provider.ID, Aliases: provider.LegacyAliases, Presets: provider.Presets, Version: plugin.Manifest.Version, Name: provider.Label, Vendor: plugin.Manifest.Author,
+				ID: provider.ID, Aliases: protocol.ProviderLegacyAliases(plugin.Manifest.ID, provider), Presets: provider.Presets, Version: plugin.Manifest.Version, Name: provider.Label, Vendor: plugin.Manifest.Author,
 				Description: strings.TrimSpace(plugin.Manifest.Description),
 				Categories:  provider.Capabilities, Scopes: provider.Scopes, BaseURL: provider.BaseURL,
 				AuthType: provider.Auth.Type,
 				Enabled:  plugin.Status == StatusEnabled, UnavailableReason: plugin.Error,
-				Workflows:     workflowsForProvider(plugin.Manifest.Contributes.Workflows, provider.ID, provider.Capabilities, wantCapability),
-				Retired:       plugin.Retention != nil && plugin.Retention.Retired,
+				Workflows:      workflowsForProvider(plugin.Manifest.Contributes.Workflows, provider.ID, provider.Capabilities, wantCapability),
+				ConsumedInputs: protocol.AnalyzeProviderConsumedInputs(provider),
+				Retired:        plugin.Retention != nil && plugin.Retention.Retired,
 				RetiredReason: retentionReason(plugin.Retention),
 			}
 			item.Create, item.Poll, item.ContentType = operationSummary(provider.Create), operationSummaryPtr(provider.Poll), provider.Create.ContentType
@@ -67,6 +69,12 @@ func (s *Service) ProviderCatalog(scope, capability string, includeUnavailable b
 				if adapter, ok := registry.Resolve(provider.ID); ok {
 					metadata := adapter.Metadata()
 					item.Create, item.Poll, item.ContentType = metadata.Create, metadata.Poll, metadata.ContentType
+					if len(metadata.LegacyAliases) > 0 {
+						item.Aliases = append([]string(nil), metadata.LegacyAliases...)
+					}
+					if metadata.ConsumedInputs != nil {
+						item.ConsumedInputs = metadata.ConsumedInputs
+					}
 					if desc := strings.TrimSpace(metadata.Description); desc != "" {
 						item.Description = desc
 					}
@@ -96,7 +104,7 @@ func (s *Service) LookupWorkflow(providerID string, capability protocol.Capabili
 			continue
 		}
 		for _, provider := range plugin.Manifest.Contributes.Providers {
-			if !matchesProviderIdentifier(provider, wantProvider) || !containsPluginCapability(provider.Capabilities, capability) {
+			if !matchesProviderIdentifier(plugin.Manifest.ID, provider, wantProvider) || !containsPluginCapability(provider.Capabilities, capability) {
 				continue
 			}
 			for _, workflow := range workflowsForProvider(plugin.Manifest.Contributes.Workflows, provider.ID, provider.Capabilities, capability) {
@@ -109,11 +117,11 @@ func (s *Service) LookupWorkflow(providerID string, capability protocol.Capabili
 	return protocol.ManifestWorkflow{}, false
 }
 
-func matchesProviderIdentifier(provider protocol.ManifestProvider, target string) bool {
+func matchesProviderIdentifier(pluginID string, provider protocol.ManifestProvider, target string) bool {
 	if strings.EqualFold(strings.TrimSpace(provider.ID), target) {
 		return true
 	}
-	for _, alias := range provider.LegacyAliases {
+	for _, alias := range protocol.ProviderLegacyAliases(pluginID, provider) {
 		if strings.EqualFold(strings.TrimSpace(alias), target) {
 			return true
 		}

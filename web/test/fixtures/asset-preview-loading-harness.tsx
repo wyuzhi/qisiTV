@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import "../../src/styles/assets-reference-baseline.css";
 import { AssetMediaPreview } from "../../src/components/asset-media-preview";
 import { InactiveVideoPreview } from "../../src/components/canvas/canvas-node-content";
+import { CanvasNodeOutlinePanel } from "../../src/components/canvas/canvas-node-outline-panel";
 import { canvasThemes } from "../../src/lib/canvas-theme";
 import { setCanvasMemoryMode } from "../../src/lib/canvas/canvas-memory-policy";
 import { GenerationHistorySurface } from "../../src/pages/assets/assets-generation-history";
@@ -16,7 +17,7 @@ import { CanvasNodeType, type CanvasNodeData } from "../../src/types/canvas";
 const poster = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="160" height="90"><rect width="160" height="90" fill="orange"/></svg>')}`;
 const portraitPoster = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="90" height="160"><rect width="90" height="160" fill="orange"/></svg>')}`;
 
-type FixtureParams = { count: number; poster: boolean; portrait: boolean; directPoster: boolean; lowMemory: boolean; protectedCoverFail: boolean; drawer: boolean; libraryCard: boolean; posterTimeoutMs: number; prestartCanvasPreview: boolean; canvasVideoPoster?: boolean };
+type FixtureParams = { count: number; poster: boolean; portrait: boolean; directPoster: boolean; lowMemory: boolean; protectedCoverFail: boolean; drawer: boolean; libraryCard: boolean; posterTimeoutMs: number; prestartCanvasPreview: boolean; canvasVideoPoster?: boolean; outline?: boolean };
 const initialParams = (window as Window & { __fixture: FixtureParams }).__fixture;
 setDirectMediaAssetsEnabled(initialParams.directPoster);
 setCanvasMemoryMode(initialParams.lowMemory ? "low-memory" : "normal");
@@ -64,6 +65,18 @@ function Harness() {
     const [visible, setVisible] = useState(true);
     const [generation, setGeneration] = useState(0);
     const [clicks, setClicks] = useState(0);
+    const [outlineOpen, setOutlineOpen] = useState(false);
+    if (params.outline) {
+        const nodes: CanvasNodeData[] = [
+            { id: "image-outline", type: CanvasNodeType.Image, title: "图片样例", position: { x: 0, y: 0 }, metadata: { storageKey: "resource:image-outline", vquality: "2K" } },
+            { id: "batch-outline", type: CanvasNodeType.Image, title: "批量图片", position: { x: 0, y: 50 }, metadata: { storageKey: "resource:image-outline", vquality: "2K" } },
+            { id: "batch-outline-child", type: CanvasNodeType.Image, title: "批量图片 2", position: { x: 200, y: 50 }, metadata: { storageKey: "resource:image-outline", batchRootId: "batch-outline" } },
+            { id: "video-outline", type: CanvasNodeType.Video, title: "视频样例", position: { x: 0, y: 100 }, metadata: { storageKey: "resource:video-outline", vquality: "720p" } },
+            { id: "empty-outline", type: CanvasNodeType.Video, title: "未生成视频", position: { x: 0, y: 200 } },
+            { id: "audio-outline", type: CanvasNodeType.Audio, title: "音频样例", position: { x: 0, y: 250 } },
+        ];
+        return <CanvasNodeOutlinePanel open={outlineOpen} nodes={nodes} selectedNodeIds={new Set()} onOpenChange={setOutlineOpen} onLocateNode={() => undefined} />;
+    }
     if (params.canvasVideoPoster) {
         const videoNode: CanvasNodeData = {
             id: "canvas-vid-1",

@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { App } from "antd";
 import { useNavigate } from "react-router";
 
-import { appHref } from "@/lib/app-routing";
+import { openWorkspaceWindowWithFeedback } from "@/services/desktop-window";
 import { canvasWorkspaceProjectId } from "@/lib/canvas/canvas-workspace-project";
 import { loadCanvasProjectForEditing } from "@/services/local-workspace-sync";
 import { deleteWorkspaceCanvasProjects } from "@/services/workspace-project-repository";
@@ -51,8 +51,12 @@ export function useCanvasProjectMenu({ projectId, currentProject, canvasProjects
     }, [currentProject, importCanvasProject, navigate, readLiveContent]);
 
     const openCanvasInNewWindow = useCallback((canvasId: string) => {
-        window.open(appHref(`/canvas/${canvasId}`), "_blank", "noopener,noreferrer");
-    }, []);
+        const label = canvasProjects.find((canvas) => canvas.id === canvasId)?.title || workspaceTitle || "";
+        void openWorkspaceWindowWithFeedback(
+            { path: `/canvas/${encodeURIComponent(canvasId)}`, title: label },
+            message,
+        );
+    }, [canvasProjects, message, workspaceTitle]);
 
     const renameCanvas = useCallback(async (canvasId: string, canvasTitle: string) => {
         try {

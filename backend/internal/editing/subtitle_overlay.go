@@ -17,11 +17,13 @@ type SubtitleOverlay struct {
 	EndMs   int64
 }
 
-// EncodeOptions customizes BuildFFmpegArgsWithOptions for runtime encoder/filter capabilities.
+// EncodeOptions customizes BuildFFmpegArgs for runtime encoder/filter capabilities.
 type EncodeOptions struct {
 	VideoCodecArgs    []string
 	SubtitleOverlays  []SubtitleOverlay
 	ProtocolWhitelist string
+	ProgressPipe      string
+	DisableLoudnorm   bool
 }
 
 // RasterizeSubtitleOverlays renders subtitle cues into transparent PNG files inside workDir
@@ -45,16 +47,18 @@ func RasterizeSubtitleOverlays(workDir string, plan Plan) ([]SubtitleOverlay, er
 	if height <= 0 {
 		height = DefaultHeight
 	}
+	resolvedStyle := ResolveSubtitleStyle(plan.Output.SubtitleStyle)
 	byText := map[string]string{}
 	overlays := make([]SubtitleOverlay, 0, len(cues))
 	for _, cue := range cues {
-		text := strings.TrimSpace(cue.Text)
+		text := wrapSubtitleText(cue.Text, width, height, resolvedStyle)
 		if text == "" || cue.DurationMs <= 0 {
 			continue
 		}
-		pngName, ok := byText[text]
+		cacheKey := resolvedStyle.CacheKey() + "\x00" + text
+		pngName, ok := byText[cacheKey]
 		if !ok {
-			img, err := rasterizeSubtitleFrame(text, width, height)
+			img, err := rasterizeSubtitleFrame(text, width, height, resolvedStyle)
 			if err != nil {
 				return nil, err
 			}
@@ -63,7 +67,7 @@ func RasterizeSubtitleOverlays(workDir string, plan Plan) ([]SubtitleOverlay, er
 			if err := writePNGFile(fullPath, img); err != nil {
 				return nil, fmt.Errorf("写入字幕图层失败: %w", err)
 			}
-			byText[text] = pngName
+			byText[cacheKey] = pngName
 		}
 		overlays = append(overlays, SubtitleOverlay{
 			Path:    pngName,

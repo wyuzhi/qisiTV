@@ -2,9 +2,84 @@
 // 严格只从 Go 明确启用的插件包目录加载扩展，不扫描 ~/.agents/skills，不读取全局 settings.json。
 // 下载与安装由 Go 负责；读写权限由 Durable 宿主按 Go 的操作描述把关，这里不再重复判断。
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DefaultPackageManager, SettingsManager, discoverAndLoadExtensions } from '@earendil-works/pi-coding-agent';
 import { defineExtension, defineTool } from '@earendil-works/pi-durable';
+
+const loadedPackageDirInitial = new Set();
+const activeReloadStagingDirs = new Map();
+let reloadStagingSeq = 0;
+
+function cleanupReloadStagingDir(dir) {
+  if (!dir) return;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+  } catch {
+    // best-effort cleanup of temp snapshot
+  }
+}
+
+process.once('exit', () => {
+  for (const dir of activeReloadStagingDirs.values()) {
+    cleanupReloadStagingDir(dir);
+  }
+  activeReloadStagingDirs.clear();
+});
+
+function copyPluginSourceTree(srcDir, dstDir) {
+  fs.mkdirSync(dstDir, { recursive: true });
+  for (const entry of fs.readdirSync(srcDir, { withFileTypes: true })) {
+    if (entry.name === '.git' || entry.name === '.no-global-extensions') continue;
+    const srcPath = path.join(srcDir, entry.name);
+    const dstPath = path.join(dstDir, entry.name);
+    if (entry.name === 'node_modules') {
+      try {
+        fs.symlinkSync(srcPath, dstPath, process.platform === 'win32' ? 'junction' : 'dir');
+      } catch {
+        // ignore if symlink creation fails
+      }
+      continue;
+    }
+    if (entry.isDirectory()) {
+      copyPluginSourceTree(srcPath, dstPath);
+    } else if (entry.isSymbolicLink()) {
+      try {
+        const real = fs.realpathSync(srcPath);
+        if (fs.statSync(real).isDirectory()) {
+          copyPluginSourceTree(real, dstPath);
+        } else {
+          fs.copyFileSync(real, dstPath);
+        }
+      } catch {
+        // skip broken symlinks
+      }
+    } else if (entry.isFile()) {
+      fs.copyFileSync(srcPath, dstPath);
+    }
+  }
+}
+
+function stageReloadedPackageDir(pluginId, packageDir, extensionPaths, revisionHint) {
+  const safeId = String(pluginId || 'plugin').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const revTag = String(revisionHint || 'reload').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 12) || 'reload';
+  reloadStagingSeq += 1;
+  const stagedRoot = fs.mkdtempSync(path.join(os.tmpdir(), `beeftv-pi-ext-${safeId}-${revTag}-${reloadStagingSeq}-`));
+  copyPluginSourceTree(packageDir, stagedRoot);
+  const prevDir = activeReloadStagingDirs.get(pluginId);
+  activeReloadStagingDirs.set(pluginId, stagedRoot);
+  if (prevDir && prevDir !== stagedRoot) {
+    cleanupReloadStagingDir(prevDir);
+  }
+  const stagedExtensionPaths = extensionPaths.map((extPath) => {
+    const rel = path.relative(packageDir, path.resolve(extPath));
+    if (!rel.startsWith('..') && !path.isAbsolute(rel)) {
+      return path.join(stagedRoot, rel);
+    }
+    return extPath;
+  });
+  return { stagedRoot, stagedExtensionPaths };
+}
 
 export function createPluginPackageManager({ cwd, agentDir } = {}) {
   const resolvedCwd = cwd ? path.resolve(cwd) : process.cwd();
@@ -140,9 +215,27 @@ export async function loadPluginExtensionsFromPackages({
       .filter((entry) => !(packageJson.beeftv && path.resolve(entry) === packageDir));
     const skillPaths = extractEnabledResourcePaths(resolved?.skills);
 
+    let loadCwd = packageDir;
+    let loadAgentDir = isolatedAgentDir;
+    let loadExtensionPaths = extensionPaths;
+    if (extensionPaths.length > 0) {
+      if (loadedPackageDirInitial.has(packageDir)) {
+        // Node.js caches native ESM imports (.mjs / type:module .js) permanently by canonical file path.
+        // When the same packageDir is reloaded in place (e.g. same version, updated packageSha256),
+        // stage a fresh snapshot directory (symlinking node_modules) so Pi's official loader resolves
+        // the entire local module graph cleanly without stale ESM entries.
+        const staged = stageReloadedPackageDir(pluginId, packageDir, extensionPaths, pkg?.packageSha256 || pkg?.revision || pkg?.version);
+        loadCwd = staged.stagedRoot;
+        loadAgentDir = path.join(staged.stagedRoot, '.no-global-extensions');
+        loadExtensionPaths = staged.stagedExtensionPaths;
+      } else {
+        loadedPackageDirInitial.add(packageDir);
+      }
+    }
+
     let loaded;
     try {
-      loaded = await discoverAndLoadExtensions(extensionPaths, packageDir, isolatedAgentDir);
+      loaded = await discoverAndLoadExtensions(loadExtensionPaths, loadCwd, loadAgentDir);
     } catch (error) {
       await reportLoadError(pluginId, `Failed to load extensions: ${error?.message || error}`);
       continue;
@@ -368,7 +461,7 @@ export function createPluginPackageController({
   function computeFingerprint(pkgs) {
     if (!Array.isArray(pkgs)) return '';
     return pkgs
-      .map((p) => `${p?.id || p?.name || ''}:${p?.version || ''}:${p?.packageDir || ''}`)
+      .map((p) => `${p?.id || p?.name || ''}:${p?.version || ''}:${p?.packageDir || ''}:${p?.packageSha256 || p?.revision || ''}`)
       .sort()
       .join('|');
   }

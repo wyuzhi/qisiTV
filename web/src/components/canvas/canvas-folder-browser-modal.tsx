@@ -19,8 +19,9 @@ import {
     X,
 } from "lucide-react";
 
+import { CachedResourceImage } from "@/components/cached-resource-image";
 import { collectDownloadableMediaNodes, runCanvasBatchDownloadWithFeedback, useCanvasBatchDownloadPending } from "@/lib/canvas/canvas-batch-download";
-import { canvasNodeVideoPreviewUrl } from "@/lib/canvas/canvas-media-preview";
+import { canvasNodeVideoPreviewStorageKey, canvasNodeVideoPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
@@ -412,16 +413,33 @@ function NodeKindIcon({ node }: { node: CanvasNodeData }) {
 function FolderBrowserCardMedia({ node }: { node: CanvasNodeData }) {
     const imageSrc =
         node.type === CanvasNodeType.Image
-            ? node.metadata?.content || node.metadata?.previewContent
+            ? node.metadata?.content || node.metadata?.previewContent || ""
             : node.type === CanvasNodeType.Drawing
-              ? node.metadata?.drawingPreviewUrl || node.metadata?.content
+              ? node.metadata?.drawingPreviewUrl || node.metadata?.content || ""
               : undefined;
-    if (imageSrc) {
-        return <img src={imageSrc} alt={node.title} className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.02]" loading="lazy" decoding="async" draggable={false} />;
+    const hasImageMedia =
+        node.type === CanvasNodeType.Image
+            ? Boolean(imageSrc || node.metadata?.storageKey)
+            : Boolean(imageSrc);
+    if (hasImageMedia) {
+        return (
+            <CachedResourceImage
+                storageKey={node.metadata?.storageKey}
+                src={imageSrc}
+                previewSize={512}
+                alt={node.title}
+                className="h-full w-full object-cover transition duration-200 group-hover:scale-[1.02]"
+                loading="lazy"
+                decoding="async"
+                draggable={false}
+                fallback={<div className="grid h-full w-full place-items-center opacity-50"><ImageIcon className="size-7" /></div>}
+            />
+        );
     }
 
     if (node.type === CanvasNodeType.Video) {
         const poster = canvasNodeVideoPreviewUrl(node);
+        const posterStorageKey = canvasNodeVideoPreviewStorageKey(node);
         const videoUrl = node.metadata?.content;
         if (videoUrl) {
             return (
@@ -440,8 +458,17 @@ function FolderBrowserCardMedia({ node }: { node: CanvasNodeData }) {
                 />
             );
         }
-        if (poster) {
-            return <img src={poster} alt={node.title} className="h-full w-full object-cover" loading="lazy" decoding="async" draggable={false} />;
+        if (poster || posterStorageKey) {
+            return (
+                <CachedResourceImage
+                    storageKey={posterStorageKey}
+                    src={poster}
+                    previewSize={512}
+                    alt={node.title}
+                    className="h-full w-full object-cover"
+                    fallback={<div className="grid h-full w-full place-items-center opacity-50"><Video className="size-7" /></div>}
+                />
+            );
         }
         return (
             <div className="grid h-full w-full place-items-center opacity-50">

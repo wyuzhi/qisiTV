@@ -5,7 +5,29 @@ export function shouldRefreshBeefTVCatalog(previous: string | undefined, next: s
     return next === "disconnected" && Boolean(previous) && previous !== "disconnected";
 }
 
-export function mergeManagedBeefTVCatalog(current: AiConfig, server: AiConfig, adoptAuthorizedAssistant = false): AiConfig {
+export function canAdoptManagedMediaReview(options: {
+    beforeMediaReview: string;
+    currentMediaReview: string;
+    hadUnsavedLocalEdit: boolean;
+    isDirty: boolean;
+    serverRevision: number;
+    localRevision: number;
+}) {
+    return (
+        !options.hadUnsavedLocalEdit &&
+        !options.isDirty &&
+        options.serverRevision >= options.localRevision &&
+        !options.currentMediaReview &&
+        options.currentMediaReview === options.beforeMediaReview
+    );
+}
+
+export function mergeManagedBeefTVCatalog(
+    current: AiConfig,
+    server: AiConfig,
+    adoptAuthorizedAssistant = false,
+    adoptManagedMediaReview = false,
+): AiConfig {
     const serverBeef = server.channels.find((channel) => channel.id === "beeftv");
     const serverIds = new Set(server.channels.map((channel) => channel.id));
     let found = false;
@@ -27,6 +49,7 @@ export function mergeManagedBeefTVCatalog(current: AiConfig, server: AiConfig, a
             hasApiKey: serverBeef.hasApiKey,
             hasSecretKey: serverBeef.hasSecretKey,
             baseUrl: serverBeef.baseUrl || channel.baseUrl,
+            ...(serverBeef.referenceAssetOrigin !== undefined ? { referenceAssetOrigin: serverBeef.referenceAssetOrigin } : {}),
         };
     });
     if (serverBeef && !found) {
@@ -42,9 +65,20 @@ export function mergeManagedBeefTVCatalog(current: AiConfig, server: AiConfig, a
     const base = {
         ...current,
         ...(adoptAuthorizedAssistant ? { assistantModel: server.assistantModel } : {}),
+        ...(adoptManagedMediaReview && !current.mediaReviewModel && server.mediaReviewModel
+            ? { mediaReviewModel: server.mediaReviewModel }
+            : {}),
         ...(mergedPreferences ? { userModelPreferences: mergedPreferences } : {}),
     };
-    return withChannels(base, channels);
+    const merged = withChannels(base, channels);
+    // Preserve legacy root mirrors when already set so silent catalog reloads
+    // (which skip autosave writeback) never diverge in memory from disk.
+    return {
+        ...merged,
+        baseUrl: current.baseUrl || merged.baseUrl,
+        apiKey: current.apiKey || merged.apiKey,
+        apiFormat: current.apiFormat || merged.apiFormat,
+    };
 }
 
 export function withChannels(config: AiConfig, channels: ModelChannel[]): AiConfig {

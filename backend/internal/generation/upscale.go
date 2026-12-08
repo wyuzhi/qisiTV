@@ -238,7 +238,11 @@ func validateUpscaleImagePreflight(mime string, width, height int, factor, deliv
 		return nil
 	}
 	if int64(width)*int64(height) > 32<<20 {
-		return PreparationUserError{Category: CategoryInvalidParams, Reason: "图片无法读取或超过 3200 万像素", Action: "请压缩图片分辨率后重试"}
+		return PreparationUserError{
+			Category: CategoryInvalidParams,
+			Reason:   fmt.Sprintf("原图尺寸为 %d×%d，超过 3200 万像素上限", width, height),
+			Action:   "请压缩图片分辨率后重试",
+		}
 	}
 	// Estimate common 8-bit PNG/JPEG output; actual bytes remain quota checked.
 	estimatedBytes := int64(width)*int64(height)*factor*factor*4 + 1<<20
@@ -356,10 +360,37 @@ func runManagedUpscaleTask(ctx context.Context, client *beeftv.MediaClient, inpu
 		ref.MaxBytes = BeefTVSeedanceKindMaxBytes(input.Mode)
 	}
 	options := map[string]any{"upscale_factor": input.Upscale.Factor}
+	var declaredOptions []string
+	hasDeclaredOptions := false
+	if !sent {
+		if discovery, discoverErr := client.Discover(ctx); discoverErr == nil {
+			if modelCap, ok := discovery.Models[input.Config.Model]; ok {
+				if upscaleCap, ok := modelCap.Capabilities["upscale"]; ok {
+					declaredOptions = upscaleCap.Options
+					hasDeclaredOptions = true
+				}
+			}
+		}
+	}
+	allowOption := func(name string) bool {
+		if !hasDeclaredOptions {
+			return true
+		}
+		for _, item := range declaredOptions {
+			if item == name {
+				return true
+			}
+		}
+		return false
+	}
 	if input.Mode == "image" {
-		options["output_format"] = defaultString(input.Upscale.OutputFormat, "png")
-		options["face_enhancement"] = false
-	} else {
+		if allowOption("output_format") {
+			options["output_format"] = defaultString(input.Upscale.OutputFormat, "png")
+		}
+		if allowOption("face_enhancement") {
+			options["face_enhancement"] = false
+		}
+	} else if allowOption("H264_output") {
 		options["H264_output"] = true
 	}
 	request := beeftv.MediaRequest{TaskRef: SubmissionKeyFromContext(ctx), MediaType: "upscale", Model: input.Config.Model, Operation: "upscale", Options: options}
@@ -425,7 +456,12 @@ func QueryUpscaleResult(ctx context.Context, input Input, id string) (map[string
 	case "queued", "in_progress", "cancelling", "unknown":
 		return nil, status, nil
 	case "failed", "cancelled":
-		return nil, status, errors.New("超分任务未完成，请查看任务详情")
+		category := "async_failed"
+		if status == "cancelled" {
+			category = "cancelled"
+		}
+		const msg = "超分任务未完成，请查看任务详情"
+		return nil, status, &beeftv.MediaTaskError{Code: "media_generation_failed", Category: category, TaskID: id, Message: msg, UserMessage: msg}
 	case "completed":
 	default:
 		return nil, status, StatePendingError{TaskID: id, Cause: fmt.Errorf("unknown upscale status")}

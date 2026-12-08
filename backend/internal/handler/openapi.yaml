@@ -156,7 +156,7 @@ paths:
       description: 不接受客户端密钥或价格；读取上游目录并保存可信能力和报价。连接改变或读取失败时返回错误。
       responses:
         "200":
-          description: 信封 data.models 为已保存的上游目录项
+          description: 信封 data.models 为已保存的上游目录项，data.localWhisperConfigured 表示本机 Whisper 转写服务是否已配置
   /beeftv/connection/sync:
     post:
       tags: [beeftv]
@@ -192,7 +192,7 @@ paths:
       summary: 读取内置 BeefTV 账户充值配置与实时余额
       responses:
         "200":
-          description: 信封 data 为可用支付方式、充值限额与当前余额
+          description: 信封 data 为可用支付方式（含 inlineQr 内联扫码标记）、充值限额、当前余额与应用内支付窗口支持标记（inAppWindowSupported）
         "401":
           $ref: "#/components/responses/Error"
         "429":
@@ -202,11 +202,11 @@ paths:
   /beeftv/connection/topup/checkout:
     post:
       tags: [beeftv]
-      summary: 创建内置 BeefTV 账户充值订单并在系统浏览器打开收银台
-      description: 订单已创建但本机未能自动拉起浏览器时仍返回 tradeNo，并带 opened=false 与 openError。
+      summary: 创建或恢复内置 BeefTV 账户充值订单（支持应用内扫码、应用内安全窗口与浏览器降级）
+      description: 微信支付与支付宝支持内联扫码时分别返回校验后的 qrCodeUrl 或 qrEmbed（官方前置扫码表单）及 qrExpiresAt，在弹窗内直接完成扫码且不拉起外部窗口；国际银行卡及其他渠道优先在桌面端应用内独立安全窗口打开同源收银台（checkoutMode=in_app_window），不支持应用内窗口、窗口不可用或请求携带 forceBrowser=true 时自动在系统浏览器打开（checkoutMode=browser）；未能自动打开时保留 tradeNo 并返回 opened=false 与 openError。
       responses:
         "200":
-          description: 信封 data 为订单号、金额、到账额度摘要及浏览器拉起状态（opened / openError）
+          description: 信封 data 为订单号、金额、到账额度摘要、支付展示模式（checkoutMode：inline_qr | in_app_window | browser）、可选内联扫码字段（qrCodeUrl / qrEmbed / qrExpiresAt）及打开状态（opened / openError）
         "400":
           $ref: "#/components/responses/Error"
         "401":
@@ -214,6 +214,42 @@ paths:
         "429":
           $ref: "#/components/responses/Error"
         "502":
+          $ref: "#/components/responses/Error"
+  /beeftv/connection/topup/close-window:
+    post:
+      tags: [beeftv]
+      summary: 按订单号关闭当前归属该订单的应用内支付窗口
+      description: 仅关闭与请求体 tradeNo 匹配的应用内支付窗口；订单号为空或不匹配当前活跃窗口时忽略并返回 closed=false。
+      responses:
+        "200":
+          description: 信封 data 为 closed 布尔值
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+  /beeftv/connection/topup/status:
+    get:
+      tags: [beeftv]
+      summary: 轻量只读查询内置 BeefTV 账户充值订单状态、应用内窗口异常与最新余额
+      parameters:
+        - in: query
+          name: tradeNo
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 信封 data 为订单号、状态、是否已入账（settled）、可选应用内窗口加载异常提示（windowError）与刷新后的连接摘要
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+        "503":
           $ref: "#/components/responses/Error"
   /beeftv/connection/topup/reconcile:
     post:
@@ -530,6 +566,34 @@ paths:
           description: 信封 data.token 为绑定当前 owner 的短期限凭据，data.expiresAt 为到期时间；只应保存在内存里并在到期前续签
         "403":
           description: 非本机同源，或既没有 owner 凭据也没有显式本地引导
+  /assistant/turns:
+    post:
+      tags: [assistant]
+      summary: 提交一轮助手对话（命令式短连接 JSON）
+      description: |
+        与观测流彻底分离：只完成鉴权、画布归属、轮前快照与 Durable 持久提交，立即返回
+        { admitted, sessionId, turnId, requestId, submissionId, status, record? }。
+        宿主在持久提交之前拒单时显式返回 X-Beeftv-Turn-Admission: rejected。
+      responses:
+        "200":
+          description: 信封 data 含已接纳回合的身份与状态
+        "403":
+          description: 缺少或过期的 UI 会话凭据
+        "409":
+          description: 当前会话正在执行其他回合（session_busy）
+        "503":
+          description: 宿主未就绪或模型未配置
+  /assistant/turns/{turnId}/stream:
+    get:
+      tags: [assistant]
+      summary: 只读观测指定回合的实时事件流（NDJSON）
+      description: |
+        纯只读观测已提交回合的实时进度与终态 turn_end；断开或重连不影响持久回合执行。
+      responses:
+        "200":
+          description: application/x-ndjson 事件流
+        "404":
+          description: 回合不存在（turn_not_found）
   /assistant/chat:
     post:
       tags: [assistant]
@@ -749,6 +813,111 @@ paths:
         "499":
           $ref: "#/components/responses/Error"
         "500":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /resources/{id}/crop:
+    post:
+      tags: [resources]
+      summary: 按像素区域裁切当前用户的本地视频资源
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-Idempotency-Key
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [x, y, width, height]
+              properties:
+                x: { type: integer, minimum: 0 }
+                y: { type: integer, minimum: 0 }
+                width: { type: integer, minimum: 2 }
+                height: { type: integer, minimum: 2 }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /resources/{id}/trim:
+    post:
+      tags: [resources]
+      summary: 按一个或多个时间区间剪辑或分段当前用户的本地视频资源
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+        - in: header
+          name: X-Idempotency-Key
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ranges]
+              properties:
+                ranges:
+                  type: array
+                  minItems: 1
+                  maxItems: 30
+                  items:
+                    type: object
+                    required: [startMs, endMs]
+                    properties:
+                      startMs: { type: integer, minimum: 0 }
+                      endMs: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "503":
+          $ref: "#/components/responses/Error"
+  /resources/merge:
+    post:
+      tags: [resources]
+      summary: 按顺序合并多个本地视频资源为单个 MP4
+      parameters:
+        - in: header
+          name: X-Idempotency-Key
+          required: false
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resourceIds]
+              properties:
+                resourceIds:
+                  type: array
+                  minItems: 2
+                  maxItems: 50
+                  items: { type: string }
+      responses:
+        "200":
+          $ref: "#/components/responses/Envelope"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
           $ref: "#/components/responses/Error"
         "503":
           $ref: "#/components/responses/Error"

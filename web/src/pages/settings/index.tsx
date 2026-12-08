@@ -1,23 +1,42 @@
-import { Alert, App, Button } from "antd";
+import { App, Button } from "antd";
 import { ArrowLeft } from "lucide-react";
-import { useEffect, useLayoutEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { Navigate, useNavigate, useSearchParams } from "react-router";
 
+import { isWebsiteWorkspace } from "@/services/browser-workspace";
+import { SettingsWorkspaceContent } from "@/components/account-settings/account-settings-modal";
+import "@/components/account-settings/account-settings.css";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import type { SettingsModalSection } from "@/stores/use-settings-modal-store";
 import { useUserStore } from "@/stores/use-user-store";
-import { ChannelSettingsPane, channelValidationError, focusInvalidChannelField, isChannelReady } from "./channel-settings-pane";
-import { ModelDefaultGrid } from "./model-default-grid";
-import DiagnosticsPanel from "./diagnostics-panel";
-import { PromptPreferencesPane } from "./prompt-preferences-pane";
-import { StorageSettingsPane } from "./storage-settings-pane";
-import { PageHeader } from "@/components/layout/workspace-page";
-import { AccountWebSearchRow } from "@/components/account-settings/account-web-search-row";
-import { isBrowserWorkspace } from "@/services/browser-workspace";
+import { channelValidationError, focusInvalidChannelField, isChannelReady } from "./channel-settings-pane";
 
-type ConfigSectionKey = "channels" | "models" | "prompts" | "storage" | "diagnostics";
+type ConfigSectionKey = "general" | "channels" | "prompts" | "storage" | "diagnostics" | "account" | "mcp";
 
 export function isConfigSection(value: string | null): value is ConfigSectionKey {
-    return value === "channels" || value === "prompts" || value === "storage" || value === "diagnostics";
+    return (
+        value === "general" ||
+        value === "channels" ||
+        value === "prompts" ||
+        value === "storage" ||
+        value === "diagnostics" ||
+        value === "account" ||
+        value === "mcp"
+    );
+}
+
+function resolveModalSection(value: string | null): SettingsModalSection {
+    if (isWebsiteWorkspace() && (value === "account" || value === "balance")) return "models";
+    if (value === "channels" || value === "models") return "models";
+    if (value === "preferences" || value === "prompts") return "prompts";
+    if (value === "general" || value === "account" || value === "storage" || value === "mcp" || value === "diagnostics") {
+        return value;
+    }
+    return "models";
+}
+
+function toUrlSection(section: SettingsModalSection): ConfigSectionKey {
+    return section === "models" ? "channels" : section;
 }
 
 export default function SettingsPage() {
@@ -26,126 +45,71 @@ export default function SettingsPage() {
     const [searchParams, setSearchParams] = useSearchParams();
     const requestedSection = searchParams.get("section");
     const customChannelsEnabled = useUserStore((state) => state.features.customChannelsEnabled);
-    const initialSection = isConfigSection(requestedSection) ? requestedSection : "channels";
-    const [activeTab, setActiveTab] = useState<ConfigSectionKey>(initialSection === "models" ? "channels" : initialSection);
-    const [saveError, setSaveError] = useState("");
+    const [activeSection, setActiveSection] = useState<SettingsModalSection>(() => resolveModalSection(requestedSection));
     const config = useConfigStore((state) => state.config);
     const effectiveConfig = useEffectiveConfig();
-    const updateConfig = useConfigStore((state) => state.updateConfig);
     const shouldPromptContinue = searchParams.get("continue") === "1";
-    useEffect(() => { setSaveError(""); }, [config.channels]);
     const userChannels = config.channels.filter((channel) => channel.scope !== "system");
+
     useLayoutEffect(() => {
         document.body.classList.add("app-user-overlays");
         return () => document.body.classList.remove("app-user-overlays");
     }, []);
 
     useEffect(() => {
-        setActiveTab(isConfigSection(requestedSection) ? requestedSection : "channels");
+        setActiveSection(resolveModalSection(requestedSection));
     }, [requestedSection]);
 
-    const selectSection = (section: ConfigSectionKey) => {
-        setActiveTab(section);
+    const selectSection = (section: SettingsModalSection) => {
+        setActiveSection(section);
         const next = new URLSearchParams(searchParams);
-        next.set("section", section);
+        next.set("section", toUrlSection(section));
         setSearchParams(next, { replace: true });
     };
 
     const finishConfig = () => {
         const invalidChannel = customChannelsEnabled ? userChannels.find((channel) => channelValidationError(channel)) : undefined;
         if (invalidChannel) {
-            selectSection("channels");
-            setSaveError(`${invalidChannel.name || "未命名渠道"}：${channelValidationError(invalidChannel)}`);
+            selectSection("models");
+            message.warning(`${invalidChannel.name || "未命名渠道"}：${channelValidationError(invalidChannel)}`);
             focusInvalidChannelField(invalidChannel);
             return;
         }
         if (!effectiveConfig.channels.some(isChannelReady)) {
-            selectSection("channels");
-            setSaveError(customChannelsEnabled ? (shouldPromptContinue ? "请先完成至少一个渠道的 Base URL、API Key 和模型配置" : "当前没有可用渠道，请先完成连接信息和模型配置") : "当前没有可用的系统模型，请联系管理员配置系统渠道");
+            selectSection("models");
+            message.error(customChannelsEnabled ? (shouldPromptContinue ? "请先完成至少一个渠道的 Base URL、API Key 和模型配置" : "当前没有可用渠道，请先完成连接信息和模型配置") : "当前没有可用的系统模型，请联系管理员配置系统渠道");
             return;
         }
         message.success("配置已保存，正在返回创作页面");
         navigate(-1);
     };
 
-    const panes: Record<Exclude<ConfigSectionKey, "diagnostics">, ReactNode> = {
-        channels: (
-            <SettingsPane>
-                {saveError ? <Alert type="error" showIcon title={saveError} className="mb-3" /> : null}
-                <ChannelSettingsPane onOpenDiagnostics={() => selectSection("diagnostics")} />
-                <div className="settings-section model-default-section">
-                    <div className="settings-pane-header">
-                        <div className="min-w-0">
-                            <h2>默认模型</h2>
-                        </div>
-                    </div>
-                    <ModelDefaultGrid config={effectiveConfig} onChange={(key, model) => updateConfig(key, model)} />
-                </div>
-                {!isBrowserWorkspace() && (
-                    <div className="settings-section">
-                        <AccountWebSearchRow enabled />
-                    </div>
-                )}
-            </SettingsPane>
-        ),
-        prompts: (
-            <SettingsPane>
-                <PageHeader title="提示词与反推指令" />
-                <PromptPreferencesPane />
-            </SettingsPane>
-        ),
-        storage: (
-            <SettingsPane>
-                <PageHeader title="存储设置" />
-                <StorageSettingsPane />
-            </SettingsPane>
-        ),
-        models: (
-            <SettingsPane>
-                <div className="settings-pane-header">
-                    <div className="min-w-0">
-                        <h2>模型选择</h2>
-                        <p>按领域选择默认模型；模型能力和接口格式在渠道“模型与能力”中配置。</p>
-                    </div>
-                </div>
-                <div className="settings-section">
-                            <ModelDefaultGrid config={effectiveConfig} onChange={(key, model) => updateConfig(key, model)} onOpenChannels={customChannelsEnabled ? () => selectSection("channels") : undefined} />
-                </div>
-            </SettingsPane>
-        ),
-    };
-
     if (requestedSection === "assistant") {
         return <Navigate to="/skills" replace />;
     }
 
+    const taskId = searchParams.get("taskId") || undefined;
+    const projectId = searchParams.get("projectId") || undefined;
+
     return (
         <main className="settings-page app-workspace-page app-user-workspace app-section-page flex h-full min-h-0 flex-col text-foreground">
-                {shouldPromptContinue ? <div className="settings-topbar shrink-0">
+            {shouldPromptContinue ? (
+                <div className="settings-topbar shrink-0">
                     <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                         <Button icon={<ArrowLeft className="size-4" />} onClick={() => navigate(-1)}>返回创作</Button>
                         <Button type="primary" onClick={finishConfig}>保存并返回</Button>
                     </div>
-                </div> : null}
-            <div className="settings-library-frame flex min-h-0 flex-1 flex-col md:flex-row">
-                <section className="settings-content flex min-h-0 min-w-0 flex-1 flex-col">
-                    <div className="app-workspace-scroll app-section-page-content min-h-0 flex-1 overflow-y-auto overscroll-contain">
-                        <div className="settings-pane-root mx-auto w-full max-w-none">
-                            {panes[activeTab === "diagnostics" ? "channels" : activeTab]}
-                        </div>
-                    </div>
-                </section>
+                </div>
+            ) : null}
+            <div className="settings-library-frame flex min-h-0 flex-1 overflow-hidden">
+                <SettingsWorkspaceContent
+                    active={activeSection}
+                    onSelect={selectSection}
+                    showShortcut={false}
+                    diagnosticsContext={taskId || projectId ? { taskId, projectId } : null}
+                    onOpenDiagnostics={() => selectSection("diagnostics")}
+                />
             </div>
-            <DiagnosticsPanel
-                open={activeTab === "diagnostics"}
-                onClose={() => selectSection("channels")}
-                taskId={searchParams.get("taskId") || undefined}
-                projectId={searchParams.get("projectId") || undefined}
-            />
         </main>
     );
-}
-
-function SettingsPane({ children, fill = false }: { children: ReactNode; fill?: boolean }) {
-    return <div className={fill ? "settings-pane h-full" : "settings-pane"}>{children}</div>;
 }

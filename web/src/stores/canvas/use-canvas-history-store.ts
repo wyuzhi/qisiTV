@@ -13,13 +13,14 @@ export type DeletedCanvasHistoryItem = {
     deletedAt: string;
     nodeCount: number;
     coverUrl?: string;
+    folderDeletionRevision?: number;
     /** 完整快照仅用于本地软删除恢复；旧历史记录可没有该字段。 */
     project?: CanvasProject;
 };
 
 type CanvasHistoryStore = {
     deletedProjects: DeletedCanvasHistoryItem[];
-    recordDeletedProjects: (projects: CanvasProject[]) => void;
+    recordDeletedProjects: (projects: CanvasProject[], folderDeletionRevision?: number) => void;
     removeDeletedHistoryItem: (id: string) => void;
     clearDeletedHistory: () => void;
 };
@@ -37,7 +38,7 @@ export const useCanvasHistoryStore = create<CanvasHistoryStore>()(
     persist(
         (set) => ({
             deletedProjects: [],
-            recordDeletedProjects: (projects) => {
+            recordDeletedProjects: (projects, folderDeletionRevision) => {
                 const now = new Date().toISOString();
                 const newItems: DeletedCanvasHistoryItem[] = projects.map((p) => ({
                     id: p.id,
@@ -47,6 +48,7 @@ export const useCanvasHistoryStore = create<CanvasHistoryStore>()(
                     deletedAt: now,
                     nodeCount: p.nodes?.length || 0,
                     project: p,
+                    ...(folderDeletionRevision === undefined ? {} : { folderDeletionRevision }),
                 }));
                 set((state) => {
                     const existingIds = new Set(newItems.map((item) => item.id));

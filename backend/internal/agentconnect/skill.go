@@ -51,6 +51,10 @@ func (m *Manager) skillDirs(kind agentops.ClientKind) []string {
 			filepath.Join(m.Home, ".codex", "skills"),
 			filepath.Join(m.Home, ".agents", "skills"),
 		}
+	case agentops.ClientKindAntigravity:
+		// Antigravity App / IDE / CLI all load global skills from ~/.gemini/config/skills.
+		// Keeping Antigravity scoped here avoids colliding with Codex's ~/.agents/skills on disconnect.
+		return []string{filepath.Join(m.Home, ".gemini", "config", "skills")}
 	default:
 		return nil
 	}

@@ -46,12 +46,18 @@ func (e *Executor) Run(ctx context.Context, resourceID, language string, progres
 	if client == nil {
 		client = NewClient("")
 	}
-	segments, languageOut, err := client.Transcribe(ctx, wavPath, language)
+	transcript, err := client.Transcribe(ctx, wavPath, language)
 	if err != nil {
 		return Result{}, err
 	}
 	if err := reportProgress(progress, "整理字幕…", 80); err != nil {
 		return Result{}, err
 	}
-	return Result{Segments: segments, SRT: BuildSRT(segments), Language: languageOut}, nil
+	return Result{
+		Segments:                transcript.Segments,
+		Words:                   transcript.Words,
+		WordTimestampsAvailable: transcript.WordTimestampsAvailable,
+		SRT:                     BuildSRT(transcript.Segments),
+		Language:                transcript.Language,
+	}, nil
 }

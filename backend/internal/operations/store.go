@@ -187,11 +187,13 @@ func (s *Store) Run(ctx context.Context, req RunRequest, fn func(tx *gorm.DB) ([
 func runsOutsideOperationTx(op string) bool {
 	switch op {
 	case "task.cancel", "canvas.external.write.undo", "business.call",
-		"canvas.video.extract_frames", "canvas.video.separate_audio",
+		"canvas.video.extract_frames", "canvas.video.separate_audio", "canvas.video.add_label",
+		"canvas.image.split_grid",
 		"canvas.media.upscale", "canvas.video.smart_erase",
-		"workspace.channel.upsert", "workspace.web_search.configure",
+		"workspace.channel.upsert", "workspace.web_search.configure", "workspace.settings.update",
 		"plugin.protocol.install", "plugin.install",
-		"skill.market.install", "skill.github.install", "skill.draft":
+		"skill.market.install", "skill.github.install", "skill.draft",
+		"localmount.materialize":
 		return true
 	default:
 		return false
@@ -205,8 +207,9 @@ func runningReceiptLease(op string) time.Duration {
 	switch op {
 	case "skill.script.run":
 		return 45 * time.Minute
-	case "canvas.video.extract_frames", "canvas.video.separate_audio",
-		"canvas.media.upscale", "canvas.video.smart_erase":
+	case "canvas.video.extract_frames", "canvas.video.separate_audio", "canvas.video.add_label",
+		"canvas.image.split_grid",
+		"canvas.media.upscale", "canvas.video.smart_erase", "localmount.materialize":
 		return 4 * time.Minute
 	default:
 		return 2 * time.Minute

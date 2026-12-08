@@ -36,10 +36,10 @@ test("网页画布下载真实文件，过期预览与仅有存储键的媒体�
             const result = await pending;
             if ("error" in result) throw new Error(`${label}: ${result.error.message}\n${await page.locator("body").innerText()}\n${errors.join("\n")}`);
             const download = result.download;
+            await page.getByText("已发起下载，请在浏览器下载列表查看", { exact: true }).last().waitFor();
             expect(download.suggestedFilename()).toBe(`${label}.${extension}`);
             expect(await download.failure()).toBeNull();
             expect(Buffer.from(await Bun.file((await download.path())!).arrayBuffer())).toEqual(bytes);
-            expect(await page.getByText("已发起下载，请在浏览器下载列表查看", { exact: true }).count()).toBeGreaterThan(0);
         }
         expect(mediaRequests).toBe(1);
         const failedDownloads: string[] = [];

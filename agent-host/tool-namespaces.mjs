@@ -9,7 +9,7 @@ export const DEFAULT_QISITV_NAMESPACES = [
     name: 'canvas',
     aliases: ['画布', '节点', '连线', '视图', '聚焦'],
     description: '画布摘要、节点连线与界面控制',
-    instructions: '按需读节点（canvas_nodes_get / canvas_digest），需长正文再读 canvas_get；界面定位用 canvas_ui_control。',
+    instructions: '按需读节点（canvas_nodes_get / canvas_digest），需长正文再读 canvas_get；带用户看节点、跳时间线或打开编辑面板用 canvas_ui_control。',
   },
   {
     name: 'storyboard',
@@ -25,9 +25,9 @@ export const DEFAULT_QISITV_NAMESPACES = [
   },
   {
     name: 'media',
-    aliases: ['媒体', '审片', '抽帧', '音画分离', '超分', '擦除'],
-    description: '抽帧、音画分离、AI 超分、智能擦除与审片',
-    instructions: '抽帧用 canvas_video_extract_frames；提清用 canvas_media_upscale；去字幕/水印用 canvas_video_smart_erase；审片先 media_overview。',
+    aliases: ['媒体', '审片', '抽帧', '拆图', '宫格', '音画分离', '合规标识', 'AI标识', '超分', '擦除'],
+    description: '抽帧、拆图、音画分离、合规角标、超分、擦除与审片',
+    instructions: '抽帧用 canvas_video_extract_frames；把 2×2/3×3 宫格拼图拆成独立图片用 canvas_image_split_grid；免费加「AI生成」等合规角标用 canvas_video_add_label；提清用 canvas_media_upscale；去字幕/水印用 canvas_video_smart_erase；审片先 media_overview。',
   },
   {
     name: 'timeline',
@@ -37,15 +37,15 @@ export const DEFAULT_QISITV_NAMESPACES = [
   },
   {
     name: 'library',
-    aliases: ['素材库', '项目', '角色', '风格', '文件'],
-    description: '素材/项目检索、创作设定集与本地文档读写导出',
-    instructions: '复用项目已有素材与设定，长文档用 file_read 分页读取，结构化文本交付物用 file_export 保存下载卡。',
+    aliases: ['素材库', '项目', '角色', '主体卡', '风格', '文件'],
+    description: '主体卡、素材/项目检索与文档导出',
+    instructions: '角色/场景/道具用 asset_entity_upsert；复用素材，长文档 file_read，交付 file_export。',
   },
   {
     name: 'workspace',
-    aliases: ['工作区', '技能', '插件', '渠道', '联网', '网页', '底层接口'],
-    description: '联网搜索、渠道与协议插件、技能与底层业务接口',
-    instructions: '联网用 web_search / web_fetch；配渠道先 workspace_channel_list / probe 再 upsert；私有协议先 validate / try 再 install；装插件/技能见 workspace 域。',
+    aliases: ['工作区', '设置', '偏好', '自动下载', '声音', '提示音', '铃声', '外观', '主题', '代理', '存储', '技能', '插件', '渠道', '联网', '网页', '底层接口'],
+    description: '工作区设置与偏好、联网搜索、渠道与协议插件、技能与底层业务接口',
+    instructions: '查询或修改自动下载、视频默认声音、外观、提示音、画布偏好、默认模型、单画布上限或网络代理用 workspace_settings_get / workspace_settings_update；联网用 web_search / web_fetch；配渠道先 workspace_channel_list / probe 再 upsert；私有协议先 validate / try 再 install；装插件/技能见 workspace 域。',
   },
 ];
 
@@ -67,6 +67,8 @@ export const DEFERRED_HOST_TOOL_LABELS = new Set([
   // media 加工与专项检测
   'canvas.video.extract_frames',
   'canvas.video.separate_audio',
+  'canvas.video.add_label',
+  'canvas.image.split_grid',
   'canvas.media.upscale',
   'canvas.video.smart_erase',
   'media.check',
@@ -81,6 +83,9 @@ export const DEFERRED_HOST_TOOL_LABELS = new Set([
   'project.bible.get',
   'project.bible.update',
   'file.export',
+  'localmount.list',
+  'localmount.items',
+  'localmount.materialize',
   // workspace 技能市场、投稿、生态配置与底层网关（web.search / web.fetch 保持直露）
   'skill.catalog',
   'skill.market.search',
@@ -95,6 +100,8 @@ export const DEFERRED_HOST_TOOL_LABELS = new Set([
   'workspace.channel.probe',
   'workspace.channel.upsert',
   'workspace.web_search.configure',
+  'workspace.settings.get',
+  'workspace.settings.update',
   'plugin.catalog',
   'plugin.market.search',
   'plugin.protocol.validate',
@@ -127,6 +134,10 @@ export function resolveHostToolCategory(tool) {
     id === 'canvas.video.extract_frames' ||
     id === 'canvas.video.separate.audio' ||
     id === 'canvas.video.separate_audio' ||
+    id === 'canvas.video.add.label' ||
+    id === 'canvas.video.add_label' ||
+    id === 'canvas.image.split.grid' ||
+    id === 'canvas.image.split_grid' ||
     id === 'canvas.media.upscale' ||
     id === 'canvas.video.smart.erase' ||
     id === 'canvas.video.smart_erase' ||
@@ -135,7 +146,7 @@ export function resolveHostToolCategory(tool) {
     return 'media';
   }
   if (id.startsWith('canvas.timeline.') || id === 'canvas.project.export') return 'timeline';
-  if (id.startsWith('asset.') || id.startsWith('project.') || id.startsWith('file.')) return 'library';
+  if (id.startsWith('asset.') || id.startsWith('project.') || id.startsWith('file.') || id.startsWith('localmount.')) return 'library';
   if (
     id.startsWith('skill.') ||
     id.startsWith('business.') ||

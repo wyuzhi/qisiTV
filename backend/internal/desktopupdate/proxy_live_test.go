@@ -5,6 +5,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"qisitv/backend/internal/desktopnet"
 )
 
 // Opt-in acceptance probe against the official signed feed. No private keys,
@@ -15,6 +17,8 @@ func TestLiveSystemProxyUpdateDownload(t *testing.T) {
 	if key == "" || feed == "" {
 		t.Skip("set QISITV_TEST_UPDATER_PUBLIC_KEY and QISITV_TEST_UPDATER_FEED_URL for an explicit signed-download test")
 	}
+	t.Cleanup(func() { _ = desktopnet.SetMode(desktopnet.DefaultMode) })
+	_ = desktopnet.SetMode(desktopnet.ModeSystem)
 	for _, name := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
 		old, present := os.LookupEnv(name)
 		os.Unsetenv(name)

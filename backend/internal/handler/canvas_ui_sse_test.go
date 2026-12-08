@@ -252,4 +252,34 @@ func TestCanvasEventsSSEInstantRevisionPushAndClientSupersede(t *testing.T) {
 	if got := bridge.PublishRevision(owner.ID, env.canvasID, summary.Revision); got != 2 {
 		t.Fatalf("expected active streams to stay 2 (win-1 replacement + win-2), got delivered=%d", got)
 	}
+
+	// 5. PublishActivity streams canvas.agent_activity immediately to active SSE clients.
+	respAct, readerAct, cancelAct := openStream("win-act")
+	defer cancelAct()
+	defer respAct.Body.Close()
+
+	if delivered := bridge.PublishActivity(owner.ID, env.canvasID, operations.CanvasAgentActivity{
+		CanvasID:       env.canvasID,
+		Op:             "canvas.node.update",
+		Phase:          "write",
+		CallerKind:     string(operations.CallerAssistant),
+		ClientLabel:    "创作助手",
+		Revision:       summary.Revision,
+		Summary:        "修改 镜1首帧",
+		FocusNodeIDs:   []string{"node-1"},
+		UpdatedNodeIDs: []string{"node-1"},
+	}); delivered < 1 {
+		t.Fatalf("expected activity delivered to active SSE clients, got %d", delivered)
+	}
+	actEv, actData, err := readSSEFrame(t, readerAct)
+	if err != nil || actEv != "canvas.agent_activity" {
+		t.Fatalf("expected canvas.agent_activity SSE frame, got %q err=%v data=%q", actEv, err, actData)
+	}
+	var gotActivity operations.CanvasAgentActivity
+	if err := json.Unmarshal([]byte(actData), &gotActivity); err != nil {
+		t.Fatalf("decode activity frame: %v", err)
+	}
+	if gotActivity.Summary != "修改 镜1首帧" || len(gotActivity.FocusNodeIDs) != 1 || gotActivity.FocusNodeIDs[0] != "node-1" {
+		t.Fatalf("unexpected streamed activity payload: %+v", gotActivity)
+	}
 }

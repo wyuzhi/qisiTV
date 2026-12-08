@@ -3,8 +3,8 @@
 
 import type { CanvasNodeData } from "@/types/canvas";
 import type { SrtEntry, TimelineClip, TimelineProject } from "@/types/timeline";
-import { DEFAULT_AUDIO_TRACK_ID, DEFAULT_SUBTITLE_TRACK_ID, DEFAULT_VIDEO_TRACK_ID, createDefaultTracks } from "./timeline-tracks";
-import { getTimelineVisualEndMs } from "./timeline-view";
+import { DEFAULT_AUDIO_TRACK_ID, DEFAULT_SUBTITLE_TRACK_ID, DEFAULT_VIDEO_TRACK_ID, createDefaultTracks, getVisualTracks } from "./timeline-tracks";
+import { getTimelineVisualEndMs, resolveNodeTimelineClipTitle } from "./timeline-view";
 
 function nodeDurationMs(node: CanvasNodeData, fallbackMs = 4_000): number {
     const durationMs = node.metadata?.durationMs;
@@ -32,7 +32,7 @@ export function buildTimelineFromNodes(nodes: CanvasNodeData[]): TimelineProject
             trackId: DEFAULT_VIDEO_TRACK_ID,
             startMs: videoCursorMs,
             durationMs,
-            title: node.title || "视频片段",
+            title: resolveNodeTimelineClipTitle(node),
             sourceStartMs: 0,
             sourceDurationMs: durationMs,
         });
@@ -68,7 +68,7 @@ export function buildTimelineFromNodes(nodes: CanvasNodeData[]): TimelineProject
             trackId: DEFAULT_AUDIO_TRACK_ID,
             startMs: audioCursorMs,
             durationMs,
-            title: node.title || "音频片段",
+            title: resolveNodeTimelineClipTitle(node),
             sourceStartMs: 0,
             sourceDurationMs: durationMs,
             volume: 1,
@@ -90,6 +90,69 @@ export function buildTimelineFromNodes(nodes: CanvasNodeData[]): TimelineProject
 /** 判断某个节点是否已经出现在时间线中（按 nodeId 去重）。 */
 export function isNodeInTimeline(nodeId: string, timeline: TimelineProject | null | undefined): boolean {
     return Boolean(timeline?.clips.some((clip) => clip.nodeId === nodeId));
+}
+
+/** 若触发节点尚未入轨且带有可剪辑媒体内容，将其追加到对应轨道末尾（并带上节点字幕）。 */
+export function appendNodeClipToTimeline(
+    timeline: TimelineProject,
+    node: CanvasNodeData,
+): { timeline: TimelineProject; clipId: string } | null {
+    const kind = node.type === "video" ? "video" : node.type === "audio" ? "audio" : node.type === "image" ? "image" : null;
+    if (!kind || (!node.metadata?.content && !node.metadata?.storageKey)) return null;
+    if (isNodeInTimeline(node.id, timeline)) return null;
+    const track = kind === "audio"
+        ? timeline.tracks.find((item) => item.kind === "audio") ?? timeline.tracks.find((item) => item.id === DEFAULT_AUDIO_TRACK_ID)
+        : getVisualTracks(timeline.tracks)[0] ?? timeline.tracks.find((item) => item.id === DEFAULT_VIDEO_TRACK_ID);
+    if (!track || track.locked) return null;
+    const durationMs = nodeDurationMs(node, kind === "image" ? 3_000 : 4_000);
+    const startMs = timeline.clips
+        .filter((clip) => clip.trackId === track.id)
+        .reduce((max, clip) => Math.max(max, clip.startMs + clip.durationMs), 0);
+    const clipId = `clip-${node.id}`;
+    const nextClips: TimelineClip[] = [
+        ...timeline.clips,
+        {
+            id: clipId,
+            kind,
+            nodeId: node.id,
+            trackId: track.id,
+            startMs,
+            durationMs,
+            title: resolveNodeTimelineClipTitle(node),
+            ...(kind === "image" ? {} : { sourceStartMs: 0, sourceDurationMs: durationMs, volume: 1, fadeInMs: 0, fadeOutMs: 0 }),
+        },
+    ];
+    if (kind === "video") {
+        const subtitleTrackId = timeline.tracks.find((item) => item.kind === "subtitle")?.id ?? DEFAULT_SUBTITLE_TRACK_ID;
+        for (const entry of node.metadata?.subtitleEntries || []) {
+            const text = (entry.text || "").trim();
+            if (!text) continue;
+            const subStart = startMs + Math.max(0, entry.startMs);
+            const subEnd = startMs + Math.max(entry.startMs, Math.min(entry.endMs, durationMs));
+            nextClips.push({
+                id: `clip-${node.id}-sub-${entry.index}`,
+                kind: "subtitle",
+                nodeId: node.id,
+                trackId: subtitleTrackId,
+                startMs: subStart,
+                durationMs: Math.max(100, subEnd - subStart),
+                title: text,
+                sourceStartMs: entry.startMs,
+                sourceDurationMs: Math.max(0, entry.endMs - entry.startMs),
+                subtitleEntryIndex: entry.index,
+                text,
+            });
+        }
+    }
+    return {
+        clipId,
+        timeline: {
+            ...timeline,
+            clips: nextClips,
+            durationMs: getTimelineVisualEndMs(nextClips),
+            updatedAt: new Date().toISOString(),
+        },
+    };
 }
 
 /**

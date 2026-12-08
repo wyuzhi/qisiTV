@@ -7,10 +7,14 @@ import {
     hydrateNodeGenerationContext,
 } from "@/components/canvas/canvas-node-generation";
 import { isDepthCaptureResultNode } from "@/lib/canvas/canvas-depth-capture";
+import { isCloudDepthCaptureNode, retryCloudDepthCaptureOnCanvas, videoReferenceForDepthNode } from "@/lib/canvas/canvas-cloud-depth-capture";
 import { resolveCanvasGenerationInputSource } from "@/lib/canvas/canvas-generation-failure-ux";
 import { reconcileImageBatchRoot } from "@/lib/canvas/canvas-image-batch-retry";
 import { nodeFailureExplanation } from "@/lib/canvas/canvas-node-failure-state";
+import { audioModelReferenceLimits } from "@/lib/audio-mode-bundle";
+import { buildBoundEntityVersionSnapshots } from "@/lib/entity-card";
 import { buildPortraitTexturePrompt } from "@/lib/canvas/canvas-portrait-texture";
+import { renderAudioCharacterVoiceBindings } from "@/lib/canvas/generation-reference-contract";
 import {
     buildAudioGenerationMetadata,
     buildGenerationConfig,
@@ -28,6 +32,7 @@ import { resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution
 import { generationFailureMetadata } from "@/lib/generation-error";
 import { isCreativeInputFailureCategory, shouldConfirmUnchangedModerationRetry } from "@/lib/generation-failure-ux";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { imageModelAllowsEmptyPrompt } from "@/lib/model-selection";
 import { navigateToSettings } from "@/lib/settings-navigation";
 import {
     isRegenerateBlocked,
@@ -178,6 +183,52 @@ export function useCanvasGenerationRetry({
                 }
             }
 
+            if (isCloudDepthCaptureNode(node)) {
+                const outcome = readNodeTaskOutcome(node.metadata);
+                if (isRegenerateBlocked(outcome) || node.metadata?.generationSubmissionState === "unknown") {
+                    warnFailure(blockedOutcomeReason(node, outcome));
+                    return;
+                }
+                const depthSourceId = node.metadata?.depthSourceNodeId || node.metadata?.generatedFromNodeId;
+                const depthSourceNode = depthSourceId ? nodesRef.current.find((item) => item.id === depthSourceId) : undefined;
+                const depthRef = depthSourceNode ? videoReferenceForDepthNode(depthSourceNode) : null;
+                if (!depthSourceNode || !depthRef) {
+                    const reason =
+                        storedVideoFallbackError instanceof Error
+                            ? storedVideoFallbackError.message
+                            : "源视频已丢失或尚未保存完成，无法重新进行深度动作捕捉";
+                    if (storedVideoFallbackError) errorFailure(reason);
+                    else warnFailure(reason);
+                    return;
+                }
+                if (nodeRequiresRegenerateConfirmation(node.metadata, outcome)) {
+                    const gate = await confirmCanvasRetryGate(
+                        gateDeps,
+                        node,
+                        failureExplanation.category,
+                        "",
+                        submittedReferences({ mode: "video", prompt: "", referenceVideos: [depthRef] }),
+                        new AbortController().signal,
+                    );
+                    if (!gate.confirmed) return;
+                }
+                await retryCloudDepthCaptureOnCanvas({
+                    projectId,
+                    projectIdRef,
+                    node,
+                    baseConfig: effectiveConfig,
+                    isAiConfigReady,
+                    nodesRef,
+                    connectionsRef,
+                    setNodes,
+                    startGenerationRequest,
+                    finishGenerationRequest,
+                    bindGenerationTask,
+                    message,
+                });
+                return;
+            }
+
             const { batchRoot, originalSourceId, originalSource, sourceNode } = resolvedSource;
             const savedImageMetadata = node.type === CanvasNodeType.Image ? { ...batchRoot?.metadata, ...node.metadata } : undefined;
             const useStoredSource =
@@ -259,6 +310,10 @@ export function useCanvasGenerationRetry({
             let rawContext: HydratedCanvasContext | null;
             try {
                 const promptOnly = retryMode === "video";
+                const retryAudioLimits = retryMode === "audio" ? audioModelReferenceLimits(generationConfig, generationConfig.model) : undefined;
+                const includeRetryVoiceSamples = retryMode === "video"
+                    ? supportsVideoReferenceAudio(generationConfig)
+                    : Boolean(retryAudioLimits?.maxAudios);
                 rawContext = useStoredSource
                     ? null
                     : await hydrateNodeGenerationContext(
@@ -268,8 +323,9 @@ export function useCanvasGenerationRetry({
                           projectId,
                           domainProjectId,
                           retryMode,
-                          retryMode === "video" && supportsVideoReferenceAudio(generationConfig),
+                          includeRetryVoiceSamples,
                           !promptOnly && retryMode !== "audio",
+                          retryAudioLimits,
                       );
             } catch (error) {
                 const failure = generationFailureMetadata(error, retryPromptSource, sourceNodeReferenceImages(generationSourceNode));
@@ -290,6 +346,9 @@ export function useCanvasGenerationRetry({
                     context = { ...rawContext, prompt: skillExecution.prompt };
                     if (retryMode === "video") {
                         context = compileNodeGenerationReferences(context, generationConfig, buildVideoGenerationMetadata(node, context, generationConfig).videoEditOperation);
+                    } else if (retryMode === "audio" && context.characterReferenceBindings?.some((item) => item.audioIds.length > 0)) {
+                        const audioBindingsNote = renderAudioCharacterVoiceBindings(context.characterReferenceBindings, context);
+                        if (audioBindingsNote) context = { ...context, prompt: [audioBindingsNote, context.prompt].filter(Boolean).join("\n\n") };
                     }
                     skillMetadata = skillExecution.metadata;
                 } catch (error) {
@@ -298,8 +357,14 @@ export function useCanvasGenerationRetry({
                 }
             }
 
+            const modelAllowsEmptyImagePrompt =
+                retryMode === "image" &&
+                !isStructuredMaskEditRetry &&
+                imageModelAllowsEmptyPrompt(generationConfig, generationConfig.model);
+            const hasRetryImageRef = Boolean(context?.referenceImages.length)
+                || (useStoredSource && Boolean(savedImageMetadata?.references?.length || savedImageMetadata?.generationType === "edit"));
             const prompt = (context?.prompt || savedImageMetadata?.prompt || "").trim();
-            if (!prompt) {
+            if (!prompt && !(modelAllowsEmptyImagePrompt && hasRetryImageRef)) {
                 const reason = storedVideoFallbackError instanceof Error ? storedVideoFallbackError.message : "找不到提示词，无法重试";
                 if (storedVideoFallbackError) errorFailure(reason);
                 else warnFailure(reason);
@@ -307,13 +372,16 @@ export function useCanvasGenerationRetry({
             }
 
             let mediaPrompt = prompt;
-            let styleMetadata = {};
-            if (node.type === CanvasNodeType.Image) {
+            const boundEntityVersions = context
+                ? buildBoundEntityVersionSnapshots(context.characterReferences, assets, nodesRef.current)
+                : [];
+            let styleMetadata: Record<string, unknown> = { boundEntityVersions: boundEntityVersions.length ? boundEntityVersions : undefined };
+            if (node.type === CanvasNodeType.Image && !modelAllowsEmptyImagePrompt) {
                 try {
                     const runtime = resolveCanvasStyleExecution(nodesRef.current, sourceNode, prompt, generationConfig, "image");
                     if (runtime) {
                         mediaPrompt = runtime.prompt;
-                        styleMetadata = { styleProfileJson: runtime.profileJson, styleExecutionPlan: runtime.plan };
+                        styleMetadata = { ...styleMetadata, styleProfileJson: runtime.profileJson, styleExecutionPlan: runtime.plan };
                     }
                 } catch (error) {
                     errorFailure(error instanceof Error ? error.message : "项目画风与当前模型不兼容");
@@ -321,6 +389,8 @@ export function useCanvasGenerationRetry({
                 }
             }
 
+            let retryAudioPersistedModel: string | undefined;
+            let retryAudioOperation: "synthesize" | "video_dubbing" | undefined;
             if (retryMode === "audio" && context) {
                 const preparedAudio = prepareAudioRetryConfig({ effectiveConfig, generationSourceNode, generationConfig, context });
                 if ("error" in preparedAudio) {
@@ -328,6 +398,8 @@ export function useCanvasGenerationRetry({
                     return;
                 }
                 generationConfig = preparedAudio.config;
+                retryAudioPersistedModel = preparedAudio.persistedModel;
+                retryAudioOperation = preparedAudio.audioOperation;
             }
 
             const useReferenceImages = !isStructuredMaskEditRetry && (Boolean(context?.referenceImages.length) || (useStoredSource && savedImageMetadata?.generationType === "edit"));
@@ -336,7 +408,7 @@ export function useCanvasGenerationRetry({
                 : useStoredSource && savedImageMetadata
                   ? await resolveMetadataReferences(savedImageMetadata)
                   : context?.referenceImages || [];
-            if (useReferenceImages && !retryReferenceImages) {
+            if ((useReferenceImages && !retryReferenceImages) || (!prompt && modelAllowsEmptyImagePrompt && !retryReferenceImages?.length)) {
                 markMissingReferences(node.id, setNodes);
                 message?.error?.("参考图片已丢失，无法继续重试");
                 return;
@@ -499,7 +571,10 @@ export function useCanvasGenerationRetry({
                     return;
                 }
                 if (node.type === CanvasNodeType.Audio) {
-                    setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, prompt, ...buildAudioGenerationMetadata(generationConfig) } } : item)));
+                    const persistedAudioConfig = retryAudioPersistedModel
+                        ? { ...generationConfig, model: retryAudioPersistedModel, audioModel: retryAudioPersistedModel }
+                        : generationConfig;
+                    setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, prompt, ...buildAudioGenerationMetadata(persistedAudioConfig), ...styleMetadata } } : item)));
                     await runAndConsumeRetry({
                         projectId,
                         nodeId: node.id,
@@ -507,13 +582,17 @@ export function useCanvasGenerationRetry({
                         prompt,
                         config: generationConfig,
                         referenceImages: context?.referenceImages || [],
+                        referenceVideos: context?.referenceVideos || [],
                         referenceAudios: context?.referenceAudios || [],
                         signal: controller.signal,
                         metadata: {
                             retry: true,
                             sourceNodeId: sourceNode.id,
+                            ...(retryAudioOperation ? { audioOperation: retryAudioOperation } : {}),
+                            ...(generationConfig.audioSampleRate ? { audioSampleRate: generationConfig.audioSampleRate } : {}),
                             resolvedCharacterVersions: context?.resolvedCharacterVersions || [],
                             resolvedCharacterVoiceKey: context?.resolvedCharacterVoices[0]?.voiceKey,
+                            ...styleMetadata,
                         },
                     });
                     return;

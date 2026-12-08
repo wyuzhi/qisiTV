@@ -25,12 +25,13 @@ useConfigStore.setState(state => ({ config: { ...state.config, channels: [new UR
 function Harness() {
     const query = new URLSearchParams(location.search);
     const video = query.has("video");
+    const videoHeight = Number(query.get("videoHeight") ?? 1080);
     const overview = query.has("overview");
     const [scale, setScale] = useState(overview ? 0.1 : 1);
     const [open, setOpen] = useState(!overview);
     const containerRef = useRef<HTMLDivElement>(null);
     const [nodes, setNodes] = useState<CanvasNodeData[]>([
-        { id: "source", title: "原图", type: video ? CanvasNodeType.Video : CanvasNodeType.Image, position: { x: 0, y: 0 }, width: 100, height: 100, metadata: { status: "success", storageKey: "resource:owned-source", naturalWidth: video ? 1920 : 1024, naturalHeight: video ? 1080 : 1024 } },
+        { id: "source", title: "原图", type: video ? CanvasNodeType.Video : CanvasNodeType.Image, position: { x: 0, y: 0 }, width: 100, height: 100, metadata: { status: "success", storageKey: "resource:owned-source", naturalWidth: video ? 1920 : 1024, naturalHeight: video ? videoHeight : 1024 } },
         ...(query.has("mixed") ? [{ id: "extra", type: CanvasNodeType.Video, position: { x: 0, y: 0 }, width: 1920, height: 1080, metadata: { content: "https://example.test/video.mp4" } }] : []),
         { id: "processor", type: CanvasNodeType.Upscale, position: { x: 0, y: 0 }, width: overview ? 720 : 360, height: overview ? 405 : 200, metadata: { upscale: createDefaultUpscaleSettings() } },
     ]);
@@ -39,7 +40,7 @@ function Harness() {
     const [observed, setObserved] = useState("");
     const nodesRef = useRef(nodes); nodesRef.current = nodes;
     const connectionsRef = useRef(connections); connectionsRef.current = connections;
-    const { startUpscaleBatch } = useCanvasUpscaleBatch({ pageUi, projectId: "upscale-canvas", nodes, prepareResource: async source => source.id === "source" ? "owned-source" : "prepared-source", nodesRef, connectionsRef, setNodes, setConnections, observeTask: (task, nodeId) => {
+    const { startUpscaleBatch } = useCanvasUpscaleBatch({ pageUi, projectId: "upscale-canvas", nodes, nodesRef, connectionsRef, setNodes, setConnections, observeTask: (task, nodeId) => {
         setObserved(task.id);
         if (task.status === "failed") setNodes(current => current.map(node => node.id === nodeId
             ? { ...node, metadata: { ...node.metadata, status: "error", taskStatus: task.status, taskOutcome: task.outcome } }
@@ -48,7 +49,7 @@ function Harness() {
     const processor = nodes.find(node => node.id === "processor")!;
     return <>
         <CanvasNodeGraphContext.Provider value={{ getUpstreamNodes: () => nodes.filter(node => node.id === "source" || node.id === "extra"), getNode: id => nodes.find(node => node.id === id) }}>
-            <CanvasNodeActionContext.Provider value={{ updateMetadata: (id, patch) => setNodes(current => current.map(node => node.id === id ? { ...node, metadata: { ...node.metadata, ...patch } } : node)), prepareUpscaleResource: async source => source.id === "source" ? "owned-source" : "prepared-source", startUpscaleBatch: async node => { try { await startUpscaleBatch(node); } catch (cause) { setError(String(cause)); throw cause; } } }}>
+            <CanvasNodeActionContext.Provider value={{ updateMetadata: (id, patch) => setNodes(current => current.map(node => node.id === id ? { ...node, metadata: { ...node.metadata, ...patch } } : node)), prepareUpscaleResource: async source => source.id === "source" ? "owned-source" : "prepared-source", startUpscaleBatch: async (node, quotes) => { try { await startUpscaleBatch(node, quotes); } catch (cause) { setError(String(cause)); throw cause; } } }}>
                 <style>{`[data-canvas-node-panel] { position: absolute; }`}</style>
                 <button type="button" onClick={() => setScale(0.5)}>测试缩放画布</button>
                 <button type="button" onClick={() => setNodes(current => current.filter(node => node.id === "source" || node.id === "processor" || node.id === "extra"))}>测试删除结果</button>

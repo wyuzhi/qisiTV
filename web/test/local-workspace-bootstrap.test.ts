@@ -10,7 +10,6 @@ const userSession = readFileSync(new URL("../src/lib/user-session.ts", import.me
 const sidebarNav = readFileSync(new URL("../src/components/layout/workspace-sidebar-nav.tsx", import.meta.url), "utf8");
 const imageStorage = readFileSync(new URL("../src/services/image-storage.ts", import.meta.url), "utf8");
 const fileStorage = readFileSync(new URL("../src/services/file-storage.ts", import.meta.url), "utf8");
-const homeDashboard = readFileSync(new URL("../src/pages/home/home-dashboard.tsx", import.meta.url), "utf8");
 const appTopNav = readFileSync(new URL("../src/components/layout/app-top-nav.tsx", import.meta.url), "utf8");
 const workspaceProductCss = readStyleSheet("../src/styles/workspace-product.css");
 
@@ -30,7 +29,7 @@ test("local workspace bootstrap is the product startup contract", () => {
     expect(router).toContain('path: "/project"');
     expect(router).toContain('path: "/project/:projectId"');
     expect(router).toContain('path: "/project/:projectId/*"');
-    expect(homeDashboard).toContain('to="/project"');
+    expect(router).toContain('path: "/home", element: deferred(<HomePage />)');
     expect(appTopNav).not.toContain("app-workspace-local-announcement");
     expect(appTopNav).not.toContain("BannerAnnouncementsSlider");
     expect(workspaceProductCss).not.toContain("app-workspace-local-announcement");
@@ -41,7 +40,6 @@ test("local workspace bootstrap is the product startup contract", () => {
     expect(userSession).not.toContain("installRemoteUserDataAutoSync");
     expect(userSession).not.toContain("syncRemoteUserData");
     expect(userSession).not.toContain("getModelCatalogForSession");
-    expect(sidebarNav).toContain("footer: []");
     expect(sidebarNav).not.toContain('title: "退出登录"');
     expect(imageStorage).toContain("const localRuntime = isLocalRuntimeMode();");
     expect(imageStorage).toContain("The desktop Go resource service is local storage");

@@ -456,3 +456,50 @@ func TestUpdateUserCanvasStoryboardRowsAutoSyncsBoundNodeDrafts(t *testing.T) {
 		t.Fatalf("单独手改过的视频草稿不应被覆盖: %#v", vidMeta)
 	}
 }
+
+func TestUpdateUserCanvasStoryboardRowsSyncsDialogueIntoAudioVideoDraft(t *testing.T) {
+	svc := newCanvasHistoryTestService(t)
+	created, err := svc.UpsertUserCanvasProject("owner", json.RawMessage(`{
+		"id":"canvas-dialogue-sync","revision":0,"title":"台词同步",
+		"nodes":[
+			{"id":"script","type":"script","metadata":{"storyboard":{"rows":[
+				{"id":"r1","shotNumber":1,"dialogue":"又是这里？","videoMotionPrompt":"陈默抬头惊醒","videoNodeId":"vid-audio"},
+				{"id":"r2","shotNumber":2,"dialogue":"旧台词","videoMotionPrompt":"镜头推进","videoNodeId":"vid-silent"},
+				{"id":"r3","shotNumber":3,"dialogue":"旧台词","videoMotionPrompt":"周伯敲门","videoNodeId":"vid-manual"}
+			]}}},
+			{"id":"vid-audio","type":"video","title":"镜1视频","metadata":{"generateAudio":"true","prompt":"陈默抬头惊醒\n对白：“又是这里？”","composerContent":"陈默抬头惊醒\n对白：“又是这里？”","status":"idle"}},
+			{"id":"vid-silent","type":"video","title":"镜2视频","metadata":{"generateAudio":"false","prompt":"镜头推进","composerContent":"镜头推进","status":"idle"}},
+			{"id":"vid-manual","type":"video","title":"镜3视频","metadata":{"generateAudio":"true","prompt":"周伯敲门","composerContent":"导演手改完整声音脚本","status":"idle"}}
+		],"connections":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, update, err := svc.UpdateUserCanvasStoryboardRows("owner", "canvas-dialogue-sync", "script", []StoryboardRowPatch{
+		{RowID: "r1", StoryboardRowDraft: StoryboardRowDraft{Dialogue: strPtr("陈默：不是梦，我回来了。")}},
+		{RowID: "r2", StoryboardRowDraft: StoryboardRowDraft{Dialogue: strPtr("静音镜头新台词")}},
+		{RowID: "r3", StoryboardRowDraft: StoryboardRowDraft{Dialogue: strPtr("小陈，开门。")}},
+	}, created.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(update.SyncedNodeIDs, ",") != "vid-audio" || strings.Join(update.SkippedNodeIDs, ",") != "vid-manual" {
+		t.Fatalf("synced/skipped = %#v", update)
+	}
+	doc, err := svc.loadCanvasDoc("owner", "canvas-dialogue-sync")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantAudio := "陈默抬头惊醒\n对白：陈默：“不是梦，我回来了。”"
+	audioMeta := findCanvasNode(doc, "vid-audio")["metadata"].(map[string]any)
+	if audioMeta["composerContent"] != wantAudio || audioMeta["prompt"] != wantAudio {
+		t.Fatalf("有声视频草稿应同步最新台词: %#v", audioMeta)
+	}
+	silentMeta := findCanvasNode(doc, "vid-silent")["metadata"].(map[string]any)
+	if silentMeta["composerContent"] != "镜头推进" {
+		t.Fatalf("静音视频不应注入台词: %#v", silentMeta)
+	}
+	manualMeta := findCanvasNode(doc, "vid-manual")["metadata"].(map[string]any)
+	if manualMeta["composerContent"] != "导演手改完整声音脚本" {
+		t.Fatalf("手改视频草稿不应被覆盖: %#v", manualMeta)
+	}
+}

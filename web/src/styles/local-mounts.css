@@ -1,0 +1,255 @@
+/* Read-only local folder & NAS mount rail, view, and preview styles.
+   Uses workspace design tokens only — zero !important rules, accessible focus & contrast. */
+
+.assets-source-group {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.assets-source-group > :not(:first-child) {
+    margin-inline-start: 12px;
+}
+.assets-library-source-rail-item.assets-source-group-heading {
+    cursor: default;
+    background: transparent;
+}
+.assets-source-mount-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.local-mount-rail-add {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 22px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--user-ink-muted);
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+.local-mount-rail-add:hover:not(:disabled) {
+    color: var(--foreground);
+    background: var(--user-surface-hover);
+}
+
+.local-mount-rail-add:focus-visible {
+    background: var(--user-surface-hover);
+    outline: 2px solid var(--ring, currentColor);
+    outline-offset: 2px;
+}
+
+.local-mount-rail-add:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.local-mount-rail-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+}
+
+.local-mount-rail-row .assets-library-source-rail-item {
+    flex: 1 1 auto;
+}
+
+.local-mount-cover {
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    overflow: hidden;
+}
+
+.local-mount-cover .assets-cover-fallback {
+    width: 100%;
+    height: 100%;
+    display: grid;
+    place-items: center;
+    color: var(--user-ink-muted);
+}
+
+.local-mount-rail-name {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-align: left;
+}
+
+.local-mount-rail-more {
+    display: grid;
+    width: 24px;
+    height: 28px;
+    flex: 0 0 auto;
+    place-items: center;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--user-ink-muted);
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+.local-mount-rail-row:hover .local-mount-rail-more {
+    color: var(--foreground);
+    background: var(--user-surface-hover);
+}
+
+.local-mount-rail-more:focus-visible {
+    color: var(--foreground);
+    background: var(--user-surface-hover);
+    outline: 2px solid var(--ring, currentColor);
+    outline-offset: 2px;
+}
+
+.local-mount-status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    flex: 0 0 auto;
+    background: var(--user-ink-soft);
+}
+
+.local-mount-status-dot.is-online {
+    background: var(--status-success);
+}
+
+.local-mount-status-dot.is-scanning {
+    background: var(--status-warning);
+}
+
+.local-mount-status-dot.is-offline {
+    background: var(--user-ink-soft);
+}
+
+.local-mount-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+    padding: 10px 14px;
+    border: 1px solid var(--user-border);
+    border-radius: 10px;
+    background: var(--user-surface-muted);
+    color: var(--foreground);
+    font-size: 12px;
+    line-height: 1.5;
+}
+
+.local-mount-banner.is-offline {
+    border-color: color-mix(in srgb, var(--status-warning) 45%, var(--user-border));
+    background: color-mix(in srgb, var(--status-warning) 10%, var(--user-surface-muted));
+}
+
+.local-mount-banner-copy {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.local-mount-card-body {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 12px;
+}
+
+.local-mount-card-meta {
+    min-width: 0;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.local-mount-card-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--foreground);
+}
+
+.local-mount-card-sub {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+    color: var(--user-ink-muted);
+}
+
+.local-mount-card-import {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    flex: 0 0 auto;
+    border: 1px solid var(--user-border);
+    border-radius: 7px;
+    background: transparent;
+    color: var(--foreground);
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.local-mount-card-import:hover {
+    background: var(--user-surface-hover);
+}
+
+.local-mount-card-import:focus-visible {
+    background: var(--user-surface-hover);
+    outline: 2px solid var(--ring, currentColor);
+    outline-offset: 2px;
+}
+
+.local-mount-card-import:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.local-mount-preview-audio {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 18px;
+    border: 1px solid var(--user-border);
+    border-radius: 10px;
+    background: var(--user-surface-muted);
+}
+
+.local-mount-preview-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 4px;
+}
+
+.local-mount-readonly-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    width: fit-content;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--user-border);
+    font-size: 11px;
+    color: var(--user-ink-muted);
+}
+
+.local-mount-wrap-path {
+    overflow-wrap: anywhere;
+}

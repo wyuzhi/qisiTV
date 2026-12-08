@@ -7,7 +7,11 @@ import { createCanvasMediaOperation } from "../src/pages/canvas/canvas-media-ope
 import { CanvasOwnerAbandonedError, createCanvasOwnerLifetime } from "../src/pages/canvas/canvas-owner-epoch";
 import {
     canDeriveNodeViaBackend,
+    canUseNativeVideoEditTools,
+    deriveMergedVideosViaBackend,
+    deriveNodeCroppedVideoViaBackend,
     deriveNodeSeparatedAudioViaBackend,
+    deriveNodeTrimmedVideosViaBackend,
     deriveNodeVideoFramesViaBackend,
     shouldFallbackToBrowserMediaTools,
 } from "../src/services/video-resource-derive";
@@ -155,7 +159,7 @@ describe("deriveNodeVideoFramesViaBackend & deriveNodeSeparatedAudioViaBackend",
         ]);
     });
 
-    test("returns null and records a warning diagnostic when backend returns 503 unavailable, while rethrowing 400", async () => {
+    test("frames falls back to null on 503 unavailable while separate-audio surfaces real 503 and 400 errors verbatim", async () => {
         configureApiRuntime("http://127.0.0.1:18080/api");
         const beforeCount = getClientDiagnosticEvents().filter((e) => e.code === "canvas_video_derive_backend_fallback").length;
         apiClient.defaults.adapter = mockEnvelopeAdapter(() => ({
@@ -163,17 +167,67 @@ describe("deriveNodeVideoFramesViaBackend & deriveNodeSeparatedAudioViaBackend",
             data: { code: 503, reason: "unavailable", msg: "本地视频处理工具不可用" },
         }));
 
-        const fallbackResult = await deriveNodeSeparatedAudioViaBackend(makeVideoNode(), { canvasId: "canvas-fallback-test" });
-        expect(fallbackResult).toBeNull();
+        const frameFallback = await deriveNodeVideoFramesViaBackend(makeVideoNode(), { preset: "first" }, { canvasId: "canvas-fallback-test" });
+        expect(frameFallback).toBeNull();
         const afterEvents = getClientDiagnosticEvents().filter((e) => e.code === "canvas_video_derive_backend_fallback");
         expect(afterEvents.length).toBe(beforeCount + 1);
         expect(afterEvents[afterEvents.length - 1]?.level).toBe("warning");
+
+        // Audio separation has no browser WASM fallback anymore and must propagate the real backend reason.
+        await expect(deriveNodeSeparatedAudioViaBackend(makeVideoNode(), { canvasId: "canvas-fallback-test" })).rejects.toThrow("本地视频处理工具不可用");
 
         apiClient.defaults.adapter = mockEnvelopeAdapter(() => ({
             status: 400,
             data: { code: 400, reason: "invalid_argument", msg: "原视频没有音轨" },
         }));
         await expect(deriveNodeSeparatedAudioViaBackend(makeVideoNode())).rejects.toThrow("原视频没有音轨");
+    });
+
+    test("crop, trim, and merge call native backend endpoints with idempotency headers and gate browser-local mode", async () => {
+        configureApiRuntime("/api");
+        expect(canUseNativeVideoEditTools()).toBe(false);
+        await expect(deriveNodeCroppedVideoViaBackend(makeVideoNode(), { x: 0, y: 0, width: 160, height: 120 })).rejects.toThrow("本地 FFmpeg");
+
+        configureApiRuntime("http://127.0.0.1:18080/api");
+        expect(canUseNativeVideoEditTools()).toBe(true);
+        const requests: Array<{ url?: string; idem?: string }> = [];
+        apiClient.defaults.adapter = mockEnvelopeAdapter((config) => {
+            requests.push({ url: config.url, idem: String(config.headers?.get("X-Idempotency-Key") || "") });
+            const resource = {
+                id: "derived-vid-1",
+                userId: "u1",
+                kind: "video",
+                status: "ready",
+                provider: "local",
+                endpoint: "",
+                bucket: "",
+                objectKey: "v.mp4",
+                publicUrl: "",
+                mimeType: "video/mp4",
+                size: 4096,
+                width: 160,
+                height: 120,
+                durationMs: 2000,
+                createdAt: "2026-01-01T00:00:00Z",
+                updatedAt: "2026-01-01T00:00:00Z",
+            };
+            if (config.url?.endsWith("/trim")) {
+                return { status: 200, data: { code: 0, msg: "ok", data: { durationMs: 4200, videos: [resource] } } };
+            }
+            return { status: 200, data: { code: 0, msg: "ok", data: { durationMs: 2000, video: resource } } };
+        });
+
+        const cropped = await deriveNodeCroppedVideoViaBackend(makeVideoNode(), { x: 0, y: 0, width: 160, height: 120 }, { idempotencyKey: "idem-crop" });
+        expect(cropped.storageKey).toBe("resource:derived-vid-1");
+        const trimmed = await deriveNodeTrimmedVideosViaBackend(makeVideoNode(), [{ startMs: 0, endMs: 1500 }], { idempotencyKey: "idem-trim" });
+        expect(trimmed.videos).toHaveLength(1);
+        const merged = await deriveMergedVideosViaBackend([makeVideoNode(), makeVideoNode({ storageKey: "resource:res-video-2" })], { idempotencyKey: "idem-merge" });
+        expect(merged.storageKey).toBe("resource:derived-vid-1");
+        expect(requests).toEqual([
+            { url: "/resources/res-video-1/crop", idem: "idem-crop" },
+            { url: "/resources/res-video-1/trim", idem: "idem-trim" },
+            { url: "/resources/merge", idem: "idem-merge" },
+        ]);
     });
 });
 

@@ -20,14 +20,12 @@
 
 | 统一字段 | 类型 | 必填 | 上游映射 | 说明 |
 | --- | --- | --- | --- | --- |
-| `model` | string | 是 | `model` | 图片模型 ID。 |
+| `model` | string | 是 | `model` | 图片模型 ID（如 qwen-image-3.0-pro、qwen-image-2.1-pro、qwen-image-2.1-turbo、wan2.7-image-pro）。 |
 | `prompt` | string | 是 | `input.messages[0].content[].text` | 图片提示词。 |
 | `images` | media[] | 否 | `input.messages[0].content[].image` | 参考图或编辑源图，优先发送 Base64 Data URL。 |
 | `imageCount` | integer | 否 | `parameters.n` | 输出数量（1–6）。 |
 | `aspectRatio` | string | 否 | `parameters.size` | 比例或尺寸，转换为 DashScope 宽*高 格式。 |
-| `resolution` | string | 否 | `parameters.size` | 分辨率档位。 |
-| `quality` | string | 否 | `parameters` | 质量档位。 |
-| `providerOptions` | object | 否 | `parameters.*` | 插件命名空间内的厂商扩展字段。 |
+| `providerOptions` | object | 否 | `parameters.*` | 插件命名空间内的厂商扩展字段（prompt_extend、prompt_extend_mode、enable_thinking、negative_prompt、seed）。 |
 
 ## Provider 扩展键
 
@@ -128,20 +126,6 @@
             "required": false,
             "mapping": "parameters.size",
             "description": "比例或尺寸，转换为 DashScope 宽*高 格式。"
-          },
-          {
-            "name": "resolution",
-            "type": "string",
-            "required": false,
-            "mapping": "parameters.size",
-            "description": "分辨率档位。"
-          },
-          {
-            "name": "quality",
-            "type": "string",
-            "required": false,
-            "mapping": "parameters",
-            "description": "质量档位。"
           },
           {
             "name": "providerOptions",

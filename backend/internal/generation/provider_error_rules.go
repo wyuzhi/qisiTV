@@ -2,6 +2,7 @@ package generation
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -17,7 +18,22 @@ var (
 	pixelRangePattern         = regexp.MustCompile(`(?i)(?:pixel(?:s)?(?:\s+count)?|total\s+pixels)\s+(?:must\s+be|should\s+be)\s+between\s+(\d+)\s+and\s+(\d+)`)
 	requestTooLargePattern    = regexp.MustCompile(`(?i)(?:request\s+(?:body|entity|payload)|payload)\s+(?:is\s+)?too\s+large|(?:request|payload).{0,24}(?:exceeds?|larger than)`)
 	singleFileTooLargePattern = regexp.MustCompile(`(?i)(?:file|image|video|audio)\s+too\s+large|(?:file|image|video|audio).{0,24}(?:exceeds?|larger than)\s+\d+`)
+	durationAtMostPattern     = regexp.MustCompile(`(?i)\bduration\s+(?:must|should)\s+be\s+at\s+most\s+(\d{1,6}(?:\.\d{1,6})?)\s*s\s*,\s*got\s+(\d{1,6}(?:\.\d{1,6})?)\s*s\b`)
+	durationAtLeastPattern    = regexp.MustCompile(`(?i)\bduration\s+(?:must|should)\s+be\s+at\s+least\s+(\d{1,6}(?:\.\d{1,6})?)\s*s\s*,\s*got\s+(\d{1,6}(?:\.\d{1,6})?)\s*s\b`)
+	imageResAtLeastPattern    = regexp.MustCompile(`(?i)\bimage\s+resolution\s+(?:must|should)\s+be\s+at\s+least\s+(\d{1,6})\s*[x×]\s*(\d{1,6})\s*,\s*got\s+(\d{1,6})\s*[x×]\s*(\d{1,6})\b`)
+	imageResAtMostPattern     = regexp.MustCompile(`(?i)\bimage\s+resolution\s+(?:must|should)\s+be\s+at\s+most\s+(\d{1,6})\s*[x×]\s*(\d{1,6})\s*,\s*got\s+(\d{1,6})\s*[x×]\s*(\d{1,6})\b`)
+	pixelAtMostPattern        = regexp.MustCompile(`(?i)expected\s+the\s+pixel\s+to\s+be\s+at\s+most\s+(\d{1,12})\s*px\s*,\s*but\s+received\s+a\s+(\d{1,6})\s*[x×]\s*(\d{1,6})\s*px\s+image`)
+	pixelAtLeastPattern       = regexp.MustCompile(`(?i)expected\s+the\s+pixel\s+to\s+be\s+at\s+least\s+(\d{1,12})\s*px\s*,\s*but\s+received\s+a\s+(\d{1,6})\s*[x×]\s*(\d{1,6})\s*px\s+image`)
+	inputImageSizePattern     = regexp.MustCompile(`(?i)size\s+of\s+the\s+input\s+image\s*\(([0-9]{1,6}(?:\.[0-9]{1,3})?\s*(?:[KMGT]i?B|B|bytes?))\)\s+exceeds\s+the\s+limit\s*\(([0-9]{1,6}(?:\.[0-9]{1,3})?\s*(?:[KMGT]i?B|B|bytes?))\)`)
+	pngInputColonPattern      = regexp.MustCompile(`(?i)(transparent\s+background\s+requires\s+a\s+png)\s+input\s*:`)
 )
+
+func stripProviderPromptEcho(raw string) string {
+	// Keep "PNG input:" from tripping the generic "input:" prompt-echo stripper;
+	// if an actual "prompt=" / "query=" precedes it, promptEchoPattern still strips everything.
+	safe := pngInputColonPattern.ReplaceAllString(raw, "$1:")
+	return promptEchoPattern.ReplaceAllString(safe, "")
+}
 
 func isLocalDiskFullMessage(message string) bool {
 	text := strings.ToLower(message)
@@ -62,7 +78,7 @@ func CircuitOpenFailure() Failure {
 }
 
 func categoryFromProviderMessage(raw string) (FailureCategory, bool) {
-	normalized := strings.ToLower(strings.TrimSpace(promptEchoPattern.ReplaceAllString(raw, "")))
+	normalized := strings.ToLower(strings.TrimSpace(stripProviderPromptEcho(raw)))
 	if _, ok := taskConstraintCopy(normalized); ok {
 		return CategoryInvalidParams, true
 	}
@@ -74,12 +90,22 @@ func categoryFromProviderMessage(raw string) (FailureCategory, bool) {
 	}
 	switch {
 	case durationRangePattern.MatchString(normalized),
+		durationAtMostPattern.MatchString(normalized),
+		durationAtLeastPattern.MatchString(normalized),
+		imageResAtLeastPattern.MatchString(normalized),
+		imageResAtMostPattern.MatchString(normalized),
+		pixelAtMostPattern.MatchString(normalized),
+		pixelAtLeastPattern.MatchString(normalized),
 		widthRangePattern.MatchString(normalized),
 		heightRangePattern.MatchString(normalized),
 		aspectRangePattern.MatchString(normalized),
-		pixelRangePattern.MatchString(normalized):
+		pixelRangePattern.MatchString(normalized),
+		strings.Contains(normalized, "transparent background requires a png"),
+		strings.Contains(normalized, "could not be processed for layer decomposition"),
+		strings.Contains(normalized, "voice id not exist"),
+		strings.Contains(normalized, "voice_id not exist"):
 		return CategoryInvalidParams, true
-	case requestTooLargePattern.MatchString(normalized) || singleFileTooLargePattern.MatchString(normalized) || strings.HasPrefix(normalized, "整次请求的数据量超过接口上限"):
+	case inputImageSizePattern.MatchString(normalized) || requestTooLargePattern.MatchString(normalized) || singleFileTooLargePattern.MatchString(normalized) || strings.HasPrefix(normalized, "整次请求的数据量超过接口上限"):
 		return CategoryInputTooLarge, true
 	case strings.Contains(normalized, "thinking") && strings.Contains(normalized, "tool_choice"),
 		strings.Contains(normalized, "reasoning") && strings.Contains(normalized, "tool_choice"),
@@ -116,7 +142,7 @@ func containsContentSafety(normalized string) bool {
 	if strings.Contains(normalized, "rejected by the safety system") || strings.Contains(normalized, "rejected as a result of our safety system") || strings.Contains(normalized, "rejected as a result of the safety system") || strings.Contains(normalized, "contentmoderationfailed") || strings.Contains(normalized, "invalidparameter.voilationcontent") || strings.Contains(normalized, "invalidparameter.violationcontent") || strings.Contains(normalized, "上游内容安全策略") {
 		return true
 	}
-	if strings.Contains(normalized, "sensitive_words_detected") || strings.Contains(normalized, "content policy") || strings.Contains(normalized, "content safety") || strings.Contains(normalized, "safety policy") || strings.Contains(normalized, "data inspection") || strings.Contains(normalized, "prohibited_content") || strings.Contains(normalized, "内容安全审核") || strings.Contains(normalized, "内容审核未通过") {
+	if strings.Contains(normalized, "sensitive_words_detected") || strings.Contains(normalized, "content policy") || strings.Contains(normalized, "content safety") || strings.Contains(normalized, "safety policy") || strings.Contains(normalized, "data inspection") || strings.Contains(normalized, "prohibited_content") || strings.Contains(normalized, "generated image hit security rule") || strings.Contains(normalized, "内容安全审核") || strings.Contains(normalized, "内容审核未通过") {
 		return true
 	}
 	if strings.Contains(normalized, "moderation") || strings.Contains(normalized, "blocked by") && (strings.Contains(normalized, "safety") || strings.Contains(normalized, "policy") || strings.Contains(normalized, "content")) {
@@ -129,7 +155,7 @@ func containsContentSafety(normalized string) bool {
 }
 
 func moderationCategoryFromMessage(normalized string) FailureCategory {
-	if strings.Contains(normalized, "output") && (strings.Contains(normalized, "image") || strings.Contains(normalized, "video") || strings.Contains(normalized, "result")) || strings.Contains(normalized, "生成结果") {
+	if strings.Contains(normalized, "output") && (strings.Contains(normalized, "image") || strings.Contains(normalized, "video") || strings.Contains(normalized, "result")) || strings.Contains(normalized, "generated image hit security rule") || strings.Contains(normalized, "生成结果") {
 		return CategoryModerationOutput
 	}
 	if strings.Contains(normalized, "reference image") || strings.Contains(normalized, "input image") || strings.Contains(normalized, "参考图") || strings.Contains(normalized, "参考图片") {
@@ -243,7 +269,7 @@ func specializeMediaConstraints(failure *Failure, fields extractedFields) {
 	if failure.Category != CategoryUnknown && failure.Category != CategoryInvalidParams && failure.Category != CategoryInputTooLarge && failure.Category != CategoryInputInaccessible {
 		return
 	}
-	message := promptEchoPattern.ReplaceAllString(fields.Message, "")
+	message := stripProviderPromptEcho(fields.Message)
 	if strings.EqualFold(fields.Code, "reference_unavailable") {
 		failure.Category = CategoryInputInaccessible
 		failure.Reason = firstNonEmpty(sanitizeProviderText(message), "参考素材暂时无法读取")
@@ -290,6 +316,73 @@ func specializeMediaConstraints(failure *Failure, fields extractedFields) {
 		}
 		failure.Reason = copy.Reason
 		failure.Action = copy.Action
+		return
+	}
+	if match := durationAtMostPattern.FindStringSubmatch(message); len(match) == 3 {
+		failure.Category = CategoryInvalidParams
+		failure.Reason = fmt.Sprintf("参考素材时长超出上限（当前约 %s 秒，上限 %s 秒）", compactSecondsText(match[2]), compactSecondsText(match[1]))
+		failure.Action = fmt.Sprintf("请将对应参考音频或视频裁剪到 %s 秒以内后重试", compactSecondsText(match[1]))
+		return
+	}
+	if match := durationAtLeastPattern.FindStringSubmatch(message); len(match) == 3 {
+		failure.Category = CategoryInvalidParams
+		failure.Reason = fmt.Sprintf("参考素材时长过短（当前约 %s 秒，至少需要 %s 秒）", compactSecondsText(match[2]), compactSecondsText(match[1]))
+		failure.Action = fmt.Sprintf("请更换或延长该素材至 %s 秒以上后重试", compactSecondsText(match[1]))
+		return
+	}
+	if match := imageResAtLeastPattern.FindStringSubmatch(message); len(match) == 5 {
+		failure.Category = CategoryInvalidParams
+		failure.Reason = fmt.Sprintf("参考图片分辨率过低（当前 %s×%s，最低要求 %s×%s）", match[3], match[4], match[1], match[2])
+		failure.Action = "请更换更高清的参考图片后重试"
+		return
+	}
+	if match := imageResAtMostPattern.FindStringSubmatch(message); len(match) == 5 {
+		failure.Category = CategoryInvalidParams
+		failure.Reason = fmt.Sprintf("参考图片分辨率超出上限（当前 %s×%s，上限 %s×%s）", match[3], match[4], match[1], match[2])
+		failure.Action = "请缩小参考图片尺寸后重试"
+		return
+	}
+	if match := pixelAtMostPattern.FindStringSubmatch(message); len(match) == 4 {
+		failure.Category = CategoryInvalidParams
+		failure.Reason = fmt.Sprintf("参考图片总像素过高（当前 %s×%s，上限 %s 像素）", match[2], match[3], match[1])
+		failure.Action = "请缩小图片分辨率后重试"
+		return
+	}
+	if match := pixelAtLeastPattern.FindStringSubmatch(message); len(match) == 4 {
+		failure.Category = CategoryInvalidParams
+		failure.Reason = fmt.Sprintf("参考图片分辨率过低（当前 %s×%s，最低要求 %s 像素）", match[2], match[3], match[1])
+		failure.Action = "请更换更高清的参考图片后重试"
+		return
+	}
+	if match := inputImageSizePattern.FindStringSubmatch(message); len(match) == 3 {
+		failure.Category = CategoryInputTooLarge
+		failure.Reason = fmt.Sprintf("参考图片文件体积过大（当前 %s，上限 %s）", strings.TrimSpace(match[1]), strings.TrimSpace(match[2]))
+		failure.Action = "请压缩图片后重试"
+		return
+	}
+	lowerMsg := strings.ToLower(message)
+	if strings.Contains(lowerMsg, "transparent background requires a png") && strings.Contains(lowerMsg, "transparent pixel") {
+		failure.Category = CategoryInvalidParams
+		failure.Reason = "透明背景生成要求 PNG 参考图包含透明区域"
+		failure.Action = "请更换带透明通道的 PNG 图片后重试"
+		return
+	}
+	if strings.Contains(lowerMsg, "transparent background requires a png") {
+		failure.Category = CategoryInvalidParams
+		failure.Reason = "透明背景生成仅支持 PNG 格式的参考图"
+		failure.Action = "请将图片转换为 PNG 格式后重试"
+		return
+	}
+	if strings.Contains(lowerMsg, "could not be processed for layer decomposition") {
+		failure.Category = CategoryInvalidParams
+		failure.Reason = "当前参考图内容无法进行图层拆分"
+		failure.Action = "请更换主体更清晰的参考图后重试"
+		return
+	}
+	if strings.Contains(lowerMsg, "voice id not exist") || strings.Contains(lowerMsg, "voice_id not exist") {
+		failure.Category = CategoryInvalidParams
+		failure.Reason = "当前选择的音色不存在或已失效"
+		failure.Action = "请重新选择音色后重试"
 		return
 	}
 	if match := heightRangePattern.FindStringSubmatch(message); len(match) == 3 {
@@ -644,6 +737,25 @@ func looksLikeUserFacingChinese(value string) bool {
 		}
 	}
 	return false
+}
+
+func compactSecondsText(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	v, err := strconv.ParseFloat(trimmed, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 || v > 86400 {
+		return trimmed
+	}
+	rounded := math.Round(v)
+	if math.Abs(v-rounded) < 0.005 {
+		return strconv.FormatInt(int64(rounded), 10)
+	}
+	format := "%.1f"
+	if v < 1 {
+		format = "%.2f"
+	}
+	s := fmt.Sprintf(format, v)
+	s = strings.TrimRight(s, "0")
+	return strings.TrimRight(s, ".")
 }
 
 func applyRetryable(failure *Failure) {

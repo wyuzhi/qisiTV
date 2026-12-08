@@ -372,3 +372,34 @@ test('forkSession copies native part refs and passes nativePartStore so deleting
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('native-part-store accepts generic scopeId aliasing canvasId with full lifecycle compatibility', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'beeftv-native-scope-'));
+  try {
+    const store = createNativePartStore({ directory: dir });
+    const bytes = Buffer.alloc(128_000, 0x33);
+    const part = {
+      type: 'media',
+      mimeType: 'audio/wav',
+      data: bytes.toString('base64'),
+      sha256: crypto.createHash('sha256').update(bytes).digest('hex'),
+      source: { scopeId: 'workspace-9', resourceId: 'res-9', version: 'v1' },
+    };
+    const ref = store.write(part, { scopeId: 'workspace-9', sessionId: 'sess-1' });
+    store.copySessionRefs('workspace-9', 'sess-1', 'sess-2');
+    store.releaseSession('workspace-9', 'sess-1');
+    expect(store.pruneUnreferenced({ maxTotalBytes: 0 }).deleted).toEqual([]);
+    const seenScopes = [];
+    const pruned = store.pruneUnreferenced({
+      maxTotalBytes: 0,
+      isSessionAlive: (scopeId, sessionId) => {
+        seenScopes.push([scopeId, sessionId]);
+        return false;
+      },
+    });
+    expect(seenScopes).toEqual([['workspace-9', 'sess-2']]);
+    expect(pruned.deleted).toEqual([ref.id]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -113,6 +113,7 @@ describe("canvas connection visibility and spotlight", () => {
             }),
         );
         expect(zoomHiddenHtml).toContain("显示节点连线");
+        expect(zoomHiddenHtml).toContain("网格吸附");
 
         const appearanceHtml = renderToStaticMarkup(
             createElement(CanvasAppearanceControls, {
@@ -123,14 +124,12 @@ describe("canvas connection visibility and spotlight", () => {
                 onAppearanceChange: () => {},
                 onSaveAppearanceDefault: () => {},
                 onBackgroundModeChange: () => {},
-                snapToGrid: false,
-                onSnapToGridChange: () => {},
-                showConnections: true,
-                onShowConnectionsChange: () => {},
                 wheelBehavior: "zoom",
                 onWheelBehaviorChange: () => {},
             }),
         );
-        expect(appearanceHtml).toContain("显示连线");
+        expect(appearanceHtml).not.toContain("显示连线");
+        expect(appearanceHtml).not.toContain("网格吸附");
+        expect(appearanceHtml).toContain("滚轮操作");
     });
 });

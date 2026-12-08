@@ -19,7 +19,7 @@ export type CanvasDocumentRebaseResult = {
 };
 
 const VIEW_PREFERENCE_KEYS = new Set(["viewport", "appearance", "backgroundMode", "showImageInfo"]);
-const SERVER_OWNED_KEYS = new Set(["revision", "updatedAt", "remoteContentHash", "createdAt"]);
+const SERVER_OWNED_KEYS = new Set(["revision", "updatedAt", "remoteContentHash", "createdAt", "archivedAt"]);
 const ENTITY_LIST_KEYS = new Set(["nodes", "connections", "chatSessions"]);
 const SKIP_GENERIC_KEYS = new Set(["id", ...VIEW_PREFERENCE_KEYS, ...SERVER_OWNED_KEYS, ...ENTITY_LIST_KEYS]);
 const GENERATION_MEDIA_RESULT_KEY_SET = new Set<string>(GENERATION_MEDIA_RESULT_KEYS);
@@ -90,6 +90,30 @@ function nodeTaskId(node: CanvasNodeData | undefined) {
     return typeof taskId === "string" ? taskId.trim() : "";
 }
 
+function nodeClientOperationId(node: CanvasNodeData | undefined) {
+    const id = node?.metadata?.taskClientOperationId;
+    return typeof id === "string" ? id.trim() : "";
+}
+
+function sameGenerationSubmission(localNode: CanvasNodeData, remoteNode: CanvasNodeData): boolean {
+    const localTaskId = nodeTaskId(localNode);
+    const remoteTaskId = nodeTaskId(remoteNode);
+    if (localTaskId && remoteTaskId) {
+        return localTaskId === remoteTaskId;
+    }
+    const localOpId = nodeClientOperationId(localNode);
+    const remoteOpId = nodeClientOperationId(remoteNode);
+    return Boolean(localOpId && remoteOpId && localOpId === remoteOpId);
+}
+
+function remoteHasTerminalGenerationFailure(node: CanvasNodeData | undefined) {
+    const meta = node?.metadata;
+    if (!meta) return false;
+    if (meta.status === "error") return true;
+    if (meta.taskStatus === "failed" || meta.taskStatus === "cancelled") return true;
+    return isPlainObject(meta.taskOutcome) && meta.taskOutcome.phase === "failed";
+}
+
 function ownMetadataString(metadata: CanvasNodeData["metadata"] | undefined, key: string): string | undefined {
     if (!metadata || !Object.prototype.hasOwnProperty.call(metadata, key)) return undefined;
     const value = (metadata as Record<string, unknown>)[key];
@@ -144,34 +168,52 @@ export function settleInFlightGenerationOverlay(input: {
     let changed = false;
     const nodes = (input.local.nodes || []).map((localNode) => {
         const remoteNode = remoteById.get(localNode.id);
-        const taskId = nodeTaskId(localNode);
-        if (!remoteNode || !taskId || nodeTaskId(remoteNode) !== taskId) return localNode;
-        if (!isInFlightGenerationOverlay(localNode) || !remoteHasBoundGenerationResult(remoteNode)) return localNode;
-        if (hasTrueGenerationContentConflict(baseById.get(localNode.id), localNode, remoteNode)) return localNode;
-        const metadata: CanvasNodeData["metadata"] = { ...(localNode.metadata || {}) };
+        if (!remoteNode || !sameGenerationSubmission(localNode, remoteNode)) return localNode;
         const remoteMeta = remoteNode.metadata || {};
-        for (const key of GENERATION_BIND_METADATA_KEYS) {
-            if (GENERATION_MEDIA_RESULT_KEY_SET.has(key)) {
-                const value = remoteMeta[key];
-                if (isNonEmptyMediaRef(value)) {
-                    (metadata as Record<string, unknown>)[key] = value;
-                }
-                continue;
+        const remoteTaskId = nodeTaskId(remoteNode);
+        if (isInFlightGenerationOverlay(localNode) && remoteHasBoundGenerationResult(remoteNode)) {
+            if (hasTrueGenerationContentConflict(baseById.get(localNode.id), localNode, remoteNode)) return localNode;
+            const metadata: CanvasNodeData["metadata"] = { ...(localNode.metadata || {}) };
+            if (remoteTaskId && !nodeTaskId(localNode)) {
+                metadata.taskId = remoteTaskId;
             }
-            if (Object.prototype.hasOwnProperty.call(remoteMeta, key) && remoteMeta[key] !== undefined && remoteMeta[key] !== null) {
-                (metadata as Record<string, unknown>)[key] = remoteMeta[key];
-            } else {
+            for (const key of GENERATION_BIND_METADATA_KEYS) {
+                if (GENERATION_MEDIA_RESULT_KEY_SET.has(key)) {
+                    const value = remoteMeta[key];
+                    if (isNonEmptyMediaRef(value)) {
+                        (metadata as Record<string, unknown>)[key] = value;
+                    }
+                    continue;
+                }
+                if (Object.prototype.hasOwnProperty.call(remoteMeta, key) && remoteMeta[key] !== undefined && remoteMeta[key] !== null) {
+                    (metadata as Record<string, unknown>)[key] = remoteMeta[key];
+                } else {
+                    delete (metadata as Record<string, unknown>)[key];
+                }
+            }
+            for (const key of GENERATION_ERROR_METADATA_KEYS) {
                 delete (metadata as Record<string, unknown>)[key];
             }
+            if (!isPlainObject(metadata.taskOutcome) || hasInFlightTaskOutcome(metadata.taskOutcome)) {
+                metadata.taskOutcome = readyTaskOutcome();
+            }
+            changed = true;
+            return { ...localNode, metadata };
         }
-        for (const key of GENERATION_ERROR_METADATA_KEYS) {
-            delete (metadata as Record<string, unknown>)[key];
+        if (localNode.metadata?.status === "loading" && remoteHasTerminalGenerationFailure(remoteNode)) {
+            const metadata: CanvasNodeData["metadata"] = { ...(localNode.metadata || {}) };
+            const remoteRecord = remoteMeta as Record<string, unknown>;
+            for (const key of TASK_LIFECYCLE_NON_MEDIA_KEYS) {
+                if (Object.prototype.hasOwnProperty.call(remoteRecord, key) && remoteRecord[key] !== undefined && remoteRecord[key] !== null) {
+                    (metadata as Record<string, unknown>)[key] = remoteRecord[key];
+                } else {
+                    delete (metadata as Record<string, unknown>)[key];
+                }
+            }
+            changed = true;
+            return { ...localNode, metadata };
         }
-        if (!isPlainObject(metadata.taskOutcome) || hasInFlightTaskOutcome(metadata.taskOutcome)) {
-            metadata.taskOutcome = readyTaskOutcome();
-        }
-        changed = true;
-        return { ...localNode, metadata };
+        return localNode;
     });
     return changed ? { ...input.local, nodes } : input.local;
 }
@@ -468,6 +510,10 @@ export function rebaseCanvasDocumentThreeWay(input: {
         updatedAt: input.remote.updatedAt,
         remoteContentHash: input.remote.remoteContentHash,
         createdAt: input.remote.createdAt || input.local.createdAt,
+        ...(input.remote.archivedAt ? { archivedAt: input.remote.archivedAt } : {}),
     };
+    if (!input.remote.archivedAt) {
+        delete project.archivedAt;
+    }
     return { project, conflict: conflict.value };
 }

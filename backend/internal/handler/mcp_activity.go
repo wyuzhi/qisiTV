@@ -105,10 +105,15 @@ func RegisterMCPActivity(api *gin.RouterGroup, repo *repository.Repository, user
 		if !requireDesktopUITrust(c, svc, trust) {
 			return
 		}
+		spent, err := operations.TodayExternalEstimatedSpendCNY(repo.DB(), userID, time.Now())
+		if err != nil {
+			failService(c, err)
+			return
+		}
 		cfg := operations.GetExternalGenerationGuardrail(repo.DB())
 		ok(c, operations.ExternalGuardrailStatus{
 			ExternalGenerationGuardrail: cfg,
-			TodaySpentCNY:               operations.TodayExternalEstimatedSpendCNY(repo.DB(), userID, time.Now()),
+			TodaySpentCNY:               spent,
 		})
 	})
 	api.PUT("/agent-clients/guardrails", func(c *gin.Context) {
@@ -121,6 +126,11 @@ func RegisterMCPActivity(api *gin.RouterGroup, repo *repository.Repository, user
 			fail(c, http.StatusBadRequest, operations.InvalidArg("invalid_params", "请填写有效的外部 Agent 护栏配置"))
 			return
 		}
+		spent, err := operations.TodayExternalEstimatedSpendCNY(repo.DB(), userID, time.Now())
+		if err != nil {
+			failService(c, err)
+			return
+		}
 		saved, err := operations.SetExternalGenerationGuardrail(repo.DB(), req)
 		if err != nil {
 			failAssistantProposal(c, err)
@@ -128,7 +138,7 @@ func RegisterMCPActivity(api *gin.RouterGroup, repo *repository.Repository, user
 		}
 		ok(c, operations.ExternalGuardrailStatus{
 			ExternalGenerationGuardrail: saved,
-			TodaySpentCNY:               operations.TodayExternalEstimatedSpendCNY(repo.DB(), userID, time.Now()),
+			TodaySpentCNY:               spent,
 		})
 	})
 }

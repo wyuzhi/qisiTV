@@ -2,16 +2,21 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerE
 import { Check, LoaderCircle, Pause, Play, X } from "lucide-react";
 
 import { CanvasNodePanelOverlay } from "@/components/canvas/canvas-workspace-overlays";
+import { CanvasVideoInlineSplit, type CanvasVideoInlineSplitHandle } from "@/components/canvas/canvas-video-inline-split";
+import "./canvas-video-inline-split.css";
 import {
     INLINE_VIDEO_TRIM_FINE_DRAG_FACTOR,
     INLINE_VIDEO_TRIM_MIN_MS,
     formatInlineVideoTrimDuration,
     formatInlineVideoTrimDurationInput,
     formatInlineVideoTrimPoint,
+    inlineVideoSplitRanges,
     inlineVideoTrimKeyboardStepMs,
     moveInlineVideoTrimRange,
+    normalizeInlineVideoSplitPoints,
     normalizeInlineVideoTrimRange,
     parseInlineVideoTrimTimeMs,
+    seedInlineVideoSplitPointsFromRange,
     snapInlineVideoTrimHandleMs,
     updateInlineVideoTrimDuration,
     updateInlineVideoTrimEnd,
@@ -30,8 +35,12 @@ type CanvasVideoInlineTrimProps = {
     busy: boolean;
     onCancel: () => void;
 } & (
-    | { onConfirm: (range: InlineVideoTrimRange, durationMs?: number) => void; onRetake?: never }
-    | { onRetake: (range: InlineVideoTrimRange, durationMs: number, prompt: string) => void; onConfirm?: never }
+    | {
+        onConfirm: (range: InlineVideoTrimRange, durationMs?: number) => void;
+        onSplitConfirm?: (ranges: InlineVideoTrimRange[], durationMs?: number) => void;
+        onRetake?: never;
+    }
+    | { onRetake: (range: InlineVideoTrimRange, durationMs: number, prompt: string) => void; onConfirm?: never; onSplitConfirm?: never }
 );
 
 type CanvasVideoInlineTrimOverlayProps = CanvasVideoInlineTrimProps & {
@@ -81,16 +90,21 @@ export function CanvasVideoInlineTrimOverlay({ viewport, containerRef, dragOffse
     );
 }
 
-export function CanvasVideoInlineTrim({ node, busy, onCancel, onConfirm, onRetake }: CanvasVideoInlineTrimProps) {
+export function CanvasVideoInlineTrim({ node, busy, onCancel, onConfirm, onSplitConfirm, onRetake }: CanvasVideoInlineTrimProps) {
     const retake = Boolean(onRetake);
+    const supportsSplit = !retake && Boolean(onSplitConfirm);
     const timelineRef = useRef<HTMLDivElement>(null);
     const dragRef = useRef<DragSession | null>(null);
+    const splitRef = useRef<CanvasVideoInlineSplitHandle>(null);
     const retakePreviewRef = useRef<HTMLVideoElement>(null);
     const userAdjustedRef = useRef(false);
     const skipBlurCommitRef = useRef(false);
     const restoreFocusFieldRef = useRef<EditableTimeField | null>(null);
     const chipRefs = useRef<Partial<Record<EditableTimeField, HTMLButtonElement | null>>>({});
     const timeInputRef = useRef<HTMLInputElement>(null);
+    const [editorMode, setEditorMode] = useState<"trim" | "split">("trim");
+    const [splitPoints, setSplitPoints] = useState<number[]>([]);
+    const [selectedSplitIndex, setSelectedSplitIndex] = useState<number | null>(null);
     const [instruction, setInstruction] = useState("");
     const [videoUrl, setVideoUrl] = useState(node.metadata?.content || "");
     const [durationMs, setDurationMs] = useState(Math.max(0, node.metadata?.durationMs || 0));
@@ -120,9 +134,28 @@ export function CanvasVideoInlineTrim({ node, busy, onCancel, onConfirm, onRetak
         userAdjustedRef.current = false;
         setEditingField(null);
         setSnappedEdge(null);
+        setEditorMode("trim");
+        setSplitPoints([]);
+        setSelectedSplitIndex(null);
         setDurationMs(nextDuration);
         setRange({ startMs: 0, endMs: nextDuration });
-    }, [node.id, node.metadata?.durationMs, retake]);
+        // Only reset editor mode and cut points when switching nodes or entering retake mode;
+        // async durationMs hydration for the same node is handled below without wiping edits.
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [node.id, retake]);
+
+    useEffect(() => {
+        const metaDuration = node.metadata?.durationMs;
+        if (!metaDuration || metaDuration <= 0) return;
+        setDurationMs(metaDuration);
+        setSplitPoints((current) => normalizeInlineVideoSplitPoints(current, metaDuration));
+        setRange((current) => normalizeInlineVideoTrimRange(
+            !userAdjustedRef.current || current.endMs <= INLINE_VIDEO_TRIM_MIN_MS
+                ? { startMs: 0, endMs: metaDuration }
+                : current,
+            metaDuration,
+        ));
+    }, [node.metadata?.durationMs]);
 
     useEffect(() => {
         setFrames([]);
@@ -144,6 +177,7 @@ export function CanvasVideoInlineTrim({ node, busy, onCancel, onConfirm, onRetak
             }
             const nextDuration = Math.round(seconds * 1000);
             setDurationMs(nextDuration);
+            setSplitPoints((current) => normalizeInlineVideoSplitPoints(current, nextDuration));
             setRange((current) => normalizeInlineVideoTrimRange(
                 !userAdjustedRef.current || current.endMs <= INLINE_VIDEO_TRIM_MIN_MS
                     ? { startMs: 0, endMs: nextDuration }
@@ -177,13 +211,17 @@ export function CanvasVideoInlineTrim({ node, busy, onCancel, onConfirm, onRetak
         };
     }, [videoUrl]);
 
+    const isSplitMode = supportsSplit && editorMode === "split";
+    const splitRanges = useMemo(() => (isSplitMode ? inlineVideoSplitRanges(splitPoints, durationMs) : []), [durationMs, isSplitMode, splitPoints]);
+
     useEffect(() => {
         const preview = retake ? retakePreviewRef.current : canvasNodeVideo(node.id);
         if (!preview) return;
         preview.muted = false;
         preview.loop = false;
+        const stopAtMs = isSplitMode ? durationMs : range.endMs;
         const handleTimeUpdate = () => {
-            if (preview.currentTime * 1000 < range.endMs - 20) return;
+            if (!stopAtMs || preview.currentTime * 1000 < stopAtMs - 20) return;
             preview.pause();
             setPlaying(false);
         };
@@ -194,7 +232,7 @@ export function CanvasVideoInlineTrim({ node, busy, onCancel, onConfirm, onRetak
             preview.removeEventListener("timeupdate", handleTimeUpdate);
             preview.removeEventListener("pause", handlePause);
         };
-    }, [node.id, range.endMs, range.startMs, retake]);
+    }, [durationMs, isSplitMode, node.id, range.endMs, range.startMs, retake]);
 
     useEffect(() => {
         if (!retake) return () => canvasNodeVideo(node.id)?.pause();
@@ -389,13 +427,42 @@ export function CanvasVideoInlineTrim({ node, busy, onCancel, onConfirm, onRetak
             setPlaying(false);
             return;
         }
-        if (preview.currentTime * 1000 < range.startMs || preview.currentTime * 1000 >= range.endMs) preview.currentTime = range.startMs / 1000;
+        if (isSplitMode) {
+            if (durationMs && preview.currentTime * 1000 >= durationMs - 20) preview.currentTime = 0;
+        } else if (preview.currentTime * 1000 < range.startMs || preview.currentTime * 1000 >= range.endMs) {
+            preview.currentTime = range.startMs / 1000;
+        }
         preview.muted = false;
         void preview.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
     };
 
+    const switchMode = (nextMode: "trim" | "split") => {
+        if (busy || nextMode === editorMode) return;
+        skipBlurCommitRef.current = true;
+        setEditingField(null);
+        setSnappedEdge(null);
+        if (nextMode === "split" && splitPoints.length === 0 && durationMs > 0) {
+            const seeded = seedInlineVideoSplitPointsFromRange(range, durationMs);
+            if (seeded.length > 0) {
+                setSplitPoints(seeded);
+                setSelectedSplitIndex(seeded.length - 1);
+                seekPreview(seeded[seeded.length - 1]!);
+            }
+        }
+        setEditorMode(nextMode);
+    };
+
     const handleConfirm = () => {
-        if (!onConfirm || busy || !durationMs) return;
+        if (busy || !durationMs) return;
+        if (isSplitMode) {
+            if (!onSplitConfirm) return;
+            const committedPoints = splitRef.current ? splitRef.current.commitPendingInput() : splitPoints;
+            const finalRanges = inlineVideoSplitRanges(committedPoints, durationMs);
+            if (finalRanges.length < 2) return;
+            onSplitConfirm(finalRanges, durationMs);
+            return;
+        }
+        if (!onConfirm) return;
         let finalRange = range;
         if (editingField) {
             const parsedMs = parseInlineVideoTrimTimeMs(draftValue);
@@ -465,12 +532,52 @@ export function CanvasVideoInlineTrim({ node, busy, onCancel, onConfirm, onRetak
     };
 
     const cancelButton = (
-        <button type="button" className={retake ? "canvas-video-retake-close" : "canvas-video-trim-icon-button is-cancel"} aria-label={retake ? "取消重拍" : "取消剪辑"} disabled={busy} onClick={onCancel}><X /></button>
+        <button type="button" className={retake ? "canvas-video-retake-close" : "canvas-video-trim-icon-button is-cancel"} aria-label={retake ? "取消重拍" : "取消剪辑"} disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={onCancel}><X /></button>
     );
     const playbackButton = (
         <button type="button" className={retake ? "canvas-video-retake-play" : "canvas-video-trim-icon-button"} aria-label={playing ? "暂停片段预览" : "播放片段预览"} disabled={retake && (!durationMs || !videoUrl)} onClick={togglePlayback}>{playing ? <Pause /> : <Play />}</button>
     );
-    const track = (
+    const modeToggle = supportsSplit ? (
+        <div className="canvas-video-trim-mode-switch" role="group" aria-label="剪辑模式">
+            <button
+                type="button"
+                className={`canvas-video-trim-mode-btn${!isSplitMode ? " is-active" : ""}`}
+                aria-pressed={!isSplitMode}
+                disabled={busy}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => switchMode("trim")}
+            >裁剪</button>
+            <button
+                type="button"
+                className={`canvas-video-trim-mode-btn${isSplitMode ? " is-active" : ""}`}
+                aria-pressed={isSplitMode}
+                disabled={busy}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => switchMode("split")}
+            >分段</button>
+        </div>
+    ) : null;
+
+    const track = isSplitMode ? (
+        <CanvasVideoInlineSplit
+            ref={splitRef}
+            durationMs={durationMs}
+            busy={busy}
+            visibleFrames={visibleFrames}
+            showFrameStatus={showFrameStatus}
+            frameStatus={frameStatus}
+            splitPoints={splitPoints}
+            selectedPointIndex={selectedSplitIndex}
+            modeToggle={modeToggle}
+            onSplitPointsChange={(nextPoints, nextSelected, previewMs) => {
+                setSplitPoints(nextPoints);
+                setSelectedSplitIndex(nextSelected);
+                if (previewMs !== undefined) seekPreview(previewMs);
+            }}
+            onSelectPoint={setSelectedSplitIndex}
+            onPreviewSeek={seekPreview}
+        />
+    ) : (
         <div className="canvas-video-trim-track">
             {retake ? (
                 <div className="canvas-video-retake-range-row">
@@ -482,6 +589,7 @@ export function CanvasVideoInlineTrim({ node, busy, onCancel, onConfirm, onRetak
             ) : (
                 <div className="canvas-video-trim-timebar" role="group" aria-label="剪辑时间与时长">
                     <div className="canvas-video-trim-endpoints">
+                        {modeToggle}
                         {renderTimeField("start")}
                         <span className="canvas-video-trim-dash" aria-hidden>—</span>
                         {renderTimeField("end")}
@@ -579,12 +687,18 @@ export function CanvasVideoInlineTrim({ node, busy, onCancel, onConfirm, onRetak
                     {track}
                     <button
                         type="button"
-                        className="canvas-video-trim-confirm"
-                        aria-label="确认剪辑"
-                        disabled={busy || !durationMs}
+                        className={`canvas-video-trim-confirm${isSplitMode ? " is-split" : ""}`}
+                        aria-label={isSplitMode ? (splitRanges.length >= 2 ? `确认分段（生成 ${splitRanges.length} 段）` : "确认分段") : "确认剪辑"}
+                        title={isSplitMode ? (splitRanges.length >= 2 ? `按切点拆分为 ${splitRanges.length} 个独立视频节点` : "请先在时间轴上添加至少一个切点") : "生成剪辑片段"}
+                        disabled={busy || !durationMs || (isSplitMode && splitRanges.length < 2)}
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={handleConfirm}
-                    >{busy ? <LoaderCircle className="animate-spin" /> : <Check />}</button>
+                    >
+                        {busy ? <LoaderCircle className="animate-spin" /> : <Check />}
+                        {!busy && isSplitMode && splitRanges.length >= 2 ? (
+                            <span className="canvas-video-trim-confirm-count" aria-hidden>{splitRanges.length}</span>
+                        ) : null}
+                    </button>
                 </>
             )}
         </section>

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import type { ExternalTimelineSeekRequest } from "@/components/canvas/canvas-timeline-dialog";
+import { navigateToSettings, openAccountSettingsModal } from "@/lib/settings-navigation";
 import { subscribeCanvasUiCommand, type CanvasUiCommand } from "@/services/canvas-external-writes";
 import type { CanvasPageUiStoreHook } from "@/stores/canvas/use-canvas-page-ui-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
+import { isDirector3DPluginCurrentlyEnabled } from "@/lib/plugins/builtin/director-3d-plugin";
 import type { CanvasWorkflowsHandle } from "./canvas-workflow-workspace";
 import type { useCanvasProjectDialogs } from "./use-canvas-project-dialogs";
 import type { useCanvasMediaTools } from "./use-canvas-media-tools";
@@ -38,10 +40,21 @@ export type CanvasUiCommandBridgeTarget = {
     >;
     mediaTools: Pick<
         ReturnType<typeof useCanvasMediaTools>,
-        "setSubtitleEraseNodeId" | "setFrameDialogNodeId" | "closeFrameDialog"
+        | "setSubtitleEraseNodeId"
+        | "setFrameDialogNodeId"
+        | "closeFrameDialog"
+        | "setMaskEditNodeId"
+        | "setCropNodeId"
+        | "setAnnotationNodeId"
+        | "setAngleNodeId"
+        | "setLightingNodeId"
+        | "setColorGradeNodeId"
+        | "setEmotionNodeId"
+        | "setUpscaleNodeId"
     >;
     openAssistant?: () => void;
     closeAssistant?: () => void;
+    openSettings?: (section: string) => void;
     workflowsRef?: RefObject<CanvasWorkflowsHandle | null>;
     requestTimelineSeek: (timeMs: number, play?: boolean) => void;
     clearTimelineSeek?: () => void;
@@ -62,6 +75,14 @@ function closeAllOverlayPanels(target: CanvasUiCommandBridgeTarget) {
     dialogs.setNodeSearchOpen(false);
     mediaTools.setSubtitleEraseNodeId(null);
     mediaTools.closeFrameDialog();
+    mediaTools.setMaskEditNodeId(null);
+    mediaTools.setCropNodeId(null);
+    mediaTools.setAnnotationNodeId(null);
+    mediaTools.setAngleNodeId(null);
+    mediaTools.setLightingNodeId(null);
+    mediaTools.setColorGradeNodeId(null);
+    mediaTools.setEmotionNodeId(null);
+    mediaTools.setUpscaleNodeId(null);
     pageUi.getState().setDialogNodeId(null);
     pageUi.getState().setContextMenu(null);
 }
@@ -161,6 +182,41 @@ export function executeCanvasUiCommand(command: CanvasUiCommand, target: CanvasU
                     if (!node || target.readOnly || node.type !== CanvasNodeType.Video) return false;
                     target.mediaTools.setFrameDialogNodeId(node.id);
                     return true;
+                case "mask_edit":
+                    if (!node || target.readOnly || node.type !== CanvasNodeType.Image) return false;
+                    target.viewportController.focusCanvasNode(node.id, { openPromptPanel: false, openToolbar: false });
+                    target.mediaTools.setMaskEditNodeId(node.id);
+                    return true;
+                case "crop":
+                    if (!node || target.readOnly || node.type !== CanvasNodeType.Image) return false;
+                    target.viewportController.focusCanvasNode(node.id, { openPromptPanel: false, openToolbar: false });
+                    target.mediaTools.setCropNodeId(node.id);
+                    return true;
+                case "annotation":
+                    if (!node || target.readOnly || node.type !== CanvasNodeType.Image) return false;
+                    target.viewportController.focusCanvasNode(node.id, { openPromptPanel: false, openToolbar: false });
+                    target.mediaTools.setAnnotationNodeId(node.id);
+                    return true;
+                case "angle":
+                    if (!node || target.readOnly || node.type !== CanvasNodeType.Image) return false;
+                    target.viewportController.focusCanvasNode(node.id, { openPromptPanel: false, openToolbar: false });
+                    target.mediaTools.setAngleNodeId(node.id);
+                    return true;
+                case "lighting":
+                    if (!node || target.readOnly || node.type !== CanvasNodeType.Image) return false;
+                    target.viewportController.focusCanvasNode(node.id, { openPromptPanel: false, openToolbar: false });
+                    target.mediaTools.setLightingNodeId(node.id);
+                    return true;
+                case "emotion":
+                    if (!node || target.readOnly || node.type !== CanvasNodeType.Image) return false;
+                    target.viewportController.focusCanvasNode(node.id, { openPromptPanel: false, openToolbar: false });
+                    target.mediaTools.setEmotionNodeId(node.id);
+                    return true;
+                case "image_resize":
+                    if (!node || target.readOnly || node.type !== CanvasNodeType.Image) return false;
+                    target.viewportController.focusCanvasNode(node.id, { openPromptPanel: false, openToolbar: false });
+                    target.mediaTools.setUpscaleNodeId(node.id);
+                    return true;
                 case "text_editor":
                     if (!node || target.readOnly || node.type !== CanvasNodeType.Text) return false;
                     target.dialogs.openTextNodeEditor(node);
@@ -170,7 +226,14 @@ export function executeCanvasUiCommand(command: CanvasUiCommand, target: CanvasU
                     target.dialogs.setScriptEditorNodeId(node.id);
                     return true;
                 case "director":
-                    if (!node || target.readOnly) return false;
+                    if (
+                        !isDirector3DPluginCurrentlyEnabled() ||
+                        !node ||
+                        target.readOnly ||
+                        (node.type !== CanvasNodeType.Director && !node.metadata?.directorSceneId)
+                    ) {
+                        return false;
+                    }
                     target.dialogs.setDirectorNodeId(node.id);
                     return true;
                 case "drawing":
@@ -224,6 +287,27 @@ export function executeCanvasUiCommand(command: CanvasUiCommand, target: CanvasU
                 case "frames":
                     target.mediaTools.closeFrameDialog();
                     return true;
+                case "mask_edit":
+                    target.mediaTools.setMaskEditNodeId(null);
+                    return true;
+                case "crop":
+                    target.mediaTools.setCropNodeId(null);
+                    return true;
+                case "annotation":
+                    target.mediaTools.setAnnotationNodeId(null);
+                    return true;
+                case "angle":
+                    target.mediaTools.setAngleNodeId(null);
+                    return true;
+                case "lighting":
+                    target.mediaTools.setLightingNodeId(null);
+                    return true;
+                case "emotion":
+                    target.mediaTools.setEmotionNodeId(null);
+                    return true;
+                case "image_resize":
+                    target.mediaTools.setUpscaleNodeId(null);
+                    return true;
                 case "text_editor":
                     target.dialogs.setTextEditorNodeId(null);
                     target.dialogs.setCharacterReferenceNodeId(null);
@@ -255,6 +339,23 @@ export function executeCanvasUiCommand(command: CanvasUiCommand, target: CanvasU
                 default:
                     return false;
             }
+        }
+        case "open_settings": {
+            const section = (command.settingsSection || "general").trim().toLowerCase();
+            if (target.openSettings) {
+                target.openSettings(section);
+                return true;
+            }
+            if (section === "storage" || section === "channels" || section === "prompts") {
+                navigateToSettings({ section });
+                return true;
+            }
+            if (section === "account" || section === "general" || section === "models" || section === "plugins" || section === "diagnostics") {
+                openAccountSettingsModal(section);
+                return true;
+            }
+            openAccountSettingsModal("general");
+            return true;
         }
         default:
             return false;

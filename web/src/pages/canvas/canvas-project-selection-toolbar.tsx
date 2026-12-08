@@ -6,12 +6,16 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import { defaultToolbarPrefs, readToolbarPrefs, resolveToolbarEntries, type ToolContext, type ToolbarHandlers } from "@/lib/canvas/tool-registry";
 import type { CanvasAlignmentMode } from "@/lib/canvas/canvas-layout";
+import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { useCanvasThemeStore } from "@/stores/canvas/use-canvas-theme-store";
+import type { CanvasNodeData } from "@/types/canvas";
 
 type CanvasProjectSelectionToolbarProps = {
     anchorRef: RefObject<HTMLDivElement | null>;
     containerRef: RefObject<HTMLDivElement | null>;
     count: number;
+    selectedNodeIds?: string[];
+    selectedNodes?: CanvasNodeData[];
     selectedVideoCount: number;
     mergingVideos: boolean;
     onAlign: (mode: CanvasAlignmentMode) => void;
@@ -25,7 +29,8 @@ type CanvasProjectSelectionToolbarProps = {
     onSaveWorkflow?: () => void;
 };
 
-export function CanvasProjectSelectionToolbar({ anchorRef, containerRef, count, selectedVideoCount, mergingVideos, onAlign, onArrange, onCreateStoryboard, onCreateReferenceGroup, onPackToFolder, onBatchConnect, onMergeVideos, onAskAssistant, onSaveWorkflow }: CanvasProjectSelectionToolbarProps) {
+export function CanvasProjectSelectionToolbar({ anchorRef, containerRef, count, selectedNodeIds, selectedNodes, selectedVideoCount, mergingVideos, onAlign, onArrange, onCreateStoryboard, onCreateReferenceGroup, onPackToFolder, onBatchConnect, onMergeVideos, onAskAssistant, onSaveWorkflow }: CanvasProjectSelectionToolbarProps) {
+    usePluginSlot("canvas.toolbar.selection");
     const theme = canvasThemes[useCanvasThemeStore((state) => state.theme)];
 
     const handlers = {
@@ -34,7 +39,9 @@ export function CanvasProjectSelectionToolbar({ anchorRef, containerRef, count, 
 
     const ctx: ToolContext = {
         selectedCount: count,
-        selectedNodeTypes: new Set(),
+        selectedNodeTypes: new Set((selectedNodes ?? []).map((n) => n.type)),
+        selectedNodeIds: selectedNodeIds ?? (selectedNodes ?? []).map((n) => n.id),
+        selectedNodes: selectedNodes ?? [],
         selectedVideoCount,
         canvasTool: "move",
         workspaceMode: "professional",

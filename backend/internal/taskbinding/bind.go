@@ -49,6 +49,9 @@ func Bind(ports Ports, userID string, req Request) (Receipt, error) {
 	if projectID := strings.TrimSpace(task.ProjectID); projectID != "" && projectID != req.CanvasID {
 		return Receipt{}, conflict("canvas_mismatch", "任务不属于这块画布")
 	}
+	if localtask.IsSecondaryMediaToolOutput(*task, req.OutputIndex) {
+		return Receipt{}, conflict("node_mismatch", "次级产物不能绑定到主节点")
+	}
 	target := localtask.OutputBinding(*task, req.OutputIndex)
 	nodeID := strings.TrimSpace(target.NodeID)
 	if localtask.SeedreamOutputRoot(*task) != "" && nodeID == "" {

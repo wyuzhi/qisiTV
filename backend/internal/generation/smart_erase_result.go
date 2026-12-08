@@ -34,13 +34,25 @@ func QuerySubtitleEraseResult(ctx context.Context, input Input, id string) (map[
 	case "queued", "in_progress", "cancelling", "unknown":
 		return nil, status, nil
 	case "failed", "cancelled":
-		if receipt.Error != nil && strings.TrimSpace(receipt.Error.UserMessage) != "" {
-			return nil, status, errors.New(strings.TrimSpace(receipt.Error.UserMessage))
+		msg := fmt.Sprintf("%s未完成，请查看任务详情", label)
+		if receipt.Error != nil {
+			taskErr := *receipt.Error
+			if strings.TrimSpace(taskErr.Message) == "" {
+				taskErr.Message = firstNonEmpty(strings.TrimSpace(taskErr.UserMessage), msg)
+			}
+			if strings.TrimSpace(taskErr.Code) == "" {
+				taskErr.Code = "media_generation_failed"
+			}
+			if strings.TrimSpace(taskErr.TaskID) == "" {
+				taskErr.TaskID = id
+			}
+			return nil, status, &taskErr
 		}
-		if receipt.Error != nil && strings.TrimSpace(receipt.Error.Message) != "" {
-			return nil, status, errors.New(strings.TrimSpace(receipt.Error.Message))
+		category := "async_failed"
+		if status == "cancelled" {
+			category = "cancelled"
 		}
-		return nil, status, fmt.Errorf("%s未完成，请查看任务详情", label)
+		return nil, status, &beeftv.MediaTaskError{Code: "media_generation_failed", Category: category, TaskID: id, Message: msg, UserMessage: msg}
 	case "completed":
 	default:
 		return nil, status, StatePendingError{TaskID: id, Cause: fmt.Errorf("unknown subtitle erase status")}

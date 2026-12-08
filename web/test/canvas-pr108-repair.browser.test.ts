@@ -1,3 +1,4 @@
+import { workspaceRouteStub } from "./helpers/workspace-route-stub";
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { chromium, type Browser, type Page } from "playwright";
@@ -16,6 +17,8 @@ let diagnosticInputs: any[];
 
 beforeAll(async () => {
     const plugin: BunPlugin = { name: "repair-harness", setup(builder) {
+        builder.onResolve({ filter: /^@\/lib\/workspace-route-modules$/ }, () => ({ path: "workspace-routes", namespace: "test-preload" }));
+        builder.onLoad({ filter: /.*/, namespace: "test-preload" }, () => ({ contents: workspaceRouteStub, loader: "js" }));
         builder.onResolve({ filter: /^@\// }, args => ({ path: Bun.resolveSync("../src/" + args.path.slice(2), import.meta.dir) }));
         builder.onLoad({ filter: /src\/components\/model-logo\.tsx$/ }, () => ({ contents: "export function ModelLogo() { return null; }", loader: "js" }));
         builder.onLoad({ filter: /src\/lib\/canvas\/canvas-export\.ts$/ }, () => ({ loader: "js", contents: `export async function exportCanvasProjects(projects, title, options) { window.__repairHarness.downloads.push({projects, title, options}); return "saved"; }` }));
@@ -147,16 +150,15 @@ test("persisted drafts survive reload and can be previewed and downloaded withou
     expect(errors).toEqual([]);
 }, 15000);
 
-test("the task diagnostic URL opens a scoped modal and closes back to model settings", async () => {
+test("the task diagnostic URL opens scoped inline diagnostics and navigates cleanly back to model settings", async () => {
     await page.setViewportSize({ width: 390, height: 700 });
     await page.goto(`${server.url}?mode=diagnostics&section=diagnostics&taskId=task-1&projectId=canvas-1`);
-    const dialog = page.getByRole("dialog");
-    await dialog.getByRole("button", { name: "导出诊断包" }).waitFor();
+    await page.getByRole("button", { name: "导出诊断包" }).waitFor();
     await waitFor(() => diagnosticInputs.length > 0);
     expect(diagnosticInputs[0]).toMatchObject({ taskId: "task-1", projectId: "canvas-1" });
-    await dialog.getByRole("button", { name: "关闭问题诊断" }).click();
-    await dialog.waitFor({ state: "hidden" });
-    await page.getByText("本地模型渠道", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "模型与渠道" }).click();
+    await page.getByRole("heading", { name: "模型与渠道" }).waitFor();
+    await page.getByRole("heading", { name: "默认模型" }).waitFor();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(errors).toEqual([]);
 }, 15000);

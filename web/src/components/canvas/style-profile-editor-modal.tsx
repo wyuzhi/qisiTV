@@ -3,7 +3,9 @@ import { App, Button, Input, Segmented, Select } from "antd";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { Braces, Image, Layers3, Save, Sparkles } from "lucide-react";
 
+import { CachedResourceImage } from "@/components/cached-resource-image";
 import { StyleAssetBindingModal } from "@/components/canvas/style-asset-binding-modal";
+import { resolveEmbeddedAssetUrl } from "@/lib/embedded-runtime";
 import { createStyleProfileSnapshot, styleProfileValidationMessage, type StyleProfileSnapshot } from "@/lib/canvas/style-profile";
 
 type EditorSection = "identity" | "prompt" | "execution";
@@ -118,7 +120,16 @@ function StylePreview({ profile }: { profile: StyleProfileSnapshot }) {
     return (
         <aside className="style-profile-editor-preview thin-scrollbar min-h-0 overflow-y-auto border-b border-border bg-foreground/5 lg:border-b-0 lg:border-r">
             <div className="relative aspect-video overflow-hidden border-b border-border bg-foreground/5">
-                {profile.coverUrl ? <img src={profile.coverUrl} alt={`${profile.title || "未命名风格"}封面`} className="h-full w-full object-cover" /> : <div className="grid h-full place-items-center text-foreground/25"><Image className="size-7" /></div>}
+                {profile.coverUrl ? (
+                    <CachedResourceImage
+                        src={resolveEmbeddedAssetUrl(profile.coverUrl)}
+                        previewSize={512}
+                        eager
+                        alt={`${profile.title || "未命名风格"}封面`}
+                        className="h-full w-full object-cover"
+                        fallback={<div className="grid h-full place-items-center text-foreground/25"><Image className="size-7" /></div>}
+                    />
+                ) : <div className="grid h-full place-items-center text-foreground/25"><Image className="size-7" /></div>}
                 <span className="absolute bottom-3 left-3 rounded bg-background/85 px-2 py-1 text-[var(--fs-tiny)] font-medium backdrop-blur">我的风格</span>
             </div>
             <div className="p-4 sm:p-5">

@@ -57,11 +57,26 @@ type Summary struct {
 }
 
 type Credential struct {
-	APIKey    string
-	BaseURL   string
-	AccountID string
-	TokenID   string
-	KeyName   string
+	APIKey       string
+	BaseURL      string
+	AccountID    string
+	AccountEmail string
+	TokenID      string
+	KeyName      string
+}
+
+// AccountLabel returns the user-facing account label (email first, falling back
+// to display name or username), matching the frontend account bar convention.
+func AccountLabel(account *Account) string {
+	if account == nil {
+		return ""
+	}
+	for _, candidate := range []string{account.Email, account.DisplayName, account.Username} {
+		if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
 }
 
 type CatalogModel struct {

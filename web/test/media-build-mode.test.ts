@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-const mediaBuildMode = await import("../media-build-mode").catch(() => ({}));
+const mediaBuildMode = await import("../media-build-mode.mjs").catch(() => ({}));
 
 describe("media build mode", () => {
     test("ships FFmpeg media resources by default and only disables them explicitly", () => {

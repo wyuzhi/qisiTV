@@ -211,9 +211,11 @@ func TestProviderConfigReplaceRetriesTransientLock(t *testing.T) {
 		isConfigFileInUse = func(err error) bool { return errors.Is(err, transientErr) }
 		sleepConfigRetry = func(time.Duration) { sleeps++ }
 		renameConfigFile = func(oldpath, newpath string) error {
-			attempts++
-			if attempts <= 2 {
-				return transientErr
+			if newpath == store.path() {
+				attempts++
+				if attempts <= 2 {
+					return transientErr
+				}
 			}
 			return os.Rename(oldpath, newpath)
 		}

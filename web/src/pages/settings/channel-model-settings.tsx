@@ -10,9 +10,8 @@ import { ModelProtocolBrowser } from "@/components/model-protocol-browser";
 import { builtinPresetForProtocol } from "@/lib/builtin-service-presets";
 import { testChannelModelConnection } from "@/lib/model-connection-test";
 import { ModelCapabilityEditor } from "@/components/model-capability-editor";
-import { type ModelCapabilityChoice } from "@/components/model-protocol-picker";
 import { capabilityForAssignedProtocol, defaultModelCapabilityConfig, hasUserModelCapability } from "@/lib/model-capabilities";
-import { canonicalModelProtocol, modelProtocolDefinitionFor, defaultProtocolForCapability, defaultProtocolForModel, inferProtocolCapabilityFromModel, modelProtocolCapability, modelProtocolDefinition, type ModelProtocol, type ModelProtocolDefinition } from "@/lib/model-protocols";
+import { canonicalModelProtocol, modelProtocolDefinitionFor, defaultProtocolForCapability, defaultProtocolForModel, inferProtocolCapabilityFromModel, modelProtocolCapability, modelProtocolDefinition, runtimeProtocolDefinitions, type ModelProtocol, type ModelProtocolDefinition, type ProtocolCapability as ModelCapabilityChoice } from "@/lib/model-protocols";
 import { signatureCredentialHint } from "@/lib/service-credentials";
 import { isModelHidden, isModelPinned, normalizeUserModelPreferences, withToggledHiddenModel, withToggledPinnedModel } from "@/lib/user-model-preferences";
 import { fetchPluginProviderCatalog } from "@/services/api/plugin-catalog";
@@ -49,7 +48,7 @@ export function ChannelModelSettings({
     const [activeModel, setActiveModel] = useState<string | null>(null);
     // 接口格式是高级项：已经选好时只显示一行，点「更改」才展开；还没选时直接展开。
     const [interfaceOpen, setInterfaceOpen] = useState(false);
-    const [availableProtocols, setAvailableProtocols] = useState<ModelProtocolDefinition[]>([]);
+    const [availableProtocols, setAvailableProtocols] = useState<ModelProtocolDefinition[]>(() => runtimeProtocolDefinitions());
     const { receipts, record } = useModelConnectionTests();
     const userModelPreferences = useConfigStore((state) => state.config.userModelPreferences);
     const testResult = activeModel ? currentModelConnectionReceipt(receipts, channel, activeModel) : undefined;
@@ -463,7 +462,7 @@ export function ChannelModelSettings({
                                     capability={activeCapability}
                                     model={activeModel}
                                     disabled={isOfficialChannel}
-                                    value={activeModelProfile?.capabilityConfig || defaultModelCapabilityConfig(activeProtocol, activeModel, availableProtocols)}
+                                    value={activeModelProfile?.capabilityConfig || defaultModelCapabilityConfig(activeProtocol, activeModel, availableProtocols, { applyConsumedInputs: !isOfficialChannel })}
                                     protocol={activeProtocol}
                                     onChange={(capabilityConfig) => updateProfile(activeModel, { capabilityConfig, capabilitySource: "user" })}
                                 />

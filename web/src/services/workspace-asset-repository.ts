@@ -18,6 +18,7 @@ import {
     type Asset,
     type AssetCategory,
     type AssetStatus,
+    type EntityAsset,
 } from "@/stores/use-asset-store";
 
 export type WorkspaceAssetLinkOptions = {
@@ -277,6 +278,68 @@ export async function persistWorkspaceAssetLink({ asset, domainProjectId, catego
         }
         applyReceiptProjection(live.id, submitted, receipt, domainProjectId);
     });
+}
+
+/**
+ * Single persistence boundary for creating/updating a unified entity card.
+ * Persists to backend first (using a caller-allocated stable id so retries are
+ * idempotent) and projects into useAssetStore only on success so failed writes
+ * never leave dirty ghost entries.
+ */
+export async function saveUnifiedEntityCardAsset(asset: EntityAsset, options?: { signal?: AbortSignal }): Promise<EntityAsset> {
+    const normalized: EntityAsset = {
+        ...asset,
+        kind: "entity",
+        folderId: asset.folderId || undefined,
+    };
+    throwIfAborted(options?.signal);
+    await hydrateAssetStoreDrafts();
+    if (!workspaceAssetHasCanonicalMediaPersist(normalized)) {
+        throw new WorkspaceAssetMediaPendingError();
+    }
+
+    const projectIntoStore = (nextAsset: EntityAsset) => {
+        runAssetStoreProjection(() => {
+            useAssetStore.setState((state) => {
+                const exists = state.assets.some((item) => item.id === nextAsset.id);
+                return {
+                    assets: exists
+                        ? state.assets.map((item) => (item.id === nextAsset.id ? nextAsset : item))
+                        : [nextAsset, ...state.assets],
+                };
+            });
+        });
+    };
+
+    if (usesBrowserLocalResourceStore()) {
+        projectIntoStore(normalized);
+        await flushAssetStorePersistence();
+        const submittedVersion = peekAssetStoreDraft(getActiveUserScope(), normalized.id)?.version;
+        if (submittedVersion) ackAssetStoreDraft(normalized.id, submittedVersion);
+        return normalized;
+    }
+
+    let finalAsset = normalized;
+    await enqueueAssetCommit(getActiveUserScope(), normalized.id, async () => {
+        throwIfAborted(options?.signal);
+        const saved = await putWorkspaceAsset(normalized.id, normalized, { signal: options?.signal });
+        throwIfAborted(options?.signal);
+        assertAssetWriteReceipt(saved?.asset, normalized.id);
+        const receipt = saved.asset;
+        finalAsset = {
+            ...normalized,
+            ...(receipt.title ? { title: receipt.title } : {}),
+            ...(receipt.category ? { category: normalizeAssetCategory(receipt.category) as EntityAsset["category"] } : {}),
+            ...(receipt.status ? { status: receipt.status as AssetStatus } : {}),
+            ...(receipt.folderId !== undefined ? { folderId: receipt.folderId || undefined } : {}),
+            ...(receipt.updatedAt ? { updatedAt: receipt.updatedAt } : {}),
+            ...(receipt.createdAt ? { createdAt: receipt.createdAt } : {}),
+        };
+        const submittedVersion = peekAssetStoreDraft(getActiveUserScope(), normalized.id)?.version;
+        if (submittedVersion) ackAssetStoreDraft(normalized.id, submittedVersion);
+        projectIntoStore(finalAsset);
+    });
+    return finalAsset;
 }
 
 export type DeleteWorkspaceAssetOptions = {

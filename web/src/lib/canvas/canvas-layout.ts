@@ -260,3 +260,46 @@ export function nextCanvasVersionLabel(rootId: string, nodes: CanvasNodeData[]) 
     const highest = Math.max(...labels.map((label) => label.charCodeAt(0)), "A".charCodeAt(0));
     return String.fromCharCode(Math.min("Z".charCodeAt(0), highest + 1));
 }
+
+export function findNonOverlappingNodeCenter(
+    center: Position,
+    size: { width: number; height: number },
+    existingNodes: CanvasNodeData[],
+    gap = 36,
+): Position {
+    const obstacles = existingNodes.filter((node) => node.type !== CanvasNodeType.Frame && !node.parentId);
+    if (!obstacles.length) return center;
+    const width = Math.max(1, size.width);
+    const height = Math.max(1, size.height);
+    const hasOverlap = (candidate: Position) => {
+        const left = candidate.x - width / 2;
+        const top = candidate.y - height / 2;
+        return obstacles.some((other) => (
+            left < other.position.x + other.width + gap
+            && left + width + gap > other.position.x
+            && top < other.position.y + other.height + gap
+            && top + height + gap > other.position.y
+        ));
+    };
+    if (!hasOverlap(center)) return center;
+    const stepX = width + gap;
+    const stepY = height + gap;
+    const maxRing = 6;
+    for (let ring = 1; ring <= maxRing; ring += 1) {
+        for (let dy = 0; dy <= ring; dy += 1) {
+            const rows = dy === 0 ? [0] : [dy, -dy];
+            for (const row of rows) {
+                for (let dx = 0; dx <= ring; dx += 1) {
+                    if (Math.max(Math.abs(row), dx) !== ring) continue;
+                    const cols = dx === 0 ? [0] : [dx, -dx];
+                    for (const col of cols) {
+                        const candidate = { x: Math.round(center.x + col * stepX), y: Math.round(center.y + row * stepY) };
+                        if (!hasOverlap(candidate)) return candidate;
+                    }
+                }
+            }
+        }
+    }
+    const maxRight = Math.max(...obstacles.map((node) => node.position.x + node.width));
+    return { x: Math.round(maxRight + gap + width / 2), y: Math.round(center.y) };
+}

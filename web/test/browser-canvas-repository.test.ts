@@ -8,6 +8,8 @@ let projects: CanvasProject[] = [];
 let flushes = 0;
 let flush = async () => {};
 let history: CanvasProject[] = [];
+let deletionRevision: number | undefined;
+let restoredFromFolder: { id: string; revision: number } | undefined;
 let folder: ProjectFolderState;
 let initialize = async () => folder;
 let write = async (_project: CanvasProject, _options?: { deleted?: boolean }) => ({ revision: 7, directoryName: "qisitv-test" });
@@ -15,6 +17,8 @@ const writes: Array<{ project: CanvasProject; deleted?: boolean }> = [];
 const progress = new Map<string, Record<string, unknown>>();
 const state = () => ({
     projects,
+    restoreProject: (project: CanvasProject) => { projects = [project, ...projects]; },
+    setProjectsArchived: (ids: string[], archivedAt: string | null) => { projects = projects.map(p => ids.includes(p.id) ? { ...p, archivedAt: archivedAt ?? undefined } : p); },
     openProject: (id: string) => projects.find(project => project.id === id),
     deleteProjects: (ids: string[]) => { projects = projects.filter(project => !ids.includes(project.id)); },
 });
@@ -24,6 +28,11 @@ mock.module("@/services/browser-project-folder", () => ({
     getProjectFolderState: () => folder,
     initializeProjectFolder: () => initialize(),
     persistProjectToFolder: async (project: CanvasProject, options?: { deleted?: boolean }) => { writes.push({ project, deleted: options?.deleted }); return write(project, options); },
+    restoreDeletedProjectFromFolder: async (id: string, revision: number) => {
+        restoredFromFolder = {id, revision};
+        if (!folder.ready || !folder.projectDirectories[id]) throw new Error("请重新选择原项目目录");
+        return { ...project(id), revision: revision + 1 };
+    },
     restoreFolderProjects: async () => [],
     pickProjectRoot: async () => [],
 }));
@@ -31,16 +40,17 @@ mock.module("@/stores/canvas/use-canvas-store", () => ({
     useCanvasStore: { getState: state, setState: (updater: { projects: CanvasProject[] } | ((current: ReturnType<typeof state>) => { projects: CanvasProject[] })) => { projects = (typeof updater === "function" ? updater(state()) : updater).projects; } },
     flushCanvasStorePersistence: async () => { flushes++; await flush(); },
 }));
-mock.module("@/stores/canvas/use-canvas-history-store", () => ({ useCanvasHistoryStore: { getState: () => ({ recordDeletedProjects: (items: CanvasProject[]) => { history.push(...items); } }) } }));
+mock.module("@/stores/canvas/use-canvas-history-store", () => ({ useCanvasHistoryStore: { getState: () => ({ recordDeletedProjects: (items: CanvasProject[], revision?: number) => { history.push(...items); deletionRevision = revision; } }) } }));
 mock.module("@/stores/use-sync-progress-store", () => ({
     projectSyncProgress: (id: string) => progress.get(`${scope}\0${id}`),
     useSyncProgressStore: { getState: () => ({ setProjectProgress: (id: string, value: Record<string, unknown> | null, owner: string) => { const key = `${owner}\0${id}`; if (value) progress.set(key, { ...progress.get(key), ...value }); else progress.delete(key); } }) },
 }));
-const { persistBrowserCanvas, deleteBrowserCanvases, hydrateBrowserCanvases, readBrowserCanvas } = await import("../src/services/browser-canvas-repository");
+const { persistBrowserCanvas, deleteBrowserCanvases, hydrateBrowserCanvases, readBrowserCanvas, restoreDeletedBrowserCanvas, setBrowserProjectArchived } = await import("../src/services/browser-canvas-repository");
 const project = (id: string) => ({ id, title: "网页草稿", nodes: [], connections: [], revision: 0, createdAt: 1, updatedAt: 1 }) as unknown as CanvasProject;
 
 beforeEach(() => {
     scope = "browser-test"; browser = true; projects = []; flushes = 0; history = []; writes.length = 0; progress.clear();
+    deletionRevision = undefined; restoredFromFolder = undefined;
     flush = async () => {};
     folder = { supported: false, ready: false, status: "unsupported", rootName: "", projectDirectories: {}, deletedProjectIds: [] };
     initialize = async () => folder;
@@ -190,4 +200,47 @@ test("switching owner during a deletion flush cannot record or restore data in t
     await expect(deleteBrowserCanvases(["previous-owner"])).rejects.toThrow("old write failed");
     expect(projects.map(item => item.id)).toEqual(["new-owner"]);
     expect(history).toHaveLength(0);
+});
+
+test("archives and reopens a project group in the same browser and disk folders", async () => {
+    const a = { ...project("a"), workspaceProjectId: "a", revision: 2 };
+    const b = { ...project("b"), workspaceProjectId: "a", browserDraftOnly: true };
+    projects = [a, b, project("other")];
+    folder = { ...folder, ready: true, status: "ready", rootName: "Projects", projectDirectories: {a: "bound-a"} };
+    const { archivedIds, archivedAt } = await setBrowserProjectArchived("b", true);
+    expect(archivedIds).toEqual(["a", "b"]);
+    expect(archivedAt).toBeTruthy();
+    expect(projects.map(p => p.archivedAt)).toEqual([archivedAt, archivedAt, undefined]);
+    expect(writes.map(w => [w.project.id, w.project.archivedAt])).toEqual([["a", archivedAt]]);
+    await setBrowserProjectArchived("a", false);
+    expect(projects.map(p => [p.id, p.archivedAt])).toEqual([["a", undefined], ["b", undefined], ["other", undefined]]);
+    expect(writes.at(-1)?.project.archivedAt).toBeUndefined();
+});
+
+test("partial folder failure rolls back the group's archive markers", async () => {
+    projects = [project("a"), { ...project("b"), workspaceProjectId: "a" }];
+    folder = { ...folder, ready: true, status: "ready", rootName: "Projects", projectDirectories: {a: "a", b: "b"} };
+    write = async p => { if (p.id === "b" && p.archivedAt) throw Error("disk full"); return {revision: 3, directoryName: p.id}; };
+    await expect(setBrowserProjectArchived("a", true)).rejects.toThrow("disk full");
+    expect(projects.some(p => Boolean(p.archivedAt))).toBe(false);
+    expect([...writes].reverse().find(w => w.project.id === "a")?.project.archivedAt).toBeUndefined();
+});
+
+test("disk recovery uses the confirmed tombstone and understands older receipts", async () => {
+    const p = { ...project("recover"), revision: 6 };
+    projects = [p];
+    folder = { ...folder, ready: true, status: "ready", rootName: "Projects", projectDirectories: {recover: "original"} };
+    await deleteBrowserCanvases(["recover"]);
+    expect(deletionRevision).toBe(7);
+    const receipt = {id: p.id, title: p.title, createdAt: p.createdAt, updatedAt: p.updatedAt, deletedAt: "today", nodeCount: 0, project: p};
+    await restoreDeletedBrowserCanvas({ ...receipt, folderDeletionRevision: deletionRevision });
+    expect(restoredFromFolder).toEqual({id: p.id, revision: 7});
+    expect(projects[0]).toMatchObject({id: p.id, revision: 8});
+    projects = [];
+    await restoreDeletedBrowserCanvas(receipt);
+    expect(restoredFromFolder).toEqual({id: p.id, revision: 7});
+    projects = [];
+    folder = { ...folder, projectDirectories: {} };
+    await expect(restoreDeletedBrowserCanvas(receipt)).rejects.toThrow("原项目目录");
+    expect(projects).toHaveLength(0);
 });

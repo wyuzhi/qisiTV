@@ -30,15 +30,16 @@ type MediaDiscovery struct {
 }
 
 type MediaTaskControl struct {
-	Type        string         `json:"type,omitempty"`
-	Enum        []any          `json:"enum,omitempty"`
-	Min         *float64       `json:"min,omitempty"`
-	Max         *float64       `json:"max,omitempty"`
-	Step        *float64       `json:"step,omitempty"`
-	Required    bool           `json:"required,omitempty"`
-	MaxChars    int            `json:"max_chars,omitempty"`
-	Default     any            `json:"default,omitempty"`
-	VisibleWhen map[string]any `json:"visible_when,omitempty"`
+	Type        string            `json:"type,omitempty"`
+	Enum        []any             `json:"enum,omitempty"`
+	Labels      map[string]string `json:"labels,omitempty"`
+	Min         *float64          `json:"min,omitempty"`
+	Max         *float64          `json:"max,omitempty"`
+	Step        *float64          `json:"step,omitempty"`
+	Required    bool              `json:"required,omitempty"`
+	MaxChars    int               `json:"max_chars,omitempty"`
+	Default     any               `json:"default,omitempty"`
+	VisibleWhen map[string]any    `json:"visible_when,omitempty"`
 }
 
 type MediaCapability struct {
@@ -47,6 +48,7 @@ type MediaCapability struct {
 	ReferenceKinds []string                    `json:"reference_kinds"`
 	MaxOutputs     int                         `json:"max_outputs"`
 	PromptMaxChars int                         `json:"prompt_max_chars,omitempty"`
+	OutputFormats  []string                    `json:"output_formats,omitempty"`
 	Controls       map[string]MediaTaskControl `json:"controls,omitempty"`
 }
 
@@ -82,6 +84,7 @@ type MediaRequest struct {
 type MediaOutput struct {
 	Kind     string         `json:"kind"`
 	URL      string         `json:"url"`
+	Mime     string         `json:"mime,omitempty"`
 	Metadata map[string]any `json:"metadata,omitempty"`
 }
 type MediaReceipt struct {
@@ -95,13 +98,16 @@ type MediaReceipt struct {
 // 服务端结论：Reason 是原拒绝的稳定原因码，UserMessage 是服务端已经脱敏、
 // 已经本地化、可以直接展示的具体原因，只有存在具体原因时才出现。
 type MediaTaskError struct {
-	Code        string `json:"code"`
-	Category    string `json:"category"`
-	Message     string `json:"message"`
-	Reason      string `json:"reason,omitempty"`
-	UserMessage string `json:"user_message,omitempty"`
-	RequestID   string `json:"request_id,omitempty"`
-	TaskID      string `json:"task_id,omitempty"`
+	Code         string `json:"code"`
+	Category     string `json:"category"`
+	Message      string `json:"message"`
+	Reason       string `json:"reason,omitempty"`
+	UserMessage  string `json:"user_message,omitempty"`
+	RequestID    string `json:"request_id,omitempty"`
+	TaskID       string `json:"task_id,omitempty"`
+	BillingState string `json:"-"`
+	UsageState   string `json:"-"`
+	ChargedQuota *int64 `json:"-"`
 }
 
 func (e *MediaTaskError) Error() string { return e.Message }
@@ -117,6 +123,37 @@ func (e *MediaTaskError) Pending() bool {
 func IsTerminalMediaTaskError(err error) bool {
 	var task *MediaTaskError
 	return errors.As(err, &task) && !task.Pending()
+}
+
+// IsRetryableUnbilledBusyError 表示托管媒体服务已明确给出“已退费且实扣为 0 + 上游通道或队列繁忙”
+// 的终态失败结论，可以安全退避后用新提交编号（新 RouteAttempt）自动重试而不产生重复扣费。
+// 严格按 fail-closed 口径：仅认可服务端已验证终态 billing_state="refunded" 且显式 charged_quota==0，
+// 缺失字段、未结算态（unbilled/reserved/precharged）、非零实扣或待结算 usage_state 一律不自动重试。
+func IsRetryableUnbilledBusyError(err error) bool {
+	var taskErr *MediaTaskError
+	if !errors.As(err, &taskErr) || taskErr == nil || taskErr.Pending() {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(taskErr.BillingState), "refunded") {
+		return false
+	}
+	if taskErr.ChargedQuota == nil || *taskErr.ChargedQuota != 0 {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(taskErr.UsageState)) {
+	case "completed", "pending", "reserved":
+		return false
+	}
+	reason := strings.ToLower(strings.TrimSpace(taskErr.Reason))
+	if reason != "" {
+		switch reason {
+		case "queue_full", "channel_busy", "rate_limit", "rate_limited", "too_many_requests", "concurrency_limit", "upstream_busy", "capacity_exceeded":
+			return true
+		default:
+			return false
+		}
+	}
+	return strings.EqualFold(strings.TrimSpace(taskErr.Category), "rate_limit")
 }
 
 // IsDefiniteMediaRejection 表示 BeefTV 明确拒绝了这次请求：4xx，
@@ -147,6 +184,78 @@ func (e *MediaTaskMissingError) Error() string { return "BeefTV 查不到这个�
 func IsMediaTaskNotFound(err error) bool {
 	var missing *MediaTaskMissingError
 	return errors.As(err, &missing)
+}
+
+// MediaTaskAuthError 表示查询已提交的托管媒体任务时遭遇 401/403（例如断开连接或切换账号）。
+// 它不是 MediaHTTPError，不会被误判为「原提交明确被拒」，任务保持可取回状态。
+type MediaTaskAuthError struct {
+	StatusCode          int
+	RequestID           string
+	TaskAccountEmail    string
+	CurrentAccountEmail string
+	Cause               error
+}
+
+func (e *MediaTaskAuthError) Reason() string {
+	taskEmail := strings.TrimSpace(e.TaskAccountEmail)
+	curEmail := strings.TrimSpace(e.CurrentAccountEmail)
+	switch {
+	case taskEmail != "" && curEmail != "" && !strings.EqualFold(taskEmail, curEmail):
+		return fmt.Sprintf("该任务属于账号 %s（当前已切换为 %s），无法跨账号取回", taskEmail, curEmail)
+	case taskEmail != "" && curEmail != "":
+		return fmt.Sprintf("该任务属于账号 %s，当前连接凭据已失效", taskEmail)
+	case taskEmail != "":
+		return fmt.Sprintf("该任务属于账号 %s，当前 BeefTV 官方算力连接已断开", taskEmail)
+	default:
+		return "BeefTV 官方算力连接已断开或已切换账号，无法继续查询原任务"
+	}
+}
+
+func (e *MediaTaskAuthError) Action() string {
+	taskEmail := strings.TrimSpace(e.TaskAccountEmail)
+	curEmail := strings.TrimSpace(e.CurrentAccountEmail)
+	switch {
+	case taskEmail != "" && curEmail != "" && !strings.EqualFold(taskEmail, curEmail):
+		return fmt.Sprintf("请切回 %s 后点击继续取回，或前往 beeftv.cn 网页工作台查看已生成的结果", taskEmail)
+	case taskEmail != "":
+		return fmt.Sprintf("请重新连接 %s 后点击继续取回，或前往 beeftv.cn 网页工作台查看已生成的结果", taskEmail)
+	default:
+		return "请重新连接原 BeefTV 账号后点击继续取回，或前往 beeftv.cn 网页工作台查看已生成的结果"
+	}
+}
+
+func (e *MediaTaskAuthError) Error() string {
+	return e.Reason() + "。" + e.Action()
+}
+
+func IsMediaTaskAuthError(err error) bool {
+	var authErr *MediaTaskAuthError
+	return errors.As(err, &authErr)
+}
+
+// IsPersistedMediaTaskAuthMessage reports whether a persisted failure message
+// was authored by MediaTaskAuthError so task output serialization preserves the
+// account-attribution copy on submission_unknown tasks.
+func IsPersistedMediaTaskAuthMessage(message string) bool {
+	trimmed := strings.TrimSpace(message)
+	return strings.HasPrefix(trimmed, "该任务属于账号 ") ||
+		strings.HasPrefix(trimmed, "BeefTV 官方算力连接已断开或已切换账号，无法继续查询原任务")
+}
+
+type CredentialRefreshStatus int
+
+const (
+	CredentialRefreshNone CredentialRefreshStatus = iota
+	CredentialRefreshUpdated
+	CredentialRefreshPending
+)
+
+type MediaCredentialPort interface {
+	RefreshCredential(ctx context.Context, currentBaseURL, currentAPIKey string) (baseURL, apiKey string, status CredentialRefreshStatus)
+}
+
+type MediaAuthHintPort interface {
+	AuthAccountHint(ctx context.Context) (taskAccountEmail, currentAccountEmail string)
 }
 
 // IsIdempotencyConflict 表示这个编号已被内容不同的另一次提交占用。
@@ -198,6 +307,8 @@ type MediaClient struct {
 	ReferenceUploaded  func(LocalMediaReference, UploadedMedia)
 	Poll               func(context.Context) error
 	Project            func(context.Context, MediaTask)
+	RefreshCredential  func(ctx context.Context, currentBaseURL, currentAPIKey string) (baseURL, apiKey string, status CredentialRefreshStatus)
+	AuthAccountHint    func(ctx context.Context) (taskAccountEmail, currentAccountEmail string)
 	ExpectedOutputKind string
 	LastTaskID         string
 	discovery          *MediaDiscovery
@@ -429,7 +540,7 @@ func (c *MediaClient) Execute(ctx context.Context, request MediaRequest, refs []
 	if request.MediaType == "audio" || request.MediaType == "upscale" {
 		model := d.Models[request.Model]
 		capability, ok := model.Capabilities[request.MediaType]
-		if !ok || model.Version == "" || capability.MaxOutputs != 1 || !mediaStringMember(capability.Operations, request.Operation) {
+		if !ok || model.Version == "" || capability.MaxOutputs < 1 || !mediaStringMember(capability.Operations, request.Operation) {
 			return nil, errors.New("当前模型尚未声明所选媒体操作，本次尚未提交")
 		}
 		for key := range request.Options {
@@ -548,8 +659,17 @@ func (c *MediaClient) Query(ctx context.Context, ref, kind string) (MediaTask, e
 	q.Set("media_type", kind)
 	req.URL.RawQuery = q.Encode()
 	data, _, err := c.send(req, 4<<20)
-	if httpErr := (*MediaHTTPError)(nil); errors.As(err, &httpErr) && httpErr.StatusCode == http.StatusNotFound {
-		return MediaTask{}, &MediaTaskMissingError{Code: httpErr.TaskError.Code, RequestID: httpErr.RequestID}
+	if httpErr := (*MediaHTTPError)(nil); errors.As(err, &httpErr) {
+		switch httpErr.StatusCode {
+		case http.StatusNotFound:
+			return MediaTask{}, &MediaTaskMissingError{Code: httpErr.TaskError.Code, RequestID: httpErr.RequestID}
+		case http.StatusUnauthorized, http.StatusForbidden:
+			authErr := &MediaTaskAuthError{StatusCode: httpErr.StatusCode, RequestID: httpErr.RequestID, Cause: err}
+			if c.AuthAccountHint != nil {
+				authErr.TaskAccountEmail, authErr.CurrentAccountEmail = c.AuthAccountHint(ctx)
+			}
+			return MediaTask{}, authErr
+		}
 	}
 	if err != nil {
 		return MediaTask{}, err
@@ -571,18 +691,101 @@ func (c *MediaClient) Collect(ctx context.Context, ref, kind string, legacy bool
 	return c.wait(ctx, ref, kind, legacy, true)
 }
 
+var (
+	mediaPollInterval              = 2500 * time.Millisecond
+	mediaWaitMaxBackoff            = 30 * time.Second
+	mediaWaitMaxNotFoundMisses     = 6
+	mediaWaitMaxNonTransientErrors = 6
+	mediaWaitAuthSwitchGrace       = 2 * time.Second
+	mediaWaitAuthPendingMax        = 2 * time.Minute
+)
+
+func isTransientMediaQueryError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var httpErr *MediaHTTPError
+	if errors.As(err, &httpErr) {
+		return !IsDefiniteMediaRejection(err)
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		return urlErr.Err != nil && !errors.Is(urlErr.Err, context.Canceled)
+	}
+	return false
+}
+
+func mediaWaitDelay(consecutiveMissing, consecutiveErrors int) time.Duration {
+	base := mediaPollInterval
+	if base <= 0 {
+		base = 2500 * time.Millisecond
+	}
+	misses := max(consecutiveMissing, consecutiveErrors)
+	if misses <= 1 {
+		return base
+	}
+	delay := base * time.Duration(1<<min(misses-1, 4))
+	if mediaWaitMaxBackoff > 0 && delay > mediaWaitMaxBackoff {
+		return mediaWaitMaxBackoff
+	}
+	return delay
+}
+
 func (c *MediaClient) wait(ctx context.Context, ref, kind string, legacy, stopWhenMissing bool) (map[string]any, error) {
+	consecutiveMissing := 0
+	consecutiveErrors := 0
+	consecutiveNonTransientErrors := 0
 	for {
 		task, err := c.Query(ctx, ref, kind)
-		if stopWhenMissing && IsMediaTaskNotFound(err) {
-			return nil, err
-		}
 		if err == nil {
+			consecutiveMissing = 0
+			consecutiveErrors = 0
+			consecutiveNonTransientErrors = 0
 			switch task.Status {
 			case "completed":
 				return c.Result(ctx, task, legacy)
 			case "failed":
 				return nil, task.failure()
+			}
+		} else if IsMediaTaskNotFound(err) {
+			consecutiveMissing++
+			consecutiveErrors = 0
+			consecutiveNonTransientErrors = 0
+			if stopWhenMissing || (mediaWaitMaxNotFoundMisses > 0 && consecutiveMissing >= mediaWaitMaxNotFoundMisses) {
+				return nil, err
+			}
+		} else if IsMediaTaskAuthError(err) {
+			consecutiveNonTransientErrors = 0
+			if c.refreshOnAuthRejection(ctx) {
+				consecutiveErrors = 0
+				consecutiveMissing = 0
+				continue
+			}
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			var authErr *MediaTaskAuthError
+			if c.AuthAccountHint != nil && errors.As(err, &authErr) {
+				authErr.TaskAccountEmail, authErr.CurrentAccountEmail = c.AuthAccountHint(ctx)
+			}
+			return nil, err
+		} else {
+			consecutiveErrors++
+			consecutiveMissing = 0
+			if isTransientMediaQueryError(err) {
+				consecutiveNonTransientErrors = 0
+			} else {
+				consecutiveNonTransientErrors++
+				if mediaWaitMaxNonTransientErrors > 0 && consecutiveNonTransientErrors >= mediaWaitMaxNonTransientErrors {
+					return nil, err
+				}
 			}
 		}
 		if ctx.Err() != nil {
@@ -593,7 +796,7 @@ func (c *MediaClient) wait(ctx context.Context, ref, kind string, legacy, stopWh
 				return nil, err
 			}
 		} else {
-			timer := time.NewTimer(2500 * time.Millisecond)
+			timer := time.NewTimer(mediaWaitDelay(consecutiveMissing, consecutiveErrors))
 			select {
 			case <-ctx.Done():
 				timer.Stop()
@@ -603,13 +806,99 @@ func (c *MediaClient) wait(ctx context.Context, ref, kind string, legacy, stopWh
 		}
 	}
 }
+func normalizeManagedOrigin(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	return strings.TrimSuffix(trimmed, "/v1")
+}
+
+func (c *MediaClient) refreshOnAuthRejection(ctx context.Context) bool {
+	if c.RefreshCredential == nil {
+		return false
+	}
+	deadline := time.Now().Add(mediaWaitAuthPendingMax)
+	switchGraceUsed := false
+	for {
+		nextBase, nextKey, status := c.RefreshCredential(ctx, c.BaseURL, c.APIKey)
+		switch status {
+		case CredentialRefreshUpdated:
+			sameKey := nextKey == c.APIKey
+			sameBase := nextBase == "" || strings.EqualFold(normalizeManagedOrigin(nextBase), normalizeManagedOrigin(c.BaseURL))
+			if nextKey == "" || (sameKey && sameBase) {
+				return false
+			}
+			if nextBase != "" {
+				c.BaseURL = nextBase
+			}
+			c.APIKey = nextKey
+			return true
+		case CredentialRefreshPending:
+			switchGraceUsed = true
+			if !time.Now().Before(deadline) || ctx.Err() != nil {
+				return false
+			}
+			if !c.waitAuthRefreshStep(ctx, mediaPollInterval) {
+				return false
+			}
+		default:
+			if switchGraceUsed || mediaWaitAuthSwitchGrace <= 0 || ctx.Err() != nil {
+				return false
+			}
+			switchGraceUsed = true
+			if !c.waitAuthRefreshStep(ctx, mediaWaitAuthSwitchGrace) {
+				return false
+			}
+		}
+	}
+}
+
+func (c *MediaClient) waitAuthRefreshStep(ctx context.Context, wait time.Duration) bool {
+	if wait <= 0 {
+		wait = 2500 * time.Millisecond
+	}
+	timer := time.NewTimer(wait)
+	select {
+	case <-ctx.Done():
+		timer.Stop()
+		return false
+	case <-timer.C:
+		if c.Poll != nil {
+			return c.Poll(ctx) == nil
+		}
+		return true
+	}
+}
+
 func (t MediaTask) failure() error {
+	var billingState string
+	if t.BillingState != nil {
+		billingState = strings.TrimSpace(*t.BillingState)
+	}
+	var usageState string
+	if t.UsageState != nil {
+		usageState = strings.TrimSpace(*t.UsageState)
+	}
+	var chargedQuota *int64
+	if t.ChargedQuota != nil {
+		value := *t.ChargedQuota
+		chargedQuota = &value
+	}
 	if t.Error != nil {
 		err := *t.Error
 		if err.TaskID == "" {
 			err.TaskID = t.TaskID
 		}
+		err.BillingState = billingState
+		err.UsageState = usageState
+		err.ChargedQuota = chargedQuota
 		return &err
 	}
-	return &MediaTaskError{Code: "media_task_failed", Category: "upstream", TaskID: t.TaskID, Message: "媒体生成失败，请保留原任务查询结算"}
+	return &MediaTaskError{
+		Code:         "media_task_failed",
+		Category:     "upstream",
+		TaskID:       t.TaskID,
+		Message:      "媒体生成失败，请保留原任务查询结算",
+		BillingState: billingState,
+		UsageState:   usageState,
+		ChargedQuota: chargedQuota,
+	}
 }

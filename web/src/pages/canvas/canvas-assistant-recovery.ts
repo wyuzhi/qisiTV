@@ -13,8 +13,10 @@ import {
     type AssistantSessionSummary,
     type AssistantSkillSelection,
     type AssistantThinkingLevel,
+    type AssistantToolVisualItem,
     type AssistantTurn,
     type AssistantUndoFailure,
+    type CreateAssistantMandateInput,
 } from "@/services/api/agent-assistant";
 import { ApiError } from "@/services/api/request";
 import { scopedLocalStorage } from "@/lib/user-scope";
@@ -25,6 +27,10 @@ export type PendingAssistantRecovery = {
     text: string;
     selectedNodeIds: string[];
     turnId?: string;
+    requestId?: string;
+    admitted?: boolean;
+    /** 首次在权威历史里确认既无 active 且 requestStatus 为 not_found 的时间戳，用于给持久落库留出有限宽限窗口后自动解锁。 */
+    notFoundSince?: number;
 };
 
 export type AssistantTurnStatus = {
@@ -42,6 +48,7 @@ export type CanvasRun = {
     plan: AssistantPlan | null;
     activeMandate: AssistantProductionMandate | null;
     pendingApprovals: AssistantPendingApproval[];
+    toolPreviews: AssistantToolVisualItem[];
     historyLoaded: boolean;
     historyInFlight: number;
     historyNeedsReload: boolean;
@@ -62,7 +69,6 @@ export type CanvasRun = {
     pendingContinuationId: string | null;
     pendingSelectedNodeIds: string[];
     pendingAttachments: AssistantAttachment[];
-    pendingSkills: AssistantSkillSelection[];
     pendingPermissionMode: AssistantPermissionMode | null;
     streamed: string;
     /** 本回合模型返回的可读思考片段；宿主每次给完整状态，这里整段替换。 */
@@ -75,14 +81,38 @@ export type CanvasRun = {
     supplements: { text: string; status: "sending" | "accepted" | "unconfirmed"; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[] }[];
     controller: AbortController | null;
     error: string | null;
-    lastSent: { text: string; selectedNodeIds: string[]; references: AgentChatReference[]; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[]; permissionMode: AssistantPermissionMode } | null;
+    lastSent: { text: string; selectedNodeIds: string[]; references: AgentChatReference[]; attachments?: AssistantAttachment[]; skills?: AssistantSkillSelection[]; permissionMode: AssistantPermissionMode; initialMandate?: CreateAssistantMandateInput } | null;
     turnStatus: Record<string, AssistantTurnStatus>;
 };
 
 export const ASSISTANT_LIVE_TURN_KEY = "live";
 export const PROPOSAL_STORAGE_KEY = "canvas:assistant-proposals";
+export const ASSISTANT_MIN_WIDTH = 320;
+export const ASSISTANT_MAX_WIDTH = 560;
+export const ASSISTANT_DEFAULT_WIDTH = 380;
 const ASSISTANT_STOPPED_BEFORE_SEND_TEXT = "已停下，这条消息没有发出。";
 export const ASSISTANT_STOPPED_UNPROCESSED_TEXT = "已停下，这条消息没有被处理。";
+
+/** 已决定过的提议只记一个键：同意用 proposalId，谢绝加后缀，两种结果不会互相冒充。 */
+export function dismissedProposalKey(proposalId: string) {
+    return `${proposalId}:skipped`;
+}
+
+export type CanvasRightPanel = "assistant" | "versions" | null;
+
+/**
+ * 画布右侧只有一个栏位：版本记录一旦打开就占住它。
+ * 渲染两侧都读这一个判断，避免出现两块面板同时挤压画布。
+ */
+export function resolveCanvasRightPanel(assistantOpen: boolean, versionsOpen: boolean): CanvasRightPanel {
+    if (versionsOpen) return "versions";
+    return assistantOpen ? "assistant" : null;
+}
+
+export function clampAssistantWidth(width: number) {
+    if (!Number.isFinite(width)) return ASSISTANT_DEFAULT_WIDTH;
+    return Math.min(ASSISTANT_MAX_WIDTH, Math.max(ASSISTANT_MIN_WIDTH, Math.round(width)));
+}
 
 /** 消息还没发出、或助手还没开始处理就停下：不会执行，不留待发送内容；「重试」仍可原样再发。 */
 export function markStoppedBeforeSend(run: CanvasRun, text = ASSISTANT_STOPPED_BEFORE_SEND_TEXT) {
@@ -90,13 +120,13 @@ export function markStoppedBeforeSend(run: CanvasRun, text = ASSISTANT_STOPPED_B
     run.pendingContinuationId = null;
     run.pendingSelectedNodeIds = [];
     run.pendingAttachments = [];
-    run.pendingSkills = [];
     run.pendingPermissionMode = null;
     run.streamed = "";
     run.reasoning = [];
     delete run.reasoningOpen[ASSISTANT_LIVE_TURN_KEY];
     run.lifecycleNotice = null;
     run.pendingApprovals = [];
+    run.toolPreviews = [];
     run.recovery = null;
     run.error = text;
 }
@@ -109,6 +139,7 @@ export const createCanvasRun = (): CanvasRun => ({
     plan: null,
     activeMandate: null,
     pendingApprovals: [],
+    toolPreviews: [],
     historyLoaded: false,
     historyInFlight: 0,
     historyNeedsReload: false,
@@ -129,7 +160,6 @@ export const createCanvasRun = (): CanvasRun => ({
     pendingContinuationId: null,
     pendingSelectedNodeIds: [],
     pendingAttachments: [],
-    pendingSkills: [],
     pendingPermissionMode: null,
     streamed: "",
     reasoning: [],
@@ -216,7 +246,6 @@ export function applyHistoryActiveTurn(run: CanvasRun, history: AssistantHistory
     run.pendingContinuationId = active.continuationId ?? null;
     run.pendingSelectedNodeIds = active.selectedNodeIds || [];
     run.pendingAttachments = active.attachments || [];
-    run.pendingSkills = active.skills || [];
     run.pendingPermissionMode = assistantPermissionMode(active.permissionMode);
     if (!run.controller && typeof active.streamed === "string") run.streamed = active.streamed;
     if (!run.controller && Array.isArray(active.reasoning)) run.reasoning = active.reasoning;
@@ -228,8 +257,11 @@ export function applyHistoryActiveTurn(run: CanvasRun, history: AssistantHistory
     if (!run.controller || recoveredApprovals.length > 0) {
         run.pendingApprovals = recoveredApprovals;
     }
+    if (!run.controller) {
+        run.toolPreviews = Array.isArray(active.toolPreviews) ? active.toolPreviews : [];
+    }
     run.supplements = active.supplementInputs?.length ? active.supplementInputs.map(input => ({ text: input.message, attachments: input.attachments, skills: input.skills, status: "accepted" })) : (active.supplements || []).map(text => ({ text, status: "accepted" }));
-    run.recovery = { sessionId: nextSession, turnId: active.turnId, knownTurnIds: history.turns.map(turn => turn.turnId), text: active.userText, selectedNodeIds: active.selectedNodeIds || [] };
+    run.recovery = { sessionId: nextSession, turnId: active.turnId, requestId: active.requestId, admitted: true, knownTurnIds: history.turns.map(turn => turn.turnId), text: active.userText, selectedNodeIds: active.selectedNodeIds || [] };
     run.requestId = active.requestId ?? null;
     run.error = null;
 }
@@ -239,12 +271,12 @@ export function clearRunPendingDraft(run: CanvasRun) {
     run.pendingContinuationId = null;
     run.pendingSelectedNodeIds = [];
     run.pendingAttachments = [];
-    run.pendingSkills = [];
     run.pendingPermissionMode = null;
     run.streamed = "";
     run.reasoning = [];
     run.lifecycleNotice = null;
     run.pendingApprovals = [];
+    run.toolPreviews = [];
 }
 
 export function upsertPendingApproval(
@@ -273,13 +305,89 @@ export function shouldReloadPausedAssistantTurn(
     return assistantStatusResumeKey(status) !== (observedStatusKey ?? "");
 }
 
-/** Only a new, unambiguous receipt in the sending session can settle a lost stream. */
+/**
+ * 优先按后端权威 requestId / turnId 精确识别已结算回合；
+ * 仅当历史数据缺失 requestId（兼容旧记录或测试替身）时，才退回单一新增回合匹配。
+ */
 export function findRecoveredAssistantTurn(pending: PendingAssistantRecovery | null, history: AssistantHistory) {
-    if (!pending?.sessionId || pending.sessionId !== history.sessionId) return undefined;
+    if (!pending) return undefined;
+    if (pending.requestId) {
+        const byRequest = history.turns.find((turn) => turn.requestId === pending.requestId);
+        const sameOrHandoffSession = !pending.sessionId
+            || pending.sessionId === history.sessionId
+            || (!pending.sessionId.startsWith("durable:") && Boolean(history.sessionId?.startsWith("durable:")));
+        if (byRequest && sameOrHandoffSession) return byRequest;
+    }
+    if (!pending.sessionId || pending.sessionId !== history.sessionId) return undefined;
+    if (pending.turnId) {
+        const byTurn = history.turns.find((turn) => turn.turnId === pending.turnId);
+        if (byTurn) return byTurn;
+    }
     const known = new Set(pending.knownTurnIds);
     const fresh = history.turns.filter((turn) => !known.has(turn.turnId) && (!pending.turnId || turn.turnId === pending.turnId));
     if (fresh.length !== 1) return undefined;
     const turn = fresh[0];
     if (turn.userText !== pending.text || JSON.stringify([...(turn.selectedNodeIds || [])].sort()) !== JSON.stringify([...pending.selectedNodeIds].sort())) return undefined;
     return turn;
+}
+
+const MODEL_CONFIG_MUTATING_TOOLS = new Set([
+    "workspace.channel.upsert",
+    "workspace_channel_upsert",
+    "workspace.settings.update",
+    "workspace_settings_update",
+    "plugin.protocol.install",
+    "plugin_protocol_install",
+]);
+
+export function turnMutatedModelConfig(toolCalls: ReadonlyArray<{ tool?: string }> | undefined): boolean {
+    return Boolean(toolCalls?.some((call) => call?.tool && MODEL_CONFIG_MUTATING_TOOLS.has(call.tool)));
+}
+
+export function assistantSessionActionErrorMessage(error: unknown, fallback: string): string {
+    const reason = error instanceof ApiError ? error.reason : undefined;
+    if (reason === "session_busy") return "当前有正在处理的对话，请等待完成或停止后再试。";
+    if (reason === "host_unreachable" || reason === "host_start_failed") return "助手宿主未就绪，请先点击「重启助手」后再试。";
+    if (reason === "host_timeout") return "助手宿主响应超时，请稍后重试或重启助手。";
+    return fallback;
+}
+
+export function assistantHistoryLoadErrorMessage(error: unknown, hasExistingContent: boolean): string {
+    if (error instanceof ApiError && (error.reason === "bad_gateway" || error.reason === "host_timeout")) {
+        const detail = error.message.trim();
+        if (detail) return detail;
+    }
+    return hasExistingContent
+        ? "没能读取对话，已有内容仍然保留。请重新读取。"
+        : "没能读取对话。请重新读取。";
+}
+
+export type HistoryRecoveryResolution =
+    | { kind: "settled"; turn: AssistantTurn }
+    | { kind: "active" }
+    | { kind: "not_admitted" }
+    | { kind: "abandoned" }
+    | { kind: "pending" };
+
+export const ADMITTED_NOT_FOUND_GRACE_MS = 12_000;
+
+/** 根据权威历史快照判定当前挂起发送的真实状态，避免前端靠猜把输入框永久锁死。 */
+export function resolveHistoryRecovery(
+    pending: PendingAssistantRecovery | null,
+    history: AssistantHistory,
+    now = Date.now(),
+): HistoryRecoveryResolution {
+    const recovered = findRecoveredAssistantTurn(pending, history);
+    if (recovered) return { kind: "settled", turn: recovered };
+    if (history.active) return { kind: "active" };
+    const sameSession = !pending?.sessionId || history.sessionId === pending.sessionId;
+    if (pending && sameSession && (history.requestStatus === "not_found" || history.requestStatus === "settled")) {
+        if (pending.admitted !== true && history.requestStatus === "not_found") {
+            return { kind: "not_admitted" };
+        }
+        if (pending.admitted === true && typeof pending.notFoundSince === "number" && now - pending.notFoundSince >= ADMITTED_NOT_FOUND_GRACE_MS) {
+            return { kind: "abandoned" };
+        }
+    }
+    return { kind: "pending" };
 }

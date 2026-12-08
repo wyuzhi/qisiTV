@@ -5,7 +5,8 @@ import { execFileSync } from "node:child_process";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin, searchForWorkspaceRoot } from "vite";
 
-import { resolveHeavyMediaEnabled } from "./media-build-mode";
+import { timelinePlannerPlugin } from "./timeline-planner-plugin";
+import { resolveHeavyMediaEnabled } from "./media-build-mode.mjs";
 import { scanDistDirectoryForWebViewSyntax } from "./webview-compat-syntax.mjs";
 import { distributionNotices } from "../scripts/distribution-notices.mjs";
 
@@ -35,10 +36,6 @@ function pruneOptionalMediaPlugin() {
             // The retired public welcome site is never part of the application.
             rmSync(resolve(dist, "welcome"), { recursive: true, force: true });
             if (heavyMediaEnabled) return;
-            for (const directory of ["mediapipe", "lighting-presets", "three"]) {
-                rmSync(resolve(dist, directory), { recursive: true, force: true });
-            }
-            rmSync(resolve(dist, "canvas/models/blaze-face-full-range-sparse.tflite"), { force: true });
             const staticDir = resolve(dist, "static");
             for (const file of readdirSync(staticDir)) {
                 if (file.startsWith("ffmpeg-core-")) rmSync(resolve(staticDir, file), { force: true });
@@ -97,7 +94,7 @@ function webviewSyntaxCompatPlugin(): Plugin {
 
 export default defineConfig({
     base: process.env.QISITV_WEB_BASE || "/",
-    plugins: [react(), pruneOptionalMediaPlugin(), licenseNoticesPlugin(), webviewSyntaxCompatPlugin()],
+    plugins: [react(), timelinePlannerPlugin(webDir), pruneOptionalMediaPlugin(), licenseNoticesPlugin(), webviewSyntaxCompatPlugin()],
     define: {
         __APP_VERSION__: JSON.stringify(appVersion),
         __BEEFTV_HEAVY_MEDIA_ENABLED__: JSON.stringify(heavyMediaEnabled),

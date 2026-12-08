@@ -62,7 +62,15 @@ export function canvasGenerationRequestFingerprint(input: CanvasGenerationReques
 }
 
 function referenceIdentity(reference: GenerationReference) {
-    const source = "storageKey" in reference && reference.storageKey ? reference.storageKey : "url" in reference && reference.url ? reference.url : "dataUrl" in reference ? reference.dataUrl : "";
+    const source = "providerAsset" in reference && reference.providerAsset?.uri
+        ? reference.providerAsset.uri
+        : "storageKey" in reference && reference.storageKey
+          ? reference.storageKey
+          : "url" in reference && reference.url
+            ? reference.url
+            : "dataUrl" in reference
+              ? reference.dataUrl
+              : "";
     return {
         id: reference.id,
         name: reference.name,

@@ -141,3 +141,81 @@ func TestGenerationOrderPaginationIsStableForEqualTimestamps(t *testing.T) {
 		t.Fatalf("expected 3 unique orders, got %v", seen)
 	}
 }
+
+func TestDismissedOrSupersededGenerationOrdersCannotBeSubmittedOrApproved(t *testing.T) {
+	h := newHarness(t)
+	db := h.service.Database()
+
+	// Seed a dismissed external order and a superseded external order.
+	for _, tc := range []struct {
+		name       string
+		proposalID string
+		regenerate bool
+		supersede  bool
+	}{
+		{name: "explicit-dismiss-submit", proposalID: "gp-ext-dismiss-1", regenerate: false, supersede: false},
+		{name: "explicit-dismiss-regen", proposalID: "gp-ext-dismiss-2", regenerate: true, supersede: false},
+		{name: "superseded-submit", proposalID: "gp-ext-super-1", regenerate: false, supersede: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			order := operations.GenerationOrder{
+				OrderID:        tc.proposalID,
+				ProposalID:     tc.proposalID,
+				CanvasID:       h.canvasID,
+				CanvasRevision: 1,
+				CallerKind:     operations.CallerExternal,
+				ApprovalMode:   operations.ApprovalModeAsk,
+				Status:         operations.GenerationOrderPending,
+				Kind:           "image",
+				NodeIDs:        []string{"n1"},
+				Regenerate:     tc.regenerate,
+			}
+			if err := operations.UpsertGenerationOrderInTx(db, h.userID, order); err != nil {
+				t.Fatal(err)
+			}
+			if tc.supersede {
+				if err := operations.SupersedePendingGenerationOrdersInTx(db, h.userID, h.canvasID, operations.CallerExternal, "gp-newer-replacement"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if _, err := operations.DismissGenerationOrderInTx(db, h.userID, tc.proposalID, "user_rejected"); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			// External submit and regenerate MUST be blocked in both ask and caller approval modes.
+			for _, mode := range []operations.ApprovalMode{operations.ApprovalModeAsk, operations.ApprovalModeCaller} {
+				caller := operations.Caller{Kind: operations.CallerExternal, ApprovalMode: mode}
+				for _, opName := range []string{"canvas.generation.submit", "canvas.generation.regenerate"} {
+					_, err := h.execute(t, caller, opName, "op-"+tc.proposalID+"-"+string(mode)+"-"+opName, map[string]any{
+						"canvasId":                    h.canvasID,
+						"proposalId":                  tc.proposalID,
+						"nodeIds":                     []string{"n1"},
+						"kind":                        "image",
+						"expectedRevision":            1,
+						"expectedModelConfigRevision": 0,
+					})
+					if err == nil || operations.AsError(err).Reason != "generation_order_dismissed" {
+						t.Fatalf("mode=%s op=%s expected generation_order_dismissed, got err=%v", mode, opName, err)
+					}
+				}
+			}
+
+			// Transactional confirmation & approval paths MUST also block dismissed orders.
+			if _, err := operations.ResolveProposalTargetsForConfirmInTx(db, h.userID, h.canvasID, "", tc.proposalID, nil); err == nil || operations.AsError(err).Reason != "generation_order_dismissed" {
+				t.Fatalf("ResolveProposalTargetsForConfirmInTx expected generation_order_dismissed, got %v", err)
+			}
+			if _, err := operations.ApproveExternalGenerationOrderInTx(db, h.service.BindDomain(db), h.userID, tc.proposalID, "ui"); err == nil || operations.AsError(err).Reason != "generation_order_dismissed" {
+				t.Fatalf("ApproveExternalGenerationOrderInTx expected generation_order_dismissed, got %v", err)
+			}
+
+			var taskCount int64
+			if err := db.Model(&model.Task{}).Where("user_id = ?", h.userID).Count(&taskCount).Error; err != nil {
+				t.Fatal(err)
+			}
+			if taskCount != 0 {
+				t.Fatalf("expected 0 tasks created for dismissed/superseded order, got %d", taskCount)
+			}
+		})
+	}
+}

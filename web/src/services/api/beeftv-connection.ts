@@ -47,6 +47,7 @@ export type BeefTVTopUpMethod = {
     type: "wxpay" | "alipay" | string;
     name: string;
     minTopup?: number;
+    inlineQr?: boolean;
 };
 
 export type BeefTVTopUpBonusTier = {
@@ -74,6 +75,7 @@ export type BeefTVTopUpInfo = {
     enableCardTopup: boolean;
     card?: BeefTVTopUpCardInfo | null;
     balanceCny?: string;
+    inAppWindowSupported?: boolean;
 };
 
 export type BeefTVTopUpCheckoutRequest = {
@@ -81,6 +83,12 @@ export type BeefTVTopUpCheckoutRequest = {
     amount?: number;
     amountUsd?: string;
     tradeNo?: string;
+    forceBrowser?: boolean;
+};
+
+export type BeefTVTopUpEmbedForm = {
+    actionUrl: string;
+    fields: Record<string, string>;
 };
 
 export type BeefTVTopUpCheckoutResult = {
@@ -89,8 +97,21 @@ export type BeefTVTopUpCheckoutResult = {
     fxRate?: string;
     amount: { currency: string; value: string };
     credit: { currency: string; value: string };
+    qrCodeUrl?: string;
+    qrEmbed?: BeefTVTopUpEmbedForm;
+    qrExpiresAt?: string;
+    checkoutMode?: "inline_qr" | "in_app_window" | "browser" | string;
     opened: boolean;
     openError?: string;
+};
+
+export type BeefTVTopUpStatusResult = {
+    tradeNo: string;
+    status: "pending" | "success" | "expired" | "failed" | string;
+    settled: boolean;
+    balanceCny?: string;
+    windowError?: string;
+    connection: BeefTVConnectionSummary;
 };
 
 export type BeefTVTopUpReconcileResult = {
@@ -120,8 +141,16 @@ export function startBeefTVTopUpCheckout(payload: BeefTVTopUpCheckoutRequest, si
     return http.post<BeefTVTopUpCheckoutResult>("/beeftv/connection/topup/checkout", payload, { signal, timeout: 25_000 });
 }
 
+export function getBeefTVTopUpStatus(tradeNo: string, signal?: AbortSignal) {
+    return http.get<BeefTVTopUpStatusResult>(`/beeftv/connection/topup/status?tradeNo=${encodeURIComponent(tradeNo)}`, { signal, timeout: 12_000 });
+}
+
 export function reconcileBeefTVTopUp(tradeNo: string, signal?: AbortSignal) {
     return http.post<BeefTVTopUpReconcileResult>("/beeftv/connection/topup/reconcile", { tradeNo }, { signal, timeout: 15_000 });
+}
+
+export function closeBeefTVTopUpWindow(tradeNo: string, signal?: AbortSignal) {
+    return http.post<{ closed: boolean }>("/beeftv/connection/topup/close-window", { tradeNo }, { signal });
 }
 
 export function startBeefTVConnection(signal?: AbortSignal) {

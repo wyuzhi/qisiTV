@@ -8,11 +8,9 @@ import { depthCaptureTaskMetadata } from "@/lib/canvas/canvas-depth-capture";
 import { recoverOwnedDepthCaptureNode } from "@/lib/canvas/canvas-depth-recover";
 import { rebaseCanvasDocumentThreeWay } from "@/lib/canvas/canvas-document-rebase";
 import { mergeCanvasRefreshPatch } from "@/lib/canvas/canvas-patch-merge";
-import { verifyCanvasOperations } from "@/lib/canvas/canvas-operation-contract";
 import { generationTaskMetadata } from "@/lib/canvas/canvas-project-generation";
 import { GENERATION_RESULT_FETCH_STAGE } from "@/lib/generation-delivery-progress";
 import { normalizeGenerationTaskProgress } from "@/lib/canvas/canvas-node-metadata-contract";
-import { localTaskHistoryFromProjects } from "@/lib/local-task-history";
 import { beginLocalExecutorSession } from "@/services/local-executor-session";
 import { canvasGenerationTaskNodes } from "@/pages/canvas/canvas-generation-failure";
 import { http } from "@/services/api/request";
@@ -21,6 +19,7 @@ import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import {
     publishGenerationTaskTelemetry,
     readGenerationTaskTelemetry,
+    readNodeLiveTaskTelemetry,
     resetGenerationTaskTelemetryStore,
     useGenerationTaskTelemetry,
 } from "@/stores/use-generation-task-telemetry";
@@ -133,27 +132,11 @@ describe("useGenerationTaskTelemetry", () => {
                 receiptRecorded: true,
             });
 
-            // Context discovery, operation verification, and local task history read live telemetry while node is loading.
-            const snapshot = {
-                projectId: "canvas-telemetry-test",
-                title: "遥测隔离测试",
-                nodes: currentNodes,
-                connections: [],
-                selectedNodeIds: [],
-                viewport: { x: 0, y: 0, k: 1 },
-            };
-
-            const verified = verifyCanvasOperations(
-                { ...snapshot, nodes: [makeNode("video-1", { status: "idle" })] },
-                snapshot,
-                [{ type: "run_generation", nodeId: "video-1", mode: "video" }],
-            );
-            expect(verified.ok).toBe(true);
-            expect(verified.generation[0]?.officialStatus).toBe("processing");
-
-            const history = localTaskHistoryFromProjects([makeProject(currentNodes)]);
-            expect(history[0]?.progress).toBe(90);
-            expect(history[0]?.stage).toBe("rendering");
+            // Loading nodes read live telemetry from the in-memory telemetry store.
+            const liveForNode = readNodeLiveTaskTelemetry(currentNodes[0]?.metadata);
+            expect(liveForNode?.officialStatus).toBe("processing");
+            expect(liveForNode?.progress).toBe(90);
+            expect(liveForNode?.stage).toBe("rendering");
         } finally {
             unsubscribe();
         }
@@ -244,10 +227,10 @@ describe("useGenerationTaskTelemetry", () => {
                 taskUpdatedAt: "2026-06-01T10:00:25.000Z",
             });
 
-            const history = localTaskHistoryFromProjects([makeProject([boundNode])]);
-            expect(history[0]?.status).toBe("succeeded");
-            expect(history[0]?.progress).toBe(100);
-            expect(history[0]?.stage).toBeUndefined();
+            expect(readNodeLiveTaskTelemetry(boundNode.metadata)).toBeUndefined();
+            expect(boundNode.metadata?.taskStatus).toBe("succeeded");
+            expect(boundNode.metadata?.taskProgress).toBe(100);
+            expect(boundNode.metadata?.taskStage).toBeUndefined();
         } finally {
             http.get = originalGet;
             http.post = originalPost;

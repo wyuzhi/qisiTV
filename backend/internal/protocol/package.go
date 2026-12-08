@@ -31,6 +31,39 @@ func IsPluginPackageName(name string) bool {
 	return strings.HasSuffix(name, PluginPackageExtension) || strings.HasSuffix(name, ".beeftv-plugin")
 }
 
+// OfficialPackagePaths returns the protocol archives shipped in this release.
+// A checkout contains a source manifest for each protocol and may retain older
+// build artifacts. Packaged engines contain only the shipped flat archives.
+func OfficialPackagePaths(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	_, err = os.Stat(filepath.Join(dir, "bundled-plugin-dirs.txt"))
+	sourceTree := err == nil
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	var paths []string
+	for _, entry := range entries {
+		p := filepath.Join(dir, entry.Name())
+		if sourceTree && entry.IsDir() {
+			_, err := os.Stat(filepath.Join(p, "manifest.json"))
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			paths = append(paths, p+PluginPackageExtension)
+		}
+		if !sourceTree && !entry.IsDir() && strings.HasSuffix(strings.ToLower(entry.Name()), PluginPackageExtension) {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
+}
+
 // PluginPackage is the transport envelope for every uploaded plugin. The
 // manifest remains the single capability contract; files are optional runtime
 // artifacts addressed by manifest.entry.

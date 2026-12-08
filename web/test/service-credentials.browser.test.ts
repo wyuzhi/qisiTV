@@ -35,7 +35,7 @@ beforeAll(async () => {
         if (url.pathname === "/api/ai/models") return Response.json({ code: 502, data: null, msg: "模型服务未提供此模型目录接口，请核对地址或手动添加模型", reason: "catalog_unsupported" }, { status: 502 });
         if (url.pathname.startsWith("/api/")) return Response.json({ code: 0, data: {}, msg: "ok" });
         const dark = url.searchParams.get("theme") === "dark";
-        return new Response(`<html class="${dark ? "dark" : ""}"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/harness.css"><body class="app-product-overlays"><div id="root" class="app-product-workspace"></div><script type="module" src="/harness.js"></script></body></html>`, { headers: { "Content-Type": "text/html" } });
+        return new Response(`<html class="${dark ? "dark" : ""}"><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/harness.css"><body class="app-user-overlays app-product-overlays"><div id="root" class="app-product-workspace"></div><script type="module" src="/harness.js"></script></body></html>`, { headers: { "Content-Type": "text/html" } });
     } });
     const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((path): path is string => Boolean(path && existsSync(path)));
     browser = await chromium.launch({ executablePath, headless: true });
@@ -43,7 +43,7 @@ beforeAll(async () => {
 }, 180000);
 afterAll(async () => { server?.stop(true); await browser?.close(); }, 60000);
 
-const savedOf = (page: Page) => page.evaluate(() => (globalThis as unknown as { __saved: Array<{ apiKey: string; secretKey?: string; models: string[]; profiles: Array<{ model: string; capability: string }> }> }).__saved);
+const savedOf = (page: Page) => page.evaluate(() => (globalThis as unknown as { __saved: Array<{ name: string; baseUrl: string; apiKey: string; secretKey?: string; models: string[]; profiles: Array<{ model: string; capability: string }> }> }).__saved);
 
 /** bun 的 expect 没有 poll：自己等保存结果落下来，避免用固定 sleep 猜。 */
 async function waitForSaved(page: Page, count: number, label: string) {
@@ -129,6 +129,7 @@ test("vendor shortcuts are discoverable and async address details do not shift t
             const { baseUrl } = route.request().postDataJSON();
             return route.fulfill({ json: { code: 0, data: { catalog: baseUrl + "/models", text: {} } } });
         });
+        await page.clock.setFixedTime(new Date("2026-11-20T00:00:00+08:00"));
         await page.goto(server.url.toString() + "?scenario=new-service");
         const sidebar = page.getByRole("complementary", { name: "选择服务商" });
         const shortcuts = sidebar.getByRole("group", { name: "其他服务商" });
@@ -138,7 +139,7 @@ test("vendor shortcuts are discoverable and async address details do not shift t
         for (const viewport of [{ width: 1000, height: 560 }, { width: 390, height: 650 }, { width: 1120, height: 900 }]) {
             await page.setViewportSize(viewport);
             const primary = sidebar.locator(".model-service-provider");
-            expect(await primary.count()).toBe(8);
+            expect(await primary.count()).toBe(7);
             const clippedRows = await primary.evaluateAll((rows) => {
                 const body = rows[0].closest(".model-service-body")!.getBoundingClientRect();
                 return rows.filter((row) => {
@@ -165,6 +166,93 @@ test("vendor shortcuts are discoverable and async address details do not shift t
             expect(await frame.boundingBox()).toEqual(before);
             expect(await sidebar.getByRole("button", { name, exact: true }).getAttribute("aria-pressed")).toBe("true");
         }
+    } finally { await page.close(); }
+}, 60000);
+
+test("scrolling expanded vendor list keeps connection form visible and panes scroll independently on desktop", async () => {
+    const page = await browser.newPage({ viewport: { width: 1120, height: 900 }, reducedMotion: "reduce" });
+    try {
+        const { contributes } = await Bun.file(import.meta.dir + "/../../plugin-packages/openai-chat-completions/manifest.json").json();
+        const protocol = contributes.providers[0];
+        await page.route("**/api/plugins/catalog?*", (route) => route.fulfill({ json: { code: 0, data: {
+            providers: [{ ...protocol, categories: ["text"], enabled: true }],
+        } } }));
+        await page.route("**/api/ai/request-urls", (route) => {
+            const { baseUrl } = route.request().postDataJSON();
+            return route.fulfill({ json: { code: 0, data: { catalog: baseUrl + "/models", text: {} } } });
+        });
+        await page.goto(server.url.toString() + "?scenario=new-service&theme=dark");
+        const sidebar = page.getByRole("complementary", { name: "选择服务商" });
+        await sidebar.getByRole("button", { name: "更多服务商" }).click();
+        const vendors = sidebar.locator(".model-service-vendor");
+        const lastVendor = vendors.last();
+        await lastVendor.scrollIntoViewIfNeeded();
+        await lastVendor.click();
+
+        const afterSidebarScroll = await page.evaluate(() => {
+            const body = document.querySelector(".model-service-body")!;
+            const providersEl = document.querySelector(".model-service-providers")!;
+            const fieldsEl = document.querySelector(".model-service-fields")!;
+            const bodyRect = body.getBoundingClientRect();
+            const inputs = ["连接名称", "API Key", "服务地址"].map((label) => {
+                const rect = document.querySelector(`input[aria-label="${label}"]`)!.getBoundingClientRect();
+                return rect.top >= bodyRect.top && rect.bottom <= bodyRect.bottom;
+            });
+            return {
+                bodyScrollTop: body.scrollTop,
+                bodyOverflow: body.scrollHeight - body.clientHeight,
+                providersScrollTop: providersEl.scrollTop,
+                providersOverflow: providersEl.scrollHeight - providersEl.clientHeight,
+                fieldsScrollTop: fieldsEl.scrollTop,
+                allInputsVisible: inputs.every(Boolean),
+            };
+        });
+        expect(afterSidebarScroll.bodyScrollTop).toBe(0);
+        expect(afterSidebarScroll.bodyOverflow).toBeLessThanOrEqual(1);
+        expect(afterSidebarScroll.providersOverflow).toBeGreaterThan(100);
+        expect(afterSidebarScroll.providersScrollTop).toBeGreaterThan(100);
+        expect(afterSidebarScroll.fieldsScrollTop).toBe(0);
+        expect(afterSidebarScroll.allInputsVisible).toBe(true);
+
+        // 右侧展开高级设置后应独立滚动，且切换服务商时右侧回顶、左侧保持原位置。
+        await page.getByRole("button", { name: "高级设置" }).click();
+        const sidebarBeforeFieldsScroll = afterSidebarScroll.providersScrollTop;
+        const afterFieldsScroll = await page.evaluate(() => {
+            const fieldsEl = document.querySelector(".model-service-fields")!;
+            const providersEl = document.querySelector(".model-service-providers")!;
+            fieldsEl.scrollTop = fieldsEl.scrollHeight;
+            return { fieldsScrollTop: fieldsEl.scrollTop, providersScrollTop: providersEl.scrollTop };
+        });
+        expect(afterFieldsScroll.fieldsScrollTop).toBeGreaterThan(100);
+        expect(afterFieldsScroll.providersScrollTop).toBe(sidebarBeforeFieldsScroll);
+
+        await vendors.nth((await vendors.count()) - 2).click();
+        const scrollAfterSwitch = await page.evaluate(() => ({
+            fieldsScrollTop: document.querySelector(".model-service-fields")!.scrollTop,
+            providersScrollTop: document.querySelector(".model-service-providers")!.scrollTop,
+        }));
+        expect(scrollAfterSwitch.fieldsScrollTop).toBe(0);
+        expect(scrollAfterSwitch.providersScrollTop).toBe(sidebarBeforeFieldsScroll);
+
+        // 窄屏单栏下恢复由外层 .model-service-body 统一纵向滚动。
+        await page.setViewportSize({ width: 390, height: 650 });
+        const mobileScroll = await page.evaluate(() => {
+            const body = document.querySelector(".model-service-body")!;
+            const providersEl = document.querySelector(".model-service-providers")!;
+            const fieldsEl = document.querySelector(".model-service-fields")!;
+            return {
+                bodyOverflowY: getComputedStyle(body).overflowY,
+                providersOverflowY: getComputedStyle(providersEl).overflowY,
+                fieldsOverflowY: getComputedStyle(fieldsEl).overflowY,
+                bodyCanScroll: body.scrollHeight > body.clientHeight,
+            };
+        });
+        expect(mobileScroll).toEqual({
+            bodyOverflowY: "auto",
+            providersOverflowY: "visible",
+            fieldsOverflowY: "visible",
+            bodyCanScroll: true,
+        });
     } finally { await page.close(); }
 }, 60000);
 
@@ -385,4 +473,147 @@ test("reduced motion keeps manual and row type pickers selectable, and choosing 
             { model: "doubao-seedance-2-0-mini-260615", capability: "video" },
         ]);
     } finally { await page.close(); }
+}, 60000);
+
+test("nested modal (unified settings -> model service) keeps type dropdowns above the second-level modal and hit-testable", async () => {
+    const page = await browser.newPage({ viewport: { width: 1120, height: 900 }, deviceScaleFactor: 2, reducedMotion: "reduce" });
+    try {
+        await page.goto(server.url.toString() + "?scenario=compatible-seedance&nested=1");
+        await page.getByText("选择你要使用的模型", { exact: true }).waitFor();
+        // 等待双层 Modal 挂载动画与初始焦点落定，还原真实用户交互时机。
+        await page.waitForTimeout(350);
+
+        // 验证确实是双层嵌套弹窗（内层 z-index >= 1200），复现统一设置中心里的真实层级。
+        const modalZ = await page.locator(".model-service-modal .ant-modal-wrap").evaluate((el) => Number.parseInt(getComputedStyle(el).zIndex, 10));
+        expect(modalZ).toBeGreaterThanOrEqual(1200);
+
+        await page.locator('input[aria-label="模型 ID"]').fill("custom-video-nested");
+        await page.locator(".model-service-manual .ant-select").click();
+        const manualPopup = page.locator(".model-service-type-select-popup:not(.ant-select-dropdown-hidden)").last();
+        await manualPopup.waitFor();
+        const videoOption = manualPopup.locator(".ant-select-item-option").filter({ hasText: "视频" });
+        await videoOption.waitFor();
+
+        const manualLayerCheck = await videoOption.evaluate((optionEl) => {
+            const popupEl = optionEl.closest(".model-service-type-select-popup") as HTMLElement;
+            const selectEl = document.querySelector(".model-service-manual .ant-select") as HTMLElement;
+            const rect = optionEl.getBoundingClientRect();
+            const popupRect = popupEl.getBoundingClientRect();
+            const selectRect = selectEl.getBoundingClientRect();
+            const topEl = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            return {
+                popupZ: Number.parseInt(getComputedStyle(popupEl).zIndex, 10),
+                hitInsidePopup: Boolean(topEl && popupEl.contains(topEl)),
+                alignedX: Math.abs(popupRect.left - selectRect.left) <= 24,
+            };
+        });
+        expect(manualLayerCheck.popupZ).toBeGreaterThan(modalZ);
+        expect(manualLayerCheck.hitInsidePopup).toBe(true);
+        expect(manualLayerCheck.alignedX).toBe(true);
+        await shot(page, "09-nested-modal-type-dropdown");
+
+        await videoOption.click();
+        await page.locator(".model-service-manual button").click();
+        const addedRow = page.locator(".model-service-model").filter({ hasText: "custom-video-nested" });
+        await addedRow.waitFor();
+        expect(await addedRow.locator(".model-service-kind").textContent()).toBe("视频");
+
+        // 行内类型下拉在双层弹窗下同样浮在顶层并可切换。
+        await addedRow.locator(".model-service-kind").click();
+        const rowPopup = page.locator(".model-service-type-select-popup:not(.ant-select-dropdown-hidden)").last();
+        await rowPopup.waitFor();
+        const imageOption = rowPopup.locator(".ant-select-item-option").filter({ hasText: "图片" });
+        await imageOption.waitFor();
+        const rowHit = await imageOption.evaluate((optionEl) => {
+            const popupEl = optionEl.closest(".model-service-type-select-popup") as HTMLElement;
+            const rect = optionEl.getBoundingClientRect();
+            const topEl = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+            return Boolean(topEl && popupEl.contains(topEl));
+        });
+        expect(rowHit).toBe(true);
+        await imageOption.click();
+        expect(await addedRow.locator(".model-service-kind").textContent()).toBe("图片");
+    } finally { await page.close(); }
+}, 60000);
+
+test("pasting a full endpoint auto-sanitizes, fetches catalog, supports inline protocol selection, and renders cleanly in dark/mobile", async () => {
+    const mockModels = [
+        { id: "gpt-4.1", modelType: "text" },
+        { id: "claude-sonnet-4-5", modelType: "text" },
+        { id: "gpt-image-1", modelType: "image" },
+        { id: "seedance-2-0-mini", modelType: "video" },
+    ];
+    const page = await browser.newPage({ viewport: { width: 1120, height: 900 }, deviceScaleFactor: 2 });
+    try {
+        await page.route("**/api/ai/models", (route) => route.fulfill({ json: { code: 0, data: { models: mockModels }, msg: "ok" } }));
+        await page.goto(server.url.toString() + "?scenario=new-service&nested=1");
+
+        // 粘贴带完整接口路径且缺协议的地址，失焦后自动整理为基础地址并提示。
+        const urlInput = page.locator('input[aria-label="服务地址"]');
+        await urlInput.fill("relay.example.com/v1/chat/completions");
+        await urlInput.blur();
+        expect(await urlInput.inputValue()).toBe("https://relay.example.com/v1");
+        await page.getByText("已自动整理为基础地址").waitFor();
+
+        // 连接名称留空也会自动按域名生成占位名，只需再填 API Key 就能点「读取模型」。
+        expect(await page.locator('input[aria-label="连接名称"]').getAttribute("placeholder")).toBe("relay.example.com");
+        await page.locator('input[aria-label="API Key"]').fill("sk-beginner-123");
+        await shot(page, "10a-step1-sanitized-light");
+
+        await page.getByRole("button", { name: "读取模型", exact: true }).click();
+        await page.getByText("选择你要使用的模型", { exact: true }).waitFor();
+        await page.locator(".model-service-model").filter({ hasText: "gpt-4.1" }).waitFor();
+
+        // 勾选文本 + 视频模型：视频模型直接在行内提示「需选接口」，无需去翻高级设置。
+        await page.locator(".model-service-model").filter({ hasText: "gpt-4.1" }).click();
+        const videoRow = page.locator(".model-service-model").filter({ hasText: "seedance-2-0-mini" });
+        await videoRow.click();
+        const needProtocolBtn = videoRow.getByRole("button", { name: "需选接口" });
+        await needProtocolBtn.waitFor();
+        await page.getByText("还有 1 个模型需选择接口格式，点击配置").waitFor();
+        await shot(page, "10b-fetched-catalog-light");
+
+        // 点行内「需选接口」一步直达协议选择，选完后按钮消失且可直接保存。
+        await needProtocolBtn.click();
+        await page.getByText("编辑模型使用配置").waitFor();
+        await page.getByText("Volcengine Ark Seedance", { exact: true }).click();
+        await page.getByRole("button", { name: /^完\s*成$/ }).click();
+        expect(await videoRow.getByRole("button", { name: "需选接口" }).count()).toBe(0);
+
+        // 切换「已选 2 个」胶囊只看已选模型。
+        await page.getByRole("button", { name: "已选 2 个" }).click();
+        expect(await page.locator(".model-service-model").count()).toBe(2);
+
+        await page.getByRole("button", { name: "保存并使用", exact: true }).click();
+        await waitForSaved(page, 1, "小白粘贴完整 URL 读取并保存");
+        expect((await savedOf(page))[0]).toMatchObject({
+            name: "relay.example.com",
+            baseUrl: "https://relay.example.com/v1",
+            apiKey: "sk-beginner-123",
+            models: ["gpt-4.1", "seedance-2-0-mini"],
+        });
+    } finally { await page.close(); }
+
+    // 暗色主题与 390px 窄屏视觉与无横向溢出校验。
+    const darkPage = await browser.newPage({ viewport: { width: 1120, height: 900 }, deviceScaleFactor: 2 });
+    try {
+        await darkPage.route("**/api/ai/models", (route) => route.fulfill({ json: { code: 0, data: { models: mockModels }, msg: "ok" } }));
+        await darkPage.goto(server.url.toString() + "?scenario=new-service&nested=1&theme=dark");
+        await darkPage.locator('input[aria-label="服务地址"]').fill("https://relay.example.com/v1");
+        await darkPage.locator('input[aria-label="API Key"]').fill("sk-dark-123");
+        await darkPage.getByRole("button", { name: "读取模型", exact: true }).click();
+        await darkPage.locator(".model-service-model").filter({ hasText: "seedance-2-0-mini" }).click();
+        await darkPage.locator(".model-service-model").filter({ hasText: "gpt-4.1" }).click();
+        await darkPage.waitForTimeout(200);
+        await shot(darkPage, "11-fetched-catalog-dark");
+
+        await darkPage.setViewportSize({ width: 390, height: 780 });
+        await darkPage.waitForTimeout(150);
+        const overflow = await darkPage.evaluate(() => {
+            const modal = document.querySelector(".model-service-modal .ant-modal-container") as HTMLElement;
+            return modal ? modal.scrollWidth - modal.clientWidth : 0;
+        });
+        expect(overflow).toBeLessThanOrEqual(1);
+        await shot(darkPage, "12-fetched-catalog-mobile");
+    } finally { await darkPage.close(); }
 }, 60000);

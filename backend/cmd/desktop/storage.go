@@ -264,6 +264,7 @@ func (a *DesktopApp) installStorageRuntime(path string, runtime *bootstrap.Runti
 			UIBootstrapToken: runtime.UIBootstrapToken(),
 		},
 	}
+	runtime.SetLocalMountDirTokenResolver(a.consumeLocalMountDirToken)
 	desktopRuntimeRegistryMu.Lock()
 	desktopRuntimeRegistry[a] = runtime
 	desktopRuntimeRegistryMu.Unlock()

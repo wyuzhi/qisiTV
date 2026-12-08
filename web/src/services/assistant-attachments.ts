@@ -3,23 +3,39 @@ import localforage from "localforage";
 import { parseAssetRecord } from "@/lib/asset-record";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { readUploadImageSize } from "@/lib/canvas/canvas-file-upload";
+import type { InsertAssetPayload } from "@/lib/canvas/asset-insert-payload";
 import { probeMediaMetadata, type MediaMetadata } from "@/lib/media-metadata";
 import { ownedResourceIdFromMediaRef, resourceFileUrl, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
 import { putWorkspaceAsset } from "@/services/api/workspace-data";
 import { runAssetStoreProjection, useAssetStore } from "@/stores/use-asset-store";
 import { mergeWorkspaceAssetReceipt } from "@/services/workspace-asset-repository";
-import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
-import type { AssistantAttachment, AssistantAttachmentPurpose, AssistantSkillSelection } from "@/services/api/agent-assistant";
+import { getExternalAssetSnapshot, rememberExternalAssetSnapshot } from "@/hooks/use-external-asset-sources";
+import {
+    canvasExternalAssetMentionToken,
+    canvasResourceMentionToken,
+    referencedExternalAssetIdsInPrompt,
+    type CanvasResourceReference,
+} from "@/lib/canvas/canvas-resource-references";
+import {
+    normalizeProviderExternalAssetRef,
+    parseExternalAssetScheme,
+    stripExternalAssetPrefix,
+    type ProviderExternalAssetSnapshot,
+} from "@/lib/provider-external-assets";
+import type {
+    AgentChatReference,
+    AssistantAttachment,
+    AssistantAttachmentPurpose,
+    AssistantSkillSelection,
+} from "@/services/api/agent-assistant";
 
 export const ASSISTANT_ATTACHMENT_PURPOSES: { value: AssistantAttachmentPurpose; label: string }[] = [
     { value: "analysis", label: "仅分析" }, { value: "reference", label: "参考资料" }, { value: "character", label: "人物参考" }, { value: "scene", label: "场景参考" },
     { value: "style", label: "风格参考" }, { value: "motion", label: "运镜参考" }, { value: "first-frame", label: "首帧" },
     { value: "last-frame", label: "尾帧" }, { value: "rhythm", label: "节奏参考" }, { value: "sound", label: "声音参考" },
 ];
-export function assistantAttachmentPurposes(kind: AssistantAttachment["kind"]) {
-    const allowed: Record<AssistantAttachment["kind"], AssistantAttachmentPurpose[]> = {
-        image: ["analysis", "character", "scene", "style", "first-frame", "last-frame"],
-        video: ["analysis", "character", "scene", "style", "motion", "rhythm"],
+export function assistantAttachmentPurposes(kind: "audio" | "file") {
+    const allowed: Record<typeof kind, AssistantAttachmentPurpose[]> = {
         audio: ["analysis", "rhythm", "sound"],
         file: ["analysis", "reference"],
     };
@@ -32,8 +48,53 @@ export function attachmentKind(mimeType: string): AssistantAttachment["kind"] {
     if (normalized.startsWith("audio/")) return "audio";
     return "file";
 }
+export function isAssistantVisualAttachment(attachment: AssistantAttachment) {
+    return attachment.kind === "image" || attachment.kind === "video";
+}
+
+export function assistantAttachmentMentionToken(attachment: AssistantAttachment) {
+    const identity = attachment.mentionId || `${attachment.resourceId}:${attachment.assetId || attachment.nodeId || ""}`;
+    return `@[attachment:${identity}]`;
+}
+
+export function restoreAssistantDraftAttachments(attachments: AssistantAttachment[]) {
+    const seen = new Set<string>();
+    return attachments.map(attachment => {
+        if (!isAssistantVisualAttachment(attachment)) return attachment;
+        const token = assistantAttachmentMentionToken(attachment);
+        const { start: _start, end: _end, ...visual } = attachment;
+        const restored: AssistantAttachment = { ...visual, purpose: "analysis" };
+        if (seen.has(token)) restored.mentionId = nanoid();
+        seen.add(assistantAttachmentMentionToken(restored));
+        return restored;
+    });
+}
+
+export function assistantAttachmentMentionReferences(attachments: AssistantAttachment[]): CanvasResourceReference[] {
+    const references = new Map<string, CanvasResourceReference>();
+    attachments.filter(isAssistantVisualAttachment).forEach((attachment, index) => {
+        const mentionToken = assistantAttachmentMentionToken(attachment);
+        if (references.has(mentionToken)) return;
+        const label = `${attachment.kind === "video" ? "视频" : "图片"} ${index + 1}`;
+        const storageKey = resourceStorageKey(attachment.resourceId);
+        references.set(mentionToken, {
+            id: mentionToken,
+            nodeId: "",
+            kind: attachment.kind === "video" ? "video" : "image",
+            label,
+            title: label,
+            text: attachment.name,
+            active: true,
+            mentionToken,
+            storageKey,
+            ...(attachment.kind === "video" ? { videoPreviewSource: { metadata: { storageKey } } } : {}),
+        });
+    });
+    return [...references.values()];
+}
+
 export function attachmentRangeError(attachment: AssistantAttachment): string | null {
-    if (attachment.kind === "file" || attachment.kind === "image") return null;
+    if (attachment.kind !== "audio") return null;
     if (attachment.start === undefined && attachment.end === undefined) return null;
     const start = attachment.start ?? 0, end = attachment.end;
     if (!Number.isFinite(start) || start < 0 || end === undefined || !Number.isFinite(end) || end <= start) return "请填写有效的起止时间（秒）";
@@ -77,16 +138,156 @@ export async function uploadAssistantAttachment(file: File, identity = nanoid())
     }));
     return { resourceId: resource.id, assetId: identity, kind, name: file.name, mimeType: resource.mimeType || file.type, bytes: resource.size || file.size, durationMs, purpose: "analysis" };
 }
-export function attachmentFromCanvasReference(reference: CanvasResourceReference): AssistantAttachment {
+const EXTERNAL_ASSET_CANONICAL_ID_PATTERN = /^external:[A-Za-z0-9._:/-]{1,180}$/;
+
+function isValidCanonicalExternalAssetId(id: string): boolean {
+    if (!EXTERNAL_ASSET_CANONICAL_ID_PATTERN.test(id)) return false;
+    const rest = id.slice("external:".length);
+    if (!rest || rest.startsWith("/") || rest.endsWith("/") || rest.includes("//") || rest.includes("..")) {
+        return false;
+    }
+    return true;
+}
+
+export type AssistantExternalChatReference = Extract<AgentChatReference, { kind: "external" }>;
+
+export type AssistantCanvasReferenceSelection =
+    | { kind: "attachment"; attachment: AssistantAttachment }
+    | { kind: "external"; key: string; mentionToken: string; snapshot: ProviderExternalAssetSnapshot };
+
+export function resolveAssistantAssetSelection(payload: InsertAssetPayload) {
+    const { assetId, title, kind } = payload;
+    if (!assetId || kind === "character") throw new Error(`无法引用素材「${title}」`);
+    const reference: CanvasResourceReference = { id: assetId, nodeId: "", assetId, kind, title, label: title, active: false };
+    if (!assetId.startsWith("external:")) return { token: canvasResourceMentionToken(reference) };
+    const providerAsset = "providerAsset" in payload ? payload.providerAsset : undefined;
+    if (!providerAsset) throw new Error(`请先将「${title}」保存到 BeefTV 资产库，再添加到对话。`);
+    const previewUrl = kind === "image" ? payload.dataUrl : kind === "text" ? undefined : payload.url;
+    const external = snapshotFromExternalMentionReference({ ...reference, externalAssetId: assetId, providerAsset, previewUrl });
+    if (!external) throw new Error(`外部素材「${title}」缺少可用引用。`);
+    return { token: canvasExternalAssetMentionToken(external.key), external };
+}
+
+export function snapshotFromExternalMentionReference(
+    reference: CanvasResourceReference,
+): { key: string; snapshot: ProviderExternalAssetSnapshot } | null {
+    const rawKey = reference.externalAssetId
+        ? stripExternalAssetPrefix(reference.externalAssetId.trim())
+        : reference.providerAsset?.uri
+            ? `${(reference.providerAsset.sourceId || "canvas").trim().replace(/[^A-Za-z0-9._:-]+/g, "-") || "canvas"}:${(reference.nodeId || reference.id || "item").trim().replace(/[^A-Za-z0-9._:-]+/g, "-") || "item"}`
+            : "";
+    if (!rawKey) return null;
+    const existing = getExternalAssetSnapshot(rawKey);
+    const providerAsset = normalizeProviderExternalAssetRef(reference.providerAsset || existing?.providerAsset, {
+        sourceId: reference.externalSourceId,
+        sourceName: reference.externalSourceName,
+    });
+    if (!providerAsset || !parseExternalAssetScheme(providerAsset.uri)) return null;
+    const kind = reference.kind === "video" || reference.kind === "audio"
+        ? reference.kind
+        : existing?.kind || "image";
+    const previewUrl = reference.previewUrl || existing?.previewUrl;
+    const snapshot: ProviderExternalAssetSnapshot = {
+        ...(existing || {}),
+        id: rawKey,
+        title: (reference.title || existing?.title || reference.label || rawKey).trim(),
+        kind,
+        ...(previewUrl ? { previewUrl } : {}),
+        providerAsset,
+    };
+    rememberExternalAssetSnapshot(snapshot);
+    return { key: rawKey, snapshot };
+}
+
+export function resolveCanvasReferenceForAssistant(reference: CanvasResourceReference): AssistantCanvasReferenceSelection {
     if (!["image", "video", "audio"].includes(reference.kind)) throw new Error("请选择图片、视频或音频素材");
     const resourceId = ownedResourceIdFromMediaRef(reference.storageKey, reference.mediaUrl || reference.previewUrl);
-    if (!resourceId) throw new Error("这个素材还没有保存到工作区，请先保存素材");
-    return { resourceId, kind: reference.kind as AssistantAttachment["kind"], name: reference.title || reference.label, mimeType: "", bytes: 0,
-        purpose: "analysis", ...(reference.assetId ? { assetId: reference.assetId } : { nodeId: reference.nodeId }) };
+    if (resourceId) {
+        return {
+            kind: "attachment",
+            attachment: {
+                resourceId,
+                kind: reference.kind as AssistantAttachment["kind"],
+                name: reference.title || reference.label,
+                mimeType: "",
+                bytes: 0,
+                purpose: "analysis",
+                ...(reference.kind !== "audio" ? { mentionId: nanoid() } : {}),
+                ...(reference.assetId ? { assetId: reference.assetId } : { nodeId: reference.nodeId }),
+            },
+        };
+    }
+    if (reference.providerAsset?.uri) {
+        if (!parseExternalAssetScheme(reference.providerAsset.uri)) {
+            throw new Error("这个外部素材标识格式无效，请重新从外部素材库选择");
+        }
+        const resolved = snapshotFromExternalMentionReference(reference);
+        if (!resolved) {
+            throw new Error("这个外部素材缺少有效标识，请重新从外部素材库选择");
+        }
+        return {
+            kind: "external",
+            key: resolved.key,
+            mentionToken: canvasExternalAssetMentionToken(resolved.key),
+            snapshot: resolved.snapshot,
+        };
+    }
+    throw new Error("这个素材还没有保存到工作区，请先保存素材");
+}
+
+export function resolveAssistantExternalChatReferences(
+    text: string,
+    externalReferences: Record<string, ProviderExternalAssetSnapshot> = {},
+): { ok: true; references: AssistantExternalChatReference[] } | { ok: false; error: string } {
+    const mentionedIds = referencedExternalAssetIdsInPrompt(text);
+    if (!mentionedIds.length) return { ok: true, references: [] };
+    const references: AssistantExternalChatReference[] = [];
+    for (const rawId of mentionedIds) {
+        const key = stripExternalAssetPrefix(rawId.trim());
+        const canonicalId = key ? `external:${key}` : "";
+        if (!isValidCanonicalExternalAssetId(canonicalId)) {
+            return { ok: false, error: `引用的外部素材标识无效（${rawId}），请重新通过 @ 菜单选择外部素材后再发送。` };
+        }
+        const snapshot = externalReferences[key] || externalReferences[canonicalId] || getExternalAssetSnapshot(key);
+        if (!snapshot) {
+            return { ok: false, error: `引用的外部素材（${key}）缺少有效快照，请重新通过 @ 菜单选择外部素材后再发送。` };
+        }
+        if (snapshot.kind !== "image" && snapshot.kind !== "video" && snapshot.kind !== "audio") {
+            return { ok: false, error: `引用的外部素材「${snapshot.title || key}」类型不受支持，请重新选择后再发送。` };
+        }
+        const providerAsset = normalizeProviderExternalAssetRef(snapshot.providerAsset);
+        if (!providerAsset || !parseExternalAssetScheme(providerAsset.uri)) {
+            return { ok: false, error: `引用的外部素材「${snapshot.title || key}」缺少有效的外部素材标识，请重新通过 @ 菜单选择后再发送。` };
+        }
+        references.push({
+            kind: "external",
+            id: canonicalId,
+            externalAsset: {
+                ...snapshot,
+                id: canonicalId,
+                title: (snapshot.title || key).trim(),
+                kind: snapshot.kind,
+                providerAsset,
+            },
+        });
+    }
+    return { ok: true, references };
+}
+
+export function attachmentFromCanvasReference(reference: CanvasResourceReference): AssistantAttachment {
+    const resolved = resolveCanvasReferenceForAssistant(reference);
+    if (resolved.kind !== "attachment") {
+        throw new Error("请通过外部素材引用使用该渠道素材");
+    }
+    return resolved.attachment;
 }
 const drafts = localforage.createInstance({ name: "beeftv-assistant-input", storeName: "drafts" });
 const draftWrites = new Map<string, Promise<unknown>>();
 export type AssistantInputDraft = { text: string; attachments: AssistantAttachment[]; skills: AssistantSkillSelection[];
+    externalReferences?: Record<string, ProviderExternalAssetSnapshot>;
+    requestedSkillId?: string;
+    template?: { prompt: string; starterId?: string; skillId?: string };
+    automaticSkillId?: string;
     resultSelection?: { sessionId: string; nodeIds: string[] } | null };
 export async function readAssistantInputDraft(canvasId: string) {
     const key = `${getActiveUserScope()}:${canvasId}`;

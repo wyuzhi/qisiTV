@@ -77,7 +77,7 @@ func TestBindTaskOutputReconcilesUnboundStoredMediaNodes(t *testing.T) {
 			"nodes":[
 				{"id":"ref-slot","type":"image","metadata":{"storageKey":"resource:res-ref","content":"/api/resources/res-ref/file"}},
 				{"id":"batch-root","type":"image","metadata":{"isBatchRoot":true,"primaryImageId":"ref-slot","storageKey":"resource:res-ref","content":"/api/resources/res-ref/file"}},
-				{"id":"video-node","type":"video","metadata":{"taskId":"task-seedance","status":"loading","taskOutcome":{"phase":"running","regenerate":"blocked","reason":"task_running"},"taskOutcomeSource":"canvas_task","generationFailure":"previous","generationPreflightError":"preflight","content":"/api/resources/res-old-video/file","storageKey":"resource:res-old-video","assetId":"asset-old-video","videoPreview":{"content":"/api/resources/res-ref/file","storageKey":"resource:res-ref"},"previewContent":"/api/resources/res-ref/file","durationMs":9000,"hasAudio":true}}
+				{"id":"video-node","type":"video","metadata":{"taskId":"task-seedance","status":"loading","providerAsset":{"uri":"asset://stale-external-video","protocols":["volcengine-ark-video"]},"taskOutcome":{"phase":"running","regenerate":"blocked","reason":"task_running"},"taskOutcomeSource":"canvas_task","generationFailure":"previous","generationPreflightError":"preflight","content":"/api/resources/res-old-video/file","storageKey":"resource:res-old-video","assetId":"asset-old-video","videoPreview":{"content":"/api/resources/res-ref/file","storageKey":"resource:res-ref"},"previewContent":"/api/resources/res-ref/file","durationMs":9000,"hasAudio":true}}
 			],
 			"connections":[]
 		}`,
@@ -118,6 +118,9 @@ func TestBindTaskOutputReconcilesUnboundStoredMediaNodes(t *testing.T) {
 		t.Fatalf("alsoChanged = %#v, want %#v", result.AlsoChanged, wantChanged)
 	}
 	meta := nodeMetadata(result.Node)
+	if _, staleProvider := meta["providerAsset"]; staleProvider {
+		t.Fatalf("expected binding local task output to delete stale providerAsset, got %#v", meta["providerAsset"])
+	}
 	if nodeString(meta, "storageKey") != "resource:res-video" || nodeString(meta, "content") != "/api/resources/res-video/file" {
 		t.Fatalf("new video did not replace retained media: %+v", meta)
 	}

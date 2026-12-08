@@ -14,8 +14,10 @@ import {
     interpolateDirectorTransform,
     ungroupDirectorObjects,
 } from "@/lib/canvas/director/director-scene";
+import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
+import { buildDirectorSceneImageAssets } from "@/lib/canvas/director/director-scene-image-sources";
 import { resolveDirectorSceneSelection, searchDirectorSceneItems } from "@/lib/canvas/director/director-scene-search";
-import { useAssetStore, type ImageAsset, type ModelAsset } from "@/stores/use-asset-store";
+import { useAssetStore, type ModelAsset } from "@/stores/use-asset-store";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { DirectorHumanoidBone, DirectorLight, DirectorObject, DirectorShot } from "@/types/director";
 import type { DirectorWorkbenchSession } from "./use-director-workbench-session";
@@ -55,9 +57,19 @@ export function useDirectorWorkbenchSceneActions({
             ? current : next);
     }, []);
 
-    const assets = useAssetStore((state) => state.assets);
+    const personalAssets = usePersonalAssetLibrary(true);
+    const storeAssets = useAssetStore((state) => state.assets);
+    const assets = useMemo(() => {
+        if (!personalAssets.length) return storeAssets.filter((asset) => asset.status !== "archived");
+        if (!storeAssets.length) return personalAssets;
+        const merged = new Map(personalAssets.map((asset) => [asset.id, asset]));
+        for (const asset of storeAssets) {
+            if (asset.status !== "archived" && !merged.has(asset.id)) merged.set(asset.id, asset);
+        }
+        return [...merged.values()];
+    }, [personalAssets, storeAssets]);
     const modelAssets = useMemo(() => assets.filter((asset): asset is ModelAsset => asset.kind === "model"), [assets]);
-    const imageAssets = useMemo(() => assets.filter((asset): asset is ImageAsset => asset.kind === "image"), [assets]);
+    const imageAssets = useMemo(() => buildDirectorSceneImageAssets(assets), [assets]);
 
     const selectedSceneObjects = useMemo(() => draft?.objects.filter((object) => sceneSelection.includes(object.id)) || [], [draft, sceneSelection]);
     const viewportSelectedObjectIds = useMemo(() => sceneSelection.length === selectedSceneObjects.length ? sceneSelection : selectedObjectId ? [selectedObjectId] : [], [sceneSelection, selectedObjectId, selectedSceneObjects.length]);

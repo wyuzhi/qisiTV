@@ -52,10 +52,11 @@ func (r *Repository) UpsertTaskEffect(effect model.TaskEffect) error {
 }
 
 func (r *Repository) MarkTaskEffectSettled(userID, taskID, kind, canvasID, nodeID string, outputIndex int, conversationID, messageID string) error {
-	return r.UpsertTaskEffect(model.TaskEffect{
+	cleanKind := strings.TrimSpace(kind)
+	err := r.UpsertTaskEffect(model.TaskEffect{
 		UserID:         strings.TrimSpace(userID),
 		TaskID:         strings.TrimSpace(taskID),
-		Kind:           strings.TrimSpace(kind),
+		Kind:           cleanKind,
 		CanvasID:       strings.TrimSpace(canvasID),
 		NodeID:         strings.TrimSpace(nodeID),
 		OutputIndex:    outputIndex,
@@ -64,6 +65,10 @@ func (r *Repository) MarkTaskEffectSettled(userID, taskID, kind, canvasID, nodeI
 		Status:         model.TaskEffectStatusSettled,
 		Reason:         "",
 	})
+	if err == nil && cleanKind == model.TaskEffectKindDeliverySettled && !r.HoldsTransaction() {
+		r.notifyTaskChanged(taskID)
+	}
+	return err
 }
 
 func (r *Repository) MarkTaskEffectRefused(userID, taskID, kind, canvasID, nodeID string, outputIndex int, reason string, refusedRevision int64) error {

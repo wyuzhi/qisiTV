@@ -8,8 +8,6 @@ import type { CanvasWheelBehavior } from "../../src/lib/canvas/canvas-wheel";
 export function mountCanvasAppearanceHarness(root: HTMLElement) {
     function Harness() {
         const [wheelBehavior, setWheelBehavior] = useState<CanvasWheelBehavior>("auto");
-        const [snapToGrid, setSnapToGrid] = useState(false);
-        const [showConnections, setShowConnections] = useState(true);
         const containerRef = useRef<HTMLDivElement>(null);
         const [viewport, setViewport] = useState({ x: 0, y: 0, k: 1 });
         // 和画布页一样：设置面板改的值直接交给画布，验证「点设置 → 滚轮手感变化」整条路径。
@@ -23,10 +21,6 @@ export function mountCanvasAppearanceHarness(root: HTMLElement) {
                 onAppearanceChange={() => {}}
                 onSaveAppearanceDefault={() => {}}
                 onBackgroundModeChange={() => {}}
-                snapToGrid={snapToGrid}
-                onSnapToGridChange={setSnapToGrid}
-                showConnections={showConnections}
-                onShowConnectionsChange={setShowConnections}
                 wheelBehavior={wheelBehavior}
                 onWheelBehaviorChange={(value) => {
                     setWheelBehavior(value);

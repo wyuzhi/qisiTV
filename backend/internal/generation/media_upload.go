@@ -11,6 +11,7 @@ import (
 
 	"qisitv/backend/internal/beeftv"
 	"qisitv/backend/internal/playback"
+	"qisitv/backend/internal/protocol"
 )
 
 const (
@@ -52,7 +53,8 @@ type BeefTVSeedanceUploadPart = beeftv.UploadPart
 // Managed uploads must finish before dispatch. Storage failures never send the
 // same large bytes back through the gateway as an inline generation request.
 func PrepareBeefTVVideoReferences(ctx context.Context, config Config, input *Input, read BeefTVSeedanceMediaReader) error {
-	if input == nil || (input.Mode != "" && input.Mode != "video" && input.Upscale == nil) || (!managedConnection(config) && !IsBeefTVVideoConfig(ctx, config)) {
+	managedTextAV := input != nil && input.Mode == "text" && (len(input.ReferenceVideos) > 0 || len(input.ReferenceAudios) > 0) && managedConnection(config)
+	if input == nil || (input.Mode != "" && input.Mode != "video" && input.Upscale == nil && !managedTextAV) || (!managedConnection(config) && !IsBeefTVVideoConfig(ctx, config)) {
 		return nil
 	}
 	runtime, _ := RuntimeFromContext(ctx)
@@ -60,14 +62,20 @@ func PrepareBeefTVVideoReferences(ctx context.Context, config Config, input *Inp
 		read = ReadBeefTVSeedanceInlineMedia
 	}
 	for _, group := range BeefTVSeedanceMediaGroups(input) {
+		if managedTextAV && group.kind == "image" {
+			continue
+		}
 		for index := range group.items {
 			media := &group.items[index]
-			if strings.HasPrefix(media.URL, "asset://") {
-				if managedConnection(config) || requiresBeefTVHTTPReferences(ctx, config) {
+			if managedTextAV && media.StorageKey == "" && IsPublicMediaURL(media.URL) {
+				continue
+			}
+			if scheme := protocol.CustomMediaURIScheme(media.URL); scheme != "" {
+				if managedConnection(config) || requiresBeefTVHTTPReferences(ctx, config) || !protocol.MatchesPassthroughMediaURI(media.URL, []string{"asset"}) {
 					return RequestPreparationError{Cause: PreparationUserError{
 						Category: CategoryInputInaccessible,
-						Reason:   "当前模型需要可访问的参考素材链接，本次尚未开始生成",
-						Action:   "请重新导入参考素材后重试",
+						Reason:   fmt.Sprintf("当前模型不支持外部素材标识（%s://），本次尚未开始生成", scheme),
+						Action:   "请切回对应渠道的模型，或改用本地参考素材后重试",
 					}}
 				}
 				continue
@@ -128,6 +136,9 @@ func PrepareBeefTVVideoReferences(ctx context.Context, config Config, input *Inp
 					ref.MaxBytes = toolMax
 					ref.Purpose = beeftv.UploadPurposeMediaTool
 				}
+			}
+			if managedTextAV && ref.MaxBytes <= 0 {
+				ref.MaxBytes = BeefTVSeedanceKindMaxBytes(group.kind)
 			}
 			if ref.MaxBytes > 0 && ref.Bytes > ref.MaxBytes {
 				return RequestPreparationError{Cause: PreparationUserError{

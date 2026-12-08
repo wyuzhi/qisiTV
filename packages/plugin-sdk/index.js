@@ -18,6 +18,8 @@ export const BEEFTV_SLOTS = Object.freeze([
   "pluginCenter.section",
   "project.view",
   "assistant.toolCard",
+  "timeline.toolbar",
+  "timeline.export",
 ]);
 
 export const BEEFTV_EVENTS = Object.freeze([

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { budgetError, createLifetimeBudget, createTurnBudget, lifetimeBudgetEnabled, spendLifetimeRequest,
   spendModelRequest, spendToolStep } from "./request-budget.mjs";
 
+const turnRoutesSource = readFileSync(new URL("./turn-routes.mjs", import.meta.url), "utf8");
 const serverSource = readFileSync(new URL("./server.mjs", import.meta.url), "utf8");
 const bridgeSource = readFileSync(new URL("./operation-bridge.mjs", import.meta.url), "utf8");
 
@@ -93,6 +94,6 @@ describe("server 接线", () => {
 
     test("Chat 信封里的引用进入模型上下文", () => {
         // Durable 路径把整封 Chat 信封交给 turnContextPrefix：选中对象与引用都在其中。
-        expect(serverSource).toContain("turnContextPrefix(body)");
+        expect(turnRoutesSource).toContain("turnContextPrefix(body)");
     });
 });

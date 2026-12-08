@@ -245,7 +245,11 @@ afterAll(async () => {
 });
 
 test("viewer keyboard navigation does not steal ArrowLeft from compare slider and aligns mismatched aspect-ratio clips", async () => {
-    await new Promise((r) => setTimeout(r, 300));
+    await page.waitForFunction(() => {
+        const history = window.__viewerHarness?.getNode().metadata?.imageHistory;
+        const filmstrip = document.querySelectorAll("[data-testid^='canvas-image-filmstrip-item-']");
+        return filmstrip.length === 4 && history?.some((entry) => entry.id === "task-v0:0");
+    }, undefined, { timeout: 5000 });
     const settled = await page.evaluate(() => ({
         filmstripCount: document.querySelectorAll("[data-testid^='canvas-image-filmstrip-item-']").length,
         persistedIds: (window.__viewerHarness?.getNode().metadata?.imageHistory || []).map((entry) => entry.id),

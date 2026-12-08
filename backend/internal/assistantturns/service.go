@@ -149,11 +149,13 @@ func (s *Service) Begin(userID, canvasID, turnID string, input Input) (int64, er
 			ReferencedAssetIDs:    uniqueSorted(input.AssetIDs),
 			ReferencedCanvasIDs:   uniqueSorted(input.CanvasIDs),
 			ReferencedResourceIDs: uniqueSorted(input.ResourceIDs),
+			ExternalAssets:        NormalizeExternalAssetRefs(input.ExternalAssets),
 			AssociatedAssetIDs:    associatedAssets,
 			AssociatedTaskIDs:     associatedTasks,
 			SkillPins:             SortedSkillPins(input.SkillPins),
 		}
-		inserted, insErr := s.store.Insert(tx, recordToModel(rec, s.now()))
+		now := s.now()
+		inserted, insErr := s.store.Insert(tx, recordToModel(rec, now))
 		if insErr != nil {
 			return insErr
 		}
@@ -209,11 +211,21 @@ func (s *Service) ScopeForHost(userID, turnID string) (Scope, bool, error) {
 		return Scope{}, false, err
 	}
 	taskIDs := append([]string{}, rec.AssociatedTaskIDs...)
+	receiptAssetIDs := []string{}
 	receipts, err := s.store.SucceededByTurn(nil, rec.UserID, rec.TurnID)
 	if err != nil {
 		return Scope{}, false, err
 	}
 	for _, receipt := range receipts {
+		if receipt.Op == "asset.entity.upsert" {
+			var result struct {
+				AssetID string `json:"assetId"`
+			}
+			if json.Unmarshal([]byte(receipt.ResultJSON), &result) == nil && strings.TrimSpace(result.AssetID) != "" {
+				receiptAssetIDs = append(receiptAssetIDs, strings.TrimSpace(result.AssetID))
+			}
+			continue
+		}
 		if receipt.Op != "canvas.timeline.render" &&
 			receipt.Op != "canvas.generation.submit" &&
 			receipt.Op != "canvas.generation.regenerate" &&
@@ -263,12 +275,17 @@ func (s *Service) ScopeForHost(userID, turnID string) (Scope, bool, error) {
 	if err != nil {
 		return Scope{}, false, err
 	}
+	sessionExternals, err := loadSessionExternalAssets(s.store.DB(), rec)
+	if err != nil {
+		return Scope{}, false, err
+	}
 	return Scope{
 		PermissionMode:   Mode(rec.PermissionMode),
 		CanvasID:         rec.CanvasID,
-		AssetIDs:         uniqueSorted(append(append([]string{}, rec.ReferencedAssetIDs...), rec.AssociatedAssetIDs...)),
+		AssetIDs:         uniqueSorted(append(append(append([]string{}, rec.ReferencedAssetIDs...), rec.AssociatedAssetIDs...), receiptAssetIDs...)),
 		CanvasIDs:        uniqueSorted(rec.ReferencedCanvasIDs),
 		ResourceIDs:      uniqueSorted(append(append([]string{}, rec.ReferencedResourceIDs...), sessionResources...)),
+		ExternalAssets:   NormalizeExternalAssetRefs(append(sessionExternals, rec.ExternalAssets...)),
 		TaskIDs:          uniqueSorted(taskIDs),
 		SkillPins:        SortedSkillPins(rec.SkillPins),
 		ActiveSkillPins:  activePins,

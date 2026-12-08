@@ -3,19 +3,21 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 describe("模型 Logo 选择器", () => {
-    test("使用 Vite 可识别的直接 glob 并包含前台模型 Logo 数据源", () => {
+    test("使用按需精选图标清单避免全量通配符打包且每个图标源码存在", () => {
         const source = readFileSync(resolve(import.meta.dir, "../src/components/model-logo.tsx"), "utf8");
-        const toc = JSON.parse(readFileSync(resolve(import.meta.dir, "../node_modules/@lobehub/icons/es/toc.json"), "utf8")) as Array<{ group: string; id: string }>;
-        const options = toc.filter((item) => item.group === "model" || item.group === "provider" || item.group === "application");
+        const iconPaths = [...source.matchAll(/@lobehub\/icons\/es\/([^/"]+)\/components\/Mono/g)].map((match) => match[1]!);
 
-        expect(source).toContain('import.meta.glob("../../node_modules/@lobehub/icons/es/*/components/Mono.js"');
-        expect(source).not.toContain("import.meta.glob?.(");
-        expect(source).toContain('"Bun" in globalThis');
-        expect(source).not.toContain("typeof import.meta.glob");
-        expect(options.length).toBeGreaterThan(300);
-        expect(options.some((item) => item.id === "OpenAI")).toBe(true);
-        expect(options.some((item) => item.id === "AgnesAI")).toBe(true);
-        expect(existsSync(resolve(import.meta.dir, "../node_modules/@lobehub/icons/es/OpenAI/components/Mono.js"))).toBe(true);
-        expect(existsSync(resolve(import.meta.dir, "../node_modules/@lobehub/icons/es/AgnesAI/components/Mono.js"))).toBe(true);
+        expect(source).not.toContain("import.meta.glob");
+        expect(iconPaths.length).toBeGreaterThanOrEqual(50);
+        expect(iconPaths).toContain("OpenAI");
+        expect(iconPaths).toContain("Anthropic");
+        expect(iconPaths).toContain("Gemini");
+        expect(iconPaths).toContain("DeepSeek");
+        expect(iconPaths).toContain("Qwen");
+        expect(iconPaths).toContain("Doubao");
+        expect(iconPaths).toContain("Kling");
+        for (const iconId of iconPaths) {
+            expect(existsSync(resolve(import.meta.dir, `../node_modules/@lobehub/icons/es/${iconId}/components/Mono.js`))).toBe(true);
+        }
     });
 });

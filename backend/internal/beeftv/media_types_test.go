@@ -72,3 +72,49 @@ func TestManagedMediaRejectsUnadvertisedTypeBeforePost(t *testing.T) {
 		})
 	}
 }
+
+func TestMediaCapabilityPreservesLabelsOutputFormatsAndMultiCapabilityClassification(t *testing.T) {
+	raw := `{
+		"operations":["synthesize"],
+		"options":["voice","speed"],
+		"reference_kinds":["image","audio"],
+		"max_outputs":1,
+		"output_formats":["mp3","wav"],
+		"controls":{
+			"voice":{"type":"string","enum":["auto","v1"],"labels":{"auto":"自动","v1":"音色一"},"default":"auto"}
+		}
+	}`
+	var cap MediaCapability
+	if err := json.Unmarshal([]byte(raw), &cap); err != nil {
+		t.Fatalf("unmarshal MediaCapability: %v", err)
+	}
+	if len(cap.OutputFormats) != 2 || cap.OutputFormats[1] != "wav" {
+		t.Fatalf("unexpected output_formats: %#v", cap.OutputFormats)
+	}
+	if cap.Controls["voice"].Labels["v1"] != "音色一" {
+		t.Fatalf("unexpected voice labels: %#v", cap.Controls["voice"].Labels)
+	}
+
+	// Dedicated tool clears generation; multi-capability model with generic synthesize stays selectable.
+	dedicated := CatalogModel{
+		ID:                       "opaque-stem",
+		MediaCapabilitiesVersion: "v1",
+		MediaCapabilities: map[string]MediaCapability{
+			"audio": {Operations: []string{"stem_separation"}},
+		},
+	}
+	if !catalogClearsGeneration(dedicated) {
+		t.Fatalf("expected dedicated stem_separation tool to clear generation")
+	}
+	multi := CatalogModel{
+		ID:                       "opaque-multi",
+		MediaCapabilitiesVersion: "v1",
+		MediaCapabilities: map[string]MediaCapability{
+			"audio":   {Operations: []string{"synthesize"}},
+			"upscale": {Operations: []string{"upscale"}},
+		},
+	}
+	if catalogClearsGeneration(multi) {
+		t.Fatalf("expected multi-capability model with synthesize + upscale NOT to clear generation")
+	}
+}

@@ -1,4 +1,6 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+
+import { publishCanvasFocusMode } from "@/components/layout/workspace-sidebar-state";
 
 const FOCUS_MODE_KEY = "canvas-focus-mode-v2";
 
@@ -13,6 +15,11 @@ function readInitialPreference(): boolean {
 export function useFocusMode() {
     const [userPreference, setUserPreference] = useState<boolean>(readInitialPreference);
     const focusMode = userPreference;
+
+    useEffect(() => {
+        publishCanvasFocusMode(focusMode);
+        return () => publishCanvasFocusMode(false);
+    }, [focusMode]);
 
     const persist = useCallback((next: boolean) => {
         setUserPreference(next);

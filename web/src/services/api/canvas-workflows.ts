@@ -2,11 +2,37 @@ import { http, type HttpRequestConfig } from "./request";
 
 export type WorkflowMediaType = "image" | "video" | "audio" | "text";
 export type WorkflowNodeRole = "input" | "constant" | "operation" | "generation" | "depth";
+export type WorkflowModelOptionCapabilities = {
+    image?: {
+        size?: { parameter?: string; values?: string[]; default?: string; allowCustom?: boolean; presets?: Array<{ size?: string }> };
+        quality?: { supported?: boolean; values?: string[]; default?: string };
+        maxOutputs?: number;
+    };
+    video?: {
+        ratios?: string[];
+        resolutions?: string[];
+        defaultRatio?: string;
+        defaultResolution?: string;
+        durationSupported?: boolean;
+        duration?: {
+            continuous?: boolean;
+            fractionalMin?: number;
+            selection: "range" | "enum";
+            min?: number;
+            max?: number;
+            step?: number;
+            values?: number[];
+            default: number;
+        };
+        references?: { maxVideos?: number; maxVideoTotalDurationSeconds?: number };
+    };
+};
+
 export type WorkflowOperation = {
     unavailableReason?: string;
     id: string; version: number; name: string; outputType: WorkflowMediaType;
     inputs: Array<{ id: string; label: string; mediaType: WorkflowMediaType; required: boolean; multiple: boolean }>;
-    fields: Array<{ key: string; label: string; type: string; min?: number; max?: number; options?: Array<{ label: string; value: string; capabilities?: { video?: { ratios?: string[]; resolutions?: string[]; defaultRatio?: string; defaultResolution?: string; references?: { maxVideos?: number; maxVideoTotalDurationSeconds?: number } } } }> }>;
+    fields: Array<{ key: string; label: string; type: string; min?: number; max?: number; options?: Array<{ label: string; value: string; capabilities?: WorkflowModelOptionCapabilities }> }>;
 };
 export type WorkflowValue = { resourceId?: string; text?: string };
 export type WorkflowNode = WorkflowValue & {

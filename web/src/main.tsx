@@ -1,5 +1,3 @@
-import "@fontsource-variable/inter";
-import "@fontsource-variable/jetbrains-mono";
 import { startCheckedWorkspace } from "@/services/diagnostics/startup-preflight";
 import { isEngineWebsite, isWebsiteWorkspace, rememberWebsiteMode } from "@/services/browser-workspace";
 import { setActiveUserScope } from "@/lib/user-scope";

@@ -160,7 +160,7 @@ export function useDirectorWorkbenchEditing({
         selectSceneItem,
         addObject,
     } = sceneActions;
-    const { modelInputRef } = media;
+    const { openModelUpload } = media;
     const shortcutsPaused = media.panoramaAIOpen || media.panoramaHistoryOpen;
     const { message } = App.useApp();
     const [drawingActorId, setDrawingActorId] = useState<string | null>(null);
@@ -260,7 +260,7 @@ export function useDirectorWorkbenchEditing({
         { type: "divider" },
         { key: "actor", icon: <UserRound className="size-3.5" />, label: "演员", onClick: ({ domEvent }) => { addActor(); releaseDirectorFocusAfterPointer({ detail: domEvent.detail, currentTarget: document.activeElement as HTMLElement }); } },
         { key: "cylinder", icon: <Cuboid className="size-3.5" />, label: "圆柱", onClick: ({ domEvent }) => { addPrimitive("cylinder", "圆柱"); releaseDirectorFocusAfterPointer({ detail: domEvent.detail, currentTarget: document.activeElement as HTMLElement }); } },
-        { key: "model", icon: <FileUp className="size-3.5" />, label: "导入 GLB / 上传模型", onClick: ({ domEvent }) => { modelInputRef.current?.click(); releaseDirectorFocusAfterPointer({ detail: domEvent.detail, currentTarget: document.activeElement as HTMLElement }); } },
+        { key: "model", icon: <FileUp className="size-3.5" />, label: "导入 GLB / 上传模型", onClick: ({ domEvent }) => { openModelUpload(); releaseDirectorFocusAfterPointer({ detail: domEvent.detail, currentTarget: document.activeElement as HTMLElement | null }); } },
     ];
 
     const addShot = () => {

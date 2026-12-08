@@ -2,13 +2,21 @@ import { describe, expect, test } from "bun:test";
 
 import {
     applyInlineVideoTrimMetadata,
+    buildInlineVideoSegmentPlacement,
     formatInlineVideoTrimDuration,
     formatInlineVideoTrimDurationInput,
     formatInlineVideoTrimPoint,
+    inlineVideoSplitRanges,
     inlineVideoTrimKeyboardStepMs,
+    insertInlineVideoSplitPoint,
+    moveInlineVideoSplitPoint,
     moveInlineVideoTrimRange,
+    normalizeInlineVideoSplitPoints,
     normalizeInlineVideoTrimRange,
     parseInlineVideoTrimTimeMs,
+    removeInlineVideoSplitPoint,
+    seedInlineVideoSplitPointsFromRange,
+    snapInlineVideoSplitPointMs,
     snapInlineVideoTrimHandleMs,
     updateInlineVideoTrimDuration,
     updateInlineVideoTrimEnd,
@@ -129,5 +137,63 @@ describe("inline video trim metadata", () => {
                 naturalHeight: 1080,
             },
         });
+    });
+});
+
+describe("inline video split points and batch export", () => {
+    test("splits a 30s clip at 15s into front and back 15s segments, and supports multi-cut splits", () => {
+        expect(inlineVideoSplitRanges([15_000], 30_000)).toEqual([
+            { startMs: 0, endMs: 15_000 },
+            { startMs: 15_000, endMs: 30_000 },
+        ]);
+        expect(inlineVideoSplitRanges([20_000, 10_000], 30_000)).toEqual([
+            { startMs: 0, endMs: 10_000 },
+            { startMs: 10_000, endMs: 20_000 },
+            { startMs: 20_000, endMs: 30_000 },
+        ]);
+        expect(inlineVideoSplitRanges([], 30_000)).toEqual([]);
+        expect(normalizeInlineVideoSplitPoints([40, 15_000, 15_050, 29_980], 30_000)).toEqual([15_000]);
+    });
+
+    test("inserts, moves without crossing neighbors, removes, and seeds split points from trim range", () => {
+        const first = insertInlineVideoSplitPoint([], 15_000, 30_000);
+        expect(first).toEqual({ pointsMs: [15_000], addedMs: 15_000 });
+        expect(insertInlineVideoSplitPoint(first.pointsMs, 15_040, 30_000)).toEqual({
+            pointsMs: [15_000],
+            addedMs: null,
+            reason: "too_close",
+        });
+
+        const second = insertInlineVideoSplitPoint(first.pointsMs, 22_000, 30_000);
+        expect(second.pointsMs).toEqual([15_000, 22_000]);
+        // Moving point 0 past point 1 clamps cleanly at point 1 - 100ms.
+        expect(moveInlineVideoSplitPoint(second.pointsMs, 0, 25_000, 30_000)).toEqual([21_900, 22_000]);
+        expect(removeInlineVideoSplitPoint(second.pointsMs, 0)).toEqual([22_000]);
+
+        // Switching from trim (0–15s on 30s video) seeds the 15s cut point automatically.
+        expect(seedInlineVideoSplitPointsFromRange({ startMs: 0, endMs: 15_000 }, 30_000)).toEqual([15_000]);
+        expect(seedInlineVideoSplitPointsFromRange({ startMs: 5_000, endMs: 20_000 }, 30_000)).toEqual([5_000, 20_000]);
+        expect(seedInlineVideoSplitPointsFromRange({ startMs: 0, endMs: 30_000 }, 30_000)).toEqual([]);
+    });
+
+    test("snaps split marker softly to midpoint and whole seconds unless Shift/Alt disables snap", () => {
+        expect(snapInlineVideoSplitPointMs(14_960, [], -1, 30_000, 300)).toEqual({ valueMs: 15_000, snapped: true });
+        expect(snapInlineVideoSplitPointMs(14_960, [], -1, 30_000, 300, { disableSnap: true })).toEqual({ valueMs: 14_960, snapped: false });
+    });
+
+    test("places split video nodes vertically without overlap and preserves trim placement for single clip", () => {
+        const source = { position: { x: 100, y: 200 }, width: 320, height: 180, title: "海滩素材" };
+        const first = buildInlineVideoSegmentPlacement(source, 0, 2, 0, true, { startMs: 0, endMs: 15_000 });
+        const second = buildInlineVideoSegmentPlacement(source, 1, 2, 0, true, { startMs: 15_000, endMs: 30_000 });
+
+        expect(first.title).toBe("海滩素材 · 片段 1");
+        expect(second.title).toBe("海滩素材 · 片段 2");
+        expect(first.position).toEqual({ x: 516, y: 200 });
+        expect(second.position).toEqual({ x: 516, y: 444 });
+        expect(second.position.y).toBeGreaterThanOrEqual(first.position.y + source.height);
+
+        const singleTrim = buildInlineVideoSegmentPlacement(source, 0, 1, 1, false, { startMs: 0, endMs: 15_000 });
+        expect(singleTrim.title).toBe("海滩素材 · 剪辑片段");
+        expect(singleTrim.position).toEqual({ x: 516, y: 248 });
     });
 });

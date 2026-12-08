@@ -287,7 +287,237 @@ func LookupOrderForApprovalInDB(db *gorm.DB, userID, proposalID string) (*Genera
 	if existing == nil {
 		return nil, NotFound("generation_order_not_found", "生成单不存在: "+proposalID)
 	}
+	if existing.Status == GenerationOrderDismissed {
+		return nil, Conflict("generation_order_dismissed", "该生成方案已取消，请让助手重新提出方案", nil)
+	}
 	return existing, nil
+}
+
+// SupersedePendingGenerationOrdersInTx marks older pending generation orders on
+// the same canvas and caller kind as dismissed when a newer proposal replaces them.
+func SupersedePendingGenerationOrdersInTx(tx *gorm.DB, userID, canvasID string, callerKind CallerKind, excludeProposalID string) error {
+	cleanUser := strings.TrimSpace(userID)
+	cleanCanvas := strings.TrimSpace(canvasID)
+	if tx == nil || cleanUser == "" || cleanCanvas == "" {
+		return nil
+	}
+	var rows []model.AgentOpRecord
+	if err := tx.Where("user_id = ? AND op = ? AND payload_hash = ? AND status = ?",
+		cleanUser, generationOrderOpName, cleanCanvas, "order:"+string(GenerationOrderPending)).
+		Find(&rows).Error; err != nil {
+		return AsError(err)
+	}
+	excludeOpID := ""
+	if trimmed := strings.TrimSpace(excludeProposalID); trimmed != "" {
+		excludeOpID = generationOrderOpID(trimmed)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	for _, row := range rows {
+		if excludeOpID != "" && row.OpID == excludeOpID {
+			continue
+		}
+		var order GenerationOrder
+		if json.Unmarshal([]byte(row.ResultJSON), &order) != nil {
+			continue
+		}
+		if callerKind != "" && order.CallerKind != "" && order.CallerKind != callerKind {
+			continue
+		}
+		order.Status = GenerationOrderDismissed
+		order.DismissedReason = "superseded"
+		order.UpdatedAt = now
+		encoded, err := json.Marshal(order)
+		if err != nil {
+			continue
+		}
+		if err := tx.Model(&model.AgentOpRecord{}).
+			Where("user_id = ? AND op_id = ? AND status = ?", row.UserID, row.OpID, "order:"+string(GenerationOrderPending)).
+			Updates(map[string]any{
+				"status":      "order:" + string(GenerationOrderDismissed),
+				"result_json": string(encoded),
+			}).Error; err != nil {
+			return AsError(err)
+		}
+	}
+	return nil
+}
+
+// DismissGenerationOrderInTx persists owner rejection/dismissal of a pending
+// generation order so it no longer appears across windows or after reload.
+func DismissGenerationOrderInTx(tx *gorm.DB, userID, proposalID, reason string) (*GenerationOrder, error) {
+	if tx == nil || strings.TrimSpace(proposalID) == "" {
+		return nil, InvalidArg("missing_proposal_id", "proposalId 必填")
+	}
+	existing, err := LookupGenerationOrderInTx(tx, userID, proposalID)
+	if err != nil {
+		return nil, AsError(err)
+	}
+	if existing == nil {
+		return nil, NotFound("generation_order_not_found", "生成单不存在: "+proposalID)
+	}
+	if existing.Status == GenerationOrderSubmitted {
+		return nil, Conflict("generation_order_already_submitted", "该生成方案已提交，无法取消", nil)
+	}
+	if existing.Status == GenerationOrderDismissed {
+		return existing, nil
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	existing.Status = GenerationOrderDismissed
+	existing.DismissedReason = strings.TrimSpace(reason)
+	existing.UpdatedAt = now
+	if err := UpsertGenerationOrderInTx(tx, userID, *existing); err != nil {
+		return nil, AsError(err)
+	}
+	return existing, nil
+}
+
+func generationOrderIsExpired(order *GenerationOrder, now time.Time) bool {
+	if order == nil || strings.TrimSpace(order.CreatedAt) == "" {
+		return false
+	}
+	created, err := time.Parse(time.RFC3339, strings.TrimSpace(order.CreatedAt))
+	if err != nil {
+		return false
+	}
+	return now.Sub(created) > defaultApprovalTTL
+}
+
+// ListPendingGenerationOrdersInTx returns live pending generation orders whose
+// owning assistant turn (if any) has not been undone or invalidated and whose TTL
+// has not expired. It enriches SessionID from the owning turn when available.
+func ListPendingGenerationOrdersInTx(db *gorm.DB, userID, canvasID string) ([]GenerationOrder, error) {
+	cleanUser := strings.TrimSpace(userID)
+	if db == nil || cleanUser == "" {
+		return []GenerationOrder{}, nil
+	}
+	q := db.Where("user_id = ? AND op = ? AND status = ?", cleanUser, generationOrderOpName, "order:"+string(GenerationOrderPending))
+	if c := strings.TrimSpace(canvasID); c != "" {
+		q = q.Where("payload_hash = ?", c)
+	}
+	var rows []model.AgentOpRecord
+	if err := q.Order("created_at DESC").Order("op_id DESC").Find(&rows).Error; err != nil {
+		return nil, AsError(err)
+	}
+	if len(rows) == 0 {
+		return []GenerationOrder{}, nil
+	}
+	now := time.Now().UTC()
+	turnCache := map[string]*model.AssistantTurn{}
+	out := make([]GenerationOrder, 0, len(rows))
+	for _, row := range rows {
+		var order GenerationOrder
+		if json.Unmarshal([]byte(row.ResultJSON), &order) != nil {
+			continue
+		}
+		if order.Status != GenerationOrderPending || generationOrderIsExpired(&order, now) {
+			continue
+		}
+		if tid := strings.TrimSpace(order.SourceTurnID); tid != "" {
+			turn, seen := turnCache[tid]
+			if !seen {
+				var loaded model.AssistantTurn
+				err := db.Select("turn_id, user_id, durable_session_id, undone, continuation_invalidated").
+					Where("turn_id = ? AND user_id = ?", tid, cleanUser).
+					First(&loaded).Error
+				if err == nil {
+					turn = &loaded
+				}
+				turnCache[tid] = turn
+			}
+			if turn == nil || turn.Undone || turn.ContinuationInvalidated {
+				continue
+			}
+			if strings.TrimSpace(order.SessionID) == "" && strings.TrimSpace(turn.DurableSessionID) != "" {
+				order.SessionID = strings.TrimSpace(turn.DurableSessionID)
+			}
+		}
+		out = append(out, order)
+	}
+	return out, nil
+}
+
+func generationOrderSummaryText(order GenerationOrder) string {
+	if note := strings.TrimSpace(order.Note); note != "" {
+		return note
+	}
+	if len(order.ProductionNodeIDs) > 0 {
+		return fmt.Sprintf("确认并制作整片（共 %d 项素材）", len(order.ProductionNodeIDs))
+	}
+	count := len(order.NodeIDs)
+	if count == 0 {
+		count = len(order.Targets)
+	}
+	modelSuffix := ""
+	if m := strings.TrimSpace(order.Model); m != "" {
+		modelSuffix = " · " + m
+	}
+	switch strings.ToLower(strings.TrimSpace(order.Kind)) {
+	case "image":
+		return fmt.Sprintf("生成 %d 张图片%s", max(count, 1), modelSuffix)
+	case "video":
+		return fmt.Sprintf("生成 %d 段视频%s", max(count, 1), modelSuffix)
+	case "audio":
+		return fmt.Sprintf("生成 %d 段音频%s", max(count, 1), modelSuffix)
+	default:
+		return fmt.Sprintf("生成 %d 项素材%s", max(count, 1), modelSuffix)
+	}
+}
+
+// ProjectGenerationOrderAsToolApproval projects a GenerationOrder into the
+// shared ToolApprovalRecord view consumed by active-summary and global approval triage.
+func ProjectGenerationOrderAsToolApproval(order GenerationOrder) ToolApprovalRecord {
+	kinds := make([]string, 0, 3)
+	seenKind := map[string]bool{}
+	for _, t := range order.Targets {
+		k := strings.ToLower(strings.TrimSpace(t.Kind))
+		if k != "" && k != "mixed" && !seenKind[k] {
+			seenKind[k] = true
+			kinds = append(kinds, k)
+		}
+	}
+	if len(kinds) == 0 {
+		if k := strings.ToLower(strings.TrimSpace(order.Kind)); k != "" && k != "mixed" {
+			kinds = append(kinds, k)
+		}
+	}
+	status := ToolApprovalStatusPending
+	decision := ""
+	switch order.Status {
+	case GenerationOrderSubmitted, GenerationOrderApproved:
+		status = ToolApprovalStatusApproved
+		decision = "approve"
+	case GenerationOrderDismissed:
+		status = ToolApprovalStatusRejected
+		decision = "reject"
+	}
+	nodeIDs := order.NodeIDs
+	if len(order.ProductionNodeIDs) > 0 {
+		nodeIDs = order.ProductionNodeIDs
+	}
+	kind := order.Kind
+	if len(kinds) == 1 {
+		kind = kinds[0]
+	}
+	return ToolApprovalRecord{
+		ProposalID:    order.ProposalID,
+		CanvasID:      order.CanvasID,
+		SessionID:     order.SessionID,
+		TurnID:        order.SourceTurnID,
+		ToolName:      "canvas.generation.propose",
+		OpName:        generationOrderOpName,
+		Kind:          kind,
+		Kinds:         kinds,
+		NodeIDs:       sortedUniqueStrings(nodeIDs),
+		Summary:       generationOrderSummaryText(order),
+		EstimatedCNY:  order.EstimatedCNY,
+		UnquotedCount: order.UnquotedCount,
+		Status:        status,
+		Decision:      decision,
+		ApprovedBy:    order.ApprovedBy,
+		RejectReason:  order.DismissedReason,
+		CreatedAt:     order.CreatedAt,
+		UpdatedAt:     order.UpdatedAt,
+	}
 }
 
 func ApproveExternalGenerationOrderInTx(tx *gorm.DB, domain Domain, userID, proposalID, approvedBy string) (any, error) {
@@ -297,6 +527,9 @@ func ApproveExternalGenerationOrderInTx(tx *gorm.DB, domain Domain, userID, prop
 	}
 	if order == nil {
 		return nil, NotFound("generation_order_not_found", "生成单不存在: "+proposalID)
+	}
+	if order.Status == GenerationOrderDismissed {
+		return nil, Conflict("generation_order_dismissed", "该生成方案已取消，请重新提出提议后再批准", nil)
 	}
 	if order.Status == GenerationOrderSubmitted {
 		return SubmittedOrderResponse(order), nil
@@ -406,6 +639,9 @@ func ResolveProposalTargetsForConfirmInTx(
 		return nil, err
 	}
 	if order != nil {
+		if order.Status == GenerationOrderDismissed {
+			return nil, Conflict("generation_order_dismissed", "该生成方案已取消或已被新方案替换，请让助手重新提出方案", nil)
+		}
 		if order.CanvasID != "" && order.CanvasID != canvasID {
 			return nil, Conflict("production_changed", "制作方案不属于当前画布，请重新确认", nil)
 		}

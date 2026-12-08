@@ -4,6 +4,7 @@ import { BACKGROUND_CONTEXT, withAbortSignal } from '@earendil-works/chord/conte
 import { AssistantEntry, CompactionEntry, LiveDoc, ToolResultEntry, UserEntry } from '@earendil-works/pi-durable';
 import { turnChange } from './canvas-turn.mjs';
 import { publicPlan } from './plan.mjs';
+import { collectTurnToolPreviews, pruneSessionTurnPreviews } from './mcp-preview.mjs';
 import { supplementContent } from './durable-extensions.mjs';
 import { redactSensitiveToolArgs } from './durable-approval.mjs';
 import {
@@ -79,7 +80,7 @@ export function createDurableTurnLifecycle({
 
   async function settleLocal(entry, active, record) {
     await update(entry, (doc) => {
-      if (doc.active?.requestId === active.requestId) { doc.turns = [...doc.turns, record]; doc.active = null; }
+      if (doc.active?.requestId === active.requestId) { doc.turns = pruneSessionTurnPreviews([...doc.turns, record]); doc.active = null; }
       if (doc.stopRequests?.includes(active.requestId)) doc.stopRequests = doc.stopRequests.filter((id) => id !== active.requestId);
     });
     forgetStop(entry.canvasId, entry.sessionId, active.requestId);
@@ -542,18 +543,28 @@ export function createDurableTurnLifecycle({
 
       planWatch = await entry.harness.watchDoc(stateDoc, context);
       let previousPlan;
-      const emitPlan = async (doc) => {
+      let previousToolPreviews;
+      let publishedToolPreviews = false;
+      const emitStateDoc = async (doc) => {
         if (doc?.active?.requestId !== initial.requestId) return;
         const plan = publicPlan(doc.plan);
         const serialized = JSON.stringify(plan);
-        if (serialized === previousPlan) return;
-        previousPlan = serialized;
-        await onEvent({ type: 'plan', plan });
+        if (serialized !== previousPlan) {
+          previousPlan = serialized;
+          await onEvent({ type: 'plan', plan });
+        }
+        const items = collectTurnToolPreviews(doc?.active?.log);
+        const previewsSerialized = JSON.stringify(items);
+        if (previewsSerialized !== previousToolPreviews && (items.length > 0 || publishedToolPreviews)) {
+          previousToolPreviews = previewsSerialized;
+          if (items.length > 0) publishedToolPreviews = true;
+          await onEvent({ type: 'tool_previews', items });
+        }
       };
       if (planWatch) {
-        await emitPlan(planWatch.value);
+        await emitStateDoc(planWatch.value);
         planWatch.start((call) => {
-          if (call.kind === 'value') return emitPlan(call.value);
+          if (call.kind === 'value') return emitStateDoc(call.value);
         });
       }
 
@@ -762,7 +773,7 @@ export function createDurableTurnLifecycle({
           settled = await supplemental.wait(context);
         }
         await enqueueView(watch.value);
-        if (planWatch) await emitPlan(planWatch.value);
+        if (planWatch) await emitStateDoc(planWatch.value);
         const result = await lock(entry.canvasId, async () => {
           const current = await state(entry);
           if (current.active?.requestId !== original.requestId) return { done: true, record: current.turns.find((turn) => turn.submissionId === submission.id) || null };

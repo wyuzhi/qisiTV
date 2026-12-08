@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { useRef, useState } from "react";
 import { MemoryRouter } from "react-router";
 
+import { isDirector3DPluginCurrentlyEnabled } from "@/lib/plugins/builtin/director-3d-plugin";
 import { starterAssistantHandler, useCanvasStarterNavigation } from "@/pages/canvas/use-canvas-starter-navigation";
 
 const embedded = new URLSearchParams(window.location.search).get("embedded") === "1";
@@ -12,6 +13,7 @@ if (embedded) {
 function Harness() {
     const [searchParams, setSearchParams] = useState(new URLSearchParams(window.location.search));
     const [assistantCalls, setAssistantCalls] = useState(0);
+    const [directorOpened, setDirectorOpened] = useState(false);
     const containerRef = useRef<HTMLDivElement>(null);
     const nodesRef = useRef([]);
     useCanvasStarterNavigation({
@@ -22,12 +24,13 @@ function Harness() {
         nodesRef,
         createNode: () => {},
         fitCanvasSelection: () => {},
-        createDirectorShot: () => {},
+        createDirectorShot: () => setDirectorOpened(isDirector3DPluginCurrentlyEnabled()),
         openAssistant: starterAssistantHandler(() => setAssistantCalls((value) => value + 1)),
     });
     return (
         <>
             <div ref={containerRef} style={{ width: 240, height: 180 }} />
+            <output id="director">{String(directorOpened)}</output>
             <output id="calls">{assistantCalls}</output>
             <output id="start">{searchParams.get("start") ?? ""}</output>
         </>

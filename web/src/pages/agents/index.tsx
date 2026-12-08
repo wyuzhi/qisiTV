@@ -15,9 +15,13 @@ import { ENGINE_UPGRADE_HELP_STEPS, ENGINE_UPGRADE_HELP_TITLE } from "@/services
 import { agentClientDisplayLabel, agentClientKindLabel, agentClientKinds, agentClientLastUsedLabel, agentClientModeLabel, agentIntegrationAction, agentIntegrationHint, agentIntegrationStatusLabel } from "./agent-client-presentation";
 import { AgentConnectPanel } from "./agent-connect-panel";
 
+import { AssistantMcpSection } from "./assistant-mcp-section";
+import { ExternalGuardrailSection } from "./external-guardrail-section";
+import { RecentMCPCalls } from "./recent-mcp-calls";
+
 const AGENT_CLIENTS_QUERY_KEY = ["agent-clients"] as const;
 
-export default function AgentsPage() {
+export function AgentsIntegrationPane({ embedded = false }: { embedded?: boolean }) {
     const { message } = App.useApp();
     const copyText = useCopyText();
     const [connecting, setConnecting] = useState<AgentClientKind | null>(null);
@@ -81,8 +85,8 @@ export default function AgentsPage() {
     };
 
     return (
-        <WorkspacePage>
-            <PageHeader title="qisiTV MCP" />
+        <>
+            {embedded ? <h3>外部 Agent 连接</h3> : <PageHeader title="qisiTV MCP" />}
 
             {unsupported ? (
                 <EmptyState icon={Plug} title="当前版本还不支持" description="更新到新版本后就能在这里连接 Codex、Claude Code 和 Cursor。" />
@@ -214,9 +218,16 @@ export default function AgentsPage() {
                         })}
                     </div>
                     {cli && !cli.available ? <p role="alert" className="mt-4 text-sm text-foreground/60">安装文件不完整，无法连接外部工具。请重新下载并完整解压 qisiTV。</p> : null}
+                    <ExternalGuardrailSection />
+                    <AssistantMcpSection />
+                    <RecentMCPCalls />
                     {cli?.available ? <details className="agent-cli-details"><summary>命令行工具</summary><div className="mt-3 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-foreground/55">在终端使用 qisitv 命令</p><Button size="small" onClick={() => copyText(cli.installCommand)}>复制安装命令</Button></div></details> : null}
                 </div>
             )}
-        </WorkspacePage>
+        </>
     );
+}
+
+export default function AgentsPage() {
+    return <WorkspacePage><AgentsIntegrationPane /></WorkspacePage>;
 }

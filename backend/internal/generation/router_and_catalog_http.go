@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -339,6 +340,9 @@ func NextRouteAttemptAfterFailure(
 	attempt *model.RouteAttempt,
 	taskErr error,
 ) (*model.RouteAttempt, error) {
+	if task != nil && attempt != nil && attempt.AttemptNumber < MaxManagedBusyAttempts && beeftv.IsRetryableUnbilledBusyError(taskErr) {
+		return createManagedBusyRetryAttempt(repo, task, attempt)
+	}
 	if task != nil && resolveImageRecoveryConfig != nil {
 		if config, ok := resolveImageRecoveryConfig(*task); ok && config.CredentialRef == beeftv.CredentialRef {
 			return nil, nil
@@ -365,6 +369,44 @@ func NextRouteAttemptAfterFailure(
 	return router.SwitchTaskToNextRoute(store, codec, task, attempts)
 }
 
+// MaxManagedBusyAttempts 是托管媒体返回明确“已退费 + 通道繁忙”终态时的最大尝试次数（首次 + 最多 3 次自动重试）。
+const MaxManagedBusyAttempts = 4
+
+func createManagedBusyRetryAttempt(repo *repository.Repository, task *model.Task, previous *model.RouteAttempt) (*model.RouteAttempt, error) {
+	if repo == nil || task == nil || previous == nil || previous.AttemptNumber >= MaxManagedBusyAttempts {
+		return nil, nil
+	}
+	id, err := repo.NextPrefixedID("ATTEMPT")
+	if err != nil {
+		return nil, err
+	}
+	next := &model.RouteAttempt{
+		ID:                     id,
+		TaskID:                 task.ID,
+		RouteRun:               task.RouteRun,
+		AttemptNumber:          previous.AttemptNumber + 1,
+		LogicalModelID:         previous.LogicalModelID,
+		LogicalModelRevisionID: previous.LogicalModelRevisionID,
+		RouteID:                previous.RouteID,
+		ChannelID:              previous.ChannelID,
+		ChannelModelID:         previous.ChannelModelID,
+		Status:                 "selected",
+		DispatchState:          "not_sent",
+		StartedAt:              time.Now(),
+	}
+	if err := repo.CreateManagedBusyRetryAttempt(task.ID, task.LeaseOwner, task.RouteRun, next); err != nil {
+		return nil, err
+	}
+	task.ProviderRequestID = ""
+	task.ImageJobID = ""
+	task.PollStage = ""
+	task.NextPollAt = nil
+	task.BeefBillingState = nil
+	task.BeefUsageState = nil
+	task.BeefReconcileDeadline = nil
+	return next, nil
+}
+
 func FinishTaskRouteAttempt(
 	repo *repository.Repository,
 	store modelcatalog.RouteStore,
@@ -380,6 +422,41 @@ func FinishTaskRouteAttempt(
 		info.ExplicitRejection = info.ExplicitRejection || definiteImageInputRejection(taskErr)
 	}
 	modelcatalog.FinishRouteAttempt(store, attempt, task, taskErr, failureMessage, info, image, time.Now)
+}
+
+type catalogAuthReceiverContext struct{}
+
+func recordCatalogResolvedAuth(ctx context.Context, authMode string) {
+	if receiver, ok := ctx.Value(catalogAuthReceiverContext{}).(*string); ok && receiver != nil && authMode != "" {
+		*receiver = authMode
+	}
+}
+
+func isAnthropicCatalogBaseURL(baseURL string) bool {
+	clean := channelurl.CleanBase(baseURL)
+	if clean == "" {
+		return false
+	}
+	parsed, err := url.Parse(clean)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(parsed.Hostname(), "api.anthropic.com") {
+		return true
+	}
+	lowerPath := strings.TrimSuffix(strings.ToLower(strings.TrimRight(parsed.Path, "/")), "/v1")
+	return lowerPath == "/anthropic" || strings.HasSuffix(lowerPath, "/anthropic")
+}
+
+func inferredCatalogEndpointHint(baseURL, resolvedAuth string) string {
+	switch {
+	case resolvedAuth == "anthropic" || isAnthropicCatalogBaseURL(baseURL):
+		return "anthropic"
+	case resolvedAuth == "gemini":
+		return "gemini"
+	default:
+		return ""
+	}
 }
 
 func FetchChannelModelCatalog(
@@ -410,9 +487,18 @@ func FetchChannelModelCatalog(
 	if err != nil {
 		return nil, err
 	}
-	catalog, err := modelcatalog.LoadChannelModelCatalog(ctx, fetchBytes, input.BaseURL, input.APIFormat, input.APIKey, headers, extra)
+	resolvedAuth := ""
+	loadCtx := context.WithValue(ctx, catalogAuthReceiverContext{}, &resolvedAuth)
+	catalog, err := modelcatalog.LoadChannelModelCatalog(loadCtx, fetchBytes, input.BaseURL, input.APIFormat, input.APIKey, headers, extra)
 	if err != nil {
 		return nil, MapChannelModelCatalogError(err)
+	}
+	if hint := inferredCatalogEndpointHint(input.BaseURL, resolvedAuth); hint != "" {
+		for i := range catalog {
+			if len(catalog[i].SupportedEndpointTypes) == 0 {
+				catalog[i].SupportedEndpointTypes = []string{hint}
+			}
+		}
 	}
 	return catalog, nil
 }
@@ -431,8 +517,131 @@ func FetchChannelModelCatalogBytes(ctx context.Context, baseURL, apiFormat, apiK
 		}
 		return body, nil
 	}
-	target := ChannelCatalogURL(baseURL, apiFormat)
-	if _, err := outbound.ValidateOutboundURL(target); err != nil {
+	candidates := ChannelCatalogCandidates(baseURL, apiFormat)
+	primary := candidates[0]
+	data, primaryAuth, err := fetchCatalogCandidateWithAuthFallback(ctx, primary, apiFormat, apiKey, headers, false)
+	if err == nil {
+		items, parseErr := modelcatalog.ParseChannelModelCatalog(data, candidateCatalogFormat(CatalogCandidate{URL: primary.URL, AuthMode: primaryAuth}, apiFormat))
+		if parseErr == nil && len(items) > 0 {
+			recordCatalogResolvedAuth(ctx, primaryAuth)
+			return data, nil
+		}
+		// 上游已返回明确错误信封时直接透出，不盲目切路径重试。
+		var rejected modelcatalog.CatalogUpstreamRejectedError
+		if errors.As(parseErr, &rejected) {
+			return data, nil
+		}
+		var emptyFallback []byte
+		emptyAuth := ""
+		if parseErr == nil {
+			emptyFallback = data
+			emptyAuth = primaryAuth
+		}
+		if resolved, resolvedAuth, fallbackErr := tryFallbackChannelCatalogCandidates(ctx, candidates[1:], apiFormat, apiKey, headers, emptyFallback, emptyAuth); resolved != nil {
+			recordCatalogResolvedAuth(ctx, resolvedAuth)
+			return resolved, nil
+		} else if emptyFallback == nil && fallbackErr != nil {
+			return nil, fallbackErr
+		}
+		recordCatalogResolvedAuth(ctx, emptyAuth)
+		return data, nil
+	}
+
+	// 仅在明确的路径不支持（404/405/501）时尝试同主机候选路径；
+	// 重定向、SSRF 拦截、鉴权失败、限流、网络超时或 5xx 直接返回首选错误。
+	if !isCatalogPathMiss(err) {
+		return nil, err
+	}
+	if resolved, resolvedAuth, fallbackErr := tryFallbackChannelCatalogCandidates(ctx, candidates[1:], apiFormat, apiKey, headers, nil, ""); resolved != nil {
+		recordCatalogResolvedAuth(ctx, resolvedAuth)
+		return resolved, nil
+	} else if fallbackErr != nil {
+		return nil, fallbackErr
+	}
+	return nil, err
+}
+
+func candidateCatalogFormat(candidate CatalogCandidate, apiFormat string) string {
+	if candidate.AuthMode == "gemini" {
+		return "gemini"
+	}
+	return apiFormat
+}
+
+func fetchCatalogCandidateWithAuthFallback(ctx context.Context, candidate CatalogCandidate, apiFormat, apiKey string, headers []modelcatalog.ChannelHeader, bounded bool) ([]byte, string, error) {
+	fetch := fetchSingleChannelCatalogBytes
+	if bounded {
+		fetch = func(parent context.Context, target, authMode, key string, hdrs []modelcatalog.ChannelHeader) ([]byte, error) {
+			attemptCtx, cancel := context.WithTimeout(parent, 8*time.Second)
+			defer cancel()
+			return fetchSingleChannelCatalogBytes(attemptCtx, target, authMode, key, hdrs)
+		}
+	}
+	data, err := fetch(ctx, candidate.URL, candidate.AuthMode, apiKey, headers)
+	if err == nil || !isCatalogAuthMiss(err) || candidate.AuthMode != "openai" || apiFormat == "gemini" {
+		return data, candidate.AuthMode, err
+	}
+	// 同地址鉴权兜底：部分指向 /v1beta 的 Gemini 代理只认 x-goog-api-key，
+	// 部分 Anthropic 兼容服务只认 x-api-key + anthropic-version；均仅在 OpenAI 默认模式收到 401/403 时重试同一地址。
+	if strings.HasSuffix(strings.ToLower(candidate.URL), "/v1beta/models") {
+		if geminiData, geminiErr := fetchFallbackChannelCatalogBytes(ctx, CatalogCandidate{URL: candidate.URL, AuthMode: "gemini"}, apiKey, headers); geminiErr == nil {
+			if _, parseErr := modelcatalog.ParseChannelModelCatalog(geminiData, "gemini"); parseErr == nil {
+				return geminiData, "gemini", nil
+			}
+		}
+	}
+	if anthropicData, anthropicErr := fetchFallbackChannelCatalogBytes(ctx, CatalogCandidate{URL: candidate.URL, AuthMode: "anthropic"}, apiKey, headers); anthropicErr == nil {
+		if _, parseErr := modelcatalog.ParseChannelModelCatalog(anthropicData, "openai"); parseErr == nil {
+			return anthropicData, "anthropic", nil
+		}
+	}
+	return nil, candidate.AuthMode, err
+}
+
+func tryFallbackChannelCatalogCandidates(ctx context.Context, candidates []CatalogCandidate, apiFormat, apiKey string, headers []modelcatalog.ChannelHeader, emptyFallback []byte, emptyAuth string) ([]byte, string, error) {
+	var rejectedFallback []byte
+	var informativeErr error
+	for _, candidate := range candidates {
+		if ctx.Err() != nil {
+			break
+		}
+		fallbackData, fallbackAuth, fallbackErr := fetchCatalogCandidateWithAuthFallback(ctx, candidate, apiFormat, apiKey, headers, true)
+		if fallbackErr != nil {
+			if informativeErr == nil && isInformativeCatalogError(fallbackErr) {
+				informativeErr = fallbackErr
+			}
+			continue
+		}
+		fallbackItems, fallbackParseErr := modelcatalog.ParseChannelModelCatalog(fallbackData, candidateCatalogFormat(CatalogCandidate{URL: candidate.URL, AuthMode: fallbackAuth}, apiFormat))
+		if fallbackParseErr == nil && len(fallbackItems) > 0 {
+			return fallbackData, fallbackAuth, nil
+		}
+		var rejected modelcatalog.CatalogUpstreamRejectedError
+		if errors.As(fallbackParseErr, &rejected) && rejectedFallback == nil {
+			rejectedFallback = fallbackData
+		}
+		if fallbackParseErr == nil && emptyFallback == nil {
+			emptyFallback = fallbackData
+			emptyAuth = fallbackAuth
+		}
+	}
+	if emptyFallback != nil {
+		return emptyFallback, emptyAuth, nil
+	}
+	if rejectedFallback != nil {
+		return rejectedFallback, "", nil
+	}
+	return nil, "", informativeErr
+}
+
+func fetchFallbackChannelCatalogBytes(ctx context.Context, candidate CatalogCandidate, apiKey string, headers []modelcatalog.ChannelHeader) ([]byte, error) {
+	attemptCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	return fetchSingleChannelCatalogBytes(attemptCtx, candidate.URL, candidate.AuthMode, apiKey, headers)
+}
+
+func fetchSingleChannelCatalogBytes(ctx context.Context, target, authMode, apiKey string, headers []modelcatalog.ChannelHeader) ([]byte, error) {
+	if _, err := outbound.ValidateOutboundURLContext(ctx, target); err != nil {
 		return nil, CatalogError(http.StatusBadRequest, "catalog_address_invalid", err.Error(), err)
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
@@ -440,12 +649,16 @@ func FetchChannelModelCatalogBytes(ctx context.Context, baseURL, apiFormat, apiK
 		return nil, kernel.BadAuthRequest("模型服务地址无效")
 	}
 	outbound.ApplyOutboundHeaders(request, headers)
-	if apiFormat == "gemini" {
+	switch authMode {
+	case "gemini":
 		request.Header.Set("x-goog-api-key", apiKey)
-	} else {
+	case "anthropic":
+		request.Header.Set("x-api-key", apiKey)
+		request.Header.Set("anthropic-version", "2023-06-01")
+	default:
 		request.Header.Set("Authorization", "Bearer "+apiKey)
 	}
-	// Never forward channel credentials (Authorization, x-goog-api-key, custom headers) across redirects.
+	// Never forward channel credentials (Authorization, x-goog-api-key, x-api-key, custom headers) across redirects.
 	request = request.WithContext(context.WithValue(request.Context(), binaryNoRedirectContext{}, true))
 	data, _, err := DoBinary(request)
 	if err != nil {
@@ -456,6 +669,30 @@ func FetchChannelModelCatalogBytes(ctx context.Context, baseURL, apiFormat, apiK
 		return nil, modelcatalog.CatalogFetchError{Cause: err}
 	}
 	return data, nil
+}
+
+func isCatalogAuthMiss(err error) bool {
+	var fetchErr modelcatalog.CatalogFetchError
+	if !errors.As(err, &fetchErr) {
+		return false
+	}
+	return fetchErr.StatusCode == http.StatusUnauthorized || fetchErr.StatusCode == http.StatusForbidden
+}
+
+func isInformativeCatalogError(err error) bool {
+	var fetchErr modelcatalog.CatalogFetchError
+	if !errors.As(err, &fetchErr) {
+		return false
+	}
+	return fetchErr.StatusCode == http.StatusUnauthorized || fetchErr.StatusCode == http.StatusForbidden || fetchErr.StatusCode == http.StatusTooManyRequests
+}
+
+func isCatalogPathMiss(err error) bool {
+	var fetchErr modelcatalog.CatalogFetchError
+	if !errors.As(err, &fetchErr) {
+		return false
+	}
+	return fetchErr.StatusCode == http.StatusNotFound || fetchErr.StatusCode == http.StatusMethodNotAllowed || fetchErr.StatusCode == http.StatusNotImplemented
 }
 
 func MapChannelModelCatalogError(err error) error {
@@ -514,6 +751,7 @@ func ValidateTaskCapability(
 	input map[string]any,
 	resolveVideoCapability func(context.Context, *Input) error,
 	lookup modelcatalog.ChannelModelLookup,
+	resolveImageCapability ...func(*Input) error,
 ) error {
 	encoded, err := json.Marshal(input)
 	if err != nil {
@@ -530,6 +768,21 @@ func ValidateTaskCapability(
 		if config, ok := input["config"].(map[string]any); ok {
 			config["mediaProtocolVersion"] = beeftv.MediaProtocolVersion
 		}
+		if taskInput.Mode == "video" && metadataString(taskInput.Metadata, "videoOperation") == "video_translation" {
+			return validateVideoTranslationAdmission(taskInput)
+		}
+		if taskInput.Mode == "video" && metadataString(taskInput.Metadata, "videoOperation") == "depth_capture" {
+			return validateVideoDepthAdmission(taskInput)
+		}
+	}
+	if taskInput.Mode == "image" && taskInput.Config.CredentialRef == beeftv.CredentialRef && len(resolveImageCapability) > 0 && resolveImageCapability[0] != nil {
+		if err := resolveImageCapability[0](&taskInput); err != nil {
+			return err
+		}
+		if config, ok := input["config"].(map[string]any); ok {
+			config["capabilityConfig"] = taskInput.Config.CapabilityConfig
+			config["imageCapabilitiesVersion"] = taskInput.Config.ImageCapabilitiesVersion
+		}
 	}
 	if taskInput.Mode == "video" && taskInput.Config.CredentialRef == beeftv.CredentialRef {
 		if resolveVideoCapability != nil {
@@ -542,9 +795,23 @@ func ValidateTaskCapability(
 			config["videoCapabilitiesVersion"] = taskInput.Config.VideoCapabilitiesVersion
 		}
 	}
-	validated, err := modelcatalog.ValidateConfiguredTask(TaskInputFromCanvas(taskInput), lookup)
+	taskShape := TaskInputFromCanvas(taskInput)
+	validated, err := modelcatalog.ValidateConfiguredTask(taskShape, lookup)
 	if err != nil {
 		return err
+	}
+	if taskInput.Mode == "image" && taskInput.Upscale == nil && strings.TrimSpace(taskInput.Prompt) == "" {
+		imageProfile := taskInput.ImageCapability
+		if taskInput.Config.CredentialRef != beeftv.CredentialRef {
+			resolvedProfile, resolveErr := modelcatalog.ResolveConfiguredImageCapability(taskShape, lookup)
+			if resolveErr != nil {
+				return resolveErr
+			}
+			imageProfile = resolvedProfile
+		}
+		if !modelcatalog.ImageTaskAllowsEmptyPrompt(imageProfile, taskShape) {
+			return kernel.BadAuthRequest("请填写提示词")
+		}
 	}
 	if config, ok := input["config"].(map[string]any); ok {
 		config["vquality"] = validated.Config.VQuality

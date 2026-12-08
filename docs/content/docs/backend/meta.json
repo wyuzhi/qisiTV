@@ -9,6 +9,7 @@
     "http-api",
     "storyboard-operations",
     "code-map",
+    "creative-agent-harness",
     "backend-database",
     "task-runtime-stability",
     "generation-errors",

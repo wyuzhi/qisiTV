@@ -1,4 +1,5 @@
 import { useCallback, useState } from "react";
+import type { EntityCategory } from "@/stores/asset-types";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import type { CanvasPageUiStoreHook } from "@/stores/canvas/use-canvas-page-ui-store";
 
@@ -44,10 +45,8 @@ export function useCanvasProjectDialogs(pageUi: CanvasPageUiStoreHook) {
     const { setSelectedNodeIds, setSelectedConnectionId, setContextMenu, setDialogNodeId, setToolbarNodeId } = pageUi.getState();
     const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
     const [generationHistoryOpen, setGenerationHistoryOpen] = useState(false);
-    const [tapNowImportOpen, setTapNowImportOpen] = useState(false);
     const [nodeSearchOpen, setNodeSearchOpen] = useState(false);
     const [stylePickerOpen, setStylePickerOpen] = useState(false);
-    const [libTVImportOpen, setLibTVImportOpen] = useState(false);
     const [textEditorNodeId, setTextEditorNodeId] = useState<string | null>(null);
     const [characterReferenceNodeId, setCharacterReferenceNodeId] = useState<string | null>(null);
     const [drawingNodeId, setDrawingNodeId] = useState<string | null>(null);
@@ -59,6 +58,7 @@ export function useCanvasProjectDialogs(pageUi: CanvasPageUiStoreHook) {
     const [scriptEditorNodeId, setScriptEditorNodeId] = useState<string | null>(null);
     const [directorNodeId, setDirectorNodeId] = useState<string | null>(null);
     const [versionCompareRootId, setVersionCompareRootId] = useState<string | null>(null);
+    const [saveAsEntityCardTarget, setSaveAsEntityCardTarget] = useState<{ nodeId: string; category: EntityCategory } | null>(null);
 
     const openTextNodeEditor = useCallback((node: CanvasNodeData) => {
         if (node.type !== CanvasNodeType.Text) return;
@@ -95,6 +95,7 @@ export function useCanvasProjectDialogs(pageUi: CanvasPageUiStoreHook) {
         setScriptEditorNodeId(clearDeletedId);
         setDirectorNodeId(clearDeletedId);
         setVersionCompareRootId(clearDeletedId);
+        setSaveAsEntityCardTarget((current) => (current && removedIds.has(current.nodeId) ? null : current));
     }, []);
 
     const resetForClearCanvas = useCallback(() => {
@@ -103,6 +104,7 @@ export function useCanvasProjectDialogs(pageUi: CanvasPageUiStoreHook) {
         setInfoNodeId(null);
         setSubtitleNodeId(null);
         setPreviewNodeId(null);
+        setSaveAsEntityCardTarget(null);
         setClearConfirmOpen(false);
     }, []);
 
@@ -112,14 +114,10 @@ export function useCanvasProjectDialogs(pageUi: CanvasPageUiStoreHook) {
         setClearConfirmOpen,
         generationHistoryOpen,
         setGenerationHistoryOpen,
-        tapNowImportOpen,
-        setTapNowImportOpen,
         nodeSearchOpen,
         setNodeSearchOpen,
         stylePickerOpen,
         setStylePickerOpen,
-        libTVImportOpen,
-        setLibTVImportOpen,
         textEditorNodeId,
         setTextEditorNodeId,
         characterReferenceNodeId,
@@ -142,6 +140,8 @@ export function useCanvasProjectDialogs(pageUi: CanvasPageUiStoreHook) {
         setDirectorNodeId,
         versionCompareRootId,
         setVersionCompareRootId,
+        saveAsEntityCardTarget,
+        setSaveAsEntityCardTarget,
         clearDeletedNodeIds,
         resetForClearCanvas,
     };

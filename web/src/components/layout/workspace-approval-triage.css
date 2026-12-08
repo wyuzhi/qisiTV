@@ -1,0 +1,553 @@
+/* 磨砂玻璃审批浮层：方案 B 叠卡 + 分裂下拉 & 方案 A 无框列表（零 !important） */
+.workspace-glass-sheet {
+    background: var(--ws-glass-sheet);
+    color: var(--ws-glass-ink);
+    border-radius: 16px;
+    box-shadow: var(--ws-glass-shadow);
+    backdrop-filter: blur(26px) saturate(180%);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+}
+
+.workspace-approval-stack-wrap {
+    position: relative;
+    width: 344px;
+    max-width: min(344px, calc(100vw - 24px));
+    padding-bottom: 14px;
+}
+
+.workspace-approval-stack-layer-3,
+.workspace-approval-stack-layer-2 {
+    position: absolute;
+    height: 20px;
+    border: 1px solid var(--ws-glass-rim);
+    border-top: 0;
+    border-radius: 0 0 16px 16px;
+    background: var(--ws-glass-sheet-back);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    pointer-events: none;
+}
+
+.workspace-approval-stack-layer-3 {
+    left: 16px;
+    right: 16px;
+    bottom: 0;
+    opacity: 0.72;
+}
+
+.workspace-approval-stack-layer-2 {
+    left: 8px;
+    right: 8px;
+    bottom: 6px;
+    opacity: 0.88;
+}
+
+.workspace-approval-stack-front {
+    position: relative;
+    z-index: 2;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 16px;
+}
+
+.workspace-approval-stack-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.workspace-approval-stack-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--ws-glass-soft);
+}
+
+.workspace-approval-stack-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.workspace-approval-stack-title-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.workspace-approval-stack-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--ws-glass-ink);
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 20px;
+    letter-spacing: -0.01em;
+    text-align: left;
+    cursor: pointer;
+}
+
+.workspace-approval-stack-title:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.workspace-approval-stack-price {
+    flex-shrink: 0;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 20px;
+    color: var(--ws-glass-ink);
+    font-variant-numeric: tabular-nums;
+}
+
+.workspace-approval-stack-summary {
+    font-size: 12.5px;
+    line-height: 19px;
+    color: var(--ws-glass-muted);
+}
+
+.workspace-approval-stack-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding-top: 2px;
+}
+
+.workspace-approval-skip-btn {
+    border: 0;
+    padding: 4px 2px;
+    background: transparent;
+    color: var(--ws-glass-soft);
+    font-size: 12px;
+    line-height: 18px;
+    cursor: pointer;
+    transition: color 140ms ease;
+}
+
+.workspace-approval-skip-btn:hover {
+    color: var(--ws-glass-ink);
+}
+
+.workspace-approval-stack-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.workspace-approval-dropdown-anchor {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+}
+
+.workspace-approval-split-pill {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    background: var(--ws-glass-solid-bg);
+    color: var(--ws-glass-solid-fg);
+}
+
+.workspace-approval-split-main {
+    height: 28px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    font-size: 12px;
+    font-weight: 550;
+    line-height: 18px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: opacity 140ms ease;
+}
+
+.workspace-approval-split-main[data-has-more="true"] {
+    padding: 0 10px 0 14px;
+    border-radius: 999px 0 0 999px;
+}
+
+.workspace-approval-split-main:hover:not(:disabled) {
+    opacity: 0.86;
+}
+
+.workspace-approval-split-sep {
+    width: 1px;
+    height: 14px;
+    background: var(--ws-glass-solid-sep);
+}
+
+.workspace-approval-split-more {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border: 0;
+    border-radius: 0 999px 999px 0;
+    background: transparent;
+    color: inherit;
+    cursor: pointer;
+    transition: opacity 140ms ease;
+}
+
+.workspace-approval-split-more:hover:not(:disabled) {
+    opacity: 0.8;
+}
+
+.workspace-approval-batch-menu {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    z-index: 40;
+    width: 206px;
+    padding: 4px;
+    border-radius: 12px;
+    background: var(--ws-glass-menu);
+    box-shadow: var(--ws-glass-menu-shadow);
+    backdrop-filter: blur(22px) saturate(180%);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    animation: workspaceMenuPop 140ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.workspace-approval-batch-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--ws-glass-ink);
+    font-size: 12px;
+    line-height: 18px;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+}
+
+.workspace-approval-batch-item:hover:not(:disabled) {
+    background: var(--ws-glass-hover);
+}
+
+.workspace-approval-batch-item[data-tone="danger"] {
+    color: var(--ws-danger);
+}
+
+.workspace-approval-batch-item[data-tone="danger"]:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--ws-danger) 10%, transparent);
+}
+
+.workspace-approval-batch-label {
+    font-weight: 500;
+}
+
+.workspace-approval-batch-meta {
+    font-variant-numeric: tabular-nums;
+    color: var(--ws-glass-soft);
+}
+
+.workspace-approval-batch-item[data-tone="danger"] .workspace-approval-batch-meta {
+    color: inherit;
+    opacity: 0.72;
+}
+
+.workspace-approval-list-sheet {
+    width: 360px;
+    max-width: min(360px, calc(100vw - 24px));
+    display: flex;
+    flex-direction: column;
+}
+
+.workspace-approval-list-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px 14px 8px 16px;
+}
+
+.workspace-approval-header-copy {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+}
+
+.workspace-approval-header-title {
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 18px;
+    letter-spacing: -0.01em;
+    color: var(--ws-glass-ink);
+}
+
+.workspace-approval-header-meta {
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--ws-glass-soft);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.workspace-approval-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.workspace-approval-batch-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--ws-glass-pill-soft);
+    color: var(--ws-glass-ink);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: background-color 130ms ease;
+}
+
+.workspace-approval-batch-trigger:hover:not(:disabled) {
+    background: var(--ws-glass-active);
+}
+
+.workspace-approval-mode-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 7px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ws-glass-soft);
+    font-size: 12px;
+    line-height: 18px;
+    cursor: pointer;
+    transition: background-color 130ms ease, color 130ms ease;
+}
+
+.workspace-approval-mode-btn:hover {
+    background: var(--ws-glass-hover);
+    color: var(--ws-glass-ink);
+}
+
+.workspace-approval-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ws-glass-soft);
+    cursor: pointer;
+    transition: background-color 130ms ease, color 130ms ease;
+}
+
+.workspace-approval-close-btn:hover {
+    background: var(--ws-glass-hover);
+    color: var(--ws-glass-ink);
+}
+
+.workspace-approval-list-scroll {
+    max-height: 312px;
+    overflow-y: auto;
+    padding-bottom: 6px;
+}
+
+.workspace-approval-list-rows {
+    display: flex;
+    flex-direction: column;
+}
+
+.workspace-approval-list-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 16px;
+    transition: background-color 130ms ease;
+}
+
+.workspace-approval-list-row[data-divider="true"] {
+    border-top: 1px solid var(--ws-glass-hairline);
+}
+
+.workspace-approval-list-row:hover {
+    background: var(--ws-glass-hover);
+}
+
+.workspace-approval-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+
+.workspace-approval-project-link {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 6px;
+    min-width: 0;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    text-align: left;
+    cursor: pointer;
+}
+
+.workspace-approval-project-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 550;
+    line-height: 19px;
+    color: var(--ws-glass-ink);
+}
+
+.workspace-approval-project-link:hover .workspace-approval-project-name {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.workspace-approval-kind {
+    flex-shrink: 0;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--ws-glass-soft);
+}
+
+.workspace-approval-price {
+    flex-shrink: 0;
+    font-size: 12.5px;
+    font-weight: 550;
+    line-height: 18px;
+    color: var(--ws-glass-ink);
+    font-variant-numeric: tabular-nums;
+}
+
+.workspace-approval-row-bottom {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.workspace-approval-summary {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--ws-glass-muted);
+}
+
+.workspace-approval-row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.workspace-approval-reject-quiet {
+    height: 26px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ws-glass-soft);
+    font-size: 12px;
+    font-weight: 450;
+    line-height: 18px;
+    cursor: pointer;
+    transition: color 140ms ease, background-color 140ms ease;
+}
+
+.workspace-approval-reject-quiet:hover:not(:disabled) {
+    color: var(--ws-danger);
+    background: color-mix(in srgb, var(--ws-danger) 10%, transparent);
+}
+
+.workspace-approval-approve-soft {
+    height: 26px;
+    padding: 0 11px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--ws-glass-pill-soft);
+    color: var(--ws-glass-ink);
+    font-size: 12px;
+    font-weight: 550;
+    line-height: 18px;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease, transform 120ms ease;
+}
+
+.workspace-approval-list-row[data-first="true"] .workspace-approval-approve-soft,
+.workspace-approval-list-row:hover .workspace-approval-approve-soft {
+    background: var(--ws-glass-solid-bg);
+    color: var(--ws-glass-solid-fg);
+}
+
+.workspace-approval-approve-soft:active:not(:disabled) {
+    transform: scale(0.96);
+}
+
+.workspace-approval-empty {
+    width: 320px;
+    padding: 28px 20px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+}
+
+.workspace-approval-empty-badge {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ws-dot-green) 15%, transparent);
+    color: var(--ws-dot-green);
+}
+
+.workspace-approval-empty-title {
+    font-size: 13px;
+    font-weight: 550;
+    color: var(--ws-glass-ink);
+}
+
+.workspace-approval-empty-sub {
+    font-size: 12px;
+    color: var(--ws-glass-soft);
+}

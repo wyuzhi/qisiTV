@@ -22,29 +22,37 @@ const StoryboardMaxShotSeconds = 60
 // storyboardNodeType 是承载分镜表的节点类型；分镜行操作只接受它。
 const storyboardNodeType = "script"
 
+// StoryboardAssetBinding 是分镜行绑定的画布资产或主体卡引用，字段形状对齐前端 StoryboardAssetBinding。
+type StoryboardAssetBinding struct {
+	NodeID   string `json:"nodeId"`
+	Role     string `json:"role,omitempty"`
+	Priority *int   `json:"priority,omitempty"`
+}
+
 // StoryboardRowDraft 是外部入口可写入的分镜行字段集合（白名单），全部为指针：
-// nil 表示本次不写该字段。行 ID、镜号、生成状态、角色与资产引用不在其中——它们由界面
-// 或生成流程维护，外部写入无法校验引用归属。生成产物节点绑定只在 StoryboardRowPatch 上。
+// nil 表示本次不写该字段。行 ID、镜号、生成状态由领域维护；assetBindings 由领域按当前画布节点校验并规范化；
+// 生成产物节点绑定（imageNodeId / videoNodeId）只在 StoryboardRowPatch 上。
 type StoryboardRowDraft struct {
-	DurationSeconds       *float64  `json:"durationSeconds"`
-	PlotDescription       *string   `json:"plotDescription"`
-	Dialogue              *string   `json:"dialogue"`
-	NarrativeIntent       *string   `json:"narrativeIntent"`
-	ViewerPOV             *string   `json:"viewerPOV"`
-	PerformanceBlocking   *string   `json:"performanceBlocking"`
-	ShotSize              *string   `json:"shotSize"`
-	Emotion               *string   `json:"emotion"`
-	LightingAndAtmosphere *string   `json:"lightingAndAtmosphere"`
-	AudioEffects          *string   `json:"audioEffects"`
-	Camera                *string   `json:"camera"`
-	Motion                *string   `json:"motion"`
-	TimeBeats             *string   `json:"timeBeats"`
-	ImageGenerationPrompt *string   `json:"imageGenerationPrompt"`
-	VideoMotionPrompt     *string   `json:"videoMotionPrompt"`
-	MustHave              *[]string `json:"mustHave"`
-	OptionalDetails       *[]string `json:"optionalDetails"`
-	ContinuityOut         *string   `json:"continuityOut"`
-	NegativePrompt        *string   `json:"negativePrompt"`
+	DurationSeconds       *float64                  `json:"durationSeconds"`
+	PlotDescription       *string                   `json:"plotDescription"`
+	Dialogue              *string                   `json:"dialogue"`
+	NarrativeIntent       *string                   `json:"narrativeIntent"`
+	ViewerPOV             *string                   `json:"viewerPOV"`
+	PerformanceBlocking   *string                   `json:"performanceBlocking"`
+	ShotSize              *string                   `json:"shotSize"`
+	Emotion               *string                   `json:"emotion"`
+	LightingAndAtmosphere *string                   `json:"lightingAndAtmosphere"`
+	AudioEffects          *string                   `json:"audioEffects"`
+	Camera                *string                   `json:"camera"`
+	Motion                *string                   `json:"motion"`
+	TimeBeats             *string                   `json:"timeBeats"`
+	ImageGenerationPrompt *string                   `json:"imageGenerationPrompt"`
+	VideoMotionPrompt     *string                   `json:"videoMotionPrompt"`
+	MustHave              *[]string                 `json:"mustHave"`
+	OptionalDetails       *[]string                 `json:"optionalDetails"`
+	ContinuityOut         *string                   `json:"continuityOut"`
+	NegativePrompt        *string                   `json:"negativePrompt"`
+	AssetBindings         *[]StoryboardAssetBinding `json:"assetBindings"`
 }
 
 // StoryboardRowPatch 定位一行并给出要覆盖的字段子集。
@@ -83,7 +91,26 @@ type StoryboardRowIdentity struct {
 
 // IsZero 判断草稿是否一个字段都没给；update 必须至少给一个字段。
 func (d StoryboardRowDraft) IsZero() bool {
-	return d == StoryboardRowDraft{}
+	return d.DurationSeconds == nil &&
+		d.PlotDescription == nil &&
+		d.Dialogue == nil &&
+		d.NarrativeIntent == nil &&
+		d.ViewerPOV == nil &&
+		d.PerformanceBlocking == nil &&
+		d.ShotSize == nil &&
+		d.Emotion == nil &&
+		d.LightingAndAtmosphere == nil &&
+		d.AudioEffects == nil &&
+		d.Camera == nil &&
+		d.Motion == nil &&
+		d.TimeBeats == nil &&
+		d.ImageGenerationPrompt == nil &&
+		d.VideoMotionPrompt == nil &&
+		d.MustHave == nil &&
+		d.OptionalDetails == nil &&
+		d.ContinuityOut == nil &&
+		d.NegativePrompt == nil &&
+		d.AssetBindings == nil
 }
 
 // AppendUserCanvasStoryboardRows 在分镜脚本节点末尾追加一批行：
@@ -98,9 +125,20 @@ func (s *Service) AppendUserCanvasStoryboardRows(userID, canvasID, nodeID string
 	}
 	created := make([]StoryboardRowIdentity, 0, len(drafts))
 	for _, draft := range drafts {
+		var normalizedBindings []any
+		if draft.AssetBindings != nil {
+			normalizedBindings, err = normalizeStoryboardAssetBindings(doc, nodeID, *draft.AssetBindings)
+			if err != nil {
+				return UserDataSummary{}, nil, err
+			}
+		}
 		shotNumber := len(rows) + 1
-		rows = append(rows, buildStoryboardRow(shotNumber, draft))
-		created = append(created, StoryboardRowIdentity{ID: rowIDOf(rows[len(rows)-1]), ShotNumber: shotNumber})
+		row := buildStoryboardRow(shotNumber, draft)
+		if draft.AssetBindings != nil {
+			row["assetBindings"] = normalizedBindings
+		}
+		rows = append(rows, row)
+		created = append(created, StoryboardRowIdentity{ID: rowIDOf(row), ShotNumber: shotNumber})
 	}
 	summary, err := s.saveStoryboardRows(userID, canvasID, doc, storyboard, rows, expectedRevision)
 	if err != nil {
@@ -139,8 +177,30 @@ func (s *Service) UpdateUserCanvasStoryboardRows(userID, canvasID, nodeID string
 		seen[patch.RowID] = true
 		oldImagePrompt, _ := row["imageGenerationPrompt"].(string)
 		oldVideoPrompt, _ := row["videoMotionPrompt"].(string)
+		oldDialogue, _ := row["dialogue"].(string)
 		oldPlot, _ := row["plotDescription"].(string)
+		var normalizedBindings []any
+		var deletedRowEdges []string
+		if patch.AssetBindings != nil {
+			normalizedBindings, err = normalizeStoryboardAssetBindings(doc, nodeID, *patch.AssetBindings)
+			if err != nil {
+				return UserDataSummary{}, StoryboardRowUpdate{}, err
+			}
+		}
 		applyStoryboardRowDraft(row, patch.StoryboardRowDraft)
+		if patch.AssetBindings != nil {
+			prevBindingIDs := storyboardRowAssetBindingIDs(row)
+			row["assetBindings"] = normalizedBindings
+			nextBindingIDs := storyboardRowAssetBindingIDs(row)
+			removedBindingIDs := map[string]bool{}
+			for id := range prevBindingIDs {
+				if !nextBindingIDs[id] {
+					removedBindingIDs[id] = true
+				}
+			}
+			deletedRowEdges = removeStoryboardRowInboundEdges(doc, nodeID, rowIDOf(row), removedBindingIDs)
+			result.DeletedEdgeIDs = append(result.DeletedEdgeIDs, deletedRowEdges...)
+		}
 		for _, binding := range []struct {
 			field, kind string
 			target      *string
@@ -155,31 +215,54 @@ func (s *Service) UpdateUserCanvasStoryboardRows(userID, canvasID, nodeID string
 			result.CreatedEdgeIDs = append(result.CreatedEdgeIDs, created...)
 			result.DeletedEdgeIDs = append(result.DeletedEdgeIDs, deleted...)
 		}
-		for _, syncSpec := range []struct {
-			field, kind string
-			oldPrompt   string
-			nextPrompt  *string
-		}{
-			{"imageNodeId", "image", oldImagePrompt, patch.ImageGenerationPrompt},
-			{"videoNodeId", "video", oldVideoPrompt, patch.VideoMotionPrompt},
-		} {
-			if syncSpec.nextPrompt == nil {
-				continue
+		if patch.AssetBindings != nil {
+			if boundImageID, _ := row["imageNodeId"].(string); boundImageID != "" {
+				if imgNode := findCanvasNode(doc, boundImageID); imgNode != nil && canvasNodeType(imgNode) == "image" {
+					refs, _ := collectStoryboardRowVisualReferences(doc, storyboard, row, nodeID, nil, false)
+					created, deleted := reconcileStoryboardRowReferenceEdges(doc, nodeID, rowIDOf(row), boundImageID, refs)
+					result.CreatedEdgeIDs = append(result.CreatedEdgeIDs, created...)
+					result.DeletedEdgeIDs = append(result.DeletedEdgeIDs, deleted...)
+					if (len(created) > 0 || len(deleted) > 0 || len(deletedRowEdges) > 0) &&
+						syncBoundStoryboardNodeReferenceHeader(doc, nodeID, imgNode) {
+						title, _ := imgNode["title"].(string)
+						result.AlsoChanged = writechange.Add(result.AlsoChanged, boundImageID, title, "composerContent")
+					}
+				}
 			}
-			boundID, _ := row[syncSpec.field].(string)
-			if boundID == "" {
-				continue
+		}
+		if patch.ImageGenerationPrompt != nil {
+			if boundID, _ := row["imageNodeId"].(string); boundID != "" {
+				if target := findCanvasNode(doc, boundID); target != nil && canvasNodeType(target) == "image" {
+					if synced, fields := syncBoundStoryboardNodeDraft(target, []string{oldImagePrompt, oldPlot}, *patch.ImageGenerationPrompt); synced {
+						result.SyncedNodeIDs = appendUniqueStoryboardID(result.SyncedNodeIDs, boundID)
+						title, _ := target["title"].(string)
+						result.AlsoChanged = writechange.Add(result.AlsoChanged, boundID, title, fields...)
+					} else {
+						result.SkippedNodeIDs = appendUniqueStoryboardID(result.SkippedNodeIDs, boundID)
+					}
+				}
 			}
-			target := findCanvasNode(doc, boundID)
-			if target == nil || canvasNodeType(target) != syncSpec.kind {
-				continue
-			}
-			if synced, fields := syncBoundStoryboardNodeDraft(target, syncSpec.oldPrompt, oldPlot, *syncSpec.nextPrompt); synced {
-				result.SyncedNodeIDs = appendUniqueStoryboardID(result.SyncedNodeIDs, boundID)
-				title, _ := target["title"].(string)
-				result.AlsoChanged = writechange.Add(result.AlsoChanged, boundID, title, fields...)
-			} else {
-				result.SkippedNodeIDs = appendUniqueStoryboardID(result.SkippedNodeIDs, boundID)
+		}
+		if patch.VideoMotionPrompt != nil || patch.Dialogue != nil {
+			if boundID, _ := row["videoNodeId"].(string); boundID != "" {
+				if target := findCanvasNode(doc, boundID); target != nil && canvasNodeType(target) == "video" {
+					targetMeta, _ := target["metadata"].(map[string]any)
+					genAudio := storyboardVideoGeneratesAudio(targetMeta)
+					prevCompiled := compileStoryboardVideoPrompt(oldVideoPrompt, oldDialogue, genAudio)
+					prevCompiledFromPlot := compileStoryboardVideoPrompt(oldPlot, oldDialogue, genAudio)
+					nextMotion, _ := row["videoMotionPrompt"].(string)
+					nextDialogue, _ := row["dialogue"].(string)
+					nextCompiled := compileStoryboardVideoPrompt(nextMotion, nextDialogue, genAudio)
+					if patch.VideoMotionPrompt != nil || prevCompiled != nextCompiled {
+						if synced, fields := syncBoundStoryboardNodeDraft(target, []string{prevCompiled, oldVideoPrompt, prevCompiledFromPlot, oldPlot}, nextCompiled); synced {
+							result.SyncedNodeIDs = appendUniqueStoryboardID(result.SyncedNodeIDs, boundID)
+							title, _ := target["title"].(string)
+							result.AlsoChanged = writechange.Add(result.AlsoChanged, boundID, title, fields...)
+						} else {
+							result.SkippedNodeIDs = appendUniqueStoryboardID(result.SkippedNodeIDs, boundID)
+						}
+					}
+				}
 			}
 		}
 		result.Updated = append(result.Updated, StoryboardRowIdentity{ID: patch.RowID, ShotNumber: rowShotNumber(row)})
@@ -257,7 +340,7 @@ func isStoryboardRowOutput(edge map[string]any, scriptID, rowID string) bool {
 // 若节点草稿已被单独改为不同于原分镜提示词的内容，则保留节点手改稿并返回 false。
 // 返回值 second 是本次调用实际改到的草稿字段，按写入顺序去重；模板缓存等内部键的清理
 // 不列进回执，模型只需要知道用户可编辑的草稿字段变了。
-func syncBoundStoryboardNodeDraft(target map[string]any, oldPrompt, oldPlot, nextPrompt string) (bool, []string) {
+func syncBoundStoryboardNodeDraft(target map[string]any, priorCandidates []string, nextPrompt string) (bool, []string) {
 	meta, _ := target["metadata"].(map[string]any)
 	if meta == nil {
 		meta = map[string]any{}
@@ -269,10 +352,17 @@ func syncBoundStoryboardNodeDraft(target map[string]any, oldPrompt, oldPlot, nex
 	}
 	refPrefix, bodyDraft := splitStoryboardReferencePrefix(currentDraft)
 	trimmedBody := strings.TrimSpace(bodyDraft)
-	oldTrimmed := strings.TrimSpace(oldPrompt)
-	oldFallback := strings.TrimSpace(oldPlot)
 	nextTrimmed := strings.TrimSpace(nextPrompt)
-	if trimmedBody != "" && trimmedBody != oldTrimmed && trimmedBody != oldFallback && trimmedBody != nextTrimmed {
+	matched := trimmedBody == "" || trimmedBody == nextTrimmed
+	for _, prior := range priorCandidates {
+		if matched {
+			break
+		}
+		if trimmedBody == strings.TrimSpace(prior) {
+			matched = true
+		}
+	}
+	if !matched {
 		return false, nil
 	}
 	changed := []string{}

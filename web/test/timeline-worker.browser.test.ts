@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { chromium, type Browser, type Page } from "playwright";
 import { build } from "vite";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, sep } from "node:path";
 import { spawnSync } from "node:child_process";
@@ -10,6 +10,7 @@ import { spawnSync } from "node:child_process";
 // real browser Worker/core/Canvas2D, real downloads. No encoder/task/API mocks.
 // Canvas persistence stops at its explicitly injected onCreateAssembledNode callback.
 const enabled = process.env.BEEFTV_BROWSER_WORKER_TEST === "1";
+const nativeRequests: string[] = [];
 let browser: Browser, server: ReturnType<typeof Bun.serve>, dir: string, base: string;
 const run = (args: string[]) => {
     const result = spawnSync("ffmpeg", ["-hide_banner", "-y", ...args], { cwd: dir, maxBuffer: 32 * 1024 * 1024 });
@@ -24,40 +25,35 @@ beforeAll(async () => {
     writeFileSync(join(dir, "broken.mp4"), "deliberately invalid local media");
     const dist = join(dir, "dist");
     await build({ configFile: false, root: resolve(import.meta.dir, ".."), cacheDir: join(dir, "vite-cache"), publicDir: false, logLevel: "error",
-        define: { __BEEFTV_HEAVY_MEDIA_ENABLED__: "true", __APP_VERSION__: '"test"', __APP_CHANGELOG__: '""' },
+        define: { "import.meta.env.VITE_QISITV_BROWSER_ONLY": JSON.stringify("1"), __BEEFTV_HEAVY_MEDIA_ENABLED__: "true", __APP_VERSION__: '"test"', __APP_CHANGELOG__: '""' },
         resolve: { alias: { "@": resolve(import.meta.dir, "../src") } },
         build: { outDir: dist, emptyOutDir: true, rolldownOptions: { input: resolve(import.meta.dir, "fixtures/timeline-worker-harness.html") } },
     });
-    const goldenPlan = JSON.parse(readFileSync(resolve(import.meta.dir, "../../fixtures/editing/six-second-mix.plan.json"), "utf8"));
+    const planner = join(dist, "timeline-planner");
+    mkdirSync(planner, { recursive: true });
+    const backend = resolve(import.meta.dir, "../../backend");
+    const compiled = spawnSync("go", ["build", "-trimpath", "-ldflags=-s -w", "-o", join(planner, "planner.wasm"), "./cmd/timeline-planner-wasm"], {
+        cwd: backend, env: { ...process.env, GOOS: "js", GOARCH: "wasm", CGO_ENABLED: "0" }, encoding: "utf8",
+    });
+    if (compiled.status !== 0) throw new Error(compiled.stderr || "无法构建 Go 时间线规划器");
+    const goRoot = spawnSync("go", ["env", "GOROOT"], { cwd: backend, encoding: "utf8" }).stdout.trim();
+    copyFileSync(join(goRoot, "lib/wasm/wasm_exec.js"), join(planner, "wasm_exec.js"));
+    copyFileSync(resolve(import.meta.dir, "../public/timeline-planner/worker.js"), join(planner, "worker.js"));
     server = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(request) {
         const path = new URL(request.url).pathname;
-        if (request.method === "POST" && path === "/api/timeline/render-plan") {
-            const body = await request.json().catch(() => ({})) as { timeline?: { clips?: { kind?: string; text?: string }[] }; options?: { width?: number; height?: number; fps?: number; burnSubtitles?: boolean } };
-            const plan = structuredClone(goldenPlan);
-            const sub = body.timeline?.clips?.find((clip) => clip.kind === "subtitle");
-            if (sub?.text && plan.subtitles?.[0]) {
-                plan.subtitles[0].text = sub.text;
-                plan.subtitleSrt = `1\n00:00:00,500 --> 00:00:05,500\n${sub.text}\n\n`;
-            }
-            if (body.options?.width) plan.output.width = body.options.width;
-            if (body.options?.height) plan.output.height = body.options.height;
-            if (body.options?.fps) plan.output.fps = body.options.fps;
-            if (body.options?.burnSubtitles === false) {
-                plan.output.burnSubtitles = false;
-                plan.subtitles = [];
-                plan.subtitleSrt = "";
-            }
-            return Response.json({ code: 0, data: plan, msg: "ok" });
+        if (path.startsWith("/api/timeline/")) {
+            nativeRequests.push(path);
+            return new Response("此浏览器未连接本机引擎", { status: 503 });
         }
         if (/^\/fixtures\/(?:v[012]\.mp4|voice\.wav|bgm\.wav|broken\.mp4)$/.test(path)) return new Response(Bun.file(join(dir, path.split("/").pop()!)));
         const file = path === "/" ? join(dist, "test/fixtures/timeline-worker-harness.html") : resolve(dist, "." + path);
-        return file.startsWith(dist + sep) ? new Response(Bun.file(file)) : new Response("Not found", { status: 404 });
+        return file.startsWith(dist + sep) && existsSync(file) ? new Response(Bun.file(file)) : new Response("Not found", { status: 404 });
     } });
     base = server.url.toString();
     const executablePath = [process.env.CHROME_PATH, "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"].find((path): path is string => Boolean(path && existsSync(path)));
     browser = await chromium.launch({ executablePath, headless: true });
 }, 90_000);
-afterAll(async () => { await browser?.close(); server?.stop(true); if (dir) rmSync(dir, { recursive: true, force: true }); });
+afterAll(async () => { await browser?.close(); server?.stop(true); if (dir) rmSync(dir, { recursive: true, force: true }); if (enabled) expect(nativeRequests).toEqual([]); });
 
 async function pageFor(query: string) {
     const page = await browser.newPage({ viewport: { width: 1600, height: 1100 }, acceptDownloads: true });
@@ -65,12 +61,18 @@ async function pageFor(query: string) {
     page.on("console", (message) => { if (message.type() === "error") console.error("fixture browser error:", message.text()); });
     await page.route("**/*", (route) => new URL(route.request().url()).hostname === "127.0.0.1" ? route.continue() : route.abort());
     await page.addInitScript(() => {
-        const receipt = { started: 0, terminated: 0, exec: 0, probe: 0 };
+        const receipt = { started: 0, terminated: 0, plannerStarted: 0, plannerTerminated: 0, exec: 0, probe: 0 };
         const NativeWorker = window.Worker;
         window.Worker = class extends NativeWorker {
-            constructor(url: string | URL, options?: WorkerOptions) { super(url, options); receipt.started++; }
+            private readonly planner: boolean;
+            constructor(url: string | URL, options?: WorkerOptions) {
+                super(url, options);
+                this.planner = String(url).includes("/timeline-planner/");
+                if (this.planner) receipt.plannerStarted++;
+                else receipt.started++;
+            }
             postMessage(message: any, transfer: any = []) { if (message.type === "EXEC") receipt.exec++; if (message.type === "FFPROBE") receipt.probe++; super.postMessage(message, transfer); }
-            terminate() { receipt.terminated++; super.terminate(); }
+            terminate() { if (this.planner) receipt.plannerTerminated++; else receipt.terminated++; super.terminate(); }
         };
         Object.assign(window, { workerReceipt: receipt });
     });
@@ -116,6 +118,7 @@ test.skipIf(!enabled)("canvas: real UI to browser FFmpeg Worker to MP4 download/
         const value = await receipt(page);
         expect(value.started).toBe(1); expect(value.terminated).toBe(1); expect(value.probe).toBe(5); expect(value.exec).toBeGreaterThanOrEqual(6);
         expect(value.created).toBe(1);
+        expect(value.plannerStarted).toBe(1); expect(value.plannerTerminated).toBe(1);
     } finally { await page.close(); }
 }, 210_000);
 

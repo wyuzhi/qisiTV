@@ -26,6 +26,7 @@ export function CanvasCreateMenu({ commands, layout = "grid", title, showSection
     const nodeCommands = commands.filter((command) =>
         command.section === "node" && (layout !== "list" || !advancedNodeIds.has(command.id)),
     );
+    const moreNodeCommands = layout === "list" ? commands.filter((command) => command.section === "node" && advancedNodeIds.has(command.id)) : [];
     const workflowCommands = commands.filter((command) => command.section === "workflow");
     const resourceCommands = commands.filter((command) => command.section === "resource");
 
@@ -37,7 +38,6 @@ export function CanvasCreateMenu({ commands, layout = "grid", title, showSection
                     <button
                         key={command.id}
                         type="button"
-                        data-onboarding={command.label === "图片" ? "image-option" : undefined}
                         className="inline-flex h-6 min-w-0 items-center gap-1 rounded-[var(--dock-item-radius)] px-1.5 font-medium outline-none transition-colors hover:bg-black/5 focus-visible:ring-2 dark:hover:bg-white/8 [&_svg]:size-3"
                         style={{ color: theme.node.muted, fontSize: "var(--fs-tiny)", "--tw-ring-color": theme.node.muted } as CSSProperties}
                         title={command.label}
@@ -52,6 +52,13 @@ export function CanvasCreateMenu({ commands, layout = "grid", title, showSection
 
             {showSectionTitles ? <MenuSection title="创作节点" color={theme.node.muted} /> : null}
             {layout === "list" ? <CanvasCreateCommandList commands={nodeCommands} /> : <CanvasCreateCommandGrid commands={nodeCommands} variant="node" />}
+
+            {moreNodeCommands.length > 0 && (
+                <details className="mt-1">
+                    <summary className="cursor-pointer rounded-md px-1.5 py-1.5 text-xs font-medium hover:bg-black/5 dark:hover:bg-white/[.08]" style={{ color: theme.node.muted }}>更多节点</summary>
+                    <CanvasCreateCommandList commands={moreNodeCommands} />
+                </details>
+            )}
 
             {layout !== "list" && workflowCommands.length ? (
                 <>
@@ -75,12 +82,11 @@ function CanvasCreateCommandList({ commands }: { commands: CanvasCreateCommand[]
             {commands.map((command) => (
                     <button
                         key={command.id}
-                        data-onboarding={command.label === "图片" ? "image-option" : undefined}
                         type="button"
                         disabled={Boolean(command.disabledReason)}
                         aria-disabled={Boolean(command.disabledReason)}
                         aria-description={command.disabledReason}
-                        className={cn("group flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 text-left outline-none transition-colors focus-visible:ring-2", command.disabledReason ? "cursor-not-allowed opacity-40 grayscale" : "hover:bg-white/[.08]")}
+                        className={cn("group flex min-h-8 w-full items-center gap-2 rounded-md px-1.5 text-left outline-none transition-colors focus-visible:ring-2", command.disabledReason ? "cursor-not-allowed opacity-40 grayscale" : "hover:bg-black/5 dark:hover:bg-white/[.08]")}
                         style={{ color: theme.node.text, "--tw-ring-color": theme.toolbar.border } as CSSProperties}
                         title={command.disabledReason ? `${command.label}：${command.disabledReason}` : command.label}
                         onMouseDown={(event) => event.stopPropagation()}
@@ -103,7 +109,6 @@ function CanvasCreateCommandGrid({ commands, variant }: { commands: CanvasCreate
         <div className={cn("grid gap-1", variant === "node" ? "grid-cols-4" : variant === "workflow" ? "grid-cols-1" : "grid-cols-2")}>
             {commands.map((command) => (
                 <motion.button
-                    data-onboarding={command.label === "图片" ? "image-option" : undefined}
                     key={command.id}
                     type="button"
                     disabled={Boolean(command.disabledReason)}

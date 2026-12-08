@@ -68,3 +68,40 @@ func (r *Repository) DiagnosticAPICallLogs(userID string, from time.Time, to tim
 	err := query.Omit("RequestBody", "ResponseBody").Order("julianday(created_at) DESC").Order("id DESC").Limit(diagnosticAPICallLimit + 1).Find(&logs).Error
 	return logs, err
 }
+
+func (r *Repository) DiagnosticLocalMounts(userID string) ([]model.LocalMount, error) {
+	if r == nil || r.db == nil || !r.db.Migrator().HasTable(&model.LocalMount{}) {
+		return nil, nil
+	}
+	var rows []model.LocalMount
+	err := r.db.Model(&model.LocalMount{}).
+		Select("id", "item_count", "last_scan_error").
+		Where("user_id = ?", userID).
+		Order("id ASC").
+		Limit(200).
+		Find(&rows).Error
+	return rows, err
+}
+
+func (r *Repository) DiagnosticMandateCounts(userID string) (map[string]int, error) {
+	if r == nil || r.db == nil || !r.db.Migrator().HasTable(&model.AssistantProductionMandate{}) {
+		return nil, nil
+	}
+	var grouped []struct {
+		Status string
+		Count  int
+	}
+	err := r.db.Model(&model.AssistantProductionMandate{}).
+		Select("status, COUNT(*) as count").
+		Where("user_id = ?", userID).
+		Group("status").
+		Scan(&grouped).Error
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int, len(grouped))
+	for _, row := range grouped {
+		counts[row.Status] = row.Count
+	}
+	return counts, nil
+}

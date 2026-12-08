@@ -1,3 +1,4 @@
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { assertCanonicalPlan, type CanonicalPlanOptions, type CanonicalSourceMeta, type CanonicalTimelinePlan } from "@/lib/timeline/timeline-canonical-plan";
 import { ApiError, getTransportFailureKind, http, type HttpRequestConfig } from "@/services/api/request";
 import type { GenerationTask } from "@/services/api/task-center";
@@ -20,13 +21,29 @@ function transcriptionTransportError(error: unknown, submitting: boolean): unkno
         { cause, status: error instanceof ApiError ? error.status : undefined });
 }
 
-export async function getTranscriptionModels(config?: HttpRequestConfig) {
+export type TranscriptionCatalog = {
+    models: ChannelModelCatalogItem[];
+    localWhisperConfigured: boolean;
+};
+
+export async function getTranscriptionCatalog(config?: HttpRequestConfig): Promise<TranscriptionCatalog> {
     const connectionEpoch = getBeefTVConnectionEpoch();
     try {
-        const result = await http.post<{ models: ChannelModelCatalogItem[] }>("/beeftv/connection/models", {}, { timeout: TRANSCRIPTION_ADMISSION_TIMEOUT_MS, ...config });
+        const result = await http.post<{ models: ChannelModelCatalogItem[]; localWhisperConfigured?: boolean }>(
+            "/beeftv/connection/models",
+            {},
+            { timeout: TRANSCRIPTION_ADMISSION_TIMEOUT_MS, ...config },
+        );
         if (connectionEpoch !== getBeefTVConnectionEpoch()) throw new BeefTVConnectionChangedError();
-        return result.models.filter(item => item.supportedEndpointTypes?.includes("audio.transcriptions"));
+        return {
+            models: (result.models ?? []).filter(item => item.supportedEndpointTypes?.includes("audio.transcriptions")),
+            localWhisperConfigured: result.localWhisperConfigured === true,
+        };
     } catch (error) { throw transcriptionTransportError(error, false); }
+}
+
+export async function getTranscriptionModels(config?: HttpRequestConfig) {
+    return (await getTranscriptionCatalog(config)).models;
 }
 
 // 时间线字幕转写任务 API。
@@ -93,12 +110,14 @@ export type TimelineRenderPlanCompileRequest = {
     options?: CanonicalPlanOptions;
 };
 
-/** 只读规划：不排队、不落盘、不计费。失败必须上抛，导出不得改走本地语义编译。 */
+/** Both transports run editing.Compile. Planning never submits a render task. */
 export async function compileTimelineRenderPlan(
     payload: TimelineRenderPlanCompileRequest,
     signal?: AbortSignal,
 ): Promise<CanonicalTimelinePlan> {
-    const plan = await http.post<CanonicalTimelinePlan>("/timeline/render-plan", payload, { signal });
+    const plan = isBrowserWorkspace()
+        ? await (await import("@/lib/timeline/browser-timeline-planner")).compileBrowserTimelinePlan(payload, signal)
+        : await http.post<CanonicalTimelinePlan>("/timeline/render-plan", payload, { signal });
     assertCanonicalPlan(plan);
     return plan;
 }

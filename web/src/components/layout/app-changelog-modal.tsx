@@ -4,7 +4,7 @@ import { lazy, Suspense, useState, type CSSProperties, type ReactNode } from "re
 
 const AppChangelogDialog = lazy(() => import("@/components/layout/app-changelog-dialog").then((module) => ({ default: module.AppChangelogDialog })));
 
-export const APP_VERSION = __APP_VERSION__;
+export const APP_VERSION = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "";
 
 type AppChangelogButtonProps = {
     appearance?: "plain" | "button";

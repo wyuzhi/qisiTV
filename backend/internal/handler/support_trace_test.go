@@ -48,3 +48,95 @@ func TestSupportHTTPTracePersistsW3CParentAndSkipsPollingAndExport(t *testing.T)
 		}
 	}
 }
+
+func TestSupportHTTPTraceSkipsFastRoutineCanvasSaveAndRecordsFailures(t *testing.T) {
+	prevThreshold := slowRoutineCanvasSaveThreshold
+	slowRoutineCanvasSaveThreshold = 2 * time.Millisecond
+	t.Cleanup(func() { slowRoutineCanvasSaveThreshold = prevThreshold })
+
+	h := newRetiredAgentHarness(t)
+	defer h.svc.Close()
+	r := gin.New()
+	r.Use(RequestCorrelationMiddleware(), SupportTracingMiddleware(h.svc))
+	r.PUT("/api/canvas-projects/:id", func(c *gin.Context) {
+		switch c.Param("id") {
+		case "conflict-canvas":
+			c.Status(http.StatusConflict)
+		case "slow-canvas":
+			time.Sleep(5 * time.Millisecond)
+			c.Status(http.StatusOK)
+		default:
+			c.Status(http.StatusOK)
+		}
+	})
+	const traceOK = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const traceConflict = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	const traceSlow = "cccccccccccccccccccccccccccccccc"
+
+	okReq := httptest.NewRequest(http.MethodPut, "/api/canvas-projects/ok-canvas", nil)
+	okReq.Header.Set("traceparent", "00-"+traceOK+"-1122334455667788-01")
+	okRec := httptest.NewRecorder()
+	r.ServeHTTP(okRec, okReq)
+	if okRec.Header().Get(traceIDHeader) != traceOK {
+		t.Fatalf("fast canvas save lost trace header: %q", okRec.Header().Get(traceIDHeader))
+	}
+
+	failReq := httptest.NewRequest(http.MethodPut, "/api/canvas-projects/conflict-canvas", nil)
+	failReq.Header.Set("traceparent", "00-"+traceConflict+"-1122334455667788-01")
+	failRec := httptest.NewRecorder()
+	r.ServeHTTP(failRec, failReq)
+
+	slowReq := httptest.NewRequest(http.MethodPut, "/api/canvas-projects/slow-canvas", nil)
+	slowReq.Header.Set("traceparent", "00-"+traceSlow+"-1122334455667788-01")
+	slowRec := httptest.NewRecorder()
+	r.ServeHTTP(slowRec, slowReq)
+
+	owner, err := h.svc.LocalWorkspaceOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := h.svc.SupportTrace().Snapshot(owner.ID, time.Now().Add(-time.Minute), time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Events) != 2 {
+		t.Fatalf("expected failed + slow routine canvas saves recorded, got %d events: %+v", len(snapshot.Events), snapshot.Events)
+	}
+	ev := snapshot.Events[0]
+	if ev.Name != "canvas.request" || ev.CanvasID != "conflict-canvas" || ev.TraceID != traceConflict || ev.Reason != "http_409" {
+		t.Fatalf("unexpected failed canvas save event: %+v", ev)
+	}
+	slowEv := snapshot.Events[1]
+	if slowEv.Name != "canvas.request" || slowEv.CanvasID != "slow-canvas" || slowEv.TraceID != traceSlow || slowEv.Reason != "slow_canvas_save" {
+		t.Fatalf("unexpected slow canvas save event: %+v", slowEv)
+	}
+}
+
+func TestSupportHTTPTraceRecordsOpsErrorReasonInsteadOfGenericStatus(t *testing.T) {
+	h := newRetiredAgentHarness(t)
+	defer h.svc.Close()
+	r := gin.New()
+	r.Use(RequestCorrelationMiddleware(), SupportTracingMiddleware(h.svc))
+	r.POST("/api/ops/:op", func(c *gin.Context) {
+		setSupportTraceReason(c, "duplicate_node_title")
+		c.Status(http.StatusConflict)
+	})
+	const traceID = "dddddddddddddddddddddddddddddddd"
+	req := httptest.NewRequest(http.MethodPost, "/api/ops/canvas.nodes.create", nil)
+	req.Header.Set("traceparent", "00-"+traceID+"-1122334455667788-01")
+	rec := httptest.NewRecorder()
+	r.ServeHTTP(rec, req)
+
+	owner, err := h.svc.LocalWorkspaceOwner()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := h.svc.SupportTrace().Snapshot(owner.ID, time.Now().Add(-time.Minute), time.Now().Add(time.Minute))
+	if err != nil || len(snapshot.Events) != 2 {
+		t.Fatalf("unexpected ops trace events: %+v %v", snapshot, err)
+	}
+	endEv := snapshot.Events[1]
+	if endEv.Name != "op.canvas.nodes.create" || endEv.Status != "error" || endEv.Reason != "duplicate_node_title" {
+		t.Fatalf("expected op.canvas.nodes.create with duplicate_node_title reason, got %+v", endEv)
+	}
+}

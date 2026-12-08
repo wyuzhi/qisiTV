@@ -51,8 +51,42 @@ func OutputBinding(task model.Task, index int) TargetBinding {
 	binding := TargetBindingFromInput(task.InputJSON)
 	if SeedreamOutputRoot(task) != "" {
 		binding.NodeID = SeedreamOutputNodeID(task, index)
+		return binding
+	}
+	if IsSecondaryMediaToolOutput(task, index) {
+		binding.NodeID = ""
 	}
 	return binding
+}
+
+// IsSecondaryMediaToolOutput reports whether output index > 0 is a derived
+// companion artifact (e.g. dubbed audio track on video_translation or extra
+// stems on stem_separation) that must never bind onto the task's primary node.
+func IsSecondaryMediaToolOutput(task model.Task, index int) bool {
+	if index <= 0 {
+		return false
+	}
+	return hasSecondaryMediaToolOutputs(task)
+}
+
+func hasSecondaryMediaToolOutputs(task model.Task) bool {
+	if op := strings.TrimSpace(task.Operation); op == "video_translation" || op == "stem_separation" {
+		return true
+	}
+	if strings.TrimSpace(task.InputJSON) == "" {
+		return false
+	}
+	var input struct {
+		Metadata struct {
+			VideoOperation string `json:"videoOperation"`
+			AudioOperation string `json:"audioOperation"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal([]byte(task.InputJSON), &input) != nil {
+		return false
+	}
+	return strings.TrimSpace(input.Metadata.VideoOperation) == "video_translation" ||
+		strings.TrimSpace(input.Metadata.AudioOperation) == "stem_separation"
 }
 
 // FrozenOutputNodeIDs returns the destination each output of a multi-output

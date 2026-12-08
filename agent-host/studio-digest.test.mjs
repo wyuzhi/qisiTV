@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   applyMonotoneMediaCutoff,
   buildStudioDigest,
+  buildUnboundMediaReminder,
   describeChangesSince,
   evaluateMonotoneMediaCutoff,
   isTransientStudioTailMessage,
@@ -21,7 +22,15 @@ describe('nodeState', () => {
     expect(nodeState(media('a', 'image', 'x', { taskStatus: 'queued' }))).toBe('running');
     expect(nodeState(media('a', 'image', 'x', { status: 'error' }))).toBe('failed');
     expect(nodeState(media('a', 'image', 'x', { assetId: 'asset-1' }))).toBe('done');
+    expect(nodeState(media('a', 'image', 'x', { providerAsset: { uri: 'asset://asset-ext-1' } }))).toBe('done');
+    expect(nodeState(media('a', 'video', 'x', { providerAsset: { uri: 'asset://asset-ext-2' } }))).toBe('done');
     expect(nodeState(media('a', 'image', 'x'))).toBe('empty');
+  });
+
+  test('providerAsset.uri 变更会被内容指纹识别为节点变动', () => {
+    const before = snapshotOf([media('ext-1', 'image', '女主播', { providerAsset: { uri: 'asset://asset-v1' } })]);
+    const after = snapshotOf([media('ext-1', 'image', '女主播', { providerAsset: { uri: 'asset://asset-v2' } })]);
+    expect(describeChangesSince(before, after)).toContain('用户修改了「女主播」');
   });
 });
 
@@ -83,6 +92,26 @@ describe('buildStudioDigest', () => {
     });
     expect(text).toContain('视频 vid-1 完成(5120ms)');
     expect(text).toContain('aud-1「旁白」音频完成(4800ms)');
+  });
+  test('生效预算包摘要注入制作现场，且超预算裁剪时仍被保留', () => {
+    const mandateDigest = '本片制作预算包已生效（剩余 ¥42.50 / 上限 ¥50.00，已用 ¥5.00，预留 ¥2.50）：额度内可直接调用 canvas_generation_submit 连续生成，无需先用 canvas_generation_propose 停轮等待确认；超额或未覆盖项将由系统自动暂停询问。';
+    const { text } = buildStudioDigest({
+      ...canvas,
+      activeMandateDigest: mandateDigest,
+    });
+    expect(text).toContain('本片制作预算包已生效');
+    expect(text).toContain('剩余 ¥42.50');
+
+    // 超出预算裁剪分镜明细时，预算包摘要必须保留
+    const rows = Array.from({ length: 60 }, (_, i) => row(i + 1, { imageNodeId: `i${i}`, plotDescription: '很长的剧情描述'.repeat(5) }));
+    const truncated = buildStudioDigest({
+      revision: 3,
+      nodes: [board(rows)],
+      connections: [],
+      activeMandateDigest: mandateDigest,
+    }, { maxBytes: 1500 });
+    expect(Buffer.byteLength(truncated.text, 'utf8')).toBeLessThanOrEqual(1500);
+    expect(truncated.text).toContain('本片制作预算包已生效');
   });
 });
 
@@ -256,5 +285,57 @@ describe('normalizeSystemHeaderMessages & withCurrentStudio', () => {
     });
     expect(evalNoRollback.advanced).toBe(false);
     expect(evalNoRollback.cutoffEntryId).toBe(9);
+  });
+});
+
+describe('buildUnboundMediaReminder', () => {
+  test('时间线交付成片、宫格拆图、派生占位与非分镜参考资产不触发分镜写回拦截，且摘要不误导绑定分镜行', () => {
+    const canvas = {
+      revision: 455,
+      nodes: [
+        board([row(1, { imageNodeId: 'img-1', videoNodeId: 'vid-1' })]),
+        media('img-1', 'image', '镜1首帧', { status: 'success', workflowKind: 'shot' }),
+        media('vid-1', 'video', '镜1视频', { status: 'success', workflowKind: 'shot' }),
+        media('final-film', 'video', '5分钟完整成片', { status: 'success', taskType: 'timeline_render', nodeRole: 'result', resultOrigin: 'generated', durationMs: 300648 }),
+        media('grid-cell-1', 'image', '主角正面特写', { status: 'success', nodeRole: 'result', resultOrigin: 'derived', derivedKind: 'image_grid_split', derivedFromNodeId: 'grid-src' }),
+        media('upscale-pending', 'image', '镜1超分', { status: 'loading', derivedKind: 'upscale', derivedFromNodeId: 'img-1' }),
+        media('char-anchor', 'image', '角色定妆', { status: 'idle', workflowKind: 'character' }),
+        media('style-board', 'image', '风格板', { status: 'success', workflowKind: 'styleboard' }),
+      ],
+      connections: [],
+    };
+    expect(buildUnboundMediaReminder(canvas, ['final-film', 'grid-cell-1', 'upscale-pending', 'char-anchor', 'style-board'])).toBe('');
+
+    const { text } = buildStudioDigest(canvas);
+    expect(text).toContain('已交付成片 1 个：final-film「5分钟完整成片」视频完成(300648ms)');
+    expect(text).toContain('参考/派生媒体资产 4 个');
+    expect(text).toContain('grid-cell-1');
+    expect(text).toContain('char-anchor');
+    expect(text).not.toContain('不在分镜行里的媒体节点');
+  });
+
+  test('新建未绑定分镜草稿与同轮已生成但漏绑分镜行的镜头节点仍被拦住，不误伤同轮交付成片', () => {
+    const canvas = {
+      revision: 32,
+      nodes: [
+        board([row(1)]),
+        media('final-film', 'video', '成片', { status: 'success', taskType: 'timeline_render', nodeRole: 'result' }),
+        media('draft-img', 'image', '镜1首帧', { status: 'idle' }),
+        media('draft-vid', 'video', '镜1视频', { status: 'idle' }),
+        media('gen-shot', 'image', '镜2首帧', { status: 'success', nodeRole: 'result', resultOrigin: 'generated', taskType: 'canvas_image' }),
+      ],
+      connections: [],
+    };
+    const reminder = buildUnboundMediaReminder(canvas, ['final-film', 'draft-img', 'draft-vid', 'gen-shot']);
+    expect(reminder).toContain('制作现场检查');
+    expect(reminder).toContain('draft-img');
+    expect(reminder).toContain('draft-vid');
+    expect(reminder).toContain('gen-shot');
+    expect(reminder).not.toContain('final-film');
+
+    const { text } = buildStudioDigest(canvas);
+    expect(text).toContain('已交付成片 1 个：final-film');
+    expect(text).toContain('不在分镜行里的媒体节点 3 个');
+    expect(text).toContain('gen-shot');
   });
 });

@@ -6,8 +6,8 @@ describe("canvas starter", () => {
     test("opens a new canvas in the LibTV-style freeform entry", () => {
         expect(resolveCanvasEmptyStateKind({ nodeCount: 0, shortDramaEnabled: true, isProjectLinked: false })).toBe("freeform");
     });
-    test("keeps the guided entry opt-in for explicit short-drama starts", () => {
-        expect(resolveCanvasEmptyStateKind({ nodeCount: 0, shortDramaEnabled: true, isProjectLinked: false, starterMode: "guided" })).toBe("guided");
+    test("routes legacy guided starter mode directly to the freeform entry", () => {
+        expect(resolveCanvasEmptyStateKind({ nodeCount: 0, shortDramaEnabled: true, isProjectLinked: false, starterMode: "guided" })).toBe("freeform");
     });
 
     test("persists the freeform choice while the canvas remains empty", () => {

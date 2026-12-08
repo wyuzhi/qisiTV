@@ -15,8 +15,10 @@ import {
     revealCanvasTargetNode,
 } from "@/lib/canvas/canvas-generation-failure-ux";
 import { workflowDropSlot } from "@/lib/canvas/reusable-workflow-instance";
+import { findAssistantDropZoneAtClientPoint } from "@/lib/canvas/canvas-node-dnd";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { isCanvasPointerMoving, resolvePromptDialogNode } from "./canvas-pointer-chrome";
+import { buildAnnotationReworkPrompt, buildVideoTimestampReworkPrompt } from "./canvas-assistant-director-actions";
 import { useCanvasConnectionController } from "./use-canvas-connection-controller";
 import { useCanvasMediaTools } from "./use-canvas-media-tools";
 import { useCanvasNodeClick } from "./use-canvas-node-click";
@@ -84,6 +86,9 @@ type MediaAndSelectionParams = {
     keepConnectedNodeVisible: (node: CanvasNodeData) => void;
     cleanupCanvasFiles: (extra?: unknown) => void;
     message: ReturnType<typeof App.useApp>["message"];
+    onRequestAssistantDraft?: (text: string, nodeIds?: string[], options?: { autoSend?: boolean }) => void;
+    onDropNodesToAssistant?: (nodeIds: string[]) => void;
+    onAssistantDropHoverChange?: (hovering: boolean) => void;
 };
 
 export function useCanvasProjectMediaAndSelection({
@@ -124,6 +129,9 @@ export function useCanvasProjectMediaAndSelection({
     keepConnectedNodeVisible,
     cleanupCanvasFiles,
     message,
+    onRequestAssistantDraft,
+    onDropNodesToAssistant,
+    onAssistantDropHoverChange,
 }: MediaAndSelectionParams) {
     const { containerRef, viewport, viewportRef, virtualizationViewport, size } = viewportState;
     const { focusCanvasNode, getCanvasCenter, screenToCanvas } = viewportController;
@@ -158,6 +166,14 @@ export function useCanvasProjectMediaAndSelection({
         openAssetsAtPosition,
         startUploadStatus,
     } = uploads;
+
+    useEffect(() => {
+        if (!projectLoaded || readOnly || searchParams.get("assetPicker") !== "1") return;
+        openAssetsAtPosition();
+        const next = new URLSearchParams(searchParams);
+        next.delete("assetPicker");
+        setSearchParams(next, { replace: true });
+    }, [openAssetsAtPosition, projectLoaded, readOnly, searchParams, setSearchParams]);
 
     const replaceCanvasNodeMedia = useCallback((node: CanvasNodeData) => handleUploadRequest(node.id), [handleUploadRequest]);
     const { linkedProjectQuery, refetchLinkedProject, archiveNodesToLinkedFolder, reloadCanvasNodeResource } = useCanvasResourceHandoff({
@@ -208,6 +224,7 @@ export function useCanvasProjectMediaAndSelection({
         lightingNodeId,
         emotionNodeId,
         annotationNodeId,
+        colorGradeNodeId,
         cropNodeId,
         recoverDepthCaptureNodes,
         videoCropNodeId,
@@ -219,6 +236,7 @@ export function useCanvasProjectMediaAndSelection({
         setLightingNodeId,
         setEmotionNodeId,
         setAnnotationNodeId,
+        setColorGradeNodeId,
         setCropNodeId,
         setVideoCropNodeId,
         setMaskEditNodeId,
@@ -230,7 +248,6 @@ export function useCanvasProjectMediaAndSelection({
         pageUi,
         projectId,
         nodes,
-        prepareResource: prepareUpscaleResource,
         nodesRef,
         connectionsRef,
         setNodes,
@@ -367,8 +384,18 @@ export function useCanvasProjectMediaAndSelection({
         onAltDragDuplicate: duplicateNodesByDelta,
         onBatchConnectionTarget: handleBatchConnectionTargetClick,
         onLinkedFolderDrop: archiveNodesToLinkedFolder,
-        onNodeDrop: workflowInstances.drop,
-        onNodeDropTarget: (ids, point) => {
+        onNodeDrop: (ids, point, clientPoint) => {
+            onAssistantDropHoverChange?.(false);
+            if (!readOnly && onDropNodesToAssistant && clientPoint && findAssistantDropZoneAtClientPoint(clientPoint.x, clientPoint.y)) {
+                onDropNodesToAssistant(ids);
+                return true;
+            }
+            return workflowInstances.drop(ids, point);
+        },
+        onNodeDropTarget: (ids, point, clientPoint) => {
+            const hoveringAssistant = Boolean(!readOnly && onDropNodesToAssistant && clientPoint && findAssistantDropZoneAtClientPoint(clientPoint.x, clientPoint.y));
+            onAssistantDropHoverChange?.(hoveringAssistant);
+            if (hoveringAssistant) return undefined;
             const source = ids.length === 1 ? nodesRef.current.find((node) => node.id === ids[0]) : undefined;
             return source ? workflowDropSlot(nodesRef.current, source, point)?.id : undefined;
         },
@@ -410,9 +437,9 @@ export function useCanvasProjectMediaAndSelection({
     // Nodes that need live controls stay as DOM cards above the overview canvas.
     const lodPinnedNodeIds = useMemo(() => new Set([
         lodHoverNodeId, hoveredNodeId, singleSelectedNodeId, activeMediaNodeId, dialogNodeId,
-        cropNodeId, videoCropNodeId, annotationNodeId, maskEditNodeId, inlineVideoEditor?.nodeId,
+        cropNodeId, videoCropNodeId, annotationNodeId, maskEditNodeId, colorGradeNodeId, inlineVideoEditor?.nodeId,
         connectionTargetNodeId, connectingParams?.nodeId,
-    ].filter((nodeId): nodeId is string => Boolean(nodeId))), [activeMediaNodeId, annotationNodeId, connectingParams?.nodeId, connectionTargetNodeId, cropNodeId, dialogNodeId, hoveredNodeId, inlineVideoEditor?.nodeId, lodHoverNodeId, maskEditNodeId, singleSelectedNodeId, videoCropNodeId]);
+    ].filter((nodeId): nodeId is string => Boolean(nodeId))), [activeMediaNodeId, annotationNodeId, colorGradeNodeId, connectingParams?.nodeId, connectionTargetNodeId, cropNodeId, dialogNodeId, hoveredNodeId, inlineVideoEditor?.nodeId, lodHoverNodeId, maskEditNodeId, singleSelectedNodeId, videoCropNodeId]);
 
     const renderModel = useCanvasRenderModel({
         nodes,
@@ -430,6 +457,7 @@ export function useCanvasProjectMediaAndSelection({
         infoNodeId,
         maskEditNodeId,
         annotationNodeId,
+        colorGradeNodeId,
         splitNodeId: null,
         upscaleNodeId,
         angleNodeId,
@@ -493,6 +521,18 @@ export function useCanvasProjectMediaAndSelection({
         });
     }, [connectionsRef, focusCanvasNode, handleFrameToggle, nodesRef, readOnly, setDialogNodeId, toggleBatchExpanded, toggleFrameCollapsed]);
 
+    const { saveAnnotatedImageNode } = mediaTools;
+    const askVideoAtTime = useCallback((node: CanvasNodeData, seconds: number, instruction?: string, options?: { autoSend?: boolean }) => {
+        if (readOnly || !onRequestAssistantDraft) return;
+        onRequestAssistantDraft(buildVideoTimestampReworkPrompt(node, seconds, instruction), [node.id], options);
+    }, [onRequestAssistantDraft, readOnly]);
+
+    const sendAnnotationToAssistant = useCallback(async (node: CanvasNodeData, dataUrl: string, instruction?: string, options?: { autoSend?: boolean }) => {
+        const childId = await saveAnnotatedImageNode(node, dataUrl);
+        if (!childId || readOnly || !onRequestAssistantDraft) return;
+        onRequestAssistantDraft(buildAnnotationReworkPrompt(node, childId, instruction), [node.id, childId], options);
+    }, [onRequestAssistantDraft, readOnly, saveAnnotatedImageNode]);
+
     const canvasNodeActions = useCanvasNodeActions({
         pageUi,
         replaceCanvasNodeMedia,
@@ -511,6 +551,8 @@ export function useCanvasProjectMediaAndSelection({
         focusNode: locateCanvasNode,
         editGenerationInput: readOnly ? undefined : editGenerationInput,
         canEditGenerationInput: readOnly ? undefined : canEditGenerationInput,
+        askVideoAtTime: readOnly || !onRequestAssistantDraft ? undefined : askVideoAtTime,
+        sendAnnotationToAssistant: readOnly || !onRequestAssistantDraft ? undefined : sendAnnotationToAssistant,
     });
 
     const cancelImageCrop = useCallback(() => setCropNodeId(null), [setCropNodeId]);
@@ -530,6 +572,7 @@ export function useCanvasProjectMediaAndSelection({
         setAngleNodeId,
         setLightingNodeId,
         setEmotionNodeId,
+        setColorGradeNodeId,
         cancelImageCrop,
         cancelAnnotation,
         cancelMaskEdit,

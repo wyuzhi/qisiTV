@@ -1,6 +1,7 @@
 import React, { useState, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
 
+import { FullScreenLoader } from "@/components/ui/aceternity/full-screen-loader";
 import { WorkspaceStartupError } from "@/components/workspace/workspace-startup-error";
 import {
     getDesktopBootSnapshot,
@@ -52,32 +53,7 @@ function StandaloneStartupProgressHost() {
     const snapshot = useSyncExternalStore(subscribeDesktopBootSnapshot, getDesktopBootSnapshot, getDesktopBootSnapshot);
     const detail = snapshot.detail || "正在连接本地服务";
 
-    return (
-        <main
-            role="status"
-            aria-live="polite"
-            data-slot="workspace-startup-progress"
-            className="app-user-workspace flex min-h-dvh w-full flex-col items-center justify-center gap-5 px-6"
-            style={{ background: "var(--user-page-bg)", color: "var(--user-ink)" }}
-        >
-            <span className="beeftv-loading-logo" aria-hidden="true" />
-            <div className="max-w-md text-center">
-                <p
-                    className="text-[length:var(--fs-body)] leading-[22px] font-medium"
-                    style={{ color: "var(--user-ink)" }}
-                >
-                    正在准备本地工作区
-                </p>
-                <p
-                    data-slot="startup-phase-detail"
-                    className="mt-1 text-[length:var(--fs-caption)] leading-[18px] font-normal"
-                    style={{ color: "var(--user-ink-muted)" }}
-                >
-                    {detail}
-                </p>
-            </div>
-        </main>
-    );
+    return <FullScreenLoader label="正在准备本地工作区" detail={detail} />;
 }
 
 export function mountStandaloneStartupProgress(): boolean {

@@ -29,7 +29,13 @@ const (
 	ReasonUnauthorized    ErrorReason = "unauthorized"
 	ReasonForbidden       ErrorReason = "forbidden"
 	ReasonNotFound        ErrorReason = "not_found"
-	ReasonConflict        ErrorReason = "conflict"
+	ReasonConflict ErrorReason = "conflict"
+	// ReasonStaleRevision 表示画布或资源的 revision CAS 未命中，调用方应先读取最新版本再决策。
+	ReasonStaleRevision ErrorReason = "stale_revision"
+	// ReasonDuplicateNodeTitle 表示目标画布中已存在同名节点。
+	ReasonDuplicateNodeTitle ErrorReason = "duplicate_node_title"
+	// ReasonCanvasAssetChanged 表示画布历史或快照引用的素材已变化，不能覆盖写入。
+	ReasonCanvasAssetChanged ErrorReason = "canvas_asset_changed"
 	// ReasonProjectRevisionConflict 表示项目 revision CAS 未命中，调用方应重新加载后再写。
 	ReasonProjectRevisionConflict ErrorReason = "project_revision_conflict"
 	// ReasonProjectUnitShotsChanged 表示本章镜头集合或镜头内容已变，不能按过期快照整章替换。

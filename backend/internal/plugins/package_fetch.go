@@ -66,8 +66,12 @@ func NpmPackageFetcher(command []string) PackageFetcher {
 			"--legacy-peer-deps", "--prefer-online", "--no-audit", "--no-fund", "--omit=dev", "--registry", registry, spec)
 		output, err := exec.CommandContext(ctx, invocation[0], args...).CombinedOutput()
 		if err != nil {
+			detail := lastLines(string(output), 6)
+			if detail == "" {
+				detail = err.Error()
+			}
 			return "", packageError(http.StatusBadGateway, "plugin_download_failed",
-				fmt.Sprintf("下载插件 %q 失败：%s", spec, lastLines(string(output), 6)))
+				fmt.Sprintf("下载插件 %q 失败：%s", spec, detail))
 		}
 		var installed struct {
 			Dependencies map[string]string `json:"dependencies"`
@@ -821,7 +825,6 @@ const bundledPluginsSubdir = "bundled-plugins"
 // plugin directories shipped inside the BeefTV desktop app (agent-host/bundled-plugins).
 var BundledBuiltinPluginNames = []string{
 	"beeftv-plugin-market",
-	"beeftv-plugin-ll2",
 	"beeftv-plugin-ysdui",
 }
 
@@ -840,8 +843,8 @@ func isBundledBuiltinPlugin(name string) bool {
 }
 
 // BundledSampleDir resolves a built-in plugin package directory shipped with
-// BeefTV (only beeftv-plugin-market and beeftv-plugin-ll2). Market plugins are
-// never bundled inside the desktop app and are always installed online.
+// BeefTV (listed in BundledBuiltinPluginNames). Market and dynamic partner
+// plugins are never bundled inside the desktop app and are installed online.
 func BundledSampleDir(name string) (string, bool) {
 	executable, _ := runtimeExecutable()
 	return bundledPluginPackageDir(name, executable, runtimeGOOS)

@@ -1,6 +1,7 @@
 import { isLocalRuntimeMode } from "@/lib/runtime-mode";
 import { hasLocalPath, redactLocalPaths } from "./local-path-redaction";
 import { moderationErrorCopy } from "./moderation-error";
+import { matchUpstreamProviderConstraint } from "./generation-error-provider-constraints";
 
 export const CONTENT_MODERATION_ERROR_CODE = "sensitive_words_detected";
 
@@ -469,8 +470,11 @@ export function referenceMediaConstraintCopy(text: string): CategoryCopy | undef
 }
 
 export function categoryFromProviderMessage(raw: string): GenerationErrorCategory | "" {
-    const normalized = sanitizeProviderText(raw).toLowerCase();
+    const sanitized = sanitizeProviderText(raw);
+    const normalized = sanitized.toLowerCase();
     if (!normalized.trim()) return "";
+    const providerConstraint = matchUpstreamProviderConstraint(sanitized);
+    if (providerConstraint) return providerConstraint.category;
     if (/duration\s+(?:must|should)\s+be\s+between\s+\d/.test(normalized)) return "invalid_params";
     if (
         /(?:width|height)\s+(?:must|should)\s+be\s+between\s+\d/.test(normalized) ||
@@ -510,6 +514,7 @@ function containsContentSafety(normalized: string) {
         normalized.includes("safety policy") ||
         normalized.includes("data inspection") ||
         normalized.includes("prohibited_content") ||
+        normalized.includes("generated image hit security rule") ||
         (normalized.includes("blocked by") && (normalized.includes("safety") || normalized.includes("policy") || normalized.includes("content"))) ||
         (normalized.includes("safety") && (normalized.includes("blocked") || normalized.includes("violat") || normalized.includes("filter")))
     );
@@ -518,7 +523,7 @@ function containsContentSafety(normalized: string) {
 export function moderationCategoryFromMessage(normalized: string): GenerationErrorCategory {
     if (/prompt\s+(?:or|and)\s+(?:reference|input)/.test(normalized)) return "moderation_input";
     if (normalized.includes("reference image") || normalized.includes("input image")) return "moderation_reference";
-    if (normalized.includes("output") && (normalized.includes("image") || normalized.includes("video") || normalized.includes("result"))) return "moderation_output";
+    if (normalized.includes("output") && (normalized.includes("image") || normalized.includes("video") || normalized.includes("result")) || normalized.includes("generated image hit security rule")) return "moderation_output";
     return "moderation_input";
 }
 
@@ -592,6 +597,8 @@ export function sanitizeProviderText(value: string) {
     text = text.replace(/\b(?:get|post|put|head|delete|patch|options)\s+(?:""|''|["'])(?:\s*:)?\s*/gi, "");
     // Unstructured messages may echo whole headers or prompts; discard the suffix,
     // since a whitespace-based token matcher cannot know where a secret ends.
+    // Neutralize "PNG input:" first so Seedream transparent-PNG details are not cut as prompt echoes.
+    text = text.replace(/(transparent\s+background\s+requires\s+a\s+png)\s+input\s*:/gi, "$1:");
     text = stripCredentialTail(text).replace(UNSTRUCTURED_PROMPT_TAIL, "[已隐藏]");
     text = redactLocalPaths(text, "[路径已隐藏]");
     text = stripSecretsPreservingStorageCodes(text.replace(SIGNED_QUERY, "")).replace(PROMPT_ECHO, "$1[已隐藏]");

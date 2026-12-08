@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ArrowUp, LoaderCircle, X } from "lucide-react";
 
+import { canvasThemes } from "@/lib/canvas-theme";
+import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
+
 export type CanvasImageCropRect = { x: number; y: number; width: number; height: number };
 type ResizeHandle = "n" | "e" | "s" | "w" | "ne" | "nw" | "se" | "sw";
 
@@ -16,6 +19,7 @@ type CanvasImageCropEditorProps = {
 };
 
 export function CanvasImageCropEditor({ imageUrl, imageDimensions, onCancel, onConfirm }: CanvasImageCropEditorProps) {
+    const theme = canvasThemes[useActiveTheme()];
     const frameRef = useRef<HTMLDivElement>(null);
     const [crop, setCrop] = useState<CanvasImageCropRect>(defaultCrop);
     const [isSubmitting, setIsSubmitting] = useState(false);
@@ -96,20 +100,21 @@ export function CanvasImageCropEditor({ imageUrl, imageDimensions, onCancel, onC
                     ))}
                 </div>
             </div>
-            <div data-canvas-live-scale data-canvas-no-zoom className="absolute left-1/2 flex h-11 items-center gap-2 rounded-2xl border border-white/12 bg-[#202020]/94 p-1.5 pl-2.5 text-white shadow-xl backdrop-blur-xl" style={{ top: "calc(100% + 12px * var(--canvas-live-inverse-scale, 1))", transform: `translateX(-50%) ${screenScale}`, transformOrigin: "center top" }}>
-                <button type="button" aria-label="取消裁切" title="取消裁切" onClick={onCancel} className="grid size-8 place-items-center rounded-xl text-white/72 transition hover:bg-white/10 hover:text-white">
+            <div data-canvas-live-scale data-canvas-no-zoom className="absolute left-1/2 flex h-11 items-center gap-2 rounded-2xl border p-1.5 pl-2.5 shadow-xl backdrop-blur-xl" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text, top: "calc(100% + 12px * var(--canvas-live-inverse-scale, 1))", transform: `translateX(-50%) ${screenScale}`, transformOrigin: "center top" }}>
+                <button type="button" aria-label="取消裁切" title="取消裁切" onClick={onCancel} className="grid size-8 place-items-center rounded-xl transition hover:opacity-85" style={{ color: theme.toolbar.item }}>
                     <X className="size-4" />
                 </button>
-                <span className="border-l border-white/12 pl-3 pr-1 text-xs font-medium tabular-nums text-white/88">{sizeLabel}</span>
+                <span className="border-l pl-3 pr-1 text-xs font-medium tabular-nums" style={{ borderColor: theme.toolbar.border, color: theme.node.text }}>{sizeLabel}</span>
                 <button
                     type="button"
                     aria-label={isSubmitting ? "正在裁切" : "确认裁切"}
                     title={isSubmitting ? "正在裁切" : "确认裁切"}
                     disabled={isSubmitting}
                     onClick={() => void confirmCrop()}
-                    className="grid size-8 place-items-center rounded-xl bg-white text-black transition hover:bg-white/90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white disabled:cursor-wait disabled:opacity-80"
+                    className="grid size-8 place-items-center rounded-xl transition hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-wait disabled:opacity-80"
+                    style={{ background: theme.accent.primary, color: theme.accent.onPrimary, outlineColor: theme.accent.primary }}
                 >
-                    {isSubmitting ? <LoaderCircle className="size-4 animate-spin" stroke="#111111" strokeWidth={2.25} /> : <ArrowUp className="size-4" stroke="#111111" strokeWidth={2.25} />}
+                    {isSubmitting ? <LoaderCircle className="size-4 animate-spin" strokeWidth={2.25} /> : <ArrowUp className="size-4" strokeWidth={2.25} />}
                 </button>
             </div>
         </div>

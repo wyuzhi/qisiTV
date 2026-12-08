@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { Brush, LoaderCircle, Redo2, Save, Square, Type, Undo2, X } from "lucide-react";
+import { Brush, LoaderCircle, Redo2, Save, Sparkles, Square, Type, Undo2, X } from "lucide-react";
 import { Tooltip } from "@/components/ui/base/tooltip";
+import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { imageToDataUrl } from "@/services/image-storage";
+import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
+import { CanvasAssistantReworkBubble } from "./canvas-assistant-rework-bubble";
 import { annotationHistory, normalizeAnnotationRect, type AnnotationHistory, type AnnotationOperation, type AnnotationPoint } from "./canvas-image-annotation-model";
 
 type Tool = "brush" | "rectangle" | "text";
 const colors = ["#ef4444", "#f59e0b", "#22c55e", "#14b8a6", "#3b82f6", "#a855f7", "#ffffff", "#111827"];
 
-export function CanvasImageAnnotationEditor({ image, scale, onCancel, onConfirm }: { image: { url: string; storageKey?: string }; scale: number; onCancel: () => void; onConfirm: (dataUrl: string) => void | Promise<void> }) {
+export function CanvasImageAnnotationEditor({ image, scale, onCancel, onConfirm, onSendToAssistant }: { image: { url: string; storageKey?: string }; scale: number; onCancel: () => void; onConfirm: (dataUrl: string) => void | Promise<void>; onSendToAssistant?: (dataUrl: string, instruction?: string, options?: { autoSend?: boolean }) => void | Promise<void> }) {
+    const theme = canvasThemes[useActiveTheme()];
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const sourceImageRef = useRef<HTMLImageElement | null>(null);
     const draftRef = useRef<AnnotationOperation | null>(null);
@@ -19,6 +23,7 @@ export function CanvasImageAnnotationEditor({ image, scale, onCancel, onConfirm 
     const [textSize, setTextSize] = useState(42);
     const [history, setHistory] = useState<AnnotationHistory>(() => annotationHistory.empty());
     const [textDraft, setTextDraft] = useState<{ point: AnnotationPoint; value: string } | null>(null);
+    const [reworkBubbleOpen, setReworkBubbleOpen] = useState(false);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     useEffect(() => {
@@ -33,10 +38,15 @@ export function CanvasImageAnnotationEditor({ image, scale, onCancel, onConfirm 
     }, [image.storageKey, image.url]);
     useEffect(() => redraw(canvasRef.current, history.items), [history, size]);
     useEffect(() => {
-        const keydown = (event: KeyboardEvent) => { if (event.key === "Escape") { if (textDraft) setTextDraft(null); else onCancel(); } };
+        const keydown = (event: KeyboardEvent) => {
+            if (event.key !== "Escape") return;
+            if (textDraft) setTextDraft(null);
+            else if (reworkBubbleOpen) setReworkBubbleOpen(false);
+            else onCancel();
+        };
         window.addEventListener("keydown", keydown);
         return () => window.removeEventListener("keydown", keydown);
-    }, [onCancel, textDraft]);
+    }, [onCancel, reworkBubbleOpen, textDraft]);
 
     const pointFor = (event: ReactPointerEvent<HTMLCanvasElement>) => canvasPoint(event.currentTarget, event.clientX, event.clientY);
     const begin = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -66,14 +76,22 @@ export function CanvasImageAnnotationEditor({ image, scale, onCancel, onConfirm 
         setHistory((current) => annotationHistory.push(current, { type: "text", color, size: textSize, ...textDraft.point, text: textDraft.value.trim() }));
         setTextDraft(null);
     };
-    const save = async () => {
-        if (isSubmitting || !history.items.length || !sourceImageRef.current || !canvasRef.current) return;
+    const exportAnnotatedDataUrl = (): string | null => {
+        if (!sourceImageRef.current || !canvasRef.current) return null;
+        const output = document.createElement("canvas"); output.width = size.width; output.height = size.height;
+        const context = output.getContext("2d"); if (!context) return null;
+        context.drawImage(sourceImageRef.current, 0, 0, output.width, output.height); context.drawImage(canvasRef.current, 0, 0);
+        return output.toDataURL("image/png");
+    };
+    const submitAnnotation = async (handler: (dataUrl: string) => void | Promise<void>) => {
+        if (isSubmitting || !history.items.length) return;
         setIsSubmitting(true);
         try {
-            const output = document.createElement("canvas"); output.width = size.width; output.height = size.height;
-            const context = output.getContext("2d"); if (!context) return;
-            context.drawImage(sourceImageRef.current, 0, 0, output.width, output.height); context.drawImage(canvasRef.current, 0, 0);
-            await onConfirm(output.toDataURL("image/png"));
+            const dataUrl = exportAnnotatedDataUrl();
+            if (!dataUrl) return;
+            await handler(dataUrl);
+        } catch {
+            // 错误提示由调用方负责展示；这里兜底吞掉未捕获 Promise 拒绝。
         } finally { setIsSubmitting(false); }
     };
     const currentSize = tool === "text" ? textSize : strokeSize;
@@ -81,19 +99,44 @@ export function CanvasImageAnnotationEditor({ image, scale, onCancel, onConfirm 
     return <div data-canvas-keyboard-scope data-image-annotation-inline="true" className="absolute inset-0 z-[calc(var(--node-z-overlay)+3)] overflow-visible rounded-[inherit]" onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()}>
         <canvas ref={canvasRef} width={size.width || 1} height={size.height || 1} aria-label="图片标注画布" className="absolute inset-0 h-full w-full touch-none cursor-crosshair rounded-[inherit]" onPointerDown={begin} onPointerMove={move} onPointerUp={finish} onPointerCancel={finish} />
         {textDraft ? <input autoFocus aria-label="标注文字" value={textDraft.value} onChange={(event) => setTextDraft({ ...textDraft, value: event.target.value })} onBlur={commitText} onKeyDown={(event) => { event.stopPropagation(); if (event.key === "Enter") commitText(); if (event.key === "Escape") setTextDraft(null); }} className="absolute z-20 min-w-24 border-b-2 bg-black/55 px-1 py-0.5 text-white outline-none" style={{ left: `${textDraft.point.x / Math.max(1, size.width) * 100}%`, top: `${textDraft.point.y / Math.max(1, size.height) * 100}%`, borderColor: color, fontSize: Math.max(12, textSize * 0.45) }} /> : null}
-        <div data-canvas-live-scale data-canvas-no-zoom="true" className="absolute bottom-[calc(100%+14px)] left-1/2 flex h-14 items-center gap-1 rounded-2xl border border-white/10 bg-[#242424]/96 p-1.5 text-white shadow-2xl backdrop-blur-xl" style={{ transform: `translateX(-50%) scale(var(--canvas-live-inverse-scale, ${1 / Math.max(scale, 0.01)}))`, transformOrigin: "center bottom" }}>
-            <ToolButton title="关闭标注" onClick={onCancel}><X /></ToolButton><Divider />
-            <ToolButton title="画笔" active={tool === "brush"} onClick={() => setTool("brush")}><Brush /></ToolButton><ToolButton title="矩形" active={tool === "rectangle"} onClick={() => setTool("rectangle")}><Square /></ToolButton><ToolButton title="文字" active={tool === "text"} onClick={() => setTool("text")}><Type /></ToolButton><Divider />
-            <label className="relative grid size-9 cursor-pointer place-items-center rounded-xl hover:bg-white/10" title="颜色"><span className="size-5 rounded-full border border-white/70" style={{ background: color }} /><input aria-label="标注颜色" type="color" value={color} onChange={(event) => setColor(event.target.value)} className="absolute inset-0 cursor-pointer opacity-0" /></label>
-            <input aria-label={tool === "text" ? "文字字号" : "线条粗细"} type="range" min={tool === "text" ? 18 : 3} max={tool === "text" ? 96 : 80} value={currentSize} onChange={(event) => tool === "text" ? setTextSize(Number(event.target.value)) : setStrokeSize(Number(event.target.value))} className="mx-2 w-24 accent-white" /><Divider />
-            <ToolButton title="撤销" disabled={!history.items.length} onClick={() => setHistory(annotationHistory.undo)}><Undo2 /></ToolButton><ToolButton title="重做" disabled={!history.redo.length} onClick={() => setHistory(annotationHistory.redo)}><Redo2 /></ToolButton>
-            <button type="button" aria-label={isSubmitting ? "正在保存" : "保存标注"} title={isSubmitting ? "正在保存" : "保存标注"} disabled={!history.items.length || isSubmitting} onClick={() => void save()} className="ml-2 grid size-10 place-items-center rounded-xl bg-white text-neutral-900 transition hover:bg-white/90 disabled:cursor-not-allowed disabled:opacity-40">{isSubmitting ? <LoaderCircle className="size-4 animate-spin text-neutral-900" /> : <Save className="size-4 text-neutral-900" />}</button>
+        <div data-canvas-live-scale data-canvas-no-zoom="true" className="absolute bottom-[calc(100%+14px)] left-1/2 flex flex-col items-center gap-2" style={{ transform: `translateX(-50%) scale(var(--canvas-live-inverse-scale, ${1 / Math.max(scale, 0.01)}))`, transformOrigin: "center bottom" }}>
+            {reworkBubbleOpen && onSendToAssistant ? (
+                <CanvasAssistantReworkBubble
+                    title="涂鸦标注原地重做"
+                    placeholder="写明要怎么改（可选，回车直接发送）…"
+                    busy={isSubmitting}
+                    allowEmptySend
+                    onClose={() => setReworkBubbleOpen(false)}
+                    onSubmit={async (instruction, options) => {
+                        await submitAnnotation(async (dataUrl) => {
+                            await onSendToAssistant(dataUrl, instruction, options);
+                            setReworkBubbleOpen(false);
+                        });
+                    }}
+                />
+            ) : null}
+            <div className="flex h-14 items-center gap-1 rounded-2xl border p-1.5 shadow-2xl backdrop-blur-xl" style={{ background: theme.toolbar.panel, borderColor: theme.toolbar.border, color: theme.node.text }}>
+                <ToolButton title="关闭标注" theme={theme} onClick={onCancel}><X /></ToolButton><Divider theme={theme} />
+                <ToolButton title="画笔" active={tool === "brush"} theme={theme} onClick={() => setTool("brush")}><Brush /></ToolButton><ToolButton title="矩形" active={tool === "rectangle"} theme={theme} onClick={() => setTool("rectangle")}><Square /></ToolButton><ToolButton title="文字" active={tool === "text"} theme={theme} onClick={() => setTool("text")}><Type /></ToolButton><Divider theme={theme} />
+                <label className="relative grid size-9 cursor-pointer place-items-center rounded-xl transition hover:opacity-85" title="颜色"><span className="size-5 rounded-full border" style={{ background: color, borderColor: theme.toolbar.border }} /><input aria-label="标注颜色" type="color" value={color} onChange={(event) => setColor(event.target.value)} className="absolute inset-0 cursor-pointer opacity-0" /></label>
+                <input aria-label={tool === "text" ? "文字字号" : "线条粗细"} type="range" min={tool === "text" ? 18 : 3} max={tool === "text" ? 96 : 80} value={currentSize} onChange={(event) => tool === "text" ? setTextSize(Number(event.target.value)) : setStrokeSize(Number(event.target.value))} className="mx-2 w-24 accent-current" /><Divider theme={theme} />
+                <ToolButton title="撤销" disabled={!history.items.length} theme={theme} onClick={() => setHistory(annotationHistory.undo)}><Undo2 /></ToolButton><ToolButton title="重做" disabled={!history.redo.length} theme={theme} onClick={() => setHistory(annotationHistory.redo)}><Redo2 /></ToolButton>
+                {onSendToAssistant ? (
+                    <Tooltip title="打开原地修改气泡，写明要求并直接发给助手重修原图">
+                        <button type="button" aria-label="发给助手重做" aria-expanded={reworkBubbleOpen} disabled={!history.items.length || isSubmitting} onClick={() => setReworkBubbleOpen((open) => !open)} className="ml-1 flex h-10 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-medium transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40" style={{ background: reworkBubbleOpen ? theme.toolbar.activeBg : theme.toolbar.itemHover, borderColor: theme.toolbar.border, color: theme.node.text }}>
+                            <Sparkles className="size-3.5" aria-hidden="true" />
+                            <span>发给助手重做</span>
+                        </button>
+                    </Tooltip>
+                ) : null}
+                <button type="button" aria-label={isSubmitting ? "正在保存" : "保存标注"} title={isSubmitting ? "正在保存" : "保存标注"} disabled={!history.items.length || isSubmitting} onClick={() => void submitAnnotation(onConfirm)} className="ml-1 grid size-10 place-items-center rounded-xl transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40" style={{ background: theme.accent.primary, color: theme.accent.onPrimary }}>{isSubmitting ? <LoaderCircle className="size-4 animate-spin" /> : <Save className="size-4" />}</button>
+            </div>
         </div>
     </div>;
 }
 
-function Divider() { return <span className="mx-1 h-7 w-px bg-white/12" />; }
-function ToolButton({ title, active, disabled, children, onClick }: { title: string; active?: boolean; disabled?: boolean; children: ReactNode; onClick: () => void }) { return <Tooltip title={title}><button type="button" aria-label={title} disabled={disabled} className={`grid size-10 place-items-center rounded-xl transition disabled:opacity-25 ${active ? "bg-white/16 text-white" : "text-white/72 hover:bg-white/10 hover:text-white"}`} onClick={onClick}>{children}</button></Tooltip>; }
+function Divider({ theme }: { theme: CanvasTheme }) { return <span className="mx-1 h-7 w-px" style={{ background: theme.toolbar.border }} />; }
+function ToolButton({ title, active, disabled, theme, children, onClick }: { title: string; active?: boolean; disabled?: boolean; theme: CanvasTheme; children: ReactNode; onClick: () => void }) { return <Tooltip title={title}><button type="button" aria-label={title} disabled={disabled} className="grid size-10 place-items-center rounded-xl transition hover:opacity-85 disabled:opacity-25" style={{ background: active ? theme.toolbar.activeBg : "transparent", color: active ? theme.toolbar.activeText : theme.toolbar.item }} onClick={onClick}>{children}</button></Tooltip>; }
 function canvasPoint(canvas: HTMLCanvasElement, clientX: number, clientY: number): AnnotationPoint { const rect = canvas.getBoundingClientRect(); return { x: (clientX - rect.left) / Math.max(1, rect.width) * canvas.width, y: (clientY - rect.top) / Math.max(1, rect.height) * canvas.height }; }
 function redraw(canvas: HTMLCanvasElement | null, operations: AnnotationOperation[]) { const context = canvas?.getContext("2d"); if (!canvas || !context) return; context.clearRect(0, 0, canvas.width, canvas.height); operations.forEach((operation) => drawOperation(context, operation)); }
 function drawOperation(context: CanvasRenderingContext2D, operation: AnnotationOperation) {

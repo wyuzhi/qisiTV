@@ -463,6 +463,36 @@ func TestCanvasMediaUpscaleRealTopazContractAndApprovalFlow(t *testing.T) {
 	}
 }
 
+func TestExternalMediaBudgetIncludesPendingReceipts(t *testing.T) {
+	_, _, _, _, db := setupMediaProcessTestEnv(t)
+	_, err := SetExternalGenerationGuardrail(db, ExternalGenerationGuardrail{DailyBudgetCNY: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, id := range []string{"first", "second"} {
+		err = db.Create(&model.AgentOpRecord{UserID: "u1", OpID: id, Op: "canvas.media.upscale", CallerKind: string(CallerExternal), Status: "running", CreatedAt: now}).Error
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	caller := Caller{Kind: CallerExternal, ApprovalMode: ApprovalModeCaller}
+	if _, err = ReserveExternalQuotedPaidGuardrail(db, "u1", "first", caller, 1.5, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ReserveExternalQuotedPaidGuardrail(db, "u1", "second", caller, 1, now); err == nil || AsError(err).Reason != "external_daily_budget_exceeded" {
+		t.Fatalf("expected outstanding reservation to limit second task, got %v", err)
+	}
+	total, err := externalEstimatedSpend(db, "u1", now, []string{"running", "succeeded"})
+	if err != nil || total != 1.5 {
+		t.Fatalf("expected only first reservation after rollback, got %v, %v", total, err)
+	}
+	spent, err := TodayExternalEstimatedSpendCNY(db, "u1", now)
+	if err != nil || spent != 0 {
+		t.Fatalf("pending reservations should not appear as completed spending: %v, %v", spent, err)
+	}
+}
+
 func TestExternalMediaProcessGuardrailClientOpIDAndOrphanReconcile(t *testing.T) {
 	reg, binder, proc, _, db := setupMediaProcessTestEnv(t)
 
@@ -729,5 +759,119 @@ func TestOperationsWritePublishesCanvasRevisionPostCommitAndSkipsReplay(t *testi
 	}
 	if delivered := bridge.PublishRevision("u1", "c-other", 1); delivered != 1 {
 		t.Fatalf("expected replacement c-other subscription active, delivered=%d", delivered)
+	}
+}
+
+func TestCanvasUIControlImagePanelsAndLiveAgentActivityBroadcast(t *testing.T) {
+	reg, _, _, bridge, _ := setupMediaProcessTestEnv(t)
+
+	sub := bridge.SubscribeStream("u1", "c-mp", "desktop-live")
+	defer sub.Cancel()
+
+	// 1. Image handoff panels (mask_edit / crop / angle) succeed on image nodes and reject video nodes.
+	res, err := reg.Execute(Request{
+		Op:     "canvas.ui.control",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal},
+		Params: json.RawMessage(`{"canvasId":"c-mp","action":"open_panel","panel":"mask_edit","nodeId":"img-1"}`),
+	})
+	if err != nil {
+		t.Fatalf("open_panel mask_edit on image node failed: %v", err)
+	}
+	if published, _ := res.Result.(map[string]any)["published"].(bool); !published {
+		t.Fatalf("expected mask_edit command published, got %+v", res.Result)
+	}
+	select {
+	case cmd := <-sub.Commands:
+		if cmd.Action != "open_panel" || cmd.Panel != "mask_edit" || cmd.NodeID != "img-1" {
+			t.Fatalf("unexpected mask_edit UI command: %+v", cmd)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for mask_edit UI command")
+	}
+
+	if _, err := reg.Execute(Request{
+		Op:     "canvas.ui.control",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal},
+		Params: json.RawMessage(`{"canvasId":"c-mp","action":"open_panel","panel":"angle","nodeId":"vid-1"}`),
+	}); err == nil || AsError(err).Reason != "invalid_node_type" {
+		t.Fatalf("expected invalid_node_type for angle on video node, got %v", err)
+	}
+
+	// 2. Targeted read operation emits inspect activity with focusNodeIds.
+	if _, err := reg.Execute(Request{
+		Op:     "canvas.nodes.get",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerAssistant, ClientLabel: "assistant-host", Scope: allowAllScope{}},
+		Params: json.RawMessage(`{"canvasId":"c-mp","nodeIds":["img-1"]}`),
+	}); err != nil {
+		t.Fatalf("canvas.nodes.get (assistant) failed: %v", err)
+	}
+	select {
+	case activity := <-sub.Activities:
+		if activity.ClientLabel != "创作助手" {
+			t.Fatalf("built-in assistant ClientLabel = %q, want 创作助手", activity.ClientLabel)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for assistant inspect activity")
+	}
+
+	if _, err := reg.Execute(Request{
+		Op:     "canvas.nodes.get",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal, ClientLabel: "Codex"},
+		Params: json.RawMessage(`{"canvasId":"c-mp","nodeIds":["img-1"]}`),
+	}); err != nil {
+		t.Fatalf("canvas.nodes.get failed: %v", err)
+	}
+	select {
+	case activity := <-sub.Activities:
+		if activity.Phase != "inspect" || activity.Op != "canvas.nodes.get" || activity.ClientLabel != "Codex" || len(activity.FocusNodeIDs) != 1 || activity.FocusNodeIDs[0] != "img-1" {
+			t.Fatalf("unexpected inspect activity: %+v", activity)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for inspect activity")
+	}
+
+	// 3. Canvas write operation emits write activity with focusNodeIds and friendly summary.
+	if _, err := reg.Execute(Request{
+		Op:     "canvas.node.move",
+		OpID:   "move-live-1",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal, ClientLabel: "Claude Code"},
+		Params: json.RawMessage(`{"canvasId":"c-mp","expectedRevision":3,"nodeId":"img-1","position":{"x":420,"y":280}}`),
+	}); err != nil {
+		t.Fatalf("canvas.node.move failed: %v", err)
+	}
+	select {
+	case activity := <-sub.Activities:
+		if activity.Phase != "write" || activity.Op != "canvas.node.move" || activity.Revision != 4 || len(activity.FocusNodeIDs) != 1 || activity.FocusNodeIDs[0] != "img-1" {
+			t.Fatalf("unexpected write activity: %+v", activity)
+		}
+		if strings.TrimSpace(activity.Summary) == "" || strings.Contains(activity.Summary, "canvas.node.move") {
+			t.Fatalf("expected user-friendly Chinese summary, got %q", activity.Summary)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for write activity")
+	}
+
+	// 4. Delete operation broadcasts DeletedNodeIDs without putting the deleted node into FocusNodeIDs.
+	if _, err := reg.Execute(Request{
+		Op:     "canvas.node.delete",
+		OpID:   "del-live-1",
+		UserID: "u1",
+		Caller: Caller{Kind: CallerExternal, ClientLabel: "Claude Code"},
+		Params: json.RawMessage(`{"canvasId":"c-mp","expectedRevision":4,"nodeId":"img-1"}`),
+	}); err != nil {
+		t.Fatalf("canvas.node.delete failed: %v", err)
+	}
+	select {
+	case activity := <-sub.Activities:
+		if activity.Op != "canvas.node.delete" || len(activity.DeletedNodeIDs) != 1 || activity.DeletedNodeIDs[0] != "img-1" || len(activity.FocusNodeIDs) != 0 {
+			t.Fatalf("delete activity should omit deleted node from FocusNodeIDs: %+v", activity)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for delete activity")
 	}
 }

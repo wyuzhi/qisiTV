@@ -1,6 +1,7 @@
 import { Button, Dropdown } from "antd";
 import { Tooltip } from "@/components/ui/base/tooltip";
 import {
+    ArrowLeftToLine,
     Eye,
     EyeOff,
     FolderOpen,
@@ -8,6 +9,7 @@ import {
     Library,
     Lock,
     LockOpen,
+    Magnet,
     Maximize2,
     MoreHorizontal,
     Music2,
@@ -23,11 +25,11 @@ import {
     ZoomIn,
     ZoomOut,
 } from "lucide-react";
-import { useState, type DragEvent, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 
 import { CanvasTimelineRuler } from "./canvas-timeline-ruler";
 import type { CanvasTheme } from "@/lib/canvas-theme";
-import { formatTimelineTime } from "@/lib/timeline/timeline-view";
+import { formatTimelineTime, getTimelineClipTitle } from "@/lib/timeline/timeline-view";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { TimelineProject, TimelineTrack } from "@/types/timeline";
 
@@ -52,6 +54,9 @@ type CanvasTimelineToolbarProps = {
     onRedo: () => void;
     snapEnabled: boolean;
     onToggleSnap: () => void;
+    rippleEnabled: boolean;
+    onToggleRipple: () => void;
+    onCloseGaps: () => void;
     onZoomOut: () => void;
     onZoomIn: () => void;
     onFitZoom: () => void;
@@ -62,8 +67,11 @@ type CanvasTimelineToolbarProps = {
     onOpenProjectAssets?: () => void;
     onUploadFiles: (files: FileList | null) => void;
     onSplitClipAtPlayhead: () => void;
-    selectedClipId: string | null;
+    selectedCount: number;
     onDeleteSelectedClip: () => void;
+    autoSubtitleTrigger?: ReactNode;
+    pluginToolbarActions?: ReactNode;
+    shortcutsTrigger?: ReactNode;
     toolbarRef: RefObject<HTMLDivElement | null>;
     moreBtnRef: RefObject<HTMLSpanElement | null>;
     addGroupProbeRef: RefObject<HTMLDivElement | null>;
@@ -80,6 +88,9 @@ export function CanvasTimelineToolbar({
     onRedo,
     snapEnabled,
     onToggleSnap,
+    rippleEnabled,
+    onToggleRipple,
+    onCloseGaps,
     onZoomOut,
     onZoomIn,
     onFitZoom,
@@ -90,8 +101,11 @@ export function CanvasTimelineToolbar({
     onOpenProjectAssets,
     onUploadFiles,
     onSplitClipAtPlayhead,
-    selectedClipId,
+    selectedCount,
     onDeleteSelectedClip,
+    autoSubtitleTrigger,
+    pluginToolbarActions,
+    shortcutsTrigger,
     toolbarRef,
     moreBtnRef,
     addGroupProbeRef,
@@ -115,9 +129,24 @@ export function CanvasTimelineToolbar({
             <Tooltip title="重做（⇧ + ⌘/Ctrl + Z）">
                 <Button size="small" aria-label="重做" disabled={!canRedo} icon={<Redo2 className="size-3.5" />} onClick={onRedo} />
             </Tooltip>
-            <Tooltip title={snapEnabled ? "关闭吸附" : "开启吸附"}>
-                <Button size="small" icon={<Scissors className="size-3.5" />} aria-pressed={snapEnabled} onClick={onToggleSnap}>
+            <Tooltip title={snapEnabled ? "关闭边缘吸附" : "开启边缘吸附"}>
+                <Button size="small" icon={<Magnet className="size-3.5" />} aria-pressed={snapEnabled} onClick={onToggleSnap}>
                     {snapEnabled ? "吸附开" : "吸附关"}
+                </Button>
+            </Tooltip>
+            <Tooltip title={rippleEnabled ? "删除或裁剪片段后，后续同轨片段自动向前补齐空隙" : "已关闭自动左移，删除或裁剪片段会保留空隙"}>
+                <Button
+                    size="small"
+                    icon={<ArrowLeftToLine className="size-3.5" />}
+                    aria-pressed={rippleEnabled}
+                    onClick={onToggleRipple}
+                >
+                    {rippleEnabled ? "自动左移开" : "自动左移关"}
+                </Button>
+            </Tooltip>
+            <Tooltip title="将视频与音频轨片段之间的空隙一键向前贴紧">
+                <Button size="small" onClick={onCloseGaps}>
+                    收紧空隙
                 </Button>
             </Tooltip>
             <Button size="small" aria-label="缩小时间线" title="缩小时间线" icon={<ZoomOut className="size-3.5" />} onClick={onZoomOut} />
@@ -223,27 +252,37 @@ export function CanvasTimelineToolbar({
                     event.target.value = "";
                 }}
             />
-            <Button size="small" icon={<Scissors className="size-3.5" />} onClick={onSplitClipAtPlayhead}>
-                分割
-            </Button>
-            <Button size="small" danger icon={<Trash2 className="size-3.5" />} disabled={!selectedClipId} onClick={onDeleteSelectedClip}>
-                删除片段
-            </Button>
+            <Tooltip title="在播放头处分割片段（Ctrl / ⌘ + B）">
+                <Button size="small" icon={<Scissors className="size-3.5" />} onClick={onSplitClipAtPlayhead}>
+                    分割
+                </Button>
+            </Tooltip>
+            <Tooltip title="删除当前选中片段（Delete / Backspace）">
+                <Button size="small" danger icon={<Trash2 className="size-3.5" />} disabled={selectedCount === 0} onClick={onDeleteSelectedClip}>
+                    {selectedCount > 1 ? `删除 (${selectedCount})` : "删除片段"}
+                </Button>
+            </Tooltip>
+            {autoSubtitleTrigger}
+            {pluginToolbarActions}
+            {shortcutsTrigger}
         </div>
     );
 }
 
 type CanvasTimelineTrackAreaProps = {
     draft: TimelineProject;
+    nodes?: CanvasNodeData[];
     theme: CanvasTheme;
     pxPerMs: number;
     durationMs: number;
     playheadMs: number;
+    playing?: boolean;
     trackWidth: number;
-    selectedClipId: string | null;
+    selectedClipIds: ReadonlySet<string>;
     trackAreaRef: RefObject<HTMLDivElement | null>;
     scrollRef: RefObject<HTMLDivElement | null>;
     onSeek: (ms: number) => void;
+    onSelectClips: (clipIds: string[], primaryId: string | null) => void;
     onClipPointerDown: (event: ReactPointerEvent<HTMLDivElement>, clipId: string, mode: "move" | "trim-start" | "trim-end") => void;
     onClipPointerMove: (event: ReactPointerEvent<HTMLDivElement>) => void;
     onClipPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => void;
@@ -255,15 +294,18 @@ type CanvasTimelineTrackAreaProps = {
 
 export function CanvasTimelineTrackArea({
     draft,
+    nodes = [],
     theme,
     pxPerMs,
     durationMs,
     playheadMs,
+    playing = false,
     trackWidth,
-    selectedClipId,
+    selectedClipIds,
     trackAreaRef,
     scrollRef,
     onSeek,
+    onSelectClips,
     onClipPointerDown,
     onClipPointerMove,
     onClipPointerUp,
@@ -273,8 +315,94 @@ export function CanvasTimelineTrackArea({
     onTriggerUpload,
 }: CanvasTimelineTrackAreaProps) {
     const [dragOver, setDragOver] = useState(false);
-    const trackLabel = (trackId: string) => draft.tracks.find((track) => track.id === trackId)?.label || trackId;
+    const [marqueeRect, setMarqueeRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+    const marqueeStartRef = useRef<{ pointerId: number; clientX: number; clientY: number; contentX: number; contentY: number; active: boolean } | null>(null);
     const isEmpty = draft.clips.length === 0;
+
+    // 播放中当播放头接近或超出当前水平视口边界时自动跟随滚动，避免用户看不到移动中的光标线。
+    useEffect(() => {
+        if (!playing) return;
+        const container = trackAreaRef.current;
+        if (!container || container.clientWidth <= 0) return;
+        const x = Math.round(playheadMs * pxPerMs);
+        const viewLeft = container.scrollLeft;
+        const viewRight = viewLeft + container.clientWidth;
+        const margin = Math.min(80, Math.round(container.clientWidth * 0.15));
+        if (x > viewRight - margin || x < viewLeft) {
+            container.scrollLeft = Math.max(0, x - Math.round(container.clientWidth * 0.25));
+        }
+    }, [playing, playheadMs, pxPerMs, trackAreaRef]);
+
+    const handleBackgroundPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+        if (event.button !== 0) return;
+        const target = event.target as HTMLElement | null;
+        if (target?.closest("[data-timeline-clip-id], [data-timeline-ruler], button")) return;
+        const container = scrollRef.current;
+        if (!container) return;
+        const rect = container.getBoundingClientRect();
+        marqueeStartRef.current = {
+            pointerId: event.pointerId,
+            clientX: event.clientX,
+            clientY: event.clientY,
+            contentX: event.clientX - rect.left,
+            contentY: event.clientY - rect.top,
+            active: false,
+        };
+        try {
+            event.currentTarget.setPointerCapture(event.pointerId);
+        } catch {
+            // 合成指针环境不支持捕获时忽略
+        }
+    };
+
+    const handleBackgroundPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+        const start = marqueeStartRef.current;
+        const container = scrollRef.current;
+        if (!start || start.pointerId !== event.pointerId || !container) return;
+        const dx = event.clientX - start.clientX;
+        const dy = event.clientY - start.clientY;
+        if (!start.active && Math.hypot(dx, dy) < 5) return;
+        start.active = true;
+        const rect = container.getBoundingClientRect();
+        const currentX = event.clientX - rect.left;
+        const currentY = event.clientY - rect.top;
+        setMarqueeRect({
+            left: Math.min(start.contentX, currentX),
+            top: Math.min(start.contentY, currentY),
+            width: Math.abs(currentX - start.contentX),
+            height: Math.abs(currentY - start.contentY),
+        });
+        const selLeft = Math.min(start.clientX, event.clientX);
+        const selRight = Math.max(start.clientX, event.clientX);
+        const selTop = Math.min(start.clientY, event.clientY);
+        const selBottom = Math.max(start.clientY, event.clientY);
+        const hitIds: string[] = [];
+        container.querySelectorAll<HTMLElement>("[data-timeline-clip-id]").forEach((el) => {
+            const box = el.getBoundingClientRect();
+            if (box.right >= selLeft && box.left <= selRight && box.bottom >= selTop && box.top <= selBottom) {
+                const id = el.dataset.timelineClipId;
+                if (id) hitIds.push(id);
+            }
+        });
+        onSelectClips(hitIds, hitIds[hitIds.length - 1] ?? null);
+    };
+
+    const handleBackgroundPointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+        const start = marqueeStartRef.current;
+        if (!start || start.pointerId !== event.pointerId) return;
+        marqueeStartRef.current = null;
+        if (!start.active && selectedClipIds.size > 0) {
+            onSelectClips([], null);
+        }
+        setMarqueeRect(null);
+        if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+            try {
+                event.currentTarget.releasePointerCapture(event.pointerId);
+            } catch {
+                // 指针已释放时忽略
+            }
+        }
+    };
 
     const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
         if (!event.dataTransfer?.types?.includes("Files")) return;
@@ -309,7 +437,7 @@ export function CanvasTimelineTrackArea({
                 style={{ height: TRACK_ROW_HEIGHT, borderColor: theme.timeline.trackBorder, background: theme.timeline.trackFill }}
             >
                 {clips.map((clip) => {
-                    const isSelected = clip.id === selectedClipId;
+                    const isSelected = selectedClipIds.has(clip.id);
                     const left = Math.round(clip.startMs * pxPerMs);
                     const width = Math.max(8, Math.round(clip.durationMs * pxPerMs));
                     const isSubtitle = clip.kind === "subtitle";
@@ -334,7 +462,7 @@ export function CanvasTimelineTrackArea({
                             onPointerUp={onClipPointerUp}
                             onPointerCancel={onClipPointerUp}
                             onClick={(event) => event.stopPropagation()}
-                            title={`${clip.title || track.label} · ${formatTimelineTime(clip.startMs)}~${formatTimelineTime(clip.startMs + clip.durationMs)}`}
+                            title={`${getTimelineClipTitle(clip, nodes)} · ${formatTimelineTime(clip.startMs)}~${formatTimelineTime(clip.startMs + clip.durationMs)}`}
                         >
                             {!isSubtitle ? (
                                 <div
@@ -343,9 +471,35 @@ export function CanvasTimelineTrackArea({
                                     onPointerDown={(event) => onClipPointerDown(event, clip.id, "trim-start")}
                                 />
                             ) : null}
-                            <span className="pointer-events-none flex min-w-0 flex-1 items-center gap-1 truncate px-2">
+                            <span className="pointer-events-none flex min-w-0 flex-1 items-center gap-1.5 truncate px-2.5">
+                                {clip.transitionIn ? (
+                                    <span
+                                        data-timeline-clip-transition={clip.transitionIn.type}
+                                        className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium leading-none"
+                                        style={{
+                                            background: "color-mix(in srgb, currentColor 14%, transparent)",
+                                            border: "1px solid color-mix(in srgb, currentColor 24%, transparent)",
+                                            color: "inherit",
+                                        }}
+                                    >
+                                        {clip.transitionIn.type === "crossfade" ? "叠化" : "黑场"}
+                                    </span>
+                                ) : null}
                                 {clip.kind === "image" ? <ImageIcon className="size-3 shrink-0 opacity-75" aria-hidden="true" /> : null}
-                                <span className="truncate">{clip.title || trackLabel(clip.trackId)}</span>
+                                <span className="truncate">{getTimelineClipTitle(clip, nodes)}</span>
+                                {clip.speed && Math.abs(clip.speed - 1) > 1e-6 ? (
+                                    <span
+                                        data-timeline-clip-speed
+                                        className="ml-auto shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium tabular-nums leading-none"
+                                        style={{
+                                            background: "color-mix(in srgb, currentColor 14%, transparent)",
+                                            border: "1px solid color-mix(in srgb, currentColor 24%, transparent)",
+                                            color: "inherit",
+                                        }}
+                                    >
+                                        {Number(clip.speed.toFixed(2))}x
+                                    </span>
+                                ) : null}
                             </span>
                             {!isSubtitle ? (
                                 <div
@@ -357,7 +511,7 @@ export function CanvasTimelineTrackArea({
                         </div>
                     );
                 })}
-                <div className="pointer-events-none absolute inset-y-0" style={{ left: Math.round(playheadMs * pxPerMs), width: 2, background: theme.timeline.playhead }} />
+                <div data-timeline-playhead className="pointer-events-none absolute inset-y-0 z-10" style={{ left: Math.round(playheadMs * pxPerMs), width: 2, background: theme.timeline.playhead }} />
             </div>
         );
     };
@@ -421,9 +575,31 @@ export function CanvasTimelineTrackArea({
             </div>
 
             <div ref={trackAreaRef} className="thin-scrollbar relative min-w-0 flex-1 overflow-auto" data-canvas-no-zoom>
-                <div ref={scrollRef} style={{ width: trackWidth }} className="min-h-full">
+                <div
+                    ref={scrollRef}
+                    style={{ width: trackWidth }}
+                    className="relative min-h-full select-none"
+                    onPointerDown={handleBackgroundPointerDown}
+                    onPointerMove={handleBackgroundPointerMove}
+                    onPointerUp={handleBackgroundPointerUp}
+                    onPointerCancel={handleBackgroundPointerUp}
+                >
                     <CanvasTimelineRuler pxPerMs={pxPerMs} durationMs={durationMs} playheadMs={playheadMs} width={trackWidth} theme={theme} scrollContainerRef={trackAreaRef} onSeek={onSeek} />
                     {sortedTracks.map((track) => renderTrackRow(track))}
+                    {marqueeRect ? (
+                        <div
+                            data-timeline-marquee
+                            className="pointer-events-none absolute z-20 rounded-sm border"
+                            style={{
+                                left: marqueeRect.left,
+                                top: marqueeRect.top,
+                                width: marqueeRect.width,
+                                height: marqueeRect.height,
+                                borderColor: theme.accent.primary,
+                                background: theme.accent.primarySoft,
+                            }}
+                        />
+                    ) : null}
                 </div>
                 {isEmpty ? (
                     <div
@@ -441,6 +617,9 @@ export function CanvasTimelineTrackArea({
                             <div className="text-[13px] font-medium leading-5">拖入或上传本地视频、音频、图片开始剪辑</div>
                             <div className="text-xs leading-[18px]" style={{ color: theme.node.muted }}>
                                 支持 MP4 / MOV / MKV / WebM、MP3 / WAV / M4A / FLAC 与 PNG / JPG / WebP
+                            </div>
+                            <div className="text-xs leading-[18px]" style={{ color: theme.node.muted }}>
+                                将多段视频按顺序排在同一轨道上，点击「导出成片」即可合成为一条完整视频
                             </div>
                             <Button size="small" type="primary" icon={<Upload className="size-3.5" />} onClick={onTriggerUpload}>
                                 上传本地素材

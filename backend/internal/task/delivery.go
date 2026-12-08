@@ -132,7 +132,18 @@ func CanonicalOutputs(resultJSON string, taskType string) []CanonicalOutput {
 	}
 	if video, ok := payload["video"]; ok {
 		if output, ok := outputFromValue(video, "video", 0); ok {
-			return []CanonicalOutput{output}
+			outputs := []CanonicalOutput{output}
+			if audio, hasAudio := payload["audio"]; hasAudio {
+				if audioOut, ok := outputFromValue(audio, "audio", 1); ok {
+					outputs = append(outputs, audioOut)
+				}
+			}
+			return outputs
+		}
+	}
+	if audios, ok := payload["audios"]; ok {
+		if outputs := outputsFromList(audios, "audio"); len(outputs) > 0 {
+			return outputs
 		}
 	}
 	if audio, ok := payload["audio"]; ok {
@@ -366,7 +377,7 @@ func InspectResultJSON(resultJSON string, taskType string) (outputs []CanonicalO
 	if json.Unmarshal([]byte(resultJSON), &payload) != nil {
 		return nil, "invalid_result_json"
 	}
-	for _, key := range []string{"images", "image", "video", "audio"} {
+	for _, key := range []string{"images", "image", "video", "audios", "audio"} {
 		if _, ok := payload[key]; ok {
 			return nil, "unusable_" + key
 		}

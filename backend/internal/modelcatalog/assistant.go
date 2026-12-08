@@ -142,6 +142,15 @@ func ResolveAssistantChannelModel(snapshot AssistantConfigSnapshot, modelKey str
 		return assistant.Provider{}, AssistantReasonProtocolUnsupported
 	}
 	contextWindow, maxTokens := channelModelLimits(channel, modelID)
+	var inputModalities []string
+	if profile, ok := findAssistantModelProfile(channel, modelID); ok {
+		inputModalities = NormalizeCatalogInputModalities(profile.InputModalities, referenceModalitiesFromProfile(profile))
+		if len(inputModalities) == 0 {
+			if defaults := legacyOfficialReviewModalitiesForProfile(channel, modelID, profile); len(defaults) > 0 {
+				inputModalities = NormalizeCatalogInputModalities([]string{"text"}, defaults)
+			}
+		}
+	}
 	normalizedHeaders, err := outbound.NormalizeOutboundHeaders(channel.Headers)
 	if err != nil && len(channel.Headers) > 0 {
 		// 兼容升级前落盘的旧配置：单个异常头不连坐丢弃其余合法头（如 Referer / CF-AIG-Authorization）。
@@ -164,8 +173,10 @@ func ResolveAssistantChannelModel(snapshot AssistantConfigSnapshot, modelKey str
 		ChannelID: channel.ID, ChannelName: AssistantChannelName(channel),
 		Model: modelID, ModelKey: modelKey, Protocol: protocol,
 		BaseURL: strings.TrimSpace(channel.BaseURL), APIKey: strings.TrimSpace(channel.APIKey),
-		Headers:       normalizedHeaders,
-		ContextWindow: contextWindow, MaxTokens: maxTokens,
+		Headers:         normalizedHeaders,
+		ContextWindow:   contextWindow,
+		MaxTokens:       maxTokens,
+		InputModalities: inputModalities,
 	}
 	if provider.BaseURL == "" {
 		provider.BaseURL = strings.TrimSpace(snapshot.BaseURL)
@@ -207,10 +218,10 @@ func FindAssistantChannel(channels []AssistantChannel, channelID, modelID string
 func channelDefaultTextProtocol(channel AssistantChannel) (string, bool) {
 	declared := strings.TrimSpace(channel.InterfaceType)
 	if declared == "" {
-		switch strings.TrimSpace(channel.APIFormat) {
+		switch strings.ToLower(strings.TrimSpace(channel.APIFormat)) {
 		case "", "openai":
 			declared = "chat-completion"
-		case "claude":
+		case "claude", "anthropic":
 			declared = "claude-api"
 		case "gemini":
 			declared = "gemini-generate-content"
@@ -258,6 +269,11 @@ func ChannelModelProtocol(channel AssistantChannel, modelID string) (string, boo
 			return "", true
 		}
 		return normalized, true
+	}
+	if channel.Scope != "system" && !channel.Pinned && channel.CredentialRef == "" && assistantChannelHasModel(channel, modelID) {
+		if proto, ok := channelDefaultTextProtocol(channel); ok && proto == "claude-api" {
+			return proto, true
+		}
 	}
 	return "", false
 }

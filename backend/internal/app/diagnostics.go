@@ -27,7 +27,7 @@ func (s *Service) DiagnosticsDomain() *diagnostics.Service {
 		return diagnostics.New(diagnostics.Dependencies{})
 	}
 	s.diagnosticsOnce.Do(func() {
-		deps := diagnostics.Dependencies{Store: s.repo, Brand: diagnosticBrand{svc: s}, Config: s}
+		deps := diagnostics.Dependencies{Store: s.repo, Brand: diagnosticBrand{svc: s}, Config: s, BeefTV: s, Plugins: s}
 		if s.mode == serviceModeLocal {
 			deps.DataDir = s.dataDir
 			deps.UpdateLogDir = s.dataDir

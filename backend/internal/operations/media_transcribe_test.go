@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -230,9 +231,17 @@ func TestMediaTranscribePaidCloudWhisperMandateAndRaceEnforcement(t *testing.T) 
 	}
 
 	// 3. Even if args.Model == "", a workspace resolver forcing a paid cloud model MUST still hit the billing gate!
-	d.forceModel = "whisper-large-v3"
+	dForced := &transcribeTestDomain{
+		mediaDomain:  d.mediaDomain,
+		localBaseURL: d.localBaseURL,
+		cloudBaseURL: d.cloudBaseURL,
+		cloudAPIKey:  d.cloudAPIKey,
+		forceModel:   "whisper-large-v3",
+	}
+	forcedCtx := *assistantCtx
+	forcedCtx.Domain = dForced
 	emptyModelParams, _ := json.Marshal(mediaTranscribeArgs{CanvasID: "canvas", NodeID: "node"})
-	if _, err := runMediaTranscribe(assistantCtx, emptyModelParams); AsError(err) == nil || AsError(err).Reason != "approval_required" {
+	if _, err := runMediaTranscribe(&forcedCtx, emptyModelParams); AsError(err) == nil || AsError(err).Reason != "approval_required" {
 		t.Fatalf("workspace-forced cloud model bypassed mandate gate: %v", err)
 	}
 
@@ -300,6 +309,22 @@ func TestMediaTranscribeRejectsNonAudioVideoImage(t *testing.T) {
 	}
 }
 
+func TestMediaTranscribeUnconfiguredLocalReturnsPlainGuidance(t *testing.T) {
+	t.Setenv(transcription.BaseURLEnv, "")
+	audioData := nativeMediaFixture(t, true, false)
+	d := &mediaDomain{owner: "owner", data: audioData, mimeType: "video/mp4"}
+	ctx := &Context{Context: context.Background(), UserID: "owner", Domain: d}
+	raw, _ := json.Marshal(mediaTranscribeArgs{CanvasID: "canvas", NodeID: "node"})
+	_, err := runMediaTranscribe(ctx, raw)
+	opErr := AsError(err)
+	if opErr == nil || opErr.Reason != "media_transcribe_unavailable" {
+		t.Fatalf("expected media_transcribe_unavailable, got %v", err)
+	}
+	if !strings.Contains(opErr.Message, "未配置语音转写服务") || strings.Contains(opErr.Message, transcription.BaseURLEnv) {
+		t.Fatalf("unexpected error message: %q", opErr.Message)
+	}
+}
+
 func TestMediaTranscribeReadOnlySkipsClientResolutionAndChecksExpectedVersion(t *testing.T) {
 	audioData := nativeMediaFixture(t, true, false)
 	sum := sha256.Sum256(audioData)
@@ -346,4 +371,185 @@ func TestMediaTranscribeReadOnlySkipsClientResolutionAndChecksExpectedVersion(t 
 	if src.Version != goodVersion {
 		t.Fatalf("source.Version=%q want=%q", src.Version, goodVersion)
 	}
+}
+
+func TestMediaTranscribeWordTimestampsAndGracefulFallback(t *testing.T) {
+	audioData := nativeMediaFixture(t, true, false)
+
+	t.Run("cloud returns word timestamps", func(t *testing.T) {
+		var gotGranularities []string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := r.ParseMultipartForm(32 << 20); err != nil {
+				t.Errorf("parse multipart: %v", err)
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			gotGranularities = append([]string(nil), r.MultipartForm.Value["timestamp_granularities[]"]...)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"language": "en",
+				"segments": []map[string]any{
+					{"start": 0.0, "end": 1.2, "text": "Hello world"},
+				},
+				"words": []map[string]any{
+					{"word": "Hello", "start": 0.05, "end": 0.55},
+					{"word": "   ", "start": 0.55, "end": 0.60},
+					{"word": "world", "start": 0.62, "end": 1.18},
+				},
+			})
+		}))
+		defer srv.Close()
+
+		d := &transcribeTestDomain{
+			mediaDomain:  &mediaDomain{owner: "owner", data: audioData, mimeType: "video/mp4"},
+			cloudBaseURL: srv.URL,
+			cloudAPIKey:  "cloud-key",
+		}
+		ctx := &Context{Context: context.Background(), UserID: "owner", Caller: Caller{Kind: CallerManual}, Domain: d}
+		raw, _ := json.Marshal(mediaTranscribeArgs{
+			CanvasID:       "canvas",
+			NodeID:         "node",
+			Model:          "whisper-1",
+			Language:       "en",
+			WordTimestamps: true,
+		})
+		res, err := runMediaTranscribe(ctx, raw)
+		if err != nil {
+			t.Fatalf("word timestamps transcribe failed: %v", err)
+		}
+		if !slices.Contains(gotGranularities, "segment") || !slices.Contains(gotGranularities, "word") {
+			t.Fatalf("timestamp_granularities[] = %v, want segment and word", gotGranularities)
+		}
+		out := res.(map[string]any)
+		if avail, _ := out["wordTimestampsAvailable"].(bool); !avail {
+			t.Fatalf("wordTimestampsAvailable = %v, want true", out["wordTimestampsAvailable"])
+		}
+		words, ok := out["words"].([]transcription.TranscriptWord)
+		if !ok || len(words) != 2 {
+			t.Fatalf("words = %#v, want 2 parsed words", out["words"])
+		}
+		if words[0] != (transcription.TranscriptWord{Word: "Hello", StartMs: 50, EndMs: 550}) ||
+			words[1] != (transcription.TranscriptWord{Word: "world", StartMs: 620, EndMs: 1180}) {
+			t.Fatalf("unexpected words: %+v", words)
+		}
+	})
+
+	t.Run("cloud omits words gracefully degrades without breaking segments", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := newWhisperLoopback(t, "/v1/audio/transcriptions", "Bearer cloud-key", "whisper-large-v3", nil, &calls)
+		defer srv.Close()
+
+		d := &transcribeTestDomain{
+			mediaDomain:  &mediaDomain{owner: "owner", data: audioData, mimeType: "video/mp4"},
+			cloudBaseURL: srv.URL,
+			cloudAPIKey:  "cloud-key",
+		}
+		ctx := &Context{Context: context.Background(), UserID: "owner", Caller: Caller{Kind: CallerManual}, Domain: d}
+		raw, _ := json.Marshal(mediaTranscribeArgs{
+			CanvasID:       "canvas",
+			NodeID:         "node",
+			Model:          "whisper-large-v3",
+			WordTimestamps: true,
+		})
+		res, err := runMediaTranscribe(ctx, raw)
+		if err != nil {
+			t.Fatalf("fallback transcribe failed: %v", err)
+		}
+		out := res.(map[string]any)
+		if avail, ok := out["wordTimestampsAvailable"].(bool); !ok || avail {
+			t.Fatalf("wordTimestampsAvailable = %v (ok=%v), want false", out["wordTimestampsAvailable"], ok)
+		}
+		if _, hasWords := out["words"]; hasWords {
+			t.Fatalf("words should be omitted when unavailable: %#v", out["words"])
+		}
+		if segs := out["segments"].([]transcription.Segment); len(segs) != 2 {
+			t.Fatalf("segments lost on fallback: %+v", segs)
+		}
+	})
+
+	t.Run("cloud rejects timestamp_granularities 400 and falls back to segments", func(t *testing.T) {
+		var calls atomic.Int32
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			if err := r.ParseMultipartForm(32 << 20); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if len(r.MultipartForm.Value["timestamp_granularities[]"]) > 0 {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"unsupported field timestamp_granularities[]"}`))
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"language": "zh",
+				"segments": []map[string]any{{"start": 0.0, "end": 1.0, "text": "正常降级"}},
+			})
+		}))
+		defer srv.Close()
+
+		d := &transcribeTestDomain{
+			mediaDomain:  &mediaDomain{owner: "owner", data: audioData, mimeType: "video/mp4"},
+			cloudBaseURL: srv.URL,
+			cloudAPIKey:  "cloud-key",
+		}
+		ctx := &Context{Context: context.Background(), UserID: "owner", Caller: Caller{Kind: CallerManual}, Domain: d}
+		raw, _ := json.Marshal(mediaTranscribeArgs{
+			CanvasID:       "canvas",
+			NodeID:         "node",
+			Model:          "custom-asr",
+			WordTimestamps: true,
+		})
+		res, err := runMediaTranscribe(ctx, raw)
+		if err != nil {
+			t.Fatalf("400 fallback failed: %v", err)
+		}
+		if calls.Load() != 2 {
+			t.Fatalf("calls = %d, want 2 (initial + fallback)", calls.Load())
+		}
+		out := res.(map[string]any)
+		if avail, ok := out["wordTimestampsAvailable"].(bool); !ok || avail {
+			t.Fatalf("wordTimestampsAvailable = %v, want false", out["wordTimestampsAvailable"])
+		}
+		if segs := out["segments"].([]transcription.Segment); len(segs) != 1 || segs[0].Text != "正常降级" {
+			t.Fatalf("unexpected fallback segments: %+v", segs)
+		}
+	})
+
+	t.Run("local whisper skips cloud granularity flag and degrades cleanly", func(t *testing.T) {
+		var sawGranularities bool
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if err := r.ParseMultipartForm(32 << 20); err == nil {
+				sawGranularities = len(r.MultipartForm.Value["timestamp_granularities[]"]) > 0
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"language": "zh",
+				"segments": []map[string]any{{"start": 0.0, "end": 1.0, "text": "本地转写"}},
+			})
+		}))
+		defer srv.Close()
+
+		d := &transcribeTestDomain{
+			mediaDomain:  &mediaDomain{owner: "owner", data: audioData, mimeType: "video/mp4"},
+			localBaseURL: srv.URL,
+		}
+		ctx := &Context{Context: context.Background(), UserID: "owner", Caller: Caller{Kind: CallerManual}, Domain: d}
+		raw, _ := json.Marshal(mediaTranscribeArgs{
+			CanvasID:       "canvas",
+			NodeID:         "node",
+			WordTimestamps: true,
+		})
+		res, err := runMediaTranscribe(ctx, raw)
+		if err != nil {
+			t.Fatalf("local wordTimestamps failed: %v", err)
+		}
+		if sawGranularities {
+			t.Fatal("local whisper.cpp request must not send cloud timestamp_granularities[]")
+		}
+		out := res.(map[string]any)
+		if avail, ok := out["wordTimestampsAvailable"].(bool); !ok || avail {
+			t.Fatalf("local wordTimestampsAvailable = %v, want false", out["wordTimestampsAvailable"])
+		}
+	})
 }
