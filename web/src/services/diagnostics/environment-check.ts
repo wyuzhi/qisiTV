@@ -33,10 +33,12 @@ export function desktopTransportChecks(transportMode = getDesktopBootSnapshot().
     return [];
 }
 
+export const ENVIRONMENT_CHECK_TIMEOUT_MS = 30_000;
+
 export async function checkEnvironment(repair = false, signal?: AbortSignal): Promise<EnvironmentReport> {
     if (signal?.aborted) throw new DOMException("检查已取消", "AbortError");
     // Callers append browser capability/storage probes. Native directory and
     // media-runtime inspection is opt-in with an active local engine.
     if (isBrowserWorkspace()) return { checkedAt: new Date().toISOString(), os: "browser", arch: "unknown", catalog: { repository: "", revision: "", cases: [] }, checks: [] };
-    return http.post<EnvironmentReport>("/diagnostics/environment", { repair }, { signal });
+    return http.post<EnvironmentReport>("/diagnostics/environment", { repair }, { signal, timeout: ENVIRONMENT_CHECK_TIMEOUT_MS });
 }

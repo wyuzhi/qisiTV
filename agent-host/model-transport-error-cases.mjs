@@ -639,3 +639,34 @@ test('official EOF retry cannot dispatch past the persisted turn request budget'
   assert.equal((await f.reopenHistory()).turns[0].errorReason, 'turn_request_budget_exhausted');
   assert.equal(f.requests.length, 1);
 });
+
+test('gateway-localized Chinese transient busy SSE retries cleanly before first byte and never retries after partial output', {timeout: 20000}, async t => {
+  // 1. Pre-first-byte Chinese busy SSE error retries via official Durable retry and succeeds.
+  const recovered = await fixture(t, response => {
+    if (response.call === 1) {
+      response.res.end(sse({error: {message: '当前渠道拥挤，请稍后重试'}}));
+    } else {
+      answer(response, '中文繁忙重试成功');
+    }
+  }, {settings: {retry: {enabled: true, maxRetries: 2, baseDelayMs: 10, maxAgentDelayMs: 100}}});
+  const okRecord = await recovered.store.wait(recovered.entry, recovered.submission);
+  assert.equal(okRecord.error, null);
+  assert.equal(okRecord.reply, '中文繁忙重试成功');
+  assert.equal(recovered.requests.length, 2);
+
+  // 2. Persistent Chinese unavailable error stops after bounded retries with provider_unavailable reason.
+  const exhausted = await fixture(t, ({res}) => res.end(sse({error: {message: '模型 deepseek-v4.1-flash 的服务暂时不可用'}})),
+    {settings: {retry: {enabled: true, maxRetries: 2, baseDelayMs: 10, maxAgentDelayMs: 100}}});
+  const failRecord = await exhausted.store.wait(exhausted.entry, exhausted.submission);
+  assert.equal(failRecord.errorReason, 'provider_unavailable');
+  assert.equal(exhausted.requests.length, 3);
+
+  // 3. Partial output followed by Chinese busy error MUST NOT retry (zero double-billing guard).
+  const partial = await fixture(t, response => {
+    response.frame({role: 'assistant', content: '已经输出了一部分内容'});
+    response.res.end(sse({error: {message: '当前渠道拥挤，请稍后重试'}}));
+  }, {settings: {retry: {enabled: true, maxRetries: 2, baseDelayMs: 10, maxAgentDelayMs: 100}}});
+  const partialRecord = await partial.store.wait(partial.entry, partial.submission);
+  assert.equal(partialRecord.errorReason, PARTIAL_OUTPUT_STREAM_INTERRUPTED);
+  assert.equal(partial.requests.length, 1);
+});

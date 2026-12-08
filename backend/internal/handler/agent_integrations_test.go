@@ -117,7 +117,12 @@ func (f *fakeIntegrationRunner) LookPath(file string) (string, error) {
 	return "", exec.ErrNotFound
 }
 
-func (f *fakeIntegrationRunner) Run(ctx context.Context, _ string, args []string, _ []string) error {
+func (f *fakeIntegrationRunner) Run(ctx context.Context, name string, args []string, env []string) error {
+	_, err := f.RunOutput(ctx, name, args, env)
+	return err
+}
+
+func (f *fakeIntegrationRunner) RunOutput(ctx context.Context, _ string, args []string, _ []string) (string, error) {
 	f.mu.Lock()
 	f.runs++
 	block := f.blockFirstAdd && len(args) > 1 && args[1] == "add"
@@ -130,7 +135,7 @@ func (f *fakeIntegrationRunner) Run(ctx context.Context, _ string, args []string
 	f.mu.Unlock()
 	if block {
 		<-ctx.Done()
-		return ctx.Err()
+		return "", ctx.Err()
 	}
 	// Widen the window between register and revoke so an unlocked handler
 	// would leave several live credentials.
@@ -138,28 +143,36 @@ func (f *fakeIntegrationRunner) Run(ctx context.Context, _ string, args []string
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if len(args) < 2 {
-		return nil
+		return "", nil
 	}
 	switch args[1] {
 	case "add":
 		if f.addErr != nil {
-			return f.addErr
+			return "", f.addErr
 		}
 		f.present = true
 	case "remove":
 		if f.removeErr != nil {
-			return f.removeErr
+			return "", f.removeErr
 		}
 		f.present = false
 	case "get":
 		if f.getErr != nil {
-			return f.getErr
+			return "", f.getErr
 		}
 		if !f.present {
-			return errors.New("not found")
+			return "", errors.New("not found")
 		}
+	case "list":
+		if f.getErr != nil {
+			return "", f.getErr
+		}
+		if !f.present {
+			return "No MCP servers configured.\n", nil
+		}
+		return "NAME    TYPE   STATUS   COMMAND/URL\nbeeftv  stdio  enabled  /fake/beeftv mcp serve\n", nil
 	}
-	return nil
+	return "", nil
 }
 
 func (f *fakeIntegrationRunner) stats() (runs, removeCalls int) {
@@ -693,5 +706,41 @@ func TestUnreadableRegistryNeverReportsDisconnectOrIssuesCredential(t *testing.T
 	}
 	if after := len(registry.List()); after != before {
 		t.Fatalf("connect issued a credential while the registry was unreadable: %d -> %d", before, after)
+	}
+}
+
+func TestAntigravityOneClickConnectAndDisconnect(t *testing.T) {
+	registry := &fakeIntegrationRegistry{failRevoke: map[string]bool{}}
+	runner := &fakeIntegrationRunner{paths: map[string]string{"agy": "/fake/agy"}}
+	dataDir := t.TempDir()
+	router := integrationTestRouter(t, registry, runner, dataDir)
+
+	initial := getIntegration(t, router, "antigravity")
+	if initial["name"] != "Antigravity" || initial["detected"] != true || initial["connected"] != false {
+		t.Fatalf("initial antigravity integration = %+v", initial)
+	}
+
+	connectResp := callIntegration(t, router, http.MethodPost, "/api/agent-clients/integrations", map[string]string{"kind": "antigravity"})
+	if connectResp.Code != http.StatusOK {
+		t.Fatalf("connect antigravity = %d %s", connectResp.Code, connectResp.Body.String())
+	}
+	connected, _ := decodeIntegration(t, connectResp)
+	if connected["connected"] != true || connected["skillInstalled"] != true || connected["needsRetry"] != false {
+		t.Fatalf("connected antigravity = %+v", connected)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "agent-clients", "antigravity.token")); err != nil {
+		t.Fatalf("expected antigravity.token file: %v", err)
+	}
+
+	disconnectResp := callIntegration(t, router, http.MethodDelete, "/api/agent-clients/integrations/antigravity", nil)
+	if disconnectResp.Code != http.StatusOK {
+		t.Fatalf("disconnect antigravity = %d %s", disconnectResp.Code, disconnectResp.Body.String())
+	}
+	disconnected, warning := decodeIntegration(t, disconnectResp)
+	if warning != "" || disconnected["connected"] != false || disconnected["skillInstalled"] != false {
+		t.Fatalf("disconnected antigravity = %+v warning=%q", disconnected, warning)
+	}
+	if len(registry.List()) != 0 {
+		t.Fatalf("credential not revoked: %+v", registry.List())
 	}
 }

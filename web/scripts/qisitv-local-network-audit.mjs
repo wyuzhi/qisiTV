@@ -14,7 +14,6 @@ const localApiPrefixes = [
     "/api/tasks",
     "/api/skills",
     "/api/plugins",
-    "/api/style-profiles",
     "/api/agent",
     "/api/creation",
     "/api/canvas-projects",

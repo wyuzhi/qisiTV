@@ -3,17 +3,21 @@ package operations
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 
 	localasset "qisitv/backend/internal/asset"
 	"qisitv/backend/internal/canvas"
+	"qisitv/backend/internal/mediatools"
 	"qisitv/backend/internal/model"
 )
 
 type fakeMediaDeriver struct {
-	extractCalls  []localasset.ExtractVideoFramesRequest
-	separateCalls []string
+	extractCalls   []localasset.ExtractVideoFramesRequest
+	separateCalls  []string
+	labelCalls     []mediatools.VideoLabelOptions
+	splitGridCalls []mediatools.ImageGridSplitOptions
 }
 
 func (f *fakeMediaDeriver) ExtractVideoFrames(_ context.Context, _ string, _ string, req localasset.ExtractVideoFramesRequest, _ string) (*localasset.ExtractVideoFramesResult, error) {
@@ -59,6 +63,43 @@ func (f *fakeMediaDeriver) SeparateVideoAudio(_ context.Context, _ string, resou
 		DurationMs: 5000,
 		Audio:      model.Resource{ID: "res-sep-audio", MimeType: "audio/wav", Size: 4096, DurationMs: 5000},
 		MutedVideo: model.Resource{ID: "res-sep-video", MimeType: "video/mp4", Size: 8192, Width: 1280, Height: 720, DurationMs: 5000},
+	}, nil
+}
+
+func (f *fakeMediaDeriver) AddVideoLabel(_ context.Context, _ string, _ string, opts mediatools.VideoLabelOptions, _ string) (*localasset.DerivedVideoResult, error) {
+	f.labelCalls = append(f.labelCalls, opts)
+	return &localasset.DerivedVideoResult{
+		DurationMs: 5000,
+		Video:      model.Resource{ID: "res-labeled-video", MimeType: "video/mp4", Size: 9216, Width: 1280, Height: 720, DurationMs: 5000},
+	}, nil
+}
+
+func (f *fakeMediaDeriver) SplitImageGrid(_ context.Context, _ string, _ string, opts mediatools.ImageGridSplitOptions, _ string) (*localasset.SplitImageGridResult, error) {
+	f.splitGridCalls = append(f.splitGridCalls, opts)
+	cells := make([]localasset.SplitImageGridCellResource, 0, len(opts.Cells))
+	for _, idx := range opts.Cells {
+		zero := idx - 1
+		row := zero / opts.Columns
+		col := zero % opts.Columns
+		cells = append(cells, localasset.SplitImageGridCellResource{
+			Index:  idx,
+			Row:    row,
+			Column: col,
+			Resource: model.Resource{
+				ID:       fmt.Sprintf("res-grid-%d", idx),
+				MimeType: "image/png",
+				Size:     2048,
+				Width:    600 - opts.TrimBorderPx*2,
+				Height:   800 - opts.TrimBorderPx*2,
+			},
+		})
+	}
+	return &localasset.SplitImageGridResult{
+		SourceWidth:  1200,
+		SourceHeight: 1600,
+		Rows:         opts.Rows,
+		Columns:      opts.Columns,
+		Cells:        cells,
 	}, nil
 }
 
@@ -264,5 +305,88 @@ func TestCanvasDigestAndVideoDeriveOperations(t *testing.T) {
 	}
 	if sep["revision"].(int64) != 5 {
 		t.Fatalf("expected revision 5, got %v", sep["revision"])
+	}
+
+	// 5. canvas.video.add_label creates a free local labeled video node next to the source without mutating source
+	labelRaw, err := opCanvasVideoAddLabel(ctx, json.RawMessage(`{"canvasId":"canvas-1","nodeId":"vid-climax","expectedRevision":5,"text":"AI辅助制作","position":"bottom-right","style":"minimal","opacity":0.85,"scale":"md"}`))
+	if err != nil {
+		t.Fatalf("opCanvasVideoAddLabel: %v", err)
+	}
+	lbl := labelRaw.(map[string]any)
+	labeledNodeID := lbl["nodeId"].(string)
+	if !strings.HasPrefix(labeledNodeID, "node-label-") {
+		t.Fatalf("unexpected labeled node id: %+v", lbl)
+	}
+	if lbl["revision"].(int64) != 6 || lbl["local"] != true || lbl["charged"] != false || lbl["resourceId"] != "res-labeled-video" {
+		t.Fatalf("unexpected add_label output: %+v", lbl)
+	}
+	labelMeta := lbl["label"].(map[string]any)
+	if labelMeta["text"] != "AI辅助制作" || labelMeta["position"] != "bottom-right" || labelMeta["style"] != "minimal" || labelMeta["scale"] != "md" {
+		t.Fatalf("unexpected label metadata: %+v", labelMeta)
+	}
+	if len(deriver.labelCalls) != 1 || deriver.labelCalls[0].Text != "AI辅助制作" || deriver.labelCalls[0].Opacity != 0.85 {
+		t.Fatalf("unexpected AddVideoLabel calls: %+v", deriver.labelCalls)
+	}
+	labeledNode := findDocNode(domain.doc, labeledNodeID)
+	if labeledNode == nil || labeledNode["type"] != "video" || labeledNode["title"] != "高潮镜头 · AI辅助制作" {
+		t.Fatalf("unexpected labeled canvas node: %+v", labeledNode)
+	}
+	labeledPos := labeledNode["position"].(map[string]any)
+	if labeledPos["x"].(float64) < 600.0+720.0 {
+		t.Fatalf("labeled node overlaps source node: %+v", labeledNode)
+	}
+	// Reject out-of-range opacity and newline text
+	if _, err := opCanvasVideoAddLabel(ctx, json.RawMessage(`{"canvasId":"canvas-1","nodeId":"vid-climax","expectedRevision":6,"opacity":0.1}`)); err == nil {
+		t.Fatal("expected opacity 0.1 to be rejected")
+	}
+	if _, err := opCanvasVideoAddLabel(ctx, json.RawMessage(`{"canvasId":"canvas-1","nodeId":"vid-climax","expectedRevision":6,"text":"AI\n生成"}`)); err == nil {
+		t.Fatal("expected newline text to be rejected")
+	}
+
+	// 6. canvas.image.split_grid splits an image node into individual canvas image nodes
+	domain.resources["res-sheet-1"] = &model.Resource{ID: "res-sheet-1", UserID: "user-1", Kind: "image", Status: model.ResourceStatusReady, MimeType: "image/png", Width: 1200, Height: 1600}
+	domain.doc["nodes"] = append(canvasNodes(domain.doc), map[string]any{
+		"id":       "img-sheet",
+		"type":     "image",
+		"title":    "林晚四宫格定妆",
+		"position": map[string]any{"x": 100.0, "y": 50.0},
+		"width":    480.0,
+		"height":   640.0,
+		"metadata": map[string]any{"storageKey": "resource:res-sheet-1"},
+	})
+	splitRaw, err := opCanvasImageSplitGrid(ctx, json.RawMessage(`{"canvasId":"canvas-1","nodeId":"img-sheet","expectedRevision":6,"rows":2,"columns":2,"cells":[1,4],"trimBorderPx":8,"titles":["林晚正面特写","林晚背面全身"]}`))
+	if err != nil {
+		t.Fatalf("opCanvasImageSplitGrid: %v", err)
+	}
+	split := splitRaw.(map[string]any)
+	if split["revision"].(int64) != 7 || split["local"] != true || split["charged"] != false {
+		t.Fatalf("unexpected split_grid output: %+v", split)
+	}
+	cells := split["cells"].([]map[string]any)
+	if len(cells) != 2 || cells[0]["index"] != 1 || cells[0]["title"] != "林晚正面特写" || cells[1]["index"] != 4 || cells[1]["title"] != "林晚背面全身" {
+		t.Fatalf("unexpected split cells: %+v", cells)
+	}
+	if len(deriver.splitGridCalls) != 1 || deriver.splitGridCalls[0].TrimBorderPx != 8 {
+		t.Fatalf("unexpected SplitImageGrid calls: %+v", deriver.splitGridCalls)
+	}
+	cell1Node := findDocNode(domain.doc, cells[0]["nodeId"].(string))
+	if cell1Node == nil || cell1Node["type"] != "image" {
+		t.Fatalf("expected created image node, got %+v", cell1Node)
+	}
+	if cell1Node["position"].(map[string]any)["x"].(float64) < 100.0+480.0 {
+		t.Fatalf("split cell overlaps source node: %+v", cell1Node)
+	}
+	// Reject non-image source node, 1x1 grid, explicit empty cells, and stale revision
+	if _, err := opCanvasImageSplitGrid(ctx, json.RawMessage(`{"canvasId":"canvas-1","nodeId":"vid-climax","expectedRevision":7,"rows":2,"columns":2}`)); err == nil {
+		t.Fatal("expected video node to be rejected by split_grid")
+	}
+	if _, err := opCanvasImageSplitGrid(ctx, json.RawMessage(`{"canvasId":"canvas-1","nodeId":"img-sheet","expectedRevision":7,"rows":1,"columns":1}`)); err == nil {
+		t.Fatal("expected 1x1 grid to be rejected")
+	}
+	if _, err := opCanvasImageSplitGrid(ctx, json.RawMessage(`{"canvasId":"canvas-1","nodeId":"img-sheet","expectedRevision":7,"rows":2,"columns":2,"cells":[]}`)); err == nil {
+		t.Fatal("expected explicit empty cells array to be rejected")
+	}
+	if _, err := opCanvasImageSplitGrid(ctx, json.RawMessage(`{"canvasId":"canvas-1","nodeId":"img-sheet","expectedRevision":5,"rows":2,"columns":2}`)); err == nil {
+		t.Fatal("expected stale revision conflict to be rejected")
 	}
 }

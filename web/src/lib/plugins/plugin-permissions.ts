@@ -1,7 +1,9 @@
 export const READ_ONLY_PLUGIN_OPS = new Set([
     "canvas.get",
+    "canvas.digest",
     "canvas.nodes.get",
     "canvas.search",
+    "canvas.ui.control",
     "asset.list",
     "asset.get",
     "task.get",
@@ -22,6 +24,7 @@ export const READ_ONLY_PLUGIN_OPS = new Set([
     "skill.publish.status",
     "project.media.search",
     "project.canvas.search",
+    "project.bible.get",
 ]);
 
 export type ResolvedPluginPermissions = {
@@ -76,9 +79,17 @@ export function assertPluginOpPermission(pluginId: string, perms: ReadonlySet<st
         allowed = canRunGeneration || canWriteCanvas;
     } else if (op === "generation.estimate") {
         allowed = canRunGeneration || canReadCanvas;
-    } else if (op === "canvas.get" || op === "canvas.nodes.get" || op === "canvas.search" || op === "project.canvas.search") {
+    } else if (
+        op === "canvas.get" ||
+        op === "canvas.digest" ||
+        op === "canvas.nodes.get" ||
+        op === "canvas.search" ||
+        op === "canvas.ui.control" ||
+        op === "project.canvas.search" ||
+        op === "project.bible.get"
+    ) {
         allowed = canReadCanvas;
-    } else if (op.startsWith("canvas.") || op === "conversation.message.attach") {
+    } else if (op.startsWith("canvas.") || op === "conversation.message.attach" || op === "file.export") {
         allowed = canWriteCanvas;
     } else if (op === "asset.list" || op === "asset.get" || op === "project.media.search") {
         allowed = canReadAssets;

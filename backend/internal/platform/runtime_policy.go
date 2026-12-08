@@ -302,7 +302,5 @@ func validateRuntimePolicy(value RuntimePolicySetting) error {
 	return nil
 }
 
-func ValidateRuntimePolicy(value RuntimePolicySetting) error { return validateRuntimePolicy(value) }
-
 func megabytes(value int64) int64 { return kernel.Megabytes(value) }
 func gigabytes(value int64) int64 { return kernel.Gigabytes(value) }

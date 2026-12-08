@@ -143,6 +143,9 @@ func RefreshCredentials(host CompileHost, input map[string]any, channelID string
 		config["secretKey"] = ""
 		config["headers"] = []any{}
 		delete(config, "channelId")
+		delete(config, "managedAccountId")
+		delete(config, "managedAccountEmail")
+		delete(config, "managedTokenId")
 		return nil
 	}
 	snapshot, e := host.ProviderConfig()

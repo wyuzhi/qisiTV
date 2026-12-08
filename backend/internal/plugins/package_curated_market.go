@@ -169,6 +169,13 @@ func readBundledCuratedRegistry() []byte {
 }
 
 func readLocalCuratedRegistryBaseline(cachePath string) []byte {
+	raw, _ := readLocalCuratedRegistryBaselineWithSource(cachePath)
+	return raw
+}
+
+// readLocalCuratedRegistryBaselineWithSource 返回本地可用的最新精选目录基线，并标明最终结果是否保留了磁盘缓存的远端目录条目（fromCache=true）。
+// 若较新的随包 registry.json 覆盖了较旧的磁盘缓存，fromCache 返回 false，避免把尚未收录进随包快照的在期动态合作伙伴误判为已从远端下架。
+func readLocalCuratedRegistryBaselineWithSource(cachePath string) ([]byte, bool) {
 	var best []byte
 	if strings.TrimSpace(cachePath) != "" {
 		curatedRegistryFileMu.Lock()
@@ -180,14 +187,14 @@ func readLocalCuratedRegistryBaseline(cachePath string) []byte {
 	}
 	if bundled := readBundledCuratedRegistry(); len(bundled) > 0 {
 		if len(best) == 0 {
-			return bundled
+			return bundled, false
 		}
 		_, cachedHasDate := curatedRegistryTimestamp(best)
 		if cachedHasDate {
 			if !curatedRegistryAtLeastAsFresh(best, bundled) {
-				return bundled
+				return bundled, false
 			}
-			return best
+			return best, true
 		}
 		// 兼容旧版未带 updatedAt 的本地缓存：保留其已缓存的市场插件条目，并按 ID 合并补齐随包最新的 builtins（同 ID 以随包为准）。
 		var cachedDoc, bundledDoc curatedRegistryPayload
@@ -221,12 +228,12 @@ func readLocalCuratedRegistryBaseline(cachePath string) []byte {
 				cachedDoc.UpdatedAt = bundledDoc.UpdatedAt
 			}
 			if merged, err := json.Marshal(cachedDoc); err == nil {
-				return merged
+				return merged, false
 			}
 		}
-		return bundled
+		return bundled, false
 	}
-	return best
+	return best, len(best) > 0
 }
 
 func readCuratedRegistryWithCache(ctx context.Context, registry, cachePath string) []byte {

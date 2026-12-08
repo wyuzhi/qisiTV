@@ -82,6 +82,7 @@ export type DesktopRuntimeBinding = {
     SaveOwnedMedia?: (fileName: string, resourceID: string) => Promise<boolean>;
     CopyOwnedMediaToClipboard?: (fileName: string, resourceID: string) => Promise<void>;
     ChooseOwnedMediaBatchDirectory?: () => Promise<string>;
+    ChooseLocalMountDirectory?: () => Promise<string>;
     SaveOwnedMediaBatch?: (items: DesktopOwnedMediaBatchItem[], dirToken: string) => Promise<DesktopOwnedMediaBatchResult>;
     AutoDownloadSettings?: () => Promise<DesktopAutoDownloadSettings>;
     ChooseAutoDownloadDirectory?: () => Promise<DesktopAutoDownloadSettings>;
@@ -90,15 +91,19 @@ export type DesktopRuntimeBinding = {
     SaveAutoDownloadedMedia?: (fileName: string, resourceID: string, projectName: string) => Promise<DesktopAutoDownloadSaveResult>;
     SaveOwnedArtifact?: (fileName: string, data: string) => Promise<boolean>;
     SaveOwnedArchive?: (fileName: string, entries: Array<{ name: string; resourceId?: string; data?: string }>) => Promise<boolean>;
+    ImportLocalModel?: () => Promise<DesktopImportedLocalModelResult>;
     UpdateStatus?: () => Promise<DesktopUpdateState>;
     OpenUpdateLogDirectory?: () => Promise<void>;
     CheckForUpdate?: () => Promise<DesktopUpdateState>;
     DownloadUpdate?: () => Promise<DesktopUpdateState>;
     InstallUpdate?: () => Promise<void>;
     ConfirmUpdateStartup?: () => Promise<void>;
+    OpenBeefTVDocs?: () => Promise<void>;
     OpenBeefTVX?: () => Promise<void>;
     OpenBeefTVWebsite?: () => Promise<void>;
     OpenBeefTVGitHub?: () => Promise<void>;
+    OpenWorkspaceWindow?: (targetPath: string, title: string, theme: string) => Promise<{ status: "opened" | "focused" | "current"; windowId?: string; canvasId?: string }>;
+    SyncMainWindowState?: (canvasId: string, title: string, theme: string) => Promise<boolean>;
 };
 
 export type DesktopStorageUsage = { dataDir: string; usedBytes: number; freeBytes: number; previousDir?: string; previousBytes?: number };
@@ -107,6 +112,7 @@ export type DesktopOwnedMediaBatchFailure = { fileName: string; reason: string }
 export type DesktopOwnedMediaBatchResult = { saved: number; failed: number; cancelled?: boolean; directory?: string; failures?: DesktopOwnedMediaBatchFailure[] };
 export type DesktopAutoDownloadSettings = { directory: string; defaultDirectory: string; customDirectory?: string; available: boolean; cancelled?: boolean };
 export type DesktopAutoDownloadSaveResult = { savedPath: string; directory: string };
+export type DesktopImportedLocalModelResult = { cancelled: boolean; resourceId?: string; fileName?: string; mimeType?: string; size?: number; publicUrl?: string };
 export type DesktopMigrationProgress = { phase: "preparing" | "transferring" | "processing" | "done"; detail: string; loadedBytes: number; totalBytes: number; completedFiles: number; totalFiles: number };
 export type DepthComponentState = {
     status: "not_installed" | "downloading" | "installing" | "ready" | "paused" | "error" | "unsupported";
@@ -155,6 +161,16 @@ const engineBinding: DesktopRuntimeBinding = {
         window.open(parsed.href, "_blank", "noopener,noreferrer");
     },
 };
+export function hasLocalMountDirectoryPicker(): boolean {
+    return typeof getDesktopAppBinding()?.ChooseLocalMountDirectory === "function";
+}
+
+export async function chooseLocalMountDirectory(): Promise<string> {
+    const picker = getDesktopAppBinding()?.ChooseLocalMountDirectory;
+    if (typeof picker !== "function") return "";
+    const token = await picker();
+    return typeof token === "string" ? token.trim() : "";
+}
 
 let wrappedFetch: typeof fetch | undefined;
 let underlyingFetch: typeof fetch | undefined;

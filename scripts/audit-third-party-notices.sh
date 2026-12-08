@@ -55,7 +55,6 @@ if (fs.existsSync(modelsDir)) {
 const requiredPaths = [
   "web/public/mediapipe/wasm",
   "web/public/three/basis",
-  "web/public/welcome/credits.html",
   "web/src/lib/canvas/camera-prompt-library.ts",
   "plugin-packages/runway-video/LICENSE",
 ];

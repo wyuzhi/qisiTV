@@ -49,20 +49,33 @@ export async function listWorkspaceAssetFolders() {
     return folders;
 }
 
-export async function createWorkspaceAssetFolder(name: string) {
+export async function createWorkspaceAssetFolder(name: string, parentId = "") {
     const trimmed = name.trim();
+    const normalizedParentId = parentId.trim();
     if (!trimmed) throw new Error("请输入分类名称");
     if (!usesWorkspaceAssetFolderApi()) {
         const folders = await readLocalFolders(getActiveUserScope());
+        if (normalizedParentId) {
+            const parent = folders.find((item) => item.id === normalizedParentId);
+            if (!parent) throw new Error("父级素材分类不存在");
+            if (parent.parentId) throw new Error("素材分类最多支持两级目录");
+        }
         const now = new Date().toISOString();
-        const folder: AssetFolder = { id: newLocalFolderId(), name: trimmed, position: folders.length, createdAt: now, updatedAt: now };
+        const folder: AssetFolder = {
+            id: newLocalFolderId(),
+            ...(normalizedParentId ? { parentId: normalizedParentId } : {}),
+            name: trimmed,
+            position: folders.length,
+            createdAt: now,
+            updatedAt: now,
+        };
         await writeLocalFolders(getActiveUserScope(), [...folders, folder]);
         return folder;
     }
-    return (await createAssetFolder(trimmed)).folder;
+    return (await createAssetFolder(trimmed, normalizedParentId || undefined)).folder;
 }
 
-export async function renameWorkspaceAssetFolder(id: string, name: string) {
+export async function renameWorkspaceAssetFolder(id: string, name: string, parentId?: string) {
     const folderId = id.trim();
     const trimmed = name.trim();
     if (!folderId) throw new Error("素材分类 ID 不能为空");
@@ -70,28 +83,81 @@ export async function renameWorkspaceAssetFolder(id: string, name: string) {
     if (!usesWorkspaceAssetFolderApi()) {
         const folders = await readLocalFolders(getActiveUserScope());
         const now = new Date().toISOString();
-        const next = folders.map((folder) => (folder.id === folderId ? { ...folder, name: trimmed, updatedAt: now } : folder));
+        const next = folders.map((folder) => (folder.id === folderId ? { ...folder, name: trimmed, ...(parentId !== undefined ? { parentId: parentId.trim() || undefined } : {}), updatedAt: now } : folder));
         await writeLocalFolders(getActiveUserScope(), next);
         return next.find((folder) => folder.id === folderId);
     }
-    return (await updateAssetFolder(folderId, trimmed)).folder;
+    return (await updateAssetFolder(folderId, trimmed, parentId)).folder;
 }
 
 export async function deleteWorkspaceAssetFolder(id: string) {
     const folderId = id.trim();
     if (!folderId) throw new Error("素材分类 ID 不能为空");
+    let removedIds = new Set<string>([folderId]);
     if (!usesWorkspaceAssetFolderApi()) {
         const folders = await readLocalFolders(getActiveUserScope());
-        await writeLocalFolders(getActiveUserScope(), folders.filter((folder) => folder.id !== folderId));
+        for (const folder of folders) {
+            if (folder.parentId === folderId) removedIds.add(folder.id);
+        }
+        await writeLocalFolders(getActiveUserScope(), folders.filter((folder) => !removedIds.has(folder.id)));
     } else {
-        await deleteAssetFolder(folderId);
+        const response = await deleteAssetFolder(folderId);
+        if (Array.isArray(response?.deletedIds)) {
+            for (const deletedId of response.deletedIds) {
+                if (typeof deletedId === "string" && deletedId.trim()) removedIds.add(deletedId.trim());
+            }
+        }
     }
     runAssetStoreProjection(() => {
         const store = useAssetStore.getState();
         for (const asset of store.assets) {
-            if (asset.folderId === folderId) store.updateAsset(asset.id, { folderId: undefined });
+            if (asset.folderId && removedIds.has(asset.folderId)) store.updateAsset(asset.id, { folderId: undefined });
         }
     });
+}
+
+export type AssetFolderTreeNode = {
+    folder: AssetFolder;
+    children: AssetFolder[];
+};
+
+export function buildAssetFolderTree(folders: AssetFolder[]): AssetFolderTreeNode[] {
+    const byId = new Map(folders.map((folder) => [folder.id, folder]));
+    const childrenByParent = new Map<string, AssetFolder[]>();
+    const roots: AssetFolder[] = [];
+    for (const folder of folders) {
+        const parentId = folder.parentId?.trim() || "";
+        if (parentId && byId.has(parentId)) {
+            const list = childrenByParent.get(parentId) || [];
+            list.push(folder);
+            childrenByParent.set(parentId, list);
+        } else {
+            roots.push(folder);
+        }
+    }
+    return roots.map((folder) => ({
+        folder,
+        children: childrenByParent.get(folder.id) || [],
+    }));
+}
+
+export function formatIndentedFolderOptions(folders: AssetFolder[]): Array<{ label: string; value: string }> {
+    const options: Array<{ label: string; value: string }> = [];
+    for (const { folder, children } of buildAssetFolderTree(folders)) {
+        options.push({ label: folder.name, value: folder.id });
+        for (const child of children) {
+            options.push({ label: `└ ${child.name}`, value: child.id });
+        }
+    }
+    return options;
+}
+
+export function expandFolderIdsWithChildren(folders: ReadonlyArray<{ id: string; parentId?: string }>, folderId: string): Set<string> {
+    const ids = new Set<string>([folderId]);
+    for (const folder of folders) {
+        if (folder.parentId === folderId) ids.add(folder.id);
+    }
+    return ids;
 }
 
 export async function assignWorkspaceAssetsFolder(assetIds: string[], folderId = "") {

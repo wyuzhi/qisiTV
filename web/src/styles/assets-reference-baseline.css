@@ -36,7 +36,7 @@
 .assets-empty-workspace .assets-empty-icon { width: 32px; height: 32px; border: 0; border-radius: 0; background: transparent; }
 .assets-empty-workspace .assets-empty-icon svg { width: 26px; height: 26px; stroke-width: 1.5; }
 .assets-empty-workspace .assets-empty-copy strong { position: relative; top: 8px; font-size: 14px; font-weight: 500; }
-.assets-empty-workspace .assets-empty-primary { position: relative; top: -14px; }
+.assets-empty-workspace .assets-empty-actions { position: relative; top: -14px; }
 
 /* === 3. Generation History Shared & Assets-Scoped Cards === */
 .generation-history-type-tabs { display: flex; gap: 8px; align-items: center; }

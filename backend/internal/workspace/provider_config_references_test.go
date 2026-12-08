@@ -68,6 +68,14 @@ func TestSavedProtocolReferencesReadsEncryptedSnapshot(t *testing.T) {
 	if err := store.SaveLocalModelConfig([]byte(`{"channels":[{"id":"direct","apiKey":"placeholder-key","models":["m"],"modelProfiles":[{"model":"m","protocol":"xai-video"}]}]}`)); err != nil {
 		t.Fatal(err)
 	}
+	primaryBefore, err := os.ReadFile(filepath.Join(dir, LocalProviderConfigFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	backupBefore, err := os.ReadFile(filepath.Join(dir, LocalProviderConfigFile+".bak"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	counts, err := store.SavedProtocolReferences()
 	if err != nil {
 		t.Fatal(err)
@@ -75,9 +83,14 @@ func TestSavedProtocolReferencesReadsEncryptedSnapshot(t *testing.T) {
 	if counts["xai-video"] != 1 {
 		t.Fatalf("references = %#v", counts)
 	}
-	// The encrypted migration still happens on the normal read path, not here.
-	if _, err := os.Stat(filepath.Join(dir, LocalProviderConfigFile+".bak")); err == nil {
-		t.Fatal("audit rotated the configuration backup")
+	// The encrypted audit remains strictly read-only and must not rewrite primary or backup.
+	primaryAfter, err := os.ReadFile(filepath.Join(dir, LocalProviderConfigFile))
+	if err != nil || string(primaryAfter) != string(primaryBefore) {
+		t.Fatalf("audit rewrote primary configuration: err=%v", err)
+	}
+	backupAfter, err := os.ReadFile(filepath.Join(dir, LocalProviderConfigFile+".bak"))
+	if err != nil || string(backupAfter) != string(backupBefore) {
+		t.Fatalf("audit rotated or rewrote configuration backup: err=%v", err)
 	}
 }
 

@@ -58,7 +58,7 @@ export function BeefTVConnectionActions({
     }
     if (state === "expired" || state === "revoked" || state === "rejected" || state === "store_error" || state === "connection_error" || state === "cancelled") {
         return (
-            <Button data-onboarding="official-connect" className={buttonClass} size="small" type="primary" loading={busy} onClick={onRetry}>
+            <Button className={buttonClass} size="small" type="primary" loading={busy} onClick={onRetry}>
                 重新连接
             </Button>
         );

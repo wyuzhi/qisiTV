@@ -289,13 +289,17 @@ func isHotUpdatedBuiltinRecord(dataDir, id string, record Record) bool {
 	return relErr == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func (c *Runtime) reconcileDynamicBuiltinOnBoot(record RegistryRecord) (RegistryRecord, bool) {
+func (c *Runtime) reconcileDynamicBuiltinOnBoot(record RegistryRecord, expiredOrRemoved bool) (RegistryRecord, bool) {
 	if c == nil || !IsBuiltInSource(record.Source) || !validCuratedBuiltinID(record.ID) || isBundledBuiltinPlugin(record.ID) {
 		return RegistryRecord{}, false
 	}
 	hotPkg, ok := verifyHotUpdatedBuiltinDir(c.dataDir, record.ID, record.PackageDir, record.PackageSHA256)
 	if !ok {
 		c.cleanupBuiltinBlobsOnBoot(record.ID, "", false)
+		// 已过期或已不再随包发行的伙伴若本地包目录已缺失，交给启动期 retention 逻辑按真实引用决定保留纯声明式协议或彻底清理，不再给未配置用户报错或强拉过期包。
+		if expiredOrRemoved {
+			return RegistryRecord{}, false
+		}
 		// 本地动态包目录缺失或损坏时保留声明式协议定义并标记待修复，使已存渠道不断流且下一次合作伙伴同步自动重装修复。
 		var manifest protocol.Manifest
 		if len(record.Raw) > 0 && json.Unmarshal(record.Raw, &manifest) == nil && manifest.Metadata.ID == record.ID {
@@ -327,7 +331,7 @@ func (c *Runtime) reconcileDynamicBuiltinOnBoot(record RegistryRecord) (Registry
 		PackageSpec:     firstNonBlank(record.PackageSpec, hotPkg.PackageName, record.ID),
 		PackageSHA256:   hotPkg.SHA256,
 		ArchiveSHA256:   record.ArchiveSHA256,
-		PartnerPresetID: record.PartnerPresetID,
+		PartnerPresetID: firstNonBlank(record.PartnerPresetID, derivePartnerPresetID(curatedRegistryEntry{ID: record.ID})),
 		SkillDirs:       hotPkg.SkillDirs,
 		InstalledAt:     now,
 		UpdatedAt:       now,

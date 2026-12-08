@@ -179,12 +179,17 @@ func (s *Service) finalizeSavedCredential(ctx context.Context, previousAccountID
 		}
 		s.mu.Lock()
 		previousDevice := s.state.Device
+		previousAuthOrigin := s.state.AuthorizationOrigin
+		previousProviderBase := s.state.ProviderBaseURL
 		s.state.Acked = true
 		s.state.LastError = ""
 		s.state.Device = nil
+		upgradeLegacyProductionState(&s.state, s.origin)
 		if err := s.persistState(s.state); err != nil {
 			s.state.Acked = false
 			s.state.Device = previousDevice
+			s.state.AuthorizationOrigin = previousAuthOrigin
+			s.state.ProviderBaseURL = previousProviderBase
 			s.state.Status = StateStoreError
 			s.state.LastError = "保存连接失败，请重试"
 			s.mu.Unlock()

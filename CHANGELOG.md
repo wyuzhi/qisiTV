@@ -4,6 +4,11 @@ Changes to qisiTV and its inherited release history are documented in this file.
 
 ## Unreleased
 
+## v2.8.5-web-beta.1
+
+- 同步 BeefTV v2.8.5 和其后 15 个主线提交。时间线支持片段变速与转场，导演台支持选模画像和提单前提示词检查，工作流可以接续已取回的原任务。
+- 网页支持本机项目目录。连接本机引擎后，可通过 Agent 使用参考主体卡、宫格拆图等工具。
+
 ## v2.6.2-web-beta.2
 
 - 新版 LikeAI 测试服缺少 HTTPS 时，网页与本机引擎暂停向它发送密钥和素材。已有任务保留原编号，安全线路恢复后可在任务中心取回。qisi API 及旧版 HTTPS 渠道继续使用各自的账号与任务库。

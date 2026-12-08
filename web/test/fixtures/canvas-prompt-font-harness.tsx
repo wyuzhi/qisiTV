@@ -7,7 +7,7 @@ import { CanvasNodePromptPanel } from "@/components/canvas/canvas-node-prompt-pa
 import { CanvasNode } from "@/components/canvas/canvas-node";
 import { CanvasConfigComposer } from "@/components/canvas/canvas-config-composer";
 import { getAntThemeConfig } from "@/lib/app-theme";
-import { buildCanvasResourceReferences } from "@/lib/canvas/canvas-resource-references";
+import { buildCanvasResourceReferences, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { connectAndAppendCanvasResourceMention, useCanvasPickConnectStore } from "@/lib/canvas/canvas-text-mention";
 import { defaultModelCapabilityConfig } from "@/lib/model-capabilities";
 import { applySkinTheme, DEFAULT_CLASSIC_SKIN } from "@/lib/skin-themes";
@@ -20,6 +20,7 @@ import { createCanvasPageUiStore } from "@/stores/canvas/use-canvas-page-ui-stor
 import { useThemeStore } from "@/stores/use-theme-store";
 import { createModelChannel, defaultConfig, normalizeConfigSnapshot } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
+import { buildReferenceGraph } from "./canvas-reference-graph";
 
 const params = new URLSearchParams(location.search);
 const dark = params.get("theme") === "dark";
@@ -27,8 +28,14 @@ const modes = { image: CanvasNodeType.Image, video: CanvasNodeType.Video, audio:
 const mode = params.get("mode") as keyof typeof modes | null;
 const imageModels = ["gpt-image-2", "gpt-image-2.5-flare", "gpt-image-2-high-resolution-editorial-retouch-preview", "dola-seedream-5-0-pro-260628"];
 const videoModels = ["wan3.0-video", "wan3.0-video-high-resolution-cinematic-preview"];
+const imageSettingsProfile = defaultModelCapabilityConfig("openai-image", imageModels[0]);
+imageSettingsProfile.image!.outputFormat = { supported: true, values: ["png", "jpeg"], default: "png" };
 const videoSettingsProfile = defaultModelCapabilityConfig("newapi", videoModels[0]);
 videoSettingsProfile.video!.duration = { selection: "enum", values: [-1, 4, 7, 15], default: 4 };
+videoSettingsProfile.video!.generateAudio = { supported: true, default: true };
+videoSettingsProfile.video!.watermark = { supported: true, default: false };
+videoSettingsProfile.video!.returnLastFrame = { supported: true, default: false };
+videoSettingsProfile.video!.webSearch = { supported: true, default: false };
 const channel = createModelChannel({
     id: "fixture",
     name: "Fixture",
@@ -36,7 +43,10 @@ const channel = createModelChannel({
     baseUrl: "https://example.test/v1",
     models: [...imageModels, ...videoModels, "tts-1", "gpt-4o"],
     modelProfiles: [
-        ...imageModels.map(model => ({ model, capability: "image" as const, protocol: "openai-image" })),
+        ...imageModels.map(model => ({
+            model, capability: "image" as const, protocol: "openai-image",
+            ...(params.has("settings-typography") && model === imageModels[0] ? { capabilityConfig: imageSettingsProfile } : {}),
+        })),
         ...videoModels.map(model => ({
             model,
             ...(model === "wan3.0-video" ? { displayName: "Seedance 2.0 Fast" } : {}),
@@ -45,6 +55,25 @@ const channel = createModelChannel({
             ...(params.has("video-settings") && model === videoModels[0] ? { capabilityConfig: videoSettingsProfile, videoCapabilitiesVersion: "fixture" } : {}),
             videoPricing: { currency: "CNY" as const, mode: "seconds" as const, rates: { "720p": { output: 0.35, reference_video: 0 } } },
         })),
+        ...(params.has("audio-settings") ? [{
+            model: "tts-1",
+            capability: "audio" as const,
+            protocol: "openai-audio-speech",
+            mediaCapabilitiesVersion: "fixture",
+            mediaCapabilities: {
+                audio: {
+                    operations: ["synthesize"],
+                    options: ["voice", "speed", "pitch", "volume", "instructions"],
+                    referenceKinds: [],
+                    maxOutputs: 1,
+                    outputFormats: ["mp3", "wav", "ogg_opus"],
+                    controls: {
+                        voice: { enum: ["Alloy", "Echo"], default: "Alloy" },
+                        sample_rate: { enum: [8000, 16000, 24000, 32000, 44100, 48000], default: 24000 },
+                    },
+                },
+            },
+        }] : []),
     ],
 });
 const { config } = normalizeConfigSnapshot({ config: {
@@ -58,7 +87,46 @@ const { config } = normalizeConfigSnapshot({ config: {
 useThemeStore.getState().setTheme(dark ? "dark" : "light");
 applySkinTheme(DEFAULT_CLASSIC_SKIN, dark ? "dark" : "light");
 const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-const initial: CanvasNodeData = { id: "font-preview", type: mode ? modes[mode] : CanvasNodeType.Image, title: "预览节点", width: 500, height: 300, position: { x: 0, y: 0 }, metadata: { ...(mode === "image" ? { size: "1024x1024", quality: "low" } : {}), prompt: "镜头缓缓推进，窗边的猫望向远处。保留自然光影与细节。" } };
+const initial: CanvasNodeData = {
+    id: "font-preview", type: mode ? modes[mode] : CanvasNodeType.Image, title: "预览节点", width: 500, height: 300, position: { x: 0, y: 0 },
+    metadata: {
+        ...(mode === "image" ? { size: "1024x1024", quality: "low" } : {}),
+        ...(params.has("audio-settings") ? { audioVoice: "studio_custom_mandarin_voice_candidate", audioFormat: "mp3" } : {}),
+        prompt: "镜头缓缓推进，窗边的猫望向远处。保留自然光影与细节。",
+    },
+};
+
+const wideReferenceImage = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320"><rect width="640" height="320" fill="#26545e"/><rect width="320" height="320" fill="#d1a25d"/></svg>');
+const tallReferenceImage = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="640"><rect width="320" height="640" fill="#95796b"/><rect width="320" height="320" fill="#4b6753"/></svg>');
+const shelfReferences: CanvasResourceReference[] = [
+    { id: "sound", nodeId: "sound", kind: "audio", title: "音频参考", label: "音频1", active: true },
+    { id: "wide", nodeId: "wide", kind: "image", title: "横幅参考", label: "图片1", previewUrl: wideReferenceImage, active: true },
+    { id: "tall", nodeId: "tall", kind: "image", title: "竖幅参考", label: "图片2", previewUrl: tallReferenceImage, active: true },
+    { id: "script", nodeId: "script", kind: "text", title: "参考台词", label: "参考台词", text: "这是一段原始台词。", active: true },
+];
+const promptNode: CanvasNodeData = {
+    id: "shelf-prompt", type: mode ? modes[mode] : CanvasNodeType.Image, title: "参考图测试", position: { x: 0, y: 0 }, width: 720, height: 405,
+    metadata: { prompt: "开头结尾" },
+};
+
+function ReferenceShelfHarness() {
+    const [node, setNode] = useState(promptNode);
+    const [references, setReferences] = useState(shelfReferences);
+    return (
+        <ConfigProvider theme={getAntThemeConfig(dark, DEFAULT_CLASSIC_SKIN)}><App><QueryClientProvider client={client}>
+            <div style={{ margin: "12px", maxWidth: "780px" }}>
+                <output hidden data-testid="prompt-value">{node.metadata?.prompt}</output>
+                <CanvasNodePromptPanel
+                    config={config} projectId="reference-shelf" node={node} isRunning={false}
+                    mentionReferences={references} {...buildReferenceGraph(node, references)}
+                    onPromptChange={(_, prompt) => setNode(current => ({ ...current, metadata: { ...current.metadata, prompt } }))} onConfigChange={() => {}} onGenerate={() => {}}
+                    onRemoveReference={(_, reference) => setReferences(current => current.filter(item => item.nodeId !== reference.nodeId))}
+                    onReorderReferences={(_, ids) => setReferences(current => ids.flatMap(id => current.filter(item => item.nodeId === id)))}
+                />
+            </div>
+        </QueryClientProvider></App></ConfigProvider>
+    );
+}
 
 function Harness() {
     const [node, setNode] = useState(initial);
@@ -162,4 +230,4 @@ function PickConnectHarness() {
     </QueryClientProvider></App></ConfigProvider>;
 }
 
-createRoot(document.getElementById("root")!).render(params.has("pick-connect") ? <PickConnectHarness /> : <Harness />);
+createRoot(document.getElementById("root")!).render(params.has("reference-shelf") ? <ReferenceShelfHarness /> : params.has("pick-connect") ? <PickConnectHarness /> : <Harness />);

@@ -1,4 +1,4 @@
-import { isDesktopShellOrigin } from "@/lib/desktop-shell";
+import { isManagedDesktopWindowOrigin } from "@/lib/desktop-shell";
 import { normalizeCanvasPreviewTier, type CanvasPreviewTier } from "@/lib/canvas/canvas-memory-policy";
 import { apiBaseURL, http, type HttpRequestConfig } from "@/services/api/request";
 import { getDesktopBootSnapshot } from "@/services/workspace-startup-state";
@@ -46,19 +46,19 @@ export function setDirectMediaAssetsEnabled(enabled: boolean | null) {
 export function canUseSameOriginResourceAsset(): boolean {
     if (directMediaAssetsOverride !== null) return directMediaAssetsOverride;
     if (typeof window === "undefined") return false;
-    return isDesktopShellOrigin(window.location);
+    return isManagedDesktopWindowOrigin(window.location);
 }
 
 export function canUseLoopbackMediaTicket(): boolean {
     if (directMediaAssetsOverride !== null) return directMediaAssetsOverride;
     if (typeof window === "undefined") return false;
-    if (isDesktopShellOrigin(window.location)) return true;
+    if (isManagedDesktopWindowOrigin(window.location)) return true;
     const mode = getDesktopBootSnapshot().transportMode;
     return mode === "loopback" || mode === "same-origin-fallback";
 }
 
 function sameOriginAssetApiPrefix(): string {
-    if (typeof window !== "undefined" && isDesktopShellOrigin(window.location)) {
+    if (typeof window !== "undefined" && isManagedDesktopWindowOrigin(window.location)) {
         return "/api";
     }
     return String(apiBaseURL || "/api").replace(/\/+$/u, "");

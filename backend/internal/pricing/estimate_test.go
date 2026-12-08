@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"strings"
 	"testing"
@@ -238,5 +239,93 @@ func TestQuoteVideoReferenceInvoiceAppliesToReferenceVideo(t *testing.T) {
 	got := Quote(table, Target{Kind: "video", Resolution: "768p", Seconds: 5, ReferenceVideos: 1})
 	if got.Amount != nil || got.Reserve == nil || *got.Reserve != 20.3442 || got.Label != "先扣 ¥20.34" {
 		t.Fatalf("expected fal reference invoice reserve for reference video, got %+v", got)
+	}
+}
+
+func TestQuotePerMinuteAudioAndVideoModes(t *testing.T) {
+	synthTable, ok := Normalize(json.RawMessage(`{
+		"mode": "per_request",
+		"unit": "minute",
+		"display_kind": "audio",
+		"per_request_cny": 1.0172
+	}`))
+	if !ok {
+		t.Fatal("per-minute synth row did not normalize")
+	}
+	synth := Quote(synthTable, Target{Kind: "audio"})
+	if synth.Amount != nil || !synth.Variable || synth.Label != "¥1.02/分钟" {
+		t.Fatalf("expected variable minute rate for synth without duration, got %+v", synth)
+	}
+
+	dubTable, ok := Normalize(json.RawMessage(`{
+		"mode": "per_request",
+		"unit": "minute",
+		"display_kind": "audio",
+		"per_request_cny": 6.1033
+	}`))
+	if !ok {
+		t.Fatal("per-minute dubbing row did not normalize")
+	}
+	dub15s := Quote(dubTable, Target{Kind: "audio", Seconds: 15})
+	if dub15s.Amount == nil || !dub15s.Approx || *dub15s.Amount != 1.5258 || dub15s.Label != "约 ¥1.53" {
+		t.Fatalf("expected approx duration estimate for 15s dubbing, got %+v", dub15s)
+	}
+
+	transTable, ok := Normalize(json.RawMessage(`{
+		"mode": "per_request",
+		"unit": "minute",
+		"display_kind": "audio",
+		"per_request_cny": 4.0688
+	}`))
+	if !ok {
+		t.Fatal("per-minute translation row did not normalize")
+	}
+	trans15s := Quote(transTable, Target{Kind: "video", Seconds: 15})
+	if trans15s.Amount == nil || !trans15s.Approx || *trans15s.Amount != 1.0172 || trans15s.Label != "约 ¥1.02" {
+		t.Fatalf("expected approx duration estimate for 15s video translation without resolution, got %+v", trans15s)
+	}
+	transNoDur := Quote(transTable, Target{Kind: "video"})
+	if transNoDur.Amount != nil || !transNoDur.Variable || transNoDur.Label != "¥4.07/分钟" {
+		t.Fatalf("expected variable minute rate for video translation without duration, got %+v", transNoDur)
+	}
+
+	stemTable, ok := Normalize(json.RawMessage(`{
+		"mode": "per_request",
+		"unit": "minute",
+		"display_kind": "audio",
+		"per_request_cny": 0.3391
+	}`))
+	if !ok {
+		t.Fatal("per-minute stem separation row did not normalize")
+	}
+	stem30s := Quote(stemTable, Target{Kind: "audio", Seconds: 30, MultiTrack: true})
+	if stem30s.Amount != nil || !stem30s.Variable || stem30s.Label != "¥0.3391/分钟" || !strings.Contains(stem30s.Text, "每条音轨约 ¥0.1696") {
+		t.Fatalf("expected multi-track variable estimate for stem separation, got %+v", stem30s)
+	}
+
+	mismatch := Quote(synthTable, Target{Kind: "image"})
+	if mismatch.Amount != nil || !mismatch.Variable || mismatch.Label != "¥1.02/分钟" {
+		t.Fatalf("expected kind-mismatched minute row to preserve per-minute label, got %+v", mismatch)
+	}
+
+	audioTokensTable, ok := Normalize(json.RawMessage(`{
+		"mode": "tokens",
+		"unit": "audio_tokens",
+		"display_kind": "audio",
+		"input_cny": 20
+	}`))
+	if !ok {
+		t.Fatal("audio_tokens row did not normalize")
+	}
+	audioTok := Quote(audioTokensTable, Target{Kind: "audio", Characters: 6})
+	if audioTok.Amount != nil || !audioTok.Variable || audioTok.Label != "¥20/百万 Token" || !strings.Contains(audioTok.Text, "音频 Token") {
+		t.Fatalf("expected audio_tokens row to return variable token rate instead of character estimate, got %+v", audioTok)
+	}
+
+	for _, badSeconds := range []float64{math.Inf(1), math.Inf(-1), math.NaN(), -5} {
+		bad := Quote(synthTable, Target{Kind: "audio", Seconds: badSeconds})
+		if bad.Amount != nil {
+			t.Fatalf("non-finite or negative seconds (%v) must not produce numeric amount, got %+v", badSeconds, bad)
+		}
 	}
 }

@@ -26,7 +26,7 @@ export const addNodeMenuCommands: AddNodeMenuCommand[] = [
     { id: "workflow", label: "生成配置", icon: <Workflow />, section: "workflow", defaultOrder: 10, applicable: (ctx) => ctx.workspaceMode !== "simple", run: (ctx) => ctx.handlers.onAddWorkflow() },
     // 导入资源
     { id: "upload", label: "上传", icon: <UploadCloud />, section: "resource", defaultOrder: 10, run: (ctx) => ctx.handlers.onUpload() },
-    { id: "project-character", label: "添加角色卡", icon: <UserRound />, section: "resource", defaultOrder: 20, applicable: (ctx) => ctx.isProjectLinked, run: (ctx) => ctx.handlers.onOpenProjectCharacters() },
+    { id: "project-character", label: "主体卡 / 角色卡", icon: <UserRound />, section: "resource", defaultOrder: 20, run: (ctx) => ctx.handlers.onOpenProjectCharacters() },
     { id: "generation-history", label: "从生成历史选择", icon: <Clock3 />, section: "resource", defaultOrder: 30, run: (ctx) => ctx.handlers.onOpenGenerationHistory() },
     { id: "assets", label: "素材库", icon: <FolderOpen />, section: "resource", defaultOrder: 40, applicable: (ctx) => !ctx.isProjectLinked, run: (ctx) => ctx.handlers.onOpenMyAssets() },
 ];

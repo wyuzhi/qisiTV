@@ -57,7 +57,7 @@
 
 ```json
 {
-  "apiVersion": "beeftv.plugin/v3",
+  "apiVersion": "qisitv.plugin/v3",
   "id": "dashscope-wan-video",
   "name": "DashScope Wan Video",
   "version": "2.1.0",

@@ -3,7 +3,7 @@ import { CollectionHeader } from "@/components/layout/collection-header";
 import { WorkspacePage } from "@/components/layout/workspace-page";
 import { App, Button, Modal, Select, Typography } from "antd";
 import { Switch } from "@/components/ui/base/switch";
-import { Cable, PlugZap, RefreshCw, Settings2, SlidersHorizontal, Trash2 } from "lucide-react";
+import { BookOpen, Cable, PlugZap, RefreshCw, Settings2, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import { EmptyState } from "@/components/ui/product/empty-state";
@@ -11,6 +11,11 @@ import { AppModal } from "@/components/ui/product/app-modal";
 import { PluginMarkdown } from "./plugin-markdown";
 import { PluginCard } from "./plugin-card";
 
+import {
+    getBuiltinPresetsVersion,
+    isHiddenExpiredPartnerPlugin,
+    subscribeBuiltinPresets,
+} from "@/lib/builtin-service-presets";
 import { listRegisteredPlugins } from "@/lib/plugins/plugin-registry";
 import "@/lib/plugins/builtin";
 import { isOfficialApplicationPluginId } from "@/lib/plugins/official-applications";
@@ -26,14 +31,15 @@ import {
     type BackendPlugin,
     type PluginUpdateCheck,
 } from "@/services/api/plugins";
-import { setPluginActivation, syncPluginsFromBackend } from "@/services/plugin-sync";
+import { setPluginActivation, syncPartnerCatalogFromBackend, syncPluginsFromBackend } from "@/services/plugin-sync";
+import { useConfigStore } from "@/stores/use-config-store";
 import { usePluginStore } from "@/stores/use-plugin-store";
 import { useUserStore } from "@/stores/use-user-store";
 import { isLocalRuntimeMode } from "@/lib/runtime-mode";
 import { workspaceCapabilities } from "@/services/workspace-mode";
 
 import { PLUGIN_PERMISSION_LABELS, PLUGIN_ORIGIN_LABELS, pluginOrigin } from "./plugin-documentation";
-import { PluginDetailsModal } from "./plugin-documentation-modals";
+import { PluginDetailsModal, PluginDevelopmentGuideModal } from "./plugin-documentation-modals";
 import { isLocalFolderSource, PluginInstallConfirmModal, pluginUpdateRequest } from "./plugin-install-confirm-modal";
 import { PluginFieldsConfigForm } from "./plugin-fields-config-form";
 import { PluginUpdateButton } from "./plugin-update-button";
@@ -64,6 +70,8 @@ export default function PluginsPage() {
     const { message } = App.useApp();
     const user = useUserStore((state) => state.user);
     const features = useUserStore((state) => state.features);
+    const configuredChannels = useConfigStore((state) => state.config.channels);
+    const partnerCatalogRev = useSyncExternalStore(subscribeBuiltinPresets, getBuiltinPresetsVersion, getBuiltinPresetsVersion);
     const localRuntime = isLocalRuntimeMode() || workspaceCapabilities().local;
     const visibleProtocolSectionMeta = interfaceSectionMeta;
     const installations = usePluginStore((state) => state.installations);
@@ -81,6 +89,7 @@ export default function PluginsPage() {
     const [detailsPluginId, setDetailsPluginId] = useState<string | null>(null);
     const pendingClients = useSyncExternalStore(subscribeClientPermissions, pendingClientPermissions);
     const [detailsRestoreFocus, setDetailsRestoreFocus] = useState(false);
+    const [guideModalOpen, setGuideModalOpen] = useState(false);
     const [installModalOpen, setInstallModalOpen] = useState(false);
     const [installPendingRequest, setInstallPendingRequest] = useState<PluginInstallConfirmRequest | null>(null);
     const [installing, setInstalling] = useState(false);
@@ -110,6 +119,7 @@ export default function PluginsPage() {
 
     const reloadBackendPlugins = async () => {
         setBackendPluginsLoading(true);
+        void syncPartnerCatalogFromBackend().catch(() => undefined);
         try {
             const result = await syncPluginsFromBackend();
             setBackendPlugins(result.plugins || []);
@@ -137,13 +147,29 @@ export default function PluginsPage() {
     }, [builtinPlugins, remotePlugins]);
     const backendPluginById = useMemo(() => new Map(backendPlugins.map((plugin) => [plugin.manifest.id, plugin])), [backendPlugins]);
 
+    const visibleRegisteredPlugins = useMemo(() => {
+        void partnerCatalogRev;
+        return registeredPlugins.filter((plugin) => {
+            const remote = backendPluginById.get(plugin.manifest.id);
+            if (isBuiltInInterface(remote)) return false;
+            if (isHiddenExpiredPartnerPlugin(plugin.manifest.id, {
+                source: remote?.source ?? plugin.source,
+                providerIds: (plugin.manifest.contributes.providers || []).map((provider) => provider.id),
+                channels: configuredChannels,
+            })) {
+                return false;
+            }
+            const isApplicationPlugin =
+                remote?.management.kind === "application" ||
+                isOfficialApplicationPluginId(plugin.manifest.id);
+            return user?.role === "admin" || features.systemPluginsVisibleToUsers || isApplicationPlugin;
+        });
+    }, [backendPluginById, configuredChannels, features.systemPluginsVisibleToUsers, partnerCatalogRev, registeredPlugins, user?.role]);
+
     const filteredPlugins = useMemo(() => {
         const normalizedSearch = search.trim().toLocaleLowerCase();
-        return registeredPlugins.filter((plugin) => {
-            if (isBuiltInInterface(backendPluginById.get(plugin.manifest.id))) return false;
+        return visibleRegisteredPlugins.filter((plugin) => {
             const state = pluginStates[plugin.manifest.id];
-            const isApplicationPlugin = backendPluginById.get(plugin.manifest.id)?.management.kind === "application" || isOfficialApplicationPluginId(plugin.manifest.id);
-            if (user?.role !== "admin" && !features.systemPluginsVisibleToUsers && !isApplicationPlugin) return false;
             const installation = installations.find((item) => item.manifest.id === plugin.manifest.id);
             const enabled = state?.effectiveEnabled ?? Boolean(installation?.enabled);
             const manifest = plugin.manifest;
@@ -156,7 +182,7 @@ export default function PluginsPage() {
             if (statusFilter === "disabled" && enabled) return false;
             return true;
         });
-    }, [backendPluginById, categoryFilter, features.systemPluginsVisibleToUsers, installations, localRuntime, pluginStates, registeredPlugins, search, statusFilter, originFilter, user?.role]);
+    }, [categoryFilter, installations, originFilter, pluginStates, search, statusFilter, visibleRegisteredPlugins]);
 
     const pluginSections = useMemo(
         () =>
@@ -180,22 +206,15 @@ export default function PluginsPage() {
     };
 
     const categoryCounts = useMemo(() => {
-        const visiblePlugins = registeredPlugins.filter((plugin) => {
-            if (isBuiltInInterface(backendPluginById.get(plugin.manifest.id))) return false;
-            const isApplicationPlugin =
-                backendPluginById.get(plugin.manifest.id)?.management.kind === "application" ||
-                isOfficialApplicationPluginId(plugin.manifest.id);
-            return user?.role === "admin" || features.systemPluginsVisibleToUsers || isApplicationPlugin;
-        });
-        const counts: Record<string, number> = { all: visiblePlugins.length, interface: 0, other: 0 };
-        for (const plugin of visiblePlugins) {
+        const counts: Record<string, number> = { all: visibleRegisteredPlugins.length, interface: 0, other: 0 };
+        for (const plugin of visibleRegisteredPlugins) {
             for (const section of visibleProtocolSectionMeta) {
                 if (pluginMatchesCategory(plugin.manifest, section.key)) counts[section.key] += 1;
             }
             if (pluginMatchesCategory(plugin.manifest, "other")) counts.other += 1;
         }
         return counts;
-    }, [backendPluginById, features.systemPluginsVisibleToUsers, localRuntime, registeredPlugins, user?.role, visibleProtocolSectionMeta]);
+    }, [visibleProtocolSectionMeta, visibleRegisteredPlugins]);
 
     const settingsPlugin = settingsPluginId ? registeredPlugins.find((plugin) => plugin.manifest.id === settingsPluginId) : undefined;
     const settingsInstallation = settingsPlugin ? installations.find((item) => item.manifest.id === settingsPlugin.manifest.id) : undefined;
@@ -334,7 +353,12 @@ export default function PluginsPage() {
                             ...pluginCenterSections.map(entry => ({ value: `slot:${entry.pluginId}:${entry.payload.id}`, label: entry.payload.label })),
                         ]}
                         search={activeCustomSection ? undefined : { value: search, onChange: setSearch, placeholder: "搜索插件名称、描述或作者" }}
-                        actions={<button type="button" className="assets-header-compact-button" aria-label="刷新插件" title="刷新插件" disabled={backendPluginsLoading} onClick={() => void reloadBackendPlugins()}><RefreshCw className={backendPluginsLoading ? "size-4 animate-spin" : "size-4"} /></button>}
+                        actions={(
+                            <>
+                                <button type="button" className="assets-header-compact-button" aria-label="插件开发文档" title="插件开发文档" onClick={() => setGuideModalOpen(true)}><BookOpen className="size-4" /></button>
+                                <button type="button" className="assets-header-compact-button" aria-label="刷新插件" title="刷新插件" disabled={backendPluginsLoading} onClick={() => void reloadBackendPlugins()}><RefreshCw className={backendPluginsLoading ? "size-4 animate-spin" : "size-4"} /></button>
+                            </>
+                        )}
                         primaryAction={<button type="button" className="collection-header-create" onClick={() => { setInstallPendingRequest(null); setInstallModalOpen(true); }}>安装</button>}
                         trailing={activeCustomSection ? null : <div className="plugins-header-filters">
                             <Select value={statusFilter} options={[{ value: "all", label: "全部状态" }, { value: "enabled", label: "已启用" }, { value: "disabled", label: "已停用" }]} onChange={setStatusFilter} aria-label="按状态筛选" />
@@ -548,6 +572,7 @@ export default function PluginsPage() {
                             ) : null}
                         </Modal>
                         <PluginDetailsModal plugin={detailsPlugin} management={detailsPluginId ? backendPluginById.get(detailsPluginId)?.management : undefined} restoreFocus={detailsRestoreFocus} onClose={() => setDetailsPluginId(null)} />
+                        <PluginDevelopmentGuideModal open={guideModalOpen} onClose={() => setGuideModalOpen(false)} />
                         <PluginInstallConfirmModal
                             open={installModalOpen}
                             initialRequest={installPendingRequest}

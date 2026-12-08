@@ -64,15 +64,15 @@ const VIDEO_PROTOCOLS: ModelProtocolDefinition[] = [
         enabled: true,
     },
     {
-        value: "ll2-seedance-video",
-        label: "LL2 Seedance 2.0 Video",
+        value: "ysdui-video",
+        label: "银盛云枢壹算视频",
         vendor: "BeefTV",
         capability: "video",
-        create: "POST /seedance/api/v3/contents/generations/tasks",
-        poll: "GET /seedance/api/v3/contents/generations/tasks/{task_id}",
+        create: "POST /v1/video/generations",
+        poll: "GET /v1/video/generations/{task_id}",
         contentType: "application/json",
-        media: "BeefTV · 1.1.1",
-        baseUrl: "https://api.ll2.cn",
+        media: "BeefTV · 1.0.4",
+        baseUrl: "https://tokenhub.ysdui.cn",
         authType: "bearer",
         enabled: true,
     },
@@ -136,21 +136,21 @@ describe("ModelProtocolBrowser grouping and endpoint guidance", () => {
         const genericIdx = html.indexOf("NewAPI Video Generations Channel 2");
         const openaiVideoIdx = html.indexOf("OpenAI Videos / Sora");
         const agnesIdx = html.indexOf("Agnes Video 2.5 / 2.5 Flash");
-        const ll2Idx = html.indexOf("LL2 Seedance 2.0 Video");
+        const ysduiIdx = html.indexOf("银盛云枢壹算视频");
         const autodlIdx = html.indexOf("AutoDL ComfyUI 视频");
 
         expect(genericIdx).toBeGreaterThan(-1);
         expect(openaiVideoIdx).toBeGreaterThan(-1);
         expect(agnesIdx).toBeGreaterThan(genericIdx);
         expect(agnesIdx).toBeGreaterThan(openaiVideoIdx);
-        expect(ll2Idx).toBeGreaterThan(genericIdx);
+        expect(ysduiIdx).toBeGreaterThan(genericIdx);
         expect(autodlIdx).toBeGreaterThan(genericIdx);
 
         // Should replace generic contributor boilerplate in row tags with meaningful host / partner hints.
         expect(html).not.toContain(">影策 / Open AI Canvas contributors<");
         expect(html).toContain("dashscope.aliyuncs.com");
         expect(html).toContain("qianfan.baidubce.com");
-        expect(html).toContain("LL2 (DMC)");
+        expect(html).toContain("银盛云枢壹算");
 
         // Detail pane shows suggested base URL & omits boilerplate plugin suffix description.
         expect(html).toContain("建议地址");

@@ -368,7 +368,7 @@
     box-shadow: var(--elevation-hairline);
     animation: assets-batch-in 240ms var(--motion-ease-out) both;
 }
-@keyframes assets-batch-in { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes assets-batch-in { from { transform: translateY(-6px); } to { transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) { .assets-batch-bar { animation: none; } }
 .assets-batch-count { display: inline-flex; align-items: baseline; gap: 6px; margin-right: auto; color: color-mix(in srgb, var(--foreground) 56%, transparent); font-size: var(--fs-label); }
 .assets-batch-count strong { color: var(--foreground); font-size: var(--fs-body); font-weight: 620; font-variant-numeric: tabular-nums; }

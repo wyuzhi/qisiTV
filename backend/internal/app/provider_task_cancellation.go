@@ -37,7 +37,3 @@ func cancelProviderTask(ctx context.Context, config providerConfig, providerRequ
 func queryProviderCancellation(ctx context.Context, config providerConfig, providerRequestID string) (providerCancellationOutcome, string, error) {
 	return generation.QueryProviderCancellation(bindRequestReceipts(ctx), config, providerRequestID)
 }
-
-func providerCancellationUncertainMessage(base string) string {
-	return generation.ProviderCancellationUncertainMessage(base)
-}

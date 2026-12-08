@@ -23,10 +23,7 @@
 | `model` | string | 是 | `model` | 图片模型 ID。 |
 | `prompt` | string | 是 | `prompt` | 图片提示词。 |
 | `images` | media[] | 否 | `provider image/reference fields` | 参考图或编辑源图，role 由业务层确定。 |
-| `imageCount` | integer | 否 | 不直接发送 `n` | 组图使用 `output.options.maxImages`，并在单次请求中设置最大数量。 |
 | `aspectRatio` | string | 否 | `size/aspect_ratio` | 比例或尺寸，语义按协议说明。 |
-| `resolution` | string | 否 | `resolution/imageSize` | 分辨率档位。 |
-| `quality` | string | 否 | `quality` | 质量档位。 |
 | `providerOptions` | object | 否 | `provider-specific fields` | 插件命名空间内的厂商扩展字段。 |
 
 ## 图片选项
@@ -149,32 +146,11 @@ JSON 中的图片和 SSE 中的已完成图片使用同一结果合同。SSE 按
             "description": "参考图或编辑源图，role 由业务层确定。"
           },
           {
-            "name": "imageCount",
-            "type": "integer",
-            "required": false,
-            "mapping": "n/sample_count",
-            "description": "输出数量。"
-          },
-          {
             "name": "aspectRatio",
             "type": "string",
             "required": false,
             "mapping": "size/aspect_ratio",
             "description": "比例或尺寸，语义按协议说明。"
-          },
-          {
-            "name": "resolution",
-            "type": "string",
-            "required": false,
-            "mapping": "resolution/imageSize",
-            "description": "分辨率档位。"
-          },
-          {
-            "name": "quality",
-            "type": "string",
-            "required": false,
-            "mapping": "quality",
-            "description": "质量档位。"
           },
           {
             "name": "providerOptions",

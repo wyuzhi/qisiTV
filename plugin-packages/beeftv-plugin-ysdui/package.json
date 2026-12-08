@@ -1950,6 +1950,9 @@
           ],
           "baseUrl": "https://tokenhub.ysdui.cn",
           "requiresPublicMediaUrls": true,
+          "passthroughMediaSchemes": [
+            "asset"
+          ],
           "mediaTransport": {
             "image": "url",
             "video": "url",

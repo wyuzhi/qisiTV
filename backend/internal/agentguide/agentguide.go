@@ -20,10 +20,20 @@ type ManagedSkill struct {
 
 var managedSkillNames = []string{
 	"qisitv-canvas",
+	"qisitv-canvas-guide",
+	"qisitv-director-styles",
 	"qisitv-h3-prompt",
+	"qisitv-seed-audio-prompt",
+	"qisitv-seedream-prompt",
+	"qisitv-wan3-prompt",
+	"qisitv-kling3-prompt",
 	"qisitv-climax-first",
 	"qisitv-media-review",
 	"qisitv-timeline-deliver",
+	"qisitv-drama-precheck",
+	"qisitv-feishu-review",
+	"qisitv-dcc-handoff",
+	"qisitv-computer-use",
 	"qisitv-ecosystem",
 }
 

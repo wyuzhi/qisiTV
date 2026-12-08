@@ -13,8 +13,6 @@ import {
     getEffectiveReversePrompt,
     hasCustomReversePrompt,
     onReversePromptPreferenceChange,
-    resetCustomReversePrompt,
-    setCustomReversePrompt,
 } from "@/lib/reverse-prompt-preference";
 import {
     listUserPromptPreferences,
@@ -24,6 +22,7 @@ import {
     type UserPromptPreference,
 } from "@/services/api/prompt-preferences";
 import { DesktopUpdateSaveInProgressError, registerDesktopUpdatePreparation } from "@/services/desktop-update-preparation";
+import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
 
 type CustomizationMode = UserPromptCustomization["mode"];
 
@@ -138,13 +137,23 @@ export function PromptPreferencesPane() {
         };
     }, [anyDirty]);
 
-    const saveReversePrompts = () => {
+    const saveReversePrompts = async () => {
         if (!imageReverseDraft.trim() || !videoReverseDraft.trim()) {
             message.warning("请填写图片反推指令与视频反推指令内容");
             return;
         }
-        const nextImage = setCustomReversePrompt("image", imageReverseDraft);
-        const nextVideo = setCustomReversePrompt("video", videoReverseDraft);
+        const trimmedImage = imageReverseDraft.trim();
+        const trimmedVideo = videoReverseDraft.trim();
+        const saved = await useWorkspaceSettingsStore.getState().updateSettings({
+            imageReversePrompt: trimmedImage,
+            videoReversePrompt: trimmedVideo,
+        });
+        if (!saved) {
+            message.error("保存默认反推指令失败，请重试");
+            return;
+        }
+        const nextImage = getEffectiveReversePrompt("image");
+        const nextVideo = getEffectiveReversePrompt("video");
         setSavedImageReverse(nextImage);
         setSavedVideoReverse(nextVideo);
         setImageReverseDraft(nextImage);
@@ -154,8 +163,15 @@ export function PromptPreferencesPane() {
         message.success("默认反推指令已保存");
     };
 
-    const resetReversePrompts = () => {
-        resetCustomReversePrompt();
+    const resetReversePrompts = async () => {
+        const saved = await useWorkspaceSettingsStore.getState().updateSettings({
+            imageReversePrompt: "",
+            videoReversePrompt: "",
+        });
+        if (!saved) {
+            message.error("恢复默认反推指令失败，请重试");
+            return;
+        }
         const defaultImage = getDefaultReversePrompt("image");
         const defaultVideo = getDefaultReversePrompt("video");
         setSavedImageReverse(defaultImage);
@@ -247,7 +263,7 @@ export function PromptPreferencesPane() {
                         <Button
                             icon={<RotateCcw className="size-4" />}
                             disabled={!hasAnyCustomReverse && !reverseDirty}
-                            onClick={resetReversePrompts}
+                            onClick={() => void resetReversePrompts()}
                         >
                             恢复默认指令
                         </Button>
@@ -255,7 +271,7 @@ export function PromptPreferencesPane() {
                             type="primary"
                             icon={<Save className="size-4" />}
                             disabled={!reverseDirty}
-                            onClick={saveReversePrompts}
+                            onClick={() => void saveReversePrompts()}
                         >
                             保存反推指令
                         </Button>

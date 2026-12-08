@@ -36,13 +36,13 @@ func liveCanvasDrawings(db *gorm.DB) *gorm.DB {
 
 func (r *Repository) CanvasLibraryFolders(userID string) ([]model.CanvasLibraryFolder, error) {
 	var folders []model.CanvasLibraryFolder
-	err := liveCanvasLibraryFolders(r.db).Where("user_id = ?", userID).Order("updated_at desc, created_at desc").Find(&folders).Error
+	err := liveCanvasLibraryFolders(r.reader()).Where("user_id = ?", userID).Order("updated_at desc, created_at desc").Find(&folders).Error
 	return folders, err
 }
 
 func (r *Repository) CanvasLibraryFolderForUser(userID, id string) (*model.CanvasLibraryFolder, error) {
 	var folder model.CanvasLibraryFolder
-	if err := liveCanvasLibraryFolders(r.db).First(&folder, "id = ? AND user_id = ?", id, userID).Error; err != nil {
+	if err := liveCanvasLibraryFolders(r.reader()).First(&folder, "id = ? AND user_id = ?", id, userID).Error; err != nil {
 		return nil, err
 	}
 	return &folder, nil
@@ -58,7 +58,7 @@ func (r *Repository) CanvasLibraryFolderIncludingDeleted(userID, id string) (*mo
 
 func (r *Repository) CanvasProjectsInLibraryFolder(userID, folderID string) ([]model.CanvasProject, error) {
 	var projects []model.CanvasProject
-	err := r.db.Where("user_id = ? AND library_folder_id = ?", userID, folderID).Order("id").Find(&projects).Error
+	err := r.reader().Where("user_id = ? AND library_folder_id = ?", userID, folderID).Order("id").Find(&projects).Error
 	return projects, err
 }
 
@@ -108,7 +108,7 @@ func (r *Repository) TombstoneCanvasLibraryFolder(userID, id string, at time.Tim
 
 func (r *Repository) CanvasDrawings(userID, canvasID string) ([]model.CanvasDrawing, error) {
 	var drawings []model.CanvasDrawing
-	err := liveCanvasDrawings(r.db).Select(
+	err := liveCanvasDrawings(r.reader()).Select(
 		"user_id", "canvas_id", "drawing_id", "engine", "revision", "shape_count", "page_count",
 		"preview_resource_id", "render_resource_id", "render_page_id", "render_width", "render_height",
 		"render_mime_type", "render_background", "render_storage_key", "created_at", "updated_at",
@@ -118,7 +118,7 @@ func (r *Repository) CanvasDrawings(userID, canvasID string) ([]model.CanvasDraw
 
 func (r *Repository) CanvasDrawingForUser(userID, canvasID, drawingID string) (*model.CanvasDrawing, error) {
 	var drawing model.CanvasDrawing
-	if err := liveCanvasDrawings(r.db).First(&drawing, "user_id = ? AND canvas_id = ? AND drawing_id = ?", userID, canvasID, drawingID).Error; err != nil {
+	if err := liveCanvasDrawings(r.reader()).First(&drawing, "user_id = ? AND canvas_id = ? AND drawing_id = ?", userID, canvasID, drawingID).Error; err != nil {
 		return nil, err
 	}
 	return &drawing, nil
@@ -251,24 +251,88 @@ func (r *Repository) CanvasLibraryResourceReferences(userID string, resourceIDs 
 
 func (r *Repository) AllCanvasProjects() ([]model.CanvasProject, error) {
 	var projects []model.CanvasProject
-	return projects, r.db.Find(&projects).Error
+	return projects, r.reader().Find(&projects).Error
 }
 
 func (r *Repository) CanvasProjects(userID string) ([]model.CanvasProject, error) {
 	var projects []model.CanvasProject
-	err := r.db.Order("updated_at desc").Find(&projects, "user_id = ?", userID).Error
+	err := r.reader().Order("updated_at desc").Find(&projects, "user_id = ?", userID).Error
+	return projects, err
+}
+
+// WorkspaceSiblingCanvases returns standalone (project_id == "") canvases owned by userID
+// that belong to the same multi-canvas workspaceProjectId group, filtered inside SQLite
+// so single-connection desktop lookups never scan unrelated canvas payloads.
+func (r *Repository) WorkspaceSiblingCanvases(userID, groupID string) ([]model.CanvasProject, error) {
+	cleanGroupID := strings.TrimSpace(groupID)
+	if cleanGroupID == "" {
+		return nil, nil
+	}
+	var projects []model.CanvasProject
+	err := r.reader().
+		Where("user_id = ? AND TRIM(COALESCE(project_id, '')) = ''", userID).
+		Where(
+			`((json_valid(payload_json) AND TRIM(COALESCE(CAST(json_extract(payload_json, '$.workspaceProjectId') AS TEXT), '')) = ?)
+			  OR (id = ? AND (NOT json_valid(payload_json) OR TRIM(COALESCE(CAST(json_extract(payload_json, '$.workspaceProjectId') AS TEXT), '')) = '')))`,
+			cleanGroupID, cleanGroupID,
+		).
+		Order("created_at asc, id asc").
+		Find(&projects).Error
+	return projects, err
+}
+
+// WorkspaceGroupCanvases returns all canvases owned by userID belonging to the
+// same multi-canvas workspaceProjectId group regardless of project_id linkage.
+func (r *Repository) WorkspaceGroupCanvases(userID, groupID string) ([]model.CanvasProject, error) {
+	cleanGroupID := strings.TrimSpace(groupID)
+	if cleanGroupID == "" {
+		return nil, nil
+	}
+	var projects []model.CanvasProject
+	err := r.reader().
+		Where("user_id = ?", userID).
+		Where(
+			`((json_valid(payload_json) AND TRIM(COALESCE(CAST(json_extract(payload_json, '$.workspaceProjectId') AS TEXT), '')) = ?)
+			  OR (id = ? AND (NOT json_valid(payload_json) OR TRIM(COALESCE(CAST(json_extract(payload_json, '$.workspaceProjectId') AS TEXT), '')) = '')))`,
+			cleanGroupID, cleanGroupID,
+		).
+		Order("created_at asc, id asc").
+		Find(&projects).Error
 	return projects, err
 }
 
 func (r *Repository) CanvasProjectSummaries(userID string) ([]model.CanvasProject, error) {
 	var projects []model.CanvasProject
-	err := r.db.Select("id", "title", "library_folder_id", "revision", "created_at", "updated_at").Order("updated_at desc").Find(&projects, "user_id = ?", userID).Error
+	err := r.reader().Select("id", "title", "library_folder_id", "revision", "archived_at", "created_at", "updated_at").Order("updated_at desc").Find(&projects, "user_id = ?", userID).Error
 	return projects, err
+}
+
+func (r *Repository) SetCanvasProjectsArchived(userID string, ids []string, archivedAt *time.Time) (int64, error) {
+	seen := make(map[string]struct{}, len(ids))
+	cleanIDs := make([]string, 0, len(ids))
+	for _, id := range ids {
+		trimmed := strings.TrimSpace(id)
+		if trimmed == "" {
+			continue
+		}
+		if _, exists := seen[trimmed]; exists {
+			continue
+		}
+		seen[trimmed] = struct{}{}
+		cleanIDs = append(cleanIDs, trimmed)
+	}
+	if len(cleanIDs) == 0 {
+		return 0, nil
+	}
+	result := r.db.Model(&model.CanvasProject{}).
+		Where("user_id = ? AND id IN ?", userID, cleanIDs).
+		UpdateColumn("archived_at", archivedAt)
+	return result.RowsAffected, result.Error
 }
 
 func (r *Repository) CanvasProjectForUser(userID string, id string) (*model.CanvasProject, error) {
 	var project model.CanvasProject
-	if err := r.db.First(&project, "id = ? AND user_id = ?", id, userID).Error; err != nil {
+	if err := r.reader().First(&project, "id = ? AND user_id = ?", id, userID).Error; err != nil {
 		return nil, err
 	}
 	return &project, nil

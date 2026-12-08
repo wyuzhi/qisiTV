@@ -8,23 +8,24 @@ import crypto from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { ModelRuntime, SessionManager } from '@earendil-works/pi-coding-agent';
 import { createModels } from '@earendil-works/pi-ai/models';
-import { createDurableSessionStore, durableLifecycleState, durableStreamEvents, isCorruptSessionArtifactError, isDurableSessionId, publicDurableTurn, TRANSIENT_UNRESUMABLE_REASONS } from './durable-session-owner.mjs';
+import { createDurableSessionStore, durableLifecycleState, durableStreamEvents, isCorruptSessionArtifactError, isDurableSessionId } from './durable-session-owner.mjs';
 import { createDurableTurnProjection } from './durable-turn-projection.mjs';
-import { attachParkedStreamHeartbeat, handleSignalsRoute, updateParkedToolsState } from './durable-signals.mjs';
+import { handleSignalsRoute, updateParkedToolsState } from './durable-signals.mjs';
 import { createDurableTurnBudget } from './durable-turn-budget.mjs';
-import { parseHostBaseUrlEnv, parseHostHeadersEnv, providerRegistration, providerUnavailableReason,
-  turnContextPrefix, unflushedSessionHistory, toolCallCapabilityContext } from './canvas-turn.mjs';
+import { appendExternalReferencesToContent, parseHostBaseUrlEnv, parseHostHeadersEnv, providerRegistration, providerUnavailableReason } from './canvas-turn.mjs';
 import { createDurableRequestBudget } from './durable-request-budget.mjs';
 import { createOperationBridge } from './operation-bridge.mjs';
 import { createLegacyHistory } from './session-owner.mjs';
-import { attachmentContent, mediaCapabilityContext } from './media-content.mjs';
+import { attachmentContent } from './media-content.mjs';
+import { normalizeInputModalities } from './extensions/pi-creative-media/media-payload.mjs';
 import { createNativePartStore } from './native-part-store.mjs';
 import { createDispatchDiagnostics } from './dispatch-diagnostics.mjs';
 import { createPluginPackageController } from './plugin-packages.mjs';
 import { createMcpServerController } from './mcp-servers.mjs';
 import { createModelFetchProxy, wrapProviderWithModelFetch } from './model-fetch-proxy.mjs';
-import { closeSharedPhotonImages } from './durable-approval.mjs';
+import { closeSharedPhotonImages } from './shared-photon-images.mjs';
 import { handleEventsRoute } from './events-route.mjs';
+import { createTurnRouteHandlers } from './turn-routes.mjs';
 import { openHostTelemetry } from './durable-telemetry.mjs';
 import {
   authorized as checkAuthorized,
@@ -58,6 +59,7 @@ if (!LISTEN_FD && !PORT_RAW && !LISTEN_PIPE) {
 const PORT = Number(PORT_RAW || 0);
 const MODEL_ID = (process.env.BEEFTV_AGENT_MODEL || '').trim();
 const MODEL_API = (process.env.BEEFTV_AGENT_API || 'openai-completions').trim();
+const INPUT_MODALITIES = normalizeInputModalities(process.env.BEEFTV_AGENT_INPUT_MODALITIES || '');
 const { baseUrl: BASE_URL, isRaw: IS_RAW_BASE_URL } = parseHostBaseUrlEnv(process.env.BEEFTV_AGENT_BASE_URL || '');
 const API_KEY = process.env.BEEFTV_AGENT_API_KEY || '';
 const CUSTOM_HEADERS = parseHostHeadersEnv(process.env.BEEFTV_AGENT_HEADERS || '');
@@ -100,6 +102,7 @@ async function initializeModel() {
     modelRuntime.registerProvider(PROVIDER_ID, providerRegistration({
       api: MODEL_API, baseUrl: BASE_URL, modelId: MODEL_ID,
       maxTokens: MAX_OUTPUT_TOKENS, contextWindow: CONTEXT_WINDOW,
+      inputModalities: INPUT_MODALITIES,
     }));
     MODEL = modelRuntime.getModel(PROVIDER_ID, MODEL_ID);
     if (!MODEL) { providerReason = 'model_not_configured'; return; }
@@ -124,6 +127,7 @@ const modelFetchProxy = createModelFetchProxy({
   isRawBaseUrl: IS_RAW_BASE_URL,
   modelApi: MODEL_API,
   modelId: MODEL_ID,
+  inputModalities: INPUT_MODALITIES,
   customHeaders: CUSTOM_HEADERS,
   turnBudgetContext,
   nativePartStore,
@@ -140,7 +144,7 @@ const ops = createOperationBridge({
   desktopToken: DESKTOP_TOKEN,
   readOnly: READ_ONLY_MODE,
   turnBudgetContext,
-  mediaModel: { api: MODEL_API, modelId: MODEL_ID },
+  mediaModel: { api: MODEL_API, modelId: MODEL_ID, inputModalities: INPUT_MODALITIES },
   nativePartStore,
 });
 
@@ -310,11 +314,16 @@ const durable = createDurableSessionStore({
       ...(typeof result?.creativeBibleDigest === 'string' && result.creativeBibleDigest.trim()
         ? { creativeBibleDigest: result.creativeBibleDigest.trim() }
         : {}),
+      ...(typeof result?.activeMandateDigest === 'string' && result.activeMandateDigest.trim()
+        ? { activeMandateDigest: result.activeMandateDigest.trim() }
+        : {}),
     };
   },
   authorizeTurn: async ({canvasId, turnId,sessionId}) => {
     const state = await ops.opsRequest('GET', `/assistant/runtime/turns/${encodeURIComponent(turnId)}`);
-    if(sessionId && state.open) await ops.opsRequest('POST',`/assistant/runtime/turns/${encodeURIComponent(turnId)}/bind-session`,{sessionId});
+    if (sessionId && state.open && state.durableSessionId !== sessionId) {
+      await ops.opsRequest('POST', `/assistant/runtime/turns/${encodeURIComponent(turnId)}/bind-session`, {sessionId});
+    }
     if (state.canvasId !== canvasId) throw Object.assign(new Error('turn_not_open'), {reason:'turn_not_open', details:state});
     return state;
   },
@@ -363,6 +372,7 @@ function emitDurable(entry, event) {
   const events = durableStreamEvents(event, entry.lifecycle);
   entry.lifecycle = durableLifecycleState(entry.lifecycle, event);
   if (event.type === 'plan') entry.livePlan = event.plan;
+  if (event.type === 'tool_previews') entry.liveToolPreviews = Array.isArray(event.items) ? event.items : [];
   const projected = entry.turnProjection.accept(event);
   for (const payload of [...projected, ...events]) for (const listener of entry.listeners || []) listener(payload);
 }
@@ -372,10 +382,12 @@ function followDurable(entry, submission) {
     entry.listeners = new Set();
     entry.lifecycle = null;
     entry.parkedTools = [];
+    entry.pendingApprovals = [];
     entry.runningSubmissionId = submission?.id ?? null;
     entry.turnProjection = createDurableTurnProjection();
     entry.turnProjectionTurnId = observedTurnId;
     entry.livePlan = entry.turn.plan ?? null;
+    entry.liveToolPreviews = [];
     const ready = Promise.withResolvers();
     entry.turnProjectionReady = ready.promise;
     entry.running = durable.wait(entry, submission, {onEvent:event=>{
@@ -388,6 +400,8 @@ function followDurable(entry, submission) {
         entry.runningSubmissionId=null;
         entry.lifecycle=null;
         entry.parkedTools=[];
+        entry.pendingApprovals=[];
+        entry.liveToolPreviews=[];
         if (entry.turnProjectionTurnId === observedTurnId) entry.turnProjectionTurnId = null;
       });
     // Observers may disconnect; the official task and its completion persist.
@@ -422,6 +436,23 @@ function anySessionBusy() {
   for (const entry of durable.sessions.values()) if (durable.isEntryBusy(entry)) return true;
   return false;
 }
+
+const turnRoutes = createTurnRouteHandlers({
+  durable,
+  legacy,
+  ops,
+  currentId,
+  liveEntry,
+  followDurable,
+  waitForDurableProjection,
+  ensureDescriptorsLoaded,
+  syncExtensionsIfChanged,
+  getProviderReason: () => providerReason,
+  modelApi: MODEL_API,
+  modelId: MODEL_ID,
+  inputModalities: INPUT_MODALITIES,
+  parkedHeartbeatMs: PARKED_HEARTBEAT_MS,
+});
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
@@ -502,6 +533,33 @@ const server = http.createServer(async (req, res) => {
       const result=req.method==='GET'?await durable.skillContext(entry):await durable.changeSkillContext(entry,{
         action:body.action,expectedRevision:body.expectedRevision,requestId:body.requestId,...(body.pins?{pins:body.pins}:{})});
       respond(res,200,result);return;
+    }
+    if (req.method === 'GET' && url.pathname === '/active-summary') {
+      const sessions = [];
+      for (const [canvasId, entry] of durable.sessions.entries()) {
+        if (!canvasId || !entry || entry.disposed) continue;
+        const busy = durable.isEntryBusy(entry);
+        if (!busy) continue;
+        const parkedTools = Array.isArray(entry.parkedTools) ? entry.parkedTools : [];
+        const pendingApprovals = parkedTools.filter((item) => item?.approval).map((item) => item.approval);
+        const hasGpuPark = parkedTools.some((item) => !item?.approval);
+        let phase = 'running';
+        if (pendingApprovals.length > 0) phase = 'approval';
+        else if (entry.lifecycle?.phase === 'retry') phase = 'retrying';
+        else if (hasGpuPark) phase = 'gpu_parked';
+        sessions.push({
+          canvasId,
+          sessionId: entry.sessionId || null,
+          turnId: entry.turn?.turnId || entry.input?.turnId || null,
+          busy: true,
+          phase,
+          lifecycle: entry.lifecycle || null,
+          parkedCount: parkedTools.length,
+          pendingApprovalCount: pendingApprovals.length,
+        });
+      }
+      respond(res, 200, { sessions });
+      return;
     }
     if (req.method === 'GET' && url.pathname === '/active') {
       const canvasId = String(url.searchParams.get('canvasId') || '');
@@ -618,85 +676,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     if (req.method === 'GET' && url.pathname === '/history') {
-      const canvasId = String(url.searchParams.get('canvasId') || '').trim();
-      const requested = String(url.searchParams.get('sessionId') || '').trim();
-      if (!canvasId) { respond(res, 400, { code: 400, reason: 'invalid_request' }); return; }
-      const cwd = legacy.canvasWorkspace(canvasId);
-      const sessionDir = legacy.canvasSessionDir(canvasId);
-      const readDurableHistoryEntry = async (entry, { isMounted = true } = {}) => {
-        const recovery = isMounted
-          ? await durable.recoverForRead(entry)
-          : await durable.inspectReadOnlyEntry(entry);
-        if (isMounted && recovery.submission) {
-          followDurable(entry, recovery.submission);
-          await waitForDurableProjection(entry);
-        } else if (isMounted && entry.waiters > 0) {
-          await waitForDurableProjection(entry);
-        }
-        const value = await durable.historyOf(entry);
-        if (recovery.unresumableTurn && value.active?.requestId === recovery.unresumableTurn.requestId) {
-          value.turns = [...value.turns, recovery.unresumableTurn];
-          value.active = null;
-          if (recovery.unresumableReason && TRANSIENT_UNRESUMABLE_REASONS.has(recovery.unresumableReason)) {
-            value.pausedTurnReason = recovery.unresumableReason;
-          }
-        }
-        const ownsProjection = Boolean(isMounted && value.active && entry.turnProjectionTurnId && value.active.turnId === entry.turnProjectionTurnId);
-        if (ownsProjection && entry.lifecycle) value.active.lifecycle = entry.lifecycle;
-        if (ownsProjection && entry.parkedTools?.length > 0 && !value.active.parkedTools?.length) {
-          value.active.parked = true;
-          value.active.parkedTools = [...entry.parkedTools];
-        }
-        if (ownsProjection && entry.turnProjection?.initialized) value.active.streamed = entry.turnProjection.text;
-        // 重开面板时正在进行的这一轮也要能看到已收到的思考，与实时流同形。
-        // 投影初始化之后思考是权威值：清空后必须写空数组，轮询才能撤掉上一次读到的旧思考；
-        // 没拿到初始投影时仍然省略字段，不把尚未观测到的状态当成确定空值。
-        if (ownsProjection && entry.turnProjection?.initialized) value.active.reasoning = entry.turnProjection.reasoning;
-        return value;
-      };
-      const readMountedDurableHistory = async (targetSessionId, preloadedEntry = null) => {
-        const live = preloadedEntry || liveEntry(canvasId);
-        const entry = live?.sessionId === targetSessionId
-          ? live
-          : await durable.activateSession(canvasId, targetSessionId, { publishPointer: false });
-        return readDurableHistoryEntry(entry, { isMounted: true });
-      };
-      let sessionId = requested;
-      if (requested) {
-        if (isDurableSessionId(requested)) {
-          if (requested !== currentId(canvasId) && liveEntry(canvasId)?.sessionId !== requested) {
-            respond(res, 200, await durable.withSession(canvasId, requested, (entry, isMounted) => readDurableHistoryEntry(entry, { isMounted })));
-            return;
-          }
-          respond(res, 200, await readMountedDurableHistory(requested)); return;
-        }
-      } else {
-        const pointerAtRead = currentId(canvasId);
-        let skipSessionId = '';
-        if (pointerAtRead && isDurableSessionId(pointerAtRead)) {
-          try {
-            respond(res, 200, await readMountedDurableHistory(pointerAtRead)); return;
-          } catch (error) {
-            if (!isCorruptSessionArtifactError(error) && error?.reason !== 'session_not_found') throw error;
-            skipSessionId = pointerAtRead;
-          }
-        }
-        const resolved = await durable.resolveCurrentSession(canvasId, { persist: false, activateDurable: false, skipSessionId });
-        if (!resolved.sessionId) { respond(res, 200, { sessionId: null, turns: [] }); return; }
-        if (resolved.kind === 'durable') {
-          respond(res, 200, await readMountedDurableHistory(resolved.sessionId, resolved.entry));
-          return;
-        }
-        sessionId = resolved.sessionId;
-      }
-      const file = SessionManager.findById(cwd, sessionId, sessionDir);
-      if (!file) {
-        const active = durable.sessions.get(canvasId)?.sessionId || currentId(canvasId) || '';
-        const empty = unflushedSessionHistory(sessionId, active);
-        if (empty) { respond(res, 200, empty); return; }
-        respond(res, 404, { code: 404, reason: 'session_not_found' }); return;
-      }
-      respond(res, 200, { sessionId, turns: legacy.turnEntries(SessionManager.open(file, sessionDir, cwd)) });
+      await turnRoutes.handleHistoryRoute(url, res);
       return;
     }
     if (req.method === 'POST' && url.pathname === '/cancel') {
@@ -753,7 +733,10 @@ const server = http.createServer(async (req, res) => {
       let pending = null;
       try {
         pending = durable.beginPendingInput(entry);
-        const content = await attachmentContent(body,entry.turn.turnId,ops.opsRequest);
+        const content = appendExternalReferencesToContent(
+          await attachmentContent(body, entry.turn.turnId, ops.opsRequest),
+          body.references,
+        );
         await durable.supplement(entry,{requestId:body.requestId || crypto.randomUUID(),content,input:body});
         pending.resolve();
         respond(res,202,{accepted:true}); return;
@@ -818,74 +801,32 @@ const server = http.createServer(async (req, res) => {
         readOnlyMode: READ_ONLY_MODE,
         modelApi: MODEL_API,
         modelId: MODEL_ID,
+        inputModalities: INPUT_MODALITIES,
       });
       return;
     }
+    if (req.method === 'POST' && url.pathname === '/turns') {
+      await turnRoutes.handleTurnsRoute(req, res);
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/turns/stream') {
+      await turnRoutes.handleTurnStreamRoute(url, res);
+      return;
+    }
     if (req.method === 'POST' && url.pathname === '/chat') {
-      const body = await readJsonBody(req);
-      const canvasId = String(body.canvasId || '').trim();
-      const userText = String(body.message || '').trim();
-      const turnId = String(body.turnId || '').trim();
-      const revisionBefore = Number(body.revisionBefore || 0);
-      const requestedSessionId = String(body.sessionId || '').trim();
-      const chosen = requestedSessionId || currentId(canvasId);
-	  if (body.continuationId && (!requestedSessionId || chosen !== currentId(canvasId))) { respond(res,409,{reason:'session_not_current'}); return; }
-      if (!canvasId || (!userText && !body.attachments?.length) || !turnId) { respond(res,400,{reason:'invalid_request'}); return; }
-      if (providerReason) { respond(res,503,{reason:providerReason}); return; }
-      // A Stop naming this request, from before its arrival until the official submit, cancels it (durable submit).
-      const requestId = body.requestId || turnId;
-      // 权限只由 Go 回合记录决定：宿主和模型都不能自报。
-      const authority=await ops.opsRequest('GET',`/assistant/runtime/turns/${encodeURIComponent(turnId)}`);
-      if(authority.canvasId!==canvasId || authority.open===false) throw Object.assign(new Error('turn_not_open'),{reason:'turn_not_open'});
-      body.permissionMode=authority.permissionMode || 'canvas';
-      await ensureDescriptorsLoaded().catch((error) => {
-        console.error(`agent-host: 回合前能力发现重试失败：${error?.message || error}`);
-      });
-      if (!body.continuationId) {
-        await syncExtensionsIfChanged();
-      }
-      // 只有 Durable 一套执行运行时：选中的是 Durable 会话就直接接上；否则（旧 JSONL 会话或尚无会话）
-      // 新建一条 Durable 会话，并用旧会话文本作为交接说明开头。
-      const entry = body.continuationId
-        ? await durable.ensureCurrentSession(canvasId, chosen)
-        : await durable.ensureSession(canvasId, requestedSessionId, { handoffLegacy: true });
-      const content = await attachmentContent(body,turnId,ops.opsRequest);
-      content[0].text = `${turnContextPrefix(body)}\n${mediaCapabilityContext({ api: MODEL_API, modelId: MODEL_ID })}\n${toolCallCapabilityContext({ api: MODEL_API, modelId: MODEL_ID })}\n${content[0].text}`;
-      let result = null;
-      const submission = await durable.submit(
-        entry,
-        {...body,content,userText,revisionBefore,requestId},
-        { onSubmitted: (sub) => { result = followDurable(entry, sub); } },
-      );
-      res.durableTurn = true;
-      res.writeHead(200,{'Content-Type':'application/x-ndjson'});
-      sendLine(res, { type: 'session', sessionId: entry.sessionId, turnId });
-      if (!submission) {
-        // Stopped before the official submit (now or on an earlier send): answer with its stopped record.
-        const record = (await durable.history(canvasId,entry.sessionId)).turns.find((turn) => turn.requestId === requestId);
-        sendLine(res,{...record,type:'turn_end',persistence:entry.persistence,sessionId:entry.sessionId}); res.end(); return;
-      }
-      if (!result) result = followDurable(entry,submission);
-      const listener = payload=>{ if (!res.destroyed) sendLine(res,payload); };
-      entry.listeners.add(listener);
-      // A repeated request re-attaches to a running turn: show its current progress first.
-      if (entry.turnProjection.initialized) listener({ type: 'text_snapshot', text: entry.turnProjection.text });
-      if (entry.turnProjection.reasoning.length) listener({ type: 'reasoning_snapshot', segments: entry.turnProjection.reasoning });
-      listener({ type: 'plan', plan: entry.livePlan });
-      if (entry.lifecycle) listener(entry.lifecycle);
-      for (const parked of entry.parkedTools || []) {
-        listener({ type: 'tool_parked', ...parked });
-      }
-      const detach = attachParkedStreamHeartbeat(res, entry, { turnId, intervalMs: PARKED_HEARTBEAT_MS, listener });
-      try {
-        const record = await result;
-        if (!res.destroyed) { sendLine(res,{...publicDurableTurn(record),type:'turn_end',persistence:entry.persistence,sessionId:entry.sessionId}); res.end(); }
-      } finally { detach(); }
+      await turnRoutes.handleChatRoute(req, res);
       return;
     }
     respond(res, 404, { code: 404, reason: 'not_found' });
   } catch (error) {
+    if (!res.headersSent && req._turnAdmissionPending && !req._turnActiveCommitted) {
+      res.setHeader('X-Beeftv-Turn-Admission', 'rejected');
+    }
     if (error?.tooLarge) { respond(res, 413, { code: 413, reason: 'body_too_large' }); return; }
+    if (!res.headersSent && Number.isInteger(error?.status) && error?.reason) {
+      respond(res, error.status, { code: error.status, reason: error.reason });
+      return;
+    }
     if (!res.headersSent && respondStoreError(res, error)) return;
     console.error(`agent-host: 请求失败 ${error?.message || error}`);
     if (!res.headersSent) { respond(res, 500, { code: 500, reason: 'internal_error', message: String(error?.message || error) }); }

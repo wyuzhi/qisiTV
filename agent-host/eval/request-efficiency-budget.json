@@ -1,9 +1,10 @@
 {
   "minAdjacentPrefixCoverageRatio": 0.95,
   "maxHeaderChars": 3376,
-  "maxToolsChars": 21070,
-  "maxHeaderPlusToolsChars": 24443,
+  "maxToolsChars": 26049,
+  "maxHeaderPlusToolsChars": 29420,
   "toolChars": {
+    "asset_entity_upsert": 1316,
     "asset_get": 176,
     "asset_list": 377,
     "canvas_edge_create": 283,
@@ -11,27 +12,27 @@
     "canvas_generation_regenerate": 474,
     "canvas_generation_submit": 470,
     "canvas_get": 653,
-    "canvas_node_configure": 2006,
+    "canvas_node_configure": 2958,
     "canvas_node_move": 353,
     "canvas_node_update": 423,
-    "canvas_nodes_configure": 2151,
-    "canvas_nodes_create": 382,
+    "canvas_nodes_configure": 3103,
+    "canvas_nodes_create": 486,
     "canvas_nodes_get": 281,
     "canvas_project_export": 221,
-    "canvas_script_prepare": 1383,
+    "canvas_script_prepare": 1618,
     "canvas_script_row_remove": 312,
-    "canvas_script_row_update": 699,
-    "canvas_script_rows_append": 528,
+    "canvas_script_row_update": 934,
+    "canvas_script_rows_append": 763,
     "canvas_search": 309,
     "file_read": 555,
     "media_inspect": 706,
     "media_overview": 714,
-    "model_catalog": 304,
+    "model_catalog": 379,
     "skill_file": 378,
     "skill_script_run": 677,
     "web_fetch": 390,
     "web_search": 356,
-    "canvas_timeline_deliver": 1848,
+    "canvas_timeline_deliver": 2722,
     "plan_update": 487,
     "skill_load": 229,
     "tool_search": 646,
@@ -83,6 +84,46 @@
       "reason": "新增内置联网搜索 web.search 与公开网页读取 web.fetch 两个直露基础工具",
       "maxToolsChars": 21070,
       "maxHeaderPlusToolsChars": 24443
+    },
+    {
+      "reason": "时间线保存与本地渲染新增 subtitleStyle 字幕预设样式（preset/position/scale）参数",
+      "maxToolsChars": 21612,
+      "maxHeaderPlusToolsChars": 24985
+    },
+    {
+      "reason": "补齐画布节点配置的视频高级参数（promptExpansionMode、damageLevel、seed、videoMiddleFrameTime、returnLastFrame、videoWebSearch）与 Seedream 提示词优化参数，与 UI 参数表对齐",
+      "maxToolsChars": 23340,
+      "maxHeaderPlusToolsChars": 26713
+    },
+    {
+      "reason": "新增 canvas.node.configure 的 videoScenePreset 场景增强预设参数",
+      "maxToolsChars": 23516,
+      "maxHeaderPlusToolsChars": 26864
+    },
+    {
+      "reason": "新增 canvas.nodes.create 内联 content 参数与原生主体卡工具 asset.entity.upsert",
+      "maxToolsChars": 24944,
+      "maxHeaderPlusToolsChars": 28320
+    },
+    {
+      "reason": "为 model.catalog 增加单模型明细参数 model 避免多能力目录截断",
+      "maxToolsChars": 25012,
+      "maxHeaderPlusToolsChars": 28387
+    },
+    {
+      "reason": "为时间线与渲染工具补充 normalizeLoudness 可选响度均衡开关参数",
+      "maxToolsChars": 25090,
+      "maxHeaderPlusToolsChars": 28465
+    },
+    {
+      "reason": "为分镜操作新增结构化 assetBindings 字段",
+      "maxToolsChars": 25795,
+      "maxHeaderPlusToolsChars": 29166
+    },
+    {
+      "reason": "为时间线片段新增 speed 倍速与 transitionIn 转场字段",
+      "maxToolsChars": 26049,
+      "maxHeaderPlusToolsChars": 29420
     }
   ]
 }

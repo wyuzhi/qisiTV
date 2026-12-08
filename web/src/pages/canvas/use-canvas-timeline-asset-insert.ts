@@ -1,6 +1,7 @@
 import { useCallback, useRef, useState } from "react";
 import { App } from "antd";
 
+import type { AssetPickerMediaKind } from "@/components/assets/asset-library-picker-modal";
 import type { InsertAssetPayload } from "@/components/canvas/asset-picker-modal";
 import type { CanvasNodeData, Position } from "@/types/canvas";
 import type { TimelineDirectMedia } from "@/types/timeline";
@@ -68,6 +69,7 @@ export function useCanvasTimelineAssetInsert({
     const [projectAssetScope, setProjectAssetScope] = useState<"canvas" | "timeline">("canvas");
     const [projectAssetOpen, setProjectAssetOpen] = useState(false);
     const [projectAssetInitialCategory, setProjectAssetInitialCategory] = useState("all");
+    const [projectAssetInitialMediaKind, setProjectAssetInitialMediaKind] = useState<AssetPickerMediaKind | "all">("all");
     const [projectAssetInitialFolderId, setProjectAssetInitialFolderId] = useState("all");
     const [projectAssetInsertPosition, setProjectAssetInsertPosition] = useState<Position | undefined>();
 
@@ -106,9 +108,10 @@ export function useCanvasTimelineAssetInsert({
     );
 
     const openProjectAssets = useCallback(
-        (initialCategory = "all", position?: Position, scope: "canvas" | "timeline" = "canvas", initialFolderId = "all") => {
+        (initialCategory = "all", position?: Position, scope: "canvas" | "timeline" = "canvas", initialFolderId = "all", initialMediaKind: AssetPickerMediaKind | "all" = "all") => {
             setProjectAssetScope(scope);
             setProjectAssetInitialCategory(initialCategory);
+            setProjectAssetInitialMediaKind(initialMediaKind);
             setProjectAssetInitialFolderId(initialFolderId);
             setProjectAssetInsertPosition(position);
             setProjectAssetOpen(true);
@@ -132,6 +135,7 @@ export function useCanvasTimelineAssetInsert({
     const closeProjectAssets = useCallback(() => {
         setProjectAssetOpen(false);
         setProjectAssetInsertPosition(undefined);
+        setProjectAssetInitialMediaKind("all");
         setProjectAssetInitialFolderId("all");
     }, []);
 
@@ -142,6 +146,7 @@ export function useCanvasTimelineAssetInsert({
         projectAssetScope,
         projectAssetOpen,
         projectAssetInitialCategory,
+        projectAssetInitialMediaKind,
         projectAssetInitialFolderId,
         projectAssetInsertPosition,
         handleLibraryAssetsInsert,

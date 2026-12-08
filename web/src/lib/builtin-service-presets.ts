@@ -17,14 +17,6 @@ import {
 } from "@/lib/partner-catalog-store";
 import type { PartnerCatalogItem } from "@/services/api/plugins";
 import {
-    DEFAULT_BASE_URL as LL2_DEFAULT_BASE_URL,
-    LL2_CHANNEL_ID,
-    LL2_CHANNEL_NAME,
-    LL2_PRESET_MODELS,
-    buildLL2ModelChannel,
-    upgradeLL2ModelProfile,
-} from "../../../plugin-packages/beeftv-plugin-ll2/client/index.js";
-import {
     DEFAULT_BASE_URL as YSDUI_DEFAULT_BASE_URL,
     YSDUI_CHANNEL_ICON,
     YSDUI_CHANNEL_ID,
@@ -35,7 +27,7 @@ import {
     upgradeYsduiModelProfile,
 } from "../../../plugin-packages/beeftv-plugin-ysdui/client/index.js";
 
-export { LL2_CHANNEL_ID, YSDUI_CHANNEL_ID, isBuiltinPartnerLiveAt, livePartnerSyncIssues, type PartnerSyncIssue };
+export { YSDUI_CHANNEL_ID, isBuiltinPartnerLiveAt, livePartnerSyncIssues, type PartnerSyncIssue };
 
 export type BuiltinPresetModel = {
     model: string;
@@ -92,44 +84,20 @@ export type BuiltinPresetPlugin = {
     upgradeProfile: <T>(profile: T, channel?: BuiltinPresetChannelLike) => T;
 };
 
-/** 没有显式声明接口时按能力补的默认协议；ll2 和 compatible 共用同一组。 */
+/** 没有显式声明接口时按能力补的默认协议。 */
 export const TEXT_AUDIO_CANDIDATES: Partial<Record<ModelCapability, string>> = { text: "chat-completion", audio: "openai-audio" };
 export const COMPATIBLE_CANDIDATES: Partial<Record<ModelCapability, string>> = { ...TEXT_AUDIO_CANDIDATES, image: "openai-image" };
 
 const RESERVED_CORE_PRESET_IDS = new Set(["compatible", "openai", "gemini", "ark", "beeftv"]);
 const STATIC_SHIPPED_PLUGIN_PRESET: Readonly<Record<string, string>> = {
-    "beeftv-plugin-ll2": LL2_CHANNEL_ID,
     "beeftv-plugin-ysdui": YSDUI_CHANNEL_ID,
 };
-const STATIC_PRESET_IDS = new Set([LL2_CHANNEL_ID, YSDUI_CHANNEL_ID]);
+const STATIC_PRESET_IDS = new Set([YSDUI_CHANNEL_ID]);
 const VALID_PARTNER_PLUGIN_ID = /^beeftv-plugin-[a-z0-9][a-z0-9-]{0,49}$/;
 const VALID_PRESET_ID = /^[a-z0-9][a-z0-9-]{1,40}$/;
 
 /** 宿主已知的官方内置与动态合作伙伴预设表；新增合作方经权威注册表同步后在此生效。 */
 export const BUILTIN_PRESETS: Record<string, BuiltinPresetPlugin> = {
-    [LL2_CHANNEL_ID]: {
-        pluginId: "beeftv-plugin-ll2",
-        name: LL2_CHANNEL_NAME,
-        subtitle: "文本 · 多款主流视频 · 视频超分",
-        icon: "OpenAI",
-        baseUrl: LL2_DEFAULT_BASE_URL,
-        partner: true,
-        live: true,
-        from: "2026-11-03T00:00:00+08:00",
-        until: "2026-12-04T00:00:00+08:00",
-        keysUrl: "https://hub.ll2.cn?p=rw6t",
-        websiteUrl: "https://hub.ll2.cn",
-        order: 0,
-        protocolPrefixes: ["ll2-"],
-        hosts: [new URL(LL2_DEFAULT_BASE_URL).hostname],
-        hostSuffixes: [".ll2.cn"],
-        candidates: COMPATIBLE_CANDIDATES,
-        models: LL2_PRESET_MODELS,
-        presetDescription: "文本、视频与超分",
-        declaresReferenceMediaTransport: false,
-        buildChannel: (args) => buildLL2ModelChannel({ apiKey: args.apiKey, baseUrl: args.baseUrl, selectedModels: args.selectedModels, existingChannel: args.existingChannel }),
-        upgradeProfile: (profile, channel) => upgradeLL2ModelProfile(profile, channel),
-    },
     [YSDUI_CHANNEL_ID]: {
         pluginId: "beeftv-plugin-ysdui",
         name: YSDUI_CHANNEL_NAME,
@@ -142,7 +110,7 @@ export const BUILTIN_PRESETS: Record<string, BuiltinPresetPlugin> = {
         until: "2027-01-14T00:00:00+08:00",
         keysUrl: "https://www.ysdui.cn/",
         websiteUrl: "https://www.ysdui.cn/",
-        order: 1,
+        order: 0,
         protocolPrefixes: ["ysdui-"],
         hosts: [new URL(YSDUI_DEFAULT_BASE_URL).hostname, "ysdui.cn"],
         hostSuffixes: [".ysdui.cn"],
@@ -188,7 +156,7 @@ export function notifyPartnerWindowBoundaryCrossed(): void {
 }
 
 export function nextActivePartnerWindowDelayMs(nowMs = Date.now()): number | null {
-    return nextPartnerWindowBoundaryDelayMs(Object.values(BUILTIN_PRESETS), nowMs);
+    return nextPartnerWindowBoundaryDelayMs([...Object.values(BUILTIN_PRESETS), ...listRemotePartnerMeta()], nowMs);
 }
 
 export function subscribeBuiltinPresets(listener: () => void): () => void {
@@ -474,6 +442,71 @@ function channelMatchesBuiltinPreset(channel: BuiltinPresetChannelLike, presetId
     } catch {
         return false;
     }
+}
+
+export type PartnerPluginChannelRef = BuiltinPresetChannelLike & {
+    scope?: string;
+    interfaceType?: string;
+    modelProfiles?: readonly { protocol?: string }[];
+};
+
+const OFFICIAL_BUILTIN_SOURCES = new Set(["official", "bundled", "system"]);
+
+/**
+ * 判断一个插件是否属于「合作期已结束或已从官方目录退役，且当前用户未配置对应渠道」的官方合作伙伴插件。
+ * 命中时在「插件」中心隐藏，避免向未接入的用户继续展示已到期赞助入口；已保存渠道的老用户与非官方自装插件不受影响。
+ */
+export function isHiddenExpiredPartnerPlugin(
+    pluginId: string,
+    options?: {
+        source?: string;
+        providerIds?: readonly string[];
+        channels?: readonly PartnerPluginChannelRef[];
+        nowMs?: number;
+    },
+): boolean {
+    const trimmedId = pluginId.trim();
+    if (!trimmedId) return false;
+    if (options?.source && !OFFICIAL_BUILTIN_SOURCES.has(options.source)) {
+        return false;
+    }
+    const nowMs = options?.nowMs ?? Date.now();
+    const remoteMeta = getRemotePartnerMetaByPlugin(trimmedId);
+    const knownEntry = allKnownBuiltinPresets().find(([, plugin]) => plugin.pluginId === trimmedId);
+    if (!remoteMeta && !knownEntry) {
+        return false;
+    }
+    if (!remoteMeta && knownEntry && knownEntry[1].partner === false) {
+        return false;
+    }
+    const isLive = remoteMeta
+        ? !remoteMeta.retired && isBuiltinPartnerLiveAt(remoteMeta, nowMs)
+        : isBuiltinPartnerLiveAt(knownEntry![1], nowMs);
+    if (isLive) {
+        return false;
+    }
+    const channels = options?.channels ?? [];
+    const providerIds = new Set((options?.providerIds ?? []).map((id) => id.trim()).filter(Boolean));
+    const presetId = remoteMeta?.presetId ?? knownEntry?.[0];
+    const hasSavedChannel = channels.some((channel) => {
+        if (!channel) return false;
+        if (knownEntry && channelMatchesBuiltinPreset(channel, knownEntry[0], knownEntry[1])) {
+            return true;
+        }
+        if (presetId && channel.id === presetId) {
+            return true;
+        }
+        if (providerIds.size > 0) {
+            if (channel.interfaceType && providerIds.has(channel.interfaceType)) {
+                return true;
+            }
+            if (channel.modelProfiles?.some((profile) => profile.protocol && providerIds.has(profile.protocol))) {
+                return true;
+            }
+        }
+        return false;
+    });
+    return !hasSavedChannel;
 }
 
 export function unnoticedLivePartners(

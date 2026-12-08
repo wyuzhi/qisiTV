@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin, searchForWorkspaceRoot } from "vite";
 
-import { resolveHeavyMediaEnabled } from "./media-build-mode";
+import { resolveHeavyMediaEnabled } from "./media-build-mode.mjs";
 import { scanDistDirectoryForWebViewSyntax } from "./webview-compat-syntax.mjs";
 import { distributionNotices } from "../scripts/distribution-notices.mjs";
 

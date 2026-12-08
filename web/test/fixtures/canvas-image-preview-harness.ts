@@ -1,11 +1,139 @@
 import { cacheResourceImagePreviewObjectUrl, getCachedResourceBlob, peekFallbackResourceImagePreviewUrl, primeResourceBlobCache } from "../../src/services/resource-blob-cache";
+import { setDirectMediaAssetsEnabled } from "../../src/services/media-asset-url";
 import { canvasImagePreviewSize, createCanvasImagePreviewBlob } from "../../src/lib/canvas/canvas-image-preview-blob";
 import { setActiveUserScope } from "../../src/lib/user-scope";
 import React from "react";
 import { createRoot } from "react-dom/client";
+import { CanvasNodeActionContext } from "../../src/components/canvas/canvas-node-action-context";
 import { CanvasNodeContent } from "../../src/components/canvas/canvas-node-content";
-import { CanvasNodeType } from "../../src/types/canvas";
+import { CanvasNodeType, type CanvasNodeData } from "../../src/types/canvas";
 import { canvasThemes } from "../../src/lib/canvas-theme";
+
+Object.assign(window, {
+    async mountDesktopPreviewGuard() {
+        setDirectMediaAssetsEnabled(true);
+        const nodes: Record<string, CanvasNodeData> = {
+            "desktop-pano-jpeg": {
+                id: "desktop-pano-jpeg",
+                type: CanvasNodeType.Image,
+                title: "全景 JPEG",
+                position: { x: 0, y: 0 },
+                width: 720,
+                height: 360,
+                metadata: {
+                    storageKey: "resource:desktop-pano-jpeg",
+                    content: "/api/resources/desktop-pano-jpeg/file",
+                    mimeType: "image/jpeg",
+                    status: "success",
+                    naturalWidth: 10240,
+                    naturalHeight: 5120,
+                },
+            },
+            "desktop-pano-webp": {
+                id: "desktop-pano-webp",
+                type: CanvasNodeType.Image,
+                title: "全景 WebP",
+                position: { x: 0, y: 0 },
+                width: 720,
+                height: 360,
+                metadata: {
+                    storageKey: "resource:desktop-pano-webp",
+                    content: "/api/resources/desktop-pano-webp/file",
+                    mimeType: "image/webp",
+                    status: "success",
+                    naturalWidth: 10240,
+                    naturalHeight: 5120,
+                },
+            },
+            "desktop-unmeasured-portrait": {
+                id: "desktop-unmeasured-portrait",
+                type: CanvasNodeType.Image,
+                title: "未记录尺寸竖图",
+                position: { x: 0, y: 0 },
+                width: 480,
+                height: 320,
+                metadata: {
+                    storageKey: "resource:desktop-unmeasured-portrait",
+                    content: "/api/resources/desktop-unmeasured-portrait/file",
+                    mimeType: "image/jpeg",
+                    status: "success",
+                },
+            },
+        };
+        const updates: Array<{ id: string; width: number; height: number; naturalWidth?: number; naturalHeight?: number }> = [];
+        const host = document.createElement("div");
+        host.id = "desktop-preview-guard";
+        host.style.cssText = "display:flex;gap:8px";
+        document.body.append(host);
+        createRoot(host).render(
+            React.createElement(
+                CanvasNodeActionContext.Provider,
+                {
+                    value: {
+                        updateMediaNode(nodeId, update) {
+                            const current = nodes[nodeId];
+                            if (!current) return;
+                            const next = update(current);
+                            nodes[nodeId] = next;
+                            updates.push({
+                                id: nodeId,
+                                width: next.width,
+                                height: next.height,
+                                naturalWidth: next.metadata?.naturalWidth,
+                                naturalHeight: next.metadata?.naturalHeight,
+                            });
+                        },
+                    },
+                },
+                Object.values(nodes).map((item) =>
+                    React.createElement(
+                        "div",
+                        { key: item.id, "data-node-id": item.id, style: { width: "200px", height: "120px" } },
+                        React.createElement(CanvasNodeContent, {
+                            node: item,
+                            theme: canvasThemes.dark,
+                            scale: 1,
+                            isEditingContent: false,
+                            textareaRef: { current: null },
+                            isBatchRoot: false,
+                            batchCount: 0,
+                            batchExpanded: false,
+                            batchOpening: false,
+                            batchRecovering: false,
+                            onContentChange: () => {},
+                            onStopEditing: () => {},
+                            mentionReferences: [],
+                        }),
+                    ),
+                ),
+            ),
+        );
+        Object.assign(window, {
+            readDesktopPreviewGuardState() {
+                return {
+                    nodes: Object.fromEntries(
+                        Object.entries(nodes).map(([id, item]) => [
+                            id,
+                            {
+                                width: item.width,
+                                height: item.height,
+                                naturalWidth: item.metadata?.naturalWidth ?? null,
+                                naturalHeight: item.metadata?.naturalHeight ?? null,
+                            },
+                        ]),
+                    ),
+                    loadedImgs: Object.fromEntries(
+                        Object.keys(nodes).map((id) => {
+                            const img = document.querySelector(`[data-node-id="${id}"] img`) as HTMLImageElement | null;
+                            return [id, img ? { src: img.getAttribute("src"), complete: img.complete, naturalWidth: img.naturalWidth, naturalHeight: img.naturalHeight } : null];
+                        }),
+                    ),
+                    updates,
+                };
+            },
+        });
+    },
+});
 
 Object.assign(window, { async mountDprImage() {
     const canvas=document.createElement("canvas");canvas.width=1200;canvas.height=800;

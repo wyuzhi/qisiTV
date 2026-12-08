@@ -32,6 +32,9 @@ func TestDesktopCORSAllowsModelRelayPreflight(t *testing.T) {
 			if response.Header().Get("Access-Control-Allow-Origin") != origin || response.Header().Get("Access-Control-Allow-Credentials") != "true" {
 				t.Fatal("desktop origin and credential policy were not retained")
 			}
+			if response.Header().Get("Access-Control-Max-Age") != "600" {
+				t.Fatalf("expected Access-Control-Max-Age=600, got %q", response.Header().Get("Access-Control-Max-Age"))
+			}
 			allowed := map[string]bool{}
 			for _, name := range strings.Split(response.Header().Get("Access-Control-Allow-Headers"), ",") {
 				allowed[strings.ToLower(strings.TrimSpace(name))] = true

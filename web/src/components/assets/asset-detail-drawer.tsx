@@ -10,7 +10,7 @@ import { formatBytes } from "@/lib/image-utils";
 import { resolveMediaUrl } from "@/services/file-storage";
 import type { Asset, AssetKind } from "@/stores/use-asset-store";
 
-export type LibraryAsset = Exclude<Asset, { kind: "entity" }>;
+export type LibraryAsset = Asset;
 
 export function resolveAssetGenerationPrompt(asset: LibraryAsset | null | undefined): string {
     if (!asset) return "";
@@ -225,42 +225,43 @@ export function AssetDrawer({
         });
         return () => { cancelled = true; };
     }, [asset]);
-    const mediaUrl = playable?.asset === asset ? playable?.url : undefined;
-    const facts = asset ? assetArchiveFacts(asset) : [];
-    const model = resolveAssetGenerationModel(asset);
-    const aspectRatio = resolveAssetGenerationAspectRatio(asset);
+    const drawerAsset = asset && asset.kind !== "entity" ? asset : null;
+    const mediaUrl = playable?.asset === drawerAsset ? playable?.url : undefined;
+    const facts = drawerAsset ? assetArchiveFacts(drawerAsset) : [];
+    const model = resolveAssetGenerationModel(drawerAsset);
+    const aspectRatio = resolveAssetGenerationAspectRatio(drawerAsset);
     return (
-        <Drawer className="library-drawer asset-detail-drawer" title={null} closable={false} open={Boolean(asset)} size="large" onClose={onClose}>
-            {asset ? (
+        <Drawer className="library-drawer asset-detail-drawer" title={null} closable={false} open={Boolean(drawerAsset)} size="large" onClose={onClose}>
+            {drawerAsset ? (
                 <div className="space-y-4">
                     <div className="asset-archive-header">
-                        <h2 className="asset-archive-title min-w-0">{asset.title}</h2>
+                        <h2 className="asset-archive-title min-w-0">{drawerAsset.title}</h2>
                         <Button type="text" className="asset-detail-close" icon={<X className="size-4" />} aria-label="关闭资产详情" onClick={onClose} />
                     </div>
                     <div className="asset-archive-preview">
-                        {asset.kind === "text" ? (
-                            <div className="asset-archive-preview-note">{asset.data.content}</div>
-                        ) : asset.kind === "audio" ? (
+                        {drawerAsset.kind === "text" ? (
+                            <div className="asset-archive-preview-note">{drawerAsset.data.content}</div>
+                        ) : drawerAsset.kind === "audio" ? (
                             <div className="asset-archive-audio">
                                 <audio src={mediaUrl} controls />
                             </div>
-                        ) : asset.kind === "model" ? (
+                        ) : drawerAsset.kind === "model" ? (
                             <div className="asset-archive-preview-model">
                                 <Box />
                                 <span>
-                                    {asset.data.fileName} · {formatBytes(asset.data.bytes)}
+                                    {drawerAsset.data.fileName} · {formatBytes(drawerAsset.data.bytes)}
                                 </span>
                             </div>
-                        ) : asset.kind === "video" ? (
-                            <AssetVideoPreview storageKey={asset.data.storageKey} url={asset.data.url} title={asset.title} className="asset-archive-preview-media" />
+                        ) : drawerAsset.kind === "video" ? (
+                            <AssetVideoPreview storageKey={drawerAsset.data.storageKey} url={drawerAsset.data.url} title={drawerAsset.title} className="asset-archive-preview-media" />
                         ) : (
-                            <AssetImageZoom asset={asset} />
+                            <AssetImageZoom asset={drawerAsset} />
                         )}
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                        {asset.arkAssetId ? (
+                        {drawerAsset.arkAssetId ? (
                             <Tag className="m-0" color="geekblue" title="火山方舟素材 ID，生成视频时可直接 asset:// 引用">
-                                方舟 {asset.arkAssetId}
+                                方舟 {drawerAsset.arkAssetId}
                             </Tag>
                         ) : null}
                         {model ? <Tag className="m-0">{model}</Tag> : null}
@@ -276,22 +277,22 @@ export function AssetDrawer({
                             </div>
                         ))}
                     </div>
-                    <AssetGenerationPromptSection asset={asset} />
-                    {asset.note ? (
+                    <AssetGenerationPromptSection asset={drawerAsset} />
+                    {drawerAsset.note ? (
                         <div className="asset-archive-section">
                             <span className="asset-archive-section-title">备注</span>
-                            <p className="asset-archive-section-body">{asset.note}</p>
+                            <p className="asset-archive-section-body">{drawerAsset.note}</p>
                         </div>
                     ) : null}
                     <div className="asset-archive-actions">
-                        {asset.kind === "text" ? (
-                            <Button type="primary" icon={<Copy className="size-4" />} onClick={() => onCopy(asset)}>
+                        {drawerAsset.kind === "text" ? (
+                            <Button type="primary" icon={<Copy className="size-4" />} onClick={() => onCopy(drawerAsset)}>
                                 复制文本
                             </Button>
                         ) : null}
-                        {asset.kind === "image" || asset.kind === "video" || asset.kind === "audio" || asset.kind === "model" ? (
-                            <Button className="asset-detail-download" icon={<Download className="size-4" />} onClick={() => onDownload(asset)}>
-                                {assetDownloadLabel(asset)}
+                        {drawerAsset.kind === "image" || drawerAsset.kind === "video" || drawerAsset.kind === "audio" || drawerAsset.kind === "model" ? (
+                            <Button className="asset-detail-download" icon={<Download className="size-4" />} onClick={() => onDownload(drawerAsset)}>
+                                {assetDownloadLabel(drawerAsset)}
                             </Button>
                         ) : null}
                     </div>
@@ -342,7 +343,7 @@ export function assetArchiveFacts(asset: LibraryAsset) {
     if (asset.kind === "video" || asset.kind === "audio") {
         facts.push({ label: "时长", value: formatAssetClock(asset.data.durationMs) || "未知" });
     }
-    if (asset.kind !== "text") {
+    if (asset.kind !== "text" && asset.kind !== "entity") {
         facts.push({ label: "大小", value: formatBytes(asset.data.bytes) });
         facts.push({ label: "格式", value: asset.data.mimeType });
     }
@@ -356,7 +357,7 @@ function assetSizeLabel(width: number, height: number) {
 }
 
 function assetKindLabel(kind: AssetKind) {
-    return kind === "image" ? "图片" : kind === "video" ? "视频" : kind === "audio" ? "音频" : kind === "model" ? "模型" : "文本";
+    return kind === "entity" ? "主体卡" : kind === "image" ? "图片" : kind === "video" ? "视频" : kind === "audio" ? "音频" : kind === "model" ? "模型" : "文本";
 }
 
 function assetDownloadLabel(asset: LibraryAsset) {

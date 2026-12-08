@@ -467,13 +467,11 @@ describe("plugin host slots, events, and lifecycle", () => {
 
     test("activates real bundled ESM client plugins from plugin-packages and cleans up on disable", async () => {
         const marketMod = await import("../../plugin-packages/beeftv-plugin-market/client/index.js");
-        const ll2Mod = await import("../../plugin-packages/beeftv-plugin-ll2/client/index.js");
         const ysduiMod = await import("../../plugin-packages/beeftv-plugin-ysdui/client/index.js");
         const slotTestMod = await import("../../plugin-packages/beeftv-plugin-slot-test/client/index.js");
 
         const packages = [
             { id: "beeftv-plugin-market", name: "插件市场", mod: marketMod },
-            { id: "beeftv-plugin-ll2", name: "LL2 算力与视频渠道", mod: ll2Mod },
             { id: "beeftv-plugin-ysdui", name: "银盛云枢壹算算力与多模态渠道", mod: ysduiMod },
             { id: "beeftv-plugin-slot-test", name: "挂点测试套件", mod: slotTestMod },
         ];
@@ -497,83 +495,51 @@ describe("plugin host slots, events, and lifecycle", () => {
             getPluginSlotEntries("pluginCenter.section").some((e) => e.pluginId === "beeftv-plugin-market"),
         ).toBe(true);
 
-        // LL2 plugin contributes app.settings and builds a complete BYOK channel
-        expect(
-            getPluginSlotEntries("app.settings").some((e) => e.pluginId === "beeftv-plugin-ll2"),
-        ).toBe(true);
-        const builtChannel = ll2Mod.buildLL2ModelChannel({ apiKey: "sk-test-demo", baseUrl: "https://api.ll2.cn" });
-        expect(builtChannel.id).toBe("ll2");
-        expect(builtChannel.models).toContain("wan3.0-video");
-        expect(builtChannel.models).toContain("wan3.0-video-prime");
-        expect(builtChannel.models).toContain("doubao-seedance-2-0-fast");
-        expect(builtChannel.models).toContain("doubao-seedance-2-5");
-        expect(builtChannel.models).toContain("Super Vega 1.0-pro-mini");
-        expect(builtChannel.models).toContain("Super Vega 1.5-pro");
-        expect(builtChannel.models).toContain("auto-hd");
-        expect(builtChannel.modelProfiles).toHaveLength(16);
-
-        // 旧渠道上点「读取模型」误落到 newapi 且带 1440p/2160p/21:9 的 wan3.0-video 自动修复为 ll2-wan3-video
-        const repairedWan3 = ll2Mod.upgradeLL2ModelProfile(
-            {
-                model: "wan3.0-video",
-                capability: "video",
-                protocol: "newapi",
-                capabilityConfig: {
-                    version: 1,
-                    video: {
-                        resolutions: ["480p", "720p", "1080p", "1440p", "2160p"],
-                        defaultResolution: "480p",
-                        ratios: ["16:9", "21:9"],
-                        defaultRatio: "21:9",
-                    },
-                },
-            },
-            { id: "ll2", baseUrl: "https://api.ll2.cn" },
-        );
-        expect(repairedWan3.protocol).toBe("ll2-wan3-video");
-        expect(repairedWan3.capabilityConfig.video.resolutions).toEqual(["480P", "720P", "1080P"]);
-        expect(repairedWan3.capabilityConfig.video.ratios).not.toContain("21:9");
-
-        // 非 LL2 渠道上的同名模型绝不被误改协议
-        const foreignWan3 = ll2Mod.upgradeLL2ModelProfile(
-            { model: "wan3.0-video", capability: "video", protocol: "newapi-channel-2" },
-            { id: "foreign", baseUrl: "https://relay.example.com" },
-        );
-        expect(foreignWan3.protocol).toBe("newapi-channel-2");
-
         // 热更新后的内置渠道模块激活时，宿主 BUILTIN_PRESETS 同步刷新新增模型
         const { builtinPreset } = await import("@/lib/builtin-service-presets");
-        const prevLL2Preset = builtinPreset("ll2")!;
+        const prevYsduiPreset = builtinPreset("ysdui")!;
         try {
+            const hotModels = [
+                ...ysduiMod.YSDUI_PRESET_MODELS,
+                { model: "ysdui-hot-video", displayName: "Ysdui Hot Video", capability: "video", protocol: "ysdui-video" },
+            ];
             await activateClientPluginModule(
-                "beeftv-plugin-ll2",
+                "beeftv-plugin-ysdui",
                 {
-                    activate: ll2Mod.activate,
+                    activate: ysduiMod.activate,
                     BUILTIN_SERVICE_PRESET: {
-                        ...ll2Mod.BUILTIN_SERVICE_PRESET,
-                        name: "LL2 (DMC Next)",
-                        subtitle: "文本 · 万相 3.0 · 超分",
-                        baseUrl: "https://api-next.ll2.cn",
-                        models: [
-                            ...ll2Mod.LL2_PRESET_MODELS,
-                            { model: "wan4.0-hot-video", displayName: "Wan 4.0 Hot", capability: "video", protocol: "ll2-wan3-video" },
-                        ],
+                        ...ysduiMod.BUILTIN_SERVICE_PRESET,
+                        name: "银盛云枢壹算 Next",
+                        subtitle: "文本 · 图像 · 视频热更新",
+                        baseUrl: "https://tokenhub-next.ysdui.cn",
+                        models: hotModels,
+                        buildChannel: (args: Parameters<typeof ysduiMod.buildYsduiModelChannel>[0]) => {
+                            const built = ysduiMod.buildYsduiModelChannel(args);
+                            return {
+                                ...built,
+                                models: [...built.models, "ysdui-hot-video"],
+                                modelProfiles: [
+                                    ...built.modelProfiles,
+                                    { model: "ysdui-hot-video", displayName: "Ysdui Hot Video", capability: "video", protocol: "ysdui-video" },
+                                ],
+                            };
+                        },
                     },
                 } as unknown as Parameters<typeof activateClientPluginModule>[1],
                 { reportBackendError: false },
             );
-            expect(builtinPreset("ll2")?.models.some((m) => m.model === "wan4.0-hot-video")).toBe(true);
-            expect(builtinPreset("ll2")?.name).toBe("LL2 (DMC Next)");
-            expect(builtinPreset("ll2")?.baseUrl).toBe("https://api-next.ll2.cn");
+            expect(builtinPreset("ysdui")?.models.some((m) => m.model === "ysdui-hot-video")).toBe(true);
+            expect(builtinPreset("ysdui")?.name).toBe("银盛云枢壹算 Next");
+            expect(builtinPreset("ysdui")?.baseUrl).toBe("https://tokenhub-next.ysdui.cn");
             const { MODEL_SERVICE_PRESETS, createServicePresetChannel } = await import("../src/lib/model-service-presets");
-            const liveLL2Preset = MODEL_SERVICE_PRESETS.find((item) => item.id === "ll2");
-            expect(liveLL2Preset?.name).toBe("LL2 (DMC Next)");
-            expect(liveLL2Preset?.subtitle).toBe("文本 · 万相 3.0 · 超分");
-            expect(liveLL2Preset?.baseUrl).toBe("https://api-next.ll2.cn");
-            const hotCreatedChannel = createServicePresetChannel("ll2", "ll2-hot-check");
-            expect(hotCreatedChannel.name).toBe("LL2 (DMC Next)");
-            expect(hotCreatedChannel.baseUrl).toBe("https://api-next.ll2.cn");
-            expect(hotCreatedChannel.models).toContain("wan4.0-hot-video");
+            const liveYsduiPreset = MODEL_SERVICE_PRESETS.find((item) => item.id === "ysdui");
+            expect(liveYsduiPreset?.name).toBe("银盛云枢壹算 Next");
+            expect(liveYsduiPreset?.subtitle).toBe("文本 · 图像 · 视频热更新");
+            expect(liveYsduiPreset?.baseUrl).toBe("https://tokenhub-next.ysdui.cn");
+            const hotCreatedChannel = createServicePresetChannel("ysdui", "ysdui-hot-check");
+            expect(hotCreatedChannel.name).toBe("银盛云枢壹算 Next");
+            expect(hotCreatedChannel.baseUrl).toBe("https://tokenhub-next.ysdui.cn");
+            expect(hotCreatedChannel.models).toContain("ysdui-hot-video");
 
             // 验证插件激活只迁移本地用户渠道，绝不把 scope="system" 系统渠道写回本地配置，且无变更时不触发多余 replaceConfig。
             const { createModelChannel, defaultConfig, useConfigStore } = await import("../src/stores/use-config-store");
@@ -590,33 +556,51 @@ describe("plugin host slots, events, and lifecycle", () => {
                     channels: [
                         createModelChannel({ id: "sys-managed", name: "系统渠道", baseUrl: "https://sys.example.com", scope: "system", models: ["sys-m1"] }),
                         createModelChannel({
-                            id: "ll2",
-                            name: "LL2 (DMC)",
-                            baseUrl: "https://api.ll2.cn",
+                            id: "ysdui",
+                            name: "银盛云枢壹算",
+                            baseUrl: "https://tokenhub.ysdui.cn",
                             scope: "user",
-                            models: ["wan3.0-video"],
-                            modelProfiles: [{ model: "wan3.0-video", capability: "video", protocol: "newapi" }],
+                            models: ["doubao-seedance-2-0-fast-260128"],
+                            modelProfiles: [{
+                                model: "doubao-seedance-2-0-fast-260128",
+                                capability: "video",
+                                protocol: "ysdui-video",
+                                capabilityConfig: {
+                                    version: 1,
+                                    video: {
+                                        resolutions: ["480P", "720P", "1080P"],
+                                        defaultResolution: "1080P",
+                                        ratios: ["16:9"],
+                                        defaultRatio: "16:9",
+                                        duration: { selection: "range", min: 4, max: 15, step: 1, default: 5 },
+                                        generateAudio: { supported: true, default: true },
+                                        watermark: { supported: false, default: false },
+                                        operations: ["text_to_video"],
+                                        defaultOperation: "text_to_video",
+                                    },
+                                },
+                            }],
                         }),
                     ],
                 },
             });
             try {
-                await activateClientPluginModule("beeftv-plugin-ll2", ll2Mod, { reportBackendError: false });
+                await activateClientPluginModule("beeftv-plugin-ysdui", ysduiMod, { reportBackendError: false });
                 expect(replaceCount).toBe(1);
                 const afterMigration = useConfigStore.getState().config.channels;
                 expect(afterMigration.some((c) => c.scope === "system")).toBe(false);
-                expect(afterMigration.find((c) => c.id === "ll2")?.modelProfiles?.[0]?.protocol).toBe("ll2-wan3-video");
+                expect(afterMigration.find((c) => c.id === "ysdui")?.modelProfiles?.[0]?.capabilityConfig?.video?.resolutions).toEqual(["480P", "720P"]);
 
                 // 再次激活但渠道未发生任何变化时，不再调用 replaceConfig。
-                await activateClientPluginModule("beeftv-plugin-ll2", ll2Mod, { reportBackendError: false });
+                await activateClientPluginModule("beeftv-plugin-ysdui", ysduiMod, { reportBackendError: false });
                 expect(replaceCount).toBe(1);
             } finally {
                 useConfigStore.setState({ replaceConfig: origReplace, config: prevConfigSnapshot });
             }
         } finally {
-            await activateClientPluginModule("beeftv-plugin-ll2", ll2Mod, { reportBackendError: false });
-            expect(builtinPreset("ll2")?.models).toHaveLength(prevLL2Preset.models.length);
-            expect(builtinPreset("ll2")?.baseUrl).toBe("https://api.ll2.cn");
+            await activateClientPluginModule("beeftv-plugin-ysdui", ysduiMod, { reportBackendError: false });
+            expect(builtinPreset("ysdui")?.models).toHaveLength(prevYsduiPreset.models.length);
+            expect(builtinPreset("ysdui")?.baseUrl).toBe("https://tokenhub.ysdui.cn");
         }
 
         expect(
@@ -655,22 +639,22 @@ describe("plugin host slots, events, and lifecycle", () => {
         expect(() => untrustedHost.channels?.list()).toThrow();
 
         // Trusted plugin with settings.write gets redacted channel copies
-        const trustedHost = createBeefTVPluginHost("beeftv-plugin-ll2", {
+        const trustedHost = createBeefTVPluginHost("beeftv-plugin-ysdui", {
             apiVersion: "beeftv.plugin/v2",
-            id: "beeftv-plugin-ll2",
-            name: "LL2",
+            id: "beeftv-plugin-ysdui",
+            name: "Ysdui",
             version: "1.0.0",
-            description: "LL2",
+            description: "Ysdui",
             trusted: true,
             permissions: ["settings.write"],
             contributes: {},
         });
         expect(Array.isArray(trustedHost.channels?.list())).toBe(true);
         await expect(
-            trustedHost.channels?.upsert({ id: "ll2", baseUrl: "ftp://invalid" }),
+            trustedHost.channels?.upsert({ id: "ysdui", baseUrl: "ftp://invalid" }),
         ).rejects.toThrow("渠道接口地址必须以 http:// 或 https:// 开头");
         await expect(
-            trustedHost.channels?.upsert({ id: "other-user-channel", baseUrl: "https://api.ll2.cn" }),
+            trustedHost.channels?.upsert({ id: "other-user-channel", baseUrl: "https://tokenhub.ysdui.cn" }),
         ).rejects.toThrow("仅允许写入自身命名空间下的模型渠道");
 
         // Slot test plugin contributes to every slot and listens to every event

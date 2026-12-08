@@ -17,6 +17,8 @@ export type VideoSegmentSource = {
 export type VideoSegmentProgress = {
     phase: "loading" | "reading" | "encoding";
     progress: number;
+    segmentIndex?: number;
+    segmentTotal?: number;
 };
 
 const INPUT_NAME = SEGMENT_INPUT_NAME;
@@ -121,6 +123,60 @@ async function runSegmentJob(
 /** 按片段范围截取视频，输出统一编码 MP4（复用时间线 trim 的参数模板）。 */
 export async function trimVideoSegment(source: VideoSegmentSource, range: VideoSegmentRange, durationMs?: number, onProgress?: (progress: VideoSegmentProgress) => void) {
     return runSegmentJob(source, range, durationMs, (startSec, durationSec, inputName, outputName) => buildSegmentTrimArgs(startSec, durationSec, inputName, outputName), onProgress);
+}
+
+/** 一次加载原视频并按多个区间顺序切分，避免批量分段时重复把整段原视频写入 WASM 内存。 */
+export async function trimVideoSegments(
+    source: VideoSegmentSource,
+    ranges: readonly VideoSegmentRange[],
+    durationMs?: number,
+    onProgress?: (progress: VideoSegmentProgress) => void,
+    options?: SegmentJobDeps & { signal?: AbortSignal },
+): Promise<Blob[]> {
+    if (!ranges.length) throw new Error("请至少指定一个视频片段");
+    for (const range of ranges) assertValidRange(range, durationMs);
+    const leaseRunner = options?.leaseRunner ?? withFFmpegLease;
+    const readBlob = options?.readSourceBlob ?? readVideoSourceBlob;
+    const signal = options?.signal;
+    const assertNotAborted = () => {
+        if (signal?.aborted) throw new DOMException("已取消视频分段", "AbortError");
+    };
+    assertNotAborted();
+    return leaseRunner(async ({ ffmpeg, filePrefix }) => {
+        const inputName = `${filePrefix}${INPUT_NAME}`;
+        const createdOutputs: string[] = [];
+        const blob = await readBlob(source);
+        assertNotAborted();
+        onProgress?.({ phase: "reading", progress: 40, segmentIndex: 0, segmentTotal: ranges.length });
+        await ffmpeg.writeFile(inputName, new Uint8Array(await blob.arrayBuffer()));
+        const results: Blob[] = [];
+        try {
+            for (let index = 0; index < ranges.length; index += 1) {
+                assertNotAborted();
+                const range = ranges[index]!;
+                const outputName = `${filePrefix}segment-split-${index}.mp4`;
+                createdOutputs.push(outputName);
+                const startSec = String(range.startMs / 1000);
+                const durationSec = String((range.endMs - range.startMs) / 1000);
+                onProgress?.({
+                    phase: "encoding",
+                    progress: Math.round(45 + (index / ranges.length) * 55),
+                    segmentIndex: index,
+                    segmentTotal: ranges.length,
+                });
+                const exitCode = await ffmpeg.exec(["-y", ...buildSegmentTrimArgs(startSec, durationSec, inputName, outputName)]);
+                if (exitCode !== 0) throw new Error(`第 ${index + 1} 段视频切分失败，请确认视频编码格式兼容`);
+                const output = await ffmpeg.readFile(outputName);
+                assertUsableSegmentOutput(output, "video");
+                results.push(new Blob([output as BlobPart], { type: "video/mp4" }));
+                await ffmpeg.deleteFile(outputName).catch(() => undefined);
+            }
+            onProgress?.({ phase: "encoding", progress: 100, segmentIndex: ranges.length - 1, segmentTotal: ranges.length });
+            return results;
+        } finally {
+            await Promise.all([inputName, ...createdOutputs].map((file) => ffmpeg.deleteFile(file).catch(() => undefined)));
+        }
+    }, { onProgress: leaseProgress(onProgress), signal });
 }
 
 /** 从视频中移除音轨，保留画面并输出独立无声视频（整段仅对浏览器可直播的 H.264/AV1 8-bit yuv420p 流拷贝，HEVC/MPEG-4/MJPEG/10-bit 自动走 H.264 yuv420p 重编码）。 */

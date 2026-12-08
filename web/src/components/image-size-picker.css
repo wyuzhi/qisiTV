@@ -290,10 +290,14 @@
 /* Canvas image controls use the same density and selection treatment as video. */
 .image-settings-panel {
     --ratio-icon-size: 16px;
+}
+.generation-settings-typography {
+    font-family: var(--font-sans);
     font-size: var(--fs-caption);
     font-weight: 500;
 }
-.image-settings-panel :is(.image-size-label, .image-size-hint, .image-size-error, button, input, label, .ant-btn, .ant-btn span) {
+.generation-settings-typography :is(.image-size-label, .image-size-hint, .image-size-error, button, input, textarea, label, .ant-btn, .ant-btn span) {
+    font-family: inherit;
     font-size: inherit;
     font-weight: inherit;
 }
@@ -436,6 +440,9 @@
 .image-advanced-toggle:hover {
     background: var(--image-active);
 }
+.image-advanced-toggle > :is(span:first-child, svg) {
+    flex-shrink: 0;
+}
 .image-advanced-summary {
     min-width: 0;
     overflow: hidden;
@@ -444,9 +451,6 @@
     color: var(--image-muted);
 }
 .image-advanced-body {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
     margin-top: 6px;
 }
 .image-control-input-row {
@@ -520,6 +524,33 @@
     border-radius: 6px;
 }
 .image-setting-inline .image-size-tiers { width: 58%; }
+
+.media-output-options {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px 8px;
+}
+.media-output-options:has(> :not(p, .image-advanced-disclosure) ~ :not(p, .image-advanced-disclosure)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.media-output-options > :is(p, .image-advanced-disclosure) {
+    grid-column: 1 / -1;
+    order: 1;
+}
+.media-output-options > div > span:first-child,
+.media-output-options > label > span:first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+.media-output-options .image-control-input {
+    width: min(50%, 92px);
+}
+.media-output-options .image-setting-inline {
+    flex-wrap: wrap;
+}
+.media-output-options .image-size-tiers {
+    width: auto;
+}
 
 .mj-settings-section {
     border-top: 1px solid var(--image-hover);

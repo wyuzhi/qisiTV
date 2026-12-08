@@ -436,6 +436,7 @@ func persistableCanvasPayload(project model.CanvasProject) (string, error) {
 		return "", err
 	}
 	delete(payload, "revision")
+	delete(payload, "archivedAt")
 	delete(payload, "remoteContentHash")
 	cleaned, err := json.Marshal(payload)
 	if err != nil {

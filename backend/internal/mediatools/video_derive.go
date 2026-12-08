@@ -567,11 +567,18 @@ func classifyFFmpegFailure(stderrText string, knownPaths ...string) error {
 }
 
 func runFFmpeg(ctx context.Context, binary string, args ...string) error {
+	return runFFmpegInDir(ctx, "", binary, args...)
+}
+
+func runFFmpegInDir(ctx context.Context, workDir string, binary string, args ...string) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	fullArgs := append([]string{"-nostdin", "-hide_banner", "-loglevel", "error", "-y"}, args...)
 	cmd := exec.CommandContext(ctx, binary, fullArgs...)
+	if workDir != "" {
+		cmd.Dir = workDir
+	}
 	HideConsole(cmd)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
@@ -582,7 +589,13 @@ func runFFmpeg(ctx context.Context, binary string, args ...string) error {
 		if errors.Is(err, os.ErrNotExist) || errors.Is(err, exec.ErrNotFound) {
 			return fmt.Errorf("%w：视频处理工具不可用，请重新安装应用", ErrToolUnavailable)
 		}
-		return classifyFFmpegFailure(stderr.String(), append([]string{binary}, args...)...)
+		knownPaths := make([]string, 0, len(args)+2)
+		knownPaths = append(knownPaths, binary)
+		if workDir != "" {
+			knownPaths = append(knownPaths, workDir)
+		}
+		knownPaths = append(knownPaths, args...)
+		return classifyFFmpegFailure(stderr.String(), knownPaths...)
 	}
 	return ctx.Err()
 }

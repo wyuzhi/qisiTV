@@ -32,13 +32,16 @@ type DesktopApp struct {
 	migrationMu             sync.Mutex
 	workspaceLockMu         sync.Mutex
 	batchSaveMu             sync.Mutex
+	localMountMu            sync.Mutex
 	autoDownloadMu          sync.Mutex
+	modelImportMu           sync.Mutex
 	mediaClipboardMu        sync.Mutex
 	mediaClipboardPath      string
 	writeMediaClipboard     func(context.Context, string) error
 	batchDirToken           string
 	batchDirPath            string
 	batchDirExpiresAt       time.Time
+	localMountDirTokens     map[string]localMountDirGrant
 	migrating               bool
 	migrationCancel         context.CancelFunc
 	migrationProgress       desktopstorage.Progress
@@ -58,7 +61,10 @@ type DesktopApp struct {
 	openRuntime             func(ctx context.Context, dataDir string, onPhase func(phase, detail string)) (*bootstrap.Runtime, error)
 	chooseSavePath          func(ctx context.Context, fileName string) (string, error)
 	chooseSaveDir           func(ctx context.Context) (string, error)
+	chooseLocalMountDir     func(ctx context.Context) (string, error)
 	chooseAutoDownloadDir   func(ctx context.Context) (string, error)
+	chooseOpenModelPath     func(ctx context.Context) (string, error)
+	importLocalModelFn      func(sourcePath string) (bootstrap.ImportedLocalModel, error)
 	resolveDownloadsDir     func() string
 	revealFile              func(path string) error
 	openDirectory           func(path string) error
@@ -66,8 +72,10 @@ type DesktopApp struct {
 	copyEagleMedia          func(baseURL, itemID, destPath string) error
 	emitReloadEvent         func(ctx context.Context, payload map[string]any)
 	subscribeReloadAck      func(ctx context.Context, onAck func()) func()
-	nativeReloadFn          func(ctx context.Context)
-	gracefulReloadWait      time.Duration
+	nativeReloadFn             func(ctx context.Context)
+	gracefulReloadWait         time.Duration
+	crashExportBootstrapWait   time.Duration
+	crashExportPostSettleDelay time.Duration
 }
 
 // Wails reflects every field type reachable from a bound object. Keeping the
@@ -106,15 +114,18 @@ func openDesktopRuntimeWithPhase(ctx context.Context, dataDir string, onPhase fu
 	if listenAddr == "" {
 		listenAddr = "127.0.0.1:0"
 	}
+	openCheckoutWindow, closeCheckoutWindow := desktopCheckoutWindowHooks()
 	runtime, err := bootstrap.Open(ctx, bootstrap.Config{
-		Profile:         bootstrap.ProfileDesktop,
-		DataDir:         dataDir,
-		DatabaseDriver:  "sqlite",
-		ListenAddr:      listenAddr,
-		LaunchToken:     strings.TrimSpace(os.Getenv("CANVAS_DESKTOP_LAUNCH_TOKEN")),
-		AutoMigrate:     true,
-		ShutdownTimeout: 10 * time.Minute,
-		OnBootPhase:     onPhase,
+		Profile:             bootstrap.ProfileDesktop,
+		DataDir:             dataDir,
+		DatabaseDriver:      "sqlite",
+		ListenAddr:          listenAddr,
+		LaunchToken:         strings.TrimSpace(os.Getenv("CANVAS_DESKTOP_LAUNCH_TOKEN")),
+		AutoMigrate:         true,
+		ShutdownTimeout:     10 * time.Minute,
+		OnBootPhase:         onPhase,
+		OpenCheckoutWindow:  openCheckoutWindow,
+		CloseCheckoutWindow: closeCheckoutWindow,
 	})
 	if err != nil {
 		return nil, err
@@ -134,11 +145,13 @@ func openDesktopRuntimeWithPhase(ctx context.Context, dataDir string, onPhase fu
 }
 
 func (a *DesktopApp) stop(ctx context.Context) error {
+	a.closeWorkspaceWindows()
 	a.mu.Lock()
 	runtime := a.runtime()
 	a.batchDirToken = ""
 	a.batchDirPath = ""
 	a.batchDirExpiresAt = time.Time{}
+	a.localMountDirTokens = nil
 	a.boot = desktopBootAttempt{
 		state: DesktopStartupState{State: "idle", DataDir: a.dataDir},
 	}
@@ -166,6 +179,15 @@ func (a *DesktopApp) RuntimeConfig() DesktopRuntimeConfig {
 		LaunchToken:      state.LaunchToken,
 		UIBootstrapToken: state.UIBootstrapToken,
 	}
+}
+
+func (a *DesktopApp) OpenBeefTVDocs() error {
+	ctx, err := a.dialogContext()
+	if err != nil {
+		return err
+	}
+	wailsruntime.BrowserOpenURL(ctx, "https://docs.beeftv.cn/")
+	return nil
 }
 
 func (a *DesktopApp) OpenBeefTVGitHub() error {
@@ -376,7 +398,33 @@ func (a *DesktopApp) revealWindow() {
 	wailsruntime.WindowShow(ctx)
 }
 
+func (a *DesktopApp) setMainWindowTitle(title string) {
+	ctx, err := a.dialogContext()
+	if err != nil || ctx.Value("frontend") == nil {
+		return
+	}
+	wailsruntime.WindowSetTitle(ctx, title)
+}
+
+func (a *DesktopApp) setMainWindowTheme(theme string) {
+	isDark := !strings.EqualFold(strings.TrimSpace(theme), "light")
+	setPlatformMainWindowTheme(isDark)
+	ctx, err := a.dialogContext()
+	if err != nil || ctx.Value("frontend") == nil {
+		return
+	}
+	if isDark {
+		wailsruntime.WindowSetDarkTheme(ctx)
+		wailsruntime.WindowSetBackgroundColour(ctx, 10, 10, 10, 255)
+		return
+	}
+	wailsruntime.WindowSetLightTheme(ctx)
+	wailsruntime.WindowSetBackgroundColour(ctx, 255, 255, 255, 255)
+}
+
 func (a *DesktopApp) shutdown(_ context.Context) {
+	closeDesktopCheckoutWindow()
+	a.closeWorkspaceWindows()
 	a.mu.Lock()
 	a.wailsCtx = nil
 	a.closing = true

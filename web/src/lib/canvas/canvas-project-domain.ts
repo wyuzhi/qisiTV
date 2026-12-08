@@ -2,7 +2,7 @@ import { NODE_DEFAULT_SIZE, getNodeSpec } from "@/constant/canvas";
 import { PromptTemplateOperation } from "@/lib/prompts";
 import { STORYBOARD_HEADER_HEIGHT, STORYBOARD_ROW_HEIGHT, storyboardTableHeight } from "@/lib/canvas/canvas-storyboard-layout";
 import { normalizeStoryboardAssetBindings } from "@/lib/canvas/canvas-storyboard-assets";
-import { bindingForConnectedNode, reconcileStoryboardTargetConnections, storyboardComposerContent, storyboardRowReferenceNodeIds, syncBoundStoryboardTargetsForRows } from "@/lib/canvas/canvas-storyboard-materializer";
+import { bindingForConnectedNode, reconcileStoryboardTargetConnections, storyboardComposerContent, storyboardRowReferenceNodeIds, storyboardRowVideoPrompt, storyboardVideoGeneratesAudio, syncBoundStoryboardTargetsForRows } from "@/lib/canvas/canvas-storyboard-materializer";
 import { canvasNodeHasCommittedContent } from "@/lib/canvas/canvas-node-prompt";
 import type { CanvasImageAngleParams } from "@/components/canvas/canvas-node-angle-dialog";
 import type { NodeGenerationInput } from "@/components/canvas/canvas-node-generation";
@@ -283,7 +283,9 @@ export function attachStoryboardConnections(
             const isVideo = linkedNode.type === CanvasNodeType.Video;
             const includeFirstFrame = isVideo && Boolean(linkedNode.metadata?.videoStartFrameNodeId || linkedNode.metadata?.videoEditOperation === "image_to_video");
             const referenceIds = storyboardRowReferenceNodeIds(scriptNode, row, nextNodes, nextConnections, includeFirstFrame, linkedNode.id, linkedNode.type);
-            const rawPrompt = (isVideo ? row.videoMotionPrompt || row.plotDescription : row.imageGenerationPrompt || row.plotDescription).trim();
+            const rawPrompt = isVideo
+                ? storyboardRowVideoPrompt(row, storyboardVideoGeneratesAudio(linkedNode.metadata))
+                : (row.imageGenerationPrompt || row.plotDescription).trim();
             const composerContent = storyboardComposerContent(rawPrompt, referenceIds, nextNodes);
             const hasCommittedContent = canvasNodeHasCommittedContent(linkedNode);
             const updatedRow: StoryboardRow = {

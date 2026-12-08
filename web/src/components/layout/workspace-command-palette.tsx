@@ -1,16 +1,46 @@
-import { Activity, Command, Home, Search, X } from "lucide-react";
+import {
+    Activity,
+    AppWindow,
+    Command,
+    Database,
+    FileText,
+    FolderKanban,
+    HardDrive,
+    Home,
+    Plug,
+    Plus,
+    Search,
+    SlidersHorizontal,
+    Sparkles,
+    X,
+} from "lucide-react";
+import { App } from "antd";
 import { useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { useNavigate } from "react-router";
 
 import { navigationTools } from "@/constant/navigation-tools";
 import { Kbd } from "@/components/ui/base/kbd";
+import { canvasWorkspaceProjectId, listCanvasWorkspaceProjectRoots } from "@/lib/canvas/canvas-workspace-project";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
+import { getSettingsShortcutLabel, navigateToSettings } from "@/lib/settings-navigation";
+import { openWorkspaceWindowWithFeedback } from "@/services/desktop-window";
 import { cn } from "@/lib/utils";
+import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { type SettingsModalSection } from "@/stores/use-settings-modal-store";
 import { useUserStore } from "@/stores/use-user-store";
+import {
+    buildProjectMemberCanvasMap,
+    projectPhaseRank,
+    summarizeWorkspaceProjectActivity,
+    useWorkspaceMultiProjectStore,
+} from "@/stores/use-workspace-multi-project-store";
+import "./workspace-active-projects.css";
 
 type PaletteEntry = {
     id: string;
     title: string;
+    subtitle?: string;
+    statusPhase?: string;
     keywords?: string[];
     shortcut?: string;
     icon: ComponentType<{ className?: string; strokeWidth?: number }>;
@@ -18,20 +48,72 @@ type PaletteEntry = {
     run?: () => void;
 };
 
-/** 顶栏搜索 / ⌘K 命令面板：按功能开关过滤当前可用页面入口。 */
+/** 全局 ⌘K / Ctrl+K 命令面板：页面跳转与设置直达使用与侧栏一致的命名。 */
 export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onClose: () => void }) {
+    const { message } = App.useApp();
     const navigate = useNavigate();
     const [query, setQuery] = useState("");
     const [highlight, setHighlight] = useState(0);
     const inputRef = useRef<HTMLInputElement>(null);
     const pluginCommandEntries = usePluginSlot("app.command");
     const pluginCenterEnabled = useUserStore((state) => state.features.pluginCenterEnabled);
+    const localProjects = useCanvasStore((state) => state.projects);
+    const sessionsByCanvas = useWorkspaceMultiProjectStore((state) => state.sessionsByCanvas);
+    const activeTasksByCanvas = useWorkspaceMultiProjectStore((state) => state.activeTasksByCanvas);
+    const unreadCompletedIds = useWorkspaceMultiProjectStore((state) => state.unreadCompletedIds);
 
     const entries = useMemo<PaletteEntry[]>(() => {
-        const toolEntry = (slug: string, to?: string): PaletteEntry => {
+        const toolEntry = (slug: string, to?: string, keywords?: string[]): PaletteEntry => {
             const tool = navigationTools.find((item) => item.slug === slug);
-            return { id: slug, title: tool?.label ?? slug, icon: tool?.icon ?? Home, to };
+            return { id: slug, title: tool?.label ?? slug, keywords, icon: tool?.icon ?? Home, to };
         };
+        const unreadSet = new Set(unreadCompletedIds);
+        const memberMap = buildProjectMemberCanvasMap(localProjects);
+        const projectEntries: PaletteEntry[] = listCanvasWorkspaceProjectRoots(localProjects)
+            .map((project) => {
+                const rootId = canvasWorkspaceProjectId(project);
+                const activity = summarizeWorkspaceProjectActivity({
+                    projectId: project.id,
+                    memberCanvasIds: memberMap.get(rootId) ?? [project.id],
+                    sessionsByCanvas,
+                    activeTasksByCanvas,
+                    unreadSet,
+                });
+                return { project, activity };
+            })
+            .sort((a, b) => {
+                const diff = projectPhaseRank(a.activity.phase, a.activity.unread)
+                    - projectPhaseRank(b.activity.phase, b.activity.unread);
+                if (diff !== 0) return diff;
+                return new Date(b.project.updatedAt).getTime() - new Date(a.project.updatedAt).getTime();
+            })
+            .map(({ project, activity }) => {
+                const subtitle = activity.subtitle || "画布项目";
+                return {
+                    id: `project:${project.id}`,
+                    title: project.title?.trim() || "未命名项目",
+                    subtitle,
+                    statusPhase: activity.phase !== "idle" ? activity.phase : undefined,
+                    keywords: ["project", "canvas", "项目", "画布", subtitle],
+                    icon: FolderKanban,
+                    to: `/canvas/${encodeURIComponent(activity.targetCanvasId)}`,
+                };
+            });
+        const settingsEntry = (
+            id: string,
+            title: string,
+            section: SettingsModalSection,
+            icon: PaletteEntry["icon"],
+            keywords: string[],
+            shortcut?: string,
+        ): PaletteEntry => ({
+            id,
+            title,
+            keywords,
+            shortcut,
+            icon,
+            run: () => navigateToSettings({ section }),
+        });
         const pluginEntries: PaletteEntry[] = pluginCommandEntries.map((entry) => ({
             id: `plugin:${entry.entryId}`,
             title: entry.payload.title,
@@ -43,27 +125,80 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
             },
         }));
         return [
-            { id: "home", title: "首页", icon: Home, to: "/" },
-            toolEntry("projects", "/project"),
-            toolEntry("canvas", "/canvas"),
-            toolEntry("assets", "/assets"),
-            toolEntry("skills", "/skills"),
-            ...(pluginCenterEnabled ? [toolEntry("plugins", "/plugins")] : []),
-            toolEntry("settings", "/settings"),
+            ...projectEntries,
+            { id: "create", title: "新建并行创作（AI 导演台）", keywords: ["create", "agent", "home", "主页", "对话", "导演", "助手"], icon: Sparkles, to: "/" },
             {
-                id: "diagnostics",
-                title: "问题诊断与导出诊断包",
-                keywords: ["diagnostics", "log", "bug", "error", "诊断", "日志", "报错", "导出"],
-                icon: Activity,
-                to: "/settings?section=diagnostics",
+                id: "new-window",
+                title: "新建独立窗口",
+                keywords: ["window", "multi", "new window", "窗口", "多窗口", "新窗口", "并行"],
+                shortcut: typeof navigator !== "undefined" && /mac/i.test(navigator.platform) ? "⇧⌘N" : "Ctrl+Shift+N",
+                icon: AppWindow,
+                run: () => {
+                    void openWorkspaceWindowWithFeedback({ path: "/" }, message);
+                },
             },
+            { id: "new-canvas", title: "新建空白画布", keywords: ["new", "canvas", "新建项目", "画布"], icon: Plus, to: "/canvas?mode=new" },
+            toolEntry("canvas", "/project", ["project", "projects", "画布", "项目库"]),
+            toolEntry("assets", "/assets", ["assets", "素材", "历史", "挂载"]),
+            toolEntry("skills", "/skills", ["skills", "技能库", "工作流"]),
+            ...(pluginCenterEnabled ? [toolEntry("plugins", "/plugins", ["plugins", "插件市场"])] : []),
+            settingsEntry(
+                "settings:general",
+                "设置 · 通用与多项目切换",
+                "general",
+                SlidersHorizontal,
+                ["settings", "general", "proxy", "theme", "sound", "update", "keepalive", "设置", "通用", "多项目", "常驻", "轻量", "网络代理", "外观", "主题"],
+                getSettingsShortcutLabel(),
+            ),
+            settingsEntry(
+                "settings:models",
+                "设置 · 模型与渠道",
+                "models",
+                Database,
+                ["models", "channels", "api", "key", "byok", "模型配置", "模型", "渠道", "默认模型"],
+            ),
+            settingsEntry(
+                "settings:prompts",
+                "设置 · 提示词偏好",
+                "prompts",
+                FileText,
+                ["prompts", "reverse", "提示词", "反推", "反推指令"],
+            ),
+            settingsEntry(
+                "settings:storage",
+                "设置 · 存储与缓存",
+                "storage",
+                HardDrive,
+                ["storage", "cache", "download", "directory", "存储设置", "存储", "目录", "自动下载", "迁移", "容量"],
+            ),
+            settingsEntry(
+                "settings:mcp",
+                "设置 · 外部工具 (MCP)",
+                "mcp",
+                Plug,
+                ["mcp", "agents", "codex", "claude", "cursor", "cli", "命令行", "外部工具"],
+            ),
+            settingsEntry(
+                "settings:diagnostics",
+                "问题诊断与导出诊断包",
+                "diagnostics",
+                Activity,
+                ["diagnostics", "log", "bug", "error", "诊断", "日志", "报错", "导出"],
+            ),
             ...pluginEntries,
         ];
-    }, [pluginCenterEnabled, pluginCommandEntries]);
+    }, [activeTasksByCanvas, localProjects, pluginCenterEnabled, pluginCommandEntries, sessionsByCanvas, unreadCompletedIds]);
 
     const filtered = useMemo(() => {
         const keyword = query.trim().toLowerCase();
-        if (!keyword) return entries;
+        if (!keyword) {
+            let projectCount = 0;
+            return entries.filter((entry) => {
+                if (!entry.id.startsWith("project:")) return true;
+                projectCount += 1;
+                return projectCount <= 12;
+            });
+        }
         return entries.filter(
             (entry) =>
                 entry.title.toLowerCase().includes(keyword) ||
@@ -121,7 +256,7 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
     if (!open) return null;
 
     return (
-        <div className="absolute inset-0 z-50 flex items-start justify-center bg-background/40 px-4 pt-28 backdrop-blur-sm lg:pt-32">
+        <div role="dialog" aria-modal="true" aria-label="快速切换项目与设置" className="absolute inset-0 z-50 flex items-start justify-center bg-background/40 px-4 pt-28 backdrop-blur-sm lg:pt-32">
             <div className="absolute inset-0" onClick={onClose} />
             <div className="relative w-full max-w-xl overflow-hidden rounded-xl border border-[var(--workspace-border)] bg-[var(--workspace-surface-strong)] shadow-2xl animate-in fade-in zoom-in-95 duration-200">
                 <div className="p-3 pb-2">
@@ -132,7 +267,7 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
                             value={query}
                             onChange={(event) => setQuery(event.target.value)}
                             className="min-w-0 flex-1 bg-transparent text-[var(--fs-body)] outline-none placeholder:text-foreground/45"
-                            placeholder="搜索页面或操作…"
+                            placeholder="搜索页面、设置或操作（如「代理」「存储」）…"
                         />
                         <Kbd onClick={onClose} className="hidden shrink-0 cursor-pointer transition-colors hover:bg-surface-hover hover:text-foreground sm:inline-flex">
                             ⌘K
@@ -160,12 +295,23 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
                                             onMouseEnter={() => setHighlight(index)}
                                             onClick={() => activateEntry(entry)}
                                             className={cn(
-                                                "flex w-full items-center gap-2.5 rounded-[var(--r-sm)] px-3 py-2.5 text-left text-[var(--fs-body)] transition-colors",
+                                                "flex w-full items-center justify-between gap-2.5 rounded-[var(--r-sm)] px-3 py-2.5 text-left text-[var(--fs-body)] transition-colors",
                                                 index === highlight ? "bg-surface-hover text-foreground" : "text-foreground/65",
                                             )}
                                         >
-                                            <Icon className={cn("size-4 shrink-0", index === highlight ? "text-foreground" : "text-foreground/55")} strokeWidth={1.6} />
-                                            <span className="truncate">{entry.title}</span>
+                                            <span className="flex min-w-0 items-center gap-2.5">
+                                                {entry.statusPhase ? (
+                                                    <span className="workspace-project-status-dot" data-phase={entry.statusPhase} />
+                                                ) : (
+                                                    <Icon className={cn("size-4 shrink-0", index === highlight ? "text-foreground" : "text-foreground/55")} strokeWidth={1.6} />
+                                                )}
+                                                <span className="truncate">{entry.title}</span>
+                                            </span>
+                                            {entry.shortcut ? (
+                                                <Kbd className="shrink-0">{entry.shortcut}</Kbd>
+                                            ) : entry.subtitle ? (
+                                                <span className="shrink-0 text-xs text-foreground/45">{entry.subtitle}</span>
+                                            ) : null}
                                         </button>
                                     </li>
                                 );
@@ -174,7 +320,7 @@ export function WorkspaceCommandPalette({ open, onClose }: { open: boolean; onCl
                     ) : (
                         <div className="flex flex-col items-center justify-center py-8">
                             <Command className="mb-2 size-6 text-foreground/30" strokeWidth={1.5} />
-                            <p className="text-[var(--fs-caption)] font-medium text-foreground/55">未找到「{query}」相关页面</p>
+                            <p className="text-[var(--fs-caption)] font-medium text-foreground/55">未找到「{query}」相关页面或设置</p>
                         </div>
                     )}
                 </div>

@@ -2,18 +2,27 @@ import { describe, expect, test } from "bun:test";
 
 import {
     applyInlineVideoTrimMetadata,
+    buildInlineVideoSegmentPlacement,
     formatInlineVideoTrimDuration,
     formatInlineVideoTrimDurationInput,
     formatInlineVideoTrimPoint,
+    inlineVideoSplitRanges,
     inlineVideoTrimKeyboardStepMs,
+    insertInlineVideoSplitPoint,
+    moveInlineVideoSplitPoint,
     moveInlineVideoTrimRange,
+    normalizeInlineVideoSplitPoints,
     normalizeInlineVideoTrimRange,
     parseInlineVideoTrimTimeMs,
+    removeInlineVideoSplitPoint,
+    seedInlineVideoSplitPointsFromRange,
+    snapInlineVideoSplitPointMs,
     snapInlineVideoTrimHandleMs,
     updateInlineVideoTrimDuration,
     updateInlineVideoTrimEnd,
     updateInlineVideoTrimStart,
 } from "../src/lib/canvas/canvas-video-inline-trim";
+import { trimVideoSegments } from "../src/lib/canvas/canvas-video-segment";
 
 describe("inline video trim range", () => {
     test("keeps a 100ms minimum selection while clamping both handles to the source", () => {
@@ -129,5 +138,172 @@ describe("inline video trim metadata", () => {
                 naturalHeight: 1080,
             },
         });
+    });
+});
+
+function buildMinimalMp4Bytes(): Uint8Array {
+    const box = (type: string, payload: Uint8Array) => {
+        const out = new Uint8Array(8 + payload.byteLength);
+        new DataView(out.buffer).setUint32(0, out.byteLength);
+        for (let i = 0; i < 4; i += 1) out[4 + i] = type.charCodeAt(i);
+        out.set(payload, 8);
+        return out;
+    };
+    const concat = (...parts: Uint8Array[]) => {
+        const total = parts.reduce((sum, part) => sum + part.byteLength, 0);
+        const out = new Uint8Array(total);
+        let offset = 0;
+        for (const part of parts) {
+            out.set(part, offset);
+            offset += part.byteLength;
+        }
+        return out;
+    };
+    const ftyp = box("ftyp", new TextEncoder().encode("isom\0\0\x02\0isom"));
+    const hdlrPayload = new Uint8Array(12);
+    hdlrPayload.set(new TextEncoder().encode("vide"), 8);
+    const stszPayload = new Uint8Array(12);
+    new DataView(stszPayload.buffer).setUint32(8, 1);
+    const trak = box("trak", concat(box("hdlr", hdlrPayload), box("stsz", stszPayload)));
+    const moov = box("moov", trak);
+    const mdat = box("mdat", new Uint8Array([1, 2, 3, 4]));
+    return concat(ftyp, moov, mdat);
+}
+
+describe("inline video split points and batch export", () => {
+    test("splits a 30s clip at 15s into front and back 15s segments, and supports multi-cut splits", () => {
+        expect(inlineVideoSplitRanges([15_000], 30_000)).toEqual([
+            { startMs: 0, endMs: 15_000 },
+            { startMs: 15_000, endMs: 30_000 },
+        ]);
+        expect(inlineVideoSplitRanges([20_000, 10_000], 30_000)).toEqual([
+            { startMs: 0, endMs: 10_000 },
+            { startMs: 10_000, endMs: 20_000 },
+            { startMs: 20_000, endMs: 30_000 },
+        ]);
+        expect(inlineVideoSplitRanges([], 30_000)).toEqual([]);
+        expect(normalizeInlineVideoSplitPoints([40, 15_000, 15_050, 29_980], 30_000)).toEqual([15_000]);
+    });
+
+    test("inserts, moves without crossing neighbors, removes, and seeds split points from trim range", () => {
+        const first = insertInlineVideoSplitPoint([], 15_000, 30_000);
+        expect(first).toEqual({ pointsMs: [15_000], addedMs: 15_000 });
+        expect(insertInlineVideoSplitPoint(first.pointsMs, 15_040, 30_000)).toEqual({
+            pointsMs: [15_000],
+            addedMs: null,
+            reason: "too_close",
+        });
+
+        const second = insertInlineVideoSplitPoint(first.pointsMs, 22_000, 30_000);
+        expect(second.pointsMs).toEqual([15_000, 22_000]);
+        // Moving point 0 past point 1 clamps cleanly at point 1 - 100ms.
+        expect(moveInlineVideoSplitPoint(second.pointsMs, 0, 25_000, 30_000)).toEqual([21_900, 22_000]);
+        expect(removeInlineVideoSplitPoint(second.pointsMs, 0)).toEqual([22_000]);
+
+        // Switching from trim (0–15s on 30s video) seeds the 15s cut point automatically.
+        expect(seedInlineVideoSplitPointsFromRange({ startMs: 0, endMs: 15_000 }, 30_000)).toEqual([15_000]);
+        expect(seedInlineVideoSplitPointsFromRange({ startMs: 5_000, endMs: 20_000 }, 30_000)).toEqual([5_000, 20_000]);
+        expect(seedInlineVideoSplitPointsFromRange({ startMs: 0, endMs: 30_000 }, 30_000)).toEqual([]);
+    });
+
+    test("snaps split marker softly to midpoint and whole seconds unless Shift/Alt disables snap", () => {
+        expect(snapInlineVideoSplitPointMs(14_960, [], -1, 30_000, 300)).toEqual({ valueMs: 15_000, snapped: true });
+        expect(snapInlineVideoSplitPointMs(14_960, [], -1, 30_000, 300, { disableSnap: true })).toEqual({ valueMs: 14_960, snapped: false });
+    });
+
+    test("trimVideoSegments reuses a single FFmpeg lease and writes the source video once for all parts", async () => {
+        const writtenFiles: string[] = [];
+        const deletedFiles: string[] = [];
+        const execCalls: string[][] = [];
+        const validMp4 = buildMinimalMp4Bytes();
+        const progressEvents: Array<{ phase: string; segmentIndex?: number; segmentTotal?: number }> = [];
+
+        const blobs = await trimVideoSegments(
+            { url: "blob:source" },
+            [
+                { startMs: 0, endMs: 15_000 },
+                { startMs: 15_000, endMs: 30_000 },
+            ],
+            30_000,
+            (event) => progressEvents.push({ phase: event.phase, segmentIndex: event.segmentIndex, segmentTotal: event.segmentTotal }),
+            {
+                readSourceBlob: async () => new Blob([new Uint8Array([9, 8, 7])], { type: "video/mp4" }),
+                leaseRunner: async (task) => task({
+                    filePrefix: "job-",
+                    ffmpeg: {
+                        writeFile: async (name: string) => { writtenFiles.push(name); },
+                        exec: async (args: string[]) => { execCalls.push(args); return 0; },
+                        readFile: async () => validMp4,
+                        deleteFile: async (name: string) => { deletedFiles.push(name); },
+                        ffprobe: async () => 0,
+                    } as never,
+                }),
+            },
+        );
+
+        expect(blobs).toHaveLength(2);
+        expect(writtenFiles).toEqual(["job-segment-input.mp4"]);
+        expect(execCalls).toHaveLength(2);
+        expect(execCalls[0]).toContain("-ss");
+        expect(execCalls[0]).toContain("0");
+        expect(execCalls[0]).toContain("15");
+        expect(execCalls[1]).toContain("15");
+        expect(deletedFiles).toContain("job-segment-input.mp4");
+        expect(deletedFiles).toContain("job-segment-split-0.mp4");
+        expect(deletedFiles).toContain("job-segment-split-1.mp4");
+        expect(progressEvents.some((event) => event.phase === "encoding" && event.segmentIndex === 0 && event.segmentTotal === 2)).toBe(true);
+        expect(progressEvents.some((event) => event.phase === "encoding" && event.segmentIndex === 1 && event.segmentTotal === 2)).toBe(true);
+    });
+
+    test("trimVideoSegments cleans up input and partial output files when a later segment fails", async () => {
+        const deletedFiles: string[] = [];
+        const validMp4 = buildMinimalMp4Bytes();
+        let execCount = 0;
+
+        await expect(trimVideoSegments(
+            { url: "blob:source" },
+            [
+                { startMs: 0, endMs: 15_000 },
+                { startMs: 15_000, endMs: 30_000 },
+            ],
+            30_000,
+            undefined,
+            {
+                readSourceBlob: async () => new Blob([new Uint8Array([1, 2, 3])], { type: "video/mp4" }),
+                leaseRunner: async (task) => task({
+                    filePrefix: "fail-",
+                    ffmpeg: {
+                        writeFile: async () => undefined,
+                        exec: async () => {
+                            execCount += 1;
+                            return execCount === 1 ? 0 : 1;
+                        },
+                        readFile: async () => validMp4,
+                        deleteFile: async (name: string) => { deletedFiles.push(name); },
+                        ffprobe: async () => 0,
+                    } as never,
+                }),
+            },
+        )).rejects.toThrow("第 2 段视频切分失败");
+
+        expect(deletedFiles).toContain("fail-segment-input.mp4");
+        expect(deletedFiles).toContain("fail-segment-split-0.mp4");
+        expect(deletedFiles).toContain("fail-segment-split-1.mp4");
+    });
+
+    test("places split video nodes vertically without overlap and preserves trim placement for single clip", () => {
+        const source = { position: { x: 100, y: 200 }, width: 320, height: 180, title: "海滩素材" };
+        const first = buildInlineVideoSegmentPlacement(source, 0, 2, 0, true, { startMs: 0, endMs: 15_000 });
+        const second = buildInlineVideoSegmentPlacement(source, 1, 2, 0, true, { startMs: 15_000, endMs: 30_000 });
+
+        expect(first.title).toBe("海滩素材 · 片段 1");
+        expect(second.title).toBe("海滩素材 · 片段 2");
+        expect(first.position).toEqual({ x: 516, y: 200 });
+        expect(second.position).toEqual({ x: 516, y: 444 });
+        expect(second.position.y).toBeGreaterThanOrEqual(first.position.y + source.height);
+
+        const singleTrim = buildInlineVideoSegmentPlacement(source, 0, 1, 1, false, { startMs: 0, endMs: 15_000 });
+        expect(singleTrim.title).toBe("海滩素材 · 剪辑片段");
+        expect(singleTrim.position).toEqual({ x: 516, y: 248 });
     });
 });

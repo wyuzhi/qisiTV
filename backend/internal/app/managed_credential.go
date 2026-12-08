@@ -20,6 +20,10 @@ func (s *Service) BeefTV() *beeftv.Service {
 	return s.beefTV
 }
 
+func (s *Service) DiagnosticStatus() beeftv.DiagnosticSummary {
+	return s.BeefTV().DiagnosticStatus()
+}
+
 func (s *Service) resolveManagedBeefTVSecrets(input map[string]any) (map[string]any, error) {
 	return generation.ResolveManagedBeefTVSecrets(input, s.beefTV, s.ReadLocalModelConfig)
 }

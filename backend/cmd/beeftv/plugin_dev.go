@@ -21,6 +21,8 @@ func runPlugin(args []string) error {
 		return &cliError{code: exitUsage, reason: "invalid_plugin_command", msg: pluginUsage}
 	}
 	switch args[0] {
+	case "init":
+		return runPluginInit(args[1:])
 	case "validate":
 		return runPluginValidate(args[1:])
 	case "try":
@@ -31,6 +33,7 @@ func runPlugin(args []string) error {
 }
 
 const pluginUsage = `用法：
+  qisitv plugin init <插件名> [--template timeline|canvas-node|provider] [--dir <目标目录>]
   qisitv plugin validate <插件目录|manifest.json|.qisitv-plugin>
   qisitv plugin try <插件目录|manifest.json|.qisitv-plugin> --interface <接口 ID> [--model m] [--prompt p] [--base-url u] [--options '{"key":1}']`
 
@@ -43,13 +46,14 @@ func runPluginValidate(args []string) error {
 		return err
 	}
 	type item struct {
-		ID         string   `json:"id"`
-		Label      string   `json:"label"`
-		Kinds      []string `json:"capabilities"`
-		Create     string   `json:"create,omitempty"`
-		Poll       string   `json:"poll,omitempty"`
-		OldIDs     []string `json:"legacyAliases,omitempty"`
-		PresetsLen int      `json:"presets,omitempty"`
+		ID             string                   `json:"id"`
+		Label          string                   `json:"label"`
+		Kinds          []string                 `json:"capabilities"`
+		Create         string                   `json:"create,omitempty"`
+		Poll           string                   `json:"poll,omitempty"`
+		OldIDs         []string                 `json:"legacyAliases,omitempty"`
+		PresetsLen     int                      `json:"presets,omitempty"`
+		ConsumedInputs *protocol.ConsumedInputs `json:"consumedInputs,omitempty"`
 	}
 	result := struct {
 		OK         bool   `json:"ok"`
@@ -59,7 +63,7 @@ func runPluginValidate(args []string) error {
 	}{OK: true, ID: manifest.Metadata.ID, Version: manifest.Metadata.Version}
 	for index, adapter := range adapters {
 		metadata := adapter.Metadata()
-		entry := item{ID: metadata.ID, Label: metadata.Name, Create: metadata.Create, Poll: metadata.Poll}
+		entry := item{ID: metadata.ID, Label: metadata.Name, Create: metadata.Create, Poll: metadata.Poll, ConsumedInputs: metadata.ConsumedInputs}
 		for _, capability := range metadata.Categories {
 			entry.Kinds = append(entry.Kinds, string(capability))
 		}
@@ -108,7 +112,7 @@ func runPluginTry(args []string) error {
 		return &cliError{code: exitBadRequest, reason: "plugin_interface_not_found", msg: "这个插件里没有该接口；有多个接口时用 --interface 指定"}
 	}
 	if strings.TrimSpace(provider.Module) != "" {
-		return &cliError{code: exitBadRequest, reason: "plugin_module_interface", msg: "这个接口由插件 JS 实现，不能离线试跑；请装进 BeefTV 后用「生成测试」"}
+		return &cliError{code: exitBadRequest, reason: "plugin_module_interface", msg: "这个接口由插件 JS 实现，不能离线试跑；请装进 qisiTV 后用「生成测试」"}
 	}
 	capability := protocol.CapabilityText
 	if categories := adapter.Metadata().Categories; len(categories) > 0 {
@@ -162,6 +166,10 @@ func loadPluginForDev(path string) (protocol.Manifest, []protocol.Adapter, error
 	switch {
 	case info.IsDir():
 		if _, statErr := os.Stat(filepath.Join(path, "package.json")); statErr == nil {
+			if writeErr := protocol.CheckPackageManifestWriting(path); writeErr != nil {
+				parseErr = writeErr
+				break
+			}
 			pkg, err := protocol.ParsePluginPackageDir(path)
 			raw, parseErr = pkg.ManifestRaw, err
 		} else {
@@ -188,6 +196,11 @@ func loadPluginForDev(path string) (protocol.Manifest, []protocol.Adapter, error
 	adapters, err := protocol.LoadInstalledProviders(raw)
 	if err != nil {
 		return protocol.Manifest{}, nil, &cliError{code: exitBadRequest, reason: "plugin_invalid", msg: "插件校验失败：" + err.Error()}
+	}
+	for _, provider := range manifest.Contributes.Providers {
+		if provider.Poll != nil && !protocol.OperationReferencesTaskID(provider.Poll) {
+			return protocol.Manifest{}, nil, &cliError{code: exitBadRequest, reason: "plugin_invalid", msg: fmt.Sprintf("插件校验失败：provider %q 的 poll 查询接口未引用 taskId", provider.ID)}
+		}
 	}
 	return manifest, adapters, nil
 }

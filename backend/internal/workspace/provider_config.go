@@ -40,6 +40,7 @@ var (
 	ErrProviderConfigLocked           = errors.New("本地模型配置文件正被其他程序占用，请稍后重试")
 	ErrProviderConfigPermission       = errors.New("无法读写本地模型配置文件，请检查工作区目录权限")
 	ErrProviderConfigKeyUnavailable   = errors.New("本地工作区密钥缺失或无法解密模型配置，请检查工作区目录")
+	ErrProviderConfigHealthy          = errors.New("本地模型配置当前正常，无需重置")
 )
 
 var providerConfigGuards sync.Map // canonical data dir -> *sync.Mutex
@@ -134,8 +135,11 @@ func (s *ProviderConfig) ReadRedactedModelConfig() ([]byte, error) {
 }
 
 func (s *ProviderConfig) SaveLocalModelConfig(body []byte) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock(true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	existingDocument, err := s.loadPrimaryDocument()
 	if err != nil {
 		return err
@@ -145,8 +149,11 @@ func (s *ProviderConfig) SaveLocalModelConfig(body []byte) error {
 }
 
 func (s *ProviderConfig) SaveLocalModelConfigRevision(body []byte, expectedRevision int64) (int64, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock(true)
+	if err != nil {
+		return 0, err
+	}
+	defer unlock()
 	existingDocument, err := s.loadPrimaryDocument()
 	if err != nil {
 		return 0, err
@@ -155,6 +162,14 @@ func (s *ProviderConfig) SaveLocalModelConfigRevision(body []byte, expectedRevis
 		return existingDocument.Revision, ErrProviderConfigRevisionConflict
 	}
 	return s.saveLocalModelConfig(body, existingDocument)
+}
+
+func savedModelSelection(config map[string]any, key string) string {
+	if config == nil {
+		return ""
+	}
+	value, _ := config[key].(string)
+	return strings.TrimSpace(value)
 }
 
 func (s *ProviderConfig) saveLocalModelConfig(body []byte, existingDocument ProviderStateDocument) (int64, error) {
@@ -176,6 +191,9 @@ func (s *ProviderConfig) saveLocalModelConfig(body []byte, existingDocument Prov
 	}
 	document := newProviderState(incoming, revision)
 	document.AssistantDefaultAuthorization = existingDocument.AssistantDefaultAuthorization
+	document.MediaReviewDefaultInitialized = existingDocument.MediaReviewDefaultInitialized ||
+		savedModelSelection(incoming, "mediaReviewModel") != "" ||
+		savedModelSelection(existingDocument.Config, "mediaReviewModel") != ""
 	// Authorization initialization and encryption migration still persist even
 	// when generation settings have not changed.
 	if err := s.writeDocument(document); err != nil {
@@ -190,14 +208,17 @@ func (s *ProviderConfig) backupPath() string { return s.path() + ".bak" }
 
 // UpdateCatalog loads the latest saved provider document under the workspace
 // lock, applies mutate to a fresh effective config snapshot, preserves user
-// assistant selection/authorization semantics, and saves atomically so
+// assistant and media-review selection semantics, and saves atomically so
 // concurrent user PUTs to other settings or channels are never reverted.
-func (s *ProviderConfig) UpdateCatalog(authorizationID string, mutate func(config map[string]any) (string, error)) (int64, bool, error) {
+func (s *ProviderConfig) UpdateCatalog(authorizationID string, mutate func(config map[string]any) (CatalogDefaults, error)) (int64, bool, error) {
 	if s == nil || s.mu == nil || strings.TrimSpace(s.dataDir) == "" {
 		return 0, false, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock(true)
+	if err != nil {
+		return 0, false, err
+	}
+	defer unlock()
 	document, err := s.loadPrimaryDocument()
 	if err != nil {
 		return 0, false, err
@@ -207,7 +228,8 @@ func (s *ProviderConfig) UpdateCatalog(authorizationID string, mutate func(confi
 		return document.Revision, false, fmt.Errorf("合并内置模型配置失败: %w", err)
 	}
 	config := effective.Config
-	if _, err := mutate(config); err != nil {
+	defaults, err := mutate(config)
+	if err != nil {
 		return document.Revision, false, err
 	}
 	if authorizationID != "" {
@@ -219,6 +241,27 @@ func (s *ProviderConfig) UpdateCatalog(authorizationID string, mutate func(confi
 	} else {
 		delete(config, "assistantModel")
 	}
+	if !document.MediaReviewDefaultInitialized {
+		if saved := savedModelSelection(document.Config, "mediaReviewModel"); saved != "" {
+			config["mediaReviewModel"] = saved
+			document.MediaReviewDefaultInitialized = true
+		} else if defaults.MediaReviewModel != "" {
+			config["mediaReviewModel"] = defaults.MediaReviewModel
+			document.MediaReviewDefaultInitialized = true
+		} else if document.Config != nil {
+			if selected, exists := document.Config["mediaReviewModel"]; exists {
+				config["mediaReviewModel"] = selected
+			} else {
+				delete(config, "mediaReviewModel")
+			}
+		}
+	} else if document.Config != nil {
+		if selected, exists := document.Config["mediaReviewModel"]; exists {
+			config["mediaReviewModel"] = selected
+		} else {
+			delete(config, "mediaReviewModel")
+		}
+	}
 	body, err := json.Marshal(config)
 	if err != nil {
 		return document.Revision, false, err
@@ -228,8 +271,11 @@ func (s *ProviderConfig) UpdateCatalog(authorizationID string, mutate func(confi
 }
 
 func (s *ProviderConfig) LoadEffectiveModelConfig() (EffectiveModelConfig, ConfigHealth, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	unlock, err := s.lock(false)
+	if err != nil {
+		return EffectiveModelConfig{}, ConfigHealthReady, err
+	}
+	defer unlock()
 	document, health, err := s.loadDocument()
 	if err != nil {
 		return EffectiveModelConfig{}, health, err
@@ -304,10 +350,8 @@ func savedProtocolCounts(config map[string]any) map[string]int64 {
 		}
 		// A listed model without a profile runs with the channel protocol or the
 		// legacy default, so it needs that protocol just as much.
-		models, _ := channel["models"].([]any)
-		for _, value := range models {
-			model, _ := value.(string)
-			if _, profiled := seen[model]; profiled || strings.TrimSpace(model) == "" {
+		for _, model := range ChannelModelIDs(channel["models"]) {
+			if _, profiled := seen[model]; profiled {
 				continue
 			}
 			countProtocolReference(counts, providerpreset.SavedModelProtocol(saved, providerpreset.SavedModel{Model: model}))

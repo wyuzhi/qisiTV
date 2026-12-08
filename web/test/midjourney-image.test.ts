@@ -48,11 +48,21 @@ describe("midjourney-image", () => {
         expect(isMidjourneyImageModel("dola-seedream-5-5-261028")).toBe(false);
     });
 
-    test("exposes all 16 1K and 2K presets including 21:9 in fallback contract", () => {
-        expect(mjPresets).toHaveLength(16);
+    test("exposes all 30 1K and 2K presets including 4:5, 5:4, 9:21, and ultrawide ratios in fallback contract", () => {
+        expect(mjPresets).toHaveLength(30);
+        expect(mjPresets.some((p) => p.tier === "1k" && p.ratio === "4:5" && p.size === "960x1200")).toBe(true);
+        expect(mjPresets.some((p) => p.tier === "2k" && p.ratio === "4:5" && p.size === "1968x2464")).toBe(true);
+        expect(mjPresets.some((p) => p.tier === "1k" && p.ratio === "5:4" && p.size === "1200x960")).toBe(true);
+        expect(mjPresets.some((p) => p.tier === "2k" && p.ratio === "5:4" && p.size === "2464x1968")).toBe(true);
+        expect(mjPresets.some((p) => p.tier === "1k" && p.ratio === "9:21" && p.size === "720x1680")).toBe(true);
+        expect(mjPresets.some((p) => p.tier === "2k" && p.ratio === "9:21" && p.size === "1440x3376")).toBe(true);
         expect(mjPresets.some((p) => p.tier === "1k" && p.ratio === "21:9" && p.size === "1680x720")).toBe(true);
         expect(mjPresets.some((p) => p.tier === "2k" && p.ratio === "16:9" && p.size === "2944x1648")).toBe(true);
-        expect(mjPresets.some((p) => p.tier === "2k" && p.ratio === "21:9" && p.size === "3360x1440")).toBe(true);
+        expect(mjPresets.some((p) => p.tier === "2k" && p.ratio === "21:9" && p.size === "3376x1440")).toBe(true);
+        expect(mjPresets.some((p) => p.tier === "1k" && p.ratio === "2:1" && p.size === "1536x768")).toBe(true);
+        expect(mjPresets.some((p) => p.tier === "2k" && p.ratio === "2:1" && p.size === "3104x1552")).toBe(true);
+        expect(mjPresets.some((p) => p.tier === "1k" && p.ratio === "8:1" && p.size === "3072x384")).toBe(true);
+        expect(mjPresets.some((p) => p.tier === "2k" && p.ratio === "8:1")).toBe(false);
     });
 
     test("parses native flags including unicode/em-dash variants and detects unsupported flags", () => {
@@ -81,6 +91,9 @@ describe("midjourney-image", () => {
     test("resolves and syncs effective 1K/2K preset size from prompt --ar and --hd changes", () => {
         expect(resolveMidjourneyEffectiveSize("cyberpunk alley --ar 16:9 --hd", "1024x1024", mjPresets)).toBe("2944x1648");
         expect(resolveMidjourneyEffectiveSize("cyberpunk alley --ar 21:9", "1024x1024", mjPresets)).toBe("1680x720");
+        expect(resolveMidjourneyEffectiveSize("cyberpunk alley --ar 4:5 --hd", "1024x1024", mjPresets)).toBe("1968x2464");
+        expect(resolveMidjourneyEffectiveSize("cyberpunk alley --ar 9:21 --hd", "1024x1024", mjPresets)).toBe("1440x3376");
+        expect(resolveMidjourneyEffectiveSize("cyberpunk alley --ar 16:9", "3360x1440", mjPresets)).toBe("2944x1648");
         expect(resolveMidjourneyEffectiveSize("cyberpunk alley --hd", "1456x816", mjPresets)).toBe("2944x1648");
 
         expect(syncMidjourneySizeFromPromptChange("cyberpunk alley", "cyberpunk alley --ar 16:9 --hd", "1024x1024", mjPresets)).toBe("2944x1648");

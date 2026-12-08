@@ -9,6 +9,7 @@ const NON_PATCHABLE_DOC_FIELDS = new Set<string>([
     "revision",
     "createdAt",
     "updatedAt",
+    "archivedAt",
     "remoteContentHash",
     "viewport",
     "nodes",

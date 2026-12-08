@@ -147,7 +147,7 @@ func (c *client) callBusiness(ctx context.Context, tool businessTool, args busin
 	}
 	base, pipe := c.currentEndpoint()
 	if base == "" {
-		return nil, &cliError{code: exitTransportFailure, reason: "runtime_not_found", msg: "未发现运行中的 BeefTV 工作区，请先打开 BeefTV"}
+		return nil, &cliError{code: exitTransportFailure, reason: "runtime_not_found", msg: "未发现运行中的 qisiTV 工作区，请先打开 qisiTV 本机引擎"}
 	}
 	if pipe != "" {
 		ctx = localipc.WithRequiredEndpoint(ctx, pipe)
@@ -296,7 +296,7 @@ func runOpsCall(c *client, args []string) error {
 	}
 	return emitJSON(result)
 }
-func registerBusinessMCP(server *mcp.Server, c *client, tools []businessTool, readOnly bool) {
+func registerBusinessMCP(server *mcp.Server, c *client, tools []businessTool, readOnly bool, aliases map[string]string) {
 	for _, tool := range tools {
 		descriptor := tool
 		if readOnly && !tool.ReadOnly {
@@ -308,7 +308,11 @@ func registerBusinessMCP(server *mcp.Server, c *client, tools []businessTool, re
 			properties["filePath"] = map[string]any{"type": "string", "description": "Local file read by this external CLI, subject to the external agent's filesystem approval"}
 		}
 		properties["operationId"] = map[string]any{"type": "string", "description": "Stable idempotency key where supported by the business handler"}
-		server.AddTool(&mcp.Tool{Name: descriptor.ID, Description: descriptor.Summary, InputSchema: descriptor.Params, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: descriptor.ReadOnly}}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		toolName := mcpToolName(descriptor.ID)
+		if aliases != nil && toolName != descriptor.ID {
+			aliases[descriptor.ID] = toolName
+		}
+		server.AddTool(&mcp.Tool{Name: toolName, Description: descriptor.Summary, InputSchema: descriptor.Params, Annotations: &mcp.ToolAnnotations{ReadOnlyHint: descriptor.ReadOnly}}, func(ctx context.Context, request *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 			if request == nil || request.Params == nil {
 				return toolError(fmt.Errorf("missing tool arguments")), nil
 			}

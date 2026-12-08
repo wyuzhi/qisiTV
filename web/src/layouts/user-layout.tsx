@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { Button, ConfigProvider } from "antd";
+import { App, Button, ConfigProvider } from "antd";
 
-import { AppWorkspaceShell } from "@/components/layout/app-top-nav";
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { FirstCreationGuide } from "@/components/onboarding/first-creation-guide";
+import { AppWorkspaceShell } from "@/components/layout/app-top-nav";
 import { WorkspaceOperationProgress } from "@/components/layout/workspace-operation-progress";
 import { WorkspaceNoticeStack, type WorkspaceNoticeItem } from "@/components/layout/workspace-notice";
 import { addWorkspaceNotice } from "@/lib/workspace-notices";
@@ -11,6 +12,7 @@ import { hydrateLocalModelConfig } from "@/components/workspace/workspace-bootst
 import { cn } from "@/lib/utils";
 import { appPathname } from "@/lib/app-routing";
 import { subscribeWorkspaceResume } from "@/lib/workspace-resume";
+import { syncDesktopTitlebarDocumentAttr } from "@/lib/desktop-shell";
 import { isEmbeddedRuntime, publishEmbeddedContext } from "@/lib/embedded-runtime";
 import { createEmbeddedCanvasNoticeGate, createEmbeddedWorkspaceSyncHandler } from "@/lib/embedded-workspace-sync";
 import { useEmbeddedAskResult } from "@/hooks/use-embedded-ask-result";
@@ -18,6 +20,9 @@ import { isCanvasEditorPath, isSpatialWorkbenchPath, shouldHydrateCanvasLibraryO
 import { getWorkspaceAntThemeConfig } from "@/lib/app-theme";
 import { useWorkspaceButtonFeedback } from "@/hooks/use-workspace-button-feedback";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { useThemeStore } from "@/stores/use-theme-store";
+import { resolveActiveCanvasId, useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
+import { syncDesktopWindowState } from "@/services/desktop-window";
 import { notifyExternalCanvasEvent } from "@/services/canvas-external-writes";
 import { hydrateLocalCanvasProjectsFromBackend, openLocalCanvasProjectFromBackend, refreshLocalCanvasProjectIfChanged } from "@/services/local-workspace-repository";
 import {
@@ -32,7 +37,8 @@ import "@/styles/workspace-product.css";
 const workspaceTheme = getWorkspaceAntThemeConfig();
 
 export default function UserLayout({ children }: { children: ReactNode }) {
-    const { pathname } = useLocation();
+    const { message } = App.useApp();
+    const { pathname, search } = useLocation();
     const navigate = useNavigate();
     const [canvasNoticeGate] = useState(() => createEmbeddedCanvasNoticeGate());
     const [workspaceNotices, setWorkspaceNotices] = useState<WorkspaceNoticeItem[]>([]);
@@ -51,12 +57,14 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     useWorkspaceButtonFeedback(productWorkspace);
 
     useLayoutEffect(() => {
+        syncDesktopTitlebarDocumentAttr();
         publishEmbeddedContext({ route: pathname, selectedNodeIds: [] });
     }, [pathname]);
 
     const partnerPresetsRev = useSyncExternalStore(subscribeBuiltinPresets, getBuiltinPresetsVersion, getBuiltinPresetsVersion);
 
     useEffect(() => {
+        if (isBrowserWorkspace()) return;
         let lastSyncedAt = Date.now();
         const runFullSync = () => {
             lastSyncedAt = Date.now();
@@ -86,6 +94,7 @@ export default function UserLayout({ children }: { children: ReactNode }) {
     }, []);
 
     useEffect(() => {
+        if (isBrowserWorkspace()) return;
         const boundaryDelay = nextActivePartnerWindowDelayMs();
         if (boundaryDelay === null) return;
         const timer = window.setTimeout(() => {
@@ -94,6 +103,102 @@ export default function UserLayout({ children }: { children: ReactNode }) {
         }, boundaryDelay);
         return () => window.clearTimeout(timer);
     }, [partnerPresetsRev]);
+
+    const locationRef = useRef({ pathname, search });
+    locationRef.current = { pathname, search };
+    const theme = useThemeStore((state) => state.theme);
+    const activeCanvasIdForWindow = resolveActiveCanvasId(pathname, search);
+    const activeCanvasTitle = useCanvasStore((state) => {
+        if (!activeCanvasIdForWindow) return "";
+        return state.projects.find((project) => project.id === activeCanvasIdForWindow)?.title?.trim() || "";
+    });
+
+    const lastOwnedRouteRef = useRef<string>("/project");
+    useEffect(() => {
+        if (!activeCanvasIdForWindow) {
+            lastOwnedRouteRef.current = `${pathname}${search}` || "/project";
+        }
+    }, [activeCanvasIdForWindow, pathname, search]);
+
+    useEffect(() => {
+        let cancelled = false;
+        void syncDesktopWindowState({
+            canvasId: activeCanvasIdForWindow,
+            title: activeCanvasTitle,
+            theme,
+        }).then((conflictFocusedOther) => {
+            if (cancelled || !conflictFocusedOther || !activeCanvasIdForWindow) return;
+            message.info("该项目已在另一窗口中打开，已为你切到对应窗口");
+            const fallback = lastOwnedRouteRef.current && !lastOwnedRouteRef.current.includes(encodeURIComponent(activeCanvasIdForWindow))
+                ? lastOwnedRouteRef.current
+                : "/project";
+            navigate(fallback, { replace: true });
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [activeCanvasIdForWindow, activeCanvasTitle, message, navigate, theme]);
+
+    useEffect(() => {
+        const currentCanvas = resolveActiveCanvasId(pathname, search);
+        if (currentCanvas) {
+            useWorkspaceMultiProjectStore.getState().markCanvasVisited(currentCanvas);
+        }
+    }, [pathname, search]);
+
+    useEffect(() => {
+        if (isEmbeddedRuntime() || isBrowserWorkspace()) return;
+        let cancelled = false;
+        let inFlight = false;
+        let timer = 0;
+        let activeController: AbortController | null = null;
+        const scheduleNext = () => {
+            if (cancelled) return;
+            window.clearTimeout(timer);
+            const store = useWorkspaceMultiProjectStore.getState();
+            const hasActive =
+                store.pendingApprovals.length > 0 ||
+                Object.values(store.sessionsByCanvas).some((s) => s.busy) ||
+                Object.values(store.activeTasksByCanvas).some((t) => t.totalCount > 0);
+            timer = window.setTimeout(() => {
+                void runPoll();
+            }, hasActive ? 3000 : 10000);
+        };
+        const runPoll = async () => {
+            if (cancelled || inFlight) return;
+            window.clearTimeout(timer);
+            inFlight = true;
+            activeController = new AbortController();
+            try {
+                if (!document.hidden) {
+                    const activeCanvasId = resolveActiveCanvasId(
+                        locationRef.current.pathname,
+                        locationRef.current.search,
+                    );
+                    await useWorkspaceMultiProjectStore.getState().refreshSummary({
+                        activeCanvasId,
+                        signal: activeController.signal,
+                    });
+                }
+            } finally {
+                inFlight = false;
+                activeController = null;
+                scheduleNext();
+            }
+        };
+        void runPoll();
+        const unsubscribeResume = subscribeWorkspaceResume(() => {
+            if (document.hidden || inFlight) return;
+            window.clearTimeout(timer);
+            void runPoll();
+        });
+        return () => {
+            cancelled = true;
+            window.clearTimeout(timer);
+            activeController?.abort();
+            unsubscribeResume();
+        };
+    }, []);
 
     useEffect(() => {
         const refreshProjects = () => {
@@ -149,10 +254,10 @@ export default function UserLayout({ children }: { children: ReactNode }) {
 
     return (
         <ConfigProvider theme={productWorkspace ? workspaceTheme : undefined}>
-            <div className={cn("app-user-workspace h-dvh overflow-hidden text-foreground", spatialWorkbench && "app-spatial-workspace", productWorkspace && "app-product-workspace", pathname === "/" && "app-home-route")}>
+            <div className={cn("app-user-workspace h-dvh overflow-hidden text-foreground", spatialWorkbench && "app-spatial-workspace", productWorkspace && "app-product-workspace", pathname === "/home" && "app-home-route")}>
                 <AppWorkspaceShell>{children}</AppWorkspaceShell>
-                <FirstCreationGuide />
                 <WorkspaceOperationProgress />
+                <FirstCreationGuide />
                 <WorkspaceNoticeStack notices={workspaceNotices} />
             </div>
         </ConfigProvider>

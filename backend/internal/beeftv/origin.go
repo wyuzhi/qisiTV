@@ -86,8 +86,18 @@ func TokenBaseURL(origin string) string {
 	return ProviderBaseURL(origin) + "/v1"
 }
 
+// WalletOrigin canonicalizes legacy beeftv.app connections to the official
+// beeftv.cn console while preserving loopback/custom test origins.
+func WalletOrigin(origin string) string {
+	base := ProviderBaseURL(origin)
+	if strings.EqualFold(base, LegacyProductionOrigin) {
+		return ProductionOrigin
+	}
+	return base
+}
+
 func WalletURL(origin string) string {
-	return ProviderBaseURL(origin) + WalletPath
+	return WalletOrigin(origin) + WalletPath
 }
 
 func ValidateReturnedBaseURL(origin, baseURL string) error {
@@ -124,7 +134,7 @@ func ValidateWalletURL(origin, raw string) (*url.URL, error) {
 	if parsed.User != nil {
 		return nil, fmt.Errorf("钱包地址无效")
 	}
-	if !strings.EqualFold(parsed.Scheme+"://"+parsed.Host, origin) {
+	if !strings.EqualFold(parsed.Scheme+"://"+parsed.Host, WalletOrigin(origin)) {
 		return nil, fmt.Errorf("钱包地址不属于当前企业源")
 	}
 	if parsed.EscapedPath() != WalletPath || parsed.RawQuery != "" || parsed.Fragment != "" {
@@ -146,6 +156,30 @@ func IsManagedTaskInput(inputJSON string) bool {
 	}
 	return json.Unmarshal([]byte(inputJSON), &input) == nil &&
 		IsManagedChannel(input.Config.ChannelID, input.Config.CredentialRef, "")
+}
+
+func ManagedTaskAccountID(inputJSON string) string {
+	var input struct {
+		Config struct {
+			ManagedAccountID string `json:"managedAccountId"`
+		} `json:"config"`
+	}
+	if json.Unmarshal([]byte(inputJSON), &input) != nil {
+		return ""
+	}
+	return strings.TrimSpace(input.Config.ManagedAccountID)
+}
+
+func ManagedTaskAccountEmail(inputJSON string) string {
+	var input struct {
+		Config struct {
+			ManagedAccountEmail string `json:"managedAccountEmail"`
+		} `json:"config"`
+	}
+	if json.Unmarshal([]byte(inputJSON), &input) != nil {
+		return ""
+	}
+	return strings.TrimSpace(input.Config.ManagedAccountEmail)
 }
 
 // IsManagedBaseURL reports whether baseURL targets BeefTV's official managed

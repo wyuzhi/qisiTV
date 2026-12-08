@@ -1,9 +1,6 @@
 package capability
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -340,11 +337,6 @@ func (r *Registry) ResolveGenerationMode(mode string) (Descriptor, bool) {
 	}
 	return Descriptor{}, false
 }
-func (r *Registry) Hash() string {
-	data, _ := json.Marshal(registryHashItems(r.List()))
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
-}
 
 func normalizeFields(fields []string) []string {
 	seen := make(map[string]struct{}, len(fields))
@@ -378,72 +370,4 @@ func cloneDescriptor(descriptor Descriptor) Descriptor {
 	}
 	descriptor.PatchFields = patchFields
 	return descriptor
-}
-
-type hashDescriptor struct {
-	Type            string
-	Version         string
-	Label           string
-	Purpose         string
-	GoodFor         []string
-	NotIdealFor     []string
-	Tradeoffs       []string
-	Actions         []string
-	DefaultWidth    float64
-	DefaultHeight   float64
-	InputKind       string
-	GenerationMode  string
-	Connection      hashConnectionPolicy
-	CanUpdate       bool
-	SummaryFields   []string
-	DetailFields    []string
-	ProjectionKind  string
-	ProjectionField string
-	PatchFields     []hashPatchField
-}
-
-type hashConnectionPolicy struct {
-	CanSource          bool
-	CanTarget          bool
-	CanReference       bool
-	AcceptedInputKinds []string
-	RejectedInputKinds []string
-	MaxInputCount      int
-}
-
-type hashPatchField struct {
-	Key         string
-	Path        string
-	Kind        string
-	Label       string
-	Order       int
-	Description string
-	MaxRunes    int
-}
-
-func registryHashItems(descriptors []Descriptor) []hashDescriptor {
-	items := make([]hashDescriptor, 0, len(descriptors))
-	for _, descriptor := range descriptors {
-		keys := make([]string, 0, len(descriptor.PatchFields))
-		for key := range descriptor.PatchFields {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
-		patchFields := make([]hashPatchField, 0, len(keys))
-		for _, key := range keys {
-			field := descriptor.PatchFields[key]
-			patchFields = append(patchFields, hashPatchField{Key: key, Path: field.Path, Kind: field.Kind, Label: field.Label, Order: field.Order, Description: field.Description, MaxRunes: field.MaxRunes})
-		}
-		items = append(items, hashDescriptor{
-			Type: descriptor.Type, Version: descriptor.Version, Label: descriptor.Label,
-			Purpose: descriptor.Purpose, GoodFor: descriptor.GoodFor, NotIdealFor: descriptor.NotIdealFor,
-			Tradeoffs: descriptor.Tradeoffs, Actions: descriptor.Actions,
-			DefaultWidth: descriptor.DefaultWidth, DefaultHeight: descriptor.DefaultHeight,
-			InputKind: descriptor.InputKind, GenerationMode: descriptor.GenerationMode,
-			ProjectionKind: descriptor.ProjectionKind, ProjectionField: descriptor.ProjectionField,
-			Connection: hashConnectionPolicy{CanSource: descriptor.Connection.CanSource, CanTarget: descriptor.Connection.CanTarget, CanReference: descriptor.Connection.CanReference, AcceptedInputKinds: descriptor.Connection.AcceptedInputKinds, RejectedInputKinds: descriptor.Connection.RejectedInputKinds, MaxInputCount: descriptor.Connection.MaxInputCount},
-			CanUpdate:  descriptor.CanUpdate, SummaryFields: descriptor.SummaryFields, DetailFields: descriptor.DetailFields, PatchFields: patchFields,
-		})
-	}
-	return items
 }

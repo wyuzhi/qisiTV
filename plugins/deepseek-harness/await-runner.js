@@ -50,7 +50,18 @@ export function createAwaitRunner({ awaitingPath, runtimeOf, awaitMaximumMs = de
   let state = createAwaitState()
   const agents = new Map()
   const waitRunners = new Map()
+  const autoBoundTaskIds = new Set()
   let writing = Promise.resolve()
+
+  function noteAutoBoundTasks(taskIds) {
+    if (!Array.isArray(taskIds)) return
+    for (const id of taskIds) {
+      if (typeof id !== 'string' || !id) continue
+      autoBoundTaskIds.delete(id)
+      autoBoundTaskIds.add(id)
+      while (autoBoundTaskIds.size > 500) autoBoundTaskIds.delete(autoBoundTaskIds.values().next().value)
+    }
+  }
 
   function snapshot() {
     return awaitingSnapshot(state)
@@ -154,7 +165,11 @@ export function createAwaitRunner({ awaitingPath, runtimeOf, awaitMaximumMs = de
     }
     dispatch({
       type: 'taskFinished', sessionId: runner.sessionId, waitToken: runner.token,
-      outcomes: [...runner.tasks].map(([taskId, outcome]) => ({ taskId, ...outcome })),
+      outcomes: [...runner.tasks].map(([taskId, outcome]) => ({
+        taskId,
+        ...outcome,
+        ...(autoBoundTaskIds.has(taskId) ? { autoBound: true } : {}),
+      })),
       agentStatus: runner.agent?.status,
     })
   }
@@ -164,10 +179,13 @@ export function createAwaitRunner({ awaitingPath, runtimeOf, awaitMaximumMs = de
     let ok = false
     let messageId = null
     if (agent && typeof agent.followup === 'function' && typeof agent.inject === 'function') {
+      const outcomes = (action.outcomes || []).map(outcome => (
+        autoBoundTaskIds.has(outcome.taskId) ? { ...outcome, autoBound: true } : outcome
+      ))
       const message = {
         id: `beeftv-await-${randomUUID()}`,
         role: 'user',
-        content: [{ type: 'text', text: awaitWakeText(action.outcomes) }],
+        content: [{ type: 'text', text: awaitWakeText(outcomes) }],
         source: { kind: 'beeftv-await' },
       }
       try {
@@ -257,6 +275,7 @@ export function createAwaitRunner({ awaitingPath, runtimeOf, awaitMaximumMs = de
     autoContinue: () => state.autoContinue,
     setAgent: (sessionId, agent) => { if (sessionId && agent) agents.set(sessionId, agent) },
     forgetAgent: sessionId => agents.delete(sessionId),
+    noteAutoBoundTasks,
     abandonForRuntime,
     stopPlugin,
   }

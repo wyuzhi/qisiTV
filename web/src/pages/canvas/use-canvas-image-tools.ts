@@ -4,13 +4,12 @@ import { nanoid } from "nanoid";
 
 import type { CanvasImageCropRect } from "@/components/canvas/canvas-node-crop-dialog";
 import type { CanvasImageMaskEditPayload } from "@/components/canvas/canvas-node-mask-edit-dialog";
-import type { CanvasImageSplitParams } from "@/components/canvas/canvas-node-split-dialog";
 import type { CanvasImageUpscaleParams } from "@/components/canvas/canvas-node-upscale-dialog";
 import type { CanvasImageAngleParams } from "@/components/canvas/canvas-node-angle-dialog";
 import { buildLightingLabel, type CanvasImageLightingOptions } from "@/lib/canvas/canvas-lighting";
 import type { CanvasImageEmotionPayload } from "@/components/canvas/canvas-node-emotion-panel";
 import { NODE_DEFAULT_SIZE } from "@/constant/canvas";
-import { cropDataUrl, splitDataUrl, upscaleDataUrl } from "@/lib/canvas/canvas-image-data";
+import { cropDataUrl, splitDataUrl, upscaleDataUrl, type ImageSplitParams as CanvasImageSplitParams } from "@/lib/canvas/canvas-image-data";
 import { isValidGridSplit, layoutGridSplitCells } from "@/lib/canvas/canvas-grid-split";
 import { imageMetadata, reuseGeneratedMediaStorageKey } from "@/lib/canvas/canvas-generation-task-sync";
 import { findAvailableGenerationGroupPosition, imageGenerationChildPosition, imageGenerationGroupSize } from "@/lib/canvas/canvas-generation-layout";
@@ -28,6 +27,7 @@ import { mediaResultMetadata } from "@/lib/canvas/canvas-node-semantics";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { formatMaskEditPrompt, imageEditOutputGroups, imageEditPlan } from "@/lib/canvas/canvas-image-edit-plan";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
+import { resolveReversePromptModel } from "@/lib/media-review-model";
 import { defaultImageParamsForModel, normalizeMaskEditQuality, normalizeMaskEditSize, resolveMaskEditModel } from "@/lib/model-selection";
 import { navigateToSettings } from "@/lib/settings-navigation";
 import { resourceIdFromStorageKey } from "@/services/api/resources";
@@ -138,14 +138,15 @@ export function useCanvasImageTools({
             message.warning(isVideo ? "视频节点为空，无法反推提示词" : "图片节点为空，无法反推提示词");
             return;
         }
-        const { textNode, resultNode, connections } = buildReversePromptNodePair(node, effectiveConfig.textModel || effectiveConfig.model || defaultConfig.textModel);
+        const reverseModel = resolveReversePromptModel(effectiveConfig, isVideo ? "video" : "image", defaultConfig.textModel);
+        const { textNode, resultNode, connections } = buildReversePromptNodePair(node, reverseModel);
         setNodes((current) => [...current, textNode, resultNode]);
         setConnections((current) => [...current, ...connections]);
         pageUi.getState().setSelectedNodeIds(new Set([resultNode.id]));
         pageUi.getState().setSelectedConnectionId(null);
         pageUi.getState().setDialogNodeId(resultNode.id);
         pageUi.getState().setContextMenu(null);
-    }, [pageUi, projectId, effectiveConfig.model, effectiveConfig.textModel, message, setConnections, setNodes]);
+    }, [pageUi, projectId, effectiveConfig, message, setConnections, setNodes]);
 
     const openPortraitTextureEditor = useCallback((node: CanvasNodeData) => {
         if (node.type !== CanvasNodeType.Image || !node.metadata?.content) {
@@ -191,9 +192,9 @@ export function useCanvasImageTools({
         }
     }, [beginMediaOperation, pageUi, projectId, message, persistMediaNodes, setConnections, setNodes]);
 
-    const saveAnnotatedImageNode = useCallback(async (node: CanvasNodeData, dataUrl: string) => {
+    const saveAnnotatedImageNode = useCallback(async (node: CanvasNodeData, dataUrl: string): Promise<string | null> => {
         const operation = beginMediaOperation();
-        if (!operation.isCurrent()) return;
+        if (!operation.isCurrent()) return null;
         try {
             const image = await operation.wait(uploadImage(dataUrl));
             const size = fitNodeSize(image.width, image.height, node.width, node.height);
@@ -208,8 +209,11 @@ export function useCanvasImageTools({
             setAnnotationNodeId(null);
             await operation.wait(persistMediaNodes([child], [connection], {}));
             message.success("标注图片已保存为新节点");
+            return childId;
         } catch (error) {
-            if (operation.isCurrent()) throw error;
+            if (!operation.isCurrent()) return null;
+            message.error(error instanceof Error ? `保存标注失败：${error.message}` : "保存标注失败，请重试");
+            return null;
         }
     }, [beginMediaOperation, pageUi, projectId, message, persistMediaNodes, setConnections, setNodes]);
 

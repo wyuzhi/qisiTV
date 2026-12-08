@@ -1,7 +1,6 @@
 package protocol
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -111,63 +110,6 @@ func LoadInstalledProviders(data []byte) ([]Adapter, error) {
 	return result, nil
 }
 
-type metadataAdapter struct {
-	metadata Metadata
-	delegate Adapter
-}
-
-func (a metadataAdapter) Metadata() Metadata { return a.metadata }
-func (a metadataAdapter) MediaAuth() ManifestAuth {
-	if adapter, ok := a.delegate.(MediaAuthAdapter); ok {
-		return adapter.MediaAuth()
-	}
-	return ManifestAuth{}
-}
-func (a metadataAdapter) AgentAvailable() bool {
-	capability, ok := a.delegate.(AgentCapability)
-	return ok && capability.AgentAvailable()
-}
-func (a metadataAdapter) ResultAvailable() bool {
-	capability, ok := a.delegate.(ResultCapability)
-	return ok && capability.ResultAvailable()
-}
-func (a metadataAdapter) BuildCreate(ctx context.Context, c RequestContext) (RequestSpec, error) {
-	return a.delegate.BuildCreate(ctx, c)
-}
-func (a metadataAdapter) ParseCreate(ctx context.Context, body []byte) (CreateResult, error) {
-	return a.delegate.ParseCreate(ctx, body)
-}
-func (a metadataAdapter) BuildPoll(ctx context.Context, c PollContext) (RequestSpec, error) {
-	return a.delegate.BuildPoll(ctx, c)
-}
-func (a metadataAdapter) ParsePoll(ctx context.Context, c PollContext, body []byte) (PollResult, error) {
-	return a.delegate.ParsePoll(ctx, c, body)
-}
-func (a metadataAdapter) BuildCancel(ctx context.Context, c PollContext) (RequestSpec, error) {
-	return a.delegate.BuildCancel(ctx, c)
-}
-func (a metadataAdapter) BuildResult(ctx context.Context, c PollContext) (RequestSpec, error) {
-	adapter, ok := a.delegate.(ResultAdapter)
-	if !ok {
-		return RequestSpec{}, unavailable(a.metadata)
-	}
-	return adapter.BuildResult(ctx, c)
-}
-func (a metadataAdapter) BuildAgent(ctx context.Context, c AgentRequestContext) (RequestSpec, error) {
-	adapter, ok := a.delegate.(AgentAdapter)
-	if !ok {
-		return RequestSpec{}, unavailable(a.metadata)
-	}
-	return adapter.BuildAgent(ctx, c)
-}
-func (a metadataAdapter) ParseAgent(ctx context.Context, body []byte) (AgentResult, error) {
-	adapter, ok := a.delegate.(AgentAdapter)
-	if !ok {
-		return AgentResult{}, unavailable(a.metadata)
-	}
-	return adapter.ParseAgent(ctx, body)
-}
-
 func LoadManifest(data []byte) (Adapter, error) {
 	manifest, err := decodeManifest(data)
 	if err != nil {
@@ -255,18 +197,21 @@ func ValidateManifest(manifest Manifest) error {
 		if err := validateProviderSurface(provider); err != nil {
 			return err
 		}
+		if _, err := validatePassthroughMediaSchemes(provider.PassthroughMediaSchemes); err != nil {
+			return fmt.Errorf("provider %q: %w", provider.ID, err)
+		}
 		if strings.TrimSpace(provider.Module) != "" {
 			if err := validateModuleProvider(provider); err != nil {
 				return fmt.Errorf("provider %q: %w", provider.ID, err)
 			}
 			continue
 		}
-		requiresV3 := len(provider.Variables) > 0 || provider.Response.Stream != nil || provider.Response.DetectImageMIME || provider.MediaUpload != nil
+		requiresV3 := len(provider.Variables) > 0 || provider.Response.Stream != nil || provider.Response.DetectImageMIME || provider.MediaUpload != nil || len(provider.PassthroughMediaSchemes) > 0
 		for _, operation := range []*ManifestOperation{&provider.Create, provider.Poll, provider.Cancel, provider.Result, provider.Agent} {
 			requiresV3 = requiresV3 || (operation != nil && operation.DefaultPathPrefix != "")
 		}
 		if version := strings.TrimSpace(manifest.APIVersion); version != "beeftv.plugin/v3" && version != "qisitv.plugin/v3" && requiresV3 {
-			return fmt.Errorf("provider %q requires qisitv.plugin/v3 or beeftv.plugin/v3 for variables, defaultPathPrefix or image response extensions", provider.ID)
+			return fmt.Errorf("provider %q requires qisitv.plugin/v3 or beeftv.plugin/v3 for variables, defaultPathPrefix mediaUpload, passthroughMediaSchemes or image response extensions", provider.ID)
 		}
 		if provider.MediaUpload != nil {
 			if err := validateManifestMediaUpload(*provider.MediaUpload, provider.BaseURL); err != nil {
@@ -380,7 +325,13 @@ func normalizeManifestForProvider(manifest *Manifest, index int) error {
 	}
 	manifest.Metadata.MediaTransport = provider.MediaTransport
 	manifest.Metadata.MediaUpload = provider.MediaUpload
+	if schemes, err := validatePassthroughMediaSchemes(provider.PassthroughMediaSchemes); err != nil {
+		return err
+	} else {
+		manifest.Metadata.PassthroughMediaSchemes = schemes
+	}
 	manifest.Metadata.Execution = manifest.Runtime.Backend
+	manifest.Metadata.ConsumedInputs = AnalyzeProviderConsumedInputs(provider)
 	manifest.Create = provider.Create
 	manifest.Agent = provider.Agent
 	manifest.Poll = provider.Poll

@@ -20,7 +20,7 @@ beforeAll(async () => {
         return new Response('<div id="root"></div><script type="module">import {requireEngineConnection} from "/harness.js";requireEngineConnection().then(()=>document.body.dataset.hydrated="yes");</script>', { headers: { "content-type": "text/html" } });
     } });
     const build = await Bun.build({ entrypoints: [import.meta.dir + "/../src/services/engine-bootstrap.ts"], target: "browser", format: "esm", define: {
-        "import.meta.env": JSON.stringify({ VITE_QISITV_ENGINE_PORT: String(server.port), BASE_URL: "/", VITE_APP_VERSION: "2.6.2-web-beta.2", VITE_QISITV_ENGINE_VERSION: "2.6.2-web-beta.2" }),
+        "import.meta.env": JSON.stringify({ VITE_QISITV_ENGINE_PORT: String(server.port), BASE_URL: "/", VITE_APP_VERSION: "2.8.5-web-beta.1", VITE_QISITV_ENGINE_VERSION: "2.8.5-web-beta.1" }),
     }, plugins: [{ name: "source-alias", setup(builder) {
         builder.onResolve({ filter: /^@\// }, args => ({ path: Bun.resolveSync("../src/" + args.path.slice(2), import.meta.dir) }));
     } }] });
@@ -48,8 +48,8 @@ for (const mode of ["restore", "pair"] as const) {
             await page.getByRole("status").filter({ hasText: "与当前网页不兼容" }).waitFor();
             expect(await page.locator("body").getAttribute("data-hydrated")).toBeNull();
             expect(await page.getByRole("heading", { name: "项目文件夹" }).isVisible()).toBe(false);
-            expect(await page.getByRole("link", { name: "安装 / 更新 Mac 引擎" }).getAttribute("href")).toContain("2.6.2-web-beta.2");
-            version = "2.6.2-web-beta.2";
+            expect(await page.getByRole("link", { name: "安装 / 更新 Mac 引擎" }).getAttribute("href")).toContain("2.8.5-web-beta.1");
+            version = "2.8.5-web-beta.1";
             await page.getByRole("button", { name: "确认连接" }).click();
             await page.waitForFunction(() => document.body.dataset.hydrated === "yes");
             expect(await page.locator("#root").innerHTML()).toBe("");

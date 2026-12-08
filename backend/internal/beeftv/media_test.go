@@ -313,3 +313,81 @@ func TestReferenceUploadLabelTranslatesProtocolRoles(t *testing.T) {
 		}
 	}
 }
+
+func TestMediaWaitCapsNonTransientErrorsWhileRetryingTransientOnes(t *testing.T) {
+	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
+	prevPoll := mediaPollInterval
+	prevBackoff := mediaWaitMaxBackoff
+	prevNonTransient := mediaWaitMaxNonTransientErrors
+	mediaPollInterval = time.Millisecond
+	mediaWaitMaxBackoff = 5 * time.Millisecond
+	mediaWaitMaxNonTransientErrors = 3
+	defer func() {
+		mediaPollInterval = prevPoll
+		mediaWaitMaxBackoff = prevBackoff
+		mediaWaitMaxNonTransientErrors = prevNonTransient
+	}()
+
+	t.Run("stops after cap on definite 400 rejection", func(t *testing.T) {
+		queries := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			queries++
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"code":"bad_request","message":"invalid task_ref"}}`))
+		}))
+		defer server.Close()
+		client := &MediaClient{BaseURL: server.URL, APIKey: "fixture", AllowHTTPTest: true, Poll: func(context.Context) error { return nil }}
+		_, err := client.Wait(context.Background(), "bad-ref", "video", false)
+		if err == nil {
+			t.Fatal("expected error after consecutive 400 responses")
+		}
+		if queries != 3 {
+			t.Fatalf("queries = %d, want 3", queries)
+		}
+	})
+
+	t.Run("stops after cap on unparseable response", func(t *testing.T) {
+		queries := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			queries++
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`not-valid-json`))
+		}))
+		defer server.Close()
+		client := &MediaClient{BaseURL: server.URL, APIKey: "fixture", AllowHTTPTest: true, Poll: func(context.Context) error { return nil }}
+		_, err := client.Wait(context.Background(), "broken-json", "video", false)
+		if err == nil {
+			t.Fatal("expected error after consecutive unparseable responses")
+		}
+		if queries != 3 {
+			t.Fatalf("queries = %d, want 3", queries)
+		}
+	})
+
+	t.Run("retries transient 503 errors past non-transient cap until completed", func(t *testing.T) {
+		queries := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			queries++
+			if queries <= 5 {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				_, _ = w.Write([]byte(`temporary outage`))
+				return
+			}
+			_ = json.NewEncoder(w).Encode(MediaTask{
+				TaskRef:   "transient-ref",
+				MediaType: "video",
+				Status:    "completed",
+				Outputs:   []MediaOutput{{Kind: "video", URL: "https://127.0.0.1/out.mp4"}},
+			})
+		}))
+		defer server.Close()
+		client := &MediaClient{BaseURL: server.URL, APIKey: "fixture", AllowHTTPTest: true, Poll: func(context.Context) error { return nil }}
+		result, err := client.Wait(context.Background(), "transient-ref", "video", false)
+		if err != nil {
+			t.Fatalf("expected recovery after transient 503s, got %v", err)
+		}
+		if queries != 6 || result == nil {
+			t.Fatalf("queries=%d result=%v", queries, result)
+		}
+	})
+}

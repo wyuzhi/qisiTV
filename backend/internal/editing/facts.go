@@ -36,7 +36,7 @@ func ApplySourceFacts(plan *Plan, facts map[string]SourceFacts) error {
 			if fact.DurationMs <= 0 {
 				return fmt.Errorf("%w：%s", ErrUnreadableSource, seg.ClipID)
 			}
-			if seg.SourceStartMs+seg.DurationMs > fact.DurationMs+DurationToleranceMs {
+			if seg.SourceStartMs+requiredSourceDurationMs(seg.DurationMs, seg.Speed) > fact.DurationMs+DurationToleranceMs {
 				return fmt.Errorf("%w：%s", ErrInsufficientDuration, seg.ClipID)
 			}
 			seg.HasAudio = fact.HasAudio && !seg.Muted
@@ -54,7 +54,7 @@ func ApplySourceFacts(plan *Plan, facts map[string]SourceFacts) error {
 		if fact.DurationMs <= 0 {
 			return fmt.Errorf("%w：%s", ErrUnreadableSource, clip.ClipID)
 		}
-		if clip.SourceStartMs+clip.DurationMs > fact.DurationMs+DurationToleranceMs {
+		if clip.SourceStartMs+requiredSourceDurationMs(clip.DurationMs, clip.Speed) > fact.DurationMs+DurationToleranceMs {
 			return fmt.Errorf("%w：%s", ErrInsufficientDuration, clip.ClipID)
 		}
 	}

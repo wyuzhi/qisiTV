@@ -238,7 +238,11 @@ func RecoverFailedVideo(
 	if latest.Status != model.TaskStatusFailed || !VideoRecoveryNeedsPolling(*latest) {
 		return queryErr
 	}
-	next := time.Now().Add(backoff(*latest))
+	delay := backoff(*latest)
+	if beeftv.IsMediaTaskAuthError(queryErr) {
+		delay = max(delay, 15*time.Minute)
+	}
+	next := time.Now().Add(delay)
 	_ = withLease(latest, latest.UserID, func(leased *model.Task) error {
 		return repo.FinishFailedVideoRecovery(*leased, leased.RecoveryOutcome, &next)
 	})
@@ -357,7 +361,7 @@ func RecoverManagedToolTaskForUser(ctx context.Context, deps ManagedToolRecovery
 	}
 	if task.Status == model.TaskStatusSucceeded {
 		if err := deps.Deliver(*task); err != nil {
-			return nil, err
+			return nil, mapRecoveryError(err)
 		}
 		return deps.ReloadTask(user, id)
 	}
@@ -376,7 +380,7 @@ func RecoverManagedToolTaskForUser(ctx context.Context, deps ManagedToolRecovery
 	_ = deps.Repo.ResetTaskRecoveryBackoff(user, id)
 	result, err := deps.QueryFailed(ctx, user, id)
 	if err != nil {
-		return nil, err
+		return nil, mapRecoveryError(err)
 	}
 	if !result.Recovered {
 		return nil, kernel.BadAuthRequest("原" + label + "任务仍在处理中，请稍后取回原结果")

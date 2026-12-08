@@ -28,11 +28,14 @@ const REBASABLE_WRITES = new Set([
   'canvas.node.move',
   'canvas.video.extract_frames',
   'canvas.video.separate_audio',
+  'canvas.video.add_label',
+  'canvas.image.split_grid',
   'canvas.media.upscale',
   'canvas.video.smart_erase',
   'canvas.script.rows.append',
   'canvas.script.row.update',
   'canvas.script.row.remove',
+  'asset.entity.upsert',
 ]);
 
 // 服务端技能脚本上限是 1800 秒；请求超时另留启动、排队和回传结果的余量。
@@ -153,7 +156,7 @@ export function createOperationBridge({
       ? SKILL_SCRIPT_REQUEST_TIMEOUT_MS
       : apiPath === '/ops/media.transcribe'
         ? 600000
-        : apiPath.startsWith('/ops/canvas.video.') || apiPath.startsWith('/ops/canvas.media.')
+        : apiPath.startsWith('/ops/canvas.video.') || apiPath.startsWith('/ops/canvas.media.') || apiPath.startsWith('/ops/canvas.image.')
           ? 185000
           : apiPath.startsWith('/ops/media.')
             ? 95000
@@ -186,6 +189,7 @@ export function createOperationBridge({
         : baseMsg;
       const error = new Error(`${reason}: ${msg}`);
       error.reason = reason;
+      error.serverMessage = msg;
       error.details = envelope?.details || null;
       throw error;
     }
@@ -467,7 +471,9 @@ export function createOperationBridge({
           log.push({ toolCallId: toolCallId || null, tool: descriptor.id, args: redactSensitiveToolArgs(params), isError: true, error: error.message, ms: Date.now() - started, ...rebaseNote });
           if (canvasMutation(descriptor) && typeof params.canvasId === 'string' && ['stale_revision', 'revision_conflict'].includes(error.reason)) {
             turn.canvasContextChanged = true;
-            const content = [{ type: 'text', text: `${error.reason}: 本次写入明确被拒绝，没有提交成功。画布已变化，同批剩余写入已暂停。请核对最新内容与已有结果，再决定下一步；不要只替换版本号重放旧操作。` }];
+            const serverMessage = typeof error.serverMessage === 'string' ? error.serverMessage.trim() : '';
+            const detailPrefix = serverMessage ? `${serverMessage}。` : '';
+            const content = [{ type: 'text', text: `${error.reason}: ${detailPrefix}本次写入明确被拒绝，没有提交成功。画布已变化，同批剩余写入已暂停。请核对最新内容与已有结果，再决定下一步；不要只替换版本号重放旧操作。` }];
             try {
               const current = await opsRequest('POST', '/ops/canvas.get', { params: { canvasId: params.canvasId } }, signal, turn.turnId);
               if (current?.result?.canvasId !== params.canvasId) throw new Error('invalid_canvas_read_result');

@@ -166,9 +166,11 @@
         background: var(--workspace-page);
         color: var(--foreground);
     }
+    /* 不对 #root 设 position: fixed：Chromium 132（Windows WebView2）在 fixed 根容器内
+       同帧卸载节点浮层并挂载 fixed 右键菜单时，会丢失整个 #root 的绘制与命中层导致黑屏。
+       上方规则已将 html/body/#root 锁在 100% 视口且 overflow: hidden，用 relative 即可保持相同布局与隔离。 */
     #root {
-        position: fixed;
-        inset: 0;
+        position: relative;
         isolation: isolate;
         overflow: hidden;
     }
@@ -180,6 +182,83 @@
     }
     html {
         @apply font-sans;
+    }
+
+    /* 全局统一无底轨悬浮胶囊滚动条：
+     * Chromium 121+ 一旦声明 scrollbar-width / scrollbar-color 会直接忽略 ::-webkit-scrollbar，
+     * 因此通过 @supports selector(::-webkit-scrollbar) 分流，WebKit/Chromium 与 Firefox 互不干扰。 */
+    @supports selector(::-webkit-scrollbar) {
+        *::-webkit-scrollbar {
+            width: 10px;
+            height: 10px;
+        }
+
+        *::-webkit-scrollbar-track,
+        *::-webkit-scrollbar-track-piece,
+        *::-webkit-scrollbar-corner {
+            background: transparent;
+        }
+
+        *::-webkit-scrollbar-track {
+            margin: 6px;
+        }
+
+        .account-settings-content::-webkit-scrollbar-track,
+        .ant-modal-body::-webkit-scrollbar-track {
+            margin-block: 12px;
+        }
+
+        *::-webkit-scrollbar-button {
+            display: none;
+            width: 0;
+            height: 0;
+        }
+
+        *::-webkit-scrollbar-thumb {
+            min-height: 36px;
+            min-width: 36px;
+            border: 3px solid transparent;
+            border-radius: 999px;
+            background-color: color-mix(in srgb, var(--scrollbar-ink, var(--foreground)) 16%, transparent);
+            background-clip: padding-box;
+        }
+
+        *::-webkit-scrollbar-thumb:hover {
+            border-width: 2px;
+            background-color: color-mix(in srgb, var(--scrollbar-ink, var(--foreground)) 42%, transparent);
+        }
+
+        *::-webkit-scrollbar-thumb:active {
+            border-width: 2px;
+            background-color: color-mix(in srgb, var(--scrollbar-ink, var(--foreground)) 56%, transparent);
+        }
+
+        :is(textarea, pre, .cm-scroller, .provider-model-options, .model-provider-options)::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+
+        :is(textarea, pre, .cm-scroller, .provider-model-options, .model-provider-options)::-webkit-scrollbar-track {
+            margin: 6px 0;
+        }
+
+        :is(textarea, pre, .cm-scroller, .provider-model-options, .model-provider-options)::-webkit-scrollbar-thumb {
+            min-height: 24px;
+            min-width: 24px;
+            border: 2px solid transparent;
+        }
+
+        :is(textarea, pre, .cm-scroller, .provider-model-options, .model-provider-options)::-webkit-scrollbar-thumb:hover,
+        :is(textarea, pre, .cm-scroller, .provider-model-options, .model-provider-options)::-webkit-scrollbar-thumb:active {
+            border-width: 1px;
+        }
+    }
+
+    @supports not selector(::-webkit-scrollbar) {
+        * {
+            scrollbar-color: color-mix(in srgb, var(--scrollbar-ink, var(--foreground)) 22%, transparent) transparent;
+            scrollbar-width: thin;
+        }
     }
 }
 

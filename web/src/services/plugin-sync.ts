@@ -1,5 +1,6 @@
 import { applyPartnerCatalogMetadata } from "@/lib/builtin-service-presets";
 import { reconcileLocalChannelsAfterPresetSync } from "@/lib/plugins/plugin-client-loader";
+import { refreshRuntimeProtocolCatalog } from "@/services/api/plugin-catalog";
 import { fetchPartnerCatalog, fetchPlugins, setPluginPlatformEnabled, setUserPluginEnabled, syncPartnerBuiltins, type PluginManagement } from "@/services/api/plugins";
 import { usePluginStore } from "@/stores/use-plugin-store";
 
@@ -55,6 +56,7 @@ export async function setPluginActivation(pluginId: string, enabled: boolean, sc
     const store = usePluginStore.getState();
     store.setPluginStates({ ...store.pluginStates, [next.pluginId]: next });
     store.setEnabled(pluginId, next.effectiveEnabled);
+    void refreshRuntimeProtocolCatalog().catch(() => undefined);
     return next;
 }
 
@@ -71,6 +73,7 @@ export async function syncPluginsFromBackend() {
         enabled: result.states?.[item.manifest.id]?.effectiveEnabled ?? item.status === "enabled",
     }));
     usePluginStore.getState().syncBackendPlugins(plugins, result.states || {});
+    void refreshRuntimeProtocolCatalog().catch(() => undefined);
     return result;
 }
 

@@ -1,3 +1,4 @@
+import type { ProviderExternalAssetRef, ProviderExternalAssetSnapshot } from "@/lib/provider-external-assets";
 import type { CostEstimate, CostSummary } from "./cost-estimate";
 
 /** 后端给出的不可用原因（穷举，见契约 A1）；未知值一律走兜底文案。 */
@@ -60,16 +61,35 @@ export type AssistantReasoningSegment = {
     status: "streaming" | "done";
 };
 
+export type AssistantToolPreviewImage = {
+    dataUrl: string;
+    mimeType: string;
+    width?: number;
+    height?: number;
+};
+
+export type AssistantToolVisualItem = {
+    toolCallId?: string;
+    tool: string;
+    label?: string;
+    ms?: number;
+    previewImages: AssistantToolPreviewImage[];
+};
+
 export type AgentToolCall = {
     toolCallId?: string;
     tool: string;
+    label?: string;
     args?: Record<string, unknown>;
     isError?: boolean;
     error?: string;
+    ms?: number;
     replayed?: boolean;
     /** Whitelisted successful media result, not model prose or tool arguments. */
     mediaFacts?: AssistantMediaFacts;
     mediaEvidence?: AssistantMediaFacts[];
+    /** Bounded thumbnails captured from external MCP visual tools (e.g. Cua Driver). */
+    previewImages?: AssistantToolPreviewImage[];
 };
 
 export type AssistantMediaFacts = {
@@ -98,6 +118,18 @@ export type AssistantTurnChange = {
 
 export type AssistantCanvasChange = Omit<AssistantTurnChange, "canvasChanges"> & { canvasId: string; operationIds: string[] };
 
+export type GenerationExternalAssetTargetView = {
+    id: string;
+    title?: string;
+    kind: "image" | "video" | "audio";
+    providerAsset: ProviderExternalAssetRef;
+    previewUrl?: string;
+    mimeType?: string;
+    width?: number;
+    height?: number;
+    durationMs?: number;
+};
+
 export type GenerationOrderTargetView = {
     nodeId: string;
     title: string;
@@ -110,6 +142,7 @@ export type GenerationOrderTargetView = {
     parameters: Record<string, string>;
     metadata?: Record<string, unknown>;
     referenceNodeIds: string[];
+    externalAssets?: GenerationExternalAssetTargetView[];
 };
 
 export type GenerationOrder = {
@@ -121,7 +154,7 @@ export type GenerationOrder = {
     callerKind: "manual" | "assistant" | "external";
     callerClient?: string;
     approvalMode: "ask" | "caller" | "auto";
-    status: "pending" | "approved" | "submitted" | "rejected";
+    status: "pending" | "approved" | "submitted" | "dismissed" | "rejected";
     approvedBy?: string;
     approvedAt?: string;
     kind: "image" | "video" | "audio" | "mixed";
@@ -160,7 +193,7 @@ export type AssistantGenerationProposal = {
     targets?: GenerationOrderTargetView[];
     order?: GenerationOrder;
     suggestedCapCny?: number;
-    production?: { targets: { nodeId: string; title: string; kind: "image" | "video" | "audio"; modelKey: string; prompt: string; parameters: Record<string, string>; metadata?: Record<string, unknown>; referenceNodeIds: string[]; estimate?: CostEstimate }[]; estimate?: CostSummary };
+    production?: { targets: { nodeId: string; title: string; kind: "image" | "video" | "audio"; modelKey: string; prompt: string; parameters: Record<string, string>; metadata?: Record<string, unknown>; referenceNodeIds: string[]; externalAssets?: GenerationExternalAssetTargetView[]; estimate?: CostEstimate }[]; estimate?: CostSummary };
     source?: { canvasId: string; canvasRevision: number; modelConfigRevision: number };
 };
 
@@ -265,6 +298,34 @@ export type CreateAssistantMandateInput = {
     expiresInMinutes?: number;
 };
 
+export type AssistantActiveSessionPhase = "running" | "gpu_parked" | "approval" | "retrying" | "idle";
+
+export type AssistantActiveSessionSummary = {
+    canvasId: string;
+    sessionId?: string | null;
+    turnId?: string | null;
+    busy: boolean;
+    phase: AssistantActiveSessionPhase;
+    lifecycle?: AgentLifecycleEvent | null;
+    parkedCount?: number;
+    pendingApprovalCount?: number;
+};
+
+export type CanvasActiveTaskSummary = {
+    canvasId: string;
+    runningCount: number;
+    queuedCount: number;
+    totalCount: number;
+};
+
+export type AssistantActiveSummaryResponse = {
+    sessions: AssistantActiveSessionSummary[];
+    pendingApprovals: AssistantPendingApproval[];
+    activeTasks?: CanvasActiveTaskSummary[];
+    hostReachable?: boolean;
+    projectsFingerprint?: string;
+};
+
 export type AssistantPendingApproval = {
     proposalId: string;
     canvasId?: string;
@@ -311,6 +372,7 @@ export type StreamHandlers = {
     /** 整段替换本回合的思考片段；宿主每次给的都是当前完整状态。 */
     onReasoning?: (segments: AssistantReasoningSegment[]) => void;
     onPlan?: (plan: AssistantPlan | null) => void;
+    onToolPreviews?: (items: AssistantToolVisualItem[]) => void;
     onTurnEnd?: (end: AgentTurnEnd) => void;
     onLifecycle?: (event: AgentLifecycleEvent) => void;
     onApprovalRequired?: (approval: AssistantPendingApproval) => void;
@@ -321,14 +383,21 @@ export type StreamHandlers = {
  * 界面明确引用、且后端会再校验归属的额外资源。
  * 内置助手默认能读当前画布与画布关联的素材/任务；额外画布只读，素材只读。
  */
-export type AgentChatReference = {
-    kind: "asset" | "canvas" | "resource";
-    id: string;
-};
+export type AgentChatReference =
+    | {
+        kind: "asset" | "canvas" | "resource";
+        id: string;
+    }
+    | {
+        kind: "external";
+        id: string;
+        externalAsset: ProviderExternalAssetSnapshot;
+    };
 
 export type AssistantAttachmentPurpose = "analysis" | "reference" | "character" | "scene" | "style" | "motion" | "first-frame" | "last-frame" | "rhythm" | "sound";
 export type AssistantAttachment = {
     resourceId: string;
+    mentionId?: string;
     kind: "image" | "video" | "audio" | "file";
     name: string;
     mimeType: string;
@@ -364,6 +433,8 @@ export type AgentTurnEnd = {
     proposalsInvalidated?: boolean;
     type: "turn_end";
     turnId?: string;
+    requestId?: string;
+    traceId?: string;
     /** Go-confirmed generation continuation identity, never inferred from text. */
     continuationId?: string;
     /** 宿主本回合实际使用的会话；旧 JSONL 会话首次发消息会交接给新的 Durable 会话，界面据此更新。 */
@@ -393,6 +464,8 @@ export type AgentTurnEnd = {
 export type AssistantTurn = {
     proposalsInvalidated?: boolean;
     turnId: string;
+    requestId?: string;
+    traceId?: string;
     continuationId?: string;
     permissionMode?: AssistantPermissionMode;
     userText: string;
@@ -443,8 +516,21 @@ export type AssistantSessionList = {
     sessions: AssistantSessionSummary[];
 };
 
+export type AssistantRequestStatus = "running" | "settled" | "not_found" | "unknown";
+
+export type SubmittedAssistantTurn = {
+    admitted: true;
+    sessionId: string;
+    turnId: string;
+    requestId: string;
+    submissionId?: number | null;
+    status: "running" | "settled";
+    record?: AgentTurnEnd | null;
+};
+
 export type AssistantHistory = {
     sessionId: string;
+    requestStatus?: AssistantRequestStatus;
     plan?: AssistantPlan | null;
     pausedTurnReason?: string | null;
     thinkingLevel?: AssistantThinkingLevel;
@@ -460,7 +546,9 @@ export type AssistantHistory = {
         /** 正在进行回合的思考片段，与流式推送的 reasoning_snapshot 同形。 */
         reasoning?: AssistantReasoningSegment[];
         /** 正在休眠等待用户确认的付费工具审批单。 */
-        pendingApprovals?: AssistantPendingApproval[] } | null;
+        pendingApprovals?: AssistantPendingApproval[];
+        /** 本轮已完成的外部 MCP 视觉工具缩略图（如本机软件窗口截图）。 */
+        toolPreviews?: AssistantToolVisualItem[]; } | null;
 };
 
 /** 撤销失败的机器可读原因，映射到卡片里的一句话。 */
@@ -556,7 +644,7 @@ export function agentAssistantFailureText(reason: string | undefined, fallback =
         case "provider_quota_exhausted":
             return "模型服务额度或余额不足，请检查账户余额后再试。";
         case "model_network_error":
-            return "无法连接模型服务。若开启了系统代理，可在「通用设置 → 网络代理」切为不使用代理后重试；已完成的改动会保留。";
+            return "无法连接模型服务。可在「通用设置 → 网络代理」检查代理设置（若代理软件开了 TUN 模式，请放行对应模型地址）后重试；已完成的改动会保留。";
         case "model_error":
         case "provider_error":
             return "模型没有完成回复。已经完成的操作会保留，请检查结果后再继续。";
@@ -586,6 +674,8 @@ export function agentAssistantFailureText(reason: string | undefined, fallback =
             return "压缩上下文失败，当前对话内容已保留，请稍后再试。";
         case "host_timeout":
             return "助手处理耗时过长，请稍后重新读取对话查看结果。";
+        case "invalid_reference":
+            return "引用到的素材无效或当前渠道暂不支持，请重新选择后再试。";
         case "agent_token_cannot_approve":
             return "该预算包或审批操作只能由当前用户在界面确认。";
         case "mandate_exhausted":

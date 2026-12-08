@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"qisitv/backend/internal/beeftv"
 	"qisitv/backend/internal/kernel"
 	"qisitv/backend/internal/model"
 	"qisitv/backend/internal/modelcatalog"
@@ -126,6 +127,13 @@ func ApplyAppFailureWrappers(err error, failure Failure) Failure {
 		}
 		failure.Category = CategorySubmissionUncertain
 		failure.Uncertain = true
+		var authErr *beeftv.MediaTaskAuthError
+		if errors.As(err, &authErr) {
+			failure.RequestID = firstNonEmpty(failure.RequestID, sanitizeDebugID(authErr.RequestID))
+			failure.Reason = authErr.Reason()
+			failure.Action = authErr.Action()
+			return failure
+		}
 		failure.Reason = "图片结果尚未确认，自动恢复已停止"
 		failure.Action = "请保留任务记录并联系支持查询结果，不要重复提交"
 		var preparation ImagePreparationError
@@ -146,7 +154,14 @@ func ApplyAppFailureWrappers(err error, failure Failure) Failure {
 	if errors.As(err, &unknown) {
 		failure.Category = CategorySubmissionUncertain
 		failure.Uncertain, failure.Retryable = true, false
-		failure.Reason, failure.Action = "", ""
+		var authErr *beeftv.MediaTaskAuthError
+		if errors.As(err, &authErr) {
+			failure.RequestID = firstNonEmpty(failure.RequestID, sanitizeDebugID(authErr.RequestID))
+			failure.Reason = authErr.Reason()
+			failure.Action = authErr.Action()
+		} else {
+			failure.Reason, failure.Action = "", ""
+		}
 		return failure
 	}
 	var download VideoDownloadError
@@ -436,48 +451,6 @@ func ProviderRequestKind(method string, path string) string {
 		return "repair"
 	}
 	return "create"
-}
-
-func PrepareBeefTVSeedanceReferencesForUser(ctx context.Context, userID string, input *Input, openResource func(userID, resourceID string) (*model.Resource, io.ReadCloser, error)) error {
-	if input == nil || input.Mode != "video" || !IsBeefTVSeedancePreuploadConfig(ctx, input.Config) {
-		return nil
-	}
-	return PrepareBeefTVVideoReferences(ctx, input.Config, input, func(kind string, media Media) ([]byte, string, bool, error) {
-		return ReadBeefTVSeedanceMedia(userID, kind, media, openResource)
-	})
-}
-
-func ReadBeefTVSeedanceMedia(userID string, kind string, media Media, openResource func(userID, resourceID string) (*model.Resource, io.ReadCloser, error)) ([]byte, string, bool, error) {
-	if SkipBeefTVSeedanceMedia(media) {
-		return nil, "", true, nil
-	}
-	if raw := firstNonEmpty(media.DataURL, media.URL); strings.HasPrefix(strings.TrimSpace(raw), "data:") {
-		mimeType, data, err := DecodeProviderDataURL(raw)
-		if err != nil {
-			return nil, "", false, err
-		}
-		return data, firstNonEmpty(media.MimeType, mimeType), false, nil
-	}
-	if !strings.HasPrefix(media.StorageKey, "resource:") {
-		return nil, "", true, nil
-	}
-	if media.Bytes > 0 {
-		if err := ValidateBeefTVSeedanceMediaSize(kind, media.Bytes); err != nil {
-			return nil, "", false, err
-		}
-	}
-	resourceID := strings.TrimPrefix(media.StorageKey, "resource:")
-	resource, body, err := openResource(userID, resourceID)
-	if err != nil {
-		return nil, "", false, fmt.Errorf("读取任务参考资源失败：%w", err)
-	}
-	defer body.Close()
-	limit := BeefTVSeedanceKindMaxBytes(kind)
-	data, err := io.ReadAll(io.LimitReader(body, limit+1))
-	if err != nil {
-		return nil, "", false, fmt.Errorf("读取任务参考资源失败：%w", err)
-	}
-	return data, firstNonEmpty(media.MimeType, resource.MimeType), false, nil
 }
 
 type localReferenceStoragePort struct {

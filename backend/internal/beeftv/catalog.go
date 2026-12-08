@@ -17,7 +17,7 @@ func applyCatalogSnapshot(store *workspace.ProviderConfig, baseURL string, model
 		return 0, false, nil
 	}
 	canonicalBase, hasCanonicalBase := channelurl.CanonicalBeefTVOrigin(baseURL)
-	return store.UpdateCatalog(authorizationID, func(config map[string]any) (string, error) {
+	return store.UpdateCatalog(authorizationID, func(config map[string]any) (workspace.CatalogDefaults, error) {
 		// Reconnecting replaces the official channel saved under the pre-rename ID.
 		channels := withoutLegacyOfficialChannel(config["channels"])
 		replaced := false
@@ -146,7 +146,7 @@ func applyCatalogSnapshot(store *workspace.ProviderConfig, baseURL string, model
 			channels = append([]any{entry}, channels...)
 		}
 		config["channels"] = channels
-		return "", nil
+		return workspace.CatalogDefaults{}, nil
 	})
 }
 
@@ -155,7 +155,7 @@ func clearBeefTVModels(store *workspace.ProviderConfig, baseURL string) (int64, 
 		return 0, false, nil
 	}
 	canonicalBase, hasCanonicalBase := channelurl.CanonicalBeefTVOrigin(baseURL)
-	return store.UpdateCatalog("", func(config map[string]any) (string, error) {
+	return store.UpdateCatalog("", func(config map[string]any) (workspace.CatalogDefaults, error) {
 		channels, _ := config["channels"].([]any)
 		for index, raw := range channels {
 			channel, ok := raw.(map[string]any)
@@ -172,7 +172,7 @@ func clearBeefTVModels(store *workspace.ProviderConfig, baseURL string) (int64, 
 			channels[index] = channel
 		}
 		config["channels"] = channels
-		return "", nil
+		return workspace.CatalogDefaults{}, nil
 	})
 }
 
@@ -184,7 +184,7 @@ func syncBeefTVBaseURL(store *workspace.ProviderConfig, baseURL string) (int64, 
 	if !ok {
 		return 0, false, nil
 	}
-	return store.UpdateCatalog("", func(config map[string]any) (string, error) {
+	return store.UpdateCatalog("", func(config map[string]any) (workspace.CatalogDefaults, error) {
 		channels, _ := config["channels"].([]any)
 		for index, raw := range channels {
 			channel, ok := raw.(map[string]any)
@@ -198,7 +198,7 @@ func syncBeefTVBaseURL(store *workspace.ProviderConfig, baseURL string) (int64, 
 			break
 		}
 		config["channels"] = channels
-		return "", nil
+		return workspace.CatalogDefaults{}, nil
 	})
 }
 
@@ -303,22 +303,32 @@ func catalogInputModalities(model CatalogModel, capability, protocol string) []s
 
 func catalogClearsGeneration(model CatalogModel) bool {
 	if model.MediaCapabilitiesVersion != "" && len(model.MediaCapabilities) > 0 {
-		if _, ok := model.MediaCapabilities["upscale"]; ok {
-			return true
-		}
-		if videoCap, ok := model.MediaCapabilities["video"]; ok && len(videoCap.Operations) > 0 {
-			onlyToolOps := true
-			for _, op := range videoCap.Operations {
-				switch strings.TrimSpace(op) {
-				case "subtitle_erase", "watermark_erase", "privacy_protect":
-				default:
-					onlyToolOps = false
-				}
-				if !onlyToolOps {
-					break
+		audioCap, hasAudio := model.MediaCapabilities["audio"]
+		videoCap, hasVideo := model.MediaCapabilities["video"]
+		_, hasUpscale := model.MediaCapabilities["upscale"]
+		hasAudioOps := hasAudio && len(audioCap.Operations) > 0
+		hasVideoOps := hasVideo && len(videoCap.Operations) > 0
+		if hasAudioOps || hasVideoOps || hasUpscale {
+			allDedicatedTools := true
+			if hasAudioOps {
+				for _, op := range audioCap.Operations {
+					switch strings.TrimSpace(op) {
+					case "stem_separation", "video_dubbing":
+					default:
+						allDedicatedTools = false
+					}
 				}
 			}
-			if onlyToolOps {
+			if hasVideoOps && allDedicatedTools {
+				for _, op := range videoCap.Operations {
+					switch strings.TrimSpace(op) {
+					case "subtitle_erase", "watermark_erase", "privacy_protect", "video_translation", "depth_capture":
+					default:
+						allDedicatedTools = false
+					}
+				}
+			}
+			if allDedicatedTools {
 				return true
 			}
 		}

@@ -5,6 +5,7 @@
 import type { TimelineClip, TimelineProject } from "@/types/timeline";
 import {
     assertCanonicalPlan,
+    effectiveClipSpeed,
     type CanonicalAudioClip,
     type CanonicalSegment,
     type CanonicalTimelinePlan,
@@ -155,6 +156,33 @@ function audioFadeFilter(clip: { fadeInMs?: number; fadeOutMs?: number; duration
     return filter;
 }
 
+function videoFadeFilter(fadeInMs: number, fadeOutMs: number, durationMs: number): string {
+    const duration = durationMs / 1000;
+    const fadeIn = Math.min(duration, Math.max(0, fadeInMs) / 1000);
+    const fadeOut = Math.min(duration, Math.max(0, fadeOutMs) / 1000);
+    let filter = "";
+    if (fadeIn > 0) filter += `,fade=t=in:st=0:d=${fadeIn}`;
+    if (fadeOut > 0) filter += `,fade=t=out:st=${duration - fadeOut}:d=${fadeOut}`;
+    return filter;
+}
+
+/** 拆解倍速到 FFmpeg 单段 atempo [0.5, 2.0] 串联链（与 Go editing.atempoFilterChain 同源）。 */
+export function atempoFilterChain(speed?: number): string {
+    let s = effectiveClipSpeed(speed);
+    if (Math.abs(s - 1) < 1e-6) return "";
+    let chain = "";
+    while (s > 2.0 + 1e-6) {
+        chain += ",atempo=2.000000";
+        s /= 2.0;
+    }
+    while (s < 0.5 - 1e-6) {
+        chain += ",atempo=0.500000";
+        s /= 0.5;
+    }
+    chain += `,atempo=${s.toFixed(6)}`;
+    return chain;
+}
+
 function fileForSource(sourceId: string | undefined, files: Map<string, string>): string {
     if (!sourceId || !files.has(sourceId)) throw new Error("找不到素材：" + (sourceId || ""));
     return files.get(sourceId)!;
@@ -176,18 +204,64 @@ function lowerGap(segment: CanonicalSegment, index: number, cfg: TimelineRenderC
     };
 }
 
-function lowerVisual(segment: CanonicalSegment, index: number, fileName: string, cfg: TimelineRenderContext): TimelineRenderStep {
-    const durationSec = segment.durationMs / 1000;
+type VisualSegmentRenderOpt = {
+    renderDurMs: number;
+    videoFadeInMs: number;
+    videoFadeOutMs: number;
+    tailExtendMs: number;
+};
+
+function lowerVisual(
+    segment: CanonicalSegment,
+    index: number,
+    fileName: string,
+    cfg: TimelineRenderContext,
+    opt: VisualSegmentRenderOpt,
+): TimelineRenderStep {
+    const renderDurMs = opt.renderDurMs;
+    const durationSec = renderDurMs / 1000;
     const output = `trim-${index}.mp4`;
     const volume = segment.volume ?? 1;
     const audioMap = segment.hasAudio && !segment.muted ? "0:a:0" : "1:a:0";
     const anullsrc = `anullsrc=r=${cfg.sampleRate}:cl=stereo`;
-    const args = segment.kind === "image"
-        ? ["-loop", "1", "-t", String(durationSec), "-i", fileName, "-f", "lavfi", "-i", anullsrc, "-map", "0:v:0", "-map", "1:a:0", "-t", String(durationSec), "-shortest"]
-        : ["-i", fileName, "-f", "lavfi", "-i", anullsrc, "-ss", String((segment.sourceStartMs || 0) / 1000), "-t", String(durationSec), "-map", "0:v:0", "-map", audioMap];
+    const speed = segment.kind === "video" ? effectiveClipSpeed(segment.speed) : 1;
+    const hasSpeed = segment.kind === "video" && Math.abs(speed - 1) > 1e-6;
+    const sourceStartSec = (segment.sourceStartMs || 0) / 1000;
+    const srcReadSec = durationSec * speed;
+
+    let args: string[];
+    let vf: string;
+    let af: string;
+    const vFade = videoFadeFilter(opt.videoFadeInMs, opt.videoFadeOutMs, renderDurMs);
+    const effFadeIn = Math.max(segment.fadeInMs || 0, opt.videoFadeInMs);
+    const effFadeOut = Math.max(segment.fadeOutMs || 0, opt.videoFadeOutMs);
+    const aFade = audioFadeFilter({ fadeInMs: effFadeIn, fadeOutMs: effFadeOut, durationMs: renderDurMs });
+
+    const needsFilterTrim = hasSpeed || opt.tailExtendMs > 0 || opt.videoFadeInMs > 0 || opt.videoFadeOutMs > 0;
+
+    if (segment.kind === "image") {
+        args = ["-loop", "1", "-t", String(durationSec), "-i", fileName, "-f", "lavfi", "-i", anullsrc, "-map", "0:v:0", "-map", "1:a:0", "-t", String(durationSec), "-shortest"];
+        vf = `scale=${cfg.width}:${cfg.height}:force_original_aspect_ratio=decrease,pad=${cfg.width}:${cfg.height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${cfg.fps}${vFade},format=yuv420p`;
+        af = `aresample=${cfg.sampleRate},aformat=channel_layouts=stereo,volume=${volume}${aFade},apad=whole_dur=${durationSec}`;
+    } else if (needsFilterTrim) {
+        const ptsExpr = hasSpeed ? `(PTS-STARTPTS)/${speed.toFixed(6)}` : "PTS-STARTPTS";
+        const tempo = hasSpeed ? atempoFilterChain(speed) : "";
+        args = ["-i", fileName, "-f", "lavfi", "-i", anullsrc, "-t", String(durationSec), "-map", "0:v:0", "-map", audioMap];
+        vf = `trim=start=${sourceStartSec}:duration=${srcReadSec},setpts=${ptsExpr},scale=${cfg.width}:${cfg.height}:force_original_aspect_ratio=decrease,pad=${cfg.width}:${cfg.height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${cfg.fps},tpad=stop_mode=clone:stop_duration=${durationSec},trim=duration=${durationSec}${vFade},format=yuv420p`;
+        if (segment.hasAudio && !segment.muted) {
+            af = `atrim=start=${sourceStartSec}:duration=${srcReadSec},asetpts=PTS-STARTPTS,aresample=${cfg.sampleRate},aformat=channel_layouts=stereo${tempo},volume=${volume}${aFade},apad=whole_dur=${durationSec},atrim=duration=${durationSec}`;
+        } else {
+            af = `aresample=${cfg.sampleRate},aformat=channel_layouts=stereo,volume=${volume}${aFade},apad=whole_dur=${durationSec},atrim=duration=${durationSec}`;
+        }
+    } else {
+        args = ["-i", fileName, "-f", "lavfi", "-i", anullsrc, "-ss", String(sourceStartSec), "-t", String(durationSec), "-map", "0:v:0", "-map", audioMap];
+        vf = `scale=${cfg.width}:${cfg.height}:force_original_aspect_ratio=decrease,pad=${cfg.width}:${cfg.height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${cfg.fps},format=yuv420p`;
+        af = `aresample=${cfg.sampleRate},aformat=channel_layouts=stereo,volume=${volume}${aFade},apad=whole_dur=${durationSec}`;
+    }
+
     args.push(
-        "-vf", `scale=${cfg.width}:${cfg.height}:force_original_aspect_ratio=decrease,pad=${cfg.width}:${cfg.height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${cfg.fps},format=yuv420p`,
-        "-af", `aresample=${cfg.sampleRate},aformat=channel_layouts=stereo,volume=${volume}${audioFadeFilter(segment)},apad=whole_dur=${durationSec}`,
+        "-vf", vf,
+        "-af", af,
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "128k", output,
     );
     return {
@@ -198,15 +272,70 @@ function lowerVisual(segment: CanonicalSegment, index: number, fileName: string,
     };
 }
 
+function lowerCrossfadeConcat(
+    plan: CanonicalTimelinePlan,
+    concatEntries: string[],
+    renderDursMs: number[],
+    output: string,
+    cfg: TimelineRenderContext,
+): TimelineRenderStep {
+    const args: string[] = [];
+    const filters: string[] = [];
+    concatEntries.forEach((entry, i) => {
+        const segDurSec = (renderDursMs[i] / 1000).toFixed(3);
+        args.push("-i", entry);
+        filters.push(`[${i}:v]format=yuv420p,fps=${cfg.fps},settb=1/${cfg.fps},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${segDurSec},trim=duration=${segDurSec}[v${i}]`);
+        filters.push(`[${i}:a]aresample=${cfg.sampleRate},aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,apad=whole_dur=${segDurSec},atrim=duration=${segDurSec}[a${i}]`);
+    });
+    let curV = "[v0]";
+    let curA = "[a0]";
+    let curDurMs = renderDursMs[0];
+    for (let i = 1; i < plan.segments.length; i++) {
+        const seg = plan.segments[i];
+        const outV = i === plan.segments.length - 1 ? "[vbase]" : `[vx${i}]`;
+        const outA = i === plan.segments.length - 1 ? "[abase]" : `[ax${i}]`;
+        if (seg.transitionIn?.type === "crossfade" && plan.segments[i - 1].kind !== "gap") {
+            const d = seg.transitionIn.durationMs;
+            const offsetSec = ((curDurMs - d) / 1000).toFixed(3);
+            const durSec = (d / 1000).toFixed(3);
+            filters.push(`${curV}[v${i}]xfade=transition=fade:duration=${durSec}:offset=${offsetSec},settb=1/${cfg.fps},setpts=PTS-STARTPTS${outV}`);
+            filters.push(`${curA}[a${i}]acrossfade=d=${durSec}:c1=tri:c2=tri${outA}`);
+            curDurMs = curDurMs + renderDursMs[i] - d;
+        } else {
+            const rawV = `[vcat${i}]`;
+            filters.push(`${curV}${curA}[v${i}][a${i}]concat=n=2:v=1:a=1${rawV}${outA}`);
+            filters.push(`${rawV}settb=1/${cfg.fps},setpts=PTS-STARTPTS${outV}`);
+            curDurMs += renderDursMs[i];
+        }
+        curV = outV;
+        curA = outA;
+    }
+    args.push(
+        "-filter_complex", filters.join(";"),
+        "-map", "[vbase]", "-map", "[abase]",
+        "-t", String(plan.durationMs / 1000),
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", output,
+    );
+    return {
+        kind: "concat",
+        output,
+        args,
+        description: "拼接视频轨与转场",
+    };
+}
+
 function lowerMix(plan: CanonicalTimelinePlan, concatOutput: string, files: Map<string, string>, audioClips: CanonicalAudioClip[], cfg: TimelineRenderContext): TimelineRenderStep {
     const durationSec = plan.durationMs / 1000;
     const args = ["-i", concatOutput];
     const filters = ["[0:a]apad[base]"];
     audioClips.forEach((clip, index) => {
         args.push("-i", fileForSource(clip.sourceId, files));
-        const duration = clip.durationMs / 1000;
+        const speed = effectiveClipSpeed(clip.speed);
+        const srcDuration = (clip.durationMs * speed) / 1000;
         const volume = clip.muted ? 0 : clip.volume ?? 1;
-        filters.push(`[${index + 1}:a]atrim=start=${(clip.sourceStartMs || 0) / 1000}:duration=${duration},asetpts=PTS-STARTPTS,aresample=${cfg.sampleRate},aformat=channel_layouts=stereo,volume=${volume}${audioFadeFilter(clip)},adelay=${clip.startMs}:all=1[a${index}]`);
+        const tempo = atempoFilterChain(speed);
+        filters.push(`[${index + 1}:a]atrim=start=${(clip.sourceStartMs || 0) / 1000}:duration=${srcDuration},asetpts=PTS-STARTPTS,aresample=${cfg.sampleRate},aformat=channel_layouts=stereo${tempo},volume=${volume}${audioFadeFilter(clip)},adelay=${clip.startMs}:all=1[a${index}]`);
     });
     filters.push(`[base]${audioClips.map((_, index) => `[a${index}]`).join("")}amix=inputs=${audioClips.length + 1}:normalize=0:duration=first[a]`);
     args.push("-filter_complex", filters.join(";"), "-map", "0:v:0", "-map", "[a]", "-t", String(durationSec), "-c:v", "copy", "-c:a", "aac", "-ar", String(cfg.sampleRate), "-ac", "2", "-movflags", "+faststart", "timeline-mixed.mp4");
@@ -224,26 +353,62 @@ export function lowerCanonicalPlan(plan: CanonicalTimelinePlan, sources: Timelin
     const steps: TimelineRenderStep[] = [];
     const concatEntries: string[] = [];
 
+    let hasCrossfade = false;
+    const tailExtendMs = plan.segments.map(() => 0);
+    const videoFadeInMs = plan.segments.map(() => 0);
+    const videoFadeOutMs = plan.segments.map(() => 0);
+    plan.segments.forEach((seg, i) => {
+        if (!seg.transitionIn) return;
+        const d = seg.transitionIn.durationMs;
+        if (seg.transitionIn.type === "crossfade") {
+            if (i > 0 && plan.segments[i - 1].kind !== "gap") {
+                hasCrossfade = true;
+                tailExtendMs[i - 1] = d;
+            }
+        } else if (seg.transitionIn.type === "dip_to_black") {
+            if (i > 0 && plan.segments[i - 1].kind !== "gap") {
+                const halfOut = Math.floor(d / 2);
+                const halfIn = d - halfOut;
+                videoFadeOutMs[i - 1] = Math.max(videoFadeOutMs[i - 1], halfOut);
+                videoFadeInMs[i] = Math.max(videoFadeInMs[i], halfIn);
+            } else {
+                videoFadeInMs[i] = Math.max(videoFadeInMs[i], d);
+            }
+        }
+    });
+
+    const renderDursMs: number[] = [];
     plan.segments.forEach((segment, index) => {
+        const renderDurMs = segment.durationMs + tailExtendMs[index];
+        renderDursMs.push(renderDurMs);
         if (segment.kind === "gap") {
             const step = lowerGap(segment, index, cfg);
             steps.push(step);
             concatEntries.push(step.output);
             return;
         }
-        const step = lowerVisual(segment, index, fileForSource(segment.sourceId, files), cfg);
+        const step = lowerVisual(segment, index, fileForSource(segment.sourceId, files), cfg, {
+            renderDurMs,
+            videoFadeInMs: videoFadeInMs[index],
+            videoFadeOutMs: videoFadeOutMs[index],
+            tailExtendMs: tailExtendMs[index],
+        });
         steps.push(step);
         concatEntries.push(step.output);
     });
 
     let concatOutput = "timeline-video.mp4";
     if (concatEntries.length) {
-        steps.push({
-            kind: "concat",
-            output: concatOutput,
-            args: ["-fflags", "+genpts", "-f", "concat", "-safe", "0", "-i", "concat.txt", "-c", "copy", "-movflags", "+faststart", concatOutput],
-            description: "拼接视频轨",
-        });
+        if (hasCrossfade) {
+            steps.push(lowerCrossfadeConcat(plan, concatEntries, renderDursMs, concatOutput, cfg));
+        } else {
+            steps.push({
+                kind: "concat",
+                output: concatOutput,
+                args: ["-fflags", "+genpts", "-f", "concat", "-safe", "0", "-i", "concat.txt", "-c", "copy", "-movflags", "+faststart", concatOutput],
+                description: "拼接视频轨",
+            });
+        }
     }
 
     const audioClips = plan.audio || [];

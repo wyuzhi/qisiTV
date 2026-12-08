@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { canvasNodeNeedsGenerationRecovery, carryGenerationRecoveryRestore, consumeGenerationRecoveryRestore, isGenerationRecoveryRestored, resetInterruptedGeneration } from "@/lib/canvas/canvas-project-generation";
+import { canvasNodeNeedsGenerationRecovery, carryGenerationRecoveryRestore, consumeGenerationRecoveryRestore, isGenerationRecoveryRestored, resetInterruptedGeneration, stampLoadingGenerationRecoveryRestore } from "@/lib/canvas/canvas-project-generation";
 import { normalizeCanvasMediaNodeSemanticsList } from "@/lib/canvas/canvas-node-semantics";
 import { mergeCanvasRefreshPatch } from "@/lib/canvas/canvas-patch-merge";
 import { proposalCanvasContent } from "@/pages/canvas/canvas-assistant-proposal-snapshot";
@@ -110,4 +110,28 @@ for (const [label, replacement] of [
     expect(carryGenerationRecoveryRestore(live, restored)).toBe(live);
     expect(isGenerationRecoveryRestored(live[0])).toBe(false);
     expect(isGenerationRecoveryRestored(restored[0])).toBe(true);
+});
+
+test("SSE-delivered loading generation nodes are stamped only when carrying a durable task ID", () => {
+    const incoming = [
+        node("sse-loading-video", { status: "loading", taskId: "task-sse-1", taskStatus: "running" }),
+        node("sse-continuation-video", {
+            status: "loading",
+            agentGenerationContinuation: { id: "cont-1", taskId: "task-cont-1", status: "pending" },
+        }),
+        node("local-loading-no-ids", { status: "loading" }),
+        node("local-loading-op-only", { status: "loading", taskClientOperationId: "local-op-only" }),
+        node("sse-done-image", { status: "success", taskId: "task-sse-2", content: "/api/resources/r1/file" }),
+    ];
+    const stamped = stampLoadingGenerationRecoveryRestore(incoming);
+    expect(isGenerationRecoveryRestored(stamped[0]!)).toBe(true);
+    expect(isGenerationRecoveryRestored(stamped[1]!)).toBe(true);
+    expect(isGenerationRecoveryRestored(stamped[2]!)).toBe(false);
+    expect(isGenerationRecoveryRestored(stamped[3]!)).toBe(false);
+    expect(isGenerationRecoveryRestored(stamped[4]!)).toBe(false);
+    // Survives 3-way merge carry-over and is cleared once consumed by recoverLateNodes.
+    const carried = carryGenerationRecoveryRestore([{ ...incoming[0]! }], stamped);
+    expect(isGenerationRecoveryRestored(carried[0]!)).toBe(true);
+    consumeGenerationRecoveryRestore(carried);
+    expect(isGenerationRecoveryRestored(carried[0]!)).toBe(false);
 });

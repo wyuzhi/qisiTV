@@ -266,21 +266,106 @@ func registerAssistantMandateRoutes(
 				return
 			}
 		}
-		if existing, lookupErr := operations.LookupToolApprovalInTx(svc.Database(), c.GetString("agentUserId"), proposalID); lookupErr == nil && existing != nil && strings.TrimSpace(existing.CanvasID) != "" {
-			if _, allowed := requireOwnedCanvas(c, existing.CanvasID); !allowed {
-				return
-			}
-		}
+		userID := c.GetString("agentUserId")
 		approvedBy := "ui"
 		if identity := strings.TrimSpace(c.GetString("agentIdentity")); identity == "owner" {
 			approvedBy = "owner-cli"
+		}
+		existingApproval, lookupApprovalErr := operations.LookupToolApprovalInTx(svc.Database(), userID, proposalID)
+		if lookupApprovalErr == nil && existingApproval != nil {
+			if strings.TrimSpace(existingApproval.CanvasID) != "" {
+				if _, allowed := requireOwnedCanvas(c, existingApproval.CanvasID); !allowed {
+					return
+				}
+			}
+		} else if lookupApprovalErr == nil {
+			if existingOrder, orderErr := operations.LookupGenerationOrderInTx(svc.Database(), userID, proposalID); orderErr == nil && existingOrder != nil {
+				if strings.TrimSpace(existingOrder.CanvasID) != "" {
+					if _, allowed := requireOwnedCanvas(c, existingOrder.CanvasID); !allowed {
+						return
+					}
+				}
+				decision := strings.ToLower(strings.TrimSpace(payload.Decision))
+				switch decision {
+				case "reject":
+					var dismissed *operations.GenerationOrder
+					err := svc.Database().Transaction(func(tx *gorm.DB) error {
+						out, dErr := operations.DismissGenerationOrderInTx(tx, userID, proposalID, payload.Reason)
+						if dErr != nil {
+							return dErr
+						}
+						dismissed = out
+						return nil
+					})
+					if err != nil {
+						failAssistantProposal(c, err)
+						return
+					}
+					projected := operations.ProjectGenerationOrderAsToolApproval(*dismissed)
+					ok(c, gin.H{
+						"approval": projected,
+						"signaled": true,
+					})
+					return
+				case "approve":
+					var genResult any
+					var approveErr error
+					if existingOrder.Status == operations.GenerationOrderSubmitted {
+						genResult = operations.SubmittedOrderResponse(existingOrder)
+					} else if payload.CreateMandate != nil && strings.TrimSpace(existingOrder.SourceTurnID) != "" && approvedBy == "ui" {
+						var targets []operations.GenerationTarget
+						if len(existingOrder.ProductionNodeIDs) > 0 {
+							targets = existingOrder.Targets
+						}
+						genResult, approveErr = svc.ConfirmAssistantProduction(userID, existingOrder.SourceTurnID, app.AssistantProductionConfirmation{
+							CanvasID:      existingOrder.CanvasID,
+							ProposalID:    existingOrder.ProposalID,
+							Kind:          existingOrder.Kind,
+							NodeIDs:       existingOrder.NodeIDs,
+							Targets:       targets,
+							ContinuePlan:  len(existingOrder.ProductionNodeIDs) > 0,
+							Regenerate:    existingOrder.Regenerate,
+							CreateMandate: payload.CreateMandate,
+						})
+					} else {
+						genResult, approveErr = svc.ApproveGenerationOrder(userID, proposalID, approvedBy)
+					}
+					if approveErr != nil {
+						failAssistantProposal(c, approveErr)
+						return
+					}
+					updatedOrder, _ := operations.LookupGenerationOrderInTx(svc.Database(), userID, proposalID)
+					if updatedOrder == nil {
+						copyOrder := *existingOrder
+						copyOrder.Status = operations.GenerationOrderSubmitted
+						copyOrder.ApprovedBy = approvedBy
+						updatedOrder = &copyOrder
+					}
+					projected := operations.ProjectGenerationOrderAsToolApproval(*updatedOrder)
+					resp := gin.H{
+						"approval":   projected,
+						"signaled":   true,
+						"generation": genResult,
+					}
+					if resultMap, okMap := genResult.(map[string]any); okMap {
+						if mandateVal, hasMandate := resultMap["mandate"]; hasMandate {
+							resp["mandate"] = mandateVal
+						}
+					}
+					ok(c, resp)
+					return
+				default:
+					failAssistantProposal(c, operations.InvalidArg("invalid_decision", "审批决定必须是 approve 或 reject"))
+					return
+				}
+			}
 		}
 		var decided *operations.ToolApprovalRecord
 		var createdMandate *model.AssistantProductionMandate
 		err := svc.Database().Transaction(func(tx *gorm.DB) error {
 			rec, m, decErr := operations.DecideToolApprovalInTx(
 				tx,
-				c.GetString("agentUserId"),
+				userID,
 				proposalID,
 				payload.Decision,
 				approvedBy,

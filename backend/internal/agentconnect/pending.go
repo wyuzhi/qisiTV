@@ -42,7 +42,7 @@ func RetryStaleOneClickCredentials(clients Registry, dataDir string) error {
 	if err != nil {
 		return nil
 	}
-	for _, kind := range []agentops.ClientKind{agentops.ClientKindClaude, agentops.ClientKindCodex} {
+	for _, kind := range SupportedKinds() {
 		current := state.Integrations[string(kind)].ClientID
 		for _, item := range items {
 			if item.Kind != kind || !IsIntegrationOrigin(kind, item.Origin) || item.ID == current {

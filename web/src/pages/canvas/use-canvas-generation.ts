@@ -5,6 +5,7 @@ import { startOperation } from "@/stores/use-operation-progress";
 
 import { canCanvasNodeAcceptGenerationTask, generationTaskNodeId } from "@/lib/canvas/canvas-generation-task-sync";
 import { triggerAutoDownloadForCompletedTask } from "@/lib/auto-download-preference";
+import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
 import { canRecoverTaskOutcome, notChargedTaskOutcome, readTaskOutcome, submissionUnknownTaskOutcome } from "@/lib/task-outcome";
 import { canvasNodeResourceId } from "@/lib/canvas/canvas-resource-id";
 import { bindBackendCanvasGenerationResult, CanvasGenerationDurableAckError, CanvasGenerationMaterializationError, CanvasGenerationOutputMissingError } from "@/services/canvas-generation-consumer";
@@ -347,7 +348,7 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
                 });
                 if (!isCurrentCanvas()) throw new DOMException("The canvas operation was abandoned", "AbortError");
                 const boundNode = nodesRef.current.find((node) => node.id === nodeId);
-                if (boundNode && (boundNode.type === CanvasNodeType.Image || boundNode.type === CanvasNodeType.Video || boundNode.type === CanvasNodeType.Audio) && boundNode.metadata?.content) {
+                if (boundNode && (boundNode.type === CanvasNodeType.Image || boundNode.type === CanvasNodeType.Video || boundNode.type === CanvasNodeType.Audio) && boundNode.metadata?.content && !useWorkspaceSettingsStore.getState().backendAutoDownload) {
                     const outputIdx = boundNode.metadata?.taskOutputIndex;
                     const downloadTaskId = typeof outputIdx === "number" && outputIdx > 0 ? `${task.id}:${outputIdx}` : task.id;
                     const mediaType = boundNode.type === CanvasNodeType.Video ? "video" : boundNode.type === CanvasNodeType.Audio ? "audio" : "image";
@@ -550,6 +551,7 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
                                                             }
                                                           : {
                                                                 generationSubmissionState: undefined,
+                                                                taskClientOperationId: undefined,
                                                                 taskOutcome: notChargedTaskOutcome(),
                                                                 taskStage: undefined,
                                                                 errorDetails: "上次提交没有找到，可以重新生成",
@@ -736,18 +738,23 @@ export function useCanvasGeneration({ projectId, domainProjectId, projectLoaded,
             let changed = false;
             const next = current.map((node) => {
                 const metadata = node.metadata;
-                if (!metadata || metadata.status !== NODE_STATUS_LOADING || metadata.content || metadata.taskId || metadata.taskClientOperationId || metadata.agentGenerationContinuation?.status === "pending" || generationRequestsRef.current.has(node.id)) return node;
+                if (!metadata || metadata.content || metadata.taskId || metadata.taskClientOperationId || metadata.agentGenerationContinuation?.status === "pending" || generationRequestsRef.current.has(node.id)) return node;
+                const staleNotChargedSubmission = metadata.status === NODE_STATUS_ERROR
+                    && readTaskOutcome(metadata.taskOutcome)?.reason === "not_charged"
+                    && Boolean(metadata.generationSubmissionState);
+                if (metadata.status !== NODE_STATUS_LOADING && !staleNotChargedSubmission) return node;
                 changed = true;
                 return {
                     ...node,
                     metadata: {
                         ...metadata,
                         status: NODE_STATUS_ERROR,
+                        generationSubmissionState: undefined,
                         taskOutcome: notChargedTaskOutcome(),
                         taskStatus: "failed" as const,
                         taskStage: undefined,
                         taskUpdatedAt: new Date().toISOString(),
-                        errorDetails: INTERRUPTED_GENERATION_DETAILS,
+                        errorDetails: staleNotChargedSubmission ? (metadata.errorDetails || INTERRUPTED_GENERATION_DETAILS) : INTERRUPTED_GENERATION_DETAILS,
                     },
                 };
             });

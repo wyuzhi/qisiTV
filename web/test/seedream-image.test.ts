@@ -46,6 +46,13 @@ describe("Seedream model capabilities", () => {
         const wire = backendProviderConfig(config);
         expect(wire.seedreamMode).toBe("layers");
         expect(wire.seedreamOutputFormat).toBe("png");
+        const mixedFormats = { ...config, outputFormat: "png", seedreamOutputFormat: "jpeg" };
+        const seedreamWire = backendProviderConfig(mixedFormats);
+        expect(seedreamWire.outputFormat).toBeUndefined();
+        expect(seedreamWire.seedreamOutputFormat).toBe("jpeg");
+        const gptWire = backendProviderConfig({ ...mixedFormats, model: "gpt-image-2" });
+        expect(gptWire.outputFormat).toBe("png");
+        expect(gptWire.seedreamOutputFormat).toBeUndefined();
         expect(wire.seedreamWatermark).toBe("false");
         expect(backendProviderConfig({ ...defaultConfig, model: "dola-seedream-5-0-pro-260628", seedreamWatermark: undefined }).seedreamWatermark).toBe("false");
         expect(backendProviderConfig({ ...defaultConfig, model: "dola-seedream-5-0-pro-260628", seedreamWatermark: "true" }).seedreamWatermark).toBe("true");

@@ -32,9 +32,8 @@ import { beefTVConnectionLabel, type BeefTVConnectionSummary } from "@/services/
 import { useBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
 import { BeefTVConnectionActions } from "@/components/beeftv-connection-actions";
 export { BeefTVConnectionActions } from "@/components/beeftv-connection-actions";
-import { mergeManagedBeefTVCatalog, withChannels } from "@/lib/managed-beeftv-catalog";
-export { mergeManagedBeefTVCatalog, shouldRefreshBeefTVCatalog, withChannels } from "@/lib/managed-beeftv-catalog";
-import { recordChannelDelete, recordChannelDeleteConfirmOpen } from "./model-settings-diagnostics";
+import { canAdoptManagedMediaReview, mergeManagedBeefTVCatalog, withChannels } from "@/lib/managed-beeftv-catalog";
+export { canAdoptManagedMediaReview, mergeManagedBeefTVCatalog, shouldRefreshBeefTVCatalog, withChannels } from "@/lib/managed-beeftv-catalog";
 
 import "./channel-settings-editor.css";
 
@@ -42,9 +41,10 @@ type UserChannelConnection = "openai" | "gemini" | "likeai";
 type ChannelSettingsPaneProps = {
     onOpenDiagnostics?: () => void;
     onOpenModels?: () => void;
+    embedded?: boolean;
 };
 
-export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: ChannelSettingsPaneProps) {
+export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded = false }: ChannelSettingsPaneProps) {
     const { message } = App.useApp();
     const config = useConfigStore((state) => state.config);
     const replaceConfig = useConfigStore((state) => state.replaceConfig);
@@ -155,7 +155,6 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
             const saved = getModelConfigPersistenceState();
             if (saved.status === "error" || saved.dirty) throw new Error(saved.error || "删除尚未保存");
             setDeleteFailures((items) => { const next = { ...items }; delete next[id]; return next; });
-            recordChannelDelete({ scope: channel?.scope, before: latest.channels.length, after: next.channels.length });
             message.success("渠道已删除并保存");
         } catch (error) {
             const detail = error instanceof Error ? error.message : "保存失败";
@@ -177,6 +176,8 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
             return;
         }
         setChannelLoading(channel.id, true);
+        const beforeMediaReview = useConfigStore.getState().config.mediaReviewModel;
+        const hadUnsavedLocalEdit = getModelConfigPersistenceState().dirty;
         const request = requests.current.start(channel.id);
         try {
             const result = await fetchChannelModels(channel, true, request.signal);
@@ -196,8 +197,21 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                 const server = await getLocalModelConfig();
                 if (!requests.current.current(channel.id, request)) return;
                 const current = useConfigStore.getState().config;
+                const persistence = getModelConfigPersistenceState();
                 const nextConfig = localWorkspaceConfig(normalizeConfigSnapshot({
-                    config: mergeManagedBeefTVCatalog(current, server.config),
+                    config: mergeManagedBeefTVCatalog(
+                        current,
+                        server.config,
+                        false,
+                        canAdoptManagedMediaReview({
+                            beforeMediaReview,
+                            currentMediaReview: current.mediaReviewModel,
+                            hadUnsavedLocalEdit,
+                            isDirty: persistence.dirty,
+                            serverRevision: server.revision,
+                            localRevision: persistence.revision,
+                        }),
+                    ),
                 }).config);
                 withoutModelConfigAutosave(() => {
                     replaceConfig(nextConfig);
@@ -230,6 +244,8 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
             return;
         }
         setChannelLoading("all", true);
+        const beforeMediaReview = useConfigStore.getState().config.mediaReviewModel;
+        const hadUnsavedLocalEdit = getModelConfigPersistenceState().dirty;
         const batch = new Map<string, AbortController>();
         try {
             const results = await Promise.all(
@@ -261,6 +277,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                 const refreshedManagedBeefTV = localMode && successful.some((item) => isBuiltinBeefTVChannel(item.channel));
                 const server = refreshedManagedBeefTV ? await getLocalModelConfig() : null;
                 const current = useConfigStore.getState().config;
+                const persistence = getModelConfigPersistenceState();
                 const nextChannels = current.channels.map((channel) => {
                     if (refreshedManagedBeefTV && isBuiltinBeefTVChannel(channel)) return channel;
                     const fetched = resultMap.get(channel.id);
@@ -269,7 +286,19 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                 const updated = withChannels(current, nextChannels);
                 if (server) {
                     const nextConfig = localWorkspaceConfig(normalizeConfigSnapshot({
-                        config: mergeManagedBeefTVCatalog(updated, server.config),
+                        config: mergeManagedBeefTVCatalog(
+                            updated,
+                            server.config,
+                            false,
+                            canAdoptManagedMediaReview({
+                                beforeMediaReview,
+                                currentMediaReview: updated.mediaReviewModel,
+                                hadUnsavedLocalEdit,
+                                isDirty: persistence.dirty,
+                                serverRevision: server.revision,
+                                localRevision: persistence.revision,
+                            }),
+                        ),
                     }).config);
                     const onlyManagedRefreshed = successful.every((item) => isBuiltinBeefTVChannel(item.channel));
                     if (onlyManagedRefreshed) {
@@ -306,21 +335,39 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
     return (
         <Form layout="vertical" requiredMark={false}>
             {Object.entries(deleteFailures).map(([id, detail]) => <Alert key={id} type="error" showIcon title={detail} action={<Button onClick={() => void deleteChannel(id)}>重试删除</Button>} />)}
-            <PageHeader
-                title={localMode ? "本地模型渠道" : "个人渠道"}
-                actions={(
-                    <div className="settings-pane-header-actions flex w-full gap-2 sm:w-auto sm:shrink-0">
-                    {onOpenDiagnostics ? <Button className="h-10 flex-1 sm:h-8 sm:flex-none" icon={<Bug className="size-4" />} onClick={onOpenDiagnostics}>问题诊断</Button> : null}
-                    <Button className="h-10 flex-1 sm:h-8 sm:flex-none" icon={<RefreshCw className="size-4" />} loading={loadingChannelIds.includes("all")} disabled={loadingChannelIds.some((id) => id !== "all") || !userChannels.some(channel => !isTopazUpscaleChannel(channel))} onClick={() => void refreshAllModels()}>
-                        拉取全部渠道模型
-                    </Button>
-                    <Button type="primary" className="relative h-10 flex-1 sm:h-8 sm:flex-none" icon={<Plus className="size-4" />} title={newPartnerTitle} onClick={addChannel}>
-                        添加模型服务
-                        {newPartners.length > 0 ? <span className="settings-partner-new-dot" aria-hidden="true" /> : null}
-                    </Button>
+            {embedded ? (
+                <div className="account-embedded-section-bar">
+                    <div>
+                        <h3>{localMode ? "模型渠道" : "个人渠道"}</h3>
+                        <p>管理官方算力与自定义 API 模型渠道</p>
                     </div>
-                )}
-            />
+                    <div className="settings-pane-header-actions flex w-full gap-2 sm:w-auto sm:shrink-0">
+                        <Button className="h-10 flex-1 sm:h-8 sm:flex-none" icon={<RefreshCw className="size-4" />} loading={loadingChannelIds.includes("all")} disabled={loadingChannelIds.some((id) => id !== "all") || !userChannels.some(channel => !isTopazUpscaleChannel(channel))} onClick={() => void refreshAllModels()}>
+                            拉取全部渠道模型
+                        </Button>
+                        <Button type="primary" className="relative h-10 flex-1 sm:h-8 sm:flex-none" icon={<Plus className="size-4" />} title={newPartnerTitle} onClick={addChannel}>
+                            添加模型服务
+                            {newPartners.length > 0 ? <span className="settings-partner-new-dot" aria-hidden="true" /> : null}
+                        </Button>
+                    </div>
+                </div>
+            ) : (
+                <PageHeader
+                    title={localMode ? "本地模型渠道" : "个人渠道"}
+                    actions={(
+                        <div className="settings-pane-header-actions flex w-full gap-2 sm:w-auto sm:shrink-0">
+                        {onOpenDiagnostics ? <Button className="h-10 flex-1 sm:h-8 sm:flex-none" icon={<Bug className="size-4" />} onClick={onOpenDiagnostics}>问题诊断</Button> : null}
+                        <Button className="h-10 flex-1 sm:h-8 sm:flex-none" icon={<RefreshCw className="size-4" />} loading={loadingChannelIds.includes("all")} disabled={loadingChannelIds.some((id) => id !== "all") || !userChannels.some(channel => !isTopazUpscaleChannel(channel))} onClick={() => void refreshAllModels()}>
+                            拉取全部渠道模型
+                        </Button>
+                        <Button type="primary" className="relative h-10 flex-1 sm:h-8 sm:flex-none" icon={<Plus className="size-4" />} title={newPartnerTitle} onClick={addChannel}>
+                            添加模型服务
+                            {newPartners.length > 0 ? <span className="settings-partner-new-dot" aria-hidden="true" /> : null}
+                        </Button>
+                        </div>
+                    )}
+                />
+            )}
             {!isBrowserWorkspace() && !config.channels.some(isBuiltinBeefTVChannel) ? <details className="settings-section mb-3">
                 <summary className="cursor-pointer text-sm font-medium">可选：连接 Topaz 算力</summary>
                 <p className="my-3 text-xs text-foreground/55">Topaz 使用独立的第三方算力服务。仅在你需要 Topaz 时授权连接，费用由该服务结算；qisi API 与 LikeAI 的配置不受影响。</p>
@@ -399,7 +446,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels }: Channel
                                             编辑
                                         </Button>
                                         {!builtinBeefTV ? (
-                                            <Popconfirm classNames={{ root: "model-channel-delete-confirm" }} title="删除个人模型渠道？" description="该渠道关联的模型选择会同时移除。" okText="删除" cancelText="取消" okButtonProps={{ danger: true }} onOpenChange={recordChannelDeleteConfirmOpen} onConfirm={() => deleteChannel(channel.id)}>
+                                            <Popconfirm classNames={{ root: "model-channel-delete-confirm" }} title="删除个人模型渠道？" description="该渠道关联的模型选择会同时移除。" okText="删除" cancelText="取消" okButtonProps={{ danger: true }} onConfirm={() => deleteChannel(channel.id)}>
                                                     <Button
                                                         title="删除渠道"
                                                         className="size-10 p-0 sm:size-8"

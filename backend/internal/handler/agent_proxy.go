@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 
 	"qisitv/backend/internal/agentops"
 	"qisitv/backend/internal/app"
@@ -47,6 +48,12 @@ const agentProxyMaxBody = 64 << 10
 
 // agentProductionConfirmMaxBody 放宽整片制作确认请求体上限，支持任意大批量生成方案。
 const agentProductionConfirmMaxBody = 8 << 20
+
+// agentAssistantTurnMaxBody 放宽创作助手对话回合请求体上限，支持整集剧本与完整制作指令，同时防止异常大包耗尽本机内存。
+const agentAssistantTurnMaxBody = 8 << 20
+
+// maxHostJSONBytes 限制从本机助手宿主读取单个 JSON 响应的上限（覆盖 /history 与回放长提示词的 /turns）。
+const maxHostJSONBytes = 32 << 20
 
 // hostStartGrace 是宿主从拉起到健康的宽限期：这段时间里状态是「正在启动」而不是「不可达」。
 const hostStartGrace = 20 * time.Second
@@ -98,7 +105,7 @@ func readAssistantBodyLimit[T any](c *gin.Context, shape T, maxBytes int64) ([]b
 		return nil, shape, false
 	}
 	if int64(len(body)) > maxBytes {
-		fail(c, http.StatusRequestEntityTooLarge, app.BadAuthRequest("请求体超过限制"))
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"code": http.StatusRequestEntityTooLarge, "reason": "body_too_large", "msg": "请求体超过限制"})
 		return nil, shape, false
 	}
 	if len(strings.TrimSpace(string(body))) == 0 {
@@ -113,7 +120,11 @@ func readAssistantBodyLimit[T any](c *gin.Context, shape T, maxBytes int64) ([]b
 
 // RegisterAgentProxyRoutes 让浏览器通过同源后端使用内置创作助手：
 // 页面只发业务消息，宿主凭据由后端注入；宿主不可用时返回明确状态而不是空回复。
-func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *agentops.ClientRegistry, ui *uiSessionStore, host *assistantruntime.Host) {
+func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *agentops.ClientRegistry, ui *uiSessionStore, host *assistantruntime.Host, readDBs ...*gorm.DB) {
+	var summaryReadDB *gorm.DB
+	if len(readDBs) > 0 && readDBs[0] != nil {
+		summaryReadDB = readDBs[0]
+	}
 	client := assistantChatClient(host, assistantChatHeaderTimeout)
 	registerAssistantRuntimeRoutes(r, svc, host)
 
@@ -147,7 +158,18 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 	// 助手行为设置改变脚本确认方式，写入必须与助手入口共用同一套身份与只读校验。
 	RegisterAssistantSettingsRoutes(r, svc, guard)
 	// 内置助手直连的外部 MCP 服务配置（经 @earendil-works/pi-mcp 接入）。
-	RegisterAssistantMCPRoutes(r, svc, host, guard)
+	RegisterAssistantMCPRoutes(r, svc, host, func(c *gin.Context) bool {
+		if !guard(c, false) {
+			return false
+		}
+		// Server profiles can launch local processes and hold service credentials.
+		// Only the interactive workspace UI may view or administer them.
+		if strings.TrimSpace(c.GetHeader("X-Beeftv-Client")) != "" {
+			c.JSON(http.StatusForbidden, gin.H{"code": http.StatusForbidden, "reason": "ui_session_required", "msg": "请通过 qisiTV 界面管理助手的 MCP 服务"})
+			return false
+		}
+		return true
+	})
 
 	hostOpsURL := assistantHostOpsURL
 	launchToken := assistantLaunchToken
@@ -282,7 +304,11 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 			return
 		}
 		defer resp.Body.Close()
-		payload, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		payload, _ := io.ReadAll(io.LimitReader(resp.Body, maxHostJSONBytes+1))
+		if int64(len(payload)) > maxHostJSONBytes {
+			fail(c, http.StatusBadGateway, app.BadAuthRequest("宿主返回数据过大，请新建对话或精简历史后重试"))
+			return
+		}
 		var decoded any
 		if err := json.Unmarshal(payload, &decoded); err != nil {
 			fail(c, http.StatusBadGateway, app.BadAuthRequest("宿主返回的不是合法 JSON"))
@@ -495,6 +521,160 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 		hostJSON(c, http.MethodDelete, "/sessions", body)
 	})
 
+	r.GET("/assistant/active-summary", func(c *gin.Context) {
+		if !guard(c, false) {
+			return
+		}
+		userID := c.GetString("agentUserId")
+		type activeSessionSummary struct {
+			CanvasID             string         `json:"canvasId"`
+			SessionID            string         `json:"sessionId,omitempty"`
+			TurnID               string         `json:"turnId,omitempty"`
+			Busy                 bool           `json:"busy"`
+			Phase                string         `json:"phase"`
+			Lifecycle            map[string]any `json:"lifecycle,omitempty"`
+			ParkedCount          int            `json:"parkedCount,omitempty"`
+			PendingApprovalCount int            `json:"pendingApprovalCount,omitempty"`
+		}
+		sessions := make([]activeSessionSummary, 0)
+		approvals := make([]operations.ToolApprovalRecord, 0)
+		activeTasks := make([]operations.ActiveCanvasTaskCount, 0)
+		canvasSvc := svc.CanvasService()
+		if canvasSvc == nil {
+			ok(c, gin.H{
+				"sessions":         sessions,
+				"pendingApprovals": approvals,
+				"activeTasks":      activeTasks,
+			})
+			return
+		}
+		type ownedCanvasMeta struct {
+			ok  bool
+			rev int64
+		}
+		ownedCache := map[string]ownedCanvasMeta{}
+		lookupOwnedCanvas := func(cid string) (int64, bool) {
+			if meta, seen := ownedCache[cid]; seen {
+				return meta.rev, meta.ok
+			}
+			rev, ownErr := canvasSvc.UserCanvasProjectRevision(userID, cid)
+			meta := ownedCanvasMeta{ok: ownErr == nil, rev: rev}
+			ownedCache[cid] = meta
+			return meta.rev, meta.ok
+		}
+		isOwnedCanvas := func(cid string) bool {
+			_, owned := lookupOwnedCanvas(cid)
+			return owned
+		}
+		byCanvas := map[string]int{}
+		hostReachable := true
+		if host != nil && host.State().Running {
+			hostReachable = false
+			if upstream, err := host.NewChildRequest(c.Request.Context(), http.MethodGet, "/active-summary", nil); err == nil {
+				if resp, err := agentHostClient(host, 2*time.Second).Do(upstream); err == nil {
+					defer resp.Body.Close()
+					if resp.StatusCode/100 == 2 {
+						var decoded struct {
+							Sessions []activeSessionSummary `json:"sessions"`
+						}
+						if payload, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20)); readErr == nil && json.Unmarshal(payload, &decoded) == nil {
+							hostReachable = true
+							for _, item := range decoded.Sessions {
+								cid := strings.TrimSpace(item.CanvasID)
+								if cid == "" || !item.Busy || !isOwnedCanvas(cid) {
+									continue
+								}
+								item.CanvasID = cid
+								byCanvas[cid] = len(sessions)
+								sessions = append(sessions, item)
+							}
+						}
+					}
+				}
+			}
+		}
+		db := summaryReadDB
+		if db == nil {
+			db = svc.Database()
+		}
+		projectsFingerprint := ""
+		if db != nil {
+			seenApprovalIDs := map[string]bool{}
+			approvalCounts := map[string]int{}
+			recordPendingApproval := func(ap operations.ToolApprovalRecord) {
+				pid := strings.TrimSpace(ap.ProposalID)
+				if pid == "" || seenApprovalIDs[pid] {
+					return
+				}
+				seenApprovalIDs[pid] = true
+				approvals = append(approvals, ap)
+				cid := strings.TrimSpace(ap.CanvasID)
+				if cid == "" {
+					return
+				}
+				approvalCounts[cid]++
+				if idx, exists := byCanvas[cid]; exists {
+					sessions[idx].PendingApprovalCount = approvalCounts[cid]
+					sessions[idx].Phase = "approval"
+					sessions[idx].Busy = true
+				} else {
+					byCanvas[cid] = len(sessions)
+					sessions = append(sessions, activeSessionSummary{
+						CanvasID:             cid,
+						SessionID:            ap.SessionID,
+						TurnID:               ap.TurnID,
+						Busy:                 true,
+						Phase:                "approval",
+						PendingApprovalCount: approvalCounts[cid],
+					})
+				}
+			}
+			if list, err := operations.ListPendingToolApprovalsInTx(db, userID, "", ""); err == nil && len(list) > 0 {
+				for _, ap := range list {
+					cid := strings.TrimSpace(ap.CanvasID)
+					if cid != "" && !isOwnedCanvas(cid) {
+						continue
+					}
+					recordPendingApproval(ap)
+				}
+			}
+			if orders, err := operations.ListPendingGenerationOrdersInTx(db, userID, ""); err == nil && len(orders) > 0 {
+				for _, order := range orders {
+					cid := strings.TrimSpace(order.CanvasID)
+					if cid == "" {
+						continue
+					}
+					liveRev, owned := lookupOwnedCanvas(cid)
+					if !owned {
+						continue
+					}
+					if order.CanvasRevision > 0 && liveRev > 0 && order.CanvasRevision != liveRev {
+						continue
+					}
+					recordPendingApproval(operations.ProjectGenerationOrderAsToolApproval(order))
+				}
+			}
+			if taskCounts, err := operations.ListActiveCanvasTaskCountsInTx(db, userID); err == nil && len(taskCounts) > 0 {
+				for _, entry := range taskCounts {
+					if entry.CanvasID == "" || entry.TotalCount <= 0 || !isOwnedCanvas(entry.CanvasID) {
+						continue
+					}
+					activeTasks = append(activeTasks, entry)
+				}
+			}
+			if fp, err := operations.CanvasProjectsFingerprintInTx(db, userID); err == nil {
+				projectsFingerprint = fp
+			}
+		}
+		ok(c, gin.H{
+			"sessions":            sessions,
+			"pendingApprovals":    approvals,
+			"activeTasks":         activeTasks,
+			"hostReachable":       hostReachable,
+			"projectsFingerprint": projectsFingerprint,
+		})
+	})
+
 	r.GET("/assistant/history", func(c *gin.Context) {
 		if !guard(c, false) {
 			return
@@ -506,6 +686,13 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 		query := "/history?canvasId=" + url.QueryEscape(canvasID)
 		if sessionID := strings.TrimSpace(c.Query("sessionId")); sessionID != "" {
 			query += "&sessionId=" + url.QueryEscape(sessionID)
+		}
+		if requestID := strings.TrimSpace(c.Query("requestId")); requestID != "" {
+			if !assistantRequestIDPattern.MatchString(requestID) {
+				fail(c, http.StatusBadRequest, app.BadAuthRequest("requestId 无效"))
+				return
+			}
+			query += "&requestId=" + url.QueryEscape(requestID)
 		}
 		hostJSON(c, http.MethodGet, query, nil)
 	})

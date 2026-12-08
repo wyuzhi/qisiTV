@@ -98,9 +98,24 @@ func TestExternalGenerationGuardrails(t *testing.T) {
 	}).Error; err != nil {
 		t.Fatal(err)
 	}
-	spent := operations.TodayExternalEstimatedSpendCNY(db, h.userID, now)
+	spent, err := operations.TodayExternalEstimatedSpendCNY(db, h.userID, now)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if spent != 2.0 {
 		t.Fatalf("expected today external spend 2.0, got %v", spent)
+	}
+	if err := db.Migrator().DropTable(&model.AgentOpRecord{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := operations.TodayExternalEstimatedSpendCNY(db, h.userID, now); err == nil {
+		t.Fatal("unavailable spending ledger was reported as zero spend")
+	}
+	if err := db.Migrator().DropTable(&model.SystemSetting{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := operations.CheckExternalBusinessPaidGuardrail(db); err == nil {
+		t.Fatal("paid call was allowed while guardrail storage was unavailable")
 	}
 }
 

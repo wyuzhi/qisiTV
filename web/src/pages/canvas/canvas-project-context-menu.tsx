@@ -6,6 +6,7 @@ import { collectCanvasStoryboardTargets } from "@/components/canvas/canvas-conte
 import { collectDownloadableMediaNodes, runCanvasBatchDownloadWithFeedback } from "@/lib/canvas/canvas-batch-download";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
 import { applyAssetsToStoryboardRows, collectSelectedBindableAssetNodes } from "@/lib/canvas/canvas-storyboard-assets";
+import type { EntityCategory } from "@/stores/asset-types";
 import { CanvasNodeType, type CanvasNodeData, type CanvasNodeTypeId, type CanvasWorkspaceMode, type ContextMenuState, type Position, type StoryboardRow } from "@/types/canvas";
 
 type CanvasAssetCategory = NonNullable<NonNullable<CanvasNodeData["metadata"]>["assetCategory"]>;
@@ -63,6 +64,12 @@ type CanvasProjectContextMenuProps = {
     trimmingVideo?: boolean;
     onExtractAudioFromVideo?: (node: CanvasNodeData) => void;
     onExtractAudioNodeFromVideo?: (node: CanvasNodeData) => void;
+    onStemSeparation?: (node: CanvasNodeData) => void;
+    onVideoDubbing?: (node: CanvasNodeData) => void;
+    onVideoTranslation?: (node: CanvasNodeData) => void;
+    onSendToTimeline?: (node: CanvasNodeData) => void;
+    onSaveAsEntityCard?: (node: CanvasNodeData, category: EntityCategory) => void;
+    onSaveWorkflow?: () => void;
 };
 
 export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props }: CanvasProjectContextMenuProps) {
@@ -205,6 +212,46 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
                       }
                     : undefined
             }
+            onStemSeparation={
+                props.onStemSeparation
+                    ? () => {
+                          if (node?.type === CanvasNodeType.Audio || node?.type === CanvasNodeType.Video) props.onStemSeparation?.(node);
+                      }
+                    : undefined
+            }
+            onVideoDubbing={
+                props.onVideoDubbing
+                    ? () => {
+                          if (node?.type === CanvasNodeType.Video) props.onVideoDubbing?.(node);
+                      }
+                    : undefined
+            }
+            onVideoTranslation={
+                props.onVideoTranslation
+                    ? () => {
+                          if (node?.type === CanvasNodeType.Video) props.onVideoTranslation?.(node);
+                      }
+                    : undefined
+            }
+            onSendToTimeline={
+                props.onSendToTimeline
+                    ? () => {
+                          if (node && (node.type === CanvasNodeType.Video || node.type === CanvasNodeType.Audio || node.type === CanvasNodeType.Image)) {
+                              props.onSendToTimeline?.(node);
+                          }
+                      }
+                    : undefined
+            }
+            onSaveAsEntityCard={
+                props.onSaveAsEntityCard
+                    ? (category) => {
+                          if (node && node.type === CanvasNodeType.Image) {
+                              props.onSaveAsEntityCard?.(node, category);
+                          }
+                      }
+                    : undefined
+            }
+            onSaveWorkflow={props.onSaveWorkflow}
         />
     );
 }

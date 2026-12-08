@@ -6,11 +6,13 @@ import (
 )
 
 type CreateAssetFolderRequest struct {
-	Name string `json:"name"`
+	Name     string `json:"name"`
+	ParentID string `json:"parentId,omitempty"`
 }
 
 type UpdateAssetFolderRequest struct {
-	Name string `json:"name"`
+	Name     string  `json:"name"`
+	ParentID *string `json:"parentId,omitempty"`
 }
 
 type MoveUserAssetsRequest struct {

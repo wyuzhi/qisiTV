@@ -6,7 +6,8 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { App } from "antd";
-import { createUpscaleTask, estimateUpscale, getUpscaleCapabilities, isUpscaleMediaSelectionAvailable, normalizeUpscaleMediaSelection, recoverUpscaleTask, UPSCALE_CAPABILITIES_TIMEOUT_MS, UPSCALE_CREATE_TIMEOUT_MS, UPSCALE_ESTIMATE_TIMEOUT_MS, UPSCALE_RECOVER_TIMEOUT_MS, validUpscaleScale, type UpscaleCapabilities } from "../src/services/api/media-upscale";
+import { createUpscaleTask, estimateUpscale, getUpscaleCapabilities, isUpscaleMediaSelectionAvailable, listUpscaleModelChoices, normalizeUpscaleMediaSelection, recoverUpscaleTask, resolveUpscaleModelChoice, supportsVideoUpscaleTargetShortEdge, UPSCALE_CAPABILITIES_TIMEOUT_MS, UPSCALE_CREATE_TIMEOUT_MS, UPSCALE_ESTIMATE_TIMEOUT_MS, UPSCALE_RECOVER_TIMEOUT_MS, validUpscaleScale, type UpscaleCapabilities } from "../src/services/api/media-upscale";
+import { createDefaultUpscaleSettings, upscaleParamsForNode } from "../src/lib/canvas/canvas-upscale";
 import { parseBackendGenerationResult } from "../src/services/api/generation-task";
 import { generationTaskMode } from "../src/lib/canvas/canvas-generation-task-sync";
 import { mediaResultMetadata } from "../src/lib/canvas/canvas-node-semantics";
@@ -198,6 +199,59 @@ describe("Topaz upscale contract", () => {
         const savedVideo = { mode: "precision" as const, model: "Proteus" };
         const normalizedVideo = normalizeUpscaleMediaSelection(generativeOnlyCatalog, "video", savedVideo);
         expect(isUpscaleMediaSelectionAvailable(generativeOnlyCatalog, "video", normalizedVideo)).toBe(false);
+    });
+
+    test("upscale model choice listing prefers selfhosted_fixed_cny by default and preserves explicit user selection", () => {
+        const capabilities: UpscaleCapabilities = {
+            cloudProcessing: true,
+            maxVideoDurationMs: 600_000,
+            modes: [
+                {
+                    mediaType: "image",
+                    mode: "precision",
+                    models: ["Standard V2"],
+                    modelOptions: [{ id: "img-precision", label: "Precision", billingMode: "fal_invoice_cny" }],
+                    scales: [1, 2, 3, 4],
+                    outputFormats: ["png", "jpeg"],
+                },
+                {
+                    mediaType: "image",
+                    mode: "generative",
+                    models: ["img-selfhosted"],
+                    modelOptions: [{ id: "img-selfhosted", label: "SelfHosted Image", billingMode: "selfhosted_fixed_cny", billingSummary: "¥0.08/张" }],
+                    scales: [1, 2, 3, 4],
+                    outputFormats: ["png"],
+                },
+                {
+                    mediaType: "video",
+                    mode: "generative",
+                    models: ["vid-selfhosted", "vid-mps"],
+                    modelOptions: [
+                        { id: "vid-selfhosted", label: "SelfHosted Video", billingMode: "selfhosted_fixed_cny" },
+                        { id: "vid-mps", label: "MPS Video", billingMode: "mps_video_seconds" },
+                    ],
+                    scales: [1, 2, 3, 4],
+                    outputFormats: ["mp4"],
+                },
+            ],
+        };
+
+        expect(listUpscaleModelChoices(capabilities, "image").map(item => item.id)).toEqual(["img-precision", "img-selfhosted"]);
+        expect(resolveUpscaleModelChoice(capabilities, "image")?.id).toBe("img-selfhosted");
+        expect(resolveUpscaleModelChoice(capabilities, "image", { mode: "precision", model: "Standard V2" })?.id).toBe("img-selfhosted");
+        expect(resolveUpscaleModelChoice(capabilities, "image", { mode: "precision", model: "img-precision", explicit: true })?.id).toBe("img-precision");
+        expect(resolveUpscaleModelChoice(capabilities, "image", { mode: "precision", model: "removed-model", explicit: true })?.id).toBe("img-selfhosted");
+
+        expect(resolveUpscaleModelChoice(capabilities, "video")?.id).toBe("vid-selfhosted");
+        expect(supportsVideoUpscaleTargetShortEdge("selfhosted_fixed_cny")).toBe(true);
+        expect(supportsVideoUpscaleTargetShortEdge("mps_video_seconds")).toBe(true);
+        expect(supportsVideoUpscaleTargetShortEdge("fal_invoice_cny")).toBe(false);
+
+        const settings = createDefaultUpscaleSettings();
+        settings.image = { mode: "generative", model: "img-selfhosted", outputFormat: "png", explicit: true };
+        const params = upscaleParamsForNode(settings, { id: "n1", type: CanvasNodeType.Image, title: "img", position: { x: 0, y: 0 }, width: 100, height: 100 }, "res-1");
+        expect("explicit" in params).toBe(false);
+        expect(params).toMatchObject({ mode: "generative", model: "img-selfhosted", outputFormat: "png" });
     });
 
     test("recoverAIUpscale and recoverVideoSubtitleErase register cancellation before await and never overwrite a node replaced by local upload", async () => {

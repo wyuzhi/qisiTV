@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { chromium } from "playwright";
+import { chromium, type Page } from "playwright";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,8 @@ import { build } from "vite";
 
 const ffmpegProbe = spawnSync("ffmpeg", ["-version"], { stdio: "ignore" });
 const hasFfmpeg = !ffmpegProbe.error && ffmpegProbe.status === 0;
+
+const hoverVideoAttachment = (page: Page) => page.getByRole("img", { name: "预览 视频", exact: true }).hover();
 
 async function startVideoHarnessEnv(durationSeconds = 0.4) {
     const dir = mkdtempSync(join(tmpdir(), "beeftv-video-recovery-"));
@@ -29,6 +31,14 @@ async function startVideoHarnessEnv(durationSeconds = 0.4) {
     ]);
     if (audioOnlyResult.error) throw new Error(`ffmpeg unavailable: ${audioOnlyResult.error.message}`);
     if (audioOnlyResult.status !== 0) throw new Error(audioOnlyResult.stderr?.toString() || `ffmpeg exited with status ${audioOnlyResult.status}`);
+    const silentFile = join(dir, "silent.mp4");
+    const silentResult = spawnSync("ffmpeg", [
+        "-nostdin", "-v", "error", "-y",
+        "-f", "lavfi", "-i", `color=c=green:s=64x48:r=5:d=${durationSeconds}`,
+        "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", silentFile,
+    ]);
+    if (silentResult.error) throw new Error(`ffmpeg unavailable: ${silentResult.error.message}`);
+    if (silentResult.status !== 0) throw new Error(silentResult.stderr?.toString() || `ffmpeg exited with status ${silentResult.status}`);
     const dist = join(dir, "dist");
     await build({ configFile: false, root: join(import.meta.dir, ".."), publicDir: false, logLevel: "error",
         define: { __APP_VERSION__: '"test"', __APP_CHANGELOG__: '""', __BEEFTV_HEAVY_MEDIA_ENABLED__: "false", "import.meta.env.VITE_CANVAS_LOCAL_MODE": '"false"', "import.meta.env.VITE_CANVAS_BACKEND_URL": '"/api"' },
@@ -41,10 +51,20 @@ async function startVideoHarnessEnv(durationSeconds = 0.4) {
         if (url.pathname === "/api/tasks/video-task") {
             return Response.json({ code: 0, data: { id: "video-task", type: "timeline_render", status: "succeeded", prompt: "", attempts: 1, createdAt: "fixture", updatedAt: "fixture", resultJson: JSON.stringify({ resourceId: "video" }) } });
         }
+        if (url.pathname === "/api/resources/video/asset/poster.jpg") {
+            const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9Zl9sAAAAASUVORK5CYII=", "base64");
+            return new Response(pixel, { headers: { "Content-Type": "image/png" } });
+        }
         if (url.pathname === "/api/resources/video/playback") {
             if (state.prepareDelayMs > 0) await Bun.sleep(state.prepareDelayMs);
             state.prepares++;
             state.status = state.mode === "retry" && state.prepares === 1 ? "failed" : "ready";
+        }
+        if (url.pathname === "/api/resources/silent-video" || url.pathname === "/api/resources/silent-video/playback") {
+            return Response.json({ code: 0, data: { resource: { id: "silent-video", provider: "local", kind: "video", playbackStatus: "ready" } } });
+        }
+        if (url.pathname === "/api/resources/silent-video/file") {
+            return new Response(Bun.file(silentFile), { headers: { "Content-Type": "video/mp4", ETag: '"silent-video"' } });
         }
         if (url.pathname === "/api/resources/video" || url.pathname.endsWith("/playback")) return Response.json({ code: 0, data: { resource: { id: "video", provider: "local", kind: "video", playbackStatus: state.status } } });
         if (url.pathname === "/api/resources/video/file") {
@@ -206,10 +226,25 @@ test.skipIf(!enabled)("所有视频入口按需准备预览，失败可重试，
             const pageErrors: string[] = [];
             page.on("pageerror", (error) => { pageErrors.push(error.message); console.error(error.stack); });
             await page.goto(`${env.server.url}?surface=${surface}`);
-            if (env.state.mode === "retry") {
-                const name = surface === "attachment" ? "重读预览" : surface === "drawer" ? /重\s*试/ : "重新加载";
-                await page.getByRole("button", { name, exact: true }).waitFor({ timeout: 7000 });
-                await page.getByRole("button", { name, exact: true }).click();
+            if (surface === "attachment") {
+                if (scenario === "retry") {
+                    await Promise.all([
+                        page.waitForResponse(response => new URL(response.url()).pathname === "/api/resources/video/playback", { timeout: 7000 }),
+                        hoverVideoAttachment(page),
+                    ]);
+                } else {
+                    await hoverVideoAttachment(page);
+                }
+            }
+            if (scenario === "retry") {
+                if (surface === "attachment") {
+                    await page.locator("video").waitFor({ state: "detached" });
+                    await page.mouse.move(400, 400);
+                    await hoverVideoAttachment(page);
+                } else {
+                    const name = surface === "drawer" ? /重\s*试/ : "重新加载";
+                    await page.getByRole("button", { name, exact: true }).click({ timeout: 7000 });
+                }
             }
             try {
                 if (surface === "thumbnail") {
@@ -241,7 +276,7 @@ test.skipIf(!enabled)("所有视频入口按需准备预览，失败可重试，
 test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事件、videoWidth=0），各播放入口自动切兼容 H.264 副本且兼容仍无画面时停音报错", async () => {
     const env = await startVideoHarnessEnv(0.8);
     try {
-        for (const surface of ["canvas", "viewer", "creation", "workflow", "storyboard", "projectAsset", "assistantOutput", "attachment", "drawer", "thumbnail"]) {
+        for (const surface of ["canvas", "viewer", "storyboard", "assistantOutput", "attachment", "drawer", "thumbnail"]) {
             env.state.mode = "audio-only-video";
             env.state.prepares = 0;
             env.state.status = "none";
@@ -251,9 +286,11 @@ test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事
             const pageErrors: string[] = [];
             page.on("pageerror", (error) => { pageErrors.push(error.message); console.error(error.stack); });
             await page.goto(`${env.server.url}?surface=${surface}`);
-            if (surface === "workflow") {
-                await page.getByRole("button", { name: "点击播放镜头视频", exact: true }).click();
-            } else if (surface === "assistantOutput") {
+            if (surface === "attachment") {
+                expect(await page.locator("video").count()).toBe(0);
+                await hoverVideoAttachment(page);
+            }
+            if (surface === "assistantOutput") {
                 await page.getByRole("button", { name: "播放成片", exact: true }).click();
             }
             if (surface === "thumbnail") {
@@ -304,6 +341,7 @@ test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事
             const pageErrors: string[] = [];
             page.on("pageerror", (error) => { pageErrors.push(error.message); console.error(error.stack); });
             await page.goto(`${env.server.url}?surface=${surface}`);
+            if (surface === "attachment") await hoverVideoAttachment(page);
             await page.waitForFunction(() => {
                 const video = document.querySelector("video");
                 return Boolean(video && video.readyState >= 2 && video.videoWidth === 64 && video.videoHeight === 48);
@@ -318,12 +356,8 @@ test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事
         for (const [surface, retryLabel] of [
             ["canvas", "重新加载"],
             ["viewer", "重试"],
-            ["creation", "重新加载"],
-            ["workflow", "重新加载"],
             ["storyboard", "重新加载"],
-            ["projectAsset", "重新加载"],
             ["drawer", /重\s*试/],
-            ["attachment", "重读预览"],
         ] as const) {
             env.state.mode = "audio-only-video-unplayable";
             env.state.prepares = 0;
@@ -333,9 +367,6 @@ test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事
             const pageErrors: string[] = [];
             page.on("pageerror", (error) => { pageErrors.push(error.message); console.error(error.stack); });
             await page.goto(`${env.server.url}?surface=${surface}`);
-            if (surface === "workflow") {
-                await page.getByRole("button", { name: "点击播放镜头视频", exact: true }).click();
-            }
             await page.getByRole("button", { name: retryLabel, exact: true }).waitFor({ timeout: 10000 });
             expect(env.state.prepares).toBe(1);
             expect(await page.evaluate(() => {
@@ -348,6 +379,39 @@ test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事
             expect(pageErrors).toEqual([]);
             await context.close();
         }
+
+        // 悬停视频的兼容副本仍然无法解码时，卸载播放器并保留缩略图。
+        env.state.mode = "audio-only-video-unplayable";
+        env.state.prepares = 0;
+        env.state.status = "none";
+        const attachmentContext = await env.browser.newContext();
+        await attachmentContext.addInitScript(() => {
+            const attempts: boolean[] = [];
+            Object.assign(window, { hoverDecodeAttempts: attempts });
+            document.addEventListener("loadstart", event => {
+                const video = event.target;
+                if (video instanceof HTMLVideoElement && video.getAttribute("aria-label") === "预览 视频" && video.hasAttribute("src")) {
+                    attempts.push(video.muted);
+                }
+            }, true);
+        });
+        const attachmentPage = await attachmentContext.newPage();
+        await attachmentPage.goto(`${env.server.url}?surface=attachment`);
+        await hoverVideoAttachment(attachmentPage);
+        await attachmentPage.waitForFunction(() => {
+            const { hoverDecodeAttempts } = window as unknown as { hoverDecodeAttempts: boolean[] };
+            return hoverDecodeAttempts.length >= 2 && !document.querySelector("video");
+        }, undefined, { timeout: 10000 }).catch(async error => {
+            const detail = await attachmentPage.evaluate(() => ({
+                attempts: (window as unknown as { hoverDecodeAttempts: boolean[] }).hoverDecodeAttempts,
+                video: document.querySelector("video")?.outerHTML,
+            }));
+            throw new Error(`Hover fallback did not settle: ${JSON.stringify({ ...detail, prepares: env.state.prepares })}`, { cause: error });
+        });
+        expect(await attachmentPage.evaluate(() => (window as unknown as { hoverDecodeAttempts: boolean[] }).hoverDecodeAttempts.every(Boolean))).toBe(true);
+        expect(env.state.prepares).toBe(1);
+        expect(await attachmentPage.getByRole("img", { name: "预览 视频", exact: true }).isVisible()).toBe(true);
+        await attachmentContext.close();
 
         // 助手成片报错态必须隐藏失效的 VideoPlayer，避免残留点不动的播放控件。
         env.state.mode = "audio-only-video-unplayable";
@@ -368,3 +432,52 @@ test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事
         await env.cleanup();
     }
 }, 240000);
+
+test.skipIf(!hasFfmpeg)("画布视频播放器在陈旧 generateAudio=false 下自动解锁真实音轨且声音开关立即生效，无音轨视频保持静音", async () => {
+    const env = await startVideoHarnessEnv(1.5);
+    try {
+        const context = await env.browser.newContext();
+        const page = await context.newPage();
+        const pageErrors: string[] = [];
+        page.on("pageerror", (error) => { pageErrors.push(error.message); console.error(error.stack); });
+
+        // 1. 含真实 AAC 音轨但元数据带陈旧 generateAudio="false" 的视频：无需点击进度条即可自动解锁声音并可切换静音。
+        await page.goto(`${env.server.url}?surface=canvas&staleSilent=1`);
+        await page.waitForFunction(() => {
+            const surface = document.querySelector('[data-canvas-video-surface="native"]');
+            const video = document.querySelector("video");
+            return Boolean(surface && video && surface.getAttribute("data-no-audio") !== "true" && video.readyState >= 2);
+        }, undefined, { timeout: 10000 });
+
+        const surface = page.locator('[data-canvas-video-surface="native"]');
+        await surface.hover();
+        const muteButton = page.getByRole("button", { name: "静音", exact: true });
+        await muteButton.waitFor({ state: "visible", timeout: 5000 });
+        expect(await muteButton.isDisabled()).toBe(false);
+        expect(await page.evaluate(() => document.querySelector("video")?.muted)).toBe(false);
+
+        await muteButton.click();
+        const unmuteButton = page.getByRole("button", { name: "取消静音", exact: true });
+        await unmuteButton.waitFor({ state: "visible", timeout: 5000 });
+        expect(await page.evaluate(() => document.querySelector("video")?.muted)).toBe(true);
+
+        await unmuteButton.click();
+        await page.getByRole("button", { name: "静音", exact: true }).waitFor({ state: "visible", timeout: 5000 });
+        expect(await page.evaluate(() => document.querySelector("video")?.muted)).toBe(false);
+
+        // 2. 真正无音轨的视频：保持静音状态且静音按钮禁用。
+        await page.goto(`${env.server.url}?surface=canvas&staleSilent=1&silentVideo=1`);
+        await page.waitForFunction(() => {
+            const video = document.querySelector("video");
+            return Boolean(video && video.readyState >= 2 && video.videoWidth === 64);
+        }, undefined, { timeout: 10000 });
+        await page.waitForTimeout(300);
+        expect(await page.locator('[data-canvas-video-surface="native"]').getAttribute("data-no-audio")).toBe("true");
+        expect(await page.getByRole("button", { name: "取消静音", exact: true }).isDisabled()).toBe(true);
+        expect(await page.evaluate(() => document.querySelector("video")?.muted)).toBe(true);
+        expect(pageErrors).toEqual([]);
+        await context.close();
+    } finally {
+        await env.cleanup();
+    }
+}, 120000);

@@ -539,4 +539,62 @@ describe("rebaseCanvasDocumentThreeWay node timestamps", () => {
         expect(copiedMeta.generationFailure).toBeUndefined();
         expect(copiedMeta.taskOutcomeSource).toBeUndefined();
     });
+
+    test("settleInFlightGenerationOverlay settles local loading without taskId by matching taskClientOperationId for success and failure", () => {
+        const baseNode = node("vid-op-1", "视频", { status: "idle", prompt: "海浪" });
+        const localLoading = node("vid-op-1", "视频", {
+            status: "loading",
+            taskClientOperationId: "client-op-42",
+            generationSubmissionState: "submitting",
+            prompt: "海浪",
+        });
+        const remoteSucceeded = node("vid-op-1", "视频", {
+            status: "success",
+            taskId: "task-900",
+            taskClientOperationId: "client-op-42",
+            taskStatus: "succeeded",
+            content: "/api/resources/vid-900/file",
+            storageKey: "resource:vid-900",
+            prompt: "海浪",
+        });
+        const settledSuccess = settleInFlightGenerationOverlay({
+            base: project([baseNode], 1),
+            local: project([localLoading], 1),
+            remote: project([remoteSucceeded], 2),
+        });
+        expect(settledSuccess.nodes[0]?.metadata?.status).toBe("success");
+        expect(settledSuccess.nodes[0]?.metadata?.taskId).toBe("task-900");
+        expect(settledSuccess.nodes[0]?.metadata?.content).toBe("/api/resources/vid-900/file");
+        expect(settledSuccess.nodes[0]?.metadata?.storageKey).toBe("resource:vid-900");
+
+        const remoteFailed = node("vid-op-1", "视频", {
+            status: "error",
+            taskId: "task-900",
+            taskClientOperationId: "client-op-42",
+            taskStatus: "failed",
+            errorDetails: "上游超时",
+            prompt: "海浪",
+        });
+        const settledFailed = settleInFlightGenerationOverlay({
+            base: project([baseNode], 1),
+            local: project([localLoading], 1),
+            remote: project([remoteFailed], 2),
+        });
+        expect(settledFailed.nodes[0]?.metadata?.status).toBe("error");
+        expect(settledFailed.nodes[0]?.metadata?.taskId).toBe("task-900");
+        expect(settledFailed.nodes[0]?.metadata?.taskStatus).toBe("failed");
+        expect(settledFailed.nodes[0]?.metadata?.errorDetails).toBe("上游超时");
+
+        // Different clientOperationId must NOT cross-settle.
+        const remoteOtherOp = node("vid-op-1", "视频", {
+            ...remoteSucceeded.metadata,
+            taskClientOperationId: "client-op-other",
+        });
+        const untouched = settleInFlightGenerationOverlay({
+            base: project([baseNode], 1),
+            local: project([localLoading], 1),
+            remote: project([remoteOtherOp], 2),
+        });
+        expect(untouched.nodes[0]?.metadata?.status).toBe("loading");
+    });
 });

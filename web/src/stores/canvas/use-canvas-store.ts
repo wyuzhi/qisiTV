@@ -3,7 +3,6 @@ import { persist, type StorageValue } from "zustand/middleware";
 
 import { nanoid } from "nanoid";
 import { sameCanvasContent } from "@/lib/canvas/canvas-content";
-import { traceCanvasGraph } from "@/lib/canvas/canvas-graph-trace";
 import { DEFAULT_CANVAS_BACKGROUND_MODE, normalizeCanvasAppearance, readCanvasAppearanceDefault } from "@/lib/canvas/canvas-appearance";
 import { localForageStorageForScope } from "@/lib/localforage-storage";
 import { scopedLocalStorage } from "@/lib/user-scope";
@@ -61,6 +60,7 @@ type CanvasStore = {
     importProject: (project: Partial<CanvasProject>, workspaceProjectId?: string) => string;
     openProject: (id: string) => CanvasProject | null;
     renameProject: (id: string, title: string) => void;
+    setProjectsArchived: (ids: readonly string[], archivedAt?: string | null) => void;
     deleteProjects: (ids: string[]) => void;
     restoreProject: (project: CanvasProject) => void;
     replaceProjects: (projects: CanvasProject[]) => void;
@@ -231,6 +231,23 @@ export const useCanvasStore = create<CanvasStore>()(
                 if (!current || current.title === nextTitle) return state;
                 return { projects: state.projects.map((project) => project === current ? { ...project, title: nextTitle!, updatedAt: new Date().toISOString() } : project) };
             }),
+            setProjectsArchived: (ids, archivedAt) => set((state) => {
+                const targetIds = new Set(ids.filter(Boolean));
+                if (targetIds.size === 0) return state;
+                const nextArchivedAt = typeof archivedAt === "string" && archivedAt.trim() ? archivedAt.trim() : undefined;
+                let changed = false;
+                const projects = state.projects.map((project) => {
+                    if (!targetIds.has(project.id)) return project;
+                    if ((project.archivedAt || undefined) === nextArchivedAt) return project;
+                    changed = true;
+                    if (nextArchivedAt) {
+                        return { ...project, archivedAt: nextArchivedAt };
+                    }
+                    const { archivedAt: _removed, ...rest } = project;
+                    return rest;
+                });
+                return changed ? { projects } : state;
+            }),
             deleteProjects: (ids) =>
                 set((state) => {
                     ids.forEach((id) => { void localForageStorageForScope().removeItem(`beeftv-project-cover:${id}`); try { window.localStorage.removeItem(`beeftv-project-cover:${id}`); } catch { /* ignore */ } });
@@ -247,7 +264,6 @@ export const useCanvasStore = create<CanvasStore>()(
                 const next = { ...current, ...patch };
                 const contentChanged = !sameCanvasContent(current, next);
                 if (!contentChanged && samePersistenceValue(current.viewport, next.viewport)) return state;
-                if (patch.connections && current.connections.length !== patch.connections.length) traceCanvasGraph("store.updateProject", { previous: current, next });
                 if (contentChanged) next.updatedAt = new Date().toISOString();
                 return { projects: state.projects.map((project) => project === current ? next : project) };
             }),

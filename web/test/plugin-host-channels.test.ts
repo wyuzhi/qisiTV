@@ -533,11 +533,11 @@ describe("plugin host channels capability", () => {
         const fixture = createServerConfigFixture();
         fixture.channels.push(
             createModelChannel({
-                id: "channel-random-ll2",
-                name: "用户已建 LL2",
-                baseUrl: "https://api.ll2.cn",
-                apiKey: "sk-old-ll2",
-                models: ["deepseek-v4.1-flash"],
+                id: "channel-random-ysdui",
+                name: "用户已建银盛",
+                baseUrl: "https://tokenhub.ysdui.cn",
+                apiKey: "sk-old-ysdui",
+                models: ["deepseek-v3.2"],
             }),
         );
         const mock = installMockBackend(fixture);
@@ -590,25 +590,25 @@ describe("plugin host channels capability", () => {
         });
         expect(scopedHost.channels?.list()).toHaveLength(1);
 
-        const trustedLL2 = createBeefTVPluginHost("beeftv-plugin-ll2", {
+        const trustedYsdui = createBeefTVPluginHost("beeftv-plugin-ysdui", {
             apiVersion: PLUGIN_API_VERSION,
-            id: "beeftv-plugin-ll2",
-            name: "LL2",
-            version: "1.0.2",
-            description: "Built-in LL2",
+            id: "beeftv-plugin-ysdui",
+            name: "Ysdui",
+            version: "1.0.4",
+            description: "Built-in Ysdui",
             trusted: true,
             permissions: ["settings.write"],
             contributes: {},
         });
-        const updated = await trustedLL2.channels?.upsert({
-            id: "ll2",
-            name: "LL2 (DMC)",
-            baseUrl: "https://api.ll2.cn",
-            apiKey: "sk-new-ll2",
-            models: ["MiniMax-H3"],
+        const updated = await trustedYsdui.channels?.upsert({
+            id: "ysdui",
+            name: "银盛云枢壹算",
+            baseUrl: "https://tokenhub.ysdui.cn",
+            apiKey: "sk-new-ysdui",
+            models: ["hy3"],
         });
-        expect(updated?.id).toBe("channel-random-ll2");
-        expect(mock.getPersistedConfig().channels.find((c) => c.id === "channel-random-ll2")?.apiKey).toBe("sk-new-ll2");
+        expect(updated?.id).toBe("channel-random-ysdui");
+        expect(mock.getPersistedConfig().channels.find((c) => c.id === "channel-random-ysdui")?.apiKey).toBe("sk-new-ysdui");
 
         const noPermHost = createBeefTVPluginHost("beeftv-plugin-readonly", {
             apiVersion: PLUGIN_API_VERSION,
@@ -754,9 +754,9 @@ describe("plugin host channels capability", () => {
         expect(rev).toBe(revBeforeFailRefresh);
     });
 
-    test("hydrateLocalModelConfig makes zero writes when Go-sorted JSON profiles need no migration, persists migrated LL2 profiles once, and recoverIfRevisionChanged reloads updated package revisions", async () => {
+    test("hydrateLocalModelConfig makes zero writes when Go-sorted JSON profiles need no migration, persists migrated Ysdui profiles once, and recoverIfRevisionChanged reloads updated package revisions", async () => {
         const { hydrateLocalModelConfig } = await import("../src/components/workspace/workspace-bootstrap-hydrator");
-        const { buildLL2ModelChannel } = await import("../../plugin-packages/beeftv-plugin-ll2/client/index.js");
+        const { buildYsduiModelChannel } = await import("../../plugin-packages/beeftv-plugin-ysdui/client/index.js");
         const { recoverIfRevisionChanged } = await import("../src/lib/plugins/plugin-client-loader");
         const { usePluginStore } = await import("../src/stores/use-plugin-store");
 
@@ -771,28 +771,46 @@ describe("plugin host channels capability", () => {
             return out as T;
         }
 
-        const cleanLL2 = createModelChannel(buildLL2ModelChannel({ apiKey: "sk-ll2-clean", baseUrl: "https://api.ll2.cn" }) as Partial<AiConfig["channels"][number]>);
+        const cleanYsdui = createModelChannel(buildYsduiModelChannel({ apiKey: "sk-ysdui-clean", baseUrl: "https://tokenhub.ysdui.cn" }) as Partial<AiConfig["channels"][number]>);
         const goSortedCleanConfig = sortKeysDeep({
             ...defaultConfig,
-            channels: [cleanLL2],
+            channels: [cleanYsdui],
         });
         const cleanMock = installMockBackend(goSortedCleanConfig);
         await hydrateLocalModelConfig();
         expect(cleanMock.getWriteCount()).toBe(0);
 
-        // Now hydrate a legacy LL2 channel whose wan3.0-video fell back to newapi -> persists 1 migration write
-        const staleLL2 = createModelChannel({
-            id: "ll2",
-            name: "LL2 (DMC)",
-            baseUrl: "https://api.ll2.cn",
-            apiKey: "sk-ll2-stale",
-            models: ["wan3.0-video"],
-            modelProfiles: [{ model: "wan3.0-video", capability: "video", protocol: "newapi" }],
+        // Now hydrate a legacy Ysdui channel with outdated video resolution tiers -> persists 1 migration write
+        const staleYsdui = createModelChannel({
+            id: "ysdui",
+            name: "银盛云枢壹算",
+            baseUrl: "https://tokenhub.ysdui.cn",
+            apiKey: "sk-ysdui-stale",
+            models: ["doubao-seedance-2-0-fast-260128"],
+            modelProfiles: [{
+                model: "doubao-seedance-2-0-fast-260128",
+                capability: "video",
+                protocol: "ysdui-video",
+                capabilityConfig: {
+                    version: 1,
+                    video: {
+                        resolutions: ["480P", "720P", "1080P"],
+                        defaultResolution: "1080P",
+                        ratios: ["16:9"],
+                        defaultRatio: "16:9",
+                        duration: { selection: "range", min: 4, max: 15, step: 1, default: 5 },
+                        generateAudio: { supported: true, default: true },
+                        watermark: { supported: false, default: false },
+                        operations: ["text_to_video"],
+                        defaultOperation: "text_to_video",
+                    },
+                },
+            }],
         });
-        const staleMock = installMockBackend(sortKeysDeep({ ...defaultConfig, channels: [staleLL2] }));
+        const staleMock = installMockBackend(sortKeysDeep({ ...defaultConfig, channels: [staleYsdui] }));
         await hydrateLocalModelConfig();
         expect(staleMock.getWriteCount()).toBe(1);
-        expect(staleMock.getPersistedConfig().channels[0]?.modelProfiles?.[0]?.protocol).toBe("ll2-wan3-video");
+        expect(staleMock.getPersistedConfig().channels[0]?.modelProfiles?.[0]?.capabilityConfig?.video?.resolutions).toEqual(["480P", "720P"]);
 
         // Subsequent hydrate of the persisted migrated config performs 0 writes
         const afterMigrateMock = installMockBackend(sortKeysDeep(staleMock.getPersistedConfig()));

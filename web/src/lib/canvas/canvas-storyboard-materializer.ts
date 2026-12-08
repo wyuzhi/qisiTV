@@ -52,6 +52,78 @@ export function storyboardComposerContent(prompt: string, referenceNodeIds: stri
     return prefix ? [prefix, prompt.trim()].filter(Boolean).join("\n") : prompt.trim();
 }
 
+const EMPTY_STORYBOARD_DIALOGUES = new Set(["无", "无对白", "无台词", "无旁白", "无语言", "略", "-", "—", "——", "none", "n/a", "nil"]);
+const STORYBOARD_DIALOGUE_PREFIX = /^(?:对白|台词)[：:]\s*/u;
+const STORYBOARD_DIALOGUE_QUOTES = /[“”"「」『』]/u;
+const STORYBOARD_DIALOGUE_NORMALIZE = /[\s"'“”‘’「」『』]/gu;
+
+export function storyboardVideoGeneratesAudio(metadata?: Record<string, unknown> | CanvasNodeData["metadata"] | null): boolean {
+    if (!metadata) return false;
+    const raw = (metadata as Record<string, unknown>).generateAudio;
+    if (typeof raw === "boolean") return raw;
+    if (typeof raw === "string") return raw.trim().toLowerCase() === "true";
+    return false;
+}
+
+function splitStoryboardDialogueSpeaker(dialogue: string): [string, string] | null {
+    const match = dialogue.match(/^([^：:]+)[：:](.*)$/su);
+    if (!match) return null;
+    const speaker = match[1].trim();
+    const line = match[2].trim();
+    if (!speaker || !line || Array.from(speaker).length > 12) return null;
+    if (/[。！？，,.!?\n]/u.test(speaker)) return null;
+    return [speaker, line];
+}
+
+function containsQuotedDialogueLine(motion: string, line: string): boolean {
+    return ([
+        ["“", "”"],
+        ["\"", "\""],
+        ["「", "」"],
+        ["『", "』"],
+        ["‘", "’"],
+    ] as const).some(([open, close]) => motion.includes(`${open}${line}${close}`));
+}
+
+function storyboardPromptContainsDialogue(motion: string, dialogue: string): boolean {
+    const normMotion = motion.replace(STORYBOARD_DIALOGUE_NORMALIZE, "");
+    const normDialogue = dialogue.replace(STORYBOARD_DIALOGUE_NORMALIZE, "");
+    if (!normMotion || !normDialogue) return false;
+    if (normMotion.includes(normDialogue)) return true;
+    const split = splitStoryboardDialogueSpeaker(dialogue);
+    if (split) {
+        const cleanLine = split[1].replace(/^["'“”‘’「」『』]+|["'“”‘’「」『』]+$/gu, "").trim();
+        if (cleanLine && containsQuotedDialogueLine(motion, cleanLine)) return true;
+        const normLine = cleanLine.replace(STORYBOARD_DIALOGUE_NORMALIZE, "");
+        if (Array.from(normLine).length >= 4 && normMotion.includes(normLine)) return true;
+    }
+    return false;
+}
+
+function formatStoryboardDialogueClause(dialogue: string): string {
+    if (STORYBOARD_DIALOGUE_QUOTES.test(dialogue)) return `对白：${dialogue}`;
+    const split = splitStoryboardDialogueSpeaker(dialogue);
+    if (split) return `对白：${split[0]}：“${split[1]}”`;
+    return `对白：“${dialogue}”`;
+}
+
+// 与后端 compileStoryboardVideoPrompt 同源：视频开启原生声音且分镜行有对白时，
+// 把尚未写进动作提示词的台词编入视频草稿，避免音画同出模型漏读分镜表对白列。
+export function compileStoryboardVideoPrompt(motion: string, dialogue: string, generateAudio: boolean): string {
+    if (!generateAudio) return motion;
+    const cleanedDialogue = dialogue.trim().replace(STORYBOARD_DIALOGUE_PREFIX, "").trim();
+    if (!cleanedDialogue || EMPTY_STORYBOARD_DIALOGUES.has(cleanedDialogue.toLowerCase())) return motion;
+    const trimmedMotion = motion.trim();
+    if (storyboardPromptContainsDialogue(trimmedMotion, cleanedDialogue)) return motion;
+    const clause = formatStoryboardDialogueClause(cleanedDialogue);
+    return trimmedMotion ? `${trimmedMotion}\n${clause}` : clause;
+}
+
+export function storyboardRowVideoPrompt(row: StoryboardRow, generateAudio: boolean): string {
+    const rawMotion = (row.videoMotionPrompt || row.plotDescription || "").trim();
+    return compileStoryboardVideoPrompt(rawMotion, row.dialogue || "", generateAudio);
+}
+
 export function reconcileStoryboardTargetConnections(
     connections: CanvasConnection[],
     scriptNode: CanvasNodeData,
@@ -216,30 +288,43 @@ export function syncBoundStoryboardTargetsForRows(
                 const nextRefIdsWithFrame = storyboardRowReferenceNodeIds(nextScriptNode, nextRow, nodes, nextConnections, true, nextRow.videoNodeId);
                 const prevActiveRefIds = includeFirstFrame ? prevRefIdsWithFrame : prevRefIdsNoFrame;
                 const nextActiveRefIds = includeFirstFrame ? nextRefIdsWithFrame : nextRefIdsNoFrame;
-                const promptChanged = (nextRow.videoMotionPrompt || "") !== (prevRow.videoMotionPrompt || "");
+                const generateAudio = storyboardVideoGeneratesAudio(videoNode.metadata);
+                const oldRaw = (prevRow.videoMotionPrompt || prevRow.plotDescription || "").trim();
+                const nextRaw = (nextRow.videoMotionPrompt || nextRow.plotDescription || "").trim();
+                const oldCompiled = compileStoryboardVideoPrompt(oldRaw, prevRow.dialogue || "", generateAudio);
+                const nextCompiled = compileStoryboardVideoPrompt(nextRaw, nextRow.dialogue || "", generateAudio);
+                const promptChanged = (nextRow.videoMotionPrompt || "") !== (prevRow.videoMotionPrompt || "") || oldCompiled !== nextCompiled;
                 const refsChanged = !sameStringArray(prevActiveRefIds, nextActiveRefIds);
                 if (promptChanged || refsChanged) {
                     nextConnections = reconcileStoryboardTargetConnections(nextConnections, nextScriptNode, nextRow, nextRow.videoNodeId, nextActiveRefIds);
-                    const oldRaw = (prevRow.videoMotionPrompt || prevRow.plotDescription || "").trim();
-                    const nextRaw = (nextRow.videoMotionPrompt || nextRow.plotDescription || "").trim();
                     syncTargets.set(nextRow.videoNodeId, {
                         expectedType: CanvasNodeType.Video,
                         allowedOldDrafts: new Set([
                             "",
                             prevRow.videoMotionPrompt || "",
                             oldRaw,
+                            oldCompiled,
                             storyboardComposerContent(oldRaw, prevRefIdsNoFrame, nodes),
                             storyboardComposerContent(oldRaw, prevRefIdsWithFrame, nodes),
                             storyboardComposerContent(oldRaw, nextRefIdsNoFrame, nodes),
                             storyboardComposerContent(oldRaw, nextRefIdsWithFrame, nodes),
+                            storyboardComposerContent(oldCompiled, prevRefIdsNoFrame, nodes),
+                            storyboardComposerContent(oldCompiled, prevRefIdsWithFrame, nodes),
+                            storyboardComposerContent(oldCompiled, nextRefIdsNoFrame, nodes),
+                            storyboardComposerContent(oldCompiled, nextRefIdsWithFrame, nodes),
                             nextRow.videoMotionPrompt || "",
                             nextRaw,
+                            nextCompiled,
                             storyboardComposerContent(nextRaw, prevRefIdsNoFrame, nodes),
                             storyboardComposerContent(nextRaw, prevRefIdsWithFrame, nodes),
                             storyboardComposerContent(nextRaw, nextRefIdsNoFrame, nodes),
                             storyboardComposerContent(nextRaw, nextRefIdsWithFrame, nodes),
+                            storyboardComposerContent(nextCompiled, prevRefIdsNoFrame, nodes),
+                            storyboardComposerContent(nextCompiled, prevRefIdsWithFrame, nodes),
+                            storyboardComposerContent(nextCompiled, nextRefIdsNoFrame, nodes),
+                            storyboardComposerContent(nextCompiled, nextRefIdsWithFrame, nodes),
                         ]),
-                        nextComposer: storyboardComposerContent(nextRaw, nextActiveRefIds, nodes),
+                        nextComposer: storyboardComposerContent(nextCompiled, nextActiveRefIds, nodes),
                         nextPrefix: storyboardComposerReferencePrefix(nextActiveRefIds, nodes),
                         promptChanged,
                         refsChanged,

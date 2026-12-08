@@ -47,11 +47,4 @@ describe("compiled product CSS regressions (#196, #197)", () => {
             expect(css).not.toMatch(rulePattern);
         }
     });
-
-    test("keeps canvas project primary dropdown wide enough for single-line export labels (#196)", () => {
-        expect(css).toMatch(/\.canvas-project-primary-menu\.ant-dropdown \.ant-dropdown-menu\{[^}]*width:max-content/);
-        expect(css).toMatch(/\.canvas-project-primary-menu\.ant-dropdown \.ant-dropdown-menu\{[^}]*min-width:176px/);
-        expect(css).not.toMatch(/\.canvas-project-primary-menu\.ant-dropdown \.ant-dropdown-menu\{[^}]*width:144px/);
-        expect(css).toMatch(/\.canvas-project-primary-menu\.ant-dropdown \.ant-dropdown-menu-item\{[^}]*white-space:nowrap/);
-    });
 });

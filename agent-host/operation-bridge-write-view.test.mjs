@@ -392,4 +392,78 @@ describe('node write receipts keep their identity within official tool output li
     expect(hugeView.result.tools[0].params?.omittedPropertyCount).toBeGreaterThan(0);
     expect(Buffer.byteLength(JSON.stringify(hugeView), 'utf8')).toBeLessThanOrEqual(40000);
   });
+
+  test('canvas.nodes.configure, canvas.node.update and canvas.generation.propose preserve budgeted promptWarnings without duplication', () => {
+    const warnings = Array.from({ length: 4 }, (_, i) => ({
+      nodeId: `shot-${i + 1}`,
+      code: 'seedance20_timestamp_unstable',
+      severity: 'high',
+      message: `镜 ${i + 1} 使用了 0-3s 时间戳`,
+      fixHint: '改为镜头1/镜头2',
+    }));
+
+    // 1) canvas.nodes.configure retains promptWarnings and bounds huge warning lists within 40KiB.
+    const batchData = {
+      replayed: false,
+      result: {
+        canvasId: 'canvas',
+        revision: 14,
+        nodes: [{ nodeId: 'shot-1', draftConfigured: true, revision: 14, node: { id: 'shot-1', metadata: { prompt: '0-3s ...' } } }],
+        promptWarnings: warnings,
+      },
+    };
+    const batchView = canvasWriteView(batchData, 'canvas.nodes.configure');
+    expect(batchView.result.promptWarnings).toEqual(warnings);
+    expect(Buffer.byteLength(JSON.stringify(batchView), 'utf8')).toBeLessThanOrEqual(40000);
+
+    const hugeWarnings = Array.from({ length: 300 }, (_, i) => ({
+      nodeId: `shot-${i + 1}`,
+      code: 'seedance20_timestamp_unstable',
+      severity: 'high',
+      message: '超长提示词风险说明'.repeat(12),
+      fixHint: '请改写为镜头序号并删除小数秒',
+    }));
+    const hugeBatchView = canvasWriteView({
+      replayed: false,
+      result: {
+        canvasId: 'canvas',
+        revision: 15,
+        nodes: Array.from({ length: 20 }, (_, i) => ({ nodeId: `shot-${i + 1}`, draftConfigured: true })),
+        promptWarnings: hugeWarnings,
+      },
+    }, 'canvas.nodes.configure');
+    expect(hugeBatchView.result.promptWarnings.length).toBeGreaterThan(0);
+    expect(hugeBatchView.result.omittedPromptWarningCount).toBeGreaterThan(0);
+    expect(Buffer.byteLength(JSON.stringify(hugeBatchView), 'utf8')).toBeLessThanOrEqual(40000);
+
+    // 2) canvas.node.update keeps promptWarnings on media node content edits.
+    const updateView = canvasWriteView({
+      result: {
+        canvasId: 'canvas',
+        nodeId: 'shot-1',
+        revision: 16,
+        node: { id: 'shot-1', type: 'video', title: '镜1', metadata: { composerContent: '0-3s 推进' } },
+        promptWarnings: [warnings[0]],
+      },
+    }, 'canvas.node.update', { patch: { content: '0-3s 推进' } });
+    expect(updateView.result.promptWarnings).toEqual([warnings[0]]);
+
+    // 3) canvas.generation.propose deduplicates per-target promptWarnings into budgeted top-level promptWarnings.
+    const proposeView = canvasWriteView({
+      result: {
+        proposalId: 'gp-warn',
+        nodeIds: ['shot-1', 'shot-2'],
+        promptWarnings: hugeWarnings,
+        targets: [
+          { nodeId: 'shot-1', prompt: '0-3s 推进', promptWarnings: [warnings[0]] },
+          { nodeId: 'shot-2', prompt: '3-6s 拉远', promptWarnings: [warnings[1]] },
+        ],
+      },
+    }, 'canvas.generation.propose');
+    expect(proposeView.result.promptWarnings.length).toBeGreaterThan(0);
+    expect(proposeView.result.omittedPromptWarningCount).toBeGreaterThan(0);
+    expect(proposeView.result.targets[0].promptWarnings).toBeUndefined();
+    expect(proposeView.result.targets[1].promptWarnings).toBeUndefined();
+    expect(Buffer.byteLength(JSON.stringify(proposeView), 'utf8')).toBeLessThanOrEqual(40000);
+  });
 });

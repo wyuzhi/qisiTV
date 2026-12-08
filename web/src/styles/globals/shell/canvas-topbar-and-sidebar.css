@@ -7,6 +7,24 @@
         -webkit-backdrop-filter: none;
     }
 
+    .canvas-topbar-drag-region {
+        display: none;
+    }
+
+    [data-desktop-titlebar="mac-inset"] .canvas-topbar[data-sidebar-open="false"] {
+        padding-left: 82px;
+    }
+
+    [data-desktop-titlebar="mac-inset"] .canvas-topbar-drag-region {
+        display: block;
+        flex: 1 1 0%;
+        min-width: 24px;
+        align-self: stretch;
+        pointer-events: auto;
+        --wails-draggable: drag;
+        -webkit-app-region: drag;
+    }
+
     .canvas-topbar-cluster {
         min-height: 32px;
         border: 0;
@@ -55,6 +73,56 @@
         transform: translateY(-1px) rotate(-8deg);
     }
 
+    .canvas-topbar-reveal-action {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        padding-inline: 8px;
+        border-radius: 8px;
+        color: inherit;
+        font-size: 13px;
+        font-weight: 500;
+        white-space: nowrap;
+        cursor: pointer;
+    }
+
+    .canvas-topbar-reveal-action[aria-pressed="true"] {
+        background: var(--dock-command-active);
+    }
+
+    .canvas-topbar-reveal-action:focus-visible {
+        outline: 1px solid currentColor;
+        outline-offset: -2px;
+    }
+
+    .canvas-topbar-reveal-label {
+        display: grid;
+        grid-template-columns: minmax(0, 0fr);
+        margin-inline-start: 0;
+        opacity: 0;
+        transition:
+            grid-template-columns var(--motion-instant) ease-out,
+            margin-inline-start var(--motion-instant) ease-out,
+            opacity var(--motion-instant) ease-out;
+    }
+
+    .canvas-topbar-reveal-label > span {
+        overflow: hidden;
+    }
+
+    .canvas-topbar-reveal-action:is(:hover, :focus-visible) > .canvas-topbar-reveal-label {
+        grid-template-columns: minmax(0, 1fr);
+        margin-inline-start: 6px;
+        opacity: 1;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .canvas-topbar-reveal-label {
+            transition: none;
+        }
+    }
+
+    /* 原版顶栏正常同步只显示轻量图标；保存失败时露出文字提示，方便用户按报错指引点击处理。 */
     .canvas-topbar [aria-label^="画布保存状态"]:not(.ant-btn-dangerous):not(.canvas-website-save-status) .canvas-sync-status-label,
     .canvas-topbar [data-canvas-external-write-op] .canvas-sync-status-label { display: none; }
     .canvas-topbar [aria-label^="画布保存状态"]:not(.ant-btn-dangerous):not(.canvas-website-save-status) { width: 28px; min-width: 28px; padding-inline: 0; opacity: 0.72; }
@@ -86,124 +154,87 @@
         box-shadow: 0 18px 46px rgba(0, 0, 0, .34) !important;
     }
 
-    .canvas-project-primary-menu.ant-dropdown .ant-dropdown-menu-item {
-        height: 40px !important;
-        min-height: 40px !important;
-        padding: 0 8px !important;
-        border-radius: 9px !important;
-        color: var(--popover-foreground) !important;
-        font-size: var(--fs-body) !important;
-        font-weight: 400;
-        line-height: 40px !important;
-        white-space: nowrap;
+    .canvas-topbar-title-trigger {
+        border: 0;
+        cursor: pointer;
     }
 
-    .canvas-project-primary-menu.ant-dropdown .ant-dropdown-menu-item:hover {
-        background: var(--surface-hover) !important;
+    .canvas-topbar-project-menu-panel {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+        width: 224px;
+        padding: 6px;
+        border: 1px solid;
+        border-radius: 14px;
+        box-shadow: 0 18px 46px rgba(0, 0, 0, .32);
+        backdrop-filter: blur(18px);
+        -webkit-backdrop-filter: blur(18px);
     }
 
-    .canvas-project-primary-menu.ant-dropdown .ant-dropdown-menu-title-content,
-    .canvas-project-primary-menu.ant-dropdown .ant-dropdown-menu-item a {
+    .canvas-topbar-project-menu-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
         width: 100%;
-        text-align: center;
-        font-size: inherit;
-        font-weight: inherit;
+        min-height: 34px;
+        padding: 6px 10px;
+        border: 0;
+        border-radius: 8px;
+        background: transparent;
+        color: inherit;
+        font-size: 13px;
+        font-weight: 450;
+        line-height: 1.3;
+        text-align: left;
+        text-decoration: none;
+        white-space: nowrap;
+        cursor: pointer;
+        transition: background-color 120ms ease;
     }
 
-    .canvas-project-primary-menu.ant-dropdown .ant-dropdown-menu-item a {
-        display: block;
+    .canvas-topbar-project-menu-item:hover {
+        background: rgba(128, 128, 128, 0.14);
         color: inherit;
     }
 
-    .canvas-project-primary-menu.ant-dropdown .ant-dropdown-menu-item-divider {
-        margin: 4px 4px !important;
-        border-color: rgba(255, 255, 255, .12) !important;
-    }
-    .canvas-topbar-libtv-brand-mark {
-        position: relative;
-        display: block;
-        width: 20px;
-        height: 13px;
-        flex: 0 0 20px;
-        border: 2px solid currentColor;
-        border-radius: 1px;
-        transform: skewX(-18deg) rotate(-5deg);
-        opacity: .92;
-    }
-    .canvas-topbar-libtv-brand-mark::after {
-        position: absolute;
-        right: -2px;
-        bottom: 2px;
-        left: 2px;
-        height: 2px;
-        border-radius: 999px;
-        background: currentColor;
-        content: "";
-        opacity: .9;
+    .canvas-topbar-project-menu-item.is-danger {
+        color: var(--destructive, #ef4444);
     }
 
-    @media (min-width: 1024px) {
-        .canvas-topbar-cluster {
-            min-height: 32px;
-            padding-block: 0;
-        }
+    .canvas-topbar-project-menu-item.is-danger:hover {
+        background: color-mix(in srgb, var(--destructive, #ef4444) 12%, transparent);
+    }
 
-        .canvas-topbar-action {
-            height: 32px !important;
-            min-height: 32px !important;
-        }
+    .canvas-topbar-project-menu-divider {
+        height: 1px;
+        margin: 4px 6px;
+        background: color-mix(in srgb, currentColor 12%, transparent);
+    }
 
-        .canvas-topbar-rename-button {
-            display: none !important;
-        }
-
-        .canvas-topbar-sync-status {
-            display: inline-flex;
-        }
-
-        .canvas-topbar-project-cluster .canvas-topbar-utility-button {
-            width: 32px !important;
-            min-width: 32px !important;
-            height: 32px !important;
-            min-height: 32px !important;
-            padding: 0 !important;
-        }
-
-        /* Match LibTV's wider menu slot and tighter canvas-switch slot. */
-        .canvas-topbar-project-menu-button {
-            width: 52px !important;
-            min-width: 52px !important;
-        }
-
-    .canvas-topbar-canvas-switch {
-        min-width: 59px;
-        max-width: 120px;
-        overflow: hidden;
-        justify-content: center;
+    .canvas-topbar-canvas-menu-list {
+        display: grid;
+        gap: 2px;
+        max-height: min(46vh, 320px);
+        overflow-y: auto;
+        overscroll-behavior: contain;
     }
 
     .canvas-topbar-canvas-menu-heading {
         display: block;
-        color: color-mix(in srgb, currentColor 58%, transparent);
-        font-size: 15px;
+        color: color-mix(in srgb, currentColor 54%, transparent);
+        font-size: 11px;
         font-weight: 600;
-    }
-
-    .canvas-topbar-canvas-menu-panel {
-        width: 214px;
-        padding: 12px 9px 10px;
-        border: 1px solid;
-        border-radius: 16px;
-        box-shadow: 0 18px 46px rgba(0, 0, 0, .32);
-        backdrop-filter: blur(18px);
+        letter-spacing: 0.02em;
     }
 
     .canvas-topbar-canvas-menu-header {
         display: flex;
-        height: 42px;
+        height: 28px;
         align-items: center;
         justify-content: space-between;
-        padding: 0 7px 3px 11px;
+        padding: 0 4px 0 10px;
     }
 
     .canvas-topbar-canvas-menu-add,
@@ -217,9 +248,9 @@
     }
 
     .canvas-topbar-canvas-menu-add {
-        width: 34px;
-        height: 34px;
-        border-radius: 9px;
+        width: 24px;
+        height: 24px;
+        border-radius: 6px;
     }
 
     .canvas-topbar-canvas-menu-add:hover,
@@ -227,24 +258,19 @@
         background: rgba(128, 128, 128, 0.14);
     }
 
-    .canvas-topbar-canvas-menu-list {
-        display: grid;
-        gap: 4px;
-    }
-
     .canvas-topbar-canvas-menu-row {
         position: relative;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        gap: 10px;
+        gap: 8px;
         width: 100%;
-        min-width: 150px;
-        min-height: 40px;
-        padding: 0 7px 0 11px;
-        border-radius: 10px;
+        min-height: 32px;
+        padding: 0 4px 0 10px;
+        border-radius: 8px;
         color: inherit;
         background: transparent;
+        font-size: 13px;
     }
 
     .canvas-topbar-canvas-menu-row:hover,
@@ -256,7 +282,7 @@
         min-width: 0;
         flex: 1;
         border: 0;
-        padding: 9px 0;
+        padding: 6px 0;
         overflow: hidden;
         color: inherit;
         background: transparent;
@@ -268,11 +294,11 @@
 
     .canvas-topbar-canvas-menu-rename-input {
         min-width: 0;
-        height: 30px;
+        height: 26px;
         flex: 1;
         border: 1px solid color-mix(in srgb, currentColor 32%, transparent);
-        border-radius: 7px;
-        padding: 0 7px;
+        border-radius: 6px;
+        padding: 0 6px;
         color: inherit;
         background: rgba(128, 128, 128, 0.1);
         font: inherit;
@@ -291,10 +317,10 @@
     .canvas-topbar-canvas-menu-end {
         position: relative;
         display: grid;
-        width: 28px;
-        height: 28px;
+        width: 24px;
+        height: 24px;
         place-items: center;
-        flex: 0 0 28px;
+        flex: 0 0 24px;
     }
 
     .canvas-topbar-canvas-menu-check,
@@ -306,8 +332,8 @@
     }
 
     .canvas-topbar-canvas-menu-more {
-        width: 28px;
-        height: 28px;
+        width: 24px;
+        height: 24px;
         opacity: 0;
         pointer-events: none;
     }
@@ -352,6 +378,30 @@
     }
 
     .canvas-topbar-project-cluster { padding-right: 14px; }
+    @media (min-width: 1024px) {
+        .canvas-topbar-cluster {
+            min-height: 32px;
+            padding-block: 0;
+        }
+
+        .canvas-topbar-action {
+            height: 32px !important;
+            min-height: 32px !important;
+        }
+
+        .canvas-topbar-sync-status {
+            display: inline-flex;
+        }
+
+        .canvas-topbar-project-cluster .canvas-topbar-utility-button {
+            width: 32px !important;
+            min-width: 32px !important;
+            height: 32px !important;
+            min-height: 32px !important;
+            padding: 0 !important;
+        }
+
+        .canvas-topbar-project-cluster { padding-right: 6px; }
         .canvas-topbar-utility-cluster { padding-inline: 2px; }
         .canvas-topbar-utility-cluster .canvas-topbar-utility-button {
             width: 28px !important;
@@ -392,7 +442,7 @@
         border-radius: 8px !important;
     }
 
-    .canvas-topbar[data-agent-open="true"] .canvas-topbar-tools-cluster .canvas-topbar-action:not(.canvas-topbar-import-button):not(.canvas-topbar-version-button) {
+    .canvas-topbar[data-agent-open="true"] .canvas-topbar-tools-cluster .canvas-topbar-action:not(.canvas-topbar-import-button, .canvas-topbar-version-button, .canvas-topbar-reveal-action) {
         width: 32px !important;
         min-width: 32px !important;
         padding-inline: 0 !important;
@@ -479,7 +529,6 @@
         .canvas-timeline-dialog .canvas-timeline-toolbar {
             overflow-x: auto;
             overflow-y: hidden;
-            scrollbar-width: thin;
         }
 
         .canvas-timeline-dialog .canvas-timeline-preview {
@@ -588,11 +637,6 @@
         border-color: color-mix(in srgb, var(--workspace-accent) 42%, transparent) !important;
         background: var(--background) !important;
         box-shadow: 0 0 0 3px color-mix(in srgb, var(--workspace-accent) 10%, transparent);
-    }
-
-    .canvas-project-sidebar-chapter-scroll {
-        scrollbar-width: thin;
-        scrollbar-color: color-mix(in srgb, var(--foreground) 12%, transparent) transparent;
     }
 
     .canvas-project-sidebar-chapter-row {

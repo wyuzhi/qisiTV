@@ -175,7 +175,7 @@ describe("canvas workspace project grouping", () => {
         const styles = readStyleSheet("../src/styles/globals.css");
 
         expect(topBar).not.toContain('label: <Link to="/canvas">画布列表</Link>');
-        expect(topBar).toContain('className="canvas-topbar-canvas-menu-panel"');
+        expect(topBar).toContain('className="canvas-topbar-project-menu-panel"');
         expect(topBar).toContain('aria-label="新建画布"');
         expect(topBar).toContain("canvas-topbar-canvas-menu-check");
         expect(topBar).toContain("canvas-topbar-canvas-menu-more");
@@ -190,6 +190,6 @@ describe("canvas workspace project grouping", () => {
         expect(topBar).toContain('className="canvas-topbar-canvas-menu-rename-input"');
         expect(topBar).toContain("onBlur={() => void commitCanvasRename()}");
         expect(topBar).toContain('if (event.key === "Escape") cancelCanvasRename();');
-        expect(topBar).toContain("setCanvasMenuOpen(true)");
+        expect(topBar).toContain("setProjectMenuOpen(true)");
     });
 });

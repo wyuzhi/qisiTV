@@ -308,125 +308,6 @@
     .plugin-details-content { padding-inline: 20px; }
 }
 
-.workspace-modal.plugin-upload-modal {
-    width: min(1480px, calc(100vw - var(--space-4))) !important;
-}
-
-.plugin-upload-layout {
-    display: grid;
-    min-width: 0;
-    grid-template-columns: minmax(0, 1.55fr) minmax(300px, 0.65fr);
-    gap: var(--space-6);
-}
-
-.plugin-upload-guide {
-    min-width: 0;
-    max-height: min(75vh, 780px);
-    overflow: auto;
-    padding-right: var(--space-4);
-    border-right: 1px solid var(--workspace-border);
-}
-
-.plugin-upload-guide .plugin-markdown-table-wrap {
-    margin-block: var(--space-3);
-}
-
-.plugin-upload-guide .plugin-markdown table {
-    min-width: 560px;
-}
-
-.plugin-upload-panel {
-    display: flex;
-    min-width: 0;
-    flex-direction: column;
-    align-self: start;
-    gap: var(--space-4);
-    padding: var(--space-4);
-    border: 1px solid var(--workspace-border);
-    border-radius: var(--r-lg);
-    background: color-mix(in srgb, var(--foreground) 3%, var(--workspace-surface-strong));
-}
-
-.plugin-upload-panel-heading {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--space-3);
-}
-
-.plugin-upload-panel-heading h2 {
-    color: var(--foreground);
-    font-size: var(--fs-body-lg);
-    font-weight: 500;
-}
-
-.plugin-upload-panel-heading p {
-    margin-top: var(--space-1);
-    color: color-mix(in srgb, var(--foreground) 50%, transparent);
-    font-size: var(--fs-label);
-    line-height: 1.55;
-}
-
-.plugin-upload-panel-icon {
-    display: grid;
-    width: 38px;
-    height: 38px;
-    flex: 0 0 auto;
-    place-items: center;
-    border-radius: var(--r-md);
-    background: color-mix(in srgb, var(--workspace-accent) 13%, transparent);
-    color: var(--workspace-accent);
-}
-
-.plugin-upload-dropzone.ant-upload-wrapper .ant-upload-drag {
-    min-height: 250px;
-    border-color: color-mix(in srgb, var(--workspace-accent) 32%, var(--workspace-border));
-    border-radius: var(--r-md);
-    background: color-mix(in srgb, var(--workspace-accent) 4%, transparent);
-}
-
-.plugin-upload-dropzone.ant-upload-wrapper .ant-upload-drag:hover {
-    border-color: var(--workspace-accent);
-}
-
-.plugin-upload-dropzone-shell.is-dragging .plugin-upload-dropzone.ant-upload-wrapper .ant-upload-drag {
-    border-color: var(--workspace-accent);
-    background: color-mix(in srgb, var(--workspace-accent) 11%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--workspace-accent) 24%, transparent);
-}
-
-.plugin-upload-dropzone-icon {
-    width: 30px;
-    height: 30px;
-    margin-bottom: var(--space-3);
-    color: var(--workspace-accent);
-}
-
-.plugin-upload-dropzone .ant-upload-text {
-    color: var(--foreground);
-    font-size: var(--fs-body);
-    font-weight: 500;
-}
-
-.plugin-upload-dropzone .ant-upload-hint {
-    color: color-mix(in srgb, var(--foreground) 45%, transparent);
-    font-size: var(--fs-label);
-}
-
-.plugin-upload-notice {
-    display: flex;
-    align-items: flex-start;
-    gap: var(--space-2);
-    color: color-mix(in srgb, var(--foreground) 49%, transparent);
-    font-size: var(--fs-label);
-    line-height: 1.55;
-}
-
-.plugin-upload-notice svg {
-    flex: 0 0 auto;
-    margin-top: 2px;
-    color: var(--status-warning);
-}
-
 .plugin-markdown {
     max-width: none;
     color: color-mix(in srgb, var(--foreground) 72%, transparent);
@@ -676,18 +557,6 @@
     .plugins-page-layout {
         display: block;
     }
-
-    .plugin-upload-layout {
-        grid-template-columns: 1fr;
-    }
-
-    .plugin-upload-guide {
-        max-height: 48vh;
-        padding-right: 0;
-        padding-bottom: var(--space-4);
-        border-right: 0;
-        border-bottom: 1px solid var(--workspace-border);
-    }
 }
 
 @media (max-width: 640px) {
@@ -710,14 +579,6 @@
 
     .plugin-card {
         min-height: 0;
-    }
-
-    .plugin-upload-panel {
-        padding: var(--space-3);
-    }
-
-    .plugin-upload-dropzone.ant-upload-wrapper .ant-upload-drag {
-        min-height: 210px;
     }
 
     .plugin-card-actions .plugin-enabled-label {

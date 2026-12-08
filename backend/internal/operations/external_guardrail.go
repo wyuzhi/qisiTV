@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"qisitv/backend/internal/model"
 )
@@ -50,26 +51,24 @@ func roundCNY(v float64) float64 {
 // GetExternalGenerationGuardrail reads the workspace external-agent guardrail
 // setting, defaulting to unrestricted ("allow", no caps) when unset.
 func GetExternalGenerationGuardrail(db *gorm.DB) ExternalGenerationGuardrail {
-	cfg := defaultExternalGenerationGuardrail()
+	var cfg ExternalGenerationGuardrail
+	restricted := ExternalGenerationGuardrail{Mode: ExternalGuardrailModePropose}
 	if db == nil {
-		return cfg
+		return restricted
 	}
 	var setting model.SystemSetting
-	if err := db.Select("value_json").First(&setting, "key = ?", externalGuardrailSettingKey).Error; err != nil {
-		return cfg
+	err := db.Select("value_json").First(&setting, "key = ?", externalGuardrailSettingKey).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return defaultExternalGenerationGuardrail()
 	}
-	if err := json.Unmarshal([]byte(setting.ValueJSON), &cfg); err != nil {
-		// Fail closed if persisted guardrail JSON is corrupted so spend protection cannot silently disappear.
-		return ExternalGenerationGuardrail{Mode: ExternalGuardrailModePropose}
+	if err != nil || json.Unmarshal([]byte(setting.ValueJSON), &cfg) != nil {
+		return restricted
 	}
 	if cfg.Mode != ExternalGuardrailModeAllow && cfg.Mode != ExternalGuardrailModePropose {
-		cfg.Mode = ExternalGuardrailModeAllow
+		return restricted
 	}
-	if math.IsNaN(cfg.MaxPerCallCNY) || math.IsInf(cfg.MaxPerCallCNY, 0) || cfg.MaxPerCallCNY < 0 {
-		cfg.MaxPerCallCNY = 0
-	}
-	if math.IsNaN(cfg.DailyBudgetCNY) || math.IsInf(cfg.DailyBudgetCNY, 0) || cfg.DailyBudgetCNY < 0 {
-		cfg.DailyBudgetCNY = 0
+	if cfg.MaxPerCallCNY < 0 || cfg.MaxPerCallCNY > maxExternalPerCallCapCNY || cfg.DailyBudgetCNY < 0 || cfg.DailyBudgetCNY > maxExternalDailyBudgetCapCNY {
+		return restricted
 	}
 	return cfg
 }
@@ -101,18 +100,11 @@ func SetExternalGenerationGuardrail(db *gorm.DB, in ExternalGenerationGuardrail)
 	if err != nil {
 		return ExternalGenerationGuardrail{}, err
 	}
-	var existing model.SystemSetting
-	findErr := db.Select("key").First(&existing, "key = ?", externalGuardrailSettingKey).Error
-	if errors.Is(findErr, gorm.ErrRecordNotFound) {
-		if err := db.Create(&model.SystemSetting{Key: externalGuardrailSettingKey, ValueJSON: string(encoded)}).Error; err != nil {
-			return ExternalGenerationGuardrail{}, err
-		}
-		return clean, nil
-	}
-	if findErr != nil {
-		return ExternalGenerationGuardrail{}, findErr
-	}
-	if err := db.Model(&model.SystemSetting{}).Where("key = ?", externalGuardrailSettingKey).Update("value_json", string(encoded)).Error; err != nil {
+	err = db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "key"}},
+		DoUpdates: clause.AssignmentColumns([]string{"value_json", "updated_at"}),
+	}).Create(&model.SystemSetting{Key: externalGuardrailSettingKey, ValueJSON: string(encoded)}).Error
+	if err != nil {
 		return ExternalGenerationGuardrail{}, err
 	}
 	return clean, nil
@@ -120,9 +112,9 @@ func SetExternalGenerationGuardrail(db *gorm.DB, in ExternalGenerationGuardrail)
 
 // TodayExternalEstimatedSpendCNY sums estimated CNY recorded on today's succeeded
 // external canvas generation receipts (deduplicated by AgentOpRecord primary key).
-func TodayExternalEstimatedSpendCNY(db *gorm.DB, userID string, now time.Time) float64 {
+func TodayExternalEstimatedSpendCNY(db *gorm.DB, userID string, now time.Time) (float64, error) {
 	if db == nil || strings.TrimSpace(userID) == "" {
-		return 0
+		return 0, errors.New("无法读取工作区的生成费用记录")
 	}
 	loc := now.Location()
 	startOfDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
@@ -132,7 +124,7 @@ func TodayExternalEstimatedSpendCNY(db *gorm.DB, userID string, now time.Time) f
 			userID, string(CallerExternal), []string{"canvas.generation.submit", "canvas.generation.regenerate", "canvas.media.upscale", "canvas.video.smart_erase"}, "succeeded", startOfDay).
 		Find(&rows).Error
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	total := 0.0
 	for _, row := range rows {
@@ -146,7 +138,7 @@ func TodayExternalEstimatedSpendCNY(db *gorm.DB, userID string, now time.Time) f
 			total += *receipt.EstimatedCNY
 		}
 	}
-	return roundCNY(total)
+	return roundCNY(total), nil
 }
 
 // hasFixedEstimate reports whether every target has a known, non-variable, non-reserve
@@ -183,7 +175,7 @@ func CheckExternalGenerationGuardrail(
 	if cfg.Mode == ExternalGuardrailModePropose {
 		return nil, PermissionDenied(
 			"external_generation_propose_only",
-			"当前工作区已限制外部 Agent 直接发起付费生成，请改用 canvas.generation.propose 提交草稿并由用户运行 beeftv approve 批准，或在「BeefTV MCP」页调整护栏设置",
+			"当前工作区已限制外部 Agent 直接发起付费生成，请改用 canvas.generation.propose 提交草稿并由用户运行 qisitv approve 批准，或在「qisiTV MCP」页调整护栏设置",
 		)
 	}
 	estimate := EstimateGenerationCost(domain, estimateGenerationTargets(nodes, targets))
@@ -198,7 +190,7 @@ func CheckExternalGenerationGuardrail(
 	if !fixedOK {
 		return nil, PreconditionFailed(
 			"external_budget_price_unknown",
-			"当前启用了外部 Agent 付费额度上限，但所选模型暂无固定报价，已阻止直接提交；请在「BeefTV MCP」页调整上限或改用已定价模型",
+			"当前启用了外部 Agent 付费额度上限，但所选模型暂无固定报价，已阻止直接提交；请在「qisiTV MCP」页调整上限或改用已定价模型",
 			map[string]any{
 				"unknownCount":   estimate.Summary.Unknown,
 				"variable":       isVariable,
@@ -210,7 +202,7 @@ func CheckExternalGenerationGuardrail(
 	if cfg.MaxPerCallCNY > 0 && amount > cfg.MaxPerCallCNY {
 		return nil, PreconditionFailed(
 			"external_per_call_budget_exceeded",
-			fmt.Sprintf("本次外部生成预估 ¥%.2f，超过单次上限 ¥%.2f；请拆分批次或在「BeefTV MCP」页调高单次上限", amount, cfg.MaxPerCallCNY),
+			fmt.Sprintf("本次外部生成预估 ¥%.2f，超过单次上限 ¥%.2f；请拆分批次或在「qisiTV MCP」页调高单次上限", amount, cfg.MaxPerCallCNY),
 			map[string]any{
 				"estimatedCny":  amount,
 				"maxPerCallCny": cfg.MaxPerCallCNY,
@@ -218,11 +210,14 @@ func CheckExternalGenerationGuardrail(
 		)
 	}
 	if cfg.DailyBudgetCNY > 0 {
-		spent := TodayExternalEstimatedSpendCNY(db, userID, now)
+		spent, err := TodayExternalEstimatedSpendCNY(db, userID, now)
+		if err != nil {
+			return nil, err
+		}
 		if roundCNY(spent+amount) > cfg.DailyBudgetCNY {
 			return nil, PreconditionFailed(
 				"external_daily_budget_exceeded",
-				fmt.Sprintf("今日外部生成已预估消耗 ¥%.2f，加上本次 ¥%.2f 将超过每日上限 ¥%.2f；请在「BeefTV MCP」页调高每日上限", spent, amount, cfg.DailyBudgetCNY),
+				fmt.Sprintf("今日外部生成已预估消耗 ¥%.2f，加上本次 ¥%.2f 将超过每日上限 ¥%.2f；请在「qisiTV MCP」页调高每日上限", spent, amount, cfg.DailyBudgetCNY),
 				map[string]any{
 					"estimatedCny":   amount,
 					"todaySpentCny":  spent,
@@ -255,14 +250,14 @@ func ReserveExternalQuotedPaidGuardrail(
 	if caller.EffectiveApprovalMode() == ApprovalModeAsk {
 		return nil, nil, PermissionDenied(
 			"generation_approval_required",
-			"当前凭据设为「每次问我」，禁止外部 Agent 直接发起付费超分或智能擦除；可先用 estimateOnly: true 免费询价，或在「BeefTV MCP」页调整连接审批策略",
+			"当前凭据设为「每次问我」，禁止外部 Agent 直接发起付费超分或智能擦除；可先用 estimateOnly: true 免费询价，或在「qisiTV MCP」页调整连接审批策略",
 		)
 	}
 	cfg := GetExternalGenerationGuardrail(db)
 	if cfg.Mode == ExternalGuardrailModePropose {
 		return nil, nil, PermissionDenied(
 			"external_generation_propose_only",
-			"当前工作区已限制外部 Agent 直接发起付费生成或云端媒体处理；可先用 estimateOnly: true 免费询价，或在「BeefTV MCP」页调整护栏设置",
+			"当前工作区已限制外部 Agent 直接发起付费生成或云端媒体处理；可先用 estimateOnly: true 免费询价，或在「qisiTV MCP」页调整护栏设置",
 		)
 	}
 	amount := roundCNY(quotedCNY)
@@ -276,7 +271,7 @@ func ReserveExternalQuotedPaidGuardrail(
 	if !hasQuote {
 		return nil, nil, PreconditionFailed(
 			"external_budget_price_unknown",
-			"当前启用了外部 Agent 付费额度上限，但当前媒体处理暂未获取到有效报价，已阻止直接提交；请在「BeefTV MCP」页调整上限或稍后重试",
+			"当前启用了外部 Agent 付费额度上限，但当前媒体处理暂未获取到有效报价，已阻止直接提交；请在「qisiTV MCP」页调整上限或稍后重试",
 			map[string]any{
 				"maxPerCallCny":  cfg.MaxPerCallCNY,
 				"dailyBudgetCny": cfg.DailyBudgetCNY,
@@ -286,7 +281,7 @@ func ReserveExternalQuotedPaidGuardrail(
 	if cfg.MaxPerCallCNY > 0 && amount > cfg.MaxPerCallCNY {
 		return nil, nil, PreconditionFailed(
 			"external_per_call_budget_exceeded",
-			fmt.Sprintf("本次外部媒体处理预估 ¥%.2f，超过单次上限 ¥%.2f；请在「BeefTV MCP」页调高单次上限", amount, cfg.MaxPerCallCNY),
+			fmt.Sprintf("本次外部媒体处理预估 ¥%.2f，超过单次上限 ¥%.2f；请在「qisiTV MCP」页调高单次上限", amount, cfg.MaxPerCallCNY),
 			map[string]any{
 				"estimatedCny":  amount,
 				"maxPerCallCny": cfg.MaxPerCallCNY,
@@ -295,12 +290,17 @@ func ReserveExternalQuotedPaidGuardrail(
 	}
 	if cfg.DailyBudgetCNY > 0 {
 		externalInFlightSpendMu.Lock()
-		spent := roundCNY(TodayExternalEstimatedSpendCNY(db, userID, now) + externalInFlightSpendCNY[userID])
+		spent, err := TodayExternalEstimatedSpendCNY(db, userID, now)
+		if err != nil {
+			externalInFlightSpendMu.Unlock()
+			return nil, nil, err
+		}
+		spent = roundCNY(spent + externalInFlightSpendCNY[userID])
 		if roundCNY(spent+amount) > cfg.DailyBudgetCNY {
 			externalInFlightSpendMu.Unlock()
 			return nil, nil, PreconditionFailed(
 				"external_daily_budget_exceeded",
-				fmt.Sprintf("今日外部生成与媒体处理已预估消耗 ¥%.2f，加上本次 ¥%.2f 将超过每日上限 ¥%.2f；请在「BeefTV MCP」页调高每日上限", spent, amount, cfg.DailyBudgetCNY),
+				fmt.Sprintf("今日外部生成与媒体处理已预估消耗 ¥%.2f，加上本次 ¥%.2f 将超过每日上限 ¥%.2f；请在「qisiTV MCP」页调高每日上限", spent, amount, cfg.DailyBudgetCNY),
 				map[string]any{
 					"estimatedCny":   amount,
 					"todaySpentCny":  spent,
@@ -337,13 +337,13 @@ func CheckExternalBusinessPaidGuardrail(db *gorm.DB) error {
 	if cfg.Mode == ExternalGuardrailModePropose {
 		return PermissionDenied(
 			"external_generation_propose_only",
-			"当前工作区已限制外部 Agent 直接发起付费生成，请改用 canvas.generation.propose 提交草稿并由用户通过 beeftv approve 批准，或在「BeefTV MCP」页调整护栏设置",
+			"当前工作区已限制外部 Agent 直接发起付费生成，请改用 canvas.generation.propose 提交草稿并由用户通过 qisitv approve 批准，或在「qisiTV MCP」页调整护栏设置",
 		)
 	}
 	if cfg.MaxPerCallCNY > 0 || cfg.DailyBudgetCNY > 0 {
 		return PreconditionFailed(
 			"external_budget_price_unknown",
-			"当前启用了外部 Agent 付费额度上限，底层任务接口无法预先校验固定报价，已阻止直接提交；请改用 canvas.generation.propose / canvas.generation.submit 或在「BeefTV MCP」页调整护栏",
+			"当前启用了外部 Agent 付费额度上限，底层任务接口无法预先校验固定报价，已阻止直接提交；请改用 canvas.generation.propose / canvas.generation.submit 或在「qisiTV MCP」页调整护栏",
 			map[string]any{
 				"maxPerCallCny":  cfg.MaxPerCallCNY,
 				"dailyBudgetCny": cfg.DailyBudgetCNY,

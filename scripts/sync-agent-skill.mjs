@@ -10,10 +10,20 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const MANAGED_SKILLS = [
     "qisitv-canvas",
+    "qisitv-canvas-guide",
+    "qisitv-director-styles",
     "qisitv-h3-prompt",
+    "qisitv-seed-audio-prompt",
+    "qisitv-seedream-prompt",
+    "qisitv-wan3-prompt",
+    "qisitv-kling3-prompt",
     "qisitv-climax-first",
     "qisitv-media-review",
     "qisitv-timeline-deliver",
+    "qisitv-drama-precheck",
+    "qisitv-feishu-review",
+    "qisitv-dcc-handoff",
+    "qisitv-computer-use",
     "qisitv-ecosystem",
 ];
 
@@ -22,6 +32,24 @@ const MANAGED_SKILLS = [
 // MCP clients share one single editable source of truth.
 const BUILTIN_OFFICIAL_SKILLS = [
     {
+        skill_id: "qisitv-canvas-guide",
+        skill_name: "qisiTV 画布使用与功能指南",
+        description: "回答 qisiTV 画布怎么用、快捷键、按钮入口、节点能力、提示词增强与常见排查疑问，并按需用 canvas_ui_control 帮用户聚焦节点或打开编辑面板时使用。",
+        tag: "others",
+        sort_weight: 96,
+        create_time: 1795880005000,
+        update_time: 1795880005000,
+    },
+    {
+        skill_id: "qisitv-director-styles",
+        skill_name: "导演风格模板库",
+        description: "5 套短片导演风格模板（电影实拍、暗黑奇幻、自然科技纪录、皮克斯3D反转、人物微纪录）与去 AI 味守则，定视觉圣经时按需读取。",
+        tag: "creative",
+        sort_weight: 95,
+        create_time: 1795880006000,
+        update_time: 1795880006000,
+    },
+    {
         skill_id: "qisitv-h3-prompt",
         skill_name: "H3 音视频提示词",
         description: "使用 MiniMax H3 / H3 Max 等音视频同出模型在 qisiTV 创作视频时使用。指导英文结构化镜头提示词写作、原生音画同步设计，以及 T2VA / I2VA / FL2VA / L2VA / Ref2VA 五种模式在画布节点中的参数与连线配法。",
@@ -29,6 +57,46 @@ const BUILTIN_OFFICIAL_SKILLS = [
         sort_weight: 95,
         create_time: 1795880000000,
         update_time: 1795880000000,
+    },
+    {
+        skill_id: "qisitv-seed-audio-prompt",
+        skill_name: "Seed Audio 1.5 音频配音",
+        description: "使用 Seed Audio 1.5（含全能音频、视频配音、音频分轨与视频翻译）在 qisiTV 生成对白、拟音、配乐或配音译制时使用。严格遵循官方 seed-audio-1-5-pe 契约：写全逐字台词、@音频1–6 绑定参考音色、视频配音禁写 @视频、四层时间轴与多语种配法。",
+        tag: "drama",
+        sort_weight: 95,
+        create_time: 1795880011000,
+        update_time: 1795880011000,
+        default_added: true,
+    },
+    {
+        skill_id: "qisitv-seedream-prompt",
+        skill_name: "Seedream 5 出图改图与图层",
+        description: "使用 Seedream 5.0 Pro / 5.0 Flash / 5.5 在 qisiTV 生成高质量定妆图、改图修瑕、画面精准排版文字、透明底资产与多图层拆分时使用。遵循方舟官方自然语言、引号锁字、单轮单改与参考上限契约。",
+        tag: "creative",
+        sort_weight: 94,
+        create_time: 1795880012000,
+        update_time: 1795880012000,
+        default_added: true,
+    },
+    {
+        skill_id: "qisitv-wan3-prompt",
+        skill_name: "万相 Wan 3.0 音视频分镜",
+        description: "使用阿里云万相 Wan 3.0（wan3.0-video / wan3.0-video-prime）在 qisiTV 生成音视频镜头与多镜连贯分镜时使用。严格遵循百炼官方 /wan3-pe 契约：图/视频/音频分开编号、2–5 秒首尾相接分镜、负向写进正文、无台词无 BGM 必须显式声明。",
+        tag: "drama",
+        sort_weight: 94,
+        create_time: 1795880013000,
+        update_time: 1795880013000,
+        default_added: true,
+    },
+    {
+        skill_id: "qisitv-kling3-prompt",
+        skill_name: "可灵 Kling 3.0 多镜与音色",
+        description: "使用可灵 Kling 3.0 / Kling Video v3（kling-video-v3）在 qisiTV 生成单镜音视频、自定义多镜分镜与主体音色绑定镜头时使用。遵循官方 API 契约：自定义多镜走 multi_prompt 且顶层 prompt 失效、15 秒原生音画、不写死未证实镜头上限。",
+        tag: "drama",
+        sort_weight: 94,
+        create_time: 1795880014000,
+        update_time: 1795880014000,
+        default_added: true,
     },
     {
         skill_id: "qisitv-climax-first",
@@ -56,6 +124,46 @@ const BUILTIN_OFFICIAL_SKILLS = [
         sort_weight: 92,
         create_time: 1795880003000,
         update_time: 1795880003000,
+    },
+    {
+        skill_id: "qisitv-drama-precheck",
+        skill_name: "微短剧过审与精品预检",
+        description: "微短剧与 AI 短片上线前低成本自查：免费体检黑场静音并本地转写台词，排查违规红线、同质化套路、穿帮与缺失 AI 标识，一键免费补加本地合规角标并导出分级整改报告。",
+        tag: "drama",
+        sort_weight: 94,
+        create_time: 1795880007000,
+        update_time: 1795880007000,
+        default_added: true,
+    },
+    {
+        skill_id: "qisitv-feishu-review",
+        skill_name: "飞书审片意见联动改稿",
+        description: "连接飞书文档或多维表格 MCP 只读拉取审片意见，映射画布节点完成本地低成本改稿与复核，并在用户确认外部工具确认卡后回写飞书。",
+        tag: "workflow",
+        sort_weight: 91,
+        create_time: 1795880008000,
+        update_time: 1795880008000,
+        default_added: true,
+    },
+    {
+        skill_id: "qisitv-dcc-handoff",
+        skill_name: "Blender 与达芬奇后期交接",
+        description: "将 qisiTV 已确认的画布分镜、参考图与成片交接给本机 Blender 或 DaVinci Resolve MCP 做 3D 预演与调色精剪，全程经外部确认卡批准并回收核验产物。",
+        tag: "workflow",
+        sort_weight: 90,
+        create_time: 1795880009000,
+        update_time: 1795880009000,
+        default_added: false,
+    },
+    {
+        skill_id: "qisitv-computer-use",
+        skill_name: "电脑软件后台协同",
+        description: "通过本机可选安装的开源 Cua Driver MCP，在不抢鼠标和前台窗口的前提下后台观察并操作剪映、AE、PS、Keynote 等无接口软件，读画面免打扰、写操作经确认卡批准。",
+        tag: "workflow",
+        sort_weight: 89,
+        create_time: 1795880010000,
+        update_time: 1795880010000,
+        default_added: false,
     },
     {
         skill_id: "qisitv-ecosystem",
@@ -126,9 +234,10 @@ if (producer) {
 for (const meta of BUILTIN_OFFICIAL_SKILLS) {
     const source = join(root, "plugins", "qisitv-skills", "skills", meta.skill_id, "SKILL.md");
     const canonicalInstruction = stripFrontmatter(readFileSync(source, "utf8")).trim();
+    const expectedDefaultAdded = meta.default_added !== false;
     const existing = byId.get(meta.skill_id);
     if (check) {
-        if (!existing || existing.instruction !== canonicalInstruction || existing.default_added !== true) {
+        if (!existing || existing.instruction !== canonicalInstruction || Boolean(existing.default_added) !== expectedDefaultAdded) {
             console.error(`内置种子技能与规范技能不一致：${meta.skill_id}；运行 bun scripts/sync-agent-skill.mjs`);
             drifted = true;
         }
@@ -157,7 +266,7 @@ for (const meta of BUILTIN_OFFICIAL_SKILLS) {
         showcase_media: existing?.showcase_media ?? [],
         added_count: existing?.added_count ?? 0,
         extra_info: existing?.extra_info ?? "",
-        default_added: true,
+        default_added: expectedDefaultAdded,
     };
     if (existing) {
         Object.assign(existing, nextEntry);

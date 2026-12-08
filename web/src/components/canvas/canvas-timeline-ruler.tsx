@@ -137,8 +137,13 @@ export function CanvasTimelineRuler({ pxPerMs, durationMs, playheadMs, width: _w
                     ) : null}
                 </div>
             ))}
-            <div className="pointer-events-none absolute bottom-0 top-0" style={{ left: Math.round(clampedPlayheadMs * pxPerMs), width: 2, background: theme.timeline.playhead }}>
-                <span className="absolute -top-0.5 left-1 whitespace-nowrap text-[var(--fs-label)] font-semibold leading-none tabular-nums" style={{ color: theme.timeline.playhead }}>
+            <div data-timeline-ruler-playhead className="pointer-events-none absolute bottom-0 top-0 z-10" style={{ left: Math.round(clampedPlayheadMs * pxPerMs), width: 2, background: theme.timeline.playhead }}>
+                <span
+                    aria-hidden="true"
+                    className="absolute -left-[4px] top-0 h-2 w-2.5 rounded-b-sm"
+                    style={{ background: theme.timeline.playhead }}
+                />
+                <span className="absolute top-1 left-2 whitespace-nowrap text-[var(--fs-label)] font-semibold leading-none tabular-nums" style={{ color: theme.timeline.playhead }}>
                     {formatTimelineTime(clampedPlayheadMs)}
                 </span>
             </div>

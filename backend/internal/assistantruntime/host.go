@@ -16,6 +16,17 @@ import (
 	"qisitv/backend/internal/assistant"
 )
 
+// LifecycleEvent carries safe machine-only child-process lifecycle telemetry
+// (never stdout/stderr text, paths, prompts, or tokens).
+type LifecycleEvent struct {
+	Phase        string
+	Reason       string
+	PipeMode     bool
+	ExitCode     int
+	RestartCount int
+	ProxyMode    string
+}
+
 // Options 是 Host 的可注入边界：配置、供应商解析、凭据与进程环境。
 type Options struct {
 	DataDir         string
@@ -28,6 +39,7 @@ type Options struct {
 	GOOS            string
 	ReadyTimeout    time.Duration
 	RoundTripper    http.RoundTripper
+	OnLifecycle     func(LifecycleEvent)
 }
 
 // Host 是一个助手宿主监督器实例。bootstrap 为每个运行时持有一个；
@@ -44,13 +56,15 @@ type Host struct {
 	onStartGenCaptured func()
 	opsPipeMu          sync.RWMutex
 	opsPipe            string
+	endpointTransportMu sync.Mutex
+	endpointTransport   http.RoundTripper
 	closed             bool
 	stoppingCount      int
 	asyncDone          chan struct{}
 }
 
 func New(opts Options) *Host {
-	h := &Host{opts: opts, proc: &supervisor{}}
+	h := &Host{opts: opts, proc: &supervisor{onLifecycle: opts.OnLifecycle}}
 	h.taskWaits = newTaskWaitRegistry(h, opts.DataDir)
 	_ = h.lifecycleChan()
 	return h
@@ -463,6 +477,7 @@ func (h *Host) StopContext(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	defer h.closeProbeTransport()
 	if h.taskWaits != nil {
 		h.taskWaits.Stop()
 	}

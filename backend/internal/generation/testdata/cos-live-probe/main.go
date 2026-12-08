@@ -84,6 +84,8 @@ func main() {
 		}
 		_ = os.Setenv("NO_PROXY", "*")
 		_ = os.Setenv("no_proxy", "*")
+	} else if in.Route == "proxy" {
+		_ = desktopnet.SetMode(desktopnet.ModeSystem)
 	}
 	req, _ := http.NewRequest("PUT", "https://cos.ap-guangzhou.myqcloud.com", nil)
 	proxy, proxyErr := desktopnet.Proxy(req)

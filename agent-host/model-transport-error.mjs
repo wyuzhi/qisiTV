@@ -20,7 +20,8 @@ const STREAM_IDLE_TIMEOUT = /model stream idle timeout/i;
 const CONNECTION_FAILURE_PATTERN = /\b(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|ERR_PROXY_CONNECTION_FAILED|UND_ERR_CONNECT_TIMEOUT)\b|fetch failed|connection error|proxy response|tunneling socket|failed to connect/i;
 const QUOTA_OR_BILLING_PATTERN = /GoUsageLimitError|FreeUsageLimitError|Monthly usage limit reached|available balance|insufficient balance|insufficient_quota|out of budget|quota exceeded|billing|subscription_sharing_usage_limit_exceeded|subscription_sharing_workplace_individual_usage_limit_exceeded|"code"\s*:\s*"?1308(?![0-9])/i;
 const RATE_LIMIT_PATTERN = /rate.?limit|too many requests|(?<![a-z0-9])429(?![a-z0-9])|ResourceExhausted/i;
-const PROVIDER_UNAVAILABLE_PATTERN = /overloaded|server_busy|servers are currently busy|currently experiencing high demand|model is at capacity|(?<![a-z0-9])(?:502|503|504|520|524)(?![a-z0-9])|service.?(?:is.?)?(?:temporarily.?)?unavailable|unable to forward upstream/i;
+const CHINESE_TRANSIENT_BUSY_PATTERN = /渠道拥挤|暂时繁忙|服务暂时不可用|负载已饱和/;
+const PROVIDER_UNAVAILABLE_PATTERN = /overloaded|server_busy|servers are currently busy|currently experiencing high demand|model is at capacity|(?<![a-z0-9])(?:500|502|503|504|520|524)(?![a-z0-9])|service.?(?:is.?)?(?:temporarily.?)?unavailable|unable to forward upstream/i;
 const CONTENT_FILTER_ERROR_PATTERN = /\bcontent_filter\b|Provider finish_reason:\s*content_filter|Response incomplete:\s*content_filter|Provider stopped with:\s*(?:SAFETY|PROHIBITED_CONTENT|BLOCKLIST|SPII|RECITATION|IMAGE_SAFETY|IMAGE_PROHIBITED_CONTENT|sensitive)\b|The model refused to complete the request/i;
 
 const emptyUsage = () => ({
@@ -107,7 +108,7 @@ function classifyFailureText(text) {
   if (NORMALIZED_FIRST_RESPONSE_EOF.test(text)) return 'upstream_eof_before_first_byte';
   if (CONNECTION_FAILURE_PATTERN.test(text)) return 'model_network_error';
   if (RATE_LIMIT_PATTERN.test(text)) return 'provider_rate_limited';
-  if (PROVIDER_UNAVAILABLE_PATTERN.test(text)) return 'provider_unavailable';
+  if (PROVIDER_UNAVAILABLE_PATTERN.test(text) || CHINESE_TRANSIENT_BUSY_PATTERN.test(text)) return 'provider_unavailable';
   return null;
 }
 
@@ -151,6 +152,10 @@ export function normalizeModelTransportError(message) {
   }
   if (typeof message.errorMessage === 'string' && FIRST_RESPONSE_EOF.test(message.errorMessage)) {
     message.errorMessage = `Network error: ${message.errorMessage}`;
+  } else if (typeof message.errorMessage === 'string' && CHINESE_TRANSIENT_BUSY_PATTERN.test(message.errorMessage) && !/service unavailable|overloaded|(?<![a-z0-9])(?:429|500|502|503|504|520|524)(?![a-z0-9])/i.test(message.errorMessage)) {
+    // pi-ai's official retry classifier matches English transient markers; preserve the original
+    // Chinese diagnostic while tagging it so official Durable retry handles gateway-localized busy copy.
+    message.errorMessage = `Service unavailable: ${message.errorMessage}`;
   }
   if (rawStopReason) message.rawStopReason = rawStopReason;
   const originalReason = classifyModelFailureReason(message.errorMessage, message) || 'model_error';

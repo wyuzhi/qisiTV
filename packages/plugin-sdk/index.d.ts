@@ -270,8 +270,12 @@ export type PluginCanvasNodeProps<TPluginData = Record<string, unknown>> = {
       [key: string]: unknown;
     };
   };
-  theme: {
-    mode?: "light" | "dark";
+  nodeId: string;
+  projectId?: string;
+  selected: boolean;
+  /** Current color mode ("light" | "dark"). Full color palette is on `canvasTheme`. */
+  theme: "light" | "dark";
+  canvasTheme?: {
     node: {
       bg: string;
       border: string;
@@ -281,9 +285,13 @@ export type PluginCanvasNodeProps<TPluginData = Record<string, unknown>> = {
     };
     [key: string]: unknown;
   };
+  data: TPluginData;
+  upstreamNodes?: Array<Record<string, unknown>>;
   host?: BeefTVPluginHost;
+  updateData?: (patch: Partial<TPluginData>) => void | Promise<void>;
   updateNodeData?: (patch: Partial<TPluginData>) => void | Promise<void>;
   onContentChange?: (nodeId: string, content: string) => void;
+  updateContent?: (content: string) => void;
 };
 
 export type PluginInstallConfirmRequest = {
@@ -299,6 +307,8 @@ export type PluginInstallConfirmRequest = {
 };
 
 export type CanvasNodeSlotContribution = PluginCanvasNodeContribution & {
+  /** Optional alias of `id`; omitted `type` automatically falls back to `id`. */
+  type?: string;
   render?: (props: PluginCanvasNodeProps) => unknown;
   component?: (props: PluginCanvasNodeProps) => unknown;
 };
@@ -486,8 +496,50 @@ export type AssistantToolCardSlotContribution = {
     args?: Record<string, unknown>;
     result?: unknown;
     isError?: boolean;
+    error?: string;
     status?: "running" | "completed" | "error";
   }) => unknown;
+};
+
+export type TimelinePluginContext = {
+  projectId: string;
+  projectTitle?: string;
+  timeline: {
+    version: number;
+    fps?: number;
+    durationMs: number;
+    tracks: Array<Record<string, unknown>>;
+    clips: Array<Record<string, unknown>>;
+    output?: Record<string, unknown>;
+    [key: string]: unknown;
+  };
+  nodes: Array<Record<string, unknown>>;
+  selectedClipIds: string[];
+  playheadMs: number;
+  /** Commit an updated timeline draft (participates in Ctrl/Cmd+Z undo/redo and Save). */
+  commitTimeline: (next: Record<string, unknown>, options?: { label?: string }) => void;
+};
+
+export type TimelineToolbarSlotContribution = {
+  id: string;
+  label: string;
+  title?: string;
+  icon?: unknown;
+  order?: number;
+  disabled?: (ctx: TimelinePluginContext) => boolean;
+  active?: (ctx: TimelinePluginContext) => boolean;
+  onClick?: (ctx: TimelinePluginContext) => void | Promise<void>;
+  render?: (ctx: TimelinePluginContext) => unknown;
+};
+
+export type TimelineExportSlotContribution = {
+  id: string;
+  label: string;
+  description?: string;
+  icon?: unknown;
+  order?: number;
+  disabled?: (ctx: TimelinePluginContext) => boolean;
+  onExport: (ctx: TimelinePluginContext) => void | Promise<void>;
 };
 
 export interface BeefTVSlotMap {
@@ -501,6 +553,7 @@ export interface BeefTVSlotMap {
   "canvas.promptActions": CanvasPromptActionsSlotContribution;
   "canvas.sidePanel": CanvasSidePanelSlotContribution;
   "generation.beforeSubmit": GenerationBeforeSubmitSlotContribution;
+  /** @deprecated 暂未开放界面挂载点，保留以兼容旧插件。 */
   "assets.source": AssetsSourceSlotContribution;
   "assets.itemActions": AssetsItemActionsSlotContribution;
   "app.page": AppPageSlotContribution;
@@ -508,8 +561,11 @@ export interface BeefTVSlotMap {
   "app.command": AppCommandSlotContribution;
   "app.settings": AppSettingsSlotContribution;
   "pluginCenter.section": PluginCenterSectionSlotContribution;
+  /** @deprecated 暂未开放界面挂载点，保留以兼容旧插件。 */
   "project.view": ProjectViewSlotContribution;
   "assistant.toolCard": AssistantToolCardSlotContribution;
+  "timeline.toolbar": TimelineToolbarSlotContribution;
+  "timeline.export": TimelineExportSlotContribution;
 }
 
 export type BeefTVSlotName = keyof BeefTVSlotMap;
@@ -529,6 +585,9 @@ export interface BeefTVPluginHost {
   readonly manifest: PluginManifest;
   /** The host's React; plugins must not bundle their own copy. */
   readonly React: typeof import("react");
+  readonly ReactDOM?: {
+    createPortal: (children: unknown, container: Element | DocumentFragment, key?: string | null) => unknown;
+  };
   contribute<K extends BeefTVSlotName>(slot: K, payload: BeefTVSlotMap[K]): () => void;
   events: {
     on<K extends BeefTVEventName>(event: K, handler: (payload: BeefTVEventMap[K]) => void): () => void;
@@ -554,8 +613,113 @@ export interface BeefTVPluginHost {
     /** Canvas currently open in the workspace. Read its revision with the canvas.get operation. */
     getCanvasId(): string | undefined;
   };
-  assets: {
-    list(): unknown[];
+  /** Available when `asset.read` or `asset.upload` is declared in `beeftv.permissions`. */
+  assets?: {
+    list?(): unknown[];
+    uploadImageBlob?(blob: Blob): Promise<{
+      url: string;
+      storageKey: string;
+      width?: number;
+      height?: number;
+      bytes: number;
+      mimeType: string;
+    }>;
+    uploadMediaFileBlob?(blob: Blob, prefix?: string): Promise<{
+      url: string;
+      storageKey: string;
+      width?: number;
+      height?: number;
+      durationMs?: number;
+      bytes: number;
+      mimeType: string;
+    }>;
+    imageToDataUrl?(image: {
+      url?: string;
+      dataUrl?: string;
+      storageKey?: string;
+      name?: string;
+      type?: string;
+      mimeType?: string;
+    }): Promise<string>;
+  };
+  /** Available when `ai.text` or `generation.run` is declared in `beeftv.permissions`. */
+  ai?: {
+    getTextModelConfig?(): { model: string; modelLabel: string; hasModel: boolean };
+    text?: {
+      requestToolResponse(request: {
+        model?: string;
+        messages: Array<Record<string, unknown>>;
+        tools?: Array<Record<string, unknown>>;
+        toolChoice?: unknown;
+        signal?: AbortSignal;
+        onDelta?: (text: string) => void;
+      }): Promise<{
+        content?: string;
+        toolCalls: Array<{
+          id?: string;
+          name: string;
+          arguments: string;
+          function: { name: string; arguments: string };
+        }>;
+      }>;
+    };
+    createApprovedToolRunner?(options: {
+      clientKey: string;
+      runId?: string;
+      identity: Record<string, string>;
+      signal?: AbortSignal;
+      onRun?: (runId: string) => void;
+    }): {
+      execute(request: {
+        model?: string;
+        messages: Array<Record<string, unknown>>;
+        tools: Array<Record<string, unknown>>;
+        toolChoice?: unknown;
+        prompt: string;
+        signal?: AbortSignal;
+        metadata?: Record<string, string>;
+        onTaskCreated?: (task: { id: string }) => void;
+      }): Promise<{
+        content?: string;
+        toolCalls: Array<{
+          id?: string;
+          name: string;
+          arguments: string;
+          function: { name: string; arguments: string };
+        }>;
+      }>;
+      dispose(): void;
+    };
+  };
+  /** Scoped backend HTTP client for `/plugins/<pluginId>/*` and `/resources/:id/file`. */
+  api?: {
+    baseURL(): string;
+    resolveBackendApiPath(rawUrl: string): string | null;
+    get<T = unknown>(path: string, params?: Record<string, unknown>): Promise<T>;
+    post<T = unknown>(path: string, data?: unknown): Promise<T>;
+    getBlob(path: string, options?: { params?: Record<string, unknown>; timeout?: number; signal?: AbortSignal; fallbackError?: string }): Promise<Blob>;
+    fetchBlob(url: string, options?: { signal?: AbortSignal; fallbackError?: string }): Promise<Blob>;
+  };
+  /** Available when `media.read` or `canvas.write` is declared in `beeftv.permissions`. */
+  media?: {
+    resolveImageUrl?(storageKey?: string, fallback?: string, options?: { cacheMiss?: boolean; renderable?: boolean }): Promise<string>;
+    resolveMediaUrl?(storageKey?: string, fallback?: string, options?: { renderable?: boolean }): Promise<string>;
+    getMediaBlob?(storageKey: string): Promise<Blob | null>;
+    saveImageBlob?(storageKey: string, blob: Blob): Promise<string>;
+    /** Save a generated file (e.g. .vtt/.txt/.zip) via native desktop save dialog or browser download. */
+    saveBlobToDisk?(fileName: string, blob: Blob): Promise<"saved" | "cancelled">;
+    renderableMediaUrl?(source: string): string;
+    mediaConversionSourceFingerprint?(node: Record<string, unknown>): string;
+    inspectImage?(source: { storageKey?: string; url?: string; dataUrl?: string; name?: string }, detail: "thumb" | "original"): Promise<{ storageKey: string }>;
+    captureVideoPoster?(sourceUrl: string, options?: { signal?: AbortSignal; maxWidth?: number }): Promise<{ poster?: Blob }>;
+    runLocalPreprocess?(operation: "depth" | "lineart" | "pose", sourceUrl: string, signal?: AbortSignal): Promise<{ blob: Blob; width: number; height: number; personCount?: number }>;
+    getLocalRuntimeState?(): { connection: string; connecting: boolean; error?: string };
+    reconnectLocalRuntime?(): Promise<{ connection: string; connecting: boolean; error?: string }>;
+  };
+  utils?: {
+    copyText(text: string, successText?: string): Promise<void> | void;
+    getActiveUserScope(): string;
+    getBrandName(): string;
   };
   channels?: {
     list(): Array<Record<string, unknown>>;

@@ -118,8 +118,8 @@ func TestGenerationDependencyNodeMentionUsesNormalizedBoundary(t *testing.T) {
 	}{
 		{"@[node:ready] next", false},
 		{"@[node:ready]，旁边", false},
-		{"@[node:ready]旁边", true},
-		{"@[node:ready]suffix", true},
+		{"@[node:ready]旁边", false},
+		{"@[node:ready]suffix", false},
 		{"@图片1\u3000next", false},
 		{"@图片1\u00a0next", false},
 		{"@图片1\vnext", false},

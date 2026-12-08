@@ -22,6 +22,7 @@ type CanvasLibrarySummary struct {
 	Title              string           `json:"title"`
 	CanvasTitle        string           `json:"canvasTitle,omitempty"`
 	Revision           int64            `json:"revision"`
+	ArchivedAt         *time.Time       `json:"archivedAt,omitempty"`
 	CreatedAt          time.Time        `json:"createdAt"`
 	UpdatedAt          time.Time        `json:"updatedAt"`
 	NodeCount          int              `json:"nodeCount"`
@@ -38,6 +39,10 @@ type CanvasLibraryPage struct {
 }
 
 func (s *Service) UserCanvasProjectsPage(userID string, page int, pageSize int, projectID string, search string, sort string) (CanvasLibraryPage, error) {
+	return s.UserCanvasProjectsPageFiltered(userID, page, pageSize, projectID, search, sort, "all")
+}
+
+func (s *Service) UserCanvasProjectsPageFiltered(userID string, page int, pageSize int, projectID string, search string, sort string, archived string) (CanvasLibraryPage, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -50,7 +55,13 @@ func (s *Service) UserCanvasProjectsPage(userID string, page int, pageSize int, 
 	if pageSize > 50 {
 		pageSize = 50
 	}
-	projects, total, err := s.repo.UserCanvasProjectsPage(userID, page, pageSize, projectID, search, sort)
+	normalizedArchived := strings.ToLower(strings.TrimSpace(archived))
+	switch normalizedArchived {
+	case "", "all", "active", "archived":
+	default:
+		return CanvasLibraryPage{}, kernel.BadAuthRequest("归档筛选参数无效")
+	}
+	projects, total, err := s.repo.UserCanvasProjectsPageFiltered(userID, page, pageSize, projectID, search, sort, normalizedArchived)
 	if err != nil {
 		return CanvasLibraryPage{}, err
 	}
@@ -74,6 +85,7 @@ func (s *Service) UserCanvasProjectsPage(userID string, page int, pageSize int, 
 			Title:              title,
 			CanvasTitle:        parsed.canvasTitle,
 			Revision:           project.Revision,
+			ArchivedAt:         project.ArchivedAt,
 			CreatedAt:          project.CreatedAt,
 			UpdatedAt:          project.UpdatedAt,
 			NodeCount:          len(parsed.nodes),

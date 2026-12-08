@@ -238,6 +238,9 @@ func Compile(host CompileHost, user string, d Definition, existing *model.Canvas
 		if reusing && !modelEdited {
 			outputCount = max(outputCount, previous[n.ID].OutputCount)
 		}
+		if modelEdited && n.MediaType == "image" {
+			outputCount = 1
+		}
 		if n.MediaType == "image" {
 			var generationInput generation.Input
 			encoded, _ := json.Marshal(input)
@@ -257,13 +260,6 @@ func Compile(host CompileHost, user string, d Definition, existing *model.Canvas
 					}
 				}
 			}
-		}
-		if n.VideoDurationSourceNodeID != "" {
-			config, _ := input["config"].(map[string]any)
-			if config["videoSeconds"] == nil {
-				return CompileResult{}, BadRequest("节点 " + n.Title + " 的来源模型未声明时长参数，不能跟随参考视频")
-			}
-			recipe.VideoDurationSourceNodeID = n.VideoDurationSourceNodeID
 		}
 		parameterEdited := modelEdited
 		promptEdited := false
@@ -295,6 +291,14 @@ func Compile(host CompileHost, user string, d Definition, existing *model.Canvas
 					}
 				}
 			}
+		}
+		if n.VideoDurationSourceNodeID != "" {
+			config, _ := input["config"].(map[string]any)
+			profile := decodeModelCapabilityConfig(config["capabilityConfig"])
+			if config["videoSeconds"] == nil || (profile != nil && profile.Video != nil && !modelcatalog.VideoDurationSupported(profile.Video)) {
+				return CompileResult{}, BadRequest("节点 " + n.Title + " 的来源模型未声明时长参数，不能跟随参考视频")
+			}
+			recipe.VideoDurationSourceNodeID = n.VideoDurationSourceNodeID
 		}
 		if recipe.ChannelID == "" {
 			recipe.ChannelID, e = ChannelID(host, input, recipe.Request.LogicalModelID)
@@ -334,6 +338,10 @@ func Compile(host CompileHost, user string, d Definition, existing *model.Canvas
 			source := nodes[edge.From]
 			if source.MediaType == "text" {
 				prompt, _ := input["prompt"].(string)
+				if prompt == "" {
+					prompt = recipe.Request.Prompt
+					input["prompt"] = prompt
+				}
 				if strings.Contains(prompt, NodeMentionToken(source.ID)) {
 					continue // All explicit occurrences are bound below by node identity.
 				}
@@ -346,28 +354,21 @@ func Compile(host CompileHost, user string, d Definition, existing *model.Canvas
 						}
 					}
 				}
-				// Explicit empty text inputs bind the entire prompt, without stale offsets.
-				if source.Text == "" && edge.ToPort == "prompt" {
-					prompt, _ := input["prompt"].(string)
-					if prompt == "" {
-						prompt = recipe.Request.Prompt
-						input["prompt"] = prompt
-					}
-					recipe.Bindings = append(recipe.Bindings, Binding{NodeID: source.ID, Field: "prompt", Index: 0, Original: prompt})
+				// Preserve exact in-place replacement when the upstream text appears
+				// verbatim and uniquely in the prompt.
+				if strings.TrimSpace(anchor) != "" && strings.Count(prompt, anchor) == 1 {
+					recipe.Bindings = append(recipe.Bindings, Binding{NodeID: source.ID, Field: "prompt", Index: strings.Index(prompt, anchor), Original: anchor})
 					continue
 				}
-				if strings.TrimSpace(anchor) == "" {
-					return CompileResult{}, BadRequest("文本输入 " + source.Title + " 缺少原文，无法定位提示词")
-				}
-				prompt, _ = input["prompt"].(string)
-				if prompt == "" {
-					prompt = task.Prompt
-					input["prompt"] = prompt
-				}
-				if strings.Count(prompt, anchor) != 1 {
-					return CompileResult{}, BadRequest("文本 " + source.Title + " 必须在原提示词中唯一匹配，请调整连线或文本")
-				}
-				recipe.Bindings = append(recipe.Bindings, Binding{NodeID: source.ID, Field: "prompt", Index: strings.Index(prompt, anchor), Original: anchor})
+				// Otherwise bind the connected upstream text as explicit input context
+				// for this step so natural chained instructions work without requiring
+				// verbatim substring matching or @[node:...] tokens.
+				recipe.Bindings = append(recipe.Bindings, Binding{
+					NodeID:         source.ID,
+					Field:          "promptContext",
+					Index:          edge.Order,
+					ReferenceLabel: nodeDisplayName(source),
+				})
 				continue
 			}
 			field := MediaField(source.MediaType)
@@ -445,7 +446,7 @@ func Compile(host CompileHost, user string, d Definition, existing *model.Canvas
 			if err != nil {
 				return CompileResult{}, BadRequest("「" + n.Title + "」的模型或素材配置无效：" + err.Error())
 			}
-			if ok {
+			if ok && n.MediaType == "video" {
 				if config, yes := input["config"].(map[string]any); yes {
 					config["vquality"] = vquality
 				}
@@ -464,14 +465,17 @@ func Compile(host CompileHost, user string, d Definition, existing *model.Canvas
 		// Two connected nodes must never compete for the same original slot.
 		bound := map[string]bool{}
 		for _, b := range recipe.Bindings {
-			if PromptBinding(b.Field) {
+			if positionalPromptBinding(b.Field) {
 				for _, other := range recipe.Bindings {
-					if PromptBinding(other.Field) && other.NodeID != b.NodeID && b.Index < other.Index+len(other.Original) && other.Index < b.Index+len(b.Original) {
+					if positionalPromptBinding(other.Field) && other.NodeID != b.NodeID && b.Index < other.Index+len(other.Original) && other.Index < b.Index+len(b.Original) {
 						return CompileResult{}, BadRequest("文本输入片段互相重叠，请连接独立的提示词片段")
 					}
 				}
 			}
 			key := fmt.Sprintf("%s:%d:%s", b.Field, b.Index, b.Original)
+			if b.Field == "promptContext" {
+				key = "promptContext:" + b.NodeID
+			}
 			if bound[key] {
 				return CompileResult{}, BadRequest("多个输入映射到了同一素材槽位，请移除重复连线")
 			}
@@ -505,16 +509,24 @@ func Materialize(host CompileHost, user, operation string, recipe Recipe, nodes 
 	}
 	metadata["source"] = "canvas-workflow"
 	metadata["clientOperationId"] = operation
-	bindings := append([]Binding(nil), recipe.Bindings...)
-	// Render all substitutions against original offsets. New user text may
-	// contain another variable's old text without becoming a second replacement.
-	sort.SliceStable(bindings, func(i, j int) bool { return bindings[i].Index > bindings[j].Index })
-	for _, binding := range bindings {
+	regularBindings := make([]Binding, 0, len(recipe.Bindings))
+	contextBindings := make([]Binding, 0)
+	for _, binding := range recipe.Bindings {
+		if binding.Field == "promptContext" {
+			contextBindings = append(contextBindings, binding)
+		} else {
+			regularBindings = append(regularBindings, binding)
+		}
+	}
+	// Render all positional substitutions against original offsets. New user text
+	// may contain another variable's old text without becoming a second replacement.
+	sort.SliceStable(regularBindings, func(i, j int) bool { return regularBindings[i].Index > regularBindings[j].Index })
+	for _, binding := range regularBindings {
 		value := steps[binding.NodeID]
 		if value == nil || value.Status != "succeeded" {
 			return req, BadRequest("执行步骤的输入尚未就绪")
 		}
-		if PromptBinding(binding.Field) {
+		if positionalPromptBinding(binding.Field) {
 			prompt, _ := req.Input["prompt"].(string)
 			end := binding.Index + len(binding.Original)
 			if binding.Index < 0 || end > len(prompt) || prompt[binding.Index:end] != binding.Original {
@@ -558,6 +570,61 @@ func Materialize(host CompileHost, user, operation string, recipe Recipe, nodes 
 		item["durationMs"] = resource.DurationMs
 		items[binding.Index] = item
 		req.Input[binding.Field] = items
+	}
+	if len(contextBindings) > 0 {
+		sort.SliceStable(contextBindings, func(i, j int) bool { return contextBindings[i].Index < contextBindings[j].Index })
+		type promptContextEntry struct {
+			label string
+			text  string
+		}
+		entries := make([]promptContextEntry, 0, len(contextBindings))
+		for _, binding := range contextBindings {
+			value := steps[binding.NodeID]
+			if value == nil || value.Status != "succeeded" {
+				return req, BadRequest("执行步骤的输入尚未就绪")
+			}
+			text := strings.TrimSpace(value.Text)
+			if text == "" {
+				continue
+			}
+			label := strings.TrimSpace(binding.ReferenceLabel)
+			if label == "" {
+				if node, ok := nodes[binding.NodeID]; ok {
+					label = strings.TrimSpace(node.Title)
+				}
+			}
+			entries = append(entries, promptContextEntry{label: label, text: text})
+		}
+		if len(entries) > 0 {
+			prompt, _ := req.Input["prompt"].(string)
+			formatBlock := func(entry promptContextEntry) string {
+				if entry.label == "" {
+					return entry.text
+				}
+				return "【" + entry.label + "】\n" + entry.text
+			}
+			var finalPrompt string
+			if strings.TrimSpace(prompt) == "" {
+				if len(entries) == 1 {
+					finalPrompt = entries[0].text
+				} else {
+					blocks := make([]string, 0, len(entries))
+					for _, entry := range entries {
+						blocks = append(blocks, formatBlock(entry))
+					}
+					finalPrompt = strings.Join(blocks, "\n\n")
+				}
+			} else {
+				blocks := make([]string, 0, len(entries)+1)
+				for _, entry := range entries {
+					blocks = append(blocks, formatBlock(entry))
+				}
+				blocks = append(blocks, prompt)
+				finalPrompt = strings.Join(blocks, "\n\n")
+			}
+			req.Input["prompt"] = finalPrompt
+			req.Prompt = finalPrompt
+		}
 	}
 	if id := recipe.VideoDurationSourceNodeID; id != "" {
 		value := steps[id]

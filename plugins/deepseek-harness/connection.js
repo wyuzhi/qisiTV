@@ -6,42 +6,62 @@ import { readFile, mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as mcpClient from '@deepseek-ai/dsh-mcp-client'
 import {
-  attachLocalRuntime, awayGenerationNotice, bundledRuntimeDir, callOperation, currentSettingsVersion, defaultPluginSettings, generationToolSet, hasOperation, inspectWorkspace, localAppStatus,
-  normalizeSettings, startLocalRuntime, startRuntime, validatedSettingsPatch, workspaceJSON,
+  attachLocalRuntime, awayGenerationNotice, bundledRuntimeDir, callOperation, currentSettingsVersion, defaultPluginSettings, generationToolSet, hasOperation, inspectWorkspace,
+  isEstimateOnlyExempt, isWorkspaceScopedOp, localAppStatus, mcpOperationName, nonCanvasMutatingOps, normalizeSettings, resolveCatalogEntry, resolveEffectiveCall, startLocalRuntime, startRuntime, validatedSettingsPatch, workspaceJSON,
 } from './runtime.js'
 import { createRuntimeStore } from './runtime-store.js'
 
-const mcpToolName = id => `mcp__beeftv__${id.replace(/[^A-Za-z0-9_-]/g, '_')}`
-
 // BeefTV 的 MCP 服务端按操作目录写入 readOnlyHint。DSH 不会把 MCP 注解传给插件，
-// 所以 Host 自己读同一份目录。business.list 是 CLI 自己的发现工具，始终只读。
-function readOnlyToolNames(operations) {
-  return new Set([mcpToolName('business.list'), ...operations.filter(operation => operation.readOnly === true).map(operation => mcpToolName(operation.id))])
+// 所以 Host 自己读同一份目录。beeftv.discover 与旧版 business.list 是发现工具，始终只读。
+export function readOnlyToolNames(operations) {
+  return new Set([
+    mcpOperationName('beeftv.discover'),
+    mcpOperationName('business.list'),
+    ...operations.filter(operation => operation.readOnly === true).map(operation => mcpOperationName(operation.id)),
+  ])
 }
 
-function recordToolActivity(runtime, exec, result) {
-  if (!runtime || result?.isError || typeof exec?.name !== 'string' || !exec.name.startsWith('mcp__beeftv__')) return
-  if (runtime.readOnlyTools?.has(exec.name.replace(/_[a-f0-9]{12}$/, ''))) return
-  if (/^mcp__beeftv__business_call(?:_[a-f0-9]{12})?$/.test(exec.name)) {
-    const tool = runtime.businessTools?.find(item => item.id === exec.arguments?.tool)
-    if (tool?.readOnly === true) return
-  }
+export function recordToolActivity(runtime, exec, result) {
+  if (!runtime || result?.isError) return
+  const effective = resolveEffectiveCall(exec?.name, exec?.arguments)
+  if (!effective.isBeefTV || effective.isDiscover || effective.missingTarget) return
+  if (runtime.readOnlyTools?.has(effective.baseName)) return
+
+  let parsed = null
   let payload = null
   const text = Array.isArray(result?.content) ? result.content.find(item => item?.type === 'text' && typeof item.text === 'string')?.text : undefined
   if (text) {
     try {
-      const parsed = JSON.parse(text)
+      parsed = JSON.parse(text)
       payload = parsed?.result && typeof parsed.result === 'object' ? parsed.result : parsed
     } catch {
+      parsed = null
       payload = null
     }
   }
-  const rawCanvasId = payload?.canvasId || payload?.project?.id || exec.arguments?.canvasId || exec.arguments?.path?.id
-  // 「每次问我」只登记了原地重做意图，画布没有变化；不能因此触发页面刷新或跳转。
+  // 复用 tool-policy.js 的目录解析，避免审批与活动同步对同一网关调用做出不同归类。
+  const entry = resolveCatalogEntry(effective, runtime.businessTools, runtime.operations)
+  if (entry.kind === 'op' && entry.op?.readOnly === true) return
+  if (entry.kind === 'business' && entry.business?.readOnly === true) return
+  let effectiveOpId = entry.opId || effective.targetId
+  if ((entry.kind === 'unknown' || effective.ambiguousWrapper) && typeof parsed?.op === 'string' && parsed.op.trim()) {
+    const resolvedFromResult = runtime.operations?.find(item => item?.id === parsed.op.trim())
+    if (resolvedFromResult?.readOnly === true) return
+    effectiveOpId = resolvedFromResult?.id || parsed.op.trim()
+  }
+
+  // 「每次问我」只登记了原地重做意图，estimateOnly 只询价不改画布，export/render 不修改画布文档；均不能误触页面刷新或跳转。
   if (payload?.status === 'pending_approval') return
+  if ((!effective.ambiguousWrapper && isEstimateOnlyExempt(effectiveOpId, effective.args)) || (payload?.estimateOnly === true && (effectiveOpId === 'canvas.media.upscale' || effectiveOpId === 'canvas.video.smart_erase'))) return
+  if (nonCanvasMutatingOps.has(effectiveOpId)) return
+
+  const workspaceScoped = isWorkspaceScopedOp(effectiveOpId) || (!effective.gateway && /^mcp__beeftv__(?:workspace|plugin|skill)_/.test(effective.baseName))
+  const rawCanvasId = workspaceScoped
+    ? null
+    : (payload?.canvasId || payload?.project?.id || effective.args?.canvasId || effective.rawArgs?.path?.id || effective.rawArgs?.body?.canvasId || effective.rawArgs?.body?.project?.id)
   const canvasId = typeof rawCanvasId === 'string' && rawCanvasId ? rawCanvasId.slice(0, 200) : null
-  const created = /^mcp__beeftv__canvas_create(?:_[a-f0-9]{12})?$/.test(exec.name)
-    || (exec.arguments?.tool === 'business_put_canvas_projects_id' && exec.arguments?.body?.project?.revision === 0)
+  const created = effectiveOpId === 'canvas.create'
+    || (effective.targetId === 'business_put_canvas_projects_id' && effective.rawArgs?.body?.project?.revision === 0)
   const kind = created ? 'canvas-created' : canvasId ? 'canvas-updated' : 'workspace-updated'
   runtime.activity = { seq: (runtime.activity?.seq || 0) + 1, kind, canvasId }
 }

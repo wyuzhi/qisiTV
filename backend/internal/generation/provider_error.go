@@ -246,6 +246,16 @@ func ClassifyError(err error) Failure {
 		}
 		return failure
 	}
+	var managedAuth *beeftv.MediaTaskAuthError
+	if errors.As(err, &managedAuth) {
+		return normalizeFailure(Failure{
+			Category:  CategoryAuth,
+			Retryable: false,
+			RequestID: sanitizeDebugID(managedAuth.RequestID),
+			Reason:    managedAuth.Reason(),
+			Action:    managedAuth.Action(),
+		})
+	}
 	var managedHTTP *beeftv.MediaHTTPError
 	if errors.As(err, &managedHTTP) {
 		failure := classifyHTTPErrorCause(legacyMediaError(err))

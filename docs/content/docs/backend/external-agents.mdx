@@ -1,30 +1,33 @@
 ---
 title: 外部 Agent 接入
-description: 通过 BeefTV MCP 将 Codex、Claude Code、Claude Desktop、Cursor 等外部 Agent 接入本地工作区
+description: 通过 BeefTV MCP 将 Codex、Claude Code、Claude Desktop、Antigravity、Cursor 等外部 Agent 接入本地工作区
 ---
 
 在 qisiTV 网页版，打开「本地文件与 Agent」连接本机引擎，在 Agent 设置页复制客户端配置。Apple 芯片 Mac 的随包命令行为 `/Applications/qisiTV Engine.app/Contents/MacOS/qisitv`。下文保留上游桌面包的路径示例，网页用户请以配置中显示的实际命令为准。
 
-除了使用内置创作助手，你也可以通过 **BeefTV MCP** 把 Codex、Claude Code、Claude Desktop、Cursor 或其他支持 MCP（Model Context Protocol）的外部 Agent 接入当前正在运行的 BeefTV 本地工作区，直接读取画布、查看图片与音频素材、整理节点或调用底层业务接口。
+除了使用内置创作助手，你也可以通过 **BeefTV MCP** 把 Codex、Claude Code、Claude Desktop、Antigravity、Cursor 或其他支持 MCP（Model Context Protocol）的外部 Agent 接入当前正在运行的 BeefTV 本地工作区，直接读取画布、查看图片与音频素材、整理节点或调用底层业务接口。
 
 底层命令行用法与纯脚本批量调用见 [beeftv 命令行基础使用](./beeftv-cli.mdx)。
 
-## 1. 在桌面版接入 Claude Code 和 Codex
+## 1. 在桌面版接入 Claude Code、Codex 和 Antigravity
 
-1. 打开 BeefTV 桌面版并保持运行，点击左侧边栏的 **「BeefTV MCP」**。
-2. 确认本机已经安装对应 Agent 的 **命令行**，并且能在终端直接运行 `claude` / `codex`。在对应客户端点 **「连接」→「接入」**。BeefTV 会调用它们自己的命令行写入用户级配置，并把一份 BeefTV 画布使用说明放进对应的技能目录；页面显示 **「已接入」**。连接凭据保存在 BeefTV 自己的数据目录里，只有当前用户能读，不会出现在启动命令里。
+1. 打开 BeefTV 桌面版并保持运行，按 **`⌘,` / `Ctrl+,`**（或点击侧栏底部 **「设置」**）打开统一设置中心，进入 **「外部工具 (MCP)」**。
+
+![BeefTV v2.8.1 统一设置中心：外部工具 (MCP) 接入与付费护栏](/images/v281-settings-mcp.png)
+2. 确认本机已经安装对应 Agent 的 **命令行**，并且能在终端直接运行 `claude`、`codex` 或 `agy`。在对应客户端点 **「连接」→「接入」**。BeefTV 会调用它们自己的命令行写入用户级配置，并把官方 BeefTV 画布使用说明放进对应的技能目录；页面显示 **「已接入」**。连接凭据保存在 BeefTV 自己的数据目录里，只有当前用户能读，不会出现在启动命令里。
 3. 打开或重新打开对应的 Agent，就能读取和修改当前画布。
 4. 需要停止接入时点 **「管理」→「桌面接入」→「断开」**。BeefTV 会先停止自己对它的访问，再尝试移除对方里的 BeefTV 条目；如果对方条目没能自动移除，页面会说明可以在对方那边手动删除。
 
-如果页面显示 **「未检测到」**，说明 BeefTV 没有找到可用的 `claude` 或 `codex` 命令行。安装对应 Agent 并打开一次，或确认命令行在 PATH 中，再回到这里；也可以在该客户端的侧栏中选择「手动连接」下的「新增连接」，不需要命令行。
+如果页面显示 **「未检测到」**，说明 BeefTV 没有找到可用的 `claude`、`codex` 或 `agy` 命令行。安装对应 Agent 并打开一次，或确认命令行在 PATH 中，再回到这里；也可以在该客户端的侧栏中选择「手动连接」下的「新增连接」，不需要命令行（例如只装了 Antigravity App / IDE 而未装 `agy` 命令行时，可直接复制手动 JSON 合并到 `~/.gemini/config/mcp_config.json`）。
 
-接入时安装的是 6 份官方 BeefTV 技能：`qisitv-canvas`（画布工作方法与 7 个能力域发现）、`qisitv-h3-prompt`（H3 英文音视频提示词与五种模式配法）、`qisitv-climax-first`（高潮优先与双向接镜）、`qisitv-media-review`（媒体审片与单镜修复）、`qisitv-timeline-deliver`（时间线剪辑与一键交付）以及 `qisitv-ecosystem`（第三方渠道配置、自定义协议插件、技能与联网搜索）；画布主说明也可随时通过 `agent.guide` 读取。Claude Code 写入 `~/.claude/skills/qisitv-*`，Codex 写入 `~/.codex/skills/qisitv-*` 和 `~/.agents/skills/qisitv-*`。如果同名技能目录已存在且不是 BeefTV 装的，BeefTV 不会覆盖或删除它；断开时也只移除自己装的那一份。
+接入时安装的是官方 BeefTV 技能组（`qisitv-canvas`、`qisitv-canvas-guide`、`qisitv-director-styles`、`qisitv-h3-prompt`、`qisitv-seed-audio-prompt`、`qisitv-seedream-prompt`、`qisitv-wan3-prompt`、`qisitv-kling3-prompt`、`qisitv-climax-first`、`qisitv-media-review`、`qisitv-timeline-deliver`、`qisitv-drama-precheck`、`qisitv-feishu-review`、`qisitv-dcc-handoff`、`qisitv-computer-use` 与 `qisitv-ecosystem`）；画布主说明也可随时通过 `agent_guide` 读取。Claude Code 写入 `~/.claude/skills/qisitv-*`，Codex 写入 `~/.codex/skills/qisitv-*` 和 `~/.agents/skills/qisitv-*`，Antigravity 写入 `~/.gemini/config/skills/qisitv-*`。如果同名技能目录已存在且不是 BeefTV 装的，BeefTV 不会覆盖或删除它；断开时也只移除自己装的那一份。
 
-凭据文件在 macOS / Linux 上是 BeefTV 数据目录里的 `agent-clients/claude.token` 或 `agent-clients/codex.token`，权限为仅当前用户可读写（0600）。Windows 上同样放在当前用户的数据目录里，权限沿用该用户目录的访问控制，不额外授予其他用户。
+凭据文件在 macOS / Linux 上是 BeefTV 数据目录里的 `agent-clients/claude.token`、`agent-clients/codex.token` 或 `agent-clients/antigravity.token`，权限为仅当前用户可读写（0600）。Windows 上同样放在当前用户的数据目录里，权限沿用该用户目录的访问控制，不额外授予其他用户。
 
-Claude Desktop、Cursor 和其他 MCP 客户端仍在同一页手动配置：
+Claude Desktop、Cursor、未装 `agy` 命令行的 Antigravity 和其他 MCP 客户端可在同一页手动配置：
 
 - **Claude Desktop**：打开 Claude Desktop 的「设置 → 开发者 → 编辑配置」，将生成的 `beeftv` 项合并到 `mcpServers`（保留已有服务），然后完全退出并重新打开 Claude。
+- **Antigravity**：打开 `~/.gemini/config/mcp_config.json`（或在 Antigravity 的 Customizations → MCP Servers 打开配置文件），将生成的 `beeftv` 项合并到 `mcpServers`（保留已有服务），App / IDE / CLI 共用同一份配置。
 - **Cursor / 其他 MCP 客户端**：将生成的 JSON 配置粘贴到 `~/.cursor/mcp.json` 或对应工具的 MCP 配置文件中。
 
 手动配置生成的命令或 JSON 里已经包含随包 CLI 的绝对路径（macOS 为 `/Applications/BeefTV.app/Contents/MacOS/cli/beeftv`，Windows 为安装目录下的 `cli\beeftv.exe`，Linux 为 `BeefTV-linux/cli/beeftv`）以及工作区数据目录与专属客户端凭据（`BEEFTV_DATA_DIR`、`BEEFTV_CLIENT_ID`、`BEEFTV_CLIENT_TOKEN`）。Claude Code 使用用户级作用域，不写入某个项目。
@@ -37,42 +40,44 @@ Claude Desktop、Cursor 和其他 MCP 客户端仍在同一页手动配置：
 
 ## 2. 默认提供的工具（17 个）与 `--all-ops` / `--all-business-tools`
 
-`beeftv mcp serve` 默认采用 **15 个高频核心工具 + 2 个统一分类网关**（共 17 个工具），把其余画布操作与上百个底层业务接口按 7 个能力域（`canvas`、`storyboard`、`generate`、`media`、`timeline`、`library`、`workspace`）按需发现，大幅降低外部 Agent 的上下文开销：
+`qisitv mcp serve` 默认采用 **15 个高频核心工具 + 2 个统一分类网关**（共 17 个工具），所有 MCP 工具名统一采用下划线（如 `canvas_get`、`qisitv_discover`），兼容 Antigravity 等要求 `^[a-zA-Z0-9_-]+$` 工具名的客户端；`tools/call` 与 `qisitv_call` 仍向下兼容旧的点号名称，无需额外开关：
 
 - **高频核心工具（15 个）**：
-  - 画布与分镜：`canvas.digest`（轻量画布摘要）、`canvas.get`、`canvas.nodes.get`、`canvas.nodes.create`、`canvas.node.update`、`canvas.nodes.configure`（支持 `videoStartFrameNodeId` / `videoEndFrameNodeId` / `videoMiddleFrameNodeId` 首尾帧与单尾帧 L2V 配置）、`canvas.edge.create`、`canvas.script.prepare`。
-  - 生成、任务与审片：`model.catalog`、`canvas.generation.propose`、`canvas.generation.submit`、`task.wait`、`media.overview`、`media.inspect`、`agent.guide`。
+  - 画布与分镜：`canvas_digest`（轻量画布摘要）、`canvas_get`、`canvas_nodes_get`、`canvas_nodes_create`、`canvas_node_update`、`canvas_nodes_configure`（支持 `videoStartFrameNodeId` / `videoEndFrameNodeId` / `videoMiddleFrameNodeId` 首尾帧与单尾帧 L2V 配置）、`canvas_edge_create`、`canvas_script_prepare`。
+  - 生成、任务与审片：`model_catalog`、`canvas_generation_propose`、`canvas_generation_submit`、`task_wait`、`media_overview`、`media_inspect`、`agent_guide`。
 - **统一分类发现与调用网关（2 个）**：
-  - `qisitv.discover`：无参调用返回 7 个能力命名空间的摘要与代表工具；传 `category`（如 `canvas`、`media`、`timeline`、`library`、`workspace`）、`query` 关键字或 `readOnly` 筛选后，返回延迟工作区操作（如 `canvas.ui.control`、`canvas.video.extract_frames`、`canvas.video.separate_audio`、`canvas.media.upscale`、`canvas.video.smart_erase`、`canvas.timeline.deliver`、`canvas.generation.regenerate`、`media.check`、`media.review`、`asset.list` 等）和底层业务接口的完整参数结构。
-  - `qisitv.call`：按 `qisitv.discover` 查到的 `tool` 名称统一调用——工作区操作通过 `args` 传参（自动支持原生 `ImageContent` / `AudioContent` 多模态返回），底层业务接口通过 `path`、`query`、`body`、`filePath`（本地文件上传，单文件上限 64 MiB）或 `file`（base64）传参；写操作须提供 `operationId`。
+  - `qisitv_discover`：无参调用返回 7 个能力命名空间的摘要与代表工具；传 `category`（如 `canvas`、`media`、`timeline`、`library`、`workspace`）、`query` 关键字或 `readOnly` 筛选后，返回延迟工作区操作（如 `canvas.ui.control`、`canvas.video.extract_frames`、`canvas.video.separate_audio`、`canvas.media.upscale`、`canvas.video.smart_erase`、`canvas.timeline.deliver`、`canvas.generation.regenerate`、`media.check`、`media.review`、`asset.list` 等）和底层业务接口的完整参数结构。
+  - `qisitv_call`：按 `qisitv_discover` 查到的 `tool` 名称统一调用（同时接受点号与下划线 ID）——工作区操作通过 `args` 传参（自动支持原生 `ImageContent` / `AudioContent` 多模态返回），底层业务接口通过 `path`、`query`、`body`、`filePath`（本地文件上传，单文件上限 64 MiB）或 `file`（base64）传参；写操作须提供 `operationId`。
 
 `task.cancel` 用来取消排队中或进行中的任务。回执会说明取消前的状态，并明确上游已经受理的任务可能已经计费、这里不承诺退款；生成已完成但产物还在取回时，取消会停止继续取回，产物已经取回的不能取消。`canvas.generation.orders` 只读，可按 `canvasId`、`status` 过滤并分页，用来在外部 Agent 重连后找到之前提交的生成单。`canvas.external.write.list` 列出外部客户端最近的改动，`canvas.external.write.undo` 撤销其中一次；外部客户端只能撤销自己发起的改动，画布在那次改动后又被修改时，撤销会返回冲突并说明当前版本，不覆盖别人的修改。
 
-高频读写与生成优先直接使用上述 15 个核心工具；其余专项操作（视频抽首尾帧、音画分离、原地重做、时间线交付、素材库检索、工作流、插件与模型渠道等）先用 `qisitv.discover` 按分类查找参数，再用 `qisitv.call` 调用。
+高频读写与生成优先直接使用上述 15 个核心工具；其余专项操作（视频抽首尾帧、音画分离、原地重做、时间线交付、素材库检索、工作流、插件与模型渠道等）先用 `qisitv_discover` 按分类查找参数，再用 `qisitv_call` 调用。
 
-提交生成后需要等结果时，用 `task.wait` 等待任务完成，不要自己反复查询。一次最多等 25 秒，默认也是 25 秒；传 `taskIds` 或单个 `taskId`，还可以带 `canvasId` 与 `nodeId` 让服务端同时检查产物是否已经绑定到这个节点。
+提交生成后需要等结果时，用 `task_wait` 等待任务完成，不要自己反复查询。底层工作区 HTTP 接口每次最多等 25 秒；`qisitv mcp serve` 会自动按 25 秒分段轮询并在等待期间发送 MCP `notifications/progress` 进度通知，因此外部 MCP 调用 `task_wait` **默认等 60 秒、单次最长可设 90 秒（`timeoutMs` 上限 `90000`）**，任务一结束立即返回；传 `taskIds` 或单个 `taskId`，还可以带 `canvasId` 与 `nodeId` 让服务端同时检查产物是否已经绑定到这个节点。
 
 响应里的 `taskIds` 回显请求的任务 ID。超时或被取消时返回 `pending: true`，分别带 `timedOut: true` 或 `cancelled: true`，不是错误；拿到 `pending` 就继续等原任务，不要重新提交。只有请求的任务都已观测且产物已保存才返回 `completed: true`；仍有任务在跑时 `failed` 保持 `false`，全部结束且至少一个失败时才为 `true`；`failedTaskIds` 是当前响应里已失败的任务子集，即使 `failed` 为 `false` 也可能非空（还有任务在跑）。任务读取失败时 `observationFailed: true`，不能当成完成。任务不存在返回 `task_not_found`，不存在的 ID 在 `details.taskIds` 里。每个任务的 `state` 说明排队、运行、下载、保存、完成或失败，`reason` 给出具体原因；任务成功但产物还在下载或保存时也算未完成。带 `canvasId` 与 `nodeId` 时，`bound` 表示节点是否已绑定本次任务；画布读不到时 `bindingObservationFailed: true`，不要把 `bound: false` 当成确定未绑定。
 
 ### `--all-ops` 与 `--all-business-tools` 的作用
 
-如果你使用的客户端需要平铺列出全部工作区操作（而非经由 `qisitv.discover` / `qisitv.call` 按需调用），可加 `--all-ops`（或设 `BEEFTV_MCP_ALL_OPS=1`）；需要把每个底层业务 REST 接口都单独列成独立的 MCP 工具（共 210+ 个工具）时，可加 `--all-business-tools`（或设 `BEEFTV_MCP_ALL_BUSINESS_TOOLS=1`）：
+如果你使用的客户端需要平铺列出全部工作区操作（而非经由 `qisitv_discover` / `qisitv_call` 按需调用），可加 `--all-ops`（或设 `BEEFTV_MCP_ALL_OPS=1`）；需要把每个底层业务 REST 接口都单独列成独立的 MCP 工具（共 210+ 个工具）时，可加 `--all-business-tools`（或设 `BEEFTV_MCP_ALL_BUSINESS_TOOLS=1`）：
 
 ```bash
-beeftv mcp serve --all-ops
-beeftv mcp serve --all-ops --all-business-tools
+qisitv mcp serve --all-ops
+qisitv mcp serve --all-ops --all-business-tools
 ```
 
 ## 3. 看图结果以图片形式返回
 
 外部 Agent 检查画布素材或生成结果时，MCP 服务会把图片和音频转换为原生多模态内容块返回，而不是把 base64 字符串留在 JSON 文本里：
 
-- **`media.overview` / `media.inspect`**：读取到的图片作为 **MCP 图片内容块（`ImageContent`）** 返回，音频作为 **MCP 音频内容块（`AudioContent`）** 返回，支持看图的外部 Agent（如 Codex、Claude、Cursor）可以直接看到画面；JSON 文本块中只保留 `type`、`mimeType`、`sha256`、`source` 与 `attached: "image" | "audio"` 等事实信息。因为 MCP 协议本身没有视频内容类型，`media.*` 操作不会附带视频二进制片段，而是保留提示说明：查看视频画面请使用 `media.inspect` 并指定 `mode=frames` 抽帧看图，查看连续动作或核对声音请使用 `media.review`。
+- **`media_overview` / `media_inspect`**：读取到的图片作为 **MCP 图片内容块（`ImageContent`）** 返回，音频作为 **MCP 音频内容块（`AudioContent`）** 返回，支持看图的外部 Agent（如 Antigravity、Codex、Claude、Cursor）可以直接看到画面；JSON 文本块中只保留 `type`、`mimeType`、`sha256`、`source` 与 `attached: "image" | "audio"` 等事实信息。因为 MCP 协议本身没有视频内容类型，`qisitv mcp serve` 不会把视频 base64 塞进文本，而是会在调用 `media_inspect`（`mode=video` 或 `audio`）时把校验后的片段写入本机仅当前用户可读的只读临时文件并在返回中提供 `localFilePath`（随 MCP 会话退出自动清理）：支持直接读取本地视频的客户端（如 Antigravity 的 `read_file`）可直接打开观看连续视频，其他客户端则使用 `mode=frames` 抽帧看图或 `media_review` 审片。
 - **`business.call` 读取媒体文件**：通过底层接口直接读取图片（`image/*`）或音频（`audio/*`）文件响应时，同样转换为 MCP 图片或音频内容块返回，文本块只保留 `{"mimeType", "bytes"}`。注意其他非 JSON 二进制响应（例如直接调用 `GET /resources/:id/file` 读取原始视频文件）仍会按 `{"mimeType", "data": "<base64>"}` 文本返回，因此检查视频内容时应使用 `media.inspect`（`mode=frames`）或 `media.review`，避免把整段视频读进上下文。
 
 ## 4. 写操作 `operationId` 与提交生成防重复扣费
 
 配置视频节点前，先从 `model.catalog` 读取该模型的画幅比例、分辨率与时长能力，再调用 `canvas.node.configure`。`patch.size` 表示视频画幅比例，例如 `16:9`，`patch.vquality` 表示视频分辨率，例如 `480p`，`patch.seconds` 以字符串表示输出秒数。一轮里要改多个媒体节点时改用 `canvas.nodes.configure`：一次传入多个 `{ nodeId, kind, patch }`，共用同一个 `expectedRevision`，全部校验通过才写入，画布版本只增加一次；任何一个节点不合法会整批拒绝，错误里写明第几个节点和哪个 `nodeId`。只想读回指定节点时用 `canvas.nodes.get`，按需传入多个 `nodeIds`，返回这些节点和 `missingNodeIds`，不返回整张画布。配置返回里已经包含写入后的节点、参数和版本，直接使用；只有返回缺少字段或改动牵连其他节点时才按节点读回。然后调用 `canvas.generation.propose` 冻结生成单。提交前核对生成单的 `targets.parameters` 与 `estimate`，发现参数或报价与计划有差异时，先修正节点并重新提出生成单。
+
+- **写操作回执自带 `canvasSummary` 与并发局部写自动串行跟进**：外部客户端执行画布写入或外部撤销成功后，响应顶层会自动附带精简的 `canvasSummary`（含 `canvasId`、`revision`、`nodeCount`、`edgeCount` 及各类型/状态计数），通常无需写完立刻再调一轮 `canvas_digest`。同时，`qisitv mcp serve` 会对同一画布的写操作按画布串行排队，并对同一会话内基于同一基准版本并发发出的 14 类安全局部写操作自动跟进到最新 `revision`（返回带 `rebasedFromRevision` 提示，同时严格保留相同 `operationId` 重试的幂等回放与人工改画布后的版本冲突拦截）；整图提交（`canvas_document_commit` / `canvas_document_patch`）与撤销不做自动跟进。
 
 MCP 写调用与命令行生成提交都要求提供幂等键，按调用路径区分如下：
 
@@ -90,11 +95,11 @@ beeftv: missing_operation_id: 提交生成会扣费，必须用 --operation-id �
 
 ## 5. 只读连接
 
-在侧栏「BeefTV MCP」页新建的连接默认是 **「全部创作工具」（`read-write`）**，可调用读写工具，每次操作的确认由所连接的外部 Agent 客户端负责。
+在 **「设置 → 外部工具 (MCP)」** 新建的连接默认是 **「全部创作工具」（`read-write`）**，可调用读写工具，每次操作的确认由所连接的外部 Agent 客户端负责；页面下方同时提供 **外部 Agent 付费护栏**（可切换「允许直接生成 / 仅允许提草稿」并设置单次与每日累计金额上限）。
 
 如果希望外部 Agent 只能读取画布、素材和任务，不允许修改工作区或提交生成，可以使用以下两种只读方式：
 
-1. **启动命令加 `--read-only`**：在 MCP 配置或启动命令中使用 `beeftv mcp serve --read-only`。此时 MCP 服务只暴露只读业务操作，`business.list` 只返回只读接口，`business.call` 也只允许调用只读接口。
+1. **启动命令加 `--read-only`**：在 MCP 配置或启动命令中使用 `qisitv mcp serve --read-only`。此时 MCP 服务只暴露只读业务操作，`business.list` 只返回只读接口，`business.call` 也只允许调用只读接口。
 2. **登记只读凭据（`read-only`）**：历史「旧版只读连接」或通过 owner 凭据显式登记的只读客户端（`beeftv client register --label "只读客户端" --kind other --mode read-only`），其权限由服务端强制限定为只读。使用只读凭据调用任何写操作都会被服务端拒绝（退出码 6），客户端无法通过本地参数自行提权。
 
 ### 近期调用记录

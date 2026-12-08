@@ -195,6 +195,8 @@ func TestClientCredentialsOnOtherRoutesStillNeedLaunchToken(t *testing.T) {
 		{"GET", "/ops/clients"},
 		{"POST", "/assistant/ui-session"},
 		{"POST", "/assistant/chat"},
+		{"POST", "/assistant/turns"},
+		{"GET", "/assistant/turns/t1/stream"},
 	} {
 		recorder := harness.call(requestOptions{method: item.method, path: item.path, clientID: registration.ID, clientToken: token})
 		if recorder.Code != http.StatusForbidden {
@@ -351,6 +353,7 @@ func TestAgentClientSetupShapes(t *testing.T) {
 		{"openclaw", "read-write", "json", "mcpServers"},
 		{"hermes", "read-only", "json", "mcpServers"},
 		{"codebuddy", "read-write", "json", "mcpServers"},
+		{"antigravity", "read-write", "json", "mcpServers"},
 		{"cursor", "read-write", "json", "mcpServers"},
 		{"other", "read-only", "json", "mcpServers"},
 	} {

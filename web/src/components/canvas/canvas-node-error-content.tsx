@@ -145,7 +145,7 @@ export function CanvasNodeErrorContent({
             data-canvas-no-zoom
             data-canvas-wheel-scroll
             data-canvas-live-scale
-            className="canvas-node-error-content flex max-w-[320px] flex-col items-center gap-2 overflow-y-auto px-3 pb-3 pt-7 text-center"
+            className="canvas-node-error-content flex max-w-[320px] flex-col items-center gap-1.5 overflow-y-auto px-2.5 pb-2.5 pt-7 text-center"
             style={{
                 boxSizing: "border-box",
                 width: `min(320px, calc(${Math.max(1, node.width)}px * var(--canvas-live-scale, 1)))`,

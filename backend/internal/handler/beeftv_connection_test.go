@@ -72,6 +72,7 @@ func TestBeefTVConnectionRoutesRequireWorkspaceAndHideSecrets(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/beeftv/connection?refresh=1", ""},
 		{http.MethodGet, "/api/beeftv/connection/topup/info", ""},
+		{http.MethodGet, "/api/beeftv/connection/topup/status?tradeNo=T1", ""},
 		{http.MethodPost, "/api/beeftv/connection/topup/checkout", `{"paymentMethod":"wxpay","amount":100}`},
 		{http.MethodPost, "/api/beeftv/connection/topup/reconcile", `{"tradeNo":"T1"}`},
 	} {
@@ -233,6 +234,24 @@ func TestBeefTVTopUpAndRefreshErrorStatusMapping(t *testing.T) {
 	if syncEnv.Code != 0 || syncEnv.Data.State != beeftv.StateConnected || syncEnv.Data.CatalogConfigRevision == 0 {
 		t.Fatalf("unexpected sync summary: %+v", syncEnv)
 	}
+
+	closeRec := httptest.NewRecorder()
+	router.ServeHTTP(closeRec, httptest.NewRequest(http.MethodPost, "/api/beeftv/connection/topup/close-window", strings.NewReader(`{"tradeNo":"UNRELATED"}`)))
+	if closeRec.Code != http.StatusOK {
+		t.Fatalf("close-window status = %d body=%s", closeRec.Code, closeRec.Body.String())
+	}
+	var closeEnv struct {
+		Code int `json:"code"`
+		Data struct {
+			Closed bool `json:"closed"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(closeRec.Body.Bytes(), &closeEnv); err != nil {
+		t.Fatalf("unmarshal close-window response: %v", err)
+	}
+	if closeEnv.Code != 0 || closeEnv.Data.Closed {
+		t.Fatalf("expected unrelated tradeNo close-window to return closed=false, got %+v", closeEnv)
+	}
 }
 
 func TestBeefTVManualModelsRefreshDoesNotBlockSubsequentCatalogConfigRevisionAdvance(t *testing.T) {
@@ -353,10 +372,23 @@ func TestBeefTVManualModelsRefreshDoesNotBlockSubsequentCatalogConfigRevisionAdv
 	}
 
 	// 1. Manual refresh of all channels: POST /beeftv/connection/models + GET /workspace/model-config + custom channel PUT.
+	t.Setenv("CANVAS_WHISPER_BASE_URL", "")
 	refreshRec := httptest.NewRecorder()
 	router.ServeHTTP(refreshRec, httptest.NewRequest(http.MethodPost, "/api/beeftv/connection/models", nil))
 	if refreshRec.Code != http.StatusOK {
 		t.Fatalf("manual refresh status = %d body=%s", refreshRec.Code, refreshRec.Body.String())
+	}
+	var refreshEnv struct {
+		Code int `json:"code"`
+		Data struct {
+			LocalWhisperConfigured *bool `json:"localWhisperConfigured"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(refreshRec.Body.Bytes(), &refreshEnv); err != nil {
+		t.Fatalf("unmarshal refresh models: %v", err)
+	}
+	if refreshEnv.Data.LocalWhisperConfigured == nil || *refreshEnv.Data.LocalWhisperConfigured {
+		t.Fatalf("localWhisperConfigured = %v, want false when env is unset", refreshEnv.Data.LocalWhisperConfigured)
 	}
 
 	cfgRec := httptest.NewRecorder()

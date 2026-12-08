@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { MAX_BODY_BYTES, MAX_EVENTS_BODY_BYTES, readJsonBody } from './http-utils.mjs';
+import { MAX_BODY_BYTES, MAX_EVENTS_BODY_BYTES, MAX_TURN_BODY_BYTES, readJsonBody } from './http-utils.mjs';
 import { handleEventsRoute } from './events-route.mjs';
 import { fetchModelWithProgressIdle } from './model-stream-idle.mjs';
 
@@ -61,7 +61,7 @@ describe('agent-host http-utils body limits', () => {
     expect(recorded).toEqual({ canvasId: 'c1', len: 48000, kind: 'skill_script_completed' });
   });
 
-  test('real server.mjs enforces 64 KiB on /chat (413) while accepting 144 KiB Chinese /events (202)', async () => {
+  test('real server.mjs accepts >64 KiB prompts on /turns and /chat, enforces MAX_TURN_BODY_BYTES (413), keeps 64 KiB on /sessions, and accepts 144 KiB /events', async () => {
     const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'beeftv-body-limit-'));
     const token = 'test-host-token';
     const child = spawn(process.execPath, [path.join(hostDir, 'server.mjs')], {
@@ -88,16 +88,31 @@ describe('agent-host http-utils body limits', () => {
 
       const headers = { 'Content-Type': 'application/json', 'X-Beeftv-Agent-Token': token };
 
-      // 1) /chat with ~75 KiB UTF-8 payload must still return 413 body_too_large.
-      const chatRes = await fetch(`${baseUrl}/chat`, {
+      // 1) /turns and /chat with ~120 KiB UTF-8 payload (>64 KiB, missing turnId) must pass body parsing (400, not 413).
+      const largeTurnPayload = JSON.stringify({ canvasId: 'c1', message: '测'.repeat(40000) });
+      expect(Buffer.byteLength(largeTurnPayload, 'utf8')).toBeGreaterThan(MAX_BODY_BYTES);
+      for (const route of ['/turns', '/chat']) {
+        const res = await fetch(`${baseUrl}${route}`, { method: 'POST', headers, body: largeTurnPayload });
+        expect(res.status).toBe(400);
+        expect(await res.json()).toMatchObject({ code: 400, reason: 'invalid_request' });
+      }
+
+      // 2) /turns above MAX_TURN_BODY_BYTES must return 413 body_too_large.
+      const hugeTurnPayload = JSON.stringify({ canvasId: 'c1', turnId: 'aabbccdd', message: 'a'.repeat(MAX_TURN_BODY_BYTES + 64) });
+      const hugeRes = await fetch(`${baseUrl}/turns`, { method: 'POST', headers, body: hugeTurnPayload });
+      expect(hugeRes.status).toBe(413);
+      expect(await hugeRes.json()).toMatchObject({ code: 413, reason: 'body_too_large' });
+
+      // 3) Small metadata routes like /sessions still enforce 64 KiB MAX_BODY_BYTES.
+      const largeSessionRes = await fetch(`${baseUrl}/sessions`, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ canvasId: 'c1', turnId: 'aabbccdd', message: '测'.repeat(25000) }),
+        body: JSON.stringify({ canvasId: 'c'.repeat(MAX_BODY_BYTES + 64) }),
       });
-      expect(chatRes.status).toBe(413);
-      expect(await chatRes.json()).toMatchObject({ code: 413, reason: 'body_too_large' });
+      expect(largeSessionRes.status).toBe(413);
+      expect(await largeSessionRes.json()).toMatchObject({ code: 413, reason: 'body_too_large' });
 
-      // 2) /events with 48,000-char Chinese skill_script_completed (~144 KiB UTF-8) must succeed with 202.
+      // 4) /events with 48,000-char Chinese skill_script_completed (~144 KiB UTF-8) must succeed with 202.
       const evtRes = await fetch(`${baseUrl}/events`, {
         method: 'POST',
         headers,

@@ -116,7 +116,9 @@ describe('Phase 2.2: Pi tool_search, codemode, pi-mcp, plugin fields & scanned P
         BEEFTV_AGENT_DESKTOP_TOKEN: 'secret-desktop',
       },
     );
-    expect(env.PATH).toBe('/usr/bin');
+    const parts = env.PATH.split(path.delimiter);
+    expect(parts[0]).toBe('/usr/bin');
+    expect(parts).toContain(path.dirname(process.execPath));
     expect(env.EXA_API_KEY).toBe('exa-ok');
     expect(env.BEEFTV_AGENT_HOST_TOKEN).toBeUndefined();
     expect(env.BEEFTV_AGENT_API_KEY).toBeUndefined();
@@ -170,6 +172,8 @@ describe('Phase 2.2: Pi tool_search, codemode, pi-mcp, plugin fields & scanned P
         fingerprint: 'fp-demo',
         servers: [{
           name: 'demo',
+          approvalPolicy: 'ask_writes',
+          readOnlyTools: ['web_search'],
           transport: 'http',
           enabled: true,
           url: `http://127.0.0.1:${mcpPort}/mcp`,

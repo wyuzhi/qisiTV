@@ -20,13 +20,29 @@ function transcriptionTransportError(error: unknown, submitting: boolean): unkno
         { cause, status: error instanceof ApiError ? error.status : undefined });
 }
 
-export async function getTranscriptionModels(config?: HttpRequestConfig) {
+export type TranscriptionCatalog = {
+    models: ChannelModelCatalogItem[];
+    localWhisperConfigured: boolean;
+};
+
+export async function getTranscriptionCatalog(config?: HttpRequestConfig): Promise<TranscriptionCatalog> {
     const connectionEpoch = getBeefTVConnectionEpoch();
     try {
-        const result = await http.post<{ models: ChannelModelCatalogItem[] }>("/beeftv/connection/models", {}, { timeout: TRANSCRIPTION_ADMISSION_TIMEOUT_MS, ...config });
+        const result = await http.post<{ models: ChannelModelCatalogItem[]; localWhisperConfigured?: boolean }>(
+            "/beeftv/connection/models",
+            {},
+            { timeout: TRANSCRIPTION_ADMISSION_TIMEOUT_MS, ...config },
+        );
         if (connectionEpoch !== getBeefTVConnectionEpoch()) throw new BeefTVConnectionChangedError();
-        return result.models.filter(item => item.supportedEndpointTypes?.includes("audio.transcriptions"));
+        return {
+            models: (result.models ?? []).filter(item => item.supportedEndpointTypes?.includes("audio.transcriptions")),
+            localWhisperConfigured: result.localWhisperConfigured === true,
+        };
     } catch (error) { throw transcriptionTransportError(error, false); }
+}
+
+export async function getTranscriptionModels(config?: HttpRequestConfig) {
+    return (await getTranscriptionCatalog(config)).models;
 }
 
 // 时间线字幕转写任务 API。

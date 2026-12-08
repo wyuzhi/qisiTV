@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,9 +25,11 @@ func RegisterDefaultOps(r *Registry) {
 	registerCanvasDigestOp(r)
 	registerCanvasEditOps(r)
 	registerCanvasVideoDeriveOps(r)
+	registerCanvasImageDeriveOps(r)
 	registerCanvasMediaProcessOps(r)
 	registerCanvasUIControlOp(r)
 	registerCanvasNodeBindAsset(r)
+	registerAssetEntityOps(r)
 	registerAgentGuideOp(r)
 	registerModelCatalogOp(r)
 	registerGenerationEstimateOp(r)
@@ -38,6 +41,8 @@ func RegisterDefaultOps(r *Registry) {
 	registerSkillMarketOps(r)
 	registerSkillPublishingOps(r)
 	registerWebSearchOps(r)
+	registerWorkspaceSettingsOps(r)
+	registerLocalMountOps(r)
 	registerEcosystemOps(r)
 	registerProjectSearchOps(r)
 	registerCreativeBibleOps(r)
@@ -74,8 +79,8 @@ func RegisterDefaultOps(r *Registry) {
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.node.update", Summary: "局部修改节点（省略的字段保持原样）", Scope: ScopeCanvas,
 		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"nodeId":{"type":"string"},"expectedRevision":{"type":"integer"},"patch":{"type":"object","properties":{"title":{"type":"string"},"prompt":{"type":"string","description":"外部 CLI/MCP 提示词草稿别名"},"content":{"type":"string","description":"文本节点的正文，或下次生成提示词草稿"}}}},"required":["canvasId","nodeId","patch","expectedRevision"]}`),
 		Handler: opCanvasNodeUpdate})
-	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.nodes.create", Summary: "批量创建画布节点", Scope: ScopeCanvas,
-		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"expectedRevision":{"type":"integer"},"nodes":{"type":"array","items":{"type":"object","properties":{"title":{"type":"string"},"type":{"type":"string"},"prompt":{"type":"string"}},"required":["title","type"]}}},"required":["canvasId","nodes","expectedRevision"]}`),
+	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.nodes.create", Summary: "批量创建画布节点（可一次带正文或提示词草稿）", Scope: ScopeCanvas,
+		Params:  canvasNodesCreateSchema(),
 		Handler: opCanvasNodesCreate})
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.edge.create", Summary: "连接两个节点", Scope: ScopeCanvas,
 		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"fromNodeId":{"type":"string"},"toNodeId":{"type":"string"},"expectedRevision":{"type":"integer"}},"required":["canvasId","fromNodeId","toNodeId","expectedRevision"]}`),
@@ -94,18 +99,24 @@ func RegisterDefaultOps(r *Registry) {
 		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"expectedRevision":{"type":"integer"},"document":{"type":"object"}},"required":["canvasId","expectedRevision","document"]}`),
 		Handler: opCanvasDocumentCommit})
 	r.Register(Op{ExternalOnly: true, ReplaySafe: true, ID: "canvas.document.patch", Summary: "按节点/连线增量提交画布改动并在服务端原子合并", Scope: ScopeCanvas,
-		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"baseRevision":{"type":"integer"},"upsertNodes":{"type":"array"},"deleteNodeIds":{"type":"array"},"upsertConnections":{"type":"array"},"deleteConnectionIds":{"type":"array"},"upsertChatSessions":{"type":"array"},"deleteChatSessionIds":{"type":"array"},"fields":{"type":"object"},"expectedNodes":{"type":"object"},"expectedConnections":{"type":"object"},"expectedChatSessions":{"type":"object"},"expectedFields":{"type":"object"},"forceHistorySnapshot":{"type":"boolean"}},"required":["canvasId","baseRevision"]}`),
-		Handler: opCanvasDocumentPatch})
+		Params:            json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"baseRevision":{"type":"integer"},"upsertNodes":{"type":"array"},"deleteNodeIds":{"type":"array"},"upsertConnections":{"type":"array"},"deleteConnectionIds":{"type":"array"},"upsertChatSessions":{"type":"array"},"deleteChatSessionIds":{"type":"array"},"fields":{"type":"object"},"expectedNodes":{"type":"object"},"expectedConnections":{"type":"object"},"expectedChatSessions":{"type":"object"},"expectedFields":{"type":"object"},"forceHistorySnapshot":{"type":"boolean"}},"required":["canvasId","baseRevision"]}`),
+		Handler:           opCanvasDocumentPatch,
+		CompactForStorage: compactResultWithoutKeys("document"),
+		ProjectReplay:     projectCanvasDocumentPatchReplay})
 	// 付费生成只提议不执行：这里校验目标并给出用户要确认的模型，真正的生成由界面在用户确认后发起。
 	r.Register(Op{AssistantProposal: true, AssistantCanvas: true, ID: "canvas.generation.propose", Summary: "按节点参数冻结生成单与报价（支持多模型/混合媒体合并）。核对 targets.parameters 与 estimate 后再提交", ReadOnly: true, Scope: ScopeCanvas,
 		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"nodeIds":{"type":"array","items":{"type":"string"},"minItems":1},"kind":{"type":"string","enum":["image","video","audio","mixed"]},"productionNodeIds":{"type":"array","items":{"type":"string"},"description":"本批生成的节点（不限数量，可一次列出全部计划素材）；nodeIds 只列已就绪首批"},"regenerate":{"type":"boolean","description":"原地重做已结束节点，旧结果保留在素材库"},"note":{"type":"string"}},"required":["canvasId","nodeIds"]}`),
 		Handler: opCanvasGenerationPropose})
 	r.Register(Op{ReplaySafe: true, AssistantCanvas: true, ID: "canvas.task.bind", Summary: "把已交付任务产物绑定到节点", Scope: ScopeCanvas,
-		Params:  json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"taskId":{"type":"string"},"nodeId":{"type":"string"},"outputIndex":{"type":"integer"}},"required":["canvasId","taskId","nodeId"]}`),
-		Handler: opCanvasTaskBind, ProjectReplay: projectCanvasTaskBindReplay})
+		Params:            json.RawMessage(`{"type":"object","properties":{"canvasId":{"type":"string"},"taskId":{"type":"string"},"nodeId":{"type":"string"},"outputIndex":{"type":"integer"}},"required":["canvasId","taskId","nodeId"]}`),
+		Handler:           opCanvasTaskBind,
+		CompactForStorage: compactResultWithoutKeys("canvas"),
+		ProjectReplay:     projectCanvasTaskBindReplay})
 	r.Register(Op{ID: "conversation.message.attach", Summary: "把已交付任务产物绑定到对话消息", Scope: ScopeConversation,
-		Params:  json.RawMessage(`{"type":"object","properties":{"conversationId":{"type":"string"},"taskId":{"type":"string"},"messageId":{"type":"string"},"outputIndex":{"type":"integer"}},"required":["conversationId","taskId","messageId"]}`),
-		Handler: opConversationMessageAttach, ProjectReplay: projectConversationMessageAttachReplay})
+		Params:            json.RawMessage(`{"type":"object","properties":{"conversationId":{"type":"string"},"taskId":{"type":"string"},"messageId":{"type":"string"},"outputIndex":{"type":"integer"}},"required":["conversationId","taskId","messageId"]}`),
+		Handler:           opConversationMessageAttach,
+		CompactForStorage: compactResultWithoutKeys("conversation"),
+		ProjectReplay:     projectConversationMessageAttachReplay})
 }
 
 func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error) {
@@ -226,7 +237,8 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 	if depKind == "mixed" {
 		depKind = ""
 	}
-	if err := validateGenerationDependencies(doc, owned, nodeIDs, depKind); err != nil {
+	extResolver := externalAssetResolverFromContext(ctx)
+	if err := validateGenerationDependenciesWithScope(doc, owned, nodeIDs, depKind, extResolver); err != nil {
 		return nil, err
 	}
 	proposalID := newProposalID()
@@ -244,21 +256,46 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		id := item.nodeID
 		node := owned[id]
 		meta := dependencyMetadata(node)
-		prompt := dependencyString(meta, "composerContent")
-		if prompt == "" {
-			prompt = dependencyString(meta, "prompt")
-		}
+		prompt := effectiveGenerationPrompt(meta)
 		paramsMap := map[string]string{}
-		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "audioVoice", "audioFormat", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
+		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seedreamOptimize", "seedreamOutputFormat", "seedreamWatermark", "seconds", "vquality", "generateAudio", "watermark", "returnLastFrame", "videoWebSearch", "videoScenePreset", "audioVoice", "audioFormat", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
 			if v, ok := meta[key]; ok && v != nil && fmt.Sprint(v) != "" {
-				paramsMap[key] = fmt.Sprint(v)
+				text := fmt.Sprint(v)
+				if key == "videoScenePreset" {
+					text = resolvedProposalVideoScenePreset(ctx.Domain, item.choice.ModelKey, text)
+					if text == "" {
+						continue
+					}
+				}
+				paramsMap[key] = text
 			}
+		}
+		if h3, ok := meta["videoH3Options"].(map[string]any); ok {
+			if mode := dependencyString(h3, "prompt_expansion_mode"); mode != "" {
+				paramsMap["promptExpansionMode"] = mode
+			}
+			if level := dependencyString(h3, "damage_level"); level != "" {
+				paramsMap["damageLevel"] = level
+			}
+			if seed, ok := digestInt64(h3, "seed"); ok {
+				paramsMap["seed"] = strconv.FormatInt(seed, 10)
+			}
+		}
+		if midTime, ok := digestFloat64(meta, "videoMiddleFrameTime"); ok {
+			paramsMap["videoMiddleFrameTime"] = strconv.FormatFloat(midTime, 'f', -1, 64)
 		}
 		refs := uniqueTargetIDs(graph.references(id, item.kind))
 		if refs == nil {
 			refs = []string{}
 		}
-		targetsSummary = append(targetsSummary, map[string]any{
+		externalAssets, extErr := resolveNodeExternalAssets(node, extResolver)
+		if extErr != nil {
+			return nil, extErr
+		}
+		if err := validateTargetProviderAssets(ctx.Domain, item.choice.ModelKey, refs, owned, externalAssets); err != nil {
+			return nil, err
+		}
+		summaryItem := map[string]any{
 			"nodeId":           id,
 			"title":            dependencyString(node, "title"),
 			"kind":             item.kind,
@@ -268,7 +305,11 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 			"prompt":           prompt,
 			"parameters":       paramsMap,
 			"referenceNodeIds": refs,
-		})
+		}
+		if len(externalAssets) > 0 {
+			summaryItem["externalAssets"] = externalAssets
+		}
+		targetsSummary = append(targetsSummary, summaryItem)
 		fallbackTargets = append(fallbackTargets, GenerationTarget{
 			NodeID:           id,
 			Title:            dependencyString(node, "title"),
@@ -277,6 +318,7 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 			Prompt:           prompt,
 			Parameters:       paramsMap,
 			ReferenceNodeIDs: refs,
+			ExternalAssets:   externalAssets,
 		})
 	}
 	orderEstimate := EstimateGenerationCost(ctx.Domain, estimateGenerationTargets(owned, fallbackTargets))
@@ -293,12 +335,14 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		"note": strings.TrimSpace(args.Note), "targets": targetsSummary,
 		"source": map[string]any{"canvasId": args.CanvasID, "canvasRevision": doc["revision"], "modelConfigRevision": configRevision},
 	}
+	attachProposePromptWarnings(ctx, args.CanvasID, owned, fallbackTargets, targetsSummary, result)
 	if args.Regenerate {
 		result["regenerate"] = true
 	}
 	var proposedTargets []GenerationTarget
+	orderEstimateSummary := orderEstimate.Summary
 	if len(args.ProductionNodeIDs) > 0 {
-		targets, err := GenerationTargets(ctx.Domain, doc, args.ProductionNodeIDs)
+		targets, err := GenerationTargetsForUser(ctx.Domain, ctx.UserID, doc, args.ProductionNodeIDs, extResolver)
 		if err != nil {
 			return nil, err
 		}
@@ -313,6 +357,7 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		}
 		proposedTargets = targets
 		productionEstimate := EstimateGenerationCost(ctx.Domain, estimateGenerationTargets(owned, targets))
+		orderEstimateSummary = productionEstimate.Summary
 		if productionEstimate.Summary.Amount > suggestedBase {
 			suggestedBase = productionEstimate.Summary.Amount
 		}
@@ -326,7 +371,7 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 	_, hasOrderRecorder := ctx.Domain.(GenerationOrderRecorder)
 	if len(proposedTargets) == 0 {
 		if strings.TrimSpace(ctx.TurnID) != "" || (hasOrderRecorder && !ctx.Caller.ReadOnly) {
-			targets, err := GenerationTargets(ctx.Domain, doc, nodeIDs)
+			targets, err := GenerationTargetsForUser(ctx.Domain, ctx.UserID, doc, nodeIDs, extResolver)
 			if err != nil {
 				return nil, AsError(err)
 			}
@@ -334,6 +379,11 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		} else {
 			proposedTargets = fallbackTargets
 		}
+	}
+	var orderEstimatedCNY *float64
+	if orderEstimateSummary.Priced > 0 || orderEstimateSummary.Amount > 0 {
+		v := roundCNY(orderEstimateSummary.Amount)
+		orderEstimatedCNY = &v
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	order := GenerationOrder{
@@ -356,12 +406,19 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		Targets:             proposedTargets,
 		TargetViews:         BuildGenerationOrderTargetViews(ctx.Domain, proposedTargets),
 		SourceTurnID:        strings.TrimSpace(ctx.TurnID),
+		EstimatedCNY:        orderEstimatedCNY,
+		UnquotedCount:       orderEstimateSummary.Unknown,
 		Regenerate:          args.Regenerate,
 		CreatedAt:           now,
 		UpdatedAt:           now,
 	}
 	if !ctx.Caller.ReadOnly {
 		if orderRecorder, ok := ctx.Domain.(GenerationOrderRecorder); ok {
+			if ctx.DB() != nil {
+				if err := SupersedePendingGenerationOrdersInTx(ctx.DB(), ctx.UserID, args.CanvasID, ctx.Caller.Kind, proposalID); err != nil {
+					return nil, AsError(err)
+				}
+			}
 			if err := orderRecorder.RecordGenerationOrder(ctx.UserID, order); err != nil {
 				return nil, AsError(err)
 			}
@@ -465,6 +522,9 @@ func opCanvasGet(ctx *Context, params json.RawMessage) (any, error) {
 	out := map[string]any{"canvasId": args.CanvasID, "canvas": sanitizeForClient(doc)}
 	if digest := creativeBibleDigestForCanvas(ctx, args.CanvasID); digest != "" {
 		out["creativeBibleDigest"] = digest
+	}
+	if mandateDigest := activeMandateDigestForCanvas(ctx, args.CanvasID); mandateDigest != "" {
+		out["activeMandateDigest"] = mandateDigest
 	}
 	return out, nil
 }
@@ -646,50 +706,32 @@ func opCanvasNodeUpdate(ctx *Context, params json.RawMessage) (any, error) {
 	if len(patch) == 0 {
 		return nil, InvalidArg("empty_patch", "patch 至少要有一个字段")
 	}
+	if args.Patch.Title != nil || args.Patch.Prompt != nil || args.Patch.Content != nil {
+		rawDoc, readErr := ctx.Domain.UserCanvasProject(ctx.UserID, args.CanvasID)
+		if readErr != nil {
+			return nil, mapDomainError(readErr)
+		}
+		var doc map[string]any
+		if unmarshalErr := json.Unmarshal(rawDoc, &doc); unmarshalErr != nil {
+			return nil, AsError(unmarshalErr)
+		}
+		if assetID, isEntity := isBoundEntityCardNode(findDocNode(doc, args.NodeID)); isEntity {
+			return nil, PreconditionFailed(
+				"entity_card_single_writer",
+				"主体卡节点只能通过 asset.entity.upsert 统一修改并升级版本，不能直接改写画布副本",
+				map[string]any{"assetId": assetID, "nodeId": args.NodeID},
+			)
+		}
+	}
 	if _, err := ctx.Domain.UpdateUserCanvasNodeFields(ctx.UserID, args.CanvasID, args.NodeID, patch, args.ExpectedRevision); err != nil {
 		return nil, mapDomainError(err)
 	}
 	return canvasWriteResult(ctx, args.CanvasID, func(doc map[string]any) map[string]any {
-		return map[string]any{"canvasId": args.CanvasID, "nodeId": args.NodeID, "node": findDocNode(doc, args.NodeID)}
-	})
-}
-
-func opCanvasNodesCreate(ctx *Context, params json.RawMessage) (any, error) {
-	var args struct {
-		CanvasID         string `json:"canvasId"`
-		ExpectedRevision int64  `json:"expectedRevision"`
-		Nodes            []struct {
-			Title  string `json:"title"`
-			Type   string `json:"type"`
-			Prompt string `json:"prompt"`
-			// Plugin tools pass their node data here; it stays out of the
-			// model-facing schema so the assistant's tool definitions do not grow.
-			PluginData map[string]any `json:"pluginData"`
-		} `json:"nodes"`
-	}
-	if err := decodeParams(params, &args); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(args.CanvasID) == "" {
-		return nil, InvalidArg("invalid_params", "canvasId 必填")
-	}
-	if len(args.Nodes) == 0 {
-		return nil, InvalidArg("invalid_batch", "nodes 至少需要 1 项")
-	}
-	drafts := make([]canvas.NodeDraft, 0, len(args.Nodes))
-	for _, node := range args.Nodes {
-		drafts = append(drafts, canvas.NodeDraft{Title: node.Title, Type: node.Type, Prompt: node.Prompt, PluginData: node.PluginData})
-	}
-	_, createdNodes, err := ctx.Domain.CreateUserCanvasNodes(ctx.UserID, args.CanvasID, drafts, args.ExpectedRevision)
-	if err != nil {
-		return nil, mapDomainError(err)
-	}
-	return canvasWriteResult(ctx, args.CanvasID, func(doc map[string]any) map[string]any {
-		created := make([]map[string]any, 0, len(createdNodes))
-		for _, node := range createdNodes {
-			created = append(created, map[string]any{"id": node.ID, "title": node.Title, "type": node.Type})
+		res := map[string]any{"canvasId": args.CanvasID, "nodeId": args.NodeID, "node": findDocNode(doc, args.NodeID)}
+		if args.Patch.Prompt != nil || args.Patch.Content != nil {
+			attachSingleNodePromptWarnings(ctx, doc, args.CanvasID, args.NodeID, res)
 		}
-		return map[string]any{"canvasId": args.CanvasID, "created": created}
+		return res
 	})
 }
 
@@ -768,6 +810,32 @@ func opCanvasDocumentCommit(ctx *Context, params json.RawMessage) (any, error) {
 	if len(args.Document) == 0 || strings.TrimSpace(string(args.Document)) == "null" {
 		return nil, InvalidArg("invalid_params", "document 必填")
 	}
+	if ctx.Caller.Kind == CallerAssistant || ctx.Caller.Kind == CallerExternal || strings.TrimSpace(ctx.TurnID) != "" {
+		var nextDoc map[string]any
+		if err := json.Unmarshal(args.Document, &nextDoc); err != nil || nextDoc == nil {
+			return nil, InvalidArg("invalid_params", "document 必须是合法的 JSON 对象")
+		}
+		rawNodes := canvasNodes(nextDoc)
+		nextNodes := make([]map[string]any, 0, len(rawNodes))
+		for _, item := range rawNodes {
+			if node, ok := item.(map[string]any); ok {
+				nextNodes = append(nextNodes, node)
+			}
+		}
+		if ctx.Caller.Kind == CallerAssistant || strings.TrimSpace(ctx.TurnID) != "" {
+			if err := validateAssistantDocumentExternalAssetIntegrity(ctx, args.CanvasID, nextNodes); err != nil {
+				return nil, err
+			}
+		}
+		if rawCur, readErr := ctx.Domain.UserCanvasProject(ctx.UserID, args.CanvasID); readErr == nil {
+			var curDoc map[string]any
+			if json.Unmarshal(rawCur, &curDoc) == nil {
+				if err := rejectBoundEntityCardDirectEdit(curDoc, nextNodes); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
 	summary, _, err := ctx.Domain.CommitUserCanvasDocument(ctx.UserID, args.CanvasID, *args.ExpectedRevision, args.Document)
 	if err != nil {
 		return nil, mapDomainError(err)
@@ -802,6 +870,22 @@ func opCanvasDocumentPatch(ctx *Context, params json.RawMessage) (any, error) {
 	}
 	if strings.TrimSpace(args.CanvasID) == "" || args.BaseRevision == nil || *args.BaseRevision < 0 {
 		return nil, InvalidArg("invalid_params", "canvasId 和有效 baseRevision 必填")
+	}
+	if err := validateAssistantDocumentExternalAssetIntegrity(ctx, args.CanvasID, args.UpsertNodes); err != nil {
+		return nil, err
+	}
+	if ctx.Caller.Kind != CallerManual && len(args.UpsertNodes) > 0 {
+		rawCur, readErr := ctx.Domain.UserCanvasProject(ctx.UserID, args.CanvasID)
+		if readErr != nil {
+			return nil, mapDomainError(readErr)
+		}
+		var curDoc map[string]any
+		if unmarshalErr := json.Unmarshal(rawCur, &curDoc); unmarshalErr != nil {
+			return nil, AsError(unmarshalErr)
+		}
+		if err := rejectBoundEntityCardDirectEdit(curDoc, args.UpsertNodes); err != nil {
+			return nil, err
+		}
 	}
 	result, err := ctx.Domain.PatchUserCanvasDocument(ctx.UserID, args.CanvasID, canvas.DocumentPatch{
 		BaseRevision:         *args.BaseRevision,

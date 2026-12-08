@@ -13,7 +13,7 @@ import (
 // Keep input selection aligned with canvas-resource-references.ts and
 // buildNodeGenerationContext; unlike resource lists, retain empty media nodes
 // here so a connected prerequisite cannot silently disappear.
-func validateGenerationDependencies(doc map[string]any, nodes map[string]map[string]any, targets []string, kind string) error {
+func validateGenerationDependenciesWithScope(doc map[string]any, nodes map[string]map[string]any, targets []string, kind string, scope ExternalAssetResolver) error {
 	graph := generationDependencyGraph{nodes: nodes, incoming: map[string][]string{}, config: map[string]string{}}
 	connections, _ := doc["connections"].([]any)
 	for _, raw := range connections {
@@ -31,6 +31,9 @@ func validateGenerationDependencies(doc map[string]any, nodes map[string]map[str
 	unready, blocked := []string{}, []string{}
 	seen := map[string]bool{}
 	for _, target := range targets {
+		if _, err := resolveNodeExternalAssets(nodes[target], scope); err != nil {
+			return err
+		}
 		failed := false
 		targetKind := kind
 		if targetKind == "" {
@@ -63,7 +66,7 @@ type generationDependencyGraph struct {
 	config   map[string]string
 }
 
-var generationDependencyMention = regexp.MustCompile(`@\[(node|asset):([^\]]+)\]|@(图片|视频|音频|文本|角色|绘图)(\d+)`)
+var generationDependencyMention = regexp.MustCompile(`@\[(node|asset|external):([^\]]+)\]|@(图片|视频|音频|文本|角色|绘图)(\d+)`)
 var generationDependencyNodeMention = regexp.MustCompile(`@\[node:([^\]]+)\]`)
 
 func (g generationDependencyGraph) references(target, kind string) []string {
@@ -74,10 +77,7 @@ func (g generationDependencyGraph) references(target, kind string) []string {
 		}
 	}
 	meta := dependencyMetadata(g.nodes[target])
-	prompt, ok := meta["composerContent"].(string)
-	if !ok {
-		prompt = dependencyString(meta, "prompt")
-	}
+	prompt := effectiveGenerationPrompt(meta)
 	mentions := inputs
 	if len(mentions) == 0 && g.label(target) != "" {
 		mentions = []string{target}
@@ -96,14 +96,26 @@ func (g generationDependencyGraph) references(target, kind string) []string {
 		slots[token] = id
 		nodeSlots[id] = token
 	}
-	// The frontend normalizes known node IDs before applying numbered-token
-	// boundaries: @[node:ready]suffix becomes @图片1suffix, not an explicit input.
-	prompt = generationDependencyNodeMention.ReplaceAllStringFunc(prompt, func(token string) string {
-		if normalized := nodeSlots[token[len("@[node:"):len(token)-1]]; normalized != "" {
-			return normalized
+	// Bracketed node mentions are self-delimiting; insert a single space when normalizing
+	// @[node:ready]suffix -> @图片1 suffix so the numbered token preserves a valid boundary.
+	if matches := generationDependencyNodeMention.FindAllStringSubmatchIndex(prompt, -1); len(matches) > 0 {
+		var b strings.Builder
+		last := 0
+		for _, match := range matches {
+			b.WriteString(prompt[last:match[0]])
+			if normalized := nodeSlots[prompt[match[2]:match[3]]]; normalized != "" {
+				b.WriteString(normalized)
+				if !dependencyMentionBoundary(prompt[match[1]:]) {
+					b.WriteByte(' ')
+				}
+			} else {
+				b.WriteString(prompt[match[0]:match[1]])
+			}
+			last = match[1]
 		}
-		return token
-	})
+		b.WriteString(prompt[last:])
+		prompt = b.String()
+	}
 	selected := []string{}
 	explicit := false
 	for _, match := range generationDependencyMention.FindAllStringSubmatchIndex(prompt, -1) {
@@ -211,9 +223,9 @@ func (g generationDependencyGraph) materialized(id string) bool {
 	case "colorgrade":
 		return g.colorGradeSource(id) != ""
 	case "audio":
-		return dependencyString(meta, "content") != ""
+		return dependencyString(meta, "content") != "" || dependencyString(meta, "storageKey") != "" || hasNodeProviderAssetURI(meta)
 	default:
-		return dependencyString(meta, "content") != "" || dependencyString(meta, "storageKey") != "" || g.label(id) == "文本"
+		return dependencyString(meta, "content") != "" || dependencyString(meta, "storageKey") != "" || hasNodeProviderAssetURI(meta) || g.label(id) == "文本"
 	}
 }
 

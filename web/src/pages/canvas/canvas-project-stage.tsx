@@ -1,4 +1,4 @@
-import type { RefObject } from "react";
+import { useMemo, type RefObject } from "react";
 
 import { CanvasActiveTaskPanel } from "@/components/canvas/canvas-active-task-panel";
 import { CanvasFileDropOverlay } from "@/components/canvas/canvas-file-drop-overlay";
@@ -7,13 +7,16 @@ import { CanvasLeaferGraphicsLayer } from "@/components/canvas/canvas-leafer-gra
 import { CanvasLodLayer } from "@/components/canvas/canvas-lod-layer";
 import { CanvasNodeActionContext } from "@/components/canvas/canvas-node-action-context";
 import { CanvasNodeGraphContext, type CanvasNodeGraphContextValue } from "@/components/canvas/canvas-node-graph-context";
+import { CanvasNodeOutlinePanel } from "@/components/canvas/canvas-node-outline-panel";
 import { CanvasToolbar } from "@/components/canvas/canvas-toolbar";
 import { InfiniteCanvas } from "@/components/canvas/infinite-canvas";
+import { resolveRenderedCanvasConnections } from "@/lib/canvas/canvas-connection-policy";
 import type { createCanvasPageUiStore } from "@/stores/canvas/use-canvas-page-ui-store";
 import type { Asset } from "@/stores/use-asset-store";
 import type { AiConfig } from "@/stores/use-config-store";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { CanvasNodeType, type CanvasWorkspaceMode } from "@/types/canvas";
+import type { AgentStageSpotlight } from "./canvas-agent-choreography";
 import { CanvasProjectContextMenu } from "./canvas-project-context-menu";
 import { CanvasProjectStageOverlays } from "./canvas-project-overlays";
 import { CanvasProjectWorldLayers } from "./canvas-project-world-layers";
@@ -62,6 +65,11 @@ export type CanvasProjectStageProps = {
     mediaSelection: ReturnType<typeof useCanvasProjectMediaAndSelection>;
     actions: ReturnType<typeof useCanvasProjectActions>;
     askSelectedNodes: () => void;
+    agentSpotlightEdgeIds?: Set<string>;
+    agentSpotlight?: AgentStageSpotlight | null;
+    outlineOpen?: boolean;
+    onOutlineOpenChange?: (open: boolean) => void;
+    onReferenceNodesToAssistant?: (nodeIds: string[]) => void;
 };
 
 export function CanvasProjectStage(props: CanvasProjectStageProps) {
@@ -92,11 +100,14 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
         uploads,
         mediaSelection,
         actions,
+        agentSpotlightEdgeIds,
+        agentSpotlight,
     } = props;
     const { containerRef, viewport } = viewportState;
     const { fitCanvasContent, handleCanvasDoubleClick, handleViewportChange, handleViewportPreviewChange, screenToCanvas, zoomCanvasIn, zoomCanvasOut } = viewportController;
-    const { nodes } = document;
+    const { nodes, connections: allConnections } = document;
     const selectedNodeIds = pageUi((state) => state.selectedNodeIds);
+    const dialogNodeId = pageUi((state) => state.dialogNodeId);
     const selectedConnectionId = pageUi((state) => state.selectedConnectionId);
     const activeMediaNodeId = pageUi((state) => state.activeMediaNodeId);
     const setActiveMediaNodeId = pageUi((state) => state.setActiveMediaNodeId);
@@ -250,9 +261,50 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
         viewCanvasNodeImage,
     } = actions;
 
+    const effectiveRelatedConnectionIds = useMemo(() => {
+        if (!agentSpotlightEdgeIds || agentSpotlightEdgeIds.size === 0) return relatedHighlight.connectionIds;
+        if (relatedHighlight.connectionIds.size === 0) return agentSpotlightEdgeIds;
+        const merged = new Set(relatedHighlight.connectionIds);
+        for (const id of agentSpotlightEdgeIds) merged.add(id);
+        return merged;
+    }, [agentSpotlightEdgeIds, relatedHighlight.connectionIds]);
+
+    const effectiveRenderedConnections = useMemo(() => {
+        if (showConnections || !agentSpotlightEdgeIds || agentSpotlightEdgeIds.size === 0) {
+            return renderedConnections;
+        }
+        return resolveRenderedCanvasConnections(
+            renderModel.displayConnections,
+            false,
+            selectedNodeIds,
+            selectedConnectionId,
+            agentSpotlightEdgeIds,
+        );
+    }, [agentSpotlightEdgeIds, renderModel.displayConnections, renderedConnections, selectedConnectionId, selectedNodeIds, showConnections]);
+
     return (
         <>
             <div className="relative flex min-h-0 min-w-0 flex-1">
+                {!focusMode && !versions.preview && props.onOutlineOpenChange ? (
+                    <CanvasNodeOutlinePanel
+                        nodes={nodes}
+                        selectedNodeIds={selectedNodeIds}
+                        open={Boolean(props.outlineOpen)}
+                        onOpenChange={props.onOutlineOpenChange}
+                        canReference={!readOnly && Boolean(props.onReferenceNodesToAssistant)}
+                        onReferenceNode={props.onReferenceNodesToAssistant}
+                        onLocateNode={(nodeId, options) => {
+                            if (options?.multi) {
+                                const next = new Set(selectedNodeIds);
+                                if (next.has(nodeId)) next.delete(nodeId);
+                                else next.add(nodeId);
+                                pageUi.getState().setSelectedNodeIds(next);
+                                return;
+                            }
+                            mediaSelection.locateCanvasNode(nodeId, { openPromptPanel: false, openToolbar: false });
+                        }}
+                    />
+                ) : null}
                 <div className="relative min-w-0 flex-1 overflow-hidden">
                     <InfiniteCanvas
                         interactive={!versions.preview && !readOnly}
@@ -316,10 +368,16 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                                     projectId={projectId}
                                     readOnly={readOnly}
                                     viewportScale={viewport.k}
-                                    displayConnections={renderedConnections}
+                                    displayConnections={effectiveRenderedConnections}
                                     spotlightConnections={!showConnections}
                                     selectedConnectionId={selectedConnectionId}
-                                    relatedConnectionIds={relatedHighlight.connectionIds}
+                                    relatedConnectionIds={effectiveRelatedConnectionIds}
+                                    agentSpotlightEdgeIds={agentSpotlightEdgeIds}
+                                    agentSpotlight={agentSpotlight}
+                                    allConnections={allConnections}
+                                    lodActive={lodActive}
+                                    effectiveConfig={effectiveConfig}
+                                    suppressedPromptNodeId={dialogNodeId}
                                     scriptScrollTopById={scriptScrollTopById}
                                     connectingParams={connectingParams}
                                     mouseWorld={mouseWorld}
@@ -383,7 +441,7 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                                     onConfirmImageCrop={cropImageNode}
                                     annotationNodeId={annotationNodeId}
                                     onCancelAnnotation={cancelAnnotation}
-                                    onConfirmAnnotation={saveAnnotatedImageNode}
+                                    onConfirmAnnotation={async (node, dataUrl) => { await saveAnnotatedImageNode(node, dataUrl); }}
                                     maskEditNodeId={maskEditNodeId}
                                     maskEditConfig={maskEditNode ? { ...effectiveConfig, model: maskEditNode.metadata?.model || effectiveConfig.imageModel || effectiveConfig.model, imageModel: maskEditNode.metadata?.model || effectiveConfig.imageModel, size: maskEditNode.metadata?.size || effectiveConfig.size, quality: maskEditNode.metadata?.quality || effectiveConfig.quality, count: String(maskEditNode.metadata?.count || effectiveConfig.count) } : effectiveConfig}
                                     onCancelMaskEdit={cancelMaskEdit}
@@ -467,7 +525,7 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                             onWheelBehaviorChange={changeWheelBehavior}
                             onShowImageInfoChange={setShowImageInfo}
                             onOpenMyAssets={() => timelineAssetInsert.openCanvasAssetLibrary()}
-                            onOpenProjectCharacters={() => timelineAssetInsert.openProjectAssets("character")}
+                            onOpenProjectCharacters={() => timelineAssetInsert.openProjectAssets("all", undefined, "canvas", "all", "entity")}
                             onOpenGenerationHistory={() => setGenerationHistoryOpen(true)}
                             shortcutRequestNonce={shortcutRequestNonce}
                         />
@@ -515,7 +573,7 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                 onOpenDirector={(position) => createDirectorShot(position)}
                 onUpload={(nodeId, position) => uploads.handleUploadRequest(nodeId, position)}
                 onOpenAssets={timelineAssetInsert.openCanvasAssetLibrary}
-                onOpenProjectCharacters={(position) => timelineAssetInsert.openProjectAssets("character", position)}
+                onOpenProjectCharacters={(position) => timelineAssetInsert.openProjectAssets("all", position, "canvas", "all", "entity")}
                 onOpenGenerationHistory={() => setGenerationHistoryOpen(true)}
                 onUndo={undoCanvas}
                 onRedo={redoCanvas}
@@ -547,6 +605,12 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                 trimmingVideo={inlineTrimRunning}
                 onExtractAudioFromVideo={(node) => void extractAudioFromVideo(node)}
                 onExtractAudioNodeFromVideo={readOnly ? undefined : (node) => void mediaTools.extractPureAudioNodeFromVideo(node)}
+                onStemSeparation={readOnly ? undefined : mediaTools.openAudioStemSeparation}
+                onVideoDubbing={readOnly ? undefined : mediaTools.openVideoDubbing}
+                onVideoTranslation={readOnly ? undefined : mediaTools.openVideoTranslation}
+                onSendToTimeline={readOnly ? undefined : (node) => dialogs.setTimelineNodeId(node.id)}
+                onSaveAsEntityCard={readOnly ? undefined : (node, category) => dialogs.setSaveAsEntityCardTarget({ nodeId: node.id, category })}
+                onSaveWorkflow={readOnly ? undefined : () => props.workflowsRef.current?.saveSelection()}
             />
         </>
     );

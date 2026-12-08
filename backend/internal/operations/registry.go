@@ -36,8 +36,10 @@ type Context struct {
 	MediaDeriver    MediaDeriver
 	MediaProcessor  MediaProcessor
 	CanvasUIBridge  *CanvasUIBridge
-	Ecosystem       EcosystemHost
-	WebSearch       WebSearchHost
+	Ecosystem         EcosystemHost
+	WebSearch         WebSearchHost
+	LocalMount        LocalMountHost
+	WorkspaceSettings WorkspaceSettingsHost
 }
 
 // DB returns the active transaction DB when executing inside a write operation,
@@ -61,6 +63,11 @@ type Handler func(ctx *Context, params json.RawMessage) (any, error)
 // ReplayProjection 在幂等回放后补上当前投影，不重新执行写入。
 type ReplayProjection func(ctx *Context, params json.RawMessage, stored any) (any, error)
 
+// StorageCompactor strips bulky live-only projections before persisting an
+// operation receipt into agent_op_records.result_json while preserving the full
+// in-memory result for the live caller response.
+type StorageCompactor func(result any) any
+
 // Op 是操作的唯一定义，手工 UI、CLI、MCP 与内置助手都由它派生。
 type Op struct {
 	ID                string
@@ -70,6 +77,7 @@ type Op struct {
 	Scope             Scope
 	Params            json.RawMessage
 	Handler           Handler
+	CompactForStorage StorageCompactor
 	ProjectReplay     ReplayProjection
 	AssistantCanvas   bool
 	AssistantProposal bool
@@ -105,8 +113,10 @@ type Registry struct {
 	mediaDeriver    MediaDeriver
 	mediaProcessor  MediaProcessor
 	canvasUIBridge  *CanvasUIBridge
-	ecosystem       EcosystemHost
-	webSearch       WebSearchHost
+	ecosystem         EcosystemHost
+	webSearch         WebSearchHost
+	localMount        LocalMountHost
+	workspaceSettings WorkspaceSettingsHost
 }
 
 func NewRegistry(binder DomainBinder, store *Store) *Registry {
@@ -146,6 +156,18 @@ func (r *Registry) SetEcosystemHost(host EcosystemHost) {
 func (r *Registry) SetWebSearchHost(host WebSearchHost) {
 	if r != nil {
 		r.webSearch = host
+	}
+}
+
+func (r *Registry) SetLocalMountHost(host LocalMountHost) {
+	if r != nil {
+		r.localMount = host
+	}
+}
+
+func (r *Registry) SetWorkspaceSettingsHost(host WorkspaceSettingsHost) {
+	if r != nil {
+		r.workspaceSettings = host
 	}
 }
 
@@ -353,15 +375,43 @@ func (r *Registry) Execute(req Request) (Result, error) {
 			// Binding also reads an asset. Authorize before opening the write
 			// transaction: project membership uses the shared SQLite connection.
 			var asset struct {
-				AssetID string `json:"assetId"`
+				AssetID         string `json:"assetId"`
+				ExternalAssetID string `json:"externalAssetId"`
 			}
 			if err := json.Unmarshal(params, &asset); err != nil {
 				return Result{}, InvalidArg("invalid_params", "参数必须是 JSON 对象")
 			}
-			readParams, _ := json.Marshal(map[string]string{"assetId": asset.AssetID})
-			read := assetGetOperation()
-			if err := caller.Scope.Allows(&read, readParams); err != nil {
-				return Result{}, err
+			if strings.TrimSpace(asset.ExternalAssetID) != "" && strings.TrimSpace(asset.AssetID) == "" {
+				resolver, ok := caller.Scope.(ExternalAssetResolver)
+				if !ok || resolver == nil {
+					return Result{}, PermissionDenied("external_asset_not_authorized", "这个外部素材未在本次对话中验证，请先由用户在界面 @ 引用后再绑定")
+				}
+				if _, found := resolver.ExternalAsset(asset.ExternalAssetID); !found {
+					return Result{}, PermissionDenied("external_asset_not_authorized", "这个外部素材未在本次对话中验证或标识无效，请由用户在界面重新 @ 引用后再绑定")
+				}
+			} else {
+				readParams, _ := json.Marshal(map[string]string{"assetId": asset.AssetID})
+				read := assetGetOperation()
+				if err := caller.Scope.Allows(&read, readParams); err != nil {
+					return Result{}, err
+				}
+			}
+		}
+		if op.ID == "asset.entity.upsert" {
+			// Updating an existing entity card reads & mutates that asset. Authorize its ID
+			// against AssistantScope before opening the write transaction, matching canvas.node.bind_asset.
+			var entityArgs struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(params, &entityArgs); err != nil {
+				return Result{}, InvalidArg("invalid_params", "参数必须是 JSON 对象")
+			}
+			if id := strings.TrimSpace(entityArgs.ID); id != "" {
+				readParams, _ := json.Marshal(map[string]string{"assetId": id})
+				read := assetGetOperation()
+				if err := caller.Scope.Allows(&read, readParams); err != nil {
+					return Result{}, err
+				}
 			}
 		}
 	}
@@ -381,10 +431,11 @@ func (r *Registry) Execute(req Request) (Result, error) {
 	var target struct {
 		CanvasID         string `json:"canvasId"`
 		ExpectedRevision *int64 `json:"expectedRevision"`
+		PlaceOnCanvas    bool   `json:"placeOnCanvas"`
 	}
 	if !op.ReadOnly {
 		_ = json.Unmarshal(params, &target)
-		requiresTurnCanvas := op.Scope == ScopeCanvas && !op.NoTurnCanvas && op.ID != "skill.script.run"
+		requiresTurnCanvas := op.Scope == ScopeCanvas && !op.NoTurnCanvas && op.ID != "skill.script.run" && !(op.ID == "asset.entity.upsert" && !target.PlaceOnCanvas)
 		if strings.TrimSpace(req.TurnID) != "" && requiresTurnCanvas && strings.TrimSpace(target.CanvasID) == "" {
 			return Result{}, InvalidArg("missing_turn_canvas", "助手写入必须指定当前画布")
 		}
@@ -395,7 +446,9 @@ func (r *Registry) Execute(req Request) (Result, error) {
 	}
 	var beforeCanvasRaw []byte
 	var pendingWrite *ExternalCanvasWrite
+	var externalCanvasSummary *CanvasWriteSummary
 	var activeDomain Domain
+	var liveEncoded []byte
 	runReq := RunRequest{
 		UserID:               req.UserID,
 		OpID:                 opID,
@@ -428,7 +481,7 @@ func (r *Registry) Execute(req Request) (Result, error) {
 		if trackCanvasWrite {
 			beforeCanvasRaw, _ = domain.UserCanvasProject(req.UserID, target.CanvasID)
 		}
-		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, TurnCanvasID: req.TurnCanvasID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway, MediaDeriver: r.mediaDeriver, MediaProcessor: r.mediaProcessor, CanvasUIBridge: r.canvasUIBridge, Ecosystem: r.ecosystem, WebSearch: r.webSearch}
+		execCtx := &Context{Context: runCtx, UserID: req.UserID, Caller: caller, Domain: domain, OperationID: opID, TurnID: req.TurnID, TurnCanvasID: req.TurnCanvasID, Store: r.store, Tx: tx, Binder: r.binder, BusinessGateway: r.businessGateway, MediaDeriver: r.mediaDeriver, MediaProcessor: r.mediaProcessor, CanvasUIBridge: r.canvasUIBridge, Ecosystem: r.ecosystem, WebSearch: r.webSearch, LocalMount: r.localMount, WorkspaceSettings: r.workspaceSettings}
 		if controller, ok := r.binder.(TaskController); ok {
 			execCtx.TaskControl = controller
 		}
@@ -443,6 +496,9 @@ func (r *Registry) Execute(req Request) (Result, error) {
 						if write, changed := BuildCanvasCreateWriteRecord(opID, createdID, req.TurnID, caller, afterCanvasRaw); changed {
 							pendingWrite = write
 						}
+						if caller.Kind == CallerExternal {
+							externalCanvasSummary = buildCanvasWriteSummary(createdID, afterCanvasRaw)
+						}
 					}
 				}
 			}
@@ -451,9 +507,42 @@ func (r *Registry) Execute(req Request) (Result, error) {
 				if write, changed := BuildCanvasWriteRecord(opID, op.ID, target.CanvasID, req.TurnID, caller, beforeCanvasRaw, afterCanvasRaw); changed {
 					pendingWrite = write
 				}
+				if caller.Kind == CallerExternal && strings.HasPrefix(op.ID, "canvas.") {
+					externalCanvasSummary = buildCanvasWriteSummary(target.CanvasID, afterCanvasRaw)
+				}
+			}
+		} else if caller.Kind == CallerExternal && op.ID == "canvas.external.write.undo" {
+			undoCanvasID := strings.TrimSpace(target.CanvasID)
+			if undoCanvasID == "" {
+				switch res := value.(type) {
+				case *ExternalCanvasWriteUndoResult:
+					if res != nil {
+						undoCanvasID = strings.TrimSpace(res.CanvasID)
+					}
+				case ExternalCanvasWriteUndoResult:
+					undoCanvasID = strings.TrimSpace(res.CanvasID)
+				case map[string]any:
+					if id, _ := res["canvasId"].(string); strings.TrimSpace(id) != "" {
+						undoCanvasID = strings.TrimSpace(id)
+					}
+				}
+			}
+			if undoCanvasID != "" {
+				if afterCanvasRaw, afterErr := domain.UserCanvasProject(req.UserID, undoCanvasID); afterErr == nil {
+					externalCanvasSummary = buildCanvasWriteSummary(undoCanvasID, afterCanvasRaw)
+				}
 			}
 		}
-		encoded, encErr := json.Marshal(value)
+		toStore := value
+		if !op.ReadOnly && op.CompactForStorage != nil {
+			liveBytes, liveErr := json.Marshal(value)
+			if liveErr != nil {
+				return nil, AsError(liveErr)
+			}
+			liveEncoded = liveBytes
+			toStore = op.CompactForStorage(value)
+		}
+		encoded, encErr := json.Marshal(toStore)
 		if encErr != nil {
 			return nil, AsError(encErr)
 		}
@@ -462,9 +551,13 @@ func (r *Registry) Execute(req Request) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	resultBytes := outcome.Result
+	if !outcome.Replayed && len(liveEncoded) > 0 {
+		resultBytes = liveEncoded
+	}
 	var decoded any
-	if len(outcome.Result) > 0 {
-		if err := json.Unmarshal(outcome.Result, &decoded); err != nil {
+	if len(resultBytes) > 0 {
+		if err := json.Unmarshal(resultBytes, &decoded); err != nil {
 			return Result{}, AsError(err)
 		}
 	}
@@ -510,15 +603,23 @@ func (r *Registry) Execute(req Request) (Result, error) {
 		}
 		if notifyCanvasID != "" && notifyRev > 0 {
 			r.canvasUIBridge.PublishRevision(req.UserID, notifyCanvasID, notifyRev)
+			if activity, ok := buildWriteAgentActivity(op.ID, notifyCanvasID, req.TurnID, caller, pendingWrite, params, notifyRev); ok {
+				r.canvasUIBridge.PublishActivity(req.UserID, notifyCanvasID, activity)
+			}
+		}
+	} else if op.ReadOnly && r.canvasUIBridge != nil {
+		if activity, ok := buildReadAgentActivity(op.ID, req.TurnID, caller, params); ok {
+			r.canvasUIBridge.PublishActivity(req.UserID, activity.CanvasID, activity)
 		}
 	}
 	return Result{
-		Op:       op.ID,
-		OpID:     opID,
-		Replayed: outcome.Replayed,
-		Result:   decoded,
-		Revision: rev,
-		Caller:   caller.Kind,
+		Op:            op.ID,
+		OpID:          opID,
+		Replayed:      outcome.Replayed,
+		Result:        decoded,
+		Revision:      rev,
+		Caller:        caller.Kind,
+		CanvasSummary: externalCanvasSummary,
 	}, nil
 }
 

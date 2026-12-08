@@ -147,6 +147,16 @@ function defaultManifestFor(pluginId: string): PluginManifest | PluginManifestV2
     return { apiVersion: PLUGIN_API_VERSION, id: pluginId, name: pluginId, version: "", description: "", permissions: [], contributes: {} };
 }
 
+const activePluginHosts = new Map<string, BeefTVPluginHost>();
+
+export function getActivePluginHost(pluginId: string): BeefTVPluginHost | undefined {
+    return activePluginHosts.get(pluginId);
+}
+
+export function clearActivePluginHost(pluginId: string): void {
+    activePluginHosts.delete(pluginId);
+}
+
 export function createBeefTVPluginHost(pluginId: string, manifest?: PluginManifest | PluginManifestV2): BeefTVPluginHost {
     const notify = (msg: string, level: "info" | "success" | "warning" | "error" = "info") => {
         void import("antd").then(({ message }) => message[level](msg));
@@ -158,7 +168,7 @@ export function createBeefTVPluginHost(pluginId: string, manifest?: PluginManife
     const isTrusted = Boolean(resolvedManifest.trusted);
     const capabilities = createHostCapabilities(pluginId, perms, notify);
 
-    return {
+    const host: BeefTVPluginHost = {
         pluginId,
         manifest: resolvedManifest,
         React,
@@ -375,4 +385,6 @@ export function createBeefTVPluginHost(pluginId: string, manifest?: PluginManife
             },
         },
     };
+    activePluginHosts.set(pluginId, host);
+    return host;
 }

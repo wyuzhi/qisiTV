@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"time"
 
+	"gorm.io/gorm"
 	"qisitv/backend/internal/agentops"
 	"qisitv/backend/internal/appearance"
 	"qisitv/backend/internal/assistantruntime"
@@ -14,12 +15,14 @@ import (
 	"qisitv/backend/internal/diagnostics"
 	"qisitv/backend/internal/eagle"
 	"qisitv/backend/internal/localapp"
+	"qisitv/backend/internal/localmount"
 	"qisitv/backend/internal/model"
 	"qisitv/backend/internal/modelcatalog"
 	localtask "qisitv/backend/internal/task"
 	"qisitv/backend/internal/textreplay"
 	"qisitv/backend/internal/websearch"
 	"qisitv/backend/internal/workspace"
+	"qisitv/backend/internal/workspacesettings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -43,6 +46,10 @@ type VersionedProviderConfig interface {
 	SaveLocalModelConfigRevision([]byte, int64) (int64, error)
 }
 
+type RecoverableProviderConfig interface {
+	RecoverCorruptLocalModelConfig() ([]string, error)
+}
+
 type RuntimeDependencies struct {
 	RequestCoordinator RequestCoordinator
 	ProviderConfig     ProviderConfig
@@ -54,13 +61,18 @@ type RuntimeDependencies struct {
 	// TextReplay is the archive owned by the runtime; legacy callers use its app facade.
 	TextReplay  textreplay.API
 	BeefTV      *beeftv.Service
-	WebSearch   *websearch.Service
-	Eagle       *eagle.Client
+	WebSearch         *websearch.Service
+	WorkspaceSettings *workspacesettings.Service
+	Eagle             *eagle.Client
+	LocalMounts *localmount.Service
 	Diagnostics *diagnostics.Service
 	Appearance  *appearance.Service
 	// AssistantHost is the per-runtime supervisor for the built-in agent-host child.
 	// Separate runtimes must not share this value.
 	AssistantHost *assistantruntime.Host
+	// ReadDB is an optional SQLite WAL read-only pool used for high-frequency
+	// read-only endpoints (such as multi-window active summaries).
+	ReadDB *gorm.DB
 	// DesktopTrust verifies both the launch token and the separate Wails UI bootstrap credential.
 	// 桌面形态用它代替开发引导开关签发 UI 会话；服务端形态为 nil。
 	DesktopTrust func(*http.Request) bool

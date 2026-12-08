@@ -10,8 +10,8 @@ func TestMidjourneyPromptControls(t *testing.T) {
 	if !ok {
 		t.Fatal("missing contract")
 	}
-	if len(c.Presets) != 16 {
-		t.Fatalf("expected 16 presets (1K + 2K), got %d", len(c.Presets))
+	if len(c.Presets) != 30 {
+		t.Fatalf("expected 30 presets (17 1K + 13 2K), got %d", len(c.Presets))
 	}
 	for _, preset := range c.Presets {
 		got, err := c.GenerationPrompt("a red cube", preset.Size)
@@ -25,6 +25,9 @@ func TestMidjourneyPromptControls(t *testing.T) {
 		if err != nil || got != expected {
 			t.Fatalf("%s: got %q err=%v, want %q", preset.Size, got, err, expected)
 		}
+	}
+	if gotLegacy, err := c.GenerationPrompt("a red cube", "3360x1440"); err != nil || gotLegacy != "a red cube --ar 21:9 --hd" {
+		t.Fatalf("legacy 3360x1440 alias failed: got %q err=%v", gotLegacy, err)
 	}
 	got, err := c.GenerationPrompt("a cube --ar 16:9", "1456x816")
 	if err != nil || strings.Count(got, "--ar") != 1 {

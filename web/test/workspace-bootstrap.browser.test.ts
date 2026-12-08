@@ -1,3 +1,4 @@
+import { workspaceRouteStub } from "./helpers/workspace-route-stub";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { chromium, type Browser } from "playwright";
@@ -9,11 +10,11 @@ beforeAll(async () => {
         "@/stores/use-user-store": 'import { create } from "zustand"; export const useUserStore = create(set => ({ hydrated: false, setHydrated: hydrated => set({ hydrated }) }));',
         "@/stores/use-config-store": 'import { create } from "zustand"; export const useConfigStore = create(set => ({ config: { channels: [] }, replaceConfig: config => set({config}) })); export const normalizeConfigSnapshot = value => value;',
         "@/lib/user-session": 'import { useUserStore } from "@/stores/use-user-store"; export const localWorkspaceConfig = value => value; export async function applyUserSession(payload) { window.activeScope = payload.workspace.id; window.canvasProjects = []; useUserStore.getState().setHydrated(true); window.sessionReady = true; }',
-        "@/services/api/workspace": 'export async function getWorkspaceBootstrap() { if (new URL(location.href).searchParams.has("fail-bootstrap")) throw new Error("unavailable"); return {workspace:{id:"canonical-workspace"}}; }',
+        "@/services/api/workspace": 'export async function getWorkspaceBootstrap() { if (new URL(location.href).searchParams.has("fail-bootstrap")) throw new Error("unavailable"); return {workspace:{id:"canonical-workspace"}}; } export async function recoverCorruptLocalModelConfig() { return { recovered: false, quarantinedPaths: [] }; }',
         "@/services/local-workspace-repository": 'import { beginCanvasHydration, finishCanvasHydration } from "@/services/canvas-hydration-health"; export async function hydrateLocalCanvasProjectsFromBackend() { window.projectionCalls = (window.projectionCalls || 0) + 1; window.projectionScope = window.activeScope; const id = beginCanvasHydration(); await new Promise(resolve => { window.finishProjection = () => { window.canvasProjects = ["server-canvas"]; finishCanvasHydration(id, ""); resolve(); }; }); }',
-        "@/services/model-config-repository": 'export const commitModelConfig = async () => { window.writes = (window.writes || 0) + 1; }; export const flushModelConfig = async () => {}; export const hydrateModelConfig = () => new Promise((resolve, reject) => { window.finishRestore = () => resolve({config:{channels:[{id:"fixture",apiKey:"restored"}]},health:"ready"}); window.failRestore = () => reject(new Error("read failed")); });',
+        "@/services/model-config-repository": 'export const commitModelConfig = async () => { window.writes = (window.writes || 0) + 1; }; export const flushModelConfig = async () => {}; export const withoutModelConfigAutosave = (fn) => fn(); export const hydrateModelConfig = () => new Promise((resolve, reject) => { window.finishRestore = () => resolve({config:{channels:[{id:"fixture",apiKey:"restored"}]},health:"ready"}); window.failRestore = () => reject(new Error("read failed")); });',
         "@/lib/app-routing": 'export const appPathname = () => "/";',
-        "@/lib/workspace-route-modules": 'export const preloadWorkspaceRoute = () => {};',
+        "@/lib/workspace-route-modules": workspaceRouteStub,
         "@/components/ui/aceternity/full-screen-loader": 'export const FullScreenLoader = ({label}) => <div role="status">{label}</div>;',
         "@/components/layout/workspace-state": 'export const WorkspaceErrorState = ({title,onRetry}) => <div role="alert">{title}<button onClick={onRetry}>重新加载</button></div>;',
     };

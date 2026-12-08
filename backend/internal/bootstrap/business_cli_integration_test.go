@@ -107,7 +107,7 @@ func TestExternalCLIAndMCPRealBusinessUpload(t *testing.T) {
 		return strings.Contains(name, "agent_clients") || strings.Contains(name, "assistant_host")
 	}
 
-	// Default: 15 core workspace operations plus the unified qisitv.discover / qisitv.call gateway, not one tool per route.
+	// Default: 15 core workspace operations plus the unified qisitv_discover / qisitv_call gateway, not one tool per route.
 	session := connect()
 	tools, err := session.ListTools(ctx, nil)
 	if err != nil {
@@ -116,23 +116,26 @@ func TestExternalCLIAndMCPRealBusinessUpload(t *testing.T) {
 	names := map[string]bool{}
 	for _, tool := range tools.Tools {
 		names[tool.Name] = true
+		if strings.Contains(tool.Name, ".") {
+			t.Fatal("MCP tool name must not contain dots", tool.Name)
+		}
 		if sensitive(tool.Name) {
 			t.Fatal("sensitive MCP tool exposed", tool.Name)
 		}
 	}
-	if !names["qisitv.discover"] || !names["qisitv.call"] || names["business_post_resources"] || len(tools.Tools) >= 100 {
+	if !names["qisitv_discover"] || !names["qisitv_call"] || names["business_post_resources"] || len(tools.Tools) >= 100 {
 		t.Fatalf("default MCP must expose the unified gateway instead of every route: %d tools", len(tools.Tools))
 	}
-	catalog, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "qisitv.discover", Arguments: map[string]any{"query": "resources"}})
+	catalog, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "qisitv_discover", Arguments: map[string]any{"query": "resources"}})
 	if err != nil || catalog.IsError || !strings.Contains(toolText(catalog), "business_post_resources") {
-		t.Fatalf("qisitv.discover must find the resource upload: %v %s", err, toolText(catalog))
+		t.Fatalf("qisitv_discover must find the resource upload: %v %s", err, toolText(catalog))
 	}
 	if sensitive(toolText(catalog)) {
-		t.Fatal("sensitive handler listed by qisitv.discover")
+		t.Fatal("sensitive handler listed by qisitv_discover")
 	}
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "qisitv.call", Arguments: map[string]any{"tool": "business_post_resources", "filePath": pngPath, "body": map[string]any{"kind": "image"}, "operationId": "mcp-gateway-upload-1"}})
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "qisitv_call", Arguments: map[string]any{"tool": "business_post_resources", "filePath": pngPath, "body": map[string]any{"kind": "image"}, "operationId": "mcp-gateway-upload-1"}})
 	if err != nil || result.IsError || !strings.Contains(toolText(result), "resource") {
-		t.Fatalf("official MCP real upload through qisitv.call err=%v result=%s", err, toolText(result))
+		t.Fatalf("official MCP real upload through qisitv_call err=%v result=%s", err, toolText(result))
 	}
 
 	// Opt-in: every business route and workspace op as its own tool, without the gateway.
@@ -147,10 +150,14 @@ func TestExternalCLIAndMCPRealBusinessUpload(t *testing.T) {
 	found := false
 	for _, tool := range listed.Tools {
 		found = found || tool.Name == "business_post_resources"
+		if strings.Contains(tool.Name, ".") {
+			t.Fatal("--all-ops --all-business-tools tool name must not contain dots", tool.Name)
+		}
 		if sensitive(tool.Name) {
 			t.Fatal("sensitive MCP tool exposed", tool.Name)
 		}
-		if tool.Name == "qisitv.discover" || tool.Name == "qisitv.call" || tool.Name == "business.list" || tool.Name == "business.call" {
+		switch tool.Name {
+		case "qisitv_discover", "qisitv_call", "qisitv.discover", "qisitv.call", "business_list", "business_call", "business.list", "business.call":
 			t.Fatal("--all-ops --all-business-tools must not also register the gateway", tool.Name)
 		}
 	}

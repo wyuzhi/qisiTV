@@ -5,6 +5,7 @@
 // OpenAI 兼容接口，地址形状由后端按协议整理好后下发。
 
 import { getBuiltinModels } from '@earendil-works/pi-ai/providers/all';
+import { normalizeInputModalities } from './extensions/pi-creative-media/media-payload.mjs';
 
 export const SUPPORTED_APIS = ['openai-completions', 'openai-responses', 'anthropic-messages', 'google-generative-ai'];
 const QWEN_CATALOG_PROVIDERS = ['qwen-token-plan', 'qwen-token-plan-cn'];
@@ -336,9 +337,17 @@ export function collectTurnEffects(turn, opID, result, operationId, { noTurnCanv
         if (frame && frame.nodeId) turn.createdNodeIds.push(String(frame.nodeId));
       }
       break;
+    case 'canvas.image.split_grid':
+      for (const cell of Array.isArray(result.cells) ? result.cells : []) {
+        if (cell && cell.nodeId) turn.createdNodeIds.push(String(cell.nodeId));
+      }
+      break;
     case 'canvas.video.separate_audio':
       if (result.audioNodeId) turn.createdNodeIds.push(String(result.audioNodeId));
       if (result.mutedVideoNodeId) turn.createdNodeIds.push(String(result.mutedVideoNodeId));
+      break;
+    case 'canvas.video.add_label':
+      if (result.nodeId) turn.createdNodeIds.push(String(result.nodeId));
       break;
     case 'canvas.media.upscale':
     case 'canvas.video.smart_erase':
@@ -440,6 +449,38 @@ export function sessionTitle(turns) {
   return text.length > 40 ? text.slice(0, 40) : text;
 }
 
+export function formatExternalReferencesSummary(references = []) {
+  const externals = (Array.isArray(references) ? references : [])
+    .filter((item) => item?.kind === 'external' && item.id && item?.externalAsset?.providerAsset?.uri)
+    .map((item) => {
+      const ext = item.externalAsset;
+      const pa = ext.providerAsset;
+      const fields = [
+        `id=${String(item.id)}`,
+        ext.title ? `title=${JSON.stringify(String(ext.title))}` : '',
+        ext.kind ? `kind=${String(ext.kind)}` : '',
+        `uri=${String(pa.uri)}`,
+        pa.sourceName ? `source=${JSON.stringify(String(pa.sourceName))}` : '',
+        Array.isArray(pa.protocols) && pa.protocols.length ? `protocols=${pa.protocols.map(String).join(',')}` : '',
+        Array.isArray(pa.models) && pa.models.length ? `models=${pa.models.map(String).join(',')}` : '',
+      ].filter(Boolean);
+      return `{${fields.join(' ')}}`;
+    });
+  return externals.length > 0 ? `已引用外部素材: ${externals.join('; ')}` : '';
+}
+
+export function appendExternalReferencesToContent(content, references = []) {
+  const summary = formatExternalReferencesSummary(references);
+  if (!summary) return content;
+  const line = `[${summary}]`;
+  if (Array.isArray(content) && content.length > 0 && content[0]?.type === 'text' && typeof content[0].text === 'string') {
+    const baseText = content[0].text;
+    const text = baseText ? `${baseText}\n${line}` : line;
+    return [{ ...content[0], text }, ...content.slice(1)];
+  }
+  return [{ type: 'text', text: line }, ...(Array.isArray(content) ? content : [])];
+}
+
 // turnContextPrefix 把后端验证过、随 Chat 信封下发的范围交给模型当固定上下文。
 // 这里只是「告诉模型可以引用什么」，真正的授权仍在后端按回合记录裁决：
 // 模型即使编造别的 assetId/canvasId，工具调用也会在共享操作层被 scope_denied 拒绝。
@@ -450,8 +491,10 @@ export function turnContextPrefix({ canvasId, selectedNodeIds = [], references =
   if (selected.length > 0) parts.push(`选中对象: ${selected.join(', ')}`);
   const assets = references.filter((item) => item?.kind === 'asset' && item.id).map((item) => String(item.id));
   const canvases = references.filter((item) => item?.kind === 'canvas' && item.id).map((item) => String(item.id));
+  const externalSummary = formatExternalReferencesSummary(references);
   if (assets.length > 0) parts.push(`已引用素材: ${assets.join(', ')}`);
   if (canvases.length > 0) parts.push(`已引用画布${permissionMode==='full-access'?'':'（只读）'}: ${canvases.join(', ')}`);
+  if (externalSummary) parts.push(externalSummary);
   return `[${parts.join('｜')}]`;
 }
 
@@ -459,7 +502,7 @@ export function turnContextPrefix({ canvasId, selectedNodeIds = [], references =
 // 密钥以环境变量引用形式传入，宿主进程内解析，不写进 auth.json。
 // 从官方 pi-ai 模型目录继承 reasoning、thinkingLevelMap、compat 与 input，再用宿主环境变量覆盖。
 // OpenAI 兼容网关启用 prompt_cache_key 亲和性，由宿主在请求钩子里写入会话 ID。
-export function providerRegistration({ api, baseUrl, modelId, maxTokens, contextWindow }) {
+export function providerRegistration({ api, baseUrl, modelId, maxTokens, contextWindow, inputModalities }) {
   const catalog = findCatalogModel(modelId, api, baseUrl);
   const catalogModel = catalog?.model;
   const catalogCompat = catalog?.sameApi && catalogModel?.compat ? catalogModel.compat : undefined;
@@ -533,6 +576,10 @@ export function providerRegistration({ api, baseUrl, modelId, maxTokens, context
   const resolvedMaxTokens = Number(maxTokens) > 0
     ? Number(maxTokens)
     : Math.min(catalogModel?.maxTokens || inferLegacyDefaultMaxTokens(api, modelId), 32768);
+  const declaredModalities = normalizeInputModalities(inputModalities);
+  const resolvedInput = declaredModalities.length > 0
+    ? (declaredModalities.includes('image') ? ['text', 'image'] : ['text'])
+    : (Array.isArray(catalogModel?.input) ? [...catalogModel.input] : ['text', 'image']);
   // 费用核算以服务端定价接口为唯一来源，不在宿主登记表继承第三方内置目录价。
   const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   return {
@@ -543,7 +590,7 @@ export function providerRegistration({ api, baseUrl, modelId, maxTokens, context
       reasoning,
       ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
       ...(compat ? { compat } : {}),
-      input: Array.isArray(catalogModel?.input) ? [...catalogModel.input] : ['text', 'image'],
+      input: resolvedInput,
       cost,
       contextWindow: resolvedContextWindow,
       maxTokens: resolvedMaxTokens,

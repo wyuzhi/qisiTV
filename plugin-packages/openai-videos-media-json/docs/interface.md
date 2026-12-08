@@ -46,7 +46,7 @@
 
 ```json
 {
-  "apiVersion": "beeftv.plugin/v3",
+  "apiVersion": "qisitv.plugin/v3",
   "id": "openai-videos-media-json",
   "name": "Videos JSON · media 数组",
   "version": "1.0.0",

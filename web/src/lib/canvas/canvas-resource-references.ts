@@ -1,8 +1,11 @@
 import { imageReferenceLabel } from "@/lib/image-reference-prompt";
+import { CANVAS_MENTION_BOUNDARY_CHAR, hasCanvasMentionBoundary } from "@/lib/canvas/canvas-mention-boundary";
+import { entityAssetSearchText, entityCardCover, entityCardSummaryLine, normalizeEntityCategory } from "@/lib/entity-card";
 import { canvasNodeVideoPreviewUrl, canvasVideoAssetPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { writeCanvasNodePrompt } from "@/lib/canvas/canvas-node-prompt";
 import { getNodeResourceKind } from "@/lib/canvas/node-registry";
 import { seedanceReferenceLabel } from "@/lib/seedance-video";
+import type { ProviderExternalAssetRef } from "@/lib/provider-external-assets";
 import type { Skill } from "@/services/api/skills";
 import type { Asset, AssetCategory } from "@/stores/use-asset-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeTypeId } from "@/types/canvas";
@@ -27,10 +30,16 @@ export type CanvasResourceReference = {
     drawingId?: string;
     drawingRevision?: number;
     text?: string;
+    /** 仅用于 @ 菜单检索（如主体卡别名、外貌、音色等），不直接铺展到菜单副标题。 */
+    searchText?: string;
     active: boolean;
     sourceType?: CanvasNodeTypeId;
     skill?: Skill;
     assetId?: string;
+    externalAssetId?: string;
+    externalSourceId?: string;
+    externalSourceName?: string;
+    providerAsset?: ProviderExternalAssetRef;
     category?: AssetCategory;
     mentionToken?: string;
 };
@@ -65,9 +74,14 @@ export function canvasNodeMentionToken(nodeId: string) {
     return `@[node:${nodeId}]`;
 }
 
+export function canvasExternalAssetMentionToken(externalAssetId: string) {
+    return `@[external:${externalAssetId}]`;
+}
+
 export function canvasResourceMentionToken(reference: CanvasResourceReference) {
     if (reference.mentionToken) return reference.mentionToken;
     if (reference.kind === "skill" && reference.skill?.skillId) return canvasSkillMentionToken(reference.skill.skillId);
+    if (reference.externalAssetId) return canvasExternalAssetMentionToken(reference.externalAssetId);
     if (reference.assetId) return `@[asset:${reference.assetId}]`;
     if (reference.nodeId) return canvasNodeMentionToken(reference.nodeId);
     return `@${reference.label}`;
@@ -81,6 +95,30 @@ export function canvasResourceMentionToken(reference: CanvasResourceReference) {
  */
 export function referencedAssetIdsInPrompt(prompt: string): string[] {
     return [...new Set(Array.from(prompt.matchAll(/@\[asset:([^\]\s]+)\]/g), (match) => match[1]))];
+}
+
+export function referencedNodeIdsInPrompt(prompt: string): string[] {
+    return [...new Set(Array.from(prompt.matchAll(/@\[node:([^\]\s]+)\]/g), (match) => match[1]))];
+}
+
+/** Merge attached node IDs with `@[node:...]` IDs present on the current canvas (ignoring stale/foreign IDs or brand-new canvases). */
+export function collectAssistantSelectedNodeIds(
+    attachedIds: readonly string[],
+    prompt: string,
+    canvasId: string | null | undefined,
+    nodes?: readonly Pick<CanvasNodeData, "id">[],
+    streaming = false,
+): string[] {
+    if (streaming) return [];
+    const canvasNodeIds = nodes ? new Set(nodes.map((node) => node.id)) : null;
+    const mentionedNodeIds = canvasId
+        ? referencedNodeIdsInPrompt(prompt).filter((id) => !canvasNodeIds || canvasNodeIds.has(id))
+        : [];
+    return [...new Set([...attachedIds, ...mentionedNodeIds])];
+}
+
+export function referencedExternalAssetIdsInPrompt(prompt: string): string[] {
+    return [...new Set(Array.from(prompt.matchAll(/@\[external:([^\]\s]+)\]/g), (match) => match[1]))];
 }
 
 export function canonicalizeCanvasMediaSlotKind(rawKind: string): string {
@@ -125,18 +163,13 @@ function canvasSlotMentionPatternSource(label: string): string | null {
     return null;
 }
 
-const CANVAS_MENTION_BOUNDARY_CHAR = /[\s,.!?;:，。！？；：、()[\]{}【】（）`"'|]/;
-
 /** The editor and submission checks recognize the same explicit reference syntax. */
 export function canvasGenerationMentionMatches(prompt: string) {
-    return [...prompt.matchAll(new RegExp(`@\\[(node|asset):([^\\]]+)\\]|${CANVAS_SLOT_MENTION_SOURCE}`, "gu"))]
+    return [...prompt.matchAll(new RegExp(`@\\[(node|asset|external):([^\\]]+)\\]|${CANVAS_SLOT_MENTION_SOURCE}`, "gu"))]
         .filter((match) => !match[3] || hasCanvasMentionBoundary(prompt, (match.index || 0) + match[0].length));
 }
 
-export function hasCanvasMentionBoundary(value: string, index: number) {
-    const next = value[index];
-    return !next || CANVAS_MENTION_BOUNDARY_CHAR.test(next);
-}
+export { hasCanvasMentionBoundary };
 
 const MARKDOWN_IMAGE_TABLE_SLOT_PREFIX = /^\s*\|\s*image\s+\d*(?:\s*\|)?$/iu;
 
@@ -240,7 +273,7 @@ function buildCanvasAutoMentionIndex(references: CanvasResourceReference[], incl
     const exact = new Map<string, CanvasResourceReference | null>();
     const bySlot = new Map<string, CanvasResourceReference | null>();
     references
-        .filter((reference) => reference.active && !reference.assetId && reference.kind !== "skill")
+        .filter((reference) => reference.active && !reference.assetId && !reference.externalAssetId && reference.kind !== "skill")
         .forEach((reference, index) => {
             [reference.label.trim(), reference.title.trim()]
                 .filter((name) => name && (includeBareNumber || !/^\d+$/u.test(name)))
@@ -406,7 +439,25 @@ function compactRemovedCanvasMentionPrompt(value: string) {
 export function buildAssetMentionReferences(assets: Asset[]): CanvasResourceReference[] {
     return assets.flatMap((asset): CanvasResourceReference[] => {
         if (asset.kind === "model") return [];
-        const kind: CanvasResourceKind = asset.kind === "entity" ? "character" : asset.kind;
+        if (asset.kind === "entity") {
+            const category = normalizeEntityCategory(asset.category);
+            const cover = entityCardCover(asset);
+            return [{
+                id: `asset:${asset.id}`,
+                nodeId: "",
+                assetId: asset.id,
+                kind: "character",
+                label: asset.title,
+                title: asset.title,
+                previewUrl: cover?.url || asset.coverUrl || undefined,
+                storageKey: cover?.storageKey,
+                text: entityCardSummaryLine(asset),
+                searchText: entityAssetSearchText(asset),
+                active: false,
+                category,
+            }];
+        }
+        const kind: CanvasResourceKind = asset.kind;
         const previewUrl = asset.kind === "image" ? asset.data.dataUrl : asset.kind === "video" ? canvasVideoAssetPreviewUrl(asset.data.url, asset.coverUrl) : asset.coverUrl;
         const text = asset.kind === "text" ? asset.data.content : undefined;
         return [{
@@ -458,10 +509,11 @@ export function buildCanvasAgentMentionReferences(nodes: CanvasNodeData[]): Canv
             videoPreviewSource: node.type === CanvasNodeType.Video ? { metadata: node.metadata } : undefined,
             drawingId: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingId : undefined,
             drawingRevision: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingRevision : undefined,
-            text: node.metadata?.content || node.metadata?.composerContent || node.metadata?.prompt || node.title,
+            text: nodeMentionText(node),
             active: true,
             sourceType: node.type,
             mentionToken: canvasNodeMentionToken(node.id),
+            ...(node.metadata?.providerAsset ? { providerAsset: node.metadata.providerAsset } : {}),
         };
     });
 }
@@ -625,9 +677,10 @@ function labelResourceNodes(nodes: CanvasNodeData[], active: boolean) {
                 videoPreviewSource: node.type === CanvasNodeType.Video ? { metadata: node.metadata } : undefined,
                 drawingId: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingId : undefined,
                 drawingRevision: node.type === CanvasNodeType.Drawing ? node.metadata?.drawingRevision : undefined,
-                text: node.metadata?.workflowKind === "character" ? node.metadata.characterPrompt : node.type === CanvasNodeType.Text ? node.metadata?.content || node.metadata?.prompt : node.type === CanvasNodeType.Skill ? skillResourceText(node) : undefined,
+                text: nodeMentionText(node),
                 active,
                 sourceType: node.type,
+                ...(node.metadata?.providerAsset ? { providerAsset: node.metadata.providerAsset } : {}),
             },
         ];
     });
@@ -654,6 +707,13 @@ function resourceKind(node: CanvasNodeData): CanvasResourceKind | null {
     // 角色卡是跨类型覆盖：任何节点带上角色元数据都按角色处理，故先于按类型判定。
     if (node.metadata?.workflowKind === "character" && node.metadata.characterAssetId) return "character";
     return getNodeResourceKind(node);
+}
+
+function nodeMentionText(node: CanvasNodeData) {
+    if (node.metadata?.workflowKind === "character") return node.metadata.characterPrompt;
+    if (node.type === CanvasNodeType.Text) return node.metadata?.content || node.metadata?.composerContent || node.metadata?.prompt;
+    if (node.type === CanvasNodeType.Skill) return skillResourceText(node);
+    return undefined;
 }
 
 function skillResourceText(node: CanvasNodeData) {

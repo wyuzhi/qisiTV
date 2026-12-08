@@ -64,7 +64,7 @@ func mcpMediaReturnsImageContent(t *testing.T, bin, base string) {
 		t.Fatal(err)
 	}
 	defer session.Close()
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "media.overview", Arguments: map[string]any{"canvasId": canvasID, "nodeId": "img-1"}})
+	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "media_overview", Arguments: map[string]any{"canvasId": canvasID, "nodeId": "img-1"}})
 	if err != nil {
 		t.Fatal(err)
 	}

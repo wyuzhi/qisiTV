@@ -5,6 +5,7 @@ import { audioMetadata } from "@/lib/canvas/canvas-generation-task-sync";
 import { mediaResultMetadata } from "@/lib/canvas/canvas-node-semantics";
 import { createCanvasNode } from "@/lib/canvas/canvas-project-domain";
 import { videoFrameFetchCredentials } from "@/lib/canvas/canvas-video-frame";
+import type { extractVideoAudio } from "@/lib/canvas/canvas-video-segment";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { http } from "@/services/api/request";
 import {
@@ -19,11 +20,13 @@ import {
     type RemoteResource,
     type ResourceUploadMeta,
 } from "@/services/api/resources";
-import { getMediaBlob, resolveMediaUrl, type UploadedFile } from "@/services/file-storage";
+import { getMediaBlob, resolveMediaUrl, uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { saveLocalMedia } from "@/services/local-media-repository";
 import { primeResourceBlobCache } from "@/services/resource-blob-cache";
+import { canDeriveNodeViaBackend, deriveNodeSeparatedAudioViaBackend } from "@/services/video-resource-derive";
 import { usesBrowserLocalResourceStore } from "@/services/workspace-resource-storage";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
+import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
 
 export const NO_VIDEO_AUDIO_TRACK_MESSAGE = "当前视频不包含可提取的音轨";
 
@@ -387,4 +390,91 @@ function writeAscii(view: DataView, offset: number, text: string) {
     for (let index = 0; index < text.length; index += 1) {
         view.setUint8(offset + index, text.charCodeAt(index));
     }
+}
+
+export type ExtractVideoToolAudioDeps = {
+    canDeriveViaBackend?: typeof canDeriveNodeViaBackend;
+    deriveViaBackend?: typeof deriveNodeSeparatedAudioViaBackend;
+    extractViaFFmpeg?: typeof extractVideoAudio;
+    uploadAudio?: typeof uploadMediaFile;
+};
+
+/**
+ * Extract an upstream-compatible MP3/WAV audio track from a video node (or ReferenceVideo)
+ * for audio-only media tools such as stem separation. Prefers the local Go FFmpeg backend
+ * and falls back cleanly to browser FFmpeg extraction when needed.
+ */
+export async function extractReferenceAudioFromVideoForTool(
+    params: {
+        sourceNode?: CanvasNodeData;
+        videoRef?: ReferenceVideo;
+        projectId: string;
+        clientOperationId: string;
+        signal?: AbortSignal;
+    },
+    deps?: ExtractVideoToolAudioDeps,
+): Promise<ReferenceAudio> {
+    const { sourceNode, videoRef, projectId, clientOperationId, signal } = params;
+    signal?.throwIfAborted();
+    const videoNode = sourceNode?.type === CanvasNodeType.Video ? sourceNode : undefined;
+    const backendVideoNode: CanvasNodeData | undefined =
+        videoNode ??
+        (videoRef && (videoRef.storageKey || videoRef.url)
+            ? {
+                  id: videoRef.id || clientOperationId,
+                  type: CanvasNodeType.Video,
+                  title: videoRef.name || "视频",
+                  position: { x: 0, y: 0 },
+                  width: 360,
+                  height: 220,
+                  metadata: {
+                      storageKey: videoRef.storageKey,
+                      content: videoRef.url,
+                      durationMs: videoRef.durationMs,
+                  },
+              }
+            : undefined);
+    const canDerive = deps?.canDeriveViaBackend ?? canDeriveNodeViaBackend;
+    if (backendVideoNode && canDerive(backendVideoNode)) {
+        const derive = deps?.deriveViaBackend ?? deriveNodeSeparatedAudioViaBackend;
+        const derived = await derive(backendVideoNode, {
+            idempotencyKey: `stem-video-audio:${projectId}:${backendVideoNode.id}:${clientOperationId}`,
+            signal,
+            canvasId: projectId,
+        });
+        if (derived?.audio) {
+            signal?.throwIfAborted();
+            return {
+                id: backendVideoNode.id,
+                sourceNodeId: videoNode?.id,
+                name: `${backendVideoNode.title || "视频"} · 音轨`,
+                type: derived.audio.mimeType || "audio/mpeg",
+                url: derived.audio.url,
+                storageKey: derived.audio.storageKey,
+                durationMs: derived.durationMs || derived.audio.durationMs || backendVideoNode.metadata?.durationMs,
+            };
+        }
+    }
+
+    const url = videoRef?.url || videoNode?.metadata?.content?.trim() || "";
+    const storageKey = videoRef?.storageKey || videoNode?.metadata?.storageKey?.trim() || "";
+    if (!url && !storageKey) {
+        throw new Error("视频节点为空，无法提取音频进行声音分离");
+    }
+    const durationMs = videoRef?.durationMs ?? videoNode?.metadata?.durationMs;
+    const extract = deps?.extractViaFFmpeg ?? (await import("@/lib/canvas/canvas-video-segment")).extractVideoAudio;
+    const blob = await extract({ url, storageKey }, undefined, durationMs);
+    signal?.throwIfAborted();
+    const upload = deps?.uploadAudio ?? uploadMediaFile;
+    const uploaded = await upload(blob, "audio");
+    signal?.throwIfAborted();
+    return {
+        id: videoNode?.id || videoRef?.id || clientOperationId,
+        sourceNodeId: videoNode?.id,
+        name: `${videoNode?.title || videoRef?.name || "视频"} · 音轨`,
+        type: uploaded.mimeType || blob.type || "audio/mpeg",
+        url: uploaded.url,
+        storageKey: uploaded.storageKey,
+        durationMs: uploaded.durationMs || durationMs,
+    };
 }

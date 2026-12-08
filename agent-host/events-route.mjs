@@ -15,6 +15,7 @@ export async function handleEventsRoute(req, res, {
   readOnlyMode,
   modelApi,
   modelId,
+  inputModalities = [],
 }) {
   const body = await readJsonBody(req, MAX_EVENTS_BODY_BYTES);
   const canvasId = String(body.canvasId || '').trim();
@@ -43,7 +44,7 @@ export async function handleEventsRoute(req, res, {
       const wakeText = `<canvas_event kind="${cleanKind}">\n${message}\n</canvas_event>`;
       const content = [{
         type: 'text',
-        text: `${turnContextPrefix({ canvasId })}\n${mediaCapabilityContext({ api: modelApi, modelId })}\n${toolCallCapabilityContext({ api: modelApi, modelId })}\n${wakeText}`,
+        text: `${turnContextPrefix({ canvasId })}\n${mediaCapabilityContext({ api: modelApi, modelId, inputModalities })}\n${toolCallCapabilityContext({ api: modelApi, modelId })}\n${wakeText}`,
       }];
       const permissionMode = typeof durable.resolvedPermissionMode === 'function'
         ? await durable.resolvedPermissionMode(entry, body.permissionMode)

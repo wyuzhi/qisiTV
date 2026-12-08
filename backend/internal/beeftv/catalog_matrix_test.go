@@ -75,3 +75,30 @@ func TestFetchedBeefTVCatalogPreservesMissingAssistantSelection(t *testing.T) {
 		t.Fatalf("catalog connection implicitly chose an assistant: %v", current.Config["assistantModel"])
 	}
 }
+
+func TestRefreshingManagedCatalogKeepsIndependentReviewSelection(t *testing.T) {
+	for _, choice := range []string{"", "likeai::chosen-review-model"} {
+		store, err := workspace.NewProviderConfig(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		config, err := json.Marshal(map[string]any{"mediaReviewModel": choice})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveLocalModelConfig(config); err != nil {
+			t.Fatal(err)
+		}
+		models := []CatalogModel{{ID: "qwen3.8-omni-flash", SupportedEndpointTypes: []string{"openai"}, InputModalities: []string{"text", "image", "video", "audio"}}}
+		if err := applyCatalog(store, models, "", "42", "auth-1"); err != nil {
+			t.Fatal(err)
+		}
+		effective, _, err := store.LoadEffectiveModelConfig()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := effective.Config["mediaReviewModel"]; got != choice {
+			t.Fatalf("catalog changed review selection: got %v want %q", got, choice)
+		}
+	}
+}

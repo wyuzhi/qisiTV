@@ -193,7 +193,17 @@ func managedImageQuality(profile *ImageCapabilityConfig, raw string) string {
 // 面积较大的一个换成同比例像素（宽高取 16 的倍数）；不允许自定义尺寸时取比例最接近的目录值。
 func managedImageSize(profile *ImageCapabilityConfig, raw string) string {
 	value := strings.TrimSpace(strings.ReplaceAll(raw, "×", "x"))
-	if value == "" || strings.EqualFold(value, "auto") {
+	if value == "" {
+		return ""
+	}
+	if strings.EqualFold(value, "auto") {
+		if profile != nil && !strings.EqualFold(strings.TrimSpace(profile.Size.Parameter), "none") {
+			for _, allowed := range profile.Size.Values {
+				if strings.EqualFold(strings.TrimSpace(allowed), "auto") {
+					return "auto"
+				}
+			}
+		}
 		return ""
 	}
 	if profile == nil {
@@ -202,8 +212,24 @@ func managedImageSize(profile *ImageCapabilityConfig, raw string) string {
 		}
 		return value
 	}
+	if strings.EqualFold(strings.TrimSpace(profile.Size.Parameter), "none") {
+		return ""
+	}
 	if profile.Size.Parameter == "aspect_ratio" {
 		return NormalizeImageAspectRatio(value)
+	}
+	if strings.EqualFold(value, "3360x1440") {
+		has3376, has3360 := false, false
+		for _, allowed := range profile.Size.Values {
+			if strings.EqualFold(allowed, "3376x1440") {
+				has3376 = true
+			} else if strings.EqualFold(allowed, "3360x1440") {
+				has3360 = true
+			}
+		}
+		if has3376 && !has3360 {
+			value = "3376x1440"
+		}
 	}
 	ratioW, ratioH, isRatio := parseImageRatio(value)
 	pixelW, pixelH, isPixel := parseImagePixels(value)
@@ -220,7 +246,18 @@ func managedImageSize(profile *ImageCapabilityConfig, raw string) string {
 	if isRatio {
 		defaultTier := strings.TrimSpace(profile.Size.Default)
 		for _, preset := range profile.Size.Presets {
+			if strings.EqualFold(preset.Size, defaultTier) && preset.Tier != "" {
+				defaultTier = preset.Tier
+				break
+			}
+		}
+		for _, preset := range profile.Size.Presets {
 			if preset.Ratio == value && preset.Size != "" && (preset.Tier == "" || defaultTier == "" || strings.EqualFold(preset.Tier, defaultTier)) {
+				return preset.Size
+			}
+		}
+		for _, preset := range profile.Size.Presets {
+			if preset.Ratio == value && preset.Size != "" {
 				return preset.Size
 			}
 		}
@@ -317,6 +354,12 @@ func managedMediaClient(ctx context.Context, config Config) *beeftv.MediaClient 
 	client.Headers = make(http.Header)
 	if projection, ok := runtime.ManagedMedia.(beeftv.MediaProjectionPort); ok {
 		client.Project = projection.Project
+	}
+	if creds, ok := runtime.ManagedMedia.(beeftv.MediaCredentialPort); ok {
+		client.RefreshCredential = creds.RefreshCredential
+	}
+	if hint, ok := runtime.ManagedMedia.(beeftv.MediaAuthHintPort); ok {
+		client.AuthAccountHint = hint.AuthAccountHint
 	}
 	for _, header := range config.Headers {
 		client.Headers.Set(header.Name, header.Value)

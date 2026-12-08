@@ -1,4 +1,5 @@
-import type { WorkflowDefinition, WorkflowNode, WorkflowOperation } from "@/services/api/canvas-workflows";
+import type { WorkflowDefinition, WorkflowModelOptionCapabilities, WorkflowNode, WorkflowOperation } from "@/services/api/canvas-workflows";
+import { videoDurationAllowed, videoDurationOptions, videoResolutionRequest, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { canvasNodeMentionToken } from "./canvas-resource-references";
 
 export const isWorkflowOperation = (node: WorkflowNode) => ["operation", "generation", "depth"].includes(node.role);
@@ -43,6 +44,121 @@ export function switchWorkflowOperation(definition: WorkflowDefinition, id: stri
     const config = workflowOperationDefaults(operation);
     return { ...definition, nodes: definition.nodes.map(n => n.id !== id ? n : { id, title: operation.name, role: "operation", mediaType: operation.outputType, operationId: operation.id, operationVersion: operation.version, config }),
         edges: definition.edges.filter(e => e.toNodeId === id ? operation.inputs.some(p => p.id === e.toPort && p.mediaType === definition.nodes.find(n => n.id === e.fromNodeId)?.mediaType) : e.fromNodeId !== id || node.mediaType === operation.outputType) };
+}
+
+function matchCaseInsensitive(options: string[] | undefined, value: unknown): string | undefined {
+    const target = typeof value === "string" ? value.trim().toLowerCase() : "";
+    if (!target || !options?.length) return undefined;
+    return options.find(item => item.trim().toLowerCase() === target);
+}
+
+/** Reconcile node parameters against the newly chosen model's declared capabilities so switching models does not retain incompatible size, resolution, quality, or duration values. */
+export function applyWorkflowModelOptionChange(
+    node: WorkflowNode,
+    modelOption: string,
+    capabilities?: WorkflowModelOptionCapabilities,
+): Record<string, string | number | boolean> {
+    const next: Record<string, string | number | boolean> = {};
+    for (const [key, value] of Object.entries(node.config || {})) {
+        if (value !== undefined && value !== null) next[key] = value;
+    }
+    next.modelOption = modelOption;
+    const opId = workflowOperationId(node);
+
+    if (opId === "video.replace-character") {
+        const supported = (capabilities?.video?.resolutions || []).map(item => item.toLowerCase());
+        const currentQuality = String(next.vquality || "");
+        const fallbackQuality = supported.length && !supported.includes("720p") && supported.includes("480p") ? "480p" : "720p";
+        next.vquality = currentQuality && supported.includes(currentQuality.toLowerCase()) ? currentQuality : fallbackQuality;
+        return next;
+    }
+
+    if (opId === "generate.video") {
+        const video = capabilities?.video;
+        if (video) {
+            const previousRatio = typeof next.size === "string" ? next.size : undefined;
+            const ratios = video.ratios || [];
+            if (ratios.length > 0) {
+                const matchedRatio = matchCaseInsensitive(ratios, next.size);
+                next.size = matchedRatio || video.defaultRatio || ratios[0];
+            } else {
+                delete next.size;
+            }
+
+            const resolutions = video.resolutions || [];
+            if (resolutions.length > 0) {
+                const videoSpec = { ...video, ratios, resolutions, defaultResolution: video.defaultResolution || "" } as VideoCapabilityConfig;
+                const matchedRes = videoResolutionRequest(videoSpec, typeof next.vquality === "string" ? next.vquality : undefined, previousRatio);
+                next.vquality = matchedRes || video.defaultResolution || resolutions[0];
+            } else {
+                delete next.vquality;
+            }
+
+            if (video.durationSupported === false) {
+                delete next.videoSeconds;
+            } else if (video.duration) {
+                const videoSpec = video as VideoCapabilityConfig;
+                const rawSeconds = next.videoSeconds;
+                const currentSeconds = typeof rawSeconds === "number"
+                    ? rawSeconds
+                    : (typeof rawSeconds === "string" && rawSeconds.trim() !== "" ? Number(rawSeconds) : Number.NaN);
+                if (Number.isFinite(currentSeconds) && currentSeconds > 0 && videoDurationAllowed(videoSpec, currentSeconds)) {
+                    next.videoSeconds = currentSeconds;
+                } else {
+                    const positiveOptions = videoDurationOptions(videoSpec).filter(v => v > 0);
+                    const fallbackSeconds = videoSpec.duration.default > 0 ? videoSpec.duration.default : positiveOptions[0] ?? videoSpec.duration.min;
+                    if (typeof fallbackSeconds === "number" && fallbackSeconds > 0) {
+                        next.videoSeconds = fallbackSeconds;
+                    } else {
+                        delete next.videoSeconds;
+                    }
+                }
+            }
+        } else {
+            if (!next.vquality) delete next.vquality;
+        }
+        return next;
+    }
+
+    if (opId === "generate.image") {
+        const image = capabilities?.image;
+        if (image) {
+            if (image.size?.parameter === "none") {
+                delete next.size;
+            } else if (image.size && !image.size.allowCustom && image.size.values?.length) {
+                const matchedSize = matchCaseInsensitive(image.size.values, next.size);
+                next.size = matchedSize || image.size.default || image.size.values[0];
+            }
+            if (image.quality && !image.quality.supported) {
+                delete next.quality;
+            } else if (image.quality?.values?.length) {
+                const matchedQuality = matchCaseInsensitive(image.quality.values, next.quality);
+                if (matchedQuality) {
+                    next.quality = matchedQuality;
+                } else if (image.quality.default) {
+                    next.quality = image.quality.default;
+                } else {
+                    delete next.quality;
+                }
+            }
+        }
+        return next;
+    }
+
+    return next;
+}
+
+/** Build the full node patch when switching models, including clearing reference duration binding on models that do not support duration. */
+export function applyWorkflowModelOptionPatch(
+    node: WorkflowNode,
+    modelOption: string,
+    capabilities?: WorkflowModelOptionCapabilities,
+): Partial<WorkflowNode> {
+    const config = applyWorkflowModelOptionChange(node, modelOption, capabilities);
+    if (capabilities?.video?.durationSupported === false) {
+        return { config, videoDurationSourceNodeId: undefined };
+    }
+    return { config };
 }
 
 export function removeWorkflowDraftNode(definition: WorkflowDefinition, id: string): WorkflowDefinition {

@@ -25,6 +25,20 @@ Versions are locked by `web/bun.lock`.
 Development-only packages are not shipped in the application. Their declared
 licenses are MIT or Apache-2.0 and can be inspected after `bun install`.
 
+### Cormorant Garamond
+
+The creation screen uses the Latin medium and medium italic fonts from
+[Fontsource's Cormorant Garamond 5.3.0 package](https://registry.npmjs.org/@fontsource/cormorant-garamond/5.3.0).
+The bundled fonts and their [SIL Open Font License](web/public/fonts/cormorant-garamond/OFL.txt)
+are available together in `web/public/fonts/cormorant-garamond/`.
+
+### Noto Sans SC
+
+The creation screen uses a weight-200 title
+[Noto Sans SC](https://fonts.google.com/specimen/Noto+Sans+SC) subset from Google Fonts.
+The bundled font and its [SIL Open Font License](web/public/fonts/noto-sans-sc/OFL.txt)
+are available together in `web/public/fonts/noto-sans-sc/`.
+
 ### FFmpeg.wasm
 
 `@ffmpeg/core` 0.12.10 declares `GPL-2.0-or-later`. Versioned corresponding-source packets are provided alongside qisiTV releases; the package metadata alone is not the source distribution. Builds that bundle this core must
@@ -77,7 +91,7 @@ Versions are locked by `backend/go.sum`. The engine includes esbuild v0.28.2 to 
 | MIT / Apache-2.0 | `github.com/modelcontextprotocol/go-sdk` |
 | BSD-3-Clause | `github.com/google/uuid`, `github.com/gorilla/websocket`, `golang.org/x/image`, `golang.org/x/net`, `golang.org/x/sync`, `golang.org/x/sys`, `golang.org/x/text` |
 | BSD-2-Clause | `github.com/pkg/browser` |
-| MIT | `github.com/evanw/esbuild`, `github.com/gin-gonic/gin`, `github.com/goccy/go-yaml`, `github.com/google/jsonschema-go`, `github.com/mattn/go-sqlite3`, `github.com/wailsapp/wails/v2`, `gorm.io/driver/sqlite`, `gorm.io/gorm` |
+| MIT | `github.com/evanw/esbuild`, `github.com/gin-gonic/gin`, `github.com/goccy/go-yaml`, `github.com/google/jsonschema-go`, `github.com/mattn/go-sqlite3`, `github.com/wailsapp/go-webview2`, `github.com/wailsapp/wails/v2`, `gorm.io/driver/sqlite`, `gorm.io/gorm` |
 
 The SQLite driver includes the SQLite library, which is in the public domain,
 and cgo bindings distributed under their package license.
@@ -114,11 +128,6 @@ cache directory; model weights are not committed to the public source snapshot.
 
 ## Images and demonstration media
 
-The files under `web/public/welcome/spring`, `welcome/charge`, and
-`welcome/wing-it` are modified previews from Blender Studio open movies and
-are used under CC BY 4.0. Exact creators, source pages, modifications, and
-license links are preserved in `web/public/welcome/credits.html`.
-
 Interface thumbnails and documentation screenshots inherited from
 `ddcat-ai/open-ai-canvas`—including `web/public/lighting-presets/*`,
 `web/public/short-drama-styles/*`, `web/public/images/canvas/*`, and
@@ -127,7 +136,7 @@ terms preserved in Part B of LICENSE.
 
 BeefTV brand marks, QR codes, and desktop workbench screenshots
 (`web/public/beef-logo.png`, `web/public/beef-mark.png`, `web/public/logo.svg`,
-`web/public/beeftv-*.png`, `web/public/welcome/workbench-*.webp`, and
+`web/public/beeftv-*.png`, and
 `assets/readme/*`) are maintained by the BeefTV project. Interface previews are
 not representations of output quality from any model provider.
 

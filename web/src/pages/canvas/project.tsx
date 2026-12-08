@@ -13,6 +13,7 @@ import { DEFAULT_DRAWING_ENGINE } from "@/lib/canvas/canvas-drawing-engine";
 import { getContextResourceNodes, buildCanvasAgentMentionReferences } from "@/lib/canvas/canvas-resource-references";
 import { listCanvasWorkspaceProjectCanvases } from "@/lib/canvas/canvas-workspace-project";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
+import { navigateToSettings } from "@/lib/settings-navigation";
 import { persistCanvasTimeline, refreshLocalCanvasProjectIfChanged } from "@/services/local-workspace-repository";
 import { isLocalWorkspaceMode } from "@/services/workspace-mode";
 import { createCanvasPageUiStore } from "@/stores/canvas/use-canvas-page-ui-store";
@@ -21,9 +22,13 @@ import { useCanvasThemeScope } from "@/stores/canvas/use-canvas-theme-store";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
+import { useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
 import { CanvasNodeType, type CanvasNodeData, type CanvasWorkspaceMode } from "@/types/canvas";
 import { highlightAssistantNodes } from "./canvas-assistant-highlight";
+import { CanvasAgentFollowHud } from "./canvas-agent-follow-hud";
+import { useCanvasAgentFollow } from "./use-canvas-agent-follow";
 import { CanvasAssistantSidebar } from "./canvas-assistant-sidebar";
+import type { AssistantComposerRequest } from "./canvas-assistant-director-actions";
 import { useExternalMcpActivityToast } from "@/hooks/use-external-mcp-activity-toast";
 import { CanvasProjectEditorDialogs } from "./canvas-project-editor-dialogs";
 import { CanvasProjectStage } from "./canvas-project-stage";
@@ -98,12 +103,24 @@ function InfiniteCanvasPage() {
         [projectId, storedCanvasProjects],
     );
     const workspaceProject = workspaceCanvases[0] || null;
+    const workspaceTitle = workspaceProject?.title?.trim() || "";
     const canvasProjects = useMemo(
-        () => workspaceCanvases.map((project, index) => ({
-            id: project.id,
-            title: project.canvasTitle?.trim() || `画布 ${index + 1}`,
-        })),
-        [workspaceCanvases],
+        () => workspaceCanvases.map((project, index) => {
+            const explicitCanvasTitle = project.canvasTitle?.trim();
+            const fallbackProjectTitle = project.title?.trim();
+            const distinctFallbackTitle =
+                fallbackProjectTitle
+                && fallbackProjectTitle !== "未命名画布"
+                && fallbackProjectTitle !== "未命名项目"
+                && fallbackProjectTitle !== workspaceTitle
+                    ? fallbackProjectTitle
+                    : "";
+            return {
+                id: project.id,
+                title: explicitCanvasTitle || distinctFallbackTitle || `画布 ${index + 1}`,
+            };
+        }),
+        [workspaceCanvases, workspaceTitle],
     );
     const directorOnboardingScope = useUserStore((state) => state.user?.id?.trim() || "");
     const document = useCanvasDocumentState(projectId);
@@ -270,12 +287,16 @@ function InfiniteCanvasPage() {
 
     const versions = useCanvasVersionHistory(projectId, restoreCanvasProjectVersion, currentProject);
     const internalAssistantEnabled = !isEmbeddedRuntime();
+    const liveFollowActiveRef = useRef(false);
     // 画布右侧只有一个栏位：助手和版本记录互斥，谁被打开另一个就让位。
     const assistant = useCanvasAssistant({
         canvasId: projectId,
-        onCanvasChanged: (canvasId, changedNodeIds) => {
+        onCanvasChanged: async (canvasId, changedNodeIds) => {
             if (canvasId !== projectId) return;
-            void refreshLocalCanvasProjectIfChanged(canvasId).then(() => highlightAssistantNodes(containerRef.current, changedNodeIds));
+            await refreshLocalCanvasProjectIfChanged(canvasId).then(() => {
+                if (liveFollowActiveRef.current) return;
+                highlightAssistantNodes(containerRef.current, changedNodeIds, { preserveLive: true });
+            }).catch(() => undefined);
         },
     });
     const canvasMainRef = useRef<HTMLElement>(null);
@@ -292,12 +313,44 @@ function InfiniteCanvasPage() {
         if (next) { workflowsRef.current?.closeLibrary(); versions.close(); }
         assistant.setOpen(next);
     }, [assistant, versions]);
+    const { setOpen: setAssistantOpen } = assistant;
+    const { close: closeVersions } = versions;
     const openAssistant = useCallback(() => {
         exitFocusMode();
         workflowsRef.current?.closeLibrary();
-        versions.close();
-        assistant.setOpen(true);
-    }, [assistant, exitFocusMode, versions]);
+        closeVersions();
+        setAssistantOpen(true);
+    }, [closeVersions, exitFocusMode, setAssistantOpen]);
+    const composerRequestSeqRef = useRef(0);
+    const [pendingComposerRequest, setPendingComposerRequest] = useState<AssistantComposerRequest | null>(null);
+    const [outlineOpen, setOutlineOpen] = useState(false);
+    const [assistantDropActive, setAssistantDropActive] = useState(false);
+    useEffect(() => { setPendingComposerRequest(null); setAssistantDropActive(false); }, [projectId]);
+    useEffect(() => {
+        if (!projectId) return;
+        useWorkspaceMultiProjectStore.getState().markCanvasVisited(projectId);
+        if (!readOnly && internalAssistantEnabled) {
+            void useWorkspaceMultiProjectStore.getState().refreshSummary({ activeCanvasId: projectId });
+        }
+    }, [assistant.streaming, internalAssistantEnabled, projectId, readOnly]);
+    const requestAssistantDraft = useCallback((text: string, nodeIds?: string[], options?: { autoSend?: boolean }) => {
+        if (nodeIds?.length) {
+            const selection = new Set(nodeIds);
+            selectedNodeIdsRef.current = selection;
+            setSelectedNodeIds(selection);
+            setSelectedConnectionId(null);
+        }
+        openAssistant();
+        setPendingComposerRequest({ id: ++composerRequestSeqRef.current, text, nodeIds, autoSend: options?.autoSend });
+    }, [openAssistant, selectedNodeIdsRef, setSelectedConnectionId, setSelectedNodeIds]);
+    const requestAssistantNodeDrop = useCallback((nodeIds: string[]) => {
+        if (!nodeIds.length || readOnly || !internalAssistantEnabled) return;
+        openAssistant();
+        setPendingComposerRequest({ id: ++composerRequestSeqRef.current, text: "", nodeIds, insertNodeTokens: true });
+    }, [internalAssistantEnabled, openAssistant, readOnly]);
+    const consumePendingComposerRequest = useCallback((requestId: number) => {
+        setPendingComposerRequest((current) => (current?.id === requestId ? null : current));
+    }, []);
     // 修复素材关联并重新核对画布媒体绑定。
     const confirmForceSaveCanvas = useCallback(() => {
         modal.confirm({
@@ -497,7 +550,13 @@ function InfiniteCanvasPage() {
         keepConnectedNodeVisible,
         cleanupCanvasFiles,
         message,
+        onRequestAssistantDraft: readOnly || !internalAssistantEnabled ? undefined : requestAssistantDraft,
+        onDropNodesToAssistant: readOnly || !internalAssistantEnabled ? undefined : requestAssistantNodeDrop,
+        onAssistantDropHoverChange: setAssistantDropActive,
     });
+    useEffect(() => {
+        if (!mediaSelection.selectionController.isNodeDragging) setAssistantDropActive(false);
+    }, [mediaSelection.selectionController.isNodeDragging]);
     editGenerationInputRef.current = mediaSelection.canvasNodeActions.editGenerationInput;
 
     const actions = useCanvasProjectActions({
@@ -550,6 +609,18 @@ function InfiniteCanvasPage() {
     const { nodeById, toolbarNode } = renderModel;
     const { activateShortDramaStep, shortDramaGuide, skipShortDramaGuide, clearCanvas, locateAssistantNodes, locateProjectStyleNode, styles, director, addDirectorReferenceToCanvas } = actions;
     const { timelineSeekRequest, consumeTimelineSeekRequest } = useCanvasUiCommandBridge(projectId, { readOnly, nodesRef, selectedNodeIdsRef, pageUi, viewportController, dialogs, mediaTools, openAssistant, closeAssistant: () => assistant.setOpen(false), workflowsRef });
+    const agentFollow = useCanvasAgentFollow({
+        projectId,
+        projectLoaded,
+        containerRef,
+        nodes,
+        nodesRef,
+        connections,
+        assistantStreaming: assistant.streaming,
+        followCanvasNodes: viewportController.followCanvasNodes,
+        cancelViewportTransition: viewportController.cancelViewportTransition,
+    });
+    liveFollowActiveRef.current = agentFollow.visible;
 
     if (!projectLoaded && loadError)
         return (
@@ -669,6 +740,17 @@ function InfiniteCanvasPage() {
                                 <CanvasShortDramaGuide progress={shortDramaGuide.progress} collapsed={shortDramaGuide.collapsed} onToggle={shortDramaGuide.onToggle} onSkip={skipShortDramaGuide} onStepClick={activateShortDramaStep} />
                             ) : null}
 
+                            <CanvasAgentFollowHud
+                                visible={agentFollow.visible}
+                                working={agentFollow.working}
+                                followEnabled={agentFollow.followEnabled}
+                                pausedByUser={agentFollow.pausedByUser}
+                                statusText={agentFollow.statusText}
+                                hasTargetNodes={agentFollow.hasTargetNodes}
+                                onJumpToActive={agentFollow.jumpToActive}
+                                onToggleFollow={agentFollow.toggleFollow}
+                            />
+
                             <CanvasProjectStage
                                 projectId={projectId}
                                 currentProject={currentProject}
@@ -699,6 +781,11 @@ function InfiniteCanvasPage() {
                                 mediaSelection={mediaSelection}
                                 actions={actions}
                                 askSelectedNodes={askSelectedNodes}
+                                agentSpotlightEdgeIds={agentFollow.activeEdgeIds}
+                                agentSpotlight={agentFollow.stageSpotlight}
+                                outlineOpen={outlineOpen}
+                                onOutlineOpenChange={setOutlineOpen}
+                                onReferenceNodesToAssistant={readOnly || !internalAssistantEnabled ? undefined : requestAssistantNodeDrop}
                             />
 
                             <CanvasUploadModal open={uploads.uploadModalOpen} onClose={uploads.closeUploadModal} onUpload={uploads.handleUploadFiles} onImportUrl={uploads.handleImportUrl} />
@@ -767,6 +854,7 @@ function InfiniteCanvasPage() {
                                     projectOpen: timelineAssetInsert.projectAssetOpen,
                                     detail: linkedProjectQuery.data,
                                     initialCategory: timelineAssetInsert.projectAssetInitialCategory,
+                                    initialMediaKind: timelineAssetInsert.projectAssetInitialMediaKind,
                                     initialFolderId: timelineAssetInsert.projectAssetInitialFolderId,
                                     onCloseProject: timelineAssetInsert.closeProjectAssets,
                                     onInsertProject: timelineAssetInsert.handleTimelineProjectAssetsInsert,
@@ -791,7 +879,12 @@ function InfiniteCanvasPage() {
                         references={assistantMentionReferences}
                         onLocateNodes={locateAssistantNodes}
                         onRunProposal={runAssistantProposal}
-                        onOpenModelSettings={() => navigate("/settings?section=channels")}
+                        onOpenModelSettings={() => navigateToSettings({ section: "models" })}
+                        pendingComposerRequest={pendingComposerRequest}
+                        onConsumeComposerRequest={consumePendingComposerRequest}
+                        nodeDropActive={assistantDropActive}
+                        onSetPrimaryVersion={readOnly ? undefined : setPrimaryVersion}
+                        onSetBatchPrimary={readOnly ? undefined : mediaSelection.nodeEditor.setBatchPrimary}
                     />
                 ) : null}
                 <CanvasVersionHistory history={versions} />

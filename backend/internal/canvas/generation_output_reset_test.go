@@ -5,7 +5,7 @@ import "testing"
 func TestClearInPlaceGenerationOutputRemovesEveryOutputField(t *testing.T) {
 	fields := []string{
 		"depthSourceNodeId", "content", "storageKey", "assetId", "resourceId", "url", "dataUrl",
-		"previewContent", "videoPreview", "lastFrameUrl", "lastFrameStorageKey",
+		"providerAsset", "previewContent", "videoPreview", "lastFrameUrl", "lastFrameStorageKey",
 		"naturalWidth", "naturalHeight", "durationMs", "hasAudio", "bytes", "mimeType",
 		"generationEffectKeys", "outputParameterWarning",
 	}

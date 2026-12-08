@@ -27,7 +27,7 @@ var (
 	nowConfigUTC                  = func() time.Time { return time.Now().UTC() }
 )
 
-// Caller holds s.mu; encryption-only migration preserves the CAS revision.
+// Caller holds s.lock; encryption-only migration preserves the CAS revision.
 func (s *ProviderConfig) writeDocument(document ProviderStateDocument) error {
 	canonical, err := s.encodeStoredDocument(document)
 	if err != nil {
@@ -53,9 +53,30 @@ func (s *ProviderConfig) writeDocument(document ProviderStateDocument) error {
 	if err := os.Chmod(s.path(), 0o600); err != nil {
 		return wrapConfigIOError("设置本地配置权限失败", err)
 	}
+	// 首次保存（或尚无备份文件）时立即原子写入一份 .bak，避免首存主文件受损后无备份可恢复。
+	if _, statErr := os.Stat(s.backupPath()); errors.Is(statErr, os.ErrNotExist) {
+		if err := s.writeCanonicalBackup(canonical); err != nil {
+			return err
+		}
+	}
 	if directory, err := os.Open(s.dataDir); err == nil {
 		_ = directory.Sync()
 		_ = directory.Close()
+	}
+	return nil
+}
+
+func (s *ProviderConfig) writeCanonicalBackup(canonical []byte) error {
+	backupTmp, err := writeTempConfigFile(s.dataDir, ".local-model-config-backup-*", canonical)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(backupTmp)
+	if err := replaceConfigFile(backupTmp, s.backupPath()); err != nil {
+		return wrapConfigIOError("替换模型配置备份失败", err)
+	}
+	if err := os.Chmod(s.backupPath(), 0o600); err != nil {
+		return wrapConfigIOError("设置模型配置备份权限失败", err)
 	}
 	return nil
 }
@@ -80,15 +101,7 @@ func (s *ProviderConfig) rotateBackup() error {
 	if err != nil {
 		return err
 	}
-	tmpName, err := writeTempConfigFile(s.dataDir, ".local-model-config-backup-*", canonical)
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmpName)
-	if err := replaceConfigFile(tmpName, s.backupPath()); err != nil {
-		return wrapConfigIOError("替换模型配置备份失败", err)
-	}
-	return nil
+	return s.writeCanonicalBackup(canonical)
 }
 
 func (s *ProviderConfig) quarantineCorruptPrimary(source []byte) error {

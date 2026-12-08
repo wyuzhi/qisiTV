@@ -26,6 +26,8 @@ type Options struct {
 	Origin              string
 	HTTPClient          *http.Client
 	OpenURL             func(string) error
+	OpenCheckoutWindow  func(targetURL, title, returnOrigin string, onFailure func(string)) error
+	CloseCheckoutWindow func()
 	Now                 func() time.Time
 	Sleep               func(time.Duration)
 	Provider            *workspace.ProviderConfig
@@ -41,6 +43,8 @@ type Service struct {
 	origin              string
 	httpClient          *http.Client
 	openURL             func(string) error
+	openCheckoutWindow  func(targetURL, title, returnOrigin string, onFailure func(string)) error
+	closeCheckoutWindow func()
 	now                 func() time.Time
 	sleep               func(time.Duration)
 	provider            *workspace.ProviderConfig
@@ -50,21 +54,26 @@ type Service struct {
 	persistFn           func(persistedState) error
 	catalogSyncInterval time.Duration
 
-	mu                   sync.Mutex
-	state                persistedState
-	balanceSeq           uint64
-	lastCatalogCheckAt   time.Time
-	lastCatalogAttemptAt time.Time
-	catalogFailures      int
-	pendingCatalogETag   string
-	catalogInFlight      *catalogRefreshCall
-	catalogSyncStarted   bool
-	startupVerifyPending bool
-	pollCancel           context.CancelFunc
-	closed               bool
-	lifecycle            context.Context
-	shutdown             context.CancelFunc
-	workers              sync.WaitGroup
+	mu                       sync.Mutex
+	checkoutWindowMu         sync.Mutex
+	activeCheckoutTradeNo    string
+	activeCheckoutWindowGen  uint64
+	checkoutWindowErrTradeNo string
+	checkoutWindowErr        string
+	state                    persistedState
+	balanceSeq               uint64
+	lastCatalogCheckAt       time.Time
+	lastCatalogAttemptAt     time.Time
+	catalogFailures          int
+	pendingCatalogETag       string
+	catalogInFlight          *catalogRefreshCall
+	catalogSyncStarted       bool
+	startupVerifyPending     bool
+	pollCancel               context.CancelFunc
+	closed                   bool
+	lifecycle                context.Context
+	shutdown                 context.CancelFunc
+	workers                  sync.WaitGroup
 }
 
 func New(opts Options) (*Service, error) {
@@ -98,8 +107,12 @@ func New(opts Options) (*Service, error) {
 		clientVersion = "dev"
 	}
 	state, err := loadState(dataDir)
+	migratedLegacyOrigin := false
 	if err == nil {
 		state.AuthorizationOrigin, err = savedOrigin(state, origin)
+		if err == nil {
+			migratedLegacyOrigin = upgradeLegacyProductionState(&state, origin)
+		}
 	}
 	if err != nil {
 		state = persistedState{SchemaVersion: connectionSchema, Status: StateStoreError, LastError: "读取已保存的连接失败", Balance: BalanceUnknown}
@@ -111,6 +124,7 @@ func New(opts Options) (*Service, error) {
 	lifecycle, shutdown := context.WithCancel(context.Background())
 	svc := &Service{
 		dataDir: dataDir, origin: origin, httpClient: httpClient, openURL: openURL,
+		openCheckoutWindow: opts.OpenCheckoutWindow, closeCheckoutWindow: opts.CloseCheckoutWindow,
 		now: now, sleep: sleep, provider: opts.Provider, clientVersion: clientVersion,
 		hostname: hostname, fetchCatalog: opts.FetchCatalog, persistFn: opts.Persist,
 		catalogSyncInterval: syncInterval,
@@ -125,7 +139,31 @@ func New(opts Options) (*Service, error) {
 			}
 		})
 	}
+	if migratedLegacyOrigin {
+		// Best-effort persist upgraded beeftv.cn origin without touching EncryptedAPIKey.
+		_ = svc.persistState(svc.state)
+	}
 	return svc, nil
+}
+
+// upgradeLegacyProductionState migrates already-connected legacy beeftv.app
+// credentials to the canonical beeftv.cn production origin (same backend
+// accounts/tokens, avoids Cloudflare overseas timeouts). Active pending device
+// authorizations keep their issuer origin until completed.
+func upgradeLegacyProductionState(state *persistedState, configuredOrigin string) bool {
+	if state == nil || configuredOrigin != ProductionOrigin || (state.Status == StatePending && !state.Acked) {
+		return false
+	}
+	migrated := false
+	if state.AuthorizationOrigin == LegacyProductionOrigin {
+		state.AuthorizationOrigin = ProductionOrigin
+		migrated = true
+	}
+	if state.ProviderBaseURL == LegacyProductionOrigin {
+		state.ProviderBaseURL = ProductionOrigin
+		migrated = true
+	}
+	return migrated
 }
 
 func (s *Service) persistState(state persistedState) error {
@@ -144,6 +182,7 @@ func (s *Service) Close() {
 		s.pollCancel = nil
 	}
 	s.mu.Unlock()
+	s.CloseCheckoutWindow("")
 	// Admission and Add are protected by mu; no new worker can race this Wait.
 	// Never hold mu here: finishing workers need it to save their state.
 	s.workers.Wait()
@@ -226,6 +265,37 @@ func (s *Service) Status() Summary {
 	return s.summaryLocked()
 }
 
+// DiagnosticSummary exposes safe, credential-free connection and catalog facts
+// for diagnostics exports (never keys, tokens, emails, or account identifiers).
+type DiagnosticSummary struct {
+	State           string
+	OriginHost      string
+	CatalogFailed   bool
+	CatalogSyncedAt string
+	ErrorReason     string
+}
+
+func (s *Service) DiagnosticStatus() DiagnosticSummary {
+	if s == nil {
+		return DiagnosticSummary{State: StateDisconnected}
+	}
+	s.mu.Lock()
+	state := s.state
+	summary := s.summaryLocked()
+	s.mu.Unlock()
+	origin := strings.TrimSpace(state.ProviderBaseURL)
+	if origin == "" {
+		origin = strings.TrimSpace(state.AuthorizationOrigin)
+	}
+	return DiagnosticSummary{
+		State:           summary.State,
+		OriginHost:      origin,
+		CatalogFailed:   summary.CatalogFailed,
+		CatalogSyncedAt: strings.TrimSpace(state.CatalogSyncedAt),
+		ErrorReason:     strings.TrimSpace(summary.ErrorReason),
+	}
+}
+
 func (s *Service) HasManagedCredential() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -267,7 +337,14 @@ func (s *Service) Resolve() (Credential, error) {
 	if baseURL == "" {
 		baseURL = state.AuthorizationOrigin
 	}
-	return Credential{APIKey: apiKey, BaseURL: baseURL, AccountID: accountID, TokenID: state.TokenID, KeyName: state.KeyName}, nil
+	return Credential{
+		APIKey:       apiKey,
+		BaseURL:      baseURL,
+		AccountID:    accountID,
+		AccountEmail: AccountLabel(state.Account),
+		TokenID:      state.TokenID,
+		KeyName:      state.KeyName,
+	}, nil
 }
 
 // Only allowlisted causes leave the credential boundary; never copy a key or path.
@@ -454,6 +531,7 @@ func (s *Service) Disconnect(ctx context.Context) (Summary, error) {
 		return Summary{}, err
 	}
 	defer s.workers.Done()
+	s.CloseCheckoutWindow("")
 	s.mu.Lock()
 	if s.pollCancel != nil {
 		s.pollCancel()

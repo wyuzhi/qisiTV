@@ -159,3 +159,18 @@ test("local repaint keeps the image title and rename editor clear of its control
     expect(await page.locator(".canvas-node-external-header").count()).toBe(0);
     expect(await page.getByRole("textbox", { name: "节点名称", exact: true }).count()).toBe(0);
 }, 15000);
+
+test("populated image nodes preview on body double-click at both normal and zoomed-out scales while title double-click still renames", async () => {
+    for (const query of ["?image&content", "?image&content&scale=0.25"]) {
+        await page.goto(`${server.url}${query}`);
+        await page.addStyleTag({ content: await compileAppGlobalsStyles() });
+        await page.locator(".canvas-node-shell").dblclick();
+        expect(await page.getByTestId("previews").innerText()).toBe("1");
+        expect(await page.getByRole("textbox", { name: "节点名称", exact: true }).count()).toBe(0);
+
+        await page.getByRole("button", { name: "编辑节点名称：原名称", exact: true }).dblclick();
+        const editor = page.getByRole("textbox", { name: "节点名称", exact: true });
+        expect(await editor.inputValue()).toBe("原名称");
+        await editor.press("Escape");
+    }
+}, 20000);

@@ -473,4 +473,25 @@ func TestNormalizeModelCapabilityDraftAndSeedreamValidationTable(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("midjourney legacy 3360x1440 stays accepted under both fallback and server-sourced catalog", func(t *testing.T) {
+		profile := DefaultImageCapabilityConfig("openai-image", "midjourney-v8.2")
+		version := "v-mj-30-presets"
+		for _, sourced := range []*string{nil, &version} {
+			err := validateImageTask(profile, TaskInput{
+				Prompt: "minimalist cube",
+				Config: TaskConfig{
+					InterfaceType:            "openai-image",
+					Model:                    "midjourney-v8.2",
+					BaseURL:                  "https://beeftv.cn/v1",
+					Size:                     "3360x1440",
+					Count:                    "4",
+					ImageCapabilitiesVersion: sourced,
+				},
+			})
+			if err != nil {
+				t.Fatalf("sourced=%v validateImageTask(3360x1440) unexpected error: %v", sourced != nil, err)
+			}
+		}
+	})
 }

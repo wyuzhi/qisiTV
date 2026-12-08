@@ -195,11 +195,13 @@ export function CanvasProjectNodeContent({ node: contentNode, projectId, readOnl
             />
         );
     }
+    const configInputs = configInputsById.get(contentNode.id) || [];
     return (
         <CanvasConfigNodePanel
             node={contentNode}
             isRunning={isCanvasNodeGenerating(contentNode, runningNodeId)}
-            inputSummary={getInputSummary(configInputsById.get(contentNode.id) || [])}
+            inputSummary={getInputSummary(configInputs)}
+            connectedImageNodeIds={configInputs.filter((item) => item.type === "image").map((item) => item.nodeId)}
             onConfigChange={handleConfigNodeChange}
             onComposerToggle={() => setDialogNodeId((current) => (current === contentNode.id ? null : contentNode.id))}
             onGenerate={(nodeId) => {

@@ -69,11 +69,8 @@ func ProcessCanvasMedia(
 		} else {
 			result, err = worker.finishReplacement(task, ctx, input)
 		}
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err != nil {
-			return FailTimelineTask(repo, logInfo, task, "人物替换处理失败", err.Error())
+		if handled, handleErr := finishCanvasMediaFailure(ctx, repo, logInfo, task, "人物替换处理失败", err); handled {
+			return handleErr
 		}
 		raw, err := json.Marshal(result)
 		if err != nil {
@@ -175,11 +172,8 @@ func ProcessCanvasMedia(
 		}
 		return localasset.RecoveredArtifact{Kind: input.Node.MediaType, FileName: "canvas-process" + ext, MimeType: mime, Size: info.Size(), Width: facts.Width, Height: facts.Height, DurationMs: facts.DurationMs, Body: artifact}, nil
 	})
-	if err != nil {
-		return FailTimelineTask(repo, logInfo, task, "处理失败", err.Error())
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
+	if handled, handleErr := finishCanvasMediaFailure(ctx, repo, logInfo, task, "处理失败", err); handled {
+		return handleErr
 	}
 	value := map[string]any{"resourceId": resource.ID, "mimeType": resource.MimeType, "width": resource.Width, "height": resource.Height, "durationMs": resource.DurationMs}
 	payload, err := json.Marshal(map[string]any{input.Node.MediaType: value, "resourceId": resource.ID})
@@ -201,6 +195,28 @@ func ProcessCanvasMedia(
 		}
 	}
 	return nil
+}
+
+// 统一处理画布媒体任务的超时、取消与执行失败：超时按租约围栏落库为可恢复失败，
+// 取消则直接返回 ctx.Err()，避免覆写用户取消态或已被新 worker 接管的租约。
+func finishCanvasMediaFailure(
+	ctx context.Context,
+	repo *repository.Repository,
+	logInfo func(userID, taskID, msg, extra string),
+	task *model.Task,
+	failStage string,
+	err error,
+) (bool, error) {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if errors.Is(ctxErr, context.DeadlineExceeded) {
+			return true, FailTimelineTask(repo, logInfo, task, "处理超时", TaskTimeoutMessage(task.Type))
+		}
+		return true, ctxErr
+	}
+	if err != nil {
+		return true, FailTimelineTask(repo, logInfo, task, failStage, err.Error())
+	}
+	return false, nil
 }
 
 func CanRunProviderTask(task model.Task) bool {

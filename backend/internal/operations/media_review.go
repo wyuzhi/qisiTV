@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
-
-	"qisitv/backend/internal/model"
 )
 
 // MediaReviewer performs one bounded inference over bytes already authorized by
@@ -35,7 +33,7 @@ type mediaReviewArgs struct {
 
 func registerMediaReview(r *Registry) {
 	r.Register(Op{ID: "media.review", AssistantCanvas: true, ReadOnly: true, ReplayUnsafe: true, Scope: ScopeCanvas,
-		Summary: "独立多模态审片（可能收费，≤15秒）",
+		Summary: "独立多模态审片（可能收费，≤15秒；video 模式已同时审查画面与内嵌音轨，无需对同一视频重复调 audio）",
 		Params:  json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"canvasId":{"type":"string"},"nodeId":{"type":"string"},"assetId":{"type":"string"},"resourceId":{"type":"string"},"expectedVersion":{"type":"string"},"startMs":{"type":"integer"},"endMs":{"type":"integer"},"mode":{"type":"string","enum":["video","audio","image"]},"question":{"type":"string"}},"required":["canvasId","expectedVersion","startMs","endMs","question"]}`), Handler: runMediaReview})
 }
 
@@ -92,27 +90,16 @@ func runMediaReview(ctx *Context, raw json.RawMessage) (any, error) {
 		}
 		part = media.Content[0]
 	}
-	var permit *paidSyncPermit
-	if ctx.Caller.Kind == CallerAssistant && ctx.DB() != nil && (strings.TrimSpace(ctx.TurnID) != "" || HasAnyMandateInTx(ctx.DB(), ctx.UserID, args.CanvasID, "")) {
-		var permitErr error
-		digest := mediaReviewTargetDigest(args.CanvasID, args.NodeID, args.AssetID, args.ResourceID, args.Mode, args.StartMs, args.EndMs)
-		permit, permitErr = acquirePaidSyncPermit(ctx, args.CanvasID, model.MandateKindMediaReview, "media.review", digest)
-		if permitErr != nil {
-			return nil, permitErr
-		}
-	}
 	observation, err := reviewer.ReviewMedia(ctx.Context, part, args.Question)
 	if err != nil {
-		if permit != nil {
-			permit.Release()
-		}
 		return nil, err
-	}
-	if permit != nil {
-		permit.Settle("")
 	}
 	note := "指定片段已交给审片模型；观察可能有遗漏，需与原始要求及可见画面对照。时间位置以截取片段起点为0，加上source.startMs后才是原素材位置。"
 	switch args.Mode {
+	case "video":
+		if media.HasAudio {
+			note = "指定视频片段（含画面与内嵌音轨）已交给多模态审片模型一次性审查，无需对同一视频片段重复调用 mode=audio；观察可能有遗漏，需与原始要求及可见画面对照。时间位置以截取片段起点为0，加上source.startMs后才是原素材位置。"
+		}
 	case "audio":
 		note = "指定音频片段已交给审片模型；观察可能有遗漏，需与原始要求及实际声音对照，不表示主模型亲自听取。时间位置以截取片段起点为0，加上source.startMs后才是原素材位置。"
 	case "image":

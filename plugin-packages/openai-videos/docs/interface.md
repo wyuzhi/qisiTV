@@ -28,14 +28,11 @@
 | --- | --- | --- | --- | --- |
 | `model` | string | 是 | `model` | 视频模型 ID。 |
 | `prompt` | string | 是 | `prompt/content/input` | 视频提示词。 |
-| `images` | media[] | 否 | `first/last/reference image` | 显式 role 图片输入。 |
-| `videos` | media[] | 否 | `reference video` | 参考视频。 |
-| `audios` | media[] | 否 | `reference audio/voice` | 参考音频或音色。 |
+| `images` | media[] | 否 | `input_reference` | 单张参考图或首帧图（最多 1 张，不支持尾帧或蒙版）。 |
 | `duration` | integer | 否 | `duration/seconds` | 时长秒数。 |
 | `aspectRatio` | string | 否 | `ratio/aspect_ratio/size` | 画幅比例或尺寸。 |
 | `resolution` | string | 否 | `resolution` | 分辨率档位。 |
 | `generateAudio` | boolean | 否 | `generate_audio` | 是否生成音频。 |
-| `watermark` | boolean | 否 | `watermark` | 水印开关。 |
 | `providerOptions` | object | 否 | `provider-specific fields` | 插件命名空间内的厂商扩展字段。 |
 
 ## 上游请求模板逐字段清单
@@ -163,22 +160,8 @@
             "name": "images",
             "type": "media[]",
             "required": false,
-            "mapping": "first/last/reference image",
-            "description": "显式 role 图片输入。"
-          },
-          {
-            "name": "videos",
-            "type": "media[]",
-            "required": false,
-            "mapping": "reference video",
-            "description": "参考视频。"
-          },
-          {
-            "name": "audios",
-            "type": "media[]",
-            "required": false,
-            "mapping": "reference audio/voice",
-            "description": "参考音频或音色。"
+            "mapping": "input_reference",
+            "description": "单张参考图或首帧图（最多 1 张，不支持尾帧或蒙版）。"
           },
           {
             "name": "duration",
@@ -207,13 +190,6 @@
             "required": false,
             "mapping": "generate_audio",
             "description": "是否生成音频。"
-          },
-          {
-            "name": "watermark",
-            "type": "boolean",
-            "required": false,
-            "mapping": "watermark",
-            "description": "水印开关。"
           },
           {
             "name": "providerOptions",

@@ -86,62 +86,6 @@ func TestRegistryAcceptsExtensibleIdentifiers(t *testing.T) {
 	}
 }
 
-func TestRegistryHashIsStableAndTracksDeclarativeContract(t *testing.T) {
-	first := testDescriptor()
-	second := testDescriptor()
-	second.Connection.AcceptedInputKinds = []string{"text", "image"}
-	second.Connection.RejectedInputKinds = []string{"audio"}
-	first.CreateMetadata = func(string) map[string]any { return map[string]any{"one": true} }
-	second.CreateMetadata = func(string) map[string]any { return map[string]any{"two": true} }
-
-	left, err := NewRegistry([]Descriptor{first})
-	if err != nil {
-		t.Fatal(err)
-	}
-	right, err := NewRegistry([]Descriptor{second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if left.Hash() != right.Hash() {
-		t.Fatal("factory function changed the capability contract hash")
-	}
-
-	reordered, err := NewRegistry([]Descriptor{second, Descriptor{Type: "z", Version: "1", Label: "Z", DefaultWidth: 1, DefaultHeight: 1}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherOrder, err := NewRegistry([]Descriptor{{Type: "z", Version: "1", Label: "Z", DefaultWidth: 1, DefaultHeight: 1}, second})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reordered.Hash() != otherOrder.Hash() {
-		t.Fatal("descriptor registration order changed the contract hash")
-	}
-
-	projected := second
-	projected.ProjectionKind = "storyboard"
-	projected.ProjectionField = "storyboard"
-	withProjection, err := NewRegistry([]Descriptor{projected})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if withProjection.Hash() == right.Hash() {
-		t.Fatal("projection declaration did not change capability contract hash")
-	}
-
-	described := second
-	field := described.PatchFields["title"]
-	field.Description = "不同的字段语义"
-	described.PatchFields["title"] = field
-	withDescription, err := NewRegistry([]Descriptor{described})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if withDescription.Hash() == right.Hash() {
-		t.Fatal("patch field description did not change capability contract hash")
-	}
-}
-
 func TestRegistryRejectsInvalidContracts(t *testing.T) {
 	tests := []struct {
 		name string

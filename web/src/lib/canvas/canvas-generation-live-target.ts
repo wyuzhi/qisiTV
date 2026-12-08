@@ -1,4 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
+import { submissionUnknownTaskOutcome } from "@/lib/task-outcome";
 import type { CanvasNodeData, CanvasNodeMetadata } from "@/types/canvas";
 
 /** Publish to the editor before the store can trigger an autosave or leave flush. */
@@ -12,6 +13,40 @@ export function projectCanvasGenerationSubmission(
     const next = nodesRef.current.map(node => ids.has(node.id) ? { ...node, metadata: { ...node.metadata, ...metadata } } : node);
     nodesRef.current = next;
     setNodes(next);
+}
+
+/** A local cancel may race with admission. Keep its lookup identity until the server can reconcile it. */
+export function settleCancelledCanvasSubmission(node: CanvasNodeData): CanvasNodeData {
+    const metadata = node.metadata;
+    if (metadata?.status !== "loading" || metadata.taskId) return node;
+    if (metadata.taskClientOperationId && ["submitting", "unknown"].includes(metadata.generationSubmissionState || "")) {
+        return { ...node, metadata: {
+            ...metadata,
+            status: "error",
+            generationSubmissionState: "unknown",
+            taskOutcome: submissionUnknownTaskOutcome(),
+            taskStage: "提交结果待确认",
+            errorDetails: "已停止等待，请先查询原任务的提交结果",
+        } };
+    }
+    return { ...node, metadata: {
+        ...metadata,
+        status: metadata.content || metadata.storageKey ? "success" : "idle",
+        taskClientOperationId: undefined,
+        generationSubmissionState: undefined,
+        taskStage: undefined,
+    } };
+}
+
+export function projectCancelledCanvasSubmission(
+    nodesRef: { current: CanvasNodeData[] } | undefined,
+    setNodes: Dispatch<SetStateAction<CanvasNodeData[]>>,
+    nodeId: string,
+) {
+    if (nodesRef) {
+        nodesRef.current = nodesRef.current.map((node) => (node.id === nodeId ? settleCancelledCanvasSubmission(node) : node));
+    }
+    setNodes((current) => current.map((node) => (node.id === nodeId ? settleCancelledCanvasSubmission(node) : node)));
 }
 
 /** Apply an attempt's output state without reverting edits made while it prepared. */

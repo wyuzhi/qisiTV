@@ -10,6 +10,7 @@ import { canvasKey } from './session-owner.mjs';
 import { newTurnAccumulator, sessionTitle } from './canvas-turn.mjs';
 import { SYSTEM_PROMPT } from './system-prompt.mjs';
 import { emptyPlan, publicPlan } from './plan.mjs';
+import { collectTurnToolPreviews, pruneSessionTurnPreviews } from './mcp-preview.mjs';
 import { durableLifecycleState, extractParkedToolsFromLive, publicDurableTurn } from './durable-turn-projection.mjs';
 import { isCorruptSessionArtifactError, isSkippableSessionError } from './durable-pointer-resolver.mjs';
 import { installDurableExtensions } from './durable-extensions.mjs';
@@ -54,12 +55,52 @@ export function createDurableSessionRepository({
   enableImageFitting = true,
   maxInlineImageChars = undefined,
   nativePartStore = null,
+  instructions = SYSTEM_PROMPT,
 }) {
   const directory = (canvasId) => path.join(sessionRoot, canvasKey(canvasId));
   const durableDirectory = (canvasId) => path.join(directory(canvasId), 'durable');
   const currentPath = (canvasId) => path.join(directory(canvasId), 'current.json');
   const borrowed = new Map();
+  const closingHarnesses = new Map();
   let openCount = 0;
+
+  function attachHarnessLifecycle(entry) {
+    const harness = entry?.harness;
+    if (!harness) return;
+    const sessionKey = `${entry.canvasId}\0${entry.sessionId}`;
+    const evict = () => {
+      entry.disposed = true;
+      entry.generation?.pendingInput?.cancel?.();
+      if (sessions.get(entry.canvasId) === entry) sessions.delete(entry.canvasId);
+      if (detachedEntries.get(sessionKey) === entry) detachedEntries.delete(sessionKey);
+      if (borrowed.get(sessionKey)?.entry === entry) borrowed.delete(sessionKey);
+    };
+    const closedPromise = harness.closed && typeof harness.closed.then === 'function'
+      ? harness.closed.then(evict, evict)
+      : null;
+    let tracked = false;
+    const onCloseBegin = () => {
+      evict();
+      if (!closedPromise || tracked) return;
+      tracked = true;
+      const previous = closingHarnesses.get(sessionKey);
+      const chain = previous ? previous.then(() => closedPromise, () => closedPromise) : closedPromise;
+      closingHarnesses.set(sessionKey, chain);
+      chain.finally(() => {
+        if (closingHarnesses.get(sessionKey) === chain) closingHarnesses.delete(sessionKey);
+      });
+    };
+    if (typeof harness.subscribeClose === 'function') {
+      try { harness.subscribeClose(onCloseBegin); } catch { onCloseBegin(); }
+    }
+  }
+
+  async function waitForClosingHarness(canvasId, sessionId) {
+    const sessionKey = `${canvasId}\0${sessionId}`;
+    while (closingHarnesses.has(sessionKey)) {
+      await closingHarnesses.get(sessionKey).catch(() => {});
+    }
+  }
   // Single-layer bounded transient retry + native Pi stream metadata.user_id affinity:
   // - Keep Layer 1 stream.maxRetries=0 (pi-ai provider-retry retries all 429s blindly without inspecting quota/billing).
   // - Enable Layer 2 Durable retry (isRetryableAssistantError excludes quota/billing, while Path A + Path B guards
@@ -91,6 +132,7 @@ export function createDurableSessionRepository({
   }
 
   async function install(entry, { publishPointer = true } = {}) {
+    if (entry.disposed) throw fail('session_closed');
     if (publishPointer) {
       try { publish(entry); }
       catch (error) {
@@ -104,7 +146,7 @@ export function createDurableSessionRepository({
     sessions.set(entry.canvasId, entry);
     if (previous && previous !== entry) {
       previous.disposed = true;
-      await previous.harness.close(CTX);
+      await previous.harness.close(CTX).catch(() => {});
     }
     return entry;
   }
@@ -193,7 +235,9 @@ export function createDurableSessionRepository({
       enableImageFitting,
       maxInlineImageChars,
       nativePartStore,
+      instructions,
     });
+    await waitForClosingHarness(canvasId, sessionId);
     openCount += 1;
     try {
       entry.harness = await Harness.open(await openNodeSqliteStorage(path.join(dir, `${uuid}.sqlite`)), {
@@ -203,6 +247,7 @@ export function createDurableSessionRepository({
         ...(telemetry ? { telemetry } : {}),
         settings: defaultHarnessSettings(sessionId),
       }, CTX);
+      attachHarnessLifecycle(entry);
     } catch (error) {
       if (isCorruptSessionArtifactError(error)) {
         throw Object.assign(fail('corrupt_session_manifest'), { cause: error });
@@ -233,7 +278,7 @@ export function createDurableSessionRepository({
         if (!entry.root) throw fail('corrupt_session_manifest');
       } else {
         entry.root = await entry.harness.root(CTX, {
-          agent: { model: initialModel, tools, instructions: SYSTEM_PROMPT, thinkingLevel, cwd },
+          agent: { model: initialModel, tools, instructions, thinkingLevel, cwd },
           // 固定官方 provider 身份为 Durable 会话 ID，使缓存亲和性跨重启保持稳定。
           init: async (tx, id) => { (await tx.doc(ProviderDoc, id)).sessionId = sessionId; },
         });
@@ -254,17 +299,17 @@ export function createDurableSessionRepository({
       return entry;
     } catch (error) {
       entry.disposed = true;
-      await entry.harness.close(CTX);
+      await entry.harness.close(CTX).catch(() => {});
       throw error;
     }
   }
 
   async function withSession(canvasId, sessionId, fn, { readOnly = true } = {}) {
     const cached = sessions.get(canvasId);
-    if (cached?.sessionId === sessionId) return fn(cached, true);
+    if (cached?.sessionId === sessionId && !cached.disposed) return fn(cached, true);
     const borrowKey = `${canvasId}\0${sessionId}`;
     const detached = detachedEntries.get(borrowKey);
-    if (detached) {
+    if (detached && !detached.disposed) {
       detached.borrowedCount = (detached.borrowedCount || 0) + 1;
       try {
         return await fn(detached, false);
@@ -292,7 +337,7 @@ export function createDurableSessionRepository({
         return await fn(entry, false);
       } finally {
         entry.disposed = true;
-        await entry.harness.close(CTX);
+        await entry.harness.close(CTX).catch(() => {});
       }
     }
     let lease = borrowed.get(borrowKey);
@@ -307,6 +352,10 @@ export function createDurableSessionRepository({
     let entry;
     try {
       entry = await lease.entryPromise;
+      lease.entry = entry;
+      if (entry.disposed && borrowed.get(borrowKey) === lease) {
+        borrowed.delete(borrowKey);
+      }
     } catch (error) {
       lease.refs -= 1;
       if (lease.refs <= 0 && borrowed.get(borrowKey) === lease) borrowed.delete(borrowKey);
@@ -319,7 +368,7 @@ export function createDurableSessionRepository({
       if (lease.refs <= 0) {
         if (borrowed.get(borrowKey) === lease) borrowed.delete(borrowKey);
         entry.disposed = true;
-        await entry.harness.close(CTX);
+        await entry.harness.close(CTX).catch(() => {});
       }
     }
   }
@@ -408,6 +457,10 @@ export function createDurableSessionRepository({
     const plan = publicPlan(value.plan);
     const meta = includeContext ? await sessionContextSnapshot(entry) : null;
     const active = publicDurableTurn(value.active, true);
+    if (active) {
+      const toolPreviews = collectTurnToolPreviews(value.active?.log);
+      if (toolPreviews.length > 0) active.toolPreviews = toolPreviews;
+    }
     if (active && entry?.root && entry?.harness) {
       const live = await entry.harness.snapshot(LiveDoc, entry.root.id, CTX).catch(() => null);
       const parkedTools = extractParkedToolsFromLive(live);
@@ -422,7 +475,7 @@ export function createDurableSessionRepository({
     }
     return {
       sessionId: entry.sessionId,
-      turns: (value.turns || []).map((turn) => publicDurableTurn(turn)),
+      turns: pruneSessionTurnPreviews((value.turns || []).map((turn) => publicDurableTurn(turn))),
       active,
       ...(value.forkedFrom ? { forkedFrom: value.forkedFrom } : {}),
       ...(plan ? { plan } : {}),
@@ -553,10 +606,10 @@ export function createDurableSessionRepository({
         if (srcEntry === current) {
           sessions.delete(canvasId);
           srcEntry.disposed = true;
-          await srcEntry.harness.close(CTX);
+          await srcEntry.harness.close(CTX).catch(() => {});
         } else {
           srcEntry.disposed = true;
-          await srcEntry.harness.close(CTX);
+          await srcEntry.harness.close(CTX).catch(() => {});
         }
       }
 
@@ -647,6 +700,7 @@ export function createDurableSessionRepository({
           enableImageFitting,
           maxInlineImageChars,
           nativePartStore,
+          instructions,
         });
         openCount += 1;
         dstEntry.harness = await Harness.open(await openNodeSqliteStorage(path.join(dir, `${newUuid}.sqlite`)), {
@@ -656,6 +710,7 @@ export function createDurableSessionRepository({
           ...(telemetry ? { telemetry } : {}),
           settings: defaultHarnessSettings(newSessionId),
         }, CTX);
+        attachHarnessLifecycle(dstEntry);
         const parentConv = await dstEntry.harness.conversation(srcConvId, CTX);
         if (!parentConv) throw fail('corrupt_session_manifest');
         const configuredModel = await getModelRef(dstEntry);
@@ -669,7 +724,7 @@ export function createDurableSessionRepository({
           agent: {
             model: modelRef,
             tools,
-            instructions: SYSTEM_PROMPT,
+            instructions,
             thinkingLevel: sourceDocCopy.thinkingLevel || sourceAgent?.thinkingLevel || thinkingLevel,
             cwd,
           },
@@ -745,15 +800,16 @@ export function createDurableSessionRepository({
         }
         detachedEntries.delete(detachedKey);
         detached.disposed = true;
-        await detached.harness.close(CTX);
+        await detached.harness.close(CTX).catch(() => {});
       }
       const uuid = idPattern.exec(sessionId)[1];
       const dir = durableDirectory(canvasId);
       if (current?.sessionId === sessionId) {
         sessions.delete(canvasId);
         current.disposed = true;
-        await current.harness.close(CTX);
+        await current.harness.close(CTX).catch(() => {});
       }
+      await waitForClosingHarness(canvasId, sessionId);
       for (const suffix of ['.json', '.sqlite', '.sqlite-wal', '.sqlite-shm', '.budget']) {
         fs.rmSync(path.join(dir, `${uuid}${suffix}`), { recursive: true, force: true });
       }

@@ -2,12 +2,13 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { AlertCircle, Check, ChevronDown, Star } from "lucide-react";
 import { Popover } from "antd";
 
+import { audioModelBundleSubtitle } from "@/lib/audio-mode-bundle";
 import { canvasThemes, type CanvasTheme } from "@/lib/canvas-theme";
 import { notifyCanvasPopoverOpen, subscribeCanvasPopoverOpen } from "@/lib/canvas/canvas-popover-layer";
 import { compatibleModelInGroup, configuredModelDisplayName, groupModelsByDisplayName, modelCompatibilityError, modelCompatibilityIssue, resolveCompatibleModel, type DisplayModelGroup, type ModelRequirements } from "@/lib/model-selection";
 import { filterVisibleModels, isModelPinned, normalizeUserModelPreferences, withToggledPinnedModel } from "@/lib/user-model-preferences";
 import { cn } from "@/lib/utils";
-import { modelDisplayName, modelIcon, modelOptionName, resolveModelChannel, selectableModelsByCapability, useConfigStore, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
+import { isBuiltinBeefTVChannel, MANAGED_BEEFTV_CREDENTIAL_REF, modelDisplayName, modelIcon, modelOptionName, resolveModelChannel, selectableModelsByCapability, useConfigStore, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { ModelProviderMenu, modelMenuSurface } from "@/components/model-provider-menu";
 import { ModelLogo } from "@/components/model-logo";
@@ -90,7 +91,9 @@ export function ModelPicker({
     // 旧画布可能保存过已下架或前端历史内置模型；它们不能重新进入当前可选目录。
     const current = options.includes(resolvedCurrent) ? resolvedCurrent : "";
     const currentCompatibilityError = current ? modelCompatibilityError(config, current, selectionRequirements) : "";
-    const videoPricing = current ? resolveModelChannel(config, current).modelProfiles?.find((item) => item.model === modelOptionName(current))?.videoPricing : undefined;
+    const currentChannel = current ? resolveModelChannel(config, current) : null;
+    const thirdPartyChannelLabel = currentChannel && !isOfficialModelChannel(currentChannel) ? (currentChannel.name?.trim() || "") : "";
+    const videoPricing = currentChannel?.modelProfiles?.find((item) => item.model === modelOptionName(current))?.videoPricing;
     const priceLines = videoPricingDisplayLines(videoPricing);
     const creationVariant = variant !== "default";
     const triggerLabel = current
@@ -215,6 +218,7 @@ export function ModelPicker({
         const issue = model ? null : modelCompatibilityIssue(config, modelGroup.models[0], selectionRequirements);
         const disabledReason = model ? "" : issue?.reason || "当前输入不符合该模型能力";
         const shortDisabledReason = model ? "" : issue?.shortReason || disabledReason;
+        const bundleSubtitle = !shortDisabledReason && capability === "audio" ? audioModelBundleSubtitle(config, displayModel) : "";
         const disabledColor = theme.node.label;
         const pinned = modelGroup.models.some((item) => isModelPinned(config, item));
         const optionButton = (
@@ -251,10 +255,14 @@ export function ModelPicker({
                             <span className="provider-model-disabled-reason" style={{ color: disabledColor }}>
                                 {shortDisabledReason}
                             </span>
+                        ) : bundleSubtitle ? (
+                            <span className="provider-model-disabled-reason" style={{ color: theme.node.muted }}>
+                                {bundleSubtitle}
+                            </span>
                         ) : null}
                     </span>
                 ) : (
-                    <ModelLabel config={config} model={displayModel} showConfiguredModelName={showConfiguredModelName} disabledReason={shortDisabledReason} mutedColor={disabledColor} />
+                    <ModelLabel config={config} model={displayModel} showConfiguredModelName={showConfiguredModelName} disabledReason={shortDisabledReason} subtitle={bundleSubtitle} mutedColor={shortDisabledReason ? disabledColor : theme.node.muted} />
                 )}
                 {selected ? <Check className="canvas-model-picker-option-check ml-1 shrink-0" style={{ color: theme.node.activeStroke }} /> : null}
             </button>
@@ -383,6 +391,15 @@ export function ModelPicker({
                     <ChevronDown className={cn("canvas-model-picker-chevron", open && "is-open")} aria-hidden="true" />
                 </button>
             </Popover>
+            {creationVariant && thirdPartyChannelLabel ? (
+                <span
+                    className="hidden sm:inline-block shrink-0 max-w-24 overflow-hidden text-ellipsis whitespace-nowrap rounded px-1.5 py-0.5 text-[11px] font-normal leading-none"
+                    style={{ background: theme.toolbar.itemHover, color: theme.node.muted }}
+                    title={`第三方渠道：${thirdPartyChannelLabel}`}
+                >
+                    {thirdPartyChannelLabel}
+                </span>
+            ) : null}
             {showVideoPriceDetails && priceLines.length > 0 ? <Popover trigger="click" placement="topLeft" content={
                 <div className="max-w-[min(26rem,calc(100vw-3rem))] text-xs leading-relaxed" role="note">
                     <p>视频参考单价</p>
@@ -409,22 +426,25 @@ function ModelLabel({
     model,
     showConfiguredModelName,
     disabledReason,
+    subtitle,
     mutedColor,
 }: {
     config: AiConfig;
     model: string;
     showConfiguredModelName: boolean;
     disabledReason?: string;
+    subtitle?: string;
     mutedColor?: string;
 }) {
+    const caption = disabledReason || subtitle;
     return (
         <span className="canvas-model-picker-option-content flex w-full min-w-0 flex-col items-start justify-center gap-1 overflow-hidden">
             <span className="canvas-model-picker-option-name block w-full min-w-0 truncate text-[var(--fs-label)] font-medium leading-none">
                 {pickerModelDisplayName(config, model, showConfiguredModelName)}
             </span>
-            {disabledReason ? (
+            {caption ? (
                 <span className="canvas-model-picker-option-reason block w-full min-w-0 truncate text-[11px] font-normal leading-tight" style={mutedColor ? { color: mutedColor } : undefined}>
-                    {disabledReason}
+                    {caption}
                 </span>
             ) : null}
         </span>
@@ -435,10 +455,14 @@ function pickerModelDisplayName(config: AiConfig, model: string, showConfiguredM
     return showConfiguredModelName ? configuredModelDisplayName(config, model) : modelDisplayName(config, model);
 }
 
+function isOfficialModelChannel(channel: ReturnType<typeof resolveModelChannel>) {
+    return channel.scope === "system" || isBuiltinBeefTVChannel(channel) || channel.credentialRef === MANAGED_BEEFTV_CREDENTIAL_REF;
+}
+
 function pickerModelOptionLabel(config: AiConfig, model: string, showConfiguredModelName: boolean) {
     const displayName = showConfiguredModelName ? configuredModelDisplayName(config, model) : modelDisplayName(config, model);
     const channel = resolveModelChannel(config, model);
-    return channel.scope === "system" ? displayName : `${displayName}（${channel.name}）`;
+    return isOfficialModelChannel(channel) ? displayName : `${displayName}（${channel.name}）`;
 }
 
 

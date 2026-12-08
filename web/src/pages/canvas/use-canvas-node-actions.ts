@@ -22,6 +22,8 @@ type UseCanvasNodeActionsParams = {
     focusNode?: CanvasNodeActionContextValue["focusNode"];
     editGenerationInput?: CanvasNodeActionContextValue["editGenerationInput"];
     canEditGenerationInput?: CanvasNodeActionContextValue["canEditGenerationInput"];
+    askVideoAtTime?: CanvasNodeActionContextValue["askVideoAtTime"];
+    sendAnnotationToAssistant?: CanvasNodeActionContextValue["sendAnnotationToAssistant"];
 };
 
 export function useCanvasNodeActions({
@@ -42,6 +44,8 @@ export function useCanvasNodeActions({
     focusNode,
     editGenerationInput,
     canEditGenerationInput,
+    askVideoAtTime,
+    sendAnnotationToAssistant,
 }: UseCanvasNodeActionsParams): CanvasNodeActionContextValue {
     const duplicateNodeFromContent = useCallback((node: CanvasNodeData) => duplicateNode(node.id), [duplicateNode]);
     const deleteNodeFromContent = useCallback((node: CanvasNodeData) => deleteNodes(new Set([node.id])), [deleteNodes]);
@@ -64,9 +68,12 @@ export function useCanvasNodeActions({
             focusNode,
             editGenerationInput,
             canEditGenerationInput,
+            askVideoAtTime,
+            sendAnnotationToAssistant,
         }),
         [
             addPanoramaCaptureNode,
+            askVideoAtTime,
             canEditGenerationInput,
             deleteNodeFromContent,
             downloadNodeImage,
@@ -77,6 +84,7 @@ export function useCanvasNodeActions({
             recoverAIUpscale,
             replaceCanvasNodeMedia,
             restorePreviousHistoryImage,
+            sendAnnotationToAssistant,
             prepareUpscaleResource,
             startUpscaleBatch,
             stepImageHistory,

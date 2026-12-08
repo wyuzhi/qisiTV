@@ -41,6 +41,33 @@ func resolveVideoControlsSupport(videoProfile *modelcatalog.VideoCapabilityConfi
 	return "opaque"
 }
 
+func resolvedProposalVideoScenePreset(domain Domain, modelKey, raw string) string {
+	preset := strings.ToLower(strings.TrimSpace(raw))
+	if preset == "" || preset == "none" {
+		return ""
+	}
+	reader, ok := domain.(ModelCatalogReader)
+	if !ok || reader == nil || strings.TrimSpace(modelKey) == "" {
+		return preset
+	}
+	catalog, err := reader.AgentModelCatalog()
+	if err != nil || catalog == nil {
+		return preset
+	}
+	_, foundModel, found := findEstimateModel(catalog, modelKey)
+	if !found {
+		return preset
+	}
+	capCfg := estimateCapability(foundModel.CapabilityConfig)
+	if capCfg == nil || capCfg.Video == nil {
+		return preset
+	}
+	if !capCfg.Video.SupportsScenePreset(preset) {
+		return ""
+	}
+	return preset
+}
+
 func normalizeVideoGenerationControls(controls *modelcatalog.VideoGenerationControlsCapability, raw any) (map[string]any, bool) {
 	if controls == nil {
 		return nil, false
@@ -86,7 +113,7 @@ func normalizeVideoGenerationControls(controls *modelcatalog.VideoGenerationCont
 	return next, true
 }
 
-func reconcileCanvasVideoTarget(domain Domain, modelKey string, refs []string, graph generationDependencyGraph, nodeMeta map[string]any, parameters map[string]string, metadata map[string]any) (map[string]any, error) {
+func reconcileCanvasVideoTarget(domain Domain, modelKey string, refs []string, externalAssets []ExternalAssetTargetRef, graph generationDependencyGraph, nodeMeta map[string]any, parameters map[string]string, metadata map[string]any) (map[string]any, error) {
 	if strings.TrimSpace(dependencyString(nodeMeta, "videoDraftTaskId")) != "" {
 		return metadata, nil
 	}
@@ -122,7 +149,9 @@ func reconcileCanvasVideoTarget(domain Domain, modelKey string, refs []string, g
 		}
 	}
 	middleFrameSupport := resolveVideoMiddleFrameSupport(rawVideoProfile)
+	droppedMiddleFrameID := ""
 	if middleFrameSupport == "unsupported" {
+		droppedMiddleFrameID = parameters["videoMiddleFrameNodeId"]
 		delete(parameters, "videoMiddleFrameNodeId")
 		delete(metadata, "videoMiddleFrameTime")
 	}
@@ -141,6 +170,21 @@ func reconcileCanvasVideoTarget(domain Domain, modelKey string, refs []string, g
 					delete(metadata, "videoH3Options")
 				}
 			}
+		}
+	}
+	scenePreset := strings.ToLower(strings.TrimSpace(parameters["videoScenePreset"]))
+	if scenePreset == "" && metadata != nil {
+		if rawPreset, ok := metadata["videoScenePreset"].(string); ok {
+			scenePreset = strings.ToLower(strings.TrimSpace(rawPreset))
+		}
+	}
+	if scenePreset == "" || scenePreset == "none" || (rawVideoProfile != nil && !rawVideoProfile.SupportsScenePreset(scenePreset)) {
+		delete(parameters, "videoScenePreset")
+		delete(metadata, "videoScenePreset")
+	} else {
+		parameters["videoScenePreset"] = scenePreset
+		if metadata != nil {
+			metadata["videoScenePreset"] = scenePreset
 		}
 	}
 	storedOp := strings.TrimSpace(dependencyString(nodeMeta, "videoEditOperation"))
@@ -164,6 +208,16 @@ func reconcileCanvasVideoTarget(domain Domain, modelKey string, refs []string, g
 		case "视频":
 			videoCount++
 		case "音频":
+			audioCount++
+		}
+	}
+	for _, ext := range externalAssets {
+		switch ext.Kind {
+		case "image":
+			imageCount++
+		case "video":
+			videoCount++
+		case "audio":
 			audioCount++
 		}
 	}
@@ -210,7 +264,32 @@ func reconcileCanvasVideoTarget(domain Domain, modelKey string, refs []string, g
 		}
 		metadata["videoEditOperation"] = nextOp
 	}
-	if nextOp == "image_to_video" && !hasExplicitFrame && videoCount == 0 && characterCount == 0 && len(directImageRefIDs) > 0 && len(directImageRefIDs) <= frameMaxImages && audioCount <= frameMaxAudios {
+	if (nextOp == "image_to_video" || (nextOp == "" && supportsImageVideo)) && hasExplicitFrame && (declared || hasContract) {
+		boundFrames := map[string]bool{}
+		for _, key := range []string{"videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
+			if id := strings.TrimSpace(parameters[key]); id != "" {
+				boundFrames[id] = true
+			}
+		}
+		extraVisual := 0
+		for _, id := range directImageRefIDs {
+			if !boundFrames[id] && (droppedMiddleFrameID == "" || id != droppedMiddleFrameID) {
+				extraVisual++
+			}
+		}
+		for _, ext := range externalAssets {
+			if ext.Kind == "image" {
+				extraVisual++
+			}
+		}
+		if characterCount > 0 || extraVisual > 0 {
+			if supportsRefVideo {
+				return nil, InvalidArg("video_frame_reference_conflict", "当前视频节点为首尾帧模式（image_to_video）且已显式指定首/尾帧，但还连接了未绑定为首/尾帧的多余参考图；请断开多余参考连线、将其设为 videoEndFrameNodeId，或改用 videoEditOperation=reference_to_video")
+			}
+			return nil, InvalidArg("video_frame_reference_conflict", "当前视频节点为首尾帧模式（image_to_video）且已显式指定首/尾帧，但还连接了未绑定为首/尾帧的多余参考图；请断开多余参考连线或将其绑定为首/尾帧")
+		}
+	}
+	if nextOp == "image_to_video" && !hasExplicitFrame && videoCount == 0 && characterCount == 0 && len(directImageRefIDs) > 0 && len(directImageRefIDs) == imageCount && len(directImageRefIDs) <= frameMaxImages && audioCount <= frameMaxAudios {
 		parameters["videoStartFrameNodeId"] = directImageRefIDs[0]
 		if frameMaxImages >= 2 && len(directImageRefIDs) == 2 {
 			parameters["videoEndFrameNodeId"] = directImageRefIDs[1]

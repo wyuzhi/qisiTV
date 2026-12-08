@@ -5,8 +5,93 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"regexp"
 	"strings"
 )
+
+var (
+	passthroughMediaSchemePattern = regexp.MustCompile(`^[a-z][a-z0-9+.-]{1,23}$`)
+	passthroughMediaIDPattern     = regexp.MustCompile(`^[A-Za-z0-9._:-]+(?:/[A-Za-z0-9._:-]+)*$`)
+	reservedMediaSchemes          = map[string]struct{}{
+		"http": {}, "https": {}, "file": {}, "data": {}, "blob": {}, "javascript": {},
+		"vbscript": {}, "ftp": {}, "ftps": {}, "ws": {}, "wss": {}, "about": {}, "mailto": {}, "tel": {}, "resource": {},
+	}
+)
+
+func validatePassthroughMediaSchemes(schemes []string) ([]string, error) {
+	if len(schemes) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(schemes))
+	normalized := make([]string, 0, len(schemes))
+	for _, raw := range schemes {
+		scheme := strings.ToLower(strings.TrimSpace(raw))
+		scheme = strings.TrimSuffix(scheme, "://")
+		scheme = strings.TrimSuffix(scheme, ":")
+		if !passthroughMediaSchemePattern.MatchString(scheme) {
+			return nil, fmt.Errorf("invalid passthroughMediaSchemes entry %q", raw)
+		}
+		if _, reserved := reservedMediaSchemes[scheme]; reserved {
+			return nil, fmt.Errorf("passthroughMediaSchemes cannot declare reserved scheme %q", scheme)
+		}
+		if _, dup := seen[scheme]; dup {
+			continue
+		}
+		seen[scheme] = struct{}{}
+		normalized = append(normalized, scheme)
+	}
+	return normalized, nil
+}
+
+// CustomMediaURIScheme returns the lowercase scheme when rawURL uses a custom
+// `<scheme>://...` asset reference (excluding standard web/inline schemes).
+func CustomMediaURIScheme(rawURL string) string {
+	trimmed := strings.TrimSpace(rawURL)
+	idx := strings.Index(trimmed, "://")
+	if idx <= 0 {
+		return ""
+	}
+	scheme := strings.ToLower(trimmed[:idx])
+	if !passthroughMediaSchemePattern.MatchString(scheme) {
+		return ""
+	}
+	if _, reserved := reservedMediaSchemes[scheme]; reserved {
+		return ""
+	}
+	return scheme
+}
+
+// MatchesPassthroughMediaURI validates that rawURL is a safe custom-scheme
+// media identifier (e.g. `asset://asset-123` or `qasset://...`) permitted by
+// the provider's declared PassthroughMediaSchemes.
+func MatchesPassthroughMediaURI(rawURL string, schemes []string) bool {
+	if len(schemes) == 0 {
+		return false
+	}
+	trimmed := strings.TrimSpace(rawURL)
+	if trimmed == "" || len(trimmed) > 512 {
+		return false
+	}
+	scheme := CustomMediaURIScheme(trimmed)
+	if scheme == "" {
+		return false
+	}
+	allowed := false
+	for _, candidate := range schemes {
+		if strings.EqualFold(strings.TrimSpace(candidate), scheme) {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		return false
+	}
+	rest := trimmed[len(scheme)+3:]
+	if rest == "" || strings.Contains(rest, "..") || strings.ContainsAny(rest, " \t\r\n?#@\\") {
+		return false
+	}
+	return passthroughMediaIDPattern.MatchString(rest)
+}
 
 // firstPathJSONValue keeps scalar response fields string-like while allowing
 // providers to return tool arguments as an object instead of a JSON string.

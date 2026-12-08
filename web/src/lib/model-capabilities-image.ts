@@ -43,6 +43,8 @@ export type ImageCapabilityConfig = {
         values: string[];
         default: string;
         allowCustom: boolean;
+        minPixels?: number;
+        maxPixels?: number;
         presets?: ImageResolutionOption[];
     };
     quality: {
@@ -180,7 +182,7 @@ export function defaultImageCapabilityConfig(protocol?: ModelProtocol, model = "
         const presets = derivedPresets.length ? derivedPresets : undefined;
         return {
             references: { promptMaxChars: contract.promptMaxChars, maxImages: contract.maxImages, maxImageBytes: contract.maxImageBytes, maskSupported: false },
-            size: { parameter: "size", values: [...new Set([...Object.keys(contract.sizes), ...(contract.fixedOutputs ? Object.values(contract.sizes) : []), ...(explicitPresets?.flatMap((preset) => [preset.ratio, preset.size]) || [])])], default: "1:1", allowCustom: !explicitPresets?.length && contract.minSide !== contract.maxSide, ...(presets ? { presets } : {}) },
+            size: { parameter: "size", values: [...new Set([...Object.keys(contract.sizes), ...(contract.fixedOutputs ? Object.values(contract.sizes) : []), ...(explicitPresets?.flatMap((preset) => [preset.ratio, preset.size]) || [])])], default: "1:1", allowCustom: !explicitPresets?.length && contract.minSide !== contract.maxSide, ...(contract.maxPixels ? { maxPixels: contract.maxPixels } : {}), ...(presets ? { presets } : {}) },
             quality: { supported: false, values: [], default: "auto" },
             transparentBackground: { supported: false, default: false },
             responseFormat: { supported: Boolean(contract.fixedOutputs) }, outputFormat: { supported: false }, maxOutputs: contract.fixedOutputs || 1, fixedOutputs: contract.fixedOutputs, generationOutputs: "generationOutputs" in contract ? contract.generationOutputs as number[] : undefined,
@@ -337,6 +339,12 @@ export function sanitizeServerImageCapability(value: unknown): ImageCapabilityCo
     if (image.size.parameter !== "none" && (!image.size.default || (!image.size.allowCustom && !image.size.values.includes(image.size.default)))) return null;
     if (image.quality.supported && !image.quality.values.includes(image.quality.default)) return null;
     const cloned = structuredClone(image);
+    if (cloned.size.minPixels !== undefined && (!Number.isFinite(cloned.size.minPixels) || cloned.size.minPixels <= 0)) {
+        delete cloned.size.minPixels;
+    }
+    if (cloned.size.maxPixels !== undefined && (!Number.isFinite(cloned.size.maxPixels) || cloned.size.maxPixels <= 0)) {
+        delete cloned.size.maxPixels;
+    }
     if (cloned.outputFormat.values !== undefined) {
         if (!Array.isArray(cloned.outputFormat.values)) {
             delete cloned.outputFormat.values;
@@ -426,7 +434,10 @@ function imagePresetTierForSelection(profile: ImageCapabilityConfig, size: strin
 
 export function normalizeImageSizeSetting(profile: ImageCapabilityConfig, value?: string) {
     if (profile.size.parameter === "none") return "auto";
-    const candidate = value?.trim() || profile.size.default;
+    let candidate = value?.trim() || profile.size.default;
+    if (candidate.toLowerCase() === "3360x1440" && profile.size.values.includes("3376x1440") && !profile.size.values.includes("3360x1440")) {
+        candidate = "3376x1440";
+    }
     if (profile.size.allowCustom || profile.size.values.includes(candidate)) return candidate;
     return profile.size.default || profile.size.values[0] || "auto";
 }
@@ -437,4 +448,22 @@ export function imageSizeRequest(profile: ImageCapabilityConfig, value?: string)
     const normalized = normalizeImageSizeSetting(profile, value);
     if (!normalized || normalized === "auto") return undefined;
     return { parameter, value: normalized };
+}
+
+/**
+ * 纯参考图转换类图片模型（如一键抠图）：服务端声明不接受尺寸参数且提示词上限为 0、支持参考图输入，
+ * 连接参考图后允许空提示词直接提交。
+ */
+export function imageCapabilityAllowsEmptyPrompt(profile: ImageCapabilityConfig | undefined): boolean {
+    return Boolean(
+        profile &&
+        profile.size.parameter === "none" &&
+        profile.references.maxImages > 0 &&
+        profile.references.promptMaxChars === 0,
+    );
+}
+
+/** 服务端声明为纯参考图转换且支持透明背景输出的图片模型，可用于画布一键「智能抠图」。 */
+export function imageCapabilitySupportsDirectMatting(profile: ImageCapabilityConfig | undefined): boolean {
+    return imageCapabilityAllowsEmptyPrompt(profile) && Boolean(profile?.transparentBackground?.supported);
 }

@@ -23,10 +23,7 @@
 | `model` | string | 是 | `model` | 图片模型 ID。 |
 | `prompt` | string | 是 | `prompt` | 图片提示词。 |
 | `images` | media[] | 否 | `provider image/reference fields` | 参考图或编辑源图，role 由业务层确定。 |
-| `imageCount` | integer | 否 | `n/sample_count` | 输出数量。 |
 | `aspectRatio` | string | 否 | `size/aspect_ratio` | 比例或尺寸，语义按协议说明。 |
-| `resolution` | string | 否 | `resolution/imageSize` | 分辨率档位。 |
-| `quality` | string | 否 | `quality` | 质量档位。 |
 | `providerOptions` | object | 否 | `provider-specific fields` | 插件命名空间内的厂商扩展字段。 |
 
 ## 上游请求模板逐字段清单
@@ -148,32 +145,11 @@ Agent Plan 专属接入：请求路径为 /api/plan/v3/images/generations，必�
             "description": "参考图或编辑源图，role 由业务层确定。"
           },
           {
-            "name": "imageCount",
-            "type": "integer",
-            "required": false,
-            "mapping": "n/sample_count",
-            "description": "输出数量。"
-          },
-          {
             "name": "aspectRatio",
             "type": "string",
             "required": false,
             "mapping": "size/aspect_ratio",
             "description": "比例或尺寸，语义按协议说明。"
-          },
-          {
-            "name": "resolution",
-            "type": "string",
-            "required": false,
-            "mapping": "resolution/imageSize",
-            "description": "分辨率档位。"
-          },
-          {
-            "name": "quality",
-            "type": "string",
-            "required": false,
-            "mapping": "quality",
-            "description": "质量档位。"
           },
           {
             "name": "providerOptions",

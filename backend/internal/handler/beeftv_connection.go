@@ -2,11 +2,14 @@ package handler
 
 import (
 	"errors"
+	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"qisitv/backend/internal/beeftv"
 	"qisitv/backend/internal/kernel"
+	"qisitv/backend/internal/transcription"
 
 	"github.com/gin-gonic/gin"
 )
@@ -37,7 +40,7 @@ func RegisterBeefTVConnectionRoutes(r *gin.RouterGroup, connections beefTVConnec
 			failService(c, kernel.BadAuthRequest(err.Error()))
 			return
 		}
-		ok(c, gin.H{"models": models})
+		ok(c, gin.H{"models": models, "localWhisperConfigured": transcription.LocalWhisperConfigured()})
 	})
 	r.POST("/beeftv/connection/sync", func(c *gin.Context) {
 		if _, err := workspaceForLocalRequest(c, connections); err != nil {
@@ -126,6 +129,30 @@ func RegisterBeefTVConnectionRoutes(r *gin.RouterGroup, connections beefTVConnec
 		}
 		ok(c, result)
 	})
+	r.GET("/beeftv/connection/topup/status", func(c *gin.Context) {
+		if _, err := workspaceForLocalRequest(c, connections); err != nil {
+			fail(c, http.StatusUnauthorized, err)
+			return
+		}
+		if !enforceRateLimit(c, "beeftv-topup-status", 120, time.Minute) {
+			return
+		}
+		connection, err := requestBeefTV(c, connections)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		tradeNo := c.Query("tradeNo")
+		if tradeNo == "" {
+			tradeNo = c.Query("trade_no")
+		}
+		result, err := connection.GetTopUpStatus(c.Request.Context(), tradeNo)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		ok(c, result)
+	})
 	r.POST("/beeftv/connection/topup/reconcile", func(c *gin.Context) {
 		if _, err := workspaceForLocalRequest(c, connections); err != nil {
 			fail(c, http.StatusUnauthorized, err)
@@ -152,6 +179,30 @@ func RegisterBeefTVConnectionRoutes(r *gin.RouterGroup, connections beefTVConnec
 			return
 		}
 		ok(c, result)
+	})
+	r.POST("/beeftv/connection/topup/close-window", func(c *gin.Context) {
+		if _, err := workspaceForLocalRequest(c, connections); err != nil {
+			fail(c, http.StatusUnauthorized, err)
+			return
+		}
+		connection, err := requestBeefTV(c, connections)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		var req struct {
+			TradeNo string `json:"tradeNo"`
+		}
+		if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+			failService(c, kernel.BadAuthRequest("充值订单号格式无效"))
+			return
+		}
+		tradeNo := strings.TrimSpace(req.TradeNo)
+		if tradeNo == "" {
+			ok(c, gin.H{"closed": false})
+			return
+		}
+		ok(c, gin.H{"closed": connection.CloseCheckoutWindow(tradeNo)})
 	})
 	r.POST("/beeftv/connection/start", func(c *gin.Context) {
 		if _, err := workspaceForLocalRequest(c, connections); err != nil {

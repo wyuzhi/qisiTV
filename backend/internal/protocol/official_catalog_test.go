@@ -22,8 +22,8 @@ func TestOfficialProtocolPackagesAreSelfContainedDeclarativePlugins(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) < 60 {
-		t.Fatalf("official protocol packages = %d, want at least 60", len(paths))
+	if len(paths) != 45 {
+		t.Fatalf("official protocol packages = %d, want 45", len(paths))
 	}
 	providerOwners := map[string]string{}
 	for _, path := range paths {
@@ -70,6 +70,10 @@ func TestOfficialProtocolPackagesAreSelfContainedDeclarativePlugins(t *testing.T
 				t.Fatalf("provider id %q is shared by %s and %s", provider.ID, owner, filepath.Base(path))
 			}
 			providerOwners[provider.ID] = filepath.Base(path)
+			if provider.Poll != nil && !OperationReferencesTaskID(provider.Poll) {
+				t.Fatalf("%s provider %s poll operation does not reference taskId: %#v", filepath.Base(path), provider.ID, provider.Poll)
+			}
+			consumed := AnalyzeProviderConsumedInputs(provider)
 			for _, parameter := range provider.Parameters {
 				if strings.TrimSpace(parameter.Name) == "" || strings.TrimSpace(parameter.Type) == "" || strings.TrimSpace(parameter.Mapping) == "" || strings.TrimSpace(parameter.Description) == "" {
 					t.Fatalf("%s provider %s has incomplete parameter documentation: %#v", filepath.Base(path), provider.ID, parameter)
@@ -77,6 +81,7 @@ func TestOfficialProtocolPackagesAreSelfContainedDeclarativePlugins(t *testing.T
 				if !strings.Contains(interfaceDocs, parameter.Name) {
 					t.Fatalf("%s interface documentation is missing provider parameter %q", filepath.Base(path), parameter.Name)
 				}
+				assertDeclaredParameterConsumed(t, filepath.Base(path), provider.ID, parameter, consumed)
 			}
 		}
 	}
@@ -372,6 +377,68 @@ func TestOfficialVideoProfilesPassThroughCustomDuration(t *testing.T) {
 			t.Fatalf("Agnes seconds = %#v, want \"30\"", body["seconds"])
 		}
 	})
+}
+
+func TestOfficialAgnesPackagesSupportProviderPrefixedModelIDs(t *testing.T) {
+	v25 := officialPackageAdapter(t, "agnes-video-25.beeftv-plugin", "agnes-video")
+	for _, tc := range []struct {
+		model      string
+		resolution string
+	}{
+		{model: "agnes-ai/agnes-video-2.5", resolution: "960P"},
+		{model: "agnes-ai/agnes-video-2.5-flash", resolution: "720P"},
+		{model: "Agnes-AI/Agnes-Video-2.5-Flash", resolution: "720P"},
+		{model: "magpie/agnes-ai/agnes-video-2.5", resolution: "720P"},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			create, err := v25.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+				Model: tc.model, Prompt: "prefixed clip", Duration: 5, AspectRatio: "16:9", Resolution: tc.resolution,
+			}})
+			if err != nil {
+				t.Fatalf("BuildCreate(%q) error = %v", tc.model, err)
+			}
+			body := manifestTestBody(t, create)
+			if body["model"] != tc.model {
+				t.Fatalf("create body model = %#v, want %q", body["model"], tc.model)
+			}
+			poll, err := v25.BuildPoll(context.Background(), PollContext{Model: tc.model, TaskID: "video-1"})
+			if err != nil {
+				t.Fatalf("BuildPoll(%q) error = %v", tc.model, err)
+			}
+			if got := poll.Query["model_name"]; len(got) != 1 || got[0] != tc.model {
+				t.Fatalf("poll query model_name = %#v, want [%q]", got, tc.model)
+			}
+		})
+	}
+	if _, err := v25.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+		Model: "agnes-ai/agnes-video-2.5-flash", Prompt: "too high res", Duration: 5, Resolution: "2K",
+	}}); err == nil || !strings.Contains(err.Error(), "720P") {
+		t.Fatalf("prefixed flash 2K error = %v, want 720P rejection", err)
+	}
+	if _, err := v25.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+		Model: "agnes-ai/agnes-video-2.5-flash", Prompt: "no ref video", Duration: 5, Resolution: "720P",
+		Videos: []MediaReference{{URL: "https://cdn.example/ref.mp4"}},
+	}}); err == nil || !strings.Contains(err.Error(), "不支持参考视频") {
+		t.Fatalf("prefixed flash video error = %v, want reference video rejection", err)
+	}
+
+	v20 := officialPackageAdapter(t, "agnes-video-v20.beeftv-plugin", "agnes-video-v20")
+	createV20, err := v20.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+		Model: "agnes-ai/agnes-video-v2.0", Prompt: "prefixed v20", Duration: 5,
+	}})
+	if err != nil {
+		t.Fatalf("v20 BuildCreate() error = %v", err)
+	}
+	if body := manifestTestBody(t, createV20); body["model"] != "agnes-ai/agnes-video-v2.0" {
+		t.Fatalf("v20 create body model = %#v", body["model"])
+	}
+	pollV20, err := v20.BuildPoll(context.Background(), PollContext{Model: "agnes-ai/agnes-video-v2.0", TaskID: "video-2"})
+	if err != nil {
+		t.Fatalf("v20 BuildPoll() error = %v", err)
+	}
+	if got := pollV20.Query["model_name"]; len(got) != 1 || got[0] != "agnes-ai/agnes-video-v2.0" {
+		t.Fatalf("v20 poll query model_name = %#v", got)
+	}
 }
 
 func TestNewAPIChannel1AddsSeedanceContentAliasAndParsesDataURL(t *testing.T) {

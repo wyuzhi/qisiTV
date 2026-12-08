@@ -1,4 +1,4 @@
-import { isDesktopShellOrigin } from "@/lib/desktop-shell";
+import { isManagedDesktopWindowOrigin } from "@/lib/desktop-shell";
 import { isLocalRuntimeMode, isNativeDesktopRuntime } from "@/lib/runtime-mode";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
 import { resourceIdFromStorageKey } from "@/services/api/resources";
@@ -24,7 +24,7 @@ export function usesNativeLocalResourceStore() {
  */
 export function usesSingleSourceLocalPersistence(): boolean {
     if (typeof window === "undefined" || usesBrowserLocalResourceStore()) return false;
-    return isDesktopShellOrigin(window.location) || isEmbeddedRuntime();
+    return isManagedDesktopWindowOrigin(window.location) || isEmbeddedRuntime();
 }
 
 const WORKSPACE_MEDIA_KINDS = new Set(["image", "video", "audio", "model"]);

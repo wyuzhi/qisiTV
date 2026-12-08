@@ -33,9 +33,9 @@ func DefaultNamespaces() []Namespace {
 		},
 		{
 			Name:         "media",
-			Aliases:      []string{"媒体", "审片", "抽帧", "音画分离", "超分", "去字幕", "去水印", "擦除"},
-			Description:  "抽首尾帧建图节点、音画分离、超分/智能擦除与媒体审片检测",
-			Instructions: "做高潮镜双向接镜时用 canvas.video.extract_frames(preset=\"first_last\") 一步提取首尾帧图片节点；审片先查 media.overview 取 version，再按需选 frames/audio/video 或 media.review；画质超分用 canvas.media.upscale，去字幕/去水印/隐私打码用 canvas.video.smart_erase（可先传 estimateOnly:true 免费估价）。",
+			Aliases:      []string{"媒体", "审片", "抽帧", "拆图", "宫格", "音画分离", "合规标识", "AI标识", "超分", "去字幕", "去水印", "擦除"},
+			Description:  "抽首尾帧建图节点、宫格拆图、音画分离、合规标识角标、超分/智能擦除与媒体审片检测",
+			Instructions: "做高潮镜双向接镜时用 canvas.video.extract_frames(preset=\"first_last\") 一步提取首尾帧图片节点；把 2×2/3×3 宫格拼图或角色三视图免费拆成单格独立图片用 canvas.image.split_grid；免费给视频加「AI生成」等合规角标用 canvas.video.add_label；审片先查 media.overview 取 version，再按需选 frames/audio/video 或 media.review；画质超分用 canvas.media.upscale，去字幕/去水印/隐私打码用 canvas.video.smart_erase（可先传 estimateOnly:true 免费估价）。",
 		},
 		{
 			Name:         "timeline",
@@ -45,15 +45,15 @@ func DefaultNamespaces() []Namespace {
 		},
 		{
 			Name:         "library",
-			Aliases:      []string{"素材库", "项目", "角色", "风格", "文件"},
-			Description:  "素材/项目检索、创作设定集与本地文档读写导出",
-			Instructions: "优先复用已有素材与角色设定，通过 asset.list/asset.get 核对后再绑定到参考节点；长文档用 file.read 分页读取，结构化文字产物可用 file.export 保存下载卡。",
+			Aliases:      []string{"素材库", "项目", "角色", "主体卡", "场景卡", "道具卡", "风格", "文件"},
+			Description:  "素材/主体卡管理、项目检索、创作设定集与本地文档读写导出",
+			Instructions: "创建或更新角色/场景/道具设定优先用 asset.entity.upsert（支持直接 placeOnCanvas 放上画布），而非建普通文本节点；已有素材通过 asset.list/asset.get 核对后再绑定到参考节点；长文档用 file.read 分页读取，结构化文字产物可用 file.export 保存下载卡。",
 		},
 		{
 			Name:         "workspace",
-			Aliases:      []string{"工作区", "技能", "插件", "渠道", "联网搜索", "网页", "工作流", "底层接口"},
-			Description:  "联网搜索与网页读取、第三方 API 渠道与协议插件配置、技能与插件市场及底层业务接口",
-			Instructions: "联网检索用 web.search，读取公开文档链接用 web.fetch；配置第三方 API 先读文档并查 workspace.channel.list / workspace.channel.probe，再用 workspace.channel.upsert；全新私有协议先用 plugin.protocol.validate / plugin.protocol.try 离线试跑再调用 plugin.protocol.install；装市场/GitHub 技能与插件调用 skill.market.install / skill.github.install / plugin.install。",
+			Aliases:      []string{"工作区", "设置", "偏好", "自动下载", "声音", "提示音", "铃声", "外观", "主题", "代理", "存储", "技能", "插件", "渠道", "联网搜索", "网页", "工作流", "底层接口"},
+			Description:  "工作区设置与偏好、联网搜索与网页读取、第三方 API 渠道与协议插件配置、技能与插件市场及底层业务接口",
+			Instructions: "查询或修改自动下载、视频默认声音、外观主题、完成提示音与提示音样式、画布交互偏好、默认模型、单画布容量上限或网络代理用 workspace.settings.get / workspace.settings.update；联网检索用 web.search，读取公开文档链接用 web.fetch；配置第三方 API 先读文档并查 workspace.channel.list / workspace.channel.probe，再用 workspace.channel.upsert；全新私有协议先用 plugin.protocol.validate / plugin.protocol.try 离线试跑再调用 plugin.protocol.install；装市场/GitHub 技能与插件调用 skill.market.install / skill.github.install / plugin.install。",
 		},
 	}
 }
@@ -68,13 +68,14 @@ func CategoryForOp(id string) string {
 		strings.HasPrefix(id, "canvas.generation.") || strings.HasPrefix(id, "task."):
 		return "generate"
 	case id == "canvas.video.extract_frames" || id == "canvas.video.separate_audio" ||
+		id == "canvas.video.add_label" || id == "canvas.image.split_grid" ||
 		id == "canvas.media.upscale" || id == "canvas.video.smart_erase" ||
 		strings.HasPrefix(id, "media."):
 		return "media"
 	case strings.HasPrefix(id, "canvas.timeline.") || id == "canvas.project.export":
 		return "timeline"
 	case strings.HasPrefix(id, "asset.") || strings.HasPrefix(id, "project.") ||
-		strings.HasPrefix(id, "file."):
+		strings.HasPrefix(id, "file.") || strings.HasPrefix(id, "localmount."):
 		return "library"
 	case strings.HasPrefix(id, "skill.") || strings.HasPrefix(id, "business.") ||
 		strings.HasPrefix(id, "conversation.") || strings.HasPrefix(id, "web.") ||
@@ -103,8 +104,9 @@ func CategoryForBusinessPath(p string) string {
 	case strings.HasPrefix(p, "/canvas-projects") || strings.HasPrefix(p, "/canvas-folders"):
 		return "canvas"
 	case strings.HasPrefix(p, "/assets") || strings.HasPrefix(p, "/asset-folders") || strings.HasPrefix(p, "/resources") ||
+		strings.HasPrefix(p, "/local-mounts") ||
 		strings.HasPrefix(p, "/projects") || strings.HasPrefix(p, "/project-folders") ||
-		strings.HasPrefix(p, "/voice-profiles") || strings.HasPrefix(p, "/style-profiles") ||
+		strings.HasPrefix(p, "/voice-profiles") ||
 		strings.HasPrefix(p, "/creation-conversations"):
 		return "library"
 	default:

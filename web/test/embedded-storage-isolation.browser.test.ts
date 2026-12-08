@@ -7,12 +7,15 @@ let server: ReturnType<typeof Bun.serve>;
 
 beforeAll(async () => {
     const stubs: Record<string, string> = {
-        "@/services/desktop-runtime": "export async function bootstrapDesktopRuntime() {}",
+        "@/services/desktop-runtime": "export async function bootstrapDesktopRuntime() {}\nexport function getDesktopAppBinding() { return undefined; }",
         "@/services/api/workspace": `export async function getWorkspaceBootstrap() {
             window.bootstrapRequested = true;
             if (window.settings.hold) await new Promise(resolve => { window.releaseBootstrap = resolve; });
             if (window.settings.fail) throw new Error("Workspace unavailable");
             return { workspace: { id: window.settings.id } };
+        }
+        export async function recoverCorruptLocalModelConfig() {
+            return { recovered: false, quarantinedPaths: [] };
         }`,
         "@/services/local-workspace-repository": "export async function hydrateLocalCanvasProjectsFromBackend() {}",
         "@/services/appearance-bootstrap": "export async function bootstrapAppearance() {}",

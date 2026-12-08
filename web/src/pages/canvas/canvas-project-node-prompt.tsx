@@ -1,11 +1,23 @@
 import { useMemo, useRef } from "react";
 import { CanvasConfigComposer } from "@/components/canvas/canvas-config-composer";
+import { resolveCanvasNodeGenerationPreview } from "@/components/canvas/canvas-node-generation";
 import { CanvasNodePromptPanel } from "@/components/canvas/canvas-node-prompt-panel";
+import {
+    buildAudioStemSeparationSubmitOptions,
+    buildAudioVideoTranslationSubmitOptions,
+    isAudioNodeVideoTranslationMode,
+    resolveEffectiveAudioNodeState,
+} from "@/lib/audio-mode-bundle";
+import { buildGenerationConfig } from "@/lib/canvas/canvas-generation-config";
+import { canGenerateMediaInPlace } from "@/lib/canvas/canvas-generation-layout";
 import { buildCanvasResourceReferences, isCanvasTextResourceNode, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { isCanvasNodeGenerating } from "@/lib/canvas/canvas-node-task-state";
 import type { CanvasPageUiStoreHook } from "@/stores/canvas/use-canvas-page-ui-store";
+import { useAssetStore } from "@/stores/use-asset-store";
+import { useEffectiveConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import type { useCanvasDocumentState } from "./use-canvas-document-state";
+import type { useCanvasMediaTools } from "./use-canvas-media-tools";
 import type { useCanvasProjectDialogs } from "./use-canvas-project-dialogs";
 import type { useCanvasRenderModel } from "./use-canvas-render-model";
 import type { useCanvasGenerationOrchestration } from "./use-canvas-generation-orchestration";
@@ -25,6 +37,7 @@ type Props = {
     renderModel: ReturnType<typeof useCanvasRenderModel>;
     generation: ReturnType<typeof useCanvasGenerationOrchestration>;
     nodeEditor: ReturnType<typeof useCanvasNodeEditor>;
+    mediaTools?: ReturnType<typeof useCanvasMediaTools>;
     pageUi: CanvasPageUiStoreHook;
     referenceActions: ReturnType<typeof useCanvasNodeReferences>;
     onFocusNode: (id: string) => void;
@@ -33,9 +46,10 @@ type Props = {
 };
 
 export function CanvasProjectNodePrompt({ node: panelNode, projectId, videoModel, document, dialogs,
-    renderModel, generation, nodeEditor, pageUi, referenceActions, onFocusNode: focusCanvasNode,
+    renderModel, generation, nodeEditor, mediaTools, pageUi, referenceActions, onFocusNode: focusCanvasNode,
     onCreateReplacement: createGenerationReplacement, onNodeMouseDown: handleNodeMouseDown,
 }: Props) {
+    const effectiveConfig = useEffectiveConfig();
     const { connections, nodesRef, connectionsRef } = document;
     const { configInputsById, mentionReferencesByNodeId, semanticNodes, skillMentionReferences } = renderModel;
     const { handleConfigNodeChange, handleNodePromptChange } = nodeEditor;
@@ -96,7 +110,94 @@ export function CanvasProjectNodePrompt({ node: panelNode, projectId, videoModel
             onAddReference={referenceActions.addTextReference}
             onPromptChange={handleNodePromptChange}
             onConfigChange={handleConfigNodeChange}
-            onGenerate={(id, mode, prompt) => handleGenerateNode(id, mode, prompt, { rememberVideoDefaults: true })}
+            onGenerate={(id, mode, prompt) => {
+                if (mode === "audio" && mediaTools) {
+                    const liveNode = nodesRef.current.find((item) => item.id === id) ?? panelNode;
+                    const assets = useAssetStore.getState().assets;
+                    const effectivePrompt = isAudioNodeVideoTranslationMode(effectiveConfig, liveNode) ? "" : prompt;
+                    const preview = resolveCanvasNodeGenerationPreview(
+                        liveNode,
+                        "audio",
+                        effectivePrompt,
+                        nodesRef.current,
+                        connectionsRef.current,
+                        assets,
+                    );
+                    const nodeConfig = buildGenerationConfig(effectiveConfig, liveNode, "audio");
+                    const audioState = resolveEffectiveAudioNodeState({
+                        config: effectiveConfig,
+                        modelOption: nodeConfig.model,
+                        node: liveNode,
+                        inputSummary: preview.inputSummary,
+                        referenceVideos: preview.referenceVideos,
+                        referenceAudios: preview.referenceAudios,
+                    });
+                    if (audioState.effectiveOperation === "stem_separation" && !audioState.compatibilityError) {
+                        const refAudio = preview.referenceAudios[0];
+                        const refVideo = !refAudio ? preview.referenceVideos[0] : undefined;
+                        if (refAudio || refVideo) {
+                            const stemOpts = buildAudioStemSeparationSubmitOptions({
+                                node: liveNode,
+                                nodeConfig,
+                                capability: audioState.effectiveCapability,
+                                modelOption: audioState.effectiveModelOption,
+                                prompt: effectivePrompt,
+                            });
+                            if (refAudio) {
+                                const audioSourceId = refAudio.sourceNodeId || refAudio.id;
+                                const sourceNode = audioSourceId
+                                    ? nodesRef.current.find((item) => item.id === audioSourceId && item.type === CanvasNodeType.Audio)
+                                    : undefined;
+                                void mediaTools.submitAudioStemSeparation(
+                                    sourceNode ?? liveNode,
+                                    stemOpts,
+                                    {
+                                        reuseTargetNodeId: canGenerateMediaInPlace(liveNode, CanvasNodeType.Audio) ? liveNode.id : undefined,
+                                        sourceAudioOverride: sourceNode ? undefined : refAudio,
+                                        persistedBaseModel: nodeConfig.model,
+                                    },
+                                );
+                                return;
+                            }
+                            if (refVideo) {
+                                const sourceNode = nodesRef.current.find((item) => item.id === refVideo.id && item.type === CanvasNodeType.Video);
+                                void mediaTools.submitAudioStemSeparation(
+                                    sourceNode ?? liveNode,
+                                    stemOpts,
+                                    {
+                                        reuseTargetNodeId: canGenerateMediaInPlace(liveNode, CanvasNodeType.Audio) ? liveNode.id : undefined,
+                                        sourceVideoOverride: sourceNode ? undefined : refVideo,
+                                        persistedBaseModel: nodeConfig.model,
+                                    },
+                                );
+                                return;
+                            }
+                        }
+                    }
+                    if (audioState.effectiveOperation === "video_translation" && !audioState.compatibilityError) {
+                        const refVideo = preview.referenceVideos[0];
+                        if (refVideo) {
+                            const sourceNode = nodesRef.current.find((item) => item.id === refVideo.id);
+                            void mediaTools.submitVideoTranslation(
+                                sourceNode ?? liveNode,
+                                buildAudioVideoTranslationSubmitOptions({
+                                    node: liveNode,
+                                    nodeConfig,
+                                    capability: audioState.effectiveCapability,
+                                    modelOption: audioState.effectiveModelOption,
+                                }),
+                                {
+                                    companionAudioTargetNodeId: canGenerateMediaInPlace(liveNode, CanvasNodeType.Audio) ? liveNode.id : undefined,
+                                    sourceVideoOverride: sourceNode ? undefined : refVideo,
+                                    persistedBaseModel: nodeConfig.model,
+                                },
+                            );
+                            return;
+                        }
+                    }
+                }
+                handleGenerateNode(id, mode, prompt, { rememberVideoDefaults: true });
+            }}
             onOpenGenerationHistory={() => setGenerationHistoryOpen(true)}
             onCreateGenerationReplacement={createGenerationReplacement}
             onRemoveReference={handleRemoveNodeReference}

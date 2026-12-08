@@ -48,7 +48,7 @@
 
 ```json
 {
-  "apiVersion": "beeftv.plugin/v3",
+  "apiVersion": "qisitv.plugin/v3",
   "id": "vllm-omni-videos",
   "name": "vLLM-Omni Videos · multipart",
   "version": "1.0.0",

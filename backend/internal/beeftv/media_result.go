@@ -302,14 +302,84 @@ func (c *MediaClient) Result(ctx context.Context, task MediaTask, legacy bool) (
 	return result, nil
 }
 
-// Videos, speech and upscale return one owned storage URL. Local delivery owns
-// downloading it; control-plane queries never proxy the media bytes.
+// Videos, speech and upscale return owned storage URLs (including multi-stem
+// audio outputs and translated video + companion dubbed audio). Local delivery
+// owns downloading them; control-plane queries never proxy the media bytes.
 func (c *MediaClient) singleMediaResult(ctx context.Context, task MediaTask) (map[string]any, error) {
 	if task.TaskID != "" {
 		c.LastTaskID = task.TaskID
 	}
 	if task.MediaType != "video" && task.MediaType != "audio" && task.MediaType != "upscale" {
 		return nil, errors.New("媒体任务类型不受支持")
+	}
+	if len(task.Outputs) == 0 {
+		return nil, errors.New("媒体任务未返回可保存的结果")
+	}
+	buildItem := func(output MediaOutput) (map[string]any, error) {
+		if err := c.validURLContext(ctx, output.URL); err != nil {
+			return nil, err
+		}
+		item := map[string]any{"url": output.URL}
+		for key, value := range output.Metadata {
+			if key != "url" && key != "dataUrl" && key != "resourceId" && key != "storageKey" {
+				item[key] = value
+			}
+		}
+		resolvedMime := strings.TrimSpace(output.Mime)
+		if resolvedMime == "" {
+			for _, key := range []string{"mimeType", "mime_type", "mime", "content_type"} {
+				if raw, ok := output.Metadata[key].(string); ok && strings.TrimSpace(raw) != "" {
+					resolvedMime = strings.TrimSpace(raw)
+					break
+				}
+			}
+		}
+		if resolvedMime != "" {
+			item["mimeType"] = resolvedMime
+		}
+		return item, nil
+	}
+	attachMetaAndUsage := func(result map[string]any) (map[string]any, error) {
+		if len(task.Metadata) > 0 {
+			result["metadata"] = task.Metadata
+		}
+		if len(task.Usage) > 0 && string(task.Usage) != "null" {
+			var usage any
+			if err := json.Unmarshal(task.Usage, &usage); err != nil {
+				return nil, err
+			}
+			result["usage"] = usage
+		}
+		return result, nil
+	}
+	// Multi-stem audio (e.g. stem-separation) returns >=1 audio outputs with stem metadata.
+	if task.MediaType == "audio" && (len(task.Outputs) > 1 || (len(task.Outputs) == 1 && task.Outputs[0].Metadata["stem_type"] != nil)) {
+		items := make([]map[string]any, 0, len(task.Outputs))
+		for _, output := range task.Outputs {
+			if output.Kind != "audio" {
+				return nil, errors.New("媒体结果类型不匹配")
+			}
+			item, err := buildItem(output)
+			if err != nil {
+				return nil, err
+			}
+			items = append(items, item)
+		}
+		result := map[string]any{"mode": "audio", "audio": items[0], "audios": items}
+		return attachMetaAndUsage(result)
+	}
+	// Video translation returns primary video plus optional companion dubbed audio.
+	if task.MediaType == "video" && len(task.Outputs) == 2 && task.Outputs[0].Kind == "video" && task.Outputs[1].Kind == "audio" {
+		videoItem, err := buildItem(task.Outputs[0])
+		if err != nil {
+			return nil, err
+		}
+		audioItem, err := buildItem(task.Outputs[1])
+		if err != nil {
+			return nil, err
+		}
+		result := map[string]any{"mode": "video", "video": videoItem, "audio": audioItem}
+		return attachMetaAndUsage(result)
 	}
 	if len(task.Outputs) != 1 {
 		return nil, errors.New("媒体任务未返回唯一可保存的结果")
@@ -325,14 +395,9 @@ func (c *MediaClient) singleMediaResult(ctx context.Context, task MediaTask) (ma
 	} else if output.Kind != task.MediaType {
 		return nil, errors.New("媒体结果类型不匹配")
 	}
-	if err := c.validURLContext(ctx, output.URL); err != nil {
+	item, err := buildItem(output)
+	if err != nil {
 		return nil, err
-	}
-	item := map[string]any{"url": output.URL}
-	for key, value := range output.Metadata {
-		if key != "url" && key != "dataUrl" && key != "resourceId" && key != "storageKey" {
-			item[key] = value
-		}
 	}
 	result := map[string]any{"mode": output.Kind}
 	if output.Kind == "image" {
@@ -340,17 +405,7 @@ func (c *MediaClient) singleMediaResult(ctx context.Context, task MediaTask) (ma
 	} else {
 		result[output.Kind] = item
 	}
-	if len(task.Metadata) > 0 {
-		result["metadata"] = task.Metadata
-	}
-	if len(task.Usage) > 0 && string(task.Usage) != "null" {
-		var usage any
-		if err := json.Unmarshal(task.Usage, &usage); err != nil {
-			return nil, err
-		}
-		result["usage"] = usage
-	}
-	return result, nil
+	return attachMetaAndUsage(result)
 }
 
 func isSVGImageBytes(data []byte) bool {

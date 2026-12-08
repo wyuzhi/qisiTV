@@ -1,6 +1,7 @@
 /* 创作入口与空间导航在同一块画布上，避免视觉断层。 */
 
 .director-sequencer {
+    --scrollbar-ink: var(--director-dock-fg-strong);
     position: relative;
     color: rgba(255, 255, 255, 0.86);
     font-size: var(--fs-caption);

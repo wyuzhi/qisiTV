@@ -1,0 +1,127 @@
+.canvas-agent-follow-hud-anchor {
+    position: absolute;
+    top: 64px;
+    left: 0;
+    right: 0;
+    display: flex;
+    justify-content: center;
+    padding: 0 16px;
+    pointer-events: none;
+    z-index: var(--z-toolbar);
+}
+
+.canvas-agent-follow-hud {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: min(560px, 100%);
+    padding: 5px 6px 5px 12px;
+    border-radius: var(--r-full);
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--bg-secondary) 86%, transparent);
+    color: var(--user-ink);
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--user-ink) 10%, transparent);
+    backdrop-filter: blur(16px);
+    pointer-events: auto;
+    font-size: 12px;
+    line-height: 18px;
+}
+
+.dark .canvas-agent-follow-hud {
+    background: color-mix(in srgb, var(--card) 86%, transparent);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.36);
+}
+
+.canvas-agent-follow-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: var(--r-full);
+    background: var(--cn-active-stroke, var(--ring));
+    flex-shrink: 0;
+}
+
+.canvas-agent-follow-dot[data-state="working"] {
+    animation: canvas-agent-follow-dot-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes canvas-agent-follow-dot-pulse {
+    0%, 100% {
+        opacity: 1;
+        transform: scale(1);
+    }
+    50% {
+        opacity: 0.45;
+        transform: scale(0.84);
+    }
+}
+
+.canvas-agent-follow-summary {
+    display: inline-flex;
+    align-items: center;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 500;
+    text-align: left;
+    cursor: default;
+}
+
+.canvas-agent-follow-summary[data-clickable="true"] {
+    cursor: pointer;
+}
+
+.canvas-agent-follow-summary[data-clickable="true"]:hover {
+    opacity: 0.78;
+}
+
+.canvas-agent-follow-summary-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.canvas-agent-follow-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 9px;
+    border-radius: var(--r-full);
+    border: 1px solid var(--border);
+    background: var(--surface-hover);
+    color: var(--user-ink);
+    font-size: 12px;
+    font-weight: 550;
+    line-height: 18px;
+    white-space: nowrap;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.canvas-agent-follow-toggle:hover {
+    opacity: 0.85;
+}
+
+.canvas-agent-follow-toggle[data-state="following"] {
+    border-color: color-mix(in srgb, var(--cn-active-stroke, var(--ring)) 42%, var(--border));
+}
+
+.canvas-agent-follow-toggle[data-state="paused"] {
+    color: var(--user-ink-muted);
+    background: transparent;
+}
+
+.canvas-agent-follow-hud button:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .canvas-agent-follow-dot[data-state="working"] {
+        animation: none;
+    }
+}

@@ -2,9 +2,13 @@ import { ensureAgentUiSession } from "@/services/api/agent-assistant";
 import { http } from "@/services/api/request";
 
 export type AssistantMcpTransport = "stdio" | "http";
+export type AssistantMcpApprovalPolicy = "ask_writes" | "ask_all" | "trust";
 
 export type AssistantMcpServerView = {
     name: string;
+    description?: string;
+    approvalPolicy?: AssistantMcpApprovalPolicy;
+    readOnlyTools?: string[];
     transport: AssistantMcpTransport;
     enabled: boolean;
     command?: string;
@@ -23,6 +27,7 @@ export type AssistantMcpRuntimeTool = {
     toolName: string;
     description?: string;
     readOnly?: boolean;
+    requiresApproval?: boolean;
 };
 
 export type AssistantMcpRuntimeStatus = {
@@ -43,6 +48,9 @@ export type AssistantMcpListResponse = {
 
 export type AssistantMcpUpsertInput = {
     name: string;
+    description?: string;
+    approvalPolicy?: AssistantMcpApprovalPolicy;
+    readOnlyTools?: string[];
     transport?: AssistantMcpTransport;
     enabled?: boolean;
     command?: string;
@@ -66,10 +74,15 @@ export type AssistantMcpTestResult = {
     error?: string | null;
 };
 
-async function headers(signal?: AbortSignal) {
+const MCP_SAVE_TIMEOUT_MS = 30_000;
+const MCP_RELOAD_TIMEOUT_MS = 35_000;
+const MCP_TEST_TIMEOUT_MS = 95_000;
+
+async function headers(signal?: AbortSignal, timeout?: number) {
     return {
         headers: { "X-Beeftv-Ui-Session": await ensureAgentUiSession() },
         signal,
+        ...(timeout ? { timeout } : {}),
     };
 }
 
@@ -81,7 +94,7 @@ export async function saveAssistantMcpServer(input: AssistantMcpUpsertInput) {
     return http.put<{ server: AssistantMcpServerView }>(
         `/assistant/mcp-servers/${encodeURIComponent(input.name)}`,
         input,
-        await headers(),
+        await headers(undefined, MCP_SAVE_TIMEOUT_MS),
     );
 }
 
@@ -104,7 +117,7 @@ export async function testAssistantMcpServer(name: string) {
     return http.post<AssistantMcpTestResult>(
         `/assistant/mcp-servers/${encodeURIComponent(name)}/test`,
         {},
-        await headers(),
+        await headers(undefined, MCP_TEST_TIMEOUT_MS),
     );
 }
 
@@ -112,6 +125,6 @@ export async function reloadAssistantMcpServers() {
     return http.post<{ ok: boolean; servers: AssistantMcpRuntimeStatus[] }>(
         "/assistant/mcp-servers/reload",
         {},
-        await headers(),
+        await headers(undefined, MCP_RELOAD_TIMEOUT_MS),
     );
 }

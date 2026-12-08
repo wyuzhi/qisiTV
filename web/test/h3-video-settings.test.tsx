@@ -19,10 +19,15 @@ function renderDuration(seconds: string, continuous: boolean) {
 test("shared video settings show a saved H3 fractional duration until the user selects a whole second", () => {
     for (const seconds of ["0.925", "10.92"]) {
         const html = renderDuration(seconds, true);
-        expect(html).toContain(`aria-valuetext="${seconds} 秒"`);
-        expect(html).toContain('min="1"');
-        expect(html).toContain('step="1"');
-        expect(html).not.toContain('type="number"');
+        const inputs = html.match(/<input\b[^>]*>/g) ?? [];
+        const duration = inputs.find((input) => input.includes('aria-label="视频时长（秒）"'));
+        expect(duration).toContain(`aria-valuetext="${seconds} 秒"`);
+        expect(duration).toContain('type="range"');
+        expect(duration).toContain('min="1"');
+        expect(duration).toContain('step="1"');
+        expect(inputs.filter((input) => input.includes('type="number"'))).toEqual([
+            expect.stringContaining('aria-label="自定义生成条数"'),
+        ]);
     }
 });
 

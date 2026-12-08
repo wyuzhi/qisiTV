@@ -20,6 +20,7 @@ type AssistantScope struct {
 	AssetIDs       map[string]bool
 	CanvasIDs      map[string]bool
 	ResourceIDs    map[string]bool
+	ExternalAssets map[string]assistantturns.ExternalAssetRef
 	TaskIDs        map[string]bool
 	// SkillPins holds exact pin identities selected in this round or in an
 	// earlier round of the same conversation; a loaded skill stays readable.
@@ -77,6 +78,9 @@ func (s *AssistantScope) Allows(op *operations.Op, params json.RawMessage) error
 	if assistantturns.Mode(s.PermissionMode) != assistantturns.PermissionCanvas && op.ID != "skill.get" && op.ID != "skill.file" && op.ID != "skill.catalog" && op.ID != "skill.script.run" {
 		return nil
 	}
+	if op.ID == "localmount.materialize" {
+		return nil
+	}
 	if !op.ReadOnly && op.Scope == operations.ScopeCanvas && op.ID != "skill.script.run" {
 		if args.CanvasID == s.CanvasID {
 			return nil
@@ -84,7 +88,7 @@ func (s *AssistantScope) Allows(op *operations.Op, params json.RawMessage) error
 		return denied("只能修改当前画布")
 	}
 	switch op.ID {
-	case "model.catalog", "asset.list", "canvas.search", "generation.estimate":
+	case "model.catalog", "asset.list", "canvas.search", "generation.estimate", "localmount.list", "localmount.items":
 		return nil
 	case "project.media.search", "project.canvas.search":
 		if args.CanvasID == s.CanvasID {
@@ -101,6 +105,7 @@ func (s *AssistantScope) Allows(op *operations.Op, params json.RawMessage) error
 	case "web.search", "web.fetch",
 		"workspace.channel.list", "workspace.channel.probe", "workspace.channel.upsert",
 		"workspace.web_search.configure",
+		"workspace.settings.get", "workspace.settings.update",
 		"plugin.catalog", "plugin.market.search", "plugin.protocol.validate", "plugin.protocol.try", "plugin.protocol.install", "plugin.install",
 		"skill.market.install", "skill.github.install":
 		return nil
@@ -202,6 +207,31 @@ func (s *AssistantScope) canvasAllowed(canvasID string) bool {
 
 func (s *AssistantScope) projectReferenceAllowed(kind, id string) bool {
 	return id != "" && s.ProjectReference != nil && s.ProjectReference(kind, id) == nil
+}
+
+// ExternalAsset resolves a Go-validated external plugin asset attached in this
+// turn or an earlier turn of the same session. Accepts either canonical
+// `external:<source>:<id>` or bare `<source>:<id>`.
+func (s *AssistantScope) ExternalAsset(id string) (assistantturns.ExternalAssetRef, bool) {
+	if s == nil || len(s.ExternalAssets) == 0 {
+		return assistantturns.ExternalAssetRef{}, false
+	}
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" {
+		return assistantturns.ExternalAssetRef{}, false
+	}
+	if ref, ok := s.ExternalAssets[trimmed]; ok {
+		return ref, true
+	}
+	canonical := trimmed
+	if !strings.HasPrefix(canonical, "external:") {
+		canonical = "external:" + canonical
+	}
+	if ref, ok := s.ExternalAssets[canonical]; ok {
+		return ref, true
+	}
+	ref, ok := s.ExternalAssets[strings.TrimPrefix(trimmed, "external:")]
+	return ref, ok
 }
 
 func denied(message string) *Error {

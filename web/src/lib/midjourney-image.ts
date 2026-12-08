@@ -122,12 +122,20 @@ export function stripUnsupportedMidjourneyFlags(prompt = ""): string {
         .trim();
 }
 
+function normalizeMidjourneySizeLookup(size: string, presets: readonly MidjourneySizePreset[]): string {
+    const normalized = size.trim().toLowerCase();
+    if (normalized === "3360x1440" && presets.some((p) => p.size.toLowerCase() === "3376x1440") && !presets.some((p) => p.size.toLowerCase() === "3360x1440")) {
+        return "3376x1440";
+    }
+    return normalized;
+}
+
 export function resolveMidjourneyEffectiveSize(prompt: string, currentSize: string, presets: readonly MidjourneySizePreset[] = []): string | undefined {
     const parsed = parseMidjourneyPrompt(prompt);
     if (!parsed.ratio && !parsed.hd) return undefined;
     if (!presets.length) return parsed.hd ? "2K" : undefined;
 
-    const normalizedCurrent = currentSize.trim().toLowerCase();
+    const normalizedCurrent = normalizeMidjourneySizeLookup(currentSize, presets);
     const currentPreset = presets.find((p) => p.size.toLowerCase() === normalizedCurrent || p.ratio.toLowerCase() === normalizedCurrent);
     const targetRatio = parsed.ratio || currentPreset?.ratio || "1:1";
     const targetTier = parsed.hd ? "2k" : (currentPreset?.tier || "1k").toLowerCase();
@@ -153,7 +161,7 @@ export function syncMidjourneySizeFromPromptChange(
     const next = parseMidjourneyPrompt(nextPrompt);
     if (prev.ratio === next.ratio && prev.hd === next.hd) return undefined;
 
-    const normalizedCurrent = currentSize.trim().toLowerCase();
+    const normalizedCurrent = normalizeMidjourneySizeLookup(currentSize, presets);
     const currentPreset = presets.find((p) => p.size.toLowerCase() === normalizedCurrent || p.ratio.toLowerCase() === normalizedCurrent);
     const targetRatio = next.ratio || currentPreset?.ratio || "1:1";
     const targetTier = next.hd

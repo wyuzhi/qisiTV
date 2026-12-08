@@ -11,7 +11,10 @@ const ready = new Promise<void>((resolve) => { applicationReady = resolve; });
 mock.module("@fontsource-variable/inter", () => ({}));
 mock.module("@fontsource-variable/jetbrains-mono", () => ({}));
 mock.module("@/services/diagnostics/browser-environment", () => ({ browserCapabilities: () => ({ secureRandom: true, structuredClone: true, indexedDB: true }) }));
-mock.module("@/services/desktop-runtime", () => ({ bootstrapDesktopRuntime: async () => { calls.push("runtime"); } }));
+mock.module("@/services/desktop-runtime", () => ({
+    bootstrapDesktopRuntime: async () => { calls.push("runtime"); },
+    getDesktopAppBinding: () => undefined,
+}));
 mock.module("@/services/api/workspace", () => ({ getWorkspaceBootstrap: async () => { calls.push("workspace"); return { workspace: { id: "embedded-workspace" } }; } }));
 mock.module("@/stores/canvas/use-canvas-store", () => ({
     useCanvasStore: { persist: { rehydrate: async () => { calls.push("cache-start"); markCacheStarted(); await cacheReady; calls.push("cache-end"); } } },

@@ -24,7 +24,7 @@ func RegisterAssistantMCPRoutes(
 	r gin.IRouter,
 	svc ownerCredentialDirs,
 	host *assistantruntime.Host,
-	guard func(*gin.Context, bool) bool,
+	requireUI func(*gin.Context) bool,
 ) {
 	var store *assistantmcp.Store
 	if !isNilService(svc) {
@@ -86,7 +86,7 @@ func RegisterAssistantMCPRoutes(
 
 	// UI endpoint: list configured servers (redacted) + best-effort live status from host.
 	r.GET("/assistant/mcp-servers", func(c *gin.Context) {
-		if !guard(c, false) || !requireStore(c) {
+		if !requireUI(c) || !requireStore(c) {
 			return
 		}
 		views, err := store.ListViews()
@@ -119,7 +119,7 @@ func RegisterAssistantMCPRoutes(
 	})
 
 	upsertHandler := func(c *gin.Context, pathName string) {
-		if !guard(c, true) || !requireStore(c) {
+		if !requireUI(c) || !requireStore(c) {
 			return
 		}
 		_, input, valid := readAssistantBodyLimit(c, assistantmcp.UpsertInput{}, 128<<10)
@@ -159,7 +159,7 @@ func RegisterAssistantMCPRoutes(
 	})
 
 	r.DELETE("/assistant/mcp-servers/:name", func(c *gin.Context) {
-		if !guard(c, true) || !requireStore(c) {
+		if !requireUI(c) || !requireStore(c) {
 			return
 		}
 		name := strings.TrimSpace(c.Param("name"))
@@ -174,7 +174,7 @@ func RegisterAssistantMCPRoutes(
 	})
 
 	r.POST("/assistant/mcp-servers/reload", func(c *gin.Context) {
-		if !guard(c, true) {
+		if !requireUI(c) {
 			return
 		}
 		if host == nil {
@@ -189,8 +189,38 @@ func RegisterAssistantMCPRoutes(
 		ok(c, decoded)
 	})
 
+	ensureMCPHostReady := func(c *gin.Context) (bool, string, string) {
+		if host == nil {
+			return false, "host_unreachable", "内置创作助手宿主暂不可用，请检查运行环境后重试"
+		}
+		if host.Endpoint() != "" {
+			return true, "", ""
+		}
+		provider, reason := host.ResolveProvider()
+		if reason != "" {
+			return false, reason, "请先在模型设置中配置内置创作助手模型后再测试 MCP 连接"
+		}
+		opsURL := assistantHostOpsURL(c)
+		launchTok := assistantLaunchToken(c)
+		if state := host.State(); state.Starting {
+			_, _ = host.EnsureFresh(c.Request.Context(), provider, opsURL, launchTok)
+		}
+		if host.Endpoint() == "" {
+			if _, err := host.Ensure(provider, opsURL, launchTok, true); err != nil {
+				return false, "host_unreachable", "无法启动内置创作助手宿主，请检查助手配置后重试"
+			}
+		}
+		if host.Endpoint() == "" {
+			_, _ = host.EnsureFresh(c.Request.Context(), provider, opsURL, launchTok)
+		}
+		if host.Endpoint() == "" {
+			return false, "host_unreachable", "内置创作助手宿主启动超时，请稍后重试"
+		}
+		return true, "", ""
+	}
+
 	r.POST("/assistant/mcp-servers/:name/test", func(c *gin.Context) {
-		if !guard(c, true) || !requireStore(c) {
+		if !requireUI(c) || !requireStore(c) {
 			return
 		}
 		name := strings.TrimSpace(c.Param("name"))
@@ -199,14 +229,24 @@ func RegisterAssistantMCPRoutes(
 			failService(c, err)
 			return
 		}
-		if host == nil {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"code": http.StatusServiceUnavailable, "reason": "host_unreachable", "msg": "内置创作助手宿主未运行，请先配置助手模型并打开一次画布助手"})
+		if ready, reason, msg := ensureMCPHostReady(c); !ready {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"code": http.StatusServiceUnavailable, "reason": reason, "msg": msg})
 			return
 		}
+		timeout := 30 * time.Second
+		if srv.TimeoutSec > 0 {
+			candidate := time.Duration(srv.TimeoutSec+15) * time.Second
+			if candidate > timeout {
+				timeout = candidate
+			}
+			if timeout > 315*time.Second {
+				timeout = 315 * time.Second
+			}
+		}
 		payload, _ := json.Marshal(map[string]any{"server": srv})
-		decoded, statusCode, reqErr := fetchHostMCPStatus(c.Request.Context(), http.MethodPost, "/mcp-servers/"+url.PathEscape(name)+"/test", payload, 25*time.Second)
+		decoded, statusCode, reqErr := fetchHostMCPStatus(c.Request.Context(), http.MethodPost, "/mcp-servers/"+url.PathEscape(name)+"/test", payload, timeout)
 		if reqErr != nil || statusCode/100 != 2 {
-			c.JSON(http.StatusServiceUnavailable, gin.H{"code": http.StatusServiceUnavailable, "reason": "host_unreachable", "msg": "内置创作助手宿主未运行，请先打开一次画布助手后再测试连接"})
+			c.JSON(http.StatusServiceUnavailable, gin.H{"code": http.StatusServiceUnavailable, "reason": "host_unreachable", "msg": "内置创作助手宿主暂不可用，请检查助手模型配置后重试"})
 			return
 		}
 		ok(c, decoded)

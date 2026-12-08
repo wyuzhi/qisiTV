@@ -52,6 +52,9 @@ func TestMediaReviewUsesOwnedVersionedClipAndDoesNotExposeBytes(t *testing.T) {
 	if strings.Contains(string(raw), d.part.Data) {
 		t.Fatal("native bytes leaked into model observation")
 	}
+	if note, _ := result.(map[string]any)["note"].(string); !strings.Contains(note, "mode=audio") {
+		t.Fatalf("expected video+audio review note to discourage duplicate mode=audio call, got %q", note)
+	}
 	for _, change := range []func(*mediaReviewArgs){func(a *mediaReviewArgs) { a.CanvasID = "foreign" }, func(a *mediaReviewArgs) { a.ExpectedVersion = "stale" }, func(a *mediaReviewArgs) { a.EndMs = 20000 }, func(a *mediaReviewArgs) { a.Question = "" }} {
 		bad := args
 		change(&bad)

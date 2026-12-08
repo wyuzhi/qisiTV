@@ -217,6 +217,15 @@ func NormalizeCatalogVideoCapability(raw json.RawMessage) (map[string]any, bool)
 		}
 		video["webSearch"] = webSearch
 	}
+	if rawPresets, present := object["scenePresets"]; present && rawPresets != nil {
+		presets, ok := normalizeCatalogVideoScenePresets(rawPresets)
+		if !ok {
+			return nil, false
+		}
+		if len(presets) > 0 {
+			video["scenePresets"] = presets
+		}
+	}
 	return video, true
 }
 

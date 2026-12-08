@@ -66,6 +66,12 @@ func resolveManagedVideoCapability(ctx context.Context, runtime Runtime, input *
 }
 
 func runManagedVideoTask(ctx context.Context, client *beeftv.MediaClient, input Input) (map[string]any, error) {
+	if metadataString(input.Metadata, "videoOperation") == "video_translation" {
+		return runManagedVideoTranslationTask(ctx, client, input)
+	}
+	if metadataString(input.Metadata, "videoOperation") == "depth_capture" {
+		return runManagedVideoDepthTask(ctx, client, input)
+	}
 	runtime, _ := RuntimeFromContext(ctx)
 	if err := resolveManagedVideoCapability(ctx, runtime, &input); err != nil {
 		return nil, err
@@ -161,6 +167,9 @@ func runManagedVideoTask(ctx context.Context, client *beeftv.MediaClient, input 
 	}
 	if ParseBool(input.Config.VideoWebSearch, false) && len(refs) == 0 && (input.VideoCapability == nil || input.VideoCapability.WebSearch.Supported) {
 		options["web_search"] = true
+	}
+	if intent.ScenePreset != "" {
+		options["scene_preset"] = intent.ScenePreset
 	}
 	applyManagedVideoTaskTypeConstraints(input.VideoCapability, operation, refs, options)
 	request := beeftv.MediaRequest{TaskRef: SubmissionKeyFromContext(ctx), MediaType: "video", Model: input.Config.Model, Operation: operation, Options: options}

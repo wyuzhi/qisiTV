@@ -36,6 +36,55 @@ function rewriteResourceCoverUrl(value: string | undefined, resourceId: string, 
 }
 
 export function applyResourceDisplayUrls(asset: Asset): Asset {
+    if (asset.kind === "entity") {
+        let changed = false;
+        const representations = asset.data.representations?.map((rep) => {
+            const repResourceId = rep.resourceId?.trim() || resourceIdFromStorageKey(rep.storageKey);
+            if (!repResourceId) return rep;
+            const nextUrl = resourceFileUrl(repResourceId);
+            const nextStorageKey = rep.storageKey || `resource:${repResourceId}`;
+            if (rep.url === nextUrl && rep.storageKey === nextStorageKey && rep.resourceId === repResourceId) return rep;
+            changed = true;
+            return { ...rep, resourceId: repResourceId, storageKey: nextStorageKey, url: nextUrl };
+        });
+        let voice = asset.data.voice;
+        if (voice) {
+            const sampleId = voice.sampleResourceId?.trim() || resourceIdFromStorageKey(voice.sampleStorageKey);
+            if (sampleId) {
+                const nextSampleUrl = resourceFileUrl(sampleId);
+                const nextSampleKey = voice.sampleStorageKey || `resource:${sampleId}`;
+                if (voice.sampleUrl !== nextSampleUrl || voice.sampleStorageKey !== nextSampleKey || voice.sampleResourceId !== sampleId) {
+                    changed = true;
+                    voice = { ...voice, sampleResourceId: sampleId, sampleStorageKey: nextSampleKey, sampleUrl: nextSampleUrl };
+                }
+            }
+        }
+        const primaryRep = representations?.find((item) => item.role === "primary")
+            || representations?.find((item) => item.role === "turnaround_sheet")
+            || representations?.[0];
+        const primaryResourceId = primaryRep?.resourceId || resourceIdFromStorageKey(primaryRep?.storageKey);
+        let coverUrl = asset.coverUrl;
+        if (primaryResourceId) {
+            const refreshedCover = rewriteResourceCoverUrl(asset.coverUrl, primaryResourceId, resourceFileUrl(primaryResourceId));
+            if (refreshedCover !== coverUrl) {
+                changed = true;
+                coverUrl = refreshedCover;
+            }
+        } else if (!coverUrl && primaryRep?.url) {
+            changed = true;
+            coverUrl = primaryRep.url;
+        }
+        if (!changed) return asset;
+        return {
+            ...asset,
+            coverUrl,
+            data: {
+                ...asset.data,
+                ...(representations !== undefined ? { representations } : {}),
+                ...(voice !== undefined ? { voice } : {}),
+            },
+        };
+    }
     const storageKey = "data" in asset && asset.data && "storageKey" in asset.data ? asset.data.storageKey : undefined;
     const resourceId = resourceIdFromStorageKey(storageKey);
     if (!resourceId) return asset;

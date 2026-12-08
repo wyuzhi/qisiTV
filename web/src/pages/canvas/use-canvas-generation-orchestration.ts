@@ -1,12 +1,18 @@
 import { hydrateBackendGeneratedOutputs } from "@/services/project-asset-sync";
-import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from "react";
+import { createElement, useCallback, useEffect, useMemo, useRef, type Dispatch, type SetStateAction } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { App } from "antd";
 import { nanoid } from "nanoid";
 import { buildGenerationConfig } from "@/lib/canvas/canvas-project-generation";
 import { findAvailableGenerationGroupPosition } from "@/lib/canvas/canvas-generation-layout";
 import { runCanvasGenerationSubmissionOnce } from "@/lib/canvas/canvas-generation-submission";
-import { canConvertCanvasVideoDraft, resolveCanvasVideoDraftSource } from "@/lib/canvas/canvas-video-draft";
+import {
+    buildDraftToFinalConfirmSpec,
+    canConvertCanvasVideoDraft,
+    resolveCanvasVideoDraftSeconds,
+    resolveCanvasVideoDraftSource,
+} from "@/lib/canvas/canvas-video-draft";
+import { draftToFinalCostTarget, estimateBatchCostSummaryText } from "@/lib/generation-cost-estimate";
 import type { InlineVideoTrimRange } from "@/lib/canvas/canvas-video-inline-trim";
 import { buildCanvasVideoRetake, canvasVideoRetakeModel } from "@/lib/canvas/canvas-video-retake";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
@@ -16,17 +22,20 @@ import { promoteLegacyBatchTableSize } from "@/lib/canvas/canvas-batch-table";
 import { persistCanvasDocument } from "@/services/local-workspace-repository";
 import { cancelGenerationTask, type GenerationTask } from "@/services/api/task-center";
 import { canvasTaskConfirmation } from "./canvas-task-confirmation";
+import { confirmCanvasGeneration } from "./canvas-generation-preflight";
 import { ensureCanvasNodeAsset } from "@/services/project-asset-sync";
 import type { Skill } from "@/services/api/skills";
 import { useAssetStore, type Asset } from "@/stores/use-asset-store";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
-import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { modelDisplayName, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type Position } from "@/types/canvas";
 
 import {
     createImageNodeFromTextSource,
     createImageLayerSplit,
+    createImageMatting,
     createInsertingHistoryGate,
+    findDirectMattingImageModel,
     rebaseInsertedCanvasNode,
     reconcileImageBatchRootNodes,
     resolveVideoEditNodeDraft,
@@ -91,6 +100,7 @@ export function useCanvasGenerationOrchestration({
     const effectiveConfig = useEffectiveConfig();
     const insertingHistory = useRef(createInsertingHistoryGate());
     const layerSplitSubmissions = useRef(new Map<string, Promise<unknown>>());
+    const mattingSubmissions = useRef(new Map<string, Promise<unknown>>());
     const draftConversionSubmissions = useRef(new Map<string, Promise<unknown>>());
     const retakeSubmissions = useRef(new Map<string, Promise<unknown>>());
     const projectIdRef = useRef(projectId);
@@ -428,6 +438,41 @@ export function useCanvasGenerationOrchestration({
         });
     }, [assets, connectionsRef, effectiveConfig, handleGenerateNode, message, nodesRef, pageUi, projectId, readOnly, setConnections, setNodes]);
 
+    const canImageMatting = useMemo(
+        () => Boolean(findDirectMattingImageModel(effectiveConfig, (model) => useConfigStore.getState().isAiConfigReady(effectiveConfig, model))),
+        [effectiveConfig],
+    );
+
+    const generateImageMatting = useCallback((node: CanvasNodeData) => {
+        if (readOnly) return;
+        return runCanvasGenerationSubmissionOnce(mattingSubmissions.current, JSON.stringify([projectId, node.id]), async () => {
+            if (projectIdRef.current !== projectId) return;
+            const source = nodesRef.current.find((item) => item.id === node.id && item.type === CanvasNodeType.Image);
+            if (!source || !(source.metadata?.content || source.metadata?.storageKey)) {
+                message.warning("图片节点为空，无法抠图");
+                return;
+            }
+            const matting = createImageMatting(source, effectiveConfig, nodesRef.current, (model) => useConfigStore.getState().isAiConfigReady(effectiveConfig, model));
+            if (!matting) {
+                message.warning("请先在模型配置中连接支持一键抠图的图片模型");
+                return;
+            }
+            const nextNodes = [...nodesRef.current, matting.node];
+            const nextConnections = [...connectionsRef.current, matting.connection];
+            nodesRef.current = nextNodes;
+            connectionsRef.current = nextConnections;
+            setNodes(nextNodes);
+            setConnections(nextConnections);
+            pageUi.getState().setSelectedNodeIds(new Set([matting.node.id]));
+            pageUi.getState().setSelectedConnectionId(null);
+            pageUi.getState().setDialogNodeId(null);
+            await handleGenerateNode(matting.node.id, "image", matting.prompt, {
+                confirmedModelKey: matting.model,
+                confirmedInputs: { nodes: nextNodes, connections: nextConnections, config: effectiveConfig, assets, skills: [] },
+            });
+        });
+    }, [assets, connectionsRef, effectiveConfig, handleGenerateNode, message, nodesRef, pageUi, projectId, readOnly, setConnections, setNodes]);
+
     const generateFinalVideoFromDraftNode = useCallback(
         (requestedNode: CanvasNodeData) => {
             if (readOnly) return;
@@ -457,33 +502,65 @@ export function useCanvasGenerationOrchestration({
                     message.warning("原样片的模型信息缺失，无法直接转高清成片");
                     return;
                 }
-                const promptText = node.metadata?.prompt || "";
+                const controller = new AbortController();
+                const detachInvalidate = lifetime.onInvalidate?.(() => controller.abort()) ?? (() => {});
+                let confirmed = false;
+                try {
+                    const target = draftToFinalCostTarget(node, source.model);
+                    const costSummary = await estimateBatchCostSummaryText(target ? [target] : [], controller.signal);
+                    if (!isCurrent() || controller.signal.aborted) return;
+                    const confirmSpec = buildDraftToFinalConfirmSpec({
+                        modelLabel: modelDisplayName(effectiveConfig, source.model),
+                        seconds: resolveCanvasVideoDraftSeconds(node),
+                        costSummary,
+                    });
+                    confirmed = await confirmCanvasGeneration(
+                        (callbacks) =>
+                            modal.confirm({
+                                ...canvasTaskConfirmation,
+                                title: confirmSpec.title,
+                                content: createElement("div", { className: "whitespace-pre-line tabular-nums leading-6" }, confirmSpec.content),
+                                okText: confirmSpec.okText,
+                                cancelText: confirmSpec.cancelText,
+                                ...callbacks,
+                            }),
+                        controller.signal,
+                    );
+                } finally {
+                    detachInvalidate();
+                }
+                if (!confirmed || !isCurrent()) return;
+                const latestNode = nodesRef.current.find((item) => item.id === requestedNode.id);
+                if (!latestNode || !canConvertCanvasVideoDraft(latestNode) || latestNode.metadata?.taskId !== initialNode.metadata?.taskId) return;
+                const latestProviderId = latestNode.metadata?.taskProviderRequestId?.trim();
+                if (latestProviderId && latestProviderId !== source.providerRequestId) return;
+                const promptText = latestNode.metadata?.prompt || "";
                 const childNode: CanvasNodeData = {
                     id: nanoid(),
                     type: CanvasNodeType.Video,
-                    title: `${node.title || "样片"} (1080P 成片)`.slice(0, 36),
-                    position: { x: node.position.x + node.width + 96, y: node.position.y },
-                    width: node.width,
-                    height: node.height,
+                    title: `${latestNode.title || "样片"} (1080P 成片)`.slice(0, 36),
+                    position: { x: latestNode.position.x + latestNode.width + 96, y: latestNode.position.y },
+                    width: latestNode.width,
+                    height: latestNode.height,
                     metadata: {
                         status: "idle",
                         prompt: promptText,
                         composerContent: promptText,
                         model: source.model,
-                        size: node.metadata?.size,
-                        seconds: node.metadata?.seconds,
+                        size: latestNode.metadata?.size,
+                        seconds: latestNode.metadata?.seconds,
                         vquality: "1080p",
-                        generateAudio: node.metadata?.generateAudio ?? "true",
-                        watermark: node.metadata?.watermark ?? "false",
+                        generateAudio: latestNode.metadata?.generateAudio ?? "true",
+                        watermark: latestNode.metadata?.watermark ?? "false",
                         draft: "false",
                         videoEditOperation: "draft_to_final",
                         videoDraftTaskId: source.providerRequestId,
-                        generatedFromNodeId: node.id,
+                        generatedFromNodeId: latestNode.id,
                         generationResultPlacement: "replace-node",
                     },
                 };
                 const nextNodes = [...nodesRef.current, childNode];
-                const nextConnections = [...connectionsRef.current, { id: nanoid(), fromNodeId: node.id, toNodeId: childNode.id }];
+                const nextConnections = [...connectionsRef.current, { id: nanoid(), fromNodeId: latestNode.id, toNodeId: childNode.id }];
                 nodesRef.current = nextNodes;
                 connectionsRef.current = nextConnections;
                 setNodes(nextNodes);
@@ -504,7 +581,7 @@ export function useCanvasGenerationOrchestration({
                 });
             });
         },
-        [assets, connectionsRef, effectiveConfig, handleGenerateNode, lifetime, message, nodesRef, pageUi, projectId, readOnly, setConnections, setNodes],
+        [assets, connectionsRef, effectiveConfig, handleGenerateNode, lifetime, message, modal, nodesRef, pageUi, projectId, readOnly, setConnections, setNodes],
     );
 
     const canRetakeVideo = useCallback((node: CanvasNodeData) => Boolean(canvasVideoRetakeModel(node, effectiveConfig)), [effectiveConfig]);
@@ -662,6 +739,8 @@ export function useCanvasGenerationOrchestration({
         retryImageBatchChildren,
         generateImageFromTextNode,
         generateImageLayers,
+        canImageMatting,
+        generateImageMatting,
         generateFinalVideoFromDraftNode,
         createVideoEditNodeFromVideo,
         canRetakeVideo,

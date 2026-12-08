@@ -1,0 +1,95 @@
+---
+title: 内置创作助手与 Pi Harness 架构
+---
+
+# 内置创作助手与 Pi Harness 架构
+
+BeefTV 内置创作助手基于官方 `@earendil-works/pi-*` 1.6.0 Durable 运行时构建，核心原则是**官方原语优先复用、通用影音能力独立沉淀、业务领域保持薄适配**，为后续将多模态创作 Harness 独立开源预留清晰边界。
+
+## 三层架构边界
+
+```text
+┌──────────────────────────────────────────────────────────────────────┐
+│ Layer 3 · BeefTV 垂类适配层与 Go 控制面（领域权威）                    │
+│  - Go /api/ops 写操作权威、ProductionMandate 预算授权、回合撤销快照    │
+│  - providerAsset 外部渠道素材 fail-closed 准入与协议预检               │
+│  - studio-digest.mjs (<beeftv_studio>/<beeftv_plan>)                 │
+│  - durable-approval.mjs (只读白名单 / 付费 op 映射 / 提案收口策略)    │
+│  - operation-bridge.mjs / shared-photon-images.mjs                   │
+├──────────────────────────────────────────────────────────────────────┤
+│ Layer 2 · 可抽离的 pi-creative-media 与通用 Durable 核心              │
+│  - extensions/pi-creative-media/（零 BeefTV 依赖，独立目录隔离测试）   │
+│    · media-payload.mjs   多模态音视频/图片载荷适配、字节预算与优雅降级 │
+│    · media-retention.mjs 单调媒体裁剪游标与确定性系统头归一化          │
+│    · prompt-cache.mjs    易变尾块 cache_control 断点前移              │
+│    · fit-images.mjs      Photon Worker 预压缩生命周期管理              │
+│    · compaction.mjs      可配置 beforeCompact 检查点摘要与 Usage 记录  │
+│    · stream-idle.mjs     内容进展型 SSE 空闲看门狗                     │
+│    · tool-gate.mjs       fail-closed 工具门控、审批休眠与收口钩子      │
+│  - 参数化通用基础设施：mcp-servers.mjs、native-part-store.mjs、        │
+│    durable-session-repository.mjs、durable-extensions.mjs             │
+├──────────────────────────────────────────────────────────────────────┤
+│ Layer 1 · 官方 Pi 1.6.0 运行时底座（严禁平行造轮子）                  │
+│  - @earendil-works/pi-durable：SQLite Durable Harness、ToolPark、      │
+│    defineSignal、defineDoc、CompactionTask.beforeCompact、             │
+│    GenerationTask.{beforeRequest,beforeProviderRequest,afterTools}、   │
+│    conversation.fork、UsageDoc、createFitImagesExtension               │
+│  - @earendil-works/pi-ai：多协议模型流、上下文估算、transcript 工具     │
+│  - @earendil-works/pi-codemode & @earendil-works/pi-mcp                │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+## Layer 1：官方 Pi 1.6.0 能力复用原则
+
+所有会话持久、流式状态机与工具调度能力一律直接复用 Pi 1.6.0 原生机制，不在外层再包自定义代理循环：
+
+- **工具休眠与信号唤醒**：付费工具审批与异步长任务等待直接返回官方 `ToolPark`（`{ sleep: { signals, until } }`），由 Go 后端通过 `defineSignal` 投递审批结果同回合唤醒。
+- **按需工具发现与脚本编排**：长尾工具与外部 MCP 工具默认标记 `deferred: true`，经官方 `tool_search` 与 `codemode` 沙箱按需发现和执行，不向默认系统提示词注入膨胀的工具定义。
+- **创作态压缩与分支**：经官方 `CompactionTask.beforeCompact` 保留创作状态摘要并写入 `UsageDoc`；会话分叉直接调用官方 `conversation.fork()`。
+- **图片预压缩与重试**：复用官方 `createFitImagesExtension` 配合 Photon Worker 进行提交前缩放，并仅启用 Durable 单层有界瞬态重试，避免与底层 SDK 盲重试叠加导致重复计费。
+
+## Layer 2：可独立抽离的 `pi-creative-media` 扩展包
+
+`agent-host/extensions/pi-creative-media/` 目录下全部模块均保持**零 BeefTV 导入、零硬编码产品前缀**，通过参数注入业务策略，并由 `agent-host/pi-creative-media.test.mjs` 在隔离临时目录（仅链接 `node_modules`，不可访问任何 BeefTV 宿主文件）中执行真实加载与运行验证：
+
+| 模块 | 职责 | 注入点 |
+| --- | --- | --- |
+| `media-payload.mjs` | 校验媒体分片哈希、展开受控原生媒体引用、控制单请求字节预算并在缺失或损坏时优雅降级为结构化占位 | `markerPrefix`、`referenceMarkerPrefix`、`isTrustedToolName`、`partStore`、`validateSource` |
+| `media-retention.mjs` | 持久化单调推进的媒体裁剪游标（保护 KV 前缀缓存）、确定性系统头 section 归一化与尾块拼接 | `createMediaRetentionDoc(kind)`、`headerSectionOrder`、`formatOmittedImageText`、`tailBlocks` |
+| `prompt-cache.mjs` | 将落在末尾动态上下文上的 `cache_control` 断点前移至紧邻的前一个稳定历史块 | `isTransientTailText`、`envVar` |
+| `fit-images.mjs` | 封装 Photon Worker 懒启动、空闲自动回收与优雅关闭 | `idleMs`、`fitOptions` |
+| `compaction.mjs` | 构造 `CompactionTask.beforeCompact` 扩展与会话转录序列化、用量回写 | `systemPrompt`、`buildPrompt`、`afterCompact` |
+| `stream-idle.mjs` | 作用域化 `fetch` 包装，按 SSE 内容进展判定空闲超时，不污染全局 `globalThis.fetch` | `timeoutMs`、`fetch` |
+| `tool-gate.mjs` | `ToolTask.beforeTool` 全路径 `try/catch` fail-closed 拦截、`memo` 幂等审批休眠与 `GenerationTask.afterTools` 收口 | `approvalSignal`、`checkPreconditions`、`shouldGateTool`、`runPrecheck`、`shouldTerminateAfterTools` |
+
+除扩展包外，通用宿主基础设施也已完成去品牌参数化（默认仍保留 BeefTV 兼容值）：
+
+- `durable-session-repository.mjs` 与 `durable-extensions.mjs` 支持注入自定义 `instructions`。
+- `mcp-servers.mjs` 支持配置 `clientName`、`blockedEnvPattern`、`extensionPrefix` 与 `progressDetailsKey`。
+- `native-part-store.mjs` 在保留 `canvasId` 兼容的同时支持通用 `scopeId` 别名进行会话级引用计数与回收。
+
+## Layer 3：BeefTV 垂类适配与外部渠道素材安全协议
+
+BeefTV 宿主只保留与产品领域强绑定的薄适配代码与 Go 控制面：
+
+- **制作现场与提示词缓存协同**：`studio-digest.mjs` 仅负责将画布节点、分镜板、任务状态、创作设定集与预算包摘要序列化为确定性 `<beeftv_studio>` / `<beeftv_plan>` 尾块，并把 `MediaRetentionDoc` 绑定为 `beeftv.media_retention`；`prompt-cache.mjs` 将易变尾块判定注入通用缓存前移器。
+- **统一审批策略**：`durable-approval.mjs` 作为 `createDurableToolGateExtension` 的策略包装，只维护 BeefTV 只读工具集合、付费操作映射（含生成、超分、智能擦除、云端转写与生态安装）以及提案收口规则。
+- **外部插件素材（`providerAsset`）端到端 fail-closed 协议**：
+  1. **前端结构化引用**：助手输入框启用外部素材 `@` 菜单并维护外部素材快照；发送前校验所有 `@[external:...]` 标记均对应有效快照与合法自定义协议头，缺失或伪造时在界面直接阻断，随请求携带结构化 `{ kind: "external", id, externalAsset }`。
+  2. **Go 回合作用域准入**：`backend/internal/handler/assistant_scope.go` 对 `external` 引用执行严格校验（ID 格式、媒体类型、`protocol.MatchesPassthroughMediaURI` 对照内置与已启用插件的透传协议白名单、预览 URL 与字段长度边界），并随回合持久化到 `assistantturns` 作用域。
+  3. **单源渠道预检与冻结**：`backend/internal/generation/media_preflight.go` 导出单一真源 `ValidateProviderAssetReference`，同时被任务准入与助手生成提议/预检复用；`GenerationTarget` 规范化并冻结 `ExternalAssets`，纳入 `ProductionTargetHash`，跨 `propose -> approve -> submit` 不可篡改。
+  4. **受控节点绑定**：`canvas.node.bind_asset` 仅允许传入 `externalAssetId` 并从当前会话经 Go 校验的 `AssistantScope` 反查元数据，拒绝模型直接传入任意外部 URI；生成执行装配参考媒体时严格透传 `providerAsset.uri`，绝不把预览缩略图当成生成源。
+
+## 分阶段开源抽离计划
+
+1. **阶段一：独立发布 `@beeftv/pi-creative-media`**
+   - 将 `agent-host/extensions/pi-creative-media/` 直接移出为独立 npm 包（已具备 `index.mjs` 统一入口与零外部耦合的隔离测试）。
+   - 补齐 TypeScript `.d.ts` 类型声明、最小示例与独立 CI 矩阵（Node 24 与 Bun）。
+2. **阶段二：抽离通用 Durable Host Core**
+   - 将 `native-part-store.mjs`、`mcp-servers.mjs`、`durable-session-repository.mjs` 与 `durable-session-owner.mjs` 中剩余的会话状态文档 schema、画布读写钩子抽象为标准适配器接口（`WorkspaceAdapter`、`AuthAdapter`、`ApprovalAdapter`）。
+   - 让外部应用无需依赖画布概念即可获得带 SQLite 持久化、会话分叉、多模态附件存储与外部 MCP 接入的完整 Durable 宿主。
+3. **阶段三：BeefTV 切换为标准下游消费方**
+   - `agent-host/` 仅保留 `studio-digest.mjs`、`durable-approval.mjs`、`operation-bridge.mjs`、`system-prompt.mjs` 与 Go `/api/ops` 协议桥接。
+   - 保持 `scripts/package-agent-host.mjs` 锁定版本打包与离线运行验证，确保桌面发布包零回归。
+
+更多整体目录与本地控制面说明见 [本地后端代码地图](/docs/backend/code-map)。

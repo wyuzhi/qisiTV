@@ -12,8 +12,8 @@ export type NetworkProxyStatus = {
 };
 
 export const NETWORK_PROXY_OPTIONS: Array<{ label: string; value: NetworkProxyMode }> = [
-    { label: "跟随系统", value: "system" },
     { label: "不使用代理", value: "direct" },
+    { label: "跟随系统", value: "system" },
 ];
 
 let writeSeq = 0;
@@ -76,18 +76,18 @@ export function networkProxyDescription(status: NetworkProxyStatus | null, loadi
         return loading ? "正在读取网络代理设置…" : "管理 BeefTV 与内置助手是否跟随系统代理。";
     }
     if (status.mode === "direct") {
-        return "BeefTV 与内置助手均直连，不经过系统代理。若代理软件开启了 TUN 虚拟网卡，需在代理规则中放行 beeftv.cn / beeftv.app 或对应模型地址。";
+        return "默认不使用代理，BeefTV 与内置助手均直连；如需走系统代理可切为「跟随系统」。若代理软件开启了 TUN 模式，请放行 beeftv.cn / beeftv.app。";
     }
     if (status.autoConfigOnly) {
-        return "系统当前使用自动代理脚本，BeefTV 暂按直连处理；如需明确关闭代理，可切为「不使用代理」。";
+        return "已设为跟随系统，但系统当前使用自动代理脚本，BeefTV 暂按直连处理；如需明确关闭代理，可切回「不使用代理」。";
     }
     if (status.effectiveMode === "system") {
-        return "当前已跟随系统代理。若开着代理导致助手无法回复，可切为「不使用代理」。";
+        return "当前已跟随系统代理。若开着代理导致助手无法回复，可切回「不使用代理」。";
     }
     if (status.effectiveMode === "environment") {
-        return "当前跟随启动环境变量中的代理配置，如需直连可切为「不使用代理」。";
+        return "当前跟随启动环境变量中的代理配置，如需直连可切回「不使用代理」。";
     }
-    return "默认跟随系统代理，当前为直连。开启代理后若助手无法回复，可切为「不使用代理」。";
+    return "当前已设为跟随系统，但未检测到静态系统代理，正在直连。";
 }
 
 export function networkProxySavedNotice(mode: NetworkProxyMode, assistantRestartPending?: boolean): string {

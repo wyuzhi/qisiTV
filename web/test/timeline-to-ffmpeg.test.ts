@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 
 import type { CanonicalTimelinePlan } from "../src/lib/timeline/timeline-canonical-plan";
-import { formatSrtTimestamp, lowerCanonicalPlan, type TimelineRenderSource } from "../src/lib/timeline/timeline-to-ffmpeg";
+import { atempoFilterChain, formatSrtTimestamp, lowerCanonicalPlan, type TimelineRenderSource } from "../src/lib/timeline/timeline-to-ffmpeg";
 import { loadEditingPlan } from "./helpers/editing-fixtures";
 
 function source(nodeId: string): TimelineRenderSource {
@@ -197,5 +197,97 @@ describe("formatSrtTimestamp", () => {
     test("SRT 时间码毫秒对齐三位", () => {
         expect(formatSrtTimestamp(3_600_000 + 60_000 + 1_234)).toBe("01:01:01,234");
         expect(formatSrtTimestamp(0)).toBe("00:00:00,000");
+    });
+});
+
+describe("倍速与转场 lowering", () => {
+    test("atempoFilterChain 将超出 [0.5, 2.0] 的倍速拆分为合法串联链", () => {
+        expect(atempoFilterChain(1)).toBe("");
+        expect(atempoFilterChain(0.5)).toBe(",atempo=0.500000");
+        expect(atempoFilterChain(0.25)).toBe(",atempo=0.500000,atempo=0.500000");
+        expect(atempoFilterChain(4)).toBe(",atempo=2.000000,atempo=2.000000");
+    });
+
+    test("crossfade + dip_to_black + 视频/音频倍速 lowering 保持总时长与滤镜一致", () => {
+        const canonical: CanonicalTimelinePlan = {
+            version: 1,
+            output: { width: 1280, height: 720, fps: 30, sampleRate: 44100, burnSubtitles: false },
+            durationMs: 6000,
+            segments: [
+                { kind: "video", clipId: "c1", sourceId: "v1", startMs: 0, durationMs: 2000, sourceStartMs: 0, volume: 1, speed: 0.5, hasAudio: true },
+                { kind: "video", clipId: "c2", sourceId: "v2", startMs: 2000, durationMs: 2000, sourceStartMs: 500, volume: 1, speed: 2, transitionIn: { type: "crossfade", durationMs: 600 }, hasAudio: true },
+                { kind: "image", clipId: "c3", sourceId: "img1", startMs: 4000, durationMs: 2000, volume: 1, transitionIn: { type: "dip_to_black", durationMs: 600 }, hasAudio: false },
+            ],
+            audio: [
+                { clipId: "a1", sourceId: "bgm", startMs: 0, durationMs: 4000, sourceStartMs: 0, volume: 0.5, speed: 0.25 },
+            ],
+            subtitles: [],
+        };
+        const plan = lowerCanonicalPlan(canonical, [
+            source("v1"),
+            source("v2"),
+            { ...source("img1"), fileName: "img1.png" },
+            { ...source("bgm"), fileName: "bgm.wav" },
+        ]);
+        const trim0 = plan.steps.find((step) => step.output === "trim-0.mp4")!;
+        const trim1 = plan.steps.find((step) => step.output === "trim-1.mp4")!;
+        const trim2 = plan.steps.find((step) => step.output === "trim-2.mp4")!;
+        // c1 因后续 c2 叠化 600ms 而延展至 2.6s，倍速 0.5x
+        expect(trim0.args.join(" ")).toContain("-t 2.6");
+        expect(trim0.args.join(" ")).toContain("setpts=(PTS-STARTPTS)/0.500000");
+        expect(trim0.args.join(" ")).toContain(",atempo=0.500000");
+        // c2 2x 倍速且尾段因 c3 黑场过渡淡出 300ms
+        expect(trim1.args.join(" ")).toContain("trim=start=0.5:duration=4");
+        expect(trim1.args.join(" ")).toContain("setpts=(PTS-STARTPTS)/2.000000");
+        expect(trim1.args.join(" ")).toContain("fade=t=out:st=1.7:d=0.3");
+        // c3 静帧首段因黑场过渡淡入 300ms
+        expect(trim2.args.join(" ")).toContain("fade=t=in:st=0:d=0.3");
+        // concat 使用 xfade + acrossfade 合成，不走 -c copy
+        const concat = plan.steps.find((step) => step.kind === "concat" && step.output === "timeline-video.mp4")!;
+        expect(concat.args.join(" ")).toContain("xfade=transition=fade:duration=0.600:offset=2.000");
+        expect(concat.args.join(" ")).toContain("acrossfade=d=0.600:c1=tri:c2=tri");
+        expect(concat.args.join(" ")).toContain("-t 6");
+        // 独立音轨 0.25x 拆为两级 atempo=0.5，源读取 1s
+        const mix = plan.steps.find((step) => step.kind === "mix")!;
+        expect(mix.args.join(" ")).toContain("atrim=start=0:duration=1");
+        expect(mix.args.join(" ")).toContain(",atempo=0.500000,atempo=0.500000");
+    });
+
+    test("1x 视频 sourceStartMs > 0 且带转场时走滤镜 trim/atrim，不与输出侧 -ss 冲突", () => {
+        const canonical: CanonicalTimelinePlan = {
+            version: 1,
+            output: { width: 1280, height: 720, fps: 30, sampleRate: 44100, burnSubtitles: false },
+            durationMs: 4000,
+            segments: [
+                { kind: "video", clipId: "c1", sourceId: "v1", startMs: 0, durationMs: 2000, sourceStartMs: 3000, volume: 1, hasAudio: true },
+                { kind: "video", clipId: "c2", sourceId: "v2", startMs: 2000, durationMs: 2000, sourceStartMs: 2500, volume: 1, transitionIn: { type: "crossfade", durationMs: 600 }, hasAudio: true },
+            ],
+            audio: [],
+            subtitles: [],
+        };
+        const plan = lowerCanonicalPlan(canonical, [source("v1"), source("v2")]);
+        const trim0 = plan.steps.find((step) => step.output === "trim-0.mp4")!;
+        // c1 为 1x 但因后接 crossfade 有 tailExtendMs=600，必须走 filter trim 而非输出侧 -ss
+        expect(trim0.args).not.toContain("-ss");
+        expect(trim0.args.join(" ")).toContain("trim=start=3:duration=2.6,setpts=PTS-STARTPTS");
+        expect(trim0.args.join(" ")).toContain("atrim=start=3:duration=2.6,asetpts=PTS-STARTPTS");
+        expect(trim0.args.join(" ")).not.toContain("atempo=");
+        // concat 步骤对各输入片段执行精确时长归一，防止编解码 priming 导致多段 crossfade 漂移
+        const concat = plan.steps.find((step) => step.kind === "concat" && step.output === "timeline-video.mp4")!;
+        expect(concat.args.join(" ")).toContain("tpad=stop_mode=clone:stop_duration=2.600,trim=duration=2.600[v0]");
+        expect(concat.args.join(" ")).toContain("apad=whole_dur=2.600,atrim=duration=2.600[a0]");
+
+        // 1x dip_to_black 且 sourceStartMs > 0 同样走滤镜 trim
+        const dipPlan = lowerCanonicalPlan({
+            ...canonical,
+            segments: [
+                { kind: "video", clipId: "c1", sourceId: "v1", startMs: 0, durationMs: 2000, sourceStartMs: 2000, volume: 1, transitionIn: { type: "dip_to_black", durationMs: 500 }, hasAudio: true },
+            ],
+            durationMs: 2000,
+        }, [source("v1")]);
+        const dipTrim = dipPlan.steps.find((step) => step.output === "trim-0.mp4")!;
+        expect(dipTrim.args).not.toContain("-ss");
+        expect(dipTrim.args.join(" ")).toContain("trim=start=2:duration=2,setpts=PTS-STARTPTS");
+        expect(dipTrim.args.join(" ")).toContain("fade=t=in:st=0:d=0.5");
     });
 });

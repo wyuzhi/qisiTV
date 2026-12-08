@@ -50,6 +50,7 @@ import {
     type GenerationErrorCategory,
 } from "./generation-error-classifiers";
 import { moderationErrorCopy } from "./moderation-error";
+import { matchUpstreamProviderConstraint } from "./generation-error-provider-constraints";
 import { supportDiagnosticIdentity, type SupportDiagnosticContext } from "./support-diagnostics";
 
 export {
@@ -479,11 +480,19 @@ function backendTaskFailure(record: Record<string, unknown>): Classified | undef
     // 回传给后端的排查编号会被 explainGenerationError 重新拼上，这里先拆下来。
     const debugMatch = text.match(/。排查编号：([^。]+)。?$/);
     const debug = debugMatch?.[1] || "";
-    const [reason = "", ...action] = (debugMatch ? text.slice(0, debugMatch.index) : text).split("。").map((part) => part.trim()).filter(Boolean);
+    const body = debugMatch ? text.slice(0, debugMatch.index) : text;
+    let [reason = "", ...actionParts] = body.split("。").map((part) => part.trim()).filter(Boolean);
+    if (actionParts.length === 0 && reason) {
+        const commaSplit = reason.match(/^(.+?)[，,]\s*((?:本次未扣费[，,]\s*)?请(?!求)[^。]+)$/u);
+        if (commaSplit) {
+            reason = commaSplit[1].trim();
+            actionParts = [commaSplit[2].trim()];
+        }
+    }
     return {
         category: category as GenerationErrorCategory,
         reason: sanitizeProviderText(reason) || undefined,
-        action: sanitizeProviderText(action.join("。")) || undefined,
+        action: sanitizeProviderText(actionParts.join("。")) || undefined,
         requestId: sanitizeDebugId(allowlistedString(record.request_id) || allowlistedString(record.requestId)) || sanitizeDebugId(debug.match(/(?:^| · )请求 ([A-Za-z0-9._:-]{6,127})$/)?.[1]),
         taskId: sanitizeDebugId(allowlistedString(record.task_id) || allowlistedString(record.taskId)) || sanitizeDebugId(debug.match(/^任务 ([A-Za-z0-9._:-]{6,127})(?: · |$)/)?.[1]),
         fromCode: true,
@@ -712,6 +721,8 @@ function specialize(classified: Classified, fields: ExtractedFields): Classified
     if (audioOrDuration) return { ...classified, category: "invalid_params", ...audioOrDuration, fromCode: true, retryable: false };
     const mediaCopy = ["unknown", "invalid_params", "input_too_large", "input_inaccessible"].includes(classified.category) ? referenceMediaConstraintCopy(fields.message) : undefined;
     if (mediaCopy) return { ...classified, category: mediaCopy.reason.includes("过大") ? "input_too_large" : "invalid_params", ...mediaCopy, fromCode: true, retryable: false };
+    const providerConstraint = ["unknown", "invalid_params", "input_too_large", "input_inaccessible"].includes(classified.category) ? matchUpstreamProviderConstraint(fields.message) : undefined;
+    if (providerConstraint) return { ...classified, ...providerConstraint, fromCode: true, retryable: false };
     if (classified.category === "invalid_params") {
         const refined = categoryFromProviderMessage(fields.message);
         if (refined === "context_too_long" || refined === "input_inaccessible" || refined === "input_too_large" || refined === "model_missing") classified.category = refined;

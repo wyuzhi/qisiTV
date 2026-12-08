@@ -9,7 +9,13 @@ var nodeMentionPattern = regexp.MustCompile(`@\[node:([^\]\s]+)\]`)
 
 func NodeMentionToken(id string) string { return "@[node:" + id + "]" }
 
-func PromptBinding(field string) bool { return field == "prompt" || field == "promptMention" }
+func PromptBinding(field string) bool {
+	return field == "prompt" || field == "promptMention" || field == "promptContext"
+}
+
+func positionalPromptBinding(field string) bool {
+	return field == "prompt" || field == "promptMention"
+}
 
 func MediaField(kind string) string {
 	switch kind {

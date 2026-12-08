@@ -8,6 +8,7 @@ test('media policy chooses minimum evidence and never presents frames as watched
   }
   expect(SYSTEM_PROMPT).toContain('不必读取原生视频或音频');
   expect(SYSTEM_PROMPT).toContain('用户明确要求看视频并听音频');
+  expect(SYSTEM_PROMPT).toContain('勿对同一视频重复调 mode=audio');
   expect(SYSTEM_PROMPT).toContain('evidence:{startMs,endMs,modes,checks:true}');
   expect(SYSTEM_PROMPT).toContain('单个 media.overview evidence');
   expect(SYSTEM_PROMPT).toContain('媒体检查不能证明 ZIP 已生成');
@@ -33,6 +34,8 @@ test('producer workflow respects studio changes, maintains plan_update, and insp
   expect(SYSTEM_PROMPT).toContain('成功提案会结束本轮并等待用户确认');
   expect(SYSTEM_PROMPT).toContain('在同一次响应发出');
   expect(SYSTEM_PROMPT).toContain('也不要留到提案之后');
+  expect(SYSTEM_PROMPT).toContain('本片制作预算包已生效');
+  expect(SYSTEM_PROMPT).toContain('canvas_generation_submit');
 });
 
 test('optional short-film storyboard and cross-shot method lives in the versioned builtin skill instead of resident prompt', () => {
@@ -43,7 +46,7 @@ test('optional short-film storyboard and cross-shot method lives in the versione
   expect(SYSTEM_PROMPT).not.toContain('prepareMedia');
   expect(SYSTEM_PROMPT).not.toContain('syncBoundNodes');
   expect(SYSTEM_PROMPT).toContain('省略 image/video');
-  expect(SYSTEM_PROMPT).toContain('媒体节点只写模型提示词不塞推理表，连线用 @[node:id]');
+  expect(SYSTEM_PROMPT).toContain('媒体节点只写提示词，连线用 @[node:id]');
   expect(SYSTEM_PROMPT).toContain('不要编造审批，也不要承诺已经扣费或已经出图');
   const skills = JSON.parse(fs.readFileSync(new URL('../backend/internal/skills/seed/skills.json', import.meta.url), 'utf8'));
   const producerSkill = skills.find((item) => item.skill_id === '14811816970252');

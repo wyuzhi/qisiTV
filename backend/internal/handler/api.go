@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"reflect"
+	"strings"
 
 	"qisitv/backend/internal/agentops"
 	"qisitv/backend/internal/app"
@@ -15,7 +16,9 @@ import (
 	localproject "qisitv/backend/internal/project"
 	"qisitv/backend/internal/prompts"
 	"qisitv/backend/internal/skills"
+	"qisitv/backend/internal/transcription"
 	"qisitv/backend/internal/websearch"
+	"qisitv/backend/internal/workspacesettings"
 
 	"github.com/gin-gonic/gin"
 )
@@ -36,7 +39,6 @@ type CanvasAPIService interface {
 	agentProxyService
 	chunkedUploadService
 	pluginCenter
-	canvasProductionService
 	projectReads
 	userDataUsage
 	canvasLibraryWrites
@@ -72,11 +74,27 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 	// A process supervisor needs an explicit Close owner. Only the composition
 	// root supplies it; standalone route registration must not create a child
 	// whose lifetime has no owner.
+	backendManagedAutoDownload := dependencies.WorkspaceSettings != nil
+	if dependencies.WorkspaceSettings == nil && svc != nil && strings.TrimSpace(svc.DataDir()) != "" {
+		dependencies.WorkspaceSettings = workspacesettings.NewService(svc.DataDir())
+	}
+	workspaceSettingsSvc := dependencies.WorkspaceSettings
+	if workspaceSettingsSvc != nil {
+		transcription.SetLocalWhisperBaseURLProvider(workspaceSettingsSvc.LocalWhisperBaseURL)
+	}
 	api.Use(RuntimeDependenciesMiddleware(dependencies))
 	api.Use(SupportTracingMiddleware(svc))
 	RegisterOpenAPIRoutes(api)
 	RegisterWorkspaceRoutes(api, svc)
-	RegisterNetworkProxyRoutes(api, svc, dependencies.AssistantHost)
+	var notifySettingsChanged func()
+	if workspaceSettingsSvc != nil {
+		notifySettingsChanged = workspaceSettingsSvc.NotifyExternalChange
+	}
+	RegisterNetworkProxyRoutes(api, svc, dependencies.AssistantHost, func() {
+		if notifySettingsChanged != nil {
+			notifySettingsChanged()
+		}
+	})
 	RegisterBeefTVConnectionRoutes(api, svc)
 	RegisterDesktopAppearanceRoutes(api, svc)
 	RegisterDesktopFeatureAvailabilityRoutes(api, svc)
@@ -115,6 +133,10 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 		webSearchSvc = websearch.NewService(dataDir, managed)
 	}
 	RegisterWebSearchRoutes(api, svc, webSearchSvc)
+	var workspaceSettingsHost operations.WorkspaceSettingsHost
+	if svc != nil && workspaceSettingsSvc != nil {
+		workspaceSettingsHost = RegisterWorkspaceSettingsRoutes(api, svc, dependencies.ProviderConfig, canvasDomain, workspaceSettingsSvc, webSearchSvc, dependencies.AssistantHost, backendManagedAutoDownload)
+	}
 	uiBridge := operations.NewCanvasUIBridge()
 	if notifier, ok := any(svc).(interface {
 		SetOnCanvasChanged(func(userID, canvasID string, revision int64))
@@ -125,6 +147,7 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 	}
 	RegisterDesktopSkillRoutes(api, svc, skillsDomain)
 	RegisterDesktopUserDataRoutes(api, svc, canvasDomain, promptDomain, assetLibrary, resourceDomain, playbackDomain, svc, svc, svc, uiBridge)
+	RegisterLocalMountRoutes(api, svc, dependencies.LocalMounts, resourceDomain)
 	RegisterCreativeBibleRoutes(api, svc)
 	// 登记表在进程内单实例（避免每请求新建导致并发丢记录）。
 	// 凭据管理属于组合根职责：路由注册不产生文件副作用。
@@ -143,6 +166,12 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 			if webSearchSvc != nil {
 				opsRegistry.SetWebSearchHost(webSearchSvc)
 			}
+			if dependencies.LocalMounts != nil {
+				opsRegistry.SetLocalMountHost(dependencies.LocalMounts)
+			}
+			if workspaceSettingsHost != nil {
+				opsRegistry.SetWorkspaceSettingsHost(workspaceSettingsHost)
+			}
 			opsRegistry.SetEcosystemHost(newEcosystemHostAdapter(svc, dependencies))
 			if dependencies.OnAgentOpsRegistry != nil {
 				dependencies.OnAgentOpsRegistry(opsRegistry)
@@ -154,7 +183,7 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 	RegisterAgentUISessionRoutes(api, svc, uiSessions, dependencies.DesktopTrust)
 	// 外部 Agent 凭据的签发与吊销：只有受信任的桌面界面能进，外部客户端拿不到桌面启动令牌。
 	RegisterAgentClientRoutes(api, svc, clients, dependencies.DesktopTrust)
-	RegisterAgentProxyRoutes(api, svc, clients, uiSessions, dependencies.AssistantHost)
+	RegisterAgentProxyRoutes(api, svc, clients, uiSessions, dependencies.AssistantHost, dependencies.ReadDB)
 	// 宿主生命周期：配置当前文本模型与启动命令，显式启停；未配置时返回明确未就绪。
 	RegisterAgentHostLifecycleRoutes(api, svc, dependencies.AssistantHost)
 	RegisterChunkedUploadRoutes(api, svc, false)
@@ -167,18 +196,12 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 
 // registerShortDramaRoutes groups the routes gated by the short-drama feature.
 func registerShortDramaRoutes(r *gin.RouterGroup, svc CanvasAPIService) {
-	var (
-		promptDomain  *prompts.Service
-		projectDomain *localproject.Service
-	)
+	var projectDomain *localproject.Service
 	if isNilService(svc) {
 		svc = nil
 	} else {
-		promptDomain = svc.PromptService()
 		projectDomain = svc.ProjectService()
 	}
-	RegisterStyleProfileRoutes(r, svc, promptDomain)
-	registerCanvasProductionRoutes(r, svc)
 	RegisterProjectRoutes(r, svc, projectDomain, svc)
 }
 

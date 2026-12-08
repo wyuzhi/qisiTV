@@ -8,7 +8,7 @@
 
 A local-first AI video workspace based on [BeefTV](https://github.com/glanderness/BeefTV). Organize ideas, reference media, generation results and reusable workflows on a freeform canvas.
 
-This web release integrates BeefTV v2.6.2. A paired local engine lets agents focus canvas nodes, organize storyboard references, and edit the timeline.
+This web release integrates BeefTV v2.8.5. A paired local engine lets agents focus canvas nodes, organize storyboard references, and edit the timeline.
 
 ## A complete creative workspace
 

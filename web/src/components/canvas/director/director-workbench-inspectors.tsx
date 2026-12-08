@@ -260,7 +260,7 @@ export function CameraMotionInspector({
     const motionPosition = activeCamera ? resolveDirectorCameraTransform(activeCamera, playhead).position : null;
     const motionOptics = activeCamera ? resolveDirectorCameraTrackValues(activeCamera, playhead) : null;
     return <div className="space-y-5 px-3 py-4 text-xs">
-        <Dropdown open={motionPresetMenuOpen} onOpenChange={setMotionPresetMenuOpen} trigger={["click"]} placement="topRight" dropdownRender={() => <div role="menu" aria-label="预设运镜" className="thin-scrollbar max-h-80 w-40 overflow-y-auto rounded-lg border border-white/10 bg-[#252525] p-2 text-xs text-white shadow-xl">
+        <Dropdown open={motionPresetMenuOpen} onOpenChange={setMotionPresetMenuOpen} trigger={["click"]} placement="topRight" dropdownRender={() => <div role="menu" aria-label="预设运镜" className="thin-scrollbar max-h-80 w-40 overflow-y-auto rounded-lg border border-white/10 bg-[#252525] p-2 text-xs text-white shadow-xl [--scrollbar-ink:#ffffff]">
             {(["replace", "append"] as const).map((action) => <div key={action}>
                 <div className="px-2 pb-1 pt-2 text-white/40">{action === "replace" ? "替换运镜" : "追加运镜"}</div>
                 {directorMotionPresetOptions.map((item) => <button key={item.kind} type="button" role="menuitem" className="flex h-7 w-full items-center rounded px-2 text-left text-white/75 hover:bg-white/10 hover:text-white" onClick={() => { applyMotionPreset(item.kind, action); setMotionPresetMenuOpen(false); }}>{item.label}</button>)}

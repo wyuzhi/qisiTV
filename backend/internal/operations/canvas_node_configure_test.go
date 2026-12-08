@@ -339,3 +339,146 @@ func TestSeedreamSizePrecheckReadsNodeLayerModeWhenPatchOmitsIt(t *testing.T) {
 		})
 	}
 }
+
+func TestConfigureVideoH3ControlsMiddleFrameTimeAndSeedreamOptimize(t *testing.T) {
+	seedSupported := true
+	middleFrameSupported := true
+	catalog := modelcatalog.NewCatalogResponse(modelcatalog.CatalogSourceSystem, nil, []modelcatalog.PublicChannelCatalog{
+		{
+			ID: "beeftv",
+			Models: []modelcatalog.PublicChannelModel{
+				{
+					ID:         "h3-max",
+					ModelKey:   "h3-max",
+					Capability: "video",
+					CapabilityConfig: map[string]any{
+						"video": map[string]any{
+							"resolutions": []any{"480p", "768p"},
+							"middleFrame": middleFrameSupported,
+							"controls": map[string]any{
+								"seed":                 seedSupported,
+								"promptExpansionModes": []any{"balanced", "quality", "fast", "disabled"},
+								"damageLevels":         []any{"light", "medium", "heavy"},
+							},
+						},
+					},
+				},
+				{
+					ID:         "plain-video",
+					ModelKey:   "plain-video",
+					Capability: "video",
+					CapabilityConfig: map[string]any{
+						"video": map[string]any{
+							"resolutions": []any{"720p"},
+							"middleFrame": false,
+							"controls":    map[string]any{},
+						},
+					},
+				},
+			},
+		},
+	})
+
+	p := &configureCatalogProbe{configureProbe: configureFixture(t, "video"), catalog: &catalog}
+	p.resolve = func(kind, selected string) (AssistantGenerationModel, error) {
+		if strings.Contains(selected, "plain-video") {
+			return AssistantGenerationModel{Display: "plain-video", ModelKey: "beeftv::plain-video", Revision: 1}, nil
+		}
+		return AssistantGenerationModel{Display: "h3-max", ModelKey: "beeftv::h3-max", Revision: 1}, nil
+	}
+
+	raw, _ := json.Marshal(map[string]any{
+		"canvasId": "c1", "nodeId": "n", "kind": "video", "expectedRevision": 4,
+		"patch": map[string]any{
+			"model":                "h3-max",
+			"promptExpansionMode":  "quality",
+			"seed":                 123456789,
+			"damageLevel":          "light",
+			"videoMiddleFrameTime": 2.5,
+			"returnLastFrame":      "true",
+			"videoWebSearch":       "false",
+		},
+	})
+	result, err := opCanvasNodeConfigure(&Context{UserID: "owner", Domain: p}, raw)
+	if err != nil {
+		t.Fatalf("H3 controls configure failed: %v", err)
+	}
+	meta := result.(map[string]any)["node"].(map[string]any)["metadata"].(map[string]any)
+	h3, _ := meta["videoH3Options"].(map[string]any)
+	if h3["prompt_expansion_mode"] != "quality" || h3["seed"] != float64(123456789) || h3["damage_level"] != "light" {
+		t.Fatalf("videoH3Options not written cleanly: %#v", h3)
+	}
+	if meta["videoMiddleFrameTime"] != 2.5 || meta["returnLastFrame"] != "true" || meta["videoWebSearch"] != "false" {
+		t.Fatalf("video extra params missing: %#v", meta)
+	}
+
+	// 大整数 seed 在 propose 摘要中应保持十进制整数格式，不能变成科学计数法。
+	proposalWithSeed, err := opCanvasGenerationPropose(&Context{UserID: "owner", Domain: p}, json.RawMessage(`{"canvasId":"c1","nodeIds":["n"],"kind":"video"}`))
+	if err != nil {
+		t.Fatalf("propose with seed failed: %v", err)
+	}
+	seedParams := proposalWithSeed.(map[string]any)["targets"].([]map[string]any)[0]["parameters"].(map[string]string)
+	if seedParams["seed"] != "123456789" {
+		t.Fatalf("proposal seed = %q, want 123456789 (no scientific notation)", seedParams["seed"])
+	}
+
+	// 清空 seed 后应保留其余 videoH3Options 子项；并检查 digest 与 propose 透出。
+	clearRaw, _ := json.Marshal(map[string]any{
+		"canvasId": "c1", "nodeId": "n", "kind": "video", "expectedRevision": 5,
+		"patch": map[string]any{"seed": nil},
+	})
+	cleared, err := opCanvasNodeConfigure(&Context{UserID: "owner", Domain: p}, clearRaw)
+	if err != nil {
+		t.Fatalf("clearing seed failed: %v", err)
+	}
+	clearedH3 := cleared.(map[string]any)["node"].(map[string]any)["metadata"].(map[string]any)["videoH3Options"].(map[string]any)
+	if _, exists := clearedH3["seed"]; exists || clearedH3["prompt_expansion_mode"] != "quality" {
+		t.Fatalf("seed should be cleared while keeping prompt_expansion_mode: %#v", clearedH3)
+	}
+
+	digest, err := opCanvasDigest(&Context{UserID: "owner", Domain: p}, json.RawMessage(`{"canvasId":"c1"}`))
+	if err != nil {
+		t.Fatalf("digest failed: %v", err)
+	}
+	digestNode := digest.(map[string]any)["nodes"].([]map[string]any)[0]
+	if digestNode["promptExpansionMode"] != "quality" || digestNode["damageLevel"] != "light" || digestNode["videoMiddleFrameTime"] != 2.5 {
+		t.Fatalf("digest missing H3 options: %#v", digestNode)
+	}
+
+	proposal, err := opCanvasGenerationPropose(&Context{UserID: "owner", Domain: p}, json.RawMessage(`{"canvasId":"c1","nodeIds":["n"],"kind":"video"}`))
+	if err != nil {
+		t.Fatalf("propose failed: %v", err)
+	}
+	params := proposal.(map[string]any)["targets"].([]map[string]any)[0]["parameters"].(map[string]string)
+	if params["promptExpansionMode"] != "quality" || params["videoMiddleFrameTime"] != "2.5" || params["returnLastFrame"] != "true" {
+		t.Fatalf("proposal parameters missing H3 controls: %#v", params)
+	}
+
+	// 不支持提示词增强和中间帧的模型在写草稿阶段即应被拒绝。
+	for _, patch := range []map[string]any{
+		{"model": "plain-video", "promptExpansionMode": "quality"},
+		{"model": "plain-video", "videoMiddleFrameTime": 1.5},
+	} {
+		invalid := &configureCatalogProbe{configureProbe: configureFixture(t, "video"), catalog: &catalog}
+		invalid.resolve = p.resolve
+		badRaw, _ := json.Marshal(map[string]any{"canvasId": "c1", "nodeId": "n", "kind": "video", "expectedRevision": 4, "patch": patch})
+		if _, err := opCanvasNodeConfigure(&Context{UserID: "owner", Domain: invalid}, badRaw); err == nil {
+			t.Fatalf("unsupported model control %+v was accepted", patch)
+		}
+	}
+
+	// 图片节点支持 Seedream 提示词优化参数。
+	imgProbe := configureFixture(t, "image")
+	imgRaw, _ := json.Marshal(map[string]any{
+		"canvasId": "c1", "nodeId": "n", "kind": "image", "expectedRevision": 4,
+		"patch": map[string]any{"seedreamOptimize": "fast", "seedreamOutputFormat": "webp", "seedreamWatermark": "false"},
+	})
+	imgRes, err := opCanvasNodeConfigure(&Context{UserID: "owner", Domain: imgProbe}, imgRaw)
+	if err != nil {
+		t.Fatalf("seedream image params failed: %v", err)
+	}
+	imgMeta := imgRes.(map[string]any)["node"].(map[string]any)["metadata"].(map[string]any)
+	if imgMeta["seedreamOptimize"] != "fast" || imgMeta["seedreamOutputFormat"] != "webp" || imgMeta["seedreamWatermark"] != "false" {
+		t.Fatalf("seedream params not applied: %#v", imgMeta)
+	}
+}

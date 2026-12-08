@@ -13,7 +13,7 @@ const mocks: Record<string, string> = {
     "@/services/file-storage": `${step} export const uploadMediaFile=async()=>step('uploadMediaFile',${uploaded}); export const resolveMediaUrl=async()=>step('resolveMediaUrl','fixture-video'); export const getMediaBlob=async()=>null;`,
     "@/services/api/video": `${step} export const storeGeneratedVideo=async()=>step('storeGeneratedVideo',${uploaded});`,
     "@/lib/canvas/canvas-image-data": `${step} export const cropDataUrl=async()=>step('cropDataUrl',${JSON.stringify(image)}); export const upscaleDataUrl=async()=>step('upscaleDataUrl',${JSON.stringify(image)}); export const splitDataUrl=async()=>step('splitDataUrl',[{row:0,column:0,dataUrl:${JSON.stringify(image)}},{row:0,column:1,dataUrl:${JSON.stringify(image)}}]);`,
-    "@/lib/canvas/canvas-video-segment": `${step} export const cropVideo=async()=>step('cropVideo',new Blob(['fixture'])); export const trimVideoSegment=cropVideo; export const extractVideoAudio=cropVideo; export const removeAudioFromVideo=cropVideo;`,
+    "@/lib/canvas/canvas-video-segment": `${step} export const cropVideo=async()=>step('cropVideo',new Blob(['fixture'])); export const trimVideoSegment=cropVideo; export const trimVideoSegments=async(_source,ranges)=>step('trimVideoSegments',(ranges||[]).map(()=>new Blob(['fixture']))); export const extractVideoAudio=cropVideo; export const removeAudioFromVideo=cropVideo;`,
     "@/lib/canvas/canvas-video-merge": `${step} export const warmFFmpeg=async()=>{}; export const mergeVideos=async()=>step('mergeVideos',new Blob(['fixture']));`,
     "@/lib/canvas/canvas-video-frame": `${step} export const captureVideoFrames=async()=>step('captureVideoFrames',{frames:[{timeMs:0,blob:new Blob(['fixture'])}],failures:[]}); export const resolveVideoFramePresetTimeMs=()=>0;`,
     "@/lib/canvas/canvas-media-persist": "export async function persistOwnedCanvasMediaNodes(){window.__mediaTest.persisted++;return true;}",
@@ -27,7 +27,7 @@ const mocks: Record<string, string> = {
 beforeAll(async () => {
     const build = await Bun.build({ entrypoints: [import.meta.dir + "/fixtures/canvas-media-owner-harness.tsx"], target: "browser", define: { "import.meta.env.DEV": "false", "import.meta.env.PROD": "true", "import.meta.env.MODE": '"production"', "import.meta.env.VITE_CANVAS_LOCAL_MODE": '"true"', "import.meta.env.VITE_CANVAS_BACKEND_URL": '"/api"', "process.env.NODE_ENV": '"production"' }, plugins: [{ name: "media-boundaries", setup(builder) {
         builder.onResolve({ filter: /^@\// }, args => {
-            if (/\/use-canvas-(?:media|video|image)-tools\.ts$/.test(args.importer) && mocks[args.path]) return { path: args.path, namespace: "media-boundary" };
+            if ((/\/use-canvas-(?:media|video|image)-tools\.ts$/.test(args.importer) || (/\/extract-video-audio\.ts$/.test(args.importer) && args.path === "@/lib/canvas/canvas-video-segment")) && mocks[args.path]) return { path: args.path, namespace: "media-boundary" };
             return { path: Bun.resolveSync("../src/" + args.path.slice(2), import.meta.dir) };
         });
         builder.onLoad({ filter: /.*/, namespace: "media-boundary" }, args => ({ contents: mocks[args.path], loader: "js" }));
@@ -42,7 +42,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await browser?.close(); server?.stop(true); });
 
-const tools = ["cropImageNode", "cropVideoNode", "saveAnnotatedImageNode", "extractVideoFrames", "confirmInlineVideoTrim", "extractAudioFromVideo", "mergeVideosByIds", "addPanoramaCaptureNode", "splitImageNode", "maskEditImageNode", "upscaleImageNode", "generateAngleNode", "generateEmotionNode"];
+const tools = ["cropImageNode", "cropVideoNode", "saveAnnotatedImageNode", "extractVideoFrames", "confirmInlineVideoTrim", "confirmInlineVideoSplit", "extractAudioFromVideo", "mergeVideosByIds", "addPanoramaCaptureNode", "splitImageNode", "maskEditImageNode", "upscaleImageNode", "generateAngleNode", "generateEmotionNode"];
 
 for (const scenario of [
     { name: "native-mask", native: true, outputs: 1, tool: "maskEditImageNode" },

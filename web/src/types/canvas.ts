@@ -130,6 +130,13 @@ export type StoryboardAssetBinding = {
     priority: number;
 };
 
+export type BoundEntityVersionSnapshot = {
+    assetId: string;
+    title?: string;
+    version: number;
+    versionLabel?: string;
+};
+
 export type StoryboardCharacterReference = {
     characterName: string;
     characterAssetId?: string;
@@ -344,13 +351,21 @@ export type CanvasNodeMetadata = {
     watermark?: string;
     draft?: string;
     videoWebSearch?: string;
+    videoScenePreset?: string;
     audioVoice?: string;
     audioFormat?: string;
+    audioSampleRate?: string;
     audioSpeed?: string;
     /** 原版 LibTV 音频节点的音高/音量控制；以字符串保存以兼容工作流字段。 */
     audioPitch?: string;
     audioVolume?: string;
     audioInstructions?: string;
+    audioMode?: "dubbing" | "stem_separation" | "video_translation";
+    videoTranslationTargetLanguage?: string;
+    videoTranslationDialogueEnhancement?: string;
+    videoTranslationAuxMode?: "none" | "glossaries" | "subtitle";
+    videoTranslationGlossaries?: Array<{ source: string; target: string }>;
+    videoTranslationSubtitleText?: string;
     references?: string[];
     naturalWidth?: number;
     naturalHeight?: number;
@@ -398,6 +413,12 @@ export type CanvasNodeMetadata = {
     referenceNodeIds?: string[];
     sourceNodeIds?: string[];
     assetBindings?: StoryboardAssetBinding[];
+    entityCategory?: "character" | "environment" | "prop";
+    entityRepresentationCount?: number;
+    entityVersion?: number;
+    entityLocked?: boolean;
+    entityProjectExclusive?: boolean;
+    boundEntityVersions?: BoundEntityVersionSnapshot[];
     characterName?: string;
     characterPrompt?: string;
     characterAliases?: string[];
@@ -472,6 +493,10 @@ export type CanvasNodeMetadata = {
     videoMergeSourceNodeIds?: string[];
     depthSourceNodeId?: string;
     arkPrivateAssetUpload?: string;
+    /** 外部供应商素材库原生引用（如 asset://...）；仅发往兼容渠道。 */
+    providerAsset?: import("@/lib/provider-external-assets").ProviderExternalAssetRef;
+    /** 提示词中通过 @ 直接引用的外部素材快照，保证刷新画布后仍能解析展示与提交。 */
+    externalAssetReferences?: Record<string, import("@/lib/provider-external-assets").ProviderExternalAssetSnapshot>;
     videoCameraMoveId?: string;
     videoCameraMovePrompt?: string;
     videoStartFrameNodeId?: string;
@@ -480,6 +505,8 @@ export type CanvasNodeMetadata = {
     videoMiddleFrameTime?: number;
     videoH3Options?: import("@/lib/model-capabilities").VideoGenerationControls;
     videoReferenceOrder?: string[];
+    /** 连入当前视频节点的参考视频中，标记为「仅引用声音」的源节点 ID（生成时自动提取音轨、不传原画面人脸）。 */
+    videoAudioOnlyNodeIds?: string[];
     videoFrameSourceNodeId?: string;
     videoFrameTimeMs?: number;
     /** Traceability for media operations created from an existing video node. */
@@ -504,6 +531,7 @@ export type CanvasNodeMetadata = {
     videoCrop?: { x: number; y: number; width: number; height: number };
     videoCropSourceNodeId?: string;
     videoSubtitleEraseSourceNodeId?: string;
+    seedAudioToolOperation?: "stem_separation" | "video_dubbing" | "video_translation";
     videoSmartEraseType?: "subtitle" | "watermark" | "privacy";
     smartEraseSubtitles?: {
         format: "srt" | "vtt";

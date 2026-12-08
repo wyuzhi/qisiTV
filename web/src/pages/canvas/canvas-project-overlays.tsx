@@ -157,6 +157,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
         annotationNodeId,
         closeInlineVideoTrim,
         confirmInlineVideoTrim,
+        confirmInlineVideoSplit,
         depthCaptureNode,
         emotionNodeId,
         extractAudioFromVideo,
@@ -263,9 +264,10 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                     panelMaxWidth={isUpscalePanel ? 420 : undefined}
                     allowOverflow={dialogNode.type !== CanvasNodeType.Config}
                     // Media composers follow the LibTV layout: keep the prompt
-                    // panel attached below the node instead of flipping above it
-                    // when the node is near the bottom of the canvas.
+                    // panel attached below the node, while clamping above the
+                    // bottom floating dock so tall 9:16 nodes never get covered.
                     keepBelowNode={isUpscalePanel || dialogNode.type === CanvasNodeType.Image || dialogNode.type === CanvasNodeType.Video || dialogNode.type === CanvasNodeType.Audio}
+                    avoidBottomDock={isUpscalePanel || dialogNode.type === CanvasNodeType.Image || dialogNode.type === CanvasNodeType.Video || dialogNode.type === CanvasNodeType.Audio || dialogNode.type === CanvasNodeType.Text}
                     dragOffset={dragPreview?.nodeIds.has(dialogNode.id) ? { x: dragPreview.x, y: dragPreview.y } : null}
                     isDragging={isNodeDragging && Boolean(dragPreview?.nodeIds.has(dialogNode.id))}
                 >
@@ -312,6 +314,8 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                     anchorRef={selectionBoundsElementRef}
                     containerRef={containerRef}
                     count={selectedNodeBounds.count}
+                    selectedNodeIds={Array.from(selectedNodeIds)}
+                    selectedNodes={nodes.filter((item) => selectedNodeIds.has(item.id))}
                     selectedVideoCount={selectedVideoNodes.length}
                     mergingVideos={Boolean(mergeVideoProgress)}
                     onAlign={alignSelectedNodes}
@@ -348,6 +352,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 onPortraitTexture={openPortraitTextureEditor}
                 onCrop={(node) => node.type === CanvasNodeType.Video ? openVideoCrop(node) : setCropNodeId(node.id)}
                 onSplit={(node, params) => void splitImageNode(node, params)}
+                onMatting={readOnly || !generation.canImageMatting ? undefined : (node) => void generation.generateImageMatting(node)}
                 onLayerSplit={readOnly ? undefined : (node) => void generation.generateImageLayers(node)}
                 onUpscale={(node) => setUpscaleNodeId(node.id)}
                 onSuperResolve={createUpscaleProcessingNode}
@@ -363,6 +368,9 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 // 视频剪辑使用视频节点下方的内嵌时间轴，不再打开旧的片段重拍弹窗。
                 onTrimVideoSegments={openInlineVideoTrim}
                 onSubtitleErase={mediaTools.openVideoSubtitleErase}
+                onStemSeparation={readOnly ? undefined : mediaTools.openAudioStemSeparation}
+                onVideoDubbing={readOnly ? undefined : mediaTools.openVideoDubbing}
+                onVideoTranslation={readOnly ? undefined : mediaTools.openVideoTranslation}
                 onDepthCapture={(node) => void depthCaptureNode(node)}
                 onSubtitles={(node) => setSubtitleNodeId(node.id)}
                 onTimeline={(node) => setTimelineNodeId(node.id)}
@@ -389,11 +397,12 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                     onWheel={(event) => event.stopPropagation()}
                 >
                     <CanvasAssetTray
-                        libraryAssets={assets.filter((asset): asset is Extract<typeof asset, { kind: "image" | "video" | "audio" | "text" }> => ["image", "video", "audio", "text"].includes(asset.kind))}
+                        libraryAssets={assets.filter((asset): asset is Extract<typeof asset, { kind: "entity" | "image" | "video" | "audio" | "text" }> => ["entity", "image", "video", "audio", "text"].includes(asset.kind))}
                         canvasImages={canvasImageNodes}
                         showLibrary={!currentProject?.projectId}
                         activeNodeId={selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null}
                         onInsertAsset={(asset) => void uploads.handleAssetsInsert([localAssetToInsertPayload(asset)])}
+                        onInsertExternalAsset={(payload) => void uploads.handleAssetsInsert([payload])}
                         onFocusCanvasImage={viewportController.focusCanvasImageNode}
                     />
                     <CanvasZoomControls
@@ -427,7 +436,10 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                         onRetake: (range, durationMs, prompt) => {
                             if (generation.generateVideoRetake(inlineVideoEditorNode, range, durationMs, prompt)) closeInlineVideoTrim();
                         },
-                    } : { onConfirm: (range, durationMs) => void confirmInlineVideoTrim(inlineVideoEditorNode, range, durationMs) })}
+                    } : {
+                        onConfirm: (range, durationMs) => void confirmInlineVideoTrim(inlineVideoEditorNode, range, durationMs),
+                        onSplitConfirm: (ranges, durationMs) => void confirmInlineVideoSplit(inlineVideoEditorNode, ranges, durationMs),
+                    })}
                 />
             ) : null}
         </>

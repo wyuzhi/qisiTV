@@ -74,7 +74,7 @@ for (const width of [1440, 390]) for (const dark of [false, true]) test(`storage
 }, 30000);
 beforeAll(async () => {
     const stubs: Record<string, string> = {
-        "@/services/model-config-repository": "export const flushModelConfig=async()=>{}; export const getModelConfigPersistenceState=()=>({dirty:false,status:'ready'});",
+        "@/services/model-config-repository": "export const flushModelConfig=async()=>{}; export const hydrateModelConfig=async()=>({config:{channels:[]},health:'ready'}); export const withoutModelConfigAutosave=(fn)=>fn(); export const getModelConfigPersistenceState=()=>({dirty:false,status:'ready'});",
         "@/services/local-workspace-sync": "export const saveRemoteUserDataNow=async()=>{};",
         "@/lib/canvas/canvas-project-generation": "export const isAudioFile=(file)=>file.type.startsWith('audio/');",
     };

@@ -9,7 +9,7 @@ import { buildVideoGenerationMetadata, isGenerationCanceled, MISSING_GENERATION_
 import { buildConfirmedGenerationConfig } from "./canvas-assistant-proposal-execution";
 import type { ConfirmedGenerationInputs } from "./canvas-assistant-proposal-snapshot";
 import { canReleaseCanvasGenerationSource, canvasGenerationPromptMetadata, canvasGenerationRequestFingerprint, runCanvasGenerationSubmissionOnce } from "@/lib/canvas/canvas-generation-submission";
-import { canvasVideoOperationPreference, resolvedCanvasGenerationRequirements, supportsCanvasVideoReferenceModes } from "@/lib/canvas/canvas-generation-config";
+import { canvasVideoOperationPreference, normalizeAudioConfigForEffectiveModel, resolvedCanvasGenerationRequirements, supportsCanvasVideoReferenceModes } from "@/lib/canvas/canvas-generation-config";
 import { isGenerationTaskCapacityError } from "@/lib/canvas/canvas-generation-batch";
 import { buildPortraitTexturePrompt } from "@/lib/canvas/canvas-portrait-texture";
 import { composeMidjourneyPrompt, isMidjourneyImageModel } from "@/lib/midjourney-image";
@@ -18,7 +18,10 @@ import { buildTextRewritePrompt } from "@/lib/prompts";
 import { resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { navigateToSettings } from "@/lib/settings-navigation";
-import { audioSubmissionCompatibilityError, modelGroupReferenceLimits, modelRequestOptions, type ModelRequirements } from "@/lib/model-selection";
+import { audioModelReferenceLimits, resolveEffectiveAudioNodeState } from "@/lib/audio-mode-bundle";
+import { renderAudioCharacterVoiceBindings } from "@/lib/canvas/generation-reference-contract";
+import { buildBoundEntityVersionSnapshots, countCharacterCardVoiceSamples } from "@/lib/entity-card";
+import { audioSubmissionCompatibilityError, imageModelAllowsEmptyPrompt, modelGroupReferenceLimits, modelRequestOptions, type ModelRequirements } from "@/lib/model-selection";
 import { referencedAssetIdsInPrompt } from "@/lib/canvas/canvas-resource-references";
 import type { Skill } from "@/services/api/skills";
 import { skillRuntime } from "@/services/skill-runtime";
@@ -36,7 +39,7 @@ import { executeTextGeneration } from "./canvas-text-generation-executor";
 import { isCanvasLeaveAbort } from "./canvas-generation-executor-types";
 import type { CanvasOwnerLifetime } from "./canvas-owner-epoch";
 import { canvasGenerationFailureMetadata, canvasImagePendingResultMessage } from "./canvas-generation-failure";
-import { canvasNodeHasPendingOutcomeResult, isNodeRegenerateBlocked, isNodeRegenerateConfirm, readNodeTaskOutcome, taskOutcomeCopy } from "@/lib/task-outcome";
+import { canvasNodeHasPendingOutcomeResult, isNodeRegenerateBlocked, isNodeRegenerateConfirm, notChargedTaskOutcome, readNodeTaskOutcome, taskOutcomeCopy } from "@/lib/task-outcome";
 import { createReferenceLinkResolver } from "@/components/generation-reference-links";
 import { emitPluginEvent } from "@/lib/plugins/plugin-events";
 import { runGenerationBeforeSubmitHooks } from "@/lib/plugins/slot-registry";
@@ -194,6 +197,34 @@ export function useCanvasGenerationExecutor({
                                     : await findGenerationTaskByOperation(operationId!, projectId, controller.signal);
                                 controller.signal.throwIfAborted();
                                 if (!task) {
+                                    if (!taskId) {
+                                        // findGenerationTaskByOperation only returns undefined on authoritative 404 (network/5xx throws).
+                                        // Release stale submission markers so the user can regenerate instead of looping forever.
+                                        if (isActiveProject()) {
+                                            setNodes((current) =>
+                                                current.map((item) =>
+                                                    item.id === target.id && item.metadata?.taskClientOperationId === operationId
+                                                        ? {
+                                                              ...item,
+                                                              metadata: {
+                                                                  ...item.metadata,
+                                                                  status: "error" as const,
+                                                                  generationSubmissionState: undefined,
+                                                                  taskClientOperationId: undefined,
+                                                                  taskOutcome: notChargedTaskOutcome(),
+                                                                  taskStage: undefined,
+                                                                  errorDetails: "上次提交没有找到，可以重新生成",
+                                                              },
+                                                          }
+                                                        : item,
+                                                ),
+                                            );
+                                        }
+                                        const releaseText = "上次提交未送达，已解除占用，可以直接重新生成";
+                                        setPreflightNotice(releaseText);
+                                        message.info(releaseText);
+                                        continue;
+                                    }
                                     const warningText = "尚未查到上次提交的任务，请稍后再查询，暂勿重新生成";
                                     setPreflightNotice(warningText);
                                     message.warning(warningText);
@@ -279,6 +310,8 @@ export function useCanvasGenerationExecutor({
                         const isPreparingEmptyImage = mode === "image" && sourceNode?.type === CanvasNodeType.Image && !sourceNode.metadata?.content;
 
                         let rawGenerationContext: Awaited<ReturnType<typeof hydrateNodeGenerationContext>>;
+                        let audioOperation: "synthesize" | "video_dubbing" | undefined;
+                        let persistedAudioModel: string | undefined;
                         startGenerationRequest(nodeId, nodeId, nodeId, controller);
                         preparing = true;
                         setRunningNodeId(nodeId);
@@ -308,16 +341,21 @@ export function useCanvasGenerationExecutor({
                                 promptOnly,
                                 { preserveMediaBindings: mode === "video" },
                             );
-                            const requirements = generationModelRequirements(mode, baseContext, sourceNode, generationConfig, preferredReferenceMode, true);
+                            const baseCharacterVoiceAudioCount = countCharacterCardVoiceSamples(baseContext.characterReferences, inputAssets, inputNodes);
+                            const requirements = generationModelRequirements(mode, baseContext, sourceNode, generationConfig, preferredReferenceMode, true, baseCharacterVoiceAudioCount, false);
                             if (requirements?.input) {
                                 const { imageCount = 0, videoCount = 0, audioCount = 0, characterCount = 0 } = requirements.input;
                                 refSummary = `refs=i:${imageCount},v:${videoCount},a:${audioCount},c:${characterCount}`;
                             }
                             generationConfig = buildConfirmedGenerationConfig(inputConfig, sourceNode, mode, requirements, options?.confirmedModelKey);
                             selectedModel = generationConfig.model;
-                            const referenceLimits = modelGroupReferenceLimits(inputConfig, generationConfig.model, mode, requirements);
-                            rawGenerationContext = await waitForCanvasPreparation(() => hydrateNodeGenerationContext(baseContext, projectId, domainProjectId, mode, mode === "video" && Boolean(referenceLimits?.maxAudios), !promptOnly && mode !== "audio", referenceLimits), controller.signal);
-                            const hydratedRequirements = generationModelRequirements(mode, rawGenerationContext, sourceNode, generationConfig, preferredReferenceMode);
+                            const referenceLimits = mode === "audio"
+                                ? audioModelReferenceLimits(inputConfig, generationConfig.model)
+                                : modelGroupReferenceLimits(inputConfig, generationConfig.model, mode, requirements);
+                            const includeCharacterVoiceSamples = (mode === "video" || mode === "audio") && Boolean(referenceLimits?.maxAudios);
+                            rawGenerationContext = await waitForCanvasPreparation(() => hydrateNodeGenerationContext(baseContext, projectId, domainProjectId, mode, includeCharacterVoiceSamples, !promptOnly && mode !== "audio", referenceLimits), controller.signal);
+                            const hydratedCharacterVoiceAudioCount = (rawGenerationContext.characterReferenceBindings || []).filter((item) => item.audioIds.length > 0).length;
+                            const hydratedRequirements = generationModelRequirements(mode, rawGenerationContext, sourceNode, generationConfig, preferredReferenceMode, mode === "audio", hydratedCharacterVoiceAudioCount, true);
                             if (hydratedRequirements?.input) {
                                 const { imageCount = 0, videoCount = 0, audioCount = 0, characterCount = 0 } = hydratedRequirements.input;
                                 refSummary = `refs=i:${imageCount},v:${videoCount},a:${audioCount},c:${characterCount}`;
@@ -325,8 +363,36 @@ export function useCanvasGenerationExecutor({
                             generationConfig = buildConfirmedGenerationConfig(inputConfig, sourceNode, mode, hydratedRequirements, options?.confirmedModelKey);
                             selectedModel = generationConfig.model;
                             if (mode === "audio" && hydratedRequirements.input) {
-                                const compatibilityError = audioSubmissionCompatibilityError(inputConfig, generationConfig.model, hydratedRequirements.input);
-                                if (compatibilityError) throw new Error(compatibilityError);
+                                const audioState = resolveEffectiveAudioNodeState({
+                                    config: inputConfig,
+                                    modelOption: generationConfig.model,
+                                    node: sourceNode,
+                                    inputSummary: hydratedRequirements.input,
+                                    referenceVideos: rawGenerationContext.referenceVideos,
+                                    referenceAudios: rawGenerationContext.referenceAudios,
+                                });
+                                if (audioState.bundle) {
+                                    if (audioState.compatibilityError) throw new Error(audioState.compatibilityError);
+                                    if (audioState.effectiveOperation === "stem_separation") {
+                                        throw new Error("请直接在当前音频节点点击「开始分离」提交声音分离任务");
+                                    }
+                                    if (audioState.effectiveOperation === "video_translation") {
+                                        throw new Error("请直接在当前音频节点点击「开始翻译」提交视频翻译任务");
+                                    }
+                                    if (audioState.effectiveOperation === "video_dubbing") {
+                                        persistedAudioModel = generationConfig.model;
+                                        audioOperation = "video_dubbing";
+                                        generationConfig = normalizeAudioConfigForEffectiveModel(
+                                            inputConfig,
+                                            generationConfig,
+                                            audioState.effectiveModelOption,
+                                        );
+                                        selectedModel = generationConfig.model;
+                                    }
+                                } else {
+                                    const compatibilityError = audioSubmissionCompatibilityError(inputConfig, generationConfig.model, hydratedRequirements.input);
+                                    if (compatibilityError) throw new Error(compatibilityError);
+                                }
                             }
                         } catch (error) {
                             reportError(error);
@@ -364,9 +430,13 @@ export function useCanvasGenerationExecutor({
                                 modal.error({ title: "参考素材需要调整", content: generationErrorMessage(error) });
                                 return;
                             }
+                        } else if (mode === "audio" && rawGenerationContext.characterReferenceBindings?.some((item) => item.audioIds.length > 0)) {
+                            const audioBindingsNote = renderAudioCharacterVoiceBindings(rawGenerationContext.characterReferenceBindings, rawGenerationContext);
+                            if (audioBindingsNote) effectivePrompt = [audioBindingsNote, effectivePrompt].filter(Boolean).join("\n\n");
                         }
                         stage = "parameters";
-                        let styleMetadata: Record<string, unknown> = {};
+                        const boundEntityVersions = buildBoundEntityVersionSnapshots(rawGenerationContext.characterReferences, inputAssets, inputNodes);
+                        let styleMetadata: Record<string, unknown> = { boundEntityVersions: boundEntityVersions.length ? boundEntityVersions : undefined };
                         if (mode === "image" || mode === "video" || mode === "audio") {
                             const hookResult = await runGenerationBeforeSubmitHooks({
                                 nodeId,
@@ -389,12 +459,12 @@ export function useCanvasGenerationExecutor({
                                 };
                             }
                         }
-                        if (mode === "image") {
+                        if (mode === "image" && !imageModelAllowsEmptyPrompt(generationConfig, generationConfig.model)) {
                             try {
                                 const styleRuntime = resolveCanvasStyleExecution(inputNodes, sourceNode, effectivePrompt, generationConfig, mode);
                                 if (styleRuntime) {
                                     effectivePrompt = styleRuntime.prompt;
-                                    styleMetadata = { styleProfileJson: styleRuntime.profileJson, styleExecutionPlan: styleRuntime.plan };
+                                    styleMetadata = { ...styleMetadata, styleProfileJson: styleRuntime.profileJson, styleExecutionPlan: styleRuntime.plan };
                                 }
                             } catch (error) {
                                 reportError(error);
@@ -426,7 +496,9 @@ export function useCanvasGenerationExecutor({
                             }
                         }
                         if (mode === "audio" && generationContext.characterReferences.length) {
-                            if (generationContext.characterReferences.length !== 1) {
+                            const voiceSampleChars = (generationContext.characterReferenceBindings || []).filter((item) => item.audioIds.length > 0).length;
+                            const hasVoiceSampleRefs = voiceSampleChars >= generationContext.characterReferences.length;
+                            if (generationContext.characterReferences.length !== 1 && !hasVoiceSampleRefs) {
                                 reportError(new Error("角色配音一次只能引用一个角色卡"));
                                 return;
                             }
@@ -436,7 +508,7 @@ export function useCanvasGenerationExecutor({
                                 reportError(new Error("角色尚未绑定可用声音，无法创建角色配音任务"));
                                 return;
                             }
-                            if (voice) {
+                            if (voice && generationContext.characterReferences.length === 1) {
                                 generationConfig = { ...generationConfig, audioVoice: voice.voiceKey || generationConfig.audioVoice, audioInstructions: [voice.instructions, generationConfig.audioInstructions].filter(Boolean).join("；") };
                             }
                         }
@@ -445,6 +517,9 @@ export function useCanvasGenerationExecutor({
                             return;
                         }
 
+                        const videoBatchCount = mode === "video" && options?.rememberVideoDefaults && !options.retryContext
+                            ? Number(generationConfig.count) || 1
+                            : 1;
                         const fingerprintPrompt = mode === "image" && isMidjourneyImageModel(generationConfig.model)
                             ? composeMidjourneyPrompt(effectivePrompt, generationConfig)
                             : effectivePrompt;
@@ -453,8 +528,12 @@ export function useCanvasGenerationExecutor({
                             mode,
                             prompt: fingerprintPrompt,
                             model: generationConfig.model,
-                            options: modelRequestOptions(generationConfig, mode),
-                            operation: videoGenerationMetadata?.videoEditOperation ?? sourceNode?.metadata?.videoEditOperation,
+                            options: {
+                                ...modelRequestOptions(generationConfig, mode),
+                                ...(videoGenerationMetadata?.videoScenePreset ? { videoScenePreset: videoGenerationMetadata.videoScenePreset } : {}),
+                                ...(videoBatchCount > 1 ? { count: videoBatchCount } : {}),
+                            },
+                            operation: videoGenerationMetadata?.videoEditOperation ?? audioOperation ?? sourceNode?.metadata?.videoEditOperation,
                             audioInstructions: generationConfig.audioInstructions,
                             promptTemplateOperation: sourceNode?.metadata?.promptTemplateOperation,
                             promptTemplateVariables: sourceNode?.metadata?.promptTemplateVariables,
@@ -546,6 +625,21 @@ export function useCanvasGenerationExecutor({
 
                         let pendingNodeIds: string[] = [];
                         const boundTaskIds = new Set<string>();
+                        const releasedTargets = new Set<string>();
+                        const releaseSourceNode = () => {
+                            if (sourceReleased || controller.signal.aborted) return;
+                            sourceReleased = true;
+                            preparing = false;
+                            finishGenerationRequest(nodeId, controller);
+                            setRunningNodeId((current) => current === nodeId ? null : current);
+                            releaseSubmission();
+                        };
+                        const tryReleaseBatchSource = (targetNodeId: string) => {
+                            if (sourceReleased || controller.signal.aborted || videoBatchCount <= 1) return;
+                            if (!pendingNodeIds.length || pendingNodeIds.includes(nodeId)) return;
+                            releasedTargets.add(targetNodeId);
+                            if (pendingNodeIds.every((id) => releasedTargets.has(id))) releaseSourceNode();
+                        };
                         const execution = {
                             pageUi,
                             projectId,
@@ -560,6 +654,7 @@ export function useCanvasGenerationExecutor({
                             prompt,
                             effectivePrompt,
                             generationConfig,
+                            videoBatchCount,
                             generationContext,
                             controller,
                             editingTextNode,
@@ -568,11 +663,13 @@ export function useCanvasGenerationExecutor({
                             taskContext: options?.context,
                             retryContext: options?.retryContext,
                             onSubmissionPlan: options?.onSubmissionPlan,
-                                clientOperationId:
-                                    options?.clientOperationId ||
-                                    options?.retryContext?.clientOperationId ||
-                                    (sourceNode?.metadata?.taskClientOperationId && !sourceNode?.metadata?.taskId ? sourceNode.metadata.taskClientOperationId : undefined) ||
-                                    `canvas:${createClientId()}`,
+                            clientOperationId:
+                                options?.clientOperationId ||
+                                options?.retryContext?.clientOperationId ||
+                                (sourceNode?.metadata?.taskClientOperationId && !sourceNode?.metadata?.taskId ? sourceNode.metadata.taskClientOperationId : undefined) ||
+                                `canvas:${createClientId()}`,
+                            audioOperation,
+                            persistedAudioModel,
                             setNodes,
                             setConnections,
                             startGenerationRequest,
@@ -586,11 +683,8 @@ export function useCanvasGenerationExecutor({
                                 }
                                 bindGenerationTask(targetNodeId, task);
                                 if (!sourceReleased && !controller.signal.aborted && canReleaseCanvasGenerationSource(nodeId, targetNodeId, task)) {
-                                    sourceReleased = true;
-                                    preparing = false;
-                                    finishGenerationRequest(nodeId, controller);
-                                    setRunningNodeId((current) => current === nodeId ? null : current);
-                                    releaseSubmission();
+                                    if (videoBatchCount === 1) releaseSourceNode();
+                                    else tryReleaseBatchSource(targetNodeId);
                                 }
                                 if (firstBinding && (!isActiveProject || isActiveProject())) setNodes((current) => {
                                     if (isActiveProject && !isActiveProject()) return current;
@@ -606,12 +700,13 @@ export function useCanvasGenerationExecutor({
                             registerPendingNodeIds: (nodeIds: string[]) => {
                                 pendingNodeIds = nodeIds;
                             },
+                            onTargetSettled: tryReleaseBatchSource,
                         };
 
                         try {
                             if (mode === "image") await executeImageGeneration(execution);
                             else if (videoGenerationMetadata) {
-                                await executeVideoGeneration(execution, videoGenerationMetadata);
+                                if (!(await executeVideoGeneration(execution, videoGenerationMetadata))) return;
                                 if (rememberVideoReferenceMode && supportsCanvasVideoReferenceModes(generationConfig, generationConfig.model)) {
                                     const operation = videoGenerationMetadata.videoEditOperation;
                                     if (operation === "reference_to_video" || operation === "image_to_video") {
@@ -711,6 +806,8 @@ function generationModelRequirements(
     config: ReturnType<typeof useEffectiveConfig>,
     preferredReferenceMode?: CanvasVideoReferenceMode,
     includeCharacterMinimum = false,
+    characterVoiceAudioCount = 0,
+    characterVoiceSamplesHydrated = false,
 ): ModelRequirements {
     return resolvedCanvasGenerationRequirements(config, sourceNode, mode, {
             textCount: input.textCount,
@@ -718,5 +815,7 @@ function generationModelRequirements(
             videoCount: input.videoCount,
             audioCount: input.audioCount,
             characterCount: includeCharacterMinimum ? input.characterReferences.length : 0,
+            characterVoiceAudioCount,
+            characterVoiceSamplesHydrated,
     }, preferredReferenceMode);
 }

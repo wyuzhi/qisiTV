@@ -59,6 +59,9 @@ func (c ImageContract) PixelSize(size string) (string, error) {
 	if size == "" || size == "auto" {
 		size = "1:1"
 	}
+	if c.Model == "midjourney-v8.2" && size == "3360x1440" {
+		size = "3376x1440"
+	}
 	if pixels, ok := c.Sizes[size]; ok {
 		size = pixels
 	}

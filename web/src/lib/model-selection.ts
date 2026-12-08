@@ -1,10 +1,11 @@
 import { audioSpeechProfile, type AudioSpeechProfile } from "@/lib/audio-generation";
+import { audioModelSupportsVideoReference } from "@/lib/audio-mode-bundle";
 import { isBeefTVEndpoint } from "@/lib/beeftv-video-contracts";
 import { channelForId } from "@/lib/channel-identity";
 import { sanitizeMediaCapabilities, type MediaCapability } from "@/lib/media-capabilities";
-import { defaultImageCapabilityConfig, hasUserModelCapability, modelCapabilityConfigFor, normalizeImageValue, normalizeVideoValue, STANDARD_IMAGE_SIZE_VALUES, videoDurationAllowed, videoReferencesForOperation, type ImageCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
+import { defaultImageCapabilityConfig, hasUserModelCapability, imageCapabilityAllowsEmptyPrompt, modelCapabilityConfigFor, normalizeImageValue, normalizeVideoValue, STANDARD_IMAGE_SIZE_VALUES, videoDurationAllowed, videoReferencesForOperation, type ImageCapabilityConfig, type VideoCapabilityConfig } from "@/lib/model-capabilities";
 import { normalizeVideoBoolean } from "@/lib/video-generation-options";
-import { imageSizePresets } from "@/lib/image-size-presets";
+import { imageSizePresets, withCustomImageRatioPresets } from "@/lib/image-size-presets";
 import { channelModelProfile, filterModelsByCapability, modelOptionName, normalizeModelOptionValue, resolveModelChannel, selectableModelsByCapability, type AiConfig, type ModelCapability } from "@/stores/use-config-store";
 
 export type ModelInputSummary = {
@@ -13,6 +14,10 @@ export type ModelInputSummary = {
     videoCount: number;
     audioCount: number;
     characterCount: number;
+    /** Number of connected Character Cards that carry a bound audio voice sample. */
+    characterVoiceAudioCount?: number;
+    /** True after hydrateNodeGenerationContext has already folded character voice samples into audioCount. */
+    characterVoiceSamplesHydrated?: boolean;
 };
 
 export type ModelRequirements = {
@@ -68,6 +73,10 @@ export function hasDeclaredModelCapability(config: AiConfig, model: string, capa
     return Boolean(version?.trim()) || channel.scope === "system" || hasUserModelCapability(profile);
 }
 
+export function hasDeclaredAudioMediaCapability(config: AiConfig, model: string): boolean {
+    return Boolean(declaredAudioMediaCapability(config, model));
+}
+
 function declaredAudioMediaCapability(config: AiConfig, model: string): MediaCapability | undefined {
     if (!config?.channels?.length) return undefined;
     const channel = resolveModelChannel(config, model);
@@ -79,18 +88,23 @@ function declaredAudioMediaCapability(config: AiConfig, model: string): MediaCap
 export function resolvedAudioSpeechProfile(config: AiConfig, model: string): AudioSpeechProfile {
     const channel = config?.channels?.length ? resolveModelChannel(config, model) : undefined;
     const modelProfile = channel ? channelModelProfile(channel, modelOptionName(model)) : undefined;
-    const declaredMedia = modelProfile?.mediaCapabilitiesVersion?.trim() ? sanitizeMediaCapabilities(modelProfile.mediaCapabilities)?.audio : undefined;
+    const sanitized = modelProfile?.mediaCapabilitiesVersion?.trim()
+        ? sanitizeMediaCapabilities(modelProfile.mediaCapabilities)
+        : undefined;
+    const declaredMedia =
+        sanitized?.audio ??
+        (sanitized?.video?.operations.includes("video_translation") ? sanitized.video : undefined);
     const customAudio = modelProfile?.capabilityConfig?.audio;
     return audioSpeechProfile(model, declaredMedia, customAudio);
 }
 
-export function audioModelsSupportReferenceKind(config: AiConfig, kind: "image" | "audio"): boolean {
+export function audioModelsSupportReferenceKind(config: AiConfig, kind: "image" | "audio" | "video"): boolean {
     const options = selectableModelsByCapability(config, "audio");
-    if (!options.length) return true;
+    if (!options.length) return kind !== "video";
     const probe: ModelInputSummary = {
         textCount: 0,
         imageCount: kind === "image" ? 1 : 0,
-        videoCount: 0,
+        videoCount: kind === "video" ? 1 : 0,
         audioCount: kind === "audio" ? 1 : 0,
         characterCount: 0,
     };
@@ -119,7 +133,7 @@ export function modelCompatibilityIssue(config: AiConfig, model: string, require
         const hasDeclaredImageCapability = hasDeclaredModelCapability(config, model, "image");
         const image = modelCapabilityConfigFor(config, model).image!;
         // 尺寸兼容不依赖输入摘要：无输入时（如画布重试/工具链）也要按尺寸过滤组内模型。
-        if (hasDeclaredImageCapability && requirements.imageSize && !image.size.allowCustom && !image.size.values.includes(requirements.imageSize)) {
+        if (hasDeclaredImageCapability && image.size.parameter !== "none" && requirements.imageSize && !image.size.allowCustom && !image.size.values.includes(requirements.imageSize)) {
             return { reason: "不支持当前尺寸", shortReason: "不支持当前尺寸" };
         }
         if (!input) return null;
@@ -131,6 +145,9 @@ export function modelCompatibilityIssue(config: AiConfig, model: string, require
         if (hasDeclaredImageCapability && visualInputCount > image.references.maxImages) {
             const text = `最多支持 ${image.references.maxImages} 张参考图`;
             return { reason: text, shortReason: text };
+        }
+        if (hasDeclaredImageCapability && imageCapabilityAllowsEmptyPrompt(image) && visualInputCount === 0) {
+            return { reason: "至少需要 1 张参考图", shortReason: "需参考图" };
         }
         return null;
     }
@@ -180,12 +197,28 @@ export function modelCompatibilityIssue(config: AiConfig, model: string, require
         return input.audioCount > 0 ? { reason: "文本模型不支持参考音频", shortReason: "不支持参考音频" } : null;
     }
 
-    if (input.videoCount > 0) return { reason: "音频模型不支持参考视频", shortReason: "不支持参考视频" };
-    if (input.characterCount > 1) return { reason: "角色配音一次只能引用一个角色卡", shortReason: "最多支持 1 个角色卡" };
+    if (input.videoCount > 0) {
+        if (!audioModelSupportsVideoReference(config, model)) {
+            return { reason: "音频模型不支持参考视频", shortReason: "不支持参考视频" };
+        }
+        if (input.videoCount > 1) {
+            return { reason: "最多支持 1 个参考视频", shortReason: "最多支持 1 个参考视频" };
+        }
+    }
     const audioCapability = declaredAudioMediaCapability(config, model);
+    const voiceSampleChars = input.characterVoiceAudioCount ?? 0;
+    const multiSpeakerVoiceSamples =
+        input.characterCount > 1 &&
+        input.imageCount === 0 &&
+        voiceSampleChars >= input.characterCount &&
+        Boolean(audioCapability?.referenceKinds.includes("audio"));
+    if (input.characterCount > 1 && !multiSpeakerVoiceSamples) {
+        return { reason: "角色配音一次只能引用一个角色卡", shortReason: "最多支持 1 个角色卡" };
+    }
     if (!audioCapability) return null;
+    const totalAudioCount = input.characterVoiceSamplesHydrated ? input.audioCount : input.audioCount + voiceSampleChars;
     if (input.imageCount > 0 && !audioCapability.referenceKinds.includes("image")) return { reason: "不支持参考图片", shortReason: "不支持参考图片" };
-    if (input.audioCount > 0 && !audioCapability.referenceKinds.includes("audio")) return { reason: "不支持参考音频", shortReason: "不支持参考音频" };
+    if (totalAudioCount > 0 && !audioCapability.referenceKinds.includes("audio")) return { reason: "不支持参考音频", shortReason: "不支持参考音频" };
     return null;
 }
 
@@ -222,6 +255,13 @@ export function resolveCompatibleModel(config: AiConfig, selected: string, requi
     return compatibleModelInGroup(config, selectedGroup.models, requirements, selected);
 }
 
+function canvasImageBatchProfile(profile: ImageCapabilityConfig): ImageCapabilityConfig {
+    // 普通图片批次拆成单张请求，只有原生固定批次与纯参考图免提示词转换模型沿用渠道输出约束。
+    return profile.fixedOutputs || profile.maxOutputs === 15 || imageCapabilityAllowsEmptyPrompt(profile)
+        ? profile
+        : { ...profile, maxOutputs: 15 };
+}
+
 // 同显示名分组的模型族：尺寸/比例/分辨率选项取组内全部模型配置的并集，
 // 让用户能看到并选择任意成员支持的能力，选中后由兼容路由落到具体模型。
 // 质量、透明背景等其余能力取当前选中（路由后）模型的配置，与创作页面一致。
@@ -229,15 +269,24 @@ export function mergedImageCapabilityConfig(config: AiConfig, selected: string):
     const options = selectableModelsByCapability(config, "image");
     const group = options.length ? groupModelsByDisplayName(config, options).find((item) => item.models.includes(selected)) : undefined;
     const models = group?.models.length ? group.models : [selected];
-    const selectedProfile = modelCapabilityConfigFor(config, selected).image;
-    const profiles = models.map((model) => modelCapabilityConfigFor(config, model).image).filter((profile): profile is ImageCapabilityConfig => Boolean(profile));
-    if (profiles.length <= 1) return selectedProfile || defaultImageCapabilityConfig();
+    const profilesByModel = new Map(models.map((model) => {
+        const profile = modelCapabilityConfigFor(config, model).image;
+        return [model, profile && isBeefTVModelRoute(model, config) ? withCustomImageRatioPresets(profile) : profile] as const;
+    }));
+    const selectedProfile = profilesByModel.get(selected);
+    const profiles = [...profilesByModel.values()].filter((profile): profile is ImageCapabilityConfig => Boolean(profile));
+    const base = canvasImageBatchProfile(selectedProfile || profiles[0] || defaultImageCapabilityConfig());
+    if (profiles.length <= 1) return base;
     const concreteValues = Array.from(new Set(profiles.flatMap((profile) => profile.size.values).filter((value) => value !== "*")));
     const allowCustom = profiles.some((profile) => profile.size.allowCustom || profile.size.values.includes("*"));
     const values = concreteValues.length ? concreteValues : allowCustom ? [...STANDARD_IMAGE_SIZE_VALUES] : [];
-    const base = selectedProfile || profiles[0];
     const presets = profiles.some((profile) => profile.size.presets) ? [...new Map(profiles.flatMap((profile) => imageSizePresets(profile)).map((preset) => [`${preset.tier}:${preset.ratio}:${preset.size}`, preset])).values()] : undefined;
     return { ...base, size: { ...base.size, values, allowCustom, presets } };
+}
+
+export function imageModelAllowsEmptyPrompt(config: AiConfig, model: string): boolean {
+    return hasDeclaredModelCapability(config, model, "image")
+        && imageCapabilityAllowsEmptyPrompt(mergedImageCapabilityConfig(config, model));
 }
 
 // 切换模型后初始化图片参数为该模型能力默认值，避免旧参数在目标模型族不兼容导致无法切换。
@@ -354,7 +403,7 @@ export function resolveModelGenerationDefaults(
     const capabilityProfile = modelCapabilityConfigFor(config, model);
 
     if (capability === "image" && capabilityProfile.image) {
-        const normalized = normalizeImageValue(capabilityProfile.image, {
+        const normalized = normalizeImageValue(canvasImageBatchProfile(capabilityProfile.image), {
             size: source("size"),
             quality: source("quality"),
             count: source("count"),
