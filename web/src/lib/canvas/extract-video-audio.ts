@@ -5,7 +5,6 @@ import { audioMetadata } from "@/lib/canvas/canvas-generation-task-sync";
 import { mediaResultMetadata } from "@/lib/canvas/canvas-node-semantics";
 import { createCanvasNode } from "@/lib/canvas/canvas-project-domain";
 import { videoFrameFetchCredentials } from "@/lib/canvas/canvas-video-frame";
-import type { extractVideoAudio } from "@/lib/canvas/canvas-video-segment";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { http } from "@/services/api/request";
 import {
@@ -23,7 +22,7 @@ import {
 import { getMediaBlob, resolveMediaUrl, uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { saveLocalMedia } from "@/services/local-media-repository";
 import { primeResourceBlobCache } from "@/services/resource-blob-cache";
-import { canDeriveNodeViaBackend, deriveNodeSeparatedAudioViaBackend } from "@/services/video-resource-derive";
+import { canDeriveNodeViaBackend, canUseNativeVideoEditTools, deriveNodeSeparatedAudioViaBackend } from "@/services/video-resource-derive";
 import { usesBrowserLocalResourceStore } from "@/services/workspace-resource-storage";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
@@ -395,14 +394,13 @@ function writeAscii(view: DataView, offset: number, text: string) {
 export type ExtractVideoToolAudioDeps = {
     canDeriveViaBackend?: typeof canDeriveNodeViaBackend;
     deriveViaBackend?: typeof deriveNodeSeparatedAudioViaBackend;
-    extractViaFFmpeg?: typeof extractVideoAudio;
+    extractViaFFmpeg?: (source: { url?: string; storageKey?: string }, range?: undefined, durationMs?: number) => Promise<Blob>;
     uploadAudio?: typeof uploadMediaFile;
 };
 
 /**
  * Extract an upstream-compatible MP3/WAV audio track from a video node (or ReferenceVideo)
- * for audio-only media tools such as stem separation. Prefers the local Go FFmpeg backend
- * and falls back cleanly to browser FFmpeg extraction when needed.
+ * for audio-only media tools such as stem separation using the local Go FFmpeg backend.
  */
 export async function extractReferenceAudioFromVideoForTool(
     params: {
@@ -434,7 +432,7 @@ export async function extractReferenceAudioFromVideoForTool(
                   },
               }
             : undefined);
-    const canDerive = deps?.canDeriveViaBackend ?? canDeriveNodeViaBackend;
+    const canDerive = deps?.canDeriveViaBackend ?? ((n: CanvasNodeData) => canUseNativeVideoEditTools() && Boolean(n.metadata?.content || n.metadata?.storageKey));
     if (backendVideoNode && canDerive(backendVideoNode)) {
         const derive = deps?.deriveViaBackend ?? deriveNodeSeparatedAudioViaBackend;
         const derived = await derive(backendVideoNode, {
@@ -461,9 +459,11 @@ export async function extractReferenceAudioFromVideoForTool(
     if (!url && !storageKey) {
         throw new Error("视频节点为空，无法提取音频进行声音分离");
     }
+    if (!deps?.extractViaFFmpeg) {
+        throw new Error("提取视频参考音轨需要后端本地 FFmpeg 引擎支持，请确认视频已保存到本地资源库");
+    }
     const durationMs = videoRef?.durationMs ?? videoNode?.metadata?.durationMs;
-    const extract = deps?.extractViaFFmpeg ?? (await import("@/lib/canvas/canvas-video-segment")).extractVideoAudio;
-    const blob = await extract({ url, storageKey }, undefined, durationMs);
+    const blob = await deps.extractViaFFmpeg({ url, storageKey }, undefined, durationMs);
     signal?.throwIfAborted();
     const upload = deps?.uploadAudio ?? uploadMediaFile;
     const uploaded = await upload(blob, "audio");

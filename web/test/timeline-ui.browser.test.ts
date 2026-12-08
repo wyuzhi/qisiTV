@@ -10,7 +10,7 @@ beforeAll(async () => {
         entrypoints: [import.meta.dir + "/fixtures/timeline-ui-harness.tsx"], target: "browser",
         define: { "import.meta.env": "{}", "process.env.NODE_ENV": '"production"' },
         plugins: [{ name: "encoder-task-failure-boundaries", setup(build) {
-            build.onResolve({ filter: /^(?:@\/lib\/timeline\/timeline-export|@\/services\/api\/(?:task-center|timeline-tasks)|file-saver)$/ }, () => ({ path: import.meta.dir + "/fixtures/timeline-ui-runtime.ts" }));
+            build.onResolve({ filter: /^(?:@\/services\/api\/(?:task-center|timeline-tasks)|file-saver)$/ }, () => ({ path: import.meta.dir + "/fixtures/timeline-ui-runtime.ts" }));
             // Resolve remaining source aliases explicitly on the CI-pinned Bun 1.3.9.
             build.onResolve({ filter: /^@\// }, (args) => ({ path: Bun.resolveSync(resolve(import.meta.dir, "../src", args.path.slice(2)), import.meta.dir) }));
         } }],
@@ -97,14 +97,15 @@ test("canvas: audio sources survive the UI entry, duplicate clicks submit once, 
         await page.goto(`${server.url}?mode=canvas`);
         await clickTwice(page, "生成新片段");
         await page.getByRole("button", { name: "取消导出", exact: true }).waitFor();
+        await page.waitForFunction(() => (window as any).timelineFixture.receipt.remote.length === 1);
         const pending = await snapshot(page);
-        expect(pending.local).toHaveLength(1);
-        expect(pending.local[0].map((source: any) => source.nodeId)).toEqual(["video", "voice", "bgm"]);
-        expect(pending.local[0].every((source: any) => source.url?.startsWith("data:"))).toBe(true);
-        await page.evaluate(() => (window as any).timelineFixture.receipt.failLocal());
-        await page.getByText("字幕烧录失败，未导出无字幕成片", { exact: true }).waitFor();
+        expect(pending.remote).toHaveLength(1);
+        expect(pending.remote[0].timeline.clips.map((clip: any) => clip.nodeId)).toEqual(["video", "voice", "bgm"]);
+        await page.evaluate(() => (window as any).timelineFixture.receipt.failRemote());
+        await page.getByText("服务端字幕字体缺失，渲染失败", { exact: true }).waitFor();
         expect((await snapshot(page)).downloads).toBe(0);
         expect((await snapshot(page)).created).toBe(0);
+        expect((await snapshot(page)).createdResources).toHaveLength(0);
         expect(await page.getByText(/导出完成|已生成新视频片段/).count()).toBe(0);
     } finally { await page.close(); }
 }, 15_000);
@@ -114,15 +115,18 @@ test("canvas: cancel and unmount abort work without downloading or creating a no
     try {
         await page.goto(`${server.url}?mode=canvas`);
         await page.getByRole("button", { name: "导出成片", exact: true }).click();
+        await page.waitForFunction(() => (window as any).timelineFixture.receipt.remote.length === 1);
         await page.getByRole("button", { name: "取消导出", exact: true }).click();
         await page.getByRole("button", { name: "取消导出", exact: true }).waitFor({ state: "hidden" });
         expect((await snapshot(page)).aborted).toBe(1);
         await page.getByRole("button", { name: "导出成片", exact: true }).click();
+        await page.waitForFunction(() => (window as any).timelineFixture.receipt.remote.length === 2);
         await page.getByRole("button", { name: "取消导出", exact: true }).waitFor();
         await page.evaluate(() => (window as any).timelineFixture.unmount());
         const final = await snapshot(page);
         expect(final.aborted).toBe(2);
-        expect(final.local).toHaveLength(2);
+        expect(final.remote).toHaveLength(2);
+        expect(final.cancelledTasks).toHaveLength(2);
         expect(final.downloads).toBe(0);
         expect(final.created).toBe(0);
     } finally { await page.close(); }

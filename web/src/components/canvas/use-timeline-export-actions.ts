@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { exportTimelineFcpxmlPackage } from "@/lib/timeline/timeline-fcpxml";
-import { downloadOwnedOrBrowserMedia, saveOwnedOrBrowserVideoBlob } from "@/services/desktop-media-save";
+import { downloadOwnedOrBrowserMedia } from "@/services/desktop-media-save";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { TimelineProject } from "@/types/timeline";
 
@@ -24,7 +24,7 @@ type UseTimelineExportActionsOptions = {
     nodes: CanvasNodeData[];
     defaultBaseTitle: string;
     message: { success: (text: string) => void; error: (text: string) => void };
-    onCreateAssembledNode: (blob: Blob, title: string) => Promise<CanvasNodeData | null>;
+    onCreateAssembledNode?: (blob: Blob, title: string) => Promise<CanvasNodeData | null>;
     onCreateAssembledNodeFromResource?: (input: AssembledResourceNodeInput) => Promise<CanvasNodeData | null>;
 };
 
@@ -35,7 +35,6 @@ export function useTimelineExportActions({
     nodes,
     defaultBaseTitle,
     message,
-    onCreateAssembledNode,
     onCreateAssembledNodeFromResource,
 }: UseTimelineExportActionsOptions) {
     const [exporting, setExporting] = useState(false);
@@ -86,9 +85,7 @@ export function useTimelineExportActions({
             setFinalizingExport(true);
             setExportDetail("正在保存成片");
             const fileName = `${defaultBaseTitle}.mp4`;
-            const saved = outcome.mode === "native"
-                ? await downloadOwnedOrBrowserMedia({ fileName, resourceId: outcome.resourceId })
-                : await saveOwnedOrBrowserVideoBlob(fileName, outcome.blob);
+            const saved = await downloadOwnedOrBrowserMedia({ fileName, resourceId: outcome.resourceId });
             if (saved === "saved") message.success("成片导出完成");
         } catch (error) {
             if (!(error instanceof DOMException && error.name === "AbortError")) {
@@ -141,20 +138,15 @@ export function useTimelineExportActions({
             setFinalizingExport(true);
             setExportDetail("正在保存新片段");
             const nextTitle = `${defaultBaseTitle}-新片段`;
-            let created: CanvasNodeData | null = null;
-            if (outcome.mode === "native") {
-                if (!onCreateAssembledNodeFromResource) throw new Error("当前视图不支持直接绑定渲染结果");
-                created = await onCreateAssembledNodeFromResource({
-                    resourceId: outcome.resourceId,
-                    title: nextTitle,
-                    durationMs: outcome.durationMs,
-                    width: outcome.width,
-                    height: outcome.height,
-                    size: outcome.size,
-                });
-            } else {
-                created = await onCreateAssembledNode(outcome.blob, nextTitle);
-            }
+            if (!onCreateAssembledNodeFromResource) throw new Error("当前视图不支持直接绑定渲染结果");
+            const created = await onCreateAssembledNodeFromResource({
+                resourceId: outcome.resourceId,
+                title: nextTitle,
+                durationMs: outcome.durationMs,
+                width: outcome.width,
+                height: outcome.height,
+                size: outcome.size,
+            });
             if (created) message.success("已生成新视频片段并放到画布，可继续编辑字幕与样式");
         } catch (error) {
             if (!(error instanceof DOMException && error.name === "AbortError")) {
@@ -163,7 +155,7 @@ export function useTimelineExportActions({
         } finally {
             finishExport();
         }
-    }, [defaultBaseTitle, finishExport, message, onCreateAssembledNode, onCreateAssembledNodeFromResource, runRender]);
+    }, [defaultBaseTitle, finishExport, message, onCreateAssembledNodeFromResource, runRender]);
 
     const abortExport = useCallback(() => {
         if (!finalizingExportRef.current) exportControllerRef.current?.abort();

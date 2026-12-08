@@ -125,7 +125,6 @@ jobs:
           python3 -m unittest discover -s scripts -p 'test_package_desktop_release.py'
           python3 -m unittest discover -s scripts -p 'test_mirror_desktop_cnb.py'
           python3 -m unittest discover -s scripts -p 'test_package_macos_media_source.py'
-          python3 -m unittest discover -s scripts -p 'test_package_wasm_sources.py'
           python3 -m unittest discover -s scripts -p 'test_smoke_desktop_installer.py'
           python3 scripts/smoke-packaged-cli_test.py
 

@@ -11,17 +11,6 @@ export const receipt = {
     downloads: 0, created: 0, aborted: 0, cancelledTasks: [] as string[],
     failLocal: () => {}, failRemote: () => {}, resolveRemote: (_resourceId?: string) => {},
 };
-
-export function exportTimelineToMp4(_project: TimelineProject, sources: TimelineRenderSource[], options: { signal?: AbortSignal }) {
-    receipt.local.push(sources);
-    return new Promise<Blob>((_resolve, reject) => {
-        receipt.failLocal = () => reject(new Error("字幕烧录失败，未导出无字幕成片"));
-        options.signal?.addEventListener("abort", () => {
-            receipt.aborted++;
-            reject(new DOMException("导出已取消", "AbortError"));
-        }, { once: true });
-    });
-}
 export async function compileTimelineRenderPlan(_input: unknown, signal?: AbortSignal) {
     signal?.throwIfAborted();
     return {

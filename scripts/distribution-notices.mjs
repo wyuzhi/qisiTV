@@ -7,7 +7,7 @@ const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const escapeHTML = (text) => text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-export function distributionNotices({ root = repo, version, platform = "web", heavyMedia = true, sourcesDir = resolve(root, "dist"), mediaRuntimeDir = process.env.BEEFTV_MEDIA_RUNTIME_DIR || "" }) {
+export function distributionNotices({ root = repo, version, platform = "web", sourcesDir = resolve(root, "dist"), mediaRuntimeDir = process.env.BEEFTV_MEDIA_RUNTIME_DIR || "" }) {
     if (!/^v?\d+\.\d+\.\d+(?:[.-][\w.-]+)?$/.test(version)) throw new Error("Invalid distribution version");
     version = `v${version.replace(/^v/, "")}`;
     if (!["web", "darwin-arm64", "darwin-amd64", "windows-amd64", "linux-amd64"].includes(platform)) throw new Error("Invalid distribution platform");
@@ -15,15 +15,6 @@ export function distributionNotices({ root = repo, version, platform = "web", he
     for (const name of ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md"]) files.set(name, readFileSync(resolve(root, name)));
     for (const name of ["GPL-2.0.txt", "GPL-3.0.txt", "LGPL-2.1.txt"]) files.set(name, readFileSync(resolve(root, "licenses", name)));
     const required = [];
-    if (heavyMedia) {
-        const core = JSON.parse(readFileSync(resolve(root, "web/node_modules/@ffmpeg/core/package.json"), "utf8"));
-        if (core.version !== "0.12.10" || core.license !== "GPL-2.0-or-later") throw new Error("FFmpeg.wasm changed; update its third-party notice");
-        const wasm = readFileSync(resolve(root, "web/node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm"));
-        const js = readFileSync(resolve(root, "web/node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.js"));
-        required.push({ id: "ffmpeg-wasm", version: core.version, license: core.license,
-            binaryHashes: { wasm: sha256(wasm), javascript: sha256(js) },
-            upstream: "https://github.com/ffmpegwasm/ffmpeg.wasm/tree/71aa99d37c02a7b4c435275ca9ef50e612f6efa1" });
-    }
     if (platform.startsWith("darwin-")) {
         const darwinComponent = { id: `ffmpeg-${platform}`, version: "8.0.1", license: "LGPL-2.1-or-later",
             upstream: "https://github.com/FFmpeg/FFmpeg/tree/894da5ca7d742e4429ffb2af534fcda0103ef593" };
@@ -43,16 +34,10 @@ export function distributionNotices({ root = repo, version, platform = "web", he
     }
     const components = required.map((component) => {
         // Only advertise packets produced by the source packaging steps.
-        if (!component.id.startsWith("ffmpeg-darwin-") && component.id !== "ffmpeg-wasm") return { ...component, source: null };
+        if (!component.id.startsWith("ffmpeg-darwin-")) return { ...component, source: null };
         const name = `BeefTV-${version}-${component.id}-sources.tar.gz`;
         const source = resolve(sourcesDir, name);
         const bytes = existsSync(source) ? readFileSync(source) : null;
-        if (bytes && component.id === "ffmpeg-wasm") {
-            const lock = JSON.parse(readFileSync(resolve(root, "licenses/ffmpeg-wasm-sources.json"), "utf8"));
-            if (lock.version !== component.version || Object.entries(component.binaryHashes).some(([key, hash]) => lock.binaryHashes[key] !== hash)) {
-                throw new Error("FFmpeg.wasm source packet does not match the installed core");
-            }
-        }
         return { ...component, source: bytes ? { name, size: bytes.length, sha256: sha256(bytes),
             url: `https://github.com/glanderness/BeefTV/releases/download/${version}/${name}` } : null };
     });
@@ -93,5 +78,5 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     const [platform, destination, version, sourcesDir, mediaRuntimeDir] = process.argv.slice(2);
     if (!destination || !version) throw new Error(`Usage: ${basename(process.argv[1])} platform destination version [sources-dir] [media-runtime-dir]`);
     mkdirSync(destination, { recursive: true });
-    for (const [name, bytes] of distributionNotices({ platform, version, sourcesDir, mediaRuntimeDir, heavyMedia: process.env.BEEFTV_FULL_MEDIA_RESOURCES !== "0" })) writeFileSync(resolve(destination, name), bytes);
+    for (const [name, bytes] of distributionNotices({ platform, version, sourcesDir, mediaRuntimeDir })) writeFileSync(resolve(destination, name), bytes);
 }

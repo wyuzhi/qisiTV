@@ -227,21 +227,6 @@ jobs:
         if: inputs.reuse_build_run_id == ''
         run: ./scripts/verify-beeftv-local-release.sh
 
-      - name: Package corresponding WASM source
-        if: inputs.reuse_build_run_id == ''
-        run: |
-          python3 scripts/package-wasm-sources.py \
-            --version "${{ steps.meta.outputs.version }}" \
-            --binary-dir web/node_modules/@ffmpeg/core/dist/esm
-
-      - uses: actions/upload-artifact@v4
-        if: inputs.reuse_build_run_id == ''
-        with:
-          name: media-wasm-source
-          path: dist/BeefTV-${{ steps.meta.outputs.version }}-ffmpeg-wasm-sources.tar.gz
-          if-no-files-found: error
-          compression-level: 0
-
       - name: Create draft GitHub release
         if: steps.meta.outputs.reuse_existing_draft != 'true'
         env:
@@ -286,11 +271,6 @@ jobs:
             sudo softwareupdate --install-rosetta --agree-to-license
           fi
           /usr/bin/arch -x86_64 /usr/bin/true
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: media-wasm-source
-          path: dist
 
       - uses: actions/setup-go@v5
         with:
@@ -393,11 +373,6 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
-        with:
-          name: media-wasm-source
-          path: dist
 
       - uses: actions/setup-go@v5
         with:
@@ -599,14 +574,6 @@ jobs:
           run-id: ${{ inputs.reuse_build_run_id || github.run_id }}
           github-token: ${{ github.token }}
 
-      - name: Retrieve corresponding WASM source
-        uses: actions/download-artifact@v4
-        with:
-          name: media-wasm-source
-          path: dist
-          run-id: ${{ inputs.reuse_build_run_id || github.run_id }}
-          github-token: ${{ github.token }}
-
       - name: Check release publisher tooling
         run: |
           python3 -m unittest discover -s scripts -p 'test_publish_desktop_r2.py'
@@ -695,7 +662,7 @@ jobs:
       - name: Publish signed GitHub release
         run: |
           set -euo pipefail
-          gh release upload "$VERSION" --clobber "dist/desktop-update.json" dist/BeefTV-"$VERSION"-*.zip dist/BeefTV-"$VERSION"-*.dmg dist/BeefTV-"$VERSION"-*-setup.exe dist/BeefTV-"$VERSION"-*.deb dist/BeefTV-"$VERSION"-ffmpeg-darwin-*-sources.tar.gz dist/BeefTV-"$VERSION"-ffmpeg-wasm-sources.tar.gz
+          gh release upload "$VERSION" --clobber "dist/desktop-update.json" dist/BeefTV-"$VERSION"-*.zip dist/BeefTV-"$VERSION"-*.dmg dist/BeefTV-"$VERSION"-*-setup.exe dist/BeefTV-"$VERSION"-*.deb dist/BeefTV-"$VERSION"-ffmpeg-darwin-*-sources.tar.gz
           gh release edit "$VERSION" --draft=false --latest
 
       - name: Activate verified R2 update feed

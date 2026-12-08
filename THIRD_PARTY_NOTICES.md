@@ -17,12 +17,11 @@ Versions are locked by `web/bun.lock`.
 
 | License | Direct packages |
 | --- | --- |
-| GPL-2.0-or-later | `@ffmpeg/core` |
 | Apache-2.0 | `@mediapipe/tasks-vision`, `class-variance-authority`, `localforage`, `react-aria-components`, `streamdown` |
 | ISC | `idb`, `lucide-react` |
 | OFL-1.1 | `@fontsource-variable/inter`, `@fontsource-variable/jetbrains-mono` |
 | MIT | `@fix-webm-duration/fix` |
-| MIT | `@ant-design/icons`, `@ant-design/x`, `@excalidraw/excalidraw`, `@ffmpeg/ffmpeg`, `@ffmpeg/util`, `@lobehub/icons`, `@react-three/drei`, `@react-three/fiber`, `@tanstack/react-query`, `@tanstack/react-virtual`, `@tiptap/core`, `@tiptap/extension-character-count`, `@tiptap/extension-color`, `@tiptap/extension-highlight`, `@tiptap/extension-placeholder`, `@tiptap/extension-text-align`, `@tiptap/extension-text-style`, `@tiptap/extensions`, `@tiptap/pm`, `@tiptap/react`, `@tiptap/starter-kit`, `@uiw/react-codemirror`, `@vidstack/react`, `antd`, `axios`, `clsx`, `copy-to-clipboard`, `dayjs`, `fflate`, `file-saver`, `json-canonicalize`, `leafer-ui`, `motion`, `nanoid`, `react`, `react-dom`, `react-markdown`, `react-router`, `recharts`, `remark-gfm`, `shiki`, `tailwind-merge`, `tailwindcss`, `three`, `three-stdlib`, `tw-animate-css`, `zustand` |
+| MIT | `@ant-design/icons`, `@ant-design/x`, `@excalidraw/excalidraw`, `@lobehub/icons`, `@react-three/drei`, `@react-three/fiber`, `@tanstack/react-query`, `@tanstack/react-virtual`, `@tiptap/core`, `@tiptap/extension-character-count`, `@tiptap/extension-color`, `@tiptap/extension-highlight`, `@tiptap/extension-placeholder`, `@tiptap/extension-text-align`, `@tiptap/extension-text-style`, `@tiptap/extensions`, `@tiptap/pm`, `@tiptap/react`, `@tiptap/starter-kit`, `@uiw/react-codemirror`, `@vidstack/react`, `antd`, `axios`, `clsx`, `copy-to-clipboard`, `dayjs`, `fflate`, `file-saver`, `json-canonicalize`, `leafer-ui`, `motion`, `nanoid`, `react`, `react-dom`, `react-markdown`, `react-router`, `recharts`, `remark-gfm`, `shiki`, `tailwind-merge`, `tailwindcss`, `three`, `three-stdlib`, `tw-animate-css`, `zustand` |
 
 Development-only packages are not shipped in the application. Their declared
 licenses are MIT or Apache-2.0 and can be inspected after `bun install`.
@@ -40,18 +39,6 @@ The creation screen uses a weight-200 title
 [Noto Sans SC](https://fonts.google.com/specimen/Noto+Sans+SC) subset from Google Fonts.
 The bundled font and its [SIL Open Font License](web/public/fonts/noto-sans-sc/OFL.txt)
 are available together in `web/public/fonts/noto-sans-sc/`.
-
-### FFmpeg.wasm
-
-`@ffmpeg/core` 0.12.10 declares `GPL-2.0-or-later`. Its upstream project is
-<https://github.com/ffmpegwasm/ffmpeg.wasm>; a repository link and package version
-alone do not establish the complete corresponding source for a binary. Builds that bundle this core must
-preserve the GPL notice and satisfy the GPL source-distribution requirements.
-Neither Part A nor the historical MIT terms in Part B of the root LICENSE
-override this component's GPL terms. The source-available restrictions must
-not be imposed on GPL-governed material. Actual combinations and distributed
-builds must also satisfy applicable compatibility and corresponding-source
-requirements; listing the component here is not a compatibility determination.
 
 ### Native FFmpeg tools
 

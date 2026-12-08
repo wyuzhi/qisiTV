@@ -10,12 +10,10 @@ import { distributionNotices } from "./distribution-notices.mjs";
 function fixture(t) {
     const root = mkdtempSync(resolve(tmpdir(), "beeftv-notices-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
-    for (const name of ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "licenses/GPL-2.0.txt", "licenses/GPL-3.0.txt", "licenses/LGPL-2.1.txt",
-        "web/node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm", "web/node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.js"]) {
+    for (const name of ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "licenses/GPL-2.0.txt", "licenses/GPL-3.0.txt", "licenses/LGPL-2.1.txt"]) {
         mkdirSync(resolve(root, name, ".."), { recursive: true });
         writeFileSync(resolve(root, name), name);
     }
-    writeFileSync(resolve(root, "web/node_modules/@ffmpeg/core/package.json"), JSON.stringify({ version: "0.12.10", license: "GPL-2.0-or-later" }));
     writeFileSync(resolve(root, "licenses/ffmpeg-windows.json"), readFileSync(new URL("../licenses/ffmpeg-windows.json", import.meta.url)));
     return root;
 }
@@ -27,7 +25,7 @@ test("every platform includes offline texts without inventing source downloads",
         const index = JSON.parse(files.get("sources.json"));
         assert.equal(index.version, "v1.7.28");
         assert.ok(index.components.every((c) => c.source === null && c.upstream.startsWith("https://")));
-        assert.equal(index.components[0].binaryHashes.wasm, createHash("sha256").update("web/node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm").digest("hex"));
+        assert.ok(index.components.every((c) => c.id !== "ffmpeg-wasm"));
         for (const name of ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "GPL-2.0.txt", "GPL-3.0.txt", "LGPL-2.1.txt"]) assert.ok(files.get(name)?.length);
         assert.doesNotMatch(files.get("index.html").toString(), /releases\/download|href="sources\//);
     }
@@ -59,7 +57,7 @@ test("macOS source download names and hashes match the generated packet", (t) =>
     const name = "BeefTV-v1.7.28-ffmpeg-darwin-arm64-sources.tar.gz";
     writeFileSync(resolve(root, "dist", name), "source-packet");
     const files = distributionNotices({ root, version: "v1.7.28", platform: "darwin-arm64", mediaRuntimeDir: resolve(root, "media-runtime") });
-    const darwinComponent = JSON.parse(files.get("sources.json")).components[1];
+    const darwinComponent = JSON.parse(files.get("sources.json")).components[0];
     assert.equal(darwinComponent.id, "ffmpeg-darwin-arm64");
     assert.deepEqual(darwinComponent.binaryHashes, { ffmpeg: "encoder-hash-fixture", ffprobe: "probe-hash-fixture" });
     const source = darwinComponent.source;
@@ -74,7 +72,7 @@ test("macOS source download names and hashes match the generated packet", (t) =>
     process.env.BEEFTV_MEDIA_RUNTIME_DIR = resolve(root, "media-runtime");
     try {
         const viteFiles = distributionNotices({ root, version: "v1.7.28", platform: "darwin-arm64" });
-        const viteDarwin = JSON.parse(viteFiles.get("sources.json")).components[1];
+        const viteDarwin = JSON.parse(viteFiles.get("sources.json")).components[0];
         assert.deepEqual(viteDarwin.binaryHashes, { ffmpeg: "encoder-hash-fixture", ffprobe: "probe-hash-fixture" });
     } finally {
         if (prevEnv === undefined) delete process.env.BEEFTV_MEDIA_RUNTIME_DIR;
@@ -82,28 +80,12 @@ test("macOS source download names and hashes match the generated packet", (t) =>
     }
 });
 
-test("WASM source links require the matching published core", (t) => {
+test("web builds emit zero bundled media components and invalid inputs fail before producing notices", (t) => {
     const root = fixture(t);
-    const binaryHashes = JSON.parse(distributionNotices({ root, version: "v1.7.27" }).get("sources.json")).components[0].binaryHashes;
-    writeFileSync(resolve(root, "licenses/ffmpeg-wasm-sources.json"), JSON.stringify({ version: "0.12.10", binaryHashes }));
-    mkdirSync(resolve(root, "dist"));
-    const name = "BeefTV-v1.7.27-ffmpeg-wasm-sources.tar.gz";
-    writeFileSync(resolve(root, "dist", name), "source-packet");
-    const files = distributionNotices({ root, version: "v1.7.27" });
-    assert.equal(JSON.parse(files.get("sources.json")).components[0].source.name, name);
-    assert.ok(files.get("index.html").toString().includes(name));
-    writeFileSync(resolve(root, "web/node_modules/@ffmpeg/core/dist/esm/ffmpeg-core.wasm"), "changed core");
-    assert.throws(() => distributionNotices({ root, version: "v1.7.27" }), /does not match/);
-});
-
-test("slim builds omit WASM and invalid inputs fail before producing notices", (t) => {
-    const root = fixture(t);
-    const files = distributionNotices({ root, version: "v1.7.28", heavyMedia: false });
+    const files = distributionNotices({ root, version: "v1.7.28" });
     assert.deepEqual(JSON.parse(files.get("sources.json")).components, []);
     assert.throws(() => distributionNotices({ root, version: '<script>' }), /version/);
     assert.throws(() => distributionNotices({ root, version: 'v1.7.28', platform: '../bad' }), /platform/);
-    writeFileSync(resolve(root, "web/node_modules/@ffmpeg/core/package.json"), JSON.stringify({ version: "0.99.0", license: "GPL-2.0-or-later" }));
-    assert.throws(() => distributionNotices({ root, version: 'v1.7.28' }), /third-party notice/);
 });
 
 test("external links use the desktop browser bridge but retain normal browser navigation", (t) => {

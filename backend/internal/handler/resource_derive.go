@@ -67,6 +67,90 @@ func registerResourceDeriveRoutes(r *gin.RouterGroup, owners workspaceOwners, re
 		}
 		ok(c, result)
 	})
+
+	r.POST("/resources/:id/crop", func(c *gin.Context) {
+		if err := c.Request.Context().Err(); err != nil {
+			writeDeriveFailure(c, err)
+			return
+		}
+		user, err := currentUser(c, owners)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, usage)
+		if !available || !enforcePolicyRateLimit(c, policy, "resources-upload:"+user.ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, resourceDeriveBodyCapJSON)
+		var req asset.CropVideoRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, kernel.BadAuthRequest("请填写有效的裁切区域参数"))
+			return
+		}
+		result, err := resources.CropVideo(c.Request.Context(), user.ID, c.Param("id"), req, c.GetHeader("X-Idempotency-Key"))
+		if err != nil {
+			writeDeriveFailure(c, err)
+			return
+		}
+		ok(c, result)
+	})
+
+	r.POST("/resources/:id/trim", func(c *gin.Context) {
+		if err := c.Request.Context().Err(); err != nil {
+			writeDeriveFailure(c, err)
+			return
+		}
+		user, err := currentUser(c, owners)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, usage)
+		if !available || !enforcePolicyRateLimit(c, policy, "resources-upload:"+user.ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, resourceDeriveBodyCapJSON)
+		var req asset.TrimVideoRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, kernel.BadAuthRequest("请填写有效的剪辑时间区间"))
+			return
+		}
+		result, err := resources.TrimVideo(c.Request.Context(), user.ID, c.Param("id"), req, c.GetHeader("X-Idempotency-Key"))
+		if err != nil {
+			writeDeriveFailure(c, err)
+			return
+		}
+		ok(c, result)
+	})
+
+	r.POST("/resources/merge", func(c *gin.Context) {
+		if err := c.Request.Context().Err(); err != nil {
+			writeDeriveFailure(c, err)
+			return
+		}
+		user, err := currentUser(c, owners)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		policy, available := loadRuntimePolicy(c, usage)
+		if !available || !enforcePolicyRateLimit(c, policy, "resources-upload:"+user.ID, policy.Request.ResourceUploadPerMinute, time.Minute) {
+			return
+		}
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, resourceDeriveBodyCapJSON)
+		var req asset.MergeVideosRequest
+		if err := c.ShouldBindJSON(&req); err != nil {
+			fail(c, http.StatusBadRequest, kernel.BadAuthRequest("请提供至少两个待合并的视频资源"))
+			return
+		}
+		result, err := resources.MergeVideos(c.Request.Context(), user.ID, req, c.GetHeader("X-Idempotency-Key"))
+		if err != nil {
+			writeDeriveFailure(c, err)
+			return
+		}
+		ok(c, result)
+	})
 }
 
 func writeDeriveFailure(c *gin.Context, err error) {

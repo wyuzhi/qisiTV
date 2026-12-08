@@ -54,6 +54,10 @@ func TestAssetFakeMediaToolHelperProcess(t *testing.T) {
 		_, _ = fmt.Fprint(os.Stdout, `{"streams":[{"codec_type":"video","codec_name":"h264","width":80,"height":60,"avg_frame_rate":"10/1","duration":"1.000"},{"codec_type":"audio","codec_name":"aac","duration":"1.000"}],"format":{"format_name":"mov,mp4,m4a","duration":"1.000"}}`)
 		os.Exit(0)
 	case "ffmpeg":
+		if slices.Contains(toolArgs, "-encoders") {
+			_, _ = fmt.Fprint(os.Stdout, " V..... libx264 H.264 / AVC\n A..... aac AAC\n")
+			os.Exit(0)
+		}
 		if scenario == "corrupt" {
 			_, _ = fmt.Fprintf(os.Stderr, "%s: Invalid data found when processing input\n", strings.Join(toolArgs, " "))
 			os.Exit(1)

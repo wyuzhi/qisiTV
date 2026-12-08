@@ -52,7 +52,7 @@ export type ExtractVideoAudioReference = (input: {
 
 let registeredVideoAudioExtractor: ExtractVideoAudioReference | null = null;
 
-/** Canvas page registers the full extractor (backend native FFmpeg + browser WASM fallback) without pulling @ffmpeg/core?url into lightweight bundles. */
+/** Canvas page registers the audio extractor backed by native Go FFmpeg. */
 export function registerVideoAudioReferenceExtractor(extractor: ExtractVideoAudioReference) {
     registeredVideoAudioExtractor = extractor;
 }

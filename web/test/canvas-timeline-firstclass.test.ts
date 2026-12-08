@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
 
 import {
-    buildBrowserRenderSources,
     canUseNativeTimelineRender,
-    shouldFallbackToBrowserWasm,
+    executeTimelineRender,
 } from "@/components/canvas/canvas-timeline-export";
 import {
     applyOutputPreset,
@@ -11,7 +10,7 @@ import {
     resolveEffectiveOutputOptions,
 } from "@/lib/timeline/timeline-output-presets";
 import { getActiveUserScope, setActiveUserScope } from "@/lib/user-scope";
-import { apiClient, ApiError } from "@/services/api/request";
+import { apiClient } from "@/services/api/request";
 import { beginLocalExecutorSession, runOwnedTimelineRender } from "@/services/local-executor-session";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import type { TimelineProject } from "@/types/timeline";
@@ -141,36 +140,28 @@ describe("timeline output presets and native render eligibility", () => {
         expect(canUseNativeTimelineRender("canvas-1", hiddenDataUrlDraft, nodes)).toBe(false);
     });
 
-    test("shouldFallbackToBrowserWasm falls back only when native local executor is unavailable", () => {
-        expect(shouldFallbackToBrowserWasm(new ApiError("不可用", { status: 503, reason: "local_executor_unavailable" }))).toBe(true);
-        expect(shouldFallbackToBrowserWasm(new ApiError("不可用", { status: 503, reason: "timeline_render_unavailable" }))).toBe(true);
-        expect(shouldFallbackToBrowserWasm(new ApiError("未实现", { status: 501 }))).toBe(true);
-        expect(shouldFallbackToBrowserWasm(new ApiError("404", { status: 404 }))).toBe(true);
-        expect(shouldFallbackToBrowserWasm(new ApiError("参数错误", { status: 400 }))).toBe(false);
-        expect(shouldFallbackToBrowserWasm(new ApiError("无权限", { status: 403 }))).toBe(false);
-        expect(shouldFallbackToBrowserWasm(new ApiError("素材未就绪", { status: 412 }))).toBe(false);
-        expect(shouldFallbackToBrowserWasm(new Error("ffmpeg 渲染失败"))).toBe(false);
-        expect(shouldFallbackToBrowserWasm(new DOMException("Aborted", "AbortError"))).toBe(false);
-    });
-
-    test("buildBrowserRenderSources maps MIME extensions for PNG image, M4A/OGG audio, and MP4/AVI video", () => {
-        const draft: TimelineProject = {
+    test("executeTimelineRender requires backend-owned media resources instead of browser WASM", async () => {
+        const inlineDraft: TimelineProject = {
             version: 2,
-            durationMs: 5000,
-            tracks: [
-                { id: "v1", kind: "video", label: "视频 1", order: 0 },
-                { id: "a1", kind: "audio", label: "音频 1", order: 1 },
-            ],
-            clips: [
-                { id: "c1", kind: "video", nodeId: "v", trackId: "v1", startMs: 0, durationMs: 2000, directMedia: { id: "v", kind: "video", title: "v", storageKey: "resource:rv", mimeType: "video/mp4" } },
-                { id: "c2", kind: "image", nodeId: "i", trackId: "v1", startMs: 2000, durationMs: 1500, directMedia: { id: "i", kind: "image", title: "i", storageKey: "resource:ri", mimeType: "image/png" } },
-                { id: "c3", kind: "video", nodeId: "avi", trackId: "v1", startMs: 3500, durationMs: 1500, directMedia: { id: "avi", kind: "video", title: "avi", storageKey: "resource:ravi", mimeType: "video/x-msvideo" } },
-                { id: "c4", kind: "audio", nodeId: "a", trackId: "a1", startMs: 0, durationMs: 2500, directMedia: { id: "a", kind: "audio", title: "a", storageKey: "resource:ra", mimeType: "audio/mp4" } },
-                { id: "c5", kind: "audio", nodeId: "ogg", trackId: "a1", startMs: 2500, durationMs: 2500, directMedia: { id: "ogg", kind: "audio", title: "ogg", storageKey: "resource:rogg", mimeType: "application/ogg" } },
-            ],
+            durationMs: 2000,
+            tracks: [{ id: "v1", kind: "video", label: "视频 1", order: 0 }],
+            clips: [{
+                id: "c-inline",
+                kind: "video",
+                nodeId: "inline-1",
+                trackId: "v1",
+                startMs: 0,
+                durationMs: 2000,
+                directMedia: { id: "d1", kind: "video", title: "inline", content: "data:video/mp4;base64,AA==" },
+            }],
         };
-        const sources = buildBrowserRenderSources(draft, []);
-        expect(sources.map((s) => s.fileName)).toEqual(["input-0.mp4", "input-1.png", "input-2.avi", "input-3.m4a", "input-4.ogg"]);
+        await expect(executeTimelineRender({
+            projectId: "canvas-1",
+            draft: inlineDraft,
+            nodes: [],
+            controller: new AbortController(),
+            onProgress: () => {},
+        })).rejects.toThrow("本地 FFmpeg 渲染引擎");
     });
 
     test("runOwnedTimelineRender forwards options and resolves canonical task outputs resourceId", async () => {

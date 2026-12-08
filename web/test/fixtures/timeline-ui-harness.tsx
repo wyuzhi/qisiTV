@@ -19,7 +19,7 @@ const project: TimelineProject = {
     clips: ["video", "voice", "bgm"].map((id) => ({
         id, nodeId: id, trackId: id, kind: id === "video" ? "video" : "audio",
         startMs: id === "voice" ? 1000 : 0, durationMs: id === "voice" ? 2000 : 6000,
-        directMedia: { id, kind: id === "video" ? "video" : "audio", title: id, content: `data:${id === "video" ? "video/mp4" : "audio/wav"};base64,AA==` },
+        directMedia: { id, kind: id === "video" ? "video" : "audio", title: id, storageKey: `resource:res-${id}`, content: `data:${id === "video" ? "video/mp4" : "audio/wav"};base64,AA==` },
     })),
 };
 const node = { id: "video", type: "video", title: "测试成片", metadata: {}, x: 0, y: 0, width: 320, height: 180 } as CanvasNodeData;
@@ -191,6 +191,7 @@ const renderBody = () => {
                 />
             ) : (
                 <CanvasTimelineDialog
+                    projectId="canvas-fixture-1"
                     node={node}
                     nodes={[]}
                     timeline={project}
@@ -200,6 +201,10 @@ const renderBody = () => {
                     onSaveSubtitles={() => {}}
                     onUploadLocalFiles={async () => []}
                     onCreateAssembledNode={async () => { receipt.created++; return node; }}
+                    onCreateAssembledNodeFromResource={async (input) => {
+                        receipt.createdResources.push(input);
+                        return { ...node, id: "native-node-1", title: input.title };
+                    }}
                 />
             )}
         </App>

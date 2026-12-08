@@ -13,8 +13,7 @@ const mocks: Record<string, string> = {
     "@/services/file-storage": `${step} export const uploadMediaFile=async()=>step('uploadMediaFile',${uploaded}); export const resolveMediaUrl=async()=>step('resolveMediaUrl','fixture-video'); export const getMediaBlob=async()=>null;`,
     "@/services/api/video": `${step} export const storeGeneratedVideo=async()=>step('storeGeneratedVideo',${uploaded});`,
     "@/lib/canvas/canvas-image-data": `${step} export const cropDataUrl=async()=>step('cropDataUrl',${JSON.stringify(image)}); export const upscaleDataUrl=async()=>step('upscaleDataUrl',${JSON.stringify(image)}); export const splitDataUrl=async()=>step('splitDataUrl',[{row:0,column:0,dataUrl:${JSON.stringify(image)}},{row:0,column:1,dataUrl:${JSON.stringify(image)}}]);`,
-    "@/lib/canvas/canvas-video-segment": `${step} export const cropVideo=async()=>step('cropVideo',new Blob(['fixture'])); export const trimVideoSegment=cropVideo; export const trimVideoSegments=async(_source,ranges)=>step('trimVideoSegments',(ranges||[]).map(()=>new Blob(['fixture']))); export const extractVideoAudio=cropVideo; export const removeAudioFromVideo=cropVideo;`,
-    "@/lib/canvas/canvas-video-merge": `${step} export const warmFFmpeg=async()=>{}; export const mergeVideos=async()=>step('mergeVideos',new Blob(['fixture']));`,
+    "@/services/video-resource-derive": `${step} export const NATIVE_FFMPEG_REQUIRED_MESSAGE='native'; export const canUseNativeVideoEditTools=()=>true; export const canDeriveNodeViaBackend=()=>true; export const deriveNodeVideoFramesViaBackend=async()=>null; export const deriveNodeSeparatedAudioViaBackend=async()=>step('deriveNodeSeparatedAudioViaBackend',{audio:${uploaded},mutedVideo:${uploaded},durationMs:1000}); export const deriveNodeCroppedVideoViaBackend=async()=>step('deriveNodeCroppedVideoViaBackend',${uploaded}); export const deriveNodeTrimmedVideosViaBackend=async(_node,ranges)=>step('deriveNodeTrimmedVideosViaBackend',{videos:(ranges||[]).map(()=>(${uploaded})),durationMs:1000}); export const deriveMergedVideosViaBackend=async()=>step('deriveMergedVideosViaBackend',${uploaded});`,
     "@/lib/canvas/canvas-video-frame": `${step} export const captureVideoFrames=async()=>step('captureVideoFrames',{frames:[{timeMs:0,blob:new Blob(['fixture'])}],failures:[]}); export const resolveVideoFramePresetTimeMs=()=>0;`,
     "@/lib/canvas/canvas-media-persist": "export async function persistOwnedCanvasMediaNodes(){window.__mediaTest.persisted++;return true;}",
     "@/lib/canvas/canvas-project-generation": `${step} export * from ${JSON.stringify(root + "lib/canvas/canvas-project-generation.ts")}; export const buildGenerationConfig=(config)=>({...config,...window.__mediaTest?.config}); export const buildImageGenerationMetadata=()=>({}); export const nodeReferenceImage=()=>({id:'source',dataUrl:${JSON.stringify(image)}}); export async function runBackendCanvasGenerationTask(input){window.__mediaTest.requests??=[];window.__mediaTest.requests.push({model:input.config.model,count:input.config.count,referenceCount:input.referenceImages.length,mask:!!input.mask,maskDataUrl:input.mask?.dataUrl,maskStorageKey:input.mask?.storageKey,metadata:input.metadata});const fallback={images:Array.from({length:Number(input.config.count)||1},()=>({dataUrl:${JSON.stringify(image)}}))};const value=await step('createTask',window.__mediaTest?.taskResult||fallback);input.onTaskCreated?.({id:'original-task',inputJson:JSON.stringify({mode:'image',metadata:input.metadata})});return value;}`,
@@ -27,7 +26,7 @@ const mocks: Record<string, string> = {
 beforeAll(async () => {
     const build = await Bun.build({ entrypoints: [import.meta.dir + "/fixtures/canvas-media-owner-harness.tsx"], target: "browser", define: { "import.meta.env.DEV": "false", "import.meta.env.PROD": "true", "import.meta.env.MODE": '"production"', "import.meta.env.VITE_CANVAS_LOCAL_MODE": '"true"', "import.meta.env.VITE_CANVAS_BACKEND_URL": '"/api"', "process.env.NODE_ENV": '"production"' }, plugins: [{ name: "media-boundaries", setup(builder) {
         builder.onResolve({ filter: /^@\// }, args => {
-            if ((/\/use-canvas-(?:media|video|image)-tools\.ts$/.test(args.importer) || (/\/extract-video-audio\.ts$/.test(args.importer) && args.path === "@/lib/canvas/canvas-video-segment")) && mocks[args.path]) return { path: args.path, namespace: "media-boundary" };
+            if (/\/use-canvas-(?:media|video|image)-tools\.ts$/.test(args.importer) && mocks[args.path]) return { path: args.path, namespace: "media-boundary" };
             return { path: Bun.resolveSync("../src/" + args.path.slice(2), import.meta.dir) };
         });
         builder.onLoad({ filter: /.*/, namespace: "media-boundary" }, args => ({ contents: mocks[args.path], loader: "js" }));
@@ -247,7 +246,7 @@ for (const tool of tools) {
     }
 }
 
-for (const tool of ["cropImageNode", "cropVideoNode", "splitImageNode", "upscaleImageNode"]) {
+for (const tool of ["cropImageNode", "splitImageNode", "upscaleImageNode"]) {
     for (const ending of ["canvas", "unmount", "late-error"]) {
         test(`${tool}: ${ending} after a later wait keeps the new owner untouched`, async () => {
             const page = await browser.newPage();
