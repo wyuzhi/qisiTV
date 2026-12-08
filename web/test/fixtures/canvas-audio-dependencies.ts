@@ -40,3 +40,4 @@ export const getMediaBlob = async () => new Blob();
 export const resolveMediaUrl = async (_key: string, url?: string) => url;
 export const cropVideo = async () => {};
 export const trimVideoSegment = async () => {};
+export const trimVideoSegments = async () => {};

@@ -205,6 +205,8 @@ jobs:
         run: bun run lint
       - name: Typecheck
         run: bun run typecheck
+      - name: Build bundled protocol packages for web integration tests
+        run: sh ../plugin-packages/build-packages.sh
       - name: Run tests
         env:
           BEEFTV_TEST_SHARD: ${{ matrix.shard }}/4

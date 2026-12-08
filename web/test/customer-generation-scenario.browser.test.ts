@@ -148,7 +148,10 @@ test("reference repair marks and locates invalid bindings, cancels safely, then 
     try {
         const issues = page.getByRole("region", { name: "需要修正的引用" });
         await issues.waitFor();
-        expect(await page.locator(".canvas-resource-inline-mention.is-invalid").count()).toBe(2);
+        const invalidMentions = page.locator(".canvas-resource-inline-mention.is-invalid");
+        // The missing library asset is validated asynchronously, after the disconnected node.
+        await invalidMentions.nth(1).waitFor();
+        expect(await invalidMentions.count()).toBe(2);
         const original = await page.evaluate(() => (window as any).__customer.nodes.find((node: any) => node.id === "target").metadata.composerContent);
         await page.getByRole("button", { name: "生成", exact: true }).click();
         expect(state.posts).toHaveLength(0);
@@ -162,7 +165,8 @@ test("reference repair marks and locates invalid bindings, cancels safely, then 
         expect(await page.evaluate(() => (window as any).__customer.nodes.find((node: any) => node.id === "target").metadata.composerContent)).toBe(original);
         await disconnected.getByRole("button", { name: "重新选择" }).click();
         await page.locator("[data-canvas-resource-mention-menu]").getByRole("button").filter({ hasText: "image-2" }).click();
-        expect(await page.locator(".canvas-resource-inline-mention.is-invalid").count()).toBe(1);
+        await invalidMentions.nth(1).waitFor({ state: "detached" });
+        expect(await invalidMentions.count()).toBe(1);
         await issues.getByRole("button", { name: "重新选择" }).click();
         await page.locator("[data-canvas-resource-mention-menu]").getByRole("button").filter({ hasText: "image-3" }).click();
         await issues.waitFor({ state: "hidden" });

@@ -1,6 +1,9 @@
 import { useEffect, type MutableRefObject } from "react";
 
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
+import { DIRECTOR_3D_PLUGIN_ID, isDirector3DPluginCurrentlyEnabled } from "@/lib/plugins/builtin/director-3d-plugin";
+import { isBrowserWorkspace } from "@/services/browser-workspace";
+import { usePluginStore } from "@/stores/use-plugin-store";
 import type { SetURLSearchParams } from "react-router";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import type { useCanvasNodeOperations } from "./use-canvas-node-operations";
@@ -74,6 +77,9 @@ export function useCanvasStarterNavigation({ projectLoaded, searchParams, setSea
             }
 
             if (starter === "director" && !nodesRef.current.some((node) => node.type === CanvasNodeType.Director)) {
+                if (isBrowserWorkspace() && !isDirector3DPluginCurrentlyEnabled()) {
+                    usePluginStore.getState().setEnabled(DIRECTOR_3D_PLUGIN_ID, true);
+                }
                 createDirectorShot();
             } else if (starter === "agent") {
                 openAssistant?.();

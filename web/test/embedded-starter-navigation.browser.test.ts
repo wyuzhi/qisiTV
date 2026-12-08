@@ -11,11 +11,11 @@ beforeAll(async () => {
         entrypoints: [import.meta.dir + "/fixtures/embedded-starter-harness.tsx"],
         target: "browser",
         define: {
-            "import.meta.env.DEV": "false",
-            "import.meta.env.PROD": "true",
-            "import.meta.env.MODE": '"production"',
-            "import.meta.env.VITE_CANVAS_LOCAL_MODE": '"true"',
-            "import.meta.env.VITE_CANVAS_BACKEND_URL": '"/api"',
+            "import.meta.env": JSON.stringify({
+                DEV: false, PROD: true, MODE: "production",
+                VITE_CANVAS_LOCAL_MODE: "true", VITE_CANVAS_BACKEND_URL: "/api",
+                VITE_QISITV_BROWSER_ONLY: "1",
+            }),
             "process.env.NODE_ENV": '"production"',
         },
         plugins: [{
@@ -56,4 +56,12 @@ test("单独打开时 start=agent 仍然打开内置助手", async () => {
     await page.goto(`http://localhost:${server.port}/?embedded=0&start=agent`);
     await page.waitForFunction(() => document.querySelector("#start")?.textContent === "");
     expect(await page.locator("#calls").textContent()).toBe("1");
+}, 30_000);
+
+test("网页进入普通画布不打开导演台，选择 3D 入口后先启用插件再创建镜头", async () => {
+    await page.goto(`http://localhost:${server.port}/`);
+    expect(await page.locator("#director").textContent()).toBe("false");
+    await page.goto(`http://localhost:${server.port}/?start=director`);
+    await page.waitForFunction(() => document.querySelector("#start")?.textContent === "");
+    expect(await page.locator("#director").textContent()).toBe("true");
 }, 30_000);

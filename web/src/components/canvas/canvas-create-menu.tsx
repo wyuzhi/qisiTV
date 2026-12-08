@@ -26,6 +26,7 @@ export function CanvasCreateMenu({ commands, layout = "grid", title, showSection
     const nodeCommands = commands.filter((command) =>
         command.section === "node" && (layout !== "list" || !advancedNodeIds.has(command.id)),
     );
+    const moreNodeCommands = layout === "list" ? commands.filter((command) => command.section === "node" && advancedNodeIds.has(command.id)) : [];
     const workflowCommands = commands.filter((command) => command.section === "workflow");
     const resourceCommands = commands.filter((command) => command.section === "resource");
 
@@ -51,6 +52,13 @@ export function CanvasCreateMenu({ commands, layout = "grid", title, showSection
 
             {showSectionTitles ? <MenuSection title="创作节点" color={theme.node.muted} /> : null}
             {layout === "list" ? <CanvasCreateCommandList commands={nodeCommands} /> : <CanvasCreateCommandGrid commands={nodeCommands} variant="node" />}
+
+            {moreNodeCommands.length > 0 && (
+                <details className="mt-1">
+                    <summary className="cursor-pointer rounded-md px-1.5 py-1.5 text-xs font-medium hover:bg-black/5 dark:hover:bg-white/[.08]" style={{ color: theme.node.muted }}>更多节点</summary>
+                    <CanvasCreateCommandList commands={moreNodeCommands} />
+                </details>
+            )}
 
             {layout !== "list" && workflowCommands.length ? (
                 <>

@@ -182,22 +182,25 @@ def smoke(source):
         with mcp_session(read_only, "--read-only") as rpc:
             tools = rpc("tools/list", {}, 2)["tools"]
             names = {tool["name"] for tool in tools}
-            assert {"canvas.get", "qisitv.discover", "qisitv.call"} <= names and "canvas.nodes.create" not in names
+            assert {"canvas_get", "qisitv_discover", "qisitv_call"} <= names and "canvas_nodes_create" not in names, names
+            assert all("." not in name for name in names), names
             assert all(tool.get("annotations", {}).get("readOnlyHint") for tool in tools)
-            summary = read_tool(rpc, "qisitv.discover", {}, 3)
+            summary = read_tool(rpc, "qisitv_discover", {}, 3)
             assert len(summary["namespaces"]) == 7
-            result = read_tool(rpc, "qisitv.call", {"tool": "canvas.get", "args": {"canvasId": "package-smoke"}}, 4)
+            result = read_tool(rpc, "qisitv_call", {"tool": "canvas_get", "args": {"canvasId": "package-smoke"}}, 4)
+            legacy = read_tool(rpc, "qisitv.call", {"tool": "canvas.get", "args": {"canvasId": "package-smoke"}}, 5)
+            assert legacy["result"]["canvas"]["id"] == "package-smoke"
             assert result["result"]["canvas"]["id"] == "package-smoke"
             report["readOnlyMcpToolCount"] = len(names)
         with mcp_session(client_env("read-write")) as rpc:
             tools = rpc("tools/list", {}, 2)["tools"]
             names = {tool["name"] for tool in tools}
             assert len(names) == 17, names
-            assert {"canvas.nodes.create", "canvas.generation.submit", "qisitv.discover", "qisitv.call"} <= names
+            assert {"canvas_nodes_create", "canvas_generation_submit", "qisitv_discover", "qisitv_call"} <= names
             report["defaultMcpToolCount"] = len(names)
         with mcp_session(read_only, "--read-only", "--all-ops", "--all-business-tools") as rpc:
             names = {tool["name"] for tool in rpc("tools/list", {}, 2)["tools"]}
-            assert {"canvas.search", "business_get_assets"} <= names and "canvas.nodes.create" not in names
+            assert {"canvas_search", "business_get_assets"} <= names and "canvas_nodes_create" not in names
             report["flatReadOnlyMcpToolCount"] = len(names)
         report["checks"].append("paired CLI and MCP: read-only gateway retrieves a canvas, 17 default tools, legacy flat catalog")
 
@@ -205,7 +208,11 @@ def smoke(source):
         run([host / "runtime/bin/node", "--input-type=module", "--eval", "await import('./durable-session-owner.mjs'); await import('./session-owner.mjs'); await import('@earendil-works/pi-tui'); console.log('bundled runtime imports ready')"], cwd=host)
         assert run([host / "runtime/bin/npm", "--version"]).strip()
         installed = {plugin["manifest"]["id"]: plugin for plugin in request("GET", "/engine/api/plugins")["plugins"]}
-        for name in ["beeftv-plugin-market", "beeftv-plugin-ll2", "beeftv-plugin-ysdui"]:
+        plugin_list = Path(__file__).resolve().parent.parent / "plugin-packages/bundled-plugin-dirs.txt"
+        expected_plugins = {line.strip() for line in plugin_list.read_text().splitlines() if line.strip() and not line.lstrip().startswith("#")}
+        assert {"beeftv-plugin-market", "beeftv-plugin-ysdui"} <= expected_plugins
+        assert {p.name for p in (host / "bundled-plugins").iterdir() if p.is_dir()} == expected_plugins
+        for name in sorted(expected_plugins):
             package_dir = host / "bundled-plugins" / name
             info = json.loads((package_dir / "package.json").read_text())
             client_path = info["beeftv"]["client"].removeprefix("./")
@@ -217,7 +224,7 @@ def smoke(source):
         run([host / "runtime/bin/node", "--input-type=module", "--eval",
              "const p=await import('./ysdui-client-bundle.mjs');"
              "if (p.YSDUI_CHANNEL_ID!=='ysdui'||typeof p.activate!=='function') throw Error('incomplete plugin bundle')"])
-        report["checks"].append("bundled npm, three offline plugin clients and the paired engine's compiled ESM bundle")
+        report["checks"].append("bundled npm, declared offline plugin clients and the paired engine's compiled ESM bundle")
         media = host / "media-runtime"
         run([media / "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=128x96:r=12:d=1", "-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:v", "libx264", "-c:a", "aac", "-shortest", work / "fixture.mp4"])
         streams = json.loads(run([media / "ffprobe", "-v", "error", "-show_streams", "-of", "json", work / "fixture.mp4"]))["streams"]
