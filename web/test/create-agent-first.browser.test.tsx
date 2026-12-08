@@ -74,11 +74,7 @@ beforeAll(async () => {
         target: "browser",
         external: ["/fonts/cormorant-garamond/*", "/fonts/noto-sans-sc/*"],
         define: {
-            "import.meta.env.DEV": "false",
-            "import.meta.env.PROD": "true",
-            "import.meta.env.MODE": '"production"',
-            "import.meta.env.VITE_CANVAS_LOCAL_MODE": '"true"',
-            "import.meta.env.VITE_CANVAS_BACKEND_URL": '"/api"',
+            "import.meta.env": "globalThis.qisitvTestEnv",
             "process.env.NODE_ENV": '"production"',
         },
         plugins: [
@@ -237,7 +233,12 @@ beforeAll(async () => {
                 });
             }
             if (pathname.startsWith("/api/")) return ok({});
-            const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/harness.css"></head><body class="app-product-overlays"><div id="root"></div><script type="module" src="/harness.js"></script></body></html>`;
+            const testEnv = {
+                DEV: false, PROD: true, MODE: "production",
+                VITE_CANVAS_LOCAL_MODE: "true", VITE_CANVAS_BACKEND_URL: "/api",
+                VITE_QISITV_BROWSER_ONLY: url.searchParams.get("workspace") === "browser" ? "1" : "0",
+            };
+            const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/harness.css"></head><body class="app-product-overlays"><script>globalThis.qisitvTestEnv=${JSON.stringify(testEnv)}</script><div id="root"></div><script type="module" src="/harness.js"></script></body></html>`;
             return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
         },
     });
@@ -267,6 +268,33 @@ afterAll(async () => {
     await browser?.close();
     server?.stop(true);
 });
+test("anonymous browser creation links offer the local engine before mounting an assistant", async () => {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    const apiPaths: string[] = [];
+    const downloads: string[] = [];
+    page.on("request", request => {
+        const path = new URL(request.url()).pathname;
+        if (path.startsWith("/api/")) apiPaths.push(path);
+    });
+    page.on("download", download => downloads.push(download.suggestedFilename()));
+    try {
+        for (const target of ["create", "launch?skill=viral-video-clone"]) {
+            const separator = target.includes("?") ? "&" : "?";
+            await page.goto(`${server.url}${target}${separator}workspace=browser`);
+            await page.getByRole("heading", { name: "使用内置创作助手时连接本机引擎" }).waitFor();
+            expect(await page.getByRole("link", { name: "设置本机引擎" }).getAttribute("href")).toBe("/engine");
+            await page.getByRole("link", { name: "返回项目" }).click();
+            await page.getByTestId("project-target").waitFor();
+        }
+        expect(apiPaths).toEqual([]);
+        expect(downloads).toEqual([]);
+        expect(chatRequests).toEqual([]);
+    } finally {
+        await page.close();
+    }
+});
+
 test("launchpad types and erases examples without entering them into the draft", async () => {
     const page = await browser.newPage({ viewport: { width: 960, height: 720 }, reducedMotion: "no-preference" });
     try {
@@ -482,7 +510,7 @@ test("/create 首页渲染极简 Agent 启动台、单行工作流胶囊与导�
     page.on("console", (msg) => { if (msg.type() === "error") console.error("[console.error]", msg.text()); });
 
     await page.goto(`${server.url}create?theme=dark`);
-    const heading = page.getByRole("heading", { name: "和 BeefTV Agent 一起创作", exact: true });
+    const heading = page.getByRole("heading", { name: "和 qisiTV Agent 一起创作", exact: true });
     await heading.waitFor({ timeout: 10000 });
     const wave = page.locator("canvas.canvas-assistant-launchpad-wave");
     await wave.waitFor();
@@ -754,7 +782,7 @@ test("创作对话框合并添加入口并将资产引用和技能交给助手",
         await lastMode.scrollIntoViewIfNeeded();
         const lastModeBox = (await lastMode.boundingBox())!;
         expect(lastModeBox.y + lastModeBox.height).toBeLessThanOrEqual(390);
-        await page.getByRole("heading", { name: "和 BeefTV Agent 一起创作" }).click();
+        await page.getByRole("heading", { name: "和 qisiTV Agent 一起创作" }).click();
         await executionMenu.waitFor({ state: "hidden" });
 
         await page.setViewportSize({ width: 360, height: 820 });
@@ -897,7 +925,7 @@ test("/launch 深链参数水合技能与提示词，首次发送自动建画布
     page.on("console", (msg) => { if (msg.type() === "error") console.error("[console.error]", msg.text()); });
 
     await page.goto(`${server.url}launch?seedVideoAttachment=1&skill=viral-video-clone&prompt=${encodeURIComponent("帮我复刻一条美妆开箱爆款短视频")}`);
-    await page.getByRole("heading", { name: "和 BeefTV Agent 一起创作" }).waitFor({ timeout: 10000 });
+    await page.getByRole("heading", { name: "和 qisiTV Agent 一起创作" }).waitFor({ timeout: 10000 });
     await page.locator(".canvas-assistant-chip", { hasText: "爆款视频复刻" }).waitFor();
 
     const composer = page.getByRole("textbox").first();
@@ -955,7 +983,7 @@ test("/launch 深链参数水合技能与提示词，首次发送自动建画布
     expect(await page.getByRole("link", { name: "打开技能市场和我的投稿" }).count()).toBe(0);
 
     await page.goto(`${server.url}create`);
-    await page.getByRole("heading", { name: "和 BeefTV Agent 一起创作" }).waitFor({ timeout: 5000 });
+    await page.getByRole("heading", { name: "和 qisiTV Agent 一起创作" }).waitFor({ timeout: 5000 });
     expect(await page.getByRole("link", { name: "在画布中打开" }).count()).toBe(0);
 
     await page.goto(`${server.url}create?canvasId=${encodeURIComponent(createdId)}`);
@@ -975,7 +1003,7 @@ test("首条发送创建画布期间禁用快捷工作流胶囊，离开 /create
     page.on("console", (msg) => { if (msg.type() === "error") console.error("[console.error]", msg.text()); });
 
     await page.goto(`${server.url}launch?prompt=${encodeURIComponent("测试建画布期间切走页面")}`);
-    await page.getByRole("heading", { name: "和 BeefTV Agent 一起创作" }).waitFor({ timeout: 10000 });
+    await page.getByRole("heading", { name: "和 qisiTV Agent 一起创作" }).waitFor({ timeout: 10000 });
     await page.waitForFunction(() => {
         const el = document.querySelector<HTMLElement>('.canvas-assistant-input [role="textbox"], .canvas-assistant-input textarea');
         const value = el instanceof HTMLTextAreaElement ? el.value : el?.textContent || "";
@@ -1062,7 +1090,7 @@ test("切换画布会清掉残留的待挂载技能与设定集抽屉状态，�
 
     // 携带 skill 深链打开 /launch，此时 /api/skills/added 尚未返回（requestedSkillId 仍挂起）
     await page.goto(`${server.url}launch?skill=viral-video-clone`);
-    await page.getByRole("heading", { name: "和 BeefTV Agent 一起创作" }).waitFor({ timeout: 10000 });
+    await page.getByRole("heading", { name: "和 qisiTV Agent 一起创作" }).waitFor({ timeout: 10000 });
 
     // 在技能列表返回前切到历史画布一号；待历史与技能列表都返回后，空画布依然保留上下文顶栏且不误挂旧技能
     const hist1Response = page.waitForResponse(

@@ -1,3 +1,4 @@
+import { workspaceRouteStub } from "./helpers/workspace-route-stub";
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { chromium, type Browser, type Page } from "playwright";
@@ -16,6 +17,8 @@ let diagnosticInputs: any[];
 
 beforeAll(async () => {
     const plugin: BunPlugin = { name: "repair-harness", setup(builder) {
+        builder.onResolve({ filter: /^@\/lib\/workspace-route-modules$/ }, () => ({ path: "workspace-routes", namespace: "test-preload" }));
+        builder.onLoad({ filter: /.*/, namespace: "test-preload" }, () => ({ contents: workspaceRouteStub, loader: "js" }));
         builder.onResolve({ filter: /^@\// }, args => ({ path: Bun.resolveSync("../src/" + args.path.slice(2), import.meta.dir) }));
         builder.onLoad({ filter: /src\/components\/model-logo\.tsx$/ }, () => ({ contents: "export function ModelLogo() { return null; }", loader: "js" }));
         builder.onLoad({ filter: /src\/lib\/canvas\/canvas-export\.ts$/ }, () => ({ loader: "js", contents: `export async function exportCanvasProjects(projects, title, options) { window.__repairHarness.downloads.push({projects, title, options}); return "saved"; }` }));

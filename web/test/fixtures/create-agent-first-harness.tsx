@@ -3,6 +3,8 @@ import { App, ConfigProvider, theme as antdTheme } from "antd";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router";
 
+import { RequireLocalEngine } from "@/components/workspace/engine-feature-notice";
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { appQueryClient } from "@/lib/query-client";
 import CreatePage from "@/pages/create";
 import { CreationConversationArchiveDrawer } from "@/pages/create/creation-conversation-archive-drawer";
@@ -13,9 +15,12 @@ import { useAssetStore } from "@/stores/use-asset-store";
 import { useConfigStore } from "@/stores/use-config-store";
 import { useUserStore } from "@/stores/use-user-store";
 
-configureApiRuntime(`${window.location.origin}/api`, "synthetic-desktop-preview");
-const { config } = await hydrateModelConfig();
-if (config) useConfigStore.getState().replaceConfig(config);
+if (!isBrowserWorkspace()) {
+    configureApiRuntime(`${window.location.origin}/api`, "synthetic-desktop-preview");
+    const { config } = await hydrateModelConfig();
+    if (config) useConfigStore.getState().replaceConfig(config);
+}
+const creationEntry = <RequireLocalEngine feature="内置创作助手"><CreatePage /></RequireLocalEngine>;
 if (new URLSearchParams(window.location.search).has("composerPreview")) {
     useUserStore.getState().setUser({ id: "test-owner", username: "test", displayName: "测试", role: "user", status: "active" });
     useUserStore.getState().setHydrated(true);
@@ -47,8 +52,9 @@ createRoot(document.getElementById("root")!).render(
                 <BrowserRouter>
                     <div className="app-user-workspace app-product-workspace" style={{ height: "100dvh", display: "flex", flexDirection: "column" }}>
                         <Routes>
-                            <Route path="/create" element={<CreatePage />} />
-                            <Route path="/launch" element={<CreatePage />} />
+                            <Route path="/project" element={<main data-testid="project-target">Projects</main>} />
+                            <Route path="/create" element={creationEntry} />
+                            <Route path="/launch" element={creationEntry} />
                             <Route path="/legacy-archive" element={<CreationConversationArchiveDrawer onClose={() => undefined} />} />
                             <Route path="/canvas/:id" element={<main data-testid="canvas-editor-target">Canvas Target</main>} />
                             <Route path="/skills" element={<main data-testid="skills-target">Skills Target</main>} />

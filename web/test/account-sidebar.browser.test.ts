@@ -1,3 +1,4 @@
+import { compileAppStyles } from "./helpers/app-styles";
 import { workspaceRouteStub } from "./helpers/workspace-route-stub";
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
@@ -178,7 +179,7 @@ beforeAll(async () => {
     });
     if (!build.success) throw new Error(build.logs.join("\n"));
     const js = await build.outputs.find((output) => output.path.endsWith(".js"))!.text();
-    const css = (await build.outputs.find((output) => output.path.endsWith(".css"))?.text()) || "";
+    const css = await compileAppStyles([(await build.outputs.find((output) => output.path.endsWith(".css"))?.text()) || ""]);
     const ok = (data: unknown) => Response.json({ code: 0, data });
     const savedConfig = {
         ...defaultConfig,
@@ -848,10 +849,10 @@ test("sidebar exposes explicit Settings entry opening General/Proxy directly and
         await page.emulateMedia({ reducedMotion: "reduce" });
         await page.goto(new URL("?utility", server.url).toString());
 
-        // Main sidebar stays focused without low-frequency settings clutter.
-        expect(await page.locator('[data-nav-id="settings:channels"]').count()).toBe(0);
+        // Keep model credentials and external Agent setup directly reachable.
+        expect(await page.locator('[data-nav-id="settings:channels"]').count()).toBe(1);
         expect(await page.locator('[data-nav-id="settings:storage"]').count()).toBe(0);
-        expect(await page.locator('[data-nav-id="agents"]').count()).toBe(0);
+        expect(await page.locator('[data-nav-id="agents"]').count()).toBe(1);
 
         // Explicit Settings button opens unified Settings directly to General (with Network Proxy visible).
         await page.getByRole("button", { name: "设置", exact: true }).click();
