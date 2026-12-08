@@ -15,7 +15,6 @@ export const MAX_SPLIT_CSS_MODULE_LINES = 750;
 export const GLOBALS_PACKAGE_IMPORTS = ["tailwindcss", "tw-animate-css", "shadcn/tailwind.css"];
 
 export const GLOBALS_REQUIRED_DIRECTIVES = [
-    '@source "../../node_modules/streamdown/dist/*.js"',
     "@custom-variant dark (&:is(.dark *))",
 ];
 
@@ -99,7 +98,7 @@ export const MODULE_LAYER_MODE = {
     "./globals/home/featured-works-and-model-picker.css": "unlayered",
     "./globals/workspace/workspace-account-and-library.css": "unlayered",
     "./globals/workspace/workspace-launchpad-and-settings.css": "unlayered",
-    "./globals/workspace/workspace-responsive-and-model-picker.css": "mixed:utilities",
+    "./globals/workspace/workspace-responsive-and-model-picker.css": "unlayered",
     "./workspace-product/01-product-components.css": "mixed:utilities",
     "./workspace-product/02-workspace-shell.css": "unlayered",
     "./workspace-product/03-changelog-and-surfaces.css": "mixed:utilities",

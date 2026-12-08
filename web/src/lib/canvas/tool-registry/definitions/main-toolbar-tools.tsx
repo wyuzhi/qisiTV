@@ -1,4 +1,4 @@
-import { Cable, Clock3, Eraser, Hand, Keyboard, MousePointer2, Palette, Plus, Redo2, ScanFace, Trash2, Undo2, Waypoints } from "lucide-react";
+import { Cable, Clock3, Eraser, Hand, Keyboard, MousePointer2, Palette, Plus, Redo2, ScanFace, Trash2, Undo2 } from "lucide-react";
 
 import { registerToolbarTools, type ToolDefinition } from "@/lib/canvas/tool-registry";
 import type { CanvasToolMode } from "@/types/canvas";
@@ -96,18 +96,6 @@ export const mainToolbarTools: ToolDefinition[] = [
         defaultVisible: false,
         defaultOrder: 45,
         run: (ctx) => ctx.handlers.onOpenProjectCharacters(),
-    },
-    {
-        id: "tool-settings",
-        toolbar: "main",
-        category: "appearance",
-        label: "工具栏设置",
-        icon: <Waypoints />,
-        defaultVisible: false,
-        defaultOrder: 50,
-        expands: true,
-        active: (ctx) => ctx.settingsPanelOpen,
-        run: (ctx) => ctx.handlers.onToggleSettingsPanel(),
     },
     {
         id: "tool-generation-history",

@@ -4,7 +4,9 @@ import { useVirtualizer } from "@tanstack/react-virtual";
 import { BookOpenText, ChevronLeft, ChevronRight, Crosshair, FolderKanban, GripVertical, Images, LocateFixed, LoaderCircle, Palette, Plus, Search, X } from "lucide-react";
 import { Link } from "react-router";
 
+import { CachedResourceImage } from "@/components/cached-resource-image";
 import { resolveProjectCanvasStyle } from "@/lib/canvas/canvas-style-catalog";
+import { resolveEmbeddedAssetUrl } from "@/lib/embedded-runtime";
 import { getProject, getProjectUnit, type ProjectDetail, type ProjectUnit } from "@/services/api/projects";
 
 export const CANVAS_PROJECT_CHAPTER_DND_TYPE = "application/x-infinite-canvas-project-chapter";
@@ -140,7 +142,9 @@ export function CanvasProjectSidebar({ projectId, detail, onAddChapter, onLocate
                     title={style ? "定位画布中的项目画风节点" : "项目尚未设置画风"}
                 >
                     {style ? (
-                        <img src={style.imageUrl} alt="" width={48} height={32} className="h-8 w-12 shrink-0 rounded object-cover" />
+                        <span className="block h-8 w-12 shrink-0 overflow-hidden rounded">
+                            <CachedResourceImage src={resolveEmbeddedAssetUrl(style.imageUrl)} previewSize={256} eager alt="" width={48} height={32} className="h-full w-full object-cover" />
+                        </span>
                     ) : (
                         <span className="grid h-8 w-12 shrink-0 place-items-center rounded border border-dashed border-border text-foreground/30">
                             <Palette className="size-3.5" />

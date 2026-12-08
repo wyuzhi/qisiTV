@@ -2,7 +2,7 @@ import { QueryClient, QueryClientContext, useQuery } from "@tanstack/react-query
 import { message } from "antd";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type DragEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { ChevronDown, CircleUserRound, Crosshair, ImageIcon, Images, LoaderCircle, Plus, RefreshCw, Search, X } from "lucide-react";
+import { ChevronDown, Crosshair, ImageIcon, Images, LoaderCircle, Plus, RefreshCw, Search, X } from "lucide-react";
 
 import { FloatingDock, type FloatingDockEntry } from "@/components/ui/aceternity/floating-dock";
 import { AssetMediaPreview } from "@/components/asset-media-preview";
@@ -60,10 +60,9 @@ type CanvasAssetTrayProps = {
     onInsertAsset: (asset: TrayAsset) => void;
     onInsertExternalAsset?: (payload: InsertAssetPayload) => void;
     onFocusCanvasImage: (nodeId: string) => void;
-    libtvReadonlyDense?: boolean;
 };
 
-export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = true, activeNodeId, onInsertAsset, onInsertExternalAsset, onFocusCanvasImage, libtvReadonlyDense = false }: CanvasAssetTrayProps) {
+export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = true, activeNodeId, onInsertAsset, onInsertExternalAsset, onFocusCanvasImage }: CanvasAssetTrayProps) {
     const theme = canvasThemes[useActiveTheme()];
     const reducedMotion = useReducedMotion();
     const { bringToFront, zIndex } = useCanvasOverlayLayer("asset-tray", "var(--z-panel)");
@@ -254,9 +253,9 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
         {
             id: "asset-tray-toggle",
             label: open ? "收起素材空间" : `打开素材空间，共 ${assetTotalCount} 项`,
-            displayLabel: libtvReadonlyDense ? "" : "资产管理",
-            icon: libtvReadonlyDense ? <CircleUserRound /> : <Images />,
-            badge: libtvReadonlyDense ? undefined : assetTotalCount,
+            displayLabel: "资产管理",
+            icon: <Images />,
+            badge: assetTotalCount,
             active: open,
             onClick: () => {
                 bringToFront();
@@ -498,8 +497,8 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
                     ...(desktopDockLabels ? { background: "transparent", borderColor: "transparent", boxShadow: "none" } : {}),
                 }}
                 ariaLabel="素材空间"
-                showLabels={libtvReadonlyDense ? false : desktopDockLabels}
-                embedded={libtvReadonlyDense ? false : desktopDockLabels}
+                showLabels={desktopDockLabels}
+                embedded={desktopDockLabels}
             />
         </div>
     );

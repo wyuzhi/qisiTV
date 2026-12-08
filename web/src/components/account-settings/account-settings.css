@@ -227,6 +227,7 @@
 .account-payment-methods button:hover { background: var(--surface-active); }
 .account-payment-methods button[aria-pressed="true"] { border-color: var(--foreground); background: var(--surface-active); }
 .account-payment-methods button:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+.account-payment-methods svg,
 .account-payment-methods .anticon { font-size: 20px; flex-shrink: 0; }
 .account-checkout-modal .account-payment-methods { grid-template-columns: minmax(0, 1fr); }
 .account-checkout-modal .account-payment-methods button { justify-content: flex-start; padding-inline: 16px; }

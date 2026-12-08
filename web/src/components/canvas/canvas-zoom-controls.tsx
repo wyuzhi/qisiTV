@@ -21,7 +21,6 @@ type CanvasZoomControlsProps = {
     isMiniMapOpen: boolean;
     onToggleMiniMap: () => void;
     containerRef?: RefObject<HTMLDivElement | null>;
-    libtvChrome?: boolean;
 };
 
 const MIN_ZOOM = 0.05;
@@ -30,7 +29,7 @@ const ZOOM_STEP = 0.1;
 const ZOOM_MENU_HALF_WIDTH = 92;
 const QUICK_ZOOM_LEVELS = [0.5, 1, 8] as const;
 
-export function CanvasZoomControls({ scale, onScaleChange, onFitContent, onAutoArrange, snapToGrid, onSnapToGridChange, showConnections, onToggleConnections, isMiniMapOpen, onToggleMiniMap, containerRef, libtvChrome = false }: CanvasZoomControlsProps) {
+export function CanvasZoomControls({ scale, onScaleChange, onFitContent, onAutoArrange, snapToGrid, onSnapToGridChange, showConnections, onToggleConnections, isMiniMapOpen, onToggleMiniMap, containerRef }: CanvasZoomControlsProps) {
     const theme = canvasThemes[useActiveTheme()];
     const rootRef = useRef<HTMLDivElement>(null);
     const liveScaleRef = useRef(scale);
@@ -149,7 +148,7 @@ export function CanvasZoomControls({ scale, onScaleChange, onFitContent, onAutoA
     ];
 
     return (
-        <div ref={rootRef} data-canvas-no-zoom className={`relative z-[var(--z-toolbar)]${libtvChrome ? " canvas-libtv-compat-zoom" : ""}`} onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
+        <div ref={rootRef} data-canvas-no-zoom className="relative z-[var(--z-toolbar)]" onMouseDown={(event) => event.stopPropagation()} onPointerDown={(event) => event.stopPropagation()} onWheel={(event) => event.stopPropagation()}>
             <AnimatePresence>
                 {precisionOpen ? (
                     <motion.div

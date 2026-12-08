@@ -274,7 +274,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 </CanvasNodePanelOverlay>
             ) : null}
 
-            {emotionNode?.metadata?.content && !isCanvasNodeMoving ? (
+            {(emotionNode?.metadata?.content || emotionNode?.metadata?.storageKey) && !isCanvasNodeMoving ? (
                 <CanvasEmotionWorkspace
                     node={emotionNode}
                     viewport={viewport}
@@ -338,16 +338,19 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
 
             {connectionReplaceHover ? (
                 <div
-                    className="pointer-events-none fixed z-[var(--z-dialog-popover)] flex select-none items-center gap-1.5 rounded-full border border-white/15 bg-black/60 px-2.5 py-1 text-[11px] font-medium text-white/90 shadow-[0_8px_24px_rgba(0,0,0,0.4)] backdrop-blur-md transition-all"
+                    className="pointer-events-none fixed z-[var(--z-dialog-popover)] flex select-none items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-lg backdrop-blur-md transition-all"
                     style={{
+                        background: theme.toolbar.panel,
+                        borderColor: theme.toolbar.border,
+                        color: theme.node.text,
                         left: connectionReplaceHover.clientX + 14,
                         top: connectionReplaceHover.clientY + 14,
                         transform: "translateY(-50%)",
                     }}
                 >
-                    <ArrowLeftRight className="size-3 text-blue-400" />
+                    <ArrowLeftRight className="size-3" style={{ color: theme.accent.primary }} />
                     <span>松开替换</span>
-                    <span className="rounded bg-white/15 px-1.5 py-0.5 text-[10px] font-semibold text-blue-200">@{connectionReplaceHover.referenceLabel}</span>
+                    <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold" style={{ background: theme.accent.primarySoft, color: theme.accent.primary }}>@{connectionReplaceHover.referenceLabel}</span>
                 </div>
             ) : null}
 
@@ -434,7 +437,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 <CanvasOverlayLayerContainer
                     overlayId="asset-tray"
                     fallbackZIndex="var(--z-panel)"
-                    className={`canvas-libtv-overlay-toolbar absolute bottom-[calc(var(--canvas-inset-y)+var(--space-16))] left-[var(--canvas-inset-x)] flex items-end gap-2 lg:bottom-[var(--canvas-inset-y)] ${searchParams.get("fixture") === "libtv-readonly-dense" ? "canvas-libtv-readonly-dock" : ""}`}
+                    className="canvas-libtv-overlay-toolbar absolute bottom-[calc(var(--canvas-inset-y)+var(--space-16))] left-[var(--canvas-inset-x)] flex items-end gap-2 lg:bottom-[var(--canvas-inset-y)]"
                     onMouseDown={(event) => event.stopPropagation()}
                     onPointerDown={(event) => event.stopPropagation()}
                     onWheel={(event) => event.stopPropagation()}
@@ -450,7 +453,6 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                     />
                     <CanvasZoomControls
                         scale={viewport.k}
-                        libtvChrome={searchParams.get("libtvChrome") === "1"}
                         containerRef={containerRef}
                         onScaleChange={setZoomScale}
                         onFitContent={fitCanvasContent}

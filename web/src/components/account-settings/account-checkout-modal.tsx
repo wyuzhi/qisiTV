@@ -1,12 +1,39 @@
 import { Button, QRCode } from "antd";
-import type { AlipayCircleOutlined, CreditCardOutlined, WechatOutlined } from "@ant-design/icons";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ComponentType, type SVGProps } from "react";
 
 import { AppModal } from "@/components/ui/product/app-modal";
 import type { BeefTVTopUpCheckoutResult, BeefTVTopUpEmbedForm } from "@/services/api/beeftv-connection";
 
 export type PaymentMethodKey = "wxpay" | "alipay" | "card";
-export type PaymentOption = { key: PaymentMethodKey; label: string; icon: typeof WechatOutlined | typeof AlipayCircleOutlined | typeof CreditCardOutlined };
+export type PaymentMethodIcon = ComponentType<SVGProps<SVGSVGElement>>;
+export type PaymentOption = { key: PaymentMethodKey; label: string; icon: PaymentMethodIcon };
+
+export function WechatPayIcon(props: SVGProps<SVGSVGElement>) {
+    return (
+        <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" {...props}>
+            <path d="M9.5 4C5.36 4 2 6.86 2 10.4c0 2.02 1.1 3.82 2.82 4.99l-.7 2.13 2.47-1.24c.92.26 1.9.4 2.91.4.34 0 .68-.02 1.01-.06a5.4 5.4 0 0 1-.26-1.67c0-3.2 2.96-5.78 6.62-5.78.22 0 .44.01.66.03C16.82 6.18 13.5 4 9.5 4Zm-2.6 5.2a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm5.2 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z" />
+            <path d="M16.87 10.35c-3.1 0-5.62 2.12-5.62 4.73s2.52 4.73 5.62 4.73c.72 0 1.41-.11 2.04-.32l1.86.94-.53-1.62c1.37-.9 2.26-2.24 2.26-3.73 0-2.61-2.52-4.73-5.63-4.73Zm-1.95 4.02a.82.82 0 1 1 0-1.64.82.82 0 0 1 0 1.64Zm3.9 0a.82.82 0 1 1 0-1.64.82.82 0 0 1 0 1.64Z" />
+        </svg>
+    );
+}
+
+export function AlipayIcon(props: SVGProps<SVGSVGElement>) {
+    return (
+        <svg viewBox="0 0 24 24" width="1em" height="1em" fill="currentColor" {...props}>
+            <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2Zm5.95 14.37c-1.45-.58-3.03-1.24-4.24-1.8a11.3 11.3 0 0 1-5.16 3.07 2.86 2.86 0 0 1-3.36-2.46c-.18-1.46.97-2.79 2.83-3.04 1.38-.18 2.9.08 4.48.69a12.4 12.4 0 0 0 .93-2.2H7.7V9.4h3.58V8.12H6.9V6.88h4.38V5.5h1.5v1.38h4.35v1.24h-4.35V9.4h3.53c-.28 1.35-.73 2.6-1.35 3.68 1.18.5 2.58 1.01 4.1 1.46a8.42 8.42 0 0 1-1.11 1.83ZM8.42 13.3c-1.08.13-1.7.72-1.62 1.42.08.7.83 1.15 1.8 1.02 1.15-.15 2.26-.88 3.16-1.92-1.18-.44-2.34-.64-3.34-.52Z" />
+        </svg>
+    );
+}
+
+export function BankCardIcon(props: SVGProps<SVGSVGElement>) {
+    return (
+        <svg viewBox="0 0 24 24" width="1em" height="1em" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" {...props}>
+            <rect x="2.5" y="5" width="19" height="14" rx="2.5" />
+            <line x1="2.5" y1="10" x2="21.5" y2="10" />
+            <line x1="6.5" y1="15" x2="10.5" y2="15" />
+        </svg>
+    );
+}
 
 const WECHAT_QR_PREFIX = "weixin://wxpay/";
 const ALIPAY_ALLOWED_HOSTS = new Set([

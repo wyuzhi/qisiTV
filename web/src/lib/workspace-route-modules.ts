@@ -1,6 +1,5 @@
 const workspaceRouteLoaders = {
     agents: () => import("@/pages/agents"),
-    home: () => import("@/pages/home"),
     assets: () => import("@/pages/assets"),
     canvas: () => import("@/pages/canvas"),
     create: () => import("@/pages/create"),
@@ -10,7 +9,6 @@ const workspaceRouteLoaders = {
 
 export const loadAgentsPage = workspaceRouteLoaders.agents;
 export const loadAssetsPage = workspaceRouteLoaders.assets;
-export const loadHomePage = workspaceRouteLoaders.home;
 export const loadCanvasPage = workspaceRouteLoaders.canvas;
 export const loadCanvasProjectPage = () => import("@/pages/canvas/project");
 export const loadCreatePage = workspaceRouteLoaders.create;

@@ -5,11 +5,10 @@ import { CanvasTopBar } from "@/pages/canvas/canvas-project-top-bar";
 test("CanvasTopBar keeps sync status visible in compact chrome without redundant view switches or menus", () => {
     const noop = () => {};
     const html = renderToStaticMarkup(<CanvasTopBar
-        libtvChrome syncStatus={<button>已保存在本地</button>}
-        workspaceView="workflow" onWorkspaceViewChange={noop} versionsOpen={false} onToggleVersions={noop}
+        syncStatus={<button>已保存在本地</button>}
+        versionsOpen={false} onToggleVersions={noop}
         title="未命名工作区" titleDraft="未命名工作区" isTitleEditing={false} onTitleDraftChange={noop} onStartTitleEditing={noop} onFinishTitleEditing={noop} onCancelTitleEditing={noop}
-        canUndo={false} canRedo={false} onCreateCanvas={noop} onDeleteProject={noop} onSave={noop} onForceSave={noop} onImportImage={noop} onImportLibTV={noop} onImportTapNow={noop} onUndo={noop} onRedo={noop}
-        mediaPerformanceMode="auto" onMediaPerformanceModeChange={noop} onOpenSearch={noop} onEnterFocusMode={noop}
+        onCreateCanvas={noop} onDeleteProject={noop} onEnterFocusMode={noop}
     />);
 
     expect(html).not.toContain('aria-label="工作流"');
@@ -25,15 +24,14 @@ test("CanvasTopBar consolidates top-left into sidebar toggle + project menu trig
     const longCanvasTitle = "v241首帧渲染验收长标题测试";
     const longHtml = renderToStaticMarkup(<CanvasTopBar
         syncStatus={<button>已保存在本地</button>}
-        workspaceView="workflow" onWorkspaceViewChange={noop} versionsOpen={false} onToggleVersions={noop}
+        versionsOpen={false} onToggleVersions={noop}
         title={longCanvasTitle} titleDraft={longCanvasTitle} isTitleEditing={false} onTitleDraftChange={noop} onStartTitleEditing={noop} onFinishTitleEditing={noop} onCancelTitleEditing={noop}
-        canUndo={false} canRedo={false} onCreateCanvas={noop}
+        onCreateCanvas={noop}
         projectCanvases={[{ id: "canvas-1", title: longCanvasTitle }]} currentCanvasId="canvas-1"
         onOpenTimeline={noop} timelineOpen
         onOpenWorkflows={noop}
         onToggleAssistant={noop} assistantOpen
-        onDeleteProject={noop} onSave={noop} onForceSave={noop} onImportImage={noop} onImportLibTV={noop} onImportTapNow={noop} onUndo={noop} onRedo={noop}
-        mediaPerformanceMode="auto" onMediaPerformanceModeChange={noop} onOpenSearch={noop} onEnterFocusMode={noop}
+        onDeleteProject={noop} onEnterFocusMode={noop}
     />);
 
     const toolbarActions = [...longHtml.matchAll(/<button[^>]*aria-label="(时间线|工作流|Agent)" aria-pressed="(true|false)"[^>]*>/g)]
@@ -56,12 +54,11 @@ test("CanvasTopBar consolidates top-left into sidebar toggle + project menu trig
 
     const multiCanvasHtml = renderToStaticMarkup(<CanvasTopBar
         syncStatus={<button>已保存在本地</button>}
-        workspaceView="workflow" onWorkspaceViewChange={noop} versionsOpen={false} onToggleVersions={noop}
+        versionsOpen={false} onToggleVersions={noop}
         title="短剧主项目" titleDraft="短剧主项目" isTitleEditing={false} onTitleDraftChange={noop} onStartTitleEditing={noop} onFinishTitleEditing={noop} onCancelTitleEditing={noop}
-        canUndo={false} canRedo={false} onCreateCanvas={noop}
+        onCreateCanvas={noop}
         projectCanvases={[{ id: "c1", title: "第 1 集" }, { id: "c2", title: "第 2 集" }]} currentCanvasId="c2"
-        onDeleteProject={noop} onSave={noop} onForceSave={noop} onImportImage={noop} onImportLibTV={noop} onImportTapNow={noop} onUndo={noop} onRedo={noop}
-        mediaPerformanceMode="auto" onMediaPerformanceModeChange={noop} onOpenSearch={noop} onEnterFocusMode={noop}
+        onDeleteProject={noop} onEnterFocusMode={noop}
     />);
     expect(multiCanvasHtml).toContain('title="短剧主项目 · 第 2 集"');
 });

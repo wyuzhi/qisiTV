@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
-import { Check, ChevronDown, ChevronUp, Clapperboard, Columns2, CopyPlus, Focus, FolderKanban, Gauge, GitPullRequestArrow, History, MoreHorizontal, PanelLeft, Plus, Search, Sparkles, Workflow, X } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Clapperboard, CopyPlus, Focus, FolderKanban, GitPullRequestArrow, History, MoreHorizontal, PanelLeft, Plus, Sparkles } from "lucide-react";
 import { App, Button, Dropdown, Tooltip } from "antd";
 
 import { publishCanvasSidebarOpen, readCanvasSidebarOpen, subscribeCanvasSidebarOpen } from "@/components/layout/workspace-sidebar-state";
@@ -13,11 +13,8 @@ import { downloadWorkspaceCanvasMedia, exportWorkspaceCanvasBackup } from "@/ser
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import { useCanvasThemeStore } from "@/stores/canvas/use-canvas-theme-store";
 import { countWorkspaceLiveProjects, useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
-import type { CanvasMediaPerformanceMode } from "@/types/canvas";
 
 type CanvasTopBarProps = {
-    workspaceView: "workflow" | "storyboard";
-    onWorkspaceViewChange: (view: "workflow" | "storyboard") => void;
     syncStatus?: ReactNode;
     versionsOpen: boolean;
     onToggleVersions: () => void;
@@ -34,35 +31,21 @@ type CanvasTopBarProps = {
     onStartTitleEditing: () => void;
     onFinishTitleEditing: () => void;
     onCancelTitleEditing: () => void;
-    canUndo: boolean;
-    canRedo: boolean;
     onCreateCanvas: () => void;
     projectCanvases?: Array<{ id: string; title: string }>;
     currentCanvasId?: string;
     onSwitchCanvas?: (id: string) => void;
     onOpenCanvasInNewWindow?: (id: string) => void;
     onRenameCanvas?: (id: string, title: string) => void | Promise<void>;
-    onDuplicateCanvas?: (id: string) => void | Promise<void>;
+    onDuplicateCanvas?: (id: string, title?: string) => void | Promise<void>;
     onDeleteCanvas?: (id: string) => void | Promise<void>;
     onDeleteProject: () => void;
-    onSave: () => void | Promise<void>;
-    onForceSave: () => void;
-    onImportImage: () => void;
-    onImportLibTV: () => void;
-    onImportTapNow: () => void;
-    onUndo: () => void;
-    onRedo: () => void;
-    mediaPerformanceMode: CanvasMediaPerformanceMode;
-    onMediaPerformanceModeChange: (mode: CanvasMediaPerformanceMode) => void;
-    onOpenSearch: () => void;
+    onOpenSearch?: () => void;
     projectContext?: CanvasContextSummary & { projectId: string; projectName: string };
     onEnterFocusMode: () => void;
     shortDramaGuide?: { progress: CanvasShortDramaProgress; collapsed: boolean; onToggle: () => void };
-    localOnly?: boolean;
-    libtvChrome?: boolean;
     readOnly?: boolean;
     onDuplicateProject?: () => void | Promise<void>;
-    libtvReadonlyChrome?: boolean;
 };
 
 export function CanvasTopBar({
@@ -91,16 +74,12 @@ export function CanvasTopBar({
     onDuplicateCanvas,
     onDeleteCanvas,
     onDeleteProject,
-    mediaPerformanceMode,
-    onMediaPerformanceModeChange,
     onOpenSearch,
     projectContext,
     onEnterFocusMode,
     shortDramaGuide,
-    libtvChrome = false,
     readOnly = false,
     onDuplicateProject,
-    libtvReadonlyChrome = false,
 }: CanvasTopBarProps) {
     const { message } = App.useApp();
     const theme = canvasThemes[useCanvasThemeStore((state) => state.theme)];
@@ -130,7 +109,7 @@ export function CanvasTopBar({
         [activeTasksByCanvas, localProjects, sessionsByCanvas],
     );
     const pendingApprovalCount = pendingApprovals.length;
-    const multiProjectChromeVisible = !readOnly && !libtvChrome && !libtvReadonlyChrome && !isEmbeddedRuntime();
+    const multiProjectChromeVisible = !readOnly && !isEmbeddedRuntime();
     const sidebarToggleTooltip = pendingApprovalCount > 0
         ? `展开项目侧栏 · ${pendingApprovalCount} 项待确认（Ctrl/Cmd + \\）`
         : liveProjectCount > 0
@@ -186,25 +165,6 @@ export function CanvasTopBar({
         document.addEventListener("pointerdown", close, true);
         return () => document.removeEventListener("pointerdown", close, true);
     }, [isTitleEditing, onFinishTitleEditing]);
-
-    if (libtvReadonlyChrome) {
-        return (
-            <div className="canvas-libtv-readonly-bar" data-canvas-no-zoom>
-                <div className="canvas-libtv-readonly-title" title={title}>{title === "未命名工作区" ? "BLUE NIGHT蓝色奇妙夜" : title}</div>
-                <div className="canvas-libtv-readonly-center" aria-hidden="true">
-                    <span className="canvas-libtv-readonly-center-button is-active"><Workflow className="size-4" /></span>
-                    <span className="canvas-libtv-readonly-center-button"><Columns2 className="size-4" /></span>
-                </div>
-                <div className="canvas-libtv-readonly-actions">
-                    <span className="canvas-libtv-readonly-hint">只读模式，如需创建请点击</span>
-                    <button type="button" className="canvas-libtv-readonly-copy" onClick={() => void onDuplicateProject?.()}>
-                        <CopyPlus className="size-4" />复制项目
-                    </button>
-                    <Link to="/canvas" className="canvas-libtv-readonly-close" aria-label="关闭只读画布"><X className="size-5" /></Link>
-                </div>
-            </div>
-        );
-    }
 
     const timelineAndWorkflowActions = (
         <>
@@ -518,38 +478,11 @@ export function CanvasTopBar({
             <div className="canvas-topbar-cluster canvas-topbar-local-cluster pointer-events-auto hidden items-center gap-1 lg:flex" style={dockStyle}>
                 {timelineAndWorkflowActions}
                 {assistantAction}
-                {!libtvChrome ? <CanvasTopBarTooltip label="版本记录"><Button type="text" className="canvas-topbar-action !h-9 !w-9 !min-w-9 !rounded-xl !p-0" style={{ color: theme.node.text, background: versionsOpen ? theme.toolbar.activeBg : undefined }} icon={<History className="size-4" />} onClick={onToggleVersions} aria-label="版本记录" aria-pressed={versionsOpen} /></CanvasTopBarTooltip> : null}
+                <CanvasTopBarTooltip label="版本记录"><Button type="text" className="canvas-topbar-action !h-9 !w-9 !min-w-9 !rounded-xl !p-0" style={{ color: theme.node.text, background: versionsOpen ? theme.toolbar.activeBg : undefined }} icon={<History className="size-4" />} onClick={onToggleVersions} aria-label="版本记录" aria-pressed={versionsOpen} /></CanvasTopBarTooltip>
             </div>
 
             <div className="canvas-topbar-cluster canvas-topbar-tools-cluster pointer-events-auto flex items-center gap-1.5 lg:hidden" style={dockStyle}>
                 {timelineAndWorkflowActions}
-                <CanvasTopBarTooltip label="搜索画布节点">
-                    <Button
-                        type="text"
-                        className="canvas-topbar-action !hidden !h-10 !w-10 !min-w-10 !rounded-xl !p-0 lg:!inline-flex"
-                        style={{ color: theme.node.text }}
-                        icon={<Search className="size-4" />}
-                        onClick={onOpenSearch}
-                        aria-label="搜索画布节点"
-                    />
-                </CanvasTopBarTooltip>
-                <CanvasTopBarTooltip label="媒体性能模式">
-                    <Dropdown
-                        trigger={["click"]}
-                        menu={{
-                            selectable: true,
-                            selectedKeys: [mediaPerformanceMode],
-                            onClick: ({ key }) => onMediaPerformanceModeChange(key as CanvasMediaPerformanceMode),
-                            items: [
-                                { key: "auto", label: "自动性能" },
-                                { key: "quality", label: "画质优先" },
-                                { key: "performance", label: "性能优先" },
-                            ],
-                        }}
-                    >
-                        <Button type="text" className="canvas-topbar-action !hidden !h-10 !w-10 !min-w-10 !rounded-xl !p-0 lg:!inline-flex" style={{ color: theme.node.text }} icon={<Gauge className="size-4" />} aria-label="媒体性能模式" />
-                    </Dropdown>
-                </CanvasTopBarTooltip>
                 <CanvasTopBarTooltip label="进入专注模式（Shift + Ctrl/Cmd + F）">
                     <Button type="text" className="canvas-topbar-action !h-10 !w-10 !min-w-10 !rounded-xl !p-0" style={{ color: theme.node.text }} icon={<Focus className="size-4" />} onClick={onEnterFocusMode} aria-label="进入专注模式" />
                 </CanvasTopBarTooltip>

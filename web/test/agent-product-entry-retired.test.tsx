@@ -2,9 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { MemoryRouter } from "react-router";
 
-import { HomeDashboard } from "@/pages/home/home-dashboard";
 import { CanvasShortDramaEmptyState } from "@/components/canvas/canvas-short-drama-entry";
 import { selectionToolbarTools } from "@/lib/canvas/tool-registry/definitions/selection-toolbar-tools";
 
@@ -92,24 +90,10 @@ function collectSourceFiles(directory: string): string[] {
 }
 
 describe("旧内置 Agent 页面入口退场", () => {
-    test("首页不再提供 Agent 能力入口，手工创作入口仍然指向真实画布路径", () => {
-        const markup = renderToStaticMarkup(
-            <MemoryRouter>
-                <HomeDashboard projects={[]} loading={false} />
-            </MemoryRouter>,
-        );
-        expect(markup).not.toContain("BeefTV Agent");
-        expect(markup).not.toContain('data-mode="agent"');
-        expect(markup).toContain("新建画布创作");
-        for (const [label, href] of [
-            ["自由画布", "/canvas?mode=new"],
-            ["视频生成", "/canvas?mode=new&amp;add=video"],
-            ["图片生成", "/canvas?mode=new&amp;add=image"],
-            ["音频生成", "/canvas?mode=new&amp;add=audio"],
-        ] as const) {
-            expect(markup).toContain(label);
-            expect(markup).toContain(href);
-        }
+    test("独立 /home 旧页已下线并重定向回主创作首页", () => {
+        const routerSource = readFileSync(resolve(root, "src/router.tsx"), "utf8");
+        expect(existsSync(resolve(root, "src/pages/home"))).toBe(false);
+        expect(routerSource).toContain('path: "/home", element: <Navigate to="/" replace />');
     });
 
     test("工作区侧栏与顶栏不再出现旧 Agent 文案", () => {

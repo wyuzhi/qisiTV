@@ -286,52 +286,6 @@
         max-height: 84dvh;
     }
 
-    .canvas-toolbar-settings-modal {
-        max-width: calc(100vw - var(--space-8));
-    }
-
-    .canvas-toolbar-settings-modal .ant-modal-container,
-    .canvas-toolbar-settings-modal .ant-modal-content {
-        overflow: hidden;
-        border: 0 !important;
-        border-radius: var(--r-xl);
-        padding: 0 !important;
-        background: var(--cn-spatial-elevated) !important;
-    }
-
-    .canvas-toolbar-settings-modal .ant-modal-content {
-        box-shadow: var(--workspace-overlay-shadow) !important;
-    }
-
-    .canvas-toolbar-settings-modal .ant-modal-container {
-        box-shadow: none !important;
-    }
-
-    .canvas-toolbar-settings-modal .ant-modal-body {
-        padding: 0 !important;
-    }
-
-    .canvas-toolbar-settings-card {
-        background: var(--cn-spatial-surface);
-        transition: background-color var(--motion-dur-fast) var(--motion-ease-out), opacity var(--motion-dur-fast) var(--motion-ease-out);
-    }
-
-    .canvas-toolbar-settings-card:hover {
-        background: color-mix(in srgb, var(--cn-spatial-surface) 72%, var(--cn-spatial-elevated));
-    }
-
-    .canvas-toolbar-settings-card.is-hidden {
-        background: color-mix(in srgb, var(--cn-spatial-surface) 52%, transparent);
-    }
-
-    .canvas-toolbar-settings-card.is-hidden .canvas-toolbar-settings-card-content {
-        opacity: var(--opa-subtle);
-    }
-
-    .canvas-toolbar-settings-card.is-dragging {
-        opacity: var(--opa-muted);
-    }
-
 :where(.ant-select-dropdown, .ant-dropdown-menu, .ant-popover-inner) {
         border: 1px solid var(--workspace-border);
         box-shadow: var(--elevation-overlay) !important;

@@ -484,10 +484,9 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
 
                     {!readOnly ? emptyCanvasState : null}
 
-                    {!readOnly && searchParams.get("fixture") !== "libtv-readonly-dense" && (!focusMode || focusDockRevealed) ? (
+                    {!readOnly && (!focusMode || focusDockRevealed) ? (
                         <CanvasToolbar
                             selectedCount={selectedNodeIds.size}
-                            libtvChrome={searchParams.get("libtvChrome") === "1"}
                             workspaceMode={workspaceMode}
                             canvasTool={canvasTool}
                             onToolChange={setCanvasTool}

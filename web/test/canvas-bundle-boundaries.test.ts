@@ -114,8 +114,6 @@ describe("canvas initial static import boundaries", () => {
             "components/canvas/video-subtitle-erase-dialog.tsx",
             "components/canvas/canvas-drawing-editor-modal.tsx",
             "components/canvas/canvas-node-upscale-dialog.tsx",
-            "pages/canvas/components/libtv-import-dialog.tsx",
-            "pages/canvas/components/tapnow-import-dialog.tsx",
         ];
         for (const mod of forbiddenModules) {
             expect({ mod, exists: existsSync(path.join(SRC_ROOT, mod)) }).toEqual({ mod, exists: true });

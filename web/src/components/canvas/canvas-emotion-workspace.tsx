@@ -15,7 +15,7 @@ import { canvasThemes } from "@/lib/canvas-theme";
 import { neutralEmotionPreset, type CanvasEmotionPreset, type CanvasFaceBox } from "@/lib/canvas/canvas-emotion";
 import { detectCanvasFaces } from "@/lib/canvas/canvas-face-detection";
 import { subscribeCanvasViewportPreview } from "@/lib/canvas/canvas-live-viewport";
-import { resourceIdFromStorageKey } from "@/services/api/resources";
+import { isProtectedResourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import { resolveImageUrl } from "@/services/image-storage";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { CanvasNodeData, Position, ViewportTransform } from "@/types/canvas";
@@ -35,9 +35,10 @@ type CanvasEmotionWorkspaceProps = {
 export function CanvasEmotionWorkspace({ node, viewport, containerRef, dragOffset, isDragging = false, onClose, onConfirm }: CanvasEmotionWorkspaceProps) {
     const directContent = node.metadata?.content || "";
     const storageKey = node.metadata?.storageKey || "";
-    const preferOriginalResource = Boolean(resourceIdFromStorageKey(storageKey));
-    const [resolvedDataUrl, setResolvedDataUrl] = useState(preferOriginalResource ? "" : directContent);
-    const dataUrl = resolvedDataUrl || directContent;
+    const safeDirectContent = isProtectedResourceFileUrl(directContent) ? "" : directContent;
+    const preferOriginalResource = Boolean(resourceIdFromStorageKey(storageKey) || isProtectedResourceFileUrl(directContent));
+    const [resolvedDataUrl, setResolvedDataUrl] = useState(preferOriginalResource ? "" : safeDirectContent);
+    const dataUrl = resolvedDataUrl || safeDirectContent;
     const [status, setStatus] = useState<WorkspaceStatus>("detecting");
     const [faces, setFaces] = useState<CanvasFaceBox[]>([]);
     const [characters, setCharacters] = useState<CanvasEmotionCharacter[]>([]);
@@ -58,8 +59,8 @@ export function CanvasEmotionWorkspace({ node, viewport, containerRef, dragOffse
         setPreset(neutralEmotionPreset);
         const run = async () => {
             const sourceUrl = preferOriginalResource
-                ? await resolveImageUrl(storageKey, directContent)
-                : directContent || (storageKey ? await resolveImageUrl(storageKey, "") : "");
+                ? await resolveImageUrl(storageKey, directContent, { cacheMiss: true, renderable: true })
+                : directContent || (storageKey ? await resolveImageUrl(storageKey, "", { cacheMiss: true, renderable: true }) : "");
             if (controller.signal.aborted) return;
             setResolvedDataUrl(sourceUrl);
             if (!sourceUrl) {

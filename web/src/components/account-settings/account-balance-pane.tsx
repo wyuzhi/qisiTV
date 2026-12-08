@@ -1,11 +1,13 @@
 import { App, Button, InputNumber } from "antd";
-import { AlipayCircleOutlined, CreditCardOutlined, WechatOutlined } from "@ant-design/icons";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
 import {
     AccountCheckoutModal,
+    AlipayIcon,
+    BankCardIcon,
     PaymentMethodPicker,
+    WechatPayIcon,
     isValidAlipayQREmbedForm,
     isValidWeChatQRCodeUrl,
     type PaymentMethodKey,
@@ -33,9 +35,9 @@ const DEFAULT_USD_PRESETS = [5, 10, 20, 50];
 const STATUS_POLL_INTERVAL_MS = 3_000;
 const FALLBACK_RECONCILE_INTERVAL_MS = 20_000;
 const ALL_PAYMENT_OPTIONS: readonly PaymentOption[] = [
-    { key: "wxpay", label: "微信支付", icon: WechatOutlined },
-    { key: "alipay", label: "支付宝", icon: AlipayCircleOutlined },
-    { key: "card", label: "国际银行卡", icon: CreditCardOutlined },
+    { key: "wxpay", label: "微信支付", icon: WechatPayIcon },
+    { key: "alipay", label: "支付宝", icon: AlipayIcon },
+    { key: "card", label: "国际银行卡", icon: BankCardIcon },
 ];
 
 const formatMoney = (value: number) => value.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });

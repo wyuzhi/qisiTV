@@ -45,10 +45,8 @@ export function useCanvasProjectDialogs(pageUi: CanvasPageUiStoreHook) {
     const { setSelectedNodeIds, setSelectedConnectionId, setContextMenu, setDialogNodeId, setToolbarNodeId } = pageUi.getState();
     const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
     const [generationHistoryOpen, setGenerationHistoryOpen] = useState(false);
-    const [tapNowImportOpen, setTapNowImportOpen] = useState(false);
     const [nodeSearchOpen, setNodeSearchOpen] = useState(false);
     const [stylePickerOpen, setStylePickerOpen] = useState(false);
-    const [libTVImportOpen, setLibTVImportOpen] = useState(false);
     const [textEditorNodeId, setTextEditorNodeId] = useState<string | null>(null);
     const [characterReferenceNodeId, setCharacterReferenceNodeId] = useState<string | null>(null);
     const [drawingNodeId, setDrawingNodeId] = useState<string | null>(null);
@@ -116,14 +114,10 @@ export function useCanvasProjectDialogs(pageUi: CanvasPageUiStoreHook) {
         setClearConfirmOpen,
         generationHistoryOpen,
         setGenerationHistoryOpen,
-        tapNowImportOpen,
-        setTapNowImportOpen,
         nodeSearchOpen,
         setNodeSearchOpen,
         stylePickerOpen,
         setStylePickerOpen,
-        libTVImportOpen,
-        setLibTVImportOpen,
         textEditorNodeId,
         setTextEditorNodeId,
         characterReferenceNodeId,

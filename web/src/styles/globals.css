@@ -66,5 +66,4 @@
 @import "./globals/workspace/workspace-launchpad-and-settings.css";
 @import "./globals/workspace/workspace-responsive-and-model-picker.css";
 
-@source "../../node_modules/streamdown/dist/*.js";
 @custom-variant dark (&:is(.dark *));

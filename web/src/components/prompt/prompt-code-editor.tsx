@@ -1,8 +1,6 @@
-import CodeMirror, { EditorView } from "@uiw/react-codemirror";
 import { forwardRef, useImperativeHandle, useRef } from "react";
 
 import { cn } from "@/lib/utils";
-import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 
 export type PromptCodeEditorHandle = {
     insertText: (text: string) => void;
@@ -18,38 +16,38 @@ type PromptCodeEditorProps = {
 };
 
 export const PromptCodeEditor = forwardRef<PromptCodeEditorHandle, PromptCodeEditorProps>(function PromptCodeEditor({ value, onChange, readOnly = false, ariaLabel, className }, ref) {
-    const theme = useActiveTheme();
-    const viewRef = useRef<EditorView | null>(null);
+    const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+    const valueRef = useRef(value);
+    valueRef.current = value;
 
     useImperativeHandle(ref, () => ({
         insertText(text) {
-            const view = viewRef.current;
-            if (!view || readOnly) return;
-            const selection = view.state.selection.main;
-            view.dispatch({
-                changes: { from: selection.from, to: selection.to, insert: text },
-                selection: { anchor: selection.from + text.length },
+            const textarea = textareaRef.current;
+            if (!textarea || readOnly) return;
+            const start = textarea.selectionStart ?? valueRef.current.length;
+            const end = textarea.selectionEnd ?? start;
+            const next = `${valueRef.current.slice(0, start)}${text}${valueRef.current.slice(end)}`;
+            onChange?.(next);
+            const cursor = start + text.length;
+            requestAnimationFrame(() => {
+                textarea.focus();
+                textarea.setSelectionRange(cursor, cursor);
             });
-            view.focus();
         },
         focus() {
-            viewRef.current?.focus();
+            textareaRef.current?.focus();
         },
-    }), [readOnly]);
+    }), [onChange, readOnly]);
 
     return (
-        <CodeMirror
-            className={cn("prompt-code-editor h-full min-h-0", className)}
+        <textarea
+            ref={textareaRef}
+            className={cn("prompt-code-editor ui-scrollbar h-full min-h-0 w-full resize-none", className)}
             value={value}
-            height="100%"
-            theme={theme}
             readOnly={readOnly}
-            editable={!readOnly}
-            extensions={[EditorView.lineWrapping]}
-            basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: !readOnly, highlightActiveLineGutter: !readOnly }}
+            spellCheck={false}
             aria-label={ariaLabel}
-            onCreateEditor={(view) => { viewRef.current = view; }}
-            onChange={onChange}
+            onChange={(event) => onChange?.(event.target.value)}
         />
     );
 });
