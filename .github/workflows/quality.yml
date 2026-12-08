@@ -34,8 +34,15 @@ jobs:
         id: storage-msys2
         with:
           msystem: UCRT64
+          path-type: inherit
           update: false
-          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils
+          install: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils zip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - name: Build bundled protocol packages for desktop startup
+        shell: msys2 {0}
+        run: sh plugin-packages/build-packages.sh
       - name: Select supported Windows compiler
         env:
           MSYSTEM_PREFIX: ${{ steps.storage-msys2.outputs.msys2-location }}\ucrt64

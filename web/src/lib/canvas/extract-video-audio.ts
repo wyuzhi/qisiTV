@@ -23,7 +23,7 @@ import {
 import { getMediaBlob, resolveMediaUrl, uploadMediaFile, type UploadedFile } from "@/services/file-storage";
 import { saveLocalMedia } from "@/services/local-media-repository";
 import { primeResourceBlobCache } from "@/services/resource-blob-cache";
-import { canDeriveNodeViaBackend, deriveNodeSeparatedAudioViaBackend } from "@/services/video-resource-derive";
+import { canDeriveNodeViaBackend, canUseNativeVideoEditTools, deriveNodeSeparatedAudioViaBackend } from "@/services/video-resource-derive";
 import { usesBrowserLocalResourceStore } from "@/services/workspace-resource-storage";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
 import type { ReferenceAudio, ReferenceVideo } from "@/types/media";
@@ -434,7 +434,7 @@ export async function extractReferenceAudioFromVideoForTool(
                   },
               }
             : undefined);
-    const canDerive = deps?.canDeriveViaBackend ?? canDeriveNodeViaBackend;
+    const canDerive = deps?.canDeriveViaBackend ?? canUseNativeVideoEditTools;
     if (backendVideoNode && canDerive(backendVideoNode)) {
         const derive = deps?.deriveViaBackend ?? deriveNodeSeparatedAudioViaBackend;
         const derived = await derive(backendVideoNode, {

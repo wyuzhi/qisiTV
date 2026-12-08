@@ -270,7 +270,7 @@ export async function extractVideoAudio(source: VideoSegmentSource, range?: Vide
 export type VideoCropRect = { x: number; y: number; width: number; height: number };
 
 /** 按源视频像素裁切画面，保留原音轨并输出新视频。 */
-export async function cropVideo(source: VideoSegmentSource, crop: VideoCropRect, onProgress?: (progress: VideoSegmentProgress) => void) {
+export async function cropVideo(source: VideoSegmentSource, crop: VideoCropRect, onProgress?: (progress: VideoSegmentProgress) => void, signal?: AbortSignal) {
     return withFFmpegLease(async ({ ffmpeg, filePrefix }) => {
         const { fetchFile } = await import("@ffmpeg/util");
         const inputName = `${filePrefix}${INPUT_NAME}`;
@@ -289,5 +289,5 @@ export async function cropVideo(source: VideoSegmentSource, crop: VideoCropRect,
         } finally {
             await Promise.all([inputName, cropName].map((file) => ffmpeg.deleteFile(file).catch(() => undefined)));
         }
-    }, { onProgress: leaseProgress(onProgress) });
+    }, { onProgress: leaseProgress(onProgress), signal });
 }

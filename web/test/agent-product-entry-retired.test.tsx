@@ -88,10 +88,11 @@ function collectSourceFiles(directory: string): string[] {
 }
 
 describe("旧内置 Agent 页面入口退场", () => {
-    test("独立 /home 旧页已下线并重定向回主创作首页", () => {
+    test("网页首页保留轻量画布入口，原生工作区仍可打开创作助手", () => {
         const routerSource = readFileSync(resolve(root, "src/router.tsx"), "utf8");
-        expect(existsSync(resolve(root, "src/pages/home"))).toBe(false);
-        expect(routerSource).toContain('path: "/home", element: <Navigate to="/" replace />');
+        expect(existsSync(resolve(root, "src/pages/home"))).toBe(true);
+        expect(routerSource).toContain("isBrowserWorkspace() ? <HomePage /> : <CreatePage />");
+        expect(routerSource).toContain('path: "/home", element: deferred(<HomePage />)');
     });
 
     test("工作区侧栏与顶栏不再出现旧 Agent 文案", () => {

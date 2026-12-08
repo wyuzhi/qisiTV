@@ -1,3 +1,4 @@
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { ApiError } from "@/services/api/request";
 import {
     cropResourceVideo,
@@ -47,11 +48,11 @@ export type VideoDeriveCallOptions = {
 };
 
 export function canUseNativeVideoEditTools(): boolean {
-    return !usesBrowserLocalResourceStore();
+    return !isBrowserWorkspace() && !usesBrowserLocalResourceStore();
 }
 
 export function canDeriveNodeViaBackend(node: CanvasNodeData): boolean {
-    if (usesBrowserLocalResourceStore()) return false;
+    if (!canUseNativeVideoEditTools()) return false;
     return Boolean(ownedResourceIdFromMediaRef(node.metadata?.storageKey, node.metadata?.content));
 }
 

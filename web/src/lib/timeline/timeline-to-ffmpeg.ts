@@ -287,7 +287,7 @@ function lowerCrossfadeConcat(
     concatEntries.forEach((entry, i) => {
         const segDurSec = (renderDursMs[i] / 1000).toFixed(3);
         args.push("-i", entry);
-        filters.push(`[${i}:v]format=yuv420p,fps=${cfg.fps},settb=1/${cfg.fps},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${segDurSec},trim=duration=${segDurSec}[v${i}]`);
+        filters.push(`[${i}:v]format=yuv420p,fps=${cfg.fps},settb=1/${cfg.fps},setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=${segDurSec},trim=duration=${segDurSec},fps=${cfg.fps}[v${i}]`);
         filters.push(`[${i}:a]aresample=${cfg.sampleRate},aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,apad=whole_dur=${segDurSec},atrim=duration=${segDurSec}[a${i}]`);
     });
     let curV = "[v0]";
@@ -301,13 +301,13 @@ function lowerCrossfadeConcat(
             const d = seg.transitionIn.durationMs;
             const offsetSec = ((curDurMs - d) / 1000).toFixed(3);
             const durSec = (d / 1000).toFixed(3);
-            filters.push(`${curV}[v${i}]xfade=transition=fade:duration=${durSec}:offset=${offsetSec},settb=1/${cfg.fps},setpts=PTS-STARTPTS${outV}`);
+            filters.push(`${curV}[v${i}]xfade=transition=fade:duration=${durSec}:offset=${offsetSec},settb=1/${cfg.fps},setpts=PTS-STARTPTS,fps=${cfg.fps}${outV}`);
             filters.push(`${curA}[a${i}]acrossfade=d=${durSec}:c1=tri:c2=tri${outA}`);
             curDurMs = curDurMs + renderDursMs[i] - d;
         } else {
             const rawV = `[vcat${i}]`;
             filters.push(`${curV}${curA}[v${i}][a${i}]concat=n=2:v=1:a=1${rawV}${outA}`);
-            filters.push(`${rawV}settb=1/${cfg.fps},setpts=PTS-STARTPTS${outV}`);
+            filters.push(`${rawV}settb=1/${cfg.fps},setpts=PTS-STARTPTS,fps=${cfg.fps}${outV}`);
             curDurMs += renderDursMs[i];
         }
         curV = outV;

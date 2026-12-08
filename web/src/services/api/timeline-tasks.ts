@@ -1,3 +1,4 @@
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { assertCanonicalPlan, type CanonicalPlanOptions, type CanonicalSourceMeta, type CanonicalTimelinePlan } from "@/lib/timeline/timeline-canonical-plan";
 import { ApiError, getTransportFailureKind, http, type HttpRequestConfig } from "@/services/api/request";
 import type { GenerationTask } from "@/services/api/task-center";
@@ -109,12 +110,14 @@ export type TimelineRenderPlanCompileRequest = {
     options?: CanonicalPlanOptions;
 };
 
-/** 只读规划：不排队、不落盘、不计费。失败必须上抛，导出不得改走本地语义编译。 */
+/** Both transports run editing.Compile. Planning never submits a render task. */
 export async function compileTimelineRenderPlan(
     payload: TimelineRenderPlanCompileRequest,
     signal?: AbortSignal,
 ): Promise<CanonicalTimelinePlan> {
-    const plan = await http.post<CanonicalTimelinePlan>("/timeline/render-plan", payload, { signal });
+    const plan = isBrowserWorkspace()
+        ? await (await import("@/lib/timeline/browser-timeline-planner")).compileBrowserTimelinePlan(payload, signal)
+        : await http.post<CanonicalTimelinePlan>("/timeline/render-plan", payload, { signal });
     assertCanonicalPlan(plan);
     return plan;
 }

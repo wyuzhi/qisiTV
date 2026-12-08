@@ -276,7 +276,7 @@ describe("倍速与转场 lowering", () => {
         expect(trim0.args.join(" ")).not.toContain("atempo=");
         // concat 步骤对各输入片段执行精确时长归一，防止编解码 priming 导致多段 crossfade 漂移
         const concat = plan.steps.find((step) => step.kind === "concat" && step.output === "timeline-video.mp4")!;
-        expect(concat.args.join(" ")).toContain("tpad=stop_mode=clone:stop_duration=2.600,trim=duration=2.600[v0]");
+        expect(concat.args.join(" ")).toContain("tpad=stop_mode=clone:stop_duration=2.600,trim=duration=2.600,fps=30[v0]");
         expect(concat.args.join(" ")).toContain("apad=whole_dur=2.600,atrim=duration=2.600[a0]");
 
         // 1x dip_to_black 且 sourceStartMs > 0 同样走滤镜 trim

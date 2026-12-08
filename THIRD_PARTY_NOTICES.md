@@ -38,6 +38,10 @@ The creation screen uses a weight-200 title
 The bundled font and its [SIL Open Font License](web/public/fonts/noto-sans-sc/OFL.txt)
 are available together in `web/public/fonts/noto-sans-sc/`.
 
+### Browser timeline planner
+
+The browser export includes Go’s WebAssembly runtime and golang.org/x/image. Their BSD license files ship beside the planner as `timeline-planner/LICENSE-Go.txt` and `timeline-planner/LICENSE-x-image.txt`.
+
 ### FFmpeg.wasm
 
 `@ffmpeg/core` 0.12.10 declares `GPL-2.0-or-later`. Versioned corresponding-source packets are provided alongside qisiTV releases; the package metadata alone is not the source distribution. Builds that bundle this core must

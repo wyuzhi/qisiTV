@@ -29,7 +29,7 @@ test("local workspace bootstrap is the product startup contract", () => {
     expect(router).toContain('path: "/project"');
     expect(router).toContain('path: "/project/:projectId"');
     expect(router).toContain('path: "/project/:projectId/*"');
-    expect(router).toContain('path: "/home", element: <Navigate to="/" replace />');
+    expect(router).toContain('path: "/home", element: deferred(<HomePage />)');
     expect(appTopNav).not.toContain("app-workspace-local-announcement");
     expect(appTopNav).not.toContain("BannerAnnouncementsSlider");
     expect(workspaceProductCss).not.toContain("app-workspace-local-announcement");
