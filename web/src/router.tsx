@@ -7,11 +7,10 @@ import { syncActiveClientPlugins } from "@/lib/plugins/plugin-client-loader";
 import { setPluginHostNavigator } from "@/lib/plugins/plugin-host-runtime";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { FullScreenLoader, WorkspaceRouteLoader } from "@/components/ui/aceternity/full-screen-loader";
-import { loadAgentsPage, loadAssetsPage, loadCanvasPage, loadCanvasProjectPage, loadCreatePage, loadPluginsPage, loadSkillsPage } from "@/lib/workspace-route-modules";
+import { loadAssetsPage, loadCanvasPage, loadCanvasProjectPage, loadCreatePage, loadPluginsPage, loadSkillsPage } from "@/lib/workspace-route-modules";
 import { CanvasRefreshShell } from "@/pages/canvas/canvas-refresh-shell";
 import RouteErrorPage from "@/pages/route-error";
 
-const AgentsPage = lazy(loadAgentsPage);
 const AssetsPage = lazy(loadAssetsPage);
 const CanvasPage = lazy(loadCanvasPage);
 const CanvasProjectPage = lazy(loadCanvasProjectPage);
@@ -132,7 +131,7 @@ export const router = createWorkspaceRouter([
                 element: deferred(<RequireFeature feature="pluginCenterEnabled"><PluginHostPageRoute /></RequireFeature>),
             },
             { path: "/settings", element: deferred(<SettingsPage />) },
-            { path: "/agents", element: deferred(<AgentsPage />) },
+            { path: "/agents", element: <Navigate to="/settings?section=mcp" replace /> },
             {
                 path: "/projects",
                 element: deferred(<CanvasPage />),

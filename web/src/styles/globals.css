@@ -11,12 +11,11 @@
 @import "./tailwind-theme.css";
 
 /* =========================================================================
-   Global Stylesheet Ownership Map (7 domain directories, preserved cascade)
+   Global Stylesheet Ownership Map (6 domain directories, preserved cascade)
    - globals/foundation/ : motion/public surfaces, semantic tokens, component tokens & @layer base
    - globals/shell/      : typography, workspace shell, topbar, loaders, dock/auth, motion, AI markdown & scrollbars
    - globals/library/    : workspace project/library cards, style-center, modals, asset picker & assets drawer
    - globals/canvas/     : canvas controls, zoom/trim, folders, nodes, prompt optimizer & mentions
-   - globals/director/   : director workbench, actor controls, sequencer & pose inspectors
    - globals/home/       : featured works & model picker
    - globals/workspace/  : workspace alignment, account menus, launchpad, settings & responsive rules
    Import order below is load-bearing for CSS cascade specificity.
@@ -46,8 +45,6 @@
 
 /* --- Feature Surfaces --- */
 @import "./globals/shell/workspace-motion-and-transitions.css";
-@import "./globals/director/director-workbench-and-actors.css";
-@import "./globals/director/director-sequencer-and-pose.css";
 @import "./globals/library/modals-and-asset-picker.css";
 @import "./globals/library/story-and-skill-modals.css";
 @import "./globals/library/assets-library-and-drawer.css";

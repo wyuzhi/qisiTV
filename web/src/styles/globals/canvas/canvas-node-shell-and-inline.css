@@ -140,7 +140,7 @@
         overflow: hidden;
     }
 
-    .canvas-prompt-optimizer-chat.ant-bubble-list {
+    .canvas-prompt-optimizer-chat {
         display: flex;
         min-width: 0;
         min-height: 0;
@@ -149,7 +149,7 @@
         padding: 0;
     }
 
-    .canvas-prompt-optimizer-chat .ant-bubble-list-scroll-box {
+    .canvas-prompt-optimizer-chat-scroll {
         min-width: 0;
         min-height: 0;
         flex: 1 1 auto;
@@ -157,7 +157,7 @@
         padding: 14px 15px 12px;
     }
 
-    .canvas-prompt-optimizer-chat .ant-bubble-list-scroll-content {
+    .canvas-prompt-optimizer-chat-content {
         display: flex;
         height: max-content;
         min-height: 100%;
@@ -166,27 +166,10 @@
         gap: 14px;
     }
 
-    .canvas-prompt-optimizer-chat .ant-bubble-list-scroll-content > .ant-bubble {
-        flex: 0 0 auto;
-    }
-
-    .canvas-prompt-optimizer-chat .ant-bubble {
-        min-width: 0;
-    }
-
-    .canvas-prompt-optimizer-chat .ant-bubble-content-borderless {
-        background: transparent;
-        padding: 0;
-    }
-
-    .canvas-prompt-optimizer-chat .ant-bubble-body {
-        min-width: 0;
-    }
-
     .canvas-prompt-optimizer-user-content {
         display: flex;
         min-width: 0;
-        max-width: min(88%, 360px);
+        max-width: 360px;
         flex-direction: column;
         align-items: flex-end;
         gap: 4px;
@@ -195,6 +178,7 @@
     .canvas-prompt-optimizer-message {
         display: flex;
         min-width: 0;
+        flex: 0 0 auto;
         align-items: flex-start;
         gap: 8px;
     }
@@ -218,12 +202,14 @@
     .canvas-prompt-optimizer-message-body {
         display: flex;
         min-width: 0;
+        flex: 1 1 auto;
         max-width: min(88%, 560px);
         flex-direction: column;
         gap: 4px;
     }
 
     .canvas-prompt-optimizer-message.is-user .canvas-prompt-optimizer-message-body {
+        flex: 0 1 auto;
         align-items: flex-end;
     }
 
@@ -436,7 +422,7 @@
         padding: 0;
     }
 
-    .canvas-prompt-optimizer-sender.ant-sender {
+    .canvas-prompt-optimizer-sender {
         overflow: hidden;
         border: 1px solid color-mix(in srgb, var(--foreground) 13%, transparent);
         border-radius: var(--r-lg);
@@ -445,42 +431,47 @@
         transition: border-color var(--motion-dur-fast) var(--motion-ease-out), box-shadow var(--motion-dur-fast) var(--motion-ease-out);
     }
 
-    .canvas-prompt-optimizer-sender.ant-sender:hover {
+    .canvas-prompt-optimizer-sender:hover {
         border-color: color-mix(in srgb, var(--foreground) 23%, transparent);
     }
 
-    .canvas-prompt-optimizer-sender.ant-sender:focus-within {
+    .canvas-prompt-optimizer-sender:focus-within {
         border-color: color-mix(in srgb, var(--workspace-accent) 58%, transparent);
         box-shadow: 0 0 0 3px color-mix(in srgb, var(--workspace-accent) 12%, transparent);
     }
 
-    .canvas-prompt-optimizer-sender .ant-sender-content {
+    .canvas-prompt-optimizer-sender-content {
         min-height: 54px;
         padding: 9px 11px 4px;
     }
 
-    .canvas-prompt-optimizer-sender .ant-sender-input,
-    .canvas-prompt-optimizer-sender .ant-sender-input textarea {
+    .canvas-prompt-optimizer-sender-input.ant-input {
         min-height: 36px;
-        border: 0 !important;
-        background: transparent !important;
-        box-shadow: none !important;
+        border: 0;
+        background: transparent;
+        box-shadow: none;
+        padding: 0;
         color: var(--foreground);
         font-size: var(--fs-body);
         line-height: 20px;
-        outline: none !important;
+        outline: none;
         resize: none;
     }
 
-    .canvas-prompt-optimizer-sender .ant-sender-input textarea::placeholder {
+    .canvas-prompt-optimizer-sender-input.ant-input:focus {
+        border: 0;
+        box-shadow: none;
+    }
+
+    .canvas-prompt-optimizer-sender-input.ant-input::placeholder {
         color: color-mix(in srgb, var(--foreground) 38%, transparent);
     }
 
-    .canvas-prompt-optimizer-sender .ant-sender-footer {
+    .canvas-prompt-optimizer-sender-footer {
         padding: 0 8px 7px;
     }
 
-    .canvas-prompt-optimizer-sender.ant-sender-disabled {
+    .canvas-prompt-optimizer-sender.is-disabled {
         opacity: .72;
     }
 

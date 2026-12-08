@@ -1,4 +1,5 @@
-import { App, Button, Input, InputNumber, Modal, Segmented, Select, Table } from "antd";
+import { App, Button, Input, InputNumber, Segmented, Select, Table } from "antd";
+import { AppModal } from "@/components/ui/product/app-modal";
 import type { ColumnsType } from "antd/es/table";
 import { ChevronDown, ChevronUp, Copy, Film, Image as ImageIcon, Link2, Plus, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -214,7 +215,7 @@ export function CanvasScriptEditor({
     });
 
     return (
-        <Modal title={node?.title || "分镜脚本"} open={open} onCancel={onClose} footer={null} width="min(1480px, calc(100vw - 40px))" centered destroyOnHidden>
+        <AppModal title={node?.title || "分镜脚本"} open={open} onCancel={onClose} footer={null} width="min(1480px, calc(100vw - 40px))">
             <div className="mb-3 flex flex-wrap items-center gap-2">
                 <Input.Search className="w-72" allowClear placeholder="筛选画面、台词或提示词" value={query} onChange={(event) => setQuery(event.target.value)} />
                 <CheckboxGroup className="script-column-picker" options={columnOptions} value={visibleColumns} onChange={(values) => onVisibleColumnsChange(values)} />
@@ -254,7 +255,7 @@ export function CanvasScriptEditor({
                 columns={columns}
                 rowSelection={readOnly ? undefined : { selectedRowKeys: selectedIds, onChange: (keys) => setSelectedIds(keys.map(String)) }}
             />
-        </Modal>
+        </AppModal>
     );
 }
 

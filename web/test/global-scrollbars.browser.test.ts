@@ -38,6 +38,8 @@ beforeAll(async () => {
     const css = [
         await productCss(),
         await Bun.file(import.meta.dir + "/../src/components/account-settings/account-settings.css").text(),
+        await Bun.file(import.meta.dir + "/../src/components/canvas/director/director-workbench-and-actors.css").text(),
+        await Bun.file(import.meta.dir + "/../src/components/canvas/director/director-sequencer-and-pose.css").text(),
     ].join("\n");
 
     server = Bun.serve({

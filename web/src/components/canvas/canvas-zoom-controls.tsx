@@ -194,9 +194,6 @@ export function CanvasZoomControls({ scale, onScaleChange, onFitContent, onAutoA
                             <button type="button" onClick={() => runMenuAction(() => commitScale(liveScaleRef.current - ZOOM_STEP))}>
                                 <span>缩小</span><span className="canvas-zoom-shortcut" aria-hidden><kbd>⌘</kbd><span>−</span></span>
                             </button>
-                            <button type="button" onClick={() => runMenuAction(onFitContent)}>
-                                <span>适合屏幕</span><span className="canvas-zoom-shortcut" aria-hidden><kbd>⌘</kbd><span>0</span></span>
-                            </button>
                         </div>
 
                         <div className="canvas-zoom-menu-divider" />

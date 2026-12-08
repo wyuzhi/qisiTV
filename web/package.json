@@ -20,7 +20,6 @@
         "lint": "eslint src test"
     },
     "dependencies": {
-        "@ant-design/x": "^2.9.0",
         "@excalidraw/excalidraw": "0.18.1",
         "@fix-webm-duration/fix": "1.0.1",
         "@lobehub/icons": "5.16.0",
@@ -51,7 +50,6 @@
         "file-saver": "^2.0.5",
         "idb": "8.0.3",
         "json-canonicalize": "2.0.0",
-        "leafer-ui": "^2.2.7",
         "localforage": "^1.10.0",
         "lucide-react": "^1.25.0",
         "motion": "^12.42.2",

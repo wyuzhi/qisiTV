@@ -1,6 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, ColorPicker, Input, Segmented, Slider } from "antd";
-import { Switch } from "@/components/ui/base/switch";
 import { CircleDot, Grid2x2, Link2, Moon, Move, Sun, Paintbrush, RotateCcw, Save, Square, Wand2, ZoomIn } from "lucide-react";
 
 import {
@@ -26,10 +25,6 @@ export function CanvasAppearanceControls({
     onAppearanceChange,
     onSaveAppearanceDefault,
     onBackgroundModeChange,
-    snapToGrid,
-    onSnapToGridChange,
-    showConnections,
-    onShowConnectionsChange,
     wheelBehavior,
     onWheelBehaviorChange,
 }: {
@@ -40,10 +35,6 @@ export function CanvasAppearanceControls({
     onAppearanceChange: (appearance: CanvasAppearance) => void;
     onSaveAppearanceDefault: (appearance: CanvasAppearance) => void;
     onBackgroundModeChange: (mode: CanvasBackgroundMode) => void;
-    snapToGrid: boolean;
-    onSnapToGridChange: (enabled: boolean) => void;
-    showConnections: boolean;
-    onShowConnectionsChange: (visible: boolean) => void;
     wheelBehavior: CanvasWheelBehavior;
     onWheelBehaviorChange: (behavior: CanvasWheelBehavior) => void;
 }) {
@@ -122,14 +113,6 @@ export function CanvasAppearanceControls({
                     { value: "blank", label: <span className="inline-flex items-center gap-1.5"><Square className="size-3.5" />空白</span> },
                 ]}
             />
-            <div className="mt-2 flex items-center justify-between rounded-[var(--dock-item-radius-labeled)] border px-2.5 py-2 text-[var(--fs-tiny)]" style={{ background: theme.spatial.surface, borderColor: theme.toolbar.border }}>
-                <span className="font-medium">网格吸附 <span className="ml-1 opacity-45">16px</span></span>
-                <Switch size="sm" checked={snapToGrid} onChange={onSnapToGridChange} aria-label="网格吸附" />
-            </div>
-            <div className="mt-2 flex items-center justify-between rounded-[var(--dock-item-radius-labeled)] border px-2.5 py-2 text-[var(--fs-tiny)]" style={{ background: theme.spatial.surface, borderColor: theme.toolbar.border }}>
-                <span className="inline-flex items-center gap-1.5 font-medium"><Link2 className="size-3.5 opacity-65" />显示连线</span>
-                <Switch size="sm" checked={showConnections} onChange={onShowConnectionsChange} aria-label="显示连线" />
-            </div>
 
             <div className="mt-3 text-[var(--fs-micro)] font-semibold uppercase opacity-45">滚轮操作</div>
             <Segmented

@@ -205,6 +205,7 @@ test("真实侧栏保留草稿与产物引用，由用户发送检查，并更�
     await page.getByRole("button", { name: "Agent 更多操作", exact: true }).click();
     await page.getByText("另一条对话", { exact: true }).click();
     await page.waitForFunction(() => !document.querySelector('[aria-label="当前制作计划"]'));
+    await page.getByText("已选 1 个节点", { exact: true }).waitFor();
     expect(await page.getByText("已选 2 个节点", { exact: true }).count()).toBe(0);
     expect(await page.getByText("已选 1 个节点", { exact: true }).count()).toBe(1);
     await page.getByRole("button", { name: "Agent 更多操作", exact: true }).click();

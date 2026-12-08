@@ -75,12 +75,11 @@ export const mainToolbarTools: ToolDefinition[] = [
         id: "tool-assets",
         toolbar: "main",
         category: "resource",
-        // LibTV 将这个入口称为“资产管理”，它承担素材浏览、上传和归档三类动作。
-        // 保留原有 tool-assets id，避免用户已经保存的工具栏偏好失效。
+        // 底部左下角 CanvasAssetTray 已常驻带计数的“资产管理”入口，中央 Dock 默认不再重复展示。
+        // 保留 tool-assets id 以兼容既有工具注册与插件引用。
         label: "资产管理",
-        // 原版底部 Dock 使用连接/关系类图标；动作仍然保留为资产管理。
         icon: <Cable />,
-        defaultVisible: true,
+        defaultVisible: false,
         defaultOrder: 30,
         applicable: (ctx) => !ctx.isProjectLinked,
         run: (ctx) => ctx.handlers.onOpenMyAssets(),

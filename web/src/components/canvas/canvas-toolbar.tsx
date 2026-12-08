@@ -49,10 +49,6 @@ export function CanvasToolbar({
     onAppearanceChange,
     onSaveAppearanceDefault,
     onBackgroundModeChange,
-    snapToGrid,
-    onSnapToGridChange,
-    showConnections,
-    onShowConnectionsChange,
     wheelBehavior,
     onWheelBehaviorChange,
     onShowImageInfoChange,
@@ -91,10 +87,6 @@ export function CanvasToolbar({
     onAppearanceChange: (appearance: CanvasAppearance) => void;
     onSaveAppearanceDefault: (appearance: CanvasAppearance) => void;
     onBackgroundModeChange: (mode: CanvasBackgroundMode) => void;
-    snapToGrid: boolean;
-    onSnapToGridChange: (enabled: boolean) => void;
-    showConnections: boolean;
-    onShowConnectionsChange: (visible: boolean) => void;
     wheelBehavior: CanvasWheelBehavior;
     onWheelBehaviorChange: (behavior: CanvasWheelBehavior) => void;
     onShowImageInfoChange: (show: boolean) => void;
@@ -291,7 +283,7 @@ export function CanvasToolbar({
             {appearanceOpen ? (
                 <div role="dialog" aria-label="画布外观" className="workspace-popup-enter pointer-events-auto absolute bottom-[var(--canvas-dock-popover-offset)] w-[288px] max-w-[calc(100vw-24px)] max-h-[70vh] overflow-y-auto rounded-[18px] border p-4 shadow-xl" style={{ left: "50%", transform: "translateX(-50%)", background: theme.node.fill, borderColor: theme.toolbar.border, color: theme.node.text }} onWheel={(event) => event.stopPropagation()}>
                     <div className="text-sm font-semibold">画布外观</div>
-                    <CanvasAppearanceControls appearance={appearance} backgroundMode={backgroundMode} colorTheme={colorTheme} theme={theme} onAppearanceChange={onAppearanceChange} onSaveAppearanceDefault={onSaveAppearanceDefault} onBackgroundModeChange={onBackgroundModeChange} snapToGrid={snapToGrid} onSnapToGridChange={onSnapToGridChange} showConnections={showConnections} onShowConnectionsChange={onShowConnectionsChange} wheelBehavior={wheelBehavior} onWheelBehaviorChange={onWheelBehaviorChange} />
+                    <CanvasAppearanceControls appearance={appearance} backgroundMode={backgroundMode} colorTheme={colorTheme} theme={theme} onAppearanceChange={onAppearanceChange} onSaveAppearanceDefault={onSaveAppearanceDefault} onBackgroundModeChange={onBackgroundModeChange} wheelBehavior={wheelBehavior} onWheelBehaviorChange={onWheelBehaviorChange} />
                 </div>
             ) : null}
 

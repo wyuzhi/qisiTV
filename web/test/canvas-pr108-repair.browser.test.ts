@@ -147,16 +147,15 @@ test("persisted drafts survive reload and can be previewed and downloaded withou
     expect(errors).toEqual([]);
 }, 15000);
 
-test("the task diagnostic URL opens a scoped modal and closes back to model settings", async () => {
+test("the task diagnostic URL opens scoped inline diagnostics and navigates cleanly back to model settings", async () => {
     await page.setViewportSize({ width: 390, height: 700 });
     await page.goto(`${server.url}?mode=diagnostics&section=diagnostics&taskId=task-1&projectId=canvas-1`);
-    const dialog = page.getByRole("dialog");
-    await dialog.getByRole("button", { name: "导出诊断包" }).waitFor();
+    await page.getByRole("button", { name: "导出诊断包" }).waitFor();
     await waitFor(() => diagnosticInputs.length > 0);
     expect(diagnosticInputs[0]).toMatchObject({ taskId: "task-1", projectId: "canvas-1" });
-    await dialog.getByRole("button", { name: "关闭问题诊断" }).click();
-    await dialog.waitFor({ state: "hidden" });
-    await page.getByText("本地模型渠道", { exact: true }).waitFor();
+    await page.getByRole("button", { name: "模型与渠道" }).click();
+    await page.getByRole("heading", { name: "模型与渠道" }).waitFor();
+    await page.getByRole("heading", { name: "默认模型" }).waitFor();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(errors).toEqual([]);
 }, 15000);

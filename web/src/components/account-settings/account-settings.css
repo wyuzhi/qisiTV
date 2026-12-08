@@ -8,6 +8,43 @@
     height: min(720px, 86dvh);
     min-height: 0;
 }
+.settings-library-frame > .account-settings-layout {
+    width: 100%;
+    height: 100%;
+}
+.account-advanced-details {
+    margin-top: 8px;
+    border-top: 1px solid var(--user-border, var(--border));
+    padding-top: 12px;
+}
+.account-advanced-details > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    user-select: none;
+    color: var(--user-ink-muted, var(--muted-foreground));
+    font-size: var(--fs-caption);
+    font-weight: 500;
+    list-style: none;
+}
+.account-advanced-details > summary::-webkit-details-marker {
+    display: none;
+}
+.account-advanced-details > summary::before {
+    content: "▸";
+    display: inline-block;
+    transition: transform 150ms ease;
+}
+.account-advanced-details[open] > summary::before {
+    transform: rotate(90deg);
+}
+.account-advanced-details > summary:hover {
+    color: var(--user-ink, var(--foreground));
+}
+.account-advanced-details-body {
+    margin-top: 8px;
+}
 .account-settings-sidebar {
     display: flex;
     min-height: 0;
@@ -330,43 +367,6 @@
 .account-settings-content .model-default-setting-control { width: 52%; }
 .account-empty { padding: 40px 0; text-align: center; }
 
-/* Standalone /settings page shares the same visual rhythm */
-.settings-page-nav {
-    display: flex;
-    width: 212px;
-    flex-shrink: 0;
-    flex-direction: column;
-    gap: 4px;
-    padding: 20px 12px;
-    border-right: 1px solid var(--user-border, var(--border));
-}
-.settings-page-nav-button {
-    display: flex;
-    width: 100%;
-    min-height: 36px;
-    align-items: center;
-    gap: 10px;
-    border: 0;
-    border-radius: var(--r-md);
-    padding: 8px 10px;
-    background: transparent;
-    color: var(--user-ink-muted, var(--muted-foreground));
-    cursor: pointer;
-    font-size: var(--fs-body);
-    font-weight: 400;
-    text-align: left;
-    transition: background-color 0.16s ease, color 0.16s ease;
-}
-.settings-page-nav-button:hover {
-    background: var(--user-surface-hover, var(--surface-hover));
-    color: var(--user-ink, var(--foreground));
-}
-.settings-page-nav-button[aria-current="page"] {
-    background: var(--user-surface-muted, var(--surface-active));
-    color: var(--user-ink, var(--foreground));
-    font-weight: 500;
-}
-
 @media (max-width: 760px) {
     .account-settings-layout {
         display: flex;
@@ -417,6 +417,7 @@
         display: none;
     }
     .account-settings-content {
+        flex: 1 1 0;
         padding: 18px 20px 24px;
     }
     .account-settings-content-header {
@@ -442,23 +443,11 @@
     .account-settings-content .model-default-setting-row { flex-direction: column; align-items: stretch; gap: 12px; }
     .account-settings-content .model-default-setting-control { width: 100%; }
     .account-web-search-grid { grid-template-columns: minmax(0, 1fr); }
-    .settings-page-nav {
-        width: 100%;
-        flex-direction: row;
-        overflow-x: auto;
-        border-right: 0;
-        border-bottom: 1px solid var(--user-border, var(--border));
-        padding: 10px 16px;
-    }
-    .settings-page-nav-button {
-        width: auto;
-        white-space: nowrap;
-    }
 }
 @media (max-width: 520px) {
     .account-balance-identity { flex-wrap: wrap; align-items: flex-start; }
 }
 @media (prefers-reduced-motion: reduce) {
     .account-settings-nav button,
-    .settings-page-nav-button { transition: none; }
+    .account-advanced-details > summary::before { transition: none; }
 }

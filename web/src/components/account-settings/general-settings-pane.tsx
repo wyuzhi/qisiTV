@@ -32,11 +32,13 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
     const savedWhisperUrl = useWorkspaceSettingsStore((state) => state.preferences.localWhisperBaseUrl || "");
     const [whisperUrlDraft, setWhisperUrlDraft] = useState(savedWhisperUrl);
     const [whisperSaving, setWhisperSaving] = useState(false);
+    const [advancedOpen, setAdvancedOpen] = useState(() => Boolean(savedWhisperUrl));
     const settingsRevision = useWorkspaceSettingsStore((state) => state.revision);
     const updateWorkspaceSettings = useWorkspaceSettingsStore((state) => state.updateSettings);
 
     useEffect(() => {
         setWhisperUrlDraft(savedWhisperUrl);
+        if (savedWhisperUrl) setAdvancedOpen(true);
     }, [savedWhisperUrl]);
 
     const saveLocalWhisperUrl = async (nextRaw: string) => {
@@ -246,45 +248,6 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
             </div>
             <AccountWebSearchRow enabled={active} />
             <div className="account-setting-row">
-                <div className="min-w-0 flex-1">
-                    <h3>本地 Whisper 字幕服务</h3>
-                    <p>填写本机或局域网 whisper.cpp 地址（如 http://127.0.0.1:8178）即可免费离线识别字幕；留空时默认使用云端转写模型</p>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                    <Input
-                        size="small"
-                        aria-label="本地 Whisper 服务地址"
-                        placeholder="http://127.0.0.1:8178"
-                        className="w-52"
-                        value={whisperUrlDraft}
-                        disabled={whisperSaving}
-                        onChange={(event) => setWhisperUrlDraft(event.target.value)}
-                        onPressEnter={() => void saveLocalWhisperUrl(whisperUrlDraft)}
-                    />
-                    <Button
-                        size="small"
-                        type="primary"
-                        loading={whisperSaving}
-                        disabled={whisperUrlDraft.trim() === savedWhisperUrl.trim()}
-                        onClick={() => void saveLocalWhisperUrl(whisperUrlDraft)}
-                    >
-                        保存
-                    </Button>
-                    {savedWhisperUrl ? (
-                        <Button
-                            size="small"
-                            disabled={whisperSaving}
-                            onClick={() => {
-                                setWhisperUrlDraft("");
-                                void saveLocalWhisperUrl("");
-                            }}
-                        >
-                            清除
-                        </Button>
-                    ) : null}
-                </div>
-            </div>
-            <div className="account-setting-row">
                 <div>
                     <h3>版本与更新日志</h3>
                     <p>
@@ -297,6 +260,54 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
                     <AppChangelogButton appearance="button" version={installedVersion} label="查看" />
                 </div>
             </div>
+            <details
+                className="account-advanced-details"
+                open={advancedOpen}
+                onToggle={(event) => setAdvancedOpen(event.currentTarget.open)}
+            >
+                <summary>高级选项 · 本地离线字幕服务</summary>
+                <div className="account-advanced-details-body">
+                    <div className="account-setting-row">
+                        <div className="min-w-0 flex-1">
+                            <h3>本地 Whisper 字幕服务</h3>
+                            <p>填写本机或局域网 whisper.cpp 地址（如 http://127.0.0.1:8178）即可免费离线识别字幕；留空时默认使用云端转写模型</p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                            <Input
+                                size="small"
+                                aria-label="本地 Whisper 服务地址"
+                                placeholder="http://127.0.0.1:8178"
+                                className="w-52"
+                                value={whisperUrlDraft}
+                                disabled={whisperSaving}
+                                onChange={(event) => setWhisperUrlDraft(event.target.value)}
+                                onPressEnter={() => void saveLocalWhisperUrl(whisperUrlDraft)}
+                            />
+                            <Button
+                                size="small"
+                                type="primary"
+                                loading={whisperSaving}
+                                disabled={whisperUrlDraft.trim() === savedWhisperUrl.trim()}
+                                onClick={() => void saveLocalWhisperUrl(whisperUrlDraft)}
+                            >
+                                保存
+                            </Button>
+                            {savedWhisperUrl ? (
+                                <Button
+                                    size="small"
+                                    disabled={whisperSaving}
+                                    onClick={() => {
+                                        setWhisperUrlDraft("");
+                                        void saveLocalWhisperUrl("");
+                                    }}
+                                >
+                                    清除
+                                </Button>
+                            ) : null}
+                        </div>
+                    </div>
+                </div>
+            </details>
         </div>
     );
 }

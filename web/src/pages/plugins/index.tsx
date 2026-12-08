@@ -1,6 +1,6 @@
 import { CollectionHeader } from "@/components/layout/collection-header";
 import { WorkspacePage } from "@/components/layout/workspace-page";
-import { App, Button, Modal, Select, Typography } from "antd";
+import { App, Button, Select, Typography } from "antd";
 import { Switch } from "@/components/ui/base/switch";
 import { BookOpen, Cable, PlugZap, RefreshCw, Settings2, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -496,13 +496,11 @@ export default function PluginsPage() {
                             />
                         )}
 
-                        <Modal
+                        <AppModal
                             className="workspace-modal workspace-modal-wide plugin-settings-modal"
                             title={settingsPlugin ? `${settingsPlugin.manifest.name} 设置` : null}
                             open={Boolean(settingsPlugin)}
-                            centered
                             footer={null}
-                            destroyOnHidden
                             onCancel={() => setSettingsPluginId(null)}
                             styles={{ body: { maxHeight: "min(72vh, 760px)", overflowY: "auto", overscrollBehavior: "contain" } }}
                         >
@@ -561,7 +559,7 @@ export default function PluginsPage() {
                                     </div>
                                 </div>
                             ) : null}
-                        </Modal>
+                        </AppModal>
                         <PluginDetailsModal plugin={detailsPlugin} management={detailsPluginId ? backendPluginById.get(detailsPluginId)?.management : undefined} restoreFocus={detailsRestoreFocus} onClose={() => setDetailsPluginId(null)} />
                         <PluginDevelopmentGuideModal open={guideModalOpen} onClose={() => setGuideModalOpen(false)} />
                         <PluginInstallConfirmModal

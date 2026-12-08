@@ -1,6 +1,7 @@
 import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Button, Checkbox, Modal, Tag } from "antd";
+import { Button, Checkbox, Tag } from "antd";
+import { AppModal } from "@/components/ui/product/app-modal";
 import type { Skill } from "@/services/api/skills";
 
 export function isOfficialBuiltinMarketSkill(
@@ -52,13 +53,11 @@ export function SkillMarketInstallConfirmModal({
     ].filter(Boolean);
 
     return (
-        <Modal
+        <AppModal
             className="workspace-modal workspace-modal-wide"
             title={isUpdate ? "确认更新技能" : "确认安装技能"}
             open={open && Boolean(request)}
-            centered
             footer={null}
-            destroyOnHidden
             onCancel={onCancel}
         >
             {request ? (
@@ -121,6 +120,6 @@ export function SkillMarketInstallConfirmModal({
                     </div>
                 </div>
             ) : null}
-        </Modal>
+        </AppModal>
     );
 }

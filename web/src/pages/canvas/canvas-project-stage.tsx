@@ -119,8 +119,6 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
         backgroundMode,
         canvasAppearance,
         canvasTool,
-        changeConnections,
-        changeSnapToGrid,
         changeWheelBehavior,
         exitFocusMode,
         focusDockRevealed,
@@ -132,7 +130,6 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
         setShowImageInfo,
         showConnections,
         showImageInfo,
-        snapToGrid,
         theme,
         wheelBehavior,
     } = preferences;
@@ -516,10 +513,6 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                             onAppearanceChange={applyCanvasAppearance}
                             onSaveAppearanceDefault={saveCanvasAppearanceDefault}
                             onBackgroundModeChange={setBackgroundMode}
-                            snapToGrid={snapToGrid}
-                            onSnapToGridChange={changeSnapToGrid}
-                            showConnections={showConnections}
-                            onShowConnectionsChange={changeConnections}
                             wheelBehavior={wheelBehavior}
                             onWheelBehaviorChange={changeWheelBehavior}
                             onShowImageInfoChange={setShowImageInfo}

@@ -1,5 +1,6 @@
 import type { RefObject } from "react";
-import { Input, Modal, Select } from "antd";
+import { Input, Select } from "antd";
+import { AppModal } from "@/components/ui/product/app-modal";
 
 import { AssetDrawer } from "@/components/assets/asset-detail-drawer";
 import { EntityCardModal } from "@/components/assets/entity-card-modal";
@@ -67,7 +68,7 @@ export function AssetsLibraryModals({
                 onClose={onCloseEntityModal}
             />
 
-            <Modal
+            <AppModal
                 className="library-modal library-confirm-modal assets-folder-create-modal"
                 title={folderParentId ? "新建子分类" : "新建分类"}
                 open={folderEditor === "new"}
@@ -98,9 +99,9 @@ export function AssetsLibraryModals({
                         </label>
                     ) : null}
                 </div>
-            </Modal>
+            </AppModal>
 
-            <Modal
+            <AppModal
                 className="library-modal library-confirm-modal"
                 title="永久删除素材"
                 open={batchDeleteOpen}
@@ -113,7 +114,7 @@ export function AssetsLibraryModals({
                 cancelText="取消"
             >
                 删除已选择的 {selectedAssetsCount} 个素材后将无法恢复。仍被画布或任务引用的文件会保留，其余文件将同步清理。
-            </Modal>
+            </AppModal>
         </>
     );
 }

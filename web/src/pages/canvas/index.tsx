@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ChangeEvent } from "react";
 import { getCanvasHydrationHealth, subscribeCanvasHydrationHealth } from "@/services/canvas-hydration-health";
 import { useNavigate, useSearchParams } from "react-router";
-import { Alert, App, Button, Dropdown, Input, Modal } from "antd";
+import { Alert, App, Button, Dropdown, Input } from "antd";
+import { AppModal } from "@/components/ui/product/app-modal";
 import { Archive, Download, FolderClock, FolderPlus, MoreHorizontal, Plus, Trash2, Upload } from "lucide-react";
 
 import { CollectionGrid, PageHeader, WorkspacePage } from "@/components/layout/workspace-page";
@@ -514,7 +515,7 @@ export default function CanvasPage() {
             </div>
 
             <input ref={inputRef} type="file" accept="application/zip,.zip" className="hidden" onChange={(event) => void importCanvas(event.target.files?.[0])} />
-            <Modal
+            <AppModal
                 className="libtv-folder-dialog"
                 wrapClassName="libtv-folder-dialog-wrap"
                 title="重命名文件夹"
@@ -526,7 +527,7 @@ export default function CanvasPage() {
                 onOk={saveFolderRename}
             >
                 <Input autoFocus value={folderName} placeholder="例如：短片项目" onChange={(event) => setFolderName(event.target.value)} onPressEnter={saveFolderRename} />
-            </Modal>
+            </AppModal>
             <RecycleBinDialog open={historyOpen} onClose={() => setHistoryOpen(false)} />
             {legacyArchiveOpen ? <CreationConversationArchiveDrawer onClose={() => setLegacyArchiveOpen(false)} /> : null}
             {deletingFolder ? <CanvasDeleteConfirmation title={`删除文件夹「${deletingFolder.name}」？`}

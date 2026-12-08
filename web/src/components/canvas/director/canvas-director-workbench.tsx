@@ -1,6 +1,8 @@
 import { PanelLeftClose, PanelLeftOpen, X } from "lucide-react";
 import { useRef } from "react";
 
+import "./director-workbench.css";
+
 import { CanvasDirectorOnboarding } from "@/components/canvas/director/canvas-director-onboarding";
 import { DirectorCameraProperties } from "@/components/canvas/director/director-camera-properties";
 import { DirectorCameraScreenshotTabs } from "@/components/canvas/director/director-camera-screenshot-tabs";
