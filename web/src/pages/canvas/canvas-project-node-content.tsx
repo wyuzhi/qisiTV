@@ -4,7 +4,7 @@ import { CanvasConfigNodePanel } from "@/components/canvas/canvas-config-node-pa
 import { CanvasCharacterReferenceNodeContent } from "@/components/canvas/canvas-character-reference-node";
 import { CanvasScriptNodeContent } from "@/components/canvas/canvas-script-node";
 import { CanvasBatchTableNodeContent } from "@/components/canvas/canvas-batch-table-node";
-import { CanvasDirectorNodePanel } from "@/components/canvas/director/canvas-director-node-panel";
+import { CanvasDirectorPluginGate } from "@/components/canvas/director/canvas-director-plugin-gate";
 import { ReusableWorkflowNode } from "@/components/canvas/nodes/reusable-workflow-node";
 import { storyboardMinNodeHeight } from "@/lib/canvas/canvas-storyboard-layout";
 import { deriveStoryboardPipelineProgress } from "@/lib/canvas/canvas-storyboard-progress";
@@ -177,9 +177,10 @@ export function CanvasProjectNodeContent({ node: contentNode, projectId, readOnl
     }
     if (contentNode.type === CanvasNodeType.Director || contentNode.metadata?.directorSceneId) {
         return (
-            <CanvasDirectorNodePanel
+            <CanvasDirectorPluginGate
                 node={contentNode}
                 scene={directorScenes?.find((scene) => scene.id === contentNode.metadata?.directorSceneId) || null}
+                theme={theme}
                 readNodeContent={(nodeId) => (nodeId ? nodesRef.current.find((item) => item.id === nodeId)?.metadata?.content : undefined)}
                 readNodeStorageKey={(nodeId) => (nodeId ? nodesRef.current.find((item) => item.id === nodeId)?.metadata?.storageKey : undefined)}
                 professional={workspaceMode === "professional"}

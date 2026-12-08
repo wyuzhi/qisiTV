@@ -233,7 +233,8 @@ export default function PluginsPage() {
     const togglePlugin = async (plugin: RegisteredPlugin, enabled: boolean) => {
         try {
             const remote = backendPluginById.get(plugin.manifest.id);
-            if (localRuntime && !remote && !(plugin.manifest.id in pluginStates)) {
+            const isClientBundled = !remote && plugin.source === "bundled";
+            if ((localRuntime || isClientBundled) && !remote && !(plugin.manifest.id in pluginStates)) {
                 setEnabled(plugin.manifest.id, enabled);
                 message.success(`${plugin.manifest.name}${enabled ? "已启用" : "已停用"}`);
                 return;
@@ -241,7 +242,7 @@ export default function PluginsPage() {
             await setPluginActivation(plugin.manifest.id, enabled, remote?.management.activationScope);
             message.success(`${plugin.manifest.name}${enabled ? "已启用" : "已停用"}`);
         } catch (error) {
-            if (localRuntime) {
+            if (localRuntime || (!backendPluginById.has(plugin.manifest.id) && plugin.source === "bundled")) {
                 setEnabled(plugin.manifest.id, enabled);
                 message.success(`${plugin.manifest.name}${enabled ? "已启用" : "已停用"}`);
                 return;
@@ -400,7 +401,8 @@ export default function PluginsPage() {
                                                         const state = pluginStates[plugin.manifest.id];
                                                         const sourceLabel = PLUGIN_ORIGIN_LABELS[pluginOrigin(plugin)];
                                                         const canConfigure = canConfigurePlugin(plugin);
-                                                        const canToggle = localRuntime || user?.role === "admin" ? true : Boolean(state?.canToggle);
+                                                        const isClientBundled = !remote && plugin.source === "bundled";
+                                                        const canToggle = localRuntime || user?.role === "admin" || isClientBundled ? true : Boolean(state?.canToggle);
                                                         const canUninstall = Boolean(remote && remote.source !== "bundled" && remote.source !== "system" && remote.source !== "official");
                                                         return (
                                                             <PluginCard

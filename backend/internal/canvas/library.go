@@ -18,6 +18,7 @@ import (
 const (
 	canvasFolderNameMaxRunes  = 80
 	canvasDrawingIDMaxRunes   = 80
+	canvasDrawingEngineSketch = "sketch"
 	canvasDrawingEngineExcal  = "excalidraw"
 	canvasDrawingDefaultPages = 1
 )
@@ -253,9 +254,9 @@ func (s *Service) UpsertUserCanvasDrawing(userID, canvasID, drawingID string, ra
 	}
 	engine := strings.TrimSpace(payload.Engine)
 	if engine == "" {
-		engine = canvasDrawingEngineExcal
+		engine = canvasDrawingEngineSketch
 	}
-	if engine != canvasDrawingEngineExcal {
+	if engine != canvasDrawingEngineSketch && engine != canvasDrawingEngineExcal {
 		return CanvasDrawingDocument{}, kernel.BadAuthRequest("画板引擎无效")
 	}
 	snapshot := payload.Snapshot

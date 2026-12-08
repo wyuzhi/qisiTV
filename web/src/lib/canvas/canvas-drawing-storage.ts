@@ -5,7 +5,7 @@ import {
     localForageInstance,
 } from "@/lib/localforage-storage";
 import { getActiveUserScope } from "@/lib/user-scope";
-import type { CanvasDrawingEngine } from "@/lib/canvas/canvas-drawing-engine";
+import { DEFAULT_DRAWING_ENGINE, type CanvasDrawingEngine } from "@/lib/canvas/canvas-drawing-engine";
 import { readImageMeta } from "@/lib/image-utils";
 import { http } from "@/services/api/request";
 import { resourceFileUrl, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
@@ -309,7 +309,7 @@ export async function createCanvasDrawingFromImage(
 
     const { width, height, mimeType } = await readImageMeta(dataUrl);
     const source = { dataUrl, width, height, mimeType: mimeType || image.mimeType || "image/png", name: image.name || "来源图片" };
-    const document = (await import("@/lib/canvas/canvas-drawing-excalidraw-document")).createExcalidrawDrawingFromImage(source);
+    const document = (await import("@/lib/canvas/canvas-drawing-sketch-document")).createSketchDrawingFromImage(source);
 
     let render: CanvasDrawingRenderDraft | undefined;
     try {
@@ -317,7 +317,8 @@ export async function createCanvasDrawingFromImage(
     } catch {
         // Optional initial render; save the drawing document even if canvas preview rendering fails.
     }
-    return saveCanvasDrawing(projectId, drawingId, engine, document.snapshot, null, render?.blob, render);
+    void engine;
+    return saveCanvasDrawing(projectId, drawingId, DEFAULT_DRAWING_ENGINE, document.snapshot, null, render?.blob, render);
 }
 
 export async function loadCanvasDrawingPreview(projectId: string, drawingId: string): Promise<Blob | null> {

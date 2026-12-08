@@ -5,6 +5,7 @@ import { navigateToSettings, openAccountSettingsModal } from "@/lib/settings-nav
 import { subscribeCanvasUiCommand, type CanvasUiCommand } from "@/services/canvas-external-writes";
 import type { CanvasPageUiStoreHook } from "@/stores/canvas/use-canvas-page-ui-store";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
+import { isDirector3DPluginCurrentlyEnabled } from "@/lib/plugins/builtin/director-3d-plugin";
 import type { CanvasWorkflowsHandle } from "./canvas-workflow-workspace";
 import type { useCanvasProjectDialogs } from "./use-canvas-project-dialogs";
 import type { useCanvasMediaTools } from "./use-canvas-media-tools";
@@ -225,7 +226,14 @@ export function executeCanvasUiCommand(command: CanvasUiCommand, target: CanvasU
                     target.dialogs.setScriptEditorNodeId(node.id);
                     return true;
                 case "director":
-                    if (!node || target.readOnly) return false;
+                    if (
+                        !isDirector3DPluginCurrentlyEnabled() ||
+                        !node ||
+                        target.readOnly ||
+                        (node.type !== CanvasNodeType.Director && !node.metadata?.directorSceneId)
+                    ) {
+                        return false;
+                    }
                     target.dialogs.setDirectorNodeId(node.id);
                     return true;
                 case "drawing":

@@ -20,7 +20,7 @@ Versions are locked by `web/bun.lock`.
 | Apache-2.0 | `class-variance-authority`, `localforage`, `react-aria-components` |
 | ISC | `idb`, `lucide-react` |
 | MIT | `@fix-webm-duration/fix` |
-| MIT | `@excalidraw/excalidraw`, `@lobehub/icons`, `@react-three/drei`, `@react-three/fiber`, `@tanstack/react-query`, `@tanstack/react-virtual`, `@vidstack/react`, `antd`, `axios`, `clsx`, `copy-to-clipboard`, `dayjs`, `fflate`, `file-saver`, `json-canonicalize`, `motion`, `nanoid`, `react`, `react-dom`, `react-markdown`, `react-router`, `remark-gfm`, `shiki`, `tailwind-merge`, `tailwindcss`, `three`, `three-stdlib`, `tw-animate-css`, `zustand` |
+| MIT | `@lobehub/icons`, `@react-three/drei`, `@react-three/fiber`, `@tanstack/react-query`, `@tanstack/react-virtual`, `@vidstack/react`, `antd`, `axios`, `clsx`, `copy-to-clipboard`, `dayjs`, `fflate`, `file-saver`, `json-canonicalize`, `motion`, `nanoid`, `react`, `react-dom`, `react-markdown`, `react-router`, `remark-gfm`, `shiki`, `tailwind-merge`, `tailwindcss`, `three`, `three-stdlib`, `tw-animate-css`, `zustand` |
 
 Development-only packages are not shipped in the application. Their declared
 licenses are MIT or Apache-2.0 and can be inspected after `bun install`.

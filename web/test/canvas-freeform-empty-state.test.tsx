@@ -7,6 +7,7 @@ import { CanvasNodeContent } from "@/components/canvas/canvas-node-content";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { resolveAddNodeMenuCommands, type AddNodeMenuContext } from "@/lib/canvas/tool-registry";
+import { DIRECTOR_3D_PLUGIN_ID } from "@/lib/plugins/builtin/director-3d-plugin";
 import { createRef } from "react";
 
 const commands: CanvasCreateCommand[] = [
@@ -54,7 +55,7 @@ describe("BeefTV freeform canvas empty state", () => {
         expect(markup).not.toContain("6 积分");
     });
 
-    test("renders the six primary nodes and preserves the resource entries", () => {
+    test("renders the primary nodes without 3D director by default and preserves resource entries", () => {
         const noop = () => {};
         const context: AddNodeMenuContext = {
             workspaceMode: "professional",
@@ -70,17 +71,18 @@ describe("BeefTV freeform canvas empty state", () => {
             ...command, onClick: () => command.run(context),
         }))} />);
         const labels = [...markup.matchAll(/<button[^>]* title="([^"]+)"/g)].map(match => match[1]);
-        expect(labels).toEqual(["图片", "视频", "文本", "音频", "导演台", "分镜脚本", "上传", "主体卡 / 角色卡", "从生成历史选择", "素材库"]);
+        expect(labels).toEqual(["图片", "视频", "文本", "音频", "分镜脚本", "上传", "主体卡 / 角色卡", "从生成历史选择", "素材库"]);
         expect(markup).not.toContain("添加节点");
         expect(markup).not.toContain("搜索节点");
     });
 
-    test("opens the existing director templates from the professional add-node menu", () => {
+    test("exposes the director entry only when the 3D director plugin is enabled in professional mode", () => {
         let opened = false;
         const noop = () => {};
         const context: AddNodeMenuContext = {
             workspaceMode: "professional",
             isProjectLinked: false,
+            enabledPluginIds: new Set([DIRECTOR_3D_PLUGIN_ID]),
             handlers: {
                 onAddText: noop, onAddImage: noop, onAddVideo: noop, onAddAudio: noop, onAddScript: noop,
                 onAddFolder: noop, onAddDrawing: noop, onAddWorkflow: noop, onAddExtensionNode: noop,
@@ -93,6 +95,7 @@ describe("BeefTV freeform canvas empty state", () => {
         expect(director?.badge).toBeUndefined();
         director?.run(context);
         expect(opened).toBe(true);
+        expect(resolveAddNodeMenuCommands({ ...context, enabledPluginIds: new Set() }).some((command) => command.id === "director")).toBe(false);
         expect(resolveAddNodeMenuCommands({ ...context, workspaceMode: "simple" }).some((command) => command.id === "director")).toBe(false);
     });
 });

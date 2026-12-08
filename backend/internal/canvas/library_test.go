@@ -576,6 +576,54 @@ func TestCanvasDrawingRenderBlocksResourceCleanup(t *testing.T) {
 	}
 }
 
+func TestCanvasDrawingSketchAndLegacyEngineCompat(t *testing.T) {
+	svc := newCanvasHistoryTestService(t)
+	userID := "owner"
+	if _, err := svc.UpsertUserCanvasProject(userID, json.RawMessage(`{"id":"canvas","revision":0,"title":"画板引擎测试","nodes":[],"connections":[]}`)); err != nil {
+		t.Fatal(err)
+	}
+
+	// Default empty engine resolves to native "sketch".
+	defaultRaw, _ := json.Marshal(map[string]any{
+		"drawingId": "sketch-default", "revision": 0,
+		"snapshot": map[string]any{"format": "beeftv-sketch-v1", "width": 1600, "height": 1000, "background": "white", "elements": []any{}},
+		"shapeCount": 0, "pageCount": 1,
+	})
+	created, err := svc.UpsertUserCanvasDrawing(userID, "canvas", "sketch-default", defaultRaw)
+	if err != nil || created.Engine != "sketch" || created.Revision != 1 {
+		t.Fatalf("default sketch create = %+v %v", created, err)
+	}
+
+	// Legacy "excalidraw" documents remain accepted and can upgrade to "sketch".
+	legacyRaw, _ := json.Marshal(map[string]any{
+		"drawingId": "legacy-doc", "engine": "excalidraw", "revision": 0,
+		"snapshot": map[string]any{"elements": []any{map[string]any{"id": "old-1"}}},
+		"shapeCount": 1, "pageCount": 1,
+	})
+	legacyDoc, err := svc.UpsertUserCanvasDrawing(userID, "canvas", "legacy-doc", legacyRaw)
+	if err != nil || legacyDoc.Engine != "excalidraw" || legacyDoc.Revision != 1 {
+		t.Fatalf("legacy excalidraw create = %+v %v", legacyDoc, err)
+	}
+	upgradedRaw, _ := json.Marshal(map[string]any{
+		"drawingId": "legacy-doc", "engine": "sketch", "revision": 1,
+		"snapshot": map[string]any{"format": "beeftv-sketch-v1", "width": 1600, "height": 1000, "background": "white", "elements": []any{map[string]any{"id": "s-1", "type": "line"}}},
+		"shapeCount": 1, "pageCount": 1,
+	})
+	upgraded, err := svc.UpsertUserCanvasDrawing(userID, "canvas", "legacy-doc", upgradedRaw)
+	if err != nil || upgraded.Engine != "sketch" || upgraded.Revision != 2 {
+		t.Fatalf("upgrade to sketch = %+v %v", upgraded, err)
+	}
+
+	// Unsupported engine is still rejected.
+	badRaw, _ := json.Marshal(map[string]any{
+		"drawingId": "bad-engine", "engine": "unknown", "revision": 0,
+		"snapshot": map[string]any{}, "shapeCount": 0, "pageCount": 1,
+	})
+	if _, err := svc.UpsertUserCanvasDrawing(userID, "canvas", "bad-engine", badRaw); err == nil {
+		t.Fatalf("expected error for unsupported drawing engine")
+	}
+}
+
 type recordingQuotaHost struct {
 	nopHost
 	admits []quotaAdmit

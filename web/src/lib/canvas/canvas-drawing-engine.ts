@@ -1,15 +1,17 @@
 import type { CanvasNodeData } from "@/types/canvas";
 
-export type CanvasDrawingEngine = "excalidraw";
+export type CanvasDrawingEngine = "sketch" | "excalidraw";
 
-export const DEFAULT_DRAWING_ENGINE: CanvasDrawingEngine = "excalidraw";
+export const DEFAULT_DRAWING_ENGINE: CanvasDrawingEngine = "sketch";
+
+export function isSupportedDrawingEngine(engine: unknown): engine is CanvasDrawingEngine {
+    return engine === "sketch" || engine === "excalidraw";
+}
 
 export function drawingEngineForNode(node?: Pick<CanvasNodeData, "metadata"> | null): CanvasDrawingEngine {
-    void node;
-    return DEFAULT_DRAWING_ENGINE;
+    return node?.metadata?.drawingEngine === "excalidraw" ? "excalidraw" : DEFAULT_DRAWING_ENGINE;
 }
 
 export function drawingEngineLabel(engine: CanvasDrawingEngine) {
-    void engine;
-    return "Excalidraw";
+    return engine === "excalidraw" ? "Excalidraw（历史兼容）" : "轻量画板";
 }

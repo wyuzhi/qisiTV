@@ -19,6 +19,7 @@ import { uploadImage } from "@/services/image-storage";
 import { uploadMediaFile } from "@/services/file-storage";
 import { ensureCanvasNodeAsset } from "@/services/project-asset-sync";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { isDirector3DPluginCurrentlyEnabled, useDirector3DPluginEnabled } from "@/lib/plugins/builtin/director-3d-plugin";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData, type CanvasNodeMetadata, type Position } from "@/types/canvas";
 import type { DirectorScene, DirectorSceneOutput } from "@/types/director";
 import type { CanvasPageUiStoreHook } from "@/stores/canvas/use-canvas-page-ui-store";
@@ -107,8 +108,16 @@ export function useCanvasDirector({
             return { assetId: findWorkspaceAssetIdByStorageKey(image.storageKey) };
         }
     }, [connectionsRef, domainProjectId, directorNodeId, getCanvasCenter, message, nodesRef, projectId, setConnections, setNodes, pageUi, lifetime, mountedRef]);
+    const director3DEnabled = useDirector3DPluginEnabled();
+    useEffect(() => {
+        if (!director3DEnabled && directorNodeId) {
+            setDirectorNodeId(null);
+        }
+    }, [director3DEnabled, directorNodeId, setDirectorNodeId]);
+
     /** 新建空导演台；演员、道具和机位由用户进入工作台后自行添加。 */
     const createDirectorShot = useCallback((position?: Position) => {
+        if (!isDirector3DPluginCurrentlyEnabled()) return;
         const shotIndex = nextDirectorNodeIndex(nodesRef.current);
         const directorTitle = `导演台 ${shotIndex}`;
         let scene = createDirectorSceneFromTemplate("empty", `镜头 ${shotIndex}`);
@@ -133,6 +142,7 @@ export function useCanvasDirector({
     }, [pageUi, directorScenes, getCanvasCenter, nodesRef, projectId, setDirectorNodeId, setNodes, updateProject]);
 
     const openDirectorWorkbench = useCallback((nodeId: string) => {
+        if (!isDirector3DPluginCurrentlyEnabled()) return;
         const node = nodesRef.current.find((item) => item.id === nodeId);
         if (!node || node.metadata?.workflowKind !== "shot") return;
         let scene = currentDirectorScenes(projectId, directorScenes).find((item) => item.id === node.metadata?.directorSceneId);

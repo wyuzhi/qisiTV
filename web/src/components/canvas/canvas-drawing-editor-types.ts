@@ -10,6 +10,8 @@ export type CanvasDrawingEditorHandle = {
 
 export type CanvasDrawingEditorProps = {
     snapshot: unknown;
+    legacyBackgroundDataUrl?: string | null;
     colorScheme: "light" | "dark";
     onReady: () => void;
+    onDirtyChange?: (dirty: boolean) => void;
 };

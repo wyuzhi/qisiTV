@@ -9,6 +9,7 @@ import { CanvasProjectNodePrompt } from "./canvas-project-node-prompt";
 import { canvasNodeRetryPlan } from "./canvas-generation-orchestration";
 import { useCanvasContextMenu } from "./use-canvas-context-menu";
 import { canvasKeyboardEnabled, useCanvasKeyboard } from "./use-canvas-keyboard";
+import { useDirector3DPluginEnabled } from "@/lib/plugins/builtin/director-3d-plugin";
 import { useCanvasDirector } from "./use-canvas-director";
 import { useCanvasNodeMediaShareActions } from "./use-canvas-node-media-share-actions";
 import { starterAssistantHandler, useCanvasStarterNavigation } from "./use-canvas-starter-navigation";
@@ -244,10 +245,11 @@ export function useCanvasProjectActions({
         clearCanvasFiles();
     }, [clearCanvasFiles, deselectCanvas, message, nodesRef, projectId, resetForClearCanvas, setAngleNodeId, setAnnotationNodeId, setColorGradeNodeId, setConnections, setCropNodeId, setEmotionNodeId, setLightingNodeId, setMaskEditNodeId, setNodes, setRunningNodeId]);
 
+    const director3DEnabled = useDirector3DPluginEnabled();
     useCanvasKeyboard({
         pageUi,
         projectId,
-        enabled: canvasKeyboardEnabled({ projectLoaded, previewActive: Boolean(versions.preview), directorNodeId, folderBrowserNodeId: nodeEditor.folderBrowserNodeId }),
+        enabled: canvasKeyboardEnabled({ projectLoaded, previewActive: Boolean(versions.preview), directorNodeId: director3DEnabled ? directorNodeId : null, folderBrowserNodeId: nodeEditor.folderBrowserNodeId }),
         onToggleAssistant: focusMode || !internalAssistantEnabled ? undefined : toggleAssistant,
         nodesRef,
         selectedNodeIdsRef,

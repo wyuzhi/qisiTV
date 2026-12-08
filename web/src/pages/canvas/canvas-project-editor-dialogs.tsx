@@ -26,6 +26,7 @@ import type { CanvasVideoFrameParams } from "@/components/canvas/canvas-video-fr
 import type { PanoramaGenerateConfig } from "@/components/canvas/canvas-panorama-config-modal";
 import { WorkspaceState } from "@/components/layout/workspace-state";
 import type { CanvasDrawingEngine } from "@/lib/canvas/canvas-drawing-engine";
+import { useDirector3DPluginEnabled } from "@/lib/plugins/builtin/director-3d-plugin";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import type { ProjectDetail } from "@/services/api/projects";
 import type { AiConfig } from "@/stores/use-config-store";
@@ -129,6 +130,7 @@ export function CanvasProjectEditorDialogs({
     onFlush, onClearCanvas, onSetPrimaryVersion, assets,
 }: CanvasProjectEditorDialogsProps) {
     const { message } = App.useApp();
+    const director3DEnabled = useDirector3DPluginEnabled();
     const { nodes, connections, setNodes } = document;
     const queryClient = useContext(QueryClientContext);
     const hasUnpinnedEntityNode = Boolean(queryClient) && nodes.some(
@@ -319,7 +321,7 @@ export function CanvasProjectEditorDialogs({
                 onGenerateVideos={rowIds => { if (!activeScriptNode) return; if (activeScriptNode.metadata?.storyboardVideoInputMode === "keyframe") void generation.generateScriptVideos(activeScriptNode.id, rowIds); else void generation.createAndGenerateScriptVideos(activeScriptNode.id, rowIds); }}
                 onVideoInputModeChange={storyboardVideoInputMode => { if (activeScriptNode) nodeEditor.handleConfigNodeChange(activeScriptNode.id, { storyboardVideoInputMode }); }}
             />
-            {dialogs.directorNodeId && activeDirectorScene ? (
+            {director3DEnabled && dialogs.directorNodeId && activeDirectorScene ? (
                 <Suspense
                     fallback={
                         <div className="fixed inset-0 z-[var(--z-toast)] grid place-items-center px-5" style={{ background: theme.canvas.background, color: theme.node.text }}>

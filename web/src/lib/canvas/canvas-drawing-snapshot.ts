@@ -1,4 +1,5 @@
-import type { CanvasDrawingEngine } from "@/lib/canvas/canvas-drawing-engine";
+import { isSupportedDrawingEngine, type CanvasDrawingEngine } from "@/lib/canvas/canvas-drawing-engine";
+import { isSketchDocumentSnapshot } from "@/lib/canvas/canvas-drawing-sketch-document";
 import { ApiError } from "@/services/api/request";
 import { resourceFileUrl, resourceStorageKey } from "@/services/api/resources";
 import type { CanvasDrawingRecord } from "@/services/api/workspace-data";
@@ -64,7 +65,12 @@ export function isDrawingRevisionConflict(error: unknown) {
 }
 
 export function summarizeCanvasDrawing(engine: CanvasDrawingEngine, snapshot: unknown) {
-    void engine;
+    if (engine === "sketch" || isSketchDocumentSnapshot(snapshot)) {
+        const root = snapshot && typeof snapshot === "object" ? snapshot as { elements?: unknown; backgroundImageDataUrl?: unknown } : {};
+        const elements = Array.isArray(root.elements) ? root.elements.filter((element) => Boolean(element) && typeof element === "object") : [];
+        const hasBg = typeof root.backgroundImageDataUrl === "string" && root.backgroundImageDataUrl.startsWith("data:image/") ? 1 : 0;
+        return { shapeCount: elements.length + hasBg, pageCount: 1 };
+    }
     const root = snapshot && typeof snapshot === "object" ? snapshot as Record<string, unknown> : {};
     const elements = Array.isArray(root.elements) ? root.elements : [];
     return { shapeCount: elements.filter((element) => Boolean(element) && typeof element === "object" && !(element as { isDeleted?: boolean }).isDeleted).length, pageCount: 1 };
@@ -72,7 +78,7 @@ export function summarizeCanvasDrawing(engine: CanvasDrawingEngine, snapshot: un
 
 export function normalizeCanvasDrawingSnapshot(saved: CanvasDrawingSnapshot | null) {
     if (!saved) return null;
-    if (saved.version === 2 && saved.engine === "excalidraw") return saved;
+    if (saved.version === 2 && isSupportedDrawingEngine(saved.engine)) return saved;
     throw new Error("绘图文档版本或引擎无效");
 }
 

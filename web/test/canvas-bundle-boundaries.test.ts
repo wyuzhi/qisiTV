@@ -78,6 +78,7 @@ describe("canvas initial static import boundaries", () => {
             "three",
             "@react-three/fiber",
             "@react-three/drei",
+            "@excalidraw/excalidraw",
             "recharts",
             "@reduxjs/toolkit",
             "@tiptap/core",
