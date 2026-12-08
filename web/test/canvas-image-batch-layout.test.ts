@@ -208,3 +208,31 @@ test("batch roots below the minimum keep the batch sizing rule on reopen and dec
     expect(decoded.width).toBeGreaterThanOrEqual(420);
     assertSeparated(reopened);
 });
+
+test("preview decodes never overwrite saved natural dimensions or fabricate preview dimensions into metadata", () => {
+    const panorama: CanvasNodeData = {
+        id: "pano-8k",
+        type: CanvasNodeType.Image,
+        title: "全景图",
+        position: { x: 0, y: 0 },
+        width: 720,
+        height: 360,
+        metadata: { storageKey: "resource:pano-8k", status: "success", naturalWidth: 10240, naturalHeight: 5120 },
+    };
+    expect(fitImageNodeToDecodedSize(panorama, 2048, 1024, { persistNaturalSize: false })).toBe(panorama);
+
+    const unmeasuredPortrait: CanvasNodeData = {
+        id: "legacy-portrait",
+        type: CanvasNodeType.Image,
+        title: "竖图",
+        position: { x: 0, y: 0 },
+        width: 480,
+        height: 320,
+        metadata: { storageKey: "resource:legacy-portrait", status: "success" },
+    };
+    const resized = fitImageNodeToDecodedSize(unmeasuredPortrait, 1152, 2048, { persistNaturalSize: false });
+    expect(resized.height).toBeGreaterThan(resized.width);
+    expect(Math.abs(resized.width / resized.height - 1152 / 2048)).toBeLessThan(0.01);
+    expect(resized.metadata?.naturalWidth).toBeUndefined();
+    expect(resized.metadata?.naturalHeight).toBeUndefined();
+});

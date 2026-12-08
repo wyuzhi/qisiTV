@@ -762,10 +762,10 @@ function ImageContent({ node, theme, scale = 1, isBatchRoot, batchCount, batchPr
     useEffect(() => subscribeDevicePixelRatio(setPixelRatio), []);
     const previewSize = resourceIdFromStorageKey(node.metadata?.storageKey)
         ? canvasImagePreviewSize(node.width, node.height, scale, pixelRatio, node.metadata?.naturalWidth || 0, node.metadata?.naturalHeight || 0, node.metadata?.mimeType || "", memoryMode) : undefined;
-    const { url, loading, error, retry, fail } = useNodeResourceUrl(node, nearViewport, previewSize);
+    const { url, isPreview, loading, error, retry, fail } = useNodeResourceUrl(node, nearViewport, previewSize);
     const importedFromLibTV = node.metadata?.importSource?.provider === "libtv";
     const { updateMediaNode } = useCanvasNodeActions();
-    const measuredSizeRef = useRef<{ width: number; height: number } | null>(null);
+    const measuredSizeRef = useRef<{ width: number; height: number; isPreview: boolean } | null>(null);
     const compactStatus = node.width * scale < 140 || node.height * scale < 80;
 
     /**
@@ -777,16 +777,27 @@ function ImageContent({ node, theme, scale = 1, isBatchRoot, batchCount, batchPr
      * 判据是「用户有没有手动定过尺寸」，**不是**「有没有量过尺寸」——后者会让所有已经
      * 存过 naturalWidth 的旧节点永远得不到修正（第一版就是这么写的，所以没生效）。
      * 手动拉过（manualSize）或自由比例（freeResize）的节点只补记尺寸、不动宽高。
+     * 缩放预览图（含桌面端同源 `preview-2048.jpg`）绝不覆盖原图 `naturalWidth / naturalHeight`。
      */
     const fitToImage = (element: HTMLImageElement) => {
         // LibTV 已提供原图尺寸和节点尺寸；960px 缩略图不能反向覆盖这些数据。
         if (importedFromLibTV) return;
-        const naturalWidth = previewSize && node.metadata?.naturalWidth ? node.metadata.naturalWidth : element.naturalWidth;
-        const naturalHeight = previewSize && node.metadata?.naturalHeight ? node.metadata.naturalHeight : element.naturalHeight;
+        const useNodeDimensions = Boolean(isPreview && node.metadata?.naturalWidth && node.metadata?.naturalHeight);
+        const naturalWidth = useNodeDimensions ? node.metadata!.naturalWidth! : element.naturalWidth;
+        const naturalHeight = useNodeDimensions ? node.metadata!.naturalHeight! : element.naturalHeight;
         if (!naturalWidth || !naturalHeight) return;
-        if (measuredSizeRef.current?.width === naturalWidth && measuredSizeRef.current.height === naturalHeight) return;
-        measuredSizeRef.current = { width: naturalWidth, height: naturalHeight };
-        updateMediaNode?.(node.id, (current) => fitImageNodeToDecodedSize(current, naturalWidth, naturalHeight));
+        if (
+            measuredSizeRef.current?.width === naturalWidth
+            && measuredSizeRef.current.height === naturalHeight
+            && measuredSizeRef.current.isPreview === isPreview
+        ) return;
+        measuredSizeRef.current = { width: naturalWidth, height: naturalHeight, isPreview };
+        updateMediaNode?.(node.id, (current) => {
+            const useCurrentDimensions = Boolean(isPreview && current.metadata?.naturalWidth && current.metadata?.naturalHeight);
+            const targetWidth = useCurrentDimensions ? current.metadata!.naturalWidth! : naturalWidth;
+            const targetHeight = useCurrentDimensions ? current.metadata!.naturalHeight! : naturalHeight;
+            return fitImageNodeToDecodedSize(current, targetWidth, targetHeight, { persistNaturalSize: !isPreview });
+        });
     };
 
     const historyItems = isBatchRoot ? [] : resolveCanvasNodeImageHistory(node);

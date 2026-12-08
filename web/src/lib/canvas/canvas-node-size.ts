@@ -46,9 +46,15 @@ export function fitNodeSize(width: number, height: number, maxWidth: number = ME
     return { width: w * scale, height: h * scale };
 }
 
-export function fitImageNodeToDecodedSize(node: CanvasNodeData, naturalWidth: number, naturalHeight: number): CanvasNodeData {
+export function fitImageNodeToDecodedSize(
+    node: CanvasNodeData,
+    naturalWidth: number,
+    naturalHeight: number,
+    options?: { persistNaturalSize?: boolean },
+): CanvasNodeData {
     const metadata = node.metadata;
-    const needsMetadata = metadata?.naturalWidth !== naturalWidth || metadata?.naturalHeight !== naturalHeight;
+    const persistNaturalSize = options?.persistNaturalSize !== false;
+    const needsMetadata = persistNaturalSize && (metadata?.naturalWidth !== naturalWidth || metadata?.naturalHeight !== naturalHeight);
     // Split layers already have their own card bounds. The image fits inside
     // the card even when its decoded ratio differs from the initial metadata.
     const keepLayerFrame = isSeedreamLayerOutput(node) && keepsSavedMediaGeometry(node);

@@ -233,7 +233,11 @@ func validateUpscaleImagePreflight(mime string, width, height int, factor, deliv
 		return nil
 	}
 	if int64(width)*int64(height) > 32<<20 {
-		return PreparationUserError{Category: CategoryInvalidParams, Reason: "图片无法读取或超过 3200 万像素", Action: "请压缩图片分辨率后重试"}
+		return PreparationUserError{
+			Category: CategoryInvalidParams,
+			Reason:   fmt.Sprintf("原图尺寸为 %d×%d，超过 3200 万像素上限", width, height),
+			Action:   "请压缩图片分辨率后重试",
+		}
 	}
 	// Estimate common 8-bit PNG/JPEG output; actual bytes remain quota checked.
 	estimatedBytes := int64(width)*int64(height)*factor*factor*4 + 1<<20
