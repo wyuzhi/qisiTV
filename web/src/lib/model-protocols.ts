@@ -238,7 +238,8 @@ export function inferProtocolCapabilityFromModel(model: string): ProtocolCapabil
         lower.includes("runway") ||
         lower.includes("omni") ||
         lower.includes("cogvideo") ||
-        lower.includes("wan")
+        lower.includes("wan") ||
+        lower.includes("magi-")
     ) {
         return "video";
     }

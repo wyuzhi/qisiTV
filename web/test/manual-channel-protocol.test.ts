@@ -114,6 +114,13 @@ describe("manual channel protocol defaults", () => {
         expect(defaultProtocolForModel("gpt-image-1")).toBe("openai-image");
     });
 
+    test("magi-2 and happywan infer video without misclassifying magic or imagine names", () => {
+        expect(inferProtocolCapabilityFromModel("magi-2")).toBe("video");
+        expect(inferProtocolCapabilityFromModel("happywan")).toBe("video");
+        expect(inferProtocolCapabilityFromModel("magic-chat")).toBe("text");
+        expect(inferProtocolCapabilityFromModel("grok-imagine-image")).toBe("image");
+    });
+
     test("Gemini channels keep apiFormat and do not invent Chat Completions", () => {
         const channel = createModelChannel({
             id: "reasoning",
