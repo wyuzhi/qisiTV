@@ -355,21 +355,13 @@ test("slow desktop boot shows only the centered logo and transitions cleanly whe
             const progress = page.getByRole("status", { name: /正在准备本地工作区.*正在检查并升级数据库结构/ });
             await progress.waitFor();
             expect(await progress.innerText()).toBe("");
-            const logo = progress.locator(".beeftv-loading-logo");
+            const logo = progress.locator("img");
             const bounds = await logo.boundingBox();
-            expect(bounds!.width).toBeCloseTo(Math.min(120, viewport.width * 0.21), 1);
+            expect(bounds!.width).toBeCloseTo(Math.min(104, viewport.width * 0.28), 1);
             expect(bounds!.x + bounds!.width / 2).toBeCloseTo(viewport.width / 2, 1);
             expect(bounds!.y + bounds!.height / 2).toBeCloseTo(viewport.height / 2, 1);
-            const moves = await logo.evaluate((element) => {
-                const [sweep] = element.getAnimations();
-                if (!sweep) return false;
-                sweep.pause();
-                sweep.currentTime = 0;
-                const start = getComputedStyle(element).backgroundPosition;
-                sweep.currentTime = 450;
-                return getComputedStyle(element).backgroundPosition !== start;
-            });
-            expect(moves).toBe(!reducedMotion);
+            expect(await logo.getAttribute("src")).toContain("qisitv-logo.jpg");
+            expect(await logo.evaluate(element => element.getAnimations().length)).toBe(0);
             expect(await page.evaluate(() => (window as any).applicationMountedCount)).toBe(0);
             expect(await page.evaluate(() => (window as any).readDiagRaw("previous-workspace"))).toBeNull();
 

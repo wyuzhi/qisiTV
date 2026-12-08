@@ -5,23 +5,18 @@ import { RotateCcw, Trash2, X } from "lucide-react";
 
 import { ProjectPreview } from "@/components/canvas/canvas-project-card";
 import { cn } from "@/lib/utils";
-import { isLocalWorkspaceMode } from "@/services/workspace-mode";
-import { flushCanvasStorePersistence, useCanvasStore } from "@/stores/canvas/use-canvas-store";
-import { useCanvasHistoryStore } from "@/stores/canvas/use-canvas-history-store";
 import { isBrowserWorkspace } from "@/services/browser-workspace";
-import { getProjectFolderState, initializeProjectFolder, persistProjectToFolder } from "@/services/browser-project-folder";
-import { assertBrowserManifestWritable } from "@/services/browser-engine-migration";
+import { restoreDeletedCanvasProjects } from "@/services/workspace-project-repository";
+import { useCanvasHistoryStore } from "@/stores/canvas/use-canvas-history-store";
 
 export function RecycleBinDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
     const closeButtonRef = useRef<HTMLButtonElement>(null);
-    const restoreProject = useCanvasStore((state) => state.restoreProject);
     const deletedProjects = useCanvasHistoryStore((state) => state.deletedProjects);
     const removeDeletedItem = useCanvasHistoryStore((state) => state.removeDeletedHistoryItem);
     const [selectedDeleted, setSelectedDeleted] = useState<string[]>([]);
     const [deleteConfirmationOpen, setDeleteConfirmationOpen] = useState(false);
     const [restoring, setRestoring] = useState(false);
     const { message } = App.useApp();
-    const localOnly = isLocalWorkspaceMode();
     const browserOnly = isBrowserWorkspace();
 
     const allDeletedProjectIds = useMemo(() => deletedProjects.map((project) => project.id), [deletedProjects]);
@@ -57,23 +52,9 @@ export function RecycleBinDialog({ open, onClose }: { open: boolean; onClose: ()
     const restoreSelectedProjects = async () => {
         setRestoring(true);
         try {
-            for (const id of selectedDeleted) {
-                const item = deletedProjects.find((entry) => entry.id === id);
-                if (browserOnly) {
-                    if (!item?.project) throw new Error("此记录没有完整项目，请从原项目文件夹恢复");
-                    assertBrowserManifestWritable(item.project);
-                    await initializeProjectFolder();
-                    // Commit removal of the disk tombstone before changing the
-                    // active collection or removing its recovery record.
-                    if (getProjectFolderState().rootName && !item.project.browserDraftOnly) {
-                        const saved = await persistProjectToFolder(item.project);
-                        restoreProject({ ...item.project, revision: saved.revision });
-                    } else restoreProject(item.project);
-                } else if (localOnly && item?.project) restoreProject(item.project);
-                await flushCanvasStorePersistence();
-                removeDeletedItem(id);
-            }
-            setSelectedDeleted([]);
+            const { failedIds, firstError } = await restoreDeletedCanvasProjects(selectedDeleted);
+            setSelectedDeleted(failedIds);
+            if (failedIds.length) throw firstError ?? new Error("部分项目恢复失败，回收记录已保留");
         } catch (error) {
             message.error(error instanceof Error ? error.message : "恢复失败，项目和回收记录已保留");
         } finally {

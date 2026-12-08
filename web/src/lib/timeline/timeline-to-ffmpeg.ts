@@ -246,7 +246,10 @@ function lowerVisual(
     } else if (needsFilterTrim) {
         const ptsExpr = hasSpeed ? `(PTS-STARTPTS)/${speed.toFixed(6)}` : "PTS-STARTPTS";
         const tempo = hasSpeed ? atempoFilterChain(speed) : "";
-        args = ["-i", fileName, "-f", "lavfi", "-i", anullsrc, "-t", String(durationSec), "-map", "0:v:0", "-map", audioMap];
+        // Video and audio trim at different rates. Independent demuxers let
+        // FFmpeg finish the audio tail after the video filter stops reading.
+        const audioInput = segment.hasAudio && !segment.muted ? ["-i", fileName] : ["-f", "lavfi", "-i", anullsrc];
+        args = ["-i", fileName, ...audioInput, "-t", String(durationSec), "-map", "0:v:0", "-map", "1:a:0"];
         vf = `trim=start=${sourceStartSec}:duration=${srcReadSec},setpts=${ptsExpr},scale=${cfg.width}:${cfg.height}:force_original_aspect_ratio=decrease,pad=${cfg.width}:${cfg.height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${cfg.fps},tpad=stop_mode=clone:stop_duration=${durationSec},trim=duration=${durationSec}${vFade},format=yuv420p`;
         if (segment.hasAudio && !segment.muted) {
             af = `atrim=start=${sourceStartSec}:duration=${srcReadSec},asetpts=PTS-STARTPTS,aresample=${cfg.sampleRate},aformat=channel_layouts=stereo${tempo},volume=${volume}${aFade},apad=whole_dur=${durationSec},atrim=duration=${durationSec}`;

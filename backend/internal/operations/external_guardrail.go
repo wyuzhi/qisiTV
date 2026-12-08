@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -113,6 +112,10 @@ func SetExternalGenerationGuardrail(db *gorm.DB, in ExternalGenerationGuardrail)
 // TodayExternalEstimatedSpendCNY sums estimated CNY recorded on today's succeeded
 // external canvas generation receipts (deduplicated by AgentOpRecord primary key).
 func TodayExternalEstimatedSpendCNY(db *gorm.DB, userID string, now time.Time) (float64, error) {
+	return externalEstimatedSpend(db, userID, now, []string{"succeeded"})
+}
+
+func externalEstimatedSpend(db *gorm.DB, userID string, now time.Time, statuses []string) (float64, error) {
 	if db == nil || strings.TrimSpace(userID) == "" {
 		return 0, errors.New("无法读取工作区的生成费用记录")
 	}
@@ -120,8 +123,8 @@ func TodayExternalEstimatedSpendCNY(db *gorm.DB, userID string, now time.Time) (
 	startOfDay := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 	var rows []model.AgentOpRecord
 	err := db.Select("result_json").
-		Where("user_id = ? AND caller_kind = ? AND op IN ? AND status = ? AND created_at >= ?",
-			userID, string(CallerExternal), []string{"canvas.generation.submit", "canvas.generation.regenerate", "canvas.media.upscale", "canvas.video.smart_erase"}, "succeeded", startOfDay).
+		Where("user_id = ? AND caller_kind = ? AND op IN ? AND status IN ? AND created_at >= ?",
+			userID, string(CallerExternal), []string{"canvas.generation.submit", "canvas.generation.regenerate", "canvas.media.upscale", "canvas.video.smart_erase"}, statuses, startOfDay).
 		Find(&rows).Error
 	if err != nil {
 		return 0, err
@@ -210,7 +213,7 @@ func CheckExternalGenerationGuardrail(
 		)
 	}
 	if cfg.DailyBudgetCNY > 0 {
-		spent, err := TodayExternalEstimatedSpendCNY(db, userID, now)
+		spent, err := externalEstimatedSpend(db, userID, now, []string{"running", "succeeded"})
 		if err != nil {
 			return nil, err
 		}
@@ -229,33 +232,24 @@ func CheckExternalGenerationGuardrail(
 	return &amount, nil
 }
 
-var (
-	externalInFlightSpendMu  sync.Mutex
-	externalInFlightSpendCNY = map[string]float64{}
-)
-
-// ReserveExternalQuotedPaidGuardrail enforces both external client approval mode
-// (fail-closed for ApprovalModeAsk) and workspace external spending guardrails
-// (propose_only / per-call cap / daily cap) for single-call paid media ops
-// (canvas.media.upscale / canvas.video.smart_erase). While an external out-of-tx
-// paid media submission is in flight, its estimated amount is tracked in-process
-// so concurrent external calls cannot race past DailyBudgetCNY.
+// ReserveExternalQuotedPaidGuardrail validates an external media task's quote and,
+// when a daily cap is configured, reserves it against the durable operation receipt.
 func ReserveExternalQuotedPaidGuardrail(
 	db *gorm.DB,
-	userID string,
+	userID, operationID string,
 	caller Caller,
 	quotedCNY float64,
 	now time.Time,
-) (*float64, func(), error) {
+) (*float64, error) {
 	if caller.EffectiveApprovalMode() == ApprovalModeAsk {
-		return nil, nil, PermissionDenied(
+		return nil, PermissionDenied(
 			"generation_approval_required",
 			"当前凭据设为「每次问我」，禁止外部 Agent 直接发起付费超分或智能擦除；可先用 estimateOnly: true 免费询价，或在「qisiTV MCP」页调整连接审批策略",
 		)
 	}
 	cfg := GetExternalGenerationGuardrail(db)
 	if cfg.Mode == ExternalGuardrailModePropose {
-		return nil, nil, PermissionDenied(
+		return nil, PermissionDenied(
 			"external_generation_propose_only",
 			"当前工作区已限制外部 Agent 直接发起付费生成或云端媒体处理；可先用 estimateOnly: true 免费询价，或在「qisiTV MCP」页调整护栏设置",
 		)
@@ -264,12 +258,12 @@ func ReserveExternalQuotedPaidGuardrail(
 	hasQuote := !math.IsNaN(amount) && !math.IsInf(amount, 0) && amount > 0
 	if cfg.MaxPerCallCNY <= 0 && cfg.DailyBudgetCNY <= 0 {
 		if hasQuote {
-			return &amount, nil, nil
+			return &amount, nil
 		}
-		return nil, nil, nil
+		return nil, nil
 	}
 	if !hasQuote {
-		return nil, nil, PreconditionFailed(
+		return nil, PreconditionFailed(
 			"external_budget_price_unknown",
 			"当前启用了外部 Agent 付费额度上限，但当前媒体处理暂未获取到有效报价，已阻止直接提交；请在「qisiTV MCP」页调整上限或稍后重试",
 			map[string]any{
@@ -279,7 +273,7 @@ func ReserveExternalQuotedPaidGuardrail(
 		)
 	}
 	if cfg.MaxPerCallCNY > 0 && amount > cfg.MaxPerCallCNY {
-		return nil, nil, PreconditionFailed(
+		return nil, PreconditionFailed(
 			"external_per_call_budget_exceeded",
 			fmt.Sprintf("本次外部媒体处理预估 ¥%.2f，超过单次上限 ¥%.2f；请在「qisiTV MCP」页调高单次上限", amount, cfg.MaxPerCallCNY),
 			map[string]any{
@@ -289,43 +283,39 @@ func ReserveExternalQuotedPaidGuardrail(
 		)
 	}
 	if cfg.DailyBudgetCNY > 0 {
-		externalInFlightSpendMu.Lock()
-		spent, err := TodayExternalEstimatedSpendCNY(db, userID, now)
-		if err != nil {
-			externalInFlightSpendMu.Unlock()
-			return nil, nil, err
-		}
-		spent = roundCNY(spent + externalInFlightSpendCNY[userID])
-		if roundCNY(spent+amount) > cfg.DailyBudgetCNY {
-			externalInFlightSpendMu.Unlock()
-			return nil, nil, PreconditionFailed(
+		err := db.Transaction(func(tx *gorm.DB) error {
+			// Claim the write lock and store the estimate before counting. In-tx
+			// canvas generation and other media workers then see this reservation
+			// until the operation store replaces or releases the running receipt.
+			receipt, err := json.Marshal(map[string]float64{"estimatedCny": amount})
+			if err != nil {
+				return err
+			}
+			row := tx.Model(&model.AgentOpRecord{}).
+				Where("user_id = ? AND op_id = ? AND caller_kind = ? AND status = ?", userID, operationID, string(CallerExternal), "running").
+				Update("result_json", string(receipt))
+			if row.Error != nil {
+				return row.Error
+			}
+			if row.RowsAffected != 1 {
+				return Conflict("operation_superseded", "未能确认本次操作的费用回执，请先读取任务状态", nil)
+			}
+			total, err := externalEstimatedSpend(tx, userID, now, []string{"running", "succeeded"})
+			if err != nil || total <= cfg.DailyBudgetCNY {
+				return err
+			}
+			prior := roundCNY(total - amount)
+			return PreconditionFailed(
 				"external_daily_budget_exceeded",
-				fmt.Sprintf("今日外部生成与媒体处理已预估消耗 ¥%.2f，加上本次 ¥%.2f 将超过每日上限 ¥%.2f；请在「qisiTV MCP」页调高每日上限", spent, amount, cfg.DailyBudgetCNY),
-				map[string]any{
-					"estimatedCny":   amount,
-					"todaySpentCny":  spent,
-					"dailyBudgetCny": cfg.DailyBudgetCNY,
-				},
+				fmt.Sprintf("今日外部生成与媒体处理已预估占用 ¥%.2f，加上本次 ¥%.2f 将超过每日上限 ¥%.2f", prior, amount, cfg.DailyBudgetCNY),
+				map[string]any{"estimatedCny": amount, "todaySpentCny": prior, "dailyBudgetCny": cfg.DailyBudgetCNY},
 			)
+		})
+		if err != nil {
+			return nil, err
 		}
-		externalInFlightSpendCNY[userID] = roundCNY(externalInFlightSpendCNY[userID] + amount)
-		externalInFlightSpendMu.Unlock()
-		var once sync.Once
-		release := func() {
-			once.Do(func() {
-				externalInFlightSpendMu.Lock()
-				next := roundCNY(externalInFlightSpendCNY[userID] - amount)
-				if next <= 0 {
-					delete(externalInFlightSpendCNY, userID)
-				} else {
-					externalInFlightSpendCNY[userID] = next
-				}
-				externalInFlightSpendMu.Unlock()
-			})
-		}
-		return &amount, release, nil
 	}
-	return &amount, nil, nil
+	return &amount, nil
 }
 
 // CheckExternalBusinessPaidGuardrail enforces the same external paid-generation guardrail

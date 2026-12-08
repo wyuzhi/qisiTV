@@ -306,7 +306,12 @@ test("permission revocation stops writes and soft deletion preserves the project
     expect(await storage.restore()).toEqual([]);
     expect(f.root.children.has(saved.directoryName)).toBe(true);
     expect((await manifest(f.root, saved.directoryName)).deletedAt).toBeTruthy();
-    await storage.persist({ ...p, revision: deleted.revision });
+    await expect(storage.persist({ ...p, revision: deleted.revision })).rejects.toThrow("请通过回收站");
+    await expect(storage.restoreDeleted(p.id, saved.revision)).rejects.toThrow("回收记录");
+    const recovered = await storage.restoreDeleted(p.id, deleted.revision);
+    expect(recovered.id).toBe(p.id);
+    expect(recovered.revision).toBe(deleted.revision + 1);
+    await expect(storage.restoreDeleted(p.id, deleted.revision)).rejects.toThrow("回收记录");
     expect((await storage.restore())[0].id).toBe(p.id);
     expect((await manifest(f.root, saved.directoryName)).deletedAt).toBeUndefined();
 });

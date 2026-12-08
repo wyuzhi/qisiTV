@@ -323,6 +323,7 @@ export function createProjectFolderStorage(deps: FolderDependencies) {
             }
             const previous = await readManifest(binding.directory);
             if (previous && previous.project.id !== project.id) conflict("目标文件夹属于另一个项目");
+            if (previous?.deletedAt) conflict("项目已删除，请通过回收站恢复");
             const expected = binding.revision === 0 ? 0 : project.revision ?? 0;
             if ((previous?.revision ?? 0) !== expected) conflict("项目已在其他标签页更新，请保留当前内容后重新打开文件夹");
             const media: Record<string, MediaEntry> = {};
@@ -438,6 +439,31 @@ export function createProjectFolderStorage(deps: FolderDependencies) {
             return { revision, directoryName: binding.directory.name };
         }).catch((error) => { if (root === selected) update({ error: error instanceof Error ? error.message : "文件夹保存失败" }); throw error; });
     };
+    const restoreDeleted = async (id: string, deletionRevision: number) => {
+        const selected = await ensureReady();
+        return deps.lock(`qisitv:project-folder:${id}`, async () => {
+            assertRoot(selected);
+            const binding = bindings.get(id);
+            if (!binding) conflict("请重新选择删除该项目时的原项目目录");
+            const previous = await readManifest(binding.directory);
+            if (previous?.project.id !== id || !previous.deletedAt || previous.revision !== deletionRevision) {
+                conflict("回收记录与当前项目文件不一致，请重新打开原项目目录");
+            }
+            const { deletedAt: _deletedAt, ...content } = previous;
+            const { archivedAt: _archivedAt, ...project } = previous.project;
+            const revision = previous.revision + 1;
+            const restored = { ...content, revision, project: { ...project, revision } };
+            const snapshot = await restoreProject(binding.directory, restored);
+            assertRoot(selected);
+            await writeFile(await binding.directory.getDirectoryHandle(".qisitv"), `revision-${previous.revision}.json`, JSON.stringify(previous, null, 2));
+            await writeFile(binding.directory, MANIFEST, JSON.stringify(restored, null, 2));
+            assertRoot(selected);
+            initialProjects = undefined;
+            bindings.set(id, { directory: binding.directory, revision, previews: snapshot.previews });
+            update({});
+            return snapshot.project;
+        });
+    };
     const exportFile = async (id: string, fileName: string, blob: Blob) => {
         const selected = await ensureReady();
         assertRoot(selected);
@@ -462,7 +488,7 @@ export function createProjectFolderStorage(deps: FolderDependencies) {
         return projects ?? restore();
     };
     const boundDirectory = (id: string) => state.ready && !bindings.get(id)?.deleted ? bindings.get(id)?.directory : undefined;
-    return { getState: () => state, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, initialize, pick, reauthorize, restore, restoreForHydration, ensureReady, persist, exportFile, assertWritable, boundDirectory, location: (id: string) => bindings.has(id) ? `${root?.name}/${bindings.get(id)!.directory.name}` : undefined };
+    return { getState: () => state, subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, initialize, pick, reauthorize, restore, restoreForHydration, ensureReady, persist, restoreDeleted, exportFile, assertWritable, boundDirectory, location: (id: string) => bindings.has(id) ? `${root?.name}/${bindings.get(id)!.directory.name}` : undefined };
 }
 
 const handles = localforage.createInstance({ name: "qisitv-folder-handles", storeName: "handles", driver: localforage.INDEXEDDB });
@@ -498,6 +524,7 @@ export const getBoundProjectDirectory = folderStorage.boundDirectory;
 export { readManifest as readBrowserProjectManifest };
 export const ensureFolderReady = folderStorage.ensureReady;
 export const persistProjectToFolder = folderStorage.persist;
+export const restoreDeletedProjectFromFolder = folderStorage.restoreDeleted;
 export const getProjectFolderLocation = folderStorage.location;
 export const saveProjectExport = folderStorage.exportFile;
 export async function assertBrowserProjectWritable(id: string, options: { allowBrowserDraft?: boolean } = {}) {

@@ -240,6 +240,8 @@ describe("倍速与转场 lowering", () => {
         expect(trim1.args.join(" ")).toContain("trim=start=0.5:duration=4");
         expect(trim1.args.join(" ")).toContain("setpts=(PTS-STARTPTS)/2.000000");
         expect(trim1.args.join(" ")).toContain("fade=t=out:st=1.7:d=0.3");
+        expect(trim1.args.slice(0, 4)).toEqual(["-i", source("v2").fileName, "-i", source("v2").fileName]);
+        expect(trim1.args.join(" ")).toContain("-map 0:v:0 -map 1:a:0");
         // c3 静帧首段因黑场过渡淡入 300ms
         expect(trim2.args.join(" ")).toContain("fade=t=in:st=0:d=0.3");
         // concat 使用 xfade + acrossfade 合成，不走 -c copy

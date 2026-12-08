@@ -419,19 +419,12 @@ func executePaidMediaProcess(ctx *Context, spec paidMediaProcessSpec) (map[strin
 	}
 
 	var externalEstimated *float64
-	var releaseExternalInFlight func()
 	if ctx.Caller.Kind == CallerExternal {
-		est, release, guardErr := ReserveExternalQuotedPaidGuardrail(ctx.DB(), ctx.UserID, ctx.Caller, quotedCNY, time.Now())
+		est, guardErr := ReserveExternalQuotedPaidGuardrail(ctx.DB(), ctx.UserID, ctx.OperationID, ctx.Caller, quotedCNY, time.Now())
 		if guardErr != nil {
 			return nil, guardErr
 		}
 		externalEstimated = est
-		releaseExternalInFlight = release
-		defer func() {
-			if releaseExternalInFlight != nil {
-				releaseExternalInFlight()
-			}
-		}()
 	}
 
 	var permit *paidAsyncPermit

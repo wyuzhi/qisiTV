@@ -1,4 +1,6 @@
 import { canvasIdsForWorkspaceProjects, listCanvasWorkspaceProjectCanvases } from "@/lib/canvas/canvas-workspace-project";
+import { restoreDeletedBrowserCanvas, setBrowserProjectArchived } from "@/services/browser-canvas-repository";
+import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { setCanvasProjectArchived } from "@/services/api/workspace-data";
 import { beginLocalCanvasProject, createLocalCanvasProject, deleteLocalCanvasProjects, syncLocalCanvasProjectToBackend } from "@/services/local-workspace-repository";
 import { loadCanvasProjectForEditing } from "@/services/local-workspace-sync";
@@ -26,6 +28,11 @@ export async function setWorkspaceCanvasProjectArchived(
 ): Promise<{ archivedIds: string[]; archivedAt?: string }> {
     const cleanId = id.trim();
     if (!cleanId) throw new Error("缺少项目 ID");
+    if (isBrowserWorkspace()) {
+        const result = await setBrowserProjectArchived(cleanId, archived);
+        useCanvasUiStore.getState().removeSelectedProjectIds(result.archivedIds);
+        return result;
+    }
     const response = await setCanvasProjectArchived(cleanId, archived);
     const archivedIds = Array.isArray(response.archivedIds) && response.archivedIds.length > 0
         ? response.archivedIds
@@ -142,6 +149,24 @@ export async function restoreDeletedCanvasProjects(
     ids: readonly string[],
 ): Promise<{ restoredIds: string[]; failedIds: string[]; firstError?: unknown }> {
     const historyState = useCanvasHistoryStore.getState();
+    if (isBrowserWorkspace()) {
+        const restoredIds: string[] = [];
+        const failedIds: string[] = [];
+        let firstError: unknown;
+        for (const id of new Set(ids)) {
+            const item = historyState.deletedProjects.find((entry) => entry.id === id);
+            if (!item) continue;
+            try {
+                await restoreDeletedBrowserCanvas(item);
+                useCanvasHistoryStore.getState().removeDeletedHistoryItem(id);
+                restoredIds.push(id);
+            } catch (error) {
+                failedIds.push(id);
+                firstError ??= error;
+            }
+        }
+        return { restoredIds, failedIds, firstError };
+    }
     const canvasState = useCanvasStore.getState();
     const candidates: CanvasProject[] = [];
     const skippedSummaryIds: string[] = [];

@@ -1,9 +1,10 @@
+import { canvasIdsForWorkspaceProjects } from "@/lib/canvas/canvas-workspace-project";
 import { getActiveUserScope } from "@/lib/user-scope";
 import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { assertBrowserManifestWritable } from "@/services/browser-engine-migration";
-import { getProjectFolderState, initializeProjectFolder, persistProjectToFolder, restoreFolderProjects } from "@/services/browser-project-folder";
+import { getProjectFolderState, initializeProjectFolder, persistProjectToFolder, restoreDeletedProjectFromFolder, restoreFolderProjects } from "@/services/browser-project-folder";
 import { flushCanvasStorePersistence, useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
-import { useCanvasHistoryStore } from "@/stores/canvas/use-canvas-history-store";
+import { useCanvasHistoryStore, type DeletedCanvasHistoryItem } from "@/stores/canvas/use-canvas-history-store";
 import { projectSyncProgress, useSyncProgressStore } from "@/stores/use-sync-progress-store";
 
 const saves = new Map<string, Promise<void>>();
@@ -11,6 +12,11 @@ const deleting = new Set<string>();
 
 function assertOwner(scope: string) {
     if (!isBrowserWorkspace() || getActiveUserScope() !== scope) throw new DOMException("网页工作区已改变，请重新操作", "AbortError");
+}
+
+function assertBrowserSelection(scope: string, selection: number | undefined) {
+    assertOwner(scope);
+    if (selection !== getProjectFolderState().selectionVersion) throw new DOMException("项目根目录已切换，请重新打开项目", "AbortError");
 }
 
 export function readBrowserCanvas(id: string) {
@@ -29,10 +35,7 @@ export function browserCanvasSavePending(id: string) {
 export function persistBrowserCanvas(id: string, options: { bindDraft?: boolean } = {}): Promise<void> {
     const scope = getActiveUserScope();
     const selection = getProjectFolderState().selectionVersion;
-    const assertSelection = () => {
-        assertOwner(scope);
-        if (selection !== getProjectFolderState().selectionVersion) throw new DOMException("项目根目录已切换，请重新打开项目", "AbortError");
-    };
+    const assertSelection = () => assertBrowserSelection(scope, selection);
     const key = `${scope}\0${id}`;
     const run = (saves.get(key) ?? Promise.resolve()).catch(() => undefined).then(async () => {
         assertSelection();
@@ -90,36 +93,105 @@ export async function hydrateBrowserCanvases() {
 
 export async function deleteBrowserCanvases(ids: readonly string[], recordHistory = true) {
     const scope = getActiveUserScope();
+    const selection = getProjectFolderState().selectionVersion;
     const removed: CanvasProject[] = [];
     for (const id of new Set(ids)) {
         const key = `${scope}\0${id}`;
         if (deleting.has(key)) throw new Error("网页画布正在删除");
         deleting.add(key);
         try {
-            assertOwner(scope);
+            assertBrowserSelection(scope, selection);
             await saves.get(key)?.catch(() => undefined);
-            assertOwner(scope);
+            assertBrowserSelection(scope, selection);
             const project = readBrowserCanvas(id);
             if (!project) continue;
             await initializeProjectFolder();
-            assertOwner(scope);
+            assertBrowserSelection(scope, selection);
             const folder = getProjectFolderState();
+            let folderDeletionRevision: number | undefined;
             if (folder.rootName && (!project.browserDraftOnly || folder.projectDirectories[id])) {
                 if (!folder.ready) throw new Error("请先恢复项目文件夹权限，再删除项目。");
-                await persistProjectToFolder(project, { deleted: true });
-                assertOwner(scope);
+                folderDeletionRevision = (await persistProjectToFolder(project, { deleted: true })).revision;
+                assertBrowserSelection(scope, selection);
             }
+            // After the disk deletion succeeds its recovery receipt must survive
+            // even if the unrelated browser-cache update fails.
+            if (recordHistory && folderDeletionRevision !== undefined) useCanvasHistoryStore.getState().recordDeletedProjects([project], folderDeletionRevision);
             useCanvasStore.getState().deleteProjects([id]);
             try { await flushCanvasStorePersistence(); }
             catch (error) {
                 if (isBrowserWorkspace() && getActiveUserScope() === scope && (!folder.rootName || project.browserDraftOnly) && !useCanvasStore.getState().openProject(id)) useCanvasStore.setState((state) => ({ projects: [...state.projects, project] }));
                 throw error;
             }
-            assertOwner(scope);
-            if (recordHistory) useCanvasHistoryStore.getState().recordDeletedProjects([project]);
+            assertBrowserSelection(scope, selection);
+            if (recordHistory && folderDeletionRevision === undefined) useCanvasHistoryStore.getState().recordDeletedProjects([project]);
             useSyncProgressStore.getState().setProjectProgress(id, null, scope);
             removed.push(project);
         } finally { deleting.delete(key); }
     }
     return removed;
+}
+
+export async function restoreDeletedBrowserCanvas(item: DeletedCanvasHistoryItem) {
+    const scope = getActiveUserScope();
+    const selection = getProjectFolderState().selectionVersion;
+    const project = item.project;
+    if (!project || project.summaryOnly) throw new Error("此记录没有完整项目，请从原项目文件夹恢复");
+    assertBrowserManifestWritable(project);
+    await initializeProjectFolder();
+    assertBrowserSelection(scope, selection);
+    const folder = getProjectFolderState();
+    const diskBacked = item.folderDeletionRevision !== undefined || (project.revision ?? 0) > 0 || Boolean(folder.projectDirectories[project.id]);
+    const { archivedAt: _archivedAt, ...draft } = project;
+    // Older receipts kept the revision immediately preceding the tombstone.
+    const expected = item.folderDeletionRevision ?? (project.revision ?? 0) + 1;
+    const existing = readBrowserCanvas(project.id);
+    if (existing) {
+        if (diskBacked && (!folder.ready || !folder.projectDirectories[project.id] || existing.revision !== expected + 1)) {
+            throw new Error("该编号已有活动项目，请重新打开原项目目录");
+        }
+        if (!diskBacked && existing !== project && existing.createdAt !== project.createdAt) throw new Error("该编号已有活动项目");
+    } else {
+        const restored = diskBacked ? await restoreDeletedProjectFromFolder(project.id, expected) : draft;
+        assertBrowserSelection(scope, selection);
+        useCanvasStore.getState().restoreProject(restored);
+    }
+    await flushCanvasStorePersistence();
+    assertBrowserSelection(scope, selection);
+}
+
+export async function setBrowserProjectArchived(id: string, archived: boolean) {
+    const scope = getActiveUserScope();
+    const selection = getProjectFolderState().selectionVersion;
+    const ids = canvasIdsForWorkspaceProjects(useCanvasStore.getState().projects, [id]);
+    if (!ids.length) throw new Error("项目不存在");
+    const archivedAt = archived ? new Date().toISOString() : undefined;
+    const previous = new Map<string, string | undefined>();
+    try {
+        for (const canvasId of ids) {
+            assertBrowserSelection(scope, selection);
+            const project = readBrowserCanvas(canvasId);
+            if (!project) throw new Error("项目已不存在");
+            if (Boolean(project.archivedAt) === archived) continue;
+            previous.set(canvasId, project.archivedAt);
+            useCanvasStore.getState().setProjectsArchived([canvasId], archivedAt ?? null);
+            await persistBrowserCanvas(canvasId);
+        }
+        assertBrowserSelection(scope, selection);
+        return { archivedIds: ids, archivedAt };
+    } catch (error) {
+        assertBrowserSelection(scope, selection);
+        // Compensate only our own archive changes, keeping concurrent content
+        // edits and the revisions confirmed by any preceding folder writes.
+        const errors: unknown[] = [];
+        for (const [canvasId, before] of previous) {
+            const current = readBrowserCanvas(canvasId);
+            if (!current || current.archivedAt !== archivedAt) continue;
+            useCanvasStore.getState().setProjectsArchived([canvasId], before ?? null);
+            try { await persistBrowserCanvas(canvasId); } catch (rollback) { errors.push(rollback); }
+            assertBrowserSelection(scope, selection);
+        }
+        if (errors.length) throw new AggregateError([error, ...errors], `归档状态保存失败，请检查项目文件夹后重试：${error instanceof Error ? error.message : String(error)}`);
+        throw error;
+    }
 }

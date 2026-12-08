@@ -463,6 +463,36 @@ func TestCanvasMediaUpscaleRealTopazContractAndApprovalFlow(t *testing.T) {
 	}
 }
 
+func TestExternalMediaBudgetIncludesPendingReceipts(t *testing.T) {
+	_, _, _, _, db := setupMediaProcessTestEnv(t)
+	_, err := SetExternalGenerationGuardrail(db, ExternalGenerationGuardrail{DailyBudgetCNY: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	for _, id := range []string{"first", "second"} {
+		err = db.Create(&model.AgentOpRecord{UserID: "u1", OpID: id, Op: "canvas.media.upscale", CallerKind: string(CallerExternal), Status: "running", CreatedAt: now}).Error
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	caller := Caller{Kind: CallerExternal, ApprovalMode: ApprovalModeCaller}
+	if _, err = ReserveExternalQuotedPaidGuardrail(db, "u1", "first", caller, 1.5, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ReserveExternalQuotedPaidGuardrail(db, "u1", "second", caller, 1, now); err == nil || AsError(err).Reason != "external_daily_budget_exceeded" {
+		t.Fatalf("expected outstanding reservation to limit second task, got %v", err)
+	}
+	total, err := externalEstimatedSpend(db, "u1", now, []string{"running", "succeeded"})
+	if err != nil || total != 1.5 {
+		t.Fatalf("expected only first reservation after rollback, got %v, %v", total, err)
+	}
+	spent, err := TodayExternalEstimatedSpendCNY(db, "u1", now)
+	if err != nil || spent != 0 {
+		t.Fatalf("pending reservations should not appear as completed spending: %v, %v", spent, err)
+	}
+}
+
 func TestExternalMediaProcessGuardrailClientOpIDAndOrphanReconcile(t *testing.T) {
 	reg, binder, proc, _, db := setupMediaProcessTestEnv(t)
 

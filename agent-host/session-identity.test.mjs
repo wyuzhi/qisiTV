@@ -10,6 +10,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 
 import { toolOperationId } from "./session-identity.mjs";
 
+const turnRoutesSource = readFileSync(new URL("./turn-routes.mjs", import.meta.url), "utf8");
 const serverSource = readFileSync(new URL("./server.mjs", import.meta.url), "utf8");
 const ownerSource = readFileSync(new URL("./session-owner.mjs", import.meta.url), "utf8");
 
@@ -37,7 +38,7 @@ describe("会话动作身份", () => {
         expect(serverSource).not.toContain("let sessionIdentity");
         expect(serverSource).not.toContain("let persistenceState");
         expect(ownerSource).not.toContain("let sessionIdentity");
-        expect(serverSource).toContain("persistence:entry.persistence");
+        expect(turnRoutesSource).toMatch(/persistence:\s*entry\.persistence/);
     });
 });
 
