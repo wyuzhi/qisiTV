@@ -1,4 +1,15 @@
-import type { JSONContent } from "@tiptap/core";
+export type CanvasRichTextMark = {
+    type: string;
+    attrs?: Record<string, unknown>;
+};
+
+export type CanvasRichTextJSON = {
+    type?: string;
+    attrs?: Record<string, unknown>;
+    content?: CanvasRichTextJSON[];
+    marks?: CanvasRichTextMark[];
+    text?: string;
+};
 
 export const SUPPORTED_CANVAS_RICH_TEXT_NODES = [
     "doc",
@@ -49,7 +60,7 @@ function textAlignAttribute(attrs?: Record<string, unknown>): string {
     return ALLOWED_TEXT_ALIGNS.has(raw) ? ` style="text-align: ${raw}"` : "";
 }
 
-function renderMarks(escapedText: string, marks: NonNullable<JSONContent["marks"]>): string {
+function renderMarks(escapedText: string, marks: CanvasRichTextMark[]): string {
     let out = escapedText;
     for (let index = marks.length - 1; index >= 0; index -= 1) {
         const mark = marks[index];
@@ -94,7 +105,7 @@ function renderMarks(escapedText: string, marks: NonNullable<JSONContent["marks"
     return out;
 }
 
-function renderNode(node: JSONContent): string {
+function renderNode(node: CanvasRichTextJSON): string {
     const children = Array.isArray(node.content) ? node.content.map(renderNode).join("") : "";
     const attrs = node.attrs as Record<string, unknown> | undefined;
     switch (node.type) {
@@ -138,7 +149,39 @@ function renderNode(node: JSONContent): string {
 export function canvasRichTextHTML(document?: Record<string, unknown>): string {
     if (!document || typeof document !== "object") return "";
     try {
-        return renderNode(document as JSONContent);
+        return renderNode(document as CanvasRichTextJSON);
+    } catch {
+        return "";
+    }
+}
+
+function collectPlainText(node: CanvasRichTextJSON, blocks: string[]): string {
+    if (node.type === "text") return typeof node.text === "string" ? node.text : "";
+    if (node.type === "hardBreak") return "\n";
+    if (node.type === "horizontalRule") {
+        blocks.push("---");
+        return "";
+    }
+    const children = Array.isArray(node.content) ? node.content : [];
+    const inline = children.map((child) => collectPlainText(child, blocks)).join("");
+    if (node.type === "paragraph" || node.type === "heading" || node.type === "codeBlock") {
+        blocks.push(inline);
+        return "";
+    }
+    if (node.type === "listItem") {
+        if (inline) blocks.push(inline);
+        return "";
+    }
+    return inline;
+}
+
+export function extractCanvasRichTextPlainText(document?: Record<string, unknown>): string {
+    if (!document || typeof document !== "object") return "";
+    try {
+        const blocks: string[] = [];
+        const trailing = collectPlainText(document as CanvasRichTextJSON, blocks);
+        if (trailing) blocks.push(trailing);
+        return blocks.join("\n").trimEnd();
     } catch {
         return "";
     }

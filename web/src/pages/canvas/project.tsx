@@ -5,7 +5,6 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router";
 import { CanvasDeleteConfirmation } from "@/components/canvas/canvas-delete-confirmation";
 import type { CanvasNodeGraphContextValue } from "@/components/canvas/canvas-node-graph-context";
 import { CanvasProjectSidebar } from "@/components/canvas/canvas-project-sidebar";
-import { CanvasShortDramaGuide } from "@/components/canvas/canvas-short-drama-entry";
 import { CanvasUploadModal } from "@/components/canvas/canvas-upload-modal";
 import { CanvasOverlayLayerProvider } from "@/components/canvas/canvas-overlay-layer";
 import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
@@ -560,7 +559,7 @@ function InfiniteCanvasPage() {
     const { handleFrameToggle, toggleBatchExpanded } = nodeEditor;
     const { deleteNodes, setPrimaryVersion } = nodeOperations;
     const { nodeById, toolbarNode } = renderModel;
-    const { activateShortDramaStep, shortDramaGuide, skipShortDramaGuide, clearCanvas, locateAssistantNodes, locateProjectStyleNode, styles, director, addDirectorReferenceToCanvas } = actions;
+    const { clearCanvas, locateAssistantNodes, locateProjectStyleNode, styles, director, addDirectorReferenceToCanvas } = actions;
     const { timelineSeekRequest, consumeTimelineSeekRequest } = useCanvasUiCommandBridge(projectId, { readOnly, nodesRef, selectedNodeIdsRef, pageUi, viewportController, dialogs, mediaTools, openAssistant, closeAssistant: () => assistant.setOpen(false), workflowsRef });
     const agentFollow = useCanvasAgentFollow({
         projectId,
@@ -654,12 +653,7 @@ function InfiniteCanvasPage() {
                                             : undefined
                                     }
                                     onEnterFocusMode={enterFocusMode}
-                                    shortDramaGuide={shortDramaGuide}
                                 />
-                            ) : null}
-
-                            {!focusMode && shortDramaGuide ? (
-                                <CanvasShortDramaGuide progress={shortDramaGuide.progress} collapsed={shortDramaGuide.collapsed} onToggle={shortDramaGuide.onToggle} onSkip={skipShortDramaGuide} onStepClick={activateShortDramaStep} />
                             ) : null}
 
                             <CanvasAgentFollowHud

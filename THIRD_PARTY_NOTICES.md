@@ -17,10 +17,10 @@ Versions are locked by `web/bun.lock`.
 
 | License | Direct packages |
 | --- | --- |
-| Apache-2.0 | `@mediapipe/tasks-vision`, `class-variance-authority`, `localforage`, `react-aria-components` |
+| Apache-2.0 | `class-variance-authority`, `localforage`, `react-aria-components` |
 | ISC | `idb`, `lucide-react` |
 | MIT | `@fix-webm-duration/fix` |
-| MIT | `@excalidraw/excalidraw`, `@lobehub/icons`, `@react-three/drei`, `@react-three/fiber`, `@tanstack/react-query`, `@tanstack/react-virtual`, `@tiptap/core`, `@tiptap/extension-character-count`, `@tiptap/extension-color`, `@tiptap/extension-highlight`, `@tiptap/extension-placeholder`, `@tiptap/extension-text-align`, `@tiptap/extension-text-style`, `@tiptap/extensions`, `@tiptap/pm`, `@tiptap/react`, `@tiptap/starter-kit`, `@vidstack/react`, `antd`, `axios`, `clsx`, `copy-to-clipboard`, `dayjs`, `fflate`, `file-saver`, `json-canonicalize`, `motion`, `nanoid`, `react`, `react-dom`, `react-markdown`, `react-router`, `recharts`, `remark-gfm`, `shiki`, `tailwind-merge`, `tailwindcss`, `three`, `three-stdlib`, `tw-animate-css`, `zustand` |
+| MIT | `@excalidraw/excalidraw`, `@lobehub/icons`, `@react-three/drei`, `@react-three/fiber`, `@tanstack/react-query`, `@tanstack/react-virtual`, `@vidstack/react`, `antd`, `axios`, `clsx`, `copy-to-clipboard`, `dayjs`, `fflate`, `file-saver`, `json-canonicalize`, `motion`, `nanoid`, `react`, `react-dom`, `react-markdown`, `react-router`, `remark-gfm`, `shiki`, `tailwind-merge`, `tailwindcss`, `three`, `three-stdlib`, `tw-animate-css`, `zustand` |
 
 Development-only packages are not shipped in the application. Their declared
 licenses are MIT or Apache-2.0 and can be inspected after `bun install`.
@@ -86,9 +86,6 @@ and cgo bindings distributed under their package license.
 
 | Repository paths | Origin and terms |
 | --- | --- |
-| `web/public/mediapipe/wasm/*`, `web/public/canvas/models/blaze-face-full-range-sparse.tflite` | MediaPipe Tasks Vision distribution, Apache-2.0 |
-| `web/public/three/basis/*` | Basis Universal transcoder distributed with three.js; Apache-2.0 |
-| `web/public/canvas/models/facecap.glb` | three.js example face-cap model; distributed with the MIT-licensed three.js examples |
 | `web/public/canvas/models/quaternius-standard-male.glb`, `web/public/canvas/models/quaternius-standard-female.glb` | Quaternius Universal Base Characters (Standard), CC0-1.0; companion notices in `.LICENSE.md` |
 | `web/public/canvas/models/director-repro-triangle.gltf` | BeefTV hand-authored offline test fixture; MIT |
 | `web/public/icons/*.svg` | Compatibility/service identifiers based on `@lobehub/icons` where applicable; package code is MIT, names and marks remain property of their owners |

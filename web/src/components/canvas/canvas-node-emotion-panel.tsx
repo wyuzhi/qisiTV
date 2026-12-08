@@ -1,19 +1,12 @@
-import { Canvas, useLoader, useThree } from "@react-three/fiber";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import { Suspense, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useState, type PointerEvent as ReactPointerEvent } from "react";
 import { ScanFace, Sparkles, X } from "lucide-react";
-import { Box3, Color, Mesh, MeshStandardMaterial, Vector3, type Object3D } from "three";
-import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
-import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 
 import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
 import { aceternityMotion } from "@/lib/aceternity-motion";
 import { canvasThemes } from "@/lib/canvas-theme";
-import { resolveEmbeddedAssetUrl } from "@/lib/embedded-runtime";
 import {
     canvasEmotionPresets,
-    emotionBlendshapes,
     type CanvasEmotionParams,
     type CanvasEmotionPreset,
     type CanvasFaceBox,
@@ -48,9 +41,24 @@ type CanvasNodeEmotionPanelProps = {
     onConfirm: () => void;
 };
 
+const QUICK_EMOTION_IDS = [
+    "emotion-2-2",   // 欣喜若狂
+    "emotion-1-1",   // 期待
+    "emotion-2-0",   // 温柔
+    "emotion-0-0",   // 中性克制
+    "emotion-0-2",   // 惊喜
+    "emotion--1-2",  // 震惊
+    "emotion--2--1", // 悲伤
+];
+
 export function CanvasNodeEmotionPanel({ dataUrl, imageWidth, imageHeight, characters, activeCharacterId, preset, generating, error, onSelectCharacter, onManualSelect, onPresetChange, onClose, onConfirm }: CanvasNodeEmotionPanelProps) {
     const theme = canvasThemes[useActiveTheme()];
     const reducedMotion = useReducedMotion();
+    const activeCharacter = characters.find((item) => item.id === activeCharacterId) || characters[0];
+    const quickPresets = QUICK_EMOTION_IDS
+        .map((id) => canvasEmotionPresets.find((item) => item.id === id))
+        .filter((item): item is CanvasEmotionPreset => Boolean(item));
+
     return (
         <SpotlightSurface
             data-canvas-no-zoom
@@ -79,20 +87,28 @@ export function CanvasNodeEmotionPanel({ dataUrl, imageWidth, imageHeight, chara
                             <span>{character.name}</span>
                         </motion.button>
                     ))}
-                    <button type="button" className="flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--dock-item-radius)] border px-2 text-[var(--fs-label)] font-medium opacity-70 transition hover:opacity-100" style={{ background: theme.spatial.surface, borderColor: theme.toolbar.border }} onClick={onManualSelect}>
-                        <ScanFace className="size-3.5" />手动框选
+                    <button type="button" className="flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--dock-item-radius)] border px-2 text-[var(--fs-label)] font-medium opacity-75 transition hover:opacity-100" style={{ background: theme.spatial.surface, borderColor: theme.toolbar.border }} onClick={onManualSelect}>
+                        <ScanFace className="size-3.5" />框选人物
                     </button>
                 </div>
                 <button type="button" aria-label="关闭情绪调节" className="grid size-7 shrink-0 place-items-center rounded-full transition hover:bg-black/5 dark:hover:bg-white/10" onClick={onClose}><X className="size-3.5" /></button>
             </div>
 
             <div className="grid h-[216px] grid-cols-[minmax(0,1fr)_212px] gap-2.5 p-2.5">
-                <EmotionHeadPreview preset={preset} />
+                <EmotionSubjectCard
+                    dataUrl={dataUrl}
+                    imageWidth={imageWidth}
+                    imageHeight={imageHeight}
+                    faceBox={activeCharacter?.faceBox}
+                    preset={preset}
+                    quickPresets={quickPresets}
+                    onPresetChange={onPresetChange}
+                />
                 <EmotionPad preset={preset} onChange={onPresetChange} />
             </div>
 
             <div className="flex min-h-11 items-center gap-2 border-t px-3" style={{ borderColor: theme.toolbar.border }}>
-                <span className="text-[var(--fs-tiny)]" style={{ color: theme.node.muted }}>情绪定位</span>
+                <span className="text-[var(--fs-tiny)]" style={{ color: theme.node.muted }}>目标情绪</span>
                 <AnimatePresence mode="wait" initial={false}>
                     <motion.span key={preset.id} initial={reducedMotion ? false : { opacity: 0, y: 4, filter: "blur(4px)" }} animate={{ opacity: 1, y: 0, filter: "blur(0px)" }} exit={reducedMotion ? undefined : { opacity: 0, y: -3, filter: "blur(3px)" }} transition={{ duration: reducedMotion ? 0 : 0.18 }} className="text-xs font-semibold">{preset.label}</motion.span>
                 </AnimatePresence>
@@ -113,12 +129,126 @@ export function CanvasNodeEmotionPanel({ dataUrl, imageWidth, imageHeight, chara
     );
 }
 
+export function squareCropImageStyle(
+    imageWidth: number,
+    imageHeight: number,
+    box: Pick<CanvasFaceBox, "x" | "y" | "width" | "height">,
+) {
+    const safeImageWidth = Math.max(1, imageWidth);
+    const safeImageHeight = Math.max(1, imageHeight);
+    const side = Math.max(1, Math.min(safeImageWidth, safeImageHeight, Math.max(box.width, box.height)));
+    const widthPct = (safeImageWidth / side) * 100;
+    const heightPct = (safeImageHeight / side) * 100;
+    const centerX = box.x + box.width / 2;
+    const centerY = box.y + box.height / 2;
+    const leftPct = Math.max(100 - widthPct, Math.min(0, 50 - (centerX / side) * 100));
+    const topPct = Math.max(100 - heightPct, Math.min(0, 50 - (centerY / side) * 100));
+    return {
+        width: `${widthPct}%`,
+        height: `${heightPct}%`,
+        left: `${leftPct}%`,
+        top: `${topPct}%`,
+    };
+}
+
+function EmotionSubjectCard({
+    dataUrl,
+    imageWidth,
+    imageHeight,
+    faceBox,
+    preset,
+    quickPresets,
+    onPresetChange,
+}: {
+    dataUrl: string;
+    imageWidth: number;
+    imageHeight: number;
+    faceBox?: CanvasFaceBox;
+    preset: CanvasEmotionPreset;
+    quickPresets: CanvasEmotionPreset[];
+    onPresetChange: (preset: CanvasEmotionPreset) => void;
+}) {
+    const theme = canvasThemes[useActiveTheme()];
+    const auraColor = preset.intimacy > 0
+        ? "rgba(251, 191, 36, 0.14)"
+        : preset.intimacy < 0
+            ? "rgba(96, 165, 250, 0.14)"
+            : "rgba(148, 163, 184, 0.08)";
+
+    return (
+        <div
+            className="flex min-w-0 flex-col justify-between rounded-[var(--r-lg)] border p-2.5"
+            style={{ background: theme.toolbar.itemHover, borderColor: theme.toolbar.border }}
+        >
+            <div className="flex min-w-0 items-start gap-2.5">
+                <div
+                    className="relative size-[84px] shrink-0 overflow-hidden rounded-[var(--r-md)] border bg-black/15"
+                    style={{ borderColor: theme.toolbar.border }}
+                >
+                    {faceBox && imageWidth > 0 && imageHeight > 0 ? (
+                        <img
+                            src={dataUrl}
+                            alt=""
+                            draggable={false}
+                            className="pointer-events-none absolute max-w-none"
+                            style={squareCropImageStyle(imageWidth, imageHeight, faceBox)}
+                        />
+                    ) : (
+                        <img src={dataUrl} alt="" draggable={false} className="size-full object-cover" />
+                    )}
+                    <span
+                        aria-hidden
+                        className="pointer-events-none absolute inset-0 transition-colors duration-200"
+                        style={{ background: auraColor }}
+                    />
+                </div>
+                <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                        <span className="text-[var(--fs-caption)] font-semibold">{preset.label}</span>
+                        <span
+                            className="rounded px-1.5 py-0.5 text-[var(--fs-label)] font-medium"
+                            style={{ background: theme.spatial.surface, color: theme.node.muted }}
+                        >
+                            {preset.intimacy === 0 && preset.arousal === 0 ? "基准" : `亲近 ${preset.intimacy >= 0 ? `+${preset.intimacy}` : preset.intimacy} · 强度 ${preset.arousal >= 0 ? `+${preset.arousal}` : preset.arousal}`}
+                        </span>
+                    </div>
+                    <p
+                        className="mt-1.5 line-clamp-3 text-[var(--fs-tiny)] leading-relaxed"
+                        style={{ color: theme.node.muted }}
+                    >
+                        {preset.prompt}
+                    </p>
+                </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1 pt-2">
+                {quickPresets.map((item) => {
+                    const active = item.id === preset.id;
+                    return (
+                        <button
+                            key={item.id}
+                            type="button"
+                            className="h-6 rounded-md border px-2 text-[var(--fs-micro)] font-medium transition"
+                            style={{
+                                background: active ? theme.toolbar.activeBg : theme.spatial.surface,
+                                borderColor: active ? theme.node.activeStroke : theme.toolbar.border,
+                                color: active ? theme.node.text : theme.node.muted,
+                            }}
+                            onClick={() => onPresetChange(item)}
+                        >
+                            {item.label}
+                        </button>
+                    );
+                })}
+            </div>
+        </div>
+    );
+}
+
 function FaceThumbnail({ dataUrl, imageWidth, imageHeight, box }: { dataUrl: string; imageWidth: number; imageHeight: number; box: CanvasFaceBox }) {
-    const scaleX = imageWidth / Math.max(1, box.width);
-    const scaleY = imageHeight / Math.max(1, box.height);
     return (
         <span className="relative block size-6 shrink-0 overflow-hidden rounded-[var(--r-sm)] bg-black/20">
-            <img src={dataUrl} alt="" draggable={false} className="pointer-events-none absolute max-w-none" style={{ width: `${scaleX * 100}%`, height: `${scaleY * 100}%`, left: `${-(box.x / Math.max(1, box.width)) * 100}%`, top: `${-(box.y / Math.max(1, box.height)) * 100}%` }} />
+            <img src={dataUrl} alt="" draggable={false} className="pointer-events-none absolute max-w-none" style={squareCropImageStyle(imageWidth, imageHeight, box)} />
         </span>
     );
 }
@@ -182,88 +312,4 @@ function EmotionPad({ preset, onChange }: { preset: CanvasEmotionPreset; onChang
             </div>
         </div>
     );
-}
-
-function EmotionHeadPreview({ preset }: { preset: CanvasEmotionPreset }) {
-    const theme = canvasThemes[useActiveTheme()];
-    return (
-        <div className="relative overflow-hidden rounded-[var(--r-lg)] border" style={{ background: "#26272a", borderColor: theme.toolbar.border }}>
-            <Canvas frameloop="demand" dpr={[1, 1.5]} camera={{ fov: 38, near: 0.1, far: 20, position: [0, 0, 4.15] }} gl={{ antialias: true, alpha: false, powerPreference: "high-performance" }}>
-                <color attach="background" args={["#26272a"]} />
-                <ambientLight intensity={0.82} />
-                <directionalLight position={[-2.8, 4, 3]} intensity={1.45} color="#ffffff" />
-                <directionalLight position={[3, 1, 2]} intensity={0.5} color="#c9d0dc" />
-                <Suspense fallback={null}><EmotionFaceModel preset={preset} /></Suspense>
-            </Canvas>
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/55 to-transparent" />
-            <AnimatePresence mode="wait" initial={false}>
-                <motion.span key={preset.id} initial={{ opacity: 0, filter: "blur(6px)" }} animate={{ opacity: 1, filter: "blur(0px)" }} exit={{ opacity: 0, filter: "blur(5px)" }} transition={{ duration: aceternityMotion.duration.state }} className="pointer-events-none absolute bottom-2 left-2.5 text-[var(--fs-tiny)] font-medium text-white/72">实时预览 · {preset.label}</motion.span>
-            </AnimatePresence>
-        </div>
-    );
-}
-
-function EmotionFaceModel({ preset }: { preset: CanvasEmotionPreset }) {
-    const renderer = useThree((state) => state.gl);
-    const gltf = useLoader(GLTFLoader, resolveEmbeddedAssetUrl("/canvas/models/facecap.glb"), (loader) => {
-        loader.setKTX2Loader(new KTX2Loader().setTranscoderPath(resolveEmbeddedAssetUrl("/three/basis/")).detectSupport(renderer));
-        loader.setMeshoptDecoder(MeshoptDecoder);
-    });
-    const invalidate = useThree((state) => state.invalidate);
-    const reducedMotion = useReducedMotion();
-    const model = useMemo(() => createMannequinModel(gltf.scene), [gltf.scene]);
-    const animationRef = useRef<number | null>(null);
-
-    useEffect(() => {
-        const targets = emotionBlendshapes(preset);
-        const meshes = morphMeshes(model);
-        const starts = meshes.map((mesh) => [...(mesh.morphTargetInfluences || [])]);
-        const startTime = performance.now();
-        const duration = reducedMotion ? 0 : 220;
-        const animate = (now: number) => {
-            const progress = duration ? Math.min(1, (now - startTime) / duration) : 1;
-            const eased = 1 - Math.pow(1 - progress, 3);
-            meshes.forEach((mesh, meshIndex) => {
-                const dictionary = mesh.morphTargetDictionary || {};
-                const influences = mesh.morphTargetInfluences || [];
-                Object.entries(dictionary).forEach(([name, index]) => {
-                    const target = targets[name as keyof typeof targets] || 0;
-                    influences[index] = (starts[meshIndex][index] || 0) + (target - (starts[meshIndex][index] || 0)) * eased;
-                });
-            });
-            invalidate();
-            if (progress < 1) animationRef.current = requestAnimationFrame(animate);
-        };
-        if (animationRef.current) cancelAnimationFrame(animationRef.current);
-        animationRef.current = requestAnimationFrame(animate);
-        return () => { if (animationRef.current) cancelAnimationFrame(animationRef.current); };
-    }, [invalidate, model, preset, reducedMotion]);
-
-    return <primitive object={model} />;
-}
-
-function createMannequinModel(source: Object3D) {
-    const model = source.clone(true);
-    model.traverse((object) => {
-        if (!(object instanceof Mesh)) return;
-        const material = new MeshStandardMaterial({ color: new Color("#aaacae"), roughness: 0.9, metalness: 0.01 });
-        object.material = material;
-        object.castShadow = false;
-        object.receiveShadow = false;
-    });
-    // 不依赖模型原点，按真实包围盒归一化后再居中，避免不同导出版本出现头像偏移。
-    const bounds = new Box3().setFromObject(model);
-    const size = bounds.getSize(new Vector3());
-    model.scale.multiplyScalar(2.35 / Math.max(size.y, 0.001));
-    const normalizedBounds = new Box3().setFromObject(model);
-    model.position.sub(normalizedBounds.getCenter(new Vector3()));
-    return model;
-}
-
-function morphMeshes(model: Object3D) {
-    const meshes: Mesh[] = [];
-    model.traverse((object) => {
-        if (object instanceof Mesh && object.morphTargetDictionary && object.morphTargetInfluences) meshes.push(object);
-    });
-    return meshes;
 }

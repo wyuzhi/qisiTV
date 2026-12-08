@@ -1,21 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Dropdown } from "antd";
-import { FileAudio, FileText, MoreHorizontal, Pencil, Plus, SlidersHorizontal, Sparkles, Video } from "lucide-react";
+import { FileAudio, FileText, Pencil, Plus, SlidersHorizontal, Sparkles, Video } from "lucide-react";
 
 import { CachedResourceImage } from "@/components/cached-resource-image";
-import { CANVAS_FOLDER_THEME_OPTIONS, resolveCanvasFolderTheme, resolveCanvasFolderThemeCover } from "@/lib/canvas/canvas-folder-theme";
+import { resolveCanvasFolderThemeCover } from "@/lib/canvas/canvas-folder-theme";
 import { canvasNodeVideoPreviewStorageKey, canvasNodeVideoPreviewUrl } from "@/lib/canvas/canvas-media-preview";
-import type { CanvasFolderStyle, CanvasFolderTheme, CanvasNodeData } from "@/types/canvas";
+import type { CanvasNodeData } from "@/types/canvas";
 import { CanvasNodeType } from "@/types/canvas";
-
-const FOLDER_STYLE_OPTIONS: Array<{ key: CanvasFolderStyle; label: string }> = [
-    { key: "glass", label: "流光玻璃" },
-    { key: "stacked", label: "内容陈列" },
-    { key: "midnight", label: "午夜封面" },
-    { key: "paper", label: "纸感收藏" },
-    { key: "cinema", label: "电影胶片" },
-    { key: "compact", label: "紧凑资料" },
-];
 
 export const CanvasFolderPreview = React.memo(function CanvasFolderPreview({
     data,
@@ -26,8 +16,6 @@ export const CanvasFolderPreview = React.memo(function CanvasFolderPreview({
     canOpen = !readOnly,
     onToggleCollapsed,
     onTitleChange,
-    onStyleChange,
-    onThemeChange,
 }: {
     data: CanvasNodeData;
     childNodes: CanvasNodeData[];
@@ -37,43 +25,14 @@ export const CanvasFolderPreview = React.memo(function CanvasFolderPreview({
     canOpen?: boolean;
     onToggleCollapsed: (nodeId: string) => void;
     onTitleChange: (nodeId: string, title: string) => void;
-    onStyleChange: (nodeId: string, style: CanvasFolderStyle) => void;
-    onThemeChange: (nodeId: string, theme: CanvasFolderTheme) => void;
 }) {
-    const style = data.metadata?.folder?.style || "glass";
-    const theme = resolveCanvasFolderTheme(data.metadata?.folder?.theme);
     const [editing, setEditing] = useState(false);
     const [title, setTitle] = useState(data.title);
     const previewNodes = useMemo(
-        () => childNodes.filter(canPreviewFolderNode).slice(-(style === "stacked" ? 2 : 3)),
-        [childNodes, style],
+        () => childNodes.filter(canPreviewFolderNode).slice(-3),
+        [childNodes],
     );
-    const themeCover = resolveCanvasFolderThemeCover(theme, data.metadata?.folder?.themeCover);
-    const showAdd = style === "glass" || childNodes.length === 0;
-    const folderMenu = {
-        selectedKeys: [`style:${style}`, `theme:${theme}`],
-        items: [
-            {
-                key: "open",
-                label: data.metadata?.folder?.assetFolderId ? "打开素材文件夹" : "打开文件夹",
-            },
-            {
-                key: "styles",
-                label: "文件夹样式",
-                children: FOLDER_STYLE_OPTIONS.map((item) => ({ key: `style:${item.key}`, label: item.label })),
-            },
-            {
-                key: "themes",
-                label: "主题皮肤",
-                children: CANVAS_FOLDER_THEME_OPTIONS.map((item) => ({ key: `theme:${item.key}`, label: item.label })),
-            },
-        ],
-        onClick: ({ key }: { key: string }) => {
-            if (key === "open") onToggleCollapsed(data.id);
-            if (key.startsWith("style:")) onStyleChange(data.id, key.slice(6) as CanvasFolderStyle);
-            if (key.startsWith("theme:")) onThemeChange(data.id, key.slice(6) as CanvasFolderTheme);
-        },
-    };
+    const themeCover = resolveCanvasFolderThemeCover(data.metadata?.folder?.theme, data.metadata?.folder?.themeCover);
 
     useEffect(() => setTitle(data.title), [data.title]);
 
@@ -85,12 +44,10 @@ export const CanvasFolderPreview = React.memo(function CanvasFolderPreview({
     };
 
     return (
-        <div className={`canvas-folder-preview canvas-folder-preview-${style}${active ? " is-active" : ""}${isDropTarget ? " is-drop-target" : ""}`}>
+        <div className={`canvas-folder-preview canvas-folder-preview-glass${active ? " is-active" : ""}${isDropTarget ? " is-drop-target" : ""}`}>
             <div className="canvas-folder-back" aria-hidden>
                 <FolderThemeMedia source={themeCover} />
             </div>
-
-            <div className="canvas-folder-paper-sheet" aria-hidden />
 
             <div className="canvas-folder-preview-stack" aria-hidden>
                 {(previewNodes.length ? previewNodes : [undefined, undefined]).map((node, index) => (
@@ -141,10 +98,10 @@ export const CanvasFolderPreview = React.memo(function CanvasFolderPreview({
                             {!readOnly ? <Pencil aria-hidden /> : null}
                         </button>
                     )}
-                    <span className="canvas-folder-meta">{style === "midnight" ? formatFolderDate(data.metadata?.folder?.createdAt) : `${childNodes.length} 项内容`}</span>
+                    <span className="canvas-folder-meta">{`${childNodes.length} 项内容`}</span>
                 </div>
 
-                {canOpen && (showAdd || readOnly) ? (
+                {canOpen ? (
                     <button
                         type="button"
                         className="canvas-folder-action canvas-folder-add"
@@ -158,30 +115,9 @@ export const CanvasFolderPreview = React.memo(function CanvasFolderPreview({
                     >
                         <Plus />
                     </button>
-                ) : !readOnly ? (
-                    <Dropdown trigger={["click"]} menu={folderMenu}>
-                        <button
-                            type="button"
-                            className="canvas-folder-action canvas-folder-options"
-                            aria-label={`文件夹选项，当前 ${childNodes.length} 项`}
-                            title="切换文件夹样式与主题"
-                            onMouseDown={(event) => event.stopPropagation()}
-                            onClick={(event) => event.stopPropagation()}
-                        >
-                            <MoreHorizontal />
-                        </button>
-                    </Dropdown>
+                ) : readOnly && childNodes.length > 0 ? (
+                    <span className="canvas-folder-count">{childNodes.length}</span>
                 ) : null}
-
-                {!readOnly && showAdd ? (
-                    <Dropdown trigger={["click"]} menu={folderMenu}>
-                        <button type="button" className="canvas-folder-style-trigger" aria-label="切换文件夹样式与主题" title="切换文件夹样式与主题" onMouseDown={(event) => event.stopPropagation()} onClick={(event) => event.stopPropagation()}>
-                            <MoreHorizontal />
-                        </button>
-                    </Dropdown>
-                ) : null}
-
-                {readOnly && !canOpen && childNodes.length > 0 ? <span className="canvas-folder-count">{childNodes.length}</span> : null}
             </div>
         </div>
     );
@@ -216,10 +152,4 @@ function FolderNodeMedia({ node }: { node?: CanvasNodeData }) {
     }
     if (node) return <FileText className="canvas-folder-file-icon" />;
     return <span className="canvas-folder-file-sheet" />;
-}
-
-function formatFolderDate(value?: string) {
-    const date = value ? new Date(value) : new Date();
-    if (Number.isNaN(date.getTime())) return "刚刚创建";
-    return new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric" }).format(date);
 }

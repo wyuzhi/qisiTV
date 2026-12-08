@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentProps, type ComponentType, type CSSProperties, type ErrorInfo, type ReactNode, type RefObject } from "react";
+import { Component, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ErrorInfo, type ReactNode, type RefObject } from "react";
 import { AlertCircle, BookOpenCheck, Image as ImageIcon, LoaderCircle, Music2, Pencil, Play, RefreshCw, Video } from "lucide-react";
 
 import { CanvasNodeVideoPlayer } from "./canvas-node-video-player";
@@ -48,20 +48,21 @@ import { CanvasFileUploadContent } from "./canvas-file-upload-content";
 import { useNodeResourceUrl } from "./use-node-resource-url";
 import { useNearViewport } from "./use-near-viewport";
 import { CanvasNodeGenerationProgress } from "./canvas-node-generation-progress";
-import { MarkdownNodeContent } from "./nodes/markdown-node";
 import { CompareNodeContent } from "./nodes/compare-node";
 import { ColorGradeNodeContent } from "./nodes/color-grade-node";
-import { HtmlNodeContent } from "./nodes/html-node";
 import { PanoramaNodeContent } from "./nodes/panorama-node";
-import { SvgNodeContent } from "./nodes/svg-node";
 
-const LazyChartNodeContent = lazy(() => import("./nodes/chart-node").then((module) => ({ default: module.ChartNodeContent })));
-
-function ChartNodeContentFallback(props: ComponentProps<typeof LazyChartNodeContent>) {
+function LegacyDocumentNodeContent({ node, theme }: CanvasNodeContentProps) {
+    const content = node.metadata?.content?.trim() || "";
+    const isCode = node.type === CanvasNodeType.Html || node.type === CanvasNodeType.Svg || node.type === CanvasNodeType.Chart;
     return (
-        <Suspense fallback={null}>
-            <LazyChartNodeContent {...props} />
-        </Suspense>
+        <div
+            data-canvas-wheel-scroll
+            className={`flex h-full w-full flex-col overflow-auto p-4 text-xs leading-relaxed ${isCode ? "font-mono whitespace-pre-wrap [overflow-wrap:anywhere]" : "whitespace-pre-wrap break-words"}`}
+            style={{ color: content ? theme.node.text : theme.node.placeholder }}
+        >
+            {content || `${node.title || node.type}（只读归档）`}
+        </div>
     );
 }
 
@@ -272,12 +273,12 @@ const nodeContentRenderers: Partial<Record<string, (props: CanvasNodeContentProp
     [CanvasNodeType.Audio]: AudioNodeContent,
     [CanvasNodeType.Drawing]: DrawingContent,
     [CanvasNodeType.Frame]: UnknownNodeContent,
-    [CanvasNodeType.Markdown]: MarkdownNodeContent,
-    [CanvasNodeType.Svg]: SvgNodeContent,
-    [CanvasNodeType.Html]: HtmlNodeContent,
+    [CanvasNodeType.Markdown]: LegacyDocumentNodeContent,
+    [CanvasNodeType.Svg]: LegacyDocumentNodeContent,
+    [CanvasNodeType.Html]: LegacyDocumentNodeContent,
     [CanvasNodeType.Panorama]: PanoramaNodeContent,
     [CanvasNodeType.Compare]: CompareNodeContent,
-    [CanvasNodeType.Chart]: ChartNodeContentFallback,
+    [CanvasNodeType.Chart]: LegacyDocumentNodeContent,
     [CanvasNodeType.ColorGrade]: ColorGradeNodeContent,
 };
 

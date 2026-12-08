@@ -20,7 +20,7 @@ import { resetGenerationTaskMetadata } from "@/lib/canvas/canvas-project-generat
 import { canvasNodeFailureView } from "@/lib/canvas/canvas-node-failure-view";
 import { ensureCanvasNodeAsset } from "@/services/project-asset-sync";
 import { useAssetStore, type AssetCategory } from "@/stores/use-asset-store";
-import { CanvasNodeType, type CanvasFolderStyle, type CanvasFolderTheme, type CanvasImageHistoryItem, type CanvasNodeData, type CanvasNodeMetadata, type Position } from "@/types/canvas";
+import { CanvasNodeType, type CanvasImageHistoryItem, type CanvasNodeData, type CanvasNodeMetadata, type Position } from "@/types/canvas";
 import { useCanvasOwnerLifetime } from "./canvas-owner-epoch";
 import { createOwnedCanvasUploadGuard, persistOwnedCanvasUploadNode } from "./canvas-upload-ownership";
 import type { CanvasPageUiStoreHook } from "@/stores/canvas/use-canvas-page-ui-store";
@@ -146,22 +146,6 @@ export function useCanvasNodeEditor({
 
     const handleNodeTitleChange = useCallback((nodeId: string, title: string) => {
         setNodes((current) => current.map((node) => (node.id === nodeId ? { ...node, title } : node)));
-    }, [setNodes]);
-
-    const handleFolderStyleChange = useCallback((nodeId: string, style: CanvasFolderStyle) => {
-        setNodes((current) => current.map((node) => {
-            if (node.id !== nodeId || !isCanvasFolderNode(node)) return node;
-            const folder = node.metadata!.folder!;
-            return { ...node, metadata: { ...node.metadata, folder: { ...folder, style, createdAt: folder.createdAt || new Date().toISOString() } } };
-        }));
-    }, [setNodes]);
-
-    const handleFolderThemeChange = useCallback((nodeId: string, theme: CanvasFolderTheme) => {
-        setNodes((current) => current.map((node) => {
-            if (node.id !== nodeId || !isCanvasFolderNode(node)) return node;
-            const folder = node.metadata!.folder!;
-            return { ...node, metadata: { ...node.metadata, folder: { ...folder, theme, themeCover: undefined, createdAt: folder.createdAt || new Date().toISOString() } } };
-        }));
     }, [setNodes]);
 
     const toggleNodeFreeResize = useCallback((nodeId: string) => {
@@ -425,8 +409,6 @@ export function useCanvasNodeEditor({
         folderBrowserNodeId,
         setFolderBrowserNodeId,
         handleConfigNodeChange,
-        handleFolderStyleChange,
-        handleFolderThemeChange,
         handleFontSizeChange,
         handleNodeContentChange,
         handleNodePromptChange,

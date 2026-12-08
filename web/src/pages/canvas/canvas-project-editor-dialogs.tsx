@@ -150,7 +150,7 @@ export function CanvasProjectEditorDialogs({
     const characterNode = findNode(dialogs.characterReferenceNodeId);
     const textNode = findNode(dialogs.textEditorNodeId);
     const drawingNode = findNode(dialogs.drawingNodeId);
-    const saveText = (nodeId: string, title: string, content: string, richText: Record<string, unknown>) => {
+    const saveText = (nodeId: string, title: string, content: string, richText?: Record<string, unknown>) => {
         setNodes(current => current.map(node => node.id === nodeId ? { ...node, title, metadata: { ...node.metadata, content, richText } } : node));
     };
     const saveDrawing = (nodeId: string, summary: { engine: CanvasDrawingEngine; revision: number; updatedAt: string; shapeCount: number; pageCount: number }) => {

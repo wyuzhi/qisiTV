@@ -36,10 +36,10 @@ function image(id: string, content = "resource:image"): CanvasNodeData {
 }
 
 describe("canvas folders", () => {
-    test("文件夹样式与主题皮肤独立解析", () => {
-        expect(resolveCanvasFolderTheme("ember")).toBe("ember");
+    test("文件夹统一解析默认流光封面并兼容自定义封面", () => {
+        expect(resolveCanvasFolderTheme("ember")).toBe("aurora");
         expect(resolveCanvasFolderTheme("unknown")).toBe("aurora");
-        expect(resolveCanvasFolderThemeCover("obsidian")).toContain("folder-theme-obsidian.webp");
+        expect(resolveCanvasFolderThemeCover("obsidian")).toContain("folder-default-cover.webp");
         expect(resolveCanvasFolderThemeCover("pearl", "resource:custom-cover")).toBe("resource:custom-cover");
     });
 

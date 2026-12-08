@@ -1,26 +1,28 @@
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { LoaderCircle, ScanFace, SquareDashedMousePointer, X } from "lucide-react";
+import { LoaderCircle, RotateCw, ScanFace, X } from "lucide-react";
 
-import type { CanvasEmotionCharacter, CanvasImageEmotionPayload } from "@/components/canvas/canvas-node-emotion-panel";
+import type {
+    CanvasEmotionCharacter,
+    CanvasImageEmotionPayload,
+} from "@/components/canvas/canvas-node-emotion-panel";
+import { CanvasNodePanelOverlay } from "@/components/canvas/canvas-workspace-overlays";
 
-const CanvasNodeEmotionPanel = lazy(() =>
+const LazyCanvasNodeEmotionPanel = lazy(() =>
     import("@/components/canvas/canvas-node-emotion-panel").then((module) => ({ default: module.CanvasNodeEmotionPanel })),
 );
-import { CanvasNodePanelOverlay } from "@/components/canvas/canvas-workspace-overlays";
 import { SpotlightSurface } from "@/components/ui/aceternity/spotlight-surface";
 import { aceternityMotion } from "@/lib/aceternity-motion";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { neutralEmotionPreset, type CanvasEmotionPreset, type CanvasFaceBox } from "@/lib/canvas/canvas-emotion";
-import { detectCanvasFaces } from "@/lib/canvas/canvas-face-detection";
 import { subscribeCanvasViewportPreview } from "@/lib/canvas/canvas-live-viewport";
 import { isProtectedResourceFileUrl, resourceIdFromStorageKey } from "@/services/api/resources";
 import { resolveImageUrl } from "@/services/image-storage";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import type { CanvasNodeData, Position, ViewportTransform } from "@/types/canvas";
 
-type WorkspaceStatus = "detecting" | "selecting" | "manual" | "editing" | "generating" | "error";
+type WorkspaceStatus = "loading" | "manual" | "editing" | "generating" | "error";
 
 type CanvasEmotionWorkspaceProps = {
     node: CanvasNodeData;
@@ -32,6 +34,39 @@ type CanvasEmotionWorkspaceProps = {
     onConfirm: (payload: CanvasImageEmotionPayload) => boolean | void | Promise<boolean | void>;
 };
 
+function loadImageDimensions(url: string, fallbackWidth: number, fallbackHeight: number): Promise<{ width: number; height: number }> {
+    if (fallbackWidth > 0 && fallbackHeight > 0) {
+        return Promise.resolve({ width: fallbackWidth, height: fallbackHeight });
+    }
+    return new Promise((resolve) => {
+        const image = new Image();
+        image.onload = () => {
+            resolve({
+                width: image.naturalWidth || fallbackWidth || 1024,
+                height: image.naturalHeight || fallbackHeight || 1024,
+            });
+        };
+        image.onerror = () => {
+            resolve({
+                width: fallbackWidth || 1024,
+                height: fallbackHeight || 1024,
+            });
+        };
+        image.src = url;
+    });
+}
+
+function defaultPortraitFaceBox(width: number, height: number): CanvasFaceBox {
+    return {
+        id: "default-subject",
+        x: Math.round(width * 0.25),
+        y: Math.round(height * 0.12),
+        width: Math.max(24, Math.round(width * 0.5)),
+        height: Math.max(24, Math.round(height * 0.56)),
+        source: "manual",
+    };
+}
+
 export function CanvasEmotionWorkspace({ node, viewport, containerRef, dragOffset, isDragging = false, onClose, onConfirm }: CanvasEmotionWorkspaceProps) {
     const directContent = node.metadata?.content || "";
     const storageKey = node.metadata?.storageKey || "";
@@ -39,7 +74,7 @@ export function CanvasEmotionWorkspace({ node, viewport, containerRef, dragOffse
     const preferOriginalResource = Boolean(resourceIdFromStorageKey(storageKey) || isProtectedResourceFileUrl(directContent));
     const [resolvedDataUrl, setResolvedDataUrl] = useState(preferOriginalResource ? "" : safeDirectContent);
     const dataUrl = resolvedDataUrl || safeDirectContent;
-    const [status, setStatus] = useState<WorkspaceStatus>("detecting");
+    const [status, setStatus] = useState<WorkspaceStatus>("loading");
     const [faces, setFaces] = useState<CanvasFaceBox[]>([]);
     const [characters, setCharacters] = useState<CanvasEmotionCharacter[]>([]);
     const [activeCharacterId, setActiveCharacterId] = useState("");
@@ -47,12 +82,15 @@ export function CanvasEmotionWorkspace({ node, viewport, containerRef, dragOffse
     const [imageSize, setImageSize] = useState({ width: node.metadata?.naturalWidth || 0, height: node.metadata?.naturalHeight || 0 });
     const [error, setError] = useState("");
     const [manualDraft, setManualDraft] = useState<CanvasFaceBox | null>(null);
+    const [reloadAttempt, setReloadAttempt] = useState(0);
     const portalTarget = containerRef.current;
 
     useEffect(() => {
-        const controller = new AbortController();
-        setStatus("detecting");
+        let cancelled = false;
+        setStatus("loading");
         setError("");
+        setResolvedDataUrl(preferOriginalResource ? "" : safeDirectContent);
+        setManualDraft(null);
         setFaces([]);
         setCharacters([]);
         setActiveCharacterId("");
@@ -61,51 +99,71 @@ export function CanvasEmotionWorkspace({ node, viewport, containerRef, dragOffse
             const sourceUrl = preferOriginalResource
                 ? await resolveImageUrl(storageKey, directContent, { cacheMiss: true, renderable: true })
                 : directContent || (storageKey ? await resolveImageUrl(storageKey, "", { cacheMiss: true, renderable: true }) : "");
-            if (controller.signal.aborted) return;
+            if (cancelled) return;
             setResolvedDataUrl(sourceUrl);
             if (!sourceUrl) {
                 setStatus("error");
-                setError("无法读取源图片，请手动框选或重试");
+                setError("无法读取源图片，请重试");
                 return;
             }
-            const result = await detectCanvasFaces(sourceUrl, controller.signal);
-            if (controller.signal.aborted) return;
-            setImageSize({ width: result.imageWidth, height: result.imageHeight });
-            setFaces(result.faces);
-            if (result.faces.length) {
-                setStatus("selecting");
-                return;
-            }
-            setStatus("error");
-            setError("未识别到清晰人脸，请手动框选");
+            const dims = await loadImageDimensions(sourceUrl, node.metadata?.naturalWidth || 0, node.metadata?.naturalHeight || 0);
+            if (cancelled) return;
+            setImageSize(dims);
+            const initialBox = defaultPortraitFaceBox(dims.width, dims.height);
+            const initialCharacter: CanvasEmotionCharacter = {
+                id: `character-${initialBox.id}`,
+                name: node.metadata?.characterName || "画面主角",
+                faceBox: initialBox,
+            };
+            setFaces([initialBox]);
+            setCharacters([initialCharacter]);
+            setActiveCharacterId(initialCharacter.id);
+            setStatus("editing");
         };
         void run().catch((reason) => {
-            if (controller.signal.aborted || (reason instanceof DOMException && reason.name === "AbortError")) return;
+            if (cancelled) return;
             setStatus("error");
-            setError(reason instanceof Error ? `${reason.message}，请手动框选` : "人脸识别失败，请手动框选");
+            setError(reason instanceof Error ? reason.message : "图片加载失败");
         });
-        return () => controller.abort();
-    }, [directContent, preferOriginalResource, storageKey]);
+        return () => { cancelled = true; };
+    }, [directContent, node.id, node.metadata?.characterName, node.metadata?.naturalHeight, node.metadata?.naturalWidth, preferOriginalResource, reloadAttempt, safeDirectContent, storageKey]);
 
     const selectFace = (face: CanvasFaceBox) => {
+        if (!dataUrl) return;
         const existing = characters.find((character) => sameFace(character.faceBox, face));
         if (existing) {
             setActiveCharacterId(existing.id);
             setStatus("editing");
             return;
         }
-        const index = characters.length + 1;
-        const character = { id: `character-${face.id}`, name: node.metadata?.characterName && !characters.length ? node.metadata.characterName : `角色${index}`, faceBox: face };
-        setCharacters((current) => [...current, character]);
+        const manualCount = characters.filter((item) => item.faceBox.id !== "default-subject").length;
+        const character = {
+            id: `character-${face.id}`,
+            name: node.metadata?.characterName && manualCount === 0 ? node.metadata.characterName : `角色${manualCount + 1}`,
+            faceBox: face,
+        };
+        setCharacters((current) => {
+            const withoutDefault = current.length === 1 && current[0]?.faceBox.id === "default-subject" ? [] : current;
+            return [...withoutDefault, character];
+        });
+        setFaces((current) => {
+            const withoutDefault = current.length === 1 && current[0]?.id === "default-subject" ? [] : current;
+            return withoutDefault.some((item) => sameFace(item, face)) ? withoutDefault : [...withoutDefault, face];
+        });
         setActiveCharacterId(character.id);
         setStatus("editing");
         setError("");
     };
 
     const beginManualSelection = () => {
+        if (!dataUrl || !imageSize.width || !imageSize.height) return;
         setStatus("manual");
         setManualDraft(null);
         setError("");
+    };
+
+    const retryLoad = () => {
+        setReloadAttempt((attempt) => attempt + 1);
     };
 
     const confirmGeneration = async () => {
@@ -148,18 +206,26 @@ export function CanvasEmotionWorkspace({ node, viewport, containerRef, dragOffse
                 manualDraft={manualDraft}
                 onManualDraftChange={setManualDraft}
                 onManualComplete={(face) => {
-                    setFaces((current) => [...current, face]);
                     selectFace(face);
                     setManualDraft(null);
                 }}
                 onFaceSelect={selectFace}
             />
-            <SelectionToolbar node={node} viewport={viewport} containerRef={containerRef} status={status} faceCount={faces.length} error={error} onManualSelect={beginManualSelection} onClose={onClose} />
+            <SelectionToolbar
+                node={node}
+                viewport={viewport}
+                containerRef={containerRef}
+                status={status}
+                error={error}
+                onRetry={retryLoad}
+                onCancelManual={() => setStatus(activeCharacter && dataUrl ? "editing" : "error")}
+                onClose={onClose}
+            />
             <AnimatePresence>
                 {dataUrl && activeCharacter && (status === "editing" || status === "generating") ? (
                     <CanvasNodePanelOverlay node={node} viewport={viewport} containerRef={containerRef} panelWidth={580} panelHeight={303} dragOffset={dragOffset} isDragging={isDragging}>
                         <Suspense fallback={null}>
-                            <CanvasNodeEmotionPanel
+                            <LazyCanvasNodeEmotionPanel
                                 dataUrl={dataUrl}
                                 imageWidth={imageSize.width}
                                 imageHeight={imageSize.height}
@@ -220,11 +286,17 @@ function FaceSelectionOverlay({
     const dragStartRef = useRef<{ x: number; y: number } | null>(null);
     useScreenAnchor(overlayRef, node, viewport, containerRef, (next) => imageScreenRect(node, next, imageWidth, imageHeight));
     if (!imageWidth || !imageHeight) return null;
-    const interactive = status !== "detecting" && status !== "generating";
+    const interactive = status !== "loading" && status !== "generating";
+    const showBoxes = status === "manual" || faces.some((face) => face.id !== "default-subject");
     const faceIsSelected = (face: CanvasFaceBox) => characters.find((character) => sameFace(character.faceBox, face));
     const pointerPosition = (event: ReactPointerEvent<HTMLDivElement>) => {
         const bounds = event.currentTarget.getBoundingClientRect();
-        return { x: ((event.clientX - bounds.left) / Math.max(1, bounds.width)) * imageWidth, y: ((event.clientY - bounds.top) / Math.max(1, bounds.height)) * imageHeight };
+        const rawX = ((event.clientX - bounds.left) / Math.max(1, bounds.width)) * imageWidth;
+        const rawY = ((event.clientY - bounds.top) / Math.max(1, bounds.height)) * imageHeight;
+        return {
+            x: Math.max(0, Math.min(imageWidth, rawX)),
+            y: Math.max(0, Math.min(imageHeight, rawY)),
+        };
     };
     return (
         <div
@@ -290,55 +362,59 @@ function FaceSelectionOverlay({
                     : undefined
             }
         >
-            <svg aria-hidden className="pointer-events-none absolute inset-0 size-full" viewBox={`0 0 ${imageWidth} ${imageHeight}`} preserveAspectRatio="none">
-                <defs>
-                    <mask id={`emotion-face-mask-${node.id}`}>
-                        <rect width={imageWidth} height={imageHeight} fill="white" />
-                        {faces.map((face) => (
-                            <rect key={face.id} x={face.x} y={face.y} width={face.width} height={face.height} rx={Math.min(face.width, face.height) * 0.16} fill="black" />
-                        ))}
-                        {manualDraft ? <rect x={manualDraft.x} y={manualDraft.y} width={manualDraft.width} height={manualDraft.height} rx={Math.min(manualDraft.width, manualDraft.height) * 0.12} fill="black" /> : null}
-                    </mask>
-                </defs>
-                <rect width={imageWidth} height={imageHeight} fill="rgba(0,0,0,.38)" mask={`url(#emotion-face-mask-${node.id})`} />
-            </svg>
-            {faces.map((face) => {
-                const selected = faceIsSelected(face);
-                const active = selected?.id === activeCharacterId;
-                return (
-                    <motion.button
-                        key={face.id}
-                        type="button"
-                        aria-label={selected ? `选择${selected.name}` : "选择此人脸"}
-                        className={`absolute rounded-[var(--r-md)] border-2 ${interactive ? "pointer-events-auto" : "pointer-events-none"}`}
-                        style={{
-                            left: `${(face.x / imageWidth) * 100}%`,
-                            top: `${(face.y / imageHeight) * 100}%`,
-                            width: `${(face.width / imageWidth) * 100}%`,
-                            height: `${(face.height / imageHeight) * 100}%`,
-                            borderColor: active ? theme.accent.primary : "rgba(255,255,255,.94)",
-                            boxShadow: active ? `0 0 0 3px ${theme.accent.primarySoft}, 0 8px 24px rgba(0,0,0,.24)` : "0 8px 20px rgba(0,0,0,.18)",
-                        }}
-                        whileHover={{ scale: 1.025 }}
-                        whileTap={{ scale: 0.985 }}
-                        transition={aceternityMotion.spring.dock}
-                        onPointerDown={(event) => event.stopPropagation()}
-                        onClick={(event) => {
-                            event.stopPropagation();
-                            onFaceSelect(face);
-                        }}
-                    >
-                        {selected ? (
-                            <span
-                                className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[var(--fs-micro)] font-semibold"
-                                style={{ background: active ? theme.accent.primary : "rgba(20,20,22,.82)", color: active ? theme.accent.onPrimary : "#ffffff" }}
+            {showBoxes ? (
+                <>
+                    <svg aria-hidden className="pointer-events-none absolute inset-0 size-full" viewBox={`0 0 ${imageWidth} ${imageHeight}`} preserveAspectRatio="none">
+                        <defs>
+                            <mask id={`emotion-face-mask-${node.id}`}>
+                                <rect width={imageWidth} height={imageHeight} fill="white" />
+                                {faces.filter((face) => face.id !== "default-subject").map((face) => (
+                                    <rect key={face.id} x={face.x} y={face.y} width={face.width} height={face.height} rx={Math.min(face.width, face.height) * 0.16} fill="black" />
+                                ))}
+                                {manualDraft ? <rect x={manualDraft.x} y={manualDraft.y} width={manualDraft.width} height={manualDraft.height} rx={Math.min(manualDraft.width, manualDraft.height) * 0.12} fill="black" /> : null}
+                            </mask>
+                        </defs>
+                        <rect width={imageWidth} height={imageHeight} fill="rgba(0,0,0,.38)" mask={`url(#emotion-face-mask-${node.id})`} />
+                    </svg>
+                    {faces.filter((face) => face.id !== "default-subject").map((face) => {
+                        const selected = faceIsSelected(face);
+                        const active = selected?.id === activeCharacterId;
+                        return (
+                            <motion.button
+                                key={face.id}
+                                type="button"
+                                aria-label={selected ? `选择${selected.name}` : "选择此人脸"}
+                                className={`absolute rounded-[var(--r-md)] border-2 ${interactive ? "pointer-events-auto" : "pointer-events-none"}`}
+                                style={{
+                                    left: `${(face.x / imageWidth) * 100}%`,
+                                    top: `${(face.y / imageHeight) * 100}%`,
+                                    width: `${(face.width / imageWidth) * 100}%`,
+                                    height: `${(face.height / imageHeight) * 100}%`,
+                                    borderColor: active ? theme.accent.primary : "rgba(255,255,255,.94)",
+                                    boxShadow: active ? `0 0 0 3px ${theme.accent.primarySoft}, 0 8px 24px rgba(0,0,0,.24)` : "0 8px 20px rgba(0,0,0,.18)",
+                                }}
+                                whileHover={{ scale: 1.025 }}
+                                whileTap={{ scale: 0.985 }}
+                                transition={aceternityMotion.spring.dock}
+                                onPointerDown={(event) => event.stopPropagation()}
+                                onClick={(event) => {
+                                    event.stopPropagation();
+                                    onFaceSelect(face);
+                                }}
                             >
-                                {selected.name}
-                            </span>
-                        ) : null}
-                    </motion.button>
-                );
-            })}
+                                {selected ? (
+                                    <span
+                                        className="absolute -top-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full px-1.5 py-0.5 text-[var(--fs-micro)] font-semibold"
+                                        style={{ background: active ? theme.accent.primary : "rgba(20,20,22,.82)", color: active ? theme.accent.onPrimary : "#ffffff" }}
+                                    >
+                                        {selected.name}
+                                    </span>
+                                ) : null}
+                            </motion.button>
+                        );
+                    })}
+                </>
+            ) : null}
             {manualDraft ? (
                 <div
                     className="pointer-events-none absolute rounded-[var(--r-md)] border-2 border-dashed border-white"
@@ -360,18 +436,18 @@ function SelectionToolbar({
     viewport,
     containerRef,
     status,
-    faceCount,
     error,
-    onManualSelect,
+    onRetry,
+    onCancelManual,
     onClose,
 }: {
     node: CanvasNodeData;
     viewport: ViewportTransform;
     containerRef: RefObject<HTMLDivElement | null>;
     status: WorkspaceStatus;
-    faceCount: number;
     error: string;
-    onManualSelect: () => void;
+    onRetry: () => void;
+    onCancelManual: () => void;
     onClose: () => void;
 }) {
     const theme = canvasThemes[useActiveTheme()];
@@ -379,7 +455,7 @@ function SelectionToolbar({
     const toolbarRef = useRef<HTMLDivElement>(null);
     useScreenAnchor(toolbarRef, node, viewport, containerRef, (next, container) => toolbarScreenRect(node, next, container, toolbarRef.current));
     if (status === "editing" || status === "generating") return null;
-    const label = status === "detecting" ? "正在识别人脸" : status === "manual" ? "拖动鼠标框选需要调节的人脸" : status === "selecting" ? `识别到 ${faceCount} 张人脸，请选择人物` : error || "请选择人物";
+    const label = status === "loading" ? "正在读取原图" : status === "manual" ? "拖动鼠标框选需要调节表情的人脸" : error || "无法加载图片";
     return (
         <SpotlightSurface
             ref={toolbarRef}
@@ -398,17 +474,25 @@ function SelectionToolbar({
                 </button>
                 <span className="mx-2 h-5 w-px" style={{ background: theme.toolbar.border }} />
                 <span className="grid size-8 shrink-0 place-items-center rounded-full" style={{ background: theme.toolbar.itemHover }}>
-                    {status === "detecting" ? <LoaderCircle className="size-4 animate-spin" /> : <ScanFace className="size-4" />}
+                    {status === "loading" ? <LoaderCircle className="size-4 animate-spin" /> : <ScanFace className="size-4" />}
                 </span>
                 <span className="min-w-0 flex-1 truncate px-2 text-[var(--fs-label)] font-medium leading-none">{label}</span>
-                {status !== "detecting" ? (
+                {status === "manual" ? (
                     <button
                         type="button"
                         className="flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--dock-item-radius)] px-2 text-[var(--fs-label)] font-medium leading-none transition hover:bg-black/5 dark:hover:bg-white/10"
-                        onClick={onManualSelect}
+                        onClick={onCancelManual}
                     >
-                        <SquareDashedMousePointer className="size-3.5" />
-                        手动框选
+                        返回
+                    </button>
+                ) : status === "error" ? (
+                    <button
+                        type="button"
+                        className="flex h-8 shrink-0 items-center gap-1.5 rounded-[var(--dock-item-radius)] px-2 text-[var(--fs-label)] font-medium leading-none transition hover:bg-black/5 dark:hover:bg-white/10"
+                        onClick={onRetry}
+                    >
+                        <RotateCw className="size-3.5" />
+                        重试
                     </button>
                 ) : null}
             </div>

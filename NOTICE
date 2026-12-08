@@ -87,7 +87,7 @@ Third-party software and assets
 
 Dependencies and bundled assets remain subject to the licenses and notices of
 their respective authors. Important runtime components include Wails,
-FFmpeg, Excalidraw, MediaPipe, React, Gin, GORM, and SQLite bindings.
+FFmpeg, Excalidraw, React, Gin, GORM, and SQLite bindings.
 Provider and product names are used only to identify compatible protocols or
 services and do not imply affiliation or endorsement.
 

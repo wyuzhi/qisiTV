@@ -204,8 +204,6 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
     const {
         collapsingBatchIds,
         handleConfigNodeChange,
-        handleFolderStyleChange,
-        handleFolderThemeChange,
         handleFrameToggle,
         handleNodeContentChange,
         handleNodeResize,
@@ -416,8 +414,6 @@ export function CanvasProjectStage(props: CanvasProjectStageProps) {
                                     onNodeResize={handleNodeResize}
                                     onToggleFrame={handleFrameToggle}
                                     onUnpackFolder={unpackFolder}
-                                    onFolderStyleChange={handleFolderStyleChange}
-                                    onFolderThemeChange={handleFolderThemeChange}
                                     onNodeTitleChange={handleNodeTitleChange}
                                     onNodeContextMenu={contextMenuHandlers.handleNodeContextMenu}
                                     onNodeContentChange={handleNodeContentChange}

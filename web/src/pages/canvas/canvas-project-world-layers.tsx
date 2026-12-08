@@ -14,7 +14,7 @@ import type { CanvasBatchConnectionPreview } from "@/lib/canvas/canvas-batch-con
 import { sortCanvasNodesByStackOrder, type CanvasNodeStackOrder } from "@/lib/canvas/canvas-node-stack-order";
 import type { CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
-import type { CanvasConnection, CanvasDisplayConnection, CanvasFolderStyle, CanvasFolderTheme, CanvasNodeData, ConnectionHandle, Position, SelectionBox } from "@/types/canvas";
+import type { CanvasConnection, CanvasDisplayConnection, CanvasNodeData, ConnectionHandle, Position, SelectionBox } from "@/types/canvas";
 import type { AgentStageSpotlight } from "./canvas-agent-choreography";
 import { CanvasAgentStageOverlay } from "./canvas-agent-stage-overlay";
 
@@ -79,8 +79,6 @@ type CanvasProjectWorldLayersProps = {
     onNodeResize: (nodeId: string, width: number, height: number, position?: Position) => void;
     onToggleFrame: (nodeId: string) => void;
     onUnpackFolder?: (nodeId: string) => void;
-    onFolderStyleChange: (nodeId: string, style: CanvasFolderStyle) => void;
-    onFolderThemeChange: (nodeId: string, theme: CanvasFolderTheme) => void;
     onNodeTitleChange: (nodeId: string, title: string) => void;
     onNodeContextMenu: (event: ReactMouseEvent, nodeId: string) => void;
     onNodeContentChange: (nodeId: string, content: string) => void;
@@ -262,8 +260,6 @@ export const CanvasProjectWorldLayers = memo(function CanvasProjectWorldLayers(p
                         onResize={props.onNodeResize}
                         onToggleCollapsed={props.onToggleFrame}
                         onUnpackFolder={props.onUnpackFolder}
-                        onFolderStyleChange={props.onFolderStyleChange}
-                        onFolderThemeChange={props.onFolderThemeChange}
                         onTitleChange={props.onNodeTitleChange}
                         onContextMenu={props.onNodeContextMenu}
                     />

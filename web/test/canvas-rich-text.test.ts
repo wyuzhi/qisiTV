@@ -1,13 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { getSchema } from "@tiptap/core";
 
 import {
     SUPPORTED_CANVAS_RICH_TEXT_MARKS,
     SUPPORTED_CANVAS_RICH_TEXT_NODES,
     canvasRichTextHTML,
+    extractCanvasRichTextPlainText,
     isSafeCanvasRichTextLink,
 } from "@/lib/canvas/canvas-rich-text";
-import { createCanvasRichTextExtensions } from "@/lib/canvas/canvas-rich-text-extensions";
 
 describe("canvas rich text serializer", () => {
     test("serializes headings, aligned paragraphs, lists, blockquotes, code blocks, and formatting marks", () => {
@@ -123,12 +122,11 @@ describe("canvas rich text serializer", () => {
         expect(isSafeCanvasRichTextLink("")).toBe(false);
     });
 
-    test("covers every node and mark registered by the Tiptap schema and clamps heading/oklch values", () => {
-        const schema = getSchema(createCanvasRichTextExtensions());
-        expect(Object.keys(schema.nodes).sort()).toEqual([...SUPPORTED_CANVAS_RICH_TEXT_NODES].sort());
-        expect(Object.keys(schema.marks).sort()).toEqual([...SUPPORTED_CANVAS_RICH_TEXT_MARKS].sort());
+    test("clamps heading/oklch values and extracts plain text for legacy richText nodes", () => {
+        expect(SUPPORTED_CANVAS_RICH_TEXT_NODES.length).toBeGreaterThan(0);
+        expect(SUPPORTED_CANVAS_RICH_TEXT_MARKS.length).toBeGreaterThan(0);
 
-        const html = canvasRichTextHTML({
+        const doc = {
             type: "doc",
             content: [
                 {
@@ -146,9 +144,25 @@ describe("canvas rich text serializer", () => {
                     ],
                 },
             ],
-        });
+        };
+        const html = canvasRichTextHTML(doc);
         expect(html).toContain("<h3>");
         expect(html).toContain('style="color: oklch(0.65 0.2 250 / 80%)"');
         expect(html).toContain('<code><span style="color: oklch(0.65 0.2 250 / 80%)">现代色值</span></code>');
+        expect(extractCanvasRichTextPlainText(doc)).toBe("现代色值");
+
+        const listDoc = {
+            type: "doc",
+            content: [
+                {
+                    type: "bulletList",
+                    content: [
+                        { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "第一项" }] }] },
+                        { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "第二项" }] }] },
+                    ],
+                },
+            ],
+        };
+        expect(extractCanvasRichTextPlainText(listDoc)).toBe("第一项\n第二项");
     });
 });

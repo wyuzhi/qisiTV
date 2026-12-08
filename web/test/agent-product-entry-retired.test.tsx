@@ -1,9 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { renderToStaticMarkup } from "react-dom/server";
 
-import { CanvasShortDramaEmptyState } from "@/components/canvas/canvas-short-drama-entry";
 import { selectionToolbarTools } from "@/lib/canvas/tool-registry/definitions/selection-toolbar-tools";
 
 const root = resolve(import.meta.dir, "..");
@@ -103,15 +101,12 @@ describe("旧内置 Agent 页面入口退场", () => {
         expect(sidebar).not.toContain("BeefTV Agent");
     });
 
-    test("短剧起步引导不再提供「交给 Agent」路径", () => {
-        const markup = renderToStaticMarkup(
-            <CanvasShortDramaEmptyState onCreatePipeline={() => {}} onStartFreeform={() => {}} onUpload={() => {}} onAddText={() => {}} onAddScript={() => {}} />,
-        );
-        expect(markup).toContain("自己创作");
-        expect(markup).toContain("自由空白画布");
-        expect(markup).not.toContain("交给 Agent");
-        expect(markup).not.toContain("一句话生成影视项目");
-        expect(markup).toContain("md:grid-cols-2");
+    test("旧版短剧起步引导流已退役", () => {
+        const entrySource = readFileSync(resolve(root, "src/components/canvas/canvas-short-drama-entry.tsx"), "utf8");
+        expect(existsSync(resolve(root, "src/lib/canvas/canvas-short-drama.ts"))).toBe(false);
+        expect(existsSync(resolve(root, "src/pages/canvas/use-canvas-short-drama.ts"))).toBe(false);
+        expect(entrySource).not.toContain("CanvasShortDramaEmptyState");
+        expect(entrySource).not.toContain("CanvasShortDramaGuide");
     });
 
     test("选区工具栏不再暴露发送到 Agent 的工具", () => {

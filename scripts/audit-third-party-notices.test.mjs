@@ -19,8 +19,6 @@ function makeMinimalFixture(t) {
     const root = mkdtempSync(resolve(tmpdir(), "beeftv-tpn-audit-"));
     t.after(() => rmSync(root, { recursive: true, force: true }));
     for (const dir of [
-        "web/public/mediapipe/wasm",
-        "web/public/three/basis",
         "web/public/canvas/models",
         "web/src/lib/canvas",
         "agent-host",
@@ -35,7 +33,7 @@ function makeMinimalFixture(t) {
     writeFileSync(resolve(root, "web/package.json"), JSON.stringify({ dependencies: { react: "19.0.0" } }));
     writeFileSync(resolve(root, "agent-host/package.json"), JSON.stringify({ dependencies: { "@earendil-works/pi-ai": "1.5.0" } }));
     writeFileSync(resolve(root, "backend/go.mod"), "module example.com/test\n\ngo 1.26.0\n\nrequire github.com/gin-gonic/gin v1.12.0\nrequire golang.org/x/sys v0.49.0 // indirect\n");
-    writeFileSync(resolve(root, "web/public/canvas/models/facecap.glb"), "glb");
+    writeFileSync(resolve(root, "web/public/canvas/models/quaternius-standard-male.glb"), "glb");
     writeFileSync(resolve(root, "web/src/lib/canvas/camera-prompt-library.ts"), "// ported");
     writeFileSync(
         resolve(root, "plugin-packages/runway-video/LICENSE"),
@@ -89,9 +87,7 @@ function makeMinimalFixture(t) {
             "`react`",
             "`@earendil-works/pi-ai`",
             "`github.com/gin-gonic/gin`",
-            "`web/public/mediapipe/wasm/*`",
-            "`web/public/three/basis/*`",
-            "`web/public/canvas/models/facecap.glb`",
+            "`web/public/canvas/models/quaternius-standard-male.glb`",
             "`web/src/lib/canvas/camera-prompt-library.ts`",
             "`plugin-packages/runway-video/LICENSE`",
         ].join("\n"),

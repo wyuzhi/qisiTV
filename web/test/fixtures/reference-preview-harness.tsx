@@ -116,8 +116,6 @@ function Harness() {
                     readOnly={false}
                     onToggleCollapsed={() => {}}
                     onTitleChange={() => {}}
-                    onStyleChange={() => {}}
-                    onThemeChange={() => {}}
                 />
             </div>
         )}</>;

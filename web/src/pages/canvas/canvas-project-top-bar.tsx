@@ -6,7 +6,6 @@ import { App, Button, Dropdown, Tooltip } from "antd";
 import { publishCanvasSidebarOpen, readCanvasSidebarOpen, subscribeCanvasSidebarOpen } from "@/components/layout/workspace-sidebar-state";
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import type { CanvasContextSummary } from "@/lib/canvas/canvas-context-summary";
-import type { CanvasShortDramaProgress } from "@/lib/canvas/canvas-short-drama";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
 import { downloadWorkspaceCanvasMedia, exportWorkspaceCanvasBackup } from "@/services/workspace-project-transfer";
@@ -43,7 +42,6 @@ type CanvasTopBarProps = {
     onOpenSearch?: () => void;
     projectContext?: CanvasContextSummary & { projectId: string; projectName: string };
     onEnterFocusMode: () => void;
-    shortDramaGuide?: { progress: CanvasShortDramaProgress; collapsed: boolean; onToggle: () => void };
     readOnly?: boolean;
     onDuplicateProject?: () => void | Promise<void>;
 };
@@ -77,7 +75,6 @@ export function CanvasTopBar({
     onOpenSearch,
     projectContext,
     onEnterFocusMode,
-    shortDramaGuide,
     readOnly = false,
     onDuplicateProject,
 }: CanvasTopBarProps) {
@@ -115,10 +112,6 @@ export function CanvasTopBar({
         : liveProjectCount > 0
             ? `展开项目侧栏 · ${liveProjectCount} 个项目进行中（Ctrl/Cmd + \\）`
             : "展开项目侧栏（Ctrl/Cmd + \\）";
-
-    const handleShortDramaGuideToggle = () => {
-        shortDramaGuide?.onToggle();
-    };
 
     const closeProjectMenu = () => {
         setCanvasActionMenuId(null);
@@ -486,21 +479,6 @@ export function CanvasTopBar({
                 <CanvasTopBarTooltip label="进入专注模式（Shift + Ctrl/Cmd + F）">
                     <Button type="text" className="canvas-topbar-action !h-10 !w-10 !min-w-10 !rounded-xl !p-0" style={{ color: theme.node.text }} icon={<Focus className="size-4" />} onClick={onEnterFocusMode} aria-label="进入专注模式" />
                 </CanvasTopBarTooltip>
-                {shortDramaGuide ? (
-                    <CanvasTopBarTooltip label={shortDramaGuide.collapsed ? "展开短剧流程" : "收起短剧流程"}>
-                        <Button
-                            type="text"
-                            className="canvas-topbar-action !h-10 !rounded-xl !px-2.5 !font-medium"
-                            style={{ color: theme.node.text, background: shortDramaGuide.collapsed ? undefined : theme.toolbar.activeBg }}
-                            icon={<Clapperboard className="size-4" />}
-                            onClick={handleShortDramaGuideToggle}
-                            aria-label="短剧流程"
-                            aria-pressed={!shortDramaGuide.collapsed}
-                        >
-                            <span className="tabular-nums">{shortDramaGuide.progress.completedCount}/5</span>
-                        </Button>
-                    </CanvasTopBarTooltip>
-                ) : null}
                 {assistantAction}
                 <CanvasTopBarTooltip label="版本记录">
                     <Button

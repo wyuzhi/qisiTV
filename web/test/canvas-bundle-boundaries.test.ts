@@ -96,7 +96,6 @@ describe("canvas initial static import boundaries", () => {
         const forbiddenModules = [
             "components/canvas/canvas-node-emotion-panel.tsx",
             "components/canvas/canvas-node-lighting-dialog.tsx",
-            "components/canvas/nodes/chart-node.tsx",
             "components/canvas/canvas-text-editor-modal.tsx",
             "components/canvas/asset-picker-modal.tsx",
             "components/canvas/canvas-style-picker-modal.tsx",

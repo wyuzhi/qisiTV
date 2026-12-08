@@ -5,7 +5,6 @@ import { CanvasCharacterReferenceNodeContent } from "@/components/canvas/canvas-
 import { CanvasScriptNodeContent } from "@/components/canvas/canvas-script-node";
 import { CanvasBatchTableNodeContent } from "@/components/canvas/canvas-batch-table-node";
 import { CanvasDirectorNodePanel } from "@/components/canvas/director/canvas-director-node-panel";
-import { CanvasStoryInputNodeContent, CanvasStylePlaceholderNodeContent } from "@/components/canvas/canvas-short-drama-entry";
 import { ReusableWorkflowNode } from "@/components/canvas/nodes/reusable-workflow-node";
 import { storyboardMinNodeHeight } from "@/lib/canvas/canvas-storyboard-layout";
 import { deriveStoryboardPipelineProgress } from "@/lib/canvas/canvas-storyboard-progress";
@@ -58,7 +57,6 @@ type Props = {
     directorScenes?: DirectorScene[];
     onFocusImage: (nodeId: string) => void;
     onOpenDirector: (nodeId: string) => void;
-    onOpenStory: (nodeId: string) => void;
     onNodeMouseDown: ReturnType<typeof useCanvasSelectionController>["handleNodeMouseDown"];
 };
 
@@ -66,11 +64,11 @@ export function CanvasProjectNodeContent({ node: contentNode, projectId, readOnl
     document, dialogs, renderModel, generation, nodeEditor, mediaTools, connectionController,
     uploads, workflowInstances, pageUi, nodeDropTargetId, directorScenes,
     onFocusImage: focusCanvasImageNode, onOpenDirector: openDirectorWorkbench,
-    onOpenStory: openStoryInput, onNodeMouseDown: handleNodeMouseDown,
+    onNodeMouseDown: handleNodeMouseDown,
 }: Props) {
     const { message } = App.useApp();
     const { nodesRef, connectionsRef, connections } = document;
-    const { setStylePickerOpen, setScriptEditorNodeId } = dialogs;
+    const { setScriptEditorNodeId } = dialogs;
     const { configInputsById, mentionReferencesByNodeId } = renderModel;
     const { handleConfigNodeChange, handleNodeResize } = nodeEditor;
     const { mergeVideosByIds } = mediaTools;
@@ -92,12 +90,6 @@ export function CanvasProjectNodeContent({ node: contentNode, projectId, readOnl
     }
     if (contentNode.metadata?.workflowKind === "character" && contentNode.metadata.characterAssetId) {
         return <CanvasCharacterReferenceNodeContent node={contentNode} />;
-    }
-    if (contentNode.metadata?.workflowKind === "styleboard" && !contentNode.metadata.content) {
-        return <CanvasStylePlaceholderNodeContent onChoose={() => setStylePickerOpen(true)} />;
-    }
-    if (contentNode.metadata?.workflowKind === "story_input") {
-        return <CanvasStoryInputNodeContent node={contentNode} onEdit={() => openStoryInput(contentNode.id)} />;
     }
     if (contentNode.type === CanvasNodeType.BatchTable) {
         return (
