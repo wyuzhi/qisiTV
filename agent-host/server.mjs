@@ -612,6 +612,22 @@ const server = http.createServer(async (req, res) => {
         return;
       }
     }
+    if (req.method === 'GET' && url.pathname === '/internal/sessions/export') {
+      const canvasId = String(url.searchParams.get('canvasId') || '').trim();
+      if (!canvasId) { respond(res, 400, { code: 400, reason: 'invalid_request' }); return; }
+      const limit = Number(url.searchParams.get('limit') || 10);
+      respond(res, 200, await durable.exportSyncSessions(canvasId, { limit }));
+      return;
+    }
+    if (req.method === 'POST' && url.pathname === '/internal/sessions/import') {
+      const body = await readJsonBody(req, 12 * 1024 * 1024);
+      const canvasId = String(body.canvasId || '').trim();
+      if (!canvasId || !Array.isArray(body.sessions)) {
+        respond(res, 400, { code: 400, reason: 'invalid_request' }); return;
+      }
+      respond(res, 200, await durable.importSyncSessions(canvasId, body.sessions));
+      return;
+    }
     if (req.method === 'GET' && url.pathname === '/sessions') {
       const canvasId = String(url.searchParams.get('canvasId') || '').trim();
       if (!canvasId) { respond(res, 400, { code: 400, reason: 'invalid_request' }); return; }

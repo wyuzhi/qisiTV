@@ -21,6 +21,7 @@ import {
 } from "./use-cloud-sync-indicator";
 import { CloudSyncListLoading, CloudSyncProgress } from "./CloudSyncProgress";
 import { CloudSyncMembershipModal } from "./CloudSyncMembershipModal";
+import { CloudSyncPreferencesStrip } from "./CloudSyncPreferencesStrip";
 import { CloudSyncQuotaCard } from "./CloudSyncQuotaCard";
 import { CloudSyncCanvasList, formatSyncTime, stateBadgeStyle } from "./CloudSyncCanvasList";
 import { groupCloudSyncCanvases, type CloudSyncProjectGroup } from "./cloud-sync-project-groups";
@@ -108,6 +109,7 @@ export function CloudSyncModal({
     const [confirmDeleteCanvasId, setConfirmDeleteCanvasId] = useState<string | null>(null);
     const [confirmPurgeTrash, setConfirmPurgeTrash] = useState(false);
     const [membershipModalOpen, setMembershipModalOpen] = useState(false);
+    const [prefsRefreshKey, setPrefsRefreshKey] = useState(0);
 
     const mountedRef = useRef(true);
     const openRef = useRef(open);
@@ -366,7 +368,11 @@ export function CloudSyncModal({
                 await syncLocalCanvasView(targetId);
             } else {
                 const mediaNote = res.uploadedBlobs > 0 ? `，上传 ${res.uploadedBlobs} 个素材` : "";
-                message.success(`已上传到云端 v${res.cloudRevision}${mediaNote}`);
+                const sessionNote = (res.syncedSessions ?? 0) > 0 ? `，同步 ${res.syncedSessions} 段助手会话` : "";
+                message.success(`已上传到云端 v${res.cloudRevision}${mediaNote}${sessionNote}`);
+            }
+            if (res.sessionSyncWarning) {
+                message.info(res.sessionSyncWarning);
             }
             await refreshOrInvalidateIndicator();
         } catch (error) {
@@ -405,7 +411,11 @@ export function CloudSyncModal({
                 );
             } else {
                 const mediaNote = res.downloadedBlobs > 0 ? `，同步 ${res.downloadedBlobs} 个素材` : "";
-                message.success(`已从云端拉取 v${res.cloudRevision}${mediaNote}`);
+                const sessionNote = (res.syncedSessions ?? 0) > 0 ? `，恢复 ${res.syncedSessions} 段助手会话` : "";
+                message.success(`已从云端拉取 v${res.cloudRevision}${mediaNote}${sessionNote}`);
+            }
+            if (res.sessionSyncWarning) {
+                message.info(res.sessionSyncWarning);
             }
             await refreshOrInvalidateIndicator();
         } catch (error) {
@@ -680,7 +690,10 @@ export function CloudSyncModal({
                         type="text"
                         icon={<RefreshCw className="size-3.5" aria-hidden="true" />}
                         loading={loading}
-                        onClick={() => void refreshAll()}
+                        onClick={() => {
+                            setPrefsRefreshKey((n) => n + 1);
+                            void refreshAll();
+                        }}
                     >
                         刷新
                     </Button>
@@ -710,6 +723,8 @@ export function CloudSyncModal({
                     onConfirmPurgeTrash={() => void handlePurgeTrash()}
                     onOpenMembership={() => setMembershipModalOpen(true)}
                 />
+
+                <CloudSyncPreferencesStrip visible={syncReady} disabled={Boolean(busyKey)} refreshKey={prefsRefreshKey} />
 
                 {/* Focused current canvas controls */}
                 {canvasId && syncReady ? (

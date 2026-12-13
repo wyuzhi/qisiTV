@@ -103,6 +103,11 @@ export function createDurableSessionRepository({
       await closingHarnesses.get(sessionKey).catch(() => {});
     }
   }
+
+  function hasBorrowedSession(canvasId, sessionId) {
+    const lease = borrowed.get(`${canvasId}\0${sessionId}`);
+    return Boolean(lease && lease.refs > 0);
+  }
   // Single-layer bounded transient retry + native Pi stream metadata.user_id affinity:
   // - Keep Layer 1 stream.maxRetries=0 (pi-ai provider-retry retries all 429s blindly without inspecting quota/billing).
   // - Enable Layer 2 Durable retry (isRetryableAssistantError excludes quota/billing, while Path A + Path B guards
@@ -878,6 +883,8 @@ export function createDurableSessionRepository({
     install,
     open,
     withSession,
+    waitForClosingHarness,
+    hasBorrowedSession,
     getOpenCount: () => openCount,
     handoffSessionId,
     hasSession,

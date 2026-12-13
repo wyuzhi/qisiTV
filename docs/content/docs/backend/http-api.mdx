@@ -443,10 +443,11 @@ BeefTV 官方算力的 Seedance 视频任务由本机后端上传参考素材后
 
 - `GET /api/cloud-sync/status`：返回账号连接状态、云同步开关、已用/剩余/总容量、云端画布与素材数量、当前设备名和本机已同步画布数；未连接账号时返回 `connected: false` 而非报错。
 - `GET /api/cloud-sync/canvases`：合并本机画布、云端画布列表（自动翻页并过滤远端已删除墓碑）与本机同步水位，返回每张画布的同步状态（`synced | ahead | behind | diverged | local_only | cloud_only`）。
-- `POST /api/cloud-sync/canvases/:id/push`：可选请求体 `{ autoResolve?: boolean, summary?: string }`（默认 `autoResolve: true`）。仅同步画布与画板引用的原始媒体文件（跳过 0 字节占位与本地播放转码副本），按文件修改时间与大小缓存 SHA-256 摘要，分批向云端申请预签名并流式直传对象存储；遇到云端版本冲突（HTTP 409）且开启自动合并时，先拉取最新版与缺失素材，经画布领域接口加锁保存 `before_merge` 本地快照后执行节点/连线/画板三路合并——互不冲突的改动自动合并，同一节点双方同时修改时保留云端主节点并将本地版本放入原生折叠 Frame 容器作为冲突副本，随后重试提交。
-- `POST /api/cloud-sync/canvases/:id/pull`：可选请求体 `{ forceOverwrite?: boolean }`。按需下载缺失素材并逐字节核验 SHA-256 摘要后原子写入本地资源存储（跳过本地播放转码，保留本地视口）；本地存在未同步改动且未强制覆盖时执行三路合并。
+- `POST /api/cloud-sync/canvases/:id/push`：可选请求体 `{ autoResolve?: boolean, summary?: string }`（默认 `autoResolve: true`）。仅同步画布与画板引用的原始媒体文件（跳过 0 字节占位与本地播放转码副本），按文件修改时间与大小缓存 SHA-256 摘要，分批向云端申请预签名并流式直传对象存储；遇到云端版本冲突（HTTP 409）且开启自动合并时，先拉取最新版与缺失素材，经画布领域接口加锁保存 `before_merge` 本地快照后执行节点/连线/画板三路合并——互不冲突的改动自动合并，同一节点双方同时修改时保留云端主节点并将本地版本放入原生折叠 Frame 容器作为冲突副本，随后重试提交。画布推送成功后，以最佳努力模式同步该画布下当前账号私有的轻量内置助手会话快照（剥离内联 base64 图片与本机临时媒体引用，不阻塞画布本身同步）。
+- `POST /api/cloud-sync/canvases/:id/pull`：可选请求体 `{ forceOverwrite?: boolean }`。按需下载缺失素材并逐字节核验 SHA-256 摘要后原子写入本地资源存储（跳过本地播放转码，保留本地视口）；本地存在未同步改动且未强制覆盖时执行三路合并。拉取成功后，自动按需恢复当前账号在该画布下的轻量内置助手会话（团队画布内各成员的助手对话严格按个人账号隔离）。
 - `DELETE /api/cloud-sync/canvases/:id`：移除云端副本并清空本地同步水位，不删除本地画布文件。
 - `GET /api/cloud-sync/canvases/:id/revisions?limit=20`：查询画布云端历史版本列表（版本号、操作者、设备名、摘要与时间）。
 - `POST /api/cloud-sync/canvases/:id/revisions/:rev/restore`：拉取目标历史快照及缺失素材，在本地保存 `before_restore` 快照后恢复画布，并立即以「恢复自 vN」提交为新的云端最新版本，确保其他设备下次拉取时一致收敛。
+- `GET /api/cloud-sync/preferences/status`、`POST /api/cloud-sync/preferences/push`、`POST /api/cloud-sync/preferences/pull`：个人账号级的安全偏好与助手指令同步（严格白名单，仅同步外观主题、提示音、画布交互偏好、助手说明 `AGENTS.md` 与快捷指令 `prompts/*.md`；密钥、API Key、网络代理、本地下载路径、挂载目录、并发档位及自动审批设置严格保留在本机，永不上传）。
 
 对象存储直传与直下严格要求公网 HTTPS 与 COS 允许域名，拒绝内网、回环及链路本地地址，不向对象存储转发账号 Bearer 凭据，且遵循应用内「通用设置 → 网络代理」配置。

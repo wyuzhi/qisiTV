@@ -102,6 +102,8 @@ export type CloudSyncPushResult = {
     contentHash: string;
     uploadedBlobs: number;
     reusedBlobs: number;
+    syncedSessions?: number;
+    sessionSyncWarning?: string;
     merged: boolean;
     conflictCount: number;
     conflictNodes?: CloudSyncConflictNode[];
@@ -116,6 +118,8 @@ export type CloudSyncPullResult = {
     contentHash: string;
     downloadedBlobs: number;
     reusedBlobs: number;
+    syncedSessions?: number;
+    sessionSyncWarning?: string;
     merged: boolean;
     conflictCount: number;
     conflictNodes?: CloudSyncConflictNode[];
@@ -161,6 +165,44 @@ export type CloudSyncTrashPurgeResult = {
     used_bytes: number;
     quota_bytes: number;
 };
+
+export type CloudSyncPreferencesStatus = {
+    connected: boolean;
+    syncState: CloudSyncState;
+    localHash: string;
+    cloudExists: boolean;
+    cloudRevision: number;
+    cloudHash?: string;
+    lastSyncedRevision: number;
+    lastSyncedAt?: string;
+    cloudUpdatedAt?: string;
+    lastDeviceName?: string;
+    hasInstructions: boolean;
+    promptCount: number;
+};
+
+export function getCloudSyncPreferencesStatus(signal?: AbortSignal) {
+    return http.get<CloudSyncPreferencesStatus>("/cloud-sync/preferences/status", {
+        signal,
+        timeout: 15_000,
+    });
+}
+
+export function pushCloudSyncPreferences(force = true, signal?: AbortSignal) {
+    return http.post<CloudSyncPreferencesStatus>(
+        "/cloud-sync/preferences/push",
+        { force },
+        { signal, timeout: 20_000 },
+    );
+}
+
+export function pullCloudSyncPreferences(signal?: AbortSignal) {
+    return http.post<CloudSyncPreferencesStatus>(
+        "/cloud-sync/preferences/pull",
+        {},
+        { signal, timeout: 20_000 },
+    );
+}
 
 export function getCloudSyncProgress(signal?: AbortSignal) {
     return http.get<CloudSyncProgress>("/cloud-sync/progress", { signal, timeout: 5_000 });

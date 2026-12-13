@@ -172,6 +172,36 @@ func (s *Service) SaveInstructions(raw string) (Snapshot, error) {
 	return s.snapshotLocked()
 }
 
+// ValidateInstructionsInput validates AGENTS.md content without mutating disk.
+func ValidateInstructionsInput(content string) error {
+	_, err := validateTextPayload(content, MaxInstructionsBytes, "自定义助手说明")
+	return err
+}
+
+// ValidatePromptInput validates a prompt's name, description, and serialized body size without mutating disk.
+func ValidatePromptInput(name, description, content string) (string, error) {
+	cleanName, err := validateWritePromptName(name)
+	if err != nil {
+		return "", err
+	}
+	cleanDesc, err := validateDescription(description)
+	if err != nil {
+		return "", err
+	}
+	cleanContent, err := validateTextPayload(content, MaxPromptBodyBytes, "快捷指令内容")
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(cleanContent) == "" {
+		return "", validationErr("请填写快捷指令内容")
+	}
+	serialized := formatPromptMarkdown(cleanDesc, cleanContent)
+	if len(serialized) > MaxPromptFileBytes {
+		return "", validationErr(fmt.Sprintf("快捷指令文件不能超过 %d KB", MaxPromptBodyBytes/1024))
+	}
+	return cleanName, nil
+}
+
 // SavePrompt validates and atomically writes <dataDir>/assistant/prompts/<name>.md.
 // When overwrite is false and a case-insensitive match already exists, returns ErrConflict.
 func (s *Service) SavePrompt(name, description, content string, overwrite bool) (Snapshot, error) {

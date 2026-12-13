@@ -12,10 +12,12 @@ import (
 	"time"
 
 	"infinite-canvas/backend/internal/asset"
+	"infinite-canvas/backend/internal/assistantpersonalization"
 	"infinite-canvas/backend/internal/canvas"
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/repository"
+	"infinite-canvas/backend/internal/workspacesettings"
 
 	"gorm.io/gorm"
 )
@@ -49,6 +51,10 @@ type Service struct {
 	mu                  sync.RWMutex
 	onCanvasChanged     func(userID, canvasID string, revision int64)
 	concurrencyProvider func() int
+	prefsStateDir       string
+	workspaceSettings   *workspacesettings.Service
+	personalization     *assistantpersonalization.Service
+	sessionBridge       AssistantSessionBridge
 	progress            progressTracker
 	materializeMu       sync.Mutex
 }
@@ -482,18 +488,21 @@ func (s *Service) PushCanvas(ctx context.Context, localUserID, canvasID string, 
 			}); saveErr != nil {
 				return PushResult{}, saveErr
 			}
+			syncedSessions, sessionWarn := s.pushCanvasSessionsBestEffort(ctx, cred, canvasID)
 			return PushResult{
-				CanvasID:      canvasID,
-				Title:         project.Title,
-				CloudRevision: putResp.CloudRevision,
-				LocalRevision: project.Revision,
-				ContentHash:   putResp.ContentHash,
-				UploadedBlobs: totalUploaded,
-				ReusedBlobs:   totalReused,
-				Merged:        merged,
-				ConflictCount: len(allConflicts),
-				ConflictNodes: allConflicts,
-				UpdatedAt:     now,
+				CanvasID:           canvasID,
+				Title:              project.Title,
+				CloudRevision:      putResp.CloudRevision,
+				LocalRevision:      project.Revision,
+				ContentHash:        putResp.ContentHash,
+				UploadedBlobs:      totalUploaded,
+				ReusedBlobs:        totalReused,
+				SyncedSessions:     syncedSessions,
+				SessionSyncWarning: sessionWarn,
+				Merged:             merged,
+				ConflictCount:      len(allConflicts),
+				ConflictNodes:      allConflicts,
+				UpdatedAt:          now,
 			}, nil
 		}
 
@@ -717,19 +726,22 @@ func (s *Service) PullCanvas(ctx context.Context, localUserID, canvasID string, 
 		return PullResult{}, err
 	}
 
+	syncedSessions, sessionWarn := s.pullCanvasSessionsBestEffort(ctx, cred, canvasID)
 	s.notifyCanvasChanged(localUserID, canvasID, applied.Project.Revision)
 	return PullResult{
-		CanvasID:        canvasID,
-		Title:           applied.Project.Title,
-		CloudRevision:   remoteDetail.CloudRevision,
-		LocalRevision:   applied.Project.Revision,
-		ContentHash:     remoteDetail.ContentHash,
-		DownloadedBlobs: downloaded,
-		ReusedBlobs:     reused,
-		Merged:          merged,
-		ConflictCount:   len(conflictNodes),
-		ConflictNodes:   conflictNodes,
-		UpdatedAt:       now,
+		CanvasID:           canvasID,
+		Title:              applied.Project.Title,
+		CloudRevision:      remoteDetail.CloudRevision,
+		LocalRevision:      applied.Project.Revision,
+		ContentHash:        remoteDetail.ContentHash,
+		DownloadedBlobs:    downloaded,
+		ReusedBlobs:        reused,
+		SyncedSessions:     syncedSessions,
+		SessionSyncWarning: sessionWarn,
+		Merged:             merged,
+		ConflictCount:      len(conflictNodes),
+		ConflictNodes:      conflictNodes,
+		UpdatedAt:          now,
 	}, nil
 }
 

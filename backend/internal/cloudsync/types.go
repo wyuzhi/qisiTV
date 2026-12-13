@@ -2,6 +2,7 @@ package cloudsync
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -498,17 +499,19 @@ type PushOptions struct {
 }
 
 type PushResult struct {
-	CanvasID      string             `json:"canvasId"`
-	Title         string             `json:"title"`
-	CloudRevision int64              `json:"cloudRevision"`
-	LocalRevision int64              `json:"localRevision"`
-	ContentHash   string             `json:"contentHash"`
-	UploadedBlobs int                `json:"uploadedBlobs"`
-	ReusedBlobs   int                `json:"reusedBlobs"`
-	Merged        bool               `json:"merged"`
-	ConflictCount int                `json:"conflictCount"`
-	ConflictNodes []ConflictNodeInfo `json:"conflictNodes,omitempty"`
-	UpdatedAt     time.Time          `json:"updatedAt"`
+	CanvasID           string             `json:"canvasId"`
+	Title              string             `json:"title"`
+	CloudRevision      int64              `json:"cloudRevision"`
+	LocalRevision      int64              `json:"localRevision"`
+	ContentHash        string             `json:"contentHash"`
+	UploadedBlobs      int                `json:"uploadedBlobs"`
+	ReusedBlobs        int                `json:"reusedBlobs"`
+	SyncedSessions     int                `json:"syncedSessions"`
+	SessionSyncWarning string             `json:"sessionSyncWarning,omitempty"`
+	Merged             bool               `json:"merged"`
+	ConflictCount      int                `json:"conflictCount"`
+	ConflictNodes      []ConflictNodeInfo `json:"conflictNodes,omitempty"`
+	UpdatedAt          time.Time          `json:"updatedAt"`
 }
 
 type PullOptions struct {
@@ -518,17 +521,19 @@ type PullOptions struct {
 }
 
 type PullResult struct {
-	CanvasID        string             `json:"canvasId"`
-	Title           string             `json:"title"`
-	CloudRevision   int64              `json:"cloudRevision"`
-	LocalRevision   int64              `json:"localRevision"`
-	ContentHash     string             `json:"contentHash"`
-	DownloadedBlobs int                `json:"downloadedBlobs"`
-	ReusedBlobs     int                `json:"reusedBlobs"`
-	Merged          bool               `json:"merged"`
-	ConflictCount   int                `json:"conflictCount"`
-	ConflictNodes   []ConflictNodeInfo `json:"conflictNodes,omitempty"`
-	UpdatedAt       time.Time          `json:"updatedAt"`
+	CanvasID           string             `json:"canvasId"`
+	Title              string             `json:"title"`
+	CloudRevision      int64              `json:"cloudRevision"`
+	LocalRevision      int64              `json:"localRevision"`
+	ContentHash        string             `json:"contentHash"`
+	DownloadedBlobs    int                `json:"downloadedBlobs"`
+	ReusedBlobs        int                `json:"reusedBlobs"`
+	SyncedSessions     int                `json:"syncedSessions"`
+	SessionSyncWarning string             `json:"sessionSyncWarning,omitempty"`
+	Merged             bool               `json:"merged"`
+	ConflictCount      int                `json:"conflictCount"`
+	ConflictNodes      []ConflictNodeInfo `json:"conflictNodes,omitempty"`
+	UpdatedAt          time.Time          `json:"updatedAt"`
 }
 
 type RestoreResult struct {
@@ -540,4 +545,132 @@ type RestoreResult struct {
 	DownloadedBlobs  int       `json:"downloadedBlobs"`
 	ReusedBlobs      int       `json:"reusedBlobs"`
 	UpdatedAt        time.Time `json:"updatedAt"`
+}
+
+// ---------------------------------------------------------------------------
+// Personal Safe Preferences Sync (strictly UX + assistant personalization only)
+// ---------------------------------------------------------------------------
+
+const SafePreferencesSchemaVersion = 1
+
+type SafeWorkspacePreferences struct {
+	Theme                     string `json:"theme"`
+	TaskCompletionSound       bool   `json:"taskCompletionSound"`
+	TaskCompletionSoundPreset string `json:"taskCompletionSoundPreset"`
+	TaskCompletionSoundVolume int    `json:"taskCompletionSoundVolume"`
+	VideoDefaultAudio         string `json:"videoDefaultAudio"`
+	CanvasMinimap             bool   `json:"canvasMinimap"`
+	CanvasSnapToGrid          bool   `json:"canvasSnapToGrid"`
+	CanvasShowConnections     bool   `json:"canvasShowConnections"`
+	CanvasWheelBehavior       string `json:"canvasWheelBehavior"`
+	CanvasAgentFollow         bool   `json:"canvasAgentFollow"`
+}
+
+type SafeAssistantPrompt struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Content     string `json:"content"`
+}
+
+type SafeAssistantPersonalization struct {
+	Instructions string                `json:"instructions"`
+	Prompts      []SafeAssistantPrompt `json:"prompts"`
+}
+
+// SafePreferencesPayload is the strict allowlist of cross-device client
+// preferences. Credentials, API keys, local paths, proxies, hardware/concurrency
+// settings, and auto-approval relaxations are intentionally excluded.
+type SafePreferencesPayload struct {
+	SchemaVersion int                          `json:"schemaVersion"`
+	Workspace     SafeWorkspacePreferences     `json:"workspace"`
+	Assistant     SafeAssistantPersonalization `json:"assistant"`
+}
+
+type RemotePreferencesResponse struct {
+	Exists         bool            `json:"exists"`
+	Revision       int64           `json:"revision"`
+	ContentHash    string          `json:"content_hash"`
+	Preferences    json.RawMessage `json:"preferences,omitempty"`
+	LastDeviceName string          `json:"last_device_name"`
+	UpdatedAt      FlexTime        `json:"updated_at,omitempty"`
+}
+
+type PutPreferencesRequest struct {
+	BaseRevision int64           `json:"base_revision"`
+	Force        bool            `json:"force"`
+	Preferences  json.RawMessage `json:"preferences"`
+	DeviceName   string          `json:"device_name"`
+}
+
+type PreferencesSyncStatus struct {
+	Connected          bool       `json:"connected"`
+	SyncState          string     `json:"syncState"`
+	LocalHash          string     `json:"localHash"`
+	CloudExists        bool       `json:"cloudExists"`
+	CloudRevision      int64      `json:"cloudRevision"`
+	CloudHash          string     `json:"cloudHash,omitempty"`
+	LastSyncedRevision int64      `json:"lastSyncedRevision"`
+	LastSyncedAt       *time.Time `json:"lastSyncedAt,omitempty"`
+	CloudUpdatedAt     *time.Time `json:"cloudUpdatedAt,omitempty"`
+	LastDeviceName     string     `json:"lastDeviceName,omitempty"`
+	HasInstructions    bool       `json:"hasInstructions"`
+	PromptCount        int        `json:"promptCount"`
+}
+
+// ---------------------------------------------------------------------------
+// Canvas-Scoped Portable Pi Durable Assistant Session Sync
+// ---------------------------------------------------------------------------
+
+type RemoteCanvasSessionItem struct {
+	SessionID      string          `json:"session_id"`
+	IsCurrent      bool            `json:"is_current"`
+	Title          string          `json:"title"`
+	TurnCount      int             `json:"turn_count"`
+	Revision       int64           `json:"revision"`
+	ContentHash    string          `json:"content_hash"`
+	Payload        json.RawMessage `json:"payload,omitempty"`
+	LastDeviceName string          `json:"last_device_name"`
+	CreatedAt      FlexTime        `json:"created_at,omitempty"`
+	UpdatedAt      FlexTime        `json:"updated_at,omitempty"`
+}
+
+type RemoteCanvasSessionListResponse struct {
+	CanvasID string                    `json:"canvas_id"`
+	Items    []RemoteCanvasSessionItem `json:"items"`
+}
+
+type PutCanvasSessionRequest struct {
+	BaseRevision int64           `json:"base_revision"`
+	Force        bool            `json:"force,omitempty"`
+	IsCurrent    bool            `json:"is_current"`
+	Title        string          `json:"title"`
+	TurnCount    int             `json:"turn_count"`
+	DeviceName   string          `json:"device_name"`
+	Payload      json.RawMessage `json:"payload"`
+}
+
+type PortableSessionExport struct {
+	SessionID   string          `json:"sessionId"`
+	IsCurrent   bool            `json:"isCurrent"`
+	Title       string          `json:"title"`
+	TurnCount   int             `json:"turnCount"`
+	ContentHash string          `json:"contentHash"`
+	UpdatedAt   string          `json:"updatedAt,omitempty"`
+	Payload     json.RawMessage `json:"payload"`
+}
+
+type PortableSessionImportResult struct {
+	Imported          int    `json:"imported"`
+	SkippedUnchanged  int    `json:"skippedUnchanged"`
+	SkippedBusy       int    `json:"skippedBusy"`
+	SkippedLocalNewer int    `json:"skippedLocalNewer"`
+	SkippedFailed     int    `json:"skippedFailed"`
+	CurrentSessionID  string `json:"currentSessionId,omitempty"`
+}
+
+// AssistantSessionBridge connects cloudsync to the local Pi Durable agent-host
+// without coupling cloudsync to process management or handler packages.
+type AssistantSessionBridge interface {
+	ExportCanvasSessions(ctx context.Context, canvasID string, limit int) ([]PortableSessionExport, error)
+	ImportCanvasSessions(ctx context.Context, canvasID string, sessions []PortableSessionExport) (PortableSessionImportResult, error)
 }

@@ -327,6 +327,7 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 				turns, _ := history["turns"].([]any)
 				for _, value := range turns {
 					if turn, ok := value.(map[string]any); ok {
+						hostInvalidated, _ := turn["proposalsInvalidated"].(bool)
 						delete(turn, "proposalsInvalidated")
 						turnID, _ := turn["turnId"].(string)
 						outputs, err := svc.AssistantTurnOutputs(c.GetString("agentUserId"), strings.TrimSpace(c.Query("canvasId")), turnID)
@@ -347,6 +348,10 @@ func RegisterAgentProxyRoutes(r gin.IRouter, svc agentProxyService, clients *age
 							turn["change"] = state.Change
 							turn["permissionMode"] = state.PermissionMode
 							pins = state.SkillPins
+						} else if hostInvalidated {
+							// Imported cross-device turns have no local assistant_turns receipt row;
+							// keep host-marked proposal invalidation authoritative so stale buttons stay disabled.
+							turn["proposalsInvalidated"] = true
 						}
 						if scriptProposals, spErr := operations.ListTurnSkillScriptProposals(svc.Database(), c.GetString("agentUserId"), strings.TrimSpace(c.Query("canvasId")), turnID); spErr == nil && len(scriptProposals) > 0 {
 							turn["scriptProposals"] = scriptProposals

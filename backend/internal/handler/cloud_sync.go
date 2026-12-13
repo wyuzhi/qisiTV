@@ -269,4 +269,69 @@ func RegisterCloudSyncRoutes(r *gin.RouterGroup, owners workspaceOwners, syncSvc
 		}
 		ok(c, result)
 	})
+
+	r.GET("/cloud-sync/preferences/status", func(c *gin.Context) {
+		if _, err := currentUser(c, owners); err != nil {
+			failService(c, err)
+			return
+		}
+		if unavailable(c) {
+			return
+		}
+		status, err := syncSvc.PreferencesStatus(c.Request.Context())
+		if err != nil {
+			failCloudSync(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		ok(c, status)
+	})
+
+	r.POST("/cloud-sync/preferences/push", func(c *gin.Context) {
+		if _, err := currentUser(c, owners); err != nil {
+			failService(c, err)
+			return
+		}
+		if unavailable(c) {
+			return
+		}
+		var req struct {
+			Force *bool `json:"force"`
+		}
+		if c.Request.Body != nil && c.Request.ContentLength != 0 {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, cloudSyncBodyCapJSON)
+			if bindErr := c.ShouldBindJSON(&req); bindErr != nil && !errors.Is(bindErr, io.EOF) {
+				fail(c, http.StatusBadRequest, kernel.BadAuthRequest("云同步偏好上传参数格式无效"))
+				return
+			}
+		}
+		force := true
+		if req.Force != nil {
+			force = *req.Force
+		}
+		status, err := syncSvc.PushPreferences(c.Request.Context(), force)
+		if err != nil {
+			failCloudSync(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		ok(c, status)
+	})
+
+	r.POST("/cloud-sync/preferences/pull", func(c *gin.Context) {
+		if _, err := currentUser(c, owners); err != nil {
+			failService(c, err)
+			return
+		}
+		if unavailable(c) {
+			return
+		}
+		status, err := syncSvc.PullPreferences(c.Request.Context())
+		if err != nil {
+			failCloudSync(c, err)
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		ok(c, status)
+	})
 }

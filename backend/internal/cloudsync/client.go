@@ -597,3 +597,41 @@ func (c *Client) DownloadBlobVerifiedProgress(ctx context.Context, downloadURL, 
 	}
 	return tempPath, written, nil
 }
+
+func (c *Client) GetPreferences(ctx context.Context, cred Credential) (RemotePreferencesResponse, error) {
+	var out RemotePreferencesResponse
+	// Preferences are strictly personal account-level; never forward a team selector.
+	if err := c.doJSON(ctx, cred.WithTeam(""), http.MethodGet, "/preferences", nil, &out); err != nil {
+		return RemotePreferencesResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *Client) PutPreferences(ctx context.Context, cred Credential, req PutPreferencesRequest) (RemotePreferencesResponse, error) {
+	var out RemotePreferencesResponse
+	if err := c.doJSON(ctx, cred.WithTeam(""), http.MethodPut, "/preferences", req, &out); err != nil {
+		return RemotePreferencesResponse{}, err
+	}
+	return out, nil
+}
+
+func (c *Client) ListCanvasSessions(ctx context.Context, cred Credential, canvasID string, includePayload bool) ([]RemoteCanvasSessionItem, error) {
+	rel := "/canvases/" + url.PathEscape(strings.TrimSpace(canvasID)) + "/sessions"
+	if includePayload {
+		rel += "?include_payload=1"
+	}
+	var out RemoteCanvasSessionListResponse
+	if err := c.doJSON(ctx, cred, http.MethodGet, rel, nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Items, nil
+}
+
+func (c *Client) PutCanvasSession(ctx context.Context, cred Credential, canvasID, sessionID string, req PutCanvasSessionRequest) (RemoteCanvasSessionItem, error) {
+	rel := "/canvases/" + url.PathEscape(strings.TrimSpace(canvasID)) + "/sessions/" + url.PathEscape(strings.TrimSpace(sessionID))
+	var out RemoteCanvasSessionItem
+	if err := c.doJSON(ctx, cred, http.MethodPut, rel, req, &out); err != nil {
+		return RemoteCanvasSessionItem{}, err
+	}
+	return out, nil
+}

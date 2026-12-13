@@ -24,6 +24,7 @@ import {
   durableToolReplay,
 } from './durable-extensions.mjs';
 import { createDurableSessionRepository } from './durable-session-repository.mjs';
+import { createDurableSessionSync } from './durable-session-sync.mjs';
 import { createDurableTurnAdmission } from './durable-turn-admission.mjs';
 import { deliverDurableSignal, resolveSignalToken } from './durable-signals.mjs';
 import { enqueueFollowUpEvent, resolvePreservedPermissionMode } from './durable-followup.mjs';
@@ -343,6 +344,8 @@ export function createDurableSessionStore({
     install,
     open,
     withSession,
+    waitForClosingHarness,
+    hasBorrowedSession,
     getOpenCount,
     handoffSessionId,
     hasSession,
@@ -761,6 +764,27 @@ export function createDurableSessionStore({
     }
     return entries.length;
   }
+  const sessionSync = createDurableSessionSync({
+    durableVersion: DURABLE_VERSION,
+    sessionRoot,
+    workspaceRoot,
+    STATE,
+    sessions,
+    detachedEntries,
+    lock,
+    isEntryBusy,
+    listCanvasSessions,
+    resolveCurrentSession,
+    hasSession,
+    withSession,
+    waitForClosingHarness,
+    hasBorrowedSession,
+    state,
+    thinkingLevel,
+    instructions,
+    isDurableSessionId,
+    readSafeCurrentPointer,
+  });
   return {
     sessions,
     isEntryBusy,
@@ -801,6 +825,8 @@ export function createDurableSessionStore({
     status,
     recordEvent,
     listCanvasSessions,
+    exportSyncSessions: sessionSync.exportCanvasSessions,
+    importSyncSessions: sessionSync.importCanvasSessions,
     configureSession,
     compactSession,
     refreshHostTools,

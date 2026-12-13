@@ -9,6 +9,7 @@ import (
 	"infinite-canvas/backend/internal/app"
 	"infinite-canvas/backend/internal/appearance"
 	"infinite-canvas/backend/internal/asset"
+	"infinite-canvas/backend/internal/assistantpersonalization"
 	"infinite-canvas/backend/internal/canvas"
 	"infinite-canvas/backend/internal/cloudsync"
 	"infinite-canvas/backend/internal/diagnostics"
@@ -159,6 +160,10 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 	}
 	if cloudSyncSvc != nil && workspaceSettingsSvc != nil {
 		cloudSyncSvc.SetConcurrencyProvider(workspaceSettingsSvc.CloudSyncConcurrency)
+	}
+	if cloudSyncSvc != nil && dataDir != "" {
+		cloudSyncSvc.SetPreferencesSources(dataDir, workspaceSettingsSvc, assistantpersonalization.NewService(dataDir))
+		cloudSyncSvc.SetSessionBridge(newAgentHostSessionBridge(dependencies.AssistantHost, dataDir))
 	}
 	if cloudSyncSvc != nil {
 		cloudSyncSvc.SetOnCanvasChanged(func(userID, canvasID string, revision int64) {
