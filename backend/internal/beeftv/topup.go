@@ -31,6 +31,7 @@ const (
 type TopUpEmbedForm struct {
 	ActionURL string            `json:"actionUrl"`
 	Fields    map[string]string `json:"fields"`
+	Width     int               `json:"width,omitempty"`
 }
 
 type TopUpMethod struct {
@@ -622,6 +623,7 @@ func validateAlipayQREmbedForm(origin, actionURL string, fields map[string]strin
 	return &TopUpEmbedForm{
 		ActionURL: parsed.String(),
 		Fields:    cloned,
+		Width:     width,
 	}, true
 }
 

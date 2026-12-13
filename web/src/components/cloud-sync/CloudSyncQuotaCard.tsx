@@ -73,6 +73,7 @@ type CloudSyncQuotaCardProps = {
     onRequestPurgeTrash: () => void;
     onCancelPurgeTrash: () => void;
     onConfirmPurgeTrash: () => void;
+    onOpenMembership?: () => void;
 };
 
 export function CloudSyncQuotaCard({
@@ -86,6 +87,7 @@ export function CloudSyncQuotaCard({
     onRequestPurgeTrash,
     onCancelPurgeTrash,
     onConfirmPurgeTrash,
+    onOpenMembership,
 }: CloudSyncQuotaCardProps) {
     const quotaBytes = status?.quota_bytes ?? 0;
     const usedBytes = status?.used_bytes ?? 0;
@@ -304,22 +306,38 @@ export function CloudSyncQuotaCard({
                             >
                                 {membershipFooter.hint}
                             </span>
-                            <a
-                                href={BEEFTV_MEMBERSHIP_URL}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                onClick={openMembershipPage}
-                                data-testid="cloud-sync-upgrade-link"
-                                className={
-                                    membershipFooter.tone === "warning"
-                                        ? "inline-flex shrink-0 items-center gap-1 font-medium underline underline-offset-2"
-                                        : "inline-flex shrink-0 items-center gap-1 font-medium hover:underline underline-offset-2"
-                                }
-                                style={{ color: "var(--user-ink)" }}
-                            >
-                                <span>{membershipFooter.actionLabel}</span>
-                                <ExternalLink className="size-3" aria-hidden="true" />
-                            </a>
+                            {onOpenMembership ? (
+                                <button
+                                    type="button"
+                                    onClick={onOpenMembership}
+                                    data-testid="cloud-sync-upgrade-link"
+                                    className={
+                                        membershipFooter.tone === "warning"
+                                            ? "inline-flex shrink-0 items-center gap-1 font-medium underline underline-offset-2"
+                                            : "inline-flex shrink-0 items-center gap-1 font-medium hover:underline underline-offset-2"
+                                    }
+                                    style={{ color: "var(--user-ink)" }}
+                                >
+                                    <span>{membershipFooter.actionLabel}</span>
+                                </button>
+                            ) : (
+                                <a
+                                    href={BEEFTV_MEMBERSHIP_URL}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={openMembershipPage}
+                                    data-testid="cloud-sync-upgrade-link"
+                                    className={
+                                        membershipFooter.tone === "warning"
+                                            ? "inline-flex shrink-0 items-center gap-1 font-medium underline underline-offset-2"
+                                            : "inline-flex shrink-0 items-center gap-1 font-medium hover:underline underline-offset-2"
+                                    }
+                                    style={{ color: "var(--user-ink)" }}
+                                >
+                                    <span>{membershipFooter.actionLabel}</span>
+                                    <ExternalLink className="size-3" aria-hidden="true" />
+                                </a>
+                            )}
                         </div>
 
                         {trashCount > 0 ? (

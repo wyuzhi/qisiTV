@@ -20,6 +20,7 @@ import {
     publishCloudSyncCanvasesSnapshot,
 } from "./use-cloud-sync-indicator";
 import { CloudSyncListLoading, CloudSyncProgress } from "./CloudSyncProgress";
+import { CloudSyncMembershipModal } from "./CloudSyncMembershipModal";
 import { CloudSyncQuotaCard } from "./CloudSyncQuotaCard";
 import { CloudSyncCanvasList, formatSyncTime, stateBadgeStyle } from "./CloudSyncCanvasList";
 import { groupCloudSyncCanvases, type CloudSyncProjectGroup } from "./cloud-sync-project-groups";
@@ -106,6 +107,7 @@ export function CloudSyncModal({
     const [confirmRestoreRev, setConfirmRestoreRev] = useState<number | null>(null);
     const [confirmDeleteCanvasId, setConfirmDeleteCanvasId] = useState<string | null>(null);
     const [confirmPurgeTrash, setConfirmPurgeTrash] = useState(false);
+    const [membershipModalOpen, setMembershipModalOpen] = useState(false);
 
     const mountedRef = useRef(true);
     const openRef = useRef(open);
@@ -140,6 +142,7 @@ export function CloudSyncModal({
     useEffect(() => {
         openRef.current = open;
         if (!open) {
+            setMembershipModalOpen(false);
             refreshAbortRef.current?.abort();
             refreshAbortRef.current = null;
         }
@@ -705,6 +708,7 @@ export function CloudSyncModal({
                     onRequestPurgeTrash={() => setConfirmPurgeTrash(true)}
                     onCancelPurgeTrash={() => setConfirmPurgeTrash(false)}
                     onConfirmPurgeTrash={() => void handlePurgeTrash()}
+                    onOpenMembership={() => setMembershipModalOpen(true)}
                 />
 
                 {/* Focused current canvas controls */}
@@ -954,6 +958,19 @@ export function CloudSyncModal({
                     </section>
                 ) : null}
             </div>
+            <CloudSyncMembershipModal
+                open={membershipModalOpen}
+                initialTeamId={selectedTeamId}
+                onClose={() => setMembershipModalOpen(false)}
+                onSettled={(targetTeamId) => {
+                    message.success("云同步会员已生效，空间配额已同步更新");
+                    if (targetTeamId !== undefined && targetTeamId !== selectedTeamIdRef.current) {
+                        handleSelectTeamId(targetTeamId);
+                        return;
+                    }
+                    void refreshAll();
+                }}
+            />
         </AppModal>
     );
 }

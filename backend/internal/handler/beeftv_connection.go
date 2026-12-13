@@ -291,6 +291,7 @@ func RegisterBeefTVConnectionRoutes(r *gin.RouterGroup, connections beefTVConnec
 		}
 		ok(c, gin.H{"opened": true})
 	})
+	registerBeefTVMembershipRoutes(r, connections)
 }
 
 func requestBeefTV(c *gin.Context, connections beefTVConnections) (*beeftv.Service, error) {

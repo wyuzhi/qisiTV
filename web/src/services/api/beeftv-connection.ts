@@ -89,6 +89,7 @@ export type BeefTVTopUpCheckoutRequest = {
 export type BeefTVTopUpEmbedForm = {
     actionUrl: string;
     fields: Record<string, string>;
+    width?: number;
 };
 
 export type BeefTVTopUpCheckoutResult = {

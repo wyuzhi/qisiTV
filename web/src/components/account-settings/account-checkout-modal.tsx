@@ -1,6 +1,7 @@
 import { Button, QRCode } from "antd";
 import { useEffect, useRef, useState, type ComponentType, type SVGProps } from "react";
 
+import "./account-settings.css";
 import { AppModal } from "@/components/ui/product/app-modal";
 import type { BeefTVTopUpCheckoutResult, BeefTVTopUpEmbedForm } from "@/services/api/beeftv-connection";
 
@@ -105,11 +106,12 @@ function formatQRExpiryTime(iso?: string): string {
     return new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(parsed));
 }
 
-function AlipayQREmbedFrame({ form, tradeNo }: { form: BeefTVTopUpEmbedForm; tradeNo: string }) {
+export function AlipayQREmbedFrame({ form, tradeNo }: { form: BeefTVTopUpEmbedForm; tradeNo: string }) {
     const formRef = useRef<HTMLFormElement | null>(null);
     const submittedRef = useRef(false);
     const [loaded, setLoaded] = useState(false);
     const frameName = `beeftv-desktop-alipay-qr-${tradeNo.replace(/[^A-Za-z0-9_-]/g, "")}`;
+    const frameSize = typeof form.width === "number" && form.width >= 120 && form.width <= 400 ? form.width : 184;
 
     useEffect(() => {
         submittedRef.current = true;
@@ -137,12 +139,13 @@ function AlipayQREmbedFrame({ form, tradeNo }: { form: BeefTVTopUpEmbedForm; tra
     };
 
     return (
-        <div className="account-checkout-qr-embed-wrap">
+        <div className="account-checkout-qr-embed-wrap" style={{ width: frameSize, height: frameSize }}>
             {!loaded ? <span className="account-checkout-qr-loading" aria-live="polite">正在加载二维码…</span> : null}
             <iframe
                 name={frameName}
                 title="支付宝支付二维码"
                 className="account-checkout-qr-iframe"
+                style={{ width: frameSize, height: frameSize }}
                 sandbox="allow-scripts allow-forms allow-same-origin"
                 referrerPolicy="no-referrer"
                 scrolling="no"

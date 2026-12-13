@@ -75,6 +75,10 @@ func TestBeefTVConnectionRoutesRequireWorkspaceAndHideSecrets(t *testing.T) {
 		{http.MethodGet, "/api/beeftv/connection/topup/status?tradeNo=T1", ""},
 		{http.MethodPost, "/api/beeftv/connection/topup/checkout", `{"paymentMethod":"wxpay","amount":100}`},
 		{http.MethodPost, "/api/beeftv/connection/topup/reconcile", `{"tradeNo":"T1"}`},
+		{http.MethodGet, "/api/beeftv/membership", ""},
+		{http.MethodPost, "/api/beeftv/membership/orders/checkout", `{"action":"subscribe","plan_code":"pro","billing_cycle":"monthly","payment_method":"wechat_native"}`},
+		{http.MethodGet, "/api/beeftv/membership/orders/status?tradeNo=WXM1", ""},
+		{http.MethodPost, "/api/beeftv/membership/orders/reconcile", `{"tradeNo":"WXM1"}`},
 	} {
 		recorder = httptest.NewRecorder()
 		router.ServeHTTP(recorder, httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)))

@@ -266,6 +266,69 @@ paths:
           $ref: "#/components/responses/Error"
         "502":
           $ref: "#/components/responses/Error"
+  /beeftv/membership:
+    get:
+      tags: [beeftv]
+      summary: 读取云同步会员方案、团队列表、可用支付方式与近期会员订单（独立于算力余额）
+      responses:
+        "200":
+          description: 信封 data 为会员套餐目录、当前会员、所属团队、可用微信/支付宝方式与近期订单
+        "401":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+  /beeftv/membership/orders/checkout:
+    post:
+      tags: [beeftv]
+      summary: 在桌面端创建独立的云同步会员开通/续费或 Studio 增购席位扫码订单（不扣除算力余额）
+      responses:
+        "200":
+          description: 信封 data 为订单号、金额、微信二维码链接（qrCodeUrl）或支付宝内嵌扫码表单（qrEmbed，含已校验宽度）与过期时间
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+  /beeftv/membership/orders/status:
+    get:
+      tags: [beeftv]
+      summary: 轻量只读轮询会员订单状态（仅查服务端订单状态，不触发上游查单）
+      parameters:
+        - in: query
+          name: tradeNo
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 信封 data 为订单号、状态、settled 标记与订单详情
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+  /beeftv/membership/orders/reconcile:
+    post:
+      tags: [beeftv]
+      summary: 主动向支付渠道核实会员订单支付结果并完成开通/续费/加席位
+      responses:
+        "200":
+          description: 信封 data 为订单状态、settled 确认标记、retryAfter 冷却秒数与订单详情
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
   /canvas-folders:
     get:
       tags: [canvas]
