@@ -38,6 +38,7 @@ export function stateBadgeStyle(tone: "success" | "info" | "warning" | "neutral"
 type CloudSyncCanvasRowProps = {
     item: CloudSyncCanvasItem;
     isCurrent?: boolean;
+    canWrite?: boolean;
     busyKey: string | null;
     activeRevisionCanvasId: string | null;
     confirmDeleteCanvasId: string | null;
@@ -52,6 +53,7 @@ type CloudSyncCanvasRowProps = {
 function CloudSyncCanvasRow({
     item,
     isCurrent = false,
+    canWrite = true,
     busyKey,
     activeRevisionCanvasId,
     confirmDeleteCanvasId,
@@ -87,6 +89,14 @@ function CloudSyncCanvasRow({
                     >
                         {badge.label}
                     </span>
+                    {item.syncedElsewhere && item.syncState === "local_only" ? (
+                        <span
+                            className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px]"
+                            style={stateBadgeStyle("neutral")}
+                        >
+                            已在其他空间同步
+                        </span>
+                    ) : null}
                 </div>
                 <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs tabular-nums" style={{ color: "var(--user-ink-muted)" }}>
                     {item.localExists && item.localRevision > 0 ? <span>本地 v{item.localRevision}</span> : null}
@@ -105,7 +115,7 @@ function CloudSyncCanvasRow({
                     <Button
                         size="small"
                         icon={<CloudUpload className="size-3.5" aria-hidden="true" />}
-                        disabled={Boolean(busyKey)}
+                        disabled={!canWrite || Boolean(busyKey)}
                         loading={busyKey === `push:${item.canvasId}`}
                         onClick={() => onPushCanvas(item.canvasId)}
                     >
@@ -156,7 +166,7 @@ function CloudSyncCanvasRow({
                             type="text"
                             icon={<Trash2 className="size-3.5" aria-hidden="true" />}
                             aria-label={`移除 ${item.title || "画布"} 的云端副本`}
-                            disabled={Boolean(busyKey)}
+                            disabled={!canWrite || Boolean(busyKey)}
                             onClick={() => onRequestDeleteCanvas(item.canvasId)}
                         />
                     )
@@ -170,6 +180,7 @@ type CloudSyncCanvasListProps = {
     projectGroups: CloudSyncProjectGroup[];
     ungrouped: CloudSyncCanvasItem[];
     currentCanvasId?: string;
+    canWrite?: boolean;
     busyKey: string | null;
     activeRevisionCanvasId: string | null;
     confirmDeleteCanvasId: string | null;
@@ -187,6 +198,7 @@ export function CloudSyncCanvasList({
     projectGroups,
     ungrouped,
     currentCanvasId,
+    canWrite = true,
     busyKey,
     activeRevisionCanvasId,
     confirmDeleteCanvasId,
@@ -255,7 +267,7 @@ export function CloudSyncCanvasList({
                                             <Button
                                                 size="small"
                                                 icon={<CloudUpload className="size-3.5" aria-hidden="true" />}
-                                                disabled={Boolean(busyKey)}
+                                                disabled={!canWrite || Boolean(busyKey)}
                                                 loading={busyKey === `push-project:${group.folderId}`}
                                                 onClick={() => onPushProject(group)}
                                             >
@@ -281,6 +293,7 @@ export function CloudSyncCanvasList({
                                             key={item.canvasId}
                                             item={item}
                                             isCurrent={Boolean(currentCanvasId && item.canvasId === currentCanvasId)}
+                                            canWrite={canWrite}
                                             busyKey={busyKey}
                                             activeRevisionCanvasId={activeRevisionCanvasId}
                                             confirmDeleteCanvasId={confirmDeleteCanvasId}
@@ -315,6 +328,7 @@ export function CloudSyncCanvasList({
                             <CloudSyncCanvasRow
                                 key={item.canvasId}
                                 item={item}
+                                canWrite={canWrite}
                                 busyKey={busyKey}
                                 activeRevisionCanvasId={activeRevisionCanvasId}
                                 confirmDeleteCanvasId={confirmDeleteCanvasId}

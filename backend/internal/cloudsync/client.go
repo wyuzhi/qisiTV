@@ -163,6 +163,9 @@ func (c *Client) doJSON(ctx context.Context, cred Credential, method, relPath st
 	outbound.ApplyDefaultOutboundHeaders(req)
 	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(cred.APIKey))
 	req.Header.Set("Accept", "application/json")
+	if teamID := strings.TrimSpace(cred.TeamID); teamID != "" {
+		req.Header.Set("X-BeefTV-Team-Id", teamID)
+	}
 	if reqBody != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -248,6 +251,21 @@ func mapRemoteError(status int, env remoteEnvelope, parseErr error) error {
 			msg = "云端画布或版本不存在"
 		}
 		return &kernel.AppError{Status: http.StatusNotFound, Code: http.StatusNotFound, Reason: "not_found", Message: msg}
+	case status == http.StatusPaymentRequired || code == ReasonMembershipExpired:
+		if msg == "" {
+			msg = "当前空间会员已到期，支持拉取备份，请续费后再上传新内容"
+		}
+		return &kernel.AppError{Status: http.StatusPaymentRequired, Code: http.StatusPaymentRequired, Reason: ReasonMembershipExpired, Message: msg}
+	case status == http.StatusTooManyRequests && code == ReasonDownloadQuotaExceeded:
+		if msg == "" {
+			msg = "本月云端下载流量已达上限，可升级会员或等待下月 1 日自动重置"
+		}
+		return &kernel.AppError{Status: http.StatusTooManyRequests, Code: http.StatusTooManyRequests, Reason: ReasonDownloadQuotaExceeded, Message: msg}
+	case code == ReasonMemberStorageQuotaExceeded:
+		if msg == "" {
+			msg = "你在当前团队的个人存储上限已满，请联系团队管理员调额"
+		}
+		return &kernel.AppError{Status: http.StatusRequestEntityTooLarge, Code: http.StatusRequestEntityTooLarge, Reason: ReasonMemberStorageQuotaExceeded, Message: msg}
 	case status == http.StatusRequestEntityTooLarge || code == ReasonQuotaExceeded:
 		if msg == "" {
 			msg = "云端存储空间不足，请清理旧画布或升级会员容量"

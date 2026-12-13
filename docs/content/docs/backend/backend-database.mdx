@@ -17,7 +17,7 @@ description: BeefTV后端核心持久化表与状态边界
 
 旧版本不能读取这个加密封装。降级前须停止所有工作区写入者，恢复升级前的完整工作区备份；不能只替换可执行文件后继续写入新配置。自动更新器的二进制回滚与工作区数据恢复是不同操作。
 
-当前本地结构版本为 `v38`（`CurrentSchemaVersion = 38`，权威定义位于 `backend/internal/database/local_schema.go`）。其中 `v30` 新增外部 MCP 调用记录表 `mcp_calls`、`v31` 新增任务结果交付 `task_effects` Outbox、`v32`–`v34` 记录助手资源引用、预算授权包与外部插件素材引用、`v35` 新增本地文件夹与 NAS 只读挂载索引、`v36` 为个人资产目录补齐二级父子层级、`v37` 为画布与项目增加持久化归档时间戳 `archived_at`、`v38` 新增云同步状态与媒体摘要缓存表 `cloud_sync_canvas_states` 与 `cloud_sync_blob_caches`。正式 v1.6.21 的结构版本为 v3，历史 Agent 候选曾使用 v3–v6，另有图片恢复预览分支使用 v3 或 v7；这些预览编号不能当作正式版本已发布的证据。
+当前本地结构版本为 `v39`（`CurrentSchemaVersion = 39`，权威定义位于 `backend/internal/database/local_schema.go`）。其中 `v30` 新增外部 MCP 调用记录表 `mcp_calls`、`v31` 新增任务结果交付 `task_effects` Outbox、`v32`–`v34` 记录助手资源引用、预算授权包与外部插件素材引用、`v35` 新增本地文件夹与 NAS 只读挂载索引、`v36` 为个人资产目录补齐二级父子层级、`v37` 为画布与项目增加持久化归档时间戳 `archived_at`、`v38` 新增云同步状态与媒体摘要缓存表 `cloud_sync_canvas_states` 与 `cloud_sync_blob_caches`、`v39` 为 `cloud_sync_canvas_states` 增加团队空间归属列 `team_id`。正式 v1.6.21 的结构版本为 v3，历史 Agent 候选曾使用 v3–v6，另有图片恢复预览分支使用 v3 或 v7；这些预览编号不能当作正式版本已发布的证据。
 
 v14 `assistant-skill-version-pins` 为 `assistant_turns` 追加文本列 `skill_pins_json`。保存用户明确选定的技能、版本和内容摘要；旧回合留空。迁移保留未知字段、旧历史和回合快照。恢复时重新校验安装授权与包文件校验和，不自动切换新版。
 
@@ -64,6 +64,8 @@ v36 `asset-folder-hierarchy` 为 `asset_folders` 追加非空文本列 `parent_i
 v37 `canvas-project-archive` 为 `canvas_projects` 追加可空时间列 `archived_at`（`DATETIME`）与 `(user_id, archived_at)` 索引 `idx_canvas_projects_user_archived`，用于持久化画布项目的归档状态（归档与取消归档通过独立接口 `PATCH /api/canvas-projects/:id/archive` 仅更新 `archived_at`，不覆盖画布正文、修订号或 `updated_at`，并按 `workspaceProjectId` 同步覆盖同一工作区项目的全部关联画布；分页列表 `GET /api/canvas-projects?page=...` 默认返回全部记录并附带 `archivedAt`，同时支持可选 `archived=active|archived|all` SQL 筛选）。既有画布自动保持 `archived_at IS NULL`（未归档），不改写历史迁移记录与画布正文；缺列或缺少索引拒绝 Ready。
 
 v38 `cloud-sync-state` 追加 `cloud_sync_canvas_states`（按 `canvas_id` 主键记录单画布云端同步水位、三路合并基线正文与画板基线 `last_synced_drawings_json` 以及同步错误，并建立 `idx_cloud_sync_canvas_states_user`）与 `cloud_sync_blob_caches`（按 `resource_id` 主键缓存本地原始资源文件的 `sha256`、`size_bytes` 与 `file_mtime_unix_nano` 以免重复哈希，并建立 `idx_cloud_sync_blob_caches_sha256`）。不改写历史迁移记录与既有业务表，仅追踪原始媒体资源而跳过派生本地播放副本；缺表、缺列或缺少索引拒绝 Ready。
+
+v39 `cloud-sync-team-space` 为 `cloud_sync_canvas_states` 追加非空文本列 `team_id`（`TEXT NOT NULL DEFAULT ''`），用于记录画布当前同步归属的云端空间（空串表示个人空间，非空为 Studio 团队公开 ID），并在桌面端切空间时严格隔离同步水位与冲突基线；既有个人空间同步记录自动保留 `team_id = ''`，不改写历史迁移记录与既有业务表；缺列拒绝 Ready。
 
 
 v13 `upload-reservation-witness` 追加 `user_upload_reservations`，以 `(user_id, identity)` 唯一索引记录未完成上传预留的日期和字节数。日额仍由 `user_daily_upload_usages` 记账，预留索引与日额增加在同一事务内完成。资源进入 READY 时与状态保存在同一事务清除索引并保留日额；进入 FAILED 或放弃时与状态保存在同一事务按索引金额和日期释放。FAILED 准入只把状态改成 PENDING，不退日额。未结算资源写成 READY 前必须持有见证，缺见证时再预留；残留 FAILED 若仍持有原见证则沿用，不二次扣额。已结算 READY 丢失物理文件时，恢复不重新预留；物理写入或最终保存失败保留原 READY 状态并返回错误，下一次恢复仍复用原资源身份及已消费额度。启动恢复：无对应资源则释放一次；PENDING 保留索引；FAILED 释放；READY 清索引且保留日额。删除 READY 资源只清索引，不把已计入日额当成孤儿退还。重复清理不再扣减其他上传的日额。分片会话文件不是配额账；查询失败时保留恢复证据并记录恢复错误。同一身份的进行中重复预留映射为上传进行中。

@@ -37,6 +37,20 @@ func RegisterCloudSyncRoutes(r *gin.RouterGroup, owners workspaceOwners, syncSvc
 		failService(c, err)
 	}
 
+	resolveTeamID := func(c *gin.Context, bodyTeamID string) string {
+		for _, candidate := range []string{
+			bodyTeamID,
+			c.Query("teamId"),
+			c.Query("team_id"),
+			c.GetHeader("X-BeefTV-Team-Id"),
+		} {
+			if trimmed := strings.TrimSpace(candidate); trimmed != "" {
+				return trimmed
+			}
+		}
+		return ""
+	}
+
 	r.GET("/cloud-sync/status", func(c *gin.Context) {
 		user, err := currentUser(c, owners)
 		if err != nil {
@@ -46,7 +60,7 @@ func RegisterCloudSyncRoutes(r *gin.RouterGroup, owners workspaceOwners, syncSvc
 		if unavailable(c) {
 			return
 		}
-		status, err := syncSvc.Status(c.Request.Context(), user.ID)
+		status, err := syncSvc.StatusForSpace(c.Request.Context(), user.ID, resolveTeamID(c, ""))
 		if err != nil {
 			failCloudSync(c, err)
 			return
@@ -77,7 +91,7 @@ func RegisterCloudSyncRoutes(r *gin.RouterGroup, owners workspaceOwners, syncSvc
 		if unavailable(c) {
 			return
 		}
-		items, err := syncSvc.ListCanvases(c.Request.Context(), user.ID)
+		items, err := syncSvc.ListCanvasesForSpace(c.Request.Context(), user.ID, resolveTeamID(c, ""))
 		if err != nil {
 			failCloudSync(c, err)
 			return
@@ -98,6 +112,7 @@ func RegisterCloudSyncRoutes(r *gin.RouterGroup, owners workspaceOwners, syncSvc
 		var req struct {
 			AutoResolve *bool  `json:"autoResolve"`
 			Summary     string `json:"summary"`
+			TeamID      string `json:"teamId"`
 		}
 		if c.Request.Body != nil && c.Request.ContentLength != 0 {
 			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, cloudSyncBodyCapJSON)
@@ -113,6 +128,7 @@ func RegisterCloudSyncRoutes(r *gin.RouterGroup, owners workspaceOwners, syncSvc
 		result, err := syncSvc.PushCanvas(c.Request.Context(), user.ID, c.Param("id"), cloudsync.PushOptions{
 			AutoResolve: autoResolve,
 			Summary:     req.Summary,
+			TeamID:      resolveTeamID(c, req.TeamID),
 		})
 		if err != nil {
 			failCloudSync(c, err)
@@ -131,7 +147,8 @@ func RegisterCloudSyncRoutes(r *gin.RouterGroup, owners workspaceOwners, syncSvc
 			return
 		}
 		var req struct {
-			ForceOverwrite bool `json:"forceOverwrite"`
+			ForceOverwrite bool   `json:"forceOverwrite"`
+			TeamID         string `json:"teamId"`
 		}
 		if c.Request.Body != nil && c.Request.ContentLength != 0 {
 			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, cloudSyncBodyCapJSON)
@@ -142,6 +159,7 @@ func RegisterCloudSyncRoutes(r *gin.RouterGroup, owners workspaceOwners, syncSvc
 		}
 		result, err := syncSvc.PullCanvas(c.Request.Context(), user.ID, c.Param("id"), cloudsync.PullOptions{
 			ForceOverwrite: req.ForceOverwrite,
+			TeamID:         resolveTeamID(c, req.TeamID),
 		})
 		if err != nil {
 			failCloudSync(c, err)
@@ -160,7 +178,7 @@ func RegisterCloudSyncRoutes(r *gin.RouterGroup, owners workspaceOwners, syncSvc
 			return
 		}
 		canvasID := strings.TrimSpace(c.Param("id"))
-		if err := syncSvc.DeleteCloudCanvas(c.Request.Context(), user.ID, canvasID); err != nil {
+		if err := syncSvc.DeleteCloudCanvasForSpace(c.Request.Context(), user.ID, canvasID, resolveTeamID(c, "")); err != nil {
 			failCloudSync(c, err)
 			return
 		}
@@ -184,7 +202,7 @@ func RegisterCloudSyncRoutes(r *gin.RouterGroup, owners workspaceOwners, syncSvc
 			}
 			limit = parsed
 		}
-		items, err := syncSvc.ListRevisions(c.Request.Context(), c.Param("id"), limit)
+		items, err := syncSvc.ListRevisionsForSpace(c.Request.Context(), c.Param("id"), limit, resolveTeamID(c, ""))
 		if err != nil {
 			failCloudSync(c, err)
 			return
@@ -207,7 +225,17 @@ func RegisterCloudSyncRoutes(r *gin.RouterGroup, owners workspaceOwners, syncSvc
 			fail(c, http.StatusBadRequest, kernel.BadAuthRequest("目标云端版本号无效"))
 			return
 		}
-		result, err := syncSvc.RestoreRevision(c.Request.Context(), user.ID, c.Param("id"), rev)
+		var req struct {
+			TeamID string `json:"teamId"`
+		}
+		if c.Request.Body != nil && c.Request.ContentLength != 0 {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, cloudSyncBodyCapJSON)
+			if bindErr := c.ShouldBindJSON(&req); bindErr != nil && !errors.Is(bindErr, io.EOF) {
+				fail(c, http.StatusBadRequest, kernel.BadAuthRequest("云同步恢复参数格式无效"))
+				return
+			}
+		}
+		result, err := syncSvc.RestoreRevisionForSpace(c.Request.Context(), user.ID, c.Param("id"), rev, resolveTeamID(c, req.TeamID))
 		if err != nil {
 			failCloudSync(c, err)
 			return
@@ -224,7 +252,17 @@ func RegisterCloudSyncRoutes(r *gin.RouterGroup, owners workspaceOwners, syncSvc
 		if unavailable(c) {
 			return
 		}
-		result, err := syncSvc.PurgeTrash(c.Request.Context(), user.ID)
+		var req struct {
+			TeamID string `json:"teamId"`
+		}
+		if c.Request.Body != nil && c.Request.ContentLength != 0 {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, cloudSyncBodyCapJSON)
+			if bindErr := c.ShouldBindJSON(&req); bindErr != nil && !errors.Is(bindErr, io.EOF) {
+				fail(c, http.StatusBadRequest, kernel.BadAuthRequest("云同步清理回收站参数格式无效"))
+				return
+			}
+		}
+		result, err := syncSvc.PurgeTrashForSpace(c.Request.Context(), user.ID, resolveTeamID(c, req.TeamID))
 		if err != nil {
 			failCloudSync(c, err)
 			return

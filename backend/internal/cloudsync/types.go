@@ -20,10 +20,13 @@ const (
 	SyncStateLocalOnly = "local_only"
 	SyncStateCloudOnly = "cloud_only"
 
-	ReasonNotConnected     = "cloud_sync_not_connected"
-	ReasonRevisionConflict = "sync_revision_conflict"
-	ReasonIntegrityFailed  = "sync_integrity_failed"
-	ReasonQuotaExceeded    = "sync_quota_exceeded"
+	ReasonNotConnected               = "cloud_sync_not_connected"
+	ReasonRevisionConflict           = "sync_revision_conflict"
+	ReasonIntegrityFailed            = "sync_integrity_failed"
+	ReasonQuotaExceeded              = "sync_quota_exceeded"
+	ReasonMemberStorageQuotaExceeded = "sync_member_storage_quota_exceeded"
+	ReasonDownloadQuotaExceeded      = "sync_download_quota_exceeded"
+	ReasonMembershipExpired          = "sync_membership_expired"
 )
 
 // CanvasApplier routes all local canvas/drawing/snapshot writes through the
@@ -134,6 +137,13 @@ type Credential struct {
 	Origin      string
 	APIKey      string
 	AccountName string
+	TeamID      string
+}
+
+// WithTeam returns a shallow copy scoped to a specific team space ("" = personal).
+func (c Credential) WithTeam(teamID string) Credential {
+	c.TeamID = strings.TrimSpace(teamID)
+	return c
 }
 
 // CredentialProvider resolves active cloud sync credentials.
@@ -190,24 +200,59 @@ func (p *BeefTVCredentialProvider) ResolveCloudSyncCredential() (Credential, err
 	}, nil
 }
 
+// SyncSpaceSummary describes one accessible personal or team cloud sync space.
+type SyncSpaceSummary struct {
+	SpaceType                 string `json:"space_type"`
+	TeamID                    string `json:"team_id"`
+	Name                      string `json:"name"`
+	Role                      string `json:"role"`
+	PlanCode                  string `json:"plan_code"`
+	PlanName                  string `json:"plan_name"`
+	PlanStatus                string `json:"plan_status"`
+	QuotaBytes                int64  `json:"quota_bytes"`
+	UsedBytes                 int64  `json:"used_bytes"`
+	MemberStorageLimitBytes   int64  `json:"member_storage_limit_bytes,omitempty"`
+	MemberStorageUsedBytes    int64  `json:"member_storage_used_bytes,omitempty"`
+	MonthlyDownloadLimitBytes int64  `json:"monthly_download_limit_bytes"`
+	MonthlyDownloadUsedBytes  int64  `json:"monthly_download_used_bytes"`
+	CanvasCount               int64  `json:"canvas_count"`
+	CanWrite                  bool   `json:"can_write"`
+	CanPurgeTrash             bool   `json:"can_purge_trash"`
+}
+
 // SyncStatus combines remote /v1/beeftv/sync/status with local state counts.
 type SyncStatus struct {
-	Connected        bool     `json:"connected"`
-	Enabled          bool     `json:"enabled"`
-	UserID           FlexID   `json:"user_id"`
-	Username         string   `json:"username"`
-	QuotaBytes       int64    `json:"quota_bytes"`
-	UsedBytes        int64    `json:"used_bytes"`
-	PendingBytes     int64    `json:"pending_bytes"`
-	RemainingBytes   int64    `json:"remaining_bytes"`
-	MaxBlobBytes     int64    `json:"max_blob_bytes"`
-	BlobCount           int      `json:"blob_count"`
-	CanvasCount         int      `json:"canvas_count"`
-	TrashCanvasCount    int      `json:"trash_canvas_count"`
-	TrashRetentionHours int      `json:"trash_retention_hours"`
-	ServerTime          FlexTime `json:"server_time,omitempty"`
-	DeviceName          string   `json:"device_name"`
-	LocalSyncedCount    int      `json:"local_synced_count"`
+	Connected                 bool               `json:"connected"`
+	Enabled                   bool               `json:"enabled"`
+	UserID                    FlexID             `json:"user_id"`
+	Username                  string             `json:"username"`
+	SpaceType                 string             `json:"space_type,omitempty"`
+	TeamID                    string             `json:"team_id,omitempty"`
+	SpaceName                 string             `json:"space_name,omitempty"`
+	Role                      string             `json:"role,omitempty"`
+	PlanCode                  string             `json:"plan_code,omitempty"`
+	PlanName                  string             `json:"plan_name,omitempty"`
+	PlanStatus                string             `json:"plan_status,omitempty"`
+	QuotaBytes                int64              `json:"quota_bytes"`
+	UsedBytes                 int64              `json:"used_bytes"`
+	PendingBytes              int64              `json:"pending_bytes"`
+	RemainingBytes            int64              `json:"remaining_bytes"`
+	MemberStorageLimitBytes   int64              `json:"member_storage_limit_bytes,omitempty"`
+	MemberStorageUsedBytes    int64              `json:"member_storage_used_bytes,omitempty"`
+	MonthlyDownloadLimitBytes int64              `json:"monthly_download_limit_bytes,omitempty"`
+	MonthlyDownloadUsedBytes  int64              `json:"monthly_download_used_bytes,omitempty"`
+	UsageMonth                string             `json:"usage_month,omitempty"`
+	CanWrite                  *bool              `json:"can_write,omitempty"`
+	CanPurgeTrash             *bool              `json:"can_purge_trash,omitempty"`
+	MaxBlobBytes              int64              `json:"max_blob_bytes"`
+	BlobCount                 int                `json:"blob_count"`
+	CanvasCount               int                `json:"canvas_count"`
+	TrashCanvasCount          int                `json:"trash_canvas_count"`
+	TrashRetentionHours       int                `json:"trash_retention_hours"`
+	ServerTime                FlexTime           `json:"server_time,omitempty"`
+	DeviceName                string             `json:"device_name"`
+	LocalSyncedCount          int                `json:"local_synced_count"`
+	Spaces                    []SyncSpaceSummary `json:"spaces,omitempty"`
 }
 
 type TrashPurgeResult struct {
@@ -431,6 +476,9 @@ type MergedCanvasItem struct {
 	LastDeviceName     string     `json:"lastDeviceName,omitempty"`
 	ResourceCount      int        `json:"resourceCount"`
 	LastError          string     `json:"lastError,omitempty"`
+	TeamID             string     `json:"teamId,omitempty"`
+	SyncedElsewhere    bool       `json:"syncedElsewhere,omitempty"`
+	SyncedTeamID       string     `json:"syncedTeamId,omitempty"`
 }
 
 type ConflictNodeInfo struct {
@@ -446,6 +494,7 @@ type PushOptions struct {
 	AutoResolve bool   `json:"autoResolve"`
 	Summary     string `json:"summary,omitempty"`
 	ActorLabel  string `json:"actorLabel,omitempty"`
+	TeamID      string `json:"teamId,omitempty"`
 }
 
 type PushResult struct {
@@ -465,6 +514,7 @@ type PushResult struct {
 type PullOptions struct {
 	ForceOverwrite bool   `json:"forceOverwrite"`
 	ActorLabel     string `json:"actorLabel,omitempty"`
+	TeamID         string `json:"teamId,omitempty"`
 }
 
 type PullResult struct {

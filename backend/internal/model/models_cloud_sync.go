@@ -5,9 +5,10 @@ import "time"
 // CloudSyncCanvasState tracks per-canvas cloud sync watermarks and the last
 // synced payload snapshot used as the 3-way merge base on conflict.
 type CloudSyncCanvasState struct {
-	CanvasID              string     `json:"canvasId" gorm:"primaryKey;size:80"`
-	UserID                string     `json:"userId" gorm:"size:36;index:idx_cloud_sync_canvas_states_user"`
-	SyncEnabled           bool       `json:"syncEnabled" gorm:"not null;default:false"`
+	CanvasID               string     `json:"canvasId" gorm:"primaryKey;size:80"`
+	UserID                 string     `json:"userId" gorm:"size:36;index:idx_cloud_sync_canvas_states_user"`
+	TeamID                 string     `json:"teamId,omitempty" gorm:"size:32;not null;default:''"`
+	SyncEnabled            bool       `json:"syncEnabled" gorm:"not null;default:false"`
 	LastSyncedCloudRev    int64      `json:"lastSyncedCloudRev" gorm:"not null;default:0"`
 	LastSyncedLocalRev    int64      `json:"lastSyncedLocalRev" gorm:"not null;default:0"`
 	LastSyncedContentHash  string     `json:"lastSyncedContentHash" gorm:"size:64;not null;default:''"`

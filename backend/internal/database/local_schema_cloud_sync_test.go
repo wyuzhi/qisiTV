@@ -124,3 +124,70 @@ func TestV37WorkspaceCloudSyncMigrationCreatesTablesAndPreservesLedger(t *testin
 		t.Fatal("v38 missing cloud_sync_canvas_states accepted")
 	}
 }
+
+func TestV38ToV39CloudSyncTeamSpaceMigration(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "v38-upgrade.sqlite")
+	db, err := gorm.Open(sqlite.Open(file), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlDB.Close()
+
+	if err := MigrateLocalSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an existing v38 database before team_id existed.
+	if err := db.Exec("DELETE FROM local_schema_migrations WHERE version >= 39").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("DROP TABLE cloud_sync_canvas_states").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE TABLE cloud_sync_canvas_states (
+		canvas_id TEXT PRIMARY KEY,
+		user_id TEXT,
+		sync_enabled INTEGER NOT NULL DEFAULT 0,
+		last_synced_cloud_rev INTEGER NOT NULL DEFAULT 0,
+		last_synced_local_rev INTEGER NOT NULL DEFAULT 0,
+		last_synced_content_hash TEXT NOT NULL DEFAULT '',
+		last_synced_payload_json TEXT NOT NULL DEFAULT '',
+		last_synced_drawings_json TEXT NOT NULL DEFAULT '',
+		last_synced_at DATETIME,
+		last_error TEXT NOT NULL DEFAULT '',
+		updated_at DATETIME
+	)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`CREATE INDEX idx_cloud_sync_canvas_states_user ON cloud_sync_canvas_states (user_id)`).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec(`INSERT INTO cloud_sync_canvas_states (canvas_id, user_id, sync_enabled, last_synced_cloud_rev) VALUES ('c-legacy', 'u-1', 1, 4)`).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	if err := MigrateLocalSchema(db); err != nil {
+		t.Fatalf("upgrade v38->v39 failed: %v", err)
+	}
+	if err := RequireLocalSchema(db); err != nil {
+		t.Fatalf("RequireLocalSchema after v39 failed: %v", err)
+	}
+	var st model.CloudSyncCanvasState
+	if err := db.First(&st, "canvas_id = ?", "c-legacy").Error; err != nil {
+		t.Fatalf("load legacy row after v39: %v", err)
+	}
+	if st.TeamID != "" || st.LastSyncedCloudRev != 4 {
+		t.Fatalf("unexpected migrated row: %+v", st)
+	}
+
+	// Missing team_id column on v39 must fail RequireLocalSchema.
+	if err := db.Exec("ALTER TABLE cloud_sync_canvas_states DROP COLUMN team_id").Error; err != nil {
+		t.Fatalf("drop team_id: %v", err)
+	}
+	if err := RequireLocalSchema(db); err == nil {
+		t.Fatal("v39 missing cloud_sync_canvas_states.team_id accepted")
+	}
+}

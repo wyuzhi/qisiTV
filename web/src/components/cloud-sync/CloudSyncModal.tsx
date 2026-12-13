@@ -23,6 +23,7 @@ import { CloudSyncListLoading, CloudSyncProgress } from "./CloudSyncProgress";
 import { CloudSyncQuotaCard } from "./CloudSyncQuotaCard";
 import { CloudSyncCanvasList, formatSyncTime, stateBadgeStyle } from "./CloudSyncCanvasList";
 import { groupCloudSyncCanvases, type CloudSyncProjectGroup } from "./cloud-sync-project-groups";
+import { ApiError } from "@/services/api/request";
 import {
     cloudSyncStateMeta,
     deleteCloudSyncCanvas,
@@ -57,6 +58,31 @@ type CloudSyncModalProps = {
     onCanvasUpdated?: (canvasId: string) => void;
 };
 
+const CLOUD_SYNC_SPACE_STORAGE_PREFIX = "beeftv:cloud-sync-space:";
+
+function readStoredTeamId(accountKey: string): string {
+    if (!accountKey || typeof window === "undefined") return "";
+    try {
+        return window.localStorage.getItem(`${CLOUD_SYNC_SPACE_STORAGE_PREFIX}${accountKey}`)?.trim() || "";
+    } catch {
+        return "";
+    }
+}
+
+function writeStoredTeamId(accountKey: string, teamId: string): void {
+    if (!accountKey || typeof window === "undefined") return;
+    try {
+        const key = `${CLOUD_SYNC_SPACE_STORAGE_PREFIX}${accountKey}`;
+        if (teamId) {
+            window.localStorage.setItem(key, teamId);
+        } else {
+            window.localStorage.removeItem(key);
+        }
+    } catch {
+        // Ignore storage quota / private mode errors.
+    }
+}
+
 export function CloudSyncModal({
     open,
     canvasId,
@@ -66,6 +92,7 @@ export function CloudSyncModal({
 }: CloudSyncModalProps) {
     const { message } = App.useApp();
     const accountKey = useCloudSyncAccountKey();
+    const [selectedTeamId, setSelectedTeamId] = useState<string>(() => readStoredTeamId(accountKey));
     const [loading, setLoading] = useState(false);
     const [loadError, setLoadError] = useState("");
     const [status, setStatus] = useState<CloudSyncStatus | null>(null);
@@ -82,15 +109,29 @@ export function CloudSyncModal({
 
     const mountedRef = useRef(true);
     const openRef = useRef(open);
+    const selectedTeamIdRef = useRef(selectedTeamId);
     const busyRef = useRef(false);
+    const refreshAbortRef = useRef<AbortController | null>(null);
     const opAbortRef = useRef<AbortController | null>(null);
     const loadSeqRef = useRef(0);
     const revisionSeqRef = useRef(0);
 
     useEffect(() => {
+        selectedTeamIdRef.current = selectedTeamId;
+    }, [selectedTeamId]);
+
+    useEffect(() => {
+        const saved = readStoredTeamId(accountKey);
+        selectedTeamIdRef.current = saved;
+        setSelectedTeamId(saved);
+    }, [accountKey]);
+
+    useEffect(() => {
         mountedRef.current = true;
         return () => {
             mountedRef.current = false;
+            refreshAbortRef.current?.abort();
+            refreshAbortRef.current = null;
             opAbortRef.current?.abort();
             opAbortRef.current = null;
         };
@@ -98,15 +139,60 @@ export function CloudSyncModal({
 
     useEffect(() => {
         openRef.current = open;
+        if (!open) {
+            refreshAbortRef.current?.abort();
+            refreshAbortRef.current = null;
+        }
     }, [open]);
 
-    const refreshAll = useCallback(async (signal?: AbortSignal) => {
+    const isSpaceAccessMissingError = (err: unknown): boolean => {
+        if (!(err instanceof ApiError)) return false;
+        const code = err.status ?? err.code;
+        return code === 403 || code === 404;
+    };
+
+    const refreshAll = useCallback(async (overrideTeamId?: string) => {
+        refreshAbortRef.current?.abort();
+        const controller = new AbortController();
+        refreshAbortRef.current = controller;
         const seq = ++loadSeqRef.current;
+        const targetTeamId = overrideTeamId !== undefined ? overrideTeamId : selectedTeamIdRef.current;
         setLoading(true);
         setLoadError("");
         try {
-            const st = await getCloudSyncStatus(signal);
-            if (!mountedRef.current || !openRef.current || seq !== loadSeqRef.current) return;
+            let activeTeamId = targetTeamId;
+            let st: CloudSyncStatus;
+            try {
+                st = await getCloudSyncStatus(controller.signal, activeTeamId || undefined);
+            } catch (err) {
+                if (controller.signal.aborted || !mountedRef.current || !openRef.current || seq !== loadSeqRef.current) {
+                    return;
+                }
+                if (activeTeamId && isSpaceAccessMissingError(err)) {
+                    activeTeamId = "";
+                    selectedTeamIdRef.current = "";
+                    setSelectedTeamId("");
+                    writeStoredTeamId(accountKey, "");
+                    st = await getCloudSyncStatus(controller.signal);
+                } else {
+                    throw err;
+                }
+            }
+            if (controller.signal.aborted || !mountedRef.current || !openRef.current || seq !== loadSeqRef.current) return;
+            if (
+                activeTeamId
+                && st.connected
+                && st.enabled
+                && Array.isArray(st.spaces)
+                && !st.spaces.some((s) => (s.team_id || "") === activeTeamId)
+            ) {
+                activeTeamId = "";
+                selectedTeamIdRef.current = "";
+                setSelectedTeamId("");
+                writeStoredTeamId(accountKey, "");
+                st = await getCloudSyncStatus(controller.signal);
+                if (controller.signal.aborted || !mountedRef.current || !openRef.current || seq !== loadSeqRef.current) return;
+            }
             setStatus(st);
             if ((st.trash_canvas_count ?? 0) === 0) {
                 setConfirmPurgeTrash(false);
@@ -115,28 +201,33 @@ export function CloudSyncModal({
                 setCanvases([]);
                 return;
             }
-            const list = await listCloudSyncCanvases(signal);
-            if (!mountedRef.current || !openRef.current || seq !== loadSeqRef.current) return;
+            const list = await listCloudSyncCanvases(controller.signal, activeTeamId || undefined);
+            if (controller.signal.aborted || !mountedRef.current || !openRef.current || seq !== loadSeqRef.current) return;
             setCanvases(list);
-            publishCloudSyncCanvasesSnapshot(list, accountKey);
+            if (!activeTeamId) {
+                publishCloudSyncCanvasesSnapshot(list, accountKey);
+            }
         } catch (error) {
-            if (error instanceof DOMException && error.name === "AbortError") return;
+            if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) return;
             if (!mountedRef.current || !openRef.current || seq !== loadSeqRef.current) return;
             setLoadError(error instanceof Error ? error.message : "读取云同步状态失败，请重试");
         } finally {
+            if (refreshAbortRef.current === controller) {
+                refreshAbortRef.current = null;
+            }
             if (mountedRef.current && seq === loadSeqRef.current) {
                 setLoading(false);
             }
         }
     }, [accountKey]);
 
-    const loadRevisions = useCallback(async (targetId: string, signal?: AbortSignal) => {
+    const loadRevisions = useCallback(async (targetId: string, signal?: AbortSignal, teamId?: string) => {
         const seq = ++revisionSeqRef.current;
         setRevisionsLoading(true);
         setRevisionsError("");
         setConfirmRestoreRev(null);
         try {
-            const items = await listCloudSyncRevisions(targetId, 20, signal);
+            const items = await listCloudSyncRevisions(targetId, 20, signal, teamId || undefined);
             if (!mountedRef.current || !openRef.current || seq !== revisionSeqRef.current) return;
             setRevisions(items);
         } catch (error) {
@@ -151,17 +242,35 @@ export function CloudSyncModal({
         }
     }, []);
 
-    useEffect(() => {
-        if (!open) return;
-        const controller = new AbortController();
+    const handleSelectTeamId = useCallback((nextTeamId: string) => {
+        if (busyRef.current) return;
+        selectedTeamIdRef.current = nextTeamId;
+        setSelectedTeamId(nextTeamId);
+        writeStoredTeamId(accountKey, nextTeamId);
+        setCanvases([]);
         setActiveRevisionCanvasId(canvasId ?? null);
         setConfirmRestoreRev(null);
         setConfirmDeleteCanvasId(null);
         setConfirmPurgeTrash(false);
         setRevisions([]);
         setRevisionsError("");
-        void refreshAll(controller.signal);
-        return () => controller.abort();
+        setLoadError("");
+        void refreshAll(nextTeamId);
+    }, [accountKey, canvasId, refreshAll]);
+
+    useEffect(() => {
+        if (!open) return;
+        setActiveRevisionCanvasId(canvasId ?? null);
+        setConfirmRestoreRev(null);
+        setConfirmDeleteCanvasId(null);
+        setConfirmPurgeTrash(false);
+        setRevisions([]);
+        setRevisionsError("");
+        void refreshAll();
+        return () => {
+            refreshAbortRef.current?.abort();
+            refreshAbortRef.current = null;
+        };
     }, [open, canvasId, refreshAll]);
 
     const currentCanvas = useMemo(
@@ -169,7 +278,11 @@ export function CloudSyncModal({
         [canvasId, canvases],
     );
 
-    const syncReady = Boolean(status?.connected && status?.enabled);
+    const spaceReady = Boolean(
+        status
+        && (!status.connected || !status.enabled || (status.team_id || "") === selectedTeamId),
+    );
+    const syncReady = Boolean(spaceReady && status?.connected && status?.enabled);
 
     useEffect(() => {
         if (!open || !syncReady || !activeRevisionCanvasId) {
@@ -184,9 +297,9 @@ export function CloudSyncModal({
             return;
         }
         const controller = new AbortController();
-        void loadRevisions(activeRevisionCanvasId, controller.signal);
+        void loadRevisions(activeRevisionCanvasId, controller.signal, selectedTeamId);
         return () => controller.abort();
-    }, [open, syncReady, activeRevisionCanvasId, canvases, loadRevisions]);
+    }, [open, syncReady, activeRevisionCanvasId, canvases, selectedTeamId, loadRevisions]);
 
     const flushPendingLocalEdits = useCallback(async () => {
         await flushLocalWorkspace();
@@ -234,7 +347,11 @@ export function CloudSyncModal({
         setBusyKey(`push:${targetId}`);
         try {
             await flushPendingLocalEdits();
-            const res = await pushCloudSyncCanvas(targetId, { autoResolve: true, signal: controller.signal });
+            const res = await pushCloudSyncCanvas(targetId, {
+                autoResolve: true,
+                teamId: selectedTeamIdRef.current || undefined,
+                signal: controller.signal,
+            });
             if (!mountedRef.current) return;
             if (res.conflictCount > 0) {
                 message.warning(
@@ -273,7 +390,10 @@ export function CloudSyncModal({
         setBusyKey(`pull:${targetId}`);
         try {
             await flushPendingLocalEdits();
-            const res = await pullCloudSyncCanvas(targetId, { signal: controller.signal });
+            const res = await pullCloudSyncCanvas(targetId, {
+                teamId: selectedTeamIdRef.current || undefined,
+                signal: controller.signal,
+            });
             await syncLocalCanvasView(targetId);
             if (!mountedRef.current) return;
             if (res.conflictCount > 0) {
@@ -307,7 +427,7 @@ export function CloudSyncModal({
         setBusyKey(`restore:${targetId}:${rev}`);
         try {
             await flushPendingLocalEdits();
-            const res = await restoreCloudSyncRevision(targetId, rev);
+            const res = await restoreCloudSyncRevision(targetId, rev, selectedTeamIdRef.current || undefined);
             await syncLocalCanvasView(targetId);
             if (!mountedRef.current) return;
             setConfirmRestoreRev(null);
@@ -328,7 +448,7 @@ export function CloudSyncModal({
         busyRef.current = true;
         setBusyKey(`delete:${targetId}`);
         try {
-            await deleteCloudSyncCanvas(targetId);
+            await deleteCloudSyncCanvas(targetId, selectedTeamIdRef.current || undefined);
             if (!mountedRef.current) return;
             setConfirmDeleteCanvasId(null);
             message.success("已移除云端副本（本地画布不受影响）");
@@ -348,7 +468,7 @@ export function CloudSyncModal({
         busyRef.current = true;
         setBusyKey("purge-trash");
         try {
-            const res = await purgeCloudSyncTrash();
+            const res = await purgeCloudSyncTrash(undefined, selectedTeamIdRef.current || undefined);
             if (!mountedRef.current) return;
             setConfirmPurgeTrash(false);
             if (res.freed_bytes > 0) {
@@ -393,7 +513,11 @@ export function CloudSyncModal({
                     break;
                 }
                 try {
-                    const res = await pushCloudSyncCanvas(targetId, { autoResolve: true, signal: controller.signal });
+                    const res = await pushCloudSyncCanvas(targetId, {
+                        autoResolve: true,
+                        teamId: selectedTeamIdRef.current || undefined,
+                        signal: controller.signal,
+                    });
                     succeeded += 1;
                     uploadedBlobs += res.uploadedBlobs;
                     conflictCount += res.conflictCount;
@@ -462,7 +586,10 @@ export function CloudSyncModal({
                     break;
                 }
                 try {
-                    const res = await pullCloudSyncCanvas(targetId, { signal: controller.signal });
+                    const res = await pullCloudSyncCanvas(targetId, {
+                        teamId: selectedTeamIdRef.current || undefined,
+                        signal: controller.signal,
+                    });
                     succeeded += 1;
                     downloadedBlobs += res.downloadedBlobs;
                     conflictCount += res.conflictCount;
@@ -521,6 +648,7 @@ export function CloudSyncModal({
         };
     }, [canvases, canvasId]);
     const hasListContent = projectGroups.length > 0 || ungrouped.length > 0;
+    const canWrite = status?.can_write !== false;
     const currentConfirmingDelete = Boolean(canvasId && confirmDeleteCanvasId === canvasId);
     const currentDeleting = Boolean(canvasId && busyKey === `delete:${canvasId}`);
     const canCancelTransfer = Boolean(
@@ -568,7 +696,10 @@ export function CloudSyncModal({
 
                 <CloudSyncQuotaCard
                     loading={loading}
+                    spaceReady={spaceReady}
                     status={status}
+                    selectedTeamId={selectedTeamId}
+                    onSelectTeamId={handleSelectTeamId}
                     busyKey={busyKey}
                     confirmPurgeTrash={confirmPurgeTrash}
                     onRequestPurgeTrash={() => setConfirmPurgeTrash(true)}
@@ -616,6 +747,14 @@ export function CloudSyncModal({
                                             </span>
                                         );
                                     })() : null}
+                                    {currentCanvas?.syncedElsewhere && currentCanvas.syncState === "local_only" ? (
+                                        <span
+                                            className="inline-flex items-center rounded px-1.5 py-0.5 text-xs"
+                                            style={stateBadgeStyle("neutral")}
+                                        >
+                                            已在其他空间同步
+                                        </span>
+                                    ) : null}
                                 </div>
                                 <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums" style={{ color: "var(--user-ink-muted)" }}>
                                     {currentCanvas?.localRevision ? <span>本地 v{currentCanvas.localRevision}</span> : null}
@@ -634,7 +773,7 @@ export function CloudSyncModal({
                                     type="primary"
                                     size="small"
                                     icon={<CloudUpload className="size-3.5" aria-hidden="true" />}
-                                    disabled={Boolean(busyKey)}
+                                    disabled={!canWrite || Boolean(busyKey)}
                                     loading={busyKey === `push:${canvasId}`}
                                     onClick={() => void handlePush(canvasId)}
                                 >
@@ -671,7 +810,7 @@ export function CloudSyncModal({
                                             type="text"
                                             icon={<Trash2 className="size-3.5" aria-hidden="true" />}
                                             aria-label="移除当前画布的云端副本"
-                                            disabled={Boolean(busyKey)}
+                                            disabled={!canWrite || Boolean(busyKey)}
                                             onClick={() => setConfirmDeleteCanvasId(canvasId)}
                                         />
                                     )
@@ -771,7 +910,7 @@ export function CloudSyncModal({
                                                     <Button
                                                         size="small"
                                                         icon={<RotateCcw className="size-3.5" aria-hidden="true" />}
-                                                        disabled={Boolean(busyKey)}
+                                                        disabled={!canWrite || Boolean(busyKey)}
                                                         onClick={() => setConfirmRestoreRev(rev.cloud_revision)}
                                                     >
                                                         恢复此版本
@@ -797,6 +936,7 @@ export function CloudSyncModal({
                             projectGroups={projectGroups}
                             ungrouped={ungrouped}
                             currentCanvasId={canvasId}
+                            canWrite={canWrite}
                             busyKey={busyKey}
                             activeRevisionCanvasId={activeRevisionCanvasId}
                             confirmDeleteCanvasId={confirmDeleteCanvasId}

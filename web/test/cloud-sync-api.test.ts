@@ -5,7 +5,14 @@ import {
     resetCloudSyncAvailabilityCache,
     resolveCloudSyncAvailability,
 } from "../src/components/cloud-sync/use-cloud-sync-available";
-import { cloudSyncStateMeta, formatCloudSyncBytes, type CloudSyncState, type CloudSyncStatus } from "../src/services/api/cloud-sync";
+import {
+    cloudSyncStateMeta,
+    formatCloudSyncBytes,
+    resolveCloudSyncSpaceBadge,
+    shouldShowCloudSyncSpaceSwitcher,
+    type CloudSyncState,
+    type CloudSyncStatus,
+} from "../src/services/api/cloud-sync";
 
 function makeStatus(overrides: Partial<CloudSyncStatus> = {}): CloudSyncStatus {
     return {
@@ -93,5 +100,77 @@ describe("cloud-sync formatting and status helpers", () => {
             throw new Error("network blink");
         }, now)).toBe(false);
         expect(getCachedCloudSyncAvailability("u1:refA", now)).toBeNull();
+    });
+
+    it("hides space switcher for solo users and reveals it only when >=2 spaces exist", () => {
+        expect(shouldShowCloudSyncSpaceSwitcher(null)).toBe(false);
+        expect(shouldShowCloudSyncSpaceSwitcher(makeStatus({ spaces: [] }))).toBe(false);
+        expect(
+            shouldShowCloudSyncSpaceSwitcher(
+                makeStatus({
+                    spaces: [
+                        {
+                            space_type: "personal",
+                            team_id: "",
+                            name: "个人空间",
+                            plan_code: "free",
+                            plan_name: "Free",
+                            plan_status: "active",
+                            quota_bytes: 1024 ** 3,
+                            used_bytes: 0,
+                            monthly_download_limit_bytes: 5 * 1024 ** 3,
+                            monthly_download_used_bytes: 0,
+                            canvas_count: 1,
+                            can_write: true,
+                            can_purge_trash: true,
+                        },
+                    ],
+                }),
+            ),
+        ).toBe(false);
+        expect(
+            shouldShowCloudSyncSpaceSwitcher(
+                makeStatus({
+                    spaces: [
+                        {
+                            space_type: "personal",
+                            team_id: "",
+                            name: "个人空间",
+                            plan_code: "pro",
+                            plan_name: "Pro",
+                            plan_status: "active",
+                            quota_bytes: 50 * 1024 ** 3,
+                            used_bytes: 0,
+                            monthly_download_limit_bytes: 100 * 1024 ** 3,
+                            monthly_download_used_bytes: 0,
+                            canvas_count: 2,
+                            can_write: true,
+                            can_purge_trash: true,
+                        },
+                        {
+                            space_type: "team",
+                            team_id: "team_abc",
+                            name: "Studio 创作组",
+                            plan_code: "studio",
+                            plan_name: "Studio",
+                            plan_status: "active",
+                            quota_bytes: 200 * 1024 ** 3,
+                            used_bytes: 1024 ** 3,
+                            monthly_download_limit_bytes: 1024 ** 4,
+                            monthly_download_used_bytes: 0,
+                            canvas_count: 4,
+                            can_write: true,
+                            can_purge_trash: true,
+                        },
+                    ],
+                }),
+            ),
+        ).toBe(true);
+    });
+
+    it("formats personal and team plan badges clearly", () => {
+        expect(resolveCloudSyncSpaceBadge(makeStatus({ space_type: "personal", plan_code: "pro" }))).toBe("Pro · 个人空间");
+        expect(resolveCloudSyncSpaceBadge(makeStatus({ space_type: "team", plan_code: "studio" }))).toBe("Studio · 团队空间");
+        expect(resolveCloudSyncSpaceBadge(makeStatus({}))).toBe("个人多设备同步");
     });
 });
