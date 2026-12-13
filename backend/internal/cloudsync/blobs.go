@@ -12,12 +12,14 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"infinite-canvas/backend/internal/assets"
 	"infinite-canvas/backend/internal/kernel"
 	"infinite-canvas/backend/internal/model"
 
+	"golang.org/x/sync/errgroup"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -289,16 +291,25 @@ func (s *Service) uploadMissingBlobs(ctx context.Context, cred Credential, prepa
 	}
 	bySHA := make(map[string]preparedLocalBlob, len(prepared))
 	order := make([]string, 0, len(prepared))
+	var totalBytes int64
 	for _, item := range prepared {
 		if _, exists := bySHA[item.Ref.SHA256]; !exists {
 			bySHA[item.Ref.SHA256] = item
 			order = append(order, item.Ref.SHA256)
+			totalBytes += item.Ref.SizeBytes
 		}
 	}
+	s.progress.begin("push", len(order), totalBytes)
+	defer s.progress.end()
+
+	concurrency := s.transferConcurrency()
+	// Presign in small groups so a link is used soon after it is minted, even
+	// when the connection is slow. Every group still keeps all workers busy.
+	chunk := min(blobBatchSize, max(concurrency*2, 10))
 
 	var uploadedSHAs []string
-	for start := 0; start < len(order); start += blobBatchSize {
-		end := min(start+blobBatchSize, len(order))
+	for start := 0; start < len(order); start += chunk {
+		end := min(start+chunk, len(order))
 		batchOrder := order[start:end]
 		batch := make([]PresignUploadItem, 0, len(batchOrder))
 		for _, sha := range batchOrder {
@@ -320,6 +331,11 @@ func (s *Service) uploadMissingBlobs(ctx context.Context, cred Credential, prepa
 				respBySHA[sha] = item
 			}
 		}
+		type uploadJob struct {
+			sha  string
+			item PresignUploadResultItem
+		}
+		jobs := make([]uploadJob, 0, len(batchOrder))
 		// Require complete coverage: every requested SHA must be accounted for.
 		for _, sha := range batchOrder {
 			item, ok := respBySHA[sha]
@@ -331,6 +347,7 @@ func (s *Service) uploadMissingBlobs(ctx context.Context, cred Credential, prepa
 			}
 			if item.Exists {
 				reused++
+				s.progress.blobDone(bySHA[sha].Ref.SizeBytes)
 				continue
 			}
 			if strings.TrimSpace(item.UploadURL) == "" {
@@ -339,18 +356,37 @@ func (s *Service) uploadMissingBlobs(ctx context.Context, cred Credential, prepa
 					fmt.Sprintf("云端未返回素材 %s 的上传地址，已中止上传", sha[:12]),
 				)
 			}
-			localItem := bySHA[sha]
-			file, openErr := s.fileStore.Open(localItem.Resource.ObjectKey)
-			if openErr != nil {
-				return uploaded, reused, fmt.Errorf("打开本地素材 %s 失败: %w", localItem.Resource.ID, openErr)
+			jobs = append(jobs, uploadJob{sha: sha, item: item})
+		}
+
+		done := make([]bool, len(jobs))
+		group, groupCtx := errgroup.WithContext(ctx)
+		group.SetLimit(concurrency)
+		for idx, job := range jobs {
+			group.Go(func() error {
+				localItem := bySHA[job.sha]
+				file, openErr := s.fileStore.Open(localItem.Resource.ObjectKey)
+				if openErr != nil {
+					return fmt.Errorf("打开本地素材 %s 失败: %w", localItem.Resource.ID, openErr)
+				}
+				defer file.Close()
+				if upErr := s.client.UploadBlobProgress(groupCtx, job.item.UploadURL, job.item.Headers, file, localItem.Ref.SizeBytes, localItem.Ref.MimeType, s.progress.addBytes); upErr != nil {
+					return upErr
+				}
+				done[idx] = true
+				s.progress.blobDone(0)
+				return nil
+			})
+		}
+		waitErr := group.Wait()
+		for idx, job := range jobs {
+			if done[idx] {
+				uploaded++
+				uploadedSHAs = append(uploadedSHAs, job.sha)
 			}
-			upErr := s.client.UploadBlob(ctx, item.UploadURL, item.Headers, file, localItem.Ref.SizeBytes, localItem.Ref.MimeType)
-			_ = file.Close()
-			if upErr != nil {
-				return uploaded, reused, upErr
-			}
-			uploaded++
-			uploadedSHAs = append(uploadedSHAs, sha)
+		}
+		if waitErr != nil {
+			return uploaded, reused, waitErr
 		}
 	}
 
@@ -442,37 +478,63 @@ func (s *Service) ensureRemoteResourcesLocal(ctx context.Context, cred Credentia
 		return 0, reused, nil
 	}
 
-	for start := 0; start < len(missingOrder); start += blobBatchSize {
-		end := min(start+blobBatchSize, len(missingOrder))
+	var totalBytes int64
+	for _, sha := range missingOrder {
+		totalBytes += needDownloadBySHA[sha][0].SizeBytes
+	}
+	s.progress.begin("pull", len(missingOrder), totalBytes)
+	defer s.progress.end()
+
+	concurrency := s.transferConcurrency()
+	chunk := min(blobBatchSize, max(concurrency*2, 10))
+	var downloadedCount atomic.Int64
+	for start := 0; start < len(missingOrder); start += chunk {
+		end := min(start+chunk, len(missingOrder))
 		batchSHAs := missingOrder[start:end]
 		resp, err := s.client.PresignDownload(ctx, cred, batchSHAs)
 		if err != nil {
-			return downloaded, reused, err
+			return int(downloadedCount.Load()), reused, err
 		}
 		if len(resp.Missing) > 0 {
-			return downloaded, reused, kernel.NewAppError(
+			return int(downloadedCount.Load()), reused, kernel.NewAppError(
 				http.StatusBadGateway,
 				fmt.Sprintf("云端缺少 %d 个关联素材文件，无法完整拉取", len(resp.Missing)),
 			)
 		}
+		urls := make(map[string]string, len(batchSHAs))
 		for _, sha := range batchSHAs {
 			dlURL := resolveDownloadURL(resp, sha)
 			if dlURL == "" {
-				return downloaded, reused, kernel.NewAppError(http.StatusBadGateway, "云端未返回素材下载地址")
+				return int(downloadedCount.Load()), reused, kernel.NewAppError(http.StatusBadGateway, "云端未返回素材下载地址")
 			}
-			tempPath, sizeBytes, dlErr := s.client.DownloadBlobVerified(ctx, dlURL, sha, maxDownloadBlobBytes, s.tempDir)
-			if dlErr != nil {
-				return downloaded, reused, dlErr
-			}
-			writeErr := s.materializeVerifiedBlob(localUserID, tempPath, sha, sizeBytes, needDownloadBySHA[sha])
-			_ = os.Remove(tempPath)
-			if writeErr != nil {
-				return downloaded, reused, writeErr
-			}
-			downloaded++
+			urls[sha] = dlURL
+		}
+		group, groupCtx := errgroup.WithContext(ctx)
+		group.SetLimit(concurrency)
+		for _, sha := range batchSHAs {
+			group.Go(func() error {
+				tempPath, sizeBytes, dlErr := s.client.DownloadBlobVerifiedProgress(groupCtx, urls[sha], sha, maxDownloadBlobBytes, s.tempDir, s.progress.addBytes)
+				if dlErr != nil {
+					return dlErr
+				}
+				defer os.Remove(tempPath)
+				// Network transfer runs in parallel; local database writes stay one at a time.
+				s.materializeMu.Lock()
+				writeErr := s.materializeVerifiedBlob(localUserID, tempPath, sha, sizeBytes, needDownloadBySHA[sha])
+				s.materializeMu.Unlock()
+				if writeErr != nil {
+					return writeErr
+				}
+				downloadedCount.Add(1)
+				s.progress.blobDone(0)
+				return nil
+			})
+		}
+		if err := group.Wait(); err != nil {
+			return int(downloadedCount.Load()), reused, err
 		}
 	}
-	return downloaded, reused, nil
+	return int(downloadedCount.Load()), reused, nil
 }
 
 func (s *Service) tryReuseLocalBlobBySHA(localUserID string, ref SyncResourceRef) (bool, error) {

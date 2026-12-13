@@ -55,6 +55,19 @@ func RegisterCloudSyncRoutes(r *gin.RouterGroup, owners workspaceOwners, syncSvc
 		ok(c, status)
 	})
 
+	// Live blob transfer progress for the upload/download currently running.
+	r.GET("/cloud-sync/progress", func(c *gin.Context) {
+		if _, err := currentUser(c, owners); err != nil {
+			failService(c, err)
+			return
+		}
+		if unavailable(c) {
+			return
+		}
+		c.Header("Cache-Control", "private, no-store")
+		ok(c, syncSvc.Progress())
+	})
+
 	r.GET("/cloud-sync/canvases", func(c *gin.Context) {
 		user, err := currentUser(c, owners)
 		if err != nil {

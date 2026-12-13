@@ -53,6 +53,7 @@ func registerWorkspaceSettingsOps(r *Registry) {
 				"taskCompletionSoundPreset": {"type": "string", "enum": ["chime", "glass", "marimba", "chord", "bubble", "bell"], "description": "任务完成提示音样式：chime 清脆双音、glass 水晶铃声、marimba 木琴三连、chord 暖调和弦、bubble 水滴气泡、bell 风铃轻响"},
 				"taskCompletionSoundVolume": {"type": "integer", "minimum": 0, "maximum": 100, "description": "完成提示音音量（0-100，默认 80；0 为静音）"},
 				"taskWorkerConcurrency": {"type": "integer", "minimum": 1, "maximum": 100, "description": "本机同时运行的生成任务上限（1-100，默认 24；修改后立即生效，无需重启）"},
+				"cloudSyncConcurrency": {"type": "integer", "minimum": 1, "maximum": 12, "description": "云同步素材上传与下载的同时传输文件数（1-12，默认 6；修改后立即生效，无需重启）"},
 				"videoDefaultAudio": {"type": "string", "enum": ["model", "on", "off"], "description": "视频默认声音：on 始终开启、off 始终关闭、model 跟随模型默认与记忆"},
 				"autoDownloadEnabled": {"type": "boolean", "description": "生成完成后自动按项目保存图片、视频和音频到本地"},
 				"autoDownloadDirectory": {"type": "string", "description": "自定义自动下载文件夹绝对路径（支持 ~ 开头）；传空字符串恢复默认 Downloads/BeefTV；设为非空自定义路径需用户确认"},
@@ -197,6 +198,9 @@ func buildWorkspaceSettingsApprovalDigest(canvasID string, rawParams json.RawMes
 	}
 	if req.TaskWorkerConcurrency != nil {
 		norm["taskWorkerConcurrency"] = *req.TaskWorkerConcurrency
+	}
+	if req.CloudSyncConcurrency != nil {
+		norm["cloudSyncConcurrency"] = *req.CloudSyncConcurrency
 	}
 	if req.VideoDefaultAudio != nil {
 		norm["videoDefaultAudio"] = strings.ToLower(strings.TrimSpace(*req.VideoDefaultAudio))

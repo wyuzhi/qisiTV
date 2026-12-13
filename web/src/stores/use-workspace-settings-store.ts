@@ -17,8 +17,10 @@ import {
 } from "@/lib/task-completion-sound";
 import { scopedLocalStorage } from "@/lib/user-scope";
 import {
+    DEFAULT_CLOUD_SYNC_CONCURRENCY,
     DEFAULT_TASK_WORKER_CONCURRENCY,
     getWorkspaceSettings,
+    normalizeCloudSyncConcurrency,
     normalizeTaskWorkerConcurrency,
     patchWorkspaceSettings,
     type VideoDefaultAudioPreference,
@@ -52,6 +54,7 @@ export function readInitialWorkspacePreferences(): WorkspacePreferences {
         taskCompletionSoundPreset: getTaskCompletionSoundPreset(),
         taskCompletionSoundVolume: getTaskCompletionSoundVolume(),
         taskWorkerConcurrency: DEFAULT_TASK_WORKER_CONCURRENCY,
+        cloudSyncConcurrency: DEFAULT_CLOUD_SYNC_CONCURRENCY,
         videoDefaultAudio: readLocalVideoDefaultAudio(),
         autoDownloadEnabled: getAutoDownloadGeneratedMedia(),
         autoDownloadCustomDir: "",
@@ -201,6 +204,7 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
             taskCompletionSoundPreset: normalizeTaskCompletionSoundPreset(snapshot.preferences.taskCompletionSoundPreset),
             taskCompletionSoundVolume: normalizeTaskCompletionSoundVolume(snapshot.preferences.taskCompletionSoundVolume),
             taskWorkerConcurrency: normalizeTaskWorkerConcurrency(snapshot.preferences.taskWorkerConcurrency),
+            cloudSyncConcurrency: normalizeCloudSyncConcurrency(snapshot.preferences.cloudSyncConcurrency),
         };
         const normalizedSnapshot: WorkspaceSettingsSnapshot = {
             ...snapshot,
@@ -258,6 +262,9 @@ export const useWorkspaceSettingsStore = create<WorkspaceSettingsStore>()((set, 
                 : {}),
             ...(patch.taskWorkerConcurrency !== undefined
                 ? { taskWorkerConcurrency: normalizeTaskWorkerConcurrency(patch.taskWorkerConcurrency) }
+                : {}),
+            ...(patch.cloudSyncConcurrency !== undefined
+                ? { cloudSyncConcurrency: normalizeCloudSyncConcurrency(patch.cloudSyncConcurrency) }
                 : {}),
             ...(patch.videoDefaultAudio !== undefined ? { videoDefaultAudio: patch.videoDefaultAudio } : {}),
             ...(patch.autoDownloadEnabled !== undefined ? { autoDownloadEnabled: patch.autoDownloadEnabled } : {}),

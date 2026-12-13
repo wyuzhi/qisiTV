@@ -16,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AppModal } from "@/components/ui/product/app-modal";
 import { hydrateCanvasLibraryFolders } from "@/lib/canvas/canvas-folder-storage";
 export { useCloudSyncAvailable } from "./use-cloud-sync-available";
+import { CloudSyncListLoading, CloudSyncProgress } from "./CloudSyncProgress";
 import { CloudSyncCanvasList, formatSyncTime, stateBadgeStyle } from "./CloudSyncCanvasList";
 import { groupCloudSyncCanvases, type CloudSyncProjectGroup } from "./cloud-sync-project-groups";
 import {
@@ -751,8 +752,12 @@ export function CloudSyncModal({
                     </section>
                 ) : null}
 
+                <CloudSyncProgress busy={Boolean(busyKey)} />
+
                 {/* All / other canvases grouped by project */}
-                {syncReady && (hasListContent || !canvasId) ? (
+                {syncReady && loading && canvases.length === 0 ? (
+                    <CloudSyncListLoading />
+                ) : syncReady && (hasListContent || !canvasId) ? (
                     <section className="flex flex-col gap-2">
                         <CloudSyncCanvasList
                             projectGroups={projectGroups}

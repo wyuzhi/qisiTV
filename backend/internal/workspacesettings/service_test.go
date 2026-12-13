@@ -313,3 +313,31 @@ func TestServiceTaskWorkerConcurrencyValidationAndPersistence(t *testing.T) {
 		t.Fatalf("reloaded TaskWorkerConcurrency = %d, want 50", got)
 	}
 }
+
+func TestServiceCloudSyncConcurrencyDefaultValidationAndPersistence(t *testing.T) {
+	dataDir := t.TempDir()
+	svc := NewService(dataDir)
+	if got := svc.CloudSyncConcurrency(); got != DefaultCloudSyncConcurrency {
+		t.Fatalf("default CloudSyncConcurrency = %d, want %d", got, DefaultCloudSyncConcurrency)
+	}
+	for _, bad := range []int{0, -1, 13, 100} {
+		v := bad
+		if _, err := svc.Update(Patch{CloudSyncConcurrency: &v}); !errors.Is(err, ErrValidation) {
+			t.Fatalf("CloudSyncConcurrency=%d should be rejected, got %v", bad, err)
+		}
+	}
+	if svc.CloudSyncConcurrency() != DefaultCloudSyncConcurrency {
+		t.Fatalf("rejected updates must not change the value, got %d", svc.CloudSyncConcurrency())
+	}
+	v := 10
+	snap, err := svc.Update(Patch{CloudSyncConcurrency: &v})
+	if err != nil {
+		t.Fatalf("update CloudSyncConcurrency=10 failed: %v", err)
+	}
+	if snap.Preferences.CloudSyncConcurrency != 10 || svc.CloudSyncConcurrency() != 10 {
+		t.Fatalf("persisted CloudSyncConcurrency = %d / %d, want 10", snap.Preferences.CloudSyncConcurrency, svc.CloudSyncConcurrency())
+	}
+	if got := NewService(dataDir).CloudSyncConcurrency(); got != 10 {
+		t.Fatalf("reloaded CloudSyncConcurrency = %d, want 10", got)
+	}
+}

@@ -2,6 +2,7 @@ import { nanoid } from "nanoid";
 
 import { writeCanvasNodePrompt } from "@/lib/canvas/canvas-node-prompt";
 import { buildCanvasNodeMentionReferenceMap, getGenerationResourceNodes, replaceCanvasReferenceMentions } from "@/lib/canvas/canvas-resource-references";
+import { getNodeInputKind } from "@/lib/canvas/node-registry";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
 
 export type CanvasReferenceReplaceTarget = {
@@ -70,13 +71,43 @@ export function migrateCanvasNodeReferenceMetadata(
 function hasReferenceMetadataToClean(metadata: CanvasNodeData["metadata"] | undefined): boolean {
     if (!metadata) return false;
     return Boolean(
-        metadata.videoStartFrameNodeId
+        metadata.videoEditOperation === "image_to_video"
+        || metadata.videoStartFrameNodeId
         || metadata.videoEndFrameNodeId
         || metadata.videoMiddleFrameNodeId
         || metadata.videoReferenceOrder?.length
         || metadata.videoAudioOnlyNodeIds?.length
         || (metadata.workflowKind === "shot" && metadata.referenceAssetNodeIds?.length),
     );
+}
+
+function hasConnectedImageUpstream(nodeId: string, nodes: CanvasNodeData[], connections: CanvasConnection[]): boolean {
+    const nodesById = new Map(nodes.map((item) => [item.id, item]));
+    const queue: string[] = [];
+    for (const connection of connections) {
+        if (connection.toNodeId === nodeId) {
+            queue.push(connection.fromNodeId);
+        } else if (connection.fromNodeId === nodeId && nodesById.get(connection.toNodeId)?.type === CanvasNodeType.Config) {
+            queue.push(connection.toNodeId);
+        }
+    }
+    const visited = new Set<string>([nodeId]);
+    while (queue.length) {
+        const currentId = queue.shift()!;
+        if (visited.has(currentId)) continue;
+        visited.add(currentId);
+        const current = nodesById.get(currentId);
+        if (!current) continue;
+        if (getNodeInputKind(current.type) === "image" || current.type === CanvasNodeType.ColorGrade) return true;
+        if (current.type === CanvasNodeType.Config) {
+            for (const connection of connections) {
+                if (connection.toNodeId === current.id && !visited.has(connection.fromNodeId)) {
+                    queue.push(connection.fromNodeId);
+                }
+            }
+        }
+    }
+    return false;
 }
 
 /**
@@ -127,11 +158,20 @@ export function cleanupRemovedConnectionsReferenceMetadata(
                 if (!nextResourceIds.has(removedId)) sourcesToClean.add(removedId);
             }
         }
-        if (!sourcesToClean.size) return node;
         let metadata = node.metadata;
         for (const sourceId of sourcesToClean) {
             const migrated = migrateCanvasNodeReferenceMetadata(metadata, sourceId, null, true);
             if (migrated !== metadata) metadata = migrated;
+        }
+        // 当用户断开最后一条上游图片连线（或删掉最后一张上游图片/Config）时，清掉残留的 image_to_video，
+        // 否则视频节点失去首尾帧切换入口后会被永久锁死，无法切回文生视频。
+        if (
+            node.type === CanvasNodeType.Video
+            && metadata?.videoEditOperation === "image_to_video"
+            && hasConnectedImageUpstream(node.id, prevNodeList, prevConnList)
+            && !hasConnectedImageUpstream(node.id, nodes, nextConnList)
+        ) {
+            metadata = { ...metadata, videoEditOperation: undefined };
         }
         if (metadata === node.metadata) return node;
         changed = true;

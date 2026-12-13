@@ -11,6 +11,22 @@ export const DEFAULT_TASK_WORKER_CONCURRENCY = 24;
 export const MIN_TASK_WORKER_CONCURRENCY = 1;
 export const MAX_TASK_WORKER_CONCURRENCY = 100;
 
+export const DEFAULT_CLOUD_SYNC_CONCURRENCY = 6;
+export const MIN_CLOUD_SYNC_CONCURRENCY = 1;
+export const MAX_CLOUD_SYNC_CONCURRENCY = 12;
+
+export function clampCloudSyncConcurrency(raw: number): number {
+    if (!Number.isFinite(raw)) return DEFAULT_CLOUD_SYNC_CONCURRENCY;
+    return Math.min(MAX_CLOUD_SYNC_CONCURRENCY, Math.max(MIN_CLOUD_SYNC_CONCURRENCY, Math.round(raw)));
+}
+
+export function normalizeCloudSyncConcurrency(raw: unknown): number {
+    if (typeof raw !== "number" || !Number.isFinite(raw)) return DEFAULT_CLOUD_SYNC_CONCURRENCY;
+    const rounded = Math.round(raw);
+    if (rounded < MIN_CLOUD_SYNC_CONCURRENCY || rounded > MAX_CLOUD_SYNC_CONCURRENCY) return DEFAULT_CLOUD_SYNC_CONCURRENCY;
+    return rounded;
+}
+
 export function clampTaskWorkerConcurrency(raw: number): number {
     if (!Number.isFinite(raw)) {
         return DEFAULT_TASK_WORKER_CONCURRENCY;
@@ -38,6 +54,7 @@ export type WorkspacePreferences = {
     taskCompletionSoundPreset?: TaskCompletionSoundPreset;
     taskCompletionSoundVolume?: number;
     taskWorkerConcurrency?: number;
+    cloudSyncConcurrency?: number;
     videoDefaultAudio: VideoDefaultAudioPreference;
     autoDownloadEnabled: boolean;
     autoDownloadCustomDir?: string;
@@ -95,6 +112,7 @@ export type WorkspaceSettingsPatch = {
     taskCompletionSoundPreset?: TaskCompletionSoundPreset;
     taskCompletionSoundVolume?: number;
     taskWorkerConcurrency?: number;
+    cloudSyncConcurrency?: number;
     videoDefaultAudio?: VideoDefaultAudioPreference;
     autoDownloadEnabled?: boolean;
     autoDownloadDirectory?: string;

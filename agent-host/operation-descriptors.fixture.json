@@ -5932,6 +5932,12 @@
           ],
           "type": "string"
         },
+        "cloudSyncConcurrency": {
+          "description": "云同步素材上传与下载的同时传输文件数（1-12，默认 6；修改后立即生效，无需重启）",
+          "maximum": 12,
+          "minimum": 1,
+          "type": "integer"
+        },
         "defaultModels": {
           "additionalProperties": false,
           "description": "默认模型配置（必须是已启用渠道中的有效模型 ID）",

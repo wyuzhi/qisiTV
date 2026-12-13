@@ -46,8 +46,11 @@ type Service struct {
 	deviceName    string
 	tempDir       string
 
-	mu              sync.RWMutex
-	onCanvasChanged func(userID, canvasID string, revision int64)
+	mu                  sync.RWMutex
+	onCanvasChanged     func(userID, canvasID string, revision int64)
+	concurrencyProvider func() int
+	progress            progressTracker
+	materializeMu       sync.Mutex
 }
 
 func NewService(db *gorm.DB, fileStore *asset.FileStore, canvasApplier CanvasApplier, creds CredentialProvider, deviceName string) *Service {

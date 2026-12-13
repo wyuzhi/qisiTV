@@ -18,6 +18,9 @@ const (
 	DefaultTaskWorkerConcurrency     = 24
 	MinTaskWorkerConcurrency         = 1
 	MaxTaskWorkerConcurrency         = 100
+	DefaultCloudSyncConcurrency      = 6
+	MinCloudSyncConcurrency          = 1
+	MaxCloudSyncConcurrency          = 12
 	maxAutoDownloadedKeyCache        = 1000
 	subscriberChannelBufferCap       = 16
 )
@@ -30,6 +33,7 @@ type Preferences struct {
 	TaskCompletionSoundPreset string `json:"taskCompletionSoundPreset"`
 	TaskCompletionSoundVolume int    `json:"taskCompletionSoundVolume"`
 	TaskWorkerConcurrency     int    `json:"taskWorkerConcurrency"`
+	CloudSyncConcurrency      int    `json:"cloudSyncConcurrency"`
 	VideoDefaultAudio         string `json:"videoDefaultAudio"`
 	AutoDownloadEnabled       bool   `json:"autoDownloadEnabled"`
 	AutoDownloadCustomDir     string `json:"autoDownloadCustomDir,omitempty"`
@@ -68,6 +72,14 @@ func NormalizeTaskWorkerConcurrency(raw int) (int, bool) {
 	return raw, true
 }
 
+// NormalizeCloudSyncConcurrency validates how many cloud-sync files may transfer at once (1..12).
+func NormalizeCloudSyncConcurrency(raw int) (int, bool) {
+	if raw < MinCloudSyncConcurrency || raw > MaxCloudSyncConcurrency {
+		return 0, false
+	}
+	return raw, true
+}
+
 // DefaultPreferences returns the canonical default settings for a fresh workspace.
 func DefaultPreferences() Preferences {
 	return Preferences{
@@ -76,6 +88,7 @@ func DefaultPreferences() Preferences {
 		TaskCompletionSoundPreset: "chime",
 		TaskCompletionSoundVolume: DefaultTaskCompletionSoundVolume,
 		TaskWorkerConcurrency:     DefaultTaskWorkerConcurrency,
+		CloudSyncConcurrency:      DefaultCloudSyncConcurrency,
 		VideoDefaultAudio:         "model",
 		AutoDownloadEnabled:       false,
 		AutoDownloadCustomDir:     "",
@@ -95,6 +108,7 @@ type Patch struct {
 	TaskCompletionSoundPreset *string `json:"taskCompletionSoundPreset,omitempty"`
 	TaskCompletionSoundVolume *int    `json:"taskCompletionSoundVolume,omitempty"`
 	TaskWorkerConcurrency     *int    `json:"taskWorkerConcurrency,omitempty"`
+	CloudSyncConcurrency      *int    `json:"cloudSyncConcurrency,omitempty"`
 	VideoDefaultAudio         *string `json:"videoDefaultAudio,omitempty"`
 	AutoDownloadEnabled       *bool   `json:"autoDownloadEnabled,omitempty"`
 	AutoDownloadCustomDir     *string `json:"autoDownloadCustomDir,omitempty"`
@@ -397,6 +411,22 @@ func (s *Service) TaskWorkerConcurrency() int {
 	return DefaultTaskWorkerConcurrency
 }
 
+// CloudSyncConcurrency returns the validated persisted cloud-sync transfer concurrency.
+func (s *Service) CloudSyncConcurrency() int {
+	if s == nil {
+		return DefaultCloudSyncConcurrency
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureLoadedLocked(); err != nil {
+		return DefaultCloudSyncConcurrency
+	}
+	if val, ok := NormalizeCloudSyncConcurrency(s.prefs.CloudSyncConcurrency); ok {
+		return val
+	}
+	return DefaultCloudSyncConcurrency
+}
+
 // EnsureAutoDownloadRoot returns the validated root folder for auto-downloads.
 func (s *Service) EnsureAutoDownloadRoot() (string, error) {
 	if s == nil {
@@ -532,6 +562,9 @@ func normalizePreferences(in Preferences) Preferences {
 	if concurrency, ok := NormalizeTaskWorkerConcurrency(in.TaskWorkerConcurrency); ok {
 		out.TaskWorkerConcurrency = concurrency
 	}
+	if concurrency, ok := NormalizeCloudSyncConcurrency(in.CloudSyncConcurrency); ok {
+		out.CloudSyncConcurrency = concurrency
+	}
 	switch strings.ToLower(strings.TrimSpace(in.VideoDefaultAudio)) {
 	case "model", "on", "off":
 		out.VideoDefaultAudio = strings.ToLower(strings.TrimSpace(in.VideoDefaultAudio))
@@ -588,6 +621,13 @@ func applyPatch(current Preferences, patch Patch, dataDir string) (Preferences, 
 			return current, validationErr("同时生成任务数只支持 1 到 100 的整数")
 		}
 		next.TaskWorkerConcurrency = concurrency
+	}
+	if patch.CloudSyncConcurrency != nil {
+		concurrency, ok := NormalizeCloudSyncConcurrency(*patch.CloudSyncConcurrency)
+		if !ok {
+			return current, validationErr("云同步并发数只支持 1 到 12 的整数")
+		}
+		next.CloudSyncConcurrency = concurrency
 	}
 	if patch.VideoDefaultAudio != nil {
 		val := strings.ToLower(strings.TrimSpace(*patch.VideoDefaultAudio))

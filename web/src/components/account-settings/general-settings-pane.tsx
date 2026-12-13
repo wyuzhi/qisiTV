@@ -26,6 +26,7 @@ import {
 import { useThemeStore, type ThemePreference } from "@/stores/use-theme-store";
 import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
 import { AccountWebSearchRow } from "./account-web-search-row";
+import { CloudSyncConcurrencyRow } from "./cloud-sync-concurrency-row";
 import "./account-settings.css";
 
 export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
@@ -330,6 +331,7 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
                     <span className="account-concurrency-unit">个</span>
                 </div>
             </div>
+            <CloudSyncConcurrencyRow />
             <div className="account-setting-row">
                 <div>
                     <h3>网络代理</h3>

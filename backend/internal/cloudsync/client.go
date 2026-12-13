@@ -399,13 +399,23 @@ func isStrippedCOSUploadHeader(name string) bool {
 // UploadBlob streams file contents directly to a validated COS presigned PUT
 // URL without buffering the file in memory or sending any Authorization headers.
 func (c *Client) UploadBlob(ctx context.Context, uploadURL string, headers map[string]string, file *os.File, sizeBytes int64, fallbackMimeType string) error {
+	return c.UploadBlobProgress(ctx, uploadURL, headers, file, sizeBytes, fallbackMimeType, nil)
+}
+
+// UploadBlobProgress is UploadBlob plus an optional callback that receives the
+// number of bytes handed to the network layer as the body streams out.
+func (c *Client) UploadBlobProgress(ctx context.Context, uploadURL string, headers map[string]string, file *os.File, sizeBytes int64, fallbackMimeType string, onBytes func(int64)) error {
 	if _, err := c.validateCOSPresignedURL(ctx, uploadURL); err != nil {
 		return err
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return fmt.Errorf("重置上传素材读取位置失败: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, strings.TrimSpace(uploadURL), file)
+	var body io.Reader = file
+	if onBytes != nil {
+		body = &countingReader{r: file, onBytes: onBytes}
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, strings.TrimSpace(uploadURL), body)
 	if err != nil {
 		return fmt.Errorf("构造素材上传请求失败: %w", err)
 	}
@@ -451,6 +461,12 @@ func (c *Client) UploadBlob(ctx context.Context, uploadURL string, headers map[s
 // a temporary file, computes its SHA-256 on the fly, and refuses to succeed if
 // the digest does not match expectedSHA256.
 func (c *Client) DownloadBlobVerified(ctx context.Context, downloadURL, expectedSHA256 string, maxBytes int64, tempDir string) (tempPath string, written int64, returnErr error) {
+	return c.DownloadBlobVerifiedProgress(ctx, downloadURL, expectedSHA256, maxBytes, tempDir, nil)
+}
+
+// DownloadBlobVerifiedProgress is DownloadBlobVerified plus an optional
+// callback that receives the number of bytes written as the object streams in.
+func (c *Client) DownloadBlobVerifiedProgress(ctx context.Context, downloadURL, expectedSHA256 string, maxBytes int64, tempDir string, onBytes func(int64)) (tempPath string, written int64, returnErr error) {
 	expected := strings.ToLower(strings.TrimSpace(expectedSHA256))
 	if !isValidSHA256Hex(expected) {
 		return "", 0, &kernel.AppError{
@@ -512,7 +528,11 @@ func (c *Client) DownloadBlobVerified(ctx context.Context, downloadURL, expected
 	if maxBytes > 0 {
 		reader = io.LimitReader(resp.Body, maxBytes+1)
 	}
-	written, err = io.Copy(io.MultiWriter(tmp, hasher), reader)
+	sinks := []io.Writer{tmp, hasher}
+	if onBytes != nil {
+		sinks = append(sinks, countingWriter(onBytes))
+	}
+	written, err = io.Copy(io.MultiWriter(sinks...), reader)
 	if err != nil {
 		return "", 0, &kernel.AppError{
 			Status:  http.StatusBadGateway,

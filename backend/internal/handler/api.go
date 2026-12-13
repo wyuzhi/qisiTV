@@ -157,6 +157,9 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 		cloudSyncSvc = cloudsync.NewService(svc.Database(), asset.NewFileStore(dataDir), canvasDomain, cloudsync.NewBeefTVCredentialProvider(dependencies.BeefTV), "")
 		cloudSyncSvc.SetTempDir(cloudsync.DefaultTempDir(dataDir))
 	}
+	if cloudSyncSvc != nil && workspaceSettingsSvc != nil {
+		cloudSyncSvc.SetConcurrencyProvider(workspaceSettingsSvc.CloudSyncConcurrency)
+	}
 	if cloudSyncSvc != nil {
 		cloudSyncSvc.SetOnCanvasChanged(func(userID, canvasID string, revision int64) {
 			uiBridge.PublishRevision(userID, canvasID, revision)

@@ -297,6 +297,7 @@ func Open(_ context.Context, raw Config) (result *Runtime, openErr error) {
 	workspaceSettingsSvc := workspacesettings.NewService(svc.DataDir())
 	transcription.SetLocalWhisperBaseURLProvider(workspaceSettingsSvc.LocalWhisperBaseURL)
 	svc.SetLocalWorkerConcurrencyProvider(workspaceSettingsSvc.TaskWorkerConcurrency)
+	cloudSyncSvc.SetConcurrencyProvider(workspaceSettingsSvc.CloudSyncConcurrency)
 	assistantHostOpts := assistantruntime.OptionsFromService(svc)
 	assistantHostOpts.OnLifecycle = func(ev assistantruntime.LifecycleEvent) {
 		if traces := svc.SupportTrace(); traces != nil && ev.Reason != "" {

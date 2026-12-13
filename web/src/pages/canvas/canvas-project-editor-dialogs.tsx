@@ -368,6 +368,8 @@ export function CanvasProjectEditorDialogs({
                 onRetrieveTask={task => void generation.retrieveTaskResult(task)}
                 retrievingTaskId={generation.retrievingTaskId}
                 previewNode={previewNode}
+                previewVideoNodes={nodes}
+                onSelectPreviewNode={(nodeId) => dialogs.setPreviewNodeId(nodeId)}
                 onClosePreview={() => dialogs.setPreviewNodeId(null)}
                 onSelectPrimaryImage={(nodeId, item) => nodeEditor.switchNodePrimaryHistoryImage(nodeId, item)}
                 onRemoveHistoryItem={(nodeId, itemId, discoveredItems) => nodeEditor.removeNodeHistoryImage(nodeId, itemId, discoveredItems)}

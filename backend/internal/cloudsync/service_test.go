@@ -43,6 +43,9 @@ type mockCloudSyncServer struct {
 	clockOffset        time.Duration
 	lastPutRaw         map[string]string
 	server             *httptest.Server
+	transferDelay      time.Duration
+	inflight           int
+	maxInflight        int
 }
 
 type mockCloudCanvas struct {
@@ -272,6 +275,20 @@ func (m *mockCloudSyncServer) serveCOS(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte("unexpected Authorization header sent to COS"))
 		return
+	}
+	if m.transferDelay > 0 {
+		m.mu.Lock()
+		m.inflight++
+		if m.inflight > m.maxInflight {
+			m.maxInflight = m.inflight
+		}
+		m.mu.Unlock()
+		time.Sleep(m.transferDelay)
+		defer func() {
+			m.mu.Lock()
+			m.inflight--
+			m.mu.Unlock()
+		}()
 	}
 	if r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/cos/upload/") {
 		sha := strings.TrimPrefix(r.URL.Path, "/cos/upload/")

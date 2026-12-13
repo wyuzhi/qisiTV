@@ -106,6 +106,19 @@ export type CloudSyncRestoreResult = {
     updatedAt: string;
 };
 
+export type CloudSyncProgress = {
+    active: boolean;
+    direction?: "push" | "pull";
+    completedBlobs: number;
+    totalBlobs: number;
+    completedBytes: number;
+    totalBytes: number;
+};
+
+export function getCloudSyncProgress(signal?: AbortSignal) {
+    return http.get<CloudSyncProgress>("/cloud-sync/progress", { signal, timeout: 5_000 });
+}
+
 export function getCloudSyncStatus(signal?: AbortSignal) {
     return http.get<CloudSyncStatus>("/cloud-sync/status", { signal, timeout: 15_000 });
 }
