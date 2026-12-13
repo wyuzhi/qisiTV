@@ -36,7 +36,15 @@ const gpt26Cap: ImageCapabilityConfig = {
 
 const seedream55Cap: ImageCapabilityConfig = {
     references: { promptMaxChars: 32000, maxImages: 10, maxImageBytes: 30 * 1024 * 1024, maskSupported: false },
-    size: { parameter: "size", values: ["1K", "1.5K", "2K"], default: "2K", allowCustom: true, presets: seedream55Presets },
+    size: {
+        parameter: "size",
+        values: ["1.5K", "1K", "2K"],
+        default: "2K",
+        allowCustom: true,
+        minPixels: 921600,
+        maxPixels: 4624220,
+        presets: seedream55Presets,
+    },
     quality: { supported: false, values: [], default: "standard" },
     transparentBackground: { supported: true, default: false },
     sequentialGeneration: { supported: false, default: false },
@@ -178,7 +186,7 @@ function Harness() {
         return (
             <div className="min-h-screen p-6" style={{ background: themeName === "dark" ? "#0e0f11" : "#eef0f3", color: theme.node.text }}>
                 <div className="mx-auto flex flex-wrap items-start justify-center gap-6">
-                    <div style={{ ...surfaceStyle, width: 356 }}>
+                    <div style={{ ...surfaceStyle, width: 356 }} data-testid="seedream55-panel">
                         <div className="mb-2 flex items-center justify-between text-xs font-semibold" style={{ color: theme.node.muted }}>
                             <span>Seedream 5.5 · 1K/1.5K/2K + 条件图层拆分</span>
                         </div>
@@ -190,6 +198,9 @@ function Harness() {
                             onConfigChange={(key, value) => setSeedreamConfig((old) => ({ ...old, [key]: value }))}
                             onImageControlsChange={(imageControls) => setSeedreamConfig((old) => ({ ...old, imageControls }))}
                         />
+                        <output data-testid="seedream55-state" className="sr-only">
+                            {JSON.stringify({ size: seedreamConfig.size, seedreamMode: seedreamConfig.seedreamMode })}
+                        </output>
                     </div>
                     <div style={{ ...surfaceStyle, width: 356 }}>
                         <div className="mb-2 flex items-center justify-between text-xs font-semibold" style={{ color: theme.node.muted }}>

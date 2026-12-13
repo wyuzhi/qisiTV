@@ -71,14 +71,26 @@ test("GPT Image 2.6 4列网格、多格式条件控件与自定义像素在深�
             const cols = await panel.locator(".image-size-ratios").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length);
             expect(cols).toBe(4);
 
-            // Expand custom pixel dimensions and apply 1920x1088 (16px aligned)
-            await panel.getByRole("button", { name: "自定义像素尺寸" }).click();
-            await panel.getByRole("button", { name: "解锁宽高比" }).click();
+            // Expand custom dimensions/ratio: ratio lock defaults to unlocked so users can enter W & H freely
+            await panel.getByRole("button", { name: "自定义比例 / 尺寸" }).click();
+            const lockBtn = panel.getByRole("button", { name: "锁定宽高比" });
+            expect(await lockBtn.getAttribute("aria-pressed")).toBe("false");
             await panel.getByLabel("自定义宽度像素").fill("1920");
             await panel.getByLabel("自定义高度像素").fill("1088");
             await panel.getByRole("button", { name: "应用" }).click();
             const stateAfterResize = JSON.parse((await page.getByTestId("gpt26-state").textContent())!);
             expect(stateAfterResize.size).toBe("1920x1088");
+
+            // Also verify direct custom ratio input (ID photo 5:7) previews and applies cleanly
+            await panel.getByLabel("自定义宽高比").fill("5:7");
+            await panel.locator(".image-custom-ratio-preview").waitFor({ state: "visible" });
+            await panel.getByRole("button", { name: "套用" }).click();
+            const stateAfterRatio = JSON.parse((await page.getByTestId("gpt26-state").textContent())!);
+            expect(stateAfterRatio.size).toMatch(/^\d+x\d+$/);
+            const [rw, rh] = stateAfterRatio.size.split("x").map(Number);
+            expect(rw % 16).toBe(0);
+            expect(rh % 16).toBe(0);
+            expect(Math.abs(rw / rh - 5 / 7)).toBeLessThan(0.02);
 
             if (outDir) {
                 await page.screenshot({ path: `${outDir}/beeftv-gpt26-popover-${theme}.png`, fullPage: true });
@@ -129,6 +141,85 @@ test("Seedream 5.5 图层拆分条件控件、Seedance 2.5 联网搜索与模型
         expect(errors).toEqual([]);
     } finally {
         await page.close();
+    }
+}, 45_000);
+
+test("Seedream 5.5 档位升序、证件照小尺寸一键同比例放大与跨档位保持自定义比例", async () => {
+    const outDir = process.env.UNIFIED_CAPABILITIES_SCREENSHOTS;
+    if (outDir) mkdirSync(outDir, { recursive: true });
+
+    for (const theme of ["dark", "light"] as const) {
+        const page = await browser.newPage({ viewport: { width: 1120, height: 780 } });
+        const errors: string[] = [];
+        page.on("pageerror", (err) => errors.push(err.message));
+        try {
+            await page.goto(`${server.url}?view=showcase&theme=${theme}`);
+            const panel = page.getByTestId("seedream55-panel");
+            await panel.waitFor({ state: "visible" });
+
+            // Tier buttons must be sorted 1K -> 1.5K -> 2K even when server values are unsorted
+            const tierLabels = await panel.locator(".image-size-tiers button").allTextContents();
+            expect(tierLabels).toEqual(["1K", "1.5K", "2K"]);
+
+            // Switch to 1K and open custom panel; enter 1-inch ID photo pixels 295x413
+            await panel.getByRole("button", { name: "1K", exact: true }).click();
+            await panel.getByRole("button", { name: "自定义比例 / 尺寸" }).click();
+            await panel.getByLabel("自定义宽度像素").fill("295");
+            await panel.getByLabel("自定义高度像素").fill("413");
+            await panel.getByRole("button", { name: "应用" }).click();
+
+            // Plain-Chinese error + one-click proportional upscale button appear
+            const alertText = await panel.getByRole("alert").textContent();
+            expect(alertText).toContain("尺寸偏小");
+            expect(alertText).toContain("92 万像素");
+            const suggestBtn = panel.locator(".image-custom-suggestion-btn");
+            await suggestBtn.waitFor({ state: "visible" });
+            expect(await suggestBtn.textContent()).toContain("按同比例放大为");
+
+            if (outDir) {
+                await page.screenshot({ path: `${outDir}/beeftv-seedream-custom-suggestion-${theme}.png`, fullPage: true });
+            }
+
+            // Clicking the suggestion applies the upscaled size cleanly
+            await suggestBtn.click();
+            expect(await panel.getByRole("alert").count()).toBe(0);
+            const afterSuggest = JSON.parse((await page.getByTestId("seedream55-state").textContent())!);
+            const [sw, sh] = afterSuggest.size.split("x").map(Number);
+            expect(sw * sh).toBeGreaterThanOrEqual(921600);
+            expect(Math.abs(sw / sh - 295 / 413)).toBeLessThan(0.02);
+
+            // Locking aspect ratio and then picking a 16:9 preset updates the locked ratio cleanly
+            await panel.getByRole("button", { name: "锁定宽高比" }).click();
+            await panel.locator(".image-size-ratios button", { hasText: "16:9" }).first().click();
+            await panel.getByLabel("自定义宽度像素").fill("1600");
+            const syncedHeight = Number(await panel.getByLabel("自定义高度像素").inputValue());
+            expect(Math.abs(1600 / syncedHeight - 16 / 9)).toBeLessThan(0.03);
+            await panel.getByRole("button", { name: "解锁宽高比" }).click();
+            // Re-apply 295:413 custom size before checking 2K scaling
+            await panel.getByLabel("自定义宽高比").fill("5:7");
+            await panel.getByRole("button", { name: "套用" }).click();
+
+            // Switching to 2K preserves the custom aspect ratio instead of resetting to adaptive
+            await panel.getByRole("button", { name: "2K", exact: true }).click();
+            const after2K = JSON.parse((await page.getByTestId("seedream55-state").textContent())!);
+            const [w2k, h2k] = after2K.size.split("x").map(Number);
+            expect(w2k * h2k).toBeGreaterThan(2_500_000);
+            expect(w2k * h2k).toBeLessThanOrEqual(4_624_220);
+            expect(Math.abs(w2k / h2k - 295 / 413)).toBeLessThan(0.02);
+
+            // Direct ratio input 35:45 also works immediately
+            await panel.getByLabel("自定义宽高比").fill("35:45");
+            await panel.getByRole("button", { name: "套用" }).click();
+            const afterRatio = JSON.parse((await page.getByTestId("seedream55-state").textContent())!);
+            const [rw, rh] = afterRatio.size.split("x").map(Number);
+            expect(rw * rh).toBeGreaterThanOrEqual(921600);
+            expect(rw * rh).toBeLessThanOrEqual(4_624_220);
+            expect(Math.abs(rw / rh - 35 / 45)).toBeLessThan(0.02);
+
+            expect(errors).toEqual([]);
+        } finally {
+            await page.close();
+        }
     }
 }, 45_000);
 

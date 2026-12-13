@@ -8,7 +8,17 @@ import { ModelCapabilityEditor } from "../src/components/model-capability-editor
 import { defaultImageCapabilityConfig, normalizeImageValue, normalizeModelCapabilityConfig, sanitizeServerImageCapability } from "../src/lib/model-capabilities";
 import { IMAGE_RATIOS, IMAGE_RESOLUTIONS, imagePresetForRatio, imagePresetValue, imageQualityForSelection, imageQualityForTier, imageSizeConfigWithPresets, imageSizePresets, imageTierAvailable, withCustomImageRatioPresets } from "../src/lib/image-size-presets";
 import { buildImageResolutionOptions } from "../src/lib/image-resolution-tiers";
-import { declaredImagePixelLimits, resolveImageRequestSize, validateDeclaredImageSize, validateImageSize } from "../src/services/api/image-validation";
+import { SeedreamSizePicker } from "../src/components/seedream-size-picker";
+import { seedreamResolutionTiers } from "../src/lib/seedream-image";
+import {
+    declaredImagePixelLimits,
+    parseCustomAspectRatio,
+    resolveCustomRatioForProfile,
+    resolveImageRequestSize,
+    validateDeclaredImageSize,
+    validateDeclaredImageSizeWithSuggestion,
+    validateImageSize,
+} from "../src/services/api/image-validation";
 
 test("custom ratio presets respect each declared pixel tier and keep fixed profiles intact", () => {
     const profile = defaultImageCapabilityConfig();
@@ -404,4 +414,197 @@ test("declared 8K presets and thinking_level control work end-to-end without mod
     const seedream55Profile = { ...defaultImageCapabilityConfig("openai-image", "dola-seedream-5-5-261028"), size: { ...gptProfile.size, maxPixels: 4624220 } };
     expect(() => validateDeclaredImageSize(4096, 4096, declaredImagePixelLimits(seedream55Profile))).toThrow();
     expect(() => validateDeclaredImageSize(8192, 8192, declaredImagePixelLimits(profile!))).not.toThrow();
+});
+
+describe("自定义比例、像素建议与 Seedream 档位顺序", () => {
+    test("Seedream 档位始终按数值从小到大排序，不受服务端 values 字母排序影响", () => {
+        const profile = defaultImageCapabilityConfig("openai-image", "dola-seedream-5-5-261028");
+        profile.size.values = ["1.5K", "1K", "2K"];
+        expect(seedreamResolutionTiers(profile)).toEqual(["1K", "1.5K", "2K"]);
+        const html = renderToStaticMarkup(<SeedreamSizePicker profile={profile} size="1K" layers={false} onChange={() => {}} />);
+        expect(html.indexOf(">1K<")).toBeLessThan(html.indexOf(">1.5K<"));
+        expect(html.indexOf(">1.5K<")).toBeLessThan(html.indexOf(">2K<"));
+    });
+
+    test("自定义比例解析支持冒号、全角冒号、斜杠和小数，并拒绝非法输入", () => {
+        expect(parseCustomAspectRatio("5:7")).toEqual({ width: 5, height: 7, ratioLabel: "5:7" });
+        expect(parseCustomAspectRatio("25：35")).toEqual({ width: 25, height: 35, ratioLabel: "5:7" });
+        expect(parseCustomAspectRatio("35/45")).toEqual({ width: 35, height: 45, ratioLabel: "7:9" });
+        expect(parseCustomAspectRatio("2.5:3.5")).toEqual({ width: 2.5, height: 3.5, ratioLabel: "5:7" });
+        expect(parseCustomAspectRatio("0.00001:0.00002").ratioLabel).toBe("1:2");
+        const highPrec = parseCustomAspectRatio("12.3456:10.0001", 16);
+        expect(highPrec.ratioLabel).toMatch(/^\d{1,5}:\d{1,5}$/);
+        for (const bad of ["", "0:7", "-1:2", "17:1", "999999:1", "5x7"]) {
+            expect(() => parseCustomAspectRatio(bad)).toThrow();
+        }
+    });
+
+    test("各模型按档位换算证件照等自定义比例时均落在服务端像素与边长约束内", () => {
+        const seedream55: ReturnType<typeof defaultImageCapabilityConfig> = {
+            ...defaultImageCapabilityConfig("openai-image", "dola-seedream-5-5-261028"),
+            size: {
+                parameter: "size",
+                values: ["1.5K", "1K", "2K"],
+                default: "2K",
+                allowCustom: true,
+                minPixels: 921600,
+                maxPixels: 4624220,
+                presets: [
+                    { tier: "1k", ratio: "1:1", size: "1024x1024", width: 1024, height: 1024 },
+                    { tier: "1k", ratio: "16:9", size: "1536x864", width: 1536, height: 864 },
+                    { tier: "1.5k", ratio: "1:1", size: "1536x1536", width: 1536, height: 1536 },
+                    { tier: "2k", ratio: "1:1", size: "2048x2048", width: 2048, height: 2048 },
+                    { tier: "2k", ratio: "21:9", size: "3136x1344", width: 3136, height: 1344 },
+                ],
+            },
+        };
+        for (const [tier, maxArea] of [["1k", 1_048_576], ["1.5k", 2_359_296], ["2k", 4_194_304]] as const) {
+            for (const ratio of ["5:7", "25:35", "35:45", "2.5:3.5"]) {
+                const resolved = resolveCustomRatioForProfile(seedream55, tier, ratio);
+                expect(resolved.width % 16).toBe(0);
+                expect(resolved.height % 16).toBe(0);
+                expect(resolved.width * resolved.height).toBeGreaterThanOrEqual(921600);
+                expect(resolved.width * resolved.height).toBeLessThanOrEqual(maxArea);
+            }
+        }
+        expect(resolveCustomRatioForProfile(seedream55, "1k", "16:9").size).toBe("1536x864");
+        // Wide ratios exceeding presetMaxEdge^2 / ratio < minPixels must fall back to full edge cap instead of distorting ratio.
+        const ultraWide = resolveCustomRatioForProfile(seedream55, "1k", "16:1");
+        expect(ultraWide.width * ultraWide.height).toBeGreaterThanOrEqual(921600);
+        expect(Math.abs(ultraWide.width / ultraWide.height - 16) / 16).toBeLessThan(0.05);
+
+        const seedreamLite: ReturnType<typeof defaultImageCapabilityConfig> = {
+            ...defaultImageCapabilityConfig("openai-image", "seedream-5-0-260128"),
+            size: {
+                parameter: "size",
+                values: ["2K", "3K", "4K"],
+                default: "2K",
+                allowCustom: true,
+                minPixels: 3686400,
+                maxPixels: 16777216,
+                presets: [
+                    { tier: "2k", ratio: "1:1", size: "2048x2048", width: 2048, height: 2048 },
+                    { tier: "3k", ratio: "1:1", size: "3072x3072", width: 3072, height: 3072 },
+                    { tier: "4k", ratio: "1:1", size: "4096x4096", width: 4096, height: 4096 },
+                    { tier: "4k", ratio: "21:9", size: "5040x2160", width: 5040, height: 2160 },
+                ],
+            },
+        };
+        for (const tier of ["2k", "3k", "4k"] as const) {
+            const resolved = resolveCustomRatioForProfile(seedreamLite, tier, "5:7");
+            expect(resolved.width * resolved.height).toBeGreaterThanOrEqual(3686400);
+            expect(resolved.width * resolved.height).toBeLessThanOrEqual(16777216);
+        }
+
+        const gpt26: ReturnType<typeof defaultImageCapabilityConfig> = {
+            ...defaultImageCapabilityConfig("openai-image", "gpt-image-2.6"),
+            size: {
+                parameter: "size",
+                values: ["1024x1024", "2048x2048", "3840x2160"],
+                default: "1024x1024",
+                allowCustom: true,
+                minPixels: 655360,
+                maxPixels: 8294400,
+                presets: [
+                    { tier: "1k", ratio: "1:1", size: "1024x1024", width: 1024, height: 1024 },
+                    { tier: "2k", ratio: "1:1", size: "2048x2048", width: 2048, height: 2048 },
+                    { tier: "4k", ratio: "16:9", size: "3840x2160", width: 3840, height: 2160 },
+                ],
+            },
+        };
+        for (const tier of ["1k", "2k", "4k"] as const) {
+            for (const ratio of ["5:7", "2:1"]) {
+                const resolved = resolveCustomRatioForProfile(gpt26, tier, ratio);
+                expect(resolved.width % 16).toBe(0);
+                expect(resolved.height % 16).toBe(0);
+                expect(Math.max(resolved.width, resolved.height)).toBeLessThanOrEqual(3840);
+                expect(resolved.width * resolved.height).toBeGreaterThanOrEqual(655360);
+                expect(resolved.width * resolved.height).toBeLessThanOrEqual(8294400);
+            }
+        }
+
+        const hyV3: ReturnType<typeof defaultImageCapabilityConfig> = {
+            ...defaultImageCapabilityConfig("openai-image", "hy-image-v3"),
+            size: {
+                parameter: "size",
+                values: ["1024x1024", "1344x576"],
+                default: "1024x1024",
+                allowCustom: true,
+                minPixels: 262144,
+                maxPixels: 1048576,
+                presets: [
+                    { tier: "1k", ratio: "1:1", size: "1024x1024", width: 1024, height: 1024 },
+                    { tier: "1k", ratio: "21:9", size: "1344x576", width: 1344, height: 576 },
+                ],
+            },
+        };
+        const hyId = resolveCustomRatioForProfile(hyV3, "1k", "5:7");
+        expect(hyId.width).toBeGreaterThanOrEqual(512);
+        expect(hyId.height).toBeLessThanOrEqual(2048);
+        expect(hyId.width * hyId.height).toBeGreaterThanOrEqual(262144);
+        expect(hyId.width * hyId.height).toBeLessThanOrEqual(1048576);
+    });
+
+    test("像素超限时返回大白话说明并给出同比例放大/缩小建议", () => {
+        const seedream55: ReturnType<typeof defaultImageCapabilityConfig> = {
+            ...defaultImageCapabilityConfig("openai-image", "dola-seedream-5-5-261028"),
+            size: {
+                parameter: "size",
+                values: ["1K", "1.5K", "2K"],
+                default: "2K",
+                allowCustom: true,
+                minPixels: 921600,
+                maxPixels: 4624220,
+                presets: [
+                    { tier: "1k", ratio: "1:1", size: "1024x1024", width: 1024, height: 1024 },
+                    { tier: "2k", ratio: "1:1", size: "2048x2048", width: 2048, height: 2048 },
+                ],
+            },
+        };
+        const tooSmall = validateDeclaredImageSizeWithSuggestion(295, 413, seedream55, "1k");
+        expect(tooSmall.ok).toBe(false);
+        if (!tooSmall.ok) {
+            expect(tooSmall.message).toContain("尺寸偏小");
+            expect(tooSmall.message).toContain("92 万像素");
+            expect(tooSmall.suggested?.action).toBe("upscale");
+            expect(tooSmall.suggested).toBeDefined();
+            const s = tooSmall.suggested!;
+            expect(validateDeclaredImageSizeWithSuggestion(s.width, s.height, seedream55, "1k").ok).toBe(true);
+            expect(Math.abs(s.width / s.height - 295 / 413)).toBeLessThan(0.02);
+        }
+
+        const tooLarge = validateDeclaredImageSizeWithSuggestion(3000, 4000, seedream55, "2k");
+        expect(tooLarge.ok).toBe(false);
+        if (!tooLarge.ok) {
+            expect(tooLarge.message).toContain("尺寸偏大");
+            expect(tooLarge.message).toContain("462 万像素");
+            expect(tooLarge.suggested?.action).toBe("downscale");
+            const s = tooLarge.suggested!;
+            expect(validateDeclaredImageSizeWithSuggestion(s.width, s.height, seedream55, "2k").ok).toBe(true);
+            expect(Math.abs(s.width / s.height - 3000 / 4000)).toBeLessThan(0.02);
+        }
+
+        const extreme = validateDeclaredImageSizeWithSuggestion(100, 5000, seedream55, "1k");
+        expect(extreme.ok).toBe(false);
+        if (!extreme.ok) {
+            expect(extreme.message).toContain("16:1");
+            expect(extreme.suggested).toBeUndefined();
+        }
+
+        // Near-boundary pixels must not show contradictory equal rounded figures (e.g. "约 92 万像素，至少需要 92 万像素").
+        const nearMin = validateDeclaredImageSizeWithSuggestion(958, 960, seedream55, "1k");
+        expect(nearMin.ok).toBe(false);
+        if (!nearMin.ok) {
+            expect(nearMin.message).toContain("91.97 万像素");
+            expect(nearMin.message).toContain("92.16 万像素");
+        }
+    });
+
+    test("紧凑模式下支持自定义的比例协议模型也露出自定义比例入口", () => {
+        const ratioProfile = defaultImageCapabilityConfig("gemini-image", "custom-ratio-model");
+        ratioProfile.size.allowCustom = true;
+        const html = renderToStaticMarkup(<ImageSizePicker compact profile={ratioProfile} size="16:9" quality="high" onChange={() => {}} />);
+        expect(html).toContain("自定义比例");
+        expect(html).not.toContain("自定义比例 / 尺寸");
+    });
 });

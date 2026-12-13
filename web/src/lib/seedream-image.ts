@@ -35,7 +35,9 @@ export function seedreamImageCapability(model: string): ImageCapabilityConfig | 
 }
 
 export function seedreamResolutionTiers(profile: ImageCapabilityConfig) {
-    return profile.size.values.filter(value => /^\d+(?:\.\d+)?K$/i.test(value));
+    return profile.size.values
+        .filter((value) => /^\d+(?:\.\d+)?K$/i.test(value))
+        .sort((left, right) => parseFloat(left) - parseFloat(right));
 }
 
 // A named tier lets the provider choose the aspect ratio. Selecting a ratio

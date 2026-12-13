@@ -117,7 +117,7 @@ describe("统一模型能力与画布交互 UI", () => {
         expect(pngHtml).toContain("GIF");
         expect(pngHtml).toContain("SVG");
         expect(pngHtml).toContain("画面复杂度");
-        expect(pngHtml).toContain("自定义像素尺寸");
+        expect(pngHtml).toContain("自定义比例 / 尺寸");
         expect(pngHtml).not.toContain("GIF 帧数");
         expect(pngHtml).not.toContain("SVG 推理强度");
 
@@ -207,7 +207,7 @@ describe("统一模型能力与画布交互 UI", () => {
         );
         expect(normalHtml).toContain("1.5K");
         expect(normalHtml).toContain("自适应");
-        expect(normalHtml).toContain("自定义像素尺寸");
+        expect(normalHtml).toContain("自定义比例 / 尺寸");
         expect(normalHtml).not.toContain("最大图层数");
 
         const layersHtml = renderToStaticMarkup(

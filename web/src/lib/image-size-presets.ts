@@ -17,7 +17,7 @@ const standardSizes: Record<string, Partial<Record<ImageResolutionTier, string>>
     "21:9": { "1k": "2048x880", "1.5k": "2352x1008", "2k": "3024x1296", "3k": "4032x1728", "4k": "3808x1632", "8k": "12244x5248" },
     "9:21": { "1k": "880x2048", "1.5k": "1008x2352", "2k": "1296x3024", "3k": "1728x4032", "4k": "1632x3808", "8k": "5248x12244" },
 };
-const tierTargetPixels: Record<ImageResolutionTier, number> = {
+export const IMAGE_TIER_TARGET_PIXELS: Record<ImageResolutionTier, number> = {
     "0.5k": 262_144,
     "1k": 1_048_576,
     "1.5k": 2_359_296,
@@ -40,7 +40,7 @@ export function imagePresetForRatio(tier: ImageResolutionTier, input: string, ma
         }) || `${w}:${h}`;
     if (!ALL_IMAGE_RESOLUTIONS.includes(tier)) throw new Error("分辨率档位不受支持");
     const standard = standardSizes[ratio]?.[tier];
-    const pixels = tierTargetPixels[tier];
+    const pixels = IMAGE_TIER_TARGET_PIXELS[tier];
     const maxEdge = tier === "8k" ? 22528 : tier === "3k" ? 4096 : 3840;
     let width = Math.max(16, Math.round(Math.sqrt((pixels * w) / h) / 16) * 16);
     let height = Math.max(16, Math.round((width * h) / w / 16) * 16);
