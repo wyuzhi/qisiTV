@@ -11,6 +11,7 @@ import {
     Layers3,
     Maximize2,
     Pencil,
+    Play,
     Search,
     SlidersHorizontal,
     Sparkles,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 
 import { CachedResourceImage } from "@/components/cached-resource-image";
+import { useRenderableAudioUrl } from "@/hooks/use-renderable-audio-url";
 import { collectDownloadableMediaNodes, runCanvasBatchDownloadWithFeedback, useCanvasBatchDownloadPending } from "@/lib/canvas/canvas-batch-download";
 import { canvasNodeVideoPreviewStorageKey, canvasNodeVideoPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -37,6 +39,65 @@ type CanvasFolderBrowserModalProps = {
     onUnpackFolder: (folderId: string) => void;
     onDeleteNode: (nodeId: string) => void;
 };
+
+function FolderAudioPlayer({ storageKey, url }: { storageKey?: string; url?: string }) {
+    const rawKey = storageKey?.trim() || "";
+    const rawUrl = url?.trim() || "";
+    const [autoPlayRequested, setAutoPlayRequested] = useState(false);
+    const audio = useRenderableAudioUrl(rawKey || undefined, rawUrl, { eager: false });
+
+    if (!rawKey && !rawUrl) {
+        return <span className="text-xs opacity-50">暂无音频内容</span>;
+    }
+    if (audio.needsLoad) {
+        return (
+            <button
+                type="button"
+                className="inline-flex items-center gap-1.5 rounded-full border border-current/15 px-3 py-1.5 text-xs transition-colors hover:bg-current/5"
+                onClick={(event) => {
+                    event.stopPropagation();
+                    setAutoPlayRequested(true);
+                    audio.load();
+                }}
+            >
+                <Play className="size-3.5" aria-hidden />
+                <span>播放音频</span>
+            </button>
+        );
+    }
+    if (audio.failed) {
+        return (
+            <div className="flex items-center gap-2 text-xs opacity-75">
+                <span>音频加载失败</span>
+                <button
+                    type="button"
+                    className="underline underline-offset-2"
+                    onClick={(event) => {
+                        event.stopPropagation();
+                        setAutoPlayRequested(true);
+                        audio.retry();
+                    }}
+                >
+                    重试
+                </button>
+            </div>
+        );
+    }
+    if (audio.loading || !audio.url) {
+        return <span className="text-xs opacity-55">正在加载音频...</span>;
+    }
+    return (
+        <audio
+            key={audio.url}
+            controls
+            autoPlay={autoPlayRequested}
+            preload={autoPlayRequested ? "auto" : "none"}
+            src={audio.url}
+            onError={audio.handleMediaError}
+            className="h-8 w-full max-w-[240px]"
+        />
+    );
+}
 
 export function CanvasFolderBrowserModal({
     folder,
@@ -478,18 +539,13 @@ function FolderBrowserCardMedia({ node }: { node: CanvasNodeData }) {
     }
 
     if (node.type === CanvasNodeType.Audio) {
-        const audioUrl = node.metadata?.content;
         return (
             <div
                 className="flex h-full w-full flex-col items-center justify-center gap-3 p-4"
                 onClick={(event) => event.stopPropagation()}
             >
                 <FileAudio className="size-7 opacity-65" />
-                {audioUrl ? (
-                    <audio controls preload="none" src={audioUrl} className="h-8 w-full max-w-[240px]" />
-                ) : (
-                    <span className="text-xs opacity-50">暂无音频内容</span>
-                )}
+                <FolderAudioPlayer storageKey={node.metadata?.storageKey} url={node.metadata?.content} />
             </div>
         );
     }

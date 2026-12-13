@@ -85,6 +85,20 @@ function declaredAudioMediaCapability(config: AiConfig, model: string): MediaCap
     return sanitizeMediaCapabilities(profile.mediaCapabilities)?.audio;
 }
 
+function resolveVoicePreviewUrl(rawUrl?: string, channelBaseUrl?: string): string | undefined {
+    const trimmed = String(rawUrl || "").trim();
+    if (!trimmed) return undefined;
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    if (!trimmed.startsWith("/") || trimmed.startsWith("//")) return undefined;
+    const base = String(channelBaseUrl || "").trim();
+    if (!/^https?:\/\//i.test(base)) return undefined;
+    try {
+        return new URL(trimmed, new URL(base).origin).toString();
+    } catch {
+        return undefined;
+    }
+}
+
 export function resolvedAudioSpeechProfile(config: AiConfig, model: string): AudioSpeechProfile {
     const channel = config?.channels?.length ? resolveModelChannel(config, model) : undefined;
     const modelProfile = channel ? channelModelProfile(channel, modelOptionName(model)) : undefined;
@@ -95,7 +109,99 @@ export function resolvedAudioSpeechProfile(config: AiConfig, model: string): Aud
         sanitized?.audio ??
         (sanitized?.video?.operations.includes("video_translation") ? sanitized.video : undefined);
     const customAudio = modelProfile?.capabilityConfig?.audio;
-    return audioSpeechProfile(model, declaredMedia, customAudio);
+    const profile = audioSpeechProfile(model, declaredMedia, customAudio);
+    if (!profile.voices.some((item) => item.previewUrl)) return profile;
+    return {
+        ...profile,
+        voices: profile.voices.map((item) => {
+            if (!item.previewUrl) return item;
+            const resolved = resolveVoicePreviewUrl(item.previewUrl, channel?.baseUrl);
+            return resolved ? { ...item, previewUrl: resolved } : { value: item.value, label: item.label };
+        }),
+    };
+}
+
+export type CatalogPresetVoiceOption = {
+    voiceKey: string;
+    label: string;
+    provider: string;
+    modelLabel: string;
+    previewUrl?: string;
+};
+
+export type CatalogPresetVoiceGroup = {
+    key: string;
+    label: string;
+    options: CatalogPresetVoiceOption[];
+};
+
+/**
+ * Collect concrete preset voices (excluding dynamic "auto") from all configured
+ * audio models in the active workspace config, deduplicating sibling models
+ * that expose the exact same voice set.
+ */
+export function collectCatalogPresetVoices(config: AiConfig): CatalogPresetVoiceGroup[] {
+    if (!config?.channels?.length) return [];
+    const audioModels = selectableModelsByCapability(config, "audio");
+    if (!audioModels.length) return [];
+
+    type PendingGroup = {
+        signature: string;
+        modelLabels: string[];
+        options: CatalogPresetVoiceOption[];
+    };
+    const bySignature = new Map<string, PendingGroup>();
+    const optionByVoiceKey = new Map<string, CatalogPresetVoiceOption>();
+
+    for (const model of audioModels) {
+        const profile = resolvedAudioSpeechProfile(config, model);
+        if (!profile.showVoice || !profile.voices.length) continue;
+        const concreteVoices = profile.voices.filter((item) => item.value.trim() && item.value.trim().toLowerCase() !== "auto");
+        if (!concreteVoices.length) continue;
+
+        const modelLabel = configuredModelDisplayName(config, model);
+        const signature = concreteVoices.map((item) => item.value).join("\u0000");
+        const existing = bySignature.get(signature);
+        if (existing) {
+            if (!existing.modelLabels.includes(modelLabel)) existing.modelLabels.push(modelLabel);
+            // Upgrade missing preview URLs strictly by voice key (never positional index).
+            for (const voice of concreteVoices) {
+                const target = optionByVoiceKey.get(voice.value);
+                if (voice.previewUrl && target && !target.previewUrl) {
+                    target.previewUrl = voice.previewUrl;
+                }
+            }
+            continue;
+        }
+
+        const freshOptions: CatalogPresetVoiceOption[] = [];
+        for (const voice of concreteVoices) {
+            const seen = optionByVoiceKey.get(voice.value);
+            if (seen) {
+                if (voice.previewUrl && !seen.previewUrl) {
+                    seen.previewUrl = voice.previewUrl;
+                }
+                continue;
+            }
+            const opt: CatalogPresetVoiceOption = {
+                voiceKey: voice.value,
+                label: voice.label,
+                provider: modelOptionName(model),
+                modelLabel,
+                ...(voice.previewUrl ? { previewUrl: voice.previewUrl } : {}),
+            };
+            optionByVoiceKey.set(voice.value, opt);
+            freshOptions.push(opt);
+        }
+        if (!freshOptions.length) continue;
+        bySignature.set(signature, { signature, modelLabels: [modelLabel], options: freshOptions });
+    }
+
+    return Array.from(bySignature.values()).map((group) => ({
+        key: group.signature,
+        label: group.modelLabels.join(" / "),
+        options: group.options,
+    }));
 }
 
 export function audioModelsSupportReferenceKind(config: AiConfig, kind: "image" | "audio" | "video"): boolean {

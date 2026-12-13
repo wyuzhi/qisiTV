@@ -3,12 +3,15 @@ import { App, Button, Input, Select } from "antd";
 import { AudioLines, Play, Square, Unlink2, Upload, Volume2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useRenderableAudioUrl } from "@/hooks/use-renderable-audio-url";
 import { CHARACTER_VOICE_UPLOAD_ACCEPT, isSupportedCharacterVoiceFile } from "@/lib/character-voice-formats";
 import { entityCardVoiceSampleResourceId, entityVoiceHasBinding } from "@/lib/entity-card";
-import { getPlayingAudioVoiceId, previewAudioVoice, stopAudioVoicePreview } from "@/lib/voice-preview-player";
+import { collectCatalogPresetVoices, type CatalogPresetVoiceOption } from "@/lib/model-selection";
+import { getPlayingAudioVoiceId, isPlayableVoicePreviewUrl, previewAudioVoice, stopAudioVoicePreview } from "@/lib/voice-preview-player";
 import { listVoiceProfiles } from "@/services/api/projects";
 import { resourceFileUrl, resourceIdFromStorageKey, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
 import type { AudioAsset, EntityVoiceBinding } from "@/stores/asset-types";
+import { useConfigStore } from "@/stores/use-config-store";
 import type { CanvasNodeData } from "@/types/canvas";
 
 type Props = {
@@ -20,11 +23,40 @@ type Props = {
     onChange: (next: EntityVoiceBinding) => void;
 };
 
+type PresetSelectItem = {
+    value: string;
+    label: string;
+    voiceKey: string;
+    voiceName: string;
+    provider?: string;
+    language?: string;
+    timbre?: string;
+    profileId?: string;
+    sampleResourceId?: string;
+};
+
+type PresetSelectGroup = {
+    label: string;
+    options: Array<{ value: string; label: string }>;
+};
+
 export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvasAudioNodes = [], readOnly = false, onChange }: Props) {
     const { message } = App.useApp();
+    const config = useConfigStore((state) => state.config);
     const audioInputRef = useRef<HTMLInputElement>(null);
+    const sampleAudioRef = useRef<HTMLAudioElement>(null);
     const [uploadingSample, setUploadingSample] = useState(false);
     const [playingVoiceId, setPlayingVoiceId] = useState<string | null>(() => getPlayingAudioVoiceId());
+
+    const pauseSampleAudio = () => {
+        const el = sampleAudioRef.current;
+        if (!el) return;
+        try {
+            el.pause();
+        } catch {
+            // Ignore pause failure on detached media elements
+        }
+    };
 
     const profilesQuery = useQuery({
         queryKey: ["workspace-voice-profiles"],
@@ -37,6 +69,7 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
     useEffect(() => {
         if (!open) {
             stopAudioVoicePreview();
+            pauseSampleAudio();
             setPlayingVoiceId(null);
         }
         return () => {
@@ -44,20 +77,135 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
         };
     }, [open]);
 
+    const currentTrimmedVoiceKey = value.voiceKey?.trim() || "";
+    useEffect(() => {
+        const active = getPlayingAudioVoiceId();
+        if (active && active !== currentTrimmedVoiceKey) {
+            stopAudioVoicePreview();
+            setPlayingVoiceId(null);
+        }
+    }, [currentTrimmedVoiceKey]);
+
     const profiles = profilesQuery.data?.profiles ?? [];
     const sampleResourceId = entityCardVoiceSampleResourceId(value);
-    const sampleAudioUrl = sampleResourceId ? resourceFileUrl(sampleResourceId) : value.sampleUrl?.trim() || "";
+    const rawSampleStorageKey = value.sampleStorageKey?.trim() || (sampleResourceId ? resourceStorageKey(sampleResourceId) : undefined);
+    const rawSampleAudioUrl = sampleResourceId ? resourceFileUrl(sampleResourceId) : value.sampleUrl?.trim() || "";
+    const hasSampleAudio = Boolean(rawSampleStorageKey || rawSampleAudioUrl);
     const hasBinding = entityVoiceHasBinding(value);
 
-    const presetOptions = useMemo(
-        () =>
-            profiles.map((profile) => ({
-                value: profile.id,
-                label: [profile.name, profile.language, profile.timbre].filter(Boolean).join(" · "),
-                profile,
-            })),
-        [profiles],
-    );
+    const sampleAudio = useRenderableAudioUrl(rawSampleStorageKey, rawSampleAudioUrl, {
+        enabled: open && hasSampleAudio,
+        eager: true,
+    });
+
+    const catalogVoiceGroups = useMemo(() => collectCatalogPresetVoices(config), [config]);
+
+    const { presetSelectOptions, presetItemsByValue, previewUrlByVoiceKey } = useMemo(() => {
+        const itemsByValue = new Map<string, PresetSelectItem>();
+        const previewByKey = new Map<string, string>();
+        const groups: PresetSelectGroup[] = [];
+        const catalogVoiceKeys = new Set<string>();
+
+        for (const group of catalogVoiceGroups) {
+            const opts: Array<{ value: string; label: string }> = [];
+            for (const voice of group.options as CatalogPresetVoiceOption[]) {
+                const optValue = `catalog:${voice.voiceKey}`;
+                catalogVoiceKeys.add(voice.voiceKey);
+                if (voice.previewUrl) previewByKey.set(voice.voiceKey, voice.previewUrl);
+                itemsByValue.set(optValue, {
+                    value: optValue,
+                    label: voice.label,
+                    voiceKey: voice.voiceKey,
+                    voiceName: voice.label,
+                    provider: voice.provider,
+                });
+                opts.push({ value: optValue, label: voice.label });
+            }
+            if (opts.length) {
+                groups.push({ label: group.label, options: opts });
+            }
+        }
+
+        const customProfileOpts: Array<{ value: string; label: string }> = [];
+        const legacyProfileOpts: Array<{ value: string; label: string }> = [];
+        const currentVoiceKey = value.voiceKey?.trim() || "";
+        const hasCatalogVoices = catalogVoiceKeys.size > 0;
+
+        for (const profile of profiles) {
+            if (catalogVoiceKeys.has(profile.voiceKey)) continue;
+            const isLegacyBuiltin = profile.provider === "openai_compatible" && !profile.sampleResourceId;
+            if (isLegacyBuiltin && hasCatalogVoices && profile.voiceKey !== currentVoiceKey) {
+                continue;
+            }
+            const optValue = `profile:${profile.id}`;
+            const label = [profile.name, profile.language, profile.timbre].filter(Boolean).join(" · ");
+            itemsByValue.set(optValue, {
+                value: optValue,
+                label,
+                profileId: profile.id,
+                voiceKey: profile.voiceKey,
+                voiceName: profile.name,
+                provider: profile.provider,
+                language: profile.language,
+                timbre: profile.timbre,
+                sampleResourceId: profile.sampleResourceId?.trim() || undefined,
+            });
+            if (isLegacyBuiltin) {
+                legacyProfileOpts.push({ value: optValue, label });
+            } else {
+                customProfileOpts.push({ value: optValue, label });
+            }
+        }
+
+        if (customProfileOpts.length) {
+            groups.push({ label: "自定义音色档案", options: customProfileOpts });
+        }
+        if (legacyProfileOpts.length) {
+            groups.push({ label: hasCatalogVoices ? "历史兼容音色" : "通用预设音色", options: legacyProfileOpts });
+        }
+
+        // Preserve any previously saved custom voiceKey so opening an existing card never hides its binding.
+        if (currentVoiceKey && !Array.from(itemsByValue.values()).some((item) => item.voiceKey === currentVoiceKey)) {
+            const optValue = `bound:${currentVoiceKey}`;
+            const label = value.voiceName?.trim() || currentVoiceKey;
+            itemsByValue.set(optValue, {
+                value: optValue,
+                label,
+                voiceKey: currentVoiceKey,
+                voiceName: label,
+                provider: value.provider,
+            });
+            groups.push({ label: "当前已绑定", options: [{ value: optValue, label }] });
+        }
+
+        return {
+            presetSelectOptions: groups,
+            presetItemsByValue: itemsByValue,
+            previewUrlByVoiceKey: previewByKey,
+        };
+    }, [catalogVoiceGroups, profiles, value.voiceKey, value.voiceName, value.provider]);
+
+    const selectedPresetValue = useMemo(() => {
+        const key = value.voiceKey?.trim();
+        if (key) {
+            if (presetItemsByValue.has(`catalog:${key}`)) return `catalog:${key}`;
+            for (const item of presetItemsByValue.values()) {
+                if (item.voiceKey === key) return item.value;
+            }
+        }
+        if (value.profileId && presetItemsByValue.has(`profile:${value.profileId}`)) {
+            return `profile:${value.profileId}`;
+        }
+        return undefined;
+    }, [presetItemsByValue, value.profileId, value.voiceKey]);
+
+    const selectedPreviewUrl = useMemo(() => {
+        const key = value.voiceKey?.trim();
+        if (!key) return "";
+        return previewUrlByVoiceKey.get(key) || "";
+    }, [previewUrlByVoiceKey, value.voiceKey]);
+
+    const canPreviewSelectedVoice = Boolean(value.voiceKey?.trim() && isPlayableVoicePreviewUrl(selectedPreviewUrl));
 
     const existingSampleOptions = useMemo(() => {
         const items: Array<{ value: string; label: string; resourceId?: string; storageKey?: string; url: string; title: string }> = [];
@@ -98,35 +246,43 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
         return items;
     }, [canvasAudioNodes, libraryAudioAssets]);
 
-    const handleSelectProfile = (profileId: string | undefined) => {
-        if (!profileId) {
+    const handleSelectProfile = (selectedValue: string | undefined) => {
+        stopAudioVoicePreview();
+        pauseSampleAudio();
+        setPlayingVoiceId(null);
+        if (!selectedValue) {
             onChange({
                 ...value,
                 profileId: undefined,
                 voiceKey: undefined,
-                voiceName: sampleAudioUrl ? value.voiceName : undefined,
+                voiceName: hasSampleAudio ? value.voiceName : undefined,
                 provider: undefined,
             });
             return;
         }
-        const profile = profiles.find((item) => item.id === profileId);
-        if (!profile) return;
-        const profileSampleId = profile.sampleResourceId?.trim() || undefined;
+        const picked = presetItemsByValue.get(selectedValue);
+        if (!picked) return;
+        const profileSampleId = picked.sampleResourceId;
         onChange({
             ...value,
-            profileId: profile.id,
-            voiceKey: profile.voiceKey,
-            voiceName: profile.name,
-            provider: profile.provider,
-            language: profile.language || value.language,
-            timbre: profile.timbre || value.timbre,
-            sampleResourceId: profileSampleId,
-            sampleStorageKey: profileSampleId ? resourceStorageKey(profileSampleId) : undefined,
-            sampleUrl: profileSampleId ? resourceFileUrl(profileSampleId) : undefined,
+            profileId: picked.profileId,
+            voiceKey: picked.voiceKey,
+            voiceName: picked.voiceName,
+            provider: picked.provider,
+            language: picked.language || value.language,
+            timbre: picked.timbre || value.timbre,
+            ...(profileSampleId
+                ? {
+                      sampleResourceId: profileSampleId,
+                      sampleStorageKey: resourceStorageKey(profileSampleId),
+                      sampleUrl: resourceFileUrl(profileSampleId),
+                  }
+                : {}),
         });
     };
 
     const clearSample = () => {
+        pauseSampleAudio();
         onChange({
             ...value,
             sampleResourceId: undefined,
@@ -161,15 +317,20 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
     };
 
     const handleTogglePreview = () => {
-        const key = value.voiceKey?.trim();
-        if (!key) return;
+        const key = currentTrimmedVoiceKey;
+        if (!key || !canPreviewSelectedVoice) return;
+        pauseSampleAudio();
         if (playingVoiceId === key) {
             stopAudioVoicePreview();
             setPlayingVoiceId(null);
             return;
         }
-        previewAudioVoice(key, (nextPlaying) => setPlayingVoiceId(nextPlaying));
+        void previewAudioVoice(key, selectedPreviewUrl, (nextPlaying) => setPlayingVoiceId(nextPlaying), {
+            onError: (msg) => message.warning(msg),
+        });
     };
+
+    const isPlayingSelectedVoice = Boolean(currentTrimmedVoiceKey && playingVoiceId === currentTrimmedVoiceKey);
 
     return (
         <section className="space-y-3 rounded-xl border border-border bg-foreground/[.02] p-4" aria-label="角色音色绑定">
@@ -207,6 +368,7 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
                         icon={<Unlink2 className="size-3.5" />}
                         onClick={() => {
                             stopAudioVoicePreview();
+                            pauseSampleAudio();
                             setPlayingVoiceId(null);
                             onChange({});
                         }}
@@ -227,20 +389,20 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
                             showSearch
                             disabled={readOnly}
                             optionFilterProp="label"
-                            loading={profilesQuery.isLoading}
+                            loading={profilesQuery.isLoading && catalogVoiceGroups.length === 0}
                             placeholder="选择系统预设音色（可选）"
                             aria-label="选择预设音色"
-                            value={value.profileId || profiles.find((p) => value.voiceKey && p.voiceKey === value.voiceKey)?.id}
-                            options={presetOptions.map(({ value: id, label }) => ({ value: id, label }))}
+                            value={selectedPresetValue}
+                            options={presetSelectOptions}
                             onChange={(next) => handleSelectProfile(next)}
                         />
-                        {value.voiceKey ? (
+                        {canPreviewSelectedVoice ? (
                             <Button
                                 size="small"
-                                icon={playingVoiceId === value.voiceKey ? <Square className="size-3" /> : <Play className="size-3" />}
+                                icon={isPlayingSelectedVoice ? <Square className="size-3" /> : <Play className="size-3" />}
                                 onClick={handleTogglePreview}
                             >
-                                {playingVoiceId === value.voiceKey ? "停止" : "试听"}
+                                {isPlayingSelectedVoice ? "停止" : "试听"}
                             </Button>
                         ) : null}
                     </div>
@@ -248,7 +410,7 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
 
                 <div className="grid gap-1.5">
                     <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs text-[var(--user-ink-muted)]">音频参考样本（视频口型与声音克隆参考）</span>
+                        <span className="text-xs text-[var(--user-ink-muted)]">音频参考样本（独立于预设音色，用于视频口型与声音克隆参考）</span>
                         <Button
                             size="small"
                             loading={uploadingSample}
@@ -271,8 +433,8 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
                             value={
                                 sampleResourceId
                                     ? existingSampleOptions.find((item) => item.resourceId === sampleResourceId)?.value
-                                    : sampleAudioUrl
-                                        ? existingSampleOptions.find((item) => item.url === sampleAudioUrl)?.value
+                                    : rawSampleAudioUrl
+                                        ? existingSampleOptions.find((item) => item.url === rawSampleAudioUrl)?.value
                                         : undefined
                             }
                             options={existingSampleOptions.map(({ value: optVal, label }) => ({ value: optVal, label }))}
@@ -293,10 +455,33 @@ export function EntityCardVoiceSection({ open, value, libraryAudioAssets, canvas
                             }}
                         />
                     ) : null}
-                    {sampleAudioUrl ? (
+                    {hasSampleAudio ? (
                         <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-2">
                             <Volume2 className="size-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
-                            <audio controls src={sampleAudioUrl} className="h-8 min-w-0 flex-1" preload="metadata" />
+                            {sampleAudio.url ? (
+                                <audio
+                                    ref={sampleAudioRef}
+                                    key={sampleAudio.url}
+                                    controls
+                                    src={sampleAudio.url}
+                                    className="h-8 min-w-0 flex-1"
+                                    preload="metadata"
+                                    onPlay={() => {
+                                        stopAudioVoicePreview();
+                                        setPlayingVoiceId(null);
+                                    }}
+                                    onError={sampleAudio.handleMediaError}
+                                />
+                            ) : sampleAudio.failed ? (
+                                <div className="flex min-w-0 flex-1 items-center justify-between gap-2 text-xs text-[var(--user-ink-muted)]">
+                                    <span>音频样本加载失败</span>
+                                    <Button size="small" type="link" onClick={sampleAudio.retry}>
+                                        重试
+                                    </Button>
+                                </div>
+                            ) : (
+                                <span className="min-w-0 flex-1 text-xs text-[var(--user-ink-muted)]">正在加载音频样本...</span>
+                            )}
                             {!readOnly ? (
                                 <Button
                                     size="small"

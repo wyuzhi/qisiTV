@@ -67,10 +67,16 @@ export const seedAudioVoiceOptions = [
 
 export type AudioSpeechKind = "declared" | "openai" | "minimax-speech" | "minimax-music" | "seed-audio";
 
+export type AudioSpeechVoiceOption = {
+    value: string;
+    label: string;
+    previewUrl?: string;
+};
+
 export type AudioSpeechProfile = {
     kind: AudioSpeechKind;
     declared?: boolean;
-    voices: Array<{ value: string; label: string }>;
+    voices: AudioSpeechVoiceOption[];
     formats: Array<{ value: string; label: string }>;
     defaultVoice: string;
     defaultFormat: string;
@@ -208,19 +214,27 @@ export function audioSpeechProfile(model = "", declaredMedia?: MediaCapability |
         const controls = declaredMedia.controls || {};
         const voiceCtrl = controls.voice;
         const supportsVoice = Boolean(voiceCtrl) || opts.has("voice");
-        let voices: Array<{ value: string; label: string }> = [];
+        let voices: AudioSpeechVoiceOption[] = [];
         let defaultVoice = "";
         if (voiceCtrl?.enum?.length) {
             voices = voiceCtrl.enum.map((v) => {
                 const key = String(v);
-                return { value: key, label: voiceCtrl.labels?.[key] || knownVoiceLabels.get(key) || key };
+                const previewUrl = voiceCtrl.preview_urls?.[key]?.trim();
+                return {
+                    value: key,
+                    label: voiceCtrl.labels?.[key] || knownVoiceLabels.get(key) || key,
+                    ...(previewUrl ? { previewUrl } : {}),
+                };
             });
             defaultVoice = voiceCtrl.default ? String(voiceCtrl.default) : voices[0]?.value || "";
         } else if (supportsVoice) {
             // Transitional compatibility for older cached catalog snapshots
             // that advertised `voice` before server `controls.voice.enum` shipped.
             const legacy = legacyFallbackProfile(model);
-            voices = legacy.voices;
+            voices = legacy.voices.map((item) => {
+                const previewUrl = voiceCtrl?.preview_urls?.[item.value]?.trim();
+                return previewUrl ? { ...item, previewUrl } : item;
+            });
             defaultVoice = voiceCtrl?.default ? String(voiceCtrl.default) : legacy.defaultVoice;
         }
 
@@ -299,8 +313,12 @@ export function audioSpeechProfile(model = "", declaredMedia?: MediaCapability |
     }
     if (customAudio) {
         const isMusicOnly = Boolean(customAudio.operations?.includes("generate") && !customAudio.operations?.includes("synthesize"));
+        const basePreviewByValue = new Map(base.voices.filter((item) => item.previewUrl).map((item) => [item.value, item.previewUrl!]));
         const voices = customAudio.voices?.length
-            ? customAudio.voices.map((v) => ({ value: v, label: knownVoiceLabels.get(v) || v }))
+            ? customAudio.voices.map((v) => {
+                  const previewUrl = basePreviewByValue.get(v);
+                  return { value: v, label: knownVoiceLabels.get(v) || v, ...(previewUrl ? { previewUrl } : {}) };
+              })
             : isMusicOnly
               ? []
               : base.voices;

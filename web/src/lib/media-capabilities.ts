@@ -2,6 +2,7 @@ export type MediaControlSpec = {
     type?: string;
     enum?: Array<string | number | boolean>;
     labels?: Record<string, string>;
+    preview_urls?: Record<string, string>;
     min?: number;
     max?: number;
     step?: number;
@@ -89,6 +90,18 @@ function sanitizeMediaControls(value: unknown): Record<string, MediaControlSpec>
                 }
             }
             if (Object.keys(labels).length) spec.labels = labels;
+        }
+        const rawPreviewUrls = record.preview_urls ?? record.previewUrls;
+        if (rawPreviewUrls && typeof rawPreviewUrls === "object" && !Array.isArray(rawPreviewUrls)) {
+            const previewUrls: Record<string, string> = {};
+            for (const [valKey, rawUrl] of Object.entries(rawPreviewUrls as Record<string, unknown>)) {
+                const voiceKey = valKey.trim();
+                const cleanUrl = typeof rawUrl === "string" ? rawUrl.trim() : "";
+                if (voiceKey && /^(https?:\/\/|\/v1\/)/i.test(cleanUrl)) {
+                    previewUrls[voiceKey] = cleanUrl;
+                }
+            }
+            if (Object.keys(previewUrls).length) spec.preview_urls = previewUrls;
         }
         if (typeof record.min === "number" && Number.isFinite(record.min)) spec.min = record.min;
         if (typeof record.max === "number" && Number.isFinite(record.max)) spec.max = record.max;

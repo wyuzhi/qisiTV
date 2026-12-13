@@ -7,7 +7,7 @@ import { ImageSettingsTheme } from "@/components/image-settings-panel";
 import { audioPitchLabel, audioSampleRateLabel, audioSpeedLabel, audioVolumeLabel, normalizeAudioFormatValue, normalizeAudioPitchValue, normalizeAudioSampleRateValue, normalizeAudioSpeedValue, normalizeAudioVolumeValue, normalizeAudioVoiceValue } from "@/lib/audio-generation";
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import { resolvedAudioSpeechProfile } from "@/lib/model-selection";
-import { getPlayingAudioVoiceId, previewAudioVoice, stopAudioVoicePreview } from "@/lib/voice-preview-player";
+import { getPlayingAudioVoiceId, isPlayableVoicePreviewUrl, previewAudioVoice, stopAudioVoicePreview } from "@/lib/voice-preview-player";
 import type { AiConfig } from "@/stores/use-config-store";
 
 export { resolvedAudioSpeechProfile };
@@ -34,8 +34,19 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
     const sampleRates = profile.showSampleRate ? profile.sampleRateOptions ?? [] : [];
     const customVoice = voice && !profile.voices.some((item) => item.value === voice) ? voice : "";
     const [playingVoice, setPlayingVoice] = useState<string | null>(() => getPlayingAudioVoiceId());
+    const [previewError, setPreviewError] = useState("");
 
     useEffect(() => () => stopAudioVoicePreview(), []);
+    useEffect(() => {
+        const active = getPlayingAudioVoiceId();
+        if (active && active !== voice) {
+            stopAudioVoicePreview();
+            setPlayingVoice(null);
+        }
+        setPreviewError("");
+    }, [voice]);
+    const currentVoicePreviewUrl = profile.voices.find((item) => item.value === voice)?.previewUrl?.trim() || "";
+    const canPreviewCurrentVoice = Boolean(voice && isPlayableVoicePreviewUrl(currentVoicePreviewUrl));
     const isPreviewingCurrentVoice = Boolean(voice && playingVoice === voice);
     const customSpeed = profile.speedOptions.includes(speed) ? "" : speed;
     const commitSpeed = (input: HTMLInputElement) => {
@@ -53,19 +64,32 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
                         title="音色"
                         color={theme.node.muted}
                         action={
-                            <button
-                                type="button"
-                                aria-label={isPreviewingCurrentVoice ? "停止试听" : "试听当前音色"}
-                                aria-pressed={isPreviewingCurrentVoice}
-                                className="image-control-pill inline-flex shrink-0 items-center gap-1"
-                                style={{ background: isPreviewingCurrentVoice ? theme.toolbar.activeBg : theme.toolbar.itemHover, color: theme.node.text }}
-                                onClick={() => void previewAudioVoice(voice, setPlayingVoice, { speed: Number(speed) || 1 })}
-                            >
-                                {isPreviewingCurrentVoice ? <Square className="size-3" aria-hidden /> : <Volume2 className="size-3" aria-hidden />}
-                                <span>{isPreviewingCurrentVoice ? "停止试听" : "试听"}</span>
-                            </button>
+                            canPreviewCurrentVoice ? (
+                                <button
+                                    type="button"
+                                    aria-label={isPreviewingCurrentVoice ? "停止试听" : "试听当前音色"}
+                                    aria-pressed={isPreviewingCurrentVoice}
+                                    className="image-control-pill inline-flex shrink-0 items-center gap-1"
+                                    style={{ background: isPreviewingCurrentVoice ? theme.toolbar.activeBg : theme.toolbar.itemHover, color: theme.node.text }}
+                                    onClick={() => {
+                                        setPreviewError("");
+                                        void previewAudioVoice(voice, currentVoicePreviewUrl, setPlayingVoice, {
+                                            speed: Number(speed) || 1,
+                                            onError: (msg) => setPreviewError(msg),
+                                        });
+                                    }}
+                                >
+                                    {isPreviewingCurrentVoice ? <Square className="size-3" aria-hidden /> : <Volume2 className="size-3" aria-hidden />}
+                                    <span>{isPreviewingCurrentVoice ? "停止试听" : "试听"}</span>
+                                </button>
+                            ) : undefined
                         }
                     >
+                        {previewError ? (
+                            <div className="image-size-error text-xs" role="alert">
+                                {previewError}
+                            </div>
+                        ) : null}
                         {customVoice ? (
                             <div className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5" style={{ background: theme.toolbar.activeBg }}>
                                 <span className="shrink-0" style={{ color: theme.node.muted }}>当前音色</span>
@@ -80,6 +104,7 @@ export function AudioSettingsPanel({ config, onConfigChange, theme, showTitle = 
                                     theme={theme}
                                     title={item.label}
                                     onClick={() => {
+                                        setPreviewError("");
                                         if (item.value !== voice && isPreviewingCurrentVoice) stopAudioVoicePreview();
                                         onConfigChange("audioVoice", item.value);
                                     }}

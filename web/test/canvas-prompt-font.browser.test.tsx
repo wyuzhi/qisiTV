@@ -622,7 +622,8 @@ test("音频设置用紧凑布局，长音色不撑开底栏，窄屏也能修�
         await trigger.click();
         const panel = page.locator("[data-canvas-settings-popover]");
         const voices = panel.getByRole("group", { name: "音色" });
-        await voices.getByRole("button", { name: "试听当前音色" }).waitFor({ timeout: 3000 });
+        // Undeclared custom voice without a real preview URL must not render a fake preview button.
+        expect(await voices.getByRole("button", { name: "试听当前音色" }).count()).toBe(0);
         expect(await panel.getByText("音频设置", { exact: true }).count()).toBe(0);
         const currentVoice = voices.getByText("studio_custom_mandarin_voice_candidate", { exact: true });
         const echo = voices.getByRole("button", { name: "Echo", exact: true });
@@ -642,6 +643,8 @@ test("音频设置用紧凑布局，长音色不撑开底栏，窄屏也能修�
         await echo.click();
         expect(await echo.getAttribute("aria-pressed")).toBe("true");
         expect(await currentVoice.count()).toBe(0);
+        // Switching to a preset voice with a declared real preview URL reveals the preview button.
+        await voices.getByRole("button", { name: "试听当前音色" }).waitFor({ timeout: 3000 });
         await panel.getByRole("button", { name: "1.5x", exact: true }).click();
         expect(await trigger.getAttribute("aria-label")).toContain("1.5x");
         const customSpeed = panel.getByRole("spinbutton", { name: "自定义语速" });
