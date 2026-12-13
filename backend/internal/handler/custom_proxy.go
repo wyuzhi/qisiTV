@@ -215,7 +215,13 @@ func writeCustomRelayError(c *gin.Context, relays customRelays, resp *http.Respo
 	}
 	body = redactRelaySecret(body, apiKey)
 	if (mediaType == "application/json" || strings.HasSuffix(mediaType, "+json")) && json.Valid(body) {
-		if category := string(generation.ClassifyHTTP(resp.StatusCode, resp.Status, string(body)).Category); category != "" {
+		classified := generation.ClassifyError(generation.HTTPError{
+			StatusCode: resp.StatusCode,
+			Status:     resp.Status,
+			Body:       string(body),
+			LimitScope: strings.TrimSpace(resp.Header.Get("X-BeefAPI-Limit-Scope")),
+		})
+		if category := string(classified.Category); category != "" {
 			c.Header("X-Canvas-Failure-Category", category)
 		}
 		c.Data(resp.StatusCode, "application/json; charset=utf-8", body)

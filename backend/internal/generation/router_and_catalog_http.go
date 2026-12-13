@@ -37,9 +37,39 @@ func isImageRecoveryError(err error) bool {
 	return errors.As(err, &recovery)
 }
 
+// DefiniteImageThrottleHTTP reports whether a 429 HTTP error is safe for
+// bounded non-managed image retry. For CategoryConcurrency, only proven
+// pre-handler BeefTV concurrency rejections carrying no job/task id qualify,
+// preventing duplicate paid retries on third-party concurrency errors.
+func DefiniteImageThrottleHTTP(upstream HTTPError) bool {
+	if upstream.StatusCode != http.StatusTooManyRequests {
+		return false
+	}
+	failure := ClassifyError(upstream)
+	if failure.Category == CategoryThrottled {
+		return true
+	}
+	if failure.Category != CategoryConcurrency || failure.TaskID != "" {
+		return false
+	}
+	var body map[string]any
+	if json.Unmarshal([]byte(upstream.Body), &body) == nil && imageRejectionHasJob(body, 0) {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(failure.ProviderCode)) {
+	case "user_concurrency_limit_reached", "external_api_concurrency_limit_reached":
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(upstream.LimitScope)) {
+	case "relay-user", "external-api-concurrency":
+		return failure.ProviderCode == ""
+	}
+	return false
+}
+
 func definiteImageThrottle(err error) bool {
 	var upstream HTTPError
-	return !isImageRecoveryError(err) && errors.As(err, &upstream) && upstream.StatusCode == 429 && ClassifyHTTP(upstream.StatusCode, "", upstream.Body).Category == CategoryThrottled
+	return !isImageRecoveryError(err) && errors.As(err, &upstream) && DefiniteImageThrottleHTTP(upstream)
 }
 
 func definiteMidjourneyCountRejection(err error) bool {
@@ -151,7 +181,7 @@ func managedFailureInfo(err error) (statusCode int, explicitRejection, terminalF
 	var managedHTTP *beeftv.MediaHTTPError
 	if errors.As(err, &managedHTTP) {
 		statusCode = managedHTTP.StatusCode
-		explicitRejection = beeftv.IsDefiniteMediaRejection(err) || beeftv.IsUserConcurrencyLimitError(err)
+		explicitRejection = beeftv.IsDefiniteMediaRejection(err) || beeftv.IsPreHandlerMediaLimitError(err)
 	}
 	var managedTask *beeftv.MediaTaskError
 	if errors.As(err, &managedTask) && !managedTask.Pending() {

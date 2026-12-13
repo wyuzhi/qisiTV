@@ -12,7 +12,8 @@ import (
 )
 
 // IsUserConcurrencyLimitError reports a pre-handler HTTP 429 rejection from
-// BeefTV's per-user in-flight concurrency middleware. Because the middleware
+// BeefTV's per-account or per-external-API-key in-flight concurrency limits
+// (both reject before any task or quota reservation exists). Because the limiter
 // rejects before task creation or quota reservation and every retry reuses the
 // exact same frozen Idempotency-Key request, callers can safely queue and retry.
 func IsUserConcurrencyLimitError(err error) bool {
@@ -20,8 +21,46 @@ func IsUserConcurrencyLimitError(err error) bool {
 	if !errors.As(err, &httpErr) || httpErr == nil || httpErr.StatusCode != http.StatusTooManyRequests {
 		return false
 	}
-	return strings.EqualFold(strings.TrimSpace(httpErr.TaskError.Code), "user_concurrency_limit_reached") ||
-		strings.EqualFold(strings.TrimSpace(httpErr.LimitScope), "relay-user")
+	switch strings.ToLower(strings.TrimSpace(httpErr.TaskError.Code)) {
+	case "user_concurrency_limit_reached", "external_api_concurrency_limit_reached":
+		return true
+	case "external_api_ipm_limit_reached", "external_api_rpm_limit_reached":
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(httpErr.LimitScope)) {
+	case "relay-user", "external-api-concurrency":
+		return true
+	}
+	return false
+}
+
+// IsExternalAPIRateLimitError reports a pre-handler HTTP 429 rejection from
+// BeefTV's per-minute external API IPM or RPM limiters. Those limiters also
+// reject before any task or quota reservation exists, so the caller should fail
+// immediately with CategoryThrottled rather than entering the concurrency queue
+// or polling GET /v1/media/tasks/{ref} until 404.
+func IsExternalAPIRateLimitError(err error) bool {
+	var httpErr *MediaHTTPError
+	if !errors.As(err, &httpErr) || httpErr == nil || httpErr.StatusCode != http.StatusTooManyRequests {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(httpErr.TaskError.Code)) {
+	case "external_api_ipm_limit_reached", "external_api_rpm_limit_reached":
+		return true
+	case "user_concurrency_limit_reached", "external_api_concurrency_limit_reached":
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(httpErr.LimitScope)) {
+	case "external-api-ipm", "external-api-rpm":
+		return true
+	}
+	return false
+}
+
+// IsPreHandlerMediaLimitError reports a BeefTV gateway 429 that is guaranteed
+// to have rejected the submission before task creation or quota reservation.
+func IsPreHandlerMediaLimitError(err error) bool {
+	return IsUserConcurrencyLimitError(err) || IsExternalAPIRateLimitError(err)
 }
 
 var (
@@ -142,7 +181,7 @@ func (c *MediaClient) submitFrozenWithConcurrencyQueue(
 			}
 			continue
 		}
-		if IsDefiniteMediaRejection(sendErr) {
+		if IsDefiniteMediaRejection(sendErr) || IsExternalAPIRateLimitError(sendErr) {
 			return nil, true, sendErr
 		}
 		// Any other dispatched result (including a bare 429 or a lost response) is

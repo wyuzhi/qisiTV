@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"infinite-canvas/backend/internal/beeftv"
 	"infinite-canvas/backend/internal/database"
+	"infinite-canvas/backend/internal/generation"
 	"infinite-canvas/backend/internal/model"
 	"infinite-canvas/backend/internal/repository"
 	"net/http"
@@ -194,5 +195,58 @@ func TestUserConcurrencyLimitDoesNotDeferImageRecoveryWhileBare429Does(t *testin
 	}
 	if !svc.ShouldDeferImageRecovery(task, bare429, false) {
 		t.Fatalf("bare 429 must still defer managed image recovery to protect billing safety")
+	}
+
+	for _, code := range []string{"external_api_concurrency_limit_reached", "external_api_ipm_limit_reached", "external_api_rpm_limit_reached"} {
+		limitErr := &beeftv.MediaHTTPError{
+			StatusCode: http.StatusTooManyRequests,
+			TaskError:  beeftv.MediaTaskError{Code: code, Category: "rate_limit", Message: "limit reached"},
+		}
+		if !ImageTaskEnded(limitErr) {
+			t.Fatalf("expected ImageTaskEnded=true for %s", code)
+		}
+		if svc.ShouldDeferImageRecovery(task, limitErr, false) {
+			t.Fatalf("%s must not defer image recovery into GET 404 loop", code)
+		}
+	}
+
+	// Non-managed/BYOK image 429 concurrency retry accepts ONLY proven pre-handler BeefTV
+	// concurrency signals carrying no job/task id, never arbitrary upstream concurrency codes.
+	for _, positive := range []generation.HTTPError{
+		{
+			StatusCode: http.StatusTooManyRequests,
+			Body:       `{"error":{"code":"external_api_concurrency_limit_reached","message":"外部 API Key 已达到并发上限，请稍后重试"}}`,
+		},
+		{
+			StatusCode: http.StatusTooManyRequests,
+			Body:       `{"error":{"code":"user_concurrency_limit_reached","message":"当前账号已达到并发上限，请稍后重试"}}`,
+		},
+		{
+			StatusCode: http.StatusTooManyRequests,
+			Body:       `{"error":{"code":"","message":"外部 API Key 已达到并发上限，请稍后重试"}}`,
+			LimitScope: "external-api-concurrency",
+		},
+	} {
+		if !DefiniteImageThrottle(positive) {
+			t.Fatalf("expected DefiniteImageThrottle=true for proven pre-handler BeefTV concurrency 429: %+v", positive)
+		}
+	}
+	for _, negative := range []generation.HTTPError{
+		{
+			StatusCode: http.StatusTooManyRequests,
+			Body:       `{"error":{"code":"InflightBatchsizeExceeded","message":"too many inflight requests"}}`,
+		},
+		{
+			StatusCode: http.StatusTooManyRequests,
+			Body:       `{"error":{"code":"media_request_capacity_exceeded","message":"capacity exceeded"}}`,
+		},
+		{
+			StatusCode: http.StatusTooManyRequests,
+			Body:       `{"task_id":"job-123","error":{"code":"external_api_concurrency_limit_reached","message":"limit reached"}}`,
+		},
+	} {
+		if DefiniteImageThrottle(negative) {
+			t.Fatalf("expected DefiniteImageThrottle=false for unproven/job-bearing concurrency 429: %+v", negative)
+		}
 	}
 }

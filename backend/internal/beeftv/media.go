@@ -436,6 +436,12 @@ func (c *MediaClient) sendWith(client *http.Client, req *http.Request, limit int
 				Error MediaTaskError `json:"error"`
 			}
 			_ = json.Unmarshal(data, &envelope)
+			if envelope.Error.Code == "" && envelope.Error.Message == "" {
+				var flat MediaTaskError
+				if json.Unmarshal(data, &flat) == nil && (flat.Code != "" || flat.Message != "") {
+					envelope.Error = flat
+				}
+			}
 			if envelope.Error.Message == "" {
 				envelope.Error.Message = fmt.Sprintf("媒体服务请求未能确认（HTTP %d）", resp.StatusCode)
 			}

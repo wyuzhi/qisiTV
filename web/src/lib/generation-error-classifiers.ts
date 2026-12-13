@@ -77,7 +77,7 @@ export const CATEGORY_COPY: Record<GenerationErrorCategory, CategoryCopy> = {
     input_too_large: { reason: "参考素材过大", action: "请压缩或更换素材后重试" },
     model_missing: { reason: "当前模型或接口不可用", action: "请检查模型名称和渠道配置" },
     throttled: { reason: "请求过于频繁", action: "请稍后再试" },
-    concurrency: { reason: "同时进行的生成过多", action: "请等待已有任务完成后再试" },
+    concurrency: { reason: "同时进行的生成已达到并发上限", action: "请等待已有任务完成后再试" },
     provider_unavailable: { reason: "模型服务暂时不可用", action: "请稍后重试" },
     reference_upload_failed: { reason: `参考素材上传失败，${UNSENT_PREPARATION_MARKER}`, action: "请检查对象存储配置和公开读取权限后重试" },
     network: { reason: "网络连接失败", action: "请检查网络并核对原任务状态后，再决定是否重新生成" },
@@ -132,6 +132,10 @@ const PROVIDER_CODE_CATEGORIES: Record<string, GenerationErrorCategory> = {
     prompt_blocked: "moderation_input",
     context_media_limit_exceeded: "context_too_long",
     media_request_capacity_exceeded: "concurrency",
+    user_concurrency_limit_reached: "concurrency",
+    external_api_concurrency_limit_reached: "concurrency",
+    external_api_ipm_limit_reached: "throttled",
+    external_api_rpm_limit_reached: "throttled",
     key_site_mismatch: "auth",
     bad_request_body: "invalid_params",
     invalid_api_type: "unknown",
@@ -487,6 +491,22 @@ export function categoryFromProviderMessage(raw: string): GenerationErrorCategor
     const moderationCopy = moderationErrorCopy("", normalized);
     if (moderationCopy) return moderationCopy.category;
     if (containsContentSafety(normalized)) return moderationCategoryFromMessage(normalized);
+    if (
+        normalized.includes("并发上限") ||
+        normalized.includes("并发请求已达到上限") ||
+        normalized.includes("concurrency limit") ||
+        normalized.includes("concurrent requests") ||
+        normalized.includes("concurrent tasks")
+    )
+        return "concurrency";
+    if (
+        normalized.includes("频率已达上限") ||
+        normalized.includes("频率超限") ||
+        normalized.includes("调用频率") ||
+        normalized.includes("生图频率") ||
+        normalized.includes("请求频率")
+    )
+        return "throttled";
     if (normalized.startsWith("当前账号额度不足")) return "quota_user";
     if (normalized.includes("insufficient_quota") || ((normalized.includes("quota") || normalized.includes("balance") || normalized.includes("额度") || normalized.includes("余额") || normalized.includes("欠费")) && !normalized.includes("rate")))
         return normalized.includes("arrearage") || normalized.includes("billing_hard_limit") ? "quota_upstream" : "quota_unknown";

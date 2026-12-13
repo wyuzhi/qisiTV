@@ -193,7 +193,8 @@ func ClassifyHTTP(status int, statusText string, body string) Failure {
 func classifyHTTPErrorCause(err error) Failure {
 	var httpErr HTTPError
 	if errors.As(err, &httpErr) {
-		return ClassifyHTTP(httpErr.StatusCode, httpErr.Status, httpErr.Body)
+		failure := ClassifyHTTP(httpErr.StatusCode, httpErr.Status, httpErr.Body)
+		return applyLimitScopeCategory(failure, httpErr.StatusCode, httpErr.LimitScope)
 	}
 	if err == nil {
 		return normalizeFailure(Failure{Category: CategoryUnknown})
@@ -324,6 +325,7 @@ func ClassifyError(err error) Failure {
 	var managedHTTP *beeftv.MediaHTTPError
 	if errors.As(err, &managedHTTP) {
 		failure := classifyHTTPErrorCause(legacyMediaError(err))
+		failure = applyLimitScopeCategory(failure, managedHTTP.StatusCode, managedHTTP.LimitScope)
 		failure.RequestID = firstNonEmpty(sanitizeDebugID(managedHTTP.RequestID), failure.RequestID)
 		return failure
 	}
@@ -413,7 +415,8 @@ func ClassifyError(err error) Failure {
 	}
 	var httpErr HTTPError
 	if errors.As(err, &httpErr) {
-		return ClassifyHTTP(httpErr.StatusCode, httpErr.Status, httpErr.Body)
+		failure := ClassifyHTTP(httpErr.StatusCode, httpErr.Status, httpErr.Body)
+		return applyLimitScopeCategory(failure, httpErr.StatusCode, httpErr.LimitScope)
 	}
 	var payload PayloadError
 	if errors.As(err, &payload) {
@@ -449,6 +452,9 @@ func managedFailureCategory(managed *beeftv.MediaTaskError) FailureCategory {
 		category = CategoryAsyncFailed
 	case "rate_limit":
 		category = CategoryThrottled
+		if fromCode, ok := categoryFromProviderCode(managed.Reason, managed.Code); ok && fromCode == CategoryConcurrency {
+			category = CategoryConcurrency
+		}
 	case "availability":
 		category = CategoryProviderUnavailable
 	case "unknown":
@@ -462,6 +468,26 @@ func managedFailureCategory(managed *beeftv.MediaTaskError) FailureCategory {
 		return CategoryUnknown
 	}
 	return category
+}
+
+func applyLimitScopeCategory(failure Failure, statusCode int, scope string) Failure {
+	if statusCode != http.StatusTooManyRequests || failure.FromCode {
+		return failure
+	}
+	var scopeCat FailureCategory
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "relay-user", "external-api-concurrency":
+		scopeCat = CategoryConcurrency
+	case "external-api-ipm", "external-api-rpm":
+		scopeCat = CategoryThrottled
+	default:
+		return failure
+	}
+	failure.Category = scopeCat
+	failure.FromCode = true
+	failure.Reason = ""
+	failure.Action = ""
+	return normalizeFailure(failure)
 }
 
 func ClassifyText(raw string) Failure {

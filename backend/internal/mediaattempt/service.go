@@ -91,6 +91,3 @@ func callMeta(ctx context.Context) generation.CallMeta {
 	meta, _ := generation.CallMetaFromContext(ctx)
 	return meta
 }
-func classifyHTTP(err generation.HTTPError) generation.Failure {
-	return generation.ClassifyHTTP(err.StatusCode, err.Status, err.Body)
-}

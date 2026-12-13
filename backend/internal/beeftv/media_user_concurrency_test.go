@@ -352,3 +352,139 @@ func TestMediaSubmitBurst80Against50UserConcurrencyCapQueuesCleanly(t *testing.T
 		t.Fatalf("accepted unique=%d duplicates=%d, want %d/0", gotUnique, duplicates, totalTasks)
 	}
 }
+
+func TestIsUserConcurrencyLimitErrorCoversAccountAndExternalKeyLimits(t *testing.T) {
+	mk := func(status int, code, scope string) error {
+		return &MediaHTTPError{StatusCode: status, TaskError: MediaTaskError{Code: code}, LimitScope: scope}
+	}
+	for _, tc := range []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"account code", mk(429, "user_concurrency_limit_reached", ""), true},
+		{"account scope", mk(429, "", "relay-user"), true},
+		{"external key code", mk(429, "external_api_concurrency_limit_reached", ""), true},
+		{"external key scope", mk(429, "", "external-api-concurrency"), true},
+		{"ipm is not queued", mk(429, "external_api_ipm_limit_reached", "external-api-ipm"), false},
+		{"rpm is not queued", mk(429, "external_api_rpm_limit_reached", "external-api-rpm"), false},
+		{"ipm code beats conflicting concurrency scope", mk(429, "external_api_ipm_limit_reached", "external-api-concurrency"), false},
+		{"rpm code beats conflicting concurrency scope", mk(429, "external_api_rpm_limit_reached", "external-api-concurrency"), false},
+		{"bare 429", mk(429, "", ""), false},
+		{"wrong status", mk(503, "external_api_concurrency_limit_reached", ""), false},
+	} {
+		if got := IsUserConcurrencyLimitError(tc.err); got != tc.want {
+			t.Errorf("%s: got %v want %v", tc.name, got, tc.want)
+		}
+	}
+
+	if !IsExternalAPIRateLimitError(mk(429, "external_api_ipm_limit_reached", "external-api-concurrency")) {
+		t.Fatal("expected external_api_ipm_limit_reached to match IsExternalAPIRateLimitError")
+	}
+	if !IsExternalAPIRateLimitError(mk(429, "external_api_rpm_limit_reached", "")) {
+		t.Fatal("expected external_api_rpm_limit_reached to match IsExternalAPIRateLimitError")
+	}
+	if IsExternalAPIRateLimitError(mk(429, "external_api_concurrency_limit_reached", "external-api-rpm")) {
+		t.Fatal("concurrency code must not match IsExternalAPIRateLimitError")
+	}
+	if !IsPreHandlerMediaLimitError(mk(429, "external_api_rpm_limit_reached", "")) {
+		t.Fatal("expected external_api_rpm_limit_reached to match IsPreHandlerMediaLimitError")
+	}
+}
+
+func TestMediaSubmitFlatConcurrencyBodyQueuesAndRateLimitSkipsGetPoll(t *testing.T) {
+	t.Setenv("CANVAS_ALLOW_PRIVATE_UPSTREAMS", "true")
+	withFastUserConcurrencyRetry(t, 10*time.Millisecond, 20*time.Millisecond, 2*time.Second)
+
+	var flatPosts, flatGets atomic.Int32
+	var seenKeys []string
+	var mu sync.Mutex
+
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
+			writeMediaDiscovery(w)
+		case r.Method == http.MethodGet && r.URL.Path == "/out.png":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write([]byte("pngdata"))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/media/tasks":
+			var req struct {
+				TaskRef string `json:"task_ref"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			if req.TaskRef == "flat_conc_ref" {
+				n := flatPosts.Add(1)
+				mu.Lock()
+				seenKeys = append(seenKeys, r.Header.Get("Idempotency-Key"))
+				mu.Unlock()
+				if n == 1 {
+					// Flat TaskError payload with NO X-BeefAPI-Limit-Scope header.
+					w.Header().Set("Content-Type", "application/json")
+					w.Header().Set("Retry-After", "0")
+					w.WriteHeader(http.StatusTooManyRequests)
+					_, _ = w.Write([]byte(`{"code":"external_api_concurrency_limit_reached","message":"外部 API Key 已达到并发上限，请稍后重试"}`))
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"task_ref":      "flat_conc_ref",
+					"media_type":    "image",
+					"status":        "completed",
+					"billing_state": "settled",
+					"outputs":       []any{map[string]any{"kind": "image", "url": server.URL + "/out.png"}},
+				})
+				return
+			}
+			// IPM/RPM 429: must return immediately without queueing or GET 404 polling.
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-BeefAPI-Limit-Scope", "external-api-rpm")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"code":"external_api_rpm_limit_reached","category":"rate_limit","message":"外部 API Key 调用频率已达上限，请 10 秒后重试"}}`))
+		case r.Method == http.MethodGet:
+			flatGets.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	// 1. Flat concurrency 429 queues and retries with the same frozen Idempotency-Key and 0 GET polls.
+	flatClient := &MediaClient{
+		Client:        server.Client(),
+		BaseURL:       server.URL + "/v1",
+		APIKey:        "sk-test",
+		State:         &mediaMemoryFence{},
+		AllowHTTPTest: true,
+	}
+	res, err := flatClient.Execute(context.Background(), makeImageMediaRequest("flat_conc_ref", "test"), nil)
+	if err != nil {
+		t.Fatalf("flat concurrency execute failed: %v", err)
+	}
+	if res == nil {
+		t.Fatalf("expected non-nil result")
+	}
+	if flatPosts.Load() != 2 || flatGets.Load() != 0 {
+		t.Fatalf("posts=%d gets=%d, want 2/0", flatPosts.Load(), flatGets.Load())
+	}
+	if len(seenKeys) != 2 || seenKeys[0] == "" || seenKeys[0] != seenKeys[1] {
+		t.Fatalf("expected identical Idempotency-Key across retry, got %v", seenKeys)
+	}
+
+	// 2. RPM 429 fails immediately with MediaHTTPError and 0 GET polls.
+	rpmClient := &MediaClient{
+		Client:        server.Client(),
+		BaseURL:       server.URL + "/v1",
+		APIKey:        "sk-test",
+		State:         &mediaMemoryFence{},
+		AllowHTTPTest: true,
+	}
+	_, err = rpmClient.Execute(context.Background(), makeImageMediaRequest("rpm_ref", "test"), nil)
+	if !IsExternalAPIRateLimitError(err) {
+		t.Fatalf("expected IsExternalAPIRateLimitError, got %v", err)
+	}
+	if flatGets.Load() != 0 {
+		t.Fatalf("IPM/RPM 429 must not fall into GET 404 poll loop, got %d GETs", flatGets.Load())
+	}
+}

@@ -26,7 +26,7 @@ func legacyMediaError(err error) error {
 		if upstream.Body != "" {
 			body = []byte(upstream.Body)
 		}
-		return HTTPError{StatusCode: upstream.StatusCode, Body: string(body), RequestID: upstream.RequestID}
+		return HTTPError{StatusCode: upstream.StatusCode, Body: string(body), RequestID: upstream.RequestID, LimitScope: upstream.LimitScope}
 	}
 	return err
 }
@@ -111,7 +111,7 @@ func executeManagedMedia(ctx context.Context, client *beeftv.MediaClient, reques
 		if errors.As(err, &upload) {
 			return nil, RequestPreparationError{Cause: referenceMediaUploadError(ctx, err)}
 		}
-		if beeftv.IsDefiniteMediaRejection(err) || beeftv.IsUserConcurrencyLimitError(err) {
+		if beeftv.IsDefiniteMediaRejection(err) || beeftv.IsPreHandlerMediaLimitError(err) {
 			return nil, err
 		}
 		if sent, lookupErr := runtime.ManagedMedia.Sent(ctx); lookupErr != nil || sent {

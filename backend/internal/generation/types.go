@@ -195,6 +195,7 @@ type HTTPError struct {
 	Body                string
 	RetryAfter          time.Duration
 	IdempotencyReplayed bool
+	LimitScope          string
 }
 
 type ResponseDecodeError struct {

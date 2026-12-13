@@ -113,6 +113,10 @@ func categoryFromProviderMessage(raw string) (FailureCategory, bool) {
 		return CategoryInvalidParams, true
 	case containsContentSafety(normalized):
 		return moderationCategoryFromMessage(normalized), true
+	case strings.Contains(normalized, "并发上限") || strings.Contains(normalized, "并发请求已达到上限") || strings.Contains(normalized, "concurrency limit") || strings.Contains(normalized, "concurrent requests") || strings.Contains(normalized, "concurrent tasks"):
+		return CategoryConcurrency, true
+	case strings.Contains(normalized, "频率已达上限") || strings.Contains(normalized, "频率超限") || strings.Contains(normalized, "调用频率") || strings.Contains(normalized, "生图频率") || strings.Contains(normalized, "请求频率"):
+		return CategoryThrottled, true
 	case strings.Contains(normalized, "insufficient_quota") || ((strings.Contains(normalized, "quota") || strings.Contains(normalized, "balance") || strings.Contains(normalized, "额度") || strings.Contains(normalized, "余额") || strings.Contains(normalized, "欠费")) && !strings.Contains(normalized, "rate")):
 		if strings.Contains(normalized, "arrearage") || strings.Contains(normalized, "billing_hard_limit") || strings.Contains(normalized, "供应商") {
 			return CategoryQuotaUpstream, true
@@ -615,6 +619,9 @@ func matchPersistedCategory(text string) FailureCategory {
 	}
 	if strings.HasPrefix(text, "视频时长不符合模型要求") {
 		return CategoryInvalidParams
+	}
+	if strings.HasPrefix(text, "同时进行的生成过多") {
+		return CategoryConcurrency
 	}
 	for category, copyText := range categoryCopies {
 		if category == CategoryUnknown || category == CategoryReferenceUploadFailed {
