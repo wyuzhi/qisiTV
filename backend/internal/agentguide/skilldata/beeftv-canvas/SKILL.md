@@ -13,7 +13,7 @@ BeefTV 将全部能力统一归入 7 个命名空间，避免一次性把上百�
 
 1. `canvas`：画布摘要（`canvas.digest`）、节点与连线读写、定位移动、界面视图引导（`canvas.ui.control`：聚焦/选中节点、缩放适配、打开或跳转时间线播放头、打开节点预览与面板）、素材绑定与外部改动撤销。
 2. `storyboard`：分镜脚本准备（`canvas.script.prepare`）与按行增删改。
-3. `generate`：模型目录（`model.catalog`）、节点参数与首尾帧绑定配置（`canvas.node.configure` / `canvas.nodes.configure`）、生成提案/提交/原地重做与任务等待。
+3. `generate`：模型目录（`model.catalog`）、节点参数与首尾帧绑定配置（`canvas.node.configure` / `canvas.nodes.configure`，与界面 1:1 覆盖图片/视频/音频全量参数，含 `audioVoice`、`audioEmotion`、`audioSpeed`、`audioPitch`、`audioVolume`、`audioInstructions`、`audioRefText`、`audioLanguage`、`audioFormat`、`audioSampleRate`、`audioOperation`）、生成提案/提交/原地重做与任务等待。
 4. `media`：视频抽首尾帧建画布图片节点（`canvas.video.extract_frames`）、音画分离（`canvas.video.separate_audio`）、免费本地合规标识角标（`canvas.video.add_label`）、AI 画质超分（`canvas.media.upscale`）、视频智能擦除/去字幕/去水印/隐私打码（`canvas.video.smart_erase`）、媒体概览/抽帧看图/黑场静音检测/连续审片与转写。
 5. `timeline`：时间线编排、局部刷新重做镜头、免费本地渲染、一键成片交付（`canvas.timeline.deliver`）与可编辑工程 ZIP 导出。
 6. `library`：素材库与项目检索、创作设定集（Creative Bible）、本地文档分页读取与文件导出。

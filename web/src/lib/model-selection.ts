@@ -1,4 +1,4 @@
-import { audioSpeechProfile, type AudioSpeechProfile } from "@/lib/audio-generation";
+import { audioSpeechProfile, resolveEffectiveAudioReferenceCounts, type AudioSpeechProfile } from "@/lib/audio-generation";
 import { audioModelSupportsVideoReference } from "@/lib/audio-mode-bundle";
 import { isBeefTVEndpoint } from "@/lib/beeftv-video-contracts";
 import { channelForId } from "@/lib/channel-identity";
@@ -312,19 +312,17 @@ export function modelCompatibilityIssue(config: AiConfig, model: string, require
         }
     }
     const audioCapability = declaredAudioMediaCapability(config, model);
-    const voiceSampleChars = input.characterVoiceAudioCount ?? 0;
-    const multiSpeakerVoiceSamples =
-        input.characterCount > 1 &&
-        input.imageCount === 0 &&
-        voiceSampleChars >= input.characterCount &&
-        Boolean(audioCapability?.referenceKinds.includes("audio"));
-    if (input.characterCount > 1 && !multiSpeakerVoiceSamples) {
+    const audioRefs = resolveEffectiveAudioReferenceCounts(input, audioCapability);
+    if (input.characterCount > 1 && !audioRefs.multiSpeakerVoiceSamples) {
         return { reason: "角色配音一次只能引用一个角色卡", shortReason: "最多支持 1 个角色卡" };
     }
     if (!audioCapability) return null;
-    const totalAudioCount = input.characterVoiceSamplesHydrated ? input.audioCount : input.audioCount + voiceSampleChars;
-    if (input.imageCount > 0 && !audioCapability.referenceKinds.includes("image")) return { reason: "不支持参考图片", shortReason: "不支持参考图片" };
-    if (totalAudioCount > 0 && !audioCapability.referenceKinds.includes("audio")) return { reason: "不支持参考音频", shortReason: "不支持参考音频" };
+    if (input.imageCount > 0 && !audioRefs.supportsImageRef) return { reason: "不支持参考图片", shortReason: "不支持参考图片" };
+    if (audioRefs.totalAudioCount > 0 && !audioRefs.supportsAudioRef) return { reason: "不支持参考音频", shortReason: "不支持参考音频" };
+    const maxAudios = audioCapability.controls?.audio_urls?.max;
+    if (audioRefs.supportsAudioRef && typeof maxAudios === "number" && maxAudios > 0 && audioRefs.totalAudioCount > maxAudios) {
+        return { reason: `最多支持 ${maxAudios} 个参考音频`, shortReason: `最多 ${maxAudios} 个参考音频` };
+    }
     return null;
 }
 
@@ -339,7 +337,18 @@ export function modelRequestOptions(config: AiConfig, capability: ModelCapabilit
         case "video":
             return { size: config.size, videoSeconds: Number(config.videoSeconds), vquality: config.vquality, videoGenerateAudio: config.videoGenerateAudio === "true", videoWatermark: config.videoWatermark === "true" };
         case "audio":
-            return { audioVoice: config.audioVoice, audioFormat: config.audioFormat, audioSpeed: Number(config.audioSpeed), audioPitch: Number(config.audioPitch), audioVolume: Number(config.audioVolume) };
+            return {
+                audioVoice: config.audioVoice,
+                audioEmotion: config.audioEmotion,
+                audioFormat: config.audioFormat,
+                audioSampleRate: config.audioSampleRate,
+                audioSpeed: Number(config.audioSpeed),
+                audioPitch: Number(config.audioPitch),
+                audioVolume: Number(config.audioVolume),
+                audioInstructions: config.audioInstructions,
+                audioRefText: config.audioRefText,
+                audioLanguage: config.audioLanguage,
+            };
         default:
             return {};
     }

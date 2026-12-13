@@ -327,6 +327,9 @@ func DecodeGenerationArtifact(deps DeliveryMediaDeps, userID, identity, mediaTyp
 		if kind == "video" {
 			width, height, durationMs = playback.ProbeGeneratedVideoMedia(data)
 		}
+		if kind == "audio" {
+			durationMs = playback.ProbeGeneratedAudioDurationMs(data, localasset.ExtensionFromMimeType(mimeType))
+		}
 		return kind, data, mimeType, fileName, width, height, durationMs, nil
 	case strings.HasPrefix(artifactURL, "http://") || strings.HasPrefix(artifactURL, "https://"):
 		if kind == "video" {
@@ -365,6 +368,9 @@ func DecodeGenerationArtifact(deps DeliveryMediaDeps, userID, identity, mediaTyp
 		kind, mimeType, fileName = resolveArtifactFileMeta(kind, mimeType, fileResult.FileName, data)
 		if kind == "image" {
 			width, height = decodeImageDimensions(data)
+		}
+		if kind == "audio" && durationMs <= 0 {
+			durationMs = playback.ProbeAudioFileDurationMs(ctx, fileResult.Path)
 		}
 		return kind, data, mimeType, fileName, width, height, durationMs, nil
 	default:

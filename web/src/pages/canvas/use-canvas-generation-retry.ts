@@ -12,6 +12,7 @@ import { projectCanvasGenerationSubmission } from "@/lib/canvas/canvas-generatio
 import { resolveCanvasGenerationInputSource } from "@/lib/canvas/canvas-generation-failure-ux";
 import { reconcileImageBatchRoot } from "@/lib/canvas/canvas-image-batch-retry";
 import { nodeFailureExplanation } from "@/lib/canvas/canvas-node-failure-state";
+import { shouldPrependAudioCharacterBindings } from "@/lib/audio-generation";
 import { audioModelReferenceLimits } from "@/lib/audio-mode-bundle";
 import { buildBoundEntityVersionSnapshots } from "@/lib/entity-card";
 import { buildPortraitTexturePrompt } from "@/lib/canvas/canvas-portrait-texture";
@@ -33,7 +34,7 @@ import { resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution
 import { generationFailureMetadata } from "@/lib/generation-error";
 import { isCreativeInputFailureCategory, shouldConfirmUnchangedModerationRetry } from "@/lib/generation-failure-ux";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
-import { imageModelAllowsEmptyPrompt } from "@/lib/model-selection";
+import { imageModelAllowsEmptyPrompt, resolvedAudioSpeechProfile } from "@/lib/model-selection";
 import { navigateToSettings } from "@/lib/settings-navigation";
 import {
     isRegenerateBlocked,
@@ -348,8 +349,14 @@ export function useCanvasGenerationRetry({
                     context = { ...rawContext, prompt: skillExecution.prompt };
                     if (retryMode === "video") {
                         context = compileNodeGenerationReferences(context, generationConfig, buildVideoGenerationMetadata(node, context, generationConfig).videoEditOperation);
-                    } else if (retryMode === "audio" && context.characterReferenceBindings?.some((item) => item.audioIds.length > 0)) {
-                        const audioBindingsNote = renderAudioCharacterVoiceBindings(context.characterReferenceBindings, context);
+                    } else if (
+                        retryMode === "audio" &&
+                        shouldPrependAudioCharacterBindings(
+                            resolvedAudioSpeechProfile(effectiveConfig, generationConfig.model),
+                            context.characterReferenceBindings,
+                        )
+                    ) {
+                        const audioBindingsNote = renderAudioCharacterVoiceBindings(context.characterReferenceBindings || [], context);
                         if (audioBindingsNote) context = { ...context, prompt: [audioBindingsNote, context.prompt].filter(Boolean).join("\n\n") };
                     }
                     skillMetadata = skillExecution.metadata;
@@ -402,6 +409,9 @@ export function useCanvasGenerationRetry({
                 generationConfig = preparedAudio.config;
                 retryAudioPersistedModel = preparedAudio.persistedModel;
                 retryAudioOperation = preparedAudio.audioOperation;
+                if (preparedAudio.notice) {
+                    message?.info?.(preparedAudio.notice);
+                }
             }
 
             const useReferenceImages = !isStructuredMaskEditRetry && (Boolean(context?.referenceImages.length) || (useStoredSource && savedImageMetadata?.generationType === "edit"));

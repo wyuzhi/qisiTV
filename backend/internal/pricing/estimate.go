@@ -9,19 +9,20 @@ import (
 
 // Target is one planned generation in the shape BeefTV will submit it.
 type Target struct {
-	Model           string // optional normalized model key for model-specific output rules
-	Kind            string // image, video or audio
-	Size            string // image size as sent; empty uses the catalog default
-	Quality         string // image quality as sent; empty or auto uses the catalog default
-	OutputFormat    string // image output format (e.g. png, jpeg, svg)
-	Layers          bool   // Seedream layer decomposition
-	Count           int
-	ReferenceImages int
-	ReferenceVideos int
-	Resolution      string
-	Seconds         float64 // duration of one media output
-	Characters      int     // speech text length
-	MultiTrack      bool    // multi-stem separation billed across total separated track duration
+	Model              string // optional normalized model key for model-specific output rules
+	Kind               string // image, video or audio
+	Size               string // image size as sent; empty uses the catalog default
+	Quality            string // image quality as sent; empty or auto uses the catalog default
+	OutputFormat       string // image output format (e.g. png, jpeg, svg)
+	Layers             bool   // Seedream layer decomposition
+	Count              int
+	ReferenceImages    int
+	ReferenceVideos    int
+	Resolution         string
+	Seconds            float64 // duration of one media output
+	Characters         int     // speech text length
+	WeightedCharacters int     // optional weighted speech character count (non-ASCII=2, ASCII=1)
+	MultiTrack         bool    // multi-stem separation billed across total separated track duration
 }
 
 // Estimate is either a known amount in CNY or the reason it is unknown. Basis
@@ -221,11 +222,20 @@ func quoteAudio(table *Table, target Target, count int) Estimate {
 				fmt.Sprintf("按实际音频 Token 结算（%s/百万 Token）", yuan(per)),
 			)
 		}
-		if target.Characters <= 0 {
+		billedChars := target.Characters
+		useWeighted := strings.HasPrefix(strings.ToLower(strings.TrimSpace(target.Model)), "minimax-speech") && target.WeightedCharacters > billedChars
+		if useWeighted {
+			billedChars = target.WeightedCharacters
+		}
+		if billedChars <= 0 {
 			return Unknown("台词为空，暂无价格")
 		}
-		basis := withCount(fmt.Sprintf("%d 字 × %s/百万字", target.Characters, yuan(per)), count)
-		return known(per/1e6*float64(target.Characters)*float64(count), true, basis)
+		if useWeighted {
+			basis := withCount(fmt.Sprintf("%d 计费字符（中文按 2 字符计）× %s/百万字符", billedChars, yuan(per)), count)
+			return known(per/1e6*float64(billedChars)*float64(count), true, basis)
+		}
+		basis := withCount(fmt.Sprintf("%d 字 × %s/百万字", billedChars, yuan(per)), count)
+		return known(per/1e6*float64(billedChars)*float64(count), true, basis)
 	}
 	if table.PerRequest != nil && *table.PerRequest > 0 {
 		return known(*table.PerRequest*float64(count), false, fmt.Sprintf("%s/次 × %d 次", yuan(*table.PerRequest), count))

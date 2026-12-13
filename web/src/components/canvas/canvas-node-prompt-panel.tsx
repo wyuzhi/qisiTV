@@ -9,7 +9,7 @@ import { modelOptionName, useEffectiveConfig, type AiConfig } from "@/stores/use
 import { buildGenerationConfig as buildNodeConfig } from "@/lib/canvas/canvas-generation-config";
 import { PROMPT_EDITOR_VIEWPORT_MARGIN } from "@/lib/canvas/canvas-prompt-editor-size";
 import { canvasThemes } from "@/lib/canvas-theme";
-import { hasDeclaredModelCapability, isBeefTVModelRoute, mergedImageCapabilityConfig } from "@/lib/model-selection";
+import { hasDeclaredModelCapability, isBeefTVModelRoute, mergedImageCapabilityConfig, resolvedAudioSpeechProfile } from "@/lib/model-selection";
 import { isMidjourneyImageModel, syncMidjourneySizeFromPromptChange } from "@/lib/midjourney-image";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasPromptFontControl } from "./canvas-prompt-font-control";
@@ -339,6 +339,21 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
         }
     };
 
+    const audioPromptCounter = useMemo(() => {
+        if (mode !== "audio" || audioNodeState?.effectiveOperation === "video_translation") return null;
+        const trimmed = prompt.trim();
+        if (!trimmed) return null;
+        const effectiveModel = audioNodeState?.effectiveModelOption || config.model || config.audioModel;
+        const profile = resolvedAudioSpeechProfile(config, effectiveModel);
+        if (!profile.promptMaxChars || profile.promptMaxChars <= 0) return null;
+        const chars = Array.from(trimmed).length;
+        const exceeded = chars > profile.promptMaxChars;
+        const nearLimit = !exceeded && chars > profile.promptMaxChars * 0.85;
+        const label = `${chars}/${profile.promptMaxChars}`;
+        const tooltip = `当前 ${chars} / ${profile.promptMaxChars} 字`;
+        return { label, tooltip, exceeded, nearLimit };
+    }, [audioNodeState?.effectiveModelOption, audioNodeState?.effectiveOperation, config, mode, prompt]);
+
     const renderComposerHeader = (expanded: boolean) => (
         <CanvasNodePromptComposerHeader
             expanded={expanded}
@@ -489,6 +504,22 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
                                 onChange={(nextMode) => onConfigChange(node.id, { audioMode: nextMode })}
                             />
                         </div>
+                    ) : null}
+                    {audioPromptCounter ? (
+                        <Tooltip title={audioPromptCounter.tooltip}>
+                            <span
+                                className="shrink-0 select-none px-1 text-xs tabular-nums"
+                                style={{
+                                    color: audioPromptCounter.exceeded
+                                        ? theme.accent.danger
+                                        : audioPromptCounter.nearLimit
+                                          ? "var(--status-warning)"
+                                          : theme.node.muted,
+                                }}
+                            >
+                                {audioPromptCounter.label}
+                            </span>
+                        </Tooltip>
                     ) : null}
                     <Tooltip title={pickConnectActive ? "正在点选连线引用（点击画布节点自动连线并插入 @引用，按 Esc 退出）" : "点选连线引用（或按住 Option/Alt 点击画布节点）"}>
                         <button

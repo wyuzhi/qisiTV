@@ -192,12 +192,15 @@ export function buildAudioGenerationMetadata(config: AiConfig): CanvasNodeMetada
         workflowProvider: "model",
         model: config.model,
         audioVoice: config.audioVoice,
+        audioEmotion: config.audioEmotion,
         audioFormat: config.audioFormat,
         audioSampleRate: config.audioSampleRate,
         audioSpeed: config.audioSpeed,
         audioPitch: config.audioPitch,
         audioVolume: config.audioVolume,
         audioInstructions: config.audioInstructions,
+        audioRefText: config.audioRefText,
+        audioLanguage: config.audioLanguage,
     };
 }
 

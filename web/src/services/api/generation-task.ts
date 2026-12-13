@@ -539,12 +539,15 @@ export function backendProviderConfig(config: AiConfig) {
         videoScenePreset: resolvedScenePreset !== "none" ? resolvedScenePreset : undefined,
         videoArkPrivateAssetUpload: config.videoArkPrivateAssetUpload == null ? undefined : String(config.videoArkPrivateAssetUpload),
         audioVoice: config.audioVoice,
+        audioEmotion: config.audioEmotion,
         audioFormat: config.audioFormat,
         audioSampleRate: config.audioSampleRate,
         audioSpeed: config.audioSpeed,
         audioPitch: config.audioPitch,
         audioVolume: config.audioVolume,
         audioInstructions: config.audioInstructions,
+        audioRefText: config.audioRefText,
+        audioLanguage: config.audioLanguage,
         systemPrompt: config.systemPrompt,
     };
     const modelProfile = resolveModelChannel(config, config.model).modelProfiles?.find((item) => item.model === requestConfig.model);

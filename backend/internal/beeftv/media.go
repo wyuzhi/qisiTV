@@ -63,6 +63,14 @@ type MediaCapability struct {
 	Controls       map[string]MediaTaskControl `json:"controls,omitempty"`
 }
 
+func (c MediaCapability) SupportsOption(key string) bool {
+	if mediaStringMember(c.Options, key) {
+		return true
+	}
+	_, hasControl := c.Controls[key]
+	return hasControl
+}
+
 type MediaModelCapability struct {
 	Version      string                     `json:"media_capabilities_version"`
 	Capabilities map[string]MediaCapability `json:"media_capabilities"`
@@ -308,27 +316,27 @@ type MediaProjectionPort interface {
 	Project(context.Context, MediaTask)
 }
 type MediaClient struct {
-	BaseURL            string
-	APIKey             string
-	Headers            http.Header
-	Client             *http.Client
+	BaseURL                     string
+	APIKey                      string
+	Headers                     http.Header
+	Client                      *http.Client
 	AllowHTTPTest               bool
 	EnforceDeclaredCapabilities bool
-	UploadCache        *UploadCache
-	State              MediaStatePort
-	Open               func(context.Context, string) (io.ReadCloser, string, int64, error)
-	Progress           func(label string, loaded, total int64, phase string)
-	Observe            func(*http.Request, *http.Response, []byte, time.Time, error)
-	StorageObserve     func(UploadObservation)
-	InspectReference   func(context.Context, LocalMediaReference, io.ReaderAt, int64, string) error
-	ReferenceUploaded  func(LocalMediaReference, UploadedMedia)
-	Poll               func(context.Context) error
-	Project            func(context.Context, MediaTask)
-	RefreshCredential  func(ctx context.Context, currentBaseURL, currentAPIKey string) (baseURL, apiKey string, status CredentialRefreshStatus)
-	AuthAccountHint    func(ctx context.Context) (taskAccountEmail, currentAccountEmail string)
-	ExpectedOutputKind string
-	LastTaskID         string
-	discovery          *MediaDiscovery
+	UploadCache                 *UploadCache
+	State                       MediaStatePort
+	Open                        func(context.Context, string) (io.ReadCloser, string, int64, error)
+	Progress                    func(label string, loaded, total int64, phase string)
+	Observe                     func(*http.Request, *http.Response, []byte, time.Time, error)
+	StorageObserve              func(UploadObservation)
+	InspectReference            func(context.Context, LocalMediaReference, io.ReaderAt, int64, string) error
+	ReferenceUploaded           func(LocalMediaReference, UploadedMedia)
+	Poll                        func(context.Context) error
+	Project                     func(context.Context, MediaTask)
+	RefreshCredential           func(ctx context.Context, currentBaseURL, currentAPIKey string) (baseURL, apiKey string, status CredentialRefreshStatus)
+	AuthAccountHint             func(ctx context.Context) (taskAccountEmail, currentAccountEmail string)
+	ExpectedOutputKind          string
+	LastTaskID                  string
+	discovery                   *MediaDiscovery
 }
 
 func (c *MediaClient) endpoint(path string) (string, error) {
@@ -596,7 +604,7 @@ func (c *MediaClient) Execute(ctx context.Context, request MediaRequest, refs []
 			return nil, errors.New("当前模型尚未声明所选媒体操作，本次尚未提交")
 		}
 		for key := range request.Options {
-			if !mediaStringMember(capability.Options, key) {
+			if !capability.SupportsOption(key) {
 				return nil, fmt.Errorf("当前模型未声明参数 %s，本次尚未提交", key)
 			}
 		}
@@ -618,10 +626,10 @@ func (c *MediaClient) Execute(ctx context.Context, request MediaRequest, refs []
 						}
 					}
 				}
-				if len(capability.Options) > 0 && len(request.Options) > 0 {
+				if (len(capability.Options) > 0 || len(capability.Controls) > 0) && len(request.Options) > 0 {
 					filtered := make(map[string]any, len(request.Options))
 					for key, val := range request.Options {
-						if mediaStringMember(capability.Options, key) {
+						if capability.SupportsOption(key) {
 							filtered[key] = val
 						}
 					}

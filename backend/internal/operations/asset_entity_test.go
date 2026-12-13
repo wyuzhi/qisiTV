@@ -347,11 +347,31 @@ func TestAssetEntityUpsertAndBindAndHydrate(t *testing.T) {
 		t.Fatalf("expected audio target to skip portrait referenceImages when voice sample exists, got %#v", imgs)
 	}
 	audioPrompt := audioInput["prompt"].(string)
-	if !strings.Contains(audioPrompt, "@角色1（「林晚」）音色参考 @音频1。") {
-		t.Fatalf("expected audio voice binding line in prompt, got: %s", audioPrompt)
+	if strings.Contains(audioPrompt, "@角色1") || strings.Contains(audioPrompt, "【角色音色参考】") {
+		t.Fatalf("single-speaker audio prompt MUST NOT leak @角色1 binding header: %s", audioPrompt)
 	}
 	if strings.Contains(audioPrompt, "米白色风衣") || strings.Contains(audioPrompt, "齐肩黑发") {
 		t.Fatalf("audio prompt MUST NOT contain visual character appearance: %s", audioPrompt)
+	}
+
+	// 7a-multi. Two voice-sampled characters on a multi-ref audio target DO prepend voice binding lines.
+	multiVoiceNode2 := map[string]any{
+		"id": "char-voice-2", "type": "text", "title": "林晚分身",
+		"metadata": map[string]any{"workflowKind": "character", "characterAssetId": assetID},
+	}
+	multiAudioInput := map[string]any{"prompt": "林晚：你来晚了。\n对方：路上堵车。", "config": map[string]any{}}
+	if err := operations.AppendProductionReferenceMedia(
+		multiAudioInput,
+		h.userID,
+		operations.GenerationTarget{Kind: "audio", ReferenceNodeIDs: []string{nodeID, "char-voice-2"}},
+		map[string]map[string]any{nodeID: nodesMap[nodeID], "char-voice-2": multiVoiceNode2},
+		lookupRes,
+		domain,
+	); err != nil {
+		t.Fatalf("multi-character audio hydration failed: %v", err)
+	}
+	if !strings.Contains(multiAudioInput["prompt"].(string), "@角色1（「林晚」）音色参考 @音频1。") {
+		t.Fatalf("expected multi-character audio binding header, got: %s", multiAudioInput["prompt"])
 	}
 
 	// 7b. Single-character preset voiceKey applied to audio config without leaking visual text (B3).

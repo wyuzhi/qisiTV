@@ -1107,12 +1107,20 @@
           "additionalProperties": false,
           "minProperties": 1,
           "properties": {
+            "audioEmotion": {
+              "description": "配音情绪（仅支持 emotion 的模型生效，如 happy、sad、calm；空串自动）",
+              "type": "string"
+            },
             "audioFormat": {
               "description": "草稿参数",
               "type": "string"
             },
             "audioInstructions": {
               "description": "草稿参数",
+              "type": "string"
+            },
+            "audioLanguage": {
+              "description": "可选：语音合成目标语种（支持 language 的模型生效）",
               "type": "string"
             },
             "audioOperation": {
@@ -1126,6 +1134,10 @@
             },
             "audioPitch": {
               "description": "草稿参数",
+              "type": "string"
+            },
+            "audioRefText": {
+              "description": "可选：3 秒克隆参考音频对应的原文文本（支持 ref_text 的模型生效）",
               "type": "string"
             },
             "audioSampleRate": {
@@ -1558,12 +1570,20 @@
                 "additionalProperties": false,
                 "minProperties": 1,
                 "properties": {
+                  "audioEmotion": {
+                    "description": "配音情绪（仅支持 emotion 的模型生效，如 happy、sad、calm；空串自动）",
+                    "type": "string"
+                  },
                   "audioFormat": {
                     "description": "草稿参数",
                     "type": "string"
                   },
                   "audioInstructions": {
                     "description": "草稿参数",
+                    "type": "string"
+                  },
+                  "audioLanguage": {
+                    "description": "可选：语音合成目标语种（支持 language 的模型生效）",
                     "type": "string"
                   },
                   "audioOperation": {
@@ -1577,6 +1597,10 @@
                   },
                   "audioPitch": {
                     "description": "草稿参数",
+                    "type": "string"
+                  },
+                  "audioRefText": {
+                    "description": "可选：3 秒克隆参考音频对应的原文文本（支持 ref_text 的模型生效）",
                     "type": "string"
                   },
                   "audioSampleRate": {

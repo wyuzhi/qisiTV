@@ -258,7 +258,7 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		meta := dependencyMetadata(node)
 		prompt := effectiveGenerationPrompt(meta)
 		paramsMap := map[string]string{}
-		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seedreamMode", "seedreamOptimize", "seedreamOutputFormat", "seedreamWatermark", "seconds", "vquality", "generateAudio", "watermark", "returnLastFrame", "videoWebSearch", "videoScenePreset", "videoEditOperation", "videoTranslationTargetLanguage", "videoTranslationDialogueEnhancement", "audioVoice", "audioFormat", "audioSampleRate", "audioOperation", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
+		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seedreamMode", "seedreamOptimize", "seedreamOutputFormat", "seedreamWatermark", "seconds", "vquality", "generateAudio", "watermark", "returnLastFrame", "videoWebSearch", "videoScenePreset", "videoEditOperation", "videoTranslationTargetLanguage", "videoTranslationDialogueEnhancement", "audioVoice", "audioEmotion", "audioFormat", "audioSampleRate", "audioOperation", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "audioRefText", "audioLanguage", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
 			if v, ok := meta[key]; ok && v != nil && fmt.Sprint(v) != "" {
 				text := fmt.Sprint(v)
 				if key == "videoScenePreset" {

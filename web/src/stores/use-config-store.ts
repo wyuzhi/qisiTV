@@ -91,12 +91,15 @@ export type AiConfig = {
     /** 默认影音理解模型；为空表示不使用独立多模态模型。 */
     mediaReviewModel: string;
     audioVoice: string;
+    audioEmotion?: string;
     audioFormat: string;
     audioSampleRate?: string;
     audioSpeed: string;
     audioPitch: string;
     audioVolume: string;
     audioInstructions: string;
+    audioRefText?: string;
+    audioLanguage?: string;
     videoSeconds: string;
     vquality: string;
     videoGenerateAudio: string;
@@ -151,11 +154,14 @@ export const defaultConfig: AiConfig = {
     assistantModel: "",
     mediaReviewModel: "",
     audioVoice: "alloy",
+    audioEmotion: "",
     audioFormat: "mp3",
     audioSpeed: "1",
     audioPitch: "0",
     audioVolume: "1",
     audioInstructions: "",
+    audioRefText: "",
+    audioLanguage: "",
     videoSeconds: "6",
     vquality: "720",
     videoGenerateAudio: "true",

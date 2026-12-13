@@ -85,7 +85,7 @@ func TestGenerationEstimatePricesTargetsFromSavedCatalog(t *testing.T) {
 		{0.85, "1K 低质量 ¥0.35/张 × 2 张 + 参考图 1 张 × ¥0.15"},
 		{4.968, "720p ¥0.9936/秒 × 5 秒，按 Token 折算"},
 		{3.662, "768p ¥0.6103/秒 × 6 秒"},
-		{0.0035, "10 字 × ¥350/百万字"},
+		{0.007, "20 计费字符（中文按 2 字符计）× ¥350/百万字符"},
 	}
 	for i, item := range want {
 		if got.Items[i].Amount == nil || *got.Items[i].Amount != item.amount || got.Items[i].Basis != item.basis {
@@ -95,7 +95,7 @@ func TestGenerationEstimatePricesTargetsFromSavedCatalog(t *testing.T) {
 	if byok := got.Items[4]; byok.Amount != nil || byok.Basis != "自带 Key 的渠道暂无价格，按该渠道实际计费" {
 		t.Fatalf("a bring-your-own-key channel must stay unpriced: %+v", byok)
 	}
-	if got.Summary.Text != "预计费用：已知部分约 ¥9.48，另有 1 项暂无价格" {
+	if got.Summary.Text != "预计费用：已知部分约 ¥9.49，另有 1 项暂无价格" {
 		t.Fatalf("summary: %+v", got.Summary)
 	}
 }

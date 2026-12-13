@@ -80,6 +80,12 @@ func canvasNodeConfigurePatchProperties() map[string]any {
 					"required": []string{"source", "target"},
 				}
 				property["description"] = "视频翻译专有名词术语表（最多 20 组，与 videoTranslationSubtitleText 互斥；null 清除）"
+			case "audioEmotion":
+				property["description"] = "配音情绪（仅支持 emotion 的模型生效，如 happy、sad、calm；空串自动）"
+			case "audioRefText":
+				property["description"] = "可选：3 秒克隆参考音频对应的原文文本（支持 ref_text 的模型生效）"
+			case "audioLanguage":
+				property["description"] = "可选：语音合成目标语种（支持 language 的模型生效）"
 			case "audioSampleRate":
 				property["description"] = "音频采样率（Hz，字符串如 24000、44100、48000）"
 			case "audioOperation":
@@ -566,7 +572,7 @@ func validateDraftValue(name, value string) error {
 			return invalid()
 		}
 		if (name == "seconds" && (number <= 0 || number > 600)) || (name == "audioSpeed" && (number < 0.25 || number > 4)) ||
-			(name == "audioPitch" && (number < -12 || number > 12)) || (name == "audioVolume" && (number < 0 || number > 2)) {
+			(name == "audioPitch" && (number < -12 || number > 12)) || (name == "audioVolume" && (number < 0 || number > 10)) {
 			return invalid()
 		}
 	case "audioFormat":

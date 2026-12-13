@@ -1,8 +1,8 @@
 {
   "minAdjacentPrefixCoverageRatio": 0.95,
   "maxHeaderChars": 3376,
-  "maxToolsChars": 28401,
-  "maxHeaderPlusToolsChars": 31763,
+  "maxToolsChars": 28929,
+  "maxHeaderPlusToolsChars": 32291,
   "toolChars": {
     "asset_entity_upsert": 1316,
     "asset_get": 176,
@@ -12,10 +12,10 @@
     "canvas_generation_regenerate": 474,
     "canvas_generation_submit": 470,
     "canvas_get": 653,
-    "canvas_node_configure": 4134,
+    "canvas_node_configure": 4398,
     "canvas_node_move": 353,
     "canvas_node_update": 423,
-    "canvas_nodes_configure": 4279,
+    "canvas_nodes_configure": 4543,
     "canvas_nodes_create": 486,
     "canvas_nodes_get": 281,
     "canvas_project_export": 221,
@@ -129,6 +129,11 @@
       "reason": "开放 Seedream 拆层 seedreamMode 与 Seed Audio 1.5 音频/视频翻译参数（audioSampleRate、audioOperation、videoTranslation*）到 canvas_node_configure / canvas_nodes_configure；同步按需隐藏 7 份模型技能使常驻 available_skills 净减 1107 字",
       "maxToolsChars": 28401,
       "maxHeaderPlusToolsChars": 31763
+    },
+    {
+      "reason": "为内置与外置 Agent 同步开放 audioEmotion、audioRefText、audioLanguage 音频参数，与界面 1:1 同权",
+      "maxToolsChars": 28929,
+      "maxHeaderPlusToolsChars": 32291
     }
   ]
 }

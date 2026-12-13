@@ -18,6 +18,12 @@ description: 当使用 Seed Audio 1.5（含全能音频、视频配音、音频�
 | **人声 / 伴奏 / 音效分轨** | `seed-audio-1.5-stem-separation`（音频节点，`audioOperation: "stem_separation"`，提示词可留空） | 1 个源音频节点（视频请先用 `canvas.video.separate_audio` 提取音轨） |
 | **视频多语种译制配音**（BeefTV 渠道当前开放 30 语种） | `seed-audio-1.5-video-translation`（**视频节点**，配 `videoEditOperation: "video_translation"` + `videoTranslationTargetLanguage`，可选 `videoTranslationDialogueEnhancement` 取 `off/low/medium/high`，及互斥的 `videoTranslationGlossaries` 或 `videoTranslationSubtitleText`；**不填提示词 `prompt`**） | 1 个源视频节点 + 目标语种（+ 术语表或外挂 `.srt` 二选一） |
 
+其他官方 TTS 模型速览（同样通过 `canvas.node.configure` 配置参数）：
+- **`minimax-speech-2.8-turbo` / `minimax-speech-2.8-hd`**：纯文本高表现力旁白，支持 14 个预置 `audioVoice`（如 `male-qn-qingse`、`female-shaonv`、`presenter_male`）与 7 档 `audioEmotion`（`happy/sad/angry/fearful/disgusted/surprised/calm`；注：`fluent`/`whisper` 仅 `speech-2.6` 支持），**不支持**参考图/参考音频和 `audioInstructions`，中文/非 ASCII 按 2 计费字符计。
+- **`qwen3-tts-beeftv`**：自部署开源高性价比配音与 3 秒零样本克隆，支持最多 **1 条**参考音频（`audioVoice: "auto"` 优先克隆，也支持 9 个预置音色如 `vivian`/`serena`/`uncle_fu`），并支持可选 `audioInstructions`（仅预置音色生效；连入参考音频克隆时请改用 `audioRefText`）、`audioLanguage` 与 `audioRefText`（参考音频原文，≤500 字）。
+- **`seed-audio-1.0`**：支持 1 张参考图或最多 3 条参考音频，单次文本上限约 **2,000 UTF-8 字节**（中文约 650 字）。
+- **单人配音禁写 `@角色1` 头部**：单角色配音（以及仅支持 1 条参考音频的 `qwen3-tts-beeftv`）直接写台词即可，**不要**在正文前拼 `【角色音色参考】\n@角色1...`，避免模型把标记念出声；仅多角色全能配音（`seed-audio-1.5` ≥2 条参考音频）才用 `@音频1`～`@音频6` 显式绑定。
+
 单次生成最长约 **6 分钟**；超过 6 分钟的长片按场次或分集切段生成，不要硬塞单次请求。
 
 ## 2. 官方硬契约（违反即废片）

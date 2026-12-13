@@ -183,12 +183,14 @@ func generatedDraftFields(kind string) map[string]PatchField {
 			Description: "视频翻译专有名词术语表（[{source,target}]，最多 20 组，与外挂字幕互斥）", Clearable: true,
 		}
 	case "audio":
-		names = append(names, "audioVoice", "audioFormat", "audioSampleRate", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "audioOperation")
+		names = append(names, "audioVoice", "audioEmotion", "audioFormat", "audioSampleRate", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "audioRefText", "audioLanguage", "audioOperation")
 	}
 	for index, name := range names {
 		max := 256
 		if name == "audioInstructions" {
 			max = 4096
+		} else if name == "audioRefText" {
+			max = 500
 		}
 		fields[name] = PatchField{Path: "metadata." + name, Kind: patchKindString, Label: name, Order: 40 + index,
 			Description: "草稿参数", MaxRunes: max}

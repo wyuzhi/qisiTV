@@ -398,11 +398,11 @@ describe("audio reference cloning compatibility and connections", () => {
 
             await generate(minimaxAudioNode.id, "audio", "你好世界");
             expect(consumerCalls).toHaveLength(0);
-            expect(nodesRef.current.find((item) => item.id === minimaxAudioNode.id)?.metadata?.generationPreflightError).toBe("当前音频模型不支持参考图片。请切换兼容模型或调整已连接的参考素材。");
+            expect(nodesRef.current.find((item) => item.id === minimaxAudioNode.id)?.metadata?.generationPreflightError).toBe("角色尚未绑定可用声音，无法创建角色配音任务");
 
             await retry(minimaxAudioNode);
             expect(consumerCalls).toHaveLength(0);
-            expect(nodesRef.current.find((item) => item.id === minimaxAudioNode.id)?.metadata?.errorDetails).toBe("当前音频模型不支持参考图片。请切换兼容模型或调整已连接的参考素材。");
+            expect(nodesRef.current.find((item) => item.id === minimaxAudioNode.id)?.metadata?.errorDetails).toBe("角色尚未绑定可用声音，无法重试角色配音任务");
 
             await retry(seedAudioNode);
             expect(consumerCalls).toHaveLength(1);
@@ -410,8 +410,8 @@ describe("audio reference cloning compatibility and connections", () => {
             expect(consumerCalls[0]?.config.model).toBe("beeftv::seed-audio-1.0");
             expect(consumerCalls[0]?.referenceImages).toHaveLength(1);
             expect(errorToasts).toEqual([
-                "当前音频模型不支持参考图片。请切换兼容模型或调整已连接的参考素材。",
-                "当前音频模型不支持参考图片。请切换兼容模型或调整已连接的参考素材。",
+                "角色尚未绑定可用声音，无法创建角色配音任务",
+                "角色尚未绑定可用声音，无法重试角色配音任务",
             ]);
         } finally {
             configSpy.mockRestore();

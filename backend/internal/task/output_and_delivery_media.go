@@ -135,8 +135,11 @@ func MediaPreviewWithPoster(raw string, taskType string) (string, string, string
 		return "", "", ""
 	}
 	defaultKind := "image"
-	if strings.Contains(strings.ToLower(taskType), "video") {
+	lowerType := strings.ToLower(taskType)
+	if strings.Contains(lowerType, "video") {
 		defaultKind = "video"
+	} else if strings.Contains(lowerType, "audio") {
+		defaultKind = "audio"
 	}
 	previewURL, previewKind := findTaskMediaPreview(payload, defaultKind)
 	posterURL := findTaskMediaPoster(payload)
@@ -184,7 +187,9 @@ func findTaskMediaPreview(value any, hint string) (string, string) {
 		lower := strings.ToLower(text)
 		if strings.Contains(lower, ".mp4") || strings.Contains(lower, ".webm") || strings.Contains(lower, ".mov") {
 			kind = "video"
-		} else if kind != "video" {
+		} else if strings.Contains(lower, ".mp3") || strings.Contains(lower, ".wav") || strings.Contains(lower, ".ogg") || strings.Contains(lower, ".flac") || strings.Contains(lower, ".aac") || strings.Contains(lower, ".m4a") {
+			kind = "audio"
+		} else if kind != "video" && kind != "audio" {
 			kind = "image"
 		}
 		return text, kind
@@ -195,7 +200,7 @@ func findTaskMediaPreview(value any, hint string) (string, string) {
 			}
 		}
 	case map[string]any:
-		for _, key := range []string{"images", "image", "video", "dataUrl", "url", "resultUrl", "outputUrl"} {
+		for _, key := range []string{"images", "image", "video", "audios", "audio", "dataUrl", "url", "resultUrl", "outputUrl"} {
 			child, exists := item[key]
 			if !exists {
 				continue
@@ -205,6 +210,8 @@ func findTaskMediaPreview(value any, hint string) (string, string) {
 				childHint = "video"
 			} else if key == "images" || key == "image" {
 				childHint = "image"
+			} else if key == "audios" || key == "audio" {
+				childHint = "audio"
 			}
 			if previewURL, previewKind := findTaskMediaPreview(child, childHint); previewURL != "" {
 				return previewURL, previewKind

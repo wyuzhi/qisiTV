@@ -145,7 +145,7 @@ export const GENERATION_OPS = {
       const meta = node?.metadata || {};
       const prompt = String(meta.composerContent || meta.prompt || '');
       const parameters = {};
-      for (const key of ['size', 'quality', 'count', 'transparentBackground', 'seconds', 'vquality', 'generateAudio', 'watermark', 'audioVoice', 'audioFormat', 'audioSpeed', 'audioInstructions', 'videoStartFrameNodeId', 'videoEndFrameNodeId', 'videoMiddleFrameNodeId']) {
+      for (const key of ['size', 'quality', 'count', 'transparentBackground', 'seconds', 'vquality', 'generateAudio', 'watermark', 'audioVoice', 'audioEmotion', 'audioFormat', 'audioSampleRate', 'audioSpeed', 'audioPitch', 'audioVolume', 'audioInstructions', 'audioRefText', 'audioLanguage', 'videoStartFrameNodeId', 'videoEndFrameNodeId', 'videoMiddleFrameNodeId']) {
         if (meta[key] !== undefined && meta[key] !== null && String(meta[key]) !== '') {
           parameters[key] = String(meta[key]);
         }

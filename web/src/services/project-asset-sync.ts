@@ -333,7 +333,9 @@ async function persistCanvasNodeAsset(options: EnsureCanvasNodeAssetOptions): Pr
 function generationTaskResult(task: GenerationTask): BackendGenerationResult {
     if (task.resultJson || task.outputs?.some((output) => Boolean(output.resourceId?.trim()))) return parseBackendGenerationResult(task);
     if (!task.previewUrl) return {};
-    return task.previewKind === "video" ? { mode: "video", video: { dataUrl: task.previewUrl } } : { mode: "image", images: [{ dataUrl: task.previewUrl }] };
+    if (task.previewKind === "video") return { mode: "video", video: { dataUrl: task.previewUrl } };
+    if (task.previewKind === "audio") return { mode: "audio", audio: { dataUrl: task.previewUrl } };
+    return { mode: "image", images: [{ dataUrl: task.previewUrl }] };
 }
 
 export function projectGenerationTaskResult(task: GenerationTask, result?: BackendGenerationResult): GenerationTask {

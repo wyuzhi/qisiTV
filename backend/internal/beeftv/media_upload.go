@@ -531,7 +531,7 @@ func (c *MediaClient) UploadReference(ctx context.Context, ref LocalMediaReferen
 	if _, err := source.ReadAt(header, 0); err != nil && err != io.EOF {
 		return "", err
 	}
-	detected := detectMediaContentType(header)
+	detected := normalizeReferenceMime(ref.Kind, detectMediaContentType(header))
 	if strings.HasPrefix(detected, ref.Kind+"/") {
 		mime = detected
 	}
@@ -550,6 +550,18 @@ func (c *MediaClient) UploadReference(ctx context.Context, ref LocalMediaReferen
 		digest.Reset()
 		_, _ = digest.Write(pngData)
 		mime = "image/png"
+	}
+	if ref.Kind == "audio" && isTranscodableAudioMime(mime) {
+		if converted, convertedMime, transcodeErr := transcodeAudioReference(ctx, source, size); transcodeErr == nil && len(converted) > 0 {
+			source = bytes.NewReader(converted)
+			size = int64(len(converted))
+			if ref.MaxBytes > 0 && size > ref.MaxBytes {
+				return "", errors.New("参考素材超过当前模型文件大小限制")
+			}
+			digest.Reset()
+			_, _ = digest.Write(converted)
+			mime = convertedMime
+		}
 	}
 	if !mimeMatchesReferenceKind(ref.Kind, mime) {
 		return "", errors.New("参考素材格式与类型不一致")
@@ -708,6 +720,12 @@ func detectMediaContentType(header []byte) string {
 	if len(header) >= 4 && ((header[0] == 'I' && header[1] == 'I' && header[2] == '*' && header[3] == 0) || (header[0] == 'M' && header[1] == 'M' && header[2] == 0 && header[3] == '*')) {
 		return "image/tiff"
 	}
+	if len(header) >= 4 && string(header[:4]) == "OggS" {
+		return "audio/ogg"
+	}
+	if len(header) >= 4 && string(header[:4]) == "fLaC" {
+		return "audio/flac"
+	}
 	if len(header) >= 12 && string(header[4:8]) == "ftyp" {
 		switch string(header[8:12]) {
 		case "avif", "avis":
@@ -716,6 +734,8 @@ func detectMediaContentType(header []byte) string {
 			return "image/heic"
 		case "qt  ":
 			return "video/quicktime"
+		case "M4A ", "M4B ":
+			return "audio/mp4"
 		}
 	}
 	return strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(header), ";")[0]))
@@ -734,6 +754,26 @@ func normalizeReferenceMime(kind, raw string) string {
 			return "image/png"
 		case "image/x-bmp":
 			return "image/bmp"
+		}
+	}
+	if kind == "audio" {
+		switch mime {
+		case "audio/mp3", "audio/x-mpeg", "audio/x-mp3":
+			return "audio/mpeg"
+		case "audio/wave", "audio/x-wav", "audio/vnd.wave":
+			return "audio/wav"
+		case "application/ogg", "audio/opus", "audio/x-opus+ogg":
+			return "audio/ogg"
+		case "audio/x-m4a", "audio/m4a":
+			return "audio/mp4"
+		case "audio/x-flac":
+			return "audio/flac"
+		case "audio/x-aac":
+			return "audio/aac"
+		case "video/webm":
+			return "audio/webm"
+		case "video/mp4":
+			return "audio/mp4"
 		}
 	}
 	if kind == "subtitle" {
@@ -759,6 +799,54 @@ func isTranscodableImageMime(mime string) bool {
 	default:
 		return false
 	}
+}
+
+func isTranscodableAudioMime(mime string) bool {
+	switch mime {
+	case "audio/ogg", "audio/mp4", "audio/aac", "audio/flac", "audio/webm", "audio/x-ms-wma", "audio/amr", "audio/3gpp":
+		return true
+	default:
+		return false
+	}
+}
+
+func transcodeAudioReference(ctx context.Context, source io.ReaderAt, size int64) ([]byte, string, error) {
+	ffmpeg, err := mediatools.ResolveFFmpeg()
+	if err != nil {
+		return nil, "", err
+	}
+	tmp, err := os.CreateTemp("", "beeftv-ref-aud-*")
+	if err != nil {
+		return nil, "", err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if _, err := io.Copy(tmp, io.NewSectionReader(source, 0, size)); err != nil {
+		_ = tmp.Close()
+		return nil, "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return nil, "", err
+	}
+	// Preserve original sample rate and channel layout in lossless PCM WAV so
+	// stereo music/SFX references and stem separation sources keep full fidelity.
+	wavTmp, wavErr := os.CreateTemp("", "beeftv-ref-aud-out-*.wav")
+	if wavErr != nil {
+		return nil, "", wavErr
+	}
+	wavPath := wavTmp.Name()
+	_ = wavTmp.Close()
+	defer os.Remove(wavPath)
+	cmd := exec.CommandContext(ctx, ffmpeg, "-y", "-v", "error", "-i", tmpPath, "-vn", "-c:a", "pcm_s16le", wavPath)
+	mediatools.HideConsole(cmd)
+	if err := cmd.Run(); err != nil {
+		return nil, "", err
+	}
+	data, err := os.ReadFile(wavPath)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, "audio/wav", nil
 }
 
 func transcodeImageReferenceToPNG(ctx context.Context, source io.ReaderAt, size int64) ([]byte, error) {

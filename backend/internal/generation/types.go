@@ -111,12 +111,15 @@ type Config struct {
 	VideoScenePreset         string                    `json:"videoScenePreset,omitempty"`
 	ArkPrivateAssetUpload    string                    `json:"videoArkPrivateAssetUpload"`
 	AudioVoice               string                    `json:"audioVoice"`
+	AudioEmotion             string                    `json:"audioEmotion,omitempty"`
 	AudioFormat              string                    `json:"audioFormat"`
 	AudioSampleRate          string                    `json:"audioSampleRate,omitempty"`
 	AudioSpeed               string                    `json:"audioSpeed"`
 	AudioPitch               string                    `json:"audioPitch,omitempty"`
 	AudioVolume              string                    `json:"audioVolume,omitempty"`
 	AudioInstructions        string                    `json:"audioInstructions"`
+	AudioRefText             string                    `json:"audioRefText,omitempty"`
+	AudioLanguage            string                    `json:"audioLanguage,omitempty"`
 	SystemPrompt             string                    `json:"systemPrompt"`
 	CapabilityConfig         *ModelCapabilityConfig    `json:"capabilityConfig"`
 	ImageCapabilitiesVersion *string                   `json:"imageCapabilitiesVersion,omitempty"`

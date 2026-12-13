@@ -369,6 +369,7 @@ export type CanvasNodeMetadata = {
     videoWebSearch?: string;
     videoScenePreset?: string;
     audioVoice?: string;
+    audioEmotion?: string;
     audioFormat?: string;
     audioSampleRate?: string;
     audioSpeed?: string;
@@ -376,6 +377,8 @@ export type CanvasNodeMetadata = {
     audioPitch?: string;
     audioVolume?: string;
     audioInstructions?: string;
+    audioRefText?: string;
+    audioLanguage?: string;
     audioMode?: "dubbing" | "stem_separation" | "video_translation";
     videoTranslationTargetLanguage?: string;
     videoTranslationDialogueEnhancement?: string;

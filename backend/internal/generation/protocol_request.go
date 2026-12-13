@@ -173,6 +173,15 @@ func ProtocolRequestFromInput(input Input) protocol.GenerationRequest {
 	if instructions := strings.TrimSpace(input.Config.AudioInstructions); instructions != "" {
 		request.Extra["audioInstructions"] = instructions
 	}
+	if emotion := strings.TrimSpace(input.Config.AudioEmotion); emotion != "" {
+		request.Extra["audioEmotion"] = emotion
+	}
+	if refText := strings.TrimSpace(input.Config.AudioRefText); refText != "" {
+		request.Extra["audioRefText"] = refText
+	}
+	if lang := strings.TrimSpace(input.Config.AudioLanguage); lang != "" {
+		request.Extra["audioLanguage"] = lang
+	}
 	if sampleRate := firstNonEmpty(strings.TrimSpace(input.Config.AudioSampleRate), metadataString(input.Metadata, "audioSampleRate")); sampleRate != "" {
 		request.Extra["audioSampleRate"] = sampleRate
 	}

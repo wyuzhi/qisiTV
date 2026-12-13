@@ -1,3 +1,4 @@
+import { AUDIO_GENERATION_PARAM_KEYS } from "@/lib/audio-generation";
 import { GENERATION_RESULT_FETCH_STAGE } from "@/lib/generation-delivery-progress";
 import type { CanvasNodeData, CanvasNodeMetadata } from "@/types/canvas";
 
@@ -87,13 +88,7 @@ export const NODE_MODEL_GENERATION_PARAMS = [
     "videoScenePreset",
     "videoH3Options",
     "videoReferenceOrder",
-    "audioVoice",
-    "audioFormat",
-    "audioSampleRate",
-    "audioSpeed",
-    "audioPitch",
-    "audioVolume",
-    "audioInstructions",
+    ...AUDIO_GENERATION_PARAM_KEYS,
     "audioMode",
     "videoTranslationTargetLanguage",
     "videoTranslationDialogueEnhancement",

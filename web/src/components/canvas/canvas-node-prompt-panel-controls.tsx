@@ -6,6 +6,7 @@ import { GenerationCostLabel, useGenerationCostEstimateState } from "@/component
 import { useOptionalBeefTVConnection } from "@/components/layout/beeftv-connection-provider";
 import { ModelPicker } from "@/components/model-picker";
 import { Tooltip } from "@/components/ui/base/tooltip";
+import { AUDIO_GENERATION_PARAM_KEYS } from "@/lib/audio-generation";
 import { isAudioNodeVideoTranslationMode, resolveEffectiveAudioNodeState, type EffectiveAudioNodeState } from "@/lib/audio-mode-bundle";
 import { buildCanvasGenerationRequirements, buildGenerationConfig as buildNodeConfig, canvasVideoOperationPreference, imageModelSelectionPatch, videoModelSelectionPatch } from "@/lib/canvas/canvas-generation-config";
 import { hasConnectedExplicitVideoFrame } from "@/lib/canvas/video-reference-mode";
@@ -472,6 +473,10 @@ export function CanvasNodePromptFooterControls({
     ) : mode === "audio" ? (
         <CanvasAudioSettingsPopover
             config={effectiveAudioConfig}
+            hasReferenceAudio={Boolean(
+                (requirements.input?.audioCount || 0) > 0 ||
+                    (requirements.input?.characterVoiceAudioCount || 0) > 0,
+            )}
             buttonClassName="canvas-node-composer-settings-trigger [&>span]:min-w-0 [&_.lucide]:!size-3"
             onConfigChange={(key, value) => onConfigChange(node.id, audioConfigPatch(key, value))}
         />
@@ -562,6 +567,7 @@ export function CanvasNodePromptFooterControls({
                                       ? {
                                             model,
                                             audioMode: undefined,
+                                            ...(Object.fromEntries(AUDIO_GENERATION_PARAM_KEYS.map((key) => [key, undefined])) as Partial<CanvasNodeMetadata>),
                                             videoTranslationTargetLanguage: undefined,
                                             videoTranslationDialogueEnhancement: undefined,
                                             videoTranslationAuxMode: undefined,
@@ -622,10 +628,13 @@ function videoConfigPatch(key: keyof AiConfig, value: string) {
 
 function audioConfigPatch(key: CanvasAudioSettingKey, value: string) {
     if (key === "audioVoice") return { audioVoice: value };
+    if (key === "audioEmotion") return { audioEmotion: value };
     if (key === "audioFormat") return { audioFormat: value };
     if (key === "audioSampleRate") return { audioSampleRate: value };
     if (key === "audioSpeed") return { audioSpeed: value };
     if (key === "audioPitch") return { audioPitch: value };
     if (key === "audioVolume") return { audioVolume: value };
+    if (key === "audioRefText") return { audioRefText: value };
+    if (key === "audioLanguage") return { audioLanguage: value };
     return { audioInstructions: value };
 }

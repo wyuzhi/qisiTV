@@ -101,18 +101,19 @@ func EstimateGenerationCost(domain Domain, targets []EstimateTarget) GenerationE
 			}
 			serverIndices = append(serverIndices, i)
 			serverTargets = append(serverTargets, beeftv.PricingEstimateTarget{
-				Model:           modelKey,
-				Kind:            item.request.Kind,
-				Size:            item.request.Size,
-				Quality:         item.request.Quality,
-				OutputFormat:    item.request.OutputFormat,
-				Layers:          item.request.Layers,
-				Count:           max(item.request.Count, 1),
-				ReferenceImages: item.request.ReferenceImages,
-				ReferenceVideos: item.request.ReferenceVideos,
-				Resolution:      item.request.Resolution,
-				Seconds:         item.request.Seconds,
-				Characters:      item.request.Characters,
+				Model:              modelKey,
+				Kind:               item.request.Kind,
+				Size:               item.request.Size,
+				Quality:            item.request.Quality,
+				OutputFormat:       item.request.OutputFormat,
+				Layers:             item.request.Layers,
+				Count:              max(item.request.Count, 1),
+				ReferenceImages:    item.request.ReferenceImages,
+				ReferenceVideos:    item.request.ReferenceVideos,
+				Resolution:         item.request.Resolution,
+				Seconds:            item.request.Seconds,
+				Characters:         item.request.Characters,
+				WeightedCharacters: item.request.WeightedCharacters,
 			})
 		}
 	}
@@ -201,7 +202,9 @@ func prepareEstimateTarget(catalog *modelcatalog.CatalogResponse, target Estimat
 		request.Resolution = strings.TrimSpace(resolution)
 		request.Seconds = parsePositiveFiniteFloat(seconds)
 	case "audio":
-		request.Characters = utf8.RuneCountInString(strings.TrimSpace(target.Text))
+		trimmedText := strings.TrimSpace(target.Text)
+		request.Characters = utf8.RuneCountInString(trimmedText)
+		request.WeightedCharacters = weightedSpeechCharacters(trimmedText)
 		request.Seconds = parsePositiveFiniteFloat(params["seconds"])
 		request.MultiTrack = hasDeclaredAudioOperation(model.MediaCapabilities, "stem_separation")
 	}
@@ -286,6 +289,20 @@ func hasDeclaredAudioOperation(raw json.RawMessage, operation string) bool {
 		}
 	}
 	return false
+}
+
+// weightedSpeechCharacters matches MiniMax TTS billing rules: non-ASCII
+// characters (e.g. CJK) count as 2 weighted characters, ASCII counts as 1.
+func weightedSpeechCharacters(text string) int {
+	total := 0
+	for _, r := range text {
+		if r > 0x7F {
+			total += 2
+		} else {
+			total++
+		}
+	}
+	return total
 }
 
 func estimateCapability(config map[string]any) *modelcatalog.ModelCapabilityConfig {

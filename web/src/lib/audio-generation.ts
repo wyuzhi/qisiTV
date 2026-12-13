@@ -65,6 +65,23 @@ export const seedAudioVoiceOptions = [
     { value: "zh_male_liufei_uranus_bigtts", label: "儒雅刘飞" },
 ];
 
+export const AUDIO_GENERATION_PARAM_KEYS = [
+    "audioVoice",
+    "audioEmotion",
+    "audioFormat",
+    "audioSampleRate",
+    "audioSpeed",
+    "audioPitch",
+    "audioVolume",
+    "audioInstructions",
+    "audioRefText",
+    "audioLanguage",
+] as const;
+
+export type AudioGenerationParamKey = (typeof AUDIO_GENERATION_PARAM_KEYS)[number];
+
+const QWEN3_TTS_VOICE_IDS = ["auto", "vivian", "serena", "uncle_fu", "dylan", "eric", "ryan", "aiden", "ono_anna", "sohee"] as const;
+
 export type AudioSpeechKind = "declared" | "openai" | "minimax-speech" | "minimax-music" | "seed-audio";
 
 export type AudioSpeechVoiceOption = {
@@ -73,12 +90,25 @@ export type AudioSpeechVoiceOption = {
     previewUrl?: string;
 };
 
+export type AudioSpeechEmotionOption = {
+    value: string;
+    label: string;
+};
+
+export type AudioSpeechLanguageOption = {
+    value: string;
+    label: string;
+};
+
 export type AudioSpeechProfile = {
     kind: AudioSpeechKind;
     declared?: boolean;
     voices: AudioSpeechVoiceOption[];
+    emotions?: AudioSpeechEmotionOption[];
+    languages?: AudioSpeechLanguageOption[];
     formats: Array<{ value: string; label: string }>;
     defaultVoice: string;
+    defaultEmotion?: string;
     defaultFormat: string;
     sampleRateOptions?: number[];
     defaultSampleRate?: string;
@@ -91,18 +121,25 @@ export type AudioSpeechProfile = {
     volumeMin?: number;
     volumeMax?: number;
     supportsMediaReferences?: boolean;
+    supportsAutoVoice?: boolean;
+    maxReferenceAudios?: number;
+    promptMaxChars?: number;
     showVoice: boolean;
+    showEmotion?: boolean;
     showSampleRate?: boolean;
     showSpeed: boolean;
     showPitch: boolean;
     showVolume: boolean;
     showInstructions: boolean;
+    showRefText?: boolean;
+    showLanguage?: boolean;
 };
 
 const OPENAI_SPEECH_VOICES = new Set(audioVoiceOptions.map((item) => item.value));
 const MINIMAX_SPEECH_VOICES = new Set(minimaxSpeechVoiceOptions.map((item) => item.value));
 const SEED_AUDIO_VOICES = new Set(seedAudioVoiceOptions.map((item) => item.value));
-const ALL_KNOWN_PRESET_VOICES = new Set([...OPENAI_SPEECH_VOICES, ...MINIMAX_SPEECH_VOICES, ...SEED_AUDIO_VOICES]);
+const QWEN3_TTS_VOICES = new Set<string>(QWEN3_TTS_VOICE_IDS);
+const ALL_KNOWN_PRESET_VOICES = new Set([...OPENAI_SPEECH_VOICES, ...MINIMAX_SPEECH_VOICES, ...SEED_AUDIO_VOICES, ...QWEN3_TTS_VOICES]);
 
 export function audioModelId(model: string) {
     const trimmed = model.trim();
@@ -135,6 +172,8 @@ function legacyFallbackProfile(model: string): AudioSpeechProfile {
             volumeMin: 0.5,
             volumeMax: 2,
             supportsMediaReferences: true,
+            supportsAutoVoice: true,
+            maxReferenceAudios: 3,
             showVoice: true,
             showSpeed: true,
             showPitch: true,
@@ -283,12 +322,37 @@ export function audioSpeechProfile(model = "", declaredMedia?: MediaCapability |
         const volumeMax = typeof controls.volume?.max === "number" ? controls.volume.max : 2;
 
         const showInstructions = Boolean(controls.instructions) || opts.has("instructions");
+        const showRefText = Boolean(controls.ref_text) || opts.has("ref_text");
+        const showLanguage = Boolean(controls.language) || opts.has("language");
+        const languageCtrl = controls.language;
+        const languages: AudioSpeechLanguageOption[] = languageCtrl?.enum?.length
+            ? languageCtrl.enum.map((v) => {
+                  const key = String(v);
+                  return { value: key, label: languageCtrl.labels?.[key] || key };
+              })
+            : [];
+        const emotionCtrl = controls.emotion;
+        const emotions: AudioSpeechEmotionOption[] = emotionCtrl?.enum?.length
+            ? emotionCtrl.enum.map((v) => {
+                  const key = String(v);
+                  return { value: key, label: emotionCtrl.labels?.[key] || key };
+              })
+            : [];
+        const showEmotion = emotions.length > 0;
+        const defaultEmotion = emotionCtrl?.default ? String(emotionCtrl.default) : "";
         const supportsMediaReferences = Boolean(declaredMedia.referenceKinds?.some((k) => k === "image" || k === "audio"));
+        const supportsAutoVoice = voices.some((item) => item.value === "auto");
+        const maxReferenceAudios = declaredMedia.referenceKinds?.includes("audio")
+            ? (typeof controls.audio_urls?.max === "number" && controls.audio_urls.max > 0 ? controls.audio_urls.max : 6)
+            : 0;
+        const promptMaxChars = typeof declaredMedia.promptMaxChars === "number" && declaredMedia.promptMaxChars > 0 ? declaredMedia.promptMaxChars : undefined;
 
         base = {
             kind: "declared",
             declared: true,
             voices,
+            ...(showEmotion ? { emotions, defaultEmotion, showEmotion: true } : { showEmotion: false }),
+            ...(languages.length ? { languages } : {}),
             formats,
             defaultVoice,
             defaultFormat,
@@ -302,11 +366,16 @@ export function audioSpeechProfile(model = "", declaredMedia?: MediaCapability |
             volumeMin,
             volumeMax,
             supportsMediaReferences,
+            supportsAutoVoice,
+            maxReferenceAudios,
+            ...(promptMaxChars ? { promptMaxChars } : {}),
             showVoice: voices.length > 0,
             showSpeed,
             showPitch,
             showVolume,
             showInstructions,
+            showRefText,
+            showLanguage,
         };
     } else {
         base = legacyFallbackProfile(model);
@@ -359,14 +428,213 @@ export function normalizeAudioVoiceValue(value: string, model?: string, profileO
         return trimmed;
     }
     if (profile.kind === "seed-audio") {
-        if (!trimmed || OPENAI_SPEECH_VOICES.has(trimmed) || MINIMAX_SPEECH_VOICES.has(trimmed) || trimmed === "中文") return profile.defaultVoice;
+        if (!trimmed || OPENAI_SPEECH_VOICES.has(trimmed) || MINIMAX_SPEECH_VOICES.has(trimmed) || QWEN3_TTS_VOICES.has(trimmed) || trimmed === "中文") return profile.defaultVoice;
         return trimmed;
     }
     if (profile.kind === "minimax-speech") {
-        if (!trimmed || trimmed === "auto" || trimmed.endsWith("_bigtts") || trimmed.startsWith("ICL_") || OPENAI_SPEECH_VOICES.has(trimmed) || trimmed === "中文") return profile.defaultVoice;
+        if (!trimmed || trimmed === "auto" || trimmed.endsWith("_bigtts") || trimmed.startsWith("ICL_") || OPENAI_SPEECH_VOICES.has(trimmed) || QWEN3_TTS_VOICES.has(trimmed) || trimmed === "中文") return profile.defaultVoice;
         return trimmed;
     }
     return OPENAI_SPEECH_VOICES.has(trimmed) ? trimmed : profile.defaultVoice;
+}
+
+export function normalizeAudioEmotionValue(value: string | undefined, profileOverride?: AudioSpeechProfile) {
+    if (!profileOverride?.showEmotion || !profileOverride.emotions?.length) return "";
+    const trimmed = String(value || "").trim();
+    if (!trimmed) return profileOverride.defaultEmotion || "";
+    return profileOverride.emotions.some((item) => item.value === trimmed) ? trimmed : profileOverride.defaultEmotion || "";
+}
+
+export function audioEmotionLabel(value: string | undefined, profileOverride?: AudioSpeechProfile) {
+    const normalized = normalizeAudioEmotionValue(value, profileOverride);
+    if (!normalized) return "自动";
+    return profileOverride?.emotions?.find((item) => item.value === normalized)?.label || normalized;
+}
+
+/**
+ * Piece-wise volume slider mapping centered on 1.0 (50% slider position) so
+ * asymmetric ranges like MiniMax 0.1–10.0 remain comfortable to adjust without
+ * cramping 0.1–1.0 into the leftmost 9% of the track.
+ */
+export function volumeValueToSlider(value: number, min = 0.5, max = 2): number {
+    const clamped = Math.max(min, Math.min(max, Number.isFinite(value) ? value : 1));
+    if (min >= 1 || max <= 1) {
+        return Math.max(0, Math.min(100, ((clamped - min) / Math.max(max - min, 0.01)) * 100));
+    }
+    if (clamped <= 1) {
+        return ((clamped - min) / Math.max(1 - min, 0.01)) * 50;
+    }
+    const ratio = Math.max(0, (clamped - 1) / Math.max(max - 1, 0.01));
+    // Inverse of 0.2*t + 0.8*t^2 so every 1-step drag/ArrowRight above 50 moves cleanly without rounding dead zones.
+    const curved = max > 2 ? (-0.2 + Math.sqrt(0.04 + 3.2 * ratio)) / 1.6 : ratio;
+    return 50 + curved * 50;
+}
+
+export function volumeSliderToValue(sliderPos: number, min = 0.5, max = 2): string {
+    const pos = Math.max(0, Math.min(100, Number.isFinite(sliderPos) ? sliderPos : 50));
+    if (min >= 1 || max <= 1) {
+        const v = min + (pos / 100) * (max - min);
+        return String(Number(v.toFixed(2)));
+    }
+    if (pos <= 50) {
+        const v = min + (pos / 50) * (1 - min);
+        return String(Number(Math.max(min, Math.min(1, v)).toFixed(2)));
+    }
+    const t = (pos - 50) / 50;
+    const v = 1 + (max > 2 ? 0.2 * t + 0.8 * t * t : t) * (max - 1);
+    const rounded = v >= 3 ? Number(v.toFixed(1)) : Number(v.toFixed(2));
+    return String(Math.max(1, Math.min(max, rounded)));
+}
+
+export function normalizeAudioLanguageValue(value: string | undefined, profileOverride?: AudioSpeechProfile) {
+    if (!profileOverride?.showLanguage) return "";
+    const trimmed = String(value || "").trim();
+    if (!trimmed) return "";
+    if (!profileOverride.languages?.length) return trimmed;
+    const matched = profileOverride.languages.find((item) => item.value.toLowerCase() === trimmed.toLowerCase());
+    return matched ? matched.value : "";
+}
+
+export function resolveEffectiveAudioReferenceCounts(
+    input: {
+        imageCount: number;
+        audioCount: number;
+        characterCount: number;
+        characterVoiceAudioCount?: number;
+        characterVoiceSamplesHydrated?: boolean;
+    },
+    audioCapability?: Pick<MediaCapability, "referenceKinds"> | null,
+) {
+    const supportsAudioRef = Boolean(audioCapability?.referenceKinds.includes("audio"));
+    const supportsImageRef = Boolean(audioCapability?.referenceKinds.includes("image"));
+    const voiceSampleChars = input.characterVoiceAudioCount ?? 0;
+    const allCharactersHaveVoiceSamples = input.characterCount > 0 && voiceSampleChars >= input.characterCount;
+    const multiSpeakerVoiceSamples =
+        input.characterCount > 1 && input.imageCount === 0 && allCharactersHaveVoiceSamples && supportsAudioRef;
+    // Only count character voice samples when the model actually consumes audio references;
+    // otherwise models like MiniMax can still synthesize with preset voice / fallback without deadlocking.
+    const totalAudioCount = input.characterVoiceSamplesHydrated
+        ? input.audioCount
+        : supportsAudioRef
+          ? input.audioCount + voiceSampleChars
+          : input.audioCount;
+    return {
+        supportsAudioRef,
+        supportsImageRef,
+        voiceSampleChars,
+        allCharactersHaveVoiceSamples,
+        multiSpeakerVoiceSamples,
+        totalAudioCount,
+    };
+}
+
+export function isKnownPresetVoiceIncompatibleWithProfile(voiceKey: string, profile: AudioSpeechProfile): boolean {
+    const trimmed = voiceKey.trim();
+    if (!trimmed) return false;
+    if (!profile.showVoice) return true;
+    if (profile.voices.some((item) => item.value === trimmed)) return false;
+    const supportsBigttsFamily = profile.voices.some((item) => item.value.endsWith("_bigtts") || item.value.startsWith("ICL_"));
+    return ALL_KNOWN_PRESET_VOICES.has(trimmed) || (!supportsBigttsFamily && (trimmed.endsWith("_bigtts") || trimmed.startsWith("ICL_")));
+}
+
+/**
+ * Single-source audio character voice & reference-audio resolution used by both
+ * first-run generation and retry paths. Never deadlocks across model families:
+ * 1) Reference audio attached + model supports `auto` voice -> auto-switch to `auto` for cloning.
+ * 2) Single character card: prefer compatible preset voiceKey -> voice sample cloning -> instructions -> fallback to node voice + non-blocking notice.
+ */
+export function applyAudioCharacterVoiceAndRefs(params: {
+    profile: AudioSpeechProfile;
+    currentVoice: string;
+    currentInstructions: string;
+    referenceAudioCount: number;
+    characterCount: number;
+    characterVoice?: {
+        characterName?: string;
+        voiceKey?: string;
+        instructions?: string;
+        sampleResourceId?: string;
+        sampleUrl?: string;
+    };
+    characterVoiceSampleInjected?: boolean;
+}): {
+    audioVoice: string;
+    audioInstructions: string;
+    notice?: string;
+} {
+    const {
+        profile,
+        currentVoice,
+        currentInstructions,
+        referenceAudioCount,
+        characterCount,
+        characterVoice,
+        characterVoiceSampleInjected = false,
+    } = params;
+
+    let audioVoice = currentVoice;
+    let audioInstructions = profile.showInstructions ? currentInstructions : "";
+    let notice: string | undefined;
+
+    if (characterCount === 1 && characterVoice) {
+        const key = characterVoice.voiceKey?.trim() || "";
+        const charInstr = characterVoice.instructions?.trim() || "";
+        const hasSample = Boolean(characterVoice.sampleResourceId?.trim() || characterVoice.sampleUrl?.trim());
+        const keyCompatible = Boolean(key && !isKnownPresetVoiceIncompatibleWithProfile(key, profile));
+
+        if (characterVoiceSampleInjected && profile.supportsAutoVoice && !keyCompatible) {
+            audioVoice = "auto";
+        } else if (keyCompatible) {
+            audioVoice = key;
+        } else if (characterVoiceSampleInjected) {
+            // Reference audio sample handles cloning (e.g. seed-audio-1.5 without preset voice list).
+            audioVoice = profile.supportsAutoVoice ? "auto" : "";
+        } else if (key || hasSample) {
+            const label = characterVoice.characterName?.trim() ? `角色「${characterVoice.characterName.trim()}」` : "该角色";
+            notice = `${label}的声音绑定与当前音频模型不兼容，已自动使用当前节点音色`;
+        }
+
+        if (charInstr) {
+            if (profile.showInstructions) {
+                audioInstructions = [charInstr, audioInstructions].filter(Boolean).join("；");
+            } else if (!notice && !keyCompatible && !characterVoiceSampleInjected) {
+                const label = characterVoice.characterName?.trim() ? `角色「${characterVoice.characterName.trim()}」` : "该角色";
+                notice = `当前音频模型不支持声音指令，已忽略${label}的声音描述`;
+            }
+        }
+    }
+
+    // When reference audio is present on a model supporting `"auto"` voice cloning
+    // (e.g. qwen3-tts-beeftv or seed-audio-1.0), automatically prioritize `"auto"`
+    // unless a character explicitly bound a compatible preset voice without a sample.
+    if (referenceAudioCount > 0 && profile.supportsAutoVoice) {
+        const keepExplicitCharPreset =
+            characterCount === 1 &&
+            Boolean(characterVoice?.voiceKey?.trim()) &&
+            !characterVoiceSampleInjected &&
+            !isKnownPresetVoiceIncompatibleWithProfile(characterVoice!.voiceKey!, profile);
+        if (!keepExplicitCharPreset) {
+            audioVoice = "auto";
+        }
+    }
+
+    return { audioVoice, audioInstructions, ...(notice ? { notice } : {}) };
+}
+
+/**
+ * Only prepend `【角色音色参考】\n@角色N...` for multi-speaker dialogue when the target
+ * model actually supports >1 reference audio slots (e.g. Seed Audio 1.5 multi-character
+ * radio drama). Never prepend metadata headers on single-speaker TTS or single-reference
+ * models (like qwen3-tts-beeftv) where the model would read `@角色1` aloud verbatim.
+ */
+export function shouldPrependAudioCharacterBindings(
+    profile: AudioSpeechProfile,
+    bindings?: Array<{ audioIds: string[] }>,
+): boolean {
+    if (!bindings || bindings.length <= 1) return false;
+    const withAudio = bindings.filter((item) => item.audioIds.length > 0);
+    if (withAudio.length <= 1) return false;
+    return (profile.maxReferenceAudios ?? 0) > 1;
 }
 
 export function normalizeAudioFormatValue(value: string, model?: string, profileOverride?: AudioSpeechProfile) {
@@ -431,12 +699,15 @@ export function resolveAudioSpeechSettings(
     model: string,
     values: {
         audioVoice?: string;
+        audioEmotion?: string;
         audioFormat?: string;
         audioSampleRate?: string;
         audioSpeed?: string;
         audioPitch?: string;
         audioVolume?: string;
         audioInstructions?: string;
+        audioRefText?: string;
+        audioLanguage?: string;
     },
     profileOverride?: AudioSpeechProfile,
 ) {
@@ -444,12 +715,15 @@ export function resolveAudioSpeechSettings(
     const audioFormat = normalizeAudioFormatValue(values.audioFormat || "", model, profile);
     return {
         audioVoice: normalizeAudioVoiceValue(values.audioVoice || "", model, profile),
+        audioEmotion: profile.showEmotion ? normalizeAudioEmotionValue(values.audioEmotion, profile) : "",
         audioFormat,
         audioSampleRate: profile.showSampleRate ? normalizeAudioSampleRateValue(values.audioSampleRate, audioFormat, profile) : "",
         audioSpeed: normalizeAudioSpeedValue(values.audioSpeed || "", model, profile),
         audioPitch: profile.showPitch ? normalizeAudioPitchValue(values.audioPitch || "", profile) : "0",
         audioVolume: profile.showVolume ? normalizeAudioVolumeValue(values.audioVolume || "", profile) : "1",
         audioInstructions: profile.showInstructions ? String(values.audioInstructions || "") : "",
+        audioRefText: profile.showRefText ? String(values.audioRefText || "") : "",
+        audioLanguage: profile.showLanguage ? normalizeAudioLanguageValue(values.audioLanguage, profile) : "",
     };
 }
 
@@ -469,13 +743,17 @@ export function audioSampleRateLabel(value: string | number) {
 }
 
 export function audioSettingsSummary(
-    config: { model?: string; audioVoice?: string; audioFormat?: string; audioSampleRate?: string; audioSpeed?: string; audioPitch?: string; audioVolume?: string },
+    config: { model?: string; audioVoice?: string; audioEmotion?: string; audioFormat?: string; audioSampleRate?: string; audioSpeed?: string; audioPitch?: string; audioVolume?: string },
     profileOverride?: AudioSpeechProfile,
 ) {
     const model = config.model || "";
     const profile = profileOverride || audioSpeechProfile(model);
     const parts: string[] = [];
     if (profile.showVoice) parts.push(audioVoiceLabel(config.audioVoice || "", model, profile));
+    if (profile.showEmotion) {
+        const emotion = normalizeAudioEmotionValue(config.audioEmotion, profile);
+        if (emotion) parts.push(audioEmotionLabel(emotion, profile));
+    }
     const format = normalizeAudioFormatValue(config.audioFormat || "", model, profile);
     parts.push(audioFormatLabel(format, model, profile));
     if (profile.showSampleRate) {

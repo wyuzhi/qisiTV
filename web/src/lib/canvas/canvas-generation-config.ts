@@ -3,7 +3,7 @@ import { resolveAudioSpeechSettings } from "@/lib/audio-generation";
 import { normalizeVideoDuration, normalizeVideoGenerationCount, normalizeVideoResolution } from "@/lib/video-generation-options";
 import { modelCapabilityConfigFor, resolveVideoRatioValue, resolveVideoScenePreset, videoPrefersReferenceMode, type ImageCapabilityConfig } from "@/lib/model-capabilities";
 import { hasConnectedExplicitVideoFrame, isBeefTVModelRoute, resolveVideoReferenceCapabilities } from "@/lib/canvas/video-reference-mode";
-import { configuredModelDisplayName, declaredOrOmniVideoCapability, defaultImageParamsForModel, groupModelsByDisplayName, hasDeclaredModelCapability, mergedImageCapabilityConfig, modelRequestOptions, resolveCompatibleModel, resolvedAudioSpeechProfile, resolveModelGenerationDefaults, resolveModelVideoBooleanOptions, type ModelGenerationDefaults, type ModelInputSummary, type ModelRequirements } from "@/lib/model-selection";
+import { configuredModelDisplayName, declaredOrOmniVideoCapability, defaultImageParamsForModel, groupModelsByDisplayName, hasDeclaredModelCapability, mergedImageCapabilityConfig, modelCompatibilityError, modelRequestOptions, resolveCompatibleModel, resolvedAudioSpeechProfile, resolveModelGenerationDefaults, resolveModelVideoBooleanOptions, type ModelGenerationDefaults, type ModelInputSummary, type ModelRequirements } from "@/lib/model-selection";
 import { DEFAULT_CANVAS_GENERATION_RATIO } from "@/lib/canvas/canvas-generation-aspect-ratio";
 import { imagePresetValue, imageSizePresets, imageTierAvailable } from "@/lib/image-size-presets";
 import { buildImageResolutionOptions, type ImageResolutionTier } from "@/lib/image-resolution-tiers";
@@ -74,11 +74,15 @@ export function buildCanvasGenerationRequirements(
         videoDraft: node?.metadata?.draft ?? config.videoDraft,
         videoReturnLastFrame: node?.metadata?.returnLastFrame ?? config.videoReturnLastFrame,
         audioVoice: node?.metadata?.audioVoice ?? config.audioVoice,
+        audioEmotion: node?.metadata?.audioEmotion ?? config.audioEmotion,
         audioFormat: node?.metadata?.audioFormat ?? config.audioFormat,
         audioSampleRate: node?.metadata?.audioSampleRate ?? config.audioSampleRate,
         audioSpeed: node?.metadata?.audioSpeed ?? config.audioSpeed,
         audioPitch: node?.metadata?.audioPitch ?? config.audioPitch,
         audioVolume: node?.metadata?.audioVolume ?? config.audioVolume,
+        audioInstructions: node?.metadata?.audioInstructions ?? config.audioInstructions,
+        audioRefText: node?.metadata?.audioRefText ?? config.audioRefText,
+        audioLanguage: node?.metadata?.audioLanguage ?? config.audioLanguage,
     };
     return resolvedCanvasGenerationRequirements(requestedConfig, node, mode, input, preferredReferenceMode, connectedImageNodeIds);
 }
@@ -142,12 +146,15 @@ export function normalizeAudioConfigForEffectiveModel(config: AiConfig, generati
             effectiveModelOption,
             {
                 audioVoice: generationConfig.audioVoice,
+                audioEmotion: generationConfig.audioEmotion,
                 audioFormat: generationConfig.audioFormat,
                 audioSampleRate: generationConfig.audioSampleRate,
                 audioSpeed: generationConfig.audioSpeed,
                 audioPitch: generationConfig.audioPitch,
                 audioVolume: generationConfig.audioVolume,
                 audioInstructions: "",
+                audioRefText: generationConfig.audioRefText,
+                audioLanguage: generationConfig.audioLanguage,
             },
             resolvedAudioSpeechProfile(config, effectiveModelOption),
         ),
@@ -159,8 +166,30 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
     const defaultModel = mode === "image" ? config.imageModel : mode === "video" ? config.videoModel : mode === "audio" ? config.audioModel : config.textModel;
     const fallbackModel = mode === "image" ? defaultConfig.imageModel : mode === "video" ? defaultConfig.videoModel : mode === "audio" ? defaultConfig.audioModel : defaultConfig.textModel;
     const storedModel = resolveCanvasGenerationModel(config, node?.metadata?.model, mode);
-    const preferredModel = storedModel || resolveCanvasGenerationModel(config, defaultModel, mode) || fallbackModel;
+    let preferredModel = storedModel || resolveCanvasGenerationModel(config, defaultModel, mode) || fallbackModel;
+    // When creating a fresh audio node with already-connected media references (e.g. 引用生成 -> 音频),
+    // automatically pick a reference-compatible audio model if the global default does not support them.
+    if (
+        mode === "audio" &&
+        !storedModel &&
+        requirements?.input &&
+        ((requirements.input.audioCount || 0) > 0 || (requirements.input.imageCount || 0) > 0 || (requirements.input.videoCount || 0) > 0) &&
+        modelCompatibilityError(config, preferredModel, { capability: "audio", input: requirements.input })
+    ) {
+        const compatibleAudio = selectableModelsByCapability(config, "audio").find(
+            (candidate) => !modelCompatibilityError(config, candidate, { capability: "audio", input: requirements.input }),
+        );
+        if (compatibleAudio) preferredModel = compatibleAudio;
+    }
     const preferredGlobalVideoAudio = mode === "video" ? resolveGlobalVideoAudioDefault(config, preferredModel) : undefined;
+    const hasConnectedReferenceAudio =
+        mode === "audio" &&
+        ((requirements?.input?.audioCount ?? 0) > 0 || (requirements?.input?.characterVoiceAudioCount ?? 0) > 0);
+    const preferredAudioProfile = mode === "audio" ? resolvedAudioSpeechProfile(config, preferredModel) : undefined;
+    const defaultAudioVoice =
+        !node?.metadata?.audioVoice && hasConnectedReferenceAudio && preferredAudioProfile?.supportsAutoVoice
+            ? "auto"
+            : (node?.metadata?.audioVoice ?? config.audioVoice);
     // 先合并节点上的实时选择，再做兼容性匹配。否则路由只看到全局默认值，节点改过的时长、分辨率或布尔能力无法参与分流。
     const requestedConfig: AiConfig = {
         ...config,
@@ -194,15 +223,18 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
         ...resolveAudioSpeechSettings(
             preferredModel,
             {
-                audioVoice: node?.metadata?.audioVoice ?? config.audioVoice,
+                audioVoice: defaultAudioVoice,
+                audioEmotion: node?.metadata?.audioEmotion ?? config.audioEmotion,
                 audioFormat: node?.metadata?.audioFormat ?? config.audioFormat,
                 audioSampleRate: node?.metadata?.audioSampleRate ?? config.audioSampleRate,
                 audioSpeed: node?.metadata?.audioSpeed ?? config.audioSpeed,
                 audioPitch: node?.metadata?.audioPitch ?? config.audioPitch,
                 audioVolume: node?.metadata?.audioVolume ?? config.audioVolume,
                 audioInstructions: node?.metadata?.audioInstructions ?? config.audioInstructions,
+                audioRefText: node?.metadata?.audioRefText ?? config.audioRefText,
+                audioLanguage: node?.metadata?.audioLanguage ?? config.audioLanguage,
             },
-            resolvedAudioSpeechProfile(config, preferredModel),
+            preferredAudioProfile || resolvedAudioSpeechProfile(config, preferredModel),
         ),
         count: String(node?.metadata?.count ?? (mode === "image" ? config.canvasImageCount || config.count || defaultConfig.count : config.count || defaultConfig.count)),
     };
@@ -247,19 +279,29 @@ export function buildGenerationConfig(config: AiConfig, node: CanvasNodeData | u
     const resolvedVquality = generationDefaults.vquality ?? requestedConfig.vquality;
     const resolvedAudio =
         mode === "audio" && model !== preferredModel
-            ? resolveAudioSpeechSettings(
-                  model,
-                  {
-                      audioVoice: node?.metadata?.audioVoice ?? config.audioVoice,
-                      audioFormat: node?.metadata?.audioFormat ?? config.audioFormat,
-                      audioSampleRate: node?.metadata?.audioSampleRate ?? config.audioSampleRate,
-                      audioSpeed: node?.metadata?.audioSpeed ?? config.audioSpeed,
-                      audioPitch: node?.metadata?.audioPitch ?? config.audioPitch,
-                      audioVolume: node?.metadata?.audioVolume ?? config.audioVolume,
-                      audioInstructions: node?.metadata?.audioInstructions ?? config.audioInstructions,
-                  },
-                  resolvedAudioSpeechProfile(config, model),
-              )
+            ? (() => {
+                  const targetProfile = resolvedAudioSpeechProfile(config, model);
+                  const targetVoice =
+                      !node?.metadata?.audioVoice && hasConnectedReferenceAudio && targetProfile.supportsAutoVoice
+                          ? "auto"
+                          : (node?.metadata?.audioVoice ?? config.audioVoice);
+                  return resolveAudioSpeechSettings(
+                      model,
+                      {
+                          audioVoice: targetVoice,
+                          audioEmotion: node?.metadata?.audioEmotion ?? config.audioEmotion,
+                          audioFormat: node?.metadata?.audioFormat ?? config.audioFormat,
+                          audioSampleRate: node?.metadata?.audioSampleRate ?? config.audioSampleRate,
+                          audioSpeed: node?.metadata?.audioSpeed ?? config.audioSpeed,
+                          audioPitch: node?.metadata?.audioPitch ?? config.audioPitch,
+                          audioVolume: node?.metadata?.audioVolume ?? config.audioVolume,
+                          audioInstructions: node?.metadata?.audioInstructions ?? config.audioInstructions,
+                          audioRefText: node?.metadata?.audioRefText ?? config.audioRefText,
+                          audioLanguage: node?.metadata?.audioLanguage ?? config.audioLanguage,
+                      },
+                      targetProfile,
+                  );
+              })()
             : {};
     return {
         ...requestedConfig,

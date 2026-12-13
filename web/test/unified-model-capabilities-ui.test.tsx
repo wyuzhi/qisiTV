@@ -337,13 +337,14 @@ describe("统一模型能力与画布交互 UI", () => {
 
         const ttsHtml = renderToStaticMarkup(
             <AudioSettingsPanel
-                config={makeConfig(ttsChannel, { model: "custom-audio::my-custom-tts", audioModel: "custom-audio::my-custom-tts" })}
+                config={makeConfig(ttsChannel, { model: "custom-audio::my-custom-tts", audioModel: "custom-audio::my-custom-tts", audioFormat: "flac" })}
                 theme={canvasThemes.dark}
                 onConfigChange={() => {}}
             />,
         );
         expect(ttsHtml).toContain("studio_host");
         expect(ttsHtml).toContain("warm_narrator");
+        expect(ttsHtml).toContain("高级输出");
         expect(ttsHtml).toContain("FLAC");
         expect(ttsHtml).toContain("声调");
         expect(ttsHtml).toContain("音量");
