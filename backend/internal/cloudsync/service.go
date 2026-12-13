@@ -625,6 +625,9 @@ func (s *Service) PullCanvas(ctx context.Context, localUserID, canvasID string, 
 			}
 		}
 
+		if err := ctx.Err(); err != nil {
+			return PullResult{}, err
+		}
 		targetFolderID, targetFolderMeta := extractFolderMetaFromPayload(targetPayload, remoteDetail.FolderID, remoteDetail.FolderName)
 		res, applyErr := s.canvasApplier.ApplySyncedCanvasDocument(localUserID, canvas.ApplySyncedCanvasInput{
 			CanvasID:           canvasID,
@@ -634,7 +637,7 @@ func (s *Service) PullCanvas(ctx context.Context, localUserID, canvasID string, 
 			Drawings:           toCanvasSyncedDrawings(targetDrawings),
 			ReconcileDrawings:  true,
 			SnapshotReason:     snapshotReason,
-			AllowReviveDeleted: opts.ForceOverwrite,
+			AllowReviveDeleted: !hasLocal || opts.ForceOverwrite,
 			HasFolder:          true,
 			FolderID:           targetFolderID,
 			FolderMeta:         targetFolderMeta,
@@ -689,6 +692,14 @@ func (s *Service) PullCanvas(ctx context.Context, localUserID, canvasID string, 
 		ConflictNodes:   conflictNodes,
 		UpdatedAt:       now,
 	}, nil
+}
+
+func (s *Service) PurgeTrash(ctx context.Context, _ string) (TrashPurgeResult, error) {
+	cred, err := s.resolveCred()
+	if err != nil {
+		return TrashPurgeResult{}, err
+	}
+	return s.client.PurgeTrash(ctx, cred)
 }
 
 func (s *Service) resolveActorLabel(override string, cred Credential) string {

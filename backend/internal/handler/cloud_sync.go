@@ -214,4 +214,21 @@ func RegisterCloudSyncRoutes(r *gin.RouterGroup, owners workspaceOwners, syncSvc
 		}
 		ok(c, result)
 	})
+
+	r.POST("/cloud-sync/trash/purge", func(c *gin.Context) {
+		user, err := currentUser(c, owners)
+		if err != nil {
+			failService(c, err)
+			return
+		}
+		if unavailable(c) {
+			return
+		}
+		result, err := syncSvc.PurgeTrash(c.Request.Context(), user.ID)
+		if err != nil {
+			failCloudSync(c, err)
+			return
+		}
+		ok(c, result)
+	})
 }

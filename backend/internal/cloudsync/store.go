@@ -327,7 +327,7 @@ func (s *Service) saveSyncState(state model.CloudSyncCanvasState) error {
 }
 
 func (s *Service) recordSyncError(localUserID, canvasID string, syncErr error) {
-	if syncErr == nil {
+	if syncErr == nil || errors.Is(syncErr, context.Canceled) {
 		return
 	}
 	state := s.loadSyncState(localUserID, canvasID)

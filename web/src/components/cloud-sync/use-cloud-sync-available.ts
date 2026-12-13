@@ -65,17 +65,21 @@ export async function resolveCloudSyncAvailability(
     return promise;
 }
 
+export function useCloudSyncAccountKey(): string {
+    const beeftvConn = useOptionalBeefTVConnection();
+    const summary = beeftvConn?.connection;
+    const authenticated = isBeefTVAuthenticated(summary);
+    return authenticated
+        ? [summary?.account?.id ?? "", summary?.credentialRef ?? "", summary?.connectedAt ?? ""].join(":")
+        : "";
+}
+
 /**
  * Queries whether cloud sync is enabled for the currently authenticated BeefTV account.
  * Makes zero network calls when disconnected; hides beta/disabled UI for non-allowlisted users.
  */
 export function useCloudSyncAvailable(): boolean {
-    const beeftvConn = useOptionalBeefTVConnection();
-    const summary = beeftvConn?.connection;
-    const authenticated = isBeefTVAuthenticated(summary);
-    const accountKey = authenticated
-        ? [summary?.account?.id ?? "", summary?.credentialRef ?? "", summary?.connectedAt ?? ""].join(":")
-        : "";
+    const accountKey = useCloudSyncAccountKey();
 
     const [available, setAvailable] = useState<boolean>(
         () => (accountKey ? getCachedCloudSyncAvailability(accountKey) === true : false),

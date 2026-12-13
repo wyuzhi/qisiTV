@@ -18,6 +18,8 @@ export type CloudSyncStatus = {
     remaining_bytes?: number;
     quota_bytes: number;
     canvas_count: number;
+    trash_canvas_count?: number;
+    trash_retention_hours?: number;
     blob_count: number;
     max_blob_bytes: number;
     server_time?: string;
@@ -115,6 +117,14 @@ export type CloudSyncProgress = {
     totalBytes: number;
 };
 
+export type CloudSyncTrashPurgeResult = {
+    purged_canvases: number;
+    freed_blobs: number;
+    freed_bytes: number;
+    used_bytes: number;
+    quota_bytes: number;
+};
+
 export function getCloudSyncProgress(signal?: AbortSignal) {
     return http.get<CloudSyncProgress>("/cloud-sync/progress", { signal, timeout: 5_000 });
 }
@@ -158,6 +168,10 @@ export function deleteCloudSyncCanvas(canvasId: string) {
         `/cloud-sync/canvases/${encodeURIComponent(canvasId)}`,
         { timeout: 15_000 },
     );
+}
+
+export function purgeCloudSyncTrash(signal?: AbortSignal) {
+    return http.post<CloudSyncTrashPurgeResult>("/cloud-sync/trash/purge", {}, { signal, timeout: 60_000 });
 }
 
 export async function listCloudSyncRevisions(

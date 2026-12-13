@@ -62,6 +62,14 @@ func newCloudSyncMockRemote(t *testing.T) *httptest.Server {
 				})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "data": map[string]any{"items": items}})
+		case r.Method == http.MethodPost && path == "/trash/purge":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"success": true,
+				"data": map[string]any{
+					"purged_canvases": 1, "freed_blobs": 2, "freed_bytes": 2048,
+					"used_bytes": 0, "quota_bytes": 1073741824,
+				},
+			})
 		case strings.HasPrefix(path, "/canvases/"):
 			rest := strings.TrimPrefix(path, "/canvases/")
 			parts := strings.Split(rest, "/")
@@ -223,6 +231,11 @@ func TestCloudSyncRoutesFullLifecycleAndErrors(t *testing.T) {
 	// 8. DELETE /api/cloud-sync/canvases/c-route
 	if w := doReq(http.MethodDelete, "/api/cloud-sync/canvases/c-route", ""); w.Code != http.StatusOK {
 		t.Fatalf("delete failed: %d %s", w.Code, w.Body.String())
+	}
+
+	// 8b. POST /api/cloud-sync/trash/purge
+	if w := doReq(http.MethodPost, "/api/cloud-sync/trash/purge", `{}`); w.Code != http.StatusOK || !bytes.Contains(w.Body.Bytes(), []byte(`"freed_bytes":2048`)) {
+		t.Fatalf("trash purge failed: %d %s", w.Code, w.Body.String())
 	}
 
 	// 9. Nil service returns 503.

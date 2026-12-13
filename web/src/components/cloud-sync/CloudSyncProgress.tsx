@@ -1,3 +1,4 @@
+import { Button } from "antd";
 import { Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 
@@ -20,7 +21,7 @@ export function describeCloudSyncProgress(p: Progress): string {
 }
 
 /** 推送或拉取进行时显示素材传输进度；没有素材要传时不显示。 */
-export function CloudSyncProgress({ busy }: { busy: boolean }) {
+export function CloudSyncProgress({ busy, onCancel }: { busy: boolean; onCancel?: () => void }) {
     const [progress, setProgress] = useState<Progress | null>(null);
 
     useEffect(() => {
@@ -56,9 +57,16 @@ export function CloudSyncProgress({ busy }: { busy: boolean }) {
             className="flex flex-col gap-1.5 rounded-lg border px-3.5 py-2.5"
             style={{ borderColor: "var(--user-border)", background: "var(--user-surface-muted)" }}
         >
-            <div className="flex items-center gap-2 text-xs tabular-nums" style={{ color: "var(--user-ink)" }}>
-                <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                <span>{describeCloudSyncProgress(progress)}</span>
+            <div className="flex items-center justify-between gap-2 text-xs tabular-nums" style={{ color: "var(--user-ink)" }}>
+                <div className="flex min-w-0 items-center gap-2">
+                    <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                    <span className="truncate">{describeCloudSyncProgress(progress)}</span>
+                </div>
+                {onCancel ? (
+                    <Button size="small" type="text" onClick={onCancel}>
+                        取消
+                    </Button>
+                ) : null}
             </div>
             <div className="h-1 w-full overflow-hidden rounded-full" style={{ background: "var(--user-border)" }}>
                 <div

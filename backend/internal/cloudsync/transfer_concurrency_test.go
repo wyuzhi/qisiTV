@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"infinite-canvas/backend/internal/model"
+	"infinite-canvas/backend/internal/repository"
 )
 
 // seedManyImages writes n distinct images and a canvas that references them all.
@@ -108,5 +109,118 @@ func TestPushAndPullUseConfiguredConcurrencyAndReportProgress(t *testing.T) {
 	}
 	if count != blobs {
 		t.Fatalf("expected %d local resources after pull, got %d", blobs, count)
+	}
+}
+
+func TestBlobRetryAndPerBatchConfirmAndReviveLocallyDeletedCanvas(t *testing.T) {
+	prevDelays := blobTransferRetryDelays
+	blobTransferRetryDelays = []time.Duration{5 * time.Millisecond, 10 * time.Millisecond}
+	defer func() { blobTransferRetryDelays = prevDelays }()
+
+	ctx := context.Background()
+	srv := newMockCloudSyncServer(t, "sk-retry")
+	devA, dbA, _, _ := setupTestDevice(t, srv.server.URL, "sk-retry", "Mac")
+	repoA := repository.New(dbA)
+	const blobs = 12
+	total := seedManyImages(t, devA, "u-retry", "c-retry", blobs)
+
+	// Collect actual SHAs to inject transient 503 on blob #0 upload and blob #1 download.
+	prepared, err := devA.prepareLocalResources("u-retry", func() []string {
+		ids := make([]string, blobs)
+		for i := 0; i < blobs; i++ {
+			ids[i] = fmt.Sprintf("r-%03d", i)
+		}
+		return ids
+	}())
+	if err != nil || len(prepared) != blobs {
+		t.Fatalf("prepareLocalResources: err=%v len=%d", err, len(prepared))
+	}
+	srv.mu.Lock()
+	srv.failUploadRemaining[prepared[0].Ref.SHA256] = 2 // recovers on 3rd attempt
+	srv.failDownloadRemaining[prepared[1].Ref.SHA256] = 2
+	srv.mu.Unlock()
+
+	devA.SetConcurrencyProvider(func() int { return 4 }) // chunk = 10 -> 2 batches -> 2 immediate confirm calls
+	if _, err := devA.PushCanvas(ctx, "u-retry", "c-retry", PushOptions{AutoResolve: true}); err != nil {
+		t.Fatalf("push should recover from transient 503: %v", err)
+	}
+	srv.mu.Lock()
+	confirmCalls := srv.confirmCalls
+	srv.mu.Unlock()
+	if confirmCalls != 2 {
+		t.Fatalf("expected 2 per-batch confirm calls for 12 blobs with chunk 10, got %d", confirmCalls)
+	}
+	if p := devA.Progress(); p.CompletedBytes != total {
+		t.Fatalf("retried blob must not over-count progress bytes: want %d got %d", total, p.CompletedBytes)
+	}
+
+	// Partial batch failure still best-effort confirms sibling blobs that succeeded!
+	srv2 := newMockCloudSyncServer(t, "sk-partial")
+	devP, _, _, _ := setupTestDevice(t, srv2.server.URL, "sk-partial", "Linux")
+	_ = seedManyImages(t, devP, "u-partial", "c-partial", 4)
+	prepP, _ := devP.prepareLocalResources("u-partial", []string{"r-000", "r-001", "r-002", "r-003"})
+	srv2.mu.Lock()
+	srv2.failUploadRemaining[prepP[3].Ref.SHA256] = 99 // permanent transient failure > max attempts
+	srv2.mu.Unlock()
+	devP.SetConcurrencyProvider(func() int { return 1 }) // ensure r-000..r-002 finish before r-003 fails
+	if _, err := devP.PushCanvas(ctx, "u-partial", "c-partial", PushOptions{AutoResolve: true}); err == nil {
+		t.Fatalf("expected push error when one blob fails all retries")
+	}
+	srv2.mu.Lock()
+	confirmedPartial := len(srv2.confirmedSHAs)
+	srv2.mu.Unlock()
+	if confirmedPartial != 3 {
+		t.Fatalf("expected 3 already-uploaded blobs to be best-effort confirmed before abort, got %d", confirmedPartial)
+	}
+
+	// Revive locally-deleted canvas via normal PullCanvas (ForceOverwrite=false)!
+	if err := repoA.DeleteCanvasProject("u-retry", "c-retry"); err != nil {
+		t.Fatalf("delete local canvas: %v", err)
+	}
+	if _, err := devA.PullCanvas(ctx, "u-retry", "c-retry", PullOptions{ForceOverwrite: false}); err != nil {
+		t.Fatalf("pulling a locally deleted canvas back from cloud must succeed: %v", err)
+	}
+	restoredProj, err := repoA.CanvasProjectForUser("u-retry", "c-retry")
+	if err != nil || restoredProj == nil {
+		t.Fatalf("expected locally revived canvas project, got proj=%v err=%v", restoredProj, err)
+	}
+
+	// Device B downloads with transient 503 retry cleanly too.
+	devB, _, _, _ := setupTestDevice(t, srv.server.URL, "sk-retry", "Win")
+	if _, err := devB.PullCanvas(ctx, "u-retry", "c-retry", PullOptions{}); err != nil {
+		t.Fatalf("pull should recover from transient 503: %v", err)
+	}
+	if pp := devB.Progress(); pp.CompletedBytes != total {
+		t.Fatalf("retried download must not over-count progress bytes: want %d got %d", total, pp.CompletedBytes)
+	}
+
+	// Trash purge forwarding works cleanly with aligned wire contract.
+	if err := devA.DeleteCloudCanvas(ctx, "u-retry", "c-retry"); err != nil {
+		t.Fatalf("delete cloud canvas: %v", err)
+	}
+	purgeRes, err := devA.PurgeTrash(ctx, "u-retry")
+	if err != nil || purgeRes.PurgedCanvases != 1 || purgeRes.FreedBlobs != blobs || purgeRes.FreedBytes != total {
+		t.Fatalf("expected 1 purged canvas / %d blobs / %d bytes, got res=%+v err=%v", blobs, total, purgeRes, err)
+	}
+
+	// Cancelling a push must NOT persist LastError and must exit Progress().Active immediately.
+	srvCancel := newMockCloudSyncServer(t, "sk-cancel")
+	srvCancel.transferDelay = 80 * time.Millisecond
+	devC, _, _, _ := setupTestDevice(t, srvCancel.server.URL, "sk-cancel", "Mac")
+	_ = seedManyImages(t, devC, "u-cancel", "c-cancel", 4)
+	devC.SetConcurrencyProvider(func() int { return 1 })
+	cancelCtx, cancel := context.WithCancel(context.Background())
+	go func() {
+		time.Sleep(110 * time.Millisecond)
+		cancel()
+	}()
+	if _, err := devC.PushCanvas(cancelCtx, "u-cancel", "c-cancel", PushOptions{AutoResolve: true}); err == nil {
+		t.Fatalf("expected canceled push to return error")
+	}
+	if p := devC.Progress(); p.Active {
+		t.Fatalf("canceled push must clear active progress immediately: %+v", p)
+	}
+	if st := devC.loadSyncState("u-cancel", "c-cancel"); st.LastError != "" {
+		t.Fatalf("user-initiated cancel must not persist LastError, got %q", st.LastError)
 	}
 }

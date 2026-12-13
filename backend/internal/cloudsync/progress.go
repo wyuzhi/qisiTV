@@ -26,38 +26,59 @@ type Progress struct {
 }
 
 type progressTracker struct {
-	mu sync.Mutex
-	p  Progress
+	mu    sync.Mutex
+	runID uint64
+	p     Progress
 }
 
-func (t *progressTracker) begin(direction string, totalBlobs int, totalBytes int64) {
+type progressRun struct {
+	tracker *progressTracker
+	id      uint64
+}
+
+func (t *progressTracker) begin(direction string, totalBlobs int, totalBytes int64) progressRun {
 	t.mu.Lock()
+	t.runID++
+	id := t.runID
 	t.p = Progress{Active: true, Direction: direction, TotalBlobs: totalBlobs, TotalBytes: totalBytes}
 	t.mu.Unlock()
+	return progressRun{tracker: t, id: id}
 }
 
-func (t *progressTracker) addBytes(n int64) {
-	if n <= 0 {
+func (r progressRun) addBytes(n int64) {
+	if r.tracker == nil || n <= 0 {
 		return
 	}
-	t.mu.Lock()
-	t.p.CompletedBytes += n
-	t.mu.Unlock()
+	r.tracker.mu.Lock()
+	if r.tracker.runID == r.id && r.tracker.p.Active {
+		r.tracker.p.CompletedBytes += n
+	}
+	r.tracker.mu.Unlock()
 }
 
 // blobDone marks one blob finished. skippedBytes is the size of blobs that did
 // not need a transfer (already present), so the bar still reaches 100%.
-func (t *progressTracker) blobDone(skippedBytes int64) {
-	t.mu.Lock()
-	t.p.CompletedBlobs++
-	t.p.CompletedBytes += skippedBytes
-	t.mu.Unlock()
+func (r progressRun) blobDone(skippedBytes int64) {
+	if r.tracker == nil {
+		return
+	}
+	r.tracker.mu.Lock()
+	if r.tracker.runID == r.id && r.tracker.p.Active {
+		r.tracker.p.CompletedBlobs++
+		r.tracker.p.CompletedBytes += skippedBytes
+	}
+	r.tracker.mu.Unlock()
 }
 
-func (t *progressTracker) end() {
-	t.mu.Lock()
-	t.p.Active = false
-	t.mu.Unlock()
+func (r progressRun) end() {
+	if r.tracker == nil {
+		return
+	}
+	r.tracker.mu.Lock()
+	if r.tracker.runID == r.id {
+		r.tracker.p.Active = false
+	}
+	r.tracker.mu.Unlock()
 }
 
 func (t *progressTracker) snapshot() Progress {

@@ -6,6 +6,7 @@ import { Button, Tooltip } from "antd";
 import { WorkspaceBrandLink } from "@/components/layout/workspace-brand-link";
 import { publishCanvasSidebarOpen, readCanvasSidebarOpen, subscribeCanvasSidebarOpen } from "@/components/layout/workspace-sidebar-state";
 import { WorkspaceSidebarToggle } from "@/components/layout/workspace-sidebar-toggle";
+import type { CanvasCloudSyncIndicator } from "@/components/cloud-sync/use-cloud-sync-indicator";
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import type { CanvasContextSummary } from "@/lib/canvas/canvas-context-summary";
 import { canvasThemes } from "@/lib/canvas-theme";
@@ -19,6 +20,7 @@ type CanvasTopBarProps = {
     onToggleVersions: () => void;
     onOpenCloudSync?: () => void;
     cloudSyncOpen?: boolean;
+    cloudSyncIndicator?: CanvasCloudSyncIndicator;
     onOpenWorkflows?: () => void;
     workflowsOpen?: boolean;
     onOpenTimeline?: () => void;
@@ -52,6 +54,7 @@ export function CanvasTopBar({
     onToggleVersions,
     onOpenCloudSync,
     cloudSyncOpen = false,
+    cloudSyncIndicator,
     onOpenWorkflows,
     workflowsOpen = false,
     onOpenTimeline,
@@ -255,18 +258,15 @@ export function CanvasTopBar({
                 {timelineAndWorkflowActions}
                 {assistantAction}
                 {onOpenCloudSync ? (
-                    <CanvasTopBarTooltip label="云同步">
-                        <button
-                            type="button"
-                            className="canvas-topbar-action inline-flex h-9 w-9 min-w-9 items-center justify-center rounded-xl p-0"
-                            style={{ color: theme.node.text, background: cloudSyncOpen ? theme.toolbar.activeBg : undefined }}
-                            onClick={onOpenCloudSync}
-                            aria-label="云同步"
-                            aria-pressed={cloudSyncOpen}
-                        >
-                            <Cloud className="size-4" aria-hidden="true" />
-                        </button>
-                    </CanvasTopBarTooltip>
+                    <CanvasTopBarCloudSyncButton
+                        size="sm"
+                        open={cloudSyncOpen}
+                        indicator={cloudSyncIndicator}
+                        textColor={theme.node.text}
+                        activeBg={theme.toolbar.activeBg}
+                        ringColor={theme.toolbar.panel}
+                        onClick={onOpenCloudSync}
+                    />
                 ) : null}
                 <CanvasTopBarTooltip label="版本记录"><Button type="text" className="canvas-topbar-action !h-9 !w-9 !min-w-9 !rounded-xl !p-0" style={{ color: theme.node.text, background: versionsOpen ? theme.toolbar.activeBg : undefined }} icon={<History className="size-4" />} onClick={onToggleVersions} aria-label="版本记录" aria-pressed={versionsOpen} /></CanvasTopBarTooltip>
             </div>
@@ -278,18 +278,15 @@ export function CanvasTopBar({
                 </CanvasTopBarTooltip>
                 {assistantAction}
                 {onOpenCloudSync ? (
-                    <CanvasTopBarTooltip label="云同步">
-                        <button
-                            type="button"
-                            className="canvas-topbar-action inline-flex h-10 w-10 min-w-10 items-center justify-center rounded-xl p-0"
-                            style={{ color: theme.node.text, background: cloudSyncOpen ? theme.toolbar.activeBg : undefined }}
-                            onClick={onOpenCloudSync}
-                            aria-label="云同步"
-                            aria-pressed={cloudSyncOpen}
-                        >
-                            <Cloud className="size-4" aria-hidden="true" />
-                        </button>
-                    </CanvasTopBarTooltip>
+                    <CanvasTopBarCloudSyncButton
+                        size="md"
+                        open={cloudSyncOpen}
+                        indicator={cloudSyncIndicator}
+                        textColor={theme.node.text}
+                        activeBg={theme.toolbar.activeBg}
+                        ringColor={theme.toolbar.panel}
+                        onClick={onOpenCloudSync}
+                    />
                 ) : null}
                 <CanvasTopBarTooltip label="版本记录">
                     <Button
@@ -338,6 +335,53 @@ function CanvasTopBarRevealButton({
                 <span>{label}</span>
             </span>
         </button>
+    );
+}
+
+function CanvasTopBarCloudSyncButton({
+    size,
+    open,
+    indicator,
+    textColor,
+    activeBg,
+    ringColor,
+    onClick,
+}: {
+    size: "sm" | "md";
+    open: boolean;
+    indicator?: CanvasCloudSyncIndicator;
+    textColor: string;
+    activeBg: string;
+    ringColor: string;
+    onClick: () => void;
+}) {
+    const label = indicator?.label || "云同步";
+    const sizeClass = size === "sm" ? "h-9 w-9 min-w-9" : "h-10 w-10 min-w-10";
+    return (
+        <CanvasTopBarTooltip label={label}>
+            <button
+                type="button"
+                className={`canvas-topbar-action relative inline-flex ${sizeClass} items-center justify-center rounded-xl p-0`}
+                style={{ color: textColor, background: open ? activeBg : undefined }}
+                onClick={onClick}
+                aria-label={label}
+                aria-pressed={open}
+                data-cloud-sync-state={indicator?.state || "idle"}
+            >
+                <Cloud className="size-4" aria-hidden="true" />
+                {indicator?.hasDot ? (
+                    <span
+                        data-testid="canvas-topbar-cloud-sync-dot"
+                        aria-hidden="true"
+                        className="pointer-events-none absolute right-1.5 top-1.5 size-[7px] rounded-full"
+                        style={{
+                            background: indicator.tone === "warning" ? "var(--status-warning)" : "var(--status-loading)",
+                            boxShadow: `0 0 0 1.5px ${ringColor}`,
+                        }}
+                    />
+                ) : null}
+            </button>
+        </CanvasTopBarTooltip>
     );
 }
 

@@ -363,6 +363,14 @@ func (c *Client) DeleteCanvas(ctx context.Context, cred Credential, canvasID str
 	return c.doJSON(ctx, cred, http.MethodDelete, rel, nil, nil)
 }
 
+func (c *Client) PurgeTrash(ctx context.Context, cred Credential) (TrashPurgeResult, error) {
+	var resp TrashPurgeResult
+	if err := c.doJSON(ctx, cred, http.MethodPost, "/trash/purge", nil, &resp); err != nil {
+		return TrashPurgeResult{}, err
+	}
+	return resp, nil
+}
+
 func (c *Client) ListRevisions(ctx context.Context, cred Credential, canvasID string, limit int) ([]SyncRevisionSummary, error) {
 	if limit <= 0 {
 		limit = 20
@@ -437,21 +445,24 @@ func (c *Client) UploadBlobProgress(ctx context.Context, uploadURL string, heade
 	resp, err := c.blobClient.Do(req)
 	if err != nil {
 		return &kernel.AppError{
-			Status:  http.StatusBadGateway,
-			Code:    http.StatusBadGateway,
-			Reason:  "sync_blob_upload_failed",
-			Message: "上传素材到云端对象存储失败，请重试",
-			Cause:   err,
+			Status:    http.StatusBadGateway,
+			Code:      http.StatusBadGateway,
+			Reason:    "sync_blob_upload_failed",
+			Message:   "上传素材到云端对象存储失败，请重试",
+			Retryable: true,
+			Cause:     err,
 		}
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		retryable := resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests
 		return &kernel.AppError{
-			Status:  http.StatusBadGateway,
-			Code:    http.StatusBadGateway,
-			Reason:  "sync_blob_upload_failed",
-			Message: fmt.Sprintf("云端对象存储拒绝素材上传（HTTP %d）", resp.StatusCode),
+			Status:    http.StatusBadGateway,
+			Code:      http.StatusBadGateway,
+			Reason:    "sync_blob_upload_failed",
+			Message:   fmt.Sprintf("云端对象存储拒绝素材上传（HTTP %d）", resp.StatusCode),
+			Retryable: retryable,
 		}
 	}
 	return nil
@@ -492,21 +503,24 @@ func (c *Client) DownloadBlobVerifiedProgress(ctx context.Context, downloadURL, 
 	resp, err := c.blobClient.Do(req)
 	if err != nil {
 		return "", 0, &kernel.AppError{
-			Status:  http.StatusBadGateway,
-			Code:    http.StatusBadGateway,
-			Reason:  "sync_blob_download_failed",
-			Message: "从云端下载素材失败，请检查网络后重试",
-			Cause:   err,
+			Status:    http.StatusBadGateway,
+			Code:      http.StatusBadGateway,
+			Reason:    "sync_blob_download_failed",
+			Message:   "从云端下载素材失败，请检查网络后重试",
+			Retryable: true,
+			Cause:     err,
 		}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		retryable := resp.StatusCode >= 500 || resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests
 		return "", 0, &kernel.AppError{
-			Status:  http.StatusBadGateway,
-			Code:    http.StatusBadGateway,
-			Reason:  "sync_blob_download_failed",
-			Message: fmt.Sprintf("云端素材下载失败（HTTP %d）", resp.StatusCode),
+			Status:    http.StatusBadGateway,
+			Code:      http.StatusBadGateway,
+			Reason:    "sync_blob_download_failed",
+			Message:   fmt.Sprintf("云端素材下载失败（HTTP %d）", resp.StatusCode),
+			Retryable: retryable,
 		}
 	}
 
@@ -535,11 +549,12 @@ func (c *Client) DownloadBlobVerifiedProgress(ctx context.Context, downloadURL, 
 	written, err = io.Copy(io.MultiWriter(sinks...), reader)
 	if err != nil {
 		return "", 0, &kernel.AppError{
-			Status:  http.StatusBadGateway,
-			Code:    http.StatusBadGateway,
-			Reason:  "sync_blob_download_failed",
-			Message: "下载云端素材中断，请重试",
-			Cause:   err,
+			Status:    http.StatusBadGateway,
+			Code:      http.StatusBadGateway,
+			Reason:    "sync_blob_download_failed",
+			Message:   "下载云端素材中断，请重试",
+			Retryable: true,
+			Cause:     err,
 		}
 	}
 	if maxBytes > 0 && written > maxBytes {

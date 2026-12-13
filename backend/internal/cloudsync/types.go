@@ -201,11 +201,21 @@ type SyncStatus struct {
 	PendingBytes     int64    `json:"pending_bytes"`
 	RemainingBytes   int64    `json:"remaining_bytes"`
 	MaxBlobBytes     int64    `json:"max_blob_bytes"`
-	BlobCount        int      `json:"blob_count"`
-	CanvasCount      int      `json:"canvas_count"`
-	ServerTime       FlexTime `json:"server_time,omitempty"`
-	DeviceName       string   `json:"device_name"`
-	LocalSyncedCount int      `json:"local_synced_count"`
+	BlobCount           int      `json:"blob_count"`
+	CanvasCount         int      `json:"canvas_count"`
+	TrashCanvasCount    int      `json:"trash_canvas_count"`
+	TrashRetentionHours int      `json:"trash_retention_hours"`
+	ServerTime          FlexTime `json:"server_time,omitempty"`
+	DeviceName          string   `json:"device_name"`
+	LocalSyncedCount    int      `json:"local_synced_count"`
+}
+
+type TrashPurgeResult struct {
+	PurgedCanvases int   `json:"purged_canvases"`
+	FreedBlobs     int   `json:"freed_blobs"`
+	FreedBytes     int64 `json:"freed_bytes"`
+	UsedBytes      int64 `json:"used_bytes"`
+	QuotaBytes     int64 `json:"quota_bytes"`
 }
 
 type PresignUploadItem struct {

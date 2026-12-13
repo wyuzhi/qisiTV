@@ -6,6 +6,7 @@ import type { CanvasNodeGraphContextValue } from "@/components/canvas/canvas-nod
 import { CanvasProjectSidebar } from "@/components/canvas/canvas-project-sidebar";
 import { CanvasUploadModal } from "@/components/canvas/canvas-upload-modal";
 import { CloudSyncModal, useCloudSyncAvailable } from "@/components/cloud-sync/CloudSyncModal";
+import { useCanvasCloudSyncIndicator } from "@/components/cloud-sync/use-cloud-sync-indicator";
 import { CanvasOverlayLayerProvider } from "@/components/canvas/canvas-overlay-layer";
 import { usePersonalAssetLibrary } from "@/hooks/use-personal-asset-library";
 import { DEFAULT_DRAWING_ENGINE } from "@/lib/canvas/canvas-drawing-engine";
@@ -242,6 +243,11 @@ function InfiniteCanvasPage() {
         renameCurrentProject,
     });
     const projectGroupSwitcher = useCanvasProjectGroupSwitcher(projectId, readOnly || isEmbeddedRuntime());
+    const cloudSyncIndicator = useCanvasCloudSyncIndicator({
+        canvasId: projectId,
+        enabled: !readOnly && cloudSyncAvailable,
+        localRevision: currentStoredProject?.revision ?? currentProject?.revision,
+    });
 
     const canvasMainRef = useRef<HTMLElement>(null);
     const assistantDockable = useCanvasAssistantDockable(canvasMainRef, projectLoaded);
@@ -600,6 +606,7 @@ function InfiniteCanvasPage() {
                                     onToggleVersions={toggleVersions}
                                     onOpenCloudSync={!readOnly && cloudSyncAvailable ? () => setCloudSyncOpen(true) : undefined}
                                     cloudSyncOpen={cloudSyncOpen}
+                                    cloudSyncIndicator={cloudSyncIndicator}
                                     onOpenTimeline={readOnly ? undefined : () => { dialogs.setTimelineNodeId(null); dialogs.setTimelineOpen(true); }}
                                     timelineOpen={Boolean(dialogs.timelineOpen || dialogs.timelineNodeId)}
                                     onOpenWorkflows={readOnly ? undefined : () => workflowsRef.current?.toggleLibrary()}

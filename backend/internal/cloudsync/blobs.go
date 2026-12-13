@@ -25,9 +25,99 @@ import (
 )
 
 const (
-	blobBatchSize        = 50
-	maxDownloadBlobBytes = 2 << 30 // 2 GiB safety ceiling per blob
+	blobBatchSize             = 50
+	maxDownloadBlobBytes      = 2 << 30 // 2 GiB safety ceiling per blob
+	blobTransferMaxAttempts   = 3
+	bestEffortConfirmTimeout  = 15 * time.Second
 )
+
+var blobTransferRetryDelays = []time.Duration{
+	250 * time.Millisecond,
+	800 * time.Millisecond,
+}
+
+func isTransientBlobTransferError(ctx context.Context, err error) bool {
+	if err == nil || ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+		return false
+	}
+	var appErr *kernel.AppError
+	if errors.As(err, &appErr) {
+		return appErr.Retryable
+	}
+	return true
+}
+
+func retryBlobTransfer(ctx context.Context, fn func(attempt int) error) error {
+	var lastErr error
+	for attempt := 0; attempt < blobTransferMaxAttempts; attempt++ {
+		if attempt > 0 {
+			delay := blobTransferRetryDelays[len(blobTransferRetryDelays)-1]
+			if attempt-1 < len(blobTransferRetryDelays) {
+				delay = blobTransferRetryDelays[attempt-1]
+			}
+			if delay > 0 {
+				timer := time.NewTimer(delay)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return ctx.Err()
+				case <-timer.C:
+				}
+			}
+		}
+		lastErr = fn(attempt)
+		if lastErr == nil || !isTransientBlobTransferError(ctx, lastErr) {
+			return lastErr
+		}
+	}
+	return lastErr
+}
+
+// newBlobAttemptProgress ensures retrying a blob never over-counts bytes or
+// moves the progress bar past 100%, and scopes updates to the active run.
+func newBlobAttemptProgress(run progressRun, highWater *int64) func(int64) {
+	var attemptBytes int64
+	return func(n int64) {
+		if n <= 0 {
+			return
+		}
+		attemptBytes += n
+		if attemptBytes > *highWater {
+			delta := attemptBytes - *highWater
+			*highWater = attemptBytes
+			run.addBytes(delta)
+		}
+	}
+}
+
+func (s *Service) confirmUploadedBatch(ctx context.Context, cred Credential, batchSHAs []string) error {
+	if len(batchSHAs) == 0 {
+		return nil
+	}
+	confirmResp, err := s.client.ConfirmBlobs(ctx, cred, batchSHAs)
+	if err != nil {
+		return err
+	}
+	if len(confirmResp.Missing) > 0 {
+		return kernel.NewAppError(
+			http.StatusBadGateway,
+			fmt.Sprintf("云端未能确认 %d 个已上传素材，请重试", len(confirmResp.Missing)),
+		)
+	}
+	confirmedSet := make(map[string]struct{}, len(confirmResp.Confirmed))
+	for _, sha := range confirmResp.Confirmed {
+		confirmedSet[strings.ToLower(strings.TrimSpace(sha))] = struct{}{}
+	}
+	for _, sha := range batchSHAs {
+		if _, ok := confirmedSet[sha]; !ok {
+			return kernel.NewAppError(
+				http.StatusBadGateway,
+				fmt.Sprintf("云端确认回执缺少素材 %s，已中止提交画布", sha[:12]),
+			)
+		}
+	}
+	return nil
+}
 
 func isValidSHA256Hex(value string) bool {
 	if len(value) != 64 {
@@ -299,15 +389,14 @@ func (s *Service) uploadMissingBlobs(ctx context.Context, cred Credential, prepa
 			totalBytes += item.Ref.SizeBytes
 		}
 	}
-	s.progress.begin("push", len(order), totalBytes)
-	defer s.progress.end()
+	run := s.progress.begin("push", len(order), totalBytes)
+	defer run.end()
 
 	concurrency := s.transferConcurrency()
 	// Presign in small groups so a link is used soon after it is minted, even
 	// when the connection is slow. Every group still keeps all workers busy.
 	chunk := min(blobBatchSize, max(concurrency*2, 10))
 
-	var uploadedSHAs []string
 	for start := 0; start < len(order); start += chunk {
 		end := min(start+chunk, len(order))
 		batchOrder := order[start:end]
@@ -347,7 +436,7 @@ func (s *Service) uploadMissingBlobs(ctx context.Context, cred Credential, prepa
 			}
 			if item.Exists {
 				reused++
-				s.progress.blobDone(bySHA[sha].Ref.SizeBytes)
+				run.blobDone(bySHA[sha].Ref.SizeBytes)
 				continue
 			}
 			if strings.TrimSpace(item.UploadURL) == "" {
@@ -365,55 +454,43 @@ func (s *Service) uploadMissingBlobs(ctx context.Context, cred Credential, prepa
 		for idx, job := range jobs {
 			group.Go(func() error {
 				localItem := bySHA[job.sha]
-				file, openErr := s.fileStore.Open(localItem.Resource.ObjectKey)
-				if openErr != nil {
-					return fmt.Errorf("打开本地素材 %s 失败: %w", localItem.Resource.ID, openErr)
-				}
-				defer file.Close()
-				if upErr := s.client.UploadBlobProgress(groupCtx, job.item.UploadURL, job.item.Headers, file, localItem.Ref.SizeBytes, localItem.Ref.MimeType, s.progress.addBytes); upErr != nil {
+				var highWater int64
+				if upErr := retryBlobTransfer(groupCtx, func(_ int) error {
+					file, openErr := s.fileStore.Open(localItem.Resource.ObjectKey)
+					if openErr != nil {
+						return fmt.Errorf("打开本地素材 %s 失败: %w", localItem.Resource.ID, openErr)
+					}
+					defer file.Close()
+					return s.client.UploadBlobProgress(groupCtx, job.item.UploadURL, job.item.Headers, file, localItem.Ref.SizeBytes, localItem.Ref.MimeType, newBlobAttemptProgress(run, &highWater))
+				}); upErr != nil {
 					return upErr
 				}
 				done[idx] = true
-				s.progress.blobDone(0)
+				run.blobDone(0)
 				return nil
 			})
 		}
 		waitErr := group.Wait()
+		batchUploadedSHAs := make([]string, 0, len(jobs))
 		for idx, job := range jobs {
 			if done[idx] {
 				uploaded++
-				uploadedSHAs = append(uploadedSHAs, job.sha)
+				batchUploadedSHAs = append(batchUploadedSHAs, job.sha)
 			}
 		}
 		if waitErr != nil {
+			// End live progress before best-effort confirm so cancelling or
+			// failing exits the active bar immediately without stomping a new run.
+			run.end()
+			if len(batchUploadedSHAs) > 0 {
+				confirmCtx, cancel := context.WithTimeout(context.Background(), bestEffortConfirmTimeout)
+				_ = s.confirmUploadedBatch(confirmCtx, cred, batchUploadedSHAs)
+				cancel()
+			}
 			return uploaded, reused, waitErr
 		}
-	}
-
-	for start := 0; start < len(uploadedSHAs); start += blobBatchSize {
-		end := min(start+blobBatchSize, len(uploadedSHAs))
-		batchSHAs := uploadedSHAs[start:end]
-		confirmResp, err := s.client.ConfirmBlobs(ctx, cred, batchSHAs)
-		if err != nil {
-			return uploaded, reused, err
-		}
-		if len(confirmResp.Missing) > 0 {
-			return uploaded, reused, kernel.NewAppError(
-				http.StatusBadGateway,
-				fmt.Sprintf("云端未能确认 %d 个已上传素材，请重试", len(confirmResp.Missing)),
-			)
-		}
-		confirmedSet := make(map[string]struct{}, len(confirmResp.Confirmed))
-		for _, sha := range confirmResp.Confirmed {
-			confirmedSet[strings.ToLower(strings.TrimSpace(sha))] = struct{}{}
-		}
-		for _, sha := range batchSHAs {
-			if _, ok := confirmedSet[sha]; !ok {
-				return uploaded, reused, kernel.NewAppError(
-					http.StatusBadGateway,
-					fmt.Sprintf("云端确认回执缺少素材 %s，已中止提交画布", sha[:12]),
-				)
-			}
+		if confirmErr := s.confirmUploadedBatch(ctx, cred, batchUploadedSHAs); confirmErr != nil {
+			return uploaded, reused, confirmErr
 		}
 	}
 	return uploaded, reused, nil
@@ -482,8 +559,8 @@ func (s *Service) ensureRemoteResourcesLocal(ctx context.Context, cred Credentia
 	for _, sha := range missingOrder {
 		totalBytes += needDownloadBySHA[sha][0].SizeBytes
 	}
-	s.progress.begin("pull", len(missingOrder), totalBytes)
-	defer s.progress.end()
+	run := s.progress.begin("pull", len(missingOrder), totalBytes)
+	defer run.end()
 
 	concurrency := s.transferConcurrency()
 	chunk := min(blobBatchSize, max(concurrency*2, 10))
@@ -513,8 +590,14 @@ func (s *Service) ensureRemoteResourcesLocal(ctx context.Context, cred Credentia
 		group.SetLimit(concurrency)
 		for _, sha := range batchSHAs {
 			group.Go(func() error {
-				tempPath, sizeBytes, dlErr := s.client.DownloadBlobVerifiedProgress(groupCtx, urls[sha], sha, maxDownloadBlobBytes, s.tempDir, s.progress.addBytes)
-				if dlErr != nil {
+				var tempPath string
+				var sizeBytes int64
+				var highWater int64
+				if dlErr := retryBlobTransfer(groupCtx, func(_ int) error {
+					var err error
+					tempPath, sizeBytes, err = s.client.DownloadBlobVerifiedProgress(groupCtx, urls[sha], sha, maxDownloadBlobBytes, s.tempDir, newBlobAttemptProgress(run, &highWater))
+					return err
+				}); dlErr != nil {
 					return dlErr
 				}
 				defer os.Remove(tempPath)
@@ -526,7 +609,7 @@ func (s *Service) ensureRemoteResourcesLocal(ctx context.Context, cred Credentia
 					return writeErr
 				}
 				downloadedCount.Add(1)
-				s.progress.blobDone(0)
+				run.blobDone(0)
 				return nil
 			})
 		}

@@ -43,9 +43,14 @@ type mockCloudSyncServer struct {
 	clockOffset        time.Duration
 	lastPutRaw         map[string]string
 	server             *httptest.Server
-	transferDelay      time.Duration
-	inflight           int
-	maxInflight        int
+	transferDelay         time.Duration
+	inflight              int
+	maxInflight           int
+	failUploadRemaining   map[string]int
+	failDownloadRemaining map[string]int
+	confirmCalls          int
+	confirmedSHAs         map[string]bool
+	trashPurgeCalls       int
 }
 
 type mockCloudCanvas struct {
@@ -60,8 +65,11 @@ func newMockCloudSyncServer(t *testing.T, apiKey string) *mockCloudSyncServer {
 		blobs:       map[string][]byte{},
 		uploaded:    map[string][]byte{},
 		canvases:    map[string]*mockCloudCanvas{},
-		corruptBlob: map[string]bool{},
-		lastPutRaw:  map[string]string{},
+		corruptBlob:           map[string]bool{},
+		lastPutRaw:            map[string]string{},
+		failUploadRemaining:   map[string]int{},
+		failDownloadRemaining: map[string]int{},
+		confirmedSHAs:         map[string]bool{},
 	}
 	m.server = httptest.NewServer(http.HandlerFunc(m.serveHTTP))
 	t.Cleanup(m.server.Close)
@@ -87,8 +95,11 @@ func (m *mockCloudSyncServer) serveHTTP(w http.ResponseWriter, r *http.Request) 
 			used += int64(len(b))
 		}
 		canvasCount := 0
+		trashCount := 0
 		for _, c := range m.canvases {
-			if !c.detail.Deleted {
+			if c.detail.Deleted {
+				trashCount++
+			} else {
 				canvasCount++
 			}
 		}
@@ -97,17 +108,19 @@ func (m *mockCloudSyncServer) serveHTTP(w http.ResponseWriter, r *http.Request) 
 		writeJSON(w, http.StatusOK, map[string]any{
 			"success": true,
 			"data": map[string]any{
-				"enabled":         true,
-				"user_id":         42,
-				"username":        "tester",
-				"used_bytes":      used,
-				"pending_bytes":   0,
-				"remaining_bytes": 1073741824 - used,
-				"quota_bytes":     1073741824,
-				"canvas_count":    canvasCount,
-				"blob_count":      blobCount,
-				"max_blob_bytes":  524288000,
-				"server_time":     time.Now().UTC().Format(time.RFC3339),
+				"enabled":               true,
+				"user_id":               42,
+				"username":              "tester",
+				"used_bytes":            used,
+				"pending_bytes":         0,
+				"remaining_bytes":       1073741824 - used,
+				"quota_bytes":           1073741824,
+				"canvas_count":          canvasCount,
+				"trash_canvas_count":    trashCount,
+				"trash_retention_hours": 24,
+				"blob_count":            blobCount,
+				"max_blob_bytes":        524288000,
+				"server_time":           time.Now().UTC().Format(time.RFC3339),
 			},
 		})
 
@@ -151,6 +164,7 @@ func (m *mockCloudSyncServer) serveHTTP(w http.ResponseWriter, r *http.Request) 
 		var req ConfirmBlobsRequest
 		_ = json.NewDecoder(r.Body).Decode(&req)
 		m.mu.Lock()
+		m.confirmCalls++
 		confirmed := []string{}
 		missing := []string{}
 		for idx, sha := range req.SHA256s {
@@ -161,8 +175,10 @@ func (m *mockCloudSyncServer) serveHTTP(w http.ResponseWriter, r *http.Request) 
 				m.blobs[sha] = data
 				delete(m.uploaded, sha)
 				confirmed = append(confirmed, sha)
+				m.confirmedSHAs[sha] = true
 			} else if _, ok := m.blobs[sha]; ok {
 				confirmed = append(confirmed, sha)
+				m.confirmedSHAs[sha] = true
 			} else {
 				missing = append(missing, sha)
 			}
@@ -259,6 +275,46 @@ func (m *mockCloudSyncServer) serveHTTP(w http.ResponseWriter, r *http.Request) 
 			},
 		})
 
+	case r.Method == http.MethodPost && path == "/trash/purge":
+		m.mu.Lock()
+		m.trashPurgeCalls++
+		purged := 0
+		referenced := map[string]bool{}
+		for id, c := range m.canvases {
+			if c.detail.Deleted {
+				purged++
+				delete(m.canvases, id)
+				continue
+			}
+			for _, res := range c.detail.Resources {
+				referenced[res.SHA256] = true
+			}
+		}
+		freedBlobs := 0
+		var freedBytes int64
+		for sha, data := range m.blobs {
+			if !referenced[sha] {
+				freedBlobs++
+				freedBytes += int64(len(data))
+				delete(m.blobs, sha)
+			}
+		}
+		var used int64
+		for _, b := range m.blobs {
+			used += int64(len(b))
+		}
+		m.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"success": true,
+			"data": map[string]any{
+				"purged_canvases": purged,
+				"freed_blobs":     freedBlobs,
+				"freed_bytes":     freedBytes,
+				"used_bytes":      used,
+				"quota_bytes":     1073741824,
+			},
+		})
+
 	case strings.HasPrefix(path, "/canvases/"):
 		m.serveCanvasPath(w, r, strings.TrimPrefix(path, "/canvases/"))
 
@@ -294,6 +350,13 @@ func (m *mockCloudSyncServer) serveCOS(w http.ResponseWriter, r *http.Request) {
 		sha := strings.TrimPrefix(r.URL.Path, "/cos/upload/")
 		body, _ := io.ReadAll(r.Body)
 		m.mu.Lock()
+		if m.failUploadRemaining[sha] > 0 {
+			m.failUploadRemaining[sha]--
+			m.mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("transient upload error"))
+			return
+		}
 		m.uploaded[sha] = body
 		m.mu.Unlock()
 		w.WriteHeader(http.StatusOK)
@@ -302,6 +365,13 @@ func (m *mockCloudSyncServer) serveCOS(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/cos/download/") {
 		sha := strings.TrimPrefix(r.URL.Path, "/cos/download/")
 		m.mu.Lock()
+		if m.failDownloadRemaining[sha] > 0 {
+			m.failDownloadRemaining[sha]--
+			m.mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte("transient download error"))
+			return
+		}
 		body, ok := m.blobs[sha]
 		corrupt := m.corruptBlob[sha]
 		m.mu.Unlock()
