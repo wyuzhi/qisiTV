@@ -129,7 +129,7 @@ func (s *Service) StartDeletionWorker(ctx context.Context, loop func(func(contex
 
 		runMaintenance := func() {
 			s.CleanupExpiredArchivedAssets()
-			if s.cleanupDetachedResources() {
+			if s.CleanupDetachedResources() {
 				armCleanupRetry()
 				return
 			}
@@ -164,7 +164,7 @@ func (s *Service) StartDeletionWorker(ctx context.Context, loop func(func(contex
 				runMaintenance()
 			case <-cleanupRetryC:
 				cleanupRetryC = nil
-				if s.cleanupDetachedResources() {
+				if s.CleanupDetachedResources() {
 					armCleanupRetry()
 				} else {
 					cleanupBusyAttempts = 0
@@ -177,11 +177,9 @@ func (s *Service) StartDeletionWorker(ctx context.Context, loop func(func(contex
 	})
 }
 
-func (s *Service) CleanupDetachedResources() {
-	_ = s.cleanupDetachedResources()
-}
-
-func (s *Service) cleanupDetachedResources() bool {
+// CleanupDetachedResources reports whether a busy or changed workspace
+// deferred the scan. A retry must take a new reference snapshot.
+func (s *Service) CleanupDetachedResources() bool {
 	if s == nil || s.repo == nil {
 		return false
 	}

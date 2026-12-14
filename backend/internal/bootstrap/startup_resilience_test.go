@@ -228,7 +228,15 @@ func TestStartupBootstrapNotBlockedByHeavyWorkspaceCleanup(t *testing.T) {
 		go func() {
 			close(gcStarted)
 			gcStart := time.Now()
-			rt.service.ResourceService().CleanupDetachedResources()
+			// A final background write may invalidate the first read snapshot.
+			// Retry only an explicitly deferred scan in the quiet phase, with
+			// the original latency probes and five-second budget still active.
+			for attempt := 0; ; attempt++ {
+				deferred := rt.service.ResourceService().CleanupDetachedResources()
+				if !deferred || withWrites || attempt >= 2 || time.Since(gcStart) >= 5*time.Second {
+					break
+				}
+			}
 			gcDone <- time.Since(gcStart)
 		}()
 		<-gcStarted
@@ -370,12 +378,17 @@ func TestStartupBootstrapNotBlockedByHeavyWorkspaceCleanup(t *testing.T) {
 		t.Fatalf("/canvas-projects read stalled during quiet-write GC: max=%v (gcDur=%v)", quietList, quietGCDur)
 	}
 
-	var remainingCount int64
-	if err := rt.db.Model(&model.Resource{}).Count(&remainingCount).Error; err != nil {
+	var remaining []string
+	if err := rt.db.Model(&model.Resource{}).Order("id ASC").Pluck("id", &remaining).Error; err != nil {
 		t.Fatal(err)
 	}
-	if remainingCount != 200 {
-		t.Fatalf("remaining resource count after GC = %d, want 200 referenced resources preserved", remainingCount)
+	if len(remaining) != 200 {
+		t.Fatalf("remaining resource count after GC = %d, want 200 referenced resources preserved", len(remaining))
+	}
+	for i, id := range remaining {
+		if want := fmt.Sprintf("res-ref-%04d", i); id != want {
+			t.Fatalf("resource %d after GC = %q, want %q", i, id, want)
+		}
 	}
 	t.Logf("heavy workspace metrics: startupBoot=%v busy(gc=%v boot=%v list=%v write=%v probes=%d/%d/%d) quiet(gc=%v boot=%v list=%v probes=%d/%d)",
 		maxStartupBoot, busyGCDur, busyBoot, busyList, busyWrite, busyBoots, busyLists, busyWrites, quietGCDur, quietBoot, quietList, quietBoots, quietLists)
