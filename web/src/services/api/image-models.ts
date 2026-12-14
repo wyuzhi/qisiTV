@@ -77,7 +77,7 @@ export type ChannelModelFetchResult = { models: string[]; catalog: ChannelModelC
 export async function fetchChannelModels(channel: ModelChannel, viaBackend = false, signal?: AbortSignal): Promise<ChannelModelFetchResult> {
     if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
     if (isBrowserWorkspace() && channel.apiFormat === "likeai") {
-        const result = await fetchBrowserLikeAIModels(channel.apiKey, channel.baseUrl);
+        const result = await fetchBrowserLikeAIModels(channel.apiKey, channel.baseUrl, signal);
         if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
         return result;
     }

@@ -1,5 +1,5 @@
 import { isBrowserWorkspace } from "@/services/browser-workspace";
-import { likeAIEndpointError, likeAITransportHelp } from "@/lib/likeai-service";
+import { isQisiAPI, likeAIEndpointError, likeAITransportHelp, QISI_API_CONSOLE_URL } from "@/lib/likeai-service";
 import { Alert, App, Button, Form, Input, Popconfirm, Segmented, Select } from "antd";
 import { Bug, ChevronDown, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -339,7 +339,7 @@ export function ChannelSettingsPane({ onOpenDiagnostics, onOpenModels, embedded 
                 <div className="account-embedded-section-bar">
                     <div>
                         <h3>{localMode ? "模型渠道" : "个人渠道"}</h3>
-                        <p>管理官方算力与自定义 API 模型渠道</p>
+                        <p>{isBrowserWorkspace() ? <>画布免费使用。生成费用在模型服务结算。<a className="underline" href={QISI_API_CONSOLE_URL + "wallet"} target="_blank" rel="noopener noreferrer">查看 qisi API 余额</a></> : "管理官方算力与自定义 API 模型渠道"}</p>
                     </div>
                     <div className="settings-pane-header-actions flex w-full gap-2 sm:w-auto sm:shrink-0">
                         <Button className="h-10 flex-1 sm:h-8 sm:flex-none" icon={<RefreshCw className="size-4" />} loading={loadingChannelIds.includes("all")} disabled={loadingChannelIds.some((id) => id !== "all") || !userChannels.some(channel => !isTopazUpscaleChannel(channel))} onClick={() => void refreshAllModels()}>
@@ -707,6 +707,7 @@ function channelConnectionSignature(channel: ModelChannel) {
 }
 
 function channelProtocolLabel(channel: ModelChannel) {
+    if (channel.apiFormat === "likeai") return isQisiAPI(channel.baseUrl) ? "qisi API" : "LikeAI";
     if (isTopazUpscaleChannel(channel)) return "fal · Topaz 专用超分";
     return channelConnectionMode(channel) === "gemini" ? "Gemini 原生" : "OpenAI 兼容";
 }

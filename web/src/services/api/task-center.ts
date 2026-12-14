@@ -54,6 +54,7 @@ export type GenerationTask = {
     provider?: string;
     model?: string;
     providerRequestId?: string;
+    videoBilling?: import("@/lib/qisi-video").QisiVideoBilling;
     providerCancelStatus?: ProviderCancelStatus;
     providerCancelError?: string;
     providerCancelAttempts?: number;

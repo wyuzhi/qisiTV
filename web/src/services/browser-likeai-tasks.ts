@@ -1,3 +1,5 @@
+import { isQisiVideoOrder, qisiVideoEndpoint, qisiVideoModel, parseVideoBilling, type confirmQisiVideo } from "@/lib/qisi-video";
+import { prepareQisiVideoOrder, queryQisiVideo } from "@/services/browser-qisi-video";
 import { deliveryPendingTaskOutcome, isBrowserRetrievalPaused, isTaskOutcomeWorking, providerTerminalFailureTaskOutcome, readTaskOutcome } from "@/lib/task-outcome";
 import localforage from "localforage";
 import { getActiveUserScope } from "@/lib/user-scope";
@@ -24,6 +26,8 @@ export type BrowserLikeAITaskStore = {
 };
 type Dependencies = {
     store: BrowserLikeAITaskStore;
+    confirmVideo?: typeof confirmQisiVideo;
+    videoFetch?: typeof fetch;
     lock<T>(name: string, action: () => Promise<T>): Promise<T>;
     withProjectWriteLock?(projectId: string, action: () => Promise<void>, record: BrowserLikeAITaskRecord): Promise<void>;
     request: typeof browserLikeAIRequest;
@@ -49,7 +53,7 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         deps.assertOwner?.();
     };
     const save = async (record: BrowserLikeAITaskRecord) => {
-        const put = () => deps.store.put(record);
+        const put = () => deps.store.put(record.remoteResult ? { ...record, remoteResult: localMediaResult(record.remoteResult) } : record);
         if (deps.withProjectWriteLock && record.task.projectId) await deps.withProjectWriteLock(record.task.projectId, put, record);
         else await put();
         return record.task;
@@ -79,6 +83,16 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         task.receiptRecorded = Boolean(task.providerRequestId);
         task.status = parsed.status;
         task.outcome = undefined;
+        if (isQisiAPI(record.serviceBaseUrl) && isQisiVideoOrder(task.providerRequestId)) {
+            task.videoBilling = parseVideoBilling(objectRecord(response.data).videoBilling);
+            if (objectRecord(response.data).review === true) {
+                task.stage = "query_paused";
+                task.errorCode = "qisi_order_review";
+                task.error = "订单正在核对中，已保留订单号。请稍后取回原结果，或将订单号交给管理员。请勿重复提交。";
+                task.outcome = deliveryPendingTaskOutcome();
+                return save(record);
+            }
+        }
         if (parsed.status === "succeeded") {
             task.progress = 100;
             task.completedAt ??= now();
@@ -96,8 +110,9 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
                 return save(record);
             }
             record.remoteResult = result;
-            task.resultJson = JSON.stringify(result);
-            task.previewUrl = result.images?.[0]?.url || result.video?.url;
+            task.resultJson = JSON.stringify(localMediaResult(result));
+            const preview = result.images?.[0]?.url || result.video?.url;
+            task.previewUrl = preview && !/[?#]/.test(preview) && !task.videoBilling ? preview : undefined;
             task.previewKind = result.video ? "video" : result.images?.length ? "image" : undefined;
             task.stage = "saving_result";
             task.resultState = "PENDING_MATERIALIZATION";
@@ -106,7 +121,7 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
             task.resultState = undefined;
             task.stage = parsed.status;
             if (parsed.status === "failed") task.outcome = providerTerminalFailureTaskOutcome();
-            task.error = parsed.status === "failed" ? safeProviderFailure(response)
+            task.error = task.videoBilling?.state === "refunded" ? "生成未完成，预扣金额已全额退回 qisi API 余额。" : parsed.status === "failed" ? safeProviderFailure(response)
                 ?? (isQisiAPI(record.serviceBaseUrl) ? "qisi API 任务失败，请在账户任务记录中查看或联系管理员" : "LikeAI 任务失败，请在供应商后台查看原因") : "生成任务已取消";
             task.completedAt = now();
         } else {
@@ -131,7 +146,8 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         if (record.downloaded || record.task.status !== "succeeded" || !record.remoteResult || !record.task.providerRequestId) return record.task;
         try {
             const result = await deps.download(record.remoteResult, record.task.id, record.task.providerRequestId, apiKey, signal, record.serviceBaseUrl ?? LEGACY_LIKEAI_BASE_URL);
-            record.task.resultJson = JSON.stringify(result);
+            record.task.resultJson = JSON.stringify(localMediaResult(result));
+            record.task.previewUrl = undefined;
             const previous = record.task.outputs || [];
             record.task.outputs = resultOutputs(result).map(output => {
                 const confirmed = previous.find(item => item.outputIndex === output.outputIndex && item.mediaType === output.mediaType
@@ -186,8 +202,11 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
         if (!record.remoteResult || mode !== "observe") {
             let response: Record<string, unknown>;
             try {
-                const deadline = AbortSignal.timeout(30_000);
-                response = await deps.request(`/task/query_task/${task.providerRequestId}`, apiKey, { signal: signal ? AbortSignal.any([signal, deadline]) : deadline }, undefined, baseUrl);
+                const paidVideo = isQisiAPI(baseUrl) && isQisiVideoOrder(task.providerRequestId);
+                const deadline = AbortSignal.timeout(paidVideo ? 90_000 : 30_000);
+                const querySignal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+                response = paidVideo ? await queryQisiVideo(task.providerRequestId, apiKey, querySignal, deps.videoFetch)
+                    : await deps.request(`/task/query_task/${task.providerRequestId}`, apiKey, { signal: querySignal }, undefined, baseUrl);
                 if (!objectRecord(response.data).status) throw new Error("查询未返回任务状态");
                 const receipt = parseLikeAIReceipt(response);
                 if (receipt.taskId && receipt.taskId !== task.providerRequestId) throw new Error("任务标识不匹配");
@@ -245,6 +264,11 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
                 const apiKey = await deps.credential(channelId, baseUrl);
                 if (!apiKey) throw new Error("请先填写 LikeAI API Key");
                 const files = await deps.inspectReferences?.(input, signal);
+                const paidOrder = isQisiAPI(baseUrl) && qisiVideoModel(input.config.model)
+                    ? await prepareQisiVideoOrder(input, JSON.stringify([request.projectId, operationId]), files, apiKey, signal, deps.confirmVideo, deps.videoFetch)
+                    : undefined;
+                assertActive(signal);
+                if (paidOrder && apiKey !== await deps.credential(channelId, baseUrl)) throw new Error("确认期间 qisi API 密钥已改变，请重新获取报价。");
                 const taskId = `browser-${id()}`;
                 return deps.lock(`task:${taskId}`, async () => {
                     assertActive(signal);
@@ -259,6 +283,34 @@ export function createBrowserLikeAITaskService(deps: Dependencies) {
                             clientContext: context as GenerationTask["clientContext"],
                         },
                     };
+                    if (paidOrder) {
+                        // This ID is known before submission and is persisted in both the scope and project folder.
+                        record.task.providerRequestId = paidOrder.orderId;
+                        record.task.videoBilling = paidOrder.billing;
+                        record.task.stage = "submitting";
+                        await save(record);
+                        assertActive(signal);
+                        let receipt;
+                        try {
+                            receipt = await paidOrder.submit();
+                        } catch (error) {
+                            if (error instanceof LikeAIRequestError && error.rejected) {
+                                record.task.status = "failed";
+                                record.task.stage = "submission_rejected";
+                                record.task.errorCode = "submission_rejected";
+                                record.task.videoBilling = undefined;
+                                record.task.error = error.message;
+                                return save(record);
+                            }
+                            // A missing HTTP response does not prove the server rejected the order.
+                            record.task.stage = "running";
+                            record.task.recoveryLastError = "提交回执暂未到达，正在核对原订单，不会再次提交。";
+                            return save(record);
+                        }
+                        await recordResponse(record, receipt);
+                        assertActive(signal);
+                        return download(record, apiKey, signal);
+                    }
                     await save(record);
                     let submitted = false;
                     try {
@@ -398,9 +450,20 @@ function resultOutputs(result: BackendGenerationResult): GenerationTaskOutput[] 
     return [];
 }
 
+/** Persist only durable storage metadata. Signed links are scoped to the current download. */
+function localMediaResult(result: BackendGenerationResult): BackendGenerationResult {
+    const clean = <T extends { url?: string; dataUrl?: string; previewUrl?: string }>(item: T) =>
+        ({ ...item, dataUrl: "", url: undefined, previewUrl: undefined });
+    return {
+        mode: result.mode, text: result.text, images: result.images?.map(clean),
+        video: result.video ? clean(result.video) : undefined, audio: result.audio ? clean(result.audio) : undefined,
+    };
+}
+
 function safePreparationError(error: unknown) {
     if (error instanceof LikeAIRequestError && error.reason === LIKEAI_SECURE_TRANSPORT_PAUSED) return error.message;
-    if (error instanceof Error && /参考素材|参考图片|参考视频|4 MB|本地素材/.test(error.message)) return error.message;
+    if (error instanceof Error && /4 MB/.test(error.message)) return "网页上传每份参考素材限 4 MB。";
+    if (error instanceof Error && /参考素材|参考图片|参考视频|本地素材/.test(error.message)) return "参考素材准备失败，请重新选择本地素材。";
     return "准备参考素材失败，请检查本地素材和 LikeAI 配置后重新操作。";
 }
 
@@ -574,7 +637,8 @@ async function downloadBrowserLikeAIResult(result: BackendGenerationResult, scop
         item.storageKey = storageKey;
         item.bytes = blob.size;
         item.mimeType = blob.type;
-        // Keep the source URL as a fallback; the existing materializer resolves the durable key first.
+        item.dataUrl = "";
+        item.url = undefined;
     };
     for (const [index, item] of (next.images || []).entries()) await save(item, "image", index);
     if (next.video) await save(next.video, "video", 0);
@@ -592,9 +656,11 @@ export async function fetchBrowserLikeAIArtifact({ url, providerId, kind, index,
     fetchImpl?: typeof fetch;
     baseUrl?: string;
 }): Promise<Blob> {
-    if (!/^https:\/\//i.test(url) || !/^[A-Za-z0-9_-]+$/.test(providerId) || !Number.isSafeInteger(index) || index < 0) throw new Error("生成结果标识无效");
+    if ((url && !/^https:\/\//i.test(url)) || !/^[A-Za-z0-9_-]+$/.test(providerId) || !Number.isSafeInteger(index) || index < 0) throw new Error("生成结果标识无效");
     const boundedSignal = () => signal ? AbortSignal.any([signal, AbortSignal.timeout(120_000)]) : AbortSignal.timeout(120_000);
-    try {
+    const qisiVideo = isQisiAPI(baseUrl) && isQisiVideoOrder(providerId);
+    if (qisiVideo && (kind !== "video" || index !== 0)) throw new Error("视频订单的结果类型不匹配");
+    if (url && !qisiVideo) try {
         // CORS-enabled CDNs can stream directly without routing large media through the website.
         const direct = await fetchImpl(url, { credentials: "omit", referrerPolicy: "no-referrer", signal: boundedSignal() });
         if (direct.ok) return await checkedMediaBlob(direct, kind);
@@ -603,7 +669,8 @@ export async function fetchBrowserLikeAIArtifact({ url, providerId, kind, index,
     signal?.throwIfAborted();
     const service = likeAIService(baseUrl);
     const artifactKind = isQisiAPI(baseUrl) ? `${kind}s` : kind;
-    const response = await fetchImpl(`${service.prefix}/task/artifact/${encodeURIComponent(providerId)}/${artifactKind}/${index}`, { headers: { [service.header]: service.bearer ? `Bearer ${apiKey}` : apiKey }, credentials: "omit", cache: "no-store", redirect: "error", signal: boundedSignal() });
+    const path = qisiVideo ? `${qisiVideoEndpoint}/orders/${providerId}/video` : `${service.prefix}/task/artifact/${encodeURIComponent(providerId)}/${artifactKind}/${index}`;
+    const response = await fetchImpl(path, { headers: { [service.header]: service.bearer ? `Bearer ${apiKey}` : apiKey }, credentials: "omit", cache: "no-store", redirect: "error", signal: boundedSignal() });
     if (!response.ok) {
         await response.body?.cancel();
         throw new Error(response.status === 413 ? "生成结果超出网站转发大小限制，可从原结果链接下载。" : "生成结果下载失败");

@@ -1,3 +1,4 @@
+import { parseVideoBilling } from "@/lib/qisi-video";
 import { LIKEAI_SECURE_TRANSPORT_PAUSED, LIKEAI_SECURE_TRANSPORT_MESSAGE, isOfficialLikeAI, isQisiAPI, LEGACY_LIKEAI_BASE_URL } from "@/lib/likeai-service";
 import type { CanvasProject } from "@/stores/canvas/use-canvas-store";
 import type { BrowserLikeAITaskRecord } from "./browser-likeai-tasks";
@@ -42,7 +43,7 @@ export function reconcileFolderTaskReceipt(current: BrowserLikeAITaskRecord, inc
         needsChannelSelection: current.needsChannelSelection && incoming.needsChannelSelection,
         task: { ...a, providerRequestId: a.providerRequestId || b.providerRequestId, receiptRecorded: Boolean(a.providerRequestId || b.providerRequestId),
             clientOperationId: a.clientOperationId || b.clientOperationId, clientContext: a.clientContext || b.clientContext,
-            ...(stronger ? { officialStatus: state.officialStatus, errorCode: state.errorCode, error: state.error } : {}),
+            ...(stronger ? { videoBilling: state.videoBilling ?? a.videoBilling, officialStatus: state.officialStatus, errorCode: state.errorCode, error: state.error } : {}),
             status: state.status, stage: state.stage, resultState: allBound ? "READY" : state.resultState, outcome: state.outcome, updatedAt: state.updatedAt,
             outputs: outputs.size ? [...outputs.values()].sort((left, right) => left.outputIndex - right.outputIndex) : undefined } };
 }
@@ -57,7 +58,7 @@ export async function writeFolderTaskReceipt(directory: ProjectDirectoryHandle, 
         version: 1, id: task.id, projectId: task.projectId, nodeId: task.clientContext?.nodeId,
         clientOperationId: task.clientOperationId, providerRequestId: task.providerRequestId, mode: record.mode,
         baseUrl: record.needsChannelSelection ? undefined : record.serviceBaseUrl ?? LEGACY_LIKEAI_BASE_URL,
-        channelId: record.channelId, model: task.model, status: task.status, stage: task.stage, resultState: task.resultState,
+        channelId: record.channelId, model: task.model, videoBilling: parseVideoBilling(task.videoBilling), status: task.status, stage: task.stage, resultState: task.resultState,
         outputs: task.outputs?.map(({ outputIndex, mediaType, providerArtifactRef, materializedAssetId }) => ({outputIndex, mediaType, providerArtifactRef, materializedAssetId})),
     };
     // A stale profile can add its own observation, but can never replace the upstream ID or a bound output from another profile.
@@ -92,7 +93,7 @@ async function readReceipt(name: string, file: File, projectId: string) {
     const snapshot: BrowserLikeAITaskRecord = {
         channelId: value.channelId, serviceBaseUrl: value.baseUrl, needsChannelSelection: !value.baseUrl, fromFolder: true, mode: value.mode, downloaded: false,
         task: { id: value.id, type: "canvas_" + value.mode, projectId, provider: "likeai",
-            model: typeof value.model === "string" ? value.model : undefined, prompt: "", attempts: 1, status: value.status, outputs,
+            model: typeof value.model === "string" ? value.model : undefined, videoBilling: parseVideoBilling(value.videoBilling), prompt: "", attempts: 1, status: value.status, outputs,
             stage: typeof value.stage === "string" ? value.stage : undefined,
             resultState: ["READY", "FAILED_RETRYABLE", "PENDING_MATERIALIZATION"].includes(value.resultState) ? value.resultState : undefined,
             providerRequestId: value.providerRequestId, receiptRecorded: Boolean(value.providerRequestId),
