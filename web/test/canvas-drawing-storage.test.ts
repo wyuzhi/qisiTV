@@ -221,7 +221,7 @@ describe("canvas drawing storage", () => {
         }
     });
 
-    test("SQLite mode serializes concurrent saves with monotonic revisions and skips IndexedDB", async () => {
+    test("SQLite mode rejects a competing create, accepts edits to the last saved version and skips IndexedDB", async () => {
         const restore = switchScope("owner-a");
         desktopBackend();
         installStores();
@@ -247,7 +247,8 @@ describe("canvas drawing storage", () => {
                 const second = saveCanvasDrawing("p1", "d1", "excalidraw", snapshotOf("second"), null, new Blob(["b"]));
                 releaseFirst.resolve();
                 const firstSaved = await first;
-                const secondSaved = await second;
+                await expect(second).rejects.toThrow(/其他窗口/);
+                const secondSaved = await saveCanvasDrawing("p1", "d1", "excalidraw", snapshotOf("second"), firstSaved, new Blob(["b"]));
                 expect(firstSaved.revision).toBe(1);
                 expect(secondSaved.revision).toBe(2);
                 expect(secondSaved.snapshot).toEqual(snapshotOf("second"));
@@ -264,15 +265,14 @@ describe("canvas drawing storage", () => {
         }
     });
 
-    test("SQLite mode auto-rebases once on 409 revision conflict without re-uploading blobs", async () => {
+    test("SQLite mode cannot rebase a stale complete document over another editor's changes", async () => {
         const restore = switchScope("owner-a");
         desktopBackend();
         installStores();
         let resourceUploads = 0;
         const putRevisions: number[] = [];
-        let preservedPreviewOnRetry = "";
         try {
-            const saved = await withAdapter(async (config) => {
+            await expect(withAdapter(async (config) => {
                 if (String(config.url).includes("/resources") && String(config.method).toLowerCase() === "post") {
                     resourceUploads += 1;
                     return envelope({ resource: { id: "res-new", status: "ready" } });
@@ -280,23 +280,16 @@ describe("canvas drawing storage", () => {
                 if (String(config.method).toLowerCase() === "put" && String(config.url).includes("/drawings/d1")) {
                     const body = requestBody(config) as { drawing: { revision: number; snapshot: unknown; previewResourceId?: string } };
                     putRevisions.push(body.drawing.revision);
-                    if (body.drawing.revision === 0) {
-                        return failure(409, "画板已有更新", "conflict");
-                    }
-                    preservedPreviewOnRetry = body.drawing.previewResourceId || "";
-                    return envelope(drawingRecord(body.drawing.snapshot, body.drawing.revision + 1, { previewResourceId: body.drawing.previewResourceId }));
+                    return failure(409, "画板已有更新", "conflict");
                 }
                 if (String(config.method).toLowerCase() === "get" && String(config.url).includes("/drawings/d1")) {
                     return envelope(drawingRecord(snapshotOf("server"), 5, { previewResourceId: "pv-existing" }));
                 }
                 throw new Error(`unexpected ${config.method} ${config.url}`);
-            }, async () => saveCanvasDrawing("p1", "d1", "excalidraw", snapshotOf("mine"), null, new Blob(["new-preview"])));
+            }, async () => saveCanvasDrawing("p1", "d1", "excalidraw", snapshotOf("mine"), null, new Blob(["new-preview"])))).rejects.toThrow(/其他窗口/);
 
             expect(resourceUploads).toBe(1);
-            expect(putRevisions).toEqual([0, 5]);
-            expect(preservedPreviewOnRetry).toBe("res-new");
-            expect(saved.revision).toBe(6);
-            expect(saved.snapshot).toEqual(snapshotOf("mine"));
+            expect(putRevisions).toEqual([0]);
         } finally {
             restore();
         }
@@ -560,14 +553,19 @@ describe("canvas drawing storage", () => {
             expect((await loadCanvasDrawing("p1", "d1"))?.revision).toBe(1);
             expect(await loadCanvasDrawingPreview("p1", "d1").then((blob) => blob?.text())).toBe("pv-v1");
 
-            // Concurrent double-save with the same stale `previous` must advance revisions strictly monotonically.
-            const [a, b] = await Promise.all([
+            const [a, b] = await Promise.allSettled([
                 saveCanvasDrawing("p1", "d1", "excalidraw", snapshotOf("v2"), first, new Blob(["pv-2"])),
                 saveCanvasDrawing("p1", "d1", "excalidraw", snapshotOf("v3"), first, new Blob(["pv-3"])),
             ]);
-            expect(a.revision).toBe(2);
-            expect(b.revision).toBe(3);
-            expect((await loadCanvasDrawing("p1", "d1"))?.snapshot).toEqual(snapshotOf("v3"));
+            expect(a.status).toBe("fulfilled");
+            expect(b.status).toBe("rejected");
+            const latest = await loadCanvasDrawing("p1", "d1");
+            expect(latest?.revision).toBe(2);
+            expect(latest?.snapshot).toEqual(snapshotOf("v2"));
+            await expect(saveCanvasDrawing("p1", "d1", "sketch", {}, latest, null)).rejects.toThrow(/其他窗口/);
+            expect(await (await loadCanvasDrawingPreview("p1", "d1"))?.text()).toBe("pv-2");
+            await removeCanvasDrawing("p1", "d1");
+            await expect(saveCanvasDrawing("p1", "d1", "excalidraw", snapshotOf("v3"), latest)).rejects.toThrow(/其他窗口/);
         } finally {
             restore();
         }

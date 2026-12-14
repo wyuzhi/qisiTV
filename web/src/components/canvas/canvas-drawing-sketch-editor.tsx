@@ -124,7 +124,7 @@ export const CanvasDrawingSketchEditor = forwardRef<CanvasDrawingEditorHandle, C
             renderSketchToCanvas(context, doc, doc.backgroundImageDataUrl ? bgImageRef.current : null);
         }, [background, backgroundImageDataUrl, bgRevision, docSize.height, docSize.width, elements]);
 
-        const commitState = (nextElements: SketchElement[], nextBgUrl: string | undefined = backgroundImageDataUrl) => {
+        const commitState = (nextElements: SketchElement[], nextBgUrl: string | undefined) => {
             setUndoStack((stack) => [...stack.slice(-49), { elements, backgroundImageDataUrl }]);
             setRedoStack([]);
             setElements(nextElements);
@@ -227,6 +227,9 @@ export const CanvasDrawingSketchEditor = forwardRef<CanvasDrawingEditorHandle, C
                 const previewCtx = previewCanvas.getContext("2d");
                 if (!previewCtx) throw new Error("浏览器无法创建画板预览");
                 const activeBgImage = savedDoc.backgroundImageDataUrl ? bgImageRef.current : null;
+                if (savedDoc.backgroundImageDataUrl && (!activeBgImage?.naturalWidth || activeBgImage.src !== savedDoc.backgroundImageDataUrl)) {
+                    throw new Error("底图尚未载入，已保留原稿。请稍后再保存。");
+                }
                 renderSketchToCanvas(previewCtx, savedDoc, activeBgImage);
                 const previewBlob = await canvasToPngBlob(previewCanvas);
 

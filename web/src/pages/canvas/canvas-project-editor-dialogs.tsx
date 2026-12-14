@@ -292,7 +292,12 @@ export function CanvasProjectEditorDialogs({
                         </div>
                     }
                 >
-                    <CanvasDrawingEditorModal node={drawingNode} projectId={projectId} open={Boolean(drawingNode)} onClose={() => dialogs.setDrawingNodeId(null)} onSaved={saveDrawing} />
+                    <CanvasDrawingEditorModal key={drawingNode.id} node={drawingNode} projectId={projectId} open onClose={() => dialogs.setDrawingNodeId(null)} onSaved={saveDrawing}
+                        onCopy={copy => {
+                            setNodes(current => [...current, copy]);
+                            dialogs.setDrawingNodeId(copy.id);
+                            message.success("已新建可编辑的副本，原稿已保留");
+                        }} />
                 </Suspense>
             ) : null}
             {mediaTools.panoramaConfigNodeId ? (

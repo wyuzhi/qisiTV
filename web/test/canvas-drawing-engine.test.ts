@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 
 import { DEFAULT_DRAWING_ENGINE, drawingEngineForNode, drawingEngineLabel } from "../src/lib/canvas/canvas-drawing-engine";
 import {
+    canEditSketchDocument,
     createSketchDrawingFromImage,
     isSketchEmpty,
     parseSketchDocument,
@@ -10,6 +11,18 @@ import {
 import { summarizeCanvasDrawing } from "../src/lib/canvas/canvas-drawing-storage";
 
 describe("canvas drawing engines", () => {
+    it("refuses incomplete, malformed or unsupported documents before editing can flatten them", () => {
+        const valid = parseSketchDocument(null).doc;
+        const brush = { id: "a", type: "brush", points: [{ x: 0, y: 1 }], color: "#000", strokeWidth: 2 };
+        expect(canEditSketchDocument({ ...valid, elements: [brush] })).toBe(true);
+        for (const invalid of [
+            { ...valid, format: "future" }, { ...valid, height: 0 }, { elements: [] },
+            { ...valid, backgroundImageDataUrl: "file:///unreadable" }, { ...valid, elements: [null] },
+            { ...valid, elements: [{ ...brush, points: [null] }] },
+            { ...valid, elements: [{ ...brush, type: "future" }] },
+        ]) expect(canEditSketchDocument(invalid)).toBe(false);
+    });
+
     it("defaults new drawings to native sketch while recognizing legacy Excalidraw nodes", () => {
         expect(DEFAULT_DRAWING_ENGINE).toBe("sketch");
         expect(drawingEngineForNode({ metadata: {} } as never)).toBe("sketch");

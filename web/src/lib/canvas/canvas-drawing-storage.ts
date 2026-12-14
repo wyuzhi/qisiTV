@@ -63,7 +63,12 @@ function drawingKey(projectId: string, drawingId: string, userScope: string) {
 
 function enqueueDrawingOp<T>(key: string, job: () => Promise<T>): Promise<T> {
     const previous = drawingOpChains.get(key) ?? Promise.resolve();
-    const run = previous.then(undefined, () => undefined).then(job);
+    const run = previous.then(undefined, () => undefined).then(() => {
+        if (usesBrowserLocalResourceStore() && typeof navigator !== "undefined" && navigator.locks) {
+            return navigator.locks.request(`qisitv:drawing:${key}`, job);
+        }
+        return job();
+    });
     const tail = run.then(() => undefined, () => undefined);
     drawingOpChains.set(key, tail);
     void tail.finally(() => {
@@ -139,12 +144,8 @@ function buildRenderFromRecord(record: CanvasDrawingRecord, blob: Blob): CanvasD
     };
 }
 
-function pickLatestBase(cached?: CanvasDrawingRecord, previous?: CanvasDrawingSnapshot | null): CanvasDrawingSnapshot | null {
-    const cachedSnapshot = cached ? snapshotFromRecord(cached) : null;
-    if (cachedSnapshot && previous) {
-        return cachedSnapshot.revision >= previous.revision ? cachedSnapshot : previous;
-    }
-    return cachedSnapshot ?? previous ?? null;
+function drawingChangedError() {
+    return new Error("绘图已在其他窗口更改或移除。请先下载本次草稿，再重新打开绘图。");
 }
 
 export async function loadCanvasDrawing(projectId: string, drawingId: string): Promise<CanvasDrawingSnapshot | null> {
@@ -193,8 +194,12 @@ export async function saveCanvasDrawing(
     if (usesBrowserLocalResourceStore()) {
         return enqueueDrawingOp(key, async () => {
             const existing = unwrapBrowserSnapshot(await activeDrawingStore.getItem(key));
+            if ((previous?.revision ?? 0) !== (existing?.revision ?? 0)
+                || (existing && previous && (existing.updatedAt !== previous.updatedAt || existing.engine !== engine))) {
+                throw drawingChangedError();
+            }
             const updatedAt = new Date().toISOString();
-            const revision = Math.max(previous?.revision ?? 0, existing?.revision ?? 0) + 1;
+            const revision = (existing?.revision ?? 0) + 1;
             const document: CanvasDrawingSnapshot = {
                 version: 2,
                 engine,
@@ -245,6 +250,10 @@ export async function saveCanvasDrawing(
     }
 
     return enqueueDrawingOp(key, async () => {
+        const cached = lastKnownRecords.get(key);
+        if ((cached && cached.revision > (previous?.revision ?? 0)) || (previous && previous.engine !== engine)) {
+            throw drawingChangedError();
+        }
         let uploadedPreviewId: string | undefined;
         if (preview) {
             const digest = await contentDigest(preview);
@@ -295,19 +304,12 @@ export async function saveCanvasDrawing(
                 render: uploadedRender,
             });
 
-        const base = pickLatestBase(lastKnownRecords.get(key), previous);
         let saved: { drawing: CanvasDrawingRecord };
         try {
-            saved = await putWithBase(base);
+            saved = await putWithBase(previous ?? null);
         } catch (error) {
             if (!isDrawingRevisionConflict(error)) throw error;
-            let latest: { drawing: CanvasDrawingRecord };
-            try {
-                latest = await getCanvasDrawing(projectId, drawingId);
-            } catch {
-                throw error;
-            }
-            saved = await putWithBase(snapshotFromRecord(latest.drawing));
+            throw drawingChangedError();
         }
 
         const storedRecord: CanvasDrawingRecord = { ...saved.drawing, snapshot };
@@ -378,12 +380,13 @@ export async function saveCanvasDrawingRenderPublication(
 ): Promise<boolean> {
     if (!usesBrowserLocalResourceStore()) return false;
     const key = drawingKey(projectId, drawingId, getActiveUserScope());
-    const render = await activeDrawingRenderStore.getItem(key);
-    const doc = unwrapBrowserSnapshot(await activeDrawingStore.getItem(key));
-    if (!render || render.revision !== revision) return false;
-    if (doc && doc.revision !== revision) return false;
-    await activeDrawingRenderStore.setItem(key, { ...render, ...liveRenderPublication({ ...render, ...publication }) });
-    return true;
+    return enqueueDrawingOp(key, async () => {
+        const render = await activeDrawingRenderStore.getItem(key);
+        const doc = unwrapBrowserSnapshot(await activeDrawingStore.getItem(key));
+        if (!render || render.revision !== revision || doc?.revision !== revision) return false;
+        await activeDrawingRenderStore.setItem(key, { ...render, ...liveRenderPublication({ ...render, ...publication }) });
+        return true;
+    });
 }
 
 export async function removeCanvasDrawing(projectId: string, drawingId: string): Promise<void> {
