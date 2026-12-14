@@ -66,19 +66,22 @@ func (r *Repository) UserAssetFacetsForFilter(userID string, filter UserAssetPag
 	if err := base().Select("kind AS key, COUNT(*) AS count").Group("kind").Scan(&kindRows).Error; err != nil {
 		return nil, nil, nil, err
 	}
+	// categoryCounts 与 folderCounts 均跟随其他筛选收窄，只排除自身维度，
+	// 让选定单个分类或文件夹时同级计数保持可见且口径对称。
+	categoryScope := filter
+	categoryScope.Category = ""
 	var categoryRows []UserAssetFacetRow
-	if err := base().Select("category AS key, COUNT(*) AS count").Group("category").Scan(&categoryRows).Error; err != nil {
+	if err := userAssetFilteredQuery(
+		r.reader().Model(&model.Asset{}).Where("user_id = ?", userID),
+		userID,
+		categoryScope,
+		true,
+	).Select("COALESCE(NULLIF(TRIM(category), ''), 'other') AS key, COUNT(*) AS count").Group("COALESCE(NULLIF(TRIM(category), ''), 'other')").Scan(&categoryRows).Error; err != nil {
 		return nil, nil, nil, err
 	}
-	// folderCounts 跟随媒体类型/分类/搜索词收窄，但刻意不按 folderId/uncategorized 过滤，
-	// 让选定单个文件夹时其余文件夹计数保持可见且与当前筛选口径一致。
-	folderScope := UserAssetPageFilter{
-		Status:   filter.Status,
-		Personal: filter.Personal,
-		Kind:     filter.Kind,
-		Category: filter.Category,
-		Query:    filter.Query,
-	}
+	folderScope := filter
+	folderScope.FolderID = nil
+	folderScope.Uncategorized = false
 	var folderRows []UserAssetFacetRow
 	if err := userAssetFilteredQuery(
 		r.reader().Model(&model.Asset{}).Where("user_id = ?", userID),
@@ -144,7 +147,11 @@ func userAssetFilteredQuery(query *gorm.DB, userID string, filter UserAssetPageF
 		query = query.Where("kind = ?", value)
 	}
 	if value := strings.TrimSpace(filter.Category); value != "" {
-		query = query.Where("category = ?", value)
+		if value == string(model.AssetCategoryOther) {
+			query = query.Where("(category = ? OR TRIM(COALESCE(category, '')) = '')", value)
+		} else {
+			query = query.Where("category = ?", value)
+		}
 	}
 	if filter.Uncategorized {
 		query = query.Where("folder_id = ''")
