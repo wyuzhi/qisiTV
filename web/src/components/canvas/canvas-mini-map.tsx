@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } fro
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { isFrameNode, isNodeHiddenByCollapsedFrame } from "@/lib/canvas/canvas-frame";
+import { isHiddenBatchChild } from "@/lib/canvas/canvas-project-domain";
 import { buildLibTVImagePreviewUrl } from "@/lib/canvas/libtv-import";
 import { getNodeLabel } from "@/lib/canvas/node-registry/node-registry";
 import { subscribeCanvasViewportPreview } from "@/lib/canvas/canvas-live-viewport";
@@ -19,10 +20,19 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
     const viewportRectRef = useRef<HTMLDivElement>(null);
     const liveViewportRef = useRef(viewport);
     const [isDragging, setIsDragging] = useState(false);
+    const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
     const width = MINIMAP_WIDTH;
     const height = MINIMAP_HEIGHT;
-    const displayNodes = useMemo(() => nodes.filter((node) => !isNodeHiddenByCollapsedFrame(node, nodes)), [nodes]);
+    const displayNodes = useMemo(() => {
+        const visible = nodes.filter((node) => !isNodeHiddenByCollapsedFrame(node, nodes) && !isHiddenBatchChild(node, nodes));
+        return [...visible.filter(isFrameNode), ...visible.filter((node) => !isFrameNode(node))];
+    }, [nodes]);
     const showImagePreviews = useMemo(() => displayNodes.filter((node) => node.type === CanvasNodeType.Image && Boolean(getImagePreviewSource(node) || node.metadata?.storageKey)).length <= MINIMAP_IMAGE_PREVIEW_LIMIT, [displayNodes]);
+    const hoveredNodeLabel = useMemo(() => {
+        if (isDragging || !hoveredNodeId) return "";
+        const hovered = displayNodes.find((node) => node.id === hoveredNodeId);
+        return hovered ? hovered.title?.trim() || getNodeLabel(hovered.type) : "";
+    }, [displayNodes, hoveredNodeId, isDragging]);
 
     const { worldBounds, scale, offset } = useMemo(() => {
         if (!displayNodes.length) {
@@ -146,11 +156,15 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
                 onPointerDown={(event) => {
                     event.preventDefault();
                     event.currentTarget.setPointerCapture(event.pointerId);
+                    setHoveredNodeId(null);
                     setIsDragging(true);
                     updateViewportFromEvent(event);
                 }}
                 onPointerMove={(event) => {
                     if (isDragging) updateViewportFromEvent(event);
+                }}
+                onPointerLeave={() => {
+                    setHoveredNodeId(null);
                 }}
                 onPointerUp={() => {
                     setIsDragging(false);
@@ -164,12 +178,16 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
                 {displayNodes.map((node) => {
                     const pos = toMinimap(node.position.x, node.position.y);
                     const frame = isFrameNode(node);
+                    const hovered = !isDragging && hoveredNodeId === node.id;
                     const color = node.type === CanvasNodeType.Image ? "#10b981" : node.type === CanvasNodeType.Video ? "#f97316" : node.type === CanvasNodeType.Audio ? "#a855f7" : node.type === CanvasNodeType.Config ? "#60a5fa" : node.type === CanvasNodeType.Skill ? "#818cf8" : frame ? theme.frame.stroke : theme.node.muted;
                     const imagePreviewSource = showImagePreviews && node.type === CanvasNodeType.Image ? getImagePreviewSource(node) : "";
                     const nodeLabel = node.title?.trim() || getNodeLabel(node.type);
                     return (
                         <div
                             key={node.id}
+                            data-minimap-node-id={node.id}
+                            title={nodeLabel}
+                            aria-label={nodeLabel}
                             className="absolute rounded-[1px]"
                             style={{
                                 left: pos.x,
@@ -178,8 +196,11 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
                                 height: Math.max(node.height * scale, 2),
                                 backgroundColor: frame ? (node.metadata?.frame?.collapsed ? theme.frame.preview : "transparent") : color,
                                 border: frame ? `1px solid ${color}` : undefined,
-                                opacity: frame ? 0.95 : 0.8,
+                                boxShadow: hovered ? `0 0 0 1px ${theme.node.activeStroke}` : undefined,
+                                opacity: frame ? 0.95 : hovered ? 1 : 0.85,
                             }}
+                            onMouseEnter={() => setHoveredNodeId(node.id)}
+                            onMouseLeave={() => setHoveredNodeId((current) => (current === node.id ? null : current))}
                         >
                             <div className="absolute inset-0 overflow-hidden rounded-[1px]">
                                 {imagePreviewSource || (showImagePreviews && node.type === CanvasNodeType.Image && node.metadata?.storageKey) ? (
@@ -195,18 +216,19 @@ export function Minimap({ nodes, viewport, viewportSize, canvasContainerRef, onV
                                     />
                                 ) : null}
                             </div>
-                            <span
-                                title={nodeLabel}
-                                aria-label={nodeLabel}
-                                className="pointer-events-none absolute left-0 top-0 z-[1] max-w-[7.5rem] -translate-y-1/2 truncate whitespace-nowrap rounded-[2px] border px-1 py-px text-[9px] font-medium leading-[1.15] shadow-sm"
-                                style={{ color: theme.node.text, background: theme.toolbar.panel, borderColor: theme.toolbar.border }}
-                            >
-                                {nodeLabel}
-                            </span>
                         </div>
                     );
                 })}
                 <div ref={viewportRectRef} className="pointer-events-none absolute rounded-[var(--r-xs)]" style={{ left: viewportRect.x, top: viewportRect.y, width: viewportRect.w, height: viewportRect.h, background: `${theme.node.activeStroke}12`, boxShadow: `inset 0 0 0 1px ${theme.node.activeStroke}66` }} />
+                {hoveredNodeLabel ? (
+                    <div
+                        data-testid="canvas-minimap-hover-label"
+                        className="pointer-events-none absolute bottom-1.5 left-1.5 z-[2] max-w-[calc(100%-12px)] truncate rounded-[var(--r-xs)] border px-2 py-0.5 text-[var(--fs-label)] font-medium leading-tight shadow-sm backdrop-blur-sm"
+                        style={{ color: theme.node.text, background: theme.toolbar.panel, borderColor: theme.toolbar.border }}
+                    >
+                        {hoveredNodeLabel}
+                    </div>
+                ) : null}
             </div>
         </div>
     );

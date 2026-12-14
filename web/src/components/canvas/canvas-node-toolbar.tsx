@@ -355,7 +355,7 @@ export function CanvasNodeToolbar({
             onClick: () => tool.run(nodeHoverCtx),
         };
     });
-    const storageOnlyImageTools = hasStorageOnlyImage ? imageTools.filter((tool) => tool.id === "angle" || tool.id === "lighting" || tool.id === "colorGrade" || tool.id === "matting" || tool.id === "layerSplit") : [];
+    const storageOnlyImageTools = hasStorageOnlyImage ? imageTools.filter((tool) => tool.id === "view" || tool.id === "angle" || tool.id === "lighting" || tool.id === "colorGrade" || tool.id === "matting" || tool.id === "layerSplit") : [];
     const activeImageTools = hasImage ? imageTools : storageOnlyImageTools;
     const allTools: ToolbarTool[] = activeImageTools.length && !simpleMode ? [...registryToolbarTools, ...activeImageTools] : registryToolbarTools;
     const compact = containerWidth < 640;

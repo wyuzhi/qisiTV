@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { resolveCanvasImageBatchPreview } from "@/lib/canvas/canvas-batch-preview";
 import { activeImageHistoryIndex, getPrimarySwitchBlockReason, isActiveImageHistoryItem, resolveCanvasNodeImageHistory } from "@/lib/canvas/canvas-image-history";
 import { discoverNodeImageHistoryFromTasks, filterPersistableDiscoveredHistoryItems } from "@/lib/canvas/canvas-image-history-tasks";
 import { buildCanvasMediaDownloadFileName, firstKnownMediaMimeType } from "@/lib/canvas/canvas-media-download";
@@ -32,10 +33,12 @@ export type CanvasImageViewerModalProps = {
     src: string;
     alt?: string;
     node?: CanvasNodeData | null;
+    batchNodes?: CanvasNodeData[];
     projectId?: string;
     readOnly?: boolean;
     onClose: () => void;
     onSelectPrimary?: (nodeId: string, item: CanvasImageHistoryItem) => Promise<boolean> | boolean | void;
+    onSetBatchPrimary?: (childNode: CanvasNodeData) => void;
     onRemoveHistoryItem?: (nodeId: string, itemId: string, discoveredItems?: CanvasImageHistoryItem[]) => void;
     onSyncDiscoveredHistory?: (nodeId: string, discoveredItems: CanvasImageHistoryItem[]) => void;
     onApplyParameters?: (nodeId: string, patch: Partial<CanvasNodeMetadata>) => void;
@@ -47,10 +50,12 @@ export function CanvasImageViewerModal({
     src,
     alt = "图片",
     node,
+    batchNodes,
     projectId = "",
     readOnly = false,
     onClose,
     onSelectPrimary,
+    onSetBatchPrimary,
     onRemoveHistoryItem,
     onSyncDiscoveredHistory,
     onApplyParameters,
@@ -62,11 +67,17 @@ export function CanvasImageViewerModal({
     const config = useEffectiveConfig();
     const filmstripRef = useRef<HTMLDivElement | null>(null);
     const spacePeekingRef = useRef(false);
+    const batchPreview = useMemo(() => resolveCanvasImageBatchPreview(node, batchNodes), [batchNodes, node]);
+    const isBatchMode = Boolean(batchPreview);
+    const batchNodeByItemId = useMemo(
+        () => new Map((batchPreview?.items || []).map((entry) => [entry.id, entry.node])),
+        [batchPreview],
+    );
 
     const tasksQuery = useQuery({
         queryKey: ["canvas-generation-history", projectId],
         queryFn: ({ signal }) => listGenerationTasks(100, { projectId, activeOnly: false }, undefined, signal),
-        enabled: open && Boolean(node && projectId.trim()),
+        enabled: open && Boolean(node && !isBatchMode && projectId.trim()),
         staleTime: 20_000,
     });
 
@@ -86,8 +97,8 @@ export function CanvasImageViewerModal({
     }, []);
 
     const rawDiscoveredItems = useMemo<CanvasImageHistoryItem[]>(
-        () => (node ? discoverNodeImageHistoryFromTasks(node, tasksQuery.data) : []),
-        [node, tasksQuery.data],
+        () => (node && !isBatchMode ? discoverNodeImageHistoryFromTasks(node, tasksQuery.data) : []),
+        [isBatchMode, node, tasksQuery.data],
     );
 
     const discoveredItems = useMemo<CanvasImageHistoryItem[]>(
@@ -153,6 +164,7 @@ export function CanvasImageViewerModal({
     }, [node?.id, onSyncDiscoveredHistory, open, persistableDiscoveredItems, readOnly]);
 
     const items = useMemo<CanvasImageHistoryItem[]>(() => {
+        if (batchPreview?.items.length) return batchPreview.items;
         if (node) {
             const resolved = resolveCanvasNodeImageHistory(node, discoveredItems);
             if (resolved.length) return resolved;
@@ -173,9 +185,12 @@ export function CanvasImageViewerModal({
             prompt: node?.metadata?.prompt,
             createdAt: node?.metadata?.taskCompletedAt || node?.metadata?.taskCreatedAt,
         }];
-    }, [discoveredItems, node, src]);
+    }, [batchPreview, discoveredItems, node, src]);
 
-    const primaryIndex = useMemo(() => (node ? activeImageHistoryIndex(node, items) : items.length ? 0 : -1), [items, node]);
+    const primaryIndex = useMemo(() => {
+        if (batchPreview) return batchPreview.items.findIndex((entry) => entry.nodeId === batchPreview.primaryNodeId);
+        return node ? activeImageHistoryIndex(node, items) : items.length ? 0 : -1;
+    }, [batchPreview, items, node]);
     const [selectedId, setSelectedId] = useState<string>("");
     const [compareId, setCompareId] = useState<string>("");
     const [mode, setMode] = useState<CanvasImageViewerMode>("single");
@@ -213,7 +228,9 @@ export function CanvasImageViewerModal({
         setResolvedUrls({});
         setFailedUrlsById({});
         setMetricsById({});
-        const defaultItem = (primaryIndex >= 0 ? items[primaryIndex] : items[items.length - 1]) || items[0];
+        const defaultItem = batchPreview
+            ? (batchPreview.items.find((entry) => entry.id === batchPreview.initialItemId) || batchPreview.items[0])
+            : ((primaryIndex >= 0 ? items[primaryIndex] : items[items.length - 1]) || items[0]);
         setSelectedId(defaultItem?.id || "");
         const anchorIndex = primaryIndex >= 0 ? primaryIndex : 0;
         const fallbackCompare = items.find((_, idx) => idx !== anchorIndex) || defaultItem;
@@ -232,8 +249,12 @@ export function CanvasImageViewerModal({
     const selectedIndex = useMemo(() => {
         const idx = items.findIndex((entry) => entry.id === selectedId);
         if (idx >= 0) return idx;
+        if (batchPreview) {
+            const initialIdx = items.findIndex((entry) => entry.id === batchPreview.initialItemId);
+            if (initialIdx >= 0) return initialIdx;
+        }
         return primaryIndex >= 0 ? primaryIndex : Math.max(0, items.length - 1);
-    }, [items, primaryIndex, selectedId]);
+    }, [batchPreview, items, primaryIndex, selectedId]);
 
     const activeItem = items[selectedIndex] || items[0];
     const primaryItem = primaryIndex >= 0 ? items[primaryIndex] || null : null;
@@ -276,7 +297,10 @@ export function CanvasImageViewerModal({
         };
         for (const entry of needed) {
             if (!resolvedUrlEntryIdsRef.current.has(entry.id)) {
-                const rawFallback = (node && isActiveImageHistoryItem(node, entry) && src) ? src : entry.content || "";
+                const matchesViewerSrc = isBatchMode
+                    ? batchNodeByItemId.get(entry.id)?.id === node?.id
+                    : Boolean(node && isActiveImageHistoryItem(node, entry));
+                const rawFallback = (matchesViewerSrc && src) ? src : entry.content || "";
                 const fallback = rawFallback && !isProtectedResourceFileUrl(rawFallback) ? rawFallback : "";
                 if (!entry.storageKey) {
                     if (fallback) {
@@ -380,7 +404,7 @@ export function CanvasImageViewerModal({
         return () => {
             retryTimers.forEach((timer) => window.clearTimeout(timer));
         };
-    }, [activeItem, compareAnchorItem, compareItem, mode, node, open, primaryItem, retryNonce, src]);
+    }, [activeItem, batchNodeByItemId, compareAnchorItem, compareItem, isBatchMode, mode, node, open, primaryItem, retryNonce, src]);
 
     useEffect(() => {
         if (!open) return;
@@ -449,11 +473,15 @@ export function CanvasImageViewerModal({
         const ownedId = extractOwnedResourceId(entry.storageKey, entry.content);
         return ownedId ? resourcePreviewAssetUrl(ownedId, 2048) : "";
     };
-    const fullUrlFor = (entry: CanvasImageHistoryItem) =>
-        resolvedUrls[entry.id]
-        || desktopPreviewUrlFor(entry)
-        || (entry.storageKey ? peekCachedResourceObjectUrl(entry.storageKey) : "")
-        || ((node && isActiveImageHistoryItem(node, entry) && safeDirectUrl(src)) ? src : safeDirectUrl(entry.content));
+    const fullUrlFor = (entry: CanvasImageHistoryItem) => {
+        const matchesViewerSrc = isBatchMode
+            ? batchNodeByItemId.get(entry.id)?.id === node?.id
+            : Boolean(node && isActiveImageHistoryItem(node, entry));
+        return resolvedUrls[entry.id]
+            || desktopPreviewUrlFor(entry)
+            || (entry.storageKey ? peekCachedResourceObjectUrl(entry.storageKey) : "")
+            || ((matchesViewerSrc && safeDirectUrl(src)) ? src : safeDirectUrl(entry.content));
+    };
     const buildResolvedStageImage = (entry: CanvasImageHistoryItem, label: string): ResolvedViewerImage => {
         const fullUrl = fullUrlFor(entry);
         const usingDesktopPreview = Boolean(
@@ -498,18 +526,29 @@ export function CanvasImageViewerModal({
         setFailedUrlsById((prev) => (prev[id] ? prev : { ...prev, [id]: true }));
     };
 
-    const activeResolved = buildResolvedStageImage(activeItem, items.length > 1 ? `第 ${selectedIndex + 1} 版` : alt);
+    const itemUnit = isBatchMode ? "张" : "版";
+    const activeResolved = buildResolvedStageImage(activeItem, items.length > 1 ? `第 ${selectedIndex + 1} ${itemUnit}` : alt);
     const anchorItem = compareAnchorItem || activeItem;
-    const primaryResolved = buildResolvedStageImage(anchorItem, items.length > 1 ? `第 ${compareAnchorIndex + 1} 版` : alt);
+    const primaryResolved = buildResolvedStageImage(anchorItem, items.length > 1 ? `第 ${compareAnchorIndex + 1} ${itemUnit}` : alt);
     const compareResolved: ResolvedViewerImage | null = compareItem
-        ? buildResolvedStageImage(compareItem, `第 ${compareIndex + 1} 版`)
+        ? buildResolvedStageImage(compareItem, `第 ${compareIndex + 1} ${itemUnit}`)
         : null;
 
     const inCompareMode = mode !== "single" && Boolean(compareResolved);
     const sidebarItem = inCompareMode && inspectTarget === "B" && compareItem ? compareItem : inCompareMode ? anchorItem : activeItem;
+    const activeBatchNode = isBatchMode ? batchNodeByItemId.get(activeItem.id) || null : null;
+    const activeBatchSwitchable = Boolean(activeBatchNode && (activeBatchNode.metadata?.content || activeBatchNode.metadata?.storageKey));
+    const sidebarNode = (isBatchMode ? batchNodeByItemId.get(sidebarItem.id) : node) || node;
     const isViewingPrimary = Boolean(primaryItem && primaryItem.id === activeItem.id);
     const canPeekPrimary = Boolean(primaryItem && primaryItem.id !== activeItem.id);
-    const primarySwitchBlockReason = node ? getPrimarySwitchBlockReason(node) : "invalid";
+    const canSwitchPrimary = isBatchMode ? Boolean(onSetBatchPrimary && activeBatchNode) : Boolean(onSelectPrimary);
+    const primarySwitchBlockReason = isBatchMode
+        ? (batchPreview?.rootNode.metadata?.status === "loading" || activeBatchNode?.metadata?.status === "loading"
+            ? "loading"
+            : activeBatchSwitchable
+              ? null
+              : "invalid")
+        : (node ? getPrimarySwitchBlockReason(node) : "invalid");
     const primarySwitchDisabled = Boolean(primarySwitchBlockReason || switchingPrimary);
     const primarySwitchTitle =
         primarySwitchBlockReason === "loading"
@@ -521,12 +560,19 @@ export function CanvasImageViewerModal({
     const headerBg = theme.node.panel;
     const stageBg = theme.canvas.background;
     const controlBg = theme.toolbar.itemHover;
+    const itemSupportsTransparency = (entry: CanvasImageHistoryItem | null | undefined) => {
+        if (!entry) return false;
+        const entryNode = (isBatchMode ? batchNodeByItemId.get(entry.id) : node) || node;
+        return imageHistoryItemSupportsTransparency(
+            entry,
+            entryNode,
+            metricsById[entry.id]?.mimeType,
+            isBatchMode ? true : Boolean(node && isActiveImageHistoryItem(node, entry)),
+        );
+    };
     const viewedTransparentCapable = inCompareMode
-        ? (
-            imageHistoryItemSupportsTransparency(anchorItem, node, metricsById[anchorItem.id]?.mimeType, Boolean(node && isActiveImageHistoryItem(node, anchorItem)))
-            || imageHistoryItemSupportsTransparency(compareItem, node, compareItem ? metricsById[compareItem.id]?.mimeType : undefined, Boolean(node && compareItem && isActiveImageHistoryItem(node, compareItem)))
-        )
-        : imageHistoryItemSupportsTransparency(activeItem, node, metricsById[activeItem.id]?.mimeType, Boolean(node && isActiveImageHistoryItem(node, activeItem)));
+        ? (itemSupportsTransparency(anchorItem) || itemSupportsTransparency(compareItem))
+        : itemSupportsTransparency(activeItem);
     const effectiveBackdrop: CanvasImageBackdropMode = backdropOverride
         ?? (viewedTransparentCapable ? "checkerboard" : themeName === "light" ? "light" : "dark");
 
@@ -569,7 +615,7 @@ export function CanvasImageViewerModal({
         const blob = nativeResource ? undefined : await loadOriginal();
         const fileName = buildCanvasMediaDownloadFileName({
             type: CanvasNodeType.Image,
-            title: node?.title || alt,
+            title: sidebarNode?.title || node?.title || alt,
             metadata: { mimeType: firstKnownMediaMimeType(blob?.type, target.mimeType, metricsById[target.id]?.mimeType), content: target.content },
         });
         const status = blob ? await saveOwnedOrBrowserBlob(fileName, blob) : await downloadOwnedOrBrowserMedia({ fileName, resourceId });
@@ -586,7 +632,7 @@ export function CanvasImageViewerModal({
         <CanvasMediaViewer
             kind="图片"
             testIdPrefix="canvas-image"
-            title={node?.title || alt}
+            title={sidebarNode?.title || node?.title || alt}
             theme={theme}
             sidebarOpen={sidebarOpen}
             onToggleSidebar={() => setSidebarOpen((value) => !value)}
@@ -595,7 +641,7 @@ export function CanvasImageViewerModal({
                 <>
                     {items.length > 1 ? (
                         <span className="shrink-0 rounded-[var(--r-sm)] px-2 py-0.5" style={{ background: controlBg }}>
-                            第 {selectedIndex + 1} / {items.length} 版
+                            第 {selectedIndex + 1} / {items.length} {itemUnit}
                         </span>
                     ) : null}
                     {!inCompareMode && isViewingPrimary && items.length > 1 ? (
@@ -726,7 +772,7 @@ export function CanvasImageViewerModal({
             }
             actions={
                 <>
-                    {!readOnly && node && onSelectPrimary && !inCompareMode && !isViewingPrimary ? (
+                    {!readOnly && node && canSwitchPrimary && !inCompareMode && !isViewingPrimary ? (
                         <button
                             type="button"
                             data-testid="canvas-image-set-primary"
@@ -736,6 +782,12 @@ export function CanvasImageViewerModal({
                             style={{ background: theme.accent.primary, color: theme.accent.onPrimary }}
                             onClick={() => {
                                 if (primarySwitchDisabled) return;
+                                if (isBatchMode && activeBatchNode && activeBatchSwitchable && onSetBatchPrimary) {
+                                    onSetBatchPrimary(activeBatchNode);
+                                    message.success("已设为当前节点主图");
+                                    return;
+                                }
+                                if (!onSelectPrimary) return;
                                 setSwitchingPrimary(true);
                                 void Promise.resolve(onSelectPrimary(node.id, activeItem))
                                     .then((result) => {
@@ -781,7 +833,7 @@ export function CanvasImageViewerModal({
             }
             sidebar={
                 <CanvasImageInfoSidebar
-                    node={node}
+                    node={sidebarNode}
                     item={sidebarItem}
                     comparePartner={inCompareMode ? (inspectTarget === "A" ? compareItem : anchorItem) : null}
                     inspectTarget={inspectTarget}
@@ -791,11 +843,11 @@ export function CanvasImageViewerModal({
                     config={config}
                     theme={theme}
                     readOnly={readOnly}
-                    onApplyParameters={(nodeId, patch) => {
-                        onApplyParameters?.(nodeId, patch);
+                    onApplyParameters={onApplyParameters ? (nodeId, patch) => {
+                        onApplyParameters(batchPreview?.rootNode.id || nodeId, patch);
                         message.success("已回填到该节点生成面板");
                         onClose();
-                    }}
+                    } : undefined}
                     onOpenNodeInfo={onOpenNodeInfo ? (nodeId) => {
                         onClose();
                         onOpenNodeInfo(nodeId);
@@ -868,7 +920,7 @@ export function CanvasImageViewerModal({
                                     type="button"
                                     data-allow-space-peek="true"
                                     data-testid={`canvas-image-filmstrip-item-${idx}`}
-                                    aria-label={`第 ${idx + 1} 版${isPrimary ? "（当前主图）" : ""}`}
+                                    aria-label={`第 ${idx + 1} ${itemUnit}${isPrimary ? "（当前主图）" : ""}`}
                                     aria-pressed={highlighted}
                                     className="relative block size-14 overflow-hidden rounded-[var(--r-md)] border-2 transition-transform focus-visible:outline focus-visible:outline-2"
                                     style={{
@@ -892,8 +944,8 @@ export function CanvasImageViewerModal({
                                         src={entry.content || ""}
                                         previewSize={128}
                                         observerRootRef={filmstripRef}
-                                        alt={`第 ${idx + 1} 版缩略图`}
-                                        className={`size-full object-cover ${imageHistoryItemSupportsTransparency(entry, node, metricsById[entry.id]?.mimeType, Boolean(node && isActiveImageHistoryItem(node, entry))) ? "media-alpha-checker media-alpha-checker-sm" : ""}`}
+                                        alt={`第 ${idx + 1} ${itemUnit}缩略图`}
+                                        className={`size-full object-cover ${itemSupportsTransparency(entry) ? "media-alpha-checker media-alpha-checker-sm" : ""}`}
                                     />
                                     <span
                                         className="absolute bottom-0.5 left-0.5 rounded bg-black/68 px-1 text-white"
@@ -907,7 +959,7 @@ export function CanvasImageViewerModal({
                                         </span>
                                     ) : null}
                                 </button>
-                                {!readOnly && node && onRemoveHistoryItem && !isPrimary && items.length > 1 ? (
+                                {!isBatchMode && !readOnly && node && onRemoveHistoryItem && !isPrimary && items.length > 1 ? (
                                     <button
                                         type="button"
                                         data-testid={`canvas-image-remove-history-${idx}`}

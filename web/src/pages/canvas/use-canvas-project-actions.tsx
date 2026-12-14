@@ -20,6 +20,7 @@ import { projectCancelledCanvasSubmission } from "@/lib/canvas/canvas-generation
 import { canvasNodeFailureView } from "@/lib/canvas/canvas-node-failure-view";
 import { canRecoverManagedToolNode, isVideoSubtitleEraseNode } from "@/lib/canvas/canvas-ai-upscale-task";
 import { removeCanvasDrawing } from "@/lib/canvas/canvas-drawing-storage";
+import { hasCanvasImagePreviewMedia } from "@/lib/canvas/canvas-batch-preview";
 import { resolveCanvasNodeImageHistory } from "@/lib/canvas/canvas-image-history";
 import { resolveCanvasEmptyStateKind } from "@/lib/canvas/canvas-starter";
 import { generationErrorMessage } from "@/lib/generation-error";
@@ -481,7 +482,7 @@ export function useCanvasProjectActions({
             toggleBatchExpanded(node.id);
             return;
         }
-        if (node.type === CanvasNodeType.Image && (Boolean(node.metadata?.content) || resolveCanvasNodeImageHistory(node).length > 0)) {
+        if (node.type === CanvasNodeType.Image && (hasCanvasImagePreviewMedia(node) || resolveCanvasNodeImageHistory(node).length > 0)) {
             viewCanvasNodeImage(node);
         }
     }, [handleFrameToggle, nodesRef, readOnly, toggleBatchExpanded, viewCanvasNodeImage]);

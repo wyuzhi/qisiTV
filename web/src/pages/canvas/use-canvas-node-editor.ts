@@ -192,7 +192,7 @@ export function useCanvasNodeEditor({
 
     const setBatchPrimary = useCallback((child: CanvasNodeData) => {
         const rootId = child.metadata?.batchRootId;
-        if (!rootId || !child.metadata?.content) return;
+        if (!rootId || (!child.metadata?.content && !child.metadata?.storageKey)) return;
         setNodes((current) =>
             current.map((node) =>
                 node.id === rootId

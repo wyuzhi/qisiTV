@@ -372,6 +372,7 @@ export function CanvasProjectEditorDialogs({
                 onSelectPreviewNode={(nodeId) => dialogs.setPreviewNodeId(nodeId)}
                 onClosePreview={() => dialogs.setPreviewNodeId(null)}
                 onSelectPrimaryImage={(nodeId, item) => nodeEditor.switchNodePrimaryHistoryImage(nodeId, item)}
+                onSetBatchPrimary={readOnly ? undefined : nodeEditor.setBatchPrimary}
                 onRemoveHistoryItem={(nodeId, itemId, discoveredItems) => nodeEditor.removeNodeHistoryImage(nodeId, itemId, discoveredItems)}
                 onSyncDiscoveredHistory={(nodeId, discoveredItems) => nodeEditor.syncDiscoveredNodeHistory(nodeId, discoveredItems)}
                 onApplyImageParameters={(nodeId, patch) => {

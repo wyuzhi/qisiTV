@@ -4,6 +4,7 @@ import { useMemo } from "react";
 import { CanvasNodeContextMenu } from "@/components/canvas/canvas-context-menu";
 import { collectCanvasStoryboardTargets } from "@/components/canvas/canvas-context-menu-storyboard";
 import { collectDownloadableMediaNodes, runCanvasBatchDownloadWithFeedback } from "@/lib/canvas/canvas-batch-download";
+import { resolveCanvasImageBatchPreview } from "@/lib/canvas/canvas-batch-preview";
 import { isFrameNode } from "@/lib/canvas/canvas-frame";
 import { applyAssetsToStoryboardRows, collectSelectedBindableAssetNodes } from "@/lib/canvas/canvas-storyboard-assets";
 import type { EntityCategory } from "@/stores/asset-types";
@@ -90,6 +91,10 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
         () => (props.nodes ? collectCanvasStoryboardTargets(props.nodes) : []),
         [props.nodes],
     );
+    const hasBatchPreview = useMemo(
+        () => Boolean(resolveCanvasImageBatchPreview(node, props.nodes)),
+        [node, props.nodes],
+    );
     if (!menu) return null;
     const downloadableSelectionCount = props.downloadableSelectionCount ?? downloadableNodes.length;
     const handleBatchDownloadSelection = props.onBatchDownloadSelection ?? (() => {
@@ -100,6 +105,7 @@ export function CanvasProjectContextMenu({ menu, node, screenToCanvas, ...props 
         <CanvasNodeContextMenu
             menu={menu}
             node={node}
+            hasBatchPreview={hasBatchPreview}
             workspaceMode={props.workspaceMode}
             isProjectLinked={props.isProjectLinked}
             canUndo={props.canUndo}
