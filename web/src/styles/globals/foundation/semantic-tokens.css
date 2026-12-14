@@ -363,6 +363,8 @@
     --canvas-folder-action-fg: var(--btn-solid-fg);
 
     --media-surface: #171717;
+    --media-alpha-checker-a: #54545a;
+    --media-alpha-checker-b: #6a6a71;
 
     --skeleton-surface: linear-gradient(
         90deg,

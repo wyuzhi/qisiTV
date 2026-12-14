@@ -100,6 +100,8 @@ export function CanvasTimelineRuler({ pxPerMs, durationMs, playheadMs, width: _w
     );
 
     const clampedPlayheadMs = Math.min(Math.max(0, durationMs), Math.max(0, playheadMs));
+    const playheadX = Math.round(clampedPlayheadMs * pxPerMs);
+    const pillLeft = Math.max(2, Math.min(Math.max(2, _width - 62), playheadX - 28));
 
     return (
         <div
@@ -107,7 +109,7 @@ export function CanvasTimelineRuler({ pxPerMs, durationMs, playheadMs, width: _w
             data-timeline-ruler
             data-scrubbing={scrubbing ? "true" : undefined}
             className="relative shrink-0 cursor-col-resize touch-none select-none overflow-hidden border-b"
-            style={{ height: 32, borderColor: theme.toolbar.border, background: theme.toolbar.panel }}
+            style={{ height: 38, borderColor: theme.toolbar.border, background: theme.toolbar.panel }}
             onPointerDown={(event) => {
                 event.preventDefault();
                 activePointerIdRef.current = event.pointerId;
@@ -128,25 +130,33 @@ export function CanvasTimelineRuler({ pxPerMs, durationMs, playheadMs, width: _w
             onLostPointerCapture={(event) => finishScrub(event.pointerId)}
         >
             {ticks.map((tick) => (
-                <div key={tick.ms} className="absolute top-0 h-full" style={{ left: tick.x }}>
-                    <div className="absolute top-0 w-px" style={{ height: tick.major ? 10 : 5, background: theme.timeline.rulerTick }} />
+                <div key={tick.ms} className="absolute inset-y-0" style={{ left: tick.x }}>
+                    <div className="absolute bottom-0 w-px" style={{ height: tick.major ? 8 : 4, background: theme.timeline.rulerTick }} />
                     {tick.major ? (
-                        <span className="absolute left-1 top-1 whitespace-nowrap text-[var(--fs-label)] leading-none tabular-nums opacity-60" style={{ color: theme.timeline.rulerLabel }}>
+                        <span className="absolute bottom-1 left-1.5 whitespace-nowrap text-[11px] leading-none tabular-nums opacity-55" style={{ color: theme.timeline.rulerLabel }}>
                             {formatTimelineTime(tick.ms)}
                         </span>
                     ) : null}
                 </div>
             ))}
-            <div data-timeline-ruler-playhead className="pointer-events-none absolute bottom-0 top-0 z-10" style={{ left: Math.round(clampedPlayheadMs * pxPerMs), width: 2, background: theme.timeline.playhead }}>
+            <div data-timeline-ruler-playhead className="pointer-events-none absolute inset-y-0 z-10" style={{ left: playheadX, width: 2, background: theme.timeline.playhead }}>
                 <span
                     aria-hidden="true"
-                    className="absolute -left-[4px] top-0 h-2 w-2.5 rounded-b-sm"
+                    className="absolute -left-[4px] bottom-0 h-2 w-2.5 rounded-t-sm"
                     style={{ background: theme.timeline.playhead }}
                 />
-                <span className="absolute top-1 left-2 whitespace-nowrap text-[var(--fs-label)] font-semibold leading-none tabular-nums" style={{ color: theme.timeline.playhead }}>
-                    {formatTimelineTime(clampedPlayheadMs)}
-                </span>
             </div>
+            <span
+                data-timeline-ruler-playhead-badge
+                className="pointer-events-none absolute top-0.5 z-20 rounded px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums shadow-sm"
+                style={{
+                    left: pillLeft,
+                    background: theme.timeline.playhead,
+                    color: theme.node.panel,
+                }}
+            >
+                {formatTimelineTime(clampedPlayheadMs)}
+            </span>
         </div>
     );
 }

@@ -76,7 +76,7 @@ describe('master-director-infra craft contract', () => {
     const vid = result.models.find((item) => item.kind === 'video');
     const aud = result.models.find((item) => item.kind === 'audio');
 
-    expect(img?.directorGuidance?.recommendedSkillId).toBe('ai-drama-reference-art');
+    expect(img?.directorGuidance?.recommendedSkillId).toBe('qisitv-seedream-prompt');
     expect(img?.directorGuidance?.bestFor?.length).toBeGreaterThanOrEqual(2);
 
     expect(vid?.directorGuidance?.sampleResolution).toBe('480p');

@@ -88,6 +88,7 @@ export type DesktopRuntimeBinding = {
     ChooseAutoDownloadDirectory?: () => Promise<DesktopAutoDownloadSettings>;
     ResetAutoDownloadDirectory?: () => Promise<DesktopAutoDownloadSettings>;
     OpenAutoDownloadDirectory?: () => Promise<void>;
+    OpenAssistantPersonalizationDirectory?: () => Promise<void>;
     SaveAutoDownloadedMedia?: (fileName: string, resourceID: string, projectName: string) => Promise<DesktopAutoDownloadSaveResult>;
     SaveOwnedArtifact?: (fileName: string, data: string) => Promise<boolean>;
     SaveOwnedArchive?: (fileName: string, entries: Array<{ name: string; resourceId?: string; data?: string }>) => Promise<boolean>;

@@ -3,6 +3,7 @@ package transcription
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -198,6 +199,31 @@ func TestPrepareWAVWithRealFFmpeg(t *testing.T) {
 	info, err := os.Stat(wavPath)
 	if err != nil || info.Size() == 0 {
 		t.Fatalf("wav missing: %v %+v", err, info)
+	}
+}
+
+func TestPrepareWAVRejectsSilentVideoWithNoAudioError(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	dir := t.TempDir()
+	src := filepath.Join(dir, "silent.mp4")
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=black:s=160x90:d=0.4:r=10", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", src)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("fixture: %v %s", err, out)
+	}
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cleanup, err := PrepareWAV(ctx, bytes.NewReader(data), "video/mp4")
+	if cleanup != nil {
+		defer cleanup()
+	}
+	if !errors.Is(err, ErrNoAudioStream) {
+		t.Fatalf("expected ErrNoAudioStream for video without audio track, got: %v", err)
 	}
 }
 

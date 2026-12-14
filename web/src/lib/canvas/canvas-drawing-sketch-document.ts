@@ -66,6 +66,28 @@ export function isSketchDocumentSnapshot(value: unknown): value is SketchDocumen
     return candidate.format === SKETCH_DOCUMENT_FORMAT && Array.isArray(candidate.elements);
 }
 
+/** Editing must never discard unrecognised shapes or silently repair an old document. */
+export function canEditSketchDocument(value: unknown): value is SketchDocumentSnapshot {
+    if (!isSketchDocumentSnapshot(value)) return false;
+    const finite = (...values: number[]) => values.every(Number.isFinite);
+    const size = (n: number) => Number.isInteger(n) && n >= 64 && n <= 4096;
+    if (!size(value.width) || !size(value.height) || !["white", "grid", "dark"].includes(value.background)) return false;
+    if (value.backgroundImageDataUrl != null
+        && (typeof value.backgroundImageDataUrl !== "string" || !value.backgroundImageDataUrl.startsWith("data:image/"))) return false;
+    return value.elements.every((item) => {
+        if (!item || typeof item.color !== "string" || typeof item.id !== "string") return false;
+        if (item.type === "text") return typeof item.text === "string" && finite(item.x, item.y, item.fontSize);
+        if (!finite(item.strokeWidth)) return false;
+        switch (item.type) {
+            case "brush": return Array.isArray(item.points) && item.points.length > 0
+                && item.points.every((point) => !!point && finite(point.x, point.y));
+            case "line": case "arrow": return finite(item.x1, item.y1, item.x2, item.y2);
+            case "rect": case "ellipse": return finite(item.x, item.y, item.width, item.height);
+            default: return false;
+        }
+    });
+}
+
 export function extractLegacyExcalidrawImageDataUrl(snapshot: unknown): string | undefined {
     if (!snapshot || typeof snapshot !== "object") return undefined;
     const files = (snapshot as { files?: Record<string, { dataURL?: unknown }> }).files;

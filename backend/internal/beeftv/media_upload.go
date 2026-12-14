@@ -26,6 +26,8 @@ var ErrUploadIncomplete = errors.New("参考素材未能确认，请重新提交
 var ErrUploadRedirect = errors.New("参考素材上传不允许重定向")
 var uploadControlTimeout = 30 * time.Second
 var uploadCompleteTimeout = 125 * time.Second
+var uploadPauseMin = 250 * time.Millisecond
+var uploadPauseMaxRetryAfter = 65 * time.Second
 
 type UploadPart struct {
 	Number          int               `json:"number"`
@@ -110,11 +112,12 @@ type UploadRequest struct {
 	Mime      string `json:"mime"`
 }
 type UploadedMedia struct {
-	URL    string `json:"url"`
-	Kind   string `json:"kind"`
-	Mime   string `json:"mime"`
-	Bytes  int64  `json:"bytes"`
-	SHA256 string `json:"sha256"`
+	URL       string    `json:"url"`
+	Kind      string    `json:"kind"`
+	Mime      string    `json:"mime"`
+	Bytes     int64     `json:"bytes"`
+	SHA256    string    `json:"sha256"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
 }
 
 func (c *MediaClient) uploadJSON(ctx context.Context, path string, body, out any) error {
@@ -147,10 +150,20 @@ func (c *MediaClient) uploadJSON(ctx context.Context, path string, body, out any
 }
 func (c *MediaClient) CreateUpload(ctx context.Context, request UploadRequest) (UploadSession, error) {
 	var session UploadSession
+	var err error
 	request.Resumable = true
-	err := c.uploadJSON(ctx, "/media/uploads", request, &session)
-	if err == nil {
-		err = c.validateUpload(ctx, session, request.Bytes)
+	for attempt := 0; attempt < 4; attempt++ {
+		session = UploadSession{}
+		err = c.uploadJSON(withUploadMeta(ctx, "create", attempt+1), "/media/uploads", request, &session)
+		if err == nil {
+			err = c.validateUpload(ctx, session, request.Bytes)
+		}
+		if err == nil || ctx.Err() != nil || !retryUploadControl(err) || attempt == 3 {
+			break
+		}
+		if pauseErr := uploadPause(ctx, attempt, err); pauseErr != nil {
+			return UploadSession{}, uploadError(withUploadMeta(ctx, "create", attempt+1), pauseErr)
+		}
 	}
 	return session, uploadError(withUploadMeta(ctx, "create", 1), err)
 }
@@ -213,8 +226,8 @@ func (c *MediaClient) confirmUpload(ctx context.Context, ticket string) (Uploade
 		if err == nil || ctx.Err() != nil || !retryUploadControl(err) || attempt == 3 {
 			break
 		}
-		if err = uploadPause(ctx, attempt); err != nil {
-			return uploaded, err
+		if err = uploadPause(ctx, attempt, err); err != nil {
+			return uploaded, uploadError(withUploadMeta(ctx, "complete", attempt+1), err)
 		}
 	}
 	if err == nil {
@@ -237,7 +250,19 @@ func retryUploadControl(err error) bool {
 	}
 	var upstream *MediaHTTPError
 	if errors.As(err, &upstream) {
-		return upstream.StatusCode == 408 || upstream.StatusCode == 429 || upstream.StatusCode >= 500
+		if upstream.StatusCode == http.StatusTooManyRequests {
+			if strings.EqualFold(strings.TrimSpace(upstream.TaskError.Code), "upload_without_usage_limit") {
+				return false
+			}
+			if upstream.RetryAfter > uploadPauseMaxRetryAfter {
+				return false
+			}
+			return true
+		}
+		if upstream.StatusCode == http.StatusRequestTimeout {
+			return true
+		}
+		return upstream.StatusCode >= 500 && upstream.StatusCode != http.StatusNotImplemented
 	}
 	var network net.Error
 	var dns *net.DNSError
@@ -248,8 +273,24 @@ func retryUploadControl(err error) bool {
 }
 
 func RetryUploadError(err error) bool { return retryUploadControl(err) }
-func uploadPause(ctx context.Context, attempt int) error {
-	timer := time.NewTimer(250 * time.Millisecond * time.Duration(1<<min(attempt, 2)))
+
+func uploadPauseDuration(attempt int, err error) time.Duration {
+	delay := uploadPauseMin * time.Duration(1<<min(attempt, 2))
+	var upstream *MediaHTTPError
+	if errors.As(err, &upstream) && upstream.StatusCode == http.StatusTooManyRequests && upstream.RetryAfter > 0 {
+		delay = upstream.RetryAfter
+		if delay < uploadPauseMin {
+			delay = uploadPauseMin
+		}
+		if delay > uploadPauseMaxRetryAfter {
+			delay = uploadPauseMaxRetryAfter
+		}
+	}
+	return delay
+}
+
+func uploadPause(ctx context.Context, attempt int, err error) error {
+	timer := time.NewTimer(uploadPauseDuration(attempt, err))
 	defer timer.Stop()
 	select {
 	case <-ctx.Done():
@@ -324,7 +365,7 @@ func (c *MediaClient) CompleteUploadSource(ctx context.Context, session UploadSe
 		if attempt == maxAttempts-1 {
 			break
 		}
-		if err := uploadPause(ctx, attempt); err != nil {
+		if err := uploadPause(ctx, attempt, putErr); err != nil {
 			return result, err
 		}
 		if session.Multipart != nil {
@@ -379,17 +420,35 @@ func (c *MediaClient) UploadReference(ctx context.Context, ref LocalMediaReferen
 			return ref.URL, nil
 		}
 		// Measured video/audio and upscale sources must be finalized by the
-		// upload-ticket validator.
+		// upload-ticket validator. Transfer ownership of the opened temp file to
+		// the recursive UploadReference call so shared singleflight leaders never
+		// lose their file descriptor on early caller cancellation.
 		body, mime, size, err := c.openRemoteReference(ctx, ref.URL, ref.MaxBytes)
 		if err != nil {
 			return "", err
 		}
-		defer body.Close()
+		handedOff := false
+		defer func() {
+			if !handedOff {
+				_ = body.Close()
+			}
+		}()
 		copy := *c
-		copy.Open = func(context.Context, string) (io.ReadCloser, string, int64, error) { return body, mime, size, nil }
+		copy.Open = func(context.Context, string) (io.ReadCloser, string, int64, error) {
+			handedOff = true
+			return body, mime, size, nil
+		}
 		ref.URL, ref.StorageKey, ref.MIME = "", "remote-reference", mime
 		return copy.UploadReference(ctx, ref)
 	}
+	var cleanups []func()
+	runCleanups := func() {
+		for i := len(cleanups) - 1; i >= 0; i-- {
+			cleanups[i]()
+		}
+		cleanups = nil
+	}
+	defer func() { runCleanups() }()
 	mime := ref.MIME
 	inline := ref.DataURL
 	if inline == "" {
@@ -415,7 +474,7 @@ func (c *MediaClient) UploadReference(ctx context.Context, ref LocalMediaReferen
 		if err != nil {
 			return "", err
 		}
-		defer body.Close()
+		cleanups = append(cleanups, func() { _ = body.Close() })
 		if ref.MaxBytes > 0 && knownBytes > ref.MaxBytes {
 			return "", errors.New("参考素材超过当前模型文件大小限制")
 		}
@@ -431,8 +490,11 @@ func (c *MediaClient) UploadReference(ctx context.Context, ref LocalMediaReferen
 			if err != nil {
 				return "", err
 			}
-			defer os.Remove(file.Name())
-			defer file.Close()
+			tmpPath := file.Name()
+			cleanups = append(cleanups, func() {
+				_ = file.Close()
+				_ = os.Remove(tmpPath)
+			})
 			reader := io.Reader(mediaContextReader{ctx, body})
 			if ref.MaxBytes > 0 {
 				reader = io.LimitReader(reader, ref.MaxBytes+1)
@@ -469,7 +531,7 @@ func (c *MediaClient) UploadReference(ctx context.Context, ref LocalMediaReferen
 	if _, err := source.ReadAt(header, 0); err != nil && err != io.EOF {
 		return "", err
 	}
-	detected := detectMediaContentType(header)
+	detected := normalizeReferenceMime(ref.Kind, detectMediaContentType(header))
 	if strings.HasPrefix(detected, ref.Kind+"/") {
 		mime = detected
 	}
@@ -489,6 +551,18 @@ func (c *MediaClient) UploadReference(ctx context.Context, ref LocalMediaReferen
 		_, _ = digest.Write(pngData)
 		mime = "image/png"
 	}
+	if ref.Kind == "audio" && isTranscodableAudioMime(mime) {
+		if converted, convertedMime, transcodeErr := transcodeAudioReference(ctx, source, size); transcodeErr == nil && len(converted) > 0 {
+			source = bytes.NewReader(converted)
+			size = int64(len(converted))
+			if ref.MaxBytes > 0 && size > ref.MaxBytes {
+				return "", errors.New("参考素材超过当前模型文件大小限制")
+			}
+			digest.Reset()
+			_, _ = digest.Write(converted)
+			mime = convertedMime
+		}
+	}
 	if !mimeMatchesReferenceKind(ref.Kind, mime) {
 		return "", errors.New("参考素材格式与类型不一致")
 	}
@@ -498,16 +572,55 @@ func (c *MediaClient) UploadReference(ctx context.Context, ref LocalMediaReferen
 		}
 	}
 	hash := hex.EncodeToString(digest.Sum(nil))
-	session, err := c.CreateUpload(ctx, UploadRequest{Kind: ref.Kind, Purpose: ref.Purpose, Bytes: size, Mime: mime, SHA256: hash})
-	if err != nil {
-		return "", err
+	doUpload := func(uploadCtx context.Context) (UploadedMedia, error) {
+		session, err := c.CreateUpload(uploadCtx, UploadRequest{Kind: ref.Kind, Purpose: ref.Purpose, Bytes: size, Mime: mime, SHA256: hash})
+		if err != nil {
+			return UploadedMedia{}, err
+		}
+		uploaded, err := c.CompleteUploadSource(uploadCtx, session, source, size, referenceUploadLabel(ref.Kind, ref.Role))
+		if err != nil {
+			return UploadedMedia{}, err
+		}
+		if uploaded.Kind != ref.Kind || uploaded.Bytes != size || uploaded.SHA256 != hash || !mimeMatchesReferenceKind(ref.Kind, uploaded.Mime) {
+			return UploadedMedia{}, uploadError(withUploadMeta(uploadCtx, "complete", 1), ErrUploadIncomplete)
+		}
+		return uploaded, nil
 	}
-	uploaded, err := c.CompleteUploadSource(ctx, session, source, size, referenceUploadLabel(ref.Kind, ref.Role))
-	if err != nil {
-		return "", err
+	var (
+		uploaded  UploadedMedia
+		uploadErr error
+	)
+	if c.UploadCache != nil {
+		cacheKey := buildUploadCacheKey(c.BaseURL, c.APIKey, ref.Kind, ref.Purpose, hash, size)
+		takeOwnership := func() func() {
+			owned := cleanups
+			cleanups = nil
+			return func() {
+				for i := len(owned) - 1; i >= 0; i-- {
+					owned[i]()
+				}
+			}
+		}
+		uploaded, uploadErr = c.UploadCache.Do(ctx, cacheKey, doUpload, takeOwnership)
+	} else {
+		uploaded, uploadErr = doUpload(ctx)
 	}
-	if uploaded.Kind != ref.Kind || uploaded.Bytes != size || uploaded.SHA256 != hash || !mimeMatchesReferenceKind(ref.Kind, uploaded.Mime) {
-		return "", uploadError(withUploadMeta(ctx, "complete", 1), ErrUploadIncomplete)
+	if uploadErr != nil {
+		var shared *UploadError
+		if errors.As(uploadErr, &shared) {
+			callerMeta := UploadMetaFromContext(ctx)
+			if callerMeta.Kind != "" || callerMeta.Index != 0 {
+				cloned := *shared
+				if callerMeta.Kind != "" {
+					cloned.Meta.Kind = callerMeta.Kind
+				}
+				if callerMeta.Index != 0 {
+					cloned.Meta.Index = callerMeta.Index
+				}
+				return "", &cloned
+			}
+		}
+		return "", uploadErr
 	}
 	if c.ReferenceUploaded != nil {
 		c.ReferenceUploaded(ref, uploaded)
@@ -607,6 +720,12 @@ func detectMediaContentType(header []byte) string {
 	if len(header) >= 4 && ((header[0] == 'I' && header[1] == 'I' && header[2] == '*' && header[3] == 0) || (header[0] == 'M' && header[1] == 'M' && header[2] == 0 && header[3] == '*')) {
 		return "image/tiff"
 	}
+	if len(header) >= 4 && string(header[:4]) == "OggS" {
+		return "audio/ogg"
+	}
+	if len(header) >= 4 && string(header[:4]) == "fLaC" {
+		return "audio/flac"
+	}
 	if len(header) >= 12 && string(header[4:8]) == "ftyp" {
 		switch string(header[8:12]) {
 		case "avif", "avis":
@@ -615,6 +734,8 @@ func detectMediaContentType(header []byte) string {
 			return "image/heic"
 		case "qt  ":
 			return "video/quicktime"
+		case "M4A ", "M4B ":
+			return "audio/mp4"
 		}
 	}
 	return strings.ToLower(strings.TrimSpace(strings.Split(http.DetectContentType(header), ";")[0]))
@@ -633,6 +754,26 @@ func normalizeReferenceMime(kind, raw string) string {
 			return "image/png"
 		case "image/x-bmp":
 			return "image/bmp"
+		}
+	}
+	if kind == "audio" {
+		switch mime {
+		case "audio/mp3", "audio/x-mpeg", "audio/x-mp3":
+			return "audio/mpeg"
+		case "audio/wave", "audio/x-wav", "audio/vnd.wave":
+			return "audio/wav"
+		case "application/ogg", "audio/opus", "audio/x-opus+ogg":
+			return "audio/ogg"
+		case "audio/x-m4a", "audio/m4a":
+			return "audio/mp4"
+		case "audio/x-flac":
+			return "audio/flac"
+		case "audio/x-aac":
+			return "audio/aac"
+		case "video/webm":
+			return "audio/webm"
+		case "video/mp4":
+			return "audio/mp4"
 		}
 	}
 	if kind == "subtitle" {
@@ -658,6 +799,54 @@ func isTranscodableImageMime(mime string) bool {
 	default:
 		return false
 	}
+}
+
+func isTranscodableAudioMime(mime string) bool {
+	switch mime {
+	case "audio/ogg", "audio/mp4", "audio/aac", "audio/flac", "audio/webm", "audio/x-ms-wma", "audio/amr", "audio/3gpp":
+		return true
+	default:
+		return false
+	}
+}
+
+func transcodeAudioReference(ctx context.Context, source io.ReaderAt, size int64) ([]byte, string, error) {
+	ffmpeg, err := mediatools.ResolveFFmpeg()
+	if err != nil {
+		return nil, "", err
+	}
+	tmp, err := os.CreateTemp("", "beeftv-ref-aud-*")
+	if err != nil {
+		return nil, "", err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if _, err := io.Copy(tmp, io.NewSectionReader(source, 0, size)); err != nil {
+		_ = tmp.Close()
+		return nil, "", err
+	}
+	if err := tmp.Close(); err != nil {
+		return nil, "", err
+	}
+	// Preserve original sample rate and channel layout in lossless PCM WAV so
+	// stereo music/SFX references and stem separation sources keep full fidelity.
+	wavTmp, wavErr := os.CreateTemp("", "beeftv-ref-aud-out-*.wav")
+	if wavErr != nil {
+		return nil, "", wavErr
+	}
+	wavPath := wavTmp.Name()
+	_ = wavTmp.Close()
+	defer os.Remove(wavPath)
+	cmd := exec.CommandContext(ctx, ffmpeg, "-y", "-v", "error", "-i", tmpPath, "-vn", "-c:a", "pcm_s16le", wavPath)
+	mediatools.HideConsole(cmd)
+	if err := cmd.Run(); err != nil {
+		return nil, "", err
+	}
+	data, err := os.ReadFile(wavPath)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, "audio/wav", nil
 }
 
 func transcodeImageReferenceToPNG(ctx context.Context, source io.ReaderAt, size int64) ([]byte, error) {

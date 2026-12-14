@@ -341,6 +341,80 @@ describe("browser persisted LikeAI lifecycle", () => {
         expect(fresh.records.get(accepted.id)?.task.resultState).toBe("READY");
     });
 
+    for (const result of [{}, { videos: [] }, { videos: "invalid" }, { videos: ["http://insecure.example/a"] },
+        { videos: ["https://cdn.example/first", "https://cdn.example/second"] }]) {
+        test(`completed with incomplete media is query-only across reload: ${JSON.stringify(result)}`, async () => {
+            let repaired = false;
+            const f = fixture({ request: async path => ({
+                code: 200, data: { task_id: "original-id", status: path.includes("create_task") ? "queued" : "completed",
+                    result: repaired ? { videos: ["https://cdn.example/file.mp4"] } : result },
+            }) });
+            const created = await f.service.create(request());
+            const [paused] = await f.service.list(10);
+            expect(paused).toMatchObject({ providerRequestId: "original-id", officialStatus: "completed", stage: "download_pending",
+                status: "succeeded", resultState: "FAILED_RETRYABLE", outcome: { phase: "retrievable", regenerate: "blocked" } });
+            expect(paused.error).toContain("取回原结果");
+            const fresh = f.reopen();
+            await fresh.list(10);
+            expect((await fresh.create(request())).id).toBe(created.id);
+            expect(f.calls).toEqual(["/task/create_task", "/task/query_task/original-id"]);
+            repaired = true;
+            const recovered = await fresh.query(created.id, undefined, "recover");
+            expect(recovered.stage).toBe("completed");
+            expect(recovered.errorCode).toBeUndefined();
+            expect(f.calls).toEqual(["/task/create_task", "/task/query_task/original-id", "/task/query_task/original-id", "download"]);
+        });
+    }
+
+    test("immediate completion with missing media retains the provider ID and safe failure detail excludes private fields", async () => {
+        const f = fixture({ request: async path => ({ code: 200, data: { task_id: "original-id", status: path.includes("create_task") ? "completed" : "failed",
+            error_message: "参考图比例不支持 https://files.invalid/?key=private-value", result: { videos: ["http://invalid"] } } }) });
+        const task = await f.service.create(request());
+        expect(task).toMatchObject({ providerRequestId: "original-id", stage: "download_pending", officialStatus: "completed" });
+        const failed = await f.reopen().query(task.id, undefined, "recover");
+        expect(failed.officialStatus).toBe("failed");
+        expect(failed.error).toContain("参考图比例不支持");
+        expect(JSON.stringify(f.records.get(task.id))).not.toContain("private-value");
+        expect(f.calls.filter(v => v === "/task/create_task")).toHaveLength(1);
+    });
+
+    test("an unrecognised or mismatched receipt cannot overwrite the original, hang in a background loop or trigger another POST", async () => {
+        let count = 0;
+        const f = fixture({ request: async path => {
+            if (path === "/task/create_task") return { code: 200, data: { task_id: "provider-1", status: "running" } };
+            if (++count === 1) throw new Error("temporary response");
+            if (count === 2) return { code: 200, data: { status: "unknown" } };
+            if (count === 3) return { code: 200, data: { status: "completed", task_id: "different-id", result: { videos: ["https://media.example/wrong.mp4"] } } };
+            return { code: 200, data: { status: "completed", task_id: "provider-1", result: { videos: ["https://media.example/result.mp4"] } } };
+        } });
+        const created = await f.service.create(request());
+        for (let n = 0; n < 4; n++) await f.reopen().list(10);
+        expect(f.records.get(created.id)?.task).toMatchObject({ stage: "query_paused", providerRequestId: "provider-1",
+            outcome: { phase: "retrievable", regenerate: "blocked" } });
+        expect(count).toBe(3);
+        expect(f.calls).not.toContain("download");
+        expect((await f.service.query(created.id, undefined, "recover")).stage).toBe("completed");
+        expect(count).toBe(4);
+        expect(f.calls.filter(v => v === "/task/create_task")).toHaveLength(1);
+    });
+
+    test("isolates corrupt receipts, restores healthy and legacy identities and leaves migration strict", async () => {
+        const { directory, files } = receiptDirectory();
+        files.set("broken.json", "{private-value");
+        files.set("empty.json", "");
+        const original = fixture();
+        const created = await original.service.create(request());
+        await writeFolderTaskReceipt(directory, original.records.get(created.id)!);
+        const project = { id: "canvas-1", nodes: [{ id: "node-2", type: "video", metadata: { taskId: "browser-older", taskProviderRequestId: "older-id" } }] } as unknown as CanvasProject;
+        const fresh = fixture();
+        await expect(restoreBrowserTaskReceiptsFromFolder(project, directory, fresh.store)).rejects.toThrow(/broken\.json/);
+        expect(fresh.records.get(created.id)?.task.providerRequestId).toBe("provider-1");
+        expect(fresh.records.get("browser-older")?.task.providerRequestId).toBe("older-id");
+        expect(files.get("broken.json")).toBe("{private-value");
+        expect(fresh.calls).toHaveLength(0);
+        await expect(readFolderTaskReceipts(directory, project.id)).rejects.toThrow();
+    });
+
     test("an explicit provider failure ends retrieval and is not resubmitted on reopen", async () => {
         const f = fixture({ request: async (path) => ({ code: 200, data: { task_id: "provider-1", status: path === "/task/create_task" ? "queued" : "failed" } }) });
         const original = await f.service.create(request());

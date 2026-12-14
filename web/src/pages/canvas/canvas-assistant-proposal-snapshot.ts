@@ -134,6 +134,8 @@ function comparableChannel(channel: AiConfig["channels"][number]) {
 function comparableConfig(config: AiConfig) {
     // Managed credentials/profiles on pinned beeftv and redacted BYOK secrets
     // returned by GET /workspace/model-config must not trigger false mismatches.
+    // Non-generation chat/review/UI preferences also must not block confirmed
+    // media proposals when they drift between silent catalog reloads and disk.
     // Once channels are present, legacy root baseUrl/apiFormat/apiKey mirrors are
     // ignored because every channel's own config is compared below.
     const {
@@ -142,6 +144,10 @@ function comparableConfig(config: AiConfig) {
         videoModels: _vm,
         textModels: _tm,
         audioModels: _am,
+        assistantModel: _assistantModel,
+        mediaReviewModel: _mediaReviewModel,
+        userModelPreferences: _userModelPreferences,
+        systemPrompt: _systemPrompt,
         apiKey: rootApiKey,
         baseUrl: rootBaseUrl,
         apiFormat: rootApiFormat,

@@ -9,6 +9,7 @@ import { getSettingsShortcutLabel } from "@/lib/settings-navigation";
 import DiagnosticsPanel from "@/pages/settings/diagnostics-panel";
 import { ModelDefaultGrid } from "@/pages/settings/model-default-grid";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
+import { useCreationPreferencesStore } from "@/stores/use-creation-preferences-store";
 import {
     useSettingsModalStore,
     type SettingsDiagnosticsContext,
@@ -184,7 +185,14 @@ export function SettingsWorkspaceContent({
                             <h3>默认模型</h3>
                             <ModelDefaultGrid
                                 config={config}
-                                onChange={(key, value) => updateConfig(key, value)}
+                                onChange={(key, value) => {
+                                    updateConfig(key, value);
+                                    if (key === "imageModel") {
+                                        useCreationPreferencesStore.getState().clearRememberedModel("image");
+                                    } else if (key === "videoModel") {
+                                        useCreationPreferencesStore.getState().clearRememberedModel("video");
+                                    }
+                                }}
                             />
                         </div>
                     </div>

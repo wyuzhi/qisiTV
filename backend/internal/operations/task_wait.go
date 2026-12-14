@@ -528,3 +528,37 @@ func nodeStringValue(value any) string {
 	text, _ := value.(string)
 	return strings.TrimSpace(text)
 }
+
+func opTaskGet(ctx *Context, params json.RawMessage) (any, error) {
+	var args struct {
+		TaskID string `json:"taskId"`
+	}
+	if err := decodeParams(params, &args); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(args.TaskID) == "" {
+		return nil, InvalidArg("invalid_params", "taskId 必填")
+	}
+	task, err := ctx.Domain.Task(ctx.UserID, args.TaskID)
+	if err != nil {
+		return nil, mapDomainError(err)
+	}
+	if task == nil {
+		return nil, NotFound("task_not_found", "任务不存在")
+	}
+	res := map[string]any{
+		"taskId": task.ID, "type": task.Type, "status": task.Status, "stage": task.Stage, "progress": task.Progress,
+		"outputs": task.Outputs, "resultState": task.ResultState, "delivery": task.Delivery,
+		"createdAt": task.CreatedAt, "updatedAt": task.UpdatedAt,
+	}
+	if strings.TrimSpace(task.Error) != "" {
+		res["error"] = task.Error
+	}
+	if task.Outcome != nil {
+		res["outcome"] = task.Outcome
+	}
+	if task.FailureDiagnostics != nil {
+		res["failureDiagnostics"] = task.FailureDiagnostics
+	}
+	return res, nil
+}

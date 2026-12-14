@@ -193,6 +193,7 @@ func TestManagedImageOptionsGenericDeclaredControlsAndOutputFormats(t *testing.T
 	layerOpts := managedImageOptions(Input{
 		Config: Config{
 			Model:        "dola-seedream-5-5-261028",
+			Size:         "16:9",
 			SeedreamMode: "layers",
 			ImageControls: map[string]any{
 				"layer_decomposition_options.max_images":       24,
@@ -201,6 +202,9 @@ func TestManagedImageOptionsGenericDeclaredControlsAndOutputFormats(t *testing.T
 		},
 		ImageCapability: seedream55,
 	})
+	if layerOpts["size"] != "2K" {
+		t.Fatalf("expected layers ratio size 16:9 to resolve to tier 2K rather than WxH pixels, got %#v", layerOpts["size"])
+	}
 	layerMap, _ := layerOpts["layer_decomposition_options"].(map[string]any)
 	if layerMap["max_images"] != int64(24) || layerMap["text_recognition"] != false {
 		t.Fatalf("expected nested layer_decomposition_options, got %#v", layerOpts)

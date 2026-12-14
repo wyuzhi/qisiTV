@@ -1,3 +1,4 @@
+import { qisiVideoModel } from "@/lib/qisi-video";
 import { OFFICIAL_LIKEAI_BASE_URL } from "@/lib/likeai-service";
 import { ApiError } from "@/services/api/request";
 import { browserLikeAIRequest, objectRecord, type LikeAIInput, type LikeAIReference } from "@/services/browser-likeai-client";
@@ -25,11 +26,14 @@ async function readLocalReference(ref: LikeAIReference, kind: MediaKind, signal?
 // Keep the inspected blobs so that the upload uses the exact files admitted here.
 export async function inspectBrowserLikeAIReferences(input: LikeAIInput, signal?: AbortSignal, read = readLocalReference) {
     const files = new Map<LikeAIReference, Blob>();
+    const paidVideo = Boolean(qisiVideoModel(input.config.model));
+    let total = 0;
     const requiredReferences: { kind: MediaKind; index: number; bytes: number }[] = [];
     for (const [kind, refs] of [["image", input.referenceImages], ["video", input.referenceVideos], ["audio", input.referenceAudios]] as const) {
         for (const [index, ref] of (refs || []).entries()) {
             signal?.throwIfAborted();
-            if (usesOnlineLink(ref)) continue;
+            if (usesOnlineLink(ref) && !paidVideo) continue;
+            if (paidVideo && usesOnlineLink(ref) && !ref.storageKey) throw new ApiError("请选择已保存到本机的参考图，qisi API 视频不接受外部链接。", { status: 400 });
             let blob: Blob;
             try {
                 blob = await read(ref, kind, signal);
@@ -38,7 +42,12 @@ export async function inspectBrowserLikeAIReferences(input: LikeAIInput, signal?
                 if (error instanceof ApiError) throw error;
                 throw new ApiError("本地参考素材读取失败，请重新选择文件后生成。", { status: 400, cause: error });
             }
-            if (blob.size > BROWSER_REFERENCE_UPLOAD_LIMIT) requiredReferences.push({ kind, index, bytes: blob.size });
+            if (paidVideo) {
+                total += blob.size;
+                if (!blob.size || blob.size > 8 * 1024 * 1024 || total > 24 * 1024 * 1024) throw new ApiError("参考图单张不能超过 8 MiB，合计不能超过 24 MiB。", { status: 400 });
+                if (blob.type && !["image/png", "image/jpeg", "image/webp"].includes(blob.type)) throw new ApiError("参考图请使用 PNG、JPEG 或 WebP。", { status: 400 });
+                files.set(ref, blob);
+            } else if (blob.size > BROWSER_REFERENCE_UPLOAD_LIMIT) requiredReferences.push({ kind, index, bytes: blob.size });
             else files.set(ref, blob);
         }
     }

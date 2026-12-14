@@ -200,6 +200,9 @@ export function checkModelPromptGate1(input) {
 
     case 'kling-3.0': {
       if (duration > 15) fail('kling3_duration_exceeded', `Kling 3.0 单次最长 15s，当前 ${duration}s`);
+      if (/\[\s*\{\s*"index"\s*:|multi_shot\s*=\s*true|shot_type\s*=\s*"?customize"?/i.test(text)) {
+        fail('kling3_json_stuffed_in_prompt', 'BeefTV 当前 Kling 3.0 通道只支持单镜自然语言提示词，严禁把 multi_prompt JSON 或伪参数头塞进 prompt 字段');
+      }
       const isCustomMulti = Boolean(params.multi_shot) && String(params.shot_type || '').toLowerCase() === 'customize';
       if (isCustomMulti) {
         const shots = Array.isArray(params.multi_prompt) ? params.multi_prompt : [];

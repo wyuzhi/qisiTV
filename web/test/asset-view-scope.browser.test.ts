@@ -15,9 +15,9 @@ let videoFixture = false;
 let localVideoFixture = false;
 let personalPaginationFixture = false;
 const personalPagesRequested = new Set<string>();
+let pickerPaginationFixture = false;
 let historyPaginationFixture = false;
 let assetsApiError = false;
-let personalPageRequests = 0;
 const historyPageRequests: Array<{ page: number; pageSize: number; generated: string | null }> = [];
 const uploadedResourceKinds: string[] = [];
 const putAssets: Array<{ id: string; kind?: string; title?: string }> = [];
@@ -167,6 +167,63 @@ beforeAll(async () => {
                         generatedKindCounts: { image: 2 },
                     });
                 }
+                if (pickerPaginationFixture) {
+                    const catalog = [
+                        ...Array.from({ length: 84 }, (_, index) => ({
+                            ...libraryAsset(`char-img-${index + 1}`),
+                            id: `char-img-${index + 1}`,
+                            title: `角色图片-${index + 1}`,
+                            category: "character",
+                            folderId: "",
+                        })),
+                        ...Array.from({ length: 20 }, (_, index) => ({
+                            ...libraryAsset(`mat-img-${index + 1}`),
+                            id: `mat-img-${index + 1}`,
+                            title: `素材图片-${index + 1}`,
+                            category: "material",
+                            folderId: "folder-ref",
+                        })),
+                        ...Array.from({ length: 6 }, (_, index) => ({
+                            ...libraryAsset(`mat-vid-${index + 1}`),
+                            id: `mat-vid-${index + 1}`,
+                            kind: "video",
+                            title: `参考视频-${index + 1}`,
+                            category: "material",
+                            folderId: "",
+                        })),
+                    ];
+                    if (!url.searchParams.has("page")) return json({ assets: catalog.map((item) => ({ id: item.id, kind: item.kind, category: item.category, folderId: item.folderId, status: item.status, title: item.title, createdAt: item.createdAt, updatedAt: item.updatedAt })) });
+                    const reqKind = url.searchParams.get("kind") || "";
+                    const reqCategory = url.searchParams.get("category") || "";
+                    const reqFolderId = url.searchParams.get("folderId") || "";
+                    const kindScoped = catalog.filter((item) => !reqKind || item.kind === reqKind);
+                    const categoryScoped = kindScoped.filter((item) => !reqFolderId || item.folderId === reqFolderId);
+                    const categoryCounts: Record<string, number> = {};
+                    for (const item of categoryScoped) {
+                        categoryCounts[item.category] = (categoryCounts[item.category] || 0) + 1;
+                    }
+                    const folderScoped = kindScoped.filter((item) => !reqCategory || item.category === reqCategory);
+                    const folderCounts: Record<string, number> = {};
+                    for (const item of folderScoped) {
+                        folderCounts[item.folderId || ""] = (folderCounts[item.folderId || ""] || 0) + 1;
+                    }
+                    const filtered = categoryScoped.filter((item) => !reqCategory || item.category === reqCategory);
+                    const reqPage = Number(url.searchParams.get("page")) || 1;
+                    const reqPageSize = Math.min(Number(url.searchParams.get("pageSize")) || 40, 120);
+                    const start = (reqPage - 1) * reqPageSize;
+                    await Bun.sleep(25);
+                    return json({
+                        ...assetsPayload("picker-fixture"),
+                        assets: filtered.slice(start, start + reqPageSize),
+                        page: reqPage,
+                        pageSize: reqPageSize,
+                        total: filtered.length,
+                        hasMore: start + reqPageSize < filtered.length,
+                        kindCounts: { image: 104, video: 6 },
+                        categoryCounts,
+                        folderCounts,
+                    });
+                }
                 if (personalPaginationFixture) {
                     const history = Array.from({ length: 37 }, (_, index) => ({ ...libraryAsset(`history-${index}`), id: `history-${index}`, source: "生成任务", metadata: { generationEffectKey: `effect-${index}`, projectName: "历史项目" } }));
                     const personal = Array.from({ length: 123 }, (_, index) => ({ ...libraryAsset(`personal-${index + 1}`), id: `personal-${index + 1}`, tags: index === 122 ? ["tag-only-marker"] : [], metadata: index === 122 ? { projectName: "project-only-marker" } : {} }));
@@ -208,7 +265,13 @@ beforeAll(async () => {
                 }
                 return json(assetsPayload("A-PRIVATE-SECRET"));
             }
-            if (path === "/api/asset-folders") return json({ folders: [] });
+            if (path === "/api/asset-folders") {
+                return json({
+                    folders: pickerPaginationFixture
+                        ? [{ id: "folder-ref", parentId: "", name: "参考图", position: 0 }]
+                        : [],
+                });
+            }
             if (/^\/api\/resources\/[^/]+(?:\/playback)?$/.test(path)) return json({ resource: {
                 id: path.split("/")[3], kind: "video", provider: "local", playbackStatus: "ready",
             } });
@@ -227,9 +290,9 @@ beforeEach(async () => {
     localVideoFixture = false;
     personalPaginationFixture = false;
     personalPagesRequested.clear();
+    pickerPaginationFixture = false;
     historyPaginationFixture = false;
     assetsApiError = false;
-    personalPageRequests = 0;
     historyPageRequests.length = 0;
     uploadedResourceKinds.length = 0;
     putAssets.length = 0;
@@ -243,7 +306,6 @@ beforeEach(async () => {
 test("personal library filters history on server before paging and avoids raw JSON false matches", async () => {
     await page.goto("about:blank");
     personalPaginationFixture = true;
-    personalPageRequests = 0;
     await page.goto(`${server.url}?picker=0`);
     await page.getByRole("button", { name: "查看素材：personal-1", exact: true }).waitFor();
     // Check that filtering happens on the server before pagination. A repeated
@@ -277,6 +339,95 @@ test("personal library filters history on server before paging and avoids raw JS
     await page.getByPlaceholder("搜索资产").fill("coverurl");
     await page.waitForFunction(() => document.querySelectorAll('button[aria-label^="查看素材：personal-"]').length === 0);
     expect(await page.getByRole("button", { name: /^查看素材：personal-/ }).count()).toBe(0);
+}, 30_000);
+
+test("picker modal switches to page 2 at 80/page, preserves selected category across pageSize change, shows full category counts, and resets scroll", async () => {
+    await page.goto("about:blank");
+    pickerPaginationFixture = true;
+    await page.goto(`${server.url}?picker=1`);
+    const dialog = page.getByRole("dialog");
+    await dialog.waitFor();
+    await dialog.getByText("角色图片-1", { exact: true }).waitFor();
+
+    // Narrow to 图片 (104 items: 84 character + 20 material).
+    await dialog.getByRole("button", { name: "图片", exact: true }).click();
+    await dialog.getByText("1-40 / 共 104 项", { exact: true }).waitFor();
+
+    // Sidebar category counts reflect the full filtered library rather than the current page length (40).
+    const allCategoryBtn = dialog.locator(".asset-picker-categories button", { hasText: "全部素材" });
+    const characterCategoryBtn = dialog.locator(".asset-picker-categories button", { hasText: "角色" });
+    const materialCategoryBtn = dialog.locator(".asset-picker-categories button", { hasText: "素材" }).last();
+    expect(await allCategoryBtn.locator(".assets-filter-count").textContent()).toBe("104");
+    expect(await characterCategoryBtn.locator(".assets-filter-count").textContent()).toBe("84");
+    expect(await materialCategoryBtn.locator(".assets-filter-count").textContent()).toBe("20");
+
+    // Select 角色 (84 items), then switch 40 -> 80 per page: category must stay selected (not reset to 全部素材).
+    await characterCategoryBtn.click();
+    await dialog.getByText("1-40 / 共 84 项", { exact: true }).waitFor();
+    expect(await characterCategoryBtn.getAttribute("aria-pressed")).toBe("true");
+
+    await dialog.locator(".app-pagination-size").click();
+    await page.getByText("80 项/页", { exact: true }).click();
+    await dialog.getByText("1-80 / 共 84 项", { exact: true }).waitFor();
+    await dialog.getByText("角色图片-80", { exact: true }).waitFor();
+    expect(await characterCategoryBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(await dialog.locator(".asset-picker-card").count()).toBe(80);
+    expect(await allCategoryBtn.locator(".assets-filter-count").textContent()).toBe("104");
+    expect(await characterCategoryBtn.locator(".assets-filter-count").textContent()).toBe("84");
+
+    // Pagination bar lives outside the scrollable grid wrap so it remains pinned below the grid.
+    const paginationInsideScroll = await dialog.evaluate(() => Boolean(document.querySelector(".asset-picker-grid-wrap .app-pagination-bar")));
+    expect(paginationInsideScroll).toBe(false);
+
+    // Scroll down inside grid wrap, then switch to page 2: shows the remaining 4 items and resets scrollTop to 0.
+    await dialog.locator(".asset-picker-grid-wrap").evaluate((el) => {
+        el.style.maxHeight = "200px";
+        el.style.overflowY = "auto";
+        el.scrollTop = 320;
+    });
+    expect(await dialog.locator(".asset-picker-grid-wrap").evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+    await dialog.locator(".app-pagination-pages").getByRole("button", { name: "2", exact: true }).click();
+    await dialog.getByText("81-84 / 共 84 项", { exact: true }).waitFor();
+    await dialog.getByText("角色图片-84", { exact: true }).waitFor();
+    expect(await dialog.locator(".asset-picker-card").count()).toBe(4);
+    expect(await dialog.locator(".app-pagination-btn.is-active").textContent()).toBe("2");
+    expect(await dialog.locator(".asset-picker-grid-wrap").evaluate((el) => el.scrollTop)).toBe(0);
+    // Sidebar category counts remain full-library totals on page 2 as well (not 4).
+    expect(await allCategoryBtn.locator(".assets-filter-count").textContent()).toBe("104");
+    expect(await characterCategoryBtn.locator(".assets-filter-count").textContent()).toBe("84");
+    expect(await materialCategoryBtn.locator(".assets-filter-count").textContent()).toBe("20");
+}, 30_000);
+
+test("assets page keeps sibling builtin category and custom folder sidebar counts when selecting either", async () => {
+    await page.goto("about:blank");
+    pickerPaginationFixture = true;
+    await page.goto(`${server.url}?entry=%2Fassets&picker=0`);
+    await page.getByRole("button", { name: "查看素材：角色图片-1", exact: true }).waitFor();
+
+    const sidebar = page.locator("aside.assets-collection-filters");
+    const allBtn = sidebar.locator("button.assets-filter-item", { hasText: "全部" }).first();
+    const charBtn = sidebar.locator("button.assets-filter-item", { hasText: "角色" }).first();
+    const refFolderBtn = sidebar.locator("button.assets-filter-item", { hasText: "参考图" }).first();
+    await refFolderBtn.waitFor();
+
+    expect(await allBtn.locator(".assets-filter-count").textContent()).toBe("110");
+    expect(await charBtn.locator(".assets-filter-count").textContent()).toBe("84");
+    expect(await refFolderBtn.locator(".assets-filter-count").textContent()).toBe("20");
+
+    // Clicking custom folder (only material items inside) must NOT zero out sibling 角色 count.
+    await refFolderBtn.click();
+    await page.getByRole("button", { name: "查看素材：素材图片-1", exact: true }).waitFor();
+    expect(await allBtn.locator(".assets-filter-count").textContent()).toBe("110");
+    expect(await charBtn.locator(".assets-filter-count").textContent()).toBe("84");
+    expect(await refFolderBtn.locator(".assets-filter-count").textContent()).toBe("20");
+
+    // Clicking builtin 角色 category must NOT zero out sibling 全部 or custom folder counts.
+    await charBtn.click();
+    await page.getByRole("button", { name: "查看素材：角色图片-1", exact: true }).waitFor();
+    expect(await allBtn.locator(".assets-filter-count").textContent()).toBe("110");
+    expect(await charBtn.locator(".assets-filter-count").textContent()).toBe("84");
+    expect(await refFolderBtn.locator(".assets-filter-count").textContent()).toBe("20");
 }, 30_000);
 
 test("asset detail resolves owned video for native playback instead of loading the protected resource URL", async () => {

@@ -3,8 +3,6 @@ package app
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -205,9 +203,16 @@ func TestManagedAudioSupportsOmniReferencesAndOptionalVoice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	audioSum := sha256.Sum256(audio)
+	// Local resource uses distinct valid MP3 bytes (modified ID3 TSSE tag) so
+	// remote-fetch and local-streaming cases each exercise their own upload path
+	// without hitting the content-addressed UploadCache.
+	localAudio := bytes.Replace(audio, []byte("Lavf63.1.102"), []byte("Lavf63.1.103"), 1)
+	if bytes.Equal(localAudio, audio) {
+		t.Fatal("failed to construct distinct local audio fixture")
+	}
 	var posts atomic.Int32
 	var mu sync.Mutex
+	var lastUploadReq beeftv.UploadRequest
 	uploadedPayloads := make([][]byte, 0, 2)
 	submittedRequests := make([]beeftv.MediaRequest, 0, 3)
 	var server *httptest.Server
@@ -247,6 +252,13 @@ func TestManagedAudioSupportsOmniReferencesAndOptionalVoice(t *testing.T) {
 			w.Header().Set("Content-Type", "audio/mpeg")
 			_, _ = w.Write(audio)
 		case r.URL.Path == "/v1/media/uploads":
+			var req beeftv.UploadRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			mu.Lock()
+			lastUploadReq = req
+			mu.Unlock()
 			_ = json.NewEncoder(w).Encode(beeftv.UploadSession{Ticket: "audio-ref-ticket", UploadURL: server.URL + "/put", UploadMethod: "PUT"})
 		case r.URL.Path == "/put":
 			body, err := io.ReadAll(r.Body)
@@ -258,7 +270,10 @@ func TestManagedAudioSupportsOmniReferencesAndOptionalVoice(t *testing.T) {
 			mu.Unlock()
 			w.WriteHeader(http.StatusOK)
 		case r.URL.Path == "/v1/media/uploads/complete":
-			_ = json.NewEncoder(w).Encode(beeftv.UploadedMedia{URL: server.URL + "/uploaded-ref.mp3", Kind: "audio", Mime: "audio/mpeg", Bytes: int64(len(audio)), SHA256: hex.EncodeToString(audioSum[:])})
+			mu.Lock()
+			req := lastUploadReq
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(beeftv.UploadedMedia{URL: server.URL + "/uploaded-ref.mp3", Kind: "audio", Mime: "audio/mpeg", Bytes: req.Bytes, SHA256: req.SHA256})
 		case r.URL.Path == "/v1/media/tasks":
 			posts.Add(1)
 			var request beeftv.MediaRequest
@@ -299,13 +314,13 @@ func TestManagedAudioSupportsOmniReferencesAndOptionalVoice(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(localAudioPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(localAudioPath, audio, 0o600); err != nil {
+	if err := os.WriteFile(localAudioPath, localAudio, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	localAudioResource := model.Resource{
 		ID: "local-ref-audio", UserID: "user-1", Kind: "audio", Provider: "local",
 		ObjectKey: localAudioKey, MimeType: "audio/mpeg", Status: model.ResourceStatusReady,
-		Size: int64(len(audio)), DurationMs: 12000,
+		Size: int64(len(localAudio)), DurationMs: 12000,
 	}
 	if err := svc.repo.CreateResource(&localAudioResource); err != nil {
 		t.Fatal(err)
@@ -366,7 +381,7 @@ func TestManagedAudioSupportsOmniReferencesAndOptionalVoice(t *testing.T) {
 	if posts.Load() != 3 {
 		t.Fatalf("expected 3 posts, got %d", posts.Load())
 	}
-	if len(uploadedPayloads) != 2 || !bytes.Equal(uploadedPayloads[0], audio) || !bytes.Equal(uploadedPayloads[1], audio) {
+	if len(uploadedPayloads) != 2 || !bytes.Equal(uploadedPayloads[0], audio) || !bytes.Equal(uploadedPayloads[1], localAudio) {
 		t.Fatalf("expected 2 uploaded audio payloads matching fixture bytes, got count=%d", len(uploadedPayloads))
 	}
 }

@@ -196,6 +196,12 @@ func changeFromReceipts(record Record, receipts []model.AgentOpRecord) (*Change,
 					change.UpdatedNodeIDs = append(change.UpdatedNodeIDs, id)
 				}
 			}
+		case "canvas.video.split_shots":
+			for _, id := range stringItems(item.payload["createdNodeIds"]) {
+				if id != "" && !slices.Contains(change.CreatedNodeIDs, id) {
+					change.CreatedNodeIDs = append(change.CreatedNodeIDs, id)
+				}
+			}
 		case "canvas.edge.create":
 			if created, _ := item.payload["created"].(bool); created {
 				if id, _ := item.payload["edgeId"].(string); id != "" && !slices.Contains(change.CreatedEdgeIDs, id) {

@@ -68,7 +68,14 @@ const channel = createModelChannel({
                     maxOutputs: 1,
                     outputFormats: ["mp3", "wav", "ogg_opus"],
                     controls: {
-                        voice: { enum: ["Alloy", "Echo"], default: "Alloy" },
+                        voice: {
+                            enum: ["Alloy", "Echo"],
+                            preview_urls: {
+                                Alloy: "https://beeftv.cn/v1/audio/voice-previews/seed-audio/zh_female_cancan_uranus_bigtts.mp3",
+                                Echo: "https://beeftv.cn/v1/audio/voice-previews/seed-audio/zh_male_dayi_uranus_bigtts.mp3",
+                            },
+                            default: "Alloy",
+                        },
                         sample_rate: { enum: [8000, 16000, 24000, 32000, 44100, 48000], default: 24000 },
                     },
                 },

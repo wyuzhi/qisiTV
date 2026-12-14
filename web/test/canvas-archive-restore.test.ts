@@ -901,3 +901,55 @@ test("native canonical restore reports local saving rather than cloud synchroniz
     expect(progress.length).toBeGreaterThan(0);
     expect(progress.every((value) => value.phase === "saving" && value.message.includes("本地"))).toBe(true);
 });
+
+test("legacy multi-canvas archive restores each canvas as an independent project with readable titles", async () => {
+    const data = {
+        app: "infinite-canvas",
+        version: 4,
+        exportedAt: "2026-04-01T00:00:00.000Z",
+        projects: [
+            {
+                project: {
+                    id: "legacy-root",
+                    workspaceProjectId: "legacy-root",
+                    title: "雨夜侦探",
+                    createdAt: "2026-04-01T00:00:00.000Z",
+                    updatedAt: "2026-04-01T00:00:00.000Z",
+                    nodes: [],
+                    connections: [],
+                },
+                files: [],
+                drawingDocuments: [],
+            },
+            {
+                project: {
+                    id: "legacy-child",
+                    workspaceProjectId: "legacy-root",
+                    title: "未命名画布",
+                    canvasTitle: "第 2 集",
+                    createdAt: "2026-04-01T00:01:00.000Z",
+                    updatedAt: "2026-04-01T00:01:00.000Z",
+                    nodes: [],
+                    connections: [],
+                },
+                files: [],
+                drawingDocuments: [],
+            },
+        ],
+    };
+    const zip = await createZip([{ name: "projects.json", data: JSON.stringify(data) }]);
+    const state = memoryHost();
+    const result = await restoreCanvasArchive(zip, state.host);
+
+    expect(result.count).toBe(2);
+    expect(result.projectIds).toEqual(["imported-1", "imported-2"]);
+    expect(state.projects.map((p) => ({
+        id: p.id,
+        workspaceProjectId: p.workspaceProjectId,
+        title: p.title,
+        canvasTitle: p.canvasTitle,
+    }))).toEqual([
+        { id: "imported-1", workspaceProjectId: "imported-1", title: "雨夜侦探", canvasTitle: undefined },
+        { id: "imported-2", workspaceProjectId: "imported-2", title: "雨夜侦探 · 第 2 集", canvasTitle: undefined },
+    ]);
+});

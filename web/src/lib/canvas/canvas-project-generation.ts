@@ -1,3 +1,4 @@
+import { qisiVideoModel } from "@/lib/qisi-video";
 import { type GenerationTask } from "@/services/api/task-center";
 import { createClientId } from "@/lib/client-id";
 import { backendProviderConfig, runBackendGenerationTask, type GenerationTaskDependencies } from "@/services/api/generation-task";
@@ -135,7 +136,8 @@ export async function runCanvasGenerationTaskToConsumer(
                 const operation = live?.nodes.find(node => node.id === input.nodeId)?.metadata?.taskClientOperationId;
                 if (operation !== input.clientOperationId) return;
             }
-            const metadata = { taskClientOperationId: input.clientOperationId, generationSubmissionState: state, taskStage: state === "submitting" ? "正在提交生成任务" : state === "unknown" ? "提交结果待确认，请查询原任务" : undefined };
+            const pendingStage = input.mode === "video" && qisiVideoModel(input.config.model?.split("::").at(-1)) ? "正在准备视频订单" : "正在提交生成任务";
+            const metadata = { taskClientOperationId: input.clientOperationId, generationSubmissionState: state, taskStage: state === "submitting" ? pendingStage : state === "unknown" ? "提交结果待确认，请查询原任务" : undefined };
             // Editor and store are one writer here. Advance the editor's live
             // refs before publishing the store change can trigger persistence.
             dependencies.onSubmission?.(metadata);

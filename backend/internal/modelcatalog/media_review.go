@@ -12,6 +12,8 @@ import (
 // defaults used ONLY when upstream catalog / saved profiles have not yet
 // shipped explicit inputModalities or text.references limits.
 var officialDefaultReviewModalities = map[string][]string{
+	"qwen3.8-omni-flash":     {"image", "video", "audio"},
+	"wand-vega-vl-1.0-pro":   {"image", "video", "audio"},
 	"wand-vega-vl-1.0-flash": {"image", "video", "audio"},
 }
 

@@ -111,5 +111,131 @@ describe("resolveVideoEditNodeDraft", () => {
         const inpaintDraft = resolveVideoEditNodeDraft(config, sourceNode, "inpaint");
         expect(inpaintDraft.model).toBe("beeftv::unconstrained-video");
         expect(inpaintDraft.seconds).toBe("5");
+        expect(inpaintDraft.supportsOperation).toBe(true);
+    });
+
+    test("auto-selects a compatible model supporting replace_element and prefers one covering source duration", () => {
+        const config: AiConfig = {
+            ...defaultConfig,
+            videoModel: "beeftv::seedance-2.0-fast",
+            channels: [
+                {
+                    id: "beeftv",
+                    name: "BeefTV 官方算力",
+                    baseUrl: "https://beeftv.cn/v1",
+                    apiKey: "",
+                    apiFormat: "openai",
+                    enabled: true,
+                    models: ["seedance-2.0-fast", "seedance-2.5", "happywan"],
+                    modelProfiles: [
+                        {
+                            model: "seedance-2.0-fast",
+                            capability: "video",
+                            protocol: "beeftv-managed-media",
+                            enabled: true,
+                            capabilityConfig: {
+                                video: {
+                                    ...configWithVideoModel("seedance-2.0-fast", false).channels[0].modelProfiles![0].capabilityConfig!.video!,
+                                    operations: ["text_to_video", "image_to_video", "reference_to_video"],
+                                    taskTypeConstraints: false,
+                                },
+                            },
+                        },
+                        {
+                            model: "seedance-2.5",
+                            capability: "video",
+                            protocol: "beeftv-managed-media",
+                            enabled: true,
+                            capabilityConfig: {
+                                video: {
+                                    ...configWithVideoModel("seedance-2.5", true).channels[0].modelProfiles![0].capabilityConfig!.video!,
+                                    operations: ["text_to_video", "image_to_video", "reference_to_video", "inpaint", "replace_element", "style_transfer", "extend"],
+                                    references: {
+                                        ...configWithVideoModel("seedance-2.5", true).channels[0].modelProfiles![0].capabilityConfig!.video!.references,
+                                        maxVideoDurationSeconds: 30,
+                                    },
+                                },
+                            },
+                        },
+                        {
+                            model: "happywan",
+                            capability: "video",
+                            protocol: "beeftv-managed-media",
+                            enabled: true,
+                            capabilityConfig: {
+                                video: {
+                                    ...configWithVideoModel("happywan", true).channels[0].modelProfiles![0].capabilityConfig!.video!,
+                                    operations: ["text_to_video", "image_to_video", "reference_to_video", "inpaint", "replace_element", "style_transfer", "extend"],
+                                    references: {
+                                        ...configWithVideoModel("happywan", true).channels[0].modelProfiles![0].capabilityConfig!.video!.references,
+                                        maxVideoDurationSeconds: 45,
+                                    },
+                                },
+                            },
+                        },
+                    ],
+                },
+            ],
+        };
+
+        const shortSource: CanvasNodeData = {
+            id: "video-short",
+            type: CanvasNodeType.Video,
+            title: "15秒参考视频",
+            position: { x: 0, y: 0 },
+            width: 320,
+            height: 568,
+            metadata: {
+                content: "https://example.invalid/short.mp4",
+                durationMs: 15000,
+                vquality: "720p",
+            },
+        };
+        const replaceShort = resolveVideoEditNodeDraft(config, shortSource, "replace_element");
+        expect(replaceShort.model).toBe("beeftv::seedance-2.5");
+        expect(replaceShort.size).toBe("adaptive");
+        expect(replaceShort.seconds).toBe("-1");
+        expect(replaceShort.supportsOperation).toBe(true);
+
+        const longSource: CanvasNodeData = {
+            ...shortSource,
+            id: "video-long",
+            title: "38秒长视频",
+            metadata: {
+                ...shortSource.metadata,
+                durationMs: 38000,
+            },
+        };
+        const replaceLong = resolveVideoEditNodeDraft(config, longSource, "replace_element");
+        expect(replaceLong.model).toBe("beeftv::happywan");
+        expect(replaceLong.size).toBe("adaptive");
+        expect(replaceLong.seconds).toBe("-1");
+        expect(replaceLong.supportsOperation).toBe(true);
+
+        const styleDraft = resolveVideoEditNodeDraft(config, longSource, "style_transfer");
+        expect(styleDraft.model).toBe("beeftv::happywan");
+        expect(styleDraft.seconds).toBe("-1");
+        expect(styleDraft.supportsOperation).toBe(true);
+
+        // Disabled/removed source model must be skipped in favor of an enabled compatible model.
+        const disabledConfig: AiConfig = {
+            ...config,
+            channels: [
+                {
+                    ...config.channels[0],
+                    models: ["seedance-2.0-fast", "happywan"],
+                    modelProfiles: config.channels[0].modelProfiles!.map((profile) =>
+                        profile.model === "seedance-2.5" ? { ...profile, enabled: false } : profile,
+                    ),
+                },
+            ],
+        };
+        const disabledSource: CanvasNodeData = {
+            ...shortSource,
+            metadata: { ...shortSource.metadata, model: "beeftv::seedance-2.5" },
+        };
+        const skippedDisabled = resolveVideoEditNodeDraft(disabledConfig, disabledSource, "replace_element");
+        expect(skippedDisabled.model).toBe("beeftv::happywan");
+        expect(skippedDisabled.supportsOperation).toBe(true);
     });
 });

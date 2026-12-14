@@ -140,6 +140,7 @@ func (c *MediaClient) LegacyUpscaleContent(ctx context.Context, id string, limit
 		return nil, "", err
 	}
 	req.Header.Del(MediaProtocolHeader)
+	req.Header.Del(PublicMediaProtocolHeader)
 	data, header, err := c.sendWith(c.storageClient("超分结果重定向次数过多"), req, limit)
 	return data, header.Get("Content-Type"), err
 }

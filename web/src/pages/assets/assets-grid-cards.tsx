@@ -7,6 +7,7 @@ import { AssetLibraryCard, AssetLibraryCardMedia } from "@/components/assets/ass
 import { formatAssetClock } from "@/components/assets/asset-detail-drawer";
 import { CachedResourceImage } from "@/components/cached-resource-image";
 import { entityCardCover, entityCardHasVoice, entityCardIsLocked, entityCardIsProjectExclusive, entityCardRepresentations, entityCardVersion, entityCardVersionLabel, entityCategoryLabel, normalizeEntityCategory } from "@/lib/entity-card";
+import { assetSupportsTransparency } from "@/lib/media-transparency";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import type { Asset, AssetKind } from "@/stores/use-asset-store";
 import { assetKindIcons, audioWaveBars, formatAssetTime, type LibraryAsset } from "./assets-shared";
@@ -194,6 +195,7 @@ function AssetCover({
     const clock = asset.kind === "video" || asset.kind === "audio" ? formatAssetClock(asset.data.durationMs) : null;
     const showPlay = asset.kind === "video";
     const isLight = asset.kind === "audio" || asset.kind === "text" || asset.kind === "model";
+    const transparentImage = assetSupportsTransparency(asset);
     return (
         <AssetLibraryCardMedia className={isLight ? "assets-cover is-light" : "assets-cover"}>
             <button type="button" className="assets-cover-link" onClick={onOpen} aria-label={`查看素材：${asset.title}`}>
@@ -209,7 +211,7 @@ function AssetCover({
                     <AssetMediaPreview
                         asset={asset}
                         alt={asset.title}
-                        className="assets-cover-media"
+                        className={transparentImage ? "assets-cover-media media-alpha-checker" : "assets-cover-media"}
                         fallback={
                             <div className="assets-cover-fallback">
                                 <KindIcon className="size-7" />

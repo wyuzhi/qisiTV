@@ -875,3 +875,184 @@ func TestCanvasUIControlImagePanelsAndLiveAgentActivityBroadcast(t *testing.T) {
 		t.Fatal("timed out waiting for delete activity")
 	}
 }
+
+type selfHostedStubMediaProcessor struct {
+	*stubMediaProcessor
+	customUpscaleModes []topaz.Mode
+	customEraseCaps    map[string]any
+}
+
+func (s *selfHostedStubMediaProcessor) MediaUpscaleCapabilities(ctx context.Context) map[string]any {
+	s.upscaleCapUserID = generation.CanonicalCallMeta(ctx).UserID
+	return map[string]any{
+		"cloudProcessing": true,
+		"modes":           s.customUpscaleModes,
+	}
+}
+
+func (s *selfHostedStubMediaProcessor) EstimateMediaUpscale(_ context.Context, _ string, req topaz.Request) (map[string]any, error) {
+	s.upscaleEstimateHit++
+	s.lastUpscaleReq = req
+	if _, err := topaz.ResolveModelID(req, s.resolveKind(req.ResourceID), s.customUpscaleModes); err != nil {
+		return nil, InvalidArg("invalid_upscale_request", err.Error())
+	}
+	return map[string]any{
+		"mediaType":   s.resolveKind(req.ResourceID),
+		"reservation": 0.08,
+		"currency":    "CNY",
+	}, nil
+}
+
+func (s *selfHostedStubMediaProcessor) VideoSubtitleEraseCapabilities(context.Context) map[string]any {
+	if s.customEraseCaps != nil {
+		return s.customEraseCaps
+	}
+	return s.stubMediaProcessor.VideoSubtitleEraseCapabilities(context.Background())
+}
+
+func TestCanvasMediaUpscalePrefersSelfHostedAndInfersMode(t *testing.T) {
+	reg, _, baseProc, _, _ := setupMediaProcessTestEnv(t)
+	liveModes := topaz.ModesFromUpstream([]topaz.UpstreamModel{
+		{ID: "topaz-standard-v2", Label: "Standard V2", MediaType: "image", Mode: "precision"},
+		{ID: "seedvr2-beeftv", Label: "SeedVR2 图片超分", MediaType: "image", Mode: "generative", BillingMode: "selfhosted_fixed_cny"},
+		{ID: "topaz-proteus", Label: "Proteus", MediaType: "video", Mode: "precision"},
+		{ID: "tencent-video-enhance-real", Label: "腾讯画质增强", MediaType: "video", Mode: "precision", BillingMode: "mps_video_seconds"},
+		{ID: "flashvsr-plus-beeftv", Label: "FlashVSR+ 视频超分", MediaType: "video", Mode: "generative", BillingMode: "selfhosted_fixed_cny"},
+	})
+	proc := &selfHostedStubMediaProcessor{
+		stubMediaProcessor: baseProc,
+		customUpscaleModes: liveModes,
+	}
+	reg.SetMediaProcessor(proc)
+
+	// 1. Omitting mode & model automatically selects selfhosted_fixed_cny (matching frontend resolveUpscaleModelChoice).
+	for _, tc := range []struct {
+		name      string
+		nodeID    string
+		wantMode  string
+		wantModel string
+	}{
+		{"video_auto_selfhosted", "vid-1", "generative", "flashvsr-plus-beeftv"},
+		{"image_auto_selfhosted", "img-1", "generative", "seedvr2-beeftv"},
+	} {
+		params, _ := json.Marshal(map[string]any{
+			"canvasId":     "c-mp",
+			"nodeId":       tc.nodeID,
+			"estimateOnly": true,
+			"scale":        2,
+		})
+		res, err := reg.Execute(Request{
+			Op: "canvas.media.upscale", OpID: "op-" + tc.name, UserID: "u1",
+			Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}}, Params: params,
+		})
+		if err != nil {
+			t.Fatalf("%s failed: %v", tc.name, err)
+		}
+		resMap := res.Result.(map[string]any)
+		if resMap["mode"] != tc.wantMode || resMap["model"] != tc.wantModel {
+			t.Fatalf("%s expected (%s, %s), got (%v, %v)", tc.name, tc.wantMode, tc.wantModel, resMap["mode"], resMap["model"])
+		}
+	}
+
+	// 2. Passing only model without mode infers its real mode from capabilities instead of failing under precision.
+	res, err := reg.Execute(Request{
+		Op: "canvas.media.upscale", OpID: "op-infer-mode", UserID: "u1",
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}},
+		Params: json.RawMessage(`{"canvasId":"c-mp","nodeId":"vid-1","model":"flashvsr-plus-beeftv","estimateOnly":true,"scale":2}`),
+	})
+	if err != nil {
+		t.Fatalf("model-only inference failed: %v", err)
+	}
+	resMap := res.Result.(map[string]any)
+	if resMap["mode"] != "generative" || resMap["model"] != "flashvsr-plus-beeftv" {
+		t.Fatalf("expected inferred (generative, flashvsr-plus-beeftv), got %#v", resMap)
+	}
+
+	// 3. Explicit mode=precision still honors precision (preferring mps_video_seconds for video).
+	res, err = reg.Execute(Request{
+		Op: "canvas.media.upscale", OpID: "op-explicit-precision", UserID: "u1",
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}},
+		Params: json.RawMessage(`{"canvasId":"c-mp","nodeId":"vid-1","mode":"precision","estimateOnly":true,"scale":2}`),
+	})
+	if err != nil {
+		t.Fatalf("explicit precision failed: %v", err)
+	}
+	resMap = res.Result.(map[string]any)
+	if resMap["mode"] != "precision" || resMap["model"] != "tencent-video-enhance-real" {
+		t.Fatalf("expected (precision, tencent-video-enhance-real), got %#v", resMap)
+	}
+
+	// 4. PrefetchPaidToolQuote resolves the exact same self-hosted model & summary for approval gating.
+	reg2, binder, _, _, db := setupMediaProcessTestEnv(t)
+	_ = reg2
+	preReq := ToolPrecheckRequest{
+		CanvasID: "c-mp", SessionID: "sess-1", TurnID: "turn-1",
+		OpName: "canvas.media.upscale", CallID: "op-prefetch-selfhosted",
+		Params: json.RawMessage(`{"canvasId":"c-mp","nodeId":"vid-1","expectedRevision":3,"scale":2}`),
+	}
+	PrefetchPaidToolQuote(context.Background(), db, binder, proc, "u1", &preReq)
+	if preReq.PrefetchedQuote == nil || preReq.PrefetchedQuote.DenyReason != "" || !strings.Contains(preReq.PrefetchedQuote.Summary, "flashvsr-plus-beeftv") {
+		t.Fatalf("expected prefetch quote summary to bind flashvsr-plus-beeftv, got %#v", preReq.PrefetchedQuote)
+	}
+}
+
+func TestCanvasVideoSmartEraseWatermarkRegionDefaultsCustomBasic(t *testing.T) {
+	reg, _, baseProc, _, _ := setupMediaProcessTestEnv(t)
+	proc := &selfHostedStubMediaProcessor{
+		stubMediaProcessor: baseProc,
+		customEraseCaps: map[string]any{
+			"capabilitiesLoaded": true,
+			"available":          true,
+			"eraseTypes":         []string{"subtitle", "watermark", "privacy"},
+			"eraseMethods":       []string{"auto", "custom"},
+			"watermarkModels":    []string{"advanced", "basic"},
+			"availableModels":    []string{generation.SubtitleEraseModelName, generation.WatermarkEraseModelName, generation.PrivacyProtectModelName},
+		},
+	}
+	reg.SetMediaProcessor(proc)
+
+	// 1. Supplying region without eraseMethod/watermarkModel infers custom + basic (avoiding auto silent-no-op & advanced default).
+	res, err := reg.Execute(Request{
+		Op: "canvas.video.smart_erase", OpID: "op-wm-region-auto", UserID: "u1",
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}},
+		Params: json.RawMessage(`{"canvasId":"c-mp","nodeId":"vid-1","eraseType":"watermark","region":{"x":0.66,"y":0.02,"width":0.32,"height":0.10},"estimateOnly":true}`),
+	})
+	if err != nil {
+		t.Fatalf("watermark custom estimate failed: %v", err)
+	}
+	resMap := res.Result.(map[string]any)
+	if resMap["eraseMethod"] != "custom" || resMap["watermarkModel"] != "basic" {
+		t.Fatalf("expected eraseMethod=custom & watermarkModel=basic, got %#v", resMap)
+	}
+	if proc.lastEraseReq.EraseMethod != "custom" || proc.lastEraseReq.WatermarkModel != "basic" || proc.lastEraseReq.Region == nil {
+		t.Fatalf("unexpected resolved erase request: %#v", proc.lastEraseReq)
+	}
+
+	// 2. When server capabilities only allow advanced, do not force basic.
+	proc.customEraseCaps["watermarkModels"] = []string{"advanced"}
+	res, err = reg.Execute(Request{
+		Op: "canvas.video.smart_erase", OpID: "op-wm-region-adv-only", UserID: "u1",
+		Caller: Caller{Kind: CallerAssistant, Scope: allowAllScope{}},
+		Params: json.RawMessage(`{"canvasId":"c-mp","nodeId":"vid-1","eraseType":"watermark","region":{"x":0.66,"y":0.02,"width":0.32,"height":0.10},"estimateOnly":true}`),
+	})
+	if err != nil {
+		t.Fatalf("watermark advanced-only estimate failed: %v", err)
+	}
+	resMap = res.Result.(map[string]any)
+	if resMap["eraseMethod"] != "custom" || resMap["watermarkModel"] != "advanced" {
+		t.Fatalf("expected fallback watermarkModel=advanced when basic unavailable, got %#v", resMap)
+	}
+
+	// 3. PrefetchPaidToolQuote uses the same region->custom+basic normalization for approval gating.
+	proc.customEraseCaps["watermarkModels"] = []string{"advanced", "basic"}
+	_, binder, _, _, db := setupMediaProcessTestEnv(t)
+	preReq := ToolPrecheckRequest{
+		CanvasID: "c-mp", SessionID: "sess-1", TurnID: "turn-1",
+		OpName: "canvas.video.smart_erase", CallID: "op-prefetch-wm-custom",
+		Params: json.RawMessage(`{"canvasId":"c-mp","nodeId":"vid-1","expectedRevision":3,"eraseType":"watermark","region":{"x":0.66,"y":0.02,"width":0.32,"height":0.10}}`),
+	}
+	PrefetchPaidToolQuote(context.Background(), db, binder, proc, "u1", &preReq)
+	if preReq.PrefetchedQuote == nil || preReq.PrefetchedQuote.DenyReason != "" || proc.lastEraseReq.EraseMethod != "custom" || proc.lastEraseReq.WatermarkModel != "basic" {
+		t.Fatalf("expected prefetch quote to resolve custom+basic, quote=%#v req=%#v", preReq.PrefetchedQuote, proc.lastEraseReq)
+	}
+}

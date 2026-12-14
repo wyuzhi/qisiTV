@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { App, Button, Input, Segmented, Select, Slider, Switch } from "antd";
+import { App, Button, Input, InputNumber, Segmented, Select, Slider, Switch } from "antd";
 import { Volume2 } from "lucide-react";
 
 import { AppChangelogButton, APP_VERSION, formatAppVersionLabel } from "@/components/layout/app-changelog-modal";
@@ -16,7 +16,13 @@ import {
     type TaskCompletionSoundPreset,
 } from "@/lib/task-completion-sound";
 import { NETWORK_PROXY_OPTIONS, networkProxyDescription, networkProxySavedNotice, type NetworkProxyMode } from "@/services/api/network-proxy";
-import type { VideoDefaultAudioPreference } from "@/services/api/workspace-settings";
+import {
+    clampTaskWorkerConcurrency,
+    MAX_TASK_WORKER_CONCURRENCY,
+    MIN_TASK_WORKER_CONCURRENCY,
+    normalizeTaskWorkerConcurrency,
+    type VideoDefaultAudioPreference,
+} from "@/services/api/workspace-settings";
 import { useThemeStore, type ThemePreference } from "@/stores/use-theme-store";
 import { useWorkspaceSettingsStore } from "@/stores/use-workspace-settings-store";
 import { isBrowserWorkspace } from "@/services/browser-workspace";
@@ -30,6 +36,10 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
     const [soundVolume, setSoundVolume] = useState<number>(() => getTaskCompletionSoundVolume());
     const theme = useThemeStore((state) => state.preference);
     const videoDefaultAudio = useWorkspaceSettingsStore((state) => state.preferences.videoDefaultAudio);
+    const savedTaskWorkerConcurrency = useWorkspaceSettingsStore((state) =>
+        normalizeTaskWorkerConcurrency(state.preferences.taskWorkerConcurrency),
+    );
+    const [taskWorkerConcurrencyDraft, setTaskWorkerConcurrencyDraft] = useState<number | null>(savedTaskWorkerConcurrency);
     const savedWhisperUrl = useWorkspaceSettingsStore((state) => state.preferences.localWhisperBaseUrl || "");
     const [whisperUrlDraft, setWhisperUrlDraft] = useState(savedWhisperUrl);
     const [whisperSaving, setWhisperSaving] = useState(false);
@@ -38,9 +48,30 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
     const updateWorkspaceSettings = useWorkspaceSettingsStore((state) => state.updateSettings);
 
     useEffect(() => {
+        setTaskWorkerConcurrencyDraft(savedTaskWorkerConcurrency);
+    }, [savedTaskWorkerConcurrency]);
+
+    useEffect(() => {
         setWhisperUrlDraft(savedWhisperUrl);
         if (savedWhisperUrl) setAdvancedOpen(true);
     }, [savedWhisperUrl]);
+
+    const commitTaskWorkerConcurrency = async (nextValue: number) => {
+        const next = clampTaskWorkerConcurrency(nextValue);
+        setTaskWorkerConcurrencyDraft(next);
+        const current = normalizeTaskWorkerConcurrency(
+            useWorkspaceSettingsStore.getState().preferences.taskWorkerConcurrency,
+        );
+        if (next === current) return;
+        const saved = await updateWorkspaceSettings({ taskWorkerConcurrency: next });
+        if (!saved) {
+            const fallback = normalizeTaskWorkerConcurrency(
+                useWorkspaceSettingsStore.getState().preferences.taskWorkerConcurrency,
+            );
+            setTaskWorkerConcurrencyDraft(fallback);
+            message.error("同时生成任务数保存失败，请重试");
+        }
+    };
 
     const saveLocalWhisperUrl = async (nextRaw: string) => {
         if (whisperSaving) return;
@@ -224,6 +255,83 @@ export function GeneralSettingsPane({ active = true }: { active?: boolean }) {
                 />
             </div>
             {!isBrowserWorkspace() ? <>
+            <div className="account-setting-row">
+                <div>
+                    <h3>同时生成任务数</h3>
+                    <p>控制本机同时运行的生成任务上限，修改后立即生效；实际仍受渠道并发限制</p>
+                </div>
+                <div className="account-concurrency-controls">
+                    <Slider
+                        className="account-concurrency-slider"
+                        min={MIN_TASK_WORKER_CONCURRENCY}
+                        max={MAX_TASK_WORKER_CONCURRENCY}
+                        step={1}
+                        value={taskWorkerConcurrencyDraft ?? savedTaskWorkerConcurrency}
+                        ariaLabelForHandle="同时生成任务数滑块"
+                        ariaValueTextFormatterForHandle={(value) => `${value ?? savedTaskWorkerConcurrency} 个`}
+                        tooltip={{ formatter: (value) => `${value ?? savedTaskWorkerConcurrency} 个` }}
+                        onChange={(value) => {
+                            setTaskWorkerConcurrencyDraft(clampTaskWorkerConcurrency(value));
+                        }}
+                        onChangeComplete={(value) => {
+                            void commitTaskWorkerConcurrency(value);
+                        }}
+                    />
+                    <InputNumber
+                        className="account-concurrency-input"
+                        aria-label="同时生成任务数"
+                        size="small"
+                        min={MIN_TASK_WORKER_CONCURRENCY}
+                        max={MAX_TASK_WORKER_CONCURRENCY}
+                        precision={0}
+                        changeOnWheel={false}
+                        value={taskWorkerConcurrencyDraft}
+                        onChange={(value) => {
+                            if (value === null) {
+                                setTaskWorkerConcurrencyDraft(null);
+                                return;
+                            }
+                            if (typeof value === "number" && Number.isFinite(value)) {
+                                setTaskWorkerConcurrencyDraft(value);
+                            }
+                        }}
+                        onStep={(value) => {
+                            if (typeof value === "number" && Number.isFinite(value)) {
+                                void commitTaskWorkerConcurrency(value);
+                            }
+                        }}
+                        onBlur={(event) => {
+                            const raw = event.target instanceof HTMLInputElement ? event.target.value.trim() : "";
+                            if (raw !== "") {
+                                const parsed = Number(raw);
+                                if (Number.isFinite(parsed)) {
+                                    void commitTaskWorkerConcurrency(parsed);
+                                    return;
+                                }
+                            }
+                            if (taskWorkerConcurrencyDraft === null) {
+                                setTaskWorkerConcurrencyDraft(savedTaskWorkerConcurrency);
+                                return;
+                            }
+                            void commitTaskWorkerConcurrency(taskWorkerConcurrencyDraft);
+                        }}
+                        onPressEnter={(event) => {
+                            const raw = event.target instanceof HTMLInputElement ? event.target.value.trim() : "";
+                            if (raw !== "") {
+                                const parsed = Number(raw);
+                                if (Number.isFinite(parsed)) {
+                                    void commitTaskWorkerConcurrency(parsed);
+                                    return;
+                                }
+                            }
+                            if (taskWorkerConcurrencyDraft !== null) {
+                                void commitTaskWorkerConcurrency(taskWorkerConcurrencyDraft);
+                            }
+                        }}
+                    />
+                    <span className="account-concurrency-unit">个</span>
+                </div>
+            </div>
             <div className="account-setting-row">
                 <div>
                     <h3>网络代理</h3>

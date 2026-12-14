@@ -1,3 +1,4 @@
+import { resolveEffectiveAudioReferenceCounts } from "@/lib/audio-generation";
 import {
     isDedicatedMediaToolCapability,
     sanitizeMediaCapabilities,
@@ -7,6 +8,7 @@ import {
     allowedDialogueEnhancementOptions,
     allowedFormatsFromCapability,
     allowedSampleRatesFromCapability,
+    isManagedBeefTVChannel,
     SEED_AUDIO_TRANSLATION_LANG_CODES,
     translationLanguageLabel,
     type SeedAudioToolMatch,
@@ -88,7 +90,7 @@ export function audioModelReferenceLimits(
     const synthCap = caps.audio;
     const maxAudios = synthCap.referenceKinds.includes("audio") ? (synthCap.controls?.audio_urls?.max ?? 6) : 0;
     const maxImages = synthCap.referenceKinds.includes("image") ? 1 : 0;
-    return maxAudios > 0 || maxImages > 0 ? { maxImages, maxVideos: 0, maxAudios } : undefined;
+    return { maxImages, maxVideos: 0, maxAudios };
 }
 
 export function resolveAudioModelBundle(config: AiConfig, modelOption: string | undefined): AudioModeBundle | null {
@@ -96,13 +98,14 @@ export function resolveAudioModelBundle(config: AiConfig, modelOption: string | 
     if (!trimmed) return null;
     const channel = resolveModelChannel(config, trimmed);
     if (!channel?.enabled || !channel.modelProfiles?.length) return null;
+    const isManagedChannel = isManagedBeefTVChannel(channel);
     const baseModelId = modelOptionName(trimmed);
     const baseProfile = channelModelProfile(channel, baseModelId);
     if (!baseProfile?.mediaCapabilitiesVersion?.trim()) return null;
+    if (!isManagedChannel && baseProfile.mediaProtocolVersion !== "managed-media-v1") return null;
     const baseCapability = sanitizeMediaCapabilities(baseProfile.mediaCapabilities)?.audio;
     if (!baseCapability) return null;
 
-    const baseOption = `${channel.id}::${baseModelId}`;
     const baseCaps = sanitizeMediaCapabilities(baseProfile.mediaCapabilities);
 
     // Collect all non-dedicated audio base model IDs on the channel so each dedicated
@@ -110,25 +113,39 @@ export function resolveAudioModelBundle(config: AiConfig, modelOption: string | 
     const channelBaseAudioIds = channel.modelProfiles
         .filter((profile) => {
             if (!profile.mediaCapabilitiesVersion?.trim()) return false;
+            if (!isManagedChannel && profile.mediaProtocolVersion !== "managed-media-v1") return false;
             if (isDedicatedMediaToolCapability(profile.mediaCapabilities)) return false;
             return Boolean(sanitizeMediaCapabilities(profile.mediaCapabilities)?.audio);
         })
         .map((profile) => profile.model);
 
+    const channelName = channel.name?.trim() || (isManagedChannel ? "官方算力" : channel.id);
+    const makeToolMatch = (modelId: string, displayName: string | undefined, capability: MediaCapability): SeedAudioToolMatch => ({
+        modelOption: `${channel.id}::${modelId}`,
+        channelId: channel.id,
+        channelName,
+        modelId,
+        modelLabel: displayName?.trim() || modelId,
+        isManagedBeefTV: isManagedChannel,
+        source: isManagedChannel ? "managed" : "compatible-media-v1",
+        capability,
+    });
+
     let videoDubbing: SeedAudioToolMatch | undefined = baseCapability.operations.includes("video_dubbing")
-        ? { modelOption: baseOption, channelId: channel.id, modelId: baseModelId, capability: baseCapability }
+        ? makeToolMatch(baseModelId, baseProfile.displayName, baseCapability)
         : undefined;
     let stemSeparation: SeedAudioToolMatch | undefined = baseCapability.operations.includes("stem_separation")
-        ? { modelOption: baseOption, channelId: channel.id, modelId: baseModelId, capability: baseCapability }
+        ? makeToolMatch(baseModelId, baseProfile.displayName, baseCapability)
         : undefined;
     let videoTranslation: SeedAudioToolMatch | undefined = baseCaps?.video?.operations.includes("video_translation")
-        ? { modelOption: baseOption, channelId: channel.id, modelId: baseModelId, capability: baseCaps.video }
+        ? makeToolMatch(baseModelId, baseProfile.displayName, baseCaps.video)
         : undefined;
 
     const dedicatedSiblings = channel.modelProfiles
         .filter((profile) => {
             if (!profile.model.startsWith(`${baseModelId}-`)) return false;
             if (!profile.mediaCapabilitiesVersion?.trim()) return false;
+            if (!isManagedChannel && profile.mediaProtocolVersion !== "managed-media-v1") return false;
             if (!isDedicatedMediaToolCapability(profile.mediaCapabilities)) return false;
             let longestBase = baseModelId;
             for (const candidate of channelBaseAudioIds) {
@@ -142,15 +159,14 @@ export function resolveAudioModelBundle(config: AiConfig, modelOption: string | 
 
     for (const profile of dedicatedSiblings) {
         const caps = sanitizeMediaCapabilities(profile.mediaCapabilities);
-        const option = `${channel.id}::${profile.model}`;
         if ((!videoDubbing || videoDubbing.modelId === baseModelId) && caps?.audio?.operations.includes("video_dubbing")) {
-            videoDubbing = { modelOption: option, channelId: channel.id, modelId: profile.model, capability: caps.audio };
+            videoDubbing = makeToolMatch(profile.model, profile.displayName, caps.audio);
         }
         if ((!stemSeparation || stemSeparation.modelId === baseModelId) && caps?.audio?.operations.includes("stem_separation")) {
-            stemSeparation = { modelOption: option, channelId: channel.id, modelId: profile.model, capability: caps.audio };
+            stemSeparation = makeToolMatch(profile.model, profile.displayName, caps.audio);
         }
         if ((!videoTranslation || videoTranslation.modelId === baseModelId) && caps?.video?.operations.includes("video_translation")) {
-            videoTranslation = { modelOption: option, channelId: channel.id, modelId: profile.model, capability: caps.video };
+            videoTranslation = makeToolMatch(profile.model, profile.displayName, caps.video);
         }
     }
 
@@ -278,11 +294,13 @@ export function resolveEffectiveAudioNodeState({
     const videoCount = inputSummary?.videoCount ?? 0;
     const audioCount = inputSummary?.audioCount ?? 0;
     const characterCount = inputSummary?.characterCount ?? 0;
-    const characterVoiceAudioCount = inputSummary?.characterVoiceAudioCount ?? 0;
-    const allCharactersHaveVoiceSamples = characterCount > 0 && characterVoiceAudioCount >= characterCount;
-    const totalAudioCount = inputSummary?.characterVoiceSamplesHydrated
-        ? audioCount
-        : audioCount + characterVoiceAudioCount;
+    const refInput = {
+        imageCount,
+        audioCount,
+        characterCount,
+        characterVoiceAudioCount: inputSummary?.characterVoiceAudioCount ?? 0,
+        characterVoiceSamplesHydrated: inputSummary?.characterVoiceSamplesHydrated,
+    };
 
     if (!bundle) {
         return {
@@ -367,12 +385,13 @@ export function resolveEffectiveAudioNodeState({
             };
         }
         const maxAudios = bundle.videoDubbing.capability.controls?.audio_urls?.max ?? 6;
+        const dubbingRefs = resolveEffectiveAudioReferenceCounts(refInput, bundle.videoDubbing.capability);
         let compatibilityError = "";
         if (videoCount > 1) {
             compatibilityError = "视频配音一次最多支持 1 个参考视频";
-        } else if (imageCount > 0 || (characterCount > 0 && !allCharactersHaveVoiceSamples)) {
+        } else if (imageCount > 0 || (characterCount > 0 && !dubbingRefs.allCharactersHaveVoiceSamples)) {
             compatibilityError = "视频配音不支持同时连接参考图或未绑定声音样本的角色卡";
-        } else if (totalAudioCount > maxAudios) {
+        } else if (dubbingRefs.totalAudioCount > maxAudios) {
             compatibilityError = `视频配音最多支持 ${maxAudios} 个参考音频`;
         }
         return {
@@ -392,20 +411,19 @@ export function resolveEffectiveAudioNodeState({
     }
 
     const maxRefAudios = bundle.baseCapability.controls?.audio_urls?.max ?? 6;
-    const allowedRefKinds = bundle.baseCapability.referenceKinds;
+    const baseRefs = resolveEffectiveAudioReferenceCounts(refInput, bundle.baseCapability);
     let compatibilityError = "";
-    const multiSpeakerAudioRef = characterCount > 1 && imageCount === 0 && allCharactersHaveVoiceSamples && allowedRefKinds.includes("audio");
-    if (characterCount > 1 && !multiSpeakerAudioRef) {
+    if (characterCount > 1 && !baseRefs.multiSpeakerVoiceSamples) {
         compatibilityError = "角色配音一次只能引用一个角色卡";
-    } else if (imageCount > 0 && !allowedRefKinds.includes("image")) {
+    } else if (imageCount > 0 && !baseRefs.supportsImageRef) {
         compatibilityError = "当前模型不支持连接参考图";
-    } else if (totalAudioCount > 0 && !allowedRefKinds.includes("audio")) {
+    } else if (baseRefs.totalAudioCount > 0 && !baseRefs.supportsAudioRef) {
         compatibilityError = "当前模型不支持连接参考音频";
-    } else if (imageCount > 0 && totalAudioCount > 0) {
+    } else if (imageCount > 0 && baseRefs.totalAudioCount > 0) {
         compatibilityError = "全能配音不能同时混用参考图和参考音频";
     } else if (imageCount > 1) {
         compatibilityError = "全能配音最多支持 1 张参考图";
-    } else if (totalAudioCount > maxRefAudios) {
+    } else if (baseRefs.totalAudioCount > maxRefAudios) {
         compatibilityError = `全能配音最多支持 ${maxRefAudios} 个参考音频`;
     }
     return {

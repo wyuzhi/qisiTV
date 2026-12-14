@@ -52,10 +52,19 @@ type Service struct {
 	imageRecoveryActive  atomic.Bool
 	scanMu               sync.Mutex
 	imageRecoveryAfterID string
+	uploadCache          *beeftv.UploadCache
 }
 
 func New(deps Dependencies) *Service {
-	return &Service{repo: deps.Repository, secrets: deps.Secrets, connections: deps.Connections, runtime: deps.Runtime, completion: deps.Completion, log: deps.Log}
+	return &Service{
+		repo:        deps.Repository,
+		secrets:     deps.Secrets,
+		connections: deps.Connections,
+		runtime:     deps.Runtime,
+		completion:  deps.Completion,
+		log:         deps.Log,
+		uploadCache: beeftv.NewUploadCache(0, 0),
+	}
 }
 func (s *Service) ManagedPort() beeftv.MediaStatePort { return managedMediaPort{service: s} }
 func (s *Service) ImageRecoveryCursor() string {
@@ -81,7 +90,4 @@ const providerTaskRecoveryLeaseDuration = 10 * time.Minute
 func callMeta(ctx context.Context) generation.CallMeta {
 	meta, _ := generation.CallMetaFromContext(ctx)
 	return meta
-}
-func classifyHTTP(err generation.HTTPError) generation.Failure {
-	return generation.ClassifyHTTP(err.StatusCode, err.Status, err.Body)
 }

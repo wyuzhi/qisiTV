@@ -4,6 +4,8 @@ import { projectEntriesToTimelineClip, resolveTranscribableClips } from "@/compo
 import {
     buildTimelineFcpxml,
     buildTimelineSrtContent,
+    exportTimelineFcpxmlPackage,
+    fcpxmlExportNotes,
     sanitizeArchiveSegment,
     toFcpxmlTime,
 } from "@/lib/timeline/timeline-fcpxml";
@@ -41,6 +43,44 @@ function sampleProject(): TimelineProject {
         ],
     };
 }
+
+describe("FCPXML handoff", () => {
+    test("retimes video and audio around nonzero in-points without changing the timeline duration", () => {
+        const draft = sampleProject();
+        draft.clips = draft.clips.filter(c => c.id === "c1" || c.id === "a1c1");
+        Object.assign(draft.clips[0], { speed: 2, sourceStartMs: 1000, durationMs: 2000 });
+        Object.assign(draft.clips[1], { speed: 0.5, sourceStartMs: 500, durationMs: 3000 });
+        const xml = buildTimelineFcpxml({ draft, title: "剪辑测试", width: 1280, height: 720, fps: 30,
+            assets: draft.clips.map((clip, i) => ({ assetId: "r" + (i + 2), sourceKey: clip.nodeId,
+                fileName: i + ".mp4", relPath: "media/" + i + ".mp4", title: clip.title!, kind: i ? "audio" : "video",
+                hasAudio: true, hasVideo: !i, durationMs: clip.sourceDurationMs! })),
+        });
+        const point = (t: number, v: number) => `<timept time="${toFcpxmlTime(t, 30)}" value="${toFcpxmlTime(v, 30)}" interp="linear"/>`;
+        expect(xml).toContain(point(1000, 1000));
+        expect(xml).toContain(point(3000, 5000));
+        expect(xml).toContain(point(500, 500));
+        expect(xml).toContain(point(3500, 2000));
+        expect(xml).toContain(`<sequence format="r1" duration="${toFcpxmlTime(draft.durationMs, 30)}"`);
+        expect(fcpxmlExportNotes(draft)).toEqual([]);
+    });
+
+    test("declining omitted effects reads no source and hidden tracks do not trigger a warning", async () => {
+        const draft = sampleProject();
+        draft.clips[1].transitionIn = { type: "crossfade", durationMs: 500 };
+        draft.clips[3].fadeInMs = 300;
+        const notes = fcpxmlExportNotes(draft);
+        expect(notes).toHaveLength(2);
+        expect(notes[0]).toContain("硬切");
+        let confirmed = false;
+        await expect(exportTimelineFcpxmlPackage({ draft, nodes: [], title: "剪辑",
+            confirmOmissions: async actual => { confirmed = true; expect(actual).toEqual(notes); return false; },
+        })).rejects.toMatchObject({ name: "AbortError" });
+        expect(confirmed).toBe(true);
+        draft.tracks[0].visible = false;
+        draft.tracks[1].muted = true;
+        expect(fcpxmlExportNotes(draft)).toEqual([]);
+    });
+});
 
 describe("timeline ripple editing & multi-select helpers", () => {
     test("ripple delete closes gap on video track while keeping subtitle track timing intact", () => {

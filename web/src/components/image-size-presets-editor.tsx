@@ -6,7 +6,7 @@ import "./image-size-picker.css";
 import type { ImageCapabilityConfig } from "@/lib/model-capabilities";
 import { ALL_IMAGE_RESOLUTIONS, IMAGE_RATIOS, IMAGE_RESOLUTIONS, imagePresetForRatio, imagePresetFromPixels, imageResolutionUsesQuality, imageSizeConfigWithPresets, imageSizePresets, imageTierAvailable } from "@/lib/image-size-presets";
 import type { ImageResolutionTier } from "@/lib/image-resolution-tiers";
-import { validateDeclaredImageSize } from "@/services/api/image-validation";
+import { DECLARED_IMAGE_MAX_PIXELS, validateDeclaredImageSize } from "@/services/api/image-validation";
 
 export function ImageSizePresetsEditor({ profile, disabled, onChange }: { profile: ImageCapabilityConfig; disabled?: boolean; onChange: (size: ImageCapabilityConfig["size"]) => void }) {
     const presets = imageSizePresets(profile);
@@ -27,8 +27,9 @@ export function ImageSizePresetsEditor({ profile, disabled, onChange }: { profil
                         if (pixelMatch) {
                             const width = Number(pixelMatch[1]);
                             const height = Number(pixelMatch[2]);
-                            validateDeclaredImageSize(width, height);
-                            const preset = imagePresetFromPixels(tier, width, height);
+                            const maxPixels = tier === "8k" ? DECLARED_IMAGE_MAX_PIXELS : 16_777_216;
+                            validateDeclaredImageSize(width, height, { maxPixels });
+                            const preset = imagePresetFromPixels(tier, width, height, maxPixels);
                             return [preset.ratio, preset] as const;
                         }
                         const normalized = imagePresetForRatio(tier, entry);

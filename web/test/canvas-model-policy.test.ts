@@ -130,6 +130,16 @@ describe("逻辑模型选择", () => {
             videoGenerateAudio: config.videoGenerateAudio,
             videoWatermark: config.videoWatermark,
         })).toEqual({ videoGenerateAudio: "true", videoWatermark: "false" });
+
+        // Always-on native audio models (supported: false, default: true, e.g. Kling 4.0 / MiniMax H3)
+        // must report "true" even when global or explicit preference asks for "false".
+        profile.video!.generateAudio = { supported: false, default: true };
+        expect(resolveModelVideoBooleanOptions(config, model, {
+            videoGenerateAudio: "false",
+        }, {
+            videoGenerateAudio: "false",
+            videoWatermark: config.videoWatermark,
+        })).toEqual({ videoGenerateAudio: "true", videoWatermark: "false" });
     });
 
 

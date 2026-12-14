@@ -1,6 +1,6 @@
 ---
 name: beeftv-timeline-deliver
-description: 当画布上的镜头视频、图片与音频素材已就绪，需要编排时间线、精剪旁白静音、添加多行字幕、免费本地渲染成片并导出可编辑工程 ZIP 时使用。
+description: 当画布上已有就绪的镜头视频、图片或音频节点，需要编排多轨时间线、添加转场/多行字幕/音量淡变与响度归一、免费本地渲染成片或导出可编辑工程 ZIP 时使用。不适合口播长片自动去气口与 B-Roll 规划（走 talking-head-auto-edit）、单镜头生图生视频或单纯审片排查（走 beeftv-media-review）。
 ---
 
 # BeefTV 时间线剪辑与一键成片交付
@@ -31,7 +31,34 @@ description: 当画布上的镜头视频、图片与音频素材已就绪，需�
   - 字幕片段放在 `subtitle` 轨，**优先使用 `lines` 字符串数组**（例如 `lines: ["第一行字幕", "第二行字幕"]`），由工具写入真实换行，不要把字面量 `\n` 塞进单行 `text`。
   - 每行中文字数控制在 14–18 字内、英文字数适中，避免折行遮挡人物面部；片尾字幕或标题卡留足至少 2 秒阅读时间。
 
-## 3. 一键成片交付（`canvas.timeline.deliver`）
+## 3. 最小合法 Timeline v2 样例（防字段写错一次通过）
+
+调用 `canvas_timeline_deliver`（外部 MCP 为 `canvas.timeline.deliver`）时，直接套用下面经过校验的最小结构（注意片段类型字段是 `kind`，字幕优先写 `lines` 数组）：
+
+```json
+{
+  "version": 2,
+  "durationMs": 4000,
+  "output": {
+    "width": 1080,
+    "height": 1920,
+    "fps": 30,
+    "burnSubtitles": true,
+    "normalizeLoudness": true
+  },
+  "tracks": [
+    { "id": "v1", "kind": "video" },
+    { "id": "s1", "kind": "subtitle" }
+  ],
+  "clips": [
+    { "id": "c1", "trackId": "v1", "kind": "video", "nodeId": "shot-1", "startMs": 0, "durationMs": 2000, "sourceStartMs": 0, "fadeInMs": 200 },
+    { "id": "c2", "trackId": "v1", "kind": "video", "nodeId": "shot-2", "startMs": 2000, "durationMs": 2000, "sourceStartMs": 0, "fadeOutMs": 400, "transitionIn": { "type": "crossfade", "durationMs": 400 } },
+    { "id": "sub1", "trackId": "s1", "kind": "subtitle", "startMs": 0, "durationMs": 4000, "lines": ["第一行字幕", "第二行字幕"] }
+  ]
+}
+```
+
+## 4. 一键成片交付（`canvas.timeline.deliver`）
 
 优先用 `canvas.timeline.deliver` 完成保存时间线、免费本地 FFmpeg 渲染并自动新建/绑定成片节点（内置助手与外部 MCP 均支持，回执形态略有差异）：
 
@@ -40,7 +67,7 @@ description: 当画布上的镜头视频、图片与音频素材已就绪，需�
 - **内置助手（`canvas_timeline_deliver`）**：同步等待渲染完成、自动绑定成片节点并一并导出可编辑工程 ZIP，返回 `status: "delivered"`、`nodeId` 与 `project` 工程回执；若返回 `incomplete`，只继续 `failedStep`（如单独补调 `canvas_project_export`），绝不重复渲染。
 - **外部 MCP（`canvas.timeline.deliver`）**：发起异步免费本地渲染并返回 `renderTaskId` 与 `resultNodeId`；先用 `task.wait`（带 `canvasId` 与 `nodeId: resultNodeId`）等待渲染落盘绑定完成，再按需调用 `canvas.project.export` 导出可编辑工程 ZIP。
 
-## 4. 交付前成片实检与汇报
+## 5. 交付前成片实检与汇报
 
 1. **检查最终成片节点本身**：待渲染任务完成并绑定后，对交付返回的成片节点（内置助手为 `nodeId`，外部 MCP 为 `resultNodeId`）调用 `media.overview`（≤15 秒成片可直接带 `evidence: { startMs: 0, endMs: durationMs, modes: ["frames", "audio"], checks: true }`；更长成片分段抽帧 + `media.check`），确认：
    - 所有镜头按顺序平滑衔接，无黑屏、无静止卡帧、无意外裁切；

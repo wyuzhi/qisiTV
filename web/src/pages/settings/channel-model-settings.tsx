@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, App, Button, Input, Popconfirm, Segmented, Tag, Tooltip } from "antd";
+import { Alert, App, Button, Checkbox, Input, Popconfirm, Segmented, Switch, Tag, Tooltip } from "antd";
 import { ReferenceMediaTransportFields } from "./reference-media-transport-fields";
 import { ChevronRight, Eye, EyeOff, FlaskConical, Search, Settings2, Star } from "lucide-react";
 
@@ -10,6 +10,7 @@ import { ModelProtocolBrowser } from "@/components/model-protocol-browser";
 import { builtinPresetForProtocol } from "@/lib/builtin-service-presets";
 import { testChannelModelConnection } from "@/lib/model-connection-test";
 import { ModelCapabilityEditor } from "@/components/model-capability-editor";
+import { isDedicatedMediaToolCapability, type MediaCapabilities } from "@/lib/media-capabilities";
 import { capabilityForAssignedProtocol, defaultModelCapabilityConfig, hasUserModelCapability } from "@/lib/model-capabilities";
 import { canonicalModelProtocol, modelProtocolDefinitionFor, defaultProtocolForCapability, defaultProtocolForModel, inferProtocolCapabilityFromModel, modelProtocolCapability, modelProtocolDefinition, runtimeProtocolDefinitions, type ModelProtocol, type ModelProtocolDefinition, type ProtocolCapability as ModelCapabilityChoice } from "@/lib/model-protocols";
 import { signatureCredentialHint } from "@/lib/service-credentials";
@@ -199,10 +200,15 @@ export function ChannelModelSettings({
     };
 
     const activeModelProfile = activeModel ? channel.modelProfiles?.find((item) => item.model === activeModel) : undefined;
-    const activeInferredCapability = activeModel ? (activeModelProfile?.capability || inferProtocolCapabilityFromModel(activeModel)) : "text";
+    const activeHasTranscriptionEndpoint = Boolean(activeModelProfile?.supportedEndpointTypes?.some((ep) => {
+        const normalized = ep.trim().toLowerCase();
+        return normalized === "audio.transcriptions" || normalized === "audio-transcriptions" || normalized === "transcriptions";
+    }));
+    const activeIsTranscriptionOnly = Boolean(activeModelProfile && !activeModelProfile.capability && activeHasTranscriptionEndpoint);
+    const activeInferredCapability = activeModel ? (activeModelProfile?.capability || (activeIsTranscriptionOnly ? "audio" : inferProtocolCapabilityFromModel(activeModel))) : "text";
     const inferredProtocol = activeModel ? (activeInferredCapability === "video" ? resolveChannelProtocol("video") || "" : defaultProtocolForModel(activeModel, availableProtocols)) : "";
     const activeProtocol = activeModelProfile ? canonicalModelProtocol(activeModelProfile.protocol, availableProtocols) || resolveChannelProtocol(activeInferredCapability) || "" : inferredProtocol;
-    const activeCapability = activeModelProfile?.capability || modelProtocolCapability(activeProtocol, availableProtocols) || activeInferredCapability;
+    const activeCapability = activeModelProfile?.capability || (activeIsTranscriptionOnly ? "audio" : modelProtocolCapability(activeProtocol, availableProtocols) || activeInferredCapability);
     const signatureHint = signatureCredentialHint(modelProtocolDefinition(activeProtocol, availableProtocols)?.authType);
     const testDisabledReason = !activeProtocol
         ? "请先在「基本信息」中选择接口格式"
@@ -214,18 +220,29 @@ export function ChannelModelSettings({
     const rows = channel.models.map((rawModel) => {
         const model = modelOptionName(rawModel);
         const profile = channel.modelProfiles?.find((item) => item.model === model);
-        const inferredCapability = profile?.capability || inferProtocolCapabilityFromModel(model);
-        const protocol = profile ? canonicalModelProtocol(profile.protocol, availableProtocols) || resolveChannelProtocol(inferredCapability) || "" : (inferredCapability === "video" ? resolveChannelProtocol("video") || "" : defaultProtocolForModel(model, availableProtocols));
-        const capability = profile?.capability || modelProtocolCapability(protocol, availableProtocols) || inferredCapability;
-        return { model, profile, protocol, capability, displayName: profile?.displayName?.trim() || model };
+        const hasTranscriptionEp = Boolean(profile?.supportedEndpointTypes?.some((ep) => {
+            const normalized = ep.trim().toLowerCase();
+            return normalized === "audio.transcriptions" || normalized === "audio-transcriptions" || normalized === "transcriptions";
+        }));
+        const isTranscriptionOnly = Boolean(profile && !profile.capability && hasTranscriptionEp);
+        const isDedicatedTool = Boolean(profile && !profile.capability && isDedicatedMediaToolCapability(profile.mediaCapabilities as MediaCapabilities | undefined));
+        const inferredCapability = profile?.capability || (isTranscriptionOnly ? "audio" : inferProtocolCapabilityFromModel(model));
+        const protocol = isTranscriptionOnly || isDedicatedTool
+            ? ""
+            : profile
+              ? canonicalModelProtocol(profile.protocol, availableProtocols) || resolveChannelProtocol(inferredCapability) || ""
+              : (inferredCapability === "video" ? resolveChannelProtocol("video") || "" : defaultProtocolForModel(model, availableProtocols));
+        const capability = profile?.capability || (isTranscriptionOnly ? "audio" : modelProtocolCapability(protocol, availableProtocols) || inferredCapability);
+        const badgeLabel = specializedModelBadge(profile) || capabilityLabel(capability);
+        return { model, profile, protocol, capability, badgeLabel, isTranscriptionOnly, isDedicatedTool, displayName: profile?.displayName?.trim() || model };
     });
     // 文本模型展示的是后端实际请求的地址；其他能力仍展示接口格式自带的路径。
     const textRequestUrl = (model: string) => requestUrls?.text[effectiveTextProtocol(channel, model)];
-    const activeRequestUrl = activeModel && activeCapability === "text" ? textRequestUrl(activeModel) : undefined;
+    const activeRequestUrl = activeModel && activeCapability === "text" && !activeIsTranscriptionOnly ? textRequestUrl(activeModel) : undefined;
 
     const query = search.trim().toLowerCase();
     const visibleRows = compact && query
-        ? rows.filter(({ model, displayName, capability }) => [model, displayName, capabilityLabel(capability)].some(value => value.toLowerCase().includes(query)))
+        ? rows.filter(({ model, displayName, badgeLabel }) => [model, displayName, badgeLabel].some(value => value.toLowerCase().includes(query)))
         : rows;
     const hiddenCount = rows.filter(({ model }) => isModelHidden({ userModelPreferences }, encodeChannelModel(channel.id, model))).length;
 
@@ -256,8 +273,12 @@ export function ChannelModelSettings({
                 </div>
             ) : null}
             <div className={compact ? "channel-editor-model-rows" : "space-y-2"}>
-                {visibleRows.map(({ model, protocol, capability, displayName }) => {
-                    const requestPath = (capability === "text" ? textRequestUrl(model) : undefined) || modelProtocolDefinition(protocol, availableProtocols)?.create;
+                {visibleRows.map(({ model, profile, protocol, capability, badgeLabel, isTranscriptionOnly, isDedicatedTool, displayName }) => {
+                    const requestPath = isTranscriptionOnly
+                        ? "POST /v1/audio/transcriptions"
+                        : profile?.mediaProtocolVersion === "managed-media-v1" || isDedicatedTool
+                          ? "managed-media-v1 (/v1/media/tasks)"
+                          : (capability === "text" ? textRequestUrl(model) : undefined) || modelProtocolDefinition(protocol, availableProtocols)?.create;
                     const modelKey = encodeChannelModel(channel.id, model);
                     const pinned = isModelPinned({ userModelPreferences }, modelKey);
                     const hidden = isModelHidden({ userModelPreferences }, modelKey);
@@ -273,7 +294,7 @@ export function ChannelModelSettings({
                                 </div>
                                 <div className={compact ? "channel-editor-model-meta" : "mt-1 flex min-w-0 flex-wrap items-center gap-1.5"}>
                                     <Tag className="mr-0 text-[var(--fs-tiny)]" bordered={false}>
-                                        {capabilityLabel(capability)}
+                                        {badgeLabel}
                                     </Tag>
                                     {pinned ? <Tag className="mr-0 text-[var(--fs-tiny)]" bordered={false}>常用</Tag> : null}
                                     {hidden ? <Tag className="mr-0 text-[var(--fs-tiny)]" bordered={false}>已隐藏</Tag> : null}
@@ -451,6 +472,56 @@ export function ChannelModelSettings({
                                     }}
                                 />
                             )}
+                            {!isOfficialChannel && activeCapability === "text" && !activeIsTranscriptionOnly ? (
+                                <div className="mb-3 rounded-md border border-border/50 bg-muted/10 p-3">
+                                    <div className="text-xs font-medium">多模态理解输入（审片 / 视频反推）</div>
+                                    <p className="mt-0.5 text-xs text-[var(--user-ink-muted)]">
+                                        勾选该模型支持的多模态输入后，可在「设置 → 默认模型 → 默认多模态模型」中选作审片与视频反推模型（需使用 OpenAI Chat 兼容文本接口）。
+                                    </p>
+                                    <Checkbox.Group
+                                        className="mt-2"
+                                        options={[
+                                            { label: "图片 (image)", value: "image" },
+                                            { label: "视频 (video)", value: "video" },
+                                            { label: "音频 (audio)", value: "audio" },
+                                        ]}
+                                        value={(activeModelProfile?.inputModalities || []).filter((item) => item === "image" || item === "video" || item === "audio")}
+                                        onChange={(values) => {
+                                            const nextModalities = values.map(String);
+                                            updateProfile(activeModel, {
+                                                inputModalities: nextModalities.length > 0 ? nextModalities : undefined,
+                                            });
+                                        }}
+                                    />
+                                </div>
+                            ) : null}
+                            {!isOfficialChannel && (activeCapability === "audio" || activeCapability === "text" || activeHasTranscriptionEndpoint) ? (
+                                <div className="mb-3 flex items-center justify-between gap-3 rounded-md border border-border/50 bg-muted/10 p-3">
+                                    <div className="min-w-0">
+                                        <div className="text-xs font-medium">支持云端语音转写（/v1/audio/transcriptions）</div>
+                                        <div className="mt-0.5 text-xs text-[var(--user-ink-muted)]">
+                                            开启后，该模型会出现在时间线「自动字幕」与字幕弹窗的转写模型列表中（兼容 OpenAI Whisper 接口）。
+                                        </div>
+                                    </div>
+                                    <Switch
+                                        size="small"
+                                        aria-label="支持云端语音转写"
+                                        checked={activeHasTranscriptionEndpoint}
+                                        onChange={(checked) => {
+                                            const existing = (activeModelProfile?.supportedEndpointTypes || []).filter(
+                                                (ep) => {
+                                                    const n = ep.trim().toLowerCase();
+                                                    return n !== "audio.transcriptions" && n !== "audio-transcriptions" && n !== "transcriptions";
+                                                },
+                                            );
+                                            const next = checked ? [...existing, "audio.transcriptions"] : existing;
+                                            updateProfile(activeModel, {
+                                                supportedEndpointTypes: next.length > 0 ? next : undefined,
+                                            });
+                                        }}
+                                    />
+                                </div>
+                            ) : null}
                             {activeCapability === "audio" ? (
                                 <AudioCapabilityEditor
                                     value={activeModelProfile?.capabilityConfig}
@@ -488,6 +559,22 @@ export function protocolGuidanceForCapability(capability: ModelCapabilityChoice)
         default:
             return "按服务商文档选择对话接口：多数中转或兼容服务选 OpenAI Chat Completions 即可；Base URL 填服务根地址，无需拼接具体路径。";
     }
+}
+
+function specializedModelBadge(profile?: ModelProfile): string {
+    if (!profile || profile.capability) return "";
+    if (profile.supportedEndpointTypes?.some((ep) => {
+        const n = ep.trim().toLowerCase();
+        return n === "audio.transcriptions" || n === "audio-transcriptions" || n === "transcriptions";
+    })) {
+        return "语音转写";
+    }
+    const caps = profile.mediaCapabilities as MediaCapabilities | undefined;
+    if (!caps || !isDedicatedMediaToolCapability(caps)) return "";
+    if (caps.upscale) return "AI 超分";
+    if (caps.video?.operations.length) return "视频工具";
+    if (caps.audio?.operations.length) return "音频工具";
+    return "媒体工具";
 }
 
 function capabilityLabel(value: ModelProfile["capability"]) {

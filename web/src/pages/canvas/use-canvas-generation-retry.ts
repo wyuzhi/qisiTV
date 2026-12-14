@@ -8,9 +8,11 @@ import {
 } from "@/components/canvas/canvas-node-generation";
 import { isDepthCaptureResultNode } from "@/lib/canvas/canvas-depth-capture";
 import { isCloudDepthCaptureNode, retryCloudDepthCaptureOnCanvas, videoReferenceForDepthNode } from "@/lib/canvas/canvas-cloud-depth-capture";
+import { projectCanvasGenerationSubmission } from "@/lib/canvas/canvas-generation-live-target";
 import { resolveCanvasGenerationInputSource } from "@/lib/canvas/canvas-generation-failure-ux";
 import { reconcileImageBatchRoot } from "@/lib/canvas/canvas-image-batch-retry";
 import { nodeFailureExplanation } from "@/lib/canvas/canvas-node-failure-state";
+import { shouldPrependAudioCharacterBindings } from "@/lib/audio-generation";
 import { audioModelReferenceLimits } from "@/lib/audio-mode-bundle";
 import { buildBoundEntityVersionSnapshots } from "@/lib/entity-card";
 import { buildPortraitTexturePrompt } from "@/lib/canvas/canvas-portrait-texture";
@@ -32,7 +34,7 @@ import { resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution
 import { generationFailureMetadata } from "@/lib/generation-error";
 import { isCreativeInputFailureCategory, shouldConfirmUnchangedModerationRetry } from "@/lib/generation-failure-ux";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
-import { imageModelAllowsEmptyPrompt } from "@/lib/model-selection";
+import { imageModelAllowsEmptyPrompt, resolvedAudioSpeechProfile } from "@/lib/model-selection";
 import { navigateToSettings } from "@/lib/settings-navigation";
 import {
     isRegenerateBlocked,
@@ -44,6 +46,7 @@ import type { Skill } from "@/services/api/skills";
 import type { GenerationTask } from "@/services/api/task-center";
 import { skillRuntime, type SkillRuntimeMetadata } from "@/services/skill-runtime";
 import type { CanvasPageUiStoreHook } from "@/stores/canvas/use-canvas-page-ui-store";
+import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
 import type { Asset } from "@/stores/use-asset-store";
 import { useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasConnection, type CanvasNodeData } from "@/types/canvas";
@@ -346,8 +349,14 @@ export function useCanvasGenerationRetry({
                     context = { ...rawContext, prompt: skillExecution.prompt };
                     if (retryMode === "video") {
                         context = compileNodeGenerationReferences(context, generationConfig, buildVideoGenerationMetadata(node, context, generationConfig).videoEditOperation);
-                    } else if (retryMode === "audio" && context.characterReferenceBindings?.some((item) => item.audioIds.length > 0)) {
-                        const audioBindingsNote = renderAudioCharacterVoiceBindings(context.characterReferenceBindings, context);
+                    } else if (
+                        retryMode === "audio" &&
+                        shouldPrependAudioCharacterBindings(
+                            resolvedAudioSpeechProfile(effectiveConfig, generationConfig.model),
+                            context.characterReferenceBindings,
+                        )
+                    ) {
+                        const audioBindingsNote = renderAudioCharacterVoiceBindings(context.characterReferenceBindings || [], context);
                         if (audioBindingsNote) context = { ...context, prompt: [audioBindingsNote, context.prompt].filter(Boolean).join("\n\n") };
                     }
                     skillMetadata = skillExecution.metadata;
@@ -400,6 +409,9 @@ export function useCanvasGenerationRetry({
                 generationConfig = preparedAudio.config;
                 retryAudioPersistedModel = preparedAudio.persistedModel;
                 retryAudioOperation = preparedAudio.audioOperation;
+                if (preparedAudio.notice) {
+                    message?.info?.(preparedAudio.notice);
+                }
             }
 
             const useReferenceImages = !isStructuredMaskEditRetry && (Boolean(context?.referenceImages.length) || (useStoredSource && savedImageMetadata?.generationType === "edit"));
@@ -444,6 +456,18 @@ export function useCanvasGenerationRetry({
             }
             const capturedProjectId = projectId;
             const isCurrent = () => projectIdRef.current === capturedProjectId && !controller.signal.aborted;
+            const commitRetryNodes = (transform: (current: CanvasNodeData[]) => CanvasNodeData[]) => {
+                if (projectIdRef.current !== capturedProjectId) return;
+                const previous = nodesRef.current;
+                const next = transform(previous);
+                const storedProject = useCanvasStore.getState().openProject(capturedProjectId);
+                if (storedProject) {
+                    useCanvasStore.getState().updateProject(capturedProjectId, { nodes: transform(storedProject.nodes) });
+                }
+                if (next === previous) return;
+                setNodes(next);
+                if (nodesRef.current === previous) nodesRef.current = next;
+            };
             let submittedInput: CanvasGenerationFailureInput = { ...context, prompt: mediaPrompt };
             const completedRetryTargetIds = new Set<string>();
 
@@ -468,7 +492,8 @@ export function useCanvasGenerationRetry({
                     storedVideoFallbackError,
                     skipStoredVideoRetry,
                 });
-                setNodes((current) => buildRetryLoadingNodes(current, retryTargetIds, structuredBatchRootId, retryContext.clientOperationId));
+                if (!isCurrent()) return;
+                commitRetryNodes((current) => buildRetryLoadingNodes(current, retryTargetIds, structuredBatchRootId, retryContext.clientOperationId));
                 await runCanvasGenerationTaskToConsumer(
                     {
                         ...input,
@@ -481,8 +506,10 @@ export function useCanvasGenerationRetry({
                         ...retryContext,
                     },
                     {
-                        onSubmission: (metadata) =>
-                            setNodes((current) => current.map((item) => (retryTargetIdSet.has(item.id) ? { ...item, metadata: { ...item.metadata, ...metadata } } : item))),
+                        onSubmission: (metadata) => {
+                            if (!isCurrent()) return;
+                            projectCanvasGenerationSubmission(nodesRef, setNodes, retryTargetIds, metadata);
+                        },
                         bindTask: (task) => retryTargetIds.forEach((id) => bindGenerationTask(id, task)),
                         consumeTask: async (task) => {
                             for (const id of retryTargetIds) {
@@ -490,7 +517,7 @@ export function useCanvasGenerationRetry({
                                 completedRetryTargetIds.add(id);
                             }
                             if (structuredBatchRootId && !retryTargetIdSet.has(structuredBatchRootId)) {
-                                setNodes((current) => current.map((item) => (item.id === structuredBatchRootId ? reconcileImageBatchRoot(item, current) : item)));
+                                commitRetryNodes((current) => current.map((item) => (item.id === structuredBatchRootId ? reconcileImageBatchRoot(item, current) : item)));
                             }
                         },
                         isCurrent,
@@ -545,7 +572,7 @@ export function useCanvasGenerationRetry({
                         styleMetadata,
                         skillMetadata,
                     });
-                    setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, ...patch } } : item)));
+                    commitRetryNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, ...patch } } : item)));
                     await runAndConsumeRetry({
                         projectId,
                         nodeId: node.id,
@@ -574,7 +601,7 @@ export function useCanvasGenerationRetry({
                     const persistedAudioConfig = retryAudioPersistedModel
                         ? { ...generationConfig, model: retryAudioPersistedModel, audioModel: retryAudioPersistedModel }
                         : generationConfig;
-                    setNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, prompt, ...buildAudioGenerationMetadata(persistedAudioConfig), ...styleMetadata } } : item)));
+                    commitRetryNodes((current) => current.map((item) => (item.id === node.id ? { ...item, metadata: { ...item.metadata, prompt, ...buildAudioGenerationMetadata(persistedAudioConfig), ...styleMetadata } } : item)));
                     await runAndConsumeRetry({
                         projectId,
                         nodeId: node.id,
@@ -613,7 +640,7 @@ export function useCanvasGenerationRetry({
                     });
                     if (editPlan.localComposite) message?.info?.("当前模型使用选区标记与本地蒙版融合，未选区域保留原图");
                     const updateIds = new Set([...retryTargetIds, ...(structuredBatchRootId ? [structuredBatchRootId] : [])]);
-                    setNodes((current) =>
+                    commitRetryNodes((current) =>
                         current.map((item) =>
                             updateIds.has(item.id)
                                 ? {
@@ -653,7 +680,7 @@ export function useCanvasGenerationRetry({
                 }
 
                 const generationMetadata = buildImageGenerationMetadata(useReferenceImages ? "edit" : "generation", generationConfig, 1, retryImages);
-                setNodes((current) =>
+                commitRetryNodes((current) =>
                     current.map((item) =>
                         item.id === node.id
                             ? { ...item, metadata: { ...item.metadata, prompt: mediaPrompt, ...generationMetadata, ...styleMetadata, ...skillMetadata } }
@@ -679,10 +706,10 @@ export function useCanvasGenerationRetry({
                     },
                 });
             } catch (error) {
-                if (isGenerationCanceled(error)) return;
+                if (isGenerationCanceled(error) || !isCurrent()) return;
                 const failure = canvasGenerationFailureMetadata(error, submittedInput);
                 message?.error?.(failure.errorDetails);
-                setNodes((current) => applyRetryFailureToNodes(current, retryTargetIdSet, completedRetryTargetIds, structuredBatchRootId, failure));
+                commitRetryNodes((current) => applyRetryFailureToNodes(current, retryTargetIdSet, completedRetryTargetIds, structuredBatchRootId, failure));
             } finally {
                 retryTargetIds.forEach((id) => finishGenerationRequest(id, controller));
                 if (structuredBatchRootId && !retryTargetIdSet.has(structuredBatchRootId)) {

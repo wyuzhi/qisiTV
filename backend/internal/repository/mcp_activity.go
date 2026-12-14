@@ -45,8 +45,9 @@ func (r *Repository) RecordMCPCall(call *model.MCPCall, taskIDs []string) error 
 }
 
 func (r *Repository) RecentMCPCalls(userID string) ([]model.MCPCall, error) {
+	readDB := r.reader()
 	calls := []model.MCPCall{}
-	if err := r.db.Where("user_id = ?", userID).Order("created_at DESC, id DESC").Limit(10).Find(&calls).Error; err != nil {
+	if err := readDB.Where("user_id = ?", userID).Order("created_at DESC, id DESC").Limit(10).Find(&calls).Error; err != nil {
 		return nil, err
 	}
 	var taskIDs []string
@@ -64,7 +65,7 @@ func (r *Repository) RecentMCPCalls(userID string) ([]model.MCPCall, error) {
 		Quota    *int64
 	}
 	// A missing receipt for even one attempt makes the whole amount unknown.
-	err := r.db.Raw(`SELECT a.task_id, a.route_run,
+	err := readDB.Raw(`SELECT a.task_id, a.route_run,
  CASE WHEN COUNT(*) = COUNT(s.settled_quota) THEN SUM(s.settled_quota) END AS quota
  FROM route_attempts a JOIN tasks t ON t.id=a.task_id AND t.user_id=?
  LEFT JOIN image_submissions s ON s.attempt_id=a.id AND s.task_id=t.id AND s.user_id=t.user_id

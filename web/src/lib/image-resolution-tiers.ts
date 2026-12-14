@@ -1,4 +1,4 @@
-export type ImageResolutionTier = "0.5k" | "1k" | "1.5k" | "2k" | "3k" | "4k";
+export type ImageResolutionTier = "0.5k" | "1k" | "1.5k" | "2k" | "3k" | "4k" | "8k";
 
 export type ImageResolutionOption = {
     size: string;
@@ -10,7 +10,7 @@ export type ImageResolutionOption = {
 
 export type ImageResolutionChoice = "auto" | ImageResolutionTier;
 
-export const IMAGE_TIER_ORDER: ImageResolutionTier[] = ["0.5k", "1k", "1.5k", "2k", "3k", "4k"];
+export const IMAGE_TIER_ORDER: ImageResolutionTier[] = ["0.5k", "1k", "1.5k", "2k", "3k", "4k", "8k"];
 const tierOrder: ImageResolutionTier[] = IMAGE_TIER_ORDER;
 const ratioOrder = ["1:1", "3:2", "2:3", "4:3", "3:4", "4:5", "5:4", "16:9", "9:16", "2:1", "1:2", "21:9", "9:21", "4:1", "1:4", "8:1", "1:8"];
 
@@ -62,7 +62,7 @@ function parseImageResolutionOption(value: string): ImageResolutionOption | null
     const height = Number(match[2]);
     if (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width <= 0 || height <= 0) return null;
     const pixels = width * height;
-    const tier: ImageResolutionTier | null = pixels <= 2_000_000 ? "1k" : pixels <= 4_300_000 ? "2k" : pixels <= 16_777_216 ? "4k" : null;
+    const tier: ImageResolutionTier | null = pixels <= 2_000_000 ? "1k" : pixels <= 4_300_000 ? "2k" : pixels <= 16_777_216 ? "4k" : pixels <= 75_497_472 ? "8k" : null;
     if (!tier) return null;
     let a = width, b = height;
     while (b) [a, b] = [b, a % b];

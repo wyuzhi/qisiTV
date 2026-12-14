@@ -444,6 +444,20 @@ function classifyUnknown(error: unknown, context: GenerationFailureContext): Cla
         const data = record.data ?? record.body ?? response?.data ?? record.response;
         if (status || data) {
             const classified = classifyHttp(status, data ?? record);
+            if (!classified.fromCode && typeof record.reason === "string" && record.reason.trim() && !isNonAuthoritativeInvalidParamsCode(record.reason)) {
+                const fromReasonCode = categoryFromProviderCode(record.reason);
+                if (fromReasonCode) {
+                    return {
+                        ...classified,
+                        category: fromReasonCode,
+                        providerCode: sanitizeProviderCode(record.reason),
+                        fromCode: true,
+                        reason: undefined,
+                        action: undefined,
+                        retryable: retryableCategory(fromReasonCode) && !classified.uncertain,
+                    };
+                }
+            }
             if (classified.category !== "unknown" || status) return classified;
         }
         const structured = classifyText(stringifyAllowlisted(record));

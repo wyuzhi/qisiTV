@@ -8,23 +8,19 @@ import { useNavigate } from "react-router";
 
 import { canvasAppearanceForTheme, DEFAULT_CANVAS_BACKGROUND_MODE, normalizeCanvasAppearance, type CanvasAppearance } from "@/lib/canvas/canvas-appearance";
 import type { CanvasBackgroundMode } from "@/lib/canvas-theme";
-import { removeCanvasDrawing } from "@/lib/canvas/canvas-drawing-storage";
 import { normalizeCanvasNodeTimestamps } from "@/lib/canvas/canvas-node-timestamps";
 import { isSeedreamLayerOutput, normalizeCanvasMediaNodeSemanticsList } from "@/lib/canvas/canvas-node-semantics";
 import { normalizeWorkflowContainers } from "@/lib/canvas/reusable-workflow-instance";
 import { migrateDirectorCanvas } from "@/lib/canvas/director/director-node-migration";
-import { canvasWorkspaceProjectId, listCanvasWorkspaceProjectCanvases } from "@/lib/canvas/canvas-workspace-project";
 import { carryGenerationRecoveryRestore, hydrateAssistantImages, resetInterruptedGeneration, stampLoadingGenerationRecoveryRestore } from "@/lib/canvas/canvas-project-generation";
 import { listAddedSkills, type Skill } from "@/services/api/skills";
 import { forceOverwriteRemoteCanvasSync, loadCanvasProjectForEditing, subscribeCanvasRefresh } from "@/services/local-workspace-sync";
-import { createWorkspaceCanvasProject, deleteWorkspaceCanvasProjects } from "@/services/workspace-project-repository";
 import { flushCanvasStorePersistence, useCanvasStore, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { hasUnconfirmedCanvasEdits, markCanvasMergeOverlap, scheduleLocalCanvasBackendSync, syncLocalCanvasProjectToBackend } from "@/services/local-workspace-repository";
 import { isCanvasSubmitControlError } from "@/services/canvas-revision-conflict";
 import { useCanvasHistoryStore } from "@/stores/canvas/use-canvas-history-store";
 import { useCanvasThemeStore } from "@/stores/canvas/use-canvas-theme-store";
 import { useSyncProgressStore } from "@/stores/use-sync-progress-store";
-import { readCanvasSyncDrafts } from "@/services/canvas-sync-drafts";
 import { useUserStore } from "@/stores/use-user-store";
 import { isLocalWorkspaceMode } from "@/services/workspace-mode";
 import type { CanvasAssistantSession, CanvasConnection, CanvasNodeData, ViewportTransform } from "@/types/canvas";
@@ -189,7 +185,6 @@ type UseCanvasProjectLifecycleOptions = {
     setProjectLoaded: Dispatch<SetStateAction<boolean>>;
     resetHistory: (snapshot: CanvasHistorySnapshot) => void;
     adoptExternalSnapshot: (overrides: Pick<CanvasHistorySnapshot, "nodes" | "connections">) => void;
-    cleanupAssetImages: (options?: unknown) => void;
     cleanupCanvasFiles: (extra?: unknown) => void;
 };
 
@@ -222,7 +217,6 @@ export function useCanvasProjectLifecycle({
     setProjectLoaded,
     resetHistory,
     adoptExternalSnapshot,
-    cleanupAssetImages,
     cleanupCanvasFiles,
 }: UseCanvasProjectLifecycleOptions) {
     const { message } = App.useApp();
@@ -665,45 +659,13 @@ export function useCanvasProjectLifecycle({
         };
     }, [connectionsRef, localMode, nodesRef, projectId, projectLoaded, updateProject, viewportRef]);
 
-    const createAndOpenCanvas = useCallback(() => {
-        const workspaceProjectId = currentProject ? canvasWorkspaceProjectId(currentProject) : undefined;
-        const domainProjectId = currentProject?.projectId;
-        void createWorkspaceCanvasProject("未命名画布", domainProjectId, undefined, workspaceProjectId)
-            .then(({ id }) => navigate(`/canvas/${id}`))
-            .catch((error) => message.error(error instanceof Error ? `新建画布失败：${error.message}` : "新建画布失败，请稍后重试"));
-    }, [currentProject, message, navigate]);
-
-    const deleteCurrentProject = useCallback(async () => {
-        const siblingCanvases = listCanvasWorkspaceProjectCanvases(useCanvasStore.getState().projects, projectId);
-        const nextCanvas = siblingCanvases.find((canvas) => canvas.id !== projectId);
-        let drawingIds = nodesRef.current.flatMap((node) => node.type === "drawing" && node.metadata?.drawingId ? [node.metadata.drawingId] : []);
-        const drafts = await readCanvasSyncDrafts(projectId);
-        const preserved = new Set(drafts.flatMap((draft) => draft.project.nodes.flatMap((node) => node.metadata?.drawingId ? [node.metadata.drawingId] : [])));
-        drawingIds = drawingIds.filter((id) => !preserved.has(id));
-        await deleteWorkspaceCanvasProjects([projectId]);
-        if (drawingIds.length) {
-            void Promise.all(drawingIds.map((drawingId) => removeCanvasDrawing(projectId, drawingId)))
-                .catch(() => { message.warning("画布已删除，但部分本地绘图缓存清理失败"); });
-        }
-        cleanupAssetImages();
-        navigate(nextCanvas ? `/canvas/${nextCanvas.id}` : "/canvas");
-    }, [cleanupAssetImages, localMode, message, navigate, nodesRef, projectId]);
-
     const renameCurrentProject = useCallback((title: string) => {
         if (!currentProject) return;
-        const rootId = canvasWorkspaceProjectId(currentProject);
-        if (rootId !== projectId && useCanvasStore.getState().openProject(rootId)?.summaryOnly) {
-            void loadCanvasProjectForEditing(rootId)
-                .then((loaded) => {
-                    if (loaded) renameProject(rootId, title);
-                })
-                .catch((error) => {
-                    message.error(error instanceof Error ? error.message : "重命名项目失败");
-                });
-            return;
-        }
-        renameProject(canvasWorkspaceProjectId(currentProject), title);
-    }, [currentProject, message, projectId, renameProject]);
+        const trimmed = title.trim();
+        if (!trimmed || (currentProject.title === trimmed && !currentProject.canvasTitle)) return;
+        renameProject(projectId, trimmed);
+        if (localMode) scheduleLocalCanvasBackendSync(projectId);
+    }, [currentProject, localMode, projectId, renameProject]);
 
     const persistLocalEdits = useCallback(async () => {
         if (!projectLoaded || editorProjectIdRef.current !== projectId) return;
@@ -782,9 +744,7 @@ export function useCanvasProjectLifecycle({
         retryLoad: () => setLoadAttempt((attempt) => attempt + 1),
         addedSkills,
         clearCanvasFiles,
-        createAndOpenCanvas,
         currentProject,
-        deleteCurrentProject,
         renameCurrentProject,
         restoreCanvasProjectVersion,
         saveCanvasProject,

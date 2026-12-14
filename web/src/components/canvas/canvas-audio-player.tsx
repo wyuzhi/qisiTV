@@ -3,7 +3,7 @@ import { AlertCircle, LoaderCircle, Pause, Play } from "lucide-react";
 
 import type { CanvasTheme } from "@/lib/canvas-theme";
 import { useCanvasNodeActions } from "./canvas-node-action-context";
-import { getCanvasAudioPlaybackSnapshot, seekCanvasAudio, stopCanvasAudio, subscribeCanvasAudioNode, toggleCanvasAudio } from "@/services/canvas-audio-playback";
+import { audioSourceIdentity, getCanvasAudioPlaybackSnapshot, resetCanvasAudioNode, seekCanvasAudio, stopCanvasAudio, subscribeCanvasAudioNode, toggleCanvasAudio } from "@/services/canvas-audio-playback";
 import type { CanvasNodeData } from "@/types/canvas";
 
 type CanvasAudioPlayerProps = {
@@ -27,15 +27,27 @@ export function CanvasAudioPlayer({ node, theme }: CanvasAudioPlayerProps) {
         [node.id, node.metadata?.content, node.metadata?.durationMs, node.metadata?.mimeType, node.metadata?.storageKey],
     );
     const waveform = useMemo(() => createStableWaveform(node.id), [node.id]);
+    const sourceIdentity = audioSourceIdentity(source);
+    const snapshotMatchesSource = snapshot.sourceIdentity === sourceIdentity;
     const syncedDurationRef = useRef(0);
-    const durationMs = snapshot.durationMs || node.metadata?.durationMs || 0;
-    const progress = durationMs > 0 ? Math.min(1, Math.max(0, snapshot.currentTimeMs / durationMs)) : 0;
+    const currentTimeMs = snapshotMatchesSource ? snapshot.currentTimeMs : 0;
+    const durationMs = (snapshotMatchesSource ? snapshot.durationMs : 0) || node.metadata?.durationMs || 0;
+    const progress = durationMs > 0 ? Math.min(1, Math.max(0, currentTimeMs / durationMs)) : 0;
 
     useEffect(() => {
-        if (!snapshot.durationMs || snapshot.durationMs === node.metadata?.durationMs || syncedDurationRef.current === snapshot.durationMs) return;
+        if (!snapshotMatchesSource || !snapshot.durationMs || snapshot.durationMs === node.metadata?.durationMs || syncedDurationRef.current === snapshot.durationMs) return;
         syncedDurationRef.current = snapshot.durationMs;
         updateMetadata?.(node.id, { durationMs: snapshot.durationMs });
-    }, [node.id, node.metadata?.durationMs, snapshot.durationMs, updateMetadata]);
+    }, [node.id, node.metadata?.durationMs, snapshot.durationMs, snapshotMatchesSource, updateMetadata]);
+
+    const prevSourceIdentityRef = useRef(sourceIdentity);
+    useEffect(() => {
+        if (prevSourceIdentityRef.current !== sourceIdentity) {
+            prevSourceIdentityRef.current = sourceIdentity;
+            syncedDurationRef.current = 0;
+            resetCanvasAudioNode(node.id);
+        }
+    }, [node.id, sourceIdentity]);
 
     useEffect(() => () => stopCanvasAudio(node.id), [node.id]);
 
@@ -47,9 +59,9 @@ export function CanvasAudioPlayer({ node, theme }: CanvasAudioPlayerProps) {
         seekCanvasAudio(node.id, Number(event.target.value), source);
     };
     const label = node.title || "音频";
-    const isPlaying = snapshot.phase === "playing";
-    const isLoading = snapshot.phase === "loading";
-    const isError = snapshot.phase === "error";
+    const isPlaying = snapshotMatchesSource && snapshot.phase === "playing";
+    const isLoading = snapshotMatchesSource && snapshot.phase === "loading";
+    const isError = snapshotMatchesSource && snapshot.phase === "error";
 
     return (
         <div role="group" aria-label={`${label}播放控件`} className="flex h-full w-full min-w-0 flex-col justify-center gap-2.5 px-4" style={{ color: theme.node.text }}>
@@ -71,14 +83,14 @@ export function CanvasAudioPlayer({ node, theme }: CanvasAudioPlayerProps) {
                 </button>
                 <div className="relative min-w-0 flex-1">
                     <div className="relative mb-1 flex items-center gap-2 text-[var(--fs-label)] tabular-nums" style={{ color: theme.node.muted }}>
-                        <span>{formatAudioTime(snapshot.currentTimeMs)}/{durationMs ? formatAudioTime(durationMs) : "--:--"}</span>
+                        <span>{formatAudioTime(currentTimeMs)}/{durationMs ? formatAudioTime(durationMs) : "--:--"}</span>
                     </div>
                     <input
                         type="range"
                         min={0}
                         max={Math.max(1, durationMs)}
                         step={1}
-                        value={Math.min(Math.max(0, snapshot.currentTimeMs), Math.max(1, durationMs))}
+                        value={Math.min(Math.max(0, currentTimeMs), Math.max(1, durationMs))}
                         aria-label={`${label}播放进度`}
                         className="h-3 w-full cursor-pointer accent-[var(--canvas-accent)]"
                         style={{ accentColor: theme.node.activeStroke }}

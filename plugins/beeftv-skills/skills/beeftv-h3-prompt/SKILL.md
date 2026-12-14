@@ -1,6 +1,6 @@
 ---
 name: beeftv-h3-prompt
-description: 使用 MiniMax H3 / H3 Max 等音视频同出模型在 BeefTV 创作视频时使用。指导英文结构化镜头提示词写作、原生音画同步设计，以及 T2VA / I2VA / FL2VA / L2VA / Ref2VA 五种模式在画布节点中的参数与连线配法。
+description: 使用 MiniMax H3 / H3 Max 等音视频同出模型在 BeefTV 创作视频时使用，指导英文结构化镜头提示词、原生音画同步及 T2VA/I2VA/FL2VA/L2VA/Ref2VA 节点配法。不适合 Seedance、Wan 3.0、Kling 3.0 等其他视频模型或纯剪辑交付。
 ---
 
 # BeefTV H3 音视频提示词与节点配法

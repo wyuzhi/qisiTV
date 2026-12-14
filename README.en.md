@@ -8,7 +8,7 @@
 
 A local-first AI video workspace based on [BeefTV](https://github.com/glanderness/BeefTV). Organize ideas, reference media, generation results and reusable workflows on a freeform canvas.
 
-This web release integrates BeefTV v2.8.5. A paired local engine lets agents focus canvas nodes, organize storyboard references, and edit the timeline.
+This web release integrates BeefTV v2.10.0. A paired local engine lets agents focus canvas nodes, organize storyboard references, and edit the timeline.
 
 ## A complete creative workspace
 
@@ -23,11 +23,13 @@ See the [feature list](docs/content/docs/overview/features.mdx) and [feature par
 
 Open the website to create a canvas. Until you choose a project folder, drafts are saved in this browser. After folder access is granted, each project stores its canvas and media in its own folder. Connect the optional local engine for the creative assistant, workflows or native media tools.
 
+To move browser projects, choose **本机项目文件夹 → 备份到新文件夹** in desktop Chrome or Edge. Pick an empty folder outside the original directory. Copy the complete backup including hidden files. It includes archived and deleted work. Browser drafts and engine data need separate backups. See the [browser workspace guide](docs/content/docs/backend/browser-workspace.mdx) for setup, billing confirmation and external MCP clients including Antigravity.
+
 The engine reuses the upstream workspace, task queue, assistant host and media APIs. Old browser projects require explicit folder migration and authority transfer; two workspaces are never silently merged. Platform installers, model execution and release behavior still require their respective acceptance checks. See the [Web engine contract and validation boundaries](docs/design/web-engine-contract.md).
 
 ## External Agents
 
-On the website's Agent page, choose Codex, WorkBuddy, Claude Desktop / Code, OpenClaw, Hermes, CodeBuddy, Cursor, VS Code or a generic stdio client. Generate a scoped `qisitv` MCP configuration and merge it into the client's existing configuration. The Agent and engine must run on the same computer.
+On the website's Agent page, choose Codex, WorkBuddy, Claude Desktop / Code, OpenClaw, Hermes, Antigravity, CodeBuddy, Cursor, VS Code or a generic stdio client. Generate a scoped `qisitv` MCP configuration and merge it into the client's existing configuration. The Agent and engine must run on the same computer.
 
 `qisitv-connect open` starts and pairs the engine without requiring MCP first. In native engine mode, the older `qisitv-web` MCP is only a startup, pairing and session-discovery helper. Its old canvas tools refuse writes and direct users to the native `qisitv` configuration.
 

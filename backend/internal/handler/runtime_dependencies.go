@@ -18,6 +18,7 @@ import (
 	"qisitv/backend/internal/localmount"
 	"qisitv/backend/internal/model"
 	"qisitv/backend/internal/modelcatalog"
+	"qisitv/backend/internal/storagecleanup"
 	localtask "qisitv/backend/internal/task"
 	"qisitv/backend/internal/textreplay"
 	"qisitv/backend/internal/websearch"
@@ -59,14 +60,15 @@ type RuntimeDependencies struct {
 	Generation         localapp.GenerationPort
 	Conversations      *conversation.Service
 	// TextReplay is the archive owned by the runtime; legacy callers use its app facade.
-	TextReplay  textreplay.API
-	BeefTV      *beeftv.Service
+	TextReplay        textreplay.API
+	BeefTV            *beeftv.Service
+	StorageCleanup    *storagecleanup.Service
 	WebSearch         *websearch.Service
 	WorkspaceSettings *workspacesettings.Service
 	Eagle             *eagle.Client
-	LocalMounts *localmount.Service
-	Diagnostics *diagnostics.Service
-	Appearance  *appearance.Service
+	LocalMounts       *localmount.Service
+	Diagnostics       *diagnostics.Service
+	Appearance        *appearance.Service
 	// AssistantHost is the per-runtime supervisor for the built-in agent-host child.
 	// Separate runtimes must not share this value.
 	AssistantHost *assistantruntime.Host

@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	managedSubtitleMaxBytes       int64 = 2 << 20
-	managedGlossaryMaxPairs             = 20
-	managedGlossaryMaxTermRunes         = 50
+	managedSubtitleMaxBytes     int64 = 2 << 20
+	managedGlossaryMaxPairs           = 20
+	managedGlossaryMaxTermRunes       = 50
 )
 
 // validateVideoTranslationAdmission enforces admission invariants before queuing
@@ -89,7 +89,7 @@ func runManagedVideoTranslationTask(ctx context.Context, client *beeftv.MediaCli
 		return nil, RequestPreparationError{Cause: PreparationUserError{
 			Category: CategoryInvalidParams,
 			Reason:   "当前模型不支持视频翻译配音",
-			Action:   "请先在官方算力中启用视频翻译模型后重试",
+			Action:   "请在模型设置中启用支持视频翻译配音的渠道模型后重试",
 		}}
 	}
 	if len(input.ReferenceVideos) != 1 {

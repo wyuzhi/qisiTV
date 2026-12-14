@@ -1,10 +1,12 @@
 import { beforeEach, expect, mock, test } from "bun:test";
-import type { CanvasProject } from "../src/stores/canvas/use-canvas-store";
+import type { CanvasFolder, CanvasProject } from "../src/stores/canvas/use-canvas-store";
 import type { ProjectFolderState } from "../src/services/browser-project-folder";
 
 let scope = "browser-test";
 let browser = true;
 let projects: CanvasProject[] = [];
+let folders: CanvasFolder[] = [];
+let preserve = async (_project: CanvasProject) => {};
 let flushes = 0;
 let flush = async () => {};
 let history: CanvasProject[] = [];
@@ -12,17 +14,20 @@ let deletionRevision: number | undefined;
 let restoredFromFolder: { id: string; revision: number } | undefined;
 let folder: ProjectFolderState;
 let initialize = async () => folder;
+let ready = async () => {};
+let restoreProjects = async (): Promise<CanvasProject[]> => [];
 let write = async (_project: CanvasProject, _options?: { deleted?: boolean }) => ({ revision: 7, directoryName: "qisitv-test" });
 const writes: Array<{ project: CanvasProject; deleted?: boolean }> = [];
 const progress = new Map<string, Record<string, unknown>>();
 const state = () => ({
-    projects,
+    projects, folders, replaceFolders: (next: CanvasFolder[]) => { folders = next; },
     restoreProject: (project: CanvasProject) => { projects = [project, ...projects]; },
     setProjectsArchived: (ids: string[], archivedAt: string | null) => { projects = projects.map(p => ids.includes(p.id) ? { ...p, archivedAt: archivedAt ?? undefined } : p); },
     openProject: (id: string) => projects.find(project => project.id === id),
     deleteProjects: (ids: string[]) => { projects = projects.filter(project => !ids.includes(project.id)); },
 });
 mock.module("@/lib/user-scope", () => ({ getActiveUserScope: () => scope }));
+mock.module("@/services/canvas-sync-drafts", () => ({ preserveCanvasSyncDraft: (project: CanvasProject) => preserve(project) }));
 mock.module("@/services/browser-workspace", () => ({ isBrowserWorkspace: () => browser }));
 mock.module("@/services/browser-project-folder", () => ({
     getProjectFolderState: () => folder,
@@ -33,7 +38,8 @@ mock.module("@/services/browser-project-folder", () => ({
         if (!folder.ready || !folder.projectDirectories[id]) throw new Error("请重新选择原项目目录");
         return { ...project(id), revision: revision + 1 };
     },
-    restoreFolderProjects: async () => [],
+    restoreFolderProjects: () => restoreProjects(),
+    ensureFolderReady: () => ready(),
     pickProjectRoot: async () => [],
 }));
 mock.module("@/stores/canvas/use-canvas-store", () => ({
@@ -50,6 +56,7 @@ const project = (id: string) => ({ id, title: "网页草稿", nodes: [], connect
 
 beforeEach(() => {
     scope = "browser-test"; browser = true; projects = []; flushes = 0; history = []; writes.length = 0; progress.clear();
+    folders = []; preserve = async () => {}; ready = async () => {}; restoreProjects = async () => [];
     deletionRevision = undefined; restoredFromFolder = undefined;
     flush = async () => {};
     folder = { supported: false, ready: false, status: "unsupported", rootName: "", projectDirectories: {}, deletedProjectIds: [] };
@@ -97,11 +104,16 @@ test("a canvas is usable without directory support and reports only browser pers
 test("a real directory acknowledgement advances revision without overwriting newer live edits", async () => {
     projects = [project("folder")];
     folder = { ...folder, supported: true, ready: true, status: "ready", rootName: "Projects" };
-    write = async () => { projects = [{ ...projects[0], title: "保存时继续编辑" }]; return { revision: 7, directoryName: "qisitv-folder" }; };
+    write = async (snapshot) => {
+        if (writes.length === 1) projects = [{ ...projects[0], title: "保存时继续编辑" }];
+        else expect(progress.get("browser-test\0folder")?.phase).toBe("saving");
+        return { revision: (snapshot.revision ?? 0) + 1, directoryName: "qisitv-folder" };
+    };
     await persistBrowserCanvas("folder");
-    expect(projects[0]).toMatchObject({ title: "保存时继续编辑", revision: 7 });
-    expect(writes).toHaveLength(1);
-    expect(flushes).toBe(2);
+    expect(projects[0]).toMatchObject({ title: "保存时继续编辑", revision: 2 });
+    expect(writes).toHaveLength(2);
+    expect(writes[1].project.title).toBe("保存时继续编辑");
+    expect(flushes).toBe(4);
     expect(progress.get("browser-test\0folder")).toMatchObject({ phase: "done", storageTarget: "project-folder" });
 });
 
@@ -243,4 +255,54 @@ test("disk recovery uses the confirmed tombstone and understands older receipts"
     folder = { ...folder, projectDirectories: {} };
     await expect(restoreDeletedBrowserCanvas(receipt)).rejects.toThrow("原项目目录");
     expect(projects).toHaveLength(0);
+});
+
+test("one revoked file never prevents reporting persistence for remaining drafts", async () => {
+    projects = [project("bound"), { ...project("draft"), browserDraftOnly: true }, project("other")];
+    folder = { ...folder, supported: true, rootName: "A", status: "permission-required" };
+    await expect(hydrateBrowserCanvases()).rejects.toThrow("权限");
+    expect(progress.get("browser-test\0draft")).toMatchObject({ phase: "done", storageTarget: "browser-cache" });
+    for (const id of ["bound", "other"]) expect(progress.get("browser-test\0" + id)?.phase).toBe("error");
+});
+
+test("directory merge keeps newer changes while waiting for local draft preservation", async () => {
+    const { mergeBrowserFolderProjects } = await import("../src/services/browser-folder-workspace");
+    projects = [project("a"), project("removed")];
+    const at = new Date().toISOString();
+    const group = { id: "film", name: "副本上的片名", createdAt: at, updatedAt: at };
+    folder = { ...folder, ready: true, rootName: "A", projectGroups: [group] };
+    folders = [{ ...group, id: "unrelated" }];
+    preserve = async () => {
+        projects = [{ ...project("a"), revision: 8, title: "继续编辑", folderId: group.id }, { ...project("new"), revision: 1 }];
+    };
+    await mergeBrowserFolderProjects([{ ...project("a"), title: "磁盘", revision: 7 }, project("removed")]);
+    expect(projects.map(item => item.id)).toEqual(["a", "new"]);
+    expect(projects[0]).toMatchObject({ revision: 8, title: "继续编辑" });
+    expect(folders).toEqual([group]);
+    expect(progress.has("browser-test\0a")).toBe(false);
+});
+
+test("new canvas waits for the active directory scan without reporting revoked access", async () => {
+    folder = { ...folder, supported: true, status: "scanning", rootName: "A" };
+    projects = [project("new")];
+    ready = async () => {
+        expect(writes).toHaveLength(0);
+        folder = { ...folder, status: "ready", ready: true };
+    };
+    await persistBrowserCanvas("new");
+    expect(writes).toHaveLength(1);
+    expect(progress.get("browser-test\0new")).toMatchObject({ phase: "done", storageTarget: "project-folder" });
+});
+
+test("scanning an older library cannot discard a new disk-bound canvas during navigation", async () => {
+    folder = { ...folder, supported: true, status: "ready", ready: true, rootName: "A" };
+    restoreProjects = async () => {
+        projects = [project("new")];
+        await persistBrowserCanvas("new");
+        return [project("old")];
+    };
+    await hydrateBrowserCanvases();
+    expect(projects.map(p => p.id)).toEqual(["old", "new"]);
+    expect(readBrowserCanvas("new")?.revision).toBe(7);
+    expect(readBrowserCanvas("new")?.browserDraftOnly).toBeUndefined();
 });

@@ -20,8 +20,18 @@ func (r *Repository) assistantTurnDB(tx *gorm.DB) *gorm.DB {
 	return r.db
 }
 
+func (r *Repository) assistantTurnReadDB(tx *gorm.DB) *gorm.DB {
+	if tx != nil {
+		return tx
+	}
+	if r == nil {
+		return nil
+	}
+	return r.reader()
+}
+
 func (r *Repository) AssistantTurnByID(tx *gorm.DB, turnID string) (*model.AssistantTurn, error) {
-	db := r.assistantTurnDB(tx)
+	db := r.assistantTurnReadDB(tx)
 	if db == nil {
 		return nil, errors.New("助手回合存储不可用")
 	}
@@ -70,7 +80,7 @@ func (r *Repository) CompactAssistantTurnDocuments(tx *gorm.DB, turnIDs []string
 }
 
 func (r *Repository) ListPrunableAssistantTurns(tx *gorm.DB, retain int) ([]string, error) {
-	db := r.assistantTurnDB(tx)
+	db := r.assistantTurnReadDB(tx)
 	if db == nil {
 		return nil, errors.New("助手回合存储不可用")
 	}
@@ -97,7 +107,7 @@ func (r *Repository) ListPrunableAssistantTurns(tx *gorm.DB, retain int) ([]stri
 }
 
 func (r *Repository) CountAgentOpReceiptsByTurn(tx *gorm.DB, turnID string) (int64, error) {
-	db := r.assistantTurnDB(tx)
+	db := r.assistantTurnReadDB(tx)
 	if db == nil {
 		return 0, errors.New("助手操作回执不可用")
 	}
@@ -107,7 +117,7 @@ func (r *Repository) CountAgentOpReceiptsByTurn(tx *gorm.DB, turnID string) (int
 }
 
 func (r *Repository) SucceededAgentOpsByTurn(tx *gorm.DB, userID, turnID string) ([]model.AgentOpRecord, error) {
-	db := r.assistantTurnDB(tx)
+	db := r.assistantTurnReadDB(tx)
 	if db == nil {
 		return nil, errors.New("助手操作回执不可用")
 	}
@@ -117,7 +127,7 @@ func (r *Repository) SucceededAgentOpsByTurn(tx *gorm.DB, userID, turnID string)
 }
 
 func (r *Repository) AgentOpsByIDs(tx *gorm.DB, userID string, ids []string) ([]model.AgentOpRecord, error) {
-	db := r.assistantTurnDB(tx)
+	db := r.assistantTurnReadDB(tx)
 	if db == nil {
 		return nil, errors.New("助手操作回执不可用")
 	}

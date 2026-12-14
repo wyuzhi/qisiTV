@@ -85,7 +85,7 @@ func attachSmartEraseSubtitles(ctx context.Context, client *beeftv.MediaClient, 
 		setResultSubtitlesMetadata(result, normalized)
 		return
 	}
-	if client == nil || strings.TrimSpace(providerTaskID) == "" {
+	if client == nil || !IsOfficialManagedMediaConfig(ctx, input.Config) || strings.TrimSpace(providerTaskID) == "" {
 		return
 	}
 	subCtx, cancel := context.WithTimeout(WithRequestKind(ctx, "poll"), 10*time.Second)

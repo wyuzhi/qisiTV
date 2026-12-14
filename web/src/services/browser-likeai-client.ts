@@ -1,3 +1,4 @@
+import { qisiVideoModel } from "@/lib/qisi-video";
 import type { ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
 import type { BackendGenerationResult } from "@/services/api/generation-task";
 import { LIKEAI_SECURE_TRANSPORT_MESSAGE, LIKEAI_SECURE_TRANSPORT_PAUSED, isOfficialLikeAI, isQisiAPI, likeAIService, OFFICIAL_LIKEAI_BASE_URL } from "@/lib/likeai-service";
@@ -47,24 +48,26 @@ export function likeAIInput(value: unknown): LikeAIInput {
 
 function validateQisiInput(input: LikeAIInput) {
     const model = input.config.model;
-    if ((input.mode !== "image" || model !== "doubao_seedream_4_5") && (input.mode !== "video" || model !== "doubao_seedance_2_5")) throw new Error("qisi API 当前仅开放 Seedream 4.5 图片和 Seedance 2.5 视频，请重新拉取模型");
+    const video = qisiVideoModel(model);
+    if ((input.mode !== "image" || model !== "doubao_seedream_4_5") && (input.mode !== "video" || (model !== "doubao_seedance_2_5" && !video))) throw new Error("qisi API 暂不支持这个模型，请重新拉取模型目录");
     if (input.referenceVideos?.length || input.referenceAudios?.length) throw new Error("qisi API 当前不支持视频或音频参考素材");
     if (input.config.systemPrompt) throw new Error("qisi API 当前不支持独立系统提示词，请放入创作提示词");
-    if (!input.prompt.trim() || input.prompt.length > 20000) throw new Error("qisi API 提示词须为 1 至 20000 个字符");
+    if (!input.prompt.trim() || Array.from(input.prompt).length > 20000) throw new Error("qisi API 提示词须为 1 至 20000 个字符");
     const options = objectRecord(objectRecord(input.metadata?.providerOptions)[`likeai-${input.mode}`]);
     if (Object.keys(options).some((key) => !["resolution", "duration", "kwargs"].includes(key))) throw new Error("qisi API 不支持自定义请求字段，请使用画布提供的参数");
     const kwargs = objectRecord(options.kwargs);
     if (options.kwargs !== undefined && (!options.kwargs || typeof options.kwargs !== "object" || Array.isArray(options.kwargs))) throw new Error("扩展参数格式无效");
     if (Object.keys(kwargs).some((key) => input.mode !== "video" || key !== "generate_audio")) throw new Error("qisi API 不支持这些扩展参数");
     if (kwargs.generate_audio !== undefined && typeof kwargs.generate_audio !== "boolean") throw new Error("生成音频参数必须为布尔值");
-    if ((input.referenceImages?.length || 0) > (input.mode === "video" ? 30 : 10)) throw new Error("qisi API 参考图片数量超过模型限制");
+    if ((input.referenceImages?.length || 0) > (video ? 9 : input.mode === "video" ? 30 : 10)) throw new Error("qisi API 参考图片数量超过模型限制");
     const resolution = likeAIResolution(options.resolution || (input.mode === "video" ? input.config.vquality : input.config.quality), input.mode === "video" ? "720p" : "1080p");
-    if (!(input.mode === "video" ? ["480p", "720p"] : ["1080p", "1440p", "2160p"]).includes(String(resolution))) throw new Error("qisi API 不支持所选分辨率");
+    if (!(video?.resolutions ?? (input.mode === "video" ? ["480p", "720p"] : ["1080p", "1440p", "2160p"])).includes(String(resolution))) throw new Error("qisi API 不支持所选分辨率");
     const ratio = String(input.config.size || (input.mode === "video" ? "adaptive" : "1:1"));
     if (!(input.mode === "video" ? ["adaptive", "21:9", "16:9", "9:16", "4:3", "3:4", "1:1"] : ["adaptive", "21:9", "16:9", "9:16", "4:3", "3:4", "1:1", "3:2", "2:3"]).includes(ratio)) throw new Error("qisi API 不支持所选画幅");
     if (input.mode === "video") {
-        const duration = options.duration ?? Number(input.config.videoSeconds || 5);
-        if (!Number.isInteger(duration) || Number(duration) < 4 || Number(duration) > 30) throw new Error("qisi API 视频时长须为 4 至 30 秒的整数，不支持自动时长");
+        const duration = options.duration ?? Number(input.config.videoSeconds ?? (video ? 4 : 5));
+        const maxSeconds = video?.maxSeconds ?? 30;
+        if (!Number.isInteger(duration) || Number(duration) < 4 || Number(duration) > maxSeconds) throw new Error(`qisi API 视频时长须为 4 至 ${maxSeconds} 秒的整数，不支持自动时长`);
         const roles = (input.referenceImages || []).map((image) => likeAIImageRole(input, image));
         if (roles.includes("first_frame") && roles.includes("reference_image")) throw new Error("qisi API 首尾帧模式不能与参考图模式混用");
     } else if (options.duration !== undefined) throw new Error("图片生成不能设置视频时长");
@@ -96,6 +99,7 @@ export function validateLikeAIReferences(input: LikeAIInput) {
 }
 
 export function buildLikeAICreateBody(input: LikeAIInput): Record<string, unknown> {
+    if (qisiVideoModel(input.config.model)) throw new Error("生成该视频须先确认 qisi API 报价");
     if (isQisiAPI(input.config.baseUrl)) validateQisiInput(input);
     validateLikeAIReferences(input);
     const config = input.config;
@@ -167,8 +171,9 @@ export async function browserLikeAIRequest(path: string, apiKey: string, init: R
     return body;
 }
 
-export async function fetchBrowserLikeAIModels(apiKey: string, baseUrl = OFFICIAL_LIKEAI_BASE_URL) {
-    const body = await browserLikeAIRequest("/task/models", apiKey, {}, globalThis.fetch, baseUrl);
+export async function fetchBrowserLikeAIModels(apiKey: string, baseUrl = OFFICIAL_LIKEAI_BASE_URL, signal?: AbortSignal) {
+    const timeout = AbortSignal.timeout(isQisiAPI(baseUrl) ? 90_000 : 30_000);
+    const body = await browserLikeAIRequest("/task/models", apiKey, { signal: signal ? AbortSignal.any([signal, timeout]) : timeout }, globalThis.fetch, baseUrl);
     const models = objectRecord(body.data).models;
     if (!Array.isArray(models)) throw new Error("LikeAI 模型目录格式无效");
     const catalog = new Map<string, ChannelModelCatalogItem>();
@@ -177,29 +182,58 @@ export async function fetchBrowserLikeAIModels(apiKey: string, baseUrl = OFFICIA
         const kind = item.type === "chat" ? "text" : String(item.type);
         const id = typeof item.api_name === "string" ? item.api_name.trim() : "";
         if (!id || !["image", "video", "text", "audio"].includes(kind)) continue;
-        if (isQisiAPI(baseUrl) && !((id === "doubao_seedance_2_5" && kind === "video") || (id === "doubao_seedream_4_5" && kind === "image"))) continue;
-        catalog.set(id, { id, displayName: id, modelType: kind as LikeAIMode, supportedEndpointTypes: [`likeai-${kind}`], ...(kind === "video" ? { defaultParameters: { resolution: "720p", durationSeconds: "5" } } : kind === "image" ? { defaultParameters: { resolution: "1080p" } } : {}) });
+        const video = isQisiAPI(baseUrl) ? qisiVideoModel(id) : undefined;
+        if (isQisiAPI(baseUrl) && !(((id === "doubao_seedance_2_5" || video) && kind === "video") || (id === "doubao_seedream_4_5" && kind === "image"))) continue;
+        catalog.set(id, { id, displayName: video?.title ?? id, modelType: kind as LikeAIMode, supportedEndpointTypes: [`likeai-${kind}`], ...(kind === "video" ? { defaultParameters: { resolution: video ? "480p" : "720p", durationSeconds: video ? "4" : "5" } } : kind === "image" ? { defaultParameters: { resolution: "1080p" } } : {}) });
     }
     const sorted = [...catalog.values()].sort((a, b) => a.id.localeCompare(b.id));
     return { models: sorted.map((item) => item.id), catalog: sorted };
 }
 
-export function parseLikeAIResponse(body: Record<string, unknown>, mode: LikeAIMode) {
+/** The provider receipt is authoritative even if the subsequent media payload is incomplete. */
+export function parseLikeAIReceipt(body: Record<string, unknown>) {
     if (body.code !== 200) throw new Error("LikeAI 任务响应未成功");
     const data = objectRecord(body.data);
     const rawStatus = String(data.status || "queued");
     const statuses = { queued: "queued", running: "running", completed: "succeeded", failed: "failed", cancelled: "cancelled" } as const;
+    if (!Object.hasOwn(statuses, rawStatus)) throw new Error("LikeAI 返回未知任务状态");
     const status = statuses[rawStatus as keyof typeof statuses];
-    if (!status) throw new Error("LikeAI 返回未知任务状态");
     const taskId = typeof data.task_id === "string" ? data.task_id : "";
-    if (taskId && !/^[A-Za-z0-9_-]+$/.test(taskId)) throw new Error("LikeAI 任务标识无效");
+    if (data.task_id !== undefined && !/^[A-Za-z0-9_-]{1,256}$/.test(taskId)) throw new Error("LikeAI 任务标识无效");
+    return { taskId, status };
+}
+
+/** Provider errors can contain signed URLs, prompts and credentials. Only display known categories. */
+export function safeProviderFailure(body: Record<string, unknown>): string | undefined {
+    const data = objectRecord(body.data);
+    const detail = [data.error_message, data.error_msg, data.fail_reason, data.message, data.msg, data.error, data.reason,
+        objectRecord(data.error).message, objectRecord(data.result).error, body.message, body.msg, body.error]
+        .filter((value): value is string => typeof value === "string").map(value => value.slice(0, 1024)).join("\n");
+    if (/参考图(?:片)?(?:的)?(?:宽高|长宽)?比|aspect.?ratio|比例(?:不支持|不符合|错误)/i.test(detail)) return "参考图比例不支持，请检查图片宽高比和模型要求。";
+    if (/分辨率|尺寸不|resolution|image dimensions/i.test(detail)) return "素材尺寸或分辨率不符合模型要求，请检查宽高和输出规格。";
+    if (/时长|duration/i.test(detail)) return "视频或音频时长不符合模型要求，请检查素材和生成时长。";
+    if (/余额不足|额度不足|insufficient (credit|balance|quota)/i.test(detail)) return "服务账户余额或可用额度不足，请核对原订单与账户额度。";
+    if (/审核|敏感内容|内容安全|moderation|content.?policy/i.test(detail)) return "内容未通过服务方审核，请检查提示词和参考素材。";
+    if (/图片格式|文件格式|unsupported (file|image|media) (type|format)/i.test(detail)) return "素材格式不受支持，请检查图片或视频格式。";
+}
+
+export class LikeAIResultError extends Error {}
+
+export function parseLikeAIResponse(body: Record<string, unknown>, mode: LikeAIMode) {
+    const { taskId, status } = parseLikeAIReceipt(body);
+    if (status !== "succeeded") return { taskId, status, result: { mode } as BackendGenerationResult };
+    const data = objectRecord(body.data);
     const source = objectRecord(data.result);
     const media = (value: unknown) => {
         if (value === undefined) return [];
-        if (!Array.isArray(value)) throw new Error("LikeAI 媒体结果格式无效");
+        if (!Array.isArray(value)) throw new LikeAIResultError("媒体结果格式无效");
         return value.map((item) => {
             const url = typeof item === "string" ? item : String(objectRecord(item).url || "");
-            if (!/^https:\/\//i.test(url)) throw new Error("LikeAI 未返回有效 HTTPS 媒体地址");
+            let parsed: URL | undefined;
+            try { parsed = new URL(url); } catch { /* unsupported response */ }
+            if (!/^https:\/\//i.test(url) || !parsed?.hostname || parsed.username || parsed.password) {
+                throw new LikeAIResultError("未返回有效 HTTPS 媒体地址");
+            }
             return { dataUrl: url, url };
         });
     };
@@ -207,7 +241,7 @@ export function parseLikeAIResponse(body: Record<string, unknown>, mode: LikeAIM
     const videos = media(source.videos);
     const audios = media(source.audios);
     const result: BackendGenerationResult = { mode, ...(images.length ? { images } : {}), ...(videos[0] ? { video: videos[0] } : {}), ...(audios[0] ? { audio: audios[0] } : {}), ...(typeof source.text === "string" ? { text: source.text } : {}) };
-    if (status === "succeeded" && ((mode === "image" && !images.length) || (mode === "video" && !videos.length) || (mode === "audio" && !audios.length) || (mode === "text" && typeof source.text !== "string"))) throw new Error("LikeAI 任务已完成但未返回所需结果");
-    if (videos.length > 1 || audios.length > 1) throw new Error("当前画布不支持单任务多个视频或音频输出，请将批量参数设为 1");
+    if ((mode === "image" && !images.length) || (mode === "video" && !videos.length) || (mode === "audio" && !audios.length) || (mode === "text" && (typeof source.text !== "string" || !source.text.trim()))) throw new LikeAIResultError("未返回所需结果");
+    if (videos.length > 1 || audios.length > 1) throw new LikeAIResultError("返回了多个视频或音频，请在服务方查看完整结果");
     return { taskId, status, result };
 }

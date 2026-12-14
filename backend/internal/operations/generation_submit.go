@@ -636,11 +636,13 @@ func GenerationTargetsForUser(domain Domain, userID string, doc map[string]any, 
 			return nil, PreconditionFailed("generation_model_unavailable", "素材模型暂不可用，请重新选择", nil)
 		}
 		prompt := effectiveGenerationPrompt(meta)
-		if prompt == "" {
+		isVideoTranslation := kind == "video" && isVideoTranslationTarget(choice.ModelKey, meta)
+		isAudioStemSeparation := kind == "audio" && isAudioStemSeparationTarget(choice.ModelKey, meta)
+		if prompt == "" && !isVideoTranslation && !isAudioStemSeparation {
 			return nil, InvalidArg("missing_prompt", "制作素材缺少提示词或旁白文本")
 		}
 		parameters := map[string]string{}
-		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "videoWebSearch", "videoScenePreset", "audioVoice", "audioFormat", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
+		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seconds", "vquality", "generateAudio", "watermark", "videoWebSearch", "videoScenePreset", "audioVoice", "audioEmotion", "audioFormat", "audioSampleRate", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "audioRefText", "audioLanguage", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
 			if v, ok := meta[key]; ok && v != nil {
 				text := fmt.Sprint(v)
 				if key == "videoScenePreset" {
@@ -665,16 +667,19 @@ func GenerationTargetsForUser(domain Domain, userID string, doc map[string]any, 
 				}
 				maxImages, _ := strconv.Atoi(parameters["seedreamMaxImages"])
 				modern := family == "5.5" || family == "pro" || family == "flash"
-				if parameters["seedreamMode"] == "layers" || (!modern && maxImages > 1) {
-					return nil, InvalidArg("production_seedream_multiple_outputs", "整片制作暂不支持 Seedream 图层拆分或组图。请先在画布生成图片，再用已有图片继续制作。")
+				if (!modern && parameters["seedreamMode"] == "layers") || (!modern && maxImages > 1) {
+					return nil, InvalidArg("production_seedream_multiple_outputs", "当前 Seedream 型号暂不支持图层拆分或组图，请改用 Seedream 5.5 / 5.0 Pro / 5.0 Flash 或单张出图。")
 				}
 			}
 			if err := validateModelGenerationParameters(domain, kind, choice.ModelKey, parameters); err != nil {
 				return nil, err
 			}
 		}
+		if kind == "audio" {
+			sanitizeAudioParametersForModel(domain, choice.ModelKey, parameters)
+		}
 		var metadata map[string]any
-		for _, key := range []string{"videoEditOperation", "videoOperation", "videoMiddleFrameTime", "videoReferenceOrder", "videoH3Options", "videoScenePreset", "returnLastFrame", "providerOptions"} {
+		for _, key := range []string{"videoEditOperation", "videoOperation", "videoMiddleFrameTime", "videoReferenceOrder", "videoH3Options", "videoScenePreset", "returnLastFrame", "providerOptions", "audioOperation"} {
 			if value, ok := meta[key]; ok && value != nil {
 				if key == "videoScenePreset" {
 					preset := strings.ToLower(strings.TrimSpace(fmt.Sprint(value)))
@@ -687,6 +692,50 @@ func GenerationTargetsForUser(domain Domain, userID string, doc map[string]any, 
 					metadata = map[string]any{}
 				}
 				metadata[key] = value
+			}
+		}
+		if isVideoTranslation {
+			if metadata == nil {
+				metadata = map[string]any{}
+			}
+			metadata["videoOperation"] = "video_translation"
+			targetLang := strings.TrimSpace(firstNonEmptyMetaString(meta, "videoTranslationTargetLanguage", "targetLanguage"))
+			if targetLang == "" {
+				return nil, InvalidArg("invalid_parameter", "视频翻译必须指定目标语言（videoTranslationTargetLanguage）")
+			}
+			metadata["targetLanguage"] = targetLang
+			if enh := strings.TrimSpace(firstNonEmptyMetaString(meta, "videoTranslationDialogueEnhancement", "dialogueEnhancement")); enh != "" {
+				metadata["dialogueEnhancement"] = enh
+			}
+			subText := strings.TrimSpace(firstNonEmptyMetaString(meta, "videoTranslationSubtitleText", "subtitleText"))
+			rawGloss := meta["videoTranslationGlossaries"]
+			if rawGloss == nil {
+				rawGloss = meta["glossaries"]
+			}
+			glossItems, _ := rawGloss.([]any)
+			if subText != "" && len(glossItems) > 0 {
+				return nil, InvalidArg("invalid_parameter", "自定义字幕与术语表不能同时使用")
+			}
+			if subText != "" {
+				metadata["subtitleText"] = subText
+			}
+			if len(glossItems) > 0 {
+				metadata["glossaries"] = glossItems
+			}
+		}
+		if kind == "audio" {
+			existingOp := strings.TrimSpace(dependencyString(metadata, "audioOperation"))
+			lowerModel := strings.ToLower(choice.ModelKey)
+			if isAudioStemSeparation && existingOp == "" {
+				if metadata == nil {
+					metadata = map[string]any{}
+				}
+				metadata["audioOperation"] = "stem_separation"
+			} else if (strings.Contains(lowerModel, "video-dubbing") || strings.Contains(lowerModel, "video_dubbing")) && existingOp == "" {
+				if metadata == nil {
+					metadata = map[string]any{}
+				}
+				metadata["audioOperation"] = "video_dubbing"
 			}
 		}
 		if count := parameters["count"]; count != "" && count != "1" {
@@ -704,7 +753,23 @@ func GenerationTargetsForUser(domain Domain, userID string, doc map[string]any, 
 		if err := validateTargetProviderAssets(domain, choice.ModelKey, orderedRefs, nodes, externalAssets); err != nil {
 			return nil, err
 		}
-		if kind == "video" {
+		if kind == "image" && strings.EqualFold(strings.TrimSpace(parameters["seedreamMode"]), "layers") {
+			imgRefCount := 0
+			for _, refID := range orderedRefs {
+				if refNode := nodes[refID]; refNode != nil && nodeGenerationKind(refNode) == "image" {
+					imgRefCount++
+				}
+			}
+			for _, ext := range externalAssets {
+				if strings.EqualFold(strings.TrimSpace(ext.Kind), "image") {
+					imgRefCount++
+				}
+			}
+			if imgRefCount != 1 {
+				return nil, InvalidArg("production_seedream_layers_requires_source_image", "Seedream 图层拆分模式（layers）需要先连入 1 张源图（不能无图直接拆层）；请先生成或上传 1 张原图并连线到此节点。")
+			}
+		}
+		if kind == "video" && !isVideoTranslation {
 			var reconcileErr error
 			metadata, reconcileErr = reconcileCanvasVideoTarget(domain, choice.ModelKey, orderedRefs, externalAssets, graph, meta, parameters, metadata)
 			if reconcileErr != nil {
@@ -715,6 +780,32 @@ func GenerationTargetsForUser(domain Domain, userID string, doc map[string]any, 
 		targets = append(targets, GenerationTarget{NodeID: id, Title: dependencyString(n, "title"), Kind: kind, ModelKey: choice.ModelKey, Prompt: prompt, Parameters: parameters, Metadata: metadata, ReferenceNodeIDs: refs, ExternalAssets: externalAssets, BoundEntityVersions: boundVersions})
 	}
 	return targets, nil
+}
+
+func isVideoTranslationTarget(modelKey string, meta map[string]any) bool {
+	if strings.EqualFold(strings.TrimSpace(dependencyString(meta, "videoEditOperation")), "video_translation") ||
+		strings.EqualFold(strings.TrimSpace(dependencyString(meta, "videoOperation")), "video_translation") {
+		return true
+	}
+	lower := strings.ToLower(strings.TrimSpace(modelKey))
+	return strings.Contains(lower, "video-translation") || strings.Contains(lower, "video_translation")
+}
+
+func isAudioStemSeparationTarget(modelKey string, meta map[string]any) bool {
+	if strings.EqualFold(strings.TrimSpace(dependencyString(meta, "audioOperation")), "stem_separation") {
+		return true
+	}
+	lower := strings.ToLower(strings.TrimSpace(modelKey))
+	return strings.Contains(lower, "stem-separation") || strings.Contains(lower, "stem_separation")
+}
+
+func firstNonEmptyMetaString(meta map[string]any, keys ...string) string {
+	for _, key := range keys {
+		if val := strings.TrimSpace(dependencyString(meta, key)); val != "" {
+			return val
+		}
+	}
+	return ""
 }
 
 func uniqueOrderedIDs(ids []string) []string {

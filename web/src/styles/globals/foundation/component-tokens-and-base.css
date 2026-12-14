@@ -261,29 +261,3 @@
         }
     }
 }
-
-.prompt-code-editor {
-    display: block;
-    width: 100%;
-    height: 100%;
-    min-height: 0;
-    padding: var(--space-3);
-    border: 0;
-    background: var(--workspace-surface-strong);
-    color: var(--foreground);
-    caret-color: var(--foreground);
-    font-family: var(--font-mono);
-    font-size: var(--fs-caption);
-    line-height: 1.65;
-    overflow: auto;
-    overflow-wrap: anywhere;
-}
-
-.prompt-code-editor:focus {
-    outline: 2px solid color-mix(in srgb, var(--workspace-accent) 42%, transparent);
-    outline-offset: -2px;
-}
-
-.prompt-code-editor::selection {
-    background: color-mix(in srgb, var(--workspace-accent) 24%, transparent);
-}

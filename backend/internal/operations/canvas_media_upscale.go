@@ -33,7 +33,7 @@ func registerCanvasMediaUpscaleOp(r *Registry) {
 		AssistantCanvas:   true,
 		ID:                "canvas.media.upscale",
 		Category:          "media",
-		Summary:           "对画布上的图片或视频节点执行官方 AI 画质超分（支持 estimateOnly: true 免费询价预览；正式提交走统一花费确认与预算包，创建并绑定新结果节点）",
+		Summary:           "对画布上的图片或视频节点执行官方 AI 画质超分（优先自动选用高性价比自部署模型，适合 480p 试样验收后 2× 升清至 1080p 保表演降本；支持 estimateOnly: true 免费询价预览；正式提交走统一花费确认与预算包，创建并绑定新结果节点）",
 		Scope:             ScopeCanvas,
 		SubmitsGeneration: true,
 		ReplaySafe:        true,
@@ -42,8 +42,8 @@ func registerCanvasMediaUpscaleOp(r *Registry) {
 			`"nodeId":{"type":"string","description":"源图片或视频节点 ID"},` +
 			`"expectedRevision":{"type":"integer","minimum":0,"description":"提交创建超分结果节点时必填的当前画布 revision（estimateOnly:true 时可省略）"},` +
 			`"estimateOnly":{"type":"boolean","description":"为 true 时仅免费询价与预览输出分辨率，不修改画布、不扣费"},` +
-			`"mode":{"type":"string","enum":["precision","generative"],"description":"超分模式：图片与视频均默认 precision（精准保真），可选 generative（生成增强）"},` +
-			`"model":{"type":"string","description":"可选模型 ID（省略时自动从当前可用能力目录选择默认模型）"},` +
+			`"mode":{"type":"string","enum":["precision","generative"],"description":"超分模式（precision 精准保真 / generative 生成增强）；省略时按当前可用能力优先选用高性价比自部署超分模型（视频 FlashVSR+ / 图片 SeedVR2），否则回退 precision"},` +
+			`"model":{"type":"string","description":"可选模型 ID（省略时自动从当前可用能力目录选择默认模型；单独传 model 时自动匹配其所属 mode）"},` +
 			`"scale":{"type":"number","minimum":1,"maximum":4,"description":"放大倍率（1–4 整数倍率，默认 2）"},` +
 			`"targetShortEdge":{"type":"integer","minimum":480,"maximum":4320,"description":"可选目标短边像素（仅支持按清晰度档位计费的视频超分模型）"},` +
 			`"outputFormat":{"type":"string","description":"可选输出格式（图片 png/jpeg，视频 mp4）"},` +
@@ -54,29 +54,60 @@ func registerCanvasMediaUpscaleOp(r *Registry) {
 	})
 }
 
-func defaultUpscaleModelFromCapabilities(caps map[string]any, mediaType, mode string) string {
-	if caps != nil {
-		if typedModes, ok := caps["modes"].([]topaz.Mode); ok {
-			for _, m := range typedModes {
-				if strings.EqualFold(strings.TrimSpace(m.MediaType), mediaType) &&
-					strings.EqualFold(strings.TrimSpace(m.Mode), mode) {
-					for _, opt := range m.ModelOptions {
-						if id := strings.TrimSpace(opt.ID); id != "" {
-							return id
-						}
-					}
-					for _, rawModel := range m.Models {
-						if id := topaz.ModelID(strings.TrimSpace(rawModel)); id != "" {
-							return id
-						}
-						if trimmed := strings.TrimSpace(rawModel); trimmed != "" {
-							return trimmed
-						}
-					}
+type upscaleChoice struct {
+	mode        string
+	id          string
+	label       string
+	billingMode string
+}
+
+func extractUpscaleChoices(caps map[string]any, mediaType string) []upscaleChoice {
+	var out []upscaleChoice
+	seen := map[string]bool{}
+	appendOption := func(mode, id, label, billingMode string) {
+		mode = strings.ToLower(strings.TrimSpace(mode))
+		id = strings.TrimSpace(id)
+		label = strings.TrimSpace(label)
+		billingMode = strings.TrimSpace(billingMode)
+		if id == "" || (mode != "precision" && mode != "generative") {
+			return
+		}
+		key := mode + "::" + id
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		if label == "" {
+			label = id
+		}
+		out = append(out, upscaleChoice{mode: mode, id: id, label: label, billingMode: billingMode})
+	}
+	appendFromModes := func(modes []topaz.Mode) {
+		for _, m := range modes {
+			if !strings.EqualFold(strings.TrimSpace(m.MediaType), mediaType) {
+				continue
+			}
+			if len(m.ModelOptions) > 0 {
+				for _, opt := range m.ModelOptions {
+					appendOption(m.Mode, opt.ID, opt.Label, opt.BillingMode)
 				}
+				continue
+			}
+			for _, rawModel := range m.Models {
+				trimmed := strings.TrimSpace(rawModel)
+				id := topaz.ModelID(trimmed)
+				if id == "" {
+					id = trimmed
+				}
+				appendOption(m.Mode, id, trimmed, "")
 			}
 		}
-		if rawModes, ok := caps["modes"].([]any); ok {
+	}
+
+	if caps != nil {
+		if typedModes, ok := caps["modes"].([]topaz.Mode); ok {
+			appendFromModes(typedModes)
+		} else if rawModes, ok := caps["modes"].([]any); ok {
 			for _, item := range rawModes {
 				m, _ := item.(map[string]any)
 				if m == nil {
@@ -84,45 +115,96 @@ func defaultUpscaleModelFromCapabilities(caps map[string]any, mediaType, mode st
 				}
 				mt := strings.ToLower(strings.TrimSpace(digestString(m, "mediaType")))
 				md := strings.ToLower(strings.TrimSpace(digestString(m, "mode")))
-				if mt != mediaType || md != mode {
+				if mt != mediaType {
 					continue
 				}
-				if opts, ok := m["modelOptions"].([]any); ok {
+				if opts, ok := m["modelOptions"].([]any); ok && len(opts) > 0 {
 					for _, rawOpt := range opts {
 						if opt, ok := rawOpt.(map[string]any); ok {
-							if id := strings.TrimSpace(digestString(opt, "id")); id != "" {
-								return id
-							}
+							appendOption(md, digestString(opt, "id"), digestString(opt, "label"), digestString(opt, "billingMode"))
 						}
 					}
+					continue
 				}
 				if models, ok := m["models"].([]any); ok {
 					for _, rawModel := range models {
 						if s, ok := rawModel.(string); ok && strings.TrimSpace(s) != "" {
-							if id := topaz.ModelID(strings.TrimSpace(s)); id != "" {
-								return id
+							trimmed := strings.TrimSpace(s)
+							id := topaz.ModelID(trimmed)
+							if id == "" {
+								id = trimmed
 							}
-							return strings.TrimSpace(s)
+							appendOption(md, id, trimmed, "")
 						}
 					}
 				}
 			}
 		}
 	}
-	for _, m := range topaz.Modes() {
-		if m.MediaType == mediaType && m.Mode == mode {
-			if len(m.ModelOptions) > 0 && strings.TrimSpace(m.ModelOptions[0].ID) != "" {
-				return strings.TrimSpace(m.ModelOptions[0].ID)
+	if len(out) == 0 {
+		appendFromModes(topaz.Modes())
+	}
+	return out
+}
+
+// resolveUpscaleSelectionFromCapabilities 与前端 resolveUpscaleModelChoice 保持同一套单源选模优先级：
+// 1. 显式指定 model 时匹配其真实所属 mode（允许省略 mode 自动推断）；
+// 2. 未指定 model 且未指定 mode 时优先自部署固定人民币超分（FlashVSR+ / SeedVR2），次选视频 MPS 按秒增强，再回退 precision；
+// 3. 显式指定 mode 时只在该 mode 内按同样优先级选取默认模型。
+func resolveUpscaleSelectionFromCapabilities(caps map[string]any, mediaType, requestedMode, requestedModel string) (string, string) {
+	choices := extractUpscaleChoices(caps, mediaType)
+	requestedMode = strings.ToLower(strings.TrimSpace(requestedMode))
+	requestedModel = strings.TrimSpace(requestedModel)
+
+	if requestedModel != "" {
+		canonical := topaz.ModelID(requestedModel)
+		for _, c := range choices {
+			if requestedModel == c.id || requestedModel == c.label || (canonical != "" && canonical == c.id) {
+				return c.mode, c.id
 			}
-			if len(m.Models) > 0 {
-				if id := topaz.ModelID(m.Models[0]); id != "" {
-					return id
-				}
-				return m.Models[0]
+		}
+		return "precision", requestedModel
+	}
+
+	filtered := choices
+	if requestedMode != "" {
+		filtered = make([]upscaleChoice, 0, len(choices))
+		for _, c := range choices {
+			if c.mode == requestedMode {
+				filtered = append(filtered, c)
 			}
 		}
 	}
-	return "topaz-standard-v2"
+	for _, c := range filtered {
+		if c.billingMode == "selfhosted_fixed_cny" {
+			return c.mode, c.id
+		}
+	}
+	if mediaType == "video" {
+		for _, c := range filtered {
+			if c.billingMode == "mps_video_seconds" {
+				return c.mode, c.id
+			}
+		}
+	}
+	if requestedMode == "" {
+		for _, c := range filtered {
+			if c.mode == "precision" {
+				return c.mode, c.id
+			}
+		}
+	}
+	if len(filtered) > 0 {
+		return filtered[0].mode, filtered[0].id
+	}
+	fallbackModel := "topaz-standard-v2"
+	if mediaType == "video" {
+		fallbackModel = "topaz-proteus"
+	}
+	if requestedMode != "" {
+		return requestedMode, fallbackModel
+	}
+	return "precision", fallbackModel
 }
 
 func normalizeUpscaleRequest(
@@ -132,25 +214,23 @@ func normalizeUpscaleRequest(
 	args canvasMediaUpscaleArgs,
 	mediaType, resourceID string,
 ) (topaz.Request, error) {
-	mode := strings.ToLower(strings.TrimSpace(args.Mode))
-	if mode == "" {
-		mode = "precision"
-	}
-	if mode != "precision" && mode != "generative" {
+	requestedMode := strings.ToLower(strings.TrimSpace(args.Mode))
+	if requestedMode != "" && requestedMode != "precision" && requestedMode != "generative" {
 		return topaz.Request{}, InvalidArg("invalid_upscale_mode", "超分 mode 仅支持 precision 或 generative")
 	}
-	modelID := strings.TrimSpace(args.Model)
-	if modelID == "" && processor != nil {
+	requestedModel := strings.TrimSpace(args.Model)
+	var caps map[string]any
+	if (requestedMode == "" || requestedModel == "") && processor != nil {
 		capCtx, cancel := context.WithTimeout(
 			generation.WithCallMeta(ctx, generation.CallMeta{UserID: userID}),
 			8*time.Second,
 		)
-		caps := processor.MediaUpscaleCapabilities(capCtx)
+		caps = processor.MediaUpscaleCapabilities(capCtx)
 		cancel()
-		modelID = defaultUpscaleModelFromCapabilities(caps, mediaType, mode)
 	}
-	if modelID == "" {
-		modelID = defaultUpscaleModelFromCapabilities(nil, mediaType, mode)
+	mode, modelID := requestedMode, requestedModel
+	if mode == "" || modelID == "" {
+		mode, modelID = resolveUpscaleSelectionFromCapabilities(caps, mediaType, requestedMode, requestedModel)
 	}
 	scale := args.Scale
 	// topaz.ResolveModelID 强制校验 1 <= scale <= 4 整数倍率（即使同时指定了 targetShortEdge）。

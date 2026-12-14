@@ -3,6 +3,7 @@ import type { App } from "antd";
 
 import type { CanvasNodeGenerationMode } from "@/components/canvas/canvas-node-prompt-panel";
 import type { hydrateNodeGenerationContext } from "@/components/canvas/canvas-node-generation";
+import { applyAudioCharacterVoiceAndRefs } from "@/lib/audio-generation";
 import { normalizeAudioConfigForEffectiveModel } from "@/lib/canvas/canvas-generation-config";
 import { resolveEffectiveAudioNodeState } from "@/lib/audio-mode-bundle";
 import { buildFullImageEmotionEdit } from "@/lib/canvas/canvas-emotion";
@@ -34,6 +35,7 @@ import {
     defaultImageParamsForModel,
     normalizeMaskEditQuality,
     normalizeMaskEditSize,
+    resolvedAudioSpeechProfile,
 } from "@/lib/model-selection";
 import {
     isRegenerateAllowed,
@@ -295,7 +297,7 @@ export function prepareAudioRetryConfig(params: {
     generationSourceNode: CanvasNodeData;
     generationConfig: ReturnType<typeof buildGenerationConfig>;
     context: HydratedCanvasContext;
-}): { error: string } | { config: ReturnType<typeof buildGenerationConfig>; persistedModel: string; audioOperation?: "synthesize" | "video_dubbing" } {
+}): { error: string } | { config: ReturnType<typeof buildGenerationConfig>; persistedModel: string; audioOperation?: "synthesize" | "video_dubbing"; notice?: string } {
     const { effectiveConfig, generationSourceNode, context } = params;
     const characterVoiceAudioCount = (context.characterReferenceBindings || []).filter((item) => item.audioIds.length > 0).length;
     const hydratedAudioInput = {
@@ -342,6 +344,8 @@ export function prepareAudioRetryConfig(params: {
         if (compatibilityError) return { error: compatibilityError };
     }
 
+    const audioProfile = resolvedAudioSpeechProfile(effectiveConfig, nextConfig.model);
+    let notice: string | undefined;
     if (context.characterReferences.length) {
         const hasVoiceSampleRefs = characterVoiceAudioCount >= context.characterReferences.length;
         if (context.characterReferences.length !== 1 && !hasVoiceSampleRefs) {
@@ -352,15 +356,37 @@ export function prepareAudioRetryConfig(params: {
         if (!voice && !hasReferenceMedia) {
             return { error: "角色尚未绑定可用声音，无法重试角色配音任务" };
         }
-        if (voice && context.characterReferences.length === 1) {
-            nextConfig = {
-                ...nextConfig,
-                audioVoice: voice.voiceKey || nextConfig.audioVoice,
-                audioInstructions: [voice.instructions, nextConfig.audioInstructions].filter(Boolean).join("；"),
-            };
-        }
+        const applied = applyAudioCharacterVoiceAndRefs({
+            profile: audioProfile,
+            currentVoice: nextConfig.audioVoice,
+            currentInstructions: nextConfig.audioInstructions,
+            referenceAudioCount: context.referenceAudios.length,
+            characterCount: context.characterReferences.length,
+            characterVoice: voice,
+            characterVoiceSampleInjected: characterVoiceAudioCount > 0,
+        });
+        nextConfig = {
+            ...nextConfig,
+            audioVoice: applied.audioVoice,
+            audioInstructions: applied.audioInstructions,
+        };
+        notice = applied.notice;
+    } else if (context.referenceAudios.length > 0) {
+        const applied = applyAudioCharacterVoiceAndRefs({
+            profile: audioProfile,
+            currentVoice: nextConfig.audioVoice,
+            currentInstructions: nextConfig.audioInstructions,
+            referenceAudioCount: context.referenceAudios.length,
+            characterCount: 0,
+        });
+        nextConfig = {
+            ...nextConfig,
+            audioVoice: applied.audioVoice,
+            audioInstructions: applied.audioInstructions,
+        };
+        notice = applied.notice;
     }
-    return { config: nextConfig, persistedModel, audioOperation };
+    return { config: nextConfig, persistedModel, audioOperation, ...(notice ? { notice } : {}) };
 }
 
 export function buildVideoRetryMetadataPatch(params: {

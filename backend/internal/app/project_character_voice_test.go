@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"qisitv/backend/internal/model"
+	localproject "qisitv/backend/internal/project"
 	"qisitv/backend/internal/repository"
 
 	"gorm.io/driver/sqlite"
@@ -19,13 +20,13 @@ func TestIsSupportedVoiceSampleMimeType(t *testing.T) {
 		"audio/flac", "audio/x-flac", "audio/ogg", "application/ogg", "audio/opus", "audio/webm",
 		"audio/ogg; codecs=opus", "audio/webm;codecs=opus",
 	} {
-		if !isSupportedVoiceSampleMimeType(mime) {
-			t.Fatalf("isSupportedVoiceSampleMimeType(%q) = false, want true", mime)
+		if !localproject.SupportedVoiceSampleMimeType(mime) {
+			t.Fatalf("localproject.SupportedVoiceSampleMimeType(%q) = false, want true", mime)
 		}
 	}
 	for _, mime := range []string{"audio/aiff", "audio/amr", "audio/x-ms-wma", "video/mp4", "application/octet-stream", ""} {
-		if isSupportedVoiceSampleMimeType(mime) {
-			t.Fatalf("isSupportedVoiceSampleMimeType(%q) = true, want false", mime)
+		if localproject.SupportedVoiceSampleMimeType(mime) {
+			t.Fatalf("localproject.SupportedVoiceSampleMimeType(%q) = true, want false", mime)
 		}
 	}
 }

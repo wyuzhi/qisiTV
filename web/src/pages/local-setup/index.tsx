@@ -1,11 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { App, Button } from "antd";
 import copy from "copy-to-clipboard";
-import { FolderOpen, Cable, CheckCircle2, ArrowRight, Download } from "lucide-react";
+import { FolderOpen, FolderOutput, Cable, CheckCircle2, ArrowRight, Download } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router";
 import { WorkspacePage } from "@/components/layout/workspace-page";
-import { getProjectFolderState, initializeProjectFolder, reauthorizeProjectRoot, subscribeProjectFolderState } from "@/services/browser-project-folder";
-import { persistBrowserCanvas } from "@/services/browser-canvas-repository";
+import { backupProjectRoot, getProjectFolderState, initializeProjectFolder, reauthorizeProjectRoot, subscribeProjectFolderState } from "@/services/browser-project-folder";
+import { browserCanvasSavePending, persistBrowserCanvas } from "@/services/browser-canvas-repository";
 import { mergeBrowserFolderProjects, selectBrowserProjectRoot } from "@/services/browser-folder-workspace";
 import { getBrowserAgentConnection, subscribeBrowserAgentConnection } from "@/services/browser-agent-connection";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
@@ -29,6 +29,7 @@ export default function LocalSetupPage() {
     const connection = useSyncExternalStore(subscribeBrowserAgentConnection, getBrowserAgentConnection);
     const projects = useCanvasStore((state) => state.projects);
     const [busy, setBusy] = useState(false);
+    const [copying, setCopying] = useState(false);
     const [folderFeedback, setFolderFeedback] = useState("");
     const [agentId, setAgentId] = useState<AgentClientId>("codex");
     const agent = getAgentClient(agentId);
@@ -42,6 +43,16 @@ export default function LocalSetupPage() {
         catch (error) { if (!(error instanceof DOMException && error.name === "AbortError")) setFolderFeedback(error instanceof Error ? error.message : "操作失败，请重试"); }
         finally { setBusy(false); }
     };
+    const backup = () => run(async () => {
+        if (projects.some(project => folder.projectDirectories[project.id] && browserCanvasSavePending(project.id))) {
+            throw new Error("有画布尚未保存，请等待保存完成或处理保存提示后再备份。");
+        }
+        setCopying(true);
+        try {
+            const result = await backupProjectRoot((done, count) => setFolderFeedback(`正在备份画布 ${done} / ${count}，请保持此页打开。`));
+            setFolderFeedback(`已备份到「${result.name}」，共 ${result.canvases} 张画布、${result.media} 个素材、${result.receipts} 份任务回执和 ${result.exports} 个导出文件。当前仍在使用原目录。`);
+        } finally { setCopying(false); }
+    });
     const copyInstruction = async (value: string, success: string) => {
         let deadline: ReturnType<typeof setTimeout> | undefined;
         const fallback = () => message.info("未能确认复制成功，请展开或选中页面中的指令手动复制。");
@@ -67,14 +78,16 @@ export default function LocalSetupPage() {
                     <div className="flex items-center gap-3"><FolderOpen className="size-5" /><h2 className="text-lg font-medium">1. 选择项目文件夹</h2></div>
                     <p className="text-sm leading-6 text-muted-foreground">选择一个专门存放 qisiTV 项目的文件夹。每次新建项目，会在里面创建独立子文件夹，保存画布、参考素材、图片、视频和音频。</p>
                     <div role="status" className="rounded-xl bg-muted/40 p-4 text-sm leading-6">
-                        {!folder.supported ? "当前浏览器（包括 Safari）不支持直接读写项目文件夹，基础画布仍可使用。如需此文件夹功能，请用电脑上的 Chrome 或 Edge。" : folder.ready ? <><CheckCircle2 className="mr-2 inline size-4 text-emerald-500" />已连接：{folder.rootName} <span className="text-muted-foreground">· {Object.keys(folder.projectDirectories).length - folder.deletedProjectIds.length} 个磁盘项目</span></> : folder.status === "scanning" ? `正在读取「${folder.rootName}」中的项目…` : folder.status === "permission-required" ? `需要重新授权访问「${folder.rootName}」。文件仍保留在电脑中。` : folder.error || "还未选择。打开文件夹后，可以选择要存入的浏览器草稿。"}
+                        {!folder.supported ? "当前浏览器（包括 Safari）不支持直接读写项目文件夹，基础画布仍可使用。如需此文件夹功能，请用电脑上的 Chrome 或 Edge。" : folder.ready ? <><CheckCircle2 className="mr-2 inline size-4 text-emerald-500" />已连接：{folder.rootName} <span className="text-muted-foreground">· {Object.keys(folder.projectDirectories).length - folder.deletedProjectIds.length} 张已保存画布</span></> : folder.status === "scanning" ? `正在读取「${folder.rootName}」中的项目…` : folder.status === "permission-required" ? `需要重新授权访问「${folder.rootName}」。文件仍保留在电脑中。` : folder.error || "还未选择。打开文件夹后，可以选择要存入的浏览器草稿。"}
                     </div>
                     {folder.skippedDirectories?.length ? <div role="alert" className="space-y-1 text-sm"><p>以下项目需要处理，其他已读取的项目可以继续使用。</p><ul className="list-disc pl-5">{folder.skippedDirectories.map(({ directory, reason }) => <li key={directory}>{directory} · {reason}</li>)}</ul></div> : null}
                     <div className="flex flex-wrap gap-3">
-                        <Button type="primary" icon={<FolderOpen className="size-4" />} disabled={!folder.supported || connection.canResume || connection.status === "connected" || connection.status === "connecting" || connection.status === "reconnecting" || connection.activeCommands > 0} loading={busy} onClick={() => void run(() => selectBrowserProjectRoot(), "项目文件夹已连接，已保存的项目可以继续打开")}>{folder.rootName ? "选择 / 打开项目根目录" : "选择项目文件夹"}</Button>
+                        <Button type="primary" icon={<FolderOpen className="size-4" />} disabled={copying || !folder.supported || connection.canResume || connection.status === "connected" || connection.status === "connecting" || connection.status === "reconnecting" || connection.activeCommands > 0} loading={busy && !copying} onClick={() => void run(() => selectBrowserProjectRoot(), "项目文件夹已连接，已保存的项目可以继续打开")}>{folder.rootName ? "选择 / 打开项目根目录" : "选择项目文件夹"}</Button>
                         {folder.status === "permission-required" ? <Button loading={busy} onClick={() => void run(async () => { await mergeBrowserFolderProjects(await reauthorizeProjectRoot()); }, "已恢复文件夹访问")}>重新授权</Button> : null}
-                        {folder.ready ? <Button icon={<ArrowRight className="size-4" />} onClick={() => navigate(params.get("next") === "new" ? "/canvas?mode=new" : "/project")}>{params.get("next") === "new" ? "继续新建项目" : "打开项目列表"}</Button> : null}
+                        {folder.ready ? <Button disabled={busy && !copying} loading={copying} icon={<FolderOutput className="size-4" />} onClick={() => void backup()}>备份到新文件夹</Button> : null}
+                        {folder.ready ? <Button disabled={busy} icon={<ArrowRight className="size-4" />} onClick={() => navigate(params.get("next") === "new" ? "/canvas?mode=new" : "/project")}>{params.get("next") === "new" ? "继续新建项目" : "打开项目列表"}</Button> : null}
                     </div>
+                    {folder.ready ? <p className="text-xs leading-5 text-muted-foreground">请在原目录外选择空文件夹。备份按当前分组整理，包含已落盘的画布、历史版本、已归档和已删除的画布及其素材与任务回执。移动画布分组会保留原文件位置。换电脑后，选择备份根目录即可恢复。仅存浏览器的草稿和本机引擎数据需另行保存。</p> : null}
                     {folder.ready && cachedProjects.length ? <div className="space-y-2 text-sm"><p>选择要存入「{folder.rootName}」的浏览器草稿</p><ul className="space-y-2">{cachedProjects.map((project) => <li key={project.id} className="flex flex-wrap items-center gap-3"><span>{project.title}</span><Button disabled={busy} aria-label={`将草稿「${project.title}」保存到「${folder.rootName}」`} onClick={() => void run(() => persistBrowserCanvas(project.id, { bindDraft: true }), `「${project.title}」已写入文件夹`)}>保存到当前目录</Button></li>)}</ul></div> : null}
                     {folderFeedback ? <p role="status" className="text-sm">{folderFeedback}</p> : null}
                     <p className="text-xs leading-5 text-muted-foreground">请等待画布顶部显示“已写入项目文件夹”再关闭网页。清理浏览器缓存不会删除磁盘项目；重装浏览器后，重新选择同一个根目录即可恢复。API Key 不写入项目文件夹。连接 Agent 期间如需切换根目录，先断开连接。</p>

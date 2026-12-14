@@ -63,6 +63,50 @@ export type ProposalLowResSampleAction = {
     prompt: string;
 };
 
+export type ProposalReproposeAction = {
+    label: string;
+    nodeIds: string[];
+    prompt: string;
+};
+
+const REPROPOSE_FEEDBACK_KEYWORDS = ["重新提出", "重新生成提议", "重新确认"];
+
+export function proposalFeedbackNeedsRepropose(feedback: string | undefined): boolean {
+    const text = feedback?.trim();
+    if (!text) return false;
+    return REPROPOSE_FEEDBACK_KEYWORDS.some((keyword) => text.includes(keyword));
+}
+
+export function resolveProposalReproposeAction(
+    proposal: AssistantGenerationProposal,
+    feedback: string | undefined,
+    nodes?: readonly CanvasNodeData[],
+): ProposalReproposeAction | null {
+    if (!proposalFeedbackNeedsRepropose(feedback)) return null;
+    const liveNodeSet = Array.isArray(nodes) ? new Set(nodes.map((item) => item.id)) : null;
+    const rawIds = [
+        ...(proposal.nodeIds || []),
+        ...(proposal.production?.targets?.map((item) => item.nodeId) || []),
+        ...(proposal.targets?.map((item) => item.nodeId) || []),
+    ].filter(Boolean);
+    const nodeIds = [...new Set(rawIds)].filter((id) => !liveNodeSet || liveNodeSet.has(id));
+    const kindLabel = proposal.regenerate ? "原地重做" : "生成";
+    if (!nodeIds.length) {
+        return {
+            label: "重新提出方案",
+            nodeIds: [],
+            prompt: `请按当前最新画布和生成设置，重新提出刚才的${kindLabel}方案。`,
+        };
+    }
+    const previewMentions = nodeIds.slice(0, 4).map((id) => `@[node:${id}]`).join("、");
+    const suffix = nodeIds.length > 4 ? ` 等 ${nodeIds.length} 个节点` : "";
+    return {
+        label: "重新提出方案",
+        nodeIds,
+        prompt: `请按当前最新画布和生成设置，重新提出 ${previewMentions}${suffix} 的${kindLabel}方案。`,
+    };
+}
+
 type VideoTargetCandidate = {
     nodeId: string;
     title: string;

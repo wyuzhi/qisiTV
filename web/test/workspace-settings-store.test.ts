@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
 import { getAutoDownloadGeneratedMedia } from "../src/lib/auto-download-preference";
-import { getCustomReversePrompt } from "../src/lib/reverse-prompt-preference";
 import { getTaskCompletionSoundEnabled, getTaskCompletionSoundPreset, getTaskCompletionSoundVolume } from "../src/lib/task-completion-sound";
 import { scopedLocalStorage } from "../src/lib/user-scope";
 import { isApplyingExternalModelConfig } from "../src/services/model-config-repository";
@@ -9,6 +8,7 @@ import * as browserWorkspace from "../src/services/browser-workspace";
 import { apiClient } from "../src/services/api/request";
 import type { WorkspaceSettingsSnapshot } from "../src/services/api/workspace-settings";
 import { useConfigStore } from "../src/stores/use-config-store";
+import { useCreationPreferencesStore } from "../src/stores/use-creation-preferences-store";
 import { useThemeStore } from "../src/stores/use-theme-store";
 import { useWorkspaceSettingsStore } from "../src/stores/use-workspace-settings-store";
 
@@ -44,6 +44,7 @@ function makeSnapshot(revision: number, overrides?: Partial<WorkspaceSettingsSna
             taskCompletionSound: true,
             taskCompletionSoundPreset: "glass",
             taskCompletionSoundVolume: 65,
+            taskWorkerConcurrency: 36,
             videoDefaultAudio: "on",
             autoDownloadEnabled: true,
             autoDownloadCustomDir: "",
@@ -53,8 +54,6 @@ function makeSnapshot(revision: number, overrides?: Partial<WorkspaceSettingsSna
             canvasWheelBehavior: "pan",
             canvasAgentFollow: false,
             canvasMediaPerformance: "performance",
-            imageReversePrompt: "图反推指令",
-            videoReversePrompt: "视频反推指令",
             ...overrides,
         },
         autoDownload: {
@@ -81,7 +80,9 @@ function makeSnapshot(revision: number, overrides?: Partial<WorkspaceSettingsSna
 describe("useWorkspaceSettingsStore", () => {
     const initialStoreState = useWorkspaceSettingsStore.getState();
     const initialTheme = useThemeStore.getState().preference;
-    const initialVideoModel = useConfigStore.getState().config.videoModel;
+    const initialConfig = useConfigStore.getState().config;
+    const initialCreationPrefs = useCreationPreferencesStore.getState().preferences;
+    const initialVideoModel = initialConfig.videoModel;
     const originalWindow = (globalThis as Record<string, unknown>).window;
     const originalLocalStorage = (globalThis as Record<string, unknown>).localStorage;
 
@@ -106,7 +107,8 @@ describe("useWorkspaceSettingsStore", () => {
             snapshot: initialStoreState.snapshot,
         });
         useThemeStore.getState().setTheme(initialTheme);
-        useConfigStore.getState().updateConfig("videoModel", initialVideoModel);
+        useConfigStore.setState({ config: initialConfig });
+        useCreationPreferencesStore.setState({ preferences: initialCreationPrefs });
         (globalThis as Record<string, unknown>).window = originalWindow;
         (globalThis as Record<string, unknown>).localStorage = originalLocalStorage;
     });
@@ -143,14 +145,13 @@ describe("useWorkspaceSettingsStore", () => {
         expect(getTaskCompletionSoundEnabled()).toBe(true);
         expect(getTaskCompletionSoundPreset()).toBe("glass");
         expect(getTaskCompletionSoundVolume()).toBe(65);
+        expect(state.preferences.taskWorkerConcurrency).toBe(36);
         expect(getAutoDownloadGeneratedMedia()).toBe(true);
         expect(scopedLocalStorage.getItem("canvas:minimap")).toBe("1");
         expect(scopedLocalStorage.getItem("canvas:snap-to-grid")).toBe("1");
         expect(scopedLocalStorage.getItem("canvas:show-connections")).toBe("0");
         expect(scopedLocalStorage.getItem("canvas:wheel-behavior")).toBe("pan");
         expect(scopedLocalStorage.getItem("beeftv_canvas_agent_follow")).toBe("0");
-        expect(getCustomReversePrompt("image")).toBe("图反推指令");
-        expect(getCustomReversePrompt("video")).toBe("视频反推指令");
         // Initial hydration must NOT clobber already-normalized default models in useConfigStore.
         expect(useConfigStore.getState().config.videoModel).toBe(initialVideoModel);
 
@@ -160,11 +161,12 @@ describe("useWorkspaceSettingsStore", () => {
         expect(useWorkspaceSettingsStore.getState().preferences.videoDefaultAudio).toBe("on");
         expect(useThemeStore.getState().preference).toBe("light");
 
-        useWorkspaceSettingsStore.getState().applySnapshot(makeSnapshot(1, { theme: "dark", videoDefaultAudio: "off", taskCompletionSoundVolume: 0 }), { allowRevisionReset: true });
+        useWorkspaceSettingsStore.getState().applySnapshot(makeSnapshot(1, { theme: "dark", videoDefaultAudio: "off", taskCompletionSoundVolume: 0, taskWorkerConcurrency: 0 }), { allowRevisionReset: true });
         expect(useWorkspaceSettingsStore.getState().revision).toBe(1);
         expect(useWorkspaceSettingsStore.getState().preferences.videoDefaultAudio).toBe("off");
         expect(useThemeStore.getState().preference).toBe("dark");
         expect(getTaskCompletionSoundVolume()).toBe(0);
+        expect(useWorkspaceSettingsStore.getState().preferences.taskWorkerConcurrency).toBe(24);
     });
 
     test("live defaultModels delta preserves auto-selected video/image models on empty strings while clearing assistantModel inside withoutModelConfigAutosave", () => {
@@ -209,6 +211,72 @@ describe("useWorkspaceSettingsStore", () => {
             expect(useConfigStore.getState().config.assistantModel).toBe("");
             expect(useConfigStore.getState().config.videoModel).toBe("beeftv::seedance-2.0");
             expect(observedExternalFlag).toBe(true);
+
+            // Live SSE defaultModels change for imageModel/videoModel updates useConfigStore and clears sticky remembered canvas models.
+            useConfigStore.setState({
+                config: {
+                    ...useConfigStore.getState().config,
+                    imageModel: "beeftv::seedream-5.0",
+                    videoModel: "beeftv::seedance-2.0",
+                    channels: [
+                        {
+                            id: "beeftv",
+                            name: "BeefTV",
+                            baseUrl: "https://beeftv.cn/v1",
+                            apiKey: "k",
+                            apiFormat: "openai",
+                            models: ["seedream-5.0", "seedream-5.5", "seedance-2.0", "happy-wan"],
+                            modelProfiles: [
+                                { model: "seedream-5.0", capability: "image" },
+                                { model: "seedream-5.5", capability: "image" },
+                                { model: "seedance-2.0", capability: "video" },
+                                { model: "happy-wan", capability: "video" },
+                            ],
+                            enabled: true,
+                        },
+                    ],
+                    models: ["beeftv::seedream-5.0", "beeftv::seedream-5.5", "beeftv::seedance-2.0", "beeftv::happy-wan"],
+                },
+            });
+            useCreationPreferencesStore.setState({
+                preferences: {
+                    image: { model: "beeftv::seedream-5.0", count: "2" },
+                    video: { model: "beeftv::seedance-2.0" },
+                    videoByModel: { "beeftv::seedance-2.0": { seconds: "5" } },
+                },
+            });
+            useWorkspaceSettingsStore.getState().applySnapshot({
+                ...liveSnap,
+                revision: 3,
+                defaultModels: {
+                    ...liveSnap.defaultModels,
+                    imageModel: "beeftv::seedream-5.5",
+                    videoModel: "beeftv::happy-wan",
+                },
+            });
+            expect(useConfigStore.getState().config.imageModel).toBe("beeftv::seedream-5.5");
+            expect(useConfigStore.getState().config.videoModel).toBe("beeftv::happy-wan");
+            expect(useCreationPreferencesStore.getState().preferences.image?.model).toBeUndefined();
+            expect(useCreationPreferencesStore.getState().preferences.image?.count).toBe("2");
+            expect(useCreationPreferencesStore.getState().preferences.video?.model).toBeUndefined();
+            expect(useCreationPreferencesStore.getState().preferences.videoByModel?.["beeftv::seedance-2.0"]?.seconds).toBe("5");
+
+            // Delayed SSE echo where useConfigStore already has the target default model must NOT clobber
+            // a model the user newly selected inside the canvas after closing Settings.
+            useConfigStore.getState().updateConfig("imageModel", "beeftv::seedream-5.0");
+            useCreationPreferencesStore.getState().rememberImageSettings({ model: "beeftv::seedream-5.5", count: "3" });
+            useWorkspaceSettingsStore.getState().applySnapshot({
+                ...liveSnap,
+                revision: 4,
+                defaultModels: {
+                    ...liveSnap.defaultModels,
+                    imageModel: "beeftv::seedream-5.0",
+                    videoModel: "beeftv::happy-wan",
+                },
+            });
+            expect(useConfigStore.getState().config.imageModel).toBe("beeftv::seedream-5.0");
+            expect(useCreationPreferencesStore.getState().preferences.image?.model).toBe("beeftv::seedream-5.5");
+            expect(useCreationPreferencesStore.getState().preferences.image?.count).toBe("3");
         } finally {
             unsub();
         }
@@ -221,6 +289,7 @@ describe("useWorkspaceSettingsStore", () => {
             autoDownloadEnabled: false,
             videoDefaultAudio: "model",
             theme: "dark",
+            taskWorkerConcurrency: 24,
         }));
         apiClient.patch = (() => Promise.reject(new Error("network down"))) as typeof apiClient.patch;
         try {
@@ -228,11 +297,13 @@ describe("useWorkspaceSettingsStore", () => {
                 autoDownloadEnabled: true,
                 videoDefaultAudio: "on",
                 theme: "light",
+                taskWorkerConcurrency: 60,
             });
             expect(result).toBeNull();
             expect(useWorkspaceSettingsStore.getState().preferences.autoDownloadEnabled).toBe(false);
             expect(useWorkspaceSettingsStore.getState().preferences.videoDefaultAudio).toBe("model");
             expect(useWorkspaceSettingsStore.getState().preferences.theme).toBe("dark");
+            expect(useWorkspaceSettingsStore.getState().preferences.taskWorkerConcurrency).toBe(24);
             expect(getAutoDownloadGeneratedMedia()).toBe(false);
             expect(useThemeStore.getState().preference).toBe("dark");
         } finally {

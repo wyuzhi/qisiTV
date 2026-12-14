@@ -1,9 +1,14 @@
 package operations
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"testing"
+
+	"qisitv/backend/internal/beeftv"
+	"qisitv/backend/internal/modelcatalog"
+	"qisitv/backend/internal/pricing"
 )
 
 type proposeProbe struct {
@@ -213,5 +218,84 @@ func TestOpGenerationProposeAcceptsLargeBatch(t *testing.T) {
 	targets, ok := payload["targets"].([]map[string]any)
 	if !ok || len(targets) != 40 {
 		t.Fatalf("应返回 40 项提议明细，得到 %d", len(targets))
+	}
+}
+
+type proposePricingProbe struct {
+	proposeProbe
+	catalog     *modelcatalog.CatalogResponse
+	pricingReqs []beeftv.PricingEstimateRequest
+}
+
+func (p *proposePricingProbe) AgentModelCatalog() (*modelcatalog.CatalogResponse, error) {
+	return p.catalog, nil
+}
+
+func (p *proposePricingProbe) EstimateServerPricing(_ context.Context, req beeftv.PricingEstimateRequest) (beeftv.PricingEstimateResponse, error) {
+	p.pricingReqs = append(p.pricingReqs, req)
+	items := make([]pricing.Estimate, len(req.Targets))
+	for i := range req.Targets {
+		items[i] = pricing.Unknown("test")
+	}
+	return beeftv.PricingEstimateResponse{Items: items, Summary: pricing.Summarize(items)}, nil
+}
+
+func TestOpGenerationProposeForwardsSeedreamLayersAndSeedAudioParams(t *testing.T) {
+	layerNode := imageNode("img-layers", "beeftv::dola-seedream-5-5-261028")
+	layerNode["metadata"].(map[string]any)["seedreamMode"] = "layers"
+	layerNode["metadata"].(map[string]any)["size"] = "2K"
+
+	transNode := map[string]any{"id": "vid-trans", "type": "video", "title": "英文译配", "metadata": map[string]any{
+		"model":                               "beeftv::seed-audio-1.5-video-translation",
+		"videoEditOperation":                  "video_translation",
+		"videoTranslationTargetLanguage":      "en",
+		"videoTranslationDialogueEnhancement": "medium",
+	}}
+	dubNode := map[string]any{"id": "aud-dub", "type": "audio", "title": "视频配音", "metadata": map[string]any{
+		"model":           "beeftv::seed-audio-1.5-video-dubbing",
+		"audioOperation":  "video_dubbing",
+		"audioSampleRate": "48000",
+		"prompt":          "0s-2s 女主说：“三年前这只表来过这里。”",
+	}}
+
+	managed := true
+	probe := &proposePricingProbe{
+		proposeProbe: proposeProbe{
+			doc: proposeCanvas(t, []map[string]any{layerNode, transNode, dubNode}),
+			resolve: func(_, selected string) (AssistantGenerationModel, error) {
+				return AssistantGenerationModel{Display: selected, ModelKey: selected, Revision: 1}, nil
+			},
+		},
+		catalog: &modelcatalog.CatalogResponse{
+			Channels: []modelcatalog.PublicChannelCatalog{{
+				ID: "beeftv",
+				Models: []modelcatalog.PublicChannelModel{
+					{ID: "dola-seedream-5-5-261028", ModelKey: "dola-seedream-5-5-261028", Capability: "image", ManagedBeefTV: &managed},
+					{ID: "seed-audio-1.5-video-translation", ModelKey: "seed-audio-1.5-video-translation", Capability: "video", ManagedBeefTV: &managed},
+					{ID: "seed-audio-1.5-video-dubbing", ModelKey: "seed-audio-1.5-video-dubbing", Capability: "audio", ManagedBeefTV: &managed},
+				},
+			}},
+		},
+	}
+
+	raw, err := opCanvasGenerationPropose(&Context{UserID: "owner", Domain: probe}, json.RawMessage(`{"canvasId":"c1","nodeIds":["img-layers","vid-trans","aud-dub"]}`))
+	if err != nil {
+		t.Fatalf("opCanvasGenerationPropose failed: %v", err)
+	}
+	targets := raw.(map[string]any)["targets"].([]map[string]any)
+	imgParams := targets[0]["parameters"].(map[string]string)
+	if imgParams["seedreamMode"] != "layers" {
+		t.Fatalf("expected seedreamMode=layers in proposal target, got %#v", imgParams)
+	}
+	vidParams := targets[1]["parameters"].(map[string]string)
+	if vidParams["videoEditOperation"] != "video_translation" || vidParams["videoTranslationTargetLanguage"] != "en" || vidParams["videoTranslationDialogueEnhancement"] != "medium" {
+		t.Fatalf("expected video_translation params in proposal target, got %#v", vidParams)
+	}
+	audParams := targets[2]["parameters"].(map[string]string)
+	if audParams["audioOperation"] != "video_dubbing" || audParams["audioSampleRate"] != "48000" {
+		t.Fatalf("expected audioOperation/audioSampleRate in proposal target, got %#v", audParams)
+	}
+	if len(probe.pricingReqs) != 1 || len(probe.pricingReqs[0].Targets) < 1 || !probe.pricingReqs[0].Targets[0].Layers {
+		t.Fatalf("expected EstimateServerPricing to receive Layers=true for seedreamMode=layers, got %#v", probe.pricingReqs)
 	}
 }

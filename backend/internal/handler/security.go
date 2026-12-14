@@ -150,7 +150,11 @@ func enforceRateLimit(c *gin.Context, key string, limit int, window time.Duratio
 	wait := dependencies.RequestCoordinator.RequestRetryAfter(c.Request.Context(), key, window)
 	seconds := max(1, int((wait+time.Second-1)/time.Second))
 	c.Header("Retry-After", strconv.Itoa(seconds))
-	failService(c, app.RateLimited(fmt.Sprintf("请求次数已达上限，请在 %d 秒后重试", seconds)))
+	// This rejection happened at the local request gate. An upstream 429
+	// carries no such guarantee and must never authorize another paid POST.
+	limited := app.RateLimited(fmt.Sprintf("请求次数已达上限，请在 %d 秒后重试", seconds))
+	limited.Details = map[string]any{"rejectedAt": "request_rate_limit"}
+	failService(c, limited)
 	return false
 }
 

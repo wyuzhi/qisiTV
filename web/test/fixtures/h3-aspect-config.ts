@@ -3,6 +3,7 @@ import type { VideoCapabilityConfig } from "../../src/lib/model-capabilities";
 import { createModelChannel, defaultConfig, normalizeConfigSnapshot } from "../../src/stores/use-config-store";
 
 export const h3Models = ["minimax-h3", "minimax-h3-max", "minimax-h3-max-turbo"];
+export const lastFrameOnlyFixtureModel = "happywan";
 export const h3StyleModels = [
     "minimax-h3-max-style-hand-drawn",
     "minimax-h3-max-style-16bit-pixel",
@@ -16,6 +17,43 @@ function isStyleFixture(id: string): boolean {
 }
 
 function fixtureVideoCapabilities(id: string, includeServerControls: boolean): VideoCapabilityConfig {
+    if (id === lastFrameOnlyFixtureModel) {
+        return {
+            references: {
+                promptMaxChars: 25000,
+                minImages: 0,
+                maxImages: 50,
+                maxImageBytes: 31457280,
+                maxVideos: 10,
+                maxVideoBytes: 209715200,
+                maxVideoDurationSeconds: 45,
+                maxAudios: 10,
+                maxAudioBytes: 15728640,
+                maxAudioDurationSeconds: 45,
+            },
+            duration: { selection: "enum", values: [-1, 2, 3, 4, 5, 10, 15, 45], default: 5 },
+            ratios: ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"],
+            defaultRatio: "adaptive",
+            resolutions: ["480p", "720p", "1080p"],
+            defaultResolution: "720p",
+            generateAudio: { supported: true, default: true },
+            watermark: { supported: true, default: false },
+            returnLastFrame: { supported: true, default: false },
+            operations: ["text_to_video", "image_to_video", "reference_to_video", "extend", "inpaint", "replace_element", "style_transfer"],
+            defaultOperation: "text_to_video",
+            ...(includeServerControls
+                ? {
+                      operationReferences: {
+                          text_to_video: { maxImages: 0, maxVideos: 0, maxAudios: 0 },
+                          image_to_video: { maxImages: 2, maxVideos: 0, maxAudios: 0 },
+                          reference_to_video: { maxImages: 50, maxVideos: 10, maxAudios: 10 },
+                      },
+                      taskTypeConstraints: true,
+                      lastFrameOnly: true,
+                  }
+                : {}),
+        };
+    }
     const style = isStyleFixture(id);
     const continuous = id !== "minimax-h3" && !style;
     return {
@@ -72,7 +110,7 @@ function fixtureVideoCapabilities(id: string, includeServerControls: boolean): V
 }
 
 export function h3AspectConfig(model = "minimax-h3-max-turbo", baseUrl = "https://beeftv.app") {
-    const models = [...h3Models, ...h3StyleModels];
+    const models = [...h3Models, ...h3StyleModels, lastFrameOnlyFixtureModel];
     const includeServerControls = baseUrl === "https://beeftv.app";
     const channel = createModelChannel({ id: "beeftv", baseUrl, models });
     channel.modelProfiles = mergeFetchedChannelModelProfiles(

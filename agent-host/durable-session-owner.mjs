@@ -1,6 +1,7 @@
 // New conversations have one official Durable owner. Legacy JSONL sessions are
 // deliberately never imported or run here. Go remains the business authority.
 import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { clampThinkingLevel } from '@earendil-works/pi-ai/models';
 import { CodemodeSandbox } from '@earendil-works/pi-codemode';
 import { defineDoc } from '@earendil-works/pi-durable';
 import { emptyPlan } from './plan.mjs';
@@ -101,6 +102,7 @@ export function createDurableSessionStore({
   maxInlineImageChars = undefined,
   nativePartStore = null,
   instructions = undefined,
+  personalizationDataDir = '',
 }) {
   if (!THINKING_LEVELS.includes(thinkingLevel)) throw fail('invalid_thinking_level');
   if (typeof authorizeTurn !== 'function') throw fail('durable_authorizer_required');
@@ -195,7 +197,8 @@ export function createDurableSessionStore({
     const ref = active ? (active.modelRef || agent.model) : await getModelRef(entry);
     if (!ref?.provider || !ref?.modelId) throw fail('model_not_configured');
     const modelRef = { provider: ref.provider, modelId: ref.modelId };
-    if (!(await getModels(entry)).getModel(modelRef.provider, modelRef.modelId)) {
+    const resolvedModel = (await getModels(entry)).getModel(modelRef.provider, modelRef.modelId);
+    if (!resolvedModel) {
       throw fail(active ? 'model_unavailable_for_resume' : 'model_not_configured');
     }
     if (active) {
@@ -212,7 +215,8 @@ export function createDurableSessionStore({
       const savedThinking = (await state(entry))?.thinkingLevel;
       const requestedThinking = THINKING_LEVELS.includes(entry.input?.thinkingLevel) ? entry.input.thinkingLevel : '';
       const effectiveThinking = requestedThinking || (THINKING_LEVELS.includes(savedThinking) ? savedThinking : '') || thinkingLevel;
-      await entry.root.configure({ model: modelRef, thinkingLevel: effectiveThinking }, CTX);
+      const clampedThinking = clampThinkingLevel(resolvedModel, effectiveThinking);
+      await entry.root.configure({ model: modelRef, thinkingLevel: clampedThinking }, CTX);
     }
     return modelRef;
   }
@@ -331,6 +335,7 @@ export function createDurableSessionStore({
     maxInlineImageChars,
     nativePartStore,
     ...(instructions !== undefined ? { instructions } : {}),
+    personalizationDataDir,
   });
   const {
     currentPath,
@@ -674,7 +679,12 @@ export function createDurableSessionStore({
     const entry = await ensureSession(canvasId, sessionId, { handoffLegacy: false });
     return lock(canvasId, async () => {
       if (isEntryBusy(entry)) throw fail('session_busy');
-      await entry.root.configure({ thinkingLevel: cleanLevel }, CTX);
+      const ref = await getModelRef(entry);
+      const resolvedModel = ref?.provider && ref?.modelId
+        ? (await getModels(entry)).getModel(ref.provider, ref.modelId)
+        : null;
+      const appliedLevel = resolvedModel ? clampThinkingLevel(resolvedModel, cleanLevel) : cleanLevel;
+      await entry.root.configure({ thinkingLevel: appliedLevel }, CTX);
       await update(entry, (doc) => { doc.thinkingLevel = cleanLevel; });
       const meta = await sessionContextSnapshot(entry);
       return {

@@ -336,6 +336,51 @@ test("a failed submit-time estimate stops before creating a paid task", async ()
 }, 15_000);
 
 
+test("a local pre-admission 429 is retryable only after re-confirmation with the same operation", async () => {
+    const attempts: string[] = [];
+    await page.route("**/api/media-upscale/tasks", route => {
+        attempts.push(route.request().postDataJSON().clientOperationId);
+        if (attempts.length > 1) return route.continue();
+        return route.fulfill({ status: 429, headers: { "Retry-After": "2" },
+            json: { code: 42901, reason: "rate_limited", details: { rejectedAt: "request_rate_limit" }, msg: "暂时限流" } });
+    });
+    await page.goto(server.url.toString());
+    const confirm = page.getByRole("dialog").getByRole("button", { name: "确认超分", exact: true });
+    await page.getByRole("button", { name: "开始批量超分", exact: true }).click();
+    await confirm.click();
+    const retry = page.getByRole("button", { name: "重试未提交项", exact: true });
+    await retry.waitFor({ timeout: 3600 });
+    const snapshot = JSON.parse(await page.locator("#snapshot").innerText());
+    expect(snapshot.nodes.at(-1).metadata).toMatchObject({ status: "error", generationSubmissionState: "rejected" });
+    expect(snapshot.nodes.at(-1).metadata.errorDetails).toContain("尚未提交");
+    expect(attempts).toHaveLength(1);
+    await retry.click();
+    await page.getByRole("dialog").getByRole("button", { name: /取\s*消/ }).click();
+    await page.getByRole("dialog").waitFor({ state: "hidden" });
+    expect(attempts).toHaveLength(1);
+    await retry.click();
+    await confirm.click();
+    await page.waitForFunction(() => JSON.parse(document.getElementById("snapshot")!.textContent!).observed === "original-task");
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]).toBeTruthy();
+    expect(attempts[1]).toBe(attempts[0]);
+}, 15_000);
+
+test("an unclassified 429 stays query-only even if no original receipt is visible", async () => {
+    let attempts = 0;
+    await page.route("**/api/media-upscale/tasks", route => {
+        attempts++;
+        return route.fulfill({ status: 429, json: { code: 42901, reason: "rate_limited", msg: "暂时限流" } });
+    });
+    await page.goto(server.url.toString());
+    await page.getByRole("button", { name: "开始批量超分", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "确认超分", exact: true }).click();
+    await page.waitForFunction(() => JSON.parse(document.getElementById("snapshot")!.textContent!).nodes.at(-1).metadata.generationSubmissionState === "unknown");
+    await page.getByRole("button", { name: "继续 / 查询批次", exact: true }).click();
+    expect(await page.getByRole("button", { name: "重试未提交项" }).count()).toBe(0);
+    expect(attempts).toBe(1);
+}, 15_000);
+
 test("a definitively failed batch can start a new operation after changing settings", async () => {
     let firstOperation: string | undefined;
     await page.route("**/api/media-upscale/tasks", route => {

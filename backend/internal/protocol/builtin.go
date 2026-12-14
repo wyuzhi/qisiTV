@@ -512,13 +512,15 @@ func buildAgnesV25Body(r GenerationRequest) (map[string]any, error) {
 		return nil, fmt.Errorf("Agnes Video 2.5 size 必须是 720P、960P 或 2K")
 	}
 	body := map[string]any{
-		"model":        strings.TrimSpace(r.Model),
-		"prompt":       r.Prompt,
-		"mode":         mode,
-		"seconds":      strconv.Itoa(seconds),
-		"size":         size,
-		"aspect_ratio": aspectRatio,
-		"n":            1,
+		"model":   strings.TrimSpace(r.Model),
+		"prompt":  r.Prompt,
+		"mode":    mode,
+		"seconds": strconv.Itoa(seconds),
+		"size":    size,
+		"n":       1,
+	}
+	if mode != "keyframe" {
+		body["aspect_ratio"] = aspectRatio
 	}
 	if seed, ok := r.Extra["seed"]; ok {
 		body["seed"] = seed

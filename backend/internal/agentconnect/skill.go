@@ -144,6 +144,20 @@ func installManagedSkill(skillsDir string, skill agentguide.ManagedSkill) error 
 	if err := writeFileAtomic(filepath.Join(target, "SKILL.md"), skill.Content, 0o644); err != nil {
 		return fmt.Errorf("写入使用说明失败：%w", err)
 	}
+	for rel, raw := range skill.Files {
+		clean := filepath.Clean(filepath.FromSlash(rel))
+		if clean == "." || clean == ".." || clean == "SKILL.md" || clean == skillMarkerName ||
+			strings.HasPrefix(clean, ".."+string(filepath.Separator)) || filepath.IsAbs(clean) || filepath.VolumeName(clean) != "" {
+			continue
+		}
+		dest := filepath.Join(target, clean)
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return fmt.Errorf("写入技能辅助文件失败：%w", err)
+		}
+		if err := writeFileAtomic(dest, raw, 0o644); err != nil {
+			return fmt.Errorf("写入技能辅助文件失败：%w", err)
+		}
+	}
 	return nil
 }
 

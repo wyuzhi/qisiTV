@@ -298,7 +298,8 @@
 .plugin-market-empty, .plugin-market-notice { margin: 0; color: var(--user-ink-muted); line-height: 1.75; }
 .plugin-market-error { margin: 0; color: var(--status-error); }
 .plugin-market .plugins-grid { margin-top: 0; }
-.plugin-market button:focus-visible, .plugin-market input:focus-visible, .plugin-market select:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.plugin-market-search input:focus-visible { outline: 2px solid transparent; border-color: var(--control-focus-ring); box-shadow: inset 0 0 0 1px var(--control-focus-ring); }
+.plugin-market button:focus-visible, .plugin-market select:focus-visible { outline: 2px solid var(--control-focus-ring); outline-offset: -2px; }
 .plugin-details-modal .plugin-details-document { padding: 0; margin-top: 16px; font-size: var(--fs-body); line-height: 1.8; }
 .plugin-details-modal .plugin-details-document h1 { font-size: var(--fs-heading-lg); }
 .plugin-details-modal .plugin-details-document h2 { padding-top: 0; border-top: 0; font-size: var(--fs-heading); }

@@ -1,3 +1,4 @@
+import { videoBillText } from "@/lib/qisi-video";
 import { CollectionToolbar } from "@/components/layout/collection-toolbar";
 import { Alert, App, Button, Drawer, Form, Input, Modal, Select, Typography } from "antd";
 import { Switch } from "@/components/ui/base/switch";
@@ -432,7 +433,9 @@ export default function TasksPage() {
                 const logs = await listTaskLogs(task.id).catch(() => undefined);
                 if (request === detailRequestRef.current) {
                     if (logs) setTaskLogs(logs);
-                    setRecoveryFeedback({ type: "info", text: taskOutcomeCopyForTask(recoveredTask, outcome).message });
+                    const reason = recoveredTask.id.startsWith("browser-") && (recoveredTask.stage === "download_pending"
+                        || recoveredTask.stage === "query_paused" || recoveredTask.stage === "failed") ? recoveredTask.error : "";
+                    setRecoveryFeedback({ type: "info", text: reason || taskOutcomeCopyForTask(recoveredTask, outcome).message });
                 }
                 return;
             }
@@ -610,7 +613,8 @@ export default function TasksPage() {
                             <InfoItem label="画布名称" value={getTaskCanvasContext(detailTask, canvasById, domainProjectNameById).canvasName} />
                             <InfoItem label="任务类型" value={formatTaskKind(detailTask)} />
                             <InfoItem label="模型" value={formatModelName(effectiveConfig, detailTask)} />
-                            {detailTask.providerRequestId ? <InfoItem label="供应商任务 ID" value={detailTask.providerRequestId} wrap /> : null}
+                            {detailTask.videoBilling ? <InfoItem label="qisi API 费用" value={videoBillText(detailTask.videoBilling)} wrap /> : null}
+                            {detailTask.providerRequestId ? <InfoItem label={detailTask.videoBilling ? "qisi API 订单号" : "供应商任务 ID"} value={detailTask.providerRequestId} wrap /> : null}
                             <InfoItem label="尝试次数" value={`第 ${detailTask.attempts || 1} 次`} />
                             <InfoItem label="创建时间" value={formatDate(detailTask.createdAt)} />
                             <InfoItem label="开始时间" value={formatDate(detailTask.startedAt)} />

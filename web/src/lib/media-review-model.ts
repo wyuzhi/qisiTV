@@ -3,8 +3,14 @@ import { encodeChannelModel, normalizeModelOptionValue, resolveModelChannel, mod
 // Pre-migration official review profile defaults, used ONLY when a saved profile
 // has neither explicit inputModalities nor explicit capabilityConfig.text limits.
 const LEGACY_OFFICIAL_REVIEW_DEFAULTS: Record<string, readonly ("image" | "video" | "audio")[]> = {
+    "qwen3.8-omni-flash": ["image", "video", "audio"],
+    "wand-vega-vl-1.0-pro": ["image", "video", "audio"],
     "wand-vega-vl-1.0-flash": ["image", "video", "audio"],
 };
+
+// Retired/unstable legacy model kept deprioritized behind healthy Omni review models
+// during automatic fallback selection.
+const DEPRIORITIZED_REVIEW_FALLBACK_MODELS = new Set(["wand-vega-vl-1.0-flash"]);
 
 type ReviewModality = "image" | "video" | "audio";
 type ChannelProfile = NonNullable<ModelChannel["modelProfiles"]>[number];
@@ -92,6 +98,16 @@ export function normalizeMediaReviewModel(config: AiConfig, value: unknown): str
     return mediaReviewModelOptions(config).includes(candidate) ? candidate : "";
 }
 
+/**
+ * Matches backend `modelcatalog.ResolveMediaReviewProviderForModality(snapshot, "video")`:
+ * returns the explicitly configured `mediaReviewModel` only when its channel is enabled and
+ * it supports video review (never silently falling back to a text-only `textModel`).
+ */
+export function resolveConfiguredVideoReviewModel(config: AiConfig): string {
+    const review = modelInputModalities(config, config.mediaReviewModel);
+    return review.normalized && review.modalities.includes("video") ? review.normalized : "";
+}
+
 function modelInputModalities(config: AiConfig, value: unknown): { normalized: string; declared: boolean; modalities: ReviewModality[] } {
     const normalized = normalizeModelOptionValue(value, config.channels || []);
     if (!normalized) return { normalized: "", declared: false, modalities: [] };
@@ -109,12 +125,16 @@ function modelInputModalities(config: AiConfig, value: unknown): { normalized: s
 }
 
 function firstModelSupportingModality(config: AiConfig, modality: ReviewModality): string {
+    let fallback = "";
     for (const option of mediaReviewModelOptions(config)) {
-        if (modelInputModalities(config, option).modalities.includes(modality)) {
+        if (!modelInputModalities(config, option).modalities.includes(modality)) continue;
+        const name = modelOptionName(option).trim().toLowerCase();
+        if (!DEPRIORITIZED_REVIEW_FALLBACK_MODELS.has(name)) {
             return option;
         }
+        if (!fallback) fallback = option;
     }
-    return "";
+    return fallback;
 }
 
 /**

@@ -168,3 +168,67 @@ test("display_lines-only and future resolution (1440p) quotes are preserved with
     expect(html).toContain("1440p：¥0.88 / 秒");
     expect(html).toContain("按服务端实时档位结算");
 });
+
+test("kling_v4_seconds quotes for kling-4.0 and kling-4.0-flash preserve rates, hdr, display_lines and fallback formatting", () => {
+    const kling4Quote: VideoPriceQuote = {
+        currency: "CNY",
+        mode: "kling_v4_seconds",
+        rates: {
+            "720p": { output: 1.0, reference_video: 0.6 },
+            "1080p": { output: 1.5, reference_video: 0.9, hdr: 0.3 },
+            "4k": { output: 3.5, reference_video: 2.1, hdr: 0.5 },
+        },
+        display_lines: [
+            "720p：无视频输入 ¥1 / 秒，含视频输入 ¥0.6 / 秒（按 max(输出×2, 输入+输出)）",
+            "1080p：无视频输入 ¥1.5 / 秒，含视频输入 ¥0.9 / 秒（按 max(输出×2, 输入+输出)），HDR +¥0.3 / 秒",
+            "4k：无视频输入 ¥3.5 / 秒，含视频输入 ¥2.1 / 秒（按 max(输出×2, 输入+输出)），HDR +¥0.5 / 秒",
+        ],
+    };
+    const sanitizedKling4 = sanitizeVideoPriceQuote(kling4Quote);
+    expect(sanitizedKling4).toEqual(kling4Quote);
+    expect(videoPricingDisplayLines(sanitizedKling4)).toEqual(kling4Quote.display_lines!);
+    // Fallback formatting without display_lines matches server copy and canonical resolution order
+    expect(
+        videoPricingDisplayLines({
+            currency: "CNY",
+            mode: "kling_v4_seconds",
+            rates: {
+                "4k": { output: 3.5, reference_video: 2.1, hdr: 0.5 },
+                "1080p": { output: 1.5, reference_video: 0.9, hdr: 0.3 },
+                "720p": { output: 1.0, reference_video: 0.6 },
+            },
+        }),
+    ).toEqual(kling4Quote.display_lines!);
+
+    const kling4FlashQuote: VideoPriceQuote = {
+        currency: "CNY",
+        mode: "kling_v4_seconds",
+        rates: { "720p": { output: 0.6, reference_video: 0.4 } },
+    };
+    expect(sanitizeVideoPriceQuote(kling4FlashQuote)).toEqual(kling4FlashQuote);
+    expect(videoPricingDisplayLines(kling4FlashQuote)).toEqual([
+        "720p：无视频输入 ¥0.6 / 秒，含视频输入 ¥0.4 / 秒（按 max(输出×2, 输入+输出)）",
+    ]);
+
+    // VOD-only (reference_video=0) omits reference video suffix cleanly
+    const vodOnlyQuote: VideoPriceQuote = {
+        currency: "CNY",
+        mode: "kling_v4_seconds",
+        rates: { "2k": { output: 2.0, reference_video: 0 } },
+    };
+    expect(sanitizeVideoPriceQuote(vodOnlyQuote)).toEqual(vodOnlyQuote);
+    expect(videoPricingDisplayLines(vodOnlyQuote)).toEqual(["2k：无视频输入 ¥2 / 秒"]);
+
+    // Reject invalid hdr / negative reference_video / reference_image on kling_v4_seconds
+    expect(sanitizeVideoPriceQuote({ currency: "CNY", mode: "kling_v4_seconds", rates: { "1080p": { output: 1.5, reference_video: -0.1 } } })).toBeNull();
+    expect(sanitizeVideoPriceQuote({ currency: "CNY", mode: "kling_v4_seconds", rates: { "1080p": { output: 1.5, reference_video: 0.9, hdr: -0.3 } } })).toBeNull();
+    expect(sanitizeVideoPriceQuote({ currency: "CNY", mode: "kling_v4_seconds", rates: { "720p": { output: 1.0, reference_video: 0.6 } }, reference_image: 0.5, free_reference_images: 1 })).toBeNull();
+    expect(sanitizeVideoPriceQuote({ currency: "CNY", mode: "seconds", rates: { "1080p": { output: 1.5, reference_video: 0, hdr: 0.3 } } })).toBeNull();
+
+    // ModelPicker displays kling-4.0 quote through snapshot reload
+    const config = videoFixture(sanitizedKling4);
+    const reloaded = normalizeConfigSnapshot({ config }).config;
+    expect(reloaded.channels[0]!.modelProfiles![0]!.videoPricing).toEqual(kling4Quote);
+    const html = renderToStaticMarkup(createElement(ModelPicker, { config: reloaded, value: reloaded.models[0], capability: "video", onChange() {} }));
+    expect(html).toContain("HDR +¥0.3 / 秒");
+});

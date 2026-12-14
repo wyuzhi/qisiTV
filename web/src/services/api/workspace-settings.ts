@@ -7,11 +7,37 @@ import type { ThemePreference } from "@/stores/use-theme-store";
 
 export type VideoDefaultAudioPreference = "model" | "on" | "off";
 
+export const DEFAULT_TASK_WORKER_CONCURRENCY = 24;
+export const MIN_TASK_WORKER_CONCURRENCY = 1;
+export const MAX_TASK_WORKER_CONCURRENCY = 100;
+
+export function clampTaskWorkerConcurrency(raw: number): number {
+    if (!Number.isFinite(raw)) {
+        return DEFAULT_TASK_WORKER_CONCURRENCY;
+    }
+    const rounded = Math.round(raw);
+    if (rounded < MIN_TASK_WORKER_CONCURRENCY) return MIN_TASK_WORKER_CONCURRENCY;
+    if (rounded > MAX_TASK_WORKER_CONCURRENCY) return MAX_TASK_WORKER_CONCURRENCY;
+    return rounded;
+}
+
+export function normalizeTaskWorkerConcurrency(raw: unknown): number {
+    if (typeof raw !== "number" || !Number.isFinite(raw)) {
+        return DEFAULT_TASK_WORKER_CONCURRENCY;
+    }
+    const rounded = Math.round(raw);
+    if (rounded < MIN_TASK_WORKER_CONCURRENCY || rounded > MAX_TASK_WORKER_CONCURRENCY) {
+        return DEFAULT_TASK_WORKER_CONCURRENCY;
+    }
+    return rounded;
+}
+
 export type WorkspacePreferences = {
     theme: ThemePreference;
     taskCompletionSound: boolean;
     taskCompletionSoundPreset?: TaskCompletionSoundPreset;
     taskCompletionSoundVolume?: number;
+    taskWorkerConcurrency?: number;
     videoDefaultAudio: VideoDefaultAudioPreference;
     autoDownloadEnabled: boolean;
     autoDownloadCustomDir?: string;
@@ -21,8 +47,6 @@ export type WorkspacePreferences = {
     canvasWheelBehavior: CanvasWheelBehavior;
     canvasAgentFollow: boolean;
     canvasMediaPerformance: CanvasMediaPerformanceMode;
-    imageReversePrompt?: string;
-    videoReversePrompt?: string;
     localWhisperBaseUrl?: string;
 };
 
@@ -70,6 +94,7 @@ export type WorkspaceSettingsPatch = {
     taskCompletionSound?: boolean;
     taskCompletionSoundPreset?: TaskCompletionSoundPreset;
     taskCompletionSoundVolume?: number;
+    taskWorkerConcurrency?: number;
     videoDefaultAudio?: VideoDefaultAudioPreference;
     autoDownloadEnabled?: boolean;
     autoDownloadDirectory?: string;
@@ -79,8 +104,6 @@ export type WorkspaceSettingsPatch = {
     canvasWheelBehavior?: CanvasWheelBehavior;
     canvasAgentFollow?: boolean;
     canvasMediaPerformance?: CanvasMediaPerformanceMode;
-    imageReversePrompt?: string;
-    videoReversePrompt?: string;
     localWhisperBaseUrl?: string;
     canvasDocumentLimitMB?: number;
     networkProxyMode?: "system" | "direct";

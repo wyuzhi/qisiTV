@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -92,7 +94,18 @@ func finishProtocolResult(ctx context.Context, config Config, mode string, taskI
 				return nil, err
 			}
 		}
-		items = append(items, map[string]interface{}{"dataUrl": DataURL(mimeType, data), "mimeType": mimeType})
+		item := map[string]interface{}{"dataUrl": DataURL(mimeType, data), "mimeType": mimeType}
+		if mode == "audio" && len(reference.Metadata) > 0 {
+			for key, value := range reference.Metadata {
+				switch key {
+				case "url", "dataUrl", "mimeType", "resourceId", "storageKey":
+					continue
+				default:
+					item[key] = value
+				}
+			}
+		}
+		items = append(items, item)
 	}
 	switch mode {
 	case "image":
@@ -118,6 +131,18 @@ func finishProtocolResult(ctx context.Context, config Config, mode string, taskI
 	case "video":
 		return map[string]interface{}{"mode": "video", "video": items[0]}, nil
 	default:
+		hasStemMeta := false
+		for _, item := range items {
+			if m, ok := item.(map[string]interface{}); ok {
+				if _, exists := m["stem_type"]; exists {
+					hasStemMeta = true
+					break
+				}
+			}
+		}
+		if len(items) > 1 || hasStemMeta {
+			return map[string]interface{}{"mode": "audio", "audio": items[0], "audios": items}, nil
+		}
 		return map[string]interface{}{"mode": "audio", "audio": items[0]}, nil
 	}
 }
@@ -372,4 +397,159 @@ func ProtocolResultError(message, taskID string, bodies ...[]byte) error {
 		return errors.New(message)
 	}
 	return fmt.Errorf("声明式协议任务失败（任务 %s）：%s", taskID, message)
+}
+
+// ProtocolPollMismatchError surfaces a declarative protocol poll response that
+// repeatedly returns HTTP 200 without a recognized status or output (or carries
+// an unclaimed business failure), stopping infinite pending loops with safe
+// structural hints for both the user and the built-in assistant.
+type ProtocolPollMismatchError struct {
+	TaskID string
+	Reason string
+	Action string
+}
+
+func (e ProtocolPollMismatchError) Error() string {
+	if strings.TrimSpace(e.Action) == "" {
+		return e.Reason
+	}
+	return e.Reason + "。" + e.Action
+}
+
+var numericBusinessCodePattern = regexp.MustCompile(`^[+-]?\d{1,20}$`)
+
+// sanitizeBusinessErrorCode only permits safe identifier codes (via
+// sanitizeProviderCode) or plain numeric business codes, never falling back to
+// raw strings that could carry secrets or URLs.
+func sanitizeBusinessErrorCode(value string) string {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return ""
+	}
+	if safe := sanitizeProviderCode(trimmed); safe != "" {
+		return safe
+	}
+	if numericBusinessCodePattern.MatchString(trimmed) {
+		return trimmed
+	}
+	return ""
+}
+
+func evaluateProtocolPollMismatch(state protocol.PollResult, taskID string, body []byte) error {
+	if (state.Status != "" && state.Status != protocol.StatusPending) || state.Result != nil {
+		return nil
+	}
+	if !state.StatusUnrecognized && !state.UnclaimedErrorEnvelope {
+		return nil
+	}
+	keysHint := summarizeJSONKeys(body)
+	formatKeys := func(base string) string {
+		if keysHint == "" {
+			return base
+		}
+		return base + "（响应字段：" + keysHint + "）"
+	}
+
+	if code, msg, failed := ResponseBusinessFailure(body); failed {
+		if state.StatusUnrecognized || payloadHasExplicitPollError(body) {
+			safeCode := sanitizeBusinessErrorCode(code)
+			detail := sanitizeProviderText(msg)
+			switch {
+			case safeCode != "" && detail != "":
+				detail = fmt.Sprintf("code=%s，%s", truncateRunes(safeCode, 40), detail)
+			case safeCode != "":
+				detail = fmt.Sprintf("code=%s", truncateRunes(safeCode, 40))
+			case detail == "":
+				detail = "未返回具体错误信息"
+			}
+			return ProtocolPollMismatchError{
+				TaskID: taskID,
+				Reason: formatKeys("上游轮询接口返回业务失败：" + detail),
+				Action: "请核对自定义协议插件的 poll 请求参数以及 response.errorPaths / response.successCodes / response.status 配置，修改并重新安装后重新生成",
+			}
+		}
+	}
+
+	if !state.StatusUnrecognized {
+		return nil
+	}
+	if raw := sanitizeProviderText(state.RawStatus); raw != "" {
+		return ProtocolPollMismatchError{
+			TaskID: taskID,
+			Reason: formatKeys(fmt.Sprintf("上游轮询响应状态 %q 无法识别，且未提取到生成结果", truncateRunes(raw, 40))),
+			Action: "请在协议插件的 response.status 中通过 $switch 将该状态映射为 pending / processing / succeeded / failed，并核对媒体结果字段路径",
+		}
+	}
+	return ProtocolPollMismatchError{
+		TaskID: taskID,
+		Reason: formatKeys("上游轮询响应未匹配到有效状态字段，也未提取到生成结果"),
+		Action: "请核对协议插件的 response.status（表达式需以 response. 开头）或 statusPaths（不带 response. 前缀）及媒体结果路径配置",
+	}
+}
+
+func payloadHasExplicitPollError(body []byte) bool {
+	var payload map[string]any
+	if json.Unmarshal(body, &payload) != nil || len(payload) == 0 {
+		return false
+	}
+	if msg, ok := payload["error"].(string); ok && strings.TrimSpace(msg) != "" {
+		return true
+	}
+	if errObj, ok := payload["error"].(map[string]any); ok && len(errObj) > 0 {
+		return true
+	}
+	if success, ok := payload["success"].(bool); ok && !success {
+		return true
+	}
+	return false
+}
+
+// summarizeJSONKeys returns a safe key-only structural outline (depth <= 2)
+// without any field values so secrets, URLs, and prompts are never leaked.
+func summarizeJSONKeys(body []byte) string {
+	var payload map[string]any
+	if json.Unmarshal(body, &payload) != nil || len(payload) == 0 {
+		return ""
+	}
+	return formatJSONObjectKeys(payload, 0)
+}
+
+func formatJSONObjectKeys(obj map[string]any, depth int) string {
+	if len(obj) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(obj))
+	for k := range obj {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	const maxKeys = 10
+	truncated := len(keys) > maxKeys
+	if truncated {
+		keys = keys[:maxKeys]
+	}
+	parts := make([]string, 0, len(keys)+1)
+	for _, k := range keys {
+		if depth == 0 {
+			if nested, ok := obj[k].(map[string]any); ok && len(nested) > 0 {
+				parts = append(parts, k+"{"+formatJSONObjectKeys(nested, depth+1)+"}")
+				continue
+			}
+			if arr, ok := obj[k].([]any); ok {
+				if len(arr) > 0 {
+					if firstObj, ok := arr[0].(map[string]any); ok && len(firstObj) > 0 {
+						parts = append(parts, k+"[{"+formatJSONObjectKeys(firstObj, depth+1)+"}]")
+						continue
+					}
+				}
+				parts = append(parts, k+"[]")
+				continue
+			}
+		}
+		parts = append(parts, k)
+	}
+	if truncated {
+		parts = append(parts, "...")
+	}
+	return strings.Join(parts, ", ")
 }

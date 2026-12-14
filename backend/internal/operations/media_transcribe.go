@@ -58,7 +58,7 @@ func registerMediaTranscribe(r *Registry) {
 			`"resourceId":{"type":"string"},` +
 			`"expectedVersion":{"type":"string"},` +
 			`"language":{"type":"string","description":"可选 ISO 语言码，如 zh、en；省略自动识别"},` +
-			`"model":{"type":"string","description":"可选云端转写模型；省略使用本地免费 whisper.cpp，指定则走付费云端转写"},` +
+			`"model":{"type":"string","description":"可选云端转写模型；省略使用本地免费 whisper.cpp，填官方模型 ID 走官方云端转写，填 <channelId>::<modelId> 走第三方 OpenAI 兼容 /v1/audio/transcriptions 转写"},` +
 			`"wordTimestamps":{"type":"boolean","description":"可选，为 true 时在云端转写请求词级时间戳（timestamp_granularities[]=word）；若上游或本地不支持则优雅降级仅返回 segments 且 wordTimestampsAvailable=false"}` +
 			`},"required":["canvasId"]}`),
 		Handler: runMediaTranscribe,

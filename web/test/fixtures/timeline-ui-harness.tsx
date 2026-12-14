@@ -118,7 +118,53 @@ if (mode === "timeline-plugins") {
         pluginExportedFiles,
     });
 }
+const subtitleSyncVideoNode = {
+    id: "sync-video-1",
+    type: "video",
+    title: "口播镜头",
+    x: 0,
+    y: 0,
+    width: 320,
+    height: 180,
+    metadata: {
+        content: "https://example.com/sync-video-1.mp4",
+        storageKey: "resource:res-sync-video-1",
+        durationMs: 20_000,
+        subtitleEntries: [{ index: 1, startMs: 5_000, endMs: 12_000, text: "原有字幕台词" }],
+    },
+} as CanvasNodeData;
+const subtitleSyncProject: TimelineProject = {
+    version: 2,
+    durationMs: 20_000,
+    updatedAt: "2026-12-14T00:00:00.000Z",
+    tracks: [
+        { id: "video-1", kind: "video", label: "视频 1", order: 0 },
+        { id: "subtitle-1", kind: "subtitle", label: "字幕 1", order: 1 },
+    ],
+    clips: [
+        { id: "clip-sync-v1", kind: "video", nodeId: "sync-video-1", trackId: "video-1", startMs: 0, durationMs: 20_000, sourceStartMs: 0, sourceDurationMs: 20_000, title: "口播镜头" },
+        { id: "clip-sync-sub-1", kind: "subtitle", nodeId: "sync-video-1", trackId: "subtitle-1", startMs: 5_000, durationMs: 7_000, text: "原有字幕台词" },
+    ],
+};
 const renderBody = () => {
+    if (mode === "subtitle-sync") {
+        return (
+            <App>
+                <CanvasTimelineDialog
+                    projectId="subtitle-sync-proj"
+                    node={subtitleSyncVideoNode}
+                    nodes={[subtitleSyncVideoNode]}
+                    timeline={subtitleSyncProject}
+                    open
+                    onClose={() => root.unmount()}
+                    onSave={(saved) => { receipt.saved.push(saved); }}
+                    onSaveSubtitles={(nodeId, entries, style) => { receipt.savedSubtitles.push({ nodeId, entries, style }); }}
+                    onUploadLocalFiles={async () => []}
+                    onCreateAssembledNode={async () => { receipt.created++; return subtitleSyncVideoNode; }}
+                />
+            </App>
+        );
+    }
     if (mode === "timeline-plugins") {
         return (
             <App>

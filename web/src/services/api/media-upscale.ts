@@ -7,7 +7,75 @@ export type UpscaleModelChoice = UpscaleModelOption & {
     mode: UpscaleMode;
     scales: number[];
     outputFormats: string[];
+    channelId?: string;
+    channelName?: string;
+    isManagedBeefTV?: boolean;
 };
+
+export function upscaleChoiceKey(choice: Pick<UpscaleModelChoice, "id" | "channelId" | "isManagedBeefTV">): string {
+    if (choice.isManagedBeefTV === false && choice.channelId && choice.channelId !== "beeftv") {
+        return `${choice.channelId}::${choice.id}`;
+    }
+    return choice.id;
+}
+
+export function mergeUpscaleModelChoices(
+    official: UpscaleModelChoice[],
+    customTools: ReadonlyArray<{ modelId: string; modelLabel: string; channelId: string; channelName: string; isManagedBeefTV?: boolean }>,
+    mediaType: "image" | "video",
+): UpscaleModelChoice[] {
+    const out: UpscaleModelChoice[] = official.map((item) => ({
+        ...item,
+        channelId: item.channelId || "beeftv",
+        isManagedBeefTV: item.isManagedBeefTV !== false,
+    }));
+    const seen = new Set(out.map((item) => upscaleChoiceKey(item)));
+    for (const tool of customTools) {
+        if (tool.isManagedBeefTV || !tool.channelId || tool.channelId === "beeftv" || !tool.modelId) continue;
+        const choice: UpscaleModelChoice = {
+            id: tool.modelId,
+            label: `${tool.channelName} · ${tool.modelLabel}`,
+            billingSummary: "自定义渠道 · 费用由服务商结算",
+            mode: "precision",
+            scales: [1, 2, 3, 4],
+            outputFormats: mediaType === "image" ? ["png", "jpeg"] : ["mp4"],
+            channelId: tool.channelId,
+            channelName: tool.channelName,
+            isManagedBeefTV: false,
+        };
+        const key = upscaleChoiceKey(choice);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(choice);
+    }
+    return out;
+}
+
+export function resolveMergedUpscaleModelChoice(
+    choices: UpscaleModelChoice[],
+    mediaType: "image" | "video",
+    saved?: { mode?: UpscaleMode; model?: string; channelId?: string; explicit?: boolean },
+): UpscaleModelChoice | undefined {
+    if (!choices.length) return undefined;
+    if (saved?.explicit && saved.model) {
+        const savedChannel = saved.channelId?.trim();
+        const exact = choices.find((choice) => {
+            const channelMatches = !savedChannel || (choice.channelId || "beeftv") === savedChannel;
+            return channelMatches && (choice.id === saved.model || choice.label === saved.model);
+        });
+        if (exact) return exact;
+    }
+    const selfhosted = choices.find((choice) => choice.isManagedBeefTV !== false && choice.billingMode === "selfhosted_fixed_cny");
+    if (selfhosted) return selfhosted;
+    if (mediaType === "video") {
+        const mps = choices.find((choice) => choice.isManagedBeefTV !== false && choice.billingMode === "mps_video_seconds");
+        if (mps) return mps;
+    } else {
+        const precision = choices.find((choice) => choice.isManagedBeefTV !== false && choice.mode === "precision");
+        if (precision) return precision;
+    }
+    return choices[0];
+}
 export type UpscaleParams = { resourceId: string; channelId: string; mode: UpscaleMode; model: string; scale: number; targetShortEdge?: number; outputFormat?: string; enhancementStrength?: "low" | "medium" | "high"; modelQuality?: "MQ" | "HQ" | "LQ"; resolution?: "1080p" | "1440p" | "2160p"; acceptProviderBilling?: boolean };
 export type UpscaleCapability = { mediaType: "image" | "video"; mode: UpscaleMode; models: string[]; modelOptions?: UpscaleModelOption[]; scales: number[]; outputFormats: string[]; fixedScale?: number; provider?: "topaz" | "likeai" };
 export type UpscaleCapabilities = { modes: UpscaleCapability[]; cloudProcessing: boolean; maxVideoDurationMs: number; maxVideoBytes?: number };

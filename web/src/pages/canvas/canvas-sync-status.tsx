@@ -165,7 +165,11 @@ export function CanvasSyncStatus({ projectId, onOpenVersions }: { projectId: str
             setUndoingOpId(null);
         }
     };
-    const label = view.diskFolder ? `${view.label} · ${view.diskFolder}` : view.label;
+    // Browser and engine users need the storage target even after a save.
+    const showSaveStatus = browser || engine || !localOnly || view.tone === "failed";
+    useEffect(() => { if (!showSaveStatus) setStatusOpen(false); }, [showSaveStatus]);
+    const label = view.label;
+    const tooltip = view.diskFolder ? `${view.label} · ${view.diskFolder}` : label;
     const run = async (operation: () => Promise<unknown>) => {
         setBusy(true);
         try {
@@ -239,7 +243,7 @@ export function CanvasSyncStatus({ projectId, onOpenVersions }: { projectId: str
                     </Button>
                 </Popover>
             ) : null}
-            <Popover
+            {showSaveStatus ? <Popover
                 trigger="click"
                 placement="bottom"
                 open={statusOpen}
@@ -319,14 +323,14 @@ export function CanvasSyncStatus({ projectId, onOpenVersions }: { projectId: str
                     type="text"
                     size="small"
                     className={browser || engine ? "canvas-website-save-status" : undefined}
-                    title={label}
+                    title={tooltip}
                     danger={view.tone === "failed"}
                     aria-label={`画布保存状态：${label}`}
                     icon={browser && view.tone === "saved" && !view.diskFolder ? <Monitor className="size-3.5" /> : syncStatusIcon(view.tone)}
                 >
                     <span className="canvas-sync-status-label text-xs">{label}</span>
                 </Button>
-            </Popover>
+            </Popover> : null}
         </>
     );
 }

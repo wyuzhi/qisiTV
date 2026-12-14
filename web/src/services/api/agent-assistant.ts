@@ -147,6 +147,9 @@ export async function getAssistantActiveSummary(options?: { signal?: AbortSignal
         sessions: Array.isArray(data?.sessions) ? data.sessions : [],
         pendingApprovals: Array.isArray(data?.pendingApprovals) ? data.pendingApprovals : [],
         activeTasks: Array.isArray(data?.activeTasks) ? data.activeTasks : [],
+        ...(Array.isArray(data?.conversationCanvasIds)
+            ? { conversationCanvasIds: data.conversationCanvasIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0) }
+            : {}),
         hostReachable: data?.hostReachable !== false,
         ...(typeof data?.projectsFingerprint === "string" && data.projectsFingerprint ? { projectsFingerprint: data.projectsFingerprint } : {}),
     };

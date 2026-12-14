@@ -355,6 +355,7 @@ func (s *Service) fetchModelsConditional(ctx context.Context, apiKey, ifNoneMatc
 			ModelType:                item.ModelType,
 			SupportedEndpointTypes:   item.SupportedEndpointTypes,
 			InputModalities:          append([]string(nil), item.InputModalities...),
+			ReasoningEfforts:         append([]string(nil), item.ReasoningEfforts...),
 			ImageCapabilities:        append(json.RawMessage(nil), item.ImageCapabilities...),
 			ImageCapabilitiesVersion: imageVersion,
 			VideoCapabilities:        append(json.RawMessage(nil), item.VideoCapabilities...),

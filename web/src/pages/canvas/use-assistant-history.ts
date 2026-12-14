@@ -60,6 +60,7 @@ export function useAssistantHistory({
     notAdmittedConfirmedText,
 }: Options) {
     const observedInterruptions = useRef(new Set<string>());
+    const preparedHistory = useRef(new WeakMap<CanvasRun, Promise<boolean>>());
 
     const loadHistory = useCallback(async (targetCanvas: string, sessionId?: string) => {
         if (!targetCanvas) return false;
@@ -209,6 +210,16 @@ export function useAssistantHistory({
         }
     }, [activeCanvasRef, isLiveRun, namespaceRef, notAdmittedConfirmedText, notifyCanvasChanged, openRef, rerenderIfActive, runFor, statusRef, unconfirmedOutcomeText]);
 
+    const prepareHistory = useCallback((targetCanvas: string) => {
+        const run = runFor(targetCanvas);
+        if (run.historyLoaded || run.streaming || run.sessionBusy) return;
+        const pending = preparedHistory.current.get(run);
+        if (pending) return pending;
+        const request = loadHistory(targetCanvas).finally(() => preparedHistory.current.delete(run));
+        preparedHistory.current.set(run, request);
+        return request;
+    }, [loadHistory, runFor]);
+
     // 打开面板或切画布时补齐这条画布的历史；已经载入过就不重复拉。
     useEffect(() => {
         if (!effectiveOpen || !canvasId) return;
@@ -260,5 +271,5 @@ export function useAssistantHistory({
         }
     }, [activeCanvasRef, isLiveRun, loadHistory, namespaceRef, rerenderIfActive, runFor]);
 
-    return { loadHistory, compactContext };
+    return { loadHistory, prepareHistory, compactContext };
 }

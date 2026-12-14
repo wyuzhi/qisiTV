@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"math"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -42,6 +41,7 @@ type Client struct {
 	HTTP           *http.Client
 	Model          string
 	APIKey         string
+	Headers        http.Header
 	WordTimestamps bool
 }
 
@@ -110,7 +110,8 @@ func (c *Client) Transcribe(ctx context.Context, wavPath string, language string
 	}
 	wantCloudWordGranularity := c.WordTimestamps && c.Model != ""
 	transcript, status, errHint, err := c.doTranscribe(ctx, wavPath, language, wantCloudWordGranularity)
-	if err != nil && wantCloudWordGranularity && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity) && strings.Contains(errHint, "timestamp_granularities") {
+	if err != nil && wantCloudWordGranularity && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity) &&
+		(strings.Contains(errHint, "timestamp_granularities") || strings.Contains(errHint, "granularit") || strings.Contains(errHint, "unsupported")) {
 		// Upstream rejected timestamp_granularities[]; fall back cleanly without word timestamps.
 		transcript, _, _, err = c.doTranscribe(ctx, wavPath, language, false)
 	}
@@ -182,16 +183,29 @@ func (c *Client) doTranscribe(ctx context.Context, wavPath string, language stri
 		return Transcript{}, 0, "", err
 	}
 
-	endpoint := c.BaseURL + "/inference"
+	base := strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
+	endpoint := base + "/inference"
 	if c.Model != "" {
-		endpoint = strings.TrimSuffix(c.BaseURL, "/v1") + "/v1/audio/transcriptions"
+		if strings.HasSuffix(base, "/v1") {
+			endpoint = base + "/audio/transcriptions"
+		} else {
+			endpoint = base + "/v1/audio/transcriptions"
+		}
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, &body)
 	if err != nil {
 		return Transcript{}, 0, "", err
 	}
+	for name, values := range c.Headers {
+		if strings.EqualFold(name, "Content-Type") || strings.EqualFold(name, "Authorization") {
+			continue
+		}
+		for _, v := range values {
+			req.Header.Add(name, v)
+		}
+	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
-	if c.Model != "" {
+	if c.Model != "" && strings.TrimSpace(c.APIKey) != "" {
 		req.Header.Set("Authorization", "Bearer "+c.APIKey)
 	}
 	// Never forward credentials or replay a paid upload across redirects.
@@ -235,17 +249,6 @@ func DecodeVerboseJSON(payload []byte) (Transcript, error) {
 	if err := json.Unmarshal(payload, &parsed); err != nil {
 		return Transcript{}, fmt.Errorf("转写结果解析失败: %w", err)
 	}
-	segments := make([]Segment, 0, len(parsed.Segments))
-	for _, seg := range parsed.Segments {
-		if strings.TrimSpace(seg.Text) == "" {
-			continue
-		}
-		segments = append(segments, Segment{
-			StartMs: int64(math.Round(seg.Start * 1000)),
-			EndMs:   int64(math.Round(seg.End * 1000)),
-			Text:    strings.TrimSpace(seg.Text),
-		})
-	}
 	rawWords := parsed.Words
 	if len(rawWords) == 0 {
 		for _, seg := range parsed.Segments {
@@ -254,27 +257,9 @@ func DecodeVerboseJSON(payload []byte) (Transcript, error) {
 			}
 		}
 	}
-	var words []TranscriptWord
-	if len(rawWords) > 0 {
-		limit := min(len(rawWords), maxTranscriptWords)
-		words = make([]TranscriptWord, 0, limit)
-		for _, item := range rawWords {
-			if len(words) >= maxTranscriptWords {
-				break
-			}
-			token := strings.TrimSpace(item.Word)
-			if token == "" || math.IsNaN(item.Start) || math.IsInf(item.Start, 0) || math.IsNaN(item.End) || math.IsInf(item.End, 0) {
-				continue
-			}
-			startMs := max(int64(0), int64(math.Round(item.Start*1000)))
-			endMs := max(startMs, int64(math.Round(item.End*1000)))
-			words = append(words, TranscriptWord{
-				Word:    token,
-				StartMs: startMs,
-				EndMs:   endMs,
-			})
-		}
-	}
+	words := normalizeWhisperWords(rawWords, maxTranscriptWords)
+	topLevelWords := normalizeWhisperWords(parsed.Words, maxTranscriptWords)
+	segments := alignSegmentsWithWords(parsed.Segments, topLevelWords)
 	return Transcript{
 		Segments:                segments,
 		Words:                   words,

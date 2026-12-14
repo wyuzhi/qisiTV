@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -94,6 +95,7 @@ func (c *MediaClient) downloadStorageToFile(ctx context.Context, path, tooMany, 
 		return "", "", 0, err
 	}
 	req.Header.Del(MediaProtocolHeader)
+	req.Header.Del(PublicMediaProtocolHeader)
 
 	client := c.storageClient(tooMany)
 	client.Timeout = 0
@@ -336,6 +338,11 @@ func (c *MediaClient) singleMediaResult(ctx context.Context, task MediaTask) (ma
 		}
 		if resolvedMime != "" {
 			item["mimeType"] = resolvedMime
+		}
+		if _, hasDurationMs := item["durationMs"]; !hasDurationMs {
+			if sec, ok := item["duration"].(float64); ok && !math.IsNaN(sec) && !math.IsInf(sec, 0) && sec > 0 {
+				item["durationMs"] = int64(math.Round(sec * 1000))
+			}
 		}
 		return item, nil
 	}

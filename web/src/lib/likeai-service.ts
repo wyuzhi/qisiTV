@@ -1,4 +1,5 @@
 import { defaultModelCapabilityConfig } from "@/lib/model-capabilities";
+import { qisiVideoModel, qisiVideoRatios } from "@/lib/qisi-video";
 import type { ModelProtocol, ModelProtocolDefinition } from "@/lib/model-protocols";
 
 export const OFFICIAL_LIKEAI_BASE_URL = "http://119.91.105.101:18282/api";
@@ -37,7 +38,7 @@ export function likeAIEndpointError(baseUrl: unknown) {
 }
 
 export function isQisiModel(model: string) {
-    return model === "doubao_seedream_4_5" || model === "doubao_seedance_2_5";
+    return model === "doubao_seedream_4_5" || model === "doubao_seedance_2_5" || Boolean(qisiVideoModel(model));
 }
 
 /** qisi API shares LikeAI's wire protocol, but has its own endpoint limits. */
@@ -57,6 +58,19 @@ export function likeAIService(baseUrl: string = OFFICIAL_LIKEAI_BASE_URL) {
 }
 
 export function qisiModelCapabilities(model: string) {
+    const videoModel = qisiVideoModel(model);
+    if (videoModel) {
+        const config = defaultModelCapabilityConfig("likeai-video", model);
+        if (config.video) {
+            Object.assign(config.video.references, { maxImages: 9, maxVideos: 0, maxAudios: 0, maxImageBytes: 8 * 1024 * 1024, promptMaxChars: 20000 });
+            config.video.duration = { selection: "range", min: 4, max: videoModel.maxSeconds, step: 1, default: 4 };
+            config.video.ratios = [...qisiVideoRatios];
+            config.video.resolutions = [...videoModel.resolutions];
+            config.video.defaultRatio = "adaptive";
+            config.video.operations = ["text_to_video", "image_to_video", "reference_to_video"];
+        }
+        return config;
+    }
     if (model === "doubao_seedream_4_5") {
         const config = defaultModelCapabilityConfig("likeai-image", model);
         if (config.image) {

@@ -9,7 +9,7 @@ import (
 
 func (r *Repository) LatestProviderRequestIDForTask(taskID string) (string, error) {
 	var log model.ApiCallLog
-	err := r.db.Select("provider_request_id").
+	err := r.reader().Select("provider_request_id").
 		Where("task_id = ? AND provider_request_id <> '' AND NOT (status = ? AND (request_kind = '' OR request_kind = 'create'))", taskID, model.ApiCallStatusFailed).
 		Order("created_at desc").
 		First(&log).Error
@@ -21,7 +21,7 @@ func (r *Repository) HasAPICallLogForTask(taskID string) (bool, error) {
 		return false, nil
 	}
 	var count int64
-	err := r.db.Model(&model.ApiCallLog{}).Where("task_id = ?", taskID).Count(&count).Error
+	err := r.reader().Model(&model.ApiCallLog{}).Where("task_id = ?", taskID).Count(&count).Error
 	return count > 0, err
 }
 
@@ -30,7 +30,8 @@ var ErrAmbiguousImageCreateReceipts = errors.New("图片包含多条已接受或
 // Recovery requires one unambiguous create receipt. A later failed/unknown
 // create must never be hidden by selecting an earlier successful response.
 func (r *Repository) ImageCreateReceipt(userID, taskID string) (*model.ApiCallLog, error) {
-	query := r.db.Model(&model.ApiCallLog{}).Where("user_id = ? AND task_id = ? AND capability = ? AND request_kind = ? AND method = ?", userID, taskID, "image", "create", "POST")
+	readDB := r.reader()
+	query := readDB.Model(&model.ApiCallLog{}).Where("user_id = ? AND task_id = ? AND capability = ? AND request_kind = ? AND method = ?", userID, taskID, "image", "create", "POST")
 	var count int64
 	if err := query.Count(&count).Error; err != nil {
 		return nil, err
@@ -46,7 +47,7 @@ func (r *Repository) ImageCreateReceipt(userID, taskID string) (*model.ApiCallLo
 		return nil, nil
 	}
 	var rows []model.ApiCallLog
-	err := r.db.Where("user_id = ? AND task_id = ? AND capability = ? AND request_kind = ? AND method = ?", userID, taskID, "image", "create", "POST").Order("created_at desc").Limit(2).Find(&rows).Error
+	err := readDB.Where("user_id = ? AND task_id = ? AND capability = ? AND request_kind = ? AND method = ?", userID, taskID, "image", "create", "POST").Order("created_at desc").Limit(2).Find(&rows).Error
 	if err != nil || len(rows) != 1 {
 		return nil, err
 	}
@@ -55,7 +56,7 @@ func (r *Repository) ImageCreateReceipt(userID, taskID string) (*model.ApiCallLo
 
 func (r *Repository) VideoAPICallRoot(log model.ApiCallLog) (*model.ApiCallLog, error) {
 	var root model.ApiCallLog
-	query := r.db.Where("capability = ? AND request_kind = ?", "video", "create")
+	query := r.reader().Where("capability = ? AND request_kind = ?", "video", "create")
 	if log.TaskID != "" {
 		query = query.Where("task_id = ?", log.TaskID)
 	} else {

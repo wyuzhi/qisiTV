@@ -98,14 +98,6 @@ func wrapBuiltinCreate(info Metadata, capability Capability, create func(Generat
 	}
 }
 
-func isSeedance25ConstraintModel(r GenerationRequest) bool {
-	if enabled, ok := r.Extra["taskTypeConstraints"].(bool); ok && enabled {
-		return true
-	}
-	m := strings.ToLower(r.Model)
-	return strings.HasSuffix(m, "seedance-2.5") || strings.Contains(m, "seedance-2.5-") || strings.HasSuffix(m, "seedance-2-5") || strings.Contains(m, "seedance-2-5-")
-}
-
 // ResolveVideoTaskTypeConstraints returns the canonical Seedance-family task-type
 // constraints (locking aspect_ratio to "adaptive" and/or duration to -1) from
 // explicit operation and media role intent. Shared by legacy protocol adapters
@@ -133,7 +125,7 @@ func ResolveVideoTaskTypeConstraints(operation string, hasVideoRef, hasFrameRole
 // edit/extend intent from free-form prompts. See the official Seedance 2.5 guide.
 func NormalizeSeedanceTaskOptions(r GenerationRequest) GenerationRequest {
 	r = NormalizeVideoDraftTaskOptions(r)
-	if isSeedance25ConstraintModel(r) && r.Operation != "draft_to_final" {
+	if hasExplicitTaskTypeConstraints(r) && r.Operation != "draft_to_final" {
 		hasFrameRole := false
 		for _, media := range r.Images {
 			if media.Role == "first_frame" || media.Role == "last_frame" {
@@ -202,7 +194,7 @@ func ApplySeedanceBodyFields(body map[string]any, r GenerationRequest) {
 			parameters["omni_reference_task_type"] = kind
 		}
 	}
-	if isSeedance25ConstraintModel(r) && (hasExplicitTaskTypeConstraints(r) || r.Duration == -1 || r.AspectRatio == "adaptive") {
+	if hasExplicitTaskTypeConstraints(r) {
 		if r.AspectRatio == "adaptive" {
 			for _, key := range []string{"ratio", "aspect_ratio", "size"} {
 				if _, exists := body[key]; exists {
@@ -260,7 +252,7 @@ func ApplyImageSequentialBodyFields(body map[string]any, r GenerationRequest) {
 
 // SeedanceOmniTaskType preserves explicit operation intent at the wire boundary.
 func SeedanceOmniTaskType(r GenerationRequest) string {
-	if !isSeedance25ConstraintModel(r) {
+	if !hasExplicitTaskTypeConstraints(r) {
 		return ""
 	}
 	switch r.Operation {

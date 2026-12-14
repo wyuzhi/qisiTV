@@ -3,14 +3,6 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createCanvasNode } from "@/lib/canvas/canvas-project-domain";
 import { IMAGE_PROMPT_REVERSE, VIDEO_PROMPT_REVERSE } from "@/lib/prompts";
 import {
-    CUSTOM_IMAGE_REVERSE_PROMPT_KEY,
-    CUSTOM_VIDEO_REVERSE_PROMPT_KEY,
-    getEffectiveReversePrompt,
-    hasCustomReversePrompt,
-    resetCustomReversePrompt,
-    setCustomReversePrompt,
-} from "@/lib/reverse-prompt-preference";
-import {
     DEFAULT_TASK_COMPLETION_SOUND_PRESET,
     DEFAULT_TASK_COMPLETION_SOUND_VOLUME,
     getTaskCompletionSoundEnabled,
@@ -63,47 +55,9 @@ function createMemoryStorage(): Storage {
     };
 }
 
-describe("reverse-prompt-preference and buildReversePromptNodePair", () => {
-    const originalWindow = (globalThis as Record<string, unknown>).window;
-
-    beforeEach(() => {
-        Object.assign(globalThis, {
-            window: {
-                localStorage: createMemoryStorage(),
-                sessionStorage: createMemoryStorage(),
-                location: { protocol: "http:" },
-            },
-        });
-        setActiveUserScope("workspace-alpha");
-        resetCustomReversePrompt();
-    });
-
-    afterEach(() => {
-        if (originalWindow === undefined) {
-            delete (globalThis as Record<string, unknown>).window;
-        } else {
-            (globalThis as Record<string, unknown>).window = originalWindow;
-        }
-    });
-
-    it("falls back to builtin defaults, persists workspace-scoped custom templates, and wires canvas reverse-prompt nodes", () => {
+describe("buildReversePromptNodePair", () => {
+    it("uses builtin reverse-prompt instructions and wires canvas reverse-prompt nodes", () => {
         expect(isConfigSection("prompts")).toBe(true);
-        expect(getEffectiveReversePrompt("image")).toBe(IMAGE_PROMPT_REVERSE);
-        expect(getEffectiveReversePrompt("video")).toBe(VIDEO_PROMPT_REVERSE);
-        expect(hasCustomReversePrompt()).toBe(false);
-
-        const customImage = "请用英文输出高度结构化的商业摄影提示词，包含镜头焦段与布光图。";
-        const customVideo = "请按秒级镜头拆解参考视频中的人物走位、运镜轨迹与环境音效。";
-
-        setCustomReversePrompt("image", `  ${customImage}  `);
-        setCustomReversePrompt("video", customVideo);
-
-        expect(getEffectiveReversePrompt("image")).toBe(customImage);
-        expect(getEffectiveReversePrompt("video")).toBe(customVideo);
-        expect(hasCustomReversePrompt("image")).toBe(true);
-        expect(hasCustomReversePrompt("video")).toBe(true);
-        expect(window.localStorage.getItem(`${CUSTOM_IMAGE_REVERSE_PROMPT_KEY}:user:workspace-alpha`)).toBe(customImage);
-        expect(window.localStorage.getItem(`${CUSTOM_VIDEO_REVERSE_PROMPT_KEY}:user:workspace-alpha`)).toBe(customVideo);
 
         const imageNode = createCanvasNode(CanvasNodeType.Image, { x: 0, y: 0 }, {
             content: "data:image/png;base64,AAAA",
@@ -115,19 +69,6 @@ describe("reverse-prompt-preference and buildReversePromptNodePair", () => {
             status: "success",
         });
 
-        expect(buildReversePromptNodePair(imageNode).textNode.metadata?.content).toBe(customImage);
-        expect(buildReversePromptNodePair(videoNode).textNode.metadata?.content).toBe(customVideo);
-
-        // Switching workspace isolates reverse-prompt customizations.
-        setActiveUserScope("workspace-beta");
-        expect(getEffectiveReversePrompt("image")).toBe(IMAGE_PROMPT_REVERSE);
-        expect(getEffectiveReversePrompt("video")).toBe(VIDEO_PROMPT_REVERSE);
-
-        setActiveUserScope("workspace-alpha");
-        expect(getEffectiveReversePrompt("image")).toBe(customImage);
-
-        resetCustomReversePrompt();
-        expect(hasCustomReversePrompt()).toBe(false);
         expect(buildReversePromptNodePair(imageNode).textNode.metadata?.content).toBe(IMAGE_PROMPT_REVERSE);
         expect(buildReversePromptNodePair(videoNode).textNode.metadata?.content).toBe(VIDEO_PROMPT_REVERSE);
     });

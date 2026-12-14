@@ -3,6 +3,7 @@ package generation
 import (
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -114,16 +115,16 @@ func runManagedAudioTask(ctx context.Context, client *beeftv.MediaClient, input 
 	switch request.Operation {
 	case "synthesize":
 		instructions := strings.TrimSpace(input.Config.AudioInstructions)
-		if instructions != "" && !slices.Contains(capability.Options, "instructions") {
-			return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "当前音频模型不支持配音指令", Action: "请清空配音指令后重试"}}
+		if !capability.SupportsOption("instructions") {
+			instructions = ""
 		}
 		voice := strings.TrimSpace(input.Config.AudioVoice)
 		if strings.EqualFold(voice, "auto") {
 			voice = ""
 		}
 		voiceControl, hasVoiceControl := capability.Controls["voice"]
-		supportsVoice := hasVoiceControl || slices.Contains(capability.Options, "voice")
-		voiceRequired := supportsVoice && (!hasVoiceControl || voiceControl.Required) && len(refs) == 0 && !slices.Contains(capability.Options, "instructions")
+		supportsVoice := capability.SupportsOption("voice")
+		voiceRequired := supportsVoice && (!hasVoiceControl || voiceControl.Required) && len(refs) == 0 && !capability.SupportsOption("instructions")
 		if voice == "" && voiceRequired {
 			return nil, RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "请选择当前模型支持的声音", Action: "请先在节点中选择可用音色后重试"}}
 		}
@@ -132,6 +133,15 @@ func runManagedAudioTask(ctx context.Context, client *beeftv.MediaClient, input 
 		}
 		if instructions != "" {
 			request.Options["instructions"] = instructions
+		}
+		if emotion := strings.TrimSpace(input.Config.AudioEmotion); emotion != "" && capability.SupportsOption("emotion") {
+			request.Options["emotion"] = emotion
+		}
+		if refText := strings.TrimSpace(input.Config.AudioRefText); refText != "" && capability.SupportsOption("ref_text") {
+			request.Options["ref_text"] = refText
+		}
+		if lang := strings.TrimSpace(input.Config.AudioLanguage); lang != "" && capability.SupportsOption("language") {
+			request.Options["language"] = lang
 		}
 		if err := applyManagedSpeechControls(capability, input, request.Options); err != nil {
 			return nil, err
@@ -162,37 +172,51 @@ func runManagedAudioTask(ctx context.Context, client *beeftv.MediaClient, input 
 	return executeManagedMedia(ctx, client, request, refs)
 }
 
+func clampControlFloat(capability beeftv.MediaCapability, key string, val float64) float64 {
+	if ctrl, ok := capability.Controls[key]; ok {
+		if ctrl.Min != nil && val < *ctrl.Min {
+			val = *ctrl.Min
+		}
+		if ctrl.Max != nil && val > *ctrl.Max {
+			val = *ctrl.Max
+		}
+	}
+	return val
+}
+
 func applyManagedSpeechControls(capability beeftv.MediaCapability, input Input, options map[string]any) error {
-	if input.Config.AudioSpeed != "" && slices.Contains(capability.Options, "speed") {
+	if input.Config.AudioSpeed != "" && capability.SupportsOption("speed") {
 		speed, err := strconv.ParseFloat(input.Config.AudioSpeed, 64)
-		if err != nil {
+		if err != nil || math.IsNaN(speed) || math.IsInf(speed, 0) {
 			return RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "语速参数无效", Action: "请调整语速数值后重试"}}
 		}
-		options["speed"] = speed
+		options["speed"] = clampControlFloat(capability, "speed", speed)
 	}
-	if input.Config.AudioPitch != "" && slices.Contains(capability.Options, "pitch") {
+	if input.Config.AudioPitch != "" && capability.SupportsOption("pitch") {
 		pitch, err := strconv.ParseFloat(input.Config.AudioPitch, 64)
-		if err != nil {
+		if err != nil || math.IsNaN(pitch) || math.IsInf(pitch, 0) {
 			return RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "声调参数无效", Action: "请调整声调数值后重试"}}
 		}
-		if pitch != 0 {
-			options["pitch"] = int(pitch)
+		rounded := int(math.Round(clampControlFloat(capability, "pitch", pitch)))
+		if rounded != 0 {
+			options["pitch"] = rounded
 		}
 	}
-	if input.Config.AudioVolume != "" && slices.Contains(capability.Options, "volume") {
+	if input.Config.AudioVolume != "" && capability.SupportsOption("volume") {
 		volume, err := strconv.ParseFloat(input.Config.AudioVolume, 64)
-		if err != nil {
+		if err != nil || math.IsNaN(volume) || math.IsInf(volume, 0) {
 			return RequestPreparationError{Cause: PreparationUserError{Category: CategoryInvalidParams, Reason: "音量参数无效", Action: "请调整音量数值后重试"}}
 		}
-		if volume != 1 {
-			options["volume"] = volume
+		clamped := clampControlFloat(capability, "volume", volume)
+		if clamped != 1 {
+			options["volume"] = clamped
 		}
 	}
 	return nil
 }
 
 func applyManagedAudioSampleRate(capability beeftv.MediaCapability, input Input, formatValue string, options map[string]any) error {
-	if !slices.Contains(capability.Options, "sample_rate") {
+	if !capability.SupportsOption("sample_rate") {
 		return nil
 	}
 	raw := strings.TrimSpace(input.Config.AudioSampleRate)

@@ -3,9 +3,16 @@ import { nanoid } from "nanoid";
 
 import { sanitizeDownloadFileName } from "@/lib/canvas/canvas-media-download";
 import { isDesktopShellOrigin } from "@/lib/desktop-shell";
+import type { HttpRequestConfig } from "@/services/api/request";
 import { getResourceBlob, ownedResourceIdFromMediaRef, resourceStorageKey, uploadResourceFile } from "@/services/api/resources";
+import { startOperation } from "@/stores/use-operation-progress";
 
 export type OwnedMediaSaveResult = "saved" | "cancelled" | "download-started";
+
+export function mediaSaveNotice(status: OwnedMediaSaveResult, savedText = "已保存到所选位置") {
+    if (status === "download-started") return "已发起下载，请在浏览器下载列表查看";
+    return status === "saved" ? savedText : "";
+}
 
 export type DiagnosticBundleSaveOutcome = {
     status: OwnedMediaSaveResult;
@@ -143,17 +150,40 @@ export async function downloadBrowserMediaSafely(options: {
     fileName: string;
     resourceId?: string;
     browserUrl?: string;
-    loadResourceBlob?: (storageKey: string) => Promise<Blob | null>;
+    showProgress?: boolean;
+    loadResourceBlob?: (storageKey: string, config?: HttpRequestConfig) => Promise<Blob | null>;
 }): Promise<"saved"> {
     const fileName = sanitizeDownloadFileName(options.fileName);
     const browserUrl = options.browserUrl?.trim() || "";
     const resourceId = options.resourceId?.trim() || ownedResourceIdFromMediaRef(undefined, browserUrl);
     if (resourceId) {
-        const loadBlob = options.loadResourceBlob ?? getResourceBlob;
-        const blob = await loadBlob(resourceStorageKey(resourceId));
-        if (!blob) throw new Error("无法读取可下载的本地文件");
-        saveAs(blob, fileName);
-        return "saved";
+        const op = options.showProgress
+            ? startOperation(`下载 ${fileName}`, {
+                  detail: "正在准备下载",
+                  transferDetail: "正在下载文件",
+                  completeDetail: "下载已完成，正在保存",
+              })
+            : null;
+        try {
+            const loadBlob = options.loadResourceBlob ?? getResourceBlob;
+            const blob = await loadBlob(
+                resourceStorageKey(resourceId),
+                op
+                    ? {
+                          onDownloadProgress: (event) => {
+                              op.progress(event.loaded, event.total && event.total > 0 ? event.total : undefined);
+                          },
+                      }
+                    : undefined,
+            );
+            if (!blob) throw new Error("无法读取可下载的本地文件");
+            saveAs(blob, fileName);
+            op?.done("已发起下载，请在浏览器下载列表查看");
+            return "saved";
+        } catch (error) {
+            op?.fail(error instanceof Error && error.message.trim() ? error.message : "下载没有完成，请重试");
+            throw error;
+        }
     }
     if (!browserUrl) throw new Error("没有可导出的文件");
     if (!isSafeDirectBrowserDownloadUrl(browserUrl)) {
@@ -188,21 +218,48 @@ export async function saveAutoDownloadedMedia(options: {
     return downloadBrowserMediaSafely({ ...options, fileName, resourceId, browserUrl });
 }
 
-export async function downloadOwnedOrBrowserMedia(options: { fileName: string; resourceId?: string; storageKey?: string; browserUrl?: string }): Promise<OwnedMediaSaveResult> {
+export async function downloadOwnedOrBrowserMedia(options: { fileName: string; resourceId?: string; storageKey?: string; browserUrl?: string; showProgress?: boolean }): Promise<OwnedMediaSaveResult> {
     const fileName = sanitizeDownloadFileName(options.fileName);
+    const showProgress = options.showProgress !== false;
     if (isWailsNativeShell()) {
         const resourceId = options.resourceId?.trim() || ownedResourceIdFromMediaRef(undefined, options.browserUrl);
         if (!resourceId) throw new Error("没有可导出的本机文件");
         const save = window.go?.main?.DesktopApp?.SaveOwnedMedia;
         if (!save) throw new Error("当前应用还不能把文件存到所选位置");
-        const saved = await save(fileName, resourceId);
-        return saved ? "saved" : "cancelled";
+        const op = showProgress
+            ? startOperation(`下载 ${fileName}`, {
+                  detail: "请选择保存位置",
+                  transferDetail: "正在保存到所选位置",
+                  completeDetail: "文件已写入，正在完成保存",
+              })
+            : null;
+        const unsubscribe = op
+            ? window.runtime?.EventsOn?.("desktop:media-save-progress", (...args: unknown[]) => {
+                  const payload = args[0] as { resourceId?: string; loadedBytes?: number; totalBytes?: number } | undefined;
+                  if (!payload || payload.resourceId !== resourceId) return;
+                  const loaded = typeof payload.loadedBytes === "number" ? payload.loadedBytes : 0;
+                  const total = typeof payload.totalBytes === "number" && payload.totalBytes > 0 ? payload.totalBytes : undefined;
+                  op.progress(loaded, total);
+              })
+            : undefined;
+        try {
+            const saved = await save(fileName, resourceId);
+            if (!saved) {
+                op?.dismiss();
+                return "cancelled";
+            }
+            op?.done("已保存到所选位置");
+            return "saved";
+        } catch (error) {
+            op?.fail(error instanceof Error && error.message.trim() ? error.message : "保存没有完成，请重试");
+            throw error;
+        } finally {
+            unsubscribe?.();
+        }
     }
     const ownedId = options.resourceId || ownedResourceIdFromMediaRef(options.storageKey, options.browserUrl);
     if (ownedId) {
-        const blob = await getResourceBlob(resourceStorageKey(ownedId));
-        if (!blob) throw new Error("原文件暂时无法读取，请重新连接本机后再下载");
-        saveAs(blob, fileName);
+        await downloadBrowserMediaSafely({ fileName, resourceId: ownedId, showProgress });
         return "download-started";
     }
     if (options.storageKey) {
@@ -371,8 +428,8 @@ export function reportOwnedMediaSave(message: { success: (text: string) => void;
     const dismiss = message.loading?.("正在准备文件…", 0);
     return result
         .then((status) => {
-            if (status === "download-started") message.success("已发起下载，请在浏览器下载列表查看");
-            if (status === "saved" && isWailsNativeShell()) message.success("已保存到所选位置");
+            const text = mediaSaveNotice(status);
+            if (text) message.success(text);
         })
         .catch((error) => {
             message.error(error instanceof Error && error.message.trim() ? error.message : "保存没有完成，请再试一次");

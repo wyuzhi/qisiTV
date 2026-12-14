@@ -138,11 +138,20 @@ export function assistantActionLabel(tool: string | undefined): string {
         case "business.call":
         case "business_call":
             return "调用工作区接口";
+        case "canvas.video.split_shots":
+        case "canvas_video_split_shots":
+            return "自动拆解视频分镜";
         case "canvas.project.export":
             return "导出工程";
         case "skill.script.run":
         case "skill_script_run":
             return "运行技能脚本";
+        case "workspace.storage.inspect":
+        case "workspace_storage_inspect":
+            return "扫描工作区存储";
+        case "workspace.storage.cleanup":
+        case "workspace_storage_cleanup":
+            return "清理工作区存储";
         default:
             return "改动画布";
     }
@@ -225,9 +234,16 @@ const PROPOSAL_PARAMETER_LABELS: Record<string, string> = {
     videoWebSearch: "联网搜索",
     videoScenePreset: "场景增强",
     audioVoice: "音色",
+    audioEmotion: "情绪",
     audioSpeed: "语速",
+    audioPitch: "声调",
+    audioVolume: "音量",
     audioFormat: "音频格式",
-    audioInstructions: "朗读指令",
+    audioSampleRate: "采样率",
+    audioOperation: "音频模式",
+    audioInstructions: "声音指令",
+    audioRefText: "参考音频原文",
+    audioLanguage: "目标语种",
     transparentBackground: "透明背景",
     watermark: "水印",
     seedreamOutputFormat: "图片格式",
@@ -551,6 +567,15 @@ export function assistantProposalProgress(proposal: AssistantGenerationProposal,
         }
     }
     const ready = !unknown && outputs.size > 0 && pending === 0 && retrieving === 0;
+    const phase: "pending" | "unverified" | "done" | "partial_failed" | "failed" = unknown
+        ? "unverified"
+        : pending > 0 || retrieving > 0 || outputs.size === 0
+            ? "pending"
+            : failed > 0 && complete === 0
+                ? "failed"
+                : failed > 0
+                    ? "partial_failed"
+                    : "done";
     const visibleResults = failed ? `${complete} 个结果已就绪，${failed} 个结果因任务失败或取消而未生成。` : `${complete}/${outputs.size} 个可见结果已就绪。`;
     const text = unknown ? batchUnverified ? `${visibleResults} 无法确认这批结果是否完整。可在画布选择已就绪结果发给助手检查。` : "部分生成状态待确认，请查看任务列表。"
         : pending ? `生成中，${complete}/${outputs.size + planned} 个结果已就绪。`
@@ -558,7 +583,7 @@ export function assistantProposalProgress(proposal: AssistantGenerationProposal,
         : failed ? `${complete} 个结果已就绪，${failed} 个结果因任务失败或取消而未生成。`
         : assistantProductionScope(proposal) === "full-production" ? `${complete} 个素材已保存，后续制作与交付进度见助手消息。`
         : proposal.production ? `${complete} 个素材已保存，后续进度见助手消息。` : `${complete} 个结果已就绪，可以请助手检查。`;
-    return { ready, text, nodeIds: [...outputs.keys()] };
+    return { ready, phase, complete, failed, text, nodeIds: [...outputs.keys()] };
 }
 
 export const ASSISTANT_CHECK_RESULTS_PROMPT = "检查这次生成的结果是否符合对应分镜要求，再继续不需要我确认的步骤。先查看已有产物，保留成功结果；如果有失败，说明原因和调整建议，不要重复提交已开始的生成任务。";
@@ -603,6 +628,8 @@ const ASSISTANT_TOOL_ACTIVITY: Record<string, [string, string]> = {
     canvas_timeline_deliver: ["正在合成视频并保存可编辑工程。", "已完成交付操作"],
     canvas_generation_propose: ["正在准备生成方案。", "已准备生成方案"],
     skill_script_run: ["正在准备技能脚本。", "已完成技能脚本操作"],
+    workspace_storage_inspect: ["正在扫描工作区存储占用。", "已扫描工作区存储占用"],
+    workspace_storage_cleanup: ["正在清理工作区存储空间。", "已完成工作区存储清理"],
 };
 
 /** 只显示官方活动和已核对的操作回执，不把工具完成等同于创作质量验收。 */
@@ -742,11 +769,44 @@ function assistantActionTarget(call: AgentToolCall): string | null {
     }
 }
 
+function mediaCallResolvedResourceId(
+    call: AgentToolCall,
+    context?: { nodes?: CanvasNodeData[]; attachments?: ReadonlyArray<{ nodeId?: string; assetId?: string; resourceId?: string }> },
+): string {
+    const args = call.args || {};
+    const direct = String(
+        args.resourceId
+        || call.mediaFacts?.source?.resourceId
+        || call.mediaEvidence?.[0]?.source?.resourceId
+        || "",
+    ).trim();
+    if (direct) return direct;
+    const nodeId = typeof args.nodeId === "string" ? args.nodeId.trim() : "";
+    if (nodeId) {
+        const matchedNode = context?.nodes?.find((node) => node.id === nodeId);
+        const storageKey = matchedNode?.metadata?.storageKey?.trim() || "";
+        if (storageKey.startsWith("resource:")) {
+            return storageKey.slice("resource:".length).trim();
+        }
+        const matchedAttachment = context?.attachments?.find((item) => item.nodeId === nodeId && item.resourceId);
+        if (matchedAttachment?.resourceId) return matchedAttachment.resourceId.trim();
+    }
+    const assetId = typeof args.assetId === "string" ? args.assetId.trim() : "";
+    if (assetId) {
+        const matchedAttachment = context?.attachments?.find((item) => item.assetId === assetId && item.resourceId);
+        if (matchedAttachment?.resourceId) return matchedAttachment.resourceId.trim();
+    }
+    return "";
+}
+
 /**
  * 这一轮里最后仍没做成的事：失败后又重试成功的步骤不再提示，
  * 同类失败合并成一句，避免把助手的中间重试当成错误摆给用户。
  */
-export function assistantUnresolvedFailures(calls: AgentToolCall[] | undefined): string[] {
+export function assistantUnresolvedFailures(
+    calls: AgentToolCall[] | undefined,
+    context?: { nodes?: CanvasNodeData[]; attachments?: ReadonlyArray<{ nodeId?: string; assetId?: string; resourceId?: string }> },
+): string[] {
     const list = calls || [];
     const counts = new Map<string, number>();
     list.forEach((call, index) => {
@@ -766,11 +826,22 @@ export function assistantUnresolvedFailures(calls: AgentToolCall[] | undefined):
                 ]);
                 return beforeIds.every((id) => covered.has(id));
             }
-            // 同一节点的 overview 补齐缺失 resourceId 后成功，属于原步骤的重试。
+            // 同一节点的 overview 补齐缺失 resourceId，或从 resourceId 切到可证实指向同一资源的 nodeId/assetId 后成功，属于原步骤的重试。
             // 不合并不同素材、片段、版本，也不让 overview 代替 inspect。
             if (!['media.overview', 'media_overview'].includes(call.tool)) return false;
             const before = call.args || {};
             const after = later.args || {};
+            if (before.resourceId && !before.nodeId && !before.assetId && Boolean(after.nodeId || after.assetId)) {
+                const resolvedResourceId = mediaCallResolvedResourceId(later, context);
+                if (!resolvedResourceId || resolvedResourceId !== String(before.resourceId).trim()) {
+                    return false;
+                }
+                const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+                keys.delete('resourceId');
+                keys.delete('nodeId');
+                keys.delete('assetId');
+                return [...keys].every(key => JSON.stringify(before[key]) === JSON.stringify(after[key]));
+            }
             if (before.resourceId || !after.resourceId || (!before.nodeId && !before.assetId)) return false;
             const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
             keys.delete('resourceId');

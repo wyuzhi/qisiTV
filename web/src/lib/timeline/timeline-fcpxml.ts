@@ -7,6 +7,7 @@ import { getMediaBlob } from "@/services/file-storage";
 import { resolveEffectiveOutputOptions } from "@/lib/timeline/timeline-output-presets";
 import { formatSrtTimestamp, getExportClips, type TimelineRenderSource } from "@/lib/timeline/timeline-to-ffmpeg";
 import { normalizeTimelineProject } from "@/lib/timeline/timeline-tracks";
+import { effectiveClipSpeed } from "@/lib/timeline/timeline-canonical-plan";
 import type { CanvasNodeData } from "@/types/canvas";
 import type { TimelineClip, TimelineProject } from "@/types/timeline";
 
@@ -87,6 +88,33 @@ function volumeToDb(volume?: number): string | null {
     return `${db.toFixed(1)}dB`;
 }
 
+function timingMap(clip: TimelineClip, start: number, length: number, fps: number, indent: string) {
+    const speed = effectiveClipSpeed(clip.speed);
+    if (clip.kind === "image" || speed === 1) return [];
+    const sourceIn = framesToFcpxmlTime(start, fps);
+    const end = framesToFcpxmlTime(start + length, fps);
+    const sourceOut = framesToFcpxmlTime(start + Math.max(1, Math.round(length * speed)), fps);
+    return [
+        `${indent}<timeMap>`,
+        `${indent}    <timept time="${sourceIn}" value="${sourceIn}" interp="linear"/>`,
+        `${indent}    <timept time="${end}" value="${sourceOut}" interp="linear"/>`,
+        `${indent}</timeMap>`,
+    ];
+}
+
+export function fcpxmlExportNotes(draft: TimelineProject) {
+    const clips = getExportClips(draft).filter(clip => clip.durationMs > 0);
+    const notes: string[] = [];
+    const transitions = clips.filter(clip => (clip.transitionIn?.durationMs ?? 0) > 0);
+    if (transitions.length) notes.push(`${transitions.length} 处转场将变为硬切`);
+    const fades = clips.filter(clip => (clip.fadeInMs || 0) > 0 || (clip.fadeOutMs || 0) > 0);
+    if (fades.length) notes.push(`${fades.length} 段音频的淡入淡出需要重设`);
+    if (draft.output?.normalizeLoudness) notes.push("响度均衡需要在剪辑软件中重设");
+    if (draft.output?.subtitleStyle && getVisibleSubtitleClips(draft).length) notes.push("SRT 仅保留字幕文字与时间");
+    if (clips.some(clip => clip.kind === "text")) notes.push("文字图层不会写入剪辑工程");
+    return notes;
+}
+
 type SpineEntry = {
     kind: "gap" | "clip";
     offsetFrames: number;
@@ -109,7 +137,7 @@ export function buildTimelineFcpxml(input: {
     const fps = normalizeFps(input.fps);
     const frameDuration = `100/${fps * 100}s`;
     const formatId = "r1";
-    const safeTitle = escapeXmlAttr(title || "BeefTV 时间线");
+    const safeTitle = escapeXmlAttr(title || "qisiTV 时间线");
 
     const assetBySourceKey = new Map(assets.map((item) => [item.sourceKey, item]));
     const visibleTracks = new Map(draft.tracks.map((track) => [track.id, track.visible !== false]));
@@ -223,10 +251,12 @@ export function buildTimelineFcpxml(input: {
             const startAttr = framesToFcpxmlTime(audioItem.startFrames, fps);
             const durAttr = framesToFcpxmlTime(audioItem.durationFrames, fps);
             const offsetAttr = framesToFcpxmlTime(localOffsetFrames, fps);
-            if (db) {
+            const timing = timingMap(audioItem.clip, audioItem.startFrames, audioItem.durationFrames, fps, "                                ");
+            if (db || timing.length) {
                 return [
                     `                            <asset-clip ref="${escapeXmlAttr(audioItem.asset.assetId)}" lane="${lane}" offset="${offsetAttr}" name="${name}" start="${startAttr}" duration="${durAttr}" role="dialogue">`,
-                    `                                <adjust-volume amount="${db}"/>`,
+                    ...timing,
+                    ...(db ? [`                                <adjust-volume amount="${db}"/>`] : []),
                     `                            </asset-clip>`,
                 ];
             }
@@ -259,6 +289,7 @@ export function buildTimelineFcpxml(input: {
         const name = escapeXmlAttr(clip.title || asset.title);
         const startAttr = framesToFcpxmlTime(entry.startFrames, fps);
         const innerLines = [
+            ...timingMap(clip, entry.startFrames, entry.durationFrames, fps, "                            "),
             ...(db ? [`                            <adjust-volume amount="${db}"/>`] : []),
             ...attached,
         ];
@@ -351,6 +382,7 @@ export async function exportTimelineFcpxmlPackage(params: {
     signal?: AbortSignal;
     onProgress?: (percent: number, detail: string) => void;
     onSaving?: () => void;
+    confirmOmissions?: (notes: readonly string[]) => Promise<boolean>;
 }): Promise<{ status: OwnedMediaSaveResult; fileName: string; mediaCount: number; subtitleCount: number }> {
     const { nodes, signal, onProgress, onSaving } = params;
     signal?.throwIfAborted();
@@ -360,18 +392,25 @@ export async function exportTimelineFcpxmlPackage(params: {
         .filter((clip) => (clip.kind === "video" || clip.kind === "image" || clip.kind === "audio") && clip.durationMs > 0)
         .sort((a, b) => a.startMs - b.startMs);
     if (!mediaClips.length) throw new Error("时间线没有可导出的媒体片段");
+    const notes = fcpxmlExportNotes(normalized);
+    if (notes.length) {
+        if (!params.confirmOmissions) throw new Error(notes.join("。"));
+        const accepted = await params.confirmOmissions(notes);
+        signal?.throwIfAborted();
+        if (!accepted) throw new DOMException("已取消工程导出", "AbortError");
+    }
 
     const effective = resolveEffectiveOutputOptions(normalized, nodes);
     const width = effective.width || 1920;
     const height = effective.height || 1080;
     const fps = normalizeFps(effective.fps || 30);
-    const cleanTitle = params.title.trim() || "BeefTV时间线";
+    const cleanTitle = params.title.trim() || "qisiTV 时间线";
     const archiveFileName = `${sanitizeArchiveSegment(cleanTitle, "timeline")}-剪辑工程.zip`;
 
     onProgress?.(10, "整理素材清单…");
     const maxDurationByNodeId = new Map<string, number>();
     for (const clip of mediaClips) {
-        const needed = Math.max(clip.sourceDurationMs || 0, (clip.sourceStartMs || 0) + clip.durationMs, 100);
+        const needed = Math.max(clip.sourceDurationMs || 0, (clip.sourceStartMs || 0) + clip.durationMs * effectiveClipSpeed(clip.speed), 100);
         maxDurationByNodeId.set(clip.nodeId, Math.max(maxDurationByNodeId.get(clip.nodeId) || 0, needed));
     }
 
@@ -429,17 +468,26 @@ export async function exportTimelineFcpxmlPackage(params: {
     const srt = buildTimelineSrtContent(normalized);
     const subtitleCount = visibleSubtitles.length;
     const readme = [
-        `BeefTV 专业剪辑工程包 — ${cleanTitle}`,
+        `qisiTV 剪辑工程包 — ${cleanTitle}`,
         "",
         "包含文件：",
-        "- timeline.fcpxml：标准 FCPXML v1.10 时间线工程（保留裁剪入点、镜头顺序、空隙与独立音轨音量）",
+        "- timeline.fcpxml 采用 FCPXML v1.10，保留裁剪入点、镜头顺序、变速、空隙与独立音轨音量",
         "- media/：按时间线顺序编号的原始视频、图片与音频素材",
         ...(srt ? ["- subtitles.srt：独立 SRT 字幕文件"] : []),
         "",
         "导入方式：",
         "1. 先解压整个 ZIP 文件夹，保持 timeline.fcpxml 与 media/ 在同一目录。",
-        "2. 在 DaVinci Resolve（达芬奇）、Final Cut Pro 或 Premiere Pro 中选择「导入时间线 / 导入 XML」，选中 timeline.fcpxml。",
+        "2. 在支持 FCPXML 1.10 的剪辑软件中导入 timeline.fcpxml。若提示媒体离线，请重新链接 media 目录。",
         ...(srt ? ["3. 如需字幕，将 subtitles.srt 直接拖入剪辑软件的字幕轨即可。"] : []),
+        ...(notes.length ? ["", "请在剪辑软件中核对以下效果", ...notes.map(note => `- ${note}`),
+            ...mediaClips.flatMap(clip => {
+                const effects = [
+                    clip.transitionIn && `${clip.transitionIn.type === "crossfade" ? "交叉淡化" : "淡黑"} ${clip.transitionIn.durationMs} ms`,
+                    clip.fadeInMs && `音频淡入 ${clip.fadeInMs} ms`,
+                    clip.fadeOutMs && `音频淡出 ${clip.fadeOutMs} ms`,
+                ].filter(Boolean);
+                return effects.length ? [`${formatSrtTimestamp(clip.startMs)}  ${clip.title || "片段"}  ${effects.join("、")}`] : [];
+            })] : []),
         "",
     ].join("\n");
 
@@ -464,6 +512,7 @@ export async function exportTimelineFcpxmlPackage(params: {
             }
         }
         onProgress?.(90, "正在打包保存剪辑工程…");
+        signal?.throwIfAborted();
         const nativeResult = await saveOwnedNativeArchiveFiles(archiveFileName, nativeEntries, { signal, onSaving });
         if (nativeResult) {
             onProgress?.(100, "剪辑工程包导出完成");
@@ -491,12 +540,14 @@ export async function exportTimelineFcpxmlPackage(params: {
     }
     signal?.throwIfAborted();
     onProgress?.(94, "压缩工程包…");
-    const blob = await createZip(zipFiles);
+    const blob = await createZip(zipFiles, signal);
+    signal?.throwIfAborted();
     onSaving?.();
+    signal?.throwIfAborted();
     saveAs(blob, archiveFileName);
     onProgress?.(100, "剪辑工程包导出完成");
     return {
-        status: "saved",
+        status: "download-started",
         fileName: archiveFileName,
         mediaCount: uniqueSources.length,
         subtitleCount,

@@ -20,6 +20,7 @@ type ProviderCatalogItem struct {
 	Description       string                      `json:"description,omitempty"`
 	Categories        []protocol.Capability       `json:"categories"`
 	Scopes            []protocol.Surface          `json:"scopes"`
+	Operations        []string                    `json:"operations,omitempty"`
 	Create            string                      `json:"create,omitempty"`
 	Poll              string                      `json:"poll,omitempty"`
 	ContentType       string                      `json:"contentType,omitempty"`
@@ -56,13 +57,13 @@ func (s *Service) ProviderCatalog(scope, capability string, includeUnavailable b
 			item := ProviderCatalogItem{
 				ID: provider.ID, Aliases: protocol.ProviderLegacyAliases(plugin.Manifest.ID, provider), Presets: provider.Presets, Version: plugin.Manifest.Version, Name: provider.Label, Vendor: plugin.Manifest.Author,
 				Description: strings.TrimSpace(plugin.Manifest.Description),
-				Categories:  provider.Capabilities, Scopes: provider.Scopes, BaseURL: provider.BaseURL,
+				Categories:  provider.Capabilities, Scopes: provider.Scopes, Operations: append([]string(nil), provider.Operations...), BaseURL: provider.BaseURL,
 				AuthType: provider.Auth.Type,
 				Enabled:  plugin.Status == StatusEnabled, UnavailableReason: plugin.Error,
 				Workflows:      workflowsForProvider(plugin.Manifest.Contributes.Workflows, provider.ID, provider.Capabilities, wantCapability),
 				ConsumedInputs: protocol.AnalyzeProviderConsumedInputs(provider),
 				Retired:        plugin.Retention != nil && plugin.Retention.Retired,
-				RetiredReason: retentionReason(plugin.Retention),
+				RetiredReason:  retentionReason(plugin.Retention),
 			}
 			item.Create, item.Poll, item.ContentType = operationSummary(provider.Create), operationSummaryPtr(provider.Poll), provider.Create.ContentType
 			if registry != nil {
@@ -71,6 +72,9 @@ func (s *Service) ProviderCatalog(scope, capability string, includeUnavailable b
 					item.Create, item.Poll, item.ContentType = metadata.Create, metadata.Poll, metadata.ContentType
 					if len(metadata.LegacyAliases) > 0 {
 						item.Aliases = append([]string(nil), metadata.LegacyAliases...)
+					}
+					if len(metadata.Operations) > 0 {
+						item.Operations = append([]string(nil), metadata.Operations...)
 					}
 					if metadata.ConsumedInputs != nil {
 						item.ConsumedInputs = metadata.ConsumedInputs

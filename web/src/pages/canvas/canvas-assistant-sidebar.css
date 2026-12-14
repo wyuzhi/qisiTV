@@ -128,7 +128,6 @@
     padding-inline-end: 2px;
 }
 .canvas-assistant-header-group { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
-.canvas-assistant-header-divider { width: 1px; height: 14px; margin: 0 2px; background: var(--border); flex-shrink: 0; }
 .canvas-assistant-header-pill {
     display: inline-flex;
     align-items: center;
@@ -260,6 +259,44 @@
 .canvas-assistant-jump-latest:hover { background: var(--muted); }
 .canvas-assistant-log:focus-visible { outline-offset: -2px; }
 .canvas-assistant-turn { display: flex; flex-direction: column; gap: 10px; }
+.canvas-assistant-thread > .canvas-assistant-turn ~ .canvas-assistant-turn { margin-block-start: 36px; }
+.canvas-assistant-outputs { display: grid; gap: 12px; }
+.canvas-assistant-film { display: grid; gap: 6px; min-width: 0; }
+.canvas-assistant-film-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.canvas-assistant-film-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; flex-shrink: 0; }
+.canvas-assistant-delivery-menu {
+    z-index: var(--z-dialog-popover);
+    min-width: 156px;
+    max-width: min(280px, calc(100vw - 16px));
+    padding: 4px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    background: var(--popover);
+    color: var(--popover-foreground);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 20%);
+}
+.canvas-assistant-delivery-menu [role="menuitem"] {
+    padding: 7px 10px;
+    border-radius: var(--r-md);
+    font-size: 13px;
+    line-height: 20px;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+.canvas-assistant-delivery-menu [role="menuitem"][data-focused] { background: var(--surface-hover); }
+.canvas-assistant-delivery-menu [role="menuitem"][data-disabled] { opacity: 0.48; cursor: not-allowed; }
+.canvas-assistant-project-output { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.canvas-assistant-project-output > span { min-width: 0; overflow-wrap: anywhere; }
+.canvas-assistant-delivery-details { scroll-margin-block-start: 8px; }
+.canvas-assistant-delivery-details > .canvas-assistant-card { border: 0; background: transparent; padding-inline: 0; }
+.canvas-assistant-film-screen { position: relative; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--r-lg); background: #080809; }
+.canvas-assistant-film-screen > .canvas-video-player { position: absolute; inset: 0; width: 100%; height: 100%; max-height: none; }
+.canvas-assistant-film-cover { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; border: 0; padding: 0; color: #fff; background: transparent; cursor: pointer; }
+.canvas-assistant-film-poster { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.canvas-assistant-film-play { position: relative; display: grid; place-items: center; width: 46px; height: 46px; border: 1px solid #ffffff40; border-radius: 50%; background: #151517bf; }
+.canvas-assistant-film-play svg { translate: 1px 0; }
+.canvas-assistant-film-cover:hover .canvas-assistant-film-play { background: #28282bed; }
+.canvas-assistant-film-cover:focus-visible { outline-offset: -3px; }
 .canvas-assistant-turn [data-testid="assistant-reasoning"] { margin-bottom: 0; }
 .canvas-assistant-turn [data-testid="assistant-reasoning"] > button { padding-inline: 0; min-height: 26px; }
 .canvas-assistant-user-message {
@@ -385,6 +422,8 @@
 .canvas-assistant-status-dot { width: 6px; height: 6px; border-radius: var(--r-full); flex-shrink: 0; background: var(--muted-foreground); }
 .canvas-assistant-status-dot[data-tone="pending"] { background: var(--status-warning); }
 .canvas-assistant-status-dot[data-tone="active"] { background: var(--status-success); }
+.canvas-assistant-status-dot[data-tone="done"] { background: var(--status-success); opacity: 0.72; }
+.canvas-assistant-status-dot[data-tone="error"] { background: var(--status-error); }
 .canvas-assistant-status-dot[data-tone="inactive"] { background: var(--muted-foreground); opacity: 0.5; }
 .canvas-assistant-status-pill {
     display: inline-flex;
@@ -457,19 +496,6 @@
 .canvas-assistant-feedback { display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.65; }
 .canvas-assistant-change .ant-btn { color: var(--muted-foreground); padding-inline: 6px; }
 .canvas-assistant-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.canvas-assistant-mandate-bar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    padding: 9px 12px;
-    border: 1px solid var(--border);
-    border-radius: var(--r-lg);
-    background: var(--bg-secondary);
-}
-.dark .canvas-assistant-mandate-bar { background: var(--card); }
-.canvas-assistant-mandate-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.canvas-assistant-mandate-caps { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .canvas-assistant-cap-chip {
     display: inline-flex;
     align-items: center;

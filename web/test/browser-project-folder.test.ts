@@ -1,12 +1,18 @@
+import { digestMedia, readFolderMedia, rememberFolderMedia, resetFolderMedia } from "../src/services/browser-folder-media";
+import { localDocumentJSON, readProjectGroup } from "../src/services/browser-project-layout";
+import { readFolderTaskReceipts, writeFolderTaskReceipt } from "../src/services/browser-task-folder-receipts";
 import { expect, test } from "bun:test";
 import { createProjectFolderStorage, type ProjectDirectoryHandle, type ProjectFolderManifest } from "../src/services/browser-project-folder";
 import type { CanvasProject } from "../src/stores/canvas/use-canvas-store";
 
 class MemoryFile {
     readonly kind = "file" as const;
-    blob = new Blob();
+    private contents = new Blob();
+    private modified = 10;
+    get blob() { return this.contents; }
+    set blob(value: Blob) { this.contents = value; this.modified++; }
     constructor(public name: string, private owner: MemoryDirectory) {}
-    async getFile() { return new File([this.blob], this.name, { type: this.blob.type }); }
+    async getFile() { return new File([this.blob], this.name, { type: this.blob.type, lastModified: this.modified }); }
     async createWritable() {
         let pending: Blob | undefined;
         return {
@@ -46,9 +52,10 @@ class MemoryDirectory implements ProjectDirectoryHandle {
     }
 }
 const project = (id = "p-001"): CanvasProject => ({ id, title: "起司广告", createdAt: "2026-01-01", updatedAt: "2026-01-01", nodes: [], connections: [], chatSessions: [], activeChatId: null, backgroundMode: "dots", showImageInfo: false, viewport: { x: 0, y: 0, k: 1 }, directorScenes: [] } as CanvasProject);
-function fixture() {
+function fixture(lazy = false) {
     const root = new MemoryDirectory("qisiTV 项目");
     let selected: ProjectDirectoryHandle = root;
+    const target = new MemoryDirectory("新电脑");
     const blobs = new Map<string, Blob>();
     const drawingBundles = new Map<string, any>();
     const restoredDrawings = new Map<string, any>();
@@ -58,6 +65,9 @@ function fixture() {
     const dependencies = {
         supported: () => true,
         pick: async () => selected,
+        pickBackup: async () => target,
+        deferMedia: lazy ? rememberFolderMedia : undefined,
+        resetMedia: lazy ? resetFolderMedia : undefined,
         readHandle: async () => remembered,
         rememberHandle: async (handle: ProjectDirectoryHandle) => { remembered = handle; },
         readBlob: async (key: string) => blobs.get(key) || null,
@@ -72,7 +82,7 @@ function fixture() {
             return result;
         },
     };
-    return { root, blobs, drawingBundles, restoredDrawings, locks, select: (directory: MemoryDirectory) => { selected = directory; }, create: () => createProjectFolderStorage(dependencies) };
+    return { root, target, blobs, drawingBundles, restoredDrawings, locks, select: (directory: MemoryDirectory) => { selected = directory; }, create: () => createProjectFolderStorage(dependencies) };
 }
 async function manifest(root: MemoryDirectory, name: string) {
     return JSON.parse(await (await (await root.getDirectoryHandle(name)).getFileHandle("project.qisitv.json")).blob.text()) as ProjectFolderManifest;
@@ -339,4 +349,209 @@ test("drawing original, preview, render and unique exports survive a fresh cache
     expect(drawing.document.snapshot.elements[0].id).toBe("shape");
     expect(await drawing.preview.text()).toBe("preview");
     expect(await drawing.render.blob.text()).toBe("render");
+});
+
+const film = { id: "film", name: "起司短片", createdAt: "2026-01-01", updatedAt: "2026-01-02", coverDataUrl: "data:image/png;base64,aGVsbG8=" };
+
+test("one project folder contains every canvas, its cover and a durable label after renaming", async () => {
+    const f = fixture();
+    const storage = f.create();
+    await storage.pick();
+    const group = await storage.saveGroup(film);
+    const first = await storage.persist({ ...project("a"), folderId: film.id });
+    const second = await storage.persist({ ...project("b"), title: "第二集", folderId: film.id });
+    expect(first.directoryName).toBe("起司短片-film/canvases/起司广告-a");
+    expect(second.directoryName).toBe("起司短片-film/canvases/第二集-b");
+    expect(f.root.children.size).toBe(1);
+    const other = f.create();
+    await other.initialize();
+    await storage.saveGroup({ ...film, name: "新片名" });
+    await expect(other.saveGroup({ ...film, name: "过期的标签页" })).rejects.toThrow("其他窗口");
+    const newRoot = new MemoryDirectory("移动硬盘");
+    newRoot.children.set(group.directory.name, group.directory as MemoryDirectory);
+    const fresh = f.create();
+    f.select(newRoot);
+    expect((await fresh.pick()).map(p => p.id).sort()).toEqual(["a", "b"]);
+    expect(fresh.getState().projectGroups).toEqual([{ ...film, name: "新片名" }]);
+    f.select(group.directory as MemoryDirectory);
+    await expect(fresh.pick()).rejects.toThrow("上级文件夹");
+    expect(fresh.getState().rootName).toBe("移动硬盘");
+    await fresh.saveGroup(film, true);
+    expect((await fresh.restore()).every(p => !p.folderId)).toBe(true);
+    expect(fresh.getState().projectGroups).toEqual([]);
+    expect(fresh.getState().deletedGroupIds).toEqual([film.id]);
+    await expect(fresh.persist({ ...project("c"), folderId: film.id })).rejects.toThrow("删除");
+});
+
+test("malformed metadata cannot bind a group and empty projects persist independently", async () => {
+    const f = fixture();
+    const storage = f.create();
+    await storage.pick();
+    const group = await storage.saveGroup(film);
+    expect(await storage.restore()).toEqual([]);
+    expect(storage.getState().projectGroups).toEqual([film]);
+    const file = await (group.directory as MemoryDirectory).getFileHandle("project-group.qisitv.json");
+    const data = JSON.parse(await file.blob.text());
+    delete data.folder.id;
+    file.blob = new Blob([JSON.stringify(data)]);
+    await expect(readProjectGroup(group.directory)).rejects.toThrow("分组信息");
+    await storage.restore();
+    expect(storage.getState().skippedDirectories).toHaveLength(1);
+    await expect(storage.backup()).rejects.toThrow("未能读取");
+});
+
+test("explicit offline backup regroups old flat directories with receipts, old media, exports and the latest graph", async () => {
+    const f = fixture();
+    const storage = f.create();
+    await storage.pick();
+    const base = await storage.persist(project("a"));
+    const other = await storage.persist(project("b"));
+    const dir = await f.root.getDirectoryHandle(base.directoryName);
+    const file = await dir.getFileHandle("project.qisitv.json");
+    const key = "generated-video:local:movie";
+    f.blobs.set(key, new Blob(["a clip"], { type: "video/mp4" }));
+    const video = { id: "video", type: "video", metadata: { storageKey: key, content: "blob:movie" } };
+    await storage.saveGroup(film);
+    const graph = { ...project("a"), folderId: film.id, nodes: [video], revision: 1 } as CanvasProject;
+    await storage.persist(graph);
+    await storage.persist({ ...graph, nodes: [], revision: 2 });
+    await storage.persist({ ...project("b"), revision: 1, folderId: film.id });
+    expect(storage.getState().projectDirectories.b).toBe(other.directoryName);
+    const secret = await dir.getFileHandle("private-file.txt", { create: true });
+    secret.blob = new Blob(["do not copy"]);
+    const original = await file.blob.text();
+    await storage.exportFile("a", "clip.mp4", new Blob(["export"]));
+    await writeFolderTaskReceipt(dir, { mode: "video", channelId: "channel", task: {
+        id: "browser-b", projectId: "a", providerRequestId: "vendor-task", status: "succeeded",
+        createdAt: film.createdAt, updatedAt: film.updatedAt,
+    } } as Parameters<typeof writeFolderTaskReceipt>[1]);
+    const result = await storage.backup();
+    expect(result).toMatchObject({ canvases: 2, media: 1, receipts: 1, exports: 1, revisions: 3 });
+    expect(await file.blob.text()).toBe(original);
+    expect(storage.getState().rootName).toBe(f.root.name);
+    expect([...f.target.children.keys()].sort()).toEqual(["backup.qisitv.json", "起司短片-film"]);
+    const fresh = f.create();
+    f.blobs.clear();
+    f.select(f.target);
+    const reopened = await fresh.pick();
+    expect(reopened.map(p => p.id).sort()).toEqual(["a", "b"]);
+    const copy = fresh.boundDirectory("a") as MemoryDirectory;
+    expect(copy.children.has("private-file.txt")).toBe(false);
+    expect((await readFolderTaskReceipts(copy, "a"))[0].task.providerRequestId).toBe("vendor-task");
+    expect((await copy.getDirectoryHandle("exports")).children.size).toBe(1);
+    const meta = await copy.getDirectoryHandle(".qisitv");
+    const history = JSON.parse(await (await meta.getFileHandle("revision-2.json")).blob.text());
+    const [parent, name] = history.media[key].path.split("/");
+    expect(await (await (await copy.getDirectoryHandle(parent)).getFileHandle(name)).blob.text()).toBe("a clip");
+    expect(fresh.getState().skippedDirectories).toEqual([]);
+    await expect(storage.backup()).rejects.toThrow("空文件夹");
+});
+
+test("an interrupted backup cannot masquerade as a valid source, and the original remains usable", async () => {
+    const f = fixture();
+    const storage = f.create();
+    await storage.pick();
+    await storage.persist(project("a"));
+    const source = storage.boundDirectory("a") as MemoryDirectory;
+    const file = await source.getFileHandle("project.qisitv.json");
+    const projectDoc = JSON.parse(await file.blob.text());
+    await expect(storage.backup(done => {
+        if (done) file.blob = new Blob([JSON.stringify({ ...projectDoc, revision: 2 })]);
+    })).rejects.toThrow("变化");
+    f.select(f.target);
+    await expect(storage.pick()).rejects.toThrow("尚未完成");
+    expect(storage.getState().rootName).toBe(f.root.name);
+    expect((await storage.restore())[0].revision).toBe(2);
+});
+
+test("legacy workspace siblings survive a deleted owner, and tombstones restore from backup", async () => {
+    const f = fixture();
+    const storage = f.create();
+    await storage.pick();
+    const base = { ...project("a"), workspaceProjectId: "a" };
+    const first = await storage.persist(base);
+    const second = await storage.persist({ ...project("b"), workspaceProjectId: "a" });
+    expect(second.directoryName.startsWith(first.directoryName + "/canvases/")).toBe(true);
+    await storage.persist({ ...base, revision: 1 }, { deleted: true });
+    await storage.backup();
+    f.select(f.target);
+    const fresh = f.create();
+    expect((await fresh.pick()).map(p => p.id)).toEqual(["b"]);
+    expect(fresh.getState().deletedProjectIds).toEqual(["a"]);
+    expect((await fresh.restoreDeleted("a", 2)).revision).toBe(3);
+});
+
+test("video files stay out of IndexedDB on startup and a same-size change fails materialization", async () => {
+    const f = fixture(true);
+    const storage = f.create();
+    await storage.pick();
+    const key = "generated-video:local:one";
+    const video = { id: "video", type: "video", metadata: { storageKey: key, content: "blob:clip" } };
+    f.blobs.set(key, new Blob(["abcd"], { type: "video/mp4" }));
+    const saved = await storage.persist({ ...project(), nodes: [video] } as CanvasProject);
+    f.blobs.clear();
+    const first = await storage.restore();
+    expect(f.blobs.size).toBe(0);
+    expect(first[0].nodes[0].metadata?.content).toStartWith("blob:");
+    const [dir, name] = (await manifest(f.root, saved.directoryName)).media[key].path.split("/");
+    const handle = await (await (await f.root.getDirectoryHandle(saved.directoryName)).getDirectoryHandle(dir)).getFileHandle(name);
+    handle.blob = new Blob(["wxyz"]);
+    await expect(storage.persist({ ...first[0], title: "另一个标题" })).rejects.toThrow("外部修改");
+    await storage.restore();
+    await expect(readFolderMedia(key)).rejects.toThrow("内容已改变");
+    await expect(storage.backup()).rejects.toThrow("校验失败");
+    resetFolderMedia();
+});
+
+test("shared movie previews survive a folder rescan and divergent copies do not replace one another", async () => {
+    const f = fixture(true);
+    const storage = f.create();
+    await storage.pick();
+    const key = "generated-video:local:shared";
+    const node = { id: "movie", type: "video", metadata: { storageKey: key, content: "blob:clip" } };
+    const clip = (id: string) => ({ ...project(id), nodes: [node] }) as CanvasProject;
+    f.blobs.set(key, new Blob(["abcd"], { type: "video/mp4" }));
+    await storage.persist(clip("a"));
+    await storage.persist(clip("b"));
+    await storage.persist(project("other"));
+    const first = await storage.restore();
+    const preview = String(first[0].nodes[0].metadata?.content);
+    expect(first[1].nodes[0].metadata?.content).toBe(preview);
+    expect((await storage.restore())[0].nodes[0].metadata?.content).toBe(preview);
+    expect(await (await fetch(preview)).text()).toBe("abcd");
+    f.blobs.set(key, new Blob(["wxyz"], { type: "video/mp4" }));
+    await storage.persist(clip("c"));
+    expect((await storage.restore()).map(p => p.id)).toEqual(["other"]);
+    expect(storage.getState().skippedDirectories).toHaveLength(3);
+    resetFolderMedia();
+});
+
+test("receipt backup tolerates directory enumeration order changing while checking the source", async () => {
+    const f = fixture();
+    const storage = f.create();
+    await storage.pick();
+    await storage.persist(project("a"));
+    const dir = storage.boundDirectory("a") as MemoryDirectory;
+    for (const id of ["browser-video-a", "browser-video-b"]) {
+        await writeFolderTaskReceipt(dir, { mode: "video", channelId: "channel", task: {
+            id, projectId: "a", providerRequestId: "vendor-" + id, status: "succeeded",
+            createdAt: project().createdAt, updatedAt: project().updatedAt,
+        } } as Parameters<typeof writeFolderTaskReceipt>[1]);
+    }
+    const tasks = await (await dir.getDirectoryHandle(".qisitv")).getDirectoryHandle("tasks");
+    const result = await storage.backup(done => {
+        if (done) tasks.children = new Map([...tasks.children].reverse());
+    });
+    expect(result.receipts).toBe(2);
+});
+
+test("large-file hashing is chunked, and JSON limits count UTF-8 bytes including quotes", async () => {
+    expect(localDocumentJSON("起司", 8)).toBe('"起司"');
+    expect(() => localDocumentJSON("起司", 7)).toThrow("未覆盖");
+    const bytes = new Uint8Array(8 * 1024 * 1024 + 42);
+    bytes[bytes.length - 1] = 42;
+    const large = new Blob([bytes]);
+    large.arrayBuffer = async () => { throw new Error("full buffer not allowed"); };
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    expect(await digestMedia(large)).toBe([...digest].map(byte => byte.toString(16).padStart(2, "0")).join(""));
 });

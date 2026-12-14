@@ -1,6 +1,5 @@
 .canvas-version-sidebar {
-    width: 380px;
-    flex: 0 0 380px;
+    flex: 0 0 auto;
     min-height: 0;
     border-left: 1px solid var(--border);
     animation: canvas-version-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
@@ -12,22 +11,19 @@
 @media (prefers-reduced-motion: reduce) {
     .canvas-version-sidebar { animation: none; }
 }
-.canvas-editor-shell {
-    container-type: inline-size;
+[data-canvas-editor] {
+    container: canvas-work-area / inline-size;
 }
-@container (max-width: 1050px) {
+@container canvas-work-area (max-width: 1050px) {
     /* 窄容器保留时间线、工作流、版本记录和助手入口；Tooltip 包一层 span，
        所以既要匹配元素自身，也要匹配包着它的那层。 */
     .canvas-topbar-tools-cluster > :not(:has(.canvas-topbar-version-button)):not(:has(.canvas-topbar-agent-button)):not(:has(.canvas-topbar-workflow-button)):not(:has(.canvas-topbar-timeline-button)):not(.canvas-topbar-agent-button):not(.canvas-topbar-workflow-button):not(.canvas-topbar-timeline-button) {
         display: none !important;
     }
 }
-@container (max-width: 650px) {
+@container canvas-work-area (max-width: 650px) {
     .canvas-topbar-project-picker {
         display: none !important;
-    }
-    .canvas-topbar-project-cluster {
-        max-width: calc(100% - 230px);
     }
     .canvas-topbar {
         gap: 8px;

@@ -158,6 +158,8 @@ const beeftvOnlyProtocols = new Set([
   "dashscope-qwen-image-sync",
   "full-video",
   "gemini-openai-compat",
+  "kling-v4-image",
+  "kling-v4-video",
   "openai-videos-media-json",
   "video-generations-json",
   // Added by the qisiTV fork from BeefTV task adapters, absent from Open AI Canvas.

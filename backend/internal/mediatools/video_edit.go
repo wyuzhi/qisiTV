@@ -276,9 +276,16 @@ func MergeVideos(ctx context.Context, srcPaths []string, outDir string) (*Derive
 		filterParts = append(filterParts, fmt.Sprintf("%sconcat=n=%d:v=1:a=0[vout]", concatInputs.String(), len(srcPaths)))
 	}
 
+	// FFmpeg can propagate the first input display matrix through concat
+	// even though autorotation already oriented the encoded pixels.
+	videoMap := "[vout]"
+	if first.Rotation != 0 && SupportsFFmpegFilter(ffmpegBin, "sidedata") {
+		filterParts = append(filterParts, "[vout]sidedata=mode=delete:type=DISPLAYMATRIX[display]")
+		videoMap = "[display]"
+	}
 	args = append(args,
 		"-filter_complex", strings.Join(filterParts, ";"),
-		"-map", "[vout]",
+		"-map", videoMap,
 	)
 	args = append(args, PreferredH264VideoArgs(ffmpegBin, "veryfast", "20", "6M", "10M")...)
 	if anyAudio {

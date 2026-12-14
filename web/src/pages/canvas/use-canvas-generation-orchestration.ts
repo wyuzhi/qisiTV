@@ -16,12 +16,11 @@ import { draftToFinalCostTarget, estimateBatchCostSummaryText } from "@/lib/gene
 import type { InlineVideoTrimRange } from "@/lib/canvas/canvas-video-inline-trim";
 import { buildCanvasVideoRetake, canvasVideoRetakeModel } from "@/lib/canvas/canvas-video-retake";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
-import { taskStopActionKind } from "@/lib/task-outcome";
 
 import { promoteLegacyBatchTableSize } from "@/lib/canvas/canvas-batch-table";
 import { persistCanvasDocument } from "@/services/local-workspace-repository";
 import { cancelGenerationTask, type GenerationTask } from "@/services/api/task-center";
-import { canvasTaskConfirmation } from "./canvas-task-confirmation";
+import { canvasTaskConfirmation, resolveCanvasTaskCancelDialogCopy } from "./canvas-task-confirmation";
 import { confirmCanvasGeneration } from "./canvas-generation-preflight";
 import { ensureCanvasNodeAsset } from "@/services/project-asset-sync";
 import type { Skill } from "@/services/api/skills";
@@ -39,6 +38,7 @@ import {
     rebaseInsertedCanvasNode,
     reconcileImageBatchRootNodes,
     resolveVideoEditNodeDraft,
+    type VideoEditNodeOperation,
     runImageBatchChildRetry,
     runOwnedCanvasHistoryInsert,
     selectRetryableImageBatchChildren,
@@ -62,7 +62,6 @@ type UseCanvasGenerationOrchestrationOptions = {
     /** 执行器 / 重试 / 历史插入的素材归属，沿用当前画布项目 id。 */
     domainProjectId?: string;
     projectLoaded: boolean;
-    localOnly: boolean;
     addedSkills: Skill[];
     assets: Asset[];
     nodes: CanvasNodeData[];
@@ -83,7 +82,6 @@ export function useCanvasGenerationOrchestration({
     linkedProjectId,
     domainProjectId,
     projectLoaded,
-    localOnly,
     addedSkills,
     assets,
     nodes,
@@ -251,27 +249,7 @@ export function useCanvasGenerationOrchestration({
 
     const cancelCanvasTask = useCallback(
         (task: GenerationTask) => {
-            const stopAction = taskStopActionKind(task) ?? (task.status === "succeeded" ? "pause_download" : "cancel");
-            const dialogCopy = stopAction === "pause_download"
-                ? {
-                    title: "暂停下载结果？",
-                    content: "已生成的结果会保留，之后可以继续取回。",
-                    okText: "暂停下载",
-                    success: "已暂停下载",
-                }
-                : stopAction === "stop_retrieve"
-                  ? {
-                      title: "停止自动取回？",
-                      content: "已提交任务的结果仍会保留，停止后不再自动轮询，之后可随时手动继续取回。",
-                      okText: "停止自动取回",
-                      success: "已停止自动取回",
-                  }
-                  : {
-                      title: "取消生成任务？",
-                      content: localOnly ? "任务会立即停止本地执行。" : "任务会立即停止本地执行；如果已经提交到上游，系统会继续核对取消结果和积分状态。",
-                      okText: "取消任务",
-                      success: "任务已取消",
-                  };
+            const dialogCopy = resolveCanvasTaskCancelDialogCopy(task, effectiveConfig);
             const owner = lifetime.capture(projectId);
             const isCurrent = () => lifetime.matches(owner, projectIdRef.current);
             modal.confirm({
@@ -298,7 +276,7 @@ export function useCanvasGenerationOrchestration({
                 },
             });
         },
-        [bindGenerationTask, lifetime, localOnly, message, modal, nodesRef, projectId, queryClient, setTaskDetail],
+        [bindGenerationTask, effectiveConfig, lifetime, message, modal, nodesRef, projectId, queryClient, setTaskDetail],
     );
 
     const insertGenerationHistoryTask = useCallback(
@@ -640,15 +618,31 @@ export function useCanvasGenerationOrchestration({
     );
 
     const createVideoEditNodeFromVideo = useCallback(
-        (node: CanvasNodeData, operation: "extend" | "inpaint") => {
+        (node: CanvasNodeData, operation: VideoEditNodeOperation) => {
+            if (readOnly) return;
             if (!node.metadata?.content && !node.metadata?.storageKey) {
                 message.warning("视频节点为空，无法发起视频二创");
                 return;
             }
-            const label = operation === "extend" ? "视频续写" : "视频局部修改";
-            const defaultPrompt = operation === "extend"
-                ? `基于 @视频1 自然顺延后续动作、镜头运动与环境氛围，保持人物与画风一致`
-                : `基于 @视频1 进行画面修改：保持原有构图与节奏，将主体调整为 `;
+            const operationCopy: Record<VideoEditNodeOperation, { label: string; defaultPrompt: string }> = {
+                extend: {
+                    label: "视频续写",
+                    defaultPrompt: "基于 @视频1 自然顺延后续动作、镜头运动与环境氛围，保持人物与画风一致",
+                },
+                inpaint: {
+                    label: "视频局部修改",
+                    defaultPrompt: "基于 @视频1 进行画面修改：保持原有构图与节奏，将主体调整为 ",
+                },
+                replace_element: {
+                    label: "元素替换",
+                    defaultPrompt: "将 @视频1 中的主角完整替换为【连入目标图片或描述新主体】，彻底清除原主角外貌与服饰特征。严格保留 @视频1 原有的环境背景、群像细节、光影特效、镜头切换与动作节奏。声音与台词：",
+                },
+                style_transfer: {
+                    label: "风格迁移",
+                    defaultPrompt: "保持 @视频1 的主体动作、构图与镜头节奏不变，将整体画面风格迁移为【连入风格参考图或填写目标画风】。",
+                },
+            };
+            const { label, defaultPrompt } = operationCopy[operation];
             const editDraft = resolveVideoEditNodeDraft(effectiveConfig, node, operation);
             const childNode: CanvasNodeData = {
                 id: nanoid(),
@@ -683,8 +677,13 @@ export function useCanvasGenerationOrchestration({
             pageUi.getState().setSelectedNodeIds(new Set([childNode.id]));
             pageUi.getState().setSelectedConnectionId(null);
             pageUi.getState().setDialogNodeId(childNode.id);
+            if (!editDraft.supportsOperation) {
+                message.info(`当前已启用的视频模型暂未声明「${label}」，请在下方切换支持该能力的视频模型（如 HappyWan 或 Seedance 2.5）`);
+            } else if (operation === "style_transfer") {
+                message.info("风格迁移耗时较长（720p 约 5–8 分钟），建议先选 480p 试跑确认画风后再出高清");
+            }
         },
-        [connectionsRef, effectiveConfig, message, nodesRef, pageUi, setConnections, setNodes],
+        [connectionsRef, effectiveConfig, message, nodesRef, pageUi, readOnly, setConnections, setNodes],
     );
 
     return {

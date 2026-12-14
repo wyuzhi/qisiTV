@@ -1,0 +1,243 @@
+---
+title: 接入第三方 API 总览与协议指南
+description: 30 秒选对最短接入路径：全功能第三方能力矩阵、同步/异步/流式/二进制通信协议，以及自建模型服务兼容 managed-media-v1 规范。
+---
+
+# 接入第三方 API 总览与协议指南
+
+BeefTV 的全部核心创作能力——从对话、生图、生视频、音频，到 AI 超分、视频智能擦除、音频分轨、视频配音翻译、深度捕捉、云端转写字幕、多模态审片与联网搜索——**均支持接入你自己的第三方 API 或自建推理服务**，不绑定单一算力源。
+
+## 一张图看懂 BeefTV 怎么连接外部 API
+
+**BeefTV 本地后端负责全部基础设施**（密钥加密存储、SSRF 安全校验、防重复提交幂等锁、应用重启断点恢复、素材自动预上传与落盘），你只需要按需描述接口协议即可。
+
+```text
+画布 / 多轨时间线 / 创作助手
+        │  统一任务模型（加密凭据 · 幂等防重 · 断点恢复 · 素材转运）
+        ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│ 路径 1 · 内置 47+ 协议零代码直连   设置页粘贴地址 + API Key 即刻生效    │
+│ 路径 2 · 兼容 managed-media-v1    自建平台免写插件，全功能自动点亮      │
+│ 路径 3 · 纯 JSON 声明式协议       20 行 JSON 映射同步/异步/流式接口    │
+│ 路径 4 · JS Provider 插件        自定义多步工作流与动态模型发现        │
+└──────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 30 秒选型：你的服务该走哪条路？
+
+| 你的 API 特征 | 推荐路径 | 是否需要写代码 | 直达入口 |
+| --- | --- | --- | --- |
+| 兼容 OpenAI / Claude / Gemini 或已内置的 47+ 主流接口 | **路径 1：内置直连（30 秒）** | 否 | [功能概览](../overview/features.mdx) |
+| 自建多模态推理平台，希望用户免装插件即用全套工具 | **路径 2：`managed-media-v1`** | 仅服务端按规范响应 | [服务端兼容规范](#自建模型服务兼容-managed-media-v1-规范) |
+| 私有 REST API（单次创建、或创建 + 轮询 + 取结果） | **路径 3：纯 JSON 协议（5 分钟）** | 仅写一份 JSON 映射 | [JSON 声明式协议实战](./plugin-generation.mdx#用-json-声明式协议接入6-大高频配方) |
+| 需要多步串联、动态改写 ComfyUI 节点图、或自定义拉模型列表 | **路径 4：JS Provider 插件** | 少量 ESM JS | [JS Provider 实战](./plugin-generation.mdx#用-js-provider-插件接入) |
+
+> **小技巧：让内置创作助手帮你写并验证 JSON 协议**
+> 直接把第三方 API 文档贴给 BeefTV 内置创作助手，助手会调用 `plugin.protocol.validate` 与 `plugin.protocol.try` 离线核对真实 HTTP 请求，确认无误后再通过 `plugin.protocol.install`（`custom-` 前缀）一键热装到本地工作区。
+
+---
+
+## 全功能第三方 API 能力矩阵
+
+| 功能模块 | 零代码内置接入 | 兼容服务 / 插件接入 | 传输模式 |
+| --- | --- | --- | --- |
+| **文本对话与内置创作助手** | OpenAI Chat / Responses、Anthropic Messages、Gemini | JSON 声明式协议（支持 `agent` 工具调用与流式） | 同步 JSON · SSE 文本流 |
+| **图片生成与参考编辑** | OpenAI Images、Gemini Image、方舟/即梦、可灵、BFL Flux 等 | `managed-media-v1`（`image`） · JSON 声明式 · JS Provider | 同步 JSON · Multipart · 异步轮询 · SSE 组图流 |
+| **视频生成与二创** | OpenAI Videos、方舟 Seedance、可灵、海螺、Runway、Luma、Veo 等 | `managed-media-v1`（`video`） · JSON 声明式 · JS Provider | 异步轮询 · 两段下载 · 首尾帧 `media.role` |
+| **语音合成（TTS）与音乐生成** | OpenAI Audio Speech、异步音频接口 | `managed-media-v1`（`audio`） · JSON 声明式 · JS Provider | 同步二进制流 · SSE 音频流 · 异步轮询 |
+| **AI 超分（图片与视频）** | — | `managed-media-v1`（`upscale`） · 协议插件 `operations: ["upscale"]` | 同步 / 异步 · 自动屏蔽官方人民币估价 |
+| **视频智能擦除（去字幕 / 去水印 / 隐私打码）** | — | `managed-media-v1`（`video`） · 协议插件 `operations: ["subtitle_erase" \| "watermark_erase" \| "privacy_protect"]` | 同步 / 异步 · 透传区域坐标与提取选项 |
+| **音频分轨与视频配音** | — | `managed-media-v1`（`audio`） · 协议插件 `operations: ["stem_separation" \| "video_dubbing"]` | 同步 / 异步 · 支持多轨 `stem_type` |
+| **多语种视频翻译** | — | `managed-media-v1`（`video`） · 协议插件 `operations: ["video_translation"]` | 异步 · 透传目标语种、人声增强与术语表 |
+| **云端深度动作捕捉** | 本地免费组件（单段 ≤ 15 秒） | `managed-media-v1`（`video`） · 协议插件 `operations: ["depth_capture"]`（多模型弹窗可选） | 异步 · 返回深度视频 |
+| **云端语音转写 / 自动字幕（ASR）** | 本地免费 `whisper.cpp` | 任意 OpenAI 兼容 `/v1/audio/transcriptions` 渠道（设置页开启开关或目录声明 `audio.transcriptions`） | Multipart 上传 · `verbose_json` 时间戳 |
+| **多模态影音审片与视频反推** | 任意 OpenAI Chat 兼容多模态模型 | 设置页勾选 `图片 / 视频 / 音频` 或目录声明 `input_modalities` | OpenAI 多模态消息 · 支持对象存储 URL 转发 |
+| **联网搜索与网页读取** | 设置页内置 Tavily / Exa / DeepSeek / 兼容搜索接口 | — | 同步 JSON |
+| **参考素材对象存储托管** | 设置页配置自定义 S3 / R2 / OSS / COS | 协议插件 `mediaUpload` 或 `managed-media-v1` 预签名上传 | 预签名直传 / Multipart 上传 |
+
+---
+
+## 支持的全部通信与传输模式
+
+| 通信模式 | 适用接口 | 在 BeefTV 里怎么声明 |
+| --- | --- | --- |
+| **同步 JSON** | 一次 POST 直接返回文本、图片 URL 或 Base64 | 只写 `create` + `response`（`status: "succeeded"`） |
+| **同步二进制媒体** | POST 响应体直接就是 `.mp3` / `.wav` / 图片字节流 | `response.binaryPayload: true` + `resultKind: "audio"`（或 `"image"`） |
+| **异步两步（Create + Poll）** | 创建返回 `taskId`，轮询接口返回最终状态和结果地址 | 写 `create` + `poll` + `response.taskId / status` |
+| **异步三步（Create + Poll + Result）** | 轮询只返回 `succeeded`，结果字节或地址需再调一个下载端点 | 在 `create` + `poll` 之外补写 `result`（自动识别 JSON 或二进制媒体） |
+| **SSE 流式响应** | 文本增量流、语音流或组图 SSE 分块返回 | 文本兼容协议自动流式推送；图片组图流配置 `response.stream` |
+| **Multipart 表单上传** | 需要 `multipart/form-data` 上传参考图、蒙版或音视频文件 | `create.contentType: "multipart/form-data"` + `fields` + `files` |
+| **自动素材预上传** | 上游不收 Base64，但提供独立文件上传换 URL 接口 | 协议里声明 `mediaUpload` + `mediaTransport`（或自建服务实现 `/v1/media/uploads`） |
+
+---
+
+## 自建模型服务兼容 `managed-media-v1` 规范
+
+如果你运营自有模型服务平台或企业内部推理服务，希望用户**不装插件、只在「设置 → 模型与渠道」填一次 Base URL 和 API Key** 就能点亮全部生图、生视频、音频、AI 超分、视频擦除、分轨配音、视频翻译、深度捕捉、云端转写与多模态审片控件，按下方 4 步实现即可。
+
+> **凭据隔离与 HTTPS 要求**：对自定义渠道的 `managed-media-v1` 服务，BeefTV 永远只使用你渠道填写的 Base URL、API Key 与自定义请求头；绝不触发官方账号 OAuth 刷新、不使用官方上传缓存、也不显示或校验官方人民币报价。生产环境下 `managed-media-v1` 服务端点要求使用公网 **HTTPS**。
+
+### 第 1 步：`GET /v1/models` 声明协议与模型能力
+
+响应头附带 `X-BeefTV-Media-Protocol: managed-media-v1`，正文返回顶层 `media_protocol` 及各模型的能力声明：
+
+```json
+{
+  "media_protocol": {
+    "version": "managed-media-v1",
+    "supported_media_types": ["image", "video", "audio", "upscale"],
+    "task_submit_url": "/v1/media/tasks",
+    "task_query_url_template": "/v1/media/tasks/{task_ref}",
+    "uploads_url": "/v1/media/uploads"
+  },
+  "data": [
+    {
+      "id": "my-omni-vl",
+      "display_name": "My Omni VL",
+      "model_type": "text",
+      "input_modalities": ["text", "image", "video", "audio"]
+    },
+    {
+      "id": "my-whisper-v3",
+      "display_name": "My Whisper ASR",
+      "supported_endpoint_types": ["audio.transcriptions"]
+    },
+    {
+      "id": "my-image-pro",
+      "display_name": "My Image Pro",
+      "model_type": "image",
+      "media_capabilities_version": "v1",
+      "media_capabilities": {
+        "image": {
+          "operations": ["generate", "edit"],
+          "reference_kinds": ["image"],
+          "options": ["size", "quality", "output_format"],
+          "max_outputs": 4
+        }
+      }
+    },
+    {
+      "id": "my-upscaler-v1",
+      "display_name": "My AI Upscaler",
+      "media_capabilities_version": "v1",
+      "media_capabilities": {
+        "upscale": {
+          "operations": ["upscale"],
+          "reference_kinds": ["image", "video"],
+          "options": ["upscale_factor", "output_format"],
+          "max_outputs": 1
+        }
+      }
+    },
+    {
+      "id": "my-video-tools-v1",
+      "display_name": "My Video Studio Tools",
+      "media_capabilities_version": "v1",
+      "media_capabilities": {
+        "video": {
+          "operations": ["subtitle_erase", "watermark_erase", "privacy_protect", "video_translation", "depth_capture"],
+          "reference_kinds": ["video", "subtitle"],
+          "options": ["erase_type", "erase_method", "target_language"],
+          "max_outputs": 1
+        }
+      }
+    },
+    {
+      "id": "my-audio-tools-v1",
+      "display_name": "My Audio Studio Tools",
+      "media_capabilities_version": "v1",
+      "media_capabilities": {
+        "audio": {
+          "operations": ["stem_separation", "video_dubbing"],
+          "reference_kinds": ["audio", "video"],
+          "options": ["output_format", "sample_rate"],
+          "max_outputs": 6
+        }
+      }
+    }
+  ]
+}
+```
+
+### 第 2 步：参考素材预签名上传（`/v1/media/uploads`）
+
+1. **`POST /v1/media/uploads`**：接收 `{ "kind", "mime", "bytes", "sha256" }`，返回 `{ "ticket", "upload_url", "upload_method": "PUT", "required_headers" }`。
+2. **`PUT <upload_url>`**：客户端直接把原文件字节上传到对象存储（不携带渠道 `Authorization` 头）。
+3. **`POST /v1/media/uploads/complete`**：接收 `{ "ticket" }`，返回 `{ "url", "kind", "mime", "bytes", "sha256" }`。
+
+### 第 3 步：统一异步任务信封（`/v1/media/tasks`）
+
+**提交请求 `POST /v1/media/tasks`**（带 `X-BeefTV-Media-Protocol: managed-media-v1`、`Authorization: Bearer <API Key>` 与 `Idempotency-Key: <task_ref>`）：
+
+```json
+{
+  "task_ref": "c82b4c2d-9f4e-4b3a-8b2f-1a2b3c4d5e6f",
+  "media_type": "upscale",
+  "model": "my-upscaler-v1",
+  "operation": "upscale",
+  "input": {
+    "prompt": "",
+    "references": [
+      { "kind": "image", "role": "source", "url": "https://storage.example.com/src.png" }
+    ]
+  },
+  "options": {
+    "upscale_factor": 2,
+    "output_format": "png"
+  }
+}
+```
+
+**查询响应 `GET /v1/media/tasks/{task_ref}`**（与提交响应同构，`status` 取值 `queued` / `in_progress` / `completed` / `failed` / `unknown`）：
+
+```json
+{
+  "task_ref": "c82b4c2d-9f4e-4b3a-8b2f-1a2b3c4d5e6f",
+  "task_id": "job_987654",
+  "media_type": "upscale",
+  "status": "completed",
+  "outputs": [
+    { "kind": "image", "url": "https://storage.example.com/upscaled.png", "mime": "image/png" }
+  ]
+}
+```
+
+声音分离（`stem_separation`）可在 `outputs[]` 返回多条音轨并通过 `metadata.stem_type`（如 `vocals` / `bgm` / `sfx`）标注音轨类型；视频擦除（`subtitle_erase`）开启 OCR/翻译时可在 `metadata.subtitles` 返回 `{ format, origin_text, translated_text, target_lang }`；深度捕捉（`depth_capture`）返回单条 `kind: "video"` 深度视频。
+
+**目录与路径约定**：普通生成模型请声明 `model_type`（`text`/`image`/`video`/`audio`），专有工具模型与纯语音转写模型请**省略 `model_type`** 以免污染通用选择器；`uploads_complete_url` 固定为 `<uploads_url>/complete`；`/v1/...` 路径会自动兼容带或不带 `/v1` 的 Base URL。
+
+### 第 4 步：云端语音转写（`POST /v1/audio/transcriptions`）
+
+遵循标准 OpenAI Whisper Multipart 规范（`file`、`model`、`response_format=verbose_json` 及可选 `language`、`timestamp_granularities[]=word`），返回秒级时间戳 JSON：
+
+```json
+{
+  "language": "zh",
+  "text": "欢迎来到牛肉片场，这是一段云端语音转写测试字幕。",
+  "segments": [
+    { "start": 0.0, "end": 2.4, "text": "欢迎来到牛肉片场，" }
+  ]
+}
+```
+
+### 第 5 步：多模态审片与视频反推（`POST /v1/chat/completions`）
+
+向标准 OpenAI `POST /v1/chat/completions` 发送包含 `image_url` / `video_url` 与 `text` 的 `messages[].content` 数组（视频在未配置外部对象存储时内联 `data:video/mp4;base64,...`）；视频反推要求模型严格按提示词返回合法 JSON，否则客户端报 `media_fact_ir_invalid_json`。
+
+### HTTP 状态码、CORS、错误格式与本机联调
+
+- **状态码**：`/v1/models`、上传三步与任务查询返回 `200`；`POST /v1/media/tasks` 异步受理返回 `202`（同步直出可返回 `200`）；同 `Idempotency-Key` 参数冲突返回 `409`。
+- **错误包**：`{ "error": { "code": "...", "message": "...", "user_message": "..." } }`。
+- **CORS**：浏览器直连读目录需放行 `OPTIONS` 及 `Authorization` / `Content-Type` / `X-BeefTV-Media-Protocol` / `Idempotency-Key`，并返回 **`Access-Control-Expose-Headers: X-BeefTV-Media-Protocol`**。
+- **本机联调**：开发期对接 `http://127.0.0.1:<port>` 时，启动本地后端设置 `CANVAS_ALLOW_PRIVATE_UPSTREAMS=true`（正式部署建议显式设为 `false` 以强制公网 HTTPS）。
+- **助手工具范围说明**：上述 AI 超分与视频智能擦除自定义渠道目前覆盖画布节点与工具弹窗；内置创作助手的 `canvas.media.upscale` / `canvas.video.smart_erase` 仍走官方花费确认与预算包通道。
+
+---
+
+## 延伸阅读
+
+- [自定义协议插件实战手册（JSON 与 JS）](./plugin-generation.mdx)
+- [开发一个插件（界面、节点与助手工具）](./plugin-development.mdx)
+- [官方云端统一异步协议文档（docs.beeftv.cn）](https://docs.beeftv.cn/docs/api/media-tasks)

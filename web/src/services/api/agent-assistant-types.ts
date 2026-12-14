@@ -15,6 +15,7 @@ export type AssistantModelInfo = {
     id: string;
     channelId: string;
     channelName: string;
+    supportedThinkingLevels?: AssistantThinkingLevel[];
 };
 
 export type AssistantPermissionMode = "read-only" | "canvas" | "full-access";
@@ -23,12 +24,52 @@ export function assistantPermissionMode(value: unknown): AssistantPermissionMode
     return value === "read-only" || value === "full-access" ? value : "canvas";
 }
 
+export const ASSISTANT_THINKING_LEVELS: readonly AssistantThinkingLevel[] = ["off", "minimal", "low", "medium", "high"];
+
 export type AssistantThinkingLevel = "off" | "minimal" | "low" | "medium" | "high";
 
 export function assistantThinkingLevel(value: unknown): AssistantThinkingLevel {
     return value === "off" || value === "minimal" || value === "low" || value === "medium" || value === "high"
         ? value
         : "low";
+}
+
+export function normalizeAssistantThinkingLevels(raw: unknown): AssistantThinkingLevel[] {
+    if (!Array.isArray(raw)) return [];
+    const present = new Set<AssistantThinkingLevel>();
+    for (const item of raw) {
+        const token = typeof item === "string"
+            ? item
+            : item && typeof item === "object"
+              ? ((item as Record<string, unknown>).value ?? (item as Record<string, unknown>).id ?? "")
+              : "";
+        if (typeof token !== "string") continue;
+        const lower = token.trim().toLowerCase();
+        if (lower === "off" || lower === "none" || lower === "disabled") {
+            present.add("off");
+        } else if (lower === "minimal" || lower === "low" || lower === "medium" || lower === "high") {
+            present.add(lower);
+        }
+    }
+    return ASSISTANT_THINKING_LEVELS.filter((level) => present.has(level));
+}
+
+export function clampAssistantThinkingLevel(
+    level: AssistantThinkingLevel,
+    supported: readonly AssistantThinkingLevel[],
+): AssistantThinkingLevel {
+    if (supported.length === 0 || supported.includes(level)) return level;
+    const requestedIndex = ASSISTANT_THINKING_LEVELS.indexOf(level);
+    if (requestedIndex < 0) return supported[0]!;
+    for (let i = requestedIndex + 1; i < ASSISTANT_THINKING_LEVELS.length; i++) {
+        const candidate = ASSISTANT_THINKING_LEVELS[i]!;
+        if (supported.includes(candidate)) return candidate;
+    }
+    for (let i = requestedIndex - 1; i >= 0; i--) {
+        const candidate = ASSISTANT_THINKING_LEVELS[i]!;
+        if (supported.includes(candidate)) return candidate;
+    }
+    return supported[0]!;
 }
 
 export type AssistantContextUsage = {
@@ -60,6 +101,14 @@ export type AssistantReasoningSegment = {
     text: string;
     status: "streaming" | "done";
 };
+
+/** 判定助手本轮是否已收到任何可见输出（正文或思考文本），用于避免思考流式输出期间误报“卡住/检查代理”。 */
+export function hasAssistantStreamingOutput(
+    streamed: string | null | undefined,
+    reasoning: readonly AssistantReasoningSegment[] | null | undefined,
+): boolean {
+    return Boolean(streamed) || Boolean(reasoning?.some((segment) => Boolean(segment.text)));
+}
 
 export type AssistantToolPreviewImage = {
     dataUrl: string;
@@ -322,6 +371,7 @@ export type AssistantActiveSummaryResponse = {
     sessions: AssistantActiveSessionSummary[];
     pendingApprovals: AssistantPendingApproval[];
     activeTasks?: CanvasActiveTaskSummary[];
+    conversationCanvasIds?: string[];
     hostReachable?: boolean;
     projectsFingerprint?: string;
 };

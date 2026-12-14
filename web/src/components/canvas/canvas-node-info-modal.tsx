@@ -12,6 +12,7 @@ import { ASSET_CATEGORY_OPTIONS, type AssetCategory } from "@/lib/asset-category
 import { resolveActiveCanvasImageHistoryItem } from "@/lib/canvas/canvas-image-history";
 import { canvasNodeAssetCategory } from "@/lib/canvas/canvas-node-asset";
 import { formatBytes, formatDuration, getDataUrlByteSize } from "@/lib/image-utils";
+import { formatImageLayerSummary } from "@/lib/media-transparency";
 import { GenerationFailureNotice } from "@/components/generation/generation-failure-notice";
 import { explainGenerationError } from "@/lib/generation-error";
 import { canvasNodeDiagnosticContext } from "@/services/diagnostics/canvas-media-diagnostics";
@@ -96,7 +97,9 @@ export function CanvasNodeInfoModal({
         ? formatMimeShort(activeImageHistoryItem?.mimeType ?? metadata?.mimeType, activeImageHistoryItem?.content ?? metadata?.content)
         : isVideo ? metadata?.mimeType?.match(/^video\/(?:x-)?([\w-]+)/i)?.[1]?.toUpperCase() || formatMimeShort(undefined, metadata?.content) : "";
     const status = metadata?.status || "idle";
+    const layerSummary = isImage ? formatImageLayerSummary(metadata?.imageLayer) : "";
     const rows = [
+        ...(layerSummary ? [{ label: "图层", value: layerSummary }] : []),
         ...((isImage || isVideo) && width && height ? [{ label: isImage ? "原图尺寸" : "视频尺寸", value: `${width} × ${height} px` }] : []),
         ...(bytes || format ? [{ label: "文件", value: [formatBytes(bytes), format].filter(Boolean).join(" · ") }] : []),
         ...(isVideo && metadata?.durationMs && Number.isFinite(metadata.durationMs) ? [{ label: "视频时长", value: formatDuration(metadata.durationMs) }] : []),
@@ -230,7 +233,7 @@ function nodeGenerationRows(node: CanvasNodeData, config: AiConfig, activeImageI
     }
     const quality = activeImageItem?.quality ?? (metadata.vquality || metadata.quality);
     if (node.type === CanvasNodeType.Image && quality && !/^\d+k$/i.test(quality)) {
-        add("质量", quality === "standard" ? "标准" : imageQualityLabel(quality));
+        add("质量", imageQualityLabel(quality));
     } else {
         add("分辨率", quality);
     }

@@ -25,7 +25,16 @@ func RunImageTask(ctx context.Context, input Input) (map[string]interface{}, err
 		input.Mode = "image"
 	}
 	if managedConnection(input.Config) {
-		return runManagedImageTask(ctx, input)
+		return runManagedImageTask(ctx, managedMediaClient(ctx, input.Config), input)
+	}
+	if supportsManagedMediaEnvelope(input.Config) {
+		client, unified, err := useManagedMediaEnvelope(ctx, input.Config, "image")
+		if err != nil {
+			return nil, err
+		}
+		if unified {
+			return runManagedImageTask(ctx, client, input)
+		}
 	}
 	// Older saved BYOK channels selected OpenAI even for Ark requests. Keep
 	// those records readable while moving their execution to the installed plugin.

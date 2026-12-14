@@ -14,6 +14,15 @@
     --workspace-reference-sidebar: 240px;
     --workspace-reference-collapsed: 64px;
 }
+.app-workspace-window-bar { display: none; }
+.app-user-workspace .app-workspace-shell {
+    --workspace-sidebar-duration: 250ms;
+    --workspace-sidebar-motion: var(--workspace-sidebar-duration) cubic-bezier(.22, .72, .26, 1);
+    --workspace-sidebar-fade-in: 170ms;
+    --workspace-sidebar-fade-out: 100ms;
+}
+.app-user-workspace .app-workspace-main-row { position: relative; }
+.app-user-workspace .app-workspace-sidebar-scrim { display: none; }
 :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas),
 :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-nav {
     background: var(--user-surface-muted);
@@ -23,9 +32,37 @@
     flex-basis: var(--workspace-reference-sidebar);
     border-right: 1px solid var(--user-border);
 }
-.app-user-workspace.app-product-workspace .app-workspace-sidebar.is-collapsed {
+.app-user-workspace.app-product-workspace .app-workspace-sidebar[data-sidebar-compact] {
     width: var(--workspace-reference-collapsed);
     flex-basis: var(--workspace-reference-collapsed);
+}
+@media (min-width: 1024px) {
+    .app-user-workspace .app-workspace-sidebar {
+        min-width: 0;
+        transition: flex-basis var(--workspace-sidebar-motion), visibility 0s;
+    }
+    .app-user-workspace .app-workspace-sidebar > .app-workspace-sidebar-nav {
+        width: calc(var(--workspace-reference-sidebar) - 1px);
+        opacity: 1;
+        transition: opacity var(--workspace-sidebar-fade-in) ease-out;
+    }
+    .app-user-workspace .app-workspace-sidebar.is-collapsed > .app-workspace-sidebar-nav {
+        width: calc(var(--workspace-reference-collapsed) - 1px);
+    }
+    .app-user-workspace .app-workspace-sidebar.app-workspace-sidebar--canvas {
+        border-right: 0;
+        box-shadow: inset -1px 0 var(--user-border);
+    }
+    .app-user-workspace .app-workspace-sidebar--canvas[data-sidebar-hidden] {
+        flex-basis: 0;
+        visibility: hidden;
+        transition: flex-basis var(--workspace-sidebar-motion), visibility 0s var(--workspace-sidebar-duration);
+    }
+    .app-user-workspace .app-workspace-sidebar[data-sidebar-fading] > .app-workspace-sidebar-nav,
+    .app-user-workspace .app-workspace-sidebar[data-sidebar-hidden] > .app-workspace-sidebar-nav {
+        opacity: 0;
+        transition-duration: var(--workspace-sidebar-fade-out);
+    }
 }
 .dark :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas),
 .dark :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-nav,
@@ -34,7 +71,7 @@
 }
 :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-brand-row { min-height: 60px; padding: 12px 12px 6px 14px; }
 :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-brand-button { min-height: 40px; padding: 0 6px; color: var(--user-ink); }
-:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-brand-mark { width: 30px; height: 30px; border: 0; border-radius: 8px; color: var(--user-ink); background: var(--user-ink); }
+:is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-brand-mark { width: 34px; height: 30px; border: 0; border-radius: 8px; color: var(--user-ink); background: var(--user-ink); }
 :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-brand-mark svg { color: var(--user-page-bg); }
 :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-brand-wordmark { color: var(--user-ink); font-size: 18px; font-style: italic; font-weight: 780; letter-spacing: -.045em; }
 :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-collapse-button { color: var(--user-ink-soft); }
@@ -543,15 +580,46 @@
     .app-product-workspace .studio-collection-page > .app-section-page-content { width: calc(100% - 32px); }
 }
 
-/* 窄屏时侧栏是浮层，关闭状态不能继续占用主内容的 flex 空间。 */
-@media (max-width: 1023px) {
-    .app-user-workspace.app-product-workspace .app-workspace-sidebar:not(.is-mobile-expanded) {
-        flex-basis: 0 !important;
-        width: 0 !important;
-        transform: none !important;
+@media (width < 1024px) {
+    .app-user-workspace .app-workspace-sidebar {
+        position: absolute;
+        inset: 6px auto 6px 6px;
+        z-index: 40;
+        width: min(264px, calc(100vw - 58px)) !important;
+        height: auto;
+        border: 1px solid var(--user-border, var(--workspace-border));
+        border-radius: var(--r-xl);
+        box-shadow: 12px 0 32px rgba(0, 0, 0, .22);
+        visibility: hidden;
+        opacity: 0;
+        transform: translateX(calc(-100% - 6px));
+        transition: transform var(--workspace-sidebar-motion), opacity var(--workspace-sidebar-fade-in) ease-out, visibility 0s var(--workspace-sidebar-duration);
     }
-    .app-user-workspace.app-product-workspace .app-workspace-sidebar.is-mobile-expanded {
-        flex-basis: min(264px, calc(100vw - 58px)) !important;
+    .app-user-workspace .app-workspace-sidebar.is-mobile-expanded {
+        visibility: visible;
+        opacity: 1;
+        transform: translateX(0);
+        transition-delay: 0s;
+    }
+    .app-user-workspace .app-workspace-sidebar-scrim {
+        display: block;
+        opacity: 0;
+        visibility: hidden;
+        backdrop-filter: none;
+        transition: opacity var(--workspace-sidebar-motion), visibility 0s var(--workspace-sidebar-duration);
+    }
+    .app-user-workspace .app-workspace-sidebar-scrim[data-open="true"] {
+        opacity: 1;
+        visibility: visible;
+        transition: opacity var(--workspace-sidebar-motion), visibility 0s;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .app-user-workspace .app-workspace-shell {
+        --workspace-sidebar-duration: 0s;
+        --workspace-sidebar-fade-in: 0s;
+        --workspace-sidebar-fade-out: 0s;
     }
 }
 
@@ -580,61 +648,4 @@
     .app-product-workspace .task-grid-view { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
     .app-product-workspace .plugins-grid { grid-template-columns: minmax(0, 1fr); }
     .app-product-workspace .story-launcher-panel { padding: 16px; border-radius: 16px; }
-}
-
-/* macOS 沉浸无标题栏模式：为左上角红黄绿交通灯留出安全区，并把顶缘与标题条开放为窗口拖拽区。 */
-[data-desktop-titlebar="mac-inset"] .app-user-workspace.app-product-workspace {
-    --workspace-reference-collapsed: 78px;
-}
-
-[data-desktop-titlebar="mac-inset"] :is(.app-user-workspace.app-product-workspace .app-workspace-sidebar, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-sidebar-brand-row {
-    padding-top: 38px;
-    --wails-draggable: drag;
-    -webkit-app-region: drag;
-}
-
-[data-desktop-titlebar="mac-inset"] .app-user-workspace .app-workspace-sidebar-rail-header {
-    padding-top: 38px;
-    --wails-draggable: drag;
-    -webkit-app-region: drag;
-}
-
-[data-desktop-titlebar="mac-inset"] .app-user-workspace.app-product-workspace .app-workspace-mobile-bar {
-    padding-left: 82px;
-    --wails-draggable: drag;
-    -webkit-app-region: drag;
-}
-
-[data-desktop-titlebar="mac-inset"] :is(
-    .app-workspace-sidebar-brand-row,
-    .app-workspace-sidebar-rail-header,
-    .app-workspace-mobile-bar,
-    .canvas-assistant-header,
-    .app-page-header
-) :is(a, button, input, select, textarea, [role="button"], [role="tab"], [role="combobox"], [role="switch"]) {
-    --wails-draggable: no-drag;
-    -webkit-app-region: no-drag;
-}
-
-[data-desktop-titlebar="mac-inset"] .canvas-assistant-header,
-[data-desktop-titlebar="mac-inset"] .app-product-workspace .app-page-header {
-    --wails-draggable: drag;
-    -webkit-app-region: drag;
-}
-
-.canvas-assistant-launchpad-drag-strip {
-    display: none;
-}
-
-[data-desktop-titlebar="mac-inset"] .canvas-assistant-launchpad-drag-strip {
-    position: sticky;
-    top: 0;
-    display: block;
-    width: 100%;
-    height: 36px;
-    margin-bottom: -36px;
-    flex-shrink: 0;
-    z-index: 2;
-    --wails-draggable: drag;
-    -webkit-app-region: drag;
 }

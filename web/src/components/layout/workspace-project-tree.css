@@ -1,0 +1,327 @@
+/* 反重力风格的侧栏折叠项目树（零 !important，全部消费语义 token） */
+
+.workspace-project-group-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex-shrink: 0;
+}
+
+.workspace-project-group-add-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--user-ink-soft, var(--muted-foreground));
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+.workspace-project-group-add-btn:hover {
+    background: var(--user-surface-hover, var(--surface-hover));
+    color: var(--user-ink, var(--foreground));
+}
+
+.workspace-project-tree-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.workspace-project-tree-node {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.workspace-project-folder-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    border-radius: 8px;
+    padding: 0 5px 0 8px;
+    color: var(--user-ink-muted, var(--muted-foreground));
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+.workspace-project-folder-row:hover,
+.workspace-project-folder-row:focus-within,
+.workspace-project-folder-row[data-menu-open="true"] {
+    background: var(--user-surface-hover, var(--surface-hover));
+    color: var(--user-ink, var(--foreground));
+}
+
+.workspace-project-folder-row[data-has-active="true"] {
+    color: var(--user-ink, var(--foreground));
+}
+
+.workspace-project-folder-row[data-drop-target="true"] {
+    background: color-mix(in srgb, var(--user-accent) 14%, var(--user-surface-hover, var(--surface-hover)));
+    color: var(--user-ink, var(--foreground));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--user-accent) 65%, transparent);
+}
+
+.workspace-project-empty-create-btn {
+    display: flex;
+    width: 100%;
+    height: 32px;
+    align-items: center;
+    gap: 7px;
+    padding: 0 8px;
+    border: 1px dashed color-mix(in srgb, var(--user-ink) 16%, transparent);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--user-ink-muted, var(--muted-foreground));
+    font-size: 13px;
+    line-height: 20px;
+    cursor: pointer;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.workspace-project-empty-create-btn:hover {
+    background: var(--user-surface-hover, var(--surface-hover));
+    border-color: color-mix(in srgb, var(--user-accent) 55%, transparent);
+    color: var(--user-ink, var(--foreground));
+}
+
+.workspace-project-empty-create-btn:focus-visible {
+    outline: 2px solid var(--user-accent);
+    outline-offset: 2px;
+}
+
+.workspace-project-folder-main {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    height: 100%;
+    align-items: center;
+    gap: 7px;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.workspace-project-folder-icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: center;
+    color: var(--user-ink-soft, var(--muted-foreground));
+    transition: color 140ms ease;
+}
+
+.workspace-project-folder-row:hover .workspace-project-folder-icon,
+.workspace-project-folder-row[data-has-active="true"] .workspace-project-folder-icon {
+    color: var(--user-ink-muted, var(--foreground));
+}
+
+.workspace-project-folder-name {
+    min-width: 0;
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 20px;
+}
+
+.workspace-project-folder-trail {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+}
+
+.workspace-project-folder-meta {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 5px;
+    padding-right: 4px;
+    flex-shrink: 0;
+    overflow: hidden;
+    transition: width 140ms ease, opacity 120ms ease, padding 140ms ease;
+}
+
+.workspace-project-folder-count {
+    font-size: 12px;
+    font-weight: 450;
+    line-height: 18px;
+    color: var(--user-ink-soft, var(--muted-foreground));
+    font-variant-numeric: tabular-nums;
+}
+
+.workspace-project-folder-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    width: 0;
+    height: 26px;
+    overflow: hidden;
+    opacity: 0;
+    pointer-events: none;
+    transition: width 140ms ease, opacity 140ms ease;
+}
+
+.workspace-project-folder-row:hover .workspace-project-folder-meta,
+.workspace-project-folder-row:focus-within .workspace-project-folder-meta,
+.workspace-project-folder-row[data-menu-open="true"] .workspace-project-folder-meta {
+    width: 0;
+    padding-right: 0;
+    opacity: 0;
+}
+
+.workspace-project-folder-row:hover .workspace-project-folder-actions,
+.workspace-project-folder-row:focus-within .workspace-project-folder-actions,
+.workspace-project-folder-row[data-menu-open="true"] .workspace-project-folder-actions {
+    width: 53px;
+    opacity: 1;
+    pointer-events: auto;
+}
+
+.workspace-project-folder-children {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-left: 16px;
+}
+
+/* 缩进子画布行：采用反重力式的清晰留白层级，高亮胶囊包裹完整单行 */
+.workspace-active-project-row[data-indented="true"] {
+    padding-left: 10px;
+}
+
+.workspace-active-project-row[data-indented="true"][data-current="true"] {
+    background: var(--ws-glass-active);
+    color: var(--user-ink, var(--foreground));
+}
+
+.workspace-active-project-parent-tag {
+    flex-shrink: 0;
+    max-width: 68px;
+    margin-left: 6px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 18px;
+    color: var(--user-ink-soft, var(--muted-foreground));
+}
+
+.workspace-project-folder-filter {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    margin: 2px 4px 3px 2px;
+    padding: 0 7px;
+    border-radius: 7px;
+    border: 1px solid var(--ws-glass-hairline);
+    background: var(--user-surface-muted, var(--muted));
+    transition: border-color 140ms ease;
+}
+
+.workspace-project-folder-filter:focus-within {
+    border-color: var(--ws-glass-rim);
+}
+
+.workspace-project-folder-filter-icon {
+    flex-shrink: 0;
+    color: var(--user-ink-soft, var(--muted-foreground));
+}
+
+.workspace-project-folder-filter-input {
+    min-width: 0;
+    flex: 1;
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--user-ink, var(--foreground));
+    font-size: 12px;
+    line-height: 18px;
+    outline: none;
+}
+
+.workspace-project-folder-filter-input::placeholder {
+    color: var(--user-ink-soft, var(--muted-foreground));
+}
+
+.workspace-project-folder-filter-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--user-ink-soft, var(--muted-foreground));
+    cursor: pointer;
+}
+
+.workspace-project-folder-filter-clear:hover {
+    background: var(--ws-row-action-hover);
+    color: var(--user-ink, var(--foreground));
+}
+
+.workspace-project-folder-empty {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+    line-height: 18px;
+    color: var(--user-ink-soft, var(--muted-foreground));
+}
+
+.workspace-project-folder-empty-btn {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--user-ink-muted, var(--foreground));
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.workspace-project-folder-empty-btn:hover {
+    color: var(--user-ink, var(--foreground));
+}
+
+.workspace-project-folder-more-toggle {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--user-ink-soft, var(--muted-foreground));
+    font-size: 12px;
+    font-weight: 450;
+    line-height: 18px;
+    text-align: left;
+    cursor: pointer;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+.workspace-project-folder-more-toggle:hover {
+    background: var(--user-surface-hover, var(--surface-hover));
+    color: var(--user-ink, var(--foreground));
+}

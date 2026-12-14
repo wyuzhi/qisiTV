@@ -26,10 +26,13 @@ export function CanvasPortraitTexturePopover({ value, placement = "topLeft", onC
 
     const content = (
         <div className="w-[min(350px,calc(100vw-32px))] p-2.5" style={{ color: theme.node.text }}>
-            <div className="mb-2 flex items-center gap-1.5 px-0.5">
+            <div className="mb-1 flex items-center gap-1.5 px-0.5">
                 <SlidersHorizontal className="size-3.5" style={{ color: theme.accent.primary }} />
                 <span className="text-xs font-medium">质感调整</span>
             </div>
+            <p className="mb-2 px-0.5 text-xs leading-[18px]" style={{ color: theme.node.muted }}>
+                适合改善 AI 塑料感或过度磨皮的人像皮肤质感
+            </p>
             <div className="space-y-1">
                 {PORTRAIT_TEXTURE_GROUPS.map((group) => (
                     <div key={group.key} className="grid grid-cols-[60px_minmax(0,1fr)] items-center gap-2 py-1">

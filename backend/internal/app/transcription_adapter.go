@@ -32,7 +32,7 @@ func (s *Service) transcriptionExecutor(userID, baseURL string) *transcription.E
 }
 
 func (s *operationSession) ResolveMediaTranscriptionClient(ctx context.Context, modelID string) (*transcription.Client, error) {
-	return localtask.ResolveTranscriptionClient(ctx, s.service.beefTV, modelID)
+	return localtask.ResolveTranscriptionClientWithConfig(ctx, s.service.beefTV, s.service.ReadLocalModelConfig, s.service.protocolRegistry(), modelID)
 }
 
 var _ operations.MediaTranscriptionClientResolver = (*operationSession)(nil)

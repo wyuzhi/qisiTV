@@ -3,22 +3,16 @@ package task
 import (
 	"encoding/json"
 	"qisitv/backend/internal/model"
-	"qisitv/backend/internal/providerpreset"
 	"strconv"
 	"strings"
 )
 
-// A variable Seedream response is one paid task. Extra destinations derive from
-// that task identity, rather than all overwriting its single requested node.
+// A variable/multi-output single-root image response (Seedream sequential or
+// layers, Nano Banana 3 autonomous multi-image or SVG+PNG layered output, etc.)
+// is one paid task. Extra destinations derive from that task identity rather
+// than all overwriting its single requested node.
 func SeedreamOutputRoot(task model.Task) string {
 	if task.Type != "canvas_image" {
-		return ""
-	}
-	name := task.Model
-	if i := strings.LastIndex(name, "::"); i >= 0 {
-		name = name[i+2:]
-	}
-	if providerpreset.SeedreamFamily(name) == "" {
 		return ""
 	}
 	var input struct {

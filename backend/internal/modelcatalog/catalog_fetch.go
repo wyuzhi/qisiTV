@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 
@@ -23,10 +24,16 @@ func (CatalogUpstreamRejectedError) Error() string {
 }
 
 type catalogPayload struct {
-	Data   []catalogPayloadItem `json:"data"`
-	Models []catalogPayloadItem `json:"models"`
-	Error  *catalogPayloadError `json:"error"`
-	Code   *int                 `json:"code"`
+	Data          []catalogPayloadItem         `json:"data"`
+	Models        []catalogPayloadItem         `json:"models"`
+	MediaProtocol *catalogPayloadMediaProtocol `json:"media_protocol"`
+	Error         *catalogPayloadError         `json:"error"`
+	Code          *int                         `json:"code"`
+}
+
+type catalogPayloadMediaProtocol struct {
+	Version             string   `json:"version"`
+	SupportedMediaTypes []string `json:"supported_media_types"`
 }
 
 type catalogPayloadError struct {
@@ -41,6 +48,8 @@ type catalogPayloadItem struct {
 	SupportedEndpointTypes   []string                 `json:"supported_endpoint_types"`
 	InputModalities          []string                 `json:"input_modalities"`
 	InputModalitiesCamel     []string                 `json:"inputModalities"`
+	ReasoningEfforts         json.RawMessage          `json:"reasoning_efforts"`
+	ReasoningEffortsCamel    json.RawMessage          `json:"reasoningEfforts"`
 	DefaultParameters        catalogPayloadParameters `json:"default_parameters"`
 	Options                  catalogPayloadOptions    `json:"options"`
 	SupportsImages           *bool                    `json:"supports_images"`
@@ -210,6 +219,7 @@ func ParseChannelModelCatalog(data []byte, apiFormat string) ([]ChannelModelCata
 			ModelType:              NormalizeCatalogModelType(item.ModelType),
 			SupportedEndpointTypes: endpointTypes,
 			InputModalities:        NormalizeCatalogInputModalities(item.InputModalities, item.InputModalitiesCamel),
+			ReasoningEfforts:       NormalizeCatalogReasoningEfforts(ParseCatalogReasoningEfforts(item.ReasoningEfforts), ParseCatalogReasoningEfforts(item.ReasoningEffortsCamel)),
 			DefaultParameters: ChannelModelCatalogDefaultParameters{
 				AspectRatio:     strings.TrimSpace(item.DefaultParameters.AspectRatio),
 				DurationSeconds: strings.TrimSpace(item.DefaultParameters.DurationSeconds),
@@ -240,6 +250,13 @@ func ParseChannelModelCatalog(data []byte, apiFormat string) ([]ChannelModelCata
 		if version := strings.TrimSpace(item.MediaCapabilitiesVersion); version != "" || len(item.MediaCapabilities) > 0 {
 			copied := version
 			entry.MediaCapabilitiesVersion = &copied
+		}
+		if payload.MediaProtocol != nil && strings.TrimSpace(payload.MediaProtocol.Version) == "managed-media-v1" {
+			hasImageManaged := slices.Contains(payload.MediaProtocol.SupportedMediaTypes, "image") &&
+				(entry.ModelType == "image" || entry.ImageCapabilitiesVersion != nil || len(item.ImageCapabilities) > 0)
+			if entry.MediaCapabilitiesVersion != nil || len(item.MediaCapabilities) > 0 || hasImageManaged {
+				entry.MediaProtocolVersion = "managed-media-v1"
+			}
 		}
 		catalog = append(catalog, entry)
 	}

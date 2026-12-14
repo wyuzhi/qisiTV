@@ -22,8 +22,8 @@ func TestOfficialProtocolPackagesAreSelfContainedDeclarativePlugins(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(paths) != 46 {
-		t.Fatalf("official protocol packages = %d, want 46", len(paths))
+	if len(paths) != 48 {
+		t.Fatalf("official protocol packages = %d, want 48", len(paths))
 	}
 	providerOwners := map[string]string{}
 	for _, path := range paths {
@@ -316,6 +316,9 @@ func TestOfficialVideoProfilesPreserveExplicitMediaRoles(t *testing.T) {
 				if body["mode"] != "keyframe" || body["first_frame"] != "https://cdn.example/first.png" || body["last_frame"] != "https://cdn.example/last.png" {
 					t.Fatalf("Agnes keyframe payload = %#v", body)
 				}
+				if _, hasAspectRatio := body["aspect_ratio"]; hasAspectRatio {
+					t.Fatalf("Agnes keyframe mode must omit aspect_ratio: %#v", body)
+				}
 			},
 		},
 		{
@@ -438,6 +441,75 @@ func TestOfficialAgnesPackagesSupportProviderPrefixedModelIDs(t *testing.T) {
 	}
 	if got := pollV20.Query["model_name"]; len(got) != 1 || got[0] != "agnes-ai/agnes-video-v2.0" {
 		t.Fatalf("v20 poll query model_name = %#v", got)
+	}
+}
+
+func TestOfficialAgnesVideoAspectRatioByMode(t *testing.T) {
+	adapter := officialPackageAdapter(t, "agnes-video-25.qisitv-plugin", "agnes-video")
+
+	for _, tc := range []struct {
+		name   string
+		model  string
+		images []MediaReference
+	}{
+		{
+			name:   "flash single keyframe",
+			model:  "agnes-video-2.5-flash",
+			images: []MediaReference{{URL: "https://cdn.example/first.png", Role: "first_frame", Order: 1}},
+		},
+		{
+			name:  "flash first and last keyframe",
+			model: "agnes-video-2.5-flash",
+			images: []MediaReference{
+				{URL: "https://cdn.example/first.png", Role: "first_frame", Order: 1},
+				{URL: "https://cdn.example/last.png", Role: "last_frame", Order: 2},
+			},
+		},
+		{
+			name:   "pro untagged image defaults to keyframe",
+			model:  "agnes-video-2.5",
+			images: []MediaReference{{URL: "https://cdn.example/frame.png"}},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+				Model: tc.model, Prompt: "镜头推进", Duration: 5, AspectRatio: "9:16", Resolution: "720P",
+				Images: tc.images,
+			}})
+			if err != nil {
+				t.Fatalf("BuildCreate(%s) error = %v", tc.name, err)
+			}
+			body := manifestTestBody(t, spec)
+			if body["mode"] != "keyframe" {
+				t.Fatalf("mode = %#v, want keyframe", body["mode"])
+			}
+			if _, exists := body["aspect_ratio"]; exists {
+				t.Fatalf("keyframe mode must omit aspect_ratio: %#v", body)
+			}
+		})
+	}
+
+	textSpec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+		Model: "agnes-video-2.5-flash", Prompt: "文生视频", Duration: 5, AspectRatio: "9:16", Resolution: "720P",
+	}})
+	if err != nil {
+		t.Fatalf("text BuildCreate() error = %v", err)
+	}
+	textBody := manifestTestBody(t, textSpec)
+	if textBody["mode"] != "text" || textBody["aspect_ratio"] != "9:16" {
+		t.Fatalf("text payload = %#v, want mode=text aspect_ratio=9:16", textBody)
+	}
+
+	refSpec, err := adapter.BuildCreate(context.Background(), RequestContext{Request: GenerationRequest{
+		Model: "agnes-video-2.5-flash", Prompt: "多图参考", Duration: 5, AspectRatio: "9:16", Resolution: "720P",
+		Images: []MediaReference{{URL: "https://cdn.example/ref.png", Role: "reference_image", Order: 1}},
+	}})
+	if err != nil {
+		t.Fatalf("reference BuildCreate() error = %v", err)
+	}
+	refBody := manifestTestBody(t, refSpec)
+	if refBody["mode"] != "reference" || refBody["aspect_ratio"] != "9:16" {
+		t.Fatalf("reference payload = %#v, want mode=reference aspect_ratio=9:16", refBody)
 	}
 }
 

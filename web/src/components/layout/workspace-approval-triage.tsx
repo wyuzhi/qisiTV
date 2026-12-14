@@ -6,6 +6,7 @@ import { useNavigate } from "react-router";
 import { describeAssistantApproval, formatMandateCny } from "@/pages/canvas/canvas-assistant-approval-card";
 import type { AssistantPendingApproval } from "@/services/api/agent-assistant";
 import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { resolveCanvasProjectDisplayTitle } from "@/lib/canvas/canvas-workspace-project";
 import { useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
 import "./workspace-active-projects.css";
 import "./workspace-approval-triage.css";
@@ -304,7 +305,7 @@ export function WorkspaceApprovalTriageContent({
 
     const projectTitleOf = (canvasId?: string) => {
         if (!canvasId) return "工作区";
-        return localProjects.find((p) => p.id === canvasId)?.title?.trim() || "未命名项目";
+        return resolveCanvasProjectDisplayTitle(localProjects.find((p) => p.id === canvasId), localProjects);
     };
 
     const handleOpenCanvas = (canvasId: string) => {

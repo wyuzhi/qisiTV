@@ -25,9 +25,9 @@ export const DEFAULT_QISITV_NAMESPACES = [
   },
   {
     name: 'media',
-    aliases: ['媒体', '审片', '抽帧', '拆图', '宫格', '音画分离', '合规标识', 'AI标识', '超分', '擦除'],
-    description: '抽帧、拆图、音画分离、合规角标、超分、擦除与审片',
-    instructions: '抽帧用 canvas_video_extract_frames；把 2×2/3×3 宫格拼图拆成独立图片用 canvas_image_split_grid；免费加「AI生成」等合规角标用 canvas_video_add_label；提清用 canvas_media_upscale；去字幕/水印用 canvas_video_smart_erase；审片先 media_overview。',
+    aliases: ['媒体', '审片', '拉片', '反推', '抽帧', '拆图', '拆镜', '分镜拆解', '宫格', '音画分离', '合规标识', 'AI标识', '超分', '去字幕', '去水印', '擦除'],
+    description: '视频事实提取与编译、自动拆镜、抽帧、拆图、音画分离、合规角标、超分、擦除与审片',
+    instructions: '事实提取用 media_analyze_facts / media_compile_facts；本地免费处理用 canvas_video_split_shots / extract_frames / separate_audio / add_label 与 canvas_image_split_grid；云端加工用 canvas_media_upscale / canvas_video_smart_erase；审片先 media_overview。',
   },
   {
     name: 'timeline',
@@ -43,9 +43,9 @@ export const DEFAULT_QISITV_NAMESPACES = [
   },
   {
     name: 'workspace',
-    aliases: ['工作区', '设置', '偏好', '自动下载', '声音', '提示音', '铃声', '外观', '主题', '代理', '存储', '技能', '插件', '渠道', '联网', '网页', '底层接口'],
-    description: '工作区设置与偏好、联网搜索、渠道与协议插件、技能与底层业务接口',
-    instructions: '查询或修改自动下载、视频默认声音、外观、提示音、画布偏好、默认模型、单画布上限或网络代理用 workspace_settings_get / workspace_settings_update；联网用 web_search / web_fetch；配渠道先 workspace_channel_list / probe 再 upsert；私有协议先 validate / try 再 install；装插件/技能见 workspace 域。',
+    aliases: ['工作区', '设置', '偏好', '自动下载', '声音', '提示音', '铃声', '外观', '主题', '代理', '清理', '缓存', '存储', '技能', '插件', '渠道', '联网', '网页', '底层接口'],
+    description: '工作区设置、存储清理、联网搜索、渠道与协议插件、技能与底层业务接口',
+    instructions: '查询或修改自动下载、视频默认声音、外观、提示音、画布偏好、默认模型、单画布上限或网络代理用 workspace_settings_get / workspace_settings_update；联网用 web_search / web_fetch；配渠道先 workspace_channel_list / probe 再 upsert；私有协议先 plugin_protocol_inspect 查范本，再用 validate / try（带样例响应）试跑后再 install；装插件/技能见 workspace 域。',
   },
 ];
 
@@ -68,11 +68,14 @@ export const DEFERRED_HOST_TOOL_LABELS = new Set([
   'canvas.video.extract_frames',
   'canvas.video.separate_audio',
   'canvas.video.add_label',
+  'canvas.video.split_shots',
   'canvas.image.split_grid',
   'canvas.media.upscale',
   'canvas.video.smart_erase',
   'media.check',
   'media.review',
+  'media.analyze_facts',
+  'media.compile_facts',
   'media.transcribe',
   // timeline 剪辑与渲染（canvas_timeline_deliver 与恢复导出 canvas_project_export 保持直露）
   'canvas.timeline.update',
@@ -102,8 +105,11 @@ export const DEFERRED_HOST_TOOL_LABELS = new Set([
   'workspace.web_search.configure',
   'workspace.settings.get',
   'workspace.settings.update',
+  'workspace.storage.inspect',
+  'workspace.storage.cleanup',
   'plugin.catalog',
   'plugin.market.search',
+  'plugin.protocol.inspect',
   'plugin.protocol.validate',
   'plugin.protocol.try',
   'plugin.protocol.install',
@@ -136,6 +142,8 @@ export function resolveHostToolCategory(tool) {
     id === 'canvas.video.separate_audio' ||
     id === 'canvas.video.add.label' ||
     id === 'canvas.video.add_label' ||
+    id === 'canvas.video.split.shots' ||
+    id === 'canvas.video.split_shots' ||
     id === 'canvas.image.split.grid' ||
     id === 'canvas.image.split_grid' ||
     id === 'canvas.media.upscale' ||

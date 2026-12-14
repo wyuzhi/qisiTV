@@ -9,7 +9,7 @@ import (
 	"qisitv/backend/internal/model"
 )
 
-func TestSetUserCanvasProjectArchivedPropagatesAcrossWorkspaceSiblingsAndPreservesEdits(t *testing.T) {
+func TestSetUserCanvasProjectArchivedIsolatesSingleCanvasAndPreservesEdits(t *testing.T) {
 	svc := newCanvasHistoryTestService(t)
 	userID := "owner"
 
@@ -47,7 +47,7 @@ func TestSetUserCanvasProjectArchivedPropagatesAcrossWorkspaceSiblingsAndPreserv
 		t.Fatalf("upsert other: %v", err)
 	}
 
-	// Archive via child canvas ID: must archive both ws-root and ws-child, leave other-proj active.
+	// Archive ws-child independently: must archive ONLY ws-child, leaving ws-root and other-proj active.
 	archivedSummary, ids, err := svc.SetUserCanvasProjectArchived(userID, "ws-child", true)
 	if err != nil {
 		t.Fatalf("archive workspace project: %v", err)
@@ -55,22 +55,22 @@ func TestSetUserCanvasProjectArchivedPropagatesAcrossWorkspaceSiblingsAndPreserv
 	if archivedSummary.ArchivedAt == nil {
 		t.Fatal("expected archivedAt to be populated")
 	}
-	if !slices.Equal(ids, []string{"ws-child", "ws-root"}) {
-		t.Fatalf("archived ids = %v, want [ws-child ws-root]", ids)
+	if !slices.Equal(ids, []string{"ws-child"}) {
+		t.Fatalf("archived ids = %v, want [ws-child]", ids)
 	}
 
 	activePage, err := svc.UserCanvasProjectsPageFiltered(userID, 1, 50, "", "", "updated", "active")
 	if err != nil {
 		t.Fatalf("list active: %v", err)
 	}
-	if activePage.Total != 1 || len(activePage.Projects) != 1 || activePage.Projects[0].ID != "other-proj" {
+	if activePage.Total != 2 || len(activePage.Projects) != 2 {
 		t.Fatalf("active page = %+v", activePage)
 	}
 	archivedPage, err := svc.UserCanvasProjectsPageFiltered(userID, 1, 50, "", "", "updated", "archived")
 	if err != nil {
 		t.Fatalf("list archived: %v", err)
 	}
-	if archivedPage.Total != 2 || len(archivedPage.Projects) != 2 {
+	if archivedPage.Total != 1 || len(archivedPage.Projects) != 1 || archivedPage.Projects[0].ID != "ws-child" {
 		t.Fatalf("archived page = %+v", archivedPage)
 	}
 	for _, item := range archivedPage.Projects {
@@ -79,8 +79,8 @@ func TestSetUserCanvasProjectArchivedPropagatesAcrossWorkspaceSiblingsAndPreserv
 		}
 	}
 
-	// Detail read must expose authoritative archivedAt.
-	detailRaw, err := svc.UserCanvasProject(userID, "ws-root")
+	// Detail read must expose authoritative archivedAt on ws-child, and keep ws-root active.
+	detailRaw, err := svc.UserCanvasProject(userID, "ws-child")
 	if err != nil {
 		t.Fatalf("get archived detail: %v", err)
 	}
@@ -93,6 +93,9 @@ func TestSetUserCanvasProjectArchivedPropagatesAcrossWorkspaceSiblingsAndPreserv
 	}
 
 	// Normal PUT autosave on an archived canvas must preserve archived_at.
+	if _, _, err := svc.SetUserCanvasProjectArchived(userID, "ws-root", true); err != nil {
+		t.Fatalf("archive root: %v", err)
+	}
 	updateRaw, _ := json.Marshal(map[string]any{
 		"id":                 "ws-root",
 		"revision":           rootSummary.Revision,
@@ -109,7 +112,7 @@ func TestSetUserCanvasProjectArchivedPropagatesAcrossWorkspaceSiblingsAndPreserv
 		t.Fatal("PUT autosave cleared archivedAt")
 	}
 
-	// Unarchive via root ID: clears both ws-root and ws-child.
+	// Unarchive ws-root independently: clears ONLY ws-root, leaving ws-child archived.
 	restoredSummary, restoredIDs, err := svc.SetUserCanvasProjectArchived(userID, "ws-root", false)
 	if err != nil {
 		t.Fatalf("unarchive workspace project: %v", err)
@@ -117,8 +120,8 @@ func TestSetUserCanvasProjectArchivedPropagatesAcrossWorkspaceSiblingsAndPreserv
 	if restoredSummary.ArchivedAt != nil {
 		t.Fatalf("expected nil archivedAt after restore, got %v", restoredSummary.ArchivedAt)
 	}
-	if !slices.Equal(restoredIDs, []string{"ws-child", "ws-root"}) {
-		t.Fatalf("restored ids = %v, want [ws-child ws-root]", restoredIDs)
+	if !slices.Equal(restoredIDs, []string{"ws-root"}) {
+		t.Fatalf("restored ids = %v, want [ws-root]", restoredIDs)
 	}
 
 	detailAfterRaw, err := svc.UserCanvasProject(userID, "ws-root")
@@ -143,7 +146,7 @@ func TestSetUserCanvasProjectArchivedPropagatesAcrossWorkspaceSiblingsAndPreserv
 	}
 }
 
-func TestSetUserCanvasProjectArchivedPreservesUpdatedAtCoversProjectLinkedSiblingsAndIgnoresPatchArchivedAt(t *testing.T) {
+func TestSetUserCanvasProjectArchivedPreservesUpdatedAtIsolatesProjectLinkedCanvasAndIgnoresPatchArchivedAt(t *testing.T) {
 	svc := newCanvasHistoryTestService(t)
 	userID := "owner"
 
@@ -184,13 +187,13 @@ func TestSetUserCanvasProjectArchivedPreservesUpdatedAtCoversProjectLinkedSiblin
 		t.Fatalf("load before row: %v", err)
 	}
 
-	// Archive must cover both project-linked siblings without bumping updated_at, revision, or payload_json.
+	// Archive covers ONLY the target canvas without bumping updated_at, revision, or payload_json.
 	_, archivedIDs, err := svc.SetUserCanvasProjectArchived(userID, "proj-ws-root", true)
 	if err != nil {
 		t.Fatalf("archive linked workspace: %v", err)
 	}
-	if !slices.Equal(archivedIDs, []string{"proj-ws-child", "proj-ws-root"}) {
-		t.Fatalf("linked archived ids = %v, want [proj-ws-child proj-ws-root]", archivedIDs)
+	if !slices.Equal(archivedIDs, []string{"proj-ws-root"}) {
+		t.Fatalf("linked archived ids = %v, want [proj-ws-root]", archivedIDs)
 	}
 	afterArchiveRow, err := svc.repo.CanvasProjectForUser(userID, "proj-ws-root")
 	if err != nil {
@@ -226,13 +229,13 @@ func TestSetUserCanvasProjectArchivedPreservesUpdatedAtCoversProjectLinkedSiblin
 		t.Fatal("archivedAt-only patch summary omitted archivedAt")
 	}
 
-	// Restore must also preserve updated_at and clear both siblings.
-	_, restoredIDs, err := svc.SetUserCanvasProjectArchived(userID, "proj-ws-child", false)
+	// Restore must also preserve updated_at and clear ONLY the requested canvas.
+	_, restoredIDs, err := svc.SetUserCanvasProjectArchived(userID, "proj-ws-root", false)
 	if err != nil {
 		t.Fatalf("restore linked workspace: %v", err)
 	}
-	if !slices.Equal(restoredIDs, []string{"proj-ws-child", "proj-ws-root"}) {
-		t.Fatalf("linked restored ids = %v, want [proj-ws-child proj-ws-root]", restoredIDs)
+	if !slices.Equal(restoredIDs, []string{"proj-ws-root"}) {
+		t.Fatalf("linked restored ids = %v, want [proj-ws-root]", restoredIDs)
 	}
 	afterRestoreRow, err := svc.repo.CanvasProjectForUser(userID, "proj-ws-root")
 	if err != nil {

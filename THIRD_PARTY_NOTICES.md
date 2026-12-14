@@ -18,11 +18,39 @@ Versions are locked by `web/bun.lock`.
 | GPL-2.0-or-later | `@ffmpeg/core` |
 | Apache-2.0 | `class-variance-authority`, `localforage`, `react-aria-components` |
 | ISC | `idb`, `lucide-react` |
-| MIT | `@fix-webm-duration/fix` |
+| MIT | `@fix-webm-duration/fix`, `@noble/hashes` |
 | MIT | `@ffmpeg/ffmpeg`, `@ffmpeg/util`, `@lobehub/icons`, `@react-three/drei`, `@react-three/fiber`, `@tanstack/react-query`, `@tanstack/react-virtual`, `@vidstack/react`, `antd`, `axios`, `clsx`, `copy-to-clipboard`, `dayjs`, `fflate`, `file-saver`, `json-canonicalize`, `motion`, `nanoid`, `react`, `react-dom`, `react-markdown`, `react-router`, `remark-gfm`, `shiki`, `tailwind-merge`, `tailwindcss`, `three`, `three-stdlib`, `tw-animate-css`, `zustand` |
 
 Development-only packages are not shipped in the application. Their declared
 licenses are MIT or Apache-2.0 and can be inspected after `bun install`.
+
+### @noble/hashes
+
+The browser verifies large project media with the streaming SHA-256 implementation from [@noble/hashes 1.8.0](https://github.com/paulmillr/noble-hashes/tree/1.8.0).
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the “Software”), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
 
 ### Cormorant Garamond
 

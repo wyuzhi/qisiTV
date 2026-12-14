@@ -37,7 +37,7 @@ Seedance 专用调度与声明式视频插件共用该下载合同，包括直�
 
 BeefTV 官方算力仅展示已接入腾讯云、阿里云、BytePlus / 火山方舟、Sand AI 及 fal 官方渠道的模型，不混入未纳入官方范围的第三方中转模型。
 
-`backend/internal/providerpreset/video_contracts.json` 是已核验企业视频线路的共用传输声明，后端模型目录、素材处理和前端配置直接读取同一份文件。声明包含匹配模型、协议、是否允许内嵌素材、是否必须使用 HTTP 参考地址，以及有明确限制时的参考素材数量和生成模式；模型级界面控件与高级行为能力则直接由服务端 `/v1/models` 下发的声明式 `videoCapabilities` 字段驱动（包括 `middleFrame`、`referenceOrder`、`preferReferenceMode`、`operationReferences` 与 `controls` 中的 `seed` / `promptExpansionModes` / `damageLevels`），展示单价优先原样渲染 `video_pricing.display_lines`，客户端不再按模型名硬编码猜测。
+`backend/internal/providerpreset/video_contracts.json` 是已核验企业视频线路的共用传输声明，后端模型目录、素材处理和前端配置直接读取同一份文件。声明包含匹配模型、协议、是否允许内嵌素材、是否必须使用 HTTP 参考地址，以及有明确限制时的参考素材数量和生成模式；模型级界面控件与高级行为能力则直接由服务端 `/v1/models` 下发的声明式 `videoCapabilities` 字段驱动（包括 `lastFrameOnly`、`middleFrame`、`referenceOrder`、`preferReferenceMode`、`operationReferences` 与 `controls` 中的 `seed` / `promptExpansionModes` / `damageLevels`），展示单价优先原样渲染 `video_pricing.display_lines`，客户端不再按模型名硬编码猜测。
 
 `maxReferences` 可只约束部分素材类型；未声明的类型保留原有模型能力限制，`0` 明确表示不支持该类型。前后端都遵循这一规则。
 

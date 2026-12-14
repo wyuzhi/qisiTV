@@ -217,8 +217,9 @@ export function resolveAssistantStatusPollError(
 
 export function shouldAutoLoadHistory(run: CanvasRun, currentStatus: AgentHostStatus | null): boolean {
     if (run.streaming || run.sessionBusy) return false;
-    // 宿主还在初始状态探查或启动中时暂不抢发 /history 与 /sessions，避免冷启动期产生 503 host_unreachable 噪音。
-    if (currentStatus === null || currentStatus.reason === "host_starting") return false;
+    // 宿主还在初始状态探查、启动中或已明确启动失败时暂不抢发 /history 与 /sessions，
+    // 避免冷启动或启动失败期被额外 503「没能读取对话」提示盖住真实原因。
+    if (currentStatus === null || currentStatus.reason === "host_starting" || currentStatus.reason === "host_start_failed") return false;
     const hostCanServeHistory = Boolean(currentStatus.available) || isAssistantProviderUnreadyReason(currentStatus.reason) || currentStatus.reason === "host_busy";
     if (!run.historyLoaded) {
         return !run.historyError || hostCanServeHistory;

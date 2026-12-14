@@ -141,21 +141,6 @@ mock.module("@/lib/user-scope", () => ({
     },
 }));
 
-mock.module("@/lib/canvas/canvas-content", () => ({
-    stripCanvasNodeBookkeeping: (node: any) => node,
-    normalizeCanvasProjectGraph: (proj: any) => ({
-        ...proj,
-        nodes: Array.isArray(proj?.nodes) ? proj.nodes : [],
-        connections: Array.isArray(proj?.connections) ? proj.connections : [],
-        viewport: proj?.viewport && typeof proj.viewport.k === "number" && proj.viewport.k > 0 ? proj.viewport : { x: 0, y: 0, k: 1 },
-    }),
-    sameCanvasDocument: (left: any, right: any) => {
-        if (left === right) return true;
-        if (!left || !right) return false;
-        return JSON.stringify(left.nodes || []) === JSON.stringify(right.nodes || []) && left.title === right.title;
-    },
-}));
-
 mock.module("@/lib/canvas/canvas-document-rebase", () => ({
     settleInFlightGenerationOverlay: ({ local }: any) => local,
     rebaseCanvasDocumentThreeWay: ({ local, remote }: any) => ({

@@ -203,3 +203,90 @@ func TestVideoJSONPreservesFiveReferencesAndTaskLifecycle(t *testing.T) {
 		})
 	}
 }
+
+func TestSeedanceExecutionFollowsVideoCapabilityWithoutModelNameGuessing(t *testing.T) {
+	// 1. Model named seedance-2.5 with explicit TaskTypeConstraints=false and Draft.Supported=false must NOT guess 2.5 constraints or draft.
+	disabledCap := &VideoCapabilityConfig{
+		TaskTypeConstraints: false,
+		Draft:               VideoBooleanConfig{Supported: false, Default: false},
+	}
+	disabledInput := Input{
+		Mode:            "video",
+		Prompt:          "edit video",
+		Config:          Config{InterfaceType: "volcengine-ark-video", Model: "seedance-2.5", Size: "16:9", VideoSeconds: "6", VideoDraft: "true"},
+		VideoCapability: disabledCap,
+		Metadata:        map[string]any{"videoEditOperation": "inpaint"},
+		ReferenceImages: []Media{{ID: "img-1", URL: "https://example.com/a.png"}},
+		ReferenceVideos: []Media{{ID: "vid-1", URL: "https://example.com/v.mp4"}},
+	}
+	if VideoCapabilitySupportsDraft(disabledInput) {
+		t.Fatal("VideoCapabilitySupportsDraft ignored explicit Draft.Supported=false")
+	}
+	req := ProtocolRequestFromInput(disabledInput)
+	if _, hasFlag := req.Extra["taskTypeConstraints"]; hasFlag {
+		t.Fatalf("unexpected taskTypeConstraints flag when capability disabled: %#v", req.Extra)
+	}
+	if req.AspectRatio != "16:9" || req.Duration != 6 {
+		t.Fatalf("disabled TaskTypeConstraints rewrote ratio/duration: ratio=%q duration=%d", req.AspectRatio, req.Duration)
+	}
+	body, err := SeedanceVideosRequestBody(disabledInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body.OmniReferenceTaskType != "" || body.AspectRatio != "16:9" || body.Duration != 6 || body.Draft != nil {
+		t.Fatalf("SeedanceVideosRequestBody guessed 2.5 options from model name: %+v", body)
+	}
+
+	// 2. Opaque model name with explicit TaskTypeConstraints=true and Draft.Supported=true MUST honor capability fields.
+	enabledCap := &VideoCapabilityConfig{
+		TaskTypeConstraints: true,
+		Draft:               VideoBooleanConfig{Supported: true, Default: false},
+	}
+	enabledInput := Input{
+		Mode:            "video",
+		Prompt:          "edit video",
+		Config:          Config{InterfaceType: "volcengine-ark-video", Model: "opaque-future-video", Size: "16:9", VideoSeconds: "6", VideoDraft: "true"},
+		VideoCapability: enabledCap,
+		Metadata:        map[string]any{"videoEditOperation": "inpaint"},
+		ReferenceVideos: []Media{{ID: "vid-1", URL: "https://example.com/v.mp4"}},
+	}
+	if !VideoCapabilitySupportsDraft(enabledInput) {
+		t.Fatal("VideoCapabilitySupportsDraft ignored explicit Draft.Supported=true")
+	}
+	enabledReq := ProtocolRequestFromInput(enabledInput)
+	if enabledReq.Extra["taskTypeConstraints"] != true || enabledReq.AspectRatio != "adaptive" || enabledReq.Duration != -1 || enabledReq.Extra["draft"] != true {
+		t.Fatalf("opaque model with capability flags did not apply constraints/draft: ratio=%q dur=%d extra=%#v", enabledReq.AspectRatio, enabledReq.Duration, enabledReq.Extra)
+	}
+	enabledBody, err := SeedanceVideosRequestBody(enabledInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if enabledBody.OmniReferenceTaskType != "edit" || enabledBody.AspectRatio != "adaptive" || enabledBody.Duration != -1 || enabledBody.Draft == nil || !*enabledBody.Draft {
+		t.Fatalf("SeedanceVideosRequestBody did not honor explicit capability flags: %+v", enabledBody)
+	}
+
+	// 3. SeedanceContent infers first_frame/last_frame from TaskTypeConstraints, not model name.
+	frameInput := Input{
+		Mode:            "video",
+		Prompt:          "animate",
+		Config:          Config{InterfaceType: "volcengine-ark-video", Model: "opaque-future-video", Size: "16:9", VideoSeconds: "5"},
+		VideoCapability: enabledCap,
+		ReferenceImages: []Media{{ID: "img-1", URL: "https://example.com/1.png"}, {ID: "img-2", URL: "https://example.com/2.png"}},
+	}
+	content, err := SeedanceContent(frameInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if content[1]["role"] != "first_frame" || content[2]["role"] != "last_frame" {
+		t.Fatalf("SeedanceContent did not infer frame roles from TaskTypeConstraints: %#v", content)
+	}
+	frameInput.Config.Model = "seedance-2.5"
+	frameInput.VideoCapability = disabledCap
+	unconstrainedContent, err := SeedanceContent(frameInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unconstrainedContent[1]["role"] != "reference_image" || unconstrainedContent[2]["role"] != "reference_image" {
+		t.Fatalf("SeedanceContent guessed frame roles from seedance-2.5 name when TaskTypeConstraints=false: %#v", unconstrainedContent)
+	}
+}

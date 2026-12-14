@@ -727,7 +727,40 @@ func TestBuiltinSeedCommercialH3SkillsLoadAndValidateCleanly(t *testing.T) {
 			name:         "爆款视频复刻",
 			tag:          "social",
 			defaultAdded: true,
-			contains:     []string{"detectScenes", "sceneCutsMs", "media.transcribe", "media.review", "canvas.video.extract_frames", "480p", "768p"},
+			contains: []string{
+				"detectScenes",
+				"sceneCutsMs",
+				"canvas.video.split_shots",
+				"media.transcribe",
+				"media.review",
+				"mode=\"audio\"",
+				"canvas.video.extract_frames",
+				"canvas.script.prepare",
+				"asset.entity.upsert",
+				"seedance-2.5",
+				"seedance-clip-writer",
+				"sourceStartMs",
+				"480p",
+				"768p",
+				"路线 A",
+				"路线 B",
+				"路线 C",
+				"replace_element",
+				"保留 / 替换清单",
+				"参考素材职责映射表",
+				"空间三层",
+				"单人空场地摆拍缩水",
+				"no on-screen text",
+				"regenerate",
+				"5 秒",
+				"canvas.video.separate_audio",
+				"NO background music",
+				"happywan",
+				"无声视频",
+				"4 句替换公式",
+				"共享场景卡",
+				"先做一次本地免费 `media.transcribe`",
+			},
 		},
 		{
 			id:           "product-multilingual-ugc",
@@ -789,17 +822,29 @@ func TestBuiltinSeedCommercialH3SkillsLoadAndValidateCleanly(t *testing.T) {
 				t.Fatalf("SetSkillAdded(%s): %v", tc.id, err)
 			}
 		}
-		resource, err := svc.AgentVersion("creator", Pin{
+		pin := Pin{
 			SkillID:     detail.SkillID,
 			VersionID:   detail.VersionID,
 			ContentHash: detail.ContentHash,
-		})
+		}
+		resource, err := svc.AgentVersion("creator", pin)
 		if err != nil {
 			t.Fatalf("AgentVersion(%s): %v", tc.id, err)
 		}
+		var fullCorpus strings.Builder
+		fullCorpus.WriteString(resource.Instruction)
+		for _, f := range resource.Files {
+			fileRes, fileErr := svc.AgentFile("creator", pin, f.Path)
+			if fileErr != nil {
+				t.Fatalf("AgentFile(%s, %s): %v", tc.id, f.Path, fileErr)
+			}
+			fullCorpus.WriteByte('\n')
+			fullCorpus.WriteString(fileRes.Content)
+		}
+		corpus := fullCorpus.String()
 		for _, token := range tc.contains {
-			if !strings.Contains(resource.Instruction, token) {
-				t.Fatalf("%s instruction missing %q", tc.id, token)
+			if !strings.Contains(corpus, token) {
+				t.Fatalf("%s skill package missing %q", tc.id, token)
 			}
 		}
 	}

@@ -17,15 +17,17 @@ const node = (id: string, type: CanvasNodeType, metadata: CanvasNodeData["metada
 });
 
 describe("project library covers", () => {
-    test("finds media beyond the fourth node and inside another canvas of the same project", () => {
+    test("finds media beyond the fourth node on the project canvas without bleeding across legacy sibling canvases", () => {
         const rootNodes = Array.from({ length: 5 }, (_, index) => node(`text-${index}`, CanvasNodeType.Text));
+        const rootImage = node("root-image", CanvasNodeType.Image, { content: "https://example.com/root.png" });
         const childImage = node("child-image", CanvasNodeType.Image, { content: "https://example.com/image.png" });
         const projects = [
-            { id: "root", workspaceProjectId: "root", createdAt: "2026-01-01", updatedAt: "2026-01-01", nodes: rootNodes },
+            { id: "root", workspaceProjectId: "root", createdAt: "2026-01-01", updatedAt: "2026-01-01", nodes: [...rootNodes, rootImage] },
             { id: "child", workspaceProjectId: "root", createdAt: "2026-01-02", updatedAt: "2026-01-02", nodes: [childImage] },
         ];
         expect(typeof workspaceProject.previewNodesForWorkspaceProject).toBe("function");
-        expect(workspaceProject.previewNodesForWorkspaceProject(projects, "root")).toEqual([childImage]);
+        expect(workspaceProject.previewNodesForWorkspaceProject(projects, "root")).toEqual([rootImage]);
+        expect(workspaceProject.previewNodesForWorkspaceProject(projects, "child")).toEqual([childImage]);
     });
 
     test("uses a persisted image key even when its transient URL is absent", () => {

@@ -8,6 +8,8 @@ import (
 	"os"
 	"syscall"
 	"testing"
+
+	"qisitv/backend/internal/generation"
 )
 
 func TestWindowsVideoConnectionResetRecovery(t *testing.T) {
@@ -15,7 +17,7 @@ func TestWindowsVideoConnectionResetRecovery(t *testing.T) {
 		err := &url.Error{Op: "Get", URL: "https://example.invalid/task/original", Err: &net.OpError{Op: "read", Net: "tcp", Err: &os.SyscallError{Syscall: "wsarecv", Err: code}}}
 		t.Run(code.Error(), func(t *testing.T) {
 			attempts := 0
-			result, got := runVideoPollLoop(context.Background(), "original", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
+			result, got := generation.RunVideoPollLoop(context.Background(), "original", fastVideoPollPolicy(), func(context.Context) (videoPollOutcome, error) {
 				attempts++
 				if attempts == 1 {
 					return videoPollOutcome{}, err
@@ -30,10 +32,10 @@ func TestWindowsVideoConnectionResetRecovery(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
-			if retry, _ := retryableVideoPollError(ctx, err); retry {
+			if retry, _ := generation.RetryableVideoPollError(ctx, err); retry {
 				t.Fatal("cancelled query retried")
 			}
-			if retry, _ := retryableVideoPollError(context.Background(), errors.New("permanent error")); retry {
+			if retry, _ := generation.RetryableVideoPollError(context.Background(), errors.New("permanent error")); retry {
 				t.Fatal("permanent error retried")
 			}
 		})

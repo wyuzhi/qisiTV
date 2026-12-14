@@ -1,3 +1,4 @@
+import { mediaSaveNotice } from "@/services/desktop-media-save";
 import { AppDrawer } from "@/components/ui/product/app-drawer";
 import { EmptyState } from "@/components/ui/product/empty-state";
 import { App, Button, Grid, Spin } from "antd";
@@ -24,10 +25,13 @@ export type CanvasVersionPreviewState = {
     error?: string;
 };
 
-export function useCanvasVersionHistory(projectId: string, onRestore: (snapshotId: string, revision: number) => Promise<void>, projectFromEditor?: CanvasProject) {
+export const CANVAS_VERSION_SIDEBAR_WIDTH = 380;
+
+export function useCanvasVersionHistory(projectId: string, onRestore: (snapshotId: string, revision: number) => Promise<void>, projectFromEditor?: CanvasProject, dockable?: boolean) {
     const { message, modal } = App.useApp();
     const browser = isBrowserWorkspace();
-    const desktop = Boolean(Grid.useBreakpoint().lg);
+    const wideViewport = Boolean(Grid.useBreakpoint().lg);
+    const desktop = dockable ?? wideViewport;
     const contextRef = useRef({ projectId });
     if (contextRef.current.projectId !== projectId) contextRef.current = { projectId };
     const context = contextRef.current;
@@ -175,7 +179,7 @@ export function useCanvasVersionHistory(projectId: string, onRestore: (snapshotI
         try {
             // Drawing strokes are not versioned; never mix today's local strokes into an old snapshot.
             const result = await exportCanvasProjects([preview.project], `${preview.project.title}-${preview.label}`, { includeLocalDrawings: false });
-            if (result === "saved") message.success("已下载，可从画布列表导入为新画布");
+            if (result !== "cancelled") message.success(mediaSaveNotice(result, "已保存，可从画布列表导入为新画布"));
         } catch (cause) {
             message.error(cause instanceof Error ? cause.message : "下载失败，请重试");
         } finally {
@@ -296,7 +300,7 @@ export function CanvasVersionHistory({ history }: { history: CanvasVersionHistor
                         <Spin size="small" />
                     </div>
                 ) : !entries.length && !error ? (
-                    browser ? <div className="canvas-version-empty"><p>此网页画布不会自动保留历史版本，可在本机草稿中查看已保留的副本。当前内容的保存位置和进度以画布顶部提示为准。引擎项目的历史版本需连接对应本机引擎后查看。</p><Link to="/engine" className="underline">设置本机引擎</Link></div> : <EmptyState size="compact" description="暂无历史版本，后续保存时会自动保留" />
+                    browser ? <div className="canvas-version-empty"><p>已绑定项目的历史文件在画布目录的 .qisitv 中。可在本机草稿中查看浏览器保留的副本。当前内容的保存位置和进度以画布顶部提示为准。引擎项目的历史版本需连接对应本机引擎后查看。</p><Link to="/engine" className="underline">设置本机引擎</Link></div> : <EmptyState size="compact" description="暂无历史版本，后续保存时会自动保留" />
                 ) : null}
                 {[...groups].map(([day, items]) => (
                     <details className="canvas-version-group" key={day} open>
@@ -361,7 +365,7 @@ export function CanvasVersionHistory({ history }: { history: CanvasVersionHistor
     );
 
     return history.desktop ? (
-        <aside className="canvas-version-sidebar" aria-label="版本记录">
+        <aside className="canvas-version-sidebar" aria-label="版本记录" style={{ width: CANVAS_VERSION_SIDEBAR_WIDTH, flexBasis: CANVAS_VERSION_SIDEBAR_WIDTH }}>
             {content}
         </aside>
     ) : (
@@ -375,7 +379,7 @@ export function CanvasVersionHistory({ history }: { history: CanvasVersionHistor
             onClose={history.hideList}
             maskClosable={!restoring}
             keyboard={!restoring}
-            size="min(380px, 92vw)"
+            size={`min(${CANVAS_VERSION_SIDEBAR_WIDTH}px, 92vw)`}
             aria-label="版本记录"
         >
             {content}

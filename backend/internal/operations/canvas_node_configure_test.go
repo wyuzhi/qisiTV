@@ -482,3 +482,111 @@ func TestConfigureVideoH3ControlsMiddleFrameTimeAndSeedreamOptimize(t *testing.T
 		t.Fatalf("seedream params not applied: %#v", imgMeta)
 	}
 }
+
+func TestConfigureSeedreamLayersSeedAudioAndRecommendedSkill(t *testing.T) {
+	seedreamCatalog := modelcatalog.NewCatalogResponse(modelcatalog.CatalogSourceSystem, nil, []modelcatalog.PublicChannelCatalog{
+		{ID: "beeftv", Models: []modelcatalog.PublicChannelModel{
+			{ID: "dola-seedream-5-5-261028", ModelKey: "dola-seedream-5-5-261028", DisplayName: "Seedream 5.5", Capability: "image"},
+			{ID: "seedream-4-5-251128", ModelKey: "seedream-4-5-251128", DisplayName: "Seedream 4.5", Capability: "image"},
+			{ID: "seed-audio-1.5-video-translation", ModelKey: "seed-audio-1.5-video-translation", DisplayName: "Seed Audio 1.5 视频翻译", Capability: "video"},
+			{ID: "seed-audio-1.5", ModelKey: "seed-audio-1.5", DisplayName: "Seed Audio 1.5", Capability: "audio", MediaCapabilities: []byte(`{"audio":{"operations":["synthesize"]}}`)},
+			{ID: "seed-audio-1.5-video-dubbing", ModelKey: "seed-audio-1.5-video-dubbing", DisplayName: "Seed Audio 1.5 视频配音", Capability: "audio", MediaCapabilities: []byte(`{"audio":{"operations":["video_dubbing"]}}`)},
+		}},
+	})
+
+	// 1. Seedream 5.5 accepts seedreamMode=layers and emits recommendedSkillId=qisitv-seedream-prompt.
+	imgP := &configureCatalogProbe{configureProbe: configureFixture(t, "image"), catalog: &seedreamCatalog}
+	imgP.resolve = func(_, selected string) (AssistantGenerationModel, error) {
+		return AssistantGenerationModel{Display: selected, ModelKey: "beeftv::" + selected}, nil
+	}
+	raw, _ := json.Marshal(map[string]any{
+		"canvasId": "c1", "nodeId": "n", "kind": "image", "expectedRevision": 4,
+		"patch": map[string]any{"model": "dola-seedream-5-5-261028", "seedreamMode": "layers", "size": "2K", "transparentBackground": "false"},
+	})
+	res, err := opCanvasNodeConfigure(&Context{UserID: "owner", Domain: imgP}, raw)
+	if err != nil {
+		t.Fatalf("seedream 5.5 layers configure failed: %v", err)
+	}
+	resMap := res.(map[string]any)
+	if resMap["recommendedSkillId"] != "qisitv-seedream-prompt" {
+		t.Fatalf("expected recommendedSkillId=qisitv-seedream-prompt, got %#v", resMap["recommendedSkillId"])
+	}
+	if resMap["node"].(map[string]any)["metadata"].(map[string]any)["seedreamMode"] != "layers" {
+		t.Fatalf("seedreamMode=layers not persisted")
+	}
+
+	// 2. Legacy Seedream 4.5 rejects seedreamMode=layers.
+	badImgP := &configureCatalogProbe{configureProbe: configureFixture(t, "image"), catalog: &seedreamCatalog}
+	badImgP.resolve = imgP.resolve
+	badRaw, _ := json.Marshal(map[string]any{
+		"canvasId": "c1", "nodeId": "n", "kind": "image", "expectedRevision": 4,
+		"patch": map[string]any{"model": "seedream-4-5-251128", "seedreamMode": "layers"},
+	})
+	if _, err := opCanvasNodeConfigure(&Context{UserID: "owner", Domain: badImgP}, badRaw); err == nil {
+		t.Fatal("expected legacy seedream-4-5 to reject seedreamMode=layers")
+	}
+
+	// 3. Audio node accepts audioOperation + audioSampleRate and emits qisitv-seed-audio-prompt.
+	audP := &configureCatalogProbe{configureProbe: configureFixture(t, "audio"), catalog: &seedreamCatalog}
+	audP.resolve = imgP.resolve
+	audRaw, _ := json.Marshal(map[string]any{
+		"canvasId": "c1", "nodeId": "n", "kind": "audio", "expectedRevision": 4,
+		"patch": map[string]any{"model": "seed-audio-1.5-video-dubbing", "audioOperation": "video_dubbing", "audioFormat": "wav", "audioSampleRate": "48000"},
+	})
+	audRes, err := opCanvasNodeConfigure(&Context{UserID: "owner", Domain: audP}, audRaw)
+	if err != nil {
+		t.Fatalf("audio video_dubbing configure failed: %v", err)
+	}
+	if audRes.(map[string]any)["recommendedSkillId"] != "qisitv-seed-audio-prompt" {
+		t.Fatalf("expected qisitv-seed-audio-prompt, got %#v", audRes.(map[string]any)["recommendedSkillId"])
+	}
+	audMeta := audRes.(map[string]any)["node"].(map[string]any)["metadata"].(map[string]any)
+	if audMeta["audioOperation"] != "video_dubbing" || audMeta["audioSampleRate"] != "48000" {
+		t.Fatalf("audio params not persisted: %#v", audMeta)
+	}
+	// Synthesize-only seed-audio-1.5 must reject audioOperation=video_dubbing.
+	badAudRaw, _ := json.Marshal(map[string]any{
+		"canvasId": "c1", "nodeId": "n", "kind": "audio", "expectedRevision": 5,
+		"patch": map[string]any{"model": "seed-audio-1.5", "audioOperation": "video_dubbing"},
+	})
+	if _, err := opCanvasNodeConfigure(&Context{UserID: "owner", Domain: audP}, badAudRaw); err == nil {
+		t.Fatal("expected synthesize-only seed-audio-1.5 to reject audioOperation=video_dubbing")
+	}
+
+	// 4. Video node accepts video_translation params and enforces glossaries vs subtitleText mutual exclusion.
+	vidP := &configureCatalogProbe{configureProbe: configureFixture(t, "video"), catalog: &seedreamCatalog}
+	vidP.resolve = imgP.resolve
+	vidRaw, _ := json.Marshal(map[string]any{
+		"canvasId": "c1", "nodeId": "n", "kind": "video", "expectedRevision": 4,
+		"patch": map[string]any{
+			"model":                               "seed-audio-1.5-video-translation",
+			"videoEditOperation":                  "video_translation",
+			"videoTranslationTargetLanguage":      "ja",
+			"videoTranslationDialogueEnhancement": "medium",
+			"videoTranslationGlossaries":          []map[string]string{{"source": "当铺", "target": "質屋"}},
+		},
+	})
+	vidRes, err := opCanvasNodeConfigure(&Context{UserID: "owner", Domain: vidP}, vidRaw)
+	if err != nil {
+		t.Fatalf("video_translation configure failed: %v", err)
+	}
+	if vidRes.(map[string]any)["recommendedSkillId"] != "qisitv-seed-audio-prompt" {
+		t.Fatalf("expected qisitv-seed-audio-prompt for video_translation, got %#v", vidRes.(map[string]any)["recommendedSkillId"])
+	}
+	// Invalid dialogue enhancement value must be rejected.
+	badEnhRaw, _ := json.Marshal(map[string]any{
+		"canvasId": "c1", "nodeId": "n", "kind": "video", "expectedRevision": 5,
+		"patch": map[string]any{"videoTranslationDialogueEnhancement": "enhanced"},
+	})
+	if _, err := opCanvasNodeConfigure(&Context{UserID: "owner", Domain: vidP}, badEnhRaw); err == nil {
+		t.Fatal("expected invalid videoTranslationDialogueEnhancement=enhanced to be rejected")
+	}
+	// Adding subtitleText while glossaries exist must fail mutual exclusion.
+	conflictRaw, _ := json.Marshal(map[string]any{
+		"canvasId": "c1", "nodeId": "n", "kind": "video", "expectedRevision": 5,
+		"patch": map[string]any{"videoTranslationSubtitleText": "1\n00:00:00,000 --> 00:00:02,000\nテスト"},
+	})
+	if _, err := opCanvasNodeConfigure(&Context{UserID: "owner", Domain: vidP}, conflictRaw); err == nil {
+		t.Fatal("expected glossaries + subtitleText mutual exclusion error")
+	}
+}

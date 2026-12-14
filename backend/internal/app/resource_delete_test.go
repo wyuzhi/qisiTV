@@ -239,8 +239,10 @@ func TestDeleteGeneratedAssetTaskReferences(t *testing.T) {
 		{name: "cancelled output", status: model.TaskStatusCancelled},
 		{name: "running output", status: model.TaskStatusRunning, block: true},
 		{name: "queued output", status: model.TaskStatusQueued, block: true},
+		{name: "running input", status: model.TaskStatusRunning, input: true, block: true},
+		{name: "queued input", status: model.TaskStatusQueued, input: true, block: true},
 		{name: "unknown status", block: true},
-		{name: "completed input", status: model.TaskStatusSucceeded, input: true, block: true},
+		{name: "completed input", status: model.TaskStatusSucceeded, input: true, block: false},
 		{name: "completed output on canvas", status: model.TaskStatusSucceeded, canvas: true, block: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -462,7 +464,8 @@ func TestResourceCleanupCandidatesUseStatusSpecificRetention(t *testing.T) {
 	resources := []model.Resource{
 		{ID: "pending-old", UserID: "user-1", Status: model.ResourceStatusPending, CreatedAt: now, UpdatedAt: now.Add(-2 * time.Hour)},
 		{ID: "pending-fresh", UserID: "user-1", Status: model.ResourceStatusPending, CreatedAt: now, UpdatedAt: now.Add(-30 * time.Minute)},
-		{ID: "ready-old", UserID: "user-1", Status: model.ResourceStatusReady, CreatedAt: now.Add(-25 * time.Hour), UpdatedAt: now},
+		{ID: "ready-old", UserID: "user-1", Status: model.ResourceStatusReady, CreatedAt: now.Add(-25 * time.Hour), UpdatedAt: now.Add(-25 * time.Hour)},
+		{ID: "ready-recently-updated", UserID: "user-1", Status: model.ResourceStatusReady, CreatedAt: now.Add(-25 * time.Hour), UpdatedAt: now},
 		{ID: "ready-fresh", UserID: "user-1", Status: model.ResourceStatusReady, CreatedAt: now.Add(-23 * time.Hour), UpdatedAt: now},
 	}
 	for index := range resources {
@@ -479,7 +482,7 @@ func TestResourceCleanupCandidatesUseStatusSpecificRetention(t *testing.T) {
 	for _, resource := range candidates {
 		ids[resource.ID] = true
 	}
-	if !ids["pending-old"] || !ids["ready-old"] || ids["pending-fresh"] || ids["ready-fresh"] {
+	if !ids["pending-old"] || !ids["ready-old"] || ids["pending-fresh"] || ids["ready-recently-updated"] || ids["ready-fresh"] {
 		t.Fatalf("cleanup candidates = %#v", ids)
 	}
 }

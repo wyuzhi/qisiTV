@@ -51,7 +51,7 @@ func runManagedVideoDepthTask(ctx context.Context, client *beeftv.MediaClient, i
 		return nil, RequestPreparationError{Cause: PreparationUserError{
 			Category: CategoryInvalidParams,
 			Reason:   "当前模型不支持云端深度动作捕捉",
-			Action:   "请先刷新官方算力模型目录或改用本地深度组件",
+			Action:   "请先刷新模型目录、切换支持深度捕捉的渠道或改用本地深度组件",
 		}}
 	}
 	if len(input.ReferenceVideos) != 1 {

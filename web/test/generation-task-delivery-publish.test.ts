@@ -31,6 +31,19 @@ const fetching = (downloadedBytes: number) => ({
     delivery: { outputs: [{ outputIndex: 0, downloadedBytes, totalBytes: 100, bytesPerSecond: 5, state: "downloading" as const }] },
 });
 
+for (const stage of ["download_pending", "query_paused", "secure_upstream_unavailable", "channel_required"]) {
+    test(`waitForGenerationTask exits on browser ${stage} and preserves a query-only outcome`, async () => {
+        const seen: unknown[] = [];
+        const outcome = { phase: "retrievable", reason: "delivery_pending", regenerate: "blocked" } as const;
+        const restore = queue([{ id: "browser-paused", status: stage === "download_pending" ? "succeeded" : "running", stage, outcome,
+            providerRequestId: "original", error: "请取回原结果" }, { status: "succeeded" }], seen);
+        try {
+            await expect(waitForGenerationTask("browser-paused", { intervalMs: 1 })).rejects.toMatchObject({ taskOutcome: outcome, message: "请取回原结果" });
+            expect(seen).toHaveLength(1);
+        } finally { restore(); }
+    });
+}
+
 test("waitForGenerationTask publishes live delivery while running and clears it when the task settles", async () => {
     const seen: Array<unknown> = [];
     const restore = queue([fetching(40), { status: "running", stage: "正在取回生成结果" }, { status: "succeeded" }], seen);

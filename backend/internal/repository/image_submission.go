@@ -9,7 +9,7 @@ import (
 
 func (r *Repository) ImageSubmission(attemptID, taskID, userID string) (*model.ImageSubmission, error) {
 	var row model.ImageSubmission
-	err := r.db.Where("attempt_id = ? AND task_id = ? AND user_id = ?", attemptID, taskID, userID).First(&row).Error
+	err := r.reader().Where("attempt_id = ? AND task_id = ? AND user_id = ?", attemptID, taskID, userID).First(&row).Error
 	return &row, err
 }
 
@@ -19,7 +19,7 @@ func (r *Repository) CreateImageSubmission(row *model.ImageSubmission) error {
 
 func (r *Repository) ExpiredImageSubmissionRequests() ([]model.ImageSubmission, error) {
 	var rows []model.ImageSubmission
-	err := r.db.Select("attempt_id", "task_id", "user_id", "query_cipher", "created_at").Where("created_at < ? AND request_cipher <> ?", time.Now().Add(-24*time.Hour), "").Limit(100).Find(&rows).Error
+	err := r.reader().Select("attempt_id", "task_id", "user_id", "query_cipher", "created_at").Where("created_at < ? AND request_cipher <> ?", time.Now().Add(-24*time.Hour), "").Limit(100).Find(&rows).Error
 	return rows, err
 }
 

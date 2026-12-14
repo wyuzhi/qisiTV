@@ -1,6 +1,6 @@
 ---
 name: qisitv-canvas
-description: 当任务要读取、整理、生成、审片或交付 qisiTV 画布内容时使用，涵盖 7 个能力域发现、节点与分镜读写、首尾帧/尾帧接镜、视频抽帧和成片导出。连接的是本机正在运行的 qisiTV 本机引擎工作区。
+description: 当外部 MCP / CLI Agent 要读取、整理、生成、审片或交付本机正在运行的 qisiTV 桌面画布工作区内容时使用，涵盖 7 个能力域发现、节点与分镜读写、首尾帧/尾帧接镜、视频抽帧和成片导出。不适合配置第三方私有协议插件（走 qisitv-ecosystem）或离线搜索/投稿市场技能（走 find-qisitv-skill / publish-qisitv-skill）。
 ---
 
 # qisiTV 画布工作方法
@@ -13,11 +13,11 @@ qisiTV 将全部能力统一归入 7 个命名空间，避免一次性把上百�
 
 1. `canvas`：画布摘要（`canvas.digest`）、节点与连线读写、定位移动、界面视图引导（`canvas.ui.control`：聚焦/选中节点、缩放适配、打开或跳转时间线播放头、打开节点预览与面板）、素材绑定与外部改动撤销。
 2. `storyboard`：分镜脚本准备（`canvas.script.prepare`）与按行增删改。
-3. `generate`：模型目录（`model.catalog`）、节点参数与首尾帧绑定配置（`canvas.node.configure` / `canvas.nodes.configure`）、生成提案/提交/原地重做与任务等待。
+3. `generate`：模型目录（`model.catalog`）、节点参数与首尾帧绑定配置（`canvas.node.configure` / `canvas.nodes.configure`，与界面 1:1 覆盖图片/视频/音频全量参数，含 `audioVoice`、`audioEmotion`、`audioSpeed`、`audioPitch`、`audioVolume`、`audioInstructions`、`audioRefText`、`audioLanguage`、`audioFormat`、`audioSampleRate`、`audioOperation`）、生成提案/提交/原地重做与任务等待。
 4. `media`：视频抽首尾帧建画布图片节点（`canvas.video.extract_frames`）、音画分离（`canvas.video.separate_audio`）、免费本地合规标识角标（`canvas.video.add_label`）、AI 画质超分（`canvas.media.upscale`）、视频智能擦除/去字幕/去水印/隐私打码（`canvas.video.smart_erase`）、媒体概览/抽帧看图/黑场静音检测/连续审片与转写。
 5. `timeline`：时间线编排、局部刷新重做镜头、免费本地渲染、一键成片交付（`canvas.timeline.deliver`）与可编辑工程 ZIP 导出。
 6. `library`：素材库与项目检索、创作设定集（Creative Bible）、本地文档分页读取与文件导出。
-7. `workspace`：联网搜索与公开网页读取（`web.search` / `web.fetch`）、第三方 API 渠道与声明式协议插件配置、已安装技能与市场/GitHub 安装、社区插件安装、画布工作流及底层业务接口。
+7. `workspace`：联网搜索与公开网页读取（`web.search` / `web.fetch`）、第三方 API 渠道与声明式协议插件配置、已安装技能与市场/GitHub 安装、社区插件安装、画布工作流及底层业务接口。 清理本机空间先调用 `workspace.storage.inspect`，用户确认后再调用 `workspace.storage.cleanup`。
 
 如何查找不在默认列表里的工具：
 - **外部 MCP 客户端**：默认直接提供 15 个高频核心工具（工具名统一使用下划线，如 `canvas_digest`、`canvas_nodes_configure`，同时兼容旧的点号调用），外加 `qisitv_discover` 与 `qisitv_call`。先调 `qisitv_discover`（无参看 7 个分类概览；按 `category` / `query` / `readOnly` 查参数结构），再用 `qisitv_call` 调用具体操作（传 `args`，`tool` 参数同时接受点号与下划线 ID）或底层接口（传 `path` / `query` / `body` / `filePath`）。
@@ -30,7 +30,7 @@ qisiTV 将全部能力统一归入 7 个命名空间，避免一次性把上百�
 - `qisitv-seed-audio-prompt`：Seed Audio 1.5 全能音频、视频配音（禁写 `@视频`）、分轨与 30 语种视频译制提示词契约。
 - `qisitv-seedream-prompt`：Seedream 5.0 / 5.5 自然语言出图、引号锁字、单轮单改、透明底与图层拆分契约。
 - `qisitv-wan3-prompt`：阿里云万相 Wan 3.0 音视频分镜契约（图/视/音分开编号、负向写正文、无台词无 BGM 显式声明）。
-- `qisitv-kling3-prompt`：可灵 Kling 3.0 单镜与自定义多镜（`multi_prompt`）互斥契约及主体音色绑定。
+- `qisitv-kling3-prompt`：可灵 Kling 3.0 单镜音视频提示词与主体参考绑定契约（qisiTV 当前走单镜模式，严禁把 JSON 塞进 `prompt`）。
 - `qisitv-climax-first`：高潮镜先行、免费抽首尾帧、再用 L2V/FL2V 倒推铺垫与 I2V 顺接结尾的双向接镜流程。
 - `qisitv-media-review`：最低必要媒体取证、先事实后结论审片与单镜原地修复。
 - `qisitv-timeline-deliver`：按实际时长排轨、旁白静音精剪、多行字幕与一键成片交付。
@@ -62,7 +62,11 @@ qisiTV 将全部能力统一归入 7 个命名空间，避免一次性把上百�
 - 制作含跨镜主角、核心产品或主场景的多镜头短片时，内置助手优先调用 `skill_load(id="14811816970252")` 读取「剧本资产视频一条龙创作」技能（外部 MCP 按同样原则执行）：先在画布左侧建并验收「角色定妆三视图 / 场景画风锚点图」，连线锁定全部首帧并逐张质检修瑕，过关后再生成视频、统一音色旁白与情绪匹配 BGM，避免人物漂移或瑕疵流入昂贵视频。
 - 新短片一次调用 `canvas.script.prepare` 提交分镜与可选首帧/视频草稿模板；单镜修改用 `canvas.script.row.update` 同步未手改草稿。
 - 需要从已生成视频里取首帧/尾帧做前后接镜时，调 `canvas.video.extract_frames`（本地免费 FFmpeg，支持 `preset: "first" | "last" | "first_last"` 或 `timesMs`），会在画布上直接建好就绪图片节点；需要分离人声/伴奏或拆出静音画面时调 `canvas.video.separate_audio`。
-- 需要对成图/成片做 AI 画质超分（`canvas.media.upscale`）或视频去字幕/去水印/隐私打码（`canvas.video.smart_erase`）时，可先传 `estimateOnly: true` 免费询价，再走正式提交（内置助手自动走统一花费审批，外置 MCP 携带稳定 `operationId` 后用 `task.wait` 等待）。
+- 需要对成图/成片做 AI 画质超分（`canvas.media.upscale`，默认优先自部署高性价比超分：视频 `FlashVSR+` / 图片 `SeedVR2`）或视频去字幕/去水印/隐私打码（`canvas.video.smart_erase`，去文字/角标水印优先传 `eraseMethod: "custom"` + 归一化 `region` + `watermarkModel: "basic"`）时，可先传 `estimateOnly: true` 免费询价，再走正式提交（内置助手自动走统一花费审批，外置 MCP 携带稳定 `operationId` 后用 `task.wait` 等待）。
+- **高频王牌提效链路**：
+  - **480p 试样锁表演 → AI 超分 2× 升 1080p**：高单价/复杂动作视频先跑 480p 试样验收表演与构图，确认过关后直接调 `canvas.media.upscale` 升至 1080p，保住已通过演技并显著降低抽卡成本；
+  - **角色定妆派生四件套**：已有定妆母图后，优先按需派生而非从头文生图重抽换脸——快速换底/拼装用 `birefnet-qisitv` 透明抠图，前后景分层用 `Seedream 5.5` `layers`，表情/打光/3D 多角度单变量微调用 `Seedream 5.0 Pro`，局部换装用 `GPT Image 2.6` 蒙版重绘，低分辨率定妆图用 `canvas.media.upscale` 2× 提清；
+  - **爆款音画重构与出海译配**：原片先用 `seed-audio-1.5-stem-separation` 拆出纯净音效+伴奏，再用 `canvas.video.smart_erase` 清硬字幕/水印，最后按需走 `seed-audio-1.5-video-translation`（30 语种）或 `seed-audio-1.5-video-dubbing` 贴画配音。
 - 需要带用户直接看某个节点、定位时间线播放头到指定时间点或打开预览/编辑面板时，调 `canvas.ui.control`（只读操控当前桌面画布视图，不修改画布数据）。
 - 付费生成前先查 `model.catalog` 核对支持的比例、时长、分辨率、音频与参考图能力，再用 `canvas.generation.propose` 冻结生成单和报价；核对 `targets.parameters` 与 `estimate`，只报这里给出的报价。
 - 整片在 `productionNodeIds` 列出全部计划素材节点，`nodeIds` 只列依赖已就绪的首批；空草稿不能作下游参考。

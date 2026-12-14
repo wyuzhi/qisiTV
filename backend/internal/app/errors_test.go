@@ -3,11 +3,13 @@ package app
 import (
 	"errors"
 	"testing"
+
+	"qisitv/backend/internal/kernel"
 )
 
 func TestAppErrorPreservesSafeProjectionAndCause(t *testing.T) {
 	cause := errors.New("database password=secret")
-	err := WrapAppError(503, "服务暂时不可用", cause)
+	err := kernel.WrapAppError(503, "服务暂时不可用", cause)
 	err.Code = 10001
 	err.Retryable = true
 

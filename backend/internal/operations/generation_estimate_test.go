@@ -85,7 +85,7 @@ func TestGenerationEstimatePricesTargetsFromSavedCatalog(t *testing.T) {
 		{0.85, "1K 低质量 ¥0.35/张 × 2 张 + 参考图 1 张 × ¥0.15"},
 		{4.968, "720p ¥0.9936/秒 × 5 秒，按 Token 折算"},
 		{3.662, "768p ¥0.6103/秒 × 6 秒"},
-		{0.0035, "10 字 × ¥350/百万字"},
+		{0.007, "20 计费字符（中文按 2 字符计）× ¥350/百万字符"},
 	}
 	for i, item := range want {
 		if got.Items[i].Amount == nil || *got.Items[i].Amount != item.amount || got.Items[i].Basis != item.basis {
@@ -95,7 +95,7 @@ func TestGenerationEstimatePricesTargetsFromSavedCatalog(t *testing.T) {
 	if byok := got.Items[4]; byok.Amount != nil || byok.Basis != "自带 Key 的渠道暂无价格，按该渠道实际计费" {
 		t.Fatalf("a bring-your-own-key channel must stay unpriced: %+v", byok)
 	}
-	if got.Summary.Text != "预计费用：已知部分约 ¥9.48，另有 1 项暂无价格" {
+	if got.Summary.Text != "预计费用：已知部分约 ¥9.49，另有 1 项暂无价格" {
 		t.Fatalf("summary: %+v", got.Summary)
 	}
 }
@@ -367,5 +367,60 @@ func TestGenerationEstimateForwardsAudioSecondsToServerAndLocalFallback(t *testi
 	}
 	if !got.Items[1].Variable || got.Items[1].Amount != nil || got.Items[1].Label != "¥0.3391/分钟" || !strings.Contains(got.Items[1].Basis, "分轨总时长") {
 		t.Fatalf("expected stem_separation local fallback to stay variable per-track rate via MediaCapabilities, got %+v", got.Items[1])
+	}
+}
+
+func TestGenerationEstimateForwardsImageOutputFormatToServerAndLocalFallback(t *testing.T) {
+	managedTrue := true
+	catalog := modelcatalog.NewCatalogResponse(modelcatalog.CatalogSourceSystem, nil, []modelcatalog.PublicChannelCatalog{
+		{
+			ID: "beeftv",
+			Models: []modelcatalog.PublicChannelModel{
+				{
+					ID:            "m-nb3",
+					ModelKey:      "nano-banana-3",
+					Capability:    "image",
+					Available:     true,
+					ManagedBeefTV: &managedTrue,
+					Pricing: priceRow(t, `{
+						"mode": "per_request",
+						"display_kind": "image",
+						"image_price_table": {
+							"tier_mode": "resolution",
+							"default_quality": "standard",
+							"default_size": "1K",
+							"reference": 0.0125,
+							"output": {"standard": {"1K": 0.314, "2K": 0.440, "4K": 0.912, "8K": 2.681}}
+						}
+					}`),
+				},
+			},
+		},
+	})
+	probe := &serverEstimateProbe{
+		estimateProbe: estimateProbe{catalog: &catalog},
+		err:           errors.New("offline fallback"),
+	}
+	got := EstimateGenerationCost(probe, []EstimateTarget{
+		{
+			ModelKey:   "beeftv::nano-banana-3",
+			Kind:       "image",
+			Parameters: map[string]string{"size": "1024x1024", "count": "1", "outputFormat": "svg"},
+		},
+		{
+			ModelKey:        "beeftv::nano-banana-3",
+			Kind:            "image",
+			Parameters:      map[string]string{"size": "2048x2048", "count": "1", "output_format": "SVG"},
+			ReferenceImages: 2,
+		},
+	})
+	if probe.calls != 1 || len(probe.got.Targets) != 2 || probe.got.Targets[0].OutputFormat != "svg" || probe.got.Targets[1].OutputFormat != "svg" {
+		t.Fatalf("expected outputFormat=svg forwarded to server estimate, got %+v", probe.got)
+	}
+	if got.Items[0].Amount == nil || *got.Items[0].Amount != 0.628 || !strings.Contains(got.Items[0].Basis, "分层 SVG") {
+		t.Fatalf("expected local fallback 1K SVG = 0.628, got %+v", got.Items[0])
+	}
+	if got.Items[1].Amount == nil || *got.Items[1].Amount != 0.905 {
+		t.Fatalf("expected local fallback 2K SVG + 2 refs = 0.905, got %+v", got.Items[1])
 	}
 }

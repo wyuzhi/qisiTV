@@ -37,9 +37,39 @@ func isImageRecoveryError(err error) bool {
 	return errors.As(err, &recovery)
 }
 
+// DefiniteImageThrottleHTTP reports whether a 429 HTTP error is safe for
+// bounded non-managed image retry. For CategoryConcurrency, only proven
+// pre-handler BeefTV concurrency rejections carrying no job/task id qualify,
+// preventing duplicate paid retries on third-party concurrency errors.
+func DefiniteImageThrottleHTTP(upstream HTTPError) bool {
+	if upstream.StatusCode != http.StatusTooManyRequests {
+		return false
+	}
+	failure := ClassifyError(upstream)
+	if failure.Category == CategoryThrottled {
+		return true
+	}
+	if failure.Category != CategoryConcurrency || failure.TaskID != "" {
+		return false
+	}
+	var body map[string]any
+	if json.Unmarshal([]byte(upstream.Body), &body) == nil && imageRejectionHasJob(body, 0) {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(failure.ProviderCode)) {
+	case "user_concurrency_limit_reached", "external_api_concurrency_limit_reached":
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(upstream.LimitScope)) {
+	case "relay-user", "external-api-concurrency":
+		return failure.ProviderCode == ""
+	}
+	return false
+}
+
 func definiteImageThrottle(err error) bool {
 	var upstream HTTPError
-	return !isImageRecoveryError(err) && errors.As(err, &upstream) && upstream.StatusCode == 429 && ClassifyHTTP(upstream.StatusCode, "", upstream.Body).Category == CategoryThrottled
+	return !isImageRecoveryError(err) && errors.As(err, &upstream) && DefiniteImageThrottleHTTP(upstream)
 }
 
 func definiteMidjourneyCountRejection(err error) bool {
@@ -151,7 +181,7 @@ func managedFailureInfo(err error) (statusCode int, explicitRejection, terminalF
 	var managedHTTP *beeftv.MediaHTTPError
 	if errors.As(err, &managedHTTP) {
 		statusCode = managedHTTP.StatusCode
-		explicitRejection = beeftv.IsDefiniteMediaRejection(err)
+		explicitRejection = beeftv.IsDefiniteMediaRejection(err) || beeftv.IsPreHandlerMediaLimitError(err)
 	}
 	var managedTask *beeftv.MediaTaskError
 	if errors.As(err, &managedTask) && !managedTask.Pending() {
@@ -255,7 +285,13 @@ func BeginTaskRouteAttempt(
 	image := modelcatalog.ImageSubmissionView{}
 	if len(attempts) > 0 {
 		existing := &attempts[len(attempts)-1]
-		if managedTaskConnection(*task) || existing.ChannelID == beeftv.ChannelID {
+		isManagedOrUnified := managedTaskConnection(*task) || existing.ChannelID == beeftv.ChannelID
+		if !isManagedOrUnified && task.Type != "canvas_image" && existing.DispatchState != "not_sent" && hasManagedReceipt != nil {
+			if row, err := repo.ImageSubmission(existing.ID, task.ID, task.UserID); err == nil && hasManagedReceipt(*task, row) {
+				isManagedOrUnified = true
+			}
+		}
+		if isManagedOrUnified {
 			managedReceipt := false
 			if task.Type != "canvas_image" && existing.DispatchState != "not_sent" {
 				if row, err := repo.ImageSubmission(existing.ID, task.ID, task.UserID); err == nil && hasManagedReceipt != nil {
@@ -768,10 +804,14 @@ func ValidateTaskCapability(
 		if config, ok := input["config"].(map[string]any); ok {
 			config["mediaProtocolVersion"] = beeftv.MediaProtocolVersion
 		}
-		if taskInput.Mode == "video" && metadataString(taskInput.Metadata, "videoOperation") == "video_translation" {
+	}
+	isManagedOrDirectBYOK := taskInput.Config.CredentialRef == beeftv.CredentialRef ||
+		(strings.TrimSpace(taskInput.Config.ChannelID) == "" && modelcatalog.SystemChannelIDFromBaseURL(taskInput.Config.BaseURL) == "")
+	if taskInput.Mode == "video" && isManagedOrDirectBYOK {
+		switch metadataString(taskInput.Metadata, "videoOperation") {
+		case "video_translation":
 			return validateVideoTranslationAdmission(taskInput)
-		}
-		if taskInput.Mode == "video" && metadataString(taskInput.Metadata, "videoOperation") == "depth_capture" {
+		case "depth_capture":
 			return validateVideoDepthAdmission(taskInput)
 		}
 	}

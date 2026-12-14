@@ -357,6 +357,8 @@
 
 .workspace-project-row-dropdown .ant-dropdown-menu {
     min-width: 152px;
+    max-height: calc(100dvh - 16px);
+    overflow-y: auto;
     padding: 5px;
     border-radius: 10px;
 }

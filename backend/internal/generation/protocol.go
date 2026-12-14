@@ -168,6 +168,9 @@ func RunProtocolAdapterTaskWithPolicy(ctx context.Context, input Input, adapter 
 		}
 	}
 
+	unrecognizedPolls := 0
+	maxUnrecognizedPolls := max(NormalizeVideoPollPolicy(policy).MaxMalformedResponses, 3)
+
 	return RunVideoPollLoop(ctx, taskID, policy, func(ctx context.Context) (VideoPollOutcome, error) {
 		spec, err := adapter.BuildPoll(ctx, protocol.PollContext{BaseURL: input.Config.BaseURL, Model: request.Model, Request: request, TaskID: taskID})
 		if err != nil {
@@ -193,11 +196,21 @@ func RunProtocolAdapterTaskWithPolicy(ctx context.Context, input Input, adapter 
 		}
 		switch state.Status {
 		case protocol.StatusSucceeded:
+			unrecognizedPolls = 0
 			result, err := FinishProtocolAdapterResult(ctx, input, adapter, request, taskID, state.Result, policy)
 			return VideoPollOutcome{Done: err == nil, Result: result}, err
 		case protocol.StatusFailed, protocol.StatusCancelled:
+			unrecognizedPolls = 0
 			return VideoPollOutcome{}, ProtocolResultError(state.Message, taskID, body)
 		}
+		if mismatchErr := evaluateProtocolPollMismatch(state, taskID, body); mismatchErr != nil {
+			unrecognizedPolls++
+			if unrecognizedPolls >= maxUnrecognizedPolls {
+				return VideoPollOutcome{}, mismatchErr
+			}
+			return VideoPollOutcome{}, nil
+		}
+		unrecognizedPolls = 0
 		return VideoPollOutcome{}, nil
 	})
 }

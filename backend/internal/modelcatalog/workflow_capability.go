@@ -254,6 +254,9 @@ func applyProtocolWorkflowVideoCapability(video *VideoCapabilityConfig, workflow
 				if hasProfileKey(workflow.CapabilityProfile, "taskTypeConstraints") {
 					video.TaskTypeConstraints = declared.TaskTypeConstraints
 				}
+				if hasProfileKey(workflow.CapabilityProfile, "lastFrameOnly") {
+					video.LastFrameOnly = declared.LastFrameOnly
+				}
 				if hasProfileKey(workflow.CapabilityProfile, "middleFrame") {
 					video.MiddleFrame = declared.MiddleFrame
 				}

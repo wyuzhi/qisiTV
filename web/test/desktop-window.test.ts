@@ -1,6 +1,13 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
-import { isDesktopShellRuntime, isMacDesktopInsetTitlebar, isManagedDesktopWindowOrigin } from "@/lib/desktop-shell";
+import {
+    isDesktopShellRuntime,
+    isMacDesktopInsetTitlebar,
+    isMacDesktopInsetTitlebarActive,
+    isManagedDesktopWindowOrigin,
+    markSecondaryDesktopWindow,
+    subscribeDesktopTitlebar,
+} from "@/lib/desktop-shell";
 import { isNativeDesktopRuntime } from "@/lib/runtime-mode";
 import {
     hydrateSecondaryDesktopWindowMeta,
@@ -166,5 +173,44 @@ describe("desktop-window bridge & runtime classification", () => {
             platform: "MacIntel",
             userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)",
         })).toBe(false);
+    });
+
+    test("notifies desktop titlebar subscribers when a secondary macOS window activates late", () => {
+        const previousDocument = globalThis.document;
+        const previousNavigator = globalThis.navigator;
+        const dataset: Record<string, string | undefined> = {};
+        Object.defineProperty(globalThis, "document", {
+            value: { documentElement: { dataset } },
+            configurable: true,
+            writable: true,
+        });
+        Object.defineProperty(globalThis, "navigator", {
+            value: { platform: "MacIntel", userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" },
+            configurable: true,
+            writable: true,
+        });
+        installMockWindow({
+            location: { protocol: "http:", hostname: "127.0.0.1", host: "127.0.0.1:54321", href: "http://127.0.0.1:54321/" },
+        });
+        const notifications: boolean[] = [];
+        const unsubscribe = subscribeDesktopTitlebar(() => {
+            notifications.push(isMacDesktopInsetTitlebarActive());
+        });
+        try {
+            expect(isMacDesktopInsetTitlebarActive()).toBe(false);
+            markSecondaryDesktopWindow(true);
+            expect(dataset.desktopTitlebar).toBe("mac-inset");
+            expect(isMacDesktopInsetTitlebarActive()).toBe(true);
+            expect(notifications).toEqual([true]);
+
+            markSecondaryDesktopWindow(false);
+            expect(dataset.desktopTitlebar).toBeUndefined();
+            expect(isMacDesktopInsetTitlebarActive()).toBe(false);
+            expect(notifications).toEqual([true, false]);
+        } finally {
+            unsubscribe();
+            Object.defineProperty(globalThis, "document", { value: previousDocument, configurable: true, writable: true });
+            Object.defineProperty(globalThis, "navigator", { value: previousNavigator, configurable: true, writable: true });
+        }
     });
 });

@@ -790,6 +790,64 @@ func TestUserAssetsPageFiltersPersonalBeforePaginationAndScopesSearch(t *testing
 	}
 }
 
+func TestUserAssetFacetsForFilterScopesCategoryCountsAndNormalizesEmpty(t *testing.T) {
+	repo, db := newAssetLibraryTestRepository(t)
+	now := time.Now().UTC()
+	folderID := "folder-hero"
+	rows := []model.Asset{
+		{ID: "img-char-1", UserID: "user-1", FolderID: folderID, Kind: "image", Category: model.AssetCategoryCharacter, Status: model.AssetVersionStatusConfirmed, Title: "主角定妆", PayloadJSON: `{"id":"img-char-1","kind":"image","category":"character","title":"主角定妆"}`, CreatedAt: now, UpdatedAt: now.Add(5 * time.Second)},
+		{ID: "img-mat-1", UserID: "user-1", FolderID: folderID, Kind: "image", Category: model.AssetCategoryMaterial, Status: model.AssetVersionStatusConfirmed, Title: "布景参考", PayloadJSON: `{"id":"img-mat-1","kind":"image","category":"material","title":"布景参考"}`, CreatedAt: now, UpdatedAt: now.Add(4 * time.Second)},
+		{ID: "img-empty-1", UserID: "user-1", FolderID: "", Kind: "image", Category: "", Status: model.AssetVersionStatusConfirmed, Title: "未设分类图", PayloadJSON: `{"id":"img-empty-1","kind":"image","title":"未设分类图"}`, CreatedAt: now, UpdatedAt: now.Add(3 * time.Second)},
+		{ID: "vid-char-1", UserID: "user-1", FolderID: folderID, Kind: "video", Category: model.AssetCategoryCharacter, Status: model.AssetVersionStatusConfirmed, Title: "主角动态", PayloadJSON: `{"id":"vid-char-1","kind":"video","category":"character","title":"主角动态"}`, CreatedAt: now, UpdatedAt: now.Add(2 * time.Second)},
+	}
+	for _, row := range rows {
+		if err := db.Create(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Kind=image narrows categoryCounts to images only and keeps sibling categories visible when Category is set.
+	_, imgCatRows, _, err := repo.UserAssetFacetsForFilter("user-1", UserAssetPageFilter{
+		Status:   "active",
+		Personal: true,
+		Kind:     "image",
+		Category: "character",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imgCats := facetCountMap(imgCatRows)
+	if imgCats["character"] != 1 || imgCats["material"] != 1 || imgCats["other"] != 1 || len(imgCats) != 3 {
+		t.Fatalf("image-scoped category facets = %#v; want character=1 material=1 other=1", imgCats)
+	}
+
+	// FolderID narrows categoryCounts to that folder, while omitting Category itself.
+	_, folderCatRows, _, err := repo.UserAssetFacetsForFilter("user-1", UserAssetPageFilter{
+		Status:   "active",
+		Personal: true,
+		Kind:     "image",
+		FolderID: &folderID,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	folderCats := facetCountMap(folderCatRows)
+	if folderCats["character"] != 1 || folderCats["material"] != 1 || folderCats["other"] != 0 || len(folderCats) != 2 {
+		t.Fatalf("folder-scoped category facets = %#v; want character=1 material=1", folderCats)
+	}
+
+	// Querying Category="other" matches legacy rows whose category column is empty.
+	otherRows, otherTotal, err := repo.UserAssetsPage("user-1", 1, 20, UserAssetPageFilter{
+		Status:   "active",
+		Personal: true,
+		Kind:     "image",
+		Category: "other",
+	})
+	if err != nil || otherTotal != 1 || len(otherRows) != 1 || otherRows[0].ID != "img-empty-1" {
+		t.Fatalf("other category query = total %d ids %s err %v", otherTotal, assetIDs(otherRows), err)
+	}
+}
+
 func assetIDs(assets []model.Asset) string {
 	ids := make([]string, len(assets))
 	for index, asset := range assets {

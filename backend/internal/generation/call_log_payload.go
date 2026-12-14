@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"qisitv/backend/internal/model"
@@ -26,9 +27,24 @@ func enrichAPICallLogFailureSummary(logEntry *model.ApiCallLog, responseBody []b
 	if logEntry.Status != model.ApiCallStatusFailed {
 		return
 	}
+	prevCode := strings.TrimSpace(logEntry.ErrorCode)
+	prevError := sanitizeProviderText(logEntry.Error)
 	failure := ClassifyHTTP(logEntry.StatusCode, "", string(responseBody))
 	logEntry.ErrorCode = firstNonEmpty(failure.ProviderCode, failure.ErrorCode())
 	logEntry.Error = failure.UserMessage()
+	// HTTP 2xx 业务失败若未被通用分类器识别为具体类目，保留业务信封中提取并脱敏的真实错误码与提示，
+	// 避免诊断日志被覆盖成笼统的 unknown / 「生成失败」。
+	if logEntry.StatusCode >= 200 && logEntry.StatusCode < 300 && failure.Category == CategoryUnknown {
+		safeCode := sanitizeBusinessErrorCode(prevCode)
+		if safeCode != "" && (logEntry.ErrorCode == "" || logEntry.ErrorCode == string(CategoryUnknown)) {
+			logEntry.ErrorCode = safeCode
+		}
+		if prevError != "" {
+			logEntry.Error = prevError
+		} else if safeCode != "" {
+			logEntry.Error = fmt.Sprintf("上游业务返回失败（code=%s）", safeCode)
+		}
+	}
 }
 
 func enrichAPICallLogPayload(logEntry *model.ApiCallLog, payload map[string]any) {

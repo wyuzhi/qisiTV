@@ -18,10 +18,11 @@ import { buildTextRewritePrompt } from "@/lib/prompts";
 import { resolveCanvasStyleExecution } from "@/lib/canvas/canvas-style-execution";
 import { generationErrorMessage } from "@/lib/generation-error";
 import { navigateToSettings } from "@/lib/settings-navigation";
+import { applyAudioCharacterVoiceAndRefs, shouldPrependAudioCharacterBindings } from "@/lib/audio-generation";
 import { audioModelReferenceLimits, resolveEffectiveAudioNodeState } from "@/lib/audio-mode-bundle";
 import { renderAudioCharacterVoiceBindings } from "@/lib/canvas/generation-reference-contract";
 import { buildBoundEntityVersionSnapshots, countCharacterCardVoiceSamples } from "@/lib/entity-card";
-import { audioSubmissionCompatibilityError, imageModelAllowsEmptyPrompt, modelGroupReferenceLimits, modelRequestOptions, type ModelRequirements } from "@/lib/model-selection";
+import { audioSubmissionCompatibilityError, imageModelAllowsEmptyPrompt, modelGroupReferenceLimits, modelRequestOptions, resolvedAudioSpeechProfile, type ModelRequirements } from "@/lib/model-selection";
 import { referencedAssetIdsInPrompt } from "@/lib/canvas/canvas-resource-references";
 import type { Skill } from "@/services/api/skills";
 import { skillRuntime } from "@/services/skill-runtime";
@@ -411,13 +412,14 @@ export function useCanvasGenerationExecutor({
                         let effectivePrompt = skillExecution.prompt.trim();
                         let videoGenerationMetadata: CanvasNodeMetadata | undefined;
                         if (mode === "video") {
+                            const connectedImageNodeIds = rawGenerationContext.referenceImages.map((image) => image.id);
                             const operation = canvasVideoOperationPreference(generationConfig, sourceNode, {
                                 textCount: rawGenerationContext.textCount,
                                 imageCount: rawGenerationContext.imageCount,
                                 videoCount: rawGenerationContext.videoCount,
                                 audioCount: rawGenerationContext.audioCount,
                                 characterCount: rawGenerationContext.characterReferences.length,
-                            }, preferredReferenceMode);
+                            }, preferredReferenceMode, undefined, connectedImageNodeIds);
                             const videoSource = sourceNode && operation !== sourceNode.metadata?.videoEditOperation
                                 ? { ...sourceNode, metadata: { ...sourceNode.metadata, videoEditOperation: operation } }
                                 : sourceNode;
@@ -430,8 +432,14 @@ export function useCanvasGenerationExecutor({
                                 modal.error({ title: "参考素材需要调整", content: generationErrorMessage(error) });
                                 return;
                             }
-                        } else if (mode === "audio" && rawGenerationContext.characterReferenceBindings?.some((item) => item.audioIds.length > 0)) {
-                            const audioBindingsNote = renderAudioCharacterVoiceBindings(rawGenerationContext.characterReferenceBindings, rawGenerationContext);
+                        } else if (
+                            mode === "audio" &&
+                            shouldPrependAudioCharacterBindings(
+                                resolvedAudioSpeechProfile(inputConfig, generationConfig.model),
+                                rawGenerationContext.characterReferenceBindings,
+                            )
+                        ) {
+                            const audioBindingsNote = renderAudioCharacterVoiceBindings(rawGenerationContext.characterReferenceBindings || [], rawGenerationContext);
                             if (audioBindingsNote) effectivePrompt = [audioBindingsNote, effectivePrompt].filter(Boolean).join("\n\n");
                         }
                         stage = "parameters";
@@ -495,21 +503,51 @@ export function useCanvasGenerationExecutor({
                                 return;
                             }
                         }
-                        if (mode === "audio" && generationContext.characterReferences.length) {
-                            const voiceSampleChars = (generationContext.characterReferenceBindings || []).filter((item) => item.audioIds.length > 0).length;
-                            const hasVoiceSampleRefs = voiceSampleChars >= generationContext.characterReferences.length;
-                            if (generationContext.characterReferences.length !== 1 && !hasVoiceSampleRefs) {
-                                reportError(new Error("角色配音一次只能引用一个角色卡"));
-                                return;
-                            }
-                            const voice = generationContext.resolvedCharacterVoices[0];
-                            const hasReferenceMedia = generationContext.referenceImages.length > 0 || generationContext.referenceAudios.length > 0;
-                            if (!voice && !hasReferenceMedia) {
-                                reportError(new Error("角色尚未绑定可用声音，无法创建角色配音任务"));
-                                return;
-                            }
-                            if (voice && generationContext.characterReferences.length === 1) {
-                                generationConfig = { ...generationConfig, audioVoice: voice.voiceKey || generationConfig.audioVoice, audioInstructions: [voice.instructions, generationConfig.audioInstructions].filter(Boolean).join("；") };
+                        if (mode === "audio") {
+                            const audioProfile = resolvedAudioSpeechProfile(inputConfig, generationConfig.model);
+                            if (generationContext.characterReferences.length) {
+                                const voiceSampleChars = (generationContext.characterReferenceBindings || []).filter((item) => item.audioIds.length > 0).length;
+                                const hasVoiceSampleRefs = voiceSampleChars >= generationContext.characterReferences.length;
+                                if (generationContext.characterReferences.length !== 1 && !hasVoiceSampleRefs) {
+                                    reportError(new Error("角色配音一次只能引用一个角色卡"));
+                                    return;
+                                }
+                                const voice = generationContext.resolvedCharacterVoices[0];
+                                const hasReferenceMedia = generationContext.referenceImages.length > 0 || generationContext.referenceAudios.length > 0;
+                                if (!voice && !hasReferenceMedia) {
+                                    reportError(new Error("角色尚未绑定可用声音，无法创建角色配音任务"));
+                                    return;
+                                }
+                                const applied = applyAudioCharacterVoiceAndRefs({
+                                    profile: audioProfile,
+                                    currentVoice: generationConfig.audioVoice,
+                                    currentInstructions: generationConfig.audioInstructions,
+                                    referenceAudioCount: generationContext.referenceAudios.length,
+                                    characterCount: generationContext.characterReferences.length,
+                                    characterVoice: voice,
+                                    characterVoiceSampleInjected: voiceSampleChars > 0,
+                                });
+                                generationConfig = {
+                                    ...generationConfig,
+                                    audioVoice: applied.audioVoice,
+                                    audioInstructions: applied.audioInstructions,
+                                };
+                                if (applied.notice) {
+                                    message.info(applied.notice);
+                                }
+                            } else if (generationContext.referenceAudios.length > 0) {
+                                const applied = applyAudioCharacterVoiceAndRefs({
+                                    profile: audioProfile,
+                                    currentVoice: generationConfig.audioVoice,
+                                    currentInstructions: generationConfig.audioInstructions,
+                                    referenceAudioCount: generationContext.referenceAudios.length,
+                                    characterCount: 0,
+                                });
+                                generationConfig = {
+                                    ...generationConfig,
+                                    audioVoice: applied.audioVoice,
+                                    audioInstructions: applied.audioInstructions,
+                                };
                             }
                         }
                         if (!effectivePrompt && (mode === "text" || mode === "audio")) {
@@ -531,6 +569,9 @@ export function useCanvasGenerationExecutor({
                             options: {
                                 ...modelRequestOptions(generationConfig, mode),
                                 ...(videoGenerationMetadata?.videoScenePreset ? { videoScenePreset: videoGenerationMetadata.videoScenePreset } : {}),
+                                ...(videoGenerationMetadata?.videoStartFrameNodeId ? { videoStartFrameNodeId: videoGenerationMetadata.videoStartFrameNodeId } : {}),
+                                ...(videoGenerationMetadata?.videoEndFrameNodeId ? { videoEndFrameNodeId: videoGenerationMetadata.videoEndFrameNodeId } : {}),
+                                ...(videoGenerationMetadata?.videoMiddleFrameNodeId ? { videoMiddleFrameNodeId: videoGenerationMetadata.videoMiddleFrameNodeId } : {}),
                                 ...(videoBatchCount > 1 ? { count: videoBatchCount } : {}),
                             },
                             operation: videoGenerationMetadata?.videoEditOperation ?? audioOperation ?? sourceNode?.metadata?.videoEditOperation,
@@ -801,7 +842,7 @@ export function useCanvasGenerationExecutor({
 
 function generationModelRequirements(
     mode: CanvasNodeGenerationMode,
-    input: Pick<Awaited<ReturnType<typeof hydrateNodeGenerationContext>>, "textCount" | "imageCount" | "videoCount" | "audioCount" | "characterReferences">,
+    input: Pick<Awaited<ReturnType<typeof hydrateNodeGenerationContext>>, "textCount" | "imageCount" | "videoCount" | "audioCount" | "characterReferences" | "referenceImages">,
     sourceNode: CanvasNodeData | undefined,
     config: ReturnType<typeof useEffectiveConfig>,
     preferredReferenceMode?: CanvasVideoReferenceMode,
@@ -817,5 +858,5 @@ function generationModelRequirements(
             characterCount: includeCharacterMinimum ? input.characterReferences.length : 0,
             characterVoiceAudioCount,
             characterVoiceSamplesHydrated,
-    }, preferredReferenceMode);
+    }, preferredReferenceMode, input.referenceImages.map((image) => image.id));
 }

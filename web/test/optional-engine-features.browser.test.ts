@@ -40,7 +40,8 @@ test("网页基础画布不启动原生助手；主动打开助手、工作流�
         await page.getByRole("button", { name: "打开版本记录", exact: true }).click();
         expect(await page.getByRole("tab", { name: /^本机草稿/ }).getAttribute("aria-selected")).toBe("true");
         await page.getByRole("tab", { name: /^已保存版本/ }).click();
-        await page.getByText("此网页画布不会自动保留历史版本", { exact: false }).waitFor();
+        await page.getByText("已绑定项目的历史文件在画布目录的 .qisitv 中", { exact: false }).waitFor();
+        expect(nativeRequests).toEqual([]);
         expect(await page.getByRole("alert").count()).toBe(0);
         await page.getByRole("button", { name: "关闭版本记录", exact: true }).click();
         await page.getByRole("button", { name: "打开创作助手", exact: true }).click();

@@ -305,12 +305,14 @@ export function serviceModelProfile(channel: ModelChannel, item: ChannelModelCat
                   ? defaultModelCapabilityConfig(usable.value, item.id, protocols)
                   : undefined;
             const inputModalities = item.inputModalities?.length ? item.inputModalities : existing.inputModalities;
+            const reasoningEfforts = item.reasoningEfforts?.length ? item.reasoningEfforts : existing.reasoningEfforts;
             return {
                 ...existing,
                 displayName: item.displayName || existing.displayName,
                 capability: nextCapability,
                 protocol: usable?.value ?? existing.protocol,
                 ...(inputModalities?.length ? { inputModalities } : {}),
+                ...(reasoningEfforts?.length ? { reasoningEfforts } : {}),
                 authType: usable ? usable.authType : existing.authType,
                 capabilitySource: keepUser ? "user" : undefined,
                 capabilityConfig: nextConfig,
@@ -329,14 +331,16 @@ export function serviceModelProfile(channel: ModelChannel, item: ChannelModelCat
                 : existing.capabilityConfig;
         const nextInputModalities = item.inputModalities?.length ? item.inputModalities : existing.inputModalities;
         const inputModalitiesChanged = JSON.stringify(nextInputModalities || []) !== JSON.stringify(existing.inputModalities || []);
+        const nextReasoningEfforts = item.reasoningEfforts?.length ? item.reasoningEfforts : existing.reasoningEfforts;
+        const reasoningEffortsChanged = JSON.stringify(nextReasoningEfforts || []) !== JSON.stringify(existing.reasoningEfforts || []);
         // 旧 ID 落盘时换成现在的 ID，下次打开就是新 ID。
-        if (usable && (usable.value !== existing.protocol || usable.authType !== existing.authType || repairedCapabilityConfig !== existing.capabilityConfig || inputModalitiesChanged)) {
-            return { ...existing, protocol: usable.value, authType: usable.authType, capabilityConfig: repairedCapabilityConfig, ...(nextInputModalities?.length ? { inputModalities: nextInputModalities } : {}) };
+        if (usable && (usable.value !== existing.protocol || usable.authType !== existing.authType || repairedCapabilityConfig !== existing.capabilityConfig || inputModalitiesChanged || reasoningEffortsChanged)) {
+            return { ...existing, protocol: usable.value, authType: usable.authType, capabilityConfig: repairedCapabilityConfig, ...(nextInputModalities?.length ? { inputModalities: nextInputModalities } : {}), ...(nextReasoningEfforts?.length ? { reasoningEfforts: nextReasoningEfforts } : {}) };
         }
         const currentProtocol = existing.protocol;
         const fromBuiltin = plugin?.protocolPrefixes.some((prefix) => currentProtocol.startsWith(prefix)) ?? false;
         if (usable || !fromBuiltin) {
-            return inputModalitiesChanged ? { ...existing, ...(nextInputModalities?.length ? { inputModalities: nextInputModalities } : {}) } : existing;
+            return (inputModalitiesChanged || reasoningEffortsChanged) ? { ...existing, ...(nextInputModalities?.length ? { inputModalities: nextInputModalities } : {}), ...(nextReasoningEfforts?.length ? { reasoningEfforts: nextReasoningEfforts } : {}) } : existing;
         }
     }
     const presetModel = plugin?.models.find((presetItem) => presetItem.model === item.id);
@@ -385,7 +389,10 @@ export function serviceModelProfile(channel: ModelChannel, item: ChannelModelCat
     const definition = protocols.find((p) => p.value === proposed && p.capability === capability && p.enabled !== false);
     const protocol = definition?.value;
     const inputModalities = item.inputModalities?.length ? item.inputModalities : existing?.inputModalities;
-    return { ...existing, model: item.id, displayName: existing?.displayName || item.displayName, capability, protocol, ...(inputModalities?.length ? { inputModalities } : {}), authType: definition ? definition.authType : existing?.authType, capabilitySource: existing?.capability === capability ? existing.capabilitySource : undefined, capabilityConfig: existing?.capability === capability && existing.capabilityConfig ? existing.capabilityConfig : (capability === "image" || capability === "video") && protocol ? modelCapabilityDefaultsForService(protocol, item.id, channel.baseUrl, protocols) : undefined };
+    const reasoningEfforts = item.reasoningEfforts?.length ? item.reasoningEfforts : existing?.reasoningEfforts;
+    const supportedEndpointTypes = item.supportedEndpointTypes?.length ? item.supportedEndpointTypes : existing?.supportedEndpointTypes;
+    const mediaProtocolVersion = item.mediaProtocolVersion === "managed-media-v1" ? "managed-media-v1" : existing?.mediaProtocolVersion;
+    return { ...existing, model: item.id, displayName: existing?.displayName || item.displayName, capability, protocol, ...(inputModalities?.length ? { inputModalities } : {}), ...(reasoningEfforts?.length ? { reasoningEfforts } : {}), ...(supportedEndpointTypes?.length ? { supportedEndpointTypes } : {}), ...(mediaProtocolVersion ? { mediaProtocolVersion } : {}), authType: definition ? definition.authType : existing?.authType, capabilitySource: existing?.capability === capability ? existing.capabilitySource : undefined, capabilityConfig: existing?.capability === capability && existing.capabilityConfig ? existing.capabilityConfig : (capability === "image" || capability === "video") && protocol ? modelCapabilityDefaultsForService(protocol, item.id, channel.baseUrl, protocols) : undefined };
 }
 
 export function channelAllowsEmptyAPIKey(channel: Pick<ModelChannel, "models" | "modelProfiles" | "interfaceType">, protocols?: ModelProtocolDefinition[]) {

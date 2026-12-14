@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { ArrowLeftRight } from "lucide-react";
 
 import { localAssetToInsertPayload } from "@/lib/canvas/asset-insert-payload";
@@ -25,11 +25,12 @@ import { Minimap } from "@/components/canvas/canvas-mini-map";
 import type { CanvasImageEmotionPayload } from "@/components/canvas/canvas-node-emotion-panel";
 import { isCanvasImageSourceNode } from "@/lib/canvas/canvas-image-source";
 import { isFileUploadOverlayActive } from "@/lib/canvas/canvas-file-upload";
-import { isCanvasMediaResultNode } from "@/lib/canvas/canvas-node-semantics";
+import { canOpenCanvasNodePromptPanel, isCanvasMediaResultNode } from "@/lib/canvas/canvas-node-semantics";
 import { isCanvasNodeGenerating } from "@/lib/canvas/canvas-node-task-state";
 import { useCanvasPickConnectStore } from "@/lib/canvas/canvas-text-mention";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { shouldMountCanvasPromptPanel } from "./canvas-pointer-chrome";
+import { CanvasBottomTools } from "./canvas-bottom-tools";
 import { CanvasProjectSelectionToolbar } from "./canvas-project-selection-toolbar";
 import type { CanvasProjectStageProps } from "./canvas-project-stage";
 
@@ -53,7 +54,9 @@ export type CanvasProjectStageOverlaysProps = Pick<
     | "mediaSelection"
     | "actions"
     | "askSelectedNodes"
->;
+    | "outlineOpen"
+    | "onOutlineOpenChange"
+> & { primaryToolbar?: ReactNode };
 
 export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProps) {
     const {
@@ -75,6 +78,9 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
         mediaSelection,
         actions,
         askSelectedNodes,
+        outlineOpen,
+        onOutlineOpenChange,
+        primaryToolbar,
     } = props;
     const { containerRef, viewport, viewportRef, size } = viewportState;
     const { fitCanvasContent, handleViewportChange, previewViewport, setZoomScale } = viewportController;
@@ -143,10 +149,22 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
     } = connectionController;
     const {
         downloadNodeImage,
+        handleConfigNodeChange,
         handleFontSizeChange,
         saveNodeAsset,
         toggleNodeFreeResize,
     } = nodeEditor;
+    const openImageRegeneratePanel = (node: CanvasNodeData) => {
+        if (readOnly) return;
+        setColorGradeNodeId(null);
+        setAngleNodeId(null);
+        setLightingNodeId(null);
+        setEmotionNodeId(null);
+        if (node.type === CanvasNodeType.Image && (!canOpenCanvasNodePromptPanel(node) || node.metadata?.generationResultPlacement === "new-version")) {
+            handleConfigNodeChange(node.id, { generationResultPlacement: "replace-node" });
+        }
+        setDialogNodeId((current) => (current === node.id ? null : node.id));
+    };
     const {
         alignSelectedNodes,
         arrangeSelectedNodes,
@@ -190,6 +208,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
         setMaskEditNodeId,
         setUpscaleNodeId,
         splitImageNode,
+        splitVideoShotsFromNode,
     } = mediaTools;
 
     const openVideoRetakePanel = (node: CanvasNodeData) => {
@@ -308,7 +327,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                     // Media composers follow the LibTV layout: keep the prompt
                     // panel attached below the node, while clamping above the
                     // bottom floating dock so tall 9:16 nodes never get covered.
-                    keepBelowNode={isUpscalePanel || dialogNode.type === CanvasNodeType.Image || dialogNode.type === CanvasNodeType.Video || dialogNode.type === CanvasNodeType.Audio}
+                    keepBelowNode={isUpscalePanel || dialogNode.type === CanvasNodeType.Image || dialogNode.type === CanvasNodeType.Video || dialogNode.type === CanvasNodeType.Audio || Boolean(dialogNode.metadata?.videoReversePrompt?.factIR)}
                     avoidBottomDock={isUpscalePanel || dialogNode.type === CanvasNodeType.Image || dialogNode.type === CanvasNodeType.Video || dialogNode.type === CanvasNodeType.Audio || dialogNode.type === CanvasNodeType.Text}
                     dragOffset={dragPreview?.nodeIds.has(dialogNode.id) ? { x: dragPreview.x, y: dragPreview.y } : null}
                     isDragging={isNodeDragging && Boolean(dragPreview?.nodeIds.has(dialogNode.id))}
@@ -386,7 +405,14 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 onEditText={openTextNodeEditor}
                 onDecreaseFont={(node) => handleFontSizeChange(node.id, Math.max(10, (node.metadata?.fontSize || 14) - 2))}
                 onIncreaseFont={(node) => handleFontSizeChange(node.id, Math.min(32, (node.metadata?.fontSize || 14) + 2))}
-                onToggleDialog={(node) => setDialogNodeId((current) => (current === node.id ? null : node.id))}
+                onToggleDialog={(node) => {
+                    if (node.type === CanvasNodeType.Image) {
+                        openImageRegeneratePanel(node);
+                        return;
+                    }
+                    setDialogNodeId((current) => (current === node.id ? null : node.id));
+                }}
+                onRegenerateImage={readOnly ? undefined : openImageRegeneratePanel}
                 onGenerateImage={generation.generateImageFromTextNode}
                 onUpload={(node) => uploads.handleUploadRequest(node.id)}
                 onDownload={downloadNodeImage}
@@ -403,7 +429,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 onUpscale={(node) => setUpscaleNodeId(node.id)}
                 onSuperResolve={createUpscaleProcessingNode}
                 onDraftToFinal={generation.generateFinalVideoFromDraftNode}
-                onVideoEditOperation={generation.createVideoEditNodeFromVideo}
+                onVideoEditOperation={readOnly ? undefined : generation.createVideoEditNodeFromVideo}
                 onVideoRetake={!readOnly && toolbarNode?.type === CanvasNodeType.Video && generation.canRetakeVideo(toolbarNode) ? openVideoRetakePanel : undefined}
                 onAngle={(node) => { setDialogNodeId(null); setColorGradeNodeId(null); setLightingNodeId(null); setEmotionNodeId(null); setAngleNodeId((current) => (current === node.id ? null : node.id)); }}
                 onLighting={(node) => { setDialogNodeId(null); setColorGradeNodeId(null); setAngleNodeId(null); setEmotionNodeId(null); setLightingNodeId((current) => (current === node.id ? null : node.id)); }}
@@ -411,6 +437,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 onViewImage={(node) => setPreviewNodeId(node.id)}
                 onExtractVideoFrames={extractVideoFrameAt}
                 onExtractAudioFromVideo={(node) => void extractAudioFromVideo(node)}
+                onSplitVideoShots={readOnly ? undefined : (node) => void splitVideoShotsFromNode(node)}
                 // 视频剪辑使用视频节点下方的内嵌时间轴，不再打开旧的片段重拍弹窗。
                 onTrimVideoSegments={openInlineVideoTrim}
                 onSubtitleErase={mediaTools.openVideoSubtitleErase}
@@ -422,8 +449,9 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                 onTimeline={(node) => setTimelineNodeId(node.id)}
                 extractingVideoFrames={toolbarNode?.id === extractingVideoFramesNodeId}
                 extractingAudio={segmentRunningMode === "audio"}
+                splittingVideoShots={segmentRunningMode === "split_shots"}
                 trimmingVideo={inlineTrimRunning}
-                onReversePrompt={mediaTools.createImageReversePromptNodes}
+                onReversePrompt={(node) => (node.type === CanvasNodeType.Video ? mediaTools.openVideoReversePrompt(node) : mediaTools.createImageReversePromptNodes(node))}
                 onRetry={retryCanvasNode}
                 onToggleFreeResize={(node) => toggleNodeFreeResize(node.id)}
                 onToggleLocked={(node) => toggleNodeLocked(node.id)}
@@ -433,11 +461,11 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
 
             {isMiniMapOpen && !focusMode ? <Minimap nodes={nodes} viewport={viewport} viewportSize={size} canvasContainerRef={containerRef} onViewportPreviewChange={previewViewport} onViewportChange={handleViewportChange} /> : null}
 
-            {!focusMode ? (
+            <CanvasBottomTools primary={primaryToolbar} auxiliary={!focusMode ? (
                 <CanvasOverlayLayerContainer
                     overlayId="asset-tray"
                     fallbackZIndex="var(--z-panel)"
-                    className="canvas-libtv-overlay-toolbar absolute bottom-[calc(var(--canvas-inset-y)+var(--space-16))] left-[var(--canvas-inset-x)] flex items-end gap-2 lg:bottom-[var(--canvas-inset-y)]"
+                    className="canvas-libtv-overlay-toolbar"
                     onMouseDown={(event) => event.stopPropagation()}
                     onPointerDown={(event) => event.stopPropagation()}
                     onWheel={(event) => event.stopPropagation()}
@@ -447,6 +475,10 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                         canvasImages={canvasImageNodes}
                         showLibrary={!currentProject?.projectId}
                         activeNodeId={selectedNodeIds.size === 1 ? Array.from(selectedNodeIds)[0] : null}
+                        closeOnSignal={Boolean(outlineOpen)}
+                        onOpenChange={(nextOpen) => {
+                            if (nextOpen) onOutlineOpenChange?.(false);
+                        }}
                         onInsertAsset={(asset) => void uploads.handleAssetsInsert([localAssetToInsertPayload(asset)])}
                         onInsertExternalAsset={(payload) => void uploads.handleAssetsInsert([payload])}
                         onFocusCanvasImage={viewportController.focusCanvasImageNode}
@@ -465,7 +497,7 @@ export function CanvasProjectStageOverlays(props: CanvasProjectStageOverlaysProp
                         onToggleMiniMap={toggleMiniMap}
                     />
                 </CanvasOverlayLayerContainer>
-            ) : null}
+            ) : null} />
 
             {inlineVideoEditorNode && inlineVideoEditor ? (
                 <CanvasVideoInlineTrimOverlay

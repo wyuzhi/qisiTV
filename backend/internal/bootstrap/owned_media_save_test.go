@@ -1,7 +1,9 @@
 package bootstrap
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -266,6 +268,41 @@ func TestReplaceFileFailurePreservesOriginalAndAdjacentOld(t *testing.T) {
 		t.Fatalf("adjacent = %q", old)
 	}
 	assertNoSaveTemps(t, dir)
+}
+
+func TestProgressCopyWriterReportsMonotonicBytesAndFinalTotal(t *testing.T) {
+	var dst bytes.Buffer
+	var events [][2]int64
+	payload := bytes.Repeat([]byte("a"), 128*1024)
+	pw := &progressCopyWriter{
+		dst:          &dst,
+		total:        int64(len(payload)),
+		lastReported: 0,
+		onProgress: func(loaded, total int64) {
+			events = append(events, [2]int64{loaded, total})
+		},
+	}
+	if _, err := io.Copy(pw, bytes.NewReader(payload)); err != nil {
+		t.Fatal(err)
+	}
+	pw.flush()
+	// Calling flush again must not duplicate the final callback.
+	pw.flush()
+	if dst.Len() != len(payload) {
+		t.Fatalf("copied = %d, want %d", dst.Len(), len(payload))
+	}
+	if len(events) == 0 {
+		t.Fatal("expected at least one progress callback")
+	}
+	for i := 1; i < len(events); i++ {
+		if events[i][0] <= events[i-1][0] {
+			t.Fatalf("progress events must strictly increase: %v", events)
+		}
+	}
+	last := events[len(events)-1]
+	if last[0] != int64(len(payload)) || last[1] != int64(len(payload)) {
+		t.Fatalf("final progress = %v, want [%d %d]", last, len(payload), len(payload))
+	}
 }
 
 func assertNoSaveTemps(t *testing.T, dir string) {

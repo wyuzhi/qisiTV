@@ -597,4 +597,76 @@ describe("rebaseCanvasDocumentThreeWay node timestamps", () => {
         });
         expect(untouched.nodes[0]?.metadata?.status).toBe("loading");
     });
+
+    test("settleInFlightGenerationOverlay never reverts a fresh retry loading node back to base's stale failed taskId", () => {
+        const baseFailed = node("vid-retry-1", "视频_copy1", {
+            status: "error",
+            taskId: "task-old-failed",
+            taskClientOperationId: "canvas:old-op",
+            taskStatus: "failed",
+            errorDetails: "账户余额不足，请充值后重试。",
+            prompt: "雨中山林",
+        });
+        const localFreshLoading = node("vid-retry-1", "视频_copy1", {
+            status: "loading",
+            taskClientOperationId: "new-retry-op-1",
+            generationSubmissionState: "submitting",
+            prompt: "雨中山林",
+        });
+        const staleRemoteWithNewOp = node("vid-retry-1", "视频_copy1", {
+            ...baseFailed.metadata,
+            taskClientOperationId: "new-retry-op-1",
+            generationSubmissionState: "submitting",
+        });
+        const settledSubmitting = settleInFlightGenerationOverlay({
+            base: project([baseFailed], 12),
+            local: project([localFreshLoading], 12),
+            remote: project([staleRemoteWithNewOp], 13),
+        });
+        expect(settledSubmitting.nodes[0]?.metadata?.status).toBe("loading");
+        expect(settledSubmitting.nodes[0]?.metadata?.taskId).toBeUndefined();
+        expect(settledSubmitting.nodes[0]?.metadata?.errorDetails).toBeUndefined();
+
+        const rebased = rebaseCanvasDocumentThreeWay({
+            base: project([baseFailed], 12),
+            local: settledSubmitting,
+            remote: project([staleRemoteWithNewOp], 13),
+        });
+        expect(rebased.conflict).toBe(false);
+        expect(rebased.project.nodes[0]?.metadata?.status).toBe("loading");
+        expect(rebased.project.nodes[0]?.metadata?.taskId).toBeUndefined();
+        expect(rebased.project.nodes[0]?.metadata?.taskClientOperationId).toBe("new-retry-op-1");
+
+        // Even if generationSubmissionState is no longer "submitting", remote still carrying base's old taskId must not hijack the new retry.
+        const staleRemoteAccepted = node("vid-retry-1", "视频_copy1", {
+            ...baseFailed.metadata,
+            taskClientOperationId: "new-retry-op-1",
+            generationSubmissionState: "accepted",
+        });
+        const settledAccepted = settleInFlightGenerationOverlay({
+            base: project([baseFailed], 12),
+            local: project([localFreshLoading], 12),
+            remote: project([staleRemoteAccepted], 13),
+        });
+        expect(settledAccepted.nodes[0]?.metadata?.status).toBe("loading");
+        expect(settledAccepted.nodes[0]?.metadata?.taskId).toBeUndefined();
+
+        // A genuinely new taskId created for the new clientOperationId MUST still settle if it fails remotely.
+        const remoteNewTaskFailed = node("vid-retry-1", "视频_copy1", {
+            status: "error",
+            taskId: "task-new-999",
+            taskClientOperationId: "new-retry-op-1",
+            taskStatus: "failed",
+            errorDetails: "新任务上游超时",
+            prompt: "雨中山林",
+        });
+        const settledNewFailure = settleInFlightGenerationOverlay({
+            base: project([baseFailed], 12),
+            local: project([localFreshLoading], 12),
+            remote: project([remoteNewTaskFailed], 13),
+        });
+        expect(settledNewFailure.nodes[0]?.metadata?.status).toBe("error");
+        expect(settledNewFailure.nodes[0]?.metadata?.taskId).toBe("task-new-999");
+        expect(settledNewFailure.nodes[0]?.metadata?.errorDetails).toBe("新任务上游超时");
+    });
 });

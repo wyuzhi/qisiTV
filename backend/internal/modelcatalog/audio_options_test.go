@@ -49,7 +49,7 @@ func TestMiniMaxSpeechCatalogProvidesRealVoicesAndInstructionLimits(t *testing.T
 				}
 				voices[voice.ID] = voice.Gender
 			}
-			if voices[options.DefaultVoice] != "male" || voices["female-tianmei"] != "female" || voices["Chinese (Mandarin)_Soft_Girl"] != "female" || voices["Chinese (Mandarin)_Gentleman"] != "male" || voices["female-gentle"] != "" {
+			if voices[options.DefaultVoice] != "male" || voices["female-tianmei"] != "female" || voices["female-shaonv"] != "female" || voices["presenter_male"] != "male" || voices["Chinese (Mandarin)_Gentleman"] != "" || voices["female-gentle"] != "" {
 				t.Fatalf("missing real Chinese voice choices or fabricated voice: %#v", voices)
 			}
 		})

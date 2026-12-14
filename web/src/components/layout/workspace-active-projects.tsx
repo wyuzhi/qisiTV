@@ -1,46 +1,51 @@
 import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { App, Dropdown, Tooltip, type MenuProps } from "antd";
-import {
-    Archive,
-    ArrowUpRight,
-    Check,
-    ChevronDown,
-    Clock,
-    Copy,
-    Download,
-    ExternalLink,
-    ImageDown,
-    Layers,
-    MessageSquare,
-    MoreVertical,
-    Pencil,
-    Trash2,
-} from "lucide-react";
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { Archive, Check, ChevronDown, Clock, FolderKanban, FolderPlus, Layers, Plus } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router";
 
 import { CanvasDeleteConfirmation } from "@/components/canvas/canvas-delete-confirmation";
 import { archiveWorkspaceProjectWithToast, showWorkspaceArchiveToast } from "@/components/layout/workspace-archive-toast";
 import {
-    canvasIdsForWorkspaceProjects,
-    canvasWorkspaceProjectId,
-    listCanvasWorkspaceProjectRoots,
-} from "@/lib/canvas/canvas-workspace-project";
-import { scopedLocalStorage } from "@/lib/user-scope";
-import { isCanvasEditorPath } from "@/lib/workspace-routes";
-import { openWorkspaceWindowWithFeedback } from "@/services/desktop-window";
+    buildStatusBuckets,
+    buildTimeBuckets,
+    readStoredSidebarGroupBy,
+    writeStoredSidebarGroupBy,
+    type ProjectBucket,
+    type SidebarProjectGroupBy,
+} from "@/components/layout/workspace-project-buckets";
+import { WorkspaceProjectRow } from "@/components/layout/workspace-project-row";
+import { WorkspaceProjectTreeGroup } from "@/components/layout/workspace-project-tree-group";
+import { exportCanvasProjectsByIds } from "@/lib/canvas/canvas-export";
+import { createCanvasLibraryFolder, renameCanvasLibraryFolder } from "@/lib/canvas/canvas-folder-storage";
 import {
+    groupCanvasesByProject,
+    readSidebarExpandedProjects,
+    resolveSidebarFolderExpanded,
+    useProjectCanvasSortModes,
+    writeProjectSortMode,
+    writeSidebarExpandedProjects,
+    type ProjectCanvasSortMode,
+} from "@/lib/canvas/canvas-project-groups";
+import { resolveCanvasProjectDisplayTitle } from "@/lib/canvas/canvas-workspace-project";
+import { isCanvasEditorPath } from "@/lib/workspace-routes";
+import { mediaSaveNotice } from "@/services/desktop-media-save";
+import { openWorkspaceWindowWithFeedback } from "@/services/desktop-window";
+import { loadCanvasProjectForEditing } from "@/services/local-workspace-sync";
+import {
+    createCanvasInProjectFolder,
     deleteWorkspaceCanvasProjects,
+    deleteWorkspaceProjectFolder,
     duplicateWorkspaceCanvasProject,
+    moveWorkspaceCanvasesToFolder,
     PartialCanvasDeleteError,
     renameWorkspaceCanvasProject,
 } from "@/services/workspace-project-repository";
 import { downloadWorkspaceCanvasMedia, exportWorkspaceCanvasBackup } from "@/services/workspace-project-transfer";
-import { useCanvasStore } from "@/stores/canvas/use-canvas-store";
+import { useCanvasStore, type CanvasFolder, type CanvasProject } from "@/stores/canvas/use-canvas-store";
 import { useCanvasUiStore } from "@/stores/canvas/use-canvas-ui-store";
 import { useAssetStore } from "@/stores/use-asset-store";
 import {
-    buildProjectMemberCanvasMap,
     projectPhaseRank,
     resolveActiveCanvasId,
     summarizeWorkspaceProjectActivity,
@@ -49,132 +54,15 @@ import {
 } from "@/stores/use-workspace-multi-project-store";
 import { WorkspaceSidebarApprovalTrigger } from "./workspace-running-capsule";
 import "./workspace-active-projects.css";
+import "./workspace-project-tree.css";
 
-type SidebarProjectGroupBy = "time" | "status";
-type SidebarProject = ReturnType<typeof useCanvasStore.getState>["projects"][number];
-
-type ProjectBucket = {
+type InlineRenameTarget = {
+    kind: "project" | "folder";
     key: string;
-    label: string;
-    showCount?: boolean;
-    projects: SidebarProject[];
+    id: string;
+    initialValue: string;
+    value: string;
 };
-
-const GROUP_BY_STORAGE_KEY = "workspace_sidebar_projects_group_by";
-
-function readStoredGroupBy(): SidebarProjectGroupBy {
-    return scopedLocalStorage.getItem(GROUP_BY_STORAGE_KEY) === "status" ? "status" : "time";
-}
-
-function timeBucketFor(updatedAt: string, now: Date): { key: string; label: string; order: number } {
-    const parsed = new Date(updatedAt);
-    if (Number.isNaN(parsed.getTime())) {
-        return { key: "time:earlier", label: "更早", order: 4 };
-    }
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const startOfTarget = new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()).getTime();
-    const diffDays = Math.floor((startOfToday - startOfTarget) / 86_400_000);
-    if (diffDays <= 0) return { key: "time:today", label: "今天", order: 1 };
-    if (diffDays === 1) return { key: "time:yesterday", label: "昨天", order: 2 };
-    if (diffDays < 7) return { key: "time:week", label: "近 7 天", order: 3 };
-    return { key: "time:earlier", label: "更早", order: 4 };
-}
-
-function buildProjectBuckets(
-    projects: SidebarProject[],
-    groupBy: SidebarProjectGroupBy,
-    onlyActive: boolean,
-    activityByProject: ReadonlyMap<string, WorkspaceProjectActivity>,
-): ProjectBucket[] {
-    // 先完整提取全部正在运行、生成中或待确认的项目，永不被历史项目数量截断
-    const liveAll = projects.filter((project) => Boolean(activityByProject.get(project.id)?.isLive));
-    const liveIds = new Set(liveAll.map((project) => project.id));
-    const idleCapped = onlyActive
-        ? []
-        : projects.filter((project) => !liveIds.has(project.id)).slice(0, 14);
-
-    if (liveAll.length === 0 && idleCapped.length === 0) return [];
-
-    if (groupBy === "status") {
-        const approval: SidebarProject[] = [];
-        const running: SidebarProject[] = [];
-        const unread: SidebarProject[] = [];
-        const rest: SidebarProject[] = [];
-
-        for (const project of liveAll) {
-            const activity = activityByProject.get(project.id);
-            if (activity?.hasApproval) approval.push(project);
-            else running.push(project);
-        }
-        for (const project of idleCapped) {
-            const activity = activityByProject.get(project.id);
-            if (activity?.unread) unread.push(project);
-            else rest.push(project);
-        }
-
-        const hasLiveBucket = approval.length > 0 || running.length > 0 || unread.length > 0;
-        const buckets: ProjectBucket[] = [];
-        if (approval.length > 0) {
-            buckets.push({ key: "status:approval", label: "待确认", showCount: true, projects: approval });
-        }
-        if (running.length > 0) {
-            buckets.push({ key: "status:running", label: "进行中", showCount: true, projects: running });
-        }
-        if (unread.length > 0) {
-            buckets.push({ key: "status:unread", label: "刚完成", showCount: true, projects: unread });
-        }
-        if (rest.length > 0) {
-            buckets.push({
-                key: "status:rest",
-                label: hasLiveBucket ? "其余" : "全部项目",
-                projects: rest,
-            });
-        }
-        return buckets;
-    }
-
-    // 按时间分组：所有后台进行中的项目置顶为「进行中」，其余历史项目按今天/昨天/近7天/更早自然归组
-    const timeMap = new Map<string, { label: string; order: number; projects: SidebarProject[] }>();
-    const now = new Date();
-
-    for (const project of idleCapped) {
-        const bucket = timeBucketFor(project.updatedAt, now);
-        const existing = timeMap.get(bucket.key);
-        if (existing) {
-            existing.projects.push(project);
-        } else {
-            timeMap.set(bucket.key, { label: bucket.label, order: bucket.order, projects: [project] });
-        }
-    }
-
-    const buckets: ProjectBucket[] = [];
-    if (liveAll.length > 0) {
-        buckets.push({
-            key: "time:live",
-            label: "进行中",
-            showCount: true,
-            projects: liveAll,
-        });
-    }
-
-    const sortedTimeBuckets = [...timeMap.entries()].sort((a, b) => a[1].order - b[1].order);
-    for (const [key, entry] of sortedTimeBuckets) {
-        buckets.push({ key, label: entry.label, projects: entry.projects });
-    }
-    return buckets;
-}
-
-function openRowContextMenuFromKeyboard(event: KeyboardEvent<HTMLElement>) {
-    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-    event.preventDefault();
-    const { left, bottom } = event.currentTarget.getBoundingClientRect();
-    event.currentTarget.dispatchEvent(new MouseEvent("contextmenu", {
-        bubbles: true,
-        cancelable: true,
-        clientX: left + 10,
-        clientY: bottom,
-    }));
-}
 
 export function WorkspaceActiveProjects({
     collapsed,
@@ -186,59 +74,52 @@ export function WorkspaceActiveProjects({
     const { message } = App.useApp();
     const navigate = useNavigate();
     const { pathname, search } = useLocation();
-    const [groupBy, setGroupBy] = useState<SidebarProjectGroupBy>(readStoredGroupBy);
+    const [groupBy, setGroupBy] = useState<SidebarProjectGroupBy>(readStoredSidebarGroupBy);
     const [onlyActive, setOnlyActive] = useState(false);
     const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
-    const [openMenu, setOpenMenu] = useState<string | null>(null);
+    const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>(readSidebarExpandedProjects);
+    const sortModesByFolder = useProjectCanvasSortModes();
+    const [openMenuKey, setOpenMenuKey] = useState<string | null>(null);
     const [archivingProjectId, setArchivingProjectId] = useState<string | null>(null);
     const [busyProjectId, setBusyProjectId] = useState<string | null>(null);
-    const [editingProjectId, setEditingProjectId] = useState<string | null>(null);
-    const [editingTitle, setEditingTitle] = useState("");
-    const [deletingProject, setDeletingProject] = useState<{ id: string; title: string; canvasIds: string[] } | null>(null);
+    const [creatingInFolderId, setCreatingInFolderId] = useState<string | null>(null);
+    const [exportingFolderId, setExportingFolderId] = useState<string | null>(null);
+    const [editingTarget, setEditingTarget] = useState<InlineRenameTarget | null>(null);
+    const [deletingProject, setDeletingProject] = useState<{ id: string; title: string; canvasIds: string[]; inProject: boolean } | null>(null);
+    const [deletingFolder, setDeletingFolder] = useState<{ id: string; name: string } | null>(null);
     const renameCanceledRef = useRef(false);
     const renameSavingRef = useRef(false);
 
     const localProjects = useCanvasStore((state) => state.projects);
+    const localFolders = useCanvasStore((state) => state.folders);
     const removeSelectedIds = useCanvasUiStore((state) => state.removeSelectedProjectIds);
     const cleanupImages = useAssetStore((state) => state.cleanupImages);
     const sessionsByCanvas = useWorkspaceMultiProjectStore((state) => state.sessionsByCanvas);
     const activeTasksByCanvas = useWorkspaceMultiProjectStore((state) => state.activeTasksByCanvas);
     const pendingApprovals = useWorkspaceMultiProjectStore((state) => state.pendingApprovals);
     const unreadCompletedIds = useWorkspaceMultiProjectStore((state) => state.unreadCompletedIds);
+    const conversationCanvasIds = useWorkspaceMultiProjectStore((state) => state.conversationCanvasIds);
     const markCanvasVisited = useWorkspaceMultiProjectStore((state) => state.markCanvasVisited);
 
     const activeCanvasId = useMemo(
         () => resolveActiveCanvasId(pathname, search),
         [pathname, search],
     );
-
-    const activeWorkspaceProjectId = useMemo(() => {
-        if (!activeCanvasId) return "";
-        const match = localProjects.find((project) => project.id === activeCanvasId);
-        return match ? canvasWorkspaceProjectId(match) : activeCanvasId;
-    }, [activeCanvasId, localProjects]);
-
+    const folderNameById = useMemo(
+        () => new Map(localFolders.map((folder) => [folder.id, folder.name])),
+        [localFolders],
+    );
     const unreadSet = useMemo(() => new Set(unreadCompletedIds), [unreadCompletedIds]);
-
-    const memberCanvasMap = useMemo(
-        () => buildProjectMemberCanvasMap(localProjects),
-        [localProjects],
-    );
-
-    const allRootProjects = useMemo(
-        () => listCanvasWorkspaceProjectRoots(localProjects),
-        [localProjects],
-    );
+    const conversationCanvasIdSet = useMemo(() => new Set(conversationCanvasIds), [conversationCanvasIds]);
 
     const activityByProject = useMemo(() => {
         const map = new Map<string, WorkspaceProjectActivity>();
-        for (const project of allRootProjects) {
-            const rootId = canvasWorkspaceProjectId(project);
+        for (const project of localProjects) {
             map.set(
                 project.id,
                 summarizeWorkspaceProjectActivity({
                     projectId: project.id,
-                    memberCanvasIds: memberCanvasMap.get(rootId) ?? [project.id],
+                    memberCanvasIds: [project.id],
                     sessionsByCanvas,
                     activeTasksByCanvas,
                     unreadSet,
@@ -246,88 +127,127 @@ export function WorkspaceActiveProjects({
             );
         }
         return map;
-    }, [activeTasksByCanvas, allRootProjects, memberCanvasMap, sessionsByCanvas, unreadSet]);
+    }, [activeTasksByCanvas, localProjects, sessionsByCanvas, unreadSet]);
 
     const archivedCount = useMemo(
-        () => allRootProjects.filter((project) => Boolean(project.archivedAt)).length,
-        [allRootProjects],
+        () => localProjects.filter((project) => Boolean(project.archivedAt)).length,
+        [localProjects],
     );
-
     const visibleRootProjects = useMemo(
-        () => allRootProjects.filter((project) => !project.archivedAt || Boolean(activityByProject.get(project.id)?.isLive)),
-        [activityByProject, allRootProjects],
+        () => localProjects.filter((project) => !project.archivedAt || Boolean(activityByProject.get(project.id)?.isLive)),
+        [activityByProject, localProjects],
     );
-
     const sortedProjects = useMemo(() => {
-        return visibleRootProjects
-            .slice()
-            .sort((a, b) => {
-                if (groupBy === "status") {
-                    const actA = activityByProject.get(a.id);
-                    const actB = activityByProject.get(b.id);
-                    const rankDiff = projectPhaseRank(actA?.phase, Boolean(actA?.unread))
-                        - projectPhaseRank(actB?.phase, Boolean(actB?.unread));
-                    if (rankDiff !== 0) return rankDiff;
-                }
-                return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
-            });
+        return visibleRootProjects.slice().sort((a, b) => {
+            if (groupBy === "status") {
+                const actA = activityByProject.get(a.id);
+                const actB = activityByProject.get(b.id);
+                const rankDiff = projectPhaseRank(actA?.phase, Boolean(actA?.unread))
+                    - projectPhaseRank(actB?.phase, Boolean(actB?.unread));
+                if (rankDiff !== 0) return rankDiff;
+            }
+            return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+        });
     }, [activityByProject, groupBy, visibleRootProjects]);
 
-    const activeCount = useMemo(
-        () => sortedProjects.filter((project) => Boolean(activityByProject.get(project.id)?.isLive)).length,
+    const liveProjects = useMemo(
+        () => sortedProjects.filter((project) => Boolean(activityByProject.get(project.id)?.isLive)),
         [activityByProject, sortedProjects],
     );
-
+    const activeCount = liveProjects.length;
     const effectiveOnlyActive = onlyActive && activeCount > 0;
+    const useProjectTreeMode = groupBy === "project" && !effectiveOnlyActive;
 
-    const buckets = useMemo(
-        () => buildProjectBuckets(sortedProjects, groupBy, effectiveOnlyActive, activityByProject),
-        [activityByProject, effectiveOnlyActive, groupBy, sortedProjects],
+    const { projectGroups, ungroupedCanvases } = useMemo(
+        () => groupCanvasesByProject(localFolders, sortedProjects, {
+            sortModeForFolder: (folderId) => sortModesByFolder[folderId] ?? "name",
+            allCanvases: localProjects,
+        }),
+        [localFolders, localProjects, sortModesByFolder, sortedProjects],
     );
 
-    if (collapsed) {
-        return null;
-    }
+    const activeCanvasFolderId = useMemo(() => {
+        if (!activeCanvasId) return "";
+        const target = localProjects.find((project) => project.id === activeCanvasId);
+        return target?.folderId && folderNameById.has(target.folderId) ? target.folderId : "";
+    }, [activeCanvasId, folderNameById, localProjects]);
+
+    useEffect(() => {
+        if (!activeCanvasFolderId) return;
+        setExpandedFolders((prev) => {
+            if (prev[activeCanvasFolderId] === true) return prev;
+            const next = { ...prev, [activeCanvasFolderId]: true };
+            writeSidebarExpandedProjects(next);
+            return next;
+        });
+    }, [activeCanvasFolderId]);
+
+    const firstFolderId = projectGroups[0]?.folder.id ?? "";
+
+    const flatBuckets = useMemo(() => {
+        if (useProjectTreeMode) return [];
+        if (groupBy === "status") {
+            return buildStatusBuckets(sortedProjects, effectiveOnlyActive, activityByProject);
+        }
+        return buildTimeBuckets(effectiveOnlyActive ? [] : sortedProjects, {
+            includeLive: true,
+            liveProjects,
+            idleCap: 14,
+        });
+    }, [activityByProject, effectiveOnlyActive, groupBy, liveProjects, sortedProjects, useProjectTreeMode]);
+
+    const ungroupedTimeBuckets = useMemo(() => {
+        if (!useProjectTreeMode) return [];
+        const liveIdSet = new Set(liveProjects.map((project) => project.id));
+        const nonLiveUngrouped = ungroupedCanvases.filter((project) => !liveIdSet.has(project.id));
+        return buildTimeBuckets(nonLiveUngrouped, { includeLive: false, idleCap: 14 });
+    }, [liveProjects, ungroupedCanvases, useProjectTreeMode]);
+
+    if (collapsed) return null;
 
     const onStudioRoute = !isBrowserWorkspace() && (pathname === "/" || pathname === "/create" || pathname === "/launch");
     const onCanvasRoute = !isBrowserWorkspace() && isCanvasEditorPath(pathname);
 
-    const closeRowMenu = (projectId?: string) => {
-        setOpenMenu((current) => {
-            if (!current) return null;
-            if (projectId && current !== projectId) return current;
-            return null;
-        });
+    const closeMenu = (key?: string) => {
+        setOpenMenuKey((current) => (!key || current === key ? null : current));
     };
 
     const handleOpenProject = (targetCanvasId: string, destination: "default" | "canvas" | "studio" = "default") => {
-        closeRowMenu();
+        closeMenu();
         onNavigate();
         markCanvasVisited(targetCanvasId);
-        if (!isBrowserWorkspace() && (destination === "studio" || (destination === "default" && onStudioRoute))) {
+        if (!isBrowserWorkspace() && destination === "studio") {
             void navigate(`/?canvasId=${encodeURIComponent(targetCanvasId)}`);
             return;
+        }
+        if (destination === "default" && onStudioRoute) {
+            // 仅当目标项目存在 Agent 对话或正在运行 Agent/待确认，且并非重复点击当前已打开项目时，才留在 Agent 对话页。
+            const alreadySelectedHere = activeCanvasId === targetCanvasId;
+            const session = sessionsByCanvas[targetCanvasId];
+            const hasActiveAgent = Boolean(session && (session.busy || session.phase === "approval"));
+            const hasConversation = conversationCanvasIdSet.has(targetCanvasId);
+            if (!alreadySelectedHere && (hasActiveAgent || hasConversation)) {
+                void navigate(`/?canvasId=${encodeURIComponent(targetCanvasId)}`);
+                return;
+            }
         }
         void navigate(`/canvas/${encodeURIComponent(targetCanvasId)}`);
     };
 
     const handleOpenProjectInNewWindow = (targetCanvasId: string, title: string) => {
-        closeRowMenu();
+        closeMenu();
         markCanvasVisited(targetCanvasId);
-        void openWorkspaceWindowWithFeedback(
-            { path: `/canvas/${encodeURIComponent(targetCanvasId)}`, title },
-            message,
-        );
+        void openWorkspaceWindowWithFeedback({ path: `/canvas/${encodeURIComponent(targetCanvasId)}`, title }, message);
     };
 
-    const handleSetArchived = async (project: Pick<SidebarProject, "id" | "title">, archived: boolean) => {
+    const handleSetArchived = async (project: CanvasProject, archived: boolean, rowKey: string) => {
         if (archivingProjectId === project.id) return;
         setArchivingProjectId(project.id);
-        closeRowMenu(project.id);
+        closeMenu(rowKey);
         try {
             await archiveWorkspaceProjectWithToast({
                 id: project.id,
-                title: project.title,
+                title: resolveCanvasProjectDisplayTitle(project, localProjects),
                 archived,
                 isLive: Boolean(activityByProject.get(project.id)?.isLive),
             });
@@ -336,118 +256,225 @@ export function WorkspaceActiveProjects({
         }
     };
 
-    const startInlineRename = (project: SidebarProject) => {
+    const startInlineRename = (kind: "project" | "folder", key: string, id: string, initialValue: string) => {
         renameCanceledRef.current = false;
         renameSavingRef.current = false;
-        closeRowMenu();
-        setEditingProjectId(project.id);
-        setEditingTitle(project.title?.trim() || "未命名项目");
+        closeMenu();
+        setEditingTarget({ kind, key, id, initialValue, value: initialValue });
     };
 
     const cancelInlineRename = () => {
         renameCanceledRef.current = true;
-        setEditingProjectId(null);
-        setEditingTitle("");
+        setEditingTarget(null);
     };
 
-    const commitInlineRename = async (project: SidebarProject) => {
-        if (renameCanceledRef.current || renameSavingRef.current || editingProjectId !== project.id) {
+    const commitInlineRename = async (expectedKey: string, hasLegacyCanvasTitle = false) => {
+        if (renameCanceledRef.current || renameSavingRef.current || editingTarget?.key !== expectedKey) {
             renameCanceledRef.current = false;
             return;
         }
         renameSavingRef.current = true;
-        const nextTitle = editingTitle.trim();
-        const prevTitle = project.title?.trim() || "未命名项目";
-        setEditingProjectId(null);
-        setEditingTitle("");
+        const snapshot = editingTarget;
+        const nextValue = snapshot.value.trim();
+        setEditingTarget(null);
         try {
-            if (!nextTitle || nextTitle === prevTitle) return;
-            await renameWorkspaceCanvasProject(project.id, nextTitle);
+            if (!nextValue) return;
+            if (snapshot.kind === "folder") {
+                if (nextValue === snapshot.initialValue) return;
+                await renameCanvasLibraryFolder(snapshot.id, nextValue);
+            } else {
+                if (nextValue === snapshot.initialValue && !hasLegacyCanvasTitle) return;
+                await renameWorkspaceCanvasProject(snapshot.id, nextValue);
+            }
         } catch (error) {
             showWorkspaceArchiveToast({
                 kind: "error",
-                title: error instanceof Error ? error.message : "重命名失败",
+                title: error instanceof Error ? error.message : snapshot.kind === "folder" ? "重命名项目失败" : "重命名失败",
             });
         } finally {
             renameSavingRef.current = false;
         }
     };
 
-    const handleDuplicateProject = async (project: SidebarProject) => {
-        closeRowMenu();
+    const handleChangeGroupBy = (next: SidebarProjectGroupBy) => {
+        setGroupBy(next);
+        writeStoredSidebarGroupBy(next);
+    };
+
+    const handleCreateFolder = async (moveCanvasId?: string) => {
+        closeMenu();
         try {
-            const { workspaceProjectId } = await duplicateWorkspaceCanvasProject(localProjects, project);
-            handleOpenProject(workspaceProjectId);
+            const folderId = await createCanvasLibraryFolder("未命名项目");
+            if (groupBy !== "project") handleChangeGroupBy("project");
+            setExpandedFolders((prev) => {
+                const next = { ...prev, [folderId]: true };
+                writeSidebarExpandedProjects(next);
+                return next;
+            });
+            if (moveCanvasId) {
+                await moveWorkspaceCanvasesToFolder([moveCanvasId], folderId);
+            }
+            const created = useCanvasStore.getState().folders.find((item) => item.id === folderId);
+            if (created) startInlineRename("folder", `folder:${created.id}`, created.id, created.name);
         } catch (error) {
             showWorkspaceArchiveToast({
                 kind: "error",
-                title: error instanceof Error ? error.message : "复制项目失败，请重试",
+                title: error instanceof Error ? error.message : "新建项目失败",
             });
         }
     };
 
-    const runProjectTransfer = async (
-        project: SidebarProject,
-        kind: "download" | "export",
-    ) => {
-        closeRowMenu();
-        if (busyProjectId === project.id) return;
-        setBusyProjectId(project.id);
+    const handleCreateCanvasInFolder = async (folder: CanvasFolder) => {
+        if (creatingInFolderId === folder.id) return;
+        closeMenu(`folder:${folder.id}`);
+        setCreatingInFolderId(folder.id);
         try {
-            if (kind === "download") {
-                await downloadWorkspaceCanvasMedia({ canvasId: project.id, singleCanvasOnly: false, message });
+            const created = await createCanvasInProjectFolder(folder.id);
+            setExpandedFolders((prev) => {
+                const next = { ...prev, [folder.id]: true };
+                writeSidebarExpandedProjects(next);
+                return next;
+            });
+            handleOpenProject(created.id, "canvas");
+        } catch (error) {
+            showWorkspaceArchiveToast({
+                kind: "error",
+                title: error instanceof Error ? error.message : "新建画布失败，请重试",
+            });
+        } finally {
+            setCreatingInFolderId((current) => (current === folder.id ? null : current));
+        }
+    };
+
+    const handleMoveCanvasesToFolder = async (canvasIds: string[], targetFolderId?: string, rowKey?: string) => {
+        if (rowKey) closeMenu(rowKey);
+        const uniqueIds = [...new Set(canvasIds.filter(Boolean))];
+        if (!uniqueIds.length) return;
+        try {
+            const moved = await moveWorkspaceCanvasesToFolder(uniqueIds, targetFolderId);
+            if (moved.length === 0) return;
+            if (targetFolderId) {
+                setExpandedFolders((prev) => {
+                    const next = { ...prev, [targetFolderId]: true };
+                    writeSidebarExpandedProjects(next);
+                    return next;
+                });
+                const folderName = folderNameById.get(targetFolderId);
+                message.success(
+                    moved.length > 1
+                        ? `已将 ${moved.length} 张画布移入${folderName ? `「${folderName}」` : "项目"}`
+                        : (folderName ? `已移入「${folderName}」` : "已移入项目"),
+                );
             } else {
-                await exportWorkspaceCanvasBackup({ canvasId: project.id, singleCanvasOnly: false, message });
+                message.success("已移出项目");
             }
         } catch (error) {
             showWorkspaceArchiveToast({
                 kind: "error",
-                title: error instanceof Error ? error.message : kind === "download" ? "下载素材失败，请重试" : "导出项目失败，请重试",
+                title: error instanceof Error ? error.message : "移动画布失败",
+            });
+        }
+    };
+
+    const handleMoveCanvasToFolder = (project: CanvasProject, rowKey: string, targetFolderId?: string) =>
+        handleMoveCanvasesToFolder([project.id], targetFolderId, rowKey);
+
+    const handleDuplicateProject = async (project: CanvasProject) => {
+        closeMenu();
+        try {
+            const title = resolveCanvasProjectDisplayTitle(project, localProjects);
+            const { workspaceProjectId } = await duplicateWorkspaceCanvasProject(localProjects, { id: project.id, title });
+            handleOpenProject(workspaceProjectId);
+        } catch (error) {
+            showWorkspaceArchiveToast({
+                kind: "error",
+                title: error instanceof Error ? error.message : "复制失败，请重试",
+            });
+        }
+    };
+
+    const runProjectTransfer = async (project: CanvasProject, kind: "download" | "export") => {
+        closeMenu();
+        if (busyProjectId === project.id) return;
+        setBusyProjectId(project.id);
+        try {
+            if (kind === "download") await downloadWorkspaceCanvasMedia({ canvasId: project.id, message });
+            else await exportWorkspaceCanvasBackup({ canvasId: project.id, message });
+        } catch (error) {
+            showWorkspaceArchiveToast({
+                kind: "error",
+                title: error instanceof Error ? error.message : kind === "download" ? "下载素材失败，请重试" : "导出失败，请重试",
             });
         } finally {
             setBusyProjectId((current) => (current === project.id ? null : current));
         }
     };
 
-    const requestDeleteProject = (project: SidebarProject) => {
-        closeRowMenu();
-        const canvasIds = canvasIdsForWorkspaceProjects(localProjects, [project.id]);
-        setDeletingProject({
-            id: project.id,
-            title: project.title?.trim() || "未命名项目",
-            canvasIds: canvasIds.length > 0 ? canvasIds : [project.id],
+    const handleExportFolder = async (folder: CanvasFolder, canvasIds: string[]) => {
+        closeMenu(`folder:${folder.id}`);
+        if (!canvasIds.length || exportingFolderId === folder.id) return;
+        setExportingFolderId(folder.id);
+        try {
+            let skippedCount = 0;
+            const saved = await exportCanvasProjectsByIds(
+                canvasIds,
+                (id) => loadCanvasProjectForEditing(id),
+                {
+                    archiveTitle: `${folder.name}-${canvasIds.length}个画布`,
+                    folders: localFolders,
+                    allowMissingMedia: true,
+                    onSkipped: (count) => { skippedCount = count; },
+                },
+            );
+            if (saved !== "cancelled") {
+                if (skippedCount > 0) message.warning(`已导出项目备份，自动跳过 ${skippedCount} 个缺失素材`);
+                else message.success(mediaSaveNotice(saved, "项目备份已保存"));
+            }
+        } catch (error) {
+            showWorkspaceArchiveToast({
+                kind: "error",
+                title: error instanceof Error ? error.message : "导出项目失败，请重试",
+            });
+        } finally {
+            setExportingFolderId((current) => (current === folder.id ? null : current));
+        }
+    };
+
+    const toggleFolderExpanded = (folderId: string) => {
+        setExpandedFolders((prev) => {
+            const current = resolveSidebarFolderExpanded(prev, folderId, activeCanvasFolderId, firstFolderId);
+            const next = { ...prev, [folderId]: !current };
+            writeSidebarExpandedProjects(next);
+            return next;
         });
     };
 
-    const handleChangeGroupBy = (next: SidebarProjectGroupBy) => {
-        setGroupBy(next);
-        scopedLocalStorage.setItem(GROUP_BY_STORAGE_KEY, next);
-    };
-
-    const toggleGroup = (key: string) => {
-        setCollapsedGroups((prev) => ({ ...prev, [key]: !prev[key] }));
+    const handleChangeFolderSort = (folderId: string, mode: ProjectCanvasSortMode) => {
+        closeMenu(`folder:${folderId}`);
+        writeProjectSortMode(folderId, mode);
     };
 
     const groupMenuItems: MenuProps["items"] = [
-        {
-            key: "time",
+        ...([
+            ["project", "按项目"],
+            ["time", "按时间"],
+            ["status", "按状态"],
+        ] as const).map(([key, label]) => ({
+            key,
             label: (
                 <span className="workspace-group-menu-row">
-                    <span>按时间</span>
-                    {groupBy === "time" ? <Check size={13} aria-hidden="true" /> : null}
+                    <span>{label}</span>
+                    {groupBy === key ? <Check size={13} aria-hidden="true" /> : null}
                 </span>
             ),
-            onClick: () => handleChangeGroupBy("time"),
-        },
+            onClick: () => handleChangeGroupBy(key),
+        })),
+        { type: "divider" },
         {
-            key: "status",
-            label: (
-                <span className="workspace-group-menu-row">
-                    <span>按状态</span>
-                    {groupBy === "status" ? <Check size={13} aria-hidden="true" /> : null}
-                </span>
-            ),
-            onClick: () => handleChangeGroupBy("status"),
+            key: "new-folder",
+            icon: <FolderPlus size={13.5} strokeWidth={1.8} />,
+            label: "新建项目",
+            onClick: () => { void handleCreateFolder(); },
         },
         ...(activeCount > 0
             ? [
@@ -480,29 +507,211 @@ export function WorkspaceActiveProjects({
             : []),
     ];
 
+    const modeButtonLabel = effectiveOnlyActive
+        ? "进行中"
+        : groupBy === "status"
+            ? "状态"
+            : groupBy === "time"
+                ? "时间"
+                : "分组";
+
+    const modeButtonIcon = groupBy === "status"
+        ? <Layers size={11.5} strokeWidth={1.9} aria-hidden="true" />
+        : useProjectTreeMode
+            ? <FolderKanban size={11.5} strokeWidth={1.9} aria-hidden="true" />
+            : <Clock size={11.5} strokeWidth={1.9} aria-hidden="true" />;
+
     const groupModeTrigger = (
         <Dropdown trigger={["click"]} placement="bottomRight" menu={{ items: groupMenuItems }}>
             <button
                 type="button"
                 className="workspace-project-group-mode-btn"
                 aria-label="切换项目分组方式"
-                title="切换项目分组方式（按时间 / 按状态）"
+                title="切换项目分组方式（按项目 / 按时间 / 按状态）"
             >
-                {groupBy === "status" ? (
-                    <Layers size={11.5} strokeWidth={1.9} aria-hidden="true" />
-                ) : (
-                    <Clock size={11.5} strokeWidth={1.9} aria-hidden="true" />
-                )}
-                <span>{effectiveOnlyActive ? "进行中" : groupBy === "status" ? "状态" : "时间"}</span>
+                {modeButtonIcon}
+                <span>{modeButtonLabel}</span>
             </button>
         </Dropdown>
     );
+
+    const renderProjectRow = (
+        project: CanvasProject,
+        scopePrefix: string,
+        options: { indented?: boolean; showParentTag?: boolean } = {},
+    ) => {
+        const rowKey = `${scopePrefix}:${project.id}`;
+        const label = resolveCanvasProjectDisplayTitle(project, localProjects);
+        const parentTag = options.showParentTag && project.folderId ? folderNameById.get(project.folderId) : undefined;
+        const isEditing = editingTarget?.kind === "project" && editingTarget.key === rowKey;
+        return (
+            <WorkspaceProjectRow
+                key={rowKey}
+                project={project}
+                allProjects={localProjects}
+                folders={localFolders}
+                activity={activityByProject.get(project.id)}
+                isCurrent={activeCanvasId === project.id}
+                indented={options.indented}
+                projectBadge={parentTag}
+                onCanvasRoute={onCanvasRoute}
+                isMenuOpen={openMenuKey === rowKey}
+                isEditing={isEditing}
+                editingTitle={isEditing ? editingTarget.value : ""}
+                isArchiving={archivingProjectId === project.id}
+                isBusy={busyProjectId === project.id}
+                onOpenMenuChange={(open) => setOpenMenuKey(open ? rowKey : openMenuKey === rowKey ? null : openMenuKey)}
+                onEditingTitleChange={(value) => setEditingTarget((curr) => (curr?.key === rowKey ? { ...curr, value } : curr))}
+                onStartRename={() => startInlineRename("project", rowKey, project.id, label)}
+                onCommitRename={() => { void commitInlineRename(rowKey, Boolean(project.canvasTitle)); }}
+                onCancelRename={cancelInlineRename}
+                onOpen={handleOpenProject}
+                onOpenInNewWindow={handleOpenProjectInNewWindow}
+                onDuplicate={() => { void handleDuplicateProject(project); }}
+                onDownloadMedia={() => { void runProjectTransfer(project, "download"); }}
+                onExport={() => { void runProjectTransfer(project, "export"); }}
+                onArchive={() => { void handleSetArchived(project, true, rowKey); }}
+                onDelete={() => {
+                    closeMenu(rowKey);
+                    setDeletingProject({
+                        id: project.id,
+                        title: label,
+                        canvasIds: [project.id],
+                        inProject: Boolean(project.folderId && folderNameById.has(project.folderId)),
+                    });
+                }}
+                onMoveToFolder={(targetFolderId) => { void handleMoveCanvasToFolder(project, rowKey, targetFolderId); }}
+                onCreateFolderAndMove={() => { void handleCreateFolder(project.id); }}
+            />
+        );
+    };
+
+    const renderBucket = (bucket: ProjectBucket, options: { showModeTrigger?: boolean; showParentTag?: boolean } = {}) => {
+        const isCollapsed = Boolean(collapsedGroups[bucket.key]);
+        return (
+            <div key={bucket.key} className="workspace-project-group">
+                <div className="workspace-project-group-divider">
+                    <button
+                        type="button"
+                        className="workspace-project-group-toggle"
+                        aria-expanded={!isCollapsed}
+                        onClick={() => setCollapsedGroups((prev) => ({ ...prev, [bucket.key]: !prev[bucket.key] }))}
+                    >
+                        <span>{bucket.label}</span>
+                        {bucket.showCount ? <span className="workspace-project-group-count">{bucket.projects.length}</span> : null}
+                        <ChevronDown
+                            size={11}
+                            strokeWidth={2}
+                            className="workspace-project-group-chevron"
+                            data-collapsed={isCollapsed ? "true" : "false"}
+                            aria-hidden="true"
+                        />
+                    </button>
+                    {options.showModeTrigger ? groupModeTrigger : null}
+                </div>
+
+                {!isCollapsed ? (
+                    <div className="workspace-active-projects-list">
+                        {bucket.projects.map((project) =>
+                            renderProjectRow(project, bucket.key, { showParentTag: options.showParentTag }),
+                        )}
+                    </div>
+                ) : null}
+            </div>
+        );
+    };
+
+    const hasLiveInTreeMode = useProjectTreeMode && liveProjects.length > 0;
+    const deletingFolderActiveCount = deletingFolder
+        ? localProjects.filter((project) => project.folderId === deletingFolder.id && !project.archivedAt).length
+        : 0;
 
     return (
         <section className="workspace-active-projects" aria-label="项目列表">
             <WorkspaceSidebarApprovalTrigger count={pendingApprovals.length} currentCanvasId={activeCanvasId} />
 
-            {buckets.length === 0 ? (
+            {useProjectTreeMode ? (
+                <>
+                    {hasLiveInTreeMode
+                        ? renderBucket(
+                              { key: "tree:live", label: "进行中", showCount: true, projects: liveProjects },
+                              { showModeTrigger: true, showParentTag: true },
+                          )
+                        : null}
+
+                    <div className="workspace-project-group">
+                        <div className="workspace-project-group-divider">
+                            <span className="workspace-project-group-label">
+                                <span>项目</span>
+                                <span className="workspace-project-group-count">{projectGroups.length}</span>
+                            </span>
+                            <div className="workspace-project-group-controls">
+                                <Tooltip title="新建项目" mouseEnterDelay={0.35} placement="top">
+                                    <button
+                                        type="button"
+                                        className="workspace-project-group-add-btn"
+                                        aria-label="新建项目"
+                                        onClick={() => { void handleCreateFolder(); }}
+                                    >
+                                        <Plus size={13} strokeWidth={2} aria-hidden="true" />
+                                    </button>
+                                </Tooltip>
+                                {!hasLiveInTreeMode ? groupModeTrigger : null}
+                            </div>
+                        </div>
+
+                        <div className="workspace-project-tree-list">
+                            {projectGroups.length === 0 ? (
+                                <button
+                                    type="button"
+                                    className="workspace-project-empty-create-btn"
+                                    onClick={() => { void handleCreateFolder(); }}
+                                >
+                                    <FolderPlus size={14} strokeWidth={1.75} aria-hidden="true" />
+                                    <span>新建项目，收纳多张画布</span>
+                                </button>
+                            ) : projectGroups.map(({ folder, canvases }) => {
+                                const folderKey = `folder:${folder.id}`;
+                                const isEditingFolder = editingTarget?.kind === "folder" && editingTarget.key === folderKey;
+                                return (
+                                    <WorkspaceProjectTreeGroup
+                                        key={folder.id}
+                                        folder={folder}
+                                        canvases={canvases}
+                                        allProjects={localProjects}
+                                        activeCanvasId={activeCanvasId}
+                                        expanded={resolveSidebarFolderExpanded(expandedFolders, folder.id, activeCanvasFolderId, firstFolderId)}
+                                        sortMode={sortModesByFolder[folder.id] ?? "name"}
+                                        activityByProject={activityByProject}
+                                        isMenuOpen={openMenuKey === folderKey}
+                                        isEditing={isEditingFolder}
+                                        editingName={isEditingFolder ? editingTarget.value : ""}
+                                        isCreatingCanvas={creatingInFolderId === folder.id}
+                                        isExporting={exportingFolderId === folder.id}
+                                        onToggleExpanded={() => toggleFolderExpanded(folder.id)}
+                                        onOpenMenuChange={(open) => setOpenMenuKey(open ? folderKey : openMenuKey === folderKey ? null : openMenuKey)}
+                                        onEditingNameChange={(value) => setEditingTarget((curr) => (curr?.key === folderKey ? { ...curr, value } : curr))}
+                                        onStartRename={() => startInlineRename("folder", folderKey, folder.id, folder.name)}
+                                        onCommitRename={() => { void commitInlineRename(folderKey); }}
+                                        onCancelRename={cancelInlineRename}
+                                        onCreateCanvas={() => { void handleCreateCanvasInFolder(folder); }}
+                                        onChangeSortMode={(mode) => handleChangeFolderSort(folder.id, mode)}
+                                        onExportProject={() => { void handleExportFolder(folder, canvases.map((item) => item.id)); }}
+                                        onDeleteProject={() => {
+                                            closeMenu(folderKey);
+                                            setDeletingFolder({ id: folder.id, name: folder.name });
+                                        }}
+                                        onDropCanvases={(ids) => { void handleMoveCanvasesToFolder(ids, folder.id); }}
+                                        renderCanvasRow={(canvas) => renderProjectRow(canvas, `tree:${folder.id}`, { indented: true })}
+                                    />
+                                );
+                            })}
+                        </div>
+                    </div>
+
+                    {ungroupedTimeBuckets.map((bucket) => renderBucket(bucket))}
+                </>
+            ) : flatBuckets.length === 0 ? (
                 <div className="workspace-project-group">
                     <div className="workspace-project-group-divider">
                         <span className="workspace-project-group-label">今天</span>
@@ -513,233 +722,19 @@ export function WorkspaceActiveProjects({
                     </div>
                 </div>
             ) : (
-                buckets.map((bucket, index) => {
-                    const isCollapsed = Boolean(collapsedGroups[bucket.key]);
-                    return (
-                        <div key={bucket.key} className="workspace-project-group">
-                            <div className="workspace-project-group-divider">
-                                <button
-                                    type="button"
-                                    className="workspace-project-group-toggle"
-                                    aria-expanded={!isCollapsed}
-                                    onClick={() => toggleGroup(bucket.key)}
-                                >
-                                    <span>{bucket.label}</span>
-                                    {bucket.showCount ? (
-                                        <span className="workspace-project-group-count">{bucket.projects.length}</span>
-                                    ) : null}
-                                    <ChevronDown
-                                        size={11}
-                                        strokeWidth={2}
-                                        className="workspace-project-group-chevron"
-                                        data-collapsed={isCollapsed ? "true" : "false"}
-                                        aria-hidden="true"
-                                    />
-                                </button>
-                                {index === 0 ? groupModeTrigger : null}
-                            </div>
-
-                            {!isCollapsed ? (
-                                <div className="workspace-active-projects-list">
-                                    {bucket.projects.map((project) => {
-                                        const activity = activityByProject.get(project.id);
-                                        const dotPhase = activity?.phase ?? "idle";
-                                        const hasLiveState = dotPhase !== "idle";
-                                        const isLive = Boolean(activity?.isLive);
-                                        const subtitle = activity?.subtitle ?? "";
-                                        const targetCanvasId = activity?.targetCanvasId ?? project.id;
-                                        const isCurrent = activeWorkspaceProjectId === canvasWorkspaceProjectId(project);
-                                        const isMenuOpen = openMenu === project.id;
-                                        const isEditing = editingProjectId === project.id;
-                                        const isArchiving = archivingProjectId === project.id;
-                                        const isProjectBusy = busyProjectId === project.id;
-                                        const label = project.title?.trim() || "未命名项目";
-
-                                        const rowMenuItems: MenuProps["items"] = [
-                                            {
-                                                key: "new-window",
-                                                icon: <ExternalLink size={14} strokeWidth={1.8} />,
-                                                label: "在新窗口打开",
-                                                onClick: () => handleOpenProjectInNewWindow(targetCanvasId, label),
-                                            },
-                                            {
-                                                key: "switch-view",
-                                                icon: onCanvasRoute
-                                                    ? <MessageSquare size={14} strokeWidth={1.8} />
-                                                    : <ArrowUpRight size={14} strokeWidth={1.8} />,
-                                                label: onCanvasRoute ? "切到 Agent 对话" : "在画布中打开",
-                                                onClick: () => handleOpenProject(targetCanvasId, onCanvasRoute ? "studio" : "canvas"),
-                                            },
-                                            { type: "divider" },
-                                            {
-                                                key: "rename",
-                                                icon: <Pencil size={14} strokeWidth={1.8} />,
-                                                label: "重命名",
-                                                onClick: () => startInlineRename(project),
-                                            },
-                                            {
-                                                key: "duplicate",
-                                                icon: <Copy size={14} strokeWidth={1.8} />,
-                                                label: "创建副本",
-                                                onClick: () => { void handleDuplicateProject(project); },
-                                            },
-                                            {
-                                                key: "download-media",
-                                                icon: <ImageDown size={14} strokeWidth={1.8} />,
-                                                label: "下载全部素材",
-                                                disabled: isProjectBusy,
-                                                onClick: () => { void runProjectTransfer(project, "download"); },
-                                            },
-                                            {
-                                                key: "export",
-                                                icon: <Download size={14} strokeWidth={1.8} />,
-                                                label: "导出项目",
-                                                disabled: isProjectBusy,
-                                                onClick: () => { void runProjectTransfer(project, "export"); },
-                                            },
-                                            {
-                                                key: "archive",
-                                                icon: <Archive size={14} strokeWidth={1.8} />,
-                                                label: isLive ? "归档项目（运行中不可归档）" : "归档项目",
-                                                disabled: isLive || isArchiving,
-                                                onClick: () => { void handleSetArchived(project, true); },
-                                            },
-                                            { type: "divider" },
-                                            {
-                                                key: "delete",
-                                                icon: <Trash2 size={14} strokeWidth={1.8} />,
-                                                danger: true,
-                                                label: "删除项目",
-                                                onClick: () => requestDeleteProject(project),
-                                            },
-                                        ];
-
-                                        return (
-                                            <div key={project.id}
-                                                onContextMenu={(event) => {
-                                                    if (isEditing) return;
-                                                    event.preventDefault();
-                                                    setOpenMenu(project.id);
-                                                }}
-                                                className="workspace-active-project-row"
-                                                data-current={isCurrent ? "true" : "false"}
-                                                data-menu-open={isMenuOpen ? "true" : "false"}
-                                                data-editing={isEditing ? "true" : "false"}
-                                            >
-                                                {isEditing ? (
-                                                    <input
-                                                        type="text"
-                                                        className="workspace-active-project-rename-input"
-                                                        aria-label={`重命名项目 ${label}`}
-                                                        value={editingTitle}
-                                                        autoFocus
-                                                        onFocus={(event) => event.currentTarget.select()}
-                                                        onChange={(event) => setEditingTitle(event.target.value)}
-                                                        onBlur={() => { void commitInlineRename(project); }}
-                                                        onKeyDown={(event) => {
-                                                            if (event.nativeEvent.isComposing || event.keyCode === 229) {
-                                                                return;
-                                                            }
-                                                            if (event.key === "Enter") {
-                                                                event.preventDefault();
-                                                                event.stopPropagation();
-                                                                void commitInlineRename(project);
-                                                            } else if (event.key === "Escape") {
-                                                                event.preventDefault();
-                                                                event.stopPropagation();
-                                                                cancelInlineRename();
-                                                            }
-                                                        }}
-                                                    />
-                                                ) : (
-                                                    <>
-                                                        <button
-                                                            type="button"
-                                                            className="workspace-active-project-main"
-                                                            title={subtitle ? `${label} · ${subtitle}` : label}
-                                                            onClick={() => handleOpenProject(targetCanvasId)}
-                                                            onKeyDown={openRowContextMenuFromKeyboard}
-                                                        >
-                                                            <span className="workspace-active-project-title">{label}</span>
-                                                        </button>
-                                                        <div className="workspace-active-project-trail">
-                                                            {hasLiveState ? (
-                                                                <span className="workspace-active-project-dot-slot" aria-hidden="true">
-                                                                    <span
-                                                                        className="workspace-project-status-dot"
-                                                                        data-phase={dotPhase}
-                                                                        title={subtitle || undefined}
-                                                                    />
-                                                                </span>
-                                                            ) : null}
-                                                            <div className="workspace-active-project-actions">
-                                                                <Tooltip
-                                                                    title={isLive ? "运行中，完成后可归档" : "归档"}
-                                                                    mouseEnterDelay={0.35}
-                                                                    placement="top"
-                                                                >
-                                                                    <button
-                                                                        type="button"
-                                                                        className="workspace-active-project-action-btn"
-                                                                        aria-label={`归档项目 ${label}`}
-                                                                        disabled={isLive || isArchiving}
-                                                                        onClick={(event) => {
-                                                                            event.stopPropagation();
-                                                                            void handleSetArchived(project, true);
-                                                                        }}
-                                                                    >
-                                                                        <Archive size={14.5} strokeWidth={1.75} aria-hidden="true" />
-                                                                    </button>
-                                                                </Tooltip>
-                                                                <Tooltip
-                                                                    title={isMenuOpen ? "" : "更多选项"}
-                                                                    mouseEnterDelay={0.35}
-                                                                    placement="top"
-                                                                >
-                                                                    <span className="inline-flex">
-                                                                        <Dropdown
-                                                                            trigger={["click"]}
-                                                                            placement="bottomRight"
-                                                                            open={isMenuOpen && !isEditing}
-                                                                            onOpenChange={(open) => open ? setOpenMenu(project.id) : closeRowMenu(project.id)}
-                                                                            destroyOnHidden
-                                                                            overlayClassName="workspace-project-row-dropdown"
-                                                                            menu={{
-                                                                                items: rowMenuItems,
-                                                                                onClick: ({ domEvent }) => domEvent.stopPropagation(),
-                                                                                "aria-label": "项目操作",
-                                                                            }}
-                                                                        >
-                                                                            <button
-                                                                                type="button"
-                                                                                className="workspace-active-project-more-btn"
-                                                                                aria-label={`更多选项 ${label}`}
-                                                                                aria-expanded={isMenuOpen}
-                                                                                onClick={(event) => event.stopPropagation()}
-                                                                            >
-                                                                                <MoreVertical size={14} strokeWidth={1.9} aria-hidden="true" />
-                                                                            </button>
-                                                                        </Dropdown>
-                                                                    </span>
-                                                                </Tooltip>
-                                                            </div>
-                                                        </div>
-                                                    </>
-                                                )}
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            ) : null}
-                        </div>
-                    );
-                })
+                flatBuckets.map((bucket, index) =>
+                    renderBucket(bucket, { showModeTrigger: index === 0, showParentTag: localFolders.length > 0 }),
+                )
             )}
 
             {deletingProject ? (
                 <CanvasDeleteConfirmation
-                    title={`删除项目「${deletingProject.title}」？`}
-                    description={`将删除此项目包含的 ${deletingProject.canvasIds.length} 个本地画布，里面的节点和连线也会一起移除。`}
+                    title={`删除画布「${deletingProject.title}」？`}
+                    description={
+                        deletingProject.inProject
+                            ? "只删除这一张画布，项目里的其他画布不受影响。"
+                            : "将删除此画布，里面的节点和连线也会一起移除。"
+                    }
                     onCancel={() => setDeletingProject(null)}
                     onConfirm={async () => {
                         const target = deletingProject;
@@ -750,9 +745,7 @@ export function WorkspaceActiveProjects({
                             deletedIds = error instanceof PartialCanvasDeleteError ? error.deletedIds : [];
                             if (deletedIds.length > 0) {
                                 const remainingIds = target.canvasIds.filter((id) => !deletedIds.includes(id));
-                                if (remainingIds.length > 0) {
-                                    setDeletingProject({ ...target, canvasIds: remainingIds });
-                                }
+                                if (remainingIds.length > 0) setDeletingProject({ ...target, canvasIds: remainingIds });
                             }
                             throw error;
                         } finally {
@@ -761,12 +754,42 @@ export function WorkspaceActiveProjects({
                                     console.warn("画布删除后的本地媒体清理已跳过", error);
                                 });
                                 removeSelectedIds(deletedIds);
-                                if (activeWorkspaceProjectId === target.id || deletedIds.includes(activeCanvasId)) {
+                                if (activeCanvasId === target.id || deletedIds.includes(activeCanvasId)) {
                                     void navigate("/", { replace: true });
                                 }
                             }
                         }
-                        message.success(`已删除项目「${target.title}」`);
+                        message.success(`已删除画布「${target.title}」`);
+                    }}
+                />
+            ) : null}
+
+            {deletingFolder ? (
+                <CanvasDeleteConfirmation
+                    title={`删除项目「${deletingFolder.name}」？`}
+                    description={
+                        deletingFolderActiveCount > 0
+                            ? `将删除此项目及其中 ${deletingFolderActiveCount} 张活跃画布（已归档画布不受影响，会自动转为未分组）。`
+                            : "将删除此空项目，不影响其他画布。"
+                    }
+                    onCancel={() => setDeletingFolder(null)}
+                    onConfirm={async () => {
+                        const target = deletingFolder;
+                        const { deletedCanvasIds } = await deleteWorkspaceProjectFolder(target.id, {
+                            onPartialCleanup: (partialDeleted) => {
+                                if (partialDeleted.includes(activeCanvasId)) {
+                                    void navigate("/", { replace: true });
+                                }
+                            },
+                        });
+                        if (deletedCanvasIds.includes(activeCanvasId)) {
+                            void navigate("/", { replace: true });
+                        }
+                        message.success(
+                            deletedCanvasIds.length > 0
+                                ? `已删除项目「${target.name}」及其中 ${deletedCanvasIds.length} 张画布`
+                                : `已删除项目「${target.name}」`,
+                        );
                     }}
                 />
             ) : null}

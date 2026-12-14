@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { canvasThemes } from "../src/lib/canvas-theme";
 import { ConnectedReferenceShelf, VideoReferenceModeSwitch } from "../src/components/canvas/canvas-node-reference-shelf";
 import { findPromptFirstFrameNodeId, resolveVideoReferenceCapabilities, resolveVideoReferenceModeState, stripPromptFirstFrameClauses } from "../src/lib/canvas/video-reference-mode";
+import { sanitizeServerVideoCapability } from "../src/lib/model-capabilities";
 import { managedVideoCatalogItem } from "./managed-video-fixture";
 import type { CanvasResourceReference } from "../src/lib/canvas/canvas-resource-references";
 
@@ -100,6 +101,7 @@ describe("resolveVideoReferenceModeState", () => {
         expect(wanCaps).toEqual({
             maxFrameImages: 2,
             endFrameSupported: true,
+            lastFrameOnlySupported: false,
             referenceVideoSupported: true,
             maxFrameAudios: 0,
             middleFrameSupport: "unsupported",
@@ -125,6 +127,7 @@ describe("resolveVideoReferenceModeState", () => {
         expect(klingCaps).toEqual({
             maxFrameImages: 1,
             endFrameSupported: false,
+            lastFrameOnlySupported: false,
             referenceVideoSupported: false,
             maxFrameAudios: 0,
             middleFrameSupport: "unsupported",
@@ -140,6 +143,7 @@ describe("resolveVideoReferenceModeState", () => {
         expect(h3TurboCaps).toEqual({
             maxFrameImages: 2,
             endFrameSupported: true,
+            lastFrameOnlySupported: false,
             referenceVideoSupported: false,
             maxFrameAudios: 1,
             middleFrameSupport: "unsupported",
@@ -165,6 +169,7 @@ describe("resolveVideoReferenceModeState", () => {
         expect(declaredMultiAudioCaps).toEqual({
             maxFrameImages: 2,
             endFrameSupported: true,
+            lastFrameOnlySupported: false,
             referenceVideoSupported: true,
             maxFrameAudios: 1,
             middleFrameSupport: "unsupported",
@@ -637,6 +642,100 @@ describe("VideoReferenceModeSwitch & ConnectedReferenceShelf UI", () => {
         );
         expect(endHtml).toContain('data-reference-frame-role="last_frame"');
         expect(endHtml).toContain("cursor-pointer");
+    });
+
+    test("声明 lastFrameOnly 的模型允许单张参考图在首帧与尾帧间直接切换，未声明单帧上限不足时保持关闭", () => {
+        const happyWanBase = managedVideoCatalogItem("wan3.0-video").videoCapabilities!;
+        const sanitizedTrue = sanitizeServerVideoCapability({ ...happyWanBase, lastFrameOnly: true });
+        expect(sanitizedTrue?.lastFrameOnly).toBe(true);
+        const sanitizedFalse = sanitizeServerVideoCapability({ ...happyWanBase, lastFrameOnly: false });
+        expect(sanitizedFalse?.lastFrameOnly).toBe(false);
+        expect(sanitizeServerVideoCapability({ ...happyWanBase, lastFrameOnly: "yes" })).toBeNull();
+
+        const happyWanCaps = resolveVideoReferenceCapabilities(
+            "beeftv::happywan",
+            {
+                ...happyWanBase,
+                taskTypeConstraints: true,
+                lastFrameOnly: true,
+            },
+            true,
+        );
+        expect(happyWanCaps.endFrameSupported).toBe(true);
+        expect(happyWanCaps.lastFrameOnlySupported).toBe(true);
+
+        const singleFrameOnlyCaps = resolveVideoReferenceCapabilities(
+            "beeftv::kling-video-v3",
+            {
+                ...managedVideoCatalogItem("kling-video-v3").videoCapabilities!,
+                lastFrameOnly: true,
+            },
+            true,
+        );
+        expect(singleFrameOnlyCaps.endFrameSupported).toBe(false);
+        expect(singleFrameOnlyCaps.lastFrameOnlySupported).toBe(false);
+
+        const refs = makeImageRefs(1);
+        const startState = resolveVideoReferenceModeState({
+            references: refs,
+            ...happyWanCaps,
+        });
+        expect(startState.mode).toBe("frames");
+        expect(startState.lastFrameOnlySupported).toBe(true);
+        expect(startState.startFrameNodeId).toBe("img-1");
+        expect(startState.endFrameNodeId).toBeUndefined();
+
+        const startHtml = renderToStaticMarkup(
+            <ConnectedReferenceShelf
+                references={refs}
+                theme={canvasThemes.dark}
+                videoModeState={startState}
+                onInsert={() => {}}
+                onVideoMetadataChange={() => {}}
+            />,
+        );
+        expect(startHtml).toContain('data-reference-frame-role="first_frame"');
+        expect(startHtml).toContain("cursor-pointer");
+
+        const endState = resolveVideoReferenceModeState({
+            references: refs,
+            metadata: { videoEditOperation: "image_to_video", videoEndFrameNodeId: "img-1" },
+            ...happyWanCaps,
+        });
+        expect(endState.mode).toBe("frames");
+        expect(endState.lastFrameOnlySupported).toBe(true);
+        expect(endState.startFrameNodeId).toBeUndefined();
+        expect(endState.endFrameNodeId).toBe("img-1");
+
+        const endHtml = renderToStaticMarkup(
+            <ConnectedReferenceShelf
+                references={refs}
+                theme={canvasThemes.dark}
+                videoModeState={endState}
+                onInsert={() => {}}
+                onVideoMetadataChange={() => {}}
+            />,
+        );
+        expect(endHtml).toContain('data-reference-frame-role="last_frame"');
+        expect(endHtml).toContain("cursor-pointer");
+
+        // 两张图模式下即使仅指定首帧且模型支持单尾帧，点击首帧徽标也不会误切换为尾帧
+        const twoImageRefs = makeImageRefs(2);
+        const twoImageStartOnly = resolveVideoReferenceModeState({
+            references: twoImageRefs,
+            metadata: { videoEditOperation: "image_to_video", videoStartFrameNodeId: "img-1" },
+            ...happyWanCaps,
+        });
+        const twoImageHtml = renderToStaticMarkup(
+            <ConnectedReferenceShelf
+                references={twoImageRefs}
+                theme={canvasThemes.dark}
+                videoModeState={twoImageStartOnly}
+                onInsert={() => {}}
+                onVideoMetadataChange={() => {}}
+            />,
+        );
+        expect(twoImageHtml).toMatch(/data-reference-frame-role="first_frame"[^>]*cursor-default/);
     });
 
     test("全能参考模式不渲染误导性的首帧按钮，改为在自定义命名素材上展示固定槽位角标", () => {

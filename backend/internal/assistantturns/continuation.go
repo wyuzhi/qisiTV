@@ -140,8 +140,12 @@ func (s *Service) continuationScope(tx *gorm.DB, row *model.AssistantContinuatio
 	if source.Undone || source.DurableSessionID != row.SessionID {
 		return continuationError("scope_changed")
 	}
-	ctx, err := s.getContext(tx, row.UserID, row.CanvasID, row.SessionID)
-	if err != nil {
+	key := contextKey(row.UserID, row.CanvasID, row.SessionID)
+	var ctx model.AssistantSkillContext
+	if err := tx.Where(&key).First(&ctx).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return continuationError("scope_changed")
+		}
 		return err
 	}
 	if ctx.ScopeID != row.ScopeID || ctx.Revision != row.ScopeRevision || ctx.Lifecycle != "active" {
@@ -153,7 +157,25 @@ func (s *Service) continuationScope(tx *gorm.DB, row *model.AssistantContinuatio
 	return nil
 }
 
+func SingleNodeContinuationManifests(proposalID string, nodeIDs []string) []ContinuationManifest {
+	manifests := make([]ContinuationManifest, len(nodeIDs))
+	for i, nodeID := range nodeIDs {
+		manifests[i] = ContinuationManifest{
+			SourceNodeID: nodeID,
+			Submissions:  []ContinuationSubmission{{OperationID: "proposal:" + proposalID + ":" + nodeID, OutputNodeIDs: []string{nodeID}}},
+		}
+	}
+	return manifests
+}
+
 func (s *Service) RegisterContinuationManifest(userID, id string, manifest ContinuationManifest) error {
+	return s.RegisterContinuationManifests(userID, id, []ContinuationManifest{manifest})
+}
+
+func (s *Service) RegisterContinuationManifests(userID, id string, manifests []ContinuationManifest) error {
+	if len(manifests) == 0 {
+		return nil
+	}
 	return s.store.DB().Transaction(func(tx *gorm.DB) error {
 		var row model.AssistantContinuation
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&row, "id = ? AND user_id = ?", id, userID).Error; err != nil {
@@ -164,47 +186,55 @@ func (s *Service) RegisterContinuationManifest(userID, id string, manifest Conti
 		}
 		var sources []string
 		_ = json.Unmarshal([]byte(row.SourceNodeIDs), &sources)
-		found := false
+		sourceSet := make(map[string]bool, len(sources))
 		for _, source := range sources {
-			if source == manifest.SourceNodeID {
-				found = true
-			}
+			sourceSet[source] = true
 		}
-		if !found || len(manifest.Submissions) == 0 {
-			return continuationError("invalid")
-		}
-		prefix := "proposal:" + row.ProposalID + ":" + manifest.SourceNodeID
-		seen := map[string]bool{}
-		for i, submission := range manifest.Submissions {
-			want := prefix
-			if len(manifest.Submissions) > 1 {
-				want = fmt.Sprintf("%s:%d", prefix, i)
-			}
-			if submission.OperationID != want || len(submission.OutputNodeIDs) == 0 {
-				return continuationError("invalid")
-			}
-			for _, node := range submission.OutputNodeIDs {
-				if strings.TrimSpace(node) == "" || seen[node] {
-					return continuationError("invalid")
-				}
-				seen[node] = true
-			}
-		}
-		var manifests map[string]ContinuationManifest
-		if err := json.Unmarshal([]byte(row.ManifestJSON), &manifests); err != nil {
+		var stored map[string]ContinuationManifest
+		if err := json.Unmarshal([]byte(row.ManifestJSON), &stored); err != nil {
 			return err
 		}
-		if previous, ok := manifests[manifest.SourceNodeID]; ok {
-			if !reflect.DeepEqual(previous, manifest) {
-				return continuationError("conflict")
+		if stored == nil {
+			stored = make(map[string]ContinuationManifest, len(manifests))
+		}
+		mutated := false
+		for _, manifest := range manifests {
+			if !sourceSet[manifest.SourceNodeID] || len(manifest.Submissions) == 0 {
+				return continuationError("invalid")
 			}
+			prefix := "proposal:" + row.ProposalID + ":" + manifest.SourceNodeID
+			seen := map[string]bool{}
+			for i, submission := range manifest.Submissions {
+				want := prefix
+				if len(manifest.Submissions) > 1 {
+					want = fmt.Sprintf("%s:%d", prefix, i)
+				}
+				if submission.OperationID != want || len(submission.OutputNodeIDs) == 0 {
+					return continuationError("invalid")
+				}
+				for _, node := range submission.OutputNodeIDs {
+					if strings.TrimSpace(node) == "" || seen[node] {
+						return continuationError("invalid")
+					}
+					seen[node] = true
+				}
+			}
+			if previous, ok := stored[manifest.SourceNodeID]; ok {
+				if !reflect.DeepEqual(previous, manifest) {
+					return continuationError("conflict")
+				}
+				continue
+			}
+			if row.State != "waiting" {
+				return continuationError("already_claimed")
+			}
+			stored[manifest.SourceNodeID] = manifest
+			mutated = true
+		}
+		if !mutated {
 			return nil
 		}
-		if row.State != "waiting" {
-			return continuationError("already_claimed")
-		}
-		manifests[manifest.SourceNodeID] = manifest
-		raw, _ := json.Marshal(manifests)
+		raw, _ := json.Marshal(stored)
 		return tx.Model(&row).Updates(map[string]any{"manifest_json": string(raw), "revision": row.Revision + 1, "updated_at": s.now()}).Error
 	})
 }
@@ -239,22 +269,33 @@ func (s *Service) continuationResults(tx *gorm.DB, row *model.AssistantContinuat
 	for _, n := range doc.Nodes {
 		nodes[n.ID] = n.Metadata
 	}
-	ids, selected := []string{}, []string{}
-	waiting, targetChanged := false, false
+	opIDs := make([]string, 0, len(sources))
 	for _, source := range sources {
 		manifest, ok := manifests[source]
 		if !ok {
 			return nil, nil, continuationError("waiting")
 		}
 		for _, submission := range manifest.Submissions {
-			var task model.Task
-			err = tx.First(&task, "user_id = ? AND project_id = ? AND client_operation_id = ?", row.UserID, row.CanvasID, submission.OperationID).Error
-			if errors.Is(err, gorm.ErrRecordNotFound) {
+			opIDs = append(opIDs, submission.OperationID)
+		}
+	}
+	tasksByOp, batch, err := LoadTasksAndProjectionBatchInTx(tx, row.UserID, row.CanvasID, opIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	nodeLookup := func(nodeID string) (map[string]any, bool) {
+		meta, exists := nodes[nodeID]
+		return meta, exists
+	}
+	ids, selected := []string{}, []string{}
+	waiting, targetChanged := false, false
+	for _, source := range sources {
+		manifest := manifests[source]
+		for _, submission := range manifest.Submissions {
+			task, ok := tasksByOp[submission.OperationID]
+			if !ok {
 				waiting = true
 				continue
-			}
-			if err != nil {
-				return nil, nil, err
 			}
 			taskKind := row.Kind
 			if row.Kind == "mixed" {
@@ -284,10 +325,7 @@ func (s *Service) continuationResults(tx *gorm.DB, row *model.AssistantContinuat
 				return nil, nil, continuationError("task_mismatch")
 			}
 			ids = append(ids, task.ID)
-			inspection, err := InspectTaskTargetsInTx(tx, row.UserID, task, taskKind, input.Metadata.NodeID, targets, func(nodeID string) (map[string]any, bool) {
-				meta, exists := nodes[nodeID]
-				return meta, exists
-			})
+			inspection, err := batch.InspectTaskTargets(task, taskKind, input.Metadata.NodeID, targets, nodeLookup)
 			if err != nil {
 				var expected *Error
 				if errors.As(err, &expected) {
@@ -333,15 +371,16 @@ func (s *Service) continuationResults(tx *gorm.DB, row *model.AssistantContinuat
 }
 
 func (s *Service) ListContinuations(userID, canvasID, sessionID string) ([]ContinuationView, error) {
+	readDB := s.readDB()
 	var rows []model.AssistantContinuation
-	err := s.store.DB().Where("user_id = ? AND canvas_id = ? AND session_id = ? AND state IN ?", userID, canvasID, sessionID, []string{"waiting", "claimed", "running"}).Order("created_at ASC").Limit(16).Find(&rows).Error
+	err := readDB.Where("user_id = ? AND canvas_id = ? AND session_id = ? AND state IN ?", userID, canvasID, sessionID, []string{"waiting", "claimed", "running"}).Order("created_at ASC").Limit(16).Find(&rows).Error
 	if err != nil {
 		return nil, err
 	}
 	views := []ContinuationView{}
 	for _, row := range rows {
 		if row.State == "waiting" {
-			ids, _, readErr := s.continuationResults(s.store.DB(), &row)
+			ids, _, readErr := s.continuationResults(readDB, &row)
 			var expected *Error
 			if readErr != nil && !errors.As(readErr, &expected) {
 				return nil, readErr

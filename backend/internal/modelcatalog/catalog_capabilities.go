@@ -164,6 +164,13 @@ func NormalizeCatalogVideoCapability(raw json.RawMessage) (map[string]any, bool)
 		}
 		video["taskTypeConstraints"] = enabled
 	}
+	if value, present := object["lastFrameOnly"]; present {
+		enabled, ok := value.(bool)
+		if !ok {
+			return nil, false
+		}
+		video["lastFrameOnly"] = enabled
+	}
 	if value, present := object["middleFrame"]; present {
 		enabled, ok := value.(bool)
 		if !ok {
@@ -468,6 +475,7 @@ func NormalizeCatalogVideoPricing(raw json.RawMessage) (map[string]any, bool) {
 		Rates map[string]struct {
 			Output         float64 `json:"output"`
 			ReferenceVideo float64 `json:"reference_video"`
+			HDR            float64 `json:"hdr,omitempty"`
 		} `json:"rates"`
 	}
 	if json.Unmarshal(raw, &value) != nil {
@@ -480,7 +488,7 @@ func NormalizeCatalogVideoPricing(raw json.RawMessage) (map[string]any, bool) {
 		}
 		return map[string]any{"display_lines": displayLines}, true
 	}
-	if value.Currency != "CNY" || (value.Mode != "tokens" && value.Mode != "seconds") || len(value.Rates) == 0 {
+	if value.Currency != "CNY" || (value.Mode != "tokens" && value.Mode != "seconds" && value.Mode != "kling_v4_seconds") || len(value.Rates) == 0 {
 		return fallbackDisplayOnly()
 	}
 	rates := map[string]any{}
@@ -488,10 +496,26 @@ func NormalizeCatalogVideoPricing(raw json.RawMessage) (map[string]any, bool) {
 		if resolution != "480p" && resolution != "720p" && resolution != "768p" && resolution != "1080p" && resolution != "2k" && resolution != "4k" {
 			return fallbackDisplayOnly()
 		}
-		if rate.Output <= 0 || value.Mode == "tokens" && rate.ReferenceVideo <= 0 || value.Mode == "seconds" && rate.ReferenceVideo != 0 || math.IsNaN(rate.Output) || math.IsInf(rate.Output, 0) || math.IsNaN(rate.ReferenceVideo) || math.IsInf(rate.ReferenceVideo, 0) {
+		if rate.Output <= 0 || math.IsNaN(rate.Output) || math.IsInf(rate.Output, 0) ||
+			math.IsNaN(rate.ReferenceVideo) || math.IsInf(rate.ReferenceVideo, 0) || rate.ReferenceVideo < 0 ||
+			math.IsNaN(rate.HDR) || math.IsInf(rate.HDR, 0) || rate.HDR < 0 {
 			return fallbackDisplayOnly()
 		}
-		rates[resolution] = map[string]any{"output": rate.Output, "reference_video": rate.ReferenceVideo}
+		switch value.Mode {
+		case "tokens":
+			if rate.ReferenceVideo <= 0 || rate.HDR != 0 {
+				return fallbackDisplayOnly()
+			}
+		case "seconds":
+			if rate.ReferenceVideo != 0 || rate.HDR != 0 {
+				return fallbackDisplayOnly()
+			}
+		}
+		entry := map[string]any{"output": rate.Output, "reference_video": rate.ReferenceVideo}
+		if value.Mode == "kling_v4_seconds" && rate.HDR > 0 {
+			entry["hdr"] = rate.HDR
+		}
+		rates[resolution] = entry
 	}
 	result := map[string]any{"currency": "CNY", "mode": value.Mode, "rates": rates}
 	if invoice := value.ReferenceInvoice; invoice != nil {

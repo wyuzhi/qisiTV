@@ -696,52 +696,6 @@ export function buildEntityCardDraftFromNode(node: CanvasNodeData, category: Ent
     };
 }
 
-export type EntityCardGeneratePreset = "portrait" | "turnaround";
-
-export function buildEntityCardGeneratePrompt(
-    category: EntityCategory,
-    title: string,
-    definition: Record<string, string>,
-    preset: EntityCardGeneratePreset,
-): string {
-    const label = title.trim() || ENTITY_CATEGORY_META[category].label;
-    const details = [
-        definition.role?.trim() ? `身份：${definition.role.trim()}` : "",
-        definition.appearance?.trim() ? `外貌：${definition.appearance.trim()}` : "",
-        definition.physique?.trim() ? `体型：${definition.physique.trim()}` : "",
-        definition.clothing?.trim() ? `服装：${definition.clothing.trim()}` : "",
-        definition.personality?.trim() ? `气质：${definition.personality.trim()}` : "",
-        definition.props?.trim() ? `道具：${definition.props.trim()}` : "",
-        definition.description?.trim() ? `描述：${definition.description.trim()}` : "",
-        definition.lighting?.trim() ? `光影：${definition.lighting.trim()}` : "",
-        definition.atmosphere?.trim() ? `氛围：${definition.atmosphere.trim()}` : "",
-        definition.architecture?.trim() ? `空间结构：${definition.architecture.trim()}` : "",
-        definition.material?.trim() ? `材质细节：${definition.material.trim()}` : "",
-        definition.sizeScale?.trim() ? `尺寸比例：${definition.sizeScale.trim()}` : "",
-        definition.usage?.trim() ? `用途：${definition.usage.trim()}` : "",
-        definition.consistencyPrompt?.trim() ? `一致性约束：${definition.consistencyPrompt.trim()}` : "",
-    ].filter(Boolean);
-    const body = details.length ? details.join("；") : label;
-
-    if (preset === "turnaround") {
-        if (category === "character") {
-            return `专业影视角色设定三视图（Character Turnaround Sheet），16:9 横屏，简洁中性浅灰纯色背景，平视均匀柔光，无文字无水印无边框。同一位角色「${label}」并排展示正面、正侧面、背面三张全身立姿，五官、发型、身高比例与穿搭细节在三个视角下严格完全一致：${body}。`;
-        }
-        if (category === "prop") {
-            return `影视道具多角度设定三视图，16:9 横屏，简洁中性纯色影棚背景，均匀布光，无文字无水印。同一件道具「${label}」并排展示正面、45度侧面与背面/细节特写，结构、材质与比例严格一致：${body}。`;
-        }
-        return `影视场景多机位设定参考图，16:9 横屏，清晰展示同一场景「${label}」的全景空间布局、核心陈设与光影色温，电影写实质感，无文字无水印：${body}。`;
-    }
-
-    if (category === "character") {
-        return `9:16 竖屏影视角色定妆主图，中近景人像，电影级写实质感与皮肤细节，柔和自然布光，清晰呈现面部五官、发型与服装质感，无文字无水印。角色「${label}」：${body}。`;
-    }
-    if (category === "prop") {
-        return `1:1 影棚级影视道具主体定妆图，居中特写，清晰呈现结构、材质纹理与色泽，简洁背景，无文字无水印。道具「${label}」：${body}。`;
-    }
-    return `16:9 电影级场景概念定妆图，清晰呈现空间纵深、主光与辅光氛围，无人物遮挡主体空间，无文字无水印。场景「${label}」：${body}。`;
-}
-
 function resourceIdFromCoverUrl(url: string): string | undefined {
     const match = url.match(/\/(?:api\/)?resources\/([^/?#]+)\/file/i);
     if (!match?.[1]) return undefined;

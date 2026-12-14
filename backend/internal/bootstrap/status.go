@@ -63,13 +63,14 @@ func (s *systemStatus) snapshot(ctx context.Context) systemStatusSnapshot {
 		snapshot.Checks.Runtime = s.service.ValidateRuntime() == nil
 	}
 	if s.db != nil {
-		snapshot.Checks.Database = s.db.WithContext(ctx).Exec("SELECT 1").Error == nil
+		dbCtx := s.db.WithContext(ctx)
+		snapshot.Checks.Database = dbCtx.Exec("SELECT 1").Error == nil
 		if s.local {
-			if err := database.RequireLocalSchema(s.db); err == nil {
+			if err := database.RequireLocalSchema(dbCtx); err == nil {
 				snapshot.Schema = database.SchemaStatus{Current: 1, Expected: 1, Ready: true}
 				snapshot.Checks.Schema = true
 			}
-		} else if schema, err := database.ReadSchemaStatus(s.db); err == nil {
+		} else if schema, err := database.ReadSchemaStatus(dbCtx); err == nil {
 			snapshot.Schema = schema
 			snapshot.Checks.Schema = schema.Ready
 		}

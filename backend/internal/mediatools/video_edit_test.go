@@ -228,4 +228,8 @@ func TestMergeVideosNormalizedAndRotated(t *testing.T) {
 	if rotMerged.Width != 180 || rotMerged.Height != 320 {
 		t.Fatalf("merged rotated dimensions=%dx%d, want 180x320", rotMerged.Width, rotMerged.Height)
 	}
+	encoded, err := ProbeLocal(context.Background(), rotMerged.Path)
+	if err != nil || encoded.Width != 180 || encoded.Height != 320 || encoded.Rotation != 0 {
+		t.Fatalf("expected portrait pixels with no second rotation, got %+v: %v", encoded, err)
+	}
 }

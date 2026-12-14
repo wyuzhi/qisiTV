@@ -77,7 +77,7 @@ export const CATEGORY_COPY: Record<GenerationErrorCategory, CategoryCopy> = {
     input_too_large: { reason: "参考素材过大", action: "请压缩或更换素材后重试" },
     model_missing: { reason: "当前模型或接口不可用", action: "请检查模型名称和渠道配置" },
     throttled: { reason: "请求过于频繁", action: "请稍后再试" },
-    concurrency: { reason: "同时进行的生成过多", action: "请等待已有任务完成后再试" },
+    concurrency: { reason: "同时进行的生成已达到并发上限", action: "请等待已有任务完成后再试" },
     provider_unavailable: { reason: "模型服务暂时不可用", action: "请稍后重试" },
     reference_upload_failed: { reason: `参考素材上传失败，${UNSENT_PREPARATION_MARKER}`, action: "请检查对象存储配置和公开读取权限后重试" },
     network: { reason: "网络连接失败", action: "请检查网络并核对原任务状态后，再决定是否重新生成" },
@@ -132,6 +132,10 @@ const PROVIDER_CODE_CATEGORIES: Record<string, GenerationErrorCategory> = {
     prompt_blocked: "moderation_input",
     context_media_limit_exceeded: "context_too_long",
     media_request_capacity_exceeded: "concurrency",
+    user_concurrency_limit_reached: "concurrency",
+    external_api_concurrency_limit_reached: "concurrency",
+    external_api_ipm_limit_reached: "throttled",
+    external_api_rpm_limit_reached: "throttled",
     key_site_mismatch: "auth",
     bad_request_body: "invalid_params",
     invalid_api_type: "unknown",
@@ -487,6 +491,22 @@ export function categoryFromProviderMessage(raw: string): GenerationErrorCategor
     const moderationCopy = moderationErrorCopy("", normalized);
     if (moderationCopy) return moderationCopy.category;
     if (containsContentSafety(normalized)) return moderationCategoryFromMessage(normalized);
+    if (
+        normalized.includes("并发上限") ||
+        normalized.includes("并发请求已达到上限") ||
+        normalized.includes("concurrency limit") ||
+        normalized.includes("concurrent requests") ||
+        normalized.includes("concurrent tasks")
+    )
+        return "concurrency";
+    if (
+        normalized.includes("频率已达上限") ||
+        normalized.includes("频率超限") ||
+        normalized.includes("调用频率") ||
+        normalized.includes("生图频率") ||
+        normalized.includes("请求频率")
+    )
+        return "throttled";
     if (normalized.startsWith("当前账号额度不足")) return "quota_user";
     if (normalized.includes("insufficient_quota") || ((normalized.includes("quota") || normalized.includes("balance") || normalized.includes("额度") || normalized.includes("余额") || normalized.includes("欠费")) && !normalized.includes("rate")))
         return normalized.includes("arrearage") || normalized.includes("billing_hard_limit") ? "quota_upstream" : "quota_unknown";
@@ -498,6 +518,15 @@ export function categoryFromProviderMessage(raw: string): GenerationErrorCategor
     if (normalized.includes("url error") || normalized.includes("failed to download") || normalized.includes("cannot fetch") || normalized.includes("invalid image url") || normalized.includes("无法读取")) return "input_inaccessible";
     if (normalized.includes("too large") || normalized.includes("payload too large") || normalized.includes("过大") || /(?:request|payload).{0,24}(?:exceeds?|larger than)/i.test(normalized))
         return "input_too_large";
+    if (
+        normalized.includes("不含音轨")
+        || normalized.includes("没有音轨")
+        || normalized.includes("does not contain any stream")
+        || normalized.includes("matches no streams")
+        || normalized.includes("音频预处理失败")
+    ) {
+        return "";
+    }
     if (normalized.includes("invalid") || normalized.includes("parameter") || normalized.includes("argument")) return "invalid_params";
     return "";
 }
@@ -793,6 +822,12 @@ export function resourceStorageFailureMessage(rawValue: string) {
             return "参考素材已上传，但公网地址无法读取，请检查对象存储公开读取权限后重试。";
         }
         const httpStatus = value.match(/(?:HTTP\s*|status(?:\s*code)?\s*[:=]?\s*)([345]\d{2})\b/i)?.[1];
+        if (httpStatus === "429" || /(?:上传过于频繁|过于频繁|限流|rate.?limit|too many requests|upload_without_usage_limit|未发起生成任务)/i.test(value)) {
+            if (/未发起生成任务|upload_without_usage_limit/i.test(value)) {
+                return "近期上传参考素材较多但未发起生成任务，请先使用已上传素材或稍后再试。";
+            }
+            return "当前参考素材上传过于频繁，请稍等片刻后重试。";
+        }
         if (/(?:对象存储(?:拒绝上传|签名校验失败|密钥无效|区域或端点不匹配|请求签名失败)|找不到指定的对象存储桶|参考素材上传被拒绝|\b403\s+Forbidden\b|\b(?:AccessDenied|SignatureDoesNotMatch|InvalidAccessKeyId|NoSuchBucket|InvalidBucketName|RequestTimeTooSkewed|AuthorizationHeaderMalformed|PermanentRedirect)\b)/i.test(value) || httpStatus === "403") {
             return `参考素材上传被拒绝（HTTP ${httpStatus || "403"}），请检查对象存储密钥和存储桶权限后重试。`;
         }

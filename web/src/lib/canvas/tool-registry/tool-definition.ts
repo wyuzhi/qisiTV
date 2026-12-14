@@ -98,6 +98,7 @@ export type ToolbarHandlers = {
     onNodeViewImage: (node: CanvasNodeData) => void;
     onNodeExtractVideoFrames: (node: CanvasNodeData, preset?: "current" | "first" | "last") => void;
     onNodeExtractAudioFromVideo: (node: CanvasNodeData) => void;
+    onNodeSplitVideoShots?: (node: CanvasNodeData) => void;
     onNodeTrimVideoSegments: (node: CanvasNodeData) => void;
     onNodeCropVideo: (node: CanvasNodeData) => void;
     onNodeDepthCapture: (node: CanvasNodeData) => void;
@@ -133,6 +134,8 @@ export type ToolContext = {
     extractingVideoFrames: boolean;
     /** 视频音频提取/片段截取进行中（节点悬停工具栏用） */
     extractingAudio: boolean;
+    /** 视频自动拆镜进行中（节点悬停工具栏用） */
+    splittingVideoShots?: boolean;
     trimmingVideo: boolean;
     /** 合并视频中（多选工具栏用） */
     mergingVideos: boolean;

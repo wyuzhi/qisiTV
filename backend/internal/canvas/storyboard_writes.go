@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"qisitv/backend/internal/canvas/capability"
 	"qisitv/backend/internal/kernel"
 	"qisitv/backend/internal/writechange"
 )
@@ -643,6 +644,76 @@ func requireStoryboardPatches(patches []StoryboardRowPatch) error {
 		}
 	}
 	return nil
+}
+
+// BuildStoryboardNode constructs a canonical "script" storyboard node reusing
+// the builtin script capability metadata, buildStoryboardRow, and asset-binding
+// normalization so derived operations share one storyboard schema with canvas.script.prepare.
+func BuildStoryboardNode(doc map[string]any, id, title string, x, y float64, drafts []StoryboardRowDraft) (map[string]any, []string, error) {
+	if err := requireStoryboardRows(drafts); err != nil {
+		return nil, nil, err
+	}
+	desc, ok := capability.BuiltinRegistry().Resolve(storyboardNodeType)
+	w, h := 920.0, 360.0
+	var meta map[string]any
+	if ok {
+		if desc.DefaultWidth > 0 {
+			w = float64(desc.DefaultWidth)
+		}
+		if desc.DefaultHeight > 0 {
+			h = float64(desc.DefaultHeight)
+		}
+		if desc.CreateMetadata != nil {
+			meta = desc.CreateMetadata(title)
+		}
+	}
+	if meta == nil {
+		meta = map[string]any{
+			"status":       "idle",
+			"workflowKind": storyboardNodeType,
+			"storyboard": map[string]any{
+				"rows":             []any{},
+				"visibleColumns":   []any{"shotNumber", "durationSeconds", "videoMotionPrompt", "dialogue", "assets"},
+				"referenceNodeIds": []any{},
+			},
+		}
+	}
+	storyboard, _ := meta["storyboard"].(map[string]any)
+	if storyboard == nil {
+		storyboard = map[string]any{
+			"rows":             []any{},
+			"visibleColumns":   []any{"shotNumber", "durationSeconds", "videoMotionPrompt", "dialogue", "assets"},
+			"referenceNodeIds": []any{},
+		}
+		meta["storyboard"] = storyboard
+	}
+	rows := make([]any, 0, len(drafts))
+	rowIDs := make([]string, 0, len(drafts))
+	for i, draft := range drafts {
+		row := buildStoryboardRow(i+1, draft)
+		if draft.AssetBindings != nil {
+			normalized, err := normalizeStoryboardAssetBindings(doc, id, *draft.AssetBindings)
+			if err != nil {
+				return nil, nil, err
+			}
+			row["assetBindings"] = normalized
+		}
+		rows = append(rows, row)
+		rowIDs = append(rowIDs, rowIDOf(row))
+	}
+	storyboard["rows"] = rows
+	now := time.Now().UTC().Format(time.RFC3339)
+	return map[string]any{
+		"id":        id,
+		"type":      storyboardNodeType,
+		"title":     title,
+		"position":  map[string]any{"x": x, "y": y},
+		"width":     w,
+		"height":    h,
+		"metadata":  meta,
+		"createdAt": now,
+		"updatedAt": now,
+	}, rowIDs, nil
 }
 
 func requireStoryboardRowIDs(rowIDs []string) error {

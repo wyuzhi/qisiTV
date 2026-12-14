@@ -8,8 +8,8 @@ export type CanvasUpscaleSettings = {
     channelId: string;
     scale: number;
     videoTargetShortEdge?: number;
-    image: { mode: UpscaleMode; model: string; outputFormat: string; explicit?: boolean; enhancementStrength?: "low" | "medium" | "high"; modelQuality?: "MQ" | "HQ" | "LQ" };
-    video: { mode: UpscaleMode; model: string; explicit?: boolean; resolution?: "1080p" | "1440p" | "2160p" };
+    image: { mode: UpscaleMode; model: string; channelId?: string; outputFormat: string; explicit?: boolean; enhancementStrength?: "low" | "medium" | "high"; modelQuality?: "MQ" | "HQ" | "LQ" };
+    video: { mode: UpscaleMode; model: string; channelId?: string; explicit?: boolean; resolution?: "1080p" | "1440p" | "2160p" };
 };
 export type CanvasUpscaleBatchItem = {
     sourceNodeId: string; sourceTitle: string; mediaType: "image" | "video";
@@ -35,17 +35,18 @@ export function getUpscaleInputNodes(processorId: string, nodes: CanvasNodeData[
 }
 export function upscaleParamsForNode(settings: CanvasUpscaleSettings, node: CanvasNodeData, resourceId: string): UpscaleParams {
     const config = node.type === CanvasNodeType.Video ? settings.video : settings.image;
-    if (config.mode === "likeai") return { resourceId, channelId: settings.channelId, mode: "likeai", model: config.model, scale: 1, ...(node.type === CanvasNodeType.Video ? { resolution: settings.video.resolution || "1080p" } : { modelQuality: settings.image.modelQuality || "MQ" }) };
-    const { explicit: _explicit, ...wireConfig } = config;
+    const { explicit: _explicit, channelId: itemChannelId, ...wireConfig } = config;
+    const channelId = itemChannelId?.trim() || settings.channelId || "beeftv";
+    if (config.mode === "likeai") return { resourceId, channelId, mode: "likeai", model: config.model, scale: 1, ...(node.type === CanvasNodeType.Video ? { resolution: settings.video.resolution || "1080p" } : { modelQuality: settings.image.modelQuality || "MQ" }) };
     return {
-        resourceId, channelId: settings.channelId,
+        resourceId, channelId,
         scale: wireConfig.mode === "transparent" ? 4 : settings.scale,
         ...wireConfig,
-        ...(node.type === CanvasNodeType.Video && settings.videoTargetShortEdge
+        ...(node.type === CanvasNodeType.Video && channelId === "beeftv" && settings.videoTargetShortEdge
             ? { targetShortEdge: settings.videoTargetShortEdge } : {}),
     };
 }
-export type CanvasUpscaleQuote = { sourceId: string; sourceKey: string; params: UpscaleParams; reservation: number; priceKnown?: boolean };
+export type CanvasUpscaleQuote = { sourceId: string; sourceKey: string; params: UpscaleParams; reservation: number; priceKnown?: boolean; customChannel?: boolean };
 export function upscaleSourceKey(node: CanvasNodeData) {
     return JSON.stringify([node.id, node.type, node.metadata?.storageKey, node.metadata?.content]);
 }

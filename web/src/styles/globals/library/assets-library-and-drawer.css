@@ -226,7 +226,8 @@
 .assets-cover { position: relative; overflow: hidden; }
 .assets-cover-link { position: relative; display: block; width: 100%; height: 100%; padding: 0; cursor: pointer; text-align: left; }
 .assets-cover-link:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.assets-cover-media { width: 100%; height: 100%; object-fit: cover; background: color-mix(in srgb, var(--foreground) 5%, transparent); }
+.assets-cover-media { width: 100%; height: 100%; object-fit: cover; }
+.assets-cover-media:not(.media-alpha-checker) { background: color-mix(in srgb, var(--foreground) 5%, transparent); }
 .assets-cover-fallback { display: grid; width: 100%; height: 100%; place-items: center; background: color-mix(in srgb, var(--foreground) 4%, transparent); color: color-mix(in srgb, var(--foreground) 42%, transparent); }
 .assets-cover-vignette { position: absolute; inset: auto 0 0; z-index: 1; height: 38%; background: linear-gradient(180deg, transparent, rgba(0, 0, 0, .54)); opacity: 0; pointer-events: none; transition: opacity 180ms ease-out; }
 .assets-cover-badges { position: absolute; top: 8px; left: 8px; z-index: 2; display: flex; align-items: center; gap: 5px; pointer-events: none; }
@@ -424,7 +425,8 @@
 .asset-archive-title { color: var(--foreground); font-size: var(--fs-heading-lg); font-weight: 620; line-height: 1.3; }
 .asset-archive-subtitle { margin-top: 4px; color: color-mix(in srgb, var(--foreground) 46%, transparent); font-size: var(--fs-label); }
 .asset-archive-preview { overflow: hidden; border-radius: var(--r-xl); background: #050505; box-shadow: var(--elevation-hairline); }
-.asset-archive-preview-media { display: block; width: 100%; max-height: 400px; object-fit: contain; background: #050505; }
+.asset-archive-preview-media { display: block; width: 100%; max-height: 400px; object-fit: contain; }
+.asset-archive-preview-media:not(.media-alpha-checker) { background: #050505; }
 .asset-video-player { position: relative; display: grid; min-height: 220px; place-items: center; overflow: hidden; background: #050505; }
 .asset-video-player .asset-archive-preview-media { width: 100%; }
 .asset-video-controls { position: absolute; right: 12px; bottom: 10px; left: 12px; display: flex; min-height: 44px; align-items: center; gap: 9px; padding: 5px 10px; border: 1px solid rgb(255 255 255 / 9%); border-radius: 12px; background: rgb(22 22 22 / 88%); color: #f1f1f1; backdrop-filter: blur(12px); }
@@ -442,8 +444,9 @@
 .asset-detail-drawer .asset-archive-actions .asset-detail-download.ant-btn { border: 1px solid rgb(255 255 255 / 15%); background: #292929; background-image: none; color: #ededed; box-shadow: none; }
 .asset-detail-drawer .asset-archive-actions .asset-detail-download.ant-btn:hover { border-color: rgb(255 255 255 / 28%); background: #363636; background-image: none; color: #fff; }
 .asset-detail-drawer .asset-archive-actions .asset-detail-download.ant-btn:active { border-color: rgb(255 255 255 / 34%); background: #202020; color: #fff; }
-.asset-zoom-viewer { position: relative; display: flex; min-height: 420px; align-items: center; justify-content: center; overflow: hidden; background: #050505; touch-action: none; }
-.asset-zoom-image { max-height: 70vh; transform-origin: center; transition: transform 120ms ease-out; user-select: none; }
+.asset-zoom-viewer { position: relative; display: flex; min-height: 420px; align-items: center; justify-content: center; overflow: hidden; background: var(--media-alpha-stage-dark); touch-action: none; }
+.asset-zoom-image { width: auto; height: auto; max-width: 100%; max-height: 70vh; transform-origin: center; transition: transform 120ms ease-out; user-select: none; }
+.asset-zoom-image:not(.media-alpha-checker) { background: transparent; }
 .asset-zoom-controls { position: absolute; right: 12px; bottom: 12px; z-index: 2; display: inline-flex; align-items: center; gap: 2px; padding: 4px; border: 1px solid rgba(255,255,255,.16); border-radius: var(--r-md); background: rgba(15,15,15,.76); backdrop-filter: blur(8px); }
 .asset-zoom-controls button { display: grid; min-width: 30px; height: 30px; place-items: center; border: 0; border-radius: 5px; background: transparent; color: rgba(255,255,255,.86); cursor: pointer; font-size: 11px; }
 .asset-zoom-controls button:hover { background: rgba(255,255,255,.12); color: #fff; }

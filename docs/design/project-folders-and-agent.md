@@ -1,12 +1,12 @@
 # 项目文件夹与本地 Agent：实现说明
 
-状态：项目目录保存、恢复、旧缓存迁移、网页配对和 MCP 命令处理已实现。使用步骤见[网站版、本地项目文件夹与 Agent](../content/docs/backend/browser-workspace.mdx)。本文记录当前架构与边界，不把尚未执行的实机或收费验证写成已通过。
+网页画布可先存为浏览器草稿，也可直接写入已授权的项目目录。操作手册见[网站版、本地项目文件夹与 Agent](../content/docs/backend/browser-workspace.mdx)。
 
-目标更新：用户现要求 Web 版完整对齐上游，包括内置创作助手。下文“没有内置 Agent 聊天”描述现行 v1.5.17，不再约束后续能力；迁移方案见[网页完整功能对齐设计](web-feature-parity.md)。真实本机项目保存与外部 MCP 继续保留。
+工作流、内置创作助手与原生媒体处理使用可选本机引擎。见[网页完整功能对齐设计](web-feature-parity.md)。基础画布及网页 MCP 保留独立的浏览器工作区。
 
 ## 产品行为
 
-用户用桌面 Chrome / Edge 打开网站，在「本地文件与 Agent」选择项目根目录。每次新建项目产生一个真实子目录，导入素材与生成结果随画布保存到其中。普通网页创作只需要浏览器；需要 Agent 时在页面选择客户端，复制对应安装指令，由具有本机命令执行能力的 Agent 完成准备与配置。安装一次后，加载 MCP 工具、点击 Agent 给出的连接链接，再在网页确认连接。没有注册、登录、积分、内置 Agent 聊天或云端项目数据库，模型服务保留 LikeAI。
+用户在桌面 Chrome 或 Edge 中进入「本机项目文件夹」选择根目录。新建项目后，导入素材与生成结果随画布写入对应子目录。外部 Agent 使用 qisitv-web 与当前浏览器配对。首次安装需有能力在本机执行命令，之后通过 Agent 给出的配对链接确认连接。使用画布无需注册，付费模型由单独配置的服务结算。
 
 以下章节记录 v1 浏览器模式：浏览器是这些尚未迁移项目的唯一写入者。2.0 引擎模式使用另一套明确的 v2 权威合同：同一本机引擎提交所有 UI、助手、工作流和 MCP 操作，通过事务 outbox 原子导出项目目录。旧目录经显式校验迁移后标记 engineAuthority，旧网页拒绝回写，不会双写或自动合并两份工作区。具体实现见 `backend/internal/projectfolder` 和[完整功能对齐设计](web-feature-parity.md)。
 
@@ -14,17 +14,26 @@
 
 ```text
 qisiTV 项目/
-└── 项目名称-项目ID/
-    ├── project.qisitv.json
-    ├── references/
-    ├── images/
-    ├── videos/
-    ├── audio/
-    ├── exports/
-    └── .qisitv/
-        ├── revision-1.json
-        └── revision-2.json
+└── 我的广告片-项目ID/
+    ├── project-group.qisitv.json
+    └── canvases/
+        ├── 分镜-画布ID/
+        │   ├── project.qisitv.json
+        │   ├── references/
+        │   ├── images/
+        │   ├── videos/
+        │   ├── audio/
+        │   ├── exports/
+        │   └── .qisitv/
+        │       ├── revision-1.json
+        │       └── tasks/
+        └── 成片-画布ID/
+            └── project.qisitv.json
 ```
+
+新版按 `folderId` 保存项目归属。项目级清单和画布清单分别校验修订号。旧版未分组的画布继续使用顶层目录，旧版 `workspaceProjectId` 的主画布可与 `canvases` 共存。已有绑定在改名和移动分组时保持路径稳定，显式备份按当前归属生成新目录。
+
+备份只接受源目录外的空目录，先写入未完成标记。逐个复制当前清单、历史修订、被引用媒体、应用导出文件和已合并的任务回执。按原摘要核对媒体，并在结束前复查画布与项目版本及回执。源目录变化时中止，保留原目录。引擎接管的项目另走引擎备份。视频与音频的预览使用文件快照，读取原件时分块核对 SHA-256，降低多画布启动的内存占用。
 
 项目清单的固定格式是 `format: "qisitv-project"`、`formatVersion: 1`，包含 `revision`、`project`、`media` 与可选 `drawings`、`deletedAt`。媒体索引由存储键映射到项目内相对路径、MIME、字节数、SHA-256 和媒体类型。文件以摘要命名，导入时复制到项目内，原始素材移动不会使副本断链。绘图原稿及其预览、渲染媒体也随项目保存。
 

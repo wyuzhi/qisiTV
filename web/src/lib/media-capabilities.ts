@@ -2,6 +2,7 @@ export type MediaControlSpec = {
     type?: string;
     enum?: Array<string | number | boolean>;
     labels?: Record<string, string>;
+    preview_urls?: Record<string, string>;
     min?: number;
     max?: number;
     step?: number;
@@ -21,13 +22,13 @@ export type MediaCapability = {
     controls?: Record<string, MediaControlSpec>;
 };
 
-export type MediaCapabilities = Partial<Record<"audio" | "upscale" | "video", MediaCapability>>;
+export type MediaCapabilities = Partial<Record<"image" | "audio" | "upscale" | "video", MediaCapability>>;
 
 const DEDICATED_AUDIO_TOOL_OPS = new Set(["stem_separation", "video_dubbing"]);
 const DEDICATED_VIDEO_TOOL_OPS = new Set(["subtitle_erase", "watermark_erase", "privacy_protect", "video_translation", "depth_capture"]);
 
 export function isDedicatedMediaToolCapability(capabilities?: MediaCapabilities): boolean {
-    if (!capabilities) return false;
+    if (!capabilities || capabilities.image) return false;
     const hasAudio = Boolean(capabilities.audio?.operations.length);
     const hasVideo = Boolean(capabilities.video?.operations.length);
     const hasUpscale = Boolean(capabilities.upscale);
@@ -40,12 +41,12 @@ export function isDedicatedMediaToolCapability(capabilities?: MediaCapabilities)
 export function sanitizeMediaCapabilities(value: unknown): MediaCapabilities | undefined {
     if (!value || typeof value !== "object" || Array.isArray(value)) return;
     const result: MediaCapabilities = {};
-    for (const kind of ["audio", "upscale", "video"] as const) {
+    for (const kind of ["image", "audio", "upscale", "video"] as const) {
         const raw = (value as Record<string, unknown>)[kind];
         if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
         const record = raw as Record<string, unknown>;
         const operations = stringList(record.operations);
-        const options = stringList(record.options);
+        const options = record.options === undefined || record.options === null ? [] : stringList(record.options);
         const refs = stringList(record.referenceKinds ?? record.reference_kinds);
         const maxOutputs = record.maxOutputs ?? record.max_outputs;
         const promptMaxChars = record.promptMaxChars ?? record.prompt_max_chars;
@@ -89,6 +90,18 @@ function sanitizeMediaControls(value: unknown): Record<string, MediaControlSpec>
                 }
             }
             if (Object.keys(labels).length) spec.labels = labels;
+        }
+        const rawPreviewUrls = record.preview_urls ?? record.previewUrls;
+        if (rawPreviewUrls && typeof rawPreviewUrls === "object" && !Array.isArray(rawPreviewUrls)) {
+            const previewUrls: Record<string, string> = {};
+            for (const [valKey, rawUrl] of Object.entries(rawPreviewUrls as Record<string, unknown>)) {
+                const voiceKey = valKey.trim();
+                const cleanUrl = typeof rawUrl === "string" ? rawUrl.trim() : "";
+                if (voiceKey && /^(https?:\/\/|\/v1\/)/i.test(cleanUrl)) {
+                    previewUrls[voiceKey] = cleanUrl;
+                }
+            }
+            if (Object.keys(previewUrls).length) spec.preview_urls = previewUrls;
         }
         if (typeof record.min === "number" && Number.isFinite(record.min)) spec.min = record.min;
         if (typeof record.max === "number" && Number.isFinite(record.max)) spec.max = record.max;

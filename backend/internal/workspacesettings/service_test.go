@@ -1,6 +1,7 @@
 package workspacesettings
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -49,8 +50,6 @@ func TestServiceDefaultsPatchReloadAndBroadcast(t *testing.T) {
 		CanvasWheelBehavior:       stringPtr("zoom"),
 		CanvasAgentFollow:         boolPtr(false),
 		CanvasMediaPerformance:    stringPtr("performance"),
-		ImageReversePrompt:        stringPtr("custom image reverse"),
-		VideoReversePrompt:        stringPtr("custom video reverse"),
 	})
 	if err != nil {
 		t.Fatalf("Update() err = %v", err)
@@ -269,5 +268,48 @@ func TestServiceRejectsInvalidEnumValues(t *testing.T) {
 	}
 	if (FullUpdate{LocalWhisperBaseURL: stringPtr("")}).RequiresApproval() {
 		t.Fatal("clearing localWhisperBaseUrl should not require approval")
+	}
+}
+
+func TestServiceIgnoresLegacyReversePromptFieldsOnDisk(t *testing.T) {
+	dataDir := t.TempDir()
+	raw := `{"revision":2,"preferences":{"theme":"light","taskCompletionSound":true,"taskCompletionSoundPreset":"glass","taskCompletionSoundVolume":70,"videoDefaultAudio":"on","canvasShowConnections":true,"canvasWheelBehavior":"zoom","canvasAgentFollow":true,"canvasMediaPerformance":"auto","imageReversePrompt":"legacy image","videoReversePrompt":"legacy video"}}`
+	if err := os.WriteFile(filepath.Join(dataDir, PreferencesFileName), []byte(raw), 0o600); err != nil {
+		t.Fatalf("write legacy prefs: %v", err)
+	}
+	svc := NewService(dataDir)
+	snap, err := svc.Get()
+	if err != nil {
+		t.Fatalf("Get() with legacy fields err = %v", err)
+	}
+	if snap.Revision != 2 || snap.Preferences.Theme != "light" || snap.Preferences.VideoDefaultAudio != "on" || snap.Preferences.TaskWorkerConcurrency != DefaultTaskWorkerConcurrency {
+		t.Fatalf("unexpected snapshot loaded from legacy prefs: %+v", snap)
+	}
+}
+
+func TestServiceTaskWorkerConcurrencyValidationAndPersistence(t *testing.T) {
+	dataDir := t.TempDir()
+	svc := NewService(dataDir)
+	if got := svc.TaskWorkerConcurrency(); got != DefaultTaskWorkerConcurrency {
+		t.Fatalf("default TaskWorkerConcurrency = %d, want %d", got, DefaultTaskWorkerConcurrency)
+	}
+	for _, invalid := range []int{-5, 0, 101, 999} {
+		v := invalid
+		if _, err := svc.Update(Patch{TaskWorkerConcurrency: &v}); !errors.Is(err, ErrValidation) {
+			t.Fatalf("expected ErrValidation for %d, got %v", invalid, err)
+		}
+	}
+	v50 := 50
+	snap, err := svc.Update(Patch{TaskWorkerConcurrency: &v50})
+	if err != nil {
+		t.Fatalf("update TaskWorkerConcurrency=50 failed: %v", err)
+	}
+	if snap.Preferences.TaskWorkerConcurrency != 50 || svc.TaskWorkerConcurrency() != 50 {
+		t.Fatalf("persisted TaskWorkerConcurrency = %d / %d, want 50", snap.Preferences.TaskWorkerConcurrency, svc.TaskWorkerConcurrency())
+	}
+	// Reloading from disk keeps persisted value.
+	reloaded := NewService(dataDir)
+	if got := reloaded.TaskWorkerConcurrency(); got != 50 {
+		t.Fatalf("reloaded TaskWorkerConcurrency = %d, want 50", got)
 	}
 }

@@ -1,3 +1,4 @@
+import { isWebsiteWorkspace } from "@/services/browser-workspace";
 import { bootstrapDesktopRuntime } from "@/services/desktop-runtime";
 import { hydrateSecondaryDesktopWindowMeta } from "@/services/desktop-window";
 import { appPathname } from "@/lib/app-routing";
@@ -20,19 +21,25 @@ import {
 
 export async function ensureWorkspaceStorageHydrated(options?: { retry?: boolean }): Promise<WorkspaceBootstrapPayload> {
     await bootstrapDesktopRuntime(options?.retry ? { retry: true } : undefined);
-    await hydrateSecondaryDesktopWindowMeta().catch(() => null);
+    if (!isWebsiteWorkspace()) await hydrateSecondaryDesktopWindowMeta().catch(() => null);
     const payload = await getWorkspaceBootstrap();
     // Store modules automatically hydrate on import. Select this document's
     // durable workspace before they can read another window's last scope.
     setWorkspaceStorageScope(payload.workspace.id);
     promoteStartupDiagnosticsScope(payload.user?.id || payload.workspace.id);
-    const [{ useCanvasStore }, { hydrateLocalCanvasProjectsFromBackend }] = await Promise.all([
+    const [{ useCanvasStore }, { hydrateLocalCanvasProjectsFromBackend }, { hydrateCanvasLibraryFolders }] = await Promise.all([
         import("@/stores/canvas/use-canvas-store"),
         import("@/services/local-workspace-repository"),
+        import("@/lib/canvas/canvas-folder-storage"),
     ]);
     // 浏览器缓存晚于后端读入完成时，会用旧连接数组盖掉刚合并的画布。
     await useCanvasStore.persist.rehydrate();
-    if (!isEmbeddedRuntime()) await hydrateLocalCanvasProjectsFromBackend();
+    if (!isEmbeddedRuntime()) {
+        await Promise.all([
+            hydrateLocalCanvasProjectsFromBackend(),
+            hydrateCanvasLibraryFolders().catch(() => undefined),
+        ]);
+    }
     clearWorkspaceStartupFailure();
     return payload;
 }

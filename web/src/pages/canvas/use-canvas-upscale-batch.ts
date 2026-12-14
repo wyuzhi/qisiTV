@@ -6,6 +6,7 @@ import { useConfigStore } from "@/stores/use-config-store";
 import { CanvasNodeType, type CanvasNodeData, type CanvasConnection } from "@/types/canvas";
 import { createDefaultUpscaleSettings, deriveUpscaleBatchState, getUpscaleInputNodes, getUpscaleOutputPosition, upscaleParamsForNode, upscaleSourceKey, isUpscaleChannel, isUpscaleItemSettled, type CanvasUpscaleBatchItem, type CanvasUpscaleQuote } from "@/lib/canvas/canvas-upscale";
 import { fitNodeSize } from "@/lib/canvas/canvas-node-size";
+import { isLocalRequestLimit } from "@/lib/canvas/canvas-ai-upscale-task";
 import { canCanvasNodeAcceptGenerationTask } from "@/lib/canvas/canvas-generation-task-identity";
 import { isRegenerateAllowed, submissionUnknownTaskOutcome } from "@/lib/task-outcome";
 import { mediaResultMetadata } from "@/lib/canvas/canvas-node-semantics";
@@ -203,6 +204,17 @@ export function useCanvasUpscaleBatch({ pageUi, projectId, nodes, nodesRef, conn
                 Object.assign(item, values);
                 patch(nodes => nodes.map(n => n.id === processor.id && n.metadata?.upscaleBatch?.id === batchId ? { ...n, metadata: { ...n.metadata, upscaleBatch: { ...n.metadata.upscaleBatch, items: n.metadata.upscaleBatch.items.map(i => i.outputNodeId === item.outputNodeId ? { ...i, ...values } : i) } } } : n));
             };
+            const reject = (item: CanvasUpscaleBatchItem, error: string) => {
+                update(item, { status: "rejected", error });
+                patch(nodes => nodes.map(node => {
+                    if (node.id !== item.outputNodeId || node.metadata?.taskId || node.metadata?.taskClientOperationId !== item.clientOperationId) return node;
+                    return { ...node, metadata: {
+                        ...node.metadata, status: "error", taskOutcome: undefined, taskStatus: undefined, processingLabel: undefined,
+                        generationSubmissionState: "rejected", errorDetails: error,
+                    } };
+                }));
+            };
+            let throttled = "";
             for (const original of batch.items) {
                 if (original.detachedResult) continue;
                 const item = { ...original };
@@ -247,14 +259,18 @@ export function useCanvasUpscaleBatch({ pageUi, projectId, nodes, nodesRef, conn
                     }
                     continue;
                 }
-                if (!item.params) { update(item, { status: "rejected", error: "缺少已冻结的提交参数，请重新配置新批次" }); continue; }
+                if (throttled || !item.params) {
+                    reject(item, throttled || "缺少已冻结的提交参数，请重新配置新批次");
+                    await save();
+                    continue;
+                }
                 if (!item.quotedAt || Date.now() - item.quotedAt > 60_000) {
-                    update(item, { status: "rejected", error: "费用预估已过期，请重新获取报价" });
+                    reject(item, "费用预估已过期，请重新获取报价");
                     await save();
                     continue;
                 }
                 if (!useConfigStore.getState().config.channels.some(channel => channel.id === item.params?.channelId && isUpscaleChannel(channel))) {
-                    update(item, { status: "rejected", error: "请先配置所选超清服务的凭据" });
+                    reject(item, "请先配置所选超清服务的凭据");
                     await save();
                     continue;
                 }
@@ -272,8 +288,15 @@ export function useCanvasUpscaleBatch({ pageUi, projectId, nodes, nodesRef, conn
                         bindTask?.(task, item.outputNodeId); observeTask(task, item.outputNodeId);
                     }
                 } catch (cause) {
-                    assertCurrent(); update(item, { status: "unknown", error: cause instanceof Error ? cause.message : "提交回执待确认" });
-                    patch(nodes => nodes.map(n => n.id === item.outputNodeId && canCanvasNodeAcceptGenerationTask(n, { id: item.clientOperationId, clientOperationId: item.clientOperationId }) ? { ...n, metadata: { ...n.metadata, taskOutcome: submissionUnknownTaskOutcome(), errorDetails: "提交状态待确认，请查询原任务，暂勿重复提交" } } : n));
+                    assertCurrent();
+                    if (isLocalRequestLimit(cause)) {
+                        throttled = `本机限流，尚未提交。请稍后在超分节点重试未提交项。${cause instanceof Error ? cause.message : ""}`;
+                        reject(item, throttled);
+                        await save();
+                        continue;
+                    }
+                    update(item, { status: "unknown", error: cause instanceof Error ? cause.message : "提交回执待确认" });
+                    patch(nodes => nodes.map(n => n.id === item.outputNodeId && canCanvasNodeAcceptGenerationTask(n, { id: item.clientOperationId, clientOperationId: item.clientOperationId }) ? { ...n, metadata: { ...n.metadata, generationSubmissionState: "unknown", taskOutcome: submissionUnknownTaskOutcome(), errorDetails: "提交状态待确认，请查询原任务，暂勿重复提交" } } : n));
                 }
                 await save();
             }

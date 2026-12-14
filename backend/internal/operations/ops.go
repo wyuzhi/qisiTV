@@ -42,6 +42,7 @@ func RegisterDefaultOps(r *Registry) {
 	registerSkillPublishingOps(r)
 	registerWebSearchOps(r)
 	registerWorkspaceSettingsOps(r)
+	registerStorageCleanupOps(r)
 	registerLocalMountOps(r)
 	registerEcosystemOps(r)
 	registerProjectSearchOps(r)
@@ -258,7 +259,7 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 		meta := dependencyMetadata(node)
 		prompt := effectiveGenerationPrompt(meta)
 		paramsMap := map[string]string{}
-		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seedreamOptimize", "seedreamOutputFormat", "seedreamWatermark", "seconds", "vquality", "generateAudio", "watermark", "returnLastFrame", "videoWebSearch", "videoScenePreset", "audioVoice", "audioFormat", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
+		for _, key := range []string{"size", "quality", "count", "transparentBackground", "seedreamMode", "seedreamOptimize", "seedreamOutputFormat", "seedreamWatermark", "seconds", "vquality", "generateAudio", "watermark", "returnLastFrame", "videoWebSearch", "videoScenePreset", "videoEditOperation", "videoTranslationTargetLanguage", "videoTranslationDialogueEnhancement", "audioVoice", "audioEmotion", "audioFormat", "audioSampleRate", "audioOperation", "audioSpeed", "audioPitch", "audioVolume", "audioInstructions", "audioRefText", "audioLanguage", "videoStartFrameNodeId", "videoEndFrameNodeId", "videoMiddleFrameNodeId"} {
 			if v, ok := meta[key]; ok && v != nil && fmt.Sprint(v) != "" {
 				text := fmt.Sprint(v)
 				if key == "videoScenePreset" {
@@ -354,6 +355,9 @@ func opCanvasGenerationPropose(ctx *Context, params json.RawMessage) (any, error
 			if !included[id] {
 				return nil, InvalidArg("production_target_missing", "首批素材必须包含在整片制作计划中")
 			}
+		}
+		if err := validateProposedProductionNodesInTx(ctx.DB(), ctx.UserID, owned, seen, targets, args.Regenerate); err != nil {
+			return nil, err
 		}
 		proposedTargets = targets
 		productionEstimate := EstimateGenerationCost(ctx.Domain, estimateGenerationTargets(owned, targets))
@@ -620,30 +624,6 @@ func opAssetGet(ctx *Context, params json.RawMessage) (any, error) {
 		return nil, AsError(err)
 	}
 	return map[string]any{"assetId": args.AssetID, "asset": sanitizeForClient(asset)}, nil
-}
-
-func opTaskGet(ctx *Context, params json.RawMessage) (any, error) {
-	var args struct {
-		TaskID string `json:"taskId"`
-	}
-	if err := decodeParams(params, &args); err != nil {
-		return nil, err
-	}
-	if strings.TrimSpace(args.TaskID) == "" {
-		return nil, InvalidArg("invalid_params", "taskId 必填")
-	}
-	task, err := ctx.Domain.Task(ctx.UserID, args.TaskID)
-	if err != nil {
-		return nil, mapDomainError(err)
-	}
-	if task == nil {
-		return nil, NotFound("task_not_found", "任务不存在")
-	}
-	return map[string]any{
-		"taskId": task.ID, "type": task.Type, "status": task.Status, "progress": task.Progress,
-		"outputs": task.Outputs, "resultState": task.ResultState, "delivery": task.Delivery,
-		"createdAt": task.CreatedAt, "updatedAt": task.UpdatedAt,
-	}, nil
 }
 
 func canvasRevision(doc map[string]any) int64 {

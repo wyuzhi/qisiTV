@@ -99,6 +99,9 @@ func ExtensionFromMimeType(mimeType string) string {
 	if strings.Contains(mimeType, "aac") {
 		return "aac"
 	}
+	if strings.Contains(mimeType, "pcm") {
+		return "pcm"
+	}
 	return "bin"
 }
 

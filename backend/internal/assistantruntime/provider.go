@@ -29,6 +29,9 @@ func ResolveProvider(resolve func() (assistant.Provider, error)) (assistant.Prov
 	if rawModalities := strings.TrimSpace(os.Getenv("BEEFTV_AGENT_INPUT_MODALITIES")); rawModalities != "" {
 		override.InputModalities = normalizeEnvInputModalities(rawModalities)
 	}
+	if rawEfforts := strings.TrimSpace(os.Getenv("BEEFTV_AGENT_REASONING_EFFORTS")); rawEfforts != "" {
+		override.ReasoningEfforts = normalizeEnvReasoningEfforts(rawEfforts)
+	}
 	if override.BaseURL != "" && override.APIKey != "" && override.Model != "" {
 		if override.Protocol == "" {
 			override.Protocol = "chat-completion"
@@ -78,6 +81,30 @@ func normalizeEnvInputModalities(raw string) []string {
 			}
 			seen[val] = struct{}{}
 			out = append(out, val)
+		}
+	}
+	return out
+}
+
+func normalizeEnvReasoningEfforts(raw string) []string {
+	canonical := []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+	present := make(map[string]bool, len(canonical))
+	for _, item := range strings.Split(raw, ",") {
+		val := strings.ToLower(strings.TrimSpace(item))
+		switch val {
+		case "off", "disabled", "none":
+			present["none"] = true
+		case "minimal", "low", "medium", "high", "xhigh", "max":
+			present[val] = true
+		}
+	}
+	if len(present) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(present))
+	for _, effort := range canonical {
+		if present[effort] {
+			out = append(out, effort)
 		}
 	}
 	return out

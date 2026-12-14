@@ -1,4 +1,10 @@
 import type { ModelProtocol } from "@/lib/model-protocols";
+import {
+    ASSISTANT_THINKING_LEVELS,
+    normalizeAssistantThinkingLevels,
+    type AssistantModelInfo,
+    type AssistantThinkingLevel,
+} from "@/services/api/agent-assistant-types";
 import { decodeChannelModel, encodeChannelModel, modelOptionsFromChannels, normalizeModelOptionValue, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
 
 /**
@@ -91,4 +97,34 @@ export function normalizeAssistantModel(config: AiConfig, value: unknown): strin
 /** 助手实际使用的模型：未单独选择时跟随默认文本模型。 */
 export function resolveAssistantModel(config: AiConfig): string {
     return normalizeAssistantModel(config, config.assistantModel || config.textModel);
+}
+
+/**
+ * 当前助手模型实际支持的思考档位：
+ * 1. 优先采用运行中宿主从 Pi SDK 读回的真实档位（需与当前选中模型一致）；
+ * 2. 宿主尚未就绪或刚切模型时，回退到服务端 /v1/models 下发并落盘的 reasoningEfforts；
+ * 3. 均未声明时（如未返回档位的第三方 BYOK 渠道），保留默认五档供用户调节。
+ */
+export function resolveAssistantSupportedThinkingLevels(
+    config: AiConfig,
+    selectedModel: string,
+    hostModel?: AssistantModelInfo | null,
+): AssistantThinkingLevel[] {
+    const decoded = decodeChannelModel(selectedModel);
+    const channel = decoded ? config.channels.find((item) => item.id === decoded.channelId) : undefined;
+    const aliasedModel = decoded ? (channel?.modelAliases?.[decoded.model]?.trim() || decoded.model) : "";
+    const hostMatchesSelected = Boolean(
+        hostModel?.supportedThinkingLevels?.length && (
+            !decoded ||
+            (hostModel.channelId === decoded.channelId && hostModel.id === aliasedModel)
+        ),
+    );
+    if (hostMatchesSelected) {
+        const fromHost = normalizeAssistantThinkingLevels(hostModel?.supportedThinkingLevels);
+        if (fromHost.length > 0) return fromHost;
+    }
+    const profile = channel?.modelProfiles?.find((item) => item.model.trim() === aliasedModel || (decoded && item.model.trim() === decoded.model));
+    const fromCatalog = normalizeAssistantThinkingLevels(profile?.reasoningEfforts);
+    if (fromCatalog.length > 0) return fromCatalog;
+    return [...ASSISTANT_THINKING_LEVELS];
 }

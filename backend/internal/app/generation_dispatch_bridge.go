@@ -48,21 +48,8 @@ func restoreBeefTVSeedanceAudioControl(ctx context.Context, config providerConfi
 func queryProtocolAdapterVideoTask(ctx context.Context, input canvasGenerationInput, adapter protocol.Adapter, taskID string) (map[string]interface{}, string, error) {
 	return generation.QueryProtocolAdapterVideoTask(ctx, input, adapter, taskID)
 }
-func validateGenerationInterface(mode string, interfaceType string) error {
-	return generation.ValidateGenerationInterface(mode, interfaceType)
-}
 func validateGenerationInterfaceWithRegistry(registry *protocol.Registry, mode string, interfaceType string) error {
 	return generation.ValidateGenerationInterfaceWithRegistry(registry, mode, interfaceType)
-}
-func defaultVideoPollPolicy() videoPollPolicy { return generation.DefaultVideoPollPolicy() }
-func runVideoPollLoop(ctx context.Context, taskID string, policy videoPollPolicy, query func(context.Context) (videoPollOutcome, error)) (map[string]interface{}, error) {
-	return generation.RunVideoPollLoop(ctx, taskID, policy, query)
-}
-func runVideoDownload(ctx context.Context, taskID string, policy videoPollPolicy, download func(context.Context) ([]byte, string, error)) ([]byte, string, error) {
-	return generation.RunVideoDownload(ctx, taskID, policy, download)
-}
-func retryableVideoPollError(ctx context.Context, err error) (bool, bool) {
-	return generation.RetryableVideoPollError(ctx, err)
 }
 func isBeefTVVideoConfig(ctx context.Context, config providerConfig) bool {
 	return generation.IsBeefTVVideoConfig(ctx, config)
@@ -70,8 +57,7 @@ func isBeefTVVideoConfig(ctx context.Context, config providerConfig) bool {
 func isBeefTVSeedancePreuploadConfig(ctx context.Context, config providerConfig) bool {
 	return generation.IsBeefTVSeedancePreuploadConfig(ctx, config)
 }
-func isArkPlanVideoConfig(config providerConfig) bool { return generation.IsArkPlanVideoConfig(config) }
-func parseBool(value string, fallback bool) bool      { return generation.ParseBool(value, fallback) }
+func parseBool(value string, fallback bool) bool { return generation.ParseBool(value, fallback) }
 func sleepContext(ctx context.Context, duration time.Duration) error {
 	return generation.SleepContext(ctx, duration)
 }

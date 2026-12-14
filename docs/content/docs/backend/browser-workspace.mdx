@@ -6,31 +6,39 @@ title: 网站版、本地项目文件夹与 Agent
 
 同一个项目目录请只在一个浏览器中编辑。跨浏览器或不同网站来源的同时写入不受同一把浏览器锁保护；切换浏览器前先等待保存完成并关闭旧页面。
 
-打开 [qisiTV 起司 TV](https://cheeser.link/qisitv/)，使用桌面 Chrome 或 Edge，进入「本地文件与 Agent」。先选择电脑上的项目根目录；以后每个项目都会有自己的真实子文件夹，画布与素材自动写入。普通创作不需要注册、登录或启动本地程序。需要 Agent 操作画布时，在页面选择自己使用的客户端，把对应安装指令交给能在本机执行命令的 Agent。
+打开 [qisiTV 起司 TV](https://cheeser.link/qisitv/) 即可新建画布，无需登录或下载程序。未选目录时，画布是当前浏览器内的草稿。要长期保存，请使用桌面版 Chrome 或 Edge，打开侧栏「本机项目文件夹」。需要外部 Agent 时，在同一页选择客户端并复制安装指令。
 
-## 先设置保存位置
+## 把画布存到电脑上
 
 1. 在电脑创建一个专门的目录，例如「qisiTV 项目」。
-2. 网站进入「本地文件与 Agent」，点击「选择项目文件夹」，选择这个根目录并允许读写。
+2. 在侧栏打开「本机项目文件夹」，点击「选择项目文件夹」，选择这个根目录并允许读写。
 3. 打开项目列表，新建项目。导入参考素材、添加节点和连线后，等待画布顶部显示「已写入项目文件夹」再关闭网页。
-4. 需要生成时，在「模型配置」填写自己的 LikeAI API Key、拉取模型，再选择模型和参考素材。
+4. 如需生成，在「模型配置」连接自己的 qisi API 或支持 HTTPS 的 LikeAI 服务。明文 HTTP 测试线路已暂停，已有任务保留编号。不要用另一条线路的密钥查询旧订单。
 
-根目录中的项目结构如下。目录名称包含项目名称与 ID；在画布中改名不会移动已经创建的目录。
+新建项目时，每个项目有一个目录。项目中的画布及其素材分开保存。目录名包含标题与 ID，重命名或调整归属不会自动移动原文件。
+
+![在新浏览器打开备份后，项目中的两张画布都已恢复](/images/qisitv-browser-groups.png)
 
 ```text
 qisiTV 项目/
 └── 我的广告片-项目ID/
-    ├── project.qisitv.json
-    ├── references/
-    ├── images/
-    ├── videos/
-    ├── audio/
-    ├── exports/
-    └── .qisitv/
-        └── revision-1.json
+    ├── project-group.qisitv.json
+    └── canvases/
+        ├── 分镜-画布ID/
+        │   ├── project.qisitv.json
+        │   ├── references/
+        │   ├── images/
+        │   ├── videos/
+        │   ├── audio/
+        │   ├── exports/
+        │   └── .qisitv/
+        │       ├── revision-1.json
+        │       └── tasks/
+        └── 成片-画布ID/
+            └── project.qisitv.json
 ```
 
-`project.qisitv.json` 保存画布、节点、连线、修订号和媒体索引；`references` 保存导入素材的副本，`images`、`videos`、`audio` 存放生成媒体，`exports` 保存通过应用导出的文件，`.qisitv` 保存之前的项目修订。媒体采用内容摘要作为文件名并保留扩展名，可以直接在 Finder 或文件管理器中查看。不要单独移动、改名或替换项目内的媒体文件；恢复时会检查文件大小与摘要。
+`project-group.qisitv.json` 保存项目名称、封面和分组信息。`project.qisitv.json` 保存画布、节点、连线、修订号和媒体索引；`references` 保存导入素材的副本，`images`、`videos`、`audio` 存放生成媒体，`exports` 保存通过应用导出的文件，`.qisitv` 保存之前的项目修订。媒体采用内容摘要作为文件名并保留扩展名，可以直接在 Finder 或文件管理器中查看。不要单独移动、改名或替换项目内的媒体文件；读取时检查文件大小，视频和音频按需加载，取用原件或备份时核验摘要。
 
 磁盘文件夹是正式保存位置。IndexedDB 仍用于目录授权句柄、媒体缓存、模型配置及生成任务状态，但它不再是已保存项目的唯一副本。API Key、连接令牌不写入项目文件；复制项目不会复制这些配置。
 
@@ -44,7 +52,19 @@ qisiTV 项目/
 
 之前只存在当前浏览器中的草稿会按标题列出。为需要长期保存的草稿逐个点「保存到当前目录」。此后新建的画布会自动写入当前根目录。切换根目录会打开目标目录里的项目；要查看之前已落盘的项目，重新打开其原目录。若某个项目损坏或正在迁移到本机引擎，页面会列出受影响的项目及原因，其他健康项目仍可打开。保存时程序先写媒体，再写项目文档；媒体缺失、远程结果尚未下载或磁盘写入失败时会提示原因。
 
-生成中的任务状态与 LikeAI 配置仍有浏览器缓存依赖。搬动项目、清理网站数据或换浏览器前，先等任务结束并确认结果已写入文件夹；新浏览器需重新填写 Key。同一根目录内如果有两个相同项目 ID 的复制品，读取会被拒绝。
+当前目录中的任务回执可帮助定位原订单。换浏览器后需重新配置同一服务与账号，旧任务还可能需要手动指定渠道。取回原结果无需再次提交生成。服务端未保留的结果无法从回执还原，搬迁前请先确认成片已写入目录。若目录内存在相同 ID 的画布副本或同一素材编号指向不同内容，页面会列出冲突项。将重复副本移出根目录，重新打开原目录即可。
+
+### 整个项目库换电脑
+
+1. 等画布保存完成，确认需要的浏览器草稿都已存入目录。关闭其他正在编辑这些项目的页面。
+2. 在「本机项目文件夹」点「备份到新文件夹」，在原目录以外选择一个空文件夹，保持网页打开。备份按当前分组整理，兼容旧版平铺目录。成功后仍继续使用原目录。
+3. 将整个备份复制到新电脑，保留隐藏的 `.qisitv` 文件夹。在新电脑选择备份根目录，检查项目、素材和任务。确认无误后再处理旧目录。
+
+备份包含已落盘的画布、历史修订、已归档和已删除的画布、它们引用的媒体、任务回执及应用导出文件，可能有私密内容。删除记录仍保持删除状态。浏览器草稿、模型密钥、登录凭据、浏览器专属历史和本机引擎数据库需分别处理。进度中断后，保留原件并改用另一个空文件夹重新备份。应用会拒绝打开标记为未完成的备份。
+
+### qisi API 视频费用
+
+连接支持视频报价的 qisi API 后，检查确认框中的模型、规格、参考素材和本次金额。取消确认不会提交订单。提交后若网络中断，先在任务中心取回原结果。查询暂停、服务方已完成但下载失败、生成失败属于不同状态，前两种情况请保留原任务。如需查账，请提供订单编号，切勿提供 API Key、完整下载链接或个人收款资料。
 
 ### 导入画布备份
 
@@ -54,7 +74,7 @@ qisiTV 项目/
 
 ## 让你的 Agent 操作同一个画布
 
-页面提供 Codex、WorkBuddy、Claude Desktop、Claude Code、OpenClaw、Hermes、CodeBuddy、Cursor、VS Code 和通用 MCP 十个入口。主流程都是安装一次、让 Agent 提供连接链接、网页确认连接。无需手选系统包或另外保留服务终端。
+页面提供 Codex、WorkBuddy、Claude Desktop、Claude Code、OpenClaw、Hermes、Antigravity、CodeBuddy、Cursor、VS Code 和通用 MCP 十一个入口。主流程都是安装一次、让 Agent 提供连接链接、网页确认连接。无需手选系统包或另外保留服务终端。
 
 **Agent、连接器和浏览器必须运行在同一台电脑上。** 远程服务器上的 OpenClaw / Hermes、云端 Agent、SSH 或容器中的进程不能直接使用这台电脑的回环服务。Claude 网页版不支持本方案的本机 stdio MCP；请选择 Claude Desktop 或在本机运行的 Claude Code。VS Code 远程开发时须使用本机用户配置。
 
@@ -97,6 +117,7 @@ Claude Desktop 的普通聊天若没有本机命令执行能力，不能自行�
 | Claude Code | `claude mcp add --transport stdio --scope user qisitv-web -- PREPARED_COMMAND mcp`；用 `claude mcp get qisitv-web` 核对。 |
 | OpenClaw | `openclaw mcp add qisitv-web --command PREPARED_COMMAND --arg mcp`；用 `openclaw mcp doctor qisitv-web --probe` 检查。配置为 `~/.openclaw/openclaw.json` 的 `mcp.servers.qisitv-web`。 |
 | Hermes Agent | `hermes mcp add qisitv-web --command PREPARED_COMMAND --args mcp`，`--args` 放最后；配置为 `~/.hermes/config.yaml` 的 `mcp_servers.qisitv-web`，新会话或 `/reload-mcp` 加载。 |
+| Antigravity | 使用 [Antigravity CLI](https://antigravity.google/docs/cli/mcp/) 执行 `agy mcp add qisitv-web -- "PREPARED_COMMAND" mcp`，路径需替换为实际输出。用 `agy mcp list` 或会话内 `/mcp` 确认。 |
 | CodeBuddy | **CLI**：`codebuddy mcp add --scope user qisitv-web -- PREPARED_COMMAND mcp`，再 `codebuddy mcp get qisitv-web`。**IDE**：设置 → MCP → Add MCP，合并 `mcpServers.qisitv-web`，使用 `type: "stdio"`、`command`、`args`；不假设 IDE 与 CLI 共享配置。 |
 | Cursor | 在本机 `~/.cursor/mcp.json` 合并 `mcpServers.qisitv-web`，使用 `type: "stdio"`、`command`、`args`；在 MCP 设置确认启用。项目专用配置为 `.cursor/mcp.json`。 |
 | VS Code | 命令面板执行 `MCP: Open User Configuration`，在本机用户 `mcp.json` 合并 `servers.qisitv-web`，使用 `type: "stdio"`、`command`、`args`；通过 `MCP: List Servers` 启动并确认信任。其根键是 `servers`。 |

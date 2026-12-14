@@ -1,6 +1,6 @@
 import { AxiosError } from "axios";
 import type { CanonicalPlanOptions } from "../../src/lib/timeline/timeline-canonical-plan";
-import type { TimelineProject } from "../../src/types/timeline";
+import type { SrtEntry, TimelineProject, TimelineSubtitleOutputStyle } from "../../src/types/timeline";
 import type { TimelineRenderSource } from "../../src/lib/timeline/timeline-to-ffmpeg";
 
 // Fault injection at the encoder/task boundary; the mounted React handlers remain real.
@@ -8,6 +8,7 @@ export const receipt = {
     local: [] as TimelineRenderSource[][],
     remote: [] as Array<{ projectId?: string; timeline: TimelineProject; options?: CanonicalPlanOptions; clientOperationId?: string }>,
     saved: [] as TimelineProject[],
+    savedSubtitles: [] as Array<{ nodeId: string; entries: SrtEntry[]; style?: TimelineSubtitleOutputStyle }>,
     createdResources: [] as Array<{ resourceId: string; title: string; durationMs?: number; width?: number; height?: number }>,
     downloads: 0, created: 0, aborted: 0, cancelledTasks: [] as string[],
     failLocal: () => {}, disconnectRemote: () => {}, resolveRemote: (_resourceId?: string) => {},

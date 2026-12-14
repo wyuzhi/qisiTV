@@ -161,6 +161,7 @@ export async function executeImageGeneration({
             failedPromptFingerprint: undefined,
             failedInputFingerprint: undefined,
             generatedFromNodeId: nodeId,
+            skipAutoAssetLibrary: undefined,
         }),
     };
     const childNodes: CanvasNodeData[] = childIds.map((id, index) => ({
@@ -187,6 +188,7 @@ export async function executeImageGeneration({
             failedPromptFingerprint: undefined,
             failedInputFingerprint: undefined,
             generatedFromNodeId: nodeId,
+            skipAutoAssetLibrary: undefined,
         }),
     }));
     const connectsSelf = !isExistingImageNode || referenceImages.some((img) => img.id === nodeId);

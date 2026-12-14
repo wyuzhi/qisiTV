@@ -64,7 +64,6 @@ export function createFFmpegSession(options: { spawn?: FFmpegSpawn } = {}) {
     let seq = 0;
     let inflight: { item: QueuedLease; ffmpeg: FFmpegInstance | null } | null = null;
     const queue: QueuedLease[] = [];
-    let pumping = false;
     let disposed = false;
 
     function detachAbort(item: QueuedLease) {
@@ -163,9 +162,11 @@ export function createFFmpegSession(options: { spawn?: FFmpegSpawn } = {}) {
                 }
                 if (inflight?.item === item) {
                     if (inflight.ffmpeg) terminateWorker(inflight.ffmpeg);
-                    // Loading can outlive cancellation. Reject the caller now;
-                    // pump still owns and destroys any worker arriving later.
+                    // An unresolved spawn / source read must not hold the queue.
+                    // The detached owner alone is responsible for any late worker.
+                    inflight = null;
                     finishReject(item, abortError(signal));
+                    void pump();
                 }
             };
             item.abortListener = abortListener;
@@ -176,45 +177,31 @@ export function createFFmpegSession(options: { spawn?: FFmpegSpawn } = {}) {
     }
 
     async function pump() {
-        if (pumping) return;
-        pumping = true;
+        if (disposed || inflight || !queue.length) return;
+        const item = queue.shift()!;
+        const owner: { item: QueuedLease; ffmpeg: FFmpegInstance | null } = { item, ffmpeg: null };
+        inflight = owner;
         try {
-            while (queue.length) {
-                const item = queue.shift()!;
-                if (item.signal?.aborted) {
-                    finishReject(item, abortError(item.signal));
-                    continue;
-                }
-                inflight = { item, ffmpeg: null };
-                let ffmpeg: FFmpegInstance | undefined;
-                try {
-                    ffmpeg = await takeWorker(item.onProgress);
-                    inflight.ffmpeg = ffmpeg;
-                    if (disposed || item.settled || item.signal?.aborted) {
-                        terminateWorker(ffmpeg);
-                        finishReject(item, abortError(item.signal));
-                        continue;
-                    }
-                    const result = await item.work({ ffmpeg, filePrefix: `s${++seq}_` });
-                    if (disposed || item.signal?.aborted) {
-                        terminateWorker(ffmpeg);
-                        finishReject(item, abortError(item.signal));
-                    } else {
-                        parkWorker(ffmpeg);
-                        finishResolve(item, result);
-                    }
-                } catch (error) {
-                    if (ffmpeg) {
-                        terminateWorker(ffmpeg);
-                    }
-                    finishReject(item, isAbortLike(error, item.signal) ? abortError(item.signal) : error);
-                } finally {
-                    inflight = null;
-                }
+            const ffmpeg = await takeWorker(progress => {
+                if (!item.settled) item.onProgress?.(progress);
+            });
+            if (disposed || inflight !== owner || item.settled) {
+                terminateWorker(ffmpeg);
+                return;
             }
+            owner.ffmpeg = ffmpeg;
+            const result = await item.work({ ffmpeg, filePrefix: `s${++seq}_` });
+            if (disposed || inflight !== owner || item.settled) return;
+            parkWorker(ffmpeg);
+            finishResolve(item, result);
+        } catch (error) {
+            if (!item.settled && owner.ffmpeg) terminateWorker(owner.ffmpeg);
+            finishReject(item, isAbortLike(error, item.signal) ? abortError(item.signal) : error);
         } finally {
-            pumping = false;
-            if (queue.length) void pump();
+            if (inflight === owner) {
+                inflight = null;
+                void pump();
+            }
         }
     }
 

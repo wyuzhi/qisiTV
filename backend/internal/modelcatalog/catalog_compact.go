@@ -196,7 +196,7 @@ func compactVideoCapabilityMap(src map[string]any, level int) map[string]any {
 				out[k] = slim
 				continue
 			}
-		case "middleFrame", "referenceOrder", "preferReferenceMode", "taskTypeConstraints":
+		case "lastFrameOnly", "middleFrame", "referenceOrder", "preferReferenceMode", "taskTypeConstraints":
 			if b, ok := v.(bool); ok && !b {
 				continue
 			}

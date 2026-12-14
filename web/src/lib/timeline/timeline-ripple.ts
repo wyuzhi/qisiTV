@@ -1,6 +1,11 @@
-import { clampVisualTransitions, effectiveClipSpeed } from "@/lib/timeline/timeline-canonical-plan";
+import { clampVisualTransitions, effectiveClipSpeed, maxAllowedTransitionDurationMs } from "@/lib/timeline/timeline-canonical-plan";
+import { findNearestAvailablePlacement } from "@/lib/timeline/timeline-placement";
+import { DEFAULT_SUBTITLE_TRACK_ID, getSubtitleTracks } from "@/lib/timeline/timeline-tracks";
 import { MIN_CLIP_DURATION_MS } from "@/lib/timeline/timeline-view";
 import type { TimelineClip, TimelineProject, TimelineTrack } from "@/types/timeline";
+
+export const MANUAL_SUBTITLE_NODE_ID = "timeline-manual-subtitle";
+const DEFAULT_MANUAL_SUBTITLE_DURATION_MS = 3_000;
 
 const RIPPLE_ELIGIBLE_TRACK_KINDS = new Set<TimelineTrack["kind"]>(["video", "image", "audio"]);
 
@@ -149,7 +154,7 @@ export function rippleTrimClipStart(
     }
     return {
         ok: true,
-        project: { ...project, clips: nextClips },
+        project: { ...project, clips: clampVisualTransitions(nextClips, project.tracks, project.output?.fps) },
         nextPlayheadMs: nextStartMs,
     };
 }
@@ -182,7 +187,7 @@ export function rippleTrimClipEnd(
     }
     return {
         ok: true,
-        project: { ...project, clips: nextClips },
+        project: { ...project, clips: clampVisualTransitions(nextClips, project.tracks, project.output?.fps) },
         nextPlayheadMs: Math.round(playheadMs),
     };
 }
@@ -211,14 +216,14 @@ export function closeGapAfterEdgeTrim(
             delta,
             shiftedClip.startMs + shiftedClip.durationMs,
         );
-        return { ...afterProject, clips: closed };
+        return { ...afterProject, clips: clampVisualTransitions(closed, afterProject.tracks, afterProject.output?.fps) };
     }
     const beforeEnd = before.startMs + before.durationMs;
     const afterEnd = after.startMs + after.durationMs;
     const delta = beforeEnd - afterEnd;
     if (delta <= 0) return afterProject;
     const closed = shiftTrackLaterClipsLeft(afterProject.clips, after.trackId, beforeEnd, delta, afterEnd);
-    return { ...afterProject, clips: closed };
+    return { ...afterProject, clips: clampVisualTransitions(closed, afterProject.tracks, afterProject.output?.fps) };
 }
 
 /** 一键向前收紧轨道空隙（默认收紧全部视频/图片/音频轨，不改动字幕轨对齐）。 */
@@ -246,12 +251,13 @@ export function closeTrackGaps(project: TimelineProject, trackIds?: ReadonlyArra
         }
     }
     if (!changed) return project;
+    const compacted = project.clips.map((clip) => {
+        const nextStart = updates.get(clip.id);
+        return nextStart !== undefined ? { ...clip, startMs: nextStart } : clip;
+    });
     return {
         ...project,
-        clips: project.clips.map((clip) => {
-            const nextStart = updates.get(clip.id);
-            return nextStart !== undefined ? { ...clip, startMs: nextStart } : clip;
-        }),
+        clips: clampVisualTransitions(compacted, project.tracks, project.output?.fps),
     };
 }
 
@@ -331,4 +337,129 @@ export function selectTrackRangeClips(
         .filter((item) => item.trackId === anchor.trackId && item.startMs + item.durationMs > minStart && item.startMs < maxEnd)
         .sort((a, b) => a.startMs - b.startMs)
         .map((item) => item.id);
+}
+
+/** 更新媒体片段起点/时长/倍速等数值，自动顺移冲突后续片段；开启 ripple 且时长缩短时同步左移补齐空隙。 */
+export function applyMediaClipNumberPatch(
+    project: TimelineProject,
+    clipId: string,
+    patch: Partial<TimelineClip>,
+    options: { ripple: boolean },
+): TimelineProject {
+    const target = project.clips.find((clip) => clip.id === clipId);
+    if (!target) return project;
+    const updatedTarget = { ...target, ...patch };
+    const sameTrackLater = project.clips
+        .filter((clip) => clip.trackId === target.trackId && clip.id !== clipId && clip.startMs >= target.startMs)
+        .sort((a, b) => a.startMs - b.startMs);
+    const shiftedStarts = new Map<string, number>();
+    const oldEnd = target.startMs + target.durationMs;
+    const newEnd = updatedTarget.startMs + updatedTarget.durationMs;
+    const shrinkMs = oldEnd - newEnd;
+    if (options.ripple && shrinkMs > 0 && updatedTarget.startMs === target.startMs && isRippleEligibleTrack(project.tracks, target.trackId)) {
+        let floorMs = newEnd;
+        for (const next of sameTrackLater) {
+            const pulled = Math.max(floorMs, next.startMs - shrinkMs);
+            if (pulled !== next.startMs) shiftedStarts.set(next.id, pulled);
+            floorMs = pulled + next.durationMs;
+        }
+    } else {
+        let cursor = newEnd;
+        for (const next of sameTrackLater) {
+            if (next.startMs < cursor) {
+                shiftedStarts.set(next.id, cursor);
+                cursor += next.durationMs;
+            } else {
+                cursor = next.startMs + next.durationMs;
+            }
+        }
+    }
+    const nextClips = project.clips.map((clip) => {
+        if (clip.id === clipId) return updatedTarget;
+        const shifted = shiftedStarts.get(clip.id);
+        return shifted !== undefined ? { ...clip, startMs: shifted } : clip;
+    });
+    return {
+        ...project,
+        clips: clampVisualTransitions(nextClips, project.tracks, project.output?.fps),
+    };
+}
+
+/** 将有前导空隙的视觉片段一键贴紧前一片段并启用叠化转场。 */
+export function snapVisualClipAndCrossfade(
+    project: TimelineProject,
+    clipId: string,
+    options: { ripple: boolean },
+): TimelineProject {
+    const target = project.clips.find((clip) => clip.id === clipId);
+    if (!target || (target.kind !== "video" && target.kind !== "image")) return project;
+    const preceding = project.clips
+        .filter((clip) => clip.trackId === target.trackId && clip.id !== clipId && (clip.kind === "video" || clip.kind === "image") && clip.startMs + clip.durationMs <= target.startMs)
+        .sort((a, b) => (b.startMs + b.durationMs) - (a.startMs + a.durationMs))[0];
+    if (!preceding) return project;
+    const prevEnd = preceding.startMs + preceding.durationMs;
+    const gapMs = target.startMs - prevEnd;
+    const maxDur = maxAllowedTransitionDurationMs("crossfade", target.durationMs, preceding);
+    const nextTransition = maxDur >= MIN_CLIP_DURATION_MS
+        ? { type: "crossfade" as const, durationMs: Math.min(500, maxDur) }
+        : target.transitionIn;
+    const snapped = project.clips.map((clip) => {
+        if (clip.id === clipId) {
+            return { ...clip, startMs: prevEnd, transitionIn: nextTransition };
+        }
+        if (options.ripple && gapMs > 0 && clip.trackId === target.trackId && clip.startMs > target.startMs) {
+            return { ...clip, startMs: Math.max(prevEnd + target.durationMs, clip.startMs - gapMs) };
+        }
+        return clip;
+    });
+    return {
+        ...project,
+        clips: clampVisualTransitions(snapped, project.tracks, project.output?.fps),
+    };
+}
+
+/** 在时间线字幕轨插入一条手动编辑的独立字幕片段（自动避开同轨已有字幕重叠）。 */
+export function insertManualSubtitleClip(
+    project: TimelineProject,
+    atMs: number,
+    clipId: string,
+): { project: TimelineProject; startMs: number } {
+    const targetStart = Math.max(0, Math.round(atMs));
+    const existingSubTrack = getSubtitleTracks(project.tracks)[0];
+    const subTrackId = existingSubTrack?.id ?? DEFAULT_SUBTITLE_TRACK_ID;
+    const nextTracks = existingSubTrack
+        ? project.tracks
+        : [
+              ...project.tracks,
+              { id: subTrackId, kind: "subtitle" as const, label: "字幕 1", order: project.tracks.length },
+          ];
+    const placement = findNearestAvailablePlacement({
+        targetStartMs: targetStart,
+        durationMs: DEFAULT_MANUAL_SUBTITLE_DURATION_MS,
+        trackId: subTrackId,
+        clips: project.clips,
+    });
+    const startMs = placement.fits
+        ? placement.startMs
+        : project.clips
+            .filter((item) => item.trackId === subTrackId)
+            .reduce((max, item) => Math.max(max, item.startMs + item.durationMs), 0);
+    const nextClip: TimelineClip = {
+        id: clipId,
+        kind: "subtitle",
+        nodeId: MANUAL_SUBTITLE_NODE_ID,
+        trackId: subTrackId,
+        startMs,
+        durationMs: DEFAULT_MANUAL_SUBTITLE_DURATION_MS,
+        title: "新字幕",
+        text: "输入字幕文字",
+    };
+    return {
+        startMs,
+        project: {
+            ...project,
+            tracks: nextTracks,
+            clips: [...project.clips, nextClip],
+        },
+    };
 }

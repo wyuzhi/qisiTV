@@ -91,6 +91,10 @@ func LiveUpscaleCapabilities(ctx context.Context, lookupCred func() (string, str
 	return map[string]any{"modes": append(modes, extraModes...), "cloudProcessing": true, "maxVideoDurationMs": maxVideoDurationMs, "maxVideoBytes": maxVideoBytes}
 }
 
+func isCustomUpscale(request topaz.Request) bool {
+	return request.Mode != "likeai" && isCustomChannelRequest(request.ChannelID)
+}
+
 func UpscaleInput(ctx context.Context, user string, request topaz.Request, ensureMetadata func(context.Context, string, string) (*model.Resource, error), lookupCred func() (string, string, string, string, error), bindRuntime func(context.Context, CallMeta) context.Context, likeAIConfig ...func(string, string) (Config, error)) (Input, *model.Resource, error) {
 	var input Input
 	resource, err := ensureMetadata(ctx, user, request.ResourceID)
@@ -108,6 +112,15 @@ func UpscaleInput(ctx context.Context, user string, request topaz.Request, ensur
 			return input, nil, BadAuthRequest("LikeAI 超清配置不可用")
 		}
 		config, err = likeAIConfig[0](request.ChannelID, request.Model)
+	} else if isCustomUpscale(request) {
+		if IsLikeAIUpscaleModel(request.Model) {
+			return input, nil, BadAuthRequest("LikeAI 超清需选择对应的模型服务并确认计费")
+		}
+		if err := topaz.ValidateCustomRequest(request, kind); err != nil {
+			return input, nil, BadAuthRequest(err.Error())
+		}
+		config, err = resolveCustomMediaToolConfig(ctx, request.ChannelID, request.Model, kind, "upscale")
+		maxVideoBytes = BeefTVSeedanceVideoMaxBytes
 	} else {
 		var modes []topaz.Mode
 		modes, _, maxVideoBytes = fetchUpstreamUpscaleModes(ctx, user, lookupCred, bindRuntime)
@@ -128,6 +141,9 @@ func UpscaleInput(ctx context.Context, user string, request topaz.Request, ensur
 	if request.Mode == "likeai" && kind == "image" && input.Upscale.ModelQuality == "" {
 		input.Upscale.ModelQuality = "MQ"
 	}
+	if isCustomUpscale(request) {
+		input.Metadata = map[string]any{"channelId": strings.TrimSpace(request.ChannelID)}
+	}
 	media := []Media{{StorageKey: "resource:" + resource.ID, MimeType: resource.MimeType, Width: resource.Width, Height: resource.Height, DurationMs: resource.DurationMs}}
 	if kind == "image" {
 		input.ReferenceImages = media
@@ -138,6 +154,9 @@ func UpscaleInput(ctx context.Context, user string, request topaz.Request, ensur
 }
 
 func EstimateMediaUpscale(ctx context.Context, user string, request topaz.Request, ensureMetadata func(context.Context, string, string) (*model.Resource, error), lookupCred func() (string, string, string, string, error), bindRuntime func(context.Context, CallMeta) context.Context, likeAIConfig ...func(string, string) (Config, error)) (map[string]any, error) {
+	if isCustomUpscale(request) {
+		return nil, customEstimateRejectedError()
+	}
 	input, resource, err := UpscaleInput(ctx, user, request, ensureMetadata, lookupCred, bindRuntime, likeAIConfig...)
 	if err != nil {
 		return nil, err
@@ -202,9 +221,13 @@ func BuildMediaUpscaleTaskPayload(ctx context.Context, user string, request topa
 	operation := "media.upscale.topaz"
 	if IsLikeAIUpscaleModel(input.Config.Model) {
 		operation = "media.upscale.likeai"
-	} else {
+	} else if !isCustomUpscale(request) {
 		config["credentialRef"] = beeftv.CredentialRef
 	}
-	payload["metadata"] = map[string]any{"clientOperationId": request.ClientOperationID, "nodeId": request.NodeID, "source": "canvas", "operation": operation, "upscaleChannelId": request.ChannelID, "acceptProviderBilling": request.AcceptProviderBilling}
+	metadata := map[string]any{"clientOperationId": request.ClientOperationID, "nodeId": request.NodeID, "source": "canvas", "operation": operation, "upscaleChannelId": request.ChannelID, "acceptProviderBilling": request.AcceptProviderBilling}
+	if isCustomUpscale(request) {
+		metadata["channelId"] = strings.TrimSpace(request.ChannelID)
+	}
+	payload["metadata"] = metadata
 	return input, payload, nil
 }

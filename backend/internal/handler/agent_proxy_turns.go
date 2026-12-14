@@ -307,7 +307,7 @@ func registerAgentProxyTurnRoutes(
 			failService(c, pinErr)
 			return nil, false
 		}
-		input := assistantTurnInput(payload.SelectedNodeIDs, references)
+		input := assistantTurnInputWithAttachments(payload.SelectedNodeIDs, references, payload.Attachments)
 		input.PermissionMode = assistantturns.Mode(payload.PermissionMode)
 		input.SkillPins = pins
 		c.Header("X-Beeftv-Turn-Admission", "unknown")
@@ -542,7 +542,9 @@ func registerAgentProxyTurnRoutes(
 			failService(c, pinErr)
 			return
 		}
-		if len(refs) > 0 || len(pins) > 0 {
+		input := assistantTurnInputWithAttachments(nil, refs, payload.Attachments)
+		input.SkillPins = pins
+		if len(refs) > 0 || len(pins) > 0 || len(input.ResourceIDs) > 0 {
 			if missingAssistantHost(c, host) {
 				return
 			}
@@ -568,8 +570,6 @@ func registerAgentProxyTurnRoutes(
 				fail(c, http.StatusConflict, app.BadAuthRequest("这一轮已经结束，请发送新消息"))
 				return
 			}
-			input := assistantTurnInput(nil, refs)
-			input.SkillPins = pins
 			if err := svc.AssistantTurns().Extend(c.GetString("agentUserId"), payload.CanvasID, active.TurnID, input); err != nil {
 				failService(c, err)
 				return

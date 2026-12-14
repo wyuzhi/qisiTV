@@ -36,8 +36,32 @@ export type VideoToolbarSections = {
     inlineKeyframeTools: ToolbarTool[];
 };
 
+export const VIDEO_PROCESSING_LOCAL_SECTION = "本地剪辑与拆解（免费）";
+export const VIDEO_PROCESSING_CLOUD_SECTION = "云端 AI 加工";
+
+const VIDEO_PROCESSING_LOCAL_IDS = new Set([
+    "keyframe-current",
+    "keyframe-first",
+    "keyframe-last",
+    "trimRegenerate",
+    "splitVideoShots",
+    "cropVideo",
+    "extractAudio",
+]);
+
+const VIDEO_PROCESSING_CLOUD_IDS = new Set([
+    "videoDubbing",
+    "videoTranslation",
+    "videoStemSeparation",
+    "subtitleErase",
+    "watermarkErase",
+    "privacyProtect",
+    "depthCapture",
+]);
+
 const VIDEO_PROCESSING_IDS = [
     "trimRegenerate",
+    "splitVideoShots",
     "cropVideo",
     "extractAudio",
     "videoDubbing",
@@ -49,6 +73,42 @@ const VIDEO_PROCESSING_IDS = [
     "depthCapture",
 ];
 const VIDEO_POST_PRODUCTION_IDS = ["subtitles", "timeline"];
+
+function assignVideoProcessingSection(tool: ToolbarTool): ToolbarTool {
+    if (VIDEO_PROCESSING_LOCAL_IDS.has(tool.id)) {
+        return { ...tool, section: VIDEO_PROCESSING_LOCAL_SECTION };
+    }
+    if (VIDEO_PROCESSING_CLOUD_IDS.has(tool.id)) {
+        return { ...tool, section: VIDEO_PROCESSING_CLOUD_SECTION };
+    }
+    return tool;
+}
+
+export function groupToolbarToolsBySection(tools: ToolbarTool[]): Array<{ section?: string; tools: ToolbarTool[] }> | null {
+    const distinctSections = new Set<string>();
+    for (const tool of tools) {
+        if (tool.section?.trim()) distinctSections.add(tool.section.trim());
+    }
+    if (distinctSections.size < 2) return null;
+
+    const groups: Array<{ section?: string; tools: ToolbarTool[] }> = [];
+    const bySection = new Map<string, { section?: string; tools: ToolbarTool[] }>();
+    for (const tool of tools) {
+        const key = tool.section?.trim() || "";
+        if (!key) {
+            groups.push({ tools: [tool] });
+            continue;
+        }
+        let bucket = bySection.get(key);
+        if (!bucket) {
+            bucket = { section: key, tools: [] };
+            bySection.set(key, bucket);
+            groups.push(bucket);
+        }
+        bucket.tools.push(tool);
+    }
+    return groups;
+}
 
 function selectTools(tools: ToolbarTool[], ids: string[]) {
     return ids.flatMap((id) => {
@@ -69,7 +129,7 @@ export function resolveMediaNodeSettingsTools(tools: ToolbarTool[], media: "imag
 export function resolveVideoToolbarSections(input: VideoToolbarInput): VideoToolbarSections {
     const requiredWidth = VIDEO_TOOLBAR_BASE_WIDTH + (input.canDraftToFinal ? DRAFT_TO_FINAL_BUTTON_WIDTH : 0);
     const videoCompact = input.containerWidth < requiredWidth;
-    const videoProcessingTools = selectTools(input.registryToolbarTools, VIDEO_PROCESSING_IDS);
+    const videoProcessingTools = selectTools(input.registryToolbarTools, VIDEO_PROCESSING_IDS).map(assignVideoProcessingSection);
     const videoSettingsTools = resolveMediaNodeSettingsTools(input.registryToolbarTools, "video");
     const videoPostProductionTools = selectTools(input.registryToolbarTools, VIDEO_POST_PRODUCTION_IDS);
     const videoKeyframeTool = input.registryToolbarTools.find((tool) => tool.id === "extractFrames");
@@ -86,7 +146,7 @@ export function resolveVideoToolbarSections(input: VideoToolbarInput): VideoTool
         requiredWidth,
         videoSettingsTools,
         videoPostProductionTools,
-        videoProcessingTools: videoCompact ? [...keyframeTools, ...videoProcessingTools] : videoProcessingTools,
+        videoProcessingTools: videoCompact ? [...keyframeTools.map(assignVideoProcessingSection), ...videoProcessingTools] : videoProcessingTools,
         inlineKeyframeTools: videoCompact ? [] : keyframeTools,
     };
 }

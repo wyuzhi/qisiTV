@@ -9,7 +9,7 @@ import (
 	"gorm.io/gorm"
 )
 
-const taskSummarySelectColumns = "id, user_id, route_run, recovery_outcome, beef_usage_state, beef_billing_state, beef_reconcile_deadline, image_job_id, project_id, type, status, stage, progress, prompt, operation, provider, model, input_json, result_json, error, error_code, failure_diagnostics, provider_request_id, provider_cancel_status, provider_cancel_error, provider_cancel_attempts, provider_cancel_requested_at, provider_cancelled_at, provider_cancel_next_check_at, attempts, started_at, completed_at, created_at, updated_at"
+const taskSummarySelectColumns = "id, user_id, route_run, recovery_outcome, beef_usage_state, beef_billing_state, beef_reconcile_deadline, image_job_id, project_id, client_operation_id, type, status, stage, progress, prompt, operation, provider, model, input_json, result_json, error, error_code, failure_diagnostics, provider_request_id, provider_cancel_status, provider_cancel_error, provider_cancel_attempts, provider_cancel_requested_at, provider_cancelled_at, provider_cancel_next_check_at, attempts, started_at, completed_at, created_at, updated_at"
 
 func applyActiveCandidateTaskFilter(query *gorm.DB) *gorm.DB {
 	// Pre-filter rows that ComputeOutcome can never project to running/fetching/retrievable
@@ -36,6 +36,31 @@ func (r *Repository) Tasks(userID string, limit int, projectID string, activeOnl
 		query = applyActiveCandidateTaskFilter(query)
 	}
 	err := query.Order("created_at desc, id desc").Limit(limit).Find(&tasks).Error
+	return tasks, err
+}
+
+func (r *Repository) TasksByIDsForUser(userID string, ids []string) ([]model.Task, error) {
+	cleaned := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		cleaned = append(cleaned, id)
+	}
+	if len(cleaned) == 0 {
+		return nil, nil
+	}
+	var tasks []model.Task
+	err := r.reader().Select(taskSummarySelectColumns).
+		Where("user_id = ? AND id IN ?", userID, cleaned).
+		Order("created_at desc, id desc").
+		Find(&tasks).Error
 	return tasks, err
 }
 

@@ -1,6 +1,6 @@
 ---
 name: beeftv-canvas-guide
-description: 回答 BeefTV 画布怎么用、快捷键、按钮入口、节点能力、提示词增强与常见排查疑问，并按需用 canvas.ui.control 帮用户聚焦节点或打开编辑面板时使用。
+description: 当用户询问 BeefTV 画布怎么用、快捷键、按钮入口、节点能力、提示词增强开关、工作区设置或常见排查疑问，并需要用 canvas.ui.control 聚焦节点/打开设置或编辑面板时使用。不适合第三方模型 API 接入与协议插件排错（走 beeftv-ecosystem）或整片短剧创作编排（走 14811816970252）。
 ---
 
 # BeefTV 画布使用与界面操作指南
@@ -12,6 +12,7 @@ description: 回答 BeefTV 画布怎么用、快捷键、按钮入口、节点�
 - **常用快捷键**（macOS 用 `⌘`，Windows/Linux 对应 `Ctrl`）：
   - `⌘F`：搜索画布节点（`Esc` 关闭搜索）
   - `⌘J`：打开 / 关闭创作助手侧栏
+  - `⌘,`：打开统一设置中心（通用设置、账号与余额、模型与渠道、提示词偏好、存储与缓存、外部工具 MCP、问题诊断）
   - `⌘Shift+F`：进入 / 退出专注模式
   - `V`：切换区域选择 / 移动工具（空白处拖动框选多个节点）
   - `H`：切换抓手工具（拖动平移画布）；任何工具下按住空格或鼠标中键均可临时平移
@@ -32,18 +33,25 @@ description: 回答 BeefTV 画布怎么用、快捷键、按钮入口、节点�
 - **模型级「提示词增强」开关（参数配置）**：
   - 支持高级控制的视频模型（如 MiniMax H3 / H3 Max）节点下方「高级参数」里有「提示词增强」（`promptExpansionMode`：`balanced` 均衡 / `quality` 高质量 / `fast` 快速 / `disabled` 关闭）、「随机种子」（`seed`）、「磁带磨损」（`damageLevel`：`light` / `medium` / `heavy`），以及支持中间帧模型的「中间帧时间」（`videoMiddleFrameTime`）。这些参数均可直接用 `canvas.node.configure` / `canvas.nodes.configure` 读取（`canvas.digest`）和修改。
   - Seedream 图片模型支持 `seedreamOptimize`（`standard` 标准 / `fast` 快速）、`seedreamOutputFormat`（`png`/`jpeg`/`webp`）与 `seedreamWatermark`（`"true"`/`"false"`），同样可直接配置。
-- **反推提示词**：界面上点击图片或视频节点工具栏的「反推提示词」会建出反推节点组；助手也可直接用 `media.overview` / `media.inspect` 看图/看视频后直接写出提示词并填入目标节点。
+- **反推提示词（两层零重看架构）**：界面上点击视频节点工具栏的「视频二创 → 反推提示词」会打开单步配置弹窗，先用本地 FFmpeg 切点测量 + 多模态 Omni 一次提取结构化视听事实（`MediaFactIR`），生成结果文本节点后，节点顶部支持 **零重看、¥0 秒切** 5 种输出形态（视频生片提示词 / 结构化分镜表 / 首帧+视频双词 / 风格 DNA / 事实 JSON）与各主流视频模型方言（Seedance 2.5/2.0、HappyWan、Kling 3.0、Wan 3.0、MiniMax H3），并可一键「发送到视频节点」自动按模型时长上限拆出分段节点；助手也可直接调用 `media.analyze_facts` 一次提取，再用 `media.compile_facts` 免费按需编译成任意模型方言或风格 DNA。图片节点点击「反推提示词」则直接建立图片反推节点组。
 
 ## 3. 节点类型、连线与媒体处理入口
 
 - **连线与参考**：从一个节点拖拽连线到目标图片/视频/音频节点，并在提示词里用 `@[node:id]`（界面上显示为 `@图片1` 等胶囊）引用。视频节点的参考架支持对已连线视频一键切换「音画 / 仅声音」（不带画面人脸，仅抽音频轨道作声源参考），也可在 `canvas.node.configure` 中显式设置 `videoStartFrameNodeId`（首帧）、`videoEndFrameNodeId`（尾帧，单设即 L2V 倒推，与首帧同设即 FL2V）与 `videoMiddleFrameNodeId`（中帧）+ `videoMiddleFrameTime`。
-- **视频后期工具**：
-  - 免费本地抽首尾帧建图片节点：`canvas.video.extract_frames`（界面入口：视频工具栏「抽帧」）。
+- **视频处理与后期工具**（视频工具栏「视频处理」已分组为「本地剪辑与拆解（免费）」与「云端 AI 加工」）：
+  - 免费本地抽首尾帧建图片节点：`canvas.video.extract_frames`（界面入口：视频工具栏「关键帧截取」）。
+  - 免费本地镜头拆解：`canvas.video.split_shots`（自动按 FFmpeg 场景切点拆出独立镜头、关键帧与分镜表）。
   - 免费音画分离：`canvas.video.separate_audio`。
   - 免费本地合规标识角标（如「AI生成」）：`canvas.video.add_label`。
-  - AI 画质超分：`canvas.media.upscale`（界面入口：新建「AI超分」节点或图片/视频顶部「AI超分」）。
-  - 去字幕 / 去水印 / 隐私打码：`canvas.video.smart_erase`（界面入口：视频工具栏「视频处理」）。
+  - AI 画质超分：`canvas.media.upscale`（界面入口：新建「AI超分」节点或图片/视频顶部「画质提升」；**推荐高性价比路径**：先跑 480p 试样锁定表演与构图，验收通过后直接走 AI 超分升至 1080p，无需从头重抽）。
+  - 去字幕 / 去水印 / 隐私打码：`canvas.video.smart_erase`（界面入口：视频工具栏「视频处理 → 云端 AI 加工」；**去水印默认推荐「框选水印区域 + 基础去水印」**，避开自动模式对普通文字角标漏检）。
+  - 图片一键精修（图片工具栏）：支持一键智能抠图、图层拆分、表情/3D 角度/2D 打光、原地基础调色与 AI 超分。
   - 时间线剪辑、字幕与成片导出：`canvas.timeline.deliver`（界面入口：视频/音频/图片节点右键「发送到多轨时间线」，或在视频节点打开「时间线」与「字幕」弹窗）。**加字幕时默认写入时间线可编辑字幕轨**（支持逐条改文案、调时间与「拆分为两条」），不要默认硬烧死进画面。
+- **音频节点与配音参数配置（内置助手 / 外部 MCP 与界面 1:1 同权）**：
+  - 音频节点设置面板按当前模型服务端能力动态呈现：支持 **音色选择与试听**（连入参考音频时，支持零样本克隆的模型如 `qwen3-tts-beeftv` / `seed-audio-1.0` 会提示并优先切入 `auto` 克隆模式）、MiniMax 专属 **情绪**（9 档情绪 + 自动）、**语速**、**声调**（-12~+12 整数）与 **居中 100% 音量滑块**（点击数值可一键重置）、**声音指令**；音频格式、采样率（`OGG Opus` 固定 `48 kHz`）及 `qwen3-tts-beeftv` 可选的 **目标语种** 与 **克隆参考原文** 默认收纳在底部「高级输出」折叠区（折叠不清空已填值）。
+  - 助手与外部 MCP 可用 `canvas.node.configure` / `canvas.nodes.configure` 调整全部音频参数，与人工界面完全一致：`audioVoice`、`audioEmotion`、`audioSpeed`、`audioPitch`、`audioVolume`、`audioInstructions`、`audioFormat`、`audioSampleRate`、`audioOperation`、`audioRefText`、`audioLanguage`。
+  - 常见音频格式（`M4A / OGG / FLAC / AAC / WEBM` 等）连入作参考音频时，桌面端会用随包 FFmpeg 自动转为干净 `WAV` / `MP3` 再上传；生成后的音频会自动探测真实 `durationMs` 供时间线精准排轨。
+  - **统一主体卡（角色 / 场景 / 道具）**：在资产库编辑多角度参考图（上传或在画布图片右键「存为主体卡」）与角色音色绑定（预设音色或参考音频样本；卡内不再提供冗余的「AI 出图」入口）。角色卡连入不同音频模型时按能力平滑适配（兼容预设音色 → 样本克隆 → 声音指令 → 回退当前节点音色并温和提示，不卡死生成）。
 - **其他特色节点**：
   - **分镜脚本（`script`）**：多镜头规划与逐镜生成，助手用 `canvas.script.prepare` / `rows.append` / `row.update` / `row.remove` 全程维护。
   - **批量创作表（`batch-table`）**：适合电商批量换装和多参考图组合生图，支持最多 6 组参考图列与全局提示词。
@@ -69,21 +77,26 @@ description: 回答 BeefTV 画布怎么用、快捷键、按钮入口、节点�
 - **自动下载生成结果**：
   - 开关：`autoDownloadEnabled: true / false`。开启后，图片、视频、音频生成完成后会自动按项目名建子文件夹保存到本地（即使关闭画布或由助手在后台生成也会自动保存），默认路径是系统下载目录下的 `BeefTV/<项目名>/`。
   - 自定义目录：`autoDownloadDirectory` 传绝对路径（支持 `~` 开头；内置助手/DSH 修改会弹出确认卡经用户确认后生效，已配对读写权限的外部客户端由外部工具自行确认）；传空字符串 `""` 可恢复默认目录。
-  - 手动界面入口：左侧栏「存储设置」→「文件与组件」→「自动下载生成结果 / 自动下载目录」；画布顶部项目菜单还支持「下载全部素材」，框选多节点右键可「批量下载素材」。
+  - 手动界面入口：统一设置中心（`⌘,` / `Ctrl+,`）→「存储与缓存」→「自动下载生成结果 / 自动下载目录」；画布顶部项目菜单还支持「下载全部素材」，框选多节点右键可「批量下载素材」。
 - **视频默认生成声音**：
   - 配置项：`videoDefaultAudio`（`on` 始终开启 / `off` 始终关闭 / `model` 跟随模型默认与记忆）。设为 `on` 后，新建视频节点、切换视频模型及分镜表批量建视频节点都会为支持声音的模型默认开启「生成声音」，且单个视频节点底部参数条上可直接看到「有声 / 静音」并一键切换。
-  - 手动界面入口：左下角头像 → 设置 → 通用设置 →「视频默认生成声音」。
+  - 手动界面入口：统一设置中心 →「通用设置」→「视频默认生成声音」。
 - **其他可直接代改的设置**：
   - 外观主题：`theme`（`dark` / `light` / `system`）
   - 任务完成提示音：`taskCompletionSound`（`true` / `false`，画布生成与内置助手完成都会触发）、提示音样式 `taskCompletionSoundPreset`（`chime` 清脆双音 / `glass` 水晶铃声 / `marimba` 木琴三连 / `chord` 暖调和弦 / `bubble` 水滴气泡 / `bell` 风铃轻响）与本地音量 `taskCompletionSoundVolume`（`0–100`，默认 `80`，`0` 为静音）
+  - 同时生成任务数：`taskWorkerConcurrency`（`1–100`，默认 `24`，修改后立即生效，无需重启；手动入口：统一设置中心 →「通用设置」→「同时生成任务数」）
   - 画布交互：`canvasMinimap`（小地图）、`canvasSnapToGrid`（网格吸附）、`canvasShowConnections`（显示连线）、`canvasWheelBehavior`（`auto` / `zoom` / `pan`）、`canvasAgentFollow`（镜头自动跟随）、`canvasMediaPerformance`（`auto` / `quality` / `performance`）
-  - 反推提示词：`imageReversePrompt`、`videoReversePrompt`（传 `""` 恢复默认）
-  - 单画布容量上限：`canvasDocumentLimitMB`（`0` 表示不限制，`0–512`）
-  - 默认模型：`defaultModels`（`textModel` / `imageModel` / `videoModel` / `audioModel` / `assistantModel` / `mediaReviewModel`）
+  - 单画布容量上限：`canvasDocumentLimitMB`（`0` 表示不限制，`0–512`；手动入口：统一设置中心 →「存储与缓存」→「高级选项」）
+  - 默认模型：`defaultModels`（`textModel` / `imageModel` / `videoModel` / `audioModel` / `assistantModel` / `mediaReviewModel`；手动入口：统一设置中心 →「模型与渠道」）
   - 网络代理：`networkProxyMode`（`system` 跟随系统 / `direct` 直连；内置助手/DSH 修改会弹出确认卡，已配对读写权限的外部客户端由外部工具自行确认）
-  - 本地 Whisper 字幕服务：`localWhisperBaseUrl`（填本机或局域网 whisper.cpp 地址，例如 `http://127.0.0.1:8178`，供「自动识别字幕」免费本地转写使用；传 `""` 清除；内置助手/DSH 修改会弹出确认卡；手动入口：设置 → 通用设置 →「本地 Whisper 字幕服务」）
+  - 本地 Whisper 字幕服务：`localWhisperBaseUrl`（填本机或局域网 whisper.cpp 地址，例如 `http://127.0.0.1:8178`，供「自动识别字幕」免费本地转写使用；传 `""` 清除；内置助手/DSH 修改会弹出确认卡；手动入口：统一设置中心 →「通用设置」→「高级选项 · 本地离线字幕服务」）
+  - 联网搜索配置：用 `workspace.settings.get` 查看状态，用 `workspace.web_search.configure` 修改（手动入口：统一设置中心 →「通用设置」→「联网搜索」）
   - 以上设置同样向已配对读写权限的外部 Agent（如 Codex / Claude Code）开放读取与修改。
-- **需要系统弹窗或手动确认的设置**（如工作区数据目录迁移、用系统选框挑文件夹、安装深度捕捉组件）：在画布上调用 `canvas.ui.control(action="open_settings", settingsSection="storage")`（还支持 `general` / `channels` / `prompts` / `diagnostics`）直接帮用户打开对应设置页。
+- **需要系统弹窗、敏感凭据或用户手工编辑的设置**（由 `canvas.ui.control(action="open_settings", settingsSection=...)` 直接打开对应分区）：
+  - `storage`（存储与缓存）：工作区数据目录迁移与原目录清理、**存储清理**（扫描并按「未引用的媒体文件 / 旧的工程与时间线压缩包 / 缩略图与视频播放缓存 / 临时与残留文件」分类释放空间；自动跳过所有画布、资产库、创作对话、历史版本及最近 15 分钟新建/使用中文件，后台也会满 24 小时自动回收；助手也可先调 `workspace.storage.inspect` 干跑扫描，再经用户确认卡调 `workspace.storage.cleanup` 清理）、深度捕捉组件管理，以及 **参考素材对象存储（S3 / 腾讯云 COS / Cloudflare R2）**（当第三方视频 API 要求公网参考图/视频 URL 时在此配置并测试上传）。
+  - `prompts`（提示词偏好）：编辑本机助手个性化说明（`assistant/AGENTS.md`）与自定义斜杠提示词模板（出于安全原因不由助手自行覆盖）。
+  - `mcp`（外部工具 MCP）：配对外部 Agent（Codex / Claude Code 等）或连接外部 MCP 服务器。
+  - `general`（通用设置）、`account`（账号与余额）、`models` / `channels`（模型与渠道）、`diagnostics`（问题诊断）、`plugins`（插件管理页）。
 
 ## 6. 常见排查与权限说明
 

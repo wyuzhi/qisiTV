@@ -13,7 +13,11 @@ func TestAssistantProposalInvalidationUsesDurableIntentOnHistoryTerminalAndRun(t
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {
 			case "/history":
-				turns := []any{map[string]any{"turnId": "deadbeefdeadbeef", "proposalsInvalidated": true}}
+				turns := []any{
+					map[string]any{"turnId": "deadbeefdeadbeef", "proposalsInvalidated": true},
+					map[string]any{"turnId": "cafebabecafebabe", "proposals": []any{map[string]any{"proposalId": "gp-imported"}}, "proposalsInvalidated": false},
+					map[string]any{"turnId": "feedfacefeedface", "scriptProposals": []any{map[string]any{"proposalId": "sp-imported"}}, "proposalsInvalidated": false},
+				}
 				for _, id := range ids {
 					// The host deliberately claims the opposite of the business receipt.
 					turns = append(turns, map[string]any{"turnId": id, "proposalsInvalidated": id == ids[len(ids)-1]})
@@ -82,7 +86,13 @@ func TestAssistantProposalInvalidationUsesDurableIntentOnHistoryTerminalAndRun(t
 	if _, supplied := turns[0].(map[string]any)["proposalsInvalidated"]; supplied {
 		t.Fatal("unowned host field survived", turns[0])
 	}
-	if turns[1].(map[string]any)["proposalsInvalidated"] != true || turns[2].(map[string]any)["proposalsInvalidated"] != false {
+	if turns[1].(map[string]any)["proposalsInvalidated"] != true {
+		t.Fatal("imported unowned turn with proposals must be invalidated authoritatively by Go", turns[1])
+	}
+	if turns[2].(map[string]any)["proposalsInvalidated"] != true {
+		t.Fatal("imported unowned turn with scriptProposals must be invalidated authoritatively by Go", turns[2])
+	}
+	if turns[3].(map[string]any)["proposalsInvalidated"] != true || turns[4].(map[string]any)["proposalsInvalidated"] != false {
 		t.Fatal("history lost the durable intent fence", turns)
 	}
 	owner, _ := env.service.LocalWorkspaceOwner()

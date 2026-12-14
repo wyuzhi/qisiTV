@@ -207,7 +207,7 @@ func TestAssistantStatusReportsResolvedModelAndReasons(t *testing.T) {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			env.hostHits[r.URL.Path]++
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"ok":true,"busy":false,"model":"MiniMax-M3","instance":"` + assistantInstanceProof() + `"}`))
+			_, _ = w.Write([]byte(`{"ok":true,"busy":false,"model":"MiniMax-M3","supportedThinkingLevels":["off","low","high"],"instance":"` + assistantInstanceProof() + `"}`))
 		})
 	})
 
@@ -219,6 +219,10 @@ func TestAssistantStatusReportsResolvedModelAndReasons(t *testing.T) {
 	modelInfo, _ := data["model"].(map[string]any)
 	if modelInfo["id"] != "MiniMax-M3" {
 		t.Fatalf("状态应带上解析出的模型: %#v", data["model"])
+	}
+	levels, _ := modelInfo["supportedThinkingLevels"].([]any)
+	if len(levels) != 3 || levels[0] != "off" || levels[1] != "low" || levels[2] != "high" {
+		t.Fatalf("状态应透传宿主支持的思考档位: %#v", modelInfo["supportedThinkingLevels"])
 	}
 
 	// 模型/凭据没解析出来时，宿主是否健康都不影响结论。

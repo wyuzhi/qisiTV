@@ -17,7 +17,6 @@ import {
     writeCanvasSidebarOpen,
 } from "../src/components/layout/workspace-sidebar-state";
 import {
-    buildProjectMemberCanvasMap,
     countWorkspaceLiveProjects,
     projectPhaseRank,
     resolveActiveCanvasId,
@@ -60,15 +59,7 @@ describe("workspace multi-project store & helpers", () => {
         expect(projectPhaseRank("idle", false)).toBe(3);
     });
 
-    test("summarizeWorkspaceProjectActivity & countWorkspaceLiveProjects aggregate assistant sessions, GPU tasks, and child canvases", () => {
-        const canvases = [
-            { id: "proj-a", workspaceProjectId: "proj-a" },
-            { id: "proj-a-child", workspaceProjectId: "proj-a" },
-            { id: "proj-b", workspaceProjectId: "proj-b" },
-            { id: "proj-c", workspaceProjectId: "proj-c" },
-            { id: "proj-d", workspaceProjectId: "proj-d" },
-        ];
-        const memberMap = buildProjectMemberCanvasMap(canvases);
+    test("summarizeWorkspaceProjectActivity & countWorkspaceLiveProjects track assistant sessions and GPU tasks per independent canvas project", () => {
         const sessionsByCanvas = {
             "proj-a": { canvasId: "proj-a", busy: true, phase: "running" as const },
             "proj-c": { canvasId: "proj-c", busy: true, phase: "approval" as const, pendingApprovalCount: 2 },
@@ -81,19 +72,31 @@ describe("workspace multi-project store & helpers", () => {
 
         const actA = summarizeWorkspaceProjectActivity({
             projectId: "proj-a",
-            memberCanvasIds: memberMap.get("proj-a"),
+            memberCanvasIds: ["proj-a"],
             sessionsByCanvas,
             activeTasksByCanvas,
             unreadSet,
         });
         expect(actA.phase).toBe("running");
         expect(actA.isLive).toBe(true);
-        expect(actA.subtitle).toBe("思考中 · 2 个生成中");
-        expect(actA.activeTaskCount).toBe(2);
+        expect(actA.subtitle).toBe("思考中");
+        expect(actA.activeTaskCount).toBe(0);
+
+        const actAChild = summarizeWorkspaceProjectActivity({
+            projectId: "proj-a-child",
+            memberCanvasIds: ["proj-a-child"],
+            sessionsByCanvas,
+            activeTasksByCanvas,
+            unreadSet,
+        });
+        expect(actAChild.phase).toBe("generating");
+        expect(actAChild.isLive).toBe(true);
+        expect(actAChild.subtitle).toBe("生成中 · 2 个任务");
+        expect(actAChild.activeTaskCount).toBe(2);
 
         const actB = summarizeWorkspaceProjectActivity({
             projectId: "proj-b",
-            memberCanvasIds: memberMap.get("proj-b"),
+            memberCanvasIds: ["proj-b"],
             sessionsByCanvas,
             activeTasksByCanvas,
             unreadSet,
@@ -104,7 +107,7 @@ describe("workspace multi-project store & helpers", () => {
 
         const actC = summarizeWorkspaceProjectActivity({
             projectId: "proj-c",
-            memberCanvasIds: memberMap.get("proj-c"),
+            memberCanvasIds: ["proj-c"],
             sessionsByCanvas,
             activeTasksByCanvas,
             unreadSet,
@@ -115,7 +118,7 @@ describe("workspace multi-project store & helpers", () => {
 
         const actD = summarizeWorkspaceProjectActivity({
             projectId: "proj-d",
-            memberCanvasIds: memberMap.get("proj-d"),
+            memberCanvasIds: ["proj-d"],
             sessionsByCanvas,
             activeTasksByCanvas,
             unreadSet,
@@ -124,11 +127,11 @@ describe("workspace multi-project store & helpers", () => {
         expect(actD.isLive).toBe(false);
         expect(actD.subtitle).toBe("刚完成");
 
-        expect(countWorkspaceLiveProjects({ canvases, sessionsByCanvas, activeTasksByCanvas })).toBe(3);
+        expect(countWorkspaceLiveProjects({ sessionsByCanvas, activeTasksByCanvas })).toBe(4);
 
         const queuedOnly = summarizeWorkspaceProjectActivity({
-            projectId: "proj-a",
-            memberCanvasIds: memberMap.get("proj-a"),
+            projectId: "proj-a-child",
+            memberCanvasIds: ["proj-a-child"],
             sessionsByCanvas: {},
             activeTasksByCanvas: {
                 "proj-a-child": { canvasId: "proj-a-child", runningCount: 0, queuedCount: 2, totalCount: 2 },

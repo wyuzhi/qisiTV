@@ -171,7 +171,12 @@ func (s *Service) CreateTimelineTranscriptionTask(userID string, req TimelineTra
 		Language:       strings.TrimSpace(req.Language),
 	})
 	if req.Model != "" {
-		kind.Provider = "beeftv"
+		channelID, _ := SplitTranscriptionModelSelection(req.Model)
+		if channelID != "" {
+			kind.Provider = channelID
+		} else {
+			kind.Provider = "beeftv"
+		}
 		kind.Model = strings.TrimSpace(req.Model)
 	}
 	if err != nil {

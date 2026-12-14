@@ -46,6 +46,9 @@
     border-color: var(--director-accent);
     background: color-mix(in srgb, var(--director-accent) 8%, var(--card));
 }
+.canvas-assistant-compare-item[data-playing="true"] {
+    grid-column: 1 / -1;
+}
 .canvas-assistant-compare-thumb-btn {
     position: relative;
     display: block;
@@ -124,9 +127,43 @@
     flex-wrap: wrap;
     gap: 6px;
 }
+.canvas-assistant-compare-play-chip {
+    position: absolute;
+    inset: 0;
+    margin: auto;
+    width: 34px;
+    height: 34px;
+    border-radius: var(--r-full);
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--card) 82%, transparent);
+    border: 1px solid var(--border);
+    color: var(--foreground);
+    pointer-events: none;
+    transition: transform 140ms ease, background-color 140ms ease;
+}
+.canvas-assistant-compare-thumb-btn:hover .canvas-assistant-compare-play-chip {
+    transform: scale(1.06);
+    background: color-mix(in srgb, var(--card) 94%, transparent);
+}
+.canvas-assistant-compare-player {
+    border-radius: var(--r-sm);
+    overflow: hidden;
+    background: var(--muted);
+}
+.canvas-assistant-compare-player-status {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 12px;
+    font-size: 12px;
+    color: var(--muted-foreground);
+}
 
 @media (prefers-reduced-motion: reduce) {
-    .canvas-assistant-compare-item {
+    .canvas-assistant-compare-item,
+    .canvas-assistant-compare-play-chip {
         transition: none;
     }
 }

@@ -1,3 +1,110 @@
+/* 原生窗口按钮和侧栏开关共用顶部拖拽区，品牌行位于其下。 */
+[data-desktop-titlebar="mac-inset"] .app-user-workspace.app-product-workspace {
+    --workspace-reference-collapsed: 78px;
+}
+
+.app-workspace-shell[data-workspace-titlebar] {
+    --workspace-window-control-inset: 132px;
+    --workspace-window-control-height: 52px;
+    position: relative;
+}
+
+.app-workspace-shell[data-workspace-titlebar] .app-workspace-window-bar {
+    position: absolute;
+    inset: 0 auto auto 0;
+    z-index: 41;
+    display: flex;
+    align-items: center;
+    width: var(--workspace-window-control-inset);
+    height: var(--workspace-window-control-height);
+    padding-inline-start: 92px;
+    --wails-draggable: drag;
+    -webkit-app-region: drag;
+}
+
+[data-desktop-titlebar="mac-inset"] .app-workspace-window-sidebar-button {
+    position: relative;
+    display: grid;
+    width: 30px;
+    height: 30px;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--user-ink-muted, var(--foreground));
+    cursor: pointer;
+    --wails-draggable: no-drag;
+    -webkit-app-region: no-drag;
+    transition: background-color 140ms ease, color 140ms ease;
+}
+
+[data-desktop-titlebar="mac-inset"] .app-workspace-window-sidebar-button:is(:hover, :focus-visible) {
+    background: var(--user-surface-hover);
+    color: var(--user-ink);
+}
+
+.app-workspace-shell[data-workspace-titlebar] :is(
+    .app-workspace-mobile-menu,
+    .app-workspace-sidebar-rail-button,
+    .app-workspace-sidebar-collapse-button,
+    .canvas-topbar-sidebar-toggle
+) {
+    display: none;
+}
+
+.app-workspace-shell[data-workspace-titlebar] .app-workspace-sidebar .app-workspace-sidebar-brand-row {
+    padding-top: 38px;
+    --wails-draggable: drag;
+    -webkit-app-region: drag;
+}
+
+.app-workspace-shell[data-workspace-titlebar] .app-workspace-sidebar-brand-row .app-workspace-brand-wordmark {
+    padding-block: 0;
+}
+
+.app-workspace-shell[data-workspace-titlebar] .app-workspace-sidebar .app-workspace-sidebar-brand-row.app-workspace-sidebar-rail-header {
+    padding-block-start: var(--workspace-window-control-height);
+}
+
+.app-workspace-shell[data-workspace-titlebar] .app-workspace-mobile-bar {
+    padding-left: var(--workspace-window-control-inset);
+}
+
+[data-desktop-titlebar="mac-inset"] .canvas-topbar[data-sidebar-open] {
+    padding-left: 82px;
+}
+
+.app-workspace-shell[data-workspace-titlebar] .canvas-topbar[data-sidebar-open] {
+    padding-left: var(--workspace-window-control-inset);
+}
+
+@media (min-width: 1024px) {
+    .app-workspace-shell[data-workspace-titlebar] .canvas-topbar[data-sidebar-open] {
+        transition: padding-left var(--workspace-sidebar-motion);
+    }
+    .app-workspace-shell[data-workspace-titlebar] .canvas-topbar[data-sidebar-open="true"] {
+        padding-left: 8px;
+    }
+}
+
+[data-desktop-titlebar="mac-inset"] :is(
+    .app-workspace-sidebar-brand-row,
+    .app-workspace-sidebar-rail-header,
+    .app-workspace-mobile-bar,
+    .canvas-assistant-header,
+    .app-page-header
+) :is(a, button, input, select, textarea, [role="button"], [role="tab"], [role="combobox"], [role="switch"]) {
+    --wails-draggable: no-drag;
+    -webkit-app-region: no-drag;
+}
+
+[data-desktop-titlebar="mac-inset"] .canvas-assistant-header,
+[data-desktop-titlebar="mac-inset"] .app-product-workspace .app-page-header {
+    --wails-draggable: drag;
+    -webkit-app-region: drag;
+}
+
 /* Changelog: one quiet column, with the installed release open by default. */
 .app-changelog-modal .ant-modal-container {
     display: flex;
@@ -123,7 +230,7 @@
     border-bottom: 0 !important;
     box-shadow: none !important;
 }
-.app-user-workspace.app-product-workspace .app-workspace-brand-placeholder {
+:is(.app-user-workspace.app-product-workspace, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-brand-placeholder {
     color: #0b0b0b;
     font-size: 18px;
     font-style: italic;
@@ -131,10 +238,8 @@
     letter-spacing: -.08em;
     line-height: 1;
 }
-.app-user-workspace.app-product-workspace .app-workspace-brand-wordmark {
-    overflow: visible;
-    padding: 1px 2px 2px 0;
-    text-overflow: clip;
+:is(.app-user-workspace.app-product-workspace, .app-user-workspace .app-workspace-sidebar--canvas) .app-workspace-brand-wordmark {
+    padding-block: 1px 2px;
 }
 .app-user-workspace.app-product-workspace .app-workspace-brand-tagline {
     color: var(--user-ink-soft);
@@ -191,7 +296,7 @@
     align-items: center;
     gap: 16px;
     margin: 0;
-    padding: 0;
+    padding: 0 0 0 var(--workspace-section-header-start, 0px);
     border: 0;
     background: var(--user-page-bg, var(--background));
     backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturate));
@@ -217,7 +322,7 @@
 .app-product-workspace .generation-history-page .app-section-page-content .assets-library-hero > .app-section-page-header {
     min-height: 64px;
     height: 64px;
-    padding: 0;
+    padding: 0 0 0 var(--workspace-section-header-start, 0px);
 }
 
 .app-product-workspace .app-section-page .app-section-page-header .app-page-header-main {
@@ -254,6 +359,20 @@
     color: var(--user-ink-muted);
     font-size: 12px;
     line-height: 18px;
+}
+
+@media (min-width: 1024px) {
+    .app-product-workspace .app-workspace-shell[data-workspace-titlebar] .app-section-page .app-section-page-header {
+        transition: padding-inline-start var(--workspace-sidebar-motion);
+    }
+
+    .app-product-workspace .app-workspace-shell[data-workspace-titlebar] .app-workspace-sidebar[data-sidebar-compact] + .app-workspace-stage {
+        --workspace-section-header-start: calc(var(--workspace-window-control-inset) - var(--workspace-reference-collapsed) + 8px - 40px);
+    }
+
+    .app-product-workspace .app-workspace-shell[data-workspace-titlebar] .app-workspace-sidebar[data-sidebar-compact] + .app-workspace-stage .app-page-header-leading .libtv-project-back {
+        margin-left: 0;
+    }
 }
 
 @media (max-width: 720px) {
@@ -428,6 +547,25 @@
 .storage-detail-card > * + * { margin-top: 6px; }
 .storage-drawer :is(.ant-input-affix-wrapper, input.ant-input:not(.ant-input-affix-wrapper input)) { height: 38px; }
 .storage-drawer .ant-input-affix-wrapper > input { background: transparent; }
+.storage-cleanup-total { margin: 4px 0 0; font-size: 24px; font-weight: 600; line-height: 32px; font-variant-numeric: tabular-nums; color: var(--user-ink); }
+.storage-cleanup-stats { font-variant-numeric: tabular-nums; }
+.storage-cleanup-list { display: grid; gap: 10px; }
+.storage-cleanup-item {
+    display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px;
+    border: 1px solid var(--user-border, var(--border)); border-radius: var(--r-md);
+    background: var(--user-surface, var(--card-surface)); cursor: pointer;
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+.storage-cleanup-item.is-empty { opacity: 0.72; cursor: default; }
+.storage-cleanup-item-body { display: grid; gap: 4px; flex: 1; min-width: 0; }
+.storage-cleanup-item-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.storage-cleanup-item-title { font-size: 13px; font-weight: 500; line-height: 20px; color: var(--user-ink); }
+.storage-cleanup-item-size { flex: none; font-size: 12px; font-weight: 500; line-height: 18px; font-variant-numeric: tabular-nums; color: var(--user-ink-muted, var(--muted-foreground)); }
+.storage-cleanup-item-desc { font-size: 12px; line-height: 18px; color: var(--user-ink-muted, var(--muted-foreground)); overflow-wrap: anywhere; }
+.storage-cleanup-notice { padding: 10px 12px; border-radius: var(--r-md); font-size: 12px; line-height: 18px; border: 1px solid var(--user-border, var(--border)); background: var(--user-surface, var(--card-surface)); color: var(--user-ink); overflow-wrap: anywhere; }
+.storage-cleanup-notice-warning { border-color: var(--user-border-strong, var(--ring)); }
+.storage-cleanup-notice-error { border-color: var(--destructive); color: var(--destructive); }
+.storage-cleanup-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 @container (max-width: 620px) {
     .storage-row { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name action" "value value"; gap: 6px 12px; padding: 12px 16px; }
     .storage-name { grid-area: name; }

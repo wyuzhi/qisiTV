@@ -81,7 +81,7 @@ func TestMediaCapabilityPreservesLabelsOutputFormatsAndMultiCapabilityClassifica
 		"max_outputs":1,
 		"output_formats":["mp3","wav"],
 		"controls":{
-			"voice":{"type":"string","enum":["auto","v1"],"labels":{"auto":"自动","v1":"音色一"},"default":"auto"}
+			"voice":{"type":"string","enum":["auto","v1"],"labels":{"auto":"自动","v1":"音色一"},"preview_urls":{"v1":"https://beeftv.cn/v1/audio/voice-previews/seed-audio/v1.mp3"},"default":"auto"}
 		}
 	}`
 	var cap MediaCapability
@@ -93,6 +93,9 @@ func TestMediaCapabilityPreservesLabelsOutputFormatsAndMultiCapabilityClassifica
 	}
 	if cap.Controls["voice"].Labels["v1"] != "音色一" {
 		t.Fatalf("unexpected voice labels: %#v", cap.Controls["voice"].Labels)
+	}
+	if cap.Controls["voice"].PreviewURLs["v1"] != "https://beeftv.cn/v1/audio/voice-previews/seed-audio/v1.mp3" {
+		t.Fatalf("unexpected voice preview_urls: %#v", cap.Controls["voice"].PreviewURLs)
 	}
 
 	// Dedicated tool clears generation; multi-capability model with generic synthesize stays selectable.

@@ -122,7 +122,11 @@ export function VideoSmartEraseControls({
                             const nextType = value as SmartEraseType;
                             onChange({
                                 eraseType: nextType,
-                                ...(nextType === "subtitle" && state.subtitleModel === "mega" ? { eraseMethod: "auto" } : {}),
+                                ...(nextType === "watermark"
+                                    ? { eraseMethod: "custom", watermarkModel: "basic" }
+                                    : nextType === "subtitle"
+                                      ? { eraseMethod: "auto" }
+                                      : {}),
                             });
                         }}
                     />
@@ -326,10 +330,13 @@ export function VideoSmartEraseControls({
                             }))}
                             onChange={(value) => onChange({ eraseMethod: value as SubtitleEraseMethod })}
                         />
-                        <p className="text-xs leading-relaxed" style={{ color: theme.node.muted }}>
+                        <p
+                            className="text-xs leading-relaxed"
+                            style={{ color: state.eraseMethod === "auto" ? "var(--status-warning, var(--user-ink-muted))" : theme.node.muted }}
+                        >
                             {state.eraseMethod === "auto"
-                                ? "自动检测画面常见台标、角标与固定浮水印。"
-                                : "拖动或缩放白色选框覆盖需要擦除的角标或水印区域。"}
+                                ? "自动识别仅覆盖常见电视台台标，普通文字角标或平台水印容易漏检；建议切回「框选水印区域」。"
+                                : "默认推荐：拖动或缩放白色选框，请略大于水印并包住四周干净背景，避免切到字边。"}
                         </p>
                     </div>
 
@@ -343,8 +350,8 @@ export function VideoSmartEraseControls({
                         />
                         <p className="text-xs leading-relaxed" style={{ color: theme.node.muted }}>
                             {state.watermarkModel === "advanced"
-                                ? "结合前后帧纹理修补复杂动态背景下的水印。"
-                                : "适合边缘清晰、背景简单的半透明静态角标。"}
+                                ? "结合前后帧纹理修补复杂动态背景下的大面积水印（费用更高）。"
+                                : "默认推荐：性价比高，静态文字与半透明角标均可干净清除。"}
                         </p>
                     </div>
                 </div>

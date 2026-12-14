@@ -4,6 +4,7 @@ import { entityAssetSearchText, entityCardCover, entityCardSummaryLine, normaliz
 import { canvasNodeVideoPreviewUrl, canvasVideoAssetPreviewUrl } from "@/lib/canvas/canvas-media-preview";
 import { writeCanvasNodePrompt } from "@/lib/canvas/canvas-node-prompt";
 import { getNodeResourceKind } from "@/lib/canvas/node-registry";
+import { assetSupportsTransparency, canvasNodeSupportsTransparency } from "@/lib/media-transparency";
 import { seedanceReferenceLabel } from "@/lib/seedance-video";
 import type { ProviderExternalAssetRef } from "@/lib/provider-external-assets";
 import type { Skill } from "@/services/api/skills";
@@ -19,6 +20,8 @@ export type CanvasResourceReference = {
     label: string;
     title: string;
     previewUrl?: string;
+    /** 标记图片引用是否可能携带透明通道（桌面端 preview-.jpg / blob URL 无法仅靠后缀判断）。 */
+    transparentCapable?: boolean;
     /** 仅素材库视频在没有静态封面时使用的首帧回退源。 */
     mediaUrl?: string;
     storageKey?: string;
@@ -468,6 +471,7 @@ export function buildAssetMentionReferences(assets: Asset[]): CanvasResourceRefe
             label: asset.title,
             title: asset.title,
             previewUrl,
+            ...(asset.kind === "image" ? { transparentCapable: assetSupportsTransparency(asset) } : {}),
             mediaUrl: asset.kind === "video" && !previewUrl ? asset.data.url : undefined,
             videoPreviewSource: asset.kind === "video" ? { metadata: { content: asset.data.url, storageKey: asset.data.storageKey } } : undefined,
             storageKey: "storageKey" in asset.data ? asset.data.storageKey : undefined,
@@ -504,6 +508,7 @@ export function buildCanvasAgentMentionReferences(nodes: CanvasNodeData[]): Canv
                   : node.type === CanvasNodeType.Video
                     ? canvasNodeVideoPreviewUrl(node)
                     : node.metadata?.previewContent || node.metadata?.content,
+            ...(kind === "image" && node.type === CanvasNodeType.Image ? { transparentCapable: canvasNodeSupportsTransparency(node) } : {}),
             storageKey: node.metadata?.storageKey,
             previewStorageKey: node.type === CanvasNodeType.Video ? node.metadata?.videoPreview?.storageKey : undefined,
             videoPreviewSource: node.type === CanvasNodeType.Video ? { metadata: node.metadata } : undefined,
@@ -672,6 +677,7 @@ function labelResourceNodes(nodes: CanvasNodeData[], active: boolean) {
                       : node.type === CanvasNodeType.Video
                         ? canvasNodeVideoPreviewUrl(node)
                         : node.metadata?.previewContent || node.metadata?.content,
+                ...(kind === "image" && node.type === CanvasNodeType.Image ? { transparentCapable: canvasNodeSupportsTransparency(node) } : {}),
                 storageKey: node.metadata?.storageKey,
                 previewStorageKey: node.type === CanvasNodeType.Video ? node.metadata?.videoPreview?.storageKey : undefined,
                 videoPreviewSource: node.type === CanvasNodeType.Video ? { metadata: node.metadata } : undefined,

@@ -20,7 +20,7 @@ var ErrLogicalModelUnavailable = errors.New("logical model is unavailable")
 
 func (r *Repository) LogicalModels(includeDisabled bool) ([]model.LogicalModel, error) {
 	var items []model.LogicalModel
-	query := r.db.Where("archived_at IS NULL").Order("sort_order asc, created_at asc")
+	query := r.reader().Where("archived_at IS NULL").Order("sort_order asc, created_at asc")
 	if !includeDisabled {
 		query = query.Where("enabled = ?", true)
 	}
@@ -29,7 +29,7 @@ func (r *Repository) LogicalModels(includeDisabled bool) ([]model.LogicalModel, 
 
 func (r *Repository) LogicalModel(id string) (*model.LogicalModel, error) {
 	var item model.LogicalModel
-	if err := r.db.First(&item, "id = ?", id).Error; err != nil {
+	if err := r.reader().First(&item, "id = ?", id).Error; err != nil {
 		return nil, err
 	}
 	return &item, nil
@@ -37,12 +37,12 @@ func (r *Repository) LogicalModel(id string) (*model.LogicalModel, error) {
 
 func (r *Repository) LogicalModelsBySourceChannelModelID(channelModelID string) ([]model.LogicalModel, error) {
 	var items []model.LogicalModel
-	return items, r.db.Where("source_channel_model_id = ? AND archived_at IS NULL", channelModelID).Order("sort_order asc, created_at asc").Find(&items).Error
+	return items, r.reader().Where("source_channel_model_id = ? AND archived_at IS NULL", channelModelID).Order("sort_order asc, created_at asc").Find(&items).Error
 }
 
 func (r *Repository) LogicalModelsByOnlyActiveChannelModelID(channelModelID string) ([]model.LogicalModel, error) {
 	var items []model.LogicalModel
-	query := r.db.Model(&model.LogicalModel{}).
+	query := r.reader().Model(&model.LogicalModel{}).
 		Joins("JOIN logical_model_routes AS route ON route.logical_model_revision_id = logical_models.active_revision_id").
 		Where("logical_models.archived_at IS NULL").
 		Group("logical_models.id").
@@ -53,7 +53,7 @@ func (r *Repository) LogicalModelsByOnlyActiveChannelModelID(channelModelID stri
 
 func (r *Repository) LogicalModelRevision(id string) (*model.LogicalModelRevision, error) {
 	var item model.LogicalModelRevision
-	if err := r.db.First(&item, "id = ?", id).Error; err != nil {
+	if err := r.reader().First(&item, "id = ?", id).Error; err != nil {
 		return nil, err
 	}
 	return &item, nil
@@ -61,12 +61,12 @@ func (r *Repository) LogicalModelRevision(id string) (*model.LogicalModelRevisio
 
 func (r *Repository) LogicalModelRevisions(logicalModelID string) ([]model.LogicalModelRevision, error) {
 	var items []model.LogicalModelRevision
-	return items, r.db.Where("logical_model_id = ?", logicalModelID).Order("version desc").Find(&items).Error
+	return items, r.reader().Where("logical_model_id = ?", logicalModelID).Order("version desc").Find(&items).Error
 }
 
 func (r *Repository) LogicalModelRoutes(revisionID string, includeDisabled bool) ([]model.LogicalModelRoute, error) {
 	var items []model.LogicalModelRoute
-	query := r.db.Where("logical_model_revision_id = ?", revisionID).Order("priority desc, created_at asc")
+	query := r.reader().Where("logical_model_revision_id = ?", revisionID).Order("priority desc, created_at asc")
 	if !includeDisabled {
 		query = query.Where("enabled = ? AND weight > ?", true, 0)
 	}
@@ -75,7 +75,7 @@ func (r *Repository) LogicalModelRoutes(revisionID string, includeDisabled bool)
 
 func (r *Repository) LogicalModelRoute(id string) (*model.LogicalModelRoute, error) {
 	var item model.LogicalModelRoute
-	if err := r.db.First(&item, "id = ?", id).Error; err != nil {
+	if err := r.reader().First(&item, "id = ?", id).Error; err != nil {
 		return nil, err
 	}
 	return &item, nil
@@ -86,7 +86,7 @@ func (r *Repository) ChannelModelsByIDs(ids []string) ([]model.ChannelModel, err
 	if len(ids) == 0 {
 		return items, nil
 	}
-	if err := r.db.Where("id IN ?", ids).Find(&items).Error; err != nil {
+	if err := r.reader().Where("id IN ?", ids).Find(&items).Error; err != nil {
 		return nil, err
 	}
 	return items, r.PopulateChannelModelVariants(items)
@@ -97,7 +97,7 @@ func (r *Repository) SystemChannelsByIDs(ids []string, includeDisabled bool) ([]
 	if len(ids) == 0 {
 		return items, nil
 	}
-	query := r.db.Where("id IN ? AND scope = ?", uniqueStrings(ids), model.ChannelScopeSystem)
+	query := r.reader().Where("id IN ? AND scope = ?", uniqueStrings(ids), model.ChannelScopeSystem)
 	if !includeDisabled {
 		query = query.Where("enabled = ?", true)
 	}
@@ -106,7 +106,7 @@ func (r *Repository) SystemChannelsByIDs(ids []string, includeDisabled bool) ([]
 
 func (r *Repository) ChannelModel(id string) (*model.ChannelModel, error) {
 	var item model.ChannelModel
-	if err := r.db.First(&item, "id = ?", id).Error; err != nil {
+	if err := r.reader().First(&item, "id = ?", id).Error; err != nil {
 		return nil, err
 	}
 	if err := r.PopulateChannelModelVariant(&item); err != nil {

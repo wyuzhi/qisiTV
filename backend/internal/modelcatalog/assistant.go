@@ -1,6 +1,7 @@
 package modelcatalog
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -31,13 +32,15 @@ var assistantProtocols = map[string]string{
 }
 
 type AssistantModelProfile struct {
-	Model            string                 `json:"model"`
-	Capability       string                 `json:"capability"`
-	Protocol         string                 `json:"protocol"`
-	ContextWindow    int                    `json:"contextWindow,omitempty"`
-	MaxTokens        int                    `json:"maxTokens,omitempty"`
-	InputModalities  []string               `json:"inputModalities,omitempty"`
-	CapabilityConfig *ModelCapabilityConfig `json:"capabilityConfig,omitempty"`
+	Model             string                 `json:"model"`
+	Capability        string                 `json:"capability"`
+	Protocol          string                 `json:"protocol"`
+	ContextWindow     int                    `json:"contextWindow,omitempty"`
+	MaxTokens         int                    `json:"maxTokens,omitempty"`
+	InputModalities   []string               `json:"inputModalities,omitempty"`
+	ReasoningEfforts  []string               `json:"reasoningEfforts,omitempty"`
+	CapabilityConfig  *ModelCapabilityConfig `json:"capabilityConfig,omitempty"`
+	MediaCapabilities json.RawMessage        `json:"mediaCapabilities,omitempty"`
 }
 
 type AssistantChannel struct {
@@ -143,6 +146,7 @@ func ResolveAssistantChannelModel(snapshot AssistantConfigSnapshot, modelKey str
 	}
 	contextWindow, maxTokens := channelModelLimits(channel, modelID)
 	var inputModalities []string
+	var reasoningEfforts []string
 	if profile, ok := findAssistantModelProfile(channel, modelID); ok {
 		inputModalities = NormalizeCatalogInputModalities(profile.InputModalities, referenceModalitiesFromProfile(profile))
 		if len(inputModalities) == 0 {
@@ -150,6 +154,7 @@ func ResolveAssistantChannelModel(snapshot AssistantConfigSnapshot, modelKey str
 				inputModalities = NormalizeCatalogInputModalities([]string{"text"}, defaults)
 			}
 		}
+		reasoningEfforts = NormalizeCatalogReasoningEfforts(profile.ReasoningEfforts)
 	}
 	normalizedHeaders, err := outbound.NormalizeOutboundHeaders(channel.Headers)
 	if err != nil && len(channel.Headers) > 0 {
@@ -173,10 +178,11 @@ func ResolveAssistantChannelModel(snapshot AssistantConfigSnapshot, modelKey str
 		ChannelID: channel.ID, ChannelName: AssistantChannelName(channel),
 		Model: modelID, ModelKey: modelKey, Protocol: protocol,
 		BaseURL: strings.TrimSpace(channel.BaseURL), APIKey: strings.TrimSpace(channel.APIKey),
-		Headers:         normalizedHeaders,
-		ContextWindow:   contextWindow,
-		MaxTokens:       maxTokens,
-		InputModalities: inputModalities,
+		Headers:          normalizedHeaders,
+		ContextWindow:    contextWindow,
+		MaxTokens:        maxTokens,
+		InputModalities:  inputModalities,
+		ReasoningEfforts: reasoningEfforts,
 	}
 	if provider.BaseURL == "" {
 		provider.BaseURL = strings.TrimSpace(snapshot.BaseURL)
@@ -519,6 +525,9 @@ func assistantGenerationModelCapability(snapshot AssistantConfigSnapshot, modelK
 // openai-image 等已迁出 host builtin 的插件协议仍能通过协议 ID 映射到 image。
 func assistantProfileCapability(profile AssistantModelProfile) string {
 	if capability := normalizeCapability(profile.Capability); capability != "" {
+		return capability
+	}
+	if capability := DedicatedCanvasMediaCapability(profile.MediaCapabilities); capability != "" {
 		return capability
 	}
 	protocolID := strings.TrimSpace(profile.Protocol)

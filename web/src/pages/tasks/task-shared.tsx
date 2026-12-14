@@ -98,7 +98,7 @@ export function canQueryProviderTask(
     task: Pick<GenerationTask, "status" | "type" | "providerRequestId" | "outcome" | "stage" | "errorCode" | "error" | "outputs">,
 ) {
     // 后端 RecoverTask 对 cancelled 状态固定返回不支持，避免对已取消的 evidence_unavailable 任务暴露必然失败的「取回结果」按钮。
-    if (task.status === "cancelled") return false;
+    if (task.status === "cancelled") return task.stage === "locally_cancelled" && Boolean(task.providerRequestId);
     if (task.outcome) return canRecoverTaskOutcome(readTaskOutcome(task));
     return canRecoverTaskOutcome(readTaskOutcome(task)) || (task.status === "failed" && (task.type.startsWith("canvas_video") || task.type.startsWith("video_")) && Boolean(task.providerRequestId));
 }

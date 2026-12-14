@@ -1,5 +1,5 @@
 import { isBrowserWorkspace } from "@/services/browser-workspace";
-import { likeAITransportHelp } from "@/lib/likeai-service";
+import { likeAITransportHelp, QISI_API_CONSOLE_URL } from "@/lib/likeai-service";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Alert, Button, Form, Input, Select } from "antd";
 import { ArrowLeft, Check, ChevronDown, ExternalLink, KeyRound, Settings2, ShieldCheck } from "lucide-react";
@@ -234,13 +234,37 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
             if (protocols.some((item) => item.value === profile.protocol && item.module)) return profile;
             const previous = existingByModel.get(profile.model);
             const metadata = enriched.find((item) => item.model === profile.model);
-            if (!metadata?.capabilityConfig) return profile;
-            if (previous && (hasUserModelCapability(previous) || previous.capabilityConfig) && previous.capability === profile.capability && !metadata.imageCapabilitiesVersion && !metadata.videoCapabilitiesVersion) return profile;
-            return { ...profile, capabilityConfig: metadata.capabilityConfig };
+            if (!metadata) return profile;
+            const mediaFields = {
+                mediaCapabilities: metadata.mediaCapabilities,
+                mediaCapabilitiesVersion: metadata.mediaCapabilitiesVersion,
+                mediaProtocolVersion: metadata.mediaProtocolVersion,
+            };
+            const capabilityMeta = {
+                ...(metadata.inputModalities?.length && !previous?.inputModalities?.length ? { inputModalities: metadata.inputModalities } : {}),
+                ...(metadata.reasoningEfforts?.length && !previous?.reasoningEfforts?.length ? { reasoningEfforts: metadata.reasoningEfforts } : {}),
+                ...(metadata.supportedEndpointTypes?.length && !previous?.supportedEndpointTypes?.length ? { supportedEndpointTypes: metadata.supportedEndpointTypes } : {}),
+            };
+            const isTranscriptionOnly = !metadata.capability && Boolean(metadata.supportedEndpointTypes?.some((ep) => {
+                const n = ep.trim().toLowerCase();
+                return n === "audio.transcriptions" || n === "audio-transcriptions" || n === "transcriptions";
+            }));
+            if (isTranscriptionOnly) {
+                return { ...profile, capability: metadata.capability, protocol: undefined, ...capabilityMeta };
+            }
+            if (!metadata.capability && metadata.mediaCapabilities) {
+                return { ...profile, capability: metadata.capability, protocol: undefined, ...mediaFields, ...capabilityMeta };
+            }
+            const nextProfile = metadata.mediaProtocolVersion === "managed-media-v1" || metadata.mediaCapabilities
+                ? { ...profile, ...mediaFields, ...capabilityMeta }
+                : { ...profile, ...capabilityMeta };
+            if (!metadata.capabilityConfig) return nextProfile;
+            if (previous && (hasUserModelCapability(previous) || previous.capabilityConfig) && previous.capability === profile.capability && !metadata.imageCapabilitiesVersion && !metadata.videoCapabilitiesVersion) return nextProfile;
+            return { ...nextProfile, capabilityConfig: metadata.capabilityConfig };
         }) }));
         setCatalog(next);
         setCatalogRead(true);
-        setNotice(result.models.length ? "" : "服务没有返回模型，在下面填写模型 ID 再点「添加」。");
+        setNotice(result.models.length ? "" : qisiBrowser ? "密钥已连接，当前账号没有可用模型。请联系管理员核对模型权限。" : "服务没有返回模型，在下面填写模型 ID 再点「添加」。");
         setStep(1);
     };
     const fetchModels = async () => {
@@ -260,7 +284,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
             if (alive.current && !request.signal.aborted) {
                 setError(getTransportFailureKind(failure) === "timeout" ? "读取模型目录超时，请检查地址和网络后重试" : failure instanceof Error ? failure.message : "读取模型失败");
                 // 第二步没有「手动添加模型」按钮，只有下方的模型 ID 输入框；提示要跟着当前步骤走。
-                setNotice(servicePresetFor(cleaned) === "ark"
+                setNotice(qisiBrowser ? "" : servicePresetFor(cleaned) === "ark"
                     ? `火山方舟不提供 OpenAI 格式的模型目录，${step === 0 ? "点「手动添加模型」" : "在下面填写模型 ID"}手动填写。`
                     : `读不到模型目录时仍可手动添加模型 ID，${step === 0 ? "点「手动添加模型」" : "在下面填写"}继续；生成仍需要正确的服务地址、凭证和接口格式。`);
             }
@@ -395,8 +419,45 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
         const cleaned = sanitizeDraftConnection(draft);
         if (!validateConnection(true, cleaned)) { setStep(0); return; }
         if (!cleaned.models.length) { setError("请至少选择或添加一个模型"); return; }
-        const profiles = isTopazUpscaleChannel(cleaned) ? cleaned.modelProfiles || [] : cleaned.models.map((id) => withSiblingProtocol(cleaned, serviceModelProfile(cleaned, catalog.find((item) => item.id === id) || { id }, protocols)));
-        const missing = profiles.find((profile) => !profile.protocol);
+        const isTranscriptionOnlyProfile = (profile?: NonNullable<ModelChannel["modelProfiles"]>[number]) =>
+            Boolean(profile && !profile.capability && profile.supportedEndpointTypes?.some((ep: string) => {
+                const n = ep.trim().toLowerCase();
+                return n === "audio.transcriptions" || n === "audio-transcriptions" || n === "transcriptions";
+            }));
+        const selectedProfiles = isTopazUpscaleChannel(cleaned)
+            ? cleaned.modelProfiles || []
+            : cleaned.models.map((id) => {
+                  const existingProfile = cleaned.modelProfiles?.find((item) => item.model === id);
+                  if (existingProfile?.mediaProtocolVersion === "managed-media-v1" && !existingProfile.capability) {
+                      return existingProfile;
+                  }
+                  if (isTranscriptionOnlyProfile(existingProfile)) {
+                      return existingProfile!;
+                  }
+                  const resolved = withSiblingProtocol(cleaned, serviceModelProfile(cleaned, catalog.find((item) => item.id === id) || { id }, protocols));
+                  const preserved = {
+                      ...resolved,
+                      ...(existingProfile?.inputModalities?.length && !resolved.inputModalities?.length ? { inputModalities: existingProfile.inputModalities } : {}),
+                      ...(existingProfile?.reasoningEfforts?.length && !resolved.reasoningEfforts?.length ? { reasoningEfforts: existingProfile.reasoningEfforts } : {}),
+                      ...(existingProfile?.supportedEndpointTypes?.length && !resolved.supportedEndpointTypes?.length ? { supportedEndpointTypes: existingProfile.supportedEndpointTypes } : {}),
+                  };
+                  return existingProfile?.mediaProtocolVersion === "managed-media-v1"
+                      ? {
+                            ...preserved,
+                            mediaCapabilities: existingProfile.mediaCapabilities,
+                            mediaCapabilitiesVersion: existingProfile.mediaCapabilitiesVersion,
+                            mediaProtocolVersion: existingProfile.mediaProtocolVersion,
+                        }
+                      : preserved;
+              });
+        const selectedIds = new Set(selectedProfiles.map((profile) => profile.model));
+        const preservedDedicatedTools = isTopazUpscaleChannel(cleaned)
+            ? []
+            : (cleaned.modelProfiles || []).filter(
+                  (profile) => !selectedIds.has(profile.model) && !profile.capability && profile.mediaProtocolVersion === "managed-media-v1" && Boolean(profile.mediaCapabilitiesVersion?.trim()),
+              );
+        const profiles = [...selectedProfiles, ...preservedDedicatedTools];
+        const missing = profiles.find((profile) => !profile.protocol && profile.mediaProtocolVersion !== "managed-media-v1" && !isTranscriptionOnlyProfile(profile));
         if (missing) {
             setError(`${missing.model} 还需要选择接口格式，请打开高级模型设置`);
             openModelProtocolConfig(missing.model);
@@ -418,7 +479,15 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
     };
     const missingProtocolModels = isTopazUpscaleChannel(draft)
         ? []
-        : draft.models.filter((id) => !withSiblingProtocol(draft, serviceModelProfile(draft, catalog.find((item) => item.id === id) || { id }, protocols)).protocol);
+        : draft.models.filter((id) => {
+              const existingProfile = draft.modelProfiles?.find((item) => item.model === id);
+              if (existingProfile?.mediaProtocolVersion === "managed-media-v1") return false;
+              if (existingProfile && !existingProfile.capability && existingProfile.supportedEndpointTypes?.some((ep) => {
+                  const n = ep.trim().toLowerCase();
+                  return n === "audio.transcriptions" || n === "audio-transcriptions" || n === "transcriptions";
+              })) return false;
+              return !withSiblingProtocol(draft, serviceModelProfile(draft, catalog.find((item) => item.id === id) || { id }, protocols)).protocol;
+          });
     const missingProtocolIds = new Set(missingProtocolModels);
     const suggestedName = suggestChannelNameFromBaseUrl(draft.baseUrl);
     const channelDisplayName = draft.name.trim() || suggestedName || "我的模型服务";
@@ -450,7 +519,8 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
     const partnerSyncWarning = partnerSyncIssues.length > 0
         ? partnerSyncIssues.map((item) => `${item.name}：${item.error}`).join("；")
         : "";
-    const activeKeysUrl = !pluginService && !vendor ? presetKeysUrl(presetId) : undefined;
+    const qisiBrowser = browser && presetId === "qisi-api";
+    const activeKeysUrl = qisiBrowser ? QISI_API_CONSOLE_URL + "keys" : !pluginService && !vendor ? presetKeysUrl(presetId) : undefined;
     const activePromoText = !pluginService && !vendor ? presetPromoText(presetId) : undefined;
     const activePartnerIdsKey = partnerList.map((item) => item.id).join(",");
 
@@ -541,10 +611,11 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                     </h3>{presetId === "compatible" && <p>填入接口地址和 API Key，点击「读取模型」就能勾选使用（兼容性以第三方服务商为准）。</p>}{builtinPresetIntro(presetId) && <p>{builtinPresetIntro(presetId)}</p>}{activePromoText && <p>{activePromoText}</p>}{isBuiltinPresetService(presetId) && <p>已预置 {presetModelCount(presetId)} 款{builtinPresetDescription(presetId)}模型及协议，填写 API Key 后可直接「一键保存并启用」，或点「读取模型」拉取在线目录</p>}</div></>}</div>
                     <Form.Item
                         label="服务地址"
-                        help={urlSanitizedHint ? "已自动整理为基础地址，可直接读取模型。" : "直接粘贴服务商提供的接口地址，多粘了 /chat/completions 或 /models 也会自动整理。"}
+                        help={qisiBrowser ? "这里使用 cheeser.link 的 qisi API 服务地址，无需修改。" : urlSanitizedHint ? "已自动整理为基础地址，可直接读取模型。" : "直接粘贴服务商提供的接口地址，多粘了 /chat/completions 或 /models 也会自动整理。"}
                     >
                         <Input
                             aria-label="服务地址"
+                            readOnly={qisiBrowser}
                             inputMode="url"
                             placeholder="https://api.example.com/v1"
                             value={draft.baseUrl}
@@ -552,18 +623,18 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                             onBlur={() => { sanitizeDraftConnection(draft); }}
                         />
                     </Form.Item>
-                    <Form.Item className={activeKeysUrl ? "model-service-key-item" : undefined} label={activeKeysUrl ? <span className="model-service-key-label"><span>{credential.apiKeyLabel}</span><a href={activeKeysUrl} target="_blank" rel="noopener noreferrer" className="model-service-key-link" onClick={openPartnerKeysPage}>获取 API Key<ExternalLink size={12} aria-hidden /></a></span> : credential.apiKeyLabel} help={likeAITransportHelp(draft.baseUrl, !isBrowserWorkspace()) || credential.apiKeyHelp}><Input.Password prefix={<KeyRound size={15} aria-hidden />} aria-label={credential.apiKeyLabel} autoComplete="new-password" placeholder={credential.apiKeyPlaceholder} value={draft.apiKey} onChange={(event) => patch({ apiKey: event.target.value })} /></Form.Item>
+                    <Form.Item className={activeKeysUrl ? "model-service-key-item" : undefined} label={activeKeysUrl ? <span className="model-service-key-label"><span>{credential.apiKeyLabel}</span><a href={activeKeysUrl} target="_blank" rel="noopener noreferrer" className="model-service-key-link" onClick={openPartnerKeysPage}>获取 API Key<ExternalLink size={12} aria-hidden /></a></span> : credential.apiKeyLabel} help={qisiBrowser ? "请填写你自己的 qisi API 密钥，首次连接可能需要约 1 分钟。" : likeAITransportHelp(draft.baseUrl, !isBrowserWorkspace()) || credential.apiKeyHelp}><Input.Password prefix={<KeyRound size={15} aria-hidden />} aria-label={credential.apiKeyLabel} autoComplete="new-password" placeholder={credential.apiKeyPlaceholder} value={draft.apiKey} onChange={(event) => patch({ apiKey: event.target.value })} /></Form.Item>
                     <Form.Item label={<span className="model-service-optional-label"><span>连接名称</span><small>选填</small></span>}><Input aria-label="连接名称" placeholder={suggestedName || "例如：我的创作账号"} value={draft.name} onChange={(event) => patch({ name: event.target.value })} /></Form.Item>
-                    <button type="button" className="model-service-advanced" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}><Settings2 size={15} aria-hidden />高级设置<ChevronDown size={14} aria-hidden /></button>
-                    {advanced && <div className="model-service-advanced-fields">
+                    {!qisiBrowser && <button type="button" className="model-service-advanced" aria-expanded={advanced} onClick={() => setAdvanced(!advanced)}><Settings2 size={15} aria-hidden />高级设置<ChevronDown size={14} aria-hidden /></button>}
+                    {!qisiBrowser && advanced && <div className="model-service-advanced-fields">
                         <p className="model-service-advanced-tip">若服务不带 /v1 版本前缀，可在上方服务地址末尾加 <code>#</code>（例如 <code>http://127.0.0.1:8080#</code>）。</p>
                         <Form.Item label="素材服务地址（可选）" help="公网素材域名使用 HTTPS。本机、局域网或 CGNAT 可填写 HTTP，并可带端口。留空时只接受与 API 同主机的素材。"><Input aria-label="素材服务地址" inputMode="url" placeholder="https://assets.example.com" value={draft.referenceAssetOrigin || ""} onChange={(event) => patch({ referenceAssetOrigin: event.target.value })} /></Form.Item>
                         {!browser && !pluginService && <Form.Item label="目录接口格式"><Select aria-label="目录接口格式" value={draft.apiFormat} options={[{ value: "likeai", label: "qisi API / LikeAI" }, { value: "openai", label: "OpenAI 兼容" }, { value: "gemini", label: "Gemini 原生" }]} onChange={(apiFormat) => patch({ apiFormat })} /></Form.Item>}
                         <Form.Item label={credential.secretKeyRequired ? `${credential.secretKeyLabel} · 必填` : "Secret Key（按需填写）"} help={credential.secretKeyHelp}><Input.Password aria-label={credential.secretKeyLabel} autoComplete="new-password" placeholder={credential.secretKeyRequired ? "粘贴 Secret Key" : ""} value={draft.secretKey} onChange={(event) => patch({ secretKey: event.target.value })} /></Form.Item>
                         <ChannelHeadersEditor value={draft.headers} onChange={(headers) => patch({ headers })} />
                     </div>}
-                    {!pluginService && <ChannelRequestAddressBlocks channel={draft} />}
-                    <div className="model-service-note"><ShieldCheck size={16} aria-hidden /><p>密钥保存在这台设备上。生成费用由服务商结算。</p></div>
+                    {!pluginService && !qisiBrowser && <ChannelRequestAddressBlocks channel={draft} />}
+                    <div className="model-service-note"><ShieldCheck size={16} aria-hidden /><p>{qisiBrowser ? <>密钥保存在本机。请在 <a href={QISI_API_CONSOLE_URL + "wallet"} target="_blank" rel="noopener noreferrer" className="underline">qisi API 钱包</a> 查看余额，充值请联系管理员。</> : "密钥保存在这台设备上。生成费用由服务商结算。"}</p></div>
                 </Form>
             </div> : (
                 <ModelServiceCatalogStep
@@ -610,7 +681,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                     type="info"
                     showIcon
                     title={notice}
-                    action={step === 0 && error ? (
+                    action={step === 0 && error && !qisiBrowser ? (
                         <Button
                             size="small"
                             disabled={busy}
@@ -646,7 +717,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
             <div>
                 {step === 0 ? (
                     <>
-                        <Button
+                        {!qisiBrowser && <Button
                             disabled={busy}
                             onClick={() => {
                                 const cleaned = sanitizeDraftConnection(draft);
@@ -658,7 +729,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                             }}
                         >
                             {isBuiltinPresetService(presetId) ? `查看预置模型 (${draft.models.length})` : "手动添加模型"}
-                        </Button>
+                        </Button>}
                         {isBuiltinPresetService(presetId) && (
                             <Button
                                 disabled={busy || protocolLoading || !draft.models.length || !builtinReady}
@@ -669,7 +740,7 @@ export function ModelServiceEditor({ initial, onClose, onSave }: { initial?: Mod
                             </Button>
                         )}
                         <Button type="primary" loading={busy} disabled={protocolLoading} onClick={() => void fetchModels()}>
-                            读取模型
+                            {busy && qisiBrowser ? "正在连接 qisi API…" : "读取模型"}
                         </Button>
                     </>
                 ) : (

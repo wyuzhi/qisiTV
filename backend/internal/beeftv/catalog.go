@@ -80,6 +80,9 @@ func applyCatalogSnapshot(store *workspace.ProviderConfig, baseURL string, model
 				if modalities := catalogInputModalities(model, capability, protocol); len(modalities) > 0 {
 					profile["inputModalities"] = modalities
 				}
+				if efforts := modelcatalog.NormalizeCatalogReasoningEfforts(model.ReasoningEfforts); len(efforts) > 0 {
+					profile["reasoningEfforts"] = efforts
+				}
 				if capability == "video" {
 					if video, ok := NormalizeVersionedVideoCapability(model.VideoCapabilities, model.VideoCapabilitiesVersion); ok {
 						profile["capabilityConfig"] = map[string]any{"version": 1, "video": video}

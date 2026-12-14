@@ -15,6 +15,7 @@ export const READ_ONLY_PLUGIN_OPS = new Set([
     "media.inspect",
     "media.check",
     "media.review",
+    "media.compile_facts",
     "skill.catalog",
     "skill.get",
     "skill.file",
@@ -95,8 +96,10 @@ export function assertPluginOpPermission(pluginId: string, perms: ReadonlySet<st
         allowed = canReadAssets;
     } else if (op.startsWith("asset.")) {
         allowed = canUploadAssets;
-    } else if (op === "media.review") {
+    } else if (op === "media.review" || op === "media.analyze_facts") {
         allowed = canReadMedia && canRunTextOrGen;
+    } else if (op === "media.compile_facts") {
+        allowed = canReadCanvas || canReadMedia || canRunTextOrGen;
     } else if (op === "media.overview" || op === "media.inspect" || op === "media.check") {
         allowed = canReadMedia;
     } else if (op.startsWith("media.")) {

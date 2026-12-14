@@ -31,14 +31,15 @@ type LocalChannelModel struct {
 }
 
 func (item LocalChannelModel) HasVersionedCapability(capability string) bool {
-	if strings.TrimSpace(capability) == "audio" {
+	capKind := strings.TrimSpace(capability)
+	if capKind == "audio" || (capKind != "" && DedicatedCanvasMediaCapability(item.MediaCapabilities) == capKind) {
 		return item.MediaCapabilitiesVersion != nil && strings.TrimSpace(*item.MediaCapabilitiesVersion) != ""
 	}
 	section, ok := item.CapabilityConfig.(map[string]any)
 	if !ok {
 		return false
 	}
-	switch strings.TrimSpace(capability) {
+	switch capKind {
 	case "image":
 		return section["image"] != nil && item.ImageCapabilitiesVersion != nil && strings.TrimSpace(*item.ImageCapabilitiesVersion) != ""
 	case "video":
@@ -46,6 +47,59 @@ func (item LocalChannelModel) HasVersionedCapability(capability string) bool {
 	default:
 		return false
 	}
+}
+
+// DedicatedCanvasMediaCapability returns the canvas node capability ("audio" or "video")
+// for dedicated managed-media-v1 tools configured directly on audio/video nodes
+// (video_dubbing, stem_separation, video_translation) even when local-model-config leaves
+// top-level capability blank to keep them out of generic UI pickers.
+// Tools with dedicated canvas ops (upscale, subtitle_erase, watermark_erase, privacy_protect, depth_capture) return "".
+func DedicatedCanvasMediaCapability(raw []byte) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var caps struct {
+		Audio *struct {
+			Operations []string `json:"operations"`
+		} `json:"audio"`
+		Video *struct {
+			Operations []string `json:"operations"`
+		} `json:"video"`
+	}
+	if json.Unmarshal(raw, &caps) != nil {
+		return ""
+	}
+	if caps.Audio != nil {
+		for _, op := range caps.Audio.Operations {
+			switch strings.ToLower(strings.TrimSpace(op)) {
+			case "video_dubbing", "stem_separation":
+				return "audio"
+			}
+		}
+	}
+	if caps.Video != nil {
+		for _, op := range caps.Video.Operations {
+			if strings.EqualFold(strings.TrimSpace(op), "video_translation") {
+				return "video"
+			}
+		}
+	}
+	return ""
+}
+
+func dedicatedMediaCapabilitySummary(raw []byte, capKind string) map[string]any {
+	if len(raw) == 0 || strings.TrimSpace(capKind) == "" {
+		return nil
+	}
+	var parsed map[string]any
+	if json.Unmarshal(raw, &parsed) != nil {
+		return nil
+	}
+	section, ok := parsed[capKind].(map[string]any)
+	if !ok || len(section) == 0 {
+		return nil
+	}
+	return map[string]any{capKind: section}
 }
 
 func (item LocalChannelModel) HasDeclaredCapability() bool {
@@ -102,7 +156,7 @@ func ParseLocalChannelModels(body []byte) []LocalChannelModel {
 		profiles := map[string]LocalChannelModel{}
 		for _, profile := range channel.ModelProfiles {
 			proto := strings.TrimSpace(profile.Protocol)
-			if proto == "" {
+			if proto == "" && DedicatedCanvasMediaCapability(profile.MediaCapabilities) == "" {
 				proto = channelProtocol
 			}
 			item := LocalChannelModel{
@@ -132,7 +186,7 @@ func ParseLocalChannelModels(body []byte) []LocalChannelModel {
 			item.BaseURL = channel.BaseURL
 			item.Enabled = enabled
 			item.Model = name
-			if strings.TrimSpace(item.Protocol) == "" && channelProtocol != "" {
+			if strings.TrimSpace(item.Protocol) == "" && channelProtocol != "" && DedicatedCanvasMediaCapability(item.MediaCapabilities) == "" {
 				item.Protocol = channelProtocol
 			}
 			if item.DisplayName == "" {
@@ -187,49 +241,70 @@ func PublicCatalogFromLocalSnapshot(body []byte, workflow ...WorkflowLookup) (*C
 		if !item.Enabled || strings.TrimSpace(item.Model) == "" {
 			continue
 		}
-		cm := model.ChannelModel{ID: item.Model, ModelKey: item.Model, DisplayName: item.DisplayName, Capability: item.Capability, Protocol: model.ChannelInterfaceType(item.Protocol), Enabled: true}
-		if item.Capability == "video" {
-			if _, protocol, ok := providerpreset.HostedBeefTVVideoProfile(item.BaseURL, item.Model); ok {
-				cm.Protocol = model.ChannelInterfaceType(protocol)
+		var public PublicChannelModel
+		var declared bool
+		if strings.TrimSpace(item.Capability) == "" {
+			dedicatedCap := DedicatedCanvasMediaCapability(item.MediaCapabilities)
+			if dedicatedCap == "" {
+				continue
 			}
-		}
-		declared := item.HasDeclaredCapability()
-		capabilityConfig := item.CapabilityConfig
-		if item.Capability == "video" && strings.TrimSpace(item.CapabilitySource) != "user" && !item.HasVersionedCapability("video") && workflowLookup != nil {
-			if wf, ok := workflowLookup(string(cm.Protocol), protocol.CapabilityVideo, item.Model); ok {
-				if projected := DefaultModelCapabilityConfigForModel(string(cm.Protocol), item.Model); projected != nil && projected.Video != nil {
-					applyProtocolWorkflowVideoCapability(projected.Video, wf)
-					capabilityConfig = projected
-				}
+			item.Capability = dedicatedCap
+			declared = item.HasVersionedCapability(dedicatedCap)
+			public = PublicChannelModel{
+				ID:               item.Model,
+				ModelKey:         item.Model,
+				DisplayName:      item.DisplayName,
+				Capability:       dedicatedCap,
+				Protocol:         model.ChannelInterfaceType(item.Protocol),
+				CapabilityConfig: dedicatedMediaCapabilitySummary(item.MediaCapabilities, dedicatedCap),
+				Available:        true,
 			}
-		}
-		if capabilityConfig == nil {
-			capabilityConfig = DefaultModelCapabilityConfigForModel(string(cm.Protocol), item.Model)
-		}
-		if capabilityConfig != nil {
-			config, err := json.Marshal(capabilityConfig)
-			if err != nil {
-				return nil, err
-			}
+		} else {
+			cm := model.ChannelModel{ID: item.Model, ModelKey: item.Model, DisplayName: item.DisplayName, Capability: item.Capability, Protocol: model.ChannelInterfaceType(item.Protocol), Enabled: true}
 			if item.Capability == "video" {
-				parsed, err := DecodeModelCapabilityConfig(string(config))
-				if err != nil {
-					continue
-				}
-				mapped, err := ModelCapabilityConfigToMap(ApplyLocalVideoContract(item, parsed))
-				if err != nil {
-					return nil, err
-				}
-				config, err = json.Marshal(mapped)
-				if err != nil {
-					return nil, err
+				if _, protocol, ok := providerpreset.HostedBeefTVVideoProfile(item.BaseURL, item.Model); ok {
+					cm.Protocol = model.ChannelInterfaceType(protocol)
 				}
 			}
-			cm.CapabilityConfigJSON = string(config)
-		}
-		public, err := SanitizeChannelModel(&cm)
-		if err != nil {
-			continue
+			declared = item.HasDeclaredCapability()
+			capabilityConfig := item.CapabilityConfig
+			if item.Capability == "video" && strings.TrimSpace(item.CapabilitySource) != "user" && !item.HasVersionedCapability("video") && workflowLookup != nil {
+				if wf, ok := workflowLookup(string(cm.Protocol), protocol.CapabilityVideo, item.Model); ok {
+					if projected := DefaultModelCapabilityConfigForModel(string(cm.Protocol), item.Model); projected != nil && projected.Video != nil {
+						applyProtocolWorkflowVideoCapability(projected.Video, wf)
+						capabilityConfig = projected
+					}
+				}
+			}
+			if capabilityConfig == nil {
+				capabilityConfig = DefaultModelCapabilityConfigForModel(string(cm.Protocol), item.Model)
+			}
+			if capabilityConfig != nil {
+				config, err := json.Marshal(capabilityConfig)
+				if err != nil {
+					return nil, err
+				}
+				if item.Capability == "video" {
+					parsed, err := DecodeModelCapabilityConfig(string(config))
+					if err != nil {
+						continue
+					}
+					mapped, err := ModelCapabilityConfigToMap(ApplyLocalVideoContract(item, parsed))
+					if err != nil {
+						return nil, err
+					}
+					config, err = json.Marshal(mapped)
+					if err != nil {
+						return nil, err
+					}
+				}
+				cm.CapabilityConfigJSON = string(config)
+			}
+			var err error
+			public, err = SanitizeChannelModel(&cm)
+			if err != nil {
+				continue
+			}
 		}
 		managedBeefTV := isLocalBeefTVRoute(item)
 		public.CapabilityDeclared = &declared

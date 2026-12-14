@@ -78,12 +78,6 @@ func defaultVideoCapabilityConfig(protocol string, modelName string) *VideoCapab
 		video.GenerateAudio = VideoBooleanConfig{Supported: true, Default: true}
 		video.Watermark = VideoBooleanConfig{Supported: true, Default: false}
 		video.Resolutions = []string{"480p", "720p", "1080p"}
-		name := strings.ToLower(strings.TrimSpace(modelName))
-		parts := strings.Split(name, "/")
-		name = parts[len(parts)-1]
-		if name == "dreamina-seedance-2-0-fast" || strings.HasPrefix(name, "dreamina-seedance-2-0-fast-") || name == "dreamina-seedance-2-0-mini" || strings.HasPrefix(name, "dreamina-seedance-2-0-mini-") {
-			video.Resolutions = []string{"480p", "720p"}
-		}
 	case model.ChannelInterfaceNewAPIChannel1, model.ChannelInterfaceNewAPIChannel2, "video-generations-json":
 		video.References.MaxVideos, video.References.MaxAudios = 3, 3
 		video.References.MaxVideoBytes, video.References.MaxAudioBytes = 200*1024*1024, 15*1024*1024
@@ -212,11 +206,7 @@ func defaultVideoCapabilityConfig(protocol string, modelName string) *VideoCapab
 	}
 	if protocol == "video-generations-json" {
 		video.Duration.Default = 5
-		if isSeedance25Model(modelName) {
-			video.Resolutions = []string{"480p", "720p", "1080p"}
-		} else {
-			video.Resolutions = []string{"720p", "1080p"}
-		}
+		video.Resolutions = []string{"720p", "1080p"}
 		video.Watermark = VideoBooleanConfig{Supported: true, Default: false}
 		video.Operations = appendUniqueString(video.Operations, "reference_to_video")
 	}
@@ -238,66 +228,7 @@ func defaultVideoCapabilityConfig(protocol string, modelName string) *VideoCapab
 			video.Operations = appendUniqueString(video.Operations, "reference_to_video")
 		}
 	}
-	if isSeedance2Family(protocol, modelName) {
-		if model.ChannelInterfaceType(protocol) == model.ChannelInterfaceNewAPIVideo {
-			video.GenerateAudio = VideoBooleanConfig{Supported: true, Default: true}
-		}
-		video.References = overlayOfficialSeedance2References(video.References, isSeedance25Model(modelName))
-		// 输出时长下限官方是 4 秒：2.0 为 4~15，2.5 为 4~30。
-		if video.Duration.Selection == "range" && video.Duration.Min < documentedSeedanceOutputMinSeconds {
-			video.Duration.Min = documentedSeedanceOutputMinSeconds
-			if video.Duration.Default < documentedSeedanceOutputMinSeconds {
-				video.Duration.Default = documentedSeedanceOutputMinSeconds
-			}
-		}
-		video.Operations = appendUniqueString(video.Operations, "reference_to_video")
-		video.ReturnLastFrame = VideoBooleanConfig{Supported: true, Default: false}
-		if isSeedance2FastOrMiniModel(modelName) {
-			filtered := make([]string, 0, len(video.Resolutions))
-			for _, value := range video.Resolutions {
-				norm := strings.ToLower(strings.TrimSpace(value))
-				if norm == "480p" || norm == "720p" {
-					filtered = append(filtered, value)
-				}
-			}
-			if len(filtered) == 0 {
-				filtered = []string{"480p", "720p"}
-			}
-			video.Resolutions = filtered
-			if !containsCapabilityString(video.Resolutions, video.DefaultResolution) {
-				if containsCapabilityString(video.Resolutions, "720p") {
-					video.DefaultResolution = "720p"
-				} else {
-					video.DefaultResolution = video.Resolutions[0]
-				}
-			}
-		}
-		if isSeedance25Model(modelName) {
-			video.TaskTypeConstraints = true
-			if containsCapabilityString(video.Resolutions, "480p") {
-				video.Draft = VideoBooleanConfig{Supported: true, Default: false}
-				video.Operations = appendUniqueString(video.Operations, "draft_to_final")
-			}
-			video.Operations = appendUniqueString(video.Operations, "audio_to_video")
-			video.Operations = appendUniqueString(appendUniqueString(video.Operations, "inpaint"), "extend")
-			video.Ratios = appendUniqueString(video.Ratios, "adaptive")
-			if video.Duration.Selection == "range" && video.Duration.Max < 30 {
-				video.Duration.Max = 30
-			}
-		}
-	}
-	if isNativeDreaminaSeedance(protocol, modelName) || (model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(protocol)) && isSeedance25Model(modelName)) {
-		video.Duration.Selection = "enum"
-		video.Duration.Min = 4
-		video.Duration.Values = []int{-1}
-		for seconds := 4; seconds <= video.Duration.Max; seconds++ {
-			video.Duration.Values = append(video.Duration.Values, seconds)
-		}
-		video.Ratios = appendUniqueString(video.Ratios, "adaptive")
-		if isSeedance25Model(modelName) {
-			video.Operations = appendUniqueString(appendUniqueString(video.Operations, "inpaint"), "extend")
-		}
-	}
+	applySeedanceBYOKDefaults(video, protocol, modelName)
 	if protocol == "likeai-video" {
 		video.Duration = VideoDurationConfig{Selection: "range", Min: 1, Max: 30, Step: 1, Default: 5}
 		video.Resolutions = []string{"480p", "540p", "720p", "1080p"}

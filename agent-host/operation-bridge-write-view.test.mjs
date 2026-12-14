@@ -181,6 +181,7 @@ describe('node write receipts keep their identity within official tool output li
       nodeId: `shot-${index + 1}`,
       draftConfigured: true,
       revision: 12,
+      ...(index === 0 ? { recommendedSkillId: 'qisitv-seedream-prompt' } : {}),
       node: {
         id: `shot-${index + 1}`,
         type: 'image',
@@ -193,7 +194,8 @@ describe('node write receipts keep their identity within official tool output li
     expect(projected.result.canvasId).toBe('canvas');
     expect(projected.result.revision).toBe(12);
     expect(projected.result.nodes).toHaveLength(30);
-    expect(projected.result.nodes[0]).toEqual({ nodeId: 'shot-1', draftConfigured: true, revision: 12 });
+    expect(projected.result.nodes[0]).toEqual({ nodeId: 'shot-1', draftConfigured: true, revision: 12, recommendedSkillId: 'qisitv-seedream-prompt' });
+    expect(projected.result.nodes[1]).toEqual({ nodeId: 'shot-2', draftConfigured: true, revision: 12 });
     expect(projected.result.writeView).toEqual({ complete: false, omittedNodeFields: true });
     expect(JSON.stringify(data)).toBe(original);
   });

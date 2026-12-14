@@ -476,3 +476,37 @@ func TestBeefTVManualModelsRefreshDoesNotBlockSubsequentCatalogConfigRevisionAdv
 		t.Fatalf("expected updated official model and preserved custom channel, got %s", string(rawEffective))
 	}
 }
+
+func TestBeefTVConnectionModelsAllowDisconnectedPreservesLocalWhisperStatus(t *testing.T) {
+	dir := t.TempDir()
+	service := app.NewLocal(nil, dir)
+	router := gin.New()
+	router.Use(WorkspaceMiddleware(workspace.Context{ID: "local", DataDir: dir}))
+	router.Use(RuntimeDependenciesMiddleware(RuntimeDependencies{RequestCoordinator: &stubRequestCoordinator{allowed: true}}))
+	RegisterBeefTVConnectionRoutes(router.Group("/api"), service)
+
+	t.Setenv("CANVAS_WHISPER_BASE_URL", "http://127.0.0.1:8178")
+	req := httptest.NewRequest(http.MethodPost, "/api/beeftv/connection/models", strings.NewReader(`{"allowDisconnected":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
+	}
+	var env struct {
+		Code int `json:"code"`
+		Data struct {
+			Models                 []any `json:"models"`
+			LocalWhisperConfigured *bool `json:"localWhisperConfigured"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Data.LocalWhisperConfigured == nil || !*env.Data.LocalWhisperConfigured {
+		t.Fatalf("localWhisperConfigured = %v, want true when CANVAS_WHISPER_BASE_URL is configured", env.Data.LocalWhisperConfigured)
+	}
+	if len(env.Data.Models) != 0 {
+		t.Fatalf("expected empty official models while disconnected, got %v", env.Data.Models)
+	}
+}

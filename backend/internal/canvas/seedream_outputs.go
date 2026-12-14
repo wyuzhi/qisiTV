@@ -8,32 +8,39 @@ import (
 // PrepareSeedreamOutputs expands a variable response once, in the same owned
 // canvas document as its original node. Persisted IDs also act as tombstones:
 // deleting a generated sibling must not make the recovery worker recreate it.
-func (s *Service) PrepareSeedreamOutputs(userID, canvasID, rootID, taskID string, outputs []TaskOutputBind, layers map[int]map[string]any) error {
+func (s *Service) PrepareSeedreamOutputs(userID, canvasID, rootID, taskID string, outputs []TaskOutputBind, layers map[int]map[string]any) (TaskOutputBindResult, bool, error) {
 	for attempt := 0; attempt < bindRevisionAttempts; attempt++ {
 		doc, err := s.loadCanvasDoc(userID, canvasID)
 		if err != nil {
-			return err
+			return TaskOutputBindResult{}, false, err
 		}
 		if !prepareSeedreamOutputs(doc, rootID, taskID, outputs, layers) {
-			return nil
+			return TaskOutputBindResult{}, false, nil
 		}
 		s.reconcileBoundCanvasDocMediaAssets(userID, doc, "")
 		expected := canvasRevisionValue(doc)
 		if expected <= 0 {
 			expected = 1
 		}
-		_, err = s.saveCanvasDocWithRevision(userID, canvasID, doc, expected)
+		summary, err := s.saveCanvasDocWithRevision(userID, canvasID, doc, expected)
 		if err == nil {
-			return nil
+			var root map[string]any
+			if found := findCanvasNode(doc, rootID); found != nil {
+				root = cloneNode(found)
+			}
+			return TaskOutputBindResult{Revision: summary.Revision, Node: root}, true, nil
 		}
 		if !isCanvasRevisionConflict(err) {
-			return err
+			return TaskOutputBindResult{}, false, err
 		}
 	}
-	return canvasRevisionConflict()
+	return TaskOutputBindResult{}, false, canvasRevisionConflict()
 }
 
 func prepareSeedreamOutputs(doc map[string]any, rootID, taskID string, outputs []TaskOutputBind, layers map[int]map[string]any) bool {
+	if len(outputs) < 2 {
+		return false
+	}
 	root := findCanvasNode(doc, rootID)
 	if root == nil || nodeString(nodeMetadata(root), "taskId") != taskID {
 		return false
@@ -81,11 +88,11 @@ func prepareSeedreamOutputs(doc map[string]any, rootID, taskID string, outputs [
 			}
 			node["title"] = fmt.Sprintf("%s · %d", nodeString(template, "title"), output.OutputIndex+1)
 			childMeta := nodeMetadata(node)
-			for _, key := range []string{"generationEffectKeys", "generationOutputNodeIds", "batchRootId", "batchChildIds", "primaryImageId", "assetId", "content", "storageKey"} {
+			for _, key := range []string{"generationEffectKeys", "generationOutputNodeIds", "batchRootId", "batchChildIds", "primaryImageId", "assetId", "content", "storageKey", "previewContent", "imageLayer", "providerAsset", "imageHistory", "imageHistoryRemovedIds", "mimeType", "bytes", "naturalWidth", "naturalHeight"} {
 				delete(childMeta, key)
 			}
 			if layerMode {
-				for _, key := range []string{"locked", "manualSize", "freeResize", "naturalWidth", "naturalHeight", "previewContent", "imageLayer"} {
+				for _, key := range []string{"locked", "manualSize", "freeResize"} {
 					delete(childMeta, key)
 				}
 			}
@@ -95,12 +102,20 @@ func prepareSeedreamOutputs(doc map[string]any, rootID, taskID string, outputs [
 			doc["nodes"] = nodes
 		}
 		nm := nodeMetadata(node)
-		applyGenerationBindMetadata(nm, output)
+		if output.OutputIndex != 0 || !alreadyBound(nm, output) {
+			applyGenerationBindMetadata(nm, output)
+		}
 		nm["taskOutputIndex"] = output.OutputIndex
 		if layer, ok := layers[output.OutputIndex]; ok {
 			nm["imageLayer"] = layer
-			if name, _ := layer["name"].(string); strings.TrimSpace(name) != "" && output.OutputIndex > 0 {
-				node["title"] = name
+			if name, _ := layer["name"].(string); strings.TrimSpace(name) != "" {
+				if output.OutputIndex > 0 || isDefaultSeedreamLayerRootTitle(nodeString(node, "title")) {
+					node["title"] = strings.TrimSpace(name)
+				}
+			} else if output.OutputIndex == 0 && isDefaultSeedreamLayerRootTitle(nodeString(node, "title")) {
+				if bg, _ := layer["background"].(string); strings.EqualFold(strings.TrimSpace(bg), "opaque") {
+					node["title"] = "背景图层"
+				}
 			}
 		}
 		node["metadata"] = nm
@@ -140,6 +155,11 @@ func prepareSeedreamOutputs(doc map[string]any, rootID, taskID string, outputs [
 	root["metadata"] = rm
 	return true
 }
+func isDefaultSeedreamLayerRootTitle(title string) bool {
+	trimmed := strings.TrimSpace(title)
+	return trimmed == "" || trimmed == "图层拆分"
+}
+
 func metaIDs(value any) []string {
 	var out []string
 	if a, ok := value.([]any); ok {

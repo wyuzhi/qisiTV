@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { canRecoverManagedToolNode } from "@/lib/canvas/canvas-ai-upscale-task";
 import { createCanvasPageUiStore } from "@/stores/canvas/use-canvas-page-ui-store";
+import { useSettingsModalStore } from "@/stores/use-settings-modal-store";
 import { notifyCanvasUiCommand, subscribeCanvasUiCommand, type CanvasUiCommand } from "@/services/canvas-external-writes";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 import { executeCanvasUiCommand, type CanvasUiCommandBridgeTarget } from "./use-canvas-ui-command-bridge";
@@ -169,8 +170,9 @@ test("opens, seeks, and closes timeline editor and node panels", () => {
     assert.equal(callsOf("closeAssistant").length, 1);
 
     assert.equal(executeCanvasUiCommand({ id: "11b", canvasId: "c1", action: "open_settings", settingsSection: "storage" }, target), true);
-    assert.equal(executeCanvasUiCommand({ id: "11c", canvasId: "c1", action: "open_settings" }, target), true);
-    assert.deepEqual(callsOf("openSettings"), [["storage"], ["general"]]);
+    assert.equal(executeCanvasUiCommand({ id: "11c", canvasId: "c1", action: "open_settings", settingsSection: "mcp" }, target), true);
+    assert.equal(executeCanvasUiCommand({ id: "11d", canvasId: "c1", action: "open_settings" }, target), true);
+    assert.deepEqual(callsOf("openSettings"), [["storage"], ["mcp"], ["general"]]);
 });
 
 test("respects readOnly mode, enforces node types, and recognizes managed recovery metadata", () => {
@@ -243,4 +245,20 @@ test("routes canvas UI commands by canvasId without leaking across canvases", ()
 
     unsubA();
     unsubB();
+});
+
+test("routes open_settings mcp directly through the default settings modal path when no custom handler is injected", () => {
+    const { target } = createTestTarget();
+    const { openSettings: _ignored, ...defaultTarget } = target;
+    const prevHostMounted = useSettingsModalStore.getState().hostMounted;
+    useSettingsModalStore.getState().setHostMounted(true);
+    useSettingsModalStore.getState().closeSettings();
+    try {
+        assert.equal(executeCanvasUiCommand({ id: "mcp-default", canvasId: "c1", action: "open_settings", settingsSection: "mcp" }, defaultTarget), true);
+        assert.equal(useSettingsModalStore.getState().open, true);
+        assert.equal(useSettingsModalStore.getState().section, "mcp");
+    } finally {
+        useSettingsModalStore.getState().closeSettings();
+        useSettingsModalStore.getState().setHostMounted(prevHostMounted);
+    }
 });

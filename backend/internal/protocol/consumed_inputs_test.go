@@ -43,8 +43,8 @@ func assertDeclaredParameterConsumed(t *testing.T, pkgFile, providerID string, p
 
 func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 	cases := []struct {
-		file, id   string
-		check      func(t *testing.T, got *ConsumedInputs)
+		file, id string
+		check    func(t *testing.T, got *ConsumedInputs)
 	}{
 		{
 			file: "seedance-videos-compatible.qisitv-plugin", id: "seedance-videos-compatible",
@@ -86,6 +86,22 @@ func TestAnalyzeProviderConsumedInputsAcrossRealProtocols(t *testing.T) {
 			check: func(t *testing.T, got *ConsumedInputs) {
 				if !got.Images || got.MultiImage || !got.FirstFrame || !got.LastFrame || got.Videos || got.Audios || got.MaxNonMaskImageSlots() != 2 {
 					t.Fatalf("kling-video consumed = %+v, want 2 frame slots (first+last)", got)
+				}
+			},
+		},
+		{
+			file: "kling-v4-image.qisitv-plugin", id: "kling-v4-image",
+			check: func(t *testing.T, got *ConsumedInputs) {
+				if !got.Model || !got.Prompt || !got.Images || !got.MultiImage || !got.ImageCount || !got.Resolution || !got.AspectRatio || !got.Watermark {
+					t.Fatalf("kling-v4-image consumed = %+v", got)
+				}
+			},
+		},
+		{
+			file: "kling-v4-video.qisitv-plugin", id: "kling-v4-video",
+			check: func(t *testing.T, got *ConsumedInputs) {
+				if !got.Model || !got.Prompt || !got.Images || !got.MultiImage || !got.ImageRoles || !got.FirstFrame || !got.MiddleFrame || !got.LastFrame || !got.Videos || got.Audios || !got.Duration || !got.Resolution || !got.AspectRatio || !got.Watermark {
+					t.Fatalf("kling-v4-video consumed = %+v", got)
 				}
 			},
 		},

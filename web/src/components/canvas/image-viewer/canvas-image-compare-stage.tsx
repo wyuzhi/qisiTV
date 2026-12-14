@@ -4,6 +4,13 @@ import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } f
 import type { CanvasTheme } from "@/lib/canvas-theme";
 
 export type CanvasImageViewerMode = "single" | "slider" | "side-by-side";
+export type CanvasImageBackdropMode = "checkerboard" | "dark" | "light";
+
+export function viewerBackdropClassName(backdrop: CanvasImageBackdropMode): string {
+    if (backdrop === "checkerboard") return "media-alpha-checker";
+    if (backdrop === "light") return "media-alpha-stage-light";
+    return "media-alpha-stage-dark";
+}
 
 export type ResolvedViewerImage = {
     id: string;
@@ -28,6 +35,7 @@ type CanvasImageCompareStageProps = {
     onRetryImage?: (id: string) => void;
     theme: CanvasTheme;
     stageBackground: string;
+    backdropMode?: CanvasImageBackdropMode;
 };
 
 const MIN_STAGE_ZOOM = 0.25;
@@ -47,7 +55,9 @@ export function CanvasImageCompareStage({
     onRetryImage,
     theme,
     stageBackground,
+    backdropMode = "dark",
 }: CanvasImageCompareStageProps) {
+    const backdropClass = viewerBackdropClassName(backdropMode);
     const [splitPercent, setSplitPercent] = useState(50);
     const stageRef = useRef<HTMLDivElement | null>(null);
     const sliderBoxRef = useRef<HTMLDivElement | null>(null);
@@ -166,6 +176,8 @@ export function CanvasImageCompareStage({
                             <StageImageSurface
                                 item={item}
                                 theme={theme}
+                                backdropClass={backdropClass}
+                                backdropMode={backdropMode}
                                 onMeasuredSize={onMeasuredSize}
                                 onImageError={onImageError}
                             />
@@ -210,7 +222,8 @@ export function CanvasImageCompareStage({
                                 src={rightImage.url}
                                 alt={rightImage.label}
                                 draggable={false}
-                                className={`max-h-full max-w-full object-contain select-none ${rightImage.failed ? "opacity-35" : ""}`}
+                                data-viewer-backdrop={backdropMode}
+                                className={`max-h-full max-w-full object-contain select-none ${backdropClass} ${rightImage.failed ? "opacity-35" : ""}`}
                                 onLoad={(e) => {
                                     if (!rightImage.isPreview) {
                                         onMeasuredSize?.(rightImage.id, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
@@ -234,7 +247,8 @@ export function CanvasImageCompareStage({
                                 src={leftImage.url}
                                 alt={leftImage.label}
                                 draggable={false}
-                                className={`max-h-full max-w-full object-contain select-none ${leftImage.failed ? "opacity-35" : ""}`}
+                                data-viewer-backdrop={backdropMode}
+                                className={`max-h-full max-w-full object-contain select-none ${backdropClass} ${leftImage.failed ? "opacity-35" : ""}`}
                                 onLoad={(e) => {
                                     if (!leftImage.isPreview) {
                                         onMeasuredSize?.(leftImage.id, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);
@@ -326,6 +340,8 @@ export function CanvasImageCompareStage({
                 <StageImageSurface
                     item={displayedSingle}
                     theme={theme}
+                    backdropClass={backdropClass}
+                    backdropMode={backdropMode}
                     onMeasuredSize={onMeasuredSize}
                     onImageError={onImageError}
                 />
@@ -347,11 +363,15 @@ export function CanvasImageCompareStage({
 function StageImageSurface({
     item,
     theme,
+    backdropClass,
+    backdropMode,
     onMeasuredSize,
     onImageError,
 }: {
     item: ResolvedViewerImage;
     theme: CanvasTheme;
+    backdropClass: string;
+    backdropMode: CanvasImageBackdropMode;
     onMeasuredSize?: (id: string, width: number, height: number) => void;
     onImageError?: (id: string) => void;
 }) {
@@ -362,7 +382,8 @@ function StageImageSurface({
                     src={item.url}
                     alt={item.label}
                     draggable={false}
-                    className={`max-h-full max-w-full object-contain select-none ${item.failed ? "opacity-35" : ""}`}
+                    data-viewer-backdrop={backdropMode}
+                    className={`max-h-full max-w-full object-contain select-none ring-1 ring-black/10 dark:ring-white/10 ${backdropClass} ${item.failed ? "opacity-35" : ""}`}
                     onLoad={(e) => {
                         if (!item.isPreview) {
                             onMeasuredSize?.(item.id, e.currentTarget.naturalWidth, e.currentTarget.naturalHeight);

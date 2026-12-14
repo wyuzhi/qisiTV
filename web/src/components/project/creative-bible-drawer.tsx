@@ -537,7 +537,7 @@ export function CreativeBibleDrawer({ open, onClose, projectId, canvasId, nodes,
     const isSharedProjectBible = draft.shared
         || draft.scopeKind === "project"
         || (Boolean(draft.scopeId) && Boolean(canvasId) && draft.scopeId !== canvasId);
-    const scopeLabel = isSharedProjectBible ? "当前项目全部画布共享" : "当前画布专属";
+    const scopeLabel = isSharedProjectBible ? "当前项目共享" : "当前项目专属";
 
     return (
         <DetailDrawer

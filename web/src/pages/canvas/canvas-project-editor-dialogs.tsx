@@ -7,6 +7,7 @@ import { buildDirectorCanvasImageNodes } from "@/lib/canvas/director/director-sc
 import type { AssetPickerMediaKind } from "@/components/assets/asset-library-picker-modal";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { syncNodeSubtitlesToTimeline } from "@/lib/timeline/timeline-build";
+import { applyTimelineSubtitleStyleToNodeStyle } from "@/lib/timeline/timeline-subtitle-presets";
 import { CanvasNodeType } from "@/types/canvas";
 import type { useCanvasDocumentState } from "./use-canvas-document-state";
 import type { useCanvasProjectDialogs } from "./use-canvas-project-dialogs";
@@ -54,6 +55,7 @@ const CanvasVideoSubtitleEraseDialog = lazy(() => import("@/components/canvas/vi
 const CanvasAudioStemSeparationDialog = lazy(() => import("@/components/canvas/canvas-audio-stem-separation-dialog").then((module) => ({ default: module.CanvasAudioStemSeparationDialog })));
 const CanvasVideoDubbingDialog = lazy(() => import("@/components/canvas/canvas-video-dubbing-dialog").then((module) => ({ default: module.CanvasVideoDubbingDialog })));
 const CanvasVideoTranslationDialog = lazy(() => import("@/components/canvas/canvas-video-translation-dialog").then((module) => ({ default: module.CanvasVideoTranslationDialog })));
+const CanvasVideoReversePromptDialog = lazy(() => import("@/components/canvas/canvas-video-reverse-prompt-dialog").then((module) => ({ default: module.CanvasVideoReversePromptDialog })));
 const CanvasDirectorWorkbench = lazy(() => import("@/components/canvas/director/canvas-director-workbench").then((module) => ({ default: module.CanvasDirectorWorkbench })));
 const CanvasDrawingEditorModal = lazy(() => import("@/components/canvas/canvas-drawing-editor-modal").then((module) => ({ default: module.CanvasDrawingEditorModal })));
 
@@ -147,6 +149,7 @@ export function CanvasProjectEditorDialogs({
     const stemSeparationNode = findNode(mediaTools.stemSeparationNodeId);
     const videoDubbingNode = findNode(mediaTools.videoDubbingNodeId);
     const videoTranslationNode = findNode(mediaTools.videoTranslationNodeId);
+    const videoReversePromptNode = findNode(mediaTools.videoReversePromptNodeId);
     const timelineNode = findNode(dialogs.timelineNodeId);
     const frameNode = findNode(mediaTools.frameDialogNodeId);
     const characterNode = findNode(dialogs.characterReferenceNodeId);
@@ -164,7 +167,7 @@ export function CanvasProjectEditorDialogs({
     };
     const saveSubtitles = (nodeId: string, patch: Partial<CanvasNodeMetadata>) => {
         nodeEditor.handleConfigNodeChange(nodeId, patch);
-        if (timeline.project) {
+        if (timeline.project && "subtitleEntries" in patch) {
             const next = syncNodeSubtitlesToTimeline(timeline.project, nodeId, patch.subtitleEntries || []);
             if (next !== timeline.project) timeline.onUpdate(next);
         }
@@ -227,6 +230,7 @@ export function CanvasProjectEditorDialogs({
             {stemSeparationNode ? <Suspense fallback={null}><CanvasAudioStemSeparationDialog node={stemSeparationNode} open onClose={() => mediaTools.setStemSeparationNodeId(null)} onConfirm={mediaTools.submitAudioStemSeparation} /></Suspense> : null}
             {videoDubbingNode ? <Suspense fallback={null}><CanvasVideoDubbingDialog node={videoDubbingNode} allNodes={nodes} open onClose={() => mediaTools.setVideoDubbingNodeId(null)} onConfirm={mediaTools.submitVideoDubbing} /></Suspense> : null}
             {videoTranslationNode ? <Suspense fallback={null}><CanvasVideoTranslationDialog node={videoTranslationNode} open onClose={() => mediaTools.setVideoTranslationNodeId(null)} onConfirm={mediaTools.submitVideoTranslation} /></Suspense> : null}
+            {videoReversePromptNode ? <Suspense fallback={null}><CanvasVideoReversePromptDialog node={videoReversePromptNode} open onClose={() => mediaTools.setVideoReversePromptNodeId(null)} onConfirm={mediaTools.submitVideoReversePrompt} onFallbackLegacy={mediaTools.createImageReversePromptNodes} /></Suspense> : null}
             {frameNode ? <Suspense fallback={null}><CanvasVideoFrameDialog node={frameNode} open onClose={mediaTools.closeFrameDialog} onConfirm={params => { if (frameNode) void mediaTools.extractVideoFrames(frameNode, params); }} /></Suspense> : null}
             {dialogs.timelineOpen || timelineNode ? (
                 <Suspense fallback={null}>
@@ -251,7 +255,15 @@ export function CanvasProjectEditorDialogs({
                             dialogs.setSubtitleNodeId(nodeId);
                         }}
                         onSave={timeline.onSave}
-                        onSaveSubtitles={(nodeId, entries) => nodeEditor.handleConfigNodeChange(nodeId, { subtitleEntries: entries, ...(entries.length ? {} : { subtitleHighlights: [] }), subtitleUpdatedAt: new Date().toISOString() })}
+                        onSaveSubtitles={(nodeId, entries, subtitleStyle, updatedAt) => {
+                            const targetNode = findNode(nodeId);
+                            nodeEditor.handleConfigNodeChange(nodeId, {
+                                subtitleEntries: entries,
+                                ...(entries.length ? {} : { subtitleHighlights: [] }),
+                                ...(subtitleStyle ? { subtitleStyle: applyTimelineSubtitleStyleToNodeStyle(targetNode?.metadata?.subtitleStyle, subtitleStyle) } : {}),
+                                subtitleUpdatedAt: updatedAt || new Date().toISOString(),
+                            });
+                        }}
                         onOpenAssetLibrary={timeline.onOpenAssetLibrary}
                         onOpenProjectAssets={timeline.onOpenProjectAssets}
                         onUploadLocalFiles={timeline.onUploadLocalFiles}
@@ -292,7 +304,12 @@ export function CanvasProjectEditorDialogs({
                         </div>
                     }
                 >
-                    <CanvasDrawingEditorModal node={drawingNode} projectId={projectId} open={Boolean(drawingNode)} onClose={() => dialogs.setDrawingNodeId(null)} onSaved={saveDrawing} />
+                    <CanvasDrawingEditorModal key={drawingNode.id} node={drawingNode} projectId={projectId} open onClose={() => dialogs.setDrawingNodeId(null)} onSaved={saveDrawing}
+                        onCopy={copy => {
+                            setNodes(current => [...current, copy]);
+                            dialogs.setDrawingNodeId(copy.id);
+                            message.success("已新建可编辑的副本，原稿已保留");
+                        }} />
                 </Suspense>
             ) : null}
             {mediaTools.panoramaConfigNodeId ? (
@@ -365,12 +382,15 @@ export function CanvasProjectEditorDialogs({
                 onRetrieveTask={task => void generation.retrieveTaskResult(task)}
                 retrievingTaskId={generation.retrievingTaskId}
                 previewNode={previewNode}
+                previewVideoNodes={nodes}
+                onSelectPreviewNode={(nodeId) => dialogs.setPreviewNodeId(nodeId)}
                 onClosePreview={() => dialogs.setPreviewNodeId(null)}
                 onSelectPrimaryImage={(nodeId, item) => nodeEditor.switchNodePrimaryHistoryImage(nodeId, item)}
+                onSetBatchPrimary={readOnly ? undefined : nodeEditor.setBatchPrimary}
                 onRemoveHistoryItem={(nodeId, itemId, discoveredItems) => nodeEditor.removeNodeHistoryImage(nodeId, itemId, discoveredItems)}
                 onSyncDiscoveredHistory={(nodeId, discoveredItems) => nodeEditor.syncDiscoveredNodeHistory(nodeId, discoveredItems)}
                 onApplyImageParameters={(nodeId, patch) => {
-                    nodeEditor.handleConfigNodeChange(nodeId, patch);
+                    nodeEditor.handleConfigNodeChange(nodeId, { ...patch, generationResultPlacement: "replace-node" });
                     onOpenNodePromptPanel?.(nodeId);
                 }}
                 onOpenNodeInfo={(nodeId) => dialogs.setInfoNodeId(nodeId)}

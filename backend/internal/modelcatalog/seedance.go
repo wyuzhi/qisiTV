@@ -64,20 +64,137 @@ func isSeedance2Family(protocol, modelName string) bool {
 	return strings.Contains(name, "seedance-2")
 }
 
-var seedance25Pattern = regexp.MustCompile(`^(?:(?:doubao|dreamina)-)?seedance-2[.-]5(?:-|$)`)
-
-func isSeedance25Model(modelName string) bool {
-	parts := strings.Split(strings.ToLower(strings.TrimSpace(modelName)), "/")
-	base := parts[len(parts)-1]
-	return seedance25Pattern.MatchString(base)
+type seedanceBYOKPreset struct {
+	pattern               *regexp.Regexp
+	maxImages             int
+	maxVideos             int
+	maxAudios             int
+	maxMediaDuration      int
+	maxOutputDuration     int
+	minInpaintVideoDur    int
+	resolutionsCap        []string
+	videoJSONResolutions  []string
+	extraOperations       []string
+	supportsDraftOn480p   bool
+	supportsAdaptiveRatio bool
+	taskTypeConstraints   bool
+	arkEnumDuration       bool
 }
 
-var seedance2FastOrMiniPattern = regexp.MustCompile(`^(?:(?:doubao|dreamina)-)?seedance-2[.-]0-(?:fast|mini)(?:-|$)`)
+var seedanceBYOKDefaultPreset = seedanceBYOKPreset{
+	maxImages:            9,
+	maxVideos:            3,
+	maxAudios:            3,
+	maxMediaDuration:     15,
+	maxOutputDuration:    15,
+	videoJSONResolutions: []string{"720p", "1080p"},
+	extraOperations:      []string{"reference_to_video"},
+}
 
-func isSeedance2FastOrMiniModel(modelName string) bool {
+var seedanceBYOKPresets = []seedanceBYOKPreset{
+	{
+		pattern:               regexp.MustCompile(`^(?:(?:doubao|dreamina)-)?seedance-2[.-]5(?:-|$)`),
+		maxImages:             30,
+		maxVideos:             10,
+		maxAudios:             10,
+		maxMediaDuration:      30,
+		maxOutputDuration:     30,
+		minInpaintVideoDur:    4,
+		videoJSONResolutions:  []string{"480p", "720p", "1080p"},
+		extraOperations:       []string{"reference_to_video", "audio_to_video", "inpaint", "replace_element", "style_transfer", "extend"},
+		supportsDraftOn480p:   true,
+		supportsAdaptiveRatio: true,
+		taskTypeConstraints:   true,
+		arkEnumDuration:       true,
+	},
+	{
+		pattern:              regexp.MustCompile(`^(?:(?:doubao|dreamina)-)?seedance-2[.-]0-(?:fast|mini)(?:-|$)`),
+		maxImages:            9,
+		maxVideos:            3,
+		maxAudios:            3,
+		maxMediaDuration:     15,
+		maxOutputDuration:    15,
+		resolutionsCap:       []string{"480p", "720p"},
+		videoJSONResolutions: []string{"720p"},
+		extraOperations:      []string{"reference_to_video", "inpaint", "replace_element", "style_transfer", "extend"},
+	},
+}
+
+func resolveSeedanceBYOKPreset(modelName string) seedanceBYOKPreset {
 	parts := strings.Split(strings.ToLower(strings.TrimSpace(modelName)), "/")
 	base := parts[len(parts)-1]
-	return seedance2FastOrMiniPattern.MatchString(base)
+	for _, preset := range seedanceBYOKPresets {
+		if preset.pattern.MatchString(base) {
+			return preset
+		}
+	}
+	return seedanceBYOKDefaultPreset
+}
+
+func applySeedanceBYOKDefaults(video *VideoCapabilityConfig, protocol, modelName string) {
+	if video == nil || !isSeedance2Family(protocol, modelName) {
+		return
+	}
+	preset := resolveSeedanceBYOKPreset(modelName)
+	if protocol == "video-generations-json" && len(preset.videoJSONResolutions) > 0 {
+		video.Resolutions = append([]string(nil), preset.videoJSONResolutions...)
+	}
+	if model.ChannelInterfaceType(protocol) == model.ChannelInterfaceNewAPIVideo {
+		video.GenerateAudio = VideoBooleanConfig{Supported: true, Default: true}
+	}
+	video.References = overlayOfficialSeedance2References(video.References, preset)
+	// 输出时长下限官方是 4 秒：2.0 为 4~15，2.5 为 4~30。
+	if video.Duration.Selection == "range" {
+		if video.Duration.Min < documentedSeedanceOutputMinSeconds {
+			video.Duration.Min = documentedSeedanceOutputMinSeconds
+			if video.Duration.Default < documentedSeedanceOutputMinSeconds {
+				video.Duration.Default = documentedSeedanceOutputMinSeconds
+			}
+		}
+		if preset.maxOutputDuration > 0 && video.Duration.Max < preset.maxOutputDuration {
+			video.Duration.Max = preset.maxOutputDuration
+		}
+	}
+	for _, op := range preset.extraOperations {
+		video.Operations = appendUniqueString(video.Operations, op)
+	}
+	video.ReturnLastFrame = VideoBooleanConfig{Supported: true, Default: false}
+	if len(preset.resolutionsCap) > 0 {
+		filtered := make([]string, 0, len(video.Resolutions))
+		for _, value := range video.Resolutions {
+			if containsCapabilityString(preset.resolutionsCap, value) {
+				filtered = append(filtered, value)
+			}
+		}
+		if len(filtered) == 0 {
+			filtered = append([]string(nil), preset.resolutionsCap...)
+		}
+		video.Resolutions = filtered
+		if !containsCapabilityString(video.Resolutions, video.DefaultResolution) {
+			if containsCapabilityString(video.Resolutions, "720p") {
+				video.DefaultResolution = "720p"
+			} else {
+				video.DefaultResolution = video.Resolutions[0]
+			}
+		}
+	}
+	video.TaskTypeConstraints = preset.taskTypeConstraints
+	if preset.supportsDraftOn480p && containsCapabilityString(video.Resolutions, "480p") {
+		video.Draft = VideoBooleanConfig{Supported: true, Default: false}
+		video.Operations = appendUniqueString(video.Operations, "draft_to_final")
+	}
+	if preset.supportsAdaptiveRatio {
+		video.Ratios = appendUniqueString(video.Ratios, "adaptive")
+	}
+	if isNativeDreaminaSeedance(protocol, modelName) || (model.IsVolcengineArkVideoProtocol(model.ChannelInterfaceType(protocol)) && preset.arkEnumDuration) {
+		video.Duration.Selection = "enum"
+		video.Duration.Min = documentedSeedanceOutputMinSeconds
+		video.Duration.Values = []int{-1}
+		for seconds := documentedSeedanceOutputMinSeconds; seconds <= video.Duration.Max; seconds++ {
+			video.Duration.Values = append(video.Duration.Values, seconds)
+		}
+		video.Ratios = appendUniqueString(video.Ratios, "adaptive")
+	}
 }
 
 const documentedSeedanceVideoMinPixels = 407696
@@ -168,7 +285,8 @@ func tightenedVideoCapability(config TaskConfig, profile *VideoCapabilityConfig)
 	value := *profile
 	value.References = profile.References
 	if isSeedance2Family(config.InterfaceType, config.Model) {
-		defaults := overlayOfficialSeedance2References(VideoReferenceConfig{}, isSeedance25Model(config.Model))
+		preset := resolveSeedanceBYOKPreset(config.Model)
+		defaults := overlayOfficialSeedance2References(VideoReferenceConfig{}, preset)
 		if value.References.MinImageWidth <= 0 {
 			value.References.MinImageWidth = defaults.MinImageWidth
 		}
@@ -220,7 +338,7 @@ func tightenedVideoCapability(config TaskConfig, profile *VideoCapabilityConfig)
 		if value.References.MaxAudioTotalDuration <= 0 {
 			value.References.MaxAudioTotalDuration = defaults.MaxAudioTotalDuration
 		}
-		if isSeedance25Model(config.Model) {
+		if preset.taskTypeConstraints {
 			value.TaskTypeConstraints = true
 		}
 	}
@@ -232,25 +350,15 @@ func hasServerVideoCapability(config TaskConfig) bool {
 	return config.VideoCapabilitiesVersion != nil && strings.TrimSpace(*config.VideoCapabilitiesVersion) != ""
 }
 
-func overlayOfficialSeedance2References(base VideoReferenceConfig, is25 bool) VideoReferenceConfig {
+func overlayOfficialSeedance2References(base VideoReferenceConfig, preset seedanceBYOKPreset) VideoReferenceConfig {
 	refs := base
-	if is25 {
-		refs.MaxImages = 30
-		refs.MaxVideos = 10
-		refs.MaxAudios = 10
-		refs.MaxVideoDuration = 30
-		refs.MaxAudioDuration = 30
-		refs.MaxAudioTotalDuration = 30
-		refs.MaxVideoTotalDuration = 30
-	} else {
-		refs.MaxImages = 9
-		refs.MaxVideos = 3
-		refs.MaxAudios = 3
-		refs.MaxVideoDuration = 15
-		refs.MaxAudioDuration = 15
-		refs.MaxAudioTotalDuration = 15
-		refs.MaxVideoTotalDuration = 15
-	}
+	refs.MaxImages = preset.maxImages
+	refs.MaxVideos = preset.maxVideos
+	refs.MaxAudios = preset.maxAudios
+	refs.MaxVideoDuration = preset.maxMediaDuration
+	refs.MaxAudioDuration = preset.maxMediaDuration
+	refs.MaxAudioTotalDuration = preset.maxMediaDuration
+	refs.MaxVideoTotalDuration = preset.maxMediaDuration
 	refs.MinVideoDuration = 2
 	refs.MinAudioDuration = officialSeedanceMinAudioSeconds
 	if refs.MaxImageBytes <= 0 {
@@ -285,8 +393,10 @@ func validateVideoReferenceMedia(profile *VideoCapabilityConfig, input TaskInput
 	operation := videoTaskOperation(profile, input)
 	refs := videoReferencesForOperation(profile, operation)
 	applySeedanceDocumentedVideoPixelFloor(input.Config, &refs)
-	if !hasServerVideoCapability(input.Config) && isNativeDreaminaSeedance(input.Config.InterfaceType, input.Config.Model) && isSeedance25Model(input.Config.Model) && operation == "inpaint" && refs.MinVideoDuration < 4 {
-		refs.MinVideoDuration = 4
+	if !hasServerVideoCapability(input.Config) && isNativeDreaminaSeedance(input.Config.InterfaceType, input.Config.Model) && operation == "inpaint" {
+		if minDur := resolveSeedanceBYOKPreset(input.Config.Model).minInpaintVideoDur; minDur > 0 && refs.MinVideoDuration < minDur {
+			refs.MinVideoDuration = minDur
+		}
 	}
 
 	if err := validateVideoReferenceCounts(refs, input); err != nil {
@@ -437,10 +547,6 @@ func ValidateVideoReferenceMedia(profile *VideoCapabilityConfig, input TaskInput
 
 func IsSeedance2Family(protocol, modelName string) bool {
 	return isSeedance2Family(protocol, modelName)
-}
-
-func IsSeedance25Model(modelName string) bool {
-	return isSeedance25Model(modelName)
 }
 
 func ApplySeedanceDocumentedVideoPixelFloor(config TaskConfig, refs *VideoReferenceConfig) {

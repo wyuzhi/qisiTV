@@ -230,21 +230,24 @@ describe("auto-download-preference", () => {
         expect(errors).toEqual(["自动下载目录当前不可用，请检查磁盘连接"]);
     });
 
-    it("resolves workspace root project title for secondary canvases in the same project", () => {
+    it("resolves readable independent titles for standalone and legacy secondary canvases", () => {
         const canvases = [
             { id: "proj-root", title: "雨夜侦探", createdAt: "2026-11-01T00:00:00Z", updatedAt: "2026-11-01T00:00:00Z" },
-            { id: "canvas-2", workspaceProjectId: "proj-root", title: "画布 2", createdAt: "2026-11-02T00:00:00Z", updatedAt: "2026-11-02T00:00:00Z" },
+            { id: "canvas-2", workspaceProjectId: "proj-root", title: "未命名画布", canvasTitle: "第 2 集", createdAt: "2026-11-02T00:00:00Z", updatedAt: "2026-11-02T00:00:00Z" },
+            { id: "canvas-3", workspaceProjectId: "proj-root", title: "独立命名分集", createdAt: "2026-11-03T00:00:00Z", updatedAt: "2026-11-03T00:00:00Z" },
         ];
         expect(resolveCanvasWorkspaceProjectTitle(canvases, "proj-root")).toBe("雨夜侦探");
-        expect(resolveCanvasWorkspaceProjectTitle(canvases, "canvas-2")).toBe("雨夜侦探");
+        expect(resolveCanvasWorkspaceProjectTitle(canvases, "canvas-2")).toBe("雨夜侦探 · 第 2 集");
+        expect(resolveCanvasWorkspaceProjectTitle(canvases, "canvas-3")).toBe("独立命名分集");
         expect(resolveCanvasWorkspaceProjectTitle(canvases, "missing-id")).toBe("未命名项目");
 
-        // When the original root canvas has been deleted, align with project library root ordering (earliest remaining canvas).
+        // When the original root canvas has been deleted, legacy child keeps its own readable title.
         const orphaned = [
-            { id: "canvas-3", workspaceProjectId: "deleted-root", title: "画布 3", createdAt: "2026-11-03T00:00:00Z", updatedAt: "2026-11-03T00:00:00Z" },
+            { id: "canvas-3", workspaceProjectId: "deleted-root", title: "未命名画布", canvasTitle: "第三集", createdAt: "2026-11-03T00:00:00Z", updatedAt: "2026-11-03T00:00:00Z" },
             { id: "canvas-2", workspaceProjectId: "deleted-root", title: "首集分镜", createdAt: "2026-11-02T00:00:00Z", updatedAt: "2026-11-02T00:00:00Z" },
         ];
-        expect(resolveCanvasWorkspaceProjectTitle(orphaned, "canvas-3")).toBe("首集分镜");
+        expect(resolveCanvasWorkspaceProjectTitle(orphaned, "canvas-3")).toBe("第三集");
+        expect(resolveCanvasWorkspaceProjectTitle(orphaned, "canvas-2")).toBe("首集分镜");
     });
 });
 

@@ -27,7 +27,7 @@ func (s *Service) RuntimeState(userID, turnID string) (*RuntimeState, error) {
 		return nil, errNotFound()
 	}
 	revoked := false
-	if err := s.continuationTurnAllowed(s.store.DB(), turnID); err != nil {
+	if err := s.continuationTurnAllowed(s.readDB(), turnID); err != nil {
 		var typed *Error
 		if errors.As(err, &typed) && (typed.Reason == "continuation_cancelled" || typed.Reason == "continuation_scope_changed") {
 			revoked = true

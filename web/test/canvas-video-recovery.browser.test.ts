@@ -423,7 +423,7 @@ test.skipIf(!hasFfmpeg)("视频轨不可解码但音轨可播时（无 error 事
         assistantPage.on("pageerror", (error) => { assistantErrors.push(error.message); console.error(error.stack); });
         await assistantPage.goto(`${env.server.url}?surface=assistantOutput`);
         await assistantPage.getByRole("button", { name: "播放成片", exact: true }).click();
-        await assistantPage.getByText("暂时无法播放，请重新读取成片。", { exact: true }).waitFor({ timeout: 10000 });
+        await assistantPage.getByText("暂时无法播放，点击画面重试。", { exact: true }).waitFor({ timeout: 10000 });
         expect(env.state.prepares).toBe(1);
         expect(await assistantPage.locator("video").count()).toBe(0);
         expect(assistantErrors).toEqual([]);

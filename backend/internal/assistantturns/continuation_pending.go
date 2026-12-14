@@ -9,7 +9,7 @@ func (s *Service) PendingContinuations(afterID string, limit int) ([]Continuatio
 		limit = 16
 	}
 	var rows []model.AssistantContinuation
-	err := s.store.DB().Where("id > ? AND state IN ?", afterID, []string{"waiting", "claimed", "running"}).Order("id ASC").Limit(limit).Find(&rows).Error
+	err := s.readDB().Where("id > ? AND state IN ?", afterID, []string{"waiting", "claimed", "running"}).Order("id ASC").Limit(limit).Find(&rows).Error
 	if err != nil {
 		return nil, err
 	}

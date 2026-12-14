@@ -157,15 +157,41 @@ export type AssistantCanvasReferenceSelection =
 
 export function resolveAssistantAssetSelection(payload: InsertAssetPayload) {
     const { assetId, title, kind } = payload;
-    if (!assetId || kind === "character") throw new Error(`无法引用素材「${title}」`);
-    const reference: CanvasResourceReference = { id: assetId, nodeId: "", assetId, kind, title, label: title, active: false };
-    if (!assetId.startsWith("external:")) return { token: canvasResourceMentionToken(reference) };
+    if (!assetId) throw new Error(`无法引用素材「${title}」`);
+    const storageKey = "storageKey" in payload ? payload.storageKey : undefined;
+    const localPreviewUrl = kind === "image"
+        ? payload.dataUrl
+        : kind === "character"
+            ? payload.coverUrl
+            : undefined;
+    const reference: CanvasResourceReference = {
+        id: `asset:${assetId}`,
+        nodeId: "",
+        assetId,
+        kind,
+        title,
+        label: title,
+        ...(localPreviewUrl ? { previewUrl: localPreviewUrl } : {}),
+        ...(kind === "video" ? {
+            mediaUrl: payload.url,
+            videoPreviewSource: { metadata: { content: payload.url, storageKey } },
+        } : {}),
+        ...(storageKey ? { storageKey } : {}),
+        active: false,
+    };
+    if (!assetId.startsWith("external:")) return { token: canvasResourceMentionToken(reference), reference };
     const providerAsset = "providerAsset" in payload ? payload.providerAsset : undefined;
     if (!providerAsset) throw new Error(`请先将「${title}」保存到 BeefTV 资产库，再添加到对话。`);
-    const previewUrl = kind === "image" ? payload.dataUrl : kind === "text" ? undefined : payload.url;
-    const external = snapshotFromExternalMentionReference({ ...reference, externalAssetId: assetId, providerAsset, previewUrl });
+    const externalPreviewUrl = kind === "image"
+        ? payload.dataUrl
+        : kind === "character"
+            ? payload.coverUrl
+            : kind === "text"
+                ? undefined
+                : payload.url;
+    const external = snapshotFromExternalMentionReference({ ...reference, externalAssetId: assetId, providerAsset, previewUrl: externalPreviewUrl });
     if (!external) throw new Error(`外部素材「${title}」缺少可用引用。`);
-    return { token: canvasExternalAssetMentionToken(external.key), external };
+    return { token: canvasExternalAssetMentionToken(external.key), reference, external };
 }
 
 export function snapshotFromExternalMentionReference(
@@ -283,16 +309,34 @@ export function attachmentFromCanvasReference(reference: CanvasResourceReference
 }
 const drafts = localforage.createInstance({ name: "beeftv-assistant-input", storeName: "drafts" });
 const draftWrites = new Map<string, Promise<unknown>>();
+const DRAFT_READ_TIMEOUT_MS = 8_000;
+export const CREATE_LAUNCHPAD_DRAFT_KEY = "__create_launchpad__";
 export type AssistantInputDraft = { text: string; attachments: AssistantAttachment[]; skills: AssistantSkillSelection[];
     externalReferences?: Record<string, ProviderExternalAssetSnapshot>;
     requestedSkillId?: string;
     template?: { prompt: string; starterId?: string; skillId?: string };
     automaticSkillId?: string;
     resultSelection?: { sessionId: string; nodeIds: string[] } | null };
+export type PreparedAssistantInputDraft = {
+    identity: string;
+    scope: string;
+    draft: AssistantInputDraft | null | undefined;
+};
 export async function readAssistantInputDraft(canvasId: string) {
     const key = `${getActiveUserScope()}:${canvasId}`;
-    await draftWrites.get(key)?.catch(() => undefined);
-    return drafts.getItem<AssistantInputDraft>(key);
+    const pendingWrite = draftWrites.get(key)?.catch(() => undefined);
+    const read = Promise.resolve(pendingWrite).then(() => drafts.getItem<AssistantInputDraft>(key));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+        return await Promise.race([
+            read,
+            new Promise<never>((_, reject) => {
+                timer = setTimeout(() => reject(new Error("读取草稿超时")), DRAFT_READ_TIMEOUT_MS);
+            }),
+        ]);
+    } finally {
+        clearTimeout(timer);
+    }
 }
 export async function saveAssistantInputDraft(canvasId: string, draft: AssistantInputDraft) {
     const key = `${getActiveUserScope()}:${canvasId}`;

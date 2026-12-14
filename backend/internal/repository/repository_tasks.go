@@ -32,7 +32,7 @@ func (r *Repository) CleanupDuplicateTaskPayloads() error {
 
 func (r *Repository) Task(id string) (*model.Task, error) {
 	var task model.Task
-	if err := r.db.First(&task, "id = ?", id).Error; err != nil {
+	if err := r.reader().First(&task, "id = ?", id).Error; err != nil {
 		return nil, err
 	}
 	return &task, nil
@@ -40,7 +40,7 @@ func (r *Repository) Task(id string) (*model.Task, error) {
 
 func (r *Repository) TaskForUser(userID string, id string) (*model.Task, error) {
 	var task model.Task
-	if err := r.db.First(&task, "id = ? AND user_id = ?", id, userID).Error; err != nil {
+	if err := r.reader().First(&task, "id = ? AND user_id = ?", id, userID).Error; err != nil {
 		return nil, err
 	}
 	return &task, nil
@@ -48,7 +48,7 @@ func (r *Repository) TaskForUser(userID string, id string) (*model.Task, error) 
 
 func (r *Repository) ActiveTaskCountForUser(userID string) (int64, error) {
 	var count int64
-	err := r.db.Model(&model.Task{}).Where("user_id = ? AND status IN ?", userID, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning}).Count(&count).Error
+	err := r.reader().Model(&model.Task{}).Where("user_id = ? AND status IN ?", userID, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning}).Count(&count).Error
 	return count, err
 }
 
@@ -57,7 +57,7 @@ func (r *Repository) ActiveTaskCountForProjectIDs(userID string, projectIDs []st
 		return 0, nil
 	}
 	var count int64
-	err := r.db.Model(&model.Task{}).
+	err := r.reader().Model(&model.Task{}).
 		Where("user_id = ? AND project_id IN ? AND status IN ?", userID, projectIDs, []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusRunning}).
 		Count(&count).Error
 	return count, err

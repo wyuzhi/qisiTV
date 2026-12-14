@@ -134,17 +134,23 @@ type RequestFilePart struct {
 }
 
 type CreateResult struct {
-	TaskID  string  `json:"taskId,omitempty"`
-	Status  Status  `json:"status"`
-	Result  *Result `json:"result,omitempty"`
-	Message string  `json:"message,omitempty"`
+	TaskID                 string  `json:"taskId,omitempty"`
+	Status                 Status  `json:"status"`
+	Result                 *Result `json:"result,omitempty"`
+	Message                string  `json:"message,omitempty"`
+	RawStatus              string  `json:"rawStatus,omitempty"`
+	StatusUnrecognized     bool    `json:"statusUnrecognized,omitempty"`
+	UnclaimedErrorEnvelope bool    `json:"-"`
 }
 
 type PollResult struct {
-	TaskID  string  `json:"taskId,omitempty"`
-	Status  Status  `json:"status"`
-	Result  *Result `json:"result,omitempty"`
-	Message string  `json:"message,omitempty"`
+	TaskID                 string  `json:"taskId,omitempty"`
+	Status                 Status  `json:"status"`
+	Result                 *Result `json:"result,omitempty"`
+	Message                string  `json:"message,omitempty"`
+	RawStatus              string  `json:"rawStatus,omitempty"`
+	StatusUnrecognized     bool    `json:"statusUnrecognized,omitempty"`
+	UnclaimedErrorEnvelope bool    `json:"-"`
 }
 
 type Result struct {
@@ -175,6 +181,7 @@ type Metadata struct {
 	Description             string               `json:"description,omitempty"`
 	Categories              []Capability         `json:"categories"`
 	Scopes                  []Surface            `json:"scopes"`
+	Operations              []string             `json:"-"`
 	Parameters              []Parameter          `json:"parameters,omitempty"`
 	Create                  string               `json:"-"`
 	Poll                    string               `json:"-"`
@@ -330,6 +337,7 @@ type ManifestProvider struct {
 	Presets                 []ManifestPreset       `json:"presets,omitempty"`       // services that speak this interface; shown as one-click choices
 	Capabilities            []Capability           `json:"capabilities"`
 	Scopes                  []Surface              `json:"scopes"`
+	Operations              []string               `json:"operations,omitempty"`
 	BaseURL                 string                 `json:"baseUrl,omitempty"`
 	RequiresPublicMediaURLs bool                   `json:"requiresPublicMediaUrls,omitempty"`
 	MediaTransport          map[string]string      `json:"mediaTransport,omitempty"`

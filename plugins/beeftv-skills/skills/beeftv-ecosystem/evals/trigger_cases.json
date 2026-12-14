@@ -1,0 +1,43 @@
+{
+  "skill": "beeftv-ecosystem",
+  "cases": [
+    {
+      "id": "connect-third-party-private-async-api",
+      "prompt": "这是我买的第三方中转 API 文档和 Key，他们生图是 POST /image/task/create 下单再 POST /image/task/status 查结果，帮我接进 BeefTV",
+      "should_trigger": true
+    },
+    {
+      "id": "fix-custom-plugin-poll-not-rendering",
+      "prompt": "接了自定义第三方 API 插件，上游后台显示生成完成了，但画布一直转圈不显示图片，帮我查并修一下插件",
+      "should_trigger": true
+    },
+    {
+      "id": "configure-openai-compatible-channel",
+      "prompt": "帮我把这个 DeepSeek API Key 和 Base URL 配到 BeefTV 渠道里并设为默认文本模型",
+      "should_trigger": true
+    },
+    {
+      "id": "configure-web-search-and-install-skill",
+      "prompt": "帮我配一下 Tavily 联网搜索 Key，再从技能市场找一个分镜技能装上",
+      "should_trigger": true
+    },
+    {
+      "id": "ordinary-image-prompt-generation",
+      "prompt": "帮我用 Seedream 5 画一张赛博朋克雨夜少女特写，放在画布上",
+      "should_trigger": false,
+      "expected_neighbor": "beeftv-seedream-prompt"
+    },
+    {
+      "id": "canvas-ui-shortcut-help",
+      "prompt": "BeefTV 画布里怎么多选节点？连线快捷键是什么？",
+      "should_trigger": false,
+      "expected_neighbor": "beeftv-canvas-guide"
+    },
+    {
+      "id": "timeline-editing-and-review",
+      "prompt": "帮我检查这几个生成好的视频镜头有没有穿帮，然后剪成一条 15 秒成片导出",
+      "should_trigger": false,
+      "expected_neighbor": "beeftv-media-review"
+    }
+  ]
+}

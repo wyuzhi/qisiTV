@@ -9,6 +9,8 @@ import {
     putCanvasLibraryFolder,
     type CanvasLibraryFolderRecord,
 } from "@/services/api/workspace-data";
+import { isBrowserWorkspace } from "@/services/browser-workspace";
+import { getProjectFolderState, initializeProjectFolder, saveBrowserProjectGroup } from "@/services/browser-project-folder";
 import { usesBrowserLocalResourceStore } from "@/services/workspace-resource-storage";
 import { useCanvasStore, type CanvasFolder } from "@/stores/canvas/use-canvas-store";
 
@@ -107,6 +109,35 @@ async function uploadFolderCover(folder: CanvasFolder) {
     return resource.id;
 }
 
+// Serialize browser edits just like native edits. Publish to the store only
+// after the selected directory confirms the same change.
+function editBrowserFolder(id: string, apply: (current?: CanvasFolder) => CanvasFolder, deleting = false) {
+    const scope = getActiveUserScope();
+    const version = getProjectFolderState().selectionVersion;
+    const checkOwner = () => {
+        if (scope !== getActiveUserScope() || version !== getProjectFolderState().selectionVersion || !usesBrowserLocalResourceStore()) {
+            throw new DOMException("项目根目录已切换，请重新打开项目", "AbortError");
+        }
+    };
+    return enqueueFolderOp(scope, id, async () => {
+        checkOwner();
+        if (isBrowserWorkspace()) await initializeProjectFolder();
+        checkOwner();
+        const updated = apply(useCanvasStore.getState().folders.find(folder => folder.id === id));
+        if (isBrowserWorkspace() && getProjectFolderState().rootName) {
+            await saveBrowserProjectGroup(updated, deleting);
+            checkOwner();
+        }
+        if (deleting) useCanvasStore.getState().deleteFolder(id);
+        else upsertStoreFolder(updated);
+    });
+}
+
+function requireFolder(folder?: CanvasFolder) {
+    if (!folder) throw new Error("项目已不存在，请重新打开项目文件夹。");
+    return folder;
+}
+
 async function saveFolderToBackend(userScope: string, folder: CanvasFolder): Promise<CanvasFolder> {
     const coverResourceId = await uploadFolderCover(folder);
     const saved = await putCanvasLibraryFolder(folder.id, {
@@ -149,12 +180,13 @@ async function reconcileCanvasesAfterFolderDelete(folderId: string) {
 
 export async function createCanvasLibraryFolder(name = "未命名文件夹"): Promise<string> {
     const trimmed = name.trim() || "未命名文件夹";
-    if (usesBrowserLocalResourceStore()) {
-        return useCanvasStore.getState().createFolder(trimmed);
-    }
     const now = new Date().toISOString();
     const folder: CanvasFolder = { id: nanoid(), name: trimmed, createdAt: now, updatedAt: now };
     const userScope = getActiveUserScope();
+    if (usesBrowserLocalResourceStore()) {
+        await editBrowserFolder(folder.id, () => folder);
+        return folder.id;
+    }
     const receipt = await enqueueFolderOp(userScope, folder.id, () => saveFolderToBackend(userScope, folder));
     return receipt.id;
 }
@@ -162,8 +194,7 @@ export async function createCanvasLibraryFolder(name = "未命名文件夹"): Pr
 export async function renameCanvasLibraryFolder(id: string, name: string): Promise<void> {
     const nextName = name.trim() || "未命名文件夹";
     if (usesBrowserLocalResourceStore()) {
-        useCanvasStore.getState().renameFolder(id, nextName);
-        return;
+        return editBrowserFolder(id, folder => ({ ...requireFolder(folder), name: nextName, updatedAt: new Date().toISOString() }));
     }
     const userScope = getActiveUserScope();
     await enqueueFolderOp(userScope, id, async () => {
@@ -179,8 +210,7 @@ export async function renameCanvasLibraryFolder(id: string, name: string): Promi
 
 export async function deleteCanvasLibraryFolder(id: string): Promise<void> {
     if (usesBrowserLocalResourceStore()) {
-        useCanvasStore.getState().deleteFolder(id);
-        return;
+        return editBrowserFolder(id, requireFolder, true);
     }
     const userScope = getActiveUserScope();
     await enqueueFolderOp(userScope, id, async () => {
@@ -200,8 +230,7 @@ export async function deleteCanvasLibraryFolder(id: string): Promise<void> {
 
 export async function persistCanvasFolderCover(id: string, coverDataUrl: string): Promise<void> {
     if (usesBrowserLocalResourceStore()) {
-        useCanvasStore.getState().setFolderCover(id, coverDataUrl);
-        return;
+        return editBrowserFolder(id, folder => ({ ...requireFolder(folder), coverResourceId: undefined, coverDataUrl, updatedAt: new Date().toISOString() }));
     }
     const userScope = getActiveUserScope();
     await enqueueFolderOp(userScope, id, async () => {

@@ -6,6 +6,7 @@ import { canvasLodThumbnailKey, clearCanvasLodThumbnails, getCanvasLodThumbnail,
 import { subscribeCanvasGraphicsViewportPreview, subscribeCanvasNodeDragPreview } from "@/lib/canvas/canvas-live-viewport";
 import { sortCanvasNodesByStackOrder, type CanvasNodeStackOrder } from "@/lib/canvas/canvas-node-stack-order";
 import type { CanvasTheme } from "@/lib/canvas-theme";
+import { canvasNodeSupportsTransparency } from "@/lib/media-transparency";
 import { CanvasNodeType, type CanvasNodeData, type ViewportTransform } from "@/types/canvas";
 
 type CanvasLodLayerProps = {
@@ -42,6 +43,34 @@ const NODE_MARKS = new Map<string, string>([
 ]);
 const DEFAULT_NODE_MARK = "M12 3l9 9-9 9-9-9z";
 const nodeMarkPaths = new Map<string, Path2D>();
+const alphaCheckerPatternCache = new WeakMap<CanvasRenderingContext2D, Map<string, CanvasPattern | null>>();
+
+function getLodAlphaCheckerPattern(context: CanvasRenderingContext2D, colorA: string, colorB: string): CanvasPattern | null {
+    if (typeof document === "undefined" || typeof context.createPattern !== "function") return null;
+    const key = `${colorA}|${colorB}`;
+    let byKey = alphaCheckerPatternCache.get(context);
+    if (!byKey) {
+        byKey = new Map();
+        alphaCheckerPatternCache.set(context, byKey);
+    }
+    if (byKey.has(key)) return byKey.get(key) ?? null;
+    const tile = document.createElement("canvas");
+    tile.width = 16;
+    tile.height = 16;
+    const tileCtx = tile.getContext("2d");
+    if (!tileCtx) {
+        byKey.set(key, null);
+        return null;
+    }
+    tileCtx.fillStyle = colorA;
+    tileCtx.fillRect(0, 0, 16, 16);
+    tileCtx.fillStyle = colorB;
+    tileCtx.fillRect(0, 0, 8, 8);
+    tileCtx.fillRect(8, 8, 8, 8);
+    const pattern = context.createPattern(tile, "repeat");
+    byKey.set(key, pattern);
+    return pattern;
+}
 
 function lodPixelRatio() {
     return Math.min(2, Math.max(1, window.devicePixelRatio || 1));
@@ -128,6 +157,11 @@ export function CanvasLodLayer(props: CanvasLodLayerProps) {
                 const thumbnail = getCanvasLodThumbnail(node, requestRedraw, allowQueue);
                 if (thumbnail && thumbnail !== "failed") {
                     const rect = canvasLodContainRect(box, thumbnail.width, thumbnail.height, Boolean(node.metadata?.freeResize));
+                    if (node.type === CanvasNodeType.Image && canvasNodeSupportsTransparency(node)) {
+                        const pattern = getLodAlphaCheckerPattern(context, theme.canvas.alphaCheckerA, theme.canvas.alphaCheckerB);
+                        context.fillStyle = pattern || theme.canvas.alphaCheckerA;
+                        fillBox(context, rect, radius);
+                    }
                     context.drawImage(thumbnail.source, rect.x, rect.y, rect.width, rect.height);
                 } else {
                     context.fillStyle = theme.node.stroke;

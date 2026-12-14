@@ -6,10 +6,10 @@ import { ChevronDown, Link2, Maximize2, SlidersHorizontal } from "lucide-react";
 import { modelCapabilityConfigFor } from "@/lib/model-capabilities";
 import { useRuntimeProtocolCatalogVersion } from "@/lib/model-protocols";
 import { modelOptionName, useEffectiveConfig, type AiConfig } from "@/stores/use-config-store";
-import { buildGenerationConfig as buildNodeConfig, canvasVideoOperationPreference } from "@/lib/canvas/canvas-generation-config";
+import { buildGenerationConfig as buildNodeConfig } from "@/lib/canvas/canvas-generation-config";
 import { PROMPT_EDITOR_VIEWPORT_MARGIN } from "@/lib/canvas/canvas-prompt-editor-size";
 import { canvasThemes } from "@/lib/canvas-theme";
-import { declaredOrOmniVideoCapability, hasDeclaredModelCapability, isBeefTVModelRoute, mergedImageCapabilityConfig, resolveVideoOperation } from "@/lib/model-selection";
+import { hasDeclaredModelCapability, isBeefTVModelRoute, mergedImageCapabilityConfig, resolvedAudioSpeechProfile } from "@/lib/model-selection";
 import { isMidjourneyImageModel, syncMidjourneySizeFromPromptChange } from "@/lib/midjourney-image";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasPromptFontControl } from "./canvas-prompt-font-control";
@@ -21,7 +21,7 @@ import { CanvasNodeType, type CanvasConnection, type CanvasGenerationMode, type 
 import { autoMentionCanvasResourceReferences, buildCanvasResourceReferences, type CanvasResourceReference } from "@/lib/canvas/canvas-resource-references";
 import { useAssetStore } from "@/stores/use-asset-store";
 import { getCanvasNodePromptSelection, insertCanvasResourceMentionAtSelection, setCanvasNodePromptSelection, useCanvasPickConnectStore } from "@/lib/canvas/canvas-text-mention";
-import { hasConnectedExplicitVideoFrame, resolveVideoReferenceCapabilities, resolveVideoReferenceModeState, stripPromptFirstFrameClauses } from "@/lib/canvas/video-reference-mode";
+import { resolveVideoReferenceCapabilities, resolveVideoReferenceModeState, stripPromptFirstFrameClauses } from "@/lib/canvas/video-reference-mode";
 import { syncActiveClientPlugins } from "@/lib/plugins/plugin-client-loader";
 import { usePluginSlot } from "@/lib/plugins/slot-registry";
 import { useResolvedCanvasResourceReferences } from "./use-resolved-canvas-resource-references";
@@ -153,24 +153,14 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
         isRunning,
         connectedImageNodeIds,
     });
-    const { config, requirements, priceChannel, currentModelCompatibilityError, livePreflightError, modelAllowsEmptyPrompt, allowsEmptyPrompt, audioNodeState } = preview;
+    const { config, requirements, priceChannel, currentModelCompatibilityError, livePreflightError, modelAllowsEmptyPrompt, allowsEmptyPrompt, effectiveVideoOperation, audioNodeState } = preview;
     const activeReferenceCount = activeReferences.length;
     useRuntimeProtocolCatalogVersion();
     const isBeefTVRoute = isBeefTVModelRoute(config.model, config);
     const videoProfile = mode === "video" ? modelCapabilityConfigFor(config, config.model).video : undefined;
-    const preferredReferenceMode = useCreationPreferencesStore((state) => state.preferences.videoReferenceMode ?? "all");
-    const effectiveVideoOperation = mode === "video" && requirements.input
-        ? resolveVideoOperation(
-              requirements.input,
-              canvasVideoOperationPreference(config, node, requirements.input, preferredReferenceMode, undefined, connectedImageNodeIds),
-              declaredOrOmniVideoCapability(config, config.model),
-              {
-                  hasExplicitFrame: hasConnectedExplicitVideoFrame(node.metadata, connectedImageNodeIds),
-              },
-          )
-        : undefined;
     const {
         endFrameSupported,
+        lastFrameOnlySupported,
         referenceVideoSupported,
         maxFrameAudios,
         middleFrameSupport,
@@ -182,6 +172,7 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
         ? resolveVideoReferenceCapabilities(config.model, videoProfile, hasDeclaredModelCapability(config, config.model, "video"), isBeefTVRoute)
         : {
               endFrameSupported: false,
+              lastFrameOnlySupported: false,
               referenceVideoSupported: false,
               maxFrameAudios: 0,
               middleFrameSupport: "unsupported" as const,
@@ -198,12 +189,13 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
             preferredMode: effectiveVideoOperation === "reference_to_video" ? "all" : undefined,
             references: resolvedMentionReferences,
             endFrameSupported,
+            lastFrameOnlySupported,
             referenceVideoSupported,
             maxFrameAudios,
             preferReferenceMode,
             prompt,
         });
-    }, [effectiveVideoOperation, endFrameSupported, hasVisualOrVideoReference, maxFrameAudios, mode, node.metadata, preferReferenceMode, prompt, referenceVideoSupported, resolvedMentionReferences, simpleMode]);
+    }, [effectiveVideoOperation, endFrameSupported, hasVisualOrVideoReference, lastFrameOnlySupported, maxFrameAudios, mode, node.metadata, preferReferenceMode, prompt, referenceVideoSupported, resolvedMentionReferences, simpleMode]);
     const videoReferenceInputs = useMemo(() => activeReferences.flatMap((reference) => reference.kind === "skill" ? [] : [{ nodeId: reference.nodeId, type: reference.kind, title: reference.title }]), [activeReferences]);
     const selectedVideoFrames = [node.metadata?.videoStartFrameNodeId, node.metadata?.videoEndFrameNodeId, node.metadata?.videoMiddleFrameNodeId]
         .filter((id): id is string => Boolean(id && connectedImageNodeIds.has(id)));
@@ -346,6 +338,21 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
             updatePrompt(stripPromptFirstFrameClauses(prompt));
         }
     };
+
+    const audioPromptCounter = useMemo(() => {
+        if (mode !== "audio" || audioNodeState?.effectiveOperation === "video_translation") return null;
+        const trimmed = prompt.trim();
+        if (!trimmed) return null;
+        const effectiveModel = audioNodeState?.effectiveModelOption || config.model || config.audioModel;
+        const profile = resolvedAudioSpeechProfile(config, effectiveModel);
+        if (!profile.promptMaxChars || profile.promptMaxChars <= 0) return null;
+        const chars = Array.from(trimmed).length;
+        const exceeded = chars > profile.promptMaxChars;
+        const nearLimit = !exceeded && chars > profile.promptMaxChars * 0.85;
+        const label = `${chars}/${profile.promptMaxChars}`;
+        const tooltip = `当前 ${chars} / ${profile.promptMaxChars} 字`;
+        return { label, tooltip, exceeded, nearLimit };
+    }, [audioNodeState?.effectiveModelOption, audioNodeState?.effectiveOperation, config, mode, prompt]);
 
     const renderComposerHeader = (expanded: boolean) => (
         <CanvasNodePromptComposerHeader
@@ -497,6 +504,22 @@ export function CanvasNodePromptPanel({ config: configProp, projectId, node, isR
                                 onChange={(nextMode) => onConfigChange(node.id, { audioMode: nextMode })}
                             />
                         </div>
+                    ) : null}
+                    {audioPromptCounter ? (
+                        <Tooltip title={audioPromptCounter.tooltip}>
+                            <span
+                                className="shrink-0 select-none px-1 text-xs tabular-nums"
+                                style={{
+                                    color: audioPromptCounter.exceeded
+                                        ? theme.accent.danger
+                                        : audioPromptCounter.nearLimit
+                                          ? "var(--status-warning)"
+                                          : theme.node.muted,
+                                }}
+                            >
+                                {audioPromptCounter.label}
+                            </span>
+                        </Tooltip>
                     ) : null}
                     <Tooltip title={pickConnectActive ? "正在点选连线引用（点击画布节点自动连线并插入 @引用，按 Esc 退出）" : "点选连线引用（或按住 Option/Alt 点击画布节点）"}>
                         <button

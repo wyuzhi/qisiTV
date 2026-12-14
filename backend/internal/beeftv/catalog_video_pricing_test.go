@@ -178,3 +178,91 @@ func TestVideoPricingDisplayLinesSurviveWithoutLegacyRatesOrWith1440p(t *testing
 		t.Fatal("accepted 1440p legacy rate without display_lines")
 	}
 }
+
+func TestKlingV4SecondsVideoPricingSurvivesCatalogRefreshAndEstimates(t *testing.T) {
+	store, err := workspace.NewProviderConfig(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	kling4 := CatalogModel{
+		ID:          "kling-4.0",
+		DisplayName: "Kling 4.0",
+		VideoPricing: json.RawMessage(`{
+			"currency": "CNY",
+			"mode": "kling_v4_seconds",
+			"rates": {
+				"720p": {"output": 1.0, "reference_video": 0.6},
+				"1080p": {"output": 1.5, "reference_video": 0.9, "hdr": 0.3},
+				"4k": {"output": 3.5, "reference_video": 2.1, "hdr": 0.5}
+			},
+			"display_lines": [
+				"720p：无视频输入 ¥1 / 秒，含视频输入 ¥0.6 / 秒（按 max(输出×2, 输入+输出)）",
+				"1080p：无视频输入 ¥1.5 / 秒，含视频输入 ¥0.9 / 秒（按 max(输出×2, 输入+输出)），HDR +¥0.3 / 秒",
+				"4k：无视频输入 ¥3.5 / 秒，含视频输入 ¥2.1 / 秒（按 max(输出×2, 输入+输出)），HDR +¥0.5 / 秒"
+			]
+		}`),
+	}
+	kling4Flash := CatalogModel{
+		ID:          "kling-4.0-flash",
+		DisplayName: "Kling 4.0 Flash",
+		VideoPricing: json.RawMessage(`{
+			"currency": "CNY",
+			"mode": "kling_v4_seconds",
+			"rates": {
+				"720p": {"output": 0.6, "reference_video": 0.4}
+			},
+			"display_lines": [
+				"720p：无视频输入 ¥0.6 / 秒，含视频输入 ¥0.4 / 秒（按 max(输出×2, 输入+输出)）"
+			]
+		}`),
+	}
+	if err := applyCatalog(store, []CatalogModel{kling4, kling4Flash}, "", "42", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	klingPrice, ok := catalogProfile(t, store, kling4.ID)["videoPricing"].(map[string]any)
+	if !ok || klingPrice["mode"] != "kling_v4_seconds" {
+		t.Fatalf("kling-4.0 videoPricing lost structured mode: %#v", klingPrice)
+	}
+	rates, _ := klingPrice["rates"].(map[string]any)
+	rate1080, _ := rates["1080p"].(map[string]any)
+	if rate1080["output"] != 1.5 || rate1080["reference_video"] != 0.9 || rate1080["hdr"] != 0.3 {
+		t.Fatalf("kling-4.0 1080p rate mismatch: %#v", rate1080)
+	}
+	rate720, _ := rates["720p"].(map[string]any)
+	if _, hasHDR := rate720["hdr"]; hasHDR {
+		t.Fatalf("kling-4.0 720p must omit zero hdr: %#v", rate720)
+	}
+	klingEstimate := pricing.Quote(pricing.FromVideoQuote(klingPrice), pricing.Target{Kind: "video", Resolution: "1080p", Seconds: 5})
+	if klingEstimate.Amount == nil || *klingEstimate.Amount != 7.5 {
+		t.Fatalf("kling-4.0 1080p 5s estimate = %+v, want ¥7.5", klingEstimate)
+	}
+	klingRefEstimate := pricing.Quote(pricing.FromVideoQuote(klingPrice), pricing.Target{Kind: "video", Resolution: "1080p", Seconds: 5, ReferenceVideos: 1})
+	if klingRefEstimate.Amount != nil || !klingRefEstimate.Variable {
+		t.Fatalf("kling-4.0 with reference video must be variable estimate, got %+v", klingRefEstimate)
+	}
+
+	flashPrice, ok := catalogProfile(t, store, kling4Flash.ID)["videoPricing"].(map[string]any)
+	if !ok || flashPrice["mode"] != "kling_v4_seconds" {
+		t.Fatalf("kling-4.0-flash videoPricing lost structured mode: %#v", flashPrice)
+	}
+	flashEstimate := pricing.Quote(pricing.FromVideoQuote(flashPrice), pricing.Target{Kind: "video", Resolution: "720p", Seconds: 5})
+	if flashEstimate.Amount == nil || *flashEstimate.Amount != 3.0 {
+		t.Fatalf("kling-4.0-flash 720p 5s estimate = %+v, want ¥3", flashEstimate)
+	}
+
+	// VOD-only kling_v4_seconds with reference_video=0 is valid; invalid negative/reference_image payloads are rejected.
+	if vod, ok := NormalizeCatalogVideoPricing(json.RawMessage(`{"currency":"CNY","mode":"kling_v4_seconds","rates":{"2k":{"output":2.0,"reference_video":0}}}`)); !ok || vod["mode"] != "kling_v4_seconds" {
+		t.Fatalf("VOD-only kling_v4_seconds rejected: ok=%v got=%#v", ok, vod)
+	}
+	for _, invalid := range []string{
+		`{"currency":"CNY","mode":"kling_v4_seconds","rates":{"1080p":{"output":1.5,"reference_video":-0.1}}}`,
+		`{"currency":"CNY","mode":"kling_v4_seconds","rates":{"1080p":{"output":1.5,"reference_video":0.9,"hdr":-0.2}}}`,
+		`{"currency":"CNY","mode":"kling_v4_seconds","rates":{"720p":{"output":1.0,"reference_video":0.6}},"reference_image":0.5,"free_reference_images":1}`,
+		`{"currency":"CNY","mode":"seconds","rates":{"1080p":{"output":1.5,"reference_video":0,"hdr":0.3}}}`,
+	} {
+		if _, ok := NormalizeCatalogVideoPricing(json.RawMessage(invalid)); ok {
+			t.Fatalf("accepted invalid pricing: %s", invalid)
+		}
+	}
+}

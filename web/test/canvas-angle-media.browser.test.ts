@@ -135,3 +135,127 @@ test("CanvasNodeAnglePanel recovers via authenticated resource fallback when ini
         await page.close();
     }
 }, 20_000);
+
+test("CanvasNodeAnglePanel keeps horizontal/pitch orbit, skybox faces, and pointer drag aligned in both modes", async () => {
+    const page = await browser.newPage({ viewport: { width: 800, height: 640 } });
+    try {
+        await page.goto(`${server.url}?dataUrl=${encodeURIComponent(SAMPLE_PNG_DATA_URL)}&storageKey=`);
+        await page.locator(".canvas-angle-subject img").waitFor();
+
+        const readCameraGeometry = () =>
+            page.evaluate(() => {
+                const subject = document.querySelector(".canvas-angle-subject")!.getBoundingClientRect();
+                const cam = document.querySelector(".canvas-angle-cam-body.is-back")!.getBoundingClientRect();
+                const pivot = (document.querySelector(".canvas-angle-cam-pivot") as HTMLElement).style.transform;
+                return {
+                    dx: cam.left + cam.width / 2 - (subject.left + subject.width / 2),
+                    dy: cam.top + cam.height / 2 - (subject.top + subject.height / 2),
+                    pivot,
+                };
+            });
+
+        // Default (+45°, 0°): camera is to the right of subject at level height
+        const defaultCam = await readCameraGeometry();
+        expect(defaultCam.dx).toBeGreaterThan(20);
+        expect(Math.abs(defaultCam.dy)).toBeLessThan(5);
+
+        // Camera mode presets: 右侧 (+90°) -> right, 左侧 (-90°) -> left, 俯拍 (+60°) -> above
+        await page.getByRole("button", { name: "右侧", exact: true }).click();
+        await page.waitForTimeout(180);
+        expect((await readCameraGeometry()).dx).toBeGreaterThan(50);
+
+        await page.getByRole("button", { name: "左侧", exact: true }).click();
+        await page.waitForTimeout(180);
+        expect((await readCameraGeometry()).dx).toBeLessThan(-50);
+
+        // Combined 右侧 (+90°) + 向上俯仰 keeps camera elevated above subject (rotateY * rotateX order)
+        await page.getByRole("button", { name: "右侧", exact: true }).click();
+        const upArrow = page.locator(".canvas-angle-dir.is-up");
+        for (let i = 0; i < 6; i += 1) {
+            await upArrow.click();
+        }
+        await page.waitForTimeout(180);
+        const rightHighCam = await readCameraGeometry();
+        expect(rightHighCam.pivot).toBe("rotateY(90deg) rotateX(30deg)");
+        expect(rightHighCam.dx).toBeGreaterThan(30);
+        expect(rightHighCam.dy).toBeLessThan(-20);
+
+        // Camera mode drag right increases horizontalAngle from 0° to positive
+        await page.getByRole("button", { name: "正面", exact: true }).click();
+        const stage = page.locator(".canvas-angle-unified");
+        const box = (await stage.boundingBox())!;
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(box.x + box.width / 2 + 54, box.y + box.height / 2 - 44, { steps: 4 });
+        await page.mouse.up();
+        await page.waitForTimeout(180);
+        const afterCameraDrag = await readCameraGeometry();
+        expect(afterCameraDrag.dx).toBeGreaterThan(15);
+        expect(afterCameraDrag.dy).toBeLessThan(-10);
+
+        // Switch to skybox mode and verify cube faces face the viewer with the right normal direction
+        await page.getByRole("button", { name: "天空盒", exact: true }).click();
+        await page.locator(".canvas-angle-cube-wrap").waitFor();
+
+        const readSkyboxFaceNormals = () =>
+            page.evaluate(() => {
+                const wrap = document.querySelector(".canvas-angle-cube-wrap") as HTMLElement;
+                const wrapMatrix = new DOMMatrixReadOnly(getComputedStyle(wrap).transform);
+                const faceNormalZ = (selector: string) => {
+                    const el = document.querySelector(selector) as HTMLElement;
+                    const faceMatrix = new DOMMatrixReadOnly(getComputedStyle(el).transform);
+                    const combined = wrapMatrix.multiply(faceMatrix);
+                    const origin = combined.transformPoint(new DOMPoint(0, 0, 0));
+                    const tip = combined.transformPoint(new DOMPoint(0, 0, 1));
+                    return tip.z - origin.z;
+                };
+                return {
+                    transform: wrap.style.transform,
+                    front: faceNormalZ(".canvas-angle-cube-face.is-front"),
+                    back: faceNormalZ(".canvas-angle-cube-face.is-back"),
+                    right: faceNormalZ(".canvas-angle-cube-face.is-right"),
+                    left: faceNormalZ(".canvas-angle-cube-face.is-left"),
+                    top: faceNormalZ(".canvas-angle-cube-face.is-top"),
+                    bottom: faceNormalZ(".canvas-angle-cube-face.is-bottom"),
+                };
+            });
+
+        // Preset 右侧 (+90°): cube shows "右侧" face toward viewer
+        await page.getByRole("button", { name: "右侧", exact: true }).click();
+        await page.waitForTimeout(180);
+        const skyRight = await readSkyboxFaceNormals();
+        expect(skyRight.transform).toContain("rotateY(-90deg)");
+        expect(skyRight.right).toBeGreaterThan(0.5);
+        expect(skyRight.left).toBeLessThan(-0.5);
+
+        // Preset 左侧 (-90°): cube shows "左侧" face toward viewer
+        await page.getByRole("button", { name: "左侧", exact: true }).click();
+        await page.waitForTimeout(180);
+        const skyLeft = await readSkyboxFaceNormals();
+        expect(skyLeft.transform).toContain("rotateY(90deg)");
+        expect(skyLeft.left).toBeGreaterThan(0.5);
+        expect(skyLeft.right).toBeLessThan(-0.5);
+
+        // Preset 俯拍 (+60°): cube tilts "顶面" toward viewer
+        await page.getByRole("button", { name: "俯拍", exact: true }).click();
+        await page.waitForTimeout(180);
+        const skyTop = await readSkyboxFaceNormals();
+        expect(skyTop.top).toBeGreaterThan(0.5);
+        expect(skyTop.bottom).toBeLessThan(-0.5);
+
+        // Skybox mode drag LEFT from 正面 rotates front face left, exposing 右侧 face (positive horizontalAngle)
+        await page.getByRole("button", { name: "正面", exact: true }).click();
+        await page.waitForTimeout(180);
+        const skyBox = (await page.locator(".canvas-angle-unified.is-skybox").boundingBox())!;
+        await page.mouse.move(skyBox.x + skyBox.width / 2, skyBox.y + skyBox.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(skyBox.x + skyBox.width / 2 - 72, skyBox.y + skyBox.height / 2 + 44, { steps: 4 });
+        await page.mouse.up();
+        await page.waitForTimeout(180);
+        const afterSkyDrag = await readSkyboxFaceNormals();
+        expect(afterSkyDrag.right).toBeGreaterThan(0.3);
+        expect(afterSkyDrag.top).toBeGreaterThan(0.15);
+    } finally {
+        await page.close();
+    }
+}, 20_000);

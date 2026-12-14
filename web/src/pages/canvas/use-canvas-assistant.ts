@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
+import { resolveAssistantModel } from "@/lib/assistant-model";
 import { createClientId } from "@/lib/client-id";
 import { isEmbeddedRuntime } from "@/lib/embedded-runtime";
 import { emitPluginEvent } from "@/lib/plugins/plugin-events";
@@ -12,6 +13,7 @@ import { workspaceCapabilities } from "@/services/workspace-mode";
 import { isBrowserWorkspace } from "@/services/browser-workspace";
 import { isDesktopStreamingAvailable } from "@/services/workspace-startup-state";
 import { saveCanvasForAssistant } from "@/services/assistant-canvas-save";
+import { useConfigStore } from "@/stores/use-config-store";
 import { useWorkspaceMultiProjectStore } from "@/stores/use-workspace-multi-project-store";
 import {
     agentAssistantFailureText,
@@ -117,6 +119,18 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
     const effectiveOpen = alwaysOpen ? !embedded : open;
     const [width, setWidthState] = useState(readStoredWidth);
     const { status, setStatus, statusRef, statusBusy, refreshStatus, restartHost: restartHostStatus } = useAssistantHostStatus(effectiveOpen && !isBrowserWorkspace());
+    const selectedAssistantModel = useConfigStore((state) => resolveAssistantModel(state.config));
+    const lastObservedModelRef = useRef(selectedAssistantModel);
+    useEffect(() => {
+        const previous = lastObservedModelRef.current;
+        lastObservedModelRef.current = selectedAssistantModel;
+        if (isBrowserWorkspace() || !effectiveOpen || !previous || !selectedAssistantModel || previous === selectedAssistantModel) return;
+        let cancelled = false;
+        void flushModelConfig().catch(() => {}).finally(() => {
+            if (!cancelled) void refreshStatus();
+        });
+        return () => { cancelled = true; };
+    }, [effectiveOpen, selectedAssistantModel, refreshStatus]);
     const [handledProposals, setHandledProposals] = useState<Set<string>>(readStoredProposals);
     const [, forceRender] = useState(0);
 
@@ -252,7 +266,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         scopedLocalStorage.setItem(WIDTH_STORAGE_KEY, String(clamped));
     }, []);
 
-    const { loadHistory, compactContext } = useAssistantHistory({
+    const { loadHistory, prepareHistory, compactContext } = useAssistantHistory({
         canvasId,
         effectiveOpen: effectiveOpen && !isBrowserWorkspace(),
         status,
@@ -444,6 +458,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
                 skills,
                 permissionMode,
             });
+            useWorkspaceMultiProjectStore.getState().markCanvasHasConversation(targetCanvas);
             if (!isLiveRun(originNamespace, targetCanvas, run)) return;
             const admittedSessionId = submitted.sessionId || run.sessionId;
             run.sessionId = admittedSessionId;
@@ -780,6 +795,7 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
         historyLoaded: canvasId ? run.historyLoaded : true,
         historyLoading: canvasId ? run.historyInFlight > 0 : false,
         historyError: canvasId ? (shouldSuppressAssistantHistoryError(status, run) ? null : run.historyError) : null,
+        prepareHistory,
         sessionBusy: run.sessionBusy,
         reloadHistory: () => { run.error = null; void refreshStatus(); return loadHistory(canvasId); },
         pendingUserText: run.pendingUserText,
@@ -828,4 +844,4 @@ export function useCanvasAssistant({ canvasId, alwaysOpen = false, onCanvasChang
     };
 }
 
-export type CanvasAssistantController = ReturnType<typeof useCanvasAssistant>;
+export type CanvasAssistantController = Omit<ReturnType<typeof useCanvasAssistant>, "prepareHistory">;

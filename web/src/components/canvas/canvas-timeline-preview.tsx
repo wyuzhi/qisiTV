@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { Select, Switch } from "antd";
-import { Pause, Play } from "lucide-react";
+import { Button, Select, Switch } from "antd";
+import { Pause, Play, Plus } from "lucide-react";
 
 import {
     TIMELINE_FPS_OPTIONS,
@@ -39,6 +39,8 @@ type CanvasTimelinePreviewProps = {
     onRequestPause: () => void;
     onPlayheadChange: (ms: number) => void;
     onUpdateOutput?: (next: TimelineProject["output"]) => void;
+    onAddManualSubtitle?: () => void;
+    onSelectSubtitleClip?: (clipId: string) => void;
 };
 
 const EMPTY_TRACKS: TimelineTrack[] = [];
@@ -133,6 +135,8 @@ export function CanvasTimelinePreview({
     onRequestPause,
     onPlayheadChange,
     onUpdateOutput,
+    onAddManualSubtitle,
+    onSelectSubtitleClip,
 }: CanvasTimelinePreviewProps) {
     const videoRef = useRef<HTMLVideoElement>(null);
     const outgoingVideoRef = useRef<HTMLVideoElement>(null);
@@ -254,10 +258,15 @@ export function CanvasTimelinePreview({
     const normalizeLoudness = output?.normalizeLoudness === true;
 
     return (
-        <div className="canvas-timeline-preview flex items-center gap-3 border-b px-4 py-2" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
+        <div className="canvas-timeline-preview flex items-stretch gap-4 border-b px-5 py-3" style={{ borderColor: theme.toolbar.border, background: theme.toolbar.panel }}>
             <div
-                className="canvas-timeline-preview-monitor relative grid shrink-0 place-items-center overflow-hidden rounded-lg bg-black"
-                style={{ width: "var(--timeline-preview-w, 300px)", height: "var(--timeline-preview-h, 168px)", containerType: "size" }}
+                className="canvas-timeline-preview-monitor relative grid shrink-0 place-items-center overflow-hidden rounded-lg border bg-black"
+                style={{
+                    width: "var(--timeline-preview-w, clamp(320px, 34vw, 440px))",
+                    height: "var(--timeline-preview-h, clamp(180px, 23vh, 246px))",
+                    borderColor: theme.toolbar.border,
+                    containerType: "size",
+                }}
                 data-canvas-no-zoom
             >
                 {activeVisualClip ? (
@@ -292,31 +301,63 @@ export function CanvasTimelinePreview({
                         onTogglePlay();
                     }}
                 >
-                    <span className="grid size-10 place-items-center rounded-full bg-black/45 text-white backdrop-blur transition hover:scale-105 hover:bg-black/60">
+                    <span className="grid size-11 place-items-center rounded-full bg-black/45 text-white backdrop-blur transition hover:scale-105 hover:bg-black/65">
                         {playing ? <Pause className="size-4 fill-current" /> : <Play className="size-4 fill-current" />}
                     </span>
                 </button>
             </div>
-            <div className="flex min-w-0 flex-1 flex-col gap-2">
-                <div className="flex items-center gap-2 text-xs leading-[18px]">
-                    <span className="truncate font-medium" style={{ color: theme.accent.primary }}>
-                        {activeVisualClip ? getTimelineClipTitle(activeVisualClip, nodes) : "无画面片段"}
-                    </span>
-                    <span className="tabular-nums" style={{ color: theme.node.muted }}>
-                        {activeVisualClip ? `${formatTimelineTime(activeVisualClip.startMs)} ~ ${formatTimelineTime(activeVisualClip.startMs + activeVisualClip.durationMs)}` : ""}
-                    </span>
-                </div>
-                <div className="max-h-14 min-h-9 overflow-y-auto rounded-lg border px-2.5 py-1.5 text-xs leading-5" style={{ borderColor: theme.toolbar.border, background: theme.node.fill }}>
-                    {activeSubtitleClip ? activeSubtitleClip.text : <span style={{ color: theme.node.muted }}>此处无字幕，点选字幕片段后在下方编辑</span>}
+            <div className="flex min-w-0 flex-1 flex-col justify-between gap-2.5">
+                <div className="flex flex-col gap-2">
+                    <div className="flex items-center justify-between gap-2 text-xs leading-[18px]">
+                        <div className="flex min-w-0 items-center gap-2">
+                            <span className="truncate font-medium" style={{ color: theme.accent.primary }}>
+                                {activeVisualClip ? getTimelineClipTitle(activeVisualClip, nodes) : "无画面片段"}
+                            </span>
+                            <span className="shrink-0 tabular-nums" style={{ color: theme.node.muted }}>
+                                {activeVisualClip ? `${formatTimelineTime(activeVisualClip.startMs)} ~ ${formatTimelineTime(activeVisualClip.startMs + activeVisualClip.durationMs)}` : ""}
+                            </span>
+                        </div>
+                        <span className="shrink-0 text-[11px] tabular-nums" style={{ color: theme.node.muted }}>
+                            {outputWidth}×{outputHeight} · {currentFps}fps
+                        </span>
+                    </div>
+                    <div
+                        className="flex min-h-10 items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs leading-5"
+                        style={{ borderColor: theme.toolbar.border, background: theme.node.fill }}
+                    >
+                        {activeSubtitleClip ? (
+                            <button
+                                type="button"
+                                className="min-w-0 flex-1 truncate text-left transition hover:opacity-80"
+                                style={{ color: theme.node.text }}
+                                title="点击选中并编辑此条字幕"
+                                onClick={() => onSelectSubtitleClip?.(activeSubtitleClip.id)}
+                            >
+                                {activeSubtitleClip.text}
+                            </button>
+                        ) : (
+                            <span className="min-w-0 flex-1 truncate" style={{ color: theme.node.muted }}>
+                                当前时间点无字幕
+                            </span>
+                        )}
+                        {onAddManualSubtitle && !activeSubtitleClip ? (
+                            <Button size="small" icon={<Plus className="size-3" />} onClick={onAddManualSubtitle}>
+                                添加字幕
+                            </Button>
+                        ) : null}
+                    </div>
                 </div>
                 {onUpdateOutput ? (
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs leading-[18px]">
+                    <div
+                        className="canvas-timeline-output-bar flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border px-3 py-2 text-xs leading-[18px]"
+                        style={{ borderColor: theme.toolbar.border, background: theme.node.fill }}
+                    >
                         <span className="inline-flex items-center gap-1.5">
                             <span className="font-medium" style={{ color: theme.node.muted }}>输出画幅</span>
                             <Select
                                 size="small"
                                 aria-label="输出画幅"
-                                className="min-w-40"
+                                className="min-w-36"
                                 value={presetKey}
                                 options={presetOptions}
                                 onChange={(value: TimelineOutputPresetKey) => {
@@ -330,11 +371,19 @@ export function CanvasTimelinePreview({
                             <Select
                                 size="small"
                                 aria-label="输出帧率"
-                                className="w-24"
+                                className="w-[84px]"
                                 value={currentFps}
                                 options={fpsOptions}
                                 onChange={(fps: number) => onUpdateOutput({ ...(output || {}), fps })}
                             />
+                            {currentFps >= 60 ? (
+                                <span
+                                    style={{ color: theme.node.muted }}
+                                    title="仅按所选帧率封装成片；低帧率素材不会自动 AI 补帧"
+                                >
+                                    （仅封装帧率，不自动补帧）
+                                </span>
+                            ) : null}
                         </span>
                         <label className="inline-flex cursor-pointer items-center gap-1.5">
                             <Switch
@@ -374,8 +423,16 @@ export function CanvasTimelinePreview({
                         ) : null}
                     </div>
                 ) : null}
-                {currentSubtitleImage?.error ? <div role="alert" className="text-xs">{currentSubtitleImage.error}</div> : null}
-                {playbackError ? <div role="alert" className="text-xs">{playbackError}</div> : null}
+                {currentSubtitleImage?.error ? (
+                    <div role="alert" className="text-xs break-words" style={{ color: theme.accent.onPrimary === "#131313" ? "#fca5a5" : "#b91c1c" }}>
+                        {currentSubtitleImage.error}
+                    </div>
+                ) : null}
+                {playbackError ? (
+                    <div role="alert" className="text-xs break-words" style={{ color: theme.accent.onPrimary === "#131313" ? "#fca5a5" : "#b91c1c" }}>
+                        {playbackError}
+                    </div>
+                ) : null}
             </div>
         </div>
     );

@@ -1,6 +1,7 @@
 package platform
 
 import (
+	"sync/atomic"
 	"time"
 
 	"qisitv/backend/internal/repository"
@@ -20,11 +21,35 @@ func (nopHost) ChannelConcurrencyLimit(string) (int, error) {
 }
 
 type Service struct {
-	repo             *repository.Repository
-	host             Host
-	Coordinator      *Coordinator
-	concurrencyCache *BoundedReadCache[string, RuntimeTaskPolicy]
-	localMode        bool
+	repo                   *repository.Repository
+	host                   Host
+	Coordinator            *Coordinator
+	concurrencyCache       *BoundedReadCache[string, RuntimeTaskPolicy]
+	localMode              bool
+	localWorkerConcurrency atomic.Pointer[func() int]
+}
+
+// SetLocalWorkerConcurrencyProvider wires a dynamic workspace preference reader
+// for desktop local mode so user concurrency updates apply immediately.
+func (s *Service) SetLocalWorkerConcurrencyProvider(fn func() int) {
+	if s == nil {
+		return
+	}
+	if fn == nil {
+		s.localWorkerConcurrency.Store(nil)
+		return
+	}
+	s.localWorkerConcurrency.Store(&fn)
+}
+
+func (s *Service) localWorkerConcurrencyProvider() func() int {
+	if s == nil {
+		return nil
+	}
+	if ptr := s.localWorkerConcurrency.Load(); ptr != nil {
+		return *ptr
+	}
+	return nil
 }
 
 func New(repo *repository.Repository, coordinator *Coordinator, host Host) *Service {

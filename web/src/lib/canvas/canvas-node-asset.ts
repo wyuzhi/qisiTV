@@ -130,6 +130,7 @@ export function canvasNodesMissingResourceAssetBinding(nodes: CanvasNodeData[]) 
     return nodes.filter((node) => {
         if (node.type !== CanvasNodeType.Image && node.type !== CanvasNodeType.Video && node.type !== CanvasNodeType.Audio) return false;
         if (node.metadata?.assetId) return false;
+        if (node.metadata?.skipAutoAssetLibrary) return false;
         return Boolean(canvasNodeResourceId(node));
     });
 }

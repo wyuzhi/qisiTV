@@ -372,36 +372,6 @@
         background: color-mix(in srgb, var(--workspace-accent) 5%, transparent);
     }
 
-    @media (max-width: 639px) {
-
-        /* 窄屏下侧栏常驻，收缩到图标主轨，避免遮挡主内容 */
-        .app-workspace-shell.is-spatial .app-workspace-sidebar.is-collapsed {
-            width: 0 !important;
-        }
-    }
-
-    @media (max-width: 1023px) {
-        .app-workspace-sidebar-scrim {
-            left: 0;
-        }
-
-        .app-workspace-shell .app-workspace-sidebar {
-            width: 0 !important;
-            border: 0 !important;
-            transition: width var(--motion-state) var(--ease-aceternity);
-        }
-
-        .app-workspace-shell .app-workspace-sidebar.is-mobile-expanded {
-            position: absolute;
-            z-index: 40;
-            inset: 6px auto 6px 6px;
-            width: min(264px, calc(100vw - 58px)) !important;
-            border: 1px solid color-mix(in srgb, var(--foreground) 7%, transparent);
-            border-radius: var(--r-xl);
-            box-shadow: 22px 0 70px rgba(0, 0, 0, 0.42), inset 0 1px 0 color-mix(in srgb, white 7%, transparent);
-        }
-    }
-
     .app-user-workspace {
         /* 用户端工作区：浅灰画布 + 白色内容面，弱化后台式分隔线。 */
         --workspace-canvas: #f4f4f5;
@@ -643,5 +613,26 @@
     .app-page-header-title {
         font-size: var(--fs-title);
         letter-spacing: -0.01em;
+    }
+
+    .media-alpha-checker {
+        background-color: var(--media-alpha-checker-a);
+        background-image: repeating-conic-gradient(
+            var(--media-alpha-checker-b) 0% 25%,
+            var(--media-alpha-checker-a) 0% 50%
+        );
+        background-size: var(--media-alpha-checker-size) var(--media-alpha-checker-size);
+    }
+
+    .media-alpha-checker-sm {
+        background-size: var(--media-alpha-checker-size-sm) var(--media-alpha-checker-size-sm);
+    }
+
+    .media-alpha-stage-dark {
+        background-color: var(--media-alpha-stage-dark);
+    }
+
+    .media-alpha-stage-light {
+        background-color: var(--media-alpha-stage-light);
     }
 }

@@ -1,13 +1,11 @@
-import localforage from "localforage";
+import { browserTaskStore, folderHandleStore } from "./browser-workspace-stores";
 import { getActiveUserScope } from "@/lib/user-scope";
 import type { ProjectDirectoryHandle } from "@/services/browser-project-folder";
 import { readFolderTaskReceipts, reconcileFolderTaskReceipt } from "./browser-task-folder-receipts";
 import type { BrowserLikeAITaskRecord } from "./browser-likeai-tasks";
 
-const MANIFEST = "project.qisitv.json";
-const MAX_MANIFEST = 64 * 1024 * 1024;
+import { withoutSecrets as sanitize, MANIFEST, MAX_MANIFEST_BYTES as MAX_MANIFEST, canvasDirectoryParts, listProjectDirectories, openCanvasDirectory } from "./browser-project-layout";
 const MAX_RECEIPTS = 32 * 1024 * 1024;
-const SECRET = /^(?:api[-_]?key|x[-_]?api[-_]?key|authorization|credentials?|credentialRef|headers|token|access[-_]?token|refresh[-_]?token|pairingToken|connectionToken|client[-_]?secret|secret|password)$/i;
 
 export type EngineFolderStatus = {
     canvasId: string; workspaceId: string; directory: string; state: string;
@@ -32,15 +30,6 @@ export function hasEngineAuthority(value: unknown): boolean {
 }
 export function assertBrowserManifestWritable(value: unknown): void {
     if (hasEngineAuthority(value)) throw Object.assign(new Error("此项目已由本机引擎接管，请连接引擎后继续；浏览器不会另存或覆盖原项目。"), { status: 409 });
-}
-function sanitize(value: unknown): unknown {
-    if (Array.isArray(value)) return value.map(sanitize);
-    if (!value || typeof value !== "object") return value;
-    return Object.fromEntries(Object.entries(value).filter(([key]) => !SECRET.test(key)).map(([key, item]) => {
-        // Browser task JSON strings otherwise bypass recursive redaction.
-        if ((key === "inputJson" || key === "resultJson") && typeof item === "string" && item) return [key, JSON.stringify(sanitize(JSON.parse(item)))];
-        return [key, sanitize(item)];
-    }));
 }
 function record(value: unknown): Record<string, unknown> { return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {}; }
 function sanitizeReceipts(values: unknown[], canvasId: string): unknown[] {
@@ -75,7 +64,8 @@ async function readDocument(directory: ProjectDirectoryHandle) {
  * server; the caller supplies its paired, loopback-only engine transport. */
 export function createBrowserFolderMigration(deps: Dependencies) {
     return async (input: BrowserFolderMigrationInput): Promise<EngineFolderStatus> => {
-        if (!/^[A-Za-z0-9_-]{1,80}$/.test(input.canvasId) || !input.scope || !input.directoryName || /[/\\\u0000-\u001f]/.test(input.directoryName) || input.directoryName === "." || input.directoryName === "..") throw new Error("项目迁移参数无效。");
+        if (!/^[A-Za-z0-9_-]{1,80}$/.test(input.canvasId) || !input.scope) throw new Error("项目迁移参数无效。");
+        try { canvasDirectoryParts(input.directoryName); } catch { throw new Error("项目迁移参数无效。"); }
         return deps.lock(`qisitv:project-folder:${input.canvasId}`, async () => {
             const root = await deps.root();
             if (!root || await root.queryPermission({ mode: "readwrite" }) !== "granted") throw new Error("请先重新授权原项目文件夹；迁移必须读取原文件，不能使用浏览器缓存代替。");
@@ -86,7 +76,7 @@ export function createBrowserFolderMigration(deps: Dependencies) {
                 expectedWorkspaceId = String(JSON.parse(await ownerFile.text()).workspaceId || "");
                 if (!/^[A-Za-z0-9_-]{1,160}$/.test(expectedWorkspaceId)) throw new Error("invalid owner");
             } catch { throw new Error("本机引擎尚未选择同一个项目根目录，请在引擎中选择浏览器原来使用的文件夹。"); }
-            const directory = await root.getDirectoryHandle(input.directoryName);
+            const directory = await openCanvasDirectory(root, input.directoryName);
             const before = await readDocument(directory);
             if (before.document.project.id !== input.canvasId || before.document.deletedAt) throw new Error("原目录不属于当前项目，或项目已删除。");
             assertBrowserManifestWritable(before.document);
@@ -102,14 +92,12 @@ export function createBrowserFolderMigration(deps: Dependencies) {
     };
 }
 
-const handles = localforage.createInstance({ name: "qisitv-folder-handles", storeName: "handles", driver: localforage.INDEXEDDB });
-const tasks = localforage.createInstance({ name: "qisitv-browser", storeName: "likeai_tasks" });
 export const migrateBrowserProjectFolder = createBrowserFolderMigration({
-    root: () => handles.getItem<ProjectDirectoryHandle>("project-root"),
+    root: () => folderHandleStore().getItem<ProjectDirectoryHandle>("project-root"),
     receipts: async (scope, canvasId, directory) => {
         const result = new Map<string, BrowserLikeAITaskRecord>();
         let otherScope = false;
-        await tasks.iterate<BrowserLikeAITaskRecord, void>((value, key) => {
+        await browserTaskStore().iterate<BrowserLikeAITaskRecord, void>((value, key) => {
             if (value?.task?.projectId !== canvasId) return;
             if (key.startsWith(`${scope}:`)) result.set(value.task.id, value); else otherScope = true;
         });
@@ -140,33 +128,32 @@ export function getBrowserMigrationScope() { return capturedMigrationScope; }
 /** This must run from a user's click. It grants the browser access to the
  * original directory, independently of the native engine's directory choice. */
 export async function authorizeBrowserMigrationRoot(chooseAnother = false) {
-    let root = !chooseAnother ? await handles.getItem<ProjectDirectoryHandle>("project-root") : null;
+    let root = !chooseAnother ? await folderHandleStore().getItem<ProjectDirectoryHandle>("project-root") : null;
     if (root) {
         if (await root.queryPermission({ mode: "readwrite" }) !== "granted" && await root.requestPermission({ mode: "readwrite" }) !== "granted") throw new Error("未获得原项目文件夹访问权限。");
     } else {
         const pick = (window as unknown as { showDirectoryPicker?: (options: { mode: "readwrite"; id: string }) => Promise<ProjectDirectoryHandle> }).showDirectoryPicker;
         if (!pick) throw new Error("迁移旧项目需要桌面 Chrome 或 Edge 的文件夹授权功能。");
         root = await pick({ mode: "readwrite", id: "qisitv-projects" });
-        await handles.setItem("project-root", root);
+        await folderHandleStore().setItem("project-root", root);
     }
     return listBrowserProjectFolderCandidates();
 }
 
 export async function listBrowserProjectFolderCandidates() {
-    const root = await handles.getItem<ProjectDirectoryHandle>("project-root");
+    const root = await folderHandleStore().getItem<ProjectDirectoryHandle>("project-root");
     if (!root) return [];
     if (await root.queryPermission({ mode: "readwrite" }) !== "granted") throw new Error("请先重新授权原项目文件夹。");
     const result: Array<{ canvasId: string; title: string; directoryName: string; formatVersion: number; engineAuthority?: Document["engineAuthority"] }> = [];
     const identities = new Set<string>();
-    for await (const entry of root.values()) {
-        if (entry.kind !== "directory") continue;
+    for await (const {entry, relative} of listProjectDirectories(root, (_path, error) => { throw error; })) {
         let document: Document;
         try { document = (await readDocument(entry)).document; }
         catch (error) { if ((error as { name?: string }).name === "NotFoundError") continue; throw error; }
         if (!document.deletedAt) {
             if (identities.has(document.project.id)) throw new Error("原目录存在同 ID 的多个项目，请先保留副本并确定使用哪一个，再开始迁移。");
             identities.add(document.project.id);
-            result.push({ canvasId: document.project.id, title: document.project.title || entry.name, directoryName: entry.name, formatVersion: document.formatVersion, engineAuthority: document.engineAuthority });
+            result.push({ canvasId: document.project.id, title: document.project.title || entry.name, directoryName: relative, formatVersion: document.formatVersion, engineAuthority: document.engineAuthority });
         }
     }
     return result;

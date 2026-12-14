@@ -12,10 +12,6 @@ func NewAppError(status int, message string) *AppError {
 	return kernel.NewAppError(status, message)
 }
 
-func WrapAppError(status int, message string, cause error) *AppError {
-	return kernel.WrapAppError(status, message, cause)
-}
-
 func RateLimited(message string) *AppError {
 	return kernel.RateLimited(message)
 }

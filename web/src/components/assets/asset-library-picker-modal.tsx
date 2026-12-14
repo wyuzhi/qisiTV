@@ -209,7 +209,7 @@ export function AssetLibraryPickerContent({
         enabled: remoteEnabled && open && sessionHydrated,
         placeholderData: (previousData, previousQuery) => {
             const key = previousQuery?.queryKey;
-            if (!key || key[2] !== remotePageSize || key[3] !== category || key[4] !== remoteKeyword || key[5] !== remoteQueryKind || key[6] !== remoteQueryFolderId) {
+            if (!key || key[3] !== category || key[4] !== remoteKeyword || key[5] !== remoteQueryKind || key[6] !== remoteQueryFolderId) {
                 return undefined;
             }
             return previousData;
@@ -258,6 +258,7 @@ export function AssetLibraryPickerContent({
         };
     }), [items, mediaKinds, remoteKind, remoteQuery.data]);
     const uploadInputRef = useRef<HTMLInputElement>(null);
+    const gridScrollRef = useRef<HTMLDivElement>(null);
     const initialSelectedIdsRef = useRef(initialSelectedIds);
     const itemsRef = useRef(items);
     const knownItemsRef = useRef<Map<string, AssetLibraryPickerItem>>(new Map());
@@ -304,8 +305,21 @@ export function AssetLibraryPickerContent({
     const effectivePagination = isLocalMountSource
         ? localMountPicker.pagination
         : useRemoteItems
-            ? { current: remotePage, pageSize: remotePageSize, total: traversalTotal, onChange: (page: number, pageSize: number) => { setRemotePage(page); setRemotePageSize(pageSize); } }
+            ? {
+                  current: remotePage,
+                  pageSize: remotePageSize,
+                  total: traversalTotal,
+                  onChange: (page: number, pageSize: number) => {
+                      setRemotePage(pageSize !== remotePageSize ? 1 : page);
+                      setRemotePageSize(pageSize);
+                  },
+              }
             : pagination;
+    const activePage = effectivePagination?.current ?? 1;
+    const activePageSize = effectivePagination?.pageSize ?? 0;
+    useEffect(() => {
+        if (gridScrollRef.current) gridScrollRef.current.scrollTop = 0;
+    }, [activePage, activePageSize, category, folderId, mediaKind, open, remoteKeyword, source]);
     useEffect(() => {
         if (!remoteEnabled || !remoteQuery.isSuccess || remoteQuery.isPlaceholderData) return;
         const maxPage = Math.max(1, Math.ceil(traversalTotal / remotePageSize));
@@ -381,7 +395,13 @@ export function AssetLibraryPickerContent({
         [activePluginSource, effectiveFolders, isLocalMountSource, isPluginSource, localMountPicker.folders, pluginSources.length],
     );
     const showCategories = !isLocalMountSource && (source === "local" || !sourceFolders.length);
-    const normalCategories = useMemo(() => useRemoteItems ? Object.keys(categoryLabels).filter((value) => value !== "archived" && !value.startsWith("external:")) : ["all", ...Array.from(new Set(activeSourceItems.map((item) => item.category || "other"))).filter((value) => value !== "all")], [activeSourceItems, categoryLabels, useRemoteItems]);
+    const normalCategories = useMemo(
+        () =>
+            remoteEnabled
+                ? Object.keys(categoryLabels).filter((value) => value !== "archived" && !value.startsWith("external:"))
+                : ["all", ...Array.from(new Set(activeSourceItems.map((item) => item.category || "other"))).filter((value) => value !== "all")],
+        [activeSourceItems, categoryLabels, remoteEnabled],
+    );
 
     const visibleItems = useMemo(() => {
         if (isLocalMountSource) return localMountPicker.items;
@@ -535,7 +555,13 @@ export function AssetLibraryPickerContent({
         setFolderId("all");
     }, [folderId, personalFoldersQuery.isPending, shouldLoadPersonalFolders, sourceFolders]);
 
-    const countFor = (value: string) => (value === "all" ? activeSourceItems.length : activeSourceItems.filter((item) => item.category === value).length);
+    const remoteCategoryCounts = useRemoteItems && source === "local" ? remoteQuery.data?.categoryCounts : undefined;
+    const countFor = (value: string) => {
+        if (remoteCategoryCounts) {
+            return value === "all" ? workspaceAssetCountSum(remoteCategoryCounts) : (remoteCategoryCounts[value] ?? 0);
+        }
+        return value === "all" ? activeSourceItems.length : activeSourceItems.filter((item) => item.category === value).length;
+    };
     const localFolderScopedItems = useMemo(() => {
         const query = keyword.trim().toLowerCase();
         return activeSourceItems.filter((item) => {
@@ -661,37 +687,43 @@ export function AssetLibraryPickerContent({
                             </>
                         ) : null}
                     </nav>
-                    <div className="asset-picker-grid-wrap">
-                        <div className="asset-picker-grid">
-                            {isLocalMountSource && localMountPicker.isError ? (
-                                <div className="asset-picker-empty" role="alert">
-                                    <strong>本地目录读取失败</strong>
-                                    <span>请检查挂载目录状态后重试。</span>
-                                    <Button onClick={() => void localMountPicker.refetch()}>重试</Button>
-                                </div>
-                            ) : remoteEnabled && remoteQuery.isError ? (
-                                <div className="asset-picker-empty" role="alert">
-                                    <strong>素材读取失败</strong>
-                                    <span>请稍后重试。</span>
-                                    <Button onClick={() => void remoteQuery.refetch()}>重试</Button>
-                                </div>
-                            ) : (isLocalMountSource ? localMountPicker.isPending : isPluginSource ? externalLoading && !visibleItems.length : loading || (remoteEnabled && !remoteQuery.isSuccess)) ? (
-                                <div className="asset-picker-empty">
-                                    <LoaderCircle className="animate-spin" />
-                                    <strong>正在读取素材</strong>
-                                    <span>{isLocalMountSource ? "正在读取已索引本地目录。" : isPluginSource ? "正在加载外部素材源。" : "正在加载已保存的素材。"}</span>
-                                </div>
-                            ) : visibleItems.length ? (
-                                visibleItems.map((item) => <PickerCard key={item.id} item={item} selected={selected.has(item.id)} onToggle={() => toggle(item)} />)
-                            ) : (
-                                <div className="asset-picker-empty">
-                                    <FolderOpen />
-                                    <strong>{emptyTitle}</strong>
-                                    <span>{activeUpload ? "换个分类，或从底部上传一份新素材。" : emptyDescription}</span>
-                                </div>
-                            )}
+                    <div className="asset-picker-content">
+                        <div ref={gridScrollRef} className="asset-picker-grid-wrap">
+                            <div className="asset-picker-grid">
+                                {isLocalMountSource && localMountPicker.isError ? (
+                                    <div className="asset-picker-empty" role="alert">
+                                        <strong>本地目录读取失败</strong>
+                                        <span>请检查挂载目录状态后重试。</span>
+                                        <Button onClick={() => void localMountPicker.refetch()}>重试</Button>
+                                    </div>
+                                ) : remoteEnabled && remoteQuery.isError ? (
+                                    <div className="asset-picker-empty" role="alert">
+                                        <strong>素材读取失败</strong>
+                                        <span>请稍后重试。</span>
+                                        <Button onClick={() => void remoteQuery.refetch()}>重试</Button>
+                                    </div>
+                                ) : (isLocalMountSource ? localMountPicker.isPending : isPluginSource ? externalLoading && !visibleItems.length : loading || (remoteEnabled && !remoteQuery.isSuccess)) ? (
+                                    <div className="asset-picker-empty">
+                                        <LoaderCircle className="animate-spin" />
+                                        <strong>正在读取素材</strong>
+                                        <span>{isLocalMountSource ? "正在读取已索引本地目录。" : isPluginSource ? "正在加载外部素材源。" : "正在加载已保存的素材。"}</span>
+                                    </div>
+                                ) : visibleItems.length ? (
+                                    visibleItems.map((item) => <PickerCard key={item.id} item={item} selected={selected.has(item.id)} onToggle={() => toggle(item)} />)
+                                ) : (
+                                    <div className="asset-picker-empty">
+                                        <FolderOpen />
+                                        <strong>{emptyTitle}</strong>
+                                        <span>{activeUpload ? "换个分类，或从底部上传一份新素材。" : emptyDescription}</span>
+                                    </div>
+                                )}
+                            </div>
                         </div>
-                        {effectivePagination ? <PaginationBar alwaysShow current={effectivePagination.current} pageSize={effectivePagination.pageSize} total={effectivePagination.total} itemLabel="项" pageSizeOptions={[20, 40, 80]} onChange={effectivePagination.onChange} /> : null}
+                        {effectivePagination ? (
+                            <div className="asset-picker-pagination">
+                                <PaginationBar alwaysShow current={effectivePagination.current} pageSize={effectivePagination.pageSize} total={effectivePagination.total} itemLabel="项" pageSizeOptions={[20, 40, 80]} onChange={effectivePagination.onChange} />
+                            </div>
+                        ) : null}
                     </div>
                 </div>
                 <footer className={cn("asset-picker-footer", !activeUpload && "is-compact")}>

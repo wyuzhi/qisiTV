@@ -61,15 +61,17 @@ func (s *Service) queryFailedVideoTask(ctx context.Context, task *model.Task, cl
 				if qErr != nil {
 					return nil, projection.Status, nil, qErr
 				}
-				if projection.BillingState != nil {
-					t.BeefBillingState = projection.BillingState
-				}
-				if projection.UsageState != nil {
-					t.BeefUsageState = projection.UsageState
-				}
-				if projection.ReconcileDeadline != nil {
-					value := time.Unix(*projection.ReconcileDeadline, 0).UTC().Format(time.RFC3339)
-					t.BeefReconcileDeadline = &value
+				if mq.OfficialManaged {
+					if projection.BillingState != nil {
+						t.BeefBillingState = projection.BillingState
+					}
+					if projection.UsageState != nil {
+						t.BeefUsageState = projection.UsageState
+					}
+					if projection.ReconcileDeadline != nil {
+						value := time.Unix(*projection.ReconcileDeadline, 0).UTC().Format(time.RFC3339)
+						t.BeefReconcileDeadline = &value
+					}
 				}
 				var res map[string]interface{}
 				if projection.Status == "completed" {

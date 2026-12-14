@@ -62,6 +62,7 @@ type CreationPreferencesStore = {
     rememberVideoReferenceMode: (mode: CanvasVideoReferenceMode) => void;
     rememberVideoAudioPreference: (model: string, generateAudio: string) => void;
     confirmVideoSettings: (config: AiConfig, h3Options?: VideoGenerationControls) => void;
+    clearRememberedModel: (mode: "image" | "video") => void;
     resetImageSettings: () => void;
     saveCustomPreset: (input: { name?: string; description?: string; prompt: string; mode: CanvasGenerationMode; modes?: CanvasGenerationMode[] }) => CreationCustomPreset | null;
     renameCustomPreset: (id: string, name: string) => CreationCustomPreset | null;
@@ -220,6 +221,25 @@ export const useCreationPreferencesStore = create<CreationPreferencesStore>()(
                 };
                 return { preferences: { ...preferences, video: { model: config.model }, videoByModel } };
             }),
+            clearRememberedModel: (mode) =>
+                set((state) => {
+                    if (mode === "image") {
+                        if (!state.preferences.image?.model) return state;
+                        const { model: _model, ...restImage } = state.preferences.image;
+                        if (Object.keys(restImage).length > 0) {
+                            return { preferences: { ...state.preferences, image: restImage } };
+                        }
+                        const { image: _image, ...rest } = state.preferences;
+                        return { preferences: rest };
+                    }
+                    if (!state.preferences.video?.model) return state;
+                    const { model: _model, ...restVideo } = state.preferences.video;
+                    if (Object.keys(restVideo).length > 0) {
+                        return { preferences: { ...state.preferences, video: restVideo } };
+                    }
+                    const { video: _video, ...rest } = state.preferences;
+                    return { preferences: rest };
+                }),
             resetImageSettings: () =>
                 set((state) => {
                     const { image: _image, ...rest } = state.preferences;

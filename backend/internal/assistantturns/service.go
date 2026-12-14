@@ -207,7 +207,8 @@ func (s *Service) ScopeForHost(userID, turnID string) (Scope, bool, error) {
 	if rec.UserID != userID || rec.Undone || rec.effectiveState() != StateOpen {
 		return Scope{}, false, nil
 	}
-	if err := s.continuationTurnAllowed(s.store.DB(), turnID); err != nil {
+	readDB := s.readDB()
+	if err := s.continuationTurnAllowed(readDB, turnID); err != nil {
 		return Scope{}, false, err
 	}
 	taskIDs := append([]string{}, rec.AssociatedTaskIDs...)
@@ -257,7 +258,7 @@ func (s *Service) ScopeForHost(userID, turnID string) (Scope, bool, error) {
 	activePins := []skills.Pin{}
 	if rec.DurableSessionID != "" {
 		var contextRow model.AssistantSkillContext
-		queryErr := s.store.DB().Where(&model.AssistantSkillContext{UserID: userID, CanvasID: rec.CanvasID, DurableSessionID: rec.DurableSessionID}).First(&contextRow).Error
+		queryErr := readDB.Where(&model.AssistantSkillContext{UserID: userID, CanvasID: rec.CanvasID, DurableSessionID: rec.DurableSessionID}).First(&contextRow).Error
 		if queryErr == nil {
 			current, decodeErr := contextProjection(contextRow)
 			if decodeErr != nil {
@@ -275,7 +276,7 @@ func (s *Service) ScopeForHost(userID, turnID string) (Scope, bool, error) {
 	if err != nil {
 		return Scope{}, false, err
 	}
-	sessionExternals, err := loadSessionExternalAssets(s.store.DB(), rec)
+	sessionExternals, err := loadSessionExternalAssets(readDB, rec)
 	if err != nil {
 		return Scope{}, false, err
 	}
@@ -293,15 +294,17 @@ func (s *Service) ScopeForHost(userID, turnID string) (Scope, bool, error) {
 	}, true, nil
 }
 
-// sessionResourceIDs returns file resource IDs attached in earlier rounds of the
-// same Durable conversation and owner so follow-up turns can paginate reading them.
+// sessionResourceIDs returns resource IDs attached in earlier rounds of the
+// same Durable conversation, owner, and canvas so follow-up turns can read them
+// without crossing project boundaries.
 func (s *Service) sessionResourceIDs(rec Record) ([]string, error) {
-	if strings.TrimSpace(rec.DurableSessionID) == "" || s.store.DB() == nil {
+	readDB := s.readDB()
+	if strings.TrimSpace(rec.DurableSessionID) == "" || readDB == nil {
 		return nil, nil
 	}
 	var rows []model.AssistantTurn
-	if err := s.store.DB().Select("turn_id", "referenced_resource_ids").
-		Where("user_id = ? AND durable_session_id = ? AND turn_id <> ? AND referenced_resource_ids <> ''", rec.UserID, rec.DurableSessionID, rec.TurnID).
+	if err := readDB.Select("turn_id", "referenced_resource_ids").
+		Where("user_id = ? AND canvas_id = ? AND durable_session_id = ? AND turn_id <> ? AND referenced_resource_ids <> ''", rec.UserID, rec.CanvasID, rec.DurableSessionID, rec.TurnID).
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -320,11 +323,12 @@ func (s *Service) sessionResourceIDs(rec Record) ([]string, error) {
 // Durable conversation and owner. Undone rounds still count: their skill text
 // remains in the conversation transcript.
 func (s *Service) sessionSkillPins(rec Record) ([]skills.Pin, error) {
-	if strings.TrimSpace(rec.DurableSessionID) == "" || s.store.DB() == nil {
+	readDB := s.readDB()
+	if strings.TrimSpace(rec.DurableSessionID) == "" || readDB == nil {
 		return nil, nil
 	}
 	var rows []model.AssistantTurn
-	if err := s.store.DB().Select("turn_id", "skill_pins_json").
+	if err := readDB.Select("turn_id", "skill_pins_json").
 		Where("user_id = ? AND durable_session_id = ? AND turn_id <> ? AND skill_pins_json <> ''", rec.UserID, rec.DurableSessionID, rec.TurnID).
 		Find(&rows).Error; err != nil {
 		return nil, err

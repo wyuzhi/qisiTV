@@ -255,6 +255,20 @@ describe("倍速与转场 lowering", () => {
         expect(mix.args.join(" ")).toContain(",atempo=0.500000,atempo=0.500000");
     });
 
+    test("1x 视频仅有音频淡入淡出时先裁切再从零计时", () => {
+        for (const fade of [{ fadeInMs: 300 }, { fadeOutMs: 300 }]) {
+            const plan = lowerCanonicalPlan({
+                version: 1, durationMs: 1000, audio: [], subtitles: [],
+                output: { width: 320, height: 180, fps: 30, sampleRate: 48000, burnSubtitles: false },
+                segments: [{ kind: "video", clipId: "test", sourceId: "v1", startMs: 0, sourceStartMs: 3000,
+                    durationMs: 1000, hasAudio: true, volume: 1, ...fade }],
+            }, [source("v1")]);
+            const args = plan.steps.find(step => step.kind === "trim")!.args;
+            expect(args).not.toContain("-ss");
+            expect(args[args.indexOf("-af") + 1]).toMatch(/atrim=start=3:duration=1,asetpts=PTS-STARTPTS,.*afade=/);
+        }
+    });
+
     test("1x 视频 sourceStartMs > 0 且带转场时走滤镜 trim/atrim，不与输出侧 -ss 冲突", () => {
         const canonical: CanonicalTimelinePlan = {
             version: 1,

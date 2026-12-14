@@ -15,6 +15,7 @@ import { externalAssetToInsertPayload, type InsertAssetPayload } from "@/lib/can
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { entityAssetSearchText, entityCategoryLabel } from "@/lib/entity-card";
+import { assetSupportsTransparency, canvasNodeIsTransparentLayer, canvasNodeSupportsTransparency, imageSupportsTransparency } from "@/lib/media-transparency";
 import { cn } from "@/lib/utils";
 import { listLocalMounts, LOCAL_MOUNTS_QUERY_KEY } from "@/services/api/local-mounts";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
@@ -57,12 +58,14 @@ type CanvasAssetTrayProps = {
     canvasImages: CanvasNodeData[];
     showLibrary?: boolean;
     activeNodeId?: string | null;
+    closeOnSignal?: boolean;
+    onOpenChange?: (open: boolean) => void;
     onInsertAsset: (asset: TrayAsset) => void;
     onInsertExternalAsset?: (payload: InsertAssetPayload) => void;
     onFocusCanvasImage: (nodeId: string) => void;
 };
 
-export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = true, activeNodeId, onInsertAsset, onInsertExternalAsset, onFocusCanvasImage }: CanvasAssetTrayProps) {
+export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = true, activeNodeId, closeOnSignal = false, onOpenChange, onInsertAsset, onInsertExternalAsset, onFocusCanvasImage }: CanvasAssetTrayProps) {
     const theme = canvasThemes[useActiveTheme()];
     const reducedMotion = useReducedMotion();
     const { bringToFront, zIndex } = useCanvasOverlayLayer("asset-tray", "var(--z-panel)");
@@ -238,15 +241,24 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
     }, [externalFolders, selectedExternalFolderId]);
 
     useEffect(() => {
+        if (closeOnSignal) {
+            setOpen(false);
+        }
+    }, [closeOnSignal]);
+
+    useEffect(() => {
         if (!open) return;
         const closeOnEscape = (event: KeyboardEvent) => {
-            if (event.key === "Escape") setOpen(false);
+            if (event.key === "Escape") {
+                setOpen(false);
+                onOpenChange?.(false);
+            }
         };
         document.addEventListener("keydown", closeOnEscape);
         return () => {
             document.removeEventListener("keydown", closeOnEscape);
         };
-    }, [open]);
+    }, [onOpenChange, open]);
 
     const assetTotalCount = (showLibrary ? libraryAssets.length : 0) + canvasImages.length;
     const dockItems: FloatingDockEntry[] = [
@@ -258,8 +270,10 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
             badge: assetTotalCount,
             active: open,
             onClick: () => {
+                const next = !open;
                 bringToFront();
-                setOpen((value) => !value);
+                setOpen(next);
+                onOpenChange?.(next);
             },
         },
     ];
@@ -283,7 +297,7 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
                         </button>
 
                         <div className="flex justify-end px-1 pb-2.5 pt-1.5">
-                            <motion.button type="button" whileHover={motionEnabled ? { rotate: -5, scale: 1.05 } : undefined} whileTap={motionEnabled ? { scale: 0.92 } : undefined} className="grid size-7 shrink-0 place-items-center rounded-full outline-none focus-visible:ring-2" style={{ background: theme.spatial.surface, color: theme.node.muted }} onClick={() => setOpen(false)} aria-label="收起素材空间">
+                            <motion.button type="button" whileHover={motionEnabled ? { rotate: -5, scale: 1.05 } : undefined} whileTap={motionEnabled ? { scale: 0.92 } : undefined} className="grid size-7 shrink-0 place-items-center rounded-full outline-none focus-visible:ring-2" style={{ background: theme.spatial.surface, color: theme.node.muted }} onClick={() => { setOpen(false); onOpenChange?.(false); }} aria-label="收起素材空间">
                                 <ChevronDown className="size-4" />
                             </motion.button>
                         </div>
@@ -472,8 +486,19 @@ export function CanvasAssetTray({ libraryAssets, canvasImages, showLibrary = tru
                                 )
                             ) : filteredNodes.length ? (
                                 <div className="space-y-1.5">
-                        {filteredNodes.map((node) => (
-                            <AssetTrayRow key={node.id} title={canvasImageTitle(node)} imageUrl={node.metadata?.content || node.metadata?.previewContent || ""} storageKey={node.metadata?.storageKey} active={activeNodeId === node.id} motionEnabled={motionEnabled} onClick={() => onFocusCanvasImage(node.id)} icon={<Crosshair className="size-3.5" />} />
+                                    {filteredNodes.map((node) => (
+                                        <AssetTrayRow
+                                            key={node.id}
+                                            title={canvasImageTitle(node)}
+                                            imageUrl={node.metadata?.content || node.metadata?.previewContent || ""}
+                                            storageKey={node.metadata?.storageKey}
+                                            transparentCapable={canvasNodeSupportsTransparency(node)}
+                                            containPreview={canvasNodeIsTransparentLayer(node)}
+                                            active={activeNodeId === node.id}
+                                            motionEnabled={motionEnabled}
+                                            onClick={() => onFocusCanvasImage(node.id)}
+                                            icon={<Crosshair className="size-3.5" />}
+                                        />
                                     ))}
                                 </div>
                             ) : (
@@ -515,13 +540,16 @@ function TrayTabButton({ active, label, title, theme, onClick }: { active: boole
     );
 }
 
-function AssetTrayRow({ title, subtitle, imageUrl, storageKey, asset, insertable = false, icon, active = false, draggable = false, motionEnabled, onClick, onDragStart }: { title: string; subtitle?: string; imageUrl: string; storageKey?: string; asset?: Asset; insertable?: boolean; icon: ReactNode; active?: boolean; draggable?: boolean; motionEnabled: boolean; onClick: () => void; onDragStart?: (event: DragEvent<HTMLElement>) => void }) {
+function AssetTrayRow({ title, subtitle, imageUrl, storageKey, asset, transparentCapable, containPreview = false, insertable = false, icon, active = false, draggable = false, motionEnabled, onClick, onDragStart }: { title: string; subtitle?: string; imageUrl: string; storageKey?: string; asset?: Asset; transparentCapable?: boolean; containPreview?: boolean; insertable?: boolean; icon: ReactNode; active?: boolean; draggable?: boolean; motionEnabled: boolean; onClick: () => void; onDragStart?: (event: DragEvent<HTMLElement>) => void }) {
     const theme = canvasThemes[useActiveTheme()];
+    const showAlphaChecker = transparentCapable ?? (asset ? assetSupportsTransparency(asset) : imageSupportsTransparency({ url: imageUrl }));
+    const fitClass = containPreview ? "object-contain" : "object-cover";
     return (
         <motion.button
             type="button"
             data-canvas-asset-row
             aria-label={`${title}，${active ? "当前已选择" : draggable ? "拖入画布或点击插入" : insertable ? "点击插入画布" : "点击定位到画布"}`}
+            title={title}
             draggable={draggable}
             whileHover={motionEnabled ? { x: 4, scale: 1.008 } : undefined}
             whileTap={motionEnabled ? { scale: 0.985 } : undefined}
@@ -531,8 +559,8 @@ function AssetTrayRow({ title, subtitle, imageUrl, storageKey, asset, insertable
             onClick={onClick}
             onDragStartCapture={onDragStart}
         >
-            <span className="grid size-9 shrink-0 place-items-center overflow-hidden rounded-[var(--dock-item-radius)]" style={{ background: theme.node.fill }}>
-                {asset ? <AssetMediaPreview asset={asset} alt={title} className="size-full object-cover" hoverPlayDelayMs={100} fallback={<ImageIcon className="size-3.5 opacity-55" />} /> : imageUrl || storageKey ? <CachedResourceImage storageKey={storageKey} src={imageUrl} alt="" width={36} height={36} className="size-full object-cover" draggable={false} fallback={<ImageIcon className="size-3.5 opacity-55" />} /> : <ImageIcon className="size-3.5 opacity-55" />}
+            <span className={cn("grid size-9 shrink-0 place-items-center overflow-hidden rounded-[var(--dock-item-radius)]", showAlphaChecker && "media-alpha-checker media-alpha-checker-sm")} style={showAlphaChecker ? undefined : { background: theme.node.fill }}>
+                {asset ? <AssetMediaPreview asset={asset} alt={title} className={cn("size-full", fitClass)} hoverPlayDelayMs={100} fallback={<ImageIcon className="size-3.5 opacity-55" />} /> : imageUrl || storageKey ? <CachedResourceImage storageKey={storageKey} src={imageUrl} alt="" width={36} height={36} className={cn("size-full", fitClass)} draggable={false} fallback={<ImageIcon className="size-3.5 opacity-55" />} /> : <ImageIcon className="size-3.5 opacity-55" />}
             </span>
             <span className="min-w-0">
                 <span className="block truncate text-[var(--fs-tiny)] font-semibold">{title}</span>

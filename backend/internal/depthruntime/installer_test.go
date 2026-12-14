@@ -339,7 +339,7 @@ func TestPublishWindowsRuntimePreservesPreviousInstallIfStageFails(t *testing.T)
 	if err := os.WriteFile(filepath.Join(root, "sentinel"), []byte("previous"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := publishWindowsRuntime(filepath.Join(t.TempDir(), "missing-stage"), root); err == nil {
+	if err := publishWindowsRuntime(context.Background(), filepath.Join(t.TempDir(), "missing-stage"), root); err == nil {
 		t.Fatal("missing stage was accepted")
 	}
 	data, err := os.ReadFile(filepath.Join(root, "sentinel"))
@@ -359,7 +359,7 @@ func TestPublishWindowsRuntimeReplacesOnlyAfterCompleteStage(t *testing.T) {
 	}
 	_ = os.WriteFile(filepath.Join(root, "old"), []byte("old"), 0o600)
 	_ = os.WriteFile(filepath.Join(stage, "new"), []byte("new"), 0o600)
-	if err := publishWindowsRuntime(stage, root); err != nil {
+	if err := publishWindowsRuntime(context.Background(), stage, root); err != nil {
 		t.Fatal(err)
 	}
 	if !pathExists(filepath.Join(root, "new")) || pathExists(filepath.Join(root, "old")) {

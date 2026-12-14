@@ -128,23 +128,23 @@ export function CanvasAngleScene({
 
     useEffect(() => {
         if (!dragging) return;
+        const applyDragDelta = (start: { x: number; y: number; rotate: number; tilt: number }, clientX: number, clientY: number) => {
+            const dx = clientX - start.x;
+            const dy = clientY - start.y;
+            const isSkybox = modeRef.current === "skybox";
+            const rotateDelta = isSkybox ? -dx / 1.8 : dx / 1.8;
+            const tiltDelta = isSkybox ? dy / 2.2 : -dy / 2.2;
+            rotateRef.current(snapInt(start.rotate + rotateDelta, rotateMin, rotateMax));
+            tiltRef.current(snapInt(start.tilt + tiltDelta, tiltMin, tiltMax));
+        };
         const onMove = (event: PointerEvent) => {
             if (dragPointer.current == null || event.pointerId !== dragPointer.current || !dragStart.current) return;
-            const dx = event.clientX - dragStart.current.x;
-            const dy = event.clientY - dragStart.current.y;
-            rotateRef.current(snapInt(dragStart.current.rotate + dx / 1.8, rotateMin, rotateMax));
-            const tiltDelta = modeRef.current === "skybox" ? dy / 2.2 : -dy / 2.2;
-            tiltRef.current(snapInt(dragStart.current.tilt + tiltDelta, tiltMin, tiltMax));
+            applyDragDelta(dragStart.current, event.clientX, event.clientY);
         };
         const onUp = (event: PointerEvent) => {
             if (dragPointer.current == null || event.pointerId !== dragPointer.current) return;
-            const start = dragStart.current;
-            if (start) {
-                const dx = event.clientX - start.x;
-                const dy = event.clientY - start.y;
-                rotateRef.current(snapInt(start.rotate + dx / 1.8, rotateMin, rotateMax));
-                const tiltDelta = modeRef.current === "skybox" ? dy / 2.2 : -dy / 2.2;
-                tiltRef.current(snapInt(start.tilt + tiltDelta, tiltMin, tiltMax));
+            if (dragStart.current) {
+                applyDragDelta(dragStart.current, event.clientX, event.clientY);
             }
             dragPointer.current = null;
             dragStart.current = null;
@@ -192,7 +192,7 @@ export function CanvasAngleScene({
                 <div ref={sceneRef} className={cn("canvas-angle-unified is-skybox", dragging && "is-dragging")} style={{ perspective: 900 }} onPointerDown={onPointerDown}>
                     <div className="canvas-angle-skybox-stage">
                         <div className="canvas-angle-skybox-space" style={{ perspective: 900 }}>
-                            <div className="canvas-angle-cube-wrap" style={{ transition: dragging ? "none" : undefined, transform: `scale(${scale}) rotateX(${-tilt}deg) rotateY(${rotate}deg)` }}>
+                            <div className="canvas-angle-cube-wrap" style={{ transition: dragging ? "none" : undefined, transform: `scale(${scale}) rotateX(${-tilt}deg) rotateY(${-rotate}deg)` }}>
                                 <div className="canvas-angle-cube" style={cubeStyle}>
                                     <div className={cn("canvas-angle-cube-face is-front", hasImage && "has-image")}>
                                         {hasImage ? (
@@ -242,7 +242,7 @@ export function CanvasAngleScene({
                     <div className="canvas-angle-orbit-axis" />
                 </div>
                 <div className="canvas-angle-camera-layer">
-                    <div className="canvas-angle-cam-pivot" style={{ transform: `rotateX(${tilt}deg) rotateY(${rotate}deg)` }}>
+                    <div className="canvas-angle-cam-pivot" style={{ transform: `rotateY(${rotate}deg) rotateX(${tilt}deg)` }}>
                         <div className="canvas-angle-cam-pos" style={{ transform: `translateZ(${cameraOrbitRadius}px) scale(1) rotateZ(0deg)` }}>
                             <div className="canvas-angle-cam-body is-front" style={{ transform: "translate(-50%, -50%) translateZ(-8px)" }}>
                                 <div className="canvas-angle-cam-lens"><span /></div>

@@ -6,6 +6,7 @@ import { AssetLibraryCard } from "@/components/assets/asset-library-card";
 import type { AssetLibraryPickerFolder, AssetLibraryPickerItem } from "@/components/assets/asset-library-picker-modal";
 import { LocalMountThumbnail } from "@/components/assets/local-mount-thumbnail";
 import { CachedResourceImage } from "@/components/cached-resource-image";
+import { assetSupportsTransparency, imageSupportsTransparency } from "@/lib/media-transparency";
 import { cn } from "@/lib/utils";
 import { isUnsavedWorkspaceAsset } from "@/services/workspace-asset-read";
 
@@ -19,6 +20,7 @@ export function PickerCard({
     onToggle: () => void;
 }) {
     const disabled = Boolean(item.disabledReason);
+    const transparentImage = item.asset ? assetSupportsTransparency(item.asset) : imageSupportsTransparency({ url: item.imageUrl });
     return (
         <AssetLibraryCard selected={selected} className={cn("asset-picker-card", disabled && "is-disabled")}>
             <button
@@ -44,13 +46,14 @@ export function PickerCard({
                             alt={item.title}
                             loading="lazy"
                             decoding="async"
-                            className={item.imageFit === "contain" ? "is-contain" : undefined}
+                            className={cn(item.imageFit === "contain" && "is-contain", transparentImage && "media-alpha-checker")}
                             fallback={<div className="assets-cover-fallback">{kindIcon(item.kindLabel)}</div>}
                         />
                     ) : (
                         <AssetMediaPreview
                             asset={item.asset}
                             alt={item.title}
+                            className={transparentImage ? "media-alpha-checker" : undefined}
                             fallback={<div className="assets-cover-fallback">{kindIcon(item.kindLabel)}</div>}
                         />
                     )}

@@ -220,6 +220,45 @@ test("cancel during loading rejects promptly and disposes the late worker", asyn
     expect(worker.terminated).toBe(true);
 });
 
+for (const stage of ["loading", "reading"]) {
+    test(`cancel during ${stage} releases queue before the old promise resolves; late owner cannot steal the next worker`, async () => {
+        const blocked = deferred();
+        const started = deferred();
+        const first = new FakeFFmpeg();
+        const second = new FakeFFmpeg();
+        let calls = 0;
+        const session = createFFmpegSession({ spawn: async () => {
+            if (++calls > 1) return second as unknown as FFmpegInstance;
+            if (stage === "loading") {
+                started.resolve();
+                await blocked.promise;
+            }
+            return first as unknown as FFmpegInstance;
+        } });
+        sessions.push(session);
+        const cancel = new AbortController();
+        const old = session.withLease(async () => {
+            started.resolve();
+            await blocked.promise;
+            return "late";
+        }, { signal: cancel.signal });
+        await started.promise;
+        const next = session.withLease(async ({ ffmpeg }) => ffmpeg.exec([]));
+        cancel.abort();
+        await expect(old).rejects.toMatchObject({ name: "AbortError" });
+        await second.started.promise;
+        blocked.resolve();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(first.terminated).toBe(true);
+        expect(second.terminated).toBe(false);
+        const third = session.withLease(async ({ ffmpeg }) => ffmpeg);
+        expect(calls).toBe(2);
+        second.finish(0);
+        expect(await next).toBe(0);
+        expect(await third).toBe(second);
+    });
+}
+
 test("non-abort worker failure terminates the poisoned worker and spawns a fresh one next time", async () => {
     const { session, workers } = sessionWithWorkers();
     await expect(

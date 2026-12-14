@@ -1,10 +1,17 @@
 import { sanitizeMediaCapabilities, type MediaCapability } from "@/lib/media-capabilities";
-import type { AiConfig } from "@/stores/use-config-store";
+import { protocolSupportsMediaOperation, runtimeProtocolDefinitions, type ModelProtocolDefinition } from "@/lib/model-protocols";
+import { modelOptionName, type AiConfig, type ModelChannel } from "@/stores/use-config-store";
+
+export type SeedAudioToolSource = "managed" | "compatible-media-v1" | "protocol-plugin";
 
 export type SeedAudioToolMatch = {
     modelOption: string;
     modelId: string;
+    modelLabel: string;
     channelId: string;
+    channelName: string;
+    isManagedBeefTV: boolean;
+    source: SeedAudioToolSource;
     capability: MediaCapability;
 };
 
@@ -67,28 +74,157 @@ export const SEED_AUDIO_STEM_TYPE_LABELS: Record<string, string> = {
     other: "其他音轨",
 };
 
-export function findDeclaredMediaTool(
+export type MediaToolOperation =
+    | "stem_separation"
+    | "video_dubbing"
+    | "video_translation"
+    | "depth_capture"
+    | "upscale"
+    | "subtitle_erase"
+    | "watermark_erase"
+    | "privacy_protect";
+
+export function isManagedBeefTVChannel(channel: ModelChannel): boolean {
+    return channel.id === "beeftv" || channel.credentialRef === "beeftv";
+}
+
+function defaultProtocolPluginCapability(operation: MediaToolOperation, kind: "audio" | "video" | "image"): MediaCapability {
+    const referenceKinds: MediaCapability["referenceKinds"] =
+        operation === "stem_separation"
+            ? ["audio"]
+            : operation === "video_dubbing"
+              ? ["video", "audio"]
+              : operation === "video_translation"
+                ? ["video", "subtitle"]
+                : operation === "upscale"
+                  ? [kind === "image" ? "image" : "video"]
+                  : ["video"];
+    return {
+        operations: [operation],
+        referenceKinds,
+        options: [],
+        maxOutputs: operation === "stem_separation" ? 8 : 1,
+    };
+}
+
+function toolMatchPriority(source: SeedAudioToolSource): number {
+    if (source === "managed") return 0;
+    if (source === "compatible-media-v1") return 1;
+    return 2;
+}
+
+export function listDeclaredMediaTools(
     config: AiConfig,
-    kind: "audio" | "video",
-    operation: "stem_separation" | "video_dubbing" | "video_translation" | "depth_capture",
-): SeedAudioToolMatch | null {
+    kind: "audio" | "video" | "image",
+    operation: MediaToolOperation,
+    definitions: ModelProtocolDefinition[] = runtimeProtocolDefinitions(),
+): SeedAudioToolMatch[] {
+    const matches: SeedAudioToolMatch[] = [];
+    const seen = new Set<string>();
+
     for (const channel of config.channels || []) {
         if (channel.enabled === false) continue;
-        for (const profile of channel.modelProfiles || []) {
-            if (!profile.mediaCapabilitiesVersion?.trim()) continue;
-            const caps = sanitizeMediaCapabilities(profile.mediaCapabilities);
-            const cap = caps?.[kind];
-            if (cap?.operations?.includes(operation)) {
-                return {
-                    modelOption: `${channel.id}::${profile.model}`,
-                    modelId: profile.model,
+        const managed = isManagedBeefTVChannel(channel);
+        const channelName = channel.name?.trim() || (managed ? "官方算力" : channel.id);
+        const profiles = channel.modelProfiles || [];
+        const profileModels = new Set<string>();
+
+        for (const profile of profiles) {
+            const modelId = profile.model?.trim();
+            if (!modelId) continue;
+            profileModels.add(modelId);
+            const modelOption = `${channel.id}::${modelId}`;
+            if (seen.has(modelOption)) continue;
+
+            const caps = profile.mediaCapabilitiesVersion?.trim() ? sanitizeMediaCapabilities(profile.mediaCapabilities) : undefined;
+            const directCap = kind === "audio" || kind === "video" ? caps?.[kind] : undefined;
+            let declaredCap = directCap?.operations?.includes(operation) ? directCap : undefined;
+            if (!declaredCap && operation === "upscale" && caps?.upscale?.operations?.includes("upscale")) {
+                const refs = caps.upscale.referenceKinds || [];
+                const refMatches = refs.length > 0 ? refs.includes(kind) : (!profile.capability || profile.capability === kind);
+                if (refMatches) declaredCap = caps.upscale;
+            }
+            if (declaredCap?.operations?.includes(operation)) {
+                if (managed) {
+                    seen.add(modelOption);
+                    matches.push({
+                        modelOption,
+                        modelId,
+                        modelLabel: profile.displayName?.trim() || modelId,
+                        channelId: channel.id,
+                        channelName,
+                        isManagedBeefTV: true,
+                        source: "managed",
+                        capability: declaredCap,
+                    });
+                    continue;
+                }
+                if (profile.mediaProtocolVersion === "managed-media-v1") {
+                    seen.add(modelOption);
+                    matches.push({
+                        modelOption,
+                        modelId,
+                        modelLabel: profile.displayName?.trim() || modelId,
+                        channelId: channel.id,
+                        channelName,
+                        isManagedBeefTV: false,
+                        source: "compatible-media-v1",
+                        capability: declaredCap,
+                    });
+                    continue;
+                }
+            }
+
+            if (!managed) {
+                const effectiveProtocol = profile.protocol || channel.interfaceType;
+                const capabilityMatches = !profile.capability || profile.capability === kind;
+                if (capabilityMatches && protocolSupportsMediaOperation(effectiveProtocol, kind, operation, definitions)) {
+                    seen.add(modelOption);
+                    matches.push({
+                        modelOption,
+                        modelId,
+                        modelLabel: profile.displayName?.trim() || modelId,
+                        channelId: channel.id,
+                        channelName,
+                        isManagedBeefTV: false,
+                        source: "protocol-plugin",
+                        capability: declaredCap || defaultProtocolPluginCapability(operation, kind),
+                    });
+                }
+            }
+        }
+
+        if (!managed && protocolSupportsMediaOperation(channel.interfaceType, kind, operation, definitions)) {
+            for (const rawModel of channel.models || []) {
+                const modelId = modelOptionName(rawModel);
+                if (!modelId || profileModels.has(modelId)) continue;
+                const modelOption = `${channel.id}::${modelId}`;
+                if (seen.has(modelOption)) continue;
+                seen.add(modelOption);
+                matches.push({
+                    modelOption,
+                    modelId,
+                    modelLabel: modelId,
                     channelId: channel.id,
-                    capability: cap,
-                };
+                    channelName,
+                    isManagedBeefTV: false,
+                    source: "protocol-plugin",
+                    capability: defaultProtocolPluginCapability(operation, kind),
+                });
             }
         }
     }
-    return null;
+
+    return matches.sort((a, b) => toolMatchPriority(a.source) - toolMatchPriority(b.source));
+}
+
+export function findDeclaredMediaTool(
+    config: AiConfig,
+    kind: "audio" | "video" | "image",
+    operation: MediaToolOperation,
+    definitions: ModelProtocolDefinition[] = runtimeProtocolDefinitions(),
+): SeedAudioToolMatch | null {
+    return listDeclaredMediaTools(config, kind, operation, definitions)[0] ?? null;
 }
 
 export function formatSeedAudioStemLabel(stemType?: string, description?: string, index = 0): string {

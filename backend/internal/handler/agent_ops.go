@@ -252,7 +252,7 @@ func RegisterAgentOpsRoutes(r gin.IRouter, svc agentOpsService, store *agentops.
 		if event := activityFor(c); event != nil {
 			if desc, ok := registry.Descriptor(c.Param("op")); ok {
 				event.call.Tool = desc.ID
-				if desc.SubmitsGeneration || desc.ID == "media.review" {
+				if desc.SubmitsGeneration || desc.ID == "media.review" || desc.ID == "media.analyze_facts" {
 					event.call.Billing = "unknown"
 				}
 			}

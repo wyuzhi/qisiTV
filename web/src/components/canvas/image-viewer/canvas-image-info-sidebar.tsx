@@ -1,7 +1,9 @@
 import { imageQualityLabel } from "@/components/image-settings-panel";
 import type { CanvasTheme } from "@/lib/canvas-theme";
+import { isActiveImageHistoryItem } from "@/lib/canvas/canvas-image-history";
 import { formatImageRatio, formatMimeShort } from "@/lib/image-display-format";
 import { formatBytes } from "@/lib/image-utils";
+import { formatImageLayerSummary } from "@/lib/media-transparency";
 import { configuredModelDisplayName } from "@/lib/model-selection";
 import type { AiConfig } from "@/stores/use-config-store";
 import type { CanvasImageHistoryItem, CanvasNodeData, CanvasNodeMetadata } from "@/types/canvas";
@@ -13,6 +15,7 @@ export type SupplementedMediaMetrics = {
     height?: number;
     bytes?: number;
     mimeType?: string;
+    authoritative?: boolean;
 };
 
 type CanvasImageInfoSidebarProps = {
@@ -48,13 +51,17 @@ export function CanvasImageInfoSidebar({
     const insetBg = theme.timeline.trackFill;
     const secondaryInk = theme.node.label;
 
-    const width = item.naturalWidth || supplemented?.width || 0;
-    const height = item.naturalHeight || supplemented?.height || 0;
-    const bytes = item.bytes || supplemented?.bytes || 0;
-    const mimeShort = formatMimeShort(item.mimeType || supplemented?.mimeType, item.content);
+    const width = (supplemented?.authoritative ? supplemented.width : undefined) || item.naturalWidth || supplemented?.width || 0;
+    const height = (supplemented?.authoritative ? supplemented.height : undefined) || item.naturalHeight || supplemented?.height || 0;
+    const bytes = supplemented?.bytes || item.bytes || 0;
+    const mimeShort = formatMimeShort(supplemented?.mimeType || item.mimeType, item.content);
     const modelText = item.model ? configuredModelDisplayName(config, item.model) : "本地图片 / 未记录";
     const ratioText = formatImageRatio(item.size, width, height);
     const qualityText = item.quality ? imageQualityLabel(item.quality) : "";
+    const qualityLabel = item.quality && !/^\d+k$/i.test(item.quality) ? "质量" : "分辨率";
+    const layerText = node && isActiveImageHistoryItem(node, item)
+        ? formatImageLayerSummary(node.metadata?.imageLayer)
+        : "";
     const pixelText = width > 0 && height > 0 ? `${Math.round(width)} × ${Math.round(height)} px` : "读取中";
     const sizeText = bytes > 0 ? `${formatBytes(bytes)}${mimeShort ? ` · ${mimeShort}` : ""}` : mimeShort || "未记录";
     const createdText = formatDateTimeExact(item.createdAt);
@@ -79,8 +86,9 @@ export function CanvasImageInfoSidebar({
 
     const specRows: Array<{ label: string; value: string; changed?: boolean }> = [
         { label: "模型", value: modelText, changed: diffFromPartner("model") },
+        ...(layerText ? [{ label: "图层", value: layerText }] : []),
         { label: "比例", value: ratioText, changed: diffFromPartner("size") },
-        ...(qualityText ? [{ label: "分辨率", value: qualityText, changed: diffFromPartner("quality") }] : []),
+        ...(qualityText ? [{ label: qualityLabel, value: qualityText, changed: diffFromPartner("quality") }] : []),
         { label: "像素尺寸", value: pixelText },
         { label: "文件大小", value: sizeText },
         { label: "生成时间", value: createdText },

@@ -964,19 +964,11 @@ test("/launch 深链参数水合技能与提示词，首次发送自动建画布
     for (const width of [1280, 390]) {
         await page.setViewportSize({ width, height: 840 });
         const titleBox = (await projectHeading.boundingBox())!;
-        const compact = (await openCanvasLink.boundingBox())!;
-        expect(compact.width).toBe(28);
-        expect(compact.x - titleBox.x - titleBox.width).toBeCloseTo(6, 0);
-
-        await openCanvasLink.hover();
-        const link = await openCanvasLink.elementHandle();
-        await page.waitForFunction((element) => element!.getBoundingClientRect().width > 64, link);
-        const expanded = (await openCanvasLink.boundingBox())!;
+        const openBox = (await openCanvasLink.boundingBox())!;
         const bibleBox = (await projectBible.boundingBox())!;
-        expect(expanded.x + expanded.width).toBeLessThanOrEqual(bibleBox.x);
-
-        await page.mouse.move(0, 190);
-        await page.waitForFunction((element) => element!.getBoundingClientRect().width === 28, link);
+        expect(openBox.width).toBeGreaterThan(64);
+        expect(openBox.x - titleBox.x - titleBox.width).toBeCloseTo(6, 0);
+        expect(openBox.x + openBox.width).toBeLessThanOrEqual(bibleBox.x);
     }
     await openCanvasLink.click();
     await page.getByTestId("canvas-editor-target").waitFor();

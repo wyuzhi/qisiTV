@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
 	"unicode"
 
 	localasset "qisitv/backend/internal/asset"
@@ -44,6 +45,10 @@ func (r *Runtime) openOwnedResource(resourceID string) (*os.File, error) {
 }
 
 func (r *Runtime) CopyOwnedResourceTo(resourceID, destPath string) error {
+	return r.CopyOwnedResourceToWithProgress(resourceID, destPath, nil)
+}
+
+func (r *Runtime) CopyOwnedResourceToWithProgress(resourceID, destPath string, onProgress func(loaded, total int64)) error {
 	dest, err := sanitizeSaveDestination(destPath)
 	if err != nil {
 		return err
@@ -53,7 +58,57 @@ func (r *Runtime) CopyOwnedResourceTo(resourceID, destPath string) error {
 		return err
 	}
 	defer src.Close()
-	return writeOwnedFileAtomically(dest, src, src)
+	if onProgress == nil {
+		return writeOwnedFileAtomically(dest, src, src)
+	}
+	var total int64
+	if info, statErr := src.Stat(); statErr == nil && info.Size() > 0 {
+		total = info.Size()
+	}
+	onProgress(0, total)
+	return writeOwnedFileWith(dest, src, func(writer io.Writer) error {
+		pw := &progressCopyWriter{
+			dst:          writer,
+			total:        total,
+			lastReported: 0,
+			onProgress:   onProgress,
+		}
+		if _, copyErr := io.Copy(pw, src); copyErr != nil {
+			return copyErr
+		}
+		pw.flush()
+		return nil
+	})
+}
+
+type progressCopyWriter struct {
+	dst          io.Writer
+	written      int64
+	total        int64
+	lastReported int64
+	lastEmit     time.Time
+	onProgress   func(loaded, total int64)
+}
+
+func (w *progressCopyWriter) Write(p []byte) (int, error) {
+	n, err := w.dst.Write(p)
+	if n > 0 {
+		w.written += int64(n)
+		now := time.Now()
+		if w.lastEmit.IsZero() || now.Sub(w.lastEmit) >= 100*time.Millisecond {
+			w.lastEmit = now
+			w.lastReported = w.written
+			w.onProgress(w.written, w.total)
+		}
+	}
+	return n, err
+}
+
+func (w *progressCopyWriter) flush() {
+	if w.onProgress != nil && w.written != w.lastReported {
+		w.lastReported = w.written
+		w.onProgress(w.written, w.total)
+	}
 }
 
 // CopyOwnedResourceExclusive streams an owned local resource into a brand-new

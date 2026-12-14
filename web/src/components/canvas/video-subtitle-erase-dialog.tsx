@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { Button } from "antd";
+import { Button, Select } from "antd";
 import { Eraser, LoaderCircle, Pause, Play } from "lucide-react";
 
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { canvasThemes } from "@/lib/canvas-theme";
+import { useRuntimeProtocolCatalogVersion } from "@/lib/model-protocols";
+import { listDeclaredMediaTools, type MediaToolOperation } from "@/lib/seed-audio-tools";
 import { ownedResourceIdFromMediaRef, resourceIdFromStorageKey } from "@/services/api/resources";
 import {
     estimateVideoSubtitleErase,
@@ -25,7 +27,7 @@ import {
 import { resolveMediaUrl } from "@/services/file-storage";
 import { cacheResourceObjectUrl } from "@/services/resource-blob-cache";
 import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
-import { channelHasGenerationCredential, isBuiltinBeefTVChannel, useEffectiveConfig } from "@/stores/use-config-store";
+import { channelHasGenerationCredential, isBuiltinBeefTVChannel, useConfigStore, useEffectiveConfig } from "@/stores/use-config-store";
 import type { CanvasNodeData } from "@/types/canvas";
 import { SMART_ERASE_TYPE_LABELS, VideoSmartEraseControls, type SmartEraseControlState } from "./video-smart-erase-controls";
 
@@ -34,7 +36,7 @@ type HandleId = "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w";
 const HANDLES: HandleId[] = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
 const DEFAULT_SUBTITLE_REGION: SubtitleEraseRegion = { x: 0.08, y: 0.76, width: 0.84, height: 0.18 };
 const FULL_WIDTH_SUBTITLE_REGION: SubtitleEraseRegion = { x: 0, y: 0.76, width: 1, height: 0.2 };
-const DEFAULT_WATERMARK_REGION: SubtitleEraseRegion = { x: 0.74, y: 0.04, width: 0.22, height: 0.14 };
+const DEFAULT_WATERMARK_REGION: SubtitleEraseRegion = { x: 0.7, y: 0.01, width: 0.29, height: 0.15 };
 const MIN_BOX_SIZE = 0.04;
 const PREVIEW_MAX_WIDTH = 608;
 const PREVIEW_MAX_HEIGHT = 280;
@@ -42,6 +44,8 @@ export const SUBTITLE_ERASE_QUOTE_MAX_AGE_MS = 60_000;
 
 export type VideoSubtitleEraseSubmitOptions = {
     resourceId: string;
+    channelId?: string;
+    model?: string;
     eraseType: SmartEraseType;
     eraseMethod?: SubtitleEraseMethod;
     subtitleModel?: SubtitleEraseModel;
@@ -57,7 +61,7 @@ export type VideoSubtitleEraseSubmitOptions = {
     subtitleEmbedId?: number;
     useOriginalPos?: boolean;
     useOriginalSize?: boolean;
-    quote: SubtitleEraseEstimate;
+    quote?: SubtitleEraseEstimate;
 };
 
 type CanvasVideoSubtitleEraseDialogProps = {
@@ -73,7 +77,7 @@ const DEFAULT_CONTROL_STATE: SmartEraseControlState = {
     eraseType: "subtitle",
     eraseMethod: "auto",
     subtitleModel: "standard",
-    watermarkModel: "advanced",
+    watermarkModel: "basic",
     privacyModel: "blur",
     privacyTargets: ["face", "plate"],
     ocrExtract: false,
@@ -86,6 +90,22 @@ const DEFAULT_CONTROL_STATE: SmartEraseControlState = {
     useOriginalPos: false,
     useOriginalSize: false,
 };
+
+export function defaultSmartEraseControlState(eraseType: SmartEraseType = "subtitle"): SmartEraseControlState {
+    if (eraseType === "watermark") {
+        // 实测自动去水印仅对常见电视台台标生效，普通角标/文字水印容易漏检；默认框选 + 基础去水印更可靠且性价比最高。
+        return {
+            ...DEFAULT_CONTROL_STATE,
+            eraseType: "watermark",
+            eraseMethod: "custom",
+            watermarkModel: "basic",
+        };
+    }
+    return {
+        ...DEFAULT_CONTROL_STATE,
+        eraseType,
+    };
+}
 
 function clamp(value: number, min: number, max: number) {
     return Math.min(max, Math.max(min, value));
@@ -204,6 +224,8 @@ export function CanvasVideoSubtitleEraseDialog({
 }: CanvasVideoSubtitleEraseDialogProps) {
     const theme = canvasThemes[useActiveTheme()];
     const config = useEffectiveConfig();
+    const isAiConfigReady = useConfigStore((state) => state.isAiConfigReady);
+    useRuntimeProtocolCatalogVersion();
     const officialConnected = config.channels.some(
         (channel) => channel.enabled !== false && isBuiltinBeefTVChannel(channel) && channelHasGenerationCredential(channel),
     );
@@ -228,7 +250,7 @@ export function CanvasVideoSubtitleEraseDialog({
     const [currentSec, setCurrentSec] = useState(0);
     const [capabilities, setCapabilities] = useState<SubtitleEraseCapabilities | null>(null);
     const [loadingCapabilities, setLoadingCapabilities] = useState(false);
-    const [controls, setControls] = useState<SmartEraseControlState>(() => ({ ...DEFAULT_CONTROL_STATE, eraseType: initialEraseType }));
+    const [controls, setControls] = useState<SmartEraseControlState>(() => defaultSmartEraseControlState(initialEraseType));
     const [subtitleRegion, setSubtitleRegion] = useState<SubtitleEraseRegion>(DEFAULT_SUBTITLE_REGION);
     const [watermarkRegion, setWatermarkRegion] = useState<SubtitleEraseRegion>(DEFAULT_WATERMARK_REGION);
     const [resourceId, setResourceId] = useState<string>("");
@@ -240,6 +262,49 @@ export function CanvasVideoSubtitleEraseDialog({
     const [estimating, setEstimating] = useState(false);
     const [notice, setNotice] = useState("");
     const [submitting, setSubmitting] = useState(false);
+    const [selectedToolKey, setSelectedToolKey] = useState<string>("beeftv");
+
+    const smartEraseOperation: MediaToolOperation =
+        controls.eraseType === "watermark"
+            ? "watermark_erase"
+            : controls.eraseType === "privacy"
+              ? "privacy_protect"
+              : "subtitle_erase";
+    const customEraseTools = useMemo(
+        () =>
+            listDeclaredMediaTools(config, "video", smartEraseOperation).filter(
+                (tool) => !tool.isManagedBeefTV && isAiConfigReady({ ...config, model: tool.modelOption, videoModel: tool.modelOption }, tool.modelOption),
+            ),
+        [config, isAiConfigReady, smartEraseOperation],
+    );
+    const eraseProviderOptions = useMemo(() => {
+        const items: Array<{ value: string; label: string }> = [];
+        if (officialConnected) {
+            items.push({ value: "beeftv", label: "已连接的模型服务" });
+        }
+        for (const tool of customEraseTools) {
+            items.push({ value: tool.modelOption, label: `${tool.channelName} · ${tool.modelLabel} (自定义渠道)` });
+        }
+        return items;
+    }, [officialConnected, customEraseTools]);
+    const selectedCustomTool = useMemo(
+        () => customEraseTools.find((tool) => tool.modelOption === selectedToolKey) ?? null,
+        [customEraseTools, selectedToolKey],
+    );
+    const isCustomSelected = Boolean(selectedCustomTool);
+
+    useEffect(() => {
+        if (!open) return;
+        if (selectedToolKey === "beeftv") {
+            if (!officialConnected && customEraseTools.length > 0) {
+                setSelectedToolKey(customEraseTools[0].modelOption);
+            }
+            return;
+        }
+        if (!customEraseTools.some((tool) => tool.modelOption === selectedToolKey)) {
+            setSelectedToolKey(officialConnected ? "beeftv" : customEraseTools[0]?.modelOption || "beeftv");
+        }
+    }, [open, officialConnected, customEraseTools, selectedToolKey]);
 
     const nodeStorageKey = node.metadata?.storageKey || "";
     const nodeContent = node.metadata?.content || "";
@@ -247,7 +312,7 @@ export function CanvasVideoSubtitleEraseDialog({
 
     useEffect(() => {
         if (open) {
-            setControls((prev) => (prev.eraseType === initialEraseType ? prev : { ...prev, eraseType: initialEraseType }));
+            setControls((prev) => (prev.eraseType === initialEraseType ? prev : defaultSmartEraseControlState(initialEraseType)));
         }
     }, [open, initialEraseType]);
 
@@ -285,7 +350,7 @@ export function CanvasVideoSubtitleEraseDialog({
             setQuoteParamKey("");
             setQuotedAt(0);
             setNotice("");
-            setControls({ ...DEFAULT_CONTROL_STATE, eraseType: initialEraseType });
+            setControls(defaultSmartEraseControlState(initialEraseType));
             setSubtitleRegion(DEFAULT_SUBTITLE_REGION);
             setWatermarkRegion(DEFAULT_WATERMARK_REGION);
             setResourceId("");
@@ -403,27 +468,36 @@ export function CanvasVideoSubtitleEraseDialog({
     const resolvedCapabilities = useMemo(() => resolveSmartEraseCapabilityOptions(capabilities), [capabilities]);
 
     useEffect(() => {
-        if (!capabilities || !resolvedCapabilities.available) return;
+        if (isCustomSelected || !capabilities || !resolvedCapabilities.available) return;
         setControls((prev) => reconcileSmartEraseControlState(prev, resolvedCapabilities));
-    }, [capabilities, resolvedCapabilities]);
+    }, [isCustomSelected, capabilities, resolvedCapabilities]);
 
     const effectiveControls = useMemo(
         () =>
-            capabilities && resolvedCapabilities.available
+            !isCustomSelected && capabilities && resolvedCapabilities.available
                 ? reconcileSmartEraseControlState(controls, resolvedCapabilities)
                 : controls,
-        [controls, capabilities, resolvedCapabilities],
+        [controls, capabilities, resolvedCapabilities, isCustomSelected],
     );
 
     const serviceUnavailable = useMemo(
-        () => !resolvedCapabilities.isControlStateAvailable(effectiveControls),
-        [resolvedCapabilities, effectiveControls],
+        () => !isCustomSelected && !resolvedCapabilities.isControlStateAvailable(effectiveControls),
+        [resolvedCapabilities, effectiveControls, isCustomSelected],
     );
 
-    const requestParams = useMemo(
-        () => buildSmartEraseApiParams(resourceId, effectiveControls, subtitleRegion, watermarkRegion, capabilities),
-        [resourceId, effectiveControls, subtitleRegion, watermarkRegion, capabilities],
-    );
+    const requestParams = useMemo(() => {
+        const base = buildSmartEraseApiParams(
+            resourceId,
+            effectiveControls,
+            subtitleRegion,
+            watermarkRegion,
+            isCustomSelected ? null : capabilities,
+        );
+        if (selectedCustomTool) {
+            return { ...base, channelId: selectedCustomTool.channelId, model: selectedCustomTool.modelId };
+        }
+        return base;
+    }, [resourceId, effectiveControls, subtitleRegion, watermarkRegion, capabilities, isCustomSelected, selectedCustomTool]);
     const requestParamsRef = useRef(requestParams);
     requestParamsRef.current = requestParams;
     const paramKey = useMemo(() => JSON.stringify(requestParams), [requestParams]);
@@ -432,7 +506,7 @@ export function CanvasVideoSubtitleEraseDialog({
         setQuote(null);
         setQuoteParamKey("");
         setQuotedAt(0);
-        if (!open || !officialConnected || !resourceId || serviceUnavailable) {
+        if (!open || isCustomSelected || !officialConnected || !resourceId || serviceUnavailable) {
             setEstimating(false);
             return;
         }
@@ -473,7 +547,7 @@ export function CanvasVideoSubtitleEraseDialog({
             window.clearTimeout(timer);
             setEstimating(false);
         };
-    }, [open, officialConnected, resourceId, paramKey, serviceUnavailable, quoteRefreshNonce]);
+    }, [open, isCustomSelected, officialConnected, resourceId, paramKey, serviceUnavailable, quoteRefreshNonce]);
 
     const showRegionBox =
         videoUrl &&
@@ -506,29 +580,31 @@ export function CanvasVideoSubtitleEraseDialog({
         document.addEventListener("pointerup", onUp);
     };
 
-    const quoteReady = Boolean(
-        quote && quoteParamKey === paramKey && !estimating && !preparingResource && !loadingCapabilities && !serviceUnavailable,
-    );
+    const quoteReady = isCustomSelected
+        ? Boolean(resourceId && !preparingResource)
+        : Boolean(quote && quoteParamKey === paramKey && !estimating && !preparingResource && !loadingCapabilities && !serviceUnavailable);
 
     const handleSubmit = async () => {
-        if (!officialConnected || !resourceId || !quote || !quoteReady || submitting) return;
-        if (quotedAt > 0 && Date.now() - quotedAt > SUBTITLE_ERASE_QUOTE_MAX_AGE_MS) {
-            staleRefreshPendingRef.current = true;
-            setQuote(null);
-            setQuoteParamKey("");
-            setQuotedAt(0);
-            setNotice("费用估算已超过 60 秒，正在为你刷新最新报价，请确认后再提交");
-            setQuoteRefreshNonce((n) => n + 1);
-            return;
+        if (submitting || !resourceId || !quoteReady) return;
+        if (!isCustomSelected) {
+            if (!officialConnected || !quote) return;
+            if (quotedAt > 0 && Date.now() - quotedAt > SUBTITLE_ERASE_QUOTE_MAX_AGE_MS) {
+                staleRefreshPendingRef.current = true;
+                setQuote(null);
+                setQuoteParamKey("");
+                setQuotedAt(0);
+                setNotice("费用估算已超过 60 秒，正在为你刷新最新报价，请确认后再提交");
+                setQuoteRefreshNonce((n) => n + 1);
+                return;
+            }
         }
         setSubmitting(true);
         setNotice("");
         try {
-            const { channelId: _channelId, ...restParams } = requestParams;
             await onConfirm(node, {
-                ...restParams,
+                ...requestParams,
                 eraseType: effectiveControls.eraseType,
-                quote,
+                ...(isCustomSelected ? {} : { quote: quote! }),
             });
             onClose();
         } catch (error) {
@@ -659,9 +735,25 @@ export function CanvasVideoSubtitleEraseDialog({
                     ) : null}
                 </div>
 
+                {customEraseTools.length > 0 ? (
+                    <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-xs">
+                            <span className="font-medium">处理模型</span>
+                            <span style={{ color: theme.node.muted }}>{isCustomSelected ? "自定义渠道" : "官方算力"}</span>
+                        </div>
+                        <Select
+                            className="w-full"
+                            aria-label="视频擦除处理模型"
+                            value={selectedCustomTool ? selectedCustomTool.modelOption : "beeftv"}
+                            onChange={(val) => setSelectedToolKey(String(val))}
+                            options={eraseProviderOptions}
+                        />
+                    </div>
+                ) : null}
+
                 <VideoSmartEraseControls
                     theme={theme}
-                    capabilities={capabilities}
+                    capabilities={isCustomSelected ? null : capabilities}
                     state={effectiveControls}
                     onChange={(patch) => setControls((prev) => ({ ...prev, ...patch }))}
                     onSnapFullWidthSubtitle={() => setSubtitleRegion(FULL_WIDTH_SUBTITLE_REGION)}
@@ -669,16 +761,30 @@ export function CanvasVideoSubtitleEraseDialog({
                 </div>
 
                 <div className="rounded-[var(--r-md)] border px-3.5 py-2.5 text-xs" style={{ background: theme.node.panel, borderColor: theme.node.edge }}>
-                    {!officialConnected ? (
+                    {isCustomSelected ? (
+                        preparingResource ? (
+                            <span className="inline-flex items-center gap-1.5" style={{ color: theme.node.muted }}>
+                                <LoaderCircle className="size-3.5 animate-spin" />
+                                正在准备视频素材…
+                            </span>
+                        ) : (
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                                <span className="font-medium" style={{ color: theme.node.text }}>
+                                    {`自定义渠道：${selectedCustomTool?.channelName} · ${selectedCustomTool?.modelLabel}`}
+                                </span>
+                                <span style={{ color: theme.node.muted }}>费用由对应服务商直接结算</span>
+                            </div>
+                        )
+                    ) : !officialConnected ? (
                         <p role="status" style={{ color: theme.node.muted }}>
-                            视频智能擦除需要连接 BeefTV 官方算力。
+                            请在「模型服务」中配置支持视频智能擦除的模型。
                             <a href="#/settings?section=channels" className="ml-1 underline" onClick={onClose}>
-                                前往连接官方算力
+                                前往模型服务设置
                             </a>
                         </p>
                     ) : serviceUnavailable ? (
                         <p role="status" style={{ color: theme.node.muted }}>
-                            当前官方算力暂未开启该项视频处理服务，请切换模式或稍后再试。
+                            当前官方算力暂未开启该项视频处理服务，请切换模式、使用自定义渠道或稍后再试。
                         </p>
                     ) : preparingResource || loadingCapabilities || estimating ? (
                         <span className="inline-flex items-center gap-1.5" style={{ color: theme.node.muted }}>
@@ -713,7 +819,7 @@ export function CanvasVideoSubtitleEraseDialog({
                         type="primary"
                         icon={<Eraser className="size-3.5" />}
                         loading={submitting}
-                        disabled={!officialConnected || !resourceId || !quoteReady}
+                        disabled={(!isCustomSelected && !officialConnected) || !resourceId || !quoteReady}
                         onClick={() => void handleSubmit()}
                     >
                         {actionLabel}

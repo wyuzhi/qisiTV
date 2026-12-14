@@ -1,5 +1,5 @@
 import { Grid } from "antd";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ApiError } from "@/services/api/request";
 import { getAgentHostStatus, restartAgentHost, type AgentHostStatus } from "@/services/api/agent-assistant";
 import {
@@ -153,19 +153,20 @@ export function useAssistantHostStatus(open: boolean) {
 export const ASSISTANT_DOCK_MIN_SHELL_WIDTH = 1050;
 
 /** 编辑器外壳够宽才做停靠栏；窄了改成覆盖式抽屉，不把画布挤到不能用。 */
-export function useCanvasAssistantDockable(shellRef: { current: HTMLElement | null }) {
+export function useCanvasAssistantDockable(shellRef: { current: HTMLElement | null }, ready = true) {
     const desktop = Boolean(Grid.useBreakpoint().lg);
-    const [wide, setWide] = useState(true);
-    useEffect(() => {
+    const [wide, setWide] = useState(false);
+    useLayoutEffect(() => {
         const element = shellRef.current;
-        if (!element || typeof ResizeObserver === "undefined") return;
+        if (!ready || !element) return;
+        setWide(element.clientWidth >= ASSISTANT_DOCK_MIN_SHELL_WIDTH);
+        if (typeof ResizeObserver === "undefined") return;
         const observer = new ResizeObserver((entries) => {
             const box = entries[0]?.contentRect;
             if (box) setWide(box.width >= ASSISTANT_DOCK_MIN_SHELL_WIDTH);
         });
         observer.observe(element);
-        setWide(element.clientWidth >= ASSISTANT_DOCK_MIN_SHELL_WIDTH);
         return () => observer.disconnect();
-    }, [shellRef]);
+    }, [ready, shellRef]);
     return desktop && wide;
 }

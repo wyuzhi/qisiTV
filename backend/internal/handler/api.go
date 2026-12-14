@@ -15,7 +15,9 @@ import (
 	localplayback "qisitv/backend/internal/playback"
 	localproject "qisitv/backend/internal/project"
 	"qisitv/backend/internal/prompts"
+	"qisitv/backend/internal/repository"
 	"qisitv/backend/internal/skills"
+	"qisitv/backend/internal/storagecleanup"
 	"qisitv/backend/internal/transcription"
 	"qisitv/backend/internal/websearch"
 	"qisitv/backend/internal/workspacesettings"
@@ -81,6 +83,9 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 	workspaceSettingsSvc := dependencies.WorkspaceSettings
 	if workspaceSettingsSvc != nil {
 		transcription.SetLocalWhisperBaseURLProvider(workspaceSettingsSvc.LocalWhisperBaseURL)
+		if setter, ok := svc.(interface{ SetLocalWorkerConcurrencyProvider(func() int) }); ok {
+			setter.SetLocalWorkerConcurrencyProvider(workspaceSettingsSvc.TaskWorkerConcurrency)
+		}
 	}
 	api.Use(RuntimeDependenciesMiddleware(dependencies))
 	api.Use(SupportTracingMiddleware(svc))
@@ -148,6 +153,23 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 	RegisterDesktopSkillRoutes(api, svc, skillsDomain)
 	RegisterDesktopUserDataRoutes(api, svc, canvasDomain, promptDomain, assetLibrary, resourceDomain, playbackDomain, svc, svc, svc, uiBridge)
 	RegisterLocalMountRoutes(api, svc, dependencies.LocalMounts, resourceDomain)
+	storageCleanupSvc := dependencies.StorageCleanup
+	if storageCleanupSvc == nil && svc != nil && svc.Database() != nil && dataDir != "" {
+		drainingCheck := func() bool {
+			if drainer, ok := any(svc).(interface{ IsDraining() bool }); ok {
+				return drainer.IsDraining()
+			}
+			return false
+		}
+		storageCleanupSvc = storagecleanup.New(storagecleanup.Options{
+			DataDir:         dataDir,
+			Repo:            repository.New(svc.Database()),
+			Assets:          resourceDomain,
+			Playback:        playbackDomain,
+			MigrationActive: drainingCheck,
+		})
+	}
+	RegisterStorageCleanupRoutes(api, svc, storageCleanupSvc)
 	RegisterCreativeBibleRoutes(api, svc)
 	// 登记表在进程内单实例（避免每请求新建导致并发丢记录）。
 	// 凭据管理属于组合根职责：路由注册不产生文件副作用。
@@ -171,6 +193,9 @@ func registerDesktopCanvasAPI(api *gin.RouterGroup, svc CanvasAPIService, depend
 			}
 			if workspaceSettingsHost != nil {
 				opsRegistry.SetWorkspaceSettingsHost(workspaceSettingsHost)
+			}
+			if storageCleanupSvc != nil {
+				opsRegistry.SetStorageCleanupHost(storageCleanupSvc)
 			}
 			opsRegistry.SetEcosystemHost(newEcosystemHostAdapter(svc, dependencies))
 			if dependencies.OnAgentOpsRegistry != nil {

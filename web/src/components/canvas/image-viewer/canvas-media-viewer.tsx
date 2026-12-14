@@ -72,7 +72,7 @@ export function CanvasMediaViewer({ kind, testIdPrefix, title, theme, titleDetai
             onMouseDown={(event) => event.stopPropagation()}
             onClick={(event) => event.stopPropagation()}
         >
-            <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4" style={{ background: theme.node.panel, borderColor: theme.toolbar.border }}>
+            <header className="media-viewer-header flex h-12 shrink-0 items-center justify-between gap-3 border-b px-4" style={{ background: theme.node.panel, borderColor: theme.toolbar.border }}>
                 <div className="flex min-w-0 items-center gap-2.5">
                     <span title={title} className="viewer-heading truncate">{title}</span>
                     {titleDetails}

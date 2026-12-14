@@ -20,7 +20,7 @@ var (
 
 func (r *Repository) ChannelModels(channelID string, includeDisabled bool) ([]model.ChannelModel, error) {
 	var items []model.ChannelModel
-	query := r.db.Where("channel_id = ?", channelID).Order("sort_order asc, created_at asc, id asc")
+	query := r.reader().Where("channel_id = ?", channelID).Order("sort_order asc, created_at asc, id asc")
 	if !includeDisabled {
 		query = query.Where("enabled = ?", true)
 	}
@@ -32,7 +32,7 @@ func (r *Repository) ChannelModels(channelID string, includeDisabled bool) ([]mo
 
 func (r *Repository) ChannelModelByID(channelID, id string) (*model.ChannelModel, error) {
 	var item model.ChannelModel
-	if err := r.db.First(&item, "id = ? AND channel_id = ?", id, channelID).Error; err != nil {
+	if err := r.reader().First(&item, "id = ? AND channel_id = ?", id, channelID).Error; err != nil {
 		return nil, err
 	}
 	items := []model.ChannelModel{item}
@@ -44,7 +44,7 @@ func (r *Repository) ChannelModelByID(channelID, id string) (*model.ChannelModel
 
 func (r *Repository) ChannelModelByKey(channelID, modelKey string) (*model.ChannelModel, error) {
 	var item model.ChannelModel
-	if err := r.db.Where("channel_id = ? AND model_key = ? AND enabled = ?", channelID, modelKey, true).First(&item).Error; err != nil {
+	if err := r.reader().Where("channel_id = ? AND model_key = ? AND enabled = ?", channelID, modelKey, true).First(&item).Error; err != nil {
 		return nil, err
 	}
 	items := []model.ChannelModel{item}
@@ -63,8 +63,9 @@ func (r *Repository) attachChannelModelVariants(items []model.ChannelModel) erro
 		ids[index] = items[index].ID
 	}
 	var tiers []model.ChannelModelVariant
-	if r.db.Migrator().HasTable(&model.ChannelModelVariant{}) {
-		if err := r.db.Where("channel_model_id IN ?", ids).Order("selector_key asc, created_at asc").Find(&tiers).Error; err != nil {
+	readDB := r.reader()
+	if readDB.Migrator().HasTable(&model.ChannelModelVariant{}) {
+		if err := readDB.Where("channel_model_id IN ?", ids).Order("selector_key asc, created_at asc").Find(&tiers).Error; err != nil {
 			return err
 		}
 	}
@@ -103,7 +104,7 @@ func (e *ClientOperationReplay) Error() string { return "client operation replay
 
 func (r *Repository) TaskByClientOperation(userID, key string) (*model.Task, error) {
 	var task model.Task
-	err := r.db.Where("user_id = ? AND client_operation_id = ?", userID, key).First(&task).Error
+	err := r.reader().Where("user_id = ? AND client_operation_id = ?", userID, key).First(&task).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil
 	}

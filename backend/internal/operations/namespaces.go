@@ -33,9 +33,9 @@ func DefaultNamespaces() []Namespace {
 		},
 		{
 			Name:         "media",
-			Aliases:      []string{"媒体", "审片", "抽帧", "拆图", "宫格", "音画分离", "合规标识", "AI标识", "超分", "去字幕", "去水印", "擦除"},
-			Description:  "抽首尾帧建图节点、宫格拆图、音画分离、合规标识角标、超分/智能擦除与媒体审片检测",
-			Instructions: "做高潮镜双向接镜时用 canvas.video.extract_frames(preset=\"first_last\") 一步提取首尾帧图片节点；把 2×2/3×3 宫格拼图或角色三视图免费拆成单格独立图片用 canvas.image.split_grid；免费给视频加「AI生成」等合规角标用 canvas.video.add_label；审片先查 media.overview 取 version，再按需选 frames/audio/video 或 media.review；画质超分用 canvas.media.upscale，去字幕/去水印/隐私打码用 canvas.video.smart_erase（可先传 estimateOnly:true 免费估价）。",
+			Aliases:      []string{"媒体", "审片", "拉片", "反推", "抽帧", "拆图", "拆镜", "分镜拆解", "宫格", "音画分离", "合规标识", "AI标识", "超分", "去字幕", "去水印", "擦除"},
+			Description:  "视频事实提取与编译、自动拆镜、抽帧、拆图、音画分离、合规角标、超分、擦除与审片",
+			Instructions: "事实提取用 media.analyze_facts / media.compile_facts；本地免费处理用 canvas.video.split_shots / extract_frames / separate_audio / add_label 与 canvas.image.split_grid；云端加工用 canvas.media.upscale / canvas.video.smart_erase；审片先查 media.overview。",
 		},
 		{
 			Name:         "timeline",
@@ -51,9 +51,9 @@ func DefaultNamespaces() []Namespace {
 		},
 		{
 			Name:         "workspace",
-			Aliases:      []string{"工作区", "设置", "偏好", "自动下载", "声音", "提示音", "铃声", "外观", "主题", "代理", "存储", "技能", "插件", "渠道", "联网搜索", "网页", "工作流", "底层接口"},
-			Description:  "工作区设置与偏好、联网搜索与网页读取、第三方 API 渠道与协议插件配置、技能与插件市场及底层业务接口",
-			Instructions: "查询或修改自动下载、视频默认声音、外观主题、完成提示音与提示音样式、画布交互偏好、默认模型、单画布容量上限或网络代理用 workspace.settings.get / workspace.settings.update；联网检索用 web.search，读取公开文档链接用 web.fetch；配置第三方 API 先读文档并查 workspace.channel.list / workspace.channel.probe，再用 workspace.channel.upsert；全新私有协议先用 plugin.protocol.validate / plugin.protocol.try 离线试跑再调用 plugin.protocol.install；装市场/GitHub 技能与插件调用 skill.market.install / skill.github.install / plugin.install。",
+			Aliases:      []string{"工作区", "设置", "偏好", "自动下载", "声音", "提示音", "铃声", "外观", "主题", "代理", "清理", "缓存", "存储", "技能", "插件", "渠道", "联网搜索", "网页", "工作流", "底层接口"},
+			Description:  "工作区设置、存储清理、联网搜索与网页读取、第三方 API 渠道与协议插件配置、技能与插件市场及底层业务接口",
+			Instructions: "查询或修改自动下载、视频默认声音、外观主题、完成提示音与提示音样式、画布交互偏好、默认模型、单画布容量上限或网络代理用 workspace.settings.get / workspace.settings.update；联网检索用 web.search，读取公开文档链接用 web.fetch；配置第三方 API 先读文档并查 workspace.channel.list / workspace.channel.probe，再用 workspace.channel.upsert；全新私有协议先用 plugin.protocol.inspect 参考官方范本，再用 plugin.protocol.validate / plugin.protocol.try（带样例响应）离线试跑，确认无误后调用 plugin.protocol.install；装市场/GitHub 技能与插件调用 skill.market.install / skill.github.install / plugin.install。",
 		},
 	}
 }
@@ -68,7 +68,8 @@ func CategoryForOp(id string) string {
 		strings.HasPrefix(id, "canvas.generation.") || strings.HasPrefix(id, "task."):
 		return "generate"
 	case id == "canvas.video.extract_frames" || id == "canvas.video.separate_audio" ||
-		id == "canvas.video.add_label" || id == "canvas.image.split_grid" ||
+		id == "canvas.video.add_label" || id == "canvas.video.split_shots" ||
+		id == "canvas.image.split_grid" ||
 		id == "canvas.media.upscale" || id == "canvas.video.smart_erase" ||
 		strings.HasPrefix(id, "media."):
 		return "media"

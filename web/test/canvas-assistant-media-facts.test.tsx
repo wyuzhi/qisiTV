@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
+import { CanvasAssistantTranscriptLog } from "@/pages/canvas/canvas-assistant-transcript";
 import { CanvasAssistantTurnView } from "@/pages/canvas/canvas-assistant-turn";
 import { CanvasAssistantPlan } from "@/pages/canvas/canvas-assistant-sidebar";
-import type { AssistantTurn } from "@/services/api/agent-assistant";
+import { dismissedProposalKey, type CanvasAssistantController } from "@/pages/canvas/use-canvas-assistant";
+import type { AssistantPlan, AssistantTurn } from "@/services/api/agent-assistant";
 import { CanvasNodeType, type CanvasNodeData } from "@/types/canvas";
 
 const source = { resourceId: "resource-1", version: "a".repeat(64), startMs: 5000, endMs: 12000 };
@@ -71,4 +73,161 @@ test("one overview retains every actual evidence item in the same resource group
     for (const label of ["静态抽帧区间", "视频片段读取", "音频片段读取", "客观检测"]) expect(html).toContain(label);
     expect(html).toContain("平均音量：-18 dB");
     expect(render([{ ...bundle, isError: true }])).not.toContain('aria-label="媒体检查记录"');
+});
+
+test("transcript keeps active step concise on both in-progress and delivered turns", () => {
+    const plan: AssistantPlan = {
+        goal: "制作雨夜短片",
+        items: [
+            { id: "script", title: "写分镜", status: "done" },
+            { id: "frames", title: "生成首帧", status: "doing" },
+        ],
+        done: 1,
+        total: 2,
+        updatedAt: "2026-12-11T00:00:00Z",
+    };
+    const makeAssistant = (outputs?: AssistantTurn["outputs"]) => ({
+        canvasId: "",
+        sessionId: "durable:s1",
+        status: { available: true },
+        turns: [{
+            turnId: "t1",
+            userText: "开始制作",
+            selectedNodeIds: [],
+            reply: "正在按步骤推进。",
+            toolCalls: [],
+            change: null,
+            proposals: [],
+            error: null,
+            cancelled: false,
+            outputs,
+        }],
+        turnStatus: {},
+        handledProposals: new Set<string>(),
+        plan,
+        activeMandate: null,
+        mandateBusy: false,
+        streaming: false,
+        sessionBusy: false,
+        compacting: false,
+        awaitingReceipt: false,
+        historyLoaded: true,
+        historyLoading: false,
+        historyError: null,
+        pendingUserText: "",
+        pendingAttachments: [],
+        pendingSelectedNodeIds: [],
+        pendingContinuationId: null,
+        pendingApprovals: [],
+        decidingApprovalIds: new Set<string>(),
+        approvalFeedback: {},
+        reasoning: [],
+        reasoningOpen: {},
+        setReasoningOpen: () => {},
+        streamed: "",
+        supplements: [],
+        liveToolPreviews: [],
+        lifecycleNotice: "",
+        runningScriptProposalIds: new Set<string>(),
+        scriptProposalFeedback: {},
+        undoTurn: async () => {},
+        forkSession: async () => {},
+        runScriptProposal: async () => {},
+        markProposalDismissed: () => {},
+        approvePendingTool: async () => {},
+        rejectPendingTool: async () => {},
+        reloadHistory: async () => false,
+        restartHost: async () => {},
+        statusBusy: false,
+    }) as unknown as CanvasAssistantController;
+
+    const inProgressHtml = renderToStaticMarkup(
+        <CanvasAssistantTranscriptLog
+            assistant={makeAssistant(undefined)}
+            isPage
+            readOnly={false}
+            inputReady
+            composerDisabled={false}
+            slowStreamingHint={false}
+            errorElement={null}
+            onLocateNodes={() => {}}
+            onRunProposal={() => {}}
+            onPickEmptyDraft={() => {}}
+        />,
+    );
+    expect(inProgressHtml).not.toContain('aria-label="当前制作计划"');
+    expect(inProgressHtml).toContain("当前步骤 · 生成首帧");
+
+    const deliveredHtml = renderToStaticMarkup(
+        <CanvasAssistantTranscriptLog
+            assistant={makeAssistant([{ taskId: "film-1", kind: "video", sourceRevision: 1 }])}
+            isPage
+            readOnly={false}
+            inputReady
+            composerDisabled={false}
+            slowStreamingHint={false}
+            errorElement={null}
+            onLocateNodes={() => {}}
+            onRunProposal={() => {}}
+            onPickEmptyDraft={() => {}}
+        />,
+    );
+    expect(deliveredHtml).not.toContain('aria-label="当前制作计划"');
+    expect(deliveredHtml).toContain("当前步骤 · 生成首帧");
+});
+
+test("compact delivery omits the details menu trigger when nothing is collapsed and renders it when an inactive proposal is collapsed", () => {
+    const baseTurn: AssistantTurn = {
+        turnId: "delivery-turn",
+        userText: "导出文件",
+        selectedNodeIds: [],
+        reply: "",
+        toolCalls: [],
+        change: null,
+        proposals: [],
+        scriptProposals: [{
+            proposalId: "sp-1",
+            skillName: "demo",
+            scriptPath: "run.sh",
+            command: "sh run.sh",
+            status: "completed",
+        }],
+        outputs: [{ kind: "file", resourceId: "res-1", fileName: "report.md" }],
+        error: null,
+        cancelled: false,
+    };
+    const noCollapsedHtml = renderToStaticMarkup(
+        <CanvasAssistantTurnView
+            turn={baseTurn}
+            handledProposals={new Set()}
+            onLocate={() => {}}
+            onUndo={() => {}}
+            onRunProposal={() => {}}
+            onDismissProposal={() => {}}
+        />,
+    );
+    expect(noCollapsedHtml).not.toContain('aria-label="更多交付操作"');
+
+    const withCollapsedProposalHtml = renderToStaticMarkup(
+        <CanvasAssistantTurnView
+            turn={{
+                ...baseTurn,
+                scriptProposals: [],
+                proposals: [{
+                    proposalId: "gp-1",
+                    kind: "image",
+                    nodeIds: ["n1"],
+                    model: "m1",
+                    modelKey: "beeftv::m1",
+                }],
+            }}
+            handledProposals={new Set([dismissedProposalKey("gp-1")])}
+            onLocate={() => {}}
+            onUndo={() => {}}
+            onRunProposal={() => {}}
+            onDismissProposal={() => {}}
+        />,
+    );
+    expect(withCollapsedProposalHtml).toContain('aria-label="更多交付操作"');
+    expect(withCollapsedProposalHtml).not.toContain("这次没有生成");
 });

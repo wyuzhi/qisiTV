@@ -97,6 +97,7 @@ export async function persistOwnedCanvasMediaNodes(
     };
 
     for (const mediaNode of input.mediaNodes) {
+        if (mediaNode.metadata?.skipAutoAssetLibrary) continue;
         await persistAsset(mediaNode, false);
     }
 

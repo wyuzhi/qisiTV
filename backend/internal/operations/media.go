@@ -173,8 +173,9 @@ type mediaEvidenceRequest struct {
 const mediaEvidenceSchema = `{"type":"object","description":"一次读取15秒内区间的证据","properties":{"startMs":{"type":"integer"},"endMs":{"type":"integer"},"modes":{"type":"array","items":{"type":"string","enum":["frames","video","audio"]}},"checks":{"type":"boolean"}},"required":["startMs","endMs","modes"]}`
 const mediaCheckOptionsSchema = `,"detectScenes":{"type":"boolean","description":"是否运行画面切点检测（默认 false，零额外开销）"},"sceneThreshold":{"type":"number","minimum":0.1,"maximum":0.9,"description":"切点检测敏感度阈值（0.1–0.9，默认 0.35）"},"silenceNoiseDb":{"type":"number","minimum":-60,"maximum":-10,"description":"静音检测噪声阈值（-60 到 -10 dB，默认 -35）"},"silenceMinMs":{"type":"integer","minimum":100,"maximum":5000,"description":"静音最短持续毫秒数（100–5000，默认 120）"}`
 
-// ValidateMediaReference shares the owned-node/asset linkage checks with chat
-// admission. Client-supplied resource IDs never grant access on their own.
+// ValidateMediaReference shares owned-node, asset, and verified resource checks
+// with chat admission. Unscoped client-supplied resource IDs are still blocked
+// by AssistantScope and OwnedReadyResource ownership checks.
 func ValidateMediaReference(domain Domain, userID, canvasID, nodeID, assetID, resourceID string) (string, error) {
 	id, err := resolveMediaResource(&Context{Domain: domain, UserID: userID}, mediaArgs{
 		CanvasID: canvasID, NodeID: nodeID, AssetID: assetID, ResourceID: resourceID,
@@ -191,6 +192,7 @@ func ValidateMediaReference(domain Domain, userID, canvasID, nodeID, assetID, re
 
 func registerMediaOps(r *Registry) {
 	registerMediaReview(r)
+	registerMediaFactOps(r)
 	registerMediaTranscribe(r)
 	summaries := map[string]string{
 		"media.overview": "获取媒体版本、时长与概览（可选15秒内 evidence）；概览不能替代连续影音审查",
@@ -220,23 +222,29 @@ func registerMediaOps(r *Registry) {
 }
 
 func resolveMediaResource(ctx *Context, args mediaArgs) (string, error) {
-	if strings.TrimSpace(args.CanvasID) == "" || (args.NodeID == "") == (args.AssetID == "") {
-		return "", InvalidArg("invalid_media_target", "指定 canvasId 和一个 nodeId 或 assetId")
+	nodeID := strings.TrimSpace(args.NodeID)
+	assetID := strings.TrimSpace(args.AssetID)
+	resourceID := strings.TrimSpace(args.ResourceID)
+	if strings.TrimSpace(args.CanvasID) == "" || (nodeID != "" && assetID != "") || (nodeID == "" && assetID == "" && resourceID == "") {
+		return "", InvalidArg("invalid_media_target", "指定 canvasId 和一个 nodeId、assetId 或已附带 resourceId")
 	}
-	// Read the owned canvas even for asset targets; scope authorization is enforced
+	// Read the owned canvas even for asset/resource targets; scope authorization is enforced
 	// by the registry before this function, not by model-provided claims.
 	raw, err := ctx.Domain.UserCanvasProject(ctx.UserID, args.CanvasID)
 	if err != nil {
 		return "", mapDomainError(err)
+	}
+	if nodeID == "" && assetID == "" {
+		return resourceID, nil
 	}
 	var doc map[string]any
 	if err := json.Unmarshal(raw, &doc); err != nil {
 		return "", AsError(err)
 	}
 	var target any
-	if args.NodeID != "" {
+	if nodeID != "" {
 		for _, candidate := range canvasNodes(doc) {
-			if node, ok := candidate.(map[string]any); ok && node["id"] == args.NodeID {
+			if node, ok := candidate.(map[string]any); ok && node["id"] == nodeID {
 				target = node
 				break
 			}
@@ -245,7 +253,7 @@ func resolveMediaResource(ctx *Context, args mediaArgs) (string, error) {
 			return "", PermissionDenied("node_not_in_canvas", "节点不属于指定画布")
 		}
 	} else {
-		asset, err := ctx.Domain.OwnedAsset(ctx.UserID, args.AssetID)
+		asset, err := ctx.Domain.OwnedAsset(ctx.UserID, assetID)
 		if err != nil {
 			return "", mapDomainError(err)
 		}
@@ -258,11 +266,11 @@ func resolveMediaResource(ctx *Context, args mediaArgs) (string, error) {
 	}
 	ids := map[string]bool{}
 	collectMediaResourceIDs(target, ids)
-	if args.ResourceID != "" {
-		if !ids[args.ResourceID] {
+	if resourceID != "" {
+		if !ids[resourceID] {
 			return "", PermissionDenied("media_not_referenced", "这个资源未关联到指定素材或节点")
 		}
-		return args.ResourceID, nil
+		return resourceID, nil
 	}
 	if len(ids) != 1 {
 		return "", InvalidArg("media_resource_required", "目标必须有一个媒体资源，或指定其关联的 resourceId")

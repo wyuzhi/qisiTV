@@ -36,7 +36,7 @@ export type ProtocolConsumedInputs = {
     webSearch?: boolean;
     dynamicBody?: boolean;
 };
-export type ModelProtocolDefinition = { value: ModelProtocol; label: string; vendor?: string; description?: string; capability: ProtocolCapability; create: string; contentType: string; poll?: string; media: string; enabled?: boolean; baseUrl?: string; authType?: string; workflows?: ModelProtocolWorkflow[]; consumedInputs?: ProtocolConsumedInputs; module?: boolean; aliases?: string[]; presets?: ModelProtocolPreset[] };
+export type ModelProtocolDefinition = { value: ModelProtocol; label: string; vendor?: string; description?: string; capability: ProtocolCapability; create: string; contentType: string; poll?: string; media: string; enabled?: boolean; baseUrl?: string; authType?: string; operations?: string[]; workflows?: ModelProtocolWorkflow[]; consumedInputs?: ProtocolConsumedInputs; module?: boolean; aliases?: string[]; presets?: ModelProtocolPreset[] };
 
 let loadedProtocolCatalog: ModelProtocolDefinition[] = [];
 let runtimeProtocolCatalogVersion = 0;
@@ -78,6 +78,43 @@ export function modelProtocolDefinitionFor(value: string | undefined, capability
     if (!value) return undefined;
     const matches = (item: ModelProtocolDefinition) => item.capability === capability && item.enabled !== false;
     return definitions.find((item) => item.value === value && matches(item)) || definitions.find((item) => Boolean(item.aliases?.includes(value)) && matches(item));
+}
+
+const PROTOCOL_OPERATION_CAPABILITIES: Record<string, ProtocolCapability[]> = {
+    stem_separation: ["audio"],
+    video_dubbing: ["audio"],
+    video_translation: ["video"],
+    depth_capture: ["video"],
+    upscale: ["image", "video"],
+    subtitle_erase: ["video"],
+    watermark_erase: ["video"],
+    privacy_protect: ["video"],
+    transcription: ["audio"],
+};
+
+export function mediaOperationsForCapability(operations: string[] | undefined, capability: ProtocolCapability): string[] | undefined {
+    if (!operations?.length) return undefined;
+    const matched = Array.from(
+        new Set(
+            operations
+                .map((op) => op.trim().toLowerCase())
+                .filter((op) => Boolean(op) && Boolean(PROTOCOL_OPERATION_CAPABILITIES[op]?.includes(capability))),
+        ),
+    );
+    return matched.length ? matched : undefined;
+}
+
+export function protocolSupportsMediaOperation(
+    protocolId: string | undefined,
+    capability: ProtocolCapability,
+    operation: string,
+    definitions: ModelProtocolDefinition[] = loadedProtocolCatalog,
+): boolean {
+    const normalizedProtocol = normalizeModelProtocol(protocolId);
+    const normalizedOp = operation.trim().toLowerCase();
+    if (!normalizedProtocol || !normalizedOp) return false;
+    const definition = modelProtocolDefinitionFor(normalizedProtocol, capability, definitions);
+    return Boolean(definition?.operations?.includes(normalizedOp));
 }
 // 旧 ID 换成现在的 ID；不认识的 ID 原样保留，不替用户改掉自定义的接口。
 export function canonicalModelProtocol(value: string | undefined, definitions: ModelProtocolDefinition[] = []) { return modelProtocolDefinition(value, definitions)?.value || value; }

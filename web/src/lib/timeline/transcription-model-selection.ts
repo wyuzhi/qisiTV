@@ -1,7 +1,58 @@
+import { modelProtocolDefinition, protocolSupportsMediaOperation, runtimeProtocolDefinitions, type ModelProtocolDefinition } from "@/lib/model-protocols";
+import { channelHasGenerationCredential, isBuiltinBeefTVChannel, modelOptionName, type AiConfig } from "@/stores/use-config-store";
+
 export type TranscriptionModelOption = {
     value: string;
     label: string;
+    provider?: string;
 };
+
+function isTranscriptionEndpoint(endpoint: string): boolean {
+    const normalized = endpoint.trim().toLowerCase();
+    return normalized === "audio.transcriptions" || normalized === "audio-transcriptions" || normalized === "transcriptions";
+}
+
+export function listCustomTranscriptionModels(
+    config: AiConfig,
+    definitions: ModelProtocolDefinition[] = runtimeProtocolDefinitions(),
+): TranscriptionModelOption[] {
+    const out: TranscriptionModelOption[] = [];
+    const seen = new Set<string>();
+    for (const channel of config.channels || []) {
+        if (channel.enabled === false || isBuiltinBeefTVChannel(channel)) continue;
+        const baseUrl = channel.baseUrl?.trim();
+        if (!baseUrl) continue;
+        const channelName = channel.name?.trim() || channel.id;
+        const profileModels = new Set<string>();
+        for (const profile of channel.modelProfiles || []) {
+            const modelId = profile.model?.trim();
+            if (!modelId) continue;
+            profileModels.add(modelId);
+            const hasEndpoint = Boolean(profile.supportedEndpointTypes?.some(isTranscriptionEndpoint));
+            const effectiveProtocol = profile.protocol || channel.interfaceType;
+            const hasProtocolOp = protocolSupportsMediaOperation(effectiveProtocol, "audio", "transcription", definitions);
+            if (!hasEndpoint && !hasProtocolOp) continue;
+            const value = `${channel.id}::${modelId}`;
+            const hasCred = channelHasGenerationCredential(channel, value) || modelProtocolDefinition(effectiveProtocol, definitions)?.authType === "none";
+            if (!hasCred || seen.has(value)) continue;
+            seen.add(value);
+            const label = profile.displayName?.trim() || modelId;
+            out.push({ value, label: `${channelName} · ${label}`, provider: channel.id });
+        }
+        if (protocolSupportsMediaOperation(channel.interfaceType, "audio", "transcription", definitions)) {
+            for (const rawModel of channel.models || []) {
+                const modelId = modelOptionName(rawModel);
+                if (!modelId || profileModels.has(modelId)) continue;
+                const value = `${channel.id}::${modelId}`;
+                const hasCred = channelHasGenerationCredential(channel, value) || modelProtocolDefinition(channel.interfaceType, definitions)?.authType === "none";
+                if (!hasCred || seen.has(value)) continue;
+                seen.add(value);
+                out.push({ value, label: `${channelName} · ${modelId}`, provider: channel.id });
+            }
+        }
+    }
+    return out;
+}
 
 export type TranscriptionSelectionInput = {
     currentModel: string;
@@ -68,7 +119,7 @@ export function buildTranscriptionPickerOptions(
     const localLabel = localWhisperConfigured === false ? "本地 whisper.cpp（未配置）" : "本地 whisper.cpp";
     return [
         { value: "", label: localLabel, provider: "local" },
-        ...models.map((item) => ({ ...item, provider: "beeftv" })),
+        ...models.map((item) => ({ ...item, provider: item.provider || "beeftv" })),
     ];
 }
 
@@ -84,6 +135,12 @@ export function describeTranscriptionMode({
     surface: "subtitle-dialog" | "timeline";
 }): string {
     if (model) {
+        const isCustomChannel = model.includes("::") && !model.startsWith("beeftv::");
+        if (isCustomChannel) {
+            return surface === "timeline"
+                ? "使用自定义渠道转写（/v1/audio/transcriptions），费用由对应服务商结算，结果自动对齐片段时间。"
+                : "使用自定义渠道转写（/v1/audio/transcriptions），费用由对应服务商结算，结果将替换当前草稿。";
+        }
         return surface === "timeline"
             ? "使用云端模型转写并按所选模型计费，结果自动对齐当前片段时间。"
             : "音频会上传至云端并按模型计费，转写将替换当前草稿。";
@@ -92,7 +149,7 @@ export function describeTranscriptionMode({
         if (modelsCount > 0) {
             return "本地 Whisper 暂未配置，可切换到上方云端转写模型，或参考使用文档配置本地 Whisper 服务。";
         }
-        return "暂未配置本地 Whisper 服务：请连接 BeefTV 使用云端转写模型，或参考使用文档配置本地 Whisper 服务。";
+        return "请配置支持语音转写的模型服务，或连接本地 Whisper。";
     }
     return surface === "timeline"
         ? "默认使用本地 whisper.cpp 识别，音视频不上传，支持 ⌘/Ctrl+Z 撤销。"

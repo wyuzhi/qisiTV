@@ -1,6 +1,6 @@
 ---
 name: beeftv-wan3-prompt
-description: 使用阿里云万相 Wan 3.0（wan3.0-video / wan3.0-video-prime）在 BeefTV 生成音视频镜头与多镜连贯分镜时使用。严格遵循百炼官方 /wan3-pe 契约：图/视频/音频分开编号、2–5 秒首尾相接分镜、负向写进正文、无台词无 BGM 必须显式声明。
+description: 使用阿里云万相 Wan 3.0（wan3.0-video / wan3.0-video-prime）在 BeefTV 生成音视频镜头与多镜分镜时使用，遵循百炼官方契约：多模态分编号、2–5 秒连续分镜、负向写正文末尾、无 BGM 显式声明。不适合 H3、Kling 3.0、Seedance 等其他视频模型。
 ---
 
 # BeefTV 万相 Wan 3.0 音视频提示词与分镜契约

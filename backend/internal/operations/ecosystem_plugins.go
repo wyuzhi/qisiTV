@@ -3,13 +3,11 @@ package operations
 import (
 	"archive/zip"
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
 
-	"qisitv/backend/internal/generation"
 	"qisitv/backend/internal/plugins"
 	"qisitv/backend/internal/protocol"
 	"qisitv/backend/internal/skills"
@@ -194,16 +192,34 @@ func registerEcosystemPluginAndSkillOps(r *Registry) {
 	})
 
 	r.Register(Op{
-		ID:              "plugin.protocol.validate",
+		ID:              "plugin.protocol.inspect",
 		Category:        "workspace",
-		Summary:         "离线校验声明式协议插件 manifest.json（qisitv.plugin/v2），不发请求不落盘",
+		Summary:         "查看已安装的官方或自定义协议插件完整声明式 manifest（含 create/poll/response 写法），作编写或修复协议的参考",
 		ReadOnly:        true,
 		AssistantCanvas: true,
 		Scope:           ScopeWorkspaceRead,
 		Params: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"manifest": {"description": "qisitv.plugin/v2 manifest JSON 对象或字符串"}
+				"id": {"type": "string", "description": "插件 ID 或协议 provider ID（例如 kling-image、volcengine-jimeng-image 或 custom-...）"}
+			},
+			"required": ["id"],
+			"additionalProperties": false
+		}`),
+		Handler: opPluginProtocolInspect,
+	})
+
+	r.Register(Op{
+		ID:              "plugin.protocol.validate",
+		Category:        "workspace",
+		Summary:         "离线校验声明式协议插件 manifest.json（推荐 qisitv.plugin/v3，兼容 v1/v2），不发请求不落盘",
+		ReadOnly:        true,
+		AssistantCanvas: true,
+		Scope:           ScopeWorkspaceRead,
+		Params: json.RawMessage(`{
+			"type": "object",
+			"properties": {
+				"manifest": {"description": "qisitv.plugin/v3（兼容 v1/v2）manifest JSON 对象或字符串"}
 			},
 			"required": ["manifest"],
 			"additionalProperties": false
@@ -214,19 +230,27 @@ func registerEcosystemPluginAndSkillOps(r *Registry) {
 	r.Register(Op{
 		ID:              "plugin.protocol.try",
 		Category:        "workspace",
-		Summary:         "离线试跑声明式协议插件，预览最终构造出的 HTTP Method/URL/Headers/Body/Auth，核对是否与第三方 API 文档一致",
+		Summary:         "离线试跑声明式协议插件：预览 create 与 poll 请求构造，并可传入 sampleCreateResponse / samplePollResponse 验证状态与媒体结果解析",
 		ReadOnly:        true,
 		AssistantCanvas: true,
 		Scope:           ScopeWorkspaceRead,
 		Params: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"manifest": {"description": "qisitv.plugin/v2 manifest JSON 对象或字符串"},
+				"manifest": {"description": "qisitv.plugin/v3（兼容 v1/v2）manifest JSON 对象或字符串"},
 				"interfaceId": {"type": "string", "description": "多接口插件时指定 providers[].id"},
 				"model": {"type": "string", "description": "测试模型 ID，默认 test-model"},
 				"prompt": {"type": "string", "description": "测试提示词"},
 				"baseUrl": {"type": "string", "description": "可选覆盖 baseUrl"},
-				"options": {"type": "object", "description": "可选 providerOptions 参数对象"}
+				"taskId": {"type": "string", "description": "异步协议试跑 poll 时的模拟任务 ID（默认 task-demo-123）"},
+				"aspectRatio": {"type": "string", "description": "可选测试画面比例（如 16:9、1:1）"},
+				"resolution": {"type": "string", "description": "可选测试分辨率（如 1K、2K、720p）"},
+				"quality": {"type": "string", "description": "可选测试画质档位"},
+				"duration": {"type": "integer", "description": "可选测试视频时长（秒）"},
+				"imageCount": {"type": "integer", "description": "可选测试出图张数"},
+				"options": {"type": "object", "description": "可选 providerOptions 参数对象"},
+				"sampleCreateResponse": {"description": "可选：第三方文档中的 create 响应 JSON 样例，用于离线验证 taskId/status/媒体解析"},
+				"samplePollResponse": {"description": "可选：第三方文档中的 poll 完成态（或失败态）响应 JSON 样例，用于离线验证 status 与图片/视频/音频提取"}
 			},
 			"required": ["manifest"],
 			"additionalProperties": false
@@ -245,7 +269,7 @@ func registerEcosystemPluginAndSkillOps(r *Registry) {
 		Params: json.RawMessage(`{
 			"type": "object",
 			"properties": {
-				"manifest": {"description": "已通过 plugin.protocol.validate/try 校验的 qisitv.plugin/v2 manifest JSON 对象或字符串"},
+				"manifest": {"description": "已通过 plugin.protocol.validate/try 校验的 qisitv.plugin/v3（兼容 v1/v2）manifest JSON 对象或字符串"},
 				"fileName": {"type": "string", "description": "可选包文件名（默认 <id>.qisitv-plugin）"},
 				"readme": {"type": "string", "description": "可选 README.md 说明文档"}
 			},
@@ -469,118 +493,6 @@ func validateCustomProtocolManifest(raw json.RawMessage) ([]byte, protocol.Manif
 		return nil, protocol.Manifest{}, InvalidArg("manifest_invalid", "协议适配器校验失败："+err.Error())
 	}
 	return manifestBytes, manifest, nil
-}
-
-func redactDryRunHeaders(headers map[string]string) map[string]string {
-	if len(headers) == 0 {
-		return headers
-	}
-	out := make(map[string]string, len(headers))
-	for k, v := range headers {
-		lower := strings.ToLower(strings.TrimSpace(k))
-		if lower == "authorization" || strings.Contains(lower, "key") || strings.Contains(lower, "token") || strings.Contains(lower, "secret") {
-			out[k] = "[redacted]"
-		} else {
-			out[k] = v
-		}
-	}
-	return out
-}
-
-func opPluginProtocolTry(_ *Context, raw json.RawMessage) (any, error) {
-	var args struct {
-		Manifest    json.RawMessage `json:"manifest"`
-		InterfaceID string          `json:"interfaceId,omitempty"`
-		Model       string          `json:"model,omitempty"`
-		Prompt      string          `json:"prompt,omitempty"`
-		BaseURL     string          `json:"baseUrl,omitempty"`
-		Options     map[string]any  `json:"options,omitempty"`
-	}
-	if err := decodeParams(raw, &args); err != nil {
-		return nil, err
-	}
-	manifestBytes, err := decodeManifestRaw(args.Manifest)
-	if err != nil {
-		return nil, err
-	}
-	var manifest protocol.Manifest
-	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
-		return nil, InvalidArg("manifest_invalid", "manifest 不是合法 JSON："+err.Error())
-	}
-	adapters, err := protocol.LoadInstalledProviders(manifestBytes)
-	if err != nil {
-		return nil, InvalidArg("manifest_invalid", "协议校验失败："+err.Error())
-	}
-	var adapter protocol.Adapter
-	var provider protocol.ManifestProvider
-	targetID := strings.TrimSpace(args.InterfaceID)
-	for i, cand := range adapters {
-		if (targetID == "" && len(adapters) == 1) || cand.Metadata().ID == targetID {
-			adapter = cand
-			if i < len(manifest.Contributes.Providers) {
-				provider = manifest.Contributes.Providers[i]
-			}
-			break
-		}
-	}
-	if adapter == nil {
-		return nil, InvalidArg("interface_not_found", "未找到目标接口，多接口插件请指定 interfaceId")
-	}
-	if strings.TrimSpace(provider.Module) != "" {
-		return nil, InvalidArg("module_provider_unsupported", "该接口依赖 JS 模块实现，不能离线试跑")
-	}
-	capKind := protocol.CapabilityText
-	if cats := adapter.Metadata().Categories; len(cats) > 0 {
-		capKind = cats[0]
-	}
-	modelID := strings.TrimSpace(args.Model)
-	if modelID == "" {
-		modelID = "test-model"
-	}
-	prompt := strings.TrimSpace(args.Prompt)
-	if prompt == "" {
-		prompt = "test prompt"
-	}
-	req := protocol.GenerationRequest{Capability: capKind, Model: modelID, Prompt: prompt}
-	if len(args.Options) > 0 {
-		req.ProviderOptions = map[string]map[string]any{adapter.Metadata().ID: args.Options}
-	}
-	spec, err := adapter.BuildCreate(context.Background(), protocol.RequestContext{
-		BaseURL: strings.TrimSpace(args.BaseURL),
-		Request: req,
-	})
-	if err != nil {
-		return nil, InvalidArg("request_build_failed", "构造请求失败："+err.Error())
-	}
-	base := strings.TrimSpace(args.BaseURL)
-	if base == "" {
-		base = provider.BaseURL
-	}
-	target := spec.Path
-	if base != "" {
-		if resolved, rErr := generation.ProtocolRequestURL(base, spec); rErr == nil {
-			target = resolved
-		}
-	}
-	auth := spec.Auth
-	if strings.TrimSpace(auth.Type) == "" {
-		auth = provider.Auth
-	}
-	authDesc := "未声明"
-	if strings.TrimSpace(auth.Type) != "" {
-		authDesc = fmt.Sprintf("%s（读取配置字段 %s）", auth.Type, auth.Field)
-	}
-	return map[string]any{
-		"interface":   adapter.Metadata().ID,
-		"method":      spec.Method,
-		"url":         target,
-		"contentType": spec.ContentType,
-		"headers":     redactDryRunHeaders(spec.Headers),
-		"query":       spec.Query,
-		"body":        spec.Body,
-		"auth":        authDesc,
-		"note":        "仅离线构造请求预览，未发出真实网络请求，也未使用密钥。",
-	}, nil
 }
 
 func opPluginProtocolInstall(ctx *Context, raw json.RawMessage) (any, error) {

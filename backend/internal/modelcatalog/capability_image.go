@@ -308,9 +308,9 @@ func validateImageCapabilityConfig(value *ImageCapabilityConfig) error {
 	seenPresets := make(map[string]bool)
 	for _, preset := range value.Size.Presets {
 		switch strings.ToLower(strings.TrimSpace(preset.Tier)) {
-		case "0.5k", "1k", "1.5k", "2k", "3k", "4k":
+		case "0.5k", "1k", "1.5k", "2k", "3k", "4k", "8k":
 		default:
-			return kernel.BadAuthRequest("图片分辨率档位仅支持 0.5K、1K、1.5K、2K、3K、4K")
+			return kernel.BadAuthRequest("图片分辨率档位仅支持 0.5K、1K、1.5K、2K、3K、4K、8K")
 		}
 		parts := strings.Split(preset.Ratio, ":")
 		if len(parts) != 2 {
@@ -322,7 +322,7 @@ func validateImageCapabilityConfig(value *ImageCapabilityConfig) error {
 			return kernel.BadAuthRequest("图片预设比例无效")
 		}
 		pixels := int64(preset.Width) * int64(preset.Height)
-		if preset.Width <= 0 || preset.Height <= 0 || max(preset.Width, preset.Height) > 65536 || max(preset.Width, preset.Height) > min(preset.Width, preset.Height)*16 || pixels < 65536 || pixels > 16777216 || preset.Size != fmt.Sprintf("%dx%d", preset.Width, preset.Height) {
+		if preset.Width <= 0 || preset.Height <= 0 || max(preset.Width, preset.Height) > 65536 || max(preset.Width, preset.Height) > min(preset.Width, preset.Height)*16 || pixels < 65536 || pixels > 75497472 || preset.Size != fmt.Sprintf("%dx%d", preset.Width, preset.Height) {
 			return kernel.BadAuthRequest("图片预设像素尺寸无效")
 		}
 		// 容许像素取整误差，但不能将横屏尺寸标记成竖屏或其他比例。
@@ -638,6 +638,8 @@ func imageResolutionTier(quality string) string {
 		return "2k"
 	case "4k", "high":
 		return "4k"
+	case "8k":
+		return "8k"
 	default:
 		return ""
 	}

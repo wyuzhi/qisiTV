@@ -30,13 +30,30 @@ func RegisterBeefTVConnectionRoutes(r *gin.RouterGroup, connections beefTVConnec
 		if !enforceRateLimit(c, "beeftv-models", 30, time.Minute) {
 			return
 		}
+		allowDisconnected := c.Query("allowDisconnected") == "1"
+		if !allowDisconnected && c.Request.Body != nil {
+			var body struct {
+				AllowDisconnected bool `json:"allowDisconnected"`
+			}
+			if c.ShouldBindJSON(&body) == nil && body.AllowDisconnected {
+				allowDisconnected = true
+			}
+		}
 		connection, err := requestBeefTV(c, connections)
 		if err != nil {
+			if allowDisconnected {
+				ok(c, gin.H{"models": []any{}, "localWhisperConfigured": transcription.LocalWhisperConfigured()})
+				return
+			}
 			failService(c, err)
 			return
 		}
 		models, err := connection.RefreshCatalog(c.Request.Context())
 		if err != nil {
+			if allowDisconnected && connection.Status().State != beeftv.StateConnected {
+				ok(c, gin.H{"models": []any{}, "localWhisperConfigured": transcription.LocalWhisperConfigured()})
+				return
+			}
 			failService(c, kernel.BadAuthRequest(err.Error()))
 			return
 		}

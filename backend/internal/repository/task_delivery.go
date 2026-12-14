@@ -61,7 +61,7 @@ func (r *Repository) CommitOwnedGenerationDelivery(item GenerationDeliveryItem) 
 
 func (r *Repository) GenerationOutputResults(taskID string) ([]model.Result, error) {
 	var results []model.Result
-	err := r.db.Where("task_id = ? AND kind = ?", taskID, generationOutputResultKind).Order("id asc").Find(&results).Error
+	err := r.reader().Where("task_id = ? AND kind = ?", taskID, generationOutputResultKind).Order("id asc").Find(&results).Error
 	return results, err
 }
 
@@ -70,7 +70,7 @@ func (r *Repository) GenerationOutputResultsForTasks(taskIDs []string) ([]model.
 		return nil, nil
 	}
 	var results []model.Result
-	err := r.db.Where("task_id IN ? AND kind = ?", taskIDs, generationOutputResultKind).Order("task_id asc, id asc").Find(&results).Error
+	err := r.reader().Where("task_id IN ? AND kind = ?", taskIDs, generationOutputResultKind).Order("task_id asc, id asc").Find(&results).Error
 	return results, err
 }
 
@@ -80,7 +80,7 @@ func (r *Repository) SucceededTasksForDelivery(afterID string, limit int) ([]mod
 	if limit <= 0 {
 		limit = 64
 	}
-	query := r.db.Where("status = ? AND result_json <> ''", model.TaskStatusSucceeded)
+	query := r.reader().Where("status = ? AND result_json <> ''", model.TaskStatusSucceeded)
 	if afterID != "" {
 		query = query.Where("id > ?", afterID)
 	}
@@ -96,7 +96,7 @@ func (r *Repository) FailedCanvasGenerationTasks(afterID string, limit int) ([]m
 	if limit <= 0 {
 		limit = 64
 	}
-	query := r.db.Where("status IN ? AND type IN ? AND project_id <> ''",
+	query := r.reader().Where("status IN ? AND type IN ? AND project_id <> ''",
 		[]model.TaskStatus{model.TaskStatusFailed, model.TaskStatusCancelled},
 		[]string{"canvas_image", "canvas_video", "canvas_audio"})
 	if afterID != "" {

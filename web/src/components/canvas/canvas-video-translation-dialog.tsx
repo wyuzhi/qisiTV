@@ -2,16 +2,18 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input, Segmented, Select } from "antd";
 import { Languages, Plus, Trash2, Upload } from "lucide-react";
 
+import { CanvasMediaToolModelField } from "@/components/canvas/canvas-media-tool-model-field";
 import { GenerationCostBadge } from "@/components/generation/generation-cost-badge";
 import { AppModal } from "@/components/ui/product/app-modal/app-modal";
 import { audioSampleRateLabel } from "@/lib/audio-generation";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { mediaToolCostTarget } from "@/lib/generation-cost-estimate";
+import { useRuntimeProtocolCatalogVersion } from "@/lib/model-protocols";
 import {
     allowedDialogueEnhancementOptions,
     allowedFormatsFromCapability,
     allowedSampleRatesFromCapability,
-    findDeclaredMediaTool,
+    listDeclaredMediaTools,
     SEED_AUDIO_TRANSLATION_LANG_CODES,
     translationLanguageLabel,
 } from "@/lib/seed-audio-tools";
@@ -44,9 +46,18 @@ type CanvasVideoTranslationDialogProps = {
 export function CanvasVideoTranslationDialog({ node, open, onClose, onConfirm }: CanvasVideoTranslationDialogProps) {
     const theme = canvasThemes[useActiveTheme()];
     const config = useEffectiveConfig();
-    const tool = findDeclaredMediaTool(config, "video", "video_translation");
-    const formats = allowedFormatsFromCapability(tool?.capability);
-    const sampleRates = allowedSampleRatesFromCapability(tool?.capability);
+    const protocolCatalogVersion = useRuntimeProtocolCatalogVersion();
+    const tools = useMemo(
+        () => listDeclaredMediaTools(config, "video", "video_translation"),
+        [config, protocolCatalogVersion],
+    );
+    const [selectedModelOption, setSelectedModelOption] = useState("");
+    const tool = useMemo(
+        () => tools.find((item) => item.modelOption === selectedModelOption) || tools[0] || null,
+        [selectedModelOption, tools],
+    );
+    const formats = useMemo(() => allowedFormatsFromCapability(tool?.capability), [tool?.capability]);
+    const sampleRates = useMemo(() => allowedSampleRatesFromCapability(tool?.capability), [tool?.capability]);
     const srtInputRef = useRef<HTMLInputElement>(null);
 
     const languageOptions = useMemo(() => {
@@ -67,26 +78,33 @@ export function CanvasVideoTranslationDialog({ node, open, onClose, onConfirm }:
 
     useEffect(() => {
         if (!open) return;
-        const controls = tool?.capability.controls;
+        const initialTool = tools[0] || null;
+        const initialFormats = allowedFormatsFromCapability(initialTool?.capability);
+        const initialRates = allowedSampleRatesFromCapability(initialTool?.capability);
+        const initialEnhOptions = allowedDialogueEnhancementOptions(initialTool?.capability);
+        const initialLangDeclared = initialTool?.capability.controls?.target_language?.enum;
+        const initialLangCodes = initialLangDeclared?.length ? initialLangDeclared.map(String) : SEED_AUDIO_TRANSLATION_LANG_CODES;
+        const controls = initialTool?.capability.controls;
         const declaredDefaultLang = controls?.target_language?.default ? String(controls.target_language.default) : "";
         const nextLang =
-            (declaredDefaultLang && languageOptions.some((o) => o.value === declaredDefaultLang) ? declaredDefaultLang : "") ||
-            (languageOptions.some((o) => o.value === "en") ? "en" : languageOptions[0]?.value || "en");
+            (declaredDefaultLang && initialLangCodes.includes(declaredDefaultLang) ? declaredDefaultLang : "") ||
+            (initialLangCodes.includes("en") ? "en" : initialLangCodes[0] || "en");
         const declaredDefaultEnh = controls?.dialogue_enhancement?.default ? String(controls.dialogue_enhancement.default) : "";
         const nextEnh =
-            (declaredDefaultEnh && enhancementOptions.some((o) => o.value === declaredDefaultEnh) ? declaredDefaultEnh : "") ||
-            enhancementOptions[0]?.value ||
+            (declaredDefaultEnh && initialEnhOptions.some((o) => o.value === declaredDefaultEnh) ? declaredDefaultEnh : "") ||
+            initialEnhOptions[0]?.value ||
             "off";
         const declaredDefaultFmt = controls?.output_format?.default ? String(controls.output_format.default) : "";
         const nextFmt =
-            (declaredDefaultFmt && formats.some((f) => f.value === declaredDefaultFmt) ? declaredDefaultFmt : "") ||
-            formats[0]?.value ||
+            (declaredDefaultFmt && initialFormats.some((f) => f.value === declaredDefaultFmt) ? declaredDefaultFmt : "") ||
+            initialFormats[0]?.value ||
             "mp3";
         const declaredDefaultSR = controls?.sample_rate?.default ? String(controls.sample_rate.default) : "";
         const nextSR =
-            (declaredDefaultSR && sampleRates.some((r) => String(r) === declaredDefaultSR) ? declaredDefaultSR : "") ||
-            (sampleRates.includes(44100) ? "44100" : String(sampleRates[sampleRates.length - 1] || 44100));
+            (declaredDefaultSR && initialRates.some((r) => String(r) === declaredDefaultSR) ? declaredDefaultSR : "") ||
+            (initialRates.includes(44100) ? "44100" : String(initialRates[initialRates.length - 1] || 44100));
 
+        setSelectedModelOption(initialTool?.modelOption || "");
         setTargetLanguage(nextLang);
         setDialogueEnhancement(nextEnh);
         setAuxMode("none");
@@ -97,10 +115,26 @@ export function CanvasVideoTranslationDialog({ node, open, onClose, onConfirm }:
         setSubmitting(false);
     }, [open, node.id]);
 
+    useEffect(() => {
+        if (!open || !tool) return;
+        if (!languageOptions.some((item) => item.value === targetLanguage)) {
+            setTargetLanguage(languageOptions.some((o) => o.value === "en") ? "en" : languageOptions[0]?.value || "en");
+        }
+        if (!enhancementOptions.some((item) => item.value === dialogueEnhancement)) {
+            setDialogueEnhancement(enhancementOptions[0]?.value || "off");
+        }
+        if (!formats.some((item) => item.value === outputFormat)) {
+            setOutputFormat(formats[0]?.value || "mp3");
+        }
+        if (outputFormat !== "ogg_opus" && !sampleRates.some((item) => String(item) === sampleRate)) {
+            setSampleRate(sampleRates.includes(44100) ? "44100" : String(sampleRates[sampleRates.length - 1] || 44100));
+        }
+    }, [dialogueEnhancement, enhancementOptions, formats, languageOptions, open, outputFormat, sampleRate, sampleRates, targetLanguage, tool]);
+
     const effectiveSampleRate = outputFormat === "ogg_opus" ? "48000" : sampleRate;
     const costTarget = useMemo(
-        () => mediaToolCostTarget({ modelKey: open ? tool?.modelOption : undefined, kind: "video", durationMs: node.metadata?.durationMs }),
-        [node.metadata?.durationMs, open, tool?.modelOption],
+        () => mediaToolCostTarget({ modelKey: open && tool?.isManagedBeefTV ? tool.modelOption : undefined, kind: "video", durationMs: node.metadata?.durationMs }),
+        [node.metadata?.durationMs, open, tool?.isManagedBeefTV, tool?.modelOption],
     );
 
     const handleSrtFileChange = async (file?: File) => {
@@ -167,11 +201,13 @@ export function CanvasVideoTranslationDialog({ node, open, onClose, onConfirm }:
                 <p className="text-xs leading-relaxed" style={{ color: theme.node.muted }}>
                     将中/英文视频自动翻译为目标语言并保持原说话人音色与情绪，同步输出翻译视频、配音音轨与双语字幕
                 </p>
-                {!tool ? (
-                    <div className="rounded-[var(--r-md)] border px-3 py-2.5 text-xs" style={{ borderColor: theme.node.edge, color: theme.node.muted }}>
-                        当前账号尚未开通视频翻译配音能力，请先在官方算力渠道中同步模型目录。
-                    </div>
-                ) : null}
+                <CanvasMediaToolModelField
+                    tools={tools}
+                    selectedModelOption={tool?.modelOption || ""}
+                    onSelectModelOption={setSelectedModelOption}
+                    toolLabel="视频翻译配音"
+                    theme={theme}
+                />
 
                 <div className="grid gap-3 sm:grid-cols-[1.35fr_1fr]">
                     <div className="space-y-1.5">

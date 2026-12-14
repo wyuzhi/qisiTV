@@ -39,7 +39,7 @@ func (r *Repository) EvidenceReadable() bool {
 	// ImageRecoveryEvidence skips image_submissions when no attempt matches the
 	// sentinel ID, so probe its exact columns directly as well.
 	var submissions []ImageSubmissionEvidence
-	if err := r.db.Model(&model.ImageSubmission{}).Select("attempt_id", "task_id", "user_id", "response_accepted").Limit(1).Find(&submissions).Error; err != nil {
+	if err := r.reader().Model(&model.ImageSubmission{}).Select("attempt_id", "task_id", "user_id", "response_accepted").Limit(1).Find(&submissions).Error; err != nil {
 		return false
 	}
 	return true
@@ -51,8 +51,9 @@ func (r *Repository) ImageRecoveryEvidence(taskIDs []string) (map[string]ImageRe
 	if len(taskIDs) == 0 {
 		return facts, nil
 	}
+	readDB := r.reader()
 	var attempts []model.RouteAttempt
-	if err := r.db.Select("id", "task_id", "route_run", "channel_id", "dispatch_state", "started_at").Where("task_id IN ?", taskIDs).
+	if err := readDB.Select("id", "task_id", "route_run", "channel_id", "dispatch_state", "started_at").Where("task_id IN ?", taskIDs).
 		Where(`id = (SELECT ra.id FROM route_attempts ra WHERE ra.task_id = route_attempts.task_id ORDER BY ra.route_run DESC, ra.attempt_number DESC, ra.id ASC LIMIT 1)`).Find(&attempts).Error; err != nil {
 		return nil, err
 	}
@@ -64,7 +65,7 @@ func (r *Repository) ImageRecoveryEvidence(taskIDs []string) (map[string]ImageRe
 	}
 	if len(attemptIDs) > 0 {
 		var submissions []ImageSubmissionEvidence
-		if err := r.db.Model(&model.ImageSubmission{}).Select("attempt_id", "task_id", "user_id", "response_accepted").
+		if err := readDB.Model(&model.ImageSubmission{}).Select("attempt_id", "task_id", "user_id", "response_accepted").
 			Where("attempt_id IN ? AND task_id IN ?", attemptIDs, taskIDs).Find(&submissions).Error; err != nil {
 			return nil, err
 		}
@@ -78,7 +79,7 @@ func (r *Repository) ImageRecoveryEvidence(taskIDs []string) (map[string]ImageRe
 		}
 	}
 	var receipts []struct{ TaskID string }
-	if err := r.db.Model(&model.ApiCallLog{}).Select("api_call_logs.task_id").
+	if err := readDB.Model(&model.ApiCallLog{}).Select("api_call_logs.task_id").
 		Joins("JOIN tasks ON tasks.id = api_call_logs.task_id AND tasks.user_id = api_call_logs.user_id").
 		Where("tasks.id IN ? AND capability = ? AND request_kind = ? AND method = ?", taskIDs, "image", "create", "POST").Group("api_call_logs.task_id").Scan(&receipts).Error; err != nil {
 		return nil, err
@@ -108,7 +109,7 @@ func (r *Repository) FailedImagesForRecovery(afterID string, limit int) ([]model
 	}
 	// The credential field only broadens the old-conclusion candidate scan.
 	// The service verifies the exact managed identity before any API query.
-	err := r.db.Where("tasks.id > ? AND tasks.type = ? AND tasks.status = ? AND tasks.stage <> ?", afterID, "canvas_image", model.TaskStatusFailed, model.TaskStageRecoveryStopped).
+	err := r.reader().Where("tasks.id > ? AND tasks.type = ? AND tasks.status = ? AND tasks.stage <> ?", afterID, "canvas_image", model.TaskStatusFailed, model.TaskStageRecoveryStopped).
 		Where("NOT "+upscaleTaskPredicate).
 		Where(`((recovery_outcome IS NULL OR recovery_outcome = '') OR LOWER(TRIM(beef_usage_state)) IN ? OR LOWER(TRIM(beef_billing_state)) IN ? OR (recovery_outcome = 'unrecoverable' AND (input_json LIKE '%"credentialRef"%' OR EXISTS (SELECT 1 FROM route_attempts a WHERE a.task_id = tasks.id AND a.route_run = tasks.route_run AND a.channel_id = 'beeftv') OR EXISTS (SELECT 1 FROM image_submissions s WHERE s.task_id = tasks.id AND s.query_cipher <> '')) AND `+recheckAnchorFresh+`)) AND (next_poll_at IS NULL OR next_poll_at <= ?)`, model.PendingMediaUsageStates(), model.PendingMediaBillingStates(), nonZeroTimestampFloor, nonZeroTimestampFloor, recheckCutoff, now).
 		Where(`image_job_id <> '' OR stage = 'submission_unknown' OR EXISTS (SELECT 1 FROM api_call_logs l WHERE l.task_id = tasks.id AND l.user_id = tasks.user_id AND l.capability = 'image' AND l.request_kind = 'create' AND l.method = 'POST') OR (SELECT a.dispatch_state FROM route_attempts a WHERE a.task_id = tasks.id AND a.route_run = tasks.route_run ORDER BY a.attempt_number DESC, a.id ASC LIMIT 1) IN ('accepted', 'submission_unknown')`).

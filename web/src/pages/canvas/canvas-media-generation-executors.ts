@@ -220,13 +220,14 @@ export async function executeVideoGeneration({
             );
             return "fulfilled";
         } catch (error) {
-            if (count === 1) throw error;
             if (signal.aborted || isGenerationCanceled(error)) {
                 if (isCanvasActive() && !isCanvasLeaveAbort(signal)) {
                     projectCancelledCanvasSubmission(nodesRef, setNodes, videoId);
                 }
+                if (count === 1) throw error;
                 return "cancelled";
             }
+            if (count === 1) throw error;
             if (!isCanvasActive()) return "cancelled";
             const failure = canvasGenerationFailureMetadata(error, { ...generationContext, mode: "video" });
             projectCanvasGenerationSubmission(nodesRef, setNodes, [videoId], { ...failure, status: "error" });

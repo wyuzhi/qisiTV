@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"qisitv/backend/internal/model"
 	"qisitv/backend/internal/repository"
@@ -50,5 +51,51 @@ func TestProjectExportReceiptsProtectOnlyOwnedSuccessfulExactResources(t *testin
 	// transaction from deleting the newly referenced archive.
 	if err := repo.DeleteDetachedResources(remaining, nil); !errors.Is(err, repository.ErrResourceCleanupStillReferenced) {
 		t.Fatalf("transaction missed export receipt: %v", err)
+	}
+}
+
+func TestProjectExportProtectsOnlyLatestPerLiveCanvasAndReleasesDeletedCanvas(t *testing.T) {
+	svc, db, _ := newDeletionDomain(t)
+	base := time.Now().Add(-48 * time.Hour)
+	if err := db.Create(&model.CanvasProject{ID: "canvas-live", UserID: "owner", Title: "存活画布", PayloadJSON: `{}`, CreatedAt: base, UpdatedAt: base}).Error; err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{"zip-deleted-canvas", "zip-live-old-1", "zip-live-old-2", "zip-live-latest"}
+	resources := make([]model.Resource, 0, len(ids))
+	for _, id := range ids {
+		r := model.Resource{ID: id, UserID: "owner", Provider: "local", Kind: "file", MimeType: "application/zip", Status: model.ResourceStatusReady, CreatedAt: base, UpdatedAt: base}
+		if err := db.Create(&r).Error; err != nil {
+			t.Fatal(err)
+		}
+		resources = append(resources, r)
+	}
+	records := []struct {
+		opID, canvasID, resID string
+		createdAt             time.Time
+	}{
+		{"op-del", "canvas-deleted", "zip-deleted-canvas", base},
+		{"op-old-1", "canvas-live", "zip-live-old-1", base.Add(1 * time.Hour)},
+		{"op-old-2", "canvas-live", "zip-live-old-2", base.Add(2 * time.Hour)},
+		{"op-latest", "canvas-live", "zip-live-latest", base.Add(3 * time.Hour)},
+	}
+	for _, rec := range records {
+		raw, _ := json.Marshal(map[string]any{"canvasId": rec.canvasID, "resourceId": rec.resID, "storageKey": "resource:" + rec.resID})
+		if err := db.Create(&model.AgentOpRecord{
+			UserID: "owner", OpID: rec.opID, Op: "canvas.project.export", Status: "succeeded",
+			ResultJSON: string(raw), CreatedAt: rec.createdAt, UpdatedAt: rec.createdAt,
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := svc.CleanupDetachedUserResources("owner", resources); err != nil {
+		t.Fatalf("CleanupDetachedUserResources() error = %v", err)
+	}
+	var remaining []model.Resource
+	if err := db.Order("id asc").Find(&remaining).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 1 || remaining[0].ID != "zip-live-latest" {
+		t.Fatalf("expected only latest live-canvas export zip to survive, got %+v", remaining)
 	}
 }

@@ -1,6 +1,6 @@
 ---
 name: beeftv-computer-use
-description: 当需要通过开源 Cua Driver（mcp__cua_driver__*）后台查看或操作没有官方接口/MCP 的本机桌面软件（如剪映、After Effects、Premiere、Photoshop、Keynote、外部网页审核后台等），或查看正在运行的外部创作软件窗口画面并安全协同交付时使用。
+description: 仅限已连接 Cua Driver（mcp__cua_driver__*）时使用：后台查看或操作无接口的本机桌面软件（剪映、AE、PS、Keynote、外部网页审核后台等）并安全协同交付。不适合 BeefTV 内置工具可直接完成的画布、时间线或第三方 API 配置任务。
 ---
 
 # 电脑软件后台协同（Cua Driver）

@@ -4,7 +4,9 @@ import { ApiError, getTransportFailureKind, http, type HttpRequestConfig } from 
 import type { GenerationTask } from "@/services/api/task-center";
 import type { TimelineProject } from "@/types/timeline";
 import type { ChannelModelCatalogItem } from "@/lib/channel-model-catalog";
+import { listCustomTranscriptionModels } from "@/lib/timeline/transcription-model-selection";
 import { BeefTVConnectionChangedError, getBeefTVConnectionEpoch } from "@/services/api/beeftv-connection";
+import { useConfigStore } from "@/stores/use-config-store";
 
 // The local backend may spend 30 seconds fetching the managed catalog before
 // admitting a cloud task. Keep a response margin without retrying submissions.
@@ -21,25 +23,45 @@ function transcriptionTransportError(error: unknown, submitting: boolean): unkno
         { cause, status: error instanceof ApiError ? error.status : undefined });
 }
 
+export type TranscriptionCatalogItem = ChannelModelCatalogItem & {
+    provider?: string;
+};
+
 export type TranscriptionCatalog = {
-    models: ChannelModelCatalogItem[];
+    models: TranscriptionCatalogItem[];
     localWhisperConfigured: boolean;
 };
 
+function customTranscriptionCatalogItems(): TranscriptionCatalogItem[] {
+    return listCustomTranscriptionModels(useConfigStore.getState().config).map((item) => ({
+        id: item.value,
+        displayName: item.label,
+        supportedEndpointTypes: ["audio.transcriptions"],
+        provider: item.provider,
+    }));
+}
+
 export async function getTranscriptionCatalog(config?: HttpRequestConfig): Promise<TranscriptionCatalog> {
     const connectionEpoch = getBeefTVConnectionEpoch();
+    const customModels = customTranscriptionCatalogItems();
     try {
         const result = await http.post<{ models: ChannelModelCatalogItem[]; localWhisperConfigured?: boolean }>(
             "/beeftv/connection/models",
-            {},
+            { allowDisconnected: true },
             { timeout: TRANSCRIPTION_ADMISSION_TIMEOUT_MS, ...config },
         );
         if (connectionEpoch !== getBeefTVConnectionEpoch()) throw new BeefTVConnectionChangedError();
+        const officialModels: TranscriptionCatalogItem[] = (result.models ?? [])
+            .filter(item => item.supportedEndpointTypes?.includes("audio.transcriptions"))
+            .map(item => ({ ...item, provider: "beeftv" }));
         return {
-            models: (result.models ?? []).filter(item => item.supportedEndpointTypes?.includes("audio.transcriptions")),
+            models: [...officialModels, ...customModels],
             localWhisperConfigured: result.localWhisperConfigured === true,
         };
-    } catch (error) { throw transcriptionTransportError(error, false); }
+    } catch (error) {
+        if (error instanceof BeefTVConnectionChangedError) throw error;
+        throw transcriptionTransportError(error, false);
+    }
 }
 
 export async function getTranscriptionModels(config?: HttpRequestConfig) {

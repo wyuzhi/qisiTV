@@ -11,6 +11,7 @@ import { adaptProviderPromptCache } from './prompt-cache.mjs';
 import { SYSTEM_PROMPT } from './system-prompt.mjs';
 import { SKILL_LOAD_PARAMETERS, createSkillCatalogSection, expandSkillContent, loadPinnedSkills, loadedSkillRecord,
   normalizeSkillCatalog, sameSkillPin, skillsToLoad, activeSkillProjection, guardSkillModelRequests } from './skill-resource.mjs';
+import { createPersonalizationExtension } from './personalization.mjs';
 import { missingSkillResources, restoredSkillMessage } from './active-skills.mjs';
 import { PLAN_UPDATE_PARAMETERS, applyPlanUpdate, emptyPlan, planContinuation, publicPlan, renderPlanSection } from './plan.mjs';
 import { buildUnboundMediaReminder, syncMonotoneMediaCutoff, withCurrentStudio } from './studio-digest.mjs';
@@ -251,6 +252,7 @@ export async function installDurableExtensions({
   maxInlineImageChars = undefined,
   nativePartStore = null,
   instructions = SYSTEM_PROMPT,
+  personalizationDataDir = '',
 }) {
   const { readSkillContext, resolveActiveSkills, prepareSkillContext } = skillController;
   const skillHashPattern = /^[a-f0-9]{64}$/;
@@ -351,7 +353,7 @@ export async function installDurableExtensions({
         executionMode: tool.readOnly === true && tool.label !== 'canvas.generation.propose' && tool.label !== 'skill.script.run' ? 'parallel' : 'sequential',
         ...(DEFERRED_HOST_TOOL_LABELS.has(tool.label) ? { deferred: true } : {}),
         ...(MODEL_ONLY_HOST_TOOL_LABELS.has(tool.label) ? { callers: ['model'] } : {}),
-        ...(['media.overview', 'media.inspect', 'media.check', 'media.review', 'media.transcribe'].includes(tool.label)
+        ...(['media.overview', 'media.inspect', 'media.check', 'media.review', 'media.analyze_facts', 'media.compile_facts', 'media.transcribe'].includes(tool.label)
           ? { outputLimits: { maxBytes: 64 * 1024 * 1024, maxLines: 100000 } }
           : tool.label === 'file.read'
             ? { outputLimits: { maxBytes: 16 * 1024 * 1024, maxLines: 4000 } }
@@ -805,11 +807,18 @@ export async function installDurableExtensions({
     await syncActiveTools();
   };
 
+  if (personalizationDataDir) {
+    registry.install(createPersonalizationExtension({ dataDir: personalizationDataDir }));
+  }
   if (skills) {
     registry.install(defineExtension({
       name: 'beeftv.skills.v1',
       sections: [
-        createSkillCatalogSection({ readCatalog: (signal) => skills.readCatalog(entry, signal, entry.turn.turnId), cache: entry.skillCatalog }),
+        createSkillCatalogSection({
+          readCatalog: (signal) => skills.readCatalog(entry, signal, entry.turn.turnId),
+          cache: entry.skillCatalog,
+          getToolNames: () => entry.toolNames || [],
+        }),
       ],
     }));
   }

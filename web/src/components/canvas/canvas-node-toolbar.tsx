@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { App, Dropdown, Tooltip } from "antd";
 import type { MenuProps } from "antd";
-import { Camera, ChevronDown, ChevronRight, Clapperboard, Images, Maximize2, Scissors, Settings2, SlidersHorizontal, Sparkles, UserRound, WandSparkles } from "lucide-react";
+import { Camera, ChevronDown, ChevronRight, Clapperboard, Images, Maximize2, RefreshCw, Scissors, Settings2, SlidersHorizontal, Sparkles, UserRound, WandSparkles } from "lucide-react";
 
 import { useGenerationCostEstimateState } from "@/components/generation/generation-cost-badge";
 import { canvasDockStyle } from "@/lib/canvas/canvas-aceternity-style";
+import { isFileUploadOverlayActive } from "@/lib/canvas/canvas-file-upload";
 import { canvasThemes } from "@/lib/canvas-theme";
 import { draftToFinalCostTarget, formatInlineCostEstimate } from "@/lib/generation-cost-estimate";
 import { resolveNodeToolbarPlacement, resolveToolbarTools, type NodeToolbarGroup, type ToolContext, type ToolbarHandlers } from "@/lib/canvas/tool-registry";
@@ -17,7 +18,7 @@ import { useActiveTheme } from "@/stores/canvas/use-canvas-theme-store";
 import { CanvasNodeType, type CanvasNodeData, type CanvasWorkspaceMode, type ViewportTransform } from "@/types/canvas";
 import { buildImageToolbarTools } from "./canvas-image-toolbar-tools";
 import { canConvertCanvasVideoDraft } from "@/lib/canvas/canvas-video-draft";
-import { resolveMediaNodeSettingsTools, resolveVideoToolbarSections, type ToolbarTool } from "./canvas-video-toolbar-tools";
+import { groupToolbarToolsBySection, resolveMediaNodeSettingsTools, resolveVideoToolbarSections, type ToolbarTool } from "./canvas-video-toolbar-tools";
 import { CanvasGridSplitPicker } from "./canvas-grid-split-picker";
 
 type CanvasNodeToolbarProps = {
@@ -31,6 +32,7 @@ type CanvasNodeToolbarProps = {
     onDecreaseFont: (node: CanvasNodeData) => void;
     onIncreaseFont: (node: CanvasNodeData) => void;
     onToggleDialog: (node: CanvasNodeData) => void;
+    onRegenerateImage?: (node: CanvasNodeData) => void;
     onAnnotate: (node: CanvasNodeData) => void;
     onColorGrade?: (node: CanvasNodeData) => void;
     onGenerateImage: (node: CanvasNodeData) => void;
@@ -47,7 +49,7 @@ type CanvasNodeToolbarProps = {
     onUpscale: (node: CanvasNodeData) => void;
     onSuperResolve: (node: CanvasNodeData) => void;
     onDraftToFinal?: (node: CanvasNodeData) => void;
-    onVideoEditOperation?: (node: CanvasNodeData, operation: "extend" | "inpaint") => void;
+    onVideoEditOperation?: (node: CanvasNodeData, operation: "extend" | "inpaint" | "replace_element" | "style_transfer") => void;
     onVideoRetake?: (node: CanvasNodeData) => void;
     onAngle: (node: CanvasNodeData) => void;
     onLighting: (node: CanvasNodeData) => void;
@@ -55,6 +57,7 @@ type CanvasNodeToolbarProps = {
     onViewImage: (node: CanvasNodeData) => void;
     onExtractVideoFrames: (node: CanvasNodeData, preset?: "current" | "first" | "last") => void;
     onExtractAudioFromVideo: (node: CanvasNodeData) => void;
+    onSplitVideoShots?: (node: CanvasNodeData) => void;
     onTrimVideoSegments: (node: CanvasNodeData) => void;
     onDepthCapture: (node: CanvasNodeData) => void;
     onSubtitleErase: (node: CanvasNodeData, eraseType?: "subtitle" | "watermark" | "privacy") => void;
@@ -65,6 +68,7 @@ type CanvasNodeToolbarProps = {
     onTimeline: (node: CanvasNodeData) => void;
     extractingVideoFrames: boolean;
     extractingAudio: boolean;
+    splittingVideoShots?: boolean;
     trimmingVideo: boolean;
     onReversePrompt: (node: CanvasNodeData) => void;
     onRetry: (node: CanvasNodeData) => void;
@@ -86,6 +90,7 @@ export function CanvasNodeToolbar({
     onDecreaseFont,
     onIncreaseFont,
     onToggleDialog,
+    onRegenerateImage,
     onAnnotate,
     onColorGrade,
     onGenerateImage,
@@ -110,6 +115,7 @@ export function CanvasNodeToolbar({
     onViewImage,
     onExtractVideoFrames,
     onExtractAudioFromVideo,
+    onSplitVideoShots,
     onTrimVideoSegments,
     onDepthCapture,
     onSubtitleErase,
@@ -120,6 +126,7 @@ export function CanvasNodeToolbar({
     onTimeline,
     extractingVideoFrames,
     extractingAudio,
+    splittingVideoShots = false,
     trimmingVideo,
     onReversePrompt,
     onRetry,
@@ -292,6 +299,7 @@ export function CanvasNodeToolbar({
         onNodeViewImage: onViewImage,
         onNodeExtractVideoFrames: onExtractVideoFrames,
         onNodeExtractAudioFromVideo: onExtractAudioFromVideo,
+        onNodeSplitVideoShots: onSplitVideoShots,
         onNodeTrimVideoSegments: onTrimVideoSegments,
         onNodeCropVideo: onCrop,
         onNodeDepthCapture: onDepthCapture,
@@ -320,6 +328,7 @@ export function CanvasNodeToolbar({
         nodeMetadata: node.metadata,
         extractingVideoFrames,
         extractingAudio,
+        splittingVideoShots,
         trimmingVideo,
         mergingVideos: false,
         addPanelOpen: false,
@@ -346,7 +355,7 @@ export function CanvasNodeToolbar({
             onClick: () => tool.run(nodeHoverCtx),
         };
     });
-    const storageOnlyImageTools = hasStorageOnlyImage ? imageTools.filter((tool) => tool.id === "angle" || tool.id === "lighting" || tool.id === "colorGrade" || tool.id === "matting" || tool.id === "layerSplit") : [];
+    const storageOnlyImageTools = hasStorageOnlyImage ? imageTools.filter((tool) => tool.id === "view" || tool.id === "angle" || tool.id === "lighting" || tool.id === "colorGrade" || tool.id === "matting" || tool.id === "layerSplit") : [];
     const activeImageTools = hasImage ? imageTools : storageOnlyImageTools;
     const allTools: ToolbarTool[] = activeImageTools.length && !simpleMode ? [...registryToolbarTools, ...activeImageTools] : registryToolbarTools;
     const compact = containerWidth < 640;
@@ -425,6 +434,23 @@ export function CanvasNodeToolbar({
         order: 1,
         onClick: () => onSuperResolve(node),
     };
+    const showImageRegenerate = isImage
+        && Boolean(onRegenerateImage)
+        && (hasImage || hasStorageOnlyImage)
+        && !node.metadata?.workflowSlot
+        && !node.metadata?.reusableWorkflow
+        && !isFileUploadOverlayActive(node.metadata);
+    const regenerateImageTool: ToolbarTool | null = showImageRegenerate
+        ? {
+              id: "regenerate-image",
+              label: "重新生成",
+              description: "打开提示词面板，修改提示词或参数并原地重新生成",
+              icon: <RefreshCw className="size-3.5" />,
+              group: "primary",
+              order: 0,
+              onClick: () => onRegenerateImage?.(node),
+          }
+        : null;
     const dockStyle = canvasDockStyle(theme, theme.node.text);
 
     return (
@@ -478,13 +504,15 @@ export function CanvasNodeToolbar({
                                 iconOnly={narrow}
                                 tools={[
                                     ...(onVideoEditOperation ? [
-                                        { id: "video-extend", label: "视频续写", icon: null, group: "process" as const, order: 1, onClick: () => onVideoEditOperation(node, "extend") },
-                                        { id: "video-inpaint", label: "视频局部修改", icon: null, group: "process" as const, order: 2, onClick: () => onVideoEditOperation(node, "inpaint") },
+                                        { id: "video-replace-element", label: "元素替换", icon: null, group: "process" as const, order: 1, onClick: () => onVideoEditOperation(node, "replace_element") },
+                                        { id: "video-style-transfer", label: "风格迁移", description: "画风重绘（720p 约 5–8 分钟，建议先选 480p 试跑确认画风）", icon: null, group: "process" as const, order: 2, onClick: () => onVideoEditOperation(node, "style_transfer") },
+                                        { id: "video-extend", label: "视频续写", icon: null, group: "process" as const, order: 3, onClick: () => onVideoEditOperation(node, "extend") },
+                                        { id: "video-inpaint", label: "视频局部修改", icon: null, group: "process" as const, order: 4, onClick: () => onVideoEditOperation(node, "inpaint") },
                                     ] : []),
                                     ...(onVideoRetake ? [
-                                        { id: "video-retake", label: "片段重拍", icon: null, group: "process" as const, order: 3, onClick: () => onVideoRetake(node) },
+                                        { id: "video-retake", label: "片段重拍", icon: null, group: "process" as const, order: 5, onClick: () => onVideoRetake(node) },
                                     ] : []),
-                                    { id: "video-reverse-prompt", label: "反推提示词", icon: null, group: "process" as const, order: 4, onClick: () => onReversePrompt(node) },
+                                    { id: "video-reverse-prompt", label: "反推提示词", icon: null, group: "process" as const, order: 6, onClick: () => onReversePrompt(node) },
                                 ]}
                                 openMenuId={openMenuId}
                                 onOpenChange={handleMenuOpenChange}
@@ -526,6 +554,7 @@ export function CanvasNodeToolbar({
                 ) : (
                     <>
                         {isImage ? <NodeDockToolButton tool={qualityEnhancementTool} showTooltip={false} /> : null}
+                        {regenerateImageTool ? <NodeDockToolButton tool={regenerateImageTool} iconOnly={narrow} /> : null}
                         {(isImage ? imagePrimaryTools : primaryTools).map((tool) => (
                             <NodeDockToolButton key={tool.id} tool={tool} showTooltip={tool.id !== "maskEdit"} />
                         ))}
@@ -661,6 +690,7 @@ function NodeDockMenuButton({
             label: (
                 <div
                     className={isSplit ? "canvas-grid-split-menu-label" : undefined}
+                    title={tool.description}
                     onMouseDown={
                         isSplit
                             ? () => {
@@ -690,7 +720,21 @@ function NodeDockMenuButton({
             },
         };
     };
-    const items: MenuProps["items"] = tools.map(renderItem);
+    const grouped = groupToolbarToolsBySection(tools);
+    const items: MenuProps["items"] = grouped
+        ? grouped.flatMap<NonNullable<MenuProps["items"]>[number]>((entry) =>
+              entry.section
+                  ? [
+                        {
+                            type: "group",
+                            key: `group-${entry.section}`,
+                            label: <span className="text-[11px] font-medium" style={{ color: "var(--user-ink-muted)" }}>{entry.section}</span>,
+                            children: entry.tools.map(renderItem),
+                        },
+                    ]
+                  : entry.tools.map(renderItem),
+          )
+        : tools.map(renderItem);
     return (
         <Dropdown
             open={open}
